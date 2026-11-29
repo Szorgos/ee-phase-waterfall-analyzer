@@ -19,6 +19,7 @@
  */
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -155,6 +156,81 @@ inline bool playerHoldsDac(bool playing, bool suspended, std::chrono::steady_clo
     if (playing) return true;
     if (suspended && sinceSuspend < kPlayerSuspendTimeout) return true;
     return everPlayed && sincePlaying < kPlayerGrace;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Forrásráta-követés (automatikus): ha egy lejátszó (pl. a TIDAL „Exclusive Mode”-ja) kizárólagosan foglalja a kábel
+// lejátszó oldalát, a loopback nem hall semmit, viszont a lejátszó a saját rátáján, a Windows keverője nélkül szól a
+// kábelbe. Ilyenkor a híd a kábel rögzítő oldaláról (pl. „CABLE Output”) olvas; ha a kábel kizárólagos módban egyetlen
+// rátát fogad el, az a forrás rátája, és azon nyit. Különben megosztott módban (a kábel formátumán) rögzít.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Ennyi egymást követő szabad kör (≈ 1 s-onként) után tér vissza a híd a loopbackre (számváltáskor a lejátszó újranyit). */
+constexpr int kFollowReleaseRounds = 3;
+
+/** A kizárólagos forrás állapota: kizárólagosan foglalt kábel → rögzítő oldal; szabad kábel (több körön át) → loopback. */
+struct SourceFollowState {
+    bool exclusiveSource = false;
+    int freeRounds = 0;
+};
+
+inline bool updateSourceFollow(SourceFollowState& s, bool heldNow) {
+    if (heldNow) {
+        s.exclusiveSource = true;
+        s.freeRounds = 0;
+    } else if (s.exclusiveSource && ++s.freeRounds >= kFollowReleaseRounds) {
+        s = SourceFollowState{};
+    }
+    return s.exclusiveSource;
+}
+
+/** A forrás rátája a kábel kizárólagosan elfogadott rátáiból: csak akkor ismert, ha egyetlen ilyen van (0: nem ismert). */
+inline uint32_t pickFollowRate(const std::vector<uint32_t>& exclusiveRates) {
+    return exclusiveRates.size() == 1 ? exclusiveRates.front() : 0;
+}
+
+namespace follow_detail {
+inline std::string lower(std::string s) {
+    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+/** Zárójeles utótag a névben, pl. "(VB-Audio Virtual Cable)". */
+inline std::string suffix(const std::string& name) {
+    const size_t p = name.rfind('(');
+    return p == std::string::npos ? std::string() : lower(name.substr(p));
+}
+inline bool genericContainer(const std::string& c) {
+    const std::string l = lower(c);
+    return l.empty() || l == "{00000000-0000-0000-ffff-ffffffffffff}" || l == "{00000000-0000-0000-0000-000000000000}";
+}
+} // namespace follow_detail
+
+/**
+ * A kábel lejátszó oldalához tartozó rögzítő oldal (pl. „CABLE Input” → „CABLE Output”). Sorrend: azonos adapter
+ * (PKEY_DeviceInterface_FriendlyName), azonos, nem általános tároló-azonosító, végül a név (azonos zárójeles utótag,
+ * „Output” a névben). Több találatnál az „Output” nevű az első. nullptr: nincs egyértelmű pár.
+ */
+inline const EndpointKeyInfo* pickCablePair(const EndpointKeyInfo& render, const std::vector<EndpointKeyInfo>& captures) {
+    using namespace follow_detail;
+    auto choose = [&](auto pred) -> const EndpointKeyInfo* {
+        std::vector<const EndpointKeyInfo*> m;
+        for (const auto& c : captures)
+            if (pred(c)) m.push_back(&c);
+        if (m.size() == 1) return m.front();
+        const EndpointKeyInfo* out = nullptr;
+        int outs = 0;
+        for (const auto* c : m)
+            if (lower(c->name).find("output") != std::string::npos) { out = c; ++outs; }
+        return outs == 1 ? out : nullptr;
+    };
+    if (!render.iface.empty())
+        if (const auto* c = choose([&](const EndpointKeyInfo& c) { return c.iface == render.iface; })) return c;
+    if (!genericContainer(render.container))
+        if (const auto* c = choose([&](const EndpointKeyInfo& c) { return c.container == render.container; })) return c;
+    const std::string suf = suffix(render.name);
+    if (!suf.empty())
+        if (const auto* c = choose([&](const EndpointKeyInfo& c) { return suffix(c.name) == suf; })) return c;
+    return nullptr;
 }
 
 class WinLiveBridge {
@@ -533,6 +609,7 @@ private:
         appliedSrcRate_ = 0;
         appliedDstRate_.store(0, std::memory_order_relaxed);
         appliedCapId_.clear();
+        appliedCfg_ = CaptureConfig{};
         appliedOutId_.clear();
         setCurrentOutId({});
     }
@@ -570,12 +647,14 @@ private:
                 if (defState_.engaged) releaseDefault(WasapiLoopback::listRenderEndpoints());
                 releaseCable();
                 cableFailId_.clear();
+                followState_ = SourceFollowState{};
+                pairForId_.clear();
                 setStatus("off", "", "", 0, 0);
                 continue;
             }
 
             const auto devices = WasapiLoopback::listRenderEndpoints();
-            const WinBridgeDevicePlan plan =
+            WinBridgeDevicePlan plan =
                 chooseWinBridgeDevices(devices, o.systemCaptureDevice, o.asio, defState_.restoreId);
             if (!plan.ok) {
                 teardownPipeline();
@@ -601,17 +680,60 @@ private:
                 continue;
             }
 
-            // 1. Virtuális kábel loopback indítása / átváltása (előtte a kábel mintavétele: kCableRate)
-            if (!loopbackRunning_ || appliedCapId_ != plan.captureId) {
-                if (pipeRunning_) teardownPipelineLocked();
-                applyCable(plan);
-                loopback_.setTargetDeviceId(plan.captureId);
+            // Forrásráta-követés: ha egy lejátszó kizárólagosan foglalja a kábelt (pl. TIDAL Exclusive Mode), a saját
+            // rátáján szól bele, a loopback viszont nem hallja: ilyenkor a kábel rögzítő oldaláról olvasunk
+            std::wstring capId = plan.captureId;
+            CaptureConfig capCfg;
+            if (updateSourceFollow(followState_, WasapiLoopback::renderEndpointHeldExclusively(plan.captureId))) {
+                if (pairForId_ != plan.captureId) {
+                    pairForId_ = plan.captureId;
+                    const EndpointKeyInfo* p =
+                        pickCablePair(WasapiLoopback::endpointKeysById(plan.captureId), WasapiLoopback::listCaptureEndpoints());
+                    pairId_ = p ? p->id : std::wstring{};
+                    pairName_ = p ? p->name : std::string{};
+                    if (!p)
+                        std::cerr << "[Felmintavételezés/Win] A kábelt (" << plan.captureName
+                                  << ") kizárólagosan foglalja egy lejátszó, de a rögzítő oldala nem található.\n";
+                }
+                if (!pairId_.empty()) {
+                    capId = pairId_;
+                    capCfg.captureEndpoint = true;
+                    const std::vector<uint32_t> rates = WasapiLoopback::exclusiveCaptureRates(pairId_);
+                    const uint32_t r = pickFollowRate(rates);
+                    // A saját kizárólagos rögzítésünk közben a próba nem mindig ad választ: ilyenkor marad a mostani ráta
+                    const bool ours = loopbackRunning_ && appliedCapId_ == pairId_ && appliedCfg_.exclusiveRate &&
+                                      loopback_.active();
+                    capCfg.exclusiveRate = (ours && r == 0) ? appliedCfg_.exclusiveRate : r;
+                    if (!ours) lastProbeRates_ = rates;
+                    plan.captureName = pairName_;   // a felületen a tényleges rögzítő eszköz látszik
+                }
+            }
+
+            // 1. Virtuális kábel loopback (vagy rögzítő oldal) indítása / átváltása (előtte a kábel mintavétele: kCableRate)
+            if (!loopbackRunning_ || appliedCapId_ != capId || appliedCfg_ != capCfg) {
+                teardownPipelineLocked();   // a rögzítés eszköze vagy módja változik: a híd is újranyit
+                if (!capCfg.captureEndpoint) applyCable(plan);   // kizárólagosan foglalt kábelen nem állítunk formátumot
+                if (capCfg.captureEndpoint) {
+                    std::string list;
+                    for (size_t i = 0; i < lastProbeRates_.size(); ++i) list += (i ? ", " : "") + std::to_string(lastProbeRates_[i]);
+                    std::cout << "[Felmintavételezés/Win] A kábelt kizárólagosan foglalja egy lejátszó: rögzítés innen: "
+                              << pairName_ << ", "
+                              << (capCfg.exclusiveRate ? "kizárólagosan, " + std::to_string(capCfg.exclusiveRate) + " Hz-en (a forrás rátája)"
+                                                       : std::string("megosztott módban (a forrás rátája nem állapítható meg)"))
+                              << "; a kábel kizárólagos rátái: " << (list.empty() ? "nincs" : list) << ".\n";
+                } else if (appliedCfg_.captureEndpoint || followLogged_) {
+                    std::cout << "[Felmintavételezés/Win] A kábel szabad: vissza a loopbackre (" << plan.captureName << ").\n";
+                }
+                followLogged_ = capCfg.captureEndpoint;
+                loopback_.setTargetDeviceId(capId);
+                loopback_.setCaptureConfig(capCfg);
                 loopback_.setFrameCallback([this](const float* lr, size_t frames, uint32_t) {
                     if (active_.load(std::memory_order_relaxed)) bridge_.pushInput(lr, frames);
                 });
                 loopback_.start();
                 loopbackRunning_ = true;
-                appliedCapId_ = plan.captureId;
+                appliedCapId_ = capId;
+                appliedCfg_ = capCfg;
                 // Rövid várakozás, hogy a loopback beolvassa a kábel mintavételi frekvenciáját
                 for (int i = 0; i < 20 && !loopback_.active(); ++i) Sleep(25);
             }
@@ -794,7 +916,15 @@ private:
     bool pipeRunning_ = false;
     uint32_t appliedSrcRate_ = 0;
     std::wstring appliedCapId_, appliedOutId_;
+    CaptureConfig appliedCfg_;             // a rögzítés módja (loopback, vagy a kábel rögzítő oldala)
     audioopt::AudioOptions appliedOpts_;
+
+    // Forrásráta-követés (csak a figyelőszál)
+    SourceFollowState followState_;
+    std::wstring pairForId_, pairId_;      // melyik kábelhez kerestük a rögzítő oldalt, és az
+    std::string pairName_;
+    std::vector<uint32_t> lastProbeRates_; // a kábel rögzítő oldalának legutóbb próbált kizárólagos rátái (napló)
+    bool followLogged_ = false;
 
     // Alapértelmezett lejátszóeszköz (csak a figyelőszál és a leállítás használja)
     std::wstring stateFile_;

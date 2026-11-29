@@ -790,6 +790,72 @@ int main() {
               static_cast<long long>(std::chrono::duration_cast<seconds>(win::kPlayerSuspendTimeout).count()));
     }
 
+    std::printf("\n[17] Rendszerhang-híd: forrásráta-követés (kizárólagosan foglalt kábel -> a kábel rögzítő oldala)\n");
+    {
+        using win::EndpointKeyInfo;
+        const EndpointKeyInfo cableIn{ L"r-vb", "CABLE Input (VB-Audio Virtual Cable)", "VB-Audio Virtual Cable",
+                                       "{00000000-0000-0000-ffff-ffffffffffff}" };
+        const EndpointKeyInfo cable16{ L"r-vb16", "CABLE In 16ch (VB-Audio Virtual Cable)", "VB-Audio Virtual Cable",
+                                       "{00000000-0000-0000-ffff-ffffffffffff}" };
+        const std::vector<EndpointKeyInfo> caps = {
+            { L"c-mic", "Microphone (USB Audio)", "USB Audio", "{11111111-2222-3333-4444-555555555555}" },
+            { L"c-vm", "VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)", "VB-Audio VoiceMeeter VAIO",
+              "{00000000-0000-0000-ffff-ffffffffffff}" },
+            { L"c-vb", "CABLE Output (VB-Audio Virtual Cable)", "VB-Audio Virtual Cable",
+              "{00000000-0000-0000-ffff-ffffffffffff}" },
+        };
+        const auto* p1 = win::pickCablePair(cableIn, caps);
+        CHECK(p1 && p1->id == L"c-vb", "CABLE Input -> CABLE Output (azonos adapter; a VoiceMeeter és a mikrofon nem)");
+        const auto* p16 = win::pickCablePair(cable16, caps);
+        CHECK(p16 && p16->id == L"c-vb", "CABLE In 16ch -> CABLE Output");
+        // Adapternév nélkül: az általános tároló-azonosító nem párosít (minden virtuális eszközé ugyanaz), a név igen
+        EndpointKeyInfo noIface = cableIn;
+        noIface.iface.clear();
+        std::vector<EndpointKeyInfo> capsNoIface = caps;
+        for (auto& c : capsNoIface) c.iface.clear();
+        const auto* p2 = win::pickCablePair(noIface, capsNoIface);
+        CHECK(p2 && p2->id == L"c-vb", "adapternév nélkül a névből (azonos zárójeles utótag)");
+        // Valódi tároló-azonosító (nem általános): azzal párosít
+        const EndpointKeyInfo dacOut{ L"r-dac", "Speakers (USB Audio)", "", "{11111111-2222-3333-4444-555555555555}" };
+        const auto* p3 = win::pickCablePair(dacOut, caps);
+        CHECK(p3 && p3->id == L"c-mic", "azonos (nem általános) tároló-azonosító: párosít");
+        // Két azonos adapterű rögzítő: az „Output” nevű
+        std::vector<EndpointKeyInfo> two = caps;
+        two.push_back({ L"c-vb-mic", "CABLE Mic (VB-Audio Virtual Cable)", "VB-Audio Virtual Cable", "" });
+        const auto* p4 = win::pickCablePair(cableIn, two);
+        CHECK(p4 && p4->id == L"c-vb", "több találatnál az „Output” nevű");
+        const EndpointKeyInfo other{ L"r-x", "Valami", "Ismeretlen", "" };
+        CHECK(win::pickCablePair(other, caps) == nullptr, "nincs egyértelmű pár: nullptr");
+
+        CHECK(win::pickFollowRate({ 96000 }) == 96000, "egyetlen kizárólagos ráta: az a forrás rátája");
+        CHECK(win::pickFollowRate({ 44100, 48000, 96000 }) == 0 && win::pickFollowRate({}) == 0,
+              "több vagy nincs: a forrás rátája nem ismert (megosztott rögzítés)");
+
+        win::SourceFollowState fs;
+        CHECK(!win::updateSourceFollow(fs, false), "szabad kábel: loopback");
+        CHECK(win::updateSourceFollow(fs, true), "kizárólagosan foglalt: a rögzítő oldal");
+        CHECK(win::updateSourceFollow(fs, false) && win::updateSourceFollow(fs, false),
+              "számváltáskor rövid ideig szabad: marad a rögzítő oldal (nincs ide-oda váltás)");
+        CHECK(!win::updateSourceFollow(fs, false), "%d szabad kör után vissza a loopbackre", win::kFollowReleaseRounds);
+        CHECK(win::updateSourceFollow(fs, true) && win::updateSourceFollow(fs, false) && win::updateSourceFollow(fs, true) &&
+                  win::updateSourceFollow(fs, false) && win::updateSourceFollow(fs, false),
+              "a foglaltság a számlálót nullázza");
+
+        // A gép valódi eszközei (csak kiírás): a kábelek rögzítő párja, és hogy most foglalja-e őket valaki
+        const auto realCaps = win::WasapiLoopback::listCaptureEndpoints();
+        for (const auto& d : win::WasapiLoopback::listRenderEndpoints()) {
+            if (!d.isVirtual) continue;
+            const auto* pr = win::pickCablePair(win::WasapiLoopback::endpointKeysById(d.id), realCaps);
+            std::string rates;
+            if (pr)
+                for (uint32_t r : win::WasapiLoopback::exclusiveCaptureRates(pr->id)) rates += std::to_string(r) + " ";
+            std::printf("         %-45s -> %-45s foglalt: %s, kizárólagos ráták: %s\n", d.name.c_str(),
+                        pr ? pr->name.c_str() : "(nincs pár)",
+                        win::WasapiLoopback::renderEndpointHeldExclusively(d.id) ? "igen" : "nem",
+                        rates.empty() ? "-" : rates.c_str());
+        }
+    }
+
     std::printf("\n%s (%d hiba, %d rendben)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail, g_ok);
     return g_fail ? 1 : 0;
 }
