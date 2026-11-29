@@ -143,6 +143,17 @@ public:
     void setOutputGain(float g) { outGainTarget_.store(std::clamp(g, 0.0f, 1.0f), std::memory_order_relaxed); }
     float outputGain() const { return outGainTarget_.load(std::memory_order_relaxed); }
 
+    /**
+     * Feldolgozási ráta (proc_rate_chain.hpp): a limiter nélküli „A” lánc végén nincs ±1,0-s vágás, mert utána még a
+     * decimátor és a limiter következik. A valós idejű szálról vagy leállított láncnál hívható. Alap: van vágás.
+     */
+    void setClipOutput(bool on) { clipOutput_ = on; }
+    /**
+     * Feldolgozási ráta: a „B” lánc (limiter, hangerő, dither) a dithert akkor is futtatja, ha a saját beállítása nem
+     * módosítja a jelet: a teljes lánc vagy az átalakítás már módosította. A valós idejű szálról hívható. Alap: ki.
+     */
+    void setDitherForce(bool on) { ditherForce_ = on; }
+
     /** Helyben végzett sztereó feldolgozás. */
     void process(float* L, float* R, size_t n) {
         ee::DspScope scope;
@@ -472,7 +483,7 @@ private:
 
         if (d.has(kFlagLimiter)) {
             limiter_.process(L, R, m);
-        } else {
+        } else if (clipOutput_) {
             // Bit-pontosan érintetlen [-1.0, 1.0] között; csak a túlcsorduló csúcsokat vágjuk,
             // megelőzve az ALSA integer túlcsordulást / négyszögesítést
             for (size_t i = 0; i < m; ++i) {
@@ -485,7 +496,7 @@ private:
         const float og = outGainTarget_.load(std::memory_order_relaxed);
         if (og != 1.0f || outGainCur_ != 1.0f) applyOutputGain(L, R, m, og);
         // Dither a legvégén, csak ha a lánc módosítja a jelet (érintetlen jelnél bitpontos marad)
-        if (d.has(kFlagOutStage) && d.ditherMode != 0 && (modifiesSignal(d) || outGainCur_ != 1.0f))
+        if (d.has(kFlagOutStage) && d.ditherMode != 0 && (modifiesSignal(d) || outGainCur_ != 1.0f || ditherForce_))
             outStage_.processDither(L, R, m);
     }
 
@@ -640,6 +651,8 @@ private:
     float preampCur_ = 1.0f, preampTarget_ = 1.0f, preampStep_ = 0.0f;
     float convIn_ = 1.0f, convOut_ = 1.0f, convDry_ = 0.0f, convWet_ = 1.0f;
     float outGainCur_ = 1.0f;           // a kimeneti hangerő pillanatnyi értéke (setOutputGain)
+    bool clipOutput_ = true;            // limiter nélkül ±1,0-s vágás a végén (a feldolgozási ráta „A” láncában ki)
+    bool ditherForce_ = false;          // a dither akkor is fut, ha e lánc beállítása nem módosít (a „B” láncban)
     std::vector<float> aL_, aR_, bL_, bR_, dryL_, dryR_;
     Stage irStage_;
 

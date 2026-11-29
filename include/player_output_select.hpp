@@ -68,8 +68,20 @@ public:
             { std::lock_guard<std::mutex> lk(cbMu_); hook = beforeFallbackToShared_; }
             if (hook) hook();
         }
-        if (!shared_->open(sampleRate, std::move(render), error)) return false;
+        // Feldolgozási rátánál a lejátszó a kimenet rátájának ratio_-szorosán ad kereteket: a megosztott kimenet ezen a
+        // rátán nyílik (a lánc a rendszer útján fut, a rendszer alakít), így a hangmagasság helyes marad
+        sharedRatio_ = ratio_.load();
+        if (!shared_->open(sampleRate * sharedRatio_, std::move(render), error)) { sharedRatio_ = 1; return false; }
         cur_ = shared_.get();
+        return true;
+    }
+
+    /** Feldolgozási ráta: csak a kizárólagos (saját DSP-vel futó) kimenettel. */
+    bool supportsProcRatio() const override { return want_.load() && exclusive_ && exclusive_->supportsProcRatio(); }
+    bool setProcRatio(uint32_t k) override {
+        if (k != 1 && (!exclusive_ || !exclusive_->setProcRatio(k))) return false;
+        if (k == 1 && exclusive_) exclusive_->setProcRatio(1);
+        ratio_ = k;
         return true;
     }
 
@@ -104,7 +116,13 @@ public:
     void lock() override { if (PlayerOutput* c = cur_.load()) c->lock(); else idle_.lock(); }
     void unlock() override { if (PlayerOutput* c = cur_.load()) c->unlock(); else idle_.unlock(); }
     void flush() override { if (PlayerOutput* c = cur_.load()) c->flush(); }
-    uint64_t consumedFrames() const override { PlayerOutput* c = cur_.load(); return c ? c->consumedFrames() : UINT64_MAX; }
+    uint64_t consumedFrames() const override {
+        PlayerOutput* c = cur_.load();
+        if (!c) return UINT64_MAX;
+        const uint64_t f = c->consumedFrames();
+        // a megosztott visszalépésnél a kimenet a feldolgozási rátán szól: a lejátszó a kimenet rátájában számol
+        return (c == shared_.get() && sharedRatio_ > 1 && f != UINT64_MAX) ? f / sharedRatio_ : f;
+    }
     bool settlesOnRateChange() const override { PlayerOutput* c = cur_.load(); return c && c->settlesOnRateChange(); }
     std::vector<uint32_t> supportedRates() const override {
         if (want_.load() && exclusive_) return exclusive_->supportedRates();
@@ -127,6 +145,8 @@ private:
     std::unique_ptr<PlayerOutput> shared_, exclusive_;
     std::atomic<PlayerOutput*> cur_{nullptr};
     std::atomic<bool> want_{false};
+    std::atomic<uint32_t> ratio_{1};   // feldolgozási ráta (setProcRatio), a következő open()-től
+    uint32_t sharedRatio_ = 1;         // a megosztott kimenet ennyiszeres rátán nyílt (visszalépés feldolgozási rátával)
     std::mutex idle_;
     mutable std::mutex m_;
     std::string fallback_;

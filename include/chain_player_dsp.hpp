@@ -19,6 +19,7 @@
 #endif
 
 #include "aether_chain.hpp"
+#include "proc_rate_chain.hpp"
 #include "exclusive_dsp.hpp"
 #include "param_block.hpp"
 #include "tap_ring.hpp"
@@ -58,7 +59,6 @@ private:
 class ChainPlayerDsp : public ExclusiveDsp {
 public:
     explicit ChainPlayerDsp(const ParamData& initial) {
-        chain_.setSampleRate(48000);
         chain_.startWorker();
         params_.write(initial);
     }
@@ -81,17 +81,54 @@ public:
 
     // ---- ExclusiveDsp (a kimenet szálán)
     void prepare(uint32_t rate, uint32_t blockFrames, int ditherBits) override {
-        chain_.setSampleRate(rate);
-        chain_.reset();
+        chain_.prepare(rate, blockFrames);
         rate_ = rate;
         bits_ = ditherBits;
-        appliedSeq_ = 0;                 // a beállítás újra, az új bitmélységgel
-        L_.assign(blockFrames, 0.0f);
-        R_.assign(blockFrames, 0.0f);
+        appliedSeq_ = 0;                 // a beállítás újra, az új bitmélységgel (és az új aránnyal)
     }
+
+    bool setInputRatio(uint32_t k) override { return chain_.setRatio(k); }
+    uint32_t inputRatio() const override { return chain_.ratio(); }
+    size_t conversionDelayFrames() const override { return chain_.decimatorDelayFrames(); }
 
     void process(float* lr, size_t n) override {
         DenormalGuard guard;
+        applyPendingParams();
+        chain_.processInterleaved(lr, n);
+        afterBlock(n);
+    }
+
+    /** Feldolgozási ráta: k·n keret a forrásból, a lánc P-n, visszaalakítás, n keret a kimenetre. */
+    void pull(const SourceFn& source, float* lr, size_t n) override {
+        if (chain_.ratio() == 1) {
+            source(lr, n);
+            process(lr, n);
+            return;
+        }
+        DenormalGuard guard;
+        applyPendingParams();
+        chain_.pull(source, lr, n);
+        afterBlock(n);
+    }
+
+    size_t latencySamples() const override { return latency_.load(std::memory_order_relaxed); }
+
+    // ---- a motornak (bármely szálról)
+    StereoTapRing<65536>& tap() { return tap_; }
+    uint32_t sampleRate() const { return rate_.load(); }
+    /** A lánc tényleges mintavétele (P; feldolgozási ráta nélkül a kimenet rátája). */
+    uint32_t procRate() const { return rate_.load() * chain_.ratio(); }
+    uint32_t procRatio() const { return chain_.ratio(); }
+    size_t decimatorDelayFrames() const { return chain_.decimatorDelayFrames(); }
+    double gainReductionDb() const { return gr_.load(); }
+    double bassHarmonicsDb() const { return bass_.load(); }
+    /** A lánc nem módosítja a jelet (az utolsó alkalmazott beállítás szerint). */
+    bool transparent() const { return transparent_.load(); }
+    /** A digitális hangerő módosítja-e most a jelet. */
+    bool volumeTouches() const { return chain_.outputGain() != 1.0f; }
+
+private:
+    void applyPendingParams() {
         const uint32_t seq = params_.currentSeq();
         if (seq != appliedSeq_ && (seq & 1u) == 0) {
             ParamData pd;
@@ -103,39 +140,21 @@ public:
                 appliedSeq_ = readSeq;
             }
         }
-        if (L_.size() < n) { L_.resize(n); R_.resize(n); }
-        for (size_t i = 0; i < n; ++i) { L_[i] = lr[2 * i]; R_[i] = lr[2 * i + 1]; }
-        chain_.process(L_.data(), R_.data(), n);
-        for (size_t i = 0; i < n; ++i) { lr[2 * i] = L_[i]; lr[2 * i + 1] = R_[i]; }
-        tap_.write(L_.data(), R_.data(), static_cast<uint32_t>(n));
+    }
+
+    void afterBlock(size_t n) {
+        tap_.write(chain_.lastOutL(), chain_.lastOutR(), static_cast<uint32_t>(n));
         gr_.store(static_cast<float>(chain_.gainReductionDb()), std::memory_order_relaxed);
         bass_.store(static_cast<float>(chain_.bassHarmonicsDb()), std::memory_order_relaxed);
-        latency_.store(chain_.eqLatencySamples() + chain_.limiterLatencySamples() +
-                           (chain_.params().has(kFlagConvolver) && chain_.convolverActive()
-                                ? ee::ZitaInstance::latencyFor(static_cast<uint32_t>(n)) : 0),
-                       std::memory_order_relaxed);
+        latency_.store(chain_.latencyOutFrames(n), std::memory_order_relaxed);
         lastData_.store(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now().time_since_epoch()).count()),
                         std::memory_order_relaxed);
     }
 
-    size_t latencySamples() const override { return latency_.load(std::memory_order_relaxed); }
-
-    // ---- a motornak (bármely szálról)
-    StereoTapRing<65536>& tap() { return tap_; }
-    uint32_t sampleRate() const { return rate_.load(); }
-    double gainReductionDb() const { return gr_.load(); }
-    double bassHarmonicsDb() const { return bass_.load(); }
-    /** A lánc nem módosítja a jelet (az utolsó alkalmazott beállítás szerint). */
-    bool transparent() const { return transparent_.load(); }
-    /** A digitális hangerő módosítja-e most a jelet. */
-    bool volumeTouches() const { return chain_.outputGain() != 1.0f; }
-
-private:
-    AetherChain chain_;
+    ProcRateChain chain_;
     ParamBlock params_;
     StereoTapRing<65536> tap_;
-    std::vector<float> L_, R_;
     uint32_t appliedSeq_ = 0;
     int bits_ = 0;
     std::atomic<uint32_t> rate_{48000};

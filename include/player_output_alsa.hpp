@@ -294,6 +294,10 @@ public:
     void setExclusiveDsp(ExclusiveDsp* dsp) { dsp_ = dsp; }
     void setDevice(const std::string& dev) { std::lock_guard<std::mutex> lk(infoMutex_); device_ = dev; }
 
+    /** Feldolgozási ráta: a saját DSP-vel (ExclusiveDsp::pull) a lánc a kimenet rátájának k-szorosán fut. */
+    bool supportsProcRatio() const override { return dsp_ != nullptr; }
+    bool setProcRatio(uint32_t k) override { return dsp_ ? dsp_->setInputRatio(k) : k == 1; }
+
     bool open(uint32_t sampleRate, RenderFn render, std::string* error) override {
         close();
         {
@@ -710,6 +714,12 @@ private:
         } else if (dopMode_) dopBuf.resize(period * 2);
         else buf.resize(period * 2);
         std::vector<uint8_t> out(period * 2 * static_cast<size_t>(f.bits / 8));
+        // A lejátszó töltőfüggvénye; feldolgozási rátánál a DSP k·period keretet kér belőle (ExclusiveDsp::pull)
+        const ExclusiveDsp::SourceFn source = [this](float* s, size_t n) {
+            std::lock_guard<std::mutex> lk(renderMutex_);
+            if (render_) render_(s, n);
+            else std::fill(s, s + n * 2, 0.0f);
+        };
         bool running = false, paused = false;
         uint64_t sinceFlush = 0;
         hb_.beat("alsa: start");
@@ -765,12 +775,8 @@ private:
                 convertDop(dopBuf.data(), out.data(), period * 2, f);
                 if (rawTap_) rawTap_(out.data(), period * 2 * static_cast<size_t>(f.bits / 8), f);
             } else {
-                {
-                    std::lock_guard<std::mutex> lk(renderMutex_);
-                    if (render_) render_(buf.data(), period);
-                    else std::fill(buf.begin(), buf.end(), 0.0f);
-                }
-                if (dsp_) dsp_->process(buf.data(), period);
+                if (dsp_) dsp_->pull(source, buf.data(), period);
+                else source(buf.data(), period);
                 if (!pcm::floatToInt(buf.data(), out.data(), period * 2, f.bits, f.valid)) quantLoss_ = true;
             }
             const uint8_t* p = out.data();

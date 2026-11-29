@@ -53,6 +53,10 @@ public:
     }
     void setExclusive(bool on) { wasapi_->setExclusive(on); }
     bool wantExclusive() const { return wasapi_->wantExclusive(); }
+
+    /** Feldolgozási ráta: ASIO-n és kizárólagos WASAPI-n a saját DSP-vel (megosztott visszalépésnél a WASAPI alakít). */
+    bool supportsProcRatio() const override { return dsp_ != nullptr && (wantAsio() || wasapi_->wantExclusive()); }
+    bool setProcRatio(uint32_t k) override { return wasapi_->setProcRatio(k); }
     void setWantDop(bool on) { wasapi_->setWantDop(on); }
     bool wantDop() const { return wasapi_->wantDop(); }
 
@@ -159,11 +163,15 @@ public:
     bool open(uint32_t sampleRate, RenderFn render, std::string* error) override {
         close();
         if (tryAsio()) {
-            auto wrapped = [this, r = render](float* s, size_t n) {
-                const auto t0 = std::chrono::steady_clock::now();
+            // feldolgozási rátánál a DSP k·n keretet kér a lejátszótól (ExclusiveDsp::pull)
+            ExclusiveDsp::SourceFn src = [r = render](float* s, size_t n) {
                 if (r) r(s, n);
                 else std::fill(s, s + n * 2, 0.0f);
-                if (dsp_) dsp_->process(s, n);
+            };
+            auto wrapped = [this, src](float* s, size_t n) {
+                const auto t0 = std::chrono::steady_clock::now();
+                if (dsp_) dsp_->pull(src, s, n);
+                else src(s, n);
                 noteLoad(t0, n);
             };
             std::string e;

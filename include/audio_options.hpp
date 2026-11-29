@@ -106,6 +106,9 @@ struct AudioOptions {
     std::map<uint32_t, uint32_t> upsampleCustom; // Egyéni táblázat: forrás -> cél
     int upsampleThreads = 0;                    // 0: automatikus (ajánlott), 1: egy szál, 2: két szál (bal / jobb)
     uint32_t upsampleMaxRate = 0;               // a célmintavétel felső korlátja (0: nincs; a terhelés-tanácsadó állítja)
+    // A feldolgozás (DSP-lánc) mintavétele a kimenettől függetlenül (proc_rate.hpp): 0 = ki, 1 = 88,2–96 kHz,
+    // 2 = 176,4–192 kHz. Mindig egész arány a kimenet rátájához (azonos család); a kimenet rátáját nem változtatja.
+    int procRateLevel = 0;
     int dedicatedCore = -1;                     // a dekóder-szál rögzítése egy magra (-1: ki; csak Linux / Windows)
     bool loadAdvisor = true;                    // a terhelés-tanácsadó szól-e
     // Windows: ASIO-kimenet a beépített lejátszóhoz (a gyártó ASIO-meghajtóján át; a DSP a motorban fut)
@@ -142,7 +145,7 @@ struct AudioOptions {
                std::abs(upsamplePhase - o.upsamplePhase) < 1e-4 &&
                std::abs(upsampleHeadroomDb - o.upsampleHeadroomDb) < 1e-3f &&
                upsampleCustom == o.upsampleCustom && upsampleThreads == o.upsampleThreads &&
-               upsampleMaxRate == o.upsampleMaxRate && dedicatedCore == o.dedicatedCore && loadAdvisor == o.loadAdvisor &&
+               upsampleMaxRate == o.upsampleMaxRate && procRateLevel == o.procRateLevel && dedicatedCore == o.dedicatedCore && loadAdvisor == o.loadAdvisor &&
                asio == o.asio && asioDriver == o.asioDriver && errorReports == o.errorReports &&
                errorReportsAsked == o.errorReportsAsked && netRecv == o.netRecv && netRecvName == o.netRecvName &&
                upnp == o.upnp && upnpName == o.upnpName && upnpFixedVolume == o.upnpFixedVolume && upnpAllow == o.upnpAllow;
@@ -220,6 +223,7 @@ inline void sanitize(AudioOptions& o) {
     if (std::find(kUpsampleMaxRateChoices.begin(), kUpsampleMaxRateChoices.end(), static_cast<int>(o.upsampleMaxRate)) ==
         kUpsampleMaxRateChoices.end())
         o.upsampleMaxRate = 0;
+    if (o.procRateLevel < 0 || o.procRateLevel > 2) o.procRateLevel = 0;
     if (o.dedicatedCore < -1 || o.dedicatedCore > 255) o.dedicatedCore = -1;
     // a meghajtó azonosítója: legfeljebb 255 bájt, vezérlőkarakter nélkül (registry-név vagy "{CLSID}")
     if (o.asioDriver.size() > 255) o.asioDriver.clear();
@@ -299,6 +303,7 @@ inline std::string toJson(const AudioOptions& o) {
     }
     s += "},\"upsampleThreads\":" + std::to_string(o.upsampleThreads) +
          ",\"upsampleMaxRate\":" + std::to_string(o.upsampleMaxRate) +
+         ",\"procRateLevel\":" + std::to_string(o.procRateLevel) +
          ",\"dedicatedCore\":" + std::to_string(o.dedicatedCore) +
          ",\"loadAdvisor\":" + (o.loadAdvisor ? "true" : "false") +
          ",\"asio\":" + (o.asio ? "true" : "false") +
@@ -367,6 +372,7 @@ inline AudioOptions fromJson(const json::Value& v, AudioOptions base = {}) {
     if (const json::Value* x = v.get("upsampleThreads"); x && x->type == T::Number) base.upsampleThreads = static_cast<int>(x->num);
     if (const json::Value* x = v.get("upsampleMaxRate"); x && x->type == T::Number)
         base.upsampleMaxRate = x->num >= 0 && x->num < 1e7 ? static_cast<uint32_t>(x->num) : 0;
+    if (const json::Value* x = v.get("procRateLevel"); x && x->type == T::Number) base.procRateLevel = static_cast<int>(x->num);
     if (const json::Value* x = v.get("dedicatedCore"); x && x->type == T::Number) base.dedicatedCore = static_cast<int>(x->num);
     if (const json::Value* x = v.get("loadAdvisor"); x && x->type == T::Bool) base.loadAdvisor = x->b;
     if (const json::Value* x = v.get("asio"); x && x->type == T::Bool) base.asio = x->b;

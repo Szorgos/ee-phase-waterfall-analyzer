@@ -58,6 +58,10 @@ public:
     /** A közvetlen kimenetben futó DSP-lánc (nem birtokolt; a motor élettartama alatt él). */
     void setExclusiveDsp(ExclusiveDsp* dsp) { dsp_ = dsp; }
 
+    /** Feldolgozási ráta: a saját DSP-vel (ExclusiveDsp::pull) a lánc a kimenet rátájának k-szorosán fut. */
+    bool supportsProcRatio() const override { return dsp_ != nullptr; }
+    bool setProcRatio(uint32_t k) override { return dsp_ ? dsp_->setInputRatio(k) : k == 1; }
+
     std::vector<uint32_t> supportedRates() const override {
         static const uint32_t kCandidates[] = { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
         const AudioObjectID dev = chooseRealOutputDevice();
@@ -399,8 +403,9 @@ private:
         if (channels == 2 && outData) {
             std::unique_lock<std::mutex> lk(self->renderMutex_, std::try_to_lock);
             if (lk.owns_lock() && self->active_.load() && self->render_) {
-                self->render_(outData, inNumberFrames);
-                if (self->dsp_) self->dsp_->process(outData, inNumberFrames);
+                // feldolgozási rátánál a DSP k·n keretet kér a lejátszótól (ExclusiveDsp::pull)
+                if (self->dsp_) self->dsp_->pull(self->render_, outData, inNumberFrames);
+                else self->render_(outData, inNumberFrames);
                 self->consumed_ += inNumberFrames;
             } else {
                 std::memset(outData, 0, inNumberFrames * 2 * sizeof(float));
@@ -413,8 +418,8 @@ private:
                     self->interleaved_.resize(static_cast<size_t>(inNumberFrames) * 2);
                 }
                 float* buf = self->interleaved_.data();
-                self->render_(buf, inNumberFrames);
-                if (self->dsp_) self->dsp_->process(buf, inNumberFrames);
+                if (self->dsp_) self->dsp_->pull(self->render_, buf, inNumberFrames);
+                else self->render_(buf, inNumberFrames);
                 for (UInt32 i = 0; i < inNumberFrames; ++i) {
                     outData[i] = buf[2 * i];
                     outR[i] = buf[2 * i + 1];

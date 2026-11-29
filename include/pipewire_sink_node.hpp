@@ -49,6 +49,7 @@
 #include <vector>
 
 #include "aether_chain.hpp"
+#include "proc_rate_chain.hpp"
 #include "audio_options.hpp"
 #include "live_upsample.hpp"
 #include "live_upsample_bridge.hpp"
@@ -84,8 +85,24 @@ public:
     struct spa_hook coreListener{};
 
     AetherChain chain;
+    /**
+     * Feldolgozási ráta (proc_rate_chain.hpp) a saját motoros élő úton: a híd a forrást P = O·k-ra alakítja, ez a lánc
+     * P-n dolgozik, és ÷k-val alakít vissza a playback rátájára (O). k = 1-nél nem fut (a chain dolgozik).
+     */
+    ProcRateChain procChain;
     StereoTapRing<65536> visualizerTap;
     ParamBlock params;
+
+    /** Új impulzusválasz mindkét láncnak (a feldolgozási ráta lánca is ugyanazt az IR-t használja). */
+    void submitIr(const IrData& ir) {
+        chain.submitIr(IrData(ir));
+        procChain.submitIr(IrData(ir));
+    }
+    /** A saját motoros élő út feldolgozási rátája (k; 1: nincs) és a decimátor késleltetése (playback-keret). */
+    uint32_t liveProcRatio() const {
+        return liveUpsActive_.load(std::memory_order_acquire) ? liveProcRatio_.load(std::memory_order_acquire) : 1;
+    }
+    size_t liveProcDelayFrames() const { return liveProcRatio() > 1 ? procChain.decimatorDelayFrames() : 0; }
 
     std::atomic<uint32_t> sampleRate{48000};
     std::atomic<uint32_t> graphRate{0};
@@ -178,6 +195,10 @@ public:
         sampleRate.store(initialRate);
         chain.setSampleRate(initialRate);
         chain.startWorker();
+        procChain.startWorker();
+        procInter_.assign(static_cast<size_t>(kScratch) * procrate::kMaxRatio * 2, 0.0f);
+        procL_.assign(static_cast<size_t>(kScratch) * procrate::kMaxRatio, 0.0f);
+        procR_.assign(static_cast<size_t>(kScratch) * procrate::kMaxRatio, 0.0f);
         multi_.setExternalMainChain(&chain);
         multi_.setSampleRate(initialRate);
         multi_.startWorkers();
@@ -255,6 +276,7 @@ public:
             liveUpsWanted_.enable = enable && srcRate > 0 && dstRate > srcRate;
             liveUpsWanted_.srcRate = srcRate;
             liveUpsWanted_.dstRate = dstRate;
+            liveUpsWanted_.ratio = procrate::procRateFor(dstRate, opts.procRateLevel, opts.upsampleMaxRate).ratio;
             liveUpsWanted_.opts = opts;
         }
         if (loop && liveUpsEvent_) pw_loop_signal_event(pw_main_loop_get_loop(loop), liveUpsEvent_);
@@ -557,6 +579,7 @@ public:
         for (auto& z : zones_) if (z && z->stream) { pw_stream_destroy(z->stream); z->stream = nullptr; }
         destroyKeepAlive();
         chain.stopWorker();
+        procChain.stopWorker();
         multi_.stopWorkers();
         // Előbb a playback streamet bontjuk szálbiztosan (capture RT in-flight megvárásával), utána a capture-t
         setCaptureDecoupledProps(false, 0);
@@ -695,9 +718,21 @@ private:
     struct LiveUpsRequest {
         bool enable = false;
         uint32_t srcRate = 0;
-        uint32_t dstRate = 0;
+        uint32_t dstRate = 0;        // a kimenet (a playback stream) rátája: O
+        uint32_t ratio = 1;          // feldolgozási ráta: a híd P = dstRate·ratio-ra alakít (proc_rate.hpp)
         audioopt::AudioOptions opts;
     };
+    // Feldolgozási ráta az osztott úton: a playback szál k·n keretet húz a hídból, a procChain dolgozza fel és alakítja
+    // vissza (a pufferek a konstruktorban, a hangszálon nincs foglalás)
+    std::atomic<uint32_t> liveProcRatio_{1};
+    std::vector<float> procInter_, procL_, procR_;
+
+    /** A feldolgozási ráta beállítása a híd (újra)konfigurálása előtt; csak álló playback hangszál mellett. */
+    void prepareLiveProc(const LiveUpsRequest& want) {
+        procChain.setRatio(want.ratio);
+        procChain.prepare(want.dstRate, kScratch);
+        liveProcRatio_.store(want.ratio, std::memory_order_release);
+    }
     livebridge::LiveUpsampleBridge liveBridge_;
     std::atomic<bool> liveUpsActive_{false};          // true: capture -> liveBridge_ -> playback (szétválasztott)
     std::atomic<bool> liveBridgeRateMatched_{false};  // RT kapu: csak ha captureRate == bridgeSrc és playbackRate == bridgeDst
@@ -1129,7 +1164,7 @@ private:
     }
 
     static bool sameLiveUpsConfig(const LiveUpsRequest& a, const LiveUpsRequest& b) {
-        return a.enable == b.enable && a.srcRate == b.srcRate && a.dstRate == b.dstRate &&
+        return a.enable == b.enable && a.srcRate == b.srcRate && a.dstRate == b.dstRate && a.ratio == b.ratio &&
                a.opts.rateMode == b.opts.rateMode &&
                a.opts.upsampleEngine == b.opts.upsampleEngine &&
                a.opts.upsamplePreset == b.opts.upsamplePreset &&
@@ -1232,7 +1267,8 @@ private:
             self->liveUpsActive_.store(false, std::memory_order_release);
             self->waitRtIdle(self->captureInFlight_, "capture");
             self->waitRtIdle(self->playbackInFlight_, "playback");
-            if (self->liveBridge_.configure(want.srcRate, want.dstRate, want.opts) && self->liveBridge_.start()) {
+            self->prepareLiveProc(want);
+            if (self->liveBridge_.configure(want.srcRate, want.dstRate * want.ratio, want.opts) && self->liveBridge_.start()) {
                 self->liveUpsApplied_ = want;
                 self->setCaptureDecoupledProps(true, want.srcRate);
                 self->liveBridgeSrcRate_.store(want.srcRate, std::memory_order_relaxed);
@@ -1263,7 +1299,8 @@ private:
         if (want.enable) {
             self->liveUpsApplied_ = want;
             self->liveUpsAppliedTarget_ = target;
-            const bool bridgeOk = self->liveBridge_.configure(want.srcRate, want.dstRate, want.opts) &&
+            self->prepareLiveProc(want);   // a playback stream most áll (destroyPlaybackSafe)
+            const bool bridgeOk = self->liveBridge_.configure(want.srcRate, want.dstRate * want.ratio, want.opts) &&
                                   self->liveBridge_.start();
             if (!bridgeOk) {
                 self->setCaptureDecoupledProps(false, 0);
@@ -2115,11 +2152,23 @@ private:
         uint32_t maxFrames = std::min(ob->datas[0].maxsize, ob->datas[1].maxsize) / sizeof(float);
 
         uint32_t n = 0;
+        // Feldolgozási ráta az osztott úton: a híd P-n ad (k·n keret), a procChain dolgozza fel és alakítja vissza
+        const uint32_t procK = liveUps ? self->liveProcRatio_.load(std::memory_order_acquire) : 1;
+        bool procDone = false;
         if (liveUps) {
             n = out->requested ? std::min<uint32_t>(static_cast<uint32_t>(out->requested), maxFrames) : 0;
             if (n == 0) n = std::min<uint32_t>(1024, maxFrames);
             n = std::min<uint32_t>(n, kScratch);
-            if (self->liveBridgeRateMatched_.load(std::memory_order_acquire)) {
+            if (procK > 1 && self->liveBridgeRateMatched_.load(std::memory_order_acquire)) {
+                const size_t nIn = static_cast<size_t>(n) * procK;
+                float* buf = self->procInter_.data();
+                self->liveBridge_.pullOutput(buf, nIn);
+                for (size_t i = 0; i < nIn; ++i) {
+                    self->procL_[i] = buf[i * 2];
+                    self->procR_[i] = buf[i * 2 + 1];
+                }
+                procDone = true;   // a lánc lent fut (a beállítások alkalmazása után)
+            } else if (self->liveBridgeRateMatched_.load(std::memory_order_acquire)) {
                 float* buf = self->playInterleaved_.data();
                 self->liveBridge_.pullOutput(buf, n);
                 for (uint32_t i = 0; i < n; ++i) {
@@ -2181,6 +2230,7 @@ private:
             uint32_t readSeq = 0;
             if (self->params.tryRead(pd, readSeq)) {
                 self->chain.applyParamsRT(pd);
+                self->procChain.applyParamsRT(pd);   // a feldolgozási ráta lánca (csak az osztott úton fut)
                 self->appliedParamSeq_ = readSeq;
             }
         }
@@ -2197,7 +2247,10 @@ private:
             }
         }
 
-        if (self->multiOn_ && n <= kScratch) {
+        if (procDone) {
+            // Feldolgozási ráta: a lánc P-n, decimálás O-ra (a további kimenetek ilyenkor nem kapnak jelet)
+            self->procChain.process(self->procL_.data(), self->procR_.data(), static_cast<size_t>(n) * procK, outL, outR);
+        } else if (self->multiOn_ && n <= kScratch) {
             // Az 1. kimenet a fő lánc (a felület beállításai), a többi a saját láncán / sávján; a további
             // kimenetek jele a gyűrűpufferekbe kerül
             std::memcpy(self->inL_.data(), outL, n * sizeof(float));

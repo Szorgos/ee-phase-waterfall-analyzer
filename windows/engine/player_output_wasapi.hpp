@@ -43,6 +43,7 @@
 #include "exclusive_dsp.hpp"
 #include "file_player.hpp"
 #include "pcm_convert.hpp"
+#include "proc_rate.hpp"
 #include "watchdog.hpp"
 #include "wasapi_loopback.hpp"   // GUID-ok és ComPtr
 
@@ -77,6 +78,18 @@ public:
 
     /** A kizárólagos mód DSP-je (a motor élettartamáig él). nullptr: nincs (ilyenkor nincs kizárólagos mód). */
     void setExclusiveDsp(ExclusiveDsp* dsp) { dsp_ = dsp; }
+
+    /**
+     * Feldolgozási ráta: kizárólagos módban a saját DSP-vel. Ha a kizárólagos mód mégsem indul el, a kimenet maga
+     * alakít vissza (lásd sharedDec_), így a hangmagasság akkor is helyes.
+     */
+    bool supportsProcRatio() const override { return dsp_ != nullptr && wantExclusive_.load(); }
+    bool setProcRatio(uint32_t k) override {
+        if (k != 1 && (!dsp_ || !dsp_->setInputRatio(k))) return false;
+        if (dsp_ && k == 1) dsp_->setInputRatio(1);
+        procRatio_ = k;
+        return true;
+    }
     /** A kizárólagos mód kérése; szóló hangfolyamnál azonnal (a szál újranyitja, a pufferben lévő rövid rész kimarad). */
     void setExclusive(bool on) {
         if (wantExclusive_.exchange(on) == on) return;
@@ -183,6 +196,11 @@ public:
             std::lock_guard<std::mutex> lk(renderMutex_);
             render_ = std::move(render);
             renderDop_ = nullptr;
+            // a render zárja alatt hívódik (fill), ezért maga nem zárol
+            source_ = [this](float* s, size_t frames) {
+                if (render_) render_(s, frames);
+                else std::fill(s, s + frames * 2, 0.0f);
+            };
         }
         dopMode_ = false;
         rate_ = sampleRate;
@@ -615,6 +633,17 @@ private:
         }
         if (!s.exclusive && !openShared(s, dev.p)) return false;
         if (!s.exclusive) std::cout << "[Lejátszó] Megosztott mód (WASAPI shared), eszköz: " << s.devName << ".\n";
+        sharedDec_.init(rate_, rate_);
+        if (!s.exclusive && procRatio_ > 1) {
+            // A lejátszó a feldolgozási rátán ad kereteket: a kimenet alakít vissza (DSP nélkül, ott az APO dolgozik)
+            const size_t nIn = static_cast<size_t>(s.bufferFrames) * procRatio_;
+            sharedDec_.init(rate_ * procRatio_, rate_);
+            sharedIn_.assign(nIn * 2, 0.0f);
+            sharedL_.assign(nIn, 0.0f);
+            sharedR_.assign(nIn, 0.0f);
+            std::cout << "[Lejátszó] Feldolgozási ráta megosztott módban nem érvényes: a lejátszó " << rate_ * procRatio_
+                      << " Hz-ről visszaalakít " << rate_ << " Hz-re (a lánc a rendszer útján fut).\n";
+        }
         {
             std::lock_guard<std::mutex> lk(infoMutex_);
             infoFallback_ = fallback;
@@ -673,13 +702,23 @@ private:
             convertDop(d, data, static_cast<size_t>(n) * 2, s.fmt);
         } else if (s.exclusive) {
             float* f = s.tmp.data();
-            if (render_) render_(f, n);
-            else std::fill(f, f + static_cast<size_t>(n) * 2, 0.0f);
-            if (dsp_) dsp_->process(f, n);
+            if (dsp_) dsp_->pull(source_, f, n);   // feldolgozási rátánál k·n keretet kér a lejátszótól
+            else source_(f, n);
             if (!convert(f, data, static_cast<size_t>(n) * 2, s.fmt)) quantLoss_.store(true, std::memory_order_relaxed);
+        } else if (sharedDec_.active()) {
+            // Megosztott mód feldolgozási rátával (a kizárólagos mód nem indult el): visszaalakítás DSP nélkül
+            const size_t k = sharedDec_.ratio(), nIn = static_cast<size_t>(n) * k;
+            if (sharedIn_.size() < nIn * 2) return true;   // nem fordulhat elő (a puffer a nyitáskor méreteződik)
+            source_(sharedIn_.data(), nIn);
+            for (size_t i = 0; i < nIn; ++i) { sharedL_[i] = sharedIn_[2 * i]; sharedR_[i] = sharedIn_[2 * i + 1]; }
+            sharedDec_.process(sharedL_.data(), sharedR_.data(), nIn, sharedL_.data(), sharedR_.data());
+            float* f = reinterpret_cast<float*>(data);
+            for (UINT32 i = 0; i < n; ++i) {
+                f[2 * i] = std::clamp(sharedL_[i], -1.0f, 1.0f);
+                f[2 * i + 1] = std::clamp(sharedR_[i], -1.0f, 1.0f);
+            }
         } else {
-            if (render_) render_(reinterpret_cast<float*>(data), n);
-            else std::memset(data, 0, n * 8);
+            source_(reinterpret_cast<float*>(data), n);
         }
         if (FAILED(s.render->ReleaseBuffer(n, 0))) return false;
         written_ += n;
@@ -801,6 +840,15 @@ private:
     std::mutex initMutex_;
     std::condition_variable initCv_;
     int initState_ = 0;
+
+    // Feldolgozási ráta (proc_rate.hpp): a lejátszó a kimenet rátájának procRatio_-szorosán ad kereteket. Kizárólagos
+    // módban a DSP (pull) dolgozza fel és alakítja vissza; ha a kizárólagos mód nem indult el (megosztott mód), a
+    // kimenet maga alakít vissza (sharedDec_), DSP nélkül (ott az Equalizer APO dolgozik), hogy a hangmagasság helyes
+    // maradjon.
+    uint32_t procRatio_ = 1;
+    procrate::StereoDecimator sharedDec_;
+    std::vector<float> sharedIn_, sharedL_, sharedR_;
+    ExclusiveDsp::SourceFn source_;
 
     // kizárólagos mód és natív DSD (DoP 1.1)
     ExclusiveDsp* dsp_ = nullptr;

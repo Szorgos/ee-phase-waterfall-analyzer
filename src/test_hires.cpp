@@ -335,6 +335,24 @@ static void testAdvisor() {
     CHECK(load::applyStep(o, Step::LowerTarget, 768000).upsampleMaxRate == 384000 &&
               load::applyStep(o, Step::LowerTarget, 352800).upsampleMaxRate == 192000,
           "a korlát lépcsőzetesen csökken: 768 kHz-ről 384, 352,8 kHz-ről 192 kHz-re");
+
+    // Feldolgozási ráta (procRateLevel): az első javaslat a szint csökkentése, felmintavételezés nélkül is
+    {
+        audioopt::AudioOptions p;
+        p.procRateLevel = 2;
+        p.upsampleRule = audioopt::UpsampleRule::Off;
+        const load::Snapshot hot{ 45, 25, 0 };
+        const auto a1 = load::advise(hot, load::Config{ 30.0, 20.0 }, p, 8, 44100);
+        const auto p1 = load::applyStep(p, Step::ProcLower, 44100);
+        const auto p0 = load::applyStep(p1, Step::ProcLower, 44100);
+        p.upsampleRule = audioopt::UpsampleRule::Double;
+        const auto a2 = load::advise(hot, load::Config{ 30.0, 20.0 }, p, 8, 88200);
+        p.procRateLevel = 0;
+        const auto a3 = load::advise(hot, load::Config{ 30.0, 20.0 }, p, 8, 88200);
+        CHECK(a1.step == Step::ProcLower && a2.step == Step::ProcLower && a3.step == Step::TwoThreads &&
+                  p1.procRateLevel == 1 && p0.procRateLevel == 0 && std::string(load::stepName(Step::ProcLower)) == "proc_lower",
+              "feldolgozási ráta: az első javaslat a szint csökkentése (176,4-192 → 88,2-96 → ki), utána a régi sorrend");
+    }
 }
 
 // ---------------------------------------------------------------- [8]

@@ -56,6 +56,35 @@ Az állapotsor mindig a **valódi** kimeneti mintavételt mutatja:
 - **Szobamérés:** a szobakorrekciós mérőjel mindig a megkerülő úton, felmintavételezés nélkül szól.
 - **Feldolgozás:** az átalakítás a dekóder-szálon, előre fut (a hangszálon nincs memóriafoglalás). Azonos forrásmintavételű egymást követő számoknál a lejátszás szünetmentesen, folytonos szűrőállapottal folytatódik.
 
+## A feldolgozás (DSP-lánc) mintavétele
+
+Ez **külön beállítás**, és nem a kimenetet (DAC) állítja. A teljes DSP-lánc (EQ, konvolver, szobakorrekció, crossfeed,
+basszus, Magic Touch) a kimenet rátájánál magasabb, **mindig egész arányú** rátán fut, utána a jel visszaalakul a kimenet
+rátájára. Helye: **Eszközök → Mintavételezés → Feldolgozás (DSP-lánc) mintavétele**.
+
+- **Szintek:** *Kikapcsolva* (a lánc a kimenet rátáján fut, mint eddig), *88,2 / 96 kHz* és *176,4 / 192 kHz*. A ráta
+  mindig a kimenet családjában marad: a 44,1 kHz-es anyag 88,2 / 176,4 kHz-en, a 48 kHz-es 96 / 192 kHz-en
+  dolgozik. Ha a kimenet már eléri a szintet (pl. egy 96 kHz-es fájl a 88,2 / 96-os szinten), nincs külön lépcső.
+- **Jelút:** forrás → (a választott szűrővel, egy lépésben) feldolgozási ráta → DSP-lánc → egész arányú
+  visszaalakítás (lineáris fázis, 0,95·Nyquistig sík, a záró sávban legalább ~140 dB) → limiter, hangerő, dither a kimenet
+  rátáján → DAC. A **limiter** tehát a DAC-ra menő jelet védi, a true-peak mérése ugyanaz, mint feldolgozási ráta nélkül.
+- **Késleltetés:** a visszaalakítás 44,1 kHz-es kimeneten kb. 4,6 ms. Ez a jelút-kijelzőn a DSP késleltetésében
+  szerepel.
+- **Decramp:** nem kell külön kikapcsolni. Az EQ belső túlmintavételezése a 44,1 kHz-hez viszonyít, így magasabb
+  feldolgozási rátán magától kisebb (88,2 kHz-en a ×2 → ×1, a ×4 → ×2). A tényleges szorzót az állapotsor kiírja.
+- **Konvolver / szobakorrekció:** az impulzusválasz betöltéskor a feldolgozási rátára alakul. A kernel ezzel k-szor
+  hosszabb, a számítás is több. Az átalakított IR szintje (az EasyEffects-szel azonos módon, arány-kompenzáció nélkül)
+  néhány dB-lel eltérhet az eredeti rátán mérttől. Ez nem új: a rendszer útján is így van, ha a gráf rátája eltér az
+  IR-étől.
+- **Hol hat:** a beépített lejátszó **kizárólagos** kimenetein (közvetlen ALSA, WASAPI exclusive, ASIO, macOS) és a
+  „Minden hang” **saját motoros** útján (Windows kábel-híd, PipeWire saját motor, macOS osztott út). Megosztott
+  kimeneten a lánc a rendszer útján fut, ilyenkor az állapotsor ezt kiírja. Az Equalizer APO-ra, a PipeWire saját
+  átalakítós módjára és a macOS normál útjára ez a beállítás egyelőre nem hat.
+- **Bitpontosság:** bekapcsolva a kimenet akkor sem bitpontos, ha a lánc átlátszó.
+- **Terhelés:** a lánc terhelése nagyjából k-szoros. A terhelés-tanácsadó első javaslata ilyenkor a szint csökkentése.
+  Raspberry Pi-n a 176,4 / 192 kHz-es szint konvolverrel valószínűleg sok.
+- **Váltás:** a szint lejátszás közben is váltható: a szám ugyanonnan, rövid csend után szól tovább.
+
 ## Licenc és forrásmegjelölés
 
 A felmintavételezést a **libsoxr** (0.1.3) könyvtár végzi, **LGPL-2.1+** licenc alatt. A forrás és a licencszöveg megtalálható a `third_party/soxr` mappában és a telepítőcsomagok licencfájljai között.

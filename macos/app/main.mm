@@ -193,7 +193,7 @@ struct Core {
                 playerDsp.setParams(current);
             }
             if (hasIr) {
-                engine.chain.submitIr(IrData(savedIr));
+                engine.submitIr(savedIr);
                 playerDsp.submitIr(IrData(savedIr));
             }
         }
@@ -380,7 +380,10 @@ struct Core {
                       "\"dspMs\":%.2f,\"totalMs\":%.1f,\"load\":%.1f,\"peak\":%.1f,\"overruns\":%u,\"transparent\":%s,"
                       "\"keepAwake\":false,\"playerRate\":%u,\"playerGain\":%.2f}",
                       q, reqBuf, bufMs, eqLat, limLat, convLat, dspMs, 2.0 * bufMs + dspMs, 100.0 * engine.dspLoad(),
-                      100.0 * engine.takeDspPeak(), engine.overruns(), !AetherChain::modifiesSignal(p) && !crossover ? "true" : "false",
+                      100.0 * engine.takeDspPeak(), engine.overruns(),
+                      // feldolgozási rátánál (k > 1) a jel P-re és vissza alakul: nem bitpontos
+                      !AetherChain::modifiesSignal(p) && !crossover && engine.liveProcRatio() == 1 &&
+                              !(filePlayer.hasTrack() && filePlayer.procRatio() > 1) ? "true" : "false",
                       filePlayer.streamRate(), filePlayer.hasTrack() ? filePlayer.currentGainDb() : 0.0f);
         const bool uActive = filePlayer.isUpsampleActive();
         const uint32_t uSrc = filePlayer.upsampleSrcRate();
@@ -392,35 +395,51 @@ struct Core {
         std::snprintf(ubuf, sizeof(ubuf),
                       ",\"upsample\":{\"active\":%s,\"srcRate\":%u,\"targetRate\":%u,\"actualDacRate\":%u,"
                       "\"resampleWarning\":%s,\"reason\":\"%s\",\"clippedSamples\":%llu,"
-                      "\"processedFrames\":%llu,\"delayMs\":%.2f}",
+                      "\"processedFrames\":%llu,\"delayMs\":%.2f",
                       uActive ? "true" : "false", uSrc, uTgt, uActual,
                       uResampleWarn ? "true" : "false", uReason.c_str(),
                       static_cast<unsigned long long>(filePlayer.upsampleClippedSamples()),
                       static_cast<unsigned long long>(filePlayer.upsampleProcessedFrames()),
                       filePlayer.upsampleDelayMs());
+        // Feldolgozási ráta (proc_rate.hpp): a lejátszó lánca P-n; a Decramp tényleges szorzója azon a rátán, ahol az
+        // EQ most dolgozik
+        const uint32_t pRatio = filePlayer.hasTrack() ? filePlayer.procRatio() : 1;
+        const uint32_t pRate = filePlayer.hasTrack() ? filePlayer.procRate() : 0;
+        const uint32_t pOut = filePlayer.streamRate();
+        const double pDecMs = (pRatio > 1 && pOut > 0)
+            ? 1000.0 * static_cast<double>(playerDsp.decimatorDelayFrames()) / pOut : 0.0;
+        const uint32_t eqRate = pRate > 0 ? pRate : static_cast<uint32_t>(sr);
+        const std::string procFields = procrate::statusJsonFields(
+            pRate, pRatio, filePlayer.procReason(), pDecMs, ee::Equalizer::decrampFactor(p.eqDecramp, eqRate)) + "}";
         const bool lActive = engine.liveUpsampleActive();
         const auto lSt = lActive ? engine.liveUpsampleStatus() : livebridge::BridgeStatus{};
         const char* lConv = lActive ? audioopt::upsampleConverterCode(lSt.engineType) : "none";
         const std::string lReason = engine.liveUpsampleReason();
-        char lbuf[384];
+        // a saját motoros osztott út feldolgozási rátával: a híd P-re alakít, a DAC O = P / k-n szól
+        const uint32_t lRatio = lActive ? engine.liveProcRatio() : 1;
+        const uint32_t lOut = lActive ? lSt.dstRate / lRatio : 0u;
+        const double lDecMs = (lRatio > 1 && lOut > 0) ? 1000.0 * static_cast<double>(engine.liveProcDelayFrames()) / lOut : 0.0;
+        char lbuf[512];
         std::snprintf(lbuf, sizeof(lbuf),
                       ",\"liveUpsample\":{\"active\":%s,\"ownEngine\":%s,\"engine\":%d,"
                       "\"srcRate\":%u,\"targetRate\":%u,\"actualDacRate\":%u,"
                       "\"latencyMs\":%.1f,\"driftPpm\":%.1f,\"underruns\":%llu,"
-                      "\"reason\":\"%s\",\"converter\":\"%s\"}",
+                      "\"reason\":\"%s\",\"converter\":\"%s\","
+                      "\"procRate\":%u,\"procRatio\":%u,\"decimatorDelayMs\":%.2f}",
                       lActive ? "true" : "false", lActive ? "true" : "false",
                       lActive ? lSt.engineType : 0,
                       lActive ? lSt.srcRate : 0u,
-                      lActive ? lSt.dstRate : 0u,
+                      lOut,
                       engine.sampleRate(),
-                      lActive ? lSt.latencyMs : 0.0,
+                      lActive ? lSt.latencyMs + lDecMs : 0.0,
                       lActive ? lSt.driftPpm : 0.0,
                       static_cast<unsigned long long>(lActive ? lSt.underruns : 0),
-                      jsonEscape(lReason).c_str(), lConv);
+                      jsonEscape(lReason).c_str(), lConv,
+                      lRatio > 1 ? lSt.dstRate : 0u, lRatio, lDecMs);
         audioopt::AudioOptions curOpts;
         { std::lock_guard<std::mutex> lk(audioMutex); curOpts = audioOpts; }
         const bool dspBypassed = engine.chain.dspBypassedForRate() || filePlayer.streamRate() > audioopt::kMaxDspRate;
-        return s + pb + ubuf + lbuf +
+        return s + pb + ubuf + procFields + lbuf +
                loadTracker.json(curOpts, uActive ? uTgt : uSrc, filePlayer.underruns(), dspBypassed,
                                 filePlayer.upsampleThreadsInUse(), filePlayer.dedicatedCoreApplied());
     }
@@ -650,7 +669,7 @@ struct Core {
     cb.setIr = [c](IrData&& ir) {
         if (!linux_store::saveIr(ir)) std::cerr << "[Konvolver] Figyelem: az IR nem menthető.\n";
         c->playerDsp.submitIr(IrData(ir));
-        c->engine.chain.submitIr(std::move(ir));
+        c->engine.submitIr(ir);
     };
     cb.getIr = [c]() { return c->engine.chain.irCopy(); };
     cb.loadLibraryIr = linux_store::loadLibraryIr;
