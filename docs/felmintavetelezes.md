@@ -73,9 +73,10 @@ rátájára. Helye: **Eszközök → Mintavételezés → Feldolgozás (DSP-lán
 - **Decramp:** nem kell külön kikapcsolni. Az EQ belső túlmintavételezése a 44,1 kHz-hez viszonyít, így magasabb
   feldolgozási rátán magától kisebb (88,2 kHz-en a ×2 → ×1, a ×4 → ×2). A tényleges szorzót az állapotsor kiírja.
 - **Konvolver / szobakorrekció:** az impulzusválasz betöltéskor a feldolgozási rátára alakul. A kernel ezzel k-szor
-  hosszabb, a számítás is több. Az átalakított IR szintje (az EasyEffects-szel azonos módon, arány-kompenzáció nélkül)
-  néhány dB-lel eltérhet az eredeti rátán mérttől. Ez nem új: a rendszer útján is így van, ha a gráf rátája eltér az
-  IR-étől.
+  hosszabb, a számítás is több. Az átalakítás arány-kompenzált: a szélesség és az autogain az IR saját rátáján számol, az
+  átalakított kernel szintje, frekvenciamenete és időzítése így bármilyen rátán ugyanaz. (A 3.0.6-ig a más rátára alakított
+  IR néhány dB-lel eltérő szinten és ~0,4 ms késéssel szólt; ez a rendszer útját is érintette, ha a gráf rátája eltért az
+  IR-étől.)
 - **Hol hat:** a beépített lejátszó **kizárólagos** kimenetein (közvetlen ALSA, WASAPI exclusive, ASIO, macOS) és a
   „Minden hang” **saját motoros** útján (Windows kábel-híd, PipeWire saját motor, macOS osztott út). Megosztott
   kimeneten a lánc a rendszer útján fut, ilyenkor az állapotsor ezt kiírja. Az Equalizer APO-ra, a PipeWire saját

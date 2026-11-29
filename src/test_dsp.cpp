@@ -282,6 +282,42 @@ static void testConvolver() {
     CHECK(kr.rate == 48000 && kr.left.size() > 5300 && kr.left == kr.right, "44,1 -> 48 kHz (SpeexDSP), monó -> sztereó: %zu minta",
           kr.left.size());
 
+    // Más rátára alakított kernel: a frekvenciamenet (szint) és az időzítés rátafüggetlen (arány-kompenzáció, a Speex
+    // késleltetése levágva), autogainnel és anélkül is
+    {
+        auto respDb = [](const std::vector<float>& h, double f, double sr) {
+            std::complex<double> acc(0, 0);
+            for (size_t i = 0; i < h.size(); ++i) acc += double(h[i]) * std::polar(1.0, -2 * kPi * f * i / sr);
+            return 20 * std::log10(std::max(std::abs(acc), 1e-30));
+        };
+        // bevágásmentes kernel (a menete sehol nem közelít a nullához), hogy a mérés a szintet mérje, ne a zajt
+        std::vector<float> sl(3000, 0.0f), sr(3000, 0.0f);
+        sl[10] = 0.6f; sl[300] = -0.2f; sl[1234] = 0.1f;
+        sr[20] = 0.5f; sr[700] = 0.15f;
+        double worst = 0.0;
+        bool timingOk = true;
+        for (bool ag : { false, true }) {
+            const ee::ConvKernel k48 = ee::prepareConvKernel(sl, sr, 48000, 48000, 100, ag);
+            for (uint32_t tr : { 96000u, 88200u, 192000u, 44100u }) {
+                const ee::ConvKernel kt = ee::prepareConvKernel(sl, sr, 48000, tr, 100, ag);
+                for (double f : { 100.0, 1000.0, 5000.0, 10000.0, 15000.0 }) {
+                    worst = std::max(worst, std::abs(respDb(kt.left, f, tr) - respDb(k48.left, f, 48000)));
+                    worst = std::max(worst, std::abs(respDb(kt.right, f, tr) - respDb(k48.right, f, 48000)));
+                }
+            }
+        }
+        std::vector<float> d(2000, 0.0f);
+        d[10] = 0.5f;
+        const ee::ConvKernel kd = ee::prepareConvKernel(d, {}, 48000, 96000, 100, false);
+        size_t pk = 0;
+        for (size_t i = 0; i < kd.left.size(); ++i) if (std::abs(kd.left[i]) > std::abs(kd.left[pk])) pk = i;
+        timingOk = (pk == 20) && kd.left.size() == 4000;
+        // (a maradék a SpeexDSP DESKTOP szűrő sávbeli hullámossága 15 kHz körül, a 44,1 kHz-es célnál a legnagyobb)
+        CHECK(worst < 0.2 && timingOk,
+              "más rátára alakított kernel: a sávbeli menet legfeljebb %.3f dB-lel tér el (< 0,2); a 48 kHz-es 10. minta "
+              "96 kHz-en a %zu. (várt 20), hossz %zu", worst, pk, kd.left.size());
+    }
+
     const size_t N = 24000;
     std::vector<float> xl(N), xr(N);
     for (auto& v : xl) v = nd(rng);
@@ -3300,11 +3336,10 @@ static void testProcRateChain() {
               pc.gainReductionDb());
     }
 
-    // PRC5: a konvolver a P rátán (a 48 kHz-es IR 96 kHz-re alakul, a háttérszál készíti), a kimenet O-n: a válasz helye
-    // egyezik a k = 1 úttal. A más rátára alakított IR szintje az EasyEffects-szel azonos módon arány-kompenzáció nélkül
-    // alakul (autogainnel is rátafüggő): ez a régi viselkedés, a rendszer útján is így van, ha a gráf rátája eltér az IR-étől.
+    // PRC5: a konvolver a P rátán (a 48 kHz-es IR 96 kHz-re alakul, a háttérszál készíti), a kimenet O-n: a válasz szintje
+    // és helye egyezik a k = 1 úttal (az IR-átalakítás arány-kompenzált, a késleltetése levágva).
     {
-        struct Resp { bool ok = false; size_t peak = 0; double energy = 0.0; float amp = 0.0f; };
+        struct Resp { bool ok = false; size_t peak = 0; double energy = 0.0; float amp = 0.0f; std::vector<float> out; };
         auto measure = [](uint32_t k) {
             Resp r;
             ProcRateChain pc;
@@ -3351,18 +3386,26 @@ static void testProcRateChain() {
             r.amp = out[r.peak];
             r.ok = idle && pc.convolverActive();
             if (k > 1) r.peak -= std::min(r.peak, pc.decimatorDelayFrames());
+            r.out = std::move(out);
             pc.stopWorker();
             return r;
         };
         const Resp a = measure(2), b = measure(1);
-        const double eDiff = 10 * std::log10(std::max(a.energy, 1e-30) / std::max(b.energy, 1e-30));
+        // a sávbeli szint (15 kHz-ig): a k = 2 út a 21-24 kHz-es sávot szándékosan levágja, ezért nem a teljes energiát
+        // hasonlítjuk, hanem az impulzusválasz menetét (a nagysága a decimátor késleltetésétől független)
+        auto bandDb = [](const std::vector<float>& h, double f) {
+            std::complex<double> acc(0, 0);
+            for (size_t i = 0; i < h.size(); ++i) acc += double(h[i]) * std::polar(1.0, -2 * kPi * f * i / 48000.0);
+            return 20 * std::log10(std::max(std::abs(acc), 1e-30));
+        };
+        double worst = 0.0;
+        for (double f : { 200.0, 1000.0, 4000.0, 10000.0, 15000.0 })
+            worst = std::max(worst, std::abs(bandDb(a.out, f) - bandDb(b.out, f)));
         const size_t pDiff = a.peak > b.peak ? a.peak - b.peak : b.peak - a.peak;
-        // A szint eltérése (eDiff) a meglévő, EasyEffects-szel azonos IR-átalakítás következménye (a kernel az átalakítás
-        // után normalizálódik, arány-kompenzáció nélkül); itt csak kiírjuk, nem a feldolgozási ráta hibája
-        CHECK(a.ok && b.ok && a.energy > 0.01 && b.energy > 0.01 && pDiff <= 48,
-              "PRC5: konvolver P-n: aktív, csúcs %zu vs %zu (a decimátor nélkül; eltérés %zu ≤ 48 minta: az IR átalakítójának "
-              "késleltetése); tájékoztató: energia %.3f vs %.3f (%.2f dB, az IR-átalakítás régi viselkedése)",
-              a.peak, b.peak, pDiff, a.energy, b.energy, eDiff);
+        CHECK(a.ok && b.ok && b.energy > 0.01 && worst < 0.1 && pDiff <= 1,
+              "PRC5: konvolver P-n (autogain): a sávbeli szint legfeljebb %.3f dB-lel tér el (< 0,1, 15 kHz-ig), csúcs %zu vs %zu "
+              "(a decimátor nélkül; eltérés %zu ≤ 1 minta)",
+              worst, a.peak, b.peak, pDiff);
     }
 }
 

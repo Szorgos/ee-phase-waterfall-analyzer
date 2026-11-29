@@ -36,7 +36,9 @@ std::mutex& fftwLock() {
 }
 
 std::vector<float> resampleChannel(const std::vector<float>& in, uint32_t inRate, uint32_t outRate) {
-    // EasyEffects Resampler: egyetlen speex_resampler_process_float hívás, a kimenet ceil(n * arány) hosszú
+    // Egyetlen speex_resampler_process_float hívás (mint az EasyEffects Resamplere), a kimenet ceil(n * arány) hosszú.
+    // Az átalakító saját késleltetését kiegyenlítjük: a bemenet végét a késleltetésnyi nullával kiürítjük, a kimenet
+    // elejéről a késleltetést levágjuk. Így a kernel nem csúszik el (a válasz nem késik ~0,4 ms-ot), és a vége sem marad le.
     int err = 0;
     SpeexResamplerState* st = speex_resampler_init(1, inRate, outRate, SPEEX_RESAMPLER_QUALITY_DESKTOP, &err);
     if (!st || err != RESAMPLER_ERR_SUCCESS) {
@@ -45,12 +47,18 @@ std::vector<float> resampleChannel(const std::vector<float>& in, uint32_t inRate
     }
     const double ratio = static_cast<double>(outRate) / static_cast<double>(inRate);
     const size_t expected = static_cast<size_t>(std::ceil(in.size() * ratio));
-    std::vector<float> out(expected);
-    spx_uint32_t inLen = static_cast<spx_uint32_t>(in.size());
-    spx_uint32_t outLen = static_cast<spx_uint32_t>(expected);
-    speex_resampler_process_float(st, 0, in.data(), &inLen, out.data(), &outLen);
+    const size_t inLat = static_cast<size_t>(std::max(0, speex_resampler_get_input_latency(st)));
+    const size_t outLat = static_cast<size_t>(std::max(0, speex_resampler_get_output_latency(st)));
+    std::vector<float> padded(in);
+    padded.resize(in.size() + inLat + 1, 0.0f);
+    std::vector<float> out(expected + outLat + 16);
+    spx_uint32_t inLen = static_cast<spx_uint32_t>(padded.size());
+    spx_uint32_t outLen = static_cast<spx_uint32_t>(out.size());
+    speex_resampler_process_float(st, 0, padded.data(), &inLen, out.data(), &outLen);
     out.resize(outLen);
     speex_resampler_destroy(st);
+    out.erase(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(std::min(outLat, out.size())));
+    out.resize(expected, 0.0f);
     return out;
 }
 
@@ -112,24 +120,9 @@ ConvKernel prepareConvKernel(const std::vector<float>& left, const std::vector<f
         if (k.rl.size() != k.left.size()) k.rl.resize(k.left.size(), 0.0f);
     }
 
-    // resampleKernel
-    if (targetRate != 0 && k.rate != targetRate) {
-        k.left = resampleChannel(k.left, k.rate, targetRate);
-        k.right = resampleChannel(k.right, k.rate, targetRate);
-        if (k.isTrueStereo()) {
-            k.lr = resampleChannel(k.lr, k.rate, targetRate);
-            k.rl = resampleChannel(k.rl, k.rate, targetRate);
-        }
-        k.rate = targetRate;
-        size_t n = std::min(k.left.size(), k.right.size());
-        if (k.isTrueStereo()) {
-            n = std::min(n, std::min(k.lr.size(), k.rl.size()));
-            k.lr.resize(n);
-            k.rl.resize(n);
-        }
-        k.left.resize(n);
-        k.right.resize(n);
-    }
+    // A szélesség és az autogain az IR saját rátáján számol, az átalakítás utánuk jön (lent). Így az átalakított kernel
+    // frekvenciamenete (és a szintje) ugyanaz, mint az eredeti rátán, bármilyen rátán fut a lánc (feldolgozási ráta, más
+    // gráf-ráta). Azonos rátánál a sorrend és az eredmény a régi (bitre azonos).
     if (!k.valid()) return k;
 
     // set_kernel_stereo_width: normál sztereó esetén
@@ -179,6 +172,30 @@ ConvKernel prepareConvKernel(const std::vector<float>& left, const std::vector<f
                 k.rl[i] *= gain;
             }
         }
+    }
+
+    // resampleKernel: a sávkorlátos átalakítás a kernel mintáit (a jel szintjét) őrzi meg, a sűrűbb mintázás miatt viszont
+    // a kernel erősítése targetRate / irRate-szeres lenne. Az irRate / targetRate szorzó ezt kiegyenlíti: a konvolúció
+    // hangereje és frekvenciamenete rátafüggetlen.
+    if (targetRate != 0 && k.rate != targetRate) {
+        const float scale = static_cast<float>(static_cast<double>(k.rate) / static_cast<double>(targetRate));
+        k.left = resampleChannel(k.left, k.rate, targetRate);
+        k.right = resampleChannel(k.right, k.rate, targetRate);
+        if (k.isTrueStereo()) {
+            k.lr = resampleChannel(k.lr, k.rate, targetRate);
+            k.rl = resampleChannel(k.rl, k.rate, targetRate);
+        }
+        k.rate = targetRate;
+        size_t n = std::min(k.left.size(), k.right.size());
+        if (k.isTrueStereo()) {
+            n = std::min(n, std::min(k.lr.size(), k.rl.size()));
+            k.lr.resize(n);
+            k.rl.resize(n);
+        }
+        k.left.resize(n);
+        k.right.resize(n);
+        for (auto* ch : { &k.left, &k.right, &k.lr, &k.rl })
+            for (float& v : *ch) v *= scale;
     }
     return k;
 }
