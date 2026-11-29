@@ -11,8 +11,11 @@
  *
  * Szigorú biztonsági szabályok:
  *  - Visszacsatolás-védelem: a rögzítési virtuális kábel és a kimeneti fizikai DAC azonosítója soha nem egyezhet.
- *  - Elsőbbség a beépített lejátszónak: amikor a FilePlayer számot nyit, a híd azonnal bezárja a DAC-kimenetet,
- *    és a lejátszás végén automatikusan visszaindul.
+ *  - Elsőbbség a beépített lejátszónak: amikor a FilePlayer számot nyit (vagy szünetből folytat), a híd azonnal
+ *    bezárja a DAC-kimenetet. Ha a lejátszó már nem szól (szünetel, véget ért, leállt), a híd kPlayerGrace múlva
+ *    visszaveszi a DAC-ot: előbb a lejátszó engedi el a kimenetét (releasePlayer), csak utána nyit a híd, így az
+ *    eszköz sosem nyílik meg kétszer.
+ *  - A kábel mintavétele: a híd a kábelt kCableRate-re állítja (win_cable_format.hpp), kikapcsoláskor visszaállítja.
  */
 #include <algorithm>
 #include <atomic>
@@ -35,6 +38,7 @@
 #include "player_output_win.hpp"
 #include "upsample_engine.hpp"
 #include "wasapi_loopback.hpp"
+#include "win_cable_format.hpp"
 #include "win_default_device.hpp"
 
 namespace ee_analyzer::win {
@@ -136,6 +140,23 @@ inline WinBridgeDevicePlan chooseWinBridgeDevices(const std::vector<WasapiEndpoi
     return plan;
 }
 
+/** A beépített lejátszó szünete / vége után ennyit vár a híd, mielőtt visszaveszi a DAC-ot (gyors szünet-folytatásnál ne váltogasson). */
+constexpr std::chrono::milliseconds kPlayerGrace{2000};
+/** A suspendForPlayer() jelzője legfeljebb eddig tartja vissza a hidat, ha a lejátszó közben nem szólalt meg (hibás nyitás). */
+constexpr std::chrono::milliseconds kPlayerSuspendTimeout{10000};
+
+/**
+ * Foglalja-e még a beépített lejátszó a DAC-ot (tiszta logika, platformfüggetlenül tesztelhető).
+ * playing: a lejátszó most szól; suspended / sinceSuspend: a lejátszó épp nyit (suspendForPlayer óta eltelt idő);
+ * everPlayed / sincePlaying: mikor szólt utoljára.
+ */
+inline bool playerHoldsDac(bool playing, bool suspended, std::chrono::steady_clock::duration sinceSuspend, bool everPlayed,
+                           std::chrono::steady_clock::duration sincePlaying) {
+    if (playing) return true;
+    if (suspended && sinceSuspend < kPlayerSuspendTimeout) return true;
+    return everPlayed && sincePlaying < kPlayerGrace;
+}
+
 class WinLiveBridge {
 public:
     WinLiveBridge()
@@ -152,18 +173,27 @@ public:
      * A megőrzött alapértelmezett-eszköz állapot fájlja (start() előtt). Ha az előző futás a kábelen hagyta a
      * rendszer kimenetét (összeomlás, kilőtt folyamat), a figyelőszál első köre visszaállítja, ha a híd most ki van kapcsolva.
      */
-    void setStateFile(const std::wstring& path) {
+    void setStateFile(const std::wstring& path, const std::wstring& cablePath = {}) {
         std::lock_guard<std::mutex> lk(mu_);
         if (started_) return;
         stateFile_ = path;
         defState_ = loadDefaultDeviceState(path);
+        syncRealOutputId();
+        // A kábel eredeti formátuma (ha az előző futás átállítva hagyta): kikapcsolt hídnál az első kör visszaállítja
+        cableStateFile_ = cablePath;
+        cableState_ = loadCableFormatState(cablePath);
     }
 
-    void start(player::ExclusiveDsp* dsp, std::function<bool()> isPlayerActive) {
+    /**
+     * isPlayerPlaying: szól-e most a beépített lejátszó. releasePlayer: a nem szóló (szünetelő / véget ért) lejátszó
+     * engedje el a kimenetét; true, ha a DAC szabad (nincs nyitott kimenete). A híd a DAC megnyitása előtt hívja.
+     */
+    void start(player::ExclusiveDsp* dsp, std::function<bool()> isPlayerPlaying, std::function<bool()> releasePlayer = {}) {
         std::lock_guard<std::mutex> lk(mu_);
         if (started_) return;
         dsp_ = dsp;
-        isPlayerActive_ = std::move(isPlayerActive);
+        isPlayerActive_ = std::move(isPlayerPlaying);
+        releasePlayer_ = std::move(releasePlayer);
         output_.setExclusiveDsp(dsp_);
         quit_ = false;
         started_ = true;
@@ -179,8 +209,10 @@ public:
         cv_.notify_all();
         if (watchThread_.joinable()) watchThread_.join();
         teardownPipeline();
-        // Kilépés: a rendszer kimenete visszaáll a valódi eszközre (különben a hang a kábelben elveszne)
+        // Kilépés: a rendszer kimenete visszaáll a valódi eszközre (különben a hang a kábelben elveszne), utána a kábel
+        // eredeti formátuma (ekkor már senki nem szól a kábelre, a váltás mást nem zavar)
         if (defState_.engaged) releaseDefault(WasapiLoopback::listRenderEndpoints());
+        releaseCable();
         std::lock_guard<std::mutex> lk(mu_);
         started_ = false;
     }
@@ -195,8 +227,12 @@ public:
         cv_.notify_all();
     }
 
-    /** Szinkron felfüggesztés, mielőtt a beépített lejátszó (FilePlayer) kinyitná a DAC-ot. */
+    /**
+     * Szinkron felfüggesztés, mielőtt a beépített lejátszó (FilePlayer) kinyitná a DAC-ot (megnyitás, szünetből
+     * folytatás). A jelző törlődik, amint a lejátszó szól (onnan az isPlayerPlaying dönt), vagy kPlayerSuspendTimeout után.
+     */
     void suspendForPlayer() {
+        suspendSince_.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
         suspendedForPlayer_.store(true, std::memory_order_release);
         std::lock_guard<std::mutex> plk(pipeMu_);
         teardownPipelineLocked();
@@ -220,6 +256,14 @@ public:
     std::wstring currentOutputId() const {
         std::lock_guard<std::mutex> lk(statusMu_);
         return currentOutId_;
+    }
+    /**
+     * A valódi DAC, amelyre a beépített lejátszónak szólnia kell, amíg a Windows kimenete a kábelen áll (különben a
+     * lejátszó az alapértelmezett eszközre, azaz a kábelbe szólna, némán). Üres: a híd nem állította át a kimenetet.
+     */
+    std::wstring playerDeviceId() const {
+        std::lock_guard<std::mutex> lk(statusMu_);
+        return realOutId_;
     }
 
     /** A telepített virtuális kábelek listája JSON-tömbként (caps.virtualCables). */
@@ -294,6 +338,23 @@ private:
         teardownPipelineLocked();
     }
 
+    /** Foglalja-e még a beépített lejátszó a DAC-ot (csak a figyelőszál hívja). */
+    bool playerHolds() {
+        const auto now = std::chrono::steady_clock::now();
+        const bool playing = isPlayerActive_ && isPlayerActive_();
+        if (playing) {
+            lastPlayerPlaying_ = now;
+            playerEverPlayed_ = true;
+            suspendedForPlayer_.store(false, std::memory_order_release);   // az átadás kész: innen a lejátszó állapota dönt
+        }
+        const bool suspended = suspendedForPlayer_.load(std::memory_order_acquire);
+        const auto since = now - std::chrono::steady_clock::time_point(
+                                     std::chrono::steady_clock::duration(suspendSince_.load(std::memory_order_relaxed)));
+        const bool holds = playerHoldsDac(playing, suspended, since, playerEverPlayed_, now - lastPlayerPlaying_);
+        if (suspended && !holds) suspendedForPlayer_.store(false, std::memory_order_release);   // a lejátszó nem szólalt meg
+        return holds;
+    }
+
     void setCurrentOutId(const std::wstring& id) {
         std::lock_guard<std::mutex> lk(statusMu_);
         currentOutId_ = id;
@@ -319,9 +380,70 @@ private:
         return nullptr;
     }
 
+    void syncRealOutputId() {
+        std::lock_guard<std::mutex> lk(statusMu_);
+        realOutId_ = defState_.engaged ? defState_.restoreId : std::wstring{};
+    }
+
     void persistDefaultState() {
+        syncRealOutputId();
         if (!saveDefaultDeviceState(stateFile_, defState_))
             std::cerr << "[Felmintavételezés/Win] Az eszközállapot nem menthető.\n";
+    }
+
+    void persistCableState() {
+        if (!cableStateFile_.empty() && !saveCableFormatState(cableStateFile_, cableState_))
+            std::cerr << "[Felmintavételezés/Win] A kábel formátumának állapota nem menthető.\n";
+    }
+
+    /**
+     * A kábel mintavétele kCableRate legyen (a loopback indítása előtt: a formátumváltás a kábel nyitott hangfolyamait
+     * érvényteleníti, ezért a kábel lehallgatása csak utána indulhat). Ilyenkor a programok még a valódi eszközre
+     * szólnak (a kábelre csak a híd sikeres indulása után áll át a rendszer), a váltás őket nem zavarja.
+     */
+    void applyCable(const WinBridgeDevicePlan& plan) {
+        if (cableState_.saved() && cableState_.cableId != plan.captureId) releaseCable();   // másik kábelre váltottak
+        if (cableFailId_ == plan.captureId) return;   // ezen a kábelen nem sikerült: a híd kikapcsolásáig nem próbáljuk újra
+        FormatBlob dev, mix;
+        if (!getCableFormats(plan.captureId, dev, mix)) {
+            cableFailId_ = plan.captureId;
+            std::cerr << "[Felmintavételezés/Win] A kábel (" << plan.captureName
+                      << ") formátuma nem olvasható; marad a Windows beállítása.\n";
+            return;
+        }
+        const uint32_t was = formatBlobRate(dev);
+        const auto a = planCableEngage(cableState_, plan.captureId, dev, mix, kCableRate);
+        if (a.stateChanged) persistCableState();
+        if (!a.set) return;
+        if (setCableFormats(plan.captureId, a.deviceFmt, a.mixFmt)) {
+            std::cout << "[Felmintavételezés/Win] A kábel (" << plan.captureName << ") mintavétele: " << was << " -> "
+                      << kCableRate << " Hz (a zene átalakítás nélkül érkezik a hídba).\n";
+            Sleep(100);   // a Windows hangmotorja újraindítja a végpontot
+            return;
+        }
+        cableFailId_ = plan.captureId;
+        std::cerr << "[Felmintavételezés/Win] A kábel (" << plan.captureName << ") nem állítható " << kCableRate
+                  << " Hz-re; marad " << was << " Hz (a Windows alakít át).\n";
+        // Semmi nem változott: ha a mostani formátum az eredeti, nincs mit visszaállítani
+        if (formatBlobRate(cableState_.deviceFmt) == was) {
+            cableState_ = CableFormatState{};
+            persistCableState();
+        }
+    }
+
+    /** A kábel eredeti formátuma vissza (kikapcsolás, kilépés, összeomlás utáni indulás kikapcsolt híddal). */
+    void releaseCable() {
+        if (!cableState_.saved()) return;
+        const std::wstring id = cableState_.cableId;
+        FormatBlob dev, mix;
+        if (!getCableFormats(id, dev, mix)) return;   // a kábel most nem érhető el: az állapot marad, később újra
+        const auto a = planCableRelease(cableState_, dev, kCableRate);
+        if (a.stateChanged) persistCableState();
+        if (!a.set) return;
+        if (setCableFormats(id, a.deviceFmt, a.mixFmt))
+            std::cout << "[Felmintavételezés/Win] A kábel mintavétele visszaállt: " << formatBlobRate(a.deviceFmt) << " Hz.\n";
+        else
+            std::cerr << "[Felmintavételezés/Win] A kábel eredeti formátuma nem állítható vissza.\n";
     }
 
     /** A rendszer kimenete a kábelre (a programok oda szólnak, a híd viszi a DAC-ra). */
@@ -446,6 +568,8 @@ private:
                 teardownPipeline();
                 busyLogged_ = false;
                 if (defState_.engaged) releaseDefault(WasapiLoopback::listRenderEndpoints());
+                releaseCable();
+                cableFailId_.clear();
                 setStatus("off", "", "", 0, 0);
                 continue;
             }
@@ -460,26 +584,27 @@ private:
                 continue;
             }
 
-            // A beépített lejátszó elsőbbsége: a DAC-ot elengedjük, a rendszer kimenete marad, ahol van
-            const bool playerBusy = suspendedForPlayer_.load(std::memory_order_acquire) ||
-                                    (isPlayerActive_ && isPlayerActive_());
-            if (playerBusy) {
+            // A beépített lejátszó elsőbbsége: amíg szól (vagy épp nyit, vagy kPlayerGrace-nél rövidebb ideje állt meg),
+            // a DAC az övé; a rendszer kimenete marad, ahol van. A szüneteltetett / véget ért szám nem tartja vissza a hidat.
+            if (playerHolds()) {
                 teardownPipeline();
                 setStatus("player_active", "", "", 0, 0);
                 continue;
             }
 
             std::lock_guard<std::mutex> plk(pipeMu_);
-            // Ha közben a lejátszó elindult, azonnal engedjük el
-            if (suspendedForPlayer_.load(std::memory_order_acquire) || (isPlayerActive_ && isPlayerActive_())) {
+            // Ha közben a lejátszó elindult, azonnal engedjük el. Különben a nem szóló lejátszó előbb elengedi a
+            // kimenetét (a pozíció megmarad), és csak utána nyit a híd: a DAC nem nyílik meg kétszer.
+            if (playerHolds() || (releasePlayer_ && !releasePlayer_())) {
                 teardownPipelineLocked();
                 setStatus("player_active", "", "", 0, 0);
                 continue;
             }
 
-            // 1. Virtuális kábel loopback indítása / átváltása
+            // 1. Virtuális kábel loopback indítása / átváltása (előtte a kábel mintavétele: kCableRate)
             if (!loopbackRunning_ || appliedCapId_ != plan.captureId) {
                 if (pipeRunning_) teardownPipelineLocked();
+                applyCable(plan);
                 loopback_.setTargetDeviceId(plan.captureId);
                 loopback_.setFrameCallback([this](const float* lr, size_t frames, uint32_t) {
                     if (active_.load(std::memory_order_relaxed)) bridge_.pushInput(lr, frames);
@@ -643,7 +768,11 @@ private:
     }
 
     player::ExclusiveDsp* dsp_ = nullptr;
-    std::function<bool()> isPlayerActive_;
+    std::function<bool()> isPlayerActive_;   // szól-e a beépített lejátszó
+    std::function<bool()> releasePlayer_;    // a nem szóló lejátszó engedje el a kimenetét (true: a DAC szabad)
+    std::chrono::steady_clock::time_point lastPlayerPlaying_{};   // csak a figyelőszál
+    bool playerEverPlayed_ = false;
+    std::atomic<std::chrono::steady_clock::rep> suspendSince_{0};
     WasapiLoopback loopback_;
     livebridge::LiveUpsampleBridge bridge_;
     player::BasicWinPlayerOutput<player::WasapiPlayerOutput> output_;
@@ -671,6 +800,10 @@ private:
     std::wstring stateFile_;
     DefaultDeviceState defState_;
     bool setDefaultFailLogged_ = false;
+    // A kábel formátuma (csak a figyelőszál, a leállítás és az indítás előtti setStateFile használja)
+    std::wstring cableStateFile_;
+    CableFormatState cableState_;
+    std::wstring cableFailId_;             // ezen a kábelen nem sikerült a formátumváltás (a kikapcsolásig nem próbáljuk újra)
     uint64_t optsGen_ = 0, failGen_ = 0;   // mu_ védi
     std::string failKey_;
     std::chrono::steady_clock::time_point failTime_{};
@@ -683,6 +816,7 @@ private:
     std::string lastReason_ = "off";
     std::string captureName_, outputName_;
     std::wstring currentOutId_;
+    std::wstring realOutId_;               // a megjegyzett valódi DAC, amíg a Windows kimenete a kábelen áll
     uint32_t lastSrcRate_ = 0, lastTargetRate_ = 0;
 };
 

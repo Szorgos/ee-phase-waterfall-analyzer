@@ -1000,17 +1000,20 @@ int main(int argc, char** argv) {
     // Windows rendszerhang-felmintavételező híd (virtuális kábel -> saját motor -> WASAPI Exclusive / ASIO)
     win::WinLiveBridge winLiveBridge;
     uint64_t liveBridgeReadPos = 0;
+    // A híd viszi-e most a hangot a DAC-ra: a szüneteltetett / véget ért helyi szám nem számít (a híd ilyenkor
+    // visszaveszi a DAC-ot), csak a ténylegesen szóló
+    auto bridgeOwnsDac = [&]() { return !filePlayer.isPlaying() && winLiveBridge.isActive(); };
     {
         auto basePull = cb.pullAudio;
         auto baseRate = cb.sampleRate;
         cb.pullAudio = [&, basePull](float* lr, size_t maxFrames) -> size_t {
-            if (!filePlayer.hasTrack() && winLiveBridge.isActive()) {
+            if (bridgeOwnsDac()) {
                 return readTapRing(playerDsp.tap(), liveBridgeReadPos, lr, maxFrames);
             }
             return basePull(lr, maxFrames);
         };
         cb.sampleRate = [&, baseRate]() -> double {
-            if (!filePlayer.hasTrack() && winLiveBridge.isActive()) {
+            if (bridgeOwnsDac()) {
                 const uint32_t r = winLiveBridge.actualRate();
                 if (r > 0) return static_cast<double>(r);
             }
@@ -1018,14 +1021,25 @@ int main(int argc, char** argv) {
         };
     }
     // A forrásválasztó tudja, mikor fut a híd: a DSP ilyenkor a motorban, a kábelen a plugin átenged (nincs kétszeres lánc)
-    sources.setBridgeActiveFn([&]() { return !filePlayer.hasTrack() && winLiveBridge.dspInEngine(); });
-    // A híd kizárólagos kimeneténél a Windows alapértelmezettje a virtuális kábel: a hangerő a valódi céleszközre menjen
-    playerDsp.setActiveDeviceFn([&]() { return !filePlayer.hasTrack() ? winLiveBridge.currentOutputId() : std::wstring{}; });
+    sources.setBridgeActiveFn([&]() { return !filePlayer.isPlaying() && winLiveBridge.dspInEngine(); });
+    // A valódi végpont, amelyen most a hang szól: a híd DAC-ja, a lejátszó céleszköze (amíg a Windows kimenete a
+    // kábelen áll, a lejátszó is a valódi DAC-ra szól), vagy üres = a rendszer alapértelmezettje
+    auto activeOutputId = [&]() -> std::wstring {
+        std::wstring id = winLiveBridge.currentOutputId();
+        if (id.empty() && filePlayer.hasTrack()) id = playerOut.wasapi().targetDeviceId();
+        return id;
+    };
+    // A híd kizárólagos kimeneténél a Windows alapértelmezettje a virtuális kábel: a hangerő a valódi céleszközre menjen.
+    // A PlayerDsp::prepare() a nyitás közben kérdezi (a lejátszó ekkor még nem „szól”): a híd, különben a lejátszó célja.
+    playerDsp.setActiveDeviceFn([&]() {
+        std::wstring id = winLiveBridge.currentOutputId();
+        return id.empty() ? playerOut.wasapi().targetDeviceId() : id;
+    });
     cb.setVolume = [&](double level, int mute) {
-        const bool bridgeExcl = !filePlayer.hasTrack() && winLiveBridge.dspInEngine();
+        const bool bridgeExcl = !filePlayer.isPlaying() && winLiveBridge.dspInEngine();
         const bool excl = playerOut.exclusiveActive() || bridgeExcl;
         if (excl && !playerDsp.hardwareVolume()) playerDsp.setVolume(level, mute);
-        else setEndpointVolume(level, mute, bridgeExcl ? winLiveBridge.currentOutputId() : std::wstring{});
+        else setEndpointVolume(level, mute, activeOutputId());
     };
     // Zenetár (2.x): a mentett zenei mappák (%APPDATA%\Aqulify\library.json), különben a Zene mappa
     library::MusicLibrary musicLibrary;
@@ -1053,7 +1067,7 @@ int main(int argc, char** argv) {
             } else {
                 ok = musicLibrary.trackPath(id, path);
             }
-            if (!ok && !filePlayer.hasTrack()) winLiveBridge.resumeAfterPlayer();
+            if (!ok && !filePlayer.isPlaying()) winLiveBridge.resumeAfterPlayer();
             return ok;
         },
         [](const std::string& doc) {
@@ -1080,7 +1094,8 @@ int main(int argc, char** argv) {
     cb.mediaCommand = [&](const std::string& action, double value) {
         if (mediaUsePlayer(mediaSession.snapshot())) {
             playQueue.command(action, value);
-            if (action == "stop" || !filePlayer.hasTrack()) winLiveBridge.resumeAfterPlayer();
+            // Szünet / leállás: a híd (kPlayerGrace múlva) visszaveheti a DAC-ot
+            if (action == "stop" || !filePlayer.isPlaying()) winLiveBridge.resumeAfterPlayer();
         } else {
             mediaSession.command(action == "stop" ? "pause" : action, value);   // más lejátszót csak szüneteltetünk
         }
@@ -1154,12 +1169,11 @@ int main(int argc, char** argv) {
     };
     cb.statusFields = [&]() {
         std::string s = sources.statusFields() + updater.statusJson();
-        const bool bridgeExcl = !filePlayer.hasTrack() && winLiveBridge.dspInEngine();
+        const bool bridgeExcl = !filePlayer.isPlaying() && winLiveBridge.dspInEngine();
         const bool excl = playerOut.exclusiveActive();
         const bool dop = playerOut.dopActive() || filePlayer.isDopActive();
         const bool digitalVolume = (excl || bridgeExcl) && !dop && !playerDsp.hardwareVolume();
-        s += digitalVolume ? playerDsp.volumeJson()
-                           : endpointVolumeJson(bridgeExcl ? winLiveBridge.currentOutputId() : std::wstring{});
+        s += digitalVolume ? playerDsp.volumeJson() : endpointVolumeJson(activeOutputId());
         {
             const bool uActive = filePlayer.isUpsampleActive();
             const uint32_t uSrc = filePlayer.upsampleSrcRate();
@@ -1180,7 +1194,8 @@ int main(int argc, char** argv) {
             s += ubuf;
             s += winLiveBridge.statusJson();
         }
-        if (!filePlayer.hasTrack()) return s;
+        // Elengedett kimenetű (szünetelő, a DAC-ot a hídnak átadott) számnál a jelút a hídé
+        if (!filePlayer.hasTrack() || filePlayer.outputReleased()) return s;
         // A jelút (Hangkimenet, haladó): megosztott módban a Windows hangmotorja keveri a jelet (nem bitpontos);
         // kizárólagos módban bitpontos, ha sem a lánc, sem a ReplayGain, sem a hangerő, sem a formátum nem változtat rajta
         const uint32_t rate = filePlayer.streamRate();
@@ -1228,6 +1243,11 @@ int main(int argc, char** argv) {
     filePlayer.setBeforePlayCallback([&]() {
         radioCtl.cancelPendingIfExternal();
         mediaSession.pauseAllPlaying();
+        // A rendszerhang-híd a lejátszó nyitása (vagy szünetből folytatása) előtt engedi el a DAC-ot: az eszköz nem
+        // nyílik meg kétszer, és a külső lejátszó már áll, így a híd csendben zár (nincs kattanás). Amíg a Windows
+        // kimenete a kábelen áll, a lejátszó a híd valódi DAC-jára szól (különben a kábelbe, némán).
+        winLiveBridge.suspendForPlayer();
+        playerOut.wasapi().setTargetDeviceId(winLiveBridge.playerDeviceId());
     });
     // UPnP / DLNA lejátszó (upnp_bridge.hpp): a telefonos vezérlők (BubbleUPnP, mconnect, foobar2000, …) a beépített
     // lejátszón át, a teljes láncon (kizárólagos WASAPI / ASIO, DoP / natív DSD). Alapból ki (audio.json).
@@ -1305,8 +1325,13 @@ int main(int argc, char** argv) {
         winLiveBridge.setOptions(audioOpts);
         upnpService.apply(audioOpts.upnp, audioOpts.upnpName, audioOpts.upnpFixedVolume, audioOpts.upnpAllow);
         // Ha az előző futás a virtuális kábelen hagyta a Windows hangkimenetét, innen tudja, mire állítsa vissza
-        winLiveBridge.setStateFile(userFilePath(L"system_audio_device.txt", true));
-        winLiveBridge.start(&playerDsp, [&]() { return filePlayer.hasTrack(); });
+        // (és a virtuális kábel eredeti formátumát, ha a híd 44,1 kHz-re állítva hagyta)
+        winLiveBridge.setStateFile(userFilePath(L"system_audio_device.txt", true),
+                                   userFilePath(L"system_audio_cable_format.txt", true));
+        // A híd csak a ténylegesen szóló helyi számnak enged; a szünetelő / véget ért szám a DAC megnyitása előtt
+        // elengedi a kimenetét (a hely megmarad, a folytatás újranyitja)
+        winLiveBridge.start(&playerDsp, [&]() { return filePlayer.isPlaying(); },
+                            [&]() { return filePlayer.releaseOutput(); });
         playerOut.setExclusive(audioOpts.exclusive);
         playerOut.setAsio(audioOpts.asio, audioOpts.asioDriver);
         // natív DSD: kizárólagos WASAPI-n (DoP) vagy ASIO-n (natív DSD, ha a meghajtó tudja; különben DoP)
@@ -1516,7 +1541,7 @@ int main(int argc, char** argv) {
         const bool excl = playerOut.exclusiveActive();
         const bool dopOn = playerOut.dopActive() || filePlayer.isDopActive();
         std::string path;
-        if (!filePlayer.hasTrack()) path = "Windows audio (Equalizer APO path)";
+        if (!filePlayer.hasTrack() || filePlayer.outputReleased()) path = "Windows audio (Equalizer APO path)";
         else if (dopOn) path = std::string(o.asio ? "ASIO" : "exclusive WASAPI") + ", DSD" + std::to_string(filePlayer.dopDsdRate() / 44100);
         else path = "PCM " + std::to_string(filePlayer.streamRate()) + " Hz, " + (excl ? (o.asio ? "ASIO" : "exclusive WASAPI") : "shared WASAPI");
         char buf[384];

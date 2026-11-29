@@ -682,6 +682,114 @@ int main() {
               "kikapcsolt állapot: a fájl törölve");
     }
 
+    std::printf("\n[15] Rendszerhang-híd: a virtuális kábel mintavétele (44,1 kHz) és az eredeti visszaállítása\n");
+    {
+        using win::FormatBlob;
+        // A VB-Cable gyári formátuma: WAVEFORMATEXTENSIBLE, 48 kHz, 24 bit 32 bites tárolóban, 16 csatorna
+        // (eszközformátum), illetve 32 bit float (keverési formátum)
+        auto makeFmt = [](uint32_t rate, uint16_t ch, uint16_t bits, bool isFloat) {
+            WAVEFORMATEXTENSIBLE w{};
+            w.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+            w.Format.nChannels = ch;
+            w.Format.nSamplesPerSec = rate;
+            w.Format.wBitsPerSample = bits;
+            w.Format.nBlockAlign = static_cast<WORD>(ch * bits / 8);
+            w.Format.nAvgBytesPerSec = rate * w.Format.nBlockAlign;
+            w.Format.cbSize = 22;
+            w.Samples.wValidBitsPerSample = isFloat ? 32 : 24;
+            w.dwChannelMask = 0;
+            w.SubFormat = isFloat ? win::kSubtypeFloat : win::kSubtypePcm;
+            const auto* p = reinterpret_cast<const uint8_t*>(&w);
+            return FormatBlob(p, p + sizeof(WAVEFORMATEX) + 22);
+        };
+        const FormatBlob dev48 = makeFmt(48000, 16, 32, false), mix48 = makeFmt(48000, 16, 32, true);
+        CHECK(sizeof(WAVEFORMATEX) == 18 && dev48.size() == 40 && win::formatBlobRate(dev48) == 48000,
+              "a formátum bájtjai (40 bájt, 48 kHz)");
+        const FormatBlob dev44 = win::formatWithRate(dev48, 44100);
+        WAVEFORMATEXTENSIBLE back{};
+        std::memcpy(&back, dev44.data(), dev44.size());
+        CHECK(back.Format.nSamplesPerSec == 44100 && back.Format.nAvgBytesPerSec == 44100u * 64 &&
+                  back.Format.nChannels == 16 && back.Format.wBitsPerSample == 32 && back.Samples.wValidBitsPerSample == 24 &&
+                  std::memcmp(&back.SubFormat, &win::kSubtypePcm, sizeof(GUID)) == 0,
+              "csak a mintavétel változik (16 csatorna, 24/32 bit PCM marad, bájtráta újraszámolva)");
+        CHECK(win::formatWithRate(FormatBlob(10, 0), 44100).empty() && win::formatWithRate(dev48, 0).empty(),
+              "értelmezhetetlen formátumból nem lesz beírandó");
+        CHECK(win::formatBlobFromHex(win::formatBlobToHex(mix48)) == mix48 && win::formatBlobFromHex("zz").empty() &&
+                  win::formatBlobFromHex("abc").empty(),
+              "hexa oda-vissza; hibás szöveg elvetve");
+
+        // Bekapcsolás: 48 kHz-es kábel -> 44,1, az eredeti megjegyezve
+        win::CableFormatState st;
+        auto a = win::planCableEngage(st, L"vb", dev48, mix48, win::kCableRate);
+        CHECK(a.set && win::formatBlobRate(a.deviceFmt) == 44100 && win::formatBlobRate(a.mixFmt) == 44100 &&
+                  a.stateChanged && st.saved() && st.deviceFmt == dev48 && st.mixFmt == mix48,
+              "bekapcsolás: a kábel 44,1 kHz-re, az eredeti (48 kHz) megjegyezve");
+        // Már 44,1 kHz-en (pl. összeomlás után a fájlból visszatöltve): nincs teendő, az eredeti nem íródik felül
+        const FormatBlob mix44 = win::formatWithRate(mix48, 44100);
+        a = win::planCableEngage(st, L"vb", dev44, mix44, win::kCableRate);
+        CHECK(!a.set && !a.stateChanged && st.deviceFmt == dev48, "már 44,1 kHz: nincs teendő, az eredeti 48 kHz marad");
+        // Kikapcsolás: vissza 48 kHz-re
+        a = win::planCableRelease(st, dev44, win::kCableRate);
+        CHECK(a.set && a.deviceFmt == dev48 && a.mixFmt == mix48 && !st.saved() && a.stateChanged,
+              "kikapcsolás: az eredeti formátum vissza, az állapot törölve");
+        a = win::planCableRelease(st, dev44, win::kCableRate);
+        CHECK(!a.set && !a.stateChanged, "nem mi állítottuk át: nem nyúlunk hozzá");
+        // A felhasználó közben maga választott formátumot (96 kHz): azt nem írjuk felül
+        win::CableFormatState st2;
+        win::planCableEngage(st2, L"vb", dev48, mix48, win::kCableRate);
+        a = win::planCableRelease(st2, win::formatWithRate(dev48, 96000), win::kCableRate);
+        CHECK(!a.set && !st2.saved(), "kézzel átállított kábel: nem írjuk vissza");
+        // Eleve 44,1 kHz-es kábel: nincs teendő, és nincs mit visszaállítani
+        win::CableFormatState st3;
+        a = win::planCableEngage(st3, L"vb", dev44, mix44, win::kCableRate);
+        CHECK(!a.set && !st3.saved(), "eleve 44,1 kHz: nem nyúlunk a kábelhez");
+        // Keverési formátum nélkül is megy (az eszközformátum kerül mindkét helyre)
+        win::CableFormatState st4;
+        a = win::planCableEngage(st4, L"vb", dev48, FormatBlob{}, win::kCableRate);
+        CHECK(a.set && a.mixFmt.empty() && st4.saved(), "keverési formátum nélkül: csak az eszközformátum");
+
+        // Megőrzés fájlban
+        wchar_t tmp[MAX_PATH];
+        GetTempPathW(MAX_PATH, tmp);
+        const std::wstring path = std::wstring(tmp) + L"aq_test_cable_format.txt";
+        win::CableFormatState s5;
+        s5.cableId = L"{0.0.0.00000000}.{vb-16ch}";
+        s5.deviceFmt = dev48;
+        s5.mixFmt = mix48;
+        CHECK(win::saveCableFormatState(path, s5), "állapot mentve");
+        const auto l5 = win::loadCableFormatState(path);
+        CHECK(l5.saved() && l5.cableId == s5.cableId && l5.deviceFmt == dev48 && l5.mixFmt == mix48, "állapot visszaolvasva");
+        CHECK(win::saveCableFormatState(path, win::CableFormatState{}) && !win::loadCableFormatState(path).saved(),
+              "visszaállított állapot: a fájl törölve");
+        // A gép valódi virtuális kábelei: a formátum olvasható-e (csak kiírás, nem írunk a kábelre)
+        for (const auto& d : win::WasapiLoopback::listRenderEndpoints()) {
+            if (!d.isVirtual) continue;
+            FormatBlob dv, mx;
+            const bool ok = win::getCableFormats(d.id, dv, mx);
+            std::printf("         %-60s %s %u Hz (keverés: %u Hz)\n", d.name.c_str(), ok ? "olvasható," : "nem olvasható",
+                        win::formatBlobRate(dv), win::formatBlobRate(mx));
+        }
+    }
+
+    std::printf("\n[16] Rendszerhang-híd: a beépített lejátszó elsőbbsége (csak a szóló szám tartja a DAC-ot)\n");
+    {
+        using std::chrono::milliseconds;
+        using std::chrono::seconds;
+        const auto never = std::chrono::steady_clock::duration::max();
+        CHECK(win::playerHoldsDac(true, false, never, true, milliseconds(0)), "szóló szám: a DAC a lejátszóé");
+        CHECK(!win::playerHoldsDac(false, false, never, false, never), "nincs lejátszás: a híd viheti");
+        CHECK(win::playerHoldsDac(false, false, never, true, milliseconds(500)),
+              "épp most állt meg (türelmi idő): a lejátszó tartja (gyors szünet-folytatásnál nincs váltogatás)");
+        CHECK(!win::playerHoldsDac(false, false, never, true, seconds(3)),
+              "szünetel / véget ért (%lld ms után): a híd visszaveszi a DAC-ot",
+              static_cast<long long>(win::kPlayerGrace.count()));
+        CHECK(win::playerHoldsDac(false, true, milliseconds(300), true, seconds(30)),
+              "a lejátszó épp nyit (suspendForPlayer): a híd nem nyit közbe");
+        CHECK(!win::playerHoldsDac(false, true, seconds(11), true, seconds(30)),
+              "a nyitás nem sikerült, a lejátszó nem szólalt meg: %lld s után a híd újraindul",
+              static_cast<long long>(std::chrono::duration_cast<seconds>(win::kPlayerSuspendTimeout).count()));
+    }
+
     std::printf("\n%s (%d hiba, %d rendben)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail, g_ok);
     return g_fail ? 1 : 0;
 }

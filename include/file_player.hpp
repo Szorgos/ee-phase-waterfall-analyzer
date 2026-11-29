@@ -142,6 +142,15 @@ public:
 
     bool hasTrack() const { return state_.load() != State::Idle; }
     bool isPlaying() const { return state_.load() == State::Playing; }
+    /**
+     * A kimenet elengedése szünetelő vagy véget ért számnál: a szám és a hallott hely megmarad, de a hangeszköz
+     * bezárul, így más (pl. a Windowsos rendszerhang-híd) kizárólagosan megnyithatja ugyanazt a DAC-ot. A play()
+     * újranyitja (kizárólagos módban a megszokott rövid csenddel). true: nincs nyitott kimenet (üres lejátszónál is);
+     * false: a lejátszó szól, a kimenet marad.
+     */
+    bool releaseOutput();
+    /** A kimenet el van engedve (releaseOutput), a szám a play()-re nyitja újra. */
+    bool outputReleased() const { return outputReleased_.load(); }
     State state() const { return state_.load(); }
     double position() const;
     double duration() const;
@@ -232,6 +241,10 @@ private:
     void reopenAudible(bool dsdOnly);
     /** A következő open() új hangfolyamot nyit (nem csak a számot cseréli) – a reopenOutput() kéri. */
     std::atomic<bool> forceNewStream_{false};
+    /** A kimenet el van engedve (releaseOutput); a play() a reopenReleasedLocked()-dal nyitja újra. */
+    std::atomic<bool> outputReleased_{false};
+    /** Az elengedett kimenet újranyitása a mostani mintavétellel; false: nem nyílt meg (a lejátszó leáll). */
+    bool reopenReleasedLocked();
     /** Egy szám az idővonalon (az idővonal a tekerés / megnyitás óta folyamatos, az első szám kereteiben indul). */
     /** Az előbetöltött fájl ideiglenes másolata (megszűnéskor törlődik). */
     struct TempCopy {
