@@ -1077,9 +1077,17 @@ int main(int argc, char* argv[]) {
     // Okos listák (3c2): az alaplisták az első induláskor, a felület nyelvén; a napló a sor mérőjéből
     playQueue.setPlayedCallback([&](const std::string& id) { playStats.record(id); });
     playlists.seedOnce(library::defaultSmartLists(aq_i18n::code() == "hu"));
-    cb.mediaJson = [&]() { return filePlayer.hasTrack() ? media::toJson(playQueue.mediaInfo()) : mediaSession.json(); };
+    // „Most szól”: a szüneteltetett / véget ért helyi szám nem takarja el a közben szóló másik lejátszót (pl. TIDAL)
+    media::SourcePicker mediaPick;
+    auto mediaUsePlayer = [&](const media::Info& ext) {
+        return mediaPick.usePlayer(filePlayer.hasTrack(), filePlayer.isPlaying(), ext.available, ext.playing);
+    };
+    cb.mediaJson = [&]() {
+        const media::Info ext = mediaSession.snapshot();
+        return mediaUsePlayer(ext) ? media::toJson(playQueue.mediaInfo()) : media::toJson(ext);
+    };
     cb.mediaCommand = [&](const std::string& action, double value) {
-        if (filePlayer.hasTrack()) playQueue.command(action, value);
+        if (mediaUsePlayer(mediaSession.snapshot())) playQueue.command(action, value);
         else mediaSession.command(action == "stop" ? "pause" : action, value);   // más lejátszót csak szüneteltetünk
     };
     cb.mediaArt = [&](const std::string& id, std::string& mime, std::string& bytes, std::string& url) {
@@ -1331,7 +1339,8 @@ int main(int argc, char* argv[]) {
     audioOpts.upnpAllow = savedAudio.upnpAllow;
     upnp::UpnpService upnpService(filePlayer, playQueue, cb.setVolume, cb.getVolume);
     cb.mediaJson = [&]() {
-        if (!filePlayer.hasTrack()) return mediaSession.json();
+        const media::Info ext = mediaSession.snapshot();
+        if (!mediaUsePlayer(ext)) return media::toJson(ext);
         media::Info m = playQueue.mediaInfo();
         upnpService.patchInfo(m);
         return media::toJson(m);

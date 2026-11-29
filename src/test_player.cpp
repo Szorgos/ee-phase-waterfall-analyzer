@@ -387,6 +387,20 @@ static void testPlayer() {
         CHECK(fi.fmtBits == 32 && fi.fmtRate == sr && fi.fmtDsd == 0 &&
                   fj.find("\"fmt\":{\"bits\":32,\"rate\":" + std::to_string(sr) + ",\"dsd\":0}") != std::string::npos,
               "a most szól üzenet a forrás formátumát tartalmazza (bits %u, rate %u)", fi.fmtBits, fi.fmtRate);
+        CHECK(p.isPlaying() && p.hasTrack(), "lejátszás közben isPlaying() igaz");
+    }
+    {
+        // „Most szól” forrásválasztás: a szüneteltetett / véget ért helyi szám nem takarhatja el a szóló TIDAL-t
+        media::SourcePicker sp;
+        CHECK(!sp.usePlayer(false, false, true, true) && !sp.usePlayer(false, false, false, false),
+              "forrásválasztás: üres beépített lejátszónál a másik lejátszó látszik");
+        CHECK(sp.usePlayer(true, true, true, true), "forrásválasztás: a szóló beépített lejátszó van elöl, akkor is, ha más is szól");
+        CHECK(sp.usePlayer(true, false, true, false), "forrásválasztás: szünetel a helyi, más sem szól -> marad a helyi");
+        CHECK(!sp.usePlayer(true, false, true, true), "forrásválasztás: szünetel a helyi, a TIDAL szól -> a TIDAL látszik");
+        CHECK(!sp.usePlayer(true, false, true, false), "forrásválasztás: a TIDAL-t szüneteltetve is a TIDAL marad elöl");
+        CHECK(sp.usePlayer(true, false, false, false), "forrásválasztás: ha a TIDAL bezárul, a helyi szám látszik újra");
+        CHECK(!sp.usePlayer(true, false, true, true) && sp.usePlayer(true, true, true, false) && sp.usePlayer(true, false, true, false),
+              "forrásválasztás: a helyi lejátszás újraindítása visszaveszi az elsőbbséget");
     }
 
     // fél másodperc: bitpontosan a forrás

@@ -141,6 +141,7 @@ public:
     void command(const std::string& action, double value);
 
     bool hasTrack() const { return state_.load() != State::Idle; }
+    bool isPlaying() const { return state_.load() == State::Playing; }
     State state() const { return state_.load(); }
     double position() const;
     double duration() const;
