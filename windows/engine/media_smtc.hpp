@@ -312,9 +312,22 @@ private:
         return SUCCEEDED(manager_->GetCurrentSession(out.put())) && out;
     }
 
-    void readArt(smtc::IMediaProperties* props, const std::string& artId) {
-        if (artId == loadedArt_) return;
-        loadedArt_ = artId;
+    /**
+     * A borító beolvasása. Számváltáskor sok lejátszó (pl. a TIDAL) előbb a címet frissíti, és csak kicsit később a
+     * képet: az első olvasás ilyenkor még az előző szám borítóját adja. Ezért a címváltás után kArtRetry ideig minden
+     * frissítéskor újraolvassuk, és a borító azonosítójába a kép tartalma is belekerül (refresh), így a felület az új
+     * képet magától lekéri.
+     */
+    static constexpr std::chrono::seconds kArtRetry{ 8 };
+    void readArt(smtc::IMediaProperties* props, const std::string& metaId) {
+        const auto now = std::chrono::steady_clock::now();
+        const bool changed = metaId != loadedArt_;
+        if (changed) {
+            loadedArt_ = metaId;
+            artRetryUntil_ = now + kArtRetry;
+        } else if (now > artRetryUntil_) {
+            return;
+        }
         std::string bytes, mime;
         smtc::Ref<smtc::IStreamReference> ref;
         if (api_.CreateStreamOverRandomAccessStream && SUCCEEDED(props->get_Thumbnail(ref.put())) && ref) {
@@ -334,6 +347,8 @@ private:
         if (!bytes.empty())
             mime = static_cast<unsigned char>(bytes[0]) == 0x89 ? "image/png" : bytes.compare(0, 4, "RIFF") == 0 ? "image/webp" : "image/jpeg";
         std::lock_guard<std::mutex> lk(mutex_);
+        if (!changed && (bytes.empty() || bytes == artBytes_)) return;   // újraolvasáskor csak a valódi változás számít
+        artKey_ = bytes.empty() ? std::string() : hashId(bytes);
         artBytes_ = std::move(bytes);
         artMime_ = mime;
     }
@@ -401,6 +416,7 @@ private:
         }
         std::lock_guard<std::mutex> lk(mutex_);
         if (artBytes_.empty()) m.artId.clear();
+        else if (!m.artId.empty()) m.artId = hashId(m.artId + "\n" + artKey_);   // új kép = új azonosító
         info_ = m;
     }
 
@@ -500,6 +516,7 @@ private:
     smtc::Ref<smtc::IManager> manager_;
     smtc::Ref<smtc::ISession> session_;
     std::string lastActive_, lastActiveCandidate_, loadedArt_;
+    std::chrono::steady_clock::time_point artRetryUntil_{};
 
     std::atomic<bool> running_{false};
     std::atomic<bool> apiFailed_{false};
@@ -507,7 +524,7 @@ private:
     std::thread thread_;
     mutable std::mutex mutex_;
     Info info_;
-    std::string artBytes_, artMime_;
+    std::string artBytes_, artMime_, artKey_;
     std::vector<std::pair<std::string, double>> pending_;
     std::mutex pauseMu_;
     std::condition_variable pauseCv_;
