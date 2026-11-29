@@ -386,6 +386,14 @@ public:
         stopLocked();
     }
 
+    /**
+     * A bemenet forrása cserélődik ugyanazon a rátán (pl. a Windowsos híd loopback ↔ a kábel rögzítő oldala): a csere
+     * alatt rövid ideig nem jön bemenet. A kimenet ilyenkor újra kivárja az előtöltést (addig csendet ad), így a rés
+     * után nem fut tartósan üres pufferrel (folyamatos alulcsordulás, recsegés). A gyűrűk, a szűrő és a drift-szabályzó
+     * állapota marad; bármely szálról hívható.
+     */
+    void reprime() { prefilled_.store(false, std::memory_order_release); }
+
     bool isConfigured() const { return configured_.load(std::memory_order_acquire); }
     bool isRunning() const { return running_.load(std::memory_order_acquire); }
     uint32_t srcRate() const { return statusSrcRate_.load(std::memory_order_relaxed); }

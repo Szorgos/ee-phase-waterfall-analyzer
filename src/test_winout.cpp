@@ -831,15 +831,28 @@ int main() {
         CHECK(win::pickFollowRate({ 44100, 48000, 96000 }) == 0 && win::pickFollowRate({}) == 0,
               "több vagy nincs: a forrás rátája nem ismert (megosztott rögzítés)");
 
+        // A visszaváltás valódi időhöz kötött (a figyelőszál 1 s-nál sűrűbben is ébredhet): sok gyors kör sem vált vissza
+        using std::chrono::milliseconds;
+        const auto t0 = std::chrono::steady_clock::time_point{} + std::chrono::hours(1);
         win::SourceFollowState fs;
-        CHECK(!win::updateSourceFollow(fs, false), "szabad kábel: loopback");
-        CHECK(win::updateSourceFollow(fs, true), "kizárólagosan foglalt: a rögzítő oldal");
-        CHECK(win::updateSourceFollow(fs, false) && win::updateSourceFollow(fs, false),
-              "számváltáskor rövid ideig szabad: marad a rögzítő oldal (nincs ide-oda váltás)");
-        CHECK(!win::updateSourceFollow(fs, false), "%d szabad kör után vissza a loopbackre", win::kFollowReleaseRounds);
-        CHECK(win::updateSourceFollow(fs, true) && win::updateSourceFollow(fs, false) && win::updateSourceFollow(fs, true) &&
-                  win::updateSourceFollow(fs, false) && win::updateSourceFollow(fs, false),
-              "a foglaltság a számlálót nullázza");
+        CHECK(!win::updateSourceFollow(fs, false, t0), "szabad kábel: loopback");
+        CHECK(win::updateSourceFollow(fs, true, t0), "kizárólagosan foglalt: a rögzítő oldal");
+        bool stayed = true;
+        for (int i = 1; i <= 40; ++i) stayed = win::updateSourceFollow(fs, false, t0 + milliseconds(100 * i)) && stayed;
+        CHECK(stayed, "számváltáskor 4 s-ig szabad, 40 gyors körben: marad a rögzítő oldal (nincs ide-oda váltás)");
+        CHECK(win::updateSourceFollow(fs, false, t0 + milliseconds(5050)), "4,95 s szabad idő még kevés");
+        CHECK(!win::updateSourceFollow(fs, false, t0 + milliseconds(5200)),
+              "%lld ms folyamatosan szabad kábel után vissza a loopbackre",
+              static_cast<long long>(win::kFollowReleaseDelay.count()));
+        // Közben újra foglalt: az idő elölről indul
+        win::SourceFollowState fs2;
+        win::updateSourceFollow(fs2, true, t0);
+        win::updateSourceFollow(fs2, false, t0 + milliseconds(1000));
+        win::updateSourceFollow(fs2, true, t0 + milliseconds(4000));
+        win::updateSourceFollow(fs2, false, t0 + milliseconds(4500));
+        CHECK(win::updateSourceFollow(fs2, false, t0 + milliseconds(7000)) &&
+                  !win::updateSourceFollow(fs2, false, t0 + milliseconds(9600)),
+              "a közbeni foglaltság az időt elölről indítja (4,5 s-tól számít)");
 
         // A gép valódi eszközei (csak kiírás): a kábelek rögzítő párja, és hogy most foglalja-e őket valaki
         const auto realCaps = win::WasapiLoopback::listCaptureEndpoints();

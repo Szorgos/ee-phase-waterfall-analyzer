@@ -168,21 +168,31 @@ inline bool playerHoldsDac(bool playing, bool suspended, std::chrono::steady_clo
 // rátát fogad el, az a forrás rátája, és azon nyit. Különben megosztott módban (a kábel formátumán) rögzít.
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Ennyi egymást követő szabad kör (≈ 1 s-onként) után tér vissza a híd a loopbackre (számváltáskor a lejátszó újranyit). */
-constexpr int kFollowReleaseRounds = 3;
+/**
+ * Ennyi ideig kell a kábelnek folyamatosan szabadnak lennie, hogy a híd visszatérjen a loopbackre: számváltáskor a
+ * kizárólagos lejátszó (pl. TIDAL) röviden elengedi és újranyitja a kábelt, ez nem forrásváltás. Valódi idő, nem
+ * körszám: a figyelőszál beállítás- és eszközváltozáskor 1 s-nál sűrűbben is ébred.
+ */
+constexpr std::chrono::milliseconds kFollowReleaseDelay{5000};
 
-/** A kizárólagos forrás állapota: kizárólagosan foglalt kábel → rögzítő oldal; szabad kábel (több körön át) → loopback. */
+/** A kizárólagos forrás állapota: kizárólagosan foglalt kábel → rögzítő oldal; tartósan szabad kábel → loopback. */
 struct SourceFollowState {
     bool exclusiveSource = false;
-    int freeRounds = 0;
+    bool freeing = false;                                 // a kábel szabad, a visszaváltás ideje fut
+    std::chrono::steady_clock::time_point freeSince{};    // mióta folyamatosan szabad
 };
 
-inline bool updateSourceFollow(SourceFollowState& s, bool heldNow) {
+inline bool updateSourceFollow(SourceFollowState& s, bool heldNow, std::chrono::steady_clock::time_point now) {
     if (heldNow) {
         s.exclusiveSource = true;
-        s.freeRounds = 0;
-    } else if (s.exclusiveSource && ++s.freeRounds >= kFollowReleaseRounds) {
-        s = SourceFollowState{};
+        s.freeing = false;
+    } else if (s.exclusiveSource) {
+        if (!s.freeing) {
+            s.freeing = true;
+            s.freeSince = now;
+        } else if (now - s.freeSince >= kFollowReleaseDelay) {
+            s = SourceFollowState{};
+        }
     }
     return s.exclusiveSource;
 }
@@ -727,7 +737,8 @@ private:
             std::wstring capId = plan.captureId;
             CaptureConfig capCfg;
             ensurePair(plan);
-            if (updateSourceFollow(followState_, WasapiLoopback::renderEndpointHeldExclusively(plan.captureId))) {
+            if (updateSourceFollow(followState_, WasapiLoopback::renderEndpointHeldExclusively(plan.captureId),
+                                   std::chrono::steady_clock::now())) {
                 if (pairId_.empty() && !pairMissingLogged_) {
                     pairMissingLogged_ = true;
                     std::cerr << "[Felmintavételezés/Win] A kábelt (" << plan.cableName
@@ -749,7 +760,17 @@ private:
 
             // 1. Virtuális kábel loopback (vagy rögzítő oldal) indítása / átváltása (előtte a kábel mintavétele: kCableRate)
             if (!loopbackRunning_ || appliedCapId_ != capId || appliedCfg_ != capCfg) {
-                teardownPipelineLocked();   // a rögzítés eszköze vagy módja változik: a híd is újranyit
+                // Ha a híd már szól, csak a rögzítést cseréljük: a DAC nyitva marad, a híd újra kivárja az előtöltést
+                // (rövid csend, nincs eszköz-újranyitás). Ha az új forrás rátája más, lent a szokásos újranyitás jön.
+                const bool swapOnly = pipeRunning_ && loopbackRunning_;
+                if (swapOnly) {
+                    loopback_.setFrameCallback(nullptr);
+                    loopback_.stop();
+                    loopbackRunning_ = false;
+                    bridge_.reprime();
+                } else {
+                    teardownPipelineLocked();   // a rögzítés eszköze vagy módja változik: a híd is újranyit
+                }
                 // A kábel mindkét oldala kCableRate-en: a lejátszó oldal a megosztott forrásoknak (kizárólagosan foglalt
                 // kábelen nem állítható), a rögzítő oldal a kizárólagos forrásnak, ha a rátája nem állapítható meg
                 // (a VB-Cable rögzítő oldala bármely rátát elfogad, ilyenkor a megosztott formátuma dönt)
@@ -779,6 +800,9 @@ private:
                 captureEndpointActive_.store(capCfg.captureEndpoint, std::memory_order_release);
                 // Rövid várakozás, hogy a loopback beolvassa a kábel mintavételi frekvenciáját
                 for (int i = 0; i < 20 && !loopback_.active(); ++i) Sleep(25);
+                if (swapOnly && loopback_.active() && loopback_.sampleRate() == appliedSrcRate_)
+                    std::cout << "[Felmintavételezés/Win] Csak a rögzítés forrása váltott (" << loopback_.sampleRate()
+                              << " Hz): a DAC nyitva marad.\n";
             }
 
             const uint32_t srcRate = loopback_.sampleRate();
