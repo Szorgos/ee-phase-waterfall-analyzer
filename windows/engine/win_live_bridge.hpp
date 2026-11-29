@@ -375,12 +375,18 @@ public:
         const char* conv = (act && st.srcRate != st.dstRate)
             ? audioopt::upsampleConverterCode(st.engineType)
             : "none";
-        char buf[512];
+        // A rögzítés módja (forrásráta-követés): "loopback" (a kábel keverése után, a kábel formátumán), "exclusive"
+        // (kizárólagos lejátszó, a kábel rögzítő oldaláról a forrás saját rátáján), "capture" (kizárólagos lejátszó, a
+        // rögzítő oldalról megosztott módban: a forrás rátája nem állapítható meg)
+        const char* mode = !captureEndpointActive_.load(std::memory_order_acquire) ? "loopback"
+                           : loopback_.exclusiveCapture()                         ? "exclusive"
+                                                                                  : "capture";
+        char buf[560];
         std::snprintf(buf, sizeof(buf),
                       ",\"liveUpsample\":{\"active\":%s,\"ownEngine\":%s,\"engine\":%d,"
                       "\"srcRate\":%u,\"targetRate\":%u,\"actualDacRate\":%u,"
                       "\"latencyMs\":%.1f,\"driftPpm\":%.1f,\"underruns\":%llu,"
-                      "\"reason\":\"%s\",\"converter\":\"%s\","
+                      "\"reason\":\"%s\",\"converter\":\"%s\",\"captureMode\":\"%s\","
                       "\"captureDevice\":\"%s\",\"outputDevice\":\"%s\"}",
                       act ? "true" : "false",
                       act ? "true" : "false",
@@ -393,6 +399,7 @@ public:
                       static_cast<unsigned long long>(act ? st.underruns : 0),
                       audioopt::jsonStringBody(reason).c_str(),
                       conv,
+                      mode,
                       audioopt::jsonStringBody(capName).c_str(),
                       audioopt::jsonStringBody(outName).c_str());
         return buf;
@@ -610,6 +617,7 @@ private:
         appliedDstRate_.store(0, std::memory_order_relaxed);
         appliedCapId_.clear();
         appliedCfg_ = CaptureConfig{};
+        captureEndpointActive_.store(false, std::memory_order_release);
         appliedOutId_.clear();
         setCurrentOutId({});
     }
@@ -734,6 +742,7 @@ private:
                 loopbackRunning_ = true;
                 appliedCapId_ = capId;
                 appliedCfg_ = capCfg;
+                captureEndpointActive_.store(capCfg.captureEndpoint, std::memory_order_release);
                 // Rövid várakozás, hogy a loopback beolvassa a kábel mintavételi frekvenciáját
                 for (int i = 0; i < 20 && !loopback_.active(); ++i) Sleep(25);
             }
@@ -917,6 +926,7 @@ private:
     uint32_t appliedSrcRate_ = 0;
     std::wstring appliedCapId_, appliedOutId_;
     CaptureConfig appliedCfg_;             // a rögzítés módja (loopback, vagy a kábel rögzítő oldala)
+    std::atomic<bool> captureEndpointActive_{false};   // ugyanez az állapot-JSON-nak (más szálról olvasva)
     audioopt::AudioOptions appliedOpts_;
 
     // Forrásráta-követés (csak a figyelőszál)
