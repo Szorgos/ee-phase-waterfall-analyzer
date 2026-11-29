@@ -1327,7 +1327,8 @@ int main(int argc, char** argv) {
         // Ha az előző futás a virtuális kábelen hagyta a Windows hangkimenetét, innen tudja, mire állítsa vissza
         // (és a virtuális kábel eredeti formátumát, ha a híd 44,1 kHz-re állítva hagyta)
         winLiveBridge.setStateFile(userFilePath(L"system_audio_device.txt", true),
-                                   userFilePath(L"system_audio_cable_format.txt", true));
+                                   userFilePath(L"system_audio_cable_format.txt", true),
+                                   userFilePath(L"system_audio_cable_capture_format.txt", true));
         // A híd csak a ténylegesen szóló helyi számnak enged; a szünetelő / véget ért szám a DAC megnyitása előtt
         // elengedi a kimenetét (a hely megmarad, a folytatás újranyitja)
         winLiveBridge.start(&playerDsp, [&]() { return filePlayer.isPlaying(); },

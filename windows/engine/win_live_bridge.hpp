@@ -15,7 +15,8 @@
  *    bezárja a DAC-kimenetet. Ha a lejátszó már nem szól (szünetel, véget ért, leállt), a híd kPlayerGrace múlva
  *    visszaveszi a DAC-ot: előbb a lejátszó engedi el a kimenetét (releasePlayer), csak utána nyit a híd, így az
  *    eszköz sosem nyílik meg kétszer.
- *  - A kábel mintavétele: a híd a kábelt kCableRate-re állítja (win_cable_format.hpp), kikapcsoláskor visszaállítja.
+ *  - A kábel mintavétele: a híd a kábel lejátszó és rögzítő oldalát is kCableRate-re állítja (win_cable_format.hpp),
+ *    kikapcsoláskor, kilépéskor és összeomlás után visszaállítja.
  */
 #include <algorithm>
 #include <atomic>
@@ -50,7 +51,8 @@ struct WinBridgeDevicePlan {
     std::string reason;          // "no_virtual_device", "no_output_device", "loop_prevented"
     std::wstring captureId;
     std::string captureIdUtf8;
-    std::string captureName;
+    std::string captureName;     // a rögzítés forrása (a felületnek; kizárólagos lejátszónál a kábel rögzítő oldala)
+    std::string cableName;       // a kábel lejátszó oldala (ide szólnak a programok, ez a Windows kimenete)
     std::wstring outputId;       // üres, ha ASIO a kimenet
     std::string outputName;
 };
@@ -92,6 +94,7 @@ inline WinBridgeDevicePlan chooseWinBridgeDevices(const std::vector<WasapiEndpoi
     plan.captureId = cap->id;
     plan.captureIdUtf8 = cap->idUtf8;
     plan.captureName = cap->name;
+    plan.cableName = cap->name;
 
     if (useAsio) {
         plan.ok = true;
@@ -249,15 +252,17 @@ public:
      * A megőrzött alapértelmezett-eszköz állapot fájlja (start() előtt). Ha az előző futás a kábelen hagyta a
      * rendszer kimenetét (összeomlás, kilőtt folyamat), a figyelőszál első köre visszaállítja, ha a híd most ki van kapcsolva.
      */
-    void setStateFile(const std::wstring& path, const std::wstring& cablePath = {}) {
+    void setStateFile(const std::wstring& path, const std::wstring& cablePath = {}, const std::wstring& cableCapturePath = {}) {
         std::lock_guard<std::mutex> lk(mu_);
         if (started_) return;
         stateFile_ = path;
         defState_ = loadDefaultDeviceState(path);
         syncRealOutputId();
         // A kábel eredeti formátuma (ha az előző futás átállítva hagyta): kikapcsolt hídnál az első kör visszaállítja
-        cableStateFile_ = cablePath;
-        cableState_ = loadCableFormatState(cablePath);
+        cableIn_.file = cablePath;
+        cableIn_.st = loadCableFormatState(cablePath);
+        cableOut_.file = cableCapturePath;
+        cableOut_.st = loadCableFormatState(cableCapturePath);
     }
 
     /**
@@ -474,59 +479,86 @@ private:
             std::cerr << "[Felmintavételezés/Win] Az eszközállapot nem menthető.\n";
     }
 
-    void persistCableState() {
-        if (!cableStateFile_.empty() && !saveCableFormatState(cableStateFile_, cableState_))
+    /**
+     * A kábel egyik oldala, amelynek formátumát a híd átállítja: a lejátszó oldal (pl. „CABLE In 16ch”, ide szólnak a
+     * programok), illetve a rögzítő oldal (pl. „CABLE Output”, kizárólagos lejátszónál innen olvas a híd). Mindkettő
+     * saját állapotfájllal, hogy összeomlás után is visszaálljon.
+     */
+    struct CableSide {
+        std::wstring file;
+        CableFormatState st;
+        std::wstring failId;   // ezen az eszközön nem sikerült a formátumváltás (a híd kikapcsolásáig nem próbáljuk újra)
+    };
+
+    static void persistSide(CableSide& s) {
+        if (!s.file.empty() && !saveCableFormatState(s.file, s.st))
             std::cerr << "[Felmintavételezés/Win] A kábel formátumának állapota nem menthető.\n";
     }
 
     /**
-     * A kábel mintavétele kCableRate legyen (a loopback indítása előtt: a formátumváltás a kábel nyitott hangfolyamait
-     * érvényteleníti, ezért a kábel lehallgatása csak utána indulhat). Ilyenkor a programok még a valódi eszközre
-     * szólnak (a kábelre csak a híd sikeres indulása után áll át a rendszer), a váltás őket nem zavarja.
+     * Az eszköz mintavétele kCableRate legyen (a rögzítés indítása előtt: a formátumváltás az eszköz nyitott
+     * hangfolyamait érvényteleníti, ezért a kábel lehallgatása csak utána indulhat). Ilyenkor a programok még a valódi
+     * eszközre szólnak (a kábelre csak a híd sikeres indulása után áll át a rendszer), a váltás őket nem zavarja.
      */
-    void applyCable(const WinBridgeDevicePlan& plan) {
-        if (cableState_.saved() && cableState_.cableId != plan.captureId) releaseCable();   // másik kábelre váltottak
-        if (cableFailId_ == plan.captureId) return;   // ezen a kábelen nem sikerült: a híd kikapcsolásáig nem próbáljuk újra
+    static void applySide(CableSide& s, const std::wstring& id, const std::string& name) {
+        if (id.empty()) return;
+        if (s.st.saved() && s.st.cableId != id) releaseSide(s);   // másik kábelre váltottak
+        if (s.failId == id) return;
         FormatBlob dev, mix;
-        if (!getCableFormats(plan.captureId, dev, mix)) {
-            cableFailId_ = plan.captureId;
-            std::cerr << "[Felmintavételezés/Win] A kábel (" << plan.captureName
-                      << ") formátuma nem olvasható; marad a Windows beállítása.\n";
+        if (!getCableFormats(id, dev, mix)) {
+            s.failId = id;
+            std::cerr << "[Felmintavételezés/Win] A kábel (" << name << ") formátuma nem olvasható; marad a Windows beállítása.\n";
             return;
         }
         const uint32_t was = formatBlobRate(dev);
-        const auto a = planCableEngage(cableState_, plan.captureId, dev, mix, kCableRate);
-        if (a.stateChanged) persistCableState();
+        const auto a = planCableEngage(s.st, id, dev, mix, kCableRate);
+        if (a.stateChanged) persistSide(s);
         if (!a.set) return;
-        if (setCableFormats(plan.captureId, a.deviceFmt, a.mixFmt)) {
-            std::cout << "[Felmintavételezés/Win] A kábel (" << plan.captureName << ") mintavétele: " << was << " -> "
-                      << kCableRate << " Hz (a zene átalakítás nélkül érkezik a hídba).\n";
+        if (setCableFormats(id, a.deviceFmt, a.mixFmt)) {
+            std::cout << "[Felmintavételezés/Win] A kábel (" << name << ") mintavétele: " << was << " -> " << kCableRate
+                      << " Hz.\n";
             Sleep(100);   // a Windows hangmotorja újraindítja a végpontot
             return;
         }
-        cableFailId_ = plan.captureId;
-        std::cerr << "[Felmintavételezés/Win] A kábel (" << plan.captureName << ") nem állítható " << kCableRate
-                  << " Hz-re; marad " << was << " Hz (a Windows alakít át).\n";
+        s.failId = id;
+        std::cerr << "[Felmintavételezés/Win] A kábel (" << name << ") nem állítható " << kCableRate << " Hz-re; marad "
+                  << was << " Hz (a Windows alakít át).\n";
         // Semmi nem változott: ha a mostani formátum az eredeti, nincs mit visszaállítani
-        if (formatBlobRate(cableState_.deviceFmt) == was) {
-            cableState_ = CableFormatState{};
-            persistCableState();
+        if (formatBlobRate(s.st.deviceFmt) == was) {
+            s.st = CableFormatState{};
+            persistSide(s);
         }
     }
 
-    /** A kábel eredeti formátuma vissza (kikapcsolás, kilépés, összeomlás utáni indulás kikapcsolt híddal). */
-    void releaseCable() {
-        if (!cableState_.saved()) return;
-        const std::wstring id = cableState_.cableId;
+    /** Az eszköz eredeti formátuma vissza (kikapcsolás, kilépés, összeomlás utáni indulás kikapcsolt híddal). */
+    static void releaseSide(CableSide& s) {
+        if (!s.st.saved()) return;
+        const std::wstring id = s.st.cableId;
         FormatBlob dev, mix;
         if (!getCableFormats(id, dev, mix)) return;   // a kábel most nem érhető el: az állapot marad, később újra
-        const auto a = planCableRelease(cableState_, dev, kCableRate);
-        if (a.stateChanged) persistCableState();
+        const auto a = planCableRelease(s.st, dev, kCableRate);
+        if (a.stateChanged) persistSide(s);
         if (!a.set) return;
         if (setCableFormats(id, a.deviceFmt, a.mixFmt))
             std::cout << "[Felmintavételezés/Win] A kábel mintavétele visszaállt: " << formatBlobRate(a.deviceFmt) << " Hz.\n";
         else
             std::cerr << "[Felmintavételezés/Win] A kábel eredeti formátuma nem állítható vissza.\n";
+    }
+
+    /** Mindkét oldal eredeti formátuma vissza. */
+    void releaseCable() {
+        releaseSide(cableIn_);
+        releaseSide(cableOut_);
+    }
+
+    /** A kábel rögzítő oldala (pl. „CABLE Output”); kábelenként egyszer keressük meg. Üres, ha nincs egyértelmű pár. */
+    void ensurePair(const WinBridgeDevicePlan& plan) {
+        if (pairForId_ == plan.captureId) return;
+        pairForId_ = plan.captureId;
+        const EndpointKeyInfo* p =
+            pickCablePair(WasapiLoopback::endpointKeysById(plan.captureId), WasapiLoopback::listCaptureEndpoints());
+        pairId_ = p ? p->id : std::wstring{};
+        pairName_ = p ? p->name : std::string{};
     }
 
     /** A rendszer kimenete a kábelre (a programok oda szólnak, a híd viszi a DAC-ra). */
@@ -542,7 +574,7 @@ private:
         if (a.stateChanged) persistDefaultState();
         if (!a.setDefault) return;
         if (setDefaultRenderDeviceId(a.target)) {
-            std::cout << "[Felmintavételezés/Win] A Windows hangkimenete: " << plan.captureName << " (rendszerhang a hídon át).\n";
+            std::cout << "[Felmintavételezés/Win] A Windows hangkimenete: " << plan.cableName << " (rendszerhang a hídon át).\n";
             setDefaultFailLogged_ = false;
         } else if (!setDefaultFailLogged_) {
             setDefaultFailLogged_ = true;
@@ -654,9 +686,11 @@ private:
                 busyLogged_ = false;
                 if (defState_.engaged) releaseDefault(WasapiLoopback::listRenderEndpoints());
                 releaseCable();
-                cableFailId_.clear();
+                cableIn_.failId.clear();
+                cableOut_.failId.clear();
                 followState_ = SourceFollowState{};
                 pairForId_.clear();
+                pairMissingLogged_ = false;
                 setStatus("off", "", "", 0, 0);
                 continue;
             }
@@ -692,16 +726,12 @@ private:
             // rátáján szól bele, a loopback viszont nem hallja: ilyenkor a kábel rögzítő oldaláról olvasunk
             std::wstring capId = plan.captureId;
             CaptureConfig capCfg;
+            ensurePair(plan);
             if (updateSourceFollow(followState_, WasapiLoopback::renderEndpointHeldExclusively(plan.captureId))) {
-                if (pairForId_ != plan.captureId) {
-                    pairForId_ = plan.captureId;
-                    const EndpointKeyInfo* p =
-                        pickCablePair(WasapiLoopback::endpointKeysById(plan.captureId), WasapiLoopback::listCaptureEndpoints());
-                    pairId_ = p ? p->id : std::wstring{};
-                    pairName_ = p ? p->name : std::string{};
-                    if (!p)
-                        std::cerr << "[Felmintavételezés/Win] A kábelt (" << plan.captureName
-                                  << ") kizárólagosan foglalja egy lejátszó, de a rögzítő oldala nem található.\n";
+                if (pairId_.empty() && !pairMissingLogged_) {
+                    pairMissingLogged_ = true;
+                    std::cerr << "[Felmintavételezés/Win] A kábelt (" << plan.cableName
+                              << ") kizárólagosan foglalja egy lejátszó, de a rögzítő oldala nem található.\n";
                 }
                 if (!pairId_.empty()) {
                     capId = pairId_;
@@ -720,7 +750,11 @@ private:
             // 1. Virtuális kábel loopback (vagy rögzítő oldal) indítása / átváltása (előtte a kábel mintavétele: kCableRate)
             if (!loopbackRunning_ || appliedCapId_ != capId || appliedCfg_ != capCfg) {
                 teardownPipelineLocked();   // a rögzítés eszköze vagy módja változik: a híd is újranyit
-                if (!capCfg.captureEndpoint) applyCable(plan);   // kizárólagosan foglalt kábelen nem állítunk formátumot
+                // A kábel mindkét oldala kCableRate-en: a lejátszó oldal a megosztott forrásoknak (kizárólagosan foglalt
+                // kábelen nem állítható), a rögzítő oldal a kizárólagos forrásnak, ha a rátája nem állapítható meg
+                // (a VB-Cable rögzítő oldala bármely rátát elfogad, ilyenkor a megosztott formátuma dönt)
+                if (!capCfg.captureEndpoint) applySide(cableIn_, plan.captureId, plan.cableName);
+                applySide(cableOut_, pairId_, pairName_);
                 if (capCfg.captureEndpoint) {
                     std::string list;
                     for (size_t i = 0; i < lastProbeRates_.size(); ++i) list += (i ? ", " : "") + std::to_string(lastProbeRates_[i]);
@@ -730,7 +764,7 @@ private:
                                                        : std::string("megosztott módban (a forrás rátája nem állapítható meg)"))
                               << "; a kábel kizárólagos rátái: " << (list.empty() ? "nincs" : list) << ".\n";
                 } else if (appliedCfg_.captureEndpoint || followLogged_) {
-                    std::cout << "[Felmintavételezés/Win] A kábel szabad: vissza a loopbackre (" << plan.captureName << ").\n";
+                    std::cout << "[Felmintavételezés/Win] A kábel szabad: vissza a loopbackre (" << plan.cableName << ").\n";
                 }
                 followLogged_ = capCfg.captureEndpoint;
                 loopback_.setTargetDeviceId(capId);
@@ -935,15 +969,15 @@ private:
     std::string pairName_;
     std::vector<uint32_t> lastProbeRates_; // a kábel rögzítő oldalának legutóbb próbált kizárólagos rátái (napló)
     bool followLogged_ = false;
+    bool pairMissingLogged_ = false;       // „nincs rögzítő oldal” naplósor egyszer (a kikapcsolásig)
 
     // Alapértelmezett lejátszóeszköz (csak a figyelőszál és a leállítás használja)
     std::wstring stateFile_;
     DefaultDeviceState defState_;
     bool setDefaultFailLogged_ = false;
     // A kábel formátuma (csak a figyelőszál, a leállítás és az indítás előtti setStateFile használja)
-    std::wstring cableStateFile_;
-    CableFormatState cableState_;
-    std::wstring cableFailId_;             // ezen a kábelen nem sikerült a formátumváltás (a kikapcsolásig nem próbáljuk újra)
+    CableSide cableIn_;                    // a kábel lejátszó oldala (ide szólnak a programok)
+    CableSide cableOut_;                   // a kábel rögzítő oldala (kizárólagos lejátszónál innen olvas a híd)
     uint64_t optsGen_ = 0, failGen_ = 0;   // mu_ védi
     std::string failKey_;
     std::chrono::steady_clock::time_point failTime_{};
