@@ -1,6 +1,81 @@
 {
   "versions": [
     {
+      "version": "3.0.9",
+      "date": "2026-11-30",
+      "notes": {
+        "hu": [
+          "A törölt zenei mappa törölve marad: a Zenei mappák listájában a törlés és a hozzáadás azonnal mentődik, és ha minden mappát törölsz, az alapértelmezett Zene mappa sem kerül vissza."
+        ],
+        "en": [
+          "Removed music folders stay removed: in Music Folders, removing or adding a folder is saved immediately, and if you remove every folder, the default Music folder no longer comes back."
+        ],
+        "es": [
+          "Las carpetas eliminadas siguen eliminadas: en Carpetas de música, quitar o añadir una carpeta se guarda al instante, y si quitas todas, la carpeta Música predeterminada ya no vuelve a aparecer."
+        ],
+        "fr": [
+          "Les dossiers supprimés le restent : dans Dossiers de musique, la suppression ou l’ajout d’un dossier est enregistré immédiatement, et si vous les supprimez tous, le dossier Musique par défaut ne revient plus."
+        ],
+        "zh": [
+          "删除的音乐文件夹不会再出现：在“音乐文件夹”中，删除或添加文件夹会立即保存；即使删除全部文件夹，默认的“音乐”文件夹也不会自动回来。"
+        ],
+        "de": [
+          "Entfernte Musikordner bleiben entfernt: In „Musikordner“ wird Entfernen und Hinzufügen sofort gespeichert, und wenn du alle Ordner entfernst, kommt der Standard-Musikordner nicht mehr zurück."
+        ],
+        "it": [
+          "Le cartelle rimosse restano rimosse: in Cartelle musicali, rimuovere o aggiungere una cartella viene salvato subito e, se le rimuovi tutte, la cartella Musica predefinita non ricompare più."
+        ],
+        "nl": [
+          "Verwijderde muziekmappen blijven weg: in Muziekmappen wordt verwijderen of toevoegen meteen opgeslagen, en als je alle mappen verwijdert, komt de standaard Muziek-map niet meer terug."
+        ],
+        "pl": [
+          "Usunięte foldery muzyczne nie wracają: w Folderach muzycznych usunięcie lub dodanie folderu zapisuje się od razu, a po usunięciu wszystkich domyślny folder Muzyka już się nie pojawia."
+        ],
+        "ru": [
+          "Удалённые музыкальные папки больше не возвращаются: в «Музыкальных папках» удаление и добавление сохраняются сразу, а если удалить все папки, стандартная папка «Музыка» больше не появляется."
+        ],
+        "pt": [
+          "Pastas removidas continuam removidas: em Pastas de Música, remover ou adicionar uma pasta é salvo na hora e, se você remover todas, a pasta Música padrão não volta mais."
+        ],
+        "ro": [
+          "Folderele șterse rămân șterse: în Foldere de muzică, ștergerea sau adăugarea unui folder se salvează imediat, iar dacă le ștergi pe toate, folderul Muzică implicit nu mai revine."
+        ],
+        "el": [
+          "Οι φάκελοι που αφαιρείτε δεν επιστρέφουν: στους Φακέλους μουσικής η αφαίρεση ή προσθήκη φακέλου αποθηκεύεται αμέσως, και αν αφαιρέσετε όλους, ο προεπιλεγμένος φάκελος Μουσική δεν επανέρχεται."
+        ],
+        "tr": [
+          "Kaldırılan müzik klasörleri geri gelmez: Müzik Klasörleri’nde klasör kaldırma veya ekleme hemen kaydedilir; tüm klasörleri kaldırırsanız varsayılan Müzik klasörü de geri eklenmez."
+        ],
+        "fi": [
+          "Poistetut musiikkikansiot pysyvät poissa: Musiikkikansioissa kansion poisto ja lisäys tallentuvat heti, ja jos poistat kaikki, oletusarvoinen Musiikki-kansio ei enää palaa."
+        ],
+        "da": [
+          "Fjernede musikmapper forbliver fjernet: i Musikmapper gemmes fjernelse og tilføjelse med det samme, og fjerner du alle mapper, kommer standardmappen Musik ikke tilbage."
+        ],
+        "nb": [
+          "Fjernede musikkmapper forblir fjernet: i Musikkmapper lagres fjerning og tillegg med en gang, og fjerner du alle mappene, kommer ikke standardmappen Musikk tilbake."
+        ],
+        "sv": [
+          "Borttagna musikmappar förblir borta: i Musikmappar sparas borttagning och tillägg direkt, och om du tar bort alla mappar kommer standardmappen Musik inte tillbaka."
+        ],
+        "he": [
+          "תיקיות מוזיקה שהוסרו נשארות מוסרות: בתיקיות מוזיקה, הסרה או הוספה של תיקייה נשמרות מיד, ואם מסירים את כל התיקיות, תיקיית המוזיקה המוגדרת כברירת מחדל לא חוזרת."
+        ],
+        "ja": [
+          "削除した音楽フォルダが戻らなくなりました：「音楽フォルダ」でのフォルダの削除や追加はすぐに保存され、すべて削除しても既定の「ミュージック」フォルダが復活しません。"
+        ],
+        "ko": [
+          "삭제한 음악 폴더가 다시 나타나지 않습니다: ‘음악 폴더’에서 폴더 삭제와 추가가 즉시 저장되며, 모든 폴더를 삭제해도 기본 음악 폴더가 다시 추가되지 않습니다."
+        ],
+        "cs": [
+          "Odebrané složky s hudbou zůstanou odebrané: ve Složkách s hudbou se odebrání i přidání složky uloží hned, a když odeberete všechny, výchozí složka Hudba se už nevrátí."
+        ],
+        "uk": [
+          "Видалені папки з музикою більше не повертаються: у «Папках з музикою» видалення й додавання зберігаються одразу, а якщо видалити всі папки, стандартна папка «Музика» більше не з’являється."
+        ]
+      }
+    },
+    {
       "version": "3.0.8",
       "date": "2026-11-30",
       "notes": {

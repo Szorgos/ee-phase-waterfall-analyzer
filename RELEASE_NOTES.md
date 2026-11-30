@@ -1,3 +1,16 @@
+### Újdonságok (3.0.9)
+
+**Letöltés (3.0.9):**
+- Windows 11: [Aqulify-Setup-3.0.9.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.9/Aqulify-Setup-3.0.9.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.9/Aqulify-Setup-3.0.9.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-3.0.9-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.9/Aqulify-3.0.9-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.9/Aqulify-3.0.9-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-3.0.9.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.9/Aqulify-Linux-3.0.9.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.9/Aqulify-Linux-3.0.9.tar.gz.sha256))
+- Fedora: [aqulify-3.0.9-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.9/aqulify-3.0.9-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_3.0.9-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.9/aqulify_3.0.9-1_amd64.deb) · Arch: [aqulify-3.0.9-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.9/aqulify-3.0.9-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_3.0.9-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.9/aqulify_3.0.9-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.9/aqulify_3.0.9-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-távirányító (Android 8+, változatlan): [Aqulify-Remote-1.5.4.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.0/Aqulify-Remote-1.5.4.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.0/Aqulify-Remote-1.5.4.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+- **Zenei mappák – a törölt mappa törölve marad:** a kuka és a kézi hozzáadás azonnal elmenti a listát (mint a tallózás); eddig a futó bejárás frissítése visszaírta a törölt mappát. Ha minden mappát törölsz, az üres lista üres marad: az alapértelmezett Zene mappa csak akkor kerül be, ha még soha nem volt mentett lista (Windows, macOS, Linux, Raspberry Pi).
+
 ### Újdonságok (3.0.8)
 
 **Letöltés (3.0.8):**
