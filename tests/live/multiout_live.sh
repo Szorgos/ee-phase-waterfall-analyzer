@@ -31,6 +31,13 @@ context.objects = [
       priority.driver = 500 priority.session = 500 } }
 ]
 CONF
+# Az Aqulify mentett hangkimenet-beállítása: felmintavételezés kikapcsolva. Új telepítésnél (nincs audio.json) a
+# motor a szinkron felmintavételezéssel indul (c3fb87f), és minden pw-play indításakor 192 / 352,8 kHz-re vált a
+# gráf; az itteni tesztek többsége (több kimenet, DSP-modulok, puffer, forrást követő mintavétel) a DAC eredeti
+# rátáján mér. A felmintavételezést a saját tesztjei kifejezetten beállítják. AQ_NEW_INSTALL_DEFAULTS=1: üres
+# beállítással indul (az új telepítés alapértékei).
+mkdir -p "$XDG_CONFIG_HOME/aqulify"
+[ "${AQ_NEW_INSTALL_DEFAULTS:-0}" = 1 ] || echo '{"upsampleRule":0}' > "$XDG_CONFIG_HOME/aqulify/audio.json"
 eval "$(dbus-daemon --session --fork --print-address=1 --print-pid=1 | { read a; read p; echo "export DBUS_SESSION_BUS_ADDRESS=$a; DBUS_PID=$p"; })"
 pipewire > "$W/pipewire.log" 2>&1 &
 sleep 1.5
