@@ -683,7 +683,7 @@ int main() {
               "kikapcsolt állapot: a fájl törölve");
     }
 
-    std::printf("\n[15] Rendszerhang-híd: a virtuális kábel mintavétele (44,1 kHz) és az eredeti visszaállítása\n");
+    std::printf("\n[15] Rendszerhang-híd: a virtuális kábel mintavétele (választható, alap 44,1 kHz) és az eredeti visszaállítása\n");
     {
         using win::FormatBlob;
         // A VB-Cable gyári formátuma: WAVEFORMATEXTENSIBLE, 48 kHz, 24 bit 32 bites tárolóban, 16 csatorna
@@ -730,15 +730,15 @@ int main() {
         a = win::planCableEngage(st, L"vb", dev44, mix44, win::kCableRate);
         CHECK(!a.set && !a.stateChanged && st.deviceFmt == dev48, "már 44,1 kHz: nincs teendő, az eredeti 48 kHz marad");
         // Kikapcsolás: vissza 48 kHz-re
-        a = win::planCableRelease(st, dev44, win::kCableRate);
+        a = win::planCableRelease(st, dev44);
         CHECK(a.set && a.deviceFmt == dev48 && a.mixFmt == mix48 && !st.saved() && a.stateChanged,
               "kikapcsolás: az eredeti formátum vissza, az állapot törölve");
-        a = win::planCableRelease(st, dev44, win::kCableRate);
+        a = win::planCableRelease(st, dev44);
         CHECK(!a.set && !a.stateChanged, "nem mi állítottuk át: nem nyúlunk hozzá");
         // A felhasználó közben maga választott formátumot (96 kHz): azt nem írjuk felül
         win::CableFormatState st2;
         win::planCableEngage(st2, L"vb", dev48, mix48, win::kCableRate);
-        a = win::planCableRelease(st2, win::formatWithRate(dev48, 96000), win::kCableRate);
+        a = win::planCableRelease(st2, win::formatWithRate(dev48, 96000));
         CHECK(!a.set && !st2.saved(), "kézzel átállított kábel: nem írjuk vissza");
         // Eleve 44,1 kHz-es kábel: nincs teendő, és nincs mit visszaállítani
         win::CableFormatState st3;
@@ -749,6 +749,37 @@ int main() {
         a = win::planCableEngage(st4, L"vb", dev48, FormatBlob{}, win::kCableRate);
         CHECK(a.set && a.mixFmt.empty() && st4.saved(), "keverési formátum nélkül: csak az eszközformátum");
 
+        // A felhasználó más kábelrátát választ (44,1 -> 96 -> 48 kHz): az eredeti (48 kHz) végig megmarad
+        win::CableFormatState st6;
+        a = win::planCableEngage(st6, L"vb", dev48, mix48, 44100);
+        CHECK(a.set && st6.ourRate() == 44100 && st6.deviceFmt == dev48, "44,1 kHz: az eredeti 48 kHz megjegyezve");
+        const FormatBlob dev96 = win::formatWithRate(dev48, 96000);
+        a = win::planCableEngage(st6, L"vb", dev44, mix44, 96000);
+        CHECK(a.set && a.stateChanged && win::formatBlobRate(a.deviceFmt) == 96000 && st6.ourRate() == 96000 &&
+                  st6.deviceFmt == dev48,
+              "átváltás 96 kHz-re: a kábel 96 kHz-re, az eredeti 48 kHz marad");
+        a = win::planCableRelease(st6, dev96);
+        CHECK(a.set && a.deviceFmt == dev48 && !st6.saved(), "kikapcsolás 96 kHz-ről: vissza az eredeti 48 kHz-re");
+        win::CableFormatState st7;
+        win::planCableEngage(st7, L"vb", dev48, mix48, 44100);
+        a = win::planCableEngage(st7, L"vb", dev44, mix44, 48000);
+        CHECK(a.set && win::formatBlobRate(a.deviceFmt) == 48000 && st7.ourRate() == 48000, "átváltás az eredeti 48 kHz-re");
+        a = win::planCableRelease(st7, dev48);
+        CHECK(!a.set && !st7.saved(), "a kábel már az eredeti rátán: nincs mit visszaírni");
+        // Összeomlás után (a kábel 96 kHz-en maradt, a fájl szerint is): a visszaállítás 96 kHz-ről működik
+        win::CableFormatState st8;
+        st8.cableId = L"vb";
+        st8.deviceFmt = dev48;
+        st8.mixFmt = mix48;
+        st8.appliedRate = 96000;
+        a = win::planCableRelease(st8, dev96);
+        CHECK(a.set && a.deviceFmt == dev48, "összeomlás után: a 96 kHz-es kábel vissza 48 kHz-re");
+        // Régi (háromsoros) állapotfájl: a mi rátánk kCableRate
+        win::CableFormatState st9;
+        st9.cableId = L"vb";
+        st9.deviceFmt = dev48;
+        CHECK(st9.ourRate() == win::kCableRate, "régi állapotfájl: a mi rátánk 44,1 kHz");
+
         // Megőrzés fájlban
         wchar_t tmp[MAX_PATH];
         GetTempPathW(MAX_PATH, tmp);
@@ -757,9 +788,19 @@ int main() {
         s5.cableId = L"{0.0.0.00000000}.{vb-16ch}";
         s5.deviceFmt = dev48;
         s5.mixFmt = mix48;
+        s5.appliedRate = 96000;
         CHECK(win::saveCableFormatState(path, s5), "állapot mentve");
         const auto l5 = win::loadCableFormatState(path);
-        CHECK(l5.saved() && l5.cableId == s5.cableId && l5.deviceFmt == dev48 && l5.mixFmt == mix48, "állapot visszaolvasva");
+        CHECK(l5.saved() && l5.cableId == s5.cableId && l5.deviceFmt == dev48 && l5.mixFmt == mix48 && l5.ourRate() == 96000,
+              "állapot visszaolvasva (a mi rátánkkal együtt)");
+        {
+            // Régi, háromsoros fájl: a ráta kCableRate
+            FILE* f = _wfopen(path.c_str(), L"wb");
+            std::fprintf(f, "vb\n%s\n%s\n", win::formatBlobToHex(dev48).c_str(), win::formatBlobToHex(mix48).c_str());
+            std::fclose(f);
+            const auto old = win::loadCableFormatState(path);
+            CHECK(old.saved() && old.appliedRate == 0 && old.ourRate() == win::kCableRate, "régi állapotfájl: 44,1 kHz");
+        }
         CHECK(win::saveCableFormatState(path, win::CableFormatState{}) && !win::loadCableFormatState(path).saved(),
               "visszaállított állapot: a fájl törölve");
         // A gép valódi virtuális kábelei: a formátum olvasható-e (csak kiírás, nem írunk a kábelre)

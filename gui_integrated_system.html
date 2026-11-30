@@ -5248,6 +5248,17 @@ var qrcode = function() {
                       <label class="ao-row"><span data-i18n="ups.sysCapture">Rendszerhang bemenet</span>
                         <select id="upsSysCapture" class="mini-select" onchange="aoSend()"></select>
                       </label>
+                      <!-- A kábel mintavétele (Windows): az ilyen rátájú forrás átalakítás nélkül jut át (upsUpdateCableRateUi) -->
+                      <label class="ao-row"><span data-i18n="ups.sysCableRate">A kábel mintavétele</span>
+                        <select id="upsSysCableRate" class="mini-select" onchange="aoSend()"></select>
+                      </label>
+                      <div class="ao-hint" data-i18n="ups.sysCableRateHint">Az ilyen mintavételű hang átalakítás nélkül jut az Aqulifyhoz, minden mást a Windows erre alakít. Arra állítsd, amit a legtöbbet hallgatsz.</div>
+                      <!-- Bitpontos út kábel nélkül: a UPnP-lejátszó (az eredeti fájl szól, a saját mintavételén) -->
+                      <div id="upsSysUpnpTip" class="ao-hint" hidden>
+                        <span data-i18n="ups.sysUpnpTip">Bitpontos streaming (pl. TIDAL): küldd a számot a telefonról UPnP-n az Aqulifyra. Így az eredeti fájl szól, a saját mintavételén, átalakítás nélkül.</span>
+                        <button type="button" id="upsSysUpnpBtn" class="adw-btn" style="font-size:11px; padding:2px 8px; margin-left:4px;" onclick="upsEnableUpnp()" data-i18n="ups.sysUpnpBtn">UPnP bekapcsolása</button>
+                        <span id="upsSysUpnpOn" hidden data-i18n="ups.sysUpnpOn">A UPnP be van kapcsolva.</span>
+                      </div>
                       <div id="upsSysNoCableHint" class="ao-hint" hidden style="color:var(--aq-warn,#f59e0b);" data-i18n="ups.sysNoCable">Virtuális hangkábel (pl. VB-Cable) szükséges: állítsd azt Windows alapértelmezett kimenetnek, és az Aqulify a valódi DAC-odra továbbítja a felmintavételezett hangot.</div>
                     </div>
                   </div>
@@ -10940,7 +10951,8 @@ function upsApplyOptions(o, cp) {
   if (sysWrap) sysWrap.hidden = !hasSys;
   if (sysChk) sysChk.checked = sysOn;
   upsUpdateSysCaptureUi(cp, sysOn, o.systemCaptureDevice || "");
-  const preset = typeof o.upsamplePreset === "number" ? o.upsamplePreset : 1;
+  upsUpdateCableRateUi(cp, o);
+  const preset =typeof o.upsamplePreset === "number" ? o.upsamplePreset : 1;
   upsUpdatePresetButtons(preset);
   const pb = typeof o.upsamplePassbandEnd === "number" ? Math.round(o.upsamplePassbandEnd * 1000) / 10 : 95;
   const sb = typeof o.upsampleStopbandBegin === "number" ? Math.round(o.upsampleStopbandBegin * 1000) / 10 : 100;
@@ -11013,6 +11025,34 @@ function upsUpdateSysCaptureUi(cp, sysOn, selectedId) {
   capSel.disabled = empty;
   if (noCable) noCable.hidden = !empty;
   capSel.value = selectedId || "";
+}
+
+/**
+ * A kábel mintavétele (csak Windows: a virtuális kábelek listája jelzi) és a bitpontos UPnP-út tippje. A listát a
+ * választott nyelven töltjük (a nyelvváltás az aoOnMessage-en át újrahívja).
+ */
+const UPS_CABLE_RATES = [44100, 48000, 88200, 96000, 176400, 192000];
+function upsUpdateCableRateUi(cp, o) {
+  const sel = document.getElementById("upsSysCableRate");
+  if (!sel || !cp || !Array.isArray(cp.virtualCables)) return;
+  const cur = UPS_CABLE_RATES.includes(o.systemCableRate) ? o.systemCableRate : 44100;
+  sel.innerHTML = UPS_CABLE_RATES.map(r => {
+    const key = r === 44100 ? "ups.cableRateMusic" : r === 48000 ? "ups.cableRateVideo" : "ups.cableRateHires";
+    return `<option value="${r}">${escHtml(t(key, { rate: aoKhz(r) }))}</option>`;
+  }).join("");
+  sel.value = String(cur);
+  const tip = document.getElementById("upsSysUpnpTip");
+  if (tip) tip.hidden = cp.upnp !== true;
+  const btn = document.getElementById("upsSysUpnpBtn"), on = document.getElementById("upsSysUpnpOn");
+  if (btn) btn.hidden = !!o.upnp;
+  if (on) on.hidden = !o.upnp;
+}
+/** A tipp gombja: a UPnP-lejátszó bekapcsolása (ugyanaz, mint a Hálózat rész jelölőnégyzete). */
+function upsEnableUpnp() {
+  const chk = document.getElementById("aoUpnp");
+  if (!chk) return;
+  chk.checked = true;
+  aoSend();
 }
 
 /** A „Minden hang” forráskövetésének feltétele platformonként (a motor állapota mondja meg, melyik platformon fut). */
@@ -11451,6 +11491,9 @@ function aoSend() {
       const capSel = document.getElementById("upsSysCapture");
       if (capSel && aoCapsDetail && Array.isArray(aoCapsDetail.virtualCables)) {
         opts.systemCaptureDevice = capSel.value || "";
+        const rateSel = document.getElementById("upsSysCableRate");
+        const cr = rateSel ? parseInt(rateSel.value, 10) : NaN;
+        if (UPS_CABLE_RATES.includes(cr)) opts.systemCableRate = cr;
       }
       opts.upsamplePreset = upsPresetState;
       const pbVal = parseFloat(document.getElementById("upsPassband").value);

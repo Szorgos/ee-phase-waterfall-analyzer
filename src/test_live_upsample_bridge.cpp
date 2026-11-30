@@ -86,6 +86,22 @@ int main() {
         audioopt::sanitize(bad);
         CHECK(bad.systemCaptureDevice.empty(), "sanitize elutasítja a vezérlőkarakteres eszköznevet");
 
+        // A kábel mintavétele (Windows): alap 44,1 kHz, JSON oda-vissza, ismeretlen érték vissza az alapra
+        CHECK(audioopt::AudioOptions{}.systemCableRate == 44100, "a kábel alapmintavétele 44,1 kHz");
+        audioopt::AudioOptions cr;
+        cr.systemCableRate = 48000;
+        json::Value cj;
+        const bool crParsed = json::parse(audioopt::toJson(cr), cj);
+        const audioopt::AudioOptions cr2 = audioopt::fromJson(cj);
+        CHECK(crParsed && cr2.systemCableRate == 48000 && cr2 == cr, "systemCableRate JSON oda-vissza pontos");
+        CHECK(cr2 != audioopt::AudioOptions{}, "a kábel mintavételének változása beállításváltozás");
+        cr.systemCableRate = 50000;
+        audioopt::sanitize(cr);
+        CHECK(cr.systemCableRate == 44100, "sanitize: ismeretlen kábelmintavétel helyett 44,1 kHz");
+        json::Value old;
+        CHECK(json::parse("{\"upsampleSystemAudio\":true}", old) && audioopt::fromJson(old).systemCableRate == 44100,
+              "régi audio.json (mező nélkül): 44,1 kHz marad");
+
         CHECK(isVirtualCableName("CABLE Input (VB-Audio Virtual Cable)"), "VB-Audio kábel felismerve");
         CHECK(isVirtualCableName("BlackHole 2ch"), "BlackHole felismerve");
         CHECK(isVirtualCableName("VoiceMeeter Input"), "VoiceMeeter felismerve");

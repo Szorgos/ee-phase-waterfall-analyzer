@@ -14,6 +14,7 @@
  */
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -22,7 +23,11 @@
 
 namespace ee_analyzer::win {
 
-/** A kábel mintavétele a hídon: a streaming-zene nagy része 44,1 kHz-es (a tulajdonos döntése, 2026-11-29). */
+/**
+ * A kábel alapmintavétele a hídon: a streaming-zene nagy része 44,1 kHz-es (a tulajdonos döntése, 2026-11-29). A
+ * felhasználó a felületen mást is választhat (AudioOptions::systemCableRate, 2026-11-30): az ilyen rátájú forrás
+ * átalakítás nélkül jut át, minden mást a Windows erre alakít.
+ */
 constexpr uint32_t kCableRate = 44100;
 
 /** Egy WAVEFORMATEX (a kiterjesztéssel együtt) bájtjai. */
@@ -94,7 +99,9 @@ inline FormatBlob formatBlobFromHex(const std::string& s) {
 struct CableFormatState {
     std::wstring cableId;
     FormatBlob deviceFmt, mixFmt;
+    uint32_t appliedRate = 0;   // amire mi állítottuk (0: régi állapotfájl, akkor kCableRate)
     bool saved() const { return !cableId.empty() && !deviceFmt.empty(); }
+    uint32_t ourRate() const { return appliedRate ? appliedRate : kCableRate; }
 };
 
 /** Teendő a kábel formátumával. */
@@ -107,17 +114,29 @@ struct CableFormatAction {
 /**
  * Bekapcsolt híd: a kábel legyen rate mintavételű. Az eredeti formátumot csak akkor jegyezzük meg, ha még nincs
  * megjegyzett (összeomlás után a fájlból jön: a mostani formátum ilyenkor már a miénk, azt nem szabad eredetinek venni).
- * Ha a kábel már eleve rate-en áll, nem nyúlunk hozzá, és nincs mit visszaállítani.
+ * Ha a kábel már eleve rate-en áll, nem nyúlunk hozzá, és nincs mit visszaállítani. Ha a felhasználó más rátát
+ * választ, az eredeti formátum marad megjegyezve, csak az általunk beállított ráta (appliedRate) változik.
  */
 inline CableFormatAction planCableEngage(CableFormatState& st, const std::wstring& cableId, const FormatBlob& curDevice,
                                          const FormatBlob& curMix, uint32_t rate) {
     CableFormatAction a;
     if (cableId.empty() || formatBlobRate(curDevice) == 0) return a;
-    if (formatBlobRate(curDevice) == rate && (curMix.empty() || formatBlobRate(curMix) == rate)) return a;
+    if (formatBlobRate(curDevice) == rate && (curMix.empty() || formatBlobRate(curMix) == rate)) {
+        // Mi állítottuk át korábban erre (pl. összeomlás után): a visszaállításhoz a ráta legyen pontos
+        if (st.saved() && st.cableId == cableId && st.ourRate() != rate) {
+            st.appliedRate = rate;
+            a.stateChanged = true;
+        }
+        return a;
+    }
     if (!st.saved() || st.cableId != cableId) {
         st.cableId = cableId;
         st.deviceFmt = curDevice;
         st.mixFmt = curMix;
+        a.stateChanged = true;
+    }
+    if (st.appliedRate != rate) {
+        st.appliedRate = rate;
         a.stateChanged = true;
     }
     a.deviceFmt = formatWithRate(curDevice, rate);
@@ -130,9 +149,10 @@ inline CableFormatAction planCableEngage(CableFormatState& st, const std::wstrin
  * Kikapcsolt híd: az eredeti formátum vissza, ha a kábel még a mi mintavételünkön áll (ha a felhasználó közben a
  * Windows hangbeállításában maga választott másikat, azt nem írjuk felül). Az állapot mindenképp törlődik.
  */
-inline CableFormatAction planCableRelease(CableFormatState& st, const FormatBlob& curDevice, uint32_t rate) {
+inline CableFormatAction planCableRelease(CableFormatState& st, const FormatBlob& curDevice) {
     CableFormatAction a;
     if (!st.saved()) return a;
+    const uint32_t rate = st.ourRate();
     if (formatBlobRate(curDevice) == rate && formatBlobRate(st.deviceFmt) != rate) {
         a.set = true;
         a.deviceFmt = st.deviceFmt;
@@ -143,14 +163,18 @@ inline CableFormatAction planCableRelease(CableFormatState& st, const FormatBlob
     return a;
 }
 
-/** Megőrzött állapot: 1. sor a kábel azonosítója, 2. az eszközformátum, 3. a keverési formátum (hexában). */
+/**
+ * Megőrzött állapot: 1. sor a kábel azonosítója, 2. az eszközformátum, 3. a keverési formátum (hexában), 4. a ráta,
+ * amire mi állítottuk (a régi, háromsoros fájlban nincs: akkor kCableRate).
+ */
 inline bool saveCableFormatState(const std::wstring& path, const CableFormatState& st) {
     if (path.empty()) return false;
     if (!st.saved()) return DeleteFileW(path.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
     FILE* f = _wfopen(path.c_str(), L"wb");
     if (!f) return false;
     const std::string id = WasapiLoopback::wideToUtf8(st.cableId.c_str());
-    std::fprintf(f, "%s\n%s\n%s\n", id.c_str(), formatBlobToHex(st.deviceFmt).c_str(), formatBlobToHex(st.mixFmt).c_str());
+    std::fprintf(f, "%s\n%s\n%s\n%u\n", id.c_str(), formatBlobToHex(st.deviceFmt).c_str(), formatBlobToHex(st.mixFmt).c_str(),
+                 st.ourRate());
     std::fclose(f);
     return true;
 }
@@ -161,7 +185,7 @@ inline CableFormatState loadCableFormatState(const std::wstring& path) {
     FILE* f = _wfopen(path.c_str(), L"rb");
     if (!f) return st;
     char buf[1024];
-    std::string lines[3];
+    std::string lines[4];
     for (auto& l : lines) {
         if (!std::fgets(buf, sizeof(buf), f)) break;
         l = buf;
@@ -171,6 +195,8 @@ inline CableFormatState loadCableFormatState(const std::wstring& path) {
     st.cableId = WasapiLoopback::utf8ToWide(lines[0]);
     st.deviceFmt = formatBlobFromHex(lines[1]);
     st.mixFmt = formatBlobFromHex(lines[2]);
+    const unsigned long r = std::strtoul(lines[3].c_str(), nullptr, 10);
+    st.appliedRate = (r >= 8000 && r <= 768000) ? static_cast<uint32_t>(r) : 0;
     if (formatBlobRate(st.deviceFmt) == 0) st = CableFormatState{};
     return st;
 }

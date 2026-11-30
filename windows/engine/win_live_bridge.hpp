@@ -15,8 +15,9 @@
  *    bezárja a DAC-kimenetet. Ha a lejátszó már nem szól (szünetel, véget ért, leállt), a híd kPlayerGrace múlva
  *    visszaveszi a DAC-ot: előbb a lejátszó engedi el a kimenetét (releasePlayer), csak utána nyit a híd, így az
  *    eszköz sosem nyílik meg kétszer.
- *  - A kábel mintavétele: a híd a kábel lejátszó és rögzítő oldalát is kCableRate-re állítja (win_cable_format.hpp),
- *    kikapcsoláskor, kilépéskor és összeomlás után visszaállítja.
+ *  - A kábel mintavétele: a híd a kábel lejátszó és rögzítő oldalát is a felületen választott rátára
+ *    (AudioOptions::systemCableRate, alapból kCableRate = 44,1 kHz) állítja (win_cable_format.hpp), kikapcsoláskor,
+ *    kilépéskor és összeomlás után visszaállítja.
  */
 #include <algorithm>
 #include <atomic>
@@ -517,6 +518,7 @@ private:
         std::wstring file;
         CableFormatState st;
         std::wstring failId;   // ezen az eszközön nem sikerült a formátumváltás (a híd kikapcsolásáig nem próbáljuk újra)
+        uint32_t failRate = 0; // erre a rátára nem sikerült (más ráta választásakor újrapróbáljuk)
     };
 
     static void persistSide(CableSide& s) {
@@ -525,32 +527,37 @@ private:
     }
 
     /**
-     * Az eszköz mintavétele kCableRate legyen (a rögzítés indítása előtt: a formátumváltás az eszköz nyitott
-     * hangfolyamait érvényteleníti, ezért a kábel lehallgatása csak utána indulhat). Ilyenkor a programok még a valódi
-     * eszközre szólnak (a kábelre csak a híd sikeres indulása után áll át a rendszer), a váltás őket nem zavarja.
+     * Az eszköz mintavétele rate legyen (a felületen választott kábelráta; a rögzítés indítása előtt: a formátumváltás
+     * az eszköz nyitott hangfolyamait érvényteleníti, ezért a kábel lehallgatása csak utána indulhat). Ilyenkor a
+     * programok még a valódi eszközre szólnak (a kábelre csak a híd sikeres indulása után áll át a rendszer), a váltás
+     * őket nem zavarja. Ha a felhasználó szólás közben választ új rátát, a kábelre szóló programok hangfolyama
+     * újranyílik (rövid szünet).
      */
-    static void applySide(CableSide& s, const std::wstring& id, const std::string& name) {
+    static void applySide(CableSide& s, const std::wstring& id, const std::string& name, uint32_t rate) {
         if (id.empty()) return;
         if (s.st.saved() && s.st.cableId != id) releaseSide(s);   // másik kábelre váltottak
+        if (s.failRate != rate) s.failId.clear();                 // új rátát választottak: újrapróbálható
         if (s.failId == id) return;
         FormatBlob dev, mix;
         if (!getCableFormats(id, dev, mix)) {
             s.failId = id;
+            s.failRate = rate;
             std::cerr << "[Felmintavételezés/Win] A kábel (" << name << ") formátuma nem olvasható; marad a Windows beállítása.\n";
             return;
         }
         const uint32_t was = formatBlobRate(dev);
-        const auto a = planCableEngage(s.st, id, dev, mix, kCableRate);
+        const auto a = planCableEngage(s.st, id, dev, mix, rate);
         if (a.stateChanged) persistSide(s);
         if (!a.set) return;
         if (setCableFormats(id, a.deviceFmt, a.mixFmt)) {
-            std::cout << "[Felmintavételezés/Win] A kábel (" << name << ") mintavétele: " << was << " -> " << kCableRate
+            std::cout << "[Felmintavételezés/Win] A kábel (" << name << ") mintavétele: " << was << " -> " << rate
                       << " Hz.\n";
             Sleep(100);   // a Windows hangmotorja újraindítja a végpontot
             return;
         }
         s.failId = id;
-        std::cerr << "[Felmintavételezés/Win] A kábel (" << name << ") nem állítható " << kCableRate << " Hz-re; marad "
+        s.failRate = rate;
+        std::cerr << "[Felmintavételezés/Win] A kábel (" << name << ") nem állítható " << rate << " Hz-re; marad "
                   << was << " Hz (a Windows alakít át).\n";
         // Semmi nem változott: ha a mostani formátum az eredeti, nincs mit visszaállítani
         if (formatBlobRate(s.st.deviceFmt) == was) {
@@ -565,7 +572,7 @@ private:
         const std::wstring id = s.st.cableId;
         FormatBlob dev, mix;
         if (!getCableFormats(id, dev, mix)) return;   // a kábel most nem érhető el: az állapot marad, később újra
-        const auto a = planCableRelease(s.st, dev, kCableRate);
+        const auto a = planCableRelease(s.st, dev);
         if (a.stateChanged) persistSide(s);
         if (!a.set) return;
         if (setCableFormats(id, a.deviceFmt, a.mixFmt))
@@ -780,11 +787,14 @@ private:
                 }
             }
 
-            // 1. Virtuális kábel loopback (vagy rögzítő oldal) indítása / átváltása (előtte a kábel mintavétele: kCableRate)
-            if (!loopbackRunning_ || appliedCapId_ != capId || appliedCfg_ != capCfg) {
+            // 1. Virtuális kábel loopback (vagy rögzítő oldal) indítása / átváltása (előtte a kábel mintavétele: a
+            //    felületen választott ráta, alapból kCableRate)
+            const uint32_t cableRate = o.systemCableRate ? o.systemCableRate : kCableRate;
+            if (!loopbackRunning_ || appliedCapId_ != capId || appliedCfg_ != capCfg || appliedCableRate_ != cableRate) {
                 // Ha a híd már szól, csak a rögzítést cseréljük: a DAC nyitva marad, a híd újra kivárja az előtöltést
                 // (rövid csend, nincs eszköz-újranyitás). Ha az új forrás rátája más, lent a szokásos újranyitás jön.
-                const bool swapOnly = pipeRunning_ && loopbackRunning_;
+                // Új kábelráta: a formátumváltás a rögzítést érvényteleníti, ezért a híd teljesen újranyit.
+                const bool swapOnly = pipeRunning_ && loopbackRunning_ && appliedCableRate_ == cableRate;
                 if (swapOnly) {
                     loopback_.setFrameCallback(nullptr);
                     loopback_.stop();
@@ -793,11 +803,11 @@ private:
                 } else {
                     teardownPipelineLocked();   // a rögzítés eszköze vagy módja változik: a híd is újranyit
                 }
-                // A kábel mindkét oldala kCableRate-en: a lejátszó oldal a megosztott forrásoknak (kizárólagosan foglalt
-                // kábelen nem állítható), a rögzítő oldal a kizárólagos forrásnak, ha a rátája nem állapítható meg
-                // (a VB-Cable rögzítő oldala bármely rátát elfogad, ilyenkor a megosztott formátuma dönt)
-                if (!capCfg.captureEndpoint) applySide(cableIn_, plan.captureId, plan.cableName);
-                applySide(cableOut_, pairId_, pairName_);
+                // A kábel mindkét oldala a választott rátán: a lejátszó oldal a megosztott forrásoknak (kizárólagosan
+                // foglalt kábelen nem állítható), a rögzítő oldal a kizárólagos forrásnak, ha a rátája nem állapítható
+                // meg (a VB-Cable rögzítő oldala bármely rátát elfogad, ilyenkor a megosztott formátuma dönt)
+                if (!capCfg.captureEndpoint) applySide(cableIn_, plan.captureId, plan.cableName, cableRate);
+                applySide(cableOut_, pairId_, pairName_, cableRate);
                 if (capCfg.captureEndpoint) {
                     std::string list;
                     for (size_t i = 0; i < lastProbeRates_.size(); ++i) list += (i ? ", " : "") + std::to_string(lastProbeRates_[i]);
@@ -819,6 +829,7 @@ private:
                 loopbackRunning_ = true;
                 appliedCapId_ = capId;
                 appliedCfg_ = capCfg;
+                appliedCableRate_ = cableRate;
                 captureEndpointActive_.store(capCfg.captureEndpoint, std::memory_order_release);
                 // Rövid várakozás, hogy a loopback beolvassa a kábel mintavételi frekvenciáját
                 for (int i = 0; i < 20 && !loopback_.active(); ++i) Sleep(25);
@@ -1007,6 +1018,7 @@ private:
     uint32_t appliedSrcRate_ = 0;
     std::wstring appliedCapId_, appliedOutId_;
     CaptureConfig appliedCfg_;             // a rögzítés módja (loopback, vagy a kábel rögzítő oldala)
+    uint32_t appliedCableRate_ = 0;        // a kábel mintavétele, amellyel a rögzítés indult (a felületen választható)
     std::atomic<bool> captureEndpointActive_{false};   // ugyanez az állapot-JSON-nak (más szálról olvasva)
     audioopt::AudioOptions appliedOpts_;
 

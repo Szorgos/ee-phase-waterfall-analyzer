@@ -70,6 +70,12 @@ inline constexpr std::array<int, 10> kRateChoices{ 44100, 48000, 88200, 96000, 1
 inline constexpr uint32_t kMaxDspRate = 384000;
 /** A felmintavételezés felső korlátjának választható értékei (0: nincs korlát). */
 inline constexpr std::array<int, 7> kUpsampleMaxRateChoices{ 0, 88200, 96000, 176400, 192000, 352800, 384000 };
+/**
+ * Windows „Minden hang”: a virtuális kábel választható mintavételei. Az ilyen rátájú forrás átalakítás nélkül jut át,
+ * minden mást a Windows keverője erre alakít (a VB-Cable sem árulja el a lejátszók rátáját). Alap: 44,1 kHz (zene).
+ */
+inline constexpr std::array<int, 6> kSystemCableRateChoices{ 44100, 48000, 88200, 96000, 176400, 192000 };
+inline constexpr uint32_t kDefaultSystemCableRate = 44100;
 /** A választható szűrőpontosságok (bit). */
 inline constexpr std::array<int, 4> kPrecisionChoices{ 20, 24, 28, 32 };
 /** A választható fejtér értékek (dB). */
@@ -97,6 +103,7 @@ struct AudioOptions {
     int downsampleEngine = -1;
     bool upsampleSystemAudio = false;           // false: csak beépített lejátszó (alap); true: külső rendszerhang is
     std::string systemCaptureDevice;            // Windows virtuális kábel / választható forráseszköz (üres: automatikus)
+    uint32_t systemCableRate = kDefaultSystemCableRate;   // Windows: a kábel mintavétele (kSystemCableRateChoices)
     int upsamplePreset = 1;                     // 0: linear, 1: intermediate, 2: minimum, 3: custom, 4: reference
     double upsamplePassbandEnd = 0.95;          // 0.80 .. 0.997 (95%)
     double upsampleStopbandBegin = 1.00;        // 1.00 .. 1.50 (100%)
@@ -135,7 +142,7 @@ struct AudioOptions {
                exclusive == o.exclusive && exclHwVolume == o.exclHwVolume &&
                upsampleRule == o.upsampleRule && upsampleEngine == o.upsampleEngine && downsampleEngine == o.downsampleEngine &&
                upsampleSystemAudio == o.upsampleSystemAudio && systemCaptureDevice == o.systemCaptureDevice &&
-               upsamplePreset == o.upsamplePreset &&
+               systemCableRate == o.systemCableRate && upsamplePreset == o.upsamplePreset &&
                std::abs(upsamplePassbandEnd - o.upsamplePassbandEnd) < 1e-4 &&
                std::abs(upsampleStopbandBegin - o.upsampleStopbandBegin) < 1e-4 &&
                upsamplePrecision == o.upsamplePrecision &&
@@ -221,6 +228,9 @@ inline void sanitize(AudioOptions& o) {
     for (char c : o.systemCaptureDevice) {
         if (static_cast<unsigned char>(c) < 0x20) { o.systemCaptureDevice.clear(); break; }
     }
+    if (std::find(kSystemCableRateChoices.begin(), kSystemCableRateChoices.end(), static_cast<int>(o.systemCableRate)) ==
+        kSystemCableRateChoices.end())
+        o.systemCableRate = kDefaultSystemCableRate;
     o.upsamplePreset = std::clamp(o.upsamplePreset, 0, kUpsamplePresetReference);
     o.upsamplePhase = std::clamp(o.upsamplePhase, 0.0, 50.0);
     o.upsamplePrecision = nearestInt(o.upsamplePrecision, kPrecisionChoices);
@@ -300,6 +310,7 @@ inline std::string toJson(const AudioOptions& o) {
            ",\"downsampleEngine\":" + std::to_string(o.downsampleEngine) +
            ",\"upsampleSystemAudio\":" + (o.upsampleSystemAudio ? "true" : "false") +
            ",\"systemCaptureDevice\":\"" + jsonStringBody(o.systemCaptureDevice) + "\"" +
+           ",\"systemCableRate\":" + std::to_string(o.systemCableRate) +
            ",\"upsamplePreset\":" + std::to_string(o.upsamplePreset) +
            ",\"upsamplePassbandEnd\":" + std::to_string(o.upsamplePassbandEnd) +
            ",\"upsampleStopbandBegin\":" + std::to_string(o.upsampleStopbandBegin) +
@@ -357,6 +368,8 @@ inline AudioOptions fromJson(const json::Value& v, AudioOptions base = {}) {
         base.upsampleSystemAudio = x->b;
     if (const json::Value* x = v.get("systemCaptureDevice"); x && x->type == T::String)
         base.systemCaptureDevice = x->str;
+    if (const json::Value* x = v.get("systemCableRate"); x && x->type == T::Number && x->num > 0 && x->num < 1e7)
+        base.systemCableRate = static_cast<uint32_t>(x->num);
     if (const json::Value* x = v.get("upsamplePreset"); x && x->type == T::Number)
         base.upsamplePreset = static_cast<int>(x->num);
     if (const json::Value* x = v.get("upsamplePassbandEnd"); x && x->type == T::Number)
