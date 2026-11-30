@@ -987,7 +987,7 @@ int main(int argc, char* argv[]) {
 #if defined(AQ_HAVE_ALSA)
         if (playerDsp) playerDsp->submitIr(IrData(ir));
 #endif
-        node.chain.submitIr(std::move(ir));
+        node.submitIr(ir);
     };
     cb.getIr = [&]() { return node.chain.irCopy(); };
     cb.loadLibraryIr = linux_store::loadLibraryIr;
@@ -1450,7 +1450,7 @@ int main(int argc, char* argv[]) {
             }
             if (hasIr) {
                 std::cout << "[Konvolver] Mentett impulzusválasz visszaállítva: " << savedIr.name << "\n";
-                node.chain.submitIr(IrData(savedIr));
+                node.submitIr(IrData(savedIr));
 #if defined(AQ_HAVE_ALSA)
                 if (playerDsp) playerDsp->submitIr(IrData(savedIr));
 #endif
@@ -1807,6 +1807,7 @@ int main(int argc, char* argv[]) {
                                         o.upsampleSystemAudio != audioOpts.upsampleSystemAudio ||
                                         o.upsampleRule != audioOpts.upsampleRule ||
                                         o.upsampleMaxRate != audioOpts.upsampleMaxRate ||
+                                        o.procRateLevel != audioOpts.procRateLevel ||
                                         o.upsampleCustom != audioOpts.upsampleCustom);
         audioOpts = o;
         dsdDop = wantDop;
@@ -1854,8 +1855,10 @@ int main(int argc, char* argv[]) {
                 dsdFormat = alsaRaw->nativeDsdFormat();
             }
 #endif
-            const bool transparent = dopActive || (chainTransparent(p) && !crossover);
-            const bool dspTransparent = dopActive || chainTransparent(p);
+            // feldolgozási rátánál (a lejátszóban vagy az élő úton k > 1) a jel P-re és vissza alakul: nem bitpontos
+            const bool procOn = (filePlayer.hasTrack() && filePlayer.procRatio() > 1) || node.liveProcRatio() > 1;
+            const bool transparent = dopActive || (chainTransparent(p) && !crossover && !procOn);
+            const bool dspTransparent = dopActive || (chainTransparent(p) && !procOn);
             char buf[720];
             std::snprintf(buf, sizeof(buf),
                           ",\"path\":{\"quantum\":%u,\"bufReq\":%d,\"bufMs\":%.2f,\"eqLat\":%zu,\"limLat\":%zu,\"convLat\":%zu,"
@@ -1887,11 +1890,24 @@ int main(int argc, char* argv[]) {
             std::snprintf(ubuf, sizeof(ubuf),
                           ",\"upsample\":{\"active\":%s,\"srcRate\":%u,\"targetRate\":%u,\"actualDacRate\":%u,"
                           "\"resampleWarning\":%s,\"reason\":\"%s\",\"clippedSamples\":%llu,"
-                          "\"processedFrames\":%llu,\"delayMs\":%.2f}",
+                          "\"processedFrames\":%llu,\"delayMs\":%.2f",
                           uActive ? "true" : "false", uSrc, uTgt, uActual,
                           uResampleWarn ? "true" : "false", uReason.c_str(),
                           static_cast<unsigned long long>(uClipped),
                           static_cast<unsigned long long>(uProcessed), uDelayMs);
+            // Feldolgozási ráta (proc_rate.hpp): a lejátszó lánca P-n, a decimátor késleltetése, a Decramp tényleges
+            // szorzója azon a rátán, amelyen az EQ most dolgozik (lejátszó: P; különben a rendszer útja)
+            const uint32_t pRatio = filePlayer.hasTrack() ? filePlayer.procRatio() : 1;
+            const uint32_t pRate = filePlayer.hasTrack() ? filePlayer.procRate() : 0;
+            const uint32_t pOut = filePlayer.streamRate();
+            double pDecMs = 0.0;
+#if defined(AQ_HAVE_ALSA)
+            if (pRatio > 1 && playerDsp && pOut > 0)
+                pDecMs = 1000.0 * static_cast<double>(playerDsp->decimatorDelayFrames()) / pOut;
+#endif
+            const uint32_t eqRate = pRate > 0 ? pRate : static_cast<uint32_t>(sr);
+            const std::string procFields = procrate::statusJsonFields(
+                pRate, pRatio, filePlayer.procReason(), pDecMs, ee::Equalizer::decrampFactor(p.eqDecramp, eqRate)) + "}";
             // Élő út (más programból az Aqulify eszközre szóló hang): saját motor (libsoxr / Aqulify FFT64 / FFT-DD) vagy PipeWire
             char lbuf[384];
             {
@@ -1906,25 +1922,31 @@ int main(int argc, char* argv[]) {
                 const uint32_t tgtRate = ownOn ? liveOwnTarget : liveForced;
                 const std::string effectiveReason = active ? std::string()
                                                            : (!guardReason.empty() ? guardReason : liveState.reason);
+                // Feldolgozási ráta a saját motoros úton: a híd P-re alakít, a decimátor késleltetése a teljes része
+                const uint32_t lRatio = ownOn ? node.liveProcRatio() : 1;
+                const double lDecMs = (lRatio > 1 && tgtRate > 0)
+                    ? 1000.0 * static_cast<double>(node.liveProcDelayFrames()) / tgtRate : 0.0;
                 std::snprintf(lbuf, sizeof(lbuf),
                               ",\"liveUpsample\":{\"active\":%s,\"ownEngine\":%s,\"engine\":%d,"
                               "\"srcRate\":%u,\"targetRate\":%u,\"actualDacRate\":%u,"
                               "\"latencyMs\":%.1f,\"driftPpm\":%.1f,\"underruns\":%llu,"
-                              "\"reason\":\"%s\",\"dacRatesKnown\":%s,\"converter\":\"%s\"}",
+                              "\"reason\":\"%s\",\"dacRatesKnown\":%s,\"converter\":\"%s\","
+                              "\"procRate\":%u,\"procRatio\":%u,\"decimatorDelayMs\":%.2f}",
                               active ? "true" : "false",
                               ownOn ? "true" : "false",
                               ownOn ? bst.engineType : 0,
                               ownOn ? bst.srcRate : liveState.srcRate,
                               tgtRate, node.actualGraphRate(),
-                              ownOn ? bst.latencyMs : 0.0,
+                              ownOn ? bst.latencyMs + lDecMs : 0.0,
                               ownOn ? bst.driftPpm : 0.0,
                               static_cast<unsigned long long>(ownOn ? bst.underruns : 0),
-                              jsonEscape(effectiveReason).c_str(), liveDacKnown ? "true" : "false", conv);
+                              jsonEscape(effectiveReason).c_str(), liveDacKnown ? "true" : "false", conv,
+                              lRatio > 1 ? tgtRate * lRatio : 0u, lRatio, lDecMs);
             }
             audioopt::AudioOptions curOpts;
             { std::lock_guard<std::mutex> lk(audioMutex); curOpts = audioOpts; }
             const bool dspBypassed = node.chain.dspBypassedForRate() || filePlayer.streamRate() > audioopt::kMaxDspRate;
-            return s + buf + ubuf + lbuf +
+            return s + buf + ubuf + procFields + lbuf +
                    loadTracker.json(curOpts, uActive ? uTgt : uSrc, filePlayer.underruns(), dspBypassed,
                                     filePlayer.upsampleThreadsInUse(), filePlayer.dedicatedCoreApplied());
         };

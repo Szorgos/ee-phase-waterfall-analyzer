@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "audio_decoder.hpp"
+#include "chain_player_dsp.hpp"
 #include "file_player.hpp"
 #include "library_bridge.hpp"
 #include "music_library.hpp"
@@ -2567,6 +2568,207 @@ static void testFilterOnlyPlayer() {
     fs::remove(path, ec);
 }
 
+/**
+ * Kizárólagos próba-kimenet saját DSP-vel (mint az ALSA / WASAPI kizárólagos kimenete): a feldolgozási rátát elfogadja,
+ * a render a kimenet rátájának k-szorosán ad, és a ChainPlayerDsp húzó módja (pull) dolgozza fel és alakítja vissza.
+ */
+class ProcOutput : public FakeOutput {
+public:
+    ChainPlayerDsp dsp{ transparentParams() };
+    std::vector<uint32_t> rates = { 44100, 48000, 88200, 96000, 176400, 192000 };
+    std::vector<uint32_t> supportedRates() const override { return rates; }
+    bool supportsProcRatio() const override { return true; }
+    bool setProcRatio(uint32_t k) override { ratio = k; return dsp.setInputRatio(k); }
+    bool open(uint32_t sr, RenderFn r, std::string* e) override {
+        FakeOutput::open(sr, std::move(r), e);
+        dsp.prepare(sr, 4096, 0);
+        return true;
+    }
+    /** n kimeneti keret a DSP-n át (k·n keretet kér a lejátszótól). */
+    bool pullProc(float* s, size_t n) {
+        std::lock_guard<std::mutex> l(m);
+        if (!opened || !active || dopMode || !render) return false;
+        dsp.pull(render, s, n);
+        return true;
+    }
+    uint32_t ratio = 1;
+};
+
+/** Kimeneti keretek kivétele 512-es blokkokban a ProcOutput DSP-jén át, amíg a lejátszó ad (a fájl végéig). */
+static std::vector<float> pullProcAll(FilePlayer& p, ProcOutput& o, size_t maxOut = SIZE_MAX) {
+    std::vector<float> out, blk(512 * 2);
+    const size_t k = std::max<uint32_t>(1, p.procRatio());
+    for (int guard = 0; guard < 100000 && out.size() / 2 < maxOut; ++guard) {
+        const size_t m = std::min<size_t>(512, maxOut - out.size() / 2);   // pontosan maxOut keret (a pozícióhoz)
+        waitBuffered(p, m * k);
+        if (p.bufferedFrames() == 0 && p.decodeAtEnd()) break;
+        if (!o.pullProc(blk.data(), m)) break;
+        out.insert(out.end(), blk.begin(), blk.begin() + m * 2);
+        if (p.bufferedFrames() == 0 && p.decodeAtEnd()) break;
+    }
+    return out;
+}
+
+static void testProcRatePlayer() {
+    std::printf("\n========================================================\n");
+    std::printf(" Feldolgozási ráta (lejátszó): a lánc P-n, a kimenet O-n\n");
+    std::printf("========================================================\n");
+    const uint32_t sr = 44100;
+    const size_t n = 2 * sr;
+    std::vector<float> src(n * 2);
+    for (size_t i = 0; i < n; ++i) {
+        src[2 * i] = static_cast<float>(0.5 * std::sin(2.0 * kPi * 1000.0 * i / sr));
+        src[2 * i + 1] = static_cast<float>(0.25 * std::sin(2.0 * kPi * 5000.0 * i / sr));
+    }
+    const std::string path = tmpPath("aq_proc_rate.wav");
+    writeWavFloat(path, sr, 2, src);
+    audioopt::AudioOptions opts;
+    opts.upsampleRule = audioopt::UpsampleRule::Off;   // a kimenet a forrás rátáján (44,1 kHz) marad
+    opts.procRateLevel = 1;                            // a feldolgozás 88,2 kHz-en
+    std::string err;
+
+    // PRP1: 44,1 kHz-es fájl, 88,2-96-os szint: a kimenet 44,1 kHz, a lánc 88,2 kHz, a hang változatlan
+    {
+        auto* out = new ProcOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setUpsampleOptions(opts);
+        CHECK(p.open(path, &err) && out->rate == sr && out->ratio == 2 && p.procRatio() == 2 && p.procRate() == 88200 &&
+                  p.streamRate() == sr && p.procReason().empty(),
+              "PRP1: kimenet %u Hz, k = %u, lánc %u Hz, ok '%s'", out->rate, p.procRatio(), p.procRate(), p.procReason().c_str());
+        CHECK(p.isUpsampleActive() && p.upsampleSrcRate() == sr && p.upsampleTargetRate() == sr && !p.isUpsampleFilterOnly(),
+              "PRP1: a dekóder 44,1 -> 88,2 kHz-re alakít, az állapot célja a DAC rátája (%u)", p.upsampleTargetRate());
+        CHECK(std::abs(p.duration() - 2.0) < 1e-6, "PRP1: a szám hossza változatlan (%.4f s)", p.duration());
+        const std::vector<float> y = pullProcAll(p, *out);
+        const size_t got = y.size() / 2;
+        CHECK(got + 1024 >= n && got <= n + 2048, "PRP1: kimeneti keretszám ~ bemeneti (%zu ~ %zu)", got, n);
+        const double g = std::pow(10.0, opts.upsampleHeadroomDb / 20.0);
+        const double d1k = 20.0 * std::log10(toneAmpStereo(y, 0, sr / 2, sr / 2, 1000.0, sr) / (0.5 * g));
+        const double d5k = 20.0 * std::log10(toneAmpStereo(y, 1, sr / 2, sr / 2, 5000.0, sr) / (0.25 * g));
+        CHECK(std::abs(d1k) <= 0.05 && std::abs(d5k) <= 0.05,
+              "PRP1: 1 kHz és 5 kHz egységnyi a fejtérrel (eltérés %.4f / %.4f dB)", d1k, d5k);
+        p.stop();
+    }
+
+    // PRP2: pozíció és tekerés a gyűrű (P) kereteiben; a kimenet megszólaltatott keretei ×k
+    {
+        auto* out = new ProcOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setUpsampleOptions(opts);
+        p.open(path, &err);
+        pullProcAll(p, *out, 4410);
+        CHECK(std::abs(p.position() - 0.1) <= 0.001, "PRP2: 4410 kimeneti keret után 0,1 s (%.4f s)", p.position());
+        out->consumed = 2205;   // a „DAC” 2205 keretet szólaltatott meg: 0,05 s
+        CHECK(std::abs(p.position() - 0.05) <= 0.001, "PRP2: a megszólaltatott 2205 keret 0,05 s (%.4f s)", p.position());
+        out->consumed = UINT64_MAX;
+        p.seek(1.0);
+        CHECK(std::abs(p.position() - 1.0) <= 0.001, "PRP2: tekerés 1,0 s-ra: %.4f s", p.position());
+        pullProcAll(p, *out, 4410);
+        CHECK(std::abs(p.position() - 1.1) <= 0.001, "PRP2: tekerés után 0,1 s: %.4f s", p.position());
+        p.stop();
+    }
+
+    // PRP3: a hangfolyam valós idejű része (pull: lánc P-n + decimátor) nem foglal memóriát
+    {
+        auto* out = new ProcOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setUpsampleOptions(opts);
+        p.open(path, &err);
+        pullProcAll(p, *out, 2048);   // bemelegítés (beállítások, első blokkok)
+        std::vector<float> blk(512 * 2);
+        waitBuffered(p, 4096);
+        g_rtAllocCount = 0;
+        g_rtTrackAlloc = true;
+        for (int i = 0; i < 4; ++i) out->pullProc(blk.data(), 512);
+        g_rtTrackAlloc = false;
+        CHECK(g_rtAllocCount.load() == 0, "PRP3: a pull (lánc P-n, decimátor) nem foglal (%llu foglalás)",
+              (unsigned long long)g_rtAllocCount.load());
+        p.stop();
+    }
+
+    // PRP4: szünetmentes váltás azonos rátánál: egy hangfolyam
+    {
+        QueueFiles qf;
+        const size_t nA = sr / 2;
+        std::vector<float> xA(src.begin(), src.begin() + nA * 2), xB(src.begin() + nA * 2, src.begin() + nA * 4);
+        const std::string pathA = tmpPath("aq_proc_a.wav"), pathB = tmpPath("aq_proc_b.wav");
+        writeWavFloat(pathA, sr, 2, xA);
+        writeWavFloat(pathB, sr, 2, xB);
+        qf.path["pra"] = pathA;
+        qf.path["prb"] = pathB;
+        auto* out = new ProcOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setUpsampleOptions(opts);
+        PlayQueue q(p, qf.resolve());
+        CHECK(q.play(qf.items({ "pra", "prb" }), 0) && out->rate == sr && p.procRatio() == 2, "PRP4: sor lejátszása, k = 2");
+        pullProcAll(p, *out, nA + 4410);
+        CHECK(std::abs(p.position() - 0.1) <= 0.01 && out->opens == 1,
+              "PRP4: a B számban ~0,1 s (%.4f s), egy hangfolyam (%d)", p.position(), out->opens.load());
+        p.stop();
+        std::error_code ec;
+        fs::remove(pathA, ec);
+        fs::remove(pathB, ec);
+    }
+
+    // PRP5: a szint váltása lejátszás közben azonnal hat: új hangfolyam ugyanonnan, k = 1
+    {
+        auto* out = new ProcOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setUpsampleOptions(opts);
+        p.open(path, &err);
+        pullProcAll(p, *out, 22050);
+        const double before = p.position();
+        audioopt::AudioOptions off = opts;
+        off.procRateLevel = 0;
+        p.setUpsampleOptions(off);
+        CHECK(out->opens == 2 && p.procRatio() == 1 && out->ratio == 1 && p.procReason() == "off" &&
+                  std::abs(p.position() - before) <= 0.01,
+              "PRP5: kikapcsolás lejátszás közben: új hangfolyam (%d), k = %u, ok '%s', pozíció %.3f -> %.3f s",
+              out->opens.load(), p.procRatio(), p.procReason().c_str(), before, p.position());
+        p.stop();
+    }
+
+    // PRP6: döntések: megosztott kimenet, kikapcsolva, DSD, megkerülés, magasabb szint, a kimenet már eléri a szintet
+    {
+        auto* shared = new FakeOutput;   // megosztott: nincs saját DSP
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(shared) };
+        p.setUpsampleOptions(opts);
+        p.open(path, &err);
+        CHECK(p.procRatio() == 1 && p.procReason() == "proc_shared_output" && shared->rate == sr,
+              "PRP6: megosztott kimenet: a lánc a rendszer útján (ok '%s', %u Hz)", p.procReason().c_str(), shared->rate);
+        const std::vector<float> y = pullAllProduced(p, *shared);
+        CHECK(y.size() == src.size() && std::memcmp(y.data(), src.data(), y.size() * sizeof(float)) == 0,
+              "PRP6: megosztott kimeneten a kimenet bitre azonos a forrással");
+        p.stop();
+
+        auto* out = new ProcOutput;
+        FilePlayer q{ std::unique_ptr<PlayerOutput>(out) };
+        q.setUpsampleOptions(opts);
+        bool fo = true;
+        uint32_t k = 0;
+        CHECK(q.decideStreamRates(44100, false, true, &fo, &k) == 44100 && k == 1 && q.procReason() == "dsd", "PRP6: DSD: nincs");
+        CHECK(q.decideStreamRates(44100, true, false, &fo, &k) == 44100 && k == 1 && q.procReason() == "bypass",
+              "PRP6: megkerülés (szobamérés): nincs");
+        CHECK(q.decideStreamRates(96000, false, false, &fo, &k) == 96000 && k == 1 && q.procReason() == "out_rate",
+              "PRP6: 96 kHz-es forrás a 88,2-96-os szinten: nincs külön lépcső (ok '%s')", q.procReason().c_str());
+        audioopt::AudioOptions high = opts;
+        high.procRateLevel = 2;
+        q.setUpsampleOptions(high);
+        CHECK(q.decideStreamRates(48000, false, false, &fo, &k) == 192000 && k == 4, "PRP6: 48 kHz a 176,4-192-es szinten: 192 kHz, k = 4");
+        CHECK(q.decideStreamRates(96000, false, false, &fo, &k) == 192000 && k == 2, "PRP6: 96 kHz a 176,4-192-es szinten: 192 kHz, k = 2");
+        audioopt::AudioOptions up = high;
+        up.upsampleRule = audioopt::UpsampleRule::Double;   // a kimenet 88,2 kHz: P = 176,4 kHz
+        q.setUpsampleOptions(up);
+        CHECK(q.decideStreamRates(44100, false, false, &fo, &k) == 176400 && k == 2 && !fo,
+              "PRP6: ×2 kimenet (88,2 kHz) + 176,4-192-es szint: P = 176,4 kHz, k = 2, nincs filter_only");
+        audioopt::AudioOptions offLvl = opts;
+        offLvl.procRateLevel = 0;
+        q.setUpsampleOptions(offLvl);
+        CHECK(q.decideStreamRates(44100, false, false, &fo, &k) == 44100 && k == 1 && q.procReason() == "off", "PRP6: kikapcsolva: nincs");
+    }
+    std::error_code ec;
+    fs::remove(path, ec);
+}
+
 static std::vector<uint8_t> mp4Box(const char type[4], const std::vector<uint8_t>& body) {
     std::vector<uint8_t> b;
     be32(b, static_cast<uint32_t>(8 + body.size()));
@@ -3195,6 +3397,7 @@ int main() {
     testDsdDop();
     testUpsamplePlayerK1K6K7K8K16();
     testFilterOnlyPlayer();
+    testProcRatePlayer();
     testBeforePlayCallback();
     testReleaseOutput();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);

@@ -10,7 +10,9 @@
 #include <vector>
 
 #include "aether_chain.hpp"
+#include "proc_rate_chain.hpp"
 #include "ebur128.h"
+#include <functional>
 #include "pcm_convert.hpp"
 #include <chrono>
 
@@ -279,6 +281,42 @@ static void testConvolver() {
     ee::ConvKernel kr = ee::prepareConvKernel(hl, {}, 44100, 48000, 100, false);
     CHECK(kr.rate == 48000 && kr.left.size() > 5300 && kr.left == kr.right, "44,1 -> 48 kHz (SpeexDSP), monó -> sztereó: %zu minta",
           kr.left.size());
+
+    // Más rátára alakított kernel: a frekvenciamenet (szint) és az időzítés rátafüggetlen (arány-kompenzáció, a Speex
+    // késleltetése levágva), autogainnel és anélkül is
+    {
+        auto respDb = [](const std::vector<float>& h, double f, double sr) {
+            std::complex<double> acc(0, 0);
+            for (size_t i = 0; i < h.size(); ++i) acc += double(h[i]) * std::polar(1.0, -2 * kPi * f * i / sr);
+            return 20 * std::log10(std::max(std::abs(acc), 1e-30));
+        };
+        // bevágásmentes kernel (a menete sehol nem közelít a nullához), hogy a mérés a szintet mérje, ne a zajt
+        std::vector<float> sl(3000, 0.0f), sr(3000, 0.0f);
+        sl[10] = 0.6f; sl[300] = -0.2f; sl[1234] = 0.1f;
+        sr[20] = 0.5f; sr[700] = 0.15f;
+        double worst = 0.0;
+        bool timingOk = true;
+        for (bool ag : { false, true }) {
+            const ee::ConvKernel k48 = ee::prepareConvKernel(sl, sr, 48000, 48000, 100, ag);
+            for (uint32_t tr : { 96000u, 88200u, 192000u, 44100u }) {
+                const ee::ConvKernel kt = ee::prepareConvKernel(sl, sr, 48000, tr, 100, ag);
+                for (double f : { 100.0, 1000.0, 5000.0, 10000.0, 15000.0 }) {
+                    worst = std::max(worst, std::abs(respDb(kt.left, f, tr) - respDb(k48.left, f, 48000)));
+                    worst = std::max(worst, std::abs(respDb(kt.right, f, tr) - respDb(k48.right, f, 48000)));
+                }
+            }
+        }
+        std::vector<float> d(2000, 0.0f);
+        d[10] = 0.5f;
+        const ee::ConvKernel kd = ee::prepareConvKernel(d, {}, 48000, 96000, 100, false);
+        size_t pk = 0;
+        for (size_t i = 0; i < kd.left.size(); ++i) if (std::abs(kd.left[i]) > std::abs(kd.left[pk])) pk = i;
+        timingOk = (pk == 20) && kd.left.size() == 4000;
+        // (a maradék a SpeexDSP DESKTOP szűrő sávbeli hullámossága 15 kHz körül, a 44,1 kHz-es célnál a legnagyobb)
+        CHECK(worst < 0.2 && timingOk,
+              "más rátára alakított kernel: a sávbeli menet legfeljebb %.3f dB-lel tér el (< 0,2); a 48 kHz-es 10. minta "
+              "96 kHz-en a %zu. (várt 20), hossz %zu", worst, pk, kd.left.size());
+    }
 
     const size_t N = 24000;
     std::vector<float> xl(N), xr(N);
@@ -3177,6 +3215,200 @@ static void testStereoTools() {
     }
 }
 
+/**
+ * Feldolgozási ráta (proc_rate_chain.hpp): az „A” (P) és „B” (O) lánc szétválasztása, a lánc P-n a decimátorral.
+ * A forrás P-n ad szinuszt (vagy impulzust), a kimenet O-n mérhető.
+ */
+static void testProcRateChain() {
+    std::printf("[PRC] Feldolgozási ráta: lánc P-n, decimátor, limiter O-n\n");
+
+    // PRC1: k = 1-nél a két lánc (A: limiter és dither nélkül, B: csak limiter) ugyanazt adja, mint az egy lánc.
+    // a) a limiter nem dolgozik (a jel a küszöb alatt): bitre azonos; b) a limiter dolgozik: a beállás után azonos
+    for (int engaged = 0; engaged < 2; ++engaged) {
+        ParamData d = bellParams(0);
+        d.set(kFlagLimiter, true);
+        d.limThresholdDb = -1.0f;
+        d.set(kFlagOutStage, true);
+        d.chDelayMs[1] = 0.5f;
+        d.chGainDb[0] = -1.0f;
+        d.set(kFlagCrossfeed, true);
+        AetherChain mono, a, b;
+        for (AetherChain* c : { &mono, &a, &b }) c->setSampleRate(48000);
+        a.setClipOutput(false);
+        b.setDitherForce(AetherChain::modifiesSignal(d));
+        mono.applyParamsRT(d);
+        a.applyParamsRT(procStageParams(d));
+        b.applyParamsRT(postStageParams(d));
+        const double amp = engaged ? 1.5 : 0.2;
+        std::vector<float> L = sine(997.0, amp, 48000, 48000.0), R = sine(1503.0, amp * 0.7, 48000, 48000.0);
+        std::vector<float> L2 = L, R2 = R;
+        runBlocks([&](float* l, float* r, size_t m) { mono.process(l, r, m); }, L, R, 480);
+        runBlocks([&](float* l, float* r, size_t m) { a.process(l, r, m); b.process(l, r, m); }, L2, R2, 480);
+        double maxDiff = 0.0;
+        for (size_t i = 24000; i < L.size(); ++i)
+            maxDiff = std::max({ maxDiff, std::abs(double(L[i]) - L2[i]), std::abs(double(R[i]) - R2[i]) });
+        if (engaged) {
+            CHECK(maxDiff < 1e-5, "PRC1b: k = 1, a limiter dolgozik: A∘B = egy lánc a beállás után (legnagyobb eltérés %.2e)", maxDiff);
+        } else {
+            CHECK(maxDiff == 0.0, "PRC1a: k = 1, a limiter nem dolgozik: A∘B bitre azonos az egy lánccal (eltérés %.2e)", maxDiff);
+        }
+    }
+
+    // Segéd: a ProcRateChain húzó módban, a forrás P-n adja a jelet (gen(i) a P-beli i. minta), n kimeneti keretenként
+    auto runPull = [](ProcRateChain& pc, uint32_t outRate, uint32_t k, size_t n, size_t totalOut,
+                      const std::function<float(size_t)>& gen, std::vector<float>& outL, std::vector<float>& outR) {
+        pc.setRatio(k);
+        pc.prepare(outRate, n);
+        outL.assign(totalOut, 0.0f);
+        outR.assign(totalOut, 0.0f);
+        size_t srcPos = 0;
+        std::vector<float> lr(n * 2);
+        auto source = [&](float* s, size_t m) {
+            for (size_t i = 0; i < m; ++i) { s[2 * i] = gen(srcPos + i); s[2 * i + 1] = s[2 * i]; }
+            srcPos += m;
+        };
+        for (size_t off = 0; off + n <= totalOut; off += n) {
+            pc.pull(source, lr.data(), n);
+            for (size_t i = 0; i < n; ++i) { outL[off + i] = lr[2 * i]; outR[off + i] = lr[2 * i + 1]; }
+        }
+    };
+
+    // PRC2: harang-EQ (1 kHz, +6 dB) 88,2 kHz-en, kimenet 44,1 kHz: az erősítés egyezik a 44,1 kHz-es lánccal
+    {
+        ParamData d = bellParams(0);
+        ProcRateChain p2, p1;
+        std::vector<float> l2, r2, l1, r1;
+        const size_t total = 44100;
+        p2.setRatio(2);
+        p2.prepare(44100, 512);
+        p2.applyParamsRT(d);
+        runPull(p2, 44100, 2, 512, total, [](size_t i) { return float(0.1 * std::sin(2 * kPi * 1000.0 * i / 88200.0)); }, l2, r2);
+        p1.setRatio(1);
+        p1.prepare(44100, 512);
+        p1.applyParamsRT(d);
+        runPull(p1, 44100, 1, 512, total, [](size_t i) { return float(0.1 * std::sin(2 * kPi * 1000.0 * i / 44100.0)); }, l1, r1);
+        const double g2 = 20 * std::log10(toneAmp(l2, 22050, 1000.0, 44100.0) / 0.1);
+        const double g1 = 20 * std::log10(toneAmp(l1, 22050, 1000.0, 44100.0) / 0.1);
+        CHECK(p2.procRate() == 88200 && p2.ratio() == 2 && std::abs(g2 - 6.0) < 0.1 && std::abs(g2 - g1) < 0.05,
+              "PRC2: harang-EQ 88,2 kHz-en %.3f dB, 44,1 kHz-en %.3f dB (P = %u, k = %u)", g2, g1, p2.procRate(), p2.ratio());
+    }
+
+    // PRC3: átlátszó lánc k = 2-vel: a kimenet a bemenet a decimátor késleltetésével (a sávban < -120 dB maradék)
+    {
+        ProcRateChain pc;
+        pc.setRatio(2);
+        pc.prepare(48000, 480);
+        pc.applyParamsRT(transparentParams());
+        std::vector<float> l, r;
+        const size_t total = 48000;
+        runPull(pc, 48000, 2, 480, total, [](size_t i) { return float(0.5 * std::sin(2 * kPi * 3000.0 * i / 96000.0)); }, l, r);
+        const size_t dly = pc.decimatorDelayFrames();
+        double e = 0.0, s = 0.0;
+        for (size_t i = 4800; i < total; ++i) {
+            const double ref = 0.5 * std::sin(2 * kPi * 3000.0 * (double(i) - double(dly)) / 48000.0);
+            e += (l[i] - ref) * (l[i] - ref);
+            s += ref * ref;
+        }
+        const double resDb = 10 * std::log10(std::max(e, 1e-300) / s);
+        CHECK(dly > 0 && resDb < -120.0 && pc.transparent(),
+              "PRC3: átlátszó lánc ×2: maradék %.1f dB (< -120), decimátor-késleltetés %zu minta", resDb, dly);
+    }
+
+    // PRC4: a limiter a decimátor után (O-n) fut: +6 dBFS szinusz P-n -> a kimeneti csúcs a küszöb alatt
+    {
+        ParamData d = transparentParams();
+        d.set(kFlagLimiter, true);
+        d.limThresholdDb = -1.0f;
+        d.limOversampling = 22;
+        ProcRateChain pc;
+        pc.setRatio(2);
+        pc.prepare(44100, 512);
+        pc.applyParamsRT(d);
+        std::vector<float> l, r;
+        runPull(pc, 44100, 2, 512, 88200, [](size_t i) {
+            return float(1.6 * std::sin(2 * kPi * 997.0 * i / 88200.0) + 0.4 * std::sin(2 * kPi * 15013.0 * i / 88200.0));
+        }, l, r);
+        float pk = 0.0f;
+        for (size_t i = 22050; i < l.size(); ++i) pk = std::max({ pk, std::abs(l[i]), std::abs(r[i]) });
+        const double pkDb = 20 * std::log10(pk);
+        CHECK(pkDb < -0.9 && pc.gainReductionDb() < -3.0,
+              "PRC4: limiter O-n a decimátor után: csúcs %.2f dBFS (küszöb -1 dB), erősítéscsökkentés %.1f dB", pkDb,
+              pc.gainReductionDb());
+    }
+
+    // PRC5: a konvolver a P rátán (a 48 kHz-es IR 96 kHz-re alakul, a háttérszál készíti), a kimenet O-n: a válasz szintje
+    // és helye egyezik a k = 1 úttal (az IR-átalakítás arány-kompenzált, a késleltetése levágva).
+    {
+        struct Resp { bool ok = false; size_t peak = 0; double energy = 0.0; float amp = 0.0f; std::vector<float> out; };
+        auto measure = [](uint32_t k) {
+            Resp r;
+            ProcRateChain pc;
+            pc.startWorker();
+            IrData ir;
+            ir.sampleRate = 48000;
+            ir.name = "teszt";
+            ir.left.assign(2000, 0.0f);
+            ir.left[10] = 0.5f;
+            ir.left[300] = -0.2f;
+            pc.submitIr(ir);
+            ParamData d = transparentParams();
+            d.set(kFlagConvolver, true);
+            d.convAutogain = 1;
+            const size_t n = 512;   // P-n a kvantum 512·k (kettő-hatvány: a zita blokkillesztése nélkül)
+            pc.setRatio(k);
+            pc.prepare(48000, n);
+            pc.applyParamsRT(d);
+            std::vector<float> lr(n * 2, 0.0f);
+            auto silence = [](float* s, size_t m) { std::fill(s, s + m * 2, 0.0f); };
+            pc.pull(silence, lr.data(), n);   // a kvantum átadása a háttérszálnak
+            const bool idle = pc.main().waitIdle();
+            for (int i = 0; i < 4; ++i) pc.pull(silence, lr.data(), n);   // átvétel + keresztúsztatás
+            // impulzus az O-beli 1000. mintán: P-n k amplitúdóval (a decimátor sávjában ez az O-beli egységimpulzus)
+            size_t pos = 0;
+            const size_t at = 1000 * k;
+            auto impulse = [&](float* s, size_t m) {
+                for (size_t i = 0; i < m; ++i) {
+                    const float v = (pos + i == at) ? static_cast<float>(k) : 0.0f;
+                    s[2 * i] = v;
+                    s[2 * i + 1] = v;
+                }
+                pos += m;
+            };
+            std::vector<float> out;
+            for (int b = 0; b < 8; ++b) {
+                pc.pull(impulse, lr.data(), n);
+                for (size_t i = 0; i < n; ++i) out.push_back(lr[2 * i]);
+            }
+            for (size_t i = 0; i < out.size(); ++i) {
+                if (std::abs(out[i]) > std::abs(out[r.peak])) r.peak = i;
+                r.energy += double(out[i]) * out[i];
+            }
+            r.amp = out[r.peak];
+            r.ok = idle && pc.convolverActive();
+            if (k > 1) r.peak -= std::min(r.peak, pc.decimatorDelayFrames());
+            r.out = std::move(out);
+            pc.stopWorker();
+            return r;
+        };
+        const Resp a = measure(2), b = measure(1);
+        // a sávbeli szint (15 kHz-ig): a k = 2 út a 21-24 kHz-es sávot szándékosan levágja, ezért nem a teljes energiát
+        // hasonlítjuk, hanem az impulzusválasz menetét (a nagysága a decimátor késleltetésétől független)
+        auto bandDb = [](const std::vector<float>& h, double f) {
+            std::complex<double> acc(0, 0);
+            for (size_t i = 0; i < h.size(); ++i) acc += double(h[i]) * std::polar(1.0, -2 * kPi * f * i / 48000.0);
+            return 20 * std::log10(std::max(std::abs(acc), 1e-30));
+        };
+        double worst = 0.0;
+        for (double f : { 200.0, 1000.0, 4000.0, 10000.0, 15000.0 })
+            worst = std::max(worst, std::abs(bandDb(a.out, f) - bandDb(b.out, f)));
+        const size_t pDiff = a.peak > b.peak ? a.peak - b.peak : b.peak - a.peak;
+        CHECK(a.ok && b.ok && b.energy > 0.01 && worst < 0.1 && pDiff <= 1,
+              "PRC5: konvolver P-n (autogain): a sávbeli szint legfeljebb %.3f dB-lel tér el (< 0,1, 15 kHz-ig), csúcs %zu vs %zu "
+              "(a decimátor nélkül; eltérés %zu ≤ 1 minta)",
+              worst, a.peak, b.peak, pDiff);
+    }
+}
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify DSP modulteszt (EasyEffects könyvtárak)\n");
@@ -3204,6 +3436,7 @@ int main() {
     testPcmConvert();
     testLoudness();
     testStereoTools();
+    testProcRateChain();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

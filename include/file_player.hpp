@@ -86,6 +86,14 @@ public:
     }
     /** A hardver / keverő ténylegesen futó mintavétele (0: a kért mintavétel érvényes). */
     virtual uint32_t actualRate() const { return 0; }
+    /**
+     * Feldolgozási ráta (proc_rate.hpp): tudja-e a kimenet, hogy a render a kimenet rátájának k-szorosán adja a
+     * kereteket, és a saját DSP-je (ExclusiveDsp::pull) dolgozza fel és alakítja vissza. Csak a saját DSP-vel futó
+     * kizárólagos kimenet tudja; a megosztott kimenetnél a lánc a rendszer útján fut.
+     */
+    virtual bool supportsProcRatio() const { return false; }
+    /** A következő open()-től érvényes arány (nem valós idejű). false: nem tudja (ilyenkor k = 1). */
+    virtual bool setProcRatio(uint32_t k) { return k == 1; }
 };
 
 class FilePlayer {
@@ -235,6 +243,20 @@ public:
     bool isUpsampleFilterOnly() const {
         return !dopActive_.load() && upsampleActive_.load() && upsampleFilterOnly_.load();
     }
+    /**
+     * A hangfolyam rátái a feldolgozási rátával együtt (proc_rate.hpp). A visszatérési érték a dekóder célja, a gyűrű
+     * mintavétele (P); *ratio = P / O, ahol O a kimenet rátája (decideTargetRate). Bekapcsolt feldolgozási rátánál
+     * (procRateLevel > 0, PCM, nincs megkerülés, a kimenet tudja: supportsProcRatio) a forrás egy lépésben P-re alakul
+     * a felhasználó szűrőjével, a lánc P-n fut, és a kimenet DSP-je ÷k-val alakít vissza O-ra. Ilyenkor a
+     * „szűrő a DAC rátáján” mód nem kell (*filterOnly = false): a feldolgozási ráta váltja ki.
+     */
+    uint32_t decideStreamRates(uint32_t srcRate, bool bypassUpsample, bool isDsd, bool* filterOnly, uint32_t* ratio) const;
+    /** A lánc mintavétele (P) a mostani hangfolyamon; 0: nincs szám. Feldolgozási ráta nélkül = streamRate(). */
+    uint32_t procRate() const;
+    /** k = P / O a mostani hangfolyamon (1: nincs külön feldolgozási ráta). */
+    uint32_t procRatio() const { return procRatio_.load(); }
+    /** A feldolgozási ráta döntésének oka: "" (aktív), "off", "out_rate", "max_rate", "bypass", "dsd", "proc_shared_output". */
+    std::string procReason() const;
 
 private:
     /** A hallott szám újranyitása a mostani helyről (dsdOnly: csak DSD-fájlnál; a DoP-váltáshoz). */
@@ -312,7 +334,10 @@ private:
     std::deque<Segment> segs_;              // elöl a hallott (vagy korábbi), hátul a dekódolás alatt álló szám
     std::unique_ptr<Segment> pending_;      // a következő szám eltérő mintavétellel: a mostani vége után indul
     NextProvider next_;
-    uint32_t rate_ = 0;
+    uint32_t rate_ = 0;                     // a gyűrű (a dekóder kimenete, a pozíciók) mintavétele: P
+    uint32_t outRate_ = 0;                  // a kimenet (DAC) mintavétele: O = P / procRatio_
+    std::atomic<uint32_t> procRatio_{1};    // feldolgozási ráta: a kimenet DSP-je ennyiszer több keretet kér
+    mutable std::string procReason_ = "off";
     std::vector<float> decodeBuf_;
 
     // gyűrűpuffer (sztereó keretek); írás: dekódoló szál, olvasás: kimenet szála

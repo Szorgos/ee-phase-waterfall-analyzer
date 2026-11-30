@@ -18,6 +18,7 @@
 
 #include "upsample_engine.hpp"
 #include "live_upsample.hpp"
+#include "proc_rate.hpp"
 
 static int g_fail = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { ++g_fail; std::printf("  [HIBA] " __VA_ARGS__); } else { std::printf("  [OK]   " __VA_ARGS__); } std::printf("\n"); } while (0)
@@ -988,6 +989,160 @@ static void testFilterOnlyEngine() {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// PR: a feldolgozás (DSP-lánc) mintavétele (proc_rate.hpp): a ráta választása és a P → O decimátor
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Egy szinusz a decimátoron át; az eredmény szintje dB-ben az amplitúdóhoz képest, a szűrő beállása után.
+ * passband: a frekvencia a kimeneti ablak egész számú periódusára igazítva, az amplitúdó DFT-vetítéssel (szivárgás
+ * nélkül, ±0,0001 dB pontosan); különben (záró sáv) a kimenet teljes RMS-e (felső korlát a tükörképre és a zajra).
+ */
+static double decimatedToneDb(uint32_t outRate, uint32_t ratio, double freq, bool passband, double amp = 0.5) {
+    using namespace ee_analyzer::procrate;
+    StereoDecimator d;
+    if (!d.init(outRate * ratio, outRate)) return 999.0;
+    const double inRate = static_cast<double>(outRate) * ratio;
+    constexpr size_t kWin = 16384;
+    if (passband) freq = std::round(freq * kWin / outRate) * outRate / kWin;
+    const size_t skip = d.delayFrames() * 2 + 1024;
+    const size_t nOut = skip + kWin, nIn = nOut * ratio;
+    std::vector<float> l(nIn), r(nIn), ol(nOut), orr(nOut);
+    for (size_t i = 0; i < nIn; ++i) {
+        l[i] = static_cast<float>(amp * std::sin(2.0 * ::kPi * freq * static_cast<double>(i) / inRate));
+        r[i] = l[i];
+    }
+    d.process(l.data(), r.data(), nIn, ol.data(), orr.data());
+    if (passband) {
+        double re = 0.0, im = 0.0;
+        for (size_t i = 0; i < kWin; ++i) {
+            const double ph = 2.0 * ::kPi * freq * static_cast<double>(skip + i) / outRate;
+            re += ol[skip + i] * std::cos(ph);
+            im += ol[skip + i] * std::sin(ph);
+        }
+        const double a = 2.0 * std::sqrt(re * re + im * im) / kWin;
+        return 20.0 * std::log10(std::max(a, 1e-30) / amp);
+    }
+    double s = 0.0;
+    for (size_t i = skip; i < nOut; ++i) s += static_cast<double>(ol[i]) * ol[i];
+    const double rms = std::sqrt(s / kWin);
+    return 20.0 * std::log10(std::max(rms, 1e-30) / (amp / std::sqrt(2.0)));
+}
+
+static void testProcRate() {
+    using namespace ee_analyzer::procrate;
+    std::printf("\n[PR] Feldolgozási ráta: a ráta választása és a decimátor\n");
+
+    // PR1: a ráta választása (P = O·2ⁿ a szint határáig; egész arány, azonos család)
+    struct Case { uint32_t out; int level; uint32_t maxRate; uint32_t rate; uint32_t ratio; const char* reason; };
+    const Case cases[] = {
+        { 44100, 0, 0, 44100, 1, "off" },      { 48000, 0, 0, 48000, 1, "off" },
+        { 44100, 1, 0, 88200, 2, "" },         { 44100, 2, 0, 176400, 4, "" },
+        { 48000, 1, 0, 96000, 2, "" },         { 48000, 2, 0, 192000, 4, "" },
+        { 88200, 1, 0, 88200, 1, "out_rate" }, { 88200, 2, 0, 176400, 2, "" },
+        { 96000, 1, 0, 96000, 1, "out_rate" }, { 96000, 2, 0, 192000, 2, "" },
+        { 176400, 2, 0, 176400, 1, "out_rate" }, { 192000, 2, 0, 192000, 1, "out_rate" },
+        { 352800, 1, 0, 352800, 1, "out_rate" }, { 384000, 2, 0, 384000, 1, "out_rate" },
+        // a terhelés-tanácsadó felső korlátja: a legnagyobb még megengedett O·2ⁿ
+        { 48000, 2, 96000, 96000, 2, "" },     { 44100, 2, 96000, 88200, 2, "" },
+        { 48000, 1, 48000, 48000, 1, "max_rate" },
+        // kis forrásráta: a 22,05-ös család is egész arányban marad (×8 a 176,4-es szinthez)
+        { 22050, 2, 0, 176400, 8, "" },        { 32000, 1, 0, 128000, 4, "" },
+        { 0, 2, 0, 0, 1, "off" },
+    };
+    int bad = 0;
+    for (const Case& c : cases) {
+        std::string why = "?";
+        const ProcRate pr = procRateFor(c.out, c.level, c.maxRate, &why);
+        const bool ok = pr.rate == c.rate && pr.ratio == c.ratio && why == c.reason &&
+                        (c.out == 0 || (pr.rate % c.out == 0 && (pr.ratio & (pr.ratio - 1)) == 0));
+        if (!ok) {
+            ++bad;
+            std::printf("    eltérés: O=%u szint=%d max=%u -> %u ×%u (%s), várt %u ×%u (%s)\n", c.out, c.level, c.maxRate,
+                        pr.rate, pr.ratio, why.c_str(), c.rate, c.ratio, c.reason);
+        }
+    }
+    CHECK(bad == 0, "PR1: a feldolgozási ráta választása (%zu eset, egész arány, azonos család)", std::size(cases));
+
+    // PR2: érvénytelen arány nem aktív; k = 1 átengedés
+    {
+        StereoDecimator d;
+        const bool same = d.init(44100, 44100) && !d.active() && d.delayFrames() == 0;
+        const bool bad3 = !d.init(132300, 44100);    // ×3: nem kettő-hatvány
+        const bool bad16 = !d.init(44100 * 16, 44100);
+        const bool badFrac = !d.init(96000, 44100);
+        CHECK(same && bad3 && bad16 && badFrac, "PR2: k = 1 átengedés; ×3, ×16 és nem egész arány elutasítva");
+    }
+
+    // PR3: frekvenciamenet: a sík sáv 0,95·Nyquist(O)-ig ±0,001 dB, a záró sávban (Nyquist(O) fölött) ≤ -140 dB
+    struct Resp { uint32_t out; uint32_t k; };
+    for (const Resp& rc : { Resp{ 44100, 2 }, Resp{ 44100, 4 }, Resp{ 48000, 2 }, Resp{ 48000, 4 }, Resp{ 96000, 2 } }) {
+        const double nyq = rc.out * 0.5;
+        double passMax = 0.0;
+        for (double f : { 100.0, 1000.0, 5000.0, 10000.0, 15000.0, 0.95 * nyq }) {
+            passMax = std::max(passMax, std::abs(decimatedToneDb(rc.out, rc.k, f, true)));
+        }
+        double stopMax = -400.0;
+        const double inNyq = nyq * rc.k;
+        for (double f : { nyq * 1.001, nyq * 1.05, nyq * 1.3, nyq * 1.9, inNyq * 0.7, inNyq * 0.97 }) {
+            if (f >= inNyq) continue;
+            stopMax = std::max(stopMax, decimatedToneDb(rc.out, rc.k, f, false));
+        }
+        CHECK(passMax <= 0.001 && stopMax <= -140.0,
+              "PR3: %u Hz × %u: sík sáv eltérés %.5f dB (≤ 0,001), záró sáv legfeljebb %.1f dB (≤ -140)",
+              rc.out, rc.k, passMax, stopMax);
+    }
+
+    // PR4: a késleltetés egész számú kimeneti minta, és az impulzus pontosan ott jelenik meg
+    for (uint32_t k : { 2u, 4u, 8u }) {
+        StereoDecimator d;
+        d.init(44100 * k, 44100);
+        const size_t nOut = 4096, nIn = nOut * k, at = 1000;
+        std::vector<float> l(nIn, 0.0f), r(nIn, 0.0f), ol(nOut), orr(nOut);
+        l[at * k] = 1.0f;
+        r[at * k] = -1.0f;
+        d.process(l.data(), r.data(), nIn, ol.data(), orr.data());
+        size_t peak = 0;
+        for (size_t i = 0; i < nOut; ++i) if (std::abs(ol[i]) > std::abs(ol[peak])) peak = i;
+        const double ms = 1000.0 * static_cast<double>(d.delayFrames()) / 44100.0;
+        CHECK(peak == at + d.delayFrames() && std::abs(orr[peak] + ol[peak]) < 1e-6f && ms < 6.0,
+              "PR4: ×%u: az impulzus a %zu. mintán (várt %zu), késleltetés %zu minta = %.2f ms (< 6 ms), %zu együttható",
+              k, peak, at + d.delayFrames(), d.delayFrames(), ms, d.totalTaps());
+    }
+
+    // PR5: a blokkméret nem számít (folytonos szűrőállapot): darabokban ugyanaz, mint egyben
+    {
+        StereoDecimator a, b;
+        a.init(176400, 44100);
+        b.init(176400, 44100);
+        const size_t nIn = 4 * 5000;
+        std::vector<float> l(nIn), r(nIn);
+        std::mt19937 rng(7);
+        std::uniform_real_distribution<float> u(-0.5f, 0.5f);
+        for (size_t i = 0; i < nIn; ++i) { l[i] = u(rng); r[i] = u(rng); }
+        std::vector<float> oa(nIn / 4), oar(nIn / 4), ob(nIn / 4), obr(nIn / 4);
+        a.process(l.data(), r.data(), nIn, oa.data(), oar.data());
+        size_t pos = 0, w = 0;
+        const size_t blocks[] = { 4, 64, 1020, 4096, 8, 512 };
+        for (size_t bi = 0; pos < nIn; ++bi) {
+            const size_t m = std::min(blocks[bi % std::size(blocks)], nIn - pos);
+            b.process(l.data() + pos, r.data() + pos, m, ob.data() + w, obr.data() + w);
+            pos += m;
+            w += m / 4;
+        }
+        bool same = w == nIn / 4;
+        for (size_t i = 0; same && i < w; ++i) same = oa[i] == ob[i] && oar[i] == obr[i];
+        CHECK(same, "PR5: darabolt feldolgozás bitre azonos az egyben feldolgozottal (%zu keret)", w);
+    }
+
+    // PR6: az állapot JSON mezői (az ok csak betű és aláhúzás lehet)
+    {
+        const std::string j = statusJsonFields(88200, 2, "out_rate\"x", 4.51, 1);
+        CHECK(j == ",\"procRate\":88200,\"procRatio\":2,\"procReason\":\"out_ratex\",\"decimatorDelayMs\":4.51,\"decrampFactor\":1",
+              "PR6: állapot JSON: %s", j.c_str());
+    }
+}
+
 /**
  * SY: az új telepítés alapértéke a szinkron (egész arányú) kimeneti felmintavételezés; a struktúra alapértéke és a
  * mentett beállítások nem változnak (a régi audio.json, a részleges üzenet és a kikapcsolt mentés viselkedése marad).
@@ -1073,6 +1228,7 @@ int main() {
     testUpsampleDspSuite<ee_analyzer::UpsampleEngine>();
     testK13LiveUpsample();
     testFilterOnlyEngine();
+    testProcRate();
     testSyncDefaults();
 
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);

@@ -36,6 +36,7 @@
 #include "audio_options.hpp"
 #include "exclusive_dsp.hpp"
 #include "live_upsample_bridge.hpp"
+#include "proc_rate.hpp"
 #include "player_output_wasapi.hpp"
 #include "player_output_win.hpp"
 #include "upsample_engine.hpp"
@@ -395,11 +396,12 @@ public:
     std::string statusJson() const {
         const bool act = active_.load(std::memory_order_acquire);
         const auto st = act ? bridge_.status() : livebridge::BridgeStatus{};
-        std::string reason, capName, outName;
+        std::string reason, procReason, capName, outName;
         uint32_t src = 0, tgt = 0;
         {
             std::lock_guard<std::mutex> lk(statusMu_);
             reason = lastReason_;
+            procReason = procReason_;
             capName = captureName_;
             outName = outputName_;
             src = lastSrcRate_;
@@ -409,33 +411,42 @@ public:
         const char* conv = (act && st.srcRate != st.dstRate)
             ? audioopt::upsampleConverterCode(st.engineType)
             : "none";
+        // Feldolgozási ráta: a híd P-re alakít (st.dstRate), a DAC O-n szól (appliedDstRate_); a decimátor késleltetése
+        // a teljes késleltetés része
+        const uint32_t dac = appliedDstRate_.load(std::memory_order_relaxed);
+        const uint32_t ratio = act ? appliedRatio_.load(std::memory_order_relaxed) : 1;
+        const double decMs = (act && ratio > 1 && dsp_ && dac > 0)
+            ? 1000.0 * static_cast<double>(dsp_->conversionDelayFrames()) / dac : 0.0;
         // A rögzítés módja (forrásráta-követés): "loopback" (a kábel keverése után, a kábel formátumán), "exclusive"
         // (kizárólagos lejátszó, a kábel rögzítő oldaláról a forrás saját rátáján), "capture" (kizárólagos lejátszó, a
         // rögzítő oldalról megosztott módban: a forrás rátája nem állapítható meg)
         const char* mode = !captureEndpointActive_.load(std::memory_order_acquire) ? "loopback"
                            : loopback_.exclusiveCapture()                         ? "exclusive"
                                                                                   : "capture";
-        char buf[560];
+        char buf[896];
         std::snprintf(buf, sizeof(buf),
                       ",\"liveUpsample\":{\"active\":%s,\"ownEngine\":%s,\"engine\":%d,"
                       "\"srcRate\":%u,\"targetRate\":%u,\"actualDacRate\":%u,"
                       "\"latencyMs\":%.1f,\"driftPpm\":%.1f,\"underruns\":%llu,"
                       "\"reason\":\"%s\",\"converter\":\"%s\",\"captureMode\":\"%s\","
-                      "\"captureDevice\":\"%s\",\"outputDevice\":\"%s\"}",
+                      "\"captureDevice\":\"%s\",\"outputDevice\":\"%s\","
+                      "\"procRate\":%u,\"procRatio\":%u,\"procReason\":\"%s\",\"decimatorDelayMs\":%.2f}",
                       act ? "true" : "false",
                       act ? "true" : "false",
                       act ? st.engineType : 0,
                       act ? st.srcRate : src,
-                      act ? st.dstRate : tgt,
+                      act ? dac : tgt,
                       act ? output_.actualRate() : 0u,
-                      act ? st.latencyMs : 0.0,
+                      act ? st.latencyMs + decMs : 0.0,
                       act ? st.driftPpm : 0.0,
                       static_cast<unsigned long long>(act ? st.underruns : 0),
                       audioopt::jsonStringBody(reason).c_str(),
                       conv,
                       mode,
                       audioopt::jsonStringBody(capName).c_str(),
-                      audioopt::jsonStringBody(outName).c_str());
+                      audioopt::jsonStringBody(outName).c_str(),
+                      act ? st.dstRate : 0u, ratio,
+                      audioopt::jsonStringBody(procReason).c_str(), decMs);
         return buf;
     }
 
@@ -857,8 +868,14 @@ private:
                 dstRate = srcRate;
             }
 
+            // Feldolgozási ráta (proc_rate.hpp): a híd a kábel hangját egy lépésben P = dstRate·k-ra alakítja, a lánc
+            // P-n fut, és a kimenet DSP-je (PlayerDsp::pull) ÷k-val alakít vissza a DAC rátájára (dstRate)
+            std::string procWhy;
+            const uint32_t ratio = procrate::procRateFor(dstRate, o.procRateLevel, o.upsampleMaxRate, &procWhy).ratio;
+            const uint32_t bridgeRate = dstRate * ratio;
+
             // Ugyanez a nyitás nemrég nem sikerült: normál üzem, 30 s múlva (vagy új beállításnál) újrapróba
-            const std::string key = std::to_string(srcRate) + "|" + std::to_string(dstRate) + "|" +
+            const std::string key = std::to_string(srcRate) + "|" + std::to_string(dstRate) + "|" + std::to_string(ratio) + "|" +
                                     WasapiLoopback::wideToUtf8(plan.outputId.c_str());
             if (!failKey_.empty() && failKey_ == key &&
                 std::chrono::steady_clock::now() - failTime_ < failRetry_) {
@@ -882,6 +899,7 @@ private:
 
             const bool needReopen = !pipeRunning_ || appliedSrcRate_ != srcRate ||
                                     appliedDstRate_.load(std::memory_order_relaxed) != dstRate ||
+                                    appliedRatio_.load(std::memory_order_relaxed) != ratio ||
                                     appliedOutId_ != plan.outputId ||
                                     !sameBridgeOpts(appliedOpts_, o);
             if (!needReopen) {
@@ -909,7 +927,14 @@ private:
                 setCurrentOutId({});
                 releaseDefault(devices);   // a hang ne vesszen el a kábelben
             };
-            if (!bridge_.configure(srcRate, dstRate, o) || !bridge_.start()) {
+            // a kimenet DSP-je a következő nyitástól k·n keretet kér a hídtól
+            if (!output_.setProcRatio(ratio)) {
+                pipeRunning_ = false;
+                setStatus("proc_ratio_failed", plan.captureName, plan.outputName, srcRate, dstRate);
+                markFailed();
+                continue;
+            }
+            if (!bridge_.configure(srcRate, bridgeRate, o) || !bridge_.start()) {
                 pipeRunning_ = false;
                 setStatus("bridge_failed", plan.captureName, plan.outputName, srcRate, dstRate);
                 markFailed();
@@ -949,6 +974,11 @@ private:
 
             appliedSrcRate_ = srcRate;
             appliedDstRate_.store(dstRate, std::memory_order_relaxed);
+            appliedRatio_.store(ratio, std::memory_order_relaxed);
+            {
+                std::lock_guard<std::mutex> lk(statusMu_);
+                procReason_ = procWhy;
+            }
             appliedOutId_ = plan.outputId;
             appliedOpts_ = o;
             pipeRunning_ = true;
@@ -957,7 +987,9 @@ private:
             setStatus("", plan.captureName, plan.outputName, srcRate, dstRate);
             std::cout << "[Felmintavételezés/Win] Rendszerhang aktív: " << plan.captureName << " (" << srcRate
                       << " Hz) -> " << plan.outputName << " (" << dstRate << " Hz, "
-                      << (dstRate == srcRate ? std::string("átengedés") : audioopt::upsampleEngineLabel(o.upsampleEngine))
+                      << (bridgeRate == srcRate ? std::string("átengedés") : audioopt::upsampleEngineLabel(o.upsampleEngine))
+                      << (ratio > 1 ? ", feldolgozás " + std::to_string(bridgeRate) + " Hz-en (×" + std::to_string(ratio) + ")"
+                                    : std::string())
                       << ").\n";
             // Diagnosztikai tájékoztató (eszközönként egyszer): ha a céleszközön gyártói hangfeldolgozás (APO) aktív,
             // a kizárólagos mód azt megkerüli, ezért a hangszín eltérhet a Windows megosztott módjától
@@ -1000,6 +1032,7 @@ private:
     std::atomic<bool> suspendedForPlayer_{false};
     std::atomic<bool> active_{false};
     std::atomic<uint32_t> appliedDstRate_{0};
+    std::atomic<uint32_t> appliedRatio_{1};   // feldolgozási ráta: a híd P = appliedDstRate_·k-ra alakít
 
     std::mutex pipeMu_;
     bool loopbackRunning_ = false;
@@ -1035,6 +1068,7 @@ private:
 
     mutable std::mutex statusMu_;
     std::string lastReason_ = "off";
+    std::string procReason_ = "off";       // a feldolgozási ráta döntésének oka (procrate::procRateFor)
     std::string captureName_, outputName_;
     std::wstring currentOutId_;
     std::wstring realOutId_;               // a megjegyzett valódi DAC, amíg a Windows kimenete a kábelen áll

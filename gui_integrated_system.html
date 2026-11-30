@@ -5327,6 +5327,18 @@ var qrcode = function() {
                   <!-- A teljes DSP-lánc feldolgozási rátája (PR #2: a #procRateBlock ide kerül; amíg nincs, az alábbi sor mutatja, hol fut a lánc) -->
                   <div id="upsProcSlot">
                     <div class="ao-row" id="upsDspRateRow"><span data-i18n="ups.dspRate">Feldolgozási ráta</span><span id="upsDspRateNow" style="flex:0 1 auto;"></span></div>
+                    <!-- A teljes DSP-lánc feldolgozási rátája (PR #2): ha ez a blokk megvan, a fenti sort az upsRenderChain elrejti -->
+                    <div id="procRateBlock" hidden>
+                      <label class="ao-row"><span data-i18n="proc.level">Feldolgozási ráta</span>
+                        <select id="selectProcRate" class="mini-select" onchange="aoSend()">
+                          <option value="0" data-i18n="proc.off">Kikapcsolva (a kimenet rátáján)</option>
+                          <option value="1" data-i18n="proc.mid">88,2 / 96 kHz (szinkron)</option>
+                          <option value="2" data-i18n="proc.high">176,4 / 192 kHz (szinkron)</option>
+                        </select>
+                      </label>
+                      <div class="ao-hint ao-hint-flush" data-i18n="proc.hint">Nem a kimenetet (DAC) állítja: a teljes DSP-lánc (EQ, konvolver, crossfeed, basszus) ezen a magasabb rátán dolgozik, mindig a forrás családjában (44,1 → 88,2 / 176,4 kHz; 48 → 96 / 192 kHz), utána egész arányban visszaalakul a kimenet rátájára. A limiter és a dither a kimenet rátáján fut. Bekapcsolva a kimenet nem bitpontos, és nagyobb a processzorterhelés. A beépített lejátszó kizárólagos kimenetén és a „Minden hang” saját motoros útján hat.</div>
+                      <div id="procRateStatus" class="ao-path" style="margin-top:4px;"></div>
+                    </div>
                   </div>
                   <label class="ao-row"><span data-i18n="ups.decrampLabel">EQ belső túlmintavételezése (Decramp)</span>
                     <select id="upsDecramp" class="mini-select" onchange="upsOnDecrampChange(this.value)">
@@ -10922,6 +10934,11 @@ function upsApplyOptions(o, cp) {
   const wrap = document.getElementById("aoUpsampleWrap");
   if (!wrap) return;
   wrap.hidden = !(cp && cp.player === true && cp.upsample !== false);
+  // Feldolgozás (DSP-lánc) mintavétele: ugyanott érhető el, ahol a lejátszó felmintavételezése
+  const procBlock = document.getElementById("procRateBlock");
+  const procSel = document.getElementById("selectProcRate");
+  if (procBlock) procBlock.hidden = wrap.hidden;
+  if (procSel) procSel.value = String(typeof o.procRateLevel === "number" ? o.procRateLevel : 0);
   upsFillCustomSelects();
   const rule = typeof o.upsampleRule === "number" ? o.upsampleRule : 0;
   document.getElementById("upsRule").value = String(rule);
@@ -11138,7 +11155,32 @@ function upsRenderStatus() {
   el.innerHTML = parts.join("<br>");
   upsRenderChain();
   upsUpdateSyncUi();
+  procRenderStatus();
 }
+
+/**
+ * A feldolgozás (DSP-lánc) mintavételének állapota a saját blokkjában (#procRateStatus): aktív (×k, a visszaalakítás
+ * késleltetésével), vagy miért nem érvényes. A hang útját és a Decramp tényleges szorzóját az upsRenderChain írja ki.
+ */
+function procRenderStatus() {
+  const el = document.getElementById("procRateStatus");
+  if (!el) return;
+  const u = engineStatus && engineStatus.upsample;
+  const sel = document.getElementById("selectProcRate");
+  const level = sel ? parseInt(sel.value, 10) || 0 : 0;
+  const parts = [];
+  if (u && u.procRatio > 1) {
+    parts.push(`<span class="ok">● ${t("proc.statusActive", { proc: aoKhz(u.procRate), k: u.procRatio, out: aoKhz(u.targetRate || u.actualDacRate), ms: (u.decimatorDelayMs || 0).toFixed(1) })}</span>`);
+  } else if (u && level > 0 && u.procReason === "proc_shared_output") {
+    parts.push(`<span class="warn">● ${t("proc.statusShared")}</span>`);
+  } else if (u && level > 0 && u.procReason === "out_rate" && u.procRate > 0) {
+    parts.push(`<span>${t("proc.statusOutRate", { out: aoKhz(u.procRate) })}</span>`);
+  } else if (u && level > 0 && u.procReason === "max_rate") {
+    parts.push(`<span class="warn">● ${t("proc.statusMaxRate")}</span>`);
+  }
+  el.innerHTML = parts.join("<br>");
+}
+
 
 /* ===== A hang útja és a szinkron (egész arányú) átalakítás jelzése ===== */
 /** Szinkron-e az átalakítás: felfelé a cél a forrás egész többszöröse, lefelé a forrás a célé (azonos család). */
@@ -11276,7 +11318,7 @@ function upsOnDecrampChange(v) {
 /* ===== Nagy felbontás: DSP-korlát jelzés és terhelés-tanácsadó ===== */
 let laSnoozed = false;       // "Marad így": amíg a figyelmeztetés meg nem szűnik
 let laUndo = null;           // az optimalizálás előtti beállítások (visszavonáshoz)
-const LA_CTRL = { upsThreads: "0", upsMaxRate: "0", upsPrecision: "28", upsRule: "0" };
+const LA_CTRL = { upsThreads: "0", upsMaxRate: "0", upsPrecision: "28", upsRule: "0", selectProcRate: "0" };
 
 /** A dedikált mag választó: Ki + a gép magjai (csak ha a rendszer támogatja). */
 function upsFillCoreSelect(cur) {
@@ -11333,6 +11375,10 @@ function laOptimize() {
   laUndo = {};
   for (const id of Object.keys(LA_CTRL)) laUndo[id] = document.getElementById(id).value;
   switch (la.step) {
+    case "proc_lower": {
+      const ps = document.getElementById("selectProcRate");
+      ps.value = String(Math.max(0, (parseInt(ps.value, 10) || 0) - 1)); break;
+    }
     case "two_threads": document.getElementById("upsThreads").value = "2"; break;
     case "precision24": document.getElementById("upsPrecision").value = "24"; upsUpdatePresetButtons(3); break;
     case "lower_target": {
@@ -11478,6 +11524,8 @@ function aoSend() {
       const coreVal = coreEl ? parseInt(coreEl.value, 10) : -1;
       opts.dedicatedCore = isNaN(coreVal) ? -1 : coreVal;
     }
+    const procSel = document.getElementById("selectProcRate");
+    if (procSel) opts.procRateLevel = parseInt(procSel.value, 10) || 0;
     opts.loadAdvisor = document.getElementById("aoLoadAdvisor").checked;
   }
   if (aoCapsDetail && aoCapsDetail.exclusive) {

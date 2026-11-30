@@ -257,6 +257,9 @@ struct Engine::Impl {
     bool capIsAggregate = false;
     AudioDeviceIOProcID capProcId = nullptr;
     std::vector<float> capInterleaved, playInterleaved;        // előre allokált RT pufferek (kMaxFrames * 2)
+    // Feldolgozási ráta az osztott úton: az IOProc k·n keretet húz a hídból (P), a procChain alakít vissza O-ra
+    std::atomic<uint32_t> liveProcRatio{1};
+    std::vector<float> procInter, procL, procR;                // kMaxFrames * kMaxRatio (* 2)
 
     // valós idejű állapot (csak az IOProc)
     UInt32 inputSkip = 0, outLeft = 0, outRight = 1;
@@ -365,6 +368,7 @@ struct Engine::Impl {
             uint32_t readSeq = 0;
             if (owner->params.tryRead(pd, readSeq)) {
                 owner->chain.applyParamsRT(pd);
+                owner->procChain.applyParamsRT(pd);   // a feldolgozási ráta lánca (csak az osztott úton fut)
                 appliedSeq = readSeq;
             }
         }
@@ -381,8 +385,23 @@ struct Engine::Impl {
         }
 
         const bool liveUps = liveUpsActive.load(std::memory_order_acquire);
+        const uint32_t procK = liveUps ? liveProcRatio.load(std::memory_order_acquire) : 1;
         for (UInt32 off = 0; off < frames; off += kMaxFrames) {
             const UInt32 n = std::min(kMaxFrames, frames - off);
+            if (procK > 1) {
+                // Feldolgozási ráta: k·n keret P-n a hídból, a lánc P-n, decimálás O-ra (a további kimenetek ilyenkor
+                // nem kapnak jelet)
+                const size_t nIn = static_cast<size_t>(n) * procK;
+                liveBridge.pullOutput(procInter.data(), nIn);
+                for (size_t i = 0; i < nIn; ++i) {
+                    procL[i] = procInter[i * 2];
+                    procR[i] = procInter[i * 2 + 1];
+                }
+                owner->procChain.process(procL.data(), procR.data(), nIn, L.data(), R.data());
+                owner->visualizerTap.write(L.data(), R.data(), n);
+                writeOutput(out, off, n);
+                continue;
+            }
             if (liveUps) {
                 liveBridge.pullOutput(playInterleaved.data(), n);
                 float* l = L.data();
@@ -703,7 +722,8 @@ struct Engine::Impl {
                std::abs(a.upsampleHeadroomDb - b.upsampleHeadroomDb) < 1e-3f &&
                a.upsampleCustom == b.upsampleCustom &&
                a.upsampleThreads == b.upsampleThreads &&
-               a.upsampleMaxRate == b.upsampleMaxRate;
+               a.upsampleMaxRate == b.upsampleMaxRate &&
+               a.procRateLevel == b.procRateLevel;   // feldolgozási ráta: a híd célja (P) változik
     }
 
     void fail(Problem p) {
@@ -787,8 +807,15 @@ struct Engine::Impl {
                     setNominalSampleRate(aggId, decDstRate);
                     Float64 actualOutSr = 0.0;
                     getProp(aggId, kAudioDevicePropertyNominalSampleRate, actualOutSr);
+                    // Feldolgozási ráta (proc_rate.hpp): a híd P = O·k-ra alakít, a procChain P-n dolgozik és O-ra
+                    // alakít vissza. Az IOProc még nem fut, így a lánc itt (nem valós időben) állítható be.
+                    const uint32_t procK =
+                        procrate::procRateFor(decDstRate, liveOpts.procRateLevel, liveOpts.upsampleMaxRate).ratio;
+                    owner->procChain.setRatio(procK);
+                    owner->procChain.prepare(decDstRate, kMaxFrames);
+                    liveProcRatio.store(procK, std::memory_order_release);
                     if (std::abs(actualOutSr - static_cast<double>(decDstRate)) < 200.0 &&
-                        liveBridge.configure(decSrcRate, decDstRate, liveOpts) &&
+                        liveBridge.configure(decSrcRate, decDstRate * procK, liveOpts) &&
                         liveBridge.start()) {
                         if (AudioDeviceCreateIOProcID(capAggId, &Impl::capIoProc, this, &capProcId) == noErr && capProcId) {
                             decoupledOk = true;
@@ -798,6 +825,7 @@ struct Engine::Impl {
                 }
                 if (!decoupledOk) {
                     // Sikertelen szétválasztás: tiszta visszalépés a normál egy-aggregált útra
+                    liveProcRatio.store(1, std::memory_order_release);
                     liveBridge.stop();
                     if (capAggId != kAudioObjectUnknown && capProcId) {
                         AudioDeviceDestroyIOProcID(capAggId, capProcId);
@@ -1065,6 +1093,9 @@ Engine::Engine() : p_(std::make_unique<Impl>()) {
     p_->inR.assign(kMaxFrames, 0.0f);
     p_->capInterleaved.assign(kMaxFrames * 2, 0.0f);
     p_->playInterleaved.assign(kMaxFrames * 2, 0.0f);
+    p_->procInter.assign(static_cast<size_t>(kMaxFrames) * procrate::kMaxRatio * 2, 0.0f);
+    p_->procL.assign(static_cast<size_t>(kMaxFrames) * procrate::kMaxRatio, 0.0f);
+    p_->procR.assign(static_cast<size_t>(kMaxFrames) * procrate::kMaxRatio, 0.0f);
     for (int k = 0; k < 3; ++k) {
         p_->zL[k].assign(kMaxFrames, 0.0f);
         p_->zR[k].assign(kMaxFrames, 0.0f);
@@ -1072,6 +1103,7 @@ Engine::Engine() : p_(std::make_unique<Impl>()) {
     }
     chain.setSampleRate(48000);
     chain.startWorker();
+    procChain.startWorker();
     p_->multi.setExternalMainChain(&chain);
     p_->multi.setSampleRate(48000);
     p_->multi.startWorkers();
@@ -1080,7 +1112,12 @@ Engine::Engine() : p_(std::make_unique<Impl>()) {
 Engine::~Engine() {
     stop();
     chain.stopWorker();
+    procChain.stopWorker();
     p_->multi.stopWorkers();
+}
+
+uint32_t Engine::liveProcRatio() const {
+    return p_->liveUpsActive.load(std::memory_order_acquire) ? p_->liveProcRatio.load(std::memory_order_acquire) : 1;
 }
 
 void Engine::setMultiOutput(const multiout::MultiConfig& cfg, const std::array<std::string, 3>& targetUids) {

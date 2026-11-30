@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "aether_chain.hpp"
+#include "proc_rate_chain.hpp"
 #include "audio_options.hpp"
 #include "live_upsample_bridge.hpp"
 #include "multi_output_config.hpp"
@@ -52,8 +53,22 @@ public:
     Engine& operator=(const Engine&) = delete;
 
     AetherChain chain;
+    /**
+     * Feldolgozási ráta (proc_rate_chain.hpp) a saját motoros osztott úton: a híd a forrást P = O·k-ra alakítja, ez a
+     * lánc P-n dolgozik, és ÷k-val alakít vissza a kimenet rátájára (O). k = 1-nél nem fut (a chain dolgozik).
+     */
+    ProcRateChain procChain;
     StereoTapRing<65536> visualizerTap;
     ParamBlock params;
+
+    /** Új impulzusválasz mindkét láncnak. */
+    void submitIr(const IrData& ir) {
+        chain.submitIr(IrData(ir));
+        procChain.submitIr(IrData(ir));
+    }
+    /** A saját motoros osztott út feldolgozási rátája (k; 1: nincs) és a decimátor késleltetése (kimeneti keret). */
+    uint32_t liveProcRatio() const;
+    size_t liveProcDelayFrames() const { return liveProcRatio() > 1 ? procChain.decimatorDelayFrames() : 0; }
 
     /** Indítás (aszinkron, a motor saját sorában; a rendszerhang-engedély kérése is itt történik). */
     void start();

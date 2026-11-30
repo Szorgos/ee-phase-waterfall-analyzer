@@ -8,6 +8,7 @@
 
 #include "music_library.hpp"
 #include "load_meter.hpp"
+#include "proc_rate.hpp"
 #include "watchdog.hpp"
 #include <chrono>
 #include <cmath>
@@ -279,12 +280,14 @@ bool FilePlayer::openSegment(std::unique_ptr<Segment> seg, std::string* error) {
     const bool nextDop = seg->dopRaw != nullptr;
     const uint32_t nextSrcRate = nextDop ? seg->dopRate : seg->dec->sampleRate();
     bool nextFilterOnly = false;
-    const uint32_t nextTargetRate = decideTargetRate(nextSrcRate, seg->bypassUpsample, nextDop || (seg->dsdRate > 0), &nextFilterOnly);
+    uint32_t nextRatio = 1;
+    const uint32_t nextTargetRate = decideStreamRates(nextSrcRate, seg->bypassUpsample, nextDop || (seg->dsdRate > 0), &nextFilterOnly, &nextRatio);
     // reopenOutput(): a kimenetet mindenképp újra kell nyitni (pl. WASAPI ↔ ASIO), a szám cseréje nem elég
     const bool forceNew = forceNewStream_.exchange(false);
-    // A szűrő a DAC rátáján mód váltása (be / ki) azonos mintavételnél is új átalakítót kér
+    // A szűrő a DAC rátáján mód váltása (be / ki) és a feldolgozási ráta váltása azonos mintavételnél is új
+    // átalakítót, illetve új hangfolyamot kér
     if (!forceNew && !outputReleased_.load() && st != State::Idle && !segs_.empty() && curDop == nextDop &&
-        nextTargetRate == rate_ && out_->settlesOnRateChange() &&
+        nextTargetRate == rate_ && nextRatio == procRatio_.load() && out_->settlesOnRateChange() &&
         (!upsampleActive_.load() || nextSrcRate == upsampleSrcRate_.load()) && nextFilterOnly == isUpsampleFilterOnly()) {
         replaceTrackLocked(std::move(seg), st != State::Playing);
         return true;
@@ -335,11 +338,15 @@ void FilePlayer::replaceTrackLocked(std::unique_ptr<Segment> seg, bool streamSto
 bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* error, bool modeChanged) {
     if (seg->dopRaw) {
         std::string dopErr;
+        out_->setProcRatio(1);              // DoP-ban nincs DSP (és feldolgozási ráta sem)
+        procRatio_ = 1;
         if (out_->openDop(seg->dopRate, [this](int32_t* d, size_t n) { renderDop(d, n); }, &dopErr)) {
             dopActive_ = true;
             dopDsdRate_ = seg->dsdRate;
             dopFallback_.clear();
+            procReason_ = "dsd";
             rate_ = seg->dopRate;
+            outRate_ = rate_;
             seg->total = seg->dopTotal;
             seg->start = 0;
             seg->end = UINT64_MAX;
@@ -376,13 +383,24 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
     const uint32_t srcRate = seg->dec->sampleRate();
     const bool isDsd = (seg->dsdRate > 0);
     bool filterOnly = false;
-    const uint32_t targetRate = decideTargetRate(srcRate, seg->bypassUpsample, isDsd, &filterOnly);
+    uint32_t ratio = 1;
+    // targetRate: a dekóder célja, a gyűrű mintavétele (P); a kimenet O = targetRate / ratio rátán nyílik
+    uint32_t targetRate = decideStreamRates(srcRate, seg->bypassUpsample, isDsd, &filterOnly, &ratio);
+    if (ratio > 1 && !out_->setProcRatio(ratio)) {
+        // a kimenet mégsem tudja (pl. időközben megosztott módra váltott): a lánc a kimenet rátáján fut
+        targetRate = decideTargetRate(srcRate, seg->bypassUpsample, isDsd, &filterOnly);
+        ratio = 1;
+        procReason_ = "proc_shared_output";
+    }
+    if (ratio == 1) out_->setProcRatio(1);
+    procRatio_ = ratio;
+    outRate_ = targetRate / ratio;
 
     if (targetRate != srcRate || filterOnly) {   // felfelé, lefelé (a kimenet a forrást nem tudja), vagy szűrő a DAC rátáján
         upsampleActive_ = true;
         upsampleFilterOnly_ = filterOnly;
         upsampleSrcRate_ = srcRate;
-        upsampleTargetRate_ = targetRate;
+        upsampleTargetRate_ = outRate_;   // a kimenet rátája (a feldolgozási ráta a procRate()-ben)
         // Szálak: 2 = kért; automatikus = 2 szál a nagy célmintavételeknél (≥ 352,8 kHz), ha van legalább 4 mag.
         // Szűrő a DAC rátáján: a felhasználói szűrő a köztes 2·srcRate-en számol, a döntés ehhez igazodik.
         const uint32_t workRate = filterOnly ? srcRate * 2 : targetRate;
@@ -407,7 +425,7 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
         upsampleActive_ = false;
         upsampleFilterOnly_ = false;
         upsampleSrcRate_ = srcRate;
-        upsampleTargetRate_ = srcRate;
+        upsampleTargetRate_ = outRate_;   // feldolgozási rátánál a forrás = P is lehet (a decimátor alakít O-ra)
         upsampler_.reset();
         rate_ = srcRate;
     }
@@ -424,7 +442,8 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
     std::string err;
     leadIn_ = 0;
     leadTotal_ = 0;
-    if (!out_->open(rate_, [this](float* s, size_t n) { render(s, n); }, &err)) {
+    // Feldolgozási rátánál a kimenet O-n nyílik, a render P-n (k-szor annyi keretet) ad: a kimenet DSP-je alakít vissza
+    if (!out_->open(outRate_, [this](float* s, size_t n) { render(s, n); }, &err)) {
         segs_.clear();
         state_ = State::Idle;
         if (error) *error = err.empty() ? "A hangkimenet nem nyitható meg." : err;
@@ -511,8 +530,14 @@ bool FilePlayer::reopenReleasedLocked() {
     outputReleased_ = false;
     std::string err;
     const bool dop = dopActive_.load();
+    // Feldolgozási rátánál a gyűrű P-n van: a kimenet O-n nyílik, a DSP-je ugyanazzal az aránnyal alakít vissza. Ha a
+    // kimenet közben ezt már nem tudja (pl. kikapcsolták a kizárólagos módot), a hangmagasság hibás lenne: leállás.
+    if (!out_->setProcRatio(dop ? 1u : procRatio_.load())) {
+        stopLocked();
+        return false;
+    }
     const bool ok = dop ? out_->openDop(rate_, [this](int32_t* d, size_t n) { renderDop(d, n); }, &err)
-                        : out_->open(rate_, [this](float* s, size_t n) { render(s, n); }, &err);
+                        : out_->open(outRate_, [this](float* s, size_t n) { render(s, n); }, &err);
     if (!ok) {
         stopLocked();
         return false;
@@ -618,6 +643,7 @@ uint64_t FilePlayer::audibleFrame() const {
     const uint64_t given = played > base ? played - base : 0;
     uint64_t consumed = out_->consumedFrames();
     if (consumed != UINT64_MAX) {   // a hangfolyam eleji csend nem része a számnak
+        consumed *= procRatio_.load();   // a kimenet kereteiből a gyűrű (P) kereteibe
         const uint64_t lead = leadTotal_.load();
         consumed = consumed > lead ? consumed - lead : 0;
     }
@@ -661,7 +687,17 @@ double FilePlayer::position() const {
 
 uint32_t FilePlayer::streamRate() const {
     std::lock_guard<std::mutex> lk(m_);
-    return state_.load() == State::Idle ? 0 : rate_;
+    return state_.load() == State::Idle ? 0 : outRate_;
+}
+
+uint32_t FilePlayer::procRate() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return state_.load() == State::Idle ? 0 : outRate_ * procRatio_.load();
+}
+
+std::string FilePlayer::procReason() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return procReason_;
 }
 
 double FilePlayer::duration() const {
@@ -738,9 +774,10 @@ bool FilePlayer::appendNextLocked() {
         const bool nextDop = seg->dopRaw != nullptr;
         const uint32_t nextSrcRate = nextDop ? seg->dopRate : seg->dec->sampleRate();
         bool nextFilterOnly = false;
-        const uint32_t nextTargetRate = decideTargetRate(nextSrcRate, seg->bypassUpsample, nextDop || (seg->dsdRate > 0), &nextFilterOnly);
-        if (nextDop != curDop || nextTargetRate != rate_ || (upsampleActive_.load() && nextSrcRate != upsampleSrcRate_.load()) ||
-            nextFilterOnly != isUpsampleFilterOnly()) {
+        uint32_t nextRatio = 1;
+        const uint32_t nextTargetRate = decideStreamRates(nextSrcRate, seg->bypassUpsample, nextDop || (seg->dsdRate > 0), &nextFilterOnly, &nextRatio);
+        if (nextDop != curDop || nextTargetRate != rate_ || nextRatio != procRatio_.load() ||
+            (upsampleActive_.load() && nextSrcRate != upsampleSrcRate_.load()) || nextFilterOnly != isUpsampleFilterOnly()) {
             pending_ = std::move(seg);           // eltérő mód vagy mintavétel: új hangfolyamon
             return false;
         }
@@ -1042,16 +1079,49 @@ uint32_t FilePlayer::decideTargetRate(uint32_t srcRate, bool bypassUpsample, boo
     return target;
 }
 
+uint32_t FilePlayer::decideStreamRates(uint32_t srcRate, bool bypassUpsample, bool isDsd, bool* filterOnly,
+                                       uint32_t* ratio) const {
+    bool fo = false;
+    const uint32_t outRate = decideTargetRate(srcRate, bypassUpsample, isDsd, &fo);
+    uint32_t k = 1;
+    const int level = upsampleOpts_.procRateLevel;
+    if (level <= procrate::kLevelOff) {
+        procReason_ = "off";
+    } else if (bypassUpsample) {
+        procReason_ = "bypass";   // szobamérés: a mérőjel a megkerülő úton, átalakítás nélkül szól
+    } else if (isDsd) {
+        procReason_ = "dsd";
+    } else {
+        const procrate::ProcRate pr = procrate::procRateFor(outRate, level, upsampleOpts_.upsampleMaxRate, &procReason_);
+        if (pr.ratio > 1 && !(out_ && out_->supportsProcRatio())) {
+            procReason_ = "proc_shared_output";   // megosztott kimenet: a lánc a rendszer útján fut
+        } else {
+            k = pr.ratio;
+        }
+    }
+    if (k > 1) fo = false;   // a feldolgozási ráta váltja ki a „szűrő a DAC rátáján” módot
+    if (filterOnly) *filterOnly = fo;
+    if (ratio) *ratio = k;
+    return outRate * k;
+}
+
 void FilePlayer::setUpsample(bool on) {
     std::lock_guard<std::mutex> lk(m_);
     upsampleEnabled_ = on;
 }
 
 void FilePlayer::setUpsampleOptions(const audioopt::AudioOptions& opts) {
-    std::lock_guard<std::mutex> lk(m_);
-    upsampleOpts_ = opts;
-    upsampleEnabled_ = (opts.upsampleRule != audioopt::UpsampleRule::Off);
-    coreWanted_ = load::affinitySupported() ? opts.dedicatedCore : -1;
+    bool procChanged = false;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        procChanged = upsampleOpts_.procRateLevel != opts.procRateLevel;
+        upsampleOpts_ = opts;
+        upsampleEnabled_ = (opts.upsampleRule != audioopt::UpsampleRule::Off);
+        coreWanted_ = load::affinitySupported() ? opts.dedicatedCore : -1;
+    }
+    // A feldolgozási ráta váltása azonnal hat: a hallott szám ugyanonnan, új hangfolyamon szól tovább (a kizárólagos
+    // kimenet a kRateSettleMs csenddel indul, mint a mintavétel-váltáskor; DoP-nál nincs hatása)
+    if (procChanged && hasTrack() && !dopActive_.load()) reopenOutput();
 }
 
 uint64_t FilePlayer::upsampleClippedSamples() const {

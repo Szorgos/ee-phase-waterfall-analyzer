@@ -51,6 +51,7 @@
 #include "startup_restore.hpp"
 #include "param_block.hpp"
 #include "aether_chain.hpp"
+#include "proc_rate_chain.hpp"
 #include "shared_state.hpp"
 #include "aq_i18n.hpp"
 #include "../common/win_shared.hpp"
@@ -313,7 +314,6 @@ bool hasArg(int argc, char** argv, const char* a) {
 class PlayerDsp : public player::ExclusiveDsp {
 public:
     explicit PlayerDsp(const ParamData& initial = transparentParams()) : tap_(std::make_unique<SharedTapRing>()) {
-        chain_.setSampleRate(48000);
         chain_.startWorker();
         params_.write(initial);
     }
@@ -359,18 +359,60 @@ public:
         std::cout << "[Lejátszó] Hangerő kizárólagos módban: "
                   << (hwVolume_ ? "az eszköz hardveres hangereje" : "digitális (a DSP-lánc végén)")
                   << (hwPref_.load() == hwVolume_ ? "" : " (a hardveres hangerő nem érhető el)") << ".\n";
-        chain_.setSampleRate(rate);
-        chain_.reset();
+        chain_.prepare(rate, blockFrames);
         rate_ = rate;
         bits_ = ditherBits;
-        appliedSeq_ = 0;                 // a beállítás újra, az új bitmélységgel
-        L_.assign(blockFrames, 0.0f);
-        R_.assign(blockFrames, 0.0f);
+        appliedSeq_ = 0;                 // a beállítás újra, az új bitmélységgel (és az új aránnyal)
     }
+
+    bool setInputRatio(uint32_t k) override { return chain_.setRatio(k); }
+    uint32_t inputRatio() const override { return chain_.ratio(); }
+    size_t conversionDelayFrames() const override { return chain_.decimatorDelayFrames(); }
 
     void process(float* lr, size_t n) override {
         const unsigned int oldCsr = _mm_getcsr();
         _mm_setcsr(oldCsr | 0x8040);     // FTZ | DAZ (mint a pluginban)
+        applyPendingParams();
+        chain_.processInterleaved(lr, n);
+        afterBlock(n);
+        _mm_setcsr(oldCsr);
+    }
+
+    /** Feldolgozási ráta: k·n keret a forrásból (lejátszó vagy híd), a lánc P-n, visszaalakítás, n keret a kimenetre. */
+    void pull(const SourceFn& source, float* lr, size_t n) override {
+        if (chain_.ratio() == 1) {
+            source(lr, n);
+            process(lr, n);
+            return;
+        }
+        const unsigned int oldCsr = _mm_getcsr();
+        _mm_setcsr(oldCsr | 0x8040);
+        applyPendingParams();
+        chain_.pull(source, lr, n);
+        afterBlock(n);
+        _mm_setcsr(oldCsr);
+    }
+
+    size_t latencySamples() const override { return latency_.load(std::memory_order_relaxed); }
+
+    // ---- a motornak (bármely szálról)
+    const SharedTapRing& tap() const { return *tap_; }
+    uint32_t sampleRate() const { return rate_.load(); }
+    /** A lánc tényleges mintavétele (P; feldolgozási ráta nélkül a kimenet rátája). */
+    uint32_t procRate() const { return rate_.load() * chain_.ratio(); }
+    uint32_t procRatio() const { return chain_.ratio(); }
+    size_t decimatorDelayFrames() const { return chain_.decimatorDelayFrames(); }
+    double gainReductionDb() const { return gr_.load(); }
+    double bassHarmonicsDb() const { return bass_.load(); }
+    bool transparent() const { return transparent_.load(); }
+    uint64_t lastDataMs() const { return lastData_.load(); }
+    std::string magicDiagJson() const {
+        magic::MagicDiag d;
+        return chain_.main().magicDiag(d) ? magic::diagToJson(d) : std::string();
+    }
+
+private:
+    void applyPendingParams() {
         const uint32_t seq = params_.currentSeq();
         if (seq != appliedSeq_ && (seq & 1u) == 0) {
             ParamData pd;
@@ -382,35 +424,16 @@ public:
                 appliedSeq_ = readSeq;
             }
         }
-        if (L_.size() < n) { L_.resize(n); R_.resize(n); }   // nem várt blokkméret (nem fordulhat elő)
-        for (size_t i = 0; i < n; ++i) { L_[i] = lr[2 * i]; R_[i] = lr[2 * i + 1]; }
-        chain_.process(L_.data(), R_.data(), n);
-        for (size_t i = 0; i < n; ++i) { lr[2 * i] = L_[i]; lr[2 * i + 1] = R_[i]; }
-        tap_->write(L_.data(), R_.data(), static_cast<uint32_t>(n));
+    }
+
+    void afterBlock(size_t n) {
+        tap_->write(chain_.lastOutL(), chain_.lastOutR(), static_cast<uint32_t>(n));
         gr_.store(static_cast<float>(chain_.gainReductionDb()), std::memory_order_relaxed);
         bass_.store(static_cast<float>(chain_.bassHarmonicsDb()), std::memory_order_relaxed);
-        latency_.store(chain_.eqLatencySamples() + chain_.limiterLatencySamples() +
-                           (chain_.params().has(kFlagConvolver) && chain_.convolverActive() ? ee::ZitaInstance::latencyFor(static_cast<uint32_t>(n)) : 0),
-                       std::memory_order_relaxed);
+        latency_.store(chain_.latencyOutFrames(n), std::memory_order_relaxed);
         lastData_.store(GetTickCount64(), std::memory_order_relaxed);
-        _mm_setcsr(oldCsr);
     }
 
-    size_t latencySamples() const override { return latency_.load(std::memory_order_relaxed); }
-
-    // ---- a motornak (bármely szálról)
-    const SharedTapRing& tap() const { return *tap_; }
-    uint32_t sampleRate() const { return rate_.load(); }
-    double gainReductionDb() const { return gr_.load(); }
-    double bassHarmonicsDb() const { return bass_.load(); }
-    bool transparent() const { return transparent_.load(); }
-    uint64_t lastDataMs() const { return lastData_.load(); }
-    std::string magicDiagJson() const {
-        magic::MagicDiag d;
-        return chain_.magicDiag(d) ? magic::diagToJson(d) : std::string();
-    }
-
-private:
     void applyVolume() {
         const float l = level_.load();
         // hallás szerinti skála: 0 → néma, 1 → 0 dB, közte dB-ben egyenletesen (-50 dB-ig)
@@ -419,10 +442,9 @@ private:
         chain_.setOutputGain(g);
     }
 
-    AetherChain chain_;
+    ProcRateChain chain_;
     ParamBlock params_;
     std::unique_ptr<SharedTapRing> tap_;
-    std::vector<float> L_, R_;
     uint32_t appliedSeq_ = 0;
     int bits_ = 0;
     std::atomic<uint32_t> rate_{48000};
@@ -1250,13 +1272,27 @@ int main(int argc, char** argv) {
             std::snprintf(ubuf, sizeof(ubuf),
                           ",\"upsample\":{\"active\":%s,\"srcRate\":%u,\"targetRate\":%u,\"actualDacRate\":%u,"
                           "\"resampleWarning\":%s,\"reason\":\"%s\",\"clippedSamples\":%llu,"
-                          "\"processedFrames\":%llu,\"delayMs\":%.2f}",
+                          "\"processedFrames\":%llu,\"delayMs\":%.2f",
                           uActive ? "true" : "false", uSrc, uTgt, uActual,
                           uResampleWarn ? "true" : "false", uReason.c_str(),
                           static_cast<unsigned long long>(filePlayer.upsampleClippedSamples()),
                           static_cast<unsigned long long>(filePlayer.upsampleProcessedFrames()),
                           filePlayer.upsampleDelayMs());
             s += ubuf;
+            // Feldolgozási ráta (proc_rate.hpp): a lejátszó (vagy a híd) lánca P-n; a Decramp tényleges szorzója P-n
+            const bool pTrack = filePlayer.hasTrack();
+            const uint32_t pRatio = pTrack ? filePlayer.procRatio() : 1;
+            const uint32_t pOut = filePlayer.streamRate();
+            const double pDecMs = (pRatio > 1 && pOut > 0)
+                ? 1000.0 * static_cast<double>(playerDsp.decimatorDelayFrames()) / pOut : 0.0;
+            int32_t decramp = 0;
+            {
+                std::lock_guard<std::mutex> lk(paramMutex);
+                decramp = current.eqDecramp;
+            }
+            const uint32_t eqRate = pTrack ? filePlayer.procRate() : playerDsp.procRate();
+            s += procrate::statusJsonFields(pTrack ? filePlayer.procRate() : 0, pRatio, filePlayer.procReason(), pDecMs,
+                                            ee::Equalizer::decrampFactor(decramp, eqRate ? eqRate : 48000)) + "}";
             s += winLiveBridge.statusJson();
         }
         // Elengedett kimenetű (szünetelő, a DAC-ot a hídnak átadott) számnál a jelút a hídé
@@ -1266,8 +1302,9 @@ int main(int argc, char** argv) {
         const uint32_t rate = filePlayer.streamRate();
         const float rg = filePlayer.currentGainDb();
         const double dspMs = excl && !dop && rate ? 1000.0 * static_cast<double>(playerDsp.latencySamples()) / rate : 0.0;
+        // feldolgozási rátánál (k > 1) a kimenet sosem bitpontos: a jel P-re és vissza alakul
         const bool transparent = dop || (excl && playerDsp.transparent() && !playerDsp.volumeTouches() && rg == 0.0f &&
-                                         playerOut.quantExact());
+                                         playerOut.quantExact() && filePlayer.procRatio() == 1);
         std::string out = playerOut.statusJson(dspMs);
         const std::string dopFb = filePlayer.dopFallbackReason();
         char pb[384];
