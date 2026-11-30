@@ -1043,6 +1043,48 @@ static void testSyncDefaults() {
     CHECK(js::parse(ao::toJson(d), vRt) && ao::fromJson(vRt) == d, "SY8: az új alapérték JSON-ba írva és visszaolvasva azonos");
 }
 
+// RF: rögzített mintavétel – a lejátszó a választott motorral (fejtérrel) alakít a rögzített rátára, ha a felfelé
+// szabály nem talál rá; így a hangerő azonos a rendszer / forrást követő móddal (ott is a lejátszó alakít).
+static void testFixedRateTarget() {
+    using Eng = ee_analyzer::UpsampleEngine;
+    namespace ao = ee_analyzer::audioopt;
+    ao::AudioOptions o;
+    o.rateMode = ao::RateMode::Fixed;
+    o.fixedRate = 192000;
+    o.upsampleRule = ao::UpsampleRule::PowerOfTwo;
+    const std::vector<uint32_t> fixedOnly{ 192000 };
+    std::string reason = "dac_unsupported";
+    uint32_t t = Eng::selectTargetRate(44100, o.upsampleRule, fixedOnly, {}, false, false, &reason);
+    CHECK(t == 44100, "RF0: a ×2ⁿ szabály 44,1 kHz-ről nem talál 192 kHz-re (%u)", t);
+    t = Eng::fixedRateTarget(44100, t, o.upsampleRule, fixedOnly, false, false, o, &reason);
+    CHECK(t == 192000 && reason.empty(), "RF1: rögzített 192 kHz, 44,1 kHz-es forrás -> 192 kHz a lejátszó motorjával (%u)", t);
+    CHECK(Eng::fixedRateTarget(192000, 192000, o.upsampleRule, fixedOnly, false, false, o) == 192000,
+          "RF2: a forrás a rögzített rátán: nincs átalakítás");
+    CHECK(Eng::fixedRateTarget(44100, 176400, o.upsampleRule, { 176400 }, false, false, o) == 176400,
+          "RF3: ha a szabály már talált célt, az marad");
+    CHECK(Eng::fixedRateTarget(44100, 44100, ao::UpsampleRule::Off, fixedOnly, false, false, o) == 44100,
+          "RF4: kikapcsolt felmintavételezésnél nincs átalakítás (a PipeWire alakít, fejtér nélkül, mint rendszer módban)");
+    CHECK(Eng::fixedRateTarget(44100, 44100, ao::UpsampleRule::Custom, fixedOnly, false, false, o) == 44100,
+          "RF5: egyéni táblázatnál a felhasználó döntése marad");
+    CHECK(Eng::fixedRateTarget(44100, 44100, o.upsampleRule, fixedOnly, true, false, o) == 44100 &&
+          Eng::fixedRateTarget(44100, 44100, o.upsampleRule, fixedOnly, false, true, o) == 44100,
+          "RF6: számonkénti kihagyásnál és DSD-nél nincs átalakítás");
+    ao::AudioOptions lim = o;
+    lim.upsampleMaxRate = 96000;
+    CHECK(Eng::fixedRateTarget(44100, 44100, o.upsampleRule, fixedOnly, false, false, lim) == 44100,
+          "RF7: a terhelés-tanácsadó felső korlátja fölé nem alakít");
+    ao::AudioOptions down = o;
+    down.fixedRate = 44100;
+    CHECK(Eng::fixedRateTarget(96000, 96000, o.upsampleRule, { 44100 }, false, false, down) == 96000,
+          "RF8: lefelé nem (azt a lefelé alakítás beállítása dönti el)");
+    ao::AudioOptions sys = o;
+    sys.rateMode = ao::RateMode::System;
+    CHECK(Eng::fixedRateTarget(44100, 44100, o.upsampleRule, fixedOnly, false, false, sys) == 44100,
+          "RF9: rendszer módban nincs hatása");
+    CHECK(Eng::fixedRateTarget(44100, 44100, o.upsampleRule, { 96000 }, false, false, o) == 44100,
+          "RF10: ha a rögzített ráta nincs a tudott ráták között, nincs átalakítás");
+}
+
 template <class EngT = ee_analyzer::UpsampleEngine>
 static void testUpsampleDspSuite() {
     testK2RulesMatrix();
@@ -1074,6 +1116,7 @@ int main() {
     testK13LiveUpsample();
     testFilterOnlyEngine();
     testSyncDefaults();
+    testFixedRateTarget();
 
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;

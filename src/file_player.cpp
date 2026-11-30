@@ -1026,10 +1026,13 @@ uint32_t FilePlayer::decideTargetRate(uint32_t srcRate, bool bypassUpsample, boo
     const std::vector<uint32_t> supported = out_
         ? out_->supportedRates()
         : std::vector<uint32_t>{ 44100, 48000, 88200, 96000, 176400, 192000 };
-    const uint32_t target = UpsampleEngine::selectTargetRate(srcRate, rule, supported, upsampleOpts_.upsampleCustom,
-                                                             bypassUpsample, isDsd, &upsampleReason_,
-                                                             upsampleOpts_.upsampleMaxRate,
-                                                             upsampleOpts_.downsampleEngine >= 0);
+    uint32_t target = UpsampleEngine::selectTargetRate(srcRate, rule, supported, upsampleOpts_.upsampleCustom,
+                                                       bypassUpsample, isDsd, &upsampleReason_,
+                                                       upsampleOpts_.upsampleMaxRate,
+                                                       upsampleOpts_.downsampleEngine >= 0);
+#if defined(__linux__)
+    target = UpsampleEngine::fixedRateTarget(srcRate, target, rule, supported, bypassUpsample, isDsd, upsampleOpts_, &upsampleReason_);
+#endif
     if (filterOnly) {
         // Szűrő a DAC rátáján: a DAC a forrást tudja, nagyobbat nem. Ha a forrást sem tudja, a rendszer keverője
         // alakít (vagy a lefelé alakítás), ott a két átalakítás egymás után értelmetlen; a terhelés-tanácsadó felső

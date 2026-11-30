@@ -118,6 +118,29 @@ public:
         return family > 0 ? family : best;
     }
 
+    /**
+     * Rögzített mintavétel (Linux, „Rögzített”): a gráf csak a választott rátán szól, a lejátszónak ez az egyetlen
+     * tudott ráta. Ha a felfelé szabály nem talál rá (pl. 44,1 kHz-es forrás, 192 kHz rögzítve, „kettő hatványa”),
+     * a felmintavételezés bekapcsolt állapotában a lejátszó a választott motorral (és fejtérrel) alakít a rögzített
+     * rátára. Enélkül a PipeWire alakítana fejtér nélkül, és a hangerő eltérne a rendszer / forrást követő módétól,
+     * ahol a lejátszó maga alakít. Csak felfelé; a terhelés-tanácsadó felső korlátja (upsampleMaxRate) érvényes.
+     * Visszaadja az új célt, vagy változatlanul a selectTargetRate eredményét (target).
+     */
+    static uint32_t fixedRateTarget(uint32_t srcRate, uint32_t target, audioopt::UpsampleRule rule,
+                                    const std::vector<uint32_t>& supported, bool bypassUpsample, bool isDsd,
+                                    const audioopt::AudioOptions& opts, std::string* reasonOut = nullptr) {
+        if (opts.rateMode != audioopt::RateMode::Fixed || opts.fixedRate <= 0) return target;
+        const uint32_t fixed = static_cast<uint32_t>(opts.fixedRate);
+        // Egyéni táblázatnál a felhasználó forrásonként maga dönt: ott nem írjuk felül
+        if (target != srcRate || bypassUpsample || isDsd || rule == audioopt::UpsampleRule::Off ||
+            rule == audioopt::UpsampleRule::Custom) return target;
+        if (srcRate == 0 || srcRate > 192000 || fixed <= srcRate) return target;
+        if (opts.upsampleMaxRate != 0 && fixed > opts.upsampleMaxRate) return target;
+        if (std::find(supported.begin(), supported.end(), fixed) == supported.end()) return target;
+        if (reasonOut) reasonOut->clear();
+        return fixed;
+    }
+
     bool init(uint32_t srcRate, uint32_t dstRate, uint32_t channels = 2,
               int precision = 28, double phase = 25.0,
               double passbandEnd = 0.95, double stopbandBegin = 1.00,
