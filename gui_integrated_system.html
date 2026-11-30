@@ -16620,7 +16620,10 @@ function devVisibleTabs() {
 }
 function devShowPane(k) {
   const vis = devVisibleTabs();
-  if (!vis.includes(k)) k = "device";
+  // A még nem látható fül (pl. a motor képességei még nem érkeztek meg) helyett az Eszköz fül nyílik, de az
+  // emlékezett fül nem íródik felül: a következő megnyitáskor újra a felhasználó választása jön
+  const avail = vis.includes(k);
+  if (!avail) k = "device";
   document.querySelectorAll("#sinkPopover .dev-pane").forEach(p => { p.hidden = p.dataset.pane !== k; });
   document.querySelectorAll("#sinkPopover .dev-tab").forEach(b => {
     const on = b.dataset.pane === k;
@@ -16630,7 +16633,7 @@ function devShowPane(k) {
   const panes = document.querySelector("#sinkPopover .dev-panes");
   if (panes) panes.scrollTop = 0;
   upsCloseHelp();
-  try { localStorage.setItem("aqDevPane", k); } catch (e) {}
+  if (avail) try { localStorage.setItem("aqDevPane", k); } catch (e) {}
 }
 function toggleSinkMenu(ev) {
   if (ev) ev.stopPropagation();
