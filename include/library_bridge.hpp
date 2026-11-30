@@ -111,6 +111,19 @@ inline std::vector<std::string> parseRootsDoc(const std::string& doc) {
     return out;
 }
 
+/**
+ * Induló mappalista: a mentett lista, akkor is, ha a felhasználó üresre törölte ({"roots":[]});
+ * az alapértelmezett zenei mappa csak akkor, ha még soha nem volt mentve (nincs/hibás a fájl).
+ */
+inline std::vector<std::string> startupRoots(const std::string& doc, const std::string& defaultDir) {
+    json::Value v;
+    if (!doc.empty() && json::parse(doc, v))
+        if (const json::Value* r = v.get("roots"); r && r->type == json::Value::Type::Array) return parseRootsDoc(doc);
+    std::vector<std::string> out;
+    if (!defaultDir.empty()) out.push_back(defaultDir);
+    return out;
+}
+
 inline std::string rootsDoc(const std::vector<std::string>& roots) {
     std::string s = "{\"roots\":[";
     for (size_t i = 0; i < roots.size(); ++i) s += (i ? ",\"" : "\"") + media::jsonEscape(roots[i]) + "\"";

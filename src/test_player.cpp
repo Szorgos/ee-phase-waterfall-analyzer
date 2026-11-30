@@ -2852,7 +2852,18 @@ static void testLibraryHardening() {
     fs::remove_all(base, ec);
     fs::create_directories(base, ec);
 
-    // 1. Útvonal-normalizálás: idézőjel, záró perjel, file:/// URI, ~, POSIX escapelt szóköz
+    // 0. Induló mappalista: az üresre törölt (mentett) lista üres marad, alapértelmezett csak mentés nélkül
+    {
+        CHECK(library::startupRoots("", "/def").size() == 1 && library::startupRoots("", "/def")[0] == "/def",
+              "startupRoots: nincs mentett lista -> alapértelmezett zenei mappa");
+        CHECK(library::startupRoots("nem json", "/def").size() == 1, "startupRoots: hibás fájl -> alapértelmezett");
+        CHECK(library::startupRoots(library::rootsDoc({}), "/def").empty(),
+              "startupRoots: üresre törölt, mentett lista -> nincs alapértelmezett mappa");
+        CHECK(library::startupRoots(library::rootsDoc({ "/a", "/b" }), "/def") == std::vector<std::string>({ "/a", "/b" }),
+              "startupRoots: a mentett lista változatlan");
+    }
+
+    // 1.Útvonal-normalizálás: idézőjel, záró perjel, file:/// URI, ~, POSIX escapelt szóköz
     {
         CHECK(library::MusicLibrary::normalizeRootPath("  \"/tmp/a/b/\"  ") == "/tmp/a/b",
               "normalizeRootPath: külső idézőjelek és záró perjel levágása");

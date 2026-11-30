@@ -15712,23 +15712,19 @@ function renderLibraryRootsList() {
   });
 }
 
+// A hozzáadás és a törlés azonnal mentődik (mint a tallózás): mentetlen helyi változtatást
+// a futó bejárás frissítése (library_info) visszaírna, és a törölt mappa „visszajönne”.
 function addLibraryRoot() {
   const input = document.getElementById("inputNewLibraryRoot");
   if (!input) return false;
-  const val = normalizePastedOrPickedPath(input.value, false);
-  if (!val) return false;
-  if (!libraryRoots.includes(val)) {
-    libraryRoots.push(val);
-    renderLibraryRootsList();
-  }
-  input.value = "";
-  return true;
+  return addAndSaveLibraryRootPath(input.value, false);
 }
 
 function removeLibraryRoot(idx) {
   if (idx >= 0 && idx < libraryRoots.length) {
     libraryRoots.splice(idx, 1);
     renderLibraryRootsList();
+    saveLibraryRoots();
   }
 }
 
@@ -15736,7 +15732,10 @@ function saveLibraryRoots() {
   // Ha maradt begépelt útvonal a mezőben, Mentéskor ne vesszen el
   const input = document.getElementById("inputNewLibraryRoot");
   if (input && input.value.trim()) {
-    addLibraryRoot();
+    const val = normalizePastedOrPickedPath(input.value, false);
+    if (val && !libraryRoots.includes(val)) libraryRoots.push(val);
+    input.value = "";
+    renderLibraryRootsList();
   }
   if (pipewireWs && isPipewireConnected && pipewireWs.readyState === WebSocket.OPEN) {
     pipewireWs.send(JSON.stringify({

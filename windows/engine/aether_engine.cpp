@@ -1289,9 +1289,8 @@ int main(int argc, char** argv) {
                                          if (!writeFileAtomic(userFilePath(L"library-cache.json", true), doc))
                                              std::cout << "[Zenetár] Figyelem: a library-cache.json nem írható.\n";
                                      });
-        std::vector<std::string> roots = library::parseRootsDoc(readSmallFile(userFilePath(L"library.json", false), 256 * 1024));
-        if (roots.empty()) roots.push_back(library::MusicLibrary::defaultMusicDir());
-        musicLibrary.setRoots(roots);
+        musicLibrary.setRoots(library::startupRoots(readSmallFile(userFilePath(L"library.json", false), 256 * 1024),
+                                                    library::MusicLibrary::defaultMusicDir()));
     }
     library::attachLibrary(cb, musicLibrary, playQueue, playlists, playStats, [](const std::string& doc) {
         if (!writeFileAtomic(userFilePath(L"library.json", true), doc)) std::cout << "[Zenetár] Figyelem: a library.json nem írható.\n";

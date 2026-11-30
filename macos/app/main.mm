@@ -690,9 +690,7 @@ struct Core {
                                         if (!linux_store::saveLibraryCache(doc))
                                             std::cerr << "[Zenetár] Figyelem: a library-cache.json nem írható.\n";
                                     });
-    std::vector<std::string> roots = library::parseRootsDoc(linux_store::loadLibrary());
-    if (roots.empty()) roots.push_back(library::MusicLibrary::defaultMusicDir());
-    c->musicLibrary.setRoots(roots);
+    c->musicLibrary.setRoots(library::startupRoots(linux_store::loadLibrary(), library::MusicLibrary::defaultMusicDir()));
 
     // „Most szól”: a szüneteltetett / véget ért helyi szám nem takarja el a közben szóló másik lejátszót (pl. TIDAL)
     auto mediaPick = std::make_shared<media::SourcePicker>();

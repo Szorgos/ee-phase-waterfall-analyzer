@@ -1180,9 +1180,7 @@ int main(int argc, char* argv[]) {
                                          if (!linux_store::saveLibraryCache(doc))
                                              std::cerr << "[Zenetár] Figyelem: a library-cache.json nem írható.\n";
                                      });
-        std::vector<std::string> roots = library::parseRootsDoc(linux_store::loadLibrary());
-        if (roots.empty()) roots.push_back(library::MusicLibrary::defaultMusicDir());
-        musicLibrary.setRoots(roots);
+        musicLibrary.setRoots(library::startupRoots(linux_store::loadLibrary(), library::MusicLibrary::defaultMusicDir()));
     }
     library::attachLibrary(cb, musicLibrary, playQueue, playlists, playStats, [](const std::string& doc) {
         if (!linux_store::saveLibrary(doc)) std::cerr << "[Zenetár] Figyelem: a library.json nem írható.\n";
