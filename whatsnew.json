@@ -1,6 +1,81 @@
 {
   "versions": [
     {
+      "version": "3.0.8",
+      "date": "2026-11-30",
+      "notes": {
+        "hu": [
+          "Konvolver túlvezérlés nélkül: IR-fájl használatakor is automatikus az előerősítés. Ha a fájl valahol kiemel, az Aqulify magától annyival halkít, így teljes hangerőn sem torzul a hang."
+        ],
+        "en": [
+          "Convolver without clipping: preamp is now automatic with IR files too. If a file boosts any frequency, Aqulify lowers the level by exactly that much, so the sound stays clean even at full volume."
+        ],
+        "es": [
+          "Convolucionador sin saturación: el preamplificador ahora es automático también con archivos IR. Si un archivo realza alguna frecuencia, Aqulify baja el nivel justo esa cantidad, y el sonido no se distorsiona ni a volumen máximo."
+        ],
+        "fr": [
+          "Convolueur sans saturation : le préampli est désormais automatique aussi avec les fichiers IR. Si un fichier accentue une fréquence, Aqulify baisse le niveau d’autant, et le son reste propre même à plein volume."
+        ],
+        "zh": [
+          "卷积器不再削波：使用 IR 文件时前级增益也会自动调整。若文件在某个频率上有提升，Aqulify 会自动降低相应的电平，即使满音量也不会失真。"
+        ],
+        "de": [
+          "Convolver ohne Übersteuerung: Der Preamp ist jetzt auch bei IR-Dateien automatisch. Hebt eine Datei eine Frequenz an, senkt Aqulify den Pegel genau um diesen Betrag – so bleibt der Klang auch bei voller Lautstärke sauber."
+        ],
+        "it": [
+          "Convolutore senza saturazione: il preamplificatore ora è automatico anche con i file IR. Se un file esalta una frequenza, Aqulify abbassa il livello della stessa quantità, così il suono resta pulito anche a volume massimo."
+        ],
+        "nl": [
+          "Convolver zonder oversturing: de preamp is nu ook bij IR-bestanden automatisch. Als een bestand een frequentie versterkt, verlaagt Aqulify het niveau precies zoveel, zodat het geluid ook op vol volume schoon blijft."
+        ],
+        "pl": [
+          "Konwolwer bez przesterowania: przedwzmacniacz jest teraz automatyczny także przy plikach IR. Jeśli plik podbija jakąś częstotliwość, Aqulify obniża poziom dokładnie o tyle, więc dźwięk nie zniekształca się nawet przy pełnej głośności."
+        ],
+        "ru": [
+          "Конволвер без перегрузки: предусиление теперь автоматическое и для IR-файлов. Если файл поднимает какую-либо частоту, Aqulify снижает уровень ровно на эту величину, и звук не искажается даже на полной громкости."
+        ],
+        "pt": [
+          "Convolver sem saturação: o pré-amplificador agora é automático também com arquivos IR. Se um arquivo realça alguma frequência, o Aqulify reduz o nível na mesma medida, e o som fica limpo mesmo no volume máximo."
+        ],
+        "ro": [
+          "Convolutor fără saturație: preamplificarea este acum automată și pentru fișierele IR. Dacă un fișier accentuează o frecvență, Aqulify reduce nivelul exact cu atât, iar sunetul rămâne curat chiar și la volum maxim."
+        ],
+        "el": [
+          "Συνελικτής χωρίς παραμόρφωση: η προενίσχυση είναι πλέον αυτόματη και με αρχεία IR. Αν ένα αρχείο ενισχύει κάποια συχνότητα, το Aqulify χαμηλώνει τη στάθμη ακριβώς τόσο, ώστε ο ήχος να μένει καθαρός ακόμη και στη μέγιστη ένταση."
+        ],
+        "tr": [
+          "Aşırı yüklenmesiz konvolüsyon: ön kazanç artık IR dosyalarında da otomatik. Bir dosya herhangi bir frekansı yükseltirse Aqulify seviyeyi tam o kadar düşürür; ses tam seste bile bozulmaz."
+        ],
+        "fi": [
+          "Konvolveri ilman säröä: esivahvistus on nyt automaattinen myös IR-tiedostoilla. Jos tiedosto korostaa jotakin taajuutta, Aqulify laskee tasoa juuri sen verran, joten ääni pysyy puhtaana täydelläkin äänenvoimakkuudella."
+        ],
+        "da": [
+          "Konvolver uden overstyring: forforstærkningen er nu også automatisk med IR-filer. Hvis en fil hæver en frekvens, sænker Aqulify niveauet præcis så meget, så lyden forbliver ren selv ved fuld lydstyrke."
+        ],
+        "nb": [
+          "Konvolver uten overstyring: forforsterkningen er nå automatisk også med IR-filer. Hvis en fil løfter en frekvens, senker Aqulify nivået nøyaktig så mye, så lyden forblir ren selv på full lydstyrke."
+        ],
+        "sv": [
+          "Konvolver utan överstyrning: förförstärkningen är nu automatisk även med IR-filer. Om en fil höjer någon frekvens sänker Aqulify nivån exakt så mycket, så att ljudet förblir rent även på full volym."
+        ],
+        "he": [
+          "קונבולבר ללא עיוות: ההגברה המקדימה אוטומטית כעת גם עם קובצי IR. אם קובץ מגביר תדר כלשהו, Aqulify מנמיך את הרמה בדיוק בשיעור הזה, כך שהצליל נשאר נקי גם בעוצמה מלאה."
+        ],
+        "ja": [
+          "クリップしないコンボルバー：IR ファイル使用時もプリアンプが自動になりました。ファイルがいずれかの周波数を持ち上げる場合、Aqulify がその分だけレベルを下げるため、最大音量でも歪みません。"
+        ],
+        "ko": [
+          "클리핑 없는 컨볼버: 이제 IR 파일을 사용할 때도 프리앰프가 자동으로 조정됩니다. 파일이 어떤 주파수를 올리면 Aqulify가 그만큼 레벨을 낮춰, 최대 볼륨에서도 소리가 깨끗합니다."
+        ],
+        "cs": [
+          "Konvoluce bez přebuzení: předzesílení je nyní automatické i u souborů IR. Pokud soubor zdůrazňuje některou frekvenci, Aqulify sníží úroveň přesně o tolik, takže zvuk zůstane čistý i při plné hlasitosti."
+        ],
+        "uk": [
+          "Конволюція без перевантаження: попереднє підсилення тепер автоматичне й для IR-файлів. Якщо файл підсилює якусь частоту, Aqulify знижує рівень саме на цю величину, тож звук не спотворюється навіть на повній гучності."
+        ]
+      }
+    },
+    {
       "version": "3.0.7",
       "date": "2026-11-30",
       "notes": {
