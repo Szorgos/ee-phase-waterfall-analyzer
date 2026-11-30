@@ -36,8 +36,14 @@ CONF
 # gráf; az itteni tesztek többsége (több kimenet, DSP-modulok, puffer, forrást követő mintavétel) a DAC eredeti
 # rátáján mér. A felmintavételezést a saját tesztjei kifejezetten beállítják. AQ_NEW_INSTALL_DEFAULTS=1: üres
 # beállítással indul (az új telepítés alapértékei).
+# A restore.json „never”: mentett audio.json mellett a felület induláskor különben rákérdezne a visszaállításra, és
+# a kérdőablak eltakarná a felületi tesztek kezelőszerveit. „never” mellett a motor a mentett beállítás nélküli
+# alapállapotban indul (felmintavételezés ki); a visszaállítást vizsgáló teszt (way_eq_live) a módot maga állítja.
 mkdir -p "$XDG_CONFIG_HOME/aqulify"
-[ "${AQ_NEW_INSTALL_DEFAULTS:-0}" = 1 ] || echo '{"upsampleRule":0}' > "$XDG_CONFIG_HOME/aqulify/audio.json"
+if [ "${AQ_NEW_INSTALL_DEFAULTS:-0}" != 1 ]; then
+    echo '{"upsampleRule":0}' > "$XDG_CONFIG_HOME/aqulify/audio.json"
+    echo '{"mode":"never"}' > "$XDG_CONFIG_HOME/aqulify/restore.json"
+fi
 eval "$(dbus-daemon --session --fork --print-address=1 --print-pid=1 | { read a; read p; echo "export DBUS_SESSION_BUS_ADDRESS=$a; DBUS_PID=$p"; })"
 pipewire > "$W/pipewire.log" 2>&1 &
 sleep 1.5
