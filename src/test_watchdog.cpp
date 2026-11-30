@@ -259,9 +259,9 @@ static void testBridgeStall() {
     cb.sampleRate = [] { return 352800.0; };
     cb.getParams = [] { return transparentParams(); };
     cb.setParams = [](const ParamData&) {};
-    WebSocketBridge bridge(47898);
+    WebSocketBridge bridge(27898);   // a kimenő kapcsolatok ideiglenes porttartománya (Linux: 32768–60999) alatt
     const bool started = bridge.start(cb);
-    CHECK(started, "a híd elindul (127.0.0.1:47898)");
+    CHECK(started, "a híd elindul (127.0.0.1:27898)");
     if (!started) { mon.stopClean(); return; }
     std::this_thread::sleep_for(std::chrono::milliseconds(800));
     CHECK(!stateHasStall(dir, "bridge"), "élesítés előtt a híd nem jelez");

@@ -47,6 +47,10 @@ void check(bool cond, const std::string& msg) {
     }
 }
 
+// A teszthidak portjai (279xx) szándékosan a kimenő kapcsolatok ideiglenes porttartománya alatt vannak (Linux:
+// 32768–60999, Windows / macOS: 49152-től): ott egy kliens socket véletlenül elfoglalhatta a portot, és a híd nem
+// indult el („port foglalt”, 2026-11-30, élő tesztek, CI).
+
 /** Egyszerű szinkron TCP kliens a 127.0.0.1:<port> végpontra. */
 net::socket_t connectLoopback(int port) {
     net::socket_t s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -173,7 +177,7 @@ std::string makeTempDir(const std::string& tag) {
 void testMdnsClaimableUpdate() {
     std::cout << "[1] mDNS claimable TXT frissítés...\n";
     MdnsAnnouncer an;
-    an.start(47951, "PiTest", { "127.0.0.1" }, "0123456789abcdef", /*claimable=*/true);
+    an.start(27951, "PiTest", { "127.0.0.1" }, "0123456789abcdef", /*claimable=*/true);
     const auto p1 = an.buildPacket(120);
     std::string s1(p1.begin(), p1.end());
     check(s1.find("claimable=1") != std::string::npos, "mDNS kezdetben claimable=1");
@@ -286,7 +290,7 @@ void testMigrationLegacyRemoteJson() {
     // 4a. Van admin -> legrégebbi admin lesz owner
     {
         std::string savedDoc =
-            "{\"enabled\":true,\"port\":47961,\"machine\":\"1111222233334444\",\"devices\":["
+            "{\"enabled\":true,\"port\":27961,\"machine\":\"1111222233334444\",\"devices\":["
             "{\"id\":\"aa001111\",\"name\":\"RegiNemAdmin\",\"hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"created\":100,\"last\":100},"
             "{\"id\":\"bb002222\",\"name\":\"UjabbAdmin\",\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"admin\":true,\"created\":300,\"last\":300},"
             "{\"id\":\"cc003333\",\"name\":\"RegebbiAdmin\",\"hash\":\"cccccccccccccccccccccccccccccccccccccccc\",\"admin\":true,\"created\":200,\"last\":200}"
@@ -298,7 +302,7 @@ void testMigrationLegacyRemoteJson() {
         cb.setParams = [](const ParamData&) {};
         cb.loadRemote = [&] { return savedDoc; };
         cb.saveRemote = [&](const std::string& d) { savedDoc = d; return true; };
-        WebSocketBridge b(47960);
+        WebSocketBridge b(27960);
         check(b.start(cb), "migrációs bridge 4a elindult");
         b.stop();
 
@@ -322,7 +326,7 @@ void testMigrationLegacyRemoteJson() {
     // 4b. Nincs admin -> legrégebbi eszköz lesz owner és admin
     {
         std::string savedDoc =
-            "{\"enabled\":true,\"port\":47963,\"machine\":\"5555666677778888\",\"devices\":["
+            "{\"enabled\":true,\"port\":27963,\"machine\":\"5555666677778888\",\"devices\":["
             "{\"id\":\"aa001111\",\"name\":\"Ujabb\",\"hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"created\":500,\"last\":500},"
             "{\"id\":\"bb002222\",\"name\":\"Legregebbi\",\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"created\":100,\"last\":100}"
             "]}";
@@ -333,7 +337,7 @@ void testMigrationLegacyRemoteJson() {
         cb.setParams = [](const ParamData&) {};
         cb.loadRemote = [&] { return savedDoc; };
         cb.saveRemote = [&](const std::string& d) { savedDoc = d; return true; };
-        WebSocketBridge b(47962);
+        WebSocketBridge b(27962);
         check(b.start(cb), "migrációs bridge 4b elindult");
         b.stop();
 
@@ -357,7 +361,7 @@ void testMigrationLegacyRemoteJson() {
 void testLiveClaimSecurityAndOwnerFlow() {
     std::cout << "[5] Élő socketes claim biztonság, zárolás, tulajdonos nélküli út és jóváhagyás...\n";
     const std::string bootDir = makeTempDir("boot_live");
-    std::string remoteStore = "{\"enabled\":true,\"port\":47971,\"machine\":\"abcdef0123456789\",\"devices\":[]}";
+    std::string remoteStore = "{\"enabled\":true,\"port\":27971,\"machine\":\"abcdef0123456789\",\"devices\":[]}";
 
     std::mutex codeMu;
     std::string spokenCode;
@@ -380,7 +384,7 @@ void testLiveClaimSecurityAndOwnerFlow() {
         return true;
     };
 
-    WebSocketBridge bridge(47970);
+    WebSocketBridge bridge(27970);
     bridge.setHeadlessMode(true);
     check(bridge.start(cb), "élő teszt bridge elindult");
     check(bridge.isClaimable(), "gazdátlan módban indul (isClaimable=true)");
@@ -390,7 +394,7 @@ void testLiveClaimSecurityAndOwnerFlow() {
     // 5a. Tulajdonos nélküli gépen a push-párosítás (másik telefon engedélyezése) NEM nyitható meg!
     {
         WsClient c;
-        const bool ok = c.connect(47971, "/?pair=request&client=aqulify_remote&name=Tamado");
+        const bool ok = c.connect(27971, "/?pair=request&client=aqulify_remote&name=Tamado");
         check(!ok && c.handshakeResp.find("503") != std::string::npos &&
               c.handshakeResp.find("no-window") != std::string::npos,
               "tulajdonos nélkül pair=request 503 no-window");
@@ -398,14 +402,14 @@ void testLiveClaimSecurityAndOwnerFlow() {
 
     // 5b. GET /claim/start -> 405, Origin fejléccel -> 403, hamis kliens -> 403
     {
-        const std::string rGet = httpRequest(47971, "GET /claim/start?client=aqulify_remote HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        const std::string rGet = httpRequest(27971, "GET /claim/start?client=aqulify_remote HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
         check(rGet.find("405 Method Not Allowed") != std::string::npos, "GET /claim/start 405-tel elutasítva");
 
-        const std::string rOrig = httpRequest(47971, "POST /claim/start?client=aqulify_remote HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://evil.example\r\nContent-Length: 0\r\n\r\n");
+        const std::string rOrig = httpRequest(27971, "POST /claim/start?client=aqulify_remote HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://evil.example\r\nContent-Length: 0\r\n\r\n");
         check(rOrig.find("403 Forbidden") != std::string::npos && rOrig.find("origin") != std::string::npos,
               "Origin fejléces POST /claim/start 403-mal elutasítva");
 
-        const std::string rCli = httpRequest(47971, "POST /claim/start?client=other_app HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
+        const std::string rCli = httpRequest(27971, "POST /claim/start?client=other_app HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
         check(rCli.find("403 Forbidden") != std::string::npos && rCli.find("client") != std::string::npos,
               "hamis kliens POST /claim/start 403-mal elutasítva");
     }
@@ -413,7 +417,7 @@ void testLiveClaimSecurityAndOwnerFlow() {
     // 5c. Érvényes POST /claim/start -> 200 OK, nincs benne a kód; 2. azonnali hívás -> 429 cooldown
     std::string code1;
     {
-        const std::string r1 = httpRequest(47971, "POST /claim/start?client=aqulify_remote&lang=hu HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
+        const std::string r1 = httpRequest(27971, "POST /claim/start?client=aqulify_remote&lang=hu HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
         check(r1.find("200 OK") != std::string::npos, "POST /claim/start 200 OK");
         check(r1.find("\"no_audio_fallback\":false") != std::string::npos, "no_audio_fallback=false boot fájl nélkül");
 
@@ -424,7 +428,7 @@ void testLiveClaimSecurityAndOwnerFlow() {
         check(code1.size() == 4, "4 jegyű kód generálva a hangos felmondáshoz");
         check(r1.find(code1) == std::string::npos, "a /claim/start válasza NEM tartalmazza a kódot");
 
-        const std::string r2 = httpRequest(47971, "POST /claim/start?client=aqulify_remote HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
+        const std::string r2 = httpRequest(27971, "POST /claim/start?client=aqulify_remote HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
         check(r2.find("429 Too Many Requests") != std::string::npos && r2.find("cooldown") != std::string::npos,
               "30 mp-en belüli 2. POST /claim/start 429 cooldown");
     }
@@ -433,7 +437,7 @@ void testLiveClaimSecurityAndOwnerFlow() {
     bridge.setClaimStartCooldownForTest(0);
     std::string code2;
     {
-        const std::string r = httpRequest(47971, "POST /claim/start?client=aqulify_remote&lang=en HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
+        const std::string r = httpRequest(27971, "POST /claim/start?client=aqulify_remote&lang=en HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
         check(r.find("200 OK") != std::string::npos, "2. POST /claim/start 200 OK");
         for (int i = 0; i < 40; ++i) {
             { std::lock_guard<std::mutex> lk(codeMu); if (speakCalls >= 2) { code2 = spokenCode; break; } }
@@ -445,7 +449,7 @@ void testLiveClaimSecurityAndOwnerFlow() {
     // 5e. DAC / fájl nélkül fallback=true elutasítva!
     {
         WsClient c;
-        check(c.connect(47971, "/?claim=1&client=aqulify_remote&name=NoAudioTry"), "claim WS csatlakozott");
+        check(c.connect(27971, "/?claim=1&client=aqulify_remote&name=NoAudioTry"), "claim WS csatlakozott");
         check(c.sendText("{\"type\":\"claim_submit\",\"fallback\":true}"), "fallback=true elküldve");
         std::string msg;
         check(c.recvText(msg) && msg.find("\"ok\":false") != std::string::npos,
@@ -455,7 +459,7 @@ void testLiveClaimSecurityAndOwnerFlow() {
     // 5f. claimPending kliens nem küldhet get_state / set_preamp parancsot
     {
         WsClient c;
-        check(c.connect(47971, "/?claim=1&client=aqulify_remote&name=BypassTry"), "bypass WS csatlakozott");
+        check(c.connect(27971, "/?claim=1&client=aqulify_remote&name=BypassTry"), "bypass WS csatlakozott");
         c.sendText("{\"type\":\"get_state\"}");
         std::string msg;
         check(!c.recvText(msg, 400), "claimPending kliens nem kap választ get_state-re, bontva");
@@ -465,7 +469,7 @@ void testLiveClaimSecurityAndOwnerFlow() {
     const std::string wrongCode = (code2 == "0000") ? "9999" : "0000";
     for (int attempt = 2; attempt <= 5; ++attempt) {
         WsClient c;
-        check(c.connect(47971, "/?claim=1&client=aqulify_remote&name=Brute"), "hibás próba WS csatlakozott");
+        check(c.connect(27971, "/?claim=1&client=aqulify_remote&name=Brute"), "hibás próba WS csatlakozott");
         c.sendText("{\"type\":\"claim_submit\",\"code\":\"" + wrongCode + "\"}");
         std::string msg;
         const bool got = c.recvText(msg);
@@ -480,9 +484,9 @@ void testLiveClaimSecurityAndOwnerFlow() {
     check(bridge.isClaimLocked(), "5. hibás próba után isClaimLocked() igaz");
     {
         WsClient c;
-        const bool ok = c.connect(47971, "/?claim=1&client=aqulify_remote&name=AfterLock");
+        const bool ok = c.connect(27971, "/?claim=1&client=aqulify_remote&name=AfterLock");
         check(!ok && c.handshakeResp.find("429") != std::string::npos, "zárolás alatt /?claim=1 429");
-        const std::string rLock = httpRequest(47971, "POST /claim/start?client=aqulify_remote HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
+        const std::string rLock = httpRequest(27971, "POST /claim/start?client=aqulify_remote HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
         check(rLock.find("429") != std::string::npos, "zárolás alatt POST /claim/start is 429");
     }
 
@@ -490,14 +494,14 @@ void testLiveClaimSecurityAndOwnerFlow() {
 
     // 5h. Friss indítás: sikeres claim -> tulajdonos + mDNS claimable=0 + 2. telefon jóváhagyása + revoke
     {
-        WebSocketBridge b2(47972);
+        WebSocketBridge b2(27972);
         b2.setHeadlessMode(true);
-        remoteStore = "{\"enabled\":true,\"port\":47973,\"machine\":\"abcdef0123456789\",\"devices\":[]}";
+        remoteStore = "{\"enabled\":true,\"port\":27973,\"machine\":\"abcdef0123456789\",\"devices\":[]}";
         { std::lock_guard<std::mutex> lk(codeMu); speakCalls = 0; spokenCode.clear(); }
         check(b2.start(cb), "2. élő teszt bridge elindult");
         b2.setClaimStartCooldownForTest(0);
 
-        const std::string rStart = httpRequest(47973, "POST /claim/start?client=aqulify_remote&lang=hu HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
+        const std::string rStart = httpRequest(27973, "POST /claim/start?client=aqulify_remote&lang=hu HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
         check(rStart.find("200 OK") != std::string::npos, "sikeres claimhez POST /claim/start 200 OK");
         std::string goodCode;
         for (int i = 0; i < 40; ++i) {
@@ -507,7 +511,7 @@ void testLiveClaimSecurityAndOwnerFlow() {
         check(goodCode.size() == 4, "4 jegyű kód megvan");
 
         WsClient ownerWs;
-        check(ownerWs.connect(47973, "/?claim=1&client=aqulify_remote&name=TulajTel&app=1111111111111111"),
+        check(ownerWs.connect(27973, "/?claim=1&client=aqulify_remote&name=TulajTel&app=1111111111111111"),
               "tulajdonos claim WS csatlakozott");
         ownerWs.sendText("{\"type\":\"claim_submit\",\"code\":\"" + goodCode + "\"}");
         std::string pairedMsg, stateMsg;
@@ -525,14 +529,14 @@ void testLiveClaimSecurityAndOwnerFlow() {
         check(!b2.mdnsClaimable(), "tulajdonos után mDNS claimable=0");
 
         // Már van tulajdonos -> új POST /claim/start 409 Conflict
-        const std::string rAgain = httpRequest(47973, "POST /claim/start?client=aqulify_remote HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
+        const std::string rAgain = httpRequest(27973, "POST /claim/start?client=aqulify_remote HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
         check(rAgain.find("409 Conflict") != std::string::npos, "tulajdonos után POST /claim/start 409");
 
         // Második telefon jóváhagyása a tulajdonos telefonról
         std::string secondToken, secondId;
         std::thread secondThread([&]() {
             WsClient sec;
-            if (sec.connect(47973, "/?pair=request&client=aqulify_remote&name=MasodikTel&app=2222222222222222")) {
+            if (sec.connect(27973, "/?pair=request&client=aqulify_remote&name=MasodikTel&app=2222222222222222")) {
                 std::string m;
                 if (sec.recvText(m, 3000)) {
                     json::Value v;
@@ -580,20 +584,20 @@ void testLiveClaimSecurityAndOwnerFlow() {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         {
             WsClient secAfter;
-            check(!secAfter.connect(47973, "/?token=" + secondToken), "törölt második telefon tokenje érvénytelen");
+            check(!secAfter.connect(27973, "/?token=" + secondToken), "törölt második telefon tokenje érvénytelen");
         }
 
         ownerWs.close();
         b2.stop();
 
         // Újraindítás után a tulajdonos tokenje és owner joga megmarad
-        WebSocketBridge b3(47974);
+        WebSocketBridge b3(27974);
         b3.setHeadlessMode(true);
         check(b3.start(cb), "újraindított bridge elindult");
         check(!b3.isClaimable(), "újraindítás után sem gazdátlan");
         {
             WsClient reconnect;
-            check(reconnect.connect(47973, "/?token=" + ownerToken), "tulajdonos tokenje újraindítás után is érvényes");
+            check(reconnect.connect(27973, "/?token=" + ownerToken), "tulajdonos tokenje újraindítás után is érvényes");
             std::string m;
             check(reconnect.recvText(m) && m.find("\"type\":\"machine\"") != std::string::npos &&
                   m.find("\"owner\":true") != std::string::npos && m.find("\"admin\":true") != std::string::npos,
@@ -606,17 +610,17 @@ void testLiveClaimSecurityAndOwnerFlow() {
     {
         const std::string flagPath = bootDir + "/aqulify-claim-no-audio";
         { std::ofstream f(flagPath); }
-        remoteStore = "{\"enabled\":true,\"port\":47975,\"machine\":\"9999888877776666\",\"devices\":[]}";
+        remoteStore = "{\"enabled\":true,\"port\":27975,\"machine\":\"9999888877776666\",\"devices\":[]}";
 
         // 10 perc után: elutasítva
-        WebSocketBridge bExp(47976);
+        WebSocketBridge bExp(27976);
         bExp.setHeadlessMode(true);
         check(bExp.start(cb), "no-audio lejárt bridge elindult");
         bExp.setStartedAtOffsetSecondsForTest(601);
         check(!bExp.isNoAudioFallbackActive(), "10 perc után aqulify-claim-no-audio nem aktív");
         {
             WsClient c;
-            check(c.connect(47975, "/?claim=1&client=aqulify_remote&name=Late"), "late claim WS");
+            check(c.connect(27975, "/?claim=1&client=aqulify_remote&name=Late"), "late claim WS");
             c.sendText("{\"type\":\"claim_submit\",\"fallback\":true}");
             std::string m;
             check(c.recvText(m) && m.find("\"ok\":false") != std::string::npos, "10 perc után fallback elutasítva");
@@ -624,16 +628,16 @@ void testLiveClaimSecurityAndOwnerFlow() {
         bExp.stop();
 
         // 10 percen belül: elfogadva + jelzőfájl törölve
-        WebSocketBridge bOk(47977);
+        WebSocketBridge bOk(27977);
         bOk.setHeadlessMode(true);
         check(bOk.start(cb), "no-audio aktív bridge elindult");
         check(bOk.isNoAudioFallbackActive(), "10 percen belül aqulify-claim-no-audio aktív");
-        const std::string rStart = httpRequest(47975, "POST /claim/start?client=aqulify_remote HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
+        const std::string rStart = httpRequest(27975, "POST /claim/start?client=aqulify_remote HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
         check(rStart.find("200 OK") != std::string::npos && rStart.find("\"no_audio_fallback\":true") != std::string::npos,
               "no-audio POST /claim/start jelzi a tartalék módot");
         {
             WsClient c;
-            check(c.connect(47975, "/?claim=1&client=aqulify_remote&name=NoAudioOwner"), "no-audio claim WS");
+            check(c.connect(27975, "/?claim=1&client=aqulify_remote&name=NoAudioOwner"), "no-audio claim WS");
             c.sendText("{\"type\":\"claim_submit\",\"fallback\":true}");
             std::string m;
             check(c.recvText(m) && m.find("\"type\":\"paired\"") != std::string::npos &&
@@ -660,7 +664,7 @@ std::string recvType(WsClient& c, const std::string& want, int tries = 20) {
 
 void testRemoteErrorLog() {
     std::cout << "[7] Fej nélküli gép naplója és hibajelentése a távirányítóról (admin igen, nem admin nem)...\n";
-    std::string remoteStore = "{\"enabled\":true,\"port\":47981,\"machine\":\"0a1b2c3d4e5f6071\",\"devices\":[]}";
+    std::string remoteStore = "{\"enabled\":true,\"port\":27981,\"machine\":\"0a1b2c3d4e5f6071\",\"devices\":[]}";
     std::mutex codeMu;
     std::string spokenCode;
     int speakCalls = 0;
@@ -693,11 +697,11 @@ void testRemoteErrorLog() {
         configured = true;
     };
 
-    WebSocketBridge bridge(47980);
+    WebSocketBridge bridge(27980);
     bridge.setHeadlessMode(true);
     check(bridge.start(cb), "[7] bridge elindult");
     bridge.setClaimStartCooldownForTest(0);
-    httpRequest(47981, "POST /claim/start?client=aqulify_remote&lang=hu HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
+    httpRequest(27981, "POST /claim/start?client=aqulify_remote&lang=hu HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
     std::string code;
     for (int i = 0; i < 40 && code.empty(); ++i) {
         { std::lock_guard<std::mutex> lk(codeMu); if (speakCalls >= 1) code = spokenCode; }
@@ -706,7 +710,7 @@ void testRemoteErrorLog() {
     check(code.size() == 4, "[7] párosítási kód megvan");
 
     WsClient owner;
-    check(owner.connect(47981, "/?claim=1&client=aqulify_remote&name=Tulaj&app=3333333333333333"), "[7] tulajdonos csatlakozott");
+    check(owner.connect(27981, "/?claim=1&client=aqulify_remote&name=Tulaj&app=3333333333333333"), "[7] tulajdonos csatlakozott");
     owner.sendText("{\"type\":\"claim_submit\",\"code\":\"" + code + "\"}");
     check(!recvType(owner, "paired").empty(), "[7] tulajdonos párosítva (admin)");
 
@@ -735,7 +739,7 @@ void testRemoteErrorLog() {
     std::string secLogReply, secSendReply;
     std::thread secThread([&]() {
         WsClient sec;
-        if (!sec.connect(47981, "/?pair=request&client=aqulify_remote&name=Vendeg&app=4444444444444444")) { secDone = true; return; }
+        if (!sec.connect(27981, "/?pair=request&client=aqulify_remote&name=Vendeg&app=4444444444444444")) { secDone = true; return; }
         if (recvType(sec, "paired", 10).empty()) { secDone = true; return; }
         sec.sendText("{\"type\":\"error_log\"}");
         secLogReply = recvType(sec, "error");
@@ -789,23 +793,23 @@ void testClaimAudioWavBuild() {
 
 void testDesktopNotClaimable() {
     std::cout << "[8] Asztali (nem headless) mód: nincs claimable, /claim/start és ?claim=1 -> 403...\n";
-    std::string remoteStore = "{\"enabled\":true,\"port\":47983,\"machine\":\"deadbeef12345678\",\"devices\":[]}";
+    std::string remoteStore = "{\"enabled\":true,\"port\":27983,\"machine\":\"deadbeef12345678\",\"devices\":[]}";
     BridgeCallbacks cb;
     cb.loadRemote = [&]() { return remoteStore; };
     cb.saveRemote = [&](const std::string& doc) { remoteStore = doc; return true; };
 
-    WebSocketBridge bridge(47982);   // alapértelmezett: headlessMode_ == false
+    WebSocketBridge bridge(27982);   // alapértelmezett: headlessMode_ == false
     check(!bridge.headlessMode(), "[8] alapértelmezetten headlessMode=false");
     check(bridge.start(cb), "[8] asztali bridge elindult");
     check(!bridge.isClaimable(), "[8] asztali gépen isClaimable=false akkor is, ha devices üres");
     check(!bridge.mdnsClaimable(), "[8] asztali gépen mDNS claimable=0");
 
-    const std::string rStart = httpRequest(47983, "POST /claim/start?client=aqulify_remote&lang=hu HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
+    const std::string rStart = httpRequest(27983, "POST /claim/start?client=aqulify_remote&lang=hu HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
     check(rStart.find("403 Forbidden") != std::string::npos && rStart.find("not-headless") != std::string::npos,
           "[8] asztali gépen POST /claim/start -> 403 not-headless");
 
     WsClient ws;
-    const bool ok = ws.connect(47983, "/?claim=1&client=aqulify_remote&name=TesztTelefon");
+    const bool ok = ws.connect(27983, "/?claim=1&client=aqulify_remote&name=TesztTelefon");
     check(!ok && ws.handshakeResp.find("403 Forbidden") != std::string::npos &&
           ws.handshakeResp.find("not-headless") != std::string::npos,
           "[8] asztali gépen ?claim=1 -> 403 not-headless");

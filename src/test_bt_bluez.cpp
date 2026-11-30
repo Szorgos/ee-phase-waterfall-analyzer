@@ -991,7 +991,7 @@ void testBridge() {
 
     const std::string token = bridge_detail::randomHex(32);
     const std::string remoteDoc =
-        "{\"enabled\":true,\"port\":47830,\"bluetooth\":1,\"devices\":[{\"id\":\"0b0c0d0e\",\"name\":\"BT-teszt\",\"hash\":\"" +
+        "{\"enabled\":true,\"port\":27830,\"bluetooth\":1,\"devices\":[{\"id\":\"0b0c0d0e\",\"name\":\"BT-teszt\",\"hash\":\"" +
         bridge_detail::sha1Hex(token) + "\",\"created\":0,\"last\":0}]}";
     BridgeCallbacks cb;
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
@@ -1000,7 +1000,7 @@ void testBridge() {
     cb.setParams = [](const ParamData&) {};
     cb.loadRemote = [&] { return remoteDoc; };
     cb.saveRemote = [](const std::string&) { return true; };
-    WebSocketBridge bridge(47831);
+    WebSocketBridge bridge(27831);   // a kimenő kapcsolatok ideiglenes porttartománya (Linux: 32768–60999) alatt
     const bool started = bridge.start(cb);
     check(started, "a híd elindul");
     if (started) {
