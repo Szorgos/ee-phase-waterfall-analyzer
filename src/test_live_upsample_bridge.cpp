@@ -505,6 +505,40 @@ int main() {
         }
     }
 
+    std::printf("[L9] Forráscsere ugyanazon a rátán (reprime): a rés után újra előtölt, nem fut üres pufferrel\n");
+    {
+        audioopt::AudioOptions o;
+        o.upsampleEngine = 0;
+        o.upsampleHeadroomDb = 0.0f;
+        const uint32_t sr = 44100, dr = 88200;
+        LiveUpsampleBridge br;
+        CHECK(br.configure(sr, dr, o, nullptr, /*enableDriftControl=*/false), "reprime: configure");
+        std::vector<float> inBlk(1024 * 2, 0.25f), outBlk(512 * 2);
+        auto feed = [&](int blocks) {
+            for (int b = 0; b < blocks; ++b) {
+                br.pushInput(inBlk.data(), 1024);
+                while (br.stepOnce()) {}
+            }
+        };
+        feed(40);   // ~0,93 s bemenet: bőven az előtöltés fölött
+        const size_t first = br.pullOutput(outBlk.data(), 512);
+        CHECK(first == 512 && br.status().prefilled, "a híd szól (előtöltve)");
+        // A régi forrás utolsó mintái elszólnak (a csere pillanatában a kimeneti puffer kiürül)
+        while (br.outAvailableFrames() > 0) br.pullOutput(outBlk.data(), std::min<size_t>(512, br.outAvailableFrames()));
+        br.reprime();
+        const uint64_t undBefore = br.status().underruns;
+        // A csere alatt nincs bemenet: a kimenet csendet ad, és nem számol alulcsordulást (újra az előtöltést várja)
+        const size_t during = br.pullOutput(outBlk.data(), 512);
+        bool silent = true;
+        for (float v : outBlk) silent = silent && v == 0.0f;
+        CHECK(during == 0 && silent && !br.status().prefilled && br.status().underruns == undBefore,
+              "reprime után a rés alatt csend, alulcsordulás nélkül");
+        feed(40);   // az új forrás bemenete
+        const size_t after = br.pullOutput(outBlk.data(), 512);
+        CHECK(after == 512 && br.status().prefilled && br.status().underruns == undBefore,
+              "az új forrás bemenetével újra előtöltve szól tovább");
+    }
+
     if (g_fail == 0) std::printf("\nMINDEN LIVE BRIDGE TESZT SIKERES (0 hiba)\n");
     else std::printf("\n%d HIBA: SIKERTELEN\n", g_fail);
     return g_fail == 0 ? 0 : 1;

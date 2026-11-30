@@ -159,6 +159,9 @@ void FilePlayer::reopenOutput() {
 }
 
 void FilePlayer::reopenAudible(bool dsdOnly) {
+    // Elengedett kimenet (releaseOutput): most más használja a DAC-ot, nem nyitjuk meg; a play() az akkori
+    // beállítással (WASAPI / ASIO) nyitja újra
+    if (outputReleased_.load()) return;
     dropPrefetched();
     std::string reopenPath;
     uint64_t reopenToken = 0;
@@ -283,8 +286,8 @@ bool FilePlayer::openSegment(std::unique_ptr<Segment> seg, std::string* error) {
     const bool forceNew = forceNewStream_.exchange(false);
     // A szűrő a DAC rátáján mód váltása (be / ki) és a feldolgozási ráta váltása azonos mintavételnél is új
     // átalakítót, illetve új hangfolyamot kér
-    if (!forceNew && st != State::Idle && !segs_.empty() && curDop == nextDop && nextTargetRate == rate_ &&
-        nextRatio == procRatio_.load() && out_->settlesOnRateChange() &&
+    if (!forceNew && !outputReleased_.load() && st != State::Idle && !segs_.empty() && curDop == nextDop &&
+        nextTargetRate == rate_ && nextRatio == procRatio_.load() && out_->settlesOnRateChange() &&
         (!upsampleActive_.load() || nextSrcRate == upsampleSrcRate_.load()) && nextFilterOnly == isUpsampleFilterOnly()) {
         replaceTrackLocked(std::move(seg), st != State::Playing);
         return true;
@@ -492,10 +495,64 @@ void FilePlayer::stopLocked() {
     dopActive_ = false;
     dopDsdRate_ = 0;
     dopFallback_.clear();
+    outputReleased_ = false;
     if (state_.load() == State::Idle) return;
     state_ = State::Idle;
     out_->close();
     segs_.clear();
+}
+
+bool FilePlayer::releaseOutput() {
+    std::lock_guard<std::mutex> lk(m_);
+    const State s = state_.load();
+    if (s == State::Idle || outputReleased_.load()) return true;
+    if (s == State::Playing) return false;
+    // A hallott hely a bezárás előtt (utána a kimenet fogyasztásszámlálója nullázódik)
+    const Segment* a = audibleLocked();
+    uint64_t rel = 0;
+    bool seekable = false;
+    if (a) {
+        const uint64_t t = audibleFrame();
+        rel = t > a->start ? t - a->start : 0;
+        seekable = a->total > 0;
+        if (seekable) rel = std::min(rel, a->total);
+    }
+    // A puffer és a dekóder a hallott helyről indul újra (a kimenetnek már átadott, de el nem hangzott rész sem vész el);
+    // még a nyitott kimeneten, hogy a hallott szám (nem egy korábbi szakasz) maradjon az idővonalon. Élő folyamnál
+    // (internetrádió) nincs tekerés: a folytatás a puffer elejéről szól.
+    if (seekable) seekLocked(rel);
+    out_->close();
+    outputReleased_ = true;
+    return true;
+}
+
+bool FilePlayer::reopenReleasedLocked() {
+    outputReleased_ = false;
+    std::string err;
+    const bool dop = dopActive_.load();
+    // Feldolgozási rátánál a gyűrű P-n van: a kimenet O-n nyílik, a DSP-je ugyanazzal az aránnyal alakít vissza. Ha a
+    // kimenet közben ezt már nem tudja (pl. kikapcsolták a kizárólagos módot), a hangmagasság hibás lenne: leállás.
+    if (!out_->setProcRatio(dop ? 1u : procRatio_.load())) {
+        stopLocked();
+        return false;
+    }
+    const bool ok = dop ? out_->openDop(rate_, [this](int32_t* d, size_t n) { renderDop(d, n); }, &err)
+                        : out_->open(outRate_, [this](float* s, size_t n) { render(s, n); }, &err);
+    if (!ok) {
+        stopLocked();
+        return false;
+    }
+    // Kattanásmentes folytatás: a DAC (kizárólagos módban) újra órajelre áll, a hangfolyam rövid csenddel kezd
+    out_->lock();
+    if (out_->settlesOnRateChange()) {
+        const uint64_t lead = static_cast<uint64_t>(rate_) * kRateSettleMs / 1000;
+        leadTotal_ = dop ? (lead & ~uint64_t(1)) : lead;
+    } else {
+        leadTotal_ = 0;
+    }
+    leadIn_ = leadTotal_.load();
+    out_->unlock();
+    return true;
 }
 
 void FilePlayer::stop() {
@@ -512,6 +569,7 @@ void FilePlayer::play() {
     const State s = state_.load();
     if (s == State::Idle || s == State::Playing) return;
     if (s == State::Ended) seekLocked(0);   // a vége után elölről
+    if (outputReleased_.load() && !reopenReleasedLocked()) return;   // a kimenetet közben más használta: újranyitás
     state_ = State::Playing;
     out_->setActive(true);
     cv_.notify_all();

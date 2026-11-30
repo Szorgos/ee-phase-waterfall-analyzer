@@ -2,7 +2,9 @@
 
 A felmintavételezés (upsampling) a beépített zenelejátszóban a dekódolt PCM hanganyag mintavételi frekvenciáját lejátszás előtt magasabb, a kimeneti eszköz (DAC) által támogatott mintavételre emeli (például 44,1 kHz → 88,2 kHz vagy 176,4 kHz).
 
-Alapértelmezés szerint **ki van kapcsolva**: kikapcsolt állapotban a hang a fájl eredeti mintavételén, bitpontosan jut a kimenetre.
+**Új telepítésnél** (amíg nincs mentett `audio.json`) az alapértelmezés a **szinkron** szabály, 384 kHz-es felső korláttal:
+96 kHz-es DAC-on a 44,1 kHz-es anyag 88,2 kHz-re, a 48 kHz-es 96 kHz-re megy. A már mentett beállítás nem változik.
+**Kikapcsolva** a hang a fájl eredeti mintavételén, bitpontosan jut a kimenetre.
 
 ## Mikor van értelme?
 
@@ -13,22 +15,41 @@ A modern DAC-ok túlnyomó többsége belül is felmintavételezi a beérkező P
 
 ## Hol állítható be?
 
-A felső sáv **Kimenet** menüjében, a **Hangkimenet (haladó) → Beépített lejátszó → Felmintavételezés (beépített lejátszó)** blokkban.
+Az **Eszköz** menü **Mintavételezés** fülén. A fül három részből áll:
+
+1. **A hang útja:** lejátszás közben egy sor mutatja, hol és milyen rátán alakul át a jel, például
+   `Lejátszó: forrás 44,1 kHz → DSP 88,2 kHz → DAC 88,2 kHz · szinkron ×2`. A „Minden hang” külön sort kap. A „szűrő
+   a DAC rátáján” módban: `forrás 44,1 → szűrő 88,2 → DSP 44,1 → DAC 44,1 kHz`. Nem szinkron átalakításnál a sor narancs
+   `nem szinkron (×2,18)` jelzést kap.
+2. **Felmintavételezés a kimeneten (DAC felé):** a DAC-ra menő jel mintavétele (szabály, motor, szűrő, felső korlát,
+   fejtér, lefelé alakítás, „Minden hang”).
+3. **Felmintavételezés feldolgozáshoz (DSP):** a kimenet rátáját nem változtatja. Itt állítható a **feldolgozási ráta**
+   (lásd lent), és itt is állítható az EQ belső túlmintavételezése (**Decramp**), a tényleges
+   szorzóval: a Decramp 44,1 kHz-hez viszonyít, ezért 88,2 kHz-en a ×2 tényleges szorzója ×1, a ×4-é ×2. Ugyanaz a
+   beállítás, mint az EQ-sávban.
 
 ### Szabályok (célmintavétel)
 
-A lejátszó **lefelé soha nem alakít**, és mindig figyelembe veszi a kimenet által támogatott mintavételi frekvenciákat:
+A szabályok mentett számai (0–4) nem változtak, csak a sorrend és a nevek. A lejátszó felfelé csak a kimenet által
+támogatott mintavételi frekvenciákra alakít:
 
 - **Kikapcsolva** – nincs átalakítás, eredeti bitpontos kimenet.
-- **×2** – a forrás kétszerese (pl. 44,1 → 88,2 kHz, 48 → 96 kHz, 96 → 192 kHz).
-- **Legnagyobb ×2ⁿ** – a forrás legnagyobb, a DAC által támogatott kettő-hatvány többszöröse (44,1-es család a 44,1-es családban marad, 48-as a 48-asban).
-- **Kimenet maximuma** – a kimenet által támogatott legmagasabb mintavételi frekvencia.
-- **Egyéni táblázat** – forrásmintavételenként külön megadható célfrekvencia (ha a cél nem támogatott vagy kisebb a forrásnál, a fájl eredeti frekvencián szól).
+- **Szinkron: a DAC legnagyobb azonos családú rátája (ajánlott)** (korábban „Legnagyobb ×2ⁿ”) – a forrás legnagyobb, a
+  DAC által támogatott kettő-hatvány többszöröse (44,1-es család a 44,1-es családban marad, 48-as a 48-asban).
+  Ha a DAC nem tud ilyet (pl. 96 kHz-et igen, 88,2-t nem), nem alakít, és a felület ezt jelzi.
+- **×2 (szinkron)** – a forrás kétszerese (pl. 44,1 → 88,2 kHz, 48 → 96 kHz, 96 → 192 kHz).
+- **DAC maximuma (nem mindig szinkron)** (korábban „Kimenet maximuma”) – a kimenet által támogatott legmagasabb
+  mintavételi frekvencia, akkor is, ha az nem a forrás családjába esik (44,1 → 96 kHz). Ilyenkor a felület
+  figyelmeztet, de a döntés a felhasználóé.
+- **Egyéni táblázat** – forrásmintavételenként külön megadható célfrekvencia (ha a cél nem támogatott vagy kisebb a forrásnál, a fájl eredeti frekvencián szól). A nem szinkron sorok ⚠ jelet kapnak.
+
+A **Felső korlát** (korábban „Legnagyobb célmintavétel”) fölé a szabály nem választ rátát; a DSP-lánc legfeljebb
+384 kHz-en dolgozik, fölötte feldolgozás nélkül átenged.
 
 ### Ajánlott beállítási példák
 
 - **Kiegyensúlyozott kiindulópont:** szabály **×2**, előbeállítás **Köztes (ajánlott)** (fázis: 25, 28 bit, 95 % sávszélesség, 100 % záró sáv), fejtér **−1 dB**.
-- **Előrezgés-mentes hangzás (minimumfázis):** szabály **×2** vagy **Legnagyobb ×2ⁿ**, előbeállítás **Minimumfázis** (fázis: 0), fejtér **−1 dB**.
+- **Előrezgés-mentes hangzás (minimumfázis):** szabály **×2** vagy **Szinkron**, előbeállítás **Minimumfázis** (fázis: 0), fejtér **−1 dB**.
 - **Szimmetrikus fázisválasz:** szabály **×2**, előbeállítás **Lineáris fázis** (fázis: 50), fejtér **−1 dB**.
 - **Referencia (a legpontosabb):** előbeállítás **Referencia** (lineáris fázis, 32 bit, 99,7 % sávszélesség, 100 % záró sáv). A szűrő 44,1 kHz-es forrásnál kb. 21,99 kHz-ig sík; az ára a hosszabb szűrő: több számítás, és a lineáris fázis miatt hosszabb előcsengés. Gyengébb gépen a terhelés-tanácsadó szól, ha nem bírja.
 
@@ -60,9 +81,10 @@ Az állapotsor mindig a **valódi** kimeneti mintavételt mutatja:
 
 Ez **külön beállítás**, és nem a kimenetet (DAC) állítja. A teljes DSP-lánc (EQ, konvolver, szobakorrekció, crossfeed,
 basszus, Magic Touch) a kimenet rátájánál magasabb, **mindig egész arányú** rátán fut, utána a jel visszaalakul a kimenet
-rátájára. Helye: **Eszközök → Mintavételezés → Feldolgozás (DSP-lánc) mintavétele**.
+rátájára. Helye: **Eszköz → Mintavételezés → Felmintavételezés feldolgozáshoz (DSP) → Feldolgozási ráta**.
 
-- **Szintek:** *Kikapcsolva* (a lánc a kimenet rátáján fut, mint eddig), *88,2 / 96 kHz* és *176,4 / 192 kHz*. A ráta
+- **Szintek:** *Kikapcsolva* (a lánc a kimenet rátáján fut, mint eddig), *88,2 / 96 kHz (szinkron)* és
+  *176,4 / 192 kHz (szinkron)*. Mindkét szint szinkron (egész arányú), ezért itt nem szinkron arány nem állhat elő. A ráta
   mindig a kimenet családjában marad: a 44,1 kHz-es anyag 88,2 / 176,4 kHz-en, a 48 kHz-es 96 / 192 kHz-en
   dolgozik. Ha a kimenet már eléri a szintet (pl. egy 96 kHz-es fájl a 88,2 / 96-os szinten), nincs külön lépcső.
 - **Jelút:** forrás → (a választott szűrővel, egy lépésben) feldolgozási ráta → DSP-lánc → egész arányú
@@ -71,7 +93,8 @@ rátájára. Helye: **Eszközök → Mintavételezés → Feldolgozás (DSP-lán
 - **Késleltetés:** a visszaalakítás 44,1 kHz-es kimeneten kb. 4,6 ms. Ez a jelút-kijelzőn a DSP késleltetésében
   szerepel.
 - **Decramp:** nem kell külön kikapcsolni. Az EQ belső túlmintavételezése a 44,1 kHz-hez viszonyít, így magasabb
-  feldolgozási rátán magától kisebb (88,2 kHz-en a ×2 → ×1, a ×4 → ×2). A tényleges szorzót az állapotsor kiírja.
+  feldolgozási rátán magától kisebb (88,2 kHz-en a ×2 → ×1, a ×4 → ×2). A tényleges szorzót a DSP-szekció és a hang
+  útja sor kiírja.
 - **Konvolver / szobakorrekció:** az impulzusválasz betöltéskor a feldolgozási rátára alakul. A kernel ezzel k-szor
   hosszabb, a számítás is több. Az átalakítás arány-kompenzált: a szélesség és az autogain az IR saját rátáján számol, az
   átalakított kernel szintje, frekvenciamenete és időzítése így bármilyen rátán ugyanaz. (A 3.0.6-ig a más rátára alakított

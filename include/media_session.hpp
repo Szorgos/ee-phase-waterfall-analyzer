@@ -7,6 +7,7 @@
  * ugyanúgy, mint a billentyűzet médiagombjai: a hang útja és a lejátszó működése nem változik, a hangot az Aqulify
  * a szokott módon dolgozza fel. Ez a fájl a platformfüggetlen adatmodell és a vezérlési protokoll JSON alakja.
  */
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -29,6 +30,30 @@ struct Info {
     uint32_t fmtRate = 0;          // Hz; 0: nincs adat
     uint32_t fmtDsd = 0;           // az eredeti DSD-mintavétel Hz-ben (pl. 2822400); 0: nem DSD
     bool live = false;             // élő folyam (internetrádió): nincs hossza, a cím menet közben változik
+};
+
+/**
+ * Melyik lejátszó látszik a „most szól” sávon, és melyik kapja a lejátszásvezérlő parancsokat: a beépített lejátszó
+ * vagy a gépen futó másik lejátszó (pl. TIDAL).
+ *
+ * A beépített lejátszó csak addig van elöl, amíg szól, vagy amíg más nem szól. Ha a helyi szám szünetel vagy véget
+ * ért, és közben a másik lejátszó elindul, az kerül előre, és ott is marad (szünet után is), amíg a beépített lejátszó
+ * újra meg nem szólal. Enélkül a sáv a helyi szám régi borítóját és álló idejét mutatná, a gombok pedig a
+ * szüneteltetett helyi lejátszót vezérelnék. A mediaJson és a mediaCommand ugyanazt a példányt kérdezi, így a gombok
+ * mindig azt a lejátszót vezérlik, amelyik látszik. Bármelyik szálról hívható.
+ */
+class SourcePicker {
+public:
+    /** true: a beépített lejátszó adatai és parancsai; false: a másik lejátszóé. */
+    bool usePlayer(bool playerHasTrack, bool playerPlaying, bool externalAvailable, bool externalPlaying) {
+        if (!playerHasTrack) { external_.store(false); return false; }
+        if (playerPlaying) { external_.store(false); return true; }
+        if (externalAvailable && externalPlaying) { external_.store(true); return false; }
+        return !(external_.load() && externalAvailable);
+    }
+
+private:
+    std::atomic<bool> external_{false};
 };
 
 /** Engedélyezett parancsok a "media" üzenetben. */

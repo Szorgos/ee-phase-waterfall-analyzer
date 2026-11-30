@@ -172,6 +172,22 @@ inline void applyUpsamplePreset(AudioOptions& o, int preset) {
     o.upsamplePhase = preset == 0 ? 50.0 : preset == 2 ? 0.0 : 25.0;
 }
 
+/**
+ * Új telepítés kiinduló beállításai: csak akkor, ha még nincs mentett audio.json. A mentett (vagy visszaállítás nélkül
+ * induló) beállítás a struktúra alapértékeiből indul, azok nem változnak (upsampleRule = Off), így a régi mentések és a
+ * részleges üzenetek viselkedése ugyanaz marad.
+ * - Kimeneti felmintavételezés: szinkron (a DAC legnagyobb, a forrással egész arányú rátája, pl. 96 kHz-es DAC-on
+ *   44,1 → 88,2 kHz, nem 96).
+ * - Felső korlát: a DSP-lánc legnagyobb rátája (kMaxDspRate), mert fölötte a lánc feldolgozás nélkül átenged; így egy
+ *   768 kHz-es DAC-on sem marad ki alapból az EQ.
+ */
+inline AudioOptions newInstallDefaults() {
+    AudioOptions o;
+    o.upsampleRule = UpsampleRule::PowerOfTwo;
+    o.upsampleMaxRate = kMaxDspRate;
+    return o;
+}
+
 /** Érvényes értékekre igazítás (ismeretlen pufferméret / mintavétel: a legközelebbi választható). */
 inline void sanitize(AudioOptions& o) {
     auto nearestInt = [](int v, const auto& list, int skipZero = 0) {

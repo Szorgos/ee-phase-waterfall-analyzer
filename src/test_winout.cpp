@@ -33,6 +33,7 @@
 #include "apo_detect.hpp"
 #include "wasapi_loopback.hpp"
 #include "win_live_bridge.hpp"
+#include "win_output_select.hpp"
 #include "watchdog.hpp"
 
 // A hangeszköz alapformátumának olvasója (1b, P3). A befagyasztott tesztcommitban még nincs meg: akkor a
@@ -680,6 +681,309 @@ int main() {
         CHECK(l3.engaged && l3.restoreId == s3.restoreId && l3.cableId == s3.cableId, "állapot visszaolvasva");
         CHECK(win::saveDefaultDeviceState(path, win::DefaultDeviceState{}) && !win::loadDefaultDeviceState(path).engaged,
               "kikapcsolt állapot: a fájl törölve");
+    }
+
+    std::printf("\n[15] Rendszerhang-híd: a virtuális kábel mintavétele (44,1 kHz) és az eredeti visszaállítása\n");
+    {
+        using win::FormatBlob;
+        // A VB-Cable gyári formátuma: WAVEFORMATEXTENSIBLE, 48 kHz, 24 bit 32 bites tárolóban, 16 csatorna
+        // (eszközformátum), illetve 32 bit float (keverési formátum)
+        auto makeFmt = [](uint32_t rate, uint16_t ch, uint16_t bits, bool isFloat) {
+            WAVEFORMATEXTENSIBLE w{};
+            w.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+            w.Format.nChannels = ch;
+            w.Format.nSamplesPerSec = rate;
+            w.Format.wBitsPerSample = bits;
+            w.Format.nBlockAlign = static_cast<WORD>(ch * bits / 8);
+            w.Format.nAvgBytesPerSec = rate * w.Format.nBlockAlign;
+            w.Format.cbSize = 22;
+            w.Samples.wValidBitsPerSample = isFloat ? 32 : 24;
+            w.dwChannelMask = 0;
+            w.SubFormat = isFloat ? win::kSubtypeFloat : win::kSubtypePcm;
+            const auto* p = reinterpret_cast<const uint8_t*>(&w);
+            return FormatBlob(p, p + sizeof(WAVEFORMATEX) + 22);
+        };
+        const FormatBlob dev48 = makeFmt(48000, 16, 32, false), mix48 = makeFmt(48000, 16, 32, true);
+        CHECK(sizeof(WAVEFORMATEX) == 18 && dev48.size() == 40 && win::formatBlobRate(dev48) == 48000,
+              "a formátum bájtjai (40 bájt, 48 kHz)");
+        const FormatBlob dev44 = win::formatWithRate(dev48, 44100);
+        WAVEFORMATEXTENSIBLE back{};
+        std::memcpy(&back, dev44.data(), dev44.size());
+        CHECK(back.Format.nSamplesPerSec == 44100 && back.Format.nAvgBytesPerSec == 44100u * 64 &&
+                  back.Format.nChannels == 16 && back.Format.wBitsPerSample == 32 && back.Samples.wValidBitsPerSample == 24 &&
+                  std::memcmp(&back.SubFormat, &win::kSubtypePcm, sizeof(GUID)) == 0,
+              "csak a mintavétel változik (16 csatorna, 24/32 bit PCM marad, bájtráta újraszámolva)");
+        CHECK(win::formatWithRate(FormatBlob(10, 0), 44100).empty() && win::formatWithRate(dev48, 0).empty(),
+              "értelmezhetetlen formátumból nem lesz beírandó");
+        CHECK(win::formatBlobFromHex(win::formatBlobToHex(mix48)) == mix48 && win::formatBlobFromHex("zz").empty() &&
+                  win::formatBlobFromHex("abc").empty(),
+              "hexa oda-vissza; hibás szöveg elvetve");
+
+        // Bekapcsolás: 48 kHz-es kábel -> 44,1, az eredeti megjegyezve
+        win::CableFormatState st;
+        auto a = win::planCableEngage(st, L"vb", dev48, mix48, win::kCableRate);
+        CHECK(a.set && win::formatBlobRate(a.deviceFmt) == 44100 && win::formatBlobRate(a.mixFmt) == 44100 &&
+                  a.stateChanged && st.saved() && st.deviceFmt == dev48 && st.mixFmt == mix48,
+              "bekapcsolás: a kábel 44,1 kHz-re, az eredeti (48 kHz) megjegyezve");
+        // Már 44,1 kHz-en (pl. összeomlás után a fájlból visszatöltve): nincs teendő, az eredeti nem íródik felül
+        const FormatBlob mix44 = win::formatWithRate(mix48, 44100);
+        a = win::planCableEngage(st, L"vb", dev44, mix44, win::kCableRate);
+        CHECK(!a.set && !a.stateChanged && st.deviceFmt == dev48, "már 44,1 kHz: nincs teendő, az eredeti 48 kHz marad");
+        // Kikapcsolás: vissza 48 kHz-re
+        a = win::planCableRelease(st, dev44, win::kCableRate);
+        CHECK(a.set && a.deviceFmt == dev48 && a.mixFmt == mix48 && !st.saved() && a.stateChanged,
+              "kikapcsolás: az eredeti formátum vissza, az állapot törölve");
+        a = win::planCableRelease(st, dev44, win::kCableRate);
+        CHECK(!a.set && !a.stateChanged, "nem mi állítottuk át: nem nyúlunk hozzá");
+        // A felhasználó közben maga választott formátumot (96 kHz): azt nem írjuk felül
+        win::CableFormatState st2;
+        win::planCableEngage(st2, L"vb", dev48, mix48, win::kCableRate);
+        a = win::planCableRelease(st2, win::formatWithRate(dev48, 96000), win::kCableRate);
+        CHECK(!a.set && !st2.saved(), "kézzel átállított kábel: nem írjuk vissza");
+        // Eleve 44,1 kHz-es kábel: nincs teendő, és nincs mit visszaállítani
+        win::CableFormatState st3;
+        a = win::planCableEngage(st3, L"vb", dev44, mix44, win::kCableRate);
+        CHECK(!a.set && !st3.saved(), "eleve 44,1 kHz: nem nyúlunk a kábelhez");
+        // Keverési formátum nélkül is megy (az eszközformátum kerül mindkét helyre)
+        win::CableFormatState st4;
+        a = win::planCableEngage(st4, L"vb", dev48, FormatBlob{}, win::kCableRate);
+        CHECK(a.set && a.mixFmt.empty() && st4.saved(), "keverési formátum nélkül: csak az eszközformátum");
+
+        // Megőrzés fájlban
+        wchar_t tmp[MAX_PATH];
+        GetTempPathW(MAX_PATH, tmp);
+        const std::wstring path = std::wstring(tmp) + L"aq_test_cable_format.txt";
+        win::CableFormatState s5;
+        s5.cableId = L"{0.0.0.00000000}.{vb-16ch}";
+        s5.deviceFmt = dev48;
+        s5.mixFmt = mix48;
+        CHECK(win::saveCableFormatState(path, s5), "állapot mentve");
+        const auto l5 = win::loadCableFormatState(path);
+        CHECK(l5.saved() && l5.cableId == s5.cableId && l5.deviceFmt == dev48 && l5.mixFmt == mix48, "állapot visszaolvasva");
+        CHECK(win::saveCableFormatState(path, win::CableFormatState{}) && !win::loadCableFormatState(path).saved(),
+              "visszaállított állapot: a fájl törölve");
+        // A gép valódi virtuális kábelei: a formátum olvasható-e (csak kiírás, nem írunk a kábelre)
+        for (const auto& d : win::WasapiLoopback::listRenderEndpoints()) {
+            if (!d.isVirtual) continue;
+            FormatBlob dv, mx;
+            const bool ok = win::getCableFormats(d.id, dv, mx);
+            std::printf("         %-60s %s %u Hz (keverés: %u Hz)\n", d.name.c_str(), ok ? "olvasható," : "nem olvasható",
+                        win::formatBlobRate(dv), win::formatBlobRate(mx));
+        }
+    }
+
+    std::printf("\n[16] Rendszerhang-híd: a beépített lejátszó elsőbbsége (csak a szóló szám tartja a DAC-ot)\n");
+    {
+        using std::chrono::milliseconds;
+        using std::chrono::seconds;
+        const auto never = std::chrono::steady_clock::duration::max();
+        CHECK(win::playerHoldsDac(true, false, never, true, milliseconds(0)), "szóló szám: a DAC a lejátszóé");
+        CHECK(!win::playerHoldsDac(false, false, never, false, never), "nincs lejátszás: a híd viheti");
+        CHECK(win::playerHoldsDac(false, false, never, true, milliseconds(500)),
+              "épp most állt meg (türelmi idő): a lejátszó tartja (gyors szünet-folytatásnál nincs váltogatás)");
+        CHECK(!win::playerHoldsDac(false, false, never, true, seconds(3)),
+              "szünetel / véget ért (%lld ms után): a híd visszaveszi a DAC-ot",
+              static_cast<long long>(win::kPlayerGrace.count()));
+        CHECK(win::playerHoldsDac(false, true, milliseconds(300), true, seconds(30)),
+              "a lejátszó épp nyit (suspendForPlayer): a híd nem nyit közbe");
+        CHECK(!win::playerHoldsDac(false, true, seconds(11), true, seconds(30)),
+              "a nyitás nem sikerült, a lejátszó nem szólalt meg: %lld s után a híd újraindul",
+              static_cast<long long>(std::chrono::duration_cast<seconds>(win::kPlayerSuspendTimeout).count()));
+    }
+
+    std::printf("\n[17] Rendszerhang-híd: forrásráta-követés (kizárólagosan foglalt kábel -> a kábel rögzítő oldala)\n");
+    {
+        using win::EndpointKeyInfo;
+        const EndpointKeyInfo cableIn{ L"r-vb", "CABLE Input (VB-Audio Virtual Cable)", "VB-Audio Virtual Cable",
+                                       "{00000000-0000-0000-ffff-ffffffffffff}" };
+        const EndpointKeyInfo cable16{ L"r-vb16", "CABLE In 16ch (VB-Audio Virtual Cable)", "VB-Audio Virtual Cable",
+                                       "{00000000-0000-0000-ffff-ffffffffffff}" };
+        const std::vector<EndpointKeyInfo> caps = {
+            { L"c-mic", "Microphone (USB Audio)", "USB Audio", "{11111111-2222-3333-4444-555555555555}" },
+            { L"c-vm", "VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)", "VB-Audio VoiceMeeter VAIO",
+              "{00000000-0000-0000-ffff-ffffffffffff}" },
+            { L"c-vb", "CABLE Output (VB-Audio Virtual Cable)", "VB-Audio Virtual Cable",
+              "{00000000-0000-0000-ffff-ffffffffffff}" },
+        };
+        const auto* p1 = win::pickCablePair(cableIn, caps);
+        CHECK(p1 && p1->id == L"c-vb", "CABLE Input -> CABLE Output (azonos adapter; a VoiceMeeter és a mikrofon nem)");
+        const auto* p16 = win::pickCablePair(cable16, caps);
+        CHECK(p16 && p16->id == L"c-vb", "CABLE In 16ch -> CABLE Output");
+        // Adapternév nélkül: az általános tároló-azonosító nem párosít (minden virtuális eszközé ugyanaz), a név igen
+        EndpointKeyInfo noIface = cableIn;
+        noIface.iface.clear();
+        std::vector<EndpointKeyInfo> capsNoIface = caps;
+        for (auto& c : capsNoIface) c.iface.clear();
+        const auto* p2 = win::pickCablePair(noIface, capsNoIface);
+        CHECK(p2 && p2->id == L"c-vb", "adapternév nélkül a névből (azonos zárójeles utótag)");
+        // Valódi tároló-azonosító (nem általános): azzal párosít
+        const EndpointKeyInfo dacOut{ L"r-dac", "Speakers (USB Audio)", "", "{11111111-2222-3333-4444-555555555555}" };
+        const auto* p3 = win::pickCablePair(dacOut, caps);
+        CHECK(p3 && p3->id == L"c-mic", "azonos (nem általános) tároló-azonosító: párosít");
+        // Két azonos adapterű rögzítő: az „Output” nevű
+        std::vector<EndpointKeyInfo> two = caps;
+        two.push_back({ L"c-vb-mic", "CABLE Mic (VB-Audio Virtual Cable)", "VB-Audio Virtual Cable", "" });
+        const auto* p4 = win::pickCablePair(cableIn, two);
+        CHECK(p4 && p4->id == L"c-vb", "több találatnál az „Output” nevű");
+        const EndpointKeyInfo other{ L"r-x", "Valami", "Ismeretlen", "" };
+        CHECK(win::pickCablePair(other, caps) == nullptr, "nincs egyértelmű pár: nullptr");
+
+        CHECK(win::pickFollowRate({ 96000 }) == 96000, "egyetlen kizárólagos ráta: az a forrás rátája");
+        CHECK(win::pickFollowRate({ 44100, 48000, 96000 }) == 0 && win::pickFollowRate({}) == 0,
+              "több vagy nincs: a forrás rátája nem ismert (megosztott rögzítés)");
+
+        // A visszaváltás valódi időhöz kötött (a figyelőszál 1 s-nál sűrűbben is ébredhet): sok gyors kör sem vált vissza
+        using std::chrono::milliseconds;
+        const auto t0 = std::chrono::steady_clock::time_point{} + std::chrono::hours(1);
+        win::SourceFollowState fs;
+        CHECK(!win::updateSourceFollow(fs, false, t0), "szabad kábel: loopback");
+        CHECK(win::updateSourceFollow(fs, true, t0), "kizárólagosan foglalt: a rögzítő oldal");
+        bool stayed = true;
+        for (int i = 1; i <= 40; ++i) stayed = win::updateSourceFollow(fs, false, t0 + milliseconds(100 * i)) && stayed;
+        CHECK(stayed, "számváltáskor 4 s-ig szabad, 40 gyors körben: marad a rögzítő oldal (nincs ide-oda váltás)");
+        CHECK(win::updateSourceFollow(fs, false, t0 + milliseconds(5050)), "4,95 s szabad idő még kevés");
+        CHECK(!win::updateSourceFollow(fs, false, t0 + milliseconds(5200)),
+              "%lld ms folyamatosan szabad kábel után vissza a loopbackre",
+              static_cast<long long>(win::kFollowReleaseDelay.count()));
+        // Közben újra foglalt: az idő elölről indul
+        win::SourceFollowState fs2;
+        win::updateSourceFollow(fs2, true, t0);
+        win::updateSourceFollow(fs2, false, t0 + milliseconds(1000));
+        win::updateSourceFollow(fs2, true, t0 + milliseconds(4000));
+        win::updateSourceFollow(fs2, false, t0 + milliseconds(4500));
+        CHECK(win::updateSourceFollow(fs2, false, t0 + milliseconds(7000)) &&
+                  !win::updateSourceFollow(fs2, false, t0 + milliseconds(9600)),
+              "a közbeni foglaltság az időt elölről indítja (4,5 s-tól számít)");
+
+        // A gép valódi eszközei (csak kiírás): a kábelek rögzítő párja, és hogy most foglalja-e őket valaki
+        const auto realCaps = win::WasapiLoopback::listCaptureEndpoints();
+        for (const auto& d : win::WasapiLoopback::listRenderEndpoints()) {
+            if (!d.isVirtual) continue;
+            const auto* pr = win::pickCablePair(win::WasapiLoopback::endpointKeysById(d.id), realCaps);
+            std::string rates;
+            if (pr)
+                for (uint32_t r : win::WasapiLoopback::exclusiveCaptureRates(pr->id)) rates += std::to_string(r) + " ";
+            std::printf("         %-45s -> %-45s foglalt: %s, kizárólagos ráták: %s\n", d.name.c_str(),
+                        pr ? pr->name.c_str() : "(nincs pár)",
+                        win::WasapiLoopback::renderEndpointHeldExclusively(d.id) ? "igen" : "nem",
+                        rates.empty() ? "-" : rates.c_str());
+        }
+    }
+
+    std::printf("\n[18] Kimeneti eszköz választó: a lista szűrése, a választás feloldása és mentése\n");
+    {
+        using win::WasapiEndpointInfo;
+        // Az élő teszt összeállítása: laptop hangszóró, a VB-Cable két lejátszó oldala és a HIFI DSD USB DAC. A
+        // virtuális jelzőt a névből számoljuk, ahogy a valódi eszközlista (listRenderEndpoints) is.
+        auto ep = [](const wchar_t* id, const char* idU, const char* name, bool def) {
+            return WasapiEndpointInfo{ id, idU, name, livebridge::isVirtualCableName(name), def };
+        };
+        const std::vector<WasapiEndpointInfo> devs = {
+            ep(L"{0.0.0.00000000}.{spk}", "{0.0.0.00000000}.{spk}", "Hangszórók (Realtek(R) Audio)", true),
+            ep(L"{0.0.0.00000000}.{vb2}", "{0.0.0.00000000}.{vb2}", "CABLE Input (VB-Audio Virtual Cable)", false),
+            ep(L"{0.0.0.00000000}.{vb16}", "{0.0.0.00000000}.{vb16}", "CABLE In 16ch (VB-Audio Virtual Cable)", false),
+            ep(L"{0.0.0.00000000}.{dac}", "{0.0.0.00000000}.{dac}", "Hangszórók (HIFI DSD)", false),
+        };
+        CHECK(devs[1].isVirtual && devs[2].isVirtual && !devs[3].isVirtual, "a CABLE Input és a CABLE In 16ch virtuális");
+        const auto sel = win::selectableOutputs(devs);
+        CHECK(sel.size() == 2 && sel[0]->name == "Hangszórók (Realtek(R) Audio)" && sel[1]->name == "Hangszórók (HIFI DSD)",
+              "választható kimenet: csak a hangszóró és a HIFI DSD (a kábel a híd bemenete)");
+
+        auto parseSinks = [](const std::string& j, json::Value& v) {
+            v = json::Value{};   // az elemző a meglévő tömbhöz fűzne
+            return json::parse(j, v) && v.type == json::Value::Type::Array;
+        };
+        auto field = [](const json::Value& e, const char* k) { return e.get(k) ? e.get(k)->stringOr("") : std::string(); };
+        auto active = [](const json::Value& e) { return e.get("active") && e.get("active")->type == json::Value::Type::Bool && e.get("active")->b; };
+
+        // Választás nélkül: első a „Rendszer alapértelmezett”, az aktív, és a hangszóró nevét viseli
+        std::string cur;
+        json::Value v;
+        const std::string j0 = win::outputSinksJson(devs, "", L"", cur);
+        CHECK(parseSinks(j0, v) && v.arr.size() == 3, "a lista: alapértelmezett + 2 valódi eszköz (%zu elem)", v.arr.size());
+        if (v.arr.size() == 3) {
+            CHECK(field(v.arr[0], "name") == "default" && field(v.arr[0], "kind") == "default" && active(v.arr[0]) &&
+                      field(v.arr[0], "desc") == "Hangszórók (Realtek(R) Audio)",
+                  "az első elem a „Rendszer alapértelmezett” (a Windows alapértelmezettjével), és az aktív");
+            CHECK(field(v.arr[2], "name") == "{0.0.0.00000000}.{dac}" && field(v.arr[2], "desc") == "Hangszórók (HIFI DSD)" &&
+                      !active(v.arr[2]),
+                  "a HIFI DSD a listában (azonosító + Windows-név)");
+            bool cable = false;
+            for (const auto& e : v.arr) cable = cable || field(e, "desc").find("CABLE") != std::string::npos;
+            CHECK(!cable, "a VB-Cable végpontok nincsenek a listában");
+        }
+        CHECK(cur == "default", "választás nélkül a currentSink: default");
+
+        // A HIFI DSD választva: ő az aktív, a currentSink az azonosítója
+        const std::string j1 = win::outputSinksJson(devs, "{0.0.0.00000000}.{dac}", L"", cur);
+        CHECK(parseSinks(j1, v) && v.arr.size() == 3 && !active(v.arr[0]) && active(v.arr[2]) && cur == "{0.0.0.00000000}.{dac}",
+              "a választott HIFI DSD az aktív elem, a currentSink az azonosítója");
+
+        // A híd a Windows kimenetét a kábelre állította: az alapértelmezett elem a híd valódi DAC-jának nevét mutatja
+        std::vector<WasapiEndpointInfo> engaged = devs;
+        engaged[0].isDefault = false;
+        engaged[2].isDefault = true;
+        CHECK(win::defaultOutputName(engaged, L"{0.0.0.00000000}.{dac}") == "Hangszórók (HIFI DSD)",
+              "a kábel az alapértelmezett: az „alapértelmezett” a híd valódi DAC-ja");
+        CHECK(win::defaultOutputName(engaged, L"").empty(), "a kábel az alapértelmezett, megjegyzett DAC nélkül: nincs név");
+
+        // A választás feloldása
+        const auto cOk = win::resolveOutputChoice(devs, "{0.0.0.00000000}.{dac}");
+        CHECK(cOk.id == L"{0.0.0.00000000}.{dac}" && cOk.name == "Hangszórók (HIFI DSD)" && !cOk.missing,
+              "a csatlakoztatott választott eszköz a cél");
+        const auto cDef = win::resolveOutputChoice(devs, "default");
+        CHECK(cDef.id.empty() && !cDef.missing, "„default”: a rendszer alapértelmezettje (nem hiányzó)");
+        std::vector<WasapiEndpointInfo> unplugged = devs;
+        unplugged.pop_back();   // a HIFI DSD-t kihúzták
+        const auto cGone = win::resolveOutputChoice(unplugged, "{0.0.0.00000000}.{dac}");
+        CHECK(cGone.id.empty() && cGone.missing, "kihúzott választott eszköz: vissza az alapértelmezettre (hiányzóként jelölve)");
+        const auto cCable = win::resolveOutputChoice(devs, "{0.0.0.00000000}.{vb16}");
+        CHECK(cCable.id.empty(), "a virtuális kábel nem lehet kimenet (visszacsatolás-védelem)");
+        const std::string jGone = win::outputSinksJson(unplugged, "{0.0.0.00000000}.{dac}", L"", cur);
+        CHECK(parseSinks(jGone, v) && v.arr.size() == 2 && active(v.arr[0]) && cur == "default",
+              "kihúzott választott eszköz: a listában az alapértelmezett az aktív");
+
+        // Tényleges cél: a választott; hiányzó vagy nincs választás esetén a híd megjegyzett DAC-ja, vagy az alapértelmezett
+        CHECK(win::effectiveOutputId(cOk, L"{0.0.0.00000000}.{spk}") == L"{0.0.0.00000000}.{dac}", "a választás elsőbbséget kap");
+        CHECK(win::effectiveOutputId(cGone, L"{0.0.0.00000000}.{spk}") == L"{0.0.0.00000000}.{spk}",
+              "hiányzó választás: a híd megjegyzett valódi eszköze");
+        CHECK(win::effectiveOutputId(cGone, L"").empty(), "hiányzó választás, híd nélkül: a rendszer alapértelmezettje");
+
+        // A „Minden hang” híd ugyanarra az eszközre szól: a választott HIFI DSD, nem a bekapcsolás előtti alapértelmezett
+        const auto pSel = win::chooseWinBridgeDevices(engaged, "", false, win::effectiveOutputId(cOk, L"{0.0.0.00000000}.{spk}"));
+        CHECK(pSel.ok && pSel.outputId == L"{0.0.0.00000000}.{dac}" && pSel.captureId == L"{0.0.0.00000000}.{vb2}",
+              "a híd kimenete a választott HIFI DSD (a megjegyzett laptop hangszóró helyett)");
+        const auto pGoneB = win::chooseWinBridgeDevices(unplugged, "", false, win::effectiveOutputId(cGone, L"{0.0.0.00000000}.{spk}"));
+        CHECK(pGoneB.ok && pGoneB.outputId == L"{0.0.0.00000000}.{spk}", "kihúzott választás: a híd a megjegyzett eszközre szól");
+        const auto pAsioSel = win::chooseWinBridgeDevices(engaged, "", true, win::effectiveOutputId(cOk, L""));
+        CHECK(pAsioSel.ok && pAsioSel.outputId.empty() && pAsioSel.outputName == "ASIO", "ASIO-nál a választás nem számít");
+
+        // A szálbiztos tároló: a hiányzó eszköz feloldása az alapértelmezettre, visszadugás után újra a választott
+        win::OutputSelection os;
+        os.set("{0.0.0.00000000}.{dac}", "Hangszórók (HIFI DSD)");
+        CHECK(os.resolve(unplugged).missing && os.resolve(unplugged).id.empty(), "OutputSelection: kihúzva -> alapértelmezett");
+        CHECK(os.resolve(devs).id == L"{0.0.0.00000000}.{dac}", "OutputSelection: visszadugva -> újra a HIFI DSD");
+        os.set("default", "bármi");
+        CHECK(os.id().empty() && os.name().empty() && !os.resolve(devs).missing, "OutputSelection: „default” = üres választás");
+
+        // Mentés és visszatöltés (újraindítás után is megmarad)
+        std::string id, name;
+        win::parseOutputSelectionDoc(win::serializeOutputSelection("{0.0.0.00000000}.{dac}", "Hangszórók (HIFI DSD)"), id, name);
+        CHECK(id == "{0.0.0.00000000}.{dac}" && name == "Hangszórók (HIFI DSD)", "a mentett választás visszaolvasva");
+        win::parseOutputSelectionDoc("{0.0.0.00000000}.{dac}\r\nHangszórók (HIFI DSD)\r\n", id, name);
+        CHECK(id == "{0.0.0.00000000}.{dac}" && name == "Hangszórók (HIFI DSD)", "CRLF sorvég is jó");
+        win::parseOutputSelectionDoc(win::serializeOutputSelection("", "x"), id, name);
+        CHECK(id.empty() && name.empty(), "az alapértelmezett mentése üres fájl");
+        win::parseOutputSelectionDoc("default\n", id, name);
+        CHECK(id.empty(), "„default” a fájlban: alapértelmezett");
+
+        // A gép valódi kimenetei (csak kiírás)
+        std::string realCur;
+        const auto realDevs = win::WasapiLoopback::listRenderEndpoints();
+        for (const auto* d : win::selectableOutputs(realDevs))
+            std::printf("         választható: %s%s\n", d->name.c_str(), d->isDefault ? " (alapértelmezett)" : "");
+        CHECK(parseSinks(win::outputSinksJson(realDevs, "", L"", realCur), v) && !v.arr.empty() && realCur == "default",
+              "a gép valódi eszközlistája érvényes JSON");
     }
 
     std::printf("\n%s (%d hiba, %d rendben)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail, g_ok);

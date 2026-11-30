@@ -537,6 +537,12 @@ struct Core {
         json::Value v;
         c->hasAudio = !doc.empty() && json::parse(doc, v);
         if (c->hasAudio) c->savedAudio = audioopt::fromJson(v);
+        else {
+            // Új telepítés (még nincs audio.json): szinkron kimeneti felmintavételezés a beépített lejátszóban. A „Minden
+            // hang” alapból ki van kapcsolva, a híd a beállítást a bekapcsoláskor (setAudioOptions) kapja meg.
+            c->audioOpts = audioopt::newInstallDefaults();
+            c->filePlayer.setUpsampleOptions(c->audioOpts);
+        }
         c->audioOpts.errorReports = c->savedAudio.errorReports;           // hozzájárulás: a visszaállítás módjától függetlenül él
         c->audioOpts.errorReportsAsked = c->savedAudio.errorReportsAsked; // első indításkori kérdés állapota
         c->audioOpts.upnp = c->savedAudio.upnp;                           // UPnP: szolgáltatás, mindig visszaáll
@@ -707,14 +713,20 @@ struct Core {
     if (roots.empty()) roots.push_back(library::MusicLibrary::defaultMusicDir());
     c->musicLibrary.setRoots(roots);
 
-    cb.mediaJson = [c]() {
-        if (!c->filePlayer.hasTrack()) return c->media.json();
+    // „Most szól”: a szüneteltetett / véget ért helyi szám nem takarja el a közben szóló másik lejátszót (pl. TIDAL)
+    auto mediaPick = std::make_shared<media::SourcePicker>();
+    auto mediaUsePlayer = [c, mediaPick](const media::Info& ext) {
+        return mediaPick->usePlayer(c->filePlayer.hasTrack(), c->filePlayer.isPlaying(), ext.available, ext.playing);
+    };
+    cb.mediaJson = [c, mediaUsePlayer]() {
+        const media::Info ext = c->media.snapshot();
+        if (!mediaUsePlayer(ext)) return media::toJson(ext);
         media::Info m = c->playQueue.mediaInfo();
         if (c->upnpService) c->upnpService->patchInfo(m);
         return media::toJson(m);
     };
-    cb.mediaCommand = [c](const std::string& action, double value) {
-        if (c->filePlayer.hasTrack()) c->playQueue.command(action, value);
+    cb.mediaCommand = [c, mediaUsePlayer](const std::string& action, double value) {
+        if (mediaUsePlayer(c->media.snapshot())) c->playQueue.command(action, value);
         else c->media.command(action == "stop" ? "pause" : action, value);   // más lejátszót csak szüneteltetünk
     };
     cb.mediaArt = [c](const std::string& id, std::string& mime, std::string& bytes, std::string& url) {

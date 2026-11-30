@@ -37,10 +37,10 @@ legalább 4 magos gépen két szál fut.
 A dekóder-szálat egy kiválasztott processzormagra rögzíti (Linux és Windows; macOS-en nem érhető el). A
 hangminőségen **nem változtat**; legfeljebb az ütemezést teheti kiszámíthatóbbá. A legtöbb gépen nincs rá szükség.
 
-## Legnagyobb célmintavétel
+## Felső korlát (korábban: Legnagyobb célmintavétel)
 
 A felmintavételezés célja felülről korlátozható (176,4 / 192 / 352,8 / 384 kHz). Hasznos, ha a DAC tudna többet, de a
-gép nem bírja, vagy ha a DSP-láncot is használni szeretnéd (384 kHz-ig).
+gép nem bírja, vagy ha a DSP-láncot is használni szeretnéd (384 kHz-ig). Új telepítésnél az alapérték 384 kHz.
 
 ## Terhelés-tanácsadó
 

@@ -281,6 +281,11 @@ struct Engine::Impl {
     AudioObjectPropertyListenerBlock systemListener = nil;
     std::string lastSignature;
     AudioObjectPropertyListenerBlock rateListener = nil;
+    // Forrásráta-követés (BlackHole-forrásnál): ha a lejátszó (pl. a TIDAL kizárólagos módja) a BlackHole rátáját a szám
+    // rátájára állítja, a híd az új rátával épül újra. capRateSeen: a BlackHole rátája a legutóbbi felépítés végén.
+    AudioObjectPropertyListenerBlock capRateListener = nil;
+    AudioObjectID capRateObj = kAudioObjectUnknown;
+    uint32_t capRateSeen = 0;
     UInt32 defaultFrames = 0;   // az aggregált eszköz saját IO-puffere létrehozáskor (az „automatikus” érték)
 
     void setInfo(const std::string& uid, const std::string& name, const std::string& src) {
@@ -554,6 +559,13 @@ struct Engine::Impl {
             AudioObjectRemovePropertyListenerBlock(aggId, &a, queue, rateListener);
         }
         rateListener = nil;
+        if (capRateObj != kAudioObjectUnknown && capRateListener) {
+            const auto a = addr(kAudioDevicePropertyNominalSampleRate);
+            AudioObjectRemovePropertyListenerBlock(capRateObj, &a, queue, capRateListener);
+        }
+        capRateListener = nil;
+        capRateObj = kAudioObjectUnknown;
+        capRateSeen = 0;
         if (aggId != kAudioObjectUnknown) AudioHardwareDestroyAggregateDevice(aggId);
         aggId = kAudioObjectUnknown;
 #if AQ_HAVE_TAP_SDK
@@ -885,6 +897,28 @@ struct Engine::Impl {
         };
         const auto ra = addr(kAudioDevicePropertyNominalSampleRate);
         AudioObjectAddPropertyListenerBlock(aggId, &ra, queue, rateListener);
+
+        // Forrásráta-követés: a BlackHole (a programok kimenete) rátaváltása újraépíti a hidat az új forrásrátával. Az
+        // összehasonlítási alap a felépítés utáni ráta, így a saját aggregált eszközünk okozta váltás nem okoz hurkot.
+        if (!tapOk && blackHole != kAudioObjectUnknown) {
+            Float64 bhSr = 0.0;
+            getProp(blackHole, kAudioDevicePropertyNominalSampleRate, bhSr);
+            capRateObj = blackHole;
+            capRateSeen = bhSr >= 8000.0 ? static_cast<uint32_t>(std::lround(bhSr)) : 0;
+            capRateListener = ^(UInt32, const AudioObjectPropertyAddress*) {
+                dispatch_async(impl->queue, ^{
+                    Float64 now = 0.0;
+                    if (impl->capRateObj != kAudioObjectUnknown &&
+                        getProp(impl->capRateObj, kAudioDevicePropertyNominalSampleRate, now) && now >= 8000.0 &&
+                        static_cast<uint32_t>(std::lround(now)) != impl->capRateSeen) {
+                        std::cout << "[Felmintavételezés/macOS] A forrás (BlackHole) mintavétele: " << impl->capRateSeen
+                                  << " -> " << std::lround(now) << " Hz; a híd újraépül.\n";
+                        impl->rebuild();
+                    }
+                });
+            };
+            AudioObjectAddPropertyListenerBlock(capRateObj, &ra, queue, capRateListener);
+        }
 
         defaultFrames = 0;
         getProp(aggId, kAudioDevicePropertyBufferFrameSize, defaultFrames);

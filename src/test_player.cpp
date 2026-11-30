@@ -388,6 +388,20 @@ static void testPlayer() {
         CHECK(fi.fmtBits == 32 && fi.fmtRate == sr && fi.fmtDsd == 0 &&
                   fj.find("\"fmt\":{\"bits\":32,\"rate\":" + std::to_string(sr) + ",\"dsd\":0}") != std::string::npos,
               "a most szól üzenet a forrás formátumát tartalmazza (bits %u, rate %u)", fi.fmtBits, fi.fmtRate);
+        CHECK(p.isPlaying() && p.hasTrack(), "lejátszás közben isPlaying() igaz");
+    }
+    {
+        // „Most szól” forrásválasztás: a szüneteltetett / véget ért helyi szám nem takarhatja el a szóló TIDAL-t
+        media::SourcePicker sp;
+        CHECK(!sp.usePlayer(false, false, true, true) && !sp.usePlayer(false, false, false, false),
+              "forrásválasztás: üres beépített lejátszónál a másik lejátszó látszik");
+        CHECK(sp.usePlayer(true, true, true, true), "forrásválasztás: a szóló beépített lejátszó van elöl, akkor is, ha más is szól");
+        CHECK(sp.usePlayer(true, false, true, false), "forrásválasztás: szünetel a helyi, más sem szól -> marad a helyi");
+        CHECK(!sp.usePlayer(true, false, true, true), "forrásválasztás: szünetel a helyi, a TIDAL szól -> a TIDAL látszik");
+        CHECK(!sp.usePlayer(true, false, true, false), "forrásválasztás: a TIDAL-t szüneteltetve is a TIDAL marad elöl");
+        CHECK(sp.usePlayer(true, false, false, false), "forrásválasztás: ha a TIDAL bezárul, a helyi szám látszik újra");
+        CHECK(!sp.usePlayer(true, false, true, true) && sp.usePlayer(true, true, true, false) && sp.usePlayer(true, false, true, false),
+              "forrásválasztás: a helyi lejátszás újraindítása visszaveszi az elsőbbséget");
     }
 
     // fél másodperc: bitpontosan a forrás
@@ -3288,6 +3302,76 @@ static void testBeforePlayCallback() {
     p.stop();
 }
 
+static void testReleaseOutput() {
+    std::printf("[21] A kimenet elengedése szünetelő / véget ért számnál (releaseOutput) és a folytatás\n");
+    // Rámpa: az i. keret értéke i / 2^17 (pontosan ábrázolható), így a folytatás helye a mintából olvasható
+    const uint32_t sr = 48000;
+    const size_t n = sr;   // 1 s
+    std::vector<float> ramp(n * 2);
+    for (size_t i = 0; i < n; ++i) ramp[2 * i] = ramp[2 * i + 1] = static_cast<float>(i) / 131072.0f;
+    const std::string path = tmpPath("aq_release_ramp.wav");
+    writeWavFloat(path, sr, 2, ramp);
+
+    auto* out = new FakeOutput;
+    FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+    CHECK(p.releaseOutput() && !p.outputReleased(), "üres lejátszó: a DAC szabad, nincs mit elengedni");
+
+    std::string err;
+    CHECK(p.open(path, &err), "a rámpa megnyílt");
+    pullFrames(p, *out, 12000);
+    CHECK(!p.releaseOutput() && out->opened && !p.outputReleased(), "szóló számnál nem engedi el a kimenetet");
+
+    p.pause();
+    const double posBefore = p.position();
+    const int opensBefore = out->opens.load();
+    CHECK(p.releaseOutput() && !out->opened && p.outputReleased(), "szünetelő számnál a kimenet bezárul");
+    CHECK(p.state() == FilePlayer::State::Paused && p.hasTrack() && !p.isPlaying(), "a szám betöltve marad, szünetel");
+    CHECK(std::fabs(p.position() - posBefore) < 1e-3, "a hely megmarad (%.4f s → %.4f s)", posBefore, p.position());
+    CHECK(p.releaseOutput() && out->opens.load() == opensBefore, "ismételt hívás: nincs újabb művelet");
+
+    p.play();
+    CHECK(p.isPlaying() && out->opened && out->active && !p.outputReleased() && out->opens.load() == opensBefore + 1,
+          "a folytatás újranyitja a kimenetet (egyszer)");
+    std::vector<float> blk(2);
+    waitBuffered(p, 1);
+    const bool pulled = out->pull(blk.data(), 1);
+    CHECK(pulled && std::fabs(blk[0] - 12000.0f / 131072.0f) < 1e-7f,
+          "ugyanonnan szól tovább (az első minta: %.7f, várt: %.7f)", blk[0], 12000.0f / 131072.0f);
+
+    // Kizárólagos mód (a DAC órajelre áll): a folytatás rövid csenddel kezd (kattanásmentes)
+    out->settle = true;
+    p.pause();
+    CHECK(p.releaseOutput(), "kizárólagos módban is elengedi");
+    p.play();
+    CHECK(p.leadInFrames() == static_cast<uint64_t>(sr) * FilePlayer::kRateSettleMs / 1000,
+          "kizárólagos folytatás: %u ms csend az elején (%llu keret)", FilePlayer::kRateSettleMs,
+          static_cast<unsigned long long>(p.leadInFrames()));
+    out->settle = false;
+
+    // A szám vége után: elengedi, a play() elölről, újranyitott kimeneten indítja
+    for (int i = 0; i < 400 && p.state() != FilePlayer::State::Ended; ++i) {
+        std::vector<float> tmp(4096 * 2);
+        out->pull(tmp.data(), 4096);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(p.state() == FilePlayer::State::Ended && p.releaseOutput() && !out->opened, "véget ért számnál is elengedi");
+    p.play();
+    waitBuffered(p, 1);
+    CHECK(p.isPlaying() && out->opened && out->pull(blk.data(), 1) && blk[0] == 0.0f, "a vége után elölről szól");
+
+    // Elengedett kimenetnél a kimenet-újranyitás (pl. WASAPI ↔ ASIO váltás) nem foglalja le a DAC-ot
+    p.pause();
+    p.releaseOutput();
+    const int opensReleased = out->opens.load();
+    p.reopenOutput();
+    CHECK(!out->opened && out->opens.load() == opensReleased && p.outputReleased(),
+          "elengedett kimenetnél a reopenOutput() nem nyit (a play() nyit majd)");
+    p.stop();
+    CHECK(!p.outputReleased() && !p.hasTrack(), "leállítás után nincs elengedett állapot");
+    std::error_code ec;
+    fs::remove(path, ec);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -3315,6 +3399,7 @@ int main() {
     testFilterOnlyPlayer();
     testProcRatePlayer();
     testBeforePlayCallback();
+    testReleaseOutput();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }
