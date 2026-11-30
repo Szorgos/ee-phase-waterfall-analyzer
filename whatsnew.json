@@ -1,6 +1,150 @@
 {
   "versions": [
     {
+      "version": "3.0.7",
+      "date": "2026-11-30",
+      "notes": {
+        "hu": [
+          "Tisztább streaming-hang Windowson: a „Minden hang” módban a TIDAL és más lejátszók zenéje átalakítás nélkül, eredeti 44,1 kHz-en jut el az Aqulifyig, így 96 kHz-es DAC-on szinkron 88,2 kHz-en szól. Kizárólagos módú lejátszót is automatikusan követ, számváltáskor kiesés nélkül.",
+          "Választható DAC Windowson: az Eszköz panelen kiválaszthatod, melyik kimenetre szóljon a beépített lejátszó és a „Minden hang”, és a választás megmarad.",
+          "Átláthatóbb felmintavételezés: külön rész a kimenetnek és a feldolgozásnak, egy sorban látszik a hang útja (pl. 44,1 → 88,2 kHz, szinkron ×2), és szól, ha egy beállítás nem egész arányú átalakítást okoz.",
+          "Pontos „Most szól” kijelzés: a szüneteltetett helyi szám már nem takarja el a közben szóló TIDAL-t, és számváltáskor a borító is frissül."
+        ],
+        "en": [
+          "Cleaner streaming sound on Windows: in “All audio” mode, music from TIDAL and other players now reaches Aqulify unconverted at its original 44.1 kHz, so a 96 kHz DAC plays it at a synchronous 88.2 kHz. Players in exclusive mode are followed automatically, with no dropouts between tracks.",
+          "Choose your DAC on Windows: pick in the Device panel which output the built-in player and “All audio” play to; your choice is remembered.",
+          "Clearer upsampling: separate sections for output and processing, one line showing the signal path (e.g. 44.1 → 88.2 kHz, synchronous ×2), and a hint when a setting causes a non-integer conversion.",
+          "Accurate “Now playing”: a paused local track no longer hides TIDAL playing meanwhile, and the cover art updates when the track changes."
+        ],
+        "es": [
+          "Sonido de streaming más limpio en Windows: en el modo «Todo el audio», la música de TIDAL y otros reproductores llega a Aqulify sin conversión, a sus 44,1 kHz originales, y un DAC de 96 kHz la reproduce a 88,2 kHz sincronizados. Sigue automáticamente a los reproductores en modo exclusivo, sin cortes entre pistas.",
+          "Elige tu DAC en Windows: en el panel Dispositivo puedes elegir a qué salida suenan el reproductor integrado y «Todo el audio»; la elección se recuerda.",
+          "Sobremuestreo más claro: secciones separadas para la salida y el procesamiento, una línea con el recorrido de la señal (p. ej. 44,1 → 88,2 kHz, síncrono ×2) y un aviso cuando un ajuste provoca una conversión no entera.",
+          "«Reproduciendo ahora» preciso: una pista local en pausa ya no oculta TIDAL sonando a la vez, y la carátula se actualiza al cambiar de pista."
+        ],
+        "fr": [
+          "Son de streaming plus propre sous Windows : en mode « Tout l’audio », la musique de TIDAL et d’autres lecteurs arrive dans Aqulify sans conversion, à ses 44,1 kHz d’origine, et un DAC 96 kHz la restitue à 88,2 kHz synchrones. Les lecteurs en mode exclusif sont suivis automatiquement, sans coupure entre les morceaux.",
+          "Choisissez votre DAC sous Windows : dans le panneau Appareil, choisissez la sortie du lecteur intégré et de « Tout l’audio » ; le choix est mémorisé.",
+          "Suréchantillonnage plus clair : sections séparées pour la sortie et le traitement, une ligne montrant le trajet du signal (ex. 44,1 → 88,2 kHz, synchrone ×2) et un avertissement en cas de conversion non entière.",
+          "« Lecture en cours » exact : un morceau local en pause ne masque plus TIDAL en cours de lecture, et la pochette se met à jour au changement de morceau."
+        ],
+        "zh": [
+          "Windows 上更纯净的流媒体音质：在“全部音频”模式下，TIDAL 等播放器的音乐以原始 44.1 kHz 无转换地送入 Aqulify，96 kHz DAC 上以同步的 88.2 kHz 播放。自动跟随独占模式的播放器，切歌无中断。",
+          "Windows 上可选择 DAC：在“设备”面板中选择内置播放器和“全部音频”的输出设备，选择会被记住。",
+          "更清晰的升频设置：输出与处理分开显示，一行展示信号路径（如 44.1 → 88.2 kHz，同步 ×2），设置导致非整数转换时给出提示。",
+          "准确的“正在播放”：暂停的本地曲目不再遮挡同时播放的 TIDAL，切歌时封面也会更新。"
+        ],
+        "de": [
+          "Saubererer Streaming-Klang unter Windows: Im Modus „Gesamter Ton“ kommt Musik von TIDAL und anderen Playern unverändert mit den originalen 44,1 kHz bei Aqulify an, ein 96-kHz-DAC spielt sie synchron mit 88,2 kHz. Player im exklusiven Modus werden automatisch verfolgt, ohne Aussetzer beim Titelwechsel.",
+          "DAC unter Windows wählbar: Im Gerätebereich wählst du, auf welchem Ausgang der integrierte Player und „Gesamter Ton“ spielen; die Wahl bleibt gespeichert.",
+          "Übersichtlicheres Upsampling: getrennte Bereiche für Ausgabe und Verarbeitung, eine Zeile zeigt den Signalweg (z. B. 44,1 → 88,2 kHz, synchron ×2), und ein Hinweis erscheint bei nicht ganzzahliger Umrechnung.",
+          "Genaues „Läuft gerade“: Ein pausierter lokaler Titel verdeckt nicht mehr das gleichzeitig spielende TIDAL, und das Cover wird beim Titelwechsel aktualisiert."
+        ],
+        "it": [
+          "Audio in streaming più pulito su Windows: in modalità «Tutto l’audio» la musica di TIDAL e di altri lettori arriva ad Aqulify senza conversione, ai suoi 44,1 kHz originali, e un DAC a 96 kHz la riproduce a 88,2 kHz sincroni. I lettori in modalità esclusiva vengono seguiti automaticamente, senza interruzioni tra i brani.",
+          "Scegli il DAC su Windows: nel pannello Dispositivo scegli l’uscita del lettore integrato e di «Tutto l’audio»; la scelta viene ricordata.",
+          "Sovracampionamento più chiaro: sezioni separate per uscita ed elaborazione, una riga mostra il percorso del segnale (es. 44,1 → 88,2 kHz, sincrono ×2) e un avviso compare per conversioni non intere.",
+          "«In riproduzione» preciso: un brano locale in pausa non nasconde più TIDAL in riproduzione, e la copertina si aggiorna al cambio di brano."
+        ],
+        "nl": [
+          "Schonere streaminggeluid op Windows: in de modus ‘Alle audio’ komt muziek van TIDAL en andere spelers onveranderd op de originele 44,1 kHz bij Aqulify binnen, zodat een 96 kHz-DAC hem synchroon op 88,2 kHz afspeelt. Spelers in exclusieve modus worden automatisch gevolgd, zonder onderbrekingen tussen nummers.",
+          "Kies je DAC op Windows: kies in het Apparaatpaneel naar welke uitgang de ingebouwde speler en ‘Alle audio’ spelen; je keuze wordt onthouden.",
+          "Overzichtelijker upsampling: aparte secties voor uitvoer en verwerking, één regel toont het signaalpad (bijv. 44,1 → 88,2 kHz, synchroon ×2) en een melding bij een niet-gehele omzetting.",
+          "Correct ‘Nu speelt’: een gepauzeerd lokaal nummer verbergt TIDAL niet meer, en de hoes wordt bijgewerkt bij een nieuw nummer."
+        ],
+        "pl": [
+          "Czystszy dźwięk ze streamingu w Windows: w trybie „Cały dźwięk” muzyka z TIDAL i innych odtwarzaczy trafia do Aqulify bez konwersji, w oryginalnych 44,1 kHz, a DAC 96 kHz odtwarza ją synchronicznie w 88,2 kHz. Odtwarzacze w trybie wyłącznym są śledzone automatycznie, bez przerw między utworami.",
+          "Wybór DAC w Windows: w panelu Urządzenie wybierasz wyjście dla wbudowanego odtwarzacza i „Całego dźwięku”; wybór jest zapamiętywany.",
+          "Czytelniejszy upsampling: osobne sekcje dla wyjścia i przetwarzania, jedna linia pokazuje drogę sygnału (np. 44,1 → 88,2 kHz, synchronicznie ×2) i ostrzeżenie przy konwersji niecałkowitej.",
+          "Dokładne „Teraz odtwarzane”: wstrzymany lokalny utwór nie zasłania już grającego TIDAL, a okładka odświeża się przy zmianie utworu."
+        ],
+        "ru": [
+          "Более чистый звук стриминга в Windows: в режиме «Весь звук» музыка из TIDAL и других плееров поступает в Aqulify без преобразования, в исходных 44,1 кГц, и ЦАП на 96 кГц воспроизводит её синхронно на 88,2 кГц. Плееры в эксклюзивном режиме отслеживаются автоматически, без пропадания звука между треками.",
+          "Выбор ЦАП в Windows: в панели «Устройство» можно выбрать выход для встроенного плеера и «Всего звука»; выбор сохраняется.",
+          "Понятнее передискретизация: отдельные разделы для выхода и обработки, одна строка показывает путь сигнала (напр. 44,1 → 88,2 кГц, синхронно ×2) и предупреждение при нецелом преобразовании.",
+          "Точное «Сейчас играет»: приостановленный локальный трек больше не заслоняет играющий TIDAL, а обложка обновляется при смене трека."
+        ],
+        "pt": [
+          "Som de streaming mais limpo no Windows: no modo «Todo o áudio», a música do TIDAL e de outros leitores chega ao Aqulify sem conversão, nos 44,1 kHz originais, e um DAC de 96 kHz reproduz a 88,2 kHz síncronos. Leitores em modo exclusivo são seguidos automaticamente, sem cortes entre faixas.",
+          "Escolha o seu DAC no Windows: no painel Dispositivo escolhe a saída do leitor integrado e do «Todo o áudio»; a escolha fica guardada.",
+          "Sobreamostragem mais clara: secções separadas para saída e processamento, uma linha mostra o percurso do sinal (ex. 44,1 → 88,2 kHz, síncrono ×2) e um aviso surge em conversões não inteiras.",
+          "«A tocar» correto: uma faixa local em pausa já não esconde o TIDAL a tocar, e a capa atualiza-se ao mudar de faixa."
+        ],
+        "ro": [
+          "Sunet de streaming mai curat pe Windows: în modul „Tot sunetul”, muzica din TIDAL și alte playere ajunge în Aqulify fără conversie, la 44,1 kHz originali, iar un DAC de 96 kHz o redă sincron la 88,2 kHz. Playerele în mod exclusiv sunt urmărite automat, fără întreruperi între piese.",
+          "Alege DAC-ul pe Windows: în panoul Dispozitiv alegi ieșirea pentru playerul integrat și „Tot sunetul”; alegerea este reținută.",
+          "Supraeșantionare mai clară: secțiuni separate pentru ieșire și procesare, un rând arată traseul semnalului (ex. 44,1 → 88,2 kHz, sincron ×2) și un avertisment la conversii neîntregi.",
+          "„Acum se redă” corect: o piesă locală pusă pe pauză nu mai ascunde TIDAL-ul care cântă, iar coperta se actualizează la schimbarea piesei."
+        ],
+        "el": [
+          "Καθαρότερος ήχος streaming στα Windows: στη λειτουργία «Όλος ο ήχος» η μουσική από το TIDAL και άλλα προγράμματα φτάνει στο Aqulify χωρίς μετατροπή, στα αρχικά 44,1 kHz, και ένας DAC 96 kHz την αναπαράγει σύγχρονα στα 88,2 kHz. Τα προγράμματα σε αποκλειστική λειτουργία ακολουθούνται αυτόματα, χωρίς διακοπές μεταξύ κομματιών.",
+          "Επιλογή DAC στα Windows: στον πίνακα Συσκευή επιλέγεις την έξοδο για το ενσωματωμένο πρόγραμμα και τον «Όλο τον ήχο»· η επιλογή αποθηκεύεται.",
+          "Πιο σαφής υπερδειγματοληψία: ξεχωριστές ενότητες για έξοδο και επεξεργασία, μία γραμμή δείχνει τη διαδρομή του σήματος (π.χ. 44,1 → 88,2 kHz, σύγχρονο ×2) και προειδοποίηση για μη ακέραια μετατροπή.",
+          "Ακριβές «Παίζει τώρα»: ένα τοπικό κομμάτι σε παύση δεν κρύβει πλέον το TIDAL που παίζει, και το εξώφυλλο ενημερώνεται στην αλλαγή κομματιού."
+        ],
+        "tr": [
+          "Windows’ta daha temiz akış sesi: “Tüm sesler” modunda TIDAL ve diğer oynatıcıların müziği Aqulify’a dönüştürülmeden, orijinal 44,1 kHz ile ulaşır; 96 kHz DAC’ta senkron 88,2 kHz’de çalar. Özel moddaki oynatıcılar otomatik izlenir, parça geçişlerinde kesinti olmaz.",
+          "Windows’ta DAC seçimi: Cihaz panelinde yerleşik oynatıcının ve “Tüm sesler”in hangi çıkıştan çalacağını seçebilirsin; seçim hatırlanır.",
+          "Daha anlaşılır üst örnekleme: çıkış ve işleme için ayrı bölümler, sinyal yolunu gösteren tek satır (ör. 44,1 → 88,2 kHz, senkron ×2) ve tam sayı olmayan dönüşümde uyarı.",
+          "Doğru “Şimdi çalıyor”: duraklatılmış yerel parça artık aynı anda çalan TIDAL’ı gizlemez, parça değişince kapak da güncellenir."
+        ],
+        "fi": [
+          "Puhtaampi suoratoistoääni Windowsissa: ”Kaikki ääni” -tilassa TIDALin ja muiden soittimien musiikki tulee Aqulifyhin muuntamattomana, alkuperäisellä 44,1 kHz:llä, ja 96 kHz:n DAC soittaa sen synkronisesti 88,2 kHz:llä. Yksinomaisessa tilassa soittavia soittimia seurataan automaattisesti ilman katkoja kappaleiden välillä.",
+          "Valitse DAC Windowsissa: Laite-paneelissa valitset, mihin lähtöön sisäinen soitin ja ”Kaikki ääni” soittavat; valinta muistetaan.",
+          "Selkeämpi ylinäytteistys: erilliset osiot lähdölle ja käsittelylle, yksi rivi näyttää signaalin reitin (esim. 44,1 → 88,2 kHz, synkroninen ×2) ja varoitus ei-kokonaislukuisesta muunnoksesta.",
+          "Tarkka ”Nyt soi”: tauolla oleva paikallinen kappale ei enää peitä samaan aikaan soivaa TIDALia, ja kansikuva päivittyy kappaleen vaihtuessa."
+        ],
+        "da": [
+          "Renere streaminglyd på Windows: I tilstanden “Al lyd” når musik fra TIDAL og andre afspillere frem til Aqulify uden konvertering, med de oprindelige 44,1 kHz, og en 96 kHz-DAC afspiller den synkront ved 88,2 kHz. Afspillere i eksklusiv tilstand følges automatisk, uden udfald mellem numre.",
+          "Vælg din DAC på Windows: I panelet Enhed vælger du, hvilken udgang den indbyggede afspiller og “Al lyd” spiller på; valget huskes.",
+          "Mere overskuelig upsampling: separate afsnit for udgang og behandling, én linje viser signalvejen (f.eks. 44,1 → 88,2 kHz, synkron ×2) og en advarsel ved ikke-heltallig konvertering.",
+          "Præcis “Spiller nu”: et pauset lokalt nummer skjuler ikke længere TIDAL, der spiller samtidig, og coveret opdateres ved nummerskift."
+        ],
+        "nb": [
+          "Renere strømmelyd på Windows: I modusen «All lyd» kommer musikk fra TIDAL og andre spillere fram til Aqulify uten konvertering, med de opprinnelige 44,1 kHz, og en 96 kHz-DAC spiller den synkront på 88,2 kHz. Spillere i eksklusiv modus følges automatisk, uten avbrudd mellom spor.",
+          "Velg DAC på Windows: I Enhet-panelet velger du hvilken utgang den innebygde spilleren og «All lyd» spiller på; valget huskes.",
+          "Tydeligere oppsampling: egne seksjoner for utgang og behandling, én linje viser signalveien (f.eks. 44,1 → 88,2 kHz, synkron ×2) og et varsel ved ikke-heltallig konvertering.",
+          "Riktig «Spilles nå»: et pauset lokalt spor skjuler ikke lenger TIDAL som spiller samtidig, og coveret oppdateres ved sporbytte."
+        ],
+        "sv": [
+          "Renare strömmande ljud i Windows: I läget ”Allt ljud” når musik från TIDAL och andra spelare Aqulify utan konvertering, med ursprungliga 44,1 kHz, och en 96 kHz-DAC spelar den synkront i 88,2 kHz. Spelare i exklusivt läge följs automatiskt, utan avbrott mellan spår.",
+          "Välj DAC i Windows: I panelen Enhet väljer du vilken utgång den inbyggda spelaren och ”Allt ljud” spelar till; valet sparas.",
+          "Tydligare uppsampling: separata avsnitt för utgång och bearbetning, en rad visar signalvägen (t.ex. 44,1 → 88,2 kHz, synkron ×2) och en varning vid icke-heltalig konvertering.",
+          "Korrekt ”Spelas nu”: ett pausat lokalt spår döljer inte längre TIDAL som spelar samtidigt, och omslaget uppdateras vid spårbyte."
+        ],
+        "he": [
+          "צליל סטרימינג נקי יותר ב-Windows: במצב „כל השמע” המוזיקה מ-TIDAL ומנגנים אחרים מגיעה ל-Aqulify ללא המרה, ב-44.1 kHz המקוריים, ו-DAC של 96 kHz מנגן אותה בסנכרון ב-88.2 kHz. נגנים במצב בלעדי נעקבים אוטומטית, ללא נפילות בין רצועות.",
+          "בחירת DAC ב-Windows: בלוח „התקן” בוחרים לאיזו יציאה ינגנו הנגן המובנה ו„כל השמע”; הבחירה נשמרת.",
+          "דגימת-יתר ברורה יותר: מקטעים נפרדים ליציאה ולעיבוד, שורה אחת מציגה את מסלול האות (למשל 44.1 → 88.2 kHz, סנכרוני ×2) ואזהרה בהמרה לא שלמה.",
+          "„מתנגן כעת” מדויק: רצועה מקומית מושהית כבר לא מסתירה את TIDAL שמתנגן במקביל, ועטיפת האלבום מתעדכנת בהחלפת רצועה."
+        ],
+        "ja": [
+          "Windows でよりクリーンなストリーミング音質：「すべての音声」モードで TIDAL などのプレーヤーの音楽が変換されずに元の 44.1 kHz のまま Aqulify に届き、96 kHz DAC では同期した 88.2 kHz で再生されます。排他モードのプレーヤーも自動で追従し、曲間で途切れません。",
+          "Windows で DAC を選択可能：デバイスパネルで内蔵プレーヤーと「すべての音声」の出力先を選べ、選択は保存されます。",
+          "わかりやすいアップサンプリング：出力と処理を別セクションに分け、信号経路を 1 行で表示（例：44.1 → 88.2 kHz、同期 ×2）。整数比でない変換になる設定では注意を表示します。",
+          "正確な「再生中」表示：一時停止中のローカル曲が同時再生中の TIDAL を隠さなくなり、曲が変わるとジャケットも更新されます。"
+        ],
+        "ko": [
+          "Windows에서 더 깨끗한 스트리밍 음질: ‘모든 오디오’ 모드에서 TIDAL 등 플레이어의 음악이 변환 없이 원래 44.1 kHz 그대로 Aqulify에 전달되며, 96 kHz DAC에서는 동기화된 88.2 kHz로 재생됩니다. 독점 모드 플레이어도 자동으로 따라가며 곡 사이 끊김이 없습니다.",
+          "Windows에서 DAC 선택: 장치 패널에서 내장 플레이어와 ‘모든 오디오’의 출력 장치를 고를 수 있고 선택이 저장됩니다.",
+          "더 명확한 업샘플링: 출력과 처리 섹션을 분리하고, 신호 경로를 한 줄로 표시(예: 44.1 → 88.2 kHz, 동기 ×2)하며, 정수배가 아닌 변환이 되는 설정에는 안내를 표시합니다.",
+          "정확한 ‘지금 재생 중’: 일시정지된 로컬 곡이 동시에 재생 중인 TIDAL을 더 이상 가리지 않고, 곡이 바뀌면 커버도 갱신됩니다."
+        ],
+        "cs": [
+          "Čistší zvuk ze streamingu ve Windows: v režimu „Veškerý zvuk“ přichází hudba z TIDAL a dalších přehrávačů do Aqulify bez převodu, v původních 44,1 kHz, a DAC 96 kHz ji přehrává synchronně na 88,2 kHz. Přehrávače ve výhradním režimu jsou sledovány automaticky, bez výpadků mezi skladbami.",
+          "Volba DAC ve Windows: na panelu Zařízení vybereš výstup pro vestavěný přehrávač a „Veškerý zvuk“; volba se pamatuje.",
+          "Přehlednější převzorkování: samostatné části pro výstup a zpracování, jeden řádek ukazuje cestu signálu (např. 44,1 → 88,2 kHz, synchronně ×2) a upozornění při neceločíselném převodu.",
+          "Přesné „Právě hraje“: pozastavená místní skladba už nezakrývá současně hrající TIDAL a obal se při změně skladby aktualizuje."
+        ],
+        "uk": [
+          "Чистіший звук стримінгу у Windows: у режимі «Увесь звук» музика з TIDAL та інших плеєрів надходить до Aqulify без перетворення, в оригінальних 44,1 кГц, і ЦАП на 96 кГц відтворює її синхронно на 88,2 кГц. Плеєри в ексклюзивному режимі відстежуються автоматично, без пропусків між треками.",
+          "Вибір ЦАП у Windows: на панелі «Пристрій» можна вибрати вихід для вбудованого плеєра та «Усього звуку»; вибір зберігається.",
+          "Зрозуміліша передискретизація: окремі розділи для виходу й обробки, один рядок показує шлях сигналу (напр. 44,1 → 88,2 кГц, синхронно ×2) і попередження при нецілому перетворенні.",
+          "Точне «Зараз грає»: призупинений локальний трек більше не заступає TIDAL, що грає одночасно, а обкладинка оновлюється при зміні треку."
+        ]
+      }
+    },
+    {
       "version": "3.0.6",
       "date": "2026-11-27",
       "notes": {
