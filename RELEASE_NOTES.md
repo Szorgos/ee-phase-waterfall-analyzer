@@ -1,3 +1,16 @@
+### Újdonságok (3.1.0)
+
+**Letöltés (3.1.0):**
+- Windows 11: [Aqulify-Setup-3.1.0.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-Setup-3.1.0.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-Setup-3.1.0.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-3.1.0-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-3.1.0-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-3.1.0-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-3.1.0.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-Linux-3.1.0.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-Linux-3.1.0.tar.gz.sha256))
+- Fedora: [aqulify-3.1.0-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/aqulify-3.1.0-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_3.1.0-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/aqulify_3.1.0-1_amd64.deb) · Arch: [aqulify-3.1.0-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/aqulify-3.1.0-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_3.1.0-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/aqulify_3.1.0-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/aqulify_3.1.0-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-távirányító (Android 8+, változatlan): [Aqulify-Remote-1.5.4.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.0/Aqulify-Remote-1.5.4.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.0/Aqulify-Remote-1.5.4.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+- **Konvolver – helyes hangerő magas mintavételen is:** ha a lejátszás magasabb mintavételen fut, mint az IR-fájl (például felmintavételezéskor), és az automatikus előerősítés ki van kapcsolva, az IR eddig hangosabban szólt (96 kHz-en 6 dB-lel, 192 kHz-en 12 dB-lel). Az IR átalakításakor a szint most pontosan a fájl szerinti marad (Windows, macOS, Linux, Raspberry Pi).
+
 ### Újdonságok (3.0.9)
 
 **Letöltés (3.0.9):**
