@@ -5,73 +5,73 @@
       "date": "2026-11-30",
       "notes": {
         "hu": [
-          "Konvolver helyes hangerővel magas mintavételen is: ha a lejátszás magasabb mintavételen fut, mint az IR-fájl (például felmintavételezéskor), és az automatikus előerősítés ki van kapcsolva, az IR eddig hangosabban szólt (192 kHz-en akár 12 dB-lel). Most minden mintavételen pontosan a fájl szerinti szinten szól."
+          "Konvolver pontos szinttel minden mintavételen: ha a lejátszás magasabb mintavételen fut, mint az IR-fájl (például felmintavételezéskor), az impulzusválasz hangereje akkor is pontosan a fájl szerinti, ha az automatikus előerősítés ki van kapcsolva."
         ],
         "en": [
-          "Convolver at the right level at high sample rates: when playback runs at a higher sample rate than the IR file (for example with upsampling) and automatic preamp is off, the IR used to play louder (up to 12 dB at 192 kHz). Now it plays at exactly the file's level at every sample rate."
+          "Convolver with exact level at every sample rate: when playback runs at a higher sample rate than the IR file (for example with upsampling), the impulse response plays at exactly the file's level, even with automatic preamp turned off."
         ],
         "es": [
-          "Convolucionador con el nivel correcto a frecuencias de muestreo altas: cuando la reproducción va a una frecuencia de muestreo mayor que la del archivo IR (por ejemplo, con sobremuestreo) y el preamplificador automático está desactivado, el IR sonaba más fuerte (hasta 12 dB a 192 kHz). Ahora suena exactamente al nivel del archivo a cualquier frecuencia de muestreo."
+          "Convolucionador con nivel exacto a cualquier frecuencia de muestreo: cuando la reproducción va a una frecuencia mayor que la del archivo IR (por ejemplo, con sobremuestreo), la respuesta al impulso suena exactamente al nivel del archivo, incluso con el preamplificador automático desactivado."
         ],
         "fr": [
-          "Convolueur au bon niveau aux fréquences d’échantillonnage élevées : lorsque la lecture tourne à une fréquence plus élevée que celle du fichier IR (par exemple avec le suréchantillonnage) et que le préampli automatique est désactivé, l’IR sonnait plus fort (jusqu’à 12 dB à 192 kHz). Désormais, il sonne exactement au niveau du fichier à toutes les fréquences."
+          "Convolueur au niveau exact à toutes les fréquences d’échantillonnage : lorsque la lecture tourne à une fréquence plus élevée que celle du fichier IR (par exemple avec le suréchantillonnage), la réponse impulsionnelle sonne exactement au niveau du fichier, même avec le préampli automatique désactivé."
         ],
         "zh": [
-          "卷积器在高采样率下音量正确：当播放采样率高于 IR 文件（例如启用升频）且自动前级增益关闭时，IR 以前会更响（192 kHz 时最多 12 dB）。现在在任何采样率下都与文件电平完全一致。"
+          "卷积器在任何采样率下电平都精确：当播放采样率高于 IR 文件（例如启用升频）时，即使关闭自动前级增益，脉冲响应也会与文件电平完全一致。"
         ],
         "de": [
-          "Convolver mit richtigem Pegel bei hohen Abtastraten: Lief die Wiedergabe mit höherer Abtastrate als die IR-Datei (z. B. beim Upsampling) und war die automatische Vorverstärkung aus, klang die IR bisher lauter (bei 192 kHz bis zu 12 dB). Jetzt klingt sie bei jeder Abtastrate genau mit dem Pegel der Datei."
+          "Convolver mit exaktem Pegel bei jeder Abtastrate: Läuft die Wiedergabe mit höherer Abtastrate als die IR-Datei (z. B. beim Upsampling), klingt die Impulsantwort genau mit dem Pegel der Datei – auch bei ausgeschalteter automatischer Vorverstärkung."
         ],
         "it": [
-          "Convolutore al livello corretto anche ad alte frequenze di campionamento: quando la riproduzione gira a una frequenza più alta di quella del file IR (per esempio con il sovracampionamento) e il preamplificatore automatico è disattivato, l’IR suonava più forte (fino a 12 dB a 192 kHz). Ora suona esattamente al livello del file a ogni frequenza."
+          "Convolutore con livello esatto a ogni frequenza di campionamento: quando la riproduzione gira a una frequenza più alta di quella del file IR (per esempio con il sovracampionamento), la risposta all’impulso suona esattamente al livello del file, anche con il preamplificatore automatico disattivato."
         ],
         "nl": [
-          "Convolver op het juiste niveau bij hoge samplefrequenties: als het afspelen op een hogere samplefrequentie loopt dan het IR-bestand (bijvoorbeeld bij upsampling) en de automatische voorversterking uit staat, klonk de IR tot nu toe harder (bij 192 kHz tot 12 dB). Nu klinkt hij bij elke samplefrequentie precies op het niveau van het bestand."
+          "Convolver met exact niveau bij elke samplefrequentie: als het afspelen op een hogere samplefrequentie loopt dan het IR-bestand (bijvoorbeeld bij upsampling), klinkt de impulsrespons precies op het niveau van het bestand, ook met automatische voorversterking uit."
         ],
         "pl": [
-          "Konwolwer z właściwą głośnością przy wysokich częstotliwościach próbkowania: gdy odtwarzanie działa z wyższą częstotliwością niż plik IR (np. przy nadpróbkowaniu), a automatyczny przedwzmacniacz jest wyłączony, IR grał dotąd głośniej (przy 192 kHz nawet o 12 dB). Teraz przy każdej częstotliwości gra dokładnie na poziomie pliku."
+          "Konwolwer z dokładnym poziomem przy każdej częstotliwości próbkowania: gdy odtwarzanie działa z wyższą częstotliwością niż plik IR (np. przy nadpróbkowaniu), odpowiedź impulsowa gra dokładnie na poziomie pliku, także przy wyłączonym automatycznym przedwzmacniaczu."
         ],
         "ru": [
-          "Конволвер с правильной громкостью на высоких частотах дискретизации: если воспроизведение идёт с более высокой частотой, чем у IR-файла (например, при апсемплинге), а автоматический предусилитель выключен, IR раньше звучал громче (на 192 кГц до 12 дБ). Теперь на любой частоте он звучит точно с уровнем файла."
+          "Конволвер с точным уровнем на любой частоте дискретизации: если воспроизведение идёт с более высокой частотой, чем у IR-файла (например, при апсемплинге), импульсная характеристика звучит точно с уровнем файла — даже при выключенном автоматическом предусилителе."
         ],
         "pt": [
-          "Convolver no nível certo em taxas de amostragem altas: quando a reprodução roda numa taxa maior que a do arquivo IR (por exemplo, com sobreamostragem) e o pré-amplificador automático está desligado, o IR tocava mais alto (até 12 dB a 192 kHz). Agora toca exatamente no nível do arquivo em qualquer taxa."
+          "Convolver com nível exato em qualquer taxa de amostragem: quando a reprodução roda numa taxa maior que a do arquivo IR (por exemplo, com sobreamostragem), a resposta ao impulso toca exatamente no nível do arquivo, mesmo com o pré-amplificador automático desligado."
         ],
         "ro": [
-          "Convolutor la nivelul corect și la rate de eșantionare mari: când redarea rulează la o rată mai mare decât fișierul IR (de exemplu, cu supraeșantionare) și preamplificarea automată este oprită, IR-ul suna până acum mai tare (la 192 kHz cu până la 12 dB). Acum sună exact la nivelul fișierului la orice rată."
+          "Convolutor cu nivel exact la orice rată de eșantionare: când redarea rulează la o rată mai mare decât fișierul IR (de exemplu, cu supraeșantionare), răspunsul la impuls sună exact la nivelul fișierului, chiar și cu preamplificarea automată oprită."
         ],
         "el": [
-          "Συνελικτής με σωστή στάθμη σε υψηλούς ρυθμούς δειγματοληψίας: όταν η αναπαραγωγή τρέχει σε υψηλότερο ρυθμό από το αρχείο IR (π.χ. με υπερδειγματοληψία) και ο αυτόματος προενισχυτής είναι απενεργοποιημένος, το IR ακουγόταν πιο δυνατά (έως 12 dB στα 192 kHz). Τώρα ακούγεται ακριβώς στη στάθμη του αρχείου σε κάθε ρυθμό."
+          "Συνελικτής με ακριβή στάθμη σε κάθε ρυθμό δειγματοληψίας: όταν η αναπαραγωγή τρέχει σε υψηλότερο ρυθμό από το αρχείο IR (π.χ. με υπερδειγματοληψία), η κρουστική απόκριση ακούγεται ακριβώς στη στάθμη του αρχείου, ακόμη και με απενεργοποιημένο τον αυτόματο προενισχυτή."
         ],
         "tr": [
-          "Yüksek örnekleme hızlarında doğru seviyede konvolüsyon: Çalma, IR dosyasından daha yüksek bir örnekleme hızında çalıştığında (örneğin üst örneklemede) ve otomatik ön yükseltme kapalıyken IR şimdiye kadar daha yüksek sesle çalıyordu (192 kHz’de 12 dB’e kadar). Artık her örnekleme hızında tam olarak dosyanın seviyesinde çalar."
+          "Her örnekleme hızında tam seviyede konvolüsyon: Çalma, IR dosyasından daha yüksek bir örnekleme hızında çalıştığında (örneğin üst örneklemede), dürtü yanıtı otomatik ön yükseltme kapalıyken bile tam olarak dosyanın seviyesinde çalar."
         ],
         "fi": [
-          "Konvolveri oikealla tasolla korkeillakin näytteenottotaajuuksilla: kun toisto käy IR-tiedostoa korkeammalla taajuudella (esimerkiksi ylinäytteistyksessä) ja automaattinen esivahvistus on pois päältä, IR soi tähän asti kovempaa (192 kHz:llä jopa 12 dB). Nyt se soi jokaisella taajuudella tarkalleen tiedoston tasolla."
+          "Konvolveri tarkalla tasolla jokaisella näytteenottotaajuudella: kun toisto käy IR-tiedostoa korkeammalla taajuudella (esimerkiksi ylinäytteistyksessä), impulssivaste soi tarkalleen tiedoston tasolla myös automaattisen esivahvistuksen ollessa pois päältä."
         ],
         "da": [
-          "Konvolver med korrekt niveau ved høje samplerater: når afspilningen kører med højere samplerate end IR-filen (f.eks. ved upsampling), og automatisk forforstærkning er slået fra, spillede IR’en hidtil højere (op til 12 dB ved 192 kHz). Nu spiller den præcis på filens niveau ved enhver samplerate."
+          "Konvolver med præcist niveau ved enhver samplerate: når afspilningen kører med højere samplerate end IR-filen (f.eks. ved upsampling), spiller impulsresponsen præcis på filens niveau – også med automatisk forforstærkning slået fra."
         ],
         "nb": [
-          "Konvolver med riktig nivå ved høye samplingsfrekvenser: når avspillingen går med høyere samplingsfrekvens enn IR-filen (for eksempel ved oppsampling) og automatisk forforsterkning er av, spilte IR-en hittil høyere (opptil 12 dB ved 192 kHz). Nå spiller den nøyaktig på filens nivå ved alle samplingsfrekvenser."
+          "Konvolver med nøyaktig nivå ved alle samplingsfrekvenser: når avspillingen går med høyere samplingsfrekvens enn IR-filen (for eksempel ved oppsampling), spiller impulsresponsen nøyaktig på filens nivå – også med automatisk forforsterkning slått av."
         ],
         "sv": [
-          "Konvolver med rätt nivå vid höga samplingsfrekvenser: när uppspelningen går med högre samplingsfrekvens än IR-filen (till exempel vid uppsampling) och automatisk förförstärkning är avstängd, spelade IR:en hittills starkare (upp till 12 dB vid 192 kHz). Nu spelar den exakt på filens nivå vid alla samplingsfrekvenser."
+          "Konvolver med exakt nivå vid alla samplingsfrekvenser: när uppspelningen går med högre samplingsfrekvens än IR-filen (till exempel vid uppsampling) spelar impulssvaret exakt på filens nivå – även med automatisk förförstärkning avstängd."
         ],
         "he": [
-          "קונבולבר בעוצמה הנכונה גם בקצבי דגימה גבוהים: כשהניגון רץ בקצב דגימה גבוה מזה של קובץ ה-IR (למשל בדגימת־יתר) וההגברה המקדימה האוטומטית כבויה, ה-IR נשמע עד כה חזק יותר (עד 12 dB ב-192 kHz). עכשיו הוא נשמע בדיוק ברמת הקובץ בכל קצב דגימה."
+          "קונבולבר ברמה מדויקת בכל קצב דגימה: כשהניגון רץ בקצב דגימה גבוה מזה של קובץ ה-IR (למשל בדגימת־יתר), תגובת ההלם נשמעת בדיוק ברמת הקובץ, גם כשההגברה המקדימה האוטומטית כבויה."
         ],
         "ja": [
-          "高いサンプルレートでもコンボルバーの音量が正しくなりました：再生が IR ファイルより高いサンプルレートで動作し（アップサンプリング時など）、自動プリアンプがオフの場合、これまで IR が大きく鳴っていました（192 kHz で最大 12 dB）。今後はどのサンプルレートでもファイルどおりのレベルで再生されます。"
+          "どのサンプルレートでもコンボルバーのレベルが正確に：再生が IR ファイルより高いサンプルレートで動作する場合（アップサンプリング時など）、自動プリアンプがオフでもインパルス応答はファイルどおりのレベルで再生されます。"
         ],
         "ko": [
-          "높은 샘플레이트에서도 컨볼버 음량이 정확합니다: 재생이 IR 파일보다 높은 샘플레이트로 동작하고(예: 업샘플링) 자동 프리앰프가 꺼져 있으면, 지금까지 IR이 더 크게 재생되었습니다(192 kHz에서 최대 12 dB). 이제 모든 샘플레이트에서 파일 레벨 그대로 재생됩니다."
+          "모든 샘플레이트에서 정확한 레벨의 컨볼버: 재생이 IR 파일보다 높은 샘플레이트로 동작할 때(예: 업샘플링), 자동 프리앰프를 꺼도 임펄스 응답이 파일 레벨 그대로 재생됩니다."
         ],
         "cs": [
-          "Konvoluce se správnou hlasitostí i při vysokých vzorkovacích frekvencích: když přehrávání běží na vyšší frekvenci než soubor IR (například při převzorkování nahoru) a automatický předzesilovač je vypnutý, IR dosud hrála hlasitěji (při 192 kHz až o 12 dB). Nyní hraje při každé frekvenci přesně na úrovni souboru."
+          "Konvoluce s přesnou úrovní při každé vzorkovací frekvenci: když přehrávání běží na vyšší frekvenci než soubor IR (například při převzorkování nahoru), impulzní odezva hraje přesně na úrovni souboru, i když je automatický předzesilovač vypnutý."
         ],
         "uk": [
-          "Конволюція з правильною гучністю на високих частотах дискретизації: якщо відтворення йде з вищою частотою, ніж у IR-файлу (наприклад, під час апсемплінгу), а автоматичний підсилювач вимкнено, IR досі звучав голосніше (на 192 кГц до 12 дБ). Тепер на будь-якій частоті він звучить точно з рівнем файлу."
+          "Конволюція з точним рівнем на будь-якій частоті дискретизації: якщо відтворення йде з вищою частотою, ніж у IR-файлу (наприклад, під час апсемплінгу), імпульсна характеристика звучить точно з рівнем файлу — навіть із вимкненим автоматичним підсилювачем."
         ]
       }
     },

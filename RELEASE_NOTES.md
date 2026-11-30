@@ -9,7 +9,7 @@
 - Android-távirányító (Android 8+, változatlan): [Aqulify-Remote-1.5.4.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.0/Aqulify-Remote-1.5.4.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.0.0/Aqulify-Remote-1.5.4.apk.sha256))
 - Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
 
-- **Konvolver – helyes hangerő magas mintavételen is:** ha a lejátszás magasabb mintavételen fut, mint az IR-fájl (például felmintavételezéskor), és az automatikus előerősítés ki van kapcsolva, az IR eddig hangosabban szólt (96 kHz-en 6 dB-lel, 192 kHz-en 12 dB-lel). Az IR átalakításakor a szint most pontosan a fájl szerinti marad (Windows, macOS, Linux, Raspberry Pi).
+- **Konvolver – pontos szint minden mintavételen:** ha a lejátszás magasabb mintavételen fut, mint az IR-fájl (például felmintavételezéskor), az impulzusválasz a mintavétel-átalakítás után is pontosan a fájl szerinti szinten szól, kikapcsolt automatikus előerősítés mellett is (Windows, macOS, Linux, Raspberry Pi).
 
 ### Újdonságok (3.0.9)
 
