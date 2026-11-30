@@ -518,6 +518,12 @@ struct Core {
         json::Value v;
         c->hasAudio = !doc.empty() && json::parse(doc, v);
         if (c->hasAudio) c->savedAudio = audioopt::fromJson(v);
+        else {
+            // Új telepítés (még nincs audio.json): szinkron kimeneti felmintavételezés a beépített lejátszóban. A „Minden
+            // hang” alapból ki van kapcsolva, a híd a beállítást a bekapcsoláskor (setAudioOptions) kapja meg.
+            c->audioOpts = audioopt::newInstallDefaults();
+            c->filePlayer.setUpsampleOptions(c->audioOpts);
+        }
         c->audioOpts.errorReports = c->savedAudio.errorReports;           // hozzájárulás: a visszaállítás módjától függetlenül él
         c->audioOpts.errorReportsAsked = c->savedAudio.errorReportsAsked; // első indításkori kérdés állapota
         c->audioOpts.upnp = c->savedAudio.upnp;                           // UPnP: szolgáltatás, mindig visszaáll

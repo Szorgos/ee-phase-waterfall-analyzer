@@ -1383,6 +1383,9 @@ int main(int argc, char** argv) {
         if (!doc.empty() && json::parse(doc, v)) {
             audioOpts = playerOnly(audioopt::fromJson(v));
             if (const json::Value* d = v.get("dsdDop"); d && d->type == json::Value::Type::Bool) dsdDop = d->b;
+        } else {
+            // Új telepítés (még nincs audio.json): szinkron kimeneti felmintavételezés; mentett beállításnál a régi út
+            audioOpts = playerOnly(audioopt::newInstallDefaults());
         }
         filePlayer.setReplayGain(audioOpts.replayGain, audioOpts.rgPreampDb, audioOpts.rgPreventClip);
         filePlayer.setPreload(audioOpts.preload);

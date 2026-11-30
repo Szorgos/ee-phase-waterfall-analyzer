@@ -1321,6 +1321,8 @@ int main(int argc, char* argv[]) {
         }
         return true;
     }();
+    // Új telepítés (még nincs audio.json): szinkron kimeneti felmintavételezés; mentett beállításnál marad a régi út
+    if (!hasAudio) audioOpts = audioopt::newInstallDefaults();
     audioOpts.errorReports = savedAudio.errorReports;           // hozzájárulás: a visszaállítás módjától függetlenül él
     audioOpts.errorReportsAsked = savedAudio.errorReportsAsked; // első indításkori kérdés állapota
     audioOpts.netRecv = savedAudio.netRecv;                     // hálózati vevő: szolgáltatás, mindig visszaáll

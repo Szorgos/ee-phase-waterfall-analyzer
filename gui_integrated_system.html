@@ -3625,6 +3625,12 @@ var qrcode = function() {
   }
   .ao-path b { color:var(--aq-text); font-weight:600; }
   .ao-path .ok { color:var(--aq-ok, #3fb37f); } .ao-path .warn { color:var(--aq-warn, #e0a030); }
+  /* Mintavételezés fül: a hang útja, és a két szétválasztott szekció (kimenet / feldolgozás) */
+  .rate-sec { margin-top:10px; padding:8px 10px; border:1px solid var(--aq-line); border-radius:8px; }
+  .rate-sec-head { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:2px; }
+  .rate-chain { min-height:0; margin-top:4px; }
+  .ao-hint.ups-warn { color:var(--aq-warn, #e0a030); }
+  .ups-cust-async > span::after { content:" ⚠"; color:var(--aq-warn, #e0a030); }
   .sink-menu-wrap {
     position: relative;
     display: inline-flex;
@@ -5186,19 +5192,27 @@ var qrcode = function() {
               </section>
               <section class="dev-pane" id="devPane-rate" data-pane="rate" role="tabpanel" aria-labelledby="devTab-rate" hidden>
 <div id="aoUpsampleWrap" hidden>
-                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:4px;">
-                  <div class="sink-sec-title" style="margin:0;" data-i18n="ups.title">Felmintavételezés (beépített lejátszó)</div>
+                <!-- A hang útja: hol, milyen rátán és mi miatt alakul át (upsRenderChain) -->
+                <div class="sink-sec-title" style="margin:0;" data-i18n="ups.chainTitle">A hang útja</div>
+                <div id="rateChain" class="ao-path rate-chain"></div>
+                <!-- A) Felmintavételezés a kimeneten: a DAC-ra menő jel mintavétele -->
+                <div class="rate-sec" id="upsOutSection">
+                <div class="rate-sec-head">
+                  <div class="sink-sec-title" style="margin:0;" data-i18n="ups.outTitle">Felmintavételezés a kimeneten (DAC felé)</div>
                   <button type="button" id="upsHelpBtn" class="mini-btn" style="padding:1px 8px; font-weight:600; font-size:11px;" onclick="upsToggleHelp(event)" title="Súgó a felmintavételezéshez" data-i18n="ups.infoBtn" data-i18n-title="ups.helpBtn" aria-expanded="false" aria-controls="upsHelpBox">Infó</button>
                 </div>
-                <label class="ao-row"><span data-i18n="ups.rule">Szabály</span>
-                  <select id="upsRule" class="mini-select" onchange="upsOnRuleChange()">
+                <div class="ao-hint ao-hint-flush" data-i18n="ups.outHint">A DAC-ra menő jel mintavételét állítja. Szinkron: egész arányú átalakítás a forrás családján belül (44,1 → 88,2 / 176,4 kHz; 48 → 96 / 192 kHz).</div>
+                <label class="ao-row ao-stack"><span data-i18n="ups.rule">Szabály</span>
+                  <!-- Az értékek (0–4) a mentett upsampleRule számai: a sorrend és a nevek változtak, a számok nem -->
+                  <select id="upsRule" class="mini-select" style="flex:0 0 auto;" onchange="upsOnRuleChange()">
                     <option value="0" data-i18n="ups.ruleOff">Kikapcsolva</option>
-                    <option value="1" data-i18n="ups.ruleDouble">×2</option>
-                    <option value="2" data-i18n="ups.rulePow2">Legnagyobb ×2ⁿ</option>
-                    <option value="3" data-i18n="ups.ruleMax">Kimenet maximuma</option>
+                    <option value="2" data-i18n="ups.ruleSync">Szinkron: a DAC legnagyobb azonos családú rátája (ajánlott)</option>
+                    <option value="1" data-i18n="ups.ruleDoubleSync">×2 (szinkron)</option>
+                    <option value="3" data-i18n="ups.ruleDacMax">DAC maximuma (nem mindig szinkron)</option>
                     <option value="4" data-i18n="ups.ruleCustom">Egyéni táblázat</option>
                   </select>
                 </label>
+                <div id="upsSyncWarn" class="ao-hint ao-hint-flush ups-warn" hidden></div>
                 <label class="ao-row"><span data-i18n="ups.downEngine">Lefelé alakítás</span>
                   <select id="upsDownEngine" class="mini-select" onchange="upsFillCustomSelects(); aoSend()">
                     <option value="-1" data-i18n="ups.downSystem">Rendszer (eddigi)</option>
@@ -5246,7 +5260,7 @@ var qrcode = function() {
                       <button type="button" id="upsPreset4" class="adw-btn" style="flex:1; font-size:11px; padding:4px 6px;" onclick="upsSelectPreset(4)" data-i18n="ups.presetReference" data-i18n-title="ups.presetReferenceHint" title="99,7% sávszélesség, 32 bites pontosság, lineáris fázis. A legpontosabb, de a legtöbb számítást igényli.">Referencia</button>
                     </div>
                   </div>
-                  <label class="ao-row" style="margin-top:4px;"><span data-i18n="ups.maxRate">Legnagyobb célmintavétel</span>
+                  <label class="ao-row" style="margin-top:4px;"><span data-i18n="ups.maxRateCap">Felső korlát (a DAC maximumán belül)</span>
                     <select id="upsMaxRate" class="mini-select" onchange="aoSend()">
                       <option value="0" data-i18n="ups.maxRateNone">Nincs korlát</option>
                       <option value="88200">88,2 kHz</option>
@@ -5257,6 +5271,7 @@ var qrcode = function() {
                       <option value="384000">384 kHz</option>
                     </select>
                   </label>
+                  <div class="ao-hint ao-hint-flush" data-i18n="ups.maxRateHint">A szabály ennél nagyobb rátát nem választ. A DSP-lánc legfeljebb 384 kHz-en dolgozik, fölötte feldolgozás nélkül engedi át a hangot.</div>
                   <label class="ao-row" style="margin-top:4px;"><span data-i18n="ups.headroom">Fejtér</span>
                     <select id="upsHeadroom" class="mini-select" onchange="aoSend()">
                       <option value="0">0 dB</option>
@@ -5304,6 +5319,26 @@ var qrcode = function() {
                   </details>
                 </div>
                 <div id="upsStatus" class="ao-path" style="margin-top:6px;"></div>
+                </div>
+                <!-- B) Felmintavételezés feldolgozáshoz (DSP): a kimenet rátáját nem változtatja -->
+                <div class="rate-sec" id="upsDspSection">
+                  <div class="sink-sec-title" style="margin:0 0 2px 0;" data-i18n="ups.dspTitle">Felmintavételezés feldolgozáshoz (DSP)</div>
+                  <div class="ao-hint ao-hint-flush" data-i18n="ups.dspHint">Nem változtatja a kimenet (DAC) rátáját: csak azt, hogy a feldolgozás milyen rátán számol.</div>
+                  <!-- A teljes DSP-lánc feldolgozási rátája (PR #2: a #procRateBlock ide kerül; amíg nincs, az alábbi sor mutatja, hol fut a lánc) -->
+                  <div id="upsProcSlot">
+                    <div class="ao-row" id="upsDspRateRow"><span data-i18n="ups.dspRate">Feldolgozási ráta</span><span id="upsDspRateNow" style="flex:0 1 auto;"></span></div>
+                  </div>
+                  <label class="ao-row"><span data-i18n="ups.decrampLabel">EQ belső túlmintavételezése (Decramp)</span>
+                    <select id="upsDecramp" class="mini-select" onchange="upsOnDecrampChange(this.value)">
+                      <option value="0">Off</option>
+                      <option value="1">x2</option>
+                      <option value="2">x3</option>
+                      <option value="3">x4</option>
+                    </select>
+                  </label>
+                  <div class="ao-hint ao-hint-flush" data-i18n="ups.decrampHint">Csak az EQ számol belül magasabb rátán (44,1 kHz-hez viszonyítva), a kimenet nem változik. Ugyanaz a beállítás, mint az EQ-sávban.</div>
+                  <div id="upsDecrampEff" class="ao-hint ao-hint-flush" hidden></div>
+                </div>
               </div>
               </section>
               <section class="dev-pane" id="devPane-general" data-pane="general" role="tabpanel" aria-labelledby="devTab-general" hidden>
@@ -5360,11 +5395,11 @@ var qrcode = function() {
           </div>
           <div class="ups-help-sec">
             <div class="ups-help-h" data-i18n="ups.infoNeedH">Kell-e és hallható-e a különbség?</div>
-            <p class="ups-help-p" data-i18n="ups.infoNeedP">Nem kötelező – ezért alapból ki van kapcsolva. A zenéből nem hoz létre új részleteket, hanem a DAC beépített, egyszerűbb szűrője helyett a számítógépen végez sokkal pontosabb szűrést. Főleg régebbi vagy NOS/R2R DAC-okon és 44,1 kHz-es felvételeknél lehet hallható; modern delta-szigma DAC-okon gyakran alig vagy egyáltalán nem. Próbáld ki füllel: ha nem hallasz előnyt, kapcsold ki.</p>
+            <p class="ups-help-p" data-i18n="ups.infoNeedP">Nem kötelező. A zenéből nem hoz létre új részleteket, hanem a DAC beépített, egyszerűbb szűrője helyett a számítógépen végez sokkal pontosabb szűrést. Új telepítésnél a szinkron szabály az alapértelmezés; „Kikapcsolva” a lejátszás bitpontos. Főleg régebbi vagy NOS/R2R DAC-okon és 44,1 kHz-es felvételeknél lehet hallható; modern delta-szigma DAC-okon gyakran alig vagy egyáltalán nem. Próbáld ki füllel: ha nem hallasz előnyt, kapcsold ki.</p>
           </div>
           <div class="ups-help-sec">
             <div class="ups-help-h" data-i18n="ups.infoRateH">Meddig érdemes felskálázni?</div>
-            <p class="ups-help-p" data-i18n="ups.infoRateP">Nem kell 384 kHz-ig menni: már a ×2 (88,2/96 kHz) vagy a „Kimenet maximuma” (pl. 96 kHz-es DAC-nál 96 kHz) elvégzi a lényegi szűrést, alacsony CPU-terheléssel.</p>
+            <p class="ups-help-p" data-i18n="ups.infoRateP">Nem kell 384 kHz-ig menni: már a ×2 (88,2/96 kHz) elvégzi a lényegi szűrést, alacsony CPU-terheléssel. A szinkron (egész arányú) cél ajánlott: 96 kHz-es DAC-on a 44,1 kHz-es anyag 88,2 kHz-re megy, nem 96-ra. A „DAC maximuma” a legnagyobb rátát akkor is választja, ha az nem szinkron.</p>
           </div>
           <div class="ups-help-sec">
             <div class="ups-help-h" data-i18n="ups.infoEngH">Melyik motort válasszam?</div>
@@ -9809,6 +9844,10 @@ function applyDecrampUi(v) {
   currentDecramp = Math.max(0, Math.min(3, v | 0));
   const sel = document.getElementById("selectDecramp");
   if (sel) sel.value = String(currentDecramp);
+  // ugyanez a beállítás a Mintavételezés fül „Felmintavételezés feldolgozáshoz (DSP)” szekciójában is
+  const sel2 = document.getElementById("upsDecramp");
+  if (sel2) sel2.value = String(currentDecramp);
+  if (typeof upsRenderChain === "function") upsRenderChain();
 }
 document.getElementById("selectEqMode").onchange = (e) => {
   applyEqModeUi(parseInt(e.target.value, 10));
@@ -10920,14 +10959,18 @@ function upsApplyOptions(o, cp) {
     const sel = document.getElementById("upsCust" + s);
     if (sel) sel.value = String(cust[String(s)] || s);
   }
+  upsUpdateSyncUi();
 }
 
 function upsOnRuleChange() {
   const rule = parseInt(document.getElementById("upsRule").value, 10) || 0;
   document.getElementById("upsSettingsWrap").hidden = rule === 0;
   document.getElementById("upsCustomWrap").hidden = rule !== 4;
+  upsUpdateSyncUi();
   aoSend();
 }
+// Az egyéni táblázat bármely sorának változása: a nem szinkron sorok jelölése és a figyelmeztetés frissül
+document.getElementById("upsCustomWrap").addEventListener("change", () => upsUpdateSyncUi());
 
 function upsUpdateEngineUi(eng) {
   const isFft = eng === 1 || eng === 2;
@@ -11093,6 +11136,141 @@ function upsRenderStatus() {
     if (la.coreApplied >= 0) parts.push(`<span>${t("ups.statusCore", { n: la.coreApplied + 1 })}</span>`);
   }
   el.innerHTML = parts.join("<br>");
+  upsRenderChain();
+  upsUpdateSyncUi();
+}
+
+/* ===== A hang útja és a szinkron (egész arányú) átalakítás jelzése ===== */
+/** Szinkron-e az átalakítás: felfelé a cél a forrás egész többszöröse, lefelé a forrás a célé (azonos család). */
+function upsIsSync(src, dst) {
+  return src > 0 && dst > 0 && (dst >= src ? dst % src === 0 : src % dst === 0);
+}
+/** Az arány kiírva: egész számnál „2”, különben két tizedesre („2,18”). */
+function upsRatioText(src, dst) {
+  const k = dst / src;
+  return Number.isInteger(k) ? String(k) : fmtNum(Math.round(k * 100) / 100, 2);
+}
+/** A legnagyobb szinkron cél (forrás · 2ⁿ, n ≥ 1) a megadott ráta alatt vagy azon; 0, ha nincs ilyen. */
+function upsSyncBelow(src, cap) {
+  let best = 0;
+  for (let m = 2; m <= 16 && src * m <= cap; m *= 2) best = src * m;
+  return best;
+}
+/** Az EQ Decramp tényleges szorzója a feldolgozás rátáján (ugyanaz, mint az ee_dsp_lsp.cpp Equalizer::decrampFactor). */
+function upsDecrampFactor(decramp, rate) {
+  if (!(rate > 0)) return 1;
+  const base = [1, 2, 3, 4, 6, 8][decramp] || 1;
+  const e = Math.ceil(Math.fround(base * Math.fround(44100 / rate)));
+  if (e <= 1) return 1;
+  if (e === 5 || e === 7) return e + 1;
+  return [2, 3, 4, 6, 8].includes(e) ? e : 8;
+}
+
+/**
+ * Egy út (a beépített lejátszó vagy a „Minden hang”) egy sorban: forrás → DSP → DAC, a szinkron / nem szinkron
+ * jelzéssel. src: a forrás rátája, out: az átalakító kimenete (erre a rátára megy a DAC-ra), dsp: a lánc rátája,
+ * dac: a DAC ténylegesen futó rátája (0: ismeretlen), mid: „szűrő a DAC rátáján” köztes rátája (0: nincs).
+ */
+function upsChainLine(label, src, out, dsp, dac, mid, eqFactor) {
+  const kHz = r => `<b>${aoKhz(r)}</b>`;
+  let s = `${label}: ${t("ups.chainSrc")} ${kHz(src)}`;
+  if (mid > 0) s += ` → ${t("ups.chainFilter")} ${kHz(mid)}`;
+  s += ` → ${t("ups.chainDsp")} ${kHz(dsp)}`;
+  if (eqFactor > 1) s += ` (${t("ups.chainEq", { n: eqFactor })})`;
+  if (dsp !== out) s += ` → ${kHz(out)}`;
+  const dacRate = dac > 0 ? dac : out;
+  s += ` → ${t("ups.chainDac")} ` + (dacRate !== out ? `<span class="warn">${kHz(dacRate)}</span>` : kHz(dacRate));
+  if (out === src && !(mid > 0)) s += ` · ${t("ups.chainSame")}`;
+  else if (out !== src && upsIsSync(src, out)) s += ` · <span class="ok">${t("ups.chainSync", { k: upsRatioText(src, out) })}</span>`;
+  else if (out !== src) s += ` · <span class="warn">${t("ups.chainAsync", { k: upsRatioText(src, out) })}</span>`;
+  return s;
+}
+
+/** A hang útja (a Mintavételezés fül teteje), a feldolgozás rátája és a Decramp tényleges szorzója. */
+function upsRenderChain() {
+  const el = document.getElementById("rateChain");
+  if (!el) return;
+  const st = engineStatus || {};
+  const u = st.upsample, lu = st.liveUpsample;
+  const playerRate = st.path && st.path.playerRate;
+  const lines = [];
+  let dspRate = 0, eqFactor = 1;
+  if (u && playerRate > 0) {
+    const src = u.srcRate || playerRate;
+    const filterOnly = !!(u.active && u.reason === "filter_only");
+    const out = u.active && !filterOnly && u.targetRate > 0 ? u.targetRate : src;
+    const dsp = u.procRatio > 1 && u.procRate > 0 ? u.procRate : out;   // a feldolgozási ráta (PR #2), ha van
+    eqFactor = typeof u.decrampFactor === "number" ? u.decrampFactor : upsDecrampFactor(currentDecramp, dsp);
+    dspRate = dsp;
+    lines.push(upsChainLine(t("dev.tabPlayer"), src, out, dsp, u.actualDacRate || 0, filterOnly ? src * 2 : 0, eqFactor));
+  }
+  if (lu && lu.active && lu.srcRate > 0) {
+    const out = lu.actualDacRate || lu.targetRate || lu.srcRate;
+    const dsp = lu.procRatio > 1 && lu.procRate > 0 ? lu.procRate : out;
+    const f = upsDecrampFactor(currentDecramp, dsp);
+    if (!dspRate) { dspRate = dsp; eqFactor = f; }
+    lines.push(upsChainLine(t("ups.chainLive"), lu.srcRate, out, dsp, 0, 0, f));
+  }
+  el.innerHTML = lines.length ? lines.join("<br>") : `<span>${t("ups.chainIdle")}</span>`;
+
+  // B) Feldolgozás: hol fut a lánc (amíg nincs külön feldolgozási ráta, a kimenet rátáján) és a Decramp
+  const row = document.getElementById("upsDspRateRow");
+  const now = document.getElementById("upsDspRateNow");
+  if (row) row.hidden = !!document.getElementById("procRateBlock");
+  if (now) now.textContent = t("ups.dspRateOut") + (dspRate ? ` (${aoKhz(dspRate)})` : "");
+  const eff = document.getElementById("upsDecrampEff");
+  if (eff) {
+    eff.hidden = !(dspRate > 0 && currentDecramp > 0);
+    if (!eff.hidden) eff.textContent = t("ups.decrampEff", { rate: aoKhz(dspRate), n: eqFactor, inner: aoKhz(dspRate * eqFactor) });
+  }
+}
+
+/** A nem szinkron cél figyelmeztetése (a döntés a felhasználóé) és az egyéni táblázat nem szinkron sorainak jelölése. */
+function upsUpdateSyncUi() {
+  const warn = document.getElementById("upsSyncWarn");
+  const ruleEl = document.getElementById("upsRule");
+  if (!warn || !ruleEl) return;
+  const rule = parseInt(ruleEl.value, 10) || 0;
+  let anyAsync = false;
+  for (const s of UPS_SRCS) {
+    const sel = document.getElementById("upsCust" + s);
+    if (!sel) continue;
+    const d = parseInt(sel.value, 10) || s;
+    const async = d !== s && !upsIsSync(s, d);
+    const rowEl = sel.closest("label");
+    if (rowEl) rowEl.classList.toggle("ups-cust-async", async);
+    if (async && rule === 4) anyAsync = true;
+  }
+  const st = engineStatus || {};
+  const u = st.upsample, lu = st.liveUpsample;
+  // Ami most ténylegesen szól: a lejátszó, különben a „Minden hang”
+  let cur = null;
+  if (u && st.path && st.path.playerRate > 0 && u.active && u.reason !== "filter_only" && u.srcRate > 0 && u.targetRate > 0)
+    cur = { src: u.srcRate, dst: u.targetRate };
+  else if (lu && lu.active && lu.ownEngine && lu.srcRate > 0 && lu.targetRate > 0)
+    cur = { src: lu.srcRate, dst: lu.targetRate };
+  let html = "";
+  if (rule !== 0 && cur && cur.dst !== cur.src && !upsIsSync(cur.src, cur.dst)) {
+    const sync = upsSyncBelow(cur.src, Math.max(cur.dst, cur.src));
+    const p = { src: aoKhz(cur.src), dst: aoKhz(cur.dst), k: upsRatioText(cur.src, cur.dst), sync: aoKhz(sync) };
+    html = t(sync > 0 && cur.dst > cur.src ? "ups.syncWarnNow" : "ups.syncWarnNowNone", p);
+  } else if (rule === 3) {
+    html = t("ups.syncWarnRule");
+  } else if (rule === 4 && anyAsync) {
+    html = t("ups.syncWarnCustom");
+  } else if ((rule === 1 || rule === 2) && u && st.path && st.path.playerRate > 0 && u.srcRate > 0 && u.srcRate <= 192000 &&
+             (u.reason === "dac_unsupported" || (u.active && u.reason === "filter_only"))) {
+    html = t("ups.syncNone", { src: aoKhz(u.srcRate), dbl: aoKhz(u.srcRate * 2) });
+  }
+  warn.textContent = html;
+  warn.hidden = !html;
+}
+
+/** A DSP-szekció Decramp-választója: ugyanaz a beállítás, mint az EQ-sávban (a kettő együtt mozog). */
+function upsOnDecrampChange(v) {
+  applyDecrampUi(parseInt(v, 10) || 0);
+  sendCurveMsg({ type: "set_decramp", val: currentDecramp });
+  drawEq({ suppressAutosave: true });
 }
 
 /* ===== Nagy felbontás: DSP-korlát jelzés és terhelés-tanácsadó ===== */

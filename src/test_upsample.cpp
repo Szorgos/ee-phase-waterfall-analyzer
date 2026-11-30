@@ -988,6 +988,61 @@ static void testFilterOnlyEngine() {
     }
 }
 
+/**
+ * SY: az új telepítés alapértéke a szinkron (egész arányú) kimeneti felmintavételezés; a struktúra alapértéke és a
+ * mentett beállítások nem változnak (a régi audio.json, a részleges üzenet és a kikapcsolt mentés viselkedése marad).
+ */
+static void testSyncDefaults() {
+    namespace ao = ee_analyzer::audioopt;
+    namespace js = ee_analyzer::json;
+    using ee_analyzer::UpsampleEngine;
+    std::printf("[SY] Új telepítés: szinkron alapérték, a mentett beállítások változatlanok\n");
+
+    const ao::AudioOptions d = ao::newInstallDefaults();
+    CHECK(d.upsampleRule == ao::UpsampleRule::PowerOfTwo, "SY1: új telepítésnél a szabály a szinkron (PowerOfTwo)");
+    CHECK(d.upsampleMaxRate == ao::kMaxDspRate, "SY1: a felső korlát a DSP-lánc legnagyobb rátája (%u Hz)", d.upsampleMaxRate);
+    ao::AudioOptions san = d;
+    ao::sanitize(san);
+    CHECK(san == d, "SY1: az alapérték érvényes (a sanitize nem változtat rajta)");
+    CHECK(ao::AudioOptions{}.upsampleRule == ao::UpsampleRule::Off, "SY2: a struktúra alapértéke Ki marad (mentett / részleges beállítás)");
+
+    // A kért élő eset: 96 kHz-es DAC (88,2-t is tud) → 44,1 kHz-es forrás 88,2 kHz-re, nem 96-ra
+    const std::vector<uint32_t> dac96{ 44100, 48000, 88200, 96000 };
+    const std::map<uint32_t, uint32_t> none;
+    auto pick = [&](uint32_t src, const std::vector<uint32_t>& dac, const ao::AudioOptions& o) {
+        return UpsampleEngine::selectTargetRate(src, o.upsampleRule, dac, o.upsampleCustom, false, false, nullptr,
+                                                o.upsampleMaxRate, o.downsampleEngine >= 0);
+    };
+    CHECK(pick(44100, dac96, d) == 88200, "SY3: 96 kHz-es DAC, 44,1 kHz → %u Hz (elvárt 88 200)", pick(44100, dac96, d));
+    CHECK(pick(48000, dac96, d) == 96000, "SY3: 96 kHz-es DAC, 48 kHz → %u Hz (elvárt 96 000)", pick(48000, dac96, d));
+    CHECK(pick(96000, dac96, d) == 96000, "SY3: 96 kHz-es DAC, 96 kHz → változatlan");
+    // A „DAC maximuma” (MaxOutput) továbbra is választható, és nem szinkron célt ad
+    ao::AudioOptions mx = d;
+    mx.upsampleRule = ao::UpsampleRule::MaxOutput;
+    CHECK(pick(44100, dac96, mx) == 96000, "SY4: „DAC maximuma”: 44,1 kHz → 96 kHz (a felhasználó döntése)");
+    // 96 kHz-et tudó, de 88,2-t nem tudó DAC: a szinkron szabály nem alakít (a felület ezt jelzi)
+    const std::vector<uint32_t> dacNo882{ 44100, 48000, 96000 };
+    CHECK(pick(44100, dacNo882, d) == 44100, "SY5: 88,2 kHz nélküli DAC: a szinkron szabály nem alakít 44,1 kHz-ről");
+    // 768 kHz-es DAC: a felső korlát miatt a DSP-lánc rátáján belül marad (44,1 → 352,8 kHz, 48 → 384 kHz)
+    const std::vector<uint32_t> dac768{ 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000 };
+    CHECK(pick(44100, dac768, d) == 352800 && pick(48000, dac768, d) == 384000,
+          "SY6: 768 kHz-es DAC: 44,1 → %u Hz, 48 → %u Hz (a DSP-lánc 384 kHz-es határán belül)",
+          pick(44100, dac768, d), pick(48000, dac768, d));
+
+    // Régi mentés: a benne lévő szabály marad (Ki, egyéni táblázat), és a mező nélküli üzenet nem írja felül az alapot
+    // (minden beolvasás saját Value-ba: a parse egy már kitöltött objektumhoz hozzáírna)
+    js::Value vOff, vCust, vPart, vRt;
+    CHECK(js::parse("{\"upsampleRule\":0}", vOff) && ao::fromJson(vOff).upsampleRule == ao::UpsampleRule::Off,
+          "SY7: mentett „Ki” beolvasva Ki marad");
+    CHECK(js::parse("{\"upsampleRule\":4,\"upsampleCustom\":{\"44100\":88200}}", vCust) &&
+          ao::fromJson(vCust).upsampleRule == ao::UpsampleRule::Custom && ao::fromJson(vCust).upsampleCustom.at(44100) == 88200,
+          "SY7: mentett egyéni táblázat (44,1 → 88,2) változatlan");
+    CHECK(js::parse("{\"buffer\":256}", vPart) && ao::fromJson(vPart, d).upsampleRule == ao::UpsampleRule::PowerOfTwo &&
+          ao::fromJson(vPart).upsampleRule == ao::UpsampleRule::Off,
+          "SY7: a szabály nélküli részleges üzenet az alapot megtartja");
+    CHECK(js::parse(ao::toJson(d), vRt) && ao::fromJson(vRt) == d, "SY8: az új alapérték JSON-ba írva és visszaolvasva azonos");
+}
+
 template <class EngT = ee_analyzer::UpsampleEngine>
 static void testUpsampleDspSuite() {
     testK2RulesMatrix();
@@ -1018,6 +1073,7 @@ int main() {
     testUpsampleDspSuite<ee_analyzer::UpsampleEngine>();
     testK13LiveUpsample();
     testFilterOnlyEngine();
+    testSyncDefaults();
 
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
