@@ -179,6 +179,16 @@ ConvKernel prepareConvKernel(const std::vector<float>& left, const std::vector<f
         }
         k.left.resize(n);
         k.right.resize(n);
+        // A jel-újramintavételező a minták amplitúdóját tartja meg, nem a szűrő erősítését: N-szeres rátán egy
+        // impulzusból N minta hosszú csúcs lesz, a DC-erősítés (a minták összege) N-szeresére nő (48 -> 192 kHz:
+        // +12 dB). Az IR frekvenciamenete akkor marad azonos, ha a mintákat az arány reciprokával skálázzuk.
+        const float scale = static_cast<float>(static_cast<double>(irRate) / static_cast<double>(targetRate));
+        for (float& v : k.left) v *= scale;
+        for (float& v : k.right) v *= scale;
+        if (k.isTrueStereo()) {
+            for (float& v : k.lr) v *= scale;
+            for (float& v : k.rl) v *= scale;
+        }
     }
     if (!k.valid()) return k;
 

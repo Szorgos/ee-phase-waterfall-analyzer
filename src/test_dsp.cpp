@@ -294,6 +294,18 @@ static void testConvolver() {
     ee::ConvKernel kr = ee::prepareConvKernel(hl, {}, 44100, 48000, 100, false);
     CHECK(kr.rate == 48000 && kr.left.size() > 5300 && kr.left == kr.right, "44,1 -> 48 kHz (SpeexDSP), monó -> sztereó: %zu minta",
           kr.left.size());
+    // Újramintavételezett IR: a frekvenciamenet (DC-erősítés = a minták összege) nem változhat. 0,5-ös impulzus
+    // (−6 dB) 48 -> 192 kHz-en régen 2,0 lett (+6 dB), 44,1 -> 48 kHz-en +0,7 dB-lel hangosabb.
+    {
+        std::vector<float> d(256, 0.0f);
+        d[0] = 0.5f;
+        for (uint32_t to : { 44100u, 96000u, 192000u, 352800u }) {
+            ee::ConvKernel kx = ee::prepareConvKernel(d, d, 48000, to, 100, false);
+            double dc = 0;
+            for (float v : kx.left) dc += v;
+            CHECK(kx.rate == to && std::abs(dc - 0.5) < 0.01, "48 -> %u Hz: a 0,5-ös impulzus DC-erősítése %.4f (elvárt 0,5)", to, dc);
+        }
+    }
 
     const size_t N = 24000;
     std::vector<float> xl(N), xr(N);
