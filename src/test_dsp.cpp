@@ -276,6 +276,21 @@ static void testConvolver() {
     double pl = 0, pr = 0;
     for (size_t i = 0; i < ka.left.size(); ++i) { pl += ka.left[i] * ka.left[i]; pr += ka.right[i] * ka.right[i]; }
     CHECK(std::abs(std::max(pl, pr) - 1.0) < 1e-3 || std::max(pl, pr) < 1.0, "autogain: legnagyobb energia %.3f", std::max(pl, pr));
+    // Autogain: minimum fázisú basszusemelés (fejhallgató-korrekció jellegű IR) sem emelhet 0 dB fölé.
+    // h = egységimpulzus + lassan lecsengő pozitív farok: időbeli csúcs 1, DC-erősítés ~ +16 dB.
+    {
+        std::vector<float> hb(20000, 0.0f);
+        hb[0] = 1.0f;
+        for (size_t i = 1; i < hb.size(); ++i) hb[i] = 0.003f * std::exp(-static_cast<float>(i) / 2000.0f);
+        ee::ConvKernel kb = ee::prepareConvKernel(hb, hb, 48000, 48000, 100, true);
+        double dc = 0;
+        for (float v : kb.left) dc += v;
+        CHECK(kb.valid() && dc <= 1.001 && dc > 0.98, "autogain: basszusemelő IR DC-erősítése %.4f (legfeljebb 0 dB)", dc);
+        std::vector<float> d(512, 0.0f);
+        d[0] = 1.0f;
+        ee::ConvKernel kd = ee::prepareConvKernel(d, d, 48000, 48000, 100, true);
+        CHECK(std::abs(kd.left[0] - 1.0f) < 1e-4f, "autogain: sima egységimpulzus nem halkul (%.4f)", kd.left[0]);
+    }
     ee::ConvKernel kr = ee::prepareConvKernel(hl, {}, 44100, 48000, 100, false);
     CHECK(kr.rate == 48000 && kr.left.size() > 5300 && kr.left == kr.right, "44,1 -> 48 kHz (SpeexDSP), monó -> sztereó: %zu minta",
           kr.left.size());

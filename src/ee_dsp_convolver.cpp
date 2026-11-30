@@ -22,6 +22,7 @@
 #include <pthread.h>
 #include <sched.h>
 
+#include <fftw3.h>
 #include <speex/speex_resampler.h>
 #include "zita-convolver/zita-convolver.h"
 
@@ -93,6 +94,55 @@ struct Fifo {
         for (size_t i = 0; i < n && size > 0; ++i) { p[i] = buf[head]; head = (head + 1) % buf.size(); --size; }
     }
 };
+
+/**
+ * A kernel legnagyobb erősítése a frekvenciatartományban (lineáris), kimenetenként a legrosszabb esettel:
+ * bal kimenet |LL(f)| + |RL(f)|, jobb kimenet |RR(f)| + |LR(f)| (true stereo nélkül csak |LL| ill. |RR|).
+ * Kétszeres nullakitöltés (legalább 16384 pont): sima EQ-görbéknél a mintavételezett spektrum csúcsa pontos.
+ */
+float maxSpectralGain(const ConvKernel& k) {
+    const size_t n = k.left.size();
+    if (n == 0) return 0.0f;
+    size_t N = 16384;
+    while (N < 2 * n) N <<= 1;
+    const size_t bins = N / 2 + 1;
+    float* in = fftwf_alloc_real(N);
+    fftwf_complex* out = fftwf_alloc_complex(bins);
+    if (!in || !out) {
+        if (in) fftwf_free(in);
+        if (out) fftwf_free(out);
+        return 0.0f;
+    }
+    fftwf_plan plan;
+    {
+        std::lock_guard<std::mutex> lk(fftwLock());
+        plan = fftwf_plan_dft_r2c_1d(static_cast<int>(N), in, out, FFTW_ESTIMATE);
+    }
+    std::vector<float> magL(bins, 0.0f), magR(bins, 0.0f);
+    auto accumulate = [&](const std::vector<float>& h, std::vector<float>& mag) {
+        std::fill(in, in + N, 0.0f);
+        std::copy(h.begin(), h.begin() + static_cast<std::ptrdiff_t>(std::min(h.size(), N)), in);
+        fftwf_execute(plan);
+        for (size_t b = 0; b < bins; ++b) mag[b] += std::hypot(out[b][0], out[b][1]);
+    };
+    if (plan) {
+        accumulate(k.left, magL);
+        accumulate(k.right, magR);
+        if (k.isTrueStereo()) {
+            accumulate(k.rl, magL);   // jobb bemenet -> bal kimenet
+            accumulate(k.lr, magR);   // bal bemenet -> jobb kimenet
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lk(fftwLock());
+        if (plan) fftwf_destroy_plan(plan);
+    }
+    fftwf_free(in);
+    fftwf_free(out);
+    float g = 0.0f;
+    for (size_t b = 0; b < bins; ++b) g = std::max({ g, magL[b], magR[b] });
+    return g;
+}
 
 } // namespace
 
@@ -177,6 +227,19 @@ ConvKernel prepareConvKernel(const std::vector<float>& left, const std::vector<f
             if (k.isTrueStereo()) {
                 k.lr[i] *= gain;
                 k.rl[i] *= gain;
+            }
+        }
+        // A fenti csúcs- és energia-normalizálás (EasyEffects) nem zárja ki a 0 dB feletti kiemelést: egy minimum
+        // fázisú fejhallgató-korrekció basszusemelése (+5…+10 dB) megmarad, és teljes kivezérlésnél a kimenet vág.
+        // Ha a frekvenciamenet bárhol 0 dB fölé emel, az egész kernelt annyival csillapítjuk (hangosabb sosem lesz).
+        const float spec = maxSpectralGain(k);
+        if (spec > 1.0f) {
+            const float g = 1.0f / spec;
+            for (float& v : k.left) v *= g;
+            for (float& v : k.right) v *= g;
+            if (k.isTrueStereo()) {
+                for (float& v : k.lr) v *= g;
+                for (float& v : k.rl) v *= g;
             }
         }
     }
