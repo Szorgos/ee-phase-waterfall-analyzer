@@ -997,6 +997,18 @@ int main(int argc, char** argv) {
     // a gépen futó lejátszót (SMTC).
     // Kizárólagos módban (Hangkimenet, haladó) a lejátszó egyedül használja az eszközt: az APO kimarad, a lánc a motorban fut.
     player::FilePlayer filePlayer(std::move(playerOutOwned));
+    // A felületen választott kimeneti eszköz (Eszköz panel, %APPDATA%\Aqulify\output_device.txt): a beépített lejátszó
+    // és a rendszerhang-híd közös kimenete. Üres: a rendszer alapértelmezettje. (A híd előtt: utána szűnik meg.)
+    win::OutputSelection outputSel;
+    {
+        std::string id, name;
+        win::parseOutputSelectionDoc(readSmallFile(userFilePath(L"output_device.txt", false), 4096), id, name);
+        outputSel.set(id, name);
+        if (!id.empty()) {
+            std::cout << "[Kimenet] Mentett kimeneti eszköz: " << (name.empty() ? id : name) << ".\n";
+            outputSel.resolve(win::WasapiLoopback::listRenderEndpoints());   // ha nincs csatlakoztatva, ezt naplózza
+        }
+    }
     // Windows rendszerhang-felmintavételező híd (virtuális kábel -> saját motor -> WASAPI Exclusive / ASIO)
     win::WinLiveBridge winLiveBridge;
     uint64_t liveBridgeReadPos = 0;
@@ -1035,6 +1047,59 @@ int main(int argc, char** argv) {
         std::wstring id = winLiveBridge.currentOutputId();
         return id.empty() ? playerOut.wasapi().targetDeviceId() : id;
     });
+    // A beépített lejátszó céleszköze: a választott (ha csatlakoztatva van), különben amíg a Windows kimenete a kábelen
+    // áll, a híd megjegyzett valódi DAC-ja (különben a kábelbe, némán szólna), vagy üres = a rendszer alapértelmezettje
+    auto playerTargetId = [&]() -> std::wstring {
+        return win::effectiveOutputId(outputSel.resolve(win::WasapiLoopback::listRenderEndpoints()),
+                                      winLiveBridge.playerDeviceId());
+    };
+    // A felület kimenetválasztója (outputSinks + currentSink, mint Linuxon és macOS-en): legfeljebb 2 s-onként listázzuk
+    std::mutex sinkMutex;
+    std::string sinksJson = "[]", currentSink = win::kDefaultOutputSink;
+    std::chrono::steady_clock::time_point lastSinkQuery{};
+    auto refreshOutputSinks = [&]() {
+        const auto devices = win::WasapiLoopback::listRenderEndpoints();
+        outputSel.resolve(devices);   // naplózza, ha a választott eszközt kihúzták / visszadugták
+        std::string cur;
+        const std::string j = win::outputSinksJson(devices, outputSel.id(), winLiveBridge.playerDeviceId(), cur);
+        std::lock_guard<std::mutex> lk(sinkMutex);
+        sinksJson = j;
+        currentSink = cur;
+        lastSinkQuery = std::chrono::steady_clock::now();
+    };
+    auto outputSinkFields = [&]() -> std::string {
+        bool stale = false;
+        {
+            std::lock_guard<std::mutex> lk(sinkMutex);
+            stale = std::chrono::steady_clock::now() - lastSinkQuery > std::chrono::seconds(2);
+        }
+        if (stale) refreshOutputSinks();
+        std::lock_guard<std::mutex> lk(sinkMutex);
+        return ",\"currentSink\":\"" + audioopt::jsonStringBody(currentSink) + "\",\"outputSinks\":" + sinksJson;
+    };
+    cb.setOutputSink = [&](const std::string& target) {
+        const std::string id = target == win::kDefaultOutputSink ? std::string() : target;
+        const auto devices = win::WasapiLoopback::listRenderEndpoints();
+        const win::OutputChoice c = win::resolveOutputChoice(devices, id);
+        // Csak a listában szereplő valódi eszköz választható (a virtuális kábel a híd bemenete)
+        if (!id.empty() && c.id.empty()) {
+            std::cout << "[Kimenet] Ismeretlen vagy virtuális kimeneti eszköz, a választás kihagyva.\n";
+            return;
+        }
+        if (id == outputSel.id()) return;
+        outputSel.set(id, c.name);
+        outputSel.resolve(devices);
+        if (!writeFileAtomic(userFilePath(L"output_device.txt", true), win::serializeOutputSelection(id, c.name)))
+            std::cout << "[Kimenet] Figyelem: az output_device.txt nem írható.\n";
+        std::cout << "[Kimenet] Kimeneti eszköz: " << (id.empty() ? std::string("Rendszer alapértelmezett") : c.name)
+                  << " (beépített lejátszó és „Minden hang” híd)"
+                  << (playerOut.wantAsio() ? "; ASIO-kimenetnél a lejátszó és a híd az ASIO-meghajtón szól" : "") << ".\n";
+        winLiveBridge.outputSelectionChanged();
+        // A szóló (nem elengedett) szám azonnal átvált: a helyéről újranyílik az új eszközön (ASIO-nál nincs teendő)
+        playerOut.wasapi().setTargetDeviceId(win::effectiveOutputId(c, winLiveBridge.playerDeviceId()));
+        if (filePlayer.hasTrack() && !filePlayer.outputReleased() && !playerOut.wantAsio()) filePlayer.reopenOutput();
+        refreshOutputSinks();
+    };
     cb.setVolume = [&](double level, int mute) {
         const bool bridgeExcl = !filePlayer.isPlaying() && winLiveBridge.dspInEngine();
         const bool excl = playerOut.exclusiveActive() || bridgeExcl;
@@ -1168,7 +1233,7 @@ int main(int argc, char** argv) {
         return false;
     };
     cb.statusFields = [&]() {
-        std::string s = sources.statusFields() + updater.statusJson();
+        std::string s = sources.statusFields() + updater.statusJson() + outputSinkFields();
         const bool bridgeExcl = !filePlayer.isPlaying() && winLiveBridge.dspInEngine();
         const bool excl = playerOut.exclusiveActive();
         const bool dop = playerOut.dopActive() || filePlayer.isDopActive();
@@ -1244,10 +1309,10 @@ int main(int argc, char** argv) {
         radioCtl.cancelPendingIfExternal();
         mediaSession.pauseAllPlaying();
         // A rendszerhang-híd a lejátszó nyitása (vagy szünetből folytatása) előtt engedi el a DAC-ot: az eszköz nem
-        // nyílik meg kétszer, és a külső lejátszó már áll, így a híd csendben zár (nincs kattanás). Amíg a Windows
-        // kimenete a kábelen áll, a lejátszó a híd valódi DAC-jára szól (különben a kábelbe, némán).
+        // nyílik meg kétszer, és a külső lejátszó már áll, így a híd csendben zár (nincs kattanás). A lejátszó a választott
+        // kimenetre szól; választás nélkül, amíg a Windows kimenete a kábelen áll, a híd valódi DAC-jára.
         winLiveBridge.suspendForPlayer();
-        playerOut.wasapi().setTargetDeviceId(winLiveBridge.playerDeviceId());
+        playerOut.wasapi().setTargetDeviceId(playerTargetId());
     });
     // UPnP / DLNA lejátszó (upnp_bridge.hpp): a telefonos vezérlők (BubbleUPnP, mconnect, foobar2000, …) a beépített
     // lejátszón át, a teljes láncon (kizárólagos WASAPI / ASIO, DoP / natív DSD). Alapból ki (audio.json).
@@ -1331,7 +1396,8 @@ int main(int argc, char** argv) {
                                    userFilePath(L"system_audio_cable_capture_format.txt", true));
         // A híd csak a ténylegesen szóló helyi számnak enged; a szünetelő / véget ért szám a DAC megnyitása előtt
         // elengedi a kimenetét (a hely megmarad, a folytatás újranyitja)
-        winLiveBridge.start(&playerDsp, [&]() { return filePlayer.isPlaying(); },
+        winLiveBridge.setOutputSelection(&outputSel);
+        winLiveBridge.start(&playerDsp,[&]() { return filePlayer.isPlaying(); },
                             [&]() { return filePlayer.releaseOutput(); });
         playerOut.setExclusive(audioOpts.exclusive);
         playerOut.setAsio(audioOpts.asio, audioOpts.asioDriver);

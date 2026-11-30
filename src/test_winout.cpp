@@ -33,6 +33,7 @@
 #include "apo_detect.hpp"
 #include "wasapi_loopback.hpp"
 #include "win_live_bridge.hpp"
+#include "win_output_select.hpp"
 #include "watchdog.hpp"
 
 // A hangeszköz alapformátumának olvasója (1b, P3). A befagyasztott tesztcommitban még nincs meg: akkor a
@@ -867,6 +868,122 @@ int main() {
                         win::WasapiLoopback::renderEndpointHeldExclusively(d.id) ? "igen" : "nem",
                         rates.empty() ? "-" : rates.c_str());
         }
+    }
+
+    std::printf("\n[18] Kimeneti eszköz választó: a lista szűrése, a választás feloldása és mentése\n");
+    {
+        using win::WasapiEndpointInfo;
+        // Az élő teszt összeállítása: laptop hangszóró, a VB-Cable két lejátszó oldala és a HIFI DSD USB DAC. A
+        // virtuális jelzőt a névből számoljuk, ahogy a valódi eszközlista (listRenderEndpoints) is.
+        auto ep = [](const wchar_t* id, const char* idU, const char* name, bool def) {
+            return WasapiEndpointInfo{ id, idU, name, livebridge::isVirtualCableName(name), def };
+        };
+        const std::vector<WasapiEndpointInfo> devs = {
+            ep(L"{0.0.0.00000000}.{spk}", "{0.0.0.00000000}.{spk}", "Hangszórók (Realtek(R) Audio)", true),
+            ep(L"{0.0.0.00000000}.{vb2}", "{0.0.0.00000000}.{vb2}", "CABLE Input (VB-Audio Virtual Cable)", false),
+            ep(L"{0.0.0.00000000}.{vb16}", "{0.0.0.00000000}.{vb16}", "CABLE In 16ch (VB-Audio Virtual Cable)", false),
+            ep(L"{0.0.0.00000000}.{dac}", "{0.0.0.00000000}.{dac}", "Hangszórók (HIFI DSD)", false),
+        };
+        CHECK(devs[1].isVirtual && devs[2].isVirtual && !devs[3].isVirtual, "a CABLE Input és a CABLE In 16ch virtuális");
+        const auto sel = win::selectableOutputs(devs);
+        CHECK(sel.size() == 2 && sel[0]->name == "Hangszórók (Realtek(R) Audio)" && sel[1]->name == "Hangszórók (HIFI DSD)",
+              "választható kimenet: csak a hangszóró és a HIFI DSD (a kábel a híd bemenete)");
+
+        auto parseSinks = [](const std::string& j, json::Value& v) {
+            v = json::Value{};   // az elemző a meglévő tömbhöz fűzne
+            return json::parse(j, v) && v.type == json::Value::Type::Array;
+        };
+        auto field = [](const json::Value& e, const char* k) { return e.get(k) ? e.get(k)->stringOr("") : std::string(); };
+        auto active = [](const json::Value& e) { return e.get("active") && e.get("active")->type == json::Value::Type::Bool && e.get("active")->b; };
+
+        // Választás nélkül: első a „Rendszer alapértelmezett”, az aktív, és a hangszóró nevét viseli
+        std::string cur;
+        json::Value v;
+        const std::string j0 = win::outputSinksJson(devs, "", L"", cur);
+        CHECK(parseSinks(j0, v) && v.arr.size() == 3, "a lista: alapértelmezett + 2 valódi eszköz (%zu elem)", v.arr.size());
+        if (v.arr.size() == 3) {
+            CHECK(field(v.arr[0], "name") == "default" && field(v.arr[0], "kind") == "default" && active(v.arr[0]) &&
+                      field(v.arr[0], "desc") == "Hangszórók (Realtek(R) Audio)",
+                  "az első elem a „Rendszer alapértelmezett” (a Windows alapértelmezettjével), és az aktív");
+            CHECK(field(v.arr[2], "name") == "{0.0.0.00000000}.{dac}" && field(v.arr[2], "desc") == "Hangszórók (HIFI DSD)" &&
+                      !active(v.arr[2]),
+                  "a HIFI DSD a listában (azonosító + Windows-név)");
+            bool cable = false;
+            for (const auto& e : v.arr) cable = cable || field(e, "desc").find("CABLE") != std::string::npos;
+            CHECK(!cable, "a VB-Cable végpontok nincsenek a listában");
+        }
+        CHECK(cur == "default", "választás nélkül a currentSink: default");
+
+        // A HIFI DSD választva: ő az aktív, a currentSink az azonosítója
+        const std::string j1 = win::outputSinksJson(devs, "{0.0.0.00000000}.{dac}", L"", cur);
+        CHECK(parseSinks(j1, v) && v.arr.size() == 3 && !active(v.arr[0]) && active(v.arr[2]) && cur == "{0.0.0.00000000}.{dac}",
+              "a választott HIFI DSD az aktív elem, a currentSink az azonosítója");
+
+        // A híd a Windows kimenetét a kábelre állította: az alapértelmezett elem a híd valódi DAC-jának nevét mutatja
+        std::vector<WasapiEndpointInfo> engaged = devs;
+        engaged[0].isDefault = false;
+        engaged[2].isDefault = true;
+        CHECK(win::defaultOutputName(engaged, L"{0.0.0.00000000}.{dac}") == "Hangszórók (HIFI DSD)",
+              "a kábel az alapértelmezett: az „alapértelmezett” a híd valódi DAC-ja");
+        CHECK(win::defaultOutputName(engaged, L"").empty(), "a kábel az alapértelmezett, megjegyzett DAC nélkül: nincs név");
+
+        // A választás feloldása
+        const auto cOk = win::resolveOutputChoice(devs, "{0.0.0.00000000}.{dac}");
+        CHECK(cOk.id == L"{0.0.0.00000000}.{dac}" && cOk.name == "Hangszórók (HIFI DSD)" && !cOk.missing,
+              "a csatlakoztatott választott eszköz a cél");
+        const auto cDef = win::resolveOutputChoice(devs, "default");
+        CHECK(cDef.id.empty() && !cDef.missing, "„default”: a rendszer alapértelmezettje (nem hiányzó)");
+        std::vector<WasapiEndpointInfo> unplugged = devs;
+        unplugged.pop_back();   // a HIFI DSD-t kihúzták
+        const auto cGone = win::resolveOutputChoice(unplugged, "{0.0.0.00000000}.{dac}");
+        CHECK(cGone.id.empty() && cGone.missing, "kihúzott választott eszköz: vissza az alapértelmezettre (hiányzóként jelölve)");
+        const auto cCable = win::resolveOutputChoice(devs, "{0.0.0.00000000}.{vb16}");
+        CHECK(cCable.id.empty(), "a virtuális kábel nem lehet kimenet (visszacsatolás-védelem)");
+        const std::string jGone = win::outputSinksJson(unplugged, "{0.0.0.00000000}.{dac}", L"", cur);
+        CHECK(parseSinks(jGone, v) && v.arr.size() == 2 && active(v.arr[0]) && cur == "default",
+              "kihúzott választott eszköz: a listában az alapértelmezett az aktív");
+
+        // Tényleges cél: a választott; hiányzó vagy nincs választás esetén a híd megjegyzett DAC-ja, vagy az alapértelmezett
+        CHECK(win::effectiveOutputId(cOk, L"{0.0.0.00000000}.{spk}") == L"{0.0.0.00000000}.{dac}", "a választás elsőbbséget kap");
+        CHECK(win::effectiveOutputId(cGone, L"{0.0.0.00000000}.{spk}") == L"{0.0.0.00000000}.{spk}",
+              "hiányzó választás: a híd megjegyzett valódi eszköze");
+        CHECK(win::effectiveOutputId(cGone, L"").empty(), "hiányzó választás, híd nélkül: a rendszer alapértelmezettje");
+
+        // A „Minden hang” híd ugyanarra az eszközre szól: a választott HIFI DSD, nem a bekapcsolás előtti alapértelmezett
+        const auto pSel = win::chooseWinBridgeDevices(engaged, "", false, win::effectiveOutputId(cOk, L"{0.0.0.00000000}.{spk}"));
+        CHECK(pSel.ok && pSel.outputId == L"{0.0.0.00000000}.{dac}" && pSel.captureId == L"{0.0.0.00000000}.{vb2}",
+              "a híd kimenete a választott HIFI DSD (a megjegyzett laptop hangszóró helyett)");
+        const auto pGoneB = win::chooseWinBridgeDevices(unplugged, "", false, win::effectiveOutputId(cGone, L"{0.0.0.00000000}.{spk}"));
+        CHECK(pGoneB.ok && pGoneB.outputId == L"{0.0.0.00000000}.{spk}", "kihúzott választás: a híd a megjegyzett eszközre szól");
+        const auto pAsioSel = win::chooseWinBridgeDevices(engaged, "", true, win::effectiveOutputId(cOk, L""));
+        CHECK(pAsioSel.ok && pAsioSel.outputId.empty() && pAsioSel.outputName == "ASIO", "ASIO-nál a választás nem számít");
+
+        // A szálbiztos tároló: a hiányzó eszköz feloldása az alapértelmezettre, visszadugás után újra a választott
+        win::OutputSelection os;
+        os.set("{0.0.0.00000000}.{dac}", "Hangszórók (HIFI DSD)");
+        CHECK(os.resolve(unplugged).missing && os.resolve(unplugged).id.empty(), "OutputSelection: kihúzva -> alapértelmezett");
+        CHECK(os.resolve(devs).id == L"{0.0.0.00000000}.{dac}", "OutputSelection: visszadugva -> újra a HIFI DSD");
+        os.set("default", "bármi");
+        CHECK(os.id().empty() && os.name().empty() && !os.resolve(devs).missing, "OutputSelection: „default” = üres választás");
+
+        // Mentés és visszatöltés (újraindítás után is megmarad)
+        std::string id, name;
+        win::parseOutputSelectionDoc(win::serializeOutputSelection("{0.0.0.00000000}.{dac}", "Hangszórók (HIFI DSD)"), id, name);
+        CHECK(id == "{0.0.0.00000000}.{dac}" && name == "Hangszórók (HIFI DSD)", "a mentett választás visszaolvasva");
+        win::parseOutputSelectionDoc("{0.0.0.00000000}.{dac}\r\nHangszórók (HIFI DSD)\r\n", id, name);
+        CHECK(id == "{0.0.0.00000000}.{dac}" && name == "Hangszórók (HIFI DSD)", "CRLF sorvég is jó");
+        win::parseOutputSelectionDoc(win::serializeOutputSelection("", "x"), id, name);
+        CHECK(id.empty() && name.empty(), "az alapértelmezett mentése üres fájl");
+        win::parseOutputSelectionDoc("default\n", id, name);
+        CHECK(id.empty(), "„default” a fájlban: alapértelmezett");
+
+        // A gép valódi kimenetei (csak kiírás)
+        std::string realCur;
+        const auto realDevs = win::WasapiLoopback::listRenderEndpoints();
+        for (const auto* d : win::selectableOutputs(realDevs))
+            std::printf("         választható: %s%s\n", d->name.c_str(), d->isDefault ? " (alapértelmezett)" : "");
+        CHECK(parseSinks(win::outputSinksJson(realDevs, "", L"", realCur), v) && !v.arr.empty() && realCur == "default",
+              "a gép valódi eszközlistája érvényes JSON");
     }
 
     std::printf("\n%s (%d hiba, %d rendben)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail, g_ok);

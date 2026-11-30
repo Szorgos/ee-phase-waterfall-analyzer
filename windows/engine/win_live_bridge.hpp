@@ -42,6 +42,7 @@
 #include "wasapi_loopback.hpp"
 #include "win_cable_format.hpp"
 #include "win_default_device.hpp"
+#include "win_output_select.hpp"
 
 namespace ee_analyzer::win {
 
@@ -312,6 +313,24 @@ public:
         {
             std::lock_guard<std::mutex> lk(mu_);
             opts_ = o;
+            wake_ = true;
+            optsGen_++;
+        }
+        cv_.notify_all();
+    }
+
+    /**
+     * A felületen választott kimeneti eszköz (start() előtt; a motor élettartamáig él). Ha csatlakoztatva van, ez a
+     * híd kimenete; különben a megjegyzett valódi eszköz (amelyről a Windows kimenetét a kábelre állítottuk).
+     */
+    void setOutputSelection(OutputSelection* sel) {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!started_) outputSel_ = sel;
+    }
+    /** A választás változott: a figyelőszál azonnal újratervez (más eszköznél a DAC-kimenet újranyílik). */
+    void outputSelectionChanged() {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
             wake_ = true;
             optsGen_++;
         }
@@ -706,8 +725,11 @@ private:
             }
 
             const auto devices = WasapiLoopback::listRenderEndpoints();
-            WinBridgeDevicePlan plan =
-                chooseWinBridgeDevices(devices, o.systemCaptureDevice, o.asio, defState_.restoreId);
+            // A kimenet: a felületen választott eszköz (ha csatlakoztatva van), különben a megjegyzett valódi eszköz.
+            // ASIO-nál a választás nem számít (a híd az ASIO-meghajtón szól).
+            const OutputChoice choice = (outputSel_ && !o.asio) ? outputSel_->resolve(devices) : OutputChoice{};
+            WinBridgeDevicePlan plan = chooseWinBridgeDevices(devices, o.systemCaptureDevice, o.asio,
+                                                              effectiveOutputId(choice, defState_.restoreId));
             if (!plan.ok) {
                 teardownPipeline();
                 releaseDefault(devices);
@@ -957,6 +979,7 @@ private:
     }
 
     player::ExclusiveDsp* dsp_ = nullptr;
+    OutputSelection* outputSel_ = nullptr;   // a felületen választott kimenet (a motoré; nullptr: nincs választó)
     std::function<bool()> isPlayerActive_;   // szól-e a beépített lejátszó
     std::function<bool()> releasePlayer_;    // a nem szóló lejátszó engedje el a kimenetét (true: a DAC szabad)
     std::chrono::steady_clock::time_point lastPlayerPlaying_{};   // csak a figyelőszál
