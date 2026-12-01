@@ -4499,6 +4499,7 @@ var qrcode = function() {
   #btnEqBypassTab::before,
   #btnEqAutoFit::before,
   #btnMoToggle::before,
+  #btnWfOn::before,
   .adw-btn.selected::before {
     content: ""; width: 8px; height: 8px; border: none; border-radius: 50%; flex: 0 0 auto;
     background: #232730;
@@ -4516,7 +4517,9 @@ var qrcode = function() {
   :root[data-mode="light"] #btnEqAutoFit::before,
   :root[data-theme$="-light"] #btnEqAutoFit::before,
   :root[data-mode="light"] #btnMoToggle::before,
-  :root[data-theme$="-light"] #btnMoToggle::before {
+  :root[data-theme$="-light"] #btnMoToggle::before,
+  :root[data-mode="light"] #btnWfOn::before,
+  :root[data-theme$="-light"] #btnWfOn::before {
     background: rgba(15, 23, 42, 0.14);
     box-shadow: inset 0 1px 2px rgba(0,0,0,0.32), 0 0 0 1px rgba(15, 23, 42, 0.30);
   }
@@ -4526,6 +4529,7 @@ var qrcode = function() {
   #btnEqBypassTab.active::before,
   #btnEqAutoFit.active::before,
   #btnMoToggle.primary::before,
+  #btnWfOn.active::before,
   .adw-btn.selected::before {
     background:
       radial-gradient(circle at 32% 30%, rgba(255,255,255,0.72) 0 18%, var(--aq-led) 42%, color-mix(in srgb, var(--aq-led), #000 22%) 100%);
@@ -4545,6 +4549,8 @@ var qrcode = function() {
   :root[data-theme$="-light"] #btnEqAutoFit.active::before,
   :root[data-mode="light"] #btnMoToggle.primary::before,
   :root[data-theme$="-light"] #btnMoToggle.primary::before,
+  :root[data-mode="light"] #btnWfOn.active::before,
+  :root[data-theme$="-light"] #btnWfOn.active::before,
   :root[data-mode="light"] .adw-btn.selected::before,
   :root[data-theme$="-light"] .adw-btn.selected::before {
     background:
@@ -4557,7 +4563,16 @@ var qrcode = function() {
   .ab-seg .adw-btn::before,
   #btnEqBypassTab::before,
   #btnEqAutoFit::before,
-  #btnMoToggle::before { width: 8px; height: 8px; margin-inline-end: 2px; }
+  #btnMoToggle::before,
+  #btnWfOn::before { width: 8px; height: 8px; margin-inline-end: 2px; }
+
+  /* Rögzített szélességű BE/KI kapcsolók: állapotváltáskor (BE <-> KI) 0 px ugrálás */
+  #btnEqBypassTab { width: 96px; min-width: 96px; justify-content: center; font-variant-numeric: tabular-nums; }
+  #btnEqAutoFit { width: 78px; min-width: 78px; justify-content: center; }
+  #btnMoToggle { width: 78px; min-width: 78px; justify-content: center; font-variant-numeric: tabular-nums; }
+  #btnWfOn { min-width: 158px; justify-content: center; font-variant-numeric: tabular-nums; }
+  #btnFlowDir { min-width: 132px; justify-content: center; }
+  #btnToggleWfCollapse { min-width: 150px; justify-content: center; }
 
   /* BE / KI kapcsoló: reteszelő fém nyomógomb LED-del; csak az aktuális állapot felirata látszik */
   .aq-switch { width: 76px; height: 30px; border-radius: 8px; overflow: visible; align-items: center; justify-content: center;
@@ -7581,7 +7596,7 @@ var qrcode = function() {
         <!-- GRAFIKON FEJLÉCSÁV (A2): Balra a görbekapcsolók, Jobbra a dB-skála és Zoom -->
         <div class="eq-canvas-toolbar" id="eqCanvasToolbar">
           <div class="eq-head-own">
-            <button class="adw-btn" id="btnEqBypassTab">EQ: KI (Bypass)</button>
+            <button type="button" class="adw-btn" id="btnEqBypassTab" role="switch" aria-checked="false" title="EQ: KI (Bypass)">EQ: KI</button>
             <div class="stat-group">
               <span class="lbl" data-i18n="strip.eqMode">EQ Mód:</span>
               <select id="selectEqMode" class="ee-select">
@@ -9646,15 +9661,23 @@ function renderModuleTexts(mod) {
   if (btn) { btn.classList.toggle('on', active); btn.setAttribute('aria-checked', String(active)); }
   const badge = document.getElementById('badgeStatus-' + mod);
   if (badge) { badge.innerText = active ? t('mod.on') : t('mod.off'); badge.removeAttribute('data-i18n'); }
+  const eqStateLbl = t(active ? 'mod.btnOn' : 'mod.btnOff');
   const topEqBtn = document.getElementById('btnEqBypass');
-  if (mod === 'eq' && topEqBtn) topEqBtn.innerText = active ? t('eq.bypassOn') : t('eq.bypassOff');
+  if (mod === 'eq' && topEqBtn) {
+    topEqBtn.innerText = 'EQ: ' + eqStateLbl;
+    topEqBtn.title = active ? t('eq.bypassOn') : t('eq.bypassOff');
+  }
   const tabEqBtn = document.getElementById('btnEqBypassTab');
-  if (mod === 'eq' && tabEqBtn) tabEqBtn.innerText = active ? t('eq.bypassOn') : t('eq.bypassOff');
+  if (mod === 'eq' && tabEqBtn) {
+    tabEqBtn.innerText = 'EQ: ' + eqStateLbl;
+    tabEqBtn.title = active ? t('eq.bypassOn') : t('eq.bypassOff');
+    tabEqBtn.setAttribute('aria-checked', String(active));
+  }
   if (mod === 'convolver') {
     const topCv = document.getElementById('btnConvBypass');
-    if (topCv) topCv.innerText = active ? t('conv.bypassOn') : t('conv.bypassOff');
+    if (topCv) { topCv.innerText = t('mod.convolver') + ': ' + eqStateLbl; topCv.title = active ? t('conv.bypassOn') : t('conv.bypassOff'); }
     const tabCv = document.getElementById('btnConvBypassTab');
-    if (tabCv) tabCv.innerText = active ? t('conv.bypassOn') : t('conv.bypassOff');
+    if (tabCv) { tabCv.innerText = t('mod.convolver') + ': ' + eqStateLbl; tabCv.title = active ? t('conv.bypassOn') : t('conv.bypassOff'); }
   }
 }
 
@@ -10847,7 +10870,11 @@ function applyWfView(resize) {
     note.parentElement.classList.toggle("wf-off", !wfOn);
   }
   const b = document.getElementById("btnWfOn");
-  if (b) b.innerText = t(wfOn ? "wf.on" : "wf.off");
+  if (b) {
+    b.innerText = t(wfOn ? "wf.on" : "wf.off");
+    b.classList.toggle("active", !!wfOn);
+    b.setAttribute("aria-pressed", String(!!wfOn));
+  }
   const sel = document.getElementById("selectWfLevel");
   if (sel) {
     sel.value = String(wfLevel);
