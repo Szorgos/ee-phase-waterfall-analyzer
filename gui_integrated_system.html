@@ -4439,8 +4439,13 @@ var qrcode = function() {
     --hf-rim: 0.65;
     --hf-led-off: #9EA5AF;
   }
-  /* A szinte szürke kiemelőszínű téma LED-je borostyán (mint a régi hifik jelzőfényei) */
+  /* A szinte szürke kiemelőszínű téma LED-je borostyán; világos témákon telített, élénk LED-szín */
   [data-theme="sapphire-dark"], [data-concept="sapphire"][data-mode="dark"] { --aq-led: #FFB020; }
+  [data-theme="studio-light"], [data-concept="studio"][data-mode="light"] { --aq-led: #E08200; }
+  [data-theme="rams-light"], [data-concept="rams"][data-mode="light"] { --aq-led: #DC3E14; }
+  [data-theme="sapphire-light"], [data-concept="sapphire"][data-mode="light"] { --aq-led: #1C64D8; }
+  [data-theme="british-light"], [data-concept="british"][data-mode="light"] { --aq-led: #168C4E; }
+  [data-theme="obsidian-light"], [data-concept="obsidian"][data-mode="light"] { --aq-led: #126CE0; }
 
   .adw-btn, .aq-switch {
     --hf-mix: var(--hf-mix-plain);                                                     /* sima gomb: finoman színezett alumínium */
@@ -4487,24 +4492,72 @@ var qrcode = function() {
   .adw-btn:disabled, .adw-btn:disabled:hover { opacity: 0.45; filter: none; transform: none; box-shadow: none; }
   .adw-btn:focus-visible, .aq-switch:focus-visible { outline: 2px solid var(--aq-accent); outline-offset: 2px; }
 
-  /* LED: kikapcsolva halvány, színes üveg; bekapcsolva forró, világos maggal és fényudvarral */
-  .module-dot, .aq-switch::before, .adw-btn.selected::before {
+  /* LED: kikapcsolva sötét/üres golyó; bekapcsolva telített kiemelőszín + élénk izzás (minden 10 témán, fém és sima módban) */
+  .module-dot,
+  .aq-switch::before,
+  .ab-seg .adw-btn::before,
+  #btnEqBypassTab::before,
+  #btnEqAutoFit::before,
+  #btnMoToggle::before,
+  .adw-btn.selected::before {
     content: ""; width: 8px; height: 8px; border: none; border-radius: 50%; flex: 0 0 auto;
-    background:
-      radial-gradient(circle at 36% 32%, rgba(255,255,255,0.32) 0 17%, transparent 24%),
-      color-mix(in srgb, var(--aq-led) 14%, var(--hf-led-off));
-    box-shadow: 0 0 0 1.1px rgba(0,0,0,0.40);
-    transition: background .2s ease, box-shadow .2s ease;
+    background: #232730;
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.85), 0 0 0 1px rgba(255,255,255,0.14);
+    transition: background .18s ease, box-shadow .18s ease;
   }
-  .module-dot.active, .aq-switch.on::before, .adw-btn.selected::before {
-    background:
-      radial-gradient(circle at 36% 32%, rgba(255,255,255,0.62) 0 17%, transparent 24%),
-      radial-gradient(circle, color-mix(in srgb, var(--aq-led), #fff 62%) 0 28%, var(--aq-led) 72%);
-    box-shadow: 0 0 0 1.1px rgba(0,0,0,0.65),
-                0 0 6px 1px color-mix(in srgb, var(--aq-led) 85%, transparent),
-                0 0 14px 3px color-mix(in srgb, var(--aq-led) 32%, transparent);
+  :root[data-mode="light"] .module-dot,
+  :root[data-theme$="-light"] .module-dot,
+  :root[data-mode="light"] .aq-switch::before,
+  :root[data-theme$="-light"] .aq-switch::before,
+  :root[data-mode="light"] .ab-seg .adw-btn::before,
+  :root[data-theme$="-light"] .ab-seg .adw-btn::before,
+  :root[data-mode="light"] #btnEqBypassTab::before,
+  :root[data-theme$="-light"] #btnEqBypassTab::before,
+  :root[data-mode="light"] #btnEqAutoFit::before,
+  :root[data-theme$="-light"] #btnEqAutoFit::before,
+  :root[data-mode="light"] #btnMoToggle::before,
+  :root[data-theme$="-light"] #btnMoToggle::before {
+    background: rgba(15, 23, 42, 0.14);
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.32), 0 0 0 1px rgba(15, 23, 42, 0.30);
   }
-  .adw-btn.selected::before { width: 7px; height: 7px; margin-right: 2px; }
+  .module-dot.active,
+  .aq-switch.on::before,
+  .ab-seg .adw-btn.selected::before,
+  #btnEqBypassTab.active::before,
+  #btnEqAutoFit.active::before,
+  #btnMoToggle.primary::before,
+  .adw-btn.selected::before {
+    background:
+      radial-gradient(circle at 32% 30%, rgba(255,255,255,0.72) 0 18%, var(--aq-led) 42%, color-mix(in srgb, var(--aq-led), #000 22%) 100%);
+    box-shadow: 0 0 0 1px rgba(0,0,0,0.55),
+                0 0 6px 1.5px color-mix(in srgb, var(--aq-led) 88%, transparent),
+                0 0 13px 3px color-mix(in srgb, var(--aq-led) 36%, transparent);
+  }
+  :root[data-mode="light"] .module-dot.active,
+  :root[data-theme$="-light"] .module-dot.active,
+  :root[data-mode="light"] .aq-switch.on::before,
+  :root[data-theme$="-light"] .aq-switch.on::before,
+  :root[data-mode="light"] .ab-seg .adw-btn.selected::before,
+  :root[data-theme$="-light"] .ab-seg .adw-btn.selected::before,
+  :root[data-mode="light"] #btnEqBypassTab.active::before,
+  :root[data-theme$="-light"] #btnEqBypassTab.active::before,
+  :root[data-mode="light"] #btnEqAutoFit.active::before,
+  :root[data-theme$="-light"] #btnEqAutoFit.active::before,
+  :root[data-mode="light"] #btnMoToggle.primary::before,
+  :root[data-theme$="-light"] #btnMoToggle.primary::before,
+  :root[data-mode="light"] .adw-btn.selected::before,
+  :root[data-theme$="-light"] .adw-btn.selected::before {
+    background:
+      radial-gradient(circle at 32% 30%, rgba(255,255,255,0.52) 0 15%, var(--aq-led) 38%, color-mix(in srgb, var(--aq-led), #000 26%) 100%);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--aq-led), #000 38%),
+                0 0 6px 1.5px color-mix(in srgb, var(--aq-led) 72%, transparent),
+                0 0 11px 2px color-mix(in srgb, var(--aq-led) 30%, transparent);
+  }
+  .adw-btn.selected::before,
+  .ab-seg .adw-btn::before,
+  #btnEqBypassTab::before,
+  #btnEqAutoFit::before,
+  #btnMoToggle::before { width: 8px; height: 8px; margin-inline-end: 2px; }
 
   /* BE / KI kapcsoló: reteszelő fém nyomógomb LED-del; csak az aktuális állapot felirata látszik */
   .aq-switch { width: 76px; height: 30px; border-radius: 8px; overflow: visible; align-items: center; justify-content: center;
@@ -4757,7 +4810,7 @@ var qrcode = function() {
     box-shadow: 0 0 6px 1px color-mix(in srgb, var(--curve, var(--aq-accent)) 70%, transparent);
   }
 
-  /* Reteszelő LED-ek (7px, mint .adw-btn.selected::before) */
+  /* Reteszelő LED-ek (8px, telített kiemelőszín + izzás, világos témán is éles) */
   button.view-switch-btn.active::before,
   body .aqlib button.lib-tab.active::before,
   body .aqlib button.lib-src-tab.active::before,
@@ -4766,18 +4819,37 @@ var qrcode = function() {
   button.adw-btn.active:not([data-curve])::before,
   button.adw-btn.primary.active::before {
     content: "";
-    width: 7px;
-    height: 7px;
-    margin-right: 2px;
+    width: 8px;
+    height: 8px;
+    margin-inline-end: 2px;
     border: none;
     border-radius: 50%;
     flex: 0 0 auto;
     background:
-      radial-gradient(circle at 36% 32%, rgba(255,255,255,0.62) 0 17%, transparent 24%),
-      radial-gradient(circle, color-mix(in srgb, var(--aq-led), #fff 62%) 0 28%, var(--aq-led) 72%);
-    box-shadow: 0 0 0 1.1px rgba(0,0,0,0.65),
-                0 0 6px 1px color-mix(in srgb, var(--aq-led) 85%, transparent),
-                0 0 14px 3px color-mix(in srgb, var(--aq-led) 32%, transparent);
+      radial-gradient(circle at 32% 30%, rgba(255,255,255,0.72) 0 18%, var(--aq-led) 42%, color-mix(in srgb, var(--aq-led), #000 22%) 100%);
+    box-shadow: 0 0 0 1px rgba(0,0,0,0.55),
+                0 0 6px 1.5px color-mix(in srgb, var(--aq-led) 88%, transparent),
+                0 0 13px 3px color-mix(in srgb, var(--aq-led) 36%, transparent);
+  }
+  :root[data-mode="light"] button.view-switch-btn.active::before,
+  :root[data-theme$="-light"] button.view-switch-btn.active::before,
+  :root[data-mode="light"] body .aqlib button.lib-tab.active::before,
+  :root[data-theme$="-light"] body .aqlib button.lib-tab.active::before,
+  :root[data-mode="light"] body .aqlib button.lib-src-tab.active::before,
+  :root[data-theme$="-light"] body .aqlib button.lib-src-tab.active::before,
+  :root[data-mode="light"] button.modal-tab-btn.active::before,
+  :root[data-theme$="-light"] button.modal-tab-btn.active::before,
+  :root[data-mode="light"] body .aqlib button.lib-btn.on::before,
+  :root[data-theme$="-light"] body .aqlib button.lib-btn.on::before,
+  :root[data-mode="light"] button.adw-btn.active:not([data-curve])::before,
+  :root[data-theme$="-light"] button.adw-btn.active:not([data-curve])::before,
+  :root[data-mode="light"] button.adw-btn.primary.active::before,
+  :root[data-theme$="-light"] button.adw-btn.primary.active::before {
+    background:
+      radial-gradient(circle at 32% 30%, rgba(255,255,255,0.52) 0 15%, var(--aq-led) 38%, color-mix(in srgb, var(--aq-led), #000 26%) 100%);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--aq-led), #000 38%),
+                0 0 6px 1.5px color-mix(in srgb, var(--aq-led) 72%, transparent),
+                0 0 11px 2px color-mix(in srgb, var(--aq-led) 30%, transparent);
   }
 
   header.app-header button.mini-btn:not(.support-btn):disabled,
@@ -6629,9 +6701,9 @@ var qrcode = function() {
     border-color: color-mix(in srgb, var(--aq-accent) 55%, var(--aq-line-2));
     filter: none;
   }
-  :root[data-btn="flat"] .adw-btn.primary,
+  :root[data-btn="flat"] .adw-btn.primary:not(.active):not(.selected),
   :root[data-btn="flat"] button.adw-btn.primary:not(.active):not(.selected),
-  :root[data-btn="flat"] .adw-btn.primary:hover,
+  :root[data-btn="flat"] .adw-btn.primary:not(.active):not(.selected):hover,
   :root[data-btn="flat"] .aqnp button.aqnp-btn.aqnp-play {
     --hf-bg: var(--aq-accent);
     background: var(--aq-accent);
@@ -6639,12 +6711,10 @@ var qrcode = function() {
     color: var(--aq-accent-ink);
   }
   /* Kiemelt flat gombok WCAG AA kontrasztja (borostyán világos és cinóber sötét) */
-  :root[data-btn="flat"][data-theme="studio-light"] button.adw-btn.primary,
   :root[data-btn="flat"][data-theme="studio-light"] button.adw-btn.primary:not(.active):not(.selected),
   :root[data-btn="flat"][data-theme="studio-light"] .aqnp button.aqnp-btn.aqnp-play {
     color: #14171C;
   }
-  :root[data-btn="flat"][data-theme="rams-dark"] button.adw-btn.primary,
   :root[data-btn="flat"][data-theme="rams-dark"] button.adw-btn.primary:not(.active):not(.selected),
   :root[data-btn="flat"][data-theme="rams-dark"] .aqnp button.aqnp-btn.aqnp-play {
     background: #B83D1D;
@@ -6653,11 +6723,13 @@ var qrcode = function() {
   }
   :root[data-btn="flat"] .adw-btn.selected,
   :root[data-btn="flat"] .adw-btn.active-opt,
+  :root[data-btn="flat"] button.adw-btn.active,
+  :root[data-btn="flat"] button.adw-btn.primary.active,
   :root[data-btn="flat"] .tab-btn.active,
   :root[data-btn="flat"] .aq-switch.on {
-    --hf-bg: color-mix(in srgb, var(--aq-accent) 18%, var(--aq-surface));
-    background: color-mix(in srgb, var(--aq-accent) 18%, var(--aq-surface));
-    border-color: color-mix(in srgb, var(--aq-accent) 65%, transparent);
+    --hf-bg: color-mix(in srgb, var(--aq-accent) 16%, var(--aq-surface));
+    background: color-mix(in srgb, var(--aq-accent) 16%, var(--aq-surface));
+    border-color: color-mix(in srgb, var(--aq-accent) 62%, transparent);
     color: var(--aq-text);
     transform: none;
     filter: none;
@@ -6982,10 +7054,17 @@ var qrcode = function() {
     color: #252c38;
     text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
   }
-  html[data-mode="light"] body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw .module-dot,
-  html[data-theme$="-light"] body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw .module-dot {
-    background: #8c95a3;
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  html[data-mode="light"] body .ee-window #railDspTreeSlot .dsp-row:not(.on) .dsp-row-sw .module-dot,
+  html[data-theme$="-light"] body .ee-window #railDspTreeSlot .dsp-row:not(.on) .dsp-row-sw .module-dot {
+    background: rgba(15, 23, 42, 0.16);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(15, 23, 42, 0.28);
+  }
+  html[data-mode="light"] body .ee-window #railDspTreeSlot .dsp-row.on .dsp-row-sw .module-dot,
+  html[data-theme$="-light"] body .ee-window #railDspTreeSlot .dsp-row.on .dsp-row-sw .module-dot {
+    background: radial-gradient(circle at 32% 30%, rgba(255, 255, 255, 0.52) 0 15%, var(--aq-led) 38%, color-mix(in srgb, var(--aq-led), #000 26%) 100%);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--aq-led), #000 38%),
+                0 0 6px 1.5px color-mix(in srgb, var(--aq-led) 75%, transparent),
+                0 0 11px 2px color-mix(in srgb, var(--aq-led) 32%, transparent);
   }
   html[data-mode="light"] body .ee-window #railDspTreeSlot .dsp-row.on .dsp-row-sw,
   html[data-theme$="-light"] body .ee-window #railDspTreeSlot .dsp-row.on .dsp-row-sw {
@@ -7027,9 +7106,9 @@ var qrcode = function() {
     color: var(--aq-text-2);
     text-shadow: none;
   }
-  html[data-btn="flat"] body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw .module-dot {
-    background: var(--aq-line-2);
-    box-shadow: none;
+  html[data-btn="flat"] body .ee-window #railDspTreeSlot .dsp-row:not(.on) .dsp-row-sw .module-dot {
+    background: color-mix(in srgb, var(--aq-text-3) 34%, transparent);
+    box-shadow: inset 0 1px 1.5px rgba(0, 0, 0, 0.35), 0 0 0 1px color-mix(in srgb, var(--aq-text-3) 45%, transparent);
   }
   html[data-btn="flat"] body .ee-window #railDspTreeSlot .dsp-row.on .dsp-row-sw {
     background: color-mix(in srgb, var(--aq-accent) 18%, var(--aq-surface));
@@ -7039,8 +7118,10 @@ var qrcode = function() {
     text-shadow: none;
   }
   html[data-btn="flat"] body .ee-window #railDspTreeSlot .dsp-row.on .dsp-row-sw .module-dot {
-    background: var(--aq-led);
-    box-shadow: 0 0 6px 1px color-mix(in srgb, var(--aq-led) 70%, transparent);
+    background: radial-gradient(circle at 32% 30%, rgba(255, 255, 255, 0.55) 0 16%, var(--aq-led) 38%, color-mix(in srgb, var(--aq-led), #000 22%) 100%);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--aq-led), #000 32%),
+                0 0 6px 1.5px color-mix(in srgb, var(--aq-led) 78%, transparent),
+                0 0 11px 2px color-mix(in srgb, var(--aq-led) 30%, transparent);
   }
   html body .ee-window .app-rail .rail-quick-list {
     flex-direction: row;
