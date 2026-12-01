@@ -814,7 +814,7 @@
   "skip.fileNotFound": "A fájl nem található: {path}",
   "skip.copyMix": "Csatornakeverés nem támogatott (csak felcserélés): {line}",
   "room.wizardBtn": "Szobakorrekció",
-  "room.wizardTitle": "Szobakorrekció varázsló",
+  "room.wizardTitle": "Szobakorrekció",
   "room.step1Title": "1. Mikrofon és kalibráció",
   "room.step2Title": "2. Hangszint ellenőrzése",
   "room.step3Title": "3. Akusztikai mérés",
