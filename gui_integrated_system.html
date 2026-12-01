@@ -7238,6 +7238,13 @@ var qrcode = function() {
       min-height: 0;
       display: flex;
       flex-direction: column;
+      /* A hosszabb modulpanelek (Convolver, Limiter, Stereo Tools, Csatornák…) a maradék helyen belül görgethetők;
+         vízszintesen rejtett marad, mert a fülváltás oldalra csúszó animációja ezt igényli.
+         A görgetősáv helye fix, hogy a panel (és az EQ-grafikon) szélessége ne ugráljon. */
+      overflow-x: hidden;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+      overscroll-behavior: contain;
     }
     html body .ee-window #soundWorkspace #pane-eq.active {
       flex: 1 1 auto;
@@ -10267,9 +10274,10 @@ function switchTab(tabId, el) {
   const oldExitX = goingRight ? -offsetPx : offsetPx;
   const newEnterX = goingRight ? offsetPx : -offsetPx;
 
-  // Induló magasság rögzítése
+  // Induló magasság rögzítése; az új panel mindig a tetejéről indul (a tároló görgethető)
   const startH = oldPane.offsetHeight;
   viewport.style.height = startH + 'px';
+  viewport.scrollTop = 0;
 
   // Régi panel kicsúszási beállítása
   oldPane.style.position = 'absolute';
