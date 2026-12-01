@@ -5,15 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title data-i18n="app.doctitle">Aqulify • Valós Idejű Fázis, Spektrum & 3D Vízesés DSP Analizátor</title>
 <script>
-// Korai elrendezés- és modulfa-beállítás rajzolás előtt (villanásmentes indulás)
+// Korai modulfa-beállítás rajzolás előtt (villanásmentes indulás)
 (function() {
   try {
-    var m = localStorage.getItem("aqulify_chain_layout");
-    document.documentElement.setAttribute("data-chain-layout", m === "sidebar" ? "sidebar" : "column");
     var tc = localStorage.getItem("aqulify_sidebar_tree_collapsed");
     document.documentElement.setAttribute("data-sidebar-tree", tc === "1" ? "collapsed" : "open");
   } catch (e) {
-    document.documentElement.setAttribute("data-chain-layout", "column");
     document.documentElement.setAttribute("data-sidebar-tree", "open");
   }
 })();
@@ -5351,10 +5348,16 @@ var qrcode = function() {
     flex-wrap: wrap;
     margin-top: 2px;
   }
-  /* HIFI fém stílus az oldalsáv aktív menüpontjára és a fül-gombokra ne törje el a rail gombot */
+  /* HIFI fém stílus ne adjon eltérő magasságot/térközt a Beállítások gombnak */
+  .app-rail #sinkMenuWrap {
+    display: flex;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+  }
   .app-rail button.rail-btn#btnSinkMenu {
     height: auto;
-    min-height: 36px;
+    min-height: 0;
     justify-content: flex-start;
   }
 
@@ -5364,16 +5367,15 @@ var qrcode = function() {
   /* ========================================================================== */
 
   /* ========================================================================== */
-  /* AQULIFY 4.0 – DSP-LÁNC ELHELYEZÉS (column / sidebar) & SZÉLESSÉG-STABILITÁS*/
+  /* AQULIFY 4.0 – OLDALSÁV DSP-FA & SZÉLESSÉG-STABILITÁS                       */
   /* ========================================================================== */
   #railDspTreeSlot[hidden],
-  #soundLeftRailSlot[hidden],
   .workspace-pane[hidden],
   :root[data-sidebar-tree="collapsed"] #railDspTreeSlot { display: none !important; }
 
-  /* Oldalsávban mód: Hangzás menüpont lenyíló nyíl (▸ / ▾) és felcsukott számláló */
+  /* Oldalsáv Hangzás menüpont lenyíló nyíl (▸ / ▾) és felcsukott számláló */
   .rail-tree-caret {
-    display: none;
+    display: inline-block;
     font-size: 0.78rem;
     color: var(--aq-text-2);
     width: 12px;
@@ -5381,12 +5383,10 @@ var qrcode = function() {
     flex-shrink: 0;
     line-height: 1;
   }
-  :root[data-chain-layout="sidebar"] .rail-tree-caret {
-    display: inline-block;
-  }
   .rail-tree-count {
     display: none;
     font: 600 0.62rem var(--aq-mono);
+    font-variant-numeric: tabular-nums;
     padding: 1px 6px;
     border-radius: 999px;
     background: color-mix(in srgb, var(--aq-accent) 16%, transparent);
@@ -5395,18 +5395,49 @@ var qrcode = function() {
     white-space: nowrap;
     flex-shrink: 0;
   }
-  :root[data-chain-layout="sidebar"] .rail-tree-count:not([hidden]) {
+  .rail-tree-count:not([hidden]) {
     display: inline-flex;
     align-items: center;
   }
-  :root[data-chain-layout="sidebar"] #btnViewSound.tree-collapsed-badge .rail-kbd {
+  #btnViewSound.tree-collapsed-badge .rail-kbd {
     display: none;
   }
 
-  /* Rögzített szélességű oldalsáv és stabil görgetősáv-csatorna (0 px ugrálás) */
+  /* Rögzített szélességű egyetlen oldalsáv és stabil görgetősáv-csatorna (0 px ugrálás) */
+  .ee-window {
+    grid-template-columns: 248px minmax(0, 1fr);
+  }
   .app-rail {
+    width: 248px;
+    min-width: 248px;
+    max-width: 248px;
     box-sizing: border-box;
+    padding: 8px 9px 8px;
+    gap: 5px;
+    overflow-y: auto;
     overflow-x: hidden;
+  }
+  .app-rail .title-group {
+    padding: 2px 6px 7px;
+    margin-bottom: 0;
+  }
+  .rail-section-label {
+    padding: 3px 8px 1px;
+    font-size: 0.63rem;
+  }
+  .rail-nav-list {
+    gap: 2px;
+  }
+  .rail-btn {
+    padding: 5px 8px;
+    font-size: 0.8rem;
+    border-radius: 7px;
+  }
+  .rail-btn.active::before,
+  .rail-btn[aria-current="page"]::before {
+    left: -9px;
+    top: 5px;
+    bottom: 5px;
   }
   .rail-btn > .rail-lbl,
   .dsp-group-hdr,
@@ -5433,200 +5464,113 @@ var qrcode = function() {
     overflow-x: hidden;
   }
 
-  /* MÓD 1 (ALAPÉRTELMEZETT): KÜLÖN OSZLOPBAN, FELÜLRŐL IGAZÍTVA (0 LÉPCSŐ) */
-  :root[data-chain-layout="column"] .ee-window,
-  :root:not([data-chain-layout]) .ee-window {
-    grid-template-columns: 244px minmax(0, 1fr);
-  }
-  :root[data-chain-layout="column"] .app-rail,
-  :root:not([data-chain-layout]) .app-rail {
-    width: 244px;
-    min-width: 244px;
-    max-width: 244px;
-  }
-  :root[data-chain-layout="column"] #soundWorkspace:not([hidden]),
-  :root:not([data-chain-layout]) #soundWorkspace:not([hidden]) {
-    display: grid !important;
-    grid-template-columns: 214px minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    align-items: stretch;
-    overflow: hidden;
-  }
-  :root[data-chain-layout="column"] #soundLeftRailSlot,
-  :root:not([data-chain-layout]) #soundLeftRailSlot {
-    display: flex !important;
-    flex-direction: column;
-    width: 214px;
-    min-width: 214px;
-    max-width: 214px;
-    box-sizing: border-box;
-    min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
-    background: var(--aq-bg-2);
-    border-right: 1px solid var(--aq-line);
-    padding: 8px;
-  }
-  :root[data-chain-layout="column"] #soundLeftRailSlot .dsp-chain-aside,
-  :root:not([data-chain-layout]) #soundLeftRailSlot .dsp-chain-aside {
-    flex: 1 1 auto;
-    width: 100%;
-    min-width: 0;
-    border: 0 !important;
-    border-radius: 0 !important;
-    background: transparent !important;
-    padding: 2px 2px 4px !important;
-    gap: 8px;
-    overflow-x: hidden;
-  }
-  :root[data-chain-layout="column"] #soundWorkspace .main-content,
-  :root:not([data-chain-layout]) #soundWorkspace .main-content {
-    grid-template-columns: minmax(0, 1fr) !important;
-    padding: 8px 12px 10px !important;
-  }
-
-  /* MÓD 2: OLDALSÁVBAN (fa a "Hangzás" alatt, 1 oszlopos teljes jobb oldal) */
-  :root[data-chain-layout="sidebar"] .ee-window {
-    grid-template-columns: 248px minmax(0, 1fr);
-  }
-  :root[data-chain-layout="sidebar"] .app-rail {
-    width: 248px;
-    min-width: 248px;
-    max-width: 248px;
-    padding: 8px 9px 8px;
-    gap: 5px;
-    overflow-y: auto;
-    overflow-x: hidden;
-  }
-  :root[data-chain-layout="sidebar"] .app-rail .title-group {
-    padding: 2px 6px 7px;
-    margin-bottom: 0;
-  }
-  :root[data-chain-layout="sidebar"] .rail-section-label {
-    padding: 3px 8px 1px;
-    font-size: 0.63rem;
-  }
-  :root[data-chain-layout="sidebar"] .rail-nav-list {
-    gap: 2px;
-  }
-  :root[data-chain-layout="sidebar"] .rail-btn {
-    padding: 5px 8px;
-    font-size: 0.8rem;
-    border-radius: 7px;
-  }
-  :root[data-chain-layout="sidebar"] .rail-btn.active::before,
-  :root[data-chain-layout="sidebar"] .rail-btn[aria-current="page"]::before {
-    left: -9px;
-    top: 5px;
-    bottom: 5px;
-  }
-  :root[data-chain-layout="sidebar"] #railDspTreeSlot {
+  /* Oldalsávba ágyazott DSP-fa a "Hangzás" menüpont alatt */
+  #railDspTreeSlot {
     margin: 2px 0 3px 8px;
     padding-left: 8px;
     border-left: 1px solid color-mix(in srgb, var(--aq-accent) 34%, var(--aq-line));
   }
-  :root[data-chain-layout="sidebar"] #railDspTreeSlot .dsp-chain-aside {
-    background: transparent !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-    padding: 0 !important;
-    gap: 3px !important;
-    overflow: visible !important;
+  #railDspTreeSlot .dsp-chain-aside {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    gap: 3px;
+    overflow: visible;
   }
-  :root[data-chain-layout="sidebar"] #railDspTreeSlot .dsp-chain-head {
+  #railDspTreeSlot .dsp-chain-head {
     padding: 1px 2px 3px;
     border-bottom: 1px solid var(--aq-line);
     margin-bottom: 1px;
   }
-  :root[data-chain-layout="sidebar"] #railDspTreeSlot .dsp-chain-title {
+  #railDspTreeSlot .dsp-chain-title {
     font-size: 0.61rem;
   }
-  :root[data-chain-layout="sidebar"] #railDspTreeSlot .dsp-chain-count {
+  #railDspTreeSlot .dsp-chain-count {
     font-size: 0.62rem;
     padding: 0 5px;
   }
-  :root[data-chain-layout="sidebar"] #railDspTreeSlot .plugin-tabs {
-    gap: 4px !important;
+  #railDspTreeSlot .plugin-tabs {
+    gap: 4px;
   }
-  :root[data-chain-layout="sidebar"] #railDspTreeSlot .dsp-chain-group {
+  #railDspTreeSlot .dsp-chain-group {
     gap: 2px;
   }
-  :root[data-chain-layout="sidebar"] #railDspTreeSlot .dsp-group-hdr {
+  #railDspTreeSlot .dsp-group-hdr {
     font-size: 0.58rem;
     padding: 1px 2px 0;
   }
-  :root[data-chain-layout="sidebar"] #railDspTreeSlot .tab-btn {
-    min-height: 21px !important;
-    height: 21px !important;
-    padding: 0 6px !important;
-    gap: 5px !important;
-    font-size: 0.72rem !important;
-    border-radius: 5px !important;
+  #railDspTreeSlot .tab-btn {
+    min-height: 21px;
+    height: 21px;
+    padding: 0 6px;
+    gap: 5px;
+    font-size: 0.72rem;
+    border-radius: 5px;
   }
-  :root[data-chain-layout="sidebar"] #railDspTreeSlot .tab-state-lbl {
+  #railDspTreeSlot .tab-state-lbl {
     font-size: 0.56rem;
     padding: 0 4px;
     min-width: 20px;
   }
-  :root[data-chain-layout="sidebar"] .rail-spacer {
+  .rail-spacer {
     min-height: 2px;
   }
   /* Gyors dialógusok: kis ikongombok az oldalsáv alján, tömörebb Aktív jelút */
-  :root[data-chain-layout="sidebar"] .rail-quick-label {
+  .rail-quick-label {
     display: none;
   }
-  :root[data-chain-layout="sidebar"] .rail-quick-list {
+  .rail-quick-list {
     order: 20;
-    flex-direction: row !important;
-    gap: 6px !important;
+    flex-direction: row;
+    gap: 6px;
     padding-top: 2px;
   }
-  :root[data-chain-layout="sidebar"] .rail-quick-list > button {
+  .rail-quick-list > button {
     flex: 1 1 0;
-    width: auto !important;
+    width: auto;
     height: 26px;
-    padding: 0 8px !important;
-    justify-content: center !important;
-    border: 1px solid var(--aq-line) !important;
-    background: var(--aq-surface) !important;
-    border-radius: 7px !important;
+    padding: 0 8px;
+    justify-content: center;
+    border: 1px solid var(--aq-line);
+    background: var(--aq-surface);
+    border-radius: 7px;
   }
-  :root[data-chain-layout="sidebar"] .rail-quick-list .rail-lbl,
-  :root[data-chain-layout="sidebar"] .rail-quick-list .support-link > span {
-    display: none !important;
+  .rail-quick-list .rail-lbl,
+  .rail-quick-list .support-link > span {
+    display: none;
   }
-  :root[data-chain-layout="sidebar"] .rail-signal-card {
+  .rail-signal-card {
     order: 15;
     padding: 6px 8px;
     gap: 2px;
     border-radius: 9px;
   }
-  :root[data-chain-layout="sidebar"] .rail-signal-head {
+  .rail-signal-head {
     font-size: 0.62rem;
   }
-  :root[data-chain-layout="sidebar"] .rail-sig-pill {
+  .rail-sig-pill {
     font-size: 0.59rem;
     padding: 0 5px;
   }
-  :root[data-chain-layout="sidebar"] .rail-signal-rows {
+  .rail-signal-rows {
     font-size: 0.65rem;
     gap: 1px;
     line-height: 1.22;
   }
-  :root[data-chain-layout="sidebar"] #soundWorkspace:not([hidden]) {
-    display: flex !important;
+  #soundWorkspace:not([hidden]) {
+    display: flex;
     flex-direction: column;
     overflow: hidden;
   }
-  :root[data-chain-layout="sidebar"] #soundWorkspace .main-content {
-    grid-template-columns: minmax(0, 1fr) !important;
-    padding: 8px 14px 10px !important;
+  #soundWorkspace .main-content {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 8px 14px 10px;
   }
-  :root[data-chain-layout="sidebar"] .support-pop {
+  .support-pop {
     left: 256px;
     bottom: 42px;
   }
-
 
   /* ========================================================================== */
   /* AQULIFY 4.0 – 4. FÁZIS: MOST SZÓL (C2), LEJÁTSZÓSÁV & 1080P EQ KITÖLTÉS   */
@@ -5651,29 +5595,29 @@ var qrcode = function() {
 
   /* 1366×768 + látható lejátszósáv esetén se lógjon ki a sidebar-lánc vagy az EQ */
   @media (max-height: 820px) {
-    :root[data-chain-layout="sidebar"] .app-rail {
+    .app-rail {
       padding: 6px 8px 6px;
       gap: 3px;
     }
-    :root[data-chain-layout="sidebar"] .app-rail .title-group {
+    .app-rail .title-group {
       padding: 1px 6px 5px;
     }
-    :root[data-chain-layout="sidebar"] .rail-btn {
+    .rail-btn {
       padding: 4px 8px;
       font-size: 0.78rem;
     }
-    :root[data-chain-layout="sidebar"] #railDspTreeSlot .tab-btn {
+    #railDspTreeSlot .tab-btn {
       min-height: 19px !important;
       height: 19px !important;
       font-size: 0.7rem !important;
     }
-    :root[data-chain-layout="sidebar"] #railDspTreeSlot .dsp-group-hdr {
+    #railDspTreeSlot .dsp-group-hdr {
       font-size: 0.56rem;
     }
-    :root[data-chain-layout="sidebar"] .rail-signal-card {
+    .rail-signal-card {
       padding: 5px 7px;
     }
-    :root[data-chain-layout="sidebar"] .rail-quick-list > button {
+    .rail-quick-list > button {
       height: 24px;
     }
     #aqNowPlaying.aqnp, #aqNowPlaying .aqnp {
@@ -6506,7 +6450,42 @@ var qrcode = function() {
         <span class="rail-tree-caret" id="railSoundCaret" aria-hidden="true">▾</span>
       </button>
       <!-- Oldalsávban mód: ide kerül át ugyanaz a #dspChainAside Hangzás nézetben -->
-      <div id="railDspTreeSlot" class="rail-dsp-tree-slot" hidden></div>
+      <div id="railDspTreeSlot" class="rail-dsp-tree-slot">
+        <!-- BAL OSZLOP: FÜGGŐLEGES, 3 CSOPORTOS DSP-LÁNC (ISO 9241-14 / 125) -->
+    <aside class="dsp-chain-aside" id="dspChainAside" aria-label="DSP-lánc">
+      <div class="dsp-chain-head">
+        <span class="dsp-chain-title">DSP-lánc</span>
+        <span class="dsp-chain-count" id="dspChainActiveCount">0 aktív</span>
+      </div>
+      <div class="plugin-tabs">
+        <div class="tab-glider" id="tabGlider"></div>
+
+        <div class="dsp-chain-group">
+          <div class="dsp-group-hdr">Hangszín &amp; korrekció</div>
+          <button class="tab-btn active" id="tabBtn-eq" onclick="switchTab('eq', this)"><span class="module-dot" id="dot-eq"></span><span class="tab-name" data-i18n="mod.eq">Equalizer</span><span class="tab-state-lbl">KI</span></button>
+          <button class="tab-btn" id="tabBtn-convolver" onclick="switchTab('convolver', this)"><span class="module-dot" id="dot-convolver"></span><span class="tab-name" data-i18n="mod.convolver">Convolver</span><span class="tab-state-lbl">KI</span></button>
+          <button class="tab-btn" id="tabBtn-loudness" onclick="switchTab('loudness', this)"><span class="module-dot" id="dot-loudness"></span><span class="tab-name" data-i18n="mod.loudness">Loudness</span><span class="tab-state-lbl">KI</span></button>
+          <button class="tab-btn" id="tabBtn-magic" onclick="switchTab('magic', this)"><span class="module-dot" id="dot-magic"></span><span class="tab-name" data-i18n="mod.magic">Magic Touch</span><span class="tab-state-lbl">KI</span></button>
+        </div>
+
+        <div class="dsp-chain-group">
+          <div class="dsp-group-hdr">Tér &amp; mélytartomány</div>
+          <button class="tab-btn" id="tabBtn-crossfeed" onclick="switchTab('crossfeed', this)"><span class="module-dot" id="dot-crossfeed"></span><span class="tab-name" data-i18n="mod.crossfeed">Crossfeed</span><span class="tab-state-lbl">KI</span></button>
+          <button class="tab-btn" id="tabBtn-stereo" onclick="switchTab('stereo', this)"><span class="module-dot" id="dot-stereo"></span><span class="tab-name" data-i18n="mod.stereo">Stereo Tools</span><span class="tab-state-lbl">KI</span></button>
+          <button class="tab-btn" id="tabBtn-bass" onclick="switchTab('bass', this)"><span class="module-dot" id="dot-bass"></span><span class="tab-name" data-i18n="mod.bass">Bass Enhancer</span><span class="tab-state-lbl">KI</span></button>
+          <button class="tab-btn" id="tabBtn-mono" onclick="switchTab('mono', this)"><span class="module-dot" id="dot-mono"></span><span class="tab-name" data-i18n="mod.mono">Mono</span><span class="tab-state-lbl">KI</span></button>
+        </div>
+
+        <div class="dsp-chain-group">
+          <div class="dsp-group-hdr">Dinamika &amp; kimenet</div>
+          <button class="tab-btn" id="tabBtn-autogain" onclick="switchTab('autogain', this)"><span class="module-dot" id="dot-autogain"></span><span class="tab-name" data-i18n="mod.autogain">Autogain</span><span class="tab-state-lbl">KI</span></button>
+          <button class="tab-btn" id="tabBtn-limiter" onclick="switchTab('limiter', this)"><span class="module-dot" id="dot-limiter"></span><span class="tab-name" data-i18n="mod.limiter">Limiter</span><span class="tab-state-lbl">KI</span></button>
+          <button class="tab-btn" id="tabBtn-outstage" onclick="switchTab('outstage', this)"><span class="module-dot" id="dot-outstage"></span><span class="tab-name" data-i18n="os.tab">Csatornák</span><span class="tab-state-lbl">KI</span></button>
+          <button class="tab-btn" id="tabBtn-outputs" hidden onclick="switchTab('outputs', this)"><span class="module-dot" id="dot-outputs"></span><span class="tab-name" data-i18n="mo.tab">Kimenetek</span><span class="tab-state-lbl">KI</span></button>
+        </div>
+      </div>
+    </aside>
+      </div>
       <button type="button" class="rail-btn" id="btnViewLibrary" onclick="setMainView('library', true)" title="Zenetár (Alt+2)" aria-pressed="false">
         <svg class="aq-icon" aria-hidden="true"><use href="#i-folder"/></svg>
         <span class="rail-lbl" data-i18n="view.library">Zenetár</span>
@@ -6648,8 +6627,6 @@ var qrcode = function() {
   </div>
   <div class="workspace-stage" id="workspaceStage">
     <div class="workspace-pane" id="soundWorkspace">
-      <!-- Külön oszlopban mód: teljes magasságú DSP-lánc slot a tartalomterület tetejétől -->
-      <div id="soundLeftRailSlot" class="sound-left-rail-slot" hidden></div>
       <div class="sound-right-col" id="soundRightCol">
   <!-- ======================================================= -->
   <!-- 1. KESKENY FELSŐ 3D VÍZESÉS SÁV                         -->
@@ -6736,42 +6713,7 @@ var qrcode = function() {
   <!-- 2. ALSÓ RÉSZ: TELJES EASYFFECTS MODULKEZELŐ            -->
   <!-- ======================================================= -->
   <div class="main-content" id="soundMainContent">
-    <!-- BAL OSZLOP: FÜGGŐLEGES, 3 CSOPORTOS DSP-LÁNC (ISO 9241-14 / 125) -->
-    <aside class="dsp-chain-aside" id="dspChainAside" aria-label="DSP-lánc">
-      <div class="dsp-chain-head">
-        <span class="dsp-chain-title">DSP-lánc</span>
-        <span class="dsp-chain-count" id="dspChainActiveCount">0 aktív</span>
-      </div>
-      <div class="plugin-tabs">
-        <div class="tab-glider" id="tabGlider"></div>
-
-        <div class="dsp-chain-group">
-          <div class="dsp-group-hdr">Hangszín &amp; korrekció</div>
-          <button class="tab-btn active" id="tabBtn-eq" onclick="switchTab('eq', this)"><span class="module-dot" id="dot-eq"></span><span class="tab-name" data-i18n="mod.eq">Equalizer</span><span class="tab-state-lbl">KI</span></button>
-          <button class="tab-btn" id="tabBtn-convolver" onclick="switchTab('convolver', this)"><span class="module-dot" id="dot-convolver"></span><span class="tab-name" data-i18n="mod.convolver">Convolver</span><span class="tab-state-lbl">KI</span></button>
-          <button class="tab-btn" id="tabBtn-loudness" onclick="switchTab('loudness', this)"><span class="module-dot" id="dot-loudness"></span><span class="tab-name" data-i18n="mod.loudness">Loudness</span><span class="tab-state-lbl">KI</span></button>
-          <button class="tab-btn" id="tabBtn-magic" onclick="switchTab('magic', this)"><span class="module-dot" id="dot-magic"></span><span class="tab-name" data-i18n="mod.magic">Magic Touch</span><span class="tab-state-lbl">KI</span></button>
-        </div>
-
-        <div class="dsp-chain-group">
-          <div class="dsp-group-hdr">Tér &amp; mélytartomány</div>
-          <button class="tab-btn" id="tabBtn-crossfeed" onclick="switchTab('crossfeed', this)"><span class="module-dot" id="dot-crossfeed"></span><span class="tab-name" data-i18n="mod.crossfeed">Crossfeed</span><span class="tab-state-lbl">KI</span></button>
-          <button class="tab-btn" id="tabBtn-stereo" onclick="switchTab('stereo', this)"><span class="module-dot" id="dot-stereo"></span><span class="tab-name" data-i18n="mod.stereo">Stereo Tools</span><span class="tab-state-lbl">KI</span></button>
-          <button class="tab-btn" id="tabBtn-bass" onclick="switchTab('bass', this)"><span class="module-dot" id="dot-bass"></span><span class="tab-name" data-i18n="mod.bass">Bass Enhancer</span><span class="tab-state-lbl">KI</span></button>
-          <button class="tab-btn" id="tabBtn-mono" onclick="switchTab('mono', this)"><span class="module-dot" id="dot-mono"></span><span class="tab-name" data-i18n="mod.mono">Mono</span><span class="tab-state-lbl">KI</span></button>
-        </div>
-
-        <div class="dsp-chain-group">
-          <div class="dsp-group-hdr">Dinamika &amp; kimenet</div>
-          <button class="tab-btn" id="tabBtn-autogain" onclick="switchTab('autogain', this)"><span class="module-dot" id="dot-autogain"></span><span class="tab-name" data-i18n="mod.autogain">Autogain</span><span class="tab-state-lbl">KI</span></button>
-          <button class="tab-btn" id="tabBtn-limiter" onclick="switchTab('limiter', this)"><span class="module-dot" id="dot-limiter"></span><span class="tab-name" data-i18n="mod.limiter">Limiter</span><span class="tab-state-lbl">KI</span></button>
-          <button class="tab-btn" id="tabBtn-outstage" onclick="switchTab('outstage', this)"><span class="module-dot" id="dot-outstage"></span><span class="tab-name" data-i18n="os.tab">Csatornák</span><span class="tab-state-lbl">KI</span></button>
-          <button class="tab-btn" id="tabBtn-outputs" hidden onclick="switchTab('outputs', this)"><span class="module-dot" id="dot-outputs"></span><span class="tab-name" data-i18n="mo.tab">Kimenetek</span><span class="tab-state-lbl">KI</span></button>
-        </div>
-      </div>
-    </aside>
-
-    <!-- JOBB OSZLOP: 1 SOROS PROFILSÁV + AKTÍV MODUL PANELJE -->
+<!-- JOBB OSZLOP: 1 SOROS PROFILSÁV + AKTÍV MODUL PANELJE -->
     <div class="dsp-work-col">
       <div id="presetBar" class="preset-bar" title="EQ profilok: AutoEq importkor és kézi beállításkor automatikusan mentődnek, újraindítás után is választhatók" data-i18n-title="preset.barTitle">
         <span class="preset-lbl" data-i18n="preset.label">Profil:</span>
@@ -7656,16 +7598,7 @@ var qrcode = function() {
               </div>
               </section>
               <section class="dev-pane" id="devPane-general" data-pane="general" role="tabpanel" aria-labelledby="devTab-general" hidden>
-<div id="appearancePrefWrap">
-            <div class="sink-sec-title">Megjelenés</div>
-            <div class="appearance-row">
-              <label for="selectChainLayout">DSP-lánc elhelyezése</label>
-              <select id="selectChainLayout" class="mini-select" onchange="applyChainLayoutPreference(this.value, true)">
-                <option value="column">Külön oszlopban</option>
-                <option value="sidebar">Oldalsávban</option>
-              </select>
-            </div>
-          </div>
+<div id="appearancePrefWrap" hidden></div>
 <div id="closePrefWrap" hidden>
             <div class="sink-sec-title" data-i18n="close.setting">Ablak bezárásakor:</div>
             <select id="selectClosePref" class="mini-select" style="width:100%; max-width:none;" onchange="setClosePref(this.value)">
@@ -18663,11 +18596,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 
-/** Felhasználói beállítás: DSP-lánc elhelyezése ("column" = Külön oszlopban | "sidebar" = Oldalsávban). */
-function getChainLayoutPreference() {
-  const m = document.documentElement.getAttribute("data-chain-layout");
-  return m === "sidebar" ? "sidebar" : "column";
-}
+/** Oldalsáv modulfa nyitott/csukott állapota ("open" | "collapsed", localStorage mentéssel). */
 function isSidebarTreeCollapsed() {
   return document.documentElement.getAttribute("data-sidebar-tree") === "collapsed";
 }
@@ -18679,9 +18608,9 @@ function setSidebarTreeCollapsed(collapsed, persist) {
   }
   syncRailDspTreeVisibility();
 }
-/** Bal oldalsáv "Hangzás" kattintás: ha már aktív és Oldalsávban mód fut, csukja/nyissa a fát; különben csak nézetet vált. */
+/** Bal oldalsáv "Hangzás" kattintás: ha már aktív, csukja/nyissa a fát; más nézetből csak nézetet vált. */
 function onRailSoundClick() {
-  if (aqMainView === "sound" && getChainLayoutPreference() === "sidebar") {
+  if (aqMainView === "sound") {
     setSidebarTreeCollapsed(!isSidebarTreeCollapsed(), true);
   } else {
     setMainView("sound", true);
@@ -18692,53 +18621,15 @@ function syncRailDspTreeVisibility() {
   const btnSound = document.getElementById("btnViewSound");
   const caret = document.getElementById("railSoundCaret");
   const badge = document.getElementById("railSoundActiveCount");
-  const isSidebar = getChainLayoutPreference() === "sidebar";
-  const collapsed = isSidebarTreeCollapsed();
-  const treeVisible = isSidebar && aqMainView === "sound" && !collapsed;
+  const treeVisible = aqMainView === "sound" && !isSidebarTreeCollapsed();
 
   if (treeSlot) treeSlot.hidden = !treeVisible;
   if (btnSound) {
-    if (isSidebar) btnSound.setAttribute("aria-expanded", treeVisible ? "true" : "false");
-    else btnSound.removeAttribute("aria-expanded");
-    btnSound.classList.toggle("tree-collapsed-badge", isSidebar && !treeVisible);
+    btnSound.setAttribute("aria-expanded", treeVisible ? "true" : "false");
+    btnSound.classList.toggle("tree-collapsed-badge", !treeVisible);
   }
   if (caret) caret.textContent = treeVisible ? "▾" : "▸";
-  if (badge) badge.hidden = !(isSidebar && !treeVisible);
-}
-function applyChainLayoutPreference(mode, persist) {
-  const m = mode === "sidebar" ? "sidebar" : "column";
-  document.documentElement.setAttribute("data-chain-layout", m);
-  if (persist) {
-    try { localStorage.setItem("aqulify_chain_layout", m); } catch (e) {}
-  }
-  const sel = document.getElementById("selectChainLayout");
-  if (sel && sel.value !== m) sel.value = m;
-
-  const aside = document.getElementById("dspChainAside");
-  const treeSlot = document.getElementById("railDspTreeSlot");
-  const leftSlot = document.getElementById("soundLeftRailSlot");
-  if (aside) {
-    if (m === "sidebar" && treeSlot) {
-      treeSlot.appendChild(aside);
-      if (leftSlot) leftSlot.hidden = true;
-    } else if (leftSlot) {
-      leftSlot.appendChild(aside);
-      leftSlot.hidden = false;
-      if (treeSlot) treeSlot.hidden = true;
-    }
-  }
-  syncRailDspTreeVisibility();
-  setTimeout(() => {
-    if (typeof resizeAllViews === "function") resizeAllViews();
-    if (typeof syncDspChainUi === "function") syncDspChainUi();
-  }, 20);
-}
-function initChainLayoutPreference() {
-  let saved = "column";
-  try {
-    if (localStorage.getItem("aqulify_chain_layout") === "sidebar") saved = "sidebar";
-  } catch (e) {}
-  applyChainLayoutPreference(saved, false);
+  if (badge) badge.hidden = treeVisible;
 }
 /** Hosszú (pl. német) nevek buborék-címkéinek szinkronizálása az oldalsávban és a DSP-láncban. */
 function syncTruncatedTitles() {
@@ -18782,7 +18673,8 @@ try { if (localStorage.getItem("aqulify_main_view") === "library") aqMainView = 
 
 setLanguage(aqLang, false);
 setTheme(currentThemeSetting, false);
-if (typeof initChainLayoutPreference === 'function') initChainLayoutPreference();
+if (typeof syncRailDspTreeVisibility === 'function') syncRailDspTreeVisibility();
+if (typeof syncDspChainUi === 'function') syncDspChainUi();
 setTimeout(() => { updateTabGlider(null, true); if (eqAutoFit) fitEqDbView(); }, 60);
 // a betűtípus betöltése után (más szélességű feliratok) is a gomb pontos méretét veszi fel
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => updateTabGlider(null, true));
