@@ -5075,12 +5075,30 @@ var qrcode = function() {
     border-right: 1px solid var(--aq-line);
     display: flex;
     flex-direction: column;
-    padding: 12px 10px;
-    gap: 6px;
+    padding: 10px 10px 8px;
+    gap: 5px;
     min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: hidden;
     z-index: 20;
+  }
+  .app-rail > .title-group,
+  .app-rail > .rail-section-label,
+  .app-rail > .rail-quick-list,
+  .app-rail > .rail-signal-card {
+    flex: 0 0 auto;
+  }
+  .app-rail > #viewSwitch {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .app-rail > #viewSwitch > .rail-btn,
+  .app-rail > #viewSwitch > #sinkMenuWrap {
+    flex: 0 0 auto;
+  }
+  .app-rail > .rail-spacer {
+    flex: 1 1 0;
+    min-height: 2px;
   }
   .app-rail .title-group {
     padding: 4px 8px 12px;
@@ -5703,11 +5721,12 @@ var qrcode = function() {
   .cover-cinema-stage {
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    justify-content: flex-start;
     min-width: 0;
     min-height: 0;
   }
   .cover-top-strip {
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -5741,8 +5760,9 @@ var qrcode = function() {
   .cover-hero-bottom {
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    margin-top: auto;
+    gap: 18px;
+    margin: auto 0;
+    padding: 12px 0;
   }
   .cover-hero-row {
     display: flex;
@@ -5871,6 +5891,37 @@ var qrcode = function() {
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+  .cover-ui-layer .cover-queue-col .iq-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 11px 14px;
+  }
+  .cover-ui-layer .cover-queue-col .iq-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .cover-ui-layer .cover-queue-col .iq-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cover-ui-layer .cover-queue-col .iq-count {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .cover-ui-layer .cover-queue-col .iq-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+  .cover-ui-layer .cover-queue-col .iq-actions > button {
+    flex: 1 1 0;
+    min-width: 0;
   }
 
   /* Beállítások → Általános → Megjelenés csoport */
@@ -6460,88 +6511,20 @@ var qrcode = function() {
     }
   }
 
-  /* Legalább 26 px magas modulsorok az oldalsávban + jobb szélen valódi BE/KI kapcsoló */
+  /* Modulfa-konténer: csak ez a rész görgessen 1366×768-on, az oldalsáv többi eleme sose vágódjon le */
   #railDspTreeSlot {
-    margin: 2px 0 4px 6px;
-    padding-left: 7px;
-    border-left: 1px solid color-mix(in srgb, var(--aq-accent) 34%, var(--aq-line));
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-gutter: stable;
+    margin: 2px 0 3px 6px;
+    padding-inline-start: 7px;
+    padding-inline-end: 3px;
+    border-inline-start: 1px solid color-mix(in srgb, var(--aq-accent) 34%, var(--aq-line));
   }
-  @media (max-height: 820px) {
-    #railDspTreeSlot {
-      max-height: calc(100vh - 332px);
-      overflow-y: auto;
-      overflow-x: hidden;
-      padding-right: 3px;
-      scrollbar-gutter: stable;
-    }
-  }
-  .dsp-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    width: 100%;
-    min-height: 26px;
-  }
+  #railDspTreeSlot[hidden] { display: none !important; }
   .dsp-row[hidden] { display: none !important; }
-  #railDspTreeSlot .dsp-row .tab-btn {
-    flex: 1 1 auto;
-    width: auto;
-    min-width: 0;
-    min-height: 26px;
-    height: 26px;
-    padding: 0 7px;
-    gap: 6px;
-    font-size: 0.76rem;
-    border-radius: 6px;
-  }
-  .dsp-row-sw {
-    flex: 0 0 36px;
-    width: 36px;
-    min-width: 36px;
-    height: 27px;
-    min-height: 27px;
-    box-sizing: border-box;
-    padding: 0 4px;
-    border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(0, 0, 0, 0.34);
-    color: rgba(240, 244, 248, 0.84);
-    font: 700 0.64rem var(--aq-mono);
-    font-variant-numeric: tabular-nums;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transition: background .15s, border-color .15s, color .15s;
-  }
-  .dsp-row-sw:hover {
-    border-color: var(--aq-accent);
-    color: #ffffff;
-  }
-  .dsp-row-sw:focus-visible {
-    outline: 2px solid var(--aq-accent);
-    outline-offset: 1px;
-  }
-  .dsp-row-sw.on,
-  .dsp-row-sw[aria-checked="true"] {
-    background: color-mix(in srgb, var(--aq-accent) 34%, rgba(0, 0, 0, 0.42));
-    border-color: color-mix(in srgb, var(--aq-accent) 75%, transparent);
-    color: #ffffff;
-  }
-  :root[data-mode="light"] .dsp-row-sw,
-  :root[data-theme$="-light"] .dsp-row-sw,
-  :root[data-theme="light"] .dsp-row-sw {
-    background: rgba(0, 0, 0, 0.06);
-    border-color: rgba(0, 0, 0, 0.22);
-    color: #161B24;
-  }
-  :root[data-mode="light"] .dsp-row-sw.on,
-  :root[data-theme$="-light"] .dsp-row-sw.on,
-  :root[data-theme="light"] .dsp-row-sw.on {
-    background: color-mix(in srgb, var(--aq-accent) 22%, #ffffff);
-    border-color: color-mix(in srgb, var(--aq-accent) 72%, transparent);
-    color: #0E131B;
-  }
 
   /* Most szól háttér: vízesés nélkül, teljes felületű elmosott borítókép */
   .cover-blur-backdrop {
@@ -6798,17 +6781,244 @@ var qrcode = function() {
     grid-template-columns: minmax(0, 1fr);
     padding: 8px 14px 10px;
   }
+  /* ========================================================================== */
+  /* EGYSÉGES DSP-LÁNC MODULSOR: 1 sor = 1 felület + 58 px BE/KI kapcsolórész  */
+  /* (modulsor_javaslat.html minta szerint, fém + sima, 10 téma, WCAG AA)       */
+  /* ========================================================================== */
+  html body .ee-window #railDspTreeSlot .dsp-row {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    width: 100%;
+    height: 28px;
+    min-height: 28px;
+    border-radius: 7px;
+    overflow: hidden;
+    box-sizing: border-box;
+    --anod: color-mix(in srgb, var(--aq-accent) 10%, var(--hf-metal));
+    background:
+      linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.10) 45%, transparent 60%),
+      repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.06) 0 1px, rgba(0, 0, 0, 0.05) 1px 2px, transparent 2px 3px),
+      linear-gradient(180deg, color-mix(in srgb, var(--anod), #fff 12%), color-mix(in srgb, var(--anod), #000 38%));
+    border: 1px solid color-mix(in srgb, var(--hf-metal), #000 55%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), inset 0 -1px 0 rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.42);
+    transition: border-color .15s, background .15s;
+  }
+  /* Megnyitott modul fül: bal (kezdő) szélen függőleges jelölő és világosabb keret */
+  html body .ee-window #railDspTreeSlot .dsp-row.sel::before {
+    content: "";
+    position: absolute;
+    z-index: 3;
+    inset-inline-start: 0;
+    top: 4px;
+    bottom: 4px;
+    width: 3px;
+    border-radius: 2px;
+    background: #f2f3f5;
+    box-shadow: 0 0 4px rgba(255, 255, 255, 0.55);
+    pointer-events: none;
+  }
+  html body .ee-window #railDspTreeSlot .dsp-row.sel {
+    border-color: #9aa0ac;
+  }
+  /* Bal oldali kattintható név-terület (a sor felületén belül, saját fém keret nélkül) */
   html body .ee-window #railDspTreeSlot .dsp-row .tab-btn {
     flex: 1 1 auto;
     width: auto;
     min-width: 0;
-    min-height: 27px;
-    height: 27px;
+    height: 100%;
+    min-height: 0;
     box-sizing: border-box;
-    padding: 0 7px;
+    padding: 0 8px 0 11px;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    transform: none;
+    filter: none;
+    justify-content: flex-start;
+    gap: 0;
+    font-size: 0.77rem;
+    font-weight: 600;
+    color: #d0d5de;
+    text-shadow: 0 1px 0 rgba(0, 0, 0, 0.55);
+    cursor: pointer;
+  }
+  html body .ee-window #railDspTreeSlot .dsp-row .tab-btn:hover {
+    background: rgba(255, 255, 255, 0.05);
+    color: #f4f6fa;
+    filter: none;
+  }
+  html body .ee-window #railDspTreeSlot .dsp-row .tab-btn:focus-visible {
+    outline: 2px solid var(--aq-accent);
+    outline-offset: -2px;
+  }
+  html body .ee-window #railDspTreeSlot .dsp-row.on .tab-btn {
+    color: #ffffff;
+  }
+  /* Jobb oldali 58 px-es rögzített BE/KI kapcsolórész: LED + felirat */
+  html body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw {
+    position: relative;
+    flex: 0 0 58px;
+    width: 58px;
+    min-width: 58px;
+    height: 100%;
+    min-height: 0;
+    box-sizing: border-box;
+    padding: 0 6px;
+    margin: 0;
+    border: 0;
+    border-inline-start: 1px solid rgba(0, 0, 0, 0.45);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.10);
+    color: #c8cdd6;
+    text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+    font: 700 0.68rem/1 var(--aq-mono);
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     gap: 6px;
-    font-size: 0.76rem;
-    border-radius: 6px;
+    cursor: pointer;
+    transition: filter .12s, background .15s, color .15s;
+  }
+  html body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw:hover {
+    filter: brightness(1.12);
+  }
+  html body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw:focus-visible {
+    outline: 2px solid var(--aq-accent);
+    outline-offset: -2px;
+  }
+  html body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw .sw-lbl {
+    white-space: nowrap;
+  }
+  html body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw .module-dot {
+    width: 8px;
+    height: 8px;
+    flex: 0 0 8px;
+    border-radius: 50%;
+    border: 0;
+    background: var(--hf-led-off);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+  /* Fém + BE állapot: téma kiemelőszínére eloxált, kissé benyomott kapcsolórész + izzó LED */
+  html body .ee-window #railDspTreeSlot .dsp-row.on .dsp-row-sw {
+    --anod-on: color-mix(in srgb, var(--aq-accent) 55%, var(--hf-metal));
+    background:
+      repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.06) 0 1px, rgba(0, 0, 0, 0.05) 1px 2px, transparent 2px 3px),
+      linear-gradient(180deg, color-mix(in srgb, var(--anod-on), #000 34%), color-mix(in srgb, var(--anod-on), #000 14%));
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.48), inset 1px 0 0 rgba(255, 255, 255, 0.10);
+    color: #ffffff;
+    text-shadow: 0 1px 1px rgba(0, 0, 0, 0.65);
+  }
+  html body .ee-window #railDspTreeSlot .dsp-row.on .dsp-row-sw .module-dot {
+    background: radial-gradient(circle at 35% 35%, #fff6d8, var(--aq-led) 55%, color-mix(in srgb, var(--aq-led), #000 32%));
+    box-shadow: 0 0 7px 2px color-mix(in srgb, var(--aq-led) 75%, transparent);
+  }
+
+  /* Világos fém mód: világos csiszolt alumínium, AA sötét szöveg, téma-színezett eloxált BE rész */
+  html[data-mode="light"] body .ee-window #railDspTreeSlot .dsp-row,
+  html[data-theme$="-light"] body .ee-window #railDspTreeSlot .dsp-row {
+    --anod: color-mix(in srgb, var(--aq-accent) 8%, var(--hf-metal));
+    background:
+      linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.32) 45%, transparent 60%),
+      repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.18) 0 1px, rgba(0, 0, 0, 0.03) 1px 2px, transparent 2px 3px),
+      linear-gradient(180deg, color-mix(in srgb, var(--anod), #fff 46%), color-mix(in srgb, var(--anod), #000 10%));
+    border-color: color-mix(in srgb, var(--hf-metal), #000 24%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), inset 0 -1px 0 rgba(0, 0, 0, 0.10), 0 1px 2px rgba(0, 0, 0, 0.10);
+  }
+  html[data-mode="light"] body .ee-window #railDspTreeSlot .dsp-row.sel::before,
+  html[data-theme$="-light"] body .ee-window #railDspTreeSlot .dsp-row.sel::before {
+    background: var(--aq-accent);
+    box-shadow: 0 0 4px color-mix(in srgb, var(--aq-accent) 45%, transparent);
+  }
+  html[data-mode="light"] body .ee-window #railDspTreeSlot .dsp-row.sel,
+  html[data-theme$="-light"] body .ee-window #railDspTreeSlot .dsp-row.sel {
+    border-color: color-mix(in srgb, var(--aq-accent) 58%, var(--aq-line-2));
+  }
+  html[data-mode="light"] body .ee-window #railDspTreeSlot .dsp-row .tab-btn,
+  html[data-theme$="-light"] body .ee-window #railDspTreeSlot .dsp-row .tab-btn {
+    color: #252c38;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+  }
+  html[data-mode="light"] body .ee-window #railDspTreeSlot .dsp-row .tab-btn:hover,
+  html[data-theme$="-light"] body .ee-window #railDspTreeSlot .dsp-row .tab-btn:hover {
+    background: rgba(0, 0, 0, 0.04);
+    color: #0e131b;
+  }
+  html[data-mode="light"] body .ee-window #railDspTreeSlot .dsp-row.on .tab-btn,
+  html[data-theme$="-light"] body .ee-window #railDspTreeSlot .dsp-row.on .tab-btn {
+    color: #0c1017;
+  }
+  html[data-mode="light"] body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw,
+  html[data-theme$="-light"] body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw {
+    border-inline-start-color: rgba(0, 0, 0, 0.18);
+    box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.45);
+    color: #252c38;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+  }
+  html[data-mode="light"] body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw .module-dot,
+  html[data-theme$="-light"] body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw .module-dot {
+    background: #8c95a3;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  }
+  html[data-mode="light"] body .ee-window #railDspTreeSlot .dsp-row.on .dsp-row-sw,
+  html[data-theme$="-light"] body .ee-window #railDspTreeSlot .dsp-row.on .dsp-row-sw {
+    --anod-on: color-mix(in srgb, var(--aq-accent) 26%, #e6eaf0);
+    background:
+      repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.16) 0 1px, rgba(0, 0, 0, 0.03) 1px 2px, transparent 2px 3px),
+      linear-gradient(180deg, color-mix(in srgb, var(--anod-on), #000 8%), color-mix(in srgb, var(--anod-on), #fff 24%));
+    box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.22), inset 1px 0 0 rgba(255, 255, 255, 0.4);
+    color: #0e131b;
+    text-shadow: none;
+  }
+
+  /* Sima modern mód (:root[data-btn="flat"]): tiszta sík modulsor, mint a mintán */
+  html[data-btn="flat"] body .ee-window #railDspTreeSlot .dsp-row {
+    background: var(--aq-surface);
+    border: 1px solid var(--aq-line);
+    box-shadow: none;
+  }
+  html[data-btn="flat"] body .ee-window #railDspTreeSlot .dsp-row.sel {
+    border-color: color-mix(in srgb, var(--aq-text-2) 55%, var(--aq-line-2));
+    background: var(--aq-surface-2);
+  }
+  html[data-btn="flat"] body .ee-window #railDspTreeSlot .dsp-row .tab-btn {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    color: var(--aq-text-2);
+    font-weight: 500;
+    text-shadow: none;
+  }
+  html[data-btn="flat"] body .ee-window #railDspTreeSlot .dsp-row.on .tab-btn {
+    color: var(--aq-text);
+    font-weight: 600;
+  }
+  html[data-btn="flat"] body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw {
+    background: transparent;
+    border-inline-start: 1px solid var(--aq-line-2);
+    box-shadow: none;
+    color: var(--aq-text-2);
+    text-shadow: none;
+  }
+  html[data-btn="flat"] body .ee-window #railDspTreeSlot .dsp-row .dsp-row-sw .module-dot {
+    background: var(--aq-line-2);
+    box-shadow: none;
+  }
+  html[data-btn="flat"] body .ee-window #railDspTreeSlot .dsp-row.on .dsp-row-sw {
+    background: color-mix(in srgb, var(--aq-accent) 18%, var(--aq-surface));
+    border-inline-start-color: color-mix(in srgb, var(--aq-accent) 44%, var(--aq-line-2));
+    color: var(--aq-text);
+    box-shadow: none;
+    text-shadow: none;
+  }
+  html[data-btn="flat"] body .ee-window #railDspTreeSlot .dsp-row.on .dsp-row-sw .module-dot {
+    background: var(--aq-led);
+    box-shadow: 0 0 6px 1px color-mix(in srgb, var(--aq-led) 70%, transparent);
   }
   html body .ee-window .app-rail .rail-quick-list {
     flex-direction: row;
@@ -6978,26 +7188,26 @@ var qrcode = function() {
 
         <div class="dsp-chain-group">
           <div class="dsp-group-hdr">Hangszín &amp; korrekció</div>
-          <div class="dsp-row" id="dspRow-eq"><button type="button" class="tab-btn active" id="tabBtn-eq" onclick="switchTab('eq', this)"><span class="module-dot" id="dot-eq"></span><span class="tab-name" data-i18n="mod.eq">Equalizer</span></button><button type="button" class="dsp-row-sw" id="railSw-eq" role="switch" aria-checked="false" aria-label="Equalizer" onclick="event.stopPropagation(); toggleRailModule('eq')">KI</button></div>
-          <div class="dsp-row" id="dspRow-convolver"><button type="button" class="tab-btn" id="tabBtn-convolver" onclick="switchTab('convolver', this)"><span class="module-dot" id="dot-convolver"></span><span class="tab-name" data-i18n="mod.convolver">Convolver</span></button><button type="button" class="dsp-row-sw" id="railSw-convolver" role="switch" aria-checked="false" aria-label="Convolver" onclick="event.stopPropagation(); toggleRailModule('convolver')">KI</button></div>
-          <div class="dsp-row" id="dspRow-loudness"><button type="button" class="tab-btn" id="tabBtn-loudness" onclick="switchTab('loudness', this)"><span class="module-dot" id="dot-loudness"></span><span class="tab-name" data-i18n="mod.loudness">Loudness</span></button><button type="button" class="dsp-row-sw" id="railSw-loudness" role="switch" aria-checked="false" aria-label="Loudness" onclick="event.stopPropagation(); toggleRailModule('loudness')">KI</button></div>
-          <div class="dsp-row" id="dspRow-magic"><button type="button" class="tab-btn" id="tabBtn-magic" onclick="switchTab('magic', this)"><span class="module-dot" id="dot-magic"></span><span class="tab-name" data-i18n="mod.magic">Magic Touch</span></button><button type="button" class="dsp-row-sw" id="railSw-magic" role="switch" aria-checked="false" aria-label="Magic Touch" onclick="event.stopPropagation(); toggleRailModule('magic')">KI</button></div>
+          <div class="dsp-row sel" id="dspRow-eq"><button type="button" class="tab-btn active" id="tabBtn-eq" onclick="switchTab('eq', this)"><span class="tab-name" data-i18n="mod.eq">Equalizer</span></button><button type="button" class="dsp-row-sw" id="railSw-eq" role="switch" aria-checked="false" aria-label="Equalizer" onclick="event.stopPropagation(); toggleRailModule('eq')"><span class="module-dot" id="dot-eq"></span><span class="sw-lbl">KI</span></button></div>
+          <div class="dsp-row" id="dspRow-convolver"><button type="button" class="tab-btn" id="tabBtn-convolver" onclick="switchTab('convolver', this)"><span class="tab-name" data-i18n="mod.convolver">Convolver</span></button><button type="button" class="dsp-row-sw" id="railSw-convolver" role="switch" aria-checked="false" aria-label="Convolver" onclick="event.stopPropagation(); toggleRailModule('convolver')"><span class="module-dot" id="dot-convolver"></span><span class="sw-lbl">KI</span></button></div>
+          <div class="dsp-row" id="dspRow-loudness"><button type="button" class="tab-btn" id="tabBtn-loudness" onclick="switchTab('loudness', this)"><span class="tab-name" data-i18n="mod.loudness">Loudness</span></button><button type="button" class="dsp-row-sw" id="railSw-loudness" role="switch" aria-checked="false" aria-label="Loudness" onclick="event.stopPropagation(); toggleRailModule('loudness')"><span class="module-dot" id="dot-loudness"></span><span class="sw-lbl">KI</span></button></div>
+          <div class="dsp-row" id="dspRow-magic"><button type="button" class="tab-btn" id="tabBtn-magic" onclick="switchTab('magic', this)"><span class="tab-name" data-i18n="mod.magic">Magic Touch</span></button><button type="button" class="dsp-row-sw" id="railSw-magic" role="switch" aria-checked="false" aria-label="Magic Touch" onclick="event.stopPropagation(); toggleRailModule('magic')"><span class="module-dot" id="dot-magic"></span><span class="sw-lbl">KI</span></button></div>
         </div>
 
         <div class="dsp-chain-group">
           <div class="dsp-group-hdr">Tér &amp; mélytartomány</div>
-          <div class="dsp-row" id="dspRow-crossfeed"><button type="button" class="tab-btn" id="tabBtn-crossfeed" onclick="switchTab('crossfeed', this)"><span class="module-dot" id="dot-crossfeed"></span><span class="tab-name" data-i18n="mod.crossfeed">Crossfeed</span></button><button type="button" class="dsp-row-sw" id="railSw-crossfeed" role="switch" aria-checked="false" aria-label="Crossfeed" onclick="event.stopPropagation(); toggleRailModule('crossfeed')">KI</button></div>
-          <div class="dsp-row" id="dspRow-stereo"><button type="button" class="tab-btn" id="tabBtn-stereo" onclick="switchTab('stereo', this)"><span class="module-dot" id="dot-stereo"></span><span class="tab-name" data-i18n="mod.stereo">Stereo Tools</span></button><button type="button" class="dsp-row-sw" id="railSw-stereo" role="switch" aria-checked="false" aria-label="Stereo Tools" onclick="event.stopPropagation(); toggleRailModule('stereo')">KI</button></div>
-          <div class="dsp-row" id="dspRow-bass"><button type="button" class="tab-btn" id="tabBtn-bass" onclick="switchTab('bass', this)"><span class="module-dot" id="dot-bass"></span><span class="tab-name" data-i18n="mod.bass">Bass Enhancer</span></button><button type="button" class="dsp-row-sw" id="railSw-bass" role="switch" aria-checked="false" aria-label="Bass Enhancer" onclick="event.stopPropagation(); toggleRailModule('bass')">KI</button></div>
-          <div class="dsp-row" id="dspRow-mono"><button type="button" class="tab-btn" id="tabBtn-mono" onclick="switchTab('mono', this)"><span class="module-dot" id="dot-mono"></span><span class="tab-name" data-i18n="mod.mono">Mono</span></button><button type="button" class="dsp-row-sw" id="railSw-mono" role="switch" aria-checked="false" aria-label="Mono" onclick="event.stopPropagation(); toggleRailModule('mono')">KI</button></div>
+          <div class="dsp-row" id="dspRow-crossfeed"><button type="button" class="tab-btn" id="tabBtn-crossfeed" onclick="switchTab('crossfeed', this)"><span class="tab-name" data-i18n="mod.crossfeed">Crossfeed</span></button><button type="button" class="dsp-row-sw" id="railSw-crossfeed" role="switch" aria-checked="false" aria-label="Crossfeed" onclick="event.stopPropagation(); toggleRailModule('crossfeed')"><span class="module-dot" id="dot-crossfeed"></span><span class="sw-lbl">KI</span></button></div>
+          <div class="dsp-row" id="dspRow-stereo"><button type="button" class="tab-btn" id="tabBtn-stereo" onclick="switchTab('stereo', this)"><span class="tab-name" data-i18n="mod.stereo">Stereo Tools</span></button><button type="button" class="dsp-row-sw" id="railSw-stereo" role="switch" aria-checked="false" aria-label="Stereo Tools" onclick="event.stopPropagation(); toggleRailModule('stereo')"><span class="module-dot" id="dot-stereo"></span><span class="sw-lbl">KI</span></button></div>
+          <div class="dsp-row" id="dspRow-bass"><button type="button" class="tab-btn" id="tabBtn-bass" onclick="switchTab('bass', this)"><span class="tab-name" data-i18n="mod.bass">Bass Enhancer</span></button><button type="button" class="dsp-row-sw" id="railSw-bass" role="switch" aria-checked="false" aria-label="Bass Enhancer" onclick="event.stopPropagation(); toggleRailModule('bass')"><span class="module-dot" id="dot-bass"></span><span class="sw-lbl">KI</span></button></div>
+          <div class="dsp-row" id="dspRow-mono"><button type="button" class="tab-btn" id="tabBtn-mono" onclick="switchTab('mono', this)"><span class="tab-name" data-i18n="mod.mono">Mono</span></button><button type="button" class="dsp-row-sw" id="railSw-mono" role="switch" aria-checked="false" aria-label="Mono" onclick="event.stopPropagation(); toggleRailModule('mono')"><span class="module-dot" id="dot-mono"></span><span class="sw-lbl">KI</span></button></div>
         </div>
 
         <div class="dsp-chain-group">
           <div class="dsp-group-hdr">Dinamika &amp; kimenet</div>
-          <div class="dsp-row" id="dspRow-autogain"><button type="button" class="tab-btn" id="tabBtn-autogain" onclick="switchTab('autogain', this)"><span class="module-dot" id="dot-autogain"></span><span class="tab-name" data-i18n="mod.autogain">Autogain</span></button><button type="button" class="dsp-row-sw" id="railSw-autogain" role="switch" aria-checked="false" aria-label="Autogain" onclick="event.stopPropagation(); toggleRailModule('autogain')">KI</button></div>
-          <div class="dsp-row" id="dspRow-limiter"><button type="button" class="tab-btn" id="tabBtn-limiter" onclick="switchTab('limiter', this)"><span class="module-dot" id="dot-limiter"></span><span class="tab-name" data-i18n="mod.limiter">Limiter</span></button><button type="button" class="dsp-row-sw" id="railSw-limiter" role="switch" aria-checked="false" aria-label="Limiter" onclick="event.stopPropagation(); toggleRailModule('limiter')">KI</button></div>
-          <div class="dsp-row" id="dspRow-outstage"><button type="button" class="tab-btn" id="tabBtn-outstage" onclick="switchTab('outstage', this)"><span class="module-dot" id="dot-outstage"></span><span class="tab-name" data-i18n="os.tab">Csatornák</span></button><button type="button" class="dsp-row-sw" id="railSw-outstage" role="switch" aria-checked="false" aria-label="Csatornák" onclick="event.stopPropagation(); toggleRailModule('outstage')">KI</button></div>
-          <div class="dsp-row" id="dspRow-outputs" hidden><button type="button" class="tab-btn" id="tabBtn-outputs" hidden onclick="switchTab('outputs', this)"><span class="module-dot" id="dot-outputs"></span><span class="tab-name" data-i18n="mo.tab">Kimenetek</span></button><button type="button" class="dsp-row-sw" id="railSw-outputs" role="switch" aria-checked="false" aria-label="Kimenetek" onclick="event.stopPropagation(); toggleRailModule('outputs')">KI</button></div>
+          <div class="dsp-row" id="dspRow-autogain"><button type="button" class="tab-btn" id="tabBtn-autogain" onclick="switchTab('autogain', this)"><span class="tab-name" data-i18n="mod.autogain">Autogain</span></button><button type="button" class="dsp-row-sw" id="railSw-autogain" role="switch" aria-checked="false" aria-label="Autogain" onclick="event.stopPropagation(); toggleRailModule('autogain')"><span class="module-dot" id="dot-autogain"></span><span class="sw-lbl">KI</span></button></div>
+          <div class="dsp-row" id="dspRow-limiter"><button type="button" class="tab-btn" id="tabBtn-limiter" onclick="switchTab('limiter', this)"><span class="tab-name" data-i18n="mod.limiter">Limiter</span></button><button type="button" class="dsp-row-sw" id="railSw-limiter" role="switch" aria-checked="false" aria-label="Limiter" onclick="event.stopPropagation(); toggleRailModule('limiter')"><span class="module-dot" id="dot-limiter"></span><span class="sw-lbl">KI</span></button></div>
+          <div class="dsp-row" id="dspRow-outstage"><button type="button" class="tab-btn" id="tabBtn-outstage" onclick="switchTab('outstage', this)"><span class="tab-name" data-i18n="os.tab">Csatornák</span></button><button type="button" class="dsp-row-sw" id="railSw-outstage" role="switch" aria-checked="false" aria-label="Csatornák" onclick="event.stopPropagation(); toggleRailModule('outstage')"><span class="module-dot" id="dot-outstage"></span><span class="sw-lbl">KI</span></button></div>
+          <div class="dsp-row" id="dspRow-outputs" hidden><button type="button" class="tab-btn" id="tabBtn-outputs" hidden onclick="switchTab('outputs', this)"><span class="tab-name" data-i18n="mo.tab">Kimenetek</span></button><button type="button" class="dsp-row-sw" id="railSw-outputs" role="switch" aria-checked="false" aria-label="Kimenetek" onclick="event.stopPropagation(); toggleRailModule('outputs')"><span class="module-dot" id="dot-outputs"></span><span class="sw-lbl">KI</span></button></div>
         </div>
       </div>
     </aside>
@@ -9493,8 +9703,13 @@ function switchTab(tabId, el) {
 
   // 1. Gombsor kijelölés és a finoman átcsúszó glider animálása
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.dsp-chain-aside .dsp-row').forEach(r => r.classList.remove('sel'));
   const activeBtn = el || document.getElementById('tabBtn-' + tabId);
-  if (activeBtn) activeBtn.classList.add('active');
+  if (activeBtn) {
+    activeBtn.classList.add('active');
+    const row = activeBtn.closest('.dsp-row');
+    if (row) row.classList.add('sel');
+  }
   updateTabGlider(activeBtn, false);
   if (typeof updateBreadcrumb === 'function') updateBreadcrumb();
   if (typeof applyWfCollapseForTab === 'function') applyWfCollapseForTab(tabId);
@@ -18377,10 +18592,10 @@ function buildCoverSignalChainHtml(m) {
     : (online ? "Élő" : "Offline");
 
   const activeNames = [];
-  document.querySelectorAll(".dsp-chain-aside .tab-btn").forEach(btn => {
-    const dot = btn.querySelector(".module-dot");
+  document.querySelectorAll(".dsp-chain-aside .dsp-row").forEach(row => {
+    const dot = row.querySelector(".module-dot");
     if (dot && dot.classList.contains("active")) {
-      const nm = btn.querySelector(".tab-name");
+      const nm = row.querySelector(".tab-name");
       if (nm && nm.textContent) activeNames.push(nm.textContent.trim());
     }
   });
@@ -19209,15 +19424,18 @@ function syncDspChainUi() {
     const btn = row.querySelector(".tab-btn");
     if (!btn) return;
     row.hidden = !!btn.hidden;
-    const dot = btn.querySelector(".module-dot");
+    const dot = row.querySelector(".module-dot");
     const isOn = !!(dot && dot.classList.contains("active"));
     if (isOn) activeCount++;
+    row.classList.toggle("on", isOn);
+    row.classList.toggle("sel", btn.classList.contains("active"));
     btn.classList.toggle("mod-is-on", isOn);
     const sw = row.querySelector(".dsp-row-sw");
     if (sw) {
       sw.classList.toggle("on", isOn);
       sw.setAttribute("aria-checked", isOn ? "true" : "false");
-      sw.textContent = isOn ? onLbl : offLbl;
+      const lblEl = sw.querySelector(".sw-lbl");
+      if (lblEl) lblEl.textContent = isOn ? onLbl : offLbl;
       const nm = btn.querySelector(".tab-name");
       if (nm && nm.textContent) sw.setAttribute("aria-label", nm.textContent.trim() + ": " + (isOn ? onLbl : offLbl));
     }
