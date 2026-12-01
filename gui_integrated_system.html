@@ -14811,11 +14811,14 @@ function moOnCaps(caps) {
   moCaps = has;
   const b = document.getElementById("tabBtn-outputs");
   if (b) b.hidden = !has;
+  const row = document.getElementById("dspRow-outputs");
+  if (row) row.hidden = !has;
   const devMulti = document.getElementById("devMultiWrap");   // az Eszköz panelen is csak akkor, ha van több kimenet
   if (devMulti) devMulti.hidden = !has;
   if (has) moSend({ type: "get_multiout" });
   else { moStatus = null; if (aqEditZone) setEditZone(0); }
   renderZoneBar();
+  if (typeof syncDspChainUi === "function") syncDspChainUi();
   if (typeof updateTabGlider === "function") updateTabGlider(null, true);
 }
 function moOnStatus(st) {
