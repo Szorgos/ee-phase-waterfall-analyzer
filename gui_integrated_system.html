@@ -5,13 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title data-i18n="app.doctitle">Aqulify • Valós Idejű Fázis, Spektrum & 3D Vízesés DSP Analizátor</title>
 <script>
-// Korai modulfa-beállítás rajzolás előtt (villanásmentes indulás)
+// Korai modulfa- és gombstílus-beállítás rajzolás előtt (villanásmentes indulás)
 (function() {
   try {
     var tc = localStorage.getItem("aqulify_sidebar_tree_collapsed");
     document.documentElement.setAttribute("data-sidebar-tree", tc === "1" ? "collapsed" : "open");
+    var bs = localStorage.getItem("aqulify_btn_style");
+    document.documentElement.setAttribute("data-btn", bs === "flat" ? "flat" : "metal");
   } catch (e) {
     document.documentElement.setAttribute("data-sidebar-tree", "open");
+    document.documentElement.setAttribute("data-btn", "metal");
   }
 })();
 </script>
@@ -122,202 +125,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   @font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: swap; font-weight: 500 700; src: url(data:font/woff2;base64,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) format("woff2"); unicode-range: U+0020-007E, U+00A0-00FF, U+2009, U+2013-2014, U+2018-201E, U+2022, U+2026, U+2030, U+2039-203A, U+202F, U+20AC, U+2122, U+2190-2195, U+2212, U+2248, U+2260, U+2264-2265; }
   @font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: swap; font-weight: 500 700; src: url(data:font/woff2;base64,d09GMgABAAAAAAW4ABAAAAAAC4wAAAVgAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGyAcMAZgAEQIRAmCcxEQCoc8hwUBNgIkAxgLGAAEIAWCWgcgDINgGysKAB6H6cZOdsBksqnIx/7ggf9O+3PvTCYsPVkoSc2kZLJyxQctmD4Y2cdpn/QJ4k8ID9/OF2DnkXZXGsj3NKKQEgw2061E0a/fr9Uns1g60QheqiVKImTSN7nzhKhXvHtmOqGeyXTcKqHgoXZsLtFTi4mbaXtQoL62cyMAG+kyCW9jez8WVIBwGAA+xW7ZlI+Ln2fMjJG5dsxNkOmPya5Kv/gVE8ig9ANtPKXYSkcqslilXbOapMLNAGout9rSO3TxXOoW06r4/xeoQsQBAkCqchnQKYAEFMdTEEaVXKylE0jRI6bDYYhuMcX/UUCgYQHMmLCgkaRRG79q/Xot2irgdutU22zcHHCES3GIFjQxiia60MQ0mlRxyGUc8msOA9zDwNrtPyXEhQFDhI8aeMsSVpRtWz0Gwq3rvmFvSGz3GEi3gdjg9Bgobr0xpKxu7PWvDOhBPdiyO6g36vt37A6pqzn7MMSeYCBHD9EXw9+5/eEM1QbS1EV7AoFyj4Gai6pK8GCi3SNZ6Ajbx//nMTC52/AIyppuf48/dMCbFqr1BtKcTt0Xeq7bH3rOm+YMBDwG2m5Z3nLOcPK+sdmvbeguSyalT5Ta3k1gBy3tK52hA9KbFlwZWPsZPHfUKoDaoEHWqcpqnyEOdD9WDkBLawxlhi+QdntvXo+B1d3W5/d505zOgAeBggUb0UzhsCgA7AAkAhtwDLwK5IJVEDcDEoFEhGU8iYyPTIY/VYVhR/Bdgzj4nsG++I6BA0/74OJ7wpz0XVvwbTjw7rJdfb/xqC3o6VDs8kDDE/c9pG1RtUX7tsn71FNL9sUnH3lvsU66LXCCsq11aGCgSTyUy162cXW1z7mruhqKT9+szDavdKCysbm5s5l4KpWra7hyyDR7pDysd27bs7V9vPKs0YQzf9OTto6r48Mue/323OpNGUcHBzKOceZ01duKjg0MZhydV7e5rWpqx/x2orYp+dsXjtTw6NIDLtU39deGDX9NqT7XA1PXtEVP5bVuXN3SMhnO6BHbrmn8qP7jjY/6XZV3zD05H/18hq6Ua7ACGgIqlQXWMLXZFUitgvkAUPL/Kp1KAl0cq9hd6FaexYfizr0MrLAyx5YZxF8M+MLAlpO2hI30GjASDBA9YYl41l/dlGioadqXy81bJpJkKTm2LAWJXx9fiWbXiCZJJInbldmGtpScgxa9ROTLlr/fmmTmRtCIunFSpZEUe4pM4ljvaCTOFZfTrWUqNGHButjAFG2gvK4tbAo5QGxRaNSBDdTXQ3Jucm2D0UTWSA6Q8W+IACQvXfrmTO+2qMrfLFble8AnlUoY4LNL0pf+/5GH1THAigRAwC+9X/o90H0QXBIL6UdXooubj6s3fmILwC7+ZINhWmx6G0iUu1AQgJmNmlO1gptRKlhnY6kkkkOlCsUuXq/6lZpI9MptaqzyMQ0mTTnDjGH77DdHly9XnhK6FvU66OOvM6Zk09UZM0aP0mct6h6O96gL0rZbdvzCbmP2OJ3ehiZNmNQ4v1DD5o3rtcc+JB6zw4x82QpUZBAhZZKlsgcPDs2YNezh0uvKo4MKl/qFj9IBBEkMuCwTRCBdQnFGIsHPnqZAtkxJYoHF9SxR5ForS6IIa0KeJWhUzi3L0S1hzRBTUaFGoXXynKgS0KJsuVMRy0S9SrlWSSqHa3iVcGWPZWYdp3Rx7KXBQkUcXuOOxpCVagXvg5gGGyvqSKJoNsSyEzTNr8aa4nbsybpaohohI3nWSs8VlWXRrJhdBvzncsb2eGKOQy1MQQ3cTKLRPNTm1rgSc4iAKbgJbobXzJOSyXksDNulolltEjCH5iGK3gQA) format("woff2"); unicode-range: U+0150-0151, U+0170-0171; }
 
-  /* ========================================================================== */
-  /* A) PONTOK: SAJÁT VÍZESÉS-VEZÉRLŐSOR, 26 PX MODULSOROK + BE/KI KAPCSOLÓ    */
-  /* ========================================================================== */
-
-  /* Rögzített szélességű, nem ugráló jelvények (tabular-nums) */
-  #pipewireLiveBadge {
-    min-width: 152px;
-    justify-content: center;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
-  }
-  #railSigState {
-    min-width: 68px;
-    justify-content: center;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
-  }
-  #dspChainActiveCount,
-  #railSoundActiveCount {
-    min-width: 56px;
-    justify-content: center;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Vízesés-vezérlők saját sorban a vízesés FÖLÖTT (0 átfedés a 3D képpel) */
-  .top-spectrum-strip .strip-toolbar {
-    position: static !important;
-    top: auto;
-    right: auto;
-    left: auto;
-    width: 100%;
-    display: flex !important;
-    flex-wrap: nowrap !important;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 6px;
-    padding: 4px 12px !important;
-    border-radius: 0;
-    border: 0 !important;
-    border-bottom: 1px solid var(--aq-line) !important;
-    background: var(--aq-bg-2) !important;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    box-shadow: none;
-    pointer-events: auto !important;
-  }
-  .top-spectrum-strip .wf-settings-pop {
-    top: 38px;
-    right: 12px;
-  }
-
-  /* Hangsúlyosabb vízesés: nagyobb ablakon több magasság, 1366-on 184 px */
-  .wf-stage {
-    height: clamp(190px, 34vh, 380px) !important;
-  }
-  @media (max-height: 820px) {
-    #soundWorkspace .wf-stage {
-      height: 184px !important;
-    }
-    #soundWorkspace canvas#eqCanvas {
-      height: 162px !important;
-    }
-  }
-  @media (min-height: 900px) {
-    #soundWorkspace .wf-stage {
-      height: clamp(320px, 36vh, 388px) !important;
-    }
-  }
-
-  /* Legalább 26 px magas modulsorok az oldalsávban + jobb szélen valódi BE/KI kapcsoló */
-  #railDspTreeSlot {
-    margin: 2px 0 4px 6px;
-    padding-left: 7px;
-    border-left: 1px solid color-mix(in srgb, var(--aq-accent) 34%, var(--aq-line));
-  }
-  @media (max-height: 820px) {
-    #railDspTreeSlot {
-      max-height: calc(100vh - 332px);
-      overflow-y: auto;
-      overflow-x: hidden;
-      padding-right: 3px;
-      scrollbar-gutter: stable;
-    }
-  }
-  .dsp-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    width: 100%;
-    min-height: 26px;
-  }
-  .dsp-row[hidden] { display: none !important; }
-  #railDspTreeSlot .dsp-row .tab-btn {
-    flex: 1 1 auto;
-    width: auto;
-    min-width: 0;
-    min-height: 26px !important;
-    height: 26px !important;
-    padding: 0 7px !important;
-    gap: 6px !important;
-    font-size: 0.76rem !important;
-    border-radius: 6px !important;
-  }
-  .dsp-row-sw {
-    flex: 0 0 36px;
-    width: 36px;
-    min-width: 36px;
-    height: 26px;
-    min-height: 26px;
-    padding: 0 4px;
-    border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(0, 0, 0, 0.34);
-    color: rgba(240, 244, 248, 0.84);
-    font: 700 0.64rem var(--aq-mono);
-    font-variant-numeric: tabular-nums;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transition: background .15s, border-color .15s, color .15s;
-  }
-  .dsp-row-sw:hover {
-    border-color: var(--aq-accent);
-    color: #ffffff;
-  }
-  .dsp-row-sw:focus-visible {
-    outline: 2px solid var(--aq-accent);
-    outline-offset: 1px;
-  }
-  .dsp-row-sw.on,
-  .dsp-row-sw[aria-checked="true"] {
-    background: color-mix(in srgb, var(--aq-accent) 34%, rgba(0, 0, 0, 0.42));
-    border-color: color-mix(in srgb, var(--aq-accent) 75%, transparent);
-    color: #ffffff;
-  }
-  :root[data-mode="light"] .dsp-row-sw,
-  :root[data-theme$="-light"] .dsp-row-sw,
-  :root[data-theme="light"] .dsp-row-sw {
-    background: rgba(0, 0, 0, 0.08);
-    border-color: rgba(0, 0, 0, 0.18);
-    color: #2e3440;
-  }
-  :root[data-mode="light"] .dsp-row-sw.on,
-  :root[data-theme$="-light"] .dsp-row-sw.on,
-  :root[data-theme="light"] .dsp-row-sw.on {
-    background: color-mix(in srgb, var(--aq-accent) 24%, #ffffff);
-    border-color: color-mix(in srgb, var(--aq-accent) 65%, transparent);
-    color: #14171c;
-  }
-
-  /* Most szól háttér: vízesés nélkül, teljes felületű elmosott borítókép */
-  .cover-blur-backdrop {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    overflow: hidden;
-    background: radial-gradient(ellipse at 32% 35%, color-mix(in srgb, var(--aq-accent) 18%, var(--aq-bg-2)) 0%, var(--aq-bg) 78%);
-    pointer-events: none;
-  }
-  .cover-blur-img {
-    position: absolute;
-    inset: -48px;
-    background-size: cover;
-    background-position: center;
-    filter: blur(44px) saturate(1.25) brightness(0.45);
-    transform: scale(1.12);
-    opacity: 0.92;
-  }
-  .cover-blur-backdrop::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(
-      to bottom,
-      rgba(10, 12, 16, 0.28) 0%,
-      rgba(10, 12, 16, 0.22) 45%,
-      rgba(10, 12, 16, 0.78) 100%
-    );
-  }
-  :root[data-mode="light"] .cover-blur-img,
-  :root[data-theme$="-light"] .cover-blur-img {
-    filter: blur(46px) saturate(1.15) brightness(1.08);
-    opacity: 0.34;
-  }
-  :root[data-mode="light"] .cover-blur-backdrop::after,
-  :root[data-theme$="-light"] .cover-blur-backdrop::after {
-    background: linear-gradient(
-      to bottom,
-      rgba(244, 246, 250, 0.45) 0%,
-      rgba(244, 246, 250, 0.35) 50%,
-      rgba(244, 246, 250, 0.85) 100%
-    );
-  }
-
 </style>
 <style>
   /* ======================================================= */
@@ -390,7 +197,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
 
   /* ========================================================================== */
-  /* 8 AUDIOFIL SZÍNTÉMA (4 koncepció × Sötét és Világos változat)              */
+  /* 10 AUDIOFIL SZÍNTÉMA (5 koncepció × Sötét és Világos változat)             */
   /* ========================================================================== */
 
   /* 1. Stúdió Konzol (Studio Precision - Meleg antracit & Borostyán VU fény) */
@@ -439,7 +246,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     --aq-info: #0284C7;
   }
 
-  /* 2. Braun / Dieter Rams (High-End Monolith - Cinóber jelzőfény) */
+  /* 2. Minimalista Precízió (High-End Monolith - Cinóber jelzőfény) */
   [data-theme="rams-dark"], [data-concept="rams"][data-mode="dark"] {
     --aq-bg: #0E0F11;
     --aq-bg-2: #131417;
@@ -575,6 +382,54 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     --aq-warn: #C2410C;
     --aq-danger: #B91C1C;
     --aq-info: #0284C7;
+  }
+
+  /* 5. Obsidian Reference (Mély obszidián fekete / hűvös kristály világos — WCAG AA) */
+  [data-theme="obsidian-dark"], [data-concept="obsidian"][data-mode="dark"] {
+    --aq-bg: #080A0F;
+    --aq-bg-2: #0E1118;
+    --aq-surface: #151923;
+    --aq-surface-2: #1C2230;
+    --aq-input: #0B0E14;
+    --aq-line: #232A3A;
+    --aq-line-2: #323C52;
+    --aq-text: #F2F5FA;
+    --aq-text-2: #B4BDCC;
+    --aq-text-3: #8894AA;
+    --aq-accent: #56B4FF;
+    --aq-accent-2: #7BD4FF;
+    --aq-accent-ink: #07131E;
+    --aq-accent-soft: rgba(86, 180, 255, 0.16);
+    --aq-amber: #F5B257;
+    --aq-violet: #A99CFF;
+    --aq-success: #3EDB99;
+    --aq-warn: #F5B257;
+    --aq-danger: #FF6B78;
+    --aq-info: #56B4FF;
+    --aq-led: #56B4FF;
+  }
+  [data-theme="obsidian-light"], [data-concept="obsidian"][data-mode="light"] {
+    --aq-bg: #F3F5F9;
+    --aq-bg-2: #E8ECF3;
+    --aq-surface: #FFFFFF;
+    --aq-surface-2: #EDF1F7;
+    --aq-input: #FFFFFF;
+    --aq-line: #D2DAE6;
+    --aq-line-2: #B2BED0;
+    --aq-text: #111622;
+    --aq-text-2: #3A4458;
+    --aq-text-3: #5A657A;
+    --aq-accent: #1868C4;
+    --aq-accent-2: #0E55A8;
+    --aq-accent-ink: #FFFFFF;
+    --aq-accent-soft: rgba(24, 104, 196, 0.12);
+    --aq-amber: #A86408;
+    --aq-violet: #6D28D9;
+    --aq-success: #137A4B;
+    --aq-warn: #C2410C;
+    --aq-danger: #C92A38;
+    --aq-info: #1868C4;
+    --aq-led: #1868C4;
   }
 
   /* Minden világos téma közös viselkedése */
@@ -3568,7 +3423,7 @@ var qrcode = function() {
 </script>
 <script src="gui_player.js"></script>
 <script>
-// Korai témainicializálás a villanásmentes (FOUC) megjelenítéshez (8 audiofil téma támogatással)
+// Korai témainicializálás a villanásmentes (FOUC) megjelenítéshez (10 audiofil téma támogatással)
 (function initThemeEarly() {
   let saved = null;
   try { saved = localStorage.getItem("aqulify_theme"); } catch (e) {}
@@ -4434,22 +4289,22 @@ var qrcode = function() {
 
   /* 2. SÁV: KIJELÖLT SÁV SZERKESZTŐ + ÚJ SÁV / TÖRLÉS */
   .node-readout {
-    order: 2 !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: space-between !important;
-    flex-wrap: nowrap !important;
-    gap: 10px !important;
-    padding: 10px 14px !important;
-    width: 100% !important;
-    border-top: 1px solid var(--aq-line) !important;
+    order: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+    width: 100%;
+    border-top: 1px solid var(--aq-line);
     background: var(--aq-bg-2);
   }
   .node-fields-group {
-    display: inline-flex !important;
-    align-items: center !important;
-    gap: 8px !important;
-    flex-wrap: nowrap !important;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
     min-width: 0;
   }
   .node-actions-group {
@@ -5197,7 +5052,7 @@ var qrcode = function() {
     overflow: hidden;
   }
   .ee-window {
-    display: grid !important;
+    display: grid;
     grid-template-columns: 260px minmax(0, 1fr);
     grid-template-rows: auto auto minmax(0, 1fr) auto;
     grid-template-areas:
@@ -5206,7 +5061,7 @@ var qrcode = function() {
       "rail stage"
       "dock dock";
     height: 100vh;
-    min-height: 0 !important;
+    min-height: 0;
     overflow: hidden;
   }
   @media (max-width: 1080px) {
@@ -5325,10 +5180,10 @@ var qrcode = function() {
     border-radius: 9px;
     font-size: 0.84rem;
   }
-  .app-rail .support-link > span { display: inline !important; }
+  .app-rail .support-link > span { display: inline; }
   .support-pop {
-    top: auto !important;
-    right: auto !important;
+    top: auto;
+    right: auto;
     left: 256px;
     bottom: 84px;
   }
@@ -5432,20 +5287,20 @@ var qrcode = function() {
     overflow: hidden;
   }
   #settingsWorkspace .sink-popover {
-    position: static !important;
-    top: auto !important;
-    left: auto !important;
-    transform: none !important;
-    width: 100% !important;
-    height: 100% !important;
-    max-height: none !important;
-    border: none !important;
-    border-radius: 0 !important;
-    box-shadow: none !important;
-    background: var(--aq-bg) !important;
-    padding: 0 !important;
-    z-index: auto !important;
-    display: flex !important;
+    position: static;
+    top: auto;
+    left: auto;
+    transform: none;
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--aq-bg);
+    padding: 0;
+    z-index: auto;
+    display: flex;
   }
   #settingsWorkspace .sink-modal-head {
     display: none !important;
@@ -5781,12 +5636,12 @@ var qrcode = function() {
   }
   #aqNowPlaying[hidden] { display: none !important; }
   #aqNowPlaying .aqnp {
-    position: relative !important;
-    left: auto !important;
-    right: auto !important;
-    bottom: auto !important;
-    width: 100% !important;
-    box-shadow: none !important;
+    position: relative;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    width: 100%;
+    box-shadow: none;
   }
   body.has-aqnp { padding-bottom: 0 !important; }
 
@@ -5814,17 +5669,17 @@ var qrcode = function() {
       height: 24px;
     }
     #aqNowPlaying.aqnp, #aqNowPlaying .aqnp {
-      padding: 5px 14px !important;
-      min-height: 54px !important;
+      padding: 5px 14px;
+      min-height: 54px;
     }
   }
 
   /* MOST SZÓL NÉZET (C2 · Aurora Cinema): teljes méretű 3D vízesés háttér + lebegő borító + jelút */
   #aqCoverView.cover-listening-view:not([hidden]) {
     position: relative;
-    display: flex !important;
+    display: flex;
     flex-direction: column;
-    padding: 0 !important;
+    padding: 0;
     background: var(--aq-bg);
     overflow: hidden;
   }
@@ -5922,10 +5777,10 @@ var qrcode = function() {
     height: 100%;
     object-fit: cover;
     display: block;
-    margin: 0 !important;
-    max-width: none !important;
-    border-radius: 0 !important;
-    box-shadow: none !important;
+    margin: 0;
+    max-width: none;
+    border-radius: 0;
+    box-shadow: none;
   }
   .cover-float-meta {
     flex: 1 1 auto;
@@ -6007,10 +5862,10 @@ var qrcode = function() {
 
   /* Jobb oldali áttetsző lejátszási sor panel a Most szól nézetben */
   .cover-ui-layer .cover-queue-col {
-    background: color-mix(in srgb, var(--aq-surface) 78%, transparent) !important;
+    background: color-mix(in srgb, var(--aq-surface) 78%, transparent);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
-    border: 1px solid var(--aq-line-2) !important;
+    border: 1px solid var(--aq-line-2);
     border-radius: 12px;
     min-height: 0;
     display: flex;
@@ -6042,8 +5897,8 @@ var qrcode = function() {
 
   /* Toast a lejátszósáv fölé, ne takarja a sávszerkesztőt */
   .aether-toast {
-    bottom: 88px !important;
-    right: 20px !important;
+    bottom: 88px;
+    right: 20px;
   }
 
   /* Hangzás munkaterület: teljes kitöltés 1366×768 és 1920×1080 optimalizálással */
@@ -6073,11 +5928,11 @@ var qrcode = function() {
     flex: 1 1 auto;
     min-width: 0;
     position: relative;
-    height: clamp(180px, 29vh, 330px) !important;
+    height: clamp(180px, 29vh, 330px);
     overflow: hidden;
   }
   @media (max-height: 820px) {
-    .wf-stage { height: clamp(180px, 27.5vh, 224px) !important; }
+    .wf-stage { height: clamp(180px, 27.5vh, 224px); }
   }
   .top-spectrum-strip.wf-collapsed .wf-stage-row {
     display: none !important;
@@ -6085,23 +5940,23 @@ var qrcode = function() {
 
   /* Egyetlen vékony, lebegő sor a jobb felső sarokban (nem takarja a vízesést) */
   .top-spectrum-strip .strip-toolbar {
-    position: absolute !important;
+    position: absolute;
     top: 8px;
     right: 12px;
-    left: auto !important;
+    left: auto;
     z-index: 25;
-    display: inline-flex !important;
-    flex-wrap: nowrap !important;
+    display: inline-flex;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 5px;
-    padding: 3px 6px !important;
+    padding: 3px 6px;
     border-radius: 10px;
-    background: color-mix(in srgb, var(--aq-surface) 78%, transparent) !important;
+    background: color-mix(in srgb, var(--aq-surface) 78%, transparent);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
-    border: 1px solid var(--aq-line-2) !important;
+    border: 1px solid var(--aq-line-2);
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
-    pointer-events: auto !important;
+    pointer-events: auto;
   }
   .top-spectrum-strip .strip-toolbar .mini-btn {
     min-height: 25px;
@@ -6113,19 +5968,19 @@ var qrcode = function() {
   .top-spectrum-strip .strip-toolbar select.mini-select {
     min-height: 25px;
     height: 25px;
-    padding: 2px 22px 2px 7px !important;
-    font-size: 0.76rem !important;
+    padding: 2px 22px 2px 7px;
+    font-size: 0.76rem;
     max-width: 145px;
   }
   .top-spectrum-strip.wf-collapsed .strip-toolbar {
-    position: static !important;
+    position: static;
     width: 100%;
     border-radius: 0;
-    border: 0 !important;
-    background: var(--aq-bg-2) !important;
+    border: 0;
+    background: var(--aq-bg-2);
     box-shadow: none;
     justify-content: flex-end;
-    padding: 5px 14px !important;
+    padding: 5px 14px;
   }
 
   /* Vízesés beállításai popover (ritkán használtak: Idő, Nézőpont, Trapéz, Fakítás, felbontásinfó) */
@@ -6180,16 +6035,16 @@ var qrcode = function() {
   /* C ELRENDEZÉS: BAL FÜGGŐLEGES 3 CSOPORTOS DSP-LÁNC + JOBB MODULPANEL        */
   /* ========================================================================== */
   #soundWorkspace .main-content {
-    display: grid !important;
+    display: grid;
     grid-template-columns: 220px minmax(0, 1fr);
     gap: 10px;
-    padding: 8px 14px 10px !important;
+    padding: 8px 14px 10px;
     flex: 1 1 auto;
     min-height: 0;
     align-items: stretch;
   }
   @media (max-width: 1180px) {
-    #soundWorkspace .main-content { grid-template-columns: 196px minmax(0, 1fr); gap: 8px; padding: 8px 10px !important; }
+    #soundWorkspace .main-content { grid-template-columns: 196px minmax(0, 1fr); gap: 8px; padding: 8px 10px; }
   }
 
   .dsp-chain-aside {
@@ -6230,14 +6085,14 @@ var qrcode = function() {
     white-space: nowrap;
   }
   .dsp-chain-aside .plugin-tabs {
-    display: flex !important;
-    flex-direction: column !important;
-    flex-wrap: nowrap !important;
-    gap: 7px !important;
-    padding: 0 !important;
-    margin: 0 !important;
-    background: transparent !important;
-    border: 0 !important;
+    display: flex;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 7px;
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    border: 0;
     width: 100%;
   }
   .dsp-chain-aside #tabGlider { display: none !important; }
@@ -6258,15 +6113,15 @@ var qrcode = function() {
     text-overflow: ellipsis;
   }
   .dsp-chain-aside .tab-btn {
-    width: 100% !important;
-    min-height: 26px !important;
-    height: 26px !important;
-    padding: 0 8px !important;
-    margin: 0 !important;
-    justify-content: flex-start !important;
-    gap: 7px !important;
-    font-size: 0.78rem !important;
-    border-radius: 7px !important;
+    width: 100%;
+    min-height: 26px;
+    height: 26px;
+    padding: 0 8px;
+    margin: 0;
+    justify-content: flex-start;
+    gap: 7px;
+    font-size: 0.78rem;
+    border-radius: 7px;
     box-sizing: border-box;
   }
   .dsp-chain-aside .tab-btn[hidden] { display: none !important; }
@@ -6324,12 +6179,12 @@ var qrcode = function() {
 
   /* Profilsáv EGY sorban + "⋯" menü */
   .dsp-work-col #presetBar {
-    display: flex !important;
+    display: flex;
     align-items: center;
-    flex-wrap: nowrap !important;
+    flex-wrap: nowrap;
     gap: 7px;
-    padding: 4px 10px !important;
-    min-height: 36px !important;
+    padding: 4px 10px;
+    min-height: 36px;
     background: var(--aq-bg-2);
     border: 1px solid var(--aq-line);
     border-radius: var(--aq-radius-m);
@@ -6344,7 +6199,7 @@ var qrcode = function() {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    flex-wrap: nowrap !important;
+    flex-wrap: nowrap;
     flex-shrink: 0;
   }
   .dsp-work-col #presetBar .preset-eq-only[hidden] { display: none !important; }
@@ -6370,13 +6225,13 @@ var qrcode = function() {
   }
   .preset-more-menu[hidden] { display: none !important; }
   .preset-more-menu > button {
-    width: 100% !important;
-    justify-content: flex-start !important;
-    height: 30px !important;
-    min-height: 30px !important;
-    padding: 0 10px !important;
-    font-size: 0.8rem !important;
-    border-radius: 7px !important;
+    width: 100%;
+    justify-content: flex-start;
+    height: 30px;
+    min-height: 30px;
+    padding: 0 10px;
+    font-size: 0.8rem;
+    border-radius: 7px;
   }
   .preset-more-sep {
     height: 1px;
@@ -6404,48 +6259,48 @@ var qrcode = function() {
     font-size: 0.74rem;
   }
   .eq-head-own select.ee-select {
-    height: 25px !important;
-    min-height: 25px !important;
-    padding: 1px 22px 1px 7px !important;
-    font-size: 0.74rem !important;
+    height: 25px;
+    min-height: 25px;
+    padding: 1px 22px 1px 7px;
+    font-size: 0.74rem;
   }
   .eq-canvas-toolbar {
-    padding: 6px 10px !important;
-    gap: 6px !important;
-    flex-wrap: wrap !important;
-    row-gap: 5px !important;
+    padding: 6px 10px;
+    gap: 6px;
+    flex-wrap: wrap;
+    row-gap: 5px;
   }
   .eq-canvas-toolbar .eq-zoom-overlay {
-    gap: 4px !important;
+    gap: 4px;
   }
   .eq-canvas-toolbar .zoom-btn {
-    height: 25px !important;
-    min-height: 25px !important;
-    padding: 0 7px !important;
-    font-size: 0.74rem !important;
+    height: 25px;
+    min-height: 25px;
+    padding: 0 7px;
+    font-size: 0.74rem;
   }
-  .eq-canvas-toolbar #sliderEqZoom { width: 58px !important; }
+  .eq-canvas-toolbar #sliderEqZoom { width: 58px; }
 
   /* 1366×768 és 1920×1080 magassági és sávszerkesztő-finomhangolás (0 átfedés) */
   #soundWorkspace .actions-group.eq-global-row {
-    flex: 0 0 auto !important;
-    padding: 5px 10px !important;
+    flex: 0 0 auto;
+    padding: 5px 10px;
     min-height: 30px;
   }
   #soundWorkspace .node-readout {
-    flex: 0 0 auto !important;
-    flex-wrap: wrap !important;
-    padding: 7px 10px !important;
-    row-gap: 6px !important;
-    column-gap: 8px !important;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    padding: 7px 10px;
+    row-gap: 6px;
+    column-gap: 8px;
   }
   #soundWorkspace .node-fields-group {
-    flex-wrap: wrap !important;
-    gap: 6px !important;
+    flex-wrap: wrap;
+    gap: 6px;
     flex: 1 1 auto;
   }
   #soundWorkspace .node-actions-group {
-    gap: 6px !important;
+    gap: 6px;
     padding-left: 8px;
   }
   @media (max-width: 1520px) {
@@ -6453,38 +6308,38 @@ var qrcode = function() {
       border-left: 0;
       padding-left: 0;
     }
-    #soundWorkspace .band-input-freq { width: 62px !important; }
-    #soundWorkspace .band-input-num { width: 52px !important; }
+    #soundWorkspace .band-input-freq { width: 62px; }
+    #soundWorkspace .band-input-num { width: 52px; }
     #soundWorkspace .node-fields-group select.ee-select {
-      padding-left: 6px !important;
-      padding-right: 22px !important;
-      font-size: 0.78rem !important;
+      padding-left: 6px;
+      padding-right: 22px;
+      font-size: 0.78rem;
     }
   }
   #soundWorkspace canvas#eqCanvas {
-    height: clamp(200px, 30vh, 390px) !important;
+    height: clamp(200px, 30vh, 390px);
   }
   /* 1366×768 + aktív lejátszósáv: minden elfér görgetés és eltakarás nélkül */
   @media (max-height: 820px) {
     #soundWorkspace .wf-stage {
-      height: 180px !important;
+      height: 180px;
     }
     #soundWorkspace .main-content {
-      padding: 4px 12px 6px !important;
+      padding: 4px 12px 6px;
     }
     #soundWorkspace .dsp-work-col {
-      gap: 4px !important;
+      gap: 4px;
     }
     #soundWorkspace .dsp-work-col #presetBar {
-      min-height: 34px !important;
-      padding: 3px 8px !important;
+      min-height: 34px;
+      padding: 3px 8px;
     }
     #soundWorkspace canvas#eqCanvas {
-      height: 170px !important;
+      height: 170px;
     }
     #soundWorkspace .actions-group.eq-global-row,
     #soundWorkspace .node-readout {
-      padding: 4px 10px !important;
+      padding: 4px 10px;
     }
   }
   /* 1920×1080 (magas kijelző): az EQ-görbe kitölti a sávszerkesztő alatti üres sávot, a sávszerkesztő teljes egészében látszik */
@@ -6508,30 +6363,535 @@ var qrcode = function() {
     #soundWorkspace #pane-eq.active {
       flex: 1 1 auto;
       min-height: 0;
-      display: flex !important;
+      display: flex;
       flex-direction: column;
       gap: 8px;
     }
     #soundWorkspace #pane-eq .eq-canvas-wrapper {
-      flex: 1 1 0 !important;
-      min-height: 260px !important;
-      display: flex !important;
-      flex-direction: column !important;
+      flex: 1 1 0;
+      min-height: 260px;
+      display: flex;
+      flex-direction: column;
     }
     #soundWorkspace #pane-eq canvas#eqCanvas {
-      flex: 1 1 0 !important;
-      min-height: 0 !important;
-      height: 0 !important;
+      flex: 1 1 0;
+      min-height: 0;
+      height: 0;
     }
     #soundWorkspace #pane-eq .eq-bottom-bar {
-      flex: 0 0 auto !important;
-      overflow: hidden !important;
+      flex: 0 0 auto;
+      overflow: hidden;
     }
     #soundWorkspace .actions-group.eq-global-row {
-      padding: 5px 12px !important;
+      padding: 5px 12px;
     }
     #soundWorkspace .node-readout {
-      padding: 6px 12px !important;
+      padding: 6px 12px;
+    }
+  }
+
+  /* ========================================================================== */
+  /* A) PONTOK: SAJÁT VÍZESÉS-VEZÉRLŐSOR, 26 PX MODULSOROK + BE/KI KAPCSOLÓ    */
+  /* ========================================================================== */
+
+  /* Rögzített szélességű, nem ugráló jelvények (tabular-nums) */
+  #pipewireLiveBadge {
+    min-width: 152px;
+    justify-content: center;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  #railSigState {
+    min-width: 68px;
+    justify-content: center;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  #dspChainActiveCount,
+  #railSoundActiveCount {
+    min-width: 56px;
+    justify-content: center;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Vízesés-vezérlők saját sorban a vízesés FÖLÖTT (0 átfedés a 3D képpel) */
+  .top-spectrum-strip .strip-toolbar {
+    position: static;
+    top: auto;
+    right: auto;
+    left: auto;
+    width: 100%;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    padding: 4px 12px;
+    border-radius: 0;
+    border: 0;
+    border-bottom: 1px solid var(--aq-line);
+    background: var(--aq-bg-2);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+    pointer-events: auto;
+  }
+  .top-spectrum-strip .wf-settings-pop {
+    top: 38px;
+    right: 12px;
+  }
+
+  /* Hangsúlyosabb vízesés: nagyobb ablakon több magasság, 1366-on 184 px */
+  .wf-stage {
+    height: clamp(190px, 34vh, 380px);
+  }
+  @media (max-height: 820px) {
+    #soundWorkspace .wf-stage {
+      height: 184px;
+    }
+    #soundWorkspace canvas#eqCanvas {
+      height: 162px;
+    }
+  }
+  @media (min-height: 900px) {
+    #soundWorkspace .wf-stage {
+      height: clamp(320px, 36vh, 388px);
+    }
+  }
+
+  /* Legalább 26 px magas modulsorok az oldalsávban + jobb szélen valódi BE/KI kapcsoló */
+  #railDspTreeSlot {
+    margin: 2px 0 4px 6px;
+    padding-left: 7px;
+    border-left: 1px solid color-mix(in srgb, var(--aq-accent) 34%, var(--aq-line));
+  }
+  @media (max-height: 820px) {
+    #railDspTreeSlot {
+      max-height: calc(100vh - 332px);
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding-right: 3px;
+      scrollbar-gutter: stable;
+    }
+  }
+  .dsp-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    min-height: 26px;
+  }
+  .dsp-row[hidden] { display: none !important; }
+  #railDspTreeSlot .dsp-row .tab-btn {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    min-height: 26px;
+    height: 26px;
+    padding: 0 7px;
+    gap: 6px;
+    font-size: 0.76rem;
+    border-radius: 6px;
+  }
+  .dsp-row-sw {
+    flex: 0 0 36px;
+    width: 36px;
+    min-width: 36px;
+    height: 27px;
+    min-height: 27px;
+    box-sizing: border-box;
+    padding: 0 4px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(0, 0, 0, 0.34);
+    color: rgba(240, 244, 248, 0.84);
+    font: 700 0.64rem var(--aq-mono);
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background .15s, border-color .15s, color .15s;
+  }
+  .dsp-row-sw:hover {
+    border-color: var(--aq-accent);
+    color: #ffffff;
+  }
+  .dsp-row-sw:focus-visible {
+    outline: 2px solid var(--aq-accent);
+    outline-offset: 1px;
+  }
+  .dsp-row-sw.on,
+  .dsp-row-sw[aria-checked="true"] {
+    background: color-mix(in srgb, var(--aq-accent) 34%, rgba(0, 0, 0, 0.42));
+    border-color: color-mix(in srgb, var(--aq-accent) 75%, transparent);
+    color: #ffffff;
+  }
+  :root[data-mode="light"] .dsp-row-sw,
+  :root[data-theme$="-light"] .dsp-row-sw,
+  :root[data-theme="light"] .dsp-row-sw {
+    background: rgba(0, 0, 0, 0.06);
+    border-color: rgba(0, 0, 0, 0.22);
+    color: #161B24;
+  }
+  :root[data-mode="light"] .dsp-row-sw.on,
+  :root[data-theme$="-light"] .dsp-row-sw.on,
+  :root[data-theme="light"] .dsp-row-sw.on {
+    background: color-mix(in srgb, var(--aq-accent) 22%, #ffffff);
+    border-color: color-mix(in srgb, var(--aq-accent) 72%, transparent);
+    color: #0E131B;
+  }
+
+  /* Most szól háttér: vízesés nélkül, teljes felületű elmosott borítókép */
+  .cover-blur-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    background: radial-gradient(ellipse at 32% 35%, color-mix(in srgb, var(--aq-accent) 18%, var(--aq-bg-2)) 0%, var(--aq-bg) 78%);
+    pointer-events: none;
+  }
+  .cover-blur-img {
+    position: absolute;
+    inset: -48px;
+    background-size: cover;
+    background-position: center;
+    filter: blur(44px) saturate(1.25) brightness(0.45);
+    transform: scale(1.12);
+    opacity: 0.92;
+  }
+  .cover-blur-backdrop::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      to bottom,
+      rgba(10, 12, 16, 0.28) 0%,
+      rgba(10, 12, 16, 0.22) 45%,
+      rgba(10, 12, 16, 0.78) 100%
+    );
+  }
+  :root[data-mode="light"] .cover-blur-img,
+  :root[data-theme$="-light"] .cover-blur-img {
+    filter: blur(46px) saturate(1.15) brightness(1.08);
+    opacity: 0.34;
+  }
+  :root[data-mode="light"] .cover-blur-backdrop::after,
+  :root[data-theme$="-light"] .cover-blur-backdrop::after {
+    background: linear-gradient(
+      to bottom,
+      rgba(244, 246, 250, 0.45) 0%,
+      rgba(244, 246, 250, 0.35) 50%,
+      rgba(244, 246, 250, 0.85) 100%
+    );
+  }
+
+  /* ========================================================================== */
+  /* AQULIFY 4.0 – 5. FÁZIS: GOMBSTÍLUS (:root[data-btn="flat"]) & AA KONTRASZT */
+  /* ========================================================================== */
+
+  /* Sima modern gombstílus: a meglévő --hf-* recept kikapcsolása (nincs második gombkészlet) */
+  :root[data-btn="flat"] {
+    --hf-line: 0;
+    --hf-sheen: 0;
+    --hf-sh: 0;
+    --hf-rim: 0;
+  }
+  :root[data-btn="flat"] .adw-btn,
+  :root[data-btn="flat"] .aq-switch,
+  :root[data-btn="flat"] .mini-btn,
+  :root[data-btn="flat"] .tab-btn,
+  :root[data-btn="flat"] .icon-btn,
+  :root[data-btn="flat"] .aqnp button.aqnp-btn,
+  :root[data-btn="flat"] body .aqlib button.lib-btn,
+  :root[data-btn="flat"] body .aqlib button.lib-tab,
+  :root[data-btn="flat"] body .aqlib button.lib-src-tab,
+  :root[data-btn="flat"] .modal-tab-btn,
+  :root[data-btn="flat"] .view-switch-btn {
+    --hf-bg: var(--aq-surface);
+    background: var(--aq-surface);
+    border: 1px solid var(--aq-line-2);
+    box-shadow: none;
+    text-shadow: none;
+    color: var(--aq-text);
+  }
+  :root[data-btn="flat"] .adw-btn:hover:not(:disabled),
+  :root[data-btn="flat"] .aq-switch:hover,
+  :root[data-btn="flat"] .mini-btn:hover:not(:disabled),
+  :root[data-btn="flat"] .tab-btn:hover,
+  :root[data-btn="flat"] .aqnp button.aqnp-btn:hover:not(:disabled) {
+    background: var(--aq-surface-2);
+    border-color: color-mix(in srgb, var(--aq-accent) 55%, var(--aq-line-2));
+    filter: none;
+  }
+  :root[data-btn="flat"] .adw-btn.primary,
+  :root[data-btn="flat"] button.adw-btn.primary:not(.active):not(.selected),
+  :root[data-btn="flat"] .adw-btn.primary:hover,
+  :root[data-btn="flat"] .aqnp button.aqnp-btn.aqnp-play {
+    --hf-bg: var(--aq-accent);
+    background: var(--aq-accent);
+    border-color: var(--aq-accent);
+    color: var(--aq-accent-ink);
+  }
+  /* Kiemelt flat gombok WCAG AA kontrasztja (borostyán világos és cinóber sötét) */
+  :root[data-btn="flat"][data-theme="studio-light"] button.adw-btn.primary,
+  :root[data-btn="flat"][data-theme="studio-light"] button.adw-btn.primary:not(.active):not(.selected),
+  :root[data-btn="flat"][data-theme="studio-light"] .aqnp button.aqnp-btn.aqnp-play {
+    color: #14171C;
+  }
+  :root[data-btn="flat"][data-theme="rams-dark"] button.adw-btn.primary,
+  :root[data-btn="flat"][data-theme="rams-dark"] button.adw-btn.primary:not(.active):not(.selected),
+  :root[data-btn="flat"][data-theme="rams-dark"] .aqnp button.aqnp-btn.aqnp-play {
+    background: #B83D1D;
+    border-color: #B83D1D;
+    color: #FFFFFF;
+  }
+  :root[data-btn="flat"] .adw-btn.selected,
+  :root[data-btn="flat"] .adw-btn.active-opt,
+  :root[data-btn="flat"] .tab-btn.active,
+  :root[data-btn="flat"] .aq-switch.on {
+    --hf-bg: color-mix(in srgb, var(--aq-accent) 18%, var(--aq-surface));
+    background: color-mix(in srgb, var(--aq-accent) 18%, var(--aq-surface));
+    border-color: color-mix(in srgb, var(--aq-accent) 65%, transparent);
+    color: var(--aq-text);
+    transform: none;
+    filter: none;
+  }
+
+  /* WCAG AA kontraszt javítása: fém aktív modul fül, Brit Mastering fém kiemelt gomb, világos jelvények */
+  :root[data-mode="dark"] button.tab-btn.active,
+  :root[data-theme$="-dark"] button.tab-btn.active {
+    --hf-mix: 18%;
+    color: #FFFFFF;
+  }
+  :root[data-theme="sapphire-dark"] button.tab-btn.active {
+    --hf-mix: 14%;
+    color: #FFFFFF;
+  }
+  :root[data-theme="british-dark"],
+  :root[data-concept="british"][data-mode="dark"] {
+    --hf-mix-accent: 76%;
+  }
+  :root[data-mode="light"] .status-badge.optimal,
+  :root[data-theme$="-light"] .status-badge.optimal,
+  :root[data-theme="light"] .status-badge.optimal {
+    background: color-mix(in srgb, var(--aq-success) 14%, #FFFFFF);
+    color: color-mix(in srgb, var(--aq-success) 75%, #000000);
+    border-color: color-mix(in srgb, var(--aq-success) 42%, transparent);
+  }
+  :root[data-mode="light"] .cover-float-badge,
+  :root[data-theme$="-light"] .cover-float-badge,
+  :root[data-theme="light"] .cover-float-badge {
+    background: color-mix(in srgb, var(--aq-success) 14%, rgba(255, 255, 255, 0.92));
+    color: color-mix(in srgb, var(--aq-success) 75%, #000000);
+    border-color: color-mix(in srgb, var(--aq-success) 42%, transparent);
+  }
+
+  /* WCAG AA kontraszt javítása: piros "Törlés" gomb (.adw-btn.danger & .danger-solid) minden témán */
+  .adw-btn.danger {
+    --aq-accent: #C82838;
+    --hf-mix: 68%;
+    color: #FFFFFF;
+    text-shadow: 0 1px 1px rgba(0, 0, 0, 0.45);
+  }
+  .adw-btn.danger:hover:not(:disabled) {
+    --aq-accent: #DF3446;
+    --hf-mix: 76%;
+    color: #FFFFFF;
+  }
+  .adw-btn.danger:disabled {
+    opacity: 0.62;
+    color: rgba(255, 236, 238, 0.9);
+  }
+  :root[data-mode="light"] .adw-btn.danger,
+  :root[data-theme$="-light"] .adw-btn.danger,
+  :root[data-theme="light"] .adw-btn.danger {
+    --aq-accent: #D63344;
+    --hf-mix: 22%;
+    color: #7D0F1B;
+    text-shadow: none;
+  }
+  :root[data-mode="light"] .adw-btn.danger:disabled,
+  :root[data-theme$="-light"] .adw-btn.danger:disabled,
+  :root[data-theme="light"] .adw-btn.danger:disabled {
+    color: #7D0F1B;
+    opacity: 0.56;
+  }
+  :root[data-btn="flat"] .adw-btn.danger,
+  :root[data-btn="flat"] .adw-btn.danger:hover {
+    --hf-bg: #4C171E;
+    background: #4C171E;
+    border-color: #D44252;
+    color: #FFF0F2;
+    text-shadow: none;
+  }
+  :root[data-btn="flat"][data-mode="light"] .adw-btn.danger,
+  :root[data-btn="flat"][data-theme$="-light"] .adw-btn.danger {
+    --hf-bg: #FDECEF;
+    background: #FDECEF;
+    border-color: #C92A38;
+    color: #820F1B;
+  }
+  .adw-btn.danger-solid,
+  .adw-btn.danger-solid:hover {
+    color: #FFFFFF;
+    text-shadow: 0 1px 1px rgba(0, 0, 0, 0.45);
+  }
+
+  /* Specifikus felülírások !important nélkül a 3D vízesés és EQ magasságához */
+  html body .ee-window #soundWorkspace .top-spectrum-strip .strip-toolbar {
+    position: static;
+    top: auto;
+    right: auto;
+    left: auto;
+    width: 100%;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    padding: 4px 12px;
+    border-radius: 0;
+    border: 0;
+    border-bottom: 1px solid var(--aq-line);
+    background: var(--aq-bg-2);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+    pointer-events: auto;
+  }
+  html[data-mode="light"] body .ee-window #soundWorkspace .top-spectrum-strip .strip-toolbar .mini-btn,
+  html[data-theme$="-light"] body .ee-window #soundWorkspace .top-spectrum-strip .strip-toolbar .mini-btn {
+    --hf-bg: var(--aq-surface);
+    background: var(--aq-surface);
+    color: var(--aq-text);
+    border: 1px solid var(--aq-line-2);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+  html body .ee-window #soundWorkspace .wf-stage {
+    height: clamp(190px, 34vh, 380px);
+  }
+  html body .ee-window #soundWorkspace .dsp-work-col #presetBar {
+    display: flex;
+    flex-wrap: nowrap;
+    padding: 4px 10px;
+    min-height: 36px;
+  }
+  html body .ee-window #soundWorkspace .actions-group.eq-global-row,
+  html body .ee-window #soundWorkspace .node-readout {
+    flex: 0 0 auto;
+  }
+  html body .ee-window #soundWorkspace .node-readout {
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    row-gap: 6px;
+    column-gap: 8px;
+  }
+  html body .ee-window #soundWorkspace .node-fields-group {
+    flex-wrap: wrap;
+    gap: 6px;
+    flex: 1 1 auto;
+  }
+  html body .ee-window #soundWorkspace .main-content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 8px 14px 10px;
+  }
+  html body .ee-window #railDspTreeSlot .dsp-row .tab-btn {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    min-height: 27px;
+    height: 27px;
+    box-sizing: border-box;
+    padding: 0 7px;
+    gap: 6px;
+    font-size: 0.76rem;
+    border-radius: 6px;
+  }
+  html body .ee-window .app-rail .rail-quick-list {
+    flex-direction: row;
+    gap: 6px;
+  }
+  html body .ee-window .app-rail .rail-quick-list > button {
+    flex: 1 1 0;
+    width: auto;
+    height: 26px;
+    padding: 0 8px;
+    justify-content: center;
+    border: 1px solid var(--aq-line);
+    background: var(--aq-surface);
+    border-radius: 7px;
+  }
+  html body .ee-window .app-rail .rail-quick-list .rail-lbl,
+  html body .ee-window .app-rail .rail-quick-list .support-link > span {
+    display: none;
+  }
+  @media (max-height: 820px) {
+    html body .ee-window #soundWorkspace .wf-stage {
+      height: 184px;
+    }
+    html body .ee-window #soundWorkspace .main-content {
+      padding: 4px 12px 6px;
+    }
+    html body .ee-window #soundWorkspace .dsp-work-col {
+      gap: 4px;
+    }
+    html body .ee-window #soundWorkspace .dsp-work-col #presetBar {
+      min-height: 34px;
+      padding: 3px 8px;
+    }
+    html body .ee-window #soundWorkspace canvas#eqCanvas {
+      height: 162px;
+    }
+    html body .ee-window #soundWorkspace .actions-group.eq-global-row,
+    html body .ee-window #soundWorkspace .node-readout {
+      padding: 4px 10px;
+    }
+  }
+  @media (min-height: 900px) {
+    html body .ee-window #soundWorkspace .wf-stage {
+      height: clamp(320px, 36vh, 388px);
+    }
+    html body .ee-window #soundRightCol > #soundMainContent {
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    html body .ee-window #soundWorkspace .dsp-work-col {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    html body .ee-window #soundWorkspace #tabPanesViewport {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    html body .ee-window #soundWorkspace #pane-eq.active {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    html body .ee-window #soundWorkspace #pane-eq .eq-canvas-wrapper {
+      flex: 1 1 0;
+      min-height: 240px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    html body .ee-window #soundWorkspace #pane-eq canvas#eqCanvas {
+      flex: 1 1 0;
+      min-height: 0;
+      height: 0;
+    }
+    html body .ee-window #soundWorkspace #pane-eq .eq-bottom-bar {
+      flex: 0 0 auto;
+      overflow: hidden;
     }
   }
 
@@ -6711,12 +7071,14 @@ var qrcode = function() {
       <select id="selectTheme" class="mini-select theme-select" title="Téma megjelenése (Rendszer / Sötét / Világos)" data-i18n-title="theme.title" onchange="setTheme(this.value, true)">
         <option value="system" data-i18n="theme.system">💻 Rendszer</option>
         <optgroup label="🌙 Sötét témák" data-i18n-label="theme.groupDark">
+          <option value="obsidian-dark">✦ Obsidian Reference (Sötét)</option>
           <option value="studio-dark" data-i18n="theme.studioDark">🎛️ Stúdió Konzol (Sötét)</option>
           <option value="rams-dark" data-i18n="theme.ramsDark">📐 Minimalista Precízió (Sötét)</option>
           <option value="sapphire-dark" data-i18n="theme.sapphireDark">🎌 Japán Hi-Fi (Sötét)</option>
           <option value="british-dark" data-i18n="theme.britishDark">🌿 Brit Mastering (Sötét)</option>
         </optgroup>
         <optgroup label="☀️ Világos témák" data-i18n-label="theme.groupLight">
+          <option value="obsidian-light">✦ Obsidian Reference (Világos)</option>
           <option value="studio-light" data-i18n="theme.studioLight">🎛️ Stúdió Konzol (Világos)</option>
           <option value="rams-light" data-i18n="theme.ramsLight">📐 Minimalista Precízió (Világos)</option>
           <option value="sapphire-light" data-i18n="theme.sapphireLight">🎌 Japán Hi-Fi (Világos)</option>
@@ -7754,7 +8116,16 @@ var qrcode = function() {
               </div>
               </section>
               <section class="dev-pane" id="devPane-general" data-pane="general" role="tabpanel" aria-labelledby="devTab-general" hidden>
-<div id="appearancePrefWrap" hidden></div>
+<div id="appearancePrefWrap">
+            <div class="sink-sec-title">Megjelenés</div>
+            <div class="appearance-row">
+              <label for="selectBtnStyle">Gombstílus</label>
+              <select id="selectBtnStyle" class="mini-select" onchange="setButtonStyle(this.value, true)">
+                <option value="metal">Szálcsiszolt fém</option>
+                <option value="flat">Sima modern</option>
+              </select>
+            </div>
+          </div>
 <div id="closePrefWrap" hidden>
             <div class="sink-sec-title" data-i18n="close.setting">Ablak bezárásakor:</div>
             <select id="selectClosePref" class="mini-select" style="width:100%; max-width:none;" onchange="setClosePref(this.value)">
@@ -8783,6 +9154,7 @@ function getEffectiveTheme(setting) {
 function setTheme(mode, persist) {
   const valid = [
     "system", "dark", "light",
+    "obsidian-dark", "obsidian-light",
     "studio-dark", "studio-light",
     "rams-dark", "rams-light",
     "sapphire-dark", "sapphire-light",
@@ -18859,8 +19231,27 @@ function syncDspChainUi() {
 }
 try { if (localStorage.getItem("aqulify_main_view") === "library") aqMainView = "library"; } catch (e) {}
 
+/** Gombstílus kapcsoló ("metal" = Szálcsiszolt fém | "flat" = Sima modern, localStorage mentéssel). */
+function setButtonStyle(style, persist) {
+  const s = style === "flat" ? "flat" : "metal";
+  document.documentElement.setAttribute("data-btn", s);
+  if (persist) {
+    try { localStorage.setItem("aqulify_btn_style", s); } catch (e) {}
+  }
+  const sel = document.getElementById("selectBtnStyle");
+  if (sel && sel.value !== s) sel.value = s;
+}
+function initButtonStyle() {
+  let saved = "metal";
+  try {
+    if (localStorage.getItem("aqulify_btn_style") === "flat") saved = "flat";
+  } catch (e) {}
+  setButtonStyle(saved, false);
+}
+
 setLanguage(aqLang, false);
 setTheme(currentThemeSetting, false);
+initButtonStyle();
 if (typeof syncRailDspTreeVisibility === 'function') syncRailDspTreeVisibility();
 if (typeof syncDspChainUi === 'function') syncDspChainUi();
 setTimeout(() => { updateTabGlider(null, true); if (eqAutoFit) fitEqDbView(); }, 60);
