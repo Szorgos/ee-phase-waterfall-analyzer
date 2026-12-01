@@ -300,6 +300,10 @@ std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder) {
 }
 
 int main() {
+    // Örökölt leírók bezárása: ha egy régebbi motor a saját socketjeivel (47810-es WebSocket-port, mDNS) együtt
+    // indította a felületet, a motor újraindítása után a felület tartaná foglalva a portot.
+    for (int fd = STDERR_FILENO + 1, maxFd = static_cast<int>(sysconf(_SC_OPEN_MAX)); fd < maxFd && fd < 65536; ++fd)
+        close(fd);
     const std::string folder = findGuiFolder();
     if (folder.empty()) {
         aq_i18n::init();
