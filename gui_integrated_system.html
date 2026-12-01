@@ -7270,6 +7270,32 @@ var qrcode = function() {
       overflow: hidden;
     }
   }
+  /* Minden ablakmagasságon: a modulpanelek tárolója a vízesés alatti maradék helyet tölti ki, és azon BELÜL
+     görget, így a hosszabb panelek (Convolver, Limiter, Bass Enhancer, Stereo Tools, Csatornák…) alja is
+     elérhető, és semmi nem lóg a lejátszósáv alá. (Korábban ez csak ≥900 px magas ablakban élt.) */
+  html body .ee-window #soundRightCol > #soundMainContent {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  html body .ee-window #soundWorkspace .dsp-work-col {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  html body .ee-window #soundWorkspace #tabPanesViewport {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+  }
+  html body .ee-window #soundWorkspace #tabPanesViewport > .tab-pane.active {
+    flex-shrink: 0;
+  }
 
   /* ========================================================================== */
   /* EGYSÉGES ESZKÖZTÁR-RENDSZER (OLDALSÁVON KÍVÜL MINDENHOL: 30 px / 7 px)     */
