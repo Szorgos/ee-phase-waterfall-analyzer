@@ -7223,6 +7223,344 @@ var qrcode = function() {
     }
   }
 
+  /* ========================================================================== */
+  /* EGYSÉGES ESZKÖZTÁR-RENDSZER (OLDALSÁVON KÍVÜL MINDENHOL: 30 px / 7 px)     */
+  /* ========================================================================== */
+  :root {
+    --aq-tb-h: 30px;
+    --aq-tb-r: 7px;
+    --aq-tb-fs: 0.78rem;
+  }
+  .tb-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex-wrap: nowrap;
+  }
+  .tb-right {
+    margin-inline-start: auto;
+  }
+  .tb-sep {
+    width: 1px;
+    height: 18px;
+    background: var(--aq-line-2);
+    flex: 0 0 1px;
+    margin: 0 2px;
+    opacity: 0.85;
+  }
+
+  /* 1. Vízesés-vezérlősor: saját, teljes, szellős eszköztársáv (fém módban fém, simában sima) */
+  html body .ee-window #soundWorkspace .top-spectrum-strip .strip-toolbar {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 7px 14px;
+    min-height: 44px;
+    box-sizing: border-box;
+    background: var(--aq-bg-2);
+    border-bottom: 1px solid var(--aq-line);
+  }
+  /* Fém módban a vízesés-eszköztár gombjai is azonos --hf-* szálcsiszolt fém recepttel */
+  html:not([data-btn="flat"]) body .ee-window #soundWorkspace .top-spectrum-strip .strip-toolbar button.mini-btn {
+    --hf-mix: var(--hf-mix-plain);
+    --hf-anod: color-mix(in srgb, var(--aq-accent) var(--hf-mix), var(--hf-metal));
+    --hf-face-hi: color-mix(in srgb, var(--hf-anod), #fff var(--hf-hi-p));
+    --hf-face-lo: color-mix(in srgb, var(--hf-anod), #000 var(--hf-lo-p));
+    --hf-bz-hi: color-mix(in srgb, var(--hf-metal), #000 var(--hf-bz-hi-p));
+    --hf-bz-lo: color-mix(in srgb, var(--hf-metal), #000 var(--hf-bz-lo-p));
+    --hf-bg:
+      linear-gradient(135deg, transparent 38%, rgba(255,255,255,var(--hf-sheen)) 50%, transparent 62%) padding-box,
+      repeating-linear-gradient(180deg, rgba(255,255,255,var(--hf-line)) 0 1px, transparent 1px 2.6px) padding-box,
+      repeating-linear-gradient(180deg, rgba(0,0,0,var(--hf-line)) 0 1px, transparent 1px 1.7px) padding-box,
+      linear-gradient(180deg, var(--hf-face-hi), var(--hf-anod) 52%, var(--hf-face-lo)) padding-box,
+      linear-gradient(180deg, var(--hf-bz-hi), var(--hf-bz-lo)) border-box;
+    border: 2px solid transparent;
+    background: var(--hf-bg);
+    color: var(--aq-text);
+    box-shadow: 0 2px 5px rgba(0,0,0,calc(0.32 * var(--hf-sh))), inset 0 1px 0 rgba(255,255,255,var(--hf-rim)), inset 0 -1px 0 rgba(0,0,0,0.24);
+  }
+  html:not([data-btn="flat"]) body .ee-window #soundWorkspace .top-spectrum-strip .strip-toolbar button.mini-btn:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+  html[data-btn="flat"] body .ee-window #soundWorkspace .top-spectrum-strip .strip-toolbar button.mini-btn {
+    background: var(--aq-surface);
+    border: 1px solid var(--aq-line-2);
+    color: var(--aq-text);
+    box-shadow: none;
+  }
+
+  /* 2. Egységes 30 px magasság, 7 px kerekítés és betűméret minden eszköztáron */
+  html body .ee-window #soundWorkspace .strip-toolbar button.mini-btn,
+  html body .ee-window #soundWorkspace .strip-toolbar select.mini-select,
+  html body .ee-window #soundWorkspace #presetBar button.mini-btn,
+  html body .ee-window #soundWorkspace #presetBar button.adw-btn,
+  html body .ee-window #soundWorkspace #presetBar select.mini-select,
+  html body .ee-window #soundWorkspace #eqCanvasToolbar button.adw-btn,
+  html body .ee-window #soundWorkspace #eqCanvasToolbar select.ee-select,
+  html body .ee-window #soundWorkspace .eq-editor-card button.adw-btn,
+  html body .ee-window #soundWorkspace .eq-editor-card select.ee-select,
+  html body .ee-window #soundWorkspace .eq-editor-card input.ee-input,
+  html body .ee-window #soundWorkspace .module-card button.adw-btn,
+  html body .ee-window #soundWorkspace .module-card label.adw-btn,
+  html body .ee-window #soundWorkspace .module-card button.aq-switch,
+  html body .ee-window #soundWorkspace .module-card select.ee-select,
+  html body .ee-window #soundWorkspace .module-card select.mini-select,
+  html body .ee-window #soundWorkspace .module-card input.ee-input {
+    height: var(--aq-tb-h);
+    min-height: var(--aq-tb-h);
+    border-radius: var(--aq-tb-r);
+    font-size: var(--aq-tb-fs);
+    line-height: 1;
+    box-sizing: border-box;
+    vertical-align: middle;
+  }
+  html body .ee-window #soundWorkspace .strip-toolbar select.mini-select,
+  html body .ee-window #soundWorkspace #presetBar select.mini-select,
+  html body .ee-window #soundWorkspace #eqCanvasToolbar select.ee-select,
+  html body .ee-window #soundWorkspace .eq-editor-card select.ee-select,
+  html body .ee-window #soundWorkspace .eq-editor-card input.ee-input {
+    padding-top: 0;
+    padding-bottom: 0;
+    background-color: var(--aq-input);
+    border: 1px solid var(--aq-line-2);
+    color: var(--aq-text);
+  }
+  html:not([data-btn="flat"]) body .ee-window #soundWorkspace .strip-toolbar select.mini-select,
+  html:not([data-btn="flat"]) body .ee-window #soundWorkspace #presetBar select.mini-select,
+  html:not([data-btn="flat"]) body .ee-window #soundWorkspace #eqCanvasToolbar select.ee-select,
+  html:not([data-btn="flat"]) body .ee-window #soundWorkspace .eq-editor-card select.ee-select,
+  html:not([data-btn="flat"]) body .ee-window #soundWorkspace .eq-editor-card input.ee-input {
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22), 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  html[data-mode="light"]:not([data-btn="flat"]) body .ee-window #soundWorkspace .strip-toolbar select.mini-select,
+  html[data-mode="light"]:not([data-btn="flat"]) body .ee-window #soundWorkspace #presetBar select.mini-select,
+  html[data-mode="light"]:not([data-btn="flat"]) body .ee-window #soundWorkspace #eqCanvasToolbar select.ee-select,
+  html[data-mode="light"]:not([data-btn="flat"]) body .ee-window #soundWorkspace .eq-editor-card select.ee-select,
+  html[data-mode="light"]:not([data-btn="flat"]) body .ee-window #soundWorkspace .eq-editor-card input.ee-input {
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08), 0 1px 0 rgba(255, 255, 255, 0.8);
+  }
+
+  /* 3. Profilsáv: tiszta, egységes 30 px-es sáv */
+  html body .ee-window #soundWorkspace .dsp-work-col #presetBar {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+  html body .ee-window #soundWorkspace #presetBar #btnPresetMore {
+    width: var(--aq-tb-h);
+    min-width: var(--aq-tb-h);
+    padding: 0;
+  }
+
+  /* 4. Szegmentált vezérlők: Görbe/Késleltetés/Fázis, L/R és Hallod: Feldolgozott/Eredeti */
+  html body .ee-window .aq-seg-group {
+    display: inline-flex;
+    align-items: stretch;
+    gap: 0;
+    border-radius: var(--aq-tb-r);
+    overflow: hidden;
+    flex-shrink: 0;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+  }
+  html[data-btn="flat"] body .ee-window .aq-seg-group {
+    box-shadow: none;
+  }
+  html body .ee-window .aq-seg-group > button.adw-btn {
+    border-radius: 0;
+    margin: 0;
+    transform: none;
+    box-shadow: none;
+    padding: 0 10px;
+  }
+  html body .ee-window .aq-seg-group > button.adw-btn:first-child {
+    border-start-start-radius: var(--aq-tb-r);
+    border-end-start-radius: var(--aq-tb-r);
+  }
+  html body .ee-window .aq-seg-group > button.adw-btn:last-child {
+    border-start-end-radius: var(--aq-tb-r);
+    border-end-end-radius: var(--aq-tb-r);
+  }
+  html body .ee-window .aq-seg-group > button.adw-btn + button.adw-btn {
+    margin-inline-start: -1px;
+  }
+  html:not([data-btn="flat"]) body .ee-window .aq-seg-group > button.adw-btn {
+    border-width: 1px;
+    border-color: color-mix(in srgb, var(--hf-metal), #000 42%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, var(--hf-rim)), inset 0 -1px 0 rgba(0, 0, 0, 0.22);
+  }
+  html[data-mode="light"]:not([data-btn="flat"]) body .ee-window .aq-seg-group > button.adw-btn {
+    border-color: color-mix(in srgb, var(--hf-metal), #000 22%);
+  }
+  /* A/B (Hallod: Feldolgozott | Eredeti) szegmentált pár minden modulban */
+  html body .ee-window .ab-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 0;
+  }
+  html body .ee-window .ab-seg .ab-seg-cap {
+    margin-inline-end: 6px;
+    font-size: var(--aq-tb-fs);
+  }
+  html body .ee-window .ab-seg > button.adw-btn {
+    border-radius: 0;
+    margin: 0;
+    transform: none;
+    padding: 0 10px;
+  }
+  html body .ee-window .ab-seg > button.adw-btn:first-of-type {
+    border-start-start-radius: var(--aq-tb-r);
+    border-end-start-radius: var(--aq-tb-r);
+  }
+  html body .ee-window .ab-seg > button.adw-btn:last-of-type {
+    border-start-end-radius: var(--aq-tb-r);
+    border-end-end-radius: var(--aq-tb-r);
+    margin-inline-start: -1px;
+  }
+  html:not([data-btn="flat"]) body .ee-window .ab-seg > button.adw-btn {
+    border-width: 1px;
+    border-color: color-mix(in srgb, var(--hf-metal), #000 42%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, var(--hf-rim)), inset 0 -1px 0 rgba(0, 0, 0, 0.22);
+  }
+  html[data-mode="light"]:not([data-btn="flat"]) body .ee-window .ab-seg > button.adw-btn {
+    border-color: color-mix(in srgb, var(--hf-metal), #000 22%);
+  }
+
+  /* 5. EQ grafikon-fejléc: 2 teljes, balról induló kiegyensúlyozott sor */
+  html body .ee-window #soundWorkspace #eqCanvasToolbar {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 0;
+    background: var(--aq-bg-2);
+    border-bottom: 1px solid var(--aq-line);
+  }
+  html body .ee-window #soundWorkspace #eqCanvasToolbar .eq-tb-row {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 5px 12px;
+    min-height: 40px;
+    box-sizing: border-box;
+  }
+  html body .ee-window #soundWorkspace #eqCanvasToolbar .eq-tb-row + .eq-tb-row {
+    border-top: 1px solid var(--aq-line);
+    background: color-mix(in srgb, var(--aq-surface) 38%, var(--aq-bg-2));
+  }
+  html body .ee-window #soundWorkspace #eqCanvasToolbar .eq-head-own,
+  html body .ee-window #soundWorkspace #eqCanvasToolbar .eq-zoom-overlay {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: 0;
+  }
+  html body .ee-window #soundWorkspace #eqCanvasToolbar .eq-zoom-overlay {
+    margin-inline-start: auto;
+  }
+  html body .ee-window #soundWorkspace #eqCanvasToolbar .zoom-btn {
+    padding: 0 8px;
+    line-height: 1;
+  }
+  html body .ee-window #soundWorkspace #eqCanvasToolbar #btnEqZoomOut,
+  html body .ee-window #soundWorkspace #eqCanvasToolbar #btnEqZoomIn,
+  html body .ee-window #soundWorkspace #eqCanvasToolbar #btnEqExpandHeight {
+    width: var(--aq-tb-h);
+    min-width: var(--aq-tb-h);
+    padding: 0;
+  }
+
+  /* 6. Egyesített, tömör Preamp + Sávszerkesztő blokk */
+  html body .ee-window #soundWorkspace .eq-bottom-bar.eq-editor-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: 0;
+    background: var(--aq-surface);
+    border: 1px solid var(--aq-line);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  html body .ee-window #soundWorkspace .eq-editor-card .eq-editor-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    background: var(--aq-bg-2);
+    border-bottom: 1px solid var(--aq-line);
+  }
+  html body .ee-window #soundWorkspace .eq-editor-card .eq-editor-head #selectedNodeTitle {
+    height: var(--aq-tb-h);
+    display: inline-flex;
+    align-items: center;
+    padding: 0 10px;
+    border-radius: var(--aq-tb-r);
+    font-size: var(--aq-tb-fs);
+  }
+  html body .ee-window #soundWorkspace .eq-editor-card .eq-editor-head #badgePreampOrigin {
+    height: 24px;
+    padding: 0 9px;
+    font-size: 0.72rem;
+    white-space: nowrap;
+  }
+  html body .ee-window #soundWorkspace .eq-editor-card .node-actions-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-inline-start: auto;
+  }
+  html body .ee-window #soundWorkspace .eq-editor-card .node-readout {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 7px 12px;
+    margin: 0;
+    gap: 8px;
+  }
+  html body .ee-window #soundWorkspace .eq-editor-card .node-fields-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  @media (max-height: 820px) {
+    html body .ee-window #soundWorkspace .wf-stage {
+      height: 176px;
+    }
+    html body .ee-window #soundWorkspace canvas#eqCanvas {
+      height: 172px;
+    }
+    html body .ee-window #soundWorkspace .top-spectrum-strip .strip-toolbar {
+      padding: 5px 12px;
+      min-height: 40px;
+    }
+    html body .ee-window #soundWorkspace .dsp-work-col #presetBar {
+      padding: 5px 10px;
+      min-height: 40px;
+    }
+    html body .ee-window #soundWorkspace #eqCanvasToolbar .eq-tb-row {
+      padding: 4px 10px;
+      min-height: 38px;
+    }
+    html body .ee-window #soundWorkspace .eq-editor-card .eq-editor-head,
+    html body .ee-window #soundWorkspace .eq-editor-card .node-readout {
+      padding: 5px 10px;
+    }
+  }
+
 </style>
 
 </head>
@@ -7478,21 +7816,26 @@ var qrcode = function() {
   <!-- 1. KESKENY FELSŐ 3D VÍZESÉS SÁV                         -->
   <!-- ======================================================= -->
   <div class="top-spectrum-strip">
-    <!-- EGYETLEN VÉKONY LEBEGŐ SOR A JOBB FELSŐ SAROKBAN -->
+    <!-- SAJÁT, TELJES ESZKÖZTÁRSOR A VÍZESÉS FÖLÖTT -->
     <div class="strip-toolbar" id="stripToolbar">
-      <button class="mini-btn" id="btnWfOn" onclick="toggleWfOn()">Vizualizáció: BE</button>
-      <select id="selectWfLevel" class="mini-select" onchange="setWfLevel(this.value)" title="Minőségi fokozat: magasabb fokozat szebb képet ad, de jobban terheli a videokártyát" data-i18n-title="wf.levelTitle">
-        <option value="1" data-i18n="wf.lv1">1 · 2D</option>
-        <option value="2" data-i18n="wf.lv2">2 · 3D takarékos</option>
-        <option value="3" data-i18n="wf.lv3">3 · 3D</option>
-        <option value="4" data-i18n="wf.lv4">4 · 3D legszebb</option>
-      </select>
-      <button class="mini-btn" id="btnFlowDir" data-wf3d title="Vízesés iránya: lefelé (az új sorok hátul indulnak) vagy felfelé (az új sorok elöl, a skálánál indulnak)" data-i18n-title="strip.flowTitle">Folyás: lefelé</button>
-      <button type="button" class="mini-btn" id="btnWfSettings" data-wf3d onclick="toggleWfSettingsPop(event)" title="Vízesés beállításai" data-i18n-title="wf.settingsTitle" aria-haspopup="true" aria-expanded="false">
-        <svg class="aq-icon aq-icon-sm" aria-hidden="true"><use href="#i-cog"/></svg>
-        <span data-i18n="wf.settingsBtn">Beállítások</span>
-      </button>
-      <button type="button" class="mini-btn" id="btnToggleWfCollapse" onclick="toggleWfStripCollapse()"><svg class="aq-icon aq-icon-sm" aria-hidden="true"><use href="#i-collapse"/></svg><span id="lblToggleWfCollapse" data-i18n="wf.toggleHide">Vízesés elrejtése</span></button>
+      <div class="tb-group">
+        <button class="mini-btn" id="btnWfOn" onclick="toggleWfOn()">Vizualizáció: BE</button>
+        <select id="selectWfLevel" class="mini-select" onchange="setWfLevel(this.value)" title="Minőségi fokozat: magasabb fokozat szebb képet ad, de jobban terheli a videokártyát" data-i18n-title="wf.levelTitle">
+          <option value="1" data-i18n="wf.lv1">1 · 2D</option>
+          <option value="2" data-i18n="wf.lv2">2 · 3D takarékos</option>
+          <option value="3" data-i18n="wf.lv3">3 · 3D</option>
+          <option value="4" data-i18n="wf.lv4">4 · 3D legszebb</option>
+        </select>
+      </div>
+      <span class="tb-sep" aria-hidden="true"></span>
+      <div class="tb-group tb-right">
+        <button class="mini-btn" id="btnFlowDir" data-wf3d title="Vízesés iránya: lefelé (az új sorok hátul indulnak) vagy felfelé (az új sorok elöl, a skálánál indulnak)" data-i18n-title="strip.flowTitle">Folyás: lefelé</button>
+        <button type="button" class="mini-btn" id="btnWfSettings" data-wf3d onclick="toggleWfSettingsPop(event)" title="Vízesés beállításai" data-i18n-title="wf.settingsTitle" aria-haspopup="true" aria-expanded="false">
+          <svg class="aq-icon aq-icon-sm" aria-hidden="true"><use href="#i-cog"/></svg>
+          <span data-i18n="wf.settingsBtn">Beállítások</span>
+        </button>
+        <button type="button" class="mini-btn" id="btnToggleWfCollapse" onclick="toggleWfStripCollapse()"><svg class="aq-icon aq-icon-sm" aria-hidden="true"><use href="#i-collapse"/></svg><span id="lblToggleWfCollapse" data-i18n="wf.toggleHide">Vízesés elrejtése</span></button>
+      </div>
     </div>
 
     <!-- VÍZESÉS BEÁLLÍTÁSAI POPOVER (ritkán használtak: Idő, Nézőpont, Trapéz, Fakítás, felbontásinfó) -->
@@ -7565,6 +7908,7 @@ var qrcode = function() {
         <span class="preset-lbl" data-i18n="preset.label">Profil:</span>
         <select id="selectPreset" class="mini-select preset-select" onchange="onPresetSelected(this.value)"></select>
         <button class="adw-btn primary" id="btnImportAutoEq" title="AutoEq kereső és fájl / szöveges profil importáló" data-i18n-title="eq.importTitle"><svg class="aq-icon" aria-hidden="true"><use href="#i-headphones"/></svg><span data-i18n="eq.importBtn">AutoEq Kereső &amp; Import</span></button>
+        <span class="tb-sep" aria-hidden="true"></span>
         <span class="preset-eq-only" id="presetEqOnly">
           <div class="ab-seg" id="btnEqAbTab" data-ab-mod="eq" role="radiogroup" style="display:none;" title="Előtte / utána összehasonlítás, hangerőre kiegyenlítve" data-i18n-title="mt.abTitle" data-i18n-aria-label="mt.abTitle"><span class="ab-seg-cap" data-i18n="ab.hear">Hallod:</span><button type="button" class="adw-btn" role="radio" data-ab-side="0" data-i18n="ab.processed">Feldolgozott</button><button type="button" class="adw-btn" role="radio" data-ab-side="1" data-i18n="ab.original">Eredeti</button></div>
         </span>
@@ -7593,89 +7937,97 @@ var qrcode = function() {
       <!-- 1. TAB: EQUALIZER (TISZTÁN SZÉTVÁLASZTOTT GRAFIKON FEJLÉC + GLOBÁLIS EQ SÁV + SÁVSZERKESZTŐ SÁV) -->
       <div class="tab-pane active" id="pane-eq">
       <div class="eq-canvas-wrapper">
-        <!-- GRAFIKON FEJLÉCSÁV (A2): Balra a görbekapcsolók, Jobbra a dB-skála és Zoom -->
+        <!-- GRAFIKON FEJLÉCSÁV: 2 teljes, balról induló logikus eszköztár-sor -->
         <div class="eq-canvas-toolbar" id="eqCanvasToolbar">
-          <div class="eq-head-own">
-            <button type="button" class="adw-btn" id="btnEqBypassTab" role="switch" aria-checked="false" title="EQ: KI (Bypass)">EQ: KI</button>
-            <div class="stat-group">
-              <span class="lbl" data-i18n="strip.eqMode">EQ Mód:</span>
-              <select id="selectEqMode" class="ee-select">
-                <option value="0" selected>IIR</option>
-                <option value="1">FIR</option>
-                <option value="2">FFT</option>
-                <option value="3">SPM</option>
-              </select>
+          <!-- 1. sor: EQ kapcsoló, EQ Mód, Decramp | Jobbra: Görbe / Késleltetés / Fázis szegmentált vezérlő -->
+          <div class="eq-tb-row">
+            <div class="eq-head-own">
+              <button type="button" class="adw-btn" id="btnEqBypassTab" role="switch" aria-checked="false" title="EQ: KI (Bypass)">EQ: KI</button>
+              <span class="tb-sep" aria-hidden="true"></span>
+              <div class="stat-group">
+                <span class="lbl" data-i18n="strip.eqMode">EQ Mód:</span>
+                <select id="selectEqMode" class="ee-select">
+                  <option value="0" selected>IIR</option>
+                  <option value="1">FIR</option>
+                  <option value="2">FFT</option>
+                  <option value="3">SPM</option>
+                </select>
+              </div>
+              <div class="stat-group">
+                <span class="lbl" data-i18n="eq.decramp">Decramp:</span>
+                <select id="selectDecramp" class="ee-select" title="Decramping: túlmintavételezés IIR és FIR módban (44,1 kHz-hez viszonyítva)" data-i18n-title="strip.decrampTitle">
+                  <option value="0" selected>Off</option>
+                  <option value="1">x2</option>
+                  <option value="2">x3</option>
+                  <option value="3">x4</option>
+                </select>
+              </div>
             </div>
-            <div class="stat-group">
-              <span class="lbl" data-i18n="eq.decramp">Decramp:</span>
-              <select id="selectDecramp" class="ee-select" title="Decramping: túlmintavételezés IIR és FIR módban (44,1 kHz-hez viszonyítva)" data-i18n-title="strip.decrampTitle">
-                <option value="0" selected>Off</option>
-                <option value="1">x2</option>
-                <option value="2">x3</option>
-                <option value="3">x4</option>
-              </select>
+            <div class="eq-curves-group aq-seg-group tb-right">
+              <button class="adw-btn active-opt" id="btnToggleEqCurve" data-curve style="--curve:#6FB7FF;" title="Kék EQ átviteli görbe megjelenítése / elrejtése (hangra nincs hatással)" data-i18n-title="eq.curveTitle" data-i18n="eq.curveBtn">EQ Görbe (dB)</button>
+              <button class="adw-btn active-opt" id="btnToggleDelay" data-curve style="--curve:#F2A65A;" title="Narancs csoportkésleltetés görbe megjelenítése / elrejtése (hangra nincs hatással)" data-i18n-title="eq.delayTitle" data-i18n="eq.delayBtn">Késleltetés (ms)</button>
+              <button class="adw-btn active-opt" id="btnTogglePhase" data-curve style="--curve:#5ED6A0;" title="Zöld szaggatott fázisgörbe megjelenítése / elrejtése (hangra nincs hatással)" data-i18n-title="eq.phaseTitle" data-i18n="eq.phaseBtn">Fázis (°)</button>
             </div>
           </div>
-          <span class="eq-bar-sep" aria-hidden="true"></span>
-          <div class="eq-curves-group">
-            <button class="adw-btn active-opt" id="btnToggleEqCurve" data-curve style="--curve:#6FB7FF;" title="Kék EQ átviteli görbe megjelenítése / elrejtése (hangra nincs hatással)" data-i18n-title="eq.curveTitle" data-i18n="eq.curveBtn">EQ Görbe (dB)</button>
-            <button class="adw-btn active-opt" id="btnToggleDelay" data-curve style="--curve:#F2A65A;" title="Narancs csoportkésleltetés görbe megjelenítése / elrejtése (hangra nincs hatással)" data-i18n-title="eq.delayTitle" data-i18n="eq.delayBtn">Késleltetés (ms)</button>
-            <button class="adw-btn active-opt" id="btnTogglePhase" data-curve style="--curve:#5ED6A0;" title="Zöld szaggatott fázisgörbe megjelenítése / elrejtése (hangra nincs hatással)" data-i18n-title="eq.phaseTitle" data-i18n="eq.phaseBtn">Fázis (°)</button>
-            <span id="eqSplitSwitcher" style="display:none; align-items:center; gap:4px; margin-left:6px; border-left:1px solid var(--aq-line); padding-left:8px;">
-              <button type="button" class="adw-btn active-opt" id="btnEqChL" onclick="switchEqEditChannel('L')">L (0)</button>
-              <button type="button" class="adw-btn" id="btnEqChR" onclick="switchEqEditChannel('R')">R (0)</button>
-            </span>
-          </div>
-          <div class="eq-zoom-overlay">
-            <span class="zoom-lbl" data-i18n="zoom.dbScale">dB skála:</span>
-            <select id="selectEqDbRange" class="ee-select" title="Függőleges (dB) nagyítás. Folyamatosan: Ctrl+Shift+görgő a kurzor magasságánál; fel-le eltolás: húzás (jobb gombbal mindig) vagy Alt+görgő" data-i18n-title="zoom.dbTitle">
-              <option value="1">±1 dB</option>
-              <option value="3">±3 dB</option>
-              <option value="6">±6 dB</option>
-              <option value="12">±12 dB</option>
-              <option value="24" selected>±24 dB</option>
-              <option value="36">±36 dB</option>
-              <option value="48">±48 dB</option>
-              <option value="custom" id="optEqDbCustom" hidden>±24 dB</option>
-            </select>
-            <button id="btnEqFitY" class="adw-btn zoom-btn" title="Görbére igazítás: a dB skála és a függőleges eltolás úgy áll be, hogy a teljes görbe és minden sáv látsszon" data-i18n-title="zoom.fitTitle"><svg class="aq-icon" aria-hidden="true"><use href="#i-fit"/></svg><span data-i18n="zoom.fit">Igazít</span></button>
-            <button id="btnEqAutoFit" class="adw-btn zoom-btn primary active" aria-pressed="true" title="Automatikus illesztés: importáláskor és profilbetöltéskor a függőleges nézet a görbéhez igazodik. Kézi nagyítás vagy eltolás kikapcsolja." data-i18n-title="zoom.autoTitle" data-i18n="zoom.auto">Auto</button>
-            <span class="zoom-divider"></span>
-            <span class="zoom-lbl">Zoom:</span>
-            <button id="btnEqZoomOut" class="adw-btn zoom-btn" title="Kicsinyítés" data-i18n-title="zoom.out" data-i18n-aria-label="zoom.out"><svg class="aq-icon" aria-hidden="true"><use href="#i-zoom-out"/></svg></button>
-            <input type="range" id="sliderEqZoom" min="100" max="500" value="100" step="10" class="ee-slider zoom-slider" title="Frekvencia zoom (1.0x - 5.0x)" data-i18n-title="zoom.sliderTitle">
-            <span id="lblEqZoom" class="zoom-val">1,0x</span>
-            <button id="btnEqZoomIn" class="adw-btn zoom-btn" title="Nagyítás" data-i18n-title="zoom.in" data-i18n-aria-label="zoom.in"><svg class="aq-icon" aria-hidden="true"><use href="#i-zoom-in"/></svg></button>
-            <button id="btnEqZoomReset" class="adw-btn zoom-btn" title="Nagyítás, eltolás és skála alaphelyzetbe (1.0x, ±24 dB, 0 dB középen)" data-i18n-title="zoom.resetTitle"><svg class="aq-icon" aria-hidden="true"><use href="#i-reset"/></svg><span data-i18n="zoom.reset">Reset</span></button>
-            <button id="btnEqExpandHeight" class="adw-btn zoom-btn" title="Grafikon megnövelése (nagy nézet)"><svg class="aq-icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
+          <!-- 2. sor: dB skála, Igazít, Auto | L / R | Jobbra: Zoom, Reset -->
+          <div class="eq-tb-row">
+            <div class="tb-group eq-scale-group">
+              <span class="zoom-lbl" data-i18n="zoom.dbScale">dB skála:</span>
+              <select id="selectEqDbRange" class="ee-select" title="Függőleges (dB) nagyítás. Folyamatosan: Ctrl+Shift+görgő a kurzor magasságánál; fel-le eltolás: húzás (jobb gombbal mindig) vagy Alt+görgő" data-i18n-title="zoom.dbTitle">
+                <option value="1">±1 dB</option>
+                <option value="3">±3 dB</option>
+                <option value="6">±6 dB</option>
+                <option value="12">±12 dB</option>
+                <option value="24" selected>±24 dB</option>
+                <option value="36">±36 dB</option>
+                <option value="48">±48 dB</option>
+                <option value="custom" id="optEqDbCustom" hidden>±24 dB</option>
+              </select>
+              <button id="btnEqFitY" class="adw-btn zoom-btn" title="Görbére igazítás: a dB skála és a függőleges eltolás úgy áll be, hogy a teljes görbe és minden sáv látsszon" data-i18n-title="zoom.fitTitle"><svg class="aq-icon" aria-hidden="true"><use href="#i-fit"/></svg><span data-i18n="zoom.fit">Igazít</span></button>
+              <button id="btnEqAutoFit" class="adw-btn zoom-btn primary active" aria-pressed="true" title="Automatikus illesztés: importáláskor és profilbetöltéskor a függőleges nézet a görbéhez igazodik. Kézi nagyítás vagy eltolás kikapcsolja." data-i18n-title="zoom.autoTitle" data-i18n="zoom.auto">Auto</button>
+              <span id="eqSplitSwitcher" class="aq-seg-group" style="display:none;">
+                <button type="button" class="adw-btn active-opt" id="btnEqChL" onclick="switchEqEditChannel('L')">L (0)</button>
+                <button type="button" class="adw-btn" id="btnEqChR" onclick="switchEqEditChannel('R')">R (0)</button>
+              </span>
+            </div>
+            <div class="eq-zoom-overlay tb-right">
+              <span class="zoom-lbl">Zoom:</span>
+              <button id="btnEqZoomOut" class="adw-btn zoom-btn" title="Kicsinyítés" data-i18n-title="zoom.out" data-i18n-aria-label="zoom.out"><svg class="aq-icon" aria-hidden="true"><use href="#i-zoom-out"/></svg></button>
+              <input type="range" id="sliderEqZoom" min="100" max="500" value="100" step="10" class="ee-slider zoom-slider" title="Frekvencia zoom (1.0x - 5.0x)" data-i18n-title="zoom.sliderTitle">
+              <span id="lblEqZoom" class="zoom-val">1,0x</span>
+              <button id="btnEqZoomIn" class="adw-btn zoom-btn" title="Nagyítás" data-i18n-title="zoom.in" data-i18n-aria-label="zoom.in"><svg class="aq-icon" aria-hidden="true"><use href="#i-zoom-in"/></svg></button>
+              <span class="tb-sep" aria-hidden="true"></span>
+              <button id="btnEqZoomReset" class="adw-btn zoom-btn" title="Nagyítás, eltolás és skála alaphelyzetbe (1.0x, ±24 dB, 0 dB középen)" data-i18n-title="zoom.resetTitle"><svg class="aq-icon" aria-hidden="true"><use href="#i-reset"/></svg><span data-i18n="zoom.reset">Reset</span></button>
+              <button id="btnEqExpandHeight" class="adw-btn zoom-btn" title="Grafikon megnövelése (nagy nézet)"><svg class="aq-icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
+            </div>
           </div>
         </div>
         <canvas id="eqCanvas"></canvas>
       </div>
 
-      <!-- KÉT TISZTA, VÍZSZINTESEN ELVÁLASZTOTT SÁV AZ EQ ALATT (A1 & A3) -->
-      <div class="eq-bottom-bar">
-        <!-- 1. SÁV: GLOBÁLIS EQ-LÁNC VEZÉRLŐK (Balra: AutoEq, EQ BE/KI, A/B, EQ Mód, Decramp; Jobbra: Preamp) -->
-        <div class="actions-group eq-global-row" id="eqGlobalRow">
-          <div class="eq-global-left">
-            <!-- Az AutoEq-import, az EQ BE/KI, az A/B, az EQ mód és a Decramp a Profil sorba került (presetBar) -->
-          </div>
-
-          <div class="eq-global-right">
-            <div class="stat-group">
+      <!-- EGYESÍTETT, TÖMÖR PREAMP + SÁVSZERKESZTŐ BLOKK -->
+      <div class="eq-bottom-bar eq-editor-card">
+        <div class="eq-editor-head" id="eqGlobalRow">
+          <div class="tb-group">
+            <div id="selectedNodeTitle">Sáv #1</div>
+            <span class="tb-sep" aria-hidden="true"></span>
+            <div class="stat-group eq-preamp-group">
               <span class="lbl" style="font-weight:700; color:var(--aq-amber);">Preamp:</span>
               <input type="number" id="inputPreamp" min="-36" max="12" step="0.1" value="0.0" class="ee-input band-input-num" style="color:var(--aq-amber);" oninput="setPreamp(this.value)" onchange="this.value = currentPreamp.toFixed(1)">
               <small>dB</small>
-              <span id="badgePreampOrigin" class="status-badge optimal" style="font-size:var(--aq-fs-micro); padding:2px 8px; white-space:nowrap;" title="Preamp forrása és állapota" data-i18n-title="preamp.badgeTitle">0,0 dB (Tiszta)</span>
-              <button id="btnAutoPreamp" class="adw-btn danger-solid" style="display:none; padding:2px 8px; font-size:var(--aq-fs-micro); white-space:nowrap;" onclick="applyAutoPreamp()" title="Klippelés elleni automatikus előerősítés" data-i18n-title="preamp.autoBtnTitle"><svg class="aq-icon" aria-hidden="true"><use href="#i-warning"/></svg><span>Auto Preamp</span></button>
+              <span id="badgePreampOrigin" class="status-badge optimal" title="Preamp forrása és állapota" data-i18n-title="preamp.badgeTitle">0,0 dB (Tiszta)</span>
+              <button id="btnAutoPreamp" class="adw-btn danger-solid" style="display:none;" onclick="applyAutoPreamp()" title="Klippelés elleni automatikus előerősítés" data-i18n-title="preamp.autoBtnTitle"><svg class="aq-icon" aria-hidden="true"><use href="#i-warning"/></svg><span>Auto Preamp</span></button>
             </div>
+          </div>
+          <div class="node-actions-group tb-right">
+            <button class="adw-btn" id="btnAddNode" title="Új EQ sáv (0 dB) a legnagyobb üres frekvenciasávba. Dupla kattintás a görbén: új sáv a kattintás helyén." data-i18n-title="eq.addBandTitle" data-i18n="eq.addBand">+ Új Sáv</button>
+            <button class="adw-btn" id="btnReduceBands" title="Sávok intelligens csökkentése (kevesebb szűrő, minimális hangzásbeli eltéréssel)" onclick="promptReduceBands()"><svg class="aq-icon" aria-hidden="true"><use href="#i-compress"/></svg><span data-i18n="eq.reduceBands">Sávcsökkentő</span></button>
+            <button class="adw-btn danger" id="btnDeleteNode"><svg class="aq-icon" aria-hidden="true"><use href="#i-close"/></svg><span data-i18n="band.delete">Törlés</span></button>
           </div>
         </div>
 
-        <!-- 2. SÁV: KIJELÖLT SÁV SZERKESZTŐ (Balra: Sáv #1 mezők; Jobbra: + Új Sáv és ✕ Törlés) -->
         <div class="node-readout" id="eqBandRow">
           <div class="node-fields-group">
-            <div id="selectedNodeTitle">Sáv #1</div>
             <span id="noBandHint" style="display:none; font-size:0.78rem; color:var(--ee-text-secondary); white-space:nowrap;" data-i18n="band.none">Nincs EQ sáv – „+ Új Sáv” gomb, vagy dupla kattintás a görbén</span>
 
             <div class="stat-group band-field">
@@ -7741,12 +8093,6 @@ var qrcode = function() {
               <input type="number" id="inputWidth" min="0" max="12" step="0.01" class="ee-input band-input-num">
               <small data-i18n="unit.oct">okt</small>
             </div>
-          </div>
-
-          <div class="node-actions-group">
-            <button class="adw-btn" id="btnAddNode" title="Új EQ sáv (0 dB) a legnagyobb üres frekvenciasávba. Dupla kattintás a görbén: új sáv a kattintás helyén." data-i18n-title="eq.addBandTitle" data-i18n="eq.addBand">+ Új Sáv</button>
-            <button class="adw-btn" id="btnReduceBands" title="Sávok intelligens csökkentése (kevesebb szűrő, minimális hangzásbeli eltéréssel)" onclick="promptReduceBands()"><svg class="aq-icon" aria-hidden="true"><use href="#i-compress"/></svg><span data-i18n="eq.reduceBands">Sávcsökkentő</span></button>
-            <button class="adw-btn danger" id="btnDeleteNode"><svg class="aq-icon" aria-hidden="true"><use href="#i-close"/></svg><span data-i18n="band.delete">Törlés</span></button>
           </div>
         </div>
       </div>
