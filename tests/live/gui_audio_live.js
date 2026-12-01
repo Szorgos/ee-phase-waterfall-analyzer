@@ -40,8 +40,9 @@ const engineState = () => JSON.parse(execFileSync("python3", ["-I", path.join(he
   await page.selectOption("#aoBuffer", "0");
   await page.waitForFunction(() => aoOpts && aoOpts.buffer === 0 && !aoOpts.keepAwake && aoOpts.rateMode === "system", null, { timeout: 5000 });
   check(true, "visszaállítva: automatikus, ébren tartás ki, rendszer mintavétel");
-  await page.keyboard.press("Escape");
-  await page.mouse.click(800, 600);
+  // A 4.0-s felületen a Beállítások önálló munkaterület: a Hangzás gombra kattintva térünk vissza a DSP-modulokhoz
+  await page.click("#btnViewSound");
+  await page.waitForSelector("#tabBtn-outstage", { state: "visible", timeout: 5000 });
 
   console.log("Csatornák és dither");
   check(await page.isVisible("#tabBtn-outstage"), "a „Csatornák” fül látszik");
