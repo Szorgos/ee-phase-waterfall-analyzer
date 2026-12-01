@@ -5072,7 +5072,7 @@ var qrcode = function() {
   .app-rail {
     grid-area: rail;
     background: var(--aq-bg-2);
-    border-right: 1px solid var(--aq-line);
+    border-inline-end: 1px solid var(--aq-line);
     display: flex;
     flex-direction: column;
     padding: 10px 10px 8px;
@@ -5152,12 +5152,32 @@ var qrcode = function() {
   .rail-btn[aria-current="page"]::before {
     content: "";
     position: absolute;
-    left: -10px;
+    inset-inline-start: -10px;
     top: 7px;
     bottom: 7px;
     width: 3.5px;
     border-radius: 0 4px 4px 0;
     background: var(--aq-accent);
+  }
+  html[dir="rtl"] .rail-btn.active::before,
+  html[dir="rtl"] .rail-btn[aria-current="page"]::before {
+    border-radius: 4px 0 0 4px;
+  }
+  html[dir="rtl"] .topbar-breadcrumb .bc-sep {
+    display: inline-block;
+    transform: scaleX(-1);
+  }
+  html[dir="rtl"] .wf-settings-pop {
+    right: auto;
+    left: 12px;
+  }
+  html[dir="rtl"] .preset-more-menu {
+    right: auto;
+    left: 0;
+  }
+  html[dir="rtl"] .support-pop {
+    left: auto;
+    right: 256px;
   }
   .rail-btn:focus-visible {
     outline: 2.5px solid var(--aq-accent);
@@ -5505,7 +5525,7 @@ var qrcode = function() {
   }
   .rail-btn.active::before,
   .rail-btn[aria-current="page"]::before {
-    left: -9px;
+    inset-inline-start: -9px;
     top: 5px;
     bottom: 5px;
   }
@@ -6518,7 +6538,8 @@ var qrcode = function() {
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-gutter: stable;
-    margin: 2px 0 3px 6px;
+    margin-block: 2px 3px;
+    margin-inline: 6px 0;
     padding-inline-start: 7px;
     padding-inline-end: 3px;
     border-inline-start: 1px solid color-mix(in srgb, var(--aq-accent) 34%, var(--aq-line));
@@ -6830,7 +6851,8 @@ var qrcode = function() {
     height: 100%;
     min-height: 0;
     box-sizing: border-box;
-    padding: 0 8px 0 11px;
+    padding-block: 0;
+    padding-inline: 11px 8px;
     margin: 0;
     border: 0;
     border-radius: 0;
@@ -7158,7 +7180,7 @@ var qrcode = function() {
 <div class="ee-window">
   <!-- FEJLÉC: RAGADÓS FELSŐ SÁV 3 EGYÉRTELMŰ ZÓNÁVAL (1. Márka, 2. Fő nézetváltó, 3. Kimenet / Burn-in / Támogatás / Téma / Nyelv / Állapot) -->
   <!-- BAL OLDALSÁV: 5 MUNKATERÜLET (Alt+1..5), GYORS DIALÓGUSOK, AKTÍV JELÚT -->
-  <nav class="app-rail" id="appRail" role="navigation" aria-label="Fő navigáció">
+  <nav class="app-rail" id="appRail" role="navigation" aria-label="Fő navigáció" data-i18n-aria-label="nav.mainAria">
     <div class="title-group">
       <svg class="app-mark" viewBox="0 0 28 28" aria-hidden="true"><path d="M3 13c3-4 5-4 8 0s5 4 8 0 5-4 6-2" fill="none" stroke="var(--aq-accent)" stroke-width="2.2" stroke-linecap="round"/><path d="M3 19.5c3-3 5-3 8 0s5 3 8 0 5-3 6-1.5" fill="none" stroke="var(--aq-accent-2)" stroke-width="2" stroke-linecap="round"/></svg>
       <span class="app-brand" title="Aqulify • Audiofil DSP Rendszer" data-i18n-title="app.title">Aqulify</span>
@@ -7166,9 +7188,9 @@ var qrcode = function() {
       <span class="app-version" id="lblAppVersion" data-gui-version="3.1.0" title="Verziószám" data-i18n-title="ver.title">v3.1.0</span>
     </div>
 
-    <div class="rail-section-label">Munkaterületek</div>
+    <div class="rail-section-label" data-i18n="nav.workspaces">Munkaterületek</div>
     <div id="viewSwitch" class="rail-nav-list" data-active="sound" role="list">
-      <button type="button" class="rail-btn active" id="btnViewSound" onclick="onRailSoundClick()" title="Hangzás (Alt+1)" aria-current="page" aria-pressed="true">
+      <button type="button" class="rail-btn active" id="btnViewSound" onclick="onRailSoundClick()" title="Hangzás (Alt+1)" data-i18n-title="nav.soundTitle" aria-current="page" aria-pressed="true">
         <svg class="aq-icon" aria-hidden="true"><use href="#i-impulse"/></svg>
         <span class="rail-lbl" data-i18n="view.sound">Hangzás</span>
         <span class="rail-tree-count" id="railSoundActiveCount" hidden>0 aktív</span>
@@ -7178,16 +7200,16 @@ var qrcode = function() {
       <!-- Oldalsávban mód: ide kerül át ugyanaz a #dspChainAside Hangzás nézetben -->
       <div id="railDspTreeSlot" class="rail-dsp-tree-slot">
         <!-- BAL OSZLOP: FÜGGŐLEGES, 3 CSOPORTOS DSP-LÁNC (ISO 9241-14 / 125) -->
-    <aside class="dsp-chain-aside" id="dspChainAside" aria-label="DSP-lánc">
+    <aside class="dsp-chain-aside" id="dspChainAside" aria-label="DSP-lánc" data-i18n-aria-label="chain.title">
       <div class="dsp-chain-head">
-        <span class="dsp-chain-title">DSP-lánc</span>
+        <span class="dsp-chain-title" data-i18n="chain.title">DSP-lánc</span>
         <span class="dsp-chain-count" id="dspChainActiveCount">0 aktív</span>
       </div>
       <div class="plugin-tabs">
         <div class="tab-glider" id="tabGlider"></div>
 
         <div class="dsp-chain-group">
-          <div class="dsp-group-hdr">Hangszín &amp; korrekció</div>
+          <div class="dsp-group-hdr" data-i18n="chain.grpTone">Hangszín &amp; korrekció</div>
           <div class="dsp-row sel" id="dspRow-eq"><button type="button" class="tab-btn active" id="tabBtn-eq" onclick="switchTab('eq', this)"><span class="tab-name" data-i18n="mod.eq">Equalizer</span></button><button type="button" class="dsp-row-sw" id="railSw-eq" role="switch" aria-checked="false" aria-label="Equalizer" onclick="event.stopPropagation(); toggleRailModule('eq')"><span class="module-dot" id="dot-eq"></span><span class="sw-lbl">KI</span></button></div>
           <div class="dsp-row" id="dspRow-convolver"><button type="button" class="tab-btn" id="tabBtn-convolver" onclick="switchTab('convolver', this)"><span class="tab-name" data-i18n="mod.convolver">Convolver</span></button><button type="button" class="dsp-row-sw" id="railSw-convolver" role="switch" aria-checked="false" aria-label="Convolver" onclick="event.stopPropagation(); toggleRailModule('convolver')"><span class="module-dot" id="dot-convolver"></span><span class="sw-lbl">KI</span></button></div>
           <div class="dsp-row" id="dspRow-loudness"><button type="button" class="tab-btn" id="tabBtn-loudness" onclick="switchTab('loudness', this)"><span class="tab-name" data-i18n="mod.loudness">Loudness</span></button><button type="button" class="dsp-row-sw" id="railSw-loudness" role="switch" aria-checked="false" aria-label="Loudness" onclick="event.stopPropagation(); toggleRailModule('loudness')"><span class="module-dot" id="dot-loudness"></span><span class="sw-lbl">KI</span></button></div>
@@ -7195,7 +7217,7 @@ var qrcode = function() {
         </div>
 
         <div class="dsp-chain-group">
-          <div class="dsp-group-hdr">Tér &amp; mélytartomány</div>
+          <div class="dsp-group-hdr" data-i18n="chain.grpSpace">Tér &amp; mélytartomány</div>
           <div class="dsp-row" id="dspRow-crossfeed"><button type="button" class="tab-btn" id="tabBtn-crossfeed" onclick="switchTab('crossfeed', this)"><span class="tab-name" data-i18n="mod.crossfeed">Crossfeed</span></button><button type="button" class="dsp-row-sw" id="railSw-crossfeed" role="switch" aria-checked="false" aria-label="Crossfeed" onclick="event.stopPropagation(); toggleRailModule('crossfeed')"><span class="module-dot" id="dot-crossfeed"></span><span class="sw-lbl">KI</span></button></div>
           <div class="dsp-row" id="dspRow-stereo"><button type="button" class="tab-btn" id="tabBtn-stereo" onclick="switchTab('stereo', this)"><span class="tab-name" data-i18n="mod.stereo">Stereo Tools</span></button><button type="button" class="dsp-row-sw" id="railSw-stereo" role="switch" aria-checked="false" aria-label="Stereo Tools" onclick="event.stopPropagation(); toggleRailModule('stereo')"><span class="module-dot" id="dot-stereo"></span><span class="sw-lbl">KI</span></button></div>
           <div class="dsp-row" id="dspRow-bass"><button type="button" class="tab-btn" id="tabBtn-bass" onclick="switchTab('bass', this)"><span class="tab-name" data-i18n="mod.bass">Bass Enhancer</span></button><button type="button" class="dsp-row-sw" id="railSw-bass" role="switch" aria-checked="false" aria-label="Bass Enhancer" onclick="event.stopPropagation(); toggleRailModule('bass')"><span class="module-dot" id="dot-bass"></span><span class="sw-lbl">KI</span></button></div>
@@ -7203,7 +7225,7 @@ var qrcode = function() {
         </div>
 
         <div class="dsp-chain-group">
-          <div class="dsp-group-hdr">Dinamika &amp; kimenet</div>
+          <div class="dsp-group-hdr" data-i18n="chain.grpDyn">Dinamika &amp; kimenet</div>
           <div class="dsp-row" id="dspRow-autogain"><button type="button" class="tab-btn" id="tabBtn-autogain" onclick="switchTab('autogain', this)"><span class="tab-name" data-i18n="mod.autogain">Autogain</span></button><button type="button" class="dsp-row-sw" id="railSw-autogain" role="switch" aria-checked="false" aria-label="Autogain" onclick="event.stopPropagation(); toggleRailModule('autogain')"><span class="module-dot" id="dot-autogain"></span><span class="sw-lbl">KI</span></button></div>
           <div class="dsp-row" id="dspRow-limiter"><button type="button" class="tab-btn" id="tabBtn-limiter" onclick="switchTab('limiter', this)"><span class="tab-name" data-i18n="mod.limiter">Limiter</span></button><button type="button" class="dsp-row-sw" id="railSw-limiter" role="switch" aria-checked="false" aria-label="Limiter" onclick="event.stopPropagation(); toggleRailModule('limiter')"><span class="module-dot" id="dot-limiter"></span><span class="sw-lbl">KI</span></button></div>
           <div class="dsp-row" id="dspRow-outstage"><button type="button" class="tab-btn" id="tabBtn-outstage" onclick="switchTab('outstage', this)"><span class="tab-name" data-i18n="os.tab">Csatornák</span></button><button type="button" class="dsp-row-sw" id="railSw-outstage" role="switch" aria-checked="false" aria-label="Csatornák" onclick="event.stopPropagation(); toggleRailModule('outstage')"><span class="module-dot" id="dot-outstage"></span><span class="sw-lbl">KI</span></button></div>
@@ -7212,33 +7234,33 @@ var qrcode = function() {
       </div>
     </aside>
       </div>
-      <button type="button" class="rail-btn" id="btnViewLibrary" onclick="setMainView('library', true)" title="Zenetár (Alt+2)" aria-pressed="false">
+      <button type="button" class="rail-btn" id="btnViewLibrary" onclick="setMainView('library', true)" title="Zenetár (Alt+2)" data-i18n-title="nav.libraryTitle" aria-pressed="false">
         <svg class="aq-icon" aria-hidden="true"><use href="#i-folder"/></svg>
         <span class="rail-lbl" data-i18n="view.library">Zenetár</span>
         <span class="rail-kbd">Alt+2</span>
       </button>
-      <button type="button" class="rail-btn" id="btnViewCover" onclick="setMainView('cover', true)" title="Most szól (Alt+3)" aria-pressed="false">
+      <button type="button" class="rail-btn" id="btnViewCover" onclick="setMainView('cover', true)" title="Most szól (Alt+3)" data-i18n-title="nav.coverTitle" aria-pressed="false">
         <svg class="aq-icon" aria-hidden="true"><use href="#i-speaker"/></svg>
-        <span class="rail-lbl">Most szól</span>
+        <span class="rail-lbl" data-i18n="nav.cover">Most szól</span>
         <span class="rail-kbd">Alt+3</span>
       </button>
-      <button type="button" class="rail-btn" id="btnViewTools" onclick="setMainView('tools', true)" title="Eszközök (Alt+4)" aria-pressed="false">
+      <button type="button" class="rail-btn" id="btnViewTools" onclick="setMainView('tools', true)" title="Eszközök (Alt+4)" data-i18n-title="nav.toolsTitle" aria-pressed="false">
         <svg class="aq-icon" aria-hidden="true"><use href="#i-sparkle"/></svg>
-        <span class="rail-lbl">Eszközök</span>
+        <span class="rail-lbl" data-i18n="nav.tools">Eszközök</span>
         <span class="rail-kbd">Alt+4</span>
       </button>
       <div id="sinkMenuWrap" style="display:block; width:100%;">
         <button type="button" class="rail-btn" id="btnSinkMenu" onclick="toggleSinkMenu(event)" title="Kimeneti eszköz (DAC) és beállítások" data-i18n-title="dev.title" aria-pressed="false">
           <svg class="aq-icon" aria-hidden="true"><use href="#i-cog"/></svg>
-          <span class="rail-lbl">Beállítások</span>
+          <span class="rail-lbl" data-i18n="nav.settings">Beállítások</span>
           <span class="rail-kbd">Alt+5</span>
         </button>
       </div>
     </div>
 
-    <div class="rail-section-label rail-quick-label">Gyors dialógusok</div>
+    <div class="rail-section-label rail-quick-label" data-i18n="nav.quickDialogs">Gyors dialógusok</div>
     <div class="rail-nav-list rail-quick-list">
-      <button type="button" class="rail-btn" id="btnRailErrReport" onclick="openErrorReportModal('manual')" title="Hibát jelentek…" aria-label="Hibát jelentek">
+      <button type="button" class="rail-btn" id="btnRailErrReport" onclick="openErrorReportModal('manual')" title="Hibát jelentek…" data-i18n-title="er.reportBtn" aria-label="Hibát jelentek…" data-i18n-aria-label="er.reportBtn">
         <svg class="aq-icon" aria-hidden="true"><use href="#i-warning"/></svg>
         <span class="rail-lbl" data-i18n="er.reportBtn">Hibát jelentek…</span>
       </button>
@@ -7251,10 +7273,10 @@ var qrcode = function() {
     <div class="rail-spacer"></div>
 
     <!-- AKTÍV JELÚT: minden nézetben látható, csak meglévő status/audio_opts adatokból -->
-    <div class="rail-signal-card" id="railSignalCard" aria-label="Aktív jelút">
+    <div class="rail-signal-card" id="railSignalCard" aria-label="Aktív jelút" data-i18n-aria-label="sig.title">
       <div class="rail-signal-head">
-        <span>Aktív jelút</span>
-        <span class="rail-sig-pill" id="railSigState">Offline</span>
+        <span data-i18n="sig.title">Aktív jelút</span>
+        <span class="rail-sig-pill" id="railSigState" data-i18n="sig.offline">Offline</span>
       </div>
       <div class="rail-signal-rows">
         <div id="railSigSrc">Forrás: <strong>—</strong></div>
@@ -7281,14 +7303,14 @@ var qrcode = function() {
       <select id="selectTheme" class="mini-select theme-select" title="Téma megjelenése (Rendszer / Sötét / Világos)" data-i18n-title="theme.title" onchange="setTheme(this.value, true)">
         <option value="system" data-i18n="theme.system">💻 Rendszer</option>
         <optgroup label="🌙 Sötét témák" data-i18n-label="theme.groupDark">
-          <option value="obsidian-dark">✦ Obsidian Reference (Sötét)</option>
+          <option value="obsidian-dark" data-i18n="theme.obsidianDark">✦ Obsidian Reference (Sötét)</option>
           <option value="studio-dark" data-i18n="theme.studioDark">🎛️ Stúdió Konzol (Sötét)</option>
           <option value="rams-dark" data-i18n="theme.ramsDark">📐 Minimalista Precízió (Sötét)</option>
           <option value="sapphire-dark" data-i18n="theme.sapphireDark">🎌 Japán Hi-Fi (Sötét)</option>
           <option value="british-dark" data-i18n="theme.britishDark">🌿 Brit Mastering (Sötét)</option>
         </optgroup>
         <optgroup label="☀️ Világos témák" data-i18n-label="theme.groupLight">
-          <option value="obsidian-light">✦ Obsidian Reference (Világos)</option>
+          <option value="obsidian-light" data-i18n="theme.obsidianLight">✦ Obsidian Reference (Világos)</option>
           <option value="studio-light" data-i18n="theme.studioLight">🎛️ Stúdió Konzol (Világos)</option>
           <option value="rams-light" data-i18n="theme.ramsLight">📐 Minimalista Precízió (Világos)</option>
           <option value="sapphire-light" data-i18n="theme.sapphireLight">🎌 Japán Hi-Fi (Világos)</option>
@@ -7370,18 +7392,18 @@ var qrcode = function() {
         <option value="4" data-i18n="wf.lv4">4 · 3D legszebb</option>
       </select>
       <button class="mini-btn" id="btnFlowDir" data-wf3d title="Vízesés iránya: lefelé (az új sorok hátul indulnak) vagy felfelé (az új sorok elöl, a skálánál indulnak)" data-i18n-title="strip.flowTitle">Folyás: lefelé</button>
-      <button type="button" class="mini-btn" id="btnWfSettings" data-wf3d onclick="toggleWfSettingsPop(event)" title="Vízesés beállításai" aria-haspopup="true" aria-expanded="false">
+      <button type="button" class="mini-btn" id="btnWfSettings" data-wf3d onclick="toggleWfSettingsPop(event)" title="Vízesés beállításai" data-i18n-title="wf.settingsTitle" aria-haspopup="true" aria-expanded="false">
         <svg class="aq-icon aq-icon-sm" aria-hidden="true"><use href="#i-cog"/></svg>
-        <span>Beállítások</span>
+        <span data-i18n="wf.settingsBtn">Beállítások</span>
       </button>
       <button type="button" class="mini-btn" id="btnToggleWfCollapse" onclick="toggleWfStripCollapse()"><svg class="aq-icon aq-icon-sm" aria-hidden="true"><use href="#i-collapse"/></svg><span id="lblToggleWfCollapse" data-i18n="wf.toggleHide">Vízesés elrejtése</span></button>
     </div>
 
     <!-- VÍZESÉS BEÁLLÍTÁSAI POPOVER (ritkán használtak: Idő, Nézőpont, Trapéz, Fakítás, felbontásinfó) -->
-    <div class="wf-settings-pop" id="wfSettingsPop" hidden role="dialog" aria-label="Vízesés beállításai">
+    <div class="wf-settings-pop" id="wfSettingsPop" hidden role="dialog" aria-label="Vízesés beállításai" data-i18n-aria-label="wf.settingsTitle">
       <div class="wf-pop-head">
-        <span>Vízesés beállításai</span>
-        <button type="button" class="mini-btn icon-only" onclick="closeWfSettingsPop()" aria-label="Bezárás"><svg class="aq-icon aq-icon-sm" aria-hidden="true"><use href="#i-close"/></svg></button>
+        <span data-i18n="wf.settingsTitle">Vízesés beállításai</span>
+        <button type="button" class="mini-btn icon-only" onclick="closeWfSettingsPop()" aria-label="Bezárás" data-i18n-aria-label="common.close"><svg class="aq-icon aq-icon-sm" aria-hidden="true"><use href="#i-close"/></svg></button>
       </div>
       <div class="wf-pop-row" data-wf3d id="grpWfView">
         <span class="ctrl-label" data-i18n="strip.time">Idő:</span>
@@ -7392,7 +7414,7 @@ var qrcode = function() {
         </select>
       </div>
       <div class="wf-pop-row" data-wf3d>
-        <span>Nézőpont</span>
+        <span data-i18n="wf.viewpoint">Nézőpont</span>
         <button class="mini-btn" id="btnCameraAngle" data-wf3d>Nézőpont: 3D</button>
       </div>
       <div class="wf-pop-row" data-wf3d>
@@ -7452,15 +7474,15 @@ var qrcode = function() {
         </span>
         <!-- "⋯" TOVÁBBIAK MENÜ: meglévő gombok saját id-jukkal -->
         <div class="preset-more-wrap">
-          <button type="button" class="mini-btn" id="btnPresetMore" onclick="togglePresetMoreMenu(event)" title="További profilműveletek" aria-haspopup="true" aria-expanded="false">⋯</button>
+          <button type="button" class="mini-btn" id="btnPresetMore" onclick="togglePresetMoreMenu(event)" title="További profilműveletek" data-i18n-title="preset.moreTitle" aria-label="További profilműveletek" data-i18n-aria-label="preset.moreTitle" aria-haspopup="true" aria-expanded="false">⋯</button>
           <div class="preset-more-menu" id="presetMoreMenu" hidden role="menu">
             <button type="button" class="mini-btn" id="btnPresetNew" onclick="closePresetMoreMenu(); savePresetAs()" title="Mentés új profilként" data-i18n-title="preset.saveAs"><svg class="aq-icon" aria-hidden="true"><use href="#i-plus"/></svg><span data-i18n="preset.saveAs">Mentés új profilként</span></button>
             <button type="button" class="mini-btn" id="btnPresetRename" onclick="closePresetMoreMenu(); renamePreset()" title="Aktív profil átnevezése" data-i18n-title="preset.rename"><svg class="aq-icon" aria-hidden="true"><use href="#i-pencil"/></svg><span data-i18n="preset.rename">Átnevezés</span></button>
             <button type="button" class="mini-btn" id="btnPresetDelete" onclick="closePresetMoreMenu(); deletePreset()" title="Aktív profil törlése" data-i18n-title="preset.delete"><svg class="aq-icon" aria-hidden="true"><use href="#i-trash"/></svg><span data-i18n="preset.delete">Törlés</span></button>
             <div class="preset-more-sep" aria-hidden="true"></div>
-            <button type="button" class="adw-btn" id="btnExportApo" title="Aktuális EQ beállítás exportálása Equalizer APO formátumba" onclick="closePresetMoreMenu(); exportApoConfig()"><svg class="aq-icon" aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="eq.exportApo">Export APO</span></button>
-            <button type="button" class="adw-btn" id="btnRoomWizard" title="Szobakorrekció: mikrofon mérés és automatikus hangzásjavítás" onclick="closePresetMoreMenu(); openRoomWizard()"><svg class="aq-icon" aria-hidden="true"><use href="#i-magic"/></svg><span data-i18n="room.wizardBtn">Szobakorrekció</span></button>
-            <button type="button" class="adw-btn" id="btnAutoProfile" title="Automatikus profilváltás kimeneti eszköz szerint" onclick="closePresetMoreMenu(); openAutoProfileModal()"><svg class="aq-icon" aria-hidden="true"><use href="#i-cog"/></svg><span data-i18n="profile.autoSwitch">Auto Profil</span></button>
+            <button type="button" class="adw-btn" id="btnExportApo" title="Aktuális EQ beállítás exportálása APO szöveges formátumba" data-i18n-title="eq.exportApoTitle" onclick="closePresetMoreMenu(); exportApoConfig()"><svg class="aq-icon" aria-hidden="true"><use href="#i-download"/></svg><span data-i18n="eq.exportApo">Export APO</span></button>
+            <button type="button" class="adw-btn" id="btnRoomWizard" title="Szobakorrekció: mikrofonmérés és automatikus hangzásjavítás" data-i18n-title="room.btnTitle" onclick="closePresetMoreMenu(); openRoomWizard()"><svg class="aq-icon" aria-hidden="true"><use href="#i-magic"/></svg><span data-i18n="room.wizardBtn">Szobakorrekció</span></button>
+            <button type="button" class="adw-btn" id="btnAutoProfile" title="Automatikus profilváltás kimeneti eszköz szerint" data-i18n-title="profile.autoTitle" onclick="closePresetMoreMenu(); openAutoProfileModal()"><svg class="aq-icon" aria-hidden="true"><use href="#i-cog"/></svg><span data-i18n="profile.autoSwitch">Auto Profil</span></button>
           </div>
         </div>
       </div>
@@ -7965,17 +7987,17 @@ var qrcode = function() {
   <!-- ESZKÖZÖK MUNKATERÜLET (Alt+4): 5 kártyás Eszközközpont meglévő adatokból -->
   <div id="toolsWorkspace" class="workspace-pane tools-workspace" hidden>
     <div class="tools-head">
-      <h2>Eszközök</h2>
-      <p>Profilimport, szobamérés, telefonos vezérlés, bejáratás és automatikus profilváltás egyetlen áttekinthető helyen.</p>
+      <h2 data-i18n="nav.tools">Eszközök</h2>
+      <p data-i18n="tools.subtitle">Profilimport, szobamérés, telefonos vezérlés, bejáratás és automatikus profilváltás egyetlen áttekinthető helyen.</p>
     </div>
     <div class="tools-grid">
       <section class="tool-card">
         <div>
           <div class="tool-card-top">
             <div class="tool-card-title"><svg class="aq-icon" aria-hidden="true"><use href="#i-headphones"/></svg><span data-i18n="imp.title">AutoEq &amp; Profil Importáló</span></div>
-            <span class="tool-card-badge" id="toolBadgeAutoEq">8 850+ modell</span>
+            <span class="tool-card-badge" id="toolBadgeAutoEq" data-i18n="tools.autoEqBadge">8 850+ modell</span>
           </div>
-          <p class="tool-card-desc">Beépített AutoEq fejhallgató-adatbázis és kézi Squiglink, REW vagy Equalizer APO fájl/szöveg import.</p>
+          <p class="tool-card-desc" data-i18n="tools.autoEqDesc">Beépített AutoEq fejhallgató-adatbázis és kézi profilfájl vagy szöveges EQ import.</p>
         </div>
         <div class="tool-card-actions">
           <button type="button" class="adw-btn primary" onclick="const b=document.getElementById('btnImportAutoEq'); if(b && b.onclick) b.onclick();" data-i18n="eq.importBtn">AutoEq Kereső &amp; Import…</button>
@@ -7986,9 +8008,9 @@ var qrcode = function() {
         <div>
           <div class="tool-card-top">
             <div class="tool-card-title"><svg class="aq-icon" aria-hidden="true"><use href="#i-impulse"/></svg><span data-i18n="room.wizardTitle">Szobakorrekció</span></div>
-            <span class="tool-card-badge" id="toolBadgeRoom">5 lépés</span>
+            <span class="tool-card-badge" id="toolBadgeRoom" data-i18n="tools.roomBadge">5 lépés</span>
           </div>
-          <p class="tool-card-desc">Többpontos akusztikai mérés mérőmikrofonnal és 90°-os kalibrációval, csatornánkénti vagy közös korrekcióval.</p>
+          <p class="tool-card-desc" data-i18n="tools.roomDesc">Többpontos akusztikai mérés mérőmikrofonnal és 90°-os kalibrációval, csatornánkénti vagy közös korrekcióval.</p>
         </div>
         <div class="tool-card-actions">
           <button type="button" class="adw-btn primary" onclick="openRoomWizard()" data-i18n="room.wizardBtn">Szobakorrekció…</button>
@@ -7999,9 +8021,9 @@ var qrcode = function() {
         <div>
           <div class="tool-card-top">
             <div class="tool-card-title"><svg class="aq-icon" aria-hidden="true"><use href="#i-phone"/></svg><span data-i18n="remote.title">Telefonos távirányító</span></div>
-            <span class="tool-card-badge" id="toolBadgeRemote">Kikapcsolva</span>
+            <span class="tool-card-badge" id="toolBadgeRemote" data-i18n="tools.stateOff">Kikapcsolva</span>
           </div>
-          <p class="tool-card-desc">QR-kódos telefonos párosítás helyi hálózaton és Bluetooth-tartalékkal, valamint távoli Aqulify motorok vezérlése.</p>
+          <p class="tool-card-desc" data-i18n="tools.remoteDesc">QR-kódos telefonos párosítás helyi hálózaton és Bluetooth-tartalékkal, valamint távoli Aqulify motorok vezérlése.</p>
         </div>
         <div class="tool-card-actions">
           <button type="button" class="adw-btn primary" id="btnRemote" onclick="openRemotePanel()" title="Telefonos távirányító: párosítás QR-kóddal, párosított eszközök" data-i18n-title="remote.btnTitle"><svg class="aq-icon" aria-hidden="true"><use href="#i-phone"/></svg><span data-i18n="remote.btn">Távirányító…</span></button>
@@ -8013,9 +8035,9 @@ var qrcode = function() {
         <div>
           <div class="tool-card-top">
             <div class="tool-card-title"><svg class="aq-icon" aria-hidden="true"><use href="#i-headphones"/></svg><span data-i18n="burnin.title">Burn-in (fejhallgató-bejárató)</span></div>
-            <span class="tool-card-badge" id="toolBadgeBurnIn">Készenlét</span>
+            <span class="tool-card-badge" id="toolBadgeBurnIn" data-i18n="tools.stateStandby">Készenlét</span>
           </div>
-          <p class="tool-card-desc">Váltakozó rózsaszín, barna és fehér zaj 20 Hz-es felüláteresztővel, lágy be- és kifutással, automatikus DSP-védelemmel.</p>
+          <p class="tool-card-desc" data-i18n="tools.burnInDesc">Váltakozó rózsaszín, barna és fehér zaj 20 Hz-es felüláteresztővel, lágy be- és kifutással, automatikus DSP-védelemmel.</p>
         </div>
         <div class="tool-card-actions">
           <button type="button" class="adw-btn primary" id="btnBurnIn" onclick="openBurnIn()"><svg class="aq-icon" aria-hidden="true"><use href="#i-headphones"/></svg><span data-i18n="burnin.btn">Burn-in…</span></button>
@@ -8026,7 +8048,7 @@ var qrcode = function() {
         <div>
           <div class="tool-card-top">
             <div class="tool-card-title"><svg class="aq-icon" aria-hidden="true"><use href="#i-cog"/></svg><span data-i18n="profile.autoSwitch">Auto Profil</span></div>
-            <span class="tool-card-badge" id="toolBadgeAutoProfile">Ki</span>
+            <span class="tool-card-badge" id="toolBadgeAutoProfile" data-i18n="tools.stateOff">Kikapcsolva</span>
           </div>
           <p class="tool-card-desc" data-i18n="profile.autoDesc">Kimenet (fejhallgató / hangszóró / DAC) váltásakor automatikusan betölti a hozzá rendelt profilt.</p>
         </div>
@@ -8327,12 +8349,12 @@ var qrcode = function() {
               </section>
               <section class="dev-pane" id="devPane-general" data-pane="general" role="tabpanel" aria-labelledby="devTab-general" hidden>
 <div id="appearancePrefWrap">
-            <div class="sink-sec-title">Megjelenés</div>
+            <div class="sink-sec-title" data-i18n="pref.appearance">Megjelenés</div>
             <div class="appearance-row">
-              <label for="selectBtnStyle">Gombstílus</label>
+              <label for="selectBtnStyle" data-i18n="pref.btnStyle">Gombstílus</label>
               <select id="selectBtnStyle" class="mini-select" onchange="setButtonStyle(this.value, true)">
-                <option value="metal">Szálcsiszolt fém</option>
-                <option value="flat">Sima modern</option>
+                <option value="metal" data-i18n="pref.btnMetal">Szálcsiszolt fém</option>
+                <option value="flat" data-i18n="pref.btnFlat">Sima modern</option>
               </select>
             </div>
           </div>
@@ -9313,6 +9335,7 @@ function setLanguage(code, persist) {
   if (!AQ_LANGS.some(x => x[0] === code)) code = "en";
   aqLang = code;
   document.documentElement.lang = code;
+  document.documentElement.dir = (code === "he" || code === "ar") ? "rtl" : "ltr";
   if (persist) {
     aqLangUserSet = true;
     try { localStorage.setItem("aqulify_lang", code); } catch (e) {}
@@ -9336,6 +9359,9 @@ function setLanguage(code, persist) {
   if (aqLibrary) aqLibrary.setLang(code);
   if (typeof updateBreadcrumb === 'function') updateBreadcrumb();
   if (typeof syncDspChainUi === 'function') syncDspChainUi();
+  if (typeof updateToolsCardsUi === 'function') updateToolsCardsUi();
+  if (typeof updateTargetMachineSelect === 'function') updateTargetMachineSelect();
+  if (typeof renderCoverView === 'function' && aqMainView === 'cover') renderCoverView();
 }
 (function initLanguage() {
   let saved = null;
@@ -9343,6 +9369,7 @@ function setLanguage(code, persist) {
   aqLangUserSet = !!saved;
   aqLang = saved || detectLanguage();
   document.documentElement.lang = aqLang;
+  document.documentElement.dir = (aqLang === "he" || aqLang === "ar") ? "rtl" : "ltr";
 })();
 
 // =========================================================================
@@ -18589,7 +18616,7 @@ function buildCoverSignalChainHtml(m) {
   const srVal = st.sr || (typeof currentSampleRate === "number" ? currentSampleRate : 0);
   const rateTxt = srVal > 0
     ? (srVal >= 1000 ? (srVal / 1000).toFixed(1).replace(".0", "") + " kHz" : srVal + " Hz")
-    : (online ? "Élő" : "Offline");
+    : (online ? (t("sig.live") || "Élő") : (t("sig.offline") || "Offline"));
 
   const activeNames = [];
   document.querySelectorAll(".dsp-chain-aside .dsp-row").forEach(row => {
@@ -18604,14 +18631,14 @@ function buildCoverSignalChainHtml(m) {
   const isMotorBitperfect = !!(p && p.transparent === true && !p.mixer);
   let dspMain, dspSub;
   if (activeNames.length) {
-    dspMain = activeNames.length + " aktív modul";
+    dspMain = t("sig.activeMods", { n: activeNames.length }) || (activeNames.length + " aktív modul");
     dspSub = activeNames.join(" · ");
   } else if (isMotorBitperfect) {
-    dspMain = (typeof t === "function" && t("ao.bitperfect")) || "Bitpontos";
-    dspSub = "DSP kikapcsolva";
+    dspMain = t("sig.bitperfect") || "Bitpontos";
+    dspSub = t("sig.dspOff") || "DSP kikapcsolva";
   } else {
-    dspMain = "DSP kikapcsolva";
-    dspSub = "Nincs aktív DSP";
+    dspMain = t("sig.dspOff") || "DSP kikapcsolva";
+    dspSub = t("sig.noActiveDsp") || "Nincs aktív DSP";
   }
 
   const sinkSel = document.getElementById("selectPhysicalSink");
@@ -18622,23 +18649,24 @@ function buildCoverSignalChainHtml(m) {
   if (!sinkName) sinkName = t("sink.systemDefault") || "Rendszer alapértelmezett";
   const presetSel = document.getElementById("selectPreset");
   const presetName = (presetSel && presetSel.value) ? presetSel.value : "—";
+  const presetSub = t("sig.presetPrefix", { name: presetName }) || ("Profil: " + presetName);
 
   return `
-    <div class="cover-signal-chain" aria-label="Jelút">
+    <div class="cover-signal-chain" aria-label="${escHtml(t("sig.pathAria") || "Jelút")}">
       <div class="cover-sig-node">
-        <span class="cover-sig-k">Forrás</span>
+        <span class="cover-sig-k">${escHtml(t("sig.source") || "Forrás")}</span>
         <span class="cover-sig-v" title="${escHtml(srcName)}">${escHtml(srcName)}</span>
         <span class="cover-sig-sub">${escHtml(rateTxt)}</span>
       </div>
       <div class="cover-sig-node">
-        <span class="cover-sig-k">DSP-lánc</span>
+        <span class="cover-sig-k">${escHtml(t("chain.title") || "DSP-lánc")}</span>
         <span class="cover-sig-v" title="${escHtml(dspSub)}">${escHtml(dspMain)}</span>
         <span class="cover-sig-sub" title="${escHtml(dspSub)}">${escHtml(dspSub)}</span>
       </div>
       <div class="cover-sig-node">
-        <span class="cover-sig-k">Kimenet</span>
+        <span class="cover-sig-k">${escHtml(t("sig.output") || "Kimenet")}</span>
         <span class="cover-sig-v" title="${escHtml(sinkName)}">${escHtml(sinkName)}</span>
-        <span class="cover-sig-sub" title="${escHtml(presetName)}">Profil: ${escHtml(presetName)}</span>
+        <span class="cover-sig-sub" title="${escHtml(presetName)}">${escHtml(presetSub)}</span>
       </div>
     </div>`;
 }
@@ -18679,13 +18707,15 @@ function renderCoverView() {
       : "";
   }
   const activeCnt = document.querySelectorAll(".dsp-chain-aside .module-dot.active").length;
-  const stateBadge = (m && m.playing) ? ("Lejátszás · " + activeCnt + " aktív DSP modul") : (activeCnt + " aktív DSP modul");
+  const stateBadge = (m && m.playing)
+    ? (t("cover.playingBadge", { n: activeCnt }) || ("Lejátszás · " + activeCnt + " aktív DSP modul"))
+    : (t("cover.idleBadge", { n: activeCnt }) || (activeCnt + " aktív DSP modul"));
 
   uiLayer.innerHTML = `
     <div class="cover-cinema-stage">
       <div class="cover-top-strip">
-        <span class="cover-live-pill"><span class="cover-live-dot${isPipewireConnected ? "" : " off"}"></span>${escHtml(isPipewireConnected ? "Most szól" : "Offline")}</span>
-        <button type="button" class="mini-btn" onclick="setMainView('sound', true)">DSP-konzol megnyitása</button>
+        <span class="cover-live-pill"><span class="cover-live-dot${isPipewireConnected ? "" : " off"}"></span>${escHtml(isPipewireConnected ? (t("nav.cover") || "Most szól") : (t("sig.offline") || "Offline"))}</span>
+        <button type="button" class="mini-btn" onclick="setMainView('sound', true)">${escHtml(t("cover.openConsole") || "DSP-konzol megnyitása")}</button>
       </div>
       <div class="cover-hero-bottom">
         <div class="cover-hero-row">
@@ -18968,9 +18998,9 @@ function updateBreadcrumb() {
   const viewNames = {
     sound: t("view.sound") || "Hangzás",
     library: t("view.library") || "Zenetár",
-    cover: "Most szól",
-    tools: "Eszközök",
-    settings: "Beállítások"
+    cover: t("nav.cover") || "Most szól",
+    tools: t("nav.tools") || "Eszközök",
+    settings: t("nav.settings") || "Beállítások"
   };
   let sub = "";
   if (aqMainView === "sound") {
@@ -18997,20 +19027,20 @@ function updateRailSignalCard() {
   const st = engineStatus || {};
   const live = !!isPipewireConnected;
   pill.classList.toggle("live", live);
-  pill.textContent = live ? (st.sr ? (st.sr / 1000).toFixed(1) + " kHz" : "Aktív") : "Offline";
+  pill.textContent = live ? (st.sr ? (st.sr / 1000).toFixed(1) + " kHz" : (t("sig.active") || "Aktív")) : (t("sig.offline") || "Offline");
 
   const srcTxt = typeof getUnifiedSourceLabel === "function" ? getUnifiedSourceLabel(null) : (live ? (st.source || t("engine.src") || "Motor") : "—");
   srcEl.innerHTML = "";
-  srcEl.append("Forrás: ", Object.assign(document.createElement("strong"), { textContent: srcTxt }));
+  srcEl.append((t("sig.source") || "Forrás") + ": ", Object.assign(document.createElement("strong"), { textContent: srcTxt }));
 
   const activeMods = document.querySelectorAll(".plugin-tabs .module-dot.active").length;
   const p = st && st.path;
   const isBitperfect = !!(p && p.transparent === true && !p.mixer);
   const dspTxt = activeMods > 0
-    ? (activeMods + " aktív modul")
-    : (isBitperfect ? ((typeof t === "function" && t("ao.bitperfect")) || "Bitpontos") : "DSP kikapcsolva");
+    ? (t("sig.activeMods", { n: activeMods }) || (activeMods + " aktív modul"))
+    : (isBitperfect ? (t("sig.bitperfect") || "Bitpontos") : (t("sig.dspOff") || "DSP kikapcsolva"));
   dspEl.innerHTML = "";
-  dspEl.append("DSP: ", Object.assign(document.createElement("strong"), { textContent: dspTxt }));
+  dspEl.append((t("sig.dsp") || "DSP") + ": ", Object.assign(document.createElement("strong"), { textContent: dspTxt }));
 
   const sinkSel = document.getElementById("selectPhysicalSink");
   let outTxt = st.device || "";
@@ -19019,10 +19049,10 @@ function updateRailSignalCard() {
   }
   if (!outTxt) outTxt = t("sink.systemDefault") || "Rendszer alapértelmezett";
   outEl.innerHTML = "";
-  outEl.append("Kimenet: ", Object.assign(document.createElement("strong"), { textContent: outTxt }));
+  outEl.append((t("sig.output") || "Kimenet") + ": ", Object.assign(document.createElement("strong"), { textContent: outTxt }));
 }
 
-/** Passzív jelvény-frissítés az Eszközközpont 6 kártyáján (kizárólag meglévő UI/status adatokból). */
+/** Passzív jelvény-frissítés az Eszközközpont 5 kártyáján (kizárólag meglévő UI/status adatokból). */
 function updateToolsCardsUi() {
   const bEq = document.getElementById("toolBadgeAutoEq");
   const pSel = document.getElementById("selectPreset");
@@ -19030,7 +19060,7 @@ function updateToolsCardsUi() {
     bEq.textContent = pSel.selectedOptions[0].textContent.trim().slice(0, 24);
     bEq.classList.add("on");
   } else if (bEq) {
-    bEq.textContent = "8 850+ modell";
+    bEq.textContent = t("tools.autoEqBadge") || "8 850+ modell";
     bEq.classList.remove("on");
   }
 
@@ -19038,24 +19068,27 @@ function updateToolsCardsUi() {
   if (bRem && typeof remoteState !== "undefined" && remoteState) {
     const on = !!remoteState.enabled;
     const n = Array.isArray(remoteState.devices) ? remoteState.devices.length : 0;
-    bRem.textContent = on ? (n > 0 ? "BE · " + n + " eszköz" : "Bekapcsolva") : "Kikapcsolva";
+    bRem.textContent = on
+      ? (n > 0 ? (t("tools.remoteOnDevices", { n }) || ("BE · " + n + " eszköz")) : (t("tools.stateOn") || "Bekapcsolva"))
+      : (t("tools.stateOff") || "Kikapcsolva");
     bRem.classList.toggle("on", on);
+  } else if (bRem) {
+    bRem.textContent = t("tools.stateOff") || "Kikapcsolva";
   }
 
   const bBurn = document.getElementById("toolBadgeBurnIn");
   if (bBurn) {
     const running = typeof burnRunning !== "undefined" && !!burnRunning;
-    bBurn.textContent = running ? "Fut…" : "Készenlét";
+    bBurn.textContent = running ? (t("tools.stateRunning") || "Fut…") : (t("tools.stateStandby") || "Készenlét");
     bBurn.classList.toggle("on", running);
   }
 
   const bAp = document.getElementById("toolBadgeAutoProfile");
   if (bAp) {
     const on = typeof autoProfileEnabled !== "undefined" && !!autoProfileEnabled;
-    bAp.textContent = on ? "Bekapcsolva" : "Kikapcsolva";
+    bAp.textContent = on ? (t("tools.stateOn") || "Bekapcsolva") : (t("tools.stateOff") || "Kikapcsolva");
     bAp.classList.toggle("on", on);
   }
-
 }
 
 /** 5 munkaterület (Hangzás / Zenetár / Most szól / Eszközök / Beállítások): animált nézetváltás. */
@@ -19440,10 +19473,11 @@ function syncDspChainUi() {
       if (nm && nm.textContent) sw.setAttribute("aria-label", nm.textContent.trim() + ": " + (isOn ? onLbl : offLbl));
     }
   });
+  const activeTxt = (typeof t === "function" && t("chain.activeCount", { n: activeCount })) || (activeCount + " aktív");
   const cnt = document.getElementById("dspChainActiveCount");
-  if (cnt) cnt.textContent = activeCount + " aktív";
+  if (cnt) cnt.textContent = activeTxt;
   const railCnt = document.getElementById("railSoundActiveCount");
-  if (railCnt) railCnt.textContent = activeCount + " aktív";
+  if (railCnt) railCnt.textContent = activeTxt;
   if (typeof syncTruncatedTitles === "function") syncTruncatedTitles();
   if (typeof updateRailSignalCard === "function") updateRailSignalCard();
 }
