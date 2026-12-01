@@ -5816,7 +5816,7 @@ var qrcode = function() {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(290px, 370px);
     gap: 20px;
-    padding: 16px 22px 18px;
+    padding: 16px 22px 14px;
     align-items: stretch;
   }
   @media (max-width: 1120px) {
@@ -5828,7 +5828,7 @@ var qrcode = function() {
   .cover-cinema-stage {
     display: flex;
     flex-direction: column;
-    justify-content: flex-start;
+    justify-content: space-between;
     min-width: 0;
     min-height: 0;
   }
@@ -5865,39 +5865,44 @@ var qrcode = function() {
     box-shadow: none;
   }
   .cover-hero-bottom {
+    flex: 1 1 auto;
     display: flex;
     flex-direction: column;
-    gap: 18px;
-    margin: auto 0;
-    padding: 12px 0;
+    justify-content: center;
+    gap: 16px;
+    margin: 0;
+    padding: 10px 0;
+    min-height: 0;
+  }
+  .cover-sig-footer {
+    flex: 0 0 auto;
+    padding-top: 8px;
+    padding-bottom: 2px;
   }
   .cover-hero-row {
     display: flex;
-    align-items: flex-end;
-    gap: 20px;
+    align-items: center;
+    gap: 26px;
     min-width: 0;
   }
   .cover-float-art {
-    width: 196px;
-    height: 196px;
-    flex: 0 0 196px;
-    border-radius: 14px;
+    width: clamp(248px, 36vh, 360px);
+    height: clamp(248px, 36vh, 360px);
+    flex: 0 0 clamp(248px, 36vh, 360px);
+    border-radius: 16px;
     overflow: hidden;
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: linear-gradient(145deg, color-mix(in srgb, var(--aq-accent) 26%, var(--aq-surface)) 0%, var(--aq-bg-2) 100%);
+    background: var(--aq-surface);
     border: 1px solid color-mix(in srgb, var(--aq-text) 16%, transparent);
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 24px 56px rgba(0, 0, 0, 0.52);
     color: var(--aq-text-2);
   }
-  @media (min-height: 900px) {
-    .cover-float-art {
-      width: 244px;
-      height: 244px;
-      flex: 0 0 244px;
-    }
+  :root[data-mode="light"] .cover-float-art,
+  :root[data-theme$="-light"] .cover-float-art {
+    box-shadow: 0 20px 44px rgba(15, 23, 42, 0.22);
   }
   .cover-float-art img {
     width: 100%;
@@ -6634,47 +6639,47 @@ var qrcode = function() {
   #railDspTreeSlot[hidden] { display: none !important; }
   .dsp-row[hidden] { display: none !important; }
 
-  /* Most szól háttér: vízesés nélkül, teljes felületű elmosott borítókép */
+  /* Most szól háttér: borító színeiből elmosott háttér (borító nélkül sima témaszín) */
   .cover-blur-backdrop {
     position: absolute;
     inset: 0;
     z-index: 0;
     overflow: hidden;
-    background: radial-gradient(ellipse at 32% 35%, color-mix(in srgb, var(--aq-accent) 18%, var(--aq-bg-2)) 0%, var(--aq-bg) 78%);
+    background: var(--aq-bg);
     pointer-events: none;
   }
   .cover-blur-img {
     position: absolute;
-    inset: -48px;
+    inset: -64px;
     background-size: cover;
     background-position: center;
-    filter: blur(44px) saturate(1.25) brightness(0.45);
-    transform: scale(1.12);
-    opacity: 0.92;
+    filter: blur(56px) saturate(1.55) brightness(0.56);
+    transform: scale(1.18);
+    opacity: 0.96;
   }
-  .cover-blur-backdrop::after {
+  .cover-blur-backdrop:has(.cover-blur-img)::after {
     content: "";
     position: absolute;
     inset: 0;
     background: linear-gradient(
       to bottom,
-      rgba(10, 12, 16, 0.28) 0%,
-      rgba(10, 12, 16, 0.22) 45%,
-      rgba(10, 12, 16, 0.78) 100%
+      rgba(10, 12, 16, 0.34) 0%,
+      rgba(10, 12, 16, 0.24) 45%,
+      rgba(10, 12, 16, 0.72) 100%
     );
   }
   :root[data-mode="light"] .cover-blur-img,
   :root[data-theme$="-light"] .cover-blur-img {
-    filter: blur(46px) saturate(1.15) brightness(1.08);
-    opacity: 0.34;
+    filter: blur(58px) saturate(1.45) brightness(1.06);
+    opacity: 0.48;
   }
-  :root[data-mode="light"] .cover-blur-backdrop::after,
-  :root[data-theme$="-light"] .cover-blur-backdrop::after {
+  :root[data-mode="light"] .cover-blur-backdrop:has(.cover-blur-img)::after,
+  :root[data-theme$="-light"] .cover-blur-backdrop:has(.cover-blur-img)::after {
     background: linear-gradient(
       to bottom,
-      rgba(244, 246, 250, 0.45) 0%,
-      rgba(244, 246, 250, 0.35) 50%,
-      rgba(244, 246, 250, 0.85) 100%
+      color-mix(in srgb, var(--aq-bg) 56%, transparent) 0%,
+      color-mix(in srgb, var(--aq-bg) 42%, transparent) 48%,
+      color-mix(in srgb, var(--aq-bg) 82%, transparent) 100%
     );
   }
 
@@ -19180,6 +19185,8 @@ function renderCoverView() {
             <div class="cover-hero-sub" id="coverHeroSub" title="${escHtml(sub)}">${escHtml(sub)}</div>
           </div>
         </div>
+      </div>
+      <div class="cover-sig-footer">
         ${buildCoverSignalChainHtml(m)}
       </div>
     </div>
