@@ -4979,6 +4979,370 @@ var qrcode = function() {
       transition: none;
     }
   }
+
+  /* ========================================================================== */
+  /* AQULIFY 4.0 – 2. FÁZIS: ÚJ KERET (BAL OLDALSÁV, 5 MUNKATERÜLET, MORZSA)   */
+  /* ========================================================================== */
+  html, body {
+    height: 100%;
+    overflow: hidden;
+  }
+  .ee-window {
+    display: grid !important;
+    grid-template-columns: 260px minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "rail topbar"
+      "rail banners"
+      "rail stage"
+      "dock dock";
+    height: 100vh;
+    min-height: 0 !important;
+    overflow: hidden;
+  }
+  @media (max-width: 1080px) {
+    .ee-window { grid-template-columns: 230px minmax(0, 1fr); }
+  }
+
+  /* Bal oldalsáv (ISO 9241-14: 5 fő munkaterület, gyorsbillentyűk, aria-current) */
+  .app-rail {
+    grid-area: rail;
+    background: var(--aq-bg-2);
+    border-right: 1px solid var(--aq-line);
+    display: flex;
+    flex-direction: column;
+    padding: 12px 10px;
+    gap: 6px;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    z-index: 20;
+  }
+  .app-rail .title-group {
+    padding: 4px 8px 12px;
+    border-bottom: 1px solid var(--aq-line);
+    margin-bottom: 4px;
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .app-rail .title-group .app-title { display: none; }
+  .rail-section-label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--aq-text-3);
+    padding: 8px 10px 2px;
+  }
+  .rail-nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .rail-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 9px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--aq-text-2);
+    font: 500 0.84rem var(--aq-font);
+    cursor: pointer;
+    text-align: left;
+    position: relative;
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  .rail-btn:hover {
+    background: color-mix(in srgb, var(--aq-text) 6%, transparent);
+    color: var(--aq-text);
+  }
+  .rail-btn.active,
+  .rail-btn[aria-current="page"] {
+    background: color-mix(in srgb, var(--aq-accent) 16%, transparent);
+    border-color: color-mix(in srgb, var(--aq-accent) 48%, transparent);
+    color: var(--aq-text);
+    font-weight: 600;
+  }
+  .rail-btn.active::before,
+  .rail-btn[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    left: -10px;
+    top: 7px;
+    bottom: 7px;
+    width: 3.5px;
+    border-radius: 0 4px 4px 0;
+    background: var(--aq-accent);
+  }
+  .rail-btn:focus-visible {
+    outline: 2.5px solid var(--aq-accent);
+    outline-offset: 2px;
+  }
+  .rail-btn .aq-icon {
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
+  }
+  .rail-btn.active .aq-icon,
+  .rail-btn[aria-current="page"] .aq-icon {
+    color: var(--aq-accent);
+  }
+  .rail-btn > .rail-lbl {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rail-kbd {
+    font: 500 0.66rem var(--aq-mono);
+    color: var(--aq-text-3);
+    background: var(--aq-surface);
+    border: 1px solid var(--aq-line);
+    padding: 1px 5px;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+  .rail-spacer { flex: 1 1 auto; min-height: 8px; }
+
+  /* Oldalsáv alján lévő Támogatás gomb ne tűnjön el keskeny ablaknál */
+  .app-rail .support-link {
+    width: 100%;
+    justify-content: flex-start;
+    padding: 7px 11px;
+    border-radius: 9px;
+    font-size: 0.84rem;
+  }
+  .app-rail .support-link > span { display: inline !important; }
+  .support-pop {
+    top: auto !important;
+    right: auto !important;
+    left: 256px;
+    bottom: 84px;
+  }
+
+  /* Aktív jelút doboz az oldalsáv alján (minden nézetben látható) */
+  .rail-signal-card {
+    background: var(--aq-surface);
+    border: 1px solid var(--aq-line);
+    border-radius: 11px;
+    padding: 9px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 0.74rem;
+  }
+  .rail-signal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 0.67rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--aq-text-3);
+  }
+  .rail-sig-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font: 600 0.66rem var(--aq-mono);
+    background: var(--aq-surface-2);
+    color: var(--aq-text-2);
+    border: 1px solid var(--aq-line);
+  }
+  .rail-sig-pill.live {
+    background: color-mix(in srgb, var(--aq-success, #34D399) 16%, transparent);
+    color: var(--aq-success, #34D399);
+    border-color: color-mix(in srgb, var(--aq-success, #34D399) 40%, transparent);
+  }
+  .rail-signal-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-family: var(--aq-mono);
+    font-size: 0.71rem;
+    color: var(--aq-text-2);
+  }
+  .rail-signal-rows > div {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .rail-signal-rows strong { color: var(--aq-text); font-weight: 600; }
+
+  /* Felső állapotsor + morzsamenü */
+  header.app-header {
+    grid-area: topbar;
+    padding: 8px 18px;
+    min-height: 50px;
+  }
+  .topbar-breadcrumb {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--aq-text);
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar-breadcrumb .bc-sep { color: var(--aq-text-3); font-weight: 400; }
+  .topbar-breadcrumb .bc-sub { color: var(--aq-accent); }
+
+  /* Állandó rendszer-bannerek a munkaterületek fölött */
+  .app-banners {
+    grid-area: banners;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Munkaterület-színpad és alsó dokk */
+  #workspaceStage {
+    grid-area: stage;
+    min-width: 0;
+    min-height: 0;
+  }
+  #aqNowPlaying {
+    grid-area: dock;
+    min-width: 0;
+  }
+
+  /* Beállítások munkaterület: a korábbi #sinkPopover inline kétoszlopos tartalomként */
+  #settingsWorkspace {
+    padding: 0;
+    background: var(--aq-bg);
+    overflow: hidden;
+  }
+  #settingsWorkspace .sink-popover {
+    position: static !important;
+    top: auto !important;
+    left: auto !important;
+    transform: none !important;
+    width: 100% !important;
+    height: 100% !important;
+    max-height: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: var(--aq-bg) !important;
+    padding: 0 !important;
+    z-index: auto !important;
+    display: flex !important;
+  }
+  #settingsWorkspace .sink-modal-head {
+    display: none !important;
+  }
+  #settingsWorkspace .dev-nav {
+    width: 214px;
+    padding: 16px 12px;
+    background: var(--aq-bg-2);
+    gap: 4px;
+  }
+  #settingsWorkspace .dev-panes {
+    padding: 20px 28px 28px;
+  }
+  #settingsWorkspace .dev-pane {
+    max-width: 720px;
+  }
+  @media (max-width: 760px) {
+    #settingsWorkspace .dev-nav { width: auto; }
+  }
+
+  /* Eszközök & Varázslók munkaterület: 6 kártyás Eszközközpont */
+  .tools-workspace {
+    padding: 20px 24px 28px;
+    background: var(--aq-bg);
+  }
+  .tools-head {
+    margin-bottom: 16px;
+  }
+  .tools-head h2 {
+    font-size: 1.12rem;
+    font-weight: 700;
+    color: var(--aq-text);
+    margin-bottom: 4px;
+  }
+  .tools-head p {
+    font-size: 0.84rem;
+    color: var(--aq-text-2);
+  }
+  .tools-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 14px;
+    max-width: 1180px;
+  }
+  .tool-card {
+    background: var(--aq-surface);
+    border: 1px solid var(--aq-line);
+    border-radius: var(--aq-radius-m);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    justify-content: space-between;
+  }
+  .tool-card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .tool-card-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: var(--aq-text);
+  }
+  .tool-card-title .aq-icon { color: var(--aq-accent); width: 18px; height: 18px; }
+  .tool-card-desc {
+    font-size: 0.8rem;
+    color: var(--aq-text-2);
+    line-height: 1.45;
+  }
+  .tool-card-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font: 600 0.7rem var(--aq-mono);
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--aq-surface-2);
+    color: var(--aq-text-2);
+    border: 1px solid var(--aq-line);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .tool-card-badge.on {
+    background: color-mix(in srgb, var(--aq-success, #34D399) 16%, transparent);
+    color: var(--aq-success, #34D399);
+    border-color: color-mix(in srgb, var(--aq-success, #34D399) 40%, transparent);
+  }
+  .tool-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 2px;
+  }
+  /* HIFI fém stílus az oldalsáv aktív menüpontjára és a fül-gombokra ne törje el a rail gombot */
+  .app-rail button.rail-btn#btnSinkMenu {
+    height: auto;
+    min-height: 36px;
+    justify-content: flex-start;
+  }
+
 </style>
 
 </head>
@@ -5031,7 +5395,8 @@ var qrcode = function() {
 </div>
 <div class="ee-window">
   <!-- FEJLÉC: RAGADÓS FELSŐ SÁV 3 EGYÉRTELMŰ ZÓNÁVAL (1. Márka, 2. Fő nézetváltó, 3. Kimenet / Burn-in / Támogatás / Téma / Nyelv / Állapot) -->
-  <header class="app-header">
+  <!-- BAL OLDALSÁV: 5 MUNKATERÜLET (Alt+1..5), GYORS DIALÓGUSOK, AKTÍV JELÚT -->
+  <nav class="app-rail" id="appRail" role="navigation" aria-label="Fő navigáció">
     <div class="title-group">
       <svg class="app-mark" viewBox="0 0 28 28" aria-hidden="true"><path d="M3 13c3-4 5-4 8 0s5 4 8 0 5-4 6-2" fill="none" stroke="var(--aq-accent)" stroke-width="2.2" stroke-linecap="round"/><path d="M3 19.5c3-3 5-3 8 0s5 3 8 0 5-3 6-1.5" fill="none" stroke="var(--aq-accent-2)" stroke-width="2" stroke-linecap="round"/></svg>
       <span class="app-brand" title="Aqulify • Audiofil DSP Rendszer" data-i18n-title="app.title">Aqulify</span>
@@ -5039,418 +5404,90 @@ var qrcode = function() {
       <span class="app-version" id="lblAppVersion" data-gui-version="3.1.0" title="Verziószám" data-i18n-title="ver.title">v3.1.0</span>
     </div>
 
-    <!-- KÖZÉPSŐ ZÓNA: FŐ NÉZETVÁLTÓ CSÚSZÓ KAPSZULÁVAL -->
-    <div class="header-center">
-      <div id="viewSwitch" class="view-switch" data-active="sound" role="group">
-        <div class="view-switch-glider" aria-hidden="true"></div>
-        <button type="button" class="view-switch-btn active" id="btnViewSound" onclick="setMainView('sound', true)" aria-pressed="true">
-          <svg class="aq-icon aq-icon-sm" aria-hidden="true"><use href="#i-impulse"/></svg>
-          <span data-i18n="view.sound">Hangzás</span>
-        </button>
-        <button type="button" class="view-switch-btn" id="btnViewLibrary" onclick="setMainView('library', true)" aria-pressed="false">
-          <svg class="aq-icon aq-icon-sm" aria-hidden="true"><use href="#i-folder"/></svg>
-          <span data-i18n="view.library">Zenetár</span>
+    <div class="rail-section-label">Munkaterületek</div>
+    <div id="viewSwitch" class="rail-nav-list" data-active="sound" role="list">
+      <button type="button" class="rail-btn active" id="btnViewSound" onclick="setMainView('sound', true)" aria-current="page" aria-pressed="true">
+        <svg class="aq-icon" aria-hidden="true"><use href="#i-impulse"/></svg>
+        <span class="rail-lbl" data-i18n="view.sound">Hangzás</span>
+        <span class="rail-kbd">Alt+1</span>
+      </button>
+      <button type="button" class="rail-btn" id="btnViewLibrary" onclick="setMainView('library', true)" aria-pressed="false">
+        <svg class="aq-icon" aria-hidden="true"><use href="#i-folder"/></svg>
+        <span class="rail-lbl" data-i18n="view.library">Zenetár</span>
+        <span class="rail-kbd">Alt+2</span>
+      </button>
+      <button type="button" class="rail-btn" id="btnViewCover" onclick="setMainView('cover', true)" aria-pressed="false">
+        <svg class="aq-icon" aria-hidden="true"><use href="#i-speaker"/></svg>
+        <span class="rail-lbl">Most szól</span>
+        <span class="rail-kbd">Alt+3</span>
+      </button>
+      <button type="button" class="rail-btn" id="btnViewTools" onclick="setMainView('tools', true)" aria-pressed="false">
+        <svg class="aq-icon" aria-hidden="true"><use href="#i-sparkle"/></svg>
+        <span class="rail-lbl">Eszközök &amp; Varázslók</span>
+        <span class="rail-kbd">Alt+4</span>
+      </button>
+      <div id="sinkMenuWrap" style="display:block; width:100%;">
+        <button type="button" class="rail-btn" id="btnSinkMenu" onclick="toggleSinkMenu(event)" title="Kimeneti eszköz (DAC) és beállítások" data-i18n-title="dev.title" aria-pressed="false">
+          <svg class="aq-icon" aria-hidden="true"><use href="#i-cog"/></svg>
+          <span class="rail-lbl">Beállítások</span>
+          <span class="rail-kbd">Alt+5</span>
         </button>
       </div>
     </div>
 
-    <!-- JOBB ZÓNA: KIMENET GOMB, BURN-IN, TÁMOGATÁS, 8 AUDIOFIL TÉMA, NYELV ÉS MOTOR ÁLLAPOT -->
+    <div class="rail-section-label">Gyors dialógusok</div>
+    <div class="rail-nav-list">
+      <button type="button" class="rail-btn" id="btnRailErrReport" onclick="openErrorReportModal('manual')">
+        <svg class="aq-icon" aria-hidden="true"><use href="#i-warning"/></svg>
+        <span class="rail-lbl" data-i18n="er.reportBtn">Hibát jelentek…</span>
+      </button>
+      <button type="button" id="btnSupport" class="support-link" onclick="toggleSupport(event)" title="Az Aqulify ingyenes (donateware)." data-i18n-title="support.btnTitle">
+        <svg class="aq-icon" aria-hidden="true" style="color:#FF9EB3;"><use href="#i-heart"/></svg>
+        <span data-i18n="support.btn">Támogatás</span>
+      </button>
+    </div>
+
+    <div class="rail-spacer"></div>
+
+    <!-- AKTÍV JELÚT: minden nézetben látható, csak meglévő status/audio_opts adatokból -->
+    <div class="rail-signal-card" id="railSignalCard" aria-label="Aktív jelút">
+      <div class="rail-signal-head">
+        <span>Aktív jelút</span>
+        <span class="rail-sig-pill" id="railSigState">Offline</span>
+      </div>
+      <div class="rail-signal-rows">
+        <div id="railSigSrc">Forrás: <strong>—</strong></div>
+        <div id="railSigDsp">DSP: <strong>0 aktív modul</strong></div>
+        <div id="railSigOut">Kimenet: <strong>—</strong></div>
+      </div>
+    </div>
+  </nav>
+
+  <!-- FELSŐ ÁLLAPOTSOR: MORZSAMENÜ + GÉP / TÉMA / NYELV / MOTOR ÁLLAPOT -->
+  <header class="app-header">
+    <div class="topbar-breadcrumb" id="topBreadcrumb" aria-live="polite">
+      <span id="bcMain">Hangzás</span>
+      <span class="bc-sep" id="bcSep">›</span>
+      <span class="bc-sub" id="bcSub">Equalizer</span>
+    </div>
+
     <div class="header-right">
       <select id="selectTargetMachine" class="mini-select machine-select" title="Vezérelt gép" data-i18n-title="target.modalTitle" onchange="onTargetMachineSelected(this.value)">
         <option value="" data-i18n="target.thisMachine">Ez a gép</option>
         <option value="__add__" data-i18n="target.addMachine">+ Gép hozzáadása…</option>
       </select>
-      <div class="sink-menu-wrap" id="sinkMenuWrap">
-        <button type="button" class="mini-btn" id="btnSinkMenu" onclick="toggleSinkMenu(event)" title="Kimeneti eszköz (DAC) és fejhallgató-profil" data-i18n-title="dev.title" aria-haspopup="true">
-          <svg class="aq-icon" aria-hidden="true"><use href="#i-headphones"/></svg>
-          <span data-i18n="sink.btn">Eszköz</span>
-        </button>
-        <!-- ESZKÖZ PANEL: a kimeneti eszköz (DAC) és a fejhallgató-profil egy helyen (felhasználói visszajelzés alapján) -->
-        <div class="sink-popover" id="sinkPopover" hidden role="dialog" aria-modal="true" aria-labelledby="sinkModalTitle">
-          <div class="sink-modal-head">
-            <span id="sinkModalTitle" data-i18n="dev.title">Kimeneti eszköz (DAC) és fejhallgató-profil</span>
-            <button type="button" class="adw-btn" onclick="closeSinkMenu()" title="Bezárás" data-i18n-title="common.close" aria-label="Bezárás" data-i18n-aria-label="common.close"><svg class="aq-icon" aria-hidden="true"><use href="#i-close"/></svg></button>
-          </div>
-          <div class="dev-body">
-            <nav class="dev-nav" role="tablist" aria-label="Kimeneti eszköz (DAC) és fejhallgató-profil" data-i18n-aria-label="dev.title">
-              <button type="button" class="dev-tab" role="tab" id="devTab-device" data-pane="device" onclick="devShowPane('device')" data-i18n="dev.tabDevice">Eszköz</button>
-              <button type="button" class="dev-tab" role="tab" id="devTab-output" data-pane="output" onclick="devShowPane('output')" data-i18n="dev.tabOutput">Hangkimenet</button>
-              <button type="button" class="dev-tab" role="tab" id="devTab-player" data-pane="player" onclick="devShowPane('player')" data-i18n="dev.tabPlayer">Lejátszó</button>
-              <button type="button" class="dev-tab" role="tab" id="devTab-rate" data-pane="rate" onclick="devShowPane('rate')" data-i18n="dev.tabRate">Mintavételezés</button>
-              <button type="button" class="dev-tab" role="tab" id="devTab-general" data-pane="general" onclick="devShowPane('general')" data-i18n="dev.tabGeneral">Általános</button>
-            </nav>
-            <div class="dev-panes">
-              <section class="dev-pane" id="devPane-device" data-pane="device" role="tabpanel" aria-labelledby="devTab-device" hidden>
-<div class="sink-sec-title" data-i18n="sink.label">Kimeneti eszköz (DAC)</div>
-          <div id="physicalSinkWrap" style="display:none; align-items:center; gap:8px;">
-            <select id="selectPhysicalSink" class="mini-select" onchange="onPhysicalSinkChanged(this.value)" style="width:100%; max-width:none;" title="Válassz kimeneti hangeszközt" data-i18n-title="sink.title"></select>
-          </div>
-          <div id="sinkDefaultInfo" class="sink-default-info" style="font-size:0.82rem; color:var(--aq-text); line-height:1.4;">
-            <div style="display:flex; align-items:center; gap:6px; font-weight:600; margin-bottom:4px;">
-              <svg class="aq-icon aq-icon-sm" aria-hidden="true" style="color:var(--aq-accent);"><use href="#i-speaker"/></svg>
-              <span data-i18n="sink.systemDefault">Rendszer alapértelmezett</span>
-            </div>
-            <div style="font-size:0.75rem; color:var(--aq-text-3);" data-i18n="sink.systemHint">
-              A hang a rendszer (Equalizer APO) által vezérelt alapértelmezett kimeneten szólal meg.
-            </div>
-          </div>
-          <div class="dev-sec">
-            <div class="sink-sec-title" data-i18n="dev.profileTitle">Fejhallgató-profil</div>
-            <select id="selectPresetDev" class="mini-select" onchange="onPresetSelected(this.value)" style="width:100%; max-width:none;"></select>
-            <div class="dev-actions">
-              <button type="button" class="adw-btn primary" onclick="closeSinkMenu(); document.getElementById('btnImportAutoEq').onclick();">
-                <svg class="aq-icon" aria-hidden="true"><use href="#i-headphones"/></svg><span data-i18n="dev.importBtn">EQ-profil keresése és importálása</span></button>
-              <button type="button" class="adw-btn" onclick="closeSinkMenu(); document.getElementById('convFileInput').click();">
-                <svg class="aq-icon" aria-hidden="true"><use href="#i-speaker"/></svg><span data-i18n="dev.irBtn">Impulzusválasz (Konvolver) betöltése</span></button>
-            </div>
-            <div class="ao-hint" data-i18n="dev.profileHint">A kiválasztott profil azonnal szól. EQ-profilnál az Equalizer, impulzusválasznál a Konvolver kapcsol be.</div>
-          </div>
-          <div class="dev-sec" id="devMultiWrap" hidden>
-            <div class="sink-sec-title" data-i18n="mo.title">Több kimenet</div>
-            <button type="button" class="adw-btn" onclick="closeSinkMenu(); const b = document.getElementById('tabBtn-outputs'); if (b && !b.hidden) switchTab('outputs', b);">
-              <span data-i18n="dev.multiBtn">Kimenetek beállítása</span></button>
-          </div>
-          <button type="button" id="btnLibraryRoots" hidden onclick="openLibraryModal()"></button>
-              </section>
-              <section class="dev-pane" id="devPane-output" data-pane="output" role="tabpanel" aria-labelledby="devTab-output" hidden>
-<div id="audioOptsWrap" hidden>
-            <div class="sink-sec-title" data-i18n="ao.title">Hangkimenet (haladó)</div>
-            <label class="ao-row" id="aoRowBuffer"><span data-i18n="ao.buffer">Pufferméret</span>
-              <select id="aoBuffer" class="mini-select" onchange="aoSend()"></select></label>
-            <label class="ao-row" id="aoRowRate"><span data-i18n="ao.rate">Mintavétel</span>
-              <select id="aoRate" class="mini-select" onchange="aoSend()"></select></label>
-            <label class="ao-row" id="aoRowResample"><span data-i18n="ao.resample">Újramintavételezés</span>
-              <select id="aoResample" class="mini-select" onchange="aoSend()"></select></label>
-            <label class="ao-row ao-check" id="aoRowKeep"><input type="checkbox" id="aoKeepAwake" onchange="aoSend()"> <span data-i18n="ao.keepAwake">Hangkártya ébren tartása</span></label>
-            <div class="ao-hint" id="aoKeepHint" data-i18n="ao.keepAwakeHint">Csendben sem alszik el: nincs pattanás, és a számok eleje sem vész el.</div>
-            <div id="aoNetRecvWrap" hidden>
-              <div id="aoNetRecvAirWrap" hidden>
-              <label class="ao-row ao-check"><input type="checkbox" id="aoNetRecv" onchange="aoSend()"> <span data-i18n="ao.netRecv">Hálózati vevő</span></label>
-              <label class="ao-row"><span data-i18n="ao.netRecvName">Kijelzett név</span>
-                <input type="text" id="aoNetRecvName" class="ee-input" style="width:150px;" maxlength="50" placeholder="Aqulify" onchange="aoSend()"></label>
-              <div class="ao-hint" data-i18n="ao.netRecvHint">A telefon vagy a számítógép a hálózati hangkimenetek listájában ezen a néven látja az Aqulify-t, és a hang az EQ-n át szól. Kb. CD-minőség (44,1 kHz / 16 bit): nem bitpontos és nem hi-res.</div>
-              <div class="ao-hint" id="aoNetRecvState" hidden></div>
-              </div>
-              <div id="aoUpnpWrap" hidden>
-                <label class="ao-row ao-check"><input type="checkbox" id="aoUpnp" onchange="aoSend()"> <span data-i18n="ao.upnp">UPnP / DLNA lejátszó</span></label>
-                <label class="ao-row"><span data-i18n="ao.upnpName">Név a vezérlőkben</span>
-                  <input type="text" id="aoUpnpName" class="ee-input" style="width:150px;" maxlength="64" placeholder="Aqulify" onchange="aoSend()"></label>
-                <label class="ao-row ao-check"><input type="checkbox" id="aoUpnpFixed" onchange="aoSend()"> <span data-i18n="ao.upnpFixed">Fix hangerő (bitpontos)</span></label>
-                <label class="ao-row"><span data-i18n="ao.upnpAllow">Csak ezekről a címekről</span>
-                  <input type="text" id="aoUpnpAllow" class="ee-input" style="width:150px;" maxlength="512" data-i18n-placeholder="ao.upnpAllowPh" placeholder="üres: bárki" onchange="aoSend()"></label>
-                <div class="ao-hint" data-i18n="ao.upnpHint">A telefonos és számítógépes UPnP / DLNA vezérlők ezen a néven látják az Aqulify-t; a zene a beépített lejátszón, a teljes láncon át szól (hi-res és bitpontos is lehet). Fix hangerőnél a vezérlő hangereje nem hat. A UPnP-nek nincs jelszava: a helyi hálózaton bárki vezérelheti.</div>
-                <div class="ao-hint" id="aoUpnpState" hidden></div>
-              </div>
-            </div>
-            
-            <div class="ao-path" id="aoPath"></div>
-          </div>
-              </section>
-              <section class="dev-pane" id="devPane-player" data-pane="player" role="tabpanel" aria-labelledby="devTab-player" hidden>
-<div id="aoPlayerWrap" hidden>
-              <div class="sink-sec-title" style="margin-top:10px;" data-i18n="ao.playerTitle">Beépített lejátszó</div>
-              <label class="ao-row"><span>ReplayGain</span>
-                <select id="aoRg" class="mini-select" onchange="aoSend()">
-                  <option value="off" data-i18n="ao.rgOff">Ki (bitpontos)</option>
-                  <option value="track" data-i18n="ao.rgTrack">Szám szerint</option>
-                  <option value="album" data-i18n="ao.rgAlbum">Album szerint</option>
-                </select></label>
-              <label class="ao-row" id="aoRowRgPreamp"><span data-i18n="ao.rgPreamp">Előerősítés</span>
-                <span><input type="number" id="aoRgPreamp" class="ee-input" style="width:64px; text-align:center;" min="-15" max="15" step="0.5" value="0" onchange="aoSend()"> dB</span></label>
-              <label class="ao-row ao-check" id="aoRowRgClip"><input type="checkbox" id="aoRgClip" checked onchange="aoSend()"> <span data-i18n="ao.rgClip">Túlvezérlés elleni védelem (csúcs-címke)</span></label>
-              <label class="ao-row ao-check"><input type="checkbox" id="aoPreload" onchange="aoSend()"> <span data-i18n="ao.preload">Fájl betöltése memóriába</span></label>
-              <div class="ao-hint" data-i18n="ao.preloadHint">Lejátszás közben nincs lemez- vagy hálózati olvasás (pl. elalvó külső lemez, NAS).</div>
-              <label class="ao-row ao-check"><input type="checkbox" id="aoLoadAdvisor" checked onchange="aoSend()"> <span data-i18n="la.setting">Szóljon, ha nagy a processzorterhelés</span></label>
-              <div class="ao-hint" data-i18n="la.settingHint">Ha a hangmotor tartósan sokat terheli a gépet, vagy hangkimaradás van, felajánl egy könnyítést. Magától soha nem változtat.</div>
-              <div id="aoExclWrap" hidden>
-                <div id="aoAsioWrap" hidden>
-                  <label class="ao-row ao-check"><input type="checkbox" id="aoAsio" onchange="aoSend()"> <span data-i18n="ao.asio">ASIO-kimenet (a DAC gyártójának meghajtóján át)</span></label>
-                  <label class="ao-row" id="aoRowAsioDrv" hidden><span data-i18n="ao.asioDriver">ASIO-meghajtó</span>
-                    <select id="aoAsioDriver" class="mini-select" onchange="aoSend()"></select></label>
-                  <div class="ao-hint" data-i18n="ao.asioHint">A lejátszó a DAC gyártójának ASIO-meghajtóján át szól: a Windows hangrendszere és az Equalizer APO kimarad, a DSP-lánc a programban fut, a hangerő digitális. Natív DSD-t akkor ad, ha a meghajtó tudja. Ha az ASIO nem indul el, a lejátszó a WASAPI-ra lép vissza, és a jelút megmondja, miért.</div>
-                  <div class="ao-hint" id="aoAsioNone" hidden data-i18n="ao.asioNone">Ezen a gépen nincs telepített ASIO-meghajtó. Ha a DAC-odhoz van, telepítsd a gyártó oldaláról, majd nyisd meg újra ezt a menüt.</div>
-                </div>
-                <div id="aoExclRow">
-                <label class="ao-row ao-check"><input type="checkbox" id="aoExclusive" onchange="aoSend()"> <span id="aoExclLabel" data-i18n="ao.exclusive">Kizárólagos mód (WASAPI exclusive)</span></label>
-                <div class="ao-hint" id="aoExclHint" data-i18n="ao.exclusiveHint">A lejátszó egyedül használja a hangkártyát: a Windows keverője és az Equalizer APO kimarad, a fájl saját mintavételén szól, a DSP-lánc a programban fut. Közben más programok nem szólnak ezen az eszközön. Lejátszás közbeni váltáskor a hang egy pillanatra megszakad.</div>
-                </div>
-                <div id="aoExclVolWrap">
-                <label class="ao-row" id="aoRowExclVol"><span data-i18n="ao.exclVol">Hangerő kizárólagos módban</span>
-                  <select id="aoExclVol" class="mini-select" onchange="aoSend()">
-                    <option value="digital" data-i18n="ao.exclVolDigital">Digitális (alapértelmezett)</option>
-                    <option value="hardware" data-i18n="ao.exclVolHw">A DAC hardveres hangereje</option>
-                  </select></label>
-                <div class="ao-hint" data-i18n="ao.exclVolHint">Digitális: a csúszka a program végén szabályoz, a DAC hangereje nem változik. 100%-nál bitpontos, alatta nem. Hardveres: a DAC saját hangerejét állítja, bitpontos, de csak akkor működik, ha a driver kizárólagos módban is alkalmazza; ha nem, a csúszka hatástalan. A következő számtól érvényes.</div>
-                </div>
-                <div id="aoDopWrap" hidden>
-                  <label class="ao-row ao-check"><input type="checkbox" id="aoDsdDop" onchange="aoDopToggle(this)"> <span data-i18n="ao.dsdDop">DSD natívan (DoP)</span></label>
-                  <div class="ao-hint" data-i18n="ao.dsdDopHint">A DSD-fájlok PCM-átalakítás nélkül, DoP 1.1 csomagolásban mennek a DAC-ra. Ilyenkor a DSP-lánc, a ReplayGain és a digitális hangerő kimarad (a hangerőt a DAC-on szabályozd).</div>
-                </div>
-              </div>
-              
-            </div>
-              </section>
-              <section class="dev-pane" id="devPane-rate" data-pane="rate" role="tabpanel" aria-labelledby="devTab-rate" hidden>
-<div id="aoUpsampleWrap" hidden>
-                <!-- A hang útja: hol, milyen rátán és mi miatt alakul át (upsRenderChain) -->
-                <div class="sink-sec-title" style="margin:0;" data-i18n="ups.chainTitle">A hang útja</div>
-                <div id="rateChain" class="ao-path rate-chain"></div>
-                <!-- A) Felmintavételezés a kimeneten: a DAC-ra menő jel mintavétele -->
-                <div class="rate-sec" id="upsOutSection">
-                <div class="rate-sec-head">
-                  <div class="sink-sec-title" style="margin:0;" data-i18n="ups.outTitle">Felmintavételezés a kimeneten (DAC felé)</div>
-                  <button type="button" id="upsHelpBtn" class="mini-btn" style="padding:1px 8px; font-weight:600; font-size:11px;" onclick="upsToggleHelp(event)" title="Súgó a felmintavételezéshez" data-i18n="ups.infoBtn" data-i18n-title="ups.helpBtn" aria-expanded="false" aria-controls="upsHelpBox">Infó</button>
-                </div>
-                <div class="ao-hint ao-hint-flush" data-i18n="ups.outHint">A DAC-ra menő jel mintavételét állítja. Szinkron: egész arányú átalakítás a forrás családján belül (44,1 → 88,2 / 176,4 kHz; 48 → 96 / 192 kHz).</div>
-                <label class="ao-row ao-stack"><span data-i18n="ups.rule">Szabály</span>
-                  <!-- Az értékek (0–4) a mentett upsampleRule számai: a sorrend és a nevek változtak, a számok nem -->
-                  <select id="upsRule" class="mini-select" style="flex:0 0 auto;" onchange="upsOnRuleChange()">
-                    <option value="0" data-i18n="ups.ruleOff">Kikapcsolva</option>
-                    <option value="2" data-i18n="ups.ruleSync">Szinkron: a DAC legnagyobb azonos családú rátája (ajánlott)</option>
-                    <option value="1" data-i18n="ups.ruleDoubleSync">×2 (szinkron)</option>
-                    <option value="3" data-i18n="ups.ruleDacMax">DAC maximuma (nem mindig szinkron)</option>
-                    <option value="4" data-i18n="ups.ruleCustom">Egyéni táblázat</option>
-                  </select>
-                </label>
-                <div id="upsSyncWarn" class="ao-hint ao-hint-flush ups-warn" hidden></div>
-                <label class="ao-row"><span data-i18n="ups.downEngine">Lefelé alakítás</span>
-                  <select id="upsDownEngine" class="mini-select" onchange="upsFillCustomSelects(); aoSend()">
-                    <option value="-1" data-i18n="ups.downSystem">Rendszer (eddigi)</option>
-                    <option value="0">libsoxr</option>
-                    <option value="1">Aqulify FFT64</option>
-                    <option value="2">Aqulify FFT-DD</option>
-                  </select>
-                </label>
-                <div class="ao-hint ao-hint-flush" data-i18n="ups.downHint">Ha a hangfájl mintavétele nagyobb, mint amit a kimenet tud (pl. 192 kHz-es fájl 96 kHz-es DAC-on), ezzel a motorral alakul le. „Rendszer”: a hangrendszer keverője alakít, mint eddig.</div>
-                <div id="upsSettingsWrap" hidden>
-                  <div id="upsCustomWrap" hidden style="margin:6px 0; padding:6px; border:1px solid var(--aq-line); border-radius:6px;">
-                    <label class="ao-row"><span>44,1 kHz</span><select id="upsCust44100" class="mini-select" onchange="aoSend()"></select></label>
-                    <label class="ao-row"><span>48 kHz</span><select id="upsCust48000" class="mini-select" onchange="aoSend()"></select></label>
-                    <label class="ao-row"><span>88,2 kHz</span><select id="upsCust88200" class="mini-select" onchange="aoSend()"></select></label>
-                    <label class="ao-row"><span>96 kHz</span><select id="upsCust96000" class="mini-select" onchange="aoSend()"></select></label>
-                    <label class="ao-row"><span>176,4 kHz</span><select id="upsCust176400" class="mini-select" onchange="aoSend()"></select></label>
-                    <label class="ao-row"><span>192 kHz</span><select id="upsCust192000" class="mini-select" onchange="aoSend()"></select></label>
-                  </div>
-                  <label class="ao-row" style="margin-top:4px;"><span data-i18n="ups.engine">Átalakító motor</span>
-                    <select id="upsEngine" class="mini-select" onchange="upsOnEngineChange()">
-                      <option value="0" data-i18n="ups.engineSoxr">libsoxr (gyors, alacsony késleltetés)</option>
-                      <option value="1" data-i18n="ups.engineFft64">Aqulify FFT64 (64 bites Kaiser-sinc)</option>
-                      <option value="2" data-i18n="ups.engineFftDD">Aqulify FFT-DD (106 bites Double-Double)</option>
-                    </select>
-                  </label>
-                  <div id="upsEngineHint" class="ao-hint" hidden data-i18n="ups.engineHint">Egylépcsős 64 bites FFT + Kaiser-sinc motor: tükörképek nélkül, választható fázissal (minimum / köztes / lineáris) és 0 késleltetésű szűrővel.</div>
-                  <div id="upsSysWrap" hidden style="margin-top:6px;">
-                    <label class="ao-row ao-check"><input type="checkbox" id="upsSystemAudio" onchange="upsOnSystemAudioChange()"> <span data-i18n="ups.systemAudio">Minden hang (rendszerhang is)</span></label>
-                    <div id="upsSysHint" class="ao-hint" data-i18n="ups.systemAudioHint">A böngésző, a zene- és videólejátszók és más alkalmazások hangját is a választott motorral mintavételezi fel (~100–250 ms késleltetés). Videóhoz, játékhoz a libsoxr ajánlott.</div>
-                    <!-- Automatikus forráskövetés: platformonként más feltétellel (upsUpdateFollowHint) -->
-                    <div id="upsSysFollowHint" class="ao-hint" hidden></div>
-                    <div id="upsSysCaptureWrap" hidden style="margin-top:4px;">
-                      <label class="ao-row"><span data-i18n="ups.sysCapture">Rendszerhang bemenet</span>
-                        <select id="upsSysCapture" class="mini-select" onchange="aoSend()"></select>
-                      </label>
-                      <!-- A kábel mintavétele (Windows): az ilyen rátájú forrás átalakítás nélkül jut át (upsUpdateCableRateUi) -->
-                      <label class="ao-row"><span data-i18n="ups.sysCableRate">A kábel mintavétele</span>
-                        <select id="upsSysCableRate" class="mini-select" onchange="aoSend()"></select>
-                      </label>
-                      <div class="ao-hint" data-i18n="ups.sysCableRateHint">Az ilyen mintavételű hang átalakítás nélkül jut az Aqulifyhoz, minden mást a Windows erre alakít. Arra állítsd, amit a legtöbbet hallgatsz.</div>
-                      <!-- Bitpontos út kábel nélkül: a UPnP-lejátszó (az eredeti fájl szól, a saját mintavételén) -->
-                      <div id="upsSysUpnpTip" class="ao-hint" hidden>
-                        <span data-i18n="ups.sysUpnpTip">Bitpontos streaming (pl. TIDAL): küldd a számot a telefonról UPnP-n az Aqulifyra. Így az eredeti fájl szól, a saját mintavételén, átalakítás nélkül.</span>
-                        <button type="button" id="upsSysUpnpBtn" class="adw-btn" style="font-size:11px; padding:2px 8px; margin-left:4px;" onclick="upsEnableUpnp()" data-i18n="ups.sysUpnpBtn">UPnP bekapcsolása</button>
-                        <span id="upsSysUpnpOn" hidden data-i18n="ups.sysUpnpOn">A UPnP be van kapcsolva.</span>
-                      </div>
-                      <div id="upsSysNoCableHint" class="ao-hint" hidden style="color:var(--aq-warn,#f59e0b);" data-i18n="ups.sysNoCable">Virtuális hangkábel (pl. VB-Cable) szükséges: állítsd azt Windows alapértelmezett kimenetnek, és az Aqulify a valódi DAC-odra továbbítja a felmintavételezett hangot.</div>
-                    </div>
-                  </div>
-                  <div id="upsPresetWrap" class="ao-row ao-stack">
-                    <span data-i18n="ups.preset">Szűrő előbeállítás</span>
-                    <div style="display:flex; gap:4px; flex-wrap:wrap;">
-                      <button type="button" id="upsPreset0" class="adw-btn" style="flex:1; font-size:11px; padding:4px 6px;" onclick="upsSelectPreset(0)" data-i18n="ups.presetLinear">Lineáris fázis</button>
-                      <button type="button" id="upsPreset1" class="adw-btn" style="flex:1; font-size:11px; padding:4px 6px;" onclick="upsSelectPreset(1)" data-i18n="ups.presetIntermediate">Köztes (ajánlott)</button>
-                      <button type="button" id="upsPreset2" class="adw-btn" style="flex:1; font-size:11px; padding:4px 6px;" onclick="upsSelectPreset(2)" data-i18n="ups.presetMinimum">Minimumfázis</button>
-                      <button type="button" id="upsPreset4" class="adw-btn" style="flex:1; font-size:11px; padding:4px 6px;" onclick="upsSelectPreset(4)" data-i18n="ups.presetReference" data-i18n-title="ups.presetReferenceHint" title="99,7% sávszélesség, 32 bites pontosság, lineáris fázis. A legpontosabb, de a legtöbb számítást igényli.">Referencia</button>
-                    </div>
-                  </div>
-                  <label class="ao-row" style="margin-top:4px;"><span data-i18n="ups.maxRateCap">Felső korlát (a DAC maximumán belül)</span>
-                    <select id="upsMaxRate" class="mini-select" onchange="aoSend()">
-                      <option value="0" data-i18n="ups.maxRateNone">Nincs korlát</option>
-                      <option value="88200">88,2 kHz</option>
-                      <option value="96000">96 kHz</option>
-                      <option value="176400">176,4 kHz</option>
-                      <option value="192000">192 kHz</option>
-                      <option value="352800">352,8 kHz</option>
-                      <option value="384000">384 kHz</option>
-                    </select>
-                  </label>
-                  <div class="ao-hint ao-hint-flush" data-i18n="ups.maxRateHint">A szabály ennél nagyobb rátát nem választ. A DSP-lánc legfeljebb 384 kHz-en dolgozik, fölötte feldolgozás nélkül engedi át a hangot.</div>
-                  <label class="ao-row" style="margin-top:4px;"><span data-i18n="ups.headroom">Fejtér</span>
-                    <select id="upsHeadroom" class="mini-select" onchange="aoSend()">
-                      <option value="0">0 dB</option>
-                      <option value="-1">-1 dB</option>
-                      <option value="-3">-3 dB</option>
-                      <option value="-6">-6 dB</option>
-                    </select>
-                  </label>
-                  <details id="upsAdvDetails" style="margin-top:6px;">
-                    <summary style="cursor:pointer; font-size:12px; opacity:0.9;" data-i18n="ups.advanced">Haladó szűrőbeállítások</summary>
-                    <div style="margin-top:6px; padding-left:4px;">
-                      <label class="ao-row"><span data-i18n="ups.passband">Sávszélesség (%)</span>
-                        <input type="number" id="upsPassband" class="ee-input" style="width:72px; text-align:center;" min="80" max="99.7" step="0.1" value="95" onchange="upsOnAdvChange()">
-                      </label>
-                      <label class="ao-row"><span data-i18n="ups.stopband">Záró sáv kezdete (%)</span>
-                        <input type="number" id="upsStopband" class="ee-input" style="width:72px; text-align:center;" min="100" max="150" step="1" value="100" onchange="upsOnAdvChange()">
-                      </label>
-                      <div id="upsStopbandWarn" class="ao-hint" hidden style="color:var(--aq-warn,#f59e0b);" data-i18n="ups.stopbandWarn"></div>
-                      <label class="ao-row"><span data-i18n="ups.precision">Pontosság</span>
-                        <select id="upsPrecision" class="mini-select" onchange="upsOnAdvChange()">
-                          <option value="20">20 bit</option>
-                          <option value="24">24 bit</option>
-                          <option value="28" selected>28 bit</option>
-                          <option value="32">32 bit</option>
-                        </select>
-                      </label>
-                      <label class="ao-row"><span data-i18n="ups.phase">Fázis (0–50)</span>
-                        <input type="number" id="upsPhase" class="ee-input" style="width:72px; text-align:center;" min="0" max="50" step="1" value="25" onchange="upsOnAdvChange()">
-                      </label>
-                      <div class="ao-hint" data-i18n="ups.phaseScale">0 = minimumfázis · 25 = köztes · 50 = lineáris</div>
-                      <div id="upsErrOrder" class="ao-hint" hidden style="color:var(--aq-err,#ef4444); font-weight:600;" data-i18n="ups.errOrder"></div>
-                      <label class="ao-row"><span data-i18n="ups.threads">Számítási szálak</span>
-                        <select id="upsThreads" class="mini-select" onchange="aoSend()">
-                          <option value="0" data-i18n="ups.threadsAuto">Automatikus (ajánlott)</option>
-                          <option value="1" data-i18n="ups.threads1">1 szál</option>
-                          <option value="2" data-i18n="ups.threads2">2 szál</option>
-                        </select>
-                      </label>
-                      <div class="ao-hint" data-i18n="ups.threadsHint">Két szálnál a bal és a jobb csatorna külön magon számolódik. Az eredmény bitre azonos az egy szálas számítással, nincs hallható különbség; csak a terhelés oszlik meg, és a nagy célmintavételek könnyebben kijönnek.</div>
-                      <label class="ao-row" id="upsCoreRow" hidden><span data-i18n="ups.core">Dedikált mag</span>
-                        <select id="upsCore" class="mini-select" onchange="aoSend()"></select>
-                      </label>
-                      <div class="ao-hint" id="upsCoreHint" hidden data-i18n="ups.coreHint">A dekóder-szálat egy processzormagra rögzíti. A hangminőségen nem változtat, legfeljebb az ütemezést teheti kiszámíthatóbbá; a legtöbb gépen nincs rá szükség, ezért alapból ki van kapcsolva.</div>
-                    </div>
-                  </details>
-                </div>
-                <div id="upsStatus" class="ao-path" style="margin-top:6px;"></div>
-                </div>
-                <!-- B) Felmintavételezés feldolgozáshoz (DSP): a kimenet rátáját nem változtatja -->
-                <div class="rate-sec" id="upsDspSection">
-                  <div class="sink-sec-title" style="margin:0 0 2px 0;" data-i18n="ups.dspTitle">Felmintavételezés feldolgozáshoz (DSP)</div>
-                  <div class="ao-hint ao-hint-flush" data-i18n="ups.dspHint">Nem változtatja a kimenet (DAC) rátáját: csak azt, hogy a feldolgozás milyen rátán számol.</div>
-                  <!-- A teljes DSP-lánc feldolgozási rátája (PR #2: a #procRateBlock ide kerül; amíg nincs, az alábbi sor mutatja, hol fut a lánc) -->
-                  <div id="upsProcSlot">
-                    <div class="ao-row" id="upsDspRateRow"><span data-i18n="ups.dspRate">Feldolgozási ráta</span><span id="upsDspRateNow" style="flex:0 1 auto;"></span></div>
-                  </div>
-                  <label class="ao-row"><span data-i18n="ups.decrampLabel">EQ belső túlmintavételezése (Decramp)</span>
-                    <select id="upsDecramp" class="mini-select" onchange="upsOnDecrampChange(this.value)">
-                      <option value="0">Off</option>
-                      <option value="1">x2</option>
-                      <option value="2">x3</option>
-                      <option value="3">x4</option>
-                    </select>
-                  </label>
-                  <div class="ao-hint ao-hint-flush" data-i18n="ups.decrampHint">Csak az EQ számol belül magasabb rátán (44,1 kHz-hez viszonyítva), a kimenet nem változik. Ugyanaz a beállítás, mint az EQ-sávban.</div>
-                  <div id="upsDecrampEff" class="ao-hint ao-hint-flush" hidden></div>
-                </div>
-              </div>
-              </section>
-              <section class="dev-pane" id="devPane-general" data-pane="general" role="tabpanel" aria-labelledby="devTab-general" hidden>
-<div id="closePrefWrap" hidden>
-            <div class="sink-sec-title" data-i18n="close.setting">Ablak bezárásakor:</div>
-            <select id="selectClosePref" class="mini-select" style="width:100%; max-width:none;" onchange="setClosePref(this.value)">
-              <option value="ask" data-i18n="close.optAsk">Kérdezzen</option>
-              <option value="tray" data-i18n="close.optTray">Tálcára / háttérbe</option>
-              <option value="quit" data-i18n="close.optQuit">Bezárás (leállás)</option>
-            </select>
-          </div>
-<div id="restorePrefWrap" hidden>
-            <div class="sink-sec-title" data-i18n="restore.setting">Indításkor:</div>
-            <select id="selectRestoreMode" class="mini-select" style="width:100%; max-width:none;" onchange="restoreModeChanged()">
-              <option value="ask" data-i18n="restore.optAsk">Kérdezzen</option>
-              <option value="always" data-i18n="restore.optAlways">Mindig állítsa vissza</option>
-              <option value="never" data-i18n="restore.optNever">Soha ne állítsa vissza</option>
-            </select>
-            <div class="sink-sec-title" style="margin-top:8px;" data-i18n="restore.partsSetting">Visszaállítandó részek:</div>
-            <label class="ao-row ao-check" id="rowRestoreChain"><input type="checkbox" id="chkRestoreChain" onchange="restoreModeChanged()"> <span data-i18n="restore.chain">DSP-lánc és impulzusválasz</span></label>
-            <label class="ao-row ao-check" id="rowRestoreMulti"><input type="checkbox" id="chkRestoreMulti" onchange="restoreModeChanged()"> <span data-i18n="restore.multi">Több kimenet (2–4. kimenet)</span></label>
-            <label class="ao-row ao-check" id="rowRestoreAudio"><input type="checkbox" id="chkRestoreAudio" onchange="restoreModeChanged()"> <span data-i18n="restore.audio">Haladó hangkimenet (puffer, mintavétel, ébren tartás)</span></label>
-          </div>
-<div id="updWrap" hidden>
-            <div class="sink-sec-title" data-i18n="upd.section">Frissítések</div>
-            <label class="ao-row ao-check"><input type="checkbox" id="chkUpdAuto" onchange="updSetAuto(this.checked)"> <span data-i18n="upd.auto">Frissítések automatikus keresése</span></label>
-            <div class="ao-hint" data-i18n="upd.autoHint">Naponta legfeljebb egyszer a GitHubtól kérdezi le a legújabb kiadást. Azonosítót nem küld.</div>
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:6px;">
-              <button type="button" class="adw-btn" onclick="updCheck(true)" data-i18n="upd.checkNow">Keresés most</button>
-              <span id="updStatus" class="ao-hint" style="margin:0;"></span>
-            </div>
-            <div id="upsAboutCredit" class="ao-hint" style="margin-top:6px;" data-i18n="ups.aboutCredit">Felmintavételezés: libsoxr, LGPL-2.1+</div>
-            <div id="asioAboutCredit" class="ao-hint" style="margin-top:2px;" data-i18n="ao.asioCredit">ASIO-kimenet (Windows): Steinberg ASIO SDK 2.3.4, GPLv3. Az ASIO a Steinberg Media Technologies GmbH védjegye és szoftvere.</div>
-          </div>
-<div id="errRepWrap" hidden>
-            <div class="sink-sec-title" data-i18n="er.section">Hibajelentés</div>
-            <label class="ao-row ao-check"><input type="checkbox" id="chkErrReports" onchange="errRepToggle(this.checked)"> <span data-i18n="er.setting">Névtelen hibajelentés</span></label>
-            <div class="ao-hint" data-i18n="er.privacyShort">Bekapcsolva csak a program verzióját, rendszeradatait, a lejátszási utat, a hangkártyák gyári típusát és a motor utolsó naplósorait küldi a projekt szerverére (90 napig tárolva). Nevet, gépnevet, útvonalat, IP-, MAC- vagy e-mail-címet nem küld. Bármikor kikapcsolható.</div>
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:6px;">
-              <button type="button" class="adw-btn primary" id="btnErrReportOpen" onclick="closeSinkMenu(); openErrorReportModal('manual')" data-i18n="er.reportBtn">Hibát jelentek</button>
-              <button type="button" class="adw-btn" id="btnErrReportWhat" onclick="closeSinkMenu(); openErrorReportPreviewOnly()" data-i18n="er.whatSends">Mit küld?</button>
-              <button type="button" class="adw-btn" id="btnErrLog" onclick="closeSinkMenu(); openErrorLogModal()" data-i18n="er.logBtn">Napló</button>
-            </div>
-          </div>
-              </section>
-            </div>
-          </div>
-        </div>
-        <!-- A felmintavételezés információs panele lebegő ablakként, az eszközmenü oszlopain kívül -->
-        <div id="upsHelpBox" class="ups-help-pop" hidden role="dialog" aria-labelledby="upsHelpTitle">
-          <div class="ups-help-head">
-            <span id="upsHelpTitle" data-i18n="ups.infoTitle">Felmintavételezés – Kell ez egyáltalán?</span>
-            <button type="button" class="mini-btn" style="min-width:22px; padding:0 6px;" onclick="upsCloseHelp()" aria-label="×">×</button>
-          </div>
-          <div class="ups-help-sec">
-            <div class="ups-help-h" data-i18n="ups.infoNeedH">Kell-e és hallható-e a különbség?</div>
-            <p class="ups-help-p" data-i18n="ups.infoNeedP">Nem kötelező. A zenéből nem hoz létre új részleteket, hanem a DAC beépített, egyszerűbb szűrője helyett a számítógépen végez sokkal pontosabb szűrést. Új telepítésnél a szinkron szabály az alapértelmezés; „Kikapcsolva” a lejátszás bitpontos. Főleg régebbi vagy NOS/R2R DAC-okon és 44,1 kHz-es felvételeknél lehet hallható; modern delta-szigma DAC-okon gyakran alig vagy egyáltalán nem. Próbáld ki füllel: ha nem hallasz előnyt, kapcsold ki.</p>
-          </div>
-          <div class="ups-help-sec">
-            <div class="ups-help-h" data-i18n="ups.infoRateH">Meddig érdemes felskálázni?</div>
-            <p class="ups-help-p" data-i18n="ups.infoRateP">Nem kell 384 kHz-ig menni: már a ×2 (88,2/96 kHz) elvégzi a lényegi szűrést, alacsony CPU-terheléssel. A szinkron (egész arányú) cél ajánlott: 96 kHz-es DAC-on a 44,1 kHz-es anyag 88,2 kHz-re megy, nem 96-ra. A „DAC maximuma” a legnagyobb rátát akkor is választja, ha az nem szinkron.</p>
-          </div>
-          <div class="ups-help-sec">
-            <div class="ups-help-h" data-i18n="ups.infoEngH">Melyik motort válasszam?</div>
-            <p class="ups-help-p" data-i18n="ups.infoEngP">libsoxr, LGPL-2.1+ – gyors, nagyon alacsony késleltetésű és takarékos (mindennapi hallgatáshoz, videóhoz ideális). Aqulify FFT64: saját, egylépcsős 64 bites FFT + Kaiser-sinc motor, többlépcsős tükörképek nélkül. Aqulify FFT-DD: 106 bites Double-Double (~31 értékes jegy) FFT + Kaiser-sinc motor (HydrogenAudio SRC: 99,85 %), extrém matematikai pontossággal (nagyobb CPU-igénnyel).</p>
-          </div>
-          <div class="ups-help-sec">
-            <div class="ups-help-h" data-i18n="ups.infoPhaseH">Fázis és fejtér</div>
-            <p class="ups-help-p" data-i18n="ups.infoPhaseP">Minimumfázis (0): nincs előrezgés (pre-ringing), sokak szerint természetesebb ütések. Köztes (25, ajánlott): jó egyensúly. Lineáris (50 / Referencia): szimmetrikus impulzusválasz, nulla fázistorzítás. A −1 dB fejtér véd a minták közötti túlvezérléstől hangos mastereknél.</p>
-          </div>
-          <div class="ups-help-sec">
-            <div class="ups-help-h" data-i18n="ups.infoSysH">Rendszerhang (minden alkalmazás)</div>
-            <p class="ups-help-p" data-i18n="ups.infoSysP">A „Minden hang” kapcsolóval külső programok (böngésző, zene- és videólejátszók) hangja is átmegy a választott motoron. A két órajel összehangolása ~100–250 ms késleltetéssel jár; filmhez és játékhoz a libsoxr, zenehallgatáshoz az Aqulify FFT64 ajánlott.</p>
-          </div>
-        </div>
-      </div>
-
-      <button type="button" class="mini-btn" id="btnBurnIn" onclick="openBurnIn()">
-        <svg class="aq-icon" aria-hidden="true"><use href="#i-headphones"/></svg>
-        <span data-i18n="burnin.btn">Burn-in</span>
-      </button>
-      <button type="button" class="mini-btn" id="btnRemote" onclick="openRemotePanel()" title="Telefonos távirányító: párosítás QR-kóddal, párosított eszközök" data-i18n-title="remote.btnTitle">
-        <svg class="aq-icon" aria-hidden="true"><use href="#i-phone"/></svg>
-        <span data-i18n="remote.btn">Távirányító</span>
-      </button>
-      <button type="button" id="btnSupport" class="mini-btn support-btn support-link" onclick="toggleSupport(event)" title="Az Aqulify ingyenes (donateware)." data-i18n-title="support.btnTitle">
-        <svg class="aq-icon" aria-hidden="true" style="color:#FF9EB3;"><use href="#i-heart"/></svg>
-        <span data-i18n="support.btn">Támogatás</span>
-      </button>
 
       <select id="selectTheme" class="mini-select theme-select" title="Téma megjelenése (Rendszer / Sötét / Világos)" data-i18n-title="theme.title" onchange="setTheme(this.value, true)">
         <option value="system" data-i18n="theme.system">💻 Rendszer</option>
         <optgroup label="🌙 Sötét témák" data-i18n-label="theme.groupDark">
           <option value="studio-dark" data-i18n="theme.studioDark">🎛️ Stúdió Konzol (Sötét)</option>
-          <option value="rams-dark" data-i18n="theme.ramsDark">📐 Dieter Rams (Sötét)</option>
+          <option value="rams-dark" data-i18n="theme.ramsDark">📐 Minimalista Precízió (Sötét)</option>
           <option value="sapphire-dark" data-i18n="theme.sapphireDark">🎌 Japán Hi-Fi (Sötét)</option>
           <option value="british-dark" data-i18n="theme.britishDark">🌿 Brit Mastering (Sötét)</option>
         </optgroup>
         <optgroup label="☀️ Világos témák" data-i18n-label="theme.groupLight">
           <option value="studio-light" data-i18n="theme.studioLight">🎛️ Stúdió Konzol (Világos)</option>
-          <option value="rams-light" data-i18n="theme.ramsLight">📐 Dieter Rams (Világos)</option>
+          <option value="rams-light" data-i18n="theme.ramsLight">📐 Minimalista Precízió (Világos)</option>
           <option value="sapphire-light" data-i18n="theme.sapphireLight">🎌 Japán Hi-Fi (Világos)</option>
           <option value="british-light" data-i18n="theme.britishLight">🌿 Brit Mastering (Világos)</option>
         </optgroup>
@@ -5459,6 +5496,7 @@ var qrcode = function() {
       <span id="pipewireLiveBadge" class="status-badge optimal">Élő • 48.0 kHz</span>
     </div>
   </header>
+  <div class="app-banners">
   <div id="remoteControlBanner" class="remote-banner" hidden>
     <div style="display:flex; align-items:center; gap:8px;">
       <svg class="aq-icon aq-icon-sm" aria-hidden="true" style="color:var(--aq-accent);"><use href="#i-network"/></svg>
@@ -5511,6 +5549,7 @@ var qrcode = function() {
   <div id="dspWarn"  class="dsp-warn" hidden><span id="dspWarnText"></span><button type="button" id="btnApoConfigurator" class="dsp-warn-btn" hidden data-i18n="engine.apoConfigurator">Equalizer APO Configurator megnyitása</button></div>
 
   <!-- KÖZÉPSŐ MUNKATÉR: HANGZÁS / ZENETÁR / BORÍTÓ+LISTA NÉZET -->
+  </div>
   <div class="workspace-stage" id="workspaceStage">
     <div class="workspace-pane" id="soundWorkspace">
   <!-- ======================================================= -->
@@ -6111,6 +6150,457 @@ var qrcode = function() {
   </div> <!-- /soundWorkspace -->
   <!-- Bal alsó kis borítóképre kattintva: konfigurációmentes nagy borítókép + lejátszási lista nézet -->
   <div id="aqCoverView" class="workspace-pane cover-listening-view" hidden></div>
+
+  <!-- ESZKÖZÖK & VARÁZSLÓK MUNKATERÜLET (Alt+4): 6 kártyás Eszközközpont meglévő adatokból -->
+  <div id="toolsWorkspace" class="workspace-pane tools-workspace" hidden>
+    <div class="tools-head">
+      <h2>Eszközök &amp; Varázslók</h2>
+      <p>Profilimport, szobamérés, telefonos vezérlés, bejáratás és zenetár-kezelés egyetlen áttekinthető helyen.</p>
+    </div>
+    <div class="tools-grid">
+      <section class="tool-card">
+        <div>
+          <div class="tool-card-top">
+            <div class="tool-card-title"><svg class="aq-icon" aria-hidden="true"><use href="#i-headphones"/></svg><span data-i18n="imp.title">AutoEq &amp; Profil Importáló</span></div>
+            <span class="tool-card-badge" id="toolBadgeAutoEq">8 850+ modell</span>
+          </div>
+          <p class="tool-card-desc">Beépített AutoEq fejhallgató-adatbázis és kézi Squiglink, REW vagy Equalizer APO fájl/szöveg import.</p>
+        </div>
+        <div class="tool-card-actions">
+          <button type="button" class="adw-btn primary" onclick="const b=document.getElementById('btnImportAutoEq'); if(b && b.onclick) b.onclick();" data-i18n="eq.importBtn">AutoEq Kereső &amp; Import…</button>
+        </div>
+      </section>
+
+      <section class="tool-card">
+        <div>
+          <div class="tool-card-top">
+            <div class="tool-card-title"><svg class="aq-icon" aria-hidden="true"><use href="#i-impulse"/></svg><span data-i18n="room.wizardTitle">Szobakorrekció varázsló</span></div>
+            <span class="tool-card-badge" id="toolBadgeRoom">5 lépés</span>
+          </div>
+          <p class="tool-card-desc">Többpontos akusztikai mérés mérőmikrofonnal és 90°-os kalibrációval, csatornánkénti vagy közös korrekcióval.</p>
+        </div>
+        <div class="tool-card-actions">
+          <button type="button" class="adw-btn primary" onclick="openRoomWizard()" data-i18n="room.wizardBtn">Szobakorrekció…</button>
+        </div>
+      </section>
+
+      <section class="tool-card">
+        <div>
+          <div class="tool-card-top">
+            <div class="tool-card-title"><svg class="aq-icon" aria-hidden="true"><use href="#i-phone"/></svg><span data-i18n="remote.title">Telefonos távirányító</span></div>
+            <span class="tool-card-badge" id="toolBadgeRemote">Kikapcsolva</span>
+          </div>
+          <p class="tool-card-desc">QR-kódos telefonos párosítás helyi hálózaton és Bluetooth-tartalékkal, valamint távoli Aqulify motorok vezérlése.</p>
+        </div>
+        <div class="tool-card-actions">
+          <button type="button" class="adw-btn primary" id="btnRemote" onclick="openRemotePanel()" title="Telefonos távirányító: párosítás QR-kóddal, párosított eszközök" data-i18n-title="remote.btnTitle"><svg class="aq-icon" aria-hidden="true"><use href="#i-phone"/></svg><span data-i18n="remote.btn">Távirányító…</span></button>
+          <button type="button" class="adw-btn" onclick="openTargetPairModal()" data-i18n="target.addMachine">+ Gép hozzáadása…</button>
+        </div>
+      </section>
+
+      <section class="tool-card">
+        <div>
+          <div class="tool-card-top">
+            <div class="tool-card-title"><svg class="aq-icon" aria-hidden="true"><use href="#i-headphones"/></svg><span data-i18n="burnin.title">Burn-in (fejhallgató-bejárató)</span></div>
+            <span class="tool-card-badge" id="toolBadgeBurnIn">Készenlét</span>
+          </div>
+          <p class="tool-card-desc">Váltakozó rózsaszín, barna és fehér zaj 20 Hz-es felüláteresztővel, lágy be- és kifutással, automatikus DSP-védelemmel.</p>
+        </div>
+        <div class="tool-card-actions">
+          <button type="button" class="adw-btn primary" id="btnBurnIn" onclick="openBurnIn()"><svg class="aq-icon" aria-hidden="true"><use href="#i-headphones"/></svg><span data-i18n="burnin.btn">Burn-in…</span></button>
+        </div>
+      </section>
+
+      <section class="tool-card">
+        <div>
+          <div class="tool-card-top">
+            <div class="tool-card-title"><svg class="aq-icon" aria-hidden="true"><use href="#i-cog"/></svg><span data-i18n="profile.autoSwitch">Auto Profil</span></div>
+            <span class="tool-card-badge" id="toolBadgeAutoProfile">Ki</span>
+          </div>
+          <p class="tool-card-desc" data-i18n="profile.autoDesc">Kimenet (fejhallgató / hangszóró / DAC) váltásakor automatikusan betölti a hozzá rendelt profilt.</p>
+        </div>
+        <div class="tool-card-actions">
+          <button type="button" class="adw-btn primary" onclick="openAutoProfileModal()" data-i18n="profile.autoSwitch">Auto Profil…</button>
+        </div>
+      </section>
+
+      <section class="tool-card">
+        <div>
+          <div class="tool-card-top">
+            <div class="tool-card-title"><svg class="aq-icon" aria-hidden="true"><use href="#i-folder"/></svg><span data-i18n="library.modalTitle">Zenei mappák</span></div>
+            <span class="tool-card-badge" id="toolBadgeLibrary">—</span>
+          </div>
+          <p class="tool-card-desc" data-i18n="library.desc">Itt adhatod meg a zenetár gyökérmappáit. A motor ezeket a mappákat járja be zeneszámokért.</p>
+        </div>
+        <div class="tool-card-actions">
+          <button type="button" class="adw-btn primary" onclick="openLibraryModal()" data-i18n="library.modalTitle">Zenei mappák…</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- BEÁLLÍTÁSOK MUNKATERÜLET (Alt+5): az áthelyezett #sinkPopover 5 alfüle -->
+  <div id="settingsWorkspace" class="workspace-pane" hidden>
+    <div class="sink-popover" id="sinkPopover" aria-labelledby="sinkModalTitle">
+          <div class="sink-modal-head">
+            <span id="sinkModalTitle" data-i18n="dev.title">Kimeneti eszköz (DAC) és fejhallgató-profil</span>
+            <button type="button" class="adw-btn" onclick="closeSinkMenu()" title="Bezárás" data-i18n-title="common.close" aria-label="Bezárás" data-i18n-aria-label="common.close"><svg class="aq-icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          </div>
+          <div class="dev-body">
+            <nav class="dev-nav" role="tablist" aria-label="Kimeneti eszköz (DAC) és fejhallgató-profil" data-i18n-aria-label="dev.title">
+              <button type="button" class="dev-tab" role="tab" id="devTab-device" data-pane="device" onclick="devShowPane('device')" data-i18n="dev.tabDevice">Eszköz</button>
+              <button type="button" class="dev-tab" role="tab" id="devTab-output" data-pane="output" onclick="devShowPane('output')" data-i18n="dev.tabOutput">Hangkimenet</button>
+              <button type="button" class="dev-tab" role="tab" id="devTab-player" data-pane="player" onclick="devShowPane('player')" data-i18n="dev.tabPlayer">Lejátszó</button>
+              <button type="button" class="dev-tab" role="tab" id="devTab-rate" data-pane="rate" onclick="devShowPane('rate')" data-i18n="dev.tabRate">Mintavételezés</button>
+              <button type="button" class="dev-tab" role="tab" id="devTab-general" data-pane="general" onclick="devShowPane('general')" data-i18n="dev.tabGeneral">Általános</button>
+            </nav>
+            <div class="dev-panes">
+              <section class="dev-pane" id="devPane-device" data-pane="device" role="tabpanel" aria-labelledby="devTab-device" hidden>
+<div class="sink-sec-title" data-i18n="sink.label">Kimeneti eszköz (DAC)</div>
+          <div id="physicalSinkWrap" style="display:none; align-items:center; gap:8px;">
+            <select id="selectPhysicalSink" class="mini-select" onchange="onPhysicalSinkChanged(this.value)" style="width:100%; max-width:none;" title="Válassz kimeneti hangeszközt" data-i18n-title="sink.title"></select>
+          </div>
+          <div id="sinkDefaultInfo" class="sink-default-info" style="font-size:0.82rem; color:var(--aq-text); line-height:1.4;">
+            <div style="display:flex; align-items:center; gap:6px; font-weight:600; margin-bottom:4px;">
+              <svg class="aq-icon aq-icon-sm" aria-hidden="true" style="color:var(--aq-accent);"><use href="#i-speaker"/></svg>
+              <span data-i18n="sink.systemDefault">Rendszer alapértelmezett</span>
+            </div>
+            <div style="font-size:0.75rem; color:var(--aq-text-3);" data-i18n="sink.systemHint">
+              A hang a rendszer (Equalizer APO) által vezérelt alapértelmezett kimeneten szólal meg.
+            </div>
+          </div>
+          <div class="dev-sec">
+            <div class="sink-sec-title" data-i18n="dev.profileTitle">Fejhallgató-profil</div>
+            <select id="selectPresetDev" class="mini-select" onchange="onPresetSelected(this.value)" style="width:100%; max-width:none;"></select>
+            <div class="dev-actions">
+              <button type="button" class="adw-btn primary" onclick="closeSinkMenu(); document.getElementById('btnImportAutoEq').onclick();">
+                <svg class="aq-icon" aria-hidden="true"><use href="#i-headphones"/></svg><span data-i18n="dev.importBtn">EQ-profil keresése és importálása</span></button>
+              <button type="button" class="adw-btn" onclick="closeSinkMenu(); document.getElementById('convFileInput').click();">
+                <svg class="aq-icon" aria-hidden="true"><use href="#i-speaker"/></svg><span data-i18n="dev.irBtn">Impulzusválasz (Konvolver) betöltése</span></button>
+            </div>
+            <div class="ao-hint" data-i18n="dev.profileHint">A kiválasztott profil azonnal szól. EQ-profilnál az Equalizer, impulzusválasznál a Konvolver kapcsol be.</div>
+          </div>
+          <div class="dev-sec" id="devMultiWrap" hidden>
+            <div class="sink-sec-title" data-i18n="mo.title">Több kimenet</div>
+            <button type="button" class="adw-btn" onclick="closeSinkMenu(); setMainView('sound', true); const b = document.getElementById('tabBtn-outputs'); if (b && !b.hidden) switchTab('outputs', b);">
+              <span data-i18n="dev.multiBtn">Kimenetek beállítása</span></button>
+          </div>
+          <button type="button" id="btnLibraryRoots" hidden onclick="openLibraryModal()"></button>
+              </section>
+              <section class="dev-pane" id="devPane-output" data-pane="output" role="tabpanel" aria-labelledby="devTab-output" hidden>
+<div id="audioOptsWrap" hidden>
+            <div class="sink-sec-title" data-i18n="ao.title">Hangkimenet (haladó)</div>
+            <label class="ao-row" id="aoRowBuffer"><span data-i18n="ao.buffer">Pufferméret</span>
+              <select id="aoBuffer" class="mini-select" onchange="aoSend()"></select></label>
+            <label class="ao-row" id="aoRowRate"><span data-i18n="ao.rate">Mintavétel</span>
+              <select id="aoRate" class="mini-select" onchange="aoSend()"></select></label>
+            <label class="ao-row" id="aoRowResample"><span data-i18n="ao.resample">Újramintavételezés</span>
+              <select id="aoResample" class="mini-select" onchange="aoSend()"></select></label>
+            <label class="ao-row ao-check" id="aoRowKeep"><input type="checkbox" id="aoKeepAwake" onchange="aoSend()"> <span data-i18n="ao.keepAwake">Hangkártya ébren tartása</span></label>
+            <div class="ao-hint" id="aoKeepHint" data-i18n="ao.keepAwakeHint">Csendben sem alszik el: nincs pattanás, és a számok eleje sem vész el.</div>
+            <div id="aoNetRecvWrap" hidden>
+              <div id="aoNetRecvAirWrap" hidden>
+              <label class="ao-row ao-check"><input type="checkbox" id="aoNetRecv" onchange="aoSend()"> <span data-i18n="ao.netRecv">Hálózati vevő</span></label>
+              <label class="ao-row"><span data-i18n="ao.netRecvName">Kijelzett név</span>
+                <input type="text" id="aoNetRecvName" class="ee-input" style="width:150px;" maxlength="50" placeholder="Aqulify" onchange="aoSend()"></label>
+              <div class="ao-hint" data-i18n="ao.netRecvHint">A telefon vagy a számítógép a hálózati hangkimenetek listájában ezen a néven látja az Aqulify-t, és a hang az EQ-n át szól. Kb. CD-minőség (44,1 kHz / 16 bit): nem bitpontos és nem hi-res.</div>
+              <div class="ao-hint" id="aoNetRecvState" hidden></div>
+              </div>
+              <div id="aoUpnpWrap" hidden>
+                <label class="ao-row ao-check"><input type="checkbox" id="aoUpnp" onchange="aoSend()"> <span data-i18n="ao.upnp">UPnP / DLNA lejátszó</span></label>
+                <label class="ao-row"><span data-i18n="ao.upnpName">Név a vezérlőkben</span>
+                  <input type="text" id="aoUpnpName" class="ee-input" style="width:150px;" maxlength="64" placeholder="Aqulify" onchange="aoSend()"></label>
+                <label class="ao-row ao-check"><input type="checkbox" id="aoUpnpFixed" onchange="aoSend()"> <span data-i18n="ao.upnpFixed">Fix hangerő (bitpontos)</span></label>
+                <label class="ao-row"><span data-i18n="ao.upnpAllow">Csak ezekről a címekről</span>
+                  <input type="text" id="aoUpnpAllow" class="ee-input" style="width:150px;" maxlength="512" data-i18n-placeholder="ao.upnpAllowPh" placeholder="üres: bárki" onchange="aoSend()"></label>
+                <div class="ao-hint" data-i18n="ao.upnpHint">A telefonos és számítógépes UPnP / DLNA vezérlők ezen a néven látják az Aqulify-t; a zene a beépített lejátszón, a teljes láncon át szól (hi-res és bitpontos is lehet). Fix hangerőnél a vezérlő hangereje nem hat. A UPnP-nek nincs jelszava: a helyi hálózaton bárki vezérelheti.</div>
+                <div class="ao-hint" id="aoUpnpState" hidden></div>
+              </div>
+            </div>
+            
+            <div class="ao-path" id="aoPath"></div>
+          </div>
+              </section>
+              <section class="dev-pane" id="devPane-player" data-pane="player" role="tabpanel" aria-labelledby="devTab-player" hidden>
+<div id="aoPlayerWrap" hidden>
+              <div class="sink-sec-title" style="margin-top:10px;" data-i18n="ao.playerTitle">Beépített lejátszó</div>
+              <label class="ao-row"><span>ReplayGain</span>
+                <select id="aoRg" class="mini-select" onchange="aoSend()">
+                  <option value="off" data-i18n="ao.rgOff">Ki (bitpontos)</option>
+                  <option value="track" data-i18n="ao.rgTrack">Szám szerint</option>
+                  <option value="album" data-i18n="ao.rgAlbum">Album szerint</option>
+                </select></label>
+              <label class="ao-row" id="aoRowRgPreamp"><span data-i18n="ao.rgPreamp">Előerősítés</span>
+                <span><input type="number" id="aoRgPreamp" class="ee-input" style="width:64px; text-align:center;" min="-15" max="15" step="0.5" value="0" onchange="aoSend()"> dB</span></label>
+              <label class="ao-row ao-check" id="aoRowRgClip"><input type="checkbox" id="aoRgClip" checked onchange="aoSend()"> <span data-i18n="ao.rgClip">Túlvezérlés elleni védelem (csúcs-címke)</span></label>
+              <label class="ao-row ao-check"><input type="checkbox" id="aoPreload" onchange="aoSend()"> <span data-i18n="ao.preload">Fájl betöltése memóriába</span></label>
+              <div class="ao-hint" data-i18n="ao.preloadHint">Lejátszás közben nincs lemez- vagy hálózati olvasás (pl. elalvó külső lemez, NAS).</div>
+              <label class="ao-row ao-check"><input type="checkbox" id="aoLoadAdvisor" checked onchange="aoSend()"> <span data-i18n="la.setting">Szóljon, ha nagy a processzorterhelés</span></label>
+              <div class="ao-hint" data-i18n="la.settingHint">Ha a hangmotor tartósan sokat terheli a gépet, vagy hangkimaradás van, felajánl egy könnyítést. Magától soha nem változtat.</div>
+              <div id="aoExclWrap" hidden>
+                <div id="aoAsioWrap" hidden>
+                  <label class="ao-row ao-check"><input type="checkbox" id="aoAsio" onchange="aoSend()"> <span data-i18n="ao.asio">ASIO-kimenet (a DAC gyártójának meghajtóján át)</span></label>
+                  <label class="ao-row" id="aoRowAsioDrv" hidden><span data-i18n="ao.asioDriver">ASIO-meghajtó</span>
+                    <select id="aoAsioDriver" class="mini-select" onchange="aoSend()"></select></label>
+                  <div class="ao-hint" data-i18n="ao.asioHint">A lejátszó a DAC gyártójának ASIO-meghajtóján át szól: a Windows hangrendszere és az Equalizer APO kimarad, a DSP-lánc a programban fut, a hangerő digitális. Natív DSD-t akkor ad, ha a meghajtó tudja. Ha az ASIO nem indul el, a lejátszó a WASAPI-ra lép vissza, és a jelút megmondja, miért.</div>
+                  <div class="ao-hint" id="aoAsioNone" hidden data-i18n="ao.asioNone">Ezen a gépen nincs telepített ASIO-meghajtó. Ha a DAC-odhoz van, telepítsd a gyártó oldaláról, majd nyisd meg újra ezt a menüt.</div>
+                </div>
+                <div id="aoExclRow">
+                <label class="ao-row ao-check"><input type="checkbox" id="aoExclusive" onchange="aoSend()"> <span id="aoExclLabel" data-i18n="ao.exclusive">Kizárólagos mód (WASAPI exclusive)</span></label>
+                <div class="ao-hint" id="aoExclHint" data-i18n="ao.exclusiveHint">A lejátszó egyedül használja a hangkártyát: a Windows keverője és az Equalizer APO kimarad, a fájl saját mintavételén szól, a DSP-lánc a programban fut. Közben más programok nem szólnak ezen az eszközön. Lejátszás közbeni váltáskor a hang egy pillanatra megszakad.</div>
+                </div>
+                <div id="aoExclVolWrap">
+                <label class="ao-row" id="aoRowExclVol"><span data-i18n="ao.exclVol">Hangerő kizárólagos módban</span>
+                  <select id="aoExclVol" class="mini-select" onchange="aoSend()">
+                    <option value="digital" data-i18n="ao.exclVolDigital">Digitális (alapértelmezett)</option>
+                    <option value="hardware" data-i18n="ao.exclVolHw">A DAC hardveres hangereje</option>
+                  </select></label>
+                <div class="ao-hint" data-i18n="ao.exclVolHint">Digitális: a csúszka a program végén szabályoz, a DAC hangereje nem változik. 100%-nál bitpontos, alatta nem. Hardveres: a DAC saját hangerejét állítja, bitpontos, de csak akkor működik, ha a driver kizárólagos módban is alkalmazza; ha nem, a csúszka hatástalan. A következő számtól érvényes.</div>
+                </div>
+                <div id="aoDopWrap" hidden>
+                  <label class="ao-row ao-check"><input type="checkbox" id="aoDsdDop" onchange="aoDopToggle(this)"> <span data-i18n="ao.dsdDop">DSD natívan (DoP)</span></label>
+                  <div class="ao-hint" data-i18n="ao.dsdDopHint">A DSD-fájlok PCM-átalakítás nélkül, DoP 1.1 csomagolásban mennek a DAC-ra. Ilyenkor a DSP-lánc, a ReplayGain és a digitális hangerő kimarad (a hangerőt a DAC-on szabályozd).</div>
+                </div>
+              </div>
+              
+            </div>
+              </section>
+              <section class="dev-pane" id="devPane-rate" data-pane="rate" role="tabpanel" aria-labelledby="devTab-rate" hidden>
+<div id="aoUpsampleWrap" hidden>
+                <!-- A hang útja: hol, milyen rátán és mi miatt alakul át (upsRenderChain) -->
+                <div class="sink-sec-title" style="margin:0;" data-i18n="ups.chainTitle">A hang útja</div>
+                <div id="rateChain" class="ao-path rate-chain"></div>
+                <!-- A) Felmintavételezés a kimeneten: a DAC-ra menő jel mintavétele -->
+                <div class="rate-sec" id="upsOutSection">
+                <div class="rate-sec-head">
+                  <div class="sink-sec-title" style="margin:0;" data-i18n="ups.outTitle">Felmintavételezés a kimeneten (DAC felé)</div>
+                  <button type="button" id="upsHelpBtn" class="mini-btn" style="padding:1px 8px; font-weight:600; font-size:11px;" onclick="upsToggleHelp(event)" title="Súgó a felmintavételezéshez" data-i18n="ups.infoBtn" data-i18n-title="ups.helpBtn" aria-expanded="false" aria-controls="upsHelpBox">Infó</button>
+                </div>
+                <div class="ao-hint ao-hint-flush" data-i18n="ups.outHint">A DAC-ra menő jel mintavételét állítja. Szinkron: egész arányú átalakítás a forrás családján belül (44,1 → 88,2 / 176,4 kHz; 48 → 96 / 192 kHz).</div>
+                <label class="ao-row ao-stack"><span data-i18n="ups.rule">Szabály</span>
+                  <!-- Az értékek (0–4) a mentett upsampleRule számai: a sorrend és a nevek változtak, a számok nem -->
+                  <select id="upsRule" class="mini-select" style="flex:0 0 auto;" onchange="upsOnRuleChange()">
+                    <option value="0" data-i18n="ups.ruleOff">Kikapcsolva</option>
+                    <option value="2" data-i18n="ups.ruleSync">Szinkron: a DAC legnagyobb azonos családú rátája (ajánlott)</option>
+                    <option value="1" data-i18n="ups.ruleDoubleSync">×2 (szinkron)</option>
+                    <option value="3" data-i18n="ups.ruleDacMax">DAC maximuma (nem mindig szinkron)</option>
+                    <option value="4" data-i18n="ups.ruleCustom">Egyéni táblázat</option>
+                  </select>
+                </label>
+                <div id="upsSyncWarn" class="ao-hint ao-hint-flush ups-warn" hidden></div>
+                <label class="ao-row"><span data-i18n="ups.downEngine">Lefelé alakítás</span>
+                  <select id="upsDownEngine" class="mini-select" onchange="upsFillCustomSelects(); aoSend()">
+                    <option value="-1" data-i18n="ups.downSystem">Rendszer (eddigi)</option>
+                    <option value="0">libsoxr</option>
+                    <option value="1">Aqulify FFT64</option>
+                    <option value="2">Aqulify FFT-DD</option>
+                  </select>
+                </label>
+                <div class="ao-hint ao-hint-flush" data-i18n="ups.downHint">Ha a hangfájl mintavétele nagyobb, mint amit a kimenet tud (pl. 192 kHz-es fájl 96 kHz-es DAC-on), ezzel a motorral alakul le. „Rendszer”: a hangrendszer keverője alakít, mint eddig.</div>
+                <div id="upsSettingsWrap" hidden>
+                  <div id="upsCustomWrap" hidden style="margin:6px 0; padding:6px; border:1px solid var(--aq-line); border-radius:6px;">
+                    <label class="ao-row"><span>44,1 kHz</span><select id="upsCust44100" class="mini-select" onchange="aoSend()"></select></label>
+                    <label class="ao-row"><span>48 kHz</span><select id="upsCust48000" class="mini-select" onchange="aoSend()"></select></label>
+                    <label class="ao-row"><span>88,2 kHz</span><select id="upsCust88200" class="mini-select" onchange="aoSend()"></select></label>
+                    <label class="ao-row"><span>96 kHz</span><select id="upsCust96000" class="mini-select" onchange="aoSend()"></select></label>
+                    <label class="ao-row"><span>176,4 kHz</span><select id="upsCust176400" class="mini-select" onchange="aoSend()"></select></label>
+                    <label class="ao-row"><span>192 kHz</span><select id="upsCust192000" class="mini-select" onchange="aoSend()"></select></label>
+                  </div>
+                  <label class="ao-row" style="margin-top:4px;"><span data-i18n="ups.engine">Átalakító motor</span>
+                    <select id="upsEngine" class="mini-select" onchange="upsOnEngineChange()">
+                      <option value="0" data-i18n="ups.engineSoxr">libsoxr (gyors, alacsony késleltetés)</option>
+                      <option value="1" data-i18n="ups.engineFft64">Aqulify FFT64 (64 bites Kaiser-sinc)</option>
+                      <option value="2" data-i18n="ups.engineFftDD">Aqulify FFT-DD (106 bites Double-Double)</option>
+                    </select>
+                  </label>
+                  <div id="upsEngineHint" class="ao-hint" hidden data-i18n="ups.engineHint">Egylépcsős 64 bites FFT + Kaiser-sinc motor: tükörképek nélkül, választható fázissal (minimum / köztes / lineáris) és 0 késleltetésű szűrővel.</div>
+                  <div id="upsSysWrap" hidden style="margin-top:6px;">
+                    <label class="ao-row ao-check"><input type="checkbox" id="upsSystemAudio" onchange="upsOnSystemAudioChange()"> <span data-i18n="ups.systemAudio">Minden hang (rendszerhang is)</span></label>
+                    <div id="upsSysHint" class="ao-hint" data-i18n="ups.systemAudioHint">A böngésző, a zene- és videólejátszók és más alkalmazások hangját is a választott motorral mintavételezi fel (~100–250 ms késleltetés). Videóhoz, játékhoz a libsoxr ajánlott.</div>
+                    <!-- Automatikus forráskövetés: platformonként más feltétellel (upsUpdateFollowHint) -->
+                    <div id="upsSysFollowHint" class="ao-hint" hidden></div>
+                    <div id="upsSysCaptureWrap" hidden style="margin-top:4px;">
+                      <label class="ao-row"><span data-i18n="ups.sysCapture">Rendszerhang bemenet</span>
+                        <select id="upsSysCapture" class="mini-select" onchange="aoSend()"></select>
+                      </label>
+                      <!-- A kábel mintavétele (Windows): az ilyen rátájú forrás átalakítás nélkül jut át (upsUpdateCableRateUi) -->
+                      <label class="ao-row"><span data-i18n="ups.sysCableRate">A kábel mintavétele</span>
+                        <select id="upsSysCableRate" class="mini-select" onchange="aoSend()"></select>
+                      </label>
+                      <div class="ao-hint" data-i18n="ups.sysCableRateHint">Az ilyen mintavételű hang átalakítás nélkül jut az Aqulifyhoz, minden mást a Windows erre alakít. Arra állítsd, amit a legtöbbet hallgatsz.</div>
+                      <!-- Bitpontos út kábel nélkül: a UPnP-lejátszó (az eredeti fájl szól, a saját mintavételén) -->
+                      <div id="upsSysUpnpTip" class="ao-hint" hidden>
+                        <span data-i18n="ups.sysUpnpTip">Bitpontos streaming (pl. TIDAL): küldd a számot a telefonról UPnP-n az Aqulifyra. Így az eredeti fájl szól, a saját mintavételén, átalakítás nélkül.</span>
+                        <button type="button" id="upsSysUpnpBtn" class="adw-btn" style="font-size:11px; padding:2px 8px; margin-left:4px;" onclick="upsEnableUpnp()" data-i18n="ups.sysUpnpBtn">UPnP bekapcsolása</button>
+                        <span id="upsSysUpnpOn" hidden data-i18n="ups.sysUpnpOn">A UPnP be van kapcsolva.</span>
+                      </div>
+                      <div id="upsSysNoCableHint" class="ao-hint" hidden style="color:var(--aq-warn,#f59e0b);" data-i18n="ups.sysNoCable">Virtuális hangkábel (pl. VB-Cable) szükséges: állítsd azt Windows alapértelmezett kimenetnek, és az Aqulify a valódi DAC-odra továbbítja a felmintavételezett hangot.</div>
+                    </div>
+                  </div>
+                  <div id="upsPresetWrap" class="ao-row ao-stack">
+                    <span data-i18n="ups.preset">Szűrő előbeállítás</span>
+                    <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                      <button type="button" id="upsPreset0" class="adw-btn" style="flex:1; font-size:11px; padding:4px 6px;" onclick="upsSelectPreset(0)" data-i18n="ups.presetLinear">Lineáris fázis</button>
+                      <button type="button" id="upsPreset1" class="adw-btn" style="flex:1; font-size:11px; padding:4px 6px;" onclick="upsSelectPreset(1)" data-i18n="ups.presetIntermediate">Köztes (ajánlott)</button>
+                      <button type="button" id="upsPreset2" class="adw-btn" style="flex:1; font-size:11px; padding:4px 6px;" onclick="upsSelectPreset(2)" data-i18n="ups.presetMinimum">Minimumfázis</button>
+                      <button type="button" id="upsPreset4" class="adw-btn" style="flex:1; font-size:11px; padding:4px 6px;" onclick="upsSelectPreset(4)" data-i18n="ups.presetReference" data-i18n-title="ups.presetReferenceHint" title="99,7% sávszélesség, 32 bites pontosság, lineáris fázis. A legpontosabb, de a legtöbb számítást igényli.">Referencia</button>
+                    </div>
+                  </div>
+                  <label class="ao-row" style="margin-top:4px;"><span data-i18n="ups.maxRateCap">Felső korlát (a DAC maximumán belül)</span>
+                    <select id="upsMaxRate" class="mini-select" onchange="aoSend()">
+                      <option value="0" data-i18n="ups.maxRateNone">Nincs korlát</option>
+                      <option value="88200">88,2 kHz</option>
+                      <option value="96000">96 kHz</option>
+                      <option value="176400">176,4 kHz</option>
+                      <option value="192000">192 kHz</option>
+                      <option value="352800">352,8 kHz</option>
+                      <option value="384000">384 kHz</option>
+                    </select>
+                  </label>
+                  <div class="ao-hint ao-hint-flush" data-i18n="ups.maxRateHint">A szabály ennél nagyobb rátát nem választ. A DSP-lánc legfeljebb 384 kHz-en dolgozik, fölötte feldolgozás nélkül engedi át a hangot.</div>
+                  <label class="ao-row" style="margin-top:4px;"><span data-i18n="ups.headroom">Fejtér</span>
+                    <select id="upsHeadroom" class="mini-select" onchange="aoSend()">
+                      <option value="0">0 dB</option>
+                      <option value="-1">-1 dB</option>
+                      <option value="-3">-3 dB</option>
+                      <option value="-6">-6 dB</option>
+                    </select>
+                  </label>
+                  <details id="upsAdvDetails" style="margin-top:6px;">
+                    <summary style="cursor:pointer; font-size:12px; opacity:0.9;" data-i18n="ups.advanced">Haladó szűrőbeállítások</summary>
+                    <div style="margin-top:6px; padding-left:4px;">
+                      <label class="ao-row"><span data-i18n="ups.passband">Sávszélesség (%)</span>
+                        <input type="number" id="upsPassband" class="ee-input" style="width:72px; text-align:center;" min="80" max="99.7" step="0.1" value="95" onchange="upsOnAdvChange()">
+                      </label>
+                      <label class="ao-row"><span data-i18n="ups.stopband">Záró sáv kezdete (%)</span>
+                        <input type="number" id="upsStopband" class="ee-input" style="width:72px; text-align:center;" min="100" max="150" step="1" value="100" onchange="upsOnAdvChange()">
+                      </label>
+                      <div id="upsStopbandWarn" class="ao-hint" hidden style="color:var(--aq-warn,#f59e0b);" data-i18n="ups.stopbandWarn"></div>
+                      <label class="ao-row"><span data-i18n="ups.precision">Pontosság</span>
+                        <select id="upsPrecision" class="mini-select" onchange="upsOnAdvChange()">
+                          <option value="20">20 bit</option>
+                          <option value="24">24 bit</option>
+                          <option value="28" selected>28 bit</option>
+                          <option value="32">32 bit</option>
+                        </select>
+                      </label>
+                      <label class="ao-row"><span data-i18n="ups.phase">Fázis (0–50)</span>
+                        <input type="number" id="upsPhase" class="ee-input" style="width:72px; text-align:center;" min="0" max="50" step="1" value="25" onchange="upsOnAdvChange()">
+                      </label>
+                      <div class="ao-hint" data-i18n="ups.phaseScale">0 = minimumfázis · 25 = köztes · 50 = lineáris</div>
+                      <div id="upsErrOrder" class="ao-hint" hidden style="color:var(--aq-err,#ef4444); font-weight:600;" data-i18n="ups.errOrder"></div>
+                      <label class="ao-row"><span data-i18n="ups.threads">Számítási szálak</span>
+                        <select id="upsThreads" class="mini-select" onchange="aoSend()">
+                          <option value="0" data-i18n="ups.threadsAuto">Automatikus (ajánlott)</option>
+                          <option value="1" data-i18n="ups.threads1">1 szál</option>
+                          <option value="2" data-i18n="ups.threads2">2 szál</option>
+                        </select>
+                      </label>
+                      <div class="ao-hint" data-i18n="ups.threadsHint">Két szálnál a bal és a jobb csatorna külön magon számolódik. Az eredmény bitre azonos az egy szálas számítással, nincs hallható különbség; csak a terhelés oszlik meg, és a nagy célmintavételek könnyebben kijönnek.</div>
+                      <label class="ao-row" id="upsCoreRow" hidden><span data-i18n="ups.core">Dedikált mag</span>
+                        <select id="upsCore" class="mini-select" onchange="aoSend()"></select>
+                      </label>
+                      <div class="ao-hint" id="upsCoreHint" hidden data-i18n="ups.coreHint">A dekóder-szálat egy processzormagra rögzíti. A hangminőségen nem változtat, legfeljebb az ütemezést teheti kiszámíthatóbbá; a legtöbb gépen nincs rá szükség, ezért alapból ki van kapcsolva.</div>
+                    </div>
+                  </details>
+                </div>
+                <div id="upsStatus" class="ao-path" style="margin-top:6px;"></div>
+                </div>
+                <!-- B) Felmintavételezés feldolgozáshoz (DSP): a kimenet rátáját nem változtatja -->
+                <div class="rate-sec" id="upsDspSection">
+                  <div class="sink-sec-title" style="margin:0 0 2px 0;" data-i18n="ups.dspTitle">Felmintavételezés feldolgozáshoz (DSP)</div>
+                  <div class="ao-hint ao-hint-flush" data-i18n="ups.dspHint">Nem változtatja a kimenet (DAC) rátáját: csak azt, hogy a feldolgozás milyen rátán számol.</div>
+                  <!-- A teljes DSP-lánc feldolgozási rátája (PR #2: a #procRateBlock ide kerül; amíg nincs, az alábbi sor mutatja, hol fut a lánc) -->
+                  <div id="upsProcSlot">
+                    <div class="ao-row" id="upsDspRateRow"><span data-i18n="ups.dspRate">Feldolgozási ráta</span><span id="upsDspRateNow" style="flex:0 1 auto;"></span></div>
+                  </div>
+                  <label class="ao-row"><span data-i18n="ups.decrampLabel">EQ belső túlmintavételezése (Decramp)</span>
+                    <select id="upsDecramp" class="mini-select" onchange="upsOnDecrampChange(this.value)">
+                      <option value="0">Off</option>
+                      <option value="1">x2</option>
+                      <option value="2">x3</option>
+                      <option value="3">x4</option>
+                    </select>
+                  </label>
+                  <div class="ao-hint ao-hint-flush" data-i18n="ups.decrampHint">Csak az EQ számol belül magasabb rátán (44,1 kHz-hez viszonyítva), a kimenet nem változik. Ugyanaz a beállítás, mint az EQ-sávban.</div>
+                  <div id="upsDecrampEff" class="ao-hint ao-hint-flush" hidden></div>
+                </div>
+              </div>
+              </section>
+              <section class="dev-pane" id="devPane-general" data-pane="general" role="tabpanel" aria-labelledby="devTab-general" hidden>
+<div id="closePrefWrap" hidden>
+            <div class="sink-sec-title" data-i18n="close.setting">Ablak bezárásakor:</div>
+            <select id="selectClosePref" class="mini-select" style="width:100%; max-width:none;" onchange="setClosePref(this.value)">
+              <option value="ask" data-i18n="close.optAsk">Kérdezzen</option>
+              <option value="tray" data-i18n="close.optTray">Tálcára / háttérbe</option>
+              <option value="quit" data-i18n="close.optQuit">Bezárás (leállás)</option>
+            </select>
+          </div>
+<div id="restorePrefWrap" hidden>
+            <div class="sink-sec-title" data-i18n="restore.setting">Indításkor:</div>
+            <select id="selectRestoreMode" class="mini-select" style="width:100%; max-width:none;" onchange="restoreModeChanged()">
+              <option value="ask" data-i18n="restore.optAsk">Kérdezzen</option>
+              <option value="always" data-i18n="restore.optAlways">Mindig állítsa vissza</option>
+              <option value="never" data-i18n="restore.optNever">Soha ne állítsa vissza</option>
+            </select>
+            <div class="sink-sec-title" style="margin-top:8px;" data-i18n="restore.partsSetting">Visszaállítandó részek:</div>
+            <label class="ao-row ao-check" id="rowRestoreChain"><input type="checkbox" id="chkRestoreChain" onchange="restoreModeChanged()"> <span data-i18n="restore.chain">DSP-lánc és impulzusválasz</span></label>
+            <label class="ao-row ao-check" id="rowRestoreMulti"><input type="checkbox" id="chkRestoreMulti" onchange="restoreModeChanged()"> <span data-i18n="restore.multi">Több kimenet (2–4. kimenet)</span></label>
+            <label class="ao-row ao-check" id="rowRestoreAudio"><input type="checkbox" id="chkRestoreAudio" onchange="restoreModeChanged()"> <span data-i18n="restore.audio">Haladó hangkimenet (puffer, mintavétel, ébren tartás)</span></label>
+          </div>
+<div id="updWrap" hidden>
+            <div class="sink-sec-title" data-i18n="upd.section">Frissítések</div>
+            <label class="ao-row ao-check"><input type="checkbox" id="chkUpdAuto" onchange="updSetAuto(this.checked)"> <span data-i18n="upd.auto">Frissítések automatikus keresése</span></label>
+            <div class="ao-hint" data-i18n="upd.autoHint">Naponta legfeljebb egyszer a GitHubtól kérdezi le a legújabb kiadást. Azonosítót nem küld.</div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:6px;">
+              <button type="button" class="adw-btn" onclick="updCheck(true)" data-i18n="upd.checkNow">Keresés most</button>
+              <span id="updStatus" class="ao-hint" style="margin:0;"></span>
+            </div>
+            <div id="upsAboutCredit" class="ao-hint" style="margin-top:6px;" data-i18n="ups.aboutCredit">Felmintavételezés: libsoxr, LGPL-2.1+</div>
+            <div id="asioAboutCredit" class="ao-hint" style="margin-top:2px;" data-i18n="ao.asioCredit">ASIO-kimenet (Windows): Steinberg ASIO SDK 2.3.4, GPLv3. Az ASIO a Steinberg Media Technologies GmbH védjegye és szoftvere.</div>
+          </div>
+<div id="errRepWrap" hidden>
+            <div class="sink-sec-title" data-i18n="er.section">Hibajelentés</div>
+            <label class="ao-row ao-check"><input type="checkbox" id="chkErrReports" onchange="errRepToggle(this.checked)"> <span data-i18n="er.setting">Névtelen hibajelentés</span></label>
+            <div class="ao-hint" data-i18n="er.privacyShort">Bekapcsolva csak a program verzióját, rendszeradatait, a lejátszási utat, a hangkártyák gyári típusát és a motor utolsó naplósorait küldi a projekt szerverére (90 napig tárolva). Nevet, gépnevet, útvonalat, IP-, MAC- vagy e-mail-címet nem küld. Bármikor kikapcsolható.</div>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:6px;">
+              <button type="button" class="adw-btn primary" id="btnErrReportOpen" onclick="closeSinkMenu(); openErrorReportModal('manual')" data-i18n="er.reportBtn">Hibát jelentek</button>
+              <button type="button" class="adw-btn" id="btnErrReportWhat" onclick="closeSinkMenu(); openErrorReportPreviewOnly()" data-i18n="er.whatSends">Mit küld?</button>
+              <button type="button" class="adw-btn" id="btnErrLog" onclick="closeSinkMenu(); openErrorLogModal()" data-i18n="er.logBtn">Napló</button>
+            </div>
+          </div>
+              </section>
+            </div>
+          </div>
+        </div>
+        <!-- A felmintavételezés információs panele lebegő ablakként, az eszközmenü oszlopain kívül -->
+        <div id="upsHelpBox" class="ups-help-pop" hidden role="dialog" aria-labelledby="upsHelpTitle">
+          <div class="ups-help-head">
+            <span id="upsHelpTitle" data-i18n="ups.infoTitle">Felmintavételezés – Kell ez egyáltalán?</span>
+            <button type="button" class="mini-btn" style="min-width:22px; padding:0 6px;" onclick="upsCloseHelp()" aria-label="×">×</button>
+          </div>
+          <div class="ups-help-sec">
+            <div class="ups-help-h" data-i18n="ups.infoNeedH">Kell-e és hallható-e a különbség?</div>
+            <p class="ups-help-p" data-i18n="ups.infoNeedP">Nem kötelező. A zenéből nem hoz létre új részleteket, hanem a DAC beépített, egyszerűbb szűrője helyett a számítógépen végez sokkal pontosabb szűrést. Új telepítésnél a szinkron szabály az alapértelmezés; „Kikapcsolva” a lejátszás bitpontos. Főleg régebbi vagy NOS/R2R DAC-okon és 44,1 kHz-es felvételeknél lehet hallható; modern delta-szigma DAC-okon gyakran alig vagy egyáltalán nem. Próbáld ki füllel: ha nem hallasz előnyt, kapcsold ki.</p>
+          </div>
+          <div class="ups-help-sec">
+            <div class="ups-help-h" data-i18n="ups.infoRateH">Meddig érdemes felskálázni?</div>
+            <p class="ups-help-p" data-i18n="ups.infoRateP">Nem kell 384 kHz-ig menni: már a ×2 (88,2/96 kHz) elvégzi a lényegi szűrést, alacsony CPU-terheléssel. A szinkron (egész arányú) cél ajánlott: 96 kHz-es DAC-on a 44,1 kHz-es anyag 88,2 kHz-re megy, nem 96-ra. A „DAC maximuma” a legnagyobb rátát akkor is választja, ha az nem szinkron.</p>
+          </div>
+          <div class="ups-help-sec">
+            <div class="ups-help-h" data-i18n="ups.infoEngH">Melyik motort válasszam?</div>
+            <p class="ups-help-p" data-i18n="ups.infoEngP">libsoxr, LGPL-2.1+ – gyors, nagyon alacsony késleltetésű és takarékos (mindennapi hallgatáshoz, videóhoz ideális). Aqulify FFT64: saját, egylépcsős 64 bites FFT + Kaiser-sinc motor, többlépcsős tükörképek nélkül. Aqulify FFT-DD: 106 bites Double-Double (~31 értékes jegy) FFT + Kaiser-sinc motor (HydrogenAudio SRC: 99,85 %), extrém matematikai pontossággal (nagyobb CPU-igénnyel).</p>
+          </div>
+          <div class="ups-help-sec">
+            <div class="ups-help-h" data-i18n="ups.infoPhaseH">Fázis és fejtér</div>
+            <p class="ups-help-p" data-i18n="ups.infoPhaseP">Minimumfázis (0): nincs előrezgés (pre-ringing), sokak szerint természetesebb ütések. Köztes (25, ajánlott): jó egyensúly. Lineáris (50 / Referencia): szimmetrikus impulzusválasz, nulla fázistorzítás. A −1 dB fejtér véd a minták közötti túlvezérléstől hangos mastereknél.</p>
+          </div>
+          <div class="ups-help-sec">
+            <div class="ups-help-h" data-i18n="ups.infoSysH">Rendszerhang (minden alkalmazás)</div>
+            <p class="ups-help-p" data-i18n="ups.infoSysP">A „Minden hang” kapcsolóval külső programok (böngésző, zene- és videólejátszók) hangja is átmegy a választott motoron. A két órajel összehangolása ~100–250 ms késleltetéssel jár; filmhez és játékhoz a libsoxr, zenehallgatáshoz az Aqulify FFT64 ajánlott.</p>
+          </div>
+        </div>
+  </div>
   </div> <!-- /workspaceStage -->
 
   <!-- WAY EQ MODAL -->
@@ -7036,6 +7526,7 @@ function setLanguage(code, persist) {
   if (rwNotice) rwNotice.textContent = "";
   if (aqNowPlaying) aqNowPlaying.setLang(code);
   if (aqLibrary) aqLibrary.setLang(code);
+  if (typeof updateBreadcrumb === 'function') updateBreadcrumb();
 }
 (function initLanguage() {
   let saved = null;
@@ -7315,6 +7806,7 @@ function nudgeIfOff(mod) {
 }
 
 function toggleModule(mod) {
+  setTimeout(() => { if (typeof updateRailSignalCard === 'function') updateRailSignalCard(); }, 0);
   let curr = false;
   if (mod === 'eq') curr = isEqEnabled;
   else if (mod === 'crossfeed') curr = isCrossfeedEnabled;
@@ -7403,6 +7895,7 @@ function switchTab(tabId, el) {
   const activeBtn = el || document.getElementById('tabBtn-' + tabId);
   if (activeBtn) activeBtn.classList.add('active');
   updateTabGlider(activeBtn, false);
+  if (typeof updateBreadcrumb === 'function') updateBreadcrumb();
 
   // 2. Alsó panelek közötti oldalra csúszó animáció
   const oldPane = document.getElementById('pane-' + oldTabId);
@@ -13736,6 +14229,8 @@ function updateDspWarn(st) {
 
 function updateEngineBadge() {
   updateVersionLabel();
+  if (typeof updateRailSignalCard === 'function') updateRailSignalCard();
+  if (typeof updateToolsCardsUi === 'function') updateToolsCardsUi();
   const badge = document.getElementById("pipewireLiveBadge");
   if (!badge) return;
   if (!isPipewireConnected) {
@@ -16571,9 +17066,112 @@ if (aqNowPlaying) {
 let mainViewAnimTimer = null;
 let prevNonCoverView = "sound";
 /** Hangzás (DSP), Zenetár vagy Nagy borítókép + lejátszási lista nézet: animált nézetváltás. */
+let aqActiveDevPane = "device";
+
+function updateBreadcrumb() {
+  const mEl = document.getElementById("bcMain");
+  const sEl = document.getElementById("bcSep");
+  const subEl = document.getElementById("bcSub");
+  if (!mEl || !sEl || !subEl) return;
+  const viewNames = {
+    sound: t("view.sound") || "Hangzás",
+    library: t("view.library") || "Zenetár",
+    cover: "Most szól",
+    tools: "Eszközök & Varázslók",
+    settings: "Beállítások"
+  };
+  let sub = "";
+  if (aqMainView === "sound") {
+    const activeBtn = document.getElementById("tabBtn-" + currentActiveTab);
+    sub = activeBtn ? activeBtn.textContent.trim() : currentActiveTab;
+  } else if (aqMainView === "settings") {
+    const activeDev = document.getElementById("devTab-" + aqActiveDevPane);
+    sub = activeDev ? activeDev.textContent.trim() : "";
+  }
+  mEl.textContent = viewNames[aqMainView] || viewNames.sound;
+  sEl.hidden = !sub;
+  subEl.hidden = !sub;
+  subEl.textContent = sub;
+}
+
+/** Passzív összefoglaló frissítése az oldalsáv Aktív jelút dobozában (csak meglévő adatokból). */
+function updateRailSignalCard() {
+  const pill = document.getElementById("railSigState");
+  const srcEl = document.getElementById("railSigSrc");
+  const dspEl = document.getElementById("railSigDsp");
+  const outEl = document.getElementById("railSigOut");
+  if (!pill || !srcEl || !dspEl || !outEl) return;
+
+  const st = engineStatus || {};
+  const live = !!isPipewireConnected;
+  pill.classList.toggle("live", live);
+  pill.textContent = live ? (st.sr ? (st.sr / 1000).toFixed(1) + " kHz" : "Aktív") : "Offline";
+
+  const srcTxt = live ? (st.source || t("engine.src") || "Motor") : "—";
+  srcEl.innerHTML = "";
+  srcEl.append("Forrás: ", Object.assign(document.createElement("strong"), { textContent: srcTxt }));
+
+  const activeMods = document.querySelectorAll(".plugin-tabs .module-dot.active").length;
+  dspEl.innerHTML = "";
+  dspEl.append("DSP: ", Object.assign(document.createElement("strong"), { textContent: activeMods + " aktív modul" }));
+
+  const sinkSel = document.getElementById("selectPhysicalSink");
+  let outTxt = st.device || "";
+  if (!outTxt && sinkSel && sinkSel.selectedOptions && sinkSel.selectedOptions[0]) {
+    outTxt = sinkSel.selectedOptions[0].textContent.trim();
+  }
+  if (!outTxt) outTxt = t("sink.systemDefault") || "Rendszer alapértelmezett";
+  outEl.innerHTML = "";
+  outEl.append("Kimenet: ", Object.assign(document.createElement("strong"), { textContent: outTxt }));
+}
+
+/** Passzív jelvény-frissítés az Eszközközpont 6 kártyáján (kizárólag meglévő UI/status adatokból). */
+function updateToolsCardsUi() {
+  const bEq = document.getElementById("toolBadgeAutoEq");
+  const pSel = document.getElementById("selectPreset");
+  if (bEq && pSel && pSel.selectedOptions && pSel.selectedOptions[0] && pSel.value) {
+    bEq.textContent = pSel.selectedOptions[0].textContent.trim().slice(0, 24);
+    bEq.classList.add("on");
+  } else if (bEq) {
+    bEq.textContent = "8 850+ modell";
+    bEq.classList.remove("on");
+  }
+
+  const bRem = document.getElementById("toolBadgeRemote");
+  if (bRem && typeof remoteState !== "undefined" && remoteState) {
+    const on = !!remoteState.enabled;
+    const n = Array.isArray(remoteState.devices) ? remoteState.devices.length : 0;
+    bRem.textContent = on ? (n > 0 ? "BE · " + n + " eszköz" : "Bekapcsolva") : "Kikapcsolva";
+    bRem.classList.toggle("on", on);
+  }
+
+  const bBurn = document.getElementById("toolBadgeBurnIn");
+  if (bBurn) {
+    const running = typeof burnRunning !== "undefined" && !!burnRunning;
+    bBurn.textContent = running ? "Fut…" : "Készenlét";
+    bBurn.classList.toggle("on", running);
+  }
+
+  const bAp = document.getElementById("toolBadgeAutoProfile");
+  if (bAp) {
+    const on = typeof autoProfileEnabled !== "undefined" && !!autoProfileEnabled;
+    bAp.textContent = on ? "Bekapcsolva" : "Kikapcsolva";
+    bAp.classList.toggle("on", on);
+  }
+
+  const bLib = document.getElementById("toolBadgeLibrary");
+  if (bLib && engineStatus && engineStatus.library) {
+    const lib = engineStatus.library;
+    bLib.textContent = typeof lib.tracks === "number" ? (lib.tracks + " szám") : "Kész";
+    bLib.classList.toggle("on", (lib.tracks || 0) > 0);
+  }
+}
+
+/** 5 munkaterület (Hangzás / Zenetár / Most szól / Eszközök / Beállítások): animált nézetváltás. */
 function setMainView(v, persist) {
   if (!aqLibrary && v === "library") v = "sound";
-  const nextView = (v === "library" || v === "cover") ? v : "sound";
+  const allowed = ["sound", "library", "cover", "tools", "settings"];
+  const nextView = allowed.includes(v) ? v : "sound";
   const prevView = aqMainView;
   if (nextView === "sound" && (persist || prevView === "cover")) {
     closeInlineQueue();
@@ -16584,20 +17182,49 @@ function setMainView(v, persist) {
   const soundPane = document.getElementById("soundWorkspace");
   const libPane = document.getElementById("aqLibraryView");
   const coverPane = document.getElementById("aqCoverView");
-  const panes = { sound: soundPane, library: libPane, cover: coverPane };
+  const toolsPane = document.getElementById("toolsWorkspace");
+  const settingsPane = document.getElementById("settingsWorkspace");
+  const panes = { sound: soundPane, library: libPane, cover: coverPane, tools: toolsPane, settings: settingsPane };
 
   const sw = document.getElementById("viewSwitch");
-  if (sw) sw.setAttribute("data-active", nextView === "library" ? "library" : "sound");
+  if (sw) sw.setAttribute("data-active", nextView);
 
-  [["btnViewSound", nextView === "sound"], ["btnViewLibrary", nextView === "library"]].forEach(([id, on]) => {
+  [
+    ["btnViewSound", nextView === "sound"],
+    ["btnViewLibrary", nextView === "library"],
+    ["btnViewCover", nextView === "cover"],
+    ["btnViewTools", nextView === "tools"],
+    ["btnSinkMenu", nextView === "settings"]
+  ].forEach(([id, on]) => {
     const b = document.getElementById(id);
-    if (b) { b.classList.toggle("active", on); b.setAttribute("aria-pressed", on ? "true" : "false"); }
+    if (b) {
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      if (on) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    }
   });
+
   const npBar = document.querySelector(".aqnp");
   if (npBar) npBar.classList.toggle("cover-active", nextView === "cover");
 
+  if (nextView !== "settings") upsCloseHelp();
+
   if (persist && nextView !== "cover") {
     try { localStorage.setItem("aqulify_main_view", nextView); } catch (e) {}
+  }
+
+  if (nextView === "cover") {
+    sendPlayer({ type: "queue_get" });
+    sendPlayer({ type: "playlist_list" });
+  }
+  if (nextView === "settings") {
+    let k = "device";
+    try { k = localStorage.getItem("aqDevPane") || "device"; } catch (e) {}
+    devShowPane(k);
+  }
+  if (nextView === "tools") {
+    updateToolsCardsUi();
   }
 
   if (mainViewAnimTimer) { clearTimeout(mainViewAnimTimer); mainViewAnimTimer = null; }
@@ -16615,10 +17242,12 @@ function setMainView(v, persist) {
     if (nextView === "library" && aqLibrary) aqLibrary.show();
     else if (nextView === "cover") renderCoverView();
     else if (nextView === "sound") setTimeout(() => { resizeAllViews(); updateTabGlider(null, true); }, 20);
+    updateBreadcrumb();
+    updateRailSignalCard();
     return;
   }
 
-  const order = { sound: 0, library: 1, cover: 2 };
+  const order = { sound: 0, library: 1, cover: 2, tools: 3, settings: 4 };
   const goRight = (order[nextView] || 0) >= (order[prevView] || 0);
   const outClass = goRight ? "anim-out-left" : "anim-out-right";
   const inStartClass = goRight ? "anim-in-from-right" : "anim-in-from-left";
@@ -16647,9 +17276,11 @@ function setMainView(v, persist) {
     mainViewAnimTimer = null;
     if (nextView === "sound") { resizeAllViews(); updateTabGlider(null, true); }
   }, 250);
+  updateBreadcrumb();
+  updateRailSignalCard();
 }
 
-/** Az Eszköz ablak fülei: egyszerre egy panel; a csak rejtett elemeket tartalmazó panel füle nem látszik. */
+/** A Beállítások munkaterület (#sinkPopover) fülei: egyszerre egy panel; a csak rejtett elemeket tartalmazó fül nem látszik. */
 function devVisibleTabs() {
   const vis = [];
   document.querySelectorAll("#sinkPopover .dev-pane").forEach(p => {
@@ -16663,10 +17294,9 @@ function devVisibleTabs() {
 }
 function devShowPane(k) {
   const vis = devVisibleTabs();
-  // A még nem látható fül (pl. a motor képességei még nem érkeztek meg) helyett az Eszköz fül nyílik, de az
-  // emlékezett fül nem íródik felül: a következő megnyitáskor újra a felhasználó választása jön
   const avail = vis.includes(k);
   if (!avail) k = "device";
+  aqActiveDevPane = k;
   document.querySelectorAll("#sinkPopover .dev-pane").forEach(p => { p.hidden = p.dataset.pane !== k; });
   document.querySelectorAll("#sinkPopover .dev-tab").forEach(b => {
     const on = b.dataset.pane === k;
@@ -16677,21 +17307,13 @@ function devShowPane(k) {
   if (panes) panes.scrollTop = 0;
   upsCloseHelp();
   if (avail) try { localStorage.setItem("aqDevPane", k); } catch (e) {}
+  updateBreadcrumb();
 }
 function toggleSinkMenu(ev) {
   if (ev) ev.stopPropagation();
-  const pop = document.getElementById("sinkPopover");
-  if (pop) {
-    pop.hidden = !pop.hidden;
-    if (pop.hidden) upsCloseHelp();
-    else {
-      let k = "device";
-      try { k = localStorage.getItem("aqDevPane") || "device"; } catch (e) {}
-      devShowPane(k);
-    }
-  }
+  setMainView("settings", true);
 }
-// Fülsor billentyűzettel: fel/le (mobilon balra/jobbra) nyíl a látható fülek között
+// Fülsor billentyűzettel: fel/le nyíl a Beállítások látható fülei között
 document.addEventListener("keydown", (e) => {
   const tab = e.target && e.target.closest ? e.target.closest("#sinkPopover .dev-tab") : null;
   if (!tab || !["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
@@ -16703,41 +17325,37 @@ document.addEventListener("keydown", (e) => {
   if (nt) nt.focus();
   e.preventDefault();
 });
+// Globális gyorsbillentyűk: Alt+1..Alt+5 munkaterület váltás (ISO 9241-14 / 171)
+document.addEventListener("keydown", (e) => {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+  if (tag === "input" || tag === "textarea" || tag === "select") return;
+  const map = { "1": "sound", "2": "library", "3": "cover", "4": "tools", "5": "settings" };
+  if (map[e.key]) {
+    e.preventDefault();
+    setMainView(map[e.key], true);
+  }
+});
 function closeSinkMenu() {
-  const pop = document.getElementById("sinkPopover");
-  if (pop) pop.hidden = true;
   upsCloseHelp();
 }
 document.addEventListener("pointerdown", (e) => {
-  const wrap = document.getElementById("sinkMenuWrap");
-  const pop = document.getElementById("sinkPopover");
   const helpBox = document.getElementById("upsHelpBox");
   const helpBtn = document.getElementById("upsHelpBtn");
   if (helpBox && !helpBox.hidden && !helpBox.contains(e.target) && (!helpBtn || !helpBtn.contains(e.target))) {
     upsCloseHelp();
   }
-  if (pop && !pop.hidden && wrap && !wrap.contains(e.target)) {
-    pop.hidden = true;
-    upsCloseHelp();
-  }
 }, true);
-// Az Eszköz ablak Esc-re is bezárul (ha a súgó nyitva van, először azt zárja be)
 document.addEventListener("keydown", (e) => {
   const helpBox = document.getElementById("upsHelpBox");
   if (e.key === "Escape" && helpBox && !helpBox.hidden) {
-    upsCloseHelp();
-    return;
-  }
-  const pop = document.getElementById("sinkPopover");
-  if (e.key === "Escape" && pop && !pop.hidden) {
-    pop.hidden = true;
     upsCloseHelp();
   }
 });
 window.addEventListener("resize", upsPositionHelp);
 (function() {
-  const pop = document.getElementById("sinkPopover");
-  if (pop) pop.addEventListener("scroll", upsCloseHelp, { passive: true });
+  const panes = document.querySelector("#sinkPopover .dev-panes");
+  if (panes) panes.addEventListener("scroll", upsCloseHelp, { passive: true });
 })();
 
 function toggleWfStripCollapse() {
