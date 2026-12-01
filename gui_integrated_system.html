@@ -5,13 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title data-i18n="app.doctitle">Aqulify • Valós Idejű Fázis, Spektrum & 3D Vízesés DSP Analizátor</title>
 <script>
-// Korai elrendezés-beállítás rajzolás előtt (villanásmentes indulás)
+// Korai elrendezés- és modulfa-beállítás rajzolás előtt (villanásmentes indulás)
 (function() {
   try {
     var m = localStorage.getItem("aqulify_chain_layout");
     document.documentElement.setAttribute("data-chain-layout", m === "sidebar" ? "sidebar" : "column");
+    var tc = localStorage.getItem("aqulify_sidebar_tree_collapsed");
+    document.documentElement.setAttribute("data-sidebar-tree", tc === "1" ? "collapsed" : "open");
   } catch (e) {
     document.documentElement.setAttribute("data-chain-layout", "column");
+    document.documentElement.setAttribute("data-sidebar-tree", "open");
   }
 })();
 </script>
@@ -5365,7 +5368,40 @@ var qrcode = function() {
   /* ========================================================================== */
   #railDspTreeSlot[hidden],
   #soundLeftRailSlot[hidden],
-  .workspace-pane[hidden] { display: none !important; }
+  .workspace-pane[hidden],
+  :root[data-sidebar-tree="collapsed"] #railDspTreeSlot { display: none !important; }
+
+  /* Oldalsávban mód: Hangzás menüpont lenyíló nyíl (▸ / ▾) és felcsukott számláló */
+  .rail-tree-caret {
+    display: none;
+    font-size: 0.78rem;
+    color: var(--aq-text-2);
+    width: 12px;
+    text-align: center;
+    flex-shrink: 0;
+    line-height: 1;
+  }
+  :root[data-chain-layout="sidebar"] .rail-tree-caret {
+    display: inline-block;
+  }
+  .rail-tree-count {
+    display: none;
+    font: 600 0.62rem var(--aq-mono);
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--aq-accent) 16%, transparent);
+    color: var(--aq-accent);
+    border: 1px solid color-mix(in srgb, var(--aq-accent) 42%, transparent);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  :root[data-chain-layout="sidebar"] .rail-tree-count:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+  }
+  :root[data-chain-layout="sidebar"] #btnViewSound.tree-collapsed-badge .rail-kbd {
+    display: none;
+  }
 
   /* Rögzített szélességű oldalsáv és stabil görgetősáv-csatorna (0 px ugrálás) */
   .app-rail {
@@ -6462,10 +6498,12 @@ var qrcode = function() {
 
     <div class="rail-section-label">Munkaterületek</div>
     <div id="viewSwitch" class="rail-nav-list" data-active="sound" role="list">
-      <button type="button" class="rail-btn active" id="btnViewSound" onclick="setMainView('sound', true)" title="Hangzás (Alt+1)" aria-current="page" aria-pressed="true">
+      <button type="button" class="rail-btn active" id="btnViewSound" onclick="onRailSoundClick()" title="Hangzás (Alt+1)" aria-current="page" aria-pressed="true">
         <svg class="aq-icon" aria-hidden="true"><use href="#i-impulse"/></svg>
         <span class="rail-lbl" data-i18n="view.sound">Hangzás</span>
+        <span class="rail-tree-count" id="railSoundActiveCount" hidden>0 aktív</span>
         <span class="rail-kbd">Alt+1</span>
+        <span class="rail-tree-caret" id="railSoundCaret" aria-hidden="true">▾</span>
       </button>
       <!-- Oldalsávban mód: ide kerül át ugyanaz a #dspChainAside Hangzás nézetben -->
       <div id="railDspTreeSlot" class="rail-dsp-tree-slot" hidden></div>
@@ -18630,10 +18668,42 @@ function getChainLayoutPreference() {
   const m = document.documentElement.getAttribute("data-chain-layout");
   return m === "sidebar" ? "sidebar" : "column";
 }
+function isSidebarTreeCollapsed() {
+  return document.documentElement.getAttribute("data-sidebar-tree") === "collapsed";
+}
+function setSidebarTreeCollapsed(collapsed, persist) {
+  const next = !!collapsed;
+  document.documentElement.setAttribute("data-sidebar-tree", next ? "collapsed" : "open");
+  if (persist) {
+    try { localStorage.setItem("aqulify_sidebar_tree_collapsed", next ? "1" : "0"); } catch (e) {}
+  }
+  syncRailDspTreeVisibility();
+}
+/** Bal oldalsáv "Hangzás" kattintás: ha már aktív és Oldalsávban mód fut, csukja/nyissa a fát; különben csak nézetet vált. */
+function onRailSoundClick() {
+  if (aqMainView === "sound" && getChainLayoutPreference() === "sidebar") {
+    setSidebarTreeCollapsed(!isSidebarTreeCollapsed(), true);
+  } else {
+    setMainView("sound", true);
+  }
+}
 function syncRailDspTreeVisibility() {
   const treeSlot = document.getElementById("railDspTreeSlot");
-  if (!treeSlot) return;
-  treeSlot.hidden = !(getChainLayoutPreference() === "sidebar" && aqMainView === "sound");
+  const btnSound = document.getElementById("btnViewSound");
+  const caret = document.getElementById("railSoundCaret");
+  const badge = document.getElementById("railSoundActiveCount");
+  const isSidebar = getChainLayoutPreference() === "sidebar";
+  const collapsed = isSidebarTreeCollapsed();
+  const treeVisible = isSidebar && aqMainView === "sound" && !collapsed;
+
+  if (treeSlot) treeSlot.hidden = !treeVisible;
+  if (btnSound) {
+    if (isSidebar) btnSound.setAttribute("aria-expanded", treeVisible ? "true" : "false");
+    else btnSound.removeAttribute("aria-expanded");
+    btnSound.classList.toggle("tree-collapsed-badge", isSidebar && !treeVisible);
+  }
+  if (caret) caret.textContent = treeVisible ? "▾" : "▸";
+  if (badge) badge.hidden = !(isSidebar && !treeVisible);
 }
 function applyChainLayoutPreference(mode, persist) {
   const m = mode === "sidebar" ? "sidebar" : "column";
@@ -18703,6 +18773,8 @@ function syncDspChainUi() {
   });
   const cnt = document.getElementById("dspChainActiveCount");
   if (cnt) cnt.textContent = activeCount + " aktív";
+  const railCnt = document.getElementById("railSoundActiveCount");
+  if (railCnt) railCnt.textContent = activeCount + " aktív";
   if (typeof syncTruncatedTitles === "function") syncTruncatedTitles();
   if (typeof updateRailSignalCard === "function") updateRailSignalCard();
 }
