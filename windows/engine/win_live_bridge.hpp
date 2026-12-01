@@ -288,6 +288,9 @@ public:
         isPlayerActive_ = std::move(isPlayerPlaying);
         releasePlayer_ = std::move(releasePlayer);
         output_.setExclusiveDsp(dsp_);
+        // A híd csak kizárólagos módban szólhat: sikertelen kizárólagos nyitásnál a DAC-ot meg sem nyitjuk megosztottan
+        // (a megnyitás-bezárás 10 s-onként megzavarta a DAC-on szóló programok hangját)
+        output_.wasapi().setExclusiveOnly(true);
         quit_ = false;
         started_ = true;
         watchThread_ = std::thread(&WinLiveBridge::watchLoop, this);
@@ -930,8 +933,10 @@ private:
             setCurrentOutId(o.asio ? std::wstring{} : plan.outputId);
             std::string err;
             if (!output_.open(dstRate, [this](float* dst, size_t n) { bridge_.pullOutput(dst, n); }, &err)) {
-                // Más program foglalja kizárólagosan, és a megosztott visszalépés sem sikerült: ugyanaz, mint a foglalt eset
-                if (!o.asio && output_.wasapi().lastExclusiveFailure() == "busy") {
+                // A kizárólagos nyitás nem sikerült (a híd nem lép vissza megosztott módba, setExclusiveOnly): az eszközt
+                // más program használja, vagy nem engedi / nem tudja a formátumot. Normál üzem, 10 s múlva újrapróba
+                // (ugyanúgy, mint korábban a megosztott visszalépés után), csak most a DAC-hoz nem nyúltunk.
+                if (!o.asio && !output_.wasapi().lastExclusiveFailure().empty()) {
                     busyFallbackLocked(plan, key, srcRate, dstRate);
                     continue;
                 }

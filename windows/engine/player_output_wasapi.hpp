@@ -84,7 +84,13 @@ public:
         if (wake_) SetEvent(wake_);
     }
     bool wantExclusive() const { return wantExclusive_.load(); }
-    /** Most kizárólagos módban szól-e (nyitott hangfolyam). */
+    /**
+     * Csak kizárólagos mód (a „Minden hang” híd kéri): ha a kizárólagos nyitás nem sikerül, nincs megosztott
+     * visszalépés, a nyitás sikertelen (lastExclusiveFailure() megmondja, miért). A híd megosztott módban úgysem
+     * indulhat (ott a DSP nem a hídban futna); a rövid megosztott megnyitás-bezárás viszont minden újrapróbánál
+     * újraindította a DAC-on szóló programok (pl. böngésző) hangfolyamát, ez hallatszott akadozásnak.
+     */
+    void setExclusiveOnly(bool on) { exclusiveOnly_.store(on); }
     bool exclusiveActive() const { return exclusiveOn_.load(); }
     /**
      * A legutóbbi nyitásnál miért nem indult a kizárólagos mód ("busy", "format", "notAllowed", "error"; üres: sikerült
@@ -603,16 +609,27 @@ private:
                 fallback = fallbackName(why);
                 char hx[16];
                 std::snprintf(hx, sizeof(hx), "0x%08lX", static_cast<unsigned long>(why));
-                std::cout << "[Lejátszó] A kizárólagos mód nem indult el (" << fallback << ", " << hx
-                          << ", eszköz: " << s.devName << "); megosztott módban szól.\n";
                 {
                     std::lock_guard<std::mutex> lk(infoMutex_);
                     lastExclFail_ = fallback;   // akkor is megmarad, ha a megosztott nyitás sem sikerül
                 }
                 s.render.reset();
                 s.client.reset();
+                if (exclusiveOnly_.load()) {
+                    // A híd ilyenkor csendben, később újrapróbál: ugyanazt az okot nem írjuk ki minden körben
+                    if (fallback != lastExclOnlyLogged_) {
+                        lastExclOnlyLogged_ = fallback;
+                        std::cout << "[Lejátszó] A kizárólagos mód nem indult el (" << fallback << ", " << hx
+                                  << ", eszköz: " << s.devName << "); az eszközt nem nyitjuk meg.\n";
+                    }
+                    return false;
+                }
+                std::cout << "[Lejátszó] A kizárólagos mód nem indult el (" << fallback << ", " << hx
+                          << ", eszköz: " << s.devName << "); megosztott módban szól.\n";
             }
         }
+        if (!s.exclusive && exclusiveOnly_.load()) return false;   // kizárólagos módot nem kértek / nincs DSP
+        if (s.exclusive) lastExclOnlyLogged_.clear();
         if (!s.exclusive && !openShared(s, dev.p)) return false;
         if (!s.exclusive) std::cout << "[Lejátszó] Megosztott mód (WASAPI shared), eszköz: " << s.devName << ".\n";
         {
@@ -806,6 +823,8 @@ private:
     ExclusiveDsp* dsp_ = nullptr;
     bool dopMode_ = false;
     std::atomic<bool> wantExclusive_{false}, exclusiveOn_{false}, wantDop_{false}, dopOn_{false};
+    std::atomic<bool> exclusiveOnly_{false};   // „Minden hang” híd: nincs megosztott visszalépés
+    std::string lastExclOnlyLogged_;           // csak a kimeneti szál írja/olvassa (openStream)
     std::atomic<bool> quantLoss_{false}, reopenReq_{false};
     // a felületnek
     mutable std::mutex infoMutex_;
