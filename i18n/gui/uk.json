@@ -52,6 +52,7 @@
   "band.deleteTitle": "Видалити вибрану смугу",
   "band.deleteLast": "Видалити останню смугу (вимикає EQ)",
   "band.title": "Смуга #{n}",
+  "band.pick": "Вибрати смугу",
   "preamp.badgeTitle": "Джерело та стан передпідсилення (preamp)",
   "preamp.autoBtnTitle": "Автоматичне передпідсилення для запобігання кліпуванню",
   "preamp.auto": "Авто ({v} dB)",

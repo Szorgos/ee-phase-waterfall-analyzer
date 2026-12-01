@@ -253,6 +253,7 @@
   "zoom.expandNormal": "将图表恢复为正常大小",
   "zoom.expandBig": "放大图表（大视图）",
   "band.title": "频段 #{n}",
+  "band.pick": "选择频段",
   "cv.describe": "{name}（{sr} Hz，{ch}，{frames} 个采样 = {sec} 秒）",
   "cv.mono": "单声道",
   "cv.stereo": "立体声",

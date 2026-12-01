@@ -253,6 +253,7 @@
   "zoom.expandNormal": "Κανονικό μέγεθος",
   "zoom.expandBig": "Μεγέθυνση προβολής",
   "band.title": "Ζώνη #{n}",
+  "band.pick": "Επιλογή ζώνης",
   "cv.describe": "{name} ({sr} Hz, {ch}, {frames} δείγματα = {sec} δ)",
   "cv.mono": "Mono",
   "cv.stereo": "Stereo",

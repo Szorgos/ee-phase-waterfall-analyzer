@@ -7545,12 +7545,14 @@ var qrcode = function() {
   }
   html body .ee-window #soundWorkspace .eq-editor-card .eq-editor-head #selectedNodeTitle {
     height: var(--aq-tb-h);
-    display: inline-flex;
-    align-items: center;
-    padding: 0 10px;
+    min-width: 150px;
     border-radius: var(--aq-tb-r);
     font-size: var(--aq-tb-fs);
+    font-weight: 700;
+    cursor: pointer;
   }
+  html body .ee-window #soundWorkspace .eq-editor-card .eq-editor-head #selectedNodeTitle:disabled { cursor: default; opacity: 0.8; }
+  html body .ee-window #soundWorkspace .eq-editor-card .eq-editor-head #selectedNodeTitle option { color: var(--aq-text); }
   html body .ee-window #soundWorkspace .eq-editor-card .eq-editor-head #badgePreampOrigin {
     height: 24px;
     padding: 0 9px;
@@ -8050,7 +8052,7 @@ var qrcode = function() {
       <div class="eq-bottom-bar eq-editor-card">
         <div class="eq-editor-head" id="eqGlobalRow">
           <div class="tb-group">
-            <div id="selectedNodeTitle">Sáv #1</div>
+            <select id="selectedNodeTitle" class="ee-select" title="Sáv kiválasztása" aria-label="Sáv kiválasztása" data-i18n-title="band.pick" data-i18n-aria-label="band.pick" onchange="selectBandFromPicker(this.value)"><option value="">Sáv #1</option></select>
             <span class="tb-sep" aria-hidden="true"></span>
             <div class="stat-group eq-preamp-group">
               <span class="lbl" style="font-weight:700; color:var(--aq-amber);">Preamp:</span>
@@ -15480,6 +15482,45 @@ if (btnEqExpandHeight) {
   };
 }
 
+/** A sávszerkesztő bal szélén lévő sávválasztó legördülő: minden sáv egy sor (szám · frekvencia), a kijelölt a kiválasztott. */
+function renderBandPicker(sel) {
+  const pick = document.getElementById("selectedNodeTitle");
+  if (!pick) return;
+  const fmtHz = (f) => f >= 1000 ? (Math.round(f / 100) / 10).toString().replace(/\.0$/, "") + " kHz" : Math.round(f) + " Hz";
+  const label = (n, i) => t("band.title", { n: i + 1 }) + " · " + fmtHz(n.freq);
+  // Ugyanazok a sávok (pl. húzás közben): csak a feliratok frissülnek, a nyitott lista nem csukódik be
+  if (nodes.length && pick.options.length === nodes.length && nodes.every((n, i) => pick.options[i].value === String(n.id))) {
+    nodes.forEach((n, i) => { const s = label(n, i); if (pick.options[i].textContent !== s) pick.options[i].textContent = s; });
+    pick.disabled = !sel;
+    if (sel) pick.value = String(sel.id);
+    pick.style.color = sel ? sel.color : "var(--ee-text-secondary)";
+    return;
+  }
+  const opts = nodes.map((n, i) => {
+    const o = document.createElement("option");
+    o.value = String(n.id);
+    o.textContent = label(n, i);
+    return o;
+  });
+  if (!opts.length) {
+    const o = document.createElement("option");
+    o.value = "";
+    o.textContent = "Equalizer";
+    opts.push(o);
+  }
+  pick.replaceChildren(...opts);
+  pick.disabled = !sel;
+  if (sel) pick.value = String(sel.id);
+  pick.style.color = sel ? sel.color : "var(--ee-text-secondary)";
+}
+function selectBandFromPicker(v) {
+  const n = nodes.find(x => String(x.id) === String(v));
+  if (!n) return;
+  selectedNodeId = n.id;
+  updateEqUI();
+  drawEq();
+}
+
 function updateEqUI() {
   if (typeof updateDeleteNodeButton === "function") updateDeleteNodeButton();
   let sel = nodes.find(n => n.id === selectedNodeId);
@@ -15489,14 +15530,8 @@ function updateEqUI() {
   document.querySelectorAll(".band-field").forEach(el => { el.style.display = hasBand ? "" : "none"; });
   document.getElementById("btnDeleteNode").style.display = hasBand ? "" : "none";
   document.getElementById("noBandHint").style.display = hasBand ? "none" : "";
-  if (!hasBand) {
-    const t = document.getElementById("selectedNodeTitle");
-    t.innerText = "Equalizer";
-    t.style.color = "var(--ee-text-secondary)";
-  }
+  renderBandPicker(sel);
   if (sel) {
-    document.getElementById("selectedNodeTitle").innerText = t("band.title", { n: nodes.indexOf(sel) + 1 });
-    document.getElementById("selectedNodeTitle").style.color = sel.color;
     selectType.value = String(sel.type);
     selectBandMode.value = String(sel.mode);
     selectSlope.value = String(sel.slope);

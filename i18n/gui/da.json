@@ -52,6 +52,7 @@
   "band.deleteTitle": "Slet det valgte bånd",
   "band.deleteLast": "Slet det sidste bånd (slår EQ fra)",
   "band.title": "Bånd #{n}",
+  "band.pick": "Vælg bånd",
   "preamp.badgeTitle": "Preamp-kilde og tilstand",
   "preamp.autoBtnTitle": "Automatisk dæmpning for at undgå forvrængning (clipping)",
   "preamp.auto": "Auto ({v} dB)",

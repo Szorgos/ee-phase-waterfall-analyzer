@@ -253,6 +253,7 @@
   "zoom.expandNormal": "Grafiek herstellen naar normale grootte",
   "zoom.expandBig": "Grafiek vergroten (grote weergave)",
   "band.title": "Band #{n}",
+  "band.pick": "Band kiezen",
   "cv.describe": "{name} ({sr} Hz, {ch}, {frames} samples = {sec} s)",
   "cv.mono": "Mono",
   "cv.stereo": "Stereo",

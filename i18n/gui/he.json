@@ -52,6 +52,7 @@
   "band.deleteTitle": "מחק את הערוץ שנבחר",
   "band.deleteLast": "מחק את הערוץ האחרון (מכבה את ה-EQ)",
   "band.title": "ערוץ #{n}",
+  "band.pick": "בחירת רצועה",
   "preamp.badgeTitle": "מקור קדם-המגבר ומצבו",
   "preamp.autoBtnTitle": "קדם-מגבר אוטומטי למניעת עיוות (clipping)",
   "preamp.auto": "אוטומטי ({v} dB)",

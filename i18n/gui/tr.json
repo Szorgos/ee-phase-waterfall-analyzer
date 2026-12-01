@@ -253,6 +253,7 @@
   "zoom.expandNormal": "Normal boyut",
   "zoom.expandBig": "Görünümü genişlet",
   "band.title": "Bant #{n}",
+  "band.pick": "Bant seç",
   "cv.describe": "{name} ({sr} Hz, {ch}, {frames} örnek = {sec} sn)",
   "cv.mono": "Mono",
   "cv.stereo": "Stereo",

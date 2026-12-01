@@ -253,6 +253,7 @@
   "zoom.expandNormal": "Dimensiune normală",
   "zoom.expandBig": "Extinde vizualizarea",
   "band.title": "Banda #{n}",
+  "band.pick": "Selectați banda",
   "cv.describe": "{name} ({sr} Hz, {ch}, {frames} eșantioane = {sec} s)",
   "cv.mono": "Mono",
   "cv.stereo": "Stereo",

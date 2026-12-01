@@ -52,6 +52,7 @@
   "band.deleteTitle": "Ta bort det markerade bandet",
   "band.deleteLast": "Ta bort det sista bandet (stänger av EQ)",
   "band.title": "Band #{n}",
+  "band.pick": "Välj band",
   "preamp.badgeTitle": "Preamp-källa och status",
   "preamp.autoBtnTitle": "Automatisk förförstärkning för att förhindra klippning",
   "preamp.auto": "Auto ({v} dB)",

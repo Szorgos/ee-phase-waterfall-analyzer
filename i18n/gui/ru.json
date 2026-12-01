@@ -253,6 +253,7 @@
   "zoom.expandNormal": "Вернуть график к обычному размеру",
   "zoom.expandBig": "Увеличить график (большой вид)",
   "band.title": "Полоса #{n}",
+  "band.pick": "Выбрать полосу",
   "cv.describe": "{name} ({sr} Гц, {ch}, {frames} сэмплов = {sec} с)",
   "cv.mono": "Моно",
   "cv.stereo": "Стерео",

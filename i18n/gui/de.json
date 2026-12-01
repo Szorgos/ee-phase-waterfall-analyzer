@@ -253,6 +253,7 @@
   "zoom.expandNormal": "Diagramm auf Normalgröße zurücksetzen",
   "zoom.expandBig": "Diagramm vergrößern (Großansicht)",
   "band.title": "Band #{n}",
+  "band.pick": "Band auswählen",
   "cv.describe": "{name} ({sr} Hz, {ch}, {frames} Samples = {sec} s)",
   "cv.mono": "Mono",
   "cv.stereo": "Stereo",

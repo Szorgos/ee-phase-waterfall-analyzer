@@ -52,6 +52,7 @@
   "band.deleteTitle": "선택한 밴드 삭제",
   "band.deleteLast": "마지막 밴드 삭제 (EQ 꺼짐)",
   "band.title": "밴드 #{n}",
+  "band.pick": "밴드 선택",
   "preamp.badgeTitle": "프리앰프 소스 및 상태",
   "preamp.autoBtnTitle": "클리핑 방지를 위한 자동 프리앰프",
   "preamp.auto": "자동 ({v} dB)",

@@ -52,6 +52,7 @@
   "band.deleteTitle": "選択したバンドを削除",
   "band.deleteLast": "最後のバンドを削除（EQがオフになります）",
   "band.title": "バンド #{n}",
+  "band.pick": "バンドを選択",
   "preamp.badgeTitle": "プリアンプのソースと状態",
   "preamp.autoBtnTitle": "クリッピングを防ぐ自動プリアンプ",
   "preamp.auto": "自動 ({v} dB)",

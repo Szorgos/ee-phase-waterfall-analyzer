@@ -52,6 +52,7 @@
   "band.deleteTitle": "Smazat vybrané pásmo",
   "band.deleteLast": "Smazat poslední pásmo (vypne EQ)",
   "band.title": "Pásmo #{n}",
+  "band.pick": "Vybrat pásmo",
   "preamp.badgeTitle": "Zdroj a stav předzesílení (preamp)",
   "preamp.autoBtnTitle": "Automatické předzesílení k zamezení zkreslení (clippingu)",
   "preamp.auto": "Auto ({v} dB)",

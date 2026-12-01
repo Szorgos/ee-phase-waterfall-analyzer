@@ -253,6 +253,7 @@
   "zoom.expandNormal": "Normaalikoko",
   "zoom.expandBig": "Laajenna näkymä",
   "band.title": "Kaista #{n}",
+  "band.pick": "Valitse kaista",
   "cv.describe": "{name} ({sr} Hz, {ch}, {frames} näytettä = {sec} s)",
   "cv.mono": "Mono",
   "cv.stereo": "Stereo",

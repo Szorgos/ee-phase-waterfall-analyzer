@@ -253,6 +253,7 @@
   "zoom.expandNormal": "Rétablir la taille normale du graphique",
   "zoom.expandBig": "Agrandir le graphique (vue large)",
   "band.title": "Bande #{n}",
+  "band.pick": "Choisir la bande",
   "cv.describe": "{name} ({sr} Hz, {ch}, {frames} échantillons = {sec} s)",
   "cv.mono": "Mono",
   "cv.stereo": "Stéréo",

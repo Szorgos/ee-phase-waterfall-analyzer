@@ -253,6 +253,7 @@
   "zoom.expandNormal": "Tamanho padrão",
   "zoom.expandBig": "Expandir exibição",
   "band.title": "Faixa #{n}",
+  "band.pick": "Selecionar banda",
   "cv.describe": "{name} ({sr} Hz, {ch}, {frames} amostras = {sec} s)",
   "cv.mono": "Mono",
   "cv.stereo": "Estéreo",

@@ -253,6 +253,7 @@
   "zoom.expandNormal": "Przywróć normalny rozmiar wykresu",
   "zoom.expandBig": "Powiększ wykres (duży widok)",
   "band.title": "Pasmo #{n}",
+  "band.pick": "Wybierz pasmo",
   "cv.describe": "{name} ({sr} Hz, {ch}, {frames} próbek = {sec} s)",
   "cv.mono": "Mono",
   "cv.stereo": "Stereo",

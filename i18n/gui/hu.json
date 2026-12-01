@@ -253,6 +253,7 @@
   "zoom.expandNormal": "Grafikon visszaállítása normál méretre",
   "zoom.expandBig": "Grafikon megnövelése (nagy nézet)",
   "band.title": "Sáv #{n}",
+  "band.pick": "Sáv kiválasztása",
   "cv.describe": "{name} ({sr} Hz, {ch}, {frames} minta = {sec} s)",
   "cv.mono": "Mono",
   "cv.stereo": "Sztereó",

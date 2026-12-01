@@ -253,6 +253,7 @@
   "zoom.expandNormal": "Restore the graph to normal size",
   "zoom.expandBig": "Enlarge the graph (large view)",
   "band.title": "Band #{n}",
+  "band.pick": "Select band",
   "cv.describe": "{name} ({sr} Hz, {ch}, {frames} samples = {sec} s)",
   "cv.mono": "Mono",
   "cv.stereo": "Stereo",
