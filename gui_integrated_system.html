@@ -11366,6 +11366,9 @@ function wfNoteFrame(nowMs, workMs, dtMs) {
 // =========================================================================
 const WF_IDLE_AFTER_MS = 11000;   // a jel elhallgatása után ennyivel (a min / max kijelzés 10 s-os ablaka is lecseng)
 let wfWakeUntil = 0, wfLastSignal = 0, wfFlat = false, wfOccluded = false;
+// Összecsukott vízesés (pl. a Kimenetek fülön automatikusan): nem látszik, ezért nem is rajzoljuk. A láthatatlan,
+// nulla méretű vászonra rajzolás szoftveres (SwiftShader) grafikán másodpercekre megfogta a lapot.
+let wfStripCollapsed = false;
 function wfWake(ms) { wfWakeUntil = Math.max(wfWakeUntil, performance.now() + (ms || 1500)); }
 ["pointerdown", "wheel", "keydown", "resize", "input", "change", "focus"].forEach(ev =>
   window.addEventListener(ev, () => wfWake(), { passive: true, capture: true }));
@@ -11398,6 +11401,7 @@ function animate3D() {
   if (document.hidden || wfOccluded) return;  // rejtett (kis méretre tett) vagy eltakart ablakban nincs mit rajzolni
   // Csak Hangzás nézetben fut a 3D vízesés (más munkaterületen 0 GPU-terhelés)
   if (typeof aqMainView !== "undefined" && aqMainView !== "sound") return;
+  if (wfStripCollapsed) return;               // összecsukott vízesés: nincs mit rajzolni
   if (!wfOn) {                                // kikapcsolt vizualizáció: csak a vezérlők elrendezése él
     if (stripLayoutDirty) { stripLayoutDirty = false; layoutStripControls(); }
     return;
@@ -19872,7 +19876,9 @@ function setWfStripCollapsed(collapsed) {
   const lbl = document.getElementById("lblToggleWfCollapse");
   if (!strip) return;
   strip.classList.toggle("wf-collapsed", !!collapsed);
+  wfStripCollapsed = !!collapsed;
   if (collapsed) closeWfSettingsPop();
+  else if (typeof wfWake === "function") wfWake(2000);   // kinyitáskor azonnal újra rajzol
   if (lbl) {
     lbl.setAttribute("data-i18n", collapsed ? "wf.toggleShow" : "wf.toggleHide");
     lbl.textContent = t(collapsed ? "wf.toggleShow" : "wf.toggleHide");
