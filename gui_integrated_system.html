@@ -4140,6 +4140,8 @@ var qrcode = function() {
   .workspace-pane.anim-out-left {
     position: absolute;
     inset: 0;
+    width: 100%;
+    height: 100%;
     transform: translate3d(-44px, 0, 0);
     opacity: 0;
     pointer-events: none;
@@ -4147,15 +4149,25 @@ var qrcode = function() {
   .workspace-pane.anim-out-right {
     position: absolute;
     inset: 0;
+    width: 100%;
+    height: 100%;
     transform: translate3d(44px, 0, 0);
     opacity: 0;
     pointer-events: none;
   }
   .workspace-pane.anim-in-from-right {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     transform: translate3d(44px, 0, 0);
     opacity: 0;
   }
   .workspace-pane.anim-in-from-left {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     transform: translate3d(-44px, 0, 0);
     opacity: 0;
   }
@@ -5799,7 +5811,7 @@ var qrcode = function() {
     }
   }
 
-  /* MOST SZÓL NÉZET (C2 · Aurora Cinema): teljes méretű 3D vízesés háttér + lebegő borító + jelút */
+  /* MOST SZÓL NÉZET: elmosott borító háttér + lebegő borító + alsó jelút */
   #aqCoverView.cover-listening-view:not([hidden]) {
     position: relative;
     display: flex;
@@ -5807,6 +5819,16 @@ var qrcode = function() {
     padding: 0;
     background: var(--aq-bg);
     overflow: hidden;
+  }
+  /* Ki- és beúszás alatt #aqCoverView is abszolút (ne nyomja le a beúszó nézetet 1 frame-re sem) */
+  #aqCoverView.cover-listening-view.anim-out-left,
+  #aqCoverView.cover-listening-view.anim-out-right,
+  #aqCoverView.cover-listening-view.anim-in-from-left,
+  #aqCoverView.cover-listening-view.anim-in-from-right {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
   }
   .cover-ui-layer {
     position: relative;
