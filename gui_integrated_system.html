@@ -17982,10 +17982,23 @@ function fitCoverArt(img) {
 }
 window.addEventListener("resize", () => fitCoverArt(document.querySelector("#aqCoverView:not([hidden]) #coverHeroArt")));
 
+/** Egységes forrásnév az oldalsáv Aktív jelút dobozához és a Most szól jelút-sávjához. */
+function getUnifiedSourceLabel(media) {
+  let m = (media && media.available) ? media : null;
+  if (!m && aqNowPlaying && typeof aqNowPlaying.getSnapshot === "function") {
+    const snap = aqNowPlaying.getSnapshot();
+    if (snap && snap.media && snap.media.available) m = snap.media;
+  }
+  if (m && m.app) return m.app;
+  const st = (typeof engineStatus !== "undefined" && engineStatus) ? engineStatus : {};
+  if (isPipewireConnected) return st.source || t("engine.src") || "Motor";
+  return "—";
+}
+
 function buildCoverSignalChainHtml(m) {
   const online = !!isPipewireConnected;
   const st = (typeof engineStatus !== "undefined" && engineStatus) ? engineStatus : {};
-  const srcName = (m && m.available) ? (m.app || "Aqulify") : (online ? (st.source || "Motor") : "—");
+  const srcName = getUnifiedSourceLabel(m);
   const srVal = st.sr || (typeof currentSampleRate === "number" ? currentSampleRate : 0);
   const rateTxt = srVal > 0
     ? (srVal >= 1000 ? (srVal / 1000).toFixed(1).replace(".0", "") + " kHz" : srVal + " Hz")
@@ -17999,8 +18012,20 @@ function buildCoverSignalChainHtml(m) {
       if (nm && nm.textContent) activeNames.push(nm.textContent.trim());
     }
   });
-  const dspMain = activeNames.length ? (activeNames.length + " aktív modul") : "Bitpontos (0 modul)";
-  const dspSub = activeNames.length ? activeNames.join(" · ") : "Nincs aktív DSP";
+  // Bitpontos felirat kizárólag a motor kifejezett jelzésére (engineStatus.path.transparent === true && !mixer)
+  const p = st && st.path;
+  const isMotorBitperfect = !!(p && p.transparent === true && !p.mixer);
+  let dspMain, dspSub;
+  if (activeNames.length) {
+    dspMain = activeNames.length + " aktív modul";
+    dspSub = activeNames.join(" · ");
+  } else if (isMotorBitperfect) {
+    dspMain = (typeof t === "function" && t("ao.bitperfect")) || "Bitpontos";
+    dspSub = "DSP kikapcsolva";
+  } else {
+    dspMain = "DSP kikapcsolva";
+    dspSub = "Nincs aktív DSP";
+  }
 
   const sinkSel = document.getElementById("selectPhysicalSink");
   let sinkName = st.device || "";
@@ -18322,6 +18347,7 @@ aqNowPlaying = window.AqNowPlaying ? window.AqNowPlaying({
   onUpdate: () => {
     renderInlineQueue();
     renderCoverView();
+    if (typeof updateRailSignalCard === "function") updateRailSignalCard();
   },
   isBlocked: () => [...document.querySelectorAll('[id^="modal"]')]
     .some(m => m.getClientRects().length > 0 && getComputedStyle(m).position === "fixed")
@@ -18386,13 +18412,18 @@ function updateRailSignalCard() {
   pill.classList.toggle("live", live);
   pill.textContent = live ? (st.sr ? (st.sr / 1000).toFixed(1) + " kHz" : "Aktív") : "Offline";
 
-  const srcTxt = live ? (st.source || t("engine.src") || "Motor") : "—";
+  const srcTxt = typeof getUnifiedSourceLabel === "function" ? getUnifiedSourceLabel(null) : (live ? (st.source || t("engine.src") || "Motor") : "—");
   srcEl.innerHTML = "";
   srcEl.append("Forrás: ", Object.assign(document.createElement("strong"), { textContent: srcTxt }));
 
   const activeMods = document.querySelectorAll(".plugin-tabs .module-dot.active").length;
+  const p = st && st.path;
+  const isBitperfect = !!(p && p.transparent === true && !p.mixer);
+  const dspTxt = activeMods > 0
+    ? (activeMods + " aktív modul")
+    : (isBitperfect ? ((typeof t === "function" && t("ao.bitperfect")) || "Bitpontos") : "DSP kikapcsolva");
   dspEl.innerHTML = "";
-  dspEl.append("DSP: ", Object.assign(document.createElement("strong"), { textContent: activeMods + " aktív modul" }));
+  dspEl.append("DSP: ", Object.assign(document.createElement("strong"), { textContent: dspTxt }));
 
   const sinkSel = document.getElementById("selectPhysicalSink");
   let outTxt = st.device || "";
