@@ -673,6 +673,8 @@ install(FILES third_party/faad2/COPYING DESTINATION ${CMAKE_INSTALL_DATADIR}/aqu
     install(FILES linux/aqulify.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/aqulify.service DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user)
     install(FILES linux/80-aqulify.preset DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user-preset)
+    # Tűzfal (firewalld): a hálózati távvezérlés portjai „aqulify” szolgáltatásként; csak leírás, nem engedélyezi magát
+    install(FILES linux/aqulify-firewalld.xml DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/firewalld/services RENAME aqulify.xml)
     install(PROGRAMS linux/aqulify-reset-check.sh DESTINATION ${CMAKE_INSTALL_LIBDIR}/aqulify RENAME aqulify-reset-check)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/aqulify-reset.service DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/system)
     install(DIRECTORY data/claim_audio DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify)

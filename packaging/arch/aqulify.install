@@ -1,6 +1,8 @@
 post_install() {
   systemctl --global preset aqulify.service >/dev/null 2>&1 || true
   gtk-update-icon-cache -q -t -f usr/share/icons/hicolor >/dev/null 2>&1 || true
+  # A firewalld megismeri az új „aqulify” szolgáltatást (engedélyezni a felhasználónak kell)
+  command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --reload >/dev/null 2>&1 || true
 }
 
 post_upgrade() {
