@@ -59,6 +59,7 @@
 #include "pw_keepalive_policy.hpp"
 #include "pw_live_upsample_policy.hpp"
 #include "pw_reconnect_policy.hpp"
+#include "pw_silence_watchdog.hpp"
 #include "tap_ring.hpp"
 
 namespace ee_analyzer {
@@ -566,6 +567,13 @@ public:
         liveBridge_.stop();
         unbindTargetSinkMonitor();
         unbindOwnSinkProxy();
+        for (auto& [fid, f] : feederNodes_) {
+            (void)fid;
+            spa_hook_remove(&f->listener);
+            pw_proxy_destroy(reinterpret_cast<struct pw_proxy*>(f->proxy));
+        }
+        feederNodes_.clear();
+        registryLinks_.clear();
         if (registry_) { pw_proxy_destroy(reinterpret_cast<struct pw_proxy*>(registry_)); registry_ = nullptr; }
         {
             std::lock_guard<std::mutex> lk(sinksMu_);
@@ -670,10 +678,11 @@ private:
     }
     static int64_t monoMs() { return monoNs() / 1000000; }
     /** Nem néma bemenet jelzése (valós idejű szál: csak egy atomikus írás, ha a csúcs ~−100 dBFS fölött van). */
-    void noteInput(const float* a, const float* b, uint32_t n) {
+    float noteInput(const float* a, const float* b, uint32_t n) {
         float pk = 0.0f;
         for (uint32_t i = 0; i < n; ++i) pk = std::max(pk, std::max(std::fabs(a[i]), std::fabs(b[i])));
         if (pk > 1e-5f) lastInputSignalNs.store(monoNs(), std::memory_order_relaxed);
+        return pk;
     }
     std::vector<uint32_t> aqulifySinkIds_;            // látott aqulify_sink csomópontok (dupla példány jelzéséhez)
     std::atomic<uint32_t> ownSinkNodeId_{0};          // a saját aqulify_sink PipeWire node ID-ja (wpctl tartalékhoz)
@@ -687,6 +696,23 @@ private:
     struct pw_node* ownSinkProxy_ = nullptr;          // saját aqulify_sink pw_node proxy (SPA_NODE_COMMAND_Suspend küldéséhez)
     uint32_t ownSinkProxyId_ = 0;                     // csak a fő hurok szála
     int captureMismatchTicks_ = 0;                    // közvetlen módban tartós capture!=playback ráta-eltérés számláló (fő hurok)
+    // Beragadt csend őr (közvetlen mód): a valós idejű szálak csak növelik, a fő hurok az ütemenkénti különbséget nézi
+    std::atomic<uint32_t> rtCaptureCalls_{0}, rtPlaybackCalls_{0}, rtCopied_{0}, rtMismatchQ_{0}, rtNoInputQ_{0};
+    std::atomic<uint32_t> rtInZeroQ_{0};              // átmásolt, de pontosan nulla bemenet
+    uint32_t wdLastCapture_ = 0, wdLastPlayback_ = 0, wdLastCopied_ = 0, wdLastMismatch_ = 0, wdLastNoInput_ = 0;
+    uint32_t wdStuckMismatch_ = 0, wdStuckNoInput_ = 0, wdStuckCapture_ = 0, wdStuckPlayback_ = 0;
+    pw_silence_watchdog::SilenceWatchdog silenceWatchdog_;  // csak a fő hurok szála
+    uint32_t wdLastInZero_ = 0;
+    // Külső Stream/Output/Audio csomópontok állapota (pw_node info) és a linkek (a beragadt csend őr „van-e
+    // RUNNING forrás az aqulify_sink-en” kérdéséhez); csak a fő hurok szála
+    struct FeederNode {
+        struct pw_node* proxy = nullptr;
+        struct spa_hook listener{};
+        enum pw_node_state state = PW_NODE_STATE_IDLE;
+    };
+    std::unordered_map<uint32_t, std::unique_ptr<FeederNode>> feederNodes_;
+    struct LinkEnds { uint32_t outNode = 0, inNode = 0; };
+    std::unordered_map<uint32_t, LinkEnds> registryLinks_;
     std::vector<float> inL_, inR_;
     std::vector<float> capInterleaved_, playInterleaved_;
     std::array<std::vector<float>, kExtraZones> zoneL_, zoneR_;
@@ -802,17 +828,118 @@ private:
      * PipeWire 1.0.x alatt az audioadapter kizárólag Suspend parancsnál nullázza a korábbi formátumot (have_format),
      * így kimenetváltáskor (pl. 44,1 kHz-es DAC-ról fix 48 kHz-es DAC-ra) akkor is az új driver rátájára tárgyalja
      * újra a capture streamet, ha a cél-driver rátája önmagában nem változott.
-     * retrigger=true esetén a már futó playback mellett egy node deactivate/activate párossal újra is indítja a gráfot.
+     * retrigger=true esetén a már futó playback mellett egy node deactivate/activate párossal újra is indítja a gráfot
+     * (proxy nélkül is, hogy legalább a capture stream újrainduljon). Visszatérés: elküldtük-e a Suspend parancsot.
      */
-    void suspendOwnCaptureNode(bool retrigger, bool allowDecoupled = false) {
-        if (!capture || (!allowDecoupled && liveUpsActive_.load(std::memory_order_acquire))) return;
+    bool suspendOwnCaptureNode(bool retrigger, bool allowDecoupled = false) {
+        if (!capture || (!allowDecoupled && liveUpsActive_.load(std::memory_order_acquire))) return false;
         struct pw_node* proxy = ensureOwnSinkProxy();
-        if (!proxy) return;
-        struct spa_command cmd = SPA_NODE_COMMAND_INIT(SPA_NODE_COMMAND_Suspend);
-        pw_node_send_command(proxy, &cmd);
+        if (proxy) {
+            struct spa_command cmd = SPA_NODE_COMMAND_INIT(SPA_NODE_COMMAND_Suspend);
+            pw_node_send_command(proxy, &cmd);
+        }
         if (retrigger) {
             pw_stream_set_active(capture, false);
             pw_stream_set_active(capture, true);
+        }
+        return proxy != nullptr;
+    }
+
+    /** Külső Stream/Output/Audio csomópont állapotának követése (pw_node info; fő hurok szála). */
+    void bindFeederNode(uint32_t id) {
+        if (!registry_ || feederNodes_.count(id)) return;
+        auto* node = static_cast<struct pw_node*>(
+            pw_registry_bind(registry_, id, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, 0));
+        if (!node) return;
+        static const struct pw_node_events feederEvents = [] {
+            pw_node_events e{};
+            e.version = PW_VERSION_NODE_EVENTS;
+            e.info = [](void* d, const struct pw_node_info* info) {
+                if (info && (info->change_mask & PW_NODE_CHANGE_MASK_STATE))
+                    static_cast<FeederNode*>(d)->state = info->state;
+            };
+            return e;
+        }();
+        auto f = std::make_unique<FeederNode>();
+        f->proxy = node;
+        pw_node_add_listener(node, &f->listener, &feederEvents, f.get());
+        feederNodes_[id] = std::move(f);
+    }
+
+    /** Van-e RUNNING állapotú külső stream a saját aqulify_sink-re kötve (fő hurok szála). */
+    bool hasRunningFeeder() const {
+        const uint32_t own = ownSinkNodeId_.load(std::memory_order_acquire);
+        if (own == 0) return false;
+        for (const auto& [lid, ends] : registryLinks_) {
+            (void)lid;
+            if (ends.inNode != own) continue;
+            auto it = feederNodes_.find(ends.outNode);
+            if (it != feederNodes_.end() && it->second->state == PW_NODE_STATE_RUNNING) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Beragadt csend őr (fő hurok, 250 ms): közvetlen módban fut a feldolgozás, de bemenet nem jut a kimenetre,
+     * vagy egy RUNNING külső forrás mellett a capture pufferek pontosan nullák (Brave szünet -> folytatás).
+     * Ilyenkor a belső állapotot naplózza, és az aqulify_sink felfüggesztésével (mint a pactl suspend-sink)
+     * újratárgyaltatja a capture formátumát; elmaradt trigger-engedélyt is visszaállít.
+     */
+    void evaluateSilenceWatchdog() {
+        const uint32_t cap = rtCaptureCalls_.load(std::memory_order_relaxed);
+        const uint32_t pb = rtPlaybackCalls_.load(std::memory_order_relaxed);
+        const uint32_t cp = rtCopied_.load(std::memory_order_relaxed);
+        const uint32_t mm = rtMismatchQ_.load(std::memory_order_relaxed);
+        const uint32_t ni = rtNoInputQ_.load(std::memory_order_relaxed);
+        pw_silence_watchdog::Inputs in;
+        in.nowMs = monoMs();
+        in.directMode = !liveUpsActive_.load(std::memory_order_acquire) &&
+                        playbackPtr_.load(std::memory_order_acquire) != nullptr;
+        in.captureCalls = cap - wdLastCapture_;
+        in.playbackCalls = pb - wdLastPlayback_;
+        in.copied = cp - wdLastCopied_;
+        const uint32_t iz = rtInZeroQ_.load(std::memory_order_relaxed);
+        in.zeroInput = iz - wdLastInZero_;
+        wdLastInZero_ = iz;
+        in.feederRunning = hasRunningFeeder();
+        const uint32_t dMm = mm - wdLastMismatch_, dNi = ni - wdLastNoInput_;
+        wdLastCapture_ = cap; wdLastPlayback_ = pb; wdLastCopied_ = cp; wdLastMismatch_ = mm; wdLastNoInput_ = ni;
+
+        const auto d = silenceWatchdog_.update(in);
+        if (d.recovered) {
+            std::cout << "[PipeWire] Beragadt csend megszűnt " << d.stuckMs << " ms után (" << d.attemptNo
+                      << ". kísérlet).\n" << std::flush;
+        }
+        if (!d.stuck) {
+            if (in.copied > 0 || !in.directMode) wdStuckMismatch_ = wdStuckNoInput_ = wdStuckCapture_ = wdStuckPlayback_ = 0;
+            return;
+        }
+        wdStuckMismatch_ += dMm; wdStuckNoInput_ += dNi;
+        wdStuckCapture_ += in.captureCalls; wdStuckPlayback_ += in.playbackCalls;
+        if (!d.attempt) return;
+
+        const bool triggerWasReady = playbackTriggerReady_.load(std::memory_order_acquire);
+        // Szünet után a böngésző ~10 s-ig RUNNING állapotban nullát küldhet: ott az 1. kísérlet naplózódik,
+        // a 2–3. (3 s, 7 s) csendben fut; 15 s-tól (4.) ismét naplózunk, mert az már valódi hibára utal
+        const bool logAttempt = d.attemptNo == 1 || (d.attemptNo >= 4 && d.attemptNo <= 8);
+        if (logAttempt) {
+            std::cout << "[PipeWire] Beragadt csend (közvetlen mód, " << d.stuckMs << " ms): capture="
+                      << captureRate_.load(std::memory_order_relaxed) << " Hz, playback="
+                      << playbackRate_.load(std::memory_order_relaxed) << " Hz, playbackStreaming="
+                      << (playbackStreaming.load(std::memory_order_acquire) ? 1 : 0) << ", triggerReady="
+                      << (triggerWasReady ? 1 : 0) << ", ownSink=" << ownSinkNodeId_.load(std::memory_order_acquire)
+                      << "; ütemek: capture=" << wdStuckCapture_ << ", playback=" << wdStuckPlayback_
+                      << ", ráta-eltérés=" << wdStuckMismatch_ << ", nincs bemenet=" << wdStuckNoInput_
+                      << ", futó forrás=" << (in.feederRunning ? 1 : 0) << ", nulla bemenet=" << in.zeroInput
+                      << "/" << in.copied
+                      << " -> újraindítás (" << d.attemptNo << ".)\n" << std::flush;
+        }
+        // Közvetlen módban a playback-et a capture triggereli; az engedély csak hibánál/bontásnál eshet ki
+        if (!triggerWasReady) playbackTriggerReady_.store(true, std::memory_order_release);
+        captureMismatchTicks_ = 0;
+        if (!suspendOwnCaptureNode(/*retrigger=*/true) && logAttempt) {
+            std::cout << "[PipeWire] Beragadt csend: az aqulify_sink node nem érhető el, csak a capture indult újra.\n"
+                      << std::flush;
         }
     }
 
@@ -1764,6 +1891,15 @@ private:
      */
     static void onRegistryGlobal(void* data, uint32_t id, uint32_t, const char* type, uint32_t, const struct spa_dict* props) {
         auto* self = static_cast<AetherSinkNode*>(data);
+        if (type && props && std::strcmp(type, PW_TYPE_INTERFACE_Link) == 0) {
+            const char* o = spa_dict_lookup(props, PW_KEY_LINK_OUTPUT_NODE);
+            const char* i = spa_dict_lookup(props, PW_KEY_LINK_INPUT_NODE);
+            if (o && i) {
+                self->registryLinks_[id] = LinkEnds{ static_cast<uint32_t>(std::strtoul(o, nullptr, 10)),
+                                                     static_cast<uint32_t>(std::strtoul(i, nullptr, 10)) };
+            }
+            return;
+        }
         if (!type || !props || std::strcmp(type, PW_TYPE_INTERFACE_Node) != 0) return;
         const char* cls = spa_dict_lookup(props, PW_KEY_MEDIA_CLASS);
         const char* nodeName = spa_dict_lookup(props, PW_KEY_NODE_NAME);
@@ -1844,6 +1980,9 @@ private:
             nodeName ? std::string(nodeName) : std::string(),
             appName ? std::string(appName) : std::string()
         };
+        if (pw_keepalive::isExternalAudioOutputStream(nodeName ? nodeName : "", appName ? appName : "")) {
+            self->bindFeederNode(id);
+        }
         self->reconcileKeepAlive();
     }
 
@@ -1851,6 +1990,12 @@ private:
         auto* self = static_cast<AetherSinkNode*>(data);
         if (id == self->targetNodeId_) self->unbindTargetSinkMonitor();
         if (id == self->ownSinkProxyId_) self->unbindOwnSinkProxy();
+        self->registryLinks_.erase(id);
+        if (auto fit = self->feederNodes_.find(id); fit != self->feederNodes_.end()) {
+            spa_hook_remove(&fit->second->listener);
+            pw_proxy_destroy(reinterpret_cast<struct pw_proxy*>(fit->second->proxy));
+            self->feederNodes_.erase(fit);
+        }
         if (id == self->dummyDriverId_) {
             self->dummyDriverId_ = 0;
             self->dummyDriverAvailable_ = false;
@@ -1889,6 +2034,7 @@ private:
         auto* self = static_cast<AetherSinkNode*>(data);
         self->reconcileKeepAlive();
         self->reconcileRateLog();
+        self->evaluateSilenceWatchdog();
         if (!self->liveUpsActive_.load(std::memory_order_acquire) &&
             self->playbackStreaming.load(std::memory_order_acquire)) {
             const uint32_t pbR = self->playbackRate_.load(std::memory_order_relaxed);
@@ -2034,6 +2180,7 @@ private:
         auto* self = static_cast<AetherSinkNode*>(data);
         RtInFlightGuard rtGuard(self->captureInFlight_);
         if (!self->liveUpsActive_.load(std::memory_order_acquire)) {
+            self->rtCaptureCalls_.fetch_add(1, std::memory_order_relaxed);
             if (self->playbackTriggerReady_.load(std::memory_order_acquire)) {
                 if (struct pw_stream* pb = self->playbackPtr_.load(std::memory_order_acquire)) {
                     pw_stream_trigger_process(pb);
@@ -2147,11 +2294,15 @@ private:
                 if (d0->data && d1->data && n > 0) {
                     std::memcpy(outL, SPA_PTROFF(d0->data, off0, float), n * sizeof(float));
                     std::memcpy(outR, SPA_PTROFF(d1->data, off1, float), n * sizeof(float));
-                    self->noteInput(outL, outR, n);
+                    if (self->noteInput(outL, outR, n) == 0.0f) self->rtInZeroQ_.fetch_add(1, std::memory_order_relaxed);
                 } else {
                     n = 0;
                 }
             }
+            self->rtPlaybackCalls_.fetch_add(1, std::memory_order_relaxed);
+            if (n > 0) self->rtCopied_.fetch_add(1, std::memory_order_relaxed);
+            else if (rateMismatch) self->rtMismatchQ_.fetch_add(1, std::memory_order_relaxed);
+            else if (!in) self->rtNoInputQ_.fetch_add(1, std::memory_order_relaxed);
             if (n == 0) {
                 // Nincs bemenet (senki nem játszik ide): csend, a gráf által kért hosszban
                 n = out->requested ? std::min<uint32_t>(static_cast<uint32_t>(out->requested), maxFrames) : 0;

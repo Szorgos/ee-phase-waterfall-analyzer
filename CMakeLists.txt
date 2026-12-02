@@ -283,6 +283,10 @@ target_include_directories(test_mpris_control PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
 add_executable(test_log_debounce src/test_log_debounce.cpp)
 target_include_directories(test_log_debounce PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
+# PipeWire közvetlen módú „beragadt csend” őr (szünet utáni néma kimenet) egységtesztje
+add_executable(test_silence_watchdog src/test_silence_watchdog.cpp)
+target_include_directories(test_silence_watchdog PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
 # 9b. Tesztalkalmazás: DSD (.dsf/.dff) fejléc, FIR szűrő, PCM dekódolás, tekerés, ID3v2, DST elutasítás, DoP 1.1
 add_executable(test_dsd src/test_dsd.cpp)
 target_link_libraries(test_dsd PRIVATE aq_player Threads::Threads)
