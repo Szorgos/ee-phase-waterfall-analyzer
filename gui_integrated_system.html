@@ -11708,6 +11708,10 @@ const eqCanvas = document.getElementById("eqCanvas");
 const eqCtx = eqCanvas.getContext("2d");
 
 function resizeAllViews() {
+  // A frekvenciaskála álló része csak kulcsváltozáskor rajzolódik újra. Más munkaterületen (vagy összecsukott sávnál)
+  // a vízesés-ciklus áll, így a kulcs nem változik; Linuxon (WebKitGTK) viszont a rejtett vászon tartalma elveszhet,
+  // és visszatéréskor üres maradna a skála. Ezért minden méretezéskor (visszatérés, kinyitás, ablakméret) újrarajzoljuk.
+  freqScaleKey = "";
   if (typeof wfCanvas !== "undefined" && wfCanvas && typeof renderer !== "undefined" && renderer && typeof camera !== "undefined" && camera) {
     const w = wfCanvas.clientWidth;
     const h = wfCanvas.clientHeight;
