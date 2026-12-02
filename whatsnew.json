@@ -1,6 +1,150 @@
 {
   "versions": [
     {
+      "version": "4.0.0",
+      "date": "2026-12-02",
+      "notes": {
+        "hu": [
+          "Új, átlátható kezelőfelület: bal oldali menü öt munkaterülettel, a DSP-modulok egy listában, egy kattintással be- és kikapcsolhatók, nagyobb 3D vízesés.",
+          "Megjelenés ízlés szerint: 10 téma (új: Obsidian Reference), fém vagy sima gombok, új Most szól nézet nagy borítóval.",
+          "Windows „Minden hang”: választható kábel-mintavétel, és folyamatos hang akkor is, ha a DAC-ot közben más program is használja.",
+          "Linuxon rögzített mintavételnél is a választott felmintavételező motor alakít, azonos hangerővel."
+        ],
+        "en": [
+          "A new, clearer interface: a left-hand menu with five workspaces, all DSP modules in one list that you switch on and off with one click, and a bigger 3D waterfall.",
+          "Make it your own: 10 themes (new: Obsidian Reference), brushed-metal or flat buttons, and a new Now Playing view with large cover art.",
+          "Windows “All audio”: selectable cable sample rate, and continuous sound even when another program is using the DAC at the same time.",
+          "On Linux, a fixed sample rate now also uses your chosen upsampling engine, at the same volume."
+        ],
+        "es": [
+          "Una interfaz nueva y más clara: menú a la izquierda con cinco espacios de trabajo, todos los módulos DSP en una lista que se activan y desactivan con un clic, y una cascada 3D más grande.",
+          "A tu gusto: 10 temas (nuevo: Obsidian Reference), botones de metal cepillado o lisos, y una nueva vista Reproduciendo con portada grande.",
+          "Windows «Todo el audio»: frecuencia de muestreo del cable seleccionable y sonido continuo aunque otro programa use el DAC al mismo tiempo.",
+          "En Linux, con frecuencia de muestreo fija también convierte el motor de sobremuestreo elegido, con el mismo volumen."
+        ],
+        "fr": [
+          "Une interface nouvelle et plus claire : menu à gauche avec cinq espaces de travail, tous les modules DSP dans une liste activables d’un clic, et une cascade 3D plus grande.",
+          "À votre goût : 10 thèmes (nouveau : Obsidian Reference), boutons en métal brossé ou plats, et une nouvelle vue Lecture en cours avec grande pochette.",
+          "Windows « Tout l’audio » : fréquence d’échantillonnage du câble au choix, et un son continu même si un autre programme utilise le DAC en même temps.",
+          "Sous Linux, avec une fréquence d’échantillonnage fixe, c’est aussi le moteur de suréchantillonnage choisi qui convertit, au même volume."
+        ],
+        "zh": [
+          "全新、更清晰的界面：左侧菜单包含五个工作区，所有 DSP 模块集中在一个列表中，一键开关，3D 瀑布图更大。",
+          "随心外观：10 种主题（新增 Obsidian Reference），拉丝金属或扁平按钮，全新的“正在播放”视图配大尺寸封面。",
+          "Windows“全部音频”：可选择虚拟线缆采样率；即使其他程序同时使用 DAC，声音也保持连续。",
+          "Linux 上固定采样率时同样由所选升频引擎转换，音量保持一致。"
+        ],
+        "de": [
+          "Eine neue, übersichtlichere Oberfläche: Menü links mit fünf Arbeitsbereichen, alle DSP-Module in einer Liste, per Klick ein- und ausschaltbar, und ein größerer 3D-Wasserfall.",
+          "Ganz nach Geschmack: 10 Themes (neu: Obsidian Reference), gebürstetes Metall oder flache Tasten und eine neue „Läuft gerade“-Ansicht mit großem Cover.",
+          "Windows „Gesamter Ton“: wählbare Abtastrate des Kabels und durchgehender Ton, auch wenn ein anderes Programm den DAC gleichzeitig nutzt.",
+          "Unter Linux wandelt bei fester Abtastrate jetzt ebenfalls die gewählte Upsampling-Engine um – mit gleicher Lautstärke."
+        ],
+        "it": [
+          "Un’interfaccia nuova e più chiara: menu a sinistra con cinque aree di lavoro, tutti i moduli DSP in un elenco attivabili con un clic, e una cascata 3D più grande.",
+          "A tuo gusto: 10 temi (nuovo: Obsidian Reference), pulsanti in metallo spazzolato o piatti, e una nuova vista In riproduzione con copertina grande.",
+          "Windows «Tutto l’audio»: frequenza di campionamento del cavo selezionabile e suono continuo anche quando un altro programma usa il DAC.",
+          "Su Linux, con frequenza di campionamento fissa converte anche il motore di sovracampionamento scelto, allo stesso volume."
+        ],
+        "nl": [
+          "Een nieuwe, overzichtelijkere interface: menu links met vijf werkruimtes, alle DSP-modules in één lijst die je met één klik aan- en uitzet, en een grotere 3D-waterval.",
+          "Naar eigen smaak: 10 thema’s (nieuw: Obsidian Reference), geborsteld metalen of vlakke knoppen en een nieuwe Nu aan het afspelen-weergave met grote hoes.",
+          "Windows ‘Alle audio’: instelbare samplefrequentie van de kabel en doorlopend geluid, ook als een ander programma de DAC tegelijk gebruikt.",
+          "Op Linux zet bij een vaste samplefrequentie nu ook de gekozen upsampling-engine om, met hetzelfde volume."
+        ],
+        "pl": [
+          "Nowy, czytelniejszy interfejs: menu po lewej z pięcioma obszarami roboczymi, wszystkie moduły DSP na jednej liście, włączane jednym kliknięciem, i większy wodospad 3D.",
+          "Według gustu: 10 motywów (nowy: Obsidian Reference), przyciski ze szczotkowanego metalu lub płaskie oraz nowy widok Teraz odtwarzane z dużą okładką.",
+          "Windows „Cały dźwięk”: wybieralna częstotliwość próbkowania kabla i ciągły dźwięk, nawet gdy inny program jednocześnie używa DAC-a.",
+          "W Linuksie przy stałej częstotliwości próbkowania konwertuje teraz również wybrany silnik nadpróbkowania, z tą samą głośnością."
+        ],
+        "ru": [
+          "Новый, более понятный интерфейс: меню слева с пятью рабочими областями, все DSP-модули в одном списке, включаются и выключаются одним щелчком, и более крупный 3D-водопад.",
+          "Внешний вид по вкусу: 10 тем (новая: Obsidian Reference), кнопки из шлифованного металла или плоские и новый вид «Сейчас играет» с большой обложкой.",
+          "Windows «Весь звук»: выбираемая частота дискретизации кабеля и непрерывный звук, даже если ЦАП одновременно использует другая программа.",
+          "В Linux при фиксированной частоте дискретизации теперь тоже преобразует выбранный движок апсемплинга, с той же громкостью."
+        ],
+        "pt": [
+          "Uma interface nova e mais clara: menu à esquerda com cinco espaços de trabalho, todos os módulos DSP numa lista que você liga e desliga com um clique, e uma cascata 3D maior.",
+          "Do seu jeito: 10 temas (novo: Obsidian Reference), botões de metal escovado ou lisos e uma nova visão Tocando agora com capa grande.",
+          "Windows “Todo o áudio”: taxa de amostragem do cabo selecionável e som contínuo mesmo quando outro programa usa o DAC ao mesmo tempo.",
+          "No Linux, com taxa de amostragem fixa, o motor de sobreamostragem escolhido também faz a conversão, com o mesmo volume."
+        ],
+        "ro": [
+          "O interfață nouă și mai clară: meniu în stânga cu cinci spații de lucru, toate modulele DSP într-o listă, pornite și oprite cu un clic, și o cascadă 3D mai mare.",
+          "După gust: 10 teme (nou: Obsidian Reference), butoane din metal periat sau plate și o nouă vizualizare Se redă acum cu copertă mare.",
+          "Windows „Tot sunetul”: rată de eșantionare a cablului selectabilă și sunet continuu chiar dacă alt program folosește DAC-ul în același timp.",
+          "Pe Linux, la rată de eșantionare fixă convertește acum tot motorul de supraeșantionare ales, la același volum."
+        ],
+        "el": [
+          "Νέο, πιο καθαρό περιβάλλον: μενού αριστερά με πέντε χώρους εργασίας, όλες οι μονάδες DSP σε μία λίστα που ενεργοποιούνται με ένα κλικ, και μεγαλύτερος τρισδιάστατος καταρράκτης.",
+          "Όπως σας αρέσει: 10 θέματα (νέο: Obsidian Reference), κουμπιά από βουρτσισμένο μέταλλο ή επίπεδα, και νέα προβολή «Παίζει τώρα» με μεγάλο εξώφυλλο.",
+          "Windows «Όλος ο ήχος»: επιλέξιμος ρυθμός δειγματοληψίας του καλωδίου και συνεχής ήχος ακόμη κι όταν άλλο πρόγραμμα χρησιμοποιεί ταυτόχρονα τον DAC.",
+          "Στο Linux, με σταθερό ρυθμό δειγματοληψίας, τη μετατροπή κάνει πλέον κι εδώ η επιλεγμένη μηχανή υπερδειγματοληψίας, με την ίδια ένταση."
+        ],
+        "tr": [
+          "Yeni ve daha anlaşılır arayüz: soldaki menüde beş çalışma alanı, tek listede tüm DSP modülleri, tek tıkla açılıp kapanır, ve daha büyük 3D şelale.",
+          "Zevkinize göre: 10 tema (yeni: Obsidian Reference), fırçalanmış metal ya da düz düğmeler ve büyük kapaklı yeni Şimdi çalıyor görünümü.",
+          "Windows “Tüm sesler”: seçilebilir kablo örnekleme hızı ve DAC’ı başka bir program aynı anda kullansa bile kesintisiz ses.",
+          "Linux’ta sabit örnekleme hızında da artık seçtiğiniz yukarı örnekleme motoru dönüştürür, aynı ses düzeyiyle."
+        ],
+        "fi": [
+          "Uusi, selkeämpi käyttöliittymä: vasemmalla valikko viidellä työtilalla, kaikki DSP-moduulit yhdessä luettelossa yhdellä napsautuksella päälle ja pois, ja suurempi 3D-vesiputous.",
+          "Oman maun mukaan: 10 teemaa (uusi: Obsidian Reference), harjattu metalli tai litteät painikkeet ja uusi Nyt soi -näkymä suurella kansikuvalla.",
+          "Windows ”Kaikki ääni”: valittava kaapelin näytetaajuus ja yhtenäinen ääni silloinkin, kun toinen ohjelma käyttää DAC:ia samaan aikaan.",
+          "Linuxissa myös kiinteällä näytetaajuudella muunnoksen tekee nyt valitsemasi ylinäytteistysmoottori, samalla äänenvoimakkuudella."
+        ],
+        "da": [
+          "En ny, mere overskuelig brugerflade: menu til venstre med fem arbejdsområder, alle DSP-moduler i én liste, der slås til og fra med ét klik, og et større 3D-vandfald.",
+          "Efter din smag: 10 temaer (nyt: Obsidian Reference), knapper i børstet metal eller flade, og en ny Spiller nu-visning med stort cover.",
+          "Windows “Al lyd”: valgbar samplefrekvens for kablet og uafbrudt lyd, også når et andet program bruger DAC’en samtidig.",
+          "På Linux konverterer den valgte upsampling-motor nu også ved fast samplefrekvens, med samme lydstyrke."
+        ],
+        "nb": [
+          "Et nytt, mer oversiktlig grensesnitt: meny til venstre med fem arbeidsområder, alle DSP-moduler i én liste som slås av og på med ett klikk, og en større 3D-foss.",
+          "Etter din smak: 10 temaer (nytt: Obsidian Reference), knapper i børstet metall eller flate, og en ny Spilles nå-visning med stort cover.",
+          "Windows «All lyd»: valgbar samplingsfrekvens for kabelen og sammenhengende lyd, også når et annet program bruker DAC-en samtidig.",
+          "På Linux konverterer den valgte oppsamplingsmotoren nå også ved fast samplingsfrekvens, med samme lydstyrke."
+        ],
+        "sv": [
+          "Ett nytt, tydligare gränssnitt: meny till vänster med fem arbetsytor, alla DSP-moduler i en lista som slås på och av med ett klick, och ett större 3D-vattenfall.",
+          "Efter din smak: 10 teman (nytt: Obsidian Reference), knappar i borstad metall eller platta, och en ny Spelas nu-vy med stort omslag.",
+          "Windows ”Allt ljud”: valbar samplingsfrekvens för kabeln och obrutet ljud även när ett annat program använder DAC:n samtidigt.",
+          "På Linux konverterar nu även den valda uppsamplingsmotorn vid fast samplingsfrekvens, med samma volym."
+        ],
+        "he": [
+          "ממשק חדש וברור יותר: תפריט משמאל עם חמישה אזורי עבודה, כל מודולי ה-DSP ברשימה אחת שמפעילים ומכבים בלחיצה אחת, ומפל תלת-ממדי גדול יותר.",
+          "בדיוק לטעמכם: 10 ערכות נושא (חדש: Obsidian Reference), כפתורי מתכת מוברשת או שטוחים, ותצוגת „מתנגן כעת” חדשה עם עטיפה גדולה.",
+          "Windows „כל השמע”: קצב דגימה נבחר לכבל וצליל רציף גם כשתוכנה אחרת משתמשת ב-DAC באותו זמן.",
+          "ב-Linux, גם בקצב דגימה קבוע ההמרה נעשית כעת במנוע הדגימה-העילית שבחרתם, באותה עוצמת קול."
+        ],
+        "ja": [
+          "新しく見やすいインターフェース：左側のメニューに 5 つのワークスペース、すべての DSP モジュールを 1 つのリストにまとめ、ワンクリックでオン／オフ。3D ウォーターフォールも大きくなりました。",
+          "好みに合わせて：10 種類のテーマ（新しい Obsidian Reference）、ヘアライン金属またはフラットなボタン、大きなジャケット表示の新しい「再生中」ビュー。",
+          "Windows「すべての音声」：仮想ケーブルのサンプルレートを選択可能。ほかのプログラムが同時に DAC を使っていても音が途切れません。",
+          "Linux では固定サンプルレートでも、選択したアップサンプリングエンジンが同じ音量で変換します。"
+        ],
+        "ko": [
+          "새롭고 더 깔끔한 인터페이스: 왼쪽 메뉴의 5개 작업 공간, 모든 DSP 모듈을 한 목록에서 한 번의 클릭으로 켜고 끄기, 더 커진 3D 워터폴.",
+          "취향대로: 10가지 테마(새로운 Obsidian Reference), 브러시드 메탈 또는 플랫 버튼, 큰 앨범 아트가 있는 새로운 '지금 재생 중' 보기.",
+          "Windows '모든 오디오': 가상 케이블 샘플레이트 선택, 다른 프로그램이 동시에 DAC를 사용해도 끊기지 않는 소리.",
+          "Linux에서 고정 샘플레이트일 때도 선택한 업샘플링 엔진이 같은 음량으로 변환합니다."
+        ],
+        "cs": [
+          "Nové, přehlednější rozhraní: nabídka vlevo s pěti pracovními oblastmi, všechny moduly DSP v jednom seznamu, zapínané jedním kliknutím, a větší 3D vodopád.",
+          "Podle vašeho vkusu: 10 motivů (nový: Obsidian Reference), tlačítka z broušeného kovu nebo plochá a nové zobrazení Právě hraje s velkým obalem.",
+          "Windows „Veškerý zvuk“: volitelná vzorkovací frekvence kabelu a nepřerušovaný zvuk, i když DAC současně používá jiný program.",
+          "V Linuxu při pevné vzorkovací frekvenci nyní převádí také zvolený převzorkovací engine, se stejnou hlasitostí."
+        ],
+        "uk": [
+          "Новий, зрозуміліший інтерфейс: меню ліворуч із п’ятьма робочими областями, усі DSP-модулі в одному списку, вмикаються одним клацанням, і більший 3D-водоспад.",
+          "На ваш смак: 10 тем (нова: Obsidian Reference), кнопки зі шліфованого металу або пласкі та новий вигляд «Зараз грає» з великою обкладинкою.",
+          "Windows «Увесь звук»: вибір частоти дискретизації кабелю та безперервний звук, навіть коли ЦАП одночасно використовує інша програма.",
+          "У Linux за фіксованої частоти дискретизації тепер також перетворює вибраний рушій апсемплінгу, з тією ж гучністю."
+        ]
+      }
+    },
+    {
       "version": "3.1.0",
       "date": "2026-11-30",
       "notes": {

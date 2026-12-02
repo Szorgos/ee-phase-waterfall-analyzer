@@ -1,3 +1,22 @@
+### Újdonságok (4.0.0)
+
+**Letöltés (4.0.0):**
+- Windows 11: [Aqulify-Setup-4.0.0.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.0/Aqulify-Setup-4.0.0.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.0/Aqulify-Setup-4.0.0.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-4.0.0-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.0/Aqulify-4.0.0-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.0/Aqulify-4.0.0-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-4.0.0.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.0/Aqulify-Linux-4.0.0.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.0/Aqulify-Linux-4.0.0.tar.gz.sha256))
+- Fedora: [aqulify-4.0.0-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.0/aqulify-4.0.0-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_4.0.0-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.0/aqulify_4.0.0-1_amd64.deb) · Arch: [aqulify-4.0.0-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.0/aqulify-4.0.0-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_4.0.0-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.0/aqulify_4.0.0-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.0/aqulify_4.0.0-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-távirányító (Android 8+, változatlan): [Aqulify-Remote-1.6.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-Remote-1.6.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-Remote-1.6.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+- **Új kezelőfelület:** bal oldali menü öt munkaterülettel (Hangzás, Zenetár, Most szól, Eszközök, Beállítások), Alt+1…Alt+5 gyorsbillentyűkkel. A DSP-modulok a Hangzás alatt egy listában vannak, soronként egy kattintásos BE/KI kapcsolóval. Nagyobb, hangsúlyosabb 3D vízesés, rendezett eszköztárak, legördülő sávválasztó az EQ sávszerkesztőjében (Windows, macOS, Linux).
+
+- **Megjelenés ízlés szerint:** 10 téma (új: Obsidian Reference), szálcsiszolt fém vagy sima modern gombok a Beállítások → Általános → Megjelenés alatt. Új Most szól nézet nagy borítóval, a borító színeiből elmosott háttérrel. Minden felirat 23 nyelven, héberül jobbról balra.
+
+- **Windows „Minden hang” – választható kábel-mintavétel és folyamatos hang:** a virtuális kábel mintavétele választható (44,1–192 kHz); az ilyen mintavételű zene átalakítás nélkül jut a DAC-ra. A hang akkor is folyamatos, ha a DAC-ot közben más program (például a böngésző) is használja.
+
+- **Linux és Raspberry Pi – rögzített mintavétel:** felmintavételezéskor a lejátszó a választott motorral alakít a rögzített mintavételre, így a hangerő ugyanaz, mint a többi módban.
+
 ### Újdonságok (3.1.0)
 
 **Letöltés (3.1.0):**
