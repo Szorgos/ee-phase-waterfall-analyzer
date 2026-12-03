@@ -1,6 +1,104 @@
 {
   "versions": [
     {
+      "version": "4.0.1",
+      "date": "2026-12-03",
+      "notes": {
+        "hu": [
+          "Linux: szünet után is azonnal szól a böngésző – Brave-ben (és más böngészőkben) a szüneteltetett videó folytatásakor nem marad el többé a hang, nem kell újratölteni az oldalt.",
+          "Linux: a vízesés frekvenciaskálája nem tűnik el, amikor más nézetből visszatérsz a Hangzás nézetbe."
+        ],
+        "en": [
+          "Linux: browser audio resumes instantly after a pause – in Brave (and other browsers) the sound no longer stays silent when you resume a paused video, no page reload needed.",
+          "Linux: the waterfall's frequency scale no longer disappears when you return to the Sound view from another view."
+        ],
+        "es": [
+          "Linux: el audio del navegador vuelve al instante tras una pausa: en Brave (y otros navegadores) el sonido ya no queda en silencio al reanudar un vídeo pausado, sin necesidad de recargar la página.",
+          "Linux: la escala de frecuencias de la cascada ya no desaparece al volver a la vista Sonido desde otra vista."
+        ],
+        "fr": [
+          "Linux : le son du navigateur reprend immédiatement après une pause – dans Brave (et les autres navigateurs), le son ne reste plus muet à la reprise d’une vidéo en pause, sans recharger la page.",
+          "Linux : l’échelle de fréquences de la cascade ne disparaît plus lorsque vous revenez à la vue Son depuis une autre vue."
+        ],
+        "zh": [
+          "Linux：浏览器暂停后恢复播放时声音立即恢复——在 Brave（及其他浏览器）中继续播放已暂停的视频时不再无声，无需重新加载页面。",
+          "Linux：从其他视图返回“声音”视图时，瀑布图的频率刻度不再消失。"
+        ],
+        "de": [
+          "Linux: Browser-Ton ist nach einer Pause sofort wieder da – in Brave (und anderen Browsern) bleibt der Ton beim Fortsetzen eines pausierten Videos nicht mehr stumm, ein Neuladen der Seite ist nicht nötig.",
+          "Linux: Die Frequenzskala des Wasserfalls verschwindet nicht mehr, wenn Sie aus einer anderen Ansicht zur Klang-Ansicht zurückkehren."
+        ],
+        "it": [
+          "Linux: l’audio del browser riprende subito dopo una pausa – in Brave (e negli altri browser) il suono non resta più muto quando riprendi un video in pausa, senza ricaricare la pagina.",
+          "Linux: la scala delle frequenze della cascata non scompare più quando torni alla vista Suono da un’altra vista."
+        ],
+        "nl": [
+          "Linux: browsergeluid speelt na een pauze direct weer – in Brave (en andere browsers) blijft het geluid niet meer stil wanneer je een gepauzeerde video hervat, de pagina hoeft niet opnieuw te worden geladen.",
+          "Linux: de frequentieschaal van de waterval verdwijnt niet meer wanneer je vanuit een andere weergave terugkeert naar de weergave Geluid."
+        ],
+        "pl": [
+          "Linux: dźwięk przeglądarki wraca natychmiast po pauzie – w Brave (i innych przeglądarkach) dźwięk nie znika już po wznowieniu wstrzymanego filmu, nie trzeba przeładowywać strony.",
+          "Linux: skala częstotliwości wodospadu nie znika już po powrocie do widoku Dźwięk z innego widoku."
+        ],
+        "ru": [
+          "Linux: звук браузера сразу возвращается после паузы — в Brave (и других браузерах) при возобновлении приостановленного видео звук больше не пропадает, перезагружать страницу не нужно.",
+          "Linux: шкала частот водопада больше не исчезает при возврате в режим «Звук» из другого режима."
+        ],
+        "pt": [
+          "Linux: o áudio do navegador volta imediatamente após uma pausa – no Brave (e em outros navegadores) o som não fica mais mudo ao retomar um vídeo pausado, sem precisar recarregar a página.",
+          "Linux: a escala de frequências da cascata não desaparece mais ao voltar para a vista Som a partir de outra vista."
+        ],
+        "ro": [
+          "Linux: sunetul browserului revine imediat după o pauză – în Brave (și în alte browsere) sunetul nu mai rămâne mut la reluarea unui videoclip pus pe pauză, fără reîncărcarea paginii.",
+          "Linux: scala de frecvențe a cascadei nu mai dispare când revii la vizualizarea Sunet dintr-o altă vizualizare."
+        ],
+        "el": [
+          "Linux: ο ήχος του προγράμματος περιήγησης επανέρχεται αμέσως μετά από παύση – στο Brave (και σε άλλα προγράμματα περιήγησης) ο ήχος δεν μένει πλέον σιωπηλός όταν συνεχίζετε ένα βίντεο σε παύση, χωρίς επαναφόρτωση της σελίδας.",
+          "Linux: η κλίμακα συχνοτήτων του καταρράκτη δεν εξαφανίζεται πλέον όταν επιστρέφετε στην προβολή Ήχος από άλλη προβολή."
+        ],
+        "tr": [
+          "Linux: tarayıcı sesi duraklatmadan sonra hemen geri gelir – Brave’de (ve diğer tarayıcılarda) duraklatılmış bir videoya devam ettiğinizde ses artık kesik kalmaz, sayfayı yenilemeniz gerekmez.",
+          "Linux: başka bir görünümden Ses görünümüne döndüğünüzde şelalenin frekans ölçeği artık kaybolmaz."
+        ],
+        "fi": [
+          "Linux: selaimen ääni palaa heti tauon jälkeen – Bravessa (ja muissa selaimissa) ääni ei enää jää mykäksi, kun jatkat keskeytettyä videota, sivua ei tarvitse ladata uudelleen.",
+          "Linux: vesiputouksen taajuusasteikko ei enää katoa, kun palaat toisesta näkymästä Ääni-näkymään."
+        ],
+        "da": [
+          "Linux: browserlyd vender straks tilbage efter en pause – i Brave (og andre browsere) forbliver lyden ikke længere tavs, når du genoptager en sat-på-pause video, og siden skal ikke genindlæses.",
+          "Linux: vandfaldets frekvensskala forsvinder ikke længere, når du vender tilbage til visningen Lyd fra en anden visning."
+        ],
+        "nb": [
+          "Linux: nettleserlyden kommer straks tilbake etter en pause – i Brave (og andre nettlesere) forblir ikke lyden lenger stille når du fortsetter en satt-på-pause video, og siden trenger ikke lastes inn på nytt.",
+          "Linux: fossefallets frekvensskala forsvinner ikke lenger når du går tilbake til Lyd-visningen fra en annen visning."
+        ],
+        "sv": [
+          "Linux: webbläsarljudet kommer tillbaka direkt efter en paus – i Brave (och andra webbläsare) förblir ljudet inte längre tyst när du återupptar en pausad video, sidan behöver inte laddas om.",
+          "Linux: vattenfallets frekvensskala försvinner inte längre när du återvänder till vyn Ljud från en annan vy."
+        ],
+        "he": [
+          "Linux: הצליל מהדפדפן חוזר מיד אחרי השהיה – ב‑Brave (ובדפדפנים אחרים) הצליל כבר לא נשאר מושתק כשממשיכים סרטון מושהה, ואין צורך לטעון מחדש את הדף.",
+          "Linux: סולם התדרים של המפל כבר לא נעלם כשחוזרים לתצוגת צליל מתצוגה אחרת."
+        ],
+        "ja": [
+          "Linux：一時停止後、ブラウザの音がすぐに戻ります。Brave（およびその他のブラウザ）で一時停止した動画を再開しても無音のままになることはなくなり、ページを再読み込みする必要もありません。",
+          "Linux：他のビューから「サウンド」ビューに戻ったときに、ウォーターフォールの周波数目盛りが消えなくなりました。"
+        ],
+        "ko": [
+          "Linux: 일시 정지 후 브라우저 소리가 바로 다시 나옵니다. Brave(및 다른 브라우저)에서 일시 정지한 동영상을 다시 재생해도 더 이상 소리가 나지 않는 일이 없으며, 페이지를 새로 고칠 필요가 없습니다.",
+          "Linux: 다른 보기에서 사운드 보기로 돌아올 때 폭포 그래프의 주파수 눈금이 더 이상 사라지지 않습니다."
+        ],
+        "cs": [
+          "Linux: zvuk prohlížeče se po pauze ihned vrátí – v Brave (a dalších prohlížečích) už zvuk po obnovení pozastaveného videa nezůstane ztlumený a stránku není nutné znovu načítat.",
+          "Linux: frekvenční stupnice vodopádu už nezmizí, když se z jiného zobrazení vrátíte do zobrazení Zvuk."
+        ],
+        "uk": [
+          "Linux: звук браузера одразу повертається після паузи — у Brave (та інших браузерах) під час відновлення призупиненого відео звук більше не зникає, перезавантажувати сторінку не потрібно.",
+          "Linux: шкала частот водоспаду більше не зникає, коли ви повертаєтеся до режиму «Звук» з іншого режиму."
+        ]
+      }
+    },
+    {
       "version": "4.0.0",
       "date": "2026-12-02",
       "notes": {

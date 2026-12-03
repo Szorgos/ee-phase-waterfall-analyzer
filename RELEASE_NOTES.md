@@ -1,3 +1,18 @@
+### Újdonságok (4.0.1)
+
+**Letöltés (4.0.1):**
+- Windows 11: [Aqulify-Setup-4.0.1.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.1/Aqulify-Setup-4.0.1.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.1/Aqulify-Setup-4.0.1.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-4.0.1-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.1/Aqulify-4.0.1-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.1/Aqulify-4.0.1-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-4.0.1.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.1/Aqulify-Linux-4.0.1.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.1/Aqulify-Linux-4.0.1.tar.gz.sha256))
+- Fedora: [aqulify-4.0.1-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.1/aqulify-4.0.1-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_4.0.1-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.1/aqulify_4.0.1-1_amd64.deb) · Arch: [aqulify-4.0.1-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.1/aqulify-4.0.1-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_4.0.1-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.1/aqulify_4.0.1-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.1/aqulify_4.0.1-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-távirányító (Android 8+, változatlan): [Aqulify-Remote-1.6.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-Remote-1.6.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-Remote-1.6.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+- **Linux – a böngésző hangja szünet után is azonnal szól:** Brave-ben (és más böngészőkben) a szüneteltetett videó folytatásakor tartósan elmaradhatott a hang, csak az oldal újratöltése segített. Oka: az Aqulify virtuális eszköze (`aqulify_sink`) üresjáratban felfüggesztette magát (`node.suspend-on-idle`), és a gyors szünet → folytatás után a PipeWire keverője aktív kapcsolat mellett is csak csendet adott tovább. A beállítás kikerült; biztonsági hálóként a motor észleli, ha futó forrás mellett csak üres (csendes) adat érkezik, és ilyenkor újraindítja a bemenetet.
+
+- **Linux – a vízesés frekvenciaskálája megmarad:** más nézetből a Hangzás nézetbe visszatérve a frekvenciaskála nem tűnik el (a WebKitGTK eldobta a rejtett vászon tartalmát; a skála most minden méretezéskor újrarajzolódik).
+
 ### Újdonságok (4.0.0)
 
 **Letöltés (4.0.0):**
