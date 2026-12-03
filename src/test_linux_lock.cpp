@@ -147,6 +147,41 @@ int main() {
               "dupla PipeWire aqulify_sink -> other_running jelzés");
     }
 
+#ifdef AQULIFY_SERVICE_FILE
+    std::printf("[5] Generált systemd felhasználói egységfájl (aqulify.service): rendszerfelhasználók kizárása\n");
+    {
+        std::ifstream svc(AQULIFY_SERVICE_FILE);
+        check(svc.is_open(), "a CMake által generált aqulify.service olvasható");
+        std::string section;
+        bool hasConditionNoSystemInUnit = false;
+        bool hasResolvedExecStart = false;
+        bool hasWantedByDefault = false;
+        std::string line;
+        while (std::getline(svc, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.size() >= 2 && line.front() == '[' && line.back() == ']') {
+                section = line;
+                continue;
+            }
+            if (section == "[Unit]" && line == "ConditionUser=!@system") {
+                hasConditionNoSystemInUnit = true;
+            } else if (section == "[Service]" && line.rfind("ExecStart=", 0) == 0 &&
+                       line.find("@BINDIR@") == std::string::npos &&
+                       line.find("/aqulify-engine") != std::string::npos) {
+                hasResolvedExecStart = true;
+            } else if (section == "[Install]" && line == "WantedBy=default.target") {
+                hasWantedByDefault = true;
+            }
+        }
+        check(hasConditionNoSystemInUnit,
+              "[Unit] szekcióban szerepel a ConditionUser=!@system (bejelentkezőképernyő/rendszerfelhasználó kizárva)");
+        check(hasResolvedExecStart,
+              "[Service] ExecStart feloldva (nincs maradt @BINDIR@ helyőrző)");
+        check(hasWantedByDefault,
+              "[Install] WantedBy=default.target megvan");
+    }
+#endif
+
     std::error_code ec;
     fs::remove_all(dir, ec);
     std::printf("\n%s (%d hiba)\n", fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", fail);

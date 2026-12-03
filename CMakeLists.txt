@@ -627,6 +627,7 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
     # Linux egyetlen-példány zár (flock) és két telepítés felismerése egységtesztje
     add_executable(test_linux_lock src/test_linux_lock.cpp)
     target_include_directories(test_linux_lock PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_definitions(test_linux_lock PRIVATE AQULIFY_SERVICE_FILE="${CMAKE_CURRENT_BINARY_DIR}/aqulify.service")
 
     # Hálózati vevő (shairport-sync gyermekfolyamat): név, kimeneti modul, beállítófájl, felügyelő életciklusa
     add_executable(test_net_receiver src/test_net_receiver.cpp)

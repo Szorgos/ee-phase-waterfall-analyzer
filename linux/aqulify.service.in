@@ -2,6 +2,7 @@
 Description=Aqulify DSP engine (virtual "Aqulify" audio output)
 After=pipewire.service wireplumber.service
 Wants=pipewire.service
+ConditionUser=!@system
 
 [Service]
 ExecStart=@BINDIR@/aqulify-engine
