@@ -1,6 +1,81 @@
 {
   "versions": [
     {
+      "version": "4.0.2",
+      "date": "2026-12-03",
+      "notes": {
+        "hu": [
+          "Linux: a bejelentkezőképernyő rendszerfelhasználói többé nem indítják el az Aqulify motort (ConditionUser=!@system), így bejelentkezés után nem jelenik meg téves „két példány” figyelmeztetés."
+        ],
+        "en": [
+          "Linux: login screen system users no longer start the Aqulify engine (ConditionUser=!@system), preventing false duplicate-instance warnings after login."
+        ],
+        "es": [
+          "Linux: los usuarios del sistema de la pantalla de inicio de sesión ya no inician el motor de Aqulify (ConditionUser=!@system), evitando avisos falsos de instancia duplicada tras iniciar sesión."
+        ],
+        "fr": [
+          "Linux : les utilisateurs système de l’écran de connexion ne lancent plus le moteur Aqulify (ConditionUser=!@system), ce qui évite les faux avertissements de double instance après la connexion."
+        ],
+        "zh": [
+          "Linux：登录界面的系统用户不再启动 Aqulify 引擎（ConditionUser=!@system），避免登录后出现误报的双实例警告。"
+        ],
+        "de": [
+          "Linux: Systembenutzer des Anmeldebildschirms starten die Aqulify-Engine nicht mehr (ConditionUser=!@system), sodass nach der Anmeldung keine falsche Warnung vor einer doppelten Instanz mehr erscheint."
+        ],
+        "it": [
+          "Linux: gli utenti di sistema della schermata di accesso non avviano più il motore Aqulify (ConditionUser=!@system), evitando falsi avvisi di doppia istanza dopo l’accesso."
+        ],
+        "nl": [
+          "Linux: systeemgebruikers van het aanmeldscherm starten de Aqulify-engine niet meer (ConditionUser=!@system), waardoor na het aanmelden geen valse waarschuwing voor een dubbele instantie meer verschijnt."
+        ],
+        "pl": [
+          "Linux: użytkownicy systemowi ekranu logowania nie uruchamiają już silnika Aqulify (ConditionUser=!@system), dzięki czemu po zalogowaniu nie pojawia się fałszywe ostrzeżenie o podwójnej instancji."
+        ],
+        "ru": [
+          "Linux: системные учётные записи экрана входа больше не запускают движок Aqulify (ConditionUser=!@system), поэтому после входа больше не появляется ложное предупреждение о втором экземпляре."
+        ],
+        "pt": [
+          "Linux: os utilizadores de sistema do ecrã de início de sessão já não iniciam o motor Aqulify (ConditionUser=!@system), evitando avisos falsos de instância duplicada após iniciar sessão."
+        ],
+        "ro": [
+          "Linux: utilizatorii de sistem ai ecranului de autentificare nu mai pornesc motorul Aqulify (ConditionUser=!@system), prevenind avertismentele false de instanță dublă după autentificare."
+        ],
+        "el": [
+          "Linux: οι χρήστες συστήματος της οθόνης σύνδεσης δεν ξεκινούν πλέον τη μηχανή Aqulify (ConditionUser=!@system), αποτρέποντας ψευδείς προειδοποιήσεις διπλής εκτέλεσης μετά τη σύνδεση."
+        ],
+        "tr": [
+          "Linux: oturum açma ekranı sistem kullanıcıları artık Aqulify motorunu başlatmıyor (ConditionUser=!@system); böylece oturum açtıktan sonra yanlış çift kopya uyarısı görünmüyor."
+        ],
+        "fi": [
+          "Linux: kirjautumisruudun järjestelmäkäyttäjät eivät enää käynnistä Aqulify-moottoria (ConditionUser=!@system), joten kirjautumisen jälkeen ei näy enää virheellistä varoitusta kahdesta instanssista."
+        ],
+        "da": [
+          "Linux: loginskærmens systembrugere starter ikke længere Aqulify-motoren (ConditionUser=!@system), så der ikke længere vises falske advarsler om dobbelt instans efter login."
+        ],
+        "nb": [
+          "Linux: systembrukere på innloggingsskjermen starter ikke lenger Aqulify-motoren (ConditionUser=!@system), noe som forhindrer falske varsler om dobbel instans etter innlogging."
+        ],
+        "sv": [
+          "Linux: inloggningsskärmens systemanvändare startar inte längre Aqulify-motorn (ConditionUser=!@system), vilket förhindrar falska varningar om dubbla instanser efter inloggning."
+        ],
+        "he": [
+          "Linux: משתמשי המערכת של מסך הכניסה כבר לא מפעילים את מנוע Aqulify (ConditionUser=!@system), וכך נמנעות התרעות שווא על עותק כפול לאחר ההתחברות."
+        ],
+        "ja": [
+          "Linux：ログイン画面のシステムユーザーが Aqulify エンジンを起動しなくなり（ConditionUser=!@system）、ログイン後に誤った重複起動警告が表示されなくなりました。"
+        ],
+        "ko": [
+          "Linux: 로그인 화면의 시스템 사용자가 더 이상 Aqulify 엔진을 시작하지 않으며(ConditionUser=!@system), 로그인 후 잘못된 중복 실행 경고가 표시되지 않습니다."
+        ],
+        "cs": [
+          "Linux: systémoví uživatelé přihlašovací obrazovky už nespouštějí engine Aqulify (ConditionUser=!@system), takže po přihlášení se už nezobrazuje falešné varování o dvojité instanci."
+        ],
+        "uk": [
+          "Linux: системні облікові записи екрана входу більше не запускають рушій Aqulify (ConditionUser=!@system), тому після входу більше не з’являється хибне попередження про другий екземпляр."
+        ]
+      }
+    },
+    {
       "version": "4.0.1",
       "date": "2026-12-03",
       "notes": {

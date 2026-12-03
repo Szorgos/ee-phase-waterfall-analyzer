@@ -1,3 +1,16 @@
+### Újdonságok (4.0.2)
+
+**Letöltés (4.0.2):**
+- Windows 11: [Aqulify-Setup-4.0.2.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.2/Aqulify-Setup-4.0.2.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.2/Aqulify-Setup-4.0.2.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-4.0.2-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.2/Aqulify-4.0.2-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.2/Aqulify-4.0.2-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-4.0.2.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.2/Aqulify-Linux-4.0.2.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.2/Aqulify-Linux-4.0.2.tar.gz.sha256))
+- Fedora: [aqulify-4.0.2-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.2/aqulify-4.0.2-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_4.0.2-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.2/aqulify_4.0.2-1_amd64.deb) · Arch: [aqulify-4.0.2-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.2/aqulify-4.0.2-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_4.0.2-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.2/aqulify_4.0.2-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v4.0.2/aqulify_4.0.2-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-távirányító (Android 8+, változatlan): [Aqulify-Remote-1.6.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-Remote-1.6.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-Remote-1.6.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+- **Linux – nincs téves „két példány” figyelmeztetés bejelentkezés után:** a csomag globálisan engedélyezett felhasználói szolgáltatása (`aqulify.service`) eddig a bejelentkezőképernyő háttér-rendszerfelhasználóinál (`plasmalogin`, `gdm`, `sddm`) is elindította a motort, ami bejelentkezéskor 1–2 másodpercre foglalhatta a 47810-es portot, és a felhasználó példányát a 47811-es tartalékportra kényszerítette. A `[Unit]` szekcióba bekerült a `ConditionUser=!@system` feltétel, így a motor csak rendes felhasználóknál indul el.
+
 ### Újdonságok (4.0.1)
 
 **Letöltés (4.0.1):**
