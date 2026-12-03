@@ -445,6 +445,12 @@ public:
         const std::string group = "aqulify-" + std::to_string(static_cast<long>(getpid()));
 
         // 1. Virtuális kimeneti eszköz (ide szólnak az alkalmazások)
+        // Megjegyzés: a PW_KEY_NODE_SUSPEND_ON_IDLE = "true" szándékosan NINCS beállítva az aqulify_sink-en.
+        // PipeWire 1.6.x alatt gyors link-váltáskor (pl. Brave szünet -> folytatás, vagy keepAlive lekapcsolása
+        // egy új forrás csatlakozásával egy időben) a suspend-on-idle azonnali Suspend/Resume versenyt indít,
+        // amely után az audioadapter/audiomixer aktív forrás-linkek mellett is tartósan SPA_CHUNK_FLAG_EMPTY
+        // csendpuffereket ad (a monitor porton is). A PipeWire 1.0.x DAC-váltáskori formátum-újratárgyalást
+        // az explicit suspendOwnCaptureNode() hívások (createAndConnectPlayback / onResumeTimer) biztosítják.
         struct pw_properties* cprops = pw_properties_new(
             PW_KEY_MEDIA_CLASS, "Audio/Sink",
             PW_KEY_NODE_NAME, sinkName.c_str(),
@@ -452,9 +458,6 @@ public:
             PW_KEY_NODE_VIRTUAL, "true",
             PW_KEY_NODE_GROUP, group.c_str(),
             PW_KEY_NODE_LINK_GROUP, group.c_str(),
-            // PipeWire 1.0.x audioadapter csak Suspend parancsnál nullázza a korábbi formátumot (have_format);
-            // üresjáratban így tisztán újratárgyalja a mintavételt, ha új vagy fix rátájú DAC-ra váltunk.
-            PW_KEY_NODE_SUSPEND_ON_IDLE, "true",
             PW_KEY_AUDIO_CHANNELS, "2",
             SPA_KEY_AUDIO_POSITION, "FL,FR",
             "device.icon-name", "audio-card",
@@ -698,7 +701,7 @@ private:
     int captureMismatchTicks_ = 0;                    // közvetlen módban tartós capture!=playback ráta-eltérés számláló (fő hurok)
     // Beragadt csend őr (közvetlen mód): a valós idejű szálak csak növelik, a fő hurok az ütemenkénti különbséget nézi
     std::atomic<uint32_t> rtCaptureCalls_{0}, rtPlaybackCalls_{0}, rtCopied_{0}, rtMismatchQ_{0}, rtNoInputQ_{0};
-    std::atomic<uint32_t> rtInZeroQ_{0};              // átmásolt, de pontosan nulla bemenet
+    std::atomic<uint32_t> rtInZeroQ_{0};              // átmásolt, SPA_CHUNK_FLAG_EMPTY jelzőjű, pontosan nulla bemenet
     uint32_t wdLastCapture_ = 0, wdLastPlayback_ = 0, wdLastCopied_ = 0, wdLastMismatch_ = 0, wdLastNoInput_ = 0;
     uint32_t wdStuckMismatch_ = 0, wdStuckNoInput_ = 0, wdStuckCapture_ = 0, wdStuckPlayback_ = 0;
     pw_silence_watchdog::SilenceWatchdog silenceWatchdog_;  // csak a fő hurok szála
@@ -919,8 +922,8 @@ private:
         if (!d.attempt) return;
 
         const bool triggerWasReady = playbackTriggerReady_.load(std::memory_order_acquire);
-        // Szünet után a böngésző ~10 s-ig RUNNING állapotban nullát küldhet: ott az 1. kísérlet naplózódik,
-        // a 2–3. (3 s, 7 s) csendben fut; 15 s-tól (4.) ismét naplózunk, mert az már valódi hibára utal
+        // Napló-korlát: ha egy külső kliens szünet alatt mégis SPA_CHUNK_FLAG_EMPTY jelzővel küldene csendet,
+        // csak az 1., majd a 4–8. (15 s+) kísérletek kerülnek a naplóba
         const bool logAttempt = d.attemptNo == 1 || (d.attemptNo >= 4 && d.attemptNo <= 8);
         if (logAttempt) {
             std::cout << "[PipeWire] Beragadt csend (közvetlen mód, " << d.stuckMs << " ms): capture="
@@ -2294,7 +2297,13 @@ private:
                 if (d0->data && d1->data && n > 0) {
                     std::memcpy(outL, SPA_PTROFF(d0->data, off0, float), n * sizeof(float));
                     std::memcpy(outR, SPA_PTROFF(d1->data, off1, float), n * sizeof(float));
-                    if (self->noteInput(outL, outR, n) == 0.0f) self->rtInZeroQ_.fetch_add(1, std::memory_order_relaxed);
+                    // Valódi szüneteltetett böngésző (Brave ~10 s-ig) flags=0 mellett küld 0.0f mintákat;
+                    // beragadt audioadapter/audiomixer viszont SPA_CHUNK_FLAG_EMPTY (0x2) jelzővel ad csendet.
+                    const bool emptyChunk = (d0->chunk->flags & SPA_CHUNK_FLAG_EMPTY) != 0 &&
+                                            (d1->chunk->flags & SPA_CHUNK_FLAG_EMPTY) != 0;
+                    if (self->noteInput(outL, outR, n) == 0.0f && emptyChunk) {
+                        self->rtInZeroQ_.fetch_add(1, std::memory_order_relaxed);
+                    }
                 } else {
                     n = 0;
                 }

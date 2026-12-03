@@ -3,17 +3,17 @@
  * @file pw_silence_watchdog.hpp
  * @brief Közvetlen módú „beragadt csend” őr az aqulify_sink -> aqulify_sink_output úton (Linux, PipeWire).
  *
- * Tünet (Brave, szünet -> folytatás): a böngésző portján van jel, a link aktív, a gráf fut, de az aqulify_sink
- * capture pufferei pontosan nullák (vagy az onPlaybackProcess a csend-ágban ragad: ráta-eltérés, hiányzó puffer,
- * elmaradó trigger). Az aqulify_sink felfüggesztése (Suspend) azonnal helyreállítja.
+ * Tünet (Brave, szünet -> folytatás, biztonsági háló): a böngésző portján van jel, a link aktív, a gráf fut, de
+ * az aqulify_sink capture pufferei SPA_CHUNK_FLAG_EMPTY jelzővel pontosan nullák (vagy az onPlaybackProcess a
+ * csend-ágban ragad: ráta-eltérés, hiányzó puffer, elmaradó trigger). Az aqulify_sink felfüggesztése (Suspend)
+ * azonnal helyreállítja.
  *
  * PipeWire-független, determinisztikus szabályok (a fő hurok 250 ms-os időzítője hívja):
  *  - „Beragadt”: közvetlen módban a capture vagy a playback feldolgozás fut (van hívás), és az időablakban
  *    (a) egyetlen bemeneti puffert sem másoltunk át, vagy (b) egy futó (RUNNING) külső stream van az eszközre
- *    kötve, de minden átmásolt bemenet pontosan nulla.
- *  - Javítási kísérletek a beragadás kezdetétől: 1 s, 3 s, 7 s, 15 s, utána 15 s-onként. A (b) eset szünet után
- *    tévesen is teljesülhet (a böngésző még ~2 s-ig nullát küld RUNNING állapotban); ott a Suspend nem hallható.
- *  - Ha valódi (nem nulla) bemenet jut át, egyszer jelzi a helyreállást; ha a forrás leáll, csendben nulláz.
+ *    kötve, de minden átmásolt bemenet SPA_CHUNK_FLAG_EMPTY + pontosan nulla.
+ *  - Javítási kísérletek a beragadás kezdetétől: 1 s, 3 s, 7 s, 15 s, utána 15 s-onként.
+ *  - Ha valódi (nem üres) bemenet jut át, egyszer jelzi a helyreállást; ha a forrás leáll, csendben nulláz.
  *    Álló gráf (nincs hívás) nem nulláz: a saját Suspend után sem indul elölről a kísérletek ütemezése.
  */
 #include <cstdint>
