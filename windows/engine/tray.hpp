@@ -142,6 +142,8 @@ public:
         std::function<std::wstring()> statusText; // tooltip + menü első sora
         std::function<void()> onQuit;      // tálca „Kilépés”, WM_CLOSE, WM_DESTROY: korai rendes-leállás jel
         std::function<void()> onEndSession; // WM_ENDSESSION (Windows leállítás/kijelentkezés): szinkron lezárás
+        std::function<void()> onSuspend;   // WM_POWERBROADCAST / PBT_APMSUSPEND: a gép alvó állapotba lép
+        std::function<void()> onResume;    // PBT_APMRESUMEAUTOMATIC / PBT_APMRESUMESUSPEND: felébredt
     };
 
     explicit TrayApp(Callbacks cb) : cb_(std::move(cb)) {}
@@ -288,6 +290,17 @@ private:
                 return 0;
             case WM_QUERYENDSESSION:
                 return TRUE;
+            case WM_POWERBROADCAST:
+                // Alvás előtt a hangfolyamok leállnak (ne tartsák ébren a gépet); ébredéskor mindkét jelzés jöhet,
+                // a hívott oldal többszöri hívásra is helyesen viselkedik
+                if (wp == PBT_APMSUSPEND) {
+                    if (!suspended_ && cb_.onSuspend) cb_.onSuspend();
+                    suspended_ = true;
+                } else if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND) {
+                    if (suspended_ && cb_.onResume) cb_.onResume();
+                    suspended_ = false;
+                }
+                return TRUE;
             case WM_ENDSESSION:     // Windows leállítás, újraindítás vagy kijelentkezés
                 if (wp) {
                     notifyEndSession();
@@ -330,6 +343,7 @@ private:
     }
 
     Callbacks cb_;
+    bool suspended_ = false;   // PBT_APMSUSPEND jött, az ébredés még nem
     HWND hwnd_ = nullptr;
     HICON icon_ = nullptr;
     UINT taskbarCreated_ = 0;

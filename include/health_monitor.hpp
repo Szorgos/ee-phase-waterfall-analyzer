@@ -6,7 +6,7 @@
  * - Őrszál: 100 ms-onként ellenőrzi a szívveréseket (watchdog.hpp). Ha egy szál a küszöbnél (alap 5 s) tovább nem
  *   jelez, a motor naplójába ír (szál, mióta, utolsó címke), és azonnal frissíti az állapotfájlt. A megfigyelt szálak
  *   zárait nem veszi fel; a motorból csak a neki átadott (setSection) másolatokat olvassa.
- * - Állapotfájl: <diag>/state.json, 2 s-onként és változáskor (átmeneti fájl + átnevezés): verzió, platform,
+ * - Állapotfájl: <diag>/state.json, 10 s-onként és változáskor (átmeneti fájl + átnevezés): verzió, platform,
  *   csomagtípus, szívverések, beragadások, CPU / memória, a motor által átadott részek (lejátszási út, audio_opts,
  *   hangkártyák).
  * - „Rendben leállt” jel: a <diag>/running fájl induláskor létrejön, rendes leálláskor (stopClean) törlődik. Ha
@@ -178,7 +178,9 @@ struct Config {
     fs::path logPath;                // a motor naplója (a jelentés utolsó sorai ebből)
     std::string version, platform, package;
     double thresholdSec = 5.0;       // ennyi szívverés nélküli idő után jelez
-    int writeIntervalMs = 2000;      // az állapotfájl rendszeres írása
+    // Az állapotfájl rendszeres írása. Az elakadás és a változás azonnal íródik; a rendszeres írás csak a futásidőt és a
+    // CPU-t frissíti, ezért elég ritkán (2 s-onként a háttérben is folyamatos lemezírás volt: hibajelentés 2026-12-04)
+    int writeIntervalMs = 10000;
     int checkIntervalMs = 100;       // az őrszál ellenőrzési üteme
     bool enabled = false;            // a felhasználó beállítása (errorReports); alapból ki
     bool crashHandlers = false;      // összeomlás-kezelők (a motorban igen, a tesztekben csak a gyermekfolyamatban)
@@ -237,16 +239,22 @@ public:
     void setSection(const std::string& name, const std::string& json) {
         ee_analyzer::json::Value v;
         const bool ok = ee_analyzer::json::parse(json, v) && v.type == ee_analyzer::json::Value::Type::Object;
+        std::string body = ok ? json : "\"" + report::detail::jsonEsc(json) + "\"";
         std::lock_guard<std::mutex> lk(secMu_);
-        sections_[name] = Section{ ok ? json : "\"" + report::detail::jsonEsc(json) + "\"", aq::wd::nowNs() };
-        dirty_ = true;
+        Section& s = sections_[name];
+        // Azonnali írás csak tényleges változásnál (a motor 2 s-onként ugyanazt is beküldi); a frissesség (updatedNs)
+        // mindig frissül, a következő rendszeres írás azt is kiírja
+        if (s.json != body) dirty_ = true;
+        s.json = std::move(body);
+        s.updatedNs = aq::wd::nowNs();
     }
 
     /** A hangkártyák gyári típusneve és formátumai (szöveg). */
     void setSoundCards(const std::string& text) {
+        std::string t = text.size() > 16384 ? text.substr(0, 16384) : text;
         std::lock_guard<std::mutex> lk(secMu_);
-        soundCards_ = text.size() > 16384 ? text.substr(0, 16384) : text;
-        dirty_ = true;
+        if (soundCards_ != t) dirty_ = true;
+        soundCards_ = std::move(t);
     }
 
     void setEnabled(bool on) {
