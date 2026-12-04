@@ -1661,6 +1661,19 @@ int main(int argc, char** argv) {
         sources.pushParams(current);
         win::saveParamFile(current);
     };
+    // Alvás / ébredés: alvás előtt minden saját hangfolyam (a rendszerhang-híd és a vízesés lehallgatása) leáll, hogy a
+    // Windows elaludhasson és hibernálhasson (powercfg /sleepstudy: „Audio Activity”); ébredés után újraindulnak.
+    // A beépített lejátszó marad: szóló számnál az alvást a felhasználó kérte, a lejátszó a Windowsra bízza.
+    tcb.onSuspend = [&] {
+        std::cout << "[Info] A gép alvó állapotba lép: a rendszerhang-híd és a lehallgatás leáll.\n";
+        winLiveBridge.setSleeping(true);
+        loopback->stop();
+    };
+    tcb.onResume = [&] {
+        std::cout << "[Info] A gép felébredt: a lehallgatás és a rendszerhang-híd újraindul.\n";
+        loopback->start();
+        winLiveBridge.setSleeping(false);
+    };
     win::TrayApp tray(tcb);
     s_tray.store(&tray);
     if (!tray.create(GetModuleHandleW(nullptr))) {

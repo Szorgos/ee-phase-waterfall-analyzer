@@ -224,6 +224,38 @@ static void testWatchdogBasic() {
         }
         fs::remove_all(dir2, ec);
     }
+
+    // Lemezírás csak változáskor (hibajelentés 2026-12-04: 2 s-onkénti írás a háttérben): ugyanaz a részadat újra
+    // beküldve nem írja ki az állapotfájlt, a megváltozott azonnal (a rendszeres írás itt 60 s, nem szól közbe)
+    {
+        const fs::path dir3 = makeTempDir("nochange");
+        aq::wd::Registry reg3;
+        aq::health::Monitor m3;
+        auto c3 = c;
+        c3.dir = dir3.string();
+        c3.logPath = (dir3 / "engine.log").string();
+        c3.registry = &reg3;
+        c3.writeIntervalMs = 60000;
+        const bool started3 = m3.start(c3);
+        CHECK(started3, "a harmadik őrszem elindul");
+        if (started3) {
+            m3.setSection("engine", "{\"path\":\"PCM 44100\"}");
+            m3.setSoundCards("render: teszt");
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            CHECK(contains(readFile(dir3 / "state.json"), "PCM 44100"), "az új részadat azonnal kiíródik");
+            fs::remove(dir3 / "state.json", ec);
+            m3.setSection("engine", "{\"path\":\"PCM 44100\"}");
+            m3.setSoundCards("render: teszt");
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            CHECK(!fs::exists(dir3 / "state.json"), "változatlan részadat: nincs lemezírás");
+            m3.setSection("engine", "{\"path\":\"PCM 96000\"}");
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            CHECK(contains(readFile(dir3 / "state.json"), "PCM 96000"), "megváltozott részadat: azonnal kiíródik");
+            m3.stopClean();
+        }
+        fs::remove_all(dir3, ec);
+    }
+    CHECK(aq::health::Config{}.writeIntervalMs >= 10000, "a rendszeres állapotírás legfeljebb 10 s-onként");
 }
 
 // ------------------------------------------------------------------------------------------------ [2]
@@ -746,6 +778,33 @@ static void testCleanExitPaths() {
         CHECK(quits == 1, "tálca Kilépés (kCmdExit) pontosan egyszer hívja az onQuit-et (%d)", quits);
         CHECK(!IsWindow(h), "tálca Kilépés bezárja az ablakot");
     });
+
+    // 8c. Alvás / ébredés üzenetek a valódi TrayApp ablakon: alvásonként egy leállítás és egy újraindítás
+    {
+        int suspends = 0;
+        int resumes = 0;
+        ee_analyzer::win::TrayApp::Callbacks tcb;
+        tcb.onSuspend = [&] { ++suspends; };
+        tcb.onResume = [&] { ++resumes; };
+        ee_analyzer::win::TrayApp tray(tcb);
+        CHECK(tray.create(GetModuleHandleW(nullptr), L"AqulifyTestTrayPower", false), "alvás-próba: rejtett tálcaablak");
+        if (HWND h = tray.hwnd()) {
+            SendMessageW(h, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0);
+            CHECK(suspends == 0 && resumes == 0, "ébredés-jelzés alvás nélkül nem indít újra semmit (%d)", resumes);
+            const LRESULT r = SendMessageW(h, WM_POWERBROADCAST, PBT_APMSUSPEND, 0);
+            SendMessageW(h, WM_POWERBROADCAST, PBT_APMSUSPEND, 0);
+            CHECK(r == TRUE && suspends == 1 && resumes == 0, "ismételt alvás-jelzés: egy leállítás (%d)", suspends);
+            SendMessageW(h, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0);
+            SendMessageW(h, WM_POWERBROADCAST, PBT_APMRESUMESUSPEND, 0);
+            CHECK(suspends == 1 && resumes == 1, "a két ébredés-jelzés együtt egy újraindítás (%d)", resumes);
+            SendMessageW(h, WM_POWERBROADCAST, PBT_APMSUSPEND, 0);
+            SendMessageW(h, WM_POWERBROADCAST, PBT_APMRESUMESUSPEND, 0);
+            CHECK(suspends == 2 && resumes == 2, "a következő alvás ugyanígy lefut (%d, %d)", suspends, resumes);
+            DestroyWindow(h);
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {}
+        }
+    }
 #endif
 }
 

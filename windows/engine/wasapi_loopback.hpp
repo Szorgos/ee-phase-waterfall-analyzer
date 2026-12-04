@@ -87,6 +87,29 @@ struct CaptureConfig {
     bool operator!=(const CaptureConfig& o) const { return !(*this == o); }
 };
 
+/**
+ * Csend-figyelés (energiatakarékosság). Ez alatti mintaértéket digitális csendnek veszünk (kb. -100 dBFS): a
+ * lejátszó szünetében a programok gyakran nullákat vagy elhanyagolható maradékot küldenek.
+ */
+constexpr float kSoundThreshold = 1e-5f;
+/** A lehallgatás ennyi csend után kérdezi le ritkábban a WASAPI-t (10 ms helyett kSlowPollMs-onként). */
+constexpr std::chrono::milliseconds kSlowPollAfter{15000};
+/** A ritkított lekérdezés üteme; a megosztott rögzítés pufferje 200 ms, így adat nem vész el. */
+constexpr DWORD kSlowPollMs = 100;
+
+/** Van-e hallható minta (kSoundThreshold felett) a sztereó blokkban. NaN nem számít hangnak. */
+inline bool hasSound(const float* lr, size_t samples, float threshold = kSoundThreshold) {
+    if (!lr) return false;
+    for (size_t i = 0; i < samples; ++i)
+        if (lr[i] > threshold || lr[i] < -threshold) return true;
+    return false;
+}
+
+/** Ritkábban kérdezzen-e le a lehallgatás: kizárólagos rögzítésnél soha (kisebb puffer), egyébként tartós csendben. */
+inline bool slowPollNow(bool exclusive, std::chrono::steady_clock::duration silentFor) {
+    return !exclusive && silentFor >= kSlowPollAfter;
+}
+
 class WasapiLoopback {
 public:
     using Ring = StereoTapRing<65536>;
@@ -557,10 +580,11 @@ private:
         std::vector<float> lr;
         auto lastData = std::chrono::steady_clock::now();
         auto lastDeviceCheck = lastData;
+        auto lastSound = lastData;   // utoljára hallható minta: tartós csendben ritkább lekérdezés (kevesebb ébredés)
 
         while (running_) {
             hb.beat("loopback: capture");
-            Sleep(10);
+            Sleep(slowPollNow(exclusive, std::chrono::steady_clock::now() - lastSound) ? kSlowPollMs : 10);
 
             UINT32 packet = 0;
             hr = capture->GetNextPacketSize(&packet);
@@ -585,6 +609,7 @@ private:
                         lr[2 * i] = l;
                         lr[2 * i + 1] = r;
                     }
+                    if (hasSound(lr.data(), lr.size())) lastSound = std::chrono::steady_clock::now();
                 }
                 ring_.writeInterleaved(lr.data(), frames);
                 dispatchFrames(lr.data(), frames, rate);
