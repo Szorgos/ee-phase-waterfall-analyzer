@@ -1,0 +1,442 @@
+/* Aqulify 5.0 – A · Konzol design tokenek és 10 téma (5 család × sötét/világos)
+ * Forrás: _eszkozok/ui5/DESIGN.md (3–4. és 8. pont) + makett/tema-konzol.css
+ */
+
+:root {
+  /* Tipográfia – rendszerbetűkészlet (offline, csomagméret-növekedés nélkül) */
+  --font-ui: "Segoe UI", -apple-system, BlinkMacSystemFont, "Noto Sans", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "SF Mono", ui-monospace, "JetBrains Mono", Consolas, monospace;
+
+  /* Betűméret-skála (DESIGN.md 4.2) */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 13px;
+  --fs-md: 15px;
+  --fs-lg: 18px;
+  --fs-xl: 24px;
+  --lh-tight: 1.25;
+  --lh-base: 1.45;
+
+  /* A · Konzol geometria és ritmus */
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
+  --r-pill: 999px;
+  --stroke: 1px;
+
+  /* Elrendezés (E2 · Inspektor) */
+  --topbar-h: 48px;
+  --playerbar-h: 64px;
+  --inspector-w: 340px;
+  --stage-pad: 16px;
+
+  /* Rétegezés (R1: egységes z-index skála) */
+  --z-base: 1;
+  --z-sticky: 10;
+  --z-drawer: 20;
+  --z-popover: 30;
+  --z-modal: 40;
+  --z-toast: 50;
+
+  /* Árnyékok (sötét alapértelmezés; világos témákban finomítva) */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.42);
+  --shadow-panel: 0 2px 10px rgba(0, 0, 0, 0.32);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55);
+
+  /* Gomb fém réteg (sötét alap) */
+  --metal-top: #2a313b;
+  --metal-mid: #20262e;
+  --metal-bot: #191e25;
+  --metal-hi: rgba(255, 255, 255, 0.14);
+  --metal-lo: rgba(0, 0, 0, 0.42);
+  --metal-sheen: rgba(255, 255, 255, 0.035);
+  --metal-hover-top: #323b47;
+  --metal-hover-bot: #222831;
+}
+
+/* ==========================================================================
+ * 1. OBSIDIAN REFERENCE (Alapértelmezett)
+ * ========================================================================== */
+:root,
+:root[data-theme="obsidian-dark"] {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --surface-0: #0c0f13;
+  --surface-1: #161b22;
+  --surface-2: #1e252f;
+  --surface-3: #27303d;
+  --border: #2a3340;
+  --border-strong: #3e4a5c;
+  --ink: #edf1f6;
+  --ink-muted: #a9b5c6;
+  --ink-subtle: #8b98ab;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-text: #7cb0ff;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(59, 130, 246, 0.18);
+  --accent-ring: rgba(96, 165, 250, 0.45);
+  --ok: #22c55e;
+  --ok-text: #4ade80;
+  --warn: #f59e0b;
+  --warn-text: #fbbf24;
+  --danger: #ef4444;
+  --danger-text: #f87171;
+  --accent-metal-top: #2660d4;
+  --accent-metal-mid: #1e50b5;
+  --accent-metal-bot: #174094;
+}
+
+:root[data-theme="obsidian-light"] {
+  color-scheme: light;
+  --bg: #eff2f6;
+  --surface-0: #e5e9f0;
+  --surface-1: #ffffff;
+  --surface-2: #f5f7fa;
+  --surface-3: #e8edf4;
+  --border: #cbd4e1;
+  --border-strong: #94a3b8;
+  --ink: #111827;
+  --ink-muted: #475569;
+  --ink-subtle: #5b687c;
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-text: #1d4ed8;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(29, 78, 216, 0.12);
+  --accent-ring: rgba(29, 78, 216, 0.35);
+  --ok: #15803d;
+  --ok-text: #15803d;
+  --warn: #b45309;
+  --warn-text: #b45309;
+  --danger: #b91c1c;
+  --danger-text: #b91c1c;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --shadow-md: 0 6px 16px rgba(15, 23, 42, 0.12);
+  --shadow-panel: 0 1px 4px rgba(15, 23, 42, 0.07);
+  --shadow-pop: 0 12px 28px rgba(15, 23, 42, 0.18);
+  --metal-top: #f7f9fc;
+  --metal-mid: #eaedf2;
+  --metal-bot: #dde2ea;
+  --metal-hi: rgba(255, 255, 255, 0.9);
+  --metal-lo: rgba(15, 23, 42, 0.14);
+  --metal-sheen: rgba(15, 23, 42, 0.03);
+  --metal-hover-top: #ffffff;
+  --metal-hover-bot: #e3e8f0;
+  --accent-metal-top: #2563eb;
+  --accent-metal-mid: #1d4ed8;
+  --accent-metal-bot: #1e40af;
+}
+
+/* ==========================================================================
+ * 2. STÚDIÓ KONZOL
+ * ========================================================================== */
+:root[data-theme="studio-dark"] {
+  color-scheme: dark;
+  --bg: #131110;
+  --surface-0: #0f0d0c;
+  --surface-1: #1c1917;
+  --surface-2: #26221f;
+  --surface-3: #322d29;
+  --border: #3a332d;
+  --border-strong: #534941;
+  --ink: #f4efe9;
+  --ink-muted: #bfb4a7;
+  --ink-subtle: #9d9285;
+  --accent: #b45309;
+  --accent-hover: #92400e;
+  --accent-text: #fbbf24;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(245, 158, 11, 0.18);
+  --accent-ring: rgba(251, 191, 36, 0.42);
+  --ok: #22c55e;
+  --ok-text: #4ade80;
+  --warn: #f59e0b;
+  --warn-text: #fbbf24;
+  --danger: #ef4444;
+  --danger-text: #f87171;
+  --metal-top: #322c27;
+  --metal-mid: #27221e;
+  --metal-bot: #1e1a17;
+  --metal-hover-top: #3b342e;
+  --metal-hover-bot: #292420;
+  --accent-metal-top: #a64f09;
+  --accent-metal-mid: #8f4207;
+  --accent-metal-bot: #753505;
+}
+
+:root[data-theme="studio-light"] {
+  color-scheme: light;
+  --bg: #f3efe9;
+  --surface-0: #e9e3da;
+  --surface-1: #fdfbf8;
+  --surface-2: #f6f2ec;
+  --surface-3: #ebe4da;
+  --border: #d5cabd;
+  --border-strong: #a89988;
+  --ink: #1e1915;
+  --ink-muted: #574c41;
+  --ink-subtle: #6b5e51;
+  --accent: #9a4408;
+  --accent-hover: #7c3506;
+  --accent-text: #9a4408;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(154, 68, 8, 0.12);
+  --accent-ring: rgba(154, 68, 8, 0.35);
+  --ok: #15803d;
+  --ok-text: #15803d;
+  --warn: #a16207;
+  --warn-text: #a16207;
+  --danger: #b91c1c;
+  --danger-text: #b91c1c;
+  --shadow-sm: 0 1px 2px rgba(30, 25, 21, 0.08);
+  --shadow-md: 0 6px 16px rgba(30, 25, 21, 0.12);
+  --shadow-panel: 0 1px 4px rgba(30, 25, 21, 0.07);
+  --shadow-pop: 0 12px 28px rgba(30, 25, 21, 0.18);
+  --metal-top: #fbf9f5;
+  --metal-mid: #efe9e0;
+  --metal-bot: #e3dbd0;
+  --metal-hi: rgba(255, 255, 255, 0.9);
+  --metal-lo: rgba(30, 25, 21, 0.14);
+  --metal-sheen: rgba(30, 25, 21, 0.03);
+  --metal-hover-top: #ffffff;
+  --metal-hover-bot: #e8e0d5;
+  --accent-metal-top: #ad4d0a;
+  --accent-metal-mid: #944108;
+  --accent-metal-bot: #7a3506;
+}
+
+/* ==========================================================================
+ * 3. MINIMALISTA PRECÍZIÓ (migrálva a régi rams-* azonosítóból)
+ * ========================================================================== */
+:root[data-theme="precizio-dark"] {
+  color-scheme: dark;
+  --bg: #121314;
+  --surface-0: #0e0f10;
+  --surface-1: #1a1c1e;
+  --surface-2: #232629;
+  --surface-3: #2e3236;
+  --border: #34393e;
+  --border-strong: #4d545b;
+  --ink: #f1f3f4;
+  --ink-muted: #b3b9c0;
+  --ink-subtle: #9299a1;
+  --accent: #c2410c;
+  --accent-hover: #9a3412;
+  --accent-text: #fb923c;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(249, 115, 22, 0.18);
+  --accent-ring: rgba(251, 146, 60, 0.45);
+  --ok: #22c55e;
+  --ok-text: #4ade80;
+  --warn: #eab308;
+  --warn-text: #facc15;
+  --danger: #ef4444;
+  --danger-text: #f87171;
+  --metal-top: #2c2f33;
+  --metal-mid: #232629;
+  --metal-bot: #1a1c1f;
+  --metal-hover-top: #35393e;
+  --metal-hover-bot: #26292d;
+  --accent-metal-top: #c74710;
+  --accent-metal-mid: #ab3b0c;
+  --accent-metal-bot: #8f3109;
+}
+
+:root[data-theme="precizio-light"] {
+  color-scheme: light;
+  --bg: #eeefec;
+  --surface-0: #e4e6e1;
+  --surface-1: #f9faf8;
+  --surface-2: #f1f2ef;
+  --surface-3: #e5e7e2;
+  --border: #c9ccc5;
+  --border-strong: #94998f;
+  --ink: #171918;
+  --ink-muted: #4b504c;
+  --ink-subtle: #5f6560;
+  --accent: #b33b0a;
+  --accent-hover: #912f08;
+  --accent-text: #b33b0a;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(179, 59, 10, 0.12);
+  --accent-ring: rgba(179, 59, 10, 0.35);
+  --ok: #15803d;
+  --ok-text: #15803d;
+  --warn: #a16207;
+  --warn-text: #a16207;
+  --danger: #b91c1c;
+  --danger-text: #b91c1c;
+  --shadow-sm: 0 1px 2px rgba(23, 25, 24, 0.08);
+  --shadow-md: 0 6px 16px rgba(23, 25, 24, 0.12);
+  --shadow-panel: 0 1px 4px rgba(23, 25, 24, 0.07);
+  --shadow-pop: 0 12px 28px rgba(23, 25, 24, 0.18);
+  --metal-top: #f7f8f6;
+  --metal-mid: #eaebe7;
+  --metal-bot: #dedfd9;
+  --metal-hi: rgba(255, 255, 255, 0.9);
+  --metal-lo: rgba(23, 25, 24, 0.14);
+  --metal-sheen: rgba(23, 25, 24, 0.03);
+  --metal-hover-top: #ffffff;
+  --metal-hover-bot: #e3e5df;
+  --accent-metal-top: #c2410c;
+  --accent-metal-mid: #a63609;
+  --accent-metal-bot: #8a2c07;
+}
+
+/* ==========================================================================
+ * 4. JAPÁN HI-FI (Sapphire)
+ * ========================================================================== */
+:root[data-theme="sapphire-dark"] {
+  color-scheme: dark;
+  --bg: #0b111e;
+  --surface-0: #080d17;
+  --surface-1: #121b2d;
+  --surface-2: #19253d;
+  --surface-3: #223250;
+  --border: #253656;
+  --border-strong: #39507c;
+  --ink: #ecf3ff;
+  --ink-muted: #a6bad8;
+  --ink-subtle: #889ec0;
+  --accent: #0270ad;
+  --accent-hover: #035c8f;
+  --accent-text: #56c8ff;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(56, 189, 248, 0.18);
+  --accent-ring: rgba(56, 189, 248, 0.45);
+  --ok: #22c55e;
+  --ok-text: #4ade80;
+  --warn: #f59e0b;
+  --warn-text: #fbbf24;
+  --danger: #ef4444;
+  --danger-text: #f87171;
+  --metal-top: #21304c;
+  --metal-mid: #18243a;
+  --metal-bot: #121b2d;
+  --metal-hover-top: #283a5c;
+  --metal-hover-bot: #1d2b45;
+  --accent-metal-top: #0377b8;
+  --accent-metal-mid: #026399;
+  --accent-metal-bot: #02507c;
+}
+
+:root[data-theme="sapphire-light"] {
+  color-scheme: light;
+  --bg: #edf2f8;
+  --surface-0: #e2eaf4;
+  --surface-1: #ffffff;
+  --surface-2: #f3f7fc;
+  --surface-3: #e5eef8;
+  --border: #c2d2e6;
+  --border-strong: #87a3c7;
+  --ink: #0e1929;
+  --ink-muted: #3f5573;
+  --ink-subtle: #526988;
+  --accent: #036399;
+  --accent-hover: #024f7a;
+  --accent-text: #036399;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(3, 99, 153, 0.12);
+  --accent-ring: rgba(3, 99, 153, 0.35);
+  --ok: #15803d;
+  --ok-text: #15803d;
+  --warn: #b45309;
+  --warn-text: #b45309;
+  --danger: #b91c1c;
+  --danger-text: #b91c1c;
+  --shadow-sm: 0 1px 2px rgba(14, 25, 41, 0.08);
+  --shadow-md: 0 6px 16px rgba(14, 25, 41, 0.12);
+  --shadow-panel: 0 1px 4px rgba(14, 25, 41, 0.07);
+  --shadow-pop: 0 12px 28px rgba(14, 25, 41, 0.18);
+  --metal-top: #f6f9fd;
+  --metal-mid: #e8eff8;
+  --metal-bot: #dae4f1;
+  --metal-hi: rgba(255, 255, 255, 0.9);
+  --metal-lo: rgba(14, 25, 41, 0.14);
+  --metal-sheen: rgba(14, 25, 41, 0.03);
+  --metal-hover-top: #ffffff;
+  --metal-hover-bot: #e0eaf6;
+  --accent-metal-top: #0372b0;
+  --accent-metal-mid: #035f94;
+  --accent-metal-bot: #024d78;
+}
+
+/* ==========================================================================
+ * 5. BRIT MASTERING
+ * ========================================================================== */
+:root[data-theme="british-dark"] {
+  color-scheme: dark;
+  --bg: #0c1411;
+  --surface-0: #09100d;
+  --surface-1: #131f1b;
+  --surface-2: #1b2b25;
+  --surface-3: #243931;
+  --border: #273e35;
+  --border-strong: #3d5e51;
+  --ink: #edf5f1;
+  --ink-muted: #a6beb3;
+  --ink-subtle: #88a296;
+  --accent: #047857;
+  --accent-hover: #065f46;
+  --accent-text: #4ade9a;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(52, 211, 153, 0.18);
+  --accent-ring: rgba(52, 211, 153, 0.45);
+  --ok: #22c55e;
+  --ok-text: #4ade80;
+  --warn: #f59e0b;
+  --warn-text: #fbbf24;
+  --danger: #ef4444;
+  --danger-text: #f87171;
+  --metal-top: #22352e;
+  --metal-mid: #1a2923;
+  --metal-bot: #131f1a;
+  --metal-hover-top: #2a4138;
+  --metal-hover-bot: #1f312a;
+  --accent-metal-top: #05825e;
+  --accent-metal-mid: #046c4e;
+  --accent-metal-bot: #03573f;
+}
+
+:root[data-theme="british-light"] {
+  color-scheme: light;
+  --bg: #edf3f0;
+  --surface-0: #e2ebe6;
+  --surface-1: #ffffff;
+  --surface-2: #f3f8f5;
+  --surface-3: #e5efe9;
+  --border: #c2d6cc;
+  --border-strong: #87ab9a;
+  --ink: #101f19;
+  --ink-muted: #3e594d;
+  --ink-subtle: #516d61;
+  --accent: #046c4e;
+  --accent-hover: #06553e;
+  --accent-text: #046c4e;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(4, 108, 78, 0.12);
+  --accent-ring: rgba(4, 108, 78, 0.35);
+  --ok: #15803d;
+  --ok-text: #15803d;
+  --warn: #b45309;
+  --warn-text: #b45309;
+  --danger: #b91c1c;
+  --danger-text: #b91c1c;
+  --shadow-sm: 0 1px 2px rgba(16, 31, 25, 0.08);
+  --shadow-md: 0 6px 16px rgba(16, 31, 25, 0.12);
+  --shadow-panel: 0 1px 4px rgba(16, 31, 25, 0.07);
+  --shadow-pop: 0 12px 28px rgba(16, 31, 25, 0.18);
+  --metal-top: #f6faf8;
+  --metal-mid: #e8f1ec;
+  --metal-bot: #dae6e0;
+  --metal-hi: rgba(255, 255, 255, 0.9);
+  --metal-lo: rgba(16, 31, 25, 0.14);
+  --metal-sheen: rgba(16, 31, 25, 0.03);
+  --metal-hover-top: #ffffff;
+  --metal-hover-bot: #e0ece6;
+  --accent-metal-top: #057a58;
+  --accent-metal-mid: #04664a;
+  --accent-metal-bot: #03523b;
+}

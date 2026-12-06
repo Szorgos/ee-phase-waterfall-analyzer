@@ -1,0 +1,27 @@
+import type { ReactNode } from "react";
+import type { WorkspaceId } from "@/store/appStore";
+import type { ViewSlots } from "@/types/layout";
+
+export type { ViewSlots };
+
+export interface ShellNavItem {
+  id: WorkspaceId;
+  label: string;
+  shortcut: string;
+  icon: ReactNode;
+}
+
+export interface ShellProps {
+  navItems: readonly ShellNavItem[];
+  activeView: WorkspaceId;
+  onSelectView: (id: WorkspaceId) => void;
+  slots: ViewSlots;
+  topRight: ReactNode;
+  playerBar: ReactNode;
+  inspectorOpen: boolean;
+  onToggleInspector: () => void;
+  onCloseInspector: () => void;
+  inspectorToggleLabel: string;
+  mainNavAriaLabel: string;
+  closeLabel: string;
+}

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="hu" dir="ltr" data-theme="obsidian-dark" data-btn="metal" data-layout="inspektor">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aqulify 5.0</title>
+  <!-- Villanásmentes indulás: téma, gombstílus, elrendezés, nyelv és RTL beállítása az első rajzolás előtt -->
+  <script>
+    (function () {
+      var VALID_THEMES = {
+        "obsidian-dark": 1, "obsidian-light": 1,
+        "studio-dark": 1, "studio-light": 1,
+        "precizio-dark": 1, "precizio-light": 1,
+        "sapphire-dark": 1, "sapphire-light": 1,
+        "british-dark": 1, "british-light": 1
+      };
+      var VALID_LANGS = {
+        hu: 1, en: 1, es: 1, fr: 1, zh: 1, de: 1, it: 1, nl: 1, pl: 1,
+        ru: 1, pt: 1, ro: 1, el: 1, tr: 1, fi: 1, da: 1, nb: 1, sv: 1,
+        he: 1, ja: 1, ko: 1, cs: 1, uk: 1
+      };
+      var root = document.documentElement;
+      try {
+        var rawTheme = localStorage.getItem("aqulify_theme") || "obsidian-dark";
+        if (rawTheme === "rams-dark") {
+          rawTheme = "precizio-dark";
+          localStorage.setItem("aqulify_theme", rawTheme);
+        } else if (rawTheme === "rams-light") {
+          rawTheme = "precizio-light";
+          localStorage.setItem("aqulify_theme", rawTheme);
+        }
+        var resolvedTheme = rawTheme;
+        if (rawTheme === "system") {
+          var prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+          resolvedTheme = prefersLight ? "obsidian-light" : "obsidian-dark";
+        }
+        if (!VALID_THEMES[resolvedTheme]) resolvedTheme = "obsidian-dark";
+        root.setAttribute("data-theme", resolvedTheme);
+
+        var mode = resolvedTheme.endsWith("-light") ? "light" : "dark";
+        if (typeof window.aetherSetTheme === "function") {
+          window.aetherSetTheme(mode);
+        } else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.aetherTheme) {
+          window.webkit.messageHandlers.aetherTheme.postMessage(mode);
+        }
+
+        var rawBtn = localStorage.getItem("aqulify_btn_style");
+        var btnStyle = rawBtn === "flat" ? "flat" : "metal";
+        root.setAttribute("data-btn", btnStyle);
+
+        var rawLayout = localStorage.getItem("aqulify_layout");
+        root.setAttribute("data-layout", rawLayout || "inspektor");
+
+        var rawLang = localStorage.getItem("aqulify_lang");
+        if (!rawLang || !VALID_LANGS[rawLang]) {
+          var navLang = ((navigator.language || "en").split(/[-_]/)[0] || "en").toLowerCase();
+          rawLang = VALID_LANGS[navLang] ? navLang : "en";
+        }
+        root.setAttribute("lang", rawLang);
+        root.setAttribute("dir", rawLang === "he" ? "rtl" : "ltr");
+      } catch (_e) {
+        root.setAttribute("data-theme", "obsidian-dark");
+        root.setAttribute("data-btn", "metal");
+        root.setAttribute("data-layout", "inspektor");
+      }
+    })();
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>

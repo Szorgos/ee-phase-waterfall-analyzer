@@ -10,6 +10,7 @@ on:
       - "src/**"
       - "gui_integrated_system.html"
       - "gui_i18n.js"
+      - "gui5/**"
       - "tests/live/**"
       - "tools/pi/**"
       - "CMakeLists.txt"
@@ -88,6 +89,23 @@ jobs:
 
       - name: Rendszerhangoló teszt (aqulify-tune)
         run: bash tools/pi/test-aqulify-tune.sh
+
+      - name: Fordítások ellenőrzése
+        run: python3 tools/i18n_build.py --check
+
+      - name: 5.0 felület (gui5/dist frissesség és egységtesztek)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: gui5/package-lock.json
+      - name: gui5 ellenőrzés
+        working-directory: gui5
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build:check
 
       - name: Playwright (headless Chromium a felületi tesztekhez)
         run: |

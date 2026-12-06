@@ -1,0 +1,260 @@
+/* E2 · Inspektor keret stílusai (DESIGN.md 2. és 2.1 pont)
+ * RTL-kompatibilis: logikai tulajdonságokkal (border-inline-*, inset-inline-*, padding-inline-*).
+ */
+
+.e2-shell {
+  display: grid;
+  grid-template-rows: var(--topbar-h) minmax(0, 1fr) var(--playerbar-h);
+  height: 100%;
+  width: 100%;
+  background-color: var(--bg);
+  color: var(--ink);
+  overflow: hidden;
+}
+
+.e2-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: var(--topbar-h);
+  padding-inline: 14px;
+  background-color: var(--surface-0);
+  border-bottom: var(--stroke) solid var(--border);
+  z-index: var(--z-sticky);
+  min-width: 0;
+}
+
+.e2-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.e2-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-sm);
+  background-color: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.e2-brand-name {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.e2-beta-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding-inline: 6px;
+  border-radius: var(--r-pill);
+  border: var(--stroke) solid var(--border-strong);
+  background-color: var(--surface-2);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.e2-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.e2-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.e2-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding-inline: 10px;
+  border-radius: var(--r-sm);
+  border: var(--stroke) solid transparent;
+  background-color: transparent;
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.e2-tab:hover {
+  background-color: var(--surface-2);
+  color: var(--ink);
+}
+
+.e2-tab[aria-selected="true"] {
+  background-color: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.e2-tab-kbd {
+  display: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-subtle);
+}
+
+@media (min-width: 1280px) {
+  .e2-tab-kbd {
+    display: inline;
+  }
+}
+
+.e2-topright {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.e2-body {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.e2-stage-col {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.e2-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px var(--stage-pad);
+  background-color: var(--surface-1);
+  border-bottom: var(--stroke) solid var(--border);
+  flex-shrink: 0;
+}
+
+.e2-stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--stage-pad);
+}
+
+.e2-inspector {
+  width: var(--inspector-w);
+  flex: 0 0 var(--inspector-w);
+  min-height: 0;
+  overflow-y: auto;
+  background-color: var(--surface-1);
+  border-inline-start: var(--stroke) solid var(--border);
+  padding: 14px;
+}
+
+.e2-inspector-mobile-btn {
+  display: none;
+}
+
+.e2-inspector-backdrop {
+  display: none;
+}
+
+.e2-inspector-drawer-header {
+  display: none;
+}
+
+/* Keskeny ablak (< 1180px): az inspektor becsúszó fiók (DESIGN.md 2. pont) */
+@media (max-width: 1179px) {
+  .e2-topbar {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+
+  .e2-tab {
+    padding-inline: 8px;
+    gap: 5px;
+  }
+
+  .e2-inspector-mobile-btn {
+    display: inline-flex;
+  }
+
+  .e2-compact-hide {
+    display: none;
+  }
+
+  .e2-inspector {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: var(--z-drawer);
+    box-shadow: var(--shadow-pop);
+    transform: translateX(100%);
+    transition: transform 160ms ease;
+    pointer-events: none;
+    visibility: hidden;
+  }
+
+  :root[dir="rtl"] .e2-inspector {
+    transform: translateX(-100%);
+  }
+
+  .e2-inspector[data-open="true"] {
+    transform: translateX(0);
+    pointer-events: auto;
+    visibility: visible;
+  }
+
+  .e2-inspector-backdrop[data-open="true"] {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: calc(var(--z-drawer) - 1);
+    background-color: rgba(0, 0, 0, 0.45);
+  }
+
+  .e2-inspector-drawer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: var(--stroke) solid var(--border);
+  }
+}
+
+.e2-playerbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: var(--playerbar-h);
+  padding-inline: 16px;
+  background-color: var(--surface-0);
+  border-top: var(--stroke) solid var(--border);
+  z-index: var(--z-sticky);
+  min-width: 0;
+}

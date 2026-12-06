@@ -5,9 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title data-i18n="app.doctitle">Aqulify • Valós Idejű Fázis, Spektrum & 3D Vízesés DSP Analizátor</title>
 <script>
-// Korai modulfa- és gombstílus-beállítás rajzolás előtt (villanásmentes indulás)
+// Korai 5.0 béta-átirányítás, modulfa- és gombstílus-beállítás rajzolás előtt (villanásmentes indulás)
 (function() {
   try {
+    var sp = new URLSearchParams(window.location.search || "");
+    var uiParam = sp.get("ui");
+    if (uiParam === "4") {
+      localStorage.setItem("aqulify_ui_version", "4");
+    } else if (uiParam === "5") {
+      localStorage.setItem("aqulify_ui_version", "5");
+    }
+    if (localStorage.getItem("aqulify_ui_version") === "5") {
+      sp.delete("ui");
+      var q = sp.toString();
+      window.location.replace("./gui5/index.html" + (q ? "?" + q : ""));
+      return;
+    }
     var tc = localStorage.getItem("aqulify_sidebar_tree_collapsed");
     document.documentElement.setAttribute("data-sidebar-tree", tc === "1" ? "collapsed" : "open");
     var bs = localStorage.getItem("aqulify_btn_style");
@@ -8874,6 +8887,13 @@ var qrcode = function() {
                 <option value="metal" data-i18n="pref.btnMetal">Szálcsiszolt fém</option>
                 <option value="flat" data-i18n="pref.btnFlat">Sima modern</option>
               </select>
+            </div>
+            <div id="ui5BetaWrap" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border-subtle, rgba(128,128,128,0.2));">
+              <div class="sink-sec-title" data-i18n="ui5.betaLabel">5.0 felület (béta)</div>
+              <div class="ao-hint" data-i18n="ui5.betaHint">Próbáld ki az új asztali felületet. Bármikor visszaválthatsz a régi felületre.</div>
+              <div style="margin-top:6px;">
+                <button type="button" id="btnSwitchUi5" class="adw-btn" onclick="try{localStorage.setItem('aqulify_ui_version','5');}catch(e){} window.location.replace('./gui5/index.html');" data-i18n="ui5.betaBtn">Átváltás az 5.0 bétára</button>
+              </div>
             </div>
           </div>
 <div id="closePrefWrap" hidden>

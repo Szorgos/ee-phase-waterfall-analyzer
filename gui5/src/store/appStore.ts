@@ -1,0 +1,285 @@
+import { create } from "zustand";
+import {
+  applyLangToDocument,
+  detectInitialLang,
+  isValidLang,
+  type LangCode,
+} from "@/i18n";
+import {
+  applyButtonStyleToDocument,
+  applyLayoutToDocument,
+  applyThemeToDocument,
+  readStoredButtonStyle,
+  readStoredTheme,
+  resolveConcreteTheme,
+  type ButtonStyle,
+  type ConcreteThemeId,
+  type ThemePreference,
+} from "@/theme/themes";
+import type {
+  AudioOptsMessage,
+  ConnectionPhase,
+  EngineStateMessage,
+  EngineStatusMessage,
+  MultiOutMessage,
+  PlayerStatusMessage,
+  ServerMessage,
+  TargetInfo,
+} from "@/ws/protocol";
+
+export type WorkspaceId = "sound" | "library" | "cover" | "tools" | "settings";
+
+const VALID_VIEWS = new Set<string>(["sound", "library", "cover", "tools", "settings"]);
+const STORAGE_VIEW = "aqulify_main_view";
+
+function readInitialView(): WorkspaceId {
+  try {
+    const raw = localStorage.getItem(STORAGE_VIEW);
+    if (raw && VALID_VIEWS.has(raw)) return raw as WorkspaceId;
+  } catch {
+    // Figyelmen kívül hagyható
+  }
+  return "sound";
+}
+
+export interface PlayerSummary {
+  playing: boolean;
+  title: string;
+  artist: string;
+  album: string;
+  position: number;
+  duration: number;
+  volume: number;
+  muted: boolean;
+}
+
+export interface AppState {
+  // Kapcsolat és motor-telemetria
+  connectionPhase: ConnectionPhase;
+  activePort: number | null;
+  engineVersion: string | null;
+  enginePlatform: string | null;
+  sampleRate: number | null;
+  outputRate: number | null;
+  bufferSize: number | null;
+  cpuLoad: number | null;
+  masterBypass: boolean;
+  targets: TargetInfo[];
+  activeTargetId: string;
+  engineState: EngineStateMessage | null;
+  multiout: MultiOutMessage | null;
+  audioOpts: AudioOptsMessage | null;
+  player: PlayerSummary;
+  occluded: boolean;
+
+  // UI beállítások és navigáció
+  activeView: WorkspaceId;
+  layoutId: "inspektor";
+  themePref: ThemePreference;
+  resolvedTheme: ConcreteThemeId;
+  buttonStyle: ButtonStyle;
+  lang: LangCode;
+  inspectorOpen: boolean;
+
+  // Műveletek
+  setConnectionPhase: (phase: ConnectionPhase, port: number | null) => void;
+  ingestServerMessage: (msg: ServerMessage) => void;
+  setActiveView: (view: WorkspaceId) => void;
+  setThemePref: (pref: ThemePreference) => void;
+  refreshSystemTheme: () => void;
+  setButtonStyle: (style: ButtonStyle) => void;
+  setLang: (lang: LangCode, persist?: boolean) => void;
+  setActiveTargetId: (targetId: string) => void;
+  setInspectorOpen: (open: boolean) => void;
+  toggleInspector: () => void;
+  setOccluded: (hidden: boolean) => void;
+}
+
+const initialThemePref = readStoredTheme();
+const initialResolvedTheme = resolveConcreteTheme(initialThemePref);
+const initialButtonStyle = readStoredButtonStyle();
+const initialLang = detectInitialLang();
+
+export const useAppStore = create<AppState>((set, get) => ({
+  connectionPhase: "connecting",
+  activePort: null,
+  engineVersion: null,
+  enginePlatform: null,
+  sampleRate: null,
+  outputRate: null,
+  bufferSize: null,
+  cpuLoad: null,
+  masterBypass: false,
+  targets: [],
+  activeTargetId: "local",
+  engineState: null,
+  multiout: null,
+  audioOpts: null,
+  player: {
+    playing: false,
+    title: "",
+    artist: "",
+    album: "",
+    position: 0,
+    duration: 0,
+    volume: 100,
+    muted: false,
+  },
+  occluded: false,
+
+  activeView: readInitialView(),
+  layoutId: "inspektor",
+  themePref: initialThemePref,
+  resolvedTheme: initialResolvedTheme,
+  buttonStyle: initialButtonStyle,
+  lang: initialLang,
+  inspectorOpen: false,
+
+  setConnectionPhase: (phase, port) => {
+    set((prev) => ({
+      connectionPhase: phase,
+      activePort: port,
+      // Ha lekapcsolódtunk, a régi telemetria-mutatók maradhatnak vagy nullázhatók, de verziót csak újrakapcsolódásig tartunk meg tisztán
+      engineVersion: phase === "disconnected" ? null : prev.engineVersion,
+    }));
+  },
+
+  ingestServerMessage: (msg) => {
+    if (msg.type === "state") {
+      const m = msg as EngineStateMessage;
+      const version =
+        (typeof m.version === "string" && m.version) ||
+        (typeof m.engine_version === "string" && m.engine_version) ||
+        (typeof m.app_version === "string" && m.app_version) ||
+        get().engineVersion;
+      const bypass =
+        typeof m.master_bypass === "boolean"
+          ? m.master_bypass
+          : typeof m.bypass === "boolean"
+            ? m.bypass
+            : get().masterBypass;
+
+      set((prev) => ({
+        engineState: m,
+        engineVersion: version,
+        enginePlatform: typeof m.platform === "string" ? m.platform : prev.enginePlatform,
+        sampleRate: typeof m.sample_rate === "number" ? m.sample_rate : prev.sampleRate,
+        outputRate: typeof m.output_rate === "number" ? m.output_rate : prev.outputRate,
+        masterBypass: bypass,
+      }));
+
+      // Kétirányú nyelv-szinkron: ha a motor nyelvet küld és nincs még eltérő helyi preferencia, átvehetjük
+      if (typeof m.language === "string" && isValidLang(m.language)) {
+        const hasLocalLang = (() => {
+          try {
+            return Boolean(localStorage.getItem("aqulify_lang"));
+          } catch {
+            return false;
+          }
+        })();
+        if (!hasLocalLang && m.language !== get().lang) {
+          applyLangToDocument(m.language, false);
+          set({ lang: m.language });
+        }
+      }
+      return;
+    }
+
+    if (msg.type === "status") {
+      const m = msg as EngineStatusMessage;
+      const version =
+        (typeof m.version === "string" && m.version) ||
+        (typeof m.engine_version === "string" && m.engine_version) ||
+        get().engineVersion;
+      set((prev) => ({
+        engineVersion: version,
+        enginePlatform: typeof m.platform === "string" ? m.platform : prev.enginePlatform,
+        sampleRate: typeof m.sample_rate === "number" ? m.sample_rate : prev.sampleRate,
+        outputRate: typeof m.output_rate === "number" ? m.output_rate : prev.outputRate,
+        bufferSize: typeof m.buffer_size === "number" ? m.buffer_size : prev.bufferSize,
+        cpuLoad: typeof m.cpu_load === "number" ? m.cpu_load : prev.cpuLoad,
+        masterBypass: typeof m.bypass === "boolean" ? m.bypass : prev.masterBypass,
+      }));
+      return;
+    }
+
+    if (msg.type === "targets" && Array.isArray(msg.targets)) {
+      set({ targets: msg.targets as TargetInfo[] });
+      return;
+    }
+
+    if (msg.type === "multiout") {
+      set({ multiout: msg as MultiOutMessage });
+      return;
+    }
+
+    if (msg.type === "audio_opts") {
+      set({ audioOpts: msg as AudioOptsMessage });
+      return;
+    }
+
+    if (msg.type === "player" || msg.type === "player_status" || msg.type === "now_playing") {
+      const m = msg as PlayerStatusMessage;
+      set((prev) => ({
+        player: {
+          playing:
+            typeof m.playing === "boolean"
+              ? m.playing
+              : typeof m.state === "string"
+                ? m.state === "playing"
+                : prev.player.playing,
+          title: typeof m.title === "string" ? m.title : prev.player.title,
+          artist: typeof m.artist === "string" ? m.artist : prev.player.artist,
+          album: typeof m.album === "string" ? m.album : prev.player.album,
+          position: typeof m.position === "number" ? m.position : prev.player.position,
+          duration: typeof m.duration === "number" ? m.duration : prev.player.duration,
+          volume: typeof m.volume === "number" ? m.volume : prev.player.volume,
+          muted: typeof m.muted === "boolean" ? m.muted : prev.player.muted,
+        },
+      }));
+    }
+  },
+
+  setActiveView: (view) => {
+    try {
+      localStorage.setItem(STORAGE_VIEW, view);
+    } catch {
+      // Figyelmen kívül hagyható
+    }
+    set({ activeView: view, inspectorOpen: false });
+  },
+
+  setThemePref: (pref) => {
+    const resolved = applyThemeToDocument(pref, true);
+    set({ themePref: pref, resolvedTheme: resolved });
+  },
+
+  refreshSystemTheme: () => {
+    const pref = get().themePref;
+    if (pref === "system") {
+      const resolved = applyThemeToDocument("system", false);
+      set({ resolvedTheme: resolved });
+    }
+  },
+
+  setButtonStyle: (style) => {
+    applyButtonStyleToDocument(style, true);
+    set({ buttonStyle: style });
+  },
+
+  setLang: (lang, persist = true) => {
+    applyLangToDocument(lang, persist);
+    set({ lang });
+  },
+
+  setActiveTargetId: (targetId) => {
+    set({ activeTargetId: targetId || "local" });
+  },
+
+  setInspectorOpen: (open) => set({ inspectorOpen: open }),
+  toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
+  setOccluded: (hidden) => set({ occluded: hidden }),
+}));
+
+// Induláskor az elrendezés attribútum biztosítása
+applyLayoutToDocument("inspektor", false);

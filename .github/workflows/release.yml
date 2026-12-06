@@ -54,6 +54,20 @@ jobs:
       - name: Fordítások ellenőrzése (i18n/ és az előállított fájlok egyeznek)
         run: python3 tools/i18n_build.py --check
 
+      - name: 5.0 felület ellenőrzése (gui5/dist friss-e, típusok és tesztek)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: gui5/package-lock.json
+      - name: 5.0 felület build:check
+        working-directory: gui5
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build:check
+
       - name: RNNoise modell (az Ubuntu forráscsomagjából, a tárolóban nincs)
         timeout-minutes: 10
         run: |

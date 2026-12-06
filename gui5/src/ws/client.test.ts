@@ -1,0 +1,132 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  AqulifyWsClient,
+  DEFAULT_WS_PORTS,
+  RECONNECT_SCAN_MS,
+  RECONNECT_VERIFIED_MS,
+  VERIFY_TIMEOUT_MS,
+  buildWsUrl,
+  resolveWsPortsFromLocation,
+} from "./client";
+import type { ConnectionPhase, ServerMessage } from "./protocol";
+
+class FakeWebSocket {
+  public readyState = 0; // CONNECTING
+  public sent: string[] = [];
+  public onopen: (() => void) | null = null;
+  public onmessage: ((ev: { data: string }) => void) | null = null;
+  public onerror: (() => void) | null = null;
+  public onclose: (() => void) | null = null;
+  public readonly url: string;
+
+  constructor(url: string) {
+    this.url = url;
+  }
+
+  public triggerOpen(): void {
+    this.readyState = 1; // OPEN
+    this.onopen?.();
+  }
+
+  public triggerMessage(payload: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(payload) });
+  }
+
+  public send(data: string): void {
+    this.sent.push(data);
+  }
+
+  public close(): void {
+    if (this.readyState === 3) return;
+    this.readyState = 3; // CLOSED
+    this.onclose?.();
+  }
+}
+
+describe("AqulifyWsClient protokoll és portpásztázás", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("helyes alap portlistát és ?ws_port felülírást ad", () => {
+    expect(resolveWsPortsFromLocation("")).toEqual([...DEFAULT_WS_PORTS]);
+    expect(resolveWsPortsFromLocation("?ws_port=47899")).toEqual([47899]);
+    expect(resolveWsPortsFromLocation("?ws_port=99")).toEqual([...DEFAULT_WS_PORTS]);
+  });
+
+  it("helyes relay URL-t képez távoli célpont esetén", () => {
+    expect(buildWsUrl(47810, null)).toBe("ws://127.0.0.1:47810");
+    expect(buildWsUrl(47810, "local")).toBe("ws://127.0.0.1:47810");
+    expect(buildWsUrl(47810, "pi-studio")).toBe("ws://127.0.0.1:47810/relay?target=pi-studio");
+  });
+
+  it("csatlakozáskor kézfogást küld és state üzenetre hitelesít", () => {
+    const sockets: FakeWebSocket[] = [];
+    const phases: Array<[ConnectionPhase, number | null]> = [];
+    const messages: ServerMessage[] = [];
+
+    const client = new AqulifyWsClient({
+      ports: [47810, 47811],
+      appVersion: "4.0.2",
+      webSocketFactory: (url) => {
+        const s = new FakeWebSocket(url);
+        sockets.push(s);
+        return s as unknown as WebSocket;
+      },
+      onPhaseChange: (phase, port) => phases.push([phase, port]),
+      onMessage: (msg) => messages.push(msg),
+    });
+
+    client.start();
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0]!.url).toBe("ws://127.0.0.1:47810");
+
+    sockets[0]!.triggerOpen();
+    const sentTypes = sockets[0]!.sent.map((s) => (JSON.parse(s) as { type: string }).type);
+    expect(sentTypes).toEqual(["hello", "targets", "get_multiout", "get_audio_opts"]);
+
+    sockets[0]!.triggerMessage({ type: "state", version: "4.0.2" });
+    expect(phases.at(-1)).toEqual(["connected", 47810]);
+    expect(messages).toHaveLength(1);
+
+    // Hitelesített kapcsolat megszakadása után 3000 ms múlva ugyanarra a portra próbál újra
+    sockets[0]!.close();
+    expect(phases.at(-1)).toEqual(["disconnected", null]);
+    vi.advanceTimersByTime(RECONNECT_VERIFIED_MS - 1);
+    expect(sockets).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1]!.url).toBe("ws://127.0.0.1:47810");
+
+    client.stop();
+  });
+
+  it("2,5 mp verifikációs időtúllépés után 150 ms múlva lép a következő portra", () => {
+    const sockets: FakeWebSocket[] = [];
+    const client = new AqulifyWsClient({
+      ports: [47810, 47811],
+      webSocketFactory: (url) => {
+        const s = new FakeWebSocket(url);
+        sockets.push(s);
+        return s as unknown as WebSocket;
+      },
+    });
+
+    client.start();
+    sockets[0]!.triggerOpen();
+
+    // Nem érkezik state/status/spectrum
+    vi.advanceTimersByTime(VERIFY_TIMEOUT_MS);
+    expect(sockets[0]!.readyState).toBe(3);
+
+    vi.advanceTimersByTime(RECONNECT_SCAN_MS);
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1]!.url).toBe("ws://127.0.0.1:47811");
+
+    client.stop();
+  });
+});

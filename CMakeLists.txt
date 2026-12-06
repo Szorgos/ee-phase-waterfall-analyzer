@@ -397,6 +397,9 @@ if(WIN32)
         endif()
         set(EE_PAYLOAD_SOURCES
             ${CMAKE_CURRENT_SOURCE_DIR}/gui_integrated_system.html
+            ${CMAKE_CURRENT_SOURCE_DIR}/gui5/dist/index.html
+            ${CMAKE_CURRENT_SOURCE_DIR}/gui5/dist/app.js
+            ${CMAKE_CURRENT_SOURCE_DIR}/gui5/dist/app.css
             ${CMAKE_CURRENT_SOURCE_DIR}/autoeq_index.js
             ${CMAKE_CURRENT_SOURCE_DIR}/gui_i18n.js
             ${CMAKE_CURRENT_SOURCE_DIR}/gui_player.js
@@ -414,6 +417,9 @@ if(WIN32)
             COMMAND ${CMAKE_COMMAND} -E copy ${EE_SRC_PLUGIN} ${EE_PAYLOAD_DIR}/plugin.bin
             COMMAND ${CMAKE_COMMAND} -E copy ${EE_SRC_GUIAPP} ${EE_PAYLOAD_DIR}/guiapp.bin
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/gui_integrated_system.html ${EE_PAYLOAD_DIR}/gui.bin
+            COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/gui5/dist/index.html ${EE_PAYLOAD_DIR}/gui5_html.bin
+            COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/gui5/dist/app.js ${EE_PAYLOAD_DIR}/gui5_js.bin
+            COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/gui5/dist/app.css ${EE_PAYLOAD_DIR}/gui5_css.bin
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/autoeq_index.js ${EE_PAYLOAD_DIR}/autoeq.bin
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/gui_i18n.js ${EE_PAYLOAD_DIR}/i18n.bin
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/gui_player.js ${EE_PAYLOAD_DIR}/player.bin
@@ -432,6 +438,9 @@ if(WIN32)
             "FILE_GUIAPP|AqulifyGui.exe\n"
             "FILE_PLUGIN|plugin\\Aqulify.dll\n"
             "FILE_GUI|gui\\gui_integrated_system.html\n"
+            "FILE_GUI5_HTML|gui\\gui5\\index.html\n"
+            "FILE_GUI5_JS|gui\\gui5\\app.js\n"
+            "FILE_GUI5_CSS|gui\\gui5\\app.css\n"
             "FILE_AUTOEQ|gui\\autoeq_index.js\n"
             "FILE_I18N|gui\\gui_i18n.js\n"
             "FILE_PLAYERJS|gui\\gui_player.js\n"
@@ -448,6 +457,9 @@ if(WIN32)
             "FILE_GUIAPP RCDATA \"${EE_PAYLOAD_DIR}/guiapp.bin\"\n"
             "FILE_PLUGIN RCDATA \"${EE_PAYLOAD_DIR}/plugin.bin\"\n"
             "FILE_GUI RCDATA \"${EE_PAYLOAD_DIR}/gui.bin\"\n"
+            "FILE_GUI5_HTML RCDATA \"${EE_PAYLOAD_DIR}/gui5_html.bin\"\n"
+            "FILE_GUI5_JS RCDATA \"${EE_PAYLOAD_DIR}/gui5_js.bin\"\n"
+            "FILE_GUI5_CSS RCDATA \"${EE_PAYLOAD_DIR}/gui5_css.bin\"\n"
             "FILE_AUTOEQ RCDATA \"${EE_PAYLOAD_DIR}/autoeq.bin\"\n"
             "FILE_I18N RCDATA \"${EE_PAYLOAD_DIR}/i18n.bin\"\n"
             "FILE_PLAYERJS RCDATA \"${EE_PAYLOAD_DIR}/player.bin\"\n"
@@ -524,7 +536,9 @@ if(APPLE)
         COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/third_party/soxr/LICENCE
                 $<TARGET_BUNDLE_CONTENT_DIR:Aqulify>/Resources/gui/libsoxr-LICENSE.txt
         COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/third_party/faad2/COPYING
-                $<TARGET_BUNDLE_CONTENT_DIR:Aqulify>/Resources/gui/faad2-COPYING.txt)
+                $<TARGET_BUNDLE_CONTENT_DIR:Aqulify>/Resources/gui/faad2-COPYING.txt
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/gui5/dist
+                $<TARGET_BUNDLE_CONTENT_DIR:Aqulify>/Resources/gui/gui5)
 
     # 2.x: a beépített lejátszó parancssori indítója macOS-en is
     add_executable(aqulify-play src/aqulify_play.cpp)
@@ -670,6 +684,8 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
     endif()
     install(FILES gui_integrated_system.html autoeq_index.js gui_i18n.js gui_player.js import_parser.js windows/third_party/three/three.min.js
             DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui)
+    install(FILES gui5/dist/index.html gui5/dist/app.js gui5/dist/app.css
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui/gui5)
     install(FILES windows/third_party/three/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui RENAME three.js-LICENSE.txt)
     install(FILES third_party/soxr/LICENCE DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui RENAME libsoxr-LICENSE.txt)
 install(FILES third_party/faad2/COPYING DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui RENAME faad2-COPYING.txt)

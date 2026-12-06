@@ -1320,6 +1320,8 @@ install -m 755 build/aqulify-engine "$BIN_DIR/aqulify-engine"
 # 2.x: a beépített lejátszó parancssori indítója (aqulify-play <fájl>)
 if [ -x build/aqulify-play ]; then install -m 755 build/aqulify-play "$BIN_DIR/aqulify-play"; fi
 install -m 644 gui_integrated_system.html autoeq_index.js gui_i18n.js gui_player.js import_parser.js "$GUI_DIR/"
+mkdir -p "$GUI_DIR/gui5"
+install -m 644 gui5/dist/index.html gui5/dist/app.js gui5/dist/app.css "$GUI_DIR/gui5/"
 install -m 644 windows/third_party/three/three.min.js "$GUI_DIR/three.min.js"
 install -m 644 windows/third_party/three/LICENSE "$GUI_DIR/three.js-LICENSE.txt"
 install -m 644 third_party/soxr/LICENCE "$GUI_DIR/libsoxr-LICENSE.txt"

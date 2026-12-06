@@ -1,0 +1,97 @@
+import { useEffect, useMemo } from "react";
+import { Disc3, Library, Settings, SlidersHorizontal, Wrench } from "lucide-react";
+import { PlayerBar } from "@/components/PlayerBar";
+import { TopRightControls } from "@/components/TopRightControls";
+import { translate } from "@/i18n";
+import { InspektorShell } from "@/shell/inspektor/Shell";
+import type { ShellNavItem } from "@/shell/types";
+import { useAppStore, type WorkspaceId } from "@/store/appStore";
+import { buildLibraryViewSlots } from "@/views/LibraryView";
+import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
+import { buildSettingsViewSlots } from "@/views/SettingsView";
+import { buildSoundViewSlots } from "@/views/SoundView";
+import { buildToolsViewSlots } from "@/views/ToolsView";
+import { startEngineSession } from "@/ws/session";
+
+function getSlotsForView(view: WorkspaceId) {
+  switch (view) {
+    case "sound":
+      return buildSoundViewSlots();
+    case "library":
+      return buildLibraryViewSlots();
+    case "cover":
+      return buildNowPlayingViewSlots();
+    case "tools":
+      return buildToolsViewSlots();
+    case "settings":
+      return buildSettingsViewSlots();
+  }
+}
+
+export function App() {
+  const lang = useAppStore((s) => s.lang);
+  const activeView = useAppStore((s) => s.activeView);
+  const setActiveView = useAppStore((s) => s.setActiveView);
+  const inspectorOpen = useAppStore((s) => s.inspectorOpen);
+  const toggleInspector = useAppStore((s) => s.toggleInspector);
+  const setInspectorOpen = useAppStore((s) => s.setInspectorOpen);
+
+  useEffect(() => {
+    return startEngineSession();
+  }, []);
+
+  const navItems: readonly ShellNavItem[] = useMemo(
+    () => [
+      {
+        id: "sound",
+        label: translate(lang, "view.sound"),
+        shortcut: "Alt+1",
+        icon: <SlidersHorizontal size={14} />,
+      },
+      {
+        id: "library",
+        label: translate(lang, "view.library"),
+        shortcut: "Alt+2",
+        icon: <Library size={14} />,
+      },
+      {
+        id: "cover",
+        label: translate(lang, "nav.cover"),
+        shortcut: "Alt+3",
+        icon: <Disc3 size={14} />,
+      },
+      {
+        id: "tools",
+        label: translate(lang, "nav.tools"),
+        shortcut: "Alt+4",
+        icon: <Wrench size={14} />,
+      },
+      {
+        id: "settings",
+        label: translate(lang, "nav.settings"),
+        shortcut: "Alt+5",
+        icon: <Settings size={14} />,
+      },
+    ],
+    [lang]
+  );
+
+  const slots = useMemo(() => getSlotsForView(activeView), [activeView]);
+
+  return (
+    <InspektorShell
+      navItems={navItems}
+      activeView={activeView}
+      onSelectView={setActiveView}
+      slots={slots}
+      topRight={<TopRightControls />}
+      playerBar={<PlayerBar />}
+      inspectorOpen={inspectorOpen}
+      onToggleInspector={toggleInspector}
+      onCloseInspector={() => setInspectorOpen(false)}
+      inspectorToggleLabel={translate(lang, "ui5.inspectorToggle")}
+      mainNavAriaLabel={translate(lang, "nav.mainAria")}
+      closeLabel={translate(lang, "np.close")}
+    />
+  );
+}

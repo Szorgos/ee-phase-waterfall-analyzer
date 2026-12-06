@@ -1,0 +1,151 @@
+import { useEffect } from "react";
+import { PanelRight, X } from "lucide-react";
+import type { ShellProps } from "@/shell/types";
+import "./shell.css";
+
+/**
+ * E2 · Inspektor keret (DESIGN.md 2. és 2.1 pont)
+ * - Felső sáv: márka, 5 munkaterület fül (Alt+1…5), jobb oldali slot
+ * - Középső terület: színpad (+ opcionális eszköztár) és opcionális inspektor
+ * - Alsó lejátszósáv
+ */
+export function InspektorShell({
+  navItems,
+  activeView,
+  onSelectView,
+  slots,
+  topRight,
+  playerBar,
+  inspectorOpen,
+  onToggleInspector,
+  onCloseInspector,
+  inspectorToggleLabel,
+  mainNavAriaLabel,
+  closeLabel,
+}: ShellProps) {
+  const hasInspector = Boolean(slots.inspector);
+
+  // Alt+1…5 munkaterület-váltás és Escape az inspektor fiók bezárásához
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && inspectorOpen) {
+        onCloseInspector();
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        const idx = Number.parseInt(e.key, 10) - 1;
+        if (idx >= 0 && idx < navItems.length) {
+          const item = navItems[idx];
+          if (item) {
+            e.preventDefault();
+            onSelectView(item.id);
+          }
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [navItems, onSelectView, inspectorOpen, onCloseInspector]);
+
+  return (
+    <div className="e2-shell" data-shell="inspektor">
+      <header className="e2-topbar">
+        <div className="e2-brand">
+          <span className="e2-brand-mark" aria-hidden="true">
+            Aq
+          </span>
+          <span className="e2-brand-name">Aqulify</span>
+          <span className="e2-beta-badge">5.0 β</span>
+        </div>
+
+        <nav className="e2-nav" aria-label={mainNavAriaLabel} role="tablist">
+          {navItems.map((item) => {
+            const selected = item.id === activeView;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                id={`tab-${item.id}`}
+                aria-selected={selected}
+                aria-controls={`panel-${item.id}`}
+                className="e2-tab"
+                onClick={() => onSelectView(item.id)}
+              >
+                <span aria-hidden="true">{item.icon}</span>
+                <span>{item.label}</span>
+                <span className="e2-tab-kbd" aria-hidden="true">
+                  {item.shortcut}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="e2-topright">
+          {hasInspector && (
+            <button
+              type="button"
+              className="aq-btn e2-inspector-mobile-btn"
+              onClick={onToggleInspector}
+              aria-expanded={inspectorOpen}
+              aria-controls="e2-inspector-pane"
+            >
+              <PanelRight size={14} aria-hidden="true" />
+              <span>{inspectorToggleLabel}</span>
+            </button>
+          )}
+          {topRight}
+        </div>
+      </header>
+
+      <div className="e2-body">
+        <div className="e2-stage-col">
+          {slots.toolbar && <div className="e2-toolbar">{slots.toolbar}</div>}
+          <main
+            id={`panel-${activeView}`}
+            role="tabpanel"
+            aria-labelledby={`tab-${activeView}`}
+            className="e2-stage"
+          >
+            {slots.stage}
+          </main>
+        </div>
+
+        {hasInspector && (
+          <>
+            <div
+              className="e2-inspector-backdrop"
+              data-open={inspectorOpen ? "true" : "false"}
+              onClick={onCloseInspector}
+              aria-hidden="true"
+            />
+            <aside
+              id="e2-inspector-pane"
+              className="e2-inspector"
+              data-open={inspectorOpen ? "true" : "false"}
+              aria-label={inspectorToggleLabel}
+            >
+              <div className="e2-inspector-drawer-header">
+                <span className="font-mono text-[11px] uppercase tracking-wide text-ink-subtle">
+                  {inspectorToggleLabel}
+                </span>
+                <button
+                  type="button"
+                  className="aq-btn aq-btn-ghost"
+                  onClick={onCloseInspector}
+                  aria-label={closeLabel}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+              {slots.inspector}
+            </aside>
+          </>
+        )}
+      </div>
+
+      <footer className="e2-playerbar">{playerBar}</footer>
+    </div>
+  );
+}

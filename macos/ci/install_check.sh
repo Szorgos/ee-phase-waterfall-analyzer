@@ -95,6 +95,9 @@ exe="$app/Contents/MacOS/$(pl CFBundleExecutable)"
 [ -x "$exe" ] || err "a futtatható fájl hiányzik: $exe"
 [ -f "$app/Contents/Resources/$(pl CFBundleIconFile).icns" ] || err "hiányzik az ikon"
 [ -f "$app/Contents/Resources/gui/gui_integrated_system.html" ] || err "hiányzik a felület (Resources/gui)"
+for f5 in index.html app.js app.css; do
+    [ -f "$app/Contents/Resources/gui/gui5/$f5" ] || err "hiányzik az 5.0 felület fájlja (Resources/gui/gui5/$f5)"
+done
 echo "::endgroup::"
 
 # 5. Bináris fájlok: architektúrák, minimális macOS, függőségek (egy tiszta Macen nincs Homebrew)
