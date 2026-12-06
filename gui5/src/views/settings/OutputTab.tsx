@@ -230,7 +230,7 @@ export function OutputTab({ readOnly }: { readOnly: boolean }) {
             />
           </label>
 
-          {netRecvState?.state && (
+          {opts.netRecv && netRecvState?.state && netRecvState.state !== "stopped" && (
             <div className="text-[11px] text-ink-muted font-mono">
               {netRecvState.state === "running"
                 ? t("ao.netRecvRunning", { name: opts.netRecvName || "Aqulify" })

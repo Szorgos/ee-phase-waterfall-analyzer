@@ -261,7 +261,9 @@
   background-color: var(--surface-2);
 }
 
-.aq-seg > button[aria-pressed="true"] {
+.aq-seg > button[aria-pressed="true"],
+.aq-seg > button[aria-selected="true"],
+.aq-seg > button[data-active="true"] {
   background-color: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);

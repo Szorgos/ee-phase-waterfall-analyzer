@@ -167,9 +167,9 @@ export function TopRightControls() {
 
       {/* F-007: Vezérelt gép választó */}
       <label className="flex items-center gap-1" aria-label={t("ui5.targetLabel")}>
-        <Radio size={13} className="text-ink-muted shrink-0 e2-compact-hide" aria-hidden="true" />
+        <Radio size={13} className="text-ink-muted shrink-0 e2-classic-long" aria-hidden="true" />
         <select
-          className="aq-select h-[30px] max-w-[140px] text-[12px]"
+          className="aq-select h-[30px] max-w-[116px] text-[12px]"
           value={activeTargetId}
           onChange={(e) => handleTargetChange(e.target.value)}
           aria-label={t("ui5.targetLabel")}
@@ -220,8 +220,8 @@ export function TopRightControls() {
         data-testid="btn-back-to-classic"
       >
         <ArrowLeft size={14} aria-hidden="true" />
-        <span className="e2-compact-hide">{t("ui5.backToClassic")}</span>
-        <span className="hidden max-[1179px]:inline font-mono">4.0</span>
+        <span className="e2-classic-long">{t("ui5.backToClassic")}</span>
+        <span className="e2-classic-short font-mono">4.0</span>
       </button>
     </div>
   );

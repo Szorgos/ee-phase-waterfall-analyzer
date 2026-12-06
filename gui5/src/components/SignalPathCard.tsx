@@ -146,7 +146,7 @@ export function SignalPathCard({ compact = false }: { compact?: boolean }) {
           </div>
         </div>
 
-        <ArrowRight size={13} className="text-ink-subtle hidden md:block shrink-0" aria-hidden="true" />
+        <ArrowRight size={13} className="text-ink-subtle hidden md:block shrink-0 rtl:rotate-180" aria-hidden="true" />
 
         <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-sm bg-surface-0 border border-border min-w-0">
           <Cpu size={13} className="text-accent shrink-0" aria-hidden="true" />
@@ -156,7 +156,7 @@ export function SignalPathCard({ compact = false }: { compact?: boolean }) {
           </div>
         </div>
 
-        <ArrowRight size={13} className="text-ink-subtle hidden md:block shrink-0" aria-hidden="true" />
+        <ArrowRight size={13} className="text-ink-subtle hidden md:block shrink-0 rtl:rotate-180" aria-hidden="true" />
 
         <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-sm bg-surface-0 border border-border min-w-0">
           <Speaker size={13} className="text-ink-muted shrink-0" aria-hidden="true" />

@@ -128,9 +128,34 @@
   color: var(--ink-subtle);
 }
 
-@media (min-width: 1280px) {
+@media (min-width: 1520px) {
   .e2-tab-kbd {
     display: inline;
+  }
+}
+
+/* 1460px alatt a felső sávban a tömör vissza-gomb és ikonok hagynak helyet mind az 5 fülnek */
+.e2-classic-short {
+  display: none;
+}
+
+@media (max-width: 1460px) {
+  .e2-classic-long {
+    display: none;
+  }
+
+  .e2-classic-short {
+    display: inline;
+  }
+
+  .e2-topbar {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+
+  .e2-tab {
+    padding-inline: 8px;
+    gap: 5px;
   }
 }
 

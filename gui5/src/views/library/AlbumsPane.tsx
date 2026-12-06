@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Disc3,
@@ -48,15 +48,21 @@ export function AlbumsPane() {
   const showToast = useSystemStore((s) => s.showToast);
 
   const [addTarget, setAddTarget] = useState<AddToListTarget | null>(null);
+  const initialRequestedRef = useRef(false);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
-  // Első oldal betöltése csatlakozáskor
+  // Első oldal betöltése csatlakozáskor (pontosan egyszer, üres zenetárnál ne ismételje végtelenítve)
   useEffect(() => {
-    if (connected && albums.length === 0 && !albumsLoading && albumsTotal === 0) {
+    if (!connected) {
+      initialRequestedRef.current = false;
+      return;
+    }
+    if (!initialRequestedRef.current && albums.length === 0 && !albumsLoading) {
+      initialRequestedRef.current = true;
       loadAlbums(0, false);
     }
-  }, [connected, albums.length, albumsLoading, albumsTotal, loadAlbums]);
+  }, [connected, albums.length, albumsLoading, loadAlbums]);
 
   // Borítóképek lusta lekérése a megjelenített albumokhoz (store korlátozza max 4 párhuzamosra)
   useEffect(() => {
