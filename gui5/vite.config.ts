@@ -71,6 +71,9 @@ export default defineConfig({
     emptyOutDir: true,
     cssCodeSplit: false,
     sourcemap: false,
+    commonjsOptions: {
+      include: [/third_party[/\\]qrcode-generator/, /node_modules/],
+    },
     // Modern desktop WebView célok (Chromium WebView2, WKWebView macOS 14+, WebKitGTK 2.42+)
     target: ["es2020", "safari16", "chrome114"],
     rollupOptions: {
