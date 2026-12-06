@@ -1,0 +1,171 @@
+import { ArrowRight, CheckCircle2, Cpu, Radio, Speaker } from "lucide-react";
+import { translate } from "@/i18n";
+import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
+import { usePlayerStore } from "@/store/playerStore";
+import { useSystemStore } from "@/store/systemStore";
+import type { DspModuleId } from "@/ws/protocol";
+
+const DSP_MODULE_KEYS: readonly DspModuleId[] = [
+  "eq",
+  "convolver",
+  "loudness",
+  "magic",
+  "crossfeed",
+  "stereo",
+  "bass",
+  "mono",
+  "autogain",
+  "limiter",
+  "outstage",
+];
+
+function fmtRate(hz?: number | null): string {
+  if (!hz || hz <= 0) return "";
+  const k = hz / 1000;
+  return `${k % 1 === 0 ? k.toFixed(0) : k.toFixed(1)} kHz`;
+}
+
+/**
+ * Aktív jelút kártya (F-005, F-050):
+ * Forrás → DSP (aktív modulok / motor által igazolt Bitpontos / DSP ki) → Kimenet + aktív profil.
+ * Szabály: Bitpontos jelzés CSAK a motor `path.transparent === true` jelentése alapján jelenik meg.
+ */
+export function SignalPathCard({ compact = false }: { compact?: boolean }) {
+  const lang = useAppStore((s) => s.lang);
+  const phase = useAppStore((s) => s.connectionPhase);
+  const sampleRate = useAppStore((s) => s.sampleRate);
+  const outputRate = useAppStore((s) => s.outputRate);
+  const masterBypass = useAppStore((s) => s.masterBypass);
+
+  const modules = useDspStore((s) => s.modules);
+  const activePreset = useDspStore((s) => s.presetsDoc.active);
+  const currentSink = useDspStore((s) => s.currentSink);
+  const outputSinks = useDspStore((s) => s.outputSinks);
+
+  const media = usePlayerStore((s) => s.media);
+  const lastStatus = useSystemStore((s) => s.lastStatus);
+
+  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+
+  const activeModules = DSP_MODULE_KEYS.filter((id) => modules[id]);
+  const path = lastStatus?.path;
+  const dopInfo = path?.dop && typeof path.dop === "object" ? path.dop : null;
+  const dopActive = path?.dop === true || Boolean(dopInfo?.active);
+  const asioInfo = path?.asio;
+  const exclInfo = path?.exclusive && typeof path.exclusive === "object" ? path.exclusive : null;
+  const exclActive = path?.exclusive === true || Boolean(exclInfo?.active);
+
+  // Bitpontos állapot kizárólag a motor jelentéséből
+  const isBitperfect = Boolean(path?.transparent === true);
+
+  // Forrás leírás
+  const srcParts: string[] = [];
+  if (media.available && media.app) srcParts.push(media.app);
+  else if (lastStatus?.source) srcParts.push(lastStatus.source);
+  else srcParts.push(t("engine.src"));
+
+  if (media.fmt?.dsd) {
+    srcParts.push(`DSD${media.fmt.dsd}`);
+  } else {
+    const srcRate = path?.player?.srcRate ?? media.fmt?.rate ?? sampleRate ?? lastStatus?.sr;
+    const rateStr = fmtRate(srcRate);
+    if (rateStr) srcParts.push(rateStr);
+  }
+  const sourceText = srcParts.join(" · ");
+
+  // DSP leírás
+  let dspText: string;
+  if (dopActive && dopInfo?.native) {
+    dspText = t("ao.asioDsdNative");
+  } else if (isBitperfect) {
+    dspText = t("sig.bitperfect");
+  } else if (masterBypass) {
+    dspText = t("sig.dspOff");
+  } else if (activeModules.length > 0) {
+    dspText = t("sig.activeMods", { n: activeModules.length });
+  } else {
+    dspText = t("sig.noActiveDsp");
+  }
+
+  // Kimenet leírás
+  const sinkObj = outputSinks.find((s) => s.name === currentSink);
+  const outName =
+    asioInfo?.active && asioInfo.driver
+      ? `ASIO: ${asioInfo.driver}`
+      : sinkObj?.label || sinkObj?.desc || lastStatus?.device || currentSink || t("sink.systemDefault");
+  const outRateStr = fmtRate(outputRate ?? path?.rate ?? lastStatus?.sr);
+  const outTags: string[] = [outName];
+  if (exclActive && !asioInfo?.active) outTags.push("Exclusive");
+  if (dopActive) outTags.push(dopInfo?.native ? "DSD" : "DoP");
+  if (outRateStr) outTags.push(outRateStr);
+  const outputText = outTags.join(" · ");
+
+  return (
+    <section
+      className={`rounded-md border border-border bg-surface-1 ${compact ? "p-2.5" : "p-3.5"}`}
+      aria-label={t("sig.pathAria")}
+      data-testid="signal-path-card"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-mono uppercase tracking-wide text-ink-subtle">
+            {t("sig.title")}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-[10px] font-mono border ${
+              phase === "connected"
+                ? isBitperfect
+                  ? "border-ok/60 bg-ok/15 text-ink"
+                  : "border-border bg-surface-2 text-ink-muted"
+                : "border-danger/60 bg-danger/15 text-ink"
+            }`}
+          >
+            {isBitperfect && <CheckCircle2 size={10} className="text-ok" aria-hidden="true" />}
+            {phase === "connected"
+              ? isBitperfect
+                ? t("sig.bitperfect")
+                : t("sig.live")
+              : t("sig.offline")}
+          </span>
+        </div>
+
+        {activePreset && (
+          <span className="text-[11px] text-ink-muted truncate max-w-[240px]">
+            {t("sig.presetPrefix", { name: activePreset })}
+          </span>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-2 text-[12px]">
+        <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-sm bg-surface-0 border border-border min-w-0">
+          <Radio size={13} className="text-ink-muted shrink-0" aria-hidden="true" />
+          <div className="min-w-0">
+            <div className="text-[10px] uppercase text-ink-subtle font-mono">{t("sig.source")}</div>
+            <div className="text-ink truncate font-mono text-[11px]">{sourceText}</div>
+          </div>
+        </div>
+
+        <ArrowRight size={13} className="text-ink-subtle hidden md:block shrink-0" aria-hidden="true" />
+
+        <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-sm bg-surface-0 border border-border min-w-0">
+          <Cpu size={13} className="text-accent shrink-0" aria-hidden="true" />
+          <div className="min-w-0">
+            <div className="text-[10px] uppercase text-ink-subtle font-mono">{t("sig.dsp")}</div>
+            <div className="text-ink truncate font-mono text-[11px]">{dspText}</div>
+          </div>
+        </div>
+
+        <ArrowRight size={13} className="text-ink-subtle hidden md:block shrink-0" aria-hidden="true" />
+
+        <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-sm bg-surface-0 border border-border min-w-0">
+          <Speaker size={13} className="text-ink-muted shrink-0" aria-hidden="true" />
+          <div className="min-w-0">
+            <div className="text-[10px] uppercase text-ink-subtle font-mono">{t("sig.output")}</div>
+            <div className="text-ink truncate font-mono text-[11px]">{outputText}</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

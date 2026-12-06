@@ -1,4 +1,6 @@
+import { QueuePanel } from "@/components/QueuePanel";
 import { useDspStore } from "@/store/dspStore";
+import { usePlayerStore } from "@/store/playerStore";
 import type { ViewSlots } from "@/types/layout";
 import { DspChainInspector } from "./sound/DspChainInspector";
 import { EqHeaderControls } from "./sound/EqHeaderControls";
@@ -90,6 +92,17 @@ function SelectedModulePanel() {
 }
 
 function SoundInspector() {
+  const queuePanelInSound = usePlayerStore((s) => s.queuePanelInSound);
+
+  if (queuePanelInSound) {
+    return (
+      <div className="flex flex-col flex-1 min-h-0">
+        <QueuePanel showBackToChain />
+        <WayEqDialog />
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-3">
       <div className="shrink-0 max-h-[42%] overflow-y-auto pe-1">

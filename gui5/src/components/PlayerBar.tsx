@@ -1,128 +1,444 @@
-import { Disc3, Pause, Play, SkipBack, SkipForward, Square, Volume2, VolumeX } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  Disc3,
+  ListMusic,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Square,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { sendEngineMessage } from "@/ws/session";
+import { usePlayerStore } from "@/store/playerStore";
 
-function formatTime(sec: number): string {
+export function formatDuration(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return "0:00";
   const total = Math.floor(sec);
-  const m = Math.floor(total / 60);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
   const s = total % 60;
+  if (h > 0) {
+    return `${h}:${m < 10 ? "0" : ""}${m}:${s < 10 ? "0" : ""}${s}`;
+  }
   return `${m}:${s < 10 ? "0" : ""}${s}`;
 }
 
+export function formatMediaFmt(fmt: { rate?: number; bits?: number; dsd?: number } | null): string | null {
+  if (!fmt) return null;
+  if (fmt.dsd && fmt.dsd > 0) return `DSD${fmt.dsd}`;
+  const parts: string[] = [];
+  if (fmt.bits && fmt.bits > 0) parts.push(`${fmt.bits} bit`);
+  if (fmt.rate && fmt.rate > 0) {
+    const khz = fmt.rate / 1000;
+    parts.push(`${khz % 1 === 0 ? khz.toFixed(0) : khz.toFixed(1)} kHz`);
+  }
+  return parts.length > 0 ? parts.join(" / ") : null;
+}
+
 /**
- * Fix alsó lejátszósáv (DESIGN.md 2. pont, 64px).
- * A valódi `media` WS-protokollt használja (gui_player.js L859–904).
- * A sor, tekerő, hangerőcsúszka és borító a 3b szeletben bővül; hatástalan gomb nincs.
+ * Fix alsó lejátszósáv (F-046, F-047, F-048, DESIGN.md 2. pont, 64px).
+ * - Bal: kattintható borító → Most szól, cím/előadó, formátumcímke / LIVE jelvény
+ * - Közép: szállításvezérlők, keverés/ismétlés, sor gomb (F-048), interaktív tekerősáv (R5)
+ * - Jobb: némítás + hangerőcsúszka (60 ms throttle + görgő ±2%)
  */
 export function PlayerBar() {
   const lang = useAppStore((s) => s.lang);
   const connected = useAppStore((s) => s.connectionPhase === "connected");
-  const player = useAppStore((s) => s.player);
+  const activeView = useAppStore((s) => s.activeView);
+  const setActiveView = useAppStore((s) => s.setActiveView);
+  const setInspectorOpen = useAppStore((s) => s.setInspectorOpen);
+  const occluded = useAppStore((s) => s.occluded);
 
-  const t = (key: string) => translate(lang, key);
-  const hasMedia = connected && player.available;
-  const hasTrack = player.available && Boolean(player.title);
-  const isExternal = Boolean(player.app) && player.app !== "Aqulify";
+  const media = usePlayerStore((s) => s.media);
+  const mediaArtUrl = usePlayerStore((s) => s.mediaArtUrl);
+  const artCache = usePlayerStore((s) => s.artCache);
+  const volumeAvailable = usePlayerStore((s) => s.volumeAvailable);
+  const volumeLevel = usePlayerStore((s) => s.volumeLevel);
+  const volumeMuted = usePlayerStore((s) => s.volumeMuted);
+  const queueRepeat = usePlayerStore((s) => s.queueRepeat);
+  const queueShuffle = usePlayerStore((s) => s.queueShuffle);
+  const queueCount = usePlayerStore((s) => s.queueCount);
+  const queueIndex = usePlayerStore((s) => s.queueIndex);
+  const queuePanelInSound = usePlayerStore((s) => s.queuePanelInSound);
 
+  const togglePlay = usePlayerStore((s) => s.togglePlay);
+  const mediaAction = usePlayerStore((s) => s.mediaAction);
+  const seekTo = usePlayerStore((s) => s.seekTo);
+  const setVolumeLevel = usePlayerStore((s) => s.setVolumeLevel);
+  const toggleMute = usePlayerStore((s) => s.toggleMute);
+  const cycleRepeat = usePlayerStore((s) => s.cycleRepeat);
+  const toggleShuffle = usePlayerStore((s) => s.toggleShuffle);
+  const queueJump = usePlayerStore((s) => s.queueJump);
+  const setQueuePanelInSound = usePlayerStore((s) => s.setQueuePanelInSound);
+
+  const [displayPos, setDisplayPos] = useState(media.position);
+  const [seekingPos, setSeekingPos] = useState<number | null>(null);
+  const [dragVolPct, setDragVolPct] = useState<number | null>(null);
+  const volThrottleRef = useRef<number>(0);
+  const volTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (volTimerRef.current) clearTimeout(volTimerRef.current);
+    };
+  }, []);
+
+  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+
+  // R5: 250 ms sima időmérő kizárólag lejátszás közben, látható és nem takart ablakban
+  useEffect(() => {
+    setDisplayPos(media.position);
+    if (!media.playing || media.live || occluded || media.duration <= 0) {
+      return;
+    }
+    const tick = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      const elapsed = Math.max(0, (Date.now() - media.positionAtMs) / 1000);
+      setDisplayPos(Math.min(media.duration, media.position + elapsed));
+    };
+    tick();
+    const id = window.setInterval(tick, 250);
+    return () => window.clearInterval(id);
+  }, [media.playing, media.live, media.position, media.positionAtMs, media.duration, occluded]);
+
+  const hasMedia = connected && media.available;
+  const hasTrack = media.available && Boolean(media.title);
+  const isExternal = Boolean(media.app) && media.app !== "Aqulify";
   const canTogglePlay =
-    hasMedia && (isExternal ? player.canPlay || player.canPause : player.playing ? player.canPause : player.canPlay);
-  const canPrev = hasMedia && player.canPrev;
-  const canNext = hasMedia && player.canNext;
+    hasMedia &&
+    (isExternal ? media.can.play || media.can.pause : media.playing ? media.can.pause : media.can.play);
+  const canPrev = hasMedia && media.can.previous;
+  const canNext = hasMedia && media.can.next;
+  const canSeek = hasMedia && !media.live && media.can.seek && media.duration > 0;
+  const showResume = connected && !hasMedia && queueCount > 0;
 
-  const handleTogglePlay = () => {
-    if (!canTogglePlay) return;
-    const action = isExternal ? "toggle" : player.playing ? "pause" : "play";
-    sendEngineMessage({ type: "media", action });
+  const artSrc = mediaArtUrl || (media.artId ? artCache[media.artId] : null);
+  const fmtBadge = media.live ? "LIVE" : formatMediaFmt(media.fmt);
+  const shownPos = seekingPos !== null ? seekingPos : displayPos;
+
+  const handleQueueClick = () => {
+    if (activeView === "sound") {
+      const next = !queuePanelInSound;
+      setQueuePanelInSound(next);
+      if (next) setInspectorOpen(true);
+    } else if (activeView === "cover") {
+      setInspectorOpen(true);
+    } else {
+      setActiveView("cover");
+    }
   };
+
+  const handleVolumeChange = (pct: number) => {
+    const clamped = Math.max(0, Math.min(100, pct));
+    setDragVolPct(clamped);
+    const now = Date.now();
+    const wait = 60 - (now - volThrottleRef.current);
+    if (wait <= 0) {
+      volThrottleRef.current = now;
+      if (volTimerRef.current) {
+        clearTimeout(volTimerRef.current);
+        volTimerRef.current = null;
+      }
+      setVolumeLevel(clamped / 100);
+    } else if (!volTimerRef.current) {
+      volTimerRef.current = setTimeout(() => {
+        volTimerRef.current = null;
+        volThrottleRef.current = Date.now();
+        setVolumeLevel(clamped / 100);
+      }, wait);
+    }
+  };
+
+  const handleVolumeCommit = (pct: number) => {
+    if (volTimerRef.current) {
+      clearTimeout(volTimerRef.current);
+      volTimerRef.current = null;
+    }
+    const clamped = Math.max(0, Math.min(100, pct));
+    setDragVolPct(null);
+    volThrottleRef.current = Date.now();
+    setVolumeLevel(clamped / 100);
+  };
+
+  const repeatLabel =
+    queueRepeat === "one"
+      ? t("np.repeatOne")
+      : queueRepeat === "all"
+        ? t("np.repeatAll")
+        : t("np.repeatOff");
 
   return (
     <>
+      {/* Bal: Borító + cím + előadó + formátumcímke */}
       <div className="flex items-center gap-3 min-w-0 flex-1 max-w-[340px]">
-        <div
-          className="flex items-center justify-center w-10 h-10 rounded-sm border border-border bg-surface-2 text-ink-muted shrink-0"
-          aria-hidden="true"
-        >
-          <Disc3 size={18} />
-        </div>
-        <div className="min-w-0">
-          <div className="text-[13px] font-medium text-ink truncate">
-            {hasTrack ? player.title : t("np.nothing")}
-          </div>
-          <div className="text-[11px] text-ink-muted truncate">
-            {hasTrack ? player.artist || player.album || player.app : "Aqulify"}
-          </div>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-2">
         <button
           type="button"
-          className="aq-btn"
-          disabled={!canPrev}
-          onClick={() => sendEngineMessage({ type: "media", action: "previous" })}
-          aria-label={t("np.prev")}
-          title={t("np.prev")}
-          data-testid="player-prev"
+          className="relative flex items-center justify-center w-11 h-11 rounded-sm border border-border bg-surface-2 text-ink-muted shrink-0 overflow-hidden cursor-pointer hover:border-border-strong p-0"
+          onClick={() => setActiveView("cover")}
+          title={t("cover.artTitle")}
+          aria-label={t("nav.cover")}
+          data-testid="player-art-btn"
         >
-          <SkipBack size={14} aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          className="aq-btn aq-btn-primary"
-          disabled={!canTogglePlay}
-          onClick={handleTogglePlay}
-          aria-label={player.playing ? t("np.pause") : t("np.play")}
-          title={player.playing ? t("np.pause") : t("np.play")}
-          data-testid="player-play"
-        >
-          {player.playing ? (
-            <Pause size={14} aria-hidden="true" />
+          {artSrc ? (
+            <img src={artSrc} alt="" className="w-full h-full object-cover" />
           ) : (
-            <Play size={14} aria-hidden="true" />
+            <Disc3 size={18} aria-hidden="true" />
           )}
         </button>
 
-        <button
-          type="button"
-          className="aq-btn"
-          disabled={!canNext}
-          onClick={() => sendEngineMessage({ type: "media", action: "next" })}
-          aria-label={t("np.next")}
-          title={t("np.next")}
-          data-testid="player-next"
-        >
-          <SkipForward size={14} aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          className="aq-btn"
-          disabled={!hasMedia}
-          onClick={() => sendEngineMessage({ type: "media", action: "stop" })}
-          aria-label={t("np.stop")}
-          title={t("np.stop")}
-          data-testid="player-stop"
-        >
-          <Square size={12} aria-hidden="true" />
-        </button>
-
-        <span className="ms-2 font-mono text-[11px] text-ink-muted tabular-nums">
-          {formatTime(player.position)} / {formatTime(player.duration)}
-        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className="text-[13px] font-medium text-ink truncate"
+              data-testid="player-title"
+            >
+              {hasTrack ? media.title : t("np.nothing")}
+            </span>
+            {fmtBadge && (
+              <span
+                className={`shrink-0 px-1.5 py-0.5 rounded-sm font-mono text-[10px] leading-none border ${
+                  media.live
+                    ? "border-danger/60 bg-danger/15 text-ink"
+                    : "border-border bg-surface-2 text-ink-muted"
+                }`}
+                data-testid="player-fmt-badge"
+              >
+                {fmtBadge}
+              </span>
+            )}
+          </div>
+          <div className="text-[11px] text-ink-muted truncate" data-testid="player-subtitle">
+            {hasTrack ? (
+              media.artist || media.album || media.app
+            ) : showResume ? (
+              <button
+                type="button"
+                className="text-accent hover:underline bg-transparent border-0 p-0 cursor-pointer text-[11px]"
+                onClick={() => queueJump(Math.max(0, queueIndex))}
+              >
+                {t("np.resume", { n: queueCount })}
+              </button>
+            ) : (
+              "Aqulify"
+            )}
+          </div>
+        </div>
       </div>
 
-      <div className="flex items-center justify-end gap-2 min-w-[120px] flex-1 max-w-[220px]">
-        {player.muted ? (
-          <VolumeX size={15} className="text-ink-muted shrink-0" aria-hidden="true" />
-        ) : (
-          <Volume2 size={15} className="text-ink-muted shrink-0" aria-hidden="true" />
+      {/* Közép: Szállításvezérlők + tekerősáv */}
+      <div className="flex flex-col items-center justify-center gap-1 flex-1 max-w-[520px] min-w-[240px]">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            className={`aq-btn h-[28px] px-2 ${queueShuffle ? "aq-btn-active" : "aq-btn-ghost"}`}
+            disabled={!connected}
+            onClick={toggleShuffle}
+            aria-pressed={queueShuffle}
+            aria-label={t("np.shuffle")}
+            title={t("np.shuffle")}
+            data-testid="player-shuffle"
+          >
+            <Shuffle size={13} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="aq-btn h-[28px] px-2"
+            disabled={!canPrev}
+            onClick={() => mediaAction("previous")}
+            aria-label={t("np.prev")}
+            title={t("np.prev")}
+            data-testid="player-prev"
+          >
+            <SkipBack size={13} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="aq-btn aq-btn-primary h-[30px] px-3"
+            disabled={!canTogglePlay && !showResume}
+            onClick={() => {
+              if (showResume) queueJump(Math.max(0, queueIndex));
+              else togglePlay();
+            }}
+            aria-label={media.playing ? t("np.pause") : t("np.play")}
+            title={media.playing ? t("np.pause") : t("np.play")}
+            data-testid="player-play"
+          >
+            {media.playing ? (
+              <Pause size={14} aria-hidden="true" />
+            ) : (
+              <Play size={14} aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="aq-btn h-[28px] px-2"
+            disabled={!canNext}
+            onClick={() => mediaAction("next")}
+            aria-label={t("np.next")}
+            title={t("np.next")}
+            data-testid="player-next"
+          >
+            <SkipForward size={13} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="aq-btn h-[28px] px-2"
+            disabled={!hasMedia}
+            onClick={() => mediaAction("stop")}
+            aria-label={t("np.stop")}
+            title={t("np.stop")}
+            data-testid="player-stop"
+          >
+            <Square size={11} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`aq-btn h-[28px] px-2 ${queueRepeat !== "off" ? "aq-btn-active" : "aq-btn-ghost"}`}
+            disabled={!connected}
+            onClick={cycleRepeat}
+            aria-label={repeatLabel}
+            title={repeatLabel}
+            data-testid="player-repeat"
+          >
+            {queueRepeat === "one" ? (
+              <Repeat1 size={13} aria-hidden="true" />
+            ) : (
+              <Repeat size={13} aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`aq-btn h-[28px] px-2 ${
+              activeView === "sound" && queuePanelInSound ? "aq-btn-active" : "aq-btn-ghost"
+            }`}
+            onClick={handleQueueClick}
+            aria-pressed={activeView === "sound" ? queuePanelInSound : activeView === "cover"}
+            aria-label={t("np.queue")}
+            title={t("np.queue")}
+            data-testid="player-queue-btn"
+          >
+            <ListMusic size={13} aria-hidden="true" />
+            {queueCount > 0 && (
+              <span className="font-mono text-[10px] tabular-nums">{queueCount}</span>
+            )}
+          </button>
+        </div>
+
+        {/* Tekerősáv (élő rádió esetén elrejtve) */}
+        {!media.live && (
+          <div className="flex items-center gap-2 w-full">
+            <span
+              className="font-mono text-[10px] text-ink-muted tabular-nums w-9 text-end shrink-0"
+              data-testid="player-pos"
+            >
+              {formatDuration(shownPos)}
+            </span>
+            <input
+              type="range"
+              className="flex-1 h-1.5 accent-[var(--accent)] cursor-pointer disabled:opacity-40"
+              min={0}
+              max={Math.max(1, media.duration)}
+              step={0.5}
+              value={Math.min(Math.max(0, shownPos), Math.max(1, media.duration))}
+              disabled={!canSeek}
+              aria-label={t("np.seek")}
+              onChange={(e) => setSeekingPos(Number(e.target.value))}
+              onMouseUp={(e) => {
+                const v = Number((e.target as HTMLInputElement).value);
+                setSeekingPos(null);
+                seekTo(v);
+              }}
+              onTouchEnd={(e) => {
+                const v = Number((e.target as HTMLInputElement).value);
+                setSeekingPos(null);
+                seekTo(v);
+              }}
+              onKeyUp={(e) => {
+                const v = Number((e.target as HTMLInputElement).value);
+                setSeekingPos(null);
+                seekTo(v);
+              }}
+              data-testid="player-seek"
+            />
+            <span
+              className="font-mono text-[10px] text-ink-muted tabular-nums w-9 shrink-0"
+              data-testid="player-dur"
+            >
+              {formatDuration(media.duration)}
+            </span>
+          </div>
         )}
-        <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-          {Math.round(player.volume)}%
-        </span>
+      </div>
+
+      {/* Jobb: Hangerő (F-047) */}
+      <div
+        className="flex items-center justify-end gap-2 min-w-[140px] flex-1 max-w-[220px]"
+        onWheel={(e) => {
+          if (!connected || !volumeAvailable) return;
+          e.preventDefault();
+          const delta = e.deltaY < 0 ? 0.02 : -0.02;
+          setVolumeLevel(Math.max(0, Math.min(1, volumeLevel + delta)));
+        }}
+        data-testid="player-volume-box"
+      >
+        {volumeAvailable ? (
+          <>
+            <button
+              type="button"
+              className="aq-btn aq-btn-ghost h-[28px] px-1.5"
+              disabled={!connected}
+              onClick={toggleMute}
+              aria-label={volumeMuted ? t("np.unmute") : t("np.mute")}
+              title={volumeMuted ? t("np.unmute") : t("np.mute")}
+              data-testid="player-mute"
+            >
+              {volumeMuted || volumeLevel <= 0.001 ? (
+                <VolumeX size={15} className="text-ink-muted" aria-hidden="true" />
+              ) : (
+                <Volume2 size={15} className="text-ink-muted" aria-hidden="true" />
+              )}
+            </button>
+            <input
+              type="range"
+              className="w-24 h-1.5 accent-[var(--accent)] cursor-pointer"
+              min={0}
+              max={100}
+              step={1}
+              value={dragVolPct !== null ? dragVolPct : volumeMuted ? 0 : Math.round(volumeLevel * 100)}
+              disabled={!connected}
+              aria-label={t("np.volume")}
+              onChange={(e) => handleVolumeChange(Number(e.target.value))}
+              onMouseUp={(e) => handleVolumeCommit(Number((e.target as HTMLInputElement).value))}
+              onTouchEnd={(e) => handleVolumeCommit(Number((e.target as HTMLInputElement).value))}
+              onKeyUp={(e) => handleVolumeCommit(Number((e.target as HTMLInputElement).value))}
+              data-testid="player-volume-slider"
+            />
+            <span
+              className="font-mono text-[11px] text-ink-muted tabular-nums w-8 text-end"
+              data-testid="player-volume-pct"
+            >
+              {dragVolPct !== null
+                ? `${dragVolPct}%`
+                : volumeMuted
+                  ? "0%"
+                  : `${Math.round(volumeLevel * 100)}%`}
+            </span>
+          </>
+        ) : (
+          <span className="font-mono text-[11px] text-ink-subtle">—</span>
+        )}
       </div>
     </>
   );
