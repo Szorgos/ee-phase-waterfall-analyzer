@@ -16,12 +16,15 @@ declare global {
     AQ_WHATSNEW?: Array<{ version: string; date: string; notes: Record<string, string[]> }>;
     // Windows / Linux natív híd
     aetherSetTheme?: (mode: "dark" | "light") => void;
-    aetherCloseAck?: (action: "ask" | "tray" | "quit") => void;
-    aetherCloseWindow?: () => void;
+    aetherCloseAck?: (action?: "ask" | "tray" | "quit") => void;
+    aetherCloseWindow?: (action?: "tray" | "quit" | "cancel") => void;
     aetherKeepAwake?: (enable: boolean) => void;
     aetherOpenUrl?: (url: string) => void;
-    aetherPickFolder?: () => void;
-    aetherPickAudioFile?: () => void;
+    aetherOpenApoConfigurator?: () => boolean | Promise<boolean>;
+    aetherPickFolder?: () => string | null | Promise<string | null>;
+    aetherPickAudioFile?: () => string | null | Promise<string | null>;
+    chrome?: { webview?: unknown };
+    Capacitor?: unknown;
     // Natív héj által hívott visszahívások
     aqRequestClose?: () => void;
     aqSetOccluded?: (hidden: boolean) => void;

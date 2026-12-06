@@ -1,0 +1,799 @@
+import { create } from "zustand";
+import type {
+  AudioOptsCaps,
+  AudioOptsData,
+  AudioOptsMessage,
+  EngineStatusMessage,
+  RemoteStateMessage,
+  RestoreParts,
+  ServerMessage,
+} from "@/ws/protocol";
+import { sendEngineMessage } from "@/ws/session";
+
+export type ActiveModalId =
+  | null
+  | "errorReport"
+  | "remote"
+  | "targetPair"
+  | "libraryRoots"
+  | "update"
+  | "close"
+  | "restore"
+  | "pairRequest"
+  | "support";
+
+export interface ToastItem {
+  id: number;
+  text: string;
+  kind: "info" | "ok" | "warn" | "error";
+}
+
+export interface PairRequestData {
+  requestId: string;
+  name: string;
+  ip: string;
+  client?: string;
+  tier?: string;
+  receivedAt: number;
+}
+
+export interface DiscoveredEngine {
+  name: string;
+  addrs?: string[];
+  host?: string;
+  port?: number;
+}
+
+export interface RestoreStateData {
+  pending: boolean;
+  mode: "ask" | "always" | "never";
+  parts: RestoreParts;
+  available: RestoreParts;
+  admin?: boolean;
+}
+
+export interface ErrorReportState {
+  mode: "manual" | "previous" | "previewOnly" | "log";
+  symptom: string;
+  note: string;
+  preview: string;
+  bytes: number;
+  configured: boolean;
+  logText: string;
+  logLines: number;
+  loading: boolean;
+  feedback: { ok: boolean; text: string; id?: string } | null;
+}
+
+export type CloseActionPref = "ask" | "tray" | "quit";
+
+const STORAGE_CLOSE_ACTION = "aqulify_close_action";
+
+function readClosePref(): CloseActionPref {
+  try {
+    const v = localStorage.getItem(STORAGE_CLOSE_ACTION);
+    if (v === "tray" || v === "quit") return v;
+  } catch {}
+  return "ask";
+}
+
+function writeClosePref(pref: CloseActionPref): void {
+  try {
+    if (pref === "ask") localStorage.removeItem(STORAGE_CLOSE_ACTION);
+    else localStorage.setItem(STORAGE_CLOSE_ACTION, pref);
+  } catch {}
+}
+
+/**
+ * Pontosan a régi 4.0 `aoSend()` (gui_integrated_system.html L14370–14463) szerint
+ * állítja össze a `set_audio_opts` teljes, képesség-függő `opts` objektumát.
+ */
+export function buildAudioOptsPayload(
+  opts: AudioOptsData,
+  caps: AudioOptsCaps,
+  affinitySupported = false
+): AudioOptsData {
+  const out: AudioOptsData = {
+    buffer: Number.isFinite(Number(opts.buffer)) ? Number(opts.buffer) : 0,
+    rateMode: opts.rateMode === "follow" || opts.rateMode === "fixed" ? opts.rateMode : "system",
+    resampleQuality: Number.isFinite(Number(opts.resampleQuality)) ? Number(opts.resampleQuality) : -1,
+    keepAwake: Boolean(opts.keepAwake),
+  };
+
+  if (out.rateMode === "fixed") {
+    out.fixedRate = Number.isFinite(Number(opts.fixedRate)) ? Number(opts.fixedRate) : 48000;
+  }
+
+  if (caps.netRecv === true) {
+    out.netRecv = Boolean(opts.netRecv);
+    out.netRecvName = String(opts.netRecvName ?? "").trim().slice(0, 50);
+  }
+
+  if (caps.upnp === true) {
+    out.upnp = Boolean(opts.upnp);
+    out.upnpName = String(opts.upnpName ?? "").trim().slice(0, 64);
+    out.upnpFixedVolume = Boolean(opts.upnpFixedVolume);
+    out.upnpAllow = String(opts.upnpAllow ?? "").trim().slice(0, 512);
+  }
+
+  if (caps.player === true) {
+    out.replayGain =
+      opts.replayGain === "track" || opts.replayGain === "album" ? opts.replayGain : "off";
+    const rgp = Number(opts.rgPreamp ?? 0);
+    out.rgPreamp = Number.isFinite(rgp) ? Math.max(-15, Math.min(15, rgp)) : 0;
+    out.rgClip = opts.rgClip !== false;
+    out.preload = Boolean(opts.preload);
+    out.loadAdvisor = opts.loadAdvisor !== false;
+
+    out.upsampleRule = Number.isFinite(Number(opts.upsampleRule)) ? Number(opts.upsampleRule) : 0;
+    out.upsampleEngine = Number.isFinite(Number(opts.upsampleEngine)) ? Number(opts.upsampleEngine) : 0;
+    out.downsampleEngine = Number.isFinite(Number(opts.downsampleEngine))
+      ? Number(opts.downsampleEngine)
+      : -1;
+
+    if (caps.systemUpsample) {
+      out.upsampleSystemAudio = Boolean(opts.upsampleSystemAudio);
+    }
+    if (Array.isArray(caps.virtualCables)) {
+      out.systemCaptureDevice = String(opts.systemCaptureDevice ?? "");
+      out.systemCableRate = Number.isFinite(Number(opts.systemCableRate))
+        ? Number(opts.systemCableRate)
+        : 48000;
+    }
+
+    out.upsamplePreset = Number.isFinite(Number(opts.upsamplePreset)) ? Number(opts.upsamplePreset) : 1;
+    const pb = Number(opts.upsamplePassbandEnd ?? 0.95);
+    out.upsamplePassbandEnd = Number.isFinite(pb) ? Math.max(0.8, Math.min(0.997, pb)) : 0.95;
+    const sb = Number(opts.upsampleStopbandBegin ?? 1.0);
+    out.upsampleStopbandBegin = Number.isFinite(sb) ? Math.max(1.0, Math.min(1.5, sb)) : 1.0;
+    const prec = Number(opts.upsamplePrecision ?? 28);
+    out.upsamplePrecision = [20, 24, 28, 32].includes(prec) ? prec : 28;
+    const ph = Number(opts.upsamplePhase ?? 25);
+    out.upsamplePhase = Number.isFinite(ph) ? Math.max(0, Math.min(50, ph)) : 25;
+    const hr = Number(opts.upsampleHeadroomDb ?? -1);
+    out.upsampleHeadroomDb = [0, -1, -3, -6].includes(hr) ? hr : -1;
+
+    const custom: Record<string, number> = {};
+    if (opts.upsampleCustom && typeof opts.upsampleCustom === "object") {
+      for (const [k, v] of Object.entries(opts.upsampleCustom)) {
+        const src = Number(k);
+        const tgt = Number(v);
+        if (Number.isFinite(src) && Number.isFinite(tgt) && tgt > 0 && tgt !== src) {
+          custom[k] = tgt;
+        }
+      }
+    }
+    out.upsampleCustom = custom;
+
+    out.upsampleThreads = Number.isFinite(Number(opts.upsampleThreads))
+      ? Number(opts.upsampleThreads)
+      : 0;
+    out.upsampleMaxRate = Number.isFinite(Number(opts.upsampleMaxRate))
+      ? Number(opts.upsampleMaxRate)
+      : 0;
+    if (affinitySupported || opts.dedicatedCore !== undefined) {
+      out.dedicatedCore = Number.isFinite(Number(opts.dedicatedCore))
+        ? Number(opts.dedicatedCore)
+        : -1;
+    }
+  }
+
+  if (caps.exclusive === true) {
+    out.exclusive = Boolean(opts.exclusive);
+    out.exclHwVolume = Boolean(opts.exclHwVolume);
+    if (caps.asio === true) {
+      out.asio = Boolean(opts.asio);
+      out.asioDriver = String(opts.asioDriver ?? "");
+    }
+    if (caps.dop === true) {
+      out.dsdDop = Boolean(opts.dsdDop);
+    }
+  }
+
+  if (typeof opts.errorReports === "boolean") {
+    out.errorReports = opts.errorReports;
+  }
+  if (typeof opts.errorReportsAsked === "boolean") {
+    out.errorReportsAsked = opts.errorReportsAsked;
+  }
+
+  return out;
+}
+
+export const UPSAMPLE_PRESETS: Readonly<
+  Record<number, { passbandEnd: number; stopbandBegin: number; precision: number; phase: number }>
+> = {
+  0: { passbandEnd: 0.95, stopbandBegin: 1.0, precision: 28, phase: 50 }, // Lineáris
+  1: { passbandEnd: 0.95, stopbandBegin: 1.0, precision: 28, phase: 25 }, // Köztes
+  2: { passbandEnd: 0.95, stopbandBegin: 1.0, precision: 28, phase: 0 }, // Minimum
+  4: { passbandEnd: 0.997, stopbandBegin: 1.0, precision: 32, phase: 50 }, // Referencia
+};
+
+let toastSeq = 1;
+
+export interface SystemState {
+  // Hangbeállítások (F-073 – F-079)
+  audioOpts: AudioOptsData;
+  audioCaps: AudioOptsCaps;
+  netRecvState: AudioOptsMessage["netRecvState"] | null;
+  upnpState: AudioOptsMessage["upnpState"] | null;
+
+  // Motor telemetria / jelút / bannerek (F-005, F-010 – F-017)
+  lastStatus: EngineStatusMessage | null;
+  dualInstallDismissed: boolean;
+  errRepPrevDismissed: boolean;
+  laSnoozed: boolean;
+  laUndoSnapshot: AudioOptsData | null;
+  remoteUpdateHiddenKey: string | null;
+
+  // Rendszerállapotok (F-070, F-080 – F-085)
+  remoteState: RemoteStateMessage | null;
+  pairRequest: PairRequestData | null;
+  discoveredEngines: DiscoveredEngine[];
+  targetPairFeedback: { ok: boolean; error?: string } | null;
+  restoreState: RestoreStateData;
+  errorReport: ErrorReportState;
+  updateResultError: string | null;
+  closePref: CloseActionPref;
+
+  // Globális UI elemek
+  activeModal: ActiveModalId;
+  toasts: ToastItem[];
+
+  // Bejövő üzenetek feldolgozása
+  ingestServerMessage: (msg: ServerMessage) => void;
+
+  // Toast
+  showToast: (text: string, kind?: ToastItem["kind"], ms?: number) => void;
+  dismissToast: (id: number) => void;
+
+  // Modálok
+  openModal: (id: ActiveModalId) => void;
+  closeModal: () => void;
+  openErrorReport: (mode: ErrorReportState["mode"]) => void;
+
+  // Hangbeállítások & bannerek akciói
+  updateAudioOpts: (patch: Partial<AudioOptsData>) => void;
+  applyUpsamplePreset: (presetId: 0 | 1 | 2 | 4) => void;
+  sendErrorReportToggle: (enabled: boolean) => void;
+  dismissDualInstall: () => void;
+  dismissPrevErrorBanner: () => void;
+  laOptimize: () => void;
+  laUndo: () => void;
+  laKeep: () => void;
+  laNever: () => void;
+  hideRemoteUpdate: (key: string) => void;
+
+  // Bezárási & visszaállítási beállítások
+  setClosePref: (pref: CloseActionPref) => void;
+  sendRestoreChoice: (choice: "restore" | "default", parts: RestoreParts, remember: boolean) => void;
+  sendRestoreMode: (mode: "ask" | "always" | "never", parts: RestoreParts) => void;
+
+  // Hibajelentés műveletek
+  setErrorReportDraft: (patch: Partial<Pick<ErrorReportState, "symptom" | "note">>) => void;
+  requestErrorReportPreview: () => void;
+  requestErrorLog: (lines?: number) => void;
+  sendErrorReportNow: () => void;
+  saveErrorReportNow: () => void;
+
+  // Távirányító & célgépek
+  requestRemote: () => void;
+  setRemoteEnabled: (enabled: boolean) => void;
+  setRemoteBluetooth: (enabled: boolean) => void;
+  requestNewRemoteCode: () => void;
+  setRemoteDeviceAdmin: (id: string, admin: boolean) => void;
+  revokeRemoteDevice: (id: string) => void;
+  respondPairRequest: (approve: boolean) => void;
+  requestDiscover: () => void;
+  pairTarget: (host: string, port: number, code: string, name?: string) => void;
+  forgetTarget: (id: string) => void;
+}
+
+const DEFAULT_RESTORE: RestoreStateData = {
+  pending: false,
+  mode: "ask",
+  parts: { chain: true, multi: true, audio: true },
+  available: { chain: true, multi: true, audio: true },
+};
+
+const DEFAULT_ERR_REP: ErrorReportState = {
+  mode: "manual",
+  symptom: "",
+  note: "",
+  preview: "",
+  bytes: 0,
+  configured: true,
+  logText: "",
+  logLines: 0,
+  loading: false,
+  feedback: null,
+};
+
+export const useSystemStore = create<SystemState>((set, get) => ({
+  audioOpts: {
+    buffer: 0,
+    rateMode: "system",
+    fixedRate: 48000,
+    resampleQuality: -1,
+    keepAwake: false,
+    replayGain: "off",
+    rgPreamp: 0,
+    rgClip: true,
+    preload: false,
+    loadAdvisor: true,
+    upsampleRule: 0,
+    upsampleEngine: 0,
+    downsampleEngine: -1,
+    upsamplePreset: 1,
+    upsamplePassbandEnd: 0.95,
+    upsampleStopbandBegin: 1.0,
+    upsamplePrecision: 28,
+    upsamplePhase: 25,
+    upsampleHeadroomDb: -1,
+    upsampleCustom: {},
+    upsampleThreads: 0,
+    upsampleMaxRate: 0,
+    dedicatedCore: -1,
+  },
+  audioCaps: {},
+  netRecvState: null,
+  upnpState: null,
+
+  lastStatus: null,
+  dualInstallDismissed: false,
+  errRepPrevDismissed: false,
+  laSnoozed: false,
+  laUndoSnapshot: null,
+  remoteUpdateHiddenKey: null,
+
+  remoteState: null,
+  pairRequest: null,
+  discoveredEngines: [],
+  targetPairFeedback: null,
+  restoreState: DEFAULT_RESTORE,
+  errorReport: DEFAULT_ERR_REP,
+  updateResultError: null,
+  closePref: readClosePref(),
+
+  activeModal: null,
+  toasts: [],
+
+  showToast: (text, kind = "info", ms = 4500) => {
+    if (!text) return;
+    const id = toastSeq++;
+    set((prev) => ({ toasts: [...prev.toasts.slice(-3), { id, text, kind }] }));
+    if (ms > 0 && typeof window !== "undefined") {
+      window.setTimeout(() => {
+        get().dismissToast(id);
+      }, ms);
+    }
+  },
+
+  dismissToast: (id) => {
+    set((prev) => ({ toasts: prev.toasts.filter((t) => t.id !== id) }));
+  },
+
+  openModal: (id) => {
+    set({ activeModal: id });
+    if (id === "remote") {
+      sendEngineMessage({ type: "get_remote" });
+    } else if (id === "targetPair") {
+      set({ targetPairFeedback: null });
+      sendEngineMessage({ type: "discover" });
+      sendEngineMessage({ type: "targets" });
+    } else if (id === "libraryRoots") {
+      sendEngineMessage({ type: "library_info" });
+    }
+  },
+
+  closeModal: () => set({ activeModal: null }),
+
+  openErrorReport: (mode) => {
+    set((prev) => ({
+      activeModal: "errorReport",
+      errorReport: {
+        ...prev.errorReport,
+        mode,
+        loading: true,
+        feedback: null,
+      },
+    }));
+    if (mode === "log") {
+      sendEngineMessage({ type: "error_log", lines: 500 });
+    } else {
+      const er = get().errorReport;
+      sendEngineMessage({
+        type: "error_report_preview",
+        kind: mode === "previous" ? "previous" : "manual",
+        symptom: er.symptom,
+        note: er.note.slice(0, 400),
+      });
+    }
+  },
+
+  ingestServerMessage: (msg) => {
+    if (msg.type === "status") {
+      const st = msg as EngineStatusMessage;
+      set({ lastStatus: st });
+      return;
+    }
+
+    if (msg.type === "audio_opts") {
+      const m = msg as AudioOptsMessage;
+      set((prev) => ({
+        audioOpts: m.opts ? { ...prev.audioOpts, ...m.opts } : prev.audioOpts,
+        audioCaps: m.caps ? { ...prev.audioCaps, ...m.caps } : prev.audioCaps,
+        netRecvState: m.netRecvState !== undefined ? m.netRecvState : prev.netRecvState,
+        upnpState: m.upnpState !== undefined ? m.upnpState : prev.upnpState,
+      }));
+      return;
+    }
+
+    if (msg.type === "remote") {
+      set({ remoteState: msg as unknown as RemoteStateMessage });
+      return;
+    }
+
+    if (msg.type === "pair_request") {
+      const r = msg as unknown as {
+        requestId?: string;
+        name?: string;
+        ip?: string;
+        client?: string;
+        tier?: string;
+      };
+      if (r.requestId) {
+        set({
+          pairRequest: {
+            requestId: r.requestId,
+            name: r.name || "Eszköz",
+            ip: r.ip || "",
+            client: r.client,
+            tier: r.tier,
+            receivedAt: Date.now(),
+          },
+          activeModal: "pairRequest",
+        });
+      }
+      return;
+    }
+
+    if (msg.type === "pair_cancel") {
+      const cur = get();
+      set({
+        pairRequest: null,
+        activeModal: cur.activeModal === "pairRequest" ? null : cur.activeModal,
+      });
+      return;
+    }
+
+    if (msg.type === "discovered") {
+      const raw = (msg as { engines?: unknown }).engines;
+      const engines = Array.isArray(raw) ? (raw as DiscoveredEngine[]) : [];
+      set({ discoveredEngines: engines });
+      return;
+    }
+
+    if (msg.type === "target_pair_result") {
+      const r = msg as { ok?: boolean; error?: string };
+      set({ targetPairFeedback: { ok: Boolean(r.ok), error: r.error } });
+      if (r.ok) {
+        sendEngineMessage({ type: "targets" });
+      }
+      return;
+    }
+
+    if (msg.type === "target_forget_result") {
+      sendEngineMessage({ type: "targets" });
+      return;
+    }
+
+    if (msg.type === "relay_error") {
+      const reason = String((msg as { reason?: string }).reason ?? "relay");
+      get().showToast(`Távoli kapcsolat hiba: ${reason}`, "error", 6000);
+      return;
+    }
+
+    if (msg.type === "remote_opened_url") {
+      const m = msg as { device?: string; host?: string };
+      get().showToast(`${m.device || "Távirányító"}: ${m.host || ""}`, "info", 4500);
+      return;
+    }
+
+    if (msg.type === "auto_profile_switched") {
+      const profile = String((msg as { profile?: string }).profile ?? "");
+      if (profile) get().showToast(`Automatikus profil: ${profile}`, "info", 4000);
+      return;
+    }
+
+    if (msg.type === "restore") {
+      const r = msg as unknown as Partial<RestoreStateData>;
+      const next: RestoreStateData = {
+        pending: Boolean(r.pending),
+        mode: r.mode === "always" || r.mode === "never" ? r.mode : "ask",
+        parts: {
+          chain: r.parts?.chain !== false,
+          multi: r.parts?.multi !== false,
+          audio: r.parts?.audio !== false,
+        },
+        available: {
+          chain: r.available?.chain !== false,
+          multi: r.available?.multi !== false,
+          audio: r.available?.audio !== false,
+        },
+        admin: r.admin,
+      };
+      set((prev) => ({
+        restoreState: next,
+        activeModal: next.pending ? "restore" : prev.activeModal === "restore" ? null : prev.activeModal,
+      }));
+      return;
+    }
+
+    if (msg.type === "error_report_preview") {
+      const m = msg as { configured?: boolean; preview?: string; bytes?: number };
+      set((prev) => ({
+        errorReport: {
+          ...prev.errorReport,
+          configured: m.configured !== false,
+          preview: typeof m.preview === "string" ? m.preview : "",
+          bytes: typeof m.bytes === "number" ? m.bytes : 0,
+          loading: false,
+        },
+      }));
+      return;
+    }
+
+    if (msg.type === "error_report_result") {
+      const m = msg as { ok?: boolean; id?: string; error?: string };
+      set((prev) => ({
+        errorReport: {
+          ...prev.errorReport,
+          loading: false,
+          feedback: m.ok
+            ? { ok: true, text: m.id ? `AQ-${m.id}` : "OK", id: m.id }
+            : { ok: false, text: m.error || "Hiba" },
+        },
+      }));
+      return;
+    }
+
+    if (msg.type === "error_report_saved") {
+      const m = msg as { ok?: boolean; filename?: string };
+      set((prev) => ({
+        errorReport: {
+          ...prev.errorReport,
+          loading: false,
+          feedback: m.ok
+            ? { ok: true, text: m.filename || "Mentve" }
+            : { ok: false, text: "Mentés sikertelen" },
+        },
+      }));
+      return;
+    }
+
+    if (msg.type === "error_log") {
+      const m = msg as { text?: string; lines?: number };
+      set((prev) => ({
+        errorReport: {
+          ...prev.errorReport,
+          logText: typeof m.text === "string" ? m.text : "",
+          logLines: typeof m.lines === "number" ? m.lines : 0,
+          loading: false,
+        },
+      }));
+      return;
+    }
+
+    if (msg.type === "error_report_dismissed") {
+      set({ errRepPrevDismissed: true });
+      return;
+    }
+
+    if (msg.type === "update_result") {
+      const m = msg as { ok?: boolean; error?: string };
+      if (!m.ok) {
+        set({ updateResultError: m.error || "Frissítés sikertelen" });
+      }
+      return;
+    }
+
+    if (msg.type === "error") {
+      const m = msg as { error?: string; request?: string; message?: string };
+      if (m.error === "remote") {
+        get().showToast(m.message || "Távoli vezérlésben ez a művelet nem engedélyezett.", "warn", 5000);
+      }
+    }
+  },
+
+  updateAudioOpts: (patch) => {
+    const prev = get();
+    const nextOpts = { ...prev.audioOpts, ...patch };
+    set({ audioOpts: nextOpts });
+    const affinity = Boolean(prev.lastStatus?.loadAdvisor?.affinity);
+    const payload = buildAudioOptsPayload(nextOpts, prev.audioCaps, affinity);
+    sendEngineMessage({ type: "set_audio_opts", opts: payload });
+  },
+
+  applyUpsamplePreset: (presetId) => {
+    const p = UPSAMPLE_PRESETS[presetId];
+    if (!p) return;
+    get().updateAudioOpts({
+      upsamplePreset: presetId,
+      upsamplePassbandEnd: p.passbandEnd,
+      upsampleStopbandBegin: p.stopbandBegin,
+      upsamplePrecision: p.precision,
+      upsamplePhase: p.phase,
+    });
+  },
+
+  // Pontosan a 4.0 errRepToggle(on) részleges patch-e (gui_integrated_system.html L14483–14490)
+  sendErrorReportToggle: (enabled) => {
+    set((prev) => ({
+      audioOpts: { ...prev.audioOpts, errorReports: enabled, errorReportsAsked: true },
+    }));
+    sendEngineMessage({
+      type: "set_audio_opts",
+      opts: { errorReports: enabled, errorReportsAsked: true },
+    });
+  },
+
+  dismissDualInstall: () => set({ dualInstallDismissed: true }),
+
+  dismissPrevErrorBanner: () => {
+    set({ errRepPrevDismissed: true });
+    sendEngineMessage({ type: "error_report_dismiss_previous" });
+  },
+
+  laOptimize: () => {
+    const s = get();
+    const step = s.lastStatus?.loadAdvisor?.step;
+    if (!step || step === "none") return;
+    const undoSnap = { ...s.audioOpts };
+    const patch: Partial<AudioOptsData> = {};
+    if (step === "two_threads") patch.upsampleThreads = 2;
+    else if (step === "precision24") {
+      patch.upsamplePrecision = 24;
+      patch.upsamplePreset = 3;
+    } else if (step === "lower_target") {
+      patch.upsampleMaxRate = 96000;
+    } else if (step === "upsample_off") {
+      patch.upsampleRule = 0;
+    }
+    set({ laUndoSnapshot: undoSnap });
+    get().updateAudioOpts(patch);
+  },
+
+  laUndo: () => {
+    const snap = get().laUndoSnapshot;
+    if (!snap) return;
+    set({ laUndoSnapshot: null });
+    get().updateAudioOpts(snap);
+  },
+
+  laKeep: () => set({ laSnoozed: true }),
+
+  laNever: () => {
+    set({ laSnoozed: true });
+    get().updateAudioOpts({ loadAdvisor: false });
+  },
+
+  hideRemoteUpdate: (key) => set({ remoteUpdateHiddenKey: key }),
+
+  setClosePref: (pref) => {
+    writeClosePref(pref);
+    set({ closePref: pref });
+  },
+
+  sendRestoreChoice: (choice, parts, remember) => {
+    sendEngineMessage({ type: "restore_choice", choice, parts, remember });
+    set((prev) => ({
+      restoreState: { ...prev.restoreState, pending: false, parts },
+      activeModal: prev.activeModal === "restore" ? null : prev.activeModal,
+    }));
+  },
+
+  sendRestoreMode: (mode, parts) => {
+    set((prev) => ({ restoreState: { ...prev.restoreState, mode, parts } }));
+    sendEngineMessage({ type: "restore_mode", mode, parts });
+  },
+
+  setErrorReportDraft: (patch) => {
+    set((prev) => ({
+      errorReport: {
+        ...prev.errorReport,
+        symptom: patch.symptom !== undefined ? patch.symptom : prev.errorReport.symptom,
+        note: patch.note !== undefined ? patch.note.slice(0, 400) : prev.errorReport.note,
+      },
+    }));
+  },
+
+  requestErrorReportPreview: () => {
+    const er = get().errorReport;
+    set((prev) => ({ errorReport: { ...prev.errorReport, loading: true } }));
+    sendEngineMessage({
+      type: "error_report_preview",
+      kind: er.mode === "previous" ? "previous" : "manual",
+      symptom: er.symptom,
+      note: er.note.slice(0, 400),
+    });
+  },
+
+  requestErrorLog: (lines = 500) => {
+    set((prev) => ({ errorReport: { ...prev.errorReport, loading: true } }));
+    sendEngineMessage({ type: "error_log", lines });
+  },
+
+  // KIZÁRÓLAG felhasználói kattintásra hívható (adatvédelmi követelmény!)
+  sendErrorReportNow: () => {
+    const er = get().errorReport;
+    set((prev) => ({ errorReport: { ...prev.errorReport, loading: true, feedback: null } }));
+    sendEngineMessage({
+      type: "error_report_send",
+      kind: er.mode === "previous" ? "previous" : "manual",
+      symptom: er.symptom,
+      note: er.note.slice(0, 400),
+    });
+  },
+
+  saveErrorReportNow: () => {
+    const er = get().errorReport;
+    set((prev) => ({ errorReport: { ...prev.errorReport, loading: true, feedback: null } }));
+    sendEngineMessage({
+      type: "error_report_save",
+      kind: er.mode === "previous" ? "previous" : "manual",
+      symptom: er.symptom,
+      note: er.note.slice(0, 400),
+    });
+  },
+
+  requestRemote: () => {
+    sendEngineMessage({ type: "get_remote" });
+  },
+
+  setRemoteEnabled: (enabled) => {
+    sendEngineMessage({ type: "set_remote", enabled: enabled ? 1 : 0 });
+  },
+
+  setRemoteBluetooth: (enabled) => {
+    sendEngineMessage({ type: "set_remote", bluetooth: enabled ? 1 : 0 });
+  },
+
+  requestNewRemoteCode: () => {
+    sendEngineMessage({ type: "remote_new_code" });
+  },
+
+  setRemoteDeviceAdmin: (id, admin) => {
+    sendEngineMessage({ type: "remote_set_admin", id, admin: admin ? 1 : 0 });
+  },
+
+  revokeRemoteDevice: (id) => {
+    sendEngineMessage({ type: "remote_revoke", id });
+  },
+
+  respondPairRequest: (approve) => {
+    const pr = get().pairRequest;
+    if (!pr) return;
+    sendEngineMessage({ type: "pair_approve", requestId: pr.requestId, approve });
+    set({ pairRequest: null, activeModal: null });
+  },
+
+  requestDiscover: () => {
+    sendEngineMessage({ type: "discover" });
+  },
+
+  pairTarget: (host, port, code, name) => {
+    set({ targetPairFeedback: null });
+    sendEngineMessage({
+      type: "target_pair",
+      host: host.trim(),
+      port,
+      code: code.trim(),
+      ...(name && name.trim() ? { name: name.trim() } : {}),
+    });
+  },
+
+  forgetTarget: (id) => {
+    sendEngineMessage({ type: "target_forget", id });
+  },
+}));

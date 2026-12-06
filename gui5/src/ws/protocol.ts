@@ -293,6 +293,7 @@ export interface EngineStatusMessage {
   magic?: MagicDiagStatus;
   media?: {
     available?: boolean;
+    live?: boolean;
     app?: string;
     title?: string;
     artist?: string;
@@ -300,6 +301,8 @@ export interface EngineStatusMessage {
     playing?: boolean;
     position?: number;
     duration?: number;
+    art?: string;
+    fmt?: { rate?: number; bits?: number; dsd?: number };
     can?: {
       play?: boolean;
       pause?: boolean;
@@ -310,6 +313,46 @@ export interface EngineStatusMessage {
     };
   };
   volume?: { level?: number; muted?: boolean };
+  queue?: { rev?: number; index?: number; repeat?: "off" | "all" | "one"; shuffle?: boolean; count?: number };
+  library?: { rev?: number; scanning?: boolean; scanned?: number; tracks?: number; albums?: number; errorCount?: number; skipped?: number };
+  playlists?: { rev?: number; stats?: number };
+  radio?: { rev?: number; state?: string; station?: string; error?: string; codec?: string; bitrate?: number; catalog?: boolean };
+  path?: {
+    transparent?: boolean;
+    mixer?: boolean;
+    dop?: boolean | { active?: boolean; native?: boolean; dsd?: string; format?: string; reason?: string };
+    exclusive?: boolean | { active?: boolean; hwVolume?: boolean; error?: string; rate?: number; bits?: number; truncated?: boolean };
+    asio?: { active?: boolean; driver?: string; format?: string; dsd?: string; error?: string; fallback?: boolean };
+    player?: { active?: boolean; srcRate?: number; dstRate?: number; resampled?: boolean };
+    rate?: number;
+    bits?: number;
+    dsd?: number;
+    bufferSamples?: number;
+    dspLatencyMs?: number;
+    totalLatencyMs?: number;
+    loadPct?: number;
+    peakPct?: number;
+    overruns?: number;
+    awake?: boolean;
+    label?: string;
+  };
+  exe?: string;
+  problem?: string;
+  source?: string;
+  device?: string;
+  tray?: boolean;
+  install?: string;
+  pluginExpected?: boolean;
+  dspState?: string;
+  apoDevice?: string;
+  apoConfigurator?: boolean;
+  update_available?: { ver?: string; url?: string };
+  update?: { version?: string; phase?: string; got?: number; total?: number; error?: string };
+  error_report?: { has_previous?: boolean; configured?: boolean };
+  dualInstall?: { reason?: string; running?: string; other?: string; removeCmd?: string };
+  loadAdvisor?: { warn?: boolean; recentUnderruns?: number; cpu?: number; step?: string; dspBypassed?: boolean; affinity?: boolean; cores?: number };
+  upsample?: { active?: boolean; inRate?: number; outRate?: number; engine?: string; detail?: string };
+  liveUpsample?: { active?: boolean; inRate?: number; outRate?: number; dspRate?: number; engine?: string };
   [key: string]: unknown;
 }
 
@@ -416,9 +459,135 @@ export interface IrMissingMessage {
   id: string;
 }
 
+export interface AudioOptsData {
+  buffer?: number;
+  rateMode?: "system" | "follow" | "fixed";
+  fixedRate?: number;
+  resampleQuality?: number;
+  keepAwake?: boolean;
+  errorReports?: boolean;
+  errorReportsAsked?: boolean;
+  netRecv?: boolean;
+  netRecvName?: string;
+  upnp?: boolean;
+  upnpName?: string;
+  upnpFixedVolume?: boolean;
+  upnpAllow?: string;
+  replayGain?: "off" | "track" | "album";
+  rgPreamp?: number;
+  rgClip?: boolean;
+  preload?: boolean;
+  loadAdvisor?: boolean;
+  upsampleRule?: number;
+  upsampleEngine?: number;
+  downsampleEngine?: number;
+  upsampleSystemAudio?: boolean;
+  systemCaptureDevice?: string;
+  systemCableRate?: number;
+  upsamplePreset?: number;
+  upsamplePassbandEnd?: number;
+  upsampleStopbandBegin?: number;
+  upsamplePrecision?: number;
+  upsamplePhase?: number;
+  upsampleHeadroomDb?: number;
+  upsampleCustom?: Record<string, number>;
+  upsampleThreads?: number;
+  upsampleMaxRate?: number;
+  dedicatedCore?: number;
+  exclusive?: boolean;
+  exclHwVolume?: boolean;
+  asio?: boolean;
+  asioDriver?: string;
+  dsdDop?: boolean;
+  [key: string]: unknown;
+}
+
+export interface AudioOptsCaps {
+  buffer?: boolean;
+  rate?: boolean;
+  resample?: boolean;
+  keepAwake?: boolean;
+  netRecv?: boolean;
+  upnp?: boolean;
+  player?: boolean;
+  upsample?: boolean;
+  systemUpsample?: boolean;
+  virtualCables?: Array<{ id: string; name: string }>;
+  exclusive?: boolean;
+  exclusiveKind?: "wasapi" | "alsa" | "hog" | string;
+  asio?: boolean;
+  asioDrivers?: Array<{ id: string; name: string }>;
+  dop?: boolean;
+  [key: string]: unknown;
+}
+
 export interface AudioOptsMessage {
   type: "audio_opts";
+  opts?: AudioOptsData;
+  caps?: AudioOptsCaps;
+  netRecvState?: { state?: string; detail?: string; running?: boolean; error?: string };
+  upnpState?: { state?: string; detail?: string; running?: boolean; error?: string };
   [key: string]: unknown;
+}
+
+export interface SmartRuleCondition {
+  field: "artist" | "album" | "title" | "genre" | "year" | "duration" | "plays" | "added" | "lastPlayed";
+  op:
+    | "contains"
+    | "notContains"
+    | "is"
+    | "isNot"
+    | "startsWith"
+    | "eq"
+    | "ne"
+    | "gt"
+    | "ge"
+    | "lt"
+    | "le"
+    | "inLast"
+    | "notInLast"
+    | "never";
+  value?: string | number;
+}
+
+export interface SmartPlaylistRules {
+  match: "all" | "any";
+  sort: "added" | "lastPlayed" | "plays" | "year" | "artist" | "album" | "title" | "duration" | "random";
+  desc: boolean;
+  limit: number;
+  conditions: SmartRuleCondition[];
+}
+
+export interface RestoreParts {
+  chain: boolean;
+  multi: boolean;
+  audio: boolean;
+}
+
+export interface RemoteDeviceInfo {
+  id: string;
+  name: string;
+  online?: boolean;
+  last?: number;
+  ver?: string;
+  platform?: string;
+  admin?: boolean;
+  owner?: boolean;
+}
+
+export interface RemoteStateMessage {
+  type: "remote";
+  enabled: boolean;
+  listening?: boolean;
+  port?: number;
+  addresses?: string[];
+  code?: string;
+  codeSeconds?: number;
+  locked?: boolean;
+  hostPlatform?: string;
+  bluetooth?: { supported?: boolean; enabled?: boolean; listening?: boolean };
+  devices?: RemoteDeviceInfo[];
+  latest?: { android?: string };
 }
 
 export interface PlayerStatusMessage {
@@ -597,4 +766,69 @@ export type ClientMessage =
       }>;
     }
   | { type: "set_way_eq"; output: number; on: boolean; bands: WayEqBand[] }
-  | { type: "media"; action: "play" | "pause" | "toggle" | "stop" | "next" | "previous" | "seek"; position?: number };
+  | { type: "set_output_sink"; sink: string }
+  | { type: "set_volume"; level?: number; muted?: boolean }
+  | { type: "set_audio_opts"; opts: AudioOptsData }
+  | { type: "engine_quit" }
+  | { type: "discover" }
+  | { type: "target_pair"; host: string; port: number; code: string; name?: string }
+  | { type: "target_forget"; id: string }
+  | { type: "get_remote" }
+  | { type: "set_remote"; enabled?: 0 | 1; port?: number; bluetooth?: 0 | 1 }
+  | { type: "remote_new_code"; admin?: 0 | 1 }
+  | { type: "remote_set_admin"; id: string; admin: 0 | 1 }
+  | { type: "remote_revoke"; id: string }
+  | { type: "pair_approve"; requestId: string; approve: boolean }
+  | { type: "restore_choice"; choice: "restore" | "default"; parts: RestoreParts; remember: boolean }
+  | { type: "restore_mode"; mode: "ask" | "always" | "never"; parts: RestoreParts }
+  | { type: "update_install"; version: string }
+  | { type: "error_log"; lines: number }
+  | { type: "error_report_preview"; kind: "manual" | "previous"; symptom: string; note: string }
+  | { type: "error_report_send"; kind: "manual" | "previous"; symptom: string; note: string }
+  | { type: "error_report_save"; kind: "manual" | "previous"; symptom: string; note: string }
+  | { type: "error_report_dismiss_previous" }
+  | { type: "set_auto_profile_config"; config: { enabled: boolean; mappings: { headphones: string; speakers: string; usb_dac: string } } }
+  | { type: "media"; action: "play" | "pause" | "toggle" | "stop" | "next" | "previous" | "seek"; position?: number }
+  | { type: "get_media_art"; id: string }
+  | { type: "library_info" }
+  | { type: "library_set_roots"; roots: string[] }
+  | { type: "library_browse"; path: string }
+  | { type: "library_rescan" }
+  | { type: "library_albums"; offset: number; limit: number }
+  | { type: "library_album"; id: string }
+  | { type: "library_folder"; id: string }
+  | { type: "library_art"; id: string }
+  | { type: "queue_get" }
+  | { type: "queue_play"; source: "album" | "folder" | "playlist" | "tracks"; id?: string; ids?: string[]; start?: string }
+  | { type: "queue_load"; source: "album" | "folder" | "playlist"; id: string }
+  | { type: "queue_jump"; index: number }
+  | { type: "queue_add"; next: boolean; source: "album" | "folder" | "playlist" | "tracks"; id?: string; ids?: string[] }
+  | { type: "queue_remove"; index: number }
+  | { type: "queue_move"; from: number; to: number }
+  | { type: "queue_clear" }
+  | { type: "queue_repeat"; mode: "off" | "all" | "one" }
+  | { type: "queue_shuffle"; on: boolean }
+  | { type: "playlist_list" }
+  | { type: "playlist_get"; id: string }
+  | {
+      type: "playlist_create";
+      name: string;
+      source?: "queue" | "album" | "folder" | "tracks";
+      id?: string;
+      ids?: string[];
+      rules?: SmartPlaylistRules;
+    }
+  | { type: "playlist_update"; id: string; name?: string; rules?: SmartPlaylistRules }
+  | { type: "playlist_delete"; id: string }
+  | { type: "playlist_add"; id: string; source: "album" | "folder" | "tracks"; ids?: string[]; position?: number }
+  | { type: "playlist_remove"; id: string; indices: number[] }
+  | { type: "playlist_move"; id: string; from: number; to: number }
+  | { type: "radio_list" }
+  | { type: "radio_play"; id: string }
+  | { type: "radio_stop" }
+  | { type: "radio_search"; q: string; req: string }
+  | { type: "radio_catalog"; on: boolean }
+  | { type: "radio_add"; name: string; url: string }
+  | { type: "radio_update"; id: string; name?: string; url?: string }
+  | { type: "radio_remove"; id: string }
+  | { type: "radio_move"; from: number; to: number };

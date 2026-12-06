@@ -1,8 +1,23 @@
 /**
- * Egységes natív JS híd Windows (WebView2), Linux (WebKitGTK) és macOS (WKWebView) alá.
- * A macOS WKWebView webkit.messageHandlers.<név>.postMessage(...) hívást használ,
- * míg Windows és Linux közvetlen window.aether*(...) függvényeket ad át.
+ * Egységes natív JS híd Windows (WebView2), Linux (WebKitGTK) és macOS (WKWebView) alá (F-021).
  */
+
+export function isOwnWindow(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean(
+    (window.chrome && window.chrome.webview) ||
+      (window.webkit && window.webkit.messageHandlers) ||
+      typeof window.aetherOpenUrl === "function"
+  );
+}
+
+export function hasNativeClose(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
+    typeof window.aetherCloseWindow === "function" ||
+    Boolean(window.webkit?.messageHandlers?.aetherCloseWindow)
+  );
+}
 
 export function syncNativeTheme(mode: "dark" | "light"): void {
   if (typeof window === "undefined") return;
@@ -17,30 +32,26 @@ export function syncNativeTheme(mode: "dark" | "light"): void {
   }
 }
 
-export function ackNativeClose(action: "ask" | "tray" | "quit"): void {
+export function ackNativeClose(action?: "ask" | "tray" | "quit"): void {
   if (typeof window === "undefined") return;
   try {
     if (typeof window.aetherCloseAck === "function") {
       window.aetherCloseAck(action);
       return;
     }
-    window.webkit?.messageHandlers?.aetherCloseAck?.postMessage(action);
-  } catch {
-    // Figyelmen kívül hagyható
-  }
+    window.webkit?.messageHandlers?.aetherCloseAck?.postMessage(action ?? null);
+  } catch {}
 }
 
-export function closeNativeWindow(): void {
+export function closeNativeWindow(action: "tray" | "quit" | "cancel" = "quit"): void {
   if (typeof window === "undefined") return;
   try {
     if (typeof window.aetherCloseWindow === "function") {
-      window.aetherCloseWindow();
+      window.aetherCloseWindow(action);
       return;
     }
-    window.webkit?.messageHandlers?.aetherCloseWindow?.postMessage(null);
-  } catch {
-    // Figyelmen kívül hagyható
-  }
+    window.webkit?.messageHandlers?.aetherCloseWindow?.postMessage(action);
+  } catch {}
 }
 
 export function setNativeKeepAwake(enable: boolean): void {
@@ -51,9 +62,7 @@ export function setNativeKeepAwake(enable: boolean): void {
       return;
     }
     window.webkit?.messageHandlers?.aetherKeepAwake?.postMessage(enable);
-  } catch {
-    // Figyelmen kívül hagyható
-  }
+  } catch {}
 }
 
 export function openExternalUrl(url: string): void {
@@ -68,8 +77,50 @@ export function openExternalUrl(url: string): void {
       return;
     }
     window.open(url, "_blank", "noopener,noreferrer");
+  } catch {}
+}
+
+export function hasApoConfigurator(): boolean {
+  return typeof window !== "undefined" && typeof window.aetherOpenApoConfigurator === "function";
+}
+
+export async function openApoConfigurator(): Promise<boolean> {
+  if (typeof window === "undefined" || typeof window.aetherOpenApoConfigurator !== "function") {
+    return false;
+  }
+  try {
+    const res = await window.aetherOpenApoConfigurator();
+    return Boolean(res);
   } catch {
-    // Figyelmen kívül hagyható
+    return false;
+  }
+}
+
+export function hasNativeFolderPicker(): boolean {
+  return typeof window !== "undefined" && typeof window.aetherPickFolder === "function";
+}
+
+export async function pickNativeFolder(): Promise<string | null> {
+  if (typeof window === "undefined" || typeof window.aetherPickFolder !== "function") return null;
+  try {
+    const res = await window.aetherPickFolder();
+    return typeof res === "string" && res.trim() ? res.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function hasNativeAudioFilePicker(): boolean {
+  return typeof window !== "undefined" && typeof window.aetherPickAudioFile === "function";
+}
+
+export async function pickNativeAudioFile(): Promise<string | null> {
+  if (typeof window === "undefined" || typeof window.aetherPickAudioFile !== "function") return null;
+  try {
+    const res = await window.aetherPickAudioFile();
+    return typeof res === "string" && res.trim() ? res.trim() : null;
+  } catch {
+    return null;
   }
 }
 
@@ -85,11 +136,11 @@ export function bindNativeLifecycle(handlers: NativeLifecycleHandlers): () => vo
   const prevOccluded = window.aqSetOccluded;
 
   window.aqRequestClose = () => {
+    ackNativeClose();
     if (handlers.onRequestClose) {
       handlers.onRequestClose();
     } else {
-      // A 2. fázis vázában alapértelmezett: a bezárási kérésre azonnal válaszolunk, hogy az ablak ne akadjon el
-      ackNativeClose("quit");
+      closeNativeWindow("quit");
     }
   };
 

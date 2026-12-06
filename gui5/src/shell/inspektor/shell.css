@@ -4,12 +4,23 @@
 
 .e2-shell {
   display: grid;
-  grid-template-rows: var(--topbar-h) minmax(0, 1fr) var(--playerbar-h);
+  grid-template-rows: var(--topbar-h) auto minmax(0, 1fr) var(--playerbar-h);
   height: 100%;
   width: 100%;
   background-color: var(--bg);
   color: var(--ink);
   overflow: hidden;
+}
+
+.e2-banners {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  z-index: calc(var(--z-sticky) - 1);
+}
+
+.e2-banners:empty {
+  display: none;
 }
 
 .e2-topbar {

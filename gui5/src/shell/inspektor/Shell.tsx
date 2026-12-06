@@ -15,17 +15,20 @@ export function InspektorShell({
   onSelectView,
   slots,
   topRight,
+  banners,
+  overlays,
   playerBar,
   inspectorOpen,
   onToggleInspector,
   onCloseInspector,
+  onSpacePlayPause,
   inspectorToggleLabel,
   mainNavAriaLabel,
   closeLabel,
 }: ShellProps) {
   const hasInspector = Boolean(slots.inspector);
 
-  // Alt+1…5 munkaterület-váltás és Escape az inspektor fiók bezárásához
+  // Alt+1…5 munkaterület-váltás, Space lejátszás/szünet és Escape az inspektor fiók bezárásához (F-019)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && inspectorOpen) {
@@ -41,11 +44,39 @@ export function InspektorShell({
             onSelectView(item.id);
           }
         }
+        return;
+      }
+      // Szóköz: lejátszás/szünet, ha nincs aktív beviteli mező, gomb vagy nyitott dialógus
+      if (
+        e.code === "Space" &&
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        onSpacePlayPause
+      ) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase() ?? "";
+        const isEditable =
+          tag === "input" ||
+          tag === "textarea" ||
+          tag === "select" ||
+          tag === "button" ||
+          tag === "a" ||
+          Boolean(target?.isContentEditable) ||
+          target?.getAttribute("role") === "slider" ||
+          target?.getAttribute("role") === "tab" ||
+          target?.getAttribute("role") === "menuitem";
+        const hasDialog = Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
+        if (!isEditable && !hasDialog) {
+          e.preventDefault();
+          onSpacePlayPause();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navItems, onSelectView, inspectorOpen, onCloseInspector]);
+  }, [navItems, onSelectView, inspectorOpen, onCloseInspector, onSpacePlayPause]);
 
   return (
     <div className="e2-shell" data-shell="inspektor">
@@ -99,6 +130,8 @@ export function InspektorShell({
         </div>
       </header>
 
+      <div className="e2-banners">{banners}</div>
+
       <div className="e2-body">
         <div className="e2-stage-col">
           {slots.toolbar && <div className="e2-toolbar">{slots.toolbar}</div>}
@@ -146,6 +179,7 @@ export function InspektorShell({
       </div>
 
       <footer className="e2-playerbar">{playerBar}</footer>
+      {overlays}
     </div>
   );
 }

@@ -1,8 +1,10 @@
 import type { LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { usePlayerStore } from "@/store/playerStore";
+import { useSystemStore } from "@/store/systemStore";
 import { AqulifyWsClient } from "@/ws/client";
-import { bindNativeLifecycle } from "@/ws/nativeBridge";
+import { bindNativeLifecycle, closeNativeWindow } from "@/ws/nativeBridge";
 import type { ClientMessage, EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 
 type SpectrumListener = (msg: SpectrumMessage) => void;
@@ -53,6 +55,13 @@ export function startEngineSession(): () => void {
   wsClient = new AqulifyWsClient({
     onPhaseChange: (phase, port) => {
       useAppStore.getState().setConnectionPhase(phase, port);
+      if (phase === "connected") {
+        // Csatlakozáskor alapadatok szinkronizálása a lejátszósávhoz és zenetárhoz
+        wsClient?.send({ type: "queue_get" });
+        wsClient?.send({ type: "library_info" });
+        wsClient?.send({ type: "playlist_list" });
+        wsClient?.send({ type: "radio_list" });
+      }
     },
     onMessage: (msg) => {
       if (msg.type === "eq_response") {
@@ -64,6 +73,8 @@ export function startEngineSession(): () => void {
       }
       useAppStore.getState().ingestServerMessage(msg);
       useDspStore.getState().ingestServerMessage(msg);
+      useSystemStore.getState().ingestServerMessage(msg);
+      usePlayerStore.getState().ingestServerMessage(msg);
     },
     onSpectrum: (spec) => {
       lastSpectrumMsg = spec;
@@ -77,6 +88,17 @@ export function startEngineSession(): () => void {
   cleanupLifecycle = bindNativeLifecycle({
     onOccludedChange: (hidden) => {
       useAppStore.getState().setOccluded(hidden);
+    },
+    onRequestClose: () => {
+      const pref = useSystemStore.getState().closePref;
+      if (pref === "tray") {
+        closeNativeWindow("tray");
+      } else if (pref === "quit") {
+        sendEngineMessage({ type: "engine_quit" });
+        closeNativeWindow("quit");
+      } else {
+        useSystemStore.getState().openModal("close");
+      }
     },
   });
 

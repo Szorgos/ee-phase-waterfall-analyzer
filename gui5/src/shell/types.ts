@@ -17,10 +17,13 @@ export interface ShellProps {
   onSelectView: (id: WorkspaceId) => void;
   slots: ViewSlots;
   topRight: ReactNode;
+  banners?: ReactNode;
+  overlays?: ReactNode;
   playerBar: ReactNode;
   inspectorOpen: boolean;
   onToggleInspector: () => void;
   onCloseInspector: () => void;
+  onSpacePlayPause?: () => void;
   inspectorToggleLabel: string;
   mainNavAriaLabel: string;
   closeLabel: string;

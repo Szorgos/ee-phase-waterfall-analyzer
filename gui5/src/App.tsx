@@ -1,11 +1,14 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { Disc3, Library, Settings, SlidersHorizontal, Wrench } from "lucide-react";
+import { GlobalBanners } from "@/components/GlobalBanners";
 import { PlayerBar } from "@/components/PlayerBar";
+import { ToastHost } from "@/components/ToastHost";
 import { TopRightControls } from "@/components/TopRightControls";
 import { translate } from "@/i18n";
 import { InspektorShell } from "@/shell/inspektor/Shell";
 import type { ShellNavItem } from "@/shell/types";
 import { useAppStore, type WorkspaceId } from "@/store/appStore";
+import { usePlayerStore } from "@/store/playerStore";
 import { buildLibraryViewSlots } from "@/views/LibraryView";
 import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
 import { buildSettingsViewSlots } from "@/views/SettingsView";
@@ -78,6 +81,10 @@ export function App() {
 
   const slots = useMemo(() => getSlotsForView(activeView), [activeView]);
 
+  const handleSpacePlayPause = useCallback(() => {
+    usePlayerStore.getState().togglePlay();
+  }, []);
+
   return (
     <InspektorShell
       navItems={navItems}
@@ -85,10 +92,13 @@ export function App() {
       onSelectView={setActiveView}
       slots={slots}
       topRight={<TopRightControls />}
+      banners={<GlobalBanners />}
+      overlays={<ToastHost />}
       playerBar={<PlayerBar />}
       inspectorOpen={inspectorOpen}
       onToggleInspector={toggleInspector}
       onCloseInspector={() => setInspectorOpen(false)}
+      onSpacePlayPause={handleSpacePlayPause}
       inspectorToggleLabel={translate(lang, "ui5.inspectorToggle")}
       mainNavAriaLabel={translate(lang, "nav.mainAria")}
       closeLabel={translate(lang, "np.close")}
