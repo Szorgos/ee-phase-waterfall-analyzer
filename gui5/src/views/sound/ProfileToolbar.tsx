@@ -18,13 +18,14 @@ import { buildApoExportText, triggerTextDownload } from "@/dsp/presets";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { useSystemStore } from "@/store/systemStore";
 
 /**
  * A Hangzás munkaterület felső eszközsora (F-026, F-027, F-028 + színpad nézetváltó).
  */
 export function ProfileToolbar() {
   const lang = useAppStore((s) => s.lang);
-  const setActiveView = useAppStore((s) => s.setActiveView);
+  const openModal = useSystemStore((s) => s.openModal);
 
   const presetsDoc = useDspStore((s) => s.presetsDoc);
   const presetNotice = useDspStore((s) => s.presetNotice);
@@ -153,7 +154,7 @@ export function ProfileToolbar() {
                   className="aq-btn aq-btn-ghost justify-start w-full"
                   onClick={() => {
                     setMenuOpen(false);
-                    setActiveView("tools");
+                    openModal("roomCorrection");
                   }}
                 >
                   <Sliders size={13} aria-hidden="true" />
@@ -164,12 +165,12 @@ export function ProfileToolbar() {
           </Popover.Portal>
         </Popover.Root>
 
-        {/* AutoEq & Import gyorsgomb (a modál a 3d szeletben épül be, most az Eszközök fülre visz) */}
+        {/* AutoEq & Import gyorsgomb */}
         <button
           type="button"
           className="aq-btn"
           title={t("eq.importTitle")}
-          onClick={() => setActiveView("tools")}
+          onClick={() => openModal("importAutoEq")}
         >
           <Search size={13} aria-hidden="true" />
           <span className="hidden xl:inline">{t("eq.importBtn")}</span>

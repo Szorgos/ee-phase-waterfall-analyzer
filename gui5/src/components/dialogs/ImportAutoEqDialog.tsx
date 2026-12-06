@@ -1,0 +1,661 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Dialog } from "@base-ui/react/dialog";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileText,
+  FolderOpen,
+  Headphones,
+  Search,
+  ShieldCheck,
+  Upload,
+  X,
+} from "lucide-react";
+import {
+  applyImportedConfig,
+  downloadAutoEqIndexFallback,
+  downloadAutoEqProfileText,
+  filterAutoEqItems,
+  IMPORT_EQ_RE,
+  IMPORT_IR_RE,
+  importBaseName,
+  importSingleIrPreset,
+  parseImportText,
+  type NormalizedImportResult,
+} from "@/dsp/importApply";
+import { translate } from "@/i18n";
+import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
+import { useSystemStore } from "@/store/systemStore";
+import {
+  ensureImportParserLoaded,
+  ensureLocalAutoEqIndexLoaded,
+  type AqulifyImportApi,
+  type AutoEqIndexItem,
+} from "@/utils/sharedScripts";
+
+interface BatchCandidate {
+  key: string;
+  file: File;
+  kind: "eq" | "ir";
+  name: string;
+  bandsCount?: number;
+  selected: boolean;
+}
+
+/**
+ * AutoEq Fejhallgató Kereső & Kézi Profil Importáló dialógus (F-061, F-062).
+ * - Közös `../autoeq_index.js` (8 850+ modell) és `../import_parser.js` betöltése másolás nélkül
+ * - Online letöltés KIZÁRÓLAG felhasználói kattintásra
+ * - Zéró Dupla-Preamp és automatikus Limiter-védelem
+ * - Base UI Dialog (R11), nulla window.alert (R12/R16)
+ */
+export function ImportAutoEqDialog() {
+  const lang = useAppStore((s) => s.lang);
+  const connected = useAppStore((s) => s.connectionPhase === "connected");
+  const activeModal = useSystemStore((s) => s.activeModal);
+  const closeModal = useSystemStore((s) => s.closeModal);
+  const showToast = useSystemStore((s) => s.showToast);
+
+  const open = activeModal === "importAutoEq";
+  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+
+  const [tab, setTab] = useState<"online" | "manual">("online");
+  const [parserApi, setParserApi] = useState<AqulifyImportApi | null>(null);
+
+  // Online fül állapot
+  const [indexItems, setIndexItems] = useState<AutoEqIndexItem[]>([]);
+  const [indexLoading, setIndexLoading] = useState(false);
+  const [indexError, setIndexError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<"all" | "autoeq" | "squig">("all");
+  const [downloadingPath, setDownloadingPath] = useState<string | null>(null);
+  const [onlineFeedback, setOnlineFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Kézi fül állapot
+  const [manualText, setManualText] = useState("");
+  const [manualFileName, setManualFileName] = useState("");
+  const [detected, setDetected] = useState<NormalizedImportResult | null>(null);
+  const [manualFeedback, setManualFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [batchItems, setBatchItems] = useState<BatchCandidate[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const fileCacheRef = useRef<Map<string, File>>(new Map());
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Közös scriptek betöltése megnyitáskor (kizárólag lokális fájlokból, nulla háttér-hálózati kérés!)
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setOnlineFeedback(null);
+    setManualFeedback(null);
+
+    void ensureImportParserLoaded().then((api) => {
+      if (alive) setParserApi(api);
+    });
+
+    if (indexItems.length === 0) {
+      setIndexLoading(true);
+      void ensureLocalAutoEqIndexLoaded().then((items) => {
+        if (!alive) return;
+        setIndexLoading(false);
+        if (items && items.length > 0) {
+          setIndexItems(items);
+          setIndexError(null);
+        } else {
+          setIndexError("local_missing");
+        }
+      });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [open, indexItems.length]);
+
+  // Élő formátumfelismerés a kézi szövegmezőnél
+  useEffect(() => {
+    if (!parserApi || !manualText.trim()) {
+      setDetected(null);
+      return;
+    }
+    try {
+      setDetected(parseImportText(manualText, parserApi));
+    } catch {
+      setDetected(null);
+    }
+  }, [manualText, parserApi]);
+
+  const filtered = useMemo(
+    () => filterAutoEqItems(indexItems, query, sourceFilter),
+    [indexItems, query, sourceFilter]
+  );
+  const shown = useMemo(() => filtered.slice(0, 60), [filtered]);
+
+  const handleLoadOnlineIndexManually = async () => {
+    setIndexLoading(true);
+    setIndexError(null);
+    try {
+      const items = await downloadAutoEqIndexFallback();
+      setIndexItems(items);
+    } catch (e) {
+      setIndexError(e instanceof Error ? e.message : "network");
+    } finally {
+      setIndexLoading(false);
+    }
+  };
+
+  const handleDownloadAutoEq = async (hp: AutoEqIndexItem) => {
+    const api = parserApi ?? (await ensureImportParserLoaded());
+    if (!api) return;
+    setDownloadingPath(hp.path);
+    setOnlineFeedback(null);
+    try {
+      const text = await downloadAutoEqProfileText(hp);
+      const parsed = parseImportText(text, api);
+      if (parsed.bandsL.length === 0 && parsed.bandsR.length === 0) {
+        setOnlineFeedback({ ok: false, text: t("imp.noBandsDownloaded") });
+        return;
+      }
+      const presetName = hp.source ? `${hp.name} (${hp.source})` : hp.name;
+      const res = await applyImportedConfig(parsed, {
+        resetOtherModules: false,
+        kind: "autoeq",
+        presetName,
+      });
+      if (res.ok) {
+        const msg = `${presetName} · Preamp ${res.finalPreamp.toFixed(1)} dB`;
+        setOnlineFeedback({ ok: true, text: msg });
+        showToast(msg, "ok");
+      }
+    } catch (e) {
+      const err = e instanceof Error ? e.message : "?";
+      setOnlineFeedback({ ok: false, text: t("imp.dlFail", { name: hp.name, err }) });
+    } finally {
+      setDownloadingPath(null);
+    }
+  };
+
+  const ingestFileList = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const api = parserApi ?? (await ensureImportParserLoaded());
+    setManualFeedback(null);
+
+    const eqFiles: File[] = [];
+    const irFiles: File[] = [];
+    for (const f of Array.from(files)) {
+      const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
+      fileCacheRef.current.set(rel.replace(/\\/g, "/").toLowerCase(), f);
+      fileCacheRef.current.set(f.name.toLowerCase(), f);
+      if (IMPORT_EQ_RE.test(f.name)) eqFiles.push(f);
+      else if (IMPORT_IR_RE.test(f.name)) irFiles.push(f);
+    }
+
+    // 1 darab EQ fájl (+ opcionális kísérő WAV): közvetlenül a szövegdobozba kerül
+    if (eqFiles.length === 1 && irFiles.length === 0) {
+      const f = eqFiles[0]!;
+      const txt = await f.text();
+      setBatchItems([]);
+      setManualFileName(importBaseName(f.name));
+      setManualText(txt);
+      return;
+    }
+
+    // Kötegelt / mappás import lista összeállítása
+    const candidates: BatchCandidate[] = [];
+    for (const f of eqFiles) {
+      const txt = await f.text();
+      if (!api) continue;
+      const p = parseImportText(txt, api);
+      if (p.bandsL.length > 0 || p.bandsR.length > 0 || p.delayLMs > 0 || p.delayRMs > 0) {
+        candidates.push({
+          key: `eq:${f.name}:${f.size}`,
+          file: f,
+          kind: "eq",
+          name: importBaseName(f.name) || f.name,
+          bandsCount: p.bandsL.length + p.bandsR.length,
+          selected: true,
+        });
+      }
+    }
+    for (const f of irFiles) {
+      candidates.push({
+        key: `ir:${f.name}:${f.size}`,
+        file: f,
+        kind: "ir",
+        name: importBaseName(f.name) || f.name,
+        selected: true,
+      });
+    }
+
+    if (candidates.length === 0) {
+      setManualFeedback({ ok: false, text: t("imp.folderEmpty") });
+    }
+    setBatchItems(candidates);
+  };
+
+  const handleApplyManualText = async () => {
+    const api = parserApi ?? (await ensureImportParserLoaded());
+    if (!api || !manualText.trim()) return;
+    const parsed = parseImportText(manualText, api);
+    const res = await applyImportedConfig(parsed, {
+      resetOtherModules: true,
+      kind: "import",
+      presetName: manualFileName || "Imported EQ",
+      fileCache: fileCacheRef.current,
+    });
+    if (!res.ok) {
+      setManualFeedback({ ok: false, text: t("imp.noParam") });
+      return;
+    }
+    if (res.missingConvFiles.length > 0) {
+      setManualFeedback({
+        ok: false,
+        text: `${t("cv.missingFiles")} ${res.missingConvFiles.join(", ")}`,
+      });
+      return;
+    }
+    const msg = `${res.savedPresetName} · Preamp ${res.finalPreamp.toFixed(1)} dB`;
+    setManualFeedback({ ok: true, text: msg });
+    showToast(msg, "ok");
+  };
+
+  const handleApplyBatch = async () => {
+    const api = parserApi ?? (await ensureImportParserLoaded());
+    if (!api) return;
+    const chosen = batchItems.filter((b) => b.selected);
+    if (chosen.length === 0) return;
+
+    setBatchBusy(true);
+    let eqCount = 0;
+    let irCount = 0;
+    let irDup = 0;
+    const irFailed: string[] = [];
+
+    for (const item of chosen) {
+      if (item.kind === "eq") {
+        const txt = await item.file.text();
+        const parsed = parseImportText(txt, api);
+        const res = await applyImportedConfig(parsed, {
+          resetOtherModules: false,
+          kind: "import",
+          presetName: item.name,
+          fileCache: fileCacheRef.current,
+        });
+        if (res.ok) eqCount++;
+      } else {
+        if (!connected) {
+          irFailed.push(item.name);
+          continue;
+        }
+        const res = await importSingleIrPreset(item.file);
+        if (res.duplicate) irDup++;
+        else if (res.ok) irCount++;
+        else irFailed.push(item.name);
+      }
+    }
+
+    // Ha pontosan 1 IR lett importálva és 0 EQ, azonnal betöltjük (L16065)
+    if (irCount === 1 && eqCount === 0) {
+      const firstIr = chosen.find((c) => c.kind === "ir");
+      if (firstIr) useDspStore.getState().selectPreset(firstIr.name);
+    }
+
+    const parts: string[] = [];
+    if (eqCount > 0) parts.push(t("imp.folderDone", { count: eqCount }));
+    if (irCount > 0) parts.push(t("imp.folderDoneIrN", { n: irCount }));
+    if (irDup > 0) parts.push(t("imp.irSame", { n: irDup }));
+    if (irFailed.length > 0) {
+      parts.push(
+        connected
+          ? t("imp.irFailed", { names: irFailed.join(", ") })
+          : t("imp.irNeedsEngine")
+      );
+    }
+    setManualFeedback({ ok: irFailed.length === 0, text: parts.join(" ") });
+    setBatchBusy(false);
+  };
+
+  const selectedBatchCount = batchItems.filter((b) => b.selected).length;
+
+  return (
+    <Dialog.Root open={open} onOpenChange={(o) => !o && closeModal()}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="aq-dialog-backdrop" />
+        <Dialog.Popup
+          className="aq-dialog-popup aq-dialog-popup-wide flex flex-col max-h-[86vh]"
+          data-testid="dialog-import-autoeq"
+        >
+          {/* Fejléc */}
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-border shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <Headphones size={16} className="text-accent shrink-0" aria-hidden="true" />
+              <Dialog.Title className="m-0 text-[15px] font-semibold text-ink truncate">
+                {t("imp.title")}
+              </Dialog.Title>
+            </div>
+            <Dialog.Close className="aq-btn aq-btn-ghost" aria-label={t("common.close")}>
+              <X size={14} aria-hidden="true" />
+            </Dialog.Close>
+          </div>
+
+          {/* 2 fül: Online | Kézi */}
+          <div className="flex items-center justify-between gap-2 py-2.5 shrink-0">
+            <div className="aq-seg" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "online"}
+                data-active={tab === "online" ? "true" : "false"}
+                onClick={() => setTab("online")}
+                data-testid="import-tab-online"
+              >
+                <Search size={12} aria-hidden="true" />
+                <span>{t("imp.tabOnline")}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "manual"}
+                data-active={tab === "manual" ? "true" : "false"}
+                onClick={() => setTab("manual")}
+                data-testid="import-tab-manual"
+              >
+                <FileText size={12} aria-hidden="true" />
+                <span>{t("imp.tabManual")}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Tartalom (saját görgethető sáv) */}
+          <div className="flex-1 min-h-0 overflow-y-auto pe-1 flex flex-col gap-3">
+            {tab === "online" ? (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    className="aq-text-input flex-1 min-w-[220px]"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={t("imp.searchPh")}
+                    aria-label={t("imp.tabOnline")}
+                    data-testid="autoeq-search-input"
+                  />
+                  <select
+                    className="aq-select"
+                    value={sourceFilter}
+                    onChange={(e) =>
+                      setSourceFilter(e.target.value as "all" | "autoeq" | "squig")
+                    }
+                    aria-label={t("imp.srcAll")}
+                    data-testid="autoeq-source-filter"
+                  >
+                    <option value="all">{t("imp.srcAll")}</option>
+                    <option value="autoeq">AutoEq (Oratory / Harman / Rtings)</option>
+                    <option value="squig">{t("imp.srcSquig")}</option>
+                  </select>
+                </div>
+
+                {/* Dupla-preamp védelem infó */}
+                <div className="flex items-start gap-2 px-3 py-2 rounded-sm border border-border bg-surface-0 text-[11px] text-ink-muted">
+                  <ShieldCheck size={14} className="text-ok shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <strong className="text-ink">{t("imp.zeroDouble")}</strong>{" "}
+                    {t("imp.zeroDoubleText")}
+                  </span>
+                </div>
+
+                {/* Találatszám */}
+                <div className="flex items-center justify-between text-[11px] text-ink-subtle font-mono">
+                  <span>
+                    {indexLoading
+                      ? t("lib.loading")
+                      : t("imp.resultCount", {
+                          n: filtered.length,
+                          total: indexItems.length,
+                        })}
+                  </span>
+                  {indexError === "local_missing" && (
+                    <button
+                      type="button"
+                      className="aq-btn h-[24px] text-[11px]"
+                      onClick={handleLoadOnlineIndexManually}
+                    >
+                      <Download size={11} aria-hidden="true" />
+                      <span>{t("imp.load")} (GitHub)</span>
+                    </button>
+                  )}
+                </div>
+
+                {onlineFeedback && (
+                  <div
+                    role={onlineFeedback.ok ? "status" : "alert"}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-sm border text-[12px] ${
+                      onlineFeedback.ok
+                        ? "border-ok/60 bg-ok/15 text-ink"
+                        : "border-danger/60 bg-danger/15 text-ink"
+                    }`}
+                  >
+                    {onlineFeedback.ok ? (
+                      <CheckCircle2 size={14} className="text-ok shrink-0" aria-hidden="true" />
+                    ) : (
+                      <AlertTriangle size={14} className="text-danger shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{onlineFeedback.text}</span>
+                  </div>
+                )}
+
+                {/* Találatlista (első 60 elem, mint 4.0 L12855) */}
+                <div
+                  className="rounded-md border border-border bg-surface-0 overflow-hidden max-h-[320px] overflow-y-auto"
+                  data-testid="autoeq-results"
+                >
+                  {shown.length === 0 ? (
+                    <div className="p-6 text-center text-[12px] text-ink-muted">
+                      {indexLoading ? t("lib.loading") : t("imp.noResult", { n: indexItems.length }).replace(/<[^>]+>/g, " ")}
+                    </div>
+                  ) : (
+                    shown.map((hp) => {
+                      const busy = downloadingPath === hp.path;
+                      return (
+                        <div
+                          key={`${hp.path}-${hp.source}`}
+                          className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border last:border-b-0 hover:bg-surface-2 text-[12px]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-medium text-ink truncate" title={hp.name}>
+                              {hp.name}
+                            </div>
+                            <div className="font-mono text-[10px] text-ink-subtle truncate">
+                              {hp.source} · {hp.path}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="aq-btn h-[26px] text-[11px] shrink-0"
+                            disabled={downloadingPath !== null}
+                            onClick={() => handleDownloadAutoEq(hp)}
+                            data-testid={`btn-autoeq-load`}
+                          >
+                            <Download size={11} aria-hidden="true" />
+                            <span>{busy ? t("imp.downloading") : t("imp.load")}</span>
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Kézi fül: Fájl / Mappa tallózás */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".txt,.csv,.yml,.yaml,.wav,.irs"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => void ingestFileList(e.target.files)}
+                  />
+                  <input
+                    ref={folderInputRef}
+                    type="file"
+                    multiple
+                    {...({ webkitdirectory: "" } as Record<string, string>)}
+                    className="hidden"
+                    onChange={(e) => void ingestFileList(e.target.files)}
+                  />
+
+                  <button
+                    type="button"
+                    className="aq-btn h-[30px] text-[12px]"
+                    onClick={() => fileInputRef.current?.click()}
+                    data-testid="btn-manual-browse-files"
+                  >
+                    <Upload size={13} aria-hidden="true" />
+                    <span>{t("imp.browse")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="aq-btn h-[30px] text-[12px]"
+                    onClick={() => folderInputRef.current?.click()}
+                    data-testid="btn-manual-browse-folder"
+                  >
+                    <FolderOpen size={13} aria-hidden="true" />
+                    <span>{t("imp.addFolder")}</span>
+                  </button>
+                  {manualFileName && (
+                    <span className="font-mono text-[11px] text-ink-muted truncate">
+                      {manualFileName}
+                    </span>
+                  )}
+                </div>
+
+                {/* Kötegelt import doboz */}
+                {batchItems.length > 0 && (
+                  <div className="rounded-md border border-border bg-surface-0 p-3 flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className="font-medium text-ink">{t("imp.folderTitle")}</span>
+                      <button
+                        type="button"
+                        className="aq-btn h-[24px] text-[11px]"
+                        onClick={() =>
+                          setBatchItems((prev) => {
+                            const allOn = prev.every((x) => x.selected);
+                            return prev.map((x) => ({ ...x, selected: !allOn }));
+                          })
+                        }
+                      >
+                        {t("imp.selectAll", { n: batchItems.length })}
+                      </button>
+                    </div>
+                    <div className="max-h-[160px] overflow-y-auto flex flex-col gap-1">
+                      {batchItems.map((b, i) => (
+                        <label
+                          key={b.key}
+                          className="flex items-center justify-between gap-2 px-2 py-1 rounded-sm hover:bg-surface-2 text-[12px] cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={b.selected}
+                              onChange={(e) =>
+                                setBatchItems((prev) =>
+                                  prev.map((x, idx) =>
+                                    idx === i ? { ...x, selected: e.target.checked } : x
+                                  )
+                                )
+                              }
+                            />
+                            <span className="truncate text-ink">{b.name}</span>
+                          </div>
+                          <span className="font-mono text-[10px] text-ink-subtle shrink-0">
+                            {b.kind === "ir"
+                              ? t("imp.kindIr")
+                              : `${t("imp.kindEq")} · ${t("imp.bands", { n: b.bandsCount ?? 0 })}`}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        className="aq-btn aq-btn-primary h-[28px] text-[12px]"
+                        disabled={batchBusy || selectedBatchCount === 0}
+                        onClick={() => void handleApplyBatch()}
+                      >
+                        {t("imp.folderImportN", { n: selectedBatchCount })}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Szövegbeillesztés */}
+                <label className="flex flex-col gap-1 text-[12px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-ink-muted">{t("imp.detected")}</span>
+                    {detected && (
+                      <span
+                        className="font-mono text-[11px] text-accent"
+                        data-testid="manual-detected-format"
+                      >
+                        {detected.format} · {t("imp.bands", { n: detected.bandsL.length + detected.bandsR.length })}
+                        {detected.eqSplit ? " (L/R)" : ""}
+                        {detected.delayLMs > 0 || detected.delayRMs > 0
+                          ? ` · Delay ${detected.delayLMs}/${detected.delayRMs} ms`
+                          : ""}
+                      </span>
+                    )}
+                  </div>
+                  <textarea
+                    className="aq-text-input h-40 py-2 font-mono text-[11px] resize-y w-full"
+                    value={manualText}
+                    onChange={(e) => setManualText(e.target.value)}
+                    placeholder={t("imp.textPh")}
+                    data-testid="manual-eq-textarea"
+                  />
+                </label>
+
+                {manualFeedback && (
+                  <div
+                    role={manualFeedback.ok ? "status" : "alert"}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-sm border text-[12px] ${
+                      manualFeedback.ok
+                        ? "border-ok/60 bg-ok/15 text-ink"
+                        : "border-danger/60 bg-danger/15 text-ink"
+                    }`}
+                  >
+                    {manualFeedback.ok ? (
+                      <CheckCircle2 size={14} className="text-ok shrink-0" aria-hidden="true" />
+                    ) : (
+                      <AlertTriangle size={14} className="text-danger shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{manualFeedback.text}</span>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    className="aq-btn aq-btn-primary h-[30px] text-[12px]"
+                    disabled={!manualText.trim()}
+                    onClick={() => void handleApplyManualText()}
+                    data-testid="btn-manual-apply"
+                  >
+                    <Download size={13} aria-hidden="true" />
+                    <span>{t("imp.create")}</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="flex justify-end pt-3 mt-2 border-t border-border shrink-0">
+            <Dialog.Close className="aq-btn">{t("common.close")}</Dialog.Close>
+          </div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
