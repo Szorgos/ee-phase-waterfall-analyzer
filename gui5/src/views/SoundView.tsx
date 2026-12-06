@@ -23,6 +23,7 @@ import { MonoPanel } from "./sound/modules/MonoPanel";
 import { OutputsPanel } from "./sound/modules/OutputsPanel";
 import { OutstagePanel } from "./sound/modules/OutstagePanel";
 import { StereoPanel } from "./sound/modules/StereoPanel";
+import { WayEqDialog } from "./sound/WayEqDialog";
 
 function SoundStage() {
   const selectedModule = useDspStore((s) => s.selectedModule);
@@ -97,6 +98,7 @@ function SoundInspector() {
       <div className="flex-1 min-h-0 overflow-y-auto pe-1 border-t border-border pt-3">
         <SelectedModulePanel />
       </div>
+      <WayEqDialog />
     </div>
   );
 }
