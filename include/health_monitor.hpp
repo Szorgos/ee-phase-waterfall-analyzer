@@ -21,6 +21,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -184,6 +185,7 @@ struct Config {
     bool crashHandlers = false;      // összeomlás-kezelők (a motorban igen, a tesztekben csak a gyermekfolyamatban)
     aq::wd::Registry* registry = nullptr;   // null: a folyamat közös regisztere
     std::vector<std::string> scrubNames;    // a felhasználó adta nevek (párosított eszközök) a tisztításhoz
+    std::string sessionIdOverride;          // csak tesztekhez (üres: a rendszer aktuális munkamenet-azonosítója)
 };
 
 class Monitor {
@@ -204,8 +206,37 @@ public:
         if (!fs::is_directory(cfg_.dir, ec)) return false;
         openLog();
 
-        // Az előző futás: hiányzó „rendben leállt” jel (a running fájl megmaradt) → helyi jelentés
-        prevAbnormal_ = fs::exists(cfg_.dir / "running", ec);
+        prevAbnormal_ = false;
+        prevSessionEnded_ = false;
+        cleanMarked_ = false;
+        shutdownPending_.store(false);
+        sessionId_ = !cfg_.sessionIdOverride.empty() ? cfg_.sessionIdOverride : currentSessionId();
+
+        // Az előző futás vizsgálata: összeomlás (crash.txt) mindig rendellenes; megmaradt running fájlnál akkor
+        // készül jelentés, ha nem volt tiszta leállás és nem egy új Windows-munkamenet / rendszerindítás vetett
+        // véget a futásnak akadás nélkül.
+        const bool hadRunning = fs::exists(cfg_.dir / "running", ec);
+        const bool hadCrash = fs::exists(cfg_.dir / "crash.txt", ec) && fs::file_size(cfg_.dir / "crash.txt", ec) > 0;
+        const bool prevCleanState = previousStateCleanExit(cfg_.dir);
+        const bool prevHadStalls = previousStateHasStalls(cfg_.dir);
+        const std::string prevSession = hadRunning ? readRunningField(cfg_.dir / "running", "session=") : std::string();
+        const long long prevBoot = hadRunning ? readRunningInt(cfg_.dir / "running", "boot=") : 0;
+        const long long curBoot = cfg_.sessionIdOverride.empty() ? currentBootUnix() : 0;
+        const bool bootChanged = prevBoot > 0 && curBoot > 0 && std::llabs(curBoot - prevBoot) > 60;
+        const bool sessionChanged = (!prevSession.empty() && !sessionId_.empty() && prevSession != sessionId_) || bootChanged;
+
+        if (hadCrash) {
+            prevAbnormal_ = true;
+        } else if (!hadRunning || prevCleanState) {
+            prevAbnormal_ = false;
+        } else if (sessionChanged && !prevHadStalls) {
+            prevAbnormal_ = false;
+            prevSessionEnded_ = true;
+            log("[Hibajelentés] Az előző futás munkamenet-váltás / rendszerindítás közben ért véget (összeomlás és akadás nélkül); hibajelentés nem készült.\n");
+        } else {
+            prevAbnormal_ = true;
+        }
+
         const fs::path repJson = previousReportPath(), repTxt = cfg_.dir / "previous-run.txt";
         if (prevAbnormal_) {
             report::ScrubContext ctx = report::systemScrubContext();
@@ -220,7 +251,8 @@ public:
         }
         fs::remove(cfg_.dir / "crash.txt", ec);
         fs::remove(cfg_.dir / "state.json", ec);
-        writeAtomic(cfg_.dir / "running", std::to_string(pidNow()) + "\n");
+        fs::remove(cfg_.dir / "state.json.tmp", ec);
+        writeRunningFile();
         if (cfg_.crashHandlers) aq::crash::install(cfg_.dir / "crash.txt", reg_);
 
         startedNs_ = aq::wd::nowNs();
@@ -228,7 +260,10 @@ public:
         lastCpuS_ = cpuSeconds();
         lastCpuNs_ = startedNs_;
         quit_ = false;
-        writeState(false);
+        {
+            std::lock_guard<std::mutex> slk(stateMu_);
+            writeStateLocked(false);
+        }
         thread_ = std::thread(&Monitor::loop, this);
         return true;
     }
@@ -273,6 +308,31 @@ public:
         markCleanLocked();
     }
 
+    /**
+     * Függőben lévő rendszerleállítás jelzése (pl. Windows WM_QUERYENDSESSION): az őrszál leállítása nélkül
+     * azonnal lemezre menti a clean_exit = true állapotot és törli a running fájlt. Ha a Windows WM_ENDSESSION
+     * nélkül kilövi a folyamatot, már tiszta a leállás; ha a felhasználó megszakítja, cancelShutdownPending()
+     * visszaállítja a futás-jelet.
+     */
+    void markShutdownPending() {
+        std::lock_guard<std::mutex> lk(lifecycleMu_);
+        if (cleanMarked_ || shutdownPending_.load() || !thread_.joinable()) return;
+        std::lock_guard<std::mutex> slk(stateMu_);
+        shutdownPending_.store(true);
+        writeStateLocked(true);
+        removeWithRetry(cfg_.dir / "running");
+    }
+
+    /** Megszakított rendszerleállítás (WM_ENDSESSION wParam=FALSE): a running fájl és az állapotfigyelés visszaáll. */
+    void cancelShutdownPending() {
+        std::lock_guard<std::mutex> lk(lifecycleMu_);
+        if (cleanMarked_ || !shutdownPending_.load() || !thread_.joinable()) return;
+        std::lock_guard<std::mutex> slk(stateMu_);
+        writeRunningFile();
+        shutdownPending_.store(false);
+        writeStateLocked(false);
+    }
+
     /** Az őrszál leállítása a „rendben leállt” jel nélkül. */
     void stop() {
         std::lock_guard<std::mutex> lk(lifecycleMu_);
@@ -280,9 +340,102 @@ public:
     }
 
     bool previousRunAbnormal() const { return prevAbnormal_; }
+    bool previousRunSessionEnded() const { return prevSessionEnded_; }
     fs::path previousReportPath() const { return cfg_.dir / "previous-run.json"; }
     fs::path statePath() const { return cfg_.dir / "state.json"; }
     const fs::path& dir() const { return cfg_.dir; }
+
+    /**
+     * Az aktuális operációs rendszer munkamenetének azonosítója (Windowson: Logon Session LUID + bejelentkezési idő).
+     * Ugyanabban a bejelentkezésben minden újraindításnál azonos marad, míg gépleállítás, újraindítás, Fast Startup
+     * vagy kijelentkezés→bejelentkezés után megváltozik.
+     */
+    static std::string currentSessionId() {
+#ifdef _WIN32
+        HANDLE tok = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok) || !tok) return {};
+        TOKEN_STATISTICS ts{};
+        DWORD len = 0;
+        const BOOL ok = GetTokenInformation(tok, TokenStatistics, &ts, sizeof(ts), &len);
+        CloseHandle(tok);
+        if (!ok) return {};
+        LUID authId = ts.AuthenticationId;
+        long long logonTime = 0;
+        // A secur32.dll dinamikus betöltése (nincs ntsecapi.h ütközés a WASAPI devicetopology.h-val, sem plusz lib);
+        // a SECURITY_LOGON_SESSION_DATA eleje rögzített Win32 ABI (Windows XP óta változatlan).
+        struct LsaUniStr { USHORT Length; USHORT MaximumLength; PWSTR Buffer; };
+        struct LsaSessionPrefix {
+            ULONG Size;
+            LUID LogonId;
+            LsaUniStr UserName;
+            LsaUniStr LogonDomain;
+            LsaUniStr AuthenticationPackage;
+            ULONG LogonType;
+            ULONG Session;
+            PSID Sid;
+            LARGE_INTEGER LogonTime;
+        };
+        using GetDataFn = LONG(WINAPI*)(PLUID, void**);
+        using FreeBufFn = LONG(WINAPI*)(void*);
+        static HMODULE sec = LoadLibraryW(L"secur32.dll");
+        if (sec) {
+            static auto getData = reinterpret_cast<GetDataFn>(GetProcAddress(sec, "LsaGetLogonSessionData"));
+            static auto freeBuf = reinterpret_cast<FreeBufFn>(GetProcAddress(sec, "LsaFreeReturnBuffer"));
+            if (getData && freeBuf) {
+                void* raw = nullptr;
+                if (getData(&authId, &raw) == 0 && raw) {
+                    const auto* data = static_cast<const LsaSessionPrefix*>(raw);
+                    if (data->Size >= sizeof(LsaSessionPrefix) &&
+                        data->LogonId.LowPart == authId.LowPart && data->LogonId.HighPart == authId.HighPart) {
+                        logonTime = data->LogonTime.QuadPart;
+                    }
+                    freeBuf(raw);
+                }
+            }
+        }
+        char buf[96];
+        if (logonTime > 0) {
+            std::snprintf(buf, sizeof(buf), "%08lx:%08lx:%lld",
+                          static_cast<unsigned long>(authId.HighPart),
+                          static_cast<unsigned long>(authId.LowPart),
+                          logonTime);
+        } else {
+            std::snprintf(buf, sizeof(buf), "%08lx:%08lx",
+                          static_cast<unsigned long>(authId.HighPart),
+                          static_cast<unsigned long>(authId.LowPart));
+        }
+        return buf;
+#else
+        return {};
+#endif
+    }
+
+    /** A rendszer indulási ideje (Unix másodperc, Windowson NtQuerySystemInformation / BootTime; 0, ha nem elérhető). */
+    static long long currentBootUnix() {
+#ifdef _WIN32
+        struct SysTimeOfDayPrefix {
+            LARGE_INTEGER BootTime;
+            LARGE_INTEGER CurrentTime;
+            LARGE_INTEGER TimeZoneBias;
+            ULONG TimeZoneId;
+            ULONG Reserved;
+            ULONGLONG BootTimeBias;
+            ULONGLONG SleepTimeBias;
+        };
+        using NtQuerySysInfoFn = LONG(WINAPI*)(ULONG, PVOID, ULONG, PULONG);
+        static HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        if (!ntdll) return 0;
+        static auto queryFn = reinterpret_cast<NtQuerySysInfoFn>(GetProcAddress(ntdll, "NtQuerySystemInformation"));
+        if (!queryFn) return 0;
+        SysTimeOfDayPrefix info{};
+        ULONG retLen = 0;
+        // SystemTimeOfDayInformation = 3 (Windows NT óta változatlan)
+        if (queryFn(3, &info, sizeof(info), &retLen) != 0 || info.BootTime.QuadPart <= 116444736000000000LL) return 0;
+        return static_cast<long long>((info.BootTime.QuadPart - 116444736000000000LL) / 10000000LL);
+#else
+        return 0;
+#endif
+    }
 
 private:
     struct Section {
@@ -305,37 +458,42 @@ private:
             if (quit_) break;
             lk.unlock();
             const int64_t now = aq::wd::nowNs();
-            for (const aq::wd::Event& e : wd_->check(now)) {
-                char buf[160];
-                if (!e.recovered) {
-                    Stall s;
-                    s.thread = e.thread;
-                    s.label = e.label;
-                    s.sinceNs = now - static_cast<int64_t>(e.seconds * 1e9);
-                    s.atUnix = static_cast<long long>(std::time(nullptr));
-                    s.seconds = e.seconds;
-                    if (stalls_.size() >= 50) stalls_.erase(stalls_.begin());
-                    stalls_.push_back(s);
-                    std::snprintf(buf, sizeof(buf), "[Őrszem] A(z) \"%s\" szál %.1f s óta nem jelez (utolsó: %s).\n",
-                                  e.thread.c_str(), e.seconds, e.label.c_str());
-                } else {
-                    for (auto it = stalls_.rbegin(); it != stalls_.rend(); ++it)
-                        if (it->ongoing && it->thread == e.thread) { it->ongoing = false; it->seconds = e.seconds; break; }
-                    std::snprintf(buf, sizeof(buf), "[Őrszem] A(z) \"%s\" szál ismét jelez (%.1f s kiesés után).\n",
-                                  e.thread.c_str(), e.seconds);
+            if (!shutdownPending_.load()) {
+                std::lock_guard<std::mutex> slk(stateMu_);
+                if (!shutdownPending_.load()) {
+                    for (const aq::wd::Event& e : wd_->check(now)) {
+                        char buf[160];
+                        if (!e.recovered) {
+                            Stall s;
+                            s.thread = e.thread;
+                            s.label = e.label;
+                            s.sinceNs = now - static_cast<int64_t>(e.seconds * 1e9);
+                            s.atUnix = static_cast<long long>(std::time(nullptr));
+                            s.seconds = e.seconds;
+                            if (stalls_.size() >= 50) stalls_.erase(stalls_.begin());
+                            stalls_.push_back(s);
+                            std::snprintf(buf, sizeof(buf), "[Őrszem] A(z) \"%s\" szál %.1f s óta nem jelez (utolsó: %s).\n",
+                                          e.thread.c_str(), e.seconds, e.label.c_str());
+                        } else {
+                            for (auto it = stalls_.rbegin(); it != stalls_.rend(); ++it)
+                                if (it->ongoing && it->thread == e.thread) { it->ongoing = false; it->seconds = e.seconds; break; }
+                            std::snprintf(buf, sizeof(buf), "[Őrszem] A(z) \"%s\" szál ismét jelez (%.1f s kiesés után).\n",
+                                          e.thread.c_str(), e.seconds);
+                        }
+                        log(buf);
+                        dirty_ = true;
+                    }
+                    if (dirty_.exchange(false) || now - lastWrite >= static_cast<int64_t>(cfg_.writeIntervalMs) * 1000000) {
+                        writeStateLocked(false);
+                        lastWrite = now;
+                    }
                 }
-                log(buf);
-                dirty_ = true;
-            }
-            if (dirty_.exchange(false) || now - lastWrite >= static_cast<int64_t>(cfg_.writeIntervalMs) * 1000000) {
-                writeState(false);
-                lastWrite = now;
             }
             lk.lock();
         }
     }
 
-    void writeState(bool cleanExit) {
+    void writeStateLocked(bool cleanExit) {
         const int64_t now = aq::wd::nowNs();
         // CPU (az előző írás óta) és memória
         const double cpu = cpuSeconds();
@@ -389,16 +547,121 @@ private:
     static std::string esc(const std::string& s) { return report::detail::jsonEsc(s); }
 
     static bool writeAtomic(const fs::path& p, const std::string& data) {
-        const fs::path tmp = p.string() + ".tmp";
-        {
-            std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
-            if (!o) return false;
-            o << data;
-            if (!o) return false;
+        fs::path tmp = p;
+        tmp += ".tmp";
+#ifdef _WIN32
+        const std::wstring wtmp = tmp.wstring();
+        const std::wstring wdst = p.wstring();
+        HANDLE h = CreateFileW(wtmp.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        size_t off = 0;
+        bool ok = true;
+        while (off < data.size()) {
+            const DWORD chunk = static_cast<DWORD>(std::min<size_t>(data.size() - off, 64 * 1024));
+            DWORD written = 0;
+            if (!WriteFile(h, data.data() + off, chunk, &written, nullptr) || written == 0) {
+                ok = false;
+                break;
+            }
+            off += written;
+        }
+        // Lemezre ürítés az átnevezés előtt: hirtelen leállásnál / áramtalanításnál ne maradjon 0 bájtos state.json
+        if (ok) FlushFileBuffers(h);
+        CloseHandle(h);
+        if (!ok) {
+            DeleteFileW(wtmp.c_str());
+            return false;
+        }
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            if (MoveFileExW(wtmp.c_str(), wdst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+            const DWORD err = GetLastError();
+            if (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION) break;
+            Sleep(10);
+        }
+        return false;
+#else
+        const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        if (fd < 0) return false;
+        size_t off = 0;
+        bool ok = true;
+        while (off < data.size()) {
+            const ssize_t w = ::write(fd, data.data() + off, data.size() - off);
+            if (w <= 0) { ok = false; break; }
+            off += static_cast<size_t>(w);
+        }
+        if (ok) {
+            const int sr = ::fsync(fd);
+            (void)sr;
+        }
+        ::close(fd);
+        if (!ok) {
+            std::error_code ec;
+            fs::remove(tmp, ec);
+            return false;
         }
         std::error_code ec;
         fs::rename(tmp, p, ec);
         return !ec;
+#endif
+    }
+
+    static bool removeWithRetry(const fs::path& p) {
+#ifdef _WIN32
+        const std::wstring wp = p.wstring();
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            if (DeleteFileW(wp.c_str())) return true;
+            const DWORD err = GetLastError();
+            if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) return true;
+            if (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION) return false;
+            Sleep(10);
+        }
+        return false;
+#else
+        std::error_code ec;
+        fs::remove(p, ec);
+        return !ec;
+#endif
+    }
+
+    void writeRunningFile() {
+        std::string body = std::to_string(pidNow()) + "\n";
+        if (!sessionId_.empty()) body += "session=" + sessionId_ + "\n";
+        const long long boot = cfg_.sessionIdOverride.empty() ? currentBootUnix() : 0;
+        if (boot > 0) body += "boot=" + std::to_string(boot) + "\n";
+        writeAtomic(cfg_.dir / "running", body);
+    }
+
+    static std::string readRunningField(const fs::path& p, const std::string& prefix) {
+        const std::string txt = report::detail::readAll(p, 4096);
+        for (const std::string& line : report::detail::splitLines(txt)) {
+            if (line.rfind(prefix, 0) == 0) return line.substr(prefix.size());
+        }
+        return {};
+    }
+
+    static long long readRunningInt(const fs::path& p, const std::string& prefix) {
+        const std::string v = readRunningField(p, prefix);
+        if (v.empty()) return 0;
+        char* end = nullptr;
+        const long long n = std::strtoll(v.c_str(), &end, 10);
+        return (end && end != v.c_str()) ? n : 0;
+    }
+
+    static bool previousStateHasStalls(const fs::path& dir) {
+        std::string txt;
+        ee_analyzer::json::Value v;
+        if (!report::readStateJson(dir, txt, v)) return false;
+        const auto* st = v.get("stalls");
+        return st && st->type == ee_analyzer::json::Value::Type::Array && !st->arr.empty();
+    }
+
+    static bool previousStateCleanExit(const fs::path& dir) {
+        std::string txt;
+        ee_analyzer::json::Value v;
+        if (!report::readStateJson(dir, txt, v)) return false;
+        const auto* ce = v.get("clean_exit");
+        return ce && ce->type == ee_analyzer::json::Value::Type::Bool && ce->b;
     }
 
     static long long pidNow() {
@@ -485,6 +748,8 @@ private:
     std::atomic<bool> enabled_{ false };
     std::atomic<bool> dirty_{ false };
     bool prevAbnormal_ = false;
+    bool prevSessionEnded_ = false;
+    std::string sessionId_;
     int64_t startedNs_ = 0;
     long long startedUnix_ = 0;
     double lastCpuS_ = 0.0, lastPct_ = 0.0;
@@ -495,10 +760,13 @@ private:
     std::string soundCards_;
     void markCleanLocked() {
         if (cleanMarked_ || !thread_.joinable()) return;
+        shutdownPending_.store(true);
         stopLocked();
-        writeState(true);
-        std::error_code ec;
-        fs::remove(cfg_.dir / "running", ec);
+        {
+            std::lock_guard<std::mutex> slk(stateMu_);
+            writeStateLocked(true);
+            removeWithRetry(cfg_.dir / "running");
+        }
         cleanMarked_ = true;
     }
 
@@ -512,10 +780,12 @@ private:
     }
 
     std::mutex lifecycleMu_;
+    std::mutex stateMu_;
     std::mutex cvMu_;
     std::condition_variable cv_;
     bool quit_ = false;
     bool cleanMarked_ = false;
+    std::atomic<bool> shutdownPending_{ false };
     std::thread thread_;
 #ifdef _WIN32
     HANDLE logHandle_ = INVALID_HANDLE_VALUE;

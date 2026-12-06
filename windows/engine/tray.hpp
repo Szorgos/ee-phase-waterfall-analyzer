@@ -140,8 +140,10 @@ public:
         std::function<void()> openLog;
         std::function<void()> onTimer;     // ~250 ms
         std::function<std::wstring()> statusText; // tooltip + menü első sora
-        std::function<void()> onQuit;      // tálca „Kilépés”, WM_CLOSE, WM_DESTROY: korai rendes-leállás jel
-        std::function<void()> onEndSession; // WM_ENDSESSION (Windows leállítás/kijelentkezés): szinkron lezárás
+        std::function<void()> onQuit;             // tálca „Kilépés”, WM_CLOSE, WM_DESTROY: korai rendes-leállás jel
+        std::function<void()> onQueryEndSession;  // WM_QUERYENDSESSION: azonnali tiszta-állapot mentés
+        std::function<void()> onCancelEndSession; // WM_ENDSESSION(FALSE): megszakított leállítás, figyelés visszaállítása
+        std::function<void()> onEndSession;       // WM_ENDSESSION(TRUE): szinkron lezárás
     };
 
     explicit TrayApp(Callbacks cb) : cb_(std::move(cb)) {}
@@ -287,12 +289,15 @@ private:
                 DestroyWindow(hwnd_);
                 return 0;
             case WM_QUERYENDSESSION:
+                notifyQueryEndSession();
                 return TRUE;
             case WM_ENDSESSION:     // Windows leállítás, újraindítás vagy kijelentkezés
                 if (wp) {
                     notifyEndSession();
                     removeIcon();
                     DestroyWindow(hwnd_);
+                } else {
+                    notifyCancelEndSession();
                 }
                 return 0;
             case WM_DESTROY:
@@ -311,9 +316,22 @@ private:
         if (cb_.onQuit) cb_.onQuit();
     }
 
+    void notifyQueryEndSession() {
+        if (endSessionNotified_ || queryEndSessionPending_) return;
+        queryEndSessionPending_ = true;
+        if (cb_.onQueryEndSession) cb_.onQueryEndSession();
+    }
+
+    void notifyCancelEndSession() {
+        if (!queryEndSessionPending_ || endSessionNotified_) return;
+        queryEndSessionPending_ = false;
+        if (cb_.onCancelEndSession) cb_.onCancelEndSession();
+    }
+
     void notifyEndSession() {
         if (endSessionNotified_) return;
         endSessionNotified_ = true;
+        queryEndSessionPending_ = false;
         quitNotified_ = true;
         if (cb_.onEndSession) cb_.onEndSession();
         else if (cb_.onQuit) cb_.onQuit();
@@ -336,6 +354,7 @@ private:
     std::wstring lastTip_;
     bool showIcon_ = true;
     bool quitNotified_ = false;
+    bool queryEndSessionPending_ = false;
     bool endSessionNotified_ = false;
 };
 

@@ -670,13 +670,17 @@ static void testCleanExitPaths() {
         CHECK(mon.start(c), "%s: őrszem elindul", tag);
         int endSessions = 0;
         int quits = 0;
+        int queries = 0;
+        int cancels = 0;
         ee_analyzer::win::TrayApp::Callbacks tcb;
         tcb.onQuit = [&] { ++quits; mon.markClean(); };
+        tcb.onQueryEndSession = [&] { ++queries; mon.markShutdownPending(); };
+        tcb.onCancelEndSession = [&] { ++cancels; mon.cancelShutdownPending(); };
         tcb.onEndSession = [&] { ++endSessions; mon.markClean(); };
         ee_analyzer::win::TrayApp tray(tcb);
         CHECK(tray.create(GetModuleHandleW(nullptr), cls, false), "%s: rejtett tálcaablak létrejön", tag);
         if (tray.hwnd()) {
-            sendExit(tray.hwnd(), endSessions, quits);
+            sendExit(tray.hwnd(), dir, queries, cancels, endSessions, quits);
             // Ürítjük a WM_QUIT-et a szál üzenetsorából, hogy a következő eset tiszta lappal induljon
             MSG msg;
             while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {}
@@ -685,7 +689,12 @@ static void testCleanExitPaths() {
         CHECK(json::parse(readFile(dir / "state.json"), sv) && sv.get("clean_exit") && sv.get("clean_exit")->b,
               "%s: azonnal clean_exit = true (a Windows/telepítő kilövése előtt)", tag);
         CHECK(!fs::exists(dir / "running"), "%s: a „fut” jel azonnal törölve", tag);
-        mon.stopClean();
+        mon.stop();   // szándékosan NEM stopClean(): a már kiírt állapot önmagában is tiszta kell legyen
+        if (tray.hwnd() && IsWindow(tray.hwnd())) {
+            DestroyWindow(tray.hwnd());
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {}
+        }
         bool abnormal = true;
         std::string rep;
         startNext(dir, dir / "engine.log", false, abnormal, rep);
@@ -693,25 +702,46 @@ static void testCleanExitPaths() {
         fs::remove_all(dir, ec);
     };
 
-    runTrayCase("win_endsession", L"AqulifyTestTrayEndSession", [&](HWND h, int& endSessions, int& quits) {
+    runTrayCase("win_endsession", L"AqulifyTestTrayEndSession",
+                [&](HWND h, const fs::path& dir, int& queries, int& cancels, int& endSessions, int& quits) {
         const LRESULT q = SendMessageW(h, WM_QUERYENDSESSION, 0, 0);
-        CHECK(q == TRUE, "WM_QUERYENDSESSION válasza TRUE");
-        // Megszakított leállítás (wParam = FALSE): ne zárja be és ne hívja onEndSession-t
+        CHECK(q == TRUE && queries == 1, "WM_QUERYENDSESSION válasza TRUE és hívja az onQueryEndSession-t (%d)", queries);
+        json::Value svq;
+        CHECK(json::parse(readFile(dir / "state.json"), svq) && svq.get("clean_exit") && svq.get("clean_exit")->b &&
+                  !fs::exists(dir / "running"),
+              "WM_QUERYENDSESSION után már azonnal clean_exit = true és a „fut” jel törölve");
+        // Megszakított leállítás (wParam = FALSE): ne zárja be, és állítsa vissza a futás-jelet
         SendMessageW(h, WM_ENDSESSION, FALSE, 0);
-        CHECK(endSessions == 0 && quits == 0 && IsWindow(h), "WM_ENDSESSION(FALSE) nem állítja le a motort");
+        json::Value svc;
+        CHECK(cancels == 1 && endSessions == 0 && quits == 0 && IsWindow(h),
+              "WM_ENDSESSION(FALSE) megszakítja a leállást és nem zárja be az ablakot (%d)", cancels);
+        CHECK(fs::exists(dir / "running") && json::parse(readFile(dir / "state.json"), svc) &&
+                  svc.get("clean_exit") && !svc.get("clean_exit")->b,
+              "WM_ENDSESSION(FALSE) után a „fut” jel és clean_exit = false visszaáll");
         // Valódi leállítás / kijelentkezés (wParam = TRUE)
+        SendMessageW(h, WM_QUERYENDSESSION, 0, 0);
         SendMessageW(h, WM_ENDSESSION, TRUE, 0);
         CHECK(endSessions == 1, "WM_ENDSESSION(TRUE) pontosan egyszer hívja az onEndSession-t (%d)", endSessions);
         CHECK(!IsWindow(h), "WM_ENDSESSION(TRUE) bezárja az ablakot");
     });
 
-    runTrayCase("win_wmclose", L"AqulifyTestTrayClose", [&](HWND h, int&, int& quits) {
+    runTrayCase("win_query_only", L"AqulifyTestTrayQueryOnly",
+                [&](HWND h, const fs::path&, int& queries, int& cancels, int& endSessions, int& quits) {
+        // Csak WM_QUERYENDSESSION érkezik, majd a Windows WM_ENDSESSION nélkül kilövi a folyamatot
+        const LRESULT q = SendMessageW(h, WM_QUERYENDSESSION, 0, 0);
+        CHECK(q == TRUE && queries == 1 && cancels == 0 && endSessions == 0 && quits == 0,
+              "csak WM_QUERYENDSESSION esetén is lefut a korai mentés");
+    });
+
+    runTrayCase("win_wmclose", L"AqulifyTestTrayClose",
+                [&](HWND h, const fs::path&, int&, int&, int&, int& quits) {
         SendMessageW(h, WM_CLOSE, 0, 0);
         CHECK(quits == 1, "WM_CLOSE pontosan egyszer hívja az onQuit-et (%d)", quits);
         CHECK(!IsWindow(h), "WM_CLOSE bezárja az ablakot");
     });
 
-    runTrayCase("win_cmdexit", L"AqulifyTestTrayExit", [&](HWND h, int&, int& quits) {
+    runTrayCase("win_cmdexit", L"AqulifyTestTrayExit",
+                [&](HWND h, const fs::path&, int&, int&, int&, int& quits) {
         SendMessageW(h, WM_COMMAND, ee_analyzer::win::TrayApp::kCmdExit, 0);
         CHECK(quits == 1, "tálca Kilépés (kCmdExit) pontosan egyszer hívja az onQuit-et (%d)", quits);
         CHECK(!IsWindow(h), "tálca Kilépés bezárja az ablakot");
@@ -812,6 +842,192 @@ static void testPrivacyBridgeDmiUsb() {
     CHECK(aq::report::scrub("192.168.1.23", ctx, false) == "<ip>", "valódi IPv4 (192.168.1.23) -> <ip>");
 }
 
+// ------------------------------------------------------------------------------------------------ [10]
+static void testShutdownSessionAndStateRecovery() {
+    std::printf("[10] Munkamenet-váltás (fals pozitív szűrés) és sérült state.json tartalék-olvasás\n");
+    std::error_code ec;
+
+    auto writeRaw = [](const fs::path& p, const std::string& s) {
+        std::ofstream f(p, std::ios::binary | std::ios::trunc);
+        f.write(s.data(), static_cast<std::streamsize>(s.size()));
+    };
+
+    // 10a. Sérült / 0 bájtos state.json + ép state.json.tmp → tartalékból helyreáll (nem state: null)
+    {
+        const fs::path dir = makeTempDir("state_rec");
+        const fs::path log = dir / "engine.log";
+        appendLine(log, "===== Aqulify motor indul: teszt =====");
+        writeRaw(dir / "state.json", std::string(64, '\0')); // csupa null-bájt (áramtalanítás után)
+        writeRaw(dir / "state.json.tmp",
+                 "{\"format\":1,\"version\":\"4.0.2\",\"platform\":\"windows\",\"package\":\"setup\","
+                 "\"clean_exit\":false,\"uptime_s\":123.4,\"heartbeats\":[],\"stalls\":[]}");
+        const aq::report::Report r1 = aq::report::build(dir, log, aq::report::ScrubContext{}, "previous_abnormal", "");
+        json::Value v1;
+        CHECK(r1.hasState && json::parse(r1.json, v1) && v1.get("state") &&
+                  v1.get("state")->type == json::Value::Type::Object && contains(r1.json, "\"4.0.2\""),
+              "sérült state.json esetén az ép state.json.tmp tartalékból helyreáll");
+
+        // Mindkettő sérült → state: null, de a jelentés érvényes JSON
+        writeRaw(dir / "state.json.tmp", "{\"broken\":");
+        const aq::report::Report r2 = aq::report::build(dir, log, aq::report::ScrubContext{}, "previous_abnormal", "");
+        json::Value v2;
+        CHECK(!r2.hasState && json::parse(r2.json, v2) && v2.get("state") &&
+                  v2.get("state")->type == json::Value::Type::Null,
+              "ha state.json és .tmp is sérült, érvényes JSON készül state=null értékkel");
+        fs::remove_all(dir, ec);
+    }
+
+    auto makeCfg = [](const fs::path& dir, aq::wd::Registry& reg, const std::string& sess) {
+        aq::health::Config c;
+        c.dir = dir;
+        c.logPath = dir / "engine.log";
+        c.version = "4.0.2";
+        c.platform = "windows";
+        c.package = "setup";
+        c.registry = &reg;
+        c.sessionIdOverride = sess;
+        return c;
+    };
+
+    // 10b. Munkamenet-váltás (gépleállítás / Fast Startup / kijelentkezés) akadás és összeomlás nélkül → nincs jelentés
+    {
+        const fs::path dir = makeTempDir("sess_reboot");
+        aq::wd::Registry reg;
+        {
+            aq::health::Monitor m1;
+            CHECK(m1.start(makeCfg(dir, reg, "00000000:00010001:133000000000000001")), "első futás elindul (sess-A)");
+            m1.stop(); // nem stopClean(): a running fájl megmarad (mintha WM_ENDSESSION nélkül állt volna le a gép)
+        }
+        CHECK(fs::exists(dir / "running"), "szimulált külső leállás után a running fájl megmaradt");
+        {
+            aq::health::Monitor m2;
+            CHECK(m2.start(makeCfg(dir, reg, "00000000:00020002:133000009999999999")), "második futás elindul (sess-B)");
+            CHECK(!m2.previousRunAbnormal() && m2.previousRunSessionEnded(),
+                  "új munkamenet (akadás és crash nélkül): nem rendellenes, munkamenet-váltásként felismerve");
+            CHECK(!fs::exists(dir / "previous-run.json"), "új munkamenetnél nem készül fals previous-run.json");
+            m2.stopClean();
+        }
+        fs::remove_all(dir, ec);
+    }
+
+    // 10c. Ugyanaz a munkamenet + megmaradt running (pl. Feladatkezelő / csendes kilépés) → Továbbra is rendellenes!
+    {
+        const fs::path dir = makeTempDir("sess_same");
+        aq::wd::Registry reg;
+        {
+            aq::health::Monitor m1;
+            m1.start(makeCfg(dir, reg, "00000000:00010001:133000000000000001"));
+            m1.stop();
+        }
+        {
+            aq::health::Monitor m2;
+            m2.start(makeCfg(dir, reg, "00000000:00010001:133000000000000001"));
+            CHECK(m2.previousRunAbnormal() && !m2.previousRunSessionEnded() && fs::exists(dir / "previous-run.json"),
+                  "ugyanabban a munkamenetben a megmaradt running továbbra is rendellenes");
+            m2.stopClean();
+        }
+        fs::remove_all(dir, ec);
+    }
+
+    // 10d. Új munkamenet, DE valódi crash.txt volt → Mindig rendellenes!
+    {
+        const fs::path dir = makeTempDir("sess_crash");
+        aq::wd::Registry reg;
+        {
+            aq::health::Monitor m1;
+            m1.start(makeCfg(dir, reg, "sess-A"));
+            m1.stop();
+        }
+        writeRaw(dir / "crash.txt", "AQ_CRASH signal=SIGSEGV\n");
+        {
+            aq::health::Monitor m2;
+            m2.start(makeCfg(dir, reg, "sess-B"));
+            CHECK(m2.previousRunAbnormal() && contains(readFile(dir / "previous-run.json"), "SIGSEGV"),
+                  "új munkamenetnél is megmarad a valódi crash.txt jelentése");
+            m2.stopClean();
+        }
+        fs::remove_all(dir, ec);
+    }
+
+    // 10e. Új munkamenet, DE valódi akadás (stalls) volt a state.json-ban → Mindig rendellenes!
+    {
+        const fs::path dir = makeTempDir("sess_stall");
+        aq::wd::Registry reg;
+        {
+            aq::health::Monitor m1;
+            m1.start(makeCfg(dir, reg, "sess-A"));
+            m1.stop();
+        }
+        writeRaw(dir / "state.json",
+                 "{\"format\":1,\"version\":\"4.0.2\",\"platform\":\"windows\",\"package\":\"setup\","
+                 "\"clean_exit\":false,\"heartbeats\":[],\"stalls\":[{\"thread\":\"bridge\",\"label\":\"bridge: pullAudio\",\"seconds\":6.2,\"ongoing\":true}]}");
+        {
+            aq::health::Monitor m2;
+            m2.start(makeCfg(dir, reg, "sess-B"));
+            CHECK(m2.previousRunAbnormal() && contains(readFile(dir / "previous-run.json"), "bridge: pullAudio"),
+                  "új munkamenetnél is megmarad a valódi beragadás (stalls) jelentése");
+            m2.stopClean();
+        }
+        fs::remove_all(dir, ec);
+    }
+
+    // 10f. Új munkamenet + sérült/üres state.json (#80 minta), crash nélkül → nincs fals pozitív state:null
+    {
+        const fs::path dir = makeTempDir("sess_corrupt");
+        aq::wd::Registry reg;
+        {
+            aq::health::Monitor m1;
+            m1.start(makeCfg(dir, reg, "sess-A"));
+            m1.stop();
+        }
+        writeRaw(dir / "state.json", "");
+        {
+            aq::health::Monitor m2;
+            m2.start(makeCfg(dir, reg, "sess-B"));
+            CHECK(!m2.previousRunAbnormal() && m2.previousRunSessionEnded() && !fs::exists(dir / "previous-run.json"),
+                  "új munkamenetnél üres state.json (crash nélkül) nem küld fals pozitív state:null jelentést");
+            m2.stopClean();
+        }
+        fs::remove_all(dir, ec);
+    }
+
+    // 10g. Törölt running, de nem üres crash.txt (pl. leállás közbeni összeomlás) → rendellenes;
+    //      megmaradt running, de clean_exit=true és nincs crash.txt → tiszta
+    {
+        const fs::path dir = makeTempDir("sess_edge");
+        aq::wd::Registry reg;
+        writeRaw(dir / "crash.txt", "AQ_CRASH signal=SIGABRT\n");
+        {
+            aq::health::Monitor m1;
+            m1.start(makeCfg(dir, reg, "sess-A"));
+            CHECK(m1.previousRunAbnormal() && contains(readFile(dir / "previous-run.json"), "SIGABRT"),
+                  "leállás közbeni crash.txt running fájl nélkül is jelentve van");
+            m1.stopClean();
+        }
+        writeRaw(dir / "running", "1234\nsession=sess-A\n");
+        writeRaw(dir / "state.json", "{\"format\":1,\"clean_exit\":true,\"stalls\":[]}");
+        {
+            aq::health::Monitor m2;
+            m2.start(makeCfg(dir, reg, "sess-A"));
+            CHECK(!m2.previousRunAbnormal(), "clean_exit=true állapotfájl megmaradt running mellett is tiszta");
+            m2.stopClean();
+        }
+        fs::remove_all(dir, ec);
+    }
+
+#ifdef _WIN32
+    // 10h. Valódi Windows Logon Session azonosító és boot-idő stabilitása
+    const std::string s1 = aq::health::Monitor::currentSessionId();
+    const std::string s2 = aq::health::Monitor::currentSessionId();
+    CHECK(!s1.empty() && s1 == s2 && contains(s1, ":"),
+          "Windows Logon Session azonosító lekérdezhető és stabil (%s)", s1.c_str());
+    const long long b1 = aq::health::Monitor::currentBootUnix();
+    const long long b2 = aq::health::Monitor::currentBootUnix();
+    CHECK(b1 > 1700000000LL && std::llabs(b1 - b2) <= 2,
+          "Windows rendszerindítási idő (BootTime) lekérdezhető és stabil (%lld)", b1);
+#endif
+}
+
 int main(int argc, char** argv) {
     if (argc >= 5 && std::strcmp(argv[1], "--child") == 0) return runChild(argv[2], argv[3], argv[4]);
     uint32_t seed = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -826,6 +1042,7 @@ int main(int argc, char** argv) {
     testDeviceFormat();
     testCleanExitPaths();
     testPrivacyBridgeDmiUsb();
+    testShutdownSessionAndStateRecovery();
     std::printf("\n%s (%d hiba)\n", g_fail == 0 ? "MINDEN TESZT SIKERES" : "SIKERTELEN", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

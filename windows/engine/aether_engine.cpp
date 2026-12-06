@@ -1574,6 +1574,9 @@ int main(int argc, char** argv) {
             for (const auto& n : aq::report::namesFromJson(readSmallFile(userFilePath(f, false), 256 * 1024))) hc.scrubNames.push_back(n);
         if (!health.start(hc)) std::cout << "[Hibajelentés] A diagnosztikai mappa nem írható.\n";
         s_health.store(&health);
+        // A felhasználói alkalmazások közül az első sávban (0x3FF) kapjuk meg a leállítási üzeneteket, még mielőtt
+        // lassabb vagy blokkoló programok miatt a Windows erővel lezárná a munkamenetet.
+        SetProcessShutdownParameters(0x3FF, 0);
         SetConsoleCtrlHandler(&ConsoleCtrl::handle, TRUE);
         reportService.start(hc.dir, hc.logPath, hc.scrubNames, hc.enabled);
         reportService.setNamesProvider([] {
@@ -1633,6 +1636,17 @@ int main(int argc, char** argv) {
     // Tálca „Kilépés”, WM_CLOSE (telepítő / frissítő / GUI / taskkill) vagy WM_DESTROY: a rendben-leállt jel még
     // az ablak eltűnése előtt lemezre kerül.
     tcb.onQuit = [&] { health.markClean(); };
+    // Már a WM_QUERYENDSESSION-ben lemezre kerül a tiszta állapot: ha a Windows a WM_ENDSESSION nélkül vagy annak
+    // befejezése előtt kilövi a rejtett ablakos folyamatot (pl. „Leállítás mindenképpen”), nem marad fals jel.
+    // Megszakított leállításnál (WM_ENDSESSION wParam=FALSE) az őrszem azonnal visszaállítja a futás-jelet.
+    tcb.onQueryEndSession = [&] {
+        std::cout << "[Info] Munkamenet-vége kérelem (WM_QUERYENDSESSION), állapot mentése...\n";
+        health.markShutdownPending();
+    };
+    tcb.onCancelEndSession = [&] {
+        std::cout << "[Info] A rendszerleállítás megszakadt (WM_ENDSESSION=FALSE), figyelés folytatódik.\n";
+        health.cancelShutdownPending();
+    };
     // Windows rendszerleállítás, újraindítás vagy kijelentkezés (WM_ENDSESSION): a Windows a visszatérés után
     // kilőheti a folyamatot, ezért a rendes-leállás jel, a lánc mentése és a params.bin alapra állítása szinkron fut.
     tcb.onEndSession = [&] {

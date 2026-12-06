@@ -793,6 +793,25 @@ inline bool saveReportUnique(const std::filesystem::path& dir, const std::string
 }
 
 /**
+ * Az állapotfájl (state.json) beolvasása és JSON-objektum ellenőrzése. Ha a fő fájl hiányzik, üres vagy
+ * félbemaradt, tartalékként a state.json.tmp fájlt is megpróbálja (ha az átnevezés szakadt meg teljes írás után).
+ */
+inline bool readStateJson(const std::filesystem::path& dir, std::string& outText, ee_analyzer::json::Value& outVal) {
+    using ee_analyzer::json::Value;
+    for (const char* name : { "state.json", "state.json.tmp" }) {
+        std::string txt = detail::readAll(dir / name, 512 * 1024);
+        Value v;
+        if (!txt.empty() && ee_analyzer::json::parse(txt, v) && v.type == Value::Type::Object) {
+            outText = std::move(txt);
+            outVal = std::move(v);
+            return true;
+        }
+    }
+    outText.clear();
+    return false;
+}
+
+/**
  * A jelentés összeállítása a diagnosztikai mappából és a naplóból.
  * kind: "manual" (a felhasználó kéri), "previous_abnormal" (az előző futás rendellenes vége), "stall".
  * symptom: a felhasználó választotta tünet kulcsa, lehet üres.
@@ -803,9 +822,9 @@ inline Report build(const std::filesystem::path& dir, const std::filesystem::pat
     using ee_analyzer::json::Value;
     Report r;
     const std::string cleanSymptom = sanitizeSymptom(symptom);
-    const std::string stateText = detail::readAll(dir / "state.json", 512 * 1024);
+    std::string stateText;
     Value state;
-    r.hasState = !stateText.empty() && ee_analyzer::json::parse(stateText, state);
+    r.hasState = readStateJson(dir, stateText, state);
     const std::string crash = detail::readAll(dir / "crash.txt", 16 * 1024);
     std::vector<std::string> log = tailLines(logPath, logLines, logBeforeLastBanner);
     const std::string cleanNote = cleanUserNote(note, ctx);
