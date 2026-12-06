@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "Versiunea beta 5.0 nu a pornit; s-a revenit la interfața clasică.",
   "ui5.stageCurve": "Curbă + spectru live",
   "ui5.stageWaterfall": "Cascadă 3D",
-  "ui5.confirmResetWayEq": "Resetezi toate benzile acestui EQ pe cale?"
+  "ui5.confirmResetWayEq": "Resetezi toate benzile acestui EQ pe cale?",
+  "profile.enableLabel": "Activează comutarea automată:",
+  "profile.headphonesLabel": "Ieșire căști:",
+  "profile.speakersLabel": "Ieșire difuzoare:",
+  "profile.usbDacLabel": "DAC USB extern:",
+  "profile.unassigned": "(Neatribuit)"
 }

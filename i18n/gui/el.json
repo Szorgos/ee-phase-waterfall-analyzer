@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "Η έκδοση beta 5.0 δεν ξεκίνησε· έγινε επιστροφή στην κλασική διεπαφή.",
   "ui5.stageCurve": "Καμπύλη + ζωντανό φάσμα",
   "ui5.stageWaterfall": "Καταρράκτης 3D",
-  "ui5.confirmResetWayEq": "Επαναφορά όλων των ζωνών αυτού του EQ διαδρομής;"
+  "ui5.confirmResetWayEq": "Επαναφορά όλων των ζωνών αυτού του EQ διαδρομής;",
+  "profile.enableLabel": "Ενεργοποίηση αυτόματης εναλλαγής:",
+  "profile.headphonesLabel": "Έξοδος ακουστικών:",
+  "profile.speakersLabel": "Έξοδος ηχείων:",
+  "profile.usbDacLabel": "Εξωτερικό USB DAC:",
+  "profile.unassigned": "(Χωρίς ανάθεση)"
 }

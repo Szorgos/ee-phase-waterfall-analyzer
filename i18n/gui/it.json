@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "La beta 5.0 non si è avviata; ritorno all'interfaccia classica.",
   "ui5.stageCurve": "Curva + spettro live",
   "ui5.stageWaterfall": "Cascata 3D",
-  "ui5.confirmResetWayEq": "Ripristinare tutte le bande di questo EQ di via?"
+  "ui5.confirmResetWayEq": "Ripristinare tutte le bande di questo EQ di via?",
+  "profile.enableLabel": "Attiva cambio automatico:",
+  "profile.headphonesLabel": "Uscita cuffie:",
+  "profile.speakersLabel": "Uscita altoparlanti:",
+  "profile.usbDacLabel": "DAC USB esterno:",
+  "profile.unassigned": "(Non assegnato)"
 }

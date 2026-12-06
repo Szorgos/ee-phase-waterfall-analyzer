@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "Beta 5.0 se nespustila; přepnuto zpět na klasické rozhraní.",
   "ui5.stageCurve": "Křivka + živé spektrum",
   "ui5.stageWaterfall": "3D vodopád",
-  "ui5.confirmResetWayEq": "Obnovit všechna pásma tohoto EQ cesty?"
+  "ui5.confirmResetWayEq": "Obnovit všechna pásma tohoto EQ cesty?",
+  "profile.enableLabel": "Povolit automatické přepínání:",
+  "profile.headphonesLabel": "Výstup pro sluchátka:",
+  "profile.speakersLabel": "Výstup pro reproduktory:",
+  "profile.usbDacLabel": "Externí USB DAC:",
+  "profile.unassigned": "(Nepřiřazeno)"
 }

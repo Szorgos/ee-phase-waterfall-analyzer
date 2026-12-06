@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "5.0 测试版未能启动，已切换回经典界面。",
   "ui5.stageCurve": "曲线 + 实时频谱",
   "ui5.stageWaterfall": "3D 瀑布图",
-  "ui5.confirmResetWayEq": "要重置此分频通道 EQ 的所有频段吗？"
+  "ui5.confirmResetWayEq": "要重置此分频通道 EQ 的所有频段吗？",
+  "profile.enableLabel": "启用自动切换：",
+  "profile.headphonesLabel": "耳机输出：",
+  "profile.speakersLabel": "扬声器输出：",
+  "profile.usbDacLabel": "外接 USB DAC：",
+  "profile.unassigned": "（未分配）"
 }

@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "Beta 5.0 nie uruchomiła się; przełączono z powrotem na klasyczny interfejs.",
   "ui5.stageCurve": "Krzywa + widmo na żywo",
   "ui5.stageWaterfall": "Wodospad 3D",
-  "ui5.confirmResetWayEq": "Zresetować wszystkie pasma tego EQ toru?"
+  "ui5.confirmResetWayEq": "Zresetować wszystkie pasma tego EQ toru?",
+  "profile.enableLabel": "Włącz automatyczne przełączanie:",
+  "profile.headphonesLabel": "Wyjście słuchawkowe:",
+  "profile.speakersLabel": "Wyjście głośnikowe:",
+  "profile.usbDacLabel": "Zewnętrzny DAC USB:",
+  "profile.unassigned": "(Nieprzypisano)"
 }

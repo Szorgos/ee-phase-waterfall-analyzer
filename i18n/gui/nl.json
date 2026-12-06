@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "De 5.0-bèta kon niet starten; teruggeschakeld naar de klassieke interface.",
   "ui5.stageCurve": "Curve + live spectrum",
   "ui5.stageWaterfall": "3D-waterval",
-  "ui5.confirmResetWayEq": "Alle banden van deze weg-EQ resetten?"
+  "ui5.confirmResetWayEq": "Alle banden van deze weg-EQ resetten?",
+  "profile.enableLabel": "Automatisch schakelen inschakelen:",
+  "profile.headphonesLabel": "Hoofdtelefoonuitgang:",
+  "profile.speakersLabel": "Luidsprekeruitgang:",
+  "profile.usbDacLabel": "Externe USB-DAC:",
+  "profile.unassigned": "(Niet toegewezen)"
 }

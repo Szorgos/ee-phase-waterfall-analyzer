@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "5.0 beta başlatılamadı; klasik arayüze geri dönüldü.",
   "ui5.stageCurve": "Eğri + canlı spektrum",
   "ui5.stageWaterfall": "3D şelale",
-  "ui5.confirmResetWayEq": "Bu yol EQ'sunun tüm bantları sıfırlansın mı?"
+  "ui5.confirmResetWayEq": "Bu yol EQ'sunun tüm bantları sıfırlansın mı?",
+  "profile.enableLabel": "Otomatik geçişi etkinleştir:",
+  "profile.headphonesLabel": "Kulaklık çıkışı:",
+  "profile.speakersLabel": "Hoparlör çıkışı:",
+  "profile.usbDacLabel": "Harici USB DAC:",
+  "profile.unassigned": "(Atanmadı)"
 }

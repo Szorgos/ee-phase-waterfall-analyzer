@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "5.0-beta ei käynnistynyt; palattiin perinteiseen käyttöliittymään.",
   "ui5.stageCurve": "Käyrä + live-spektri",
   "ui5.stageWaterfall": "3D-vesiputous",
-  "ui5.confirmResetWayEq": "Nollataanko tämän kaista-EQ:n kaikki kaistat?"
+  "ui5.confirmResetWayEq": "Nollataanko tämän kaista-EQ:n kaikki kaistat?",
+  "profile.enableLabel": "Ota automaattinen vaihto käyttöön:",
+  "profile.headphonesLabel": "Kuulokelähtö:",
+  "profile.speakersLabel": "Kaiutinlähtö:",
+  "profile.usbDacLabel": "Ulkoinen USB-DAC:",
+  "profile.unassigned": "(Ei määritetty)"
 }

@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "Az 5.0 béta nem indult el, visszaváltottunk.",
   "ui5.stageCurve": "Görbe + élő spektrum",
   "ui5.stageWaterfall": "3D vízesés",
-  "ui5.confirmResetWayEq": "Visszaállítod az útonkénti EQ összes sávját?"
+  "ui5.confirmResetWayEq": "Visszaállítod az útonkénti EQ összes sávját?",
+  "profile.enableLabel": "Automatikus váltás engedélyezése:",
+  "profile.headphonesLabel": "Fejhallgató kimenethez:",
+  "profile.speakersLabel": "Hangszóró kimenethez:",
+  "profile.usbDacLabel": "Külső USB DAC-hoz:",
+  "profile.unassigned": "(Nincs hozzárendelve)"
 }

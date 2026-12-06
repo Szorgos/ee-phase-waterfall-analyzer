@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "5.0 베타를 시작하지 못해 기존 인터페이스로 되돌렸습니다.",
   "ui5.stageCurve": "곡선 + 실시간 스펙트럼",
   "ui5.stageWaterfall": "3D 워터폴",
-  "ui5.confirmResetWayEq": "이 웨이 EQ의 모든 밴드를 초기화하시겠습니까?"
+  "ui5.confirmResetWayEq": "이 웨이 EQ의 모든 밴드를 초기화하시겠습니까?",
+  "profile.enableLabel": "자동 전환 사용:",
+  "profile.headphonesLabel": "헤드폰 출력:",
+  "profile.speakersLabel": "스피커 출력:",
+  "profile.usbDacLabel": "외장 USB DAC:",
+  "profile.unassigned": "(할당되지 않음)"
 }

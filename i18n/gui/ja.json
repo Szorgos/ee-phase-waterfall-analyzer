@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "5.0 ベータを起動できなかったため、従来の画面に戻しました。",
   "ui5.stageCurve": "カーブ + ライブスペクトラム",
   "ui5.stageWaterfall": "3D ウォーターフォール",
-  "ui5.confirmResetWayEq": "このウェイ EQ の全バンドをリセットしますか？"
+  "ui5.confirmResetWayEq": "このウェイ EQ の全バンドをリセットしますか？",
+  "profile.enableLabel": "自動切り替えを有効にする:",
+  "profile.headphonesLabel": "ヘッドホン出力:",
+  "profile.speakersLabel": "スピーカー出力:",
+  "profile.usbDacLabel": "外付けUSB DAC:",
+  "profile.unassigned": "（未割り当て）"
 }

@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "גרסת הבטא 5.0 לא הופעלה; בוצעה חזרה לממשק הקלאסי.",
   "ui5.stageCurve": "עקומה + ספקטרום חי",
   "ui5.stageWaterfall": "מפל 3D",
-  "ui5.confirmResetWayEq": "לאפס את כל הפסים של אקולייזר הערוץ?"
+  "ui5.confirmResetWayEq": "לאפס את כל הפסים של אקולייזר הערוץ?",
+  "profile.enableLabel": "הפעל החלפה אוטומטית:",
+  "profile.headphonesLabel": "יציאת אוזניות:",
+  "profile.speakersLabel": "יציאת רמקולים:",
+  "profile.usbDacLabel": "DAC USB חיצוני:",
+  "profile.unassigned": "(לא הוקצה)"
 }

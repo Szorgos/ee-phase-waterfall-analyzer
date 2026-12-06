@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "5.0-betaen startet ikke; byttet tilbake til klassisk grensesnitt.",
   "ui5.stageCurve": "Kurve + live-spektrum",
   "ui5.stageWaterfall": "3D-fossefall",
-  "ui5.confirmResetWayEq": "Tilbakestille alle bånd i denne vei-EQ-en?"
+  "ui5.confirmResetWayEq": "Tilbakestille alle bånd i denne vei-EQ-en?",
+  "profile.enableLabel": "Aktiver automatisk bytte:",
+  "profile.headphonesLabel": "Hodetelefonutgang:",
+  "profile.speakersLabel": "Høyttalerutgang:",
+  "profile.usbDacLabel": "Ekstern USB-DAC:",
+  "profile.unassigned": "(Ikke tilordnet)"
 }

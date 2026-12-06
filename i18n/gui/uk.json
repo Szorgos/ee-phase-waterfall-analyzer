@@ -1558,5 +1558,10 @@
   "ui5.fallbackNotice": "Бета 5.0 не запустилася; повернуто класичний інтерфейс.",
   "ui5.stageCurve": "Крива + живий спектр",
   "ui5.stageWaterfall": "3D-водоспад",
-  "ui5.confirmResetWayEq": "Скинути всі смуги цього канального EQ?"
+  "ui5.confirmResetWayEq": "Скинути всі смуги цього канального EQ?",
+  "profile.enableLabel": "Увімкнути автоматичне перемикання:",
+  "profile.headphonesLabel": "Вихід для навушників:",
+  "profile.speakersLabel": "Вихід для динаміків:",
+  "profile.usbDacLabel": "Зовнішній USB ЦАП:",
+  "profile.unassigned": "(Не призначено)"
 }
