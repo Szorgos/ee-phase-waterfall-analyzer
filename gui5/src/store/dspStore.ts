@@ -6,8 +6,11 @@ import {
   type DecodedIr,
 } from "@/dsp/irBinary";
 import {
+  MOTOR_MAX_EQ_BANDS,
   bandsSignature,
   loadLocalPresetsDoc,
+  normBand,
+  normEqMode,
   persistLocalPresetsDoc,
   sanitizePresetsDoc,
   uniquePresetName,
@@ -368,6 +371,49 @@ function sendEqNow(state: DspState): number {
   return seq;
 }
 
+function buildEqSnapshot(s: DspState): Partial<PresetEntry> & {
+  bands: EqBandPayload[];
+  preamp: number;
+  eqMode: number;
+} {
+  const snap: Partial<PresetEntry> & {
+    bands: EqBandPayload[];
+    preamp: number;
+    eqMode: number;
+  } = {
+    bands: s.bands.map((b) => ({
+      type: b.type,
+      mode: b.mode,
+      slope: b.slope,
+      freq: +(+b.freq).toFixed(2),
+      gain: +(+b.gain).toFixed(2),
+      q: +(+b.q).toFixed(3),
+      width: +(+b.width).toFixed(3),
+    })),
+    preamp: +(+s.preamp).toFixed(2),
+    eqMode: s.eqMode,
+  };
+  if (s.eqSplit) {
+    snap.eqSplit = true;
+    snap.bandsR = s.bandsR.map((b) => ({
+      type: b.type,
+      mode: b.mode,
+      slope: b.slope,
+      freq: +(+b.freq).toFixed(2),
+      gain: +(+b.gain).toFixed(2),
+      q: +(+b.q).toFixed(3),
+      width: +(+b.width).toFixed(3),
+    }));
+  }
+  const dL = Number(s.outstage.delayL) || 0;
+  const dR = Number(s.outstage.delayR) || 0;
+  if (s.modules.outstage && (dL > 0 || dR > 0)) {
+    snap.delayLMs = +dL.toFixed(3);
+    snap.delayRMs = +dR.toFixed(3);
+  }
+  return snap;
+}
+
 function persistPresetsToEngine(doc: PresetsDoc): void {
   persistLocalPresetsDoc(doc);
   sendEngineMessage({ type: "save_presets", data: JSON.stringify(doc) });
@@ -383,26 +429,25 @@ function schedulePresetAutosave(get: () => DspState, set: (p: Partial<DspState>)
     const cur = s.presetsDoc.presets[active];
     if (!cur || cur.kind === "ir") return;
 
+    const curPreamp = typeof cur.preamp === "number" ? cur.preamp : 0;
     const sigNow = bandsSignature(s.bands);
     const sigSaved = bandsSignature(cur.bands);
-    const preampChanged = Math.abs(s.preamp - cur.preamp) > 0.005;
+    const preampChanged = Math.abs(s.preamp - curPreamp) > 0.005;
     if (sigNow === sigSaved && !preampChanged && Boolean(cur.eqSplit) === s.eqSplit) return;
 
     const nowIso = new Date().toISOString();
+    const snap = buildEqSnapshot(s);
+
     if ((cur.kind === "autoeq" || cur.kind === "import") && sigNow !== sigSaved) {
       const nextName = uniquePresetName(`${active} – egyedi`, s.presetsDoc.presets);
       const nextEntry: PresetEntry = {
+        ...snap,
         kind: "manual",
-        bands: s.bands.map((b) => ({ ...b })),
-        bandsR: s.eqSplit ? s.bandsR.map((b) => ({ ...b })) : undefined,
-        eqSplit: s.eqSplit || undefined,
-        preamp: Number(s.preamp.toFixed(2)),
-        eqMode: s.eqMode,
         created: nowIso,
         updated: nowIso,
       };
       const nextDoc: PresetsDoc = {
-        version: 1,
+        ...s.presetsDoc,
         active: nextName,
         presets: { ...s.presetsDoc.presets, [nextName]: nextEntry },
       };
@@ -413,15 +458,15 @@ function schedulePresetAutosave(get: () => DspState, set: (p: Partial<DspState>)
 
     const updatedEntry: PresetEntry = {
       ...cur,
-      bands: s.bands.map((b) => ({ ...b })),
-      bandsR: s.eqSplit ? s.bandsR.map((b) => ({ ...b })) : undefined,
-      eqSplit: s.eqSplit || undefined,
-      preamp: Number(s.preamp.toFixed(2)),
-      eqMode: s.eqMode,
+      ...snap,
       updated: nowIso,
     };
+    if (!s.eqSplit) {
+      delete updatedEntry.eqSplit;
+      delete updatedEntry.bandsR;
+    }
     const nextDoc: PresetsDoc = {
-      version: 1,
+      ...s.presetsDoc,
       active,
       presets: { ...s.presetsDoc.presets, [active]: updatedEntry },
     };
@@ -543,27 +588,11 @@ export const useDspStore = create<DspState>((set, get) => ({
       }
 
       const nextBands: EqBandPayload[] = Array.isArray(m.bands)
-        ? m.bands.map((b) => ({
-            type: toNum(b.type, 1),
-            mode: toNum(b.mode, 0),
-            slope: toNum(b.slope, 0),
-            freq: toNum(b.freq, 1000),
-            gain: toNum(b.gain, 0),
-            q: toNum(b.q, 1.0),
-            width: toNum(b.width, 4.0),
-          }))
+        ? m.bands.map((b) => normBand(b)).filter((b): b is EqBandPayload => b !== null)
         : prev.bands;
 
       const nextBandsR: EqBandPayload[] = Array.isArray(m.bandsR)
-        ? m.bandsR.map((b) => ({
-            type: toNum(b.type, 1),
-            mode: toNum(b.mode, 0),
-            slope: toNum(b.slope, 0),
-            freq: toNum(b.freq, 1000),
-            gain: toNum(b.gain, 0),
-            q: toNum(b.q, 1.0),
-            width: toNum(b.width, 4.0),
-          }))
+        ? m.bandsR.map((b) => normBand(b)).filter((b): b is EqBandPayload => b !== null)
         : prev.bandsR;
 
       const eqSplit = m.eqSplit !== undefined ? toBool(m.eqSplit, prev.eqSplit) : prev.eqSplit;
@@ -1044,7 +1073,7 @@ export const useDspStore = create<DspState>((set, get) => ({
         updated: nowIso,
       };
       const nextDoc: PresetsDoc = {
-        version: 1,
+        ...s.presetsDoc,
         active: pname,
         presets: { ...s.presetsDoc.presets, [pname]: entry },
       };
@@ -1240,8 +1269,18 @@ export const useDspStore = create<DspState>((set, get) => ({
     const p = s.presetsDoc.presets[name];
     if (!p) return;
     const nextDoc: PresetsDoc = { ...s.presetsDoc, active: name };
-    set({ presetsDoc: nextDoc });
+    set({ presetsDoc: nextDoc, presetNotice: null });
     persistPresetsToEngine(nextDoc);
+
+    // Csatornánkénti késleltetés (delayLMs / delayRMs) alkalmazása a 4.0 applyPresetData szerint
+    if (p.delayLMs !== undefined || p.delayRMs !== undefined) {
+      const dL = Number.isFinite(Number(p.delayLMs)) ? Math.max(0, Math.min(50, Number(p.delayLMs))) : 0;
+      const dR = Number.isFinite(Number(p.delayRMs)) ? Math.max(0, Math.min(50, Number(p.delayRMs))) : 0;
+      if (dL > 0 || dR > 0) {
+        get().setModuleEnabled("outstage", true);
+      }
+      get().setOutstage({ delayL: dL, delayR: dR });
+    }
 
     if (p.kind === "ir" && p.ir?.id) {
       sendEngineMessage({ type: "ir_select", id: p.ir.id });
@@ -1250,20 +1289,35 @@ export const useDspStore = create<DspState>((set, get) => ({
     }
 
     const eqSplit = Boolean(p.eqSplit && Array.isArray(p.bandsR));
+    const normL = p.bands.map((b) => normBand(b)).filter((b): b is EqBandPayload => b !== null);
+    const normR =
+      eqSplit && p.bandsR
+        ? p.bandsR.map((b) => normBand(b)).filter((b): b is EqBandPayload => b !== null)
+        : [];
+    const maxBandsInPreset = Math.max(normL.length, normR.length);
+    const overLimitNotice =
+      maxBandsInPreset > MOTOR_MAX_EQ_BANDS
+        ? `A profil ${maxBandsInPreset} EQ-sávot tartalmaz; a motor legfeljebb ${MOTOR_MAX_EQ_BANDS} sávot alkalmaz (a profil többi sávja érintetlen marad).`
+        : null;
+
+    const preampVal = typeof p.preamp === "number" && Number.isFinite(p.preamp) ? p.preamp : 0;
+    const eqModeVal = normEqMode(p.eqMode);
+
     set({
-      bands: p.bands.map((b) => ({ ...b })),
-      bandsR: eqSplit && p.bandsR ? p.bandsR.map((b) => ({ ...b })) : [],
+      bands: normL,
+      bandsR: normR,
       eqSplit,
       eqActiveChannel: "L",
-      preamp: p.preamp,
-      preampOrigin: Math.abs(p.preamp) < 0.01 ? "clean" : "profile",
-      eqMode: p.eqMode,
-      selectedBandIndex: p.bands.length > 0 ? 0 : -1,
+      preamp: preampVal,
+      preampOrigin: Math.abs(preampVal) < 0.01 ? "clean" : "profile",
+      eqMode: eqModeVal,
+      selectedBandIndex: normL.length > 0 ? 0 : -1,
+      presetNotice: overLimitNotice,
     });
     const seq = sendEqNow(get());
     set({ lastEqSeq: seq });
-    sendEngineMessage({ type: "set_eq_mode", val: p.eqMode, seq });
-    get().setModuleEnabled("eq", true);
+    sendEngineMessage({ type: "set_eq_mode", val: eqModeVal, seq });
+    get().setModuleEnabled("eq", normL.length > 0 || (eqSplit && normR.length > 0));
   },
 
   savePresetAs: (name) => {
@@ -1271,17 +1325,13 @@ export const useDspStore = create<DspState>((set, get) => ({
     const finalName = uniquePresetName(name, s.presetsDoc.presets);
     const nowIso = new Date().toISOString();
     const entry: PresetEntry = {
+      ...buildEqSnapshot(s),
       kind: "manual",
-      bands: s.bands.map((b) => ({ ...b })),
-      bandsR: s.eqSplit ? s.bandsR.map((b) => ({ ...b })) : undefined,
-      eqSplit: s.eqSplit || undefined,
-      preamp: Number(s.preamp.toFixed(2)),
-      eqMode: s.eqMode,
       created: nowIso,
       updated: nowIso,
     };
     const nextDoc: PresetsDoc = {
-      version: 1,
+      ...s.presetsDoc,
       active: finalName,
       presets: { ...s.presetsDoc.presets, [finalName]: entry },
     };
@@ -1299,7 +1349,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     delete rest[oldName];
     const finalName = uniquePresetName(clean, rest);
     rest[finalName] = { ...entry, updated: new Date().toISOString() };
-    const nextDoc: PresetsDoc = { version: 1, active: finalName, presets: rest };
+    const nextDoc: PresetsDoc = { ...s.presetsDoc, active: finalName, presets: rest };
     set({ presetsDoc: nextDoc });
     persistPresetsToEngine(nextDoc);
   },
@@ -1318,7 +1368,7 @@ export const useDspStore = create<DspState>((set, get) => ({
         sendEngineMessage({ type: "ir_delete", id: removed.ir.id });
       }
     }
-    const nextDoc: PresetsDoc = { version: 1, active: null, presets: rest };
+    const nextDoc: PresetsDoc = { ...s.presetsDoc, active: null, presets: rest };
     set({ presetsDoc: nextDoc });
     persistPresetsToEngine(nextDoc);
   },

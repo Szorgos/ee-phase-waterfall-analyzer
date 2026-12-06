@@ -293,12 +293,21 @@ export interface EngineStatusMessage {
   magic?: MagicDiagStatus;
   media?: {
     available?: boolean;
+    app?: string;
     title?: string;
     artist?: string;
     album?: string;
     playing?: boolean;
     position?: number;
     duration?: number;
+    can?: {
+      play?: boolean;
+      pause?: boolean;
+      next?: boolean;
+      prev?: boolean;
+      previous?: boolean;
+      seek?: boolean;
+    };
   };
   volume?: { level?: number; muted?: boolean };
   [key: string]: unknown;
@@ -588,5 +597,4 @@ export type ClientMessage =
       }>;
     }
   | { type: "set_way_eq"; output: number; on: boolean; bands: WayEqBand[] }
-  | { type: "media"; action: "play" | "pause" | "toggle" | "stop" | "next" | "previous" | "seek"; position?: number }
-  | { type: string; [key: string]: unknown };
+  | { type: "media"; action: "play" | "pause" | "toggle" | "stop" | "next" | "previous" | "seek"; position?: number };

@@ -43,6 +43,8 @@ function readInitialView(): WorkspaceId {
 }
 
 export interface PlayerSummary {
+  available: boolean;
+  app: string;
   playing: boolean;
   title: string;
   artist: string;
@@ -51,6 +53,11 @@ export interface PlayerSummary {
   duration: number;
   volume: number;
   muted: boolean;
+  canPlay: boolean;
+  canPause: boolean;
+  canNext: boolean;
+  canPrev: boolean;
+  canSeek: boolean;
 }
 
 export interface AppState {
@@ -116,6 +123,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   multiout: null,
   audioOpts: null,
   player: {
+    available: false,
+    app: "",
     playing: false,
     title: "",
     artist: "",
@@ -124,6 +133,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     duration: 0,
     volume: 100,
     muted: false,
+    canPlay: false,
+    canPause: false,
+    canNext: false,
+    canPrev: false,
+    canSeek: false,
   },
   occluded: false,
 
@@ -191,15 +205,45 @@ export const useAppStore = create<AppState>((set, get) => ({
         (typeof m.version === "string" && m.version) ||
         (typeof m.engine_version === "string" && m.engine_version) ||
         get().engineVersion;
-      set((prev) => ({
-        engineVersion: version,
-        enginePlatform: typeof m.platform === "string" ? m.platform : prev.enginePlatform,
-        sampleRate: typeof m.sample_rate === "number" ? m.sample_rate : prev.sampleRate,
-        outputRate: typeof m.output_rate === "number" ? m.output_rate : prev.outputRate,
-        bufferSize: typeof m.buffer_size === "number" ? m.buffer_size : prev.bufferSize,
-        cpuLoad: typeof m.cpu_load === "number" ? m.cpu_load : prev.cpuLoad,
-        masterBypass: typeof m.bypass === "boolean" ? m.bypass : prev.masterBypass,
-      }));
+      set((prev) => {
+        let nextPlayer = prev.player;
+        if (m.media || m.volume) {
+          const md = m.media;
+          const vol = m.volume;
+          const can = md?.can;
+          nextPlayer = {
+            ...prev.player,
+            available: md ? Boolean(md.available) : prev.player.available,
+            app: typeof md?.app === "string" ? md.app : prev.player.app,
+            playing: typeof md?.playing === "boolean" ? md.playing : prev.player.playing,
+            title: typeof md?.title === "string" ? md.title : md?.available === false ? "" : prev.player.title,
+            artist: typeof md?.artist === "string" ? md.artist : md?.available === false ? "" : prev.player.artist,
+            album: typeof md?.album === "string" ? md.album : md?.available === false ? "" : prev.player.album,
+            position: typeof md?.position === "number" ? md.position : prev.player.position,
+            duration: typeof md?.duration === "number" ? md.duration : prev.player.duration,
+            canPlay: can ? Boolean(can.play) : md ? prev.player.canPlay : prev.player.canPlay,
+            canPause: can ? Boolean(can.pause) : md ? prev.player.canPause : prev.player.canPause,
+            canNext: can ? Boolean(can.next) : md ? prev.player.canNext : prev.player.canNext,
+            canPrev: can ? Boolean(can.previous ?? can.prev) : md ? prev.player.canPrev : prev.player.canPrev,
+            canSeek: can ? Boolean(can.seek) : md ? prev.player.canSeek : prev.player.canSeek,
+            volume:
+              typeof vol?.level === "number" && Number.isFinite(vol.level)
+                ? Math.round(vol.level * 100)
+                : prev.player.volume,
+            muted: typeof vol?.muted === "boolean" ? vol.muted : prev.player.muted,
+          };
+        }
+        return {
+          engineVersion: version,
+          enginePlatform: typeof m.platform === "string" ? m.platform : prev.enginePlatform,
+          sampleRate: typeof m.sample_rate === "number" ? m.sample_rate : prev.sampleRate,
+          outputRate: typeof m.output_rate === "number" ? m.output_rate : prev.outputRate,
+          bufferSize: typeof m.buffer_size === "number" ? m.buffer_size : prev.bufferSize,
+          cpuLoad: typeof m.cpu_load === "number" ? m.cpu_load : prev.cpuLoad,
+          masterBypass: typeof m.bypass === "boolean" ? m.bypass : prev.masterBypass,
+          player: nextPlayer,
+        };
+      });
       return;
     }
 
@@ -222,6 +266,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       const m = msg as PlayerStatusMessage;
       set((prev) => ({
         player: {
+          ...prev.player,
+          available: true,
           playing:
             typeof m.playing === "boolean"
               ? m.playing

@@ -11,7 +11,7 @@ import {
   computeIrContentId,
   generateSampleIr,
 } from "./irBinary";
-import { buildApoExportText, uniquePresetName } from "./presets";
+import { buildApoExportText, LEGACY_TYPES, normBand, sanitizePresetsDoc, uniquePresetName } from "./presets";
 
 // WS session mock a dspStore üzeneteinek ellenőrzéséhez
 const sentMessages: unknown[] = [];
@@ -170,5 +170,175 @@ describe("dspStore WS parancsok és kölcsönös kizárás", () => {
     st.setModuleCompare("stereo", true);
     expect(sentMessages).toContainEqual({ type: "set_conv_compare", compare: 1 });
     expect(sentMessages).toContainEqual({ type: "set_stereo_compare", compare: 1 });
+  });
+});
+
+describe("Profilok adatvesztés-mentes kompatibilitása (4.0 presets.json)", () => {
+  beforeEach(() => {
+    sentMessages.length = 0;
+    sentBinaries.length = 0;
+  });
+
+  it("megőrzi az összes profilt, ismeretlen extra mezőt, delayLMs/RMs-t, 40 sávot és helyesen alakítja a régi szöveges típusokat", () => {
+    const fortyBands = Array.from({ length: 40 }, (_, i) => ({
+      type: 1,
+      mode: 0,
+      slope: 0,
+      freq: 25 + i * 450,
+      gain: Number(((i % 5) - 2).toFixed(2)),
+      q: 1.41,
+      width: 4.0,
+    }));
+
+    const fixture = {
+      version: 1,
+      active: "ImportDelay",
+      customDocMeta: { schema: "4.0", keepMe: 42 },
+      presets: {
+        ManualOne: {
+          kind: "manual",
+          bands: [{ type: 1, mode: 0, slope: 0, freq: 100, gain: 3.5, q: 1.2, width: 4.0 }],
+          preamp: -3.5,
+          eqMode: 0,
+          created: "2026-01-01T10:00:00.000Z",
+          updated: "2026-01-02T10:00:00.000Z",
+        },
+        AutoEqHeadphone: {
+          kind: "autoeq",
+          source: "oratory1990",
+          bands: [{ type: 1, mode: 6, slope: 0, freq: 105, gain: 5.5, q: 0.71, width: 4.0 }],
+          preamp: -6.0,
+          eqMode: 0,
+        },
+        ImportDelay: {
+          kind: "import",
+          bands: [{ type: 1, mode: 0, slope: 0, freq: 63, gain: -4.0, q: 2.0, width: 4.0 }],
+          preamp: 0,
+          eqMode: 1,
+          delayLMs: 1.75,
+          delayRMs: 0.25,
+          convL: "room_left.wav",
+          extraFlag: { nested: true },
+        },
+        RoomProfile: {
+          kind: "room",
+          roomTarget: "room_balanced",
+          bands: [{ type: 1, mode: 0, slope: 0, freq: 80, gain: -5.2, q: 3.1, width: 4.0 }],
+          preamp: 0,
+          eqMode: 0,
+        },
+        IrProfile: {
+          kind: "ir",
+          bands: [],
+          preamp: 0,
+          eqMode: 0,
+          ir: {
+            id: "0123456789abcdef",
+            name: "szoba_48k.wav",
+            sr: 48000,
+            ch: 2,
+            frames: 8192,
+            customIrTag: "keep",
+          },
+        },
+        SplitProfile: {
+          kind: "manual",
+          eqSplit: true,
+          bands: [{ type: 1, mode: 0, slope: 0, freq: 120, gain: 2.0, q: 1.0, width: 4.0 }],
+          bandsR: [{ type: 3, mode: 0, slope: 1, freq: 6000, gain: -1.5, q: 0.8, width: 4.0 }],
+          preamp: -2.0,
+          eqMode: 0,
+        },
+        LegacyTextTypes: {
+          kind: "manual",
+          bands: [
+            { type: "peaking", freq: 100, gain: 3.0, q: 1.4 },
+            { type: "lowshelf", freq: 80, gain: 2.5, q: 0.7 },
+            { type: "highshelf", freq: 10000, gain: -2.0, q: 0.7 },
+            { type: "lowpass", freq: 18000, gain: 0, q: 0.7 },
+            { type: "highpass", freq: 30, gain: 0, q: 0.7 },
+          ],
+          preamp: -3.0,
+          eqMode: "iir",
+        },
+        FortyBandsProfile: {
+          kind: "import",
+          bands: fortyBands,
+          preamp: -2.0,
+          eqMode: 0,
+          extraField: "ne-torold",
+        },
+      },
+    };
+
+    // Betöltés -> mentés (round-trip)
+    const sanitized = sanitizePresetsDoc(JSON.stringify(fixture));
+    const roundTripped = JSON.parse(JSON.stringify(sanitized));
+
+    // Doc-szintű extra mező és minden profil megmarad
+    expect(roundTripped.customDocMeta).toEqual({ schema: "4.0", keepMe: 42 });
+    expect(Object.keys(roundTripped.presets)).toEqual(Object.keys(fixture.presets));
+
+    // Minden profiltartalom és extra mező változatlanul megmarad
+    expect(roundTripped.presets.ManualOne).toEqual(fixture.presets.ManualOne);
+    expect(roundTripped.presets.AutoEqHeadphone).toEqual(fixture.presets.AutoEqHeadphone);
+    expect(roundTripped.presets.ImportDelay).toEqual(fixture.presets.ImportDelay);
+    expect(roundTripped.presets.RoomProfile).toEqual(fixture.presets.RoomProfile);
+    expect(roundTripped.presets.IrProfile).toEqual(fixture.presets.IrProfile);
+    expect(roundTripped.presets.SplitProfile).toEqual(fixture.presets.SplitProfile);
+
+    // 40 sáv NINCS 32-re vágva
+    expect(roundTripped.presets.FortyBandsProfile.bands).toHaveLength(40);
+    expect(roundTripped.presets.FortyBandsProfile.extraField).toBe("ne-torold");
+
+    // Régi szöveges típusok átalakítása a 4.0 normBand szerint (mode=6, slope=0, width=4.0)
+    const legBands = roundTripped.presets.LegacyTextTypes.bands;
+    expect(legBands.map((b: { type: number }) => b.type)).toEqual([
+      LEGACY_TYPES.peaking,
+      LEGACY_TYPES.lowshelf,
+      LEGACY_TYPES.highshelf,
+      LEGACY_TYPES.lowpass,
+      LEGACY_TYPES.highpass,
+    ]);
+    for (const b of legBands) {
+      expect(b.mode).toBe(6);
+      expect(b.slope).toBe(0);
+      expect(b.width).toBe(4.0);
+    }
+    expect(roundTripped.presets.LegacyTextTypes.eqMode).toBe(0);
+
+    // NaN / tartományon kívüli sávmezők biztonságos szűrése
+    const bad = normBand({ type: 99, mode: -5, slope: 9, freq: Number.NaN, gain: Number.NaN, q: Number.NaN, width: Number.NaN });
+    expect(bad).not.toBeNull();
+    expect(bad!.type).toBe(11);
+    expect(bad!.mode).toBe(0);
+    expect(bad!.slope).toBe(3);
+    expect(Number.isFinite(bad!.freq)).toBe(true);
+    expect(Number.isFinite(bad!.gain)).toBe(true);
+    expect(Number.isFinite(bad!.q)).toBe(true);
+    expect(bad!.width).toBe(4.0);
+
+    // delayLMs / delayRMs betöltése bekapcsolja az outstage modult és elküldi a késleltetést
+    useDspStore.setState({ presetsDoc: sanitized, modules: { ...useDspStore.getState().modules, outstage: false } });
+    useDspStore.getState().selectPreset("ImportDelay");
+    expect(useDspStore.getState().modules.outstage).toBe(true);
+    expect(useDspStore.getState().outstage.delayL).toBe(1.75);
+    expect(useDspStore.getState().outstage.delayR).toBe(0.25);
+    expect(sentMessages).toContainEqual({ type: "set_module_outstage", val: 1 });
+    expect(sentMessages.some((m) => (m as { type: string; delayL?: number }).type === "set_outstage" && (m as { delayL?: number }).delayL === 1.75)).toBe(true);
+
+    // 40 sávos profil betöltésekor jelzés (presetNotice), miközben a 40 sáv a profilban érintetlen
+    useDspStore.getState().selectPreset("FortyBandsProfile");
+    expect(useDspStore.getState().presetNotice).toContain("40");
+    expect(useDspStore.getState().presetsDoc.presets.FortyBandsProfile!.bands).toHaveLength(40);
+
+    // Mentéskor delayLMs / delayRMs belekerül, ha az outstage be van kapcsolva és van késleltetés
+    useDspStore.getState().setModuleEnabled("outstage", true);
+    useDspStore.getState().setOutstage({ delayL: 2.5, delayR: 0.5 });
+    useDspStore.getState().savePresetAs("UjDelayProfil");
+    const saved = useDspStore.getState().presetsDoc.presets.UjDelayProfil!;
+    expect(saved.delayLMs).toBe(2.5);
+    expect(saved.delayRMs).toBe(0.5);
+    expect(useDspStore.getState().presetsDoc.customDocMeta).toEqual({ schema: "4.0", keepMe: 42 });
   });
 });

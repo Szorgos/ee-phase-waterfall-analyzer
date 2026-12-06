@@ -10,6 +10,7 @@ import {
   Sliders,
   Trash2,
   Waves,
+  X,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PromptDialog } from "@/components/PromptDialog";
@@ -26,6 +27,8 @@ export function ProfileToolbar() {
   const setActiveView = useAppStore((s) => s.setActiveView);
 
   const presetsDoc = useDspStore((s) => s.presetsDoc);
+  const presetNotice = useDspStore((s) => s.presetNotice);
+  const clearPresetNotice = useDspStore((s) => s.clearPresetNotice);
   const selectPreset = useDspStore((s) => s.selectPreset);
   const savePresetAs = useDspStore((s) => s.savePresetAs);
   const renameActivePreset = useDspStore((s) => s.renameActivePreset);
@@ -248,6 +251,25 @@ export function ProfileToolbar() {
               {t("mo.editingNote", { n: editZone + 1 })}
             </span>
           )}
+        </div>
+      )}
+
+      {/* Profil figyelmeztetés (pl. >32 sávos profilnál) */}
+      {presetNotice && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm border border-warn/50 bg-warn/10 text-[12px] text-warn-text"
+          data-testid="preset-notice"
+        >
+          <span>{presetNotice}</span>
+          <button
+            type="button"
+            className="aq-btn aq-btn-ghost px-1.5"
+            aria-label={t("common.close")}
+            onClick={clearPresetNotice}
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
         </div>
       )}
 

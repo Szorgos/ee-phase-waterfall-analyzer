@@ -1,4 +1,4 @@
-import { Disc3, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX } from "lucide-react";
+import { Disc3, Pause, Play, SkipBack, SkipForward, Square, Volume2, VolumeX } from "lucide-react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { sendEngineMessage } from "@/ws/session";
@@ -12,8 +12,9 @@ function formatTime(sec: number): string {
 }
 
 /**
- * Fix alsó lejátszósáv váz (DESIGN.md 2. pont, 64px).
- * A teljes lejátszóvezérlés a 4. fázisban épül ki.
+ * Fix alsó lejátszósáv (DESIGN.md 2. pont, 64px).
+ * A valódi `media` WS-protokollt használja (gui_player.js L859–904).
+ * A sor, tekerő, hangerőcsúszka és borító a 3b szeletben bővül; hatástalan gomb nincs.
  */
 export function PlayerBar() {
   const lang = useAppStore((s) => s.lang);
@@ -21,7 +22,20 @@ export function PlayerBar() {
   const player = useAppStore((s) => s.player);
 
   const t = (key: string) => translate(lang, key);
-  const hasTrack = Boolean(player.title);
+  const hasMedia = connected && player.available;
+  const hasTrack = player.available && Boolean(player.title);
+  const isExternal = Boolean(player.app) && player.app !== "Aqulify";
+
+  const canTogglePlay =
+    hasMedia && (isExternal ? player.canPlay || player.canPause : player.playing ? player.canPause : player.canPlay);
+  const canPrev = hasMedia && player.canPrev;
+  const canNext = hasMedia && player.canNext;
+
+  const handleTogglePlay = () => {
+    if (!canTogglePlay) return;
+    const action = isExternal ? "toggle" : player.playing ? "pause" : "play";
+    sendEngineMessage({ type: "media", action });
+  };
 
   return (
     <>
@@ -37,7 +51,7 @@ export function PlayerBar() {
             {hasTrack ? player.title : t("np.nothing")}
           </div>
           <div className="text-[11px] text-ink-muted truncate">
-            {hasTrack ? player.artist || player.album : "Aqulify"}
+            {hasTrack ? player.artist || player.album || player.app : "Aqulify"}
           </div>
         </div>
       </div>
@@ -46,10 +60,11 @@ export function PlayerBar() {
         <button
           type="button"
           className="aq-btn"
-          disabled={!connected || !hasTrack}
-          onClick={() => sendEngineMessage({ type: "player_cmd", cmd: "prev" })}
+          disabled={!canPrev}
+          onClick={() => sendEngineMessage({ type: "media", action: "previous" })}
           aria-label={t("np.prev")}
           title={t("np.prev")}
+          data-testid="player-prev"
         >
           <SkipBack size={14} aria-hidden="true" />
         </button>
@@ -57,12 +72,11 @@ export function PlayerBar() {
         <button
           type="button"
           className="aq-btn aq-btn-primary"
-          disabled={!connected || !hasTrack}
-          onClick={() =>
-            sendEngineMessage({ type: "player_cmd", cmd: player.playing ? "pause" : "play" })
-          }
+          disabled={!canTogglePlay}
+          onClick={handleTogglePlay}
           aria-label={player.playing ? t("np.pause") : t("np.play")}
           title={player.playing ? t("np.pause") : t("np.play")}
+          data-testid="player-play"
         >
           {player.playing ? (
             <Pause size={14} aria-hidden="true" />
@@ -74,12 +88,25 @@ export function PlayerBar() {
         <button
           type="button"
           className="aq-btn"
-          disabled={!connected || !hasTrack}
-          onClick={() => sendEngineMessage({ type: "player_cmd", cmd: "next" })}
+          disabled={!canNext}
+          onClick={() => sendEngineMessage({ type: "media", action: "next" })}
           aria-label={t("np.next")}
           title={t("np.next")}
+          data-testid="player-next"
         >
           <SkipForward size={14} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          className="aq-btn"
+          disabled={!hasMedia}
+          onClick={() => sendEngineMessage({ type: "media", action: "stop" })}
+          aria-label={t("np.stop")}
+          title={t("np.stop")}
+          data-testid="player-stop"
+        >
+          <Square size={12} aria-hidden="true" />
         </button>
 
         <span className="ms-2 font-mono text-[11px] text-ink-muted tabular-nums">
