@@ -12,6 +12,7 @@
  * - „expect”: ha meg van adva, a szál csak akkor számít beragadtnak, ha a jelző igaz (pl. a kimeneti visszahívás
  *   csak szóló hangfolyamnál fut).
  */
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -96,6 +97,12 @@ public:
     void beat() noexcept {
         if (slot_) slot_->lastNs.store(nowNs(), std::memory_order_release);
     }
+    /** Szívverés megadott időbélyeggel (tesztekhez, injektált órával). */
+    void beatAt(int64_t ns, const char* label = nullptr) noexcept {
+        if (!slot_) return;
+        if (label) slot_->label.store(label, std::memory_order_relaxed);
+        slot_->lastNs.store(ns, std::memory_order_release);
+    }
     /** Csak a címke (pl. a regisztráláskor a valós idejű visszahívás helyett, amely utána csak beat()-et hív). */
     void setLabel(const char* label) noexcept {
         if (slot_) slot_->label.store(label, std::memory_order_relaxed);
@@ -122,6 +129,15 @@ public:
     double threshold() const { return static_cast<double>(thresholdNs_) / 1e9; }
     void setThreshold(double sec) { thresholdNs_ = toNs(sec); }
 
+    /**
+     * Folyamat-felfüggesztés (Modern Standby / DAM, S3 alvás, hibernálás, debugger) utáni alaphelyzet:
+     * minden eddig nem beragadt szál szívverés-életkora ettől az időponttól számít, így az alvás hossza
+     * nem okoz hamis beragadást. Ha egy szál az ébredés után sem jelez a küszöbön belül, az valódi akadás.
+     */
+    void resetAfterSuspend(int64_t now) {
+        if (now > resumeNs_) resumeNs_ = now;
+    }
+
     /** Egy ellenőrzés: az új beragadások (epizódonként egyszer) és a helyreállások. */
     std::vector<Event> check(int64_t now) {
         std::vector<Event> out;
@@ -136,10 +152,11 @@ public:
             const std::atomic<bool>* ex = s.expect.load(std::memory_order_relaxed);
             const bool expected = !ex || ex->load(std::memory_order_relaxed);
             if (last == 0) continue;   // még nem kezdett el dolgozni
-            const int64_t age = now - last;
+            const int64_t effLast = (!t.reported && resumeNs_ > last) ? resumeNs_ : last;
+            const int64_t age = now - effLast;
             if (expected && age > thresholdNs_ && !t.reported) {
                 t.reported = true;
-                t.since = last;
+                t.since = effLast;
                 out.push_back(Event{ copyName(s), copyLabel(s), static_cast<double>(age) / 1e9, false });
             } else if (t.reported && (age <= thresholdNs_ || !expected)) {
                 t.reported = false;
@@ -160,8 +177,10 @@ public:
             const int64_t last = s.lastNs.load(std::memory_order_acquire);
             const std::atomic<bool>* ex = s.expect.load(std::memory_order_relaxed);
             const bool expected = !ex || ex->load(std::memory_order_relaxed);
+            const int64_t effLast = (!track_[i].reported && resumeNs_ > last) ? resumeNs_ : last;
+            const long long ageMs = (last == 0) ? -1LL : std::max<long long>(0LL, static_cast<long long>((now - effLast) / 1000000));
             char buf[64];
-            std::snprintf(buf, sizeof(buf), "%lld", last == 0 ? -1LL : static_cast<long long>((now - last) / 1000000));
+            std::snprintf(buf, sizeof(buf), "%lld", ageMs);
             if (!first) j += ",";
             first = false;
             j += "{\"thread\":\"" + esc(copyName(s)) + "\",\"label\":\"" + esc(copyLabel(s)) + "\",\"age_ms\":" + buf +
@@ -200,6 +219,7 @@ private:
 
     Registry& reg_;
     int64_t thresholdNs_;
+    int64_t resumeNs_ = 0;
     Track track_[kMaxSlots];
 };
 

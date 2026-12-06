@@ -1028,6 +1028,210 @@ static void testShutdownSessionAndStateRecovery() {
 #endif
 }
 
+// ------------------------------------------------------------------------------------------------ [11]
+static void testProcessSuspendProtection() {
+    std::printf("[11] Folyamatfagyás-védelem (Modern Standby / S3 / DAM): nincs hamis stall, valódi szálkiesés megmarad\n");
+    std::error_code ec;
+    constexpr int64_t kSec = 1000000000LL;
+
+    // 11a. Injektált óra: 77 s folyamatfagyás (watchdog + minden szál áll) -> nincs stall;
+    //      utána egyetlen szál áll le 6 s-ra -> valódi stall jelzés (~6 s, nem ~83 s)
+    {
+        const fs::path dir = makeTempDir("suspend_gap");
+        const fs::path log = dir / "engine.log";
+        aq::wd::Registry reg;
+        std::atomic<int64_t> fakeNow{ 100 * kSec };
+        std::atomic<int> clockCalls{ 0 };
+
+        aq::wd::Heartbeat hbOk("t-ok", nullptr, &reg);
+        aq::wd::Heartbeat hbStuck("t-stuck", nullptr, &reg);
+        hbOk.beatAt(fakeNow.load(), "ok: fut");
+        hbStuck.beatAt(fakeNow.load(), "stuck: fut");
+
+        aq::health::Config c;
+        c.dir = dir;
+        c.logPath = log;
+        c.version = "4.0.2";
+        c.platform = "windows";
+        c.package = "setup";
+        c.thresholdSec = 5.0;
+        c.checkIntervalMs = 20;
+        c.writeIntervalMs = 50;
+        c.suspendGapExtraSec = 3.0;
+        c.registry = &reg;
+        c.sessionIdOverride = "sess-A";
+        c.clockFn = [&] {
+            clockCalls.fetch_add(1, std::memory_order_relaxed);
+            return fakeNow.load(std::memory_order_acquire);
+        };
+
+        auto advanceAndWait = [&](int64_t nextNs) {
+            fakeNow.store(nextNs, std::memory_order_release);
+            const int before = clockCalls.load(std::memory_order_relaxed);
+            const auto t0 = std::chrono::steady_clock::now();
+            while (clockCalls.load(std::memory_order_relaxed) < before + 4 && secondsSince(t0) < 3.0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        };
+
+        aq::health::Monitor mon;
+        CHECK(mon.start(c), "injektált órás őrszem elindul");
+        // Kis normál lépés
+        hbOk.beatAt(100 * kSec + 200000000LL, "ok: fut");
+        hbStuck.beatAt(100 * kSec + 200000000LL, "stuck: fut");
+        advanceAndWait(100 * kSec + 200000000LL);
+        CHECK(stallThreads(dir).empty(), "fagyás előtt nincs beragadás");
+
+        // Szimulált 77 s folyamatfagyás (Modern Standby / DAM): sem a szálak, sem az őrszál nem futott közben
+        advanceAndWait(177 * kSec + 200000000LL);
+        CHECK(stallThreads(dir).empty(), "77 s folyamatfagyás után nincs hamis beragadás");
+        const std::string logAfterSuspend = readFile(log);
+        CHECK(contains(logAfterSuspend, "fel volt függesztve") && !contains(logAfterSuspend, "óta nem jelez"),
+              "a naplóban szerepel a felfüggesztés infó sor, és nincs hamis stall-sor");
+        {
+            json::Value sv;
+            const bool parsed = json::parse(readFile(dir / "state.json"), sv);
+            bool agesReset = false;
+            if (parsed) {
+                if (const auto* hbs = sv.get("heartbeats"); hbs && hbs->type == json::Value::Type::Array && hbs->arr.size() >= 2) {
+                    agesReset = true;
+                    for (const auto& h : hbs->arr) {
+                        const auto* a = h.get("age_ms");
+                        if (!a || a->numberOr(99999.0) > 1000.0) agesReset = false;
+                    }
+                }
+            }
+            CHECK(agesReset, "ébredés után a heartbeats életkora az ébredéstől indul (nem 77 000 ms)");
+        }
+
+        // Ébredés után: t-ok jelez, t-stuck egyszer sem jelez -> 6 s múlva valódi stall (6 s, nem 83 s)
+        for (int s = 1; s <= 6; ++s) {
+            const int64_t t = 177 * kSec + 200000000LL + static_cast<int64_t>(s) * kSec;
+            hbOk.beatAt(t, "ok: ebredt");
+            advanceAndWait(t);
+        }
+        CHECK(stateHasStall(dir, "t-stuck") && !stateHasStall(dir, "t-ok"),
+              "ébredés utáni valódi egy-szálas kiesést (t-stuck) jelzi, a működő szálat (t-ok) nem");
+        {
+            json::Value sv;
+            double sec = -1.0;
+            if (json::parse(readFile(dir / "state.json"), sv)) {
+                if (const auto* st = sv.get("stalls"); st && st->type == json::Value::Type::Array && !st->arr.empty()) {
+                    if (const auto* sc = st->arr[0].get("seconds")) sec = sc->numberOr(-1.0);
+                }
+            }
+            CHECK(sec >= 5.0 && sec <= 10.0, "a valódi stall ideje az ébredéstől számít (%.1f s, nem ~83 s)", sec);
+        }
+        mon.stopClean();
+        fs::remove_all(dir, ec);
+    }
+
+    // 11b. AQ-88 forgatókönyv end-to-end: 77 s készenléti fagyás + kemény kikapcsolás (running megmarad) + új boot
+    {
+        const fs::path dir = makeTempDir("suspend_aq88");
+        const fs::path log = dir / "engine.log";
+        aq::wd::Registry reg;
+        std::atomic<int64_t> fakeNow{ 100 * kSec };
+        std::atomic<int> clockCalls{ 0 };
+        {
+            aq::wd::Heartbeat hbLive("live-wasapi", nullptr, &reg);
+            hbLive.beatAt(fakeNow.load(), "live: loop");
+            aq::health::Config c;
+            c.dir = dir;
+            c.logPath = log;
+            c.version = "4.0.2";
+            c.platform = "windows";
+            c.package = "setup";
+            c.thresholdSec = 5.0;
+            c.checkIntervalMs = 20;
+            c.writeIntervalMs = 50;
+            c.suspendGapExtraSec = 3.0;
+            c.registry = &reg;
+            c.sessionIdOverride = "sess-A";
+            c.clockFn = [&] {
+                clockCalls.fetch_add(1, std::memory_order_relaxed);
+                return fakeNow.load(std::memory_order_acquire);
+            };
+            aq::health::Monitor m1;
+            m1.start(c);
+            // 77 s modern készenlét, majd ébredés és kemény kikapcsolás (m1.stop(): running megmarad)
+            fakeNow.store(177 * kSec, std::memory_order_release);
+            const int before = clockCalls.load(std::memory_order_relaxed);
+            const auto t0 = std::chrono::steady_clock::now();
+            while (clockCalls.load(std::memory_order_relaxed) < before + 4 && secondsSince(t0) < 3.0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            m1.stop();
+        }
+        CHECK(fs::exists(dir / "running") && stallThreads(dir).empty(),
+              "AQ-88 reprodukció: kemény kikapcsolás után running megmaradt, de nincs hamis stall");
+        {
+            aq::health::Config c2;
+            c2.dir = dir;
+            c2.logPath = log;
+            c2.version = "4.0.2";
+            c2.platform = "windows";
+            c2.package = "setup";
+            c2.registry = &reg;
+            c2.sessionIdOverride = "sess-B";
+            aq::health::Monitor m2;
+            m2.start(c2);
+            CHECK(!m2.previousRunAbnormal() && m2.previousRunSessionEnded() && !fs::exists(dir / "previous-run.json"),
+                  "AQ-88 reprodukció: új boot után nincs fals previous_abnormal jelentés");
+            m2.stopClean();
+        }
+        fs::remove_all(dir, ec);
+    }
+
+    // 11c. Kiegészítő power suspend/resume jelzés: alvás közben nem jelez, ébredés után alaphelyzetből figyel
+    {
+        const fs::path dir = makeTempDir("suspend_pwr");
+        const fs::path log = dir / "engine.log";
+        aq::wd::Registry reg;
+        std::atomic<int64_t> fakeNow{ 100 * kSec };
+        std::atomic<int> clockCalls{ 0 };
+        aq::wd::Heartbeat hb("t-pwr", nullptr, &reg);
+        hb.beatAt(fakeNow.load(), "pwr: fut");
+
+        aq::health::Config c;
+        c.dir = dir;
+        c.logPath = log;
+        c.version = "4.0.2";
+        c.platform = "windows";
+        c.package = "setup";
+        c.thresholdSec = 5.0;
+        c.checkIntervalMs = 20;
+        c.writeIntervalMs = 50;
+        c.suspendGapExtraSec = 3.0;
+        c.registry = &reg;
+        c.sessionIdOverride = "sess-A";
+        c.clockFn = [&] {
+            clockCalls.fetch_add(1, std::memory_order_relaxed);
+            return fakeNow.load(std::memory_order_acquire);
+        };
+        auto step = [&](int64_t nextNs) {
+            fakeNow.store(nextNs, std::memory_order_release);
+            const int before = clockCalls.load(std::memory_order_relaxed);
+            const auto t0 = std::chrono::steady_clock::now();
+            while (clockCalls.load(std::memory_order_relaxed) < before + 4 && secondsSince(t0) < 3.0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        };
+        aq::health::Monitor mon;
+        mon.start(c);
+        mon.notifyPowerSuspend();
+        for (int s = 1; s <= 8; ++s) step(100 * kSec + static_cast<int64_t>(s) * kSec);
+        CHECK(stallThreads(dir).empty(), "power suspend alatt 8 s szívverés nélkül sem rögzít stall-t");
+        mon.notifyPowerResume();
+        step(109 * kSec);
+        CHECK(stallThreads(dir).empty(), "power resume pillanatában újraindul az alapérték (nincs hamis stall)");
+        for (int s = 1; s <= 6; ++s) step(109 * kSec + static_cast<int64_t>(s) * kSec);
+        CHECK(stateHasStall(dir, "t-pwr"), "power resume utáni 6 s valódi némaságot jelzi");
+        mon.stopClean();
+        fs::remove_all(dir, ec);
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc >= 5 && std::strcmp(argv[1], "--child") == 0) return runChild(argv[2], argv[3], argv[4]);
     uint32_t seed = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -1043,6 +1247,7 @@ int main(int argc, char** argv) {
     testCleanExitPaths();
     testPrivacyBridgeDmiUsb();
     testShutdownSessionAndStateRecovery();
+    testProcessSuspendProtection();
     std::printf("\n%s (%d hiba)\n", g_fail == 0 ? "MINDEN TESZT SIKERES" : "SIKERTELEN", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

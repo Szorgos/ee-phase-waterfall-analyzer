@@ -25,6 +25,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -186,6 +187,8 @@ struct Config {
     aq::wd::Registry* registry = nullptr;   // null: a folyamat közös regisztere
     std::vector<std::string> scrubNames;    // a felhasználó adta nevek (párosított eszközök) a tisztításhoz
     std::string sessionIdOverride;          // csak tesztekhez (üres: a rendszer aktuális munkamenet-azonosítója)
+    double suspendGapExtraSec = 3.0;        // checkIntervalMs + ennyi idő feletti ciklusköz = folyamat-felfüggesztés
+    std::function<int64_t()> clockFn;       // csak tesztekhez: injektálható óra (üres: aq::wd::nowNs)
 };
 
 class Monitor {
@@ -255,11 +258,15 @@ public:
         writeRunningFile();
         if (cfg_.crashHandlers) aq::crash::install(cfg_.dir / "crash.txt", reg_);
 
-        startedNs_ = aq::wd::nowNs();
+        startedNs_ = nowNs();
         startedUnix_ = static_cast<long long>(std::time(nullptr));
         lastCpuS_ = cpuSeconds();
         lastCpuNs_ = startedNs_;
         quit_ = false;
+        powerSuspended_.store(false, std::memory_order_release);
+        powerResumePending_.store(false, std::memory_order_release);
+        powerSuspendedTicks_ = 0;
+        if (!cfg_.clockFn) registerPowerNotify();
         {
             std::lock_guard<std::mutex> slk(stateMu_);
             writeStateLocked(false);
@@ -331,6 +338,17 @@ public:
         writeRunningFile();
         shutdownPending_.store(false);
         writeStateLocked(false);
+    }
+
+    /** Rendszer alvás / készenlét belépés jelzése (zármentes, bármely szálról hívható). */
+    void notifyPowerSuspend() {
+        powerSuspended_.store(true, std::memory_order_release);
+    }
+
+    /** Rendszer ébredés jelzése (zármentes): a következő ellenőrzéskor minden szál életkora újraindul. */
+    void notifyPowerResume() {
+        powerResumePending_.store(true, std::memory_order_release);
+        powerSuspended_.store(false, std::memory_order_release);
     }
 
     /** Az őrszál leállítása a „rendben leállt” jel nélkül. */
@@ -450,38 +468,78 @@ private:
         bool ongoing = true;
     };
 
+    int64_t nowNs() const { return cfg_.clockFn ? cfg_.clockFn() : aq::wd::nowNs(); }
+
     void loop() {
-        int64_t lastWrite = aq::wd::nowNs();
+        int64_t lastCheck = startedNs_;
+        int64_t lastWrite = startedNs_;
         std::unique_lock<std::mutex> lk(cvMu_);
         while (!quit_) {
             cv_.wait_for(lk, std::chrono::milliseconds(cfg_.checkIntervalMs), [this] { return quit_; });
             if (quit_) break;
             lk.unlock();
-            const int64_t now = aq::wd::nowNs();
+            const int64_t now = nowNs();
             if (!shutdownPending_.load()) {
                 std::lock_guard<std::mutex> slk(stateMu_);
                 if (!shutdownPending_.load()) {
-                    for (const aq::wd::Event& e : wd_->check(now)) {
-                        char buf[160];
-                        if (!e.recovered) {
-                            Stall s;
-                            s.thread = e.thread;
-                            s.label = e.label;
-                            s.sinceNs = now - static_cast<int64_t>(e.seconds * 1e9);
-                            s.atUnix = static_cast<long long>(std::time(nullptr));
-                            s.seconds = e.seconds;
-                            if (stalls_.size() >= 50) stalls_.erase(stalls_.begin());
-                            stalls_.push_back(s);
-                            std::snprintf(buf, sizeof(buf), "[Őrszem] A(z) \"%s\" szál %.1f s óta nem jelez (utolsó: %s).\n",
-                                          e.thread.c_str(), e.seconds, e.label.c_str());
-                        } else {
-                            for (auto it = stalls_.rbegin(); it != stalls_.rend(); ++it)
-                                if (it->ongoing && it->thread == e.thread) { it->ongoing = false; it->seconds = e.seconds; break; }
-                            std::snprintf(buf, sizeof(buf), "[Őrszem] A(z) \"%s\" szál ismét jelez (%.1f s kiesés után).\n",
-                                          e.thread.c_str(), e.seconds);
-                        }
+                    // Mechanizmustól független folyamat-felfüggesztés felismerése (Modern Standby / DAM, S3,
+                    // hibernálás, debugger): ha két saját ellenőrzés között jóval több idő telt el a ciklusidőnél,
+                    // az egész folyamat le volt fagyasztva — nem rögzítünk hamis beragadást.
+                    const int64_t gapNs = now - lastCheck;
+                    lastCheck = now;
+                    const int64_t suspendGapNs = static_cast<int64_t>(cfg_.checkIntervalMs) * 1000000LL +
+                                                 static_cast<int64_t>(cfg_.suspendGapExtraSec * 1e9);
+                    const bool bigGap = gapNs > suspendGapNs;
+                    const bool powerResumed = powerResumePending_.exchange(false, std::memory_order_acq_rel);
+                    if (bigGap) {
+                        powerSuspended_.store(false, std::memory_order_release);
+                        powerSuspendedTicks_ = 0;
+                        wd_->resetAfterSuspend(now);
+                        lastCpuS_ = cpuSeconds();
+                        lastCpuNs_ = now;
+                        char buf[192];
+                        std::snprintf(buf, sizeof(buf),
+                                      "[Őrszem] A folyamat %.1f s-ig fel volt függesztve (alvás/készenlét), ezt nem számolom akadásnak.\n",
+                                      static_cast<double>(gapNs) / 1e9);
                         log(buf);
-                        dirty_ = true;
+                    } else if (powerResumed) {
+                        powerSuspendedTicks_ = 0;
+                        wd_->resetAfterSuspend(now);
+                        lastCpuS_ = cpuSeconds();
+                        lastCpuNs_ = now;
+                    } else if (powerSuspended_.load(std::memory_order_acquire)) {
+                        // Biztonsági korlát: ha alvás-értesítés után ébredési jelzés nélkül mégis folyamatosan fut
+                        // a folyamat (~30 s-ig), a figyelés magától újraindul.
+                        const int maxTicks = std::max(1, 30000 / std::max(1, cfg_.checkIntervalMs));
+                        if (++powerSuspendedTicks_ >= maxTicks) {
+                            powerSuspended_.store(false, std::memory_order_release);
+                            powerSuspendedTicks_ = 0;
+                            wd_->resetAfterSuspend(now);
+                        }
+                    } else {
+                        powerSuspendedTicks_ = 0;
+                        for (const aq::wd::Event& e : wd_->check(now)) {
+                            char buf[160];
+                            if (!e.recovered) {
+                                Stall s;
+                                s.thread = e.thread;
+                                s.label = e.label;
+                                s.sinceNs = now - static_cast<int64_t>(e.seconds * 1e9);
+                                s.atUnix = static_cast<long long>(std::time(nullptr));
+                                s.seconds = e.seconds;
+                                if (stalls_.size() >= 50) stalls_.erase(stalls_.begin());
+                                stalls_.push_back(s);
+                                std::snprintf(buf, sizeof(buf), "[Őrszem] A(z) \"%s\" szál %.1f s óta nem jelez (utolsó: %s).\n",
+                                              e.thread.c_str(), e.seconds, e.label.c_str());
+                            } else {
+                                for (auto it = stalls_.rbegin(); it != stalls_.rend(); ++it)
+                                    if (it->ongoing && it->thread == e.thread) { it->ongoing = false; it->seconds = e.seconds; break; }
+                                std::snprintf(buf, sizeof(buf), "[Őrszem] A(z) \"%s\" szál ismét jelez (%.1f s kiesés után).\n",
+                                              e.thread.c_str(), e.seconds);
+                            }
+                            log(buf);
+                            dirty_ = true;
+                        }
                     }
                     if (dirty_.exchange(false) || now - lastWrite >= static_cast<int64_t>(cfg_.writeIntervalMs) * 1000000) {
                         writeStateLocked(false);
@@ -494,7 +552,7 @@ private:
     }
 
     void writeStateLocked(bool cleanExit) {
-        const int64_t now = aq::wd::nowNs();
+        const int64_t now = nowNs();
         // CPU (az előző írás óta) és memória
         const double cpu = cpuSeconds();
         const double dt = static_cast<double>(now - lastCpuNs_) / 1e9;
@@ -777,7 +835,57 @@ private:
         }
         cv_.notify_all();
         if (thread_.joinable()) thread_.join();
+        unregisterPowerNotify();
     }
+
+    void registerPowerNotify() {
+#ifdef _WIN32
+        if (powerNotifyHandle_) return;
+        // Kiegészítő Modern Standby / S3 értesítés a powrprof.dll-ből (dinamikus betöltés, a tray.hpp érintése nélkül).
+        // A visszahívás csak atomikus jelzőket állít (zármentes, leiratkozáskor holtpont-mentes).
+        struct PowerNotifyParams {
+            ULONG(WINAPI* Callback)(PVOID, ULONG, PVOID);
+            PVOID Context;
+        };
+        using RegFn = DWORD(WINAPI*)(DWORD, HANDLE, PVOID*);
+        static HMODULE powr = LoadLibraryW(L"powrprof.dll");
+        if (!powr) return;
+        static auto regFn = reinterpret_cast<RegFn>(GetProcAddress(powr, "PowerRegisterSuspendResumeNotification"));
+        if (!regFn) return;
+        PowerNotifyParams params{ &Monitor::powerNotifyCallback, this };
+        constexpr DWORD kDeviceNotifyCallback = 2;
+        PVOID handle = nullptr;
+        if (regFn(kDeviceNotifyCallback, reinterpret_cast<HANDLE>(&params), &handle) == ERROR_SUCCESS && handle) {
+            powerNotifyHandle_ = handle;
+        }
+#endif
+    }
+
+    void unregisterPowerNotify() {
+#ifdef _WIN32
+        if (!powerNotifyHandle_) return;
+        using UnregFn = DWORD(WINAPI*)(PVOID);
+        static HMODULE powr = GetModuleHandleW(L"powrprof.dll");
+        if (powr) {
+            static auto unregFn = reinterpret_cast<UnregFn>(GetProcAddress(powr, "PowerUnregisterSuspendResumeNotification"));
+            if (unregFn) unregFn(powerNotifyHandle_);
+        }
+        powerNotifyHandle_ = nullptr;
+#endif
+    }
+
+#ifdef _WIN32
+    static ULONG WINAPI powerNotifyCallback(PVOID ctx, ULONG type, PVOID) {
+        auto* self = static_cast<Monitor*>(ctx);
+        if (!self) return 0;
+        constexpr ULONG kSuspend = 0x0004;        // PBT_APMSUSPEND
+        constexpr ULONG kResumeSuspend = 0x0007;  // PBT_APMRESUMESUSPEND
+        constexpr ULONG kResumeAuto = 0x0012;     // PBT_APMRESUMEAUTOMATIC
+        if (type == kSuspend) self->notifyPowerSuspend();
+        else if (type == kResumeSuspend || type == kResumeAuto) self->notifyPowerResume();
+        return 0;
+    }
+#endif
 
     std::mutex lifecycleMu_;
     std::mutex stateMu_;
@@ -786,9 +894,13 @@ private:
     bool quit_ = false;
     bool cleanMarked_ = false;
     std::atomic<bool> shutdownPending_{ false };
+    std::atomic<bool> powerSuspended_{ false };
+    std::atomic<bool> powerResumePending_{ false };
+    int powerSuspendedTicks_ = 0;
     std::thread thread_;
 #ifdef _WIN32
     HANDLE logHandle_ = INVALID_HANDLE_VALUE;
+    PVOID powerNotifyHandle_ = nullptr;
 #else
     int logFd_ = -1;
 #endif
