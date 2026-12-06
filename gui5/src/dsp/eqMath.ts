@@ -1,0 +1,342 @@
+/**
+ * EQ matematika: 12 szűrőtípus metaadatai, RBJ biquad helyi fallback,
+ * motor eq_response interpoláció (mag, fázis, csoportkésleltetés), autoPreamp,
+ * és a spectrum (f0 warp) visszaképzése a log10 EQ frekvenciatengelyre.
+ */
+import type { EqBandPayload, EqResponseMessage } from "@/ws/protocol";
+
+export const EQ_FILTER_TYPES: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: "Off" },
+  { value: 1, label: "Bell" },
+  { value: 2, label: "Hi-pass" },
+  { value: 3, label: "Hi-shelf" },
+  { value: 4, label: "Lo-pass" },
+  { value: 5, label: "Lo-shelf" },
+  { value: 6, label: "Notch" },
+  { value: 7, label: "Resonance" },
+  { value: 8, label: "Allpass" },
+  { value: 9, label: "Bandpass" },
+  { value: 10, label: "Ladder-pass" },
+  { value: 11, label: "Ladder-rej" },
+];
+
+export const EQ_FILTER_MODES: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: "RLC (BT)" },
+  { value: 1, label: "RLC (MT)" },
+  { value: 2, label: "BWC (BT)" },
+  { value: 3, label: "BWC (MT)" },
+  { value: 4, label: "LRX (BT)" },
+  { value: 5, label: "LRX (MT)" },
+  { value: 6, label: "APO (DR)" },
+];
+
+export const EQ_SLOPES: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: "x1" },
+  { value: 1, label: "x2" },
+  { value: 2, label: "x3" },
+  { value: 3, label: "x4" },
+];
+
+export const EQ_GLOBAL_MODES: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: "IIR" },
+  { value: 1, label: "FIR" },
+  { value: 2, label: "FFT" },
+  { value: 3, label: "SPM" },
+];
+
+export const EQ_DECRAMP_MODES: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: "Off" },
+  { value: 1, label: "x2" },
+  { value: 2, label: "x3" },
+  { value: 3, label: "x4" },
+];
+
+export function bandHasGain(type: number): boolean {
+  return type === 1 || type === 3 || type === 5 || type === 7 || type === 10 || type === 11;
+}
+
+export function bandHasWidth(type: number, mode: number): boolean {
+  return type === 10 || type === 11 || (type === 9 && mode !== 6);
+}
+
+interface BiquadCoeffs {
+  b0: number;
+  b1: number;
+  b2: number;
+  a0: number;
+  a1: number;
+  a2: number;
+  repeat: number;
+}
+
+function buildBiquad(band: EqBandPayload, sr: number): BiquadCoeffs | null {
+  if (band.type === 0) return null;
+  const f = Math.min(sr * 0.49, Math.max(5, band.freq));
+  const w0 = (2 * Math.PI * f) / sr;
+  const cw = Math.cos(w0);
+  const sw = Math.sin(w0);
+  const q = Math.max(0.05, band.q || 1.0);
+  const A = Math.pow(10, band.gain / 40);
+  const alpha = sw / (2 * q);
+  const sA = 2 * Math.sqrt(A) * alpha;
+  const repeat = Math.max(1, Math.min(4, (band.slope ?? 0) + 1));
+
+  switch (band.type) {
+    case 1: // Bell
+    case 7: // Resonance
+    case 10: // Ladder-pass (közelítés)
+    case 11: // Ladder-rej (közelítés)
+      return {
+        b0: 1 + alpha * A,
+        b1: -2 * cw,
+        b2: 1 - alpha * A,
+        a0: 1 + alpha / A,
+        a1: -2 * cw,
+        a2: 1 - alpha / A,
+        repeat,
+      };
+    case 2: // Hi-pass
+      return {
+        b0: (1 + cw) / 2,
+        b1: -(1 + cw),
+        b2: (1 + cw) / 2,
+        a0: 1 + alpha,
+        a1: -2 * cw,
+        a2: 1 - alpha,
+        repeat,
+      };
+    case 3: // Hi-shelf
+      return {
+        b0: A * (A + 1 + (A - 1) * cw + sA),
+        b1: -2 * A * (A - 1 + (A + 1) * cw),
+        b2: A * (A + 1 + (A - 1) * cw - sA),
+        a0: A + 1 - (A - 1) * cw + sA,
+        a1: 2 * (A - 1 - (A + 1) * cw),
+        a2: A + 1 - (A - 1) * cw - sA,
+        repeat,
+      };
+    case 4: // Lo-pass
+      return {
+        b0: (1 - cw) / 2,
+        b1: 1 - cw,
+        b2: (1 - cw) / 2,
+        a0: 1 + alpha,
+        a1: -2 * cw,
+        a2: 1 - alpha,
+        repeat,
+      };
+    case 5: // Lo-shelf
+      return {
+        b0: A * (A + 1 - (A - 1) * cw + sA),
+        b1: 2 * A * (A - 1 - (A + 1) * cw),
+        b2: A * (A + 1 - (A - 1) * cw - sA),
+        a0: A + 1 + (A - 1) * cw + sA,
+        a1: -2 * (A - 1 + (A + 1) * cw),
+        a2: A + 1 + (A - 1) * cw - sA,
+        repeat,
+      };
+    case 6: // Notch
+      return {
+        b0: 1,
+        b1: -2 * cw,
+        b2: 1,
+        a0: 1 + alpha,
+        a1: -2 * cw,
+        a2: 1 - alpha,
+        repeat,
+      };
+    case 8: // Allpass
+      return {
+        b0: 1 - alpha,
+        b1: -2 * cw,
+        b2: 1 + alpha,
+        a0: 1 + alpha,
+        a1: -2 * cw,
+        a2: 1 - alpha,
+        repeat,
+      };
+    case 9: // Bandpass
+      return {
+        b0: alpha,
+        b1: 0,
+        b2: -alpha,
+        a0: 1 + alpha,
+        a1: -2 * cw,
+        a2: 1 - alpha,
+        repeat,
+      };
+    default:
+      return null;
+  }
+}
+
+export function compileBands(bands: readonly EqBandPayload[], sr = 48000): BiquadCoeffs[] {
+  const out: BiquadCoeffs[] = [];
+  for (const b of bands) {
+    const c = buildBiquad(b, sr);
+    if (c) out.push(c);
+  }
+  return out;
+}
+
+/** Helyi biquad magnitúdó (dB) és fázis (fok) egy frekvencián */
+export function evalCompiledAt(
+  compiled: readonly BiquadCoeffs[],
+  freq: number,
+  sr = 48000
+): { magDb: number; phaseDeg: number } {
+  const w = (2 * Math.PI * freq) / sr;
+  const c1 = Math.cos(w);
+  const s1 = Math.sin(w);
+  const c2 = Math.cos(2 * w);
+  const s2 = Math.sin(2 * w);
+  let magDb = 0;
+  let phaseRad = 0;
+
+  for (let i = 0; i < compiled.length; i++) {
+    const c = compiled[i]!;
+    const nr = c.b0 + c.b1 * c1 + c.b2 * c2;
+    const ni = -(c.b1 * s1 + c.b2 * s2);
+    const dr = c.a0 + c.a1 * c1 + c.a2 * c2;
+    const di = -(c.a1 * s1 + c.a2 * s2);
+    const num2 = nr * nr + ni * ni;
+    const den2 = dr * dr + di * di;
+    if (den2 > 1e-24 && num2 > 1e-24) {
+      magDb += c.repeat * 10 * Math.log10(num2 / den2);
+    }
+    const ph = Math.atan2(ni, nr) - Math.atan2(di, dr);
+    phaseRad += c.repeat * ph;
+  }
+
+  let deg = (phaseRad * 180) / Math.PI;
+  deg = ((((deg + 180) % 360) + 360) % 360) - 180;
+  return { magDb, phaseDeg: deg };
+}
+
+export function unwrapDeltaDeg(dp: number): number {
+  let d = dp;
+  while (d > 180) d -= 360;
+  while (d < -180) d += 360;
+  return d;
+}
+
+export function evalLocalGroupDelayMs(
+  compiled: readonly BiquadCoeffs[],
+  freq: number,
+  sr = 48000
+): number {
+  const df = Math.max(0.5, freq * 0.002);
+  const p1 = evalCompiledAt(compiled, Math.max(5, freq - df), sr).phaseDeg;
+  const p2 = evalCompiledAt(compiled, Math.min(sr * 0.49, freq + df), sr).phaseDeg;
+  const dp = unwrapDeltaDeg(p2 - p1);
+  return (-(dp / 360) / (2 * df)) * 1000;
+}
+
+/** Motor eq_response interpoláció log-frekvencia mentén */
+export function evalEngineResponseAt(
+  resp: EqResponseMessage,
+  freq: number,
+  channel: "L" | "R" = "L"
+): { magDb: number; phaseDeg: number; delayMs: number } | null {
+  const freqs = resp.freq;
+  const mags = channel === "R" && Array.isArray(resp.magR) ? resp.magR : resp.mag;
+  const phases = channel === "R" && Array.isArray(resp.phaseR) ? resp.phaseR : resp.phase;
+  if (!freqs || !mags || freqs.length < 2 || mags.length !== freqs.length) return null;
+
+  const n = freqs.length;
+  const fClamped = Math.min(freqs[n - 1]!, Math.max(freqs[0]!, freq));
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (freqs[mid]! <= fClamped) lo = mid;
+    else hi = mid;
+  }
+
+  const f0 = freqs[lo]!;
+  const f1 = freqs[hi]!;
+  const lf0 = Math.log(Math.max(1e-3, f0));
+  const lf1 = Math.log(Math.max(1e-3, f1));
+  const t = lf1 > lf0 ? (Math.log(Math.max(1e-3, fClamped)) - lf0) / (lf1 - lf0) : 0;
+
+  const magDb = mags[lo]! + (mags[hi]! - mags[lo]!) * t;
+  const latMs = ((resp.latency ?? 0) / (resp.sr ?? 48000)) * 1000;
+
+  if ((resp.mode ?? 0) !== 0 || !phases || phases.length !== n) {
+    return { magDb, phaseDeg: 0, delayMs: latMs };
+  }
+
+  const p0 = phases[lo]!;
+  const p1 = p0 + unwrapDeltaDeg(phases[hi]! - p0);
+  let phaseDeg = p0 + (p1 - p0) * t;
+  phaseDeg = ((((phaseDeg + 180) % 360) + 360) % 360) - 180;
+
+  const df = Math.max(1e-3, f1 - f0);
+  const dp = unwrapDeltaDeg(phases[hi]! - phases[lo]!);
+  const delayMs = (-(dp / 360) / df) * 1000 + latMs;
+  return { magDb, phaseDeg, delayMs };
+}
+
+/** 600 log-ponton számított csúcsból klippelés elleni ajánlott preamp (-36..0 dB, 0.5 dB lépés) */
+export function computeAutoPreamp(
+  bands: readonly EqBandPayload[],
+  bandsR: readonly EqBandPayload[],
+  eqSplit: boolean,
+  sr = 48000
+): { peakDb: number; recommendedPreamp: number } {
+  const cL = compileBands(bands, sr);
+  const cR = eqSplit ? compileBands(bandsR, sr) : [];
+  const lo = Math.log10(20);
+  const hi = Math.log10(20000);
+  let peak = 0;
+
+  for (let i = 0; i <= 600; i++) {
+    const f = Math.pow(10, lo + ((hi - lo) * i) / 600);
+    const mL = evalCompiledAt(cL, f, sr).magDb;
+    if (mL > peak) peak = mL;
+    if (eqSplit) {
+      const mR = evalCompiledAt(cR, f, sr).magDb;
+      if (mR > peak) peak = mR;
+    }
+  }
+
+  const recommendedPreamp =
+    peak <= 0 ? 0.0 : Math.max(-36, -Math.ceil((peak + 0.3) * 2) / 2);
+  return {
+    peakDb: Number(peak.toFixed(1)),
+    recommendedPreamp: Number(recommendedPreamp.toFixed(1)),
+  };
+}
+
+/**
+ * A motor `spectrum` üzenetének (f0 warp tengely, 160 bin, 0..1 = -90..0 dBFS)
+ * kiolvasása egy adott f (Hz) frekvencián – így az élő spektrum pontosan az EQ tengelyére illeszkedik.
+ */
+const FS_WARP_HZ = 10.0;
+const FS_MAX_HZ = 24000.0;
+const FS_WARP_SPAN = Math.log1p(FS_MAX_HZ / FS_WARP_HZ);
+
+export function sampleSpectrumAtFreq(
+  f: number,
+  levels: readonly number[],
+  f0?: number
+): number {
+  const n = levels.length;
+  if (n === 0 || f <= 0) return 0;
+
+  let pos: number;
+  if (typeof f0 === "number" && f0 > 0) {
+    const span = f0 === FS_WARP_HZ ? FS_WARP_SPAN : Math.log1p(FS_MAX_HZ / f0);
+    const u = Math.log1p(Math.min(FS_MAX_HZ, Math.max(0, f)) / f0) / span;
+    pos = u * n - 0.5;
+  } else {
+    if (f < 10) return 0;
+    const u = (Math.log10(Math.min(FS_MAX_HZ, f)) - 1) / (Math.log10(FS_MAX_HZ) - 1);
+    pos = u * n - 0.5;
+  }
+
+  const i0 = Math.max(0, Math.min(n - 1, Math.floor(pos)));
+  const i1 = Math.max(0, Math.min(n - 1, i0 + 1));
+  const frac = Math.max(0, Math.min(1, pos - i0));
+  return (levels[i0] ?? 0) * (1 - frac) + (levels[i1] ?? 0) * frac;
+}
