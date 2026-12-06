@@ -166,18 +166,19 @@ export function EqHeaderControls() {
           </select>
         </label>
 
-        <button type="button" className="aq-btn" onClick={handleFitY} data-testid="btn-eq-fit-y">
-          {t("zoom.fitY")}
+        <button type="button" className="aq-btn" onClick={handleFitY} data-testid="btn-eq-fit-y" title={t("zoom.fitTitle")}>
+          {t("zoom.fit")}
         </button>
 
         <button
           type="button"
           className={`aq-btn ${eqAutoFit ? "aq-btn-primary" : ""}`}
           aria-pressed={eqAutoFit}
+          title={t("zoom.autoTitle")}
           onClick={() => setEqGraphOption({ eqAutoFit: !eqAutoFit })}
           data-testid="btn-eq-autofit"
         >
-          {t("zoom.autoFit")}
+          {t("zoom.auto")}
         </button>
 
         {/* Split B/J csatornaváltó */}
@@ -235,7 +236,8 @@ export function EqHeaderControls() {
             value={eqZoomX}
             onChange={(e) => setEqGraphOption({ eqZoomX: Number(e.target.value) })}
             className="aq-range w-[72px]"
-            aria-label={t("zoom.freq")}
+            aria-label={t("zoom.sliderTitle")}
+            title={t("zoom.sliderTitle")}
           />
           <button
             type="button"
@@ -261,8 +263,8 @@ export function EqHeaderControls() {
           <button
             type="button"
             className="aq-btn"
-            aria-label={eqExpanded ? t("zoom.shrink") : t("zoom.expand")}
-            title={eqExpanded ? t("zoom.shrink") : t("zoom.expand")}
+            aria-label={eqExpanded ? t("zoom.expandNormal") : t("zoom.expandBig")}
+            title={eqExpanded ? t("zoom.expandNormal") : t("zoom.expandBig")}
             aria-pressed={eqExpanded}
             onClick={() => setEqGraphOption({ eqExpanded: !eqExpanded })}
           >

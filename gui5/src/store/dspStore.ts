@@ -155,7 +155,9 @@ function readBoolStorage(key: string, def: boolean): boolean {
 
 function readNumStorage(key: string, def: number, min: number, max: number): number {
   try {
-    const v = Number(localStorage.getItem(key));
+    const raw = localStorage.getItem(key);
+    if (raw === null || raw.trim() === "") return def;
+    const v = Number(raw);
     if (Number.isFinite(v) && v >= min && v <= max) return v;
   } catch {}
   return def;

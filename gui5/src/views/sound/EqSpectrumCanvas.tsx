@@ -209,9 +209,12 @@ export function EqSpectrumCanvas() {
     const resp = eqRespRef.current;
 
     const samplePoint = (f: number, ch: "L" | "R", comp: ReturnType<typeof compileBands>) => {
+      if (comp.length === 0) {
+        return { magDb: 0, phaseDeg: 0, delayMs: 0 };
+      }
       if (resp && resp.mode === st.eqMode) {
         const eng = evalEngineResponseAt(resp, f, ch);
-        if (eng) return eng;
+        if (eng && Number.isFinite(eng.magDb) && eng.magDb > -90) return eng;
       }
       const loc = evalCompiledAt(comp, f, sr);
       return {

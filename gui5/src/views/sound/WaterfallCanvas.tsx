@@ -1117,11 +1117,11 @@ export function WaterfallCanvas() {
               <Popover.Root>
                 <Popover.Trigger className="aq-btn" data-testid="btn-wf-settings">
                   <SlidersHorizontal size={13} aria-hidden="true" />
-                  <span>{t("tab.settings")}</span>
+                  <span>{t("nav.settings")}</span>
                 </Popover.Trigger>
                 <Popover.Portal>
                   <Popover.Positioner sideOffset={6} align="start">
-                    <Popover.Popup className="aq-popover flex flex-col gap-2.5 min-w-[260px]">
+                    <Popover.Popup className="aq-popover-panel p-3 flex flex-col gap-2.5 min-w-[270px]">
                       <label className="flex items-center justify-between gap-2 text-[12px] text-ink-muted">
                         <span>{t("strip.time")}</span>
                         <select
