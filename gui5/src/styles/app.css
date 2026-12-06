@@ -379,6 +379,53 @@
   box-shadow: var(--shadow-pop);
 }
 
+/* Base UI Menu (F-057 kontextus- és műveletmenü) */
+.aq-menu-popup {
+  z-index: var(--z-popover);
+  min-width: 180px;
+  padding: 4px;
+  border-radius: var(--r-md);
+  border: var(--stroke) solid var(--border-strong);
+  background-color: var(--surface-1);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  outline: none;
+}
+
+.aq-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+
+.aq-menu-item[data-highlighted],
+.aq-menu-item:hover {
+  background-color: var(--surface-2);
+}
+
+.aq-menu-item[data-disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.aq-menu-item-danger {
+  color: var(--danger);
+}
+
+.aq-menu-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background-color: var(--border);
+}
+
 /* Csúszka egységes megjelenés */
 .aq-range {
   width: 100%;
