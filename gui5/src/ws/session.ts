@@ -3,6 +3,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
+import { useToolsStore } from "@/store/toolsStore";
 import { AqulifyWsClient } from "@/ws/client";
 import { bindNativeLifecycle, closeNativeWindow } from "@/ws/nativeBridge";
 import type { ClientMessage, EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
@@ -61,6 +62,8 @@ export function startEngineSession(): () => void {
         wsClient?.send({ type: "library_info" });
         wsClient?.send({ type: "playlist_list" });
         wsClient?.send({ type: "radio_list" });
+        wsClient?.send({ type: "get_auto_profile_config" });
+        wsClient?.send({ type: "get_remote" });
       }
     },
     onMessage: (msg) => {
@@ -75,6 +78,7 @@ export function startEngineSession(): () => void {
       useDspStore.getState().ingestServerMessage(msg);
       useSystemStore.getState().ingestServerMessage(msg);
       usePlayerStore.getState().ingestServerMessage(msg);
+      useToolsStore.getState().ingestServerMessage(msg);
     },
     onSpectrum: (spec) => {
       lastSpectrumMsg = spec;

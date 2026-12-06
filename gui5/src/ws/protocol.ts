@@ -599,6 +599,116 @@ export interface RemoteStateMessage {
   latest?: { android?: string };
 }
 
+export interface AutoProfileMappings {
+  headphones: string;
+  speakers: string;
+  usb_dac: string;
+}
+
+export interface AutoProfileConfig {
+  enabled: boolean;
+  mappings: AutoProfileMappings;
+}
+
+export interface AutoProfileConfigMessage {
+  type: "auto_profile_config";
+  enabled: boolean;
+  mappings: AutoProfileMappings;
+}
+
+export interface AutoProfileSwitchedMessage {
+  type: "auto_profile_switched";
+  sink: string;
+  profile: string;
+}
+
+export interface AudioInputDeviceInfo {
+  id: string;
+  name: string;
+  default?: boolean;
+}
+
+export interface AudioDevicesMessage {
+  type: "audio_devices";
+  inputs: AudioInputDeviceInfo[];
+  available: boolean;
+}
+
+export interface MicLevelMessage {
+  type: "mic_level";
+  peak_db: number;
+  hold_db?: number;
+  remaining?: number;
+  agc_warning?: boolean;
+  agc_drop_db?: number;
+}
+
+export interface MeasurementProgressMessage {
+  type: "measurement_progress";
+  step_id?: string;
+  progress: number;
+  level_db?: number;
+}
+
+export interface MeasurementBand {
+  type: number;
+  freq: number;
+  gainDb: number;
+  q: number;
+}
+
+export interface MeasurementPointSummary {
+  id: number;
+  snr_db: number;
+  peak_db: number;
+}
+
+export interface MeasurementResultMessage {
+  type: "measurement_result";
+  channel: "both" | "left" | "right";
+  snr_db: number;
+  peak_db: number;
+  recommended_preamp_db: number;
+  speaker_low_cutoff_hz: number;
+  point_count: number;
+  recomputed?: boolean;
+  points: MeasurementPointSummary[];
+  skipped_dips?: number[];
+  freqs: number[];
+  measured_dbs: number[];
+  target_dbs: number[];
+  bands: MeasurementBand[];
+  measured_left_dbs?: number[];
+  measured_right_dbs?: number[];
+  bands_left?: MeasurementBand[];
+  bands_right?: MeasurementBand[];
+  skipped_dips_left?: number[];
+  skipped_dips_right?: number[];
+  speaker_low_cutoff_left_hz?: number;
+  speaker_low_cutoff_right_hz?: number;
+  lr_level_diff_db?: number;
+  delay_ms?: number;
+  inverted?: boolean;
+  lr_delay_ms?: number;
+  lr_polarity_differs?: boolean;
+  human_summary_hu?: string;
+  human_summary_en?: string;
+  cal_file?: string | null;
+}
+
+export interface MeasurementPointsUpdatedMessage {
+  type: "measurement_points_updated";
+  point_count: number;
+  points: MeasurementPointSummary[];
+}
+
+export interface MeasurementErrorMessage {
+  type: "measurement_error";
+  step_id?: string;
+  error: string;
+  message?: string;
+}
+
 export interface PlayerStatusMessage {
   type: "player" | "player_status" | "now_playing";
   playing?: boolean;
@@ -630,6 +740,14 @@ export type ServerMessage =
   | IrStoredMessage
   | IrMissingMessage
   | AudioOptsMessage
+  | AutoProfileConfigMessage
+  | AutoProfileSwitchedMessage
+  | AudioDevicesMessage
+  | MicLevelMessage
+  | MeasurementProgressMessage
+  | MeasurementResultMessage
+  | MeasurementPointsUpdatedMessage
+  | MeasurementErrorMessage
   | PlayerStatusMessage
   | UnknownServerMessage;
 
@@ -796,7 +914,60 @@ export type ClientMessage =
   | { type: "error_report_send"; kind: "manual" | "previous"; symptom: string; note: string }
   | { type: "error_report_save"; kind: "manual" | "previous"; symptom: string; note: string }
   | { type: "error_report_dismiss_previous" }
-  | { type: "set_auto_profile_config"; config: { enabled: boolean; mappings: { headphones: string; speakers: string; usb_dac: string } } }
+  | { type: "get_auto_profile_config" }
+  | { type: "set_auto_profile_config"; config: AutoProfileConfig }
+  | { type: "list_audio_devices" }
+  | {
+      type: "start_level_check";
+      input_device: string;
+      level_db: number;
+      channel: "both" | "left" | "right";
+    }
+  | { type: "stop_level_check" }
+  | {
+      type: "start_measurement";
+      channel: "both" | "left" | "right";
+      level_db: number;
+      duration: number;
+      target: "room_balanced" | "room_warm" | "flat";
+      target_bass_db: number;
+      target_treble_db: number;
+      target_knee_hz: number;
+      smoothing: "var" | 1 | 3 | 6 | 12;
+      append: boolean;
+      input_device: string;
+      cal_points?: Array<{ freq: number; db: number }>;
+    }
+  | { type: "stop_measurement" }
+  | {
+      type: "measurement_recompute";
+      target: "room_balanced" | "room_warm" | "flat";
+      target_bass_db: number;
+      target_treble_db: number;
+      target_knee_hz: number;
+      smoothing: "var" | 1 | 3 | 6 | 12;
+    }
+  | {
+      type: "measurement_delete_point";
+      point_id: number;
+      target: "room_balanced" | "room_warm" | "flat";
+      target_bass_db: number;
+      target_treble_db: number;
+      target_knee_hz: number;
+      smoothing: "var" | 1 | 3 | 6 | 12;
+    }
+  | { type: "measurement_clear_points" }
+  | {
+      type: "apply_measurement";
+      channel: "both" | "left" | "right";
+      delay_ms: number;
+      invert: boolean;
+      preamp_db: number;
+      split?: boolean;
+      bands: MeasurementBand[];
+      bands_r?: MeasurementBand[];
+      xover_band?: number;
+    }
   | { type: "media"; action: "play" | "pause" | "toggle" | "stop" | "next" | "previous" | "seek"; position?: number }
   | { type: "get_media_art"; id: string }
   | { type: "library_info" }

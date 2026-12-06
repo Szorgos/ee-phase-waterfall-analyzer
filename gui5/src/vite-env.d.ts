@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 
+import type { AqulifyImportApi, AutoEqIndexItem } from "@/utils/sharedScripts";
+
 interface WebKitMessageHandler {
   postMessage(message: unknown): void;
 }
@@ -11,9 +13,11 @@ declare global {
     // Béta-biztonsági őr jelzője (index.html boot szkript <-> main.tsx)
     __aqUi5Mounted?: boolean;
     __aqMarkUi5Mounted?: () => void;
-    // Közös fordítási tábla (gui_i18n.js, tools/i18n_build.py állítja elő)
+    // Közös fájlok globális exportjai (../gui_i18n.js, ../import_parser.js, ../autoeq_index.js)
     AQ_I18N?: Record<string, Record<string, string>>;
     AQ_WHATSNEW?: Array<{ version: string; date: string; notes: Record<string, string[]> }>;
+    AqulifyImport?: AqulifyImportApi;
+    AUTOEQ_GLOBAL_INDEX?: AutoEqIndexItem[];
     // Windows / Linux natív híd
     aetherSetTheme?: (mode: "dark" | "light") => void;
     aetherCloseAck?: (action?: "ask" | "tray" | "quit") => void;

@@ -20,7 +20,11 @@ export type ActiveModalId =
   | "close"
   | "restore"
   | "pairRequest"
-  | "support";
+  | "support"
+  | "importAutoEq"
+  | "roomCorrection"
+  | "burnIn"
+  | "autoProfile";
 
 export interface ToastItem {
   id: number;
@@ -383,6 +387,10 @@ export const useSystemStore = create<SystemState>((set, get) => ({
       sendEngineMessage({ type: "targets" });
     } else if (id === "libraryRoots") {
       sendEngineMessage({ type: "library_info" });
+    } else if (id === "roomCorrection") {
+      sendEngineMessage({ type: "list_audio_devices" });
+    } else if (id === "autoProfile") {
+      sendEngineMessage({ type: "get_auto_profile_config" });
     }
   },
 

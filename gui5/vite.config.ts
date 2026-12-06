@@ -28,10 +28,10 @@ function aqulifyIifeHtmlPlugin(version: string): Plugin {
         if (attrs.includes("data-gui-version")) return full;
         return `<html${attrs} data-gui-version="${version}">`;
       });
-      // <script type="module" crossorigin src="./app.js"> -> előtte a közös ../gui_i18n.js (telepített elrendezésben), utána ./app.js
+      // <script type="module" crossorigin src="./app.js"> -> előtte a közös ../gui_i18n.js és ../import_parser.js (telepített elrendezésben), utána ./app.js
       out = out.replace(
         /<script\b[^>]*\bsrc="(\.?\/?app\.js)"[^>]*><\/script>/g,
-        '<script defer src="../gui_i18n.js"></script>\n  <script defer src="./app.js"></script>'
+        '<script defer src="../gui_i18n.js"></script>\n  <script defer src="../import_parser.js"></script>\n  <script defer src="./app.js"></script>'
       );
       // crossorigin eltávolítása a CSS linkről (file:// alatt WebKitGTK-n blokkolhatná)
       out = out.replace(
