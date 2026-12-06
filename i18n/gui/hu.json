@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "Elrendezés",
   "ui5.layoutInspektor": "Inspektor",
   "ui5.targetLabel": "Célpont",
-  "ui5.localEngine": "Helyi motor"
+  "ui5.localEngine": "Helyi motor",
+  "ui5.fallbackNotice": "Az 5.0 béta nem indult el, visszaváltottunk."
 }

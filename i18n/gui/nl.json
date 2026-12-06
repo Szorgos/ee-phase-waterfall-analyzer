@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "Indeling",
   "ui5.layoutInspektor": "Inspector",
   "ui5.targetLabel": "Doel",
-  "ui5.localEngine": "Lokale engine"
+  "ui5.localEngine": "Lokale engine",
+  "ui5.fallbackNotice": "De 5.0-bèta kon niet starten; teruggeschakeld naar de klassieke interface."
 }

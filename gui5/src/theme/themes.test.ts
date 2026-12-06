@@ -5,9 +5,11 @@ import {
   applyThemeToDocument,
   normalizeThemePreference,
   readStoredTheme,
+  resolveConcreteTheme,
+  toStorageThemeValue,
 } from "./themes";
 
-describe("témarendszer és migráció", () => {
+describe("témarendszer és 4.0 béta-kompatibilitás", () => {
   beforeEach(() => {
     localStorage.clear();
     document.documentElement.removeAttribute("data-theme");
@@ -25,13 +27,61 @@ describe("témarendszer és migráció", () => {
     }
   });
 
-  it("migrálja a régi rams-* azonosítókat precizio-* névre", () => {
-    expect(normalizeThemePreference("rams-dark")).toBe("precizio-dark");
-    expect(normalizeThemePreference("rams-light")).toBe("precizio-light");
+  it("alapértelmezett a system, és system/dark/light a 4.0 szerint studio-*-ra oldódik fel", () => {
+    expect(readStoredTheme()).toBe("system");
+    expect(normalizeThemePreference(null)).toBe("system");
+    expect(normalizeThemePreference("dark")).toBe("studio-dark");
+    expect(normalizeThemePreference("light")).toBe("studio-light");
 
+    // matchMedia nélküli / sötét környezetben system -> studio-dark
+    expect(resolveConcreteTheme("system")).toBe("studio-dark");
+
+    // Világos rendszerpreferencia esetén system -> studio-light
+    const origMM = window.matchMedia;
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia;
+    expect(resolveConcreteTheme("system")).toBe("studio-light");
+    window.matchMedia = origMM;
+  });
+
+  it("béta alatt rams-* olvasáskor belsőleg precizio-*, de a localStorage értéke rams-* marad", () => {
     localStorage.setItem("aqulify_theme", "rams-light");
     expect(readStoredTheme()).toBe("precizio-light");
-    expect(localStorage.getItem("aqulify_theme")).toBe("precizio-light");
+    // Olvasás közben NEM írja át a tárhelyet!
+    expect(localStorage.getItem("aqulify_theme")).toBe("rams-light");
+
+    // Íráskor is rams-* néven tárol, hogy a 4.0 ugyanazt lássa visszaváltáskor
+    applyThemeToDocument("precizio-dark", true);
+    expect(document.documentElement.getAttribute("data-theme")).toBe("precizio-dark");
+    expect(localStorage.getItem("aqulify_theme")).toBe("rams-dark");
+
+    expect(toStorageThemeValue("precizio-light")).toBe("rams-light");
+    expect(toStorageThemeValue("obsidian-dark")).toBe("obsidian-dark");
+    expect(toStorageThemeValue("system")).toBe("system");
+  });
+
+  it("mind a 10 téma + system oda-vissza kompatibilis a régi 4.0 tárhellyel", () => {
+    const legacyPairs: Array<[string, string]> = [
+      ["system", "system"],
+      ["obsidian-dark", "obsidian-dark"],
+      ["obsidian-light", "obsidian-light"],
+      ["studio-dark", "studio-dark"],
+      ["studio-light", "studio-light"],
+      ["rams-dark", "precizio-dark"],
+      ["rams-light", "precizio-light"],
+      ["sapphire-dark", "sapphire-dark"],
+      ["sapphire-light", "sapphire-light"],
+      ["british-dark", "british-dark"],
+      ["british-light", "british-light"],
+    ];
+
+    for (const [legacyStored, internalPref] of legacyPairs) {
+      localStorage.setItem("aqulify_theme", legacyStored);
+      const readBack = readStoredTheme();
+      expect(readBack).toBe(internalPref);
+      // Mentés után a localStorage pontosan a régi 4.0 értéket tartalmazza
+      applyThemeToDocument(readBack, true);
+      expect(localStorage.getItem("aqulify_theme")).toBe(legacyStored);
+    }
   });
 
   it("szinkronizálja a natív téma hidat Windows/Linux és macOS alatt is", () => {

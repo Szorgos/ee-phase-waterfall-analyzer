@@ -409,6 +409,7 @@ if(WIN32)
             ${CMAKE_CURRENT_SOURCE_DIR}/third_party/soxr/LICENCE
             ${CMAKE_CURRENT_SOURCE_DIR}/third_party/faad2/COPYING
             ${CMAKE_CURRENT_SOURCE_DIR}/third_party/asiosdk/LICENSE.txt
+            ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/Inter-OFL.txt
             ${CMAKE_CURRENT_SOURCE_DIR}/windows/README_WINDOWS.md)
         add_custom_command(
             OUTPUT ${EE_PAYLOAD_DIR}/payload.stamp
@@ -429,6 +430,7 @@ if(WIN32)
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/third_party/soxr/LICENCE ${EE_PAYLOAD_DIR}/soxrlic.bin
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/third_party/faad2/COPYING ${EE_PAYLOAD_DIR}/faadlic.bin
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/third_party/asiosdk/LICENSE.txt ${EE_PAYLOAD_DIR}/asiolic.bin
+            COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/Inter-OFL.txt ${EE_PAYLOAD_DIR}/interlic.bin
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/windows/README_WINDOWS.md ${EE_PAYLOAD_DIR}/readme.bin
             COMMAND ${CMAKE_COMMAND} -E touch ${EE_PAYLOAD_DIR}/payload.stamp
             DEPENDS Aqulify AqulifyPlugin AqulifyGui ${EE_PAYLOAD_SOURCES}
@@ -450,6 +452,7 @@ if(WIN32)
             "FILE_SOXRLIC|gui\\libsoxr-LICENSE.txt\n"
             "FILE_FAADLIC|gui\\faad2-COPYING.txt\n"
             "FILE_ASIOLIC|gui\\asiosdk-LICENSE.txt\n"
+            "FILE_INTERLIC|gui\\Inter-OFL.txt\n"
             "FILE_README|OLVASS_EL.md\n")
         file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/setup_payload.rc
             "PAYLOAD_INDEX RCDATA \"${EE_PAYLOAD_DIR}/index.txt\"\n"
@@ -469,6 +472,7 @@ if(WIN32)
             "FILE_SOXRLIC RCDATA \"${EE_PAYLOAD_DIR}/soxrlic.bin\"\n"
             "FILE_FAADLIC RCDATA \"${EE_PAYLOAD_DIR}/faadlic.bin\"\n"
             "FILE_ASIOLIC RCDATA \"${EE_PAYLOAD_DIR}/asiolic.bin\"\n"
+            "FILE_INTERLIC RCDATA \"${EE_PAYLOAD_DIR}/interlic.bin\"\n"
             "FILE_README RCDATA \"${EE_PAYLOAD_DIR}/readme.bin\"\n")
         set_source_files_properties(${EE_RES_DIR}/setup.rc PROPERTIES OBJECT_DEPENDS ${EE_PAYLOAD_DIR}/payload.stamp)
         add_custom_target(AqulifyPayload DEPENDS ${EE_PAYLOAD_DIR}/payload.stamp)
@@ -537,6 +541,8 @@ if(APPLE)
                 $<TARGET_BUNDLE_CONTENT_DIR:Aqulify>/Resources/gui/libsoxr-LICENSE.txt
         COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/third_party/faad2/COPYING
                 $<TARGET_BUNDLE_CONTENT_DIR:Aqulify>/Resources/gui/faad2-COPYING.txt
+        COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/Inter-OFL.txt
+                $<TARGET_BUNDLE_CONTENT_DIR:Aqulify>/Resources/gui/Inter-OFL.txt
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/gui5/dist
                 $<TARGET_BUNDLE_CONTENT_DIR:Aqulify>/Resources/gui/gui5)
 
@@ -689,6 +695,7 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
     install(FILES windows/third_party/three/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui RENAME three.js-LICENSE.txt)
     install(FILES third_party/soxr/LICENCE DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui RENAME libsoxr-LICENSE.txt)
 install(FILES third_party/faad2/COPYING DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui RENAME faad2-COPYING.txt)
+    install(FILES third_party/fonts/Inter-OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui RENAME Inter-OFL.txt)
     install(FILES linux/io.github.szorgos.Aqulify.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/io.github.szorgos.Aqulify.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
     install(FILES linux/aqulify.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps)

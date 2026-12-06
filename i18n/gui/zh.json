@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "布局",
   "ui5.layoutInspektor": "检查器",
   "ui5.targetLabel": "目标",
-  "ui5.localEngine": "本地引擎"
+  "ui5.localEngine": "本地引擎",
+  "ui5.fallbackNotice": "5.0 测试版未能启动，已切换回经典界面。"
 }

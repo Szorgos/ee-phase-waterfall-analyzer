@@ -1,8 +1,20 @@
-import { StrictMode } from "react";
+import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { ensureDictionariesLoaded } from "@/i18n";
 import "@/styles/app.css";
 import { App } from "./App";
+
+/**
+ * A sikeres első React DOM-commit után jelzi az index.html őr-szkriptjének,
+ * hogy az 5.0 felület hiba nélkül elindult.
+ */
+function MountedApp() {
+  useEffect(() => {
+    window.__aqUi5Mounted = true;
+    window.__aqMarkUi5Mounted?.();
+  }, []);
+  return <App />;
+}
 
 async function bootstrap() {
   await ensureDictionariesLoaded();
@@ -10,7 +22,7 @@ async function bootstrap() {
   if (rootEl) {
     createRoot(rootEl).render(
       <StrictMode>
-        <App />
+        <MountedApp />
       </StrictMode>
     );
   }

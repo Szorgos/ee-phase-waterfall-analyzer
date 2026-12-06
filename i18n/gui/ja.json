@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "レイアウト",
   "ui5.layoutInspektor": "インスペクタ",
   "ui5.targetLabel": "接続先",
-  "ui5.localEngine": "ローカルエンジン"
+  "ui5.localEngine": "ローカルエンジン",
+  "ui5.fallbackNotice": "5.0 ベータを起動できなかったため、従来の画面に戻しました。"
 }

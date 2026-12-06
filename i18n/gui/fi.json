@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "Asettelu",
   "ui5.layoutInspektor": "Tarkastaja",
   "ui5.targetLabel": "Kohde",
-  "ui5.localEngine": "Paikallinen moottori"
+  "ui5.localEngine": "Paikallinen moottori",
+  "ui5.fallbackNotice": "5.0-beta ei käynnistynyt; palattiin perinteiseen käyttöliittymään."
 }

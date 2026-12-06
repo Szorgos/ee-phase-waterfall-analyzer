@@ -10,16 +10,45 @@
   try {
     var sp = new URLSearchParams(window.location.search || "");
     var uiParam = sp.get("ui");
-    if (uiParam === "4") {
+    var ui5Failed = sp.get("ui5fail") === "1";
+    if (uiParam === "4" || ui5Failed) {
       localStorage.setItem("aqulify_ui_version", "4");
     } else if (uiParam === "5") {
       localStorage.setItem("aqulify_ui_version", "5");
     }
-    if (localStorage.getItem("aqulify_ui_version") === "5") {
+    if (!ui5Failed && localStorage.getItem("aqulify_ui_version") === "5") {
       sp.delete("ui");
       var q = sp.toString();
       window.location.replace("./gui5/index.html" + (q ? "?" + q : ""));
       return;
+    }
+    if (ui5Failed) {
+      window.addEventListener("DOMContentLoaded", function() {
+        var lang = "hu";
+        try { lang = localStorage.getItem("aqulify_lang") || document.documentElement.lang || "hu"; } catch (_e) {}
+        var dict = (window.AQ_I18N && (window.AQ_I18N[lang] || window.AQ_I18N.en || window.AQ_I18N.hu)) || {};
+        var msg = dict["ui5.fallbackNotice"] || "Az 5.0 béta nem indult el, visszaváltottunk.";
+        var bar = document.createElement("div");
+        bar.id = "aqUi5FailBanner";
+        bar.setAttribute("role", "status");
+        bar.style.cssText = "position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:10050;display:flex;align-items:center;gap:10px;padding:7px 14px;border-radius:6px;background:var(--aq-bg-2,#1c1917);color:var(--aq-fg,#f4efe9);border:1px solid var(--aq-line,#444);box-shadow:0 6px 20px rgba(0,0,0,.35);font-size:13px;";
+        var txt = document.createElement("span");
+        txt.textContent = msg;
+        var closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.textContent = "×";
+        closeBtn.setAttribute("aria-label", dict["np.close"] || "Bezárás");
+        closeBtn.style.cssText = "background:none;border:none;color:inherit;cursor:pointer;font-size:16px;line-height:1;padding:0 2px;";
+        closeBtn.onclick = function() { bar.remove(); };
+        bar.appendChild(txt);
+        bar.appendChild(closeBtn);
+        document.body.appendChild(bar);
+        try {
+          sp.delete("ui5fail");
+          var cleanQ = sp.toString();
+          window.history.replaceState(null, "", window.location.pathname + (cleanQ ? "?" + cleanQ : "") + window.location.hash);
+        } catch (_e) {}
+      });
     }
     var tc = localStorage.getItem("aqulify_sidebar_tree_collapsed");
     document.documentElement.setAttribute("data-sidebar-tree", tc === "1" ? "collapsed" : "open");

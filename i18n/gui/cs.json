@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "Rozvržení",
   "ui5.layoutInspektor": "Inspektor",
   "ui5.targetLabel": "Cíl",
-  "ui5.localEngine": "Místní engine"
+  "ui5.localEngine": "Místní engine",
+  "ui5.fallbackNotice": "Beta 5.0 se nespustila; přepnuto zpět na klasické rozhraní."
 }

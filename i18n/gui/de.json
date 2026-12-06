@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "Layout",
   "ui5.layoutInspektor": "Inspektor",
   "ui5.targetLabel": "Ziel",
-  "ui5.localEngine": "Lokale Engine"
+  "ui5.localEngine": "Lokale Engine",
+  "ui5.fallbackNotice": "Die 5.0-Beta konnte nicht gestartet werden; es wurde zurückgewechselt."
 }

@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "Макет",
   "ui5.layoutInspektor": "Інспектор",
   "ui5.targetLabel": "Ціль",
-  "ui5.localEngine": "Локальний рушій"
+  "ui5.localEngine": "Локальний рушій",
+  "ui5.fallbackNotice": "Бета 5.0 не запустилася; повернуто класичний інтерфейс."
 }

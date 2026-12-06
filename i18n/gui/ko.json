@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "레이아웃",
   "ui5.layoutInspektor": "인스펙터",
   "ui5.targetLabel": "대상",
-  "ui5.localEngine": "로컬 엔진"
+  "ui5.localEngine": "로컬 엔진",
+  "ui5.fallbackNotice": "5.0 베타를 시작하지 못해 기존 인터페이스로 되돌렸습니다."
 }

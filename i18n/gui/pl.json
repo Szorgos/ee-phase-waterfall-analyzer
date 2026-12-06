@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "Układ",
   "ui5.layoutInspektor": "Inspektor",
   "ui5.targetLabel": "Cel",
-  "ui5.localEngine": "Lokalny silnik"
+  "ui5.localEngine": "Lokalny silnik",
+  "ui5.fallbackNotice": "Beta 5.0 nie uruchomiła się; przełączono z powrotem na klasyczny interfejs."
 }

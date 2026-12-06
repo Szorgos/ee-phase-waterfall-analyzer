@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "Layout",
   "ui5.layoutInspektor": "Inspektör",
   "ui5.targetLabel": "Mål",
-  "ui5.localEngine": "Lokal motor"
+  "ui5.localEngine": "Lokal motor",
+  "ui5.fallbackNotice": "5.0-betan kunde inte starta; bytte tillbaka till klassiskt gränssnitt."
 }

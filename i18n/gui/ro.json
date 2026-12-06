@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "Aspect",
   "ui5.layoutInspektor": "Inspector",
   "ui5.targetLabel": "Țintă",
-  "ui5.localEngine": "Motor local"
+  "ui5.localEngine": "Motor local",
+  "ui5.fallbackNotice": "Versiunea beta 5.0 nu a pornit; s-a revenit la interfața clasică."
 }

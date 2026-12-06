@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "Layout",
   "ui5.layoutInspektor": "Inspetor",
   "ui5.targetLabel": "Destino",
-  "ui5.localEngine": "Motor local"
+  "ui5.localEngine": "Motor local",
+  "ui5.fallbackNotice": "A beta 5.0 não iniciou; voltamos à interface clássica."
 }

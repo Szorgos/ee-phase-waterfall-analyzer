@@ -1,12 +1,56 @@
 <!DOCTYPE html>
-<html lang="hu" dir="ltr" data-theme="obsidian-dark" data-btn="metal" data-layout="inspektor">
+<html lang="hu" dir="ltr" data-theme="studio-dark" data-btn="metal" data-layout="inspektor">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Aqulify 5.0</title>
-  <!-- Villanásmentes indulás: téma, gombstílus, elrendezés, nyelv és RTL beállítása az első rajzolás előtt -->
+  <!-- Béta-biztonsági őr + villanásmentes indulás (kompatibilis a 4.0 localStorage kulcsaival) -->
   <script>
     (function () {
+      window.__aqUi5Mounted = false;
+      var fallbackTriggered = false;
+
+      function fallbackToClassic() {
+        if (fallbackTriggered || window.__aqUi5Mounted) return;
+        fallbackTriggered = true;
+        try {
+          localStorage.setItem("aqulify_ui_version", "4");
+        } catch (_e) {}
+        var sp = new URLSearchParams(window.location.search || "");
+        sp.set("ui", "4");
+        sp.set("ui5fail", "1");
+        window.location.replace("../gui_integrated_system.html?" + sp.toString());
+      }
+
+      var watchdog = window.setTimeout(function () {
+        if (!window.__aqUi5Mounted) fallbackToClassic();
+      }, 8000);
+
+      window.__aqMarkUi5Mounted = function () {
+        window.__aqUi5Mounted = true;
+        window.clearTimeout(watchdog);
+      };
+
+      // Csatolás előtti hiba (JS runtime, szintaxis vagy script-betöltési hiba) -> azonnali visszaállás a 4.0-ra
+      window.addEventListener(
+        "error",
+        function (ev) {
+          if (window.__aqUi5Mounted) return;
+          // A ../gui_i18n.js hiánya közvetlen repó-tesztnél nem végzetes (main.tsx betölti ../../gui_i18n.js-ből)
+          var tgt = ev && ev.target;
+          if (tgt && tgt.tagName === "SCRIPT" && typeof tgt.getAttribute === "function") {
+            var src = tgt.getAttribute("src") || "";
+            if (src.indexOf("gui_i18n.js") !== -1) return;
+          }
+          fallbackToClassic();
+        },
+        true
+      );
+
+      window.addEventListener("unhandledrejection", function () {
+        if (!window.__aqUi5Mounted) fallbackToClassic();
+      });
+
       var VALID_THEMES = {
         "obsidian-dark": 1, "obsidian-light": 1,
         "studio-dark": 1, "studio-light": 1,
@@ -21,20 +65,25 @@
       };
       var root = document.documentElement;
       try {
-        var rawTheme = localStorage.getItem("aqulify_theme") || "obsidian-dark";
-        if (rawTheme === "rams-dark") {
-          rawTheme = "precizio-dark";
-          localStorage.setItem("aqulify_theme", rawTheme);
-        } else if (rawTheme === "rams-light") {
-          rawTheme = "precizio-light";
-          localStorage.setItem("aqulify_theme", rawTheme);
-        }
+        // Olvasás kompatibilisen a 4.0 initThemeEarly logikájával (localStorage módosítása nélkül)
+        var rawTheme = localStorage.getItem("aqulify_theme") || "system";
         var resolvedTheme = rawTheme;
         if (rawTheme === "system") {
           var prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
-          resolvedTheme = prefersLight ? "obsidian-light" : "obsidian-dark";
+          resolvedTheme = prefersLight ? "studio-light" : "studio-dark";
+        } else if (rawTheme === "dark") {
+          resolvedTheme = "studio-dark";
+        } else if (rawTheme === "light") {
+          resolvedTheme = "studio-light";
+        } else if (rawTheme === "rams-dark") {
+          resolvedTheme = "precizio-dark";
+        } else if (rawTheme === "rams-light") {
+          resolvedTheme = "precizio-light";
         }
-        if (!VALID_THEMES[resolvedTheme]) resolvedTheme = "obsidian-dark";
+        if (!VALID_THEMES[resolvedTheme]) {
+          var fallbackLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+          resolvedTheme = fallbackLight ? "studio-light" : "studio-dark";
+        }
         root.setAttribute("data-theme", resolvedTheme);
 
         var mode = resolvedTheme.endsWith("-light") ? "light" : "dark";
@@ -59,7 +108,7 @@
         root.setAttribute("lang", rawLang);
         root.setAttribute("dir", rawLang === "he" ? "rtl" : "ltr");
       } catch (_e) {
-        root.setAttribute("data-theme", "obsidian-dark");
+        root.setAttribute("data-theme", "studio-dark");
         root.setAttribute("data-btn", "metal");
         root.setAttribute("data-layout", "inspektor");
       }

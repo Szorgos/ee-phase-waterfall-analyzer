@@ -3,8 +3,8 @@
  */
 
 :root {
-  /* Tipográfia – rendszerbetűkészlet (offline, csomagméret-növekedés nélkül) */
-  --font-ui: "Segoe UI", -apple-system, BlinkMacSystemFont, "Noto Sans", system-ui, sans-serif;
+  /* Tipográfia – beágyazott Inter Variable (Latin + Latin-Ext, SIL OFL 1.1); számmezőkben rendszer monospace */
+  --font-ui: "Inter Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Noto Sans", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "SF Mono", ui-monospace, "JetBrains Mono", Consolas, monospace;
 
   /* Betűméret-skála (DESIGN.md 4.2) */

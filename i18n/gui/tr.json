@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "Düzen",
   "ui5.layoutInspektor": "Denetçi",
   "ui5.targetLabel": "Hedef",
-  "ui5.localEngine": "Yerel motor"
+  "ui5.localEngine": "Yerel motor",
+  "ui5.fallbackNotice": "5.0 beta başlatılamadı; klasik arayüze geri dönüldü."
 }

@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "Макет",
   "ui5.layoutInspektor": "Инспектор",
   "ui5.targetLabel": "Устройство",
-  "ui5.localEngine": "Локальный движок"
+  "ui5.localEngine": "Локальный движок",
+  "ui5.fallbackNotice": "Бета 5.0 не запустилась; выполнен возврат к классическому интерфейсу."
 }

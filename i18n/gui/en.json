@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "Layout",
   "ui5.layoutInspektor": "Inspector",
   "ui5.targetLabel": "Target",
-  "ui5.localEngine": "Local engine"
+  "ui5.localEngine": "Local engine",
+  "ui5.fallbackNotice": "The 5.0 beta failed to start; switched back to the classic interface."
 }

@@ -43,6 +43,7 @@ binary-arch: build-arch
 	install -m 644 LICENSE $(D)/usr/share/doc/$(PKG)/LICENSE
 	install -m 644 third_party/soxr/LICENCE $(D)/usr/share/doc/$(PKG)/soxr-LICENCE
 	install -m 644 third_party/faad2/COPYING $(D)/usr/share/doc/$(PKG)/faad2-COPYING
+	install -m 644 third_party/fonts/Inter-OFL.txt $(D)/usr/share/doc/$(PKG)/Inter-OFL.txt
 	install -m 755 debian/postinst $(D)/DEBIAN/postinst
 	install -m 755 debian/postrm $(D)/DEBIAN/postrm
 	dpkg-shlibdeps -O -e$(D)/usr/bin/aqulify-engine -e$(D)/usr/bin/aqulify-play -e$(D)/usr/bin/aqulify-gui > debian/substvars.tmp

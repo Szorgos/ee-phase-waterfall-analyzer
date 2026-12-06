@@ -1,5 +1,6 @@
 @import "tailwindcss" source("../");
 @source not "../**/*.test.*";
+@import "./fonts.css";
 @import "./tokens.css";
 
 /* Tailwind v4 téma-leképezés a DESIGN.md 10. pontja szerint */

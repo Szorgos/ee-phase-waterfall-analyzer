@@ -39,6 +39,10 @@ describe("i18n és RTL támogatás (gui_i18n.js közös forrásból)", () => {
       expect(back.length).toBeGreaterThan(2);
       expect(back).not.toBe("ui5.backToClassic");
 
+      const fallbackNotice = translate(lang, "ui5.fallbackNotice");
+      expect(fallbackNotice.length).toBeGreaterThan(5);
+      expect(fallbackNotice).not.toBe("ui5.fallbackNotice");
+
       const precizio = translate(lang, "theme.precizioDark");
       expect(precizio).not.toBe("theme.precizioDark");
 

@@ -1554,5 +1554,6 @@
   "ui5.layoutLabel": "פריסה",
   "ui5.layoutInspektor": "מפקח",
   "ui5.targetLabel": "יעד",
-  "ui5.localEngine": "מנוע מקומי"
+  "ui5.localEngine": "מנוע מקומי",
+  "ui5.fallbackNotice": "גרסת הבטא 5.0 לא הופעלה; בוצעה חזרה לממשק הקלאסי."
 }

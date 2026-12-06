@@ -32,37 +32,51 @@ const STORAGE_THEME = "aqulify_theme";
 const STORAGE_BTN = "aqulify_btn_style";
 const STORAGE_LAYOUT = "aqulify_layout";
 
-/** Régi téma-azonosítók (rams-*) migrációja precizio-* névre, érvénytelen értékek fallbackje */
+/**
+ * Olvasás a 4.0 initThemeEarly-vel kompatibilisen:
+ * - hiányzó / "system" -> "system"
+ * - "dark" -> "studio-dark", "light" -> "studio-light"
+ * - "rams-dark" -> "precizio-dark", "rams-light" -> "precizio-light" (csak belső név, a tárhelyet nem írja át)
+ */
 export function normalizeThemePreference(raw: string | null | undefined): ThemePreference {
-  if (!raw) return "obsidian-dark";
+  if (!raw || raw === "system") return "system";
+  if (raw === "dark") return "studio-dark";
+  if (raw === "light") return "studio-light";
   if (raw === "rams-dark") return "precizio-dark";
   if (raw === "rams-light") return "precizio-light";
-  if (raw === "system") return "system";
   if (CONCRETE_SET.has(raw)) return raw as ConcreteThemeId;
-  return "obsidian-dark";
+  return "system";
 }
 
+/**
+ * Béta alatti kompatibilis tárhely-leképezés: a precizio-* belső nevek rams-* néven
+ * íródnak a localStorage-be, hogy a 4.0-s felület visszaállításkor ugyanazt a témát kapja.
+ * A végleges átírás a 6. fázisban történik.
+ */
+export function toStorageThemeValue(pref: ThemePreference): string {
+  if (pref === "precizio-dark") return "rams-dark";
+  if (pref === "precizio-light") return "rams-light";
+  return pref;
+}
+
+/** "system" feloldása a 4.0-val megegyezően: studio-light / studio-dark */
 export function resolveConcreteTheme(pref: ThemePreference): ConcreteThemeId {
   if (pref === "system") {
     const prefersLight =
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-color-scheme: light)").matches;
-    return prefersLight ? "obsidian-light" : "obsidian-dark";
+    return prefersLight ? "studio-light" : "studio-dark";
   }
   return pref;
 }
 
+/** A mentett téma olvasása a localStorage módosítása nélkül */
 export function readStoredTheme(): ThemePreference {
   try {
-    const raw = localStorage.getItem(STORAGE_THEME);
-    const normalized = normalizeThemePreference(raw);
-    if (raw && raw !== normalized) {
-      localStorage.setItem(STORAGE_THEME, normalized);
-    }
-    return normalized;
+    return normalizeThemePreference(localStorage.getItem(STORAGE_THEME));
   } catch {
-    return "obsidian-dark";
+    return "system";
   }
 }
 
@@ -73,7 +87,7 @@ export function applyThemeToDocument(pref: ThemePreference, persist = true): Con
   }
   if (persist) {
     try {
-      localStorage.setItem(STORAGE_THEME, pref);
+      localStorage.setItem(STORAGE_THEME, toStorageThemeValue(pref));
     } catch {
       // Privát/korlátozott tárhely esetén figyelmen kívül hagyható
     }
