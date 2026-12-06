@@ -32,9 +32,11 @@ export interface SharedParsedConfig {
 export interface SharedMicCalResult {
   ok: boolean;
   error?: string;
-  points?: Array<{ freq: number; db: number }>;
+  errorDetail?: string;
+  points?: Array<{ freq: number; db: number; phase?: number }>;
   minFreq?: number;
   maxFreq?: number;
+  calAngle?: number | null;
   angle?: number | null;
   sensitivity?: number | null;
 }

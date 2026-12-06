@@ -372,6 +372,17 @@
   width: min(760px, calc(100vw - 32px));
 }
 
+.aq-dialog-popup-wide {
+  width: min(820px, calc(100vw - 32px));
+}
+
+textarea.aq-text-input {
+  height: auto;
+  min-height: 156px;
+  padding: 8px 10px;
+  line-height: 1.45;
+}
+
 .aq-popover-panel {
   z-index: var(--z-popover);
   border-radius: var(--r-md);

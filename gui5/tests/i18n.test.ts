@@ -75,4 +75,45 @@ describe("i18n és RTL támogatás (gui_i18n.js közös forrásból)", () => {
       "Obsidian Reference (Sötét)"
     );
   });
+
+  it("B-05: az automatikus profilváltó 5 kulcsa mind a 23 nyelven megvan, és a gui5/src összes t() kulcsa létezik", () => {
+    const b05Keys = [
+      "profile.enableLabel",
+      "profile.headphonesLabel",
+      "profile.speakersLabel",
+      "profile.usbDacLabel",
+      "profile.unassigned",
+    ];
+    for (const lang of LANG_CODES) {
+      for (const k of b05Keys) {
+        const val = translate(lang, k);
+        expect(val, `${lang}:${k}`).not.toBe(k);
+        expect(val.length, `${lang}:${k}`).toBeGreaterThan(1);
+      }
+    }
+
+    const huDict = window.AQ_I18N?.hu ?? {};
+    const srcRoot = path.resolve(process.cwd(), "src");
+    const missing: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
+          const text = fs.readFileSync(full, "utf8");
+          const re = /\bt\(\s*"([a-zA-Z0-9_.-]+)"/g;
+          let m: RegExpExecArray | null;
+          while ((m = re.exec(text)) !== null) {
+            const key = m[1]!;
+            if (!(key in huDict)) {
+              missing.push(`${entry.name}: ${key}`);
+            }
+          }
+        }
+      }
+    };
+    walk(srcRoot);
+    expect(missing).toEqual([]);
+  });
 });

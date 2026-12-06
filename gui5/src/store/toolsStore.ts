@@ -610,7 +610,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       append: r.appendNextPoint,
       input_device: r.selectedMicId || "default",
       ...(r.cal?.parsed.points && r.cal.parsed.points.length >= 3
-        ? { cal_points: r.cal.parsed.points }
+        ? { cal_points: r.cal.parsed.points.map((p) => ({ freq: p.freq, db: p.db })) }
         : {}),
     };
     set((prev) => ({

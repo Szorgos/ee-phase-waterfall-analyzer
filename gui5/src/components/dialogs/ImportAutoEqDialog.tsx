@@ -600,7 +600,12 @@ export function ImportAutoEqDialog() {
                         className="font-mono text-[11px] text-accent"
                         data-testid="manual-detected-format"
                       >
-                        {detected.format} · {t("imp.bands", { n: detected.bandsL.length + detected.bandsR.length })}
+                        {detected.format} ·{" "}
+                        {t("imp.bands", {
+                          n: detected.eqSplit
+                            ? detected.bandsL.length + detected.bandsR.length
+                            : detected.bandsL.length,
+                        })}
                         {detected.eqSplit ? " (L/R)" : ""}
                         {detected.delayLMs > 0 || detected.delayRMs > 0
                           ? ` · Delay ${detected.delayLMs}/${detected.delayRMs} ms`

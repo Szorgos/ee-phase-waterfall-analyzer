@@ -10,7 +10,6 @@ import {
   HelpCircle,
   Mic,
   Play,
-  Plus,
   RotateCcw,
   Save,
   Square,
@@ -132,15 +131,15 @@ export function RoomCorrectionDialog() {
         errCode === "empty"
           ? "rw.calErrEmpty"
           : errCode === "tooFewPoints"
-            ? "rw.calErrTooFew"
+            ? "rw.calErrFew"
             : errCode === "notIncreasing"
-              ? "rw.calErrNotIncreasing"
+              ? "rw.calErrOrder"
               : errCode === "outOfFreqRange"
-                ? "rw.calErrFreqRange"
+                ? "rw.calErrFreq"
                 : errCode === "outOfGainRange"
-                  ? "rw.calErrGainRange"
-                  : "rw.calErrUnparsable";
-      const msg = `${t(errKey)}${room.cal ? ` (${t("rw.calKeptPrevious")})` : ""}`;
+                  ? "rw.calErrGain"
+                  : "rw.calErrFormat";
+      const msg = `${t(errKey)}${room.cal ? ` (${t("rw.calKeptPrevious", { file: room.cal.fileName })})` : ""}`;
       setRoomCal(room.cal, msg);
       return;
     }
@@ -154,12 +153,12 @@ export function RoomCorrectionDialog() {
         eq_mode?: RoomEqMode;
       };
       if (!Array.isArray(raw.freqs) || !Array.isArray(raw.measured_dbs)) {
-        showToast(t("rw.calErrUnparsable"), "error");
+        showToast(t("rw.invalidSession"), "error");
         return;
       }
       loadSavedMeasurement(raw, raw.eq_mode);
     } catch {
-      showToast(t("rw.calErrUnparsable"), "error");
+      showToast(t("rw.invalidSession"), "error");
     }
   };
 
@@ -196,9 +195,10 @@ export function RoomCorrectionDialog() {
     room.appliedPreampDb ?? computedPreampDb
   );
 
+  const calAngle = room.cal?.parsed.calAngle ?? room.cal?.parsed.angle ?? null;
   const calSummary = room.cal
-    ? room.cal.parsed.angle
-      ? t("rw.step3CalFileAngle", { file: room.cal.fileName, angle: room.cal.parsed.angle })
+    ? calAngle !== null
+      ? t("rw.step3CalFileAngle", { file: room.cal.fileName, angle: calAngle })
       : t("rw.step3CalFile", { file: room.cal.fileName })
     : t("rw.step3CalNone");
 
@@ -272,7 +272,6 @@ export function RoomCorrectionDialog() {
                   }`}
                   data-testid={`room-step-pill-${st.id}`}
                 >
-                  <span className="font-mono text-[10px] shrink-0">{st.id}.</span>
                   <span className="truncate">{t(st.key)}</span>
                 </button>
               );
@@ -377,7 +376,7 @@ export function RoomCorrectionDialog() {
                         data-testid="btn-room-load-cal"
                       >
                         <Upload size={12} aria-hidden="true" />
-                        <span>{t("rw.calLoadBtn")}</span>
+                        <span>{t("imp.browse")}</span>
                       </button>
                       {room.cal && (
                         <button
@@ -446,7 +445,7 @@ export function RoomCorrectionDialog() {
                         <Play size={12} aria-hidden="true" />
                       )}
                       <span>
-                        {room.levelCheckRunning ? t("rw.stopTestLevel") : t("rw.startTestLevel")}
+                        {room.levelCheckRunning ? t("rw.levelStop") : t("rw.levelStart")}
                       </span>
                     </button>
                   </div>
@@ -454,7 +453,7 @@ export function RoomCorrectionDialog() {
                   {/* Mérési hangerő csúszka (-40..-6 dBFS, alap -20) */}
                   <label className="flex flex-col gap-1">
                     <div className="flex items-center justify-between">
-                      <span className="text-ink-muted">{t("rw.levelSliderLabel")}</span>
+                      <span className="text-ink-muted">{t("rw.levelVolumeLabel")}</span>
                       <span
                         className="font-mono text-ink tabular-nums"
                         data-testid="room-level-slider-val"
@@ -509,7 +508,7 @@ export function RoomCorrectionDialog() {
                               ? t("rw.levelOk")
                               : levelZone === "high"
                                 ? t("rw.levelHigh")
-                                : t("rw.levelIdle")}
+                                : t("rw.levelIdlePrompt")}
                         </span>
                       </span>
                       <span className="font-mono text-ink-muted">
@@ -697,7 +696,6 @@ export function RoomCorrectionDialog() {
                     onClick={prepareNextPoint}
                     data-testid="btn-room-next-point"
                   >
-                    <Plus size={12} aria-hidden="true" />
                     <span>{t("rw.nextPointBtn")}</span>
                   </button>
                 </div>
@@ -806,15 +804,14 @@ export function RoomCorrectionDialog() {
                     aria-expanded={advOpen}
                     data-testid="btn-room-adv-toggle"
                   >
-                    <span>{advOpen ? "▾" : "▸"}</span>
-                    <span>{t("rw.advancedTitle")}</span>
+                    <span>{t("rw.advancedToggle")}</span>
                   </button>
 
                   {advOpen && (
                     <div className="flex flex-col gap-3 mt-2 p-3 rounded-sm border border-border bg-surface-0">
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <label className="flex flex-col gap-1">
-                          <span className="text-ink-muted">{t("rw.targetLabel")}</span>
+                          <span className="text-ink-muted">{t("rw.targetModelLabel")}</span>
                           <select
                             className="aq-select w-full"
                             value={room.target}
