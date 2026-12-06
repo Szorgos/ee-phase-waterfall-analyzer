@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { Disc3, Library, Settings, SlidersHorizontal, Wrench } from "lucide-react";
+import { GlobalDialogs } from "@/components/dialogs/GlobalDialogs";
 import { GlobalBanners } from "@/components/GlobalBanners";
 import { PlayerBar } from "@/components/PlayerBar";
 import { ToastHost } from "@/components/ToastHost";
@@ -93,7 +94,12 @@ export function App() {
       slots={slots}
       topRight={<TopRightControls />}
       banners={<GlobalBanners />}
-      overlays={<ToastHost />}
+      overlays={
+        <>
+          <ToastHost />
+          <GlobalDialogs />
+        </>
+      }
       playerBar={<PlayerBar />}
       inspectorOpen={inspectorOpen}
       onToggleInspector={toggleInspector}

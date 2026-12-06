@@ -10,6 +10,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
+      "@qrcode": path.resolve(__dirname, "../third_party/qrcode-generator/qrcode.js"),
     },
   },
   test: {

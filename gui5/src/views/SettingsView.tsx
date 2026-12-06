@@ -1,122 +1,153 @@
-import { ArrowLeft, Globe, Palette, Settings2 } from "lucide-react";
-import { LANG_LIST, stripLeadingDecorativeSymbol, translate, type LangCode } from "@/i18n";
+import { useRef, useState } from "react";
+import { Disc3, Settings2, Sliders, Speaker, Waves } from "lucide-react";
+import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { THEME_OPTIONS, type ButtonStyle, type ThemePreference } from "@/theme/themes";
+import { useDspStore } from "@/store/dspStore";
 import type { ViewSlots } from "@/types/layout";
-import { changeLanguageAndSync, switchToClassicUi } from "@/ws/session";
+import { DeviceTab } from "./settings/DeviceTab";
+import { GeneralTab } from "./settings/GeneralTab";
+import { OutputTab } from "./settings/OutputTab";
+import { PlayerTab } from "./settings/PlayerTab";
+import { RateTab } from "./settings/RateTab";
 
-function SettingsStage() {
+export type SettingsTabId = "device" | "output" | "player" | "rate" | "general";
+
+const STORAGE_PANE = "aqDevPane";
+const VALID_TABS: readonly SettingsTabId[] = ["device", "output", "player", "rate", "general"];
+
+const TAB_META: ReadonlyArray<{
+  id: SettingsTabId;
+  labelKey: string;
+  icon: typeof Speaker;
+}> = [
+  { id: "device", labelKey: "dev.tabDevice", icon: Speaker },
+  { id: "output", labelKey: "dev.tabOutput", icon: Sliders },
+  { id: "player", labelKey: "dev.tabPlayer", icon: Disc3 },
+  { id: "rate", labelKey: "dev.tabRate", icon: Waves },
+  { id: "general", labelKey: "dev.tabGeneral", icon: Settings2 },
+];
+
+function readInitialSettingsTab(): SettingsTabId {
+  try {
+    const raw = localStorage.getItem(STORAGE_PANE);
+    if (raw && (VALID_TABS as readonly string[]).includes(raw)) {
+      return raw as SettingsTabId;
+    }
+  } catch {
+    // Figyelmen kívül hagyható
+  }
+  return "device";
+}
+
+function SettingsWorkspace() {
   const lang = useAppStore((s) => s.lang);
-  const themePref = useAppStore((s) => s.themePref);
-  const buttonStyle = useAppStore((s) => s.buttonStyle);
-  const setThemePref = useAppStore((s) => s.setThemePref);
-  const setButtonStyle = useAppStore((s) => s.setButtonStyle);
+  const activeTargetId = useAppStore((s) => s.activeTargetId);
+  const admin = useDspStore((s) => s.admin);
+
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(readInitialSettingsTab);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const t = (key: string) => translate(lang, key);
-  const darkThemes = THEME_OPTIONS.filter((item) => item.mode === "dark");
-  const lightThemes = THEME_OPTIONS.filter((item) => item.mode === "light");
+  const isRemote = activeTargetId !== "local";
+  const readOnly = isRemote && !admin;
+
+  const selectTab = (id: SettingsTabId) => {
+    setActiveTab(id);
+    try {
+      localStorage.setItem(STORAGE_PANE, id);
+    } catch {
+      // Figyelmen kívül hagyható
+    }
+  };
+
+  // F-071 / F-019: nyílbillentyűs fülváltás (ArrowLeft / ArrowRight / Home / End)
+  const onTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    const isRtl = document.documentElement.dir === "rtl";
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowRight") {
+      nextIdx = isRtl
+        ? (idx - 1 + TAB_META.length) % TAB_META.length
+        : (idx + 1) % TAB_META.length;
+    } else if (e.key === "ArrowLeft") {
+      nextIdx = isRtl
+        ? (idx + 1) % TAB_META.length
+        : (idx - 1 + TAB_META.length) % TAB_META.length;
+    } else if (e.key === "Home") {
+      nextIdx = 0;
+    } else if (e.key === "End") {
+      nextIdx = TAB_META.length - 1;
+    }
+    if (nextIdx !== null) {
+      e.preventDefault();
+      const target = TAB_META[nextIdx];
+      if (target) {
+        selectTab(target.id);
+        tabRefs.current[nextIdx]?.focus();
+      }
+    }
+  };
 
   return (
-    <div className="flex flex-col gap-4 max-w-3xl">
-      <section className="rounded-md border border-border bg-surface-1 p-5 shadow-[var(--shadow-panel)]">
-        <div className="flex items-center gap-2 mb-4">
-          <Palette size={16} className="text-accent-text" aria-hidden="true" />
-          <h1 className="m-0 text-[15px] font-semibold text-ink">{t("pref.appearance")}</h1>
+    <div className="flex flex-col gap-4" data-testid="settings-workspace">
+      {/* 5 fül sáv */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border">
+        <div
+          className="aq-seg"
+          role="tablist"
+          aria-label={t("nav.settings")}
+          data-testid="settings-tablist"
+        >
+          {TAB_META.map((tab, idx) => {
+            const Icon = tab.icon;
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                ref={(el) => {
+                  tabRefs.current[idx] = el;
+                }}
+                type="button"
+                role="tab"
+                id={`settings-tab-${tab.id}`}
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                data-active={selected ? "true" : "false"}
+                onClick={() => selectTab(tab.id)}
+                onKeyDown={(e) => onTabKeyDown(e, idx)}
+                data-testid={`settings-subtab-${tab.id}`}
+              >
+                <Icon size={13} aria-hidden="true" />
+                <span>{t(tab.labelKey)}</span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-4">
-            <label htmlFor="ui5-theme-select" className="text-[13px] text-ink">
-              {t("ui5.themeFamily")}
-            </label>
-            <select
-              id="ui5-theme-select"
-              className="aq-select min-w-[240px]"
-              value={themePref}
-              onChange={(e) => setThemePref(e.target.value as ThemePreference)}
-            >
-              <option value="system">{stripLeadingDecorativeSymbol(t("theme.system"))}</option>
-              <optgroup label={stripLeadingDecorativeSymbol(t("theme.groupDark"))}>
-                {darkThemes.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {stripLeadingDecorativeSymbol(t(item.i18nKey))}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label={stripLeadingDecorativeSymbol(t("theme.groupLight"))}>
-                {lightThemes.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {stripLeadingDecorativeSymbol(t(item.i18nKey))}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-          </div>
+        {readOnly && (
+          <span className="px-2 py-1 rounded-sm border border-warn/60 bg-warn/15 text-[11px] text-ink">
+            {t("ao.readOnlyTitle")} — {t("ao.adminRequired")}
+          </span>
+        )}
+      </div>
 
-          <div className="flex items-center justify-between gap-4">
-            <label htmlFor="ui5-btn-select" className="text-[13px] text-ink">
-              {t("pref.btnStyle")}
-            </label>
-            <select
-              id="ui5-btn-select"
-              className="aq-select min-w-[240px]"
-              value={buttonStyle}
-              onChange={(e) => setButtonStyle(e.target.value as ButtonStyle)}
-            >
-              <option value="metal">{t("pref.btnMetal")}</option>
-              <option value="flat">{t("pref.btnFlat")}</option>
-            </select>
-          </div>
-
-          <div className="flex items-center justify-between gap-4">
-            <label htmlFor="ui5-lang-select" className="flex items-center gap-1.5 text-[13px] text-ink">
-              <Globe size={14} className="text-ink-muted" aria-hidden="true" />
-              <span>{t("ui5.language")}</span>
-            </label>
-            <select
-              id="ui5-lang-select"
-              className="aq-select min-w-[240px]"
-              value={lang}
-              onChange={(e) => changeLanguageAndSync(e.target.value as LangCode)}
-            >
-              {LANG_LIST.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.nativeName}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex items-center justify-between gap-4 pt-2 border-t border-border">
-            <span className="text-[13px] text-ink">{t("ui5.layoutLabel")}</span>
-            <span className="font-mono text-[12px] text-ink-muted">{t("ui5.layoutInspektor")}</span>
-          </div>
-        </div>
-      </section>
-
-      <section className="rounded-md border border-border bg-surface-1 p-5 shadow-[var(--shadow-panel)]">
-        <div className="flex items-center gap-2 mb-2">
-          <Settings2 size={16} className="text-accent-text" aria-hidden="true" />
-          <h2 className="m-0 text-[14px] font-semibold text-ink">{t("ui5.betaLabel")}</h2>
-        </div>
-        <p className="m-0 mb-3 text-[12px] text-ink-muted">{t("ui5.backToClassicHint")}</p>
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            className="aq-btn aq-btn-primary"
-            onClick={switchToClassicUi}
-          >
-            <ArrowLeft size={14} aria-hidden="true" />
-            <span>{t("ui5.backToClassic")}</span>
-          </button>
-        </div>
-      </section>
+      {/* Aktív fül tartalma */}
+      <div role="tabpanel" aria-labelledby={`settings-tab-${activeTab}`}>
+        {activeTab === "device" && <DeviceTab />}
+        {activeTab === "output" && <OutputTab readOnly={readOnly} />}
+        {activeTab === "player" && <PlayerTab readOnly={readOnly} isRemote={isRemote} />}
+        {activeTab === "rate" && <RateTab readOnly={readOnly} />}
+        {activeTab === "general" && <GeneralTab readOnly={readOnly} isRemote={isRemote} />}
+      </div>
     </div>
   );
 }
 
+/**
+ * Beállítások munkaterület (F-071 – F-079):
+ * 5 fül (nyíllal váltható), inspektor nélkül (DESIGN.md 2. pont).
+ */
 export function buildSettingsViewSlots(): ViewSlots {
   return {
-    stage: <SettingsStage />,
+    stage: <SettingsWorkspace />,
   };
 }

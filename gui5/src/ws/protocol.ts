@@ -526,7 +526,16 @@ export interface AudioOptsMessage {
   opts?: AudioOptsData;
   caps?: AudioOptsCaps;
   netRecvState?: { state?: string; detail?: string; running?: boolean; error?: string };
-  upnpState?: { state?: string; detail?: string; running?: boolean; error?: string };
+  upnpState?: {
+    state?: string;
+    name?: string;
+    addresses?: string[];
+    port?: number;
+    detail?: string;
+    running?: boolean;
+    error?: string;
+    renderer?: { peer?: string; action?: string; error?: string };
+  };
   [key: string]: unknown;
 }
 
