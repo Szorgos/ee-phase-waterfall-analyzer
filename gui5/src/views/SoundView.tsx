@@ -12,6 +12,17 @@ import {
 } from "./sound/ModuleStageCanvas";
 import { ProfileToolbar } from "./sound/ProfileToolbar";
 import { WaterfallCanvas } from "./sound/WaterfallCanvas";
+import { AutogainPanel } from "./sound/modules/AutogainPanel";
+import { BassPanel } from "./sound/modules/BassPanel";
+import { ConvolverPanel } from "./sound/modules/ConvolverPanel";
+import { CrossfeedPanel } from "./sound/modules/CrossfeedPanel";
+import { LimiterPanel } from "./sound/modules/LimiterPanel";
+import { LoudnessPanel } from "./sound/modules/LoudnessPanel";
+import { MagicPanel } from "./sound/modules/MagicPanel";
+import { MonoPanel } from "./sound/modules/MonoPanel";
+import { OutputsPanel } from "./sound/modules/OutputsPanel";
+import { OutstagePanel } from "./sound/modules/OutstagePanel";
+import { StereoPanel } from "./sound/modules/StereoPanel";
 
 function SoundStage() {
   const selectedModule = useDspStore((s) => s.selectedModule);
@@ -46,20 +57,45 @@ function SoundStage() {
   return <LiveSpectrumCanvas />;
 }
 
-function SoundInspector() {
+function SelectedModulePanel() {
   const selectedModule = useDspStore((s) => s.selectedModule);
 
+  switch (selectedModule) {
+    case "eq":
+      return <EqInspectorPanel />;
+    case "crossfeed":
+      return <CrossfeedPanel />;
+    case "convolver":
+      return <ConvolverPanel />;
+    case "limiter":
+      return <LimiterPanel />;
+    case "loudness":
+      return <LoudnessPanel />;
+    case "bass":
+      return <BassPanel />;
+    case "stereo":
+      return <StereoPanel />;
+    case "mono":
+      return <MonoPanel />;
+    case "autogain":
+      return <AutogainPanel />;
+    case "outstage":
+      return <OutstagePanel />;
+    case "magic":
+      return <MagicPanel />;
+    case "outputs":
+      return <OutputsPanel />;
+  }
+}
+
+function SoundInspector() {
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-3">
-      <div className="shrink-0 max-h-[45%] overflow-y-auto pe-1">
+      <div className="shrink-0 max-h-[42%] overflow-y-auto pe-1">
         <DspChainInspector />
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto pe-1 border-t border-border pt-3">
-        {selectedModule === "eq" ? (
-          <EqInspectorPanel />
-        ) : (
-          <div className="text-[12px] text-ink-muted">{selectedModule}</div>
-        )}
+        <SelectedModulePanel />
       </div>
     </div>
   );

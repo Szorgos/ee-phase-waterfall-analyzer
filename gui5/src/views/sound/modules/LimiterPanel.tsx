@@ -1,0 +1,232 @@
+import {
+  ModulePanelHeader,
+  ParamGroup,
+  ParamSelect,
+  ParamSlider,
+  ParamToggle,
+  stripInlineHtml,
+} from "@/components/ParamControls";
+import { translate } from "@/i18n";
+import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
+
+const LIM_MODES = [
+  "Herm Thin", "Herm Wide", "Herm Tail", "Herm Duck",
+  "Exp Thin", "Exp Wide", "Exp Tail", "Exp Duck",
+  "Line Thin", "Line Wide", "Line Tail", "Line Duck",
+].map((label, value) => ({ value, label }));
+
+const LIM_OVS = [
+  "None",
+  "Half x2/16 bit", "Half x2/24 bit", "Half x3/16 bit", "Half x3/24 bit",
+  "Half x4/16 bit", "Half x4/24 bit", "Half x6/16 bit", "Half x6/24 bit",
+  "Half x8/16 bit", "Half x8/24 bit",
+  "Full x2/16 bit", "Full x2/24 bit", "Full x3/16 bit", "Full x3/24 bit",
+  "Full x4/16 bit", "Full x4/24 bit", "Full x6/16 bit", "Full x6/24 bit",
+  "Full x8/16 bit", "Full x8/24 bit",
+  "True Peak/16 bit", "True Peak/24 bit",
+].map((label, value) => ({ value, label }));
+
+const LIM_DITHER = [
+  "None", "7bit", "8bit", "11bit", "12bit", "15bit", "16bit", "23bit", "24bit",
+].map((label, value) => ({ value, label }));
+
+/**
+ * Limiter & True Peak paraméterpanel (F-036): 16 paraméter, 340 px-en is olvasható csoportokban.
+ */
+export function LimiterPanel() {
+  const lang = useAppStore((s) => s.lang);
+  const enabled = useDspStore((s) => s.modules.limiter);
+  const lim = useDspStore((s) => s.limiter);
+  const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
+  const setLimiter = useDspStore((s) => s.setLimiter);
+
+  const t = (key: string) => translate(lang, key);
+
+  return (
+    <section className="flex flex-col gap-3" data-testid="panel-limiter">
+      <ModulePanelHeader
+        title={t("lim.title")}
+        enabled={enabled}
+        onToggle={(next) => setModuleEnabled("limiter", next)}
+        testIdPrefix="lim"
+      />
+
+      <div
+        className="flex items-center justify-between text-[11px] rounded-sm border border-border bg-surface-2 px-2 py-1"
+        title={t("lim.ovsTitle")}
+      >
+        <span className="text-ink-muted">{t("lim.ovsLabel")}</span>
+        <span className="font-mono font-semibold text-accent-text">
+          {LIM_OVS[lim.oversampling]?.label ?? "True Peak/24 bit"}
+        </span>
+      </div>
+
+      <p className="m-0 text-[11px] leading-relaxed text-ink-muted">
+        {stripInlineHtml(t("lim.desc"))}
+      </p>
+
+      {/* 1. Alap dinamika */}
+      <ParamGroup title={t("lim.thresholdMark")} defaultOpen>
+        <ParamSlider
+          label={t("ctl.limThreshold")}
+          value={lim.threshold}
+          min={-48}
+          max={0}
+          step={0.1}
+          unit="dB"
+          onChange={(threshold) => setLimiter({ threshold })}
+          testId="input-lim-threshold"
+        />
+        <ParamSlider
+          label={t("ctl.limLookahead")}
+          value={lim.lookahead}
+          min={0.1}
+          max={20}
+          step={0.01}
+          unit="ms"
+          onChange={(lookahead) => setLimiter({ lookahead })}
+          testId="input-lim-lookahead"
+        />
+        <ParamSlider
+          label={t("ctl.limAttack")}
+          value={lim.attack}
+          min={0.25}
+          max={20}
+          step={0.01}
+          unit="ms"
+          onChange={(attack) => setLimiter({ attack })}
+          testId="input-lim-attack"
+        />
+        <ParamSlider
+          label={t("ctl.limRelease")}
+          value={lim.release}
+          min={0.25}
+          max={20}
+          step={0.01}
+          unit="ms"
+          onChange={(release) => setLimiter({ release })}
+          testId="input-lim-release"
+        />
+        <ParamSlider
+          label={t("ctl.limLink")}
+          value={lim.stereoLink}
+          min={0}
+          max={100}
+          step={1}
+          unit="%"
+          onChange={(stereoLink) => setLimiter({ stereoLink })}
+          testId="input-lim-link"
+        />
+      </ParamGroup>
+
+      {/* 2. Mód, túlmintavételezés és szintek */}
+      <ParamGroup title={t("ctl.limMode")} defaultOpen>
+        <ParamSelect
+          label={t("ctl.limMode")}
+          value={lim.mode}
+          options={LIM_MODES}
+          onChange={(mode) => setLimiter({ mode })}
+          testId="select-lim-mode"
+        />
+        <ParamSelect
+          label={t("ctl.limOvs")}
+          value={lim.oversampling}
+          options={LIM_OVS}
+          onChange={(oversampling) => setLimiter({ oversampling })}
+          testId="select-lim-ovs"
+        />
+        <ParamSelect
+          label="Dither"
+          value={lim.dither}
+          options={LIM_DITHER}
+          onChange={(dither) => setLimiter({ dither })}
+          testId="select-lim-dither"
+        />
+        <ParamToggle
+          label="Gain Boost"
+          checked={lim.boost}
+          onChange={(boost) => setLimiter({ boost })}
+          testId="toggle-lim-boost"
+        />
+        <ParamSlider
+          label={t("ctl.inGain")}
+          value={lim.inputGain}
+          min={-36}
+          max={36}
+          step={0.1}
+          unit="dB"
+          sign
+          onChange={(inputGain) => setLimiter({ inputGain })}
+          testId="input-lim-ingain"
+        />
+        <ParamSlider
+          label={t("ctl.outGain")}
+          value={lim.outputGain}
+          min={-36}
+          max={36}
+          step={0.1}
+          unit="dB"
+          sign
+          onChange={(outputGain) => setLimiter({ outputGain })}
+          testId="input-lim-outgain"
+        />
+      </ParamGroup>
+
+      {/* 3. ALR (feltételesen megjelenő 4 paraméter) */}
+      <ParamGroup title="ALR" defaultOpen>
+        <ParamToggle
+          label={t("ctl.limAlr")}
+          checked={lim.alr}
+          onChange={(alr) => setLimiter({ alr })}
+          testId="toggle-lim-alr"
+        />
+        {lim.alr && (
+          <>
+            <ParamSlider
+              label={t("ctl.limAlrAttack")}
+              value={lim.alrAttack}
+              min={0.1}
+              max={200}
+              step={0.1}
+              unit="ms"
+              onChange={(alrAttack) => setLimiter({ alrAttack })}
+              testId="input-lim-alr-attack"
+            />
+            <ParamSlider
+              label={t("ctl.limAlrRelease")}
+              value={lim.alrRelease}
+              min={10}
+              max={1000}
+              step={1}
+              unit="ms"
+              onChange={(alrRelease) => setLimiter({ alrRelease })}
+              testId="input-lim-alr-release"
+            />
+            <ParamSlider
+              label="ALR knee"
+              value={lim.alrKnee}
+              min={-12}
+              max={12}
+              step={0.1}
+              unit="dB"
+              sign
+              onChange={(alrKnee) => setLimiter({ alrKnee })}
+              testId="input-lim-alr-knee"
+            />
+            <ParamSlider
+              label={t("ctl.limAlrKneeSmooth")}
+              value={lim.alrKneeSmooth}
+              min={-48}
+              max={0}
+              step={0.1}
+              unit="dB"
+              onChange={(alrKneeSmooth) => setLimiter({ alrKneeSmooth })}
+              testId="input-lim-alr-smooth"
+            />
+          </>
+        )}
+      </ParamGroup>
+    </section>
+  );
+}
