@@ -1555,5 +1555,8 @@
   "ui5.layoutInspektor": "Inspektor",
   "ui5.targetLabel": "Cel",
   "ui5.localEngine": "Lokalny silnik",
-  "ui5.fallbackNotice": "Beta 5.0 nie uruchomiła się; przełączono z powrotem na klasyczny interfejs."
+  "ui5.fallbackNotice": "Beta 5.0 nie uruchomiła się; przełączono z powrotem na klasyczny interfejs.",
+  "ui5.stageCurve": "Krzywa + widmo na żywo",
+  "ui5.stageWaterfall": "Wodospad 3D",
+  "ui5.confirmResetWayEq": "Zresetować wszystkie pasma tego EQ toru?"
 }

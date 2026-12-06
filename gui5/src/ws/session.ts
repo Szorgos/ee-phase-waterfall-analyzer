@@ -1,11 +1,18 @@
 import type { LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
 import { AqulifyWsClient } from "@/ws/client";
 import { bindNativeLifecycle } from "@/ws/nativeBridge";
-import type { ClientMessage, SpectrumMessage } from "@/ws/protocol";
+import type { ClientMessage, EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 
 type SpectrumListener = (msg: SpectrumMessage) => void;
+type EqResponseListener = (msg: EqResponseMessage) => void;
+
 const spectrumListeners = new Set<SpectrumListener>();
+const eqResponseListeners = new Set<EqResponseListener>();
+
+let lastSpectrumMsg: SpectrumMessage | null = null;
+let lastEqResponseMsg: EqResponseMessage | null = null;
 
 let wsClient: AqulifyWsClient | null = null;
 let cleanupLifecycle: (() => void) | null = null;
@@ -19,6 +26,25 @@ export function subscribeSpectrum(listener: SpectrumListener): () => void {
   };
 }
 
+export function getLastSpectrum(): SpectrumMessage | null {
+  return lastSpectrumMsg;
+}
+
+/** Feliratkozás a motor eq_response válaszaira (EQ görbe, fázis, csoportkésleltetés) */
+export function subscribeEqResponse(listener: EqResponseListener): () => void {
+  eqResponseListeners.add(listener);
+  if (lastEqResponseMsg) {
+    listener(lastEqResponseMsg);
+  }
+  return () => {
+    eqResponseListeners.delete(listener);
+  };
+}
+
+export function getLastEqResponse(): EqResponseMessage | null {
+  return lastEqResponseMsg;
+}
+
 export function startEngineSession(): () => void {
   if (wsClient) {
     return () => stopEngineSession();
@@ -29,9 +55,18 @@ export function startEngineSession(): () => void {
       useAppStore.getState().setConnectionPhase(phase, port);
     },
     onMessage: (msg) => {
+      if (msg.type === "eq_response") {
+        lastEqResponseMsg = msg as EqResponseMessage;
+        for (const listener of eqResponseListeners) {
+          listener(lastEqResponseMsg);
+        }
+        return;
+      }
       useAppStore.getState().ingestServerMessage(msg);
+      useDspStore.getState().ingestServerMessage(msg);
     },
     onSpectrum: (spec) => {
+      lastSpectrumMsg = spec;
       for (const listener of spectrumListeners) {
         listener(spec);
       }
@@ -74,9 +109,13 @@ export function sendEngineMessage(msg: ClientMessage): boolean {
   return wsClient ? wsClient.send(msg) : false;
 }
 
+export function sendEngineBinary(data: ArrayBuffer | Uint8Array): boolean {
+  return wsClient ? wsClient.sendBinary(data) : false;
+}
+
 export function changeLanguageAndSync(lang: LangCode): void {
   useAppStore.getState().setLang(lang, true);
-  sendEngineMessage({ type: "set_language", language: lang });
+  sendEngineMessage({ type: "set_language", val: lang });
 }
 
 export function changeTargetAndReconnect(targetId: string): void {

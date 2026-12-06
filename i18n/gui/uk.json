@@ -1555,5 +1555,8 @@
   "ui5.layoutInspektor": "Інспектор",
   "ui5.targetLabel": "Ціль",
   "ui5.localEngine": "Локальний рушій",
-  "ui5.fallbackNotice": "Бета 5.0 не запустилася; повернуто класичний інтерфейс."
+  "ui5.fallbackNotice": "Бета 5.0 не запустилася; повернуто класичний інтерфейс.",
+  "ui5.stageCurve": "Крива + живий спектр",
+  "ui5.stageWaterfall": "3D-водоспад",
+  "ui5.confirmResetWayEq": "Скинути всі смуги цього канального EQ?"
 }

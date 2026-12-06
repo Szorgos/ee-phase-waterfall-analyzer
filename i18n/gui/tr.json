@@ -1555,5 +1555,8 @@
   "ui5.layoutInspektor": "Denetçi",
   "ui5.targetLabel": "Hedef",
   "ui5.localEngine": "Yerel motor",
-  "ui5.fallbackNotice": "5.0 beta başlatılamadı; klasik arayüze geri dönüldü."
+  "ui5.fallbackNotice": "5.0 beta başlatılamadı; klasik arayüze geri dönüldü.",
+  "ui5.stageCurve": "Eğri + canlı spektrum",
+  "ui5.stageWaterfall": "3D şelale",
+  "ui5.confirmResetWayEq": "Bu yol EQ'sunun tüm bantları sıfırlansın mı?"
 }

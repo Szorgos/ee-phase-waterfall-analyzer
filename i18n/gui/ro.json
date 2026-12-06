@@ -1555,5 +1555,8 @@
   "ui5.layoutInspektor": "Inspector",
   "ui5.targetLabel": "Țintă",
   "ui5.localEngine": "Motor local",
-  "ui5.fallbackNotice": "Versiunea beta 5.0 nu a pornit; s-a revenit la interfața clasică."
+  "ui5.fallbackNotice": "Versiunea beta 5.0 nu a pornit; s-a revenit la interfața clasică.",
+  "ui5.stageCurve": "Curbă + spectru live",
+  "ui5.stageWaterfall": "Cascadă 3D",
+  "ui5.confirmResetWayEq": "Resetezi toate benzile acestui EQ pe cale?"
 }

@@ -1555,5 +1555,8 @@
   "ui5.layoutInspektor": "Tarkastaja",
   "ui5.targetLabel": "Kohde",
   "ui5.localEngine": "Paikallinen moottori",
-  "ui5.fallbackNotice": "5.0-beta ei käynnistynyt; palattiin perinteiseen käyttöliittymään."
+  "ui5.fallbackNotice": "5.0-beta ei käynnistynyt; palattiin perinteiseen käyttöliittymään.",
+  "ui5.stageCurve": "Käyrä + live-spektri",
+  "ui5.stageWaterfall": "3D-vesiputous",
+  "ui5.confirmResetWayEq": "Nollataanko tämän kaista-EQ:n kaikki kaistat?"
 }

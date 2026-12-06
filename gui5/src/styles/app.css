@@ -197,6 +197,213 @@
   color: var(--ink);
 }
 
+/* Számmező – jobbra igazított, tabular-nums, monospace (DESIGN.md 7. pont, R8) */
+.aq-num-input {
+  height: 28px;
+  padding: 0 7px;
+  border-radius: var(--r-sm);
+  border: var(--stroke) solid var(--border);
+  background-color: var(--surface-0);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 0;
+}
+
+.aq-num-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.aq-text-input {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  border: var(--stroke) solid var(--border);
+  background-color: var(--surface-0);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  min-width: 0;
+}
+
+/* Szegmentált váltó (A/B, nézetváltó, csatornaváltó) */
+.aq-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  border: var(--stroke) solid var(--border);
+  background-color: var(--surface-0);
+  gap: 2px;
+}
+
+.aq-seg > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: calc(var(--r-sm) - 1px);
+  border: var(--stroke) solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.aq-seg > button:hover:not(:disabled) {
+  color: var(--ink);
+  background-color: var(--surface-2);
+}
+
+.aq-seg > button[aria-pressed="true"] {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.aq-seg > button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* BE/KI LED kapcsoló a DSP-lánc sorokban és modulfejlécekben (R3, R15) */
+.aq-led-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 48px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--r-sm);
+  border: var(--stroke) solid var(--border);
+  background-color: var(--surface-2);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+
+.aq-led-switch:hover {
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.aq-led-switch[aria-checked="true"] {
+  border-color: var(--border-strong);
+  background-color: var(--surface-3);
+  color: var(--ink);
+}
+
+.aq-led-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: var(--ink-subtle);
+  opacity: 0.45;
+  transition: opacity 120ms ease-out, background-color 120ms ease-out;
+}
+
+.aq-led-switch[aria-checked="true"] .aq-led-dot {
+  background-color: var(--ok);
+  opacity: 1;
+  box-shadow: 0 0 6px var(--ok);
+}
+
+[data-btn="metal"] .aq-led-switch {
+  background-image: linear-gradient(180deg, var(--metal-top) 0%, var(--metal-mid) 52%, var(--metal-bot) 100%);
+  box-shadow: inset 0 1px 0 var(--metal-hi), inset 0 -1px 0 var(--metal-lo);
+}
+
+/* Veszélyes gomb LED-jelzéssel (DESIGN.md 9. pont: fémen LED, nem olvashatatlan piros szöveg) */
+.aq-btn-danger-led {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aq-btn-danger-led::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: var(--danger);
+  flex-shrink: 0;
+}
+
+/* Base UI Dialog / AlertDialog rétegzés (R1: --z-modal, R6: nincs animált blur) */
+.aq-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  background-color: rgba(0, 0, 0, 0.56);
+}
+
+.aq-dialog-popup {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: calc(var(--z-modal) + 1);
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  border-radius: var(--r-md);
+  border: var(--stroke) solid var(--border-strong);
+  background-color: var(--surface-1);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  padding: 16px;
+}
+
+.aq-dialog-popup-lg {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.aq-popover-panel {
+  z-index: var(--z-popover);
+  border-radius: var(--r-md);
+  border: var(--stroke) solid var(--border-strong);
+  background-color: var(--surface-1);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop);
+}
+
+/* Csúszka egységes megjelenés */
+.aq-range {
+  width: 100%;
+  height: 18px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* R2: szintmérő sáv csak transform: scaleX-szel animálódik */
+.aq-meter-track {
+  position: relative;
+  height: 10px;
+  border-radius: var(--r-sm);
+  background-color: var(--surface-0);
+  border: var(--stroke) solid var(--border);
+  overflow: hidden;
+}
+
+.aq-meter-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transition: transform 60ms linear;
+}
+
 /* Mozgáscsökkentés (DESIGN.md 8. pont) */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

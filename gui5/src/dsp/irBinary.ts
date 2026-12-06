@@ -1,0 +1,219 @@
+/**
+ * Convolver IR bináris keretek (AEIR / AEIS), tartalom-hash, WAV/IRS dekóder és példa IR generátorok.
+ * Forrás: _eszkozok/ui5/ws-protokoll.md (3. pont) és gui_integrated_system.html L15820–L16060.
+ */
+
+export const CONV_MAX_FRAMES = 262144;
+
+export interface DecodedIr {
+  name: string;
+  sr: number;
+  channels: Float32Array[]; // 1 vagy 2 csatorna
+  frames: number;
+}
+
+/** Determinisztikus 16 hex karakteres tartalom-azonosító (2×32-bit FNV/Murmur hash) */
+export function computeIrContentId(sr: number, channels: readonly Float32Array[]): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  const mix = (v: number) => {
+    h1 ^= v;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= v;
+    h2 = Math.imul(h2, 0x85ebca6b);
+    h2 = (h2 << 13) | (h2 >>> 19);
+  };
+  mix(sr | 0);
+  mix(channels.length | 0);
+  for (const ch of channels) {
+    mix(ch.length | 0);
+    const u32 = new Uint32Array(ch.buffer, ch.byteOffset, ch.length);
+    for (let i = 0; i < u32.length; i++) {
+      mix(u32[i]!);
+    }
+  }
+  const s1 = (h1 >>> 0).toString(16).padStart(8, "0");
+  const s2 = (h2 >>> 0).toString(16).padStart(8, "0");
+  return s1 + s2;
+}
+
+/** AEIR bináris üzenet összeállítása (Little-Endian) */
+export function buildAeirFrame(ir: DecodedIr): Uint8Array {
+  const chCount = Math.min(2, Math.max(1, ir.channels.length));
+  const frames = Math.min(CONV_MAX_FRAMES, ir.frames);
+  const nameBytes = new TextEncoder().encode(ir.name.slice(0, 1000));
+  const headerLen = 24 + nameBytes.length;
+  const pcmBytes = frames * chCount * 4;
+  const out = new Uint8Array(headerLen + pcmBytes);
+  const dv = new DataView(out.buffer);
+
+  out[0] = 0x41; // 'A'
+  out[1] = 0x45; // 'E'
+  out[2] = 0x49; // 'I'
+  out[3] = 0x52; // 'R'
+  dv.setUint32(4, 1, true);
+  dv.setUint32(8, ir.sr, true);
+  dv.setUint32(12, chCount, true);
+  dv.setUint32(16, frames, true);
+  dv.setUint32(20, nameBytes.length, true);
+  out.set(nameBytes, 24);
+
+  let off = headerLen;
+  for (let i = 0; i < frames; i++) {
+    for (let c = 0; c < chCount; c++) {
+      const sample = ir.channels[c]?.[i] ?? 0;
+      dv.setFloat32(off, sample, true);
+      off += 4;
+    }
+  }
+  return out;
+}
+
+/** AEIS (IR tárolása a motor IR-tárában) bináris keret */
+export function buildAeisFrame(id: string, ir: DecodedIr): Uint8Array {
+  const aeir = buildAeirFrame(ir);
+  const idBytes = new TextEncoder().encode(id.slice(0, 32));
+  const out = new Uint8Array(12 + idBytes.length + aeir.length);
+  const dv = new DataView(out.buffer);
+
+  out[0] = 0x41; // 'A'
+  out[1] = 0x45; // 'E'
+  out[2] = 0x49; // 'I'
+  out[3] = 0x53; // 'S'
+  dv.setUint32(4, 1, true);
+  dv.setUint32(8, idBytes.length, true);
+  out.set(idBytes, 12);
+  out.set(aeir, 12 + idBytes.length);
+  return out;
+}
+
+/** Minimális, offline WAV/IRS RIFF PCM/IEEE-float dekóder (WebAudio fallbackkel kiegészíthető) */
+export function decodeWavBuffer(buf: ArrayBuffer, filename: string): DecodedIr | null {
+  if (buf.byteLength < 44) return null;
+  const dv = new DataView(buf);
+  const tag = (off: number) =>
+    String.fromCharCode(dv.getUint8(off), dv.getUint8(off + 1), dv.getUint8(off + 2), dv.getUint8(off + 3));
+  if (tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
+
+  let fmt = 0;
+  let numCh = 0;
+  let sr = 0;
+  let bits = 0;
+  let dataOff = -1;
+  let dataLen = 0;
+
+  let off = 12;
+  while (off + 8 <= buf.byteLength) {
+    const id = tag(off);
+    const sz = dv.getUint32(off + 4, true);
+    if (id === "fmt " && off + 8 + 16 <= buf.byteLength) {
+      fmt = dv.getUint16(off + 8, true);
+      numCh = dv.getUint16(off + 10, true);
+      sr = dv.getUint32(off + 12, true);
+      bits = dv.getUint16(off + 22, true);
+      if (fmt === 0xfffe && sz >= 40 && off + 8 + 26 <= buf.byteLength) {
+        fmt = dv.getUint16(off + 8 + 24, true);
+      }
+    } else if (id === "data") {
+      dataOff = off + 8;
+      dataLen = Math.min(sz, buf.byteLength - dataOff);
+      break;
+    }
+    off += 8 + sz + (sz & 1);
+  }
+
+  if (dataOff < 0 || numCh < 1 || sr < 8000 || sr > 768000) return null;
+  const bytesPerSample = bits / 8;
+  if (!Number.isInteger(bytesPerSample) || bytesPerSample < 2 || bytesPerSample > 4) return null;
+  const totalFrames = Math.min(CONV_MAX_FRAMES, Math.floor(dataLen / (numCh * bytesPerSample)));
+  if (totalFrames <= 0) return null;
+
+  const outChCount = numCh >= 2 ? 2 : 1;
+  const channels = Array.from({ length: outChCount }, () => new Float32Array(totalFrames));
+  let pos = dataOff;
+
+  for (let i = 0; i < totalFrames; i++) {
+    for (let c = 0; c < numCh; c++) {
+      let s = 0;
+      if (fmt === 3 && bits === 32) {
+        s = dv.getFloat32(pos, true);
+      } else if (fmt === 1 && bits === 16) {
+        s = dv.getInt16(pos, true) / 32768;
+      } else if (fmt === 1 && bits === 24) {
+        const b0 = dv.getUint8(pos);
+        const b1 = dv.getUint8(pos + 1);
+        const b2 = dv.getInt8(pos + 2);
+        s = ((b2 << 16) | (b1 << 8) | b0) / 8388608;
+      } else if (fmt === 1 && bits === 32) {
+        s = dv.getInt32(pos, true) / 2147483648;
+      } else {
+        return null;
+      }
+      if (c < outChCount) channels[c]![i] = s;
+      pos += bytesPerSample;
+    }
+  }
+
+  return { name: filename, sr, channels, frames: totalFrames };
+}
+
+/** Determinisztikus példa IR generátor (szoba 48k / fejhallgató HRIR) – azonos a 4.0-val */
+export function generateSampleIr(kind: "room" | "headphone"): DecodedIr {
+  const sr = 48000;
+  let seed = 12345;
+  const rnd = () => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    return (seed / 0x7fffffff) * 2 - 1;
+  };
+
+  if (kind === "room") {
+    const n = 28800;
+    const L = new Float32Array(n);
+    const R = new Float32Array(n);
+    L[0] = 1.0;
+    R[0] = 1.0;
+    const early: Array<[number, number, number]> = [
+      [0.0043, 0.45, 0.4],
+      [0.0071, 0.32, 0.36],
+      [0.011, 0.25, 0.28],
+      [0.0157, 0.18, 0.21],
+    ];
+    for (const [t, a, b] of early) {
+      const iL = Math.round(t * sr);
+      const iR = Math.round((t + 0.0007) * sr);
+      if (iL < n) L[iL] = (L[iL] ?? 0) + a;
+      if (iR < n) R[iR] = (R[iR] ?? 0) + b;
+    }
+    let lpL = 0;
+    let lpR = 0;
+    const start = Math.round(0.012 * sr);
+    for (let i = start; i < n; i++) {
+      const t = i / sr;
+      const env = 0.12 * Math.exp((-6.9 * t) / 0.45);
+      const k = Math.min(0.95, 0.35 + t * 1.2);
+      lpL = k * lpL + (1 - k) * rnd();
+      lpR = k * lpR + (1 - k) * rnd();
+      L[i] = (L[i] ?? 0) + env * lpL * 3;
+      R[i] = (R[i] ?? 0) + env * lpR * 3;
+    }
+    return { name: "pelda_szoba_48k.wav", sr, channels: [L, R], frames: n };
+  }
+
+  const n = 1024;
+  const L = new Float32Array(n);
+  const R = new Float32Array(n);
+  const taps = [0.62, 0.24, 0.09, 0.03];
+  for (let i = 0; i < taps.length; i++) {
+    L[i] = taps[i]!;
+    R[i] = taps[i]!;
+  }
+  const addTap = (arr: Float32Array, sec: number, amp: number) => {
+    const idx = Math.round(sec * sr);
+    if (idx < n) arr[idx] = (arr[idx] ?? 0) + amp;
+  };
+  addTap(L, 0.0021, 0.08);
+  addTap(R, 0.0024, 0.08);
+  addTap(L, 0.0034, 0.04);
+  addTap(R, 0.0031, 0.04);
+  return { name: "pelda_fejhallgato_48k.wav", sr, channels: [L, R], frames: n };
+}

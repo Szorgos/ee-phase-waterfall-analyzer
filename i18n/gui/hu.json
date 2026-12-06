@@ -1555,5 +1555,8 @@
   "ui5.layoutInspektor": "Inspektor",
   "ui5.targetLabel": "Célpont",
   "ui5.localEngine": "Helyi motor",
-  "ui5.fallbackNotice": "Az 5.0 béta nem indult el, visszaváltottunk."
+  "ui5.fallbackNotice": "Az 5.0 béta nem indult el, visszaváltottunk.",
+  "ui5.stageCurve": "Görbe + élő spektrum",
+  "ui5.stageWaterfall": "3D vízesés",
+  "ui5.confirmResetWayEq": "Visszaállítod az útonkénti EQ összes sávját?"
 }

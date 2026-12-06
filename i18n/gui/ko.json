@@ -1555,5 +1555,8 @@
   "ui5.layoutInspektor": "인스펙터",
   "ui5.targetLabel": "대상",
   "ui5.localEngine": "로컬 엔진",
-  "ui5.fallbackNotice": "5.0 베타를 시작하지 못해 기존 인터페이스로 되돌렸습니다."
+  "ui5.fallbackNotice": "5.0 베타를 시작하지 못해 기존 인터페이스로 되돌렸습니다.",
+  "ui5.stageCurve": "곡선 + 실시간 스펙트럼",
+  "ui5.stageWaterfall": "3D 워터폴",
+  "ui5.confirmResetWayEq": "이 웨이 EQ의 모든 밴드를 초기화하시겠습니까?"
 }

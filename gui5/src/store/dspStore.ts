@@ -1,0 +1,1325 @@
+import { create } from "zustand";
+import {
+  buildAeirFrame,
+  buildAeisFrame,
+  computeIrContentId,
+  type DecodedIr,
+} from "@/dsp/irBinary";
+import {
+  bandsSignature,
+  loadLocalPresetsDoc,
+  persistLocalPresetsDoc,
+  sanitizePresetsDoc,
+  uniquePresetName,
+  type PresetEntry,
+  type PresetsDoc,
+} from "@/dsp/presets";
+import type {
+  AbState,
+  AutogainParams,
+  BassParams,
+  ChainModuleId,
+  ConvolverParams,
+  CrossfeedParams,
+  DspModuleId,
+  EngineStateMessage,
+  EngineStatusMessage,
+  EqBandPayload,
+  IrMetadata,
+  LimiterParams,
+  LoudnessParams,
+  MagicDiagStatus,
+  MagicParams,
+  MonoParams,
+  MultiOutStatus,
+  OutstageParams,
+  ServerMessage,
+  SinkInfo,
+  StereoParams,
+  WayEqBand,
+} from "@/ws/protocol";
+import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
+
+export type StageMode = "curve" | "waterfall";
+export type WfCameraView = "iso" | "side" | "top";
+
+export const EQ_BAND_PALETTE = [
+  "#60a5fa",
+  "#34d399",
+  "#fbbf24",
+  "#f472b6",
+  "#a78bfa",
+  "#38bdf8",
+  "#fb923c",
+  "#4ade80",
+  "#f87171",
+] as const;
+
+export const DEFAULT_CROSSFEED: CrossfeedParams = { fcut: 700, feed: 4.5 };
+export const DEFAULT_CONVOLVER: ConvolverParams = {
+  irWidth: 100,
+  autogain: true,
+  dry: -100,
+  wet: 0,
+  inputGain: 0,
+  outputGain: 0,
+};
+export const DEFAULT_LIMITER: LimiterParams = {
+  mode: 0,
+  oversampling: 22,
+  dither: 0,
+  threshold: -1.0,
+  lookahead: 5,
+  attack: 5,
+  release: 5,
+  stereoLink: 100,
+  boost: false,
+  inputGain: 0,
+  outputGain: 0,
+  alr: false,
+  alrAttack: 5,
+  alrRelease: 50,
+  alrKnee: 0,
+  alrKneeSmooth: -5,
+};
+export const DEFAULT_LOUDNESS: LoudnessParams = {
+  volume: 0,
+  std: 1,
+  mode: 5,
+  approx: 2,
+  hclip: false,
+  hclipRange: 6,
+  inputGain: 0,
+  outputGain: 0,
+};
+export const DEFAULT_BASS: BassParams = {
+  amount: 0,
+  harmonics: 8.5,
+  scope: 100,
+  blend: 0,
+  floorActive: false,
+  floor: 20,
+  listen: false,
+  inputGain: 0,
+  outputGain: 0,
+};
+export const DEFAULT_STEREO: StereoParams = {
+  mode: 0,
+  stereoBase: 0,
+  stereoPhase: 0,
+  balanceIn: 0,
+  balanceOut: 0,
+  delay: 0,
+  softclip: false,
+  scLevel: 1,
+  mutel: false,
+  muter: false,
+  phasel: false,
+  phaser: false,
+  slev: 0,
+  sbal: 0,
+  mlev: 0,
+  mpan: 0,
+  dry: -100,
+  wet: 0,
+  inputGain: 0,
+  outputGain: 0,
+};
+export const DEFAULT_MONO: MonoParams = { subsonicHz: 0, amount: 0, freqHz: 100 };
+export const DEFAULT_AUTOGAIN: AutogainParams = { target: -18, maxGain: 6 };
+export const DEFAULT_OUTSTAGE: OutstageParams = {
+  delayL: 0,
+  delayR: 0,
+  gainL: 0,
+  gainR: 0,
+  invertL: false,
+  invertR: false,
+  dither: 0,
+  bits: 24,
+};
+export const DEFAULT_MAGIC: MagicParams = {
+  amount: 50,
+  character: 0,
+  content: 0,
+  compare: false,
+};
+
+function readBoolStorage(key: string, def: boolean): boolean {
+  try {
+    const v = localStorage.getItem(key);
+    if (v === "1") return true;
+    if (v === "0") return false;
+  } catch {}
+  return def;
+}
+
+function readNumStorage(key: string, def: number, min: number, max: number): number {
+  try {
+    const v = Number(localStorage.getItem(key));
+    if (Number.isFinite(v) && v >= min && v <= max) return v;
+  } catch {}
+  return def;
+}
+
+function writeStorage(key: string, val: string): void {
+  try {
+    localStorage.setItem(key, val);
+  } catch {}
+}
+
+let eqSeqCounter = 1;
+let eqDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let presetAutosaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function nextEqSeq(): number {
+  return ++eqSeqCounter;
+}
+
+export interface DspState {
+  // Képességek és szinkron
+  caps: string[];
+  admin: boolean;
+  outputSinks: SinkInfo[];
+  currentSink: string;
+  editZone: number;
+
+  // Modul BE/KI és A/B
+  modules: Record<DspModuleId, boolean>;
+  ab: AbState;
+
+  // EQ állapot
+  eqMode: number; // 0:IIR, 1:FIR, 2:FFT, 3:SPM
+  decramp: number; // 0..3
+  preamp: number;
+  preampOrigin: "clean" | "manual" | "auto" | "profile";
+  eqSplit: boolean;
+  eqActiveChannel: "L" | "R";
+  bands: EqBandPayload[];
+  bandsR: EqBandPayload[];
+  selectedBandIndex: number;
+  lastEqSeq: number;
+
+  // 10 további modul paraméterei
+  crossfeedPreset: number;
+  crossfeed: CrossfeedParams;
+  convolver: ConvolverParams;
+  ir: IrMetadata | null;
+  irMissingId: string | null;
+  limiter: LimiterParams;
+  limiterGr: number;
+  loudness: LoudnessParams;
+  bass: BassParams;
+  stereo: StereoParams;
+  monoBass: MonoParams;
+  autogain: AutogainParams;
+  outstage: OutstageParams;
+  magic: MagicParams;
+  magicDiag: MagicDiagStatus | null;
+
+  // Több kimenet & Way EQ
+  multiout: MultiOutStatus | null;
+  wayEqOutputIndex: number | null;
+  wayEqError: string | null;
+
+  // Profilok
+  presetsDoc: PresetsDoc;
+  presetNotice: string | null;
+
+  // UI nézetállapot (Hangzás munkaterület)
+  selectedModule: ChainModuleId;
+  stageMode: StageMode;
+  // EQ grafikon nézet
+  showEqCurve: boolean;
+  showDelay: boolean;
+  showPhase: boolean;
+  eqDbRange: number;
+  eqDbCenter: number;
+  eqAutoFit: boolean;
+  eqZoomX: number;
+  eqPanCenterLog: number;
+  eqExpanded: boolean;
+  // 3D vízesés beállítások (F-023, F-024)
+  wfOn: boolean;
+  wfLevel: 1 | 2 | 3 | 4;
+  wfFlowUp: boolean;
+  wfTimeSteps: 60 | 120 | 180;
+  wfCamera: WfCameraView;
+  wfKeystone: number;
+  wfFade: number;
+
+  // Bejövő üzenetek feldolgozása
+  ingestServerMessage: (msg: ServerMessage) => void;
+
+  // Navigáció / UI műveletek
+  setSelectedModule: (mod: ChainModuleId) => void;
+  setStageMode: (mode: StageMode) => void;
+  setSelectedBandIndex: (idx: number) => void;
+  setEqActiveChannel: (ch: "L" | "R") => void;
+  setEqGraphOption: (
+    patch: Partial<
+      Pick<
+        DspState,
+        | "showEqCurve"
+        | "showDelay"
+        | "showPhase"
+        | "eqDbRange"
+        | "eqDbCenter"
+        | "eqAutoFit"
+        | "eqZoomX"
+        | "eqPanCenterLog"
+        | "eqExpanded"
+      >
+    >
+  ) => void;
+  setWfOption: (
+    patch: Partial<
+      Pick<
+        DspState,
+        "wfOn" | "wfLevel" | "wfFlowUp" | "wfTimeSteps" | "wfCamera" | "wfKeystone" | "wfFade"
+      >
+    >
+  ) => void;
+
+  // DSP parancsok (WS küldéssel)
+  setModuleEnabled: (mod: ChainModuleId, enabled: boolean) => void;
+  setModuleCompare: (mod: keyof AbState, compare: boolean) => void;
+  setEditZone: (zone: number) => void;
+  setEqMode: (mode: number) => void;
+  setDecramp: (val: number) => void;
+  setPreamp: (val: number, origin?: DspState["preampOrigin"]) => void;
+  setEqSplit: (split: boolean) => void;
+  updateActiveBands: (updater: (prev: EqBandPayload[]) => EqBandPayload[], immediate?: boolean) => void;
+  addEqBand: (freq?: number, gain?: number) => void;
+  deleteSelectedBand: () => void;
+  reduceEqBands: (targetCount: number) => { kept: number; maxDiff: number } | null;
+
+  setCrossfeed: (patch: Partial<CrossfeedParams>, preset?: number) => void;
+  setConvolver: (patch: Partial<ConvolverParams>) => void;
+  uploadIr: (ir: DecodedIr, saveAsProfile?: boolean) => void;
+  clearIr: () => void;
+  setLimiter: (patch: Partial<LimiterParams>) => void;
+  setLoudness: (patch: Partial<LoudnessParams>) => void;
+  setBass: (patch: Partial<BassParams>) => void;
+  setStereo: (patch: Partial<StereoParams>) => void;
+  setMono: (patch: Partial<MonoParams>) => void;
+  setAutogain: (patch: Partial<AutogainParams>) => void;
+  setOutstage: (patch: Partial<OutstageParams>) => void;
+  setMagic: (patch: Partial<MagicParams>) => void;
+
+  // Több kimenet & Way EQ
+  requestMultiout: () => void;
+  updateMultiout: (next: MultiOutStatus) => void;
+  openWayEq: (outputIndex: number) => void;
+  closeWayEq: () => void;
+  sendWayEq: (outputIndex: number, on: boolean, bands: WayEqBand[]) => void;
+
+  // Profilok
+  selectPreset: (name: string) => void;
+  savePresetAs: (name: string) => void;
+  renameActivePreset: (newName: string) => void;
+  deleteActivePreset: () => void;
+  clearPresetNotice: () => void;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+function toBool(v: unknown, def: boolean): boolean {
+  if (typeof v === "boolean") return v;
+  if (typeof v === "number") return v !== 0;
+  return def;
+}
+
+function toNum(v: unknown, def: number): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : def;
+}
+
+function defaultCrossfeedPreset(fcut: number, feed: number): number {
+  if (Math.abs(fcut - 700) < 0.5 && Math.abs(feed - 4.5) < 0.05) return 0;
+  if (Math.abs(fcut - 650) < 0.5 && Math.abs(feed - 9.5) < 0.05) return 1;
+  if (Math.abs(fcut - 600) < 0.5 && Math.abs(feed - 3.5) < 0.05) return 2;
+  return 3;
+}
+
+function sendEqNow(state: DspState): number {
+  const seq = nextEqSeq();
+  const payload: {
+    type: "set_eq";
+    bands: EqBandPayload[];
+    bandsR?: EqBandPayload[];
+    split: 0 | 1;
+    preamp: number;
+    seq: number;
+  } = {
+    type: "set_eq",
+    bands: state.bands,
+    split: state.eqSplit ? 1 : 0,
+    preamp: Number(state.preamp.toFixed(2)),
+    seq,
+  };
+  if (state.eqSplit) {
+    payload.bandsR = state.bandsR;
+  }
+  sendEngineMessage(payload);
+  sendEngineMessage({ type: "get_eq_response", seq });
+  return seq;
+}
+
+function persistPresetsToEngine(doc: PresetsDoc): void {
+  persistLocalPresetsDoc(doc);
+  sendEngineMessage({ type: "save_presets", data: JSON.stringify(doc) });
+}
+
+function schedulePresetAutosave(get: () => DspState, set: (p: Partial<DspState>) => void): void {
+  if (presetAutosaveTimer) clearTimeout(presetAutosaveTimer);
+  presetAutosaveTimer = setTimeout(() => {
+    presetAutosaveTimer = null;
+    const s = get();
+    const active = s.presetsDoc.active;
+    if (!active) return;
+    const cur = s.presetsDoc.presets[active];
+    if (!cur || cur.kind === "ir") return;
+
+    const sigNow = bandsSignature(s.bands);
+    const sigSaved = bandsSignature(cur.bands);
+    const preampChanged = Math.abs(s.preamp - cur.preamp) > 0.005;
+    if (sigNow === sigSaved && !preampChanged && Boolean(cur.eqSplit) === s.eqSplit) return;
+
+    const nowIso = new Date().toISOString();
+    if ((cur.kind === "autoeq" || cur.kind === "import") && sigNow !== sigSaved) {
+      const nextName = uniquePresetName(`${active} – egyedi`, s.presetsDoc.presets);
+      const nextEntry: PresetEntry = {
+        kind: "manual",
+        bands: s.bands.map((b) => ({ ...b })),
+        bandsR: s.eqSplit ? s.bandsR.map((b) => ({ ...b })) : undefined,
+        eqSplit: s.eqSplit || undefined,
+        preamp: Number(s.preamp.toFixed(2)),
+        eqMode: s.eqMode,
+        created: nowIso,
+        updated: nowIso,
+      };
+      const nextDoc: PresetsDoc = {
+        version: 1,
+        active: nextName,
+        presets: { ...s.presetsDoc.presets, [nextName]: nextEntry },
+      };
+      set({ presetsDoc: nextDoc });
+      persistPresetsToEngine(nextDoc);
+      return;
+    }
+
+    const updatedEntry: PresetEntry = {
+      ...cur,
+      bands: s.bands.map((b) => ({ ...b })),
+      bandsR: s.eqSplit ? s.bandsR.map((b) => ({ ...b })) : undefined,
+      eqSplit: s.eqSplit || undefined,
+      preamp: Number(s.preamp.toFixed(2)),
+      eqMode: s.eqMode,
+      updated: nowIso,
+    };
+    const nextDoc: PresetsDoc = {
+      version: 1,
+      active,
+      presets: { ...s.presetsDoc.presets, [active]: updatedEntry },
+    };
+    set({ presetsDoc: nextDoc });
+    persistPresetsToEngine(nextDoc);
+  }, 900);
+}
+
+const DEFAULT_MODULES: Record<DspModuleId, boolean> = {
+  eq: false,
+  convolver: false,
+  loudness: false,
+  magic: false,
+  crossfeed: false,
+  stereo: false,
+  bass: false,
+  mono: false,
+  autogain: false,
+  limiter: false,
+  outstage: false,
+};
+
+const DEFAULT_AB: AbState = {
+  eq: false,
+  conv: false,
+  bass: false,
+  mono: false,
+  loudness: false,
+  stereo: false,
+};
+
+export const useDspStore = create<DspState>((set, get) => ({
+  caps: [],
+  admin: true,
+  outputSinks: [],
+  currentSink: "",
+  editZone: 0,
+
+  modules: { ...DEFAULT_MODULES },
+  ab: { ...DEFAULT_AB },
+
+  eqMode: 0,
+  decramp: 0,
+  preamp: 0,
+  preampOrigin: "clean",
+  eqSplit: false,
+  eqActiveChannel: "L",
+  bands: [],
+  bandsR: [],
+  selectedBandIndex: -1,
+  lastEqSeq: 0,
+
+  crossfeedPreset: 0,
+  crossfeed: { ...DEFAULT_CROSSFEED },
+  convolver: { ...DEFAULT_CONVOLVER },
+  ir: null,
+  irMissingId: null,
+  limiter: { ...DEFAULT_LIMITER },
+  limiterGr: 0,
+  loudness: { ...DEFAULT_LOUDNESS },
+  bass: { ...DEFAULT_BASS },
+  stereo: { ...DEFAULT_STEREO },
+  monoBass: { ...DEFAULT_MONO },
+  autogain: { ...DEFAULT_AUTOGAIN },
+  outstage: { ...DEFAULT_OUTSTAGE },
+  magic: { ...DEFAULT_MAGIC },
+  magicDiag: null,
+
+  multiout: null,
+  wayEqOutputIndex: null,
+  wayEqError: null,
+
+  presetsDoc: loadLocalPresetsDoc(),
+  presetNotice: null,
+
+  selectedModule: "eq",
+  stageMode: "curve",
+  showEqCurve: true,
+  showDelay: false,
+  showPhase: false,
+  eqDbRange: 12,
+  eqDbCenter: 0,
+  eqAutoFit: true,
+  eqZoomX: 1,
+  eqPanCenterLog: 0.5 * (Math.log10(20) + Math.log10(20000)),
+  eqExpanded: false,
+
+  wfOn: readBoolStorage("aqulify_wf_on", true),
+  wfLevel: readNumStorage("aqulify_wf_level4", 3, 1, 4) as 1 | 2 | 3 | 4,
+  wfFlowUp: (() => {
+    try {
+      return localStorage.getItem("aqulify_wf_flow") === "up";
+    } catch {
+      return false;
+    }
+  })(),
+  wfTimeSteps: 120,
+  wfCamera: "iso",
+  wfKeystone: readNumStorage("aqulify_wf_keystone", 0, -6, 12),
+  wfFade: readNumStorage("aqulify_wf_fade", 100, 0, 100),
+
+  ingestServerMessage: (msg) => {
+    if (msg.type === "state") {
+      const m = msg as EngineStateMessage;
+      const prev = get();
+
+      const nextModules: Record<DspModuleId, boolean> = { ...prev.modules };
+      if (m.modules && typeof m.modules === "object") {
+        for (const k of Object.keys(DEFAULT_MODULES) as DspModuleId[]) {
+          if (k in m.modules) nextModules[k] = toBool(m.modules[k], nextModules[k]);
+        }
+      }
+
+      const nextAb: AbState = { ...prev.ab };
+      if (m.ab && typeof m.ab === "object") {
+        for (const k of Object.keys(DEFAULT_AB) as Array<keyof AbState>) {
+          if (k in m.ab) nextAb[k] = toBool(m.ab[k], nextAb[k]);
+        }
+      }
+
+      const nextBands: EqBandPayload[] = Array.isArray(m.bands)
+        ? m.bands.map((b) => ({
+            type: toNum(b.type, 1),
+            mode: toNum(b.mode, 0),
+            slope: toNum(b.slope, 0),
+            freq: toNum(b.freq, 1000),
+            gain: toNum(b.gain, 0),
+            q: toNum(b.q, 1.0),
+            width: toNum(b.width, 4.0),
+          }))
+        : prev.bands;
+
+      const nextBandsR: EqBandPayload[] = Array.isArray(m.bandsR)
+        ? m.bandsR.map((b) => ({
+            type: toNum(b.type, 1),
+            mode: toNum(b.mode, 0),
+            slope: toNum(b.slope, 0),
+            freq: toNum(b.freq, 1000),
+            gain: toNum(b.gain, 0),
+            q: toNum(b.q, 1.0),
+            width: toNum(b.width, 4.0),
+          }))
+        : prev.bandsR;
+
+      const eqSplit = m.eqSplit !== undefined ? toBool(m.eqSplit, prev.eqSplit) : prev.eqSplit;
+      const activeList = eqSplit && prev.eqActiveChannel === "R" ? nextBandsR : nextBands;
+      const selIdx =
+        activeList.length === 0
+          ? -1
+          : prev.selectedBandIndex >= 0 && prev.selectedBandIndex < activeList.length
+            ? prev.selectedBandIndex
+            : 0;
+
+      const nextPresets =
+        m.presets !== undefined ? sanitizePresetsDoc(m.presets) : prev.presetsDoc;
+      if (m.presets !== undefined) {
+        persistLocalPresetsDoc(nextPresets);
+      }
+
+      const nextPreamp = typeof m.preamp === "number" ? m.preamp : prev.preamp;
+      const nextPreampOrigin =
+        Math.abs(nextPreamp) < 0.01 ? "clean" : prev.preampOrigin === "clean" ? "manual" : prev.preampOrigin;
+
+      set({
+        caps: Array.isArray(m.caps) ? m.caps : prev.caps,
+        admin: typeof m.admin === "boolean" ? m.admin : prev.admin,
+        outputSinks: Array.isArray(m.outputSinks) ? m.outputSinks : prev.outputSinks,
+        currentSink: typeof m.currentSink === "string" ? m.currentSink : prev.currentSink,
+        editZone: typeof m.zone === "number" ? m.zone : m.reason === "zone" ? 0 : prev.editZone,
+        modules: nextModules,
+        ab: nextAb,
+        eqMode: typeof m.eqMode === "number" ? m.eqMode : prev.eqMode,
+        decramp: typeof m.decramp === "number" ? m.decramp : prev.decramp,
+        preamp: nextPreamp,
+        preampOrigin: nextPreampOrigin,
+        eqSplit,
+        bands: nextBands,
+        bandsR: nextBandsR,
+        selectedBandIndex: selIdx,
+        crossfeedPreset:
+          typeof m.crossfeedPreset === "number" ? m.crossfeedPreset : prev.crossfeedPreset,
+        crossfeed: m.crossfeed
+          ? {
+              fcut: toNum(m.crossfeed.fcut, prev.crossfeed.fcut),
+              feed: toNum(m.crossfeed.feed, prev.crossfeed.feed),
+            }
+          : prev.crossfeed,
+        convolver: m.convolver
+          ? {
+              irWidth: toNum(m.convolver.irWidth, prev.convolver.irWidth),
+              autogain: toBool(m.convolver.autogain, prev.convolver.autogain),
+              dry: toNum(m.convolver.dry, prev.convolver.dry),
+              wet: toNum(m.convolver.wet, prev.convolver.wet),
+              inputGain: toNum(m.convolver.inputGain, prev.convolver.inputGain),
+              outputGain: toNum(m.convolver.outputGain, prev.convolver.outputGain),
+            }
+          : prev.convolver,
+        ir: m.ir !== undefined ? m.ir : prev.ir,
+        irMissingId: m.ir ? null : prev.irMissingId,
+        limiter: m.limiter
+          ? {
+              mode: toNum(m.limiter.mode, prev.limiter.mode),
+              oversampling: toNum(m.limiter.oversampling, prev.limiter.oversampling),
+              dither: toNum(m.limiter.dither, prev.limiter.dither),
+              threshold: toNum(m.limiter.threshold, prev.limiter.threshold),
+              lookahead: toNum(m.limiter.lookahead, prev.limiter.lookahead),
+              attack: toNum(m.limiter.attack, prev.limiter.attack),
+              release: toNum(m.limiter.release, prev.limiter.release),
+              stereoLink: toNum(m.limiter.stereoLink, prev.limiter.stereoLink),
+              boost: toBool(m.limiter.boost, prev.limiter.boost),
+              inputGain: toNum(m.limiter.inputGain, prev.limiter.inputGain),
+              outputGain: toNum(m.limiter.outputGain, prev.limiter.outputGain),
+              alr: toBool(m.limiter.alr, prev.limiter.alr),
+              alrAttack: toNum(m.limiter.alrAttack, prev.limiter.alrAttack),
+              alrRelease: toNum(m.limiter.alrRelease, prev.limiter.alrRelease),
+              alrKnee: toNum(m.limiter.alrKnee, prev.limiter.alrKnee),
+              alrKneeSmooth: toNum(m.limiter.alrKneeSmooth, prev.limiter.alrKneeSmooth),
+            }
+          : prev.limiter,
+        loudness: m.loudness
+          ? {
+              volume: toNum(m.loudness.volume, prev.loudness.volume),
+              std: toNum(m.loudness.std, prev.loudness.std),
+              mode: toNum(m.loudness.mode, prev.loudness.mode),
+              approx: toNum(m.loudness.approx, prev.loudness.approx),
+              hclip: toBool(m.loudness.hclip, prev.loudness.hclip),
+              hclipRange: toNum(m.loudness.hclipRange, prev.loudness.hclipRange),
+              inputGain: toNum(m.loudness.inputGain, prev.loudness.inputGain),
+              outputGain: toNum(m.loudness.outputGain, prev.loudness.outputGain),
+            }
+          : prev.loudness,
+        bass: m.bass
+          ? {
+              amount: toNum(m.bass.amount, prev.bass.amount),
+              harmonics: toNum(m.bass.harmonics, prev.bass.harmonics),
+              scope: toNum(m.bass.scope, prev.bass.scope),
+              blend: toNum(m.bass.blend, prev.bass.blend),
+              floorActive: toBool(m.bass.floorActive, prev.bass.floorActive),
+              floor: toNum(m.bass.floor, prev.bass.floor),
+              listen: toBool(m.bass.listen, prev.bass.listen),
+              inputGain: toNum(m.bass.inputGain, prev.bass.inputGain),
+              outputGain: toNum(m.bass.outputGain, prev.bass.outputGain),
+            }
+          : prev.bass,
+        stereo: m.stereo
+          ? {
+              mode: toNum(m.stereo.mode, prev.stereo.mode),
+              stereoBase: toNum(m.stereo.stereoBase, prev.stereo.stereoBase),
+              stereoPhase: toNum(m.stereo.stereoPhase, prev.stereo.stereoPhase),
+              balanceIn: toNum(m.stereo.balanceIn, prev.stereo.balanceIn),
+              balanceOut: toNum(m.stereo.balanceOut, prev.stereo.balanceOut),
+              delay: toNum(m.stereo.delay, prev.stereo.delay),
+              softclip: toBool(m.stereo.softclip, prev.stereo.softclip),
+              scLevel: toNum(m.stereo.scLevel, prev.stereo.scLevel),
+              mutel: toBool(m.stereo.mutel, prev.stereo.mutel),
+              muter: toBool(m.stereo.muter, prev.stereo.muter),
+              phasel: toBool(m.stereo.phasel, prev.stereo.phasel),
+              phaser: toBool(m.stereo.phaser, prev.stereo.phaser),
+              slev: toNum(m.stereo.slev, prev.stereo.slev),
+              sbal: toNum(m.stereo.sbal, prev.stereo.sbal),
+              mlev: toNum(m.stereo.mlev, prev.stereo.mlev),
+              mpan: toNum(m.stereo.mpan, prev.stereo.mpan),
+              dry: toNum(m.stereo.dry, prev.stereo.dry),
+              wet: toNum(m.stereo.wet, prev.stereo.wet),
+              inputGain: toNum(m.stereo.inputGain, prev.stereo.inputGain),
+              outputGain: toNum(m.stereo.outputGain, prev.stereo.outputGain),
+            }
+          : prev.stereo,
+        monoBass: m.monoBass
+          ? {
+              subsonicHz: toNum(m.monoBass.subsonicHz, prev.monoBass.subsonicHz),
+              amount: toNum(m.monoBass.amount, prev.monoBass.amount),
+              freqHz: toNum(m.monoBass.freqHz, prev.monoBass.freqHz),
+            }
+          : prev.monoBass,
+        autogain: m.autogain
+          ? {
+              target: toNum(m.autogain.target, prev.autogain.target),
+              maxGain: toNum(m.autogain.maxGain, prev.autogain.maxGain),
+            }
+          : prev.autogain,
+        outstage: m.outstage
+          ? {
+              delayL: toNum(m.outstage.delayL, prev.outstage.delayL),
+              delayR: toNum(m.outstage.delayR, prev.outstage.delayR),
+              gainL: toNum(m.outstage.gainL, prev.outstage.gainL),
+              gainR: toNum(m.outstage.gainR, prev.outstage.gainR),
+              invertL: toBool(m.outstage.invertL, prev.outstage.invertL),
+              invertR: toBool(m.outstage.invertR, prev.outstage.invertR),
+              dither: toNum(m.outstage.dither, prev.outstage.dither),
+              bits: toNum(m.outstage.bits, prev.outstage.bits) === 16 ? 16 : 24,
+            }
+          : prev.outstage,
+        magic: m.magic
+          ? {
+              amount: toNum(m.magic.amount, prev.magic.amount),
+              character: toNum(m.magic.character, prev.magic.character),
+              content: toNum(m.magic.content, prev.magic.content),
+              compare: toBool(m.magic.compare, prev.magic.compare),
+            }
+          : prev.magic,
+        presetsDoc: nextPresets,
+      });
+
+      if (m.reason === "full" || m.reason === "zone" || Array.isArray(m.bands)) {
+        const seq = nextEqSeq();
+        set({ lastEqSeq: seq });
+        sendEngineMessage({ type: "get_eq_response", seq });
+      }
+      return;
+    }
+
+    if (msg.type === "status") {
+      const m = msg as EngineStatusMessage;
+      const patch: Partial<DspState> = {};
+      if (typeof m.gr === "number") patch.limiterGr = m.gr;
+      if (m.magic && typeof m.magic === "object") patch.magicDiag = m.magic;
+      if (Array.isArray(m.outputSinks)) patch.outputSinks = m.outputSinks;
+      if (typeof m.currentSink === "string") patch.currentSink = m.currentSink;
+      if (Object.keys(patch).length > 0) set(patch);
+      return;
+    }
+
+    if (msg.type === "multiout") {
+      const status = (msg as { status?: MultiOutStatus }).status;
+      if (status && typeof status === "object") {
+        const prev = get();
+        const resetZone =
+          !status.enabled || status.mode !== "zones" || (status.outputs?.length ?? 0) <= 1;
+        set({
+          multiout: status,
+          wayEqError: null,
+          editZone: resetZone ? 0 : prev.editZone,
+        });
+      }
+      return;
+    }
+
+    if (msg.type === "way_eq_error") {
+      const errMsg = (msg as { message?: string; error?: string }).message || (msg as { error?: string }).error || "Hiba";
+      set({ wayEqError: errMsg });
+      return;
+    }
+
+    if (msg.type === "ir_missing") {
+      const id = String((msg as { id?: string }).id ?? "");
+      set((s) => ({
+        irMissingId: id,
+        modules: { ...s.modules, convolver: false },
+      }));
+    }
+  },
+
+  setSelectedModule: (mod) => set({ selectedModule: mod }),
+  setStageMode: (mode) => set({ stageMode: mode }),
+  setSelectedBandIndex: (idx) => set({ selectedBandIndex: idx }),
+  setEqActiveChannel: (ch) =>
+    set((s) => {
+      const list = ch === "R" && s.eqSplit ? s.bandsR : s.bands;
+      return {
+        eqActiveChannel: ch,
+        selectedBandIndex: list.length > 0 ? 0 : -1,
+      };
+    }),
+  setEqGraphOption: (patch) => set(patch),
+
+  setWfOption: (patch) => {
+    if (patch.wfOn !== undefined) writeStorage("aqulify_wf_on", patch.wfOn ? "1" : "0");
+    if (patch.wfLevel !== undefined) writeStorage("aqulify_wf_level4", String(patch.wfLevel));
+    if (patch.wfFlowUp !== undefined) writeStorage("aqulify_wf_flow", patch.wfFlowUp ? "up" : "down");
+    if (patch.wfKeystone !== undefined) writeStorage("aqulify_wf_keystone", String(patch.wfKeystone));
+    if (patch.wfFade !== undefined) writeStorage("aqulify_wf_fade", String(patch.wfFade));
+    set(patch);
+  },
+
+  setModuleEnabled: (mod, enabled) => {
+    if (mod === "outputs") {
+      const mo = get().multiout;
+      if (!mo) {
+        sendEngineMessage({ type: "get_multiout" });
+        return;
+      }
+      get().updateMultiout({ ...mo, enabled });
+      return;
+    }
+
+    set((s) => {
+      const nextModules = { ...s.modules, [mod]: enabled };
+      const nextAb = { ...s.ab };
+      let nextMagic = s.magic;
+      // EQ <-> Convolver kölcsönös kizárás
+      if (mod === "eq" && enabled) {
+        nextModules.convolver = false;
+        nextAb.conv = false;
+      } else if (mod === "convolver" && enabled) {
+        nextModules.eq = false;
+        nextAb.eq = false;
+      }
+      if (!enabled) {
+        if (mod === "eq") nextAb.eq = false;
+        if (mod === "convolver") nextAb.conv = false;
+        if (mod === "bass") nextAb.bass = false;
+        if (mod === "mono") nextAb.mono = false;
+        if (mod === "loudness") nextAb.loudness = false;
+        if (mod === "stereo") nextAb.stereo = false;
+        if (mod === "magic") nextMagic = { ...s.magic, compare: false };
+      }
+      return { modules: nextModules, ab: nextAb, magic: nextMagic };
+    });
+
+    sendEngineMessage({
+      type: `set_module_${mod}`,
+      val: enabled ? 1 : 0,
+    });
+  },
+
+  setModuleCompare: (mod, compare) => {
+    set((s) => ({ ab: { ...s.ab, [mod]: compare } }));
+    const typeMap: Record<keyof AbState, `set_${string}_compare`> = {
+      eq: "set_eq_compare",
+      conv: "set_conv_compare",
+      bass: "set_bass_compare",
+      mono: "set_mono_compare",
+      loudness: "set_loudness_compare",
+      stereo: "set_stereo_compare",
+    };
+    sendEngineMessage({ type: typeMap[mod], compare: compare ? 1 : 0 } as never);
+  },
+
+  setEditZone: (zone) => {
+    const z = clamp(Math.round(zone), 0, 3);
+    set({ editZone: z });
+    sendEngineMessage({ type: "set_edit_zone", zone: z });
+  },
+
+  setEqMode: (mode) => {
+    const val = clamp(Math.round(mode), 0, 3);
+    const seq = nextEqSeq();
+    set({ eqMode: val, lastEqSeq: seq });
+    sendEngineMessage({ type: "set_eq_mode", val, seq });
+    sendEngineMessage({ type: "get_eq_response", seq });
+  },
+
+  setDecramp: (val) => {
+    const v = clamp(Math.round(val), 0, 3);
+    const seq = nextEqSeq();
+    set({ decramp: v, lastEqSeq: seq });
+    sendEngineMessage({ type: "set_decramp", val: v, seq });
+    sendEngineMessage({ type: "get_eq_response", seq });
+  },
+
+  setPreamp: (val, origin = "manual") => {
+    const clamped = Number(clamp(val, -36, 12).toFixed(2));
+    set({
+      preamp: clamped,
+      preampOrigin: Math.abs(clamped) < 0.01 ? "clean" : origin,
+    });
+    sendEngineMessage({ type: "set_preamp", val: clamped });
+    schedulePresetAutosave(get, set);
+  },
+
+  setEqSplit: (split) => {
+    set((s) => {
+      const nextBandsR = split && s.bandsR.length === 0 ? s.bands.map((b) => ({ ...b })) : s.bandsR;
+      return {
+        eqSplit: split,
+        bandsR: nextBandsR,
+        eqActiveChannel: split ? s.eqActiveChannel : "L",
+      };
+    });
+    const seq = sendEqNow(get());
+    set({ lastEqSeq: seq });
+    schedulePresetAutosave(get, set);
+  },
+
+  updateActiveBands: (updater, immediate = false) => {
+    set((s) => {
+      if (s.eqSplit && s.eqActiveChannel === "R") {
+        const nextR = updater(s.bandsR);
+        return { bandsR: nextR };
+      }
+      const nextL = updater(s.bands);
+      return { bands: nextL };
+    });
+
+    const flush = () => {
+      const seq = sendEqNow(get());
+      set({ lastEqSeq: seq });
+    };
+    if (immediate) {
+      if (eqDebounceTimer) clearTimeout(eqDebounceTimer);
+      eqDebounceTimer = null;
+      flush();
+    } else {
+      if (eqDebounceTimer) clearTimeout(eqDebounceTimer);
+      eqDebounceTimer = setTimeout(() => {
+        eqDebounceTimer = null;
+        flush();
+      }, 40);
+    }
+    schedulePresetAutosave(get, set);
+  },
+
+  addEqBand: (freq, gain = 0) => {
+    const s = get();
+    const list = s.eqSplit && s.eqActiveChannel === "R" ? s.bandsR : s.bands;
+    if (list.length >= 32) return;
+
+    let f = freq;
+    if (f === undefined) {
+      // Legnagyobb log10 rés mértani közepe [20, ...fs, 20000] között
+      const fs = [20, ...list.map((b) => clamp(b.freq, 20, 20000)).sort((a, b) => a - b), 20000];
+      let bestGap = -1;
+      let bestMid = 1000;
+      for (let i = 0; i < fs.length - 1; i++) {
+        const l0 = Math.log10(fs[i]!);
+        const l1 = Math.log10(fs[i + 1]!);
+        if (l1 - l0 > bestGap) {
+          bestGap = l1 - l0;
+          bestMid = Math.round(Math.pow(10, 0.5 * (l0 + l1)));
+        }
+      }
+      f = bestMid;
+    }
+
+    const newBand: EqBandPayload = {
+      type: 1,
+      mode: 0,
+      slope: 0,
+      freq: clamp(Math.round(f), 20, 20000),
+      gain: Number(clamp(gain, -24, 24).toFixed(1)),
+      q: 1.0,
+      width: 4.0,
+    };
+
+    const nextIdx = list.length;
+    get().updateActiveBands((prev) => [...prev, newBand], true);
+    set({ selectedBandIndex: nextIdx });
+    if (!get().modules.eq) {
+      get().setModuleEnabled("eq", true);
+    }
+  },
+
+  deleteSelectedBand: () => {
+    const s = get();
+    const list = s.eqSplit && s.eqActiveChannel === "R" ? s.bandsR : s.bands;
+    if (s.selectedBandIndex < 0 || s.selectedBandIndex >= list.length) return;
+    const nextList = list.filter((_, i) => i !== s.selectedBandIndex);
+    get().updateActiveBands(() => nextList, true);
+    set({
+      selectedBandIndex:
+        nextList.length === 0 ? -1 : Math.min(s.selectedBandIndex, nextList.length - 1),
+    });
+    if (nextList.length === 0 && !s.eqSplit) {
+      get().setModuleEnabled("eq", false);
+    }
+  },
+
+  reduceEqBands: (targetCount) => {
+    const s = get();
+    const list = s.eqSplit && s.eqActiveChannel === "R" ? s.bandsR : s.bands;
+    if (list.length <= 5) return null;
+    const k = clamp(Math.round(targetCount), 1, list.length);
+    const ranked = list.map((b, i) => ({ b, i, mag: Math.abs(b.gain) }));
+    ranked.sort((a, b) => b.mag - a.mag);
+    const kept = ranked
+      .slice(0, k)
+      .map((x) => x.b)
+      .sort((a, b) => a.freq - b.freq);
+    const dropped = ranked.slice(k);
+    const maxDiff = dropped.reduce((acc, x) => Math.max(acc, x.mag), 0);
+    get().updateActiveBands(() => kept, true);
+    set({ selectedBandIndex: kept.length > 0 ? 0 : -1 });
+    return { kept: kept.length, maxDiff: Number(maxDiff.toFixed(1)) };
+  },
+
+  setCrossfeed: (patch, preset) => {
+    const next = { ...get().crossfeed, ...patch };
+    const p = preset ?? defaultCrossfeedPreset(next.fcut, next.feed);
+    set({ crossfeed: next, crossfeedPreset: p });
+    sendEngineMessage({
+      type: "set_crossfeed",
+      fcut: next.fcut,
+      feed: next.feed,
+      preset: p,
+    });
+  },
+
+  setConvolver: (patch) => {
+    const next = { ...get().convolver, ...patch };
+    set({ convolver: next });
+    sendEngineMessage({
+      type: "set_convolver",
+      irWidth: next.irWidth,
+      autogain: next.autogain ? 1 : 0,
+      dry: next.dry,
+      wet: next.wet,
+      inputGain: next.inputGain,
+      outputGain: next.outputGain,
+    });
+  },
+
+  uploadIr: (ir, saveAsProfile = false) => {
+    const id = computeIrContentId(ir.sr, ir.channels);
+    if (saveAsProfile) {
+      const aeis = buildAeisFrame(id, ir);
+      sendEngineBinary(aeis);
+      sendEngineMessage({ type: "ir_select", id });
+      const s = get();
+      const baseName = ir.name.replace(/\.(wav|irs)$/i, "") || "IR";
+      const pname = uniquePresetName(baseName, s.presetsDoc.presets);
+      const nowIso = new Date().toISOString();
+      const entry: PresetEntry = {
+        kind: "ir",
+        bands: [],
+        preamp: 0,
+        eqMode: s.eqMode,
+        ir: { id, name: ir.name, sr: ir.sr, ch: ir.channels.length, frames: ir.frames },
+        created: nowIso,
+        updated: nowIso,
+      };
+      const nextDoc: PresetsDoc = {
+        version: 1,
+        active: pname,
+        presets: { ...s.presetsDoc.presets, [pname]: entry },
+      };
+      set({ presetsDoc: nextDoc });
+      persistPresetsToEngine(nextDoc);
+    } else {
+      const aeir = buildAeirFrame(ir);
+      sendEngineBinary(aeir);
+    }
+    if (!get().modules.convolver) {
+      get().setModuleEnabled("convolver", true);
+    }
+  },
+
+  clearIr: () => {
+    set({ ir: null, irMissingId: null });
+    sendEngineMessage({ type: "clear_ir" });
+  },
+
+  setLimiter: (patch) => {
+    const next = { ...get().limiter, ...patch };
+    set({ limiter: next });
+    sendEngineMessage({
+      type: "set_limiter",
+      mode: next.mode,
+      oversampling: next.oversampling,
+      dither: next.dither,
+      threshold: next.threshold,
+      lookahead: next.lookahead,
+      attack: next.attack,
+      release: next.release,
+      boost: next.boost ? 1 : 0,
+      stereoLink: next.stereoLink,
+      alr: next.alr ? 1 : 0,
+      alrAttack: next.alrAttack,
+      alrRelease: next.alrRelease,
+      alrKnee: next.alrKnee,
+      alrKneeSmooth: next.alrKneeSmooth,
+      inputGain: next.inputGain,
+      outputGain: next.outputGain,
+    });
+  },
+
+  setLoudness: (patch) => {
+    const next = { ...get().loudness, ...patch };
+    set({ loudness: next });
+    sendEngineMessage({
+      type: "set_loudness",
+      volume: next.volume,
+      inputGain: next.inputGain,
+      outputGain: next.outputGain,
+      std: next.std,
+      mode: next.mode,
+      hclip: next.hclip ? 1 : 0,
+      hclipRange: next.hclipRange,
+      approx: next.approx,
+    });
+  },
+
+  setBass: (patch) => {
+    const next = { ...get().bass, ...patch };
+    set({ bass: next });
+    sendEngineMessage({
+      type: "set_bass",
+      amount: next.amount,
+      harmonics: next.harmonics,
+      scope: next.scope,
+      floor: next.floor,
+      blend: next.blend,
+      floorActive: next.floorActive ? 1 : 0,
+      listen: next.listen ? 1 : 0,
+      inputGain: next.inputGain,
+      outputGain: next.outputGain,
+    });
+  },
+
+  setStereo: (patch) => {
+    const next = { ...get().stereo, ...patch };
+    set({ stereo: next });
+    sendEngineMessage({
+      type: "set_stereo",
+      inputGain: next.inputGain,
+      outputGain: next.outputGain,
+      balanceIn: next.balanceIn,
+      balanceOut: next.balanceOut,
+      softclip: next.softclip ? 1 : 0,
+      mutel: next.mutel ? 1 : 0,
+      muter: next.muter ? 1 : 0,
+      phasel: next.phasel ? 1 : 0,
+      phaser: next.phaser ? 1 : 0,
+      mode: next.mode,
+      slev: next.slev,
+      sbal: next.sbal,
+      mlev: next.mlev,
+      mpan: next.mpan,
+      stereoBase: next.stereoBase,
+      delay: next.delay,
+      scLevel: next.scLevel,
+      stereoPhase: next.stereoPhase,
+      dry: next.dry,
+      wet: next.wet,
+    });
+  },
+
+  setMono: (patch) => {
+    const next = { ...get().monoBass, ...patch };
+    set({ monoBass: next });
+    sendEngineMessage({
+      type: "set_mono",
+      subsonic: next.subsonicHz,
+      amount: next.amount,
+      freq: next.freqHz,
+    });
+  },
+
+  setAutogain: (patch) => {
+    const next = { ...get().autogain, ...patch };
+    set({ autogain: next });
+    sendEngineMessage({
+      type: "set_autogain",
+      target: next.target,
+      maxGain: next.maxGain,
+    });
+  },
+
+  setOutstage: (patch) => {
+    const next = { ...get().outstage, ...patch };
+    set({ outstage: next });
+    sendEngineMessage({
+      type: "set_outstage",
+      delayL: next.delayL,
+      delayR: next.delayR,
+      gainL: next.gainL,
+      gainR: next.gainR,
+      invertL: next.invertL ? 1 : 0,
+      invertR: next.invertR ? 1 : 0,
+      dither: next.dither,
+      bits: next.bits,
+    });
+  },
+
+  setMagic: (patch) => {
+    const next = { ...get().magic, ...patch };
+    set({ magic: next });
+    sendEngineMessage({
+      type: "set_magic",
+      amount: next.amount,
+      compare: next.compare ? 1 : 0,
+      character: next.character,
+      content: next.content,
+    });
+  },
+
+  requestMultiout: () => {
+    sendEngineMessage({ type: "get_multiout" });
+  },
+
+  updateMultiout: (next) => {
+    set({ multiout: next });
+    sendEngineMessage({
+      type: "set_multiout",
+      enabled: next.enabled,
+      mode: next.mode,
+      slope: next.slope,
+      crossovers: next.crossovers,
+      outputs: next.outputs.map((o) => ({
+        sink: o.sink,
+        band: o.band,
+        gain: o.gain,
+        delay: o.delay,
+        invert: o.invert,
+        enabled: o.enabled,
+        ...(o.way ? { way: o.way } : {}),
+      })),
+    });
+  },
+
+  openWayEq: (outputIndex) => set({ wayEqOutputIndex: outputIndex, wayEqError: null }),
+  closeWayEq: () => set({ wayEqOutputIndex: null, wayEqError: null }),
+
+  sendWayEq: (outputIndex, on, bands) => {
+    set({ wayEqError: null });
+    sendEngineMessage({
+      type: "set_way_eq",
+      output: outputIndex,
+      on,
+      bands,
+    });
+  },
+
+  selectPreset: (name) => {
+    const s = get();
+    const p = s.presetsDoc.presets[name];
+    if (!p) return;
+    const nextDoc: PresetsDoc = { ...s.presetsDoc, active: name };
+    set({ presetsDoc: nextDoc });
+    persistPresetsToEngine(nextDoc);
+
+    if (p.kind === "ir" && p.ir?.id) {
+      sendEngineMessage({ type: "ir_select", id: p.ir.id });
+      get().setModuleEnabled("convolver", true);
+      return;
+    }
+
+    const eqSplit = Boolean(p.eqSplit && Array.isArray(p.bandsR));
+    set({
+      bands: p.bands.map((b) => ({ ...b })),
+      bandsR: eqSplit && p.bandsR ? p.bandsR.map((b) => ({ ...b })) : [],
+      eqSplit,
+      eqActiveChannel: "L",
+      preamp: p.preamp,
+      preampOrigin: Math.abs(p.preamp) < 0.01 ? "clean" : "profile",
+      eqMode: p.eqMode,
+      selectedBandIndex: p.bands.length > 0 ? 0 : -1,
+    });
+    const seq = sendEqNow(get());
+    set({ lastEqSeq: seq });
+    sendEngineMessage({ type: "set_eq_mode", val: p.eqMode, seq });
+    get().setModuleEnabled("eq", true);
+  },
+
+  savePresetAs: (name) => {
+    const s = get();
+    const finalName = uniquePresetName(name, s.presetsDoc.presets);
+    const nowIso = new Date().toISOString();
+    const entry: PresetEntry = {
+      kind: "manual",
+      bands: s.bands.map((b) => ({ ...b })),
+      bandsR: s.eqSplit ? s.bandsR.map((b) => ({ ...b })) : undefined,
+      eqSplit: s.eqSplit || undefined,
+      preamp: Number(s.preamp.toFixed(2)),
+      eqMode: s.eqMode,
+      created: nowIso,
+      updated: nowIso,
+    };
+    const nextDoc: PresetsDoc = {
+      version: 1,
+      active: finalName,
+      presets: { ...s.presetsDoc.presets, [finalName]: entry },
+    };
+    set({ presetsDoc: nextDoc });
+    persistPresetsToEngine(nextDoc);
+  },
+
+  renameActivePreset: (newName) => {
+    const s = get();
+    const oldName = s.presetsDoc.active;
+    const clean = newName.trim().slice(0, 120);
+    if (!oldName || !clean || oldName === clean || !(oldName in s.presetsDoc.presets)) return;
+    const entry = s.presetsDoc.presets[oldName]!;
+    const rest = { ...s.presetsDoc.presets };
+    delete rest[oldName];
+    const finalName = uniquePresetName(clean, rest);
+    rest[finalName] = { ...entry, updated: new Date().toISOString() };
+    const nextDoc: PresetsDoc = { version: 1, active: finalName, presets: rest };
+    set({ presetsDoc: nextDoc });
+    persistPresetsToEngine(nextDoc);
+  },
+
+  deleteActivePreset: () => {
+    const s = get();
+    const active = s.presetsDoc.active;
+    if (!active || !(active in s.presetsDoc.presets)) return;
+    const removed = s.presetsDoc.presets[active]!;
+    const rest = { ...s.presetsDoc.presets };
+    delete rest[active];
+    // Ha IR-profil és más profil nem hivatkozik rá, töröljük a motorból is
+    if (removed.kind === "ir" && removed.ir?.id) {
+      const stillUsed = Object.values(rest).some((p) => p.ir?.id === removed.ir?.id);
+      if (!stillUsed) {
+        sendEngineMessage({ type: "ir_delete", id: removed.ir.id });
+      }
+    }
+    const nextDoc: PresetsDoc = { version: 1, active: null, presets: rest };
+    set({ presetsDoc: nextDoc });
+    persistPresetsToEngine(nextDoc);
+  },
+
+  clearPresetNotice: () => set({ presetNotice: null }),
+}));

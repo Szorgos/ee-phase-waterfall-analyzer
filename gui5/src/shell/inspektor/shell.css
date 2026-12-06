@@ -165,13 +165,15 @@
 }
 
 .e2-inspector {
+  display: flex;
+  flex-direction: column;
   width: var(--inspector-w);
   flex: 0 0 var(--inspector-w);
   min-height: 0;
   overflow-y: auto;
   background-color: var(--surface-1);
   border-inline-start: var(--stroke) solid var(--border);
-  padding: 14px;
+  padding: 12px;
 }
 
 .e2-inspector-mobile-btn {

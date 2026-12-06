@@ -1,0 +1,127 @@
+import { translate } from "@/i18n";
+import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
+import type { ChainModuleId } from "@/ws/protocol";
+
+interface ChainGroupDef {
+  titleKey: string;
+  modules: ReadonlyArray<{ id: ChainModuleId; labelKey: string }>;
+}
+
+const CHAIN_GROUPS: readonly ChainGroupDef[] = [
+  {
+    titleKey: "chain.grpTone",
+    modules: [
+      { id: "eq", labelKey: "mod.eq" },
+      { id: "convolver", labelKey: "mod.convolver" },
+      { id: "loudness", labelKey: "mod.loudness" },
+      { id: "magic", labelKey: "mod.magic" },
+    ],
+  },
+  {
+    titleKey: "chain.grpSpace",
+    modules: [
+      { id: "crossfeed", labelKey: "mod.crossfeed" },
+      { id: "stereo", labelKey: "mod.stereo" },
+      { id: "bass", labelKey: "mod.bass" },
+      { id: "mono", labelKey: "mod.mono" },
+    ],
+  },
+  {
+    titleKey: "chain.grpDyn",
+    modules: [
+      { id: "autogain", labelKey: "mod.autogain" },
+      { id: "limiter", labelKey: "mod.limiter" },
+      { id: "outstage", labelKey: "os.tab" },
+      { id: "outputs", labelKey: "mo.tab" },
+    ],
+  },
+] as const;
+
+/**
+ * DSP-lánc az inspektor felső felében (DESIGN.md 2. pont, 3 csoport × 4 modul).
+ * - A sorra kattintás kizárólag kijelöl (nem kapcsol).
+ * - A jobb szélen külön szemantikus role="switch" BE/KI gomb LED-del (R13, R15).
+ */
+export function DspChainInspector() {
+  const lang = useAppStore((s) => s.lang);
+  const modules = useDspStore((s) => s.modules);
+  const caps = useDspStore((s) => s.caps);
+  const multiout = useDspStore((s) => s.multiout);
+  const selectedModule = useDspStore((s) => s.selectedModule);
+  const setSelectedModule = useDspStore((s) => s.setSelectedModule);
+  const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
+
+  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const hasMultiout = caps.includes("multiout") || Boolean(multiout);
+
+  const isOn = (id: ChainModuleId): boolean =>
+    id === "outputs" ? Boolean(multiout?.enabled) : Boolean(modules[id]);
+
+  const activeCount =
+    Object.values(modules).filter(Boolean).length + (hasMultiout && multiout?.enabled ? 1 : 0);
+
+  return (
+    <section className="flex flex-col gap-2 pb-3 border-b border-border" aria-label={t("chain.title")}>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="m-0 text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
+          {t("chain.title")}
+        </h2>
+        <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+          {t("chain.activeCount", { n: activeCount })}
+        </span>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        {CHAIN_GROUPS.map((grp) => {
+          const visibleMods = grp.modules.filter((m) => m.id !== "outputs" || hasMultiout);
+          return (
+            <div key={grp.titleKey} className="flex flex-col gap-0.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-ink-subtle px-1 pt-0.5">
+                {t(grp.titleKey)}
+              </div>
+              {visibleMods.map((mod) => {
+                const active = isOn(mod.id);
+                const selected = selectedModule === mod.id;
+                const label = t(mod.labelKey);
+                return (
+                  <div
+                    key={mod.id}
+                    className={`flex items-center justify-between gap-2 rounded-sm px-1.5 py-1 border transition-colors ${
+                      selected
+                        ? "bg-surface-2 border-border-strong"
+                        : "bg-transparent border-transparent hover:bg-surface-2/60"
+                    }`}
+                    data-dsp-row={mod.id}
+                  >
+                    <button
+                      type="button"
+                      className="flex-1 min-w-0 text-start bg-transparent border-0 p-0 cursor-pointer truncate text-[12px] font-medium text-ink"
+                      onClick={() => setSelectedModule(mod.id)}
+                      aria-pressed={selected}
+                      title={label}
+                    >
+                      {label}
+                    </button>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={active}
+                      aria-label={`${label} – ${active ? t("mod.on") : t("mod.off")}`}
+                      className="aq-led-switch"
+                      data-dsp-switch={mod.id}
+                      onClick={() => setModuleEnabled(mod.id, !active)}
+                    >
+                      <span className="aq-led-dot" aria-hidden="true" />
+                      <span>{active ? t("mod.btnOn") : t("mod.btnOff")}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

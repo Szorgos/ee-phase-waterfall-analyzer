@@ -1555,5 +1555,8 @@
   "ui5.layoutInspektor": "מפקח",
   "ui5.targetLabel": "יעד",
   "ui5.localEngine": "מנוע מקומי",
-  "ui5.fallbackNotice": "גרסת הבטא 5.0 לא הופעלה; בוצעה חזרה לממשק הקלאסי."
+  "ui5.fallbackNotice": "גרסת הבטא 5.0 לא הופעלה; בוצעה חזרה לממשק הקלאסי.",
+  "ui5.stageCurve": "עקומה + ספקטרום חי",
+  "ui5.stageWaterfall": "מפל 3D",
+  "ui5.confirmResetWayEq": "לאפס את כל הפסים של אקולייזר הערוץ?"
 }

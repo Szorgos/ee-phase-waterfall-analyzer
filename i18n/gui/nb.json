@@ -1555,5 +1555,8 @@
   "ui5.layoutInspektor": "Inspektør",
   "ui5.targetLabel": "Mål",
   "ui5.localEngine": "Lokal motor",
-  "ui5.fallbackNotice": "5.0-betaen startet ikke; byttet tilbake til klassisk grensesnitt."
+  "ui5.fallbackNotice": "5.0-betaen startet ikke; byttet tilbake til klassisk grensesnitt.",
+  "ui5.stageCurve": "Kurve + live-spektrum",
+  "ui5.stageWaterfall": "3D-fossefall",
+  "ui5.confirmResetWayEq": "Tilbakestille alle bånd i denne vei-EQ-en?"
 }

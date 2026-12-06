@@ -123,6 +123,19 @@ export class AqulifyWsClient {
     }
   }
 
+  /** Bináris keret küldése (AEIR / AEIS impulzusválasz-feltöltéshez) */
+  public sendBinary(data: ArrayBuffer | Uint8Array): boolean {
+    if (!this.ws || this.ws.readyState !== 1 /* WebSocket.OPEN */) {
+      return false;
+    }
+    try {
+      this.ws.send(data);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private clearTimers(): void {
     if (this.verifyTimer !== null) {
       clearTimeout(this.verifyTimer);

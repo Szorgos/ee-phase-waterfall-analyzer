@@ -1555,5 +1555,8 @@
   "ui5.layoutInspektor": "Inspektor",
   "ui5.targetLabel": "Ziel",
   "ui5.localEngine": "Lokale Engine",
-  "ui5.fallbackNotice": "Die 5.0-Beta konnte nicht gestartet werden; es wurde zurückgewechselt."
+  "ui5.fallbackNotice": "Die 5.0-Beta konnte nicht gestartet werden; es wurde zurückgewechselt.",
+  "ui5.stageCurve": "Kurve + Live-Spektrum",
+  "ui5.stageWaterfall": "3D-Wasserfall",
+  "ui5.confirmResetWayEq": "Alle Bänder dieses Weg-EQs zurücksetzen?"
 }

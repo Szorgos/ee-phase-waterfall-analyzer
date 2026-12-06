@@ -1555,5 +1555,8 @@
   "ui5.layoutInspektor": "Inspector",
   "ui5.targetLabel": "Doel",
   "ui5.localEngine": "Lokale engine",
-  "ui5.fallbackNotice": "De 5.0-bèta kon niet starten; teruggeschakeld naar de klassieke interface."
+  "ui5.fallbackNotice": "De 5.0-bèta kon niet starten; teruggeschakeld naar de klassieke interface.",
+  "ui5.stageCurve": "Curve + live spectrum",
+  "ui5.stageWaterfall": "3D-waterval",
+  "ui5.confirmResetWayEq": "Alle banden van deze weg-EQ resetten?"
 }

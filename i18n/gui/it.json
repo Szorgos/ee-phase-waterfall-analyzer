@@ -1555,5 +1555,8 @@
   "ui5.layoutInspektor": "Ispettore",
   "ui5.targetLabel": "Destinazione",
   "ui5.localEngine": "Motore locale",
-  "ui5.fallbackNotice": "La beta 5.0 non si è avviata; ritorno all'interfaccia classica."
+  "ui5.fallbackNotice": "La beta 5.0 non si è avviata; ritorno all'interfaccia classica.",
+  "ui5.stageCurve": "Curva + spettro live",
+  "ui5.stageWaterfall": "Cascata 3D",
+  "ui5.confirmResetWayEq": "Ripristinare tutte le bande di questo EQ di via?"
 }

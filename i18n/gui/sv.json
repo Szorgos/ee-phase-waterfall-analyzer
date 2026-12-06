@@ -1555,5 +1555,8 @@
   "ui5.layoutInspektor": "Inspektör",
   "ui5.targetLabel": "Mål",
   "ui5.localEngine": "Lokal motor",
-  "ui5.fallbackNotice": "5.0-betan kunde inte starta; bytte tillbaka till klassiskt gränssnitt."
+  "ui5.fallbackNotice": "5.0-betan kunde inte starta; bytte tillbaka till klassiskt gränssnitt.",
+  "ui5.stageCurve": "Kurva + livespektrum",
+  "ui5.stageWaterfall": "3D-vattenfall",
+  "ui5.confirmResetWayEq": "Återställa alla band för denna väg-EQ?"
 }
