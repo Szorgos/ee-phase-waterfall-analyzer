@@ -82,10 +82,12 @@ export function PlayerBar() {
   const [dragVolPct, setDragVolPct] = useState<number | null>(null);
   const volThrottleRef = useRef<number>(0);
   const volTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const volReleaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       if (volTimerRef.current) clearTimeout(volTimerRef.current);
+      if (volReleaseTimerRef.current) clearTimeout(volReleaseTimerRef.current);
     };
   }, []);
 
@@ -137,6 +139,13 @@ export function PlayerBar() {
   const handleVolumeChange = (pct: number) => {
     const clamped = Math.max(0, Math.min(100, pct));
     setDragVolPct(clamped);
+    // Ha egérfelengedés nélküli input/change érkezik, 300 ms után engedje el a helyi húzás-zárat,
+    // hogy a külső rendszer-hangerőváltozások (pl. OS mixer / pactl) mindig látszódjanak.
+    if (volReleaseTimerRef.current) clearTimeout(volReleaseTimerRef.current);
+    volReleaseTimerRef.current = setTimeout(() => {
+      volReleaseTimerRef.current = null;
+      setDragVolPct(null);
+    }, 300);
     const now = Date.now();
     const wait = 60 - (now - volThrottleRef.current);
     if (wait <= 0) {
@@ -159,6 +168,10 @@ export function PlayerBar() {
     if (volTimerRef.current) {
       clearTimeout(volTimerRef.current);
       volTimerRef.current = null;
+    }
+    if (volReleaseTimerRef.current) {
+      clearTimeout(volReleaseTimerRef.current);
+      volReleaseTimerRef.current = null;
     }
     const clamped = Math.max(0, Math.min(100, pct));
     setDragVolPct(null);
@@ -399,7 +412,10 @@ export function PlayerBar() {
               type="button"
               className="aq-btn aq-btn-ghost h-[28px] px-1.5"
               disabled={!connected}
-              onClick={toggleMute}
+              onClick={() => {
+                setDragVolPct(null);
+                toggleMute();
+              }}
               aria-label={volumeMuted ? t("np.unmute") : t("np.mute")}
               title={volumeMuted ? t("np.unmute") : t("np.mute")}
               data-testid="player-mute"
