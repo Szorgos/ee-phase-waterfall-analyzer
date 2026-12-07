@@ -1590,7 +1590,8 @@ int main() {
                       "MusicLibrary SACD track címek hibásak");
 
                 std::string resolved;
-                CHECK(lib.trackPath(id1, resolved) && resolved == libIso.string() + "#1", "trackPath(id1) hibás");
+                CHECK(lib.trackPath(id1, resolved) && resolved == fs::weakly_canonical(libIso).string() + "#1",
+                      "trackPath(id1) hibás");
 
                 // Újrabejárás: stabil ID-k (gyorsítótárból is)
                 lib.rescan();
