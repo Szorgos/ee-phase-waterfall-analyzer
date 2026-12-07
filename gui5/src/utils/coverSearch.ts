@@ -87,7 +87,7 @@ export function artistMatches(wanted: string, credited: string): boolean {
   const a = normalizeName(wanted);
   const b = normalizeName(credited);
   if (!a || !b) return false;
-  if (a === b) return true;
+  if (a === b || a.replace(/ /g, "") === b.replace(/ /g, "")) return true;
   return (` ${b} `.includes(` ${a} `) || ` ${a} `.includes(` ${b} `)) && Math.min(a.length, b.length) >= 3;
 }
 
@@ -269,6 +269,48 @@ export function imageShortSide(src: string): Promise<number> {
   });
 }
 
+/** A közreműködők jelölését levágja („X feat. Y” → „X”, „Dal (ft. Y)” → „Dal”). */
+export function stripFeaturing(s: string): string {
+  return s
+    .replace(/\s*[([](feat\.?|ft\.?|featuring)\s[^)\]]*[)\]]/gi, "")
+    .replace(/\s+(feat\.?|ft\.?|featuring)\s.*$/i, "")
+    .trim();
+}
+
+/** Videós csatornanév → előadó: „DaftPunkVEVO” → „Daft Punk”, „Daft Punk - Topic” → „Daft Punk”, „X Official” → „X”. */
+export function cleanChannel(s: string): string {
+  let out = s.replace(/\s*-\s*topic$/i, "");
+  if (/vevo$/i.test(out)) {
+    // a VEVO-csatornák neve egybeírt: a kis-nagybetű határán szóközt teszünk
+    out = out.replace(/vevo$/i, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2");
+  }
+  return out
+    .replace(/\bofficial\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Album nélküli forrásnál (pl. böngészőben szóló videó) a számcím-kereséshez legfeljebb két előadó–cím pár:
+ *  1. ha a címben „Előadó - Dal” elválasztó van, annak két oldala;
+ *  2. a (megtisztított) csatorna- vagy előadónév a teljes címmel.
+ * Az előadó egyezését a találatnál továbbra is ellenőrizzük, így nem zenei videóhoz nem kerül borító.
+ */
+export function recordingCandidates(artist: string, title: string): Array<{ artist: string; title: string }> {
+  const out: Array<{ artist: string; title: string }> = [];
+  const add = (a: string, t: string) => {
+    a = stripFeaturing(a).trim();
+    t = stripFeaturing(cleanTitle(t)).trim();
+    if (!a || !t) return;
+    if (out.some((c) => normalizeName(c.artist) === normalizeName(a) && normalizeName(c.title) === normalizeName(t))) return;
+    out.push({ artist: a, title: t });
+  };
+  const m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(title);
+  if (m) add(m[1]!, m[2]!);
+  add(cleanChannel(artist) || artist, title);
+  return out.slice(0, 2);
+}
+
 export interface CoverQuery {
   artist: string;
   album: string;
@@ -305,8 +347,11 @@ export function searchCover(q: CoverQuery): Promise<string | null> {
         groups = pickReleaseGroups(await mbGet(`release-group/?fmt=json&limit=5&query=${encodeURIComponent(qs)}`), artist);
       }
       if (!groups.length && title) {
-        const qs = `recording:${luceneQuote(title)} AND artist:${luceneQuote(artist)}`;
-        groups = pickRecordingGroups(await mbGet(`recording/?fmt=json&limit=5&query=${encodeURIComponent(qs)}`), artist);
+        for (const c of recordingCandidates(artist, title)) {
+          const qs = `recording:${luceneQuote(c.title)} AND artist:${luceneQuote(c.artist)}`;
+          groups = pickRecordingGroups(await mbGet(`recording/?fmt=json&limit=5&query=${encodeURIComponent(qs)}`), c.artist);
+          if (groups.length) break;
+        }
       }
     } catch {
       failed = true; // hálózati hiba: nem tároljuk, később újrapróbálja

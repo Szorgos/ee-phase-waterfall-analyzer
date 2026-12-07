@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   artistMatches,
+  cleanChannel,
   cleanTitle,
+  recordingCandidates,
+  stripFeaturing,
   coverKey,
   isCoverOnlineEnabled,
   luceneQuote,
@@ -33,6 +36,40 @@ describe("online borítókeresés – szövegkezelés", () => {
     expect(artistMatches("Daft Punk", "Daft Punk feat. Pharrell Williams")).toBe(true);
     expect(artistMatches("Daft Punk", "Justice")).toBe(false);
     expect(artistMatches("A", "A Tribe Called Quest")).toBe(false);
+  });
+});
+
+describe("online borítókeresés – videós (album nélküli) források", () => {
+  it("a csatornanevet előadóvá tisztítja", () => {
+    expect(cleanChannel("DaftPunkVEVO")).toBe("Daft Punk");
+    expect(cleanChannel("Daft Punk - Topic")).toBe("Daft Punk");
+    expect(cleanChannel("Pink Floyd Official")).toBe("Pink Floyd");
+    expect(cleanChannel("Somkuti Bálint")).toBe("Somkuti Bálint");
+  });
+
+  it("a közreműködők jelölését levágja", () => {
+    expect(stripFeaturing("Daft Punk feat. Pharrell Williams")).toBe("Daft Punk");
+    expect(stripFeaturing("Get Lucky (ft. Pharrell Williams)")).toBe("Get Lucky");
+  });
+
+  it("„Előadó - Dal” címből az előadó–cím párt veszi előre, utána a csatornanevet", () => {
+    expect(recordingCandidates("DaftPunkVEVO", "Daft Punk - One More Time (Official Video)")).toEqual([
+      { artist: "Daft Punk", title: "One More Time" },
+      { artist: "Daft Punk", title: "Daft Punk - One More Time" },
+    ]);
+    expect(recordingCandidates("Daft Punk - Topic", "One More Time")).toEqual([
+      { artist: "Daft Punk", title: "One More Time" },
+    ]);
+  });
+
+  it("elválasztó nélküli, nem zenei címnél csak a csatornanévvel próbálkozik", () => {
+    expect(recordingCandidates("Somkuti Bálint", 'TRUMP : "URALKODIK, DE NEM KORMÁNYOZ"?')).toEqual([
+      { artist: "Somkuti Bálint", title: 'TRUMP : "URALKODIK, DE NEM KORMÁNYOZ"?' },
+    ]);
+  });
+
+  it("az egybeírt és a szóközös előadónév egyezik", () => {
+    expect(artistMatches("DaftPunk", "Daft Punk")).toBe(true);
   });
 });
 
@@ -143,6 +180,33 @@ describe("online borítókeresés – folyamat (hálózat és kép helyettesítv
     expect(await searchCover(q)).toBeNull();
     expect(JSON.parse(localStorage.getItem("aq_cover_cache_v1") || "{}")[coverKey(q)]).toBeUndefined();
   });
+
+  it("videónál előbb a címből bontott előadóval keres, és ha az nem ad találatot, a csatornanévvel", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      const u = decodeURIComponent(url);
+      if (u.includes('recording:"One More Time" AND artist:"Daft Punk"')) {
+        return new Response(JSON.stringify({ recordings: [] }));
+      }
+      if (u.includes('recording:"Daft Punk - One More Time" AND artist:"Daft Punk"')) {
+        return new Response(
+          JSON.stringify({
+            recordings: [
+              {
+                score: 100,
+                "artist-credit": [{ name: "Daft Punk" }],
+                releases: [{ status: "Official", "release-group": { id: "rg-yt", "primary-type": "Album" } }],
+              },
+            ],
+          }),
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+    loadable.add("https://coverartarchive.org/release-group/rg-yt/front-1200");
+    const url = await searchCover({ artist: "DaftPunkVEVO", album: "", title: "Daft Punk - One More Time (Official Video)" });
+    expect(url).toBe("https://coverartarchive.org/release-group/rg-yt/front-1200");
+    expect(fetchMock.mock.calls.length).toBe(2);
+  }, 10000);
 
   it("előadó nélkül nem kérdez", async () => {
     expect(await searchCover({ artist: "", album: "X", title: "Y" })).toBeNull();
