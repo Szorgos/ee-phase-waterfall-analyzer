@@ -1,6 +1,150 @@
 {
   "versions": [
     {
+      "version": "5.0.0",
+      "date": "2026-12-07",
+      "notes": {
+        "hu": [
+          "Új, 5.0-s kezelőfelület (béta): letisztultabb elrendezés, nagyobb borító a Most szól nézetben, élesebb kis borítók és kérésre online borítókeresés. A régi felület a Beállításokban továbbra is választható.",
+          "Fejhallgató-korrekció a saját ízlésed szerint: a fejhallgató mérését (vagy a saját bal/jobb mérésedet) a választott célgörbéhez igazítja, célgörbe-szerkesztővel és saját célgörbe-tárral.",
+          "Kísérleti újdonság: DST-tömörített DSDIFF (.dff) és SACD ISO-képfájlok (sztereó) lejátszása.",
+          "Megbízhatóbb működés alvás és leállítás körül: alvásból ébredve nincs téves lefagyásjelzés, Windowson pedig a beállítások leállításkor biztosan elmentődnek."
+        ],
+        "en": [
+          "A new 5.0 interface (beta): a cleaner layout, larger cover art in Now Playing, sharper small covers and optional online cover search. The previous interface can still be selected in Settings.",
+          "Headphone correction to your taste: fits your headphone's measurement (or your own left/right measurement) to the target curve you choose, with a target curve editor and your own target curve library.",
+          "Experimental: playback of DST-compressed DSDIFF (.dff) files and SACD ISO images (stereo).",
+          "More reliable around sleep and shutdown: no false freeze reports after waking up, and on Windows your settings are always saved when the computer shuts down."
+        ],
+        "es": [
+          "Nueva interfaz 5.0 (beta): un diseño más limpio, portadas más grandes en Reproduciendo ahora, portadas pequeñas más nítidas y búsqueda de portadas en línea opcional. La interfaz anterior se puede seguir eligiendo en Ajustes.",
+          "Corrección de auriculares a tu gusto: ajusta la medición de tus auriculares (o tu propia medición izquierda/derecha) a la curva objetivo que elijas, con editor de curvas objetivo y tu propia biblioteca de curvas.",
+          "Experimental: reproducción de archivos DSDIFF (.dff) comprimidos con DST e imágenes ISO de SACD (estéreo).",
+          "Más fiable al suspender y apagar: sin falsos avisos de bloqueo al despertar y, en Windows, los ajustes se guardan siempre al apagar el equipo."
+        ],
+        "fr": [
+          "Nouvelle interface 5.0 (bêta) : une présentation plus claire, une pochette plus grande dans Lecture en cours, des petites pochettes plus nettes et une recherche de pochettes en ligne optionnelle. L’ancienne interface reste disponible dans les Réglages.",
+          "Correction du casque selon vos goûts : ajuste la mesure de votre casque (ou votre propre mesure gauche/droite) à la courbe cible de votre choix, avec un éditeur de courbes cibles et votre propre bibliothèque de courbes.",
+          "Expérimental : lecture des fichiers DSDIFF (.dff) compressés en DST et des images ISO de SACD (stéréo).",
+          "Plus fiable autour de la veille et de l’arrêt : plus de faux signalements de blocage au réveil et, sous Windows, vos réglages sont toujours enregistrés à l’arrêt de l’ordinateur."
+        ],
+        "zh": [
+          "全新 5.0 界面（测试版）：布局更简洁，“正在播放”中的封面更大，小尺寸封面更清晰，并可选择在线搜索封面。仍可在“设置”中切换回旧界面。",
+          "按你的喜好进行耳机校正：将耳机测量数据（或你自己的左/右声道测量）拟合到所选目标曲线，提供目标曲线编辑器和个人目标曲线库。",
+          "实验性功能：播放 DST 压缩的 DSDIFF (.dff) 文件和 SACD ISO 镜像（立体声）。",
+          "睡眠与关机时更加可靠：唤醒后不再误报卡死；在 Windows 上，关机时设置一定会被保存。"
+        ],
+        "de": [
+          "Neue 5.0-Oberfläche (Beta): übersichtlicheres Layout, größeres Cover in „Läuft gerade“, schärfere kleine Cover und optionale Online-Coversuche. Die bisherige Oberfläche bleibt in den Einstellungen wählbar.",
+          "Kopfhörerkorrektur nach Ihrem Geschmack: passt die Messung Ihres Kopfhörers (oder Ihre eigene Links/Rechts-Messung) an die gewählte Zielkurve an – mit Zielkurven-Editor und eigener Zielkurven-Bibliothek.",
+          "Experimentell: Wiedergabe von DST-komprimierten DSDIFF-Dateien (.dff) und SACD-ISO-Abbildern (Stereo).",
+          "Zuverlässiger bei Ruhezustand und Herunterfahren: keine falschen Hänger-Meldungen nach dem Aufwachen, und unter Windows werden die Einstellungen beim Herunterfahren sicher gespeichert."
+        ],
+        "it": [
+          "Nuova interfaccia 5.0 (beta): un layout più pulito, copertina più grande in In riproduzione, copertine piccole più nitide e ricerca opzionale delle copertine online. L’interfaccia precedente resta selezionabile nelle Impostazioni.",
+          "Correzione delle cuffie secondo i tuoi gusti: adatta la misura delle tue cuffie (o la tua misura sinistra/destra) alla curva target scelta, con editor delle curve target e una tua libreria di curve.",
+          "Sperimentale: riproduzione di file DSDIFF (.dff) compressi DST e immagini ISO di SACD (stereo).",
+          "Più affidabile durante sospensione e spegnimento: nessuna falsa segnalazione di blocco al risveglio e, su Windows, le impostazioni vengono sempre salvate allo spegnimento."
+        ],
+        "nl": [
+          "Nieuwe 5.0-interface (bèta): een overzichtelijkere indeling, grotere albumhoes in Nu aan het spelen, scherpere kleine hoezen en optioneel online hoezen zoeken. De vorige interface blijft kiesbaar in Instellingen.",
+          "Koptelefooncorrectie naar jouw smaak: past de meting van je koptelefoon (of je eigen links/rechts-meting) aan op de gekozen doelcurve, met een doelcurve-editor en je eigen doelcurvebibliotheek.",
+          "Experimenteel: afspelen van DST-gecomprimeerde DSDIFF-bestanden (.dff) en SACD-ISO-images (stereo).",
+          "Betrouwbaarder rond slaapstand en afsluiten: geen valse vastloopmeldingen na het ontwaken, en op Windows worden je instellingen bij het afsluiten altijd opgeslagen."
+        ],
+        "pl": [
+          "Nowy interfejs 5.0 (beta): przejrzystszy układ, większa okładka w widoku Teraz odtwarzane, ostrzejsze małe okładki i opcjonalne wyszukiwanie okładek online. Poprzedni interfejs nadal można wybrać w Ustawieniach.",
+          "Korekcja słuchawek według Twojego gustu: dopasowuje pomiar słuchawek (lub Twój własny pomiar lewy/prawy) do wybranej krzywej docelowej, z edytorem krzywych docelowych i własną biblioteką krzywych.",
+          "Eksperymentalnie: odtwarzanie plików DSDIFF (.dff) skompresowanych DST oraz obrazów ISO płyt SACD (stereo).",
+          "Większa niezawodność przy uśpieniu i wyłączaniu: brak fałszywych zgłoszeń zawieszenia po wybudzeniu, a w Windows ustawienia zawsze zapisują się przy wyłączaniu komputera."
+        ],
+        "ru": [
+          "Новый интерфейс 5.0 (бета): более понятная компоновка, крупная обложка в разделе «Сейчас играет», более чёткие маленькие обложки и поиск обложек в интернете по желанию. Прежний интерфейс по-прежнему можно выбрать в Настройках.",
+          "Коррекция наушников по вашему вкусу: подгоняет измерение ваших наушников (или ваше собственное измерение левого/правого канала) к выбранной целевой кривой, с редактором целевых кривых и собственной библиотекой кривых.",
+          "Экспериментально: воспроизведение файлов DSDIFF (.dff) со сжатием DST и образов SACD ISO (стерео).",
+          "Надёжнее при сне и выключении: после пробуждения больше нет ложных сообщений о зависании, а в Windows настройки всегда сохраняются при выключении компьютера."
+        ],
+        "pt": [
+          "Nova interface 5.0 (beta): um layout mais limpo, capa maior em A tocar, capas pequenas mais nítidas e pesquisa opcional de capas online. A interface anterior continua disponível nas Definições.",
+          "Correção de auscultadores ao seu gosto: ajusta a medição dos seus auscultadores (ou a sua própria medição esquerda/direita) à curva-alvo escolhida, com editor de curvas-alvo e a sua própria biblioteca de curvas.",
+          "Experimental: reprodução de ficheiros DSDIFF (.dff) comprimidos em DST e imagens ISO de SACD (estéreo).",
+          "Mais fiável na suspensão e no encerramento: sem falsos avisos de bloqueio ao acordar e, no Windows, as definições são sempre guardadas ao desligar o computador."
+        ],
+        "ro": [
+          "Interfață nouă 5.0 (beta): un aspect mai aerisit, copertă mai mare în Se redă acum, coperți mici mai clare și căutare opțională a coperților online. Interfața anterioară poate fi aleasă în continuare din Setări.",
+          "Corecție pentru căști după gustul tău: potrivește măsurătoarea căștilor (sau propria ta măsurătoare stânga/dreapta) la curba țintă aleasă, cu editor de curbe țintă și propria bibliotecă de curbe.",
+          "Experimental: redarea fișierelor DSDIFF (.dff) comprimate DST și a imaginilor ISO SACD (stereo).",
+          "Mai fiabil la repaus și oprire: fără semnalări false de blocare după trezire, iar pe Windows setările se salvează sigur la oprirea calculatorului."
+        ],
+        "el": [
+          "Νέα διεπαφή 5.0 (beta): πιο καθαρή διάταξη, μεγαλύτερο εξώφυλλο στην Αναπαραγωγή τώρα, πιο ευκρινή μικρά εξώφυλλα και προαιρετική αναζήτηση εξωφύλλων στο διαδίκτυο. Η προηγούμενη διεπαφή παραμένει επιλέξιμη στις Ρυθμίσεις.",
+          "Διόρθωση ακουστικών στα μέτρα σας: προσαρμόζει τη μέτρηση των ακουστικών σας (ή τη δική σας μέτρηση αριστερού/δεξιού) στην καμπύλη στόχου που επιλέγετε, με επεξεργαστή καμπυλών στόχου και δική σας βιβλιοθήκη καμπυλών.",
+          "Πειραματικό: αναπαραγωγή αρχείων DSDIFF (.dff) με συμπίεση DST και ειδώλων ISO SACD (στερεοφωνικά).",
+          "Πιο αξιόπιστη λειτουργία σε αναστολή και τερματισμό: καμία ψευδής αναφορά κολλήματος μετά την αφύπνιση, και στα Windows οι ρυθμίσεις αποθηκεύονται πάντα κατά τον τερματισμό."
+        ],
+        "tr": [
+          "Yeni 5.0 arayüzü (beta): daha sade bir düzen, Şimdi çalıyor görünümünde daha büyük kapak, daha net küçük kapaklar ve isteğe bağlı çevrimiçi kapak arama. Önceki arayüz Ayarlar'dan hâlâ seçilebilir.",
+          "Zevkinize göre kulaklık düzeltmesi: kulaklığınızın ölçümünü (veya kendi sol/sağ ölçümünüzü) seçtiğiniz hedef eğriye uyarlar; hedef eğri düzenleyicisi ve kendi hedef eğri kitaplığınızla.",
+          "Deneysel: DST ile sıkıştırılmış DSDIFF (.dff) dosyalarının ve SACD ISO kalıplarının (stereo) çalınması.",
+          "Uyku ve kapanma sırasında daha güvenilir: uyandıktan sonra yanlış donma bildirimi yok, Windows'ta ise ayarlar bilgisayar kapanırken her zaman kaydedilir."
+        ],
+        "fi": [
+          "Uusi 5.0-käyttöliittymä (beta): selkeämpi asettelu, suurempi kansikuva Nyt soi -näkymässä, terävämmät pienet kansikuvat ja valinnainen kansikuvahaku verkosta. Aiemman käyttöliittymän voi yhä valita Asetuksista.",
+          "Kuulokekorjaus makusi mukaan: sovittaa kuulokkeidesi mittauksen (tai oman vasen/oikea-mittauksesi) valitsemaasi tavoitekäyrään, tavoitekäyrien muokkaimella ja omalla tavoitekäyräkirjastolla.",
+          "Kokeellinen: DST-pakattujen DSDIFF-tiedostojen (.dff) ja SACD ISO -levykuvien (stereo) toisto.",
+          "Luotettavampi lepotilan ja sammutuksen yhteydessä: ei vääriä jumiutumisilmoituksia herätessä, ja Windowsissa asetukset tallentuvat aina tietokonetta sammutettaessa."
+        ],
+        "da": [
+          "Ny 5.0-brugerflade (beta): et mere overskueligt layout, større albumcover i Spiller nu, skarpere små covers og valgfri onlinesøgning efter covers. Den tidligere brugerflade kan stadig vælges under Indstillinger.",
+          "Hovedtelefonkorrektion efter din smag: tilpasser målingen af dine hovedtelefoner (eller din egen venstre/højre-måling) til den valgte målkurve, med målkurveeditor og dit eget målkurvebibliotek.",
+          "Eksperimentelt: afspilning af DST-komprimerede DSDIFF-filer (.dff) og SACD ISO-billeder (stereo).",
+          "Mere pålidelig ved dvale og nedlukning: ingen falske fejlmeldinger om hængning efter opvågning, og på Windows gemmes indstillingerne altid, når computeren lukker ned."
+        ],
+        "nb": [
+          "Nytt 5.0-grensesnitt (beta): ryddigere oppsett, større albumomslag i Spilles nå, skarpere små omslag og valgfritt omslagssøk på nett. Det forrige grensesnittet kan fortsatt velges i Innstillinger.",
+          "Hodetelefonkorreksjon etter din smak: tilpasser målingen av hodetelefonene dine (eller din egen venstre/høyre-måling) til målkurven du velger, med målkurveredigering og ditt eget målkurvebibliotek.",
+          "Eksperimentelt: avspilling av DST-komprimerte DSDIFF-filer (.dff) og SACD ISO-bilder (stereo).",
+          "Mer pålitelig ved hvilemodus og avslutning: ingen falske meldinger om heng etter oppvåkning, og på Windows lagres innstillingene alltid når datamaskinen slås av."
+        ],
+        "sv": [
+          "Nytt 5.0-gränssnitt (beta): en renare layout, större skivomslag i Spelas nu, skarpare små omslag och valfri omslagssökning online. Det tidigare gränssnittet kan fortfarande väljas i Inställningar.",
+          "Hörlurskorrigering efter din smak: anpassar mätningen av dina hörlurar (eller din egen vänster/höger-mätning) till den målkurva du väljer, med målkurveredigerare och ditt eget målkurvebibliotek.",
+          "Experimentellt: uppspelning av DST-komprimerade DSDIFF-filer (.dff) och SACD ISO-avbilder (stereo).",
+          "Pålitligare vid viloläge och avstängning: inga falska rapporter om låsning efter uppvaknande, och i Windows sparas inställningarna alltid när datorn stängs av."
+        ],
+        "he": [
+          "ממשק 5.0 חדש (בטא): פריסה נקייה יותר, עטיפה גדולה יותר בתצוגת 'מתנגן כעת', עטיפות קטנות חדות יותר וחיפוש עטיפות מקוון לפי בחירה. ניתן עדיין לבחור בממשק הקודם בהגדרות.",
+          "תיקון אוזניות לפי הטעם שלך: מתאים את מדידת האוזניות שלך (או מדידת שמאל/ימין משלך) לעקומת היעד שבחרת, עם עורך עקומות יעד וספריית עקומות יעד משלך.",
+          "ניסיוני: ניגון קובצי DSDIFF (.dff) דחוסים ב-DST ותמונות ISO של SACD (סטריאו).",
+          "אמינות גבוהה יותר סביב שינה וכיבוי: אין עוד דיווחי תקיעה שגויים לאחר התעוררות, וב-Windows ההגדרות נשמרות תמיד בעת כיבוי המחשב."
+        ],
+        "ja": [
+          "新しい 5.0 インターフェース（ベータ）：すっきりしたレイアウト、「再生中」の大きなカバー、小さなカバーの高精細化、オプションのオンラインカバー検索。従来のインターフェースも設定から引き続き選べます。",
+          "好みに合わせたヘッドホン補正：ヘッドホンの測定データ（またはご自身の左右の測定）を選んだターゲットカーブに合わせます。ターゲットカーブエディターと自分専用のカーブライブラリ付き。",
+          "実験的機能：DST 圧縮の DSDIFF (.dff) ファイルと SACD ISO イメージ（ステレオ）の再生。",
+          "スリープとシャットダウン時の信頼性向上：復帰後に誤ったフリーズ報告が出なくなり、Windows ではシャットダウン時に設定が確実に保存されます。"
+        ],
+        "ko": [
+          "새로운 5.0 인터페이스(베타): 더 깔끔한 레이아웃, '지금 재생 중'의 더 큰 커버, 더 선명한 작은 커버, 선택형 온라인 커버 검색. 이전 인터페이스도 설정에서 계속 선택할 수 있습니다.",
+          "취향에 맞춘 헤드폰 보정: 헤드폰 측정값(또는 직접 측정한 좌/우 데이터)을 선택한 타깃 커브에 맞춥니다. 타깃 커브 편집기와 나만의 타깃 커브 라이브러리를 제공합니다.",
+          "실험적 기능: DST 압축 DSDIFF(.dff) 파일과 SACD ISO 이미지(스테레오) 재생.",
+          "절전과 종료 시 더 안정적: 절전 해제 후 잘못된 멈춤 보고가 없으며, Windows에서는 컴퓨터 종료 시 설정이 항상 저장됩니다."
+        ],
+        "cs": [
+          "Nové rozhraní 5.0 (beta): přehlednější rozvržení, větší obal v zobrazení Právě hraje, ostřejší malé obaly a volitelné vyhledávání obalů online. Předchozí rozhraní lze stále zvolit v Nastavení.",
+          "Korekce sluchátek podle vašeho vkusu: přizpůsobí měření vašich sluchátek (nebo vlastní měření levého/pravého kanálu) zvolené cílové křivce, s editorem cílových křivek a vlastní knihovnou křivek.",
+          "Experimentálně: přehrávání souborů DSDIFF (.dff) komprimovaných DST a obrazů SACD ISO (stereo).",
+          "Spolehlivější při spánku a vypínání: po probuzení žádná falešná hlášení o zamrznutí a ve Windows se nastavení při vypnutí počítače vždy uloží."
+        ],
+        "uk": [
+          "Новий інтерфейс 5.0 (бета): зрозуміліше компонування, більша обкладинка в розділі «Зараз грає», чіткіші маленькі обкладинки та пошук обкладинок в інтернеті за бажанням. Попередній інтерфейс і надалі можна вибрати в Налаштуваннях.",
+          "Корекція навушників на ваш смак: підганяє вимірювання ваших навушників (або власне вимірювання лівого/правого каналу) під обрану цільову криву, з редактором цільових кривих і власною бібліотекою кривих.",
+          "Експериментально: відтворення файлів DSDIFF (.dff) зі стисненням DST та образів SACD ISO (стерео).",
+          "Надійніше під час сну й вимкнення: після пробудження більше немає хибних повідомлень про зависання, а у Windows налаштування завжди зберігаються під час вимкнення комп'ютера."
+        ]
+      }
+    },
+    {
       "version": "4.0.2",
       "date": "2026-12-03",
       "notes": {

@@ -1,3 +1,26 @@
+### Újdonságok (5.0.0)
+
+**Letöltés (5.0.0):**
+- Windows 11: [Aqulify-Setup-5.0.0.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.0/Aqulify-Setup-5.0.0.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.0/Aqulify-Setup-5.0.0.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.0.0-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.0/Aqulify-5.0.0-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.0/Aqulify-5.0.0-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.0.0.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.0/Aqulify-Linux-5.0.0.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.0/Aqulify-Linux-5.0.0.tar.gz.sha256))
+- Fedora: [aqulify-5.0.0-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.0/aqulify-5.0.0-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.0.0-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.0/aqulify_5.0.0-1_amd64.deb) · Arch: [aqulify-5.0.0-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.0/aqulify-5.0.0-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.0.0-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.0/aqulify_5.0.0-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.0/aqulify_5.0.0-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-távirányító (Android 8+, változatlan): [Aqulify-Remote-1.6.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-Remote-1.6.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v3.1.0/Aqulify-Remote-1.6.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+- **Új, 5.0-s kezelőfelület (béta):** teljesen újraírt, letisztultabb felület, az alkalmazás alapból ezzel indul. Benne van a DSP-lánc inspektorral, interaktív EQ-grafikon élő spektrummal, 3D vízesés, zenetár, rádió, eszközök (AutoEq-kereső, importálás, szobakorrekció, burn-in, automatikus profilváltó) és 10 téma. A régi felület a Beállítások / Általános fülön továbbra is választható (Windows, macOS, Linux).
+
+- **Most szól nézet:** nagyobb borító keskeny vezérlőoszloppal, a borító színeit követő háttér, és a kis felbontású borítók élesebb felskálázása. Kérésre online borítókeresés (MusicBrainz + Cover Art Archive), alapból kikapcsolva; videós forrásnál az „Előadó - Dal” címből is keres. Külső lejátszó (pl. böngésző) léptetésekor nem villan fel egy másik lap képe, és a csúszka az új dal megjelenéséig áll.
+
+- **Fejhallgató-korrekció saját célgörbéhez:** a fejhallgató mérését a választott célgörbéhez igazítja (PEQ-illesztés). Betölthető a saját bal/jobb mérésed is, választható mérőfej, közös vagy csatornánkénti korrekcióval. Új célgörbe-szerkesztő és saját célgörbe-tár.
+
+- **DST-tömörített DSDIFF (.dff) és SACD ISO lejátszás (kísérleti):** a DST-tömörített .dff fájlok és a SACD ISO-képfájlok sztereó területe lejátszható PCM-ként vagy DoP-pal (macOS-en PCM-ként), tekeréssel. A többcsatornás terület nincs megvalósítva; valódi lemezképpel még nem próbáltuk.
+
+- **Megbízhatóbb működés alvás és leállítás körül:** alvásból ébredve (Modern Standby is) nincs téves lefagyásjelzés, Windowson pedig a beállítások gépleállításkor biztosan lemezre kerülnek, és a rendszer szabályos leállításai nem okoznak téves hibajelentést.
+
+- **Fordítások:** a szobamérés angolul maradt feliratai lefordítva.
+
 ### Újdonságok (4.0.2)
 
 **Letöltés (4.0.2):**
