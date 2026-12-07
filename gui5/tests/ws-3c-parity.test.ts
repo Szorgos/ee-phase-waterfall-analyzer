@@ -275,6 +275,31 @@ describe("3c WS-egyezés és biztonság (valódi import_parser.js + régi HTML s
     expect(sentMessages).toContainEqual({ type: "set_module_convolver", val: 1 });
   });
 
+  it("4b. GraphicEQ import: a valódi reduceBands sávjai parametrikus EQ-ként mennek a motorba (L9459–9463)", async () => {
+    // Egyetlen +6 dB-es csúcs 1 kHz-en, körülötte 0 dB
+    const geq = "GraphicEQ: 20 0; 200 0; 500 0; 800 3; 1000 6; 1250 3; 2000 0; 5000 0; 20000 0\n";
+
+    const parsed = parseImportText(geq, sharedImportParser);
+
+    expect(parsed.bandsL.length).toBeGreaterThan(0);
+    expect(parsed.eqSplit).toBe(false);
+    const first = parsed.bandsL[0]!;
+    expect(first.type).toBe(1); // peaking
+    expect(first.freq).toBe(1000);
+    expect(first.gain).toBeCloseTo(6, 5);
+
+    const out = await applyImportedConfig(parsed, {
+      resetOtherModules: true,
+      kind: "import",
+      presetName: "GraphicEQ Teszt",
+    });
+    expect(out.ok).toBe(true);
+    const eqMsg = sentMessages.find((m) => m.type === "set_eq") as Record<string, unknown>;
+    const sent = eqMsg.bands as Array<{ freq: number; gain: number }>;
+    expect(sent.length).toBe(parsed.bandsL.length);
+    expect(sent[0]?.freq).toBe(1000);
+  });
+
   it("5. F-063 régi hiba elkerülése: kalibráció megmarad mikrofonváltáskor (valódi parseMicCalibration)", () => {
     const calTxt = "20 -1.2\n100 0.0\n1000 0.5\n10000 2.1\n20000 -0.8\n";
     const parsedCal = sharedImportParser.parseMicCalibration(calTxt, "umik1_90deg.txt");

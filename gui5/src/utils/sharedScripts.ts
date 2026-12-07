@@ -24,9 +24,17 @@ export interface SharedParsedConfig {
   delayRMs: number;
   convL: string | null;
   convR: string | null;
-  points: Array<{ freq: number; gain: number }>;
+  /** GraphicEQ pontok `[frekvencia Hz, erősítés dB]` párokként (import_parser.js: `config.points.push([f, g])`) */
+  points: Array<[number, number]>;
   skipped: Array<{ code: string; line?: number; detail?: string }>;
   format?: string;
+}
+
+/** Az import_parser.js `reduceBands` visszatérési értéke */
+export interface SharedReduceResult {
+  bands: SharedImportBand[];
+  peakErr: number;
+  rmsErr: number;
 }
 
 export interface SharedMicCalResult {
@@ -47,7 +55,7 @@ export interface AqulifyImportApi {
   parseCsvPoints?: (text: string) => SharedParsedConfig;
   parseMicCalibration: (text: string, fileName?: string) => SharedMicCalResult;
   detectMicCalAngle?: (text: string, fileName?: string) => number | null;
-  reduceBands: (points: Array<{ freq: number; gain: number }>, maxBands?: number) => SharedImportBand[];
+  reduceBands: (points: ReadonlyArray<readonly number[]>, maxBands?: number) => SharedReduceResult;
   exportApoConfig?: (opts: Record<string, unknown>) => string;
 }
 

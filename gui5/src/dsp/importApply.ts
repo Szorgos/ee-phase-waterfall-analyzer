@@ -88,9 +88,12 @@ export function parseImportText(
   let rawBandsL = Array.isArray(raw.bandsL) ? raw.bandsL : [];
   const rawBandsR = Array.isArray(raw.bandsR) ? raw.bandsR : [];
 
-  // GraphicEQ pontok automatikus redukciója max 10 parametrikus sávra (L12996–13001)
+  // GraphicEQ pontok automatikus redukciója max 10 parametrikus sávra (L12996–13001).
+  // A `reduceBands` objektumot ad vissza ({ bands, peakErr, rmsErr }), a sávok a `bands` mezőben vannak
+  // (a régi felület is így használja: gui_integrated_system.html L9461–9462).
   if (rawBandsL.length === 0 && Array.isArray(raw.points) && raw.points.length > 0) {
-    rawBandsL = api.reduceBands(raw.points, 10);
+    const reduced = api.reduceBands(raw.points, 10);
+    rawBandsL = Array.isArray(reduced?.bands) ? reduced.bands : [];
   }
 
   const bandsL = rawBandsL
