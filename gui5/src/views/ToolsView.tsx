@@ -59,7 +59,7 @@ function ToolsStage() {
     : t("tools.stateOff");
 
   return (
-    <div className="flex flex-col gap-4 max-w-5xl" data-testid="tools-workspace">
+    <div className="flex flex-col gap-4 w-full max-w-5xl mx-auto" data-testid="tools-workspace">
       <div className="flex flex-col gap-1">
         <div className="flex items-center gap-2">
           <Wrench size={16} className="text-accent" aria-hidden="true" />
