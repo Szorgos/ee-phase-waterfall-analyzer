@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   artistMatches,
   cleanChannel,
+  cleanAlbum,
   cleanTitle,
+  COVER_SMALL_PX,
   recordingCandidates,
   stripFeaturing,
   coverKey,
@@ -169,7 +171,7 @@ describe("online borítókeresés – folyamat (hálózat és kép helyettesítv
     const calls = fetchMock.mock.calls.length;
     expect(await searchCover(q)).toBeNull();
     expect(fetchMock.mock.calls.length).toBe(calls);
-    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v3") || "{}")[coverKey(q)].u).toBe("");
+    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v4") || "{}")[coverKey(q)].u).toBe("");
   });
 
   it("hálózati hibánál null, és nem tárolja hiányként (később újrapróbálja)", async () => {
@@ -178,7 +180,7 @@ describe("online borítókeresés – folyamat (hálózat és kép helyettesítv
     });
     const q = { artist: "Teszt Előadó", album: "Negyedik", title: "" };
     expect(await searchCover(q)).toBeNull();
-    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v3") || "{}")[coverKey(q)]).toBeUndefined();
+    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v4") || "{}")[coverKey(q)]).toBeUndefined();
   });
 
   it("videónál előbb a címből bontott előadóval keres, és ha az nem ad találatot, a csatornanévvel", async () => {
@@ -302,5 +304,88 @@ describe("online borítókeresés – válogatás, kalóz- és koncertkiadás ki
     };
     expect(pickReleaseGroups(json, "Kraftwerk", "Radio-Activity")).toEqual(["rg-studio"]);
     expect(pickReleaseGroups(json, "Kraftwerk", "Best of")).toEqual(["rg-comp", "rg-studio"]);
+  });
+});
+describe("albumnév tisztítása (cleanAlbum) és a keresési küszöb", () => {
+  it.each([
+    ["Midnight Café (New Extended Version)", "Midnight Café"],
+    ["Midnight Café (Extended Version)", "Midnight Café"],
+    ["Album (Deluxe Edition)", "Album"],
+    ["Album (DELUXE)", "Album"],
+    ["Album (Remastered)", "Album"],
+    ["Album (2011 Remaster)", "Album"],
+    ["Album (Expanded Edition)", "Album"],
+    ["Album (25th Anniversary Edition)", "Album"],
+    ["Album (Bonus Track Version)", "Album"],
+    ["Album (Special Edition)", "Album"],
+    ["Album (Collector's Edition)", "Album"],
+    ["Album [Remastered]", "Album"],
+    ["Album - 2011 Remaster", "Album"],
+  ])("%s -> %s", (input, want) => {
+    expect(cleanAlbum(input)).toBe(want);
+  });
+
+  it("ha semmi nem maradna, az eredeti név marad", () => {
+    expect(cleanAlbum("(Deluxe Edition)")).toBe("(Deluxe Edition)");
+  });
+
+  it("a küszöb 800 px", () => {
+    expect(COVER_SMALL_PX).toBe(800);
+  });
+});
+
+describe("online borítókeresés – Smokie, kiadástoldalékos albumnév", () => {
+  const OrigImage = globalThis.Image;
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    globalThis.Image = OrigImage;
+  });
+
+  it("az albumlekérdezés a tisztított névvel megy ki, és a CAA-URL-t adja", async () => {
+    localStorage.clear();
+    const caa = "https://coverartarchive.org/release-group/66a46575-b65d-3bb5-810a-6cbeb5af2e6d/front-1200";
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("release-group/?") && decodeURIComponent(url).includes('releasegroup:"Midnight Café" AND')) {
+        return new Response(
+          JSON.stringify({
+            "release-groups": [
+              {
+                id: "66a46575-b65d-3bb5-810a-6cbeb5af2e6d",
+                score: 100,
+                title: "Midnight Café",
+                "primary-type": "Album",
+                "artist-credit": [{ name: "Smokie" }],
+              },
+            ],
+          }),
+        );
+      }
+      return new Response(JSON.stringify({ "release-groups": [], recordings: [] }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    class FakeImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      set src(v: string) {
+        setTimeout(() => {
+          if (v === caa) {
+            this.naturalWidth = this.naturalHeight = 1200;
+            this.onload?.();
+          } else this.onerror?.();
+        }, 0);
+      }
+    }
+    vi.stubGlobal("Image", FakeImage);
+    const url = await searchCover({
+      artist: "Smokie",
+      album: "Midnight Café (New Extended Version)",
+      title: "I'll Meet You at Midnight",
+    });
+    expect(url).toBe(caa);
+    expect(decodeURIComponent(String(fetchMock.mock.calls[0][0]))).toContain(
+      'releasegroup:"Midnight Café" AND artist:"Smokie"',
+    );
   });
 });

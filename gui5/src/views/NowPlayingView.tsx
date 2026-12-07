@@ -55,7 +55,7 @@ function NowPlayingStage() {
 
   const localArt = mediaArtUrl || (media.artId ? artCache[media.artId] : null);
 
-  // Online borítókeresés (Beállítások → Általános, alapból KI): ha nincs helyi borító, vagy kisebb 500 px-nél,
+  // Online borítókeresés (Beállítások → Általános, alapból KI): ha nincs helyi borító, vagy kisebb 800 px-nél,
   // az előadó + album/cím alapján biztos találatot keres; ha nincs, a helyi kép marad.
   const coverOnline = useCoverOnlineEnabled();
   const coverQuery = { artist: media.artist, album: media.album, title: media.title };

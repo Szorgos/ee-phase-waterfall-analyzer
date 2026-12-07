@@ -11,7 +11,7 @@
 import { useSyncExternalStore } from "react";
 
 const STORAGE_ENABLED = "aq_cover_online";
-const STORAGE_CACHE = "aq_cover_cache_v3";
+const STORAGE_CACHE = "aq_cover_cache_v4";
 
 /** Kiadásváltozatot jelölő szavak (a felvétel ugyanaz, csak más kiadás). */
 const EDITION_WORDS =
@@ -25,7 +25,7 @@ const CACHE_MAX = 300;
 const HIT_TTL_MS = 90 * 24 * 3600 * 1000;
 const MISS_TTL_MS = 7 * 24 * 3600 * 1000;
 /** Ennél kisebb (rövidebb oldalú) helyi borító helyett keresünk jobbat. */
-export const COVER_SMALL_PX = 500;
+export const COVER_SMALL_PX = 800;
 
 /* ---------- Beállítás (localStorage, a felületen azonnal frissül) ---------- */
 
@@ -88,6 +88,20 @@ export function cleanTitle(s: string): string {
     .replace(/\s[|•]\s.*$/, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Albumkiadást jelölő szavak: „(New Extended Version)”, „(Deluxe)”, „(25th Anniversary Edition)” stb. */
+const ALBUM_EDITION_WORDS =
+  "extended|deluxe|remaster(?:ed)?|expanded|anniversary|bonus tracks?|special edition|collector['’]?s edition|edition";
+
+/** Az albumnév a kiadástoldalékok nélkül; ha semmi nem maradna, az eredeti név. */
+export function cleanAlbum(s: string): string {
+  const out = s
+    .replace(new RegExp(`\\s*[([][^)\\]]*\\b(${ALBUM_EDITION_WORDS})\\b[^)\\]]*[)\\]]`, "gi"), " ")
+    .replace(new RegExp(`\\s+[-–—]\\s+[^-–—]*\\b(${ALBUM_EDITION_WORDS})\\b[^-–—]*$`, "i"), " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return out || s.trim();
 }
 
 /** Lucene-lekérdezésbe idézőjelek közé tehető szöveg. */
@@ -164,7 +178,7 @@ export function pickReleaseGroups(json: unknown, artist: string, album = ""): st
     if (!artistMatches(artist, creditText(rg["artist-credit"]))) continue;
     // Válogatás csak akkor jó, ha pontosan azt az albumot keressük.
     const compilation = (rg["secondary-types"] ?? []).some((s) => s.toLowerCase() === "compilation");
-    if (compilation && (!album || normalizeName(album) !== normalizeName(rg.title ?? ""))) continue;
+    if (compilation && (!album || normalizeName(cleanAlbum(album)) !== normalizeName(cleanAlbum(rg.title ?? "")))) continue;
     if (!out.includes(rg.id)) out.push(rg.id);
     if (out.length >= 3) break;
   }
@@ -395,7 +409,7 @@ const inflight = new Map<string, Promise<string | null>>();
  */
 export function searchCover(q: CoverQuery): Promise<string | null> {
   const artist = q.artist.trim();
-  const album = q.album.trim();
+  const album = cleanAlbum(q.album);
   const title = cleanTitle(q.title);
   if (!artist || (!album && !title)) return Promise.resolve(null);
   const key = coverKey(q);
