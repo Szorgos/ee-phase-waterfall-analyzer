@@ -52,6 +52,11 @@ struct DsdFileInfo {
     uint64_t dataBytes = 0;           // a mintaadat-blokk mérete bájtban (pad-dal együtt)
     uint64_t metadataOffset = 0;      // DSF [2.1]: az ID3v2 blokk helye (0 ha nincs)
     uint64_t metadataMaxBytes = 0;    // metadataOffset és fájlvég közötti bájtmennyiség
+    bool isDst = false;               // DSDIFF [3.5]: DST-tömörített adatfolyam
+    uint32_t dstFrameCount = 0;       // DSDIFF [3.5.1]: FRTE keretszám
+    uint32_t dstFrameRate = 0;        // DSDIFF [3.5.1]: FRTE keretráta (jellemzően 75 Hz)
+    uint64_t dstIndexOffset = 0;      // DSDIFF [3.6]: opcionális DSTI keretindex adat-offsetje (0 ha nincs)
+    uint64_t dstIndexBytes = 0;       // DSDIFF [3.6]: opcionális DSTI keretindex mérete bájtban
 };
 
 /** Fájlszelet olvasására szolgáló függvénymutató (tetszőleges I/O réteg fölött). */
@@ -269,7 +274,7 @@ inline bool parseDsfHeader(ReadAtFn readAt, void* ctx, uint64_t fileSize, DsdFil
 /**
  * Philips DSDIFF (.dff) fejlécének értelmezése. Minden szám big-endian, a chunkok
  * hossza fájlpozícióban páros bájtra igazított [DFF Section 2.1].
- * Csak a tömörítetlen 'DSD ' támogatott; 'DST ' tömörítésre érthető hibát ad.
+ * Mind a tömörítetlen 'DSD ', mind a DST-tömörített 'DST ' (FRTE/DSTF/DSTI) támogatott.
  */
 inline bool parseDsdiffHeader(ReadAtFn readAt, void* ctx, uint64_t fileSize, DsdFileInfo& out, std::string& error) {
     if (!readAt || fileSize < 16) {
@@ -290,12 +295,14 @@ inline bool parseDsdiffHeader(ReadAtFn readAt, void* ctx, uint64_t fileSize, Dsd
     const uint64_t frmDataSize = readBe64(frm + 4);
     const uint64_t formEnd = std::min<uint64_t>(fileSize, (frmDataSize > fileSize ? fileSize : 12 + frmDataSize));
 
-    bool hasProp = false, hasRate = false, hasCh = false, hasCmpr = false, hasData = false;
+    bool hasProp = false, hasRate = false, hasCh = false, hasCmpr = false, hasData = false, hasFrte = false;
     uint32_t sampleRate = 0;
     uint16_t numChannels = 0;
     bool isDst = false;
     std::string cmprId;
     uint64_t dataOffset = 0, dataBytes = 0;
+    uint32_t dstFrameCount = 0, dstFrameRate = 0;
+    uint64_t dstIndexOffset = 0, dstIndexBytes = 0;
 
     // Alchunkok bejárása FRM8-on belül (offset 16-tól formEnd-ig)
     uint64_t pos = 16;
@@ -356,25 +363,89 @@ inline bool parseDsdiffHeader(ReadAtFn readAt, void* ctx, uint64_t fileSize, Dsd
                 dataBytes = ckSize;
             }
         } else if (tagEq(chHdr, "DST ")) {
-            // [DFF Section 3.5] DST Sound Data Chunk (veszteségmentes DST tömörítés)
+            // [DFF Section 3.5] DST Sound Data Chunk (FRTE + DSTF + opcionális DSTC alchunkok)
             isDst = true;
+            if (!hasData) {
+                hasData = true;
+                dataOffset = ckDataOff;
+                dataBytes = ckSize;
+                uint64_t dpos = ckDataOff;
+                const uint64_t dstEnd = ckDataOff + ckSize;
+                while (dpos + 12 <= dstEnd) {
+                    uint8_t subHdr[12]{};
+                    if (!readAt(ctx, dpos, subHdr, sizeof(subHdr))) break;
+                    const uint64_t subSize = readBe64(subHdr + 4);
+                    const uint64_t subOff = dpos + 12;
+                    if (subSize > dstEnd - subOff) break;
+                    const uint64_t subNext = subOff + subSize + (subSize & 1ULL);
+                    if (tagEq(subHdr, "FRTE") && subSize >= 6) {
+                        // [DFF Section 3.5.1] DST Frame Information Chunk: uint32 BE numFrames, uint16 BE frameRate
+                        uint8_t fbuf[6]{};
+                        if (readAt(ctx, subOff, fbuf, sizeof(fbuf))) {
+                            dstFrameCount = readBe32(fbuf);
+                            dstFrameRate = readBe16(fbuf + 4);
+                            hasFrte = true;
+                        }
+                        break;
+                    }
+                    if (subNext <= dpos) break;
+                    dpos = subNext;
+                }
+            }
+        } else if (tagEq(chHdr, "DSTI")) {
+            // [DFF Section 3.6] DST Sound Index Chunk (opcionális, keretenként 12 bájt: uint64 BE offset + uint32 BE length)
+            if (dstIndexOffset == 0 && ckSize >= 12) {
+                dstIndexOffset = ckDataOff;
+                dstIndexBytes = ckSize;
+            }
         }
 
         if (ckNext <= pos) break;
         pos = ckNext;
     }
 
-    if (isDst) {
-        error = "A DST-tömörített DSDIFF (.dff) fájlok nem támogatottak (csak tömörítetlen DSDIFF játszható le).";
-        return false;
-    }
     if (!hasProp || !hasRate || !hasCh) {
         error = "Hiányos DSDIFF fejléc (hiányzó PROP/FS/CHNL tulajdonságok).";
         return false;
     }
-    if (hasCmpr && cmprId != "DSD ") {
+    if (hasCmpr && cmprId != "DSD " && cmprId != "DST ") {
         error = "Nem támogatott tömörítés a DSDIFF fájlban: '" + cmprId + "'.";
         return false;
+    }
+    if (isDst) {
+        if (!hasData || dataBytes < 18 || !hasFrte || dstFrameCount == 0 || dstFrameRate == 0) {
+            error = "Hiányos vagy érvénytelen DST adatblokk (FRTE) a DSDIFF fájlban.";
+            return false;
+        }
+        if (numChannels == 0 || numChannels > 6) {
+            error = "Érvénytelen csatornaszám a DST DSDIFF fájlban (1–6 támogatott).";
+            return false;
+        }
+        uint32_t pcmRate = 0, dopRate = 0;
+        if (!resolveDsdRates(sampleRate, pcmRate, dopRate) ||
+            (sampleRate % (static_cast<uint32_t>(dstFrameRate) * 8u)) != 0) {
+            error = "Nem támogatott DSD mintavételi vagy keretfrekvencia a DST DSDIFF fájlban.";
+            return false;
+        }
+        const uint64_t samplesPerFrame = static_cast<uint64_t>(sampleRate / dstFrameRate);
+        out = {};
+        out.container = ContainerType::Dsdiff;
+        out.dsdSampleRate = sampleRate;
+        out.pcmSampleRate = pcmRate;
+        out.dopSampleRate = dopRate;
+        out.channels = numChannels;
+        out.bitsPerSample = 8;
+        out.blockSizePerChannel = 1;
+        out.lsbFirst = false;
+        out.sampleCount = static_cast<uint64_t>(dstFrameCount) * samplesPerFrame;
+        out.dataOffset = dataOffset;
+        out.dataBytes = dataBytes;
+        out.isDst = true;
+        out.dstFrameCount = dstFrameCount;
+        out.dstFrameRate = dstFrameRate;
+        out.dstIndexOffset = dstIndexOffset;
+        out.dstIndexBytes = dstIndexBytes;
+        return true;
     }
     if (!hasData || dataBytes == 0) {
         error = "Hiányzó vagy üres DSD adatblokk a DSDIFF fájlban.";
@@ -895,8 +966,8 @@ public:
 };
 
 /**
- * DSD (.dsf / .dff) fájl megnyitása nyers DSD bájt-olvasásra (DoP-csomagoláshoz).
- * Hibás, csonka vagy DST-tömörített fájl esetén nullptr-t ad vissza és kitölti az `error`-t.
+ * DSD (.dsf / .dff, beleértve a DST-tömörített .dff-et) fájl megnyitása nyers DSD bájt-olvasásra (DoP-csomagoláshoz).
+ * Hibás vagy csonka fájl esetén nullptr-t ad vissza és kitölti az `error`-t.
  */
 std::unique_ptr<DsdRawSource> openDsdRawFile(const std::string& path, std::string* error = nullptr);
 

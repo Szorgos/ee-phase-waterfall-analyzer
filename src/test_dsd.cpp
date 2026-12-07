@@ -1,11 +1,13 @@
 /**
  * @file test_dsd.cpp
  * @brief DSD (.dsf / .dff) fejléc-értelmező, Kaiser-FIR átalakító, ID3v2 címke, tekerés,
- *        DST-elutasítás és DoP 1.1 csomagoló/kibontó önellenőrző teszt.
+ *        DST-dekóder (uncoded + aritmetikai + DSTI + hibás keret) és DoP 1.1 csomagoló/kibontó teszt.
  */
 #include "audio_decoder.hpp"
 #include "dsd.hpp"
+#include "dst_decoder.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -243,6 +245,216 @@ bool writeDsdiffFile(const fs::path& p, uint32_t dsdRate, uint32_t channels,
     return f.good();
 }
 
+/** Philips DSDIFF v1.5 DST-tömörített fájl összeállítása kész DSTF keretpuffer-listából. */
+bool writeDstDsdiffFile(const fs::path& p, uint32_t dsdRate, uint32_t channels, uint16_t frameRate,
+                        const std::vector<std::vector<uint8_t>>& dstFrames, bool withDsti, bool withDstc) {
+    std::vector<uint8_t> propSub;
+    writeFourCC(propSub, "FS  ");
+    writeBe64(propSub, 4);
+    writeBe32(propSub, dsdRate);
+
+    writeFourCC(propSub, "CHNL");
+    writeBe64(propSub, 2 + static_cast<uint64_t>(channels) * 4);
+    writeBe16(propSub, static_cast<uint16_t>(channels));
+    for (uint32_t c = 0; c < channels; ++c) writeFourCC(propSub, c == 0 ? "SLFT" : "SRGT");
+
+    const std::string cmprName = "DST Encoded";
+    const uint64_t cmprSize = 4 + 1 + cmprName.size();
+    writeFourCC(propSub, "CMPR");
+    writeBe64(propSub, cmprSize);
+    writeFourCC(propSub, "DST ");
+    propSub.push_back(static_cast<uint8_t>(cmprName.size()));
+    propSub.insert(propSub.end(), cmprName.begin(), cmprName.end());
+    if (cmprSize & 1ULL) propSub.push_back(0);
+
+    std::vector<uint8_t> fverChunk;
+    writeFourCC(fverChunk, "FVER");
+    writeBe64(fverChunk, 4);
+    writeBe32(fverChunk, 0x01050000u);
+
+    std::vector<uint8_t> propChunk;
+    writeFourCC(propChunk, "PROP");
+    writeBe64(propChunk, 4 + propSub.size());
+    writeFourCC(propChunk, "SND ");
+    propChunk.insert(propChunk.end(), propSub.begin(), propSub.end());
+
+    // DST chunk belseje: FRTE + DSTF (+ opcionális DSTC)
+    std::vector<uint8_t> dstInner;
+    writeFourCC(dstInner, "FRTE");
+    writeBe64(dstInner, 6);
+    writeBe32(dstInner, static_cast<uint32_t>(dstFrames.size()));
+    writeBe16(dstInner, frameRate);
+
+    std::vector<std::pair<uint64_t, uint32_t>> relIndex;
+    relIndex.reserve(dstFrames.size());
+    for (const auto& fr : dstFrames) {
+        writeFourCC(dstInner, "DSTF");
+        writeBe64(dstInner, fr.size());
+        const uint64_t relPayloadOff = dstInner.size();
+        dstInner.insert(dstInner.end(), fr.begin(), fr.end());
+        if (fr.size() & 1u) dstInner.push_back(0);
+        relIndex.push_back({relPayloadOff, static_cast<uint32_t>(fr.size())});
+        if (withDstc) {
+            // Opcionális CRC alchunk, a dekódernek át kell ugrania
+            writeFourCC(dstInner, "DSTC");
+            writeBe64(dstInner, 4);
+            writeBe32(dstInner, 0x12345678u);
+        }
+    }
+
+    std::vector<uint8_t> dstChunk;
+    writeFourCC(dstChunk, "DST ");
+    writeBe64(dstChunk, dstInner.size());
+    dstChunk.insert(dstChunk.end(), dstInner.begin(), dstInner.end());
+    if (dstInner.size() & 1u) dstChunk.push_back(0);
+
+    // Abszolút offset, ahol a DST chunk adatrésze kezdődik a fájlban:
+    // FRM8 (16) + FVER + PROP + DST header (12)
+    const uint64_t dstDataAbsOff = 16ULL + fverChunk.size() + propChunk.size() + 12ULL;
+
+    std::vector<uint8_t> dstiChunk;
+    if (withDsti) {
+        writeFourCC(dstiChunk, "DSTI");
+        writeBe64(dstiChunk, static_cast<uint64_t>(relIndex.size()) * 12ULL);
+        for (const auto& e : relIndex) {
+            writeBe64(dstiChunk, dstDataAbsOff + e.first);
+            writeBe32(dstiChunk, e.second);
+        }
+    }
+
+    std::vector<uint8_t> out;
+    writeFourCC(out, "FRM8");
+    writeBe64(out, 4 + fverChunk.size() + propChunk.size() + dstChunk.size() + dstiChunk.size());
+    writeFourCC(out, "DSD ");
+    out.insert(out.end(), fverChunk.begin(), fverChunk.end());
+    out.insert(out.end(), propChunk.begin(), propChunk.end());
+    out.insert(out.end(), dstChunk.begin(), dstChunk.end());
+    out.insert(out.end(), dstiChunk.begin(), dstiChunk.end());
+
+    std::ofstream f(p, std::ios::binary);
+    f.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    return f.good();
+}
+
+/**
+ * Minimális szintetikus DSTCoded=1 (aritmetikailag kódolt) keret előállító az aritmetikai
+ * dekóder önellenőrzéséhez (ISO/IEC 14496-3 Subpart 10).
+ */
+std::vector<uint8_t> encodeSyntheticDstFrame(const uint8_t* interleavedMsb, size_t bytesPerCh, uint32_t channels) {
+    std::vector<uint8_t> bits;
+    bits.reserve(bytesPerCh * channels * 9);
+    auto pushBit = [&](uint32_t b) { bits.push_back(static_cast<uint8_t>(b & 1u)); };
+    auto pushBits = [&](uint32_t v, int n) {
+        for (int i = n - 1; i >= 0; --i) pushBit((v >> i) & 1u);
+    };
+
+    // DSTCoded=1, SameSeg=1, SameSegAllCh=1, EndOfChSeg=1, SameMap=1, AllChSame=1
+    pushBit(1);
+    pushBit(1);
+    pushBit(1);
+    pushBit(1);
+    pushBit(1);
+    pushBit(1);
+    // HalfProb: minden csatornán 1 (az első filterLen mintán prob=128)
+    for (uint32_t c = 0; c < channels; ++c) pushBit(1);
+
+    // Filter Coef Set (1 elem, length=4, uncoded)
+    const int fCoeff[4] = {64, -32, 16, -8};
+    pushBits(4 - 1, 7);
+    pushBit(0);
+    for (int c : fCoeff) pushBits(static_cast<uint32_t>(c) & 0x1FFu, 9);
+
+    // Probability Table (1 elem, length=4, uncoded, offset=1)
+    const int pCoeff[4] = {100, 80, 60, 40};
+    pushBits(4 - 1, 6);
+    pushBit(0);
+    for (int p : pCoeff) pushBits(static_cast<uint32_t>(p - 1) & 0x7Fu, 7);
+
+    // Arithmetic Coded Data start bit = 0
+    pushBit(0);
+
+    // Aritmetikai kódoló (a dekóder ac_get pontos inverze, carry-propagálással)
+    const size_t acStartBit = bits.size();
+    uint32_t A = 4095u;
+    uint32_t C = 0u;
+    auto emitAcBit = [&](uint32_t bit, uint32_t carry) {
+        if (carry) {
+            size_t idx = bits.size();
+            while (idx > acStartBit) {
+                --idx;
+                if (bits[idx] == 0) {
+                    bits[idx] = 1;
+                    break;
+                }
+                bits[idx] = 0;
+            }
+        }
+        bits.push_back(static_cast<uint8_t>(bit & 1u));
+    };
+    auto acPut = [&](int prob, int residual) {
+        const uint32_t k = (A >> 8) | ((A >> 7) & 1u);
+        const uint32_t q = k * static_cast<uint32_t>(prob);
+        const uint32_t a_q = A - q;
+        if (residual) {
+            A = a_q;
+        } else {
+            C += a_q;
+            A = q;
+        }
+        while (A < 2048u) {
+            A <<= 1;
+            const uint32_t carry = C >> 12;
+            const uint32_t outBit = (C >> 11) & 1u;
+            emitAcBit(outBit, carry);
+            C = (C & 0x7FFu) << 1;
+        }
+    };
+
+    // dst_x_bit (0)
+    const uint8_t xProb = static_cast<uint8_t>((dsd::reverseBits8(static_cast<uint8_t>(fCoeff[0] & 127)) >> 1) + 1);
+    acPut(xProb, 0);
+
+    std::vector<uint64_t> statusLo(channels, 0xAAAAAAAAAAAAAAAAULL);
+    const size_t samplesPerFrame = bytesPerCh * 8u;
+    for (size_t i = 0; i < samplesPerFrame; ++i) {
+        const size_t byteBase = (i >> 3) * channels;
+        const unsigned bitShift = 7u - static_cast<unsigned>(i & 7u);
+        for (uint32_t ch = 0; ch < channels; ++ch) {
+            const uint64_t s0 = statusLo[ch];
+            int predict = 0;
+            for (int l = 0; l < 4; ++l) {
+                predict += (static_cast<int>((s0 >> l) & 1u) * 2 - 1) * fCoeff[l];
+            }
+            const int16_t pred16 = static_cast<int16_t>(predict);
+            int prob = 128;
+            if (i >= 4u) {
+                const unsigned absP = static_cast<unsigned>(pred16 < 0 ? -static_cast<int>(pred16) : static_cast<int>(pred16));
+                const unsigned idx = std::min<unsigned>(absP >> 3, 3u);
+                prob = pCoeff[idx];
+            }
+            const int v = (interleavedMsb[byteBase + ch] >> bitShift) & 1;
+            const int residual = ((static_cast<int>(pred16) >> 15) ^ v) & 1;
+            acPut(prob, residual);
+            statusLo[ch] = (s0 << 1) | static_cast<uint64_t>(v);
+        }
+    }
+
+    // Maradék 12 bit kiürítése carry-vel + 16 db záró 0 bit
+    for (int i = 0; i < 12; ++i) {
+        const uint32_t carry = C >> 12;
+        const uint32_t outBit = (C >> 11) & 1u;
+        emitAcBit(outBit, carry);
+        C = (C & 0x7FFu) << 1;
+    }
+    for (int i = 0; i < 16; ++i) pushBit(0);
+
+    std::vector<uint8_t> out((bits.size() + 7u) / 8u, 0);
+    for (size_t i = 0; i < bits.size(); ++i) {
+        if (bits[i]) out[i >> 3] |= static_cast<uint8_t>(1u << (7u - (i & 7u)));
+    }
+    return out;
+}
+
 /** FIR frekvenciaátvitel |H(f)| mérése dB-ben a szűrő tényleges együtthatóiból. */
 double measureFirMagnitudeDb(const std::vector<double>& h, double freqHz, double dsdRate) {
     double re = 0.0, im = 0.0;
@@ -453,13 +665,227 @@ int main() {
     verifyPcmDecoder(dsfPath, true, "DSF");
     verifyPcmDecoder(dffPath, false, "DFF");
 
-    // 4. DST-s DFF elutasítása érthető hibaüzenettel
+    // 4. DST-tömörített DFF tesztelése (uncoded DSTCoded=0, DSTI-vel és DSTI nélkül, DSTC-vel,
+    //    aritmetikai DSTCoded=1, tekerés, PCM + DoP bitazonosság, hibás keret -> csend, sebességmérés)
     {
-        std::string err;
-        auto dec = player::openDecoder(dstDffPath.string(), &err, false);
-        CHECK(dec == nullptr, "DST-tömörített DFF-et el kellett volna utasítani");
-        CHECK(err.find("DST") != std::string::npos, "DST DFF hibaüzenet nem tartalmazza a 'DST' okot: " + err);
-        std::cout << "[DST] elutasítási hibaüzenet: " << err << "\n";
+        // 4a. Hiányos DST (FRTE nélküli) DFF továbbra is érthető hibát ad
+        {
+            std::string err;
+            auto dec = player::openDecoder(dstDffPath.string(), &err, false);
+            CHECK(dec == nullptr, "FRTE nélküli hibás DST DFF-et el kellett volna utasítani");
+            CHECK(err.find("DST") != std::string::npos, "Hibás DST DFF hibaüzenet nem tartalmazza a 'DST' okot: " + err);
+            std::cout << "[DST] hiányos DST elutasítási hibaüzenet: " << err << "\n";
+        }
+
+        // 4b. Szintetikus DST-s DFF (DSTCoded=0, 37 teljes keret @ 75 Hz -> 37 * 4704 = 174 048 bájt/csat)
+        constexpr uint16_t kDstFrameRate = 75;
+        constexpr size_t kFrameBytesPerCh = kDsdRate / (kDstFrameRate * 8u); // 4704
+        constexpr size_t kNumDstFrames = kDsdBytesPerCh / kFrameBytesPerCh;  // 37
+        constexpr size_t kDstRawPerCh = kNumDstFrames * kFrameBytesPerCh;    // 174048
+        constexpr uint64_t kDstPcmFrames = (static_cast<uint64_t>(kDstRawPerCh) * 8ULL) / 32ULL;
+
+        std::vector<std::vector<uint8_t>> uncodedFrames(kNumDstFrames);
+        for (size_t f = 0; f < kNumDstFrames; ++f) {
+            auto& pkt = uncodedFrames[f];
+            pkt.resize(1 + kFrameBytesPerCh * kChannels);
+            pkt[0] = 0x00u; // DSTCoded = 0, reserved 7 bit = 0
+            for (size_t i = 0; i < kFrameBytesPerCh; ++i) {
+                const size_t srcIdx = f * kFrameBytesPerCh + i;
+                for (uint32_t c = 0; c < kChannels; ++c) {
+                    pkt[1 + i * kChannels + c] = dsdChannels[c][srcIdx];
+                }
+            }
+        }
+
+        const fs::path dstUncodedDstiPath = tmpDir / "sinus_dst_uncoded_dsti.dff";
+        const fs::path dstUncodedNoIdxPath = tmpDir / "sinus_dst_uncoded_noidx.dff";
+        CHECK(writeDstDsdiffFile(dstUncodedDstiPath, kDsdRate, kChannels, kDstFrameRate, uncodedFrames, true, true),
+              "DST uncoded (DSTI+DSTC) DFF írása sikertelen");
+        CHECK(writeDstDsdiffFile(dstUncodedNoIdxPath, kDsdRate, kChannels, kDstFrameRate, uncodedFrames, false, true),
+              "DST uncoded (DSTI nélkül) DFF írása sikertelen");
+
+        // Referencia: a tömörítetlen DFF pontosan ugyanerre a 37 keretre (174 048 bájt/csat)
+        std::vector<std::vector<uint8_t>> refCh(kChannels);
+        for (uint32_t c = 0; c < kChannels; ++c) {
+            refCh[c].assign(dsdChannels[c].begin(), dsdChannels[c].begin() + kDstRawPerCh);
+        }
+        const fs::path refDffPath = tmpDir / "sinus_ref_37fr.dff";
+        CHECK(writeDsdiffFile(refDffPath, kDsdRate, kChannels, refCh, false), "Referencia DFF írása sikertelen");
+
+        // Referencia PCM és DoP kiolvasása a tömörítetlen DFF-ből
+        std::vector<float> refPcm(kDstPcmFrames * kChannels, 0.0f);
+        {
+            std::string err;
+            auto dec = player::openDecoder(refDffPath.string(), &err, false);
+            CHECK(dec != nullptr, "Referencia DFF openDecoder sikertelen: " + err);
+            if (dec) {
+                size_t got = 0;
+                while (got < kDstPcmFrames) {
+                    const size_t n = dec->read(refPcm.data() + got * kChannels,
+                                               std::min<size_t>(4096, kDstPcmFrames - got));
+                    if (n == 0) break;
+                    got += n;
+                }
+                CHECK(got == kDstPcmFrames, "Referencia DFF olvasott hossza hibás");
+            }
+        }
+        std::vector<uint8_t> refRaw(kDstRawPerCh * kChannels);
+        {
+            std::string err;
+            auto raw = dsd::openDsdRawFile(refDffPath.string(), &err);
+            CHECK(raw != nullptr, "Referencia DFF openDsdRawFile sikertelen");
+            if (raw) CHECK(raw->read(refRaw.data(), kDstRawPerCh) == kDstRawPerCh, "Referencia DFF nyers olvasás hibás");
+        }
+
+        auto verifyDstFile = [&](const fs::path& dstPath, const char* label) {
+            // Nyers DSD + DoP + seekByte ellenőrzés
+            std::string err;
+            auto raw = dsd::openDsdRawFile(dstPath.string(), &err);
+            CHECK(raw != nullptr, std::string(label) + " openDsdRawFile sikertelen: " + err);
+            if (raw) {
+                CHECK(raw->info().isDst, std::string(label) + " info().isDst false");
+                CHECK(raw->info().dopSampleRate == 176400, std::string(label) + " dopSampleRate != 176400");
+                CHECK(raw->totalChannelBytes() == kDstRawPerCh, std::string(label) + " totalChannelBytes hibás");
+                std::vector<uint8_t> gotRaw(kDstRawPerCh * kChannels);
+                CHECK(raw->read(gotRaw.data(), kDstRawPerCh) == kDstRawPerCh, std::string(label) + " teljes nyers olvasás hibás");
+                CHECK(gotRaw == refRaw, std::string(label) + " nyers DSD nem egyezik bitre a tömörítetlen DFF-fel");
+
+                // DoP csomagolás bitazonosság (első 512 DoP keret)
+                constexpr size_t kDopFrames = 512;
+                std::vector<int32_t> dopDst(kDopFrames * kChannels), dopRef(kDopFrames * kChannels);
+                dsd::packDopFrames(gotRaw.data(), kDopFrames, kChannels, 0, dopDst.data());
+                dsd::packDopFrames(refRaw.data(), kDopFrames, kChannels, 0, dopRef.data());
+                CHECK(dopDst == dopRef, std::string(label) + " DoP kimenet eltér a tömörítetlen DFF-től");
+
+                // Tekerés kerethatáron átnyúló pozícióra (pl. 12. keret közepe -> átlép a 13. keretbe)
+                const uint64_t seekOff = 12ULL * kFrameBytesPerCh + 3000ULL;
+                const size_t seekLen = 3500u;
+                CHECK(raw->seekByte(seekOff), std::string(label) + " seekByte sikertelen");
+                std::vector<uint8_t> seekRaw(seekLen * kChannels);
+                CHECK(raw->read(seekRaw.data(), seekLen) == seekLen, std::string(label) + " seekByte utáni read hibás");
+                CHECK(std::memcmp(seekRaw.data(), refRaw.data() + seekOff * kChannels, seekLen * kChannels) == 0,
+                      std::string(label) + " seekByte utáni nyers DSD eltér a referenciától");
+            }
+
+            // DSD -> PCM + seek ellenőrzés
+            auto dec = player::openDecoder(dstPath.string(), &err, false);
+            CHECK(dec != nullptr, std::string(label) + " openDecoder sikertelen: " + err);
+            if (dec) {
+                CHECK(dec->sampleRate() == kPcmRate, std::string(label) + " sampleRate != 88200");
+                CHECK(dec->channels() == kChannels, std::string(label) + " channels != 2");
+                CHECK(dec->totalFrames() == kDstPcmFrames, std::string(label) + " totalFrames hibás");
+
+                std::vector<float> gotPcm(kDstPcmFrames * kChannels, 0.0f);
+                size_t totalRead = 0;
+                while (totalRead < kDstPcmFrames) {
+                    const size_t n = dec->read(gotPcm.data() + totalRead * kChannels,
+                                               std::min<size_t>(4096, kDstPcmFrames - totalRead));
+                    if (n == 0) break;
+                    totalRead += n;
+                }
+                CHECK(totalRead == kDstPcmFrames, std::string(label) + " PCM olvasott hossz hibás");
+                double maxDiff = 0.0;
+                for (size_t i = 0; i < gotPcm.size(); ++i) {
+                    maxDiff = std::max<double>(maxDiff, std::abs(gotPcm[i] - refPcm[i]));
+                }
+                CHECK(maxDiff == 0.0, std::string(label) + " PCM kimenet eltér a tömörítetlen DFF-től");
+
+                // PCM tekerés (frame 25000)
+                constexpr uint64_t kSeekFrame = 25000;
+                CHECK(dec->seek(kSeekFrame), std::string(label) + " PCM seek(25000) sikertelen");
+                std::vector<float> seeked(1024 * kChannels);
+                CHECK(dec->read(seeked.data(), 1024) == 1024, std::string(label) + " PCM seek utáni read hibás");
+                double maxSeekDiff = 0.0;
+                for (size_t i = 0; i < seeked.size(); ++i) {
+                    maxSeekDiff = std::max<double>(maxSeekDiff, std::abs(seeked[i] - refPcm[kSeekFrame * kChannels + i]));
+                }
+                CHECK(maxSeekDiff < 1e-6, std::string(label) + " PCM seek utáni kimenet eltér a referenciától");
+                std::cout << "[" << label << "] nyers DSD, DoP, PCM (maxDiff=" << maxDiff
+                          << ") és tekerés (maxSeekDiff=" << maxSeekDiff << ") bitre egyezik.\n";
+            }
+        };
+
+        verifyDstFile(dstUncodedDstiPath, "DST-uncoded-DSTI");
+        verifyDstFile(dstUncodedNoIdxPath, "DST-uncoded-noDSTI");
+
+        // 4c. Szintetikus DSTCoded=1 (aritmetikailag kódolt) keretek tesztje + sebességmérés
+        {
+            constexpr size_t kCodedFrames = 6;
+            std::vector<std::vector<uint8_t>> codedFrames(kCodedFrames);
+            for (size_t f = 0; f < kCodedFrames; ++f) {
+                codedFrames[f] = encodeSyntheticDstFrame(refRaw.data() + f * kFrameBytesPerCh * kChannels,
+                                                         kFrameBytesPerCh, kChannels);
+            }
+            const fs::path dstCodedPath = tmpDir / "sinus_dst_coded.dff";
+            CHECK(writeDstDsdiffFile(dstCodedPath, kDsdRate, kChannels, kDstFrameRate, codedFrames, true, false),
+                  "DSTCoded=1 DFF írása sikertelen");
+
+            std::string err;
+            auto raw = dsd::openDsdRawFile(dstCodedPath.string(), &err);
+            CHECK(raw != nullptr, "DSTCoded=1 openDsdRawFile sikertelen: " + err);
+            if (raw) {
+                const size_t wantBytes = kCodedFrames * kFrameBytesPerCh;
+                std::vector<uint8_t> decRaw(wantBytes * kChannels);
+                CHECK(raw->read(decRaw.data(), wantBytes) == wantBytes, "DSTCoded=1 read hossza hibás");
+                CHECK(std::memcmp(decRaw.data(), refRaw.data(), wantBytes * kChannels) == 0,
+                      "DSTCoded=1 aritmetikai dekódolás nem egyezik bitre a bemenettel");
+                std::cout << "[DST-arith] " << kCodedFrames << " db DSTCoded=1 keret bitre pontosan visszaállítva ("
+                          << codedFrames[0].size() << " B / keret).\n";
+            }
+
+            // Valós idejű dekódolási sebesség mérése (DSD64 sztereó, 75 keret = 1 másodperc)
+            AqDstDecoder* benchDec = aq_dst_decoder_create(kChannels, kDsdRate, kDstFrameRate);
+            CHECK(benchDec != nullptr, "aq_dst_decoder_create benchmark sikertelen");
+            if (benchDec) {
+                std::vector<uint8_t> outFrame(kFrameBytesPerCh * kChannels);
+                constexpr int kBenchIters = 75;
+                const auto t0 = std::chrono::steady_clock::now();
+                int okCnt = 0;
+                for (int i = 0; i < kBenchIters; ++i) {
+                    const auto& pkt = codedFrames[static_cast<size_t>(i) % kCodedFrames];
+                    if (aq_dst_decode_frame(benchDec, pkt.data(), pkt.size(), outFrame.data(), outFrame.size()) == 0) {
+                        ++okCnt;
+                    }
+                }
+                const auto t1 = std::chrono::steady_clock::now();
+                const double totalMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+                const double msPerFrame = totalMs / kBenchIters;
+                CHECK(okCnt == kBenchIters, "Benchmark DST dekódolási hiba");
+                std::cout << "[DST-bench] DSD64 sztereó DSTCoded=1: " << msPerFrame
+                          << " ms / keret (keretidő: 13.33 ms @ 75 fps, 1s=" << totalMs << " ms)\n";
+                aq_dst_decoder_destroy(benchDec);
+            }
+        }
+
+        // 4d. Hibás / csonka DST-keret: csend (kDsdSilenceByte = 0xAA), nincs összeomlás vagy végtelen ciklus
+        {
+            std::vector<std::vector<uint8_t>> badFrames(3);
+            badFrames[0] = uncodedFrames[0];                          // érvényes
+            badFrames[1] = {0xFFu, 0x00u, 0x00u, 0x00u};              // csonka / hibás kódolt keret
+            badFrames[2] = uncodedFrames[2];                          // érvényes
+            const fs::path badDstPath = tmpDir / "corrupt_dst.dff";
+            CHECK(writeDstDsdiffFile(badDstPath, kDsdRate, kChannels, kDstFrameRate, badFrames, false, false),
+                  "Hibás DST DFF írása sikertelen");
+
+            std::string err;
+            auto raw = dsd::openDsdRawFile(badDstPath.string(), &err);
+            CHECK(raw != nullptr, "Hibás keretű DST DFF megnyitása sikertelen: " + err);
+            if (raw) {
+                std::vector<uint8_t> got(3 * kFrameBytesPerCh * kChannels);
+                CHECK(raw->read(got.data(), 3 * kFrameBytesPerCh) == 3 * kFrameBytesPerCh,
+                      "Hibás keretű DST DFF olvasási hossza hibás");
+                bool allSilence = true;
+                for (size_t i = kFrameBytesPerCh * kChannels; i < 2 * kFrameBytesPerCh * kChannels; ++i) {
+                    if (got[i] != dsd::kDsdSilenceByte) { allSilence = false; break; }
+                }
+                CHECK(allSilence, "Hibás DST-keret kimenete nem kDsdSilenceByte (0xAA)");
+                CHECK(std::memcmp(got.data() + 2 * kFrameBytesPerCh * kChannels,
+                                  refRaw.data() + 2 * kFrameBytesPerCh * kChannels,
+                                  kFrameBytesPerCh * kChannels) == 0,
+                      "A hibás keret utáni érvényes DST-keret nem dekódolódott helyesen");
+                std::cout << "[DST-hiba] csonka keret 0xAA csenddel pótolva, következő keret sértetlen.\n";
+            }
+        }
     }
 
     // 5. Nyers DSD bájt olvasó + DoP 1.1 bitre pontos oda-vissza átalakítás és jelölőváltakozás

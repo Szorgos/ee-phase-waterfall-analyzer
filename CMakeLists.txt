@@ -117,6 +117,7 @@ add_library(aq_decoders STATIC
     third_party/decoders/wavpack/src/unpack3.c
     third_party/decoders/wavpack/src/unpack3_open.c
     third_party/decoders/wavpack/src/unpack3_seek.c
+    third_party/dst/dst_decoder.c
 )
 target_include_directories(aq_decoders SYSTEM PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/decoders
@@ -125,6 +126,7 @@ target_include_directories(aq_decoders SYSTEM PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/decoders/opus/opusfile
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/decoders/opus/opus/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/decoders/wavpack/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dst
 )
 target_compile_definitions(aq_decoders PRIVATE OP_DISABLE_HTTP=1 ENABLE_LEGACY=1 HAVE___BUILTIN_CLZ=1)
 set_target_properties(aq_decoders PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
