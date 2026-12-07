@@ -26,14 +26,20 @@ constexpr size_t kFlushChunkFrames = kChunkFrames * 4;   // a szűrő kiüríté
 constexpr int kMaxSkip = 16;            // a sorban egymás után legfeljebb ennyi nem nyitható számot ugrik át
 
 std::string fileStem(const std::string& path) {
-    const size_t slash = path.find_last_of("/\\");
-    std::string s = slash == std::string::npos ? path : path.substr(slash + 1);
+    std::string virtIso;
+    uint32_t trkNo = 0;
+    const std::string& base = splitVirtualPath(path, virtIso, trkNo, false) ? virtIso : path;
+    const size_t slash = base.find_last_of("/\\");
+    std::string s = slash == std::string::npos ? base : base.substr(slash + 1);
     const size_t dot = s.find_last_of('.');
     if (dot != std::string::npos && dot > 0) s.resize(dot);
     return s;
 }
 
 bool isDsdFilePath(const std::string& path) {
+    std::string isoPath;
+    uint32_t trkNo = 0;
+    if (splitVirtualPath(path, isoPath, trkNo, true)) return true;
     const size_t slash = path.find_last_of("/\\");
     const size_t dot = path.find_last_of('.');
     if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return false;
@@ -189,7 +195,10 @@ void FilePlayer::reopenAudible(bool dsdOnly) {
 
 std::unique_ptr<FilePlayer::Segment> FilePlayer::makeSegment(const std::string& path, std::string* error, uint64_t token, bool bypassUpsample) {
     std::unique_ptr<TempCopy> temp;
-    if (preload_.load()) {
+    std::string virtIso;
+    uint32_t virtTrk = 0;
+    const bool isVirtual = splitVirtualPath(path, virtIso, virtTrk, true);
+    if (preload_.load() && !isVirtual) {   // több GB-os SACD ISO-t soha nem másolunk előre a RAM-ba
         std::string copy = copyForPreload(path, kPreloadMaxBytes);
         if (!copy.empty()) temp = std::make_unique<TempCopy>(std::move(copy));
     }

@@ -31,6 +31,7 @@
 #include "audio_decoder.hpp"
 #include "media_session.hpp"
 #include "mini_json.hpp"
+#include "sacd_iso.hpp"
 
 namespace fs = std::filesystem;
 
@@ -58,6 +59,71 @@ std::string idOf(char prefix, const std::string& key) {
 std::string lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
+}
+
+/** Virtuális útvonal ("<iso>#<N>") esetén a valódi ISO-útvonalat adja vissza, különben változatlanul a `path`-ot. */
+std::string realFilePath(const std::string& path) {
+    std::string isoPath;
+    uint32_t trackNo = 0;
+    if (player::splitVirtualPath(path, isoPath, trackNo, false)) return isoPath;
+    return path;
+}
+
+bool isIsoFileName(const std::string& path) {
+    const size_t dot = path.find_last_of('.');
+    const size_t slash = path.find_last_of("/\\");
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return false;
+    return lower(path.substr(dot + 1)) == "iso";
+}
+
+/**
+ * Ellenőrzi, hogy a valódi fájlútvonal valamelyik beállított gyökérmappán belül van-e.
+ * A fájlútvonal szimlinkjeit NEM oldja fel (a zenetár követi a gyökéren belüli szimlinkeket, pl. ~/Zene/NAS -> /mnt/nas):
+ * lexikális, komponensenkénti előtag-ellenőrzést végez `lexically_normal()`-lal, és a ".." komponenst elutasítja.
+ */
+bool isPathWithinRoots(const std::string& realPath, const std::vector<std::string>& roots) {
+    if (realPath.empty() || roots.empty()) return false;
+    const fs::path rawFile = fromUtf8(realPath);
+    for (const auto& comp : rawFile) {
+        if (utf8(comp) == "..") return false;
+    }
+    const fs::path fileNorm = rawFile.lexically_normal();
+    for (const auto& comp : fileNorm) {
+        if (utf8(comp) == "..") return false;
+    }
+    auto eqComp = [](const fs::path& a, const fs::path& b) {
+#ifdef _WIN32
+        return lower(utf8(a)) == lower(utf8(b));
+#else
+        return utf8(a) == utf8(b);
+#endif
+    };
+    auto hasPrefix = [&](const fs::path& rootBase) -> bool {
+        const fs::path rootNorm = rootBase.lexically_normal();
+        auto fi = fileNorm.begin();
+        auto ri = rootNorm.begin();
+        bool anyRootComp = false;
+        while (ri != rootNorm.end()) {
+            const std::string rs = utf8(*ri);
+            if (rs.empty() || rs == ".") { ++ri; continue; }
+            anyRootComp = true;
+            if (fi == fileNorm.end() || !eqComp(*fi, *ri)) return false;
+            ++fi;
+            ++ri;
+        }
+        return anyRootComp && fi != fileNorm.end();
+    };
+    for (const auto& r : roots) {
+        const std::string norm = MusicLibrary::normalizeRootPath(r);
+        if (norm.empty()) continue;
+        const fs::path rp = fromUtf8(norm);
+        if (hasPrefix(rp)) return true;
+        // Ha maga a gyökérmappa szimlinken át érhető el (pl. macOS /var -> /private/var), a scan() a gyökeret kanonizálta
+        std::error_code rec;
+        const fs::path rootCan = fs::weakly_canonical(rp, rec);
+        if (!rec && hasPrefix(rootCan)) return true;
+    }
+    return false;
 }
 
 /** Rendezéshez: kisbetűs, a számokat számként hasonlítja ("2" < "10"), az elöl álló "The " / "A " nélkül nem bonyolítunk. */
@@ -461,12 +527,15 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
         std::set<std::string> seenRoots;
         std::set<std::string> visitedDirs;   // kanonikus könyvtár-útvonalak a szimlink-hurkok kiszűrésére
 
-        std::unordered_map<std::string, const Track*> cachedByPath;
+        // Gyorsítótár valódi fájlútvonal szerint: egy ISO fájlhoz több (N db) virtuális szám tartozhat
+        std::unordered_map<std::string, std::vector<const Track*>> cachedByPath;
         {
             std::lock_guard<std::mutex> lk(m_);
             if (index_) {
                 for (const auto& t : index_->tracks) {
-                    if (t.size > 0 && t.mtime > 0) cachedByPath.emplace(t.path, &t);
+                    if (t.size > 0 && t.mtime > 0) {
+                        cachedByPath[realFilePath(t.path)].push_back(&t);
+                    }
                 }
             }
         }
@@ -545,14 +614,68 @@ std::shared_ptr<Index> MusicLibrary::scan(const std::vector<std::string>& roots)
                 const int64_t mt = fileTime(p);
                 if (!ecSz) {
                     auto cit = cachedByPath.find(path);
-                    if (cit != cachedByPath.end() && cit->second->size == sz && cit->second->mtime == mt) {
-                        Track t = *cit->second;
+                    if (cit != cachedByPath.end() && !cit->second.empty()) {
+                        bool allMatch = true;
+                        for (const Track* ct : cit->second) {
+                            if (ct->size != sz || ct->mtime != mt) {
+                                allMatch = false;
+                                break;
+                            }
+                        }
+                        if (allMatch) {
+                            for (const Track* ct : cit->second) {
+                                if (idx->tracks.size() >= kMaxTracks) break;
+                                Track t = *ct;
+                                t.folderId = idx->folders[self].id;
+                                idx->folders[self].tracks.push_back(idx->tracks.size());
+                                idx->tracks.push_back(std::move(t));
+                            }
+                            ++scanned_;
+                            continue;
+                        }
+                    }
+                }
+                if (isIsoFileName(path)) {
+                    sacd::SacdDiscInfo disc{};
+                    std::string sacdErr;
+                    const sacd::ProbeStatus st = sacd::probeSacdIso(path, disc, sacdErr);
+                    ++scanned_;
+                    if (st == sacd::ProbeStatus::MultiChannelOnly) {
+                        std::cerr << "[Zenetár] NINCS MEGVALÓSÍTVA: csak többcsatornás SACD-terület (" << path << ")\n";
+                        ++idx->skipped;
+                        continue;
+                    }
+                    if (st != sacd::ProbeStatus::Ok || disc.tracks.empty()) {
+                        ++idx->skipped;
+                        continue;
+                    }
+                    const std::string isoFileName = utf8(p.filename());
+                    for (const auto& stTrack : disc.tracks) {
+                        if (idx->tracks.size() >= kMaxTracks) break;
+                        Track t;
+                        t.path = path + "#" + std::to_string(stTrack.trackNumber);
+                        t.id = idOf('t', t.path);
+                        t.file = isoFileName;
+                        t.size = sz;
+                        t.mtime = mt;
+                        t.added = mt;
+                        t.title = stTrack.title;
+                        t.artist = stTrack.artist;
+                        t.album = stTrack.album;
+                        t.albumArtist = stTrack.albumArtist;
+                        t.track = static_cast<int>(stTrack.trackNumber);
+                        t.disc = stTrack.disc;
+                        t.year = stTrack.year;
+                        t.genre = stTrack.genre;
+                        t.rate = 88200u; // DSD64 -> 88,2 kHz PCM dekóder ráta (mint .dsf / .dff)
+                        t.channels = disc.stereoChannels;
+                        t.duration = stTrack.durationSec();
+                        t.embeddedArt = false;
                         t.folderId = idx->folders[self].id;
                         idx->folders[self].tracks.push_back(idx->tracks.size());
                         idx->tracks.push_back(std::move(t));
-                        ++scanned_;
-                        continue;
                     }
+                    continue;
                 }
                 auto dec = player::openDecoder(path, nullptr, true);
                 ++scanned_;
@@ -750,7 +873,7 @@ std::shared_ptr<Index> buildIndexFromTracks(const std::vector<std::string>& root
     };
 
     for (const auto& t : tracks) {
-        fs::path p = fromUtf8(t.path);
+        fs::path p = fromUtf8(realFilePath(t.path));
         fs::path dir = p.parent_path();
         if (!dir.empty()) ensureFolder(dir, 0);
     }
@@ -767,7 +890,7 @@ std::shared_ptr<Index> buildIndexFromTracks(const std::vector<std::string>& root
 
     idx->tracks = std::move(tracks);
     for (size_t i = 0; i < idx->tracks.size(); ++i) {
-        fs::path p = fromUtf8(idx->tracks[i].path);
+        fs::path p = fromUtf8(realFilePath(idx->tracks[i].path));
         fs::path dir = p.parent_path();
         auto it = folderByPath.find(utf8(dir));
         if (it != folderByPath.end()) {
@@ -884,8 +1007,9 @@ std::shared_ptr<Index> parseCache(const std::string& doc, const std::vector<std:
         t.channels = static_cast<uint32_t>(n("channels", 0.0));
         t.embeddedArt = b("art");
 
-        size_t slash = t.path.find_last_of("/\\");
-        t.file = (slash == std::string::npos) ? t.path : t.path.substr(slash + 1);
+        const std::string rp = realFilePath(t.path);
+        size_t slash = rp.find_last_of("/\\");
+        t.file = (slash == std::string::npos) ? rp : rp.substr(slash + 1);
         tracks.push_back(std::move(t));
     }
     if (tracks.empty()) return nullptr;
@@ -982,10 +1106,29 @@ std::string MusicLibrary::folderJson(const std::string& id) const {
 }
 
 bool MusicLibrary::trackPath(const std::string& id, std::string& path) const {
-    const auto idx = snapshot();
+    std::shared_ptr<const Index> idx;
+    std::vector<std::string> curRoots;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        idx = index_;
+        curRoots = roots_;
+    }
+    if (!idx) return false;
     auto it = idx->trackById.find(id);
     if (it == idx->trackById.end()) return false;
-    path = idx->tracks[it->second].path;
+    const std::string& cand = idx->tracks[it->second].path;
+    std::string realPath = cand;
+    std::string virtIso;
+    uint32_t trkNo = 0;
+    if (player::splitVirtualPath(cand, virtIso, trkNo, false)) {
+        // Virtuális SACD ISO útvonal: a valódi ISO-fájlnak léteznie kell és a gyökérmappákon belül kell állnia
+        std::string existingIso;
+        uint32_t existingTrk = 0;
+        if (!player::splitVirtualPath(cand, existingIso, existingTrk, true)) return false;
+        realPath = existingIso;
+    }
+    if (!isPathWithinRoots(realPath, curRoots)) return false;
+    path = cand;
     return true;
 }
 
@@ -1118,7 +1261,7 @@ bool MusicLibrary::importTrack(const std::string& sourcePath, const std::string&
 }
 
 bool folderCover(const std::string& audioPath, std::string& mime, std::string& bytes) {
-    const std::string cover = coverIn(fs::path(fromUtf8(audioPath)).parent_path());
+    const std::string cover = coverIn(fs::path(fromUtf8(realFilePath(audioPath))).parent_path());
     if (cover.empty() || !readFile(cover, bytes, kMaxCoverBytes)) return false;
     mime = mimeOf(cover);
     return true;

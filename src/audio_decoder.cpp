@@ -5,6 +5,7 @@
  */
 #include "audio_decoder.hpp"
 #include "dsd.hpp"
+#include "sacd_iso.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -12,6 +13,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <vector>
 
 #ifdef _WIN32
@@ -1947,6 +1949,40 @@ public:
         return true;
     }
 
+    bool openSacdTrack(const std::string& isoPath, uint32_t trackNo, std::string& error, bool probe = false) {
+        sacd::SacdTrackInfo trInfo{};
+        auto src = sacd::openSacdIsoTrack(isoPath, trackNo, &trInfo, error);
+        if (!src) return false;
+
+        const dsd::DsdFileInfo info = src->info();
+        if (info.channels == 0 || info.pcmSampleRate == 0 || info.dsdSampleRate < info.pcmSampleRate) {
+            error = "Érvénytelen SACD DSD folyamparaméterek.";
+            return false;
+        }
+        const uint32_t decim = info.dsdSampleRate / info.pcmSampleRate;
+        totalFrames_ = info.sampleCount / decim;
+
+        tags_.title = trInfo.title;
+        tags_.artist = trInfo.artist;
+        tags_.album = trInfo.album;
+        tags_.albumArtist = trInfo.albumArtist;
+        tags_.genre = trInfo.genre;
+        tags_.track = static_cast<int>(trInfo.trackNumber);
+        tags_.disc = trInfo.disc;
+        tags_.year = trInfo.year;
+        detail::finalizeTags(tags_);
+
+        raw_ = std::move(src);
+        if (!probe) {
+            if (!conv_.init(info.dsdSampleRate, info.pcmSampleRate, info.channels)) {
+                error = "A DSD→PCM szűrő inicializálása sikertelen.";
+                return false;
+            }
+            seek(0);
+        }
+        return true;
+    }
+
     uint32_t sampleRate() const override { return raw_ ? raw_->info().pcmSampleRate : 0; }
     uint32_t channels() const override { return raw_ ? raw_->info().channels : 0; }
     uint32_t dsdSampleRate() const override { return raw_ ? raw_->info().dsdSampleRate : 0; }
@@ -2018,7 +2054,7 @@ public:
     }
 
 private:
-    std::unique_ptr<FileDsdRawSource> raw_;
+    std::unique_ptr<dsd::DsdRawSource> raw_;
     dsd::DsdToPcmConverter conv_;
     uint64_t totalFrames_ = 0;
     uint64_t pcmPos_ = 0;
@@ -2227,16 +2263,58 @@ void parseId3v2(const uint8_t* data, size_t size, TrackTags& t) {
 
 } // namespace detail
 
+bool splitVirtualPath(const std::string& path, std::string& isoPath, uint32_t& trackNo,
+                      bool requireFileExists) {
+    const size_t hash = path.rfind('#');
+    if (hash == std::string::npos || hash < 5 || hash + 1 >= path.size()) return false;
+    const std::string numStr = path.substr(hash + 1);
+    if (numStr.size() > 6) return false;
+    uint32_t num = 0;
+    for (char c : numStr) {
+        if (c < '0' || c > '9') return false;
+        num = num * 10u + static_cast<uint32_t>(c - '0');
+    }
+    if (num == 0 || num > 255u) return false;
+    const std::string base = path.substr(0, hash);
+    if (lowerExt(base) != "iso") return false;
+    if (requireFileExists) {
+        std::error_code ec;
+#if defined(__cpp_char8_t)
+        const std::filesystem::path p(std::u8string(reinterpret_cast<const char8_t*>(base.data()), base.size()));
+#else
+        const std::filesystem::path p = std::filesystem::u8path(base);
+#endif
+        if (!std::filesystem::is_regular_file(p, ec) || ec) return false;
+    }
+    isoPath = base;
+    trackNo = num;
+    return true;
+}
+
 bool isSupportedFile(const std::string& path) {
+    std::string iso;
+    uint32_t trk = 0;
+    if (splitVirtualPath(path, iso, trk, true)) return true;
     const std::string e = lowerExt(path);
     return e == "flac" || e == "wav" || e == "mp3" || e == "ogg" || e == "oga" ||
            e == "m4a" || e == "aac" || e == "alac" || e == "caf" || e == "opus" || e == "wv" ||
-           e == "aif" || e == "aiff" || e == "aifc" || e == "dsf" || e == "dff";
+           e == "aif" || e == "aiff" || e == "aifc" || e == "dsf" || e == "dff" || e == "iso";
 }
 
 std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* error, bool probe) {
-    const std::string e = lowerExt(path);
     auto fail = [&](const char* why) -> std::unique_ptr<AudioDecoder> { if (error) *error = why; return nullptr; };
+    std::string isoPath;
+    uint32_t trackNo = 0;
+    if (splitVirtualPath(path, isoPath, trackNo, true)) {
+        auto d = std::make_unique<DsdDecoder>();
+        std::string sacdErr;
+        if (d->openSacdTrack(isoPath, trackNo, sacdErr, probe)) return d;
+        return fail(sacdErr.empty() ? "Az SACD ISO szám nem nyitható meg." : sacdErr.c_str());
+    }
+    const std::string e = lowerExt(path);
+    if (e == "iso") {
+        return fail("Az SACD ISO számok a zenetárból (<fájl>.iso#<sorszám>) nyithatók meg.");
+    }
     if (e == "flac") { auto d = std::make_unique<FlacDecoder>(); if (d->open(path)) return d; return fail("A FLAC fájl nem nyitható meg."); }
     if (e == "wav") { auto d = std::make_unique<WavDecoder>(); if (d->open(path)) return d; return fail("A WAV fájl nem nyitható meg."); }
     // AIFF / AIFF-C: ugyanaz a dekóder (dr_wav; a tárolót a fájl fejlécéből ismeri fel), 768 kHz-ig
@@ -2269,7 +2347,7 @@ std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* 
         if (d->open(path, dsdErr, probe)) return d;
         return fail(dsdErr.empty() ? "A DSD fájl nem nyitható meg." : dsdErr.c_str());
     }
-    return fail("Nem támogatott formátum (FLAC, WAV, AIFF, MP3, Ogg Vorbis, ALAC, AAC, Opus, WavPack, DSF, DFF).");
+    return fail("Nem támogatott formátum (FLAC, WAV, AIFF, MP3, Ogg Vorbis, ALAC, AAC, Opus, WavPack, DSF, DFF, SACD ISO).");
 }
 
 } // namespace ee_analyzer::player
@@ -2277,6 +2355,14 @@ std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* 
 namespace ee_analyzer::dsd {
 
 std::unique_ptr<DsdRawSource> openDsdRawFile(const std::string& path, std::string* error) {
+    std::string isoPath;
+    uint32_t trackNo = 0;
+    if (ee_analyzer::player::splitVirtualPath(path, isoPath, trackNo, true)) {
+        std::string err;
+        auto src = ee_analyzer::sacd::openSacdIsoTrack(isoPath, trackNo, nullptr, err);
+        if (!src && error) *error = err;
+        return src;
+    }
     auto src = std::make_unique<ee_analyzer::player::FileDsdRawSource>();
     std::string err;
     if (!src->open(path, err)) {
