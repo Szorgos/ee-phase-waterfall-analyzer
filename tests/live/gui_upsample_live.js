@@ -47,7 +47,7 @@ function makeSineWav(filePath, sr = 44100, freq = 1000, seconds = 6) {
   await page.addInitScript(() => {
     try { localStorage.setItem("aqulify_lang", "hu"); } catch (e) {}
   });
-  await page.goto("file://" + path.resolve(here, "../../gui_integrated_system.html"));
+  await page.goto("file://" + path.resolve(here, "../../gui_integrated_system.html") + "?ui=4"); // a régi (4.x) felület; alapból az 5.0 indulna
   await page.waitForFunction(() => typeof aoCaps !== "undefined" && aoCaps === true && aoOpts !== null, null, { timeout: 15000 });
 
   // Alap ellenőrzés: initPipewireBridge

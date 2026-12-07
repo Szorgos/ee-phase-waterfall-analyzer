@@ -14,7 +14,7 @@ const engineState = () => JSON.parse(execFileSync("python3", ["-I", path.join(he
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   await page.addInitScript(() => { try { localStorage.setItem("aqulify_lang", "hu"); } catch (e) {} });
-  await page.goto("file://" + path.resolve(here, "../../gui_integrated_system.html"));
+  await page.goto("file://" + path.resolve(here, "../../gui_integrated_system.html") + "?ui=4"); // a régi (4.x) felület; alapból az 5.0 indulna
   await page.waitForFunction(() => typeof aoCaps !== "undefined" && aoCaps === true, null, { timeout: 15000 });
 
   console.log("Haladó hangkimenet a Kimenet menüben");

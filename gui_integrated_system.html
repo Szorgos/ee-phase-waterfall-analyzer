@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title data-i18n="app.doctitle">Aqulify • Valós Idejű Fázis, Spektrum & 3D Vízesés DSP Analizátor</title>
 <script>
-// Korai 5.0 béta-átirányítás, modulfa- és gombstílus-beállítás rajzolás előtt (villanásmentes indulás)
+// Korai 5.0 béta-átirányítás, modulfa- és gombstílus-beállítás rajzolás előtt (villanásmentes indulás).
+// Alapból az 5.0 felület indul; a régi (4.x) csak akkor marad, ha a felhasználó azt választotta („4”), vagy az
+// 5.0 nem indult el (ui5fail).
 (function() {
   try {
     var sp = new URLSearchParams(window.location.search || "");
@@ -16,7 +18,7 @@
     } else if (uiParam === "5") {
       localStorage.setItem("aqulify_ui_version", "5");
     }
-    if (!ui5Failed && localStorage.getItem("aqulify_ui_version") === "5") {
+    if (!ui5Failed && localStorage.getItem("aqulify_ui_version") !== "4") {
       sp.delete("ui");
       var q = sp.toString();
       window.location.replace("./gui5/index.html" + (q ? "?" + q : ""));

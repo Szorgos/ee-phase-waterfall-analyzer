@@ -15,7 +15,7 @@ const fmt = l => `A 100 Hz ${l.a["100"].toFixed(1)} / 4 kHz ${l.a["4000"].toFixe
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  await page.goto("file://" + path.resolve(here, "../../gui_integrated_system.html"));
+  await page.goto("file://" + path.resolve(here, "../../gui_integrated_system.html") + "?ui=4"); // a régi (4.x) felület; alapból az 5.0 indulna
   await page.waitForFunction(() => typeof moCaps !== "undefined" && moCaps === true, null, { timeout: 15000 });
   check(await page.isVisible("#tabBtn-outputs"), "a „Kimenetek” fül megjelenik (a motor jelzi a képességet)");
   check(!(await page.isVisible("#zoneBar")), "kikapcsolt több kimenetnél nincs zónaválasztó");

@@ -32,7 +32,7 @@ const levels = name => JSON.parse(execFileSync("python3", ["-I", path.join(here,
     errors.push("console.error: " + txt + (locUrl ? ` [${locUrl}]` : ""));
   });
 
-  await page.goto("file://" + path.resolve(here, "../../gui_integrated_system.html"));
+  await page.goto("file://" + path.resolve(here, "../../gui_integrated_system.html") + "?ui=4"); // a régi (4.x) felület; alapból az 5.0 indulna
   await page.waitForFunction(() => typeof moCaps !== "undefined" && moCaps === true && typeof initPipewireBridge === "function", null, { timeout: 15000 });
   check(await page.evaluate(() => typeof initPipewireBridge === "function"), "initPipewireBridge definiált");
 

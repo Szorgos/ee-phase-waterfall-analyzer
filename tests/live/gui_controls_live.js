@@ -14,7 +14,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  await page.goto("file://" + path.resolve(here, "../../gui_integrated_system.html"));
+  await page.goto("file://" + path.resolve(here, "../../gui_integrated_system.html") + "?ui=4"); // a régi (4.x) felület; alapból az 5.0 indulna
   await page.waitForFunction(() => typeof isPipewireConnected !== "undefined" && isPipewireConnected && guiStateSynced, null, { timeout: 15000 });
   await wait(800);
 
