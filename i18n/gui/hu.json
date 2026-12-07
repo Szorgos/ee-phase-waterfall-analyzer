@@ -1767,7 +1767,7 @@
   "tgt.peakN": "{n}. csúcs",
   "tgt.removePeak": "Csúcs törlése",
   "tgt.addPeak": "Csúcs hozzáadása",
-  "tgt.bake": "Összetevők sütése",
+  "tgt.bake": "Összevonás pontsorrá",
   "tgt.bakeHint": "Az alapgörbe és az összetevők egyetlen pontsorrá válnak, az összetevők nullára állnak. Visszavonható.",
   "tgt.meta": "Adatlap",
   "tgt.name": "Név",

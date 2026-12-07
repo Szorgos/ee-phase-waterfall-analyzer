@@ -1767,7 +1767,7 @@
   "tgt.peakN": "Peak {n}",
   "tgt.removePeak": "Remove peak",
   "tgt.addPeak": "Add peak",
-  "tgt.bake": "Bake components",
+  "tgt.bake": "Merge into point list",
   "tgt.bakeHint": "The base curve and all components become a single point list, and the components are reset to zero. Can be undone.",
   "tgt.meta": "Details",
   "tgt.name": "Name",

@@ -1767,7 +1767,7 @@
   "tgt.peakN": "ピーク {n}",
   "tgt.removePeak": "ピークを削除",
   "tgt.addPeak": "ピークを追加",
-  "tgt.bake": "要素を焼き込む",
+  "tgt.bake": "点リストに統合",
   "tgt.bakeHint": "ベースカーブとすべての要素が 1 つの点リストになり、要素はゼロに戻ります。元に戻せます。",
   "tgt.meta": "詳細",
   "tgt.name": "名前",

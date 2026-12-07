@@ -1767,7 +1767,7 @@
   "tgt.peakN": "Topp {n}",
   "tgt.removePeak": "Ta bort topp",
   "tgt.addPeak": "Lägg till topp",
-  "tgt.bake": "Baka in komponenterna",
+  "tgt.bake": "Slå ihop till punktlista",
   "tgt.bakeHint": "Grundkurvan och alla komponenter blir en enda punktlista, och komponenterna nollställs. Kan ångras.",
   "tgt.meta": "Detaljer",
   "tgt.name": "Namn",
