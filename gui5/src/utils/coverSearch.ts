@@ -11,7 +11,11 @@
 import { useSyncExternalStore } from "react";
 
 const STORAGE_ENABLED = "aq_cover_online";
-const STORAGE_CACHE = "aq_cover_cache_v1";
+const STORAGE_CACHE = "aq_cover_cache_v2";
+
+/** Kiadásváltozatot jelölő szavak (a felvétel ugyanaz, csak más kiadás). */
+const EDITION_WORDS =
+  "remaster(?:ed)?|mono|stereo|radio edit|single version|album version|deluxe|bonus track|remastered version";
 const MB_API = "https://musicbrainz.org/ws/2/";
 const CAA = "https://coverartarchive.org/";
 const MIN_INTERVAL_MS = 1100;
@@ -72,6 +76,15 @@ export function normalizeName(s: string): string {
 export function cleanTitle(s: string): string {
   return s
     .replace(/[([][^)\]]*\b(official|video|audio|lyrics?|visuali[sz]er|hd|4k|hq|clip|live session)\b[^)\]]*[)\]]/gi, " ")
+    // Kiadásváltozat-toldalékok (ugyanaz a felvétel): „(2009 Remaster)”, „(Mono)”, „(Radio Edit)”, „(Deluxe …)” stb.
+    // A „(Live …)” és a „(… Remix)” marad, mert az másik felvétel.
+    .replace(new RegExp(`\\s*[([][^)\\]]*\\b(${EDITION_WORDS})\\b[^)\\]]*[)\\]]`, "gi"), (m) =>
+      /\b(live|remix|mix)\b/i.test(m) ? m : " ",
+    )
+    // Kötőjeles változat a cím végén: „- 2009 Remaster”, „- Remastered Version”, „- Mono”.
+    .replace(new RegExp(`\\s+[-–—]\\s+(\\d{4}\\s+)?(${EDITION_WORDS})\\b[^-–—]*$`, "i"), (m) =>
+      /\b(live|remix|mix)\b/i.test(m) ? m : " ",
+    )
     .replace(/\s[|•]\s.*$/, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -305,6 +318,8 @@ export function recordingCandidates(artist: string, title: string): Array<{ arti
     if (out.some((c) => normalizeName(c.artist) === normalizeName(a) && normalizeName(c.title) === normalizeName(t))) return;
     out.push({ artist: a, title: t });
   };
+  // A bontás a már tisztított címen fut, így a „Dal - 2009 Remaster” nem ad hamis előadó–cím párt.
+  title = cleanTitle(title);
   const m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(title);
   if (m) add(m[1]!, m[2]!);
   add(cleanChannel(artist) || artist, title);

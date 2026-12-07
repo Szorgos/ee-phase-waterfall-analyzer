@@ -169,7 +169,7 @@ describe("online borítókeresés – folyamat (hálózat és kép helyettesítv
     const calls = fetchMock.mock.calls.length;
     expect(await searchCover(q)).toBeNull();
     expect(fetchMock.mock.calls.length).toBe(calls);
-    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v1") || "{}")[coverKey(q)].u).toBe("");
+    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v2") || "{}")[coverKey(q)].u).toBe("");
   });
 
   it("hálózati hibánál null, és nem tárolja hiányként (később újrapróbálja)", async () => {
@@ -178,7 +178,7 @@ describe("online borítókeresés – folyamat (hálózat és kép helyettesítv
     });
     const q = { artist: "Teszt Előadó", album: "Negyedik", title: "" };
     expect(await searchCover(q)).toBeNull();
-    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v1") || "{}")[coverKey(q)]).toBeUndefined();
+    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v2") || "{}")[coverKey(q)]).toBeUndefined();
   });
 
   it("videónál előbb a címből bontott előadóval keres, és ha az nem ad találatot, a csatornanévvel", async () => {
@@ -222,5 +222,35 @@ describe("online borítókeresés – beállítás", () => {
     expect(isCoverOnlineEnabled()).toBe(true);
     setCoverOnlineEnabled(false);
     expect(isCoverOnlineEnabled()).toBe(false);
+  });
+});
+
+describe("kiadásváltozat-toldalékok levágása (cleanTitle)", () => {
+  it.each([
+    ["Radioactivity (2009 Remaster)", "Radioactivity"],
+    ["Radioactivity (Remastered 2011)", "Radioactivity"],
+    ["Radioactivity - 2009 Remaster", "Radioactivity"],
+    ["Radioactivity - Remastered Version", "Radioactivity"],
+    ["Radioactivity (Mono)", "Radioactivity"],
+    ["Radioactivity (STEREO)", "Radioactivity"],
+    ["Radioactivity (Radio Edit)", "Radioactivity"],
+    ["Radioactivity (Single Version)", "Radioactivity"],
+    ["Radioactivity [Album Version]", "Radioactivity"],
+    ["Radioactivity (Deluxe Edition)", "Radioactivity"],
+    ["Radioactivity (bonus track)", "Radioactivity"],
+  ])("%s → %s", (input, want) => {
+    expect(cleanTitle(input)).toBe(want);
+  });
+
+  it("a (Live …) és a (… Remix) megmarad", () => {
+    expect(cleanTitle("Radioactivity (Live)")).toBe("Radioactivity (Live)");
+    expect(cleanTitle("Radioactivity (Live 1975 Remaster)")).toBe("Radioactivity (Live 1975 Remaster)");
+    expect(cleanTitle("Radioactivity (William Orbit Remix)")).toBe("Radioactivity (William Orbit Remix)");
+  });
+
+  it("a Topic-csatornás remaster cím helyes előadó–cím párt ad", () => {
+    expect(recordingCandidates("Kraftwerk - Topic", "Radioactivity (2009 Remaster)")).toEqual([
+      { artist: "Kraftwerk", title: "Radioactivity" },
+    ]);
   });
 });

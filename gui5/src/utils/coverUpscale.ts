@@ -37,6 +37,61 @@ export function planUpscale(w: number, h: number): UpscalePlan | null {
   return { outW: Math.round(w * scale), outH: Math.round(h * scale) };
 }
 
+export interface CropRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Az oldalsávok legalább ekkora képaránynál jönnek szóba. */
+export const PILLARBOX_MIN_AR = 1.2;
+
+function bandStats(rgba: Uint8ClampedArray, w: number, x0: number, x1: number, y0: number, y1: number) {
+  let n = 0;
+  const sum = [0, 0, 0];
+  const sq = [0, 0, 0];
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        const v = rgba[i + c]!;
+        sum[c]! += v;
+        sq[c]! += v * v;
+      }
+      n++;
+    }
+  }
+  const mean = sum.map((s) => s / Math.max(1, n));
+  const sd = Math.max(...sq.map((s, c) => Math.sqrt(Math.max(0, s / Math.max(1, n) - mean[c]! * mean[c]!))));
+  return { n, mean, sd };
+}
+
+/**
+ * Egyszínű oldalsávok felismerése (pl. YouTube „Topic”-videó: 16:9-es keretben négyzetes borító).
+ * Akkor ad kivágást (a középső h×h négyzetet), ha a kép elég széles, mindkét oldalsáv majdnem egyszínű
+ * (JPEG-zajt tűrő szórással), a két sáv színe közel azonos, és a középső rész érdemben eltér tőlük.
+ * Egyébként `null`: a valódi széles képet (videókocka, színátmenet) nem vágja.
+ */
+export function detectPillarbox(rgba: Uint8ClampedArray, w: number, h: number): CropRect | null {
+  if (w < 4 || h < 4 || rgba.length < w * h * 4 || w / h < PILLARBOX_MIN_AR) return null;
+  const side = Math.floor((w - h) / 2);
+  if (side < 2) return null;
+  // A sáv és a borító határán lévő 1-2 oszlopot kihagyjuk (élsimítás, JPEG-átmenet).
+  const margin = Math.min(2, Math.floor(side / 4));
+  const left = bandStats(rgba, w, 0, side - margin, 0, h);
+  const right = bandStats(rgba, w, w - side + margin, w, 0, h);
+  const SD_MAX = 6;
+  if (left.sd > SD_MAX || right.sd > SD_MAX) return null;
+  const colorDiff = (a: number[], b: number[]) => Math.max(...a.map((v, c) => Math.abs(v - b[c]!)));
+  if (colorDiff(left.mean, right.mean) > 12) return null;
+  const cx = side;
+  const center = bandStats(rgba, w, cx + margin, cx + h - margin, 0, h);
+  const bandMean = left.mean.map((v, c) => (v + right.mean[c]!) / 2);
+  if (center.sd < 12 && colorDiff(center.mean, bandMean) < 16) return null;
+  return { x: cx, y: 0, w: h, h };
+}
+
 const VERT = `
 attribute vec2 aPos;
 varying vec2 vUv;
@@ -212,7 +267,7 @@ function makeTexture(gl: WebGLRenderingContext): WebGLTexture {
 }
 
 /** Egy már betöltött kép felskálázása; az eredmény JPEG adat-URL, vagy `null`, ha nem sikerült. */
-export function upscaleImageElement(img: HTMLImageElement, plan: UpscalePlan, sharpStops = 0.25): string | null {
+export function upscaleImageElement(img: HTMLImageElement | HTMLCanvasElement, plan: UpscalePlan, sharpStops = 0.25): string | null {
   const canvas = document.createElement("canvas");
   canvas.width = plan.outW;
   canvas.height = plan.outH;
@@ -245,7 +300,8 @@ export function upscaleImageElement(img: HTMLImageElement, plan: UpscalePlan, sh
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, src);
     gl.uniform1i(gl.getUniformLocation(pE, "uTex"), 0);
-    gl.uniform2f(gl.getUniformLocation(pE, "uIn"), img.naturalWidth, img.naturalHeight);
+    const [inW, inH] = img instanceof HTMLImageElement ? [img.naturalWidth, img.naturalHeight] : [img.width, img.height];
+    gl.uniform2f(gl.getUniformLocation(pE, "uIn"), inW, inH);
     gl.uniform2f(gl.getUniformLocation(pE, "uOut"), plan.outW, plan.outH);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
@@ -268,6 +324,43 @@ export function upscaleImageElement(img: HTMLImageElement, plan: UpscalePlan, sh
   }
 }
 
+function canvasToJpeg(c: HTMLCanvasElement): string | null {
+  try {
+    return c.toDataURL("image/jpeg", 0.92);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ha a képnek egyszínű oldalsávjai vannak, a középső négyzetet egy vászonra vágja. A pixelek 2D vászonnal
+ * olvashatók ki; ez más eredetű, CORS nélküli képnél kivételt dob, ilyenkor nincs kivágás (`null`).
+ */
+function cropPillarbox(img: HTMLImageElement): HTMLCanvasElement | null {
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  if (!w || !h || w / h < PILLARBOX_MIN_AR) return null;
+  try {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0);
+    const rect = detectPillarbox(ctx.getImageData(0, 0, w, h).data, w, h);
+    if (!rect) return null;
+    const out = document.createElement("canvas");
+    out.width = rect.w;
+    out.height = rect.h;
+    const octx = out.getContext("2d");
+    if (!octx) return null;
+    octx.drawImage(c, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 const cache = new Map<string, Promise<string | null>>();
 const CACHE_MAX = 8;
 
@@ -287,8 +380,11 @@ export function upscaleCover(src: string): Promise<string | null> {
     const img = new Image();
     if (!src.startsWith("data:") && !src.startsWith("blob:")) img.crossOrigin = "anonymous";
     img.onload = () => {
-      const plan = planUpscale(img.naturalWidth, img.naturalHeight);
-      resolve(plan ? upscaleImageElement(img, plan) : null);
+      const crop = cropPillarbox(img);
+      const source = crop ?? img;
+      const plan = crop ? planUpscale(crop.width, crop.height) : planUpscale(img.naturalWidth, img.naturalHeight);
+      if (plan) resolve(upscaleImageElement(source, plan) ?? (crop ? canvasToJpeg(crop) : null));
+      else resolve(crop ? canvasToJpeg(crop) : null);
     };
     img.onerror = () => resolve(null);
     img.src = src;
