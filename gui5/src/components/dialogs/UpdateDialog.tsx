@@ -155,7 +155,7 @@ export function UpdateDialog() {
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-border">
+            <div className="flex flex-wrap items-center justify-end gap-2 aq-actions pt-2 border-t border-border">
               {newVer && (
                 <button type="button" className="aq-btn aq-btn-ghost" onClick={handleSkip}>
                   {t("upd.skip")}

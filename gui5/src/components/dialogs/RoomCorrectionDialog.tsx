@@ -1002,7 +1002,7 @@ export function RoomCorrectionDialog() {
               <span>{t("rw.navBack")}</span>
             </button>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 aq-actions">
               <button type="button" className="aq-btn h-[30px] text-[12px]" onClick={handleClose}>
                 {t("common.close")}
               </button>

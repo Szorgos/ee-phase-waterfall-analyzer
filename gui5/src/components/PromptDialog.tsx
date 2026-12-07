@@ -78,7 +78,7 @@ export function PromptDialog({
               onChange={(e) => setValue(e.target.value)}
               className={inputType === "number" ? "aq-num-input w-full" : "aq-text-input w-full"}
             />
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex items-center justify-end gap-2 aq-actions">
               <Dialog.Close className="aq-btn">{t("common.cancel")}</Dialog.Close>
               <button type="submit" className="aq-btn aq-btn-primary" disabled={!value.trim()}>
                 {confirmLabel ?? t("lib.ok")}

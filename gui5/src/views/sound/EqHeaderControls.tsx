@@ -118,7 +118,7 @@ export function EqHeaderControls() {
           </select>
         </label>
 
-        <div className="flex items-center gap-1 ms-auto flex-wrap">
+        <div className="aq-eqbtns ms-auto">
           <button
             type="button"
             className={`aq-btn ${showEqCurve ? "aq-btn-primary" : ""}`}
@@ -173,13 +173,13 @@ export function EqHeaderControls() {
           </select>
         </label>
 
-        <button type="button" className="aq-btn" onClick={handleFitY} data-testid="btn-eq-fit-y" title={t("zoom.fitTitle")}>
+        <button type="button" className="aq-btn min-w-[84px]" onClick={handleFitY} data-testid="btn-eq-fit-y" title={t("zoom.fitTitle")}>
           {t("zoom.fit")}
         </button>
 
         <button
           type="button"
-          className={`aq-btn ${eqAutoFit ? "aq-btn-primary" : ""}`}
+          className={`aq-btn min-w-[84px] ${eqAutoFit ? "aq-btn-primary" : ""}`}
           aria-pressed={eqAutoFit}
           title={t("zoom.autoTitle")}
           onClick={() => setEqGraphOption({ eqAutoFit: !eqAutoFit })}
@@ -191,7 +191,7 @@ export function EqHeaderControls() {
         {/* Split B/J csatornaváltó */}
         <button
           type="button"
-          className={`aq-btn ${eqSplit ? "aq-btn-primary" : ""}`}
+          className={`aq-btn min-w-[84px] ${eqSplit ? "aq-btn-primary" : ""}`}
           disabled={offline}
           aria-disabled={offline || undefined}
           aria-pressed={eqSplit}

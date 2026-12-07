@@ -355,7 +355,7 @@ export function LibraryRootsDialog() {
             </>
           )}
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-border">
+          <div className="flex justify-end gap-2 aq-actions pt-2 border-t border-border">
             <Dialog.Close className="aq-btn">{t("lib.cancel")}</Dialog.Close>
             <button
               type="button"

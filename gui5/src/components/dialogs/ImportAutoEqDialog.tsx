@@ -640,7 +640,7 @@ export function ImportAutoEqDialog() {
                   </div>
                 )}
 
-                <div className="flex justify-end gap-2">
+                <div className="flex justify-end gap-2 aq-actions">
                   <button
                     type="button"
                     className="aq-btn aq-btn-primary h-[30px] text-[12px]"

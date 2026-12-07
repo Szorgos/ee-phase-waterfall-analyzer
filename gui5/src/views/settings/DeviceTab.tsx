@@ -101,6 +101,7 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
             ))}
           </select>
 
+          <div className="aq-eqbtns">
           <button
             type="button"
             className="aq-btn h-[30px] text-[12px]"
@@ -123,6 +124,7 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
           >
             <span>{t("dev.irBtn")}</span>
           </button>
+          </div>
         </div>
 
         <p className="m-0 text-[11px] text-ink-muted">{t("dev.profileHint")}</p>

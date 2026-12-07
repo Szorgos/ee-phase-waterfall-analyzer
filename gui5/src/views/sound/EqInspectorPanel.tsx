@@ -180,10 +180,10 @@ export function EqInspectorPanel() {
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
-            className="aq-btn flex-1"
+            className="aq-btn min-w-0"
             disabled={activeBands.length <= 5}
             title={activeBands.length <= 5 ? t("eq.reduceMin") : t("eq.reduceBands")}
             onClick={() => {

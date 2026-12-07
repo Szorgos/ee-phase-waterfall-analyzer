@@ -39,7 +39,7 @@ export function ConfirmDialog({
           <AlertDialog.Description className="m-0 mt-2 text-[13px] text-ink-muted">
             {description}
           </AlertDialog.Description>
-          <div className="flex items-center justify-end gap-2 mt-5">
+          <div className="flex items-center justify-end gap-2 aq-actions mt-5">
             <AlertDialog.Close className="aq-btn">
               {t("common.cancel")}
             </AlertDialog.Close>

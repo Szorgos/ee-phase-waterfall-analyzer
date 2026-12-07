@@ -143,7 +143,7 @@ export function AutoProfileDialog() {
               </select>
             </label>
 
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
+            <div className="flex items-center justify-end gap-2 aq-actions pt-3 border-t border-border">
               <Dialog.Close className="aq-btn">{t("common.cancel")}</Dialog.Close>
               <button
                 type="submit"

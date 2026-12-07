@@ -194,7 +194,7 @@ export function ErrorReportDialog() {
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-border">
+              <div className="flex flex-wrap items-center justify-end gap-2 aq-actions pt-2 border-t border-border">
                 <Dialog.Close className="aq-btn">{t("er.cancelBtn")}</Dialog.Close>
                 {er.mode !== "previewOnly" && (
                   <>

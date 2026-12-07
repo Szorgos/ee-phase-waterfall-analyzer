@@ -154,7 +154,7 @@ function NowPlayingStage() {
                 </select>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="aq-eqbtns">
                 <button
                   type="button"
                   className={`aq-btn h-[28px] text-[11px] ${modules.eq && !eqCompare ? "aq-btn-active" : ""}`}
@@ -180,14 +180,14 @@ function NowPlayingStage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
               {QUICK_MODULES.map((m) => {
                 const on = modules[m.id];
                 return (
                   <button
                     key={m.id}
                     type="button"
-                    className={`aq-btn h-[28px] text-[12px] ${on ? "aq-btn-active" : ""}`}
+                    className={`aq-btn h-[28px] w-full min-w-0 text-[12px] ${on ? "aq-btn-active" : ""}`}
                     disabled={offline}
                     aria-disabled={offline || undefined}
                     onClick={() => setModuleEnabled(m.id, !on)}

@@ -273,7 +273,7 @@ export function GeneralTab({
           </div>
         </label>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="aq-eqbtns">
           <button
             type="button"
             className="aq-btn h-[28px] text-[12px]"
@@ -321,7 +321,7 @@ export function GeneralTab({
           </div>
         </label>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="aq-eqbtns">
           <button
             type="button"
             className="aq-btn h-[28px] text-[12px]"
@@ -363,7 +363,7 @@ export function GeneralTab({
           <h3 className="m-0 text-[14px] font-semibold text-ink">{t("ui5.betaLabel")}</h3>
         </div>
         <p className="m-0 text-ink-muted">{t("ui5.backToClassicHint")}</p>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="aq-eqbtns">
           <button
             type="button"
             className="aq-btn h-[30px] text-[12px]"

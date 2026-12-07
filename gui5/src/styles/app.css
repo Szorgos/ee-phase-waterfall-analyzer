@@ -228,8 +228,11 @@
 }
 
 /* Szegmentált váltó (A/B, nézetváltó, csatornaváltó) */
+/* R19: a szegmensek egyforma szélesek (a legszélesebb felirat szabja meg) */
 .aq-seg {
-  display: inline-flex;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   align-items: center;
   padding: 2px;
   border-radius: var(--r-sm);
@@ -272,6 +275,25 @@
 .aq-seg > button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* R19: egyenrangú gombok csoportja – mind a legszélesebb gomb szélességét kapja */
+.aq-eqbtns {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  align-items: stretch;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+}
+.aq-eqbtns > * {
+  min-width: 0;
+}
+
+/* R19: párbeszédablakok alsó gombsora – egységes minimális szélesség (a hosszú feliratú gomb nőhet) */
+.aq-actions > .aq-btn {
+  min-width: 104px;
 }
 
 /* BE/KI LED kapcsoló a DSP-lánc sorokban és modulfejlécekben (R3, R15) */

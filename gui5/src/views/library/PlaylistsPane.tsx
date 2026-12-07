@@ -619,7 +619,7 @@ function SmartPlaylistDialog({
               </label>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex justify-end gap-2 aq-actions pt-2">
               <Dialog.Close className="aq-btn">{t("lib.cancel")}</Dialog.Close>
               <button type="submit" className="aq-btn aq-btn-primary" disabled={!name.trim()}>
                 {t("lib.save")}

@@ -45,7 +45,7 @@ export function SupportDialog() {
             <span className="font-mono text-[11px] text-ink-subtle">@gergoqhg6</span>
           </div>
 
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex items-center justify-end gap-2 aq-actions">
             <Dialog.Close className="aq-btn">{t("np.close")}</Dialog.Close>
             <button
               type="button"

@@ -121,7 +121,7 @@ export function BurnInDialog() {
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+            <div className="flex items-center justify-end gap-2 aq-actions pt-2 border-t border-border">
               <Dialog.Close className="aq-btn">{t("common.close")}</Dialog.Close>
               {burnIn.running ? (
                 <button
