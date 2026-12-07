@@ -2941,6 +2941,22 @@ static void testLibraryHardening() {
         if (brokenOk) {
             CHECK(snap->skipped >= 1, "törött szimlink nem állítja le a bejárást (skipped=%zu)", snap->skipped);
         }
+        if (symDirOk) {
+            std::string linkSubId, linkSubPath;
+            for (const auto& tr : snap->tracks) {
+                if (tr.path.find("LinkSub") != std::string::npos) { linkSubId = tr.id; break; }
+            }
+            CHECK(!linkSubId.empty() && lib.trackPath(linkSubId, linkSubPath) && !linkSubPath.empty(),
+                  "szimlinkelt almappa (LinkSub) alatti számra a trackPath true-t ad");
+        }
+        if (symFileOk) {
+            std::string linkFileId, linkFilePath;
+            for (const auto& tr : snap->tracks) {
+                if (tr.file == "LinkTrack.ogg") { linkFileId = tr.id; break; }
+            }
+            CHECK(!linkFileId.empty() && lib.trackPath(linkFileId, linkFilePath) && !linkFilePath.empty(),
+                  "szimlinkelt fájlra (LinkTrack.ogg) a trackPath true-t ad");
+        }
 
         const uint64_t revBefore = lib.rev();
         lib.rescan();

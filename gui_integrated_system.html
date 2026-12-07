@@ -19393,7 +19393,7 @@ function normalizePastedOrPickedPath(rawPath, treatAsFile) {
   if (!/^[A-Za-z]:\\/.test(s) && !s.startsWith("\\\\") && s.includes("\\")) {
     s = s.replace(/\\([ '"()\[\]&;$\\])/g, "$1");
   }
-  const hasAudioExt = /\.(flac|wav|wv|mp3|ogg|oga|opus|m4a|aac|alac|caf|aiff|aif|aifc|ape|dsf|dff)$/i.test(s);
+  const hasAudioExt = /\.(flac|wav|wv|mp3|ogg|oga|opus|m4a|aac|alac|caf|aiff|aif|aifc|ape|dsf|dff|iso)$/i.test(s);
   if (treatAsFile || hasAudioExt) {
     const lastSlash = Math.max(s.lastIndexOf("\\"), s.lastIndexOf("/"));
     if (lastSlash > 0) {

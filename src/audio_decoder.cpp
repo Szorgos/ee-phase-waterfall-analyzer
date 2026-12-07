@@ -5,6 +5,7 @@
  */
 #include "audio_decoder.hpp"
 #include "dsd.hpp"
+#include "sacd_iso.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -12,6 +13,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <vector>
 
 #ifdef _WIN32
@@ -34,6 +36,7 @@
 #include "neaacdec.h"
 #include "opusfile.h"
 #include "wavpack.h"
+#include "dst_decoder.h"
 
 namespace ee_analyzer::player {
 
@@ -1642,10 +1645,11 @@ private:
 class FileDsdRawSource final : public dsd::DsdRawSource {
 public:
     ~FileDsdRawSource() override {
+        if (dstDec_) aq_dst_decoder_destroy(dstDec_);
         if (fp_) std::fclose(fp_);
     }
 
-    bool open(const std::string& path, std::string& error) {
+    bool open(const std::string& path, std::string& error, bool probe = false) {
 #ifdef _WIN32
         fp_ = _wfopen(widePath(path).c_str(), L"rb");
 #else
@@ -1666,6 +1670,13 @@ public:
                             ? dsd::parseDsdiffHeader(&FileDsdRawSource::readAtCb, this, fsize, info, error)
                             : dsd::parseDsfHeader(&FileDsdRawSource::readAtCb, this, fsize, info, error);
         if (!ok) return false;
+        if (info.isDst) {
+            dstMode_ = true;
+            dstInfo_ = info;
+            dstTotalChannelBytes_ = (info.sampleCount + 7ULL) / 8ULL;
+            if (!probe && !initDst(error)) return false;
+            return true;
+        }
         if (!stream_.init(info, &FileDsdRawSource::readAtCb, this)) {
             error = "A DSD folyam nem inicializálható.";
             return false;
@@ -1679,14 +1690,173 @@ public:
         return len == 0 || std::fread(dst, 1, len, fp_) == len;
     }
 
-    const dsd::DsdFileInfo& info() const override { return stream_.info(); }
-    uint64_t totalChannelBytes() const override { return stream_.totalChannelBytes(); }
+    const dsd::DsdFileInfo& info() const override { return dstMode_ ? dstInfo_ : stream_.info(); }
+    uint64_t totalChannelBytes() const override { return dstMode_ ? dstTotalChannelBytes_ : stream_.totalChannelBytes(); }
     size_t read(uint8_t* dstInterleavedMsb, size_t channelBytes) override {
+        if (dstMode_) return readDst(dstInterleavedMsb, channelBytes);
         return stream_.readChannelBytes(dstInterleavedMsb, channelBytes);
     }
-    bool seekByte(uint64_t chByteOffset) override { return stream_.seekByte(chByteOffset); }
+    bool seekByte(uint64_t chByteOffset) override {
+        if (dstMode_) {
+            if (!dstDec_) {
+                std::string dummy;
+                if (!initDst(dummy)) return false;
+            }
+            dstBytePos_ = std::min(chByteOffset, dstTotalChannelBytes_);
+            return true;
+        }
+        return stream_.seekByte(chByteOffset);
+    }
 
 private:
+    struct DstFrameSpan {
+        uint64_t offset = 0;
+        uint32_t length = 0;
+    };
+
+    static constexpr uint32_t kMaxDstFrameBytes = 4u << 20; // 4 MB felső korlát egyetlen DST-keretre
+
+    bool initDst(std::string& error) {
+        if (dstDec_) return true;
+        dstDec_ = aq_dst_decoder_create(dstInfo_.channels, dstInfo_.dsdSampleRate, dstInfo_.dstFrameRate);
+        if (!dstDec_) {
+            error = "A DST-dekóder nem inicializálható.";
+            return false;
+        }
+        dstFrameBytesPerCh_ = aq_dst_bytes_per_channel(dstDec_);
+        if (dstFrameBytesPerCh_ == 0) {
+            error = "Érvénytelen DST keretméret.";
+            return false;
+        }
+
+        const uint64_t dstStart = dstInfo_.dataOffset;
+        const uint64_t dstEnd = dstInfo_.dataOffset + dstInfo_.dataBytes;
+        dstFrames_.clear();
+
+        // 1. Opcionális DSTI keretindex használata, ha jelen van és érvényes [DFF Section 3.6]
+        constexpr uint32_t kMaxIndexFrames = 4000000u; // ~14,8 óra @ 75 fps
+        if (dstInfo_.dstIndexOffset > 0 && dstInfo_.dstFrameCount > 0 &&
+            dstInfo_.dstFrameCount <= kMaxIndexFrames &&
+            dstInfo_.dstIndexBytes >= static_cast<uint64_t>(dstInfo_.dstFrameCount) * 12ULL) {
+            const size_t idxBytes = static_cast<size_t>(dstInfo_.dstFrameCount) * 12u;
+            std::vector<uint8_t> idxBuf(idxBytes);
+            if (readBytesAt(dstInfo_.dstIndexOffset, idxBuf.data(), idxBytes)) {
+                const uint64_t off0 = dsd::readBe64(idxBuf.data());
+                uint64_t hdrShift = 0;
+                bool indexOk = false;
+                uint8_t tag[4]{};
+                if (off0 >= dstStart + 12 && readBytesAt(off0 - 12, tag, 4) && dsd::tagEq(tag, "DSTF")) {
+                    hdrShift = 0;
+                    indexOk = true;
+                } else if (off0 >= dstStart && off0 + 12 <= dstEnd &&
+                           readBytesAt(off0, tag, 4) && dsd::tagEq(tag, "DSTF")) {
+                    hdrShift = 12;
+                    indexOk = true;
+                }
+                if (indexOk) {
+                    dstFrames_.reserve(dstInfo_.dstFrameCount);
+                    for (uint32_t i = 0; i < dstInfo_.dstFrameCount; ++i) {
+                        const uint8_t* e = idxBuf.data() + static_cast<size_t>(i) * 12u;
+                        const uint64_t off = dsd::readBe64(e) + hdrShift;
+                        const uint32_t len = dsd::readBe32(e + 8);
+                        if (off < dstStart || off > dstEnd || static_cast<uint64_t>(len) > dstEnd - off) {
+                            indexOk = false;
+                            break;
+                        }
+                        dstFrames_.push_back({off, len});
+                    }
+                    if (!indexOk) dstFrames_.clear();
+                }
+            }
+        }
+
+        // 2. Ha nincs (vagy hibás) a DSTI index, a DST chunk alchunkjainak bejárása (FRTE, DSTF, DSTC)
+        if (dstFrames_.empty()) {
+            dstFrames_.reserve(std::min<uint32_t>(dstInfo_.dstFrameCount, kMaxIndexFrames));
+            uint64_t pos = dstStart;
+            while (pos + 12 <= dstEnd) {
+                uint8_t subHdr[12]{};
+                if (!readBytesAt(pos, subHdr, sizeof(subHdr))) break;
+                const uint64_t subSize = dsd::readBe64(subHdr + 4);
+                const uint64_t subOff = pos + 12;
+                if (subSize > dstEnd - subOff) break;
+                const uint64_t subNext = subOff + subSize + (subSize & 1ULL);
+                if (dsd::tagEq(subHdr, "DSTF")) {
+                    const uint32_t len = (subSize <= kMaxDstFrameBytes) ? static_cast<uint32_t>(subSize) : 0u;
+                    dstFrames_.push_back({subOff, len});
+                }
+                if (subNext <= pos) break;
+                pos = subNext;
+            }
+        }
+
+        if (dstFrames_.empty()) {
+            error = "Nem található DST-keret (DSTF) a DSDIFF fájlban.";
+            return false;
+        }
+
+        dstTotalChannelBytes_ = static_cast<uint64_t>(dstFrames_.size()) * static_cast<uint64_t>(dstFrameBytesPerCh_);
+        dstInfo_.dstFrameCount = static_cast<uint32_t>(dstFrames_.size());
+        dstInfo_.sampleCount = dstTotalChannelBytes_ * 8ULL;
+        dstDecodedBuf_.resize(dstFrameBytesPerCh_ * dstInfo_.channels);
+        dstCachedFrame_ = UINT64_MAX;
+        dstBytePos_ = 0;
+        dstErrLogCount_ = 0;
+        return true;
+    }
+
+    size_t readDst(uint8_t* dstInterleavedMsb, size_t requestedBytes) {
+        if (!dstDec_) {
+            std::string dummy;
+            if (!initDst(dummy)) return 0;
+        }
+        if (dstBytePos_ >= dstTotalChannelBytes_ || requestedBytes == 0) return 0;
+        const size_t avail = static_cast<size_t>(std::min<uint64_t>(requestedBytes, dstTotalChannelBytes_ - dstBytePos_));
+        const uint32_t ch = dstInfo_.channels;
+        size_t done = 0;
+
+        while (done < avail) {
+            const uint64_t cur = dstBytePos_ + done;
+            const uint64_t frameIdx = cur / dstFrameBytesPerCh_;
+            const size_t inFrame = static_cast<size_t>(cur % dstFrameBytesPerCh_);
+            const size_t take = std::min(avail - done, dstFrameBytesPerCh_ - inFrame);
+
+            if (dstCachedFrame_ != frameIdx) {
+                bool decodedOk = false;
+                int decErr = -1;
+                uint32_t pktLen = 0;
+                if (frameIdx < dstFrames_.size()) {
+                    const DstFrameSpan& sp = dstFrames_[static_cast<size_t>(frameIdx)];
+                    pktLen = sp.length;
+                    if (sp.length > 1 && sp.length <= kMaxDstFrameBytes) {
+                        dstPacketBuf_.resize(sp.length);
+                        if (readBytesAt(sp.offset, dstPacketBuf_.data(), sp.length)) {
+                            decErr = aq_dst_decode_frame(dstDec_, dstPacketBuf_.data(), sp.length,
+                                                         dstDecodedBuf_.data(), dstDecodedBuf_.size());
+                            decodedOk = (decErr == 0);
+                        }
+                    }
+                }
+                if (!decodedOk) {
+                    // Hibás vagy csonka DST-keret: csenddel pótoljuk, és a nem valós idejű szálon naplózzuk
+                    std::memset(dstDecodedBuf_.data(), dsd::kDsdSilenceByte, dstDecodedBuf_.size());
+                    if (dstErrLogCount_ < 10) {
+                        ++dstErrLogCount_;
+                        std::fprintf(stderr,
+                                     "[aqulify] DST-keret dekódolási hiba (keret=%llu, méret=%u, kód=%d) — csenddel pótolva\n",
+                                     static_cast<unsigned long long>(frameIdx), pktLen, decErr);
+                    }
+                }
+                dstCachedFrame_ = frameIdx;
+            }
+
+            std::memcpy(dstInterleavedMsb + done * ch, dstDecodedBuf_.data() + inFrame * ch, take * ch);
+            done += take;
+        }
+        dstBytePos_ += done;
+        return done;
+    }
+
     static bool readAtCb(void* ctx, uint64_t offset, void* dst, size_t len) {
         return static_cast<FileDsdRawSource*>(ctx)->readBytesAt(offset, dst, len);
     }
@@ -1720,6 +1890,19 @@ private:
     FILE* fp_ = nullptr;
     uint64_t fileSize_ = 0;
     dsd::DsdRawStream stream_;
+
+    // DST-tömörített DSDIFF állapot (a dekóder-/olvasószálon használva, nem a valós idejű szálon)
+    bool dstMode_ = false;
+    dsd::DsdFileInfo dstInfo_{};
+    AqDstDecoder* dstDec_ = nullptr;
+    size_t dstFrameBytesPerCh_ = 0;
+    uint64_t dstTotalChannelBytes_ = 0;
+    uint64_t dstBytePos_ = 0;
+    uint64_t dstCachedFrame_ = UINT64_MAX;
+    uint32_t dstErrLogCount_ = 0;
+    std::vector<DstFrameSpan> dstFrames_;
+    std::vector<uint8_t> dstPacketBuf_;
+    std::vector<uint8_t> dstDecodedBuf_;
 };
 
 } // namespace
@@ -1735,7 +1918,7 @@ class DsdDecoder final : public AudioDecoder {
 public:
     bool open(const std::string& path, std::string& error, bool probe = false) {
         auto src = std::make_unique<FileDsdRawSource>();
-        if (!src->open(path, error)) return false;
+        if (!src->open(path, error, probe)) return false;
 
         const dsd::DsdFileInfo info = src->info();
         if (info.channels == 0 || info.pcmSampleRate == 0 || info.dsdSampleRate < info.pcmSampleRate) {
@@ -1754,6 +1937,40 @@ public:
                 detail::finalizeTags(tags_);
             }
         }
+
+        raw_ = std::move(src);
+        if (!probe) {
+            if (!conv_.init(info.dsdSampleRate, info.pcmSampleRate, info.channels)) {
+                error = "A DSD→PCM szűrő inicializálása sikertelen.";
+                return false;
+            }
+            seek(0);
+        }
+        return true;
+    }
+
+    bool openSacdTrack(const std::string& isoPath, uint32_t trackNo, std::string& error, bool probe = false) {
+        sacd::SacdTrackInfo trInfo{};
+        auto src = sacd::openSacdIsoTrack(isoPath, trackNo, &trInfo, error);
+        if (!src) return false;
+
+        const dsd::DsdFileInfo info = src->info();
+        if (info.channels == 0 || info.pcmSampleRate == 0 || info.dsdSampleRate < info.pcmSampleRate) {
+            error = "Érvénytelen SACD DSD folyamparaméterek.";
+            return false;
+        }
+        const uint32_t decim = info.dsdSampleRate / info.pcmSampleRate;
+        totalFrames_ = info.sampleCount / decim;
+
+        tags_.title = trInfo.title;
+        tags_.artist = trInfo.artist;
+        tags_.album = trInfo.album;
+        tags_.albumArtist = trInfo.albumArtist;
+        tags_.genre = trInfo.genre;
+        tags_.track = static_cast<int>(trInfo.trackNumber);
+        tags_.disc = trInfo.disc;
+        tags_.year = trInfo.year;
+        detail::finalizeTags(tags_);
 
         raw_ = std::move(src);
         if (!probe) {
@@ -1837,7 +2054,7 @@ public:
     }
 
 private:
-    std::unique_ptr<FileDsdRawSource> raw_;
+    std::unique_ptr<dsd::DsdRawSource> raw_;
     dsd::DsdToPcmConverter conv_;
     uint64_t totalFrames_ = 0;
     uint64_t pcmPos_ = 0;
@@ -2046,16 +2263,58 @@ void parseId3v2(const uint8_t* data, size_t size, TrackTags& t) {
 
 } // namespace detail
 
+bool splitVirtualPath(const std::string& path, std::string& isoPath, uint32_t& trackNo,
+                      bool requireFileExists) {
+    const size_t hash = path.rfind('#');
+    if (hash == std::string::npos || hash < 5 || hash + 1 >= path.size()) return false;
+    const std::string numStr = path.substr(hash + 1);
+    if (numStr.size() > 6) return false;
+    uint32_t num = 0;
+    for (char c : numStr) {
+        if (c < '0' || c > '9') return false;
+        num = num * 10u + static_cast<uint32_t>(c - '0');
+    }
+    if (num == 0 || num > 255u) return false;
+    const std::string base = path.substr(0, hash);
+    if (lowerExt(base) != "iso") return false;
+    if (requireFileExists) {
+        std::error_code ec;
+#if defined(__cpp_char8_t)
+        const std::filesystem::path p(std::u8string(reinterpret_cast<const char8_t*>(base.data()), base.size()));
+#else
+        const std::filesystem::path p = std::filesystem::u8path(base);
+#endif
+        if (!std::filesystem::is_regular_file(p, ec) || ec) return false;
+    }
+    isoPath = base;
+    trackNo = num;
+    return true;
+}
+
 bool isSupportedFile(const std::string& path) {
+    std::string iso;
+    uint32_t trk = 0;
+    if (splitVirtualPath(path, iso, trk, true)) return true;
     const std::string e = lowerExt(path);
     return e == "flac" || e == "wav" || e == "mp3" || e == "ogg" || e == "oga" ||
            e == "m4a" || e == "aac" || e == "alac" || e == "caf" || e == "opus" || e == "wv" ||
-           e == "aif" || e == "aiff" || e == "aifc" || e == "dsf" || e == "dff";
+           e == "aif" || e == "aiff" || e == "aifc" || e == "dsf" || e == "dff" || e == "iso";
 }
 
 std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* error, bool probe) {
-    const std::string e = lowerExt(path);
     auto fail = [&](const char* why) -> std::unique_ptr<AudioDecoder> { if (error) *error = why; return nullptr; };
+    std::string isoPath;
+    uint32_t trackNo = 0;
+    if (splitVirtualPath(path, isoPath, trackNo, true)) {
+        auto d = std::make_unique<DsdDecoder>();
+        std::string sacdErr;
+        if (d->openSacdTrack(isoPath, trackNo, sacdErr, probe)) return d;
+        return fail(sacdErr.empty() ? "Az SACD ISO szám nem nyitható meg." : sacdErr.c_str());
+    }
+    const std::string e = lowerExt(path);
+    if (e == "iso") {
+        return fail("Az SACD ISO számok a zenetárból (<fájl>.iso#<sorszám>) nyithatók meg.");
+    }
     if (e == "flac") { auto d = std::make_unique<FlacDecoder>(); if (d->open(path)) return d; return fail("A FLAC fájl nem nyitható meg."); }
     if (e == "wav") { auto d = std::make_unique<WavDecoder>(); if (d->open(path)) return d; return fail("A WAV fájl nem nyitható meg."); }
     // AIFF / AIFF-C: ugyanaz a dekóder (dr_wav; a tárolót a fájl fejlécéből ismeri fel), 768 kHz-ig
@@ -2088,7 +2347,7 @@ std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* 
         if (d->open(path, dsdErr, probe)) return d;
         return fail(dsdErr.empty() ? "A DSD fájl nem nyitható meg." : dsdErr.c_str());
     }
-    return fail("Nem támogatott formátum (FLAC, WAV, AIFF, MP3, Ogg Vorbis, ALAC, AAC, Opus, WavPack, DSF, DFF).");
+    return fail("Nem támogatott formátum (FLAC, WAV, AIFF, MP3, Ogg Vorbis, ALAC, AAC, Opus, WavPack, DSF, DFF, SACD ISO).");
 }
 
 } // namespace ee_analyzer::player
@@ -2096,6 +2355,14 @@ std::unique_ptr<AudioDecoder> openDecoder(const std::string& path, std::string* 
 namespace ee_analyzer::dsd {
 
 std::unique_ptr<DsdRawSource> openDsdRawFile(const std::string& path, std::string* error) {
+    std::string isoPath;
+    uint32_t trackNo = 0;
+    if (ee_analyzer::player::splitVirtualPath(path, isoPath, trackNo, true)) {
+        std::string err;
+        auto src = ee_analyzer::sacd::openSacdIsoTrack(isoPath, trackNo, nullptr, err);
+        if (!src && error) *error = err;
+        return src;
+    }
     auto src = std::make_unique<ee_analyzer::player::FileDsdRawSource>();
     std::string err;
     if (!src->open(path, err)) {

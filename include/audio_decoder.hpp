@@ -55,7 +55,15 @@ protected:
     TrackTags tags_;
 };
 
-/** A kiterjesztés alapján támogatott-e (.flac, .wav, .aif, .aiff, .aifc, .mp3, .ogg, .oga, .m4a, .aac, .alac, .caf, .opus, .wv, .dsf, .dff); a tartalmat az openDecoder ellenőrzi. */
+/**
+ * Virtuális SACD ISO útvonal szétbontása: "<valódi.iso>#<sorszám>" (1-től számozva).
+ * Csak akkor ad vissza true-t, ha az utolsó '#' előtti rész ".iso"-ra végződik (kis-/nagybetű független),
+ * utána csak ASCII számjegyek állnak (1..255), és ha `requireFileExists == true`, az ISO-fájl létezik.
+ */
+bool splitVirtualPath(const std::string& path, std::string& isoPath, uint32_t& trackNo,
+                      bool requireFileExists = true);
+
+/** A kiterjesztés alapján támogatott-e (.flac, .wav, .aif, .aiff, .aifc, .mp3, .ogg, .oga, .m4a, .aac, .alac, .caf, .opus, .wv, .dsf, .dff, .iso és <iso>#<N>); a tartalmat az openDecoder / probeSacdIso ellenőrzi. */
 bool isSupportedFile(const std::string& path);
 
 /**
