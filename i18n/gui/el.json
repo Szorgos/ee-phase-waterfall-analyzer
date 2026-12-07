@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Έξοδος ακουστικών:",
   "profile.speakersLabel": "Έξοδος ηχείων:",
   "profile.usbDacLabel": "Εξωτερικό USB DAC:",
-  "profile.unassigned": "(Χωρίς ανάθεση)"
+  "profile.unassigned": "(Χωρίς ανάθεση)",
+  "ui5.retry": "Επανάληψη",
+  "ui5.stateLoading": "Σύνδεση με τη μηχανή…",
+  "ui5.stateUnavailable": "Η μηχανή δεν είναι διαθέσιμη",
+  "ui5.moreMenu": "Περισσότερες ενέργειες",
+  "ui5.eqBypassed": "EQ απενεργοποιημένο (Bypass)",
+  "ui5.undo": "Αναίρεση",
+  "band.deletedUndo": "Διαγράφηκε #{n} · {freq}",
+  "cv.clearConfirmTitle": "Αφαίρεση κρουστικής απόκρισης",
+  "cv.clearConfirmDesc": "Αφαίρεση του «{name}»; Το Convolver θα απενεργοποιηθεί.",
+  "tools.btnAutoEq": "Αναζήτηση και εισαγωγή",
+  "tools.btnRoom": "Έναρξη μέτρησης",
+  "tools.btnRemote": "Σύζευξη τηλεφώνου",
+  "tools.btnBurnIn": "Έναρξη στρωσίματος",
+  "tools.btnAutoProfile": "Ρύθμιση κανόνων",
+  "ups.presetCustom": "Προσαρμοσμένο"
 }

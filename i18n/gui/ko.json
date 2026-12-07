@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "헤드폰 출력:",
   "profile.speakersLabel": "스피커 출력:",
   "profile.usbDacLabel": "외장 USB DAC:",
-  "profile.unassigned": "(할당되지 않음)"
+  "profile.unassigned": "(할당되지 않음)",
+  "ui5.retry": "다시 시도",
+  "ui5.stateLoading": "엔진에 연결 중…",
+  "ui5.stateUnavailable": "엔진을 사용할 수 없음",
+  "ui5.moreMenu": "더 많은 작업",
+  "ui5.eqBypassed": "EQ 꺼짐 (바이패스)",
+  "ui5.undo": "실행 취소",
+  "band.deletedUndo": "#{n} · {freq} 삭제됨",
+  "cv.clearConfirmTitle": "임펄스 응답 제거",
+  "cv.clearConfirmDesc": "\"{name}\"을(를) 제거할까요? Convolver가 꺼집니다.",
+  "tools.btnAutoEq": "검색 및 가져오기",
+  "tools.btnRoom": "측정 시작",
+  "tools.btnRemote": "휴대폰 페어링",
+  "tools.btnBurnIn": "에이징 시작",
+  "tools.btnAutoProfile": "규칙 설정",
+  "ups.presetCustom": "사용자 지정"
 }

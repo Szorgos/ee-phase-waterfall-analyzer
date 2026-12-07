@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Hoofdtelefoonuitgang:",
   "profile.speakersLabel": "Luidsprekeruitgang:",
   "profile.usbDacLabel": "Externe USB-DAC:",
-  "profile.unassigned": "(Niet toegewezen)"
+  "profile.unassigned": "(Niet toegewezen)",
+  "ui5.retry": "Opnieuw proberen",
+  "ui5.stateLoading": "Verbinden met engine…",
+  "ui5.stateUnavailable": "Engine niet beschikbaar",
+  "ui5.moreMenu": "Meer acties",
+  "ui5.eqBypassed": "EQ uit (Bypass)",
+  "ui5.undo": "Ongedaan maken",
+  "band.deletedUndo": "#{n} · {freq} verwijderd",
+  "cv.clearConfirmTitle": "Impulsrespons verwijderen",
+  "cv.clearConfirmDesc": "\"{name}\" verwijderen? De Convolver wordt uitgeschakeld.",
+  "tools.btnAutoEq": "Zoeken & importeren",
+  "tools.btnRoom": "Meting starten",
+  "tools.btnRemote": "Telefoon koppelen",
+  "tools.btnBurnIn": "Inspelen starten",
+  "tools.btnAutoProfile": "Regels instellen",
+  "ups.presetCustom": "Aangepast"
 }

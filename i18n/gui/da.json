@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Hovedtelefonudgang:",
   "profile.speakersLabel": "Højttalerudgang:",
   "profile.usbDacLabel": "Ekstern USB-DAC:",
-  "profile.unassigned": "(Ikke tildelt)"
+  "profile.unassigned": "(Ikke tildelt)",
+  "ui5.retry": "Prøv igen",
+  "ui5.stateLoading": "Forbinder til motoren…",
+  "ui5.stateUnavailable": "Motoren er ikke tilgængelig",
+  "ui5.moreMenu": "Flere handlinger",
+  "ui5.eqBypassed": "EQ fra (Bypass)",
+  "ui5.undo": "Fortryd",
+  "band.deletedUndo": "#{n} · {freq} slettet",
+  "cv.clearConfirmTitle": "Fjern impulsrespons",
+  "cv.clearConfirmDesc": "Fjerne \"{name}\"? Convolver slås fra.",
+  "tools.btnAutoEq": "Søg og importer",
+  "tools.btnRoom": "Start måling",
+  "tools.btnRemote": "Par telefon",
+  "tools.btnBurnIn": "Start tilspilning",
+  "tools.btnAutoProfile": "Indstil regler",
+  "ups.presetCustom": "Brugerdefineret"
 }

@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "יציאת אוזניות:",
   "profile.speakersLabel": "יציאת רמקולים:",
   "profile.usbDacLabel": "DAC USB חיצוני:",
-  "profile.unassigned": "(לא הוקצה)"
+  "profile.unassigned": "(לא הוקצה)",
+  "ui5.retry": "נסה שוב",
+  "ui5.stateLoading": "מתחבר למנוע…",
+  "ui5.stateUnavailable": "המנוע אינו זמין",
+  "ui5.moreMenu": "פעולות נוספות",
+  "ui5.eqBypassed": "EQ כבוי (Bypass)",
+  "ui5.undo": "ביטול",
+  "band.deletedUndo": "#{n} · {freq} נמחק",
+  "cv.clearConfirmTitle": "הסרת תגובת דחף",
+  "cv.clearConfirmDesc": "להסיר את \"{name}\"? ה-Convolver יכבה.",
+  "tools.btnAutoEq": "חיפוש וייבוא",
+  "tools.btnRoom": "התחל מדידה",
+  "tools.btnRemote": "צימוד טלפון",
+  "tools.btnBurnIn": "התחל הרצה",
+  "tools.btnAutoProfile": "הגדרת כללים",
+  "ups.presetCustom": "מותאם אישית"
 }

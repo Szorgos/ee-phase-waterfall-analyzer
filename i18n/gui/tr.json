@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Kulaklık çıkışı:",
   "profile.speakersLabel": "Hoparlör çıkışı:",
   "profile.usbDacLabel": "Harici USB DAC:",
-  "profile.unassigned": "(Atanmadı)"
+  "profile.unassigned": "(Atanmadı)",
+  "ui5.retry": "Tekrar dene",
+  "ui5.stateLoading": "Motora bağlanılıyor…",
+  "ui5.stateUnavailable": "Motor kullanılamıyor",
+  "ui5.moreMenu": "Diğer işlemler",
+  "ui5.eqBypassed": "EQ kapalı (Bypass)",
+  "ui5.undo": "Geri al",
+  "band.deletedUndo": "#{n} · {freq} silindi",
+  "cv.clearConfirmTitle": "Dürtü yanıtını kaldır",
+  "cv.clearConfirmDesc": "\"{name}\" kaldırılsın mı? Convolver kapanacak.",
+  "tools.btnAutoEq": "Ara ve içe aktar",
+  "tools.btnRoom": "Ölçümü başlat",
+  "tools.btnRemote": "Telefon eşleştir",
+  "tools.btnBurnIn": "Alıştırmayı başlat",
+  "tools.btnAutoProfile": "Kuralları ayarla",
+  "ups.presetCustom": "Özel"
 }

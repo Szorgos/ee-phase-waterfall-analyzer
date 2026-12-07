@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Fejhallgató kimenethez:",
   "profile.speakersLabel": "Hangszóró kimenethez:",
   "profile.usbDacLabel": "Külső USB DAC-hoz:",
-  "profile.unassigned": "(Nincs hozzárendelve)"
+  "profile.unassigned": "(Nincs hozzárendelve)",
+  "ui5.retry": "Újrapróbálás",
+  "ui5.stateLoading": "Kapcsolódás a motorhoz…",
+  "ui5.stateUnavailable": "A motor nem elérhető",
+  "ui5.moreMenu": "További műveletek",
+  "ui5.eqBypassed": "EQ kikapcsolva (Bypass)",
+  "ui5.undo": "Visszavonás",
+  "band.deletedUndo": "#{n} · {freq} törölve",
+  "cv.clearConfirmTitle": "Impulzusválasz eltávolítása",
+  "cv.clearConfirmDesc": "Eltávolítod a(z) „{name}” fájlt? A Convolver kikapcsol.",
+  "tools.btnAutoEq": "Keresés és importálás",
+  "tools.btnRoom": "Mérés indítása",
+  "tools.btnRemote": "Telefon párosítása",
+  "tools.btnBurnIn": "Bejáratás indítása",
+  "tools.btnAutoProfile": "Szabályok beállítása",
+  "ups.presetCustom": "Egyéni"
 }

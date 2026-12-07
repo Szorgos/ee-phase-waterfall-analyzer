@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Wyjście słuchawkowe:",
   "profile.speakersLabel": "Wyjście głośnikowe:",
   "profile.usbDacLabel": "Zewnętrzny DAC USB:",
-  "profile.unassigned": "(Nieprzypisano)"
+  "profile.unassigned": "(Nieprzypisano)",
+  "ui5.retry": "Ponów",
+  "ui5.stateLoading": "Łączenie z silnikiem…",
+  "ui5.stateUnavailable": "Silnik niedostępny",
+  "ui5.moreMenu": "Więcej akcji",
+  "ui5.eqBypassed": "EQ wyłączony (Bypass)",
+  "ui5.undo": "Cofnij",
+  "band.deletedUndo": "Usunięto #{n} · {freq}",
+  "cv.clearConfirmTitle": "Usuń odpowiedź impulsową",
+  "cv.clearConfirmDesc": "Usunąć „{name}”? Convolver zostanie wyłączony.",
+  "tools.btnAutoEq": "Szukaj i importuj",
+  "tools.btnRoom": "Rozpocznij pomiar",
+  "tools.btnRemote": "Sparuj telefon",
+  "tools.btnBurnIn": "Rozpocznij wygrzewanie",
+  "tools.btnAutoProfile": "Konfiguruj reguły",
+  "ups.presetCustom": "Własny"
 }

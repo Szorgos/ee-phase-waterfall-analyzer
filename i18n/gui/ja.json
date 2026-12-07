@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "ヘッドホン出力:",
   "profile.speakersLabel": "スピーカー出力:",
   "profile.usbDacLabel": "外付けUSB DAC:",
-  "profile.unassigned": "（未割り当て）"
+  "profile.unassigned": "（未割り当て）",
+  "ui5.retry": "再試行",
+  "ui5.stateLoading": "エンジンに接続中…",
+  "ui5.stateUnavailable": "エンジンが利用できません",
+  "ui5.moreMenu": "その他の操作",
+  "ui5.eqBypassed": "EQ オフ (バイパス)",
+  "ui5.undo": "元に戻す",
+  "band.deletedUndo": "#{n} · {freq} を削除しました",
+  "cv.clearConfirmTitle": "インパルス応答を削除",
+  "cv.clearConfirmDesc": "「{name}」を削除しますか？Convolver はオフになります。",
+  "tools.btnAutoEq": "検索してインポート",
+  "tools.btnRoom": "測定を開始",
+  "tools.btnRemote": "スマートフォンをペアリング",
+  "tools.btnBurnIn": "エージングを開始",
+  "tools.btnAutoProfile": "ルールを設定",
+  "ups.presetCustom": "カスタム"
 }

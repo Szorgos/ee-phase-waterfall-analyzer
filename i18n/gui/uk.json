@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Вихід для навушників:",
   "profile.speakersLabel": "Вихід для динаміків:",
   "profile.usbDacLabel": "Зовнішній USB ЦАП:",
-  "profile.unassigned": "(Не призначено)"
+  "profile.unassigned": "(Не призначено)",
+  "ui5.retry": "Повторити",
+  "ui5.stateLoading": "Підключення до рушія…",
+  "ui5.stateUnavailable": "Рушій недоступний",
+  "ui5.moreMenu": "Інші дії",
+  "ui5.eqBypassed": "EQ вимкнено (Bypass)",
+  "ui5.undo": "Скасувати",
+  "band.deletedUndo": "Видалено #{n} · {freq}",
+  "cv.clearConfirmTitle": "Видалити імпульсний відгук",
+  "cv.clearConfirmDesc": "Видалити «{name}»? Convolver буде вимкнено.",
+  "tools.btnAutoEq": "Пошук та імпорт",
+  "tools.btnRoom": "Почати вимірювання",
+  "tools.btnRemote": "Підключити телефон",
+  "tools.btnBurnIn": "Почати прогрів",
+  "tools.btnAutoProfile": "Налаштувати правила",
+  "ups.presetCustom": "Власний"
 }

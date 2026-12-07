@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Ieșire căști:",
   "profile.speakersLabel": "Ieșire difuzoare:",
   "profile.usbDacLabel": "DAC USB extern:",
-  "profile.unassigned": "(Neatribuit)"
+  "profile.unassigned": "(Neatribuit)",
+  "ui5.retry": "Reîncearcă",
+  "ui5.stateLoading": "Se conectează la motor…",
+  "ui5.stateUnavailable": "Motor indisponibil",
+  "ui5.moreMenu": "Mai multe acțiuni",
+  "ui5.eqBypassed": "EQ oprit (Bypass)",
+  "ui5.undo": "Anulează",
+  "band.deletedUndo": "#{n} · {freq} șters",
+  "cv.clearConfirmTitle": "Elimină răspunsul la impuls",
+  "cv.clearConfirmDesc": "Elimini „{name}”? Convolver se va opri.",
+  "tools.btnAutoEq": "Caută și importă",
+  "tools.btnRoom": "Pornește măsurarea",
+  "tools.btnRemote": "Asociază telefonul",
+  "tools.btnBurnIn": "Pornește rodajul",
+  "tools.btnAutoProfile": "Configurează regulile",
+  "ups.presetCustom": "Personalizat"
 }

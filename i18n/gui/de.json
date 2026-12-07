@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Kopfhörerausgang:",
   "profile.speakersLabel": "Lautsprecherausgang:",
   "profile.usbDacLabel": "Externer USB-DAC:",
-  "profile.unassigned": "(Nicht zugewiesen)"
+  "profile.unassigned": "(Nicht zugewiesen)",
+  "ui5.retry": "Erneut versuchen",
+  "ui5.stateLoading": "Verbindung zur Engine…",
+  "ui5.stateUnavailable": "Engine nicht verfügbar",
+  "ui5.moreMenu": "Weitere Aktionen",
+  "ui5.eqBypassed": "EQ aus (Bypass)",
+  "ui5.undo": "Rückgängig",
+  "band.deletedUndo": "#{n} · {freq} gelöscht",
+  "cv.clearConfirmTitle": "Impulsantwort entfernen",
+  "cv.clearConfirmDesc": "„{name}“ entfernen? Der Convolver wird ausgeschaltet.",
+  "tools.btnAutoEq": "Suchen & importieren",
+  "tools.btnRoom": "Messung starten",
+  "tools.btnRemote": "Telefon koppeln",
+  "tools.btnBurnIn": "Einspielen starten",
+  "tools.btnAutoProfile": "Regeln konfigurieren",
+  "ups.presetCustom": "Benutzerdefiniert"
 }

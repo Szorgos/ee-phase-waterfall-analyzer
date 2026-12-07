@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Kuulokelähtö:",
   "profile.speakersLabel": "Kaiutinlähtö:",
   "profile.usbDacLabel": "Ulkoinen USB-DAC:",
-  "profile.unassigned": "(Ei määritetty)"
+  "profile.unassigned": "(Ei määritetty)",
+  "ui5.retry": "Yritä uudelleen",
+  "ui5.stateLoading": "Yhdistetään moottoriin…",
+  "ui5.stateUnavailable": "Moottori ei käytettävissä",
+  "ui5.moreMenu": "Lisää toimintoja",
+  "ui5.eqBypassed": "EQ pois (Bypass)",
+  "ui5.undo": "Kumoa",
+  "band.deletedUndo": "#{n} · {freq} poistettu",
+  "cv.clearConfirmTitle": "Poista impulssivaste",
+  "cv.clearConfirmDesc": "Poistetaanko \"{name}\"? Convolver kytkeytyy pois päältä.",
+  "tools.btnAutoEq": "Hae ja tuo",
+  "tools.btnRoom": "Aloita mittaus",
+  "tools.btnRemote": "Yhdistä puhelin",
+  "tools.btnBurnIn": "Aloita sisäänajo",
+  "tools.btnAutoProfile": "Määritä säännöt",
+  "ups.presetCustom": "Mukautettu"
 }

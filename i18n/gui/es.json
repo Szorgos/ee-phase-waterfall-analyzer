@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Salida de auriculares:",
   "profile.speakersLabel": "Salida de altavoces:",
   "profile.usbDacLabel": "DAC USB externo:",
-  "profile.unassigned": "(Sin asignar)"
+  "profile.unassigned": "(Sin asignar)",
+  "ui5.retry": "Reintentar",
+  "ui5.stateLoading": "Conectando al motor…",
+  "ui5.stateUnavailable": "Motor no disponible",
+  "ui5.moreMenu": "Más acciones",
+  "ui5.eqBypassed": "EQ desactivado (Bypass)",
+  "ui5.undo": "Deshacer",
+  "band.deletedUndo": "#{n} · {freq} eliminada",
+  "cv.clearConfirmTitle": "Eliminar respuesta de impulso",
+  "cv.clearConfirmDesc": "¿Eliminar «{name}»? El Convolver se desactivará.",
+  "tools.btnAutoEq": "Buscar e importar",
+  "tools.btnRoom": "Iniciar medición",
+  "tools.btnRemote": "Emparejar teléfono",
+  "tools.btnBurnIn": "Iniciar rodaje",
+  "tools.btnAutoProfile": "Configurar reglas",
+  "ups.presetCustom": "Personalizado"
 }

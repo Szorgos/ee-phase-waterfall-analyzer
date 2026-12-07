@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Výstup pro sluchátka:",
   "profile.speakersLabel": "Výstup pro reproduktory:",
   "profile.usbDacLabel": "Externí USB DAC:",
-  "profile.unassigned": "(Nepřiřazeno)"
+  "profile.unassigned": "(Nepřiřazeno)",
+  "ui5.retry": "Zkusit znovu",
+  "ui5.stateLoading": "Připojování k enginu…",
+  "ui5.stateUnavailable": "Engine není dostupný",
+  "ui5.moreMenu": "Další akce",
+  "ui5.eqBypassed": "EQ vypnuto (Bypass)",
+  "ui5.undo": "Zpět",
+  "band.deletedUndo": "#{n} · {freq} smazáno",
+  "cv.clearConfirmTitle": "Odebrat impulzní odezvu",
+  "cv.clearConfirmDesc": "Odebrat „{name}“? Convolver se vypne.",
+  "tools.btnAutoEq": "Hledat a importovat",
+  "tools.btnRoom": "Spustit měření",
+  "tools.btnRemote": "Spárovat telefon",
+  "tools.btnBurnIn": "Spustit rozehrávání",
+  "tools.btnAutoProfile": "Nastavit pravidla",
+  "ups.presetCustom": "Vlastní"
 }

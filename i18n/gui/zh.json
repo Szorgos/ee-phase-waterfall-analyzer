@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "耳机输出：",
   "profile.speakersLabel": "扬声器输出：",
   "profile.usbDacLabel": "外接 USB DAC：",
-  "profile.unassigned": "（未分配）"
+  "profile.unassigned": "（未分配）",
+  "ui5.retry": "重试",
+  "ui5.stateLoading": "正在连接引擎…",
+  "ui5.stateUnavailable": "引擎不可用",
+  "ui5.moreMenu": "更多操作",
+  "ui5.eqBypassed": "EQ 已关闭 (直通)",
+  "ui5.undo": "撤销",
+  "band.deletedUndo": "已删除 #{n} · {freq}",
+  "cv.clearConfirmTitle": "移除脉冲响应",
+  "cv.clearConfirmDesc": "移除“{name}”？Convolver 将会关闭。",
+  "tools.btnAutoEq": "搜索并导入",
+  "tools.btnRoom": "开始测量",
+  "tools.btnRemote": "配对手机",
+  "tools.btnBurnIn": "开始煲机",
+  "tools.btnAutoProfile": "配置规则",
+  "ups.presetCustom": "自定义"
 }

@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Выход для наушников:",
   "profile.speakersLabel": "Выход для колонок:",
   "profile.usbDacLabel": "Внешний USB ЦАП:",
-  "profile.unassigned": "(Не назначено)"
+  "profile.unassigned": "(Не назначено)",
+  "ui5.retry": "Повторить",
+  "ui5.stateLoading": "Подключение к движку…",
+  "ui5.stateUnavailable": "Движок недоступен",
+  "ui5.moreMenu": "Другие действия",
+  "ui5.eqBypassed": "EQ выключен (Bypass)",
+  "ui5.undo": "Отменить",
+  "band.deletedUndo": "Удалено #{n} · {freq}",
+  "cv.clearConfirmTitle": "Удалить импульсный отклик",
+  "cv.clearConfirmDesc": "Удалить «{name}»? Convolver будет отключён.",
+  "tools.btnAutoEq": "Поиск и импорт",
+  "tools.btnRoom": "Начать измерение",
+  "tools.btnRemote": "Подключить телефон",
+  "tools.btnBurnIn": "Начать прогрев",
+  "tools.btnAutoProfile": "Настроить правила",
+  "ups.presetCustom": "Пользовательский"
 }

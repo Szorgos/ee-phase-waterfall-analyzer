@@ -1563,5 +1563,20 @@
   "profile.headphonesLabel": "Headphone output:",
   "profile.speakersLabel": "Speaker output:",
   "profile.usbDacLabel": "External USB DAC:",
-  "profile.unassigned": "(Not assigned)"
+  "profile.unassigned": "(Not assigned)",
+  "ui5.retry": "Retry",
+  "ui5.stateLoading": "Connecting to engine…",
+  "ui5.stateUnavailable": "Engine unavailable",
+  "ui5.moreMenu": "More actions",
+  "ui5.eqBypassed": "EQ off (Bypass)",
+  "ui5.undo": "Undo",
+  "band.deletedUndo": "#{n} · {freq} deleted",
+  "cv.clearConfirmTitle": "Remove impulse response",
+  "cv.clearConfirmDesc": "Remove \"{name}\"? The Convolver will turn off.",
+  "tools.btnAutoEq": "Search & import",
+  "tools.btnRoom": "Start measurement",
+  "tools.btnRemote": "Pair phone",
+  "tools.btnBurnIn": "Start burn-in",
+  "tools.btnAutoProfile": "Configure rules",
+  "ups.presetCustom": "Custom"
 }
