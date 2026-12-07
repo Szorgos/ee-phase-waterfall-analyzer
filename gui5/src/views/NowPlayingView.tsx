@@ -8,6 +8,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import type { ViewSlots } from "@/types/layout";
+import { COVER_SMALL_PX, coverKey, imageShortSide, searchCover, useCoverOnlineEnabled } from "@/utils/coverSearch";
 import { upscaleCover } from "@/utils/coverUpscale";
 import type { DspModuleId } from "@/ws/protocol";
 
@@ -52,7 +53,29 @@ function NowPlayingStage() {
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
-  const artSrc = mediaArtUrl || (media.artId ? artCache[media.artId] : null);
+  const localArt = mediaArtUrl || (media.artId ? artCache[media.artId] : null);
+
+  // Online borítókeresés (Beállítások → Általános, alapból KI): ha nincs helyi borító, vagy kisebb 500 px-nél,
+  // az előadó + album/cím alapján biztos találatot keres; ha nincs, a helyi kép marad.
+  const coverOnline = useCoverOnlineEnabled();
+  const coverQuery = { artist: media.artist, album: media.album, title: media.title };
+  const queryKey = coverOnline && media.available && media.artist ? coverKey(coverQuery) : "";
+  const [onlineArt, setOnlineArt] = useState<{ key: string; url: string } | null>(null);
+  useEffect(() => {
+    if (!queryKey) return;
+    let alive = true;
+    void (async () => {
+      if (localArt && (await imageShortSide(localArt)) >= COVER_SMALL_PX) return;
+      const url = await searchCover(coverQuery);
+      if (alive && url) setOnlineArt({ key: queryKey, url });
+    })();
+    return () => {
+      alive = false;
+    };
+    // a coverQuery a queryKey-ből következik, ezért nem kell külön függőségnek
+  }, [queryKey, localArt]);
+  const onlineUrl = queryKey && onlineArt?.key === queryKey ? onlineArt.url : null;
+  const artSrc = onlineUrl || localArt;
 
   // Kis felbontású borítónál a felskálázott változat jelenik meg, amint elkészül; addig (és ha nem sikerül)
   // az eredeti. A háttér mindig az eredetiből készül, mert az úgyis el van mosva.
@@ -125,6 +148,14 @@ function NowPlayingStage() {
               {fmtBadge && (
                 <span className="px-2 py-0.5 rounded-sm border border-accent/50 bg-accent/12 font-mono text-[11px] text-ink">
                   {fmtBadge}
+                </span>
+              )}
+              {onlineUrl && (
+                <span
+                  className="px-2 py-0.5 rounded-sm border border-border bg-surface-1 font-mono text-[11px] text-ink-subtle"
+                  data-testid="cover-online-credit"
+                >
+                  {t("covsrch.credit")}
                 </span>
               )}
               {media.app && (

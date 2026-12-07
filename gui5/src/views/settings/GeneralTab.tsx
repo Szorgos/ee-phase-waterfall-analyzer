@@ -5,6 +5,7 @@ import {
   Download,
   FileText,
   Globe,
+  Image as ImageIcon,
   Palette,
   Power,
   Radio,
@@ -17,6 +18,7 @@ import { LANG_LIST, stripLeadingDecorativeSymbol, translate, type LangCode } fro
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore, type CloseActionPref } from "@/store/systemStore";
 import { THEME_OPTIONS, type ButtonStyle, type ThemePreference } from "@/theme/themes";
+import { setCoverOnlineEnabled, useCoverOnlineEnabled } from "@/utils/coverSearch";
 import { changeLanguageAndSync, switchToClassicUi } from "@/ws/session";
 
 const STORAGE_UPD_AUTO = "aq_upd_auto";
@@ -65,6 +67,7 @@ export function GeneralTab({
   const showToast = useSystemStore((s) => s.showToast);
 
   const [updAuto, setUpdAuto] = useState(readUpdAuto);
+  const coverOnline = useCoverOnlineEnabled();
   const [updChecking, setUpdChecking] = useState(false);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -176,6 +179,24 @@ export function GeneralTab({
               ))}
             </select>
           </div>
+
+          {/* Online borítókeresés (alapból KI): csak ez a felület kérdez, a motor nem */}
+          <label className="flex items-start gap-2.5 cursor-pointer pt-1 border-t border-border">
+            <input
+              type="checkbox"
+              className="mt-2.5"
+              checked={coverOnline}
+              onChange={(e) => setCoverOnlineEnabled(e.target.checked)}
+              data-testid="settings-cover-online"
+            />
+            <div className="pt-2">
+              <div className="flex items-center gap-1.5 font-medium text-ink">
+                <ImageIcon size={14} className="text-ink-muted" aria-hidden="true" />
+                <span>{t("covsrch.toggle")}</span>
+              </div>
+              <div className="text-[11px] text-ink-muted">{t("covsrch.hint")}</div>
+            </div>
+          </label>
         </div>
       </section>
 

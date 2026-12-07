@@ -1,0 +1,162 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  artistMatches,
+  cleanTitle,
+  coverKey,
+  isCoverOnlineEnabled,
+  luceneQuote,
+  normalizeName,
+  pickRecordingGroups,
+  pickReleaseGroups,
+  searchCover,
+  setCoverOnlineEnabled,
+} from "@/utils/coverSearch";
+
+describe("online borítókeresés – szövegkezelés", () => {
+  it("ékezet-, kisbetű- és írásjelfüggetlen összevetés", () => {
+    expect(normalizeName("Beyoncé")).toBe(normalizeName("BEYONCE"));
+    expect(normalizeName("Simon & Garfunkel")).toBe("simon and garfunkel");
+  });
+
+  it("a videós kiegészítéseket levágja a címből, a valódi zárójeles részt meghagyja", () => {
+    expect(cleanTitle("Song Name (Official Music Video)")).toBe("Song Name");
+    expect(cleanTitle("Song Name [Lyrics] | HD")).toBe("Song Name");
+    expect(cleanTitle("Song Name (Remix)")).toBe("Song Name (Remix)");
+  });
+
+  it("az idézőjelet és a visszaperjelet escape-eli a Lucene-lekérdezésben", () => {
+    expect(luceneQuote('A "B" \\ C')).toBe('"A \\"B\\" \\\\ C"');
+  });
+
+  it("előadó-egyezés: azonos név vagy közreműködés igen, rövid vagy eltérő név nem", () => {
+    expect(artistMatches("Daft Punk", "Daft Punk")).toBe(true);
+    expect(artistMatches("Daft Punk", "Daft Punk feat. Pharrell Williams")).toBe(true);
+    expect(artistMatches("Daft Punk", "Justice")).toBe(false);
+    expect(artistMatches("A", "A Tribe Called Quest")).toBe(false);
+  });
+});
+
+describe("online borítókeresés – MusicBrainz-válaszok", () => {
+  it("albumnál csak a nagy pontszámú és egyező előadójú kiadáscsoportot fogadja el", () => {
+    const json = {
+      "release-groups": [
+        { id: "rg-wrong-artist", score: 100, "artist-credit": [{ name: "Másik Előadó" }] },
+        { id: "rg-low", score: 70, "artist-credit": [{ name: "Teszt Előadó" }] },
+        { id: "rg-ok", score: 95, "artist-credit": [{ name: "Teszt Eloado" }] },
+      ],
+    };
+    expect(pickReleaseGroups(json, "Teszt Előadó")).toEqual(["rg-ok"]);
+    expect(pickReleaseGroups({}, "x")).toEqual([]);
+  });
+
+  it("felvételnél a hivatalos albumot teszi előre, ismétlés nélkül", () => {
+    const json = {
+      recordings: [
+        {
+          score: 100,
+          "artist-credit": [{ name: "Teszt", joinphrase: " & " }, { name: "Társ" }],
+          releases: [
+            { status: "Bootleg", "release-group": { id: "rg-boot", "primary-type": "Album" } },
+            { status: "Official", "release-group": { id: "rg-single", "primary-type": "Single" } },
+            { status: "Official", "release-group": { id: "rg-album", "primary-type": "Album" } },
+            { status: "Official", "release-group": { id: "rg-album", "primary-type": "Album" } },
+          ],
+        },
+      ],
+    };
+    expect(pickRecordingGroups(json, "Teszt")).toEqual(["rg-album", "rg-single", "rg-boot"]);
+  });
+});
+
+describe("online borítókeresés – folyamat (hálózat és kép helyettesítve)", () => {
+  const OrigImage = globalThis.Image;
+  let fetchMock: ReturnType<typeof vi.fn>;
+  let loadable: Set<string>;
+
+  beforeEach(() => {
+    localStorage.clear();
+    loadable = new Set();
+    fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("release-group/?")) {
+        return new Response(
+          JSON.stringify({ "release-groups": [{ id: "rg1", score: 100, "artist-credit": [{ name: "Teszt Előadó" }] }] }),
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    class FakeImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      set src(v: string) {
+        if (!v) return;
+        setTimeout(() => {
+          if (loadable.has(v)) {
+            this.naturalWidth = this.naturalHeight = 1200;
+            this.onload?.();
+          } else this.onerror?.();
+        }, 0);
+      }
+    }
+    vi.stubGlobal("Image", FakeImage);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    globalThis.Image = OrigImage;
+  });
+
+  it("albumra keres, a 1200 px-es borítót adja, és másodszor a helyi tárból válaszol", async () => {
+    loadable.add("https://coverartarchive.org/release-group/rg1/front-1200");
+    const q = { artist: "Teszt Előadó", album: "Teszt Album", title: "Dal" };
+    expect(await searchCover(q)).toBe("https://coverartarchive.org/release-group/rg1/front-1200");
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("musicbrainz.org/ws/2/release-group/");
+    expect(decodeURIComponent(url)).toContain('releasegroup:"Teszt Album" AND artist:"Teszt Előadó"');
+
+    const calls = fetchMock.mock.calls.length;
+    expect(await searchCover(q)).toBe("https://coverartarchive.org/release-group/rg1/front-1200");
+    expect(fetchMock.mock.calls.length).toBe(calls);
+  });
+
+  it("ha nincs 1200 px-es kép, az 500 px-est adja; ha egyik sincs, null és a hiány is tárolódik", async () => {
+    loadable.add("https://coverartarchive.org/release-group/rg1/front-500");
+    expect(await searchCover({ artist: "Teszt Előadó", album: "Másik", title: "" })).toBe(
+      "https://coverartarchive.org/release-group/rg1/front-500",
+    );
+    loadable.clear();
+    const q = { artist: "Teszt Előadó", album: "Harmadik", title: "" };
+    expect(await searchCover(q)).toBeNull();
+    const calls = fetchMock.mock.calls.length;
+    expect(await searchCover(q)).toBeNull();
+    expect(fetchMock.mock.calls.length).toBe(calls);
+    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v1") || "{}")[coverKey(q)].u).toBe("");
+  });
+
+  it("hálózati hibánál null, és nem tárolja hiányként (később újrapróbálja)", async () => {
+    fetchMock.mockImplementation(async () => {
+      throw new Error("offline");
+    });
+    const q = { artist: "Teszt Előadó", album: "Negyedik", title: "" };
+    expect(await searchCover(q)).toBeNull();
+    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v1") || "{}")[coverKey(q)]).toBeUndefined();
+  });
+
+  it("előadó nélkül nem kérdez", async () => {
+    expect(await searchCover({ artist: "", album: "X", title: "Y" })).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("online borítókeresés – beállítás", () => {
+  it("alapból ki van kapcsolva, és a kapcsoló megmarad", () => {
+    localStorage.clear();
+    expect(isCoverOnlineEnabled()).toBe(false);
+    setCoverOnlineEnabled(true);
+    expect(isCoverOnlineEnabled()).toBe(true);
+    setCoverOnlineEnabled(false);
+    expect(isCoverOnlineEnabled()).toBe(false);
+  });
+});

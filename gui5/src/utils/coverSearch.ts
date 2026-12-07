@@ -1,0 +1,320 @@
+/**
+ * Online borítókeresés a Most szól nézethez (alapból KI, a Beállítások → Általános fülön kapcsolható).
+ *
+ * Forrás: MusicBrainz (nyílt zenei adatbázis, a keresés) + Cover Art Archive (a borítókép). Kulcs nem kell.
+ * Csak az előadó, az album és a cím megy ki; más adat nem. Szabályok:
+ *  - a MusicBrainz kérése szerint legfeljebb 1 kérés másodpercenként (itt 1,1 s), egyszerre egy;
+ *  - csak nagy egyezésnél (pontszám ≥ 90 és az előadó neve is egyezik) cseréljük a képet, hogy ne jelenjen meg rossz borító;
+ *  - az eredmény (a sikertelen keresés is) helyben tárolódik, így ugyanarra a számra nem kérdez újra;
+ *  - hiba, időtúllépés vagy hálózat nélkül csendben az eredeti kép marad.
+ */
+import { useSyncExternalStore } from "react";
+
+const STORAGE_ENABLED = "aq_cover_online";
+const STORAGE_CACHE = "aq_cover_cache_v1";
+const MB_API = "https://musicbrainz.org/ws/2/";
+const CAA = "https://coverartarchive.org/";
+const MIN_INTERVAL_MS = 1100;
+const TIMEOUT_MS = 6000;
+const MIN_SCORE = 90;
+const CACHE_MAX = 300;
+const HIT_TTL_MS = 90 * 24 * 3600 * 1000;
+const MISS_TTL_MS = 7 * 24 * 3600 * 1000;
+/** Ennél kisebb (rövidebb oldalú) helyi borító helyett keresünk jobbat. */
+export const COVER_SMALL_PX = 500;
+
+/* ---------- Beállítás (localStorage, a felületen azonnal frissül) ---------- */
+
+const listeners = new Set<() => void>();
+
+export function isCoverOnlineEnabled(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_ENABLED) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setCoverOnlineEnabled(on: boolean): void {
+  try {
+    localStorage.setItem(STORAGE_ENABLED, on ? "1" : "0");
+  } catch {
+    // tárhely nélkül csak ebben a munkamenetben nem marad meg
+  }
+  listeners.forEach((l) => l());
+}
+
+export function useCoverOnlineEnabled(): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    isCoverOnlineEnabled,
+    () => false,
+  );
+}
+
+/* ---------- Szövegkezelés ---------- */
+
+/** Kis- és nagybetűtől, ékezettől, írásjelektől független összevetéshez. */
+export function normalizeName(s: string): string {
+  return s
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/** A videós címek szokásos kiegészítéseit levágja („(Official Video)”, „[Lyrics]”, „| HD” …). */
+export function cleanTitle(s: string): string {
+  return s
+    .replace(/[([][^)\]]*\b(official|video|audio|lyrics?|visuali[sz]er|hd|4k|hq|clip|live session)\b[^)\]]*[)\]]/gi, " ")
+    .replace(/\s[|•]\s.*$/, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Lucene-lekérdezésbe idézőjelek közé tehető szöveg. */
+export function luceneQuote(s: string): string {
+  return '"' + s.replace(/[\\"]/g, "\\$&") + '"';
+}
+
+/** Az előadó egyezik-e: azonos, vagy az egyik a másik elején/egészében szerepel (pl. „X feat. Y”). */
+export function artistMatches(wanted: string, credited: string): boolean {
+  const a = normalizeName(wanted);
+  const b = normalizeName(credited);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return (` ${b} `.includes(` ${a} `) || ` ${a} `.includes(` ${b} `)) && Math.min(a.length, b.length) >= 3;
+}
+
+/* ---------- MusicBrainz-válaszok feldolgozása (tesztelhető, hálózat nélkül) ---------- */
+
+interface MbArtistCredit {
+  name?: string;
+  joinphrase?: string;
+  artist?: { name?: string };
+}
+interface MbReleaseGroup {
+  id?: string;
+  score?: number;
+  "artist-credit"?: MbArtistCredit[];
+}
+interface MbRecording {
+  score?: number;
+  "artist-credit"?: MbArtistCredit[];
+  releases?: Array<{ status?: string; "release-group"?: { id?: string; "primary-type"?: string } }>;
+}
+
+function creditText(ac: MbArtistCredit[] | undefined): string {
+  if (!Array.isArray(ac)) return "";
+  return ac.map((c) => (c.name || c.artist?.name || "") + (c.joinphrase || "")).join("");
+}
+
+/** Album-keresés találataiból a megfelelő kiadáscsoportok azonosítói, legjobb elöl (legfeljebb 3). */
+export function pickReleaseGroups(json: unknown, artist: string): string[] {
+  const list = (json as { "release-groups"?: MbReleaseGroup[] })?.["release-groups"];
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  for (const rg of list) {
+    if (!rg.id || (rg.score ?? 0) < MIN_SCORE) continue;
+    if (!artistMatches(artist, creditText(rg["artist-credit"]))) continue;
+    if (!out.includes(rg.id)) out.push(rg.id);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+/** Felvétel-keresés találataiból kiadáscsoportok: a hivatalos albumok elöl (legfeljebb 3). */
+export function pickRecordingGroups(json: unknown, artist: string): string[] {
+  const list = (json as { recordings?: MbRecording[] })?.recordings;
+  if (!Array.isArray(list)) return [];
+  const ranked: Array<{ id: string; rank: number }> = [];
+  for (const rec of list) {
+    if ((rec.score ?? 0) < MIN_SCORE) continue;
+    if (!artistMatches(artist, creditText(rec["artist-credit"]))) continue;
+    for (const rel of rec.releases ?? []) {
+      const id = rel["release-group"]?.id;
+      if (!id) continue;
+      const official = rel.status === "Official" ? 0 : 2;
+      const album = rel["release-group"]?.["primary-type"] === "Album" ? 0 : 1;
+      ranked.push({ id, rank: official + album });
+    }
+  }
+  ranked.sort((x, y) => x.rank - y.rank);
+  const out: string[] = [];
+  for (const r of ranked) {
+    if (!out.includes(r.id)) out.push(r.id);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+/* ---------- Gyorsítótár ---------- */
+
+interface CacheEntry {
+  u: string; // üres = nincs találat
+  t: number;
+}
+
+function readCache(): Record<string, CacheEntry> {
+  try {
+    const raw = localStorage.getItem(STORAGE_CACHE);
+    const obj = raw ? (JSON.parse(raw) as Record<string, CacheEntry>) : {};
+    return obj && typeof obj === "object" ? obj : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeCache(key: string, url: string): void {
+  try {
+    const c = readCache();
+    c[key] = { u: url, t: Date.now() };
+    const keys = Object.keys(c);
+    if (keys.length > CACHE_MAX) {
+      keys.sort((a, b) => (c[a]?.t ?? 0) - (c[b]?.t ?? 0));
+      for (const k of keys.slice(0, keys.length - CACHE_MAX)) delete c[k];
+    }
+    localStorage.setItem(STORAGE_CACHE, JSON.stringify(c));
+  } catch {
+    // tele a tárhely: legközelebb újra keres
+  }
+}
+
+function cached(key: string): string | null | undefined {
+  const e = readCache()[key];
+  if (!e) return undefined;
+  const ttl = e.u ? HIT_TTL_MS : MISS_TTL_MS;
+  if (Date.now() - e.t > ttl) return undefined;
+  return e.u || null;
+}
+
+/* ---------- Hálózat ---------- */
+
+let queue: Promise<unknown> = Promise.resolve();
+let lastRequestAt = 0;
+
+/**
+ * Egyszerre egy MusicBrainz-kérés, legalább 1,1 s különbséggel. A 503 (túl sok kérés) után egyszer,
+ * 2 s múlva újrapróbálja.
+ */
+function mbGet(path: string): Promise<unknown> {
+  const once = async (): Promise<Response> => {
+    const wait = lastRequestAt + MIN_INTERVAL_MS - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    lastRequestAt = Date.now();
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+    try {
+      return await fetch(MB_API + path, { headers: { Accept: "application/json" }, signal: ctl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const run = async () => {
+    let r = await once();
+    if (r.status === 503) {
+      lastRequestAt = Date.now() + 2000 - MIN_INTERVAL_MS;
+      r = await once();
+    }
+    if (!r.ok) throw new Error(String(r.status));
+    return (await r.json()) as unknown;
+  };
+  const p = queue.then(run, run);
+  queue = p.catch(() => undefined);
+  return p;
+}
+
+/** Betölthető-e a kép (a Cover Art Archive 404-et ad, ha nincs borító). */
+function probeImage(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const timer = setTimeout(() => {
+      img.src = "";
+      resolve(false);
+    }, TIMEOUT_MS * 2);
+    img.onload = () => {
+      clearTimeout(timer);
+      resolve(img.naturalWidth > 1);
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    img.src = url;
+  });
+}
+
+async function firstCover(groupIds: string[]): Promise<string | null> {
+  for (const id of groupIds) {
+    for (const size of ["1200", "500"]) {
+      const url = `${CAA}release-group/${id}/front-${size}`;
+      if (await probeImage(url)) return url;
+    }
+  }
+  return null;
+}
+
+/** A kép rövidebb oldala képpontban (0, ha nem tölthető be). */
+export function imageShortSide(src: string): Promise<number> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(Math.min(img.naturalWidth, img.naturalHeight));
+    img.onerror = () => resolve(0);
+    img.src = src;
+  });
+}
+
+export interface CoverQuery {
+  artist: string;
+  album: string;
+  title: string;
+}
+
+export function coverKey(q: CoverQuery): string {
+  return [q.artist, q.album, cleanTitle(q.title)].map(normalizeName).join("|");
+}
+
+const inflight = new Map<string, Promise<string | null>>();
+
+/**
+ * Borító keresése az előadó + album (vagy cím) alapján. `null`, ha nincs biztos találat vagy hiba történt.
+ * A hívó felel azért, hogy csak bekapcsolt beállításnál hívja.
+ */
+export function searchCover(q: CoverQuery): Promise<string | null> {
+  const artist = q.artist.trim();
+  const album = q.album.trim();
+  const title = cleanTitle(q.title);
+  if (!artist || (!album && !title)) return Promise.resolve(null);
+  const key = coverKey(q);
+  const hit = cached(key);
+  if (hit !== undefined) return Promise.resolve(hit);
+  const running = inflight.get(key);
+  if (running) return running;
+
+  const job = (async (): Promise<string | null> => {
+    let groups: string[] = [];
+    let failed = false;
+    try {
+      if (album) {
+        const qs = `releasegroup:${luceneQuote(album)} AND artist:${luceneQuote(artist)}`;
+        groups = pickReleaseGroups(await mbGet(`release-group/?fmt=json&limit=5&query=${encodeURIComponent(qs)}`), artist);
+      }
+      if (!groups.length && title) {
+        const qs = `recording:${luceneQuote(title)} AND artist:${luceneQuote(artist)}`;
+        groups = pickRecordingGroups(await mbGet(`recording/?fmt=json&limit=5&query=${encodeURIComponent(qs)}`), artist);
+      }
+    } catch {
+      failed = true; // hálózati hiba: nem tároljuk, később újrapróbálja
+    }
+    const url = groups.length ? await firstCover(groups) : null;
+    if (!failed) writeCache(key, url ?? "");
+    return url;
+  })().finally(() => inflight.delete(key));
+  inflight.set(key, job);
+  return job;
+}
