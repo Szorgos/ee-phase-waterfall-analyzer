@@ -37,6 +37,10 @@ formában a `gui_integrated_system.html`-be ágyazva, mert a felület hálózat 
 | Inter (változó súly) | https://github.com/rsms/inter, a `@fontsource-variable/inter` 5.1.0 csomagból | 4.001 | OFL-1.1 (`fonts/Inter-OFL.txt`) |
 | IBM Plex Mono (400, 500) | https://github.com/IBM/plex, a `@fontsource/ibm-plex-mono` 5.1.0 csomagból | 2.3 | OFL-1.1 (`fonts/IBMPlexMono-OFL.txt`) |
 
+Az 5.0-s felület borító-felskálázója (`gui5/src/utils/coverUpscale.ts`) az AMD FidelityFX Super Resolution 1
+EASU és RCAS algoritmusát követi WebGL-ben, saját átírásban (eredeti: https://github.com/GPUOpen-Effects/FidelityFX-FSR,
+`ffx_fsr1.h`, MIT licenc, Copyright (c) 2021 Advanced Micro Devices, Inc.).
+
 Az FFTW3 (GPL-2.0-or-later) nincs a tárolóban: Linuxon a rendszer `fftw3f` csomagja, Windowson a
 https://www.fftw.org/fftw-3.3.10.tar.gz forrás épül be (`-DAQULIFY_FFTW_SOURCE_DIR=...`).
 

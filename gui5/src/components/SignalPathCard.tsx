@@ -31,7 +31,7 @@ function fmtRate(hz?: number | null): string {
  * Forrás → DSP (aktív modulok / motor által igazolt Bitpontos / DSP ki) → Kimenet + aktív profil.
  * Szabály: Bitpontos jelzés CSAK a motor `path.transparent === true` jelentése alapján jelenik meg.
  */
-export function SignalPathCard({ compact = false }: { compact?: boolean }) {
+export function SignalPathCard({ compact = false, stacked = false }: { compact?: boolean; stacked?: boolean }) {
   const lang = useAppStore((s) => s.lang);
   const phase = useAppStore((s) => s.connectionPhase);
   const sampleRate = useAppStore((s) => s.sampleRate);
@@ -137,7 +137,12 @@ export function SignalPathCard({ compact = false }: { compact?: boolean }) {
         )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-2 text-[12px]">
+      {/* stacked: keskeny oszlopban (Most szól) a három lépés mindig egymás alatt van, nyilak nélkül */}
+      <div
+        className={`grid grid-cols-1 items-center text-[12px] ${
+          stacked ? "gap-1.5 [&>svg]:hidden" : "gap-2 md:grid-cols-[1fr_auto_1fr_auto_1fr]"
+        }`}
+      >
         <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-sm bg-surface-0 border border-border min-w-0">
           <Radio size={13} className="text-ink-muted shrink-0" aria-hidden="true" />
           <div className="min-w-0">

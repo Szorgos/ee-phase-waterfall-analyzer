@@ -1,4 +1,5 @@
 import { Disc3, SlidersHorizontal } from "lucide-react";
+import { useEffect, useState } from "react";
 import { formatMediaFmt } from "@/components/PlayerBar";
 import { QueuePanel } from "@/components/QueuePanel";
 import { SignalPathCard } from "@/components/SignalPathCard";
@@ -7,6 +8,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import type { ViewSlots } from "@/types/layout";
+import { upscaleCover } from "@/utils/coverUpscale";
 import type { DspModuleId } from "@/ws/protocol";
 
 const QUICK_MODULES: ReadonlyArray<{ id: DspModuleId; labelKey: string }> = [
@@ -51,43 +53,68 @@ function NowPlayingStage() {
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
   const artSrc = mediaArtUrl || (media.artId ? artCache[media.artId] : null);
+
+  // Kis felbontású borítónál a felskálázott változat jelenik meg, amint elkészül; addig (és ha nem sikerül)
+  // az eredeti. A háttér mindig az eredetiből készül, mert az úgyis el van mosva.
+  const [upscaledFor, setUpscaledFor] = useState<{ src: string; out: string } | null>(null);
+  useEffect(() => {
+    if (!artSrc) return;
+    let alive = true;
+    void upscaleCover(artSrc).then((out) => {
+      if (alive && out) setUpscaledFor({ src: artSrc, out });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [artSrc]);
+  const upscaled = Boolean(artSrc && upscaledFor?.src === artSrc);
+  const shownArt = upscaled ? upscaledFor!.out : artSrc;
+
+  // A borító kerete a kép arányát követi (1 … 16/9), így a széles videókép sem vágódik le; álló kép négyzetes marad.
+  const [artAspect, setArtAspect] = useState<{ src: string; ar: number } | null>(null);
+  const coverAr = artSrc && artAspect?.src === artSrc ? artAspect.ar : 1;
   const fmtBadge = media.live ? "LIVE" : formatMediaFmt(media.fmt);
   const activeDspCount = ALL_DSP_MODULES.filter((id) => modules[id]).length;
   const presetNames = Object.keys(presetsDoc.presets);
 
   return (
     <div
-      className="relative flex flex-col gap-5 min-h-full overflow-hidden rounded-md"
+      className="aq-np relative flex flex-col justify-center overflow-hidden"
       data-testid="now-playing-stage"
     >
-      {/* Statikus elmosott borító háttér (R6: nem animált!) */}
+      {/* Ambient háttér: a borító színei a teljes színpadon (R6: statikus, nem animált) */}
       {artSrc && (
-        <div
-          className="pointer-events-none absolute inset-0 overflow-hidden opacity-20"
-          aria-hidden="true"
-        >
-          <img
-            src={artSrc}
-            alt=""
-            className="w-full h-full object-cover scale-110 blur-[44px]"
-          />
+        <div className="aq-np-ambient pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+          <img src={artSrc} alt="" />
         </div>
       )}
 
-      {/* Fő blokk: borító + metaadatok + formátumcímkék */}
-      <div className="relative z-10 flex flex-col lg:flex-row items-center lg:items-start gap-6 pt-2">
+      {/* Fő blokk: nagy borító + keskeny vezérlőoszlop */}
+      <div className="aq-np-main relative z-10">
         <div
-          className="flex items-center justify-center w-full max-w-[320px] xl:max-w-[380px] aspect-square rounded-lg border border-border-strong bg-surface-1 text-ink-muted shadow-[var(--shadow-md)] overflow-hidden shrink-0"
+          className="aq-np-cover flex items-center justify-center rounded-lg border border-border-strong bg-surface-1 text-ink-muted shadow-[var(--shadow-md)] overflow-hidden"
+          style={{ "--np-ar": coverAr.toFixed(4) } as React.CSSProperties}
           data-testid="cover-artwork"
         >
-          {artSrc ? (
-            <img src={artSrc} alt={media.album || media.title || ""} className="w-full h-full object-cover" />
+          {shownArt ? (
+            <img
+              src={shownArt}
+              alt={media.album || media.title || ""}
+              className="w-full h-full object-cover"
+              data-upscaled={upscaled ? "1" : undefined}
+              onLoad={(e) => {
+                const im = e.currentTarget;
+                if (!artSrc || !im.naturalWidth || !im.naturalHeight) return;
+                const ar = Math.min(16 / 9, Math.max(1, im.naturalWidth / im.naturalHeight));
+                if (artAspect?.src !== artSrc || Math.abs(artAspect.ar - ar) > 0.01) setArtAspect({ src: artSrc, ar });
+              }}
+            />
           ) : (
             <Disc3 size={72} className="opacity-50" aria-hidden="true" />
           )}
         </div>
 
-        <div className="flex flex-col gap-4 flex-1 min-w-0 w-full">
+        <div className="aq-np-side flex flex-col gap-3 min-w-0">
           <div>
             <div className="flex flex-wrap items-center gap-1.5 mb-2">
               <span className="px-2 py-0.5 rounded-sm border border-border bg-surface-2 font-mono text-[11px] text-ink-muted">
@@ -107,7 +134,7 @@ function NowPlayingStage() {
               )}
             </div>
 
-            <h1 className="m-0 text-[22px] font-semibold text-ink leading-tight break-words">
+            <h1 className="m-0 text-[22px] font-semibold text-ink leading-tight break-words line-clamp-3">
               {media.available && media.title ? media.title : t("np.nothing")}
             </h1>
             {(media.artist || media.album) && (
@@ -117,17 +144,17 @@ function NowPlayingStage() {
             )}
           </div>
 
-          {/* F-050: Aktív jelút kártya */}
-          <SignalPathCard />
+          {/* F-050: Aktív jelút kártya (keskeny oszlopban egymás alatti lépésekkel) */}
+          <SignalPathCard compact stacked />
 
           {/* Gyorskártya (DESIGN.md 2. pont): profil, A/B, fő DSP modulkapcsolók — meglévő üzenetek */}
           <section
-            className="rounded-md border border-border bg-surface-1 p-3.5 flex flex-col gap-3"
+            className="rounded-md border border-border bg-surface-1 p-2.5 flex flex-col gap-2"
             aria-label={t("view.sound")}
             data-testid="cover-quick-card"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0 flex-1">
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <label
                   htmlFor="cover-preset-select"
                   className="text-[11px] font-mono uppercase tracking-wide text-ink-subtle shrink-0"
@@ -136,7 +163,7 @@ function NowPlayingStage() {
                 </label>
                 <select
                   id="cover-preset-select"
-                  className="aq-select h-[30px] flex-1 max-w-[240px] text-[12px]"
+                  className="aq-select h-[28px] flex-1 min-w-0 text-[12px]"
                   disabled={offline}
                   aria-disabled={offline || undefined}
                   value={presetsDoc.active ?? ""}
@@ -154,10 +181,10 @@ function NowPlayingStage() {
                 </select>
               </div>
 
-              <div className="aq-eqbtns">
+              <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  className={`aq-btn h-[28px] text-[11px] ${modules.eq && !eqCompare ? "aq-btn-active" : ""}`}
+                  className={`aq-btn h-[26px] w-full min-w-0 justify-center text-[11px] ${modules.eq && !eqCompare ? "aq-btn-active" : ""}`}
                   disabled={offline || !modules.eq}
                   aria-disabled={offline || !modules.eq || undefined}
                   onClick={() => setModuleCompare("eq", false)}
@@ -168,7 +195,7 @@ function NowPlayingStage() {
                 </button>
                 <button
                   type="button"
-                  className={`aq-btn h-[28px] text-[11px] ${modules.eq && eqCompare ? "aq-btn-active" : ""}`}
+                  className={`aq-btn h-[26px] w-full min-w-0 justify-center text-[11px] ${modules.eq && eqCompare ? "aq-btn-active" : ""}`}
                   disabled={offline || !modules.eq}
                   aria-disabled={offline || !modules.eq || undefined}
                   onClick={() => setModuleCompare("eq", true)}
@@ -180,14 +207,15 @@ function NowPlayingStage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
               {QUICK_MODULES.map((m) => {
                 const on = modules[m.id];
                 return (
                   <button
                     key={m.id}
                     type="button"
-                    className={`aq-btn h-[28px] w-full min-w-0 text-[12px] ${on ? "aq-btn-active" : ""}`}
+                    title={t(m.labelKey)}
+                    className={`aq-btn h-[26px] w-full min-w-0 justify-center px-1.5 text-[11px] ${on ? "aq-btn-active" : ""}`}
                     disabled={offline}
                     aria-disabled={offline || undefined}
                     onClick={() => setModuleEnabled(m.id, !on)}
@@ -195,20 +223,20 @@ function NowPlayingStage() {
                     data-testid={`cover-quick-mod-${m.id}`}
                   >
                     <span
-                      className="inline-block w-1.5 h-1.5 rounded-full"
+                      className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
                       style={{ backgroundColor: on ? "var(--ok)" : "var(--ink-subtle)" }}
                       aria-hidden="true"
                     />
-                    <span>{t(m.labelKey)}</span>
+                    <span className="truncate">{t(m.labelKey)}</span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="flex justify-end pt-1 border-t border-border">
+            <div className="grid pt-2 border-t border-border">
               <button
                 type="button"
-                className="aq-btn h-[30px] text-[12px]"
+                className="aq-btn h-[28px] w-full justify-center text-[12px]"
                 onClick={() => setActiveView("sound")}
                 data-testid="cover-open-console"
               >

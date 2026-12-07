@@ -300,6 +300,65 @@
   min-width: 104px;
 }
 
+/* Most szól: a borító a lehető legnagyobb, a vezérlők keskeny oszlopban mellette.
+   A borító a szélességhez (konténer) és az ablak magasságához is igazodik, így nem kell görgetni. */
+.aq-np {
+  container-type: inline-size;
+  /* a színpad belső margóját is kitölti, hogy az ambient háttér a teljes felületen látsszon */
+  margin: calc(-1 * var(--stage-pad, 0px));
+  padding: var(--stage-pad, 0px);
+  min-height: calc(100% + 2 * var(--stage-pad, 0px));
+}
+.aq-np-main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+}
+/* --np-ar: a borító képaránya (1 … 16/9), hogy a széles videókép ne legyen levágva. A magasság a meghatározó. */
+.aq-np-cover {
+  width: min(100%, 560px * var(--np-ar, 1), max(240px, 100dvh - 230px) * var(--np-ar, 1));
+  aspect-ratio: var(--np-ar, 1);
+}
+.aq-np-side {
+  width: 100%;
+  max-width: 560px;
+}
+@container (min-width: 720px) {
+  .aq-np-main {
+    flex-direction: row;
+    justify-content: center;
+  }
+  .aq-np-cover {
+    width: clamp(240px, min(100cqw - 424px, (100dvh - 230px) * var(--np-ar, 1)), 640px * var(--np-ar, 1));
+    flex: 0 0 auto;
+  }
+  .aq-np-side {
+    width: 400px;
+    flex: 0 0 400px;
+  }
+}
+/* Ambient háttér: a borító erősen elmosott, telített változata, fölötte a felület színéből egy
+   áttetsző réteg, hogy a szöveg minden témában olvasható maradjon. Statikus (R6). */
+.aq-np-ambient > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.2);
+  filter: blur(56px) saturate(1.5);
+  opacity: 0.75;
+}
+.aq-np-ambient::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at 30% 40%,
+    color-mix(in srgb, var(--surface-0) 25%, transparent),
+    color-mix(in srgb, var(--surface-0) 60%, transparent)
+  );
+}
+
 /* BE/KI LED kapcsoló a DSP-lánc sorokban és modulfejlécekben (R3, R15) */
 .aq-led-switch {
   display: inline-flex;
