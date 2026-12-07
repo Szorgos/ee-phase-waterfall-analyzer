@@ -9,9 +9,12 @@ import {
   Headphones,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Upload,
   X,
 } from "lucide-react";
+import { HeadphoneFitPanel } from "@/components/dialogs/HeadphoneFitPanel";
+import { rawMeasurementAvailable } from "@/dsp/rigMap";
 import {
   applyImportedConfig,
   downloadAutoEqIndexFallback,
@@ -72,6 +75,8 @@ export function ImportAutoEqDialog() {
   const [sourceFilter, setSourceFilter] = useState<"all" | "autoeq" | "squig">("all");
   const [downloadingPath, setDownloadingPath] = useState<string | null>(null);
   const [onlineFeedback, setOnlineFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  // A „saját célhoz igazítás” nézet modellje (null: találatlista)
+  const [fitItem, setFitItem] = useState<AutoEqIndexItem | null>(null);
 
   // Kézi fül állapot
   const [manualText, setManualText] = useState("");
@@ -90,6 +95,7 @@ export function ImportAutoEqDialog() {
     let alive = true;
     setOnlineFeedback(null);
     setManualFeedback(null);
+    setFitItem(null);
 
     void ensureImportParserLoaded().then((api) => {
       if (alive) setParserApi(api);
@@ -369,7 +375,9 @@ export function ImportAutoEqDialog() {
 
           {/* Tartalom (saját görgethető sáv) */}
           <div className="flex-1 min-h-0 overflow-y-auto pe-1 flex flex-col gap-3">
-            {tab === "online" ? (
+            {tab === "online" && fitItem ? (
+              <HeadphoneFitPanel item={fitItem} onBack={() => setFitItem(null)} />
+            ) : tab === "online" ? (
               <>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
@@ -381,18 +389,20 @@ export function ImportAutoEqDialog() {
                     aria-label={t("imp.tabOnline")}
                     data-testid="autoeq-search-input"
                   />
+                  {/* Minden találat az AutoEq-adatbázisból való: ez a szűrő a mérő (a `source` mező) szerint válogat. */}
                   <select
                     className="aq-select"
                     value={sourceFilter}
                     onChange={(e) =>
                       setSourceFilter(e.target.value as "all" | "autoeq" | "squig")
                     }
-                    aria-label={t("imp.srcAll")}
+                    aria-label={t("hpc.srcFilterLabel")}
+                    title={t("hpc.srcFilterLabel")}
                     data-testid="autoeq-source-filter"
                   >
                     <option value="all">{t("imp.srcAll")}</option>
-                    <option value="autoeq">AutoEq (Oratory / Harman / Rtings)</option>
-                    <option value="squig">{t("imp.srcSquig")}</option>
+                    <option value="autoeq">{t("hpc.srcFilterA")}</option>
+                    <option value="squig">{t("hpc.srcFilterB")}</option>
                   </select>
                 </div>
 
@@ -457,10 +467,12 @@ export function ImportAutoEqDialog() {
                   ) : (
                     shown.map((hp) => {
                       const busy = downloadingPath === hp.path;
+                      const canFit = rawMeasurementAvailable(hp);
                       return (
                         <div
                           key={`${hp.path}-${hp.source}`}
                           className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border last:border-b-0 hover:bg-surface-2 text-[12px]"
+                          data-testid="autoeq-row"
                         >
                           <div className="min-w-0 flex-1">
                             <div className="font-medium text-ink truncate" title={hp.name}>
@@ -469,17 +481,44 @@ export function ImportAutoEqDialog() {
                             <div className="font-mono text-[10px] text-ink-subtle truncate">
                               {hp.source} · {hp.path}
                             </div>
+                            {!canFit && (
+                              <div
+                                className="text-[10px] text-ink-subtle truncate"
+                                title={t("hpc.noRaw")}
+                                data-testid="autoeq-noraw-note"
+                              >
+                                {t("hpc.noRaw")}
+                              </div>
+                            )}
                           </div>
-                          <button
-                            type="button"
-                            className="aq-btn h-[26px] text-[11px] shrink-0"
-                            disabled={downloadingPath !== null}
-                            onClick={() => handleDownloadAutoEq(hp)}
-                            data-testid={`btn-autoeq-load`}
-                          >
-                            <Download size={11} aria-hidden="true" />
-                            <span>{busy ? t("imp.downloading") : t("imp.load")}</span>
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {canFit && (
+                              <button
+                                type="button"
+                                className="aq-btn h-[26px] text-[11px] w-[185px] justify-center"
+                                disabled={downloadingPath !== null}
+                                onClick={() => {
+                                  setOnlineFeedback(null);
+                                  setFitItem(hp);
+                                }}
+                                title={t("hpc.fitBtnHint")}
+                                data-testid="btn-autoeq-fit"
+                              >
+                                <SlidersHorizontal size={11} aria-hidden="true" />
+                                <span className="truncate">{t("hpc.fitBtn")}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="aq-btn h-[26px] text-[11px] w-[185px] justify-center"
+                              disabled={downloadingPath !== null}
+                              onClick={() => handleDownloadAutoEq(hp)}
+                              data-testid={`btn-autoeq-load`}
+                            >
+                              <Download size={11} aria-hidden="true" />
+                              <span className="truncate">{busy ? t("imp.downloading") : t("imp.load")}</span>
+                            </button>
+                          </div>
                         </div>
                       );
                     })
