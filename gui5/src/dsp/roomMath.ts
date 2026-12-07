@@ -1,43 +1,64 @@
 /**
- * Szobakorrekció kliens-oldali segédszámítások (kizárólag megjelenítéshez és preamp-számításhoz;
- * a korrekciós sávokat mindig a motor számítja!).
- * Forrás: gui_integrated_system.html L20967–21020.
+ * Szobakorrekció kliens-oldali segédszámítások (kizárólag megjelenítéshez, preamp-számításhoz
+ * és A/B hangerő-eltérés becsléshez; a korrekciós sávokat mindig a motor számítja!).
+ *
+ * Szűrőmód: mode: 0 (RlcBt) — pontosan megegyezik a régi felülettel
+ * (gui_integrated_system.html L20814, L20967–21011, L21044–21051) és a motorral
+ * (include/ws_bridge.hpp L3990).
  */
 import { compileBands, evalCompiledAt } from "@/dsp/eqMath";
 import type { RoomEqMode } from "@/store/toolsStore";
 import type { EqBandPayload, MeasurementBand, MeasurementResultMessage } from "@/ws/protocol";
 
-export function measurementBandToEqPayload(b: MeasurementBand): EqBandPayload {
+export type RoomBandInput = MeasurementBand & { gain?: number };
+
+export function measurementBandToEqPayload(b: RoomBandInput): EqBandPayload {
   return {
-    type: b.type,
-    mode: 6, // APO DR
+    type: b.type || 1,
+    mode: 0, // RlcBt (L20814, L21044, include/ws_bridge.hpp L3990)
     slope: 0,
     freq: b.freq,
-    gain: b.gainDb,
-    q: b.q,
+    gain: typeof b.gainDb === "number" ? b.gainDb : (b.gain ?? 0),
+    q: b.q || 1.0,
     width: 4.0,
   };
 }
 
 export function evalMeasurementBandsDb(
-  bands: readonly MeasurementBand[] | undefined,
+  bands: readonly RoomBandInput[] | undefined,
   freqs: readonly number[],
   sr = 48000
 ): number[] {
   if (!bands || bands.length === 0) return freqs.map(() => 0);
   const compiled = compileBands(bands.map(measurementBandToEqPayload), sr);
-  return freqs.map((f) => evalCompiledAt(compiled, f, sr).magDb);
+  return freqs.map((f) => Math.max(-80, evalCompiledAt(compiled, f, sr).magDb));
 }
 
-function peakPositiveDb(bands: readonly MeasurementBand[] | undefined, sr = 48000): number {
+export function computeRoomCorrectedCurve(
+  measured: readonly number[] | undefined,
+  bands: readonly RoomBandInput[] | undefined,
+  freqs: readonly number[],
+  sr = 48000
+): number[] | null {
+  if (!Array.isArray(measured) || measured.length !== freqs.length) return null;
+  const eqDb = evalMeasurementBandsDb(bands, freqs, sr);
+  return measured.map((v, i) => v + (eqDb[i] ?? 0));
+}
+
+/**
+ * Összegzett EQ-görbe pozitív csúcsa 20 Hz – 20 kHz között, N = 600 log-rácson
+ * (gui_integrated_system.html L11985–12001 `curvePeakDbFor`).
+ */
+function peakPositiveDb(bands: readonly RoomBandInput[] | undefined, sr = 48000): number {
   if (!bands || bands.length === 0) return 0;
   const compiled = compileBands(bands.map(measurementBandToEqPayload), sr);
   const lo = Math.log10(20);
   const hi = Math.log10(20000);
+  const N = 600;
   let pk = 0;
-  for (let i = 0; i <= 300; i++) {
-    const f = Math.pow(10, lo + ((hi - lo) * i) / 300);
-    const d = evalCompiledAt(compiled, f, sr).magDb;
+  for (let i = 0; i <= N; i++) {
+    const f = Math.pow(10, lo + ((hi - lo) * i) / N);
+    const d = Math.max(-80, evalCompiledAt(compiled, f, sr).magDb);
     if (d > pk) pk = d;
   }
   return pk;
@@ -45,13 +66,16 @@ function peakPositiveDb(bands: readonly MeasurementBand[] | undefined, sr = 4800
 
 /**
  * Pontos 4.0 `computeRwPreampDb` képlet (gui_integrated_system.html L20967–20981):
- * - Ha nincs 0,05 dB feletti kiemelés (csak vágás): 0.0 dB
- * - Különben: max(-36.0, round(-(maxPosEq + |min(0, headroomDb)|) * 10) / 10)
+ * - N = 600 pontos rács csúcskeresés; csatornánkénti módban a két csatorna maximuma.
+ * - Ha egyik csatornán sincs sáv: `recommended_preamp_db` tartalék (L20971–20974).
+ * - Ha nincs 0,05 dB feletti kiemelés (csak vágás): 0.0 dB.
+ * - Különben: max(-36.0, round(-(maxPosEq + |min(0, headroomDb)|) * 10) / 10).
  */
 export function computeRoomPreampDb(
   res: MeasurementResultMessage | null,
   eqMode: RoomEqMode,
-  headroomDb: number
+  headroomDb: number,
+  sr = 48000
 ): number {
   if (!res) return 0;
   const useSplit =
@@ -59,43 +83,62 @@ export function computeRoomPreampDb(
     eqMode === "split" &&
     Array.isArray(res.bands_left) &&
     Array.isArray(res.bands_right);
-  const maxPosEq = useSplit
-    ? Math.max(peakPositiveDb(res.bands_left), peakPositiveDb(res.bands_right))
-    : peakPositiveDb(res.bands);
+
+  const bandsL = useSplit ? res.bands_left : res.bands;
+  const bandsR = useSplit ? res.bands_right : undefined;
+  const hasL = Array.isArray(bandsL) && bandsL.length > 0;
+  const hasR = Array.isArray(bandsR) && bandsR.length > 0;
+
+  let maxPosEq = Math.max(
+    hasL ? peakPositiveDb(bandsL, sr) : 0,
+    hasR ? peakPositiveDb(bandsR, sr) : 0
+  );
+
+  if (!hasL && !hasR) {
+    maxPosEq =
+      typeof res.recommended_preamp_db === "number"
+        ? Math.max(0, -res.recommended_preamp_db)
+        : 0;
+  }
 
   if (maxPosEq <= 0.05) return 0.0;
-  const margin = Math.abs(Math.min(0, headroomDb));
+  const margin = Number.isFinite(headroomDb) ? Math.abs(Math.min(0, headroomDb)) : 4.0;
   return Math.max(-36.0, Math.round(-(maxPosEq + margin) * 10) / 10);
 }
 
 /**
- * A/B összehasonlítás középsávos hangerő-különbsége (200 Hz – 5 kHz, L20984–21020).
+ * A/B összehasonlítás középsávos hangerő-különbsége 200 Hz – 5 kHz között,
+ * N = 200 pontos log-rácson (gui_integrated_system.html L20984–21011 `computeRwAbMidbandDeltaDb`).
  */
 export function computeRoomAbMidbandDeltaDb(
   res: MeasurementResultMessage | null,
   eqMode: RoomEqMode,
-  preampDb: number
+  preampDb: number,
+  sr = 48000
 ): number {
   if (!res) return 0;
+  const pre = Number.isFinite(preampDb) ? preampDb : 0.0;
   const useSplit =
     res.channel === "both" &&
     eqMode === "split" &&
     Array.isArray(res.bands_left) &&
     Array.isArray(res.bands_right);
-  const cL = compileBands(
-    (useSplit ? res.bands_left ?? [] : res.bands ?? []).map(measurementBandToEqPayload)
-  );
-  const cR = useSplit ? compileBands((res.bands_right ?? []).map(measurementBandToEqPayload)) : null;
 
-  const lo = Math.log10(200);
-  const hi = Math.log10(5000);
-  const steps = 40;
-  let sum = 0;
-  for (let i = 0; i <= steps; i++) {
-    const f = Math.pow(10, lo + ((hi - lo) * i) / steps);
-    const dL = evalCompiledAt(cL, f).magDb;
-    const d = cR ? (dL + evalCompiledAt(cR, f).magDb) / 2 : dL;
-    sum += d;
+  const avgOf = (list: readonly RoomBandInput[] | undefined): number => {
+    const compiled = compileBands((list ?? []).map(measurementBandToEqPayload), sr);
+    const lo = Math.log10(200);
+    const hi = Math.log10(5000);
+    const N = 200;
+    let sum = 0.0;
+    for (let i = 0; i <= N; i++) {
+      const f = Math.pow(10, lo + ((hi - lo) * i) / N);
+      sum += Math.max(-80, evalCompiledAt(compiled, f, sr).magDb);
+    }
+    return sum / (N + 1) + pre;
+  };
+
+  if (useSplit) {
+    return (avgOf(res.bands_left) + avgOf(res.bands_right)) / 2;
   }
-  return Math.round((sum / (steps + 1) + preampDb) * 10) / 10;
+  return avgOf(res.bands);
 }

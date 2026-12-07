@@ -63,45 +63,125 @@ function extractLegacyBurnInWorklet(): string | null {
   return html.slice(bodyStart, end);
 }
 
-describe("Burn-in AudioWorklet bitpontos egyezés a 4.0-s felülettel (F-068)", () => {
-  it("a régi gui_integrated_system.html BURN_IN_WORKLET és az új BURN_IN_WORKLET_SOURCE bitre azonos mintasort ad", () => {
-    const legacySource = extractLegacyBurnInWorklet();
-    expect(legacySource, "A régi gui_integrated_system.html BURN_IN_WORKLET forrása olvasható").not.toBeNull();
+function runFullWorkletParity(opts: {
+  legacySource: string;
+  sr: number;
+  durationSec: number;
+  cycleSec: number;
+  fadeSec: number;
+  stopAtSec?: number;
+}) {
+  const { legacySource, sr, durationSec, cycleSec, fadeSec, stopAtSec } = opts;
+  const procOpts = { durationSec, cycleSec, fadeSec };
+  const oldW = instantiateWorkletFromSource(legacySource, sr, procOpts);
+  const newW = instantiateWorkletFromSource(BURN_IN_WORKLET_SOURCE, sr, procOpts);
+  const core = new BurnInProcessorCore({ sampleRate: sr, ...procOpts });
 
-    const sr = 48000;
-    const opts = { durationSec: 600, cycleSec: 600, fadeSec: 10 };
-    const oldW = instantiateWorkletFromSource(legacySource!, sr, opts);
-    const newW = instantiateWorkletFromSource(BURN_IN_WORKLET_SOURCE, sr, opts);
-    const core = new BurnInProcessorCore({ sampleRate: sr, ...opts });
+  const blockSize = 128;
+  const oL = new Float32Array(blockSize);
+  const oR = new Float32Array(blockSize);
+  const nL = new Float32Array(blockSize);
+  const nR = new Float32Array(blockSize);
+  const cL = new Float32Array(blockSize);
+  const cR = new Float32Array(blockSize);
 
-    // Ellenőrzés több blokkon át (befutás + rózsaszín + átmenet)
-    const blockSize = 128;
-    const blocks = 400; // 51 200 minta (~1.06 s)
-    let maxDiff = 0;
+  const stopAtSample = stopAtSec !== undefined ? Math.round(stopAtSec * sr) : -1;
+  const maxBlocks = Math.ceil(((durationSec + 5) * sr) / blockSize);
 
-    for (let b = 0; b < blocks; b++) {
-      const oL = new Float32Array(blockSize);
-      const oR = new Float32Array(blockSize);
-      const nL = new Float32Array(blockSize);
-      const nR = new Float32Array(blockSize);
-      const cL = new Float32Array(blockSize);
-      const cR = new Float32Array(blockSize);
+  let stopSent = false;
+  let renderedSamples = 0;
+  let maxDiff = 0;
+  let finished = false;
 
-      const okOld = oldW.instance.process([], [[oL, oR]]);
-      const okNew = newW.instance.process([], [[nL, nR]]);
-      const okCore = core.renderBlock(cL, cR);
-
-      expect(okNew).toBe(okOld);
-      expect(okCore).toBe(okOld);
-
-      for (let i = 0; i < blockSize; i++) {
-        maxDiff = Math.max(maxDiff, Math.abs(oL[i]! - nL[i]!), Math.abs(oR[i]! - nR[i]!));
-        maxDiff = Math.max(maxDiff, Math.abs(oL[i]! - cL[i]!), Math.abs(oR[i]! - cR[i]!));
-      }
+  for (let b = 0; b < maxBlocks; b++) {
+    if (stopAtSample >= 0 && !stopSent && renderedSamples >= stopAtSample) {
+      oldW.instance.port.onmessage?.({ data: { type: "stop" } });
+      newW.instance.port.onmessage?.({ data: { type: "stop" } });
+      core.requestStop();
+      stopSent = true;
     }
 
-    expect(maxDiff).toBe(0);
-  });
+    oL.fill(0);
+    oR.fill(0);
+    nL.fill(0);
+    nR.fill(0);
+    cL.fill(0);
+    cR.fill(0);
+
+    const okOld = oldW.instance.process([], [[oL, oR]]);
+    const okNew = newW.instance.process([], [[nL, nR]]);
+    const okCore = core.renderBlock(cL, cR);
+
+    expect(okNew).toBe(okOld);
+    expect(okCore).toBe(okOld);
+
+    for (let i = 0; i < blockSize; i++) {
+      const d1 = Math.abs(oL[i]! - nL[i]!);
+      const d2 = Math.abs(oR[i]! - nR[i]!);
+      const d3 = Math.abs(oL[i]! - cL[i]!);
+      const d4 = Math.abs(oR[i]! - cR[i]!);
+      if (d1 > maxDiff) maxDiff = d1;
+      if (d2 > maxDiff) maxDiff = d2;
+      if (d3 > maxDiff) maxDiff = d3;
+      if (d4 > maxDiff) maxDiff = d4;
+    }
+
+    renderedSamples += blockSize;
+    if (!okOld) {
+      finished = true;
+      break;
+    }
+  }
+
+  expect(finished).toBe(true);
+  expect(maxDiff).toBe(0);
+  expect(newW.posted).toEqual(oldW.posted);
+  expect(newW.posted.at(-1)).toEqual({ type: "done" });
+
+  return { renderedSamples, postedCount: newW.posted.length };
+}
+
+describe("Burn-in AudioWorklet bitpontos egyezés a 4.0-s felülettel (F-068)", () => {
+  it(
+    "teljes ciklus (sr=44100, cycle=60s, fade=1s, duration=70s: rózsaszín/barna/fehér/csend/végső fade) bitre azonos",
+    () => {
+      const legacySource = extractLegacyBurnInWorklet();
+      expect(legacySource, "A régi gui_integrated_system.html BURN_IN_WORKLET forrása olvasható").not.toBeNull();
+
+      const res = runFullWorkletParity({
+        legacySource: legacySource!,
+        sr: 44100,
+        cycleSec: 60,
+        fadeSec: 1,
+        durationSec: 70,
+      });
+      expect(res.renderedSamples).toBeGreaterThanOrEqual(70 * 44100);
+      expect(res.postedCount).toBe(71); // 70 progress + 1 done
+    },
+    60000
+  );
+
+  it(
+    "teljes 48 kHz 600/600/10 futás 200 s-nál küldött stop-fade-del bitre azonos",
+    () => {
+      const legacySource = extractLegacyBurnInWorklet();
+      expect(legacySource).not.toBeNull();
+
+      const res = runFullWorkletParity({
+        legacySource: legacySource!,
+        sr: 48000,
+        cycleSec: 600,
+        fadeSec: 10,
+        durationSec: 600,
+        stopAtSec: 200,
+      });
+      // 200 s futás + 10 s stop-fade = 210 s
+      expect(res.renderedSamples).toBeGreaterThanOrEqual(210 * 48000);
+      expect(res.renderedSamples).toBeLessThanOrEqual(210 * 48000 + 256);
+      expect(res.postedCount).toBe(211); // 210 progress + 1 done
+    },
+    60000
+  );
 
   it("stabil állapotban az RMS -30 dBFS (±0.3 dB) és a csúcs soha nem lépi túl a -18 dBFS soft-limitet (rózsaszín/barna/fehér)", () => {
     const sr = 48000;
@@ -162,7 +242,7 @@ describe("Burn-in AudioWorklet bitpontos egyezés a 4.0-s felülettel (F-068)", 
     expect(silenceMax).toBe(0);
   });
 
-  it("pontosan a 10 előírt DSP-modult tartalmazza (outstage nélkül) és 10 s fade-del áll le", () => {
+  it("pontosan a 10 előírt DSP-modult tartalmazza (outstage nélkül)", () => {
     expect([...BURN_IN_MODULES]).toEqual([
       "eq",
       "crossfeed",
@@ -176,27 +256,5 @@ describe("Burn-in AudioWorklet bitpontos egyezés a 4.0-s felülettel (F-068)", 
       "magic",
     ]);
     expect(BURN_IN_MODULES.includes("outstage" as never)).toBe(false);
-
-    const sr = 8000; // gyorsított sr a 10 s stop-fade teszthez
-    const { instance, posted } = instantiateWorkletFromSource(BURN_IN_WORKLET_SOURCE, sr, {
-      durationSec: 600,
-      cycleSec: 600,
-      fadeSec: 10,
-    });
-    const L = new Float32Array(256);
-    const R = new Float32Array(256);
-    instance.process([], [[L, R]]);
-    instance.port.onmessage?.({ data: { type: "stop" } });
-
-    let running = true;
-    let rendered = 0;
-    while (running && rendered < 12 * sr) {
-      running = instance.process([], [[L, R]]);
-      rendered += 256;
-    }
-    expect(running).toBe(false);
-    expect(rendered).toBeGreaterThanOrEqual(10 * sr);
-    expect(rendered).toBeLessThanOrEqual(10 * sr + 512);
-    expect(posted.some((m) => (m as { type?: string }).type === "done")).toBe(true);
   });
 });

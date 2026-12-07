@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { evalMeasurementBandsDb } from "@/dsp/roomMath";
+import { computeRoomCorrectedCurve } from "@/dsp/roomMath";
 import type { RoomEqMode } from "@/store/toolsStore";
 import type { MeasurementResultMessage } from "@/ws/protocol";
 
@@ -130,23 +130,23 @@ export function RoomCurveCanvas({ result, eqMode }: RoomCurveCanvasProps) {
         Array.isArray(result.bands_right);
 
       if (splitActive) {
-        const eqL = evalMeasurementBandsDb(result.bands_left, freqs);
-        const eqR = evalMeasurementBandsDb(result.bands_right, freqs);
-        const corrL = result.measured_left_dbs!.map((v, i) => v + (eqL[i] ?? 0));
-        const corrR = result.measured_right_dbs!.map((v, i) => v + (eqR[i] ?? 0));
+        const corrL = computeRoomCorrectedCurve(result.measured_left_dbs, result.bands_left, freqs);
+        const corrR = computeRoomCorrectedCurve(result.measured_right_dbs, result.bands_right, freqs);
 
         drawCurve(result.measured_left_dbs, "#7aa7d9", 1.25, [2, 2]);
         drawCurve(result.measured_right_dbs, "#f0a368", 1.25, [2, 2]);
         drawCurve(result.target_dbs, "#00aaff", 1.5, [4, 4]);
-        drawCurve(corrL, "#00ff88", 2.0);
-        drawCurve(corrR, "#ffbe3b", 2.0);
+        if (corrL) drawCurve(corrL, "#00ff88", 2.0);
+        if (corrR) drawCurve(corrR, "#ffbe3b", 2.0);
       } else {
-        const eq = evalMeasurementBandsDb(result.bands, freqs);
-        const corr = (result.measured_dbs ?? []).map((v, i) => v + (eq[i] ?? 0));
+        const corr =
+          result.bands && result.bands.length > 0
+            ? computeRoomCorrectedCurve(result.measured_dbs, result.bands, freqs)
+            : null;
 
         drawCurve(result.measured_dbs, "#888899", 1.5);
         drawCurve(result.target_dbs, "#00aaff", 1.5, [4, 4]);
-        drawCurve(corr, "#00ff88", 2.0);
+        if (corr) drawCurve(corr, "#00ff88", 2.0);
       }
     };
 
