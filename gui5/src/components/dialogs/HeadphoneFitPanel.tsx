@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, CheckCircle2, Info, Loader2, RotateCcw, Save } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, HelpCircle, Info, Loader2, RotateCcw, Save } from "lucide-react";
 import { ParamSlider } from "@/components/ParamControls";
 import { HpFitChart, type HpChartSeries } from "@/components/dialogs/HpFitChart";
-import type { FrCurve } from "@/dsp/headphoneTarget";
+import {
+  CurveFileSlot,
+  FileErrorBox,
+  fileDropProps,
+  ownFileErrorText,
+  type OwnFiles,
+} from "@/components/dialogs/OwnCurveInputs";
+import { interpolateLogF, levelAlignOffset, makeLogGrid, type FrCurve } from "@/dsp/headphoneTarget";
 import type { PresetsDoc } from "@/dsp/presets";
 import {
   classifyLoadError,
@@ -13,6 +20,14 @@ import {
 } from "@/dsp/hpCurveCache";
 import { getHpFitRunner, type HpFitVia } from "@/dsp/hpFitRunner";
 import { applyImportedConfig, type NormalizedImportResult } from "@/dsp/importApply";
+import {
+  assignChannelFiles,
+  readCurveFile,
+  splitChannelSuffix,
+  type OwnChannel,
+  type OwnCurveFile,
+  type OwnFileError,
+} from "@/dsp/ownMeasurement";
 import type {
   ChannelMode,
   HeadphoneCorrectionInput,
@@ -61,10 +76,17 @@ const FORM_KEY: Record<FormFactor, string> = {
   unknown: "hpc.unknown",
 };
 
+/** A saját célgörbe-fájl azonosítója a célgörbe-választóban. */
+export const OWN_TARGET_ID = "own-file";
+type PanelTarget = TargetChoice | typeof OWN_TARGET_ID | "";
+
+const OWN_RIGS: readonly MeasurementRig[] = ["5128", "gras", "711", "hms", "unknown"];
+const OWN_FORMS: readonly FormFactor[] = ["over-ear", "in-ear", "earbud"];
+
 type LoadState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "ready"; curve: FrCurve | null; origin: CurveOrigin | "builtin"; savedAt: string }
+  | { status: "ready"; curve: FrCurve | null; origin: CurveOrigin | "builtin" | "file"; savedAt: string }
   | { status: "error"; err: HpLoadErrorInfo };
 
 interface FitState {
@@ -156,10 +178,11 @@ function fmtDb(v: number, dec = 1): string {
 }
 
 /**
- * Fejhallgató-korrekció saját célhoz (az AutoEq nyers mérése alapján): célgörbe-választó, dőlés és polcok,
- * grafikon, figyelmeztetések, és alkalmazás a meglévő import úton (`applyImportedConfig`).
+ * Fejhallgató-korrekció saját célhoz: célgörbe-választó, dőlés és polcok, grafikon, figyelmeztetések, és alkalmazás a
+ * meglévő import úton (`applyImportedConfig`). A mérés az AutoEq nyers mérése (`item`), vagy ha `item` null, a
+ * felhasználó saját L / R fájlja.
  */
-export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onBack: () => void }) {
+export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem | null; onBack: () => void }) {
   const lang = useAppStore((s) => s.lang);
   const connected = useAppStore((s) => s.connectionPhase === "connected");
   const appSampleRate = useAppStore((s) => s.sampleRate);
@@ -168,15 +191,29 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
   const showToast = useSystemStore((s) => s.showToast);
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
-  const rigInfo = useMemo(() => classifyIndexItem(item), [item]);
+  const own = item === null;
+  const [ownRig, setOwnRig] = useState<MeasurementRig>("unknown");
+  const [ownForm, setOwnForm] = useState<FormFactor>("over-ear");
+  const [modelName, setModelName] = useState("");
+  const [files, setFiles] = useState<OwnFiles>({ L: null, R: null });
+  const [fileErrors, setFileErrors] = useState<Partial<Record<OwnChannel, OwnFileError>>>({});
+  const [pairError, setPairError] = useState<"too_many" | "no_pair" | null>(null);
+  const [ownTarget, setOwnTarget] = useState<OwnCurveFile | null>(null);
+  const [ownTargetError, setOwnTargetError] = useState<OwnFileError | null>(null);
+
+  const rigInfo = useMemo(
+    () => (item ? classifyIndexItem(item) : { rig: ownRig, form: ownForm }),
+    [item, ownRig, ownForm]
+  );
   const targets = useMemo(() => targetsForRig(rigInfo.rig, rigInfo.form), [rigInfo]);
   const rigKnown = rigInfo.rig !== "unknown";
 
-  const [target, setTarget] = useState<TargetChoice | "">(rigKnown ? targets[0]! : "");
+  const [target, setTarget] = useState<PanelTarget>(rigKnown ? targets[0]! : "");
   const [tilt, setTilt] = useState(TILT_DEFAULT);
   const [bass, setBass] = useState(BASS_DEFAULT);
   const [treble, setTreble] = useState(TREBLE_DEFAULT);
   const [channelMode, setChannelMode] = useState<ChannelMode>("average");
+  const [modeHelpOpen, setModeHelpOpen] = useState(false);
   const [view, setView] = useState<"curves" | "deviation">("curves");
   const [meas, setMeas] = useState<LoadState>({ status: "idle" });
   const [tgt, setTgt] = useState<LoadState>({ status: "idle" });
@@ -191,6 +228,7 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
 
   // A mérés betöltése: a panel a „saját célhoz igazítás” kattintására nyílik meg (vagy az Újrapróbálásra).
   useEffect(() => {
+    if (!item) return;
     let alive = true;
     setMeas({ status: "loading" });
     loadAutoEqMeasurement(item).then(
@@ -205,7 +243,11 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
   // A célgörbe betöltése a felhasználó választására (a lapos cél beépített).
   useEffect(() => {
     let alive = true;
-    if (target === "") {
+    if (target === OWN_TARGET_ID) {
+      setTgt(
+        ownTarget ? { status: "ready", curve: ownTarget.curve, origin: "file", savedAt: "" } : { status: "idle" }
+      );
+    } else if (target === "") {
       setTgt({ status: "idle" });
     } else if (target === FLAT_TARGET_ID) {
       setTgt({ status: "ready", curve: null, origin: "builtin", savedAt: "" });
@@ -219,15 +261,21 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
     return () => {
       alive = false;
     };
-  }, [target, tgtReq]);
+  }, [target, tgtReq, ownTarget]);
 
   const measCurve = meas.status === "ready" ? meas.curve : null;
-  // Az AutoEq nyers mérése egycsatornás (átlag), ezért itt csak `L` van; a csatornaválasztó csak R adatnál látszik.
-  const measurement = useMemo<{ L: FrCurve; R?: FrCurve } | null>(
-    () => (measCurve ? { L: measCurve } : null),
-    [measCurve]
-  );
+  // Az AutoEq nyers mérése egycsatornás (átlag); saját fájlnál lehet jobb csatorna is.
+  const measurement = useMemo<{ L: FrCurve; R?: FrCurve } | null>(() => {
+    if (own) return files.L ? { L: files.L.curve, ...(files.R ? { R: files.R.curve } : {}) } : null;
+    return measCurve ? { L: measCurve } : null;
+  }, [own, files, measCurve]);
   const hasR = Boolean(measurement?.R);
+  // A jobb és a bal mérés szintkülönbsége (dB, pozitív: a jobb hangosabb), a szobakorrekció kijelzésének mintájára.
+  const lrLevelDiffDb = useMemo(() => {
+    if (!measurement?.R) return 0;
+    const grid = makeLogGrid();
+    return levelAlignOffset(grid, interpolateLogF(measurement.L, grid), interpolateLogF(measurement.R, grid));
+  }, [measurement]);
 
   const fitInput = useMemo<HeadphoneCorrectionInput | null>(() => {
     if (!measurement || tgt.status !== "ready") return null;
@@ -248,12 +296,57 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
   const fit = useHeadphoneFit(fitInput);
   const result = fit.result;
 
-  const targetLabel = (c: TargetChoice | ""): string =>
-    c === "" ? "" : c === FLAT_TARGET_ID ? t("hpc.targetFlat") : c;
+  const targetLabel = (c: PanelTarget): string => {
+    if (c === "") return "";
+    if (c === FLAT_TARGET_ID) return t("hpc.targetFlat");
+    if (c !== OWN_TARGET_ID) return c;
+    return ownTarget ? t("hpc.targetOwnName", { name: ownTarget.fileName.replace(/\.[^.]*$/, "") }) : t("hpc.targetOwn");
+  };
+
+  /** Mérőfej- vagy formaváltás: az új lista ajánlott célja lesz a választott (a saját célgörbe megmarad). */
+  const changeRig = (rig: MeasurementRig, form: FormFactor) => {
+    setFeedback(null);
+    setOwnRig(rig);
+    setOwnForm(form);
+    if (target !== OWN_TARGET_ID) setTarget(rig === "unknown" ? "" : targetsForRig(rig, form)[0]!);
+  };
+
+  const loadMeasurementFiles = async (list: File[], slot?: OwnChannel) => {
+    setFeedback(null);
+    const assigned = assignChannelFiles(list, slot);
+    if (!assigned.ok) {
+      setPairError(assigned.reason);
+      return;
+    }
+    setPairError(null);
+    for (const ch of ["L", "R"] as const) {
+      const f = assigned.files[ch];
+      if (!f) continue;
+      const res = await readCurveFile(f);
+      // Hibás fájlnál a mező kiürül: a korábbi görbével nem számolunk tovább észrevétlenül.
+      setFiles((prev) => ({ ...prev, [ch]: res.ok ? res.file : null }));
+      setFileErrors((prev) => ({ ...prev, [ch]: res.ok ? undefined : res.error }));
+      if (res.ok) setModelName((prev) => prev || splitChannelSuffix(f.name).stem);
+    }
+  };
+
+  const clearMeasurement = (ch: OwnChannel) => {
+    setFeedback(null);
+    setFiles((prev) => ({ ...prev, [ch]: null }));
+    setFileErrors((prev) => ({ ...prev, [ch]: undefined }));
+  };
+
+  const loadTargetFile = async (list: File[]) => {
+    setFeedback(null);
+    const res = await readCurveFile(list[0]!);
+    setOwnTarget(res.ok ? res.file : null);
+    setOwnTargetError(res.ok ? null : res.error);
+  };
 
   const originText = (s: LoadState): string => {
     if (s.status !== "ready") return "";
     if (s.origin === "builtin") return t("hpc.originBuiltin");
+    if (s.origin === "file") return t("hpc.originFile");
     if (s.origin === "download") return t("hpc.originDownload");
     let date = s.savedAt;
     try {
@@ -291,10 +384,12 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
   const bandCount = result ? result.bands.length + (result.eqSplit ? result.bandsR.length : 0) : 0;
   const preampDb = result ? (result.preamp.peakDb > 0.05 ? result.preamp.recommendedPreamp : 0) : 0;
 
-  const baseName = `${item.name} (${item.source}) · ${targetLabel(target)}${tuned ? ` · ${t("hpc.presetTuned")}` : ""}`;
+  const subject = item ? `${item.name} (${item.source})` : `${modelName.trim()} · ${t("hpc.presetOwn")}`;
+  const baseName = `${subject} · ${targetLabel(target)}${tuned ? ` · ${t("hpc.presetTuned")}` : ""}`;
+  const nameMissing = own && modelName.trim() === "";
 
   const handleApply = async () => {
-    if (!result || fit.busy) return;
+    if (!result || fit.busy || nameMissing) return;
     setFeedback(null);
     if (useAppStore.getState().connectionPhase !== "connected") {
       setFeedback({ ok: false, text: t("hpc.needEngine") });
@@ -312,10 +407,10 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
         convL: null,
         convR: null,
         skipped: [],
-        format: "AutoEq",
+        format: own ? "Hz dB" : "AutoEq",
       };
       const presetName = freePresetName(baseName, useDspStore.getState().presetsDoc, result);
-      const res = await applyImportedConfig(parsed, { resetOtherModules: false, kind: "autoeq", presetName });
+      const res = await applyImportedConfig(parsed, { resetOtherModules: false, kind: own ? "import" : "autoeq", presetName });
       if (!res.ok) {
         setFeedback({ ok: false, text: t("hpc.applyFail", { err: res.error ?? "?" }) });
         return;
@@ -373,7 +468,14 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
   const loadFailed = meas.status === "error" || tgt.status === "error";
 
   return (
-    <div className="flex flex-col gap-3 min-w-0" data-testid="hpc-panel">
+    <div
+      className="flex flex-col gap-3 min-w-0"
+      data-testid="hpc-panel"
+      {...fileDropProps((list) => {
+        // A mezőkön kívülre ejtett fájl: saját mérésnél a név dönti el a csatornát.
+        if (own) void loadMeasurementFiles(list);
+      })}
+    >
       {/* Fejléc: vissza + modell */}
       <div className="flex items-center gap-2 min-w-0">
         <button type="button" className="aq-btn h-[28px] text-[12px] shrink-0" onClick={onBack} data-testid="hpc-back">
@@ -381,17 +483,90 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
           <span>{t("hpc.back")}</span>
         </button>
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-semibold text-ink truncate" title={item.name}>
-            {item.name}
+          <div className="text-[13px] font-semibold text-ink truncate" title={item?.name}>
+            {item ? item.name : t("hpc.ownTitle")}
           </div>
-          <div className="text-[11px] text-ink-subtle truncate" data-testid="hpc-rig">
-            {t("hpc.rig", {
-              rig: rigKnown ? RIG_LABEL[rigInfo.rig as Exclude<MeasurementRig, "unknown">] : t("hpc.unknown"),
-              form: t(FORM_KEY[rigInfo.form]),
-            })}
-          </div>
+          {item && (
+            <div className="text-[11px] text-ink-subtle truncate" data-testid="hpc-rig">
+              {t("hpc.rig", {
+                rig: rigKnown ? RIG_LABEL[rigInfo.rig as Exclude<MeasurementRig, "unknown">] : t("hpc.unknown"),
+                form: t(FORM_KEY[rigInfo.form]),
+              })}
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Saját mérés: modellnév, mérőfej, forma, fájlok */}
+      {own && (
+        <div className="flex flex-col gap-2" data-testid="hpc-own">
+          <div className="flex flex-wrap gap-2">
+            <label className="flex-1 min-w-[220px] flex flex-col gap-1 text-[12px]">
+              <span className="text-ink-muted">{t("hpc.modelName")}</span>
+              <input
+                type="text"
+                className="aq-text-input w-full"
+                value={modelName}
+                maxLength={60}
+                onChange={(e) => {
+                  setFeedback(null);
+                  setModelName(e.target.value);
+                }}
+                data-testid="hpc-model-name"
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-[12px]">
+              <span className="text-ink-muted">{t("hpc.rigLabel")}</span>
+              <select
+                className="aq-select"
+                value={ownRig}
+                onChange={(e) => changeRig(e.target.value as MeasurementRig, ownForm)}
+                data-testid="hpc-rig-select"
+              >
+                {OWN_RIGS.map((r) => (
+                  <option key={r} value={r}>
+                    {r === "unknown" ? t("hpc.rigOther") : RIG_LABEL[r]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[12px]">
+              <span className="text-ink-muted">{t("hpc.formLabel")}</span>
+              <select
+                className="aq-select"
+                value={ownForm}
+                onChange={(e) => changeRig(ownRig, e.target.value as FormFactor)}
+                data-testid="hpc-form-select"
+              >
+                {OWN_FORMS.map((f) => (
+                  <option key={f} value={f}>
+                    {t(FORM_KEY[f])}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(["L", "R"] as const).map((ch) => (
+              <CurveFileSlot
+                key={ch}
+                label={t(ch === "L" ? "hpc.fileL" : "hpc.fileR")}
+                file={files[ch]}
+                emptyText={t("hpc.dropHint")}
+                onFiles={(list) => void loadMeasurementFiles(list, ch)}
+                onClear={() => clearMeasurement(ch)}
+                testId={`hpc-file-${ch}`}
+              />
+            ))}
+          </div>
+          <span className="text-[11px] text-ink-subtle">{t("hpc.fileFormat")}</span>
+          {pairError && <FileErrorBox testId="hpc-error-pair" text={t(pairError === "no_pair" ? "hpc.errPair" : "hpc.errTooMany")} />}
+          {(["L", "R"] as const).map((ch) => {
+            const e = fileErrors[ch];
+            return e ? <FileErrorBox key={ch} testId={`hpc-error-file-${ch}`} text={ownFileErrorText(lang, e)} /> : null;
+          })}
+        </div>
+      )}
 
       {/* Adatforrás és állapot */}
       <div
@@ -399,7 +574,7 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
         data-testid="hpc-sources"
       >
         <span data-testid="hpc-src-meas">
-          {t("hpc.srcMeas", { source: item.source })}
+          {t("hpc.srcMeas", { source: item ? item.source : t("hpc.srcOwn") })}
           {meas.status === "ready" && <> · {originText(meas)}</>}
           {meas.status === "loading" && <> · {t("hpc.loading")}</>}
         </span>
@@ -410,14 +585,14 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
             {tgt.status === "loading" && <> · {t("hpc.loading")}</>}
           </span>
         )}
-        <span className="text-ink-subtle">{t("hpc.attribution")}</span>
+        <span className="text-ink-subtle">{t(own ? "hpc.attributionOwn" : "hpc.attribution")}</span>
       </div>
 
       {/* Letöltési hibák (igaz szöveggel, újrapróbálással) */}
       {meas.status === "error" && (
         <div role="alert" className="flex items-center gap-2 px-3 py-2 rounded-sm border border-danger/60 bg-danger/15 text-[12px] text-ink" data-testid="hpc-error-meas">
           <AlertTriangle size={14} className="text-danger shrink-0" aria-hidden="true" />
-          <span className="flex-1">{errorText(meas.err, item.name)}</span>
+          <span className="flex-1">{errorText(meas.err, item?.name ?? "")}</span>
           {meas.err.kind !== "no_raw" && (
             <button type="button" className="aq-btn h-[24px] text-[11px] shrink-0" onClick={() => setMeasReq((n) => n + 1)}>
               <RotateCcw size={11} aria-hidden="true" />
@@ -469,6 +644,39 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
             )}
           </div>
 
+          {/* Csatornamód és L/R szintkülönbség: ugyanaz a minta, mint a szobakorrekciónál */}
+          {hasR && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+              <span className="text-ink-muted">{t("rw.modeLabel")}</span>
+              <div className="aq-seg" role="group" aria-label={t("rw.modeLabel")}>
+                <button type="button" aria-pressed={channelMode === "separate"} onClick={() => setChannelMode("separate")} data-testid="hpc-mode-split">
+                  {t("hpc.modeSplit")}
+                </button>
+                <button type="button" aria-pressed={channelMode === "average"} onClick={() => setChannelMode("average")} data-testid="hpc-mode-common">
+                  {t("rw.modeCommon")}
+                </button>
+              </div>
+              <button
+                type="button"
+                className="aq-btn aq-btn-ghost h-6 w-6 p-0"
+                onClick={() => setModeHelpOpen((v) => !v)}
+                aria-expanded={modeHelpOpen}
+                aria-label={t("rw.modeHelpBtn")}
+                title={t("rw.modeHelpBtn")}
+              >
+                <HelpCircle size={13} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+          {hasR && modeHelpOpen && (
+            <div className="p-2.5 rounded-sm border border-border bg-surface-0 text-[11px] text-ink-muted">{t("hpc.modeHelpText")}</div>
+          )}
+          {Math.abs(lrLevelDiffDb) > 1.0 && (
+            <div className="px-2.5 py-1.5 rounded-sm border border-border bg-surface-0 text-[11px] text-ink-muted" data-testid="hpc-lr-diff">
+              {t(lrLevelDiffDb > 0 ? "hpc.lrDiffRight" : "hpc.lrDiffLeft", { db: Math.abs(lrLevelDiffDb).toFixed(1) })}
+            </div>
+          )}
+
           {result ? (
             <HpFitChart
               grid={result.grid}
@@ -478,7 +686,11 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
             />
           ) : loadFailed ? null : ( // letöltési hibánál a fenti hibaüzenet mondja az állapotot
             <div className="h-[180px] rounded-sm border border-border bg-surface-0 flex items-center justify-center px-4 text-center text-[12px] text-ink-muted">
-              {target === ""
+              {own && !measurement
+                ? t("hpc.needLeft")
+                : target === OWN_TARGET_ID && !ownTarget
+                  ? t("hpc.needTargetFile")
+                  : target === ""
                 ? t("hpc.targetPick")
                 : fit.error
                   ? t("hpc.computeFail", { err: fit.error })
@@ -527,7 +739,7 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
               value={target}
               onChange={(e) => {
                 setFeedback(null);
-                setTarget(e.target.value as TargetChoice | "");
+                setTarget(e.target.value as PanelTarget);
               }}
               data-testid="hpc-target-select"
             >
@@ -537,22 +749,26 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
                   {i === 0 && rigKnown ? t("hpc.targetRecommended", { name: targetLabel(c) }) : targetLabel(c)}
                 </option>
               ))}
+              <option value={OWN_TARGET_ID}>{t("hpc.targetOwn")}</option>
             </select>
             {!rigKnown && <span className="text-[11px] text-ink-subtle">{t("hpc.targetUnknownRig")}</span>}
           </label>
 
-          {hasR && (
-            <div className="flex flex-col gap-1 text-[12px]">
-              <span className="text-ink-muted">{t("hpc.chMode")}</span>
-              <div className="aq-seg" role="group" aria-label={t("hpc.chMode")}>
-                <button type="button" aria-pressed={channelMode === "average"} data-active={channelMode === "average" ? "true" : "false"} onClick={() => setChannelMode("average")}>
-                  {t("hpc.chAvg")}
-                </button>
-                <button type="button" aria-pressed={channelMode === "separate"} data-active={channelMode === "separate" ? "true" : "false"} onClick={() => setChannelMode("separate")}>
-                  {t("hpc.chSep")}
-                </button>
-              </div>
-            </div>
+          {target === OWN_TARGET_ID && (
+            <>
+              <CurveFileSlot
+                label={t("hpc.targetFile")}
+                file={ownTarget}
+                emptyText={t("hpc.dropHint")}
+                onFiles={(list) => void loadTargetFile(list)}
+                onClear={() => {
+                  setOwnTarget(null);
+                  setOwnTargetError(null);
+                }}
+                testId="hpc-file-target"
+              />
+              {ownTargetError && <FileErrorBox testId="hpc-error-file-target" text={ownFileErrorText(lang, ownTargetError)} />}
+            </>
           )}
 
           <ParamSlider label={t("hpc.tilt")} value={tilt} min={-1.5} max={1.5} step={0.1} unit="dB/oct" sign onChange={setTilt} testId="hpc-tilt" />
@@ -567,11 +783,12 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem; onB
             {rateKnown ? t("hpc.rateKnown", { rate: (sampleRate / 1000).toFixed(sampleRate % 1000 === 0 ? 0 : 1) }) : t("hpc.rateDefault")}
           </p>
 
+          {nameMissing && <p className="m-0 text-[11px] leading-snug text-warn-text">{t("hpc.needName")}</p>}
           {!connected && <p className="m-0 text-[11px] leading-snug text-warn-text">{t("hpc.needEngine")}</p>}
           <button
             type="button"
             className="aq-btn aq-btn-primary h-[30px] text-[12px] w-full"
-            disabled={!result || fit.busy || applying || !connected}
+            disabled={!result || fit.busy || applying || !connected || nameMissing}
             onClick={() => void handleApply()}
             data-testid="hpc-apply"
           >

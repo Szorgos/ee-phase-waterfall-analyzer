@@ -77,6 +77,8 @@ export function ImportAutoEqDialog() {
   const [onlineFeedback, setOnlineFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   // A „saját célhoz igazítás” nézet modellje (null: találatlista)
   const [fitItem, setFitItem] = useState<AutoEqIndexItem | null>(null);
+  // Ugyanaz a nézet a felhasználó saját mérésfájljaival (AutoEq-modell nélkül)
+  const [ownFit, setOwnFit] = useState(false);
 
   // Kézi fül állapot
   const [manualText, setManualText] = useState("");
@@ -96,6 +98,7 @@ export function ImportAutoEqDialog() {
     setOnlineFeedback(null);
     setManualFeedback(null);
     setFitItem(null);
+    setOwnFit(false);
 
     void ensureImportParserLoaded().then((api) => {
       if (alive) setParserApi(api);
@@ -375,8 +378,14 @@ export function ImportAutoEqDialog() {
 
           {/* Tartalom (saját görgethető sáv) */}
           <div className="flex-1 min-h-0 overflow-y-auto pe-1 flex flex-col gap-3">
-            {tab === "online" && fitItem ? (
-              <HeadphoneFitPanel item={fitItem} onBack={() => setFitItem(null)} />
+            {tab === "online" && (fitItem || ownFit) ? (
+              <HeadphoneFitPanel
+                item={fitItem}
+                onBack={() => {
+                  setFitItem(null);
+                  setOwnFit(false);
+                }}
+              />
             ) : tab === "online" ? (
               <>
                 <div className="flex flex-wrap items-center gap-2">
@@ -404,6 +413,19 @@ export function ImportAutoEqDialog() {
                     <option value="autoeq">{t("hpc.srcFilterA")}</option>
                     <option value="squig">{t("hpc.srcFilterB")}</option>
                   </select>
+                  <button
+                    type="button"
+                    className="aq-btn h-[30px] text-[12px]"
+                    onClick={() => {
+                      setOnlineFeedback(null);
+                      setOwnFit(true);
+                    }}
+                    title={t("hpc.ownBtnHint")}
+                    data-testid="btn-own-measurement"
+                  >
+                    <Upload size={13} aria-hidden="true" />
+                    <span>{t("hpc.ownBtn")}</span>
+                  </button>
                 </div>
 
                 {/* Dupla-preamp védelem infó */}
