@@ -33,6 +33,10 @@ if command -v node >/dev/null 2>&1 && node -e "require('playwright')" 2>/dev/nul
     run "Felület: hangkimenet és csatornák" node "$HERE/gui_audio_live.js"
     run "Felület: felmintavételezés" node "$HERE/gui_upsample_live.js"
     run "Felület: hangerő" node "$HERE/gui_volume_live.js"
+    run "5.0 felület: kezelőszervek" node "$HERE/gui5_controls_live.js"
+    run "5.0 felület: hangkimenet, felmintavételezés és csatornák" node "$HERE/gui5_audio_live.js"
+    run "5.0 felület: hangerő" node "$HERE/gui5_volume_live.js"
+    run "5.0 felület: több kimenet" node "$HERE/gui5_multiout_live.js"
 else
     echo "Playwright nincs telepítve: a felületi tesztek kimaradnak."
 fi

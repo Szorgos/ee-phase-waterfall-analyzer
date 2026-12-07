@@ -115,5 +115,5 @@ jobs:
           npx playwright install --with-deps chromium
           echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
 
-      - name: Élő tesztek
+      - name: Élő tesztek (motor + 4.0 és 5.0 felület)
         run: tests/live/run_all.sh build
