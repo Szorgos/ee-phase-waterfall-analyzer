@@ -1,6 +1,9 @@
+import type { ReactNode, Ref, SVGProps } from "react";
+
 /**
  * Fejhallgató-korrekció grafikonja (SVG): mérés, összetett cél, korrigált görbe, vagy a céltól való eltérés.
  * Csak a kapott számokat rajzolja; színek a téma tokenjeiből (egy kiemelőszín: a korrigált görbe).
+ * A célgörbe-szerkesztő ugyanezt használja: rögzíthető tengellyel (`range`) és rárajzolt fogópontokkal (`overlay`).
  */
 export interface HpChartSeries {
   key: string;
@@ -9,6 +12,22 @@ export interface HpChartSeries {
   color: string;
   dash?: string;
   width?: number;
+}
+
+export interface ChartRange {
+  lo: number;
+  hi: number;
+}
+
+/** A grafikon koordináta-átváltói (SVG viewBox egységben). */
+export interface ChartScales {
+  width: number;
+  height: number;
+  plot: { left: number; right: number; top: number; bottom: number };
+  xOf: (f: number) => number;
+  yOf: (db: number) => number;
+  freqOf: (x: number) => number;
+  dbOf: (y: number) => number;
 }
 
 const W = 640;
@@ -28,18 +47,8 @@ function niceStep(span: number): number {
   return 20;
 }
 
-export function HpFitChart({
-  grid,
-  series,
-  symmetric,
-  ariaLabel,
-}: {
-  grid: readonly number[];
-  series: readonly HpChartSeries[];
-  /** Eltérés-nézet: 0 dB körül szimmetrikus tengely. */
-  symmetric: boolean;
-  ariaLabel: string;
-}) {
+/** A sorozatokhoz illő függőleges tartomány (5 dB-re kerekítve, legalább 20 dB; eltérésnél 0 körül szimmetrikus). */
+export function chartRange(series: readonly HpChartSeries[], symmetric: boolean): ChartRange {
   let lo = Infinity;
   let hi = -Infinity;
   for (const s of series) {
@@ -55,24 +64,62 @@ export function HpFitChart({
   }
   if (symmetric) {
     const m = Math.max(6, Math.ceil(Math.max(Math.abs(lo), Math.abs(hi)) / 2) * 2);
-    lo = -m;
-    hi = m;
-  } else {
-    lo = Math.floor(lo / 5) * 5;
-    hi = Math.ceil(hi / 5) * 5;
-    if (hi - lo < 20) {
-      const mid = (hi + lo) / 2;
-      lo = Math.floor((mid - 10) / 5) * 5;
-      hi = lo + 20;
-    }
+    return { lo: -m, hi: m };
   }
-  const step = niceStep(hi - lo);
+  lo = Math.floor(lo / 5) * 5;
+  hi = Math.ceil(hi / 5) * 5;
+  if (hi - lo < 20) {
+    const mid = (hi + lo) / 2;
+    lo = Math.floor((mid - 10) / 5) * 5;
+    hi = lo + 20;
+  }
+  return { lo, hi };
+}
+
+export function chartScales({ lo, hi }: ChartRange): ChartScales {
   const plotW = W - PAD_L - PAD_R;
   const plotH = H - PAD_T - PAD_B;
   const lMin = Math.log10(F_MIN);
   const lMax = Math.log10(F_MAX);
-  const xOf = (f: number) => PAD_L + ((Math.log10(Math.min(F_MAX, Math.max(F_MIN, f))) - lMin) / (lMax - lMin)) * plotW;
-  const yOf = (db: number) => PAD_T + ((hi - Math.min(hi, Math.max(lo, db))) / (hi - lo)) * plotH;
+  return {
+    width: W,
+    height: H,
+    plot: { left: PAD_L, right: W - PAD_R, top: PAD_T, bottom: H - PAD_B },
+    xOf: (f) => PAD_L + ((Math.log10(Math.min(F_MAX, Math.max(F_MIN, f))) - lMin) / (lMax - lMin)) * plotW,
+    yOf: (db) => PAD_T + ((hi - Math.min(hi, Math.max(lo, db))) / (hi - lo)) * plotH,
+    freqOf: (x) => Math.pow(10, lMin + ((x - PAD_L) / plotW) * (lMax - lMin)),
+    dbOf: (y) => hi - ((y - PAD_T) / plotH) * (hi - lo),
+  };
+}
+
+export function HpFitChart({
+  grid,
+  series,
+  symmetric,
+  ariaLabel,
+  range,
+  overlay,
+  svgRef,
+  svgProps,
+  testId = "hpc-chart",
+}: {
+  grid: readonly number[];
+  series: readonly HpChartSeries[];
+  /** Eltérés-nézet: 0 dB körül szimmetrikus tengely. */
+  symmetric: boolean;
+  ariaLabel: string;
+  /** Rögzített függőleges tartomány (pl. húzás közben, hogy a tengely ne ugráljon). */
+  range?: ChartRange;
+  /** A görbék fölé rajzolt elemek (pl. fogópontok). */
+  overlay?: (s: ChartScales) => ReactNode;
+  svgRef?: Ref<SVGSVGElement>;
+  svgProps?: SVGProps<SVGSVGElement>;
+  testId?: string;
+}) {
+  const { lo, hi } = range ?? chartRange(series, symmetric);
+  const sc = chartScales({ lo, hi });
+  const { xOf, yOf } = sc;
+  const step = niceStep(hi - lo);
 
   const dbTicks: number[] = [];
   for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) dbTicks.push(v);
@@ -90,11 +137,13 @@ export function HpFitChart({
   return (
     <div className="flex flex-col gap-1.5 min-w-0">
       <svg
+        ref={svgRef}
         viewBox={`0 0 ${W} ${H}`}
         className="w-full h-auto block rounded-sm border border-border bg-surface-0"
         role="img"
         aria-label={ariaLabel}
-        data-testid="hpc-chart"
+        data-testid={testId}
+        {...svgProps}
       >
         {dbTicks.map((v) => (
           <g key={`y${v}`}>
@@ -131,6 +180,7 @@ export function HpFitChart({
             data-series={s.key}
           />
         ))}
+        {overlay?.(sc)}
       </svg>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-muted">
         {series.map((s) => (
