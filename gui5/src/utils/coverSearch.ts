@@ -11,7 +11,7 @@
 import { useSyncExternalStore } from "react";
 
 const STORAGE_ENABLED = "aq_cover_online";
-const STORAGE_CACHE = "aq_cover_cache_v2";
+const STORAGE_CACHE = "aq_cover_cache_v3";
 
 /** Kiadásváltozatot jelölő szavak (a felvétel ugyanaz, csak más kiadás). */
 const EDITION_WORDS =
@@ -114,12 +114,21 @@ interface MbArtistCredit {
 interface MbReleaseGroup {
   id?: string;
   score?: number;
+  title?: string;
+  "primary-type"?: string;
+  "secondary-types"?: string[];
   "artist-credit"?: MbArtistCredit[];
+}
+interface MbRelease {
+  status?: string;
+  date?: string;
+  "artist-credit"?: MbArtistCredit[];
+  "release-group"?: MbReleaseGroup;
 }
 interface MbRecording {
   score?: number;
   "artist-credit"?: MbArtistCredit[];
-  releases?: Array<{ status?: string; "release-group"?: { id?: string; "primary-type"?: string } }>;
+  releases?: MbRelease[];
 }
 
 function creditText(ac: MbArtistCredit[] | undefined): string {
@@ -127,37 +136,79 @@ function creditText(ac: MbArtistCredit[] | undefined): string {
   return ac.map((c) => (c.name || c.artist?.name || "") + (c.joinphrase || "")).join("");
 }
 
+/** Másodlagos típusok, amelyek nem az előadó saját kiadását jelölik (válogatás, koncert, filmzene stb.). */
+const EXCLUDED_SECONDARY = new Set(
+  [
+    "Compilation",
+    "Live",
+    "Soundtrack",
+    "DJ-mix",
+    "Mixtape/Street",
+    "Remix",
+    "Demo",
+    "Interview",
+    "Spokenword",
+    "Audiobook",
+    "Audio drama",
+    "Field recording",
+  ].map((s) => s.toLowerCase()),
+);
+
 /** Album-keresés találataiból a megfelelő kiadáscsoportok azonosítói, legjobb elöl (legfeljebb 3). */
-export function pickReleaseGroups(json: unknown, artist: string): string[] {
+export function pickReleaseGroups(json: unknown, artist: string, album = ""): string[] {
   const list = (json as { "release-groups"?: MbReleaseGroup[] })?.["release-groups"];
   if (!Array.isArray(list)) return [];
   const out: string[] = [];
   for (const rg of list) {
     if (!rg.id || (rg.score ?? 0) < MIN_SCORE) continue;
     if (!artistMatches(artist, creditText(rg["artist-credit"]))) continue;
+    // Válogatás csak akkor jó, ha pontosan azt az albumot keressük.
+    const compilation = (rg["secondary-types"] ?? []).some((s) => s.toLowerCase() === "compilation");
+    if (compilation && (!album || normalizeName(album) !== normalizeName(rg.title ?? ""))) continue;
     if (!out.includes(rg.id)) out.push(rg.id);
     if (out.length >= 3) break;
   }
   return out;
 }
 
-/** Felvétel-keresés találataiból kiadáscsoportok: a hivatalos albumok elöl (legfeljebb 3). */
-export function pickRecordingGroups(json: unknown, artist: string): string[] {
+const PRIMARY_RANK: Record<string, number> = { album: 0, ep: 1, single: 2 };
+
+/**
+ * Felvétel-keresés találataiból kiadáscsoportok (legfeljebb 3). Csak az előadó saját, hivatalos kiadásai jönnek
+ * szóba: a más előadójú (pl. „Various Artists”), nem hivatalos, válogatás-, koncert- stb. kiadások kiesnek
+ * (koncertlemez csak akkor marad, ha a lejátszott cím is „live”). Rangsor: Album, EP, Single, egyéb; azon belül
+ * a legkorábbi kiadás elöl, a dátum nélküliek a végén. Ha semmi nem marad, üres a lista (inkább semmi, mint rossz borító).
+ */
+export function pickRecordingGroups(json: unknown, artist: string, allowLive = false): string[] {
   const list = (json as { recordings?: MbRecording[] })?.recordings;
   if (!Array.isArray(list)) return [];
-  const ranked: Array<{ id: string; rank: number }> = [];
+  const ranked: Array<{ id: string; type: number; status: number; date: string }> = [];
   for (const rec of list) {
     if ((rec.score ?? 0) < MIN_SCORE) continue;
     if (!artistMatches(artist, creditText(rec["artist-credit"]))) continue;
     for (const rel of rec.releases ?? []) {
-      const id = rel["release-group"]?.id;
+      const rg = rel["release-group"];
+      const id = rg?.id;
       if (!id) continue;
-      const official = rel.status === "Official" ? 0 : 2;
-      const album = rel["release-group"]?.["primary-type"] === "Album" ? 0 : 1;
-      ranked.push({ id, rank: official + album });
+      const relCredit = creditText(rel["artist-credit"]);
+      if (relCredit && !artistMatches(artist, relCredit)) continue;
+      if (rel.status && rel.status !== "Official") continue;
+      const sec = (rg["secondary-types"] ?? []).map((s) => s.toLowerCase());
+      if (sec.some((s) => EXCLUDED_SECONDARY.has(s) && !(s === "live" && allowLive))) continue;
+      ranked.push({
+        id,
+        type: PRIMARY_RANK[(rg["primary-type"] ?? "").toLowerCase()] ?? 3,
+        status: rel.status ? 0 : 1,
+        date: rel.date || "",
+      });
     }
   }
-  ranked.sort((x, y) => x.rank - y.rank);
+  ranked.sort(
+    (x, y) =>
+      x.type - y.type ||
+      x.status - y.status ||
+      (x.date && y.date ? x.date.localeCompare(y.date) : x.date ? -1 : y.date ? 1 : 0),
+  );
   const out: string[] = [];
   for (const r of ranked) {
     if (!out.includes(r.id)) out.push(r.id);
@@ -359,12 +410,17 @@ export function searchCover(q: CoverQuery): Promise<string | null> {
     try {
       if (album) {
         const qs = `releasegroup:${luceneQuote(album)} AND artist:${luceneQuote(artist)}`;
-        groups = pickReleaseGroups(await mbGet(`release-group/?fmt=json&limit=5&query=${encodeURIComponent(qs)}`), artist);
+        groups = pickReleaseGroups(await mbGet(`release-group/?fmt=json&limit=5&query=${encodeURIComponent(qs)}`), artist, album);
       }
       if (!groups.length && title) {
+        const allowLive = /\blive\b/i.test(q.title);
         for (const c of recordingCandidates(artist, title)) {
           const qs = `recording:${luceneQuote(c.title)} AND artist:${luceneQuote(c.artist)}`;
-          groups = pickRecordingGroups(await mbGet(`recording/?fmt=json&limit=5&query=${encodeURIComponent(qs)}`), c.artist);
+          groups = pickRecordingGroups(
+            await mbGet(`recording/?fmt=json&limit=25&query=${encodeURIComponent(qs)}`),
+            c.artist,
+            allowLive,
+          );
           if (groups.length) break;
         }
       }
