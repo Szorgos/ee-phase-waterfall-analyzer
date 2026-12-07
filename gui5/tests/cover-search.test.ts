@@ -86,7 +86,7 @@ describe("online borítókeresés – MusicBrainz-válaszok", () => {
     expect(pickReleaseGroups({}, "x")).toEqual([]);
   });
 
-  it("felvételnél a hivatalos albumot teszi előre, ismétlés nélkül", () => {
+  it("felvételnél a hivatalos albumot teszi előre, ismétlés nélkül, a kalózkiadás kiesik", () => {
     const json = {
       recordings: [
         {
@@ -101,7 +101,7 @@ describe("online borítókeresés – MusicBrainz-válaszok", () => {
         },
       ],
     };
-    expect(pickRecordingGroups(json, "Teszt")).toEqual(["rg-album", "rg-single", "rg-boot"]);
+    expect(pickRecordingGroups(json, "Teszt")).toEqual(["rg-album", "rg-single"]);
   });
 });
 
@@ -169,7 +169,7 @@ describe("online borítókeresés – folyamat (hálózat és kép helyettesítv
     const calls = fetchMock.mock.calls.length;
     expect(await searchCover(q)).toBeNull();
     expect(fetchMock.mock.calls.length).toBe(calls);
-    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v2") || "{}")[coverKey(q)].u).toBe("");
+    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v3") || "{}")[coverKey(q)].u).toBe("");
   });
 
   it("hálózati hibánál null, és nem tárolja hiányként (később újrapróbálja)", async () => {
@@ -178,7 +178,7 @@ describe("online borítókeresés – folyamat (hálózat és kép helyettesítv
     });
     const q = { artist: "Teszt Előadó", album: "Negyedik", title: "" };
     expect(await searchCover(q)).toBeNull();
-    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v2") || "{}")[coverKey(q)]).toBeUndefined();
+    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v3") || "{}")[coverKey(q)]).toBeUndefined();
   });
 
   it("videónál előbb a címből bontott előadóval keres, és ha az nem ad találatot, a csatornanévvel", async () => {
@@ -252,5 +252,55 @@ describe("kiadásváltozat-toldalékok levágása (cleanTitle)", () => {
     expect(recordingCandidates("Kraftwerk - Topic", "Radioactivity (2009 Remaster)")).toEqual([
       { artist: "Kraftwerk", title: "Radioactivity" },
     ]);
+  });
+});
+describe("online borítókeresés – válogatás, kalóz- és koncertkiadás kiszűrése", () => {
+  const kw = [{ name: "Kraftwerk" }];
+  const rec = (releases: unknown[]) => ({ recordings: [{ score: 100, "artist-credit": kw, releases }] });
+  const rel = (id: string, o: { status?: string; credit?: string; type?: string; sec?: string[]; date?: string }) => ({
+    status: o.status,
+    date: o.date,
+    ...(o.credit ? { "artist-credit": [{ name: o.credit }] } : {}),
+    "release-group": { id, "primary-type": o.type, "secondary-types": o.sec ?? [] },
+  });
+  const kraftwerk = rec([
+    rel("rg-va", { status: "Official", credit: "Various Artists", type: "Album", sec: ["Compilation"], date: "1976" }),
+    rel("rg-boot", { status: "Bootleg", credit: "Kraftwerk", type: "Album", date: "1981" }),
+    rel("rg-live", { status: "Official", credit: "Kraftwerk", type: "Album", sec: ["Live"], date: "2005" }),
+    rel("rg-single", { status: "Official", credit: "Kraftwerk", type: "Single", date: "1976-02" }),
+  ]);
+
+  it("a válogatás (VA + Compilation), a Bootleg és a Live kiesik, a kislemez marad", () => {
+    expect(pickRecordingGroups(kraftwerk, "Kraftwerk")).toEqual(["rg-single"]);
+  });
+
+  it("„(Live …)” címnél a koncertkiadás megengedett", () => {
+    expect(pickRecordingGroups(kraftwerk, "Kraftwerk", true)).toEqual(["rg-live", "rg-single"]);
+  });
+
+  it("az Album megelőzi a kislemezt, azonos típuson belül a korábbi dátum elöl, dátum nélküli a végén", () => {
+    const json = rec([
+      rel("rg-single", { status: "Official", type: "Single", date: "1975" }),
+      rel("rg-alb-late", { status: "Official", type: "Album", date: "2009-10-05" }),
+      rel("rg-alb-nodate", { status: "Official", type: "Album" }),
+      rel("rg-alb-early", { status: "Official", type: "Album", date: "1975-10" }),
+    ]);
+    expect(pickRecordingGroups(json, "Kraftwerk")).toEqual(["rg-alb-early", "rg-alb-late", "rg-alb-nodate"]);
+  });
+
+  it("ha minden kiesik, üres az eredmény, és a keresés null-t ad", () => {
+    const json = rec([rel("rg-va", { status: "Official", credit: "Various Artists", type: "Album", sec: ["Compilation"] })]);
+    expect(pickRecordingGroups(json, "Kraftwerk")).toEqual([]);
+  });
+
+  it("album-keresésnél a válogatás csak egyező albumcímnél marad", () => {
+    const json = {
+      "release-groups": [
+        { id: "rg-comp", score: 100, title: "Best Of", "secondary-types": ["Compilation"], "artist-credit": kw },
+        { id: "rg-studio", score: 100, title: "Radio-Activity", "artist-credit": kw },
+      ],
+    };
+    expect(pickReleaseGroups(json, "Kraftwerk", "Radio-Activity")).toEqual(["rg-studio"]);
+    expect(pickReleaseGroups(json, "Kraftwerk", "Best of")).toEqual(["rg-comp", "rg-studio"]);
   });
 });
