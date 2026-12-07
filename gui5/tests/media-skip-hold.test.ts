@@ -10,12 +10,16 @@ vi.mock("@/ws/session", () => ({
   },
 }));
 
-import { SKIP_HOLD_MS, usePlayerStore } from "@/store/playerStore";
+import { SKIP_CONFIRM_MS, SKIP_HOLD_MS, usePlayerStore } from "@/store/playerStore";
 
 /** A motor „status” üzenete egy médiaállapottal (a valódi ingestServerMessage-en át). */
 function status(media: Record<string, unknown>) {
   usePlayerStore.getState().ingestServerMessage({ type: "status", media } as unknown as ServerMessage);
 }
+
+const title = () => usePlayerStore.getState().media.title;
+const artRequested = (id: string) =>
+  sentMessages.some((m) => m.type === "get_media_art" && (m as { id?: string }).id === id);
 
 const SONG_A = { available: true, app: "Brave", title: "Dal A", artist: "Előadó A", playing: true, art: "artA" };
 const OTHER_TAB = { available: true, app: "Brave", title: "Másik lap", artist: "Csatorna", playing: false, art: "artX" };
@@ -31,36 +35,58 @@ describe("léptetés utáni tartás (külső lejátszó)", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("a ⏭ után a másik, szüneteltetett lap nem jelenik meg; az új dal igen", () => {
+  it("a ⏭ után a szünetelő másik lap nem jelenik meg; az új dal megerősítés után igen", () => {
     usePlayerStore.getState().mediaAction("next");
     expect(sentMessages.at(-1)).toEqual({ type: "media", action: "next" });
 
     status(OTHER_TAB);
-    let md = usePlayerStore.getState().media;
-    expect(md.title).toBe("Dal A");
-    expect(md.artId).toBe("artA");
-    expect(sentMessages.some((m) => m.type === "get_media_art" && (m as { id?: string }).id === "artX")).toBe(false);
+    expect(title()).toBe("Dal A");
+    expect(usePlayerStore.getState().media.artId).toBe("artA");
+    expect(artRequested("artX")).toBe(false);
 
-    status(SONG_B);
-    md = usePlayerStore.getState().media;
-    expect(md.title).toBe("Dal B");
-    expect(md.artId).toBe("artB");
+    status(SONG_B); // először csak jelölt
+    expect(title()).toBe("Dal A");
+    vi.advanceTimersByTime(SKIP_CONFIRM_MS);
+    status(SONG_B); // változatlanul szól: megjelenik
+    expect(title()).toBe("Dal B");
+    expect(usePlayerStore.getState().media.artId).toBe("artB");
     expect(usePlayerStore.getState().skipHoldUntil).toBe(0);
+  });
+
+  it("a „szól” jelzéssel bevillanó másik lap sem jelenik meg", () => {
+    usePlayerStore.getState().mediaAction("next");
+    status({ ...OTHER_TAB, playing: true }); // a forrás a régi „szól” állapottal adja a másik lapot
+    vi.advanceTimersByTime(800);
+    status(SONG_B); // új jelölt: a másik lap nem erősödött meg
+    expect(title()).toBe("Dal A");
+    expect(artRequested("artX")).toBe(false);
+    vi.advanceTimersByTime(SKIP_CONFIRM_MS);
+    status(SONG_B);
+    expect(title()).toBe("Dal B");
+  });
+
+  it("a tartásban már szünetelőként látott dal később „szól” jelzéssel sem jelenik meg", () => {
+    usePlayerStore.getState().mediaAction("next");
+    status(OTHER_TAB);
+    status({ ...OTHER_TAB, playing: true });
+    vi.advanceTimersByTime(SKIP_CONFIRM_MS);
+    status({ ...OTHER_TAB, playing: true });
+    expect(title()).toBe("Dal A");
+    expect(artRequested("artX")).toBe(false);
   });
 
   it("a tartás lejárta után a nem szóló állapot is megjelenik", () => {
     usePlayerStore.getState().mediaAction("previous");
     vi.advanceTimersByTime(SKIP_HOLD_MS + 1);
     status(OTHER_TAB);
-    expect(usePlayerStore.getState().media.title).toBe("Másik lap");
+    expect(title()).toBe("Másik lap");
   });
 
   it("ugyanannak a dalnak a szünet állapota a tartás alatt is átmegy", () => {
     usePlayerStore.getState().mediaAction("next");
     status({ ...SONG_A, playing: false });
-    const md = usePlayerStore.getState().media;
-    expect(md.title).toBe("Dal A");
-    expect(md.playing).toBe(false);
+    expect(title()).toBe("Dal A");
+    expect(usePlayerStore.getState().media.playing).toBe(false);
   });
 
   it("szüneteltetett állapotból léptetve nincs tartás", () => {
@@ -68,7 +94,7 @@ describe("léptetés utáni tartás (külső lejátszó)", () => {
     usePlayerStore.getState().mediaAction("next");
     expect(usePlayerStore.getState().skipHoldUntil).toBe(0);
     status(OTHER_TAB);
-    expect(usePlayerStore.getState().media.title).toBe("Másik lap");
+    expect(title()).toBe("Másik lap");
   });
 
   it("a beépített lejátszónál nincs tartás", () => {

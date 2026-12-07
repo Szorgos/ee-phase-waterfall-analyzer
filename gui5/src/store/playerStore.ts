@@ -5,12 +5,50 @@ import { sendEngineMessage } from "@/ws/session";
 export type LibrarySubTab = "albums" | "folders" | "lists" | "queue" | "radio";
 
 /** Külső lejátszó léptetése után legfeljebb ennyi ideig tartjuk meg az előző dalt, amíg az új el nem indul. */
-export const SKIP_HOLD_MS = 4000;
+export const SKIP_HOLD_MS = 8000;
+/** A tartás alatt egy új dalnak ennyi ideig változatlanul „szól” állapotban kell lennie, hogy megjelenjen. */
+export const SKIP_CONFIRM_MS = 900;
 
 /** Egy dal azonosítása a kijelzéshez: alkalmazás + cím + előadó. */
 function mediaTrackKey(md: { app?: unknown; title?: unknown; artist?: unknown }): string {
   const s = (v: unknown) => (typeof v === "string" ? v : "");
   return `${s(md.app)}\n${s(md.title)}\n${s(md.artist)}`;
+}
+
+// A léptetés utáni tartás belső állapota (a mediaAction nullázza): a tartás alatt szünetelőként látott dalok,
+// és az a jelölt, amelyik épp „szól”, de még nem volt elég ideig változatlan.
+const skipSeenPaused = new Set<string>();
+let skipCandidate: { key: string; since: number } | null = null;
+
+function resetSkipHold() {
+  skipSeenPaused.clear();
+  skipCandidate = null;
+}
+
+/** Igaz, ha ezt a médiaállapotot a léptetés utáni tartás miatt ki kell hagyni (a régi dal marad kint). */
+function skipHoldBlocks(
+  md: { app?: unknown; title?: unknown; artist?: unknown; playing?: unknown },
+  prev: { skipHoldUntil: number; media: PlayerMediaSnapshot },
+  now: number,
+): boolean {
+  if (now >= prev.skipHoldUntil) return false;
+  const key = mediaTrackKey(md);
+  if (key === mediaTrackKey(prev.media)) return false; // ugyanaz a dal (pl. szünet): átmegy
+  if (!md.playing) {
+    skipSeenPaused.add(key);
+    skipCandidate = null;
+    return true;
+  }
+  if (skipSeenPaused.has(key)) return true; // a másik forrás, csak épp „szól” jelzéssel jött
+  if (!skipCandidate || skipCandidate.key !== key) {
+    skipCandidate = { key, since: now };
+    return true;
+  }
+  if (now - skipCandidate.since < SKIP_CONFIRM_MS) return true;
+  // megerősítve: az új dal megjelenik, a tartás véget ér
+  resetSkipHold();
+  usePlayerStore.setState({ skipHoldUntil: 0 });
+  return false;
 }
 
 export interface QueueItem {
@@ -371,12 +409,10 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
       const prev = get();
 
       // Media állapot. Külső lejátszó léptetésekor (pl. YouTube) a forrás egy pillanatra nem szól, és a rendszer
-      // addig egy másik, szüneteltetett forrást (pl. egy másik lap videóját) adhat: a tartás alatt az ilyen
-      // „nem szól, és más dal” állapotot kihagyjuk, így a régi cím és borító marad az új dal elindulásáig.
-      const skipHolding = Boolean(st.media) && now < prev.skipHoldUntil;
-      if (skipHolding && st.media!.playing) set({ skipHoldUntil: 0 });
-      const skipTransient =
-        skipHolding && !st.media!.playing && mediaTrackKey(st.media!) !== mediaTrackKey(prev.media);
+      // addig egy másik forrás (pl. egy másik, szüneteltetett lap) címét és képét adhatja, akár még a régi
+      // „szól” állapottal. A tartás alatt más dal csak akkor jelenik meg, ha szól, nem volt már szünetelő
+      // átmenet, és SKIP_CONFIRM_MS ideig változatlan; addig a régi cím és borító marad.
+      const skipTransient = st.media ? skipHoldBlocks(st.media, prev, now) : false;
       if (st.media && !skipTransient) {
         const md = st.media;
         const holdingPlay = now < prev.playHoldUntil;
@@ -703,6 +739,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
     const md = get().media;
     const external = Boolean(md.app) && md.app !== "Aqulify";
     if ((action === "next" || action === "previous") && external && md.playing) {
+      resetSkipHold();
       set({ skipHoldUntil: Date.now() + SKIP_HOLD_MS });
     }
   },
