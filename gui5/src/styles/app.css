@@ -23,6 +23,10 @@
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-danger: var(--danger);
+  /* olvasható szövegszínek a tokens.css-ből; bejegyzés nélkül a text-warn-text / bg-warn-text osztály nem keletkezik */
+  --color-ok-text: var(--ok-text);
+  --color-warn-text: var(--warn-text);
+  --color-danger-text: var(--danger-text);
   --radius-sm: var(--r-sm);
   --radius-md: var(--r-md);
   --radius-lg: var(--r-lg);

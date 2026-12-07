@@ -990,7 +990,9 @@ export function WaterfallCanvas() {
     // Feliratkozás az élő spektrumra (ha érkezik jel, ébreszti a vízesést)
     const ingestSpec = (m: SpectrumMessage) => {
       if (Array.isArray(m.levels) && m.levels.length > 0) {
-        eng.liveLevels = m.f0 === 0 ? m.levels : spectrumFromLogAxis(m.levels);
+        // A mai motor f0-val küldi (warp-tengely, változtatás nélkül használható); csak a régi, f0 nélküli
+        // motor log-tengelyes adatát kell átszámolni (4.0: gui_integrated_system.html L17649).
+        eng.liveLevels = m.f0 === undefined ? spectrumFromLogAxis(m.levels) : m.levels;
         eng.liveTime = performance.now();
         eng.lastSignal = eng.liveTime;
         wake(600);
