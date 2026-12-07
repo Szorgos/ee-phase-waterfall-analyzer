@@ -42,6 +42,9 @@ import type {
   WayEqBand,
 } from "@/ws/protocol";
 import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
+import { useSystemStore } from "@/store/systemStore";
+
+export const EQ_BAND_UNDO_TOAST_TAG = "eq-band-undo";
 
 export type StageMode = "curve" | "waterfall";
 export type WfCameraView = "iso" | "side" | "top";
@@ -180,18 +183,22 @@ export function nextEqSeq(): number {
   return ++eqSeqCounter;
 }
 
-export interface EqUndoSnapshot {
+export interface EqDeletedBandUndo {
+  epoch: number;
+  activePreset: string | null;
+  eqSplit: boolean;
+  channel: "L" | "R";
   deletedIndex: number;
   deletedBand: EqBandPayload;
-  prevBands: EqBandPayload[];
-  prevBandsR: EqBandPayload[];
-  prevSelectedIndex: number;
   prevEqOn: boolean;
 }
+
+export type RestoreDeletedBandResult = "restored" | "stale" | "full";
 
 export interface DspState {
   // Képességek és szinkron
   hasEngineState: boolean;
+  eqUndoEpoch: number;
   caps: string[];
   admin: boolean;
   outputSinks: SinkInfo[];
@@ -306,8 +313,8 @@ export interface DspState {
   setEqSplit: (split: boolean) => void;
   updateActiveBands: (updater: (prev: EqBandPayload[]) => EqBandPayload[], immediate?: boolean) => void;
   addEqBand: (freq?: number, gain?: number) => void;
-  deleteSelectedBand: () => EqUndoSnapshot | null;
-  restoreEqSnapshot: (snap: EqUndoSnapshot) => void;
+  deleteSelectedBand: () => EqDeletedBandUndo | null;
+  restoreDeletedBand: (undo: EqDeletedBandUndo) => RestoreDeletedBandResult;
   reduceEqBands: (targetCount: number) => { kept: number; maxDiff: number } | null;
 
   setCrossfeed: (patch: Partial<CrossfeedParams>, preset?: number) => void;
@@ -512,6 +519,7 @@ const DEFAULT_AB: AbState = {
 
 export const useDspStore = create<DspState>((set, get) => ({
   hasEngineState: false,
+  eqUndoEpoch: 0,
   caps: [],
   admin: true,
   outputSinks: [],
@@ -627,13 +635,27 @@ export const useDspStore = create<DspState>((set, get) => ({
       const nextPreampOrigin =
         Math.abs(nextPreamp) < 0.01 ? "clean" : prev.preampOrigin === "clean" ? "manual" : prev.preampOrigin;
 
+      // Ha a motor más klienstől (pl. telefon) új EQ-állapotot vagy split/zóna váltást küldött,
+      // a függőben lévő sávtörlés-visszavonást érvénytelenítjük és a toastot eltüntetjük.
+      const nextZone = typeof m.zone === "number" ? m.zone : m.reason === "zone" ? 0 : prev.editZone;
+      const externalEqChanged =
+        prev.hasEngineState &&
+        (eqSplit !== prev.eqSplit ||
+          nextZone !== prev.editZone ||
+          (Array.isArray(m.bands) && bandsSignature(nextBands) !== bandsSignature(prev.bands)) ||
+          (Array.isArray(m.bandsR) && bandsSignature(nextBandsR) !== bandsSignature(prev.bandsR)));
+      if (externalEqChanged) {
+        useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
+      }
+
       set({
         hasEngineState: true,
+        eqUndoEpoch: externalEqChanged ? prev.eqUndoEpoch + 1 : prev.eqUndoEpoch,
         caps: Array.isArray(m.caps) ? m.caps : prev.caps,
         admin: typeof m.admin === "boolean" ? m.admin : prev.admin,
         outputSinks: Array.isArray(m.outputSinks) ? m.outputSinks : prev.outputSinks,
         currentSink: typeof m.currentSink === "string" ? m.currentSink : prev.currentSink,
-        editZone: typeof m.zone === "number" ? m.zone : m.reason === "zone" ? 0 : prev.editZone,
+        editZone: nextZone,
         modules: nextModules,
         ab: nextAb,
         eqMode: typeof m.eqMode === "number" ? m.eqMode : prev.eqMode,
@@ -818,7 +840,10 @@ export const useDspStore = create<DspState>((set, get) => ({
     }
   },
 
-  resetEngineState: () => set({ hasEngineState: false }),
+  resetEngineState: () => {
+    useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
+    set((s) => ({ hasEngineState: false, eqUndoEpoch: s.eqUndoEpoch + 1 }));
+  },
   setSelectedModule: (mod) => set({ selectedModule: mod }),
   setStageMode: (mode) => set({ stageMode: mode }),
   setSelectedBandIndex: (idx) => set({ selectedBandIndex: idx }),
@@ -897,7 +922,8 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   setEditZone: (zone) => {
     const z = clamp(Math.round(zone), 0, 3);
-    set({ editZone: z });
+    useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
+    set((s) => ({ editZone: z, eqUndoEpoch: s.eqUndoEpoch + 1 }));
     sendEngineMessage({ type: "set_edit_zone", zone: z });
   },
 
@@ -928,12 +954,14 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   setEqSplit: (split) => {
+    useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
     set((s) => {
       const nextBandsR = split && s.bandsR.length === 0 ? s.bands.map((b) => ({ ...b })) : s.bandsR;
       return {
         eqSplit: split,
         bandsR: nextBandsR,
         eqActiveChannel: split ? s.eqActiveChannel : "L",
+        eqUndoEpoch: s.eqUndoEpoch + 1,
       };
     });
     const seq = sendEqNow(get());
@@ -1011,15 +1039,17 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   deleteSelectedBand: () => {
     const s = get();
-    const list = s.eqSplit && s.eqActiveChannel === "R" ? s.bandsR : s.bands;
+    const channel: "L" | "R" = s.eqSplit && s.eqActiveChannel === "R" ? "R" : "L";
+    const list = channel === "R" ? s.bandsR : s.bands;
     if (s.selectedBandIndex < 0 || s.selectedBandIndex >= list.length) return null;
     const deletedBand = list[s.selectedBandIndex]!;
-    const snap: EqUndoSnapshot = {
+    const undo: EqDeletedBandUndo = {
+      epoch: s.eqUndoEpoch,
+      activePreset: s.presetsDoc.active,
+      eqSplit: s.eqSplit,
+      channel,
       deletedIndex: s.selectedBandIndex,
       deletedBand: { ...deletedBand },
-      prevBands: s.bands.map((b) => ({ ...b })),
-      prevBandsR: s.bandsR.map((b) => ({ ...b })),
-      prevSelectedIndex: s.selectedBandIndex,
       prevEqOn: s.modules.eq,
     };
     const nextList = list.filter((_, i) => i !== s.selectedBandIndex);
@@ -1031,25 +1061,54 @@ export const useDspStore = create<DspState>((set, get) => ({
     if (nextList.length === 0 && !s.eqSplit) {
       get().setModuleEnabled("eq", false);
     }
-    return snap;
+    return undo;
   },
 
-  restoreEqSnapshot: (snap) => {
+  restoreDeletedBand: (undo) => {
+    const s = get();
+    // Érvénytelen, ha közben profilváltás, split-váltás, zónaváltás vagy külső motor-frissítés történt
+    if (
+      s.eqUndoEpoch !== undo.epoch ||
+      s.presetsDoc.active !== undo.activePreset ||
+      s.eqSplit !== undo.eqSplit
+    ) {
+      useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
+      return "stale";
+    }
+
+    const isR = undo.eqSplit && undo.channel === "R";
+    const curList = isR ? s.bandsR : s.bands;
+    // 32 sávos motor-korlát ellenőrzése: nem lépjük túl
+    if (curList.length >= MOTOR_MAX_EQ_BANDS) {
+      return "full";
+    }
+
+    const insertIdx = clamp(undo.deletedIndex, 0, curList.length);
+    const nextList = [
+      ...curList.slice(0, insertIdx),
+      { ...undo.deletedBand },
+      ...curList.slice(insertIdx),
+    ];
+
     if (eqDebounceTimer) {
       clearTimeout(eqDebounceTimer);
       eqDebounceTimer = null;
     }
-    set({
-      bands: snap.prevBands.map((b) => ({ ...b })),
-      bandsR: snap.prevBandsR.map((b) => ({ ...b })),
-      selectedBandIndex: snap.prevSelectedIndex,
-    });
+
+    const sameChannelVisible = !s.eqSplit || s.eqActiveChannel === undo.channel;
+    set((prev) => ({
+      ...(isR ? { bandsR: nextList } : { bands: nextList }),
+      selectedBandIndex: sameChannelVisible ? insertIdx : prev.selectedBandIndex,
+      eqUndoEpoch: prev.eqUndoEpoch + 1,
+    }));
+
     const seq = sendEqNow(get());
     set({ lastEqSeq: seq });
-    if (snap.prevEqOn && !get().modules.eq) {
+    if (undo.prevEqOn && !get().modules.eq) {
       get().setModuleEnabled("eq", true);
     }
     schedulePresetAutosave(get, set);
+    return "restored";
   },
 
   reduceEqBands: (targetCount) => {
@@ -1311,8 +1370,14 @@ export const useDspStore = create<DspState>((set, get) => ({
     const s = get();
     const p = s.presetsDoc.presets[name];
     if (!p) return;
+    // Profilváltáskor az esetleges függőben lévő sávtörlés-visszavonás és autosave törlődik
+    if (presetAutosaveTimer) {
+      clearTimeout(presetAutosaveTimer);
+      presetAutosaveTimer = null;
+    }
+    useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
     const nextDoc: PresetsDoc = { ...s.presetsDoc, active: name };
-    set({ presetsDoc: nextDoc, presetNotice: null });
+    set({ presetsDoc: nextDoc, presetNotice: null, eqUndoEpoch: s.eqUndoEpoch + 1 });
     persistPresetsToEngine(nextDoc);
 
     // Csatornánkénti késleltetés (delayLMs / delayRMs) alkalmazása a 4.0 applyPresetData szerint

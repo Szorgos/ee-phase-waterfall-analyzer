@@ -36,6 +36,7 @@ export interface ToastItem {
   text: string;
   kind: "info" | "ok" | "warn" | "error";
   action?: ToastAction;
+  tag?: string;
 }
 
 export interface PairRequestData {
@@ -254,8 +255,15 @@ export interface SystemState {
   ingestServerMessage: (msg: ServerMessage) => void;
 
   // Toast
-  showToast: (text: string, kind?: ToastItem["kind"], ms?: number, action?: ToastAction) => void;
+  showToast: (
+    text: string,
+    kind?: ToastItem["kind"],
+    ms?: number,
+    action?: ToastAction,
+    tag?: string
+  ) => void;
   dismissToast: (id: number) => void;
+  dismissToastsByTag: (tag: string) => void;
 
   // Modálok
   openModal: (id: ActiveModalId) => void;
@@ -368,10 +376,13 @@ export const useSystemStore = create<SystemState>((set, get) => ({
   activeModal: null,
   toasts: [],
 
-  showToast: (text, kind = "info", ms = 4500, action) => {
+  showToast: (text, kind = "info", ms = 4500, action, tag) => {
     if (!text) return;
     const id = toastSeq++;
-    set((prev) => ({ toasts: [...prev.toasts.slice(-3), { id, text, kind, action }] }));
+    set((prev) => {
+      const base = tag ? prev.toasts.filter((t) => t.tag !== tag) : prev.toasts;
+      return { toasts: [...base.slice(-3), { id, text, kind, action, tag }] };
+    });
     if (ms > 0 && typeof window !== "undefined") {
       window.setTimeout(() => {
         get().dismissToast(id);
@@ -381,6 +392,13 @@ export const useSystemStore = create<SystemState>((set, get) => ({
 
   dismissToast: (id) => {
     set((prev) => ({ toasts: prev.toasts.filter((t) => t.id !== id) }));
+  },
+
+  dismissToastsByTag: (tag) => {
+    set((prev) => {
+      if (!prev.toasts.some((t) => t.tag === tag)) return prev;
+      return { toasts: prev.toasts.filter((t) => t.tag !== tag) };
+    });
   },
 
   openModal: (id) => {

@@ -11,7 +11,7 @@ import {
 } from "@/dsp/eqMath";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { EQ_BAND_UNDO_TOAST_TAG, useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 
 function fmtHz(f: number): string {
@@ -46,7 +46,7 @@ export function EqInspectorPanel() {
   const updateActiveBands = useDspStore((s) => s.updateActiveBands);
   const addEqBand = useDspStore((s) => s.addEqBand);
   const deleteSelectedBand = useDspStore((s) => s.deleteSelectedBand);
-  const restoreEqSnapshot = useDspStore((s) => s.restoreEqSnapshot);
+  const restoreDeletedBand = useDspStore((s) => s.restoreDeletedBand);
   const reduceEqBands = useDspStore((s) => s.reduceEqBands);
   const showToast = useSystemStore((s) => s.showToast);
 
@@ -202,19 +202,25 @@ export function EqInspectorPanel() {
             aria-disabled={offline || !band || undefined}
             title={activeBands.length === 1 ? t("band.deleteLast") : t("band.deleteTitle")}
             onClick={() => {
-              const snap = deleteSelectedBand();
-              if (snap) {
+              const undo = deleteSelectedBand();
+              if (undo) {
                 showToast(
                   t("band.deletedUndo", {
-                    n: snap.deletedIndex + 1,
-                    freq: fmtHz(snap.deletedBand.freq),
+                    n: undo.deletedIndex + 1,
+                    freq: fmtHz(undo.deletedBand.freq),
                   }),
                   "info",
                   6500,
                   {
                     label: t("ui5.undo"),
-                    onClick: () => restoreEqSnapshot(snap),
-                  }
+                    onClick: () => {
+                      const res = restoreDeletedBand(undo);
+                      if (res === "full") {
+                        showToast(t("band.max", { n: 32 }), "warn", 4000);
+                      }
+                    },
+                  },
+                  EQ_BAND_UNDO_TOAST_TAG
                 );
               }
             }}

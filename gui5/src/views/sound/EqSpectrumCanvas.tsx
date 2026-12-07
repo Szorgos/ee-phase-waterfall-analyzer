@@ -9,7 +9,7 @@ import {
 } from "@/dsp/eqMath";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { EQ_BAND_PALETTE, useDspStore } from "@/store/dspStore";
+import { EQ_BAND_PALETTE, EQ_BAND_UNDO_TOAST_TAG, useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import type { EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 import { getLastEqResponse, getLastSpectrum, subscribeEqResponse, subscribeSpectrum } from "@/ws/session";
@@ -634,23 +634,33 @@ export function EqSpectrumCanvas() {
     if (useAppStore.getState().connectionPhase !== "connected") return;
     if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
-      const snap = st.deleteSelectedBand();
-      if (snap) {
-        const f = snap.deletedBand.freq;
+      const undo = st.deleteSelectedBand();
+      if (undo) {
+        const f = undo.deletedBand.freq;
         const freqTxt =
           f >= 1000 ? `${(f / 1000).toFixed(f % 1000 === 0 ? 0 : 1)} kHz` : `${Math.round(f)} Hz`;
         const curLang = useAppStore.getState().lang;
         useSystemStore.getState().showToast(
           translate(curLang, "band.deletedUndo", {
-            n: snap.deletedIndex + 1,
+            n: undo.deletedIndex + 1,
             freq: freqTxt,
           }),
           "info",
           6500,
           {
             label: translate(curLang, "ui5.undo"),
-            onClick: () => useDspStore.getState().restoreEqSnapshot(snap),
-          }
+            onClick: () => {
+              const res = useDspStore.getState().restoreDeletedBand(undo);
+              if (res === "full") {
+                useSystemStore.getState().showToast(
+                  translate(useAppStore.getState().lang, "band.max", { n: 32 }),
+                  "warn",
+                  4000
+                );
+              }
+            },
+          },
+          EQ_BAND_UNDO_TOAST_TAG
         );
       }
       return;
