@@ -4,6 +4,15 @@ import { sendEngineMessage } from "@/ws/session";
 
 export type LibrarySubTab = "albums" | "folders" | "lists" | "queue" | "radio";
 
+/** Külső lejátszó léptetése után legfeljebb ennyi ideig tartjuk meg az előző dalt, amíg az új el nem indul. */
+export const SKIP_HOLD_MS = 4000;
+
+/** Egy dal azonosítása a kijelzéshez: alkalmazás + cím + előadó. */
+function mediaTrackKey(md: { app?: unknown; title?: unknown; artist?: unknown }): string {
+  const s = (v: unknown) => (typeof v === "string" ? v : "");
+  return `${s(md.app)}\n${s(md.title)}\n${s(md.artist)}`;
+}
+
 export interface QueueItem {
   id: string;
   title: string;
@@ -172,6 +181,8 @@ export interface PlayerLibraryState {
   volumeMuted: boolean;
   playHoldUntil: number;
   playHoldVal: boolean;
+  /** Léptetés utáni tartás vége (ms); lásd SKIP_HOLD_MS. */
+  skipHoldUntil: number;
   volHoldUntil: number;
 
   // Sor (F-048, F-049, F-055)
@@ -312,6 +323,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
   volumeMuted: false,
   playHoldUntil: 0,
   playHoldVal: false,
+  skipHoldUntil: 0,
   volHoldUntil: 0,
 
   queueRev: -1,
@@ -358,8 +370,14 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
       const st = msg as EngineStatusMessage;
       const prev = get();
 
-      // Media állapot
-      if (st.media) {
+      // Media állapot. Külső lejátszó léptetésekor (pl. YouTube) a forrás egy pillanatra nem szól, és a rendszer
+      // addig egy másik, szüneteltetett forrást (pl. egy másik lap videóját) adhat: a tartás alatt az ilyen
+      // „nem szól, és más dal” állapotot kihagyjuk, így a régi cím és borító marad az új dal elindulásáig.
+      const skipHolding = Boolean(st.media) && now < prev.skipHoldUntil;
+      if (skipHolding && st.media!.playing) set({ skipHoldUntil: 0 });
+      const skipTransient =
+        skipHolding && !st.media!.playing && mediaTrackKey(st.media!) !== mediaTrackKey(prev.media);
+      if (st.media && !skipTransient) {
         const md = st.media;
         const holdingPlay = now < prev.playHoldUntil;
         const nextPlaying = holdingPlay ? prev.playHoldVal : Boolean(md.playing);
@@ -682,6 +700,11 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
 
   mediaAction: (action) => {
     sendEngineMessage({ type: "media", action });
+    const md = get().media;
+    const external = Boolean(md.app) && md.app !== "Aqulify";
+    if ((action === "next" || action === "previous") && external && md.playing) {
+      set({ skipHoldUntil: Date.now() + SKIP_HOLD_MS });
+    }
   },
 
   seekTo: (positionSec) => {
