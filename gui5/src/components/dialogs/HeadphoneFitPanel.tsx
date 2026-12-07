@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, CheckCircle2, HelpCircle, Info, Loader2, RotateCcw, Save } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, HelpCircle, Info, Loader2, PenLine, RotateCcw, Save } from "lucide-react";
 import { ParamSlider } from "@/components/ParamControls";
 import { HpFitChart, type HpChartSeries } from "@/components/dialogs/HpFitChart";
+import { FORM_KEY, RIG_LABEL } from "@/components/dialogs/hpLabels";
+import type { TargetEditorStart } from "@/components/dialogs/TargetCurveEditor";
+import { targetToCurve, type TargetCurveDoc } from "@/dsp/targetLibrary";
+import { useTargetLibrary } from "@/store/targetLibraryStore";
 import {
   CurveFileSlot,
   FileErrorBox,
@@ -38,6 +42,7 @@ import {
   classifyIndexItem,
   FLAT_TARGET_ID,
   targetsForRig,
+  type AutoEqTargetName,
   type FormFactor,
   type MeasurementRig,
   type TargetChoice,
@@ -60,25 +65,24 @@ const BASS_SHELF_HZ = 105;
 const TREBLE_SHELF_HZ = 10000;
 const SHELF_Q = 0.7;
 
-const RIG_LABEL: Record<Exclude<MeasurementRig, "unknown">, string> = {
-  "5128": "B&K 5128",
-  gras: "GRAS / KEMAR",
-  "711": "IEC 60318-4 (711)",
-  hms: "HMS II.3",
-  innerfidelity: "Innerfidelity",
-  headphonecom: "Headphone.com Legacy",
-};
-
-const FORM_KEY: Record<FormFactor, string> = {
-  "over-ear": "hpc.formOver",
-  "in-ear": "hpc.formIn",
-  earbud: "hpc.formBud",
-  unknown: "hpc.unknown",
-};
-
 /** A saját célgörbe-fájl azonosítója a célgörbe-választóban. */
 export const OWN_TARGET_ID = "own-file";
-type PanelTarget = TargetChoice | typeof OWN_TARGET_ID | "";
+/** A saját célgörbe-tár elemeinek előtagja a célgörbe-választóban (`lib:<id>`). */
+export const LIB_TARGET_PREFIX = "lib:";
+type PanelTarget = TargetChoice | typeof OWN_TARGET_ID | "" | `lib:${string}`;
+
+/**
+ * A saját tár görbéi a választóban: a mérés mérőfejével egyezők és a mérőfejhez nem kötöttek („ismeretlen”); ha a
+ * mérőfej nem ismert, vagy a felhasználó kéri, mind.
+ */
+export function libraryTargetsForRig(
+  items: readonly TargetCurveDoc[],
+  rig: MeasurementRig,
+  showAll: boolean
+): TargetCurveDoc[] {
+  if (showAll || rig === "unknown") return items.slice();
+  return items.filter((d) => d.meta.rig === rig || d.meta.rig === "unknown");
+}
 
 const OWN_RIGS: readonly MeasurementRig[] = ["5128", "gras", "711", "hms", "unknown"];
 const OWN_FORMS: readonly FormFactor[] = ["over-ear", "in-ear", "earbud"];
@@ -86,7 +90,7 @@ const OWN_FORMS: readonly FormFactor[] = ["over-ear", "in-ear", "earbud"];
 type LoadState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "ready"; curve: FrCurve | null; origin: CurveOrigin | "builtin" | "file"; savedAt: string }
+  | { status: "ready"; curve: FrCurve | null; origin: CurveOrigin | "builtin" | "file" | "library"; savedAt: string }
   | { status: "error"; err: HpLoadErrorInfo };
 
 interface FitState {
@@ -182,7 +186,16 @@ function fmtDb(v: number, dec = 1): string {
  * meglévő import úton (`applyImportedConfig`). A mérés az AutoEq nyers mérése (`item`), vagy ha `item` null, a
  * felhasználó saját L / R fájlja.
  */
-export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem | null; onBack: () => void }) {
+export function HeadphoneFitPanel({
+  item,
+  onBack,
+  onOpenEditor,
+}: {
+  item: AutoEqIndexItem | null;
+  onBack: () => void;
+  /** A célgörbe-szerkesztő megnyitása; visszatéréskor a mentett görbe azonosítójával hívja az `onSaved`-et. */
+  onOpenEditor?: (start: TargetEditorStart, onSaved: (id: string) => void) => void;
+}) {
   const lang = useAppStore((s) => s.lang);
   const connected = useAppStore((s) => s.connectionPhase === "connected");
   const appSampleRate = useAppStore((s) => s.sampleRate);
@@ -221,6 +234,26 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem | nu
   const [tgtReq, setTgtReq] = useState(0);
   const [applying, setApplying] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showAllRigs, setShowAllRigs] = useState(false);
+  const libItems = useTargetLibrary((s) => s.items);
+  useEffect(() => {
+    useTargetLibrary.getState().reload();
+  }, []);
+  const libDoc = target.startsWith(LIB_TARGET_PREFIX)
+    ? libItems.find((d) => d.id === target.slice(LIB_TARGET_PREFIX.length))
+    : undefined;
+  // A saját görbe kiszámolt pontsora: csak akkor új objektum, ha maga a görbe változott (így nincs fölös számítás).
+  const libCurve = useMemo(() => (libDoc ? targetToCurve(libDoc) : null), [libDoc]);
+  const libVisible = useMemo(() => {
+    const list = libraryTargetsForRig(libItems, rigInfo.rig, showAllRigs);
+    if (libDoc && !list.includes(libDoc)) list.push(libDoc);
+    return list;
+  }, [libItems, rigInfo.rig, showAllRigs, libDoc]);
+
+  // A kiválasztott saját görbét közben törölték: nincs kiválasztott cél (nem számolunk egy már nem létező céllal).
+  useEffect(() => {
+    if (target.startsWith(LIB_TARGET_PREFIX) && !libDoc) setTarget("");
+  }, [target, libDoc]);
 
   const rawRate = statusRate ?? outputRate ?? appSampleRate ?? null;
   const rateKnown = typeof rawRate === "number" && rawRate >= 8000;
@@ -249,11 +282,13 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem | nu
       );
     } else if (target === "") {
       setTgt({ status: "idle" });
+    } else if (target.startsWith(LIB_TARGET_PREFIX)) {
+      setTgt(libCurve ? { status: "ready", curve: libCurve, origin: "library", savedAt: "" } : { status: "idle" });
     } else if (target === FLAT_TARGET_ID) {
       setTgt({ status: "ready", curve: null, origin: "builtin", savedAt: "" });
     } else {
       setTgt({ status: "loading" });
-      loadAutoEqTarget(target).then(
+      loadAutoEqTarget(target as AutoEqTargetName).then(
         (r) => alive && setTgt({ status: "ready", curve: r.curve, origin: r.origin, savedAt: r.savedAt }),
         (e: unknown) => alive && setTgt({ status: "error", err: classifyLoadError(e) })
       );
@@ -261,7 +296,7 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem | nu
     return () => {
       alive = false;
     };
-  }, [target, tgtReq, ownTarget]);
+  }, [target, tgtReq, ownTarget, libCurve]);
 
   const measCurve = meas.status === "ready" ? meas.curve : null;
   // Az AutoEq nyers mérése egycsatornás (átlag); saját fájlnál lehet jobb csatorna is.
@@ -299,6 +334,10 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem | nu
   const targetLabel = (c: PanelTarget): string => {
     if (c === "") return "";
     if (c === FLAT_TARGET_ID) return t("hpc.targetFlat");
+    if (c.startsWith(LIB_TARGET_PREFIX)) {
+      const id = c.slice(LIB_TARGET_PREFIX.length);
+      return libItems.find((d) => d.id === id)?.meta.name ?? "";
+    }
     if (c !== OWN_TARGET_ID) return c;
     return ownTarget ? t("hpc.targetOwnName", { name: ownTarget.fileName.replace(/\.[^.]*$/, "") }) : t("hpc.targetOwn");
   };
@@ -347,6 +386,7 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem | nu
     if (s.status !== "ready") return "";
     if (s.origin === "builtin") return t("hpc.originBuiltin");
     if (s.origin === "file") return t("hpc.originFile");
+    if (s.origin === "library") return t("tgt.originLib");
     if (s.origin === "download") return t("hpc.originDownload");
     let date = s.savedAt;
     try {
@@ -750,9 +790,58 @@ export function HeadphoneFitPanel({ item, onBack }: { item: AutoEqIndexItem | nu
                 </option>
               ))}
               <option value={OWN_TARGET_ID}>{t("hpc.targetOwn")}</option>
+              {libVisible.length > 0 && (
+                <optgroup label={t("tgt.groupOwn")} data-testid="hpc-target-lib-group">
+                  {libVisible.map((d) => (
+                    <option key={d.id} value={`${LIB_TARGET_PREFIX}${d.id}`}>
+                      {d.meta.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
             {!rigKnown && <span className="text-[11px] text-ink-subtle">{t("hpc.targetUnknownRig")}</span>}
           </label>
+          {rigKnown && libItems.length > 0 && (
+            <label className="flex items-center gap-1.5 text-[11px] text-ink-muted">
+              <input type="checkbox" checked={showAllRigs} onChange={(e) => setShowAllRigs(e.target.checked)} data-testid="hpc-lib-all" />
+              <span>{t("tgt.allRigs")}</span>
+            </label>
+          )}
+          {onOpenEditor && (
+            <button
+              type="button"
+              className="aq-btn h-[28px] text-[12px] w-full justify-center"
+              onClick={() => {
+                setFeedback(null);
+                const onSaved = (id: string) => setTarget(`${LIB_TARGET_PREFIX}${id}`);
+                if (libDoc) {
+                  onOpenEditor({ kind: "library", id: libDoc.id }, onSaved);
+                } else if (tgt.status === "ready" && target !== "") {
+                  // Kiindulás a kiválasztott célgörbéből (a lapos cél üres alap).
+                  const name = targetLabel(target);
+                  onOpenEditor(
+                    {
+                      kind: "seed",
+                      name,
+                      base: tgt.curve,
+                      source: target === OWN_TARGET_ID ? ownTarget?.fileName ?? "" : target === FLAT_TARGET_ID ? "" : `AutoEq: ${target}`,
+                      rig: rigInfo.rig,
+                      form: rigInfo.form,
+                    },
+                    onSaved
+                  );
+                } else {
+                  onOpenEditor({ kind: "library" }, onSaved);
+                }
+              }}
+              title={t("tgt.openEditorHint")}
+              data-testid="hpc-open-editor"
+            >
+              <PenLine size={12} aria-hidden="true" />
+              <span className="truncate">{t("tgt.openEditor")}</span>
+            </button>
+          )}
 
           {target === OWN_TARGET_ID && (
             <>

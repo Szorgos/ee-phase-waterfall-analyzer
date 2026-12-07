@@ -7,6 +7,7 @@ import {
   FileText,
   FolderOpen,
   Headphones,
+  LibraryBig,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -14,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { HeadphoneFitPanel } from "@/components/dialogs/HeadphoneFitPanel";
+import { TargetCurveEditor, type TargetEditorStart } from "@/components/dialogs/TargetCurveEditor";
 import { rawMeasurementAvailable } from "@/dsp/rigMap";
 import {
   applyImportedConfig,
@@ -79,6 +81,8 @@ export function ImportAutoEqDialog() {
   const [fitItem, setFitItem] = useState<AutoEqIndexItem | null>(null);
   // Ugyanaz a nézet a felhasználó saját mérésfájljaival (AutoEq-modell nélkül)
   const [ownFit, setOwnFit] = useState(false);
+  // A célgörbe-szerkesztő (a tárból vagy az igazításból nyitva); az igazító panel közben rejtve, de csatolva marad.
+  const [editor, setEditor] = useState<{ start: TargetEditorStart; onSaved?: (id: string) => void } | null>(null);
 
   // Kézi fül állapot
   const [manualText, setManualText] = useState("");
@@ -99,6 +103,7 @@ export function ImportAutoEqDialog() {
     setManualFeedback(null);
     setFitItem(null);
     setOwnFit(false);
+    setEditor(null);
 
     void ensureImportParserLoaded().then((api) => {
       if (alive) setParserApi(api);
@@ -378,15 +383,28 @@ export function ImportAutoEqDialog() {
 
           {/* Tartalom (saját görgethető sáv) */}
           <div className="flex-1 min-h-0 overflow-y-auto pe-1 flex flex-col gap-3">
-            {tab === "online" && (fitItem || ownFit) ? (
-              <HeadphoneFitPanel
-                item={fitItem}
-                onBack={() => {
-                  setFitItem(null);
-                  setOwnFit(false);
+            {tab === "online" && editor && (
+              <TargetCurveEditor
+                start={editor.start}
+                onBack={(savedId) => {
+                  const cb = editor.onSaved;
+                  setEditor(null);
+                  if (savedId && cb) cb(savedId);
                 }}
               />
-            ) : tab === "online" ? (
+            )}
+            {tab === "online" && (fitItem || ownFit) ? (
+              <div className={editor ? "hidden" : "contents"}>
+                <HeadphoneFitPanel
+                  item={fitItem}
+                  onBack={() => {
+                    setFitItem(null);
+                    setOwnFit(false);
+                  }}
+                  onOpenEditor={(start, onSaved) => setEditor({ start, onSaved })}
+                />
+              </div>
+            ) : tab === "online" && editor ? null : tab === "online" ? (
               <>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
@@ -425,6 +443,19 @@ export function ImportAutoEqDialog() {
                   >
                     <Upload size={13} aria-hidden="true" />
                     <span>{t("hpc.ownBtn")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="aq-btn h-[30px] text-[12px]"
+                    onClick={() => {
+                      setOnlineFeedback(null);
+                      setEditor({ start: { kind: "library" } });
+                    }}
+                    title={t("tgt.libBtnHint")}
+                    data-testid="btn-target-library"
+                  >
+                    <LibraryBig size={13} aria-hidden="true" />
+                    <span>{t("tgt.title")}</span>
                   </button>
                 </div>
 

@@ -300,6 +300,8 @@ export interface CompositeTargetOptions {
   tiltRefHz: number;
   bassShelf: ShelfSpec;
   trebleShelf: ShelfSpec;
+  /** Csúcsszűrők (a célgörbe-szerkesztő összetevői); ugyanazzal az `eqMath`-modellel, mint a polcok. */
+  peaks: ShelfSpec[];
   /** Az EQ mintavételi frekvenciája: a polcok `eqMath` válasza ezen számolódik. */
   sampleRate: number;
 }
@@ -309,8 +311,16 @@ export const DEFAULT_COMPOSITE: CompositeTargetOptions = {
   tiltRefHz: 1000,
   bassShelf: { gainDb: 0, freqHz: 105, q: 0.7 },
   trebleShelf: { gainDb: 0, freqHz: 10000, q: 0.7 },
+  peaks: [],
   sampleRate: 48000,
 };
+
+const TYPE_PEAK = 1;
+
+/** Egy csúcsszűrő EQ-sávként (APO DR mód, mint a polcok). */
+export function peakBand(s: ShelfSpec): EqBandPayload {
+  return { type: TYPE_PEAK, mode: HP_EQ_FILTER_MODE, slope: 0, freq: s.freqHz, gain: s.gainDb, q: s.q, width: 4 };
+}
 
 /** Egy polc EQ-sávként (APO DR mód, mint az import). */
 export function shelfBand(kind: "low" | "high", s: ShelfSpec): EqBandPayload {
@@ -343,6 +353,7 @@ export function buildCompositeTarget(
   const shelves: EqBandPayload[] = [];
   if (o.bassShelf.gainDb !== 0) shelves.push(shelfBand("low", o.bassShelf));
   if (o.trebleShelf.gainDb !== 0) shelves.push(shelfBand("high", o.trebleShelf));
+  for (const p of o.peaks) if (p.gainDb !== 0) shelves.push(peakBand(p));
   const compiled = compileBands(shelves, o.sampleRate);
   return grid.map((f, i) => {
     const tilt = o.tiltDbPerOct * Math.log2(f / o.tiltRefHz);
