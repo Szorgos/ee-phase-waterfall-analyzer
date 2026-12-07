@@ -41,6 +41,7 @@ function readInitialSettingsTab(): SettingsTabId {
 
 function SettingsWorkspace() {
   const lang = useAppStore((s) => s.lang);
+  const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const activeTargetId = useAppStore((s) => s.activeTargetId);
   const admin = useDspStore((s) => s.admin);
 
@@ -49,7 +50,8 @@ function SettingsWorkspace() {
 
   const t = (key: string) => translate(lang, key);
   const isRemote = activeTargetId !== "local";
-  const readOnly = isRemote && !admin;
+  const remoteReadOnly = isRemote && !admin;
+  const readOnly = offline || remoteReadOnly;
 
   const selectTab = (id: SettingsTabId) => {
     setActiveTab(id);
@@ -123,7 +125,7 @@ function SettingsWorkspace() {
           })}
         </div>
 
-        {readOnly && (
+        {remoteReadOnly && (
           <span className="px-2 py-1 rounded-sm border border-warn/60 bg-warn/15 text-[11px] text-ink">
             {t("ao.readOnlyTitle")} — {t("ao.adminRequired")}
           </span>
@@ -132,11 +134,11 @@ function SettingsWorkspace() {
 
       {/* Aktív fül tartalma */}
       <div role="tabpanel" aria-labelledby={`settings-tab-${activeTab}`}>
-        {activeTab === "device" && <DeviceTab />}
+        {activeTab === "device" && <DeviceTab offline={offline} />}
         {activeTab === "output" && <OutputTab readOnly={readOnly} />}
         {activeTab === "player" && <PlayerTab readOnly={readOnly} isRemote={isRemote} />}
         {activeTab === "rate" && <RateTab readOnly={readOnly} />}
-        {activeTab === "general" && <GeneralTab readOnly={readOnly} isRemote={isRemote} />}
+        {activeTab === "general" && <GeneralTab readOnly={readOnly} isRemote={isRemote} offline={offline} />}
       </div>
     </div>
   );

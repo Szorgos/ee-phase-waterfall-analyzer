@@ -256,7 +256,7 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
               <option value={1}>{t("ups.presetIntermediate")}</option>
               <option value={2}>{t("ups.presetMinimum")}</option>
               <option value={4}>{t("ups.presetReference")}</option>
-              {opts.upsamplePreset === 3 && <option value={3}>Custom</option>}
+              {opts.upsamplePreset === 3 && <option value={3}>{t("ups.presetCustom")}</option>}
             </select>
           </label>
 
@@ -456,11 +456,13 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
             <span className="text-ink-muted">{t("ups.decrampLabel")}</span>
             <select
               className="aq-select w-full"
+              disabled={readOnly}
+              aria-disabled={readOnly || undefined}
               value={decramp}
               onChange={(e) => setDecramp(Number(e.target.value))}
               data-testid="ups-decramp-select"
             >
-              <option value={0}>×1 (Ki)</option>
+              <option value={0}>×1 ({t("mod.btnOff")})</option>
               <option value={1}>×2</option>
               <option value={2}>×4</option>
               <option value={3}>×8</option>

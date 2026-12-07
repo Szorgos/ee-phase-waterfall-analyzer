@@ -33,10 +33,23 @@ export function ToastHost() {
         return (
           <div
             key={toast.id}
-            className={`pointer-events-auto flex items-start justify-between gap-2 px-3 py-2 rounded-md border ${borderClass} bg-surface-2 text-ink text-[12px] shadow-[var(--shadow-pop)]`}
+            className={`pointer-events-auto flex items-center justify-between gap-2 px-3 py-2 rounded-md border ${borderClass} bg-surface-2 text-ink text-[12px] shadow-[var(--shadow-pop)]`}
             data-testid={`toast-item-${toast.kind}`}
           >
-            <span className="leading-snug break-words">{toast.text}</span>
+            <span className="leading-snug break-words flex-1 min-w-0">{toast.text}</span>
+            {toast.action && (
+              <button
+                type="button"
+                className="aq-btn aq-btn-primary h-[24px] px-2 text-[11px] shrink-0"
+                onClick={() => {
+                  toast.action?.onClick();
+                  dismissToast(toast.id);
+                }}
+                data-testid="toast-action-btn"
+              >
+                {toast.action.label}
+              </button>
+            )}
             <button
               type="button"
               className="aq-btn aq-btn-ghost h-5 w-5 p-0 shrink-0"

@@ -25,6 +25,7 @@ import { useSystemStore } from "@/store/systemStore";
  */
 export function ProfileToolbar() {
   const lang = useAppStore((s) => s.lang);
+  const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const openModal = useSystemStore((s) => s.openModal);
 
   const presetsDoc = useDspStore((s) => s.presetsDoc);
@@ -77,6 +78,8 @@ export function ProfileToolbar() {
         <select
           className="aq-select max-w-[220px] truncate"
           value={activePreset ?? ""}
+          disabled={offline}
+          aria-disabled={offline || undefined}
           onChange={(e) => {
             if (e.target.value) selectPreset(e.target.value);
           }}
@@ -108,6 +111,8 @@ export function ProfileToolbar() {
                 <button
                   type="button"
                   className="aq-btn aq-btn-ghost justify-start w-full"
+                  disabled={offline}
+                  aria-disabled={offline || undefined}
                   onClick={() => {
                     setMenuOpen(false);
                     setSaveDialogOpen(true);
@@ -119,7 +124,8 @@ export function ProfileToolbar() {
                 <button
                   type="button"
                   className="aq-btn aq-btn-ghost justify-start w-full"
-                  disabled={!activePreset}
+                  disabled={offline || !activePreset}
+                  aria-disabled={offline || !activePreset || undefined}
                   onClick={() => {
                     setMenuOpen(false);
                     setRenameDialogOpen(true);
@@ -131,7 +137,8 @@ export function ProfileToolbar() {
                 <button
                   type="button"
                   className="aq-btn aq-btn-ghost justify-start w-full aq-btn-danger-led"
-                  disabled={!activePreset}
+                  disabled={offline || !activePreset}
+                  aria-disabled={offline || !activePreset || undefined}
                   onClick={() => {
                     setMenuOpen(false);
                     setDeleteDialogOpen(true);
@@ -152,6 +159,8 @@ export function ProfileToolbar() {
                 <button
                   type="button"
                   className="aq-btn aq-btn-ghost justify-start w-full"
+                  disabled={offline}
+                  aria-disabled={offline || undefined}
                   onClick={() => {
                     setMenuOpen(false);
                     openModal("roomCorrection");
@@ -169,8 +178,11 @@ export function ProfileToolbar() {
         <button
           type="button"
           className="aq-btn"
+          disabled={offline}
+          aria-disabled={offline || undefined}
           title={t("eq.importTitle")}
           onClick={() => openModal("importAutoEq")}
+          data-testid="btn-toolbar-import"
         >
           <Search size={13} aria-hidden="true" />
           <span className="hidden xl:inline">{t("eq.importBtn")}</span>
@@ -198,17 +210,18 @@ export function ProfileToolbar() {
           </button>
         </div>
 
-        {/* EQ A/B összehasonlító (F-026) */}
+        {/* EQ A/B összehasonlító (F-026, 4b #3 + #5) */}
         <div
-          className="flex items-center gap-1.5"
+          className={`flex items-center gap-1.5 ${!eqOn ? "opacity-55" : ""}`}
           title={eqOn ? t("mt.abTitle") : t("ab.needModule")}
         >
           <span className="text-[11px] text-ink-subtle hidden lg:inline">{t("ab.hear")}</span>
           <div className="aq-seg" role="group" aria-label={t("mt.abTitle")}>
             <button
               type="button"
-              disabled={!eqOn}
-              aria-pressed={!eqCompare}
+              disabled={offline || !eqOn}
+              aria-disabled={offline || !eqOn || undefined}
+              aria-pressed={eqOn && !eqCompare}
               onClick={() => setModuleCompare("eq", false)}
               data-testid="btn-eq-ab-processed"
             >
@@ -216,8 +229,9 @@ export function ProfileToolbar() {
             </button>
             <button
               type="button"
-              disabled={!eqOn}
-              aria-pressed={eqCompare}
+              disabled={offline || !eqOn}
+              aria-disabled={offline || !eqOn || undefined}
+              aria-pressed={eqOn && eqCompare}
               onClick={() => setModuleCompare("eq", true)}
               data-testid="btn-eq-ab-original"
             >
@@ -239,6 +253,8 @@ export function ProfileToolbar() {
               <button
                 key={idx}
                 type="button"
+                disabled={offline}
+                aria-disabled={offline || undefined}
                 aria-pressed={editZone === idx}
                 onClick={() => setEditZone(idx)}
                 data-testid={`btn-zone-${idx}`}

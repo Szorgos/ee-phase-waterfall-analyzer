@@ -227,16 +227,27 @@
   display: none;
 }
 
-/* Keskeny ablak (< 1180px): az inspektor becsúszó fiók (DESIGN.md 2. pont) */
+/* Keskeny ablak (< 1180px): az inspektor becsúszó fiók, a fülek csak ikont mutatnak (DESIGN.md 2. pont, 4b #1) */
 @media (max-width: 1179px) {
   .e2-topbar {
     gap: 8px;
     padding-inline: 10px;
   }
 
+  .e2-nav {
+    flex-shrink: 0;
+    overflow-x: visible;
+  }
+
   .e2-tab {
     padding-inline: 8px;
-    gap: 5px;
+    min-width: 32px;
+    justify-content: center;
+    gap: 0;
+  }
+
+  .e2-tab-label {
+    display: none;
   }
 
   .e2-inspector-mobile-btn {
@@ -284,6 +295,29 @@
     margin-bottom: 12px;
     padding-bottom: 8px;
     border-bottom: var(--stroke) solid var(--border);
+  }
+}
+
+/* Nagyon keskeny ablak (<= 900px, pl. 800×600): tömör márka és fejléc-elemek, 0 átfedés */
+@media (max-width: 900px) {
+  .e2-topbar {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+
+  .e2-brand-name,
+  .e2-beta-badge,
+  .e2-inspector-mobile-label {
+    display: none;
+  }
+
+  .e2-topright {
+    gap: 5px;
+  }
+
+  .e2-tab {
+    padding-inline: 7px;
+    min-width: 30px;
   }
 }
 

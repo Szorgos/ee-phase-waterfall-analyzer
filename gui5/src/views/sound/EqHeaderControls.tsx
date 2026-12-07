@@ -13,6 +13,7 @@ const DB_RANGES = [1, 3, 6, 12, 18, 24, 36, 48] as const;
  */
 export function EqHeaderControls() {
   const lang = useAppStore((s) => s.lang);
+  const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const eqOn = useDspStore((s) => s.modules.eq);
   const eqMode = useDspStore((s) => s.eqMode);
   const decramp = useDspStore((s) => s.decramp);
@@ -68,6 +69,8 @@ export function EqHeaderControls() {
           type="button"
           role="switch"
           aria-checked={eqOn}
+          disabled={offline}
+          aria-disabled={offline || undefined}
           className="aq-led-switch"
           onClick={() => setModuleEnabled("eq", !eqOn)}
           data-testid="btn-eq-header-toggle"
@@ -80,6 +83,8 @@ export function EqHeaderControls() {
           <span>{t("strip.eqMode")}</span>
           <select
             className="aq-select"
+            disabled={offline}
+            aria-disabled={offline || undefined}
             value={eqMode}
             onChange={(e) => setEqMode(Number(e.target.value))}
             data-testid="select-eq-mode"
@@ -99,6 +104,8 @@ export function EqHeaderControls() {
           <span>{t("eq.decramp")}</span>
           <select
             className="aq-select"
+            disabled={offline}
+            aria-disabled={offline || undefined}
             value={decramp}
             onChange={(e) => setDecramp(Number(e.target.value))}
             data-testid="select-decramp"
@@ -185,6 +192,8 @@ export function EqHeaderControls() {
         <button
           type="button"
           className={`aq-btn ${eqSplit ? "aq-btn-primary" : ""}`}
+          disabled={offline}
+          aria-disabled={offline || undefined}
           aria-pressed={eqSplit}
           title={eqSplit ? t("eq.mergeTitle") : t("eq.splitToggleTitle")}
           onClick={() => {

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Disc3, ShieldAlert, Volume2 } from "lucide-react";
+import { Disc3, FolderCog, ShieldAlert, Volume2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -24,6 +24,7 @@ export function PlayerTab({
   const caps = useSystemStore((s) => s.audioCaps);
   const lastStatus = useSystemStore((s) => s.lastStatus);
   const updateAudioOpts = useSystemStore((s) => s.updateAudioOpts);
+  const openModal = useSystemStore((s) => s.openModal);
 
   const [dopConfirmOpen, setDopConfirmOpen] = useState(false);
 
@@ -50,11 +51,25 @@ export function PlayerTab({
 
   return (
     <div className="flex flex-col gap-4 max-w-4xl" data-testid="settings-tab-player">
-      {/* Beépített lejátszó: ReplayGain, preload, terhelés-tanácsadó */}
+      {/* Beépített lejátszó: ReplayGain, preload, terhelés-tanácsadó, Zenei mappák (4b #14) */}
       <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]">
-        <div className="flex items-center gap-2">
-          <Volume2 size={15} className="text-accent" aria-hidden="true" />
-          <h2 className="m-0 text-[14px] font-semibold text-ink">{t("ao.playerTitle")}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Volume2 size={15} className="text-accent" aria-hidden="true" />
+            <h2 className="m-0 text-[14px] font-semibold text-ink">{t("ao.playerTitle")}</h2>
+          </div>
+          <button
+            type="button"
+            className="aq-btn h-[28px] text-[12px]"
+            disabled={readOnly}
+            aria-disabled={readOnly || undefined}
+            onClick={() => openModal("libraryRoots")}
+            title={t("library.btnTitle")}
+            data-testid="btn-player-library-roots"
+          >
+            <FolderCog size={13} aria-hidden="true" />
+            <span>{t("lib.roots")}</span>
+          </button>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

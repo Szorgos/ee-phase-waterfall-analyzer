@@ -28,6 +28,7 @@ export interface QueuePanelProps {
  */
 export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
   const lang = useAppStore((s) => s.lang);
+  const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const queueItems = usePlayerStore((s) => s.queueItems);
   const queueIndex = usePlayerStore((s) => s.queueIndex);
   const queueRepeat = usePlayerStore((s) => s.queueRepeat);
@@ -85,6 +86,8 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
           <button
             type="button"
             className={`aq-btn h-[26px] text-[11px] ${queueShuffle ? "aq-btn-active" : ""}`}
+            disabled={offline}
+            aria-disabled={offline || undefined}
             onClick={toggleShuffle}
             aria-pressed={queueShuffle}
           >
@@ -94,6 +97,8 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
           <button
             type="button"
             className={`aq-btn h-[26px] text-[11px] ${queueRepeat !== "off" ? "aq-btn-active" : ""}`}
+            disabled={offline}
+            aria-disabled={offline || undefined}
             onClick={cycleRepeat}
           >
             {queueRepeat === "one" ? (
@@ -108,7 +113,8 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
         <button
           type="button"
           className="aq-btn aq-btn-ghost h-[26px] text-[11px]"
-          disabled={queueItems.length === 0}
+          disabled={offline || queueItems.length === 0}
+          aria-disabled={offline || queueItems.length === 0 || undefined}
           onClick={() => setConfirmClearOpen(true)}
           title={t("lib.clear")}
           data-testid="btn-queue-clear"

@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { Plus, Scissors, ShieldAlert, Trash2 } from "lucide-react";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PromptDialog } from "@/components/PromptDialog";
 import {
   EQ_FILTER_MODES,
@@ -13,6 +12,7 @@ import {
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { useSystemStore } from "@/store/systemStore";
 
 function fmtHz(f: number): string {
   return f >= 1000 ? `${(f / 1000).toFixed(f % 1000 === 0 ? 0 : 1)} kHz` : `${Math.round(f)} Hz`;
@@ -26,8 +26,11 @@ function fmtHz(f: number): string {
  */
 export function EqInspectorPanel() {
   const lang = useAppStore((s) => s.lang);
+  const phase = useAppStore((s) => s.connectionPhase);
   const sampleRate = useAppStore((s) => s.sampleRate ?? 48000);
+  const offline = phase !== "connected";
 
+  const hasEngineState = useDspStore((s) => s.hasEngineState);
   const eqOn = useDspStore((s) => s.modules.eq);
   const preamp = useDspStore((s) => s.preamp);
   const preampOrigin = useDspStore((s) => s.preampOrigin);
@@ -43,10 +46,11 @@ export function EqInspectorPanel() {
   const updateActiveBands = useDspStore((s) => s.updateActiveBands);
   const addEqBand = useDspStore((s) => s.addEqBand);
   const deleteSelectedBand = useDspStore((s) => s.deleteSelectedBand);
+  const restoreEqSnapshot = useDspStore((s) => s.restoreEqSnapshot);
   const reduceEqBands = useDspStore((s) => s.reduceEqBands);
+  const showToast = useSystemStore((s) => s.showToast);
 
   const [reduceDialogOpen, setReduceDialogOpen] = useState(false);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [reduceMsg, setReduceMsg] = useState<string | null>(null);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -84,11 +88,13 @@ export function EqInspectorPanel() {
           type="button"
           role="switch"
           aria-checked={eqOn}
+          disabled={offline}
+          aria-disabled={offline || undefined}
           className="aq-led-switch"
           onClick={() => setModuleEnabled("eq", !eqOn)}
         >
           <span className="aq-led-dot" aria-hidden="true" />
-          <span>{eqOn ? t("mod.btnOn") : t("mod.btnOff")}</span>
+          <span>{hasEngineState ? (eqOn ? t("mod.btnOn") : t("mod.btnOff")) : "—"}</span>
         </button>
       </div>
 
@@ -121,7 +127,7 @@ export function EqInspectorPanel() {
             type="button"
             className="aq-btn"
             title={
-              autoInfo.peakDb > 0
+              eqOn && autoInfo.peakDb > 0
                 ? t("preamp.autoBtnTip", {
                     peak: autoInfo.peakDb.toFixed(1),
                     rec: Math.abs(autoInfo.recommendedPreamp).toFixed(1),
@@ -131,8 +137,8 @@ export function EqInspectorPanel() {
             onClick={() => setPreamp(autoInfo.recommendedPreamp, "auto")}
             data-testid="btn-auto-preamp"
           >
-            {autoInfo.peakDb + preamp > 0.1 && (
-              <ShieldAlert size={13} className="text-warn" aria-hidden="true" />
+            {eqOn && autoInfo.peakDb + preamp > 0.1 && (
+              <ShieldAlert size={13} className="text-warn" aria-hidden="true" data-testid="auto-preamp-clip-warn" />
             )}
             <span>{t("preamp.autoBtn", { v: autoInfo.recommendedPreamp.toFixed(1) })}</span>
           </button>
@@ -165,7 +171,8 @@ export function EqInspectorPanel() {
             className="aq-btn aq-btn-primary"
             title={t("eq.addBandTitle")}
             onClick={() => addEqBand()}
-            disabled={activeBands.length >= 32}
+            disabled={offline || !hasEngineState || activeBands.length >= 32}
+            aria-disabled={offline || !hasEngineState || activeBands.length >= 32 || undefined}
             data-testid="btn-add-band"
           >
             <Plus size={13} aria-hidden="true" />
@@ -191,9 +198,26 @@ export function EqInspectorPanel() {
           <button
             type="button"
             className="aq-btn aq-btn-danger-led"
-            disabled={!band}
+            disabled={offline || !band}
+            aria-disabled={offline || !band || undefined}
             title={activeBands.length === 1 ? t("band.deleteLast") : t("band.deleteTitle")}
-            onClick={() => setDeleteDialogOpen(true)}
+            onClick={() => {
+              const snap = deleteSelectedBand();
+              if (snap) {
+                showToast(
+                  t("band.deletedUndo", {
+                    n: snap.deletedIndex + 1,
+                    freq: fmtHz(snap.deletedBand.freq),
+                  }),
+                  "info",
+                  6500,
+                  {
+                    label: t("ui5.undo"),
+                    onClick: () => restoreEqSnapshot(snap),
+                  }
+                );
+              }
+            }}
             data-testid="btn-delete-band"
           >
             <Trash2 size={13} aria-hidden="true" />
@@ -208,11 +232,27 @@ export function EqInspectorPanel() {
         )}
       </div>
 
-      {/* Sávszerkesztő (F-033) vagy üres állapot (R17) */}
-      {!band ? (
+      {/* Sávszerkesztő (F-033), betöltés/nem elérhető (4b #4) vagy üres állapot (R17) */}
+      {!hasEngineState ? (
+        <div
+          className="rounded-sm border border-border bg-surface-2 p-3 text-[12px] text-ink-muted"
+          role="status"
+          data-testid={phase === "disconnected" ? "eq-state-unavailable" : "eq-state-loading"}
+        >
+          <p className="m-0">
+            {phase === "disconnected" ? t("ui5.stateUnavailable") : t("ui5.stateLoading")}
+          </p>
+        </div>
+      ) : !band ? (
         <div className="rounded-sm border border-border bg-surface-2 p-3 flex flex-col gap-2 text-[12px] text-ink-muted">
           <p className="m-0">{t("band.none")}</p>
-          <button type="button" className="aq-btn aq-btn-primary self-start" onClick={() => addEqBand()}>
+          <button
+            type="button"
+            className="aq-btn aq-btn-primary self-start"
+            disabled={offline}
+            aria-disabled={offline || undefined}
+            onClick={() => addEqBand()}
+          >
             <Plus size={13} aria-hidden="true" />
             <span>{t("eq.addBand").replace(/^\+\s*/, "")}</span>
           </button>
@@ -357,16 +397,6 @@ export function EqInspectorPanel() {
             setReduceMsg(t("eq.reduceDone", { n: res.kept, diff: res.maxDiff }));
           }
         }}
-      />
-
-      <ConfirmDialog
-        open={deleteDialogOpen}
-        onOpenChange={setDeleteDialogOpen}
-        title={t("band.delete")}
-        description={activeBands.length === 1 ? t("band.deleteLast") : t("band.deleteTitle")}
-        confirmLabel={t("band.delete")}
-        danger
-        onConfirm={() => deleteSelectedBand()}
       />
     </section>
   );

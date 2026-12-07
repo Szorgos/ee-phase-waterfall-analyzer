@@ -45,6 +45,8 @@ const CHAIN_GROUPS: readonly ChainGroupDef[] = [
  */
 export function DspChainInspector() {
   const lang = useAppStore((s) => s.lang);
+  const phase = useAppStore((s) => s.connectionPhase);
+  const hasEngineState = useDspStore((s) => s.hasEngineState);
   const modules = useDspStore((s) => s.modules);
   const caps = useDspStore((s) => s.caps);
   const multiout = useDspStore((s) => s.multiout);
@@ -53,6 +55,7 @@ export function DspChainInspector() {
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const offline = phase !== "connected";
   const hasMultiout = caps.includes("multiout") || Boolean(multiout);
 
   const isOn = (id: ChainModuleId): boolean =>
@@ -67,8 +70,15 @@ export function DspChainInspector() {
         <h2 className="m-0 text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
           {t("chain.title")}
         </h2>
-        <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-          {t("chain.activeCount", { n: activeCount })}
+        <span
+          className="font-mono text-[11px] text-ink-muted tabular-nums"
+          data-testid="dsp-chain-status"
+        >
+          {hasEngineState
+            ? t("chain.activeCount", { n: activeCount })
+            : phase === "disconnected"
+              ? t("ui5.stateUnavailable")
+              : t("ui5.stateLoading")}
         </span>
       </div>
 
@@ -109,11 +119,13 @@ export function DspChainInspector() {
                       aria-checked={active}
                       aria-label={`${label} – ${active ? t("mod.on") : t("mod.off")}`}
                       className="aq-led-switch"
+                      disabled={offline}
+                      aria-disabled={offline || undefined}
                       data-dsp-switch={mod.id}
                       onClick={() => setModuleEnabled(mod.id, !active)}
                     >
                       <span className="aq-led-dot" aria-hidden="true" />
-                      <span>{active ? t("mod.btnOn") : t("mod.btnOff")}</span>
+                      <span>{hasEngineState ? (active ? t("mod.btnOn") : t("mod.btnOff")) : "—"}</span>
                     </button>
                   </div>
                 );

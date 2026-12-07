@@ -29,6 +29,7 @@ const SUBTABS: ReadonlyArray<{ id: LibrarySubTab; labelKey: string; icon: typeof
 
 function LibraryToolbar() {
   const lang = useAppStore((s) => s.lang);
+  const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const libTab = usePlayerStore((s) => s.libTab);
   const setLibTab = usePlayerStore((s) => s.setLibTab);
   const libraryInfo = usePlayerStore((s) => s.libraryInfo);
@@ -88,6 +89,8 @@ function LibraryToolbar() {
         <button
           type="button"
           className="aq-btn h-[28px] text-[12px]"
+          disabled={offline}
+          aria-disabled={offline || undefined}
           onClick={() => openModal("libraryRoots")}
           title={t("library.btnTitle")}
           data-testid="btn-open-library-roots"
@@ -102,19 +105,32 @@ function LibraryToolbar() {
 
 function LibraryStage() {
   const libTab = usePlayerStore((s) => s.libTab);
+  const offline = useAppStore((s) => s.connectionPhase !== "connected");
 
-  switch (libTab) {
-    case "albums":
-      return <AlbumsPane />;
-    case "folders":
-      return <FoldersPane />;
-    case "lists":
-      return <PlaylistsPane />;
-    case "queue":
-      return <QueueFullPane />;
-    case "radio":
-      return <RadioPane />;
-  }
+  const pane = (() => {
+    switch (libTab) {
+      case "albums":
+        return <AlbumsPane />;
+      case "folders":
+        return <FoldersPane />;
+      case "lists":
+        return <PlaylistsPane />;
+      case "queue":
+        return <QueueFullPane />;
+      case "radio":
+        return <RadioPane />;
+    }
+  })();
+
+  return (
+    <fieldset
+      disabled={offline}
+      aria-disabled={offline || undefined}
+      className="border-0 p-0 m-0 min-w-0 disabled:opacity-65"
+    >
+      {pane}
+    </fieldset>
+  );
 }
 
 /**

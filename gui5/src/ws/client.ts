@@ -4,6 +4,7 @@ export const DEFAULT_WS_PORTS = [47810, 47811, 47812, 47813, 47814, 8080] as con
 export const VERIFY_TIMEOUT_MS = 2500;
 export const RECONNECT_VERIFIED_MS = 3000;
 export const RECONNECT_SCAN_MS = 150;
+export const RECONNECT_CYCLE_MS = 1500;
 
 export interface AqulifyWsClientOptions {
   ports?: readonly number[];
@@ -105,6 +106,17 @@ export class AqulifyWsClient {
       this.isVerified = false;
       this.connectCurrent();
     }
+  }
+
+  /** Azonnali újracsatlakozási kísérlet (pl. az offline sáv „Újrapróbálás” gombjáról) */
+  public reconnectNow(): void {
+    if (this.stopped) return;
+    this.clearTimers();
+    this.closeSocketSilent();
+    this.isVerified = false;
+    this.verifiedPort = null;
+    this.portIndex = 0;
+    this.connectCurrent();
   }
 
   public getActivePort(): number | null {
@@ -257,11 +269,18 @@ export class AqulifyWsClient {
 
   private scheduleNext(wasVerified: boolean): void {
     if (this.stopped) return;
+    let wrappedCycle = false;
     if (!wasVerified) {
       this.verifiedPort = null;
-      this.portIndex = (this.portIndex + 1) % this.ports.length;
+      const nextIndex = (this.portIndex + 1) % this.ports.length;
+      wrappedCycle = nextIndex === 0;
+      this.portIndex = nextIndex;
     }
-    const delay = wasVerified ? RECONNECT_VERIFIED_MS : RECONNECT_SCAN_MS;
+    const delay = wasVerified
+      ? RECONNECT_VERIFIED_MS
+      : wrappedCycle
+        ? RECONNECT_CYCLE_MS
+        : RECONNECT_SCAN_MS;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connectCurrent();

@@ -180,8 +180,18 @@ export function nextEqSeq(): number {
   return ++eqSeqCounter;
 }
 
+export interface EqUndoSnapshot {
+  deletedIndex: number;
+  deletedBand: EqBandPayload;
+  prevBands: EqBandPayload[];
+  prevBandsR: EqBandPayload[];
+  prevSelectedIndex: number;
+  prevEqOn: boolean;
+}
+
 export interface DspState {
   // Képességek és szinkron
+  hasEngineState: boolean;
   caps: string[];
   admin: boolean;
   outputSinks: SinkInfo[];
@@ -254,6 +264,7 @@ export interface DspState {
 
   // Bejövő üzenetek feldolgozása
   ingestServerMessage: (msg: ServerMessage) => void;
+  resetEngineState: () => void;
 
   // Navigáció / UI műveletek
   setSelectedModule: (mod: ChainModuleId) => void;
@@ -295,7 +306,8 @@ export interface DspState {
   setEqSplit: (split: boolean) => void;
   updateActiveBands: (updater: (prev: EqBandPayload[]) => EqBandPayload[], immediate?: boolean) => void;
   addEqBand: (freq?: number, gain?: number) => void;
-  deleteSelectedBand: () => void;
+  deleteSelectedBand: () => EqUndoSnapshot | null;
+  restoreEqSnapshot: (snap: EqUndoSnapshot) => void;
   reduceEqBands: (targetCount: number) => { kept: number; maxDiff: number } | null;
 
   setCrossfeed: (patch: Partial<CrossfeedParams>, preset?: number) => void;
@@ -499,6 +511,7 @@ const DEFAULT_AB: AbState = {
 };
 
 export const useDspStore = create<DspState>((set, get) => ({
+  hasEngineState: false,
   caps: [],
   admin: true,
   outputSinks: [],
@@ -615,6 +628,7 @@ export const useDspStore = create<DspState>((set, get) => ({
         Math.abs(nextPreamp) < 0.01 ? "clean" : prev.preampOrigin === "clean" ? "manual" : prev.preampOrigin;
 
       set({
+        hasEngineState: true,
         caps: Array.isArray(m.caps) ? m.caps : prev.caps,
         admin: typeof m.admin === "boolean" ? m.admin : prev.admin,
         outputSinks: Array.isArray(m.outputSinks) ? m.outputSinks : prev.outputSinks,
@@ -804,6 +818,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     }
   },
 
+  resetEngineState: () => set({ hasEngineState: false }),
   setSelectedModule: (mod) => set({ selectedModule: mod }),
   setStageMode: (mode) => set({ stageMode: mode }),
   setSelectedBandIndex: (idx) => set({ selectedBandIndex: idx }),
@@ -997,7 +1012,16 @@ export const useDspStore = create<DspState>((set, get) => ({
   deleteSelectedBand: () => {
     const s = get();
     const list = s.eqSplit && s.eqActiveChannel === "R" ? s.bandsR : s.bands;
-    if (s.selectedBandIndex < 0 || s.selectedBandIndex >= list.length) return;
+    if (s.selectedBandIndex < 0 || s.selectedBandIndex >= list.length) return null;
+    const deletedBand = list[s.selectedBandIndex]!;
+    const snap: EqUndoSnapshot = {
+      deletedIndex: s.selectedBandIndex,
+      deletedBand: { ...deletedBand },
+      prevBands: s.bands.map((b) => ({ ...b })),
+      prevBandsR: s.bandsR.map((b) => ({ ...b })),
+      prevSelectedIndex: s.selectedBandIndex,
+      prevEqOn: s.modules.eq,
+    };
     const nextList = list.filter((_, i) => i !== s.selectedBandIndex);
     get().updateActiveBands(() => nextList, true);
     set({
@@ -1007,6 +1031,25 @@ export const useDspStore = create<DspState>((set, get) => ({
     if (nextList.length === 0 && !s.eqSplit) {
       get().setModuleEnabled("eq", false);
     }
+    return snap;
+  },
+
+  restoreEqSnapshot: (snap) => {
+    if (eqDebounceTimer) {
+      clearTimeout(eqDebounceTimer);
+      eqDebounceTimer = null;
+    }
+    set({
+      bands: snap.prevBands.map((b) => ({ ...b })),
+      bandsR: snap.prevBandsR.map((b) => ({ ...b })),
+      selectedBandIndex: snap.prevSelectedIndex,
+    });
+    const seq = sendEqNow(get());
+    set({ lastEqSeq: seq });
+    if (snap.prevEqOn && !get().modules.eq) {
+      get().setModuleEnabled("eq", true);
+    }
+    schedulePresetAutosave(get, set);
   },
 
   reduceEqBands: (targetCount) => {

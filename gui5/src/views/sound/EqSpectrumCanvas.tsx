@@ -10,6 +10,7 @@ import {
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { EQ_BAND_PALETTE, useDspStore } from "@/store/dspStore";
+import { useSystemStore } from "@/store/systemStore";
 import type { EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 import { getLastEqResponse, getLastSpectrum, subscribeEqResponse, subscribeSpectrum } from "@/ws/session";
 
@@ -39,10 +40,13 @@ export function EqSpectrumCanvas() {
   const rafRef = useRef<number | null>(null);
 
   const lang = useAppStore((s) => s.lang);
+  const phase = useAppStore((s) => s.connectionPhase);
   const theme = useAppStore((s) => s.resolvedTheme);
   const occluded = useAppStore((s) => s.occluded);
   const sampleRate = useAppStore((s) => s.sampleRate ?? 48000);
 
+  const hasEngineState = useDspStore((s) => s.hasEngineState);
+  const eqOn = useDspStore((s) => s.modules.eq);
   const bands = useDspStore((s) => s.bands);
   const bandsR = useDspStore((s) => s.bandsR);
   const eqSplit = useDspStore((s) => s.eqSplit);
@@ -306,7 +310,8 @@ export function EqSpectrumCanvas() {
       ctx.clip();
     }
 
-    // Fő EQ görbe + kitöltés
+    // Fő EQ görbe + kitöltés (4b #5: kikapcsolt EQ-nál halványított, szaggatott görbe)
+    const eqBypassed = !st.modules.eq;
     if (st.showEqCurve && ptsMag.length > 1) {
       const zeroY = dbToY(0);
       ctx.beginPath();
@@ -315,10 +320,11 @@ export function EqSpectrumCanvas() {
       ctx.lineTo(ptsMag[ptsMag.length - 1]![0], zeroY);
       ctx.closePath();
       ctx.fillStyle = accentColor;
-      ctx.globalAlpha = 0.14;
+      ctx.globalAlpha = eqBypassed ? 0.05 : 0.14;
       ctx.fill();
       ctx.globalAlpha = 1;
 
+      ctx.save();
       ctx.beginPath();
       for (let i = 0; i < ptsMag.length; i++) {
         const [x, y] = ptsMag[i]!;
@@ -326,11 +332,18 @@ export function EqSpectrumCanvas() {
         else ctx.lineTo(x, y);
       }
       ctx.strokeStyle = accentColor;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = eqBypassed ? 1.8 : 2.2;
+      if (eqBypassed) {
+        ctx.globalAlpha = 0.42;
+        ctx.setLineDash([6, 4]);
+      }
       ctx.stroke();
+      ctx.restore();
     }
 
     // 4. Interaktív sáv-csomópontok
+    ctx.save();
+    if (eqBypassed) ctx.globalAlpha = 0.45;
     activeBands.forEach((b, idx) => {
       const px = freqToX(b.freq);
       if (px < padL - 12 || px > padL + plotW + 12) return;
@@ -352,6 +365,7 @@ export function EqSpectrumCanvas() {
       ctx.textAlign = "center";
       ctx.fillText(String(idx + 1), px, py + 3);
     });
+    ctx.restore();
 
     ctx.restore();
   };
@@ -408,6 +422,7 @@ export function EqSpectrumCanvas() {
     sampleRate,
     bands,
     bandsR,
+    eqOn,
     eqSplit,
     eqActiveChannel,
     preamp,
@@ -483,8 +498,10 @@ export function EqSpectrumCanvas() {
     const hit = findHitNode(c.x, c.y, c.freqToX, c.dbToY);
     if (hit >= 0) {
       useDspStore.getState().setSelectedBandIndex(hit);
-      dragRef.current = { kind: "node", idx: hit };
-      canvas.setPointerCapture(e.pointerId);
+      if (useAppStore.getState().connectionPhase === "connected") {
+        dragRef.current = { kind: "node", idx: hit };
+        canvas.setPointerCapture(e.pointerId);
+      }
       return;
     }
 
@@ -539,6 +556,7 @@ export function EqSpectrumCanvas() {
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (useAppStore.getState().connectionPhase !== "connected") return;
     const c = toCanvasCoords(e.clientX, e.clientY);
     if (c.x < c.padL || c.x > c.padL + c.plotW || c.y < c.padT || c.y > c.padT + c.plotH) return;
     const hit = findHitNode(c.x, c.y, c.freqToX, c.dbToY);
@@ -585,6 +603,7 @@ export function EqSpectrumCanvas() {
       return;
     }
     if (!focusedRef.current) return;
+    if (useAppStore.getState().connectionPhase !== "connected") return;
     if (st.selectedBandIndex < 0) return;
 
     e.preventDefault();
@@ -612,9 +631,28 @@ export function EqSpectrumCanvas() {
       return;
     }
     if (idx < 0) return;
+    if (useAppStore.getState().connectionPhase !== "connected") return;
     if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
-      st.deleteSelectedBand();
+      const snap = st.deleteSelectedBand();
+      if (snap) {
+        const f = snap.deletedBand.freq;
+        const freqTxt =
+          f >= 1000 ? `${(f / 1000).toFixed(f % 1000 === 0 ? 0 : 1)} kHz` : `${Math.round(f)} Hz`;
+        const curLang = useAppStore.getState().lang;
+        useSystemStore.getState().showToast(
+          translate(curLang, "band.deletedUndo", {
+            n: snap.deletedIndex + 1,
+            freq: freqTxt,
+          }),
+          "info",
+          6500,
+          {
+            label: translate(curLang, "ui5.undo"),
+            onClick: () => useDspStore.getState().restoreEqSnapshot(snap),
+          }
+        );
+      }
       return;
     }
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -675,6 +713,26 @@ export function EqSpectrumCanvas() {
         onKeyDown={handleKeyDown}
         onContextMenu={(e) => e.preventDefault()}
       />
+      {!hasEngineState && (
+        <div
+          className="pointer-events-none absolute inset-0 flex items-center justify-center bg-surface-0/45"
+          role="status"
+          data-testid="eq-canvas-state-overlay"
+        >
+          <span className="px-3 py-1.5 rounded-sm border border-border-strong bg-surface-1/95 text-[12px] font-medium text-ink-muted shadow-[var(--shadow-sm)]">
+            {phase === "disconnected" ? t("ui5.stateUnavailable") : t("ui5.stateLoading")}
+          </span>
+        </div>
+      )}
+      {hasEngineState && !eqOn && (
+        <div
+          className="pointer-events-none absolute top-2.5 right-14 px-2.5 py-1 rounded-sm border border-border-strong bg-surface-1/90 font-mono text-[11px] font-medium text-ink-muted"
+          role="status"
+          data-testid="eq-bypass-badge"
+        >
+          {t("ui5.eqBypassed")}
+        </div>
+      )}
     </div>
   );
 }

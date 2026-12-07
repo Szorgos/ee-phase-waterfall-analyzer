@@ -100,11 +100,13 @@ export function InspektorShell({
                 id={`tab-${item.id}`}
                 aria-selected={selected}
                 aria-controls={`panel-${item.id}`}
+                aria-label={`${item.label} (${item.shortcut})`}
+                title={`${item.label} (${item.shortcut})`}
                 className="e2-tab"
                 onClick={() => onSelectView(item.id)}
               >
                 <span aria-hidden="true">{item.icon}</span>
-                <span>{item.label}</span>
+                <span className="e2-tab-label">{item.label}</span>
                 <span className="e2-tab-kbd" aria-hidden="true">
                   {item.shortcut}
                 </span>
@@ -121,9 +123,11 @@ export function InspektorShell({
               onClick={onToggleInspector}
               aria-expanded={inspectorOpen}
               aria-controls="e2-inspector-pane"
+              aria-label={inspectorToggleLabel}
+              title={inspectorToggleLabel}
             >
               <PanelRight size={14} aria-hidden="true" />
-              <span>{inspectorToggleLabel}</span>
+              <span className="e2-inspector-mobile-label">{inspectorToggleLabel}</span>
             </button>
           )}
           {topRight}

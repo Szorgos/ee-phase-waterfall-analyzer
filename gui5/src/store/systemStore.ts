@@ -26,10 +26,16 @@ export type ActiveModalId =
   | "burnIn"
   | "autoProfile";
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastItem {
   id: number;
   text: string;
   kind: "info" | "ok" | "warn" | "error";
+  action?: ToastAction;
 }
 
 export interface PairRequestData {
@@ -248,7 +254,7 @@ export interface SystemState {
   ingestServerMessage: (msg: ServerMessage) => void;
 
   // Toast
-  showToast: (text: string, kind?: ToastItem["kind"], ms?: number) => void;
+  showToast: (text: string, kind?: ToastItem["kind"], ms?: number, action?: ToastAction) => void;
   dismissToast: (id: number) => void;
 
   // Modálok
@@ -362,10 +368,10 @@ export const useSystemStore = create<SystemState>((set, get) => ({
   activeModal: null,
   toasts: [],
 
-  showToast: (text, kind = "info", ms = 4500) => {
+  showToast: (text, kind = "info", ms = 4500, action) => {
     if (!text) return;
     const id = toastSeq++;
-    set((prev) => ({ toasts: [...prev.toasts.slice(-3), { id, text, kind }] }));
+    set((prev) => ({ toasts: [...prev.toasts.slice(-3), { id, text, kind, action }] }));
     if (ms > 0 && typeof window !== "undefined") {
       window.setTimeout(() => {
         get().dismissToast(id);

@@ -1,9 +1,8 @@
-import { FolderCog, Headphones, Layers, SlidersHorizontal, Speaker } from "lucide-react";
+import { Headphones, Layers, SlidersHorizontal, Speaker } from "lucide-react";
 import { SignalPathCard } from "@/components/SignalPathCard";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
-import { useSystemStore } from "@/store/systemStore";
 import { sendEngineMessage } from "@/ws/session";
 
 /**
@@ -12,7 +11,7 @@ import { sendEngineMessage } from "@/ws/session";
  * - Fejhallgató-profil gyorsválasztó, EQ / Konvolver / Több kimenet / Zenei mappák ugrások
  * - Aktív jelút összefoglaló (F-005)
  */
-export function DeviceTab() {
+export function DeviceTab({ offline = false }: { offline?: boolean }) {
   const lang = useAppStore((s) => s.lang);
   const setActiveView = useAppStore((s) => s.setActiveView);
 
@@ -21,8 +20,6 @@ export function DeviceTab() {
   const setSelectedModule = useDspStore((s) => s.setSelectedModule);
   const presetsDoc = useDspStore((s) => s.presetsDoc);
   const selectPreset = useDspStore((s) => s.selectPreset);
-
-  const openModal = useSystemStore((s) => s.openModal);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const presetNames = Object.keys(presetsDoc.presets);
@@ -47,6 +44,8 @@ export function DeviceTab() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <select
             className="aq-select flex-1 min-w-[240px]"
+            disabled={offline}
+            aria-disabled={offline || undefined}
             value={currentSink}
             onChange={(e) => sendEngineMessage({ type: "set_output_sink", sink: e.target.value })}
             aria-label={t("sink.label")}
@@ -86,6 +85,8 @@ export function DeviceTab() {
         <div className="flex flex-wrap items-center gap-2">
           <select
             className="aq-select flex-1 min-w-[220px] max-w-[340px]"
+            disabled={offline}
+            aria-disabled={offline || undefined}
             value={presetsDoc.active ?? ""}
             onChange={(e) => {
               if (e.target.value) selectPreset(e.target.value);
@@ -121,15 +122,6 @@ export function DeviceTab() {
             }}
           >
             <span>{t("dev.irBtn")}</span>
-          </button>
-
-          <button
-            type="button"
-            className="aq-btn h-[30px] text-[12px]"
-            onClick={() => openModal("libraryRoots")}
-          >
-            <FolderCog size={13} aria-hidden="true" />
-            <span>{t("lib.roots")}</span>
           </button>
         </div>
 

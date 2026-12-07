@@ -121,6 +121,7 @@ export function stopEngineSession(): void {
     wsClient.stop();
     wsClient = null;
   }
+  useDspStore.getState().resetEngineState();
   if (cleanupLifecycle) {
     cleanupLifecycle();
     cleanupLifecycle = null;
@@ -129,6 +130,11 @@ export function stopEngineSession(): void {
     cleanupMedia();
     cleanupMedia = null;
   }
+}
+
+/** Azonnali WS újracsatlakozás (új üzenettípus nélkül, a meglévő kliens újraindításával) */
+export function reconnectEngineNow(): void {
+  wsClient?.reconnectNow();
 }
 
 export function sendEngineMessage(msg: ClientMessage): boolean {
@@ -146,6 +152,7 @@ export function changeLanguageAndSync(lang: LangCode): void {
 
 export function changeTargetAndReconnect(targetId: string): void {
   useAppStore.getState().setActiveTargetId(targetId);
+  useDspStore.getState().resetEngineState();
   wsClient?.setTarget(targetId);
 }
 

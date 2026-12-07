@@ -1,4 +1,5 @@
 import { QueuePanel } from "@/components/QueuePanel";
+import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import type { ViewSlots } from "@/types/layout";
@@ -62,33 +63,47 @@ function SoundStage() {
 
 function SelectedModulePanel() {
   const selectedModule = useDspStore((s) => s.selectedModule);
+  const offline = useAppStore((s) => s.connectionPhase !== "connected");
 
-  switch (selectedModule) {
-    case "eq":
-      return <EqInspectorPanel />;
-    case "crossfeed":
-      return <CrossfeedPanel />;
-    case "convolver":
-      return <ConvolverPanel />;
-    case "limiter":
-      return <LimiterPanel />;
-    case "loudness":
-      return <LoudnessPanel />;
-    case "bass":
-      return <BassPanel />;
-    case "stereo":
-      return <StereoPanel />;
-    case "mono":
-      return <MonoPanel />;
-    case "autogain":
-      return <AutogainPanel />;
-    case "outstage":
-      return <OutstagePanel />;
-    case "magic":
-      return <MagicPanel />;
-    case "outputs":
-      return <OutputsPanel />;
-  }
+  const panel = (() => {
+    switch (selectedModule) {
+      case "eq":
+        return <EqInspectorPanel />;
+      case "crossfeed":
+        return <CrossfeedPanel />;
+      case "convolver":
+        return <ConvolverPanel />;
+      case "limiter":
+        return <LimiterPanel />;
+      case "loudness":
+        return <LoudnessPanel />;
+      case "bass":
+        return <BassPanel />;
+      case "stereo":
+        return <StereoPanel />;
+      case "mono":
+        return <MonoPanel />;
+      case "autogain":
+        return <AutogainPanel />;
+      case "outstage":
+        return <OutstagePanel />;
+      case "magic":
+        return <MagicPanel />;
+      case "outputs":
+        return <OutputsPanel />;
+    }
+  })();
+
+  // 4b #3: Motor nélkül minden modulparaméter-vezérlő letiltva (fieldset disabled)
+  return (
+    <fieldset
+      disabled={offline}
+      aria-disabled={offline || undefined}
+      className="border-0 p-0 m-0 min-w-0 disabled:opacity-65"
+    >
+      {panel}
+    </fieldset>
+  );
 }
 
 function SoundInspector() {

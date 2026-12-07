@@ -36,6 +36,7 @@ function Badge({ text, active }: { text: string; active?: boolean }) {
  */
 function ToolsStage() {
   const lang = useAppStore((s) => s.lang);
+  const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const activePreset = useDspStore((s) => s.presetsDoc.active);
   const remoteState = useSystemStore((s) => s.remoteState);
   const openModal = useSystemStore((s) => s.openModal);
@@ -74,26 +75,26 @@ function ToolsStage() {
           data-testid="tool-card-autoeq"
         >
           <div className="flex flex-col gap-2">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <Headphones size={16} className="text-accent shrink-0" aria-hidden="true" />
-                <h2 className="m-0 text-[14px] font-semibold text-ink truncate">
-                  {t("imp.title")}
-                </h2>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <Headphones size={16} className="text-accent shrink-0" aria-hidden="true" />
               <Badge text={autoEqBadgeText} active={Boolean(activePreset)} />
             </div>
+            <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
+              {t("imp.title")}
+            </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.autoEqDesc")}</p>
           </div>
           <div className="flex items-center gap-2 pt-2 border-t border-border">
             <button
               type="button"
               className="aq-btn aq-btn-primary h-[30px] text-[12px]"
+              disabled={offline}
+              aria-disabled={offline || undefined}
               onClick={() => openModal("importAutoEq")}
               data-testid="btn-tool-autoeq"
             >
               <Download size={13} aria-hidden="true" />
-              <span>{t("eq.importBtn")}</span>
+              <span>{t("tools.btnAutoEq")}</span>
             </button>
           </div>
         </section>
@@ -104,26 +105,26 @@ function ToolsStage() {
           data-testid="tool-card-room"
         >
           <div className="flex flex-col gap-2">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <Activity size={16} className="text-accent shrink-0" aria-hidden="true" />
-                <h2 className="m-0 text-[14px] font-semibold text-ink truncate">
-                  {t("room.wizardTitle")}
-                </h2>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <Activity size={16} className="text-accent shrink-0" aria-hidden="true" />
               <Badge text={t("tools.roomBadge")} />
             </div>
+            <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
+              {t("room.wizardTitle")}
+            </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.roomDesc")}</p>
           </div>
           <div className="flex items-center gap-2 pt-2 border-t border-border">
             <button
               type="button"
               className="aq-btn aq-btn-primary h-[30px] text-[12px]"
+              disabled={offline}
+              aria-disabled={offline || undefined}
               onClick={() => openModal("roomCorrection")}
               data-testid="btn-tool-room"
             >
               <Activity size={13} aria-hidden="true" />
-              <span>{t("room.wizardBtn")}</span>
+              <span>{t("tools.btnRoom")}</span>
             </button>
           </div>
         </section>
@@ -134,30 +135,32 @@ function ToolsStage() {
           data-testid="tool-card-remote"
         >
           <div className="flex flex-col gap-2">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <Smartphone size={16} className="text-accent shrink-0" aria-hidden="true" />
-                <h2 className="m-0 text-[14px] font-semibold text-ink truncate">
-                  {t("remote.title")}
-                </h2>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <Smartphone size={16} className="text-accent shrink-0" aria-hidden="true" />
               <Badge text={remoteBadgeText} active={Boolean(remoteState?.enabled)} />
             </div>
+            <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
+              {t("remote.title")}
+            </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.remoteDesc")}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border">
             <button
               type="button"
               className="aq-btn aq-btn-primary h-[30px] text-[12px]"
+              disabled={offline}
+              aria-disabled={offline || undefined}
               onClick={() => openModal("remote")}
               data-testid="btn-tool-remote"
             >
               <Smartphone size={13} aria-hidden="true" />
-              <span>{t("remote.btn")}</span>
+              <span>{t("tools.btnRemote")}</span>
             </button>
             <button
               type="button"
               className="aq-btn h-[30px] text-[12px]"
+              disabled={offline}
+              aria-disabled={offline || undefined}
               onClick={() => openModal("targetPair")}
               data-testid="btn-tool-target-pair"
             >
@@ -173,29 +176,29 @@ function ToolsStage() {
           data-testid="tool-card-burnin"
         >
           <div className="flex flex-col gap-2">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <AudioLines size={16} className="text-accent shrink-0" aria-hidden="true" />
-                <h2 className="m-0 text-[14px] font-semibold text-ink truncate">
-                  {t("burnin.title")}
-                </h2>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <AudioLines size={16} className="text-accent shrink-0" aria-hidden="true" />
               <Badge
                 text={burnRunning ? t("tools.stateRunning") : t("tools.stateStandby")}
                 active={burnRunning}
               />
             </div>
+            <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
+              {t("burnin.title")}
+            </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.burnInDesc")}</p>
           </div>
           <div className="flex items-center gap-2 pt-2 border-t border-border">
             <button
               type="button"
               className="aq-btn h-[30px] text-[12px]"
+              disabled={offline}
+              aria-disabled={offline || undefined}
               onClick={() => openModal("burnIn")}
               data-testid="btn-tool-burnin"
             >
               <AudioLines size={13} aria-hidden="true" />
-              <span>{t("burnin.btn")}</span>
+              <span>{t("tools.btnBurnIn")}</span>
             </button>
           </div>
         </section>
@@ -206,29 +209,29 @@ function ToolsStage() {
           data-testid="tool-card-autoprofile"
         >
           <div className="flex flex-col gap-2">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <Sparkles size={16} className="text-accent shrink-0" aria-hidden="true" />
-                <h2 className="m-0 text-[14px] font-semibold text-ink truncate">
-                  {t("profile.autoSwitch")}
-                </h2>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <Sparkles size={16} className="text-accent shrink-0" aria-hidden="true" />
               <Badge
                 text={autoProfile.enabled ? t("tools.stateOn") : t("tools.stateOff")}
                 active={autoProfile.enabled}
               />
             </div>
+            <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
+              {t("profile.autoSwitch")}
+            </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("profile.autoDesc")}</p>
           </div>
           <div className="flex items-center gap-2 pt-2 border-t border-border">
             <button
               type="button"
               className="aq-btn h-[30px] text-[12px]"
+              disabled={offline}
+              aria-disabled={offline || undefined}
               onClick={() => openModal("autoProfile")}
               data-testid="btn-tool-autoprofile"
             >
               <Sparkles size={13} aria-hidden="true" />
-              <span>{t("profile.autoSwitch")}</span>
+              <span>{t("tools.btnAutoProfile")}</span>
             </button>
           </div>
         </section>

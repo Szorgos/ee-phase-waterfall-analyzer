@@ -40,9 +40,11 @@ function readUpdAuto(): boolean {
 export function GeneralTab({
   readOnly,
   isRemote,
+  offline = false,
 }: {
   readOnly: boolean;
   isRemote: boolean;
+  offline?: boolean;
 }) {
   const lang = useAppStore((s) => s.lang);
   const engineVersion = useAppStore((s) => s.engineVersion);
@@ -275,7 +277,8 @@ export function GeneralTab({
           <button
             type="button"
             className="aq-btn h-[28px] text-[12px]"
-            disabled={isRemote || updChecking}
+            disabled={offline || isRemote || updChecking}
+            aria-disabled={offline || isRemote || updChecking || undefined}
             onClick={handleManualUpdateCheck}
             data-testid="btn-update-check"
           >
@@ -322,6 +325,8 @@ export function GeneralTab({
           <button
             type="button"
             className="aq-btn h-[28px] text-[12px]"
+            disabled={offline}
+            aria-disabled={offline || undefined}
             onClick={() => openErrorReport("manual")}
             data-testid="btn-settings-report-bug"
           >
@@ -331,6 +336,8 @@ export function GeneralTab({
           <button
             type="button"
             className="aq-btn h-[28px] text-[12px]"
+            disabled={offline}
+            aria-disabled={offline || undefined}
             onClick={() => openErrorReport("previewOnly")}
           >
             <span>{t("er.whatSends")}</span>
@@ -338,6 +345,8 @@ export function GeneralTab({
           <button
             type="button"
             className="aq-btn h-[28px] text-[12px]"
+            disabled={offline}
+            aria-disabled={offline || undefined}
             onClick={() => openErrorReport("log")}
             data-testid="btn-settings-error-log"
           >
@@ -358,6 +367,8 @@ export function GeneralTab({
           <button
             type="button"
             className="aq-btn h-[30px] text-[12px]"
+            disabled={offline}
+            aria-disabled={offline || undefined}
             onClick={() => openModal("remote")}
           >
             <Smartphone size={13} aria-hidden="true" />
@@ -366,6 +377,8 @@ export function GeneralTab({
           <button
             type="button"
             className="aq-btn h-[30px] text-[12px]"
+            disabled={offline}
+            aria-disabled={offline || undefined}
             onClick={() => openModal("targetPair")}
           >
             <Radio size={13} aria-hidden="true" />

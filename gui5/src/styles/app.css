@@ -424,6 +424,19 @@ textarea.aq-text-input {
   background-color: var(--surface-2);
 }
 
+.aq-menu-item[data-disabled],
+.aq-menu-item[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.aq-menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background-color: var(--border);
+}
+
 .aq-menu-item[data-disabled] {
   opacity: 0.45;
   cursor: default;

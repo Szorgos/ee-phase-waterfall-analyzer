@@ -221,8 +221,8 @@ export function ConvolverPanel() {
       <ConfirmDialog
         open={clearConfirmOpen}
         onOpenChange={setClearConfirmOpen}
-        title={t("cv.title")}
-        description={t("cv.none")}
+        title={t("cv.clearConfirmTitle")}
+        description={t("cv.clearConfirmDesc", { name: ir?.name || "IR" })}
         confirmLabel={t("band.delete")}
         danger
         onConfirm={() => clearIr()}

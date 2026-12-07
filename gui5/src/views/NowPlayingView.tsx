@@ -34,6 +34,7 @@ const ALL_DSP_MODULES: readonly DspModuleId[] = [
 
 function NowPlayingStage() {
   const lang = useAppStore((s) => s.lang);
+  const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const setActiveView = useAppStore((s) => s.setActiveView);
 
   const media = usePlayerStore((s) => s.media);
@@ -136,6 +137,8 @@ function NowPlayingStage() {
                 <select
                   id="cover-preset-select"
                   className="aq-select h-[30px] flex-1 max-w-[240px] text-[12px]"
+                  disabled={offline}
+                  aria-disabled={offline || undefined}
                   value={presetsDoc.active ?? ""}
                   onChange={(e) => {
                     if (e.target.value) selectPreset(e.target.value);
@@ -154,18 +157,22 @@ function NowPlayingStage() {
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  className={`aq-btn h-[28px] text-[11px] ${!eqCompare ? "aq-btn-active" : ""}`}
+                  className={`aq-btn h-[28px] text-[11px] ${modules.eq && !eqCompare ? "aq-btn-active" : ""}`}
+                  disabled={offline || !modules.eq}
+                  aria-disabled={offline || !modules.eq || undefined}
                   onClick={() => setModuleCompare("eq", false)}
-                  aria-pressed={!eqCompare}
+                  aria-pressed={modules.eq && !eqCompare}
                   data-testid="cover-ab-processed"
                 >
                   {t("ab.processed")}
                 </button>
                 <button
                   type="button"
-                  className={`aq-btn h-[28px] text-[11px] ${eqCompare ? "aq-btn-active" : ""}`}
+                  className={`aq-btn h-[28px] text-[11px] ${modules.eq && eqCompare ? "aq-btn-active" : ""}`}
+                  disabled={offline || !modules.eq}
+                  aria-disabled={offline || !modules.eq || undefined}
                   onClick={() => setModuleCompare("eq", true)}
-                  aria-pressed={eqCompare}
+                  aria-pressed={modules.eq && eqCompare}
                   data-testid="cover-ab-original"
                 >
                   {t("ab.original")}
@@ -181,6 +188,8 @@ function NowPlayingStage() {
                     key={m.id}
                     type="button"
                     className={`aq-btn h-[28px] text-[12px] ${on ? "aq-btn-active" : ""}`}
+                    disabled={offline}
+                    aria-disabled={offline || undefined}
                     onClick={() => setModuleEnabled(m.id, !on)}
                     aria-pressed={on}
                     data-testid={`cover-quick-mod-${m.id}`}

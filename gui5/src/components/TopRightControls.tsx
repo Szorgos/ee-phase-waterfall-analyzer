@@ -1,7 +1,10 @@
+import { Menu } from "@base-ui/react/menu";
 import {
   ArrowLeft,
   Bug,
   Heart,
+  MoreHorizontal,
+  Plus,
   Radio,
   Smartphone,
   Wifi,
@@ -11,8 +14,6 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { changeTargetAndReconnect, switchToClassicUi } from "@/ws/session";
-
-const ADD_TARGET_VALUE = "__add_target__";
 
 /**
  * A felső sáv jobb oldali vezérlői (F-004, F-007, F-010):
@@ -121,73 +122,99 @@ export function TopRightControls() {
     statusTitle = parts.join("\n");
   }
 
+  const offline = phase !== "connected";
+
   const handleTargetChange = (val: string) => {
-    if (val === ADD_TARGET_VALUE) {
-      openModal("targetPair");
-      return;
-    }
     changeTargetAndReconnect(val);
   };
 
   return (
     <div className="flex items-center gap-1.5">
-      {/* F-004: Gyors dialógusok (Távirányító, Hibajelentés, Támogatás) */}
-      <div className="flex items-center gap-1" aria-label={t("nav.quickDialogs")}>
+      {/* F-004 / 4b #1: Gyors dialógusok „…” Base UI menüben (Távirányító, Hibajelentés, Támogatás) */}
+      <Menu.Root>
+        <Menu.Trigger
+          className="aq-btn aq-btn-ghost h-[30px] px-2"
+          aria-label={t("ui5.moreMenu")}
+          title={t("ui5.moreMenu")}
+          data-testid="btn-top-more"
+        >
+          <MoreHorizontal size={15} aria-hidden="true" />
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Positioner sideOffset={6} align="end">
+            <Menu.Popup className="aq-menu-popup min-w-[200px]" data-testid="top-more-menu">
+              <Menu.Item
+                className="aq-menu-item"
+                disabled={offline}
+                aria-disabled={offline || undefined}
+                onClick={() => openModal("remote")}
+                data-testid="btn-open-remote"
+              >
+                <Smartphone size={14} aria-hidden="true" />
+                <span>{t("remote.btn")}</span>
+              </Menu.Item>
+              <Menu.Item
+                className="aq-menu-item"
+                disabled={offline}
+                aria-disabled={offline || undefined}
+                onClick={() => openErrorReport("manual")}
+                data-testid="btn-open-error-report"
+              >
+                <Bug size={14} aria-hidden="true" />
+                <span>{t("er.reportBtn")}</span>
+              </Menu.Item>
+              <Menu.Separator className="aq-menu-separator" />
+              <Menu.Item
+                className="aq-menu-item"
+                onClick={() => openModal("support")}
+                data-testid="btn-open-support"
+              >
+                <Heart size={14} aria-hidden="true" />
+                <span>{t("support.btn")}</span>
+              </Menu.Item>
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+
+      {/* F-007 / 4b #11: Vezérelt gép választó (csak gépek) + külön gomb új gép párosításához */}
+      <div className="flex items-center gap-1">
+        <label className="flex items-center gap-1" aria-label={t("ui5.targetLabel")}>
+          <Radio size={13} className="text-ink-muted shrink-0 e2-classic-long" aria-hidden="true" />
+          <select
+            className="aq-select h-[30px] max-w-[116px] text-[12px]"
+            value={activeTargetId}
+            disabled={offline && activeTargetId === "local"}
+            aria-disabled={offline && activeTargetId === "local" ? true : undefined}
+            onChange={(e) => handleTargetChange(e.target.value)}
+            aria-label={t("ui5.targetLabel")}
+            data-testid="select-target-machine"
+          >
+            <option value="local">{t("target.thisMachine")}</option>
+            {targets.map((tgt) => (
+              <option key={tgt.id} value={tgt.id}>
+                {tgt.name || tgt.id}
+              </option>
+            ))}
+          </select>
+        </label>
         <button
           type="button"
-          className="aq-btn aq-btn-ghost h-[30px] px-2"
-          onClick={() => openModal("remote")}
-          title={t("remote.btnTitle")}
-          aria-label={t("remote.btn")}
-          data-testid="btn-open-remote"
+          className="aq-btn aq-btn-ghost h-[30px] px-1.5"
+          disabled={offline}
+          aria-disabled={offline || undefined}
+          onClick={() => openModal("targetPair")}
+          title={t("target.addMachine")}
+          aria-label={t("target.addMachine")}
+          data-testid="btn-add-target"
         >
-          <Smartphone size={14} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          className="aq-btn aq-btn-ghost h-[30px] px-2"
-          onClick={() => openErrorReport("manual")}
-          title={t("er.reportBtn")}
-          aria-label={t("er.reportBtn")}
-          data-testid="btn-open-error-report"
-        >
-          <Bug size={14} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          className="aq-btn aq-btn-ghost h-[30px] px-2"
-          onClick={() => openModal("support")}
-          title={t("support.btnTitle")}
-          aria-label={t("support.btn")}
-          data-testid="btn-open-support"
-        >
-          <Heart size={14} aria-hidden="true" />
+          <Plus size={14} aria-hidden="true" />
         </button>
       </div>
 
-      {/* F-007: Vezérelt gép választó */}
-      <label className="flex items-center gap-1" aria-label={t("ui5.targetLabel")}>
-        <Radio size={13} className="text-ink-muted shrink-0 e2-classic-long" aria-hidden="true" />
-        <select
-          className="aq-select h-[30px] max-w-[116px] text-[12px]"
-          value={activeTargetId}
-          onChange={(e) => handleTargetChange(e.target.value)}
-          aria-label={t("ui5.targetLabel")}
-          data-testid="select-target-machine"
-        >
-          <option value="local">{t("target.thisMachine")}</option>
-          {targets.map((tgt) => (
-            <option key={tgt.id} value={tgt.id}>
-              {tgt.name || tgt.id}
-            </option>
-          ))}
-          <option value={ADD_TARGET_VALUE}>{t("target.addMachine")}</option>
-        </select>
-      </label>
-
       {/* F-010: Részletes élő motorjelvény */}
       <div
-        className="flex items-center gap-1.5 h-[30px] px-2.5 rounded-sm border border-border bg-surface-1 text-[12px] tabular-nums"
+        className="flex items-center gap-1.5 h-[30px] px-2 rounded-sm border border-border bg-surface-1 text-[12px] tabular-nums"
         role="status"
         aria-live="polite"
         title={statusTitle}
@@ -199,15 +226,17 @@ export function TopRightControls() {
           aria-hidden="true"
         />
         {phase === "connected" ? (
-          <Wifi size={13} className="text-ink-muted shrink-0" aria-hidden="true" />
+          <Wifi size={13} className="text-ink-muted shrink-0 e2-compact-hide" aria-hidden="true" />
         ) : (
-          <WifiOff size={13} className="text-ink-muted shrink-0" aria-hidden="true" />
+          <WifiOff size={13} className="text-ink-muted shrink-0 e2-compact-hide" aria-hidden="true" />
         )}
         <span className="font-mono text-ink whitespace-nowrap" data-testid="engine-version-text">
           {statusText}
         </span>
         {phase === "connected" && rateLabel && !isWinIdle && !isWinAnalysisOnly && !isMacProblem && (
-          <span className="text-ink-subtle font-mono whitespace-nowrap">· {rateLabel}</span>
+          <span className="text-ink-subtle font-mono whitespace-nowrap e2-compact-hide">
+            · {rateLabel}
+          </span>
         )}
       </div>
 

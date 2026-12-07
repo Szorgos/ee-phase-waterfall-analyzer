@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Check,
   Copy,
   Cpu,
   Radio,
+  RefreshCw,
   ShieldAlert,
   Sparkles,
+  WifiOff,
   Wrench,
   X,
 } from "lucide-react";
@@ -14,7 +16,9 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { openApoConfigurator } from "@/ws/nativeBridge";
-import { changeTargetAndReconnect } from "@/ws/session";
+import { changeTargetAndReconnect, reconnectEngineNow } from "@/ws/session";
+
+const OFFLINE_BANNER_DELAY_MS = 1500;
 
 function formatKhz(hz: number): string {
   const k = hz / 1000;
@@ -52,6 +56,19 @@ export function GlobalBanners() {
   const showToast = useSystemStore((s) => s.showToast);
 
   const [copiedDual, setCopiedDual] = useState(false);
+  const [showOfflineBanner, setShowOfflineBanner] = useState(false);
+
+  // 4b #3: 1,5 s késleltetés, hogy rövid újracsatlakozásnál ne villogjon, de < 3 s alatt biztosan megjelenjen
+  useEffect(() => {
+    if (phase === "connected") {
+      setShowOfflineBanner(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setShowOfflineBanner(true);
+    }, OFFLINE_BANNER_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase === "connected"]);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -113,6 +130,7 @@ export function GlobalBanners() {
     typeof window.aetherOpenApoConfigurator === "function";
 
   if (
+    !showOfflineBanner &&
     !isRemoteTarget &&
     !showFirstRunErrConsent &&
     !showPrevCrash &&
@@ -143,6 +161,32 @@ export function GlobalBanners() {
 
   return (
     <div className="flex flex-col border-b border-border" data-testid="global-banners">
+      {/* 4b #3: Motor nem elérhető (globális figyelmeztető sáv + Újrapróbálás) */}
+      {showOfflineBanner && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-danger/15 border-b border-danger/40 text-[12px]"
+          role="alert"
+          data-testid="banner-engine-offline"
+        >
+          <div className="flex items-center gap-2 text-ink min-w-0 flex-1">
+            <WifiOff size={14} className="text-danger shrink-0" aria-hidden="true" />
+            <span className="min-w-0">
+              <strong className="me-1.5">{t("engine.offline")}:</strong>
+              <span className="text-ink-muted">{t("engine.offlineTitle")}</span>
+            </span>
+          </div>
+          <button
+            type="button"
+            className="aq-btn aq-btn-primary h-[26px] text-[11px] shrink-0"
+            onClick={reconnectEngineNow}
+            data-testid="btn-engine-retry"
+          >
+            <RefreshCw size={12} aria-hidden="true" />
+            <span>{t("ui5.retry")}</span>
+          </button>
+        </div>
+      )}
+
       {/* F-011: Vezérelt távoli gép */}
       {isRemoteTarget && (
         <div
