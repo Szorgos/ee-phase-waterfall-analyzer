@@ -36,11 +36,11 @@
         "error",
         function (ev) {
           if (window.__aqUi5Mounted) return;
-          // A ../gui_i18n.js hiánya közvetlen repó-tesztnél nem végzetes (main.tsx betölti ../../gui_i18n.js-ből)
+          // A ../gui_i18n.js és ../import_parser.js hiánya közvetlen repó-tesztnél (gui5/dist/) nem végzetes (../../ fallback tölti be)
           var tgt = ev && ev.target;
           if (tgt && tgt.tagName === "SCRIPT" && typeof tgt.getAttribute === "function") {
             var src = tgt.getAttribute("src") || "";
-            if (src.indexOf("gui_i18n.js") !== -1) return;
+            if (src.indexOf("gui_i18n.js") !== -1 || src.indexOf("import_parser.js") !== -1) return;
           }
           fallbackToClassic();
         },

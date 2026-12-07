@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { Disc3, Library, Settings, SlidersHorizontal, Wrench } from "lucide-react";
+import { DiagFpsBadge } from "@/components/DiagFpsBadge";
 import { GlobalDialogs } from "@/components/dialogs/GlobalDialogs";
 import { GlobalBanners } from "@/components/GlobalBanners";
 import { PlayerBar } from "@/components/PlayerBar";
@@ -98,6 +99,7 @@ export function App() {
         <>
           <ToastHost />
           <GlobalDialogs />
+          <DiagFpsBadge />
         </>
       }
       playerBar={<PlayerBar />}
