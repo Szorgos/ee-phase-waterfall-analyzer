@@ -82,10 +82,10 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
 
       {/* Keverés / ismétlés / ürítés */}
       <div className="flex items-center justify-between gap-1.5 shrink-0">
-        <div className="flex items-center gap-1">
+        <div className="grid grid-cols-2 gap-1 flex-1 min-w-0">
           <button
             type="button"
-            className={`aq-btn h-[26px] text-[11px] ${queueShuffle ? "aq-btn-active" : ""}`}
+            className={`aq-btn h-[26px] w-full justify-center text-[11px] ${queueShuffle ? "aq-btn-active" : ""}`}
             disabled={offline}
             aria-disabled={offline || undefined}
             onClick={toggleShuffle}
@@ -96,7 +96,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
           </button>
           <button
             type="button"
-            className={`aq-btn h-[26px] text-[11px] ${queueRepeat !== "off" ? "aq-btn-active" : ""}`}
+            className={`aq-btn h-[26px] w-full justify-center text-[11px] ${queueRepeat !== "off" ? "aq-btn-active" : ""}`}
             disabled={offline}
             aria-disabled={offline || undefined}
             onClick={cycleRepeat}
@@ -130,16 +130,16 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
           <span className="font-mono text-[10px] uppercase tracking-wide text-ink-subtle">
             {t("queue.playlists")}
           </span>
-          <div className="flex flex-wrap gap-1 max-h-[68px] overflow-y-auto">
+          <div className="grid grid-cols-2 gap-1 max-h-[68px] overflow-y-auto">
             {playlists.map((pl) => (
               <button
                 key={pl.id}
                 type="button"
-                className="aq-btn h-[24px] px-2 text-[11px] rounded-full"
+                className="aq-btn h-[24px] w-full min-w-0 justify-center px-2 text-[11px] rounded-full"
                 onClick={() => queueLoadPlaylist(pl.id)}
                 title={`${pl.name}${typeof pl.count === "number" ? ` (${pl.count})` : ""}`}
               >
-                <span className="truncate max-w-[140px]">{pl.name}</span>
+                <span className="truncate">{pl.name}</span>
               </button>
             ))}
           </div>

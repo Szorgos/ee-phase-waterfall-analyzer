@@ -84,10 +84,10 @@ function ToolsStage() {
             </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.autoEqDesc")}</p>
           </div>
-          <div className="flex items-center gap-2 pt-2 border-t border-border">
+          <div className="grid gap-2 pt-2 border-t border-border">
             <button
               type="button"
-              className="aq-btn aq-btn-primary h-[30px] text-[12px]"
+              className="aq-btn aq-btn-primary h-[32px] w-full justify-center text-[12px]"
               disabled={offline}
               aria-disabled={offline || undefined}
               onClick={() => openModal("importAutoEq")}
@@ -114,10 +114,10 @@ function ToolsStage() {
             </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.roomDesc")}</p>
           </div>
-          <div className="flex items-center gap-2 pt-2 border-t border-border">
+          <div className="grid gap-2 pt-2 border-t border-border">
             <button
               type="button"
-              className="aq-btn aq-btn-primary h-[30px] text-[12px]"
+              className="aq-btn aq-btn-primary h-[32px] w-full justify-center text-[12px]"
               disabled={offline}
               aria-disabled={offline || undefined}
               onClick={() => openModal("roomCorrection")}
@@ -144,10 +144,10 @@ function ToolsStage() {
             </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.remoteDesc")}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border">
+          <div className="grid gap-2 pt-2 border-t border-border">
             <button
               type="button"
-              className="aq-btn aq-btn-primary h-[30px] text-[12px]"
+              className="aq-btn aq-btn-primary h-[32px] w-full justify-center text-[12px]"
               disabled={offline}
               aria-disabled={offline || undefined}
               onClick={() => openModal("remote")}
@@ -158,7 +158,7 @@ function ToolsStage() {
             </button>
             <button
               type="button"
-              className="aq-btn h-[30px] text-[12px]"
+              className="aq-btn h-[32px] w-full justify-center text-[12px]"
               disabled={offline}
               aria-disabled={offline || undefined}
               onClick={() => openModal("targetPair")}
@@ -188,10 +188,10 @@ function ToolsStage() {
             </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.burnInDesc")}</p>
           </div>
-          <div className="flex items-center gap-2 pt-2 border-t border-border">
+          <div className="grid gap-2 pt-2 border-t border-border">
             <button
               type="button"
-              className="aq-btn h-[30px] text-[12px]"
+              className="aq-btn h-[32px] w-full justify-center text-[12px]"
               disabled={offline}
               aria-disabled={offline || undefined}
               onClick={() => openModal("burnIn")}
@@ -221,10 +221,10 @@ function ToolsStage() {
             </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("profile.autoDesc")}</p>
           </div>
-          <div className="flex items-center gap-2 pt-2 border-t border-border">
+          <div className="grid gap-2 pt-2 border-t border-border">
             <button
               type="button"
-              className="aq-btn h-[30px] text-[12px]"
+              className="aq-btn h-[32px] w-full justify-center text-[12px]"
               disabled={offline}
               aria-disabled={offline || undefined}
               onClick={() => openModal("autoProfile")}
