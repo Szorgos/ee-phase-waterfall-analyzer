@@ -221,6 +221,8 @@ export interface PlayerLibraryState {
   playHoldVal: boolean;
   /** Léptetés utáni tartás vége (ms); lásd SKIP_HOLD_MS. */
   skipHoldUntil: number;
+  /** Léptetés közben a megállított lejátszási pozíció (mp); null, ha nincs folyamatban léptetés. */
+  mediaSwitchPos: number | null;
   volHoldUntil: number;
 
   // Sor (F-048, F-049, F-055)
@@ -362,6 +364,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
   playHoldUntil: 0,
   playHoldVal: false,
   skipHoldUntil: 0,
+  mediaSwitchPos: null,
   volHoldUntil: 0,
 
   queueRev: -1,
@@ -413,6 +416,18 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
       // „szól” állapottal. A tartás alatt más dal csak akkor jelenik meg, ha szól, nem volt már szünetelő
       // átmenet, és SKIP_CONFIRM_MS ideig változatlan; addig a régi cím és borító marad.
       const skipTransient = st.media ? skipHoldBlocks(st.media, prev, now) : false;
+      // A léptetés alatt álló csúszka akkor indul újra, ha az új dal megjelent, a tartás lejárt, vagy ugyanaz a
+      // dal indult elölről (pl. a ⏮ az elejére ugrik).
+      const switchPos = get().mediaSwitchPos;
+      if (st.media && !skipTransient && switchPos !== null) {
+        const sameTrack = mediaTrackKey(st.media) === mediaTrackKey(prev.media);
+        const restarted =
+          sameTrack && Boolean(st.media.playing) && typeof st.media.position === "number" && st.media.position + 2 < switchPos;
+        if (now >= get().skipHoldUntil || !sameTrack || restarted) {
+          set({ mediaSwitchPos: null, ...(restarted ? { skipHoldUntil: 0 } : {}) });
+          if (restarted) resetSkipHold();
+        }
+      }
       if (st.media && !skipTransient) {
         const md = st.media;
         const holdingPlay = now < prev.playHoldUntil;
@@ -740,7 +755,10 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
     const external = Boolean(md.app) && md.app !== "Aqulify";
     if ((action === "next" || action === "previous") && external && md.playing) {
       resetSkipHold();
-      set({ skipHoldUntil: Date.now() + SKIP_HOLD_MS });
+      const now = Date.now();
+      const elapsed = md.live ? 0 : Math.max(0, (now - md.positionAtMs) / 1000);
+      const pos = md.duration > 0 ? Math.min(md.duration, md.position + elapsed) : md.position + elapsed;
+      set({ skipHoldUntil: now + SKIP_HOLD_MS, mediaSwitchPos: pos });
     }
   },
 

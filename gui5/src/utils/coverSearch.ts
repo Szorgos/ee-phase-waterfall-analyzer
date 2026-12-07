@@ -11,7 +11,7 @@
 import { useSyncExternalStore } from "react";
 
 const STORAGE_ENABLED = "aq_cover_online";
-const STORAGE_CACHE = "aq_cover_cache_v4";
+const STORAGE_CACHE = "aq_cover_cache_v5"; // v5: több előadós cím (a v4 hiányai újra keresendők)
 
 /** Kiadásváltozatot jelölő szavak (a felvétel ugyanaz, csak más kiadás). */
 const EDITION_WORDS =
@@ -369,9 +369,19 @@ export function cleanChannel(s: string): string {
 }
 
 /**
- * Album nélküli forrásnál (pl. böngészőben szóló videó) a számcím-kereséshez legfeljebb két előadó–cím pár:
+ * Több előadós név első előadója („Shakira, Burna Boy” / „A & B” / „A x B” → „Shakira” / „A”), vagy üres, ha a
+ * név egyetlen előadó. Zenekarnévnél („Earth, Wind & Fire”) is bont, ezért csak a teljes név utáni tartalék.
+ */
+export function firstArtist(s: string): string {
+  const parts = s.split(/\s*,\s*|\s+(?:&|\+|x|×|and|vs\.?)\s+/i).map((p) => p.trim());
+  return parts.length > 1 && (parts[0]?.length ?? 0) >= 2 ? parts[0]! : "";
+}
+
+/**
+ * Album nélküli forrásnál (pl. böngészőben szóló videó) a számcím-kereséshez legfeljebb három előadó–cím pár:
  *  1. ha a címben „Előadó - Dal” elválasztó van, annak két oldala;
- *  2. a (megtisztított) csatorna- vagy előadónév a teljes címmel.
+ *  2. ha ott több előadó áll („A, B - Dal”), az első előadó a dallal;
+ *  3. a (megtisztított) csatorna- vagy előadónév a teljes címmel.
  * Az előadó egyezését a találatnál továbbra is ellenőrizzük, így nem zenei videóhoz nem kerül borító.
  */
 export function recordingCandidates(artist: string, title: string): Array<{ artist: string; title: string }> {
@@ -386,9 +396,13 @@ export function recordingCandidates(artist: string, title: string): Array<{ arti
   // A bontás a már tisztított címen fut, így a „Dal - 2009 Remaster” nem ad hamis előadó–cím párt.
   title = cleanTitle(title);
   const m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(title);
-  if (m) add(m[1]!, m[2]!);
+  if (m) {
+    add(m[1]!, m[2]!);
+    const first = firstArtist(stripFeaturing(m[1]!));
+    if (first) add(first, m[2]!);
+  }
   add(cleanChannel(artist) || artist, title);
-  return out.slice(0, 2);
+  return out.slice(0, 3);
 }
 
 export interface CoverQuery {

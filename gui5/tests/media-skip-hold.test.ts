@@ -30,7 +30,7 @@ describe("léptetés utáni tartás (külső lejátszó)", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-07T12:00:00Z"));
     sentMessages.length = 0;
-    usePlayerStore.setState({ skipHoldUntil: 0, playHoldUntil: 0, mediaArtUrl: null });
+    usePlayerStore.setState({ skipHoldUntil: 0, mediaSwitchPos: null, playHoldUntil: 0, mediaArtUrl: null });
     status(SONG_A);
   });
   afterEach(() => vi.useRealTimers());
@@ -95,6 +95,44 @@ describe("léptetés utáni tartás (külső lejátszó)", () => {
     expect(usePlayerStore.getState().skipHoldUntil).toBe(0);
     status(OTHER_TAB);
     expect(title()).toBe("Másik lap");
+  });
+
+  it("léptetés közben a csúszka áll, az új dal megjelenésekor újraindul", () => {
+    status({ ...SONG_A, position: 30, duration: 200 });
+    vi.advanceTimersByTime(2000);
+    usePlayerStore.getState().mediaAction("next");
+    expect(usePlayerStore.getState().mediaSwitchPos).toBeCloseTo(32, 1);
+
+    // a régi dal még „szól” jelzéssel jön (tovább számolt pozícióval): a csúszka ettől nem indul újra
+    vi.advanceTimersByTime(800);
+    status({ ...SONG_A, position: 33, duration: 200 });
+    expect(usePlayerStore.getState().mediaSwitchPos).toBeCloseTo(32, 1);
+    status(OTHER_TAB);
+    expect(usePlayerStore.getState().mediaSwitchPos).toBeCloseTo(32, 1);
+
+    status({ ...SONG_B, position: 0.5, duration: 180 });
+    vi.advanceTimersByTime(SKIP_CONFIRM_MS);
+    status({ ...SONG_B, position: 1.4, duration: 180 });
+    expect(title()).toBe("Dal B");
+    expect(usePlayerStore.getState().mediaSwitchPos).toBeNull();
+    expect(usePlayerStore.getState().media.position).toBe(1.4);
+  });
+
+  it("ha a ⏮ ugyanazt a dalt indítja elölről, a csúszka azonnal újraindul", () => {
+    status({ ...SONG_A, position: 30, duration: 200 });
+    usePlayerStore.getState().mediaAction("previous");
+    status({ ...SONG_A, position: 0.3, duration: 200 });
+    expect(usePlayerStore.getState().mediaSwitchPos).toBeNull();
+    expect(usePlayerStore.getState().skipHoldUntil).toBe(0);
+    expect(usePlayerStore.getState().media.position).toBe(0.3);
+  });
+
+  it("a tartás lejártakor a csúszka is újraindul", () => {
+    status({ ...SONG_A, position: 30, duration: 200 });
+    usePlayerStore.getState().mediaAction("next");
+    vi.advanceTimersByTime(SKIP_HOLD_MS + 1);
+    status({ ...SONG_A, position: 38, duration: 200 });
+    expect(usePlayerStore.getState().mediaSwitchPos).toBeNull();
   });
 
   it("a beépített lejátszónál nincs tartás", () => {

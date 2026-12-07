@@ -66,6 +66,7 @@ export function PlayerBar() {
   const queueCount = usePlayerStore((s) => s.queueCount);
   const queueIndex = usePlayerStore((s) => s.queueIndex);
   const queuePanelInSound = usePlayerStore((s) => s.queuePanelInSound);
+  const mediaSwitchPos = usePlayerStore((s) => s.mediaSwitchPos);
 
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const mediaAction = usePlayerStore((s) => s.mediaAction);
@@ -122,7 +123,8 @@ export function PlayerBar() {
 
   const artSrc = mediaArtUrl || (media.artId ? artCache[media.artId] : null);
   const fmtBadge = media.live ? "LIVE" : formatMediaFmt(media.fmt);
-  const shownPos = seekingPos !== null ? seekingPos : displayPos;
+  // Léptetés közben (amíg az új dal el nem indul) a csúszka és a számláló áll.
+  const shownPos = seekingPos !== null ? seekingPos : mediaSwitchPos !== null ? mediaSwitchPos : displayPos;
 
   const handleQueueClick = () => {
     if (activeView === "sound") {

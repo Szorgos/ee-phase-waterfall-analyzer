@@ -5,6 +5,7 @@ import {
   cleanAlbum,
   cleanTitle,
   COVER_SMALL_PX,
+  firstArtist,
   recordingCandidates,
   stripFeaturing,
   coverKey,
@@ -61,6 +62,22 @@ describe("online borítókeresés – videós (album nélküli) források", () =
     ]);
     expect(recordingCandidates("Daft Punk - Topic", "One More Time")).toEqual([
       { artist: "Daft Punk", title: "One More Time" },
+    ]);
+  });
+
+  it("több előadós név első előadója; egyetlen előadónál üres", () => {
+    expect(firstArtist("Shakira, Burna Boy")).toBe("Shakira");
+    expect(firstArtist("Calvin Harris & Dua Lipa")).toBe("Calvin Harris");
+    expect(firstArtist("Shakira x Burna Boy")).toBe("Shakira");
+    expect(firstArtist("Daft Punk")).toBe("");
+    expect(firstArtist("Earth, Wind & Fire")).toBe("Earth"); // ezért csak a teljes név utáni tartalék
+  });
+
+  it("„A, B - Dal” címnél a teljes név után az első előadóval is próbál, végül a csatornanévvel", () => {
+    expect(recordingCandidates("shakiraVEVO", "Shakira, Burna Boy - Dai Dai (Official Video)")).toEqual([
+      { artist: "Shakira, Burna Boy", title: "Dai Dai" },
+      { artist: "Shakira", title: "Dai Dai" },
+      { artist: "shakira", title: "Shakira, Burna Boy - Dai Dai" },
     ]);
   });
 
@@ -171,7 +188,7 @@ describe("online borítókeresés – folyamat (hálózat és kép helyettesítv
     const calls = fetchMock.mock.calls.length;
     expect(await searchCover(q)).toBeNull();
     expect(fetchMock.mock.calls.length).toBe(calls);
-    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v4") || "{}")[coverKey(q)].u).toBe("");
+    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v5") || "{}")[coverKey(q)].u).toBe("");
   });
 
   it("hálózati hibánál null, és nem tárolja hiányként (később újrapróbálja)", async () => {
@@ -180,7 +197,7 @@ describe("online borítókeresés – folyamat (hálózat és kép helyettesítv
     });
     const q = { artist: "Teszt Előadó", album: "Negyedik", title: "" };
     expect(await searchCover(q)).toBeNull();
-    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v4") || "{}")[coverKey(q)]).toBeUndefined();
+    expect(JSON.parse(localStorage.getItem("aq_cover_cache_v5") || "{}")[coverKey(q)]).toBeUndefined();
   });
 
   it("videónál előbb a címből bontott előadóval keres, és ha az nem ad találatot, a csatornanévvel", async () => {
@@ -208,6 +225,43 @@ describe("online borítókeresés – folyamat (hálózat és kép helyettesítv
     const url = await searchCover({ artist: "DaftPunkVEVO", album: "", title: "Daft Punk - One More Time (Official Video)" });
     expect(url).toBe("https://coverartarchive.org/release-group/rg-yt/front-1200");
     expect(fetchMock.mock.calls.length).toBe(2);
+  }, 10000);
+
+  it("több előadós videócímnél az első előadóval is keres („Shakira, Burna Boy - Dai Dai”)", async () => {
+    const queries: string[] = [];
+    fetchMock.mockImplementation(async (url: string) => {
+      const u = decodeURIComponent(url);
+      queries.push(u);
+      if (u.includes('recording:"Dai Dai" AND artist:"Shakira"')) {
+        return new Response(
+          JSON.stringify({
+            recordings: [
+              {
+                score: 100,
+                "artist-credit": [{ name: "Shakira", joinphrase: " x " }, { name: "Burna Boy" }],
+                releases: [
+                  {
+                    status: "Official",
+                    "release-group": { id: "rg-comp", "primary-type": "Album", "secondary-types": ["Compilation"] },
+                  },
+                  { status: "Official", date: "2026-05-14", "release-group": { id: "rg-single", "primary-type": "Single" } },
+                ],
+              },
+            ],
+          }),
+        );
+      }
+      return new Response(JSON.stringify({ recordings: [] }));
+    });
+    loadable.add("https://coverartarchive.org/release-group/rg-single/front-1200");
+    const url = await searchCover({
+      artist: "shakiraVEVO",
+      album: "",
+      title: "Shakira, Burna Boy - Dai Dai (Official Video)",
+    });
+    expect(url).toBe("https://coverartarchive.org/release-group/rg-single/front-1200");
+    expect(queries[0]).toContain('recording:"Dai Dai" AND artist:"Shakira, Burna Boy"');
+    expect(queries[1]).toContain('recording:"Dai Dai" AND artist:"Shakira"');
   }, 10000);
 
   it("előadó nélkül nem kérdez", async () => {
