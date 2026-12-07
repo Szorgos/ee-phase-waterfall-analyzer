@@ -649,7 +649,11 @@ export function WaterfallCanvas() {
             : (f: number) => freqScreenX(f, g.w, g.h, g.edgeY);
           const xl = xOf(bandFreq(eng.fsRange.lo));
           const xh = xOf(bandFreq(eng.fsRange.hi));
-          rangeBarRef.current.style.transform = `translateX(${xl.toFixed(1)}px) scaleX(${Math.max(1, xh - xl).toFixed(1)})`;
+          // A sáv alapja a teljes skálaszélesség, ezt nyújtjuk a [xl, xh] szakaszra. Egy 1 px-es alapot nem lehet
+          // nyújtani: Windowson 125/150%-os nagyításnál a böngésző az 1 px-t egész eszközképpontra kerekíti, és a
+          // nyújtás ezt a hibát felnagyítja (125%-on a sáv a valódi hossz ~80%-áig ért).
+          const span = Math.max(1, xh - xl) / Math.max(1, g.w);
+          rangeBarRef.current.style.transform = `translateX(${xl.toFixed(2)}px) scaleX(${span.toFixed(5)})`;
           markLoRef.current.style.transform = `translateX(${Math.round(xl)}px)`;
           markHiRef.current.style.transform = `translateX(${Math.round(xh)}px)`;
         }
@@ -1272,7 +1276,7 @@ export function WaterfallCanvas() {
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[30px]">
             <div
               ref={rangeBarRef}
-              className="hidden absolute top-[8px] left-0 h-[3px] w-[1px] origin-left bg-accent/80"
+              className="hidden absolute top-[8px] left-0 h-[3px] w-full origin-left bg-accent/80"
             />
             <div
               ref={markLoRef}
