@@ -411,6 +411,7 @@
 [data-btn="metal"] .aq-seg > button,
 [data-btn="metal"] .e2-tab,
 [data-btn="metal"] .aq-led-switch {
+  position: relative;
   border-radius: var(--r-metal);
   border-color: var(--metal-edge);
   background-image:
@@ -454,7 +455,7 @@
     0 4px 15px -1px color-mix(in srgb, var(--accent) 85%, transparent);
 }
 
-/* Kiválasztott / bekapcsolt: a billentyű félig benn marad, a sarkában LED világít */
+/* Kiválasztott / bekapcsolt: a billentyű félig benn marad, a LED a felirat előtt világít */
 [data-btn="metal"] .aq-seg > button:is([aria-pressed="true"], [aria-selected="true"], [data-active="true"]),
 [data-btn="metal"] .e2-tab[aria-selected="true"],
 [data-btn="metal"] .aq-btn:is(.aq-btn-active, [aria-pressed="true"]):not(.aq-btn-ghost, .aq-btn-primary),
@@ -474,8 +475,9 @@
 [data-btn="metal"] .aq-btn:is(.aq-btn-active, [aria-pressed="true"]):not(.aq-btn-ghost, .aq-btn-primary)::after {
   content: "";
   position: absolute;
-  top: 4px;
-  inset-inline-start: 4px;
+  top: 50%;
+  inset-inline-start: 8px;
+  transform: translateY(-50%);
   width: 5px;
   height: 5px;
   border-radius: 999px;
@@ -517,9 +519,31 @@
   transform: translateY(1px) scale(0.965);
 }
 
-/* A LED-nek hely kell a sarokban; minden szegmens egyformán kapja, így választáskor nem ugrik */
-[data-btn="metal"] .aq-seg > button { padding-inline: 12px; }
-[data-btn="metal"] .e2-tab[aria-selected="true"]::after { top: 3px; }
+/* A LED-nek mindig van helye a felirat előtt, így kiválasztáskor nem ugrik el a szöveg */
+[data-btn="metal"] .aq-seg > button { padding-inline: 20px 11px; }
+[data-btn="metal"] .e2-tab { padding-inline: 20px 10px; }
+[data-btn="metal"] .aq-btn:is(.aq-btn-active, [aria-pressed]):not(
+  .aq-btn-ghost,
+  .aq-btn-primary,
+  [data-testid^="cover-quick-mod-"],
+  [data-testid^="btn-toggle-"],
+  [data-testid="btn-eq-autofit"],
+  [data-testid="btn-eq-split"],
+  [data-testid^="btn-cf-preset-"],
+  [data-testid^="btn-mono-preset-"]
+) {
+  padding-inline-start: 20px;
+}
+
+/* Keskenyebb ablakokban tömörebb fül-margó, hogy a fülek ne törjenek sorba és ne vágódjanak le */
+@media (max-width: 1460px) {
+  [data-btn="metal"] .e2-tab { padding-inline: 19px 8px; }
+  [data-btn="metal"] .e2-tab[aria-selected="true"]::after { inset-inline-start: 7px; }
+}
+
+@media (max-width: 900px) {
+  [data-btn="metal"] .e2-tab { padding-inline: 18px 7px; }
+}
 
 [data-btn="metal"] .aq-seg { border-radius: calc(var(--r-metal) + 2px); gap: 3px; }
 [data-btn="metal"] .aq-led-switch { border-radius: calc(var(--r-metal) - 1px); }
