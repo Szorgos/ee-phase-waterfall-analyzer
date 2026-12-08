@@ -70,7 +70,7 @@
   "imp.title": "AutoEq & Importator de Profiluri",
   "imp.badge": "GitHub Oficial AutoEq și Profiluri Manuale",
   "imp.tabOnline": "Căutare Căști AutoEq (8.850+ modele)",
-  "imp.tabManual": "Import Manual Fișier / Text (Squiglink, REW, APO)",
+  "imp.tabManual": "Import Manual Fișier / Text (Squiglink, APO)",
   "imp.searchPh": "Introdu modelul (ex: HD 600, Sundara, Chu, XM4, DT 770, Zero:RED)...",
   "imp.srcAll": "Toate sursele",
   "imp.srcSquig": "Squiglink (Crinacle / Recenzori)",
@@ -213,7 +213,7 @@
   "preamp.file": "Din fișier ({v} dB)",
   "preamp.guard": "Auto-Guard ({v} dB)",
   "preamp.cleanSignal": "Semnal curat: atenuarea automată a preamplificării este oprită.",
-  "fmt.param": "EQ Parametric (AutoEq / Equalizer APO / REW) – filtre: {n}",
+  "fmt.param": "EQ Parametric (AutoEq / Equalizer APO) – filtre: {n}",
   "fmt.preamp": ", preamp {v} dB",
   "fmt.skipped": " – {n} linii ignorate ({reason})",
   "fmt.noneApplicable": "Niciun filtru aplicabil – linii ignorate: {n} ({reason})",
@@ -1714,7 +1714,7 @@
   "tgt.alignLabel": "Alinierea nivelului la import",
   "tgt.align1k": "0 dB la 1 kHz",
   "tgt.alignBand": "media 200 Hz – 4 kHz la 0 dB",
-  "tgt.importFormats": "CSV AutoEq, text „Hz dB” pe două coloane, house curve REW (.txt) sau curbă țintă Aqulify (.json)",
+  "tgt.importFormats": "CSV AutoEq, text „Hz dB” pe două coloane, house curve (.txt) sau curbă țintă Aqulify (.json)",
   "tgt.libNewer": "Biblioteca de curbe țintă a fost salvată de o versiune mai nouă de Aqulify. Această versiune o poate doar citi; salvarea este dezactivată.",
   "tgt.libCorrupt": "Biblioteca de curbe țintă nu poate fi citită. Salvarea este dezactivată ca să nu se piardă conținutul.",
   "tgt.libUnavailable": "Stocarea locală nu este disponibilă: curbele țintă nu pot fi încărcate și nici salvate.",
@@ -1789,5 +1789,5 @@
   "tgt.originLib": "din biblioteca mea",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

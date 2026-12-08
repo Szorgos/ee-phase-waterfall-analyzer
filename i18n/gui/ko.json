@@ -248,7 +248,7 @@
   "cf.bauer": "Bauer bs2b (700 Hz / 4.5 dB)",
   "cf.meier": "Jan Meier (650 Hz / 9.5 dB)",
   "cf.studio": "니어필드 스튜디오 (600 Hz / 3.5 dB)",
-  "fmt.param": "파라메트릭 EQ (AutoEq / Equalizer APO / REW): {n}개 필터",
+  "fmt.param": "파라메트릭 EQ (AutoEq / Equalizer APO): {n}개 필터",
   "fmt.preamp": ", 프리앰프 {v} dB",
   "fmt.skipped": " – 건너뛴 행: {n}개 ({reason})",
   "fmt.noneApplicable": "적용 가능한 필터 없음 – 건너뛴 행: {n}개 ({reason})",
@@ -643,7 +643,7 @@
   "imp.title": "AutoEq 및 프로필 가져오기",
   "imp.badge": "공식 AutoEq GitHub 및 수동 프로필",
   "imp.tabOnline": "AutoEq 헤드폰 검색 (8,850개 이상 모델)",
-  "imp.tabManual": "수동 파일 / 텍스트 가져오기 (Squiglink, REW, APO)",
+  "imp.tabManual": "수동 파일 / 텍스트 가져오기 (Squiglink, APO)",
   "imp.loading": "GitHub에서 8,850개 이상의 모델 로드 중...",
   "imp.dbCount": "실제 데이터베이스: {n}개 장치 사용 가능",
   "imp.searchPh": "모델 입력 (예: HD 600, Sundara, Chu, XM4, DT 770, Zero:RED)...",
@@ -1714,7 +1714,7 @@
   "tgt.alignLabel": "가져올 때 레벨 맞춤",
   "tgt.align1k": "1 kHz에서 0 dB",
   "tgt.alignBand": "200 Hz – 4 kHz 평균 0 dB",
-  "tgt.importFormats": "AutoEq CSV, 2열 \"Hz dB\" 텍스트, REW house curve(.txt) 또는 Aqulify 타깃 커브(.json)",
+  "tgt.importFormats": "AutoEq CSV, 2열 \"Hz dB\" 텍스트, house curve(.txt) 또는 Aqulify 타깃 커브(.json)",
   "tgt.libNewer": "타깃 커브 라이브러리가 더 새로운 Aqulify 버전으로 저장되었습니다. 이 버전에서는 읽기만 가능하며 저장은 꺼져 있습니다.",
   "tgt.libCorrupt": "타깃 커브 라이브러리를 읽을 수 없습니다. 내용을 잃지 않도록 저장이 꺼져 있습니다.",
   "tgt.libUnavailable": "로컬 저장소를 사용할 수 없습니다. 타깃 커브를 불러오거나 저장할 수 없습니다.",
@@ -1789,5 +1789,5 @@
   "tgt.originLib": "내 라이브러리에서",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

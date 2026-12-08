@@ -70,7 +70,7 @@
   "imp.title": "Importateur AutoEq et profils",
   "imp.badge": "GitHub officiel d'AutoEq et profils manuels",
   "imp.tabOnline": "Recherche de casque AutoEq (+8 850 modèles)",
-  "imp.tabManual": "Importation manuelle fichier / texte (Squiglink, REW, APO)",
+  "imp.tabManual": "Importation manuelle fichier / texte (Squiglink, APO)",
   "imp.searchPh": "Tapez le modèle (ex. HD 600, Sundara, Chu, XM4, DT 770, Zero:RED)...",
   "imp.srcAll": "Toutes les sources",
   "imp.srcSquig": "Squiglink (Crinacle / testeurs)",
@@ -213,7 +213,7 @@
   "preamp.file": "Fichier ({v} dB)",
   "preamp.guard": "Auto-Guard ({v} dB)",
   "preamp.cleanSignal": "0,0 dB (signal propre)",
-  "fmt.param": "EQ paramétrique (AutoEq / Equalizer APO / REW) – filtres : {n}",
+  "fmt.param": "EQ paramétrique (AutoEq / Equalizer APO) – filtres : {n}",
   "fmt.preamp": ", préampli {v} dB",
   "fmt.skipped": " – lignes ignorées : {n} ({reason})",
   "fmt.noneApplicable": "Aucun filtre applicable – lignes ignorées : {n} ({reason})",
@@ -1714,7 +1714,7 @@
   "tgt.alignLabel": "Alignement de niveau à l’import",
   "tgt.align1k": "0 dB à 1 kHz",
   "tgt.alignBand": "moyenne 200 Hz – 4 kHz à 0 dB",
-  "tgt.importFormats": "CSV AutoEq, texte « Hz dB » à deux colonnes, house curve REW (.txt) ou courbe cible Aqulify (.json)",
+  "tgt.importFormats": "CSV AutoEq, texte « Hz dB » à deux colonnes, house curve (.txt) ou courbe cible Aqulify (.json)",
   "tgt.libNewer": "La bibliothèque de courbes cibles a été enregistrée par une version plus récente d’Aqulify. Cette version peut seulement la lire ; l’enregistrement est désactivé.",
   "tgt.libCorrupt": "La bibliothèque de courbes cibles est illisible. L’enregistrement est désactivé pour ne pas perdre son contenu.",
   "tgt.libUnavailable": "Le stockage local n’est pas disponible : les courbes cibles ne peuvent être ni chargées ni enregistrées.",
@@ -1789,5 +1789,5 @@
   "tgt.originLib": "de ma bibliothèque",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

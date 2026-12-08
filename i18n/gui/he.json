@@ -248,7 +248,7 @@
   "cf.bauer": "Bauer bs2b (700 הרץ / 4.5 dB)",
   "cf.meier": "Jan Meier (650 הרץ / 9.5 dB)",
   "cf.studio": "אולפן שדה-קרוב (600 הרץ / 3.5 dB)",
-  "fmt.param": "EQ פרמטרי (AutoEq / Equalizer APO / REW): {n} מסננים",
+  "fmt.param": "EQ פרמטרי (AutoEq / Equalizer APO): {n} מסננים",
   "fmt.preamp": ", קדם-מגבר {v} dB",
   "fmt.skipped": " – {n} שורות דולגו ({reason})",
   "fmt.noneApplicable": "אין מסננים ישימים – {n} שורות דולגו ({reason})",
@@ -643,7 +643,7 @@
   "imp.title": "יבואן פרופילים ו-AutoEq",
   "imp.badge": "פרופילי GitHub רשמיים של AutoEq ופרופילים ידניים",
   "imp.tabOnline": "חיפוש אוזניות ב-AutoEq (מעל 8,850 דגמים)",
-  "imp.tabManual": "ייבוא ידני מקובץ / טקסט (Squiglink, REW, APO)",
+  "imp.tabManual": "ייבוא ידני מקובץ / טקסט (Squiglink, APO)",
   "imp.loading": "טוען מעל 8,850 דגמים מ-GitHub...",
   "imp.dbCount": "מאגר נתונים ממשי: {n} התקנים זמינים",
   "imp.searchPh": "הקלד דגם (למשל HD 600, Sundara, Chu, XM4, DT 770, Zero:RED)...",
@@ -1714,7 +1714,7 @@
   "tgt.alignLabel": "יישור רמה בייבוא",
   "tgt.align1k": "‎0 dB ב־1 kHz",
   "tgt.alignBand": "ממוצע 200 Hz – 4 kHz ב־0 dB",
-  "tgt.importFormats": "‏CSV של AutoEq, טקסט „Hz dB” בשתי עמודות, house curve של REW‏ (.txt) או עקומת יעד של Aqulify‏ (.json)",
+  "tgt.importFormats": "‏CSV של AutoEq, טקסט „Hz dB” בשתי עמודות, house curve (.txt) או עקומת יעד של Aqulify‏ (.json)",
   "tgt.libNewer": "ספריית עקומות היעד נשמרה בגרסה חדשה יותר של Aqulify. גרסה זו יכולה רק לקרוא אותה; השמירה מושבתת.",
   "tgt.libCorrupt": "לא ניתן לקרוא את ספריית עקומות היעד. השמירה מושבתת כדי שתוכנה לא יאבד.",
   "tgt.libUnavailable": "האחסון המקומי אינו זמין: לא ניתן לטעון או לשמור עקומות יעד.",
@@ -1789,5 +1789,5 @@
   "tgt.originLib": "מהספרייה שלי",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

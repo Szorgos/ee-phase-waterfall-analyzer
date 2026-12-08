@@ -240,7 +240,7 @@
   "fmt.graphic": "EqualizerAPO GraphicEQ – неможливо імпортувати (лише параметричні рядки Filter)",
   "fmt.noFilter": "Не містить параметричних рядків Filter – неможливо імпортувати",
   "fmt.noneApplicable": "Немає придатного фільтра – пропущено рядків: {n} ({reason})",
-  "fmt.param": "Параметричний EQ (AutoEq / Equalizer APO / REW): {n} фільтрів",
+  "fmt.param": "Параметричний EQ (AutoEq / Equalizer APO): {n} фільтрів",
   "fmt.preamp": ", передпідсилення {v} dB",
   "fmt.skipped": " – пропущено рядків: {n} ({reason})",
   "lim.armKeep": "{state} ({ceil} dB, {os}; немає негативного preamp, стан не змінено)",
@@ -643,7 +643,7 @@
   "imp.title": "AutoEq та імпортер профілів",
   "imp.badge": "Офіційний AutoEq GitHub та власні профілі",
   "imp.tabOnline": "AutoEq пошук навушників (понад 8 850 моделей)",
-  "imp.tabManual": "Ручний імпорт файлу / тексту (Squiglink, REW, APO)",
+  "imp.tabManual": "Ручний імпорт файлу / тексту (Squiglink, APO)",
   "imp.searchPh": "Введіть модель (наприклад, HD 600, Sundara, Chu, XM4, DT 770, Zero:RED)...",
   "imp.srcAll": "Усі джерела",
   "imp.srcSquig": "Squiglink (Crinacle / рецензенти)",
@@ -1714,7 +1714,7 @@
   "tgt.alignLabel": "Вирівнювання рівня під час імпорту",
   "tgt.align1k": "0 дБ на 1 кГц",
   "tgt.alignBand": "середнє 200 Гц – 4 кГц = 0 дБ",
-  "tgt.importFormats": "CSV з AutoEq, текст «Hz dB» у два стовпці, house curve з REW (.txt) або цільова крива Aqulify (.json)",
+  "tgt.importFormats": "CSV з AutoEq, текст «Hz dB» у два стовпці, house curve (.txt) або цільова крива Aqulify (.json)",
   "tgt.libNewer": "Бібліотеку цільових кривих збережено новішою версією Aqulify. Ця версія може лише читати її; збереження вимкнено.",
   "tgt.libCorrupt": "Не вдається прочитати бібліотеку цільових кривих. Збереження вимкнено, щоб її вміст не втратився.",
   "tgt.libUnavailable": "Локальне сховище недоступне: цільові криві не можна завантажити чи зберегти.",
@@ -1789,5 +1789,5 @@
   "tgt.originLib": "з моєї бібліотеки",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

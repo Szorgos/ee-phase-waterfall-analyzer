@@ -2,7 +2,7 @@
  * Fejhallgató / IEM célgörbe-számoló (felület nélkül).
  *
  * - Elemzők: AutoEq `results` CSV (`raw` oszlop), AutoEq célgörbe-CSV (`frequency,raw`), általános 2 oszlopos
- *   `Hz dB` szöveg (pl. Squiglink `L.txt` / `R.txt`, REW-export). Hibás bemenetre `FrParseError`-t dob.
+ *   `Hz dB` szöveg (pl. Squiglink `L.txt` / `R.txt`, mérőprogram szöveges exportja). Hibás bemenetre `FrParseError`-t dob.
  * - Log-rács 20 Hz – 20 kHz, interpoláció log-f szerint, változó szélességű (oktávtört) simítás.
  * - Összetett cél: alapgörbe (vagy lapos) + dőlés (dB/okt, f_ref = 1 kHz) + mély- és magaspolc. A polcok az EQ saját
  *   szűrőmodelljével (`eqMath.ts`, APO DR mód) számolódnak, ugyanazon a mintavételi frekvencián.
@@ -131,7 +131,7 @@ export function parseAutoEqCsv(text: string): FrCurve {
 }
 
 /**
- * Általános 2 (vagy több) oszlopos `Hz dB [fázis …]` szöveg: Squiglink `L.txt` / `R.txt`, REW-export.
+ * Általános 2 (vagy több) oszlopos `Hz dB [fázis …]` szöveg: Squiglink `L.txt` / `R.txt`, mérőprogram szöveges exportja.
  * Elválasztó: szóköz, tabulátor, vessző vagy pontosvessző. Ha az elválasztó tabulátor vagy pontosvessző, a tizedesvessző
  * is elfogadott. A `*`, `#`, `//`, `;` kezdetű sorok megjegyzések; az első adatsor előtti nem numerikus sorok
  * (fejléc) kimaradnak. Az első adatsor után a nem numerikus sor hiba.

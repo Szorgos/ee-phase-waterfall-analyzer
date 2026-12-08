@@ -70,7 +70,7 @@
   "imp.title": "AutoEq 与配置导入器",
   "imp.badge": "官方 AutoEq GitHub 与手动配置",
   "imp.tabOnline": "AutoEq 耳机搜索（8,850+ 款型号）",
-  "imp.tabManual": "手动文件 / 文本导入（Squiglink、REW、APO）",
+  "imp.tabManual": "手动文件 / 文本导入（Squiglink、APO）",
   "imp.searchPh": "输入型号（例如 HD 600、Sundara、Chu、XM4、DT 770、Zero:RED）...",
   "imp.srcAll": "所有来源",
   "imp.srcSquig": "Squiglink（Crinacle / 评测者）",
@@ -213,7 +213,7 @@
   "preamp.file": "来自文件（{v} dB）",
   "preamp.guard": "Auto-Guard（{v} dB）",
   "preamp.cleanSignal": "0.0 dB（纯净信号）",
-  "fmt.param": "参数均衡器（AutoEq / Equalizer APO / REW）– 滤波器：{n}",
+  "fmt.param": "参数均衡器（AutoEq / Equalizer APO）– 滤波器：{n}",
   "fmt.preamp": "，前级增益 {v} dB",
   "fmt.skipped": " – 已跳过行：{n}（{reason}）",
   "fmt.noneApplicable": "无适用滤波器 – 已跳过行：{n}（{reason}）",
@@ -1714,7 +1714,7 @@
   "tgt.alignLabel": "导入时的电平对齐",
   "tgt.align1k": "1 kHz 处为 0 dB",
   "tgt.alignBand": "200 Hz – 4 kHz 平均为 0 dB",
-  "tgt.importFormats": "AutoEq CSV、两列“Hz dB”文本、REW house curve（.txt）或 Aqulify 目标曲线（.json）",
+  "tgt.importFormats": "AutoEq CSV、两列“Hz dB”文本、house curve（.txt）或 Aqulify 目标曲线（.json）",
   "tgt.libNewer": "目标曲线库由较新版本的 Aqulify 保存。此版本只能读取，保存已停用。",
   "tgt.libCorrupt": "无法读取目标曲线库。为避免丢失内容，保存已停用。",
   "tgt.libUnavailable": "本地存储不可用：无法载入或保存目标曲线。",
@@ -1789,5 +1789,5 @@
   "tgt.originLib": "来自我的曲线库",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

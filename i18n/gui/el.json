@@ -70,7 +70,7 @@
   "imp.title": "Εισαγωγή AutoEq & Προφίλ",
   "imp.badge": "Επίσημο GitHub AutoEq & Χειροκίνητα Προφίλ",
   "imp.tabOnline": "Αναζήτηση Ακουστικών AutoEq (8.850+ μοντέλα)",
-  "imp.tabManual": "Χειροκίνητη Εισαγωγή Αρχείου / Κειμένου (Squiglink, REW, APO)",
+  "imp.tabManual": "Χειροκίνητη Εισαγωγή Αρχείου / Κειμένου (Squiglink, APO)",
   "imp.searchPh": "Πληκτρολογήστε το μοντέλο (π.χ. HD 600, Sundara, Chu, XM4, DT 770, Zero:RED)...",
   "imp.srcAll": "Όλες οι πηγές",
   "imp.srcSquig": "Squiglink (Crinacle / Αξιολογητές)",
@@ -213,7 +213,7 @@
   "preamp.file": "Από αρχείο ({v} dB)",
   "preamp.guard": "Auto-Guard ({v} dB)",
   "preamp.cleanSignal": "Καθαρό σήμα: η αυτόματη μείωση προενίσχυσης είναι απενεργοποιημένη.",
-  "fmt.param": "Παραμετρικό EQ (AutoEq / Equalizer APO / REW) – φίλτρα: {n}",
+  "fmt.param": "Παραμετρικό EQ (AutoEq / Equalizer APO) – φίλτρα: {n}",
   "fmt.preamp": ", προενίσχυση {v} dB",
   "fmt.skipped": " – {n} γραμμές παραλείφθηκαν ({reason})",
   "fmt.noneApplicable": "Κανένα εφαρμόσιμο φίλτρο – παραλείφθηκαν: {n} ({reason})",
@@ -1714,7 +1714,7 @@
   "tgt.alignLabel": "Ευθυγράμμιση στάθμης κατά την εισαγωγή",
   "tgt.align1k": "0 dB στο 1 kHz",
   "tgt.alignBand": "μέσος όρος 200 Hz – 4 kHz στα 0 dB",
-  "tgt.importFormats": "CSV του AutoEq, κείμενο «Hz dB» δύο στηλών, house curve του REW (.txt) ή καμπύλη-στόχος Aqulify (.json)",
+  "tgt.importFormats": "CSV του AutoEq, κείμενο «Hz dB» δύο στηλών, house curve (.txt) ή καμπύλη-στόχος Aqulify (.json)",
   "tgt.libNewer": "Η βιβλιοθήκη καμπυλών-στόχων αποθηκεύτηκε από νεότερη έκδοση του Aqulify. Αυτή η έκδοση μπορεί μόνο να τη διαβάσει· η αποθήκευση είναι απενεργοποιημένη.",
   "tgt.libCorrupt": "Η βιβλιοθήκη καμπυλών-στόχων δεν διαβάζεται. Η αποθήκευση είναι απενεργοποιημένη ώστε να μη χαθεί το περιεχόμενό της.",
   "tgt.libUnavailable": "Ο τοπικός χώρος αποθήκευσης δεν είναι διαθέσιμος: οι καμπύλες-στόχοι δεν φορτώνονται ούτε αποθηκεύονται.",
@@ -1789,5 +1789,5 @@
   "tgt.originLib": "από τη βιβλιοθήκη μου",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

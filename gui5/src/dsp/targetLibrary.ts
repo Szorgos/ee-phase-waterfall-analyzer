@@ -155,7 +155,7 @@ export function evaluateTarget(doc: TargetCurveDoc, grid: readonly number[] = ta
   });
 }
 
-/** A célgörbe kiszámolt pontsora (ez kerül az igazításba és a CSV / REW exportba). */
+/** A célgörbe kiszámolt pontsora (ez kerül az igazításba és a CSV / szöveges exportba). */
 export function targetToCurve(doc: TargetCurveDoc): FrCurve {
   const freq = targetGrid();
   return { freq, db: evaluateTarget(doc, freq) };
@@ -391,20 +391,20 @@ export function exportAutoEqCsv(doc: TargetCurveDoc): string {
   return rows.join("\n") + "\n";
 }
 
-/** REW house curve: `Hz dB` soronként, a `*` kezdetű sor megjegyzés. */
-export function exportRewHouseCurve(doc: TargetCurveDoc): string {
+/** Kétoszlopos szöveg (house curve): `Hz dB` soronként, a `*` kezdetű sor megjegyzés. */
+export function exportHouseCurve(doc: TargetCurveDoc): string {
   const c = targetToCurve(doc);
   const rows = [`* ${doc.meta.name.replace(/[\r\n]+/g, " ")}`];
   for (let i = 0; i < c.freq.length; i++) rows.push(`${r2(c.freq[i]!)} ${r2(c.db[i]!)}`);
   return rows.join("\n") + "\n";
 }
 
-export type TargetExportKind = "json" | "csv" | "rew";
+export type TargetExportKind = "json" | "csv" | "txt";
 
 export const TARGET_EXPORT_SUFFIX: Record<TargetExportKind, string> = {
   json: ".aqulify-target.json",
   csv: ".autoeq.csv",
-  rew: ".rew-house-curve.txt",
+  txt: ".house-curve.txt",
 };
 
 /** Biztonságos fájlnév a célgörbe nevéből és a formátum utótagjából. */
@@ -420,7 +420,7 @@ export function targetExportFileName(name: string, kind: TargetExportKind): stri
 }
 
 export function exportTarget(doc: TargetCurveDoc, kind: TargetExportKind): { fileName: string; text: string } {
-  const text = kind === "json" ? exportTargetJson(doc) : kind === "csv" ? exportAutoEqCsv(doc) : exportRewHouseCurve(doc);
+  const text = kind === "json" ? exportTargetJson(doc) : kind === "csv" ? exportAutoEqCsv(doc) : exportHouseCurve(doc);
   return { fileName: targetExportFileName(doc.meta.name, kind), text };
 }
 
@@ -479,7 +479,7 @@ export function parseTargetJson(text: string, fileName: string): TargetImportRes
 
 /**
  * Célgörbe-fájl szövegéből új célgörbe. A saját JSON-t az adatlapjával együtt olvassa be; az AutoEq CSV-t, a
- * kétoszlopos `Hz dB` szöveget (Squiglink, REW house curve) a meglévő elemzővel, a választott szintillesztéssel.
+ * kétoszlopos `Hz dB` szöveget (Squiglink, house curve) a meglévő elemzővel, a választott szintillesztéssel.
  */
 export function importTargetText(
   text: string,

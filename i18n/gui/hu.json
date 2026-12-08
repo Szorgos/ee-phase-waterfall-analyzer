@@ -70,7 +70,7 @@
   "imp.title": "AutoEq & Profil Importáló",
   "imp.badge": "Hivatalos AutoEq GitHub & Manuális Profilok",
   "imp.tabOnline": "AutoEq Fejhallgató Kereső (8 850+ modell)",
-  "imp.tabManual": "Kézi Fájl / Szöveg Import (Squiglink, REW, APO)",
+  "imp.tabManual": "Kézi Fájl / Szöveg Import (Squiglink, APO)",
   "imp.searchPh": "Írd be a típust (pl. HD 600, Sundara, Chu, XM4, DT 770, Zero:RED)...",
   "imp.srcAll": "Minden forrás",
   "imp.srcSquig": "Squiglink (Crinacle / Reviewerek)",
@@ -213,7 +213,7 @@
   "preamp.file": "Fájlból ({v} dB)",
   "preamp.guard": "Auto-Guard ({v} dB)",
   "preamp.cleanSignal": "0,0 dB (Tiszta jel)",
-  "fmt.param": "Paraméteres EQ (AutoEq / Equalizer APO / REW): {n} szűrő",
+  "fmt.param": "Paraméteres EQ (AutoEq / Equalizer APO): {n} szűrő",
   "fmt.preamp": ", preamp {v} dB",
   "fmt.skipped": " – {n} sor kihagyva ({reason})",
   "fmt.noneApplicable": "Nincs alkalmazható szűrő – {n} sor kihagyva ({reason})",
@@ -1714,7 +1714,7 @@
   "tgt.alignLabel": "Szintillesztés importnál",
   "tgt.align1k": "1 kHz-en 0 dB",
   "tgt.alignBand": "200 Hz – 4 kHz átlaga 0 dB",
-  "tgt.importFormats": "AutoEq CSV, kétoszlopos „Hz dB” szöveg, REW house curve (.txt) vagy Aqulify célgörbe (.json)",
+  "tgt.importFormats": "AutoEq CSV, kétoszlopos „Hz dB” szöveg (.txt) vagy Aqulify célgörbe (.json)",
   "tgt.libNewer": "A célgörbe-tárat egy újabb Aqulify-változat mentette. Ez a változat csak olvassa, a mentés le van tiltva.",
   "tgt.libCorrupt": "A célgörbe-tár nem olvasható. A mentés le van tiltva, hogy a tartalma ne vesszen el.",
   "tgt.libUnavailable": "A helyi tár nem érhető el: a célgörbék nem tölthetők be és nem menthetők.",
@@ -1789,5 +1789,5 @@
   "tgt.originLib": "saját tárból",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB szöveg (.txt)"
 }

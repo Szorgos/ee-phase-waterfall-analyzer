@@ -70,7 +70,7 @@
   "imp.title": "AutoEq & profiel-import",
   "imp.badge": "Officiële AutoEq GitHub & handmatige profielen",
   "imp.tabOnline": "AutoEq hoofdtelefoon zoeken (8.850+ modellen)",
-  "imp.tabManual": "Handmatige import (.txt / .csv / Squiglink / REW)",
+  "imp.tabManual": "Handmatige import (.txt / .csv / Squiglink)",
   "imp.searchPh": "Typ het model (bijv. HD 600, Sundara, Chu, XM4, DT 770)...",
   "imp.srcAll": "Alle bronnen",
   "imp.srcSquig": "Squiglink (Crinacle / reviewers)",
@@ -213,7 +213,7 @@
   "preamp.file": "Uit bestand ({v} dB)",
   "preamp.guard": "Auto-Guard ({v} dB)",
   "preamp.cleanSignal": "0.0 dB (onbewerkt signaal)",
-  "fmt.param": "Parametrische EQ (AutoEq / Equalizer APO / REW) – filters: {n}",
+  "fmt.param": "Parametrische EQ (AutoEq / Equalizer APO) – filters: {n}",
   "fmt.preamp": ", preamp {v} dB",
   "fmt.skipped": " – overgeslagen regels: {n} ({reason})",
   "fmt.noneApplicable": "Geen toepasbaar filter – overgeslagen regels: {n} ({reason})",
@@ -1714,7 +1714,7 @@
   "tgt.alignLabel": "Niveau-uitlijning bij import",
   "tgt.align1k": "0 dB bij 1 kHz",
   "tgt.alignBand": "gemiddelde 200 Hz – 4 kHz op 0 dB",
-  "tgt.importFormats": "AutoEq-CSV, ‘Hz dB’-tekst met twee kolommen, REW house curve (.txt) of Aqulify-doelcurve (.json)",
+  "tgt.importFormats": "AutoEq-CSV, ‘Hz dB’-tekst met twee kolommen, house curve (.txt) of Aqulify-doelcurve (.json)",
   "tgt.libNewer": "De doelcurvebibliotheek is opgeslagen door een nieuwere Aqulify-versie. Deze versie kan hem alleen lezen; opslaan is uitgeschakeld.",
   "tgt.libCorrupt": "De doelcurvebibliotheek is niet leesbaar. Opslaan is uitgeschakeld zodat de inhoud niet verloren gaat.",
   "tgt.libUnavailable": "Lokale opslag is niet beschikbaar: doelcurves kunnen niet worden geladen of opgeslagen.",
@@ -1789,5 +1789,5 @@
   "tgt.originLib": "uit mijn bibliotheek",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

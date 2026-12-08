@@ -70,7 +70,7 @@
   "imp.title": "AutoEq i importer profili",
   "imp.badge": "Oficjalny GitHub AutoEq i profile ręczne",
   "imp.tabOnline": "Wyszukiwanie słuchawek AutoEq (ponad 8 850 modeli)",
-  "imp.tabManual": "Ręczny import plików/tekstu (Squiglink, REW, APO)",
+  "imp.tabManual": "Ręczny import plików/tekstu (Squiglink, APO)",
   "imp.searchPh": "Wpisz model (np. HD 600, Sundara, Chu, XM4, DT 770)...",
   "imp.srcAll": "Wszystkie źródła",
   "imp.srcSquig": "Squiglink (Crinacle / recenzenci)",
@@ -213,7 +213,7 @@
   "preamp.file": "Z pliku ({v} dB)",
   "preamp.guard": "Auto-Guard ({v} dB)",
   "preamp.cleanSignal": "0.0 dB (czysty sygnał)",
-  "fmt.param": "Parametryczny korektor (AutoEq / Equalizer APO / REW) – filtry: {n}",
+  "fmt.param": "Parametryczny korektor (AutoEq / Equalizer APO) – filtry: {n}",
   "fmt.preamp": ", preamp {v} dB",
   "fmt.skipped": " – pominięte linie: {n} ({reason})",
   "fmt.noneApplicable": "Brak filtrów do zastosowania – pominięte linie: {n} ({reason})",
@@ -1714,7 +1714,7 @@
   "tgt.alignLabel": "Wyrównanie poziomu przy imporcie",
   "tgt.align1k": "0 dB przy 1 kHz",
   "tgt.alignBand": "średnia 200 Hz – 4 kHz na 0 dB",
-  "tgt.importFormats": "CSV z AutoEq, dwukolumnowy tekst „Hz dB”, house curve z REW (.txt) lub krzywa docelowa Aqulify (.json)",
+  "tgt.importFormats": "CSV z AutoEq, dwukolumnowy tekst „Hz dB”, house curve (.txt) lub krzywa docelowa Aqulify (.json)",
   "tgt.libNewer": "Biblioteka krzywych docelowych została zapisana przez nowszą wersję Aqulify. Ta wersja może ją tylko odczytać; zapis jest wyłączony.",
   "tgt.libCorrupt": "Nie można odczytać biblioteki krzywych docelowych. Zapis jest wyłączony, aby jej zawartość nie przepadła.",
   "tgt.libUnavailable": "Pamięć lokalna jest niedostępna: krzywych docelowych nie można wczytać ani zapisać.",
@@ -1789,5 +1789,5 @@
   "tgt.originLib": "z mojej biblioteki",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

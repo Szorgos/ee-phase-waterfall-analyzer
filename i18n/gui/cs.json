@@ -240,7 +240,7 @@
   "fmt.graphic": "EqualizerAPO GraphicEQ – nelze importovat (pouze parametrické řádky Filter)",
   "fmt.noFilter": "Neobsahuje parametrický řádek Filter – nelze importovat",
   "fmt.noneApplicable": "Žádný použitelný filtr – přeskočeno řádků: {n} ({reason})",
-  "fmt.param": "Parametrický EQ (AutoEq / Equalizer APO / REW): {n} filtrů",
+  "fmt.param": "Parametrický EQ (AutoEq / Equalizer APO): {n} filtrů",
   "fmt.preamp": ", preamp {v} dB",
   "fmt.skipped": " – přeskočeno řádků: {n} ({reason})",
   "lim.armKeep": "{state} ({ceil} dB, {os}; žádný záporný preamp, stav nezměněn)",
@@ -643,7 +643,7 @@
   "imp.title": "AutoEq & import profilů",
   "imp.badge": "Oficiální AutoEq GitHub a ruční profily",
   "imp.tabOnline": "AutoEq vyhledávání sluchátek (8 850+ modelů)",
-  "imp.tabManual": "Ruční import souboru / textu (Squiglink, REW, APO)",
+  "imp.tabManual": "Ruční import souboru / textu (Squiglink, APO)",
   "imp.searchPh": "Zadejte model (např. HD 600, Sundara, Chu, XM4, DT 770, Zero:RED)...",
   "imp.srcAll": "Všechny zdroje",
   "imp.srcSquig": "Squiglink (Crinacle / recenzenti)",
@@ -1714,7 +1714,7 @@
   "tgt.alignLabel": "Zarovnání úrovně při importu",
   "tgt.align1k": "0 dB na 1 kHz",
   "tgt.alignBand": "průměr 200 Hz – 4 kHz na 0 dB",
-  "tgt.importFormats": "CSV z AutoEq, dvousloupcový text „Hz dB“, house curve z REW (.txt) nebo cílová křivka Aqulify (.json)",
+  "tgt.importFormats": "CSV z AutoEq, dvousloupcový text „Hz dB“, house curve (.txt) nebo cílová křivka Aqulify (.json)",
   "tgt.libNewer": "Knihovnu cílových křivek uložila novější verze Aqulify. Tato verze ji umí jen číst; ukládání je vypnuto.",
   "tgt.libCorrupt": "Knihovnu cílových křivek nelze přečíst. Ukládání je vypnuto, aby se její obsah neztratil.",
   "tgt.libUnavailable": "Místní úložiště není dostupné: cílové křivky nelze načíst ani uložit.",
@@ -1789,5 +1789,5 @@
   "tgt.originLib": "z mé knihovny",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }
