@@ -136,18 +136,10 @@
   }
 }
 
-/* 1460px alatt a felső sávban a tömör vissza-gomb és ikonok hagynak helyet mind az 5 fülnek */
-.e2-classic-short {
-  display: none;
-}
-
+/* 1460px alatt a felső sávban a tömör (csak szív) Támogatás gomb és az ikonok hagynak helyet mind az 5 fülnek */
 @media (max-width: 1460px) {
   .e2-classic-long {
     display: none;
-  }
-
-  .e2-classic-short {
-    display: inline;
   }
 
   .e2-topbar {
