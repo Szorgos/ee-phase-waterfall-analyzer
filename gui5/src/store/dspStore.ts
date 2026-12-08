@@ -1419,8 +1419,10 @@ export const useDspStore = create<DspState>((set, get) => ({
     }
 
     if (p.kind === "ir" && p.ir?.id) {
-      sendEngineMessage({ type: "ir_select", id: p.ir.id });
+      // A konvolver bekapcsolása (set_module_convolver) megelőzi az ir_select üzenetet,
+      // hogy a motor state-szórása után a felület ne mutasson kikapcsolt konvolvert.
       get().setModuleEnabled("convolver", true);
+      sendEngineMessage({ type: "ir_select", id: p.ir.id });
       return;
     }
 
