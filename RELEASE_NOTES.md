@@ -1,3 +1,20 @@
+### Újdonságok (5.0.1)
+
+**Letöltés (5.0.1):**
+- Windows 11: [Aqulify-Setup-5.0.1.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.1/Aqulify-Setup-5.0.1.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.1/Aqulify-Setup-5.0.1.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.0.1-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.1/Aqulify-5.0.1-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.1/Aqulify-5.0.1-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.0.1.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.1/Aqulify-Linux-5.0.1.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.1/Aqulify-Linux-5.0.1.tar.gz.sha256))
+- Fedora: [aqulify-5.0.1-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.1/aqulify-5.0.1-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.0.1-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.1/aqulify_5.0.1-1_amd64.deb) · Arch: [aqulify-5.0.1-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.1/aqulify-5.0.1-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.0.1-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.1/aqulify_5.0.1-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.1/aqulify_5.0.1-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-távirányító (Android 8+): [Aqulify-Remote-1.7.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.1/Aqulify-Remote-1.7.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.1/Aqulify-Remote-1.7.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+- **Mono modul – fázishelyes mélyösszevonás:** a mélytartomány mono-összevonása most mindenpasszos fáziskiegyenlítéssel történik (M = AP(M), S = AP(S) − a·LP(S)), így az összevonás bármely mértékénél egyenletes és kiegyensúlyozott a mély. 0 %-on a jel változatlanul megy át, a modul nem ad késleltetést. Két javasolt beállítás került a Mono panelre: **Zenehallgatás** (szubszonikus szűrő 15 Hz, mono 80 Hz alatt) és **Bakelit** (25 Hz, mono 150 Hz alatt).
+
+- **Felület 5.0 – Támogatás gomb a felső sávban:** a Támogatás gomb a felső sávba került, a 4.x-ből ismert pulzáló fénnyel; a „Vissza a régi felületre” a ⋯ menübe költözött.
+
+- **Android-távirányító 1.7.0:** átrendezett Párosítás lap; külön töltés-, üres-, hiba- és kapcsolat nélküli állapot a zenetárban és a DSP-nél; kapcsolat nélkül a vezérlők letiltva látszanak; a gép eltávolítása megerősítést kér; a lejátszón megjelenik a gép neve, és a „Hangút” sor összecsukható; jobb akadálymentesség (nevek a gombokon és csúszkákon, 48 dp-s érintési felületek, élő régiók).
+
 ### Újdonságok (5.0.0)
 
 **Letöltés (5.0.0):**
