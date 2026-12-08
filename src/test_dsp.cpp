@@ -4112,24 +4112,38 @@ static void testMonoFirChain() {
         d.subsonicHz = 20; d.subsonicMode = 1;
         chain.applyParamsRT(d);
         const bool ok = chainPrime(chain, 480, true, false);
-        const size_t n = static_cast<size_t>(3.0 * sr), change = static_cast<size_t>(1.0 * sr);
-        const std::vector<float> x = sine(200.0, 0.5, n, sr);
+        // A váltás után addig fut, amíg az új (30 Hz-es) FIR-példány elkészül és kitelik (a háttérszál falidőben építi,
+        // a teszt a valós időnél gyorsabban dolgozik: lassú gépen több minta telik el közben), utána még 1 s
+        // (az új késleltető vonal, a felúsztatás és a mérési ablak). Falidő-határ: 30 s.
+        const size_t change = static_cast<size_t>(1.0 * sr), tail = static_cast<size_t>(1.0 * sr);
+        const size_t maxN = static_cast<size_t>(40.0 * sr) / 480 * 480;
+        const std::vector<float> x = sine(200.0, 0.5, maxN, sr);
         std::vector<float> L = x, R = x;
-        for (size_t off = 0; off < n; off += 480) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        size_t n = 0, readyAt = 0;
+        for (size_t off = 0; off < maxN; off += 480) {
             if (off == change) { d.subsonicHz = 30; chain.applyParamsRT(d); }
-            chain.process(L.data() + off, R.data() + off, std::min<size_t>(480, n - off));
+            chain.process(L.data() + off, R.data() + off, 480);
+            n = off + 480;
+            const auto& mb = chain.monoBass();
+            if (off >= change && readyAt == 0 && mb.subFirReady() && mb.subLatency() == mb.subFirLatency(30)) readyAt = n;
+            if (readyAt != 0 && n >= readyAt + tail) break;
+            if (std::chrono::steady_clock::now() > until) break;
             std::this_thread::sleep_for(std::chrono::microseconds(300));
         }
+        const bool ready = readyAt != 0 && n >= readyAt + tail;
         double stepBefore = 0, stepAfter = 0;
         for (size_t i = change - 9600; i < change; ++i) stepBefore = std::max(stepBefore, static_cast<double>(std::fabs(L[i] - L[i - 1])));
         for (size_t i = change; i < n; ++i) stepAfter = std::max(stepAfter, static_cast<double>(std::fabs(L[i] - L[i - 1])));
         size_t silent = 0;
         for (size_t i = change; i < n; ++i) silent += L[i] == 0.0f ? 1 : 0;
         const double endAmp = toneAmp(L, n - static_cast<size_t>(sr / 2), 200.0, sr) / 0.5;
-        CHECK(ok && stepAfter < 1.1 * stepBefore && std::fabs(endAmp - 1.0) < 0.01 && chain.monoBass().subLatency() == chain.monoBass().subFirLatency(30),
+        CHECK(ok && ready && stepAfter < 1.1 * stepBefore && std::fabs(endAmp - 1.0) < 0.01 &&
+                  chain.monoBass().subLatency() == chain.monoBass().subFirLatency(30),
               "mélyvágás 20 -> 30 Hz FIR-ben: legnagyobb lépés %.4f (előtte %.4f), néma rész %.1f ms (úsztatás és az új "
-              "késleltető vonal), utána 200 Hz szintje %.3f, késleltetés %zu",
-              stepAfter, stepBefore, 1000.0 * silent / sr, endAmp, chain.monoBass().subLatency());
+              "késleltető vonal; a gép sebességétől függ), az új példány kész %.0f ms után, utána 200 Hz szintje %.3f, késleltetés %zu",
+              stepAfter, stepBefore, 1000.0 * silent / sr, readyAt ? 1000.0 * (readyAt - change) / sr : -1.0, endAmp,
+              chain.monoBass().subLatency());
     }
 }
 
@@ -4364,17 +4378,39 @@ static void testMaxQuality() {
         u.set(kFlagOutStage, true); u.ditherMode = 1; u.ditherBits = 24;
         chain.applyParamsRT(u);
         const bool ok = settle(chain, 480, false, 0.5);
-        const size_t n = static_cast<size_t>(6.5 * sr), tOn = static_cast<size_t>(1.5 * sr), tOff = static_cast<size_t>(4.0 * sr);
-        const std::vector<float> x = sine(200.0, 0.3, n, sr);
+        // Bekapcsolás tOn-nál; a kikapcsolás és a vége nem rögzített mintaindexnél jön, hanem a készjelzés után: a
+        // FIR-ágakat a háttérszál falidőben építi, a teszt a valós időnél gyorsabban dolgozik (lassú gépen több minta
+        // telik el közben). Bekapcsolva: a FIR-ágak készek és kiteltek + 2 s (a lánc kb. 0,67 s-os késleltetése, a
+        // felúsztatás és a mérési ablak); kikapcsolva: a felülírás megszűnt + 2 s. Falidő-határ: 30 s.
+        const size_t tOn = static_cast<size_t>(1.5 * sr), tail = static_cast<size_t>(2.0 * sr);
+        const size_t maxN = static_cast<size_t>(60.0 * sr) / 480 * 480;
+        const std::vector<float> x = sine(200.0, 0.3, maxN, sr);
         std::vector<float> L = x, R = x;
         bool latBig = false;
-        for (size_t off = 0; off < n; off += 480) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        size_t n = 0, onReady = 0, tOff = 0, offReady = 0;
+        for (size_t off = 0; off < maxN; off += 480) {
             if (off == tOn) { u.maxQuality = 1; chain.applyParamsRT(u); }
-            if (off == tOff) { u.maxQuality = 0; chain.applyParamsRT(u); }
-            chain.process(L.data() + off, R.data() + off, std::min<size_t>(480, n - off));
-            if (off > tOn && off < tOff) latBig = latBig || chain.dspLatencySamples(480) > static_cast<size_t>(0.5 * sr);
+            if (tOff != 0 && off == tOff) { u.maxQuality = 0; chain.applyParamsRT(u); }
+            chain.process(L.data() + off, R.data() + off, 480);
+            n = off + 480;
+            const auto& mb = chain.monoBass();
+            if (off >= tOn && tOff == 0) {
+                latBig = latBig || chain.dspLatencySamples(480) > static_cast<size_t>(0.5 * sr);
+                if (onReady == 0 && chain.activeMaxQualityOverrides() != 0 && mb.subModeActive() == 1 && mb.mixModeActive() == 1 &&
+                    mb.subFirReady() && mb.mixFirReady())
+                    onReady = n;
+                if (onReady != 0 && n >= onReady + tail) tOff = n;
+            }
+            if (tOff != 0 && off >= tOff) {
+                if (offReady == 0 && chain.activeMaxQualityOverrides() == 0 && mb.subModeActive() == 0) offReady = n;
+                if (offReady != 0 && n >= offReady + tail) break;
+            }
+            if (std::chrono::steady_clock::now() > until) break;
             std::this_thread::sleep_for(std::chrono::microseconds(300));   // a háttérszál dolgozhasson
         }
+        const bool ready = onReady != 0 && tOff != 0 && offReady != 0 && n >= offReady + tail;
+        if (tOff == 0) tOff = n;   // csak a kiírás miatt (a CHECK a ready-n megbukik)
         double stepBefore = 0, stepAfter = 0;
         for (size_t i = tOn - 24000; i < tOn; ++i) stepBefore = std::max(stepBefore, static_cast<double>(std::fabs(L[i] - L[i - 1])));
         for (size_t i = tOn; i < n; ++i) stepAfter = std::max(stepAfter, static_cast<double>(std::fabs(L[i] - L[i - 1])));
@@ -4386,11 +4422,13 @@ static void testMaxQuality() {
         std::vector<float> seg;
         auto amp = [&](size_t a, size_t b) { seg.assign(L.begin(), L.begin() + b); return toneAmp(seg, a, 200.0, sr); };
         const double aBefore = amp(tOn - 24000, tOn), aOn = amp(tOff - 24000, tOff), aAfter = amp(n - 24000, n);
-        CHECK(ok && stepAfter < 1.2 * stepBefore && latBig && std::fabs(aOn / aBefore - 1.0) < 0.05 &&
+        CHECK(ok && ready && stepAfter < 1.2 * stepBefore && latBig && std::fabs(aOn / aBefore - 1.0) < 0.05 &&
                   std::fabs(aAfter / aBefore - 1.0) < 0.002 && chain.params().loudMode == 5 && chain.monoBass().subModeActive() == 0,
               "be/ki 200 Hz-es jelen: legnagyobb lépés %.4f (előtte %.4f), némítás bekapcsoláskor %.0f ms, kikapcsoláskor "
-              "%.0f ms; szint előtte %.4f, bekapcsolva %.4f, kikapcsolás után %.4f",
-              stepAfter, stepBefore, silentMs(tOn, tOff), silentMs(tOff, n), aBefore, aOn, aAfter);
+              "%.0f ms (a gép sebességétől függ; a FIR-ágak %.0f ms után készek); szint előtte %.4f, bekapcsolva %.4f, "
+              "kikapcsolás után %.4f",
+              stepAfter, stepBefore, silentMs(tOn, tOff), silentMs(tOff, n), onReady ? 1000.0 * (onReady - tOn) / sr : -1.0,
+              aBefore, aOn, aAfter);
     }
 
     // 7. CPU: minden modul bekapcsolva (Magic Touch, EQ 5 sáv, Loudness, Bass, Stereo Tools, Mono + mélyvágás,
