@@ -292,17 +292,34 @@ public:
         applyConfigRT(c);
     }
 
-    void setSampleRate(double sr) {
+    /** Mintavételi frekvencia (nem valós idejű): a láncok előkészítése és átállítása. */
+    void setSampleRate(double sr) { applySampleRate(sr, false); }
+
+    /** Nem valós idejű: a zónák láncainak előkészítése az `sr` rátára (AetherChain::prepareSampleRate). */
+    void prepareSampleRate(double sr) {
+        for (auto& c : chains_) c->prepareSampleRate(sr > 0 ? sr : 48000.0);
+    }
+
+    /** Mintavétel-váltás a feldolgozó szálon: a láncok EQ-ja a prepareSampleRate-tel előkészített példányra vált. */
+    void setSampleRateRT(double sr) { applySampleRate(sr, true); }
+
+    double sampleRate() const { return sr_; }
+
+private:
+    void applySampleRate(double sr, bool rt) {
         sr_ = sr > 0 ? sr : 48000.0;
-        for (auto& c : chains_) c->setSampleRate(sr_);
+        for (auto& c : chains_) {
+            if (rt) c->setSampleRateRT(sr_);
+            else c->setSampleRate(sr_);
+        }
         const size_t maxD = static_cast<size_t>(std::ceil(kMaxDelayMs * 0.001 * sr_));
         for (auto& o : outs_) for (auto& d : o.delay) d.allocate(maxD);
         hasProcessed_ = false;
         designFilters();
         designAllWayEq(false);
     }
-    double sampleRate() const { return sr_; }
 
+public:
     /**
      * Külső fő lánc az 1. kimenetnek (a motor meglévő lánca: a felület, a konvolver, a mérők ezt kezelik).
      * Független zónában az 1. kimenet ezen fut, keresztváltóban ez a közös lánc. A beállításait a hívó adja

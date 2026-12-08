@@ -15,9 +15,11 @@
 #include "ee_dsp.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <thread>
 
 #include <lsp-plug.in/dsp/dsp.h>
 #include <lsp-plug.in/dsp-units/units.h>
@@ -46,7 +48,7 @@ DspScope::~DspScope() { dsp::finish(reinterpret_cast<dsp::context_t*>(ctx_)); }
 namespace {
 
 constexpr size_t EQ_BUFFER_SIZE = 0x400U;
-constexpr size_t EQ_RANK = 12;
+constexpr size_t EQ_RANK = 12;   // a FIR/FFT/SPM kernel rangja 88,2 kHz alatt (Equalizer::firRankFor)
 constexpr size_t EQ_SMOOTH_STEP = 32;
 constexpr size_t EQ_FILTERS = kMaxEqBands;
 
@@ -296,16 +298,37 @@ uint32_t Equalizer::decrampFactor(int32_t decramp, uint32_t sampleRate) {
     return 8;
 }
 
+uint32_t Equalizer::firRankFor(uint32_t sampleRate) {
+    // A kernel hossza a mintavétellel együtt nő, így a frekvenciafelbontás (Hz) és a késleltetés (ms) a 44,1/48 kHz-es
+    // értéken marad. A decramp nem számít bele (a ráta a kimeneti, feldolgozási mintavétel).
+    if (sampleRate < 88200) return EQ_RANK;
+    if (sampleRate < 176400) return EQ_RANK + 1;
+    if (sampleRate < 352800) return EQ_RANK + 2;
+    return EQ_RANK + 3;
+}
+
 struct Equalizer::Impl {
     struct Filter {
         dspu::filter_params_t sFP{};
         dspu::filter_params_t sOldFP{};
     };
     struct Channel {
-        dspu::Equalizer sEqualizer;
+        dspu::Equalizer* pEq = nullptr;   // a futó rangú példány (EqPair), csak a feldolgozó szál cseréli
         dspu::Oversampler sOversampler;
         Filter vFilters[EQ_FILTERS];
         float vOutBuffer[EQ_BUFFER_SIZE];
+    };
+    /** Egy adott rangú dspu::Equalizer csatornánként. A foglalás (init) a konstruktorban, nem valós idejű szálon. */
+    struct EqPair {
+        explicit EqPair(size_t r) : rank(r) {
+            for (auto& e : eq) {
+                ok = ok && e.init(EQ_FILTERS, r);
+                e.set_smooth(true);
+            }
+        }
+        size_t rank;
+        bool ok = true;
+        dspu::Equalizer eq[2];
     };
     Channel ch[2];
     float vBuffer[EQ_BUFFER_SIZE];
@@ -314,14 +337,25 @@ struct Equalizer::Impl {
     bool bSmoothMode = false;
     size_t latency = 0;
 
+    // Rangcsere. A prepare() (nem valós idejű) tesz a `spare` helyre egy kész példánypárt; a setSampleRate()
+    // (valós idejű is lehet) zár és foglalás nélkül átveszi, a lecseréltet a `retired` helyre teszi, és azt a
+    // következő prepare() vagy a destruktor szabadítja fel. A `swapping` jelzi, hogy a feldolgozó szál épp a
+    // tartalékot nézi: a prepare() ilyenkor megvárja, mielőtt a visszavett tartalékot felszabadítaná, vagy a futó
+    // rangot olvasná (a cserét magát nem várja, az foglalás nélküli, rövid szakasz).
+    EqPair* active = nullptr;
+    std::atomic<EqPair*> spare{nullptr};
+    std::atomic<EqPair*> retired{nullptr};
+    std::atomic<bool> swapping{false};
+    std::atomic<size_t> activeRank{EQ_RANK};
+
     Impl() {
         initDsp();
+        active = new EqPair(EQ_RANK);
         for (size_t c_idx = 0; c_idx < 2; ++c_idx) {
             Channel& c = ch[c_idx];
             c.sOversampler.init();
             c.sOversampler.set_filtering(false);
-            c.sEqualizer.init(EQ_FILTERS, EQ_RANK);
-            c.sEqualizer.set_smooth(true);
+            c.pEq = &active->eq[c_idx];
             for (Filter& f : c.vFilters) {
                 f.sOldFP.nType = dspu::FLT_NONE; f.sOldFP.fFreq = 0.0f; f.sOldFP.fFreq2 = 0.0f;
                 f.sOldFP.fGain = 1.0f; f.sOldFP.nSlope = 0; f.sOldFP.fQuality = 0.0f;
@@ -329,6 +363,60 @@ struct Equalizer::Impl {
             }
         }
         std::memset(vBuffer, 0, sizeof(vBuffer));
+    }
+
+    ~Impl() {
+        delete spare.exchange(nullptr);
+        delete retired.exchange(nullptr);
+        delete active;
+    }
+
+    /** Nem valós idejű: a `rank` rangú tartalékpár elkészítése. false, ha a foglalás nem sikerült (a régi rang marad). */
+    bool prepare(size_t rank) {
+        EqPair* old = spare.exchange(nullptr);   // a feldolgozó szál ezt már nem veheti át
+        while (swapping.load()) std::this_thread::yield();
+        delete retired.exchange(nullptr);
+        if (activeRank.load() == rank) {
+            delete old;
+            return true;
+        }
+        if (old && old->rank == rank) {
+            spare.store(old);
+            return true;
+        }
+        delete old;
+        auto* n = new EqPair(rank);
+        if (!n->ok) {
+            delete n;
+            return false;
+        }
+        spare.store(n);
+        return true;
+    }
+
+    /** Valós idejű: ha kész a `rank` rangú tartalék, átveszi (mutatócsere), és minden beállítást újraküld neki. */
+    void adoptSpare(size_t rank) {
+        if (active->rank == rank || spare.load(std::memory_order_relaxed) == nullptr ||
+            retired.load() != nullptr)
+            return;   // nincs kész tartalék (vagy a régi még nincs felszabadítva): a régi rang marad
+        swapping.store(true);
+        EqPair* s = spare.load();
+        if (s && s->rank == rank && spare.compare_exchange_strong(s, nullptr)) {
+            for (size_t c_idx = 0; c_idx < 2; ++c_idx) {
+                dspu::Equalizer& n = s->eq[c_idx];
+                n.set_mode(active->eq[c_idx].mode());
+                n.set_sample_rate(fSampleRate * nDecramp);
+                n.set_actual_sample_rate(fSampleRate);
+                for (size_t j = 0; j < EQ_FILTERS; ++j) n.set_params(j, &ch[c_idx].vFilters[j].sFP);
+                ch[c_idx].pEq = &n;
+            }
+            EqPair* old = active;
+            active = s;
+            activeRank.store(rank);
+            retired.store(old);
+            bSmoothMode = false;
+        }
+        swapping.store(false);
     }
 
     void update(const ParamData& d) {
@@ -351,12 +439,12 @@ struct Equalizer::Impl {
                 c.sOversampler.update_settings();
                 decramp_changed = true;
             }
-            if (c.sEqualizer.mode() != eq_mode) {
-                c.sEqualizer.set_mode(eq_mode);
+            if (c.pEq->mode() != eq_mode) {
+                c.pEq->set_mode(eq_mode);
                 mode_changed = true;
             }
-            c.sEqualizer.set_sample_rate(fSampleRate * nDecramp);
-            c.sEqualizer.set_actual_sample_rate(fSampleRate);
+            c.pEq->set_sample_rate(fSampleRate * nDecramp);
+            c.pEq->set_actual_sample_rate(fSampleRate);
 
             for (size_t j = 0; j < EQ_FILTERS; ++j) {
                 Filter& f = c.vFilters[j];
@@ -364,12 +452,12 @@ struct Equalizer::Impl {
                 dspu::filter_params_t* fp = &f.sFP;
                 dspu::filter_params_t* op = &f.sOldFP;
                 band_params_channel(d, static_cast<int>(c_idx), j, fp);
-                c.sEqualizer.limit_params(j, fp);
+                c.pEq->limit_params(j, fp);
                 const bool type_changed = (fp->nType != op->nType) || (fp->nSlope != op->nSlope);
                 const bool param_changed = (fp->fGain != op->fGain) || (fp->fFreq != op->fFreq) ||
                                            (fp->fFreq2 != op->fFreq2) || (fp->fQuality != op->fQuality);
                 if (type_changed || param_changed || decramp_changed) {
-                    c.sEqualizer.set_params(j, fp);
+                    c.pEq->set_params(j, fp);
                     if (type_changed) mode_changed = true;
                     if (param_changed) bSmoothMode = true;
                 }
@@ -386,9 +474,9 @@ struct Equalizer::Impl {
             // Módváltáskor az új FIR/FFT kernel közvetlenül lép életbe (get_latency() itt építi fel).
             // Simítással az LSP az első blokkban még a régi kernellel számolna és abból úsztatna át, de SPM után
             // ott nem FIR kernel van (hanem SPM magnitúdó) -> kattanás. A váltást a lánc úgyis le-fel úsztatja.
-            if (mode_changed) c.sEqualizer.set_smooth(false);
-            const size_t eq_lat = c.sEqualizer.get_latency();
-            if (mode_changed) c.sEqualizer.set_smooth(true);
+            if (mode_changed) c.pEq->set_smooth(false);
+            const size_t eq_lat = c.pEq->get_latency();
+            if (mode_changed) c.pEq->set_smooth(true);
             lat = std::max(lat, ovs_lat + eqLatencyBase(eq_lat, c.sOversampler.get_oversampling()));
         }
         latency = lat;
@@ -412,18 +500,18 @@ struct Equalizer::Impl {
                     fp.nSlope = f.sFP.nSlope;
                     fp.fGain = f.sOldFP.fGain * expf(logf(f.sFP.fGain / f.sOldFP.fGain) * k);
                     fp.fQuality = f.sOldFP.fQuality + (f.sFP.fQuality - f.sOldFP.fQuality) * k;
-                    c.sEqualizer.set_params(j, &fp);
+                    c.pEq->set_params(j, &fp);
                 }
                 if (oversampling > 1) {
                     for (size_t j = 0; j < count;) {
                         const size_t to_do = std::min(count - j, ovs_count);
                         c.sOversampler.upsample(vBuffer, &in[offset + j], to_do);
-                        c.sEqualizer.process(vBuffer, vBuffer, to_do * oversampling);
+                        c.pEq->process(vBuffer, vBuffer, to_do * oversampling);
                         c.sOversampler.downsample(&c.vOutBuffer[offset + j], vBuffer, to_do);
                         j += to_do;
                     }
                 } else {
-                    c.sEqualizer.process(&c.vOutBuffer[offset], &in[offset], count);
+                    c.pEq->process(&c.vOutBuffer[offset], &in[offset], count);
                 }
                 offset += count;
             }
@@ -432,12 +520,12 @@ struct Equalizer::Impl {
                 for (size_t j = 0; j < samples;) {
                     const size_t to_do = std::min(samples - j, ovs_count);
                     c.sOversampler.upsample(vBuffer, &in[j], to_do);
-                    c.sEqualizer.process(vBuffer, vBuffer, to_do * oversampling);
+                    c.pEq->process(vBuffer, vBuffer, to_do * oversampling);
                     c.sOversampler.downsample(&c.vOutBuffer[j], vBuffer, to_do);
                     j += to_do;
                 }
             } else {
-                c.sEqualizer.process(c.vOutBuffer, in, samples);
+                c.pEq->process(c.vOutBuffer, in, samples);
             }
         }
     }
@@ -455,7 +543,7 @@ struct Equalizer::Impl {
         // Reset smooth mode: apply actual settings of equalizer at the end
         if (bSmoothMode) {
             for (Channel& c : ch)
-                for (size_t j = 0; j < EQ_FILTERS; ++j) c.sEqualizer.set_params(j, &c.vFilters[j].sFP);
+                for (size_t j = 0; j < EQ_FILTERS; ++j) c.pEq->set_params(j, &c.vFilters[j].sFP);
             bSmoothMode = false;
         }
     }
@@ -464,22 +552,25 @@ struct Equalizer::Impl {
 Equalizer::Equalizer() : p_(std::make_unique<Impl>()) {}
 Equalizer::~Equalizer() = default;
 
+bool Equalizer::prepare(uint32_t sr) { return p_->prepare(firRankFor(sr)); }
 void Equalizer::setSampleRate(uint32_t sr) {
     p_->fSampleRate = sr;
     for (auto& c : p_->ch) c.sOversampler.set_sample_rate(sr);
+    p_->adoptSpare(firRankFor(sr));
 }
+size_t Equalizer::firRank() const { return p_->active->rank; }
 void Equalizer::update(const ParamData& d) { p_->update(d); }
 void Equalizer::process(float* L, float* R, size_t n) {
     p_->process(L, R, n);
     // A FIR/FFT/SPM átkonfigurálás a feldolgozáskor történik; a késleltetés utána érvényes
     size_t lat = 0;
     for (auto& c : p_->ch)
-        lat = std::max(lat, c.sOversampler.latency() + eqLatencyBase(c.sEqualizer.get_latency(), c.sOversampler.get_oversampling()));
+        lat = std::max(lat, c.sOversampler.latency() + eqLatencyBase(c.pEq->get_latency(), c.sOversampler.get_oversampling()));
     p_->latency = lat;
 }
 size_t Equalizer::latency() const { return p_->latency; }
 void Equalizer::reset() {
-    for (auto& c : p_->ch) c.sEqualizer.reset();
+    for (auto& c : p_->ch) c.pEq->reset();
 }
 
 void Equalizer::response(const ParamData& d, uint32_t sampleRate, const float* freqs, size_t count, float* magDb,
@@ -506,7 +597,9 @@ void Equalizer::response(const ParamData& d, uint32_t sampleRate, const float* f
     }
     if (latencySamples) {
         // A feldolgozás késleltetése ugyanígy beállított példányon (EQ mód + decramp túlmintavételezés)
+        // (a mintavételhez tartozó FIR-ranggal: prepare + setSampleRate; ez a függvény nem valós idejű)
         Equalizer probe;
+        probe.prepare(sampleRate);
         probe.setSampleRate(sampleRate);
         probe.update(d);
         float l[16] = {}, r[16] = {};

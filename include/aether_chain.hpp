@@ -62,11 +62,35 @@ public:
 
     // ------------------------------------------------------------ vezérlés (nem valós idejű)
 
-    /** Mintavételi frekvencia (hívás csak leállított feldolgozás mellett). */
+    /** Mintavételi frekvencia (hívás csak leállított feldolgozás mellett): prepareSampleRate + setSampleRateRT. */
     void setSampleRate(double sr) {
+        if (sr <= 0) return;
+        prepareSampleRate(sr);
+        setSampleRateInternal(static_cast<uint32_t>(std::lround(sr)));
+    }
+
+    /**
+     * Nem valós idejű előkészítés az `sr` mintavételre: az EQ ehhez a rátához tartozó FIR-rangú példányának lefoglalása
+     * (ee::Equalizer::prepare). A feldolgozás közben, másik szálról is hívható. false: a foglalás nem sikerült.
+     */
+    bool prepareSampleRate(double sr) {
+        if (sr <= 0) return false;
+        const uint32_t r = static_cast<uint32_t>(std::lround(sr));
+        if (r > audioopt::kMaxDspRate) return true;   // fölötte a lánc átenged, az EQ nem kap új rátát
+        return eq_.prepare(r);
+    }
+
+    /**
+     * Mintavétel-váltás a feldolgozó szálon (a PipeWire visszahívásából). Az EQ nem foglal: ha a prepareSampleRate(sr)
+     * előtte elkészítette az új rangú példányt, átveszi, különben a régi ranggal fut tovább.
+     */
+    void setSampleRateRT(double sr) {
         if (sr <= 0) return;
         setSampleRateInternal(static_cast<uint32_t>(std::lround(sr)));
     }
+
+    /** Az EQ futó FIR/FFT/SPM rangja (teszteknek; a feldolgozó szálról vagy leállított láncnál olvasd). */
+    size_t eqFirRank() const { return eq_.firRank(); }
 
     double sampleRate() const { return sampleRate_.load(); }
 
@@ -652,7 +676,8 @@ private:
     ee::StereoTools stereoTools_;
     mono::MonoBass monoBass_;
     agc::Autogain autogain_;
-    abcmp::AbCompare abEq_, abLoud_, abConv_, abBass_, abStereoTools_;
+    abcmp::AbCompare abEq_{ size_t{1} << 16 };     // az EQ FIR/FFT-késleltetése (384 kHz-en 49 152 minta) + blokk
+    abcmp::AbCompare abLoud_, abConv_, abBass_, abStereoTools_;
     abcmp::AbCompare abMono_{ size_t{1} << 16 };   // a mono FIR-késleltetése (384 kHz-en kb. 30 000 minta) + blokk
     abcmp::AbCompare abSub_{ size_t{1} << 18 };    // a mélyvágás FIR-késleltetése (384 kHz-en 10 Hz: kb. 118 700 minta) + blokk
     ee::Crossfeed crossfeed_;

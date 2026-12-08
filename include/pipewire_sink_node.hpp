@@ -43,6 +43,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <pthread.h>
 #include <unistd.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -735,6 +736,9 @@ private:
     std::atomic<uint32_t> captureDriverClockRate_{0}; // a capture stream (Dummy-Driver) pw_stream_get_time_n órajele
     std::atomic<uint32_t> driverClockRate_{0};        // a playback stream pw_stream_get_time_n órajele
     std::atomic<uint32_t> targetSinkRate_{0};         // a fizikai célszköz (pw_node) valódi SPA_PARAM_Format mintavétele
+    std::atomic<pthread_t> playbackRtThread_{};       // a lejátszó stream feldolgozó szála (csak a naplózáshoz)
+    std::atomic<bool> playbackRtThreadKnown_{false};
+    uint32_t lastPreparedDspRate_ = 0;                // csak a param_changed eseményeket futtató szál
     struct pw_node* targetNodeProxy_ = nullptr;       // csak a fő hurok szála (cél-sink valódi rátájának figyelése)
     struct spa_hook targetNodeListener_{};
     uint32_t targetNodeId_ = 0;                       // csak a fő hurok szála
@@ -1667,6 +1671,26 @@ private:
     }
 
     /**
+     * A DSP-láncok előkészítése egy új feldolgozási mintavételre (param_changed, nem valós idejű szál): az EQ új
+     * FIR-rangú példányát itt foglaljuk le, a feldolgozó visszahívás csak átveszi (setSampleRateRT). A sampleRate
+     * tárolása (release) ez után jöjjön, hogy a feldolgozó szál már a kész példányt lássa.
+     */
+    void prepareDspRate(uint32_t rate) {
+        if (rate == 0) return;
+        const bool ok = chain.prepareSampleRate(rate);
+        multi_.prepareSampleRate(rate);
+        if (rate != lastPreparedDspRate_) {
+            lastPreparedDspRate_ = rate;
+            const char* onRt = "ismeretlen (még nem futott)";
+            if (playbackRtThreadKnown_.load(std::memory_order_acquire))
+                onRt = pthread_equal(pthread_self(), playbackRtThread_.load(std::memory_order_relaxed)) ? "IGEN" : "nem";
+            std::cout << "[PipeWire] DSP előkészítve " << rate << " Hz-re (EQ FIR-rang "
+                      << ee::Equalizer::firRankFor(rate) << (ok ? "" : ", foglalás sikertelen: a régi rang marad")
+                      << "); a feldolgozó szálon: " << onRt << "\n" << std::flush;
+        }
+    }
+
+    /**
      * Ébren tartás: csendes, nem passzív hangfolyam a saját virtuális eszközünkre (nem a link-group tagja, így a
      * WirePlumber rá köti). Amíg szól, a lánc fut, és a hangkártya nem függesztődik fel.
      */
@@ -2129,7 +2153,8 @@ private:
             } else {
                 const uint32_t pbRate = self->playbackRate_.load(std::memory_order_relaxed);
                 if (pbRate == 0 || info.rate == pbRate) {
-                    self->sampleRate.store(info.rate, std::memory_order_relaxed);
+                    self->prepareDspRate(info.rate);
+                    self->sampleRate.store(info.rate, std::memory_order_release);
                     self->captureMismatchTicks_ = 0;
                 }
             }
@@ -2143,7 +2168,8 @@ private:
         if (spa_format_audio_raw_parse(param, &info) >= 0 && info.rate > 0) {
             self->playbackRate_.store(info.rate, std::memory_order_relaxed);
             self->graphRate.store(info.rate, std::memory_order_relaxed);
-            self->sampleRate.store(info.rate, std::memory_order_relaxed);
+            self->prepareDspRate(info.rate);   // a DSP a playback rátáján fut (felmintavételezéskor is)
+            self->sampleRate.store(info.rate, std::memory_order_release);
             self->reconcileRateLog();
             if (self->liveUpsActive_.load(std::memory_order_acquire)) {
                 self->updateLiveBridgeRateGate();
@@ -2234,6 +2260,10 @@ private:
         struct pw_stream* pb = self->playbackPtr_.load(std::memory_order_acquire);
         if (!pb) return;
         self->outputHeartbeat.beat();
+        if (!self->playbackRtThreadKnown_.load(std::memory_order_relaxed)) {   // csak a naplózáshoz (prepareDspRate)
+            self->playbackRtThread_.store(pthread_self(), std::memory_order_relaxed);
+            self->playbackRtThreadKnown_.store(true, std::memory_order_release);
+        }
         struct timespec t0;
         clock_gettime(CLOCK_MONOTONIC, &t0);
 
@@ -2327,11 +2357,12 @@ private:
             self->graphRate.store(pwt.rate.denom, std::memory_order_relaxed);
             self->driverClockRate_.store(pwt.rate.denom, std::memory_order_relaxed);
         }
-        // Mintavétel-váltás (allowed-rates): ritka esemény, a lánc újrahangolása itt történik
-        const uint32_t sr = self->sampleRate.load(std::memory_order_relaxed);
+        // Mintavétel-váltás (allowed-rates): ritka esemény, a lánc újrahangolása itt történik. Az EQ új rangú
+        // példányát a param_changed már lefoglalta (prepareDspRate), itt csak átvesszük (setSampleRateRT).
+        const uint32_t sr = self->sampleRate.load(std::memory_order_acquire);
         if (sr > 0 && static_cast<uint32_t>(self->chain.sampleRate()) != sr) {
-            self->chain.setSampleRate(sr);
-            self->multi_.setSampleRate(sr);
+            self->chain.setSampleRateRT(sr);
+            self->multi_.setSampleRateRT(sr);
         }
 
         // GUI-ból érkezett új beállítások (nem blokkoló seqlock olvasás)

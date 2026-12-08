@@ -1599,6 +1599,197 @@ static void testEqLatency() {
           ahead, behind);
 }
 
+/** Egy próbafrekvencia amplitúdója 4 tagú Blackman–Harris ablakkal (Goertzel; a mélyfelbontás-mérés módszere). */
+static double bhToneAmp(const std::vector<float>& y, size_t from, size_t len, double f, double fs) {
+    double sw = 0;
+    std::complex<double> acc(0, 0), ph(1, 0);
+    const std::complex<double> rot = std::polar(1.0, -2 * kPi * f / fs);
+    for (size_t i = 0; i < len; ++i) {
+        const double t = 2 * kPi * double(i) / double(len - 1);
+        const double w = 0.35875 - 0.48829 * std::cos(t) + 0.14128 * std::cos(2 * t) - 0.01168 * std::cos(3 * t);
+        sw += w;
+        acc += w * double(y[from + i]) * ph;
+        ph *= rot;
+        if ((i & 4095) == 4095) ph /= std::abs(ph);
+    }
+    return 2.0 * std::abs(acc) / sw;
+}
+
+/**
+ * Az EQ FIR/FFT/SPM kernelének rangja a mintavétel szerint: a késleltetés ms-ben és a mély sávok pontossága minden
+ * rátán a 48 kHz-es; a rangcsere előkészítéssel (prepare) valós időben foglalás nélkül megy, nélküle a régi rang marad.
+ */
+static void testEqRateRank() {
+    std::printf("[15b] EQ: mintavételfüggő FIR-rang (késleltetés, mélyfelbontás, A/B, valós idejű csere)\n");
+    const int32_t apo = static_cast<int32_t>(EqFilterMode::ApoDr);
+
+    // Rangválasztás a határokon
+    CHECK(ee::Equalizer::firRankFor(44100) == 12 && ee::Equalizer::firRankFor(88199) == 12 &&
+              ee::Equalizer::firRankFor(88200) == 13 && ee::Equalizer::firRankFor(176399) == 13 &&
+              ee::Equalizer::firRankFor(176400) == 14 && ee::Equalizer::firRankFor(352799) == 14 &&
+              ee::Equalizer::firRankFor(352800) == 15 && ee::Equalizer::firRankFor(384000) == 15,
+          "rangválasztás: < 88,2k: 12, < 176,4k: 13, < 352,8k: 14, fölötte 15");
+
+    // 1. Rang és késleltetés rátánként (a valódi ee::Equalizer, prepare + setSampleRate)
+    struct RateLat { uint32_t sr; size_t firFft, spm; };
+    const RateLat rl[] = { { 44100, 6144, 4096 }, { 48000, 6144, 4096 }, { 96000, 12288, 8192 },
+                           { 192000, 24576, 16384 }, { 384000, 49152, 32768 } };
+    for (const RateLat& r : rl) {
+        size_t lat[4] = {}, rank[4] = {};
+        for (int mode = 1; mode <= 3; ++mode) {
+            ee::Equalizer eq;
+            eq.prepare(r.sr);
+            eq.setSampleRate(r.sr);
+            eq.update(bellParams(apo, mode, 0));
+            std::vector<float> l(1024, 0.0f), rr(1024, 0.0f);
+            eq.process(l.data(), rr.data(), l.size());
+            lat[mode] = eq.latency();
+            rank[mode] = eq.firRank();
+        }
+        CHECK(lat[1] == r.firFft && lat[2] == r.firFft && lat[3] == r.spm &&
+                  rank[1] == ee::Equalizer::firRankFor(r.sr) && rank[3] == ee::Equalizer::firRankFor(r.sr),
+              "%u Hz: rang %zu, késleltetés FIR %zu / FFT %zu / SPM %zu minta (várt %zu / %zu / %zu; %.1f ms)", r.sr,
+              rank[1], lat[1], lat[2], lat[3], r.firFft, r.firFft, r.spm, 1000.0 * double(lat[1]) / r.sr);
+    }
+    // Ugyanez a lánc útján (AetherChain::setSampleRate = előkészítés + váltás), FIR módban
+    for (const RateLat& r : rl) {
+        AetherChain chain;
+        chain.setSampleRate(r.sr);
+        chain.applyParamsRT(bellParams(apo, 1, 0));
+        std::vector<float> l(4096, 0.0f), rr(4096, 0.0f);
+        for (int i = 0; i < 4; ++i) chain.process(l.data(), rr.data(), l.size());
+        CHECK(chain.eqLatencySamples() == r.firFft, "lánc, %u Hz, FIR: EQ-késleltetés %zu minta (várt %zu)", r.sr,
+              chain.eqLatencySamples(), r.firFft);
+    }
+
+    // 2. Rátafüggetlenség: harang 60 Hz Q2 +6 dB (APO DR), a 63 Hz-es hiba (mért erősítés - IIR görbe)
+    //    96/192/384 kHz-en legfeljebb 0,3 dB-re a 48 kHz-estől. 18 hangos jel (10 .. 1000 Hz, rögzített fázisok,
+    //    hangonként 0,02), 1024-es blokkok, 2,5 s beállás után 4 s mérés.
+    {
+        static const double probes[] = { 10, 12.5, 16, 20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 1000 };
+        constexpr double kAmp = 0.02;
+        ParamData base = transparentParams();
+        base.set(kFlagEq, true);
+        base.numBands = 1;
+        base.bands[0].type = static_cast<int32_t>(EqBandType::Bell);
+        base.bands[0].mode = apo;
+        base.bands[0].freq = 60.0f;
+        base.bands[0].gainDb = 6.0f;
+        base.bands[0].q = 2.0f;
+        const uint32_t rates[] = { 48000, 96000, 192000, 384000 };
+        const char* modeNames[] = { "IIR", "FIR", "FFT", "SPM" };
+        double err[4][4] = {};   // [ráta][mód]
+        for (size_t ri = 0; ri < 4; ++ri) {
+            const uint32_t fs = rates[ri];
+            const size_t skip = size_t(2.5 * fs), len = size_t(4.0 * fs), total = skip + len;
+            std::vector<float> x(total);
+            std::mt19937 rng(1234);
+            std::uniform_real_distribution<double> u(0, 2 * kPi);
+            double phs[std::size(probes)];
+            for (auto& p : phs) p = u(rng);
+            for (size_t i = 0; i < total; ++i) {
+                double v = 0;
+                for (size_t k = 0; k < std::size(probes); ++k) v += kAmp * std::sin(2 * kPi * probes[k] * double(i) / fs + phs[k]);
+                x[i] = float(v);
+            }
+            for (int mode = 1; mode <= 3; ++mode) {
+                ParamData d = base;
+                d.eqMode = mode;
+                float f63 = 63.0f, mag = 0, ph = 0;
+                ee::Equalizer::response(d, fs, &f63, 1, &mag, &ph);
+                ee::Equalizer eq;
+                eq.prepare(fs);
+                eq.setSampleRate(fs);
+                eq.update(d);
+                std::vector<float> L = x, R = x;
+                {
+                    ee::DspScope scope;
+                    for (size_t off = 0; off < total; off += 1024) eq.process(L.data() + off, R.data() + off, std::min<size_t>(1024, total - off));
+                }
+                const double amp = bhToneAmp(L, skip, len, 63.0, fs);
+                err[ri][mode] = 20 * std::log10(std::max(amp, 1e-9) / kAmp) - mag;
+            }
+        }
+        for (int mode = 1; mode <= 3; ++mode) {
+            double worst = 0;
+            for (size_t ri = 1; ri < 4; ++ri) worst = std::max(worst, std::abs(err[ri][mode] - err[0][mode]));
+            CHECK(worst <= 0.3, "%s, harang 60 Hz Q2 +6 dB, hiba 63 Hz-en: 48k %+.2f / 96k %+.2f / 192k %+.2f / 384k %+.2f dB "
+                                "(legnagyobb eltérés a 48 kHz-estől %.2f dB, határ 0,3)",
+                  modeNames[mode], err[0][mode], err[1][mode], err[2][mode], err[3][mode], worst);
+        }
+    }
+
+    // 3. A/B 384 kHz-en FIR módban: 0 dB-es sávnál a feldolgozott ág a bemenet késleltetett másolata, az A/B-ben
+    //    szóló eredeti ugyanannyit késik (a 49 152 mintás késleltetés + blokk elfér a gyűrűben)
+    {
+        const uint32_t fs = 384000;
+        std::mt19937 rng(384);
+        std::uniform_real_distribution<float> u(-0.5f, 0.5f);
+        std::vector<float> x(fs);
+        for (auto& v : x) v = u(rng);
+        auto run = [&](bool compare) {
+            ParamData d = bellParams(apo, 1, 0);
+            d.bands[0].gainDb = 0.0f;
+            d.eqCompare = compare ? 1 : 0;
+            AetherChain chain;
+            chain.setSampleRate(fs);
+            chain.applyParamsRT(d);
+            std::vector<float> L = x, R = x;
+            runBlocks([&](float* l, float* r, size_t m) { chain.process(l, r, m); }, L, R, 8192);
+            return L;
+        };
+        const std::vector<float> proc = run(false), orig = run(true);
+        const size_t from = fs / 2;
+        const long ahead = bestLag(orig, proc, from, 1000), behind = bestLag(proc, orig, from, 1000);
+        double num = 0, den = 0;
+        for (size_t i = from; i < x.size(); ++i) {
+            num += double(orig[i] - proc[i]) * double(orig[i] - proc[i]);
+            den += double(proc[i]) * double(proc[i]);
+        }
+        CHECK(ahead == 0 && behind == 0 && den > 0 && num / den < 1e-3,
+              "FIR 384 kHz A/B (0 dB-es sáv): eltolás %ld / %ld minta (várt 0), a két ág különbsége %.1f dB", ahead, behind,
+              10.0 * std::log10(std::max(num, 1e-30) / std::max(den, 1e-30)));
+    }
+
+    // 4. Valós idejű váltás: előkészítés nélkül a régi rang marad (és fut tovább), prepareSampleRate után átvált
+    {
+        AetherChain chain;   // 48 kHz
+        chain.applyParamsRT(bellParams(apo, 1, 0));
+        std::vector<float> l(4096, 0.01f), r(4096, 0.01f);
+        for (int i = 0; i < 4; ++i) chain.process(l.data(), r.data(), l.size());
+        chain.setSampleRateRT(192000.0);
+        for (int i = 0; i < 4; ++i) { std::fill(l.begin(), l.end(), 0.01f); std::fill(r.begin(), r.end(), 0.01f); chain.process(l.data(), r.data(), l.size()); }
+        bool finite = true;
+        for (float v : l) finite = finite && std::isfinite(v);
+        const size_t rankNo = chain.eqFirRank(), latNo = chain.eqLatencySamples();
+        chain.prepareSampleRate(192000.0);
+        chain.setSampleRateRT(192000.0);
+        for (int i = 0; i < 4; ++i) chain.process(l.data(), r.data(), l.size());
+        CHECK(rankNo == 12 && latNo == 6144 && finite && chain.eqFirRank() == 14 && chain.eqLatencySamples() == 24576,
+              "setSampleRateRT(192k) előkészítés nélkül: rang %zu, késleltetés %zu (a régi: 12 / 6144), a kimenet véges; "
+              "prepareSampleRate után: rang %zu, késleltetés %zu (várt 14 / 24576)",
+              rankNo, latNo, chain.eqFirRank(), chain.eqLatencySamples());
+    }
+    // A csere minden szűrőbeállítást átvisz: update() nélkül is a +6 dB-es harang szól az új rangon
+    {
+        const ParamData d = bellParams(apo, 1, 0);   // 1 kHz +6 dB, FIR
+        ee::Equalizer eq;
+        eq.setSampleRate(48000);
+        eq.update(d);
+        std::vector<float> z(1024, 0.0f), z2(1024, 0.0f);
+        eq.process(z.data(), z2.data(), z.size());
+        eq.prepare(96000);
+        eq.setSampleRate(96000);   // update nélkül
+        const double fs = 96000.0;
+        std::vector<float> L = sine(1000.0, 0.1, 2 * 96000, fs), R = L;
+        runBlocks([&](float* a, float* b, size_t m) { eq.process(a, b, m); }, L, R, 1024);
+        const double g = 20 * std::log10(toneAmp(L, 96000, 1000.0, fs) / 0.1);
+        CHECK(eq.firRank() == 13 && std::abs(g - 6.0) < 0.25 && eq.latency() == 12288,
+              "csere update() nélkül (48k -> 96k): rang %zu, 1 kHz-es harang %.2f dB (várt +6), késleltetés %zu", eq.firRank(),
+              g, eq.latency());
+    }
+}
+
 /** Rövid távú (3 s-os) EBU R128 hangosság a jel végén: a libebur128 referencia-mérése. */
 static double shortTermLufs(const std::vector<float>& L, const std::vector<float>& R, size_t from, double sr) {
     ebur128_state* st = ebur128_init(2, static_cast<unsigned long>(sr), EBUR128_MODE_S);
@@ -3788,6 +3979,7 @@ int main() {
     testMonoFirBench();
     testAutogain();
     testEqLatency();
+    testEqRateRank();
     testIrLibraryFormat();
     testOutStage();
     testSplitChannelChain();

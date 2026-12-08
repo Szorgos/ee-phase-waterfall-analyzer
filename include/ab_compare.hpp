@@ -16,7 +16,7 @@
 namespace ee_analyzer {
 namespace abcmp {
 
-constexpr size_t kRing = 32768;           // alapméret (2 hatványa); 192 kHz-en is elég a 128 ms-os EQ FIR-késleltetéshez
+constexpr size_t kRing = 32768;           // alapméret (2 hatványa); az EQ-é nagyobb (2^16, lásd AbCompare)
 constexpr double kRampMs = 20.0;          // az A/B áttűnés hossza
 constexpr double kLevelMs = 300.0;        // a szintkiegyenlítés időállandója
 
@@ -24,7 +24,9 @@ class AbCompare {
 public:
     /**
      * @param ring a késleltető vonal hossza (2 hatványa): legalább a modul legnagyobb késleltetése + a legnagyobb blokk.
-     *             A mélyvágás FIR-jéhez 2^18 (384 kHz-en 10 Hz: kb. 118 000 minta), a mono FIR-hez 2^16 kell.
+     *             A mélyvágás FIR-jéhez 2^18 (384 kHz-en 10 Hz: kb. 118 000 minta), a mono FIR-hez 2^16 kell. Az EQ
+     *             FIR/FFT-késleltetése ms-ben állandó (44,1/48 kHz-en 6144 minta, 384 kHz-en 49 152), a 8192-es
+     *             blokkal együtt ehhez is 2^16 kell.
      */
     explicit AbCompare(size_t ring = kRing) : ring_(ring) {}
 

@@ -52,8 +52,25 @@ public:
     Equalizer(const Equalizer&) = delete;
     Equalizer& operator=(const Equalizer&) = delete;
 
-    /** Nem valós idejű. */
+    /**
+     * Nem valós idejű: előkészíti az `sr` mintavételhez tartozó FIR-rangú (firRankFor) példányt, ha az eltér a
+     * futótól (foglal). Utána a setSampleRate(sr) foglalás nélkül vált rá. false: a foglalás nem sikerült.
+     */
+    bool prepare(uint32_t sr);
+    /**
+     * Mintavétel beállítása; valós idejű szálból is hívható (nem foglal, nem zárol). Ha a ráta más FIR-rangot kér,
+     * és a prepare(sr) már elkészítette, mutatócserével átveszi (minden szűrőbeállítást újraküld); ha nincs kész,
+     * a régi rang marad. A lecserélt példányt a következő prepare() vagy a destruktor szabadítja fel.
+     * A beállítások az utána következő update()-tel lépnek életbe az új rátán.
+     */
     void setSampleRate(uint32_t sr);
+    /** A futó FIR/FFT/SPM kernel rangja (2^rang minta). */
+    size_t firRank() const;
+    /**
+     * A mintavételhez tartozó rang: < 88,2 kHz: 12, < 176,4 kHz: 13, < 352,8 kHz: 14, fölötte 15. Így a kernel
+     * frekvenciafelbontása (Hz) és a késleltetés (ms) minden rátán a 44,1/48 kHz-es (decramp nem számít bele).
+     */
+    static uint32_t firRankFor(uint32_t sampleRate);
     /** Beállítások átvétele (a plugin update_settings() megfelelője; valós idejű szálból is hívható). */
     void update(const ParamData& d);
     /** Helyben végzett sztereó feldolgozás. */
