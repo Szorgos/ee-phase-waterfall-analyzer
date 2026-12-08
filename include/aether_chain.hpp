@@ -677,7 +677,8 @@ private:
     mono::MonoBass monoBass_;
     agc::Autogain autogain_;
     abcmp::AbCompare abEq_{ size_t{1} << 16 };     // az EQ FIR/FFT-késleltetése (384 kHz-en 49 152 minta) + blokk
-    abcmp::AbCompare abLoud_, abConv_, abBass_, abStereoTools_;
+    abcmp::AbCompare abLoud_{ size_t{1} << 18 };   // a Loudness FFT-késleltetése (legfeljebb 65 536 minta) + blokk
+    abcmp::AbCompare abConv_, abBass_, abStereoTools_;
     abcmp::AbCompare abMono_{ size_t{1} << 16 };   // a mono FIR-késleltetése (384 kHz-en kb. 30 000 minta) + blokk
     abcmp::AbCompare abSub_{ size_t{1} << 18 };    // a mélyvágás FIR-késleltetése (384 kHz-en 10 Hz: kb. 118 700 minta) + blokk
     ee::Crossfeed crossfeed_;
