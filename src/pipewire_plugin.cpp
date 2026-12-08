@@ -48,6 +48,7 @@
 #include "startup_restore.hpp"
 #if defined(AQ_HAVE_SYSTEMD)
 #include "linux_tray.hpp"
+#include "linux_gui_close.hpp"
 #endif
 #include <unistd.h>
 #include <fcntl.h>
@@ -700,7 +701,14 @@ int main(int argc, char* argv[]) {
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
 #if defined(AQ_HAVE_SYSTEMD)
-    if (tray.start({ std::string(aq_i18n::tr(aq_i18n::Msg::tray_open)), std::string(aq_i18n::tr(aq_i18n::Msg::tray_exit)) }, { openGuiFromTray, [] { if (g_node) g_node->quit(); } }))
+    // Tálca „Kilépés”: a nyitott felületablak se maradjon motor nélkül. A systemctl stop és a csomagfrissítés
+    // újraindítása nem jár ezen az úton, ott az ablak nyitva marad.
+    const auto quitFromTray = [] {
+        if (const int n = terminateOwnProcesses("aqulify-gui"))
+            std::cout << "[Tálca] Kilépés: bezárási jelzés " << n << " nyitott felületnek.\n";
+        if (g_node) g_node->quit();
+    };
+    if (tray.start({ std::string(aq_i18n::tr(aq_i18n::Msg::tray_open)), std::string(aq_i18n::tr(aq_i18n::Msg::tray_exit)) }, { openGuiFromTray, quitFromTray }))
         std::cout << "[Tálca] A tálcaikon exportálva; a tálcagazda csatlakozását figyeli.\n";
     else
         std::cout << "[Tálca] Nincs session-busz: a motor tálcaikon nélkül fut.\n";
