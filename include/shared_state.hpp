@@ -13,17 +13,17 @@
 namespace ee_analyzer {
 
 constexpr uint32_t kSharedMagic = 0x41455448;   // 'AETH'
-constexpr uint32_t kSharedVersion = 17;           // 17: Mono / Mélyvágás szűrőmód (params v16)
+constexpr uint32_t kSharedVersion = 18;           // 18: „Legjobb minőség” jelző (params v17)
 
 // A közös memória a ParamData-t tartalmazza: ha az elrendezése változik, a régi plugin és az új motor nem
 // használhatja ugyanazt a memóriát. Ezért a paraméterverzió léptetésekor ezt is léptetni kell (a nevével együtt).
-static_assert(kParamLayoutVersion == 16,"A ParamData elrendezése változott: léptesd a kSharedVersion-t és a nevet, "
+static_assert(kParamLayoutVersion == 17,"A ParamData elrendezése változott: léptesd a kSharedVersion-t és a nevet, "
                                          "majd igazítsd ezt az ellenőrzést");
 
 // A plugin (szolgáltatásként futó audiodg) a Global\ névtérben hozza létre;
 // ha erre nincs joga (pl. DAW-ban vagy az EQ APO szerkesztőben), a Local\ névtérbe esik vissza.
-constexpr const wchar_t* kSharedNameGlobal = L"Global\\AqulifyShared_v17";
-constexpr const wchar_t* kSharedNameLocal = L"Local\\AqulifyShared_v17";
+constexpr const wchar_t* kSharedNameGlobal = L"Global\\AqulifyShared_v18";
+constexpr const wchar_t* kSharedNameLocal = L"Local\\AqulifyShared_v18";
 
 using SharedTapRing = StereoTapRing<65536>; // ~1,4 s 48 kHz-en
 

@@ -24,7 +24,7 @@ namespace ee_analyzer {
 constexpr uint32_t kMaxEqBands = 32;
 
 /** A params.bin fájl és a közös memória paraméter-formátumának verziója. */
-constexpr uint32_t kParamLayoutVersion = 16;
+constexpr uint32_t kParamLayoutVersion = 17;
 
 enum ParamFlags : uint32_t {
     kFlagEq        = 1u << 0,
@@ -195,6 +195,11 @@ struct ParamData {
     int32_t monoMode = 0;                  // a mono-keverés: 0 = IIR (minimumfázis), 1 = FIR (lineáris fázis); 2 (FFT) fenntartva
     int32_t subsonicMode = 0;              // a mélyvágás: 0 = IIR, 1 = FIR (lineáris fázis)
 
+    // --- „Legjobb minőség” (a v17-ben került a végére) ---
+    int32_t maxQuality = 0;                // 0..1: felülíró jelző. Bekapcsolva a lánc a modulok módjait a legpontosabbra
+                                           // cseréli (AetherChain::effectiveParams); a többi mező (szintek, görbék) és a
+                                           // mentett beállítás nem változik, kikapcsolva minden a korábbi.
+
     bool has(uint32_t f) const { return (flags & f) != 0; }
     void set(uint32_t f, bool on) { flags = on ? (flags | f) : (flags & ~f); }
 };
@@ -358,6 +363,7 @@ inline void sanitizeParams(ParamData& d) {
     ci(d.stCompare, 0, 1);
     ci(d.monoMode, 0, 1);       // a 2 (FFT) nincs megvalósítva: a hozzá legközelebbi (azonos hangú) FIR fut
     ci(d.subsonicMode, 0, 1);
+    ci(d.maxQuality, 0, 1);
 }
 
 /** A params.bin v4 mérete: a Magic Touch mezői előtti rész (v5-ben ezek a végére kerültek). */
@@ -383,6 +389,9 @@ constexpr size_t kParamSizeV13 = offsetof(ParamData, stInputGainDb);
 constexpr size_t kParamSizeV14 = offsetof(ParamData, eqSplit);
 /** A params.bin v15 mérete: a Mono és a Mélyvágás szűrőmódja (v16-ban) előtti rész. */
 constexpr size_t kParamSizeV15 = offsetof(ParamData, monoMode);
+/** A params.bin v16 mérete: a „Legjobb minőség” jelző (v17-ben) előtti rész. */
+constexpr size_t kParamSizeV16 = offsetof(ParamData, maxQuality);
+static_assert(sizeof(ParamData) == kParamSizeV16 + sizeof(int32_t), "a v17 csak a maxQuality mezővel bővült");
 
 // ------------------------------------------------------------------ régi (v2/v3) params.bin átvétele
 
@@ -399,7 +408,7 @@ struct ParamDataV3 {
 
 /**
  * Paraméterfájl tartalmának betöltése (a 12 bájtos fejléc után).
- * v16: közvetlen másolat. v15 és korábbi: a Mono és a Mélyvágás szűrőmódja nélkül (alap: IIR, mint addig); a mélyvágás
+ * v17: közvetlen másolat. v16: a „Legjobb minőség” jelző nélkül (alap: ki). v15 és korábbi: a Mono és a Mélyvágás szűrőmódja nélkül (alap: IIR, mint addig); a mélyvágás
  * a v15-ig csak bekapcsolt Mono modullal hatott, ezért kikapcsolt Mono mellett a mentett vágás kikapcsolódik (különben
  * magától bekapcsolna). v11: a kimeneti fokozat nélkül (alap: ki). v10: a mono határfrekvencia (alap: 100 Hz, mint addig) és a Bass / Mono A/B nélkül, v9: az
  * Autogain nélkül, v8: az A/B összehasonlítás nélkül (alap: ki), v7: a mono-keverés nélkül (alap: 0 %), v6: a mélyvágás nélkül (alap: ki), v5: ugyanaz a Karakter
@@ -409,9 +418,9 @@ struct ParamDataV3 {
  */
 inline bool loadParamBytes(const char* bytes, size_t len, uint32_t version, uint32_t size, ParamData& out) {
     if (size > len) return false;
-    if (version == kParamLayoutVersion || version == 15 || version == 14 || version == 13 || version == 12 || version == 11 || version == 10 || version == 9 || version == 8 || version == 7 || version == 6 ||
+    if (version == kParamLayoutVersion || version == 16 || version == 15 || version == 14 || version == 13 || version == 12 || version == 11 || version == 10 || version == 9 || version == 8 || version == 7 || version == 6 ||
         version == 5 || version == 4) {
-        const size_t want = version == kParamLayoutVersion ? sizeof(ParamData) : version == 15 ? kParamSizeV15 : version == 14 ? kParamSizeV14 : version == 13 ? kParamSizeV13 : version == 12 ? kParamSizeV12
+        const size_t want = version == kParamLayoutVersion ? sizeof(ParamData) : version == 16 ? kParamSizeV16 : version == 15 ? kParamSizeV15 : version == 14 ? kParamSizeV14 : version == 13 ? kParamSizeV13 : version == 12 ? kParamSizeV12
                           : version == 11 ? kParamSizeV11
                           : version == 10 ? kParamSizeV10
                           : version == 9 ? kParamSizeV9 : version == 8 ? kParamSizeV8

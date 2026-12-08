@@ -227,9 +227,24 @@ static void testParamFile() {
         ParamData v16 = v, r16{};
         v16.set(kFlagMono, false);
         v16.monoMode = 1; v16.subsonicMode = 1; v16.subsonicHz = 20;
-        CHECK(loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), 16, sizeof(v16), r16) &&
-                  r16.monoMode == 1 && r16.subsonicMode == 1 && r16.subsonicHz == 20,
-              "v16 paraméterfájl: FIR módok és a Mono nélküli 20 Hz-es vágás megmarad");
+        v16.magicCompare = 0;  // az A/B betöltéskor úgyis kikapcsol (a bájtos összevetéshez)
+        v16.maxQuality = 1;   // a v16-os fájlban ez a bájt nincs benne
+        CHECK(loadParamBytes(reinterpret_cast<const char*>(&v16), kParamSizeV16, 16, static_cast<uint32_t>(kParamSizeV16), r16) &&
+                  r16.monoMode == 1 && r16.subsonicMode == 1 && r16.subsonicHz == 20 && r16.maxQuality == 0 &&
+                  std::memcmp(&r16, &v16, kParamSizeV16) == 0,
+              "v16 paraméterfájl: FIR módok és a Mono nélküli 20 Hz-es vágás megmarad, a többi bájtra azonos, "
+              "„Legjobb minőség”: ki");
+        // v16-os fejléc v17-es hosszal: elutasítva; v17: a jelző megmarad
+        ParamData r16bad{}, r17{};
+        CHECK(!loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), 16, sizeof(v16), r16bad),
+              "v16-os fejléc hibás (v17-es) mérettel elutasítva");
+        CHECK(loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), 17, sizeof(v16), r17) && r17.maxQuality == 1 &&
+                  r17.monoMode == 1 && r17.eqMode == v16.eqMode,
+              "v17 paraméterfájl: a „Legjobb minőség” jelző és a módok megmaradnak");
+        ParamData q1 = v16, q2 = v16, q3 = v16;
+        q1.maxQuality = 5; q2.maxQuality = -1; q3.maxQuality = 1;
+        sanitizeParams(q1); sanitizeParams(q2); sanitizeParams(q3);
+        CHECK(q1.maxQuality == 1 && q2.maxQuality == 0 && q3.maxQuality == 1, "sanitizeParams: maxQuality 5 -> 1, -1 -> 0, 1 marad");
         ParamData s = v16;
         s.monoMode = 2; s.subsonicMode = -3;
         sanitizeParams(s);
@@ -2536,6 +2551,57 @@ static void testMultiOutStorageImpl() {
               loaded.outputs[1].chain.subsonicHz == 35 && loaded.outputs[1].chain.monoAmount == 80.0f &&
               loaded.outputs[2].chain.has(kFlagEq) && loaded.outputs[2].chain.preampDb == -3.0f,
               "K11: params v15-ös v2 multiout.bin átvéve (zónák lánca v16-ra, Mono nélküli vágás ki, a többi változatlan)");
+    }
+
+    // 2c. A params v16-os v2 fájl átvétele: a zónák lánca v17-re („Legjobb minőség”: ki), a többi bitre azonos
+    {
+        CfgT cur{};
+        cur.enabled = true;
+        cur.mode = multiout::Mode::Zones;
+        cur.numOutputs = 2;
+        cur.outputs[1].gainDb = -6.0f;
+        cur.outputs[0].chain.subsonicHz = 20;                 // a v16-ban már Mono nélkül is hat
+        cur.outputs[0].chain.subsonicMode = 1;
+        cur.outputs[1].chain.set(kFlagMono, true);
+        cur.outputs[1].chain.monoMode = 1;
+        cur.outputs[1].chain.monoAmount = 80.0f;
+        cur.outputs[1].chain.maxQuality = 1;                  // a v16-os fájlban ez a bájt nincs benne
+        if constexpr (HasCoreWayCfg<CfgT>) { cur.outputs[0].way.on = true; cur.outputs[0].way.numBands = 3; }
+        linux_store::legacy::MultiConfigV16 o{};
+        o.enabled = cur.enabled; o.mode = cur.mode; o.numOutputs = cur.numOutputs; o.numCrossovers = cur.numCrossovers;
+        o.crossoverHz = cur.crossoverHz; o.slopeDbPerOct = cur.slopeDbPerOct;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k) {
+            auto& v = o.outputs[k];
+            const auto& n = cur.outputs[k];
+            v.enabled = n.enabled; v.band = n.band; v.gainDb = n.gainDb; v.delayMs = n.delayMs; v.invert = n.invert;
+            std::memcpy(v.chain, &n.chain, kParamSizeV16);
+            if constexpr (HasCoreWayCfg<CfgT>) v.way = n.way;
+        }
+        const uint32_t hdr[4] = { linux_store::kMultiMagic, 2u, 16u, static_cast<uint32_t>(sizeof(o)) };
+        std::vector<char> bytes(sizeof(hdr) + sizeof(o));
+        std::memcpy(bytes.data(), hdr, sizeof(hdr));
+        std::memcpy(bytes.data() + sizeof(hdr), &o, sizeof(o));
+        for (int i = 0; i < 3; ++i) {
+            const uint32_t n = 0;
+            bytes.insert(bytes.end(), reinterpret_cast<const char*>(&n), reinterpret_cast<const char*>(&n) + 4);
+        }
+        {
+            std::ofstream f(binPath, std::ios::binary | std::ios::trunc);
+            f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        CfgT loaded{};
+        std::array<std::string, 3> gotTgts{};
+        const bool ok16 = linux_store::loadMultiOut(loaded, gotTgts);
+        bool wayKept = true;
+        if constexpr (HasCoreWayCfg<CfgT>) wayKept = loaded.outputs[0].way.on && loaded.outputs[0].way.numBands == 3;
+        bool chainsSame = true;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k)
+            chainsSame = chainsSame && std::memcmp(&loaded.outputs[k].chain, &cur.outputs[k].chain, kParamSizeV16) == 0 &&
+                         loaded.outputs[k].chain.maxQuality == 0;
+        CHECK(ok16 && wayKept && chainsSame && loaded.numOutputs == 2 && std::fabs(loaded.outputs[1].gainDb + 6.0f) < 1e-4f &&
+                  loaded.outputs[0].chain.subsonicHz == 20 && loaded.outputs[0].chain.subsonicMode == 1 &&
+                  loaded.outputs[1].chain.monoMode == 1,
+              "params v16-os v2 multiout.bin átvéve (zónák lánca v17-re bájtra azonosan, „Legjobb minőség”: ki)");
     }
 
     // 3. 2.0.7-es (v11) fajl visszafele kompatibilis betoltese
