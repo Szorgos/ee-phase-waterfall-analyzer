@@ -44,15 +44,24 @@
   --shadow-panel: 0 2px 10px rgba(0, 0, 0, 0.32);
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.55);
 
+  /* Mozgásgörbe (DESIGN.md 3. pont) */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Fém gombstílus alakja és anyaga (DESIGN.md 6. pont); csak [data-btn="metal"] alatt használt */
+  --r-metal: 9px;
+  --metal-alu: #454b55;        /* nyers alumínium */
+  --metal-tint: 16%;           /* ennyire színezi a téma kiemelőszíne */
+  --metal-hi-p: 18%;           /* felső világosítás */
+  --metal-lo-p: 30%;           /* alsó sötétítés */
+  --metal-edge: #14171b;       /* sötét keret */
+  --metal-diag: rgba(255, 255, 255, 0.08);  /* átlós csillanás */
+  --accent-diag: rgba(255, 255, 255, 0.09);
+  --led-socket: #0b0d10;
+  --led-danger: #ff5a52;      /* piros LED a sötét foglalatban */
   /* Gomb fém réteg (sötét alap) */
-  --metal-top: #2a313b;
-  --metal-mid: #20262e;
-  --metal-bot: #191e25;
   --metal-hi: rgba(255, 255, 255, 0.14);
   --metal-lo: rgba(0, 0, 0, 0.42);
   --metal-sheen: rgba(255, 255, 255, 0.035);
-  --metal-hover-top: #323b47;
-  --metal-hover-bot: #222831;
 }
 
 /* ==========================================================================
@@ -116,14 +125,9 @@
   --shadow-md: 0 6px 16px rgba(15, 23, 42, 0.12);
   --shadow-panel: 0 1px 4px rgba(15, 23, 42, 0.07);
   --shadow-pop: 0 12px 28px rgba(15, 23, 42, 0.18);
-  --metal-top: #f7f9fc;
-  --metal-mid: #eaedf2;
-  --metal-bot: #dde2ea;
   --metal-hi: rgba(255, 255, 255, 0.9);
   --metal-lo: rgba(15, 23, 42, 0.14);
   --metal-sheen: rgba(15, 23, 42, 0.03);
-  --metal-hover-top: #ffffff;
-  --metal-hover-bot: #e3e8f0;
   --accent-metal-top: #2563eb;
   --accent-metal-mid: #1d4ed8;
   --accent-metal-bot: #1e40af;
@@ -156,11 +160,6 @@
   --warn-text: #fbbf24;
   --danger: #ef4444;
   --danger-text: #f87171;
-  --metal-top: #322c27;
-  --metal-mid: #27221e;
-  --metal-bot: #1e1a17;
-  --metal-hover-top: #3b342e;
-  --metal-hover-bot: #292420;
   --accent-metal-top: #a64f09;
   --accent-metal-mid: #8f4207;
   --accent-metal-bot: #753505;
@@ -194,14 +193,9 @@
   --shadow-md: 0 6px 16px rgba(30, 25, 21, 0.12);
   --shadow-panel: 0 1px 4px rgba(30, 25, 21, 0.07);
   --shadow-pop: 0 12px 28px rgba(30, 25, 21, 0.18);
-  --metal-top: #fbf9f5;
-  --metal-mid: #efe9e0;
-  --metal-bot: #e3dbd0;
   --metal-hi: rgba(255, 255, 255, 0.9);
   --metal-lo: rgba(30, 25, 21, 0.14);
   --metal-sheen: rgba(30, 25, 21, 0.03);
-  --metal-hover-top: #ffffff;
-  --metal-hover-bot: #e8e0d5;
   --accent-metal-top: #ad4d0a;
   --accent-metal-mid: #944108;
   --accent-metal-bot: #7a3506;
@@ -234,11 +228,6 @@
   --warn-text: #facc15;
   --danger: #ef4444;
   --danger-text: #f87171;
-  --metal-top: #2c2f33;
-  --metal-mid: #232629;
-  --metal-bot: #1a1c1f;
-  --metal-hover-top: #35393e;
-  --metal-hover-bot: #26292d;
   --accent-metal-top: #c74710;
   --accent-metal-mid: #ab3b0c;
   --accent-metal-bot: #8f3109;
@@ -272,14 +261,9 @@
   --shadow-md: 0 6px 16px rgba(23, 25, 24, 0.12);
   --shadow-panel: 0 1px 4px rgba(23, 25, 24, 0.07);
   --shadow-pop: 0 12px 28px rgba(23, 25, 24, 0.18);
-  --metal-top: #f7f8f6;
-  --metal-mid: #eaebe7;
-  --metal-bot: #dedfd9;
   --metal-hi: rgba(255, 255, 255, 0.9);
   --metal-lo: rgba(23, 25, 24, 0.14);
   --metal-sheen: rgba(23, 25, 24, 0.03);
-  --metal-hover-top: #ffffff;
-  --metal-hover-bot: #e3e5df;
   --accent-metal-top: #c2410c;
   --accent-metal-mid: #a63609;
   --accent-metal-bot: #8a2c07;
@@ -312,11 +296,6 @@
   --warn-text: #fbbf24;
   --danger: #ef4444;
   --danger-text: #f87171;
-  --metal-top: #21304c;
-  --metal-mid: #18243a;
-  --metal-bot: #121b2d;
-  --metal-hover-top: #283a5c;
-  --metal-hover-bot: #1d2b45;
   --accent-metal-top: #0377b8;
   --accent-metal-mid: #026399;
   --accent-metal-bot: #02507c;
@@ -350,14 +329,9 @@
   --shadow-md: 0 6px 16px rgba(14, 25, 41, 0.12);
   --shadow-panel: 0 1px 4px rgba(14, 25, 41, 0.07);
   --shadow-pop: 0 12px 28px rgba(14, 25, 41, 0.18);
-  --metal-top: #f6f9fd;
-  --metal-mid: #e8eff8;
-  --metal-bot: #dae4f1;
   --metal-hi: rgba(255, 255, 255, 0.9);
   --metal-lo: rgba(14, 25, 41, 0.14);
   --metal-sheen: rgba(14, 25, 41, 0.03);
-  --metal-hover-top: #ffffff;
-  --metal-hover-bot: #e0eaf6;
   --accent-metal-top: #0372b0;
   --accent-metal-mid: #035f94;
   --accent-metal-bot: #024d78;
@@ -390,11 +364,6 @@
   --warn-text: #fbbf24;
   --danger: #ef4444;
   --danger-text: #f87171;
-  --metal-top: #22352e;
-  --metal-mid: #1a2923;
-  --metal-bot: #131f1a;
-  --metal-hover-top: #2a4138;
-  --metal-hover-bot: #1f312a;
   --accent-metal-top: #05825e;
   --accent-metal-mid: #046c4e;
   --accent-metal-bot: #03573f;
@@ -428,15 +397,30 @@
   --shadow-md: 0 6px 16px rgba(16, 31, 25, 0.12);
   --shadow-panel: 0 1px 4px rgba(16, 31, 25, 0.07);
   --shadow-pop: 0 12px 28px rgba(16, 31, 25, 0.18);
-  --metal-top: #f6faf8;
-  --metal-mid: #e8f1ec;
-  --metal-bot: #dae6e0;
   --metal-hi: rgba(255, 255, 255, 0.9);
   --metal-lo: rgba(16, 31, 25, 0.14);
   --metal-sheen: rgba(16, 31, 25, 0.03);
-  --metal-hover-top: #ffffff;
-  --metal-hover-bot: #e0ece6;
   --accent-metal-top: #057a58;
   --accent-metal-mid: #04664a;
   --accent-metal-bot: #03523b;
 }
+
+/* ==========================================================================
+ * FÉM GOMBSTÍLUS – világos változatok és a témacsaládok LED-színe
+ * ========================================================================== */
+:root[data-theme$="-light"] {
+  --metal-alu: #d3d8df;
+  --metal-hi-p: 45%;
+  --metal-lo-p: 14%;
+  --metal-edge: #8b919b;
+  --metal-diag: rgba(255, 255, 255, 0.24);
+  --led-socket: #23272e;
+}
+
+/* A bekapcsolt LED a téma kiemelőszínének telített, fényes változata; sötét foglalatban ül */
+:root,
+:root[data-theme^="obsidian"] { --led-on: #4d9fff; }
+:root[data-theme^="studio"] { --led-on: #ffb020; }
+:root[data-theme^="precizio"] { --led-on: #ff8133; }
+:root[data-theme^="sapphire"] { --led-on: #36c5ff; }
+:root[data-theme^="british"] { --led-on: #35e69a; }

@@ -634,7 +634,9 @@ static void testDownload(const Iface& ifc) {
     UpnpServer::Config sc;
     sc.name = "Teszt renderer";
     sc.uuid = stableUuid("teszt");
-    sc.port = 49700;
+    // az ideiglenes porttartományok alatt (Linux 32768-, Windows 49152-): ott kimenő kapcsolat vagy a Windows zárolt
+    // blokkja mind a 20 jelölt portot elfoglalhatja
+    sc.port = 28700;
     std::string err;
     CHECK(server.start(sc, err), "a szolgáltatás indul (%s)", err.c_str());
     const int port = server.port();

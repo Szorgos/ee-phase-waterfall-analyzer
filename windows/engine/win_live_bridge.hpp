@@ -146,6 +146,18 @@ inline WinBridgeDevicePlan chooseWinBridgeDevices(const std::vector<WasapiEndpoi
     return plan;
 }
 
+/**
+ * Ennyi teljes csend után a híd megállítja a DAC-kimenetét (a hangfolyam nyitva marad, csak nem fut). Futó kimeneti
+ * hangfolyam mellett a Windows nem tud alvó (Modern Standby) állapotba lépni, és hibernálni sem (hibajelentés
+ * 2026-12-04, powercfg /sleepstudy: „Audio Activity”). Az első hallható mintára a kimenet azonnal újraindul.
+ */
+constexpr std::chrono::milliseconds kBridgeIdleAfter{10000};
+
+/** Álljon-e meg a futó híd kimenete (tiszta logika): csak futó kimenetnél, kBridgeIdleAfter csend után. */
+inline bool bridgeShouldIdle(bool outputRunning, std::chrono::steady_clock::duration silentFor) {
+    return outputRunning && silentFor >= kBridgeIdleAfter;
+}
+
 /** A beépített lejátszó szünete / vége után ennyit vár a híd, mielőtt visszaveszi a DAC-ot (gyors szünet-folytatásnál ne váltogasson). */
 constexpr std::chrono::milliseconds kPlayerGrace{2000};
 /** A suspendForPlayer() jelzője legfeljebb eddig tartja vissza a hidat, ha a lejátszó közben nem szólalt meg (hibás nyitás). */
@@ -362,7 +374,27 @@ public:
         cv_.notify_all();
     }
 
+    /**
+     * A Windows alvó állapotba lép (true) / felébredt (false). Alvás előtt a híd szinkron leáll (a kábel és a DAC
+     * hangfolyama is), hogy ne tartsa ébren a gépet; ébredés után a figyelőszál a szokásos módon újranyit. A Windows
+     * kimenete közben a kábelen marad (ébredés után ugyanoda szól a hang).
+     */
+    void setSleeping(bool sleeping) {
+        sleeping_.store(sleeping, std::memory_order_release);
+        if (sleeping) {
+            std::lock_guard<std::mutex> plk(pipeMu_);
+            teardownPipelineLocked();
+        }
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            wake_ = true;
+        }
+        cv_.notify_all();
+    }
+
     bool isActive() const { return active_.load(std::memory_order_acquire); }
+    /** A híd kimenete csend miatt áll (kBridgeIdleAfter); az első hallható mintára újraindul. */
+    bool isIdle() const { return idle_.load(std::memory_order_acquire); }
     /** A híd fut, és a kimenete kizárólagos (WASAPI exclusive vagy ASIO): a DSP-lánc ilyenkor a hídban fut. */
     bool dspInEngine() const { return active_.load(std::memory_order_acquire) && output_.exclusiveActive(); }
     uint32_t actualRate() const { return active_.load(std::memory_order_acquire) ? appliedDstRate_.load(std::memory_order_relaxed) : 0; }
@@ -481,9 +513,62 @@ private:
         currentOutId_ = id;
     }
 
+    static int64_t nowNs() {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count();
+    }
+
+    /** A kábelről érkező blokk (a lehallgatás szálán): hallható-e, és ha a kimenet csend miatt áll, ébresztés. */
+    void onCaptureFrames(const float* lr, size_t frames) {
+        if (!active_.load(std::memory_order_relaxed)) return;
+        if (hasSound(lr, frames * 2)) {
+            lastSoundNs_.store(nowNs(), std::memory_order_relaxed);
+            // A kimenet csend miatt áll: a blokk már a hídba megy, a DAC-ot a figyelőszál azonnal elindítja
+            if (idle_.exchange(false, std::memory_order_acq_rel)) {
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    wake_ = true;
+                }
+                cv_.notify_all();
+            }
+        }
+        // Álló kimenetnél nem töltjük a hidat (különben a felgyűlt csend késleltetné a hangot az újrainduláskor)
+        if (!idle_.load(std::memory_order_acquire)) bridge_.pushInput(lr, frames);
+    }
+
+    /**
+     * Csend miatti megállítás / újraindítás (a figyelőszál, pipeMu_ alatt). A hangfolyam nyitva marad (a DAC a hídé),
+     * csak a WASAPI / ASIO kimenet áll: futó hangfolyam nélkül a Windows elalhat.
+     */
+    void applyIdleLocked() {
+        if (!pipeRunning_ || !active_.load(std::memory_order_acquire)) return;
+        const auto silent = std::chrono::nanoseconds(nowNs() - lastSoundNs_.load(std::memory_order_relaxed));
+        if (!idle_.load(std::memory_order_acquire) && bridgeShouldIdle(true, silent)) {
+            idle_.store(true, std::memory_order_release);
+            // A beállítás után újra: ha közben hang jött, a lehallgatás már törölte a jelzőt (lent újraindul)
+            output_.setActive(false);
+            outputPaused_ = true;
+            std::cout << "[Felmintavételezés/Win] Csend: a rendszerhang-híd kimenete megáll (a gép elalhat).\n";
+        }
+        if (outputPaused_ && !idle_.load(std::memory_order_acquire)) {
+            bridge_.reprime();   // az újraindulás előtöltéssel (nincs alulfutás az első pillanatban)
+            output_.setActive(true);
+            outputPaused_ = false;
+            std::cout << "[Felmintavételezés/Win] Hang érkezett: a rendszerhang-híd kimenete újraindul.\n";
+        }
+    }
+
+    /** A csend-állapot alaphelyzete (a kimenet nyitásakor / zárásakor). */
+    void resetIdle() {
+        idle_.store(false, std::memory_order_release);
+        outputPaused_ = false;
+        lastSoundNs_.store(nowNs(), std::memory_order_relaxed);
+    }
+
     /** Csak a DAC-kimenet és a konverter leállítása (a kábel lehallgatása marad, hogy a mintavétele látsszon). */
     void closeOutputLocked() {
         if (!pipeRunning_) return;
+        resetIdle();
         active_.store(false, std::memory_order_release);
         output_.setActive(false);
         output_.close();
@@ -649,6 +734,7 @@ private:
      * dolgozik), és 10 s múlva (vagy új beállításnál) újrapróbálja. A kábel lehallgatása marad.
      */
     void busyFallbackLocked(const WinBridgeDevicePlan& plan, const std::string& key, uint32_t srcRate, uint32_t dstRate) {
+        resetIdle();
         active_.store(false, std::memory_order_release);
         output_.setActive(false);
         output_.close();
@@ -676,6 +762,7 @@ private:
 
     void teardownPipelineLocked() {
         if (!pipeRunning_ && !loopbackRunning_) return;
+        resetIdle();
         active_.store(false, std::memory_order_release);
         output_.setActive(false);
         output_.close();
@@ -719,6 +806,18 @@ private:
                 if (optsGen_ != failGen_) failKey_.clear();   // új beállítás: a korábbi nyitási hiba újrapróbálható
             }
 
+            // Csend miatti megállás / újraindulás: elsőként, hogy az első hangra a DAC késlekedés nélkül induljon
+            {
+                std::lock_guard<std::mutex> plk(pipeMu_);
+                applyIdleLocked();
+            }
+
+            // A Windows alszik (setSleeping): semmilyen hangfolyam ne fusson, ébredésig nem nyitunk újra
+            if (sleeping_.load(std::memory_order_acquire)) {
+                teardownPipeline();
+                continue;
+            }
+
             // Kikapcsolt híd: normál üzem, a rendszer kimenete vissza a valódi eszközre
             if (!o.upsampleSystemAudio || o.upsampleRule == audioopt::UpsampleRule::Off) {
                 teardownPipeline();
@@ -756,6 +855,11 @@ private:
             }
 
             std::lock_guard<std::mutex> plk(pipeMu_);
+            // Az alvásjelzés a fenti ellenőrzés után is jöhetett (setSleeping a zárra várva már leállított): ne nyissunk újra
+            if (sleeping_.load(std::memory_order_acquire)) {
+                teardownPipelineLocked();
+                continue;
+            }
             // Ha közben a lejátszó elindult, azonnal engedjük el. Különben a nem szóló lejátszó előbb elengedi a
             // kimenetét (a pozíció megmarad), és csak utána nyit a híd: a DAC nem nyílik meg kétszer.
             if (playerHolds() || (releasePlayer_ && !releasePlayer_())) {
@@ -825,9 +929,7 @@ private:
                 followLogged_ = capCfg.captureEndpoint;
                 loopback_.setTargetDeviceId(capId);
                 loopback_.setCaptureConfig(capCfg);
-                loopback_.setFrameCallback([this](const float* lr, size_t frames, uint32_t) {
-                    if (active_.load(std::memory_order_relaxed)) bridge_.pushInput(lr, frames);
-                });
+                loopback_.setFrameCallback([this](const float* lr, size_t frames, uint32_t) { onCaptureFrames(lr, frames); });
                 loopback_.start();
                 loopbackRunning_ = true;
                 appliedCapId_ = capId;
@@ -907,6 +1009,7 @@ private:
             }
 
             // 3. Újranyitás az új mintavétellel / motorral
+            resetIdle();
             active_.store(false, std::memory_order_release);
             output_.setActive(false);
             output_.close();
@@ -968,6 +1071,7 @@ private:
             appliedOutId_ = plan.outputId;
             appliedOpts_ = o;
             pipeRunning_ = true;
+            resetIdle();   // friss indulás: a csendidő innen számít
             active_.store(true, std::memory_order_release);
             output_.setActive(true);
             setStatus("", plan.captureName, plan.outputName, srcRate, dstRate);
@@ -1014,6 +1118,10 @@ private:
     std::thread watchThread_;
 
     std::atomic<bool> suspendedForPlayer_{false};
+    std::atomic<bool> sleeping_{false};          // a Windows alszik (setSleeping): nincs hangfolyam
+    std::atomic<bool> idle_{false};              // csend miatt álljon a kimenet (a lehallgatás törli az első hangra)
+    std::atomic<int64_t> lastSoundNs_{0};        // utolsó hallható minta (steady_clock, ns)
+    bool outputPaused_ = false;                  // a kimenet tényleg áll (csak pipeMu_ alatt)
     std::atomic<bool> active_{false};
     std::atomic<uint32_t> appliedDstRate_{0};
 

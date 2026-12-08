@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <set>
 #include <string>
@@ -830,6 +831,34 @@ int main() {
         CHECK(!win::playerHoldsDac(false, true, seconds(11), true, seconds(30)),
               "a nyitás nem sikerült, a lejátszó nem szólalt meg: %lld s után a híd újraindul",
               static_cast<long long>(std::chrono::duration_cast<seconds>(win::kPlayerSuspendTimeout).count()));
+    }
+
+    std::printf("\n[16b] Energiatakarékosság: csendben megálló híd-kimenet, ritkább lehallgatás\n");
+    {
+        using std::chrono::milliseconds;
+        using std::chrono::seconds;
+        std::vector<float> blk(882 * 2, 0.0f);
+        CHECK(!win::hasSound(blk.data(), blk.size()), "csupa nulla: csend");
+        blk[100] = 5e-6f;
+        blk[101] = -8e-6f;
+        CHECK(!win::hasSound(blk.data(), blk.size()), "-100 dBFS alatti maradék: csend (a gép elalhat)");
+        blk.back() = -2e-4f;
+        CHECK(win::hasSound(blk.data(), blk.size()), "a blokk utolsó, negatív mintája hallható: hang");
+        std::vector<float> nanBlk(64, std::numeric_limits<float>::quiet_NaN());
+        CHECK(!win::hasSound(nanBlk.data(), nanBlk.size()), "NaN nem számít hangnak");
+        CHECK(!win::hasSound(nullptr, 10), "üres mutató: csend");
+
+        CHECK(!win::bridgeShouldIdle(true, seconds(9)), "9 s csend: a híd kimenete még fut");
+        CHECK(win::bridgeShouldIdle(true, win::kBridgeIdleAfter), "%lld s csend: a kimenet megáll",
+              static_cast<long long>(std::chrono::duration_cast<seconds>(win::kBridgeIdleAfter).count()));
+        CHECK(!win::bridgeShouldIdle(false, seconds(60)), "nem futó kimenetet nem állítunk meg");
+
+        CHECK(!win::slowPollNow(false, seconds(5)), "rövid csend: 10 ms-os lehallgatás");
+        CHECK(win::slowPollNow(false, win::kSlowPollAfter), "tartós csend: ritkább lehallgatás");
+        CHECK(!win::slowPollNow(true, seconds(60)), "kizárólagos rögzítésnél soha nem ritkít (kisebb puffer)");
+        CHECK(win::kSlowPollAfter > win::kBridgeIdleAfter,
+              "a lehallgatás csak a híd megállása után ritkít (a futó híd egyenletes bemenetet kap)");
+        CHECK(win::kSlowPollMs < 200, "a ritkított ütem rövidebb a 200 ms-os rögzítési puffernél (nincs adatvesztés)");
     }
 
     std::printf("\n[17] Rendszerhang-híd: forrásráta-követés (kizárólagosan foglalt kábel -> a kábel rögzítő oldala)\n");

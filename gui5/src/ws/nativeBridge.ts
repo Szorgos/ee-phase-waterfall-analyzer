@@ -110,6 +110,19 @@ export async function pickNativeFolder(): Promise<string | null> {
   }
 }
 
+/**
+ * A linuxos ablak (WebKitGTK) fájlválasztója nem tud mappát választani: a `webkitdirectory` ott hatástalan.
+ * Ezt a jelölőt a mappás fájl-input `accept` attribútumába téve a natív ablak saját mappaválasztót nyit, és a
+ * mappa importálható fájljait adja vissza (src/aether_gui_linux.cpp, onRunFileChooser). Csak Linuxon kerül rá;
+ * Windowson (WebView2) és macOS-en marad a böngésző saját mappás inputja.
+ */
+export const FOLDER_PICK_ACCEPT_MARK = "application/x-aqulify-folder";
+
+export function folderInputAccept(userAgent?: string): string | undefined {
+  const ua = userAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "");
+  return /Linux|X11/.test(ua) && !/Android/.test(ua) ? FOLDER_PICK_ACCEPT_MARK : undefined;
+}
+
 export function hasNativeAudioFilePicker(): boolean {
   return typeof window !== "undefined" && typeof window.aetherPickAudioFile === "function";
 }
