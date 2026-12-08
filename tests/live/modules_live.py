@@ -219,6 +219,42 @@ def main():
           f"mono 100 %, csak bal oldali 100 Hz (a határon): bal {l100:.1f} / jobb {r100:.1f} dBFS (várt: a bal +9,5 dB)")
     all_off()
 
+    print("[9b] Mono / mélyvágás FIR: set_mono mode, subMode és state.monoBass, dspMs")
+
+    def mono_state(msg):
+        send(msg)
+        time.sleep(0.3)
+        record("monofir", tone)          # a lánc a hang feldolgozásakor veszi át a beállítást
+        st = engine_state()
+        return st.get("monoBass") or {}, (st.get("path") or {}).get("dspMs")
+
+    def short(mb):
+        return {k: mb.get(k) for k in ("mode", "modeActive", "latencyMs", "subMode", "subModeActive", "subLatencyMs")}
+
+    send({"type": "set_module_mono", "val": 1})
+    mb, ms0 = mono_state({"type": "set_mono", "subsonic": 0, "amount": 100, "freq": 100, "mode": 0, "subMode": 0})
+    check(mb.get("mode") == 0 and mb.get("modeActive") == 0 and mb.get("latencyMs") == 0 and mb.get("subLatencyMs") == 0,
+          f"IIR: {short(mb)}, dspMs {ms0}")
+    mb, ms1 = mono_state({"type": "set_mono", "mode": 1})
+    check(mb.get("mode") == 1 and mb.get("modeActive") == 1 and 76 < mb.get("latencyMs", 0) < 80 and mb.get("subLatencyMs") == 0
+          and ms1 is not None and abs(ms1 - ms0 - mb["latencyMs"]) < 0.1, f"mono FIR: {short(mb)}, dspMs {ms1}")
+    mb, ms2 = mono_state({"type": "set_mono", "subsonic": 20, "subMode": 1})
+    check(mb.get("subMode") == 1 and mb.get("subModeActive") == 1 and 153 < mb.get("subLatencyMs", 0) < 157
+          and 76 < mb.get("latencyMs", 0) < 80 and ms2 is not None
+          and abs(ms2 - ms0 - mb["latencyMs"] - mb["subLatencyMs"]) < 0.1, f"mélyvágás FIR is: {short(mb)}, dspMs {ms2}")
+    mb, _ = mono_state({"type": "set_mono", "subsonic": 20, "amount": 100, "freq": 100})
+    check(mb.get("mode") == 1 and mb.get("subMode") == 1, f"régi kliens (mód nélkül): a mód marad: {short(mb)}")
+    mb, _ = mono_state({"type": "set_mono", "mode": "x", "subMode": "x"})
+    check(mb.get("mode") == 1 and mb.get("subMode") == 1, f'mode:"x": a mód marad: {short(mb)}')
+    mb, _ = mono_state({"type": "set_mono", "mode": 2})
+    check(mb.get("mode") == 1 and mb.get("modeActive") == 1, f"mode:2 (FFT, fenntartva) -> 1: {short(mb)}")
+    send({"type": "set_module_mono", "val": 0})
+    mb, ms3 = mono_state({"type": "set_mono", "subsonic": 20})
+    check(mb.get("latencyMs") == 0 and 153 < mb.get("subLatencyMs", 0) < 157, f"Mono ki, mélyvágás fut: {short(mb)}, dspMs {ms3}")
+    mb, ms4 = mono_state({"type": "set_mono", "subsonic": 0, "mode": 0, "subMode": 0})
+    check(mb.get("latencyMs") == 0 and mb.get("subLatencyMs") == 0, f"visszaállítva: {short(mb)}, dspMs {ms4}")
+    all_off()
+
     print("[10] Autogain: halk (−34 dBFS) hang lassú felhúzása (legfeljebb 1 dB/s, pumpálás nélkül)")
     send({"type": "set_module_autogain", "val": 1}); send({"type": "set_autogain", "target": -14, "maxGain": 24})
     time.sleep(0.8)

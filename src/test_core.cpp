@@ -3124,6 +3124,71 @@ static void testUpsampleOptionsK17() {
     }
 }
 
+static void testBridgeSetMonoModes() {
+    std::printf("[24b] Híd: set_mono mode / subMode és state.monoBass\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    MonoRuntime rt;
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.monoRuntime = [&](int) { std::lock_guard<std::mutex> lk(mu); return rt; };
+
+    WebSocketBridge bridge(47903);
+    const bool started = bridge.start(cb);
+    CHECK(started, "set_mono: a híd elindul a 47903-as porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(47903, "/", &first);
+    CHECK(s != net::kInvalidSocket, "set_mono: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    (void)wsWaitFor(s, "\"modules\"", 2000);
+
+    // Az üzenet után egy válaszos kérés: mire a válasz megjön, a set_mono feldolgozása is kész
+    auto setMono = [&](const char* json) {
+        wsSendText(s, json);
+        wsSendText(s, R"({"type":"get_eq_response"})");
+        CHECK(!wsWaitFor(s, "\"eq_response\"", 2000).empty(), "set_mono: a híd válaszol (%s)", json);
+        std::lock_guard<std::mutex> lk(mu);
+        return cur;
+    };
+    ParamData p = setMono(R"({"type":"set_mono","subsonic":20,"amount":100,"freq":100,"mode":1,"subMode":1})");
+    CHECK(p.monoMode == 1 && p.subsonicMode == 1 && p.subsonicHz == 20, "mode / subMode átvéve (%d / %d)", p.monoMode, p.subsonicMode);
+    p = setMono(R"({"type":"set_mono","subsonic":25,"amount":50,"freq":120})");
+    CHECK(p.monoMode == 1 && p.subsonicMode == 1 && p.subsonicHz == 25 && p.monoAmount == 50.0f,
+          "régi kliens (mód nélkül): a mód marad (%d / %d)", p.monoMode, p.subsonicMode);
+    p = setMono(R"({"type":"set_mono","mode":0})");
+    CHECK(p.monoMode == 0 && p.subsonicMode == 1 && p.subsonicHz == 25, "csak mode: a többi mező marad");
+    p = setMono(R"({"type":"set_mono","mode":"x","subMode":"0"})");
+    CHECK(p.monoMode == 0 && p.subsonicMode == 1, "nem szám: a régi érték marad (%d / %d)", p.monoMode, p.subsonicMode);
+    p = setMono(R"({"type":"set_mono","mode":2,"subMode":-3})");
+    CHECK(p.monoMode == 1 && p.subsonicMode == 0, "mode 2 -> 1, subMode -3 -> 0 (%d / %d)", p.monoMode, p.subsonicMode);
+    p = setMono(R"({"type":"set_mono","mode":1e30})");
+    CHECK(p.monoMode == 1, "óriási érték: 1 (%d)", p.monoMode);
+
+    auto state = [&] {
+        std::string msg;
+        net::socket_t c = wsConnectLive(47903, "/", &msg);
+        if (msg.find("\"monoBass\"") == std::string::npos) msg = wsWaitFor(c, "\"monoBass\"", 2000);
+        net::closeSocket(c);
+        const size_t a = msg.find("\"monoBass\":{");
+        return a == std::string::npos ? std::string() : msg.substr(a, msg.find('}', a) - a + 1);
+    };
+    std::string m = state();
+    CHECK(m.find("\"mode\":1") != std::string::npos && m.find("\"subMode\":0") != std::string::npos &&
+          m.find("modeActive") == std::string::npos && m.find("atencyMs") == std::string::npos,
+          "ismeretlen futásidejű állapot: csak a beállított mód (%s)", m.c_str());
+    { std::lock_guard<std::mutex> lk(mu); rt.known = true; rt.modeActive = 1; rt.latencyMs = 77.0; rt.subLatencyMs = 154.5; }
+    m = state();
+    CHECK(m.find("\"modeActive\":1") != std::string::npos && m.find("\"subModeActive\":0") != std::string::npos &&
+          m.find("\"latencyMs\":77.00") != std::string::npos && m.find("\"subLatencyMs\":154.50") != std::string::npos,
+          "futásidejű mezők a state-ben (%s)", m.c_str());
+    net::closeSocket(s);
+    bridge.stop();
+}
+
 static void testBridgeApplyMeasurementSplit() {
     std::printf("[24] Híd: apply_measurement csatornánkénti split, régi kompatibilitás és egycsatornás másolás (T5–T6)\n");
     std::mutex mu;
@@ -3255,6 +3320,7 @@ int main() {
     testBridgeEndlessAudio();
     testDefaultDeviceFollow();
     testBridgeApplyMeasurementSplit();
+    testBridgeSetMonoModes();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

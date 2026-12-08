@@ -859,6 +859,14 @@ int main(int argc, char* argv[]) {
         if (playerDsp) playerDsp->setParams(p);
 #endif
     };
+    cb.monoRuntime = [&](int zone) -> MonoRuntime {
+        if (zone > 0) return zone < multiout::kMaxOutputs ? node.zoneChain(zone).monoRuntime() : MonoRuntime{};
+#if defined(AQ_HAVE_ALSA)
+        if (playerFilePlayer && playerFilePlayer->isDopActive()) return MonoRuntime{};
+        if (playerExclusive()) return playerDsp->monoRuntime();
+#endif
+        return node.chain.monoRuntime();
+    };
     cb.gainReduction = [&]() {
 #if defined(AQ_HAVE_ALSA)
         if (playerFilePlayer && playerFilePlayer->isDopActive()) return 0.0;

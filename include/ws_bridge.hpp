@@ -74,6 +74,9 @@ struct BridgeCallbacks {
     std::function<double()> gainReduction;
     /** A Bass Enhancer felharmonikus-szintje dB-ben (opcionális, a spektrum üzenethez). */
     std::function<double()> bassHarmonics;
+    // A mono-keverés és a mélyvágás futásidejű állapota a kért kimenet láncából (state.monoBass); known = false vagy
+    // nincs beállítva: a futásidejű mezők elmaradnak
+    std::function<MonoRuntime(int zone)> monoRuntime;
     /** Új konvolver impulzusválasz a GUI-ból (üres IrData = törlés). */
     std::function<void(IrData&&)> setIr;
     /** A betöltött IR adatai (név, mintavétel, előnézet) az állapotüzenethez. */
@@ -2904,6 +2907,14 @@ private:
             p.subsonicHz = static_cast<int32_t>(num(msg, "subsonic", p.subsonicHz));
             p.monoAmount = static_cast<float>(num(msg, "amount", p.monoAmount));
             p.monoFreqHz = static_cast<float>(num(msg, "freq", p.monoFreqHz));
+            // Elhagyható mezők: 0 IIR, 1 FIR (a 2 = FFT fenntartva, a sanitizeParams szabálya szerint FIR lesz). Hiányzó
+            // vagy nem szám érték: marad a régi, így a régi kliens üzenete nem állítja vissza a módot
+            const auto mode = [&msg](const char* key, int32_t def) {
+                const json::Value* v = msg.get(key);
+                return v && v->type == json::Value::Type::Number ? static_cast<int32_t>(std::clamp(v->num, 0.0, 1.0)) : def;
+            };
+            p.monoMode = mode("mode", p.monoMode);
+            p.subsonicMode = mode("subMode", p.subsonicMode);
         } else if (type == "set_outstage") {
             p.chDelayMs[0] = static_cast<float>(num(msg, "delayL", p.chDelayMs[0]));
             p.chDelayMs[1] = static_cast<float>(num(msg, "delayR", p.chDelayMs[1]));
@@ -3400,7 +3411,19 @@ public:
         s += ",\"wet\":"; appendFloat(s, p.stWetDb, 2); s += '}';
         s += ",\"monoBass\":{\"subsonicHz\":" + std::to_string(p.subsonicHz);
         s += ",\"amount\":"; appendFloat(s, p.monoAmount, 1);
-        s += ",\"freqHz\":"; appendFloat(s, p.monoFreqHz, 0); s += '}';
+        s += ",\"freqHz\":"; appendFloat(s, p.monoFreqHz, 0);
+        s += ",\"mode\":" + std::to_string(p.monoMode);
+        s += ",\"subMode\":" + std::to_string(p.subsonicMode);
+        if (cb_.monoRuntime) {
+            const MonoRuntime r = cb_.monoRuntime(zoned ? zone : 0);
+            if (r.known) {
+                s += ",\"modeActive\":" + std::to_string(r.modeActive);
+                s += ",\"subModeActive\":" + std::to_string(r.subModeActive);
+                s += ",\"latencyMs\":"; appendFloat(s, r.latencyMs, 2);
+                s += ",\"subLatencyMs\":"; appendFloat(s, r.subLatencyMs, 2);
+            }
+        }
+        s += '}';
         s += ",\"autogain\":{\"target\":"; appendFloat(s, p.agcTargetLufs, 1);
         s += ",\"maxGain\":"; appendFloat(s, p.agcMaxGainDb, 1); s += '}';
         s += ",\"outstage\":{\"delayL\":"; appendFloat(s, p.chDelayMs[0], 2);

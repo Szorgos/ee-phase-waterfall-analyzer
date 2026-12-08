@@ -258,6 +258,20 @@ public:
     }
     /** A Mono és a Mélyvágás FIR-állapota (a ténylegesen futó mód, a teszteknek a bemelegedés). */
     const mono::MonoBass& monoBass() const { return monoBass_; }
+    /** A state.monoBass futásidejű mezői (bármely szálról). 384 kHz fölött (átengedés) nincs késleltetés. */
+    MonoRuntime monoRuntime() const {
+        MonoRuntime r;
+        r.known = true;
+        if (dspBypassedForRate()) return r;
+        r.modeActive = monoBass_.mixModeActive();
+        r.subModeActive = monoBass_.subModeActive();
+        const double sr = sampleRate();
+        if (sr > 0) {
+            r.latencyMs = 1000.0 * static_cast<double>(monoLatencySamples()) / sr;
+            r.subLatencyMs = 1000.0 * static_cast<double>(subsonicLatencySamples()) / sr;
+        }
+        return r;
+    }
     bool isLoudnessClipping() const { return current_.has(kFlagLoudness) && loudness_.isClipping(); }
     bool convolverActive() const { return irStage_.active != nullptr; }
 

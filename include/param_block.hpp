@@ -393,6 +393,13 @@ constexpr size_t kParamSizeV15 = offsetof(ParamData, monoMode);
 constexpr size_t kParamSizeV16 = offsetof(ParamData, maxQuality);
 static_assert(sizeof(ParamData) == kParamSizeV16 + sizeof(int32_t), "a v17 csak a maxQuality mezővel bővült");
 
+/** A mono-keverés és a mélyvágás futásidejű állapota a futó láncból (state.monoBass). known = false: nem olvasható ki. */
+struct MonoRuntime {
+    bool known = false;
+    int32_t modeActive = 0, subModeActive = 0;   // a ténylegesen futó mód (0 IIR, 1 FIR)
+    double latencyMs = 0.0, subLatencyMs = 0.0;  // IIR-ben és kikapcsolt résznél 0
+};
+
 // ------------------------------------------------------------------ régi (v2/v3) params.bin átvétele
 
 namespace legacy {
