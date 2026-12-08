@@ -624,7 +624,8 @@ private:
     ee::StereoTools stereoTools_;
     mono::MonoBass monoBass_;
     agc::Autogain autogain_;
-    abcmp::AbCompare abEq_, abLoud_, abConv_, abBass_, abStereoTools_, abMono_, abSub_;
+    abcmp::AbCompare abEq_, abConv_, abBass_, abStereoTools_, abMono_, abSub_;
+    abcmp::AbCompare abLoud_{ size_t{1} << 18 };   // a Loudness FFT-késleltetése (legfeljebb 65 536 minta) + blokk
     ee::Crossfeed crossfeed_;
     ee::Limiter limiter_;
     outstage::OutStage outStage_;

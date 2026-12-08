@@ -2035,6 +2035,213 @@ static double computeVendorRefDb(const lsp::freq_curve_t& c, double volumeDb, do
     return valCentibels / 100.0;
 }
 
+/**
+ * Keresztkorreláció a [from, from + len) szakaszon: a legnagyobb c(k) = sum a[i] * b[i + k], 0 <= k <= maxLag.
+ * Visszaadja a k-t, a *rho-ba a normált korrelációt.
+ */
+static long loudXcorrLag(const std::vector<float>& a, const std::vector<float>& b, size_t from, size_t len, long maxLag,
+                         double* rho) {
+    long best = 0;
+    double bestC = -1e300;
+    double ea = 0.0;
+    for (size_t i = from; i < from + len; ++i) ea += static_cast<double>(a[i]) * a[i];
+    for (long k = 0; k <= maxLag; ++k) {
+        double c = 0.0;
+        const float* bb = b.data() + from + k;
+        const float* aa = a.data() + from;
+        for (size_t i = 0; i < len; ++i) c += static_cast<double>(aa[i]) * bb[i];
+        if (c > bestC) { bestC = c; best = k; }
+    }
+    double eb = 0.0;
+    for (size_t i = from; i < from + len; ++i) eb += static_cast<double>(b[i + best]) * b[i + best];
+    if (rho) *rho = bestC / std::sqrt(ea * eb + 1e-300);
+    return best;
+}
+
+static std::vector<float> loudNoise(size_t n, unsigned seed) {
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<float> u(-0.25f, 0.25f);
+    std::vector<float> x(n);
+    for (auto& v : x) v = u(rng);
+    return x;
+}
+
+/**
+ * Az FFT-méret a mintavételhez igazodik: a mód a 48 kHz-es méretet jelenti, a tényleges méret 2^round(log2(sr/48000))-szerese
+ * (8..17-es rank). Így a frekvenciafelbontás és a ms-ban mért késleltetés mintavételtől független.
+ */
+static void testLoudnessSampleRateScaling() {
+    std::printf("\n--- Loudness: a mintavételhez igazított FFT-méret ---\n");
+
+    // 1. Késleltetés (latency) mintavételenként és módonként, a mintavétel-váltás ágán is (48 kHz-ről átállítva)
+    {
+        struct LatCase { uint32_t sr; int mode; size_t expected; };
+        const LatCase cases[] = {
+            { 32000, 1, 256 },     { 32000, 5, 2048 },    { 44100, 5, 4096 },    { 44100, 7, 16384 },
+            { 48000, 5, 4096 },    { 48000, 7, 16384 },   { 88200, 5, 8192 },    { 96000, 5, 8192 },
+            { 96000, 7, 32768 },   { 176400, 5, 16384 },  { 192000, 5, 16384 },  { 192000, 7, 65536 },
+            { 352800, 7, 65536 },  { 384000, 1, 2048 },   { 384000, 5, 32768 },  { 384000, 6, 65536 },
+            { 384000, 7, 65536 },  // felső határ: rank 16 (a 131072-es méret az LSP helyben futó FFT-jével hibás)
+        };
+        bool allOk = true;
+        for (const auto& c : cases) {
+            ParamData d = transparentParams();
+            d.set(kFlagLoudness, true);
+            d.loudMode = c.mode;
+            ee::Loudness direct;            // közvetlenül a célmintavételen
+            direct.setSampleRate(c.sr);
+            direct.update(d);
+            ee::Loudness switched;          // 48 kHz-en beállítva, utána mintavétel-váltás
+            switched.setSampleRate(48000);
+            switched.update(d);
+            switched.setSampleRate(c.sr);
+            if (direct.latency() != c.expected || switched.latency() != c.expected) {
+                allOk = false;
+                std::printf("    %u Hz, mód %d: várt %zu, közvetlen %zu, váltás után %zu\n", c.sr, c.mode, c.expected,
+                            direct.latency(), switched.latency());
+            }
+        }
+        CHECK(allOk, "latency() = 1 << (mód rankja + round(log2(sr/48000))), 8..16 között; a mintavétel-váltás ágán is "
+                     "(32 / 44,1 / 48 / 88,2 / 96 / 176,4 / 192 / 352,8 / 384 kHz)");
+    }
+
+    // 2. A láncon keresztkorrelációval mért késleltetés = latency() (96 / 192 / 384 kHz, mód 5 és 7)
+    for (uint32_t sr : { 96000u, 192000u, 384000u }) {
+        for (int mode : { 5, 7 }) {
+            AetherChain chain;
+            chain.setSampleRate(sr);
+            ParamData d = transparentParams();
+            d.set(kFlagLoudness, true);
+            d.loudStd = 1;
+            d.loudVolumeDb = -20.0f;
+            d.loudMode = mode;
+            chain.applyParamsRT(d);
+            const size_t expected = std::min<size_t>((size_t{1} << (mode == 5 ? 12 : 14)) * (sr / 48000), 65536);
+            const size_t from = expected + 16384, len = 2048;   // a be-úsztatás (néma várakozás + 5 ms) után
+            const long maxLag = static_cast<long>(2 * expected + 4096);
+            std::vector<float> in = loudNoise(from + len + maxLag + 1024, 7 + mode), L = in, R = in;
+            runBlocks([&](float* a, float* b, size_t m) { chain.process(a, b, m); }, L, R, 1024);
+            const size_t lat = chain.loudnessLatencySamples();
+            double rho = 0.0;
+            const long lag = loudXcorrLag(in, L, from, len, maxLag, &rho);
+            CHECK(lat == expected && lag == static_cast<long>(expected) && rho > 0.5,
+                  "Lánc-késleltetés [%u Hz, mód %d]: latency() %zu, keresztkorrelációval mért %ld minta (várt %zu = %.1f ms; "
+                  "korreláció %.3f)", sr, mode, lat, lag, expected, 1000.0 * static_cast<double>(expected) / sr, rho);
+        }
+    }
+
+    // 3. A 30 és 100 Hz-es erősítés a 48 kHz-essel egyezik (±0,1 dB), a mintavétel-váltás ágán is
+    {
+        auto gainDb = [](uint32_t sr, int mode, double f, bool viaSwitch) {
+            ee::Loudness loud;
+            ParamData d = transparentParams();
+            d.set(kFlagLoudness, true);
+            d.loudStd = 1;
+            d.loudVolumeDb = -30.0f;
+            d.loudMode = mode;
+            if (viaSwitch) {
+                loud.setSampleRate(48000);
+                loud.update(d);
+                loud.setSampleRate(sr);
+            } else {
+                loud.setSampleRate(sr);
+                loud.update(d);
+            }
+            std::vector<float> L = sine(f, 0.1, 2 * sr, sr), R = L;
+            runBlocks([&](float* l, float* r, size_t m) { loud.process(l, r, m); }, L, R, 1024);
+            return 20.0 * std::log10(toneAmp(L, sr, f, sr) / 0.1);
+        };
+        for (int mode : { 5, 7 }) {
+            for (double f : { 30.0, 100.0 }) {
+                const double ref = gainDb(48000, mode, f, false);
+                for (uint32_t sr : { 96000u, 192000u, 384000u }) {
+                    const double g = gainDb(sr, mode, f, sr == 384000u);
+                    CHECK(std::abs(g - ref) <= 0.1,
+                          "Erősítés [mód %d, %.0f Hz, %u Hz%s]: %+.3f dB, 48 kHz-en %+.3f dB (eltérés %.3f dB <= 0,1)",
+                          mode, f, sr, sr == 384000u ? ", 48 kHz-ről váltva" : "", g, ref, std::abs(g - ref));
+                }
+            }
+        }
+    }
+
+    // 4. A/B (loudCompare) 384 kHz-en, FFT 16384 (tényleges 65 536): az eredeti ág időben illeszkedik
+    {
+        const uint32_t sr = 384000;
+        AetherChain chain;
+        chain.setSampleRate(sr);
+        ParamData d = transparentParams();
+        d.set(kFlagLoudness, true);
+        d.loudStd = 1;
+        d.loudVolumeDb = -20.0f;
+        d.loudMode = 7;
+        d.loudCompare = 1;
+        chain.applyParamsRT(d);
+        const size_t from = 65536 + 32768, len = 2048;   // a be-úsztatás és az A/B áttűnés (20 ms) után
+        const long maxLag = 140000;   // a 32768-as régi gyűrű 31 744-re vágta volna; a keresés ennél jóval tágabb
+        std::vector<float> in = loudNoise(from + len + maxLag + 1024, 99), L = in, R = in;
+        runBlocks([&](float* a, float* b, size_t m) { chain.process(a, b, m); }, L, R, 1024);
+        const size_t lat = chain.loudnessLatencySamples();
+        double rho = 0.0;
+        const long lag = loudXcorrLag(in, L, from, len, maxLag, &rho);
+        CHECK(lat == 65536 && lag == 65536 && rho > 0.99,
+              "A/B 384 kHz, mód 7: az eredeti ág késleltetése %ld minta (latency() %zu, várt 65536), korreláció %.4f > 0,99",
+              lag, lat, rho);
+    }
+
+    // 5. CPU (5 s sztereó, 1024-es blokk) és a hangerőváltás ideje (update(), ami a hangszálon fut)
+    {
+        struct CpuCase { uint32_t sr; int mode; };
+        for (const CpuCase c : { CpuCase{ 48000, 5 }, CpuCase{ 48000, 7 }, CpuCase{ 384000, 5 }, CpuCase{ 384000, 7 } }) {
+            const size_t total = 5 * c.sr;
+            ee::Loudness loud;
+            loud.setSampleRate(c.sr);
+            ParamData d = transparentParams();
+            d.set(kFlagLoudness, true);
+            d.loudStd = 1;
+            d.loudVolumeDb = -20.0f;
+            d.loudMode = c.mode;
+            loud.update(d);
+            const std::vector<float> orig = sine(440.0, 0.2, total, c.sr);
+            std::vector<float> L = orig, R = orig;
+            const auto t0 = std::chrono::steady_clock::now();
+            runBlocks([&](float* l, float* r, size_t m) { loud.process(l, r, m); }, L, R, 1024);
+            const auto t1 = std::chrono::steady_clock::now();
+            const double sec = std::chrono::duration<double>(t1 - t0).count();
+            const double pct = 100.0 * sec / 5.0;
+            CHECK(pct < 100.0, "CPU [%u Hz, mód %d, FFT %zu, blokk 1024, 5 s]: %.1f ms -> %.2f %% RT", c.sr, c.mode,
+                  loud.latency(), sec * 1000.0, pct);
+
+            // Hangerőváltás: update() új hangerővel (hclip ki és be), 200 ismétlés
+            for (int hclip : { 0, 1 }) {
+                d.loudHclip = hclip;
+                double sumUs = 0.0, maxUs = 0.0;
+                const int reps = 200;
+                for (int k = 0; k < reps; ++k) {
+                    d.loudVolumeDb = (k & 1) ? -20.0f : -21.0f;
+                    const auto u0 = std::chrono::steady_clock::now();
+                    loud.update(d);
+                    const auto u1 = std::chrono::steady_clock::now();
+                    const double us = std::chrono::duration<double, std::micro>(u1 - u0).count();
+                    sumUs += us;
+                    maxUs = std::max(maxUs, us);
+                }
+                const double blockUs = 1e6 * 1024.0 / c.sr;
+                CHECK(sumUs / reps < blockUs,
+                      "Hangerőváltás a hangszálon [%u Hz, mód %d, hclip %d]: átlag %.1f us, legfeljebb %.1f us "
+                      "(egy 1024-es blokk %.0f us)", c.sr, c.mode, hclip, sumUs / reps, maxUs, blockUs);
+            }
+        }
+
+        // A bin-táblák újraszámolása (setSampleRate, nem valós idejű szál): tájékoztató
+        ee::Loudness loud;
+        const auto s0 = std::chrono::steady_clock::now();
+        loud.setSampleRate(384000);
+        const auto s1 = std::chrono::steady_clock::now();
+        std::printf("  [INFO] setSampleRate(384000) a bin-táblák újraszámolásával (4 x 32 769 log): %.2f ms\n",
+                    std::chrono::duration<double, std::milli>(s1 - s0).count());
+    }
+}
+
 static void testLoudness() {
     std::printf("\n--- Loudness Compensator (ISO 226, LSP loud_comp) ---\n");
     const double sr = 48000.0;
@@ -2562,6 +2769,8 @@ static void testLoudness() {
               loaded.loudHclip == 0 && loaded.loudHclipRangeDb == 6.0f && loaded.loudCompare == 0,
               "v12 betöltésekor az új Loudness mezők alapértéken vannak (Loudness kikapcsolva, std=1, mode=5, approx=2, hclipRange=6)");
     }
+
+    testLoudnessSampleRateScaling();
 }
 
 

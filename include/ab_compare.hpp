@@ -16,18 +16,24 @@
 namespace ee_analyzer {
 namespace abcmp {
 
-constexpr size_t kRing = 32768;           // 2 hatványa; 192 kHz-en is elég a 128 ms-os FIR-késleltetéshez
+constexpr size_t kRing = 32768;           // alapméret (2 hatványa); 192 kHz-en is elég a 128 ms-os EQ FIR-késleltetéshez
 constexpr double kRampMs = 20.0;          // az A/B áttűnés hossza
 constexpr double kLevelMs = 300.0;        // a szintkiegyenlítés időállandója
 
 class AbCompare {
 public:
+    /**
+     * @param ring a késleltető vonal hossza (2 hatványa): legalább a modul legnagyobb késleltetése + a legnagyobb blokk.
+     *             A mélyvágás FIR-jéhez 2^18 (384 kHz-en 10 Hz: kb. 118 000 minta), a mono FIR-hez 2^16 kell.
+     */
+    explicit AbCompare(size_t ring = kRing) : ring_(ring) {}
+
     void setSampleRate(double sr, size_t maxBlock) {
         sr_ = sr > 0.0 ? sr : 48000.0;
         rampStep_ = 1.0 / (kRampMs * 0.001 * sr_);
         levelCoef_ = 1.0 / (kLevelMs * 0.001 * sr_);
-        ringL_.assign(kRing, 0.0f);
-        ringR_.assign(kRing, 0.0f);
+        ringL_.assign(ring_, 0.0f);
+        ringR_.assign(ring_, 0.0f);
         dryL_.assign(maxBlock, 0.0f);
         dryR_.assign(maxBlock, 0.0f);
         reset();
@@ -49,18 +55,19 @@ public:
     template <class Stage>
     void process(float* L, float* R, size_t n, size_t delay, bool compare, Stage&& stage) {
         if (n == 0) return;
-        delay = std::min(delay, kRing - n);
+        const size_t mask = ring_ - 1;
+        delay = std::min(delay, ring_ - n);
         // Eredeti jel a késleltető vonalba, majd a késleltetett másolat
         for (size_t i = 0; i < n; ++i) {
-            ringL_[(wpos_ + i) & (kRing - 1)] = L[i];
-            ringR_[(wpos_ + i) & (kRing - 1)] = R[i];
+            ringL_[(wpos_ + i) & mask] = L[i];
+            ringR_[(wpos_ + i) & mask] = R[i];
         }
         for (size_t i = 0; i < n; ++i) {
-            const size_t idx = (wpos_ + kRing + i - delay) & (kRing - 1);
+            const size_t idx = (wpos_ + ring_ + i - delay) & mask;
             dryL_[i] = ringL_[idx];
             dryR_[i] = ringR_[idx];
         }
-        wpos_ = (wpos_ + n) & (kRing - 1);
+        wpos_ = (wpos_ + n) & mask;
 
         stage(L, R, n);
 
@@ -84,6 +91,7 @@ public:
     }
 
 private:
+    size_t ring_ = kRing;
     double sr_ = 48000.0;
     double rampStep_ = 0.0, levelCoef_ = 0.0;
     std::vector<float> ringL_, ringR_, dryL_, dryR_;
