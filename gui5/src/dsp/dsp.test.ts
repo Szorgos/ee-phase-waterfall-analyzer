@@ -171,6 +171,36 @@ describe("dspStore WS parancsok és kölcsönös kizárás", () => {
     expect(sentMessages).toContainEqual({ type: "set_conv_compare", compare: 1 });
     expect(sentMessages).toContainEqual({ type: "set_stereo_compare", compare: 1 });
   });
+
+  it("IR-profil választásakor set_module_convolver előbb érkezik, mint az ir_select", () => {
+    const fixture = {
+      version: 1,
+      active: null as null,
+      presets: {
+        IrA: {
+          kind: "ir" as const,
+          bands: [] as [],
+          preamp: 0,
+          eqMode: 0,
+          ir: { id: "abcdef0123456789", name: "teszt.wav", sr: 48000, ch: 2, frames: 4096 },
+        },
+      },
+    };
+    const doc = sanitizePresetsDoc(JSON.stringify(fixture));
+    useDspStore.setState({ presetsDoc: doc, modules: { ...useDspStore.getState().modules, convolver: false } });
+    sentMessages.length = 0;
+
+    useDspStore.getState().selectPreset("IrA");
+
+    const types = sentMessages.map((m) => (m as { type: string }).type);
+    const idxConvolver = types.indexOf("set_module_convolver");
+    const idxIrSelect = types.indexOf("ir_select");
+
+    expect(idxConvolver).toBeGreaterThanOrEqual(0);
+    expect(idxIrSelect).toBeGreaterThanOrEqual(0);
+    expect(idxConvolver).toBeLessThan(idxIrSelect);
+    expect(useDspStore.getState().modules.convolver).toBe(true);
+  });
 });
 
 describe("Profilok adatvesztés-mentes kompatibilitása (4.0 presets.json)", () => {
