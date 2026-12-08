@@ -15905,6 +15905,15 @@ async function probeIrFile(file) {
   return { sr: dec.sr, frames: dec.channels.length > 0 ? dec.channels[0].length : 0 };
 }
 
+// Linuxos ablak (WebKitGTK): a fájlválasztója nem tud mappát választani (a webkitdirectory ott hatástalan).
+// Ezzel a jelölővel a natív ablak saját mappaválasztót nyit, és a mappa importálható fájljait adja vissza
+// (src/aether_gui_linux.cpp, onRunFileChooser). Windowson és macOS-en nem kerül rá.
+(function markLinuxFolderImportInput() {
+  const ua = navigator.userAgent || "";
+  const input = document.getElementById("folderImportInput");
+  if (input && /Linux|X11/.test(ua) && !/Android/.test(ua)) input.setAttribute("accept", "application/x-aqulify-folder");
+})();
+
 async function handleImportFiles(list) {
   const files = list.filter(f => IMPORT_EQ_RE.test(f.name) || IMPORT_IR_RE.test(f.name));
   renderFolderImportList(true);

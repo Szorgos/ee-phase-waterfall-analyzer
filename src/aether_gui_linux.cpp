@@ -27,7 +27,9 @@
 #include <thread>
 #include <unistd.h>
 #include <spawn.h>
+#include <vector>
 
+#include "aq_folder_collect.hpp"
 #include "aq_i18n.hpp"
 
 extern char** environ;
@@ -299,6 +301,64 @@ std::string pickPathDialogLinux(GtkWindow* parent, bool pickFolder) {
     return res;
 }
 
+/**
+ * Mappás import a felület fájl-inputjáról. A WebKitGTK alapértelmezett fájlválasztója csak fájlt tud választani
+ * (a `webkitdirectory` attribútumot nem veszi figyelembe, és a kérésben sincs mappa-jelző), ezért a felület a
+ * mappás inputra ezt a saját MIME-jelölőt teszi az `accept`-be. Ilyen kérésnél mappaválasztó nyílik, és a
+ * mappából összegyűjtött importálható fájlok mennek vissza, mintha kézzel jelölték volna ki őket. Minden más
+ * kérést az alapértelmezett kezelő kap.
+ */
+static constexpr const char* kFolderPickMime = "application/x-aqulify-folder";
+
+static bool fileChooserWantsFolder(WebKitFileChooserRequest* request) {
+    const gchar* const* mimes = webkit_file_chooser_request_get_mime_types(request);
+    for (; mimes && *mimes; ++mimes)
+        if (g_strcmp0(*mimes, kFolderPickMime) == 0) return true;
+    return false;
+}
+
+static void onFolderChooserResponse(GtkNativeDialog* dlg, gint response, gpointer data) {
+    auto* request = static_cast<WebKitFileChooserRequest*>(data);
+    bool chosen = false;
+    if (response == GTK_RESPONSE_ACCEPT) {
+        char* folder = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
+        if (folder) {
+            const aq_import::FolderCollectResult found = aq_import::collectImportFiles(folder);
+            if (found.truncated)
+                std::cerr << "[Aqulify] Mappás import: a(z) " << folder << " mappából csak " << found.files.size()
+                          << " fájl került át (a mélység- vagy darabkorlát levágta a listát)\n";
+            if (found.files.empty()) {
+                std::cerr << "[Aqulify] Mappás import: a(z) " << folder
+                          << " mappában nincs importálható fájl (.txt, .csv, .yml, .yaml, .wav, .irs)\n";
+            } else {
+                std::vector<const gchar*> paths;
+                paths.reserve(found.files.size() + 1);
+                for (const std::string& p : found.files) paths.push_back(p.c_str());
+                paths.push_back(nullptr);
+                webkit_file_chooser_request_select_files(request, paths.data());
+                chosen = true;
+            }
+            g_free(folder);
+        }
+    }
+    if (!chosen) webkit_file_chooser_request_cancel(request);
+    g_object_unref(request);
+    g_object_unref(dlg);
+}
+
+static gboolean onRunFileChooser(WebKitWebView*, WebKitFileChooserRequest* request, gpointer parent) {
+    if (!fileChooserWantsFolder(request)) return FALSE;   // fájlválasztás: az alapértelmezett párbeszédablak
+    GtkFileChooserNative* dlg = gtk_file_chooser_native_new(
+        "Mappa tallózása", parent ? GTK_WINDOW(parent) : nullptr, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+        "_Kiválasztás", "_Mégse");
+    if (!dlg) return FALSE;
+    gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dlg), TRUE);
+    g_object_ref(request);   // a válaszig életben tartjuk; a válaszkezelő engedi el
+    g_signal_connect(dlg, "response", G_CALLBACK(onFolderChooserResponse), request);
+    gtk_native_dialog_show(GTK_NATIVE_DIALOG(dlg));
+    return TRUE;
+}
+
 int main() {
     const std::string folder = findGuiFolder();
     if (folder.empty()) {
@@ -345,6 +405,9 @@ int main() {
                 // betöltés előtt is a felület háttérszíne (nincs fehér villanás)
                 const GdkRGBA bg{ 10 / 255.0, 15 / 255.0, 21 / 255.0, 1.0 };
                 webkit_web_view_set_background_color(WEBKIT_WEB_VIEW(view.value()), &bg);
+                // „Mappa hozzáadása”: saját mappaválasztó a jelölt fájl-inputokhoz (lásd onRunFileChooser)
+                g_signal_connect(G_OBJECT(view.value()), "run-file-chooser", G_CALLBACK(onRunFileChooser),
+                                 win.value());
             }
             g_signal_connect(G_OBJECT(win.value()), "delete-event", G_CALLBACK(onWindowDelete),
                              view.ok() ? view.value() : nullptr);
