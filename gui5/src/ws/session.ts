@@ -86,6 +86,9 @@ export function startEngineSession(): () => void {
         listener(spec);
       }
     },
+    onBinary: (data) => {
+      useToolsStore.getState().ingestBinary(data);
+    },
   });
   wsClient.start();
 

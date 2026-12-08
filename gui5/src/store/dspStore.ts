@@ -320,6 +320,12 @@ export interface DspState {
   setCrossfeed: (patch: Partial<CrossfeedParams>, preset?: number) => void;
   setConvolver: (patch: Partial<ConvolverParams>) => void;
   uploadIr: (ir: DecodedIr, saveAsProfile?: boolean) => void;
+  /**
+   * A motor IR-tárába már bekerült IR (pl. a mért szoba-IR) IR-profilként: ha ugyanezzel az azonosítóval már van
+   * profil, annak a nevét adja vissza, különben új, sorszámozott nevű profilt hoz létre (a meglévőt nem írja felül).
+   * Az aktív profil nem változik. @returns a profil neve
+   */
+  registerIrProfile: (ir: { id: string; name: string; sr: number; ch: number; frames: number }) => string;
   clearIr: () => void;
   setLimiter: (patch: Partial<LimiterParams>) => void;
   setLoudness: (patch: Partial<LoudnessParams>) => void;
@@ -1188,6 +1194,28 @@ export const useDspStore = create<DspState>((set, get) => ({
     if (!get().modules.convolver) {
       get().setModuleEnabled("convolver", true);
     }
+  },
+
+  registerIrProfile: (ir) => {
+    const s = get();
+    for (const [name, p] of Object.entries(s.presetsDoc.presets)) {
+      if (p.kind === "ir" && p.ir?.id === ir.id) return name;
+    }
+    const pname = uniquePresetName(ir.name || "IR", s.presetsDoc.presets);
+    const nowIso = new Date().toISOString();
+    const entry: PresetEntry = {
+      kind: "ir",
+      bands: [],
+      preamp: 0,
+      eqMode: s.eqMode,
+      ir: { id: ir.id, name: ir.name, sr: ir.sr, ch: ir.ch, frames: ir.frames },
+      created: nowIso,
+      updated: nowIso,
+    };
+    const nextDoc: PresetsDoc = { ...s.presetsDoc, presets: { ...s.presetsDoc.presets, [pname]: entry } };
+    set({ presetsDoc: nextDoc });
+    persistPresetsToEngine(nextDoc);
+    return pname;
   },
 
   clearIr: () => {

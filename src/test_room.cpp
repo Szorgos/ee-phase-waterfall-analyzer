@@ -6,13 +6,16 @@
 #include "room/room_correction.hpp"
 #include "room/measurement_manager.hpp"
 #include "room/measurement_session.hpp"
+#include "ir_data.hpp"
 #include <cassert>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -1119,6 +1122,406 @@ static void testPerChannelAutoEq() {
     }
 }
 
+// ---- R0: az impulzusválasz megtartása ----
+
+/** A paritástesztek felvétele: 0,6 s csend, a sweep, a szintetikus szoba (mint az [5] tesztben). */
+static std::vector<float> r0Recording(const MeasureConfig& cfg, uint32_t sr, const SyntheticRoom& room) {
+    const float amp = std::pow(10.0f, cfg.levelDb / 20.0f);
+    auto sweep = generateLogSweep(cfg.startFreq, cfg.endFreq, cfg.durationSec, sr, amp);
+    std::vector<float> in(static_cast<size_t>(0.6 * sr), 0.0f);
+    in.insert(in.end(), sweep.begin(), sweep.end());
+    return room.simulateResponse(in, sr);
+}
+
+static bool sameFloats(const std::vector<float>& a, const std::vector<float>& b) {
+    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0);
+}
+
+static bool sameCurve(const std::vector<FreqPoint>& a, const std::vector<FreqPoint>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (std::memcmp(&a[i].freq, &b[i].freq, 4) != 0 || std::memcmp(&a[i].magDb, &b[i].magDb, 4) != 0) return false;
+    return true;
+}
+
+static void testR0Parity() {
+    std::printf("[12] R0 paritás: a mérés görbéi és EQ-sávjai a módosítás előtti kódéval (1d68577) azonosak\n");
+    const uint32_t sr = 48000;
+    // A módosítás előtti kód kimenete (WSL, g++ 15.2, -O2): minden 10. görbepont és az összes sáv. Tűrés 1e-3 dB,
+    // mert a libm az utolsó jegyekben platformonként eltérhet.
+    static const float goldCurve[2][24] = {
+        {0.0974012613f,-0.101592302f,0.703848958f,4.11255598f,-0.18439281f,-1.08105326f,-4.63525248f,-1.7588048f,-0.410224557f,
+         -0.132783294f,-0.0530651808f,-0.0118904114f,0.00661110878f,0.0174803734f,0.0204724073f,0.0186954737f,0.0133277178f,
+         0.00412225723f,-0.0656341314f,-0.257845402f,-0.78846395f,-1.75513589f,-2.59473491f,-2.92510486f},
+        {0.0974857807f,-0.101507783f,0.703933477f,4.11264038f,-0.18430829f,-1.08096874f,-4.63516808f,-1.75872028f,-0.410140038f,
+         -0.132698774f,-0.0529806614f,-0.0117777586f,0.00674033165f,0.0169619322f,0.0196931362f,0.0208182335f,0.0167869329f,
+         -9.44137573e-05f,-0.064765811f,-0.26065731f,-0.792627573f,-1.75354493f,-2.5904038f,-2.92054319f},
+    };
+    static const std::vector<AutoEqBand> goldBands[2] = {
+        {{1,44.9256554f,-5.67097092f,4.31523132f},{1,103.875031f,3.0f,1.79830742f},{1,20000.0f,2.5f,1.0f},
+         {1,10900.1299f,1.24381161f,1.0f},{1,89.8979263f,-0.809881747f,3.44786596f},{1,116.605858f,0.496235311f,1.900648f},
+         {1,95.2476501f,-0.355273277f,3.44786644f}},
+        {{1,44.9256554f,-3.2277751f,5.75924683f},{1,30.8542156f,3.0f,1.41311407f},{1,138.686493f,2.73710179f,0.947612166f},
+         {1,44.9256554f,-1.72843802f,4.93426514f},{1,179.889114f,-1.5203619f,1.47694993f},{1,98.0407333f,1.00056303f,0.891986847f},
+         {1,4714.27539f,-1.325001f,0.635237932f},{1,11887.4463f,0.636771858f,1.0f},{1,164.948349f,-0.502119124f,0.947612047f},
+         {1,98.0407333f,0.503233075f,1.90064812f}},
+    };
+    static const float goldPreamp[2] = { -2.9999783f, -2.99998212f };
+    for (int sc = 0; sc < 2; ++sc) {
+        for (int keep = 0; keep < 2; ++keep) {
+            MeasureConfig cfg;
+            cfg.levelDb = -20.0f;
+            cfg.durationSec = 3.0f;
+            cfg.smoothingFraction = sc == 0 ? 12 : -1;
+            cfg.targetType = sc == 0 ? "flat" : "room_balanced";
+            cfg.keepIr = keep == 1;
+            SyntheticRoom room;
+            room.noiseLevel = 0.0002f;
+            cfg.noiseRms = 0.0002f / std::sqrt(3.0f);
+            MeasurementManager mgr;
+            MeasureResult r = mgr.processMeasurement(cfg, sr, r0Recording(cfg, sr, room));
+            CHECK(r.success && r.smoothedResponse.size() == 240, "paritás %d/%d: sikeres, 240 pont", sc, keep);
+            CHECK(std::fabs(r.measuredDelayMs - 615.001587f) < 1e-3f, "paritás: érkezés %.6f ms", r.measuredDelayMs);
+            for (int i = 0; i < 24; ++i)
+                CHECK(std::fabs(r.smoothedResponse[static_cast<size_t>(i) * 10].magDb - goldCurve[sc][i]) < 1e-3f,
+                      "paritás %d/%d: a görbe %d. pontja %.6f (régi: %.6f)", sc, keep, i * 10,
+                      r.smoothedResponse[static_cast<size_t>(i) * 10].magDb, goldCurve[sc][i]);
+            CHECK(r.correctionBands.size() == goldBands[sc].size(), "paritás %d/%d: sávszám %zu (régi: %zu)", sc, keep,
+                  r.correctionBands.size(), goldBands[sc].size());
+            for (size_t i = 0; i < goldBands[sc].size(); ++i) {
+                const auto& a = r.correctionBands[i];
+                const auto& g = goldBands[sc][i];
+                CHECK(a.type == g.type && std::fabs(a.freq - g.freq) < 1e-3f * g.freq && std::fabs(a.gainDb - g.gainDb) < 1e-3f &&
+                          std::fabs(a.q - g.q) < 1e-3f,
+                      "paritás %d/%d: %zu. sáv %.3f Hz %.4f dB Q %.4f (régi: %.3f Hz %.4f dB Q %.4f)", sc, keep, i, a.freq,
+                      a.gainDb, a.q, g.freq, g.gainDb, g.q);
+            }
+            CHECK(std::fabs(r.recommendedPreampDb - goldPreamp[sc]) < 1e-3f, "paritás: előerősítés %.6f", r.recommendedPreampDb);
+            CHECK(keep == 1 ? !r.longIr.empty() : r.longIr.empty(), "a hosszú IR csak keepIr esetén van meg");
+        }
+    }
+
+    // A 300 ms-os ablakos szelet: régi értékek, és ugyanabban a buildben a hosszú IR kérése bitre nem változtatja
+    MeasureConfig cfg;
+    cfg.levelDb = -20.0f;
+    cfg.durationSec = 3.0f;
+    SyntheticRoom room;
+    room.noiseLevel = 0.0002f;
+    const auto rec = r0Recording(cfg, sr, room);
+    const auto inv = generateInverseFilter(cfg.startFreq, cfg.endFreq, cfg.durationSec, sr, std::pow(10.0f, -1.0f));
+    const FarinaResult f0 = farinaDeconvolve(rec, inv, sr);
+    const FarinaResult f1 = farinaDeconvolve(rec, inv, sr, 5.0, 300.0, true);
+    CHECK(f0.ir.size() == 14640 && f0.peakInIr == 240, "a szelet hossza és csúcsa a régi (%zu, %zu)", f0.ir.size(), f0.peakInIr);
+    CHECK(std::fabs(f0.arrivalSamples - 29520.076) < 1e-3, "érkezés a régi: %.6f", f0.arrivalSamples);
+    static const float goldIr[] = { -0.0f, -0.000835981569f, -0.000457998598f, -0.000204785392f, -0.000151023618f,
+        -0.000183933327f, -0.000100310375f, 3.08951057e-05f, -1.22052472e-06f, -1.76395952e-05f, 3.03540073e-05f,
+        3.2339608e-06f, -2.6880632e-06f, 4.85265036e-06f, -3.99347016e-07f };
+    for (size_t i = 0; i < sizeof(goldIr) / sizeof(goldIr[0]); ++i)
+        CHECK(std::fabs(f0.ir[i * 997] - goldIr[i]) < 1e-7f + 1e-4f * std::fabs(goldIr[i]), "a szelet %zu. mintája a régi", i * 997);
+    CHECK(sameFloats(f0.ir, f1.ir) && f0.peakInIr == f1.peakInIr && f0.arrivalSamples == f1.arrivalSamples &&
+              f0.peakValue == f1.peakValue && f0.snrDb == f1.snrDb,
+          "wantLong = true mellett a 300 ms-os szelet bitre azonos");
+    CHECK(f0.longIr.empty() && !f1.longIr.empty(), "a hosszú IR csak kérésre készül");
+
+    // analyzeRecording keepIr nélkül és vele: a nyers és a simított görbe bitre azonos
+    MeasureConfig c0;
+    c0.levelDb = -20.0f;
+    c0.durationSec = 3.0f;
+    c0.noiseRms = 0.0002f / std::sqrt(3.0f);
+    MeasureConfig c1 = c0;
+    c1.keepIr = true;
+    MeasurementManager mgr;
+    const MeasureResult a0 = mgr.analyzeRecording(c0, sr, rec), a1 = mgr.analyzeRecording(c1, sr, rec);
+    CHECK(a0.success && a1.success && sameCurve(a0.rawResponse, a1.rawResponse) &&
+              sameCurve(a0.smoothedResponse, a1.smoothedResponse) && a0.measuredDelayMs == a1.measuredDelayMs &&
+              a0.snrDb == a1.snrDb,
+          "analyzeRecording: keepIr be / ki mellett a görbék bitre azonosak");
+    std::printf("   -> 2 forgatókönyv × keepIr be/ki: görbe (24 pont) és %zu + %zu sáv a régivel egyezik; szelet bitre azonos\n",
+                goldBands[0].size(), goldBands[1].size());
+}
+
+static double energyBetween(const std::vector<float>& ir, size_t a, size_t b) {
+    double e = 0.0;
+    for (size_t i = a; i < b && i < ir.size(); ++i) e += static_cast<double>(ir[i]) * ir[i];
+    return e;
+}
+
+static void testR0LongIrAndReverbRoom() {
+    std::printf("[13] R0 hosszú IR zengő szintetikus szobán: csúcs a beállított késésnél, ablak nélküli lecsengés\n");
+    const uint32_t sr = 48000;
+    MeasureConfig cfg;
+    cfg.levelDb = -20.0f;
+    cfg.durationSec = 3.0f;
+    cfg.keepIr = true;
+    cfg.noiseRms = 0.0001f / std::sqrt(3.0f);
+    SyntheticRoom room;
+    room.delayMs = 15.0f;
+    room.noiseLevel = 0.0001f;
+    room.reverbBands = { { 1000.0f, 0.5f, -10.0f } };   // 1 kHz-es oktávsáv, T60 = 0,5 s
+    room.reflections = { { 4.0f, 0.3f } };
+    const auto rec = r0Recording(cfg, sr, room);
+    MeasurementManager mgr;
+    const MeasureResult r = mgr.analyzeRecording(cfg, sr, rec);
+    CHECK(r.success && !r.longIr.empty(), "a zengő szoba mérése sikeres, a hosszú IR megvan (%s: %s)", r.errorCode.c_str(),
+          r.errorMessage.c_str());
+    // A beállított késés: 0,6 s csend + 15 ms = 29 520 minta a felvétel elejétől
+    const double arrival = r.measuredDelayMs * sr / 1000.0;
+    CHECK(std::fabs(arrival - 29520.0) <= 1.0, "az érkezés ±1 mintán belül: %.3f (várt: 29520)", arrival);
+    const size_t pk = static_cast<size_t>(std::lround(r.longIrPeak));
+    CHECK(std::fabs(r.longIrPeak - 480.0) <= 1.0, "a csúcs a hosszú IR-ben 10 ms-nál (±1 minta): %.3f", r.longIrPeak);
+    float mx = 0.0f;
+    size_t mi = 0;
+    for (size_t i = 0; i < r.longIr.size(); ++i) if (std::fabs(r.longIr[i]) > mx) { mx = std::fabs(r.longIr[i]); mi = i; }
+    CHECK(mi == pk, "a hosszú IR legnagyobb mintája a csúcsnál (%zu / %zu)", mi, pk);
+    // Hossz: a felvétel vége (a sweep után ~1 s lecsengés), jóval hosszabb a 300 ms-os szeletnél
+    CHECK(r.longIr.size() > static_cast<size_t>(0.9 * sr), "a hosszú IR hossza %.2f s", static_cast<double>(r.longIr.size()) / sr);
+    // A korai visszaverődés 4 ms-nál látszik
+    const size_t refl = pk + 192;
+    float rm = 0.0f;
+    for (size_t i = refl - 3; i <= refl + 3; ++i) rm = std::max(rm, std::fabs(r.longIr[i]));
+    CHECK(rm > 0.15f * mx, "a 4 ms-os visszaverődés látszik (%.3f a csúcs arányában)", rm / mx);
+    // Lecsengés: 100–200 ms és 300–400 ms közti energia aránya T60 = 0,5 s mellett 60·0,2/0,5 = 24 dB
+    const double e1 = energyBetween(r.longIr, pk + sr / 10, pk + sr / 5);
+    const double e2 = energyBetween(r.longIr, pk + 3 * sr / 10, pk + 2 * sr / 5);
+    const double dropDb = 10.0 * std::log10(e1 / std::max(e2, 1e-30));
+    std::printf("   -> érkezés %.3f minta, csúcs %.3f, hossz %.2f s, lecsengés 0,2 s alatt %.1f dB (várt: 24)\n", arrival,
+                r.longIrPeak, static_cast<double>(r.longIr.size()) / sr, dropDb);
+    CHECK(e2 > 0.0 && std::fabs(dropDb - 24.0) < 3.0, "a farok a beállított T60 szerint cseng le: %.1f dB", dropDb);
+    // Zengés nélkül a szimulátor kimenete a régi (a zengés opciója alapból ki)
+    SyntheticRoom plain;
+    const auto a = plain.simulateResponse(std::vector<float>(1000, 0.1f), sr);
+    CHECK(a.size() == 1000 + 720 + sr, "zengés nélkül a kimenet hossza a régi");
+}
+
+/** RBJ peaking biquad analitikus átvitele (a teszt saját képlete, az Audio EQ Cookbook szerint). */
+static std::complex<double> peakingResponse(double f0, double gainDb, double q, double f, double fs) {
+    const double w0 = 2.0 * M_PI * f0 / fs, alpha = std::sin(w0) / (2.0 * q), A = std::pow(10.0, gainDb / 40.0);
+    const double b0 = 1 + alpha * A, b1 = -2 * std::cos(w0), b2 = 1 - alpha * A;
+    const double a0 = 1 + alpha / A, a1 = -2 * std::cos(w0), a2 = 1 - alpha / A;
+    const std::complex<double> z1 = std::polar(1.0, -2.0 * M_PI * f / fs), z2 = z1 * z1;
+    return (b0 + b1 * z1 + b2 * z2) / (a0 + a1 * z1 + a2 * z2);
+}
+
+static double wrapDeg(double d) {
+    while (d > 180.0) d -= 360.0;
+    while (d < -180.0) d += 360.0;
+    return d;
+}
+
+static void testR0ComplexResponse() {
+    std::printf("[14] R0 komplex frekvenciamenet: késés-eltávolítás, fázis, kibontás, ismert biquad\n");
+    const uint32_t sr = 48000;
+    // (a) Dirac egész késéssel: a késés levonása után 0 fok és sík amplitúdó
+    std::vector<float> d(48000, 0.0f);
+    d[1000] = 1.0f;
+    ComplexResponse c = computeComplexResponse(d, 1000.0, sr);
+    CHECK(c.ok && c.freq.size() > 500 && c.freq.front() == 10.0f && c.freq.back() <= 20000.0f,
+          "1/48 oktávos rács 10 Hz – 20 kHz (%zu pont)", c.freq.size());
+    double maxPh = 0.0, maxDb = 0.0;
+    for (size_t i = 0; i < c.freq.size(); ++i) {
+        maxPh = std::max(maxPh, std::fabs(static_cast<double>(c.phaseDeg[i])));
+        maxDb = std::max(maxDb, std::fabs(static_cast<double>(c.magDb[i])));
+    }
+    CHECK(maxPh < 0.5 && maxDb < 0.01, "Dirac: fázis %.3f°, amplitúdó %.4f dB", maxPh, maxDb);
+    // (b) Tört késés (Hann-ablakos sinc, 1000,3 minta): a levont tört késés után a fázis ~0 (15 kHz-ig)
+    std::vector<float> fd(48000, 0.0f);
+    for (int k = -128; k <= 128; ++k) {
+        const double x = k - 0.3;
+        const double s = std::fabs(x) < 1e-12 ? 1.0 : std::sin(M_PI * x) / (M_PI * x);
+        const double w = 0.5 * (1.0 + std::cos(M_PI * x / 129.0));
+        fd[static_cast<size_t>(1000 + k)] = static_cast<float>(s * w);
+    }
+    c = computeComplexResponse(fd, 1000.3, sr);
+    maxPh = 0.0;
+    for (size_t i = 0; i < c.freq.size(); ++i)
+        if (c.freq[i] <= 15000.0f) maxPh = std::max(maxPh, std::fabs(static_cast<double>(c.phaseDeg[i])));
+    CHECK(maxPh < 1.0, "tört késés (0,3 minta) levonva: fázis legfeljebb %.3f°", maxPh);
+    // (c) Késés levonás nélkül: a kibontott fázis −360·f·τ/fs (10 minta, 10 kHz-en −750°)
+    std::vector<float> dl(4096, 0.0f);
+    dl[10] = 1.0f;
+    c = computeComplexResponse(dl, 0.0, sr);
+    double worst = 0.0;
+    for (size_t i = 0; i < c.freq.size(); ++i) {
+        const double expect = -360.0 * c.freq[i] * 10.0 / sr;
+        worst = std::max(worst, std::fabs(c.phaseUnwrappedDeg[i] - expect));
+        CHECK(std::fabs(wrapDeg(c.phaseDeg[i] - c.phaseUnwrappedDeg[i])) < 1e-3, "a burkolt és a kibontott fázis 360°-ban egyezik");
+    }
+    CHECK(worst < 1.0, "kibontott fázis: legnagyobb eltérés %.3f° (10 minta késés)", worst);
+    // (d) Ismert peaking biquad (100 Hz, +6 dB, Q 2) a szimulátorból: amplitúdó és fázis az analitikushoz
+    SyntheticRoom room;
+    room.delayMs = 0.0f;
+    room.noiseLevel = 0.0f;
+    room.acousticFilters = { { 1, 100.0f, 6.0f, 2.0f } };
+    std::vector<float> in(96000, 0.0f);
+    in[2000] = 1.0f;
+    const auto h = room.simulateResponse(in, sr);
+    c = computeComplexResponse(h, 2000.0, sr);
+    double ref = 0.0;
+    int refN = 0;
+    for (size_t i = 0; i < c.freq.size(); ++i)
+        if (c.freq[i] >= 300.0f && c.freq[i] <= 3000.0f) { ref += 20.0 * std::log10(std::abs(peakingResponse(100, 6, 2, c.freq[i], sr))); ++refN; }
+    ref /= refN;
+    double wDb = 0.0, wPh = 0.0;
+    for (size_t i = 0; i < c.freq.size(); ++i) {
+        if (c.freq[i] < 20.0f) continue;
+        const auto H = peakingResponse(100, 6, 2, c.freq[i], sr);
+        wDb = std::max(wDb, std::fabs(c.magDb[i] - (20.0 * std::log10(std::abs(H)) - ref)));
+        wPh = std::max(wPh, std::fabs(wrapDeg(c.phaseDeg[i] - std::arg(H) * 180.0 / M_PI)));
+    }
+    std::printf("   -> Dirac 0°, tört késés %.2f°, biquad: amplitúdó ±%.3f dB, fázis ±%.3f°\n", maxPh, wDb, wPh);
+    CHECK(wDb < 0.1 && wPh < 1.0, "biquad: amplitúdó %.3f dB, fázis %.3f° eltérés (20 Hz – 20 kHz)", wDb, wPh);
+}
+
+static void testR0IrStoreAndFrames() {
+    std::printf("[15] R0 IR mentése: bitre azonos visszaolvasás, AEIR keret, tartalom-azonosító, sorszám ütközésnél\n");
+    using namespace ee_analyzer;
+    // A tartalom-azonosító ugyanaz, mint a felületé (gui5 computeIrContentId; az értékek a TS kódból)
+    IrData t1;
+    t1.sampleRate = 48000;
+    t1.left = { 0.5f, -0.25f, 0.001f, 0.0f, 1.0f };
+    CHECK(irContentId(t1) == "9d53631ed5a2b3a8", "azonosító (mono) = a felületé: %s", irContentId(t1).c_str());
+    IrData t2;
+    t2.sampleRate = 44100;
+    t2.left = { 0.5f, -0.25f };
+    t2.right = { 1.0f, 2.0f };
+    CHECK(irContentId(t2) == "78be3023780bd0d7", "azonosító (sztereó) = a felületé: %s", irContentId(t2).c_str());
+
+    // Valódi mért hosszú IR (zengő szobán), bitre azonos visszaolvasás a tár formátumán és az AEIR kereten át
+    const uint32_t sr = 48000;
+    MeasureConfig cfg;
+    cfg.levelDb = -20.0f;
+    cfg.durationSec = 2.0f;
+    cfg.keepIr = true;
+    SyntheticRoom room;
+    room.noiseLevel = 0.0001f;
+    room.reverbBands = { { 250.0f, 0.6f, -12.0f }, { 2000.0f, 0.4f, -12.0f } };
+    MeasurementManager mgr;
+    const MeasureResult r = mgr.analyzeRecording(cfg, sr, r0Recording(cfg, sr, room));
+    CHECK(r.success && r.longIr.size() > 1000, "mért IR a teszthez");
+    IrData ir;
+    ir.sampleRate = sr;
+    ir.name = "Szobamérés 1 – bal";
+    ir.left = r.longIr;
+    IrData back;
+    CHECK(decodeIrFile(encodeIrFile(ir), back, 262144) && back.sampleRate == sr && back.name == ir.name &&
+              sameFloats(back.left, ir.left) && back.right.empty(),
+          "tár (ir.bin formátum): bitre azonos visszaolvasás (%zu minta)", ir.frames());
+    IrData viaMsg;
+    const std::string aeir = encodeIrMessage(ir);
+    CHECK(aeir.compare(0, 4, "AEIR") == 0 && parseIrMessage(aeir, viaMsg, 262144) && viaMsg.sampleRate == sr &&
+              viaMsg.name == ir.name && sameFloats(viaMsg.left, ir.left),
+          "AEIR keret (motor → felület): a parseIrMessage bitre azonosan olvassa vissza");
+    IrData st = ir;
+    st.right = r.longIr;
+    st.right[0] = 0.25f;
+    IrData stBack;
+    CHECK(parseIrMessage(encodeIrMessage(st), stBack, 262144) && sameFloats(stBack.left, st.left) &&
+              sameFloats(stBack.right, st.right),
+          "AEIR keret sztereóban is bitre azonos");
+
+    // Mentés felülírás nélkül (memóriabeli tár, a valódi storeIrUnique-kal)
+    std::map<std::string, std::string> store;
+    int saves = 0;
+    auto load = [&](const std::string& id) { auto it = store.find(id); return it == store.end() ? std::string() : it->second; };
+    auto save = [&](const std::string& id, const std::string& b) { ++saves; store[id] = b; return true; };
+    bool wrote = false;
+    const std::string id1 = storeIrUnique(ir, load, save, wrote);
+    CHECK(id1 == irContentId(ir) && wrote && store.size() == 1, "első mentés: a tartalom-azonosító (%s)", id1.c_str());
+    const std::string id2 = storeIrUnique(ir, load, save, wrote);
+    CHECK(id2 == id1 && !wrote && saves == 1, "ugyanaz az IR újra: nincs írás, ugyanaz az azonosító");
+    // Ütközés: az azonosítón már MÁS tartalom van (pl. egy régi fájl) → sorszámos azonosító, a régi érintetlen
+    std::map<std::string, std::string> s2;
+    s2[irContentId(ir)] = "valami más";
+    auto load2 = [&](const std::string& id) { auto it = s2.find(id); return it == s2.end() ? std::string() : it->second; };
+    auto save2 = [&](const std::string& id, const std::string& b) { s2[id] = b; return true; };
+    const std::string id3 = storeIrUnique(ir, load2, save2, wrote);
+    CHECK(id3 == irContentId(ir) + "2" && wrote && s2[irContentId(ir)] == "valami más" && isValidIrId(id3),
+          "ütközés: sorszámos azonosító (%s), a meglévő fájl bájtjai változatlanok", id3.c_str());
+    s2[irContentId(ir) + "3"] = "harmadik";
+    IrData other = ir;
+    other.name = "Szobamérés 1 – bal (másik név)";
+    const std::string id4 = storeIrUnique(other, load2, save2, wrote);
+    CHECK(id4 != id3 && id4 != irContentId(ir) && wrote && s2[id3] == encodeIrFile(ir),
+          "más névvel: új azonosító (%s), a korábbi nem íródik felül", id4.c_str());
+    auto saveFail = [&](const std::string&, const std::string&) { return false; };
+    std::map<std::string, std::string> s3;
+    auto load3 = [&](const std::string& id) { auto it = s3.find(id); return it == s3.end() ? std::string() : it->second; };
+    CHECK(storeIrUnique(ir, load3, saveFail, wrote).empty() && !wrote, "sikertelen írás: üres azonosító (hiba)");
+}
+
+static void testR0SessionKeepIrAndLimit() {
+    std::printf("[16] R0 mérésvezénylő: IR megtartása, zengés mód, komplex válasz, legfeljebb 10 pont IR-je\n");
+    // 10 pontos korlát a valódi dropOldestIrs-szel (11 mérés valós időben túl lassú volna)
+    struct P { int id; std::vector<MeasurementSession::StoredIr> irs; };
+    std::vector<P> pts;
+    for (int i = 1; i <= 11; ++i) pts.push_back({ i, { { "left", std::vector<float>(8, 1.0f), 0.0 } } });
+    pts.insert(pts.begin(), P{ 0, {} });   // egy IR nélküli régi pont (keepIr nélküli mérés)
+    const int dropped = MeasurementSession::dropOldestIrs(pts, MeasurementSession::kMaxIrPoints);
+    size_t withIr = 0;
+    for (const auto& p : pts) withIr += p.irs.empty() ? 0 : 1;
+    CHECK(dropped == 1 && pts[1].irs.empty() && withIr == 10 && pts.size() == 12,
+          "a 11. IR-es pontnál a legrégebbi IR-je törlődik (id %d), a pontok megmaradnak", dropped);
+    CHECK(MeasurementSession::dropOldestIrs(pts, MeasurementSession::kMaxIrPoints) == 0, "a korláton belül nem töröl");
+
+    FakeWorld w;
+    w.roomL.delayMs = 3.0f;
+    w.roomR.delayMs = 4.0f;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    MeasurementSession s(fakeDeps(w));
+    MeasureConfig cfg;
+    cfg.durationSec = 1.0f;
+    cfg.channel = "both";
+    cfg.targetType = "flat";
+    cfg.keepIr = true;
+    std::string err;
+    CHECK(s.startMeasurement(cfg, "mic1", err), "mérés keepIr-rel");
+    std::string res = waitFor(w, s, "measurement_result", 20.0);
+    CHECK(!res.empty() && res.find("\"has_ir\":true") != std::string::npos, "az eredmény pontja has_ir jelzést kap");
+    CHECK(std::fabs(jsonNum(res, "lr_delay_ms") - 1.0) < 0.05, "a bal–jobb különbség változatlan: %.3f ms", jsonNum(res, "lr_delay_ms"));
+    const int pid = static_cast<int>(jsonNum(res.substr(res.find("\"points\":[")), "id"));
+    MeasurementSession::StoredIr irL, irR, none;
+    CHECK(s.getIr(pid, "left", irL) && s.getIr(pid, "right", irR) && !s.getIr(pid, "mono", none) && !s.getIr(pid + 99, "left", none),
+          "a pont bal és jobb IR-je lekérhető, a nem létező nem");
+    const std::string cr = s.responseJson(pid, "left", {});
+    CHECK(cr.find("\"type\":\"measurement_response\"") != std::string::npos && jsonArr(cr, "f").size() > 500 &&
+              jsonArr(cr, "ph_unwrap").size() == jsonArr(cr, "f").size() && jsonArr(cr, "db").size() == jsonArr(cr, "f").size(),
+          "komplex válasz JSON: f, db, ph, ph_unwrap");
+    CHECK(s.responseJson(pid + 99, "left", {}).empty(), "nem létező pontra nincs válasz");
+    std::printf("   -> alapmód: bal IR %.2f s, jobb IR %.2f s\n", irL.ir.size() / 48000.0, irR.ir.size() / 48000.0);
+
+    // keepIr nélkül: a régi formátum (nincs has_ir), és nincs IR
+    { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+    MeasureConfig c0 = cfg;
+    c0.keepIr = false;
+    c0.channel = "left";
+    CHECK(s.startMeasurement(c0, "mic1", err), "mérés keepIr nélkül");
+    res = waitFor(w, s, "measurement_result", 15.0);
+    CHECK(!res.empty() && res.find("has_ir") == std::string::npos && res.find("ir_dropped") == std::string::npos,
+          "keepIr nélkül a points formátuma a régi");
+
+    // Zengés mód "mindkettő" csatornán: hosszabb szünet és lecsengés; a bal–jobb különbség helyes, a bal IR hosszú
+    { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+    MeasureConfig cz = cfg;
+    cz.tailSec = 2.0f;
+    w.roomL.reverbBands = w.roomR.reverbBands = { { 500.0f, 0.8f, -15.0f } };
+    CHECK(s.startMeasurement(cz, "mic1", err), "zengés mód elindul");
+    res = waitFor(w, s, "measurement_result", 25.0);
+    CHECK(!res.empty(), "zengés mód: eredmény");
+    {
+        std::lock_guard<std::mutex> lk(w.mu);
+        size_t endL = w.playedL.size(), firstR = 0;
+        while (endL > 0 && w.playedL[endL - 1] == 0.0f) --endL;
+        while (firstR < w.playedR.size() && w.playedR[firstR] == 0.0f) ++firstR;
+        CHECK(firstR > endL + static_cast<size_t>(2.4 * 48000), "zengés módban a szünet ≥ 2,5 s (%zu minta)", firstR - endL);
+    }
+    CHECK(std::fabs(jsonNum(res, "lr_delay_ms") - 1.0) < 0.05, "zengés mód: bal–jobb különbség %.3f ms", jsonNum(res, "lr_delay_ms"));
+    const int pz = static_cast<int>(jsonNum(res.substr(res.rfind("{\"id\":")), "id"));
+    CHECK(s.getIr(pz, "left", irL) && s.getIr(pz, "right", irR), "zengés mód: mindkét IR megvan");
+    std::printf("   -> zengés mód: bal IR %.2f s, jobb IR %.2f s\n", irL.ir.size() / 48000.0, irR.ir.size() / 48000.0);
+    CHECK(irL.ir.size() > static_cast<size_t>(1.9 * 48000), "zengés mód: a bal IR a teljes lecsengést tartalmazza (%.2f s)",
+          irL.ir.size() / 48000.0);
+}
+
 int main() {
     std::printf("==========================================\n");
     std::printf("Aqulify Szobamérő Mag Tesztek (include/room/)\n");
@@ -1135,6 +1538,11 @@ int main() {
     testMultiPointPowerAvgAndRecompute();
     testLevelCheckAgcDetection();
     testPerChannelAutoEq();
+    testR0Parity();
+    testR0LongIrAndReverbRoom();
+    testR0ComplexResponse();
+    testR0IrStoreAndFrames();
+    testR0SessionKeepIrAndLimit();
 
     std::printf("\n==========================================\n");
     std::printf("SIKER: Minden szobamérő mag teszt sikeres!\n");

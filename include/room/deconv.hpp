@@ -53,10 +53,18 @@ struct FarinaResult {
     float peakValue = 0.0f;       // a csúcs előjeles értéke
     float snrDb = 0.0f;           // a csúcs és a csúcs előtti zajszakasz aránya
     bool ok = false;
+    // Hosszú, ablakozatlan IR (csak wantLong = true esetén): a csúcs előtt kLongPreMs-tól a felvétel végéig, vagyis
+    // a lineáris konvolúció teljes átfedésű részének végéig (utána a kimenet csak a sweep egy részéből számolódna).
+    std::vector<float> longIr;
+    double longPeak = 0.0;        // a csúcs helye a hosszú IR-ben, tört mintával (parabolaillesztés)
 };
 
+/** A hosszú IR ennyivel a fő csúcs előtt kezdődik (ms). */
+constexpr double kLongIrPreMs = 10.0;
+
 inline FarinaResult farinaDeconvolve(const std::vector<float>& recorded, const std::vector<float>& inverse,
-                                     uint32_t sampleRate, double preMs = 5.0, double postMs = 300.0) {
+                                     uint32_t sampleRate, double preMs = 5.0, double postMs = 300.0,
+                                     bool wantLong = false) {
     FarinaResult r;
     if (recorded.empty() || inverse.empty() || sampleRate == 0) return r;
     const size_t total = recorded.size() + inverse.size() - 1;
@@ -96,6 +104,18 @@ inline FarinaResult farinaDeconvolve(const std::vector<float>& recorded, const s
         if (std::abs(den) > 1e-30) frac = std::clamp(0.5 * (y0 - y2) / den, -0.5, 0.5);
     }
     r.arrivalSamples = static_cast<double>(peak) - static_cast<double>(lin0) + frac;
+
+    // Hosszú IR: a fenti szelettől független másolat, ablak nélkül (a 300 ms-os szelet és az auto-EQ útja változatlan)
+    if (wantLong) {
+        const size_t lpre = static_cast<size_t>(std::round(kLongIrPreMs * 0.001 * sampleRate));
+        const size_t lbegin = peak > lpre ? peak - lpre : 0;
+        const size_t lend = std::min(total, recorded.size());
+        if (lend > lbegin) {
+            r.longIr.resize(lend - lbegin);
+            for (size_t i = lbegin; i < lend; ++i) r.longIr[i - lbegin] = static_cast<float>(A[i].real());
+            r.longPeak = static_cast<double>(peak - lbegin) + frac;
+        }
+    }
 
     // Zaj: a csúcs előtt 10 ms-tól visszafelé 100 ms (a torzítási termékek a sweep végén, ennél jóval korábban vannak)
     const size_t g = static_cast<size_t>(0.010 * sampleRate), w = static_cast<size_t>(0.100 * sampleRate);

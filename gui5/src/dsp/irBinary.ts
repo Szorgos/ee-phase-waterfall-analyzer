@@ -69,6 +69,68 @@ export function buildAeirFrame(ir: DecodedIr): Uint8Array {
   return out;
 }
 
+/**
+ * AEIR keret beolvasása (a `buildAeirFrame` tükre; a motor → felület irányban a mért IR letöltéséhez, R0).
+ * 1–2 csatornát ad vissza; hibás vagy csonka keretnél null.
+ */
+export function parseAeirFrame(buf: ArrayBuffer): DecodedIr | null {
+  if (buf.byteLength < 24) return null;
+  const dv = new DataView(buf);
+  const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+  if (magic !== "AEIR" || dv.getUint32(4, true) !== 1) return null;
+  const sr = dv.getUint32(8, true);
+  const ch = dv.getUint32(12, true);
+  const frames = dv.getUint32(16, true);
+  const nameLen = dv.getUint32(20, true);
+  if (sr < 8000 || sr > 768000 || ch < 1 || ch > 8 || frames === 0 || nameLen > 1024) return null;
+  const dataOff = 24 + nameLen;
+  if (buf.byteLength < dataOff + frames * ch * 4) return null;
+  const name = new TextDecoder().decode(new Uint8Array(buf, 24, nameLen));
+  const outCh = ch >= 2 ? 2 : 1;
+  const channels = Array.from({ length: outCh }, () => new Float32Array(frames));
+  let off = dataOff;
+  for (let i = 0; i < frames; i++) {
+    for (let c = 0; c < ch; c++) {
+      if (c < outCh) channels[c]![i] = dv.getFloat32(off, true);
+      off += 4;
+    }
+  }
+  return { name, sr, channels, frames };
+}
+
+/** 32 bites lebegőpontos WAV (IEEE float, 1–2 csatorna) a felület letöltéséhez; a `decodeWavBuffer` bitre azonosan olvassa vissza. */
+export function encodeFloatWav(ir: DecodedIr): Uint8Array {
+  const ch = Math.min(2, Math.max(1, ir.channels.length));
+  const frames = ir.frames;
+  const dataBytes = frames * ch * 4;
+  const out = new Uint8Array(44 + dataBytes);
+  const dv = new DataView(out.buffer);
+  const tag = (off: number, s: string) => {
+    for (let i = 0; i < 4; i++) out[off + i] = s.charCodeAt(i);
+  };
+  tag(0, "RIFF");
+  dv.setUint32(4, 36 + dataBytes, true);
+  tag(8, "WAVE");
+  tag(12, "fmt ");
+  dv.setUint32(16, 16, true);
+  dv.setUint16(20, 3, true);
+  dv.setUint16(22, ch, true);
+  dv.setUint32(24, ir.sr, true);
+  dv.setUint32(28, ir.sr * ch * 4, true);
+  dv.setUint16(32, ch * 4, true);
+  dv.setUint16(34, 32, true);
+  tag(36, "data");
+  dv.setUint32(40, dataBytes, true);
+  let off = 44;
+  for (let i = 0; i < frames; i++) {
+    for (let c = 0; c < ch; c++) {
+      dv.setFloat32(off, ir.channels[c]?.[i] ?? 0, true);
+      off += 4;
+    }
+  }
+  return out;
+}
+
 /** AEIS (IR tárolása a motor IR-tárában) bináris keret */
 export function buildAeisFrame(id: string, ir: DecodedIr): Uint8Array {
   const aeir = buildAeirFrame(ir);
