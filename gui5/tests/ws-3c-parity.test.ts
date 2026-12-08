@@ -342,6 +342,7 @@ describe("3c WS-egyezés és biztonság (valódi import_parser.js + régi HTML s
       channel: "both",
       level_db: -20,
       duration: 3.0,
+      keep_ir: true,
       target: "room_balanced",
       target_bass_db: 4.0,
       target_treble_db: -3.0,

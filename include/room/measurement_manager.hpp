@@ -62,6 +62,9 @@ struct MeasureConfig {
     AutoEqLimits eqLimits{};        // Korrekciós biztonsági határok
     std::vector<FreqPoint> micCal;  // Opcionális mikrofon kalibrációs görbe
     float noiseRms = 0.0f;          // a háttérzaj RMS-e (a lejátszás előtti csendből); 0: nincs zajellenőrzés
+    // Az impulzusválasz megtartása (R0). Alapból ki: a régi kliens nem küldi, és a mérés útja bitre a régi marad.
+    bool keepIr = false;            // a hosszú, ablakozatlan IR megtartása pontonként
+    float tailSec = 1.5f;           // a mérőjel utáni felvétel ("zengés" mód: hosszabb, legfeljebb 4 s)
 };
 
 struct MeasureResult {
@@ -85,6 +88,8 @@ struct MeasureResult {
     std::vector<AutoEqBand> correctionBands;
     std::string humanSummaryHu = "";
     std::string humanSummaryEn = "";
+    std::vector<float> longIr;      // csak cfg.keepIr esetén: a hosszú, ablakozatlan IR (deconv.hpp)
+    double longIrPeak = 0.0;        // a csúcs helye benne (tört mintával)
 };
 
 /**
@@ -296,7 +301,11 @@ public:
         state_ = MeasureState::Deconvolving;
         if (onProgress) onProgress("deconvolution", 0.5f, "Impulzusválasz számítása...");
 
-        FarinaResult dRes = farinaDeconvolve(cleanSamples, invFilter, sampleRate);
+        FarinaResult dRes = farinaDeconvolve(cleanSamples, invFilter, sampleRate, 5.0, 300.0, cfg.keepIr);
+        if (dRes.ok && cfg.keepIr) {
+            res.longIr = std::move(dRes.longIr);
+            res.longIrPeak = dRes.longPeak;
+        }
         if (!dRes.ok) {
             res.success = false;
             res.errorCode = "NO_SIGNAL";

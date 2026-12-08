@@ -2634,6 +2634,10 @@ private:
             sendText("{\"type\":\"measurement_points_updated\",\"point_count\":0,\"points\":[]}");
             return;
         }
+        if (type == "measurement_ir_save" || type == "measurement_ir_get" || type == "measurement_response_get") {
+            handleMeasurementIr(type, msg, remote);
+            return;
+        }
         if (type == "list_audio_devices") {
             handleListAudioDevices();
             return;
@@ -3871,6 +3875,13 @@ private:
         mcfg.channel = channel;
         mcfg.levelDb = levelDb;
         mcfg.durationSec = std::clamp(static_cast<float>(num(msg, "duration", 3.0)), 0.5f, 15.0f);
+        // R0: opcionális mezők; a régi kliens nem küldi őket, ilyenkor a mérés a régi
+        if (msg.get("tail_sec")) {
+            mcfg.tailSec = std::clamp(static_cast<float>(num(msg, "tail_sec", 1.5)),
+                                      static_cast<float>(aqulify::room::MeasurementSession::kTailSec),
+                                      static_cast<float>(aqulify::room::MeasurementSession::kMaxTailSec));
+        }
+        mcfg.keepIr = msg.get("keep_ir") && msg.get("keep_ir")->b;
         parseTargetAndSmoothingIntoConfig(msg, mcfg);
         std::string calErr;
         if (!parseCalPointsIntoConfig(msg.get("cal_points"), mcfg, calErr)) {
@@ -3891,6 +3902,62 @@ private:
             return;
         }
         sendText("{\"type\":\"measurement_started\",\"channel\":\"" + media::jsonEscape(channel) + "\",\"level_db\":" + std::to_string(levelDb) + "}");
+    }
+
+    /**
+     * A mért IR-ek (R0): "measurement_ir_save" (a konvolver IR-tárába, felülírás nélkül), "measurement_ir_get"
+     * (bináris "AEIR" keret csak a kérőnek), "measurement_response_get" (komplex frekvenciamenet). Jogosultság: mint
+     * a mérésnél (helyi gép vagy admin). Hibánál measurement_error kóddal; kész mondatot nem küldünk.
+     */
+    void handleMeasurementIr(const std::string& type, const json::Value& msg, bool remote) {
+        const std::string step = type == "measurement_ir_save" ? "ir_save"
+                               : type == "measurement_ir_get" ? "ir_get" : "ir_response";
+        const int pointId = static_cast<int>(num(msg, "point_id", 0.0));
+        const std::string ch = msg.get("channel") ? msg.get("channel")->stringOr("") : "";
+        auto fail = [&](const char* code) {
+            sendText("{\"type\":\"measurement_error\",\"step_id\":\"" + step + "\",\"error\":\"" + code +
+                     "\",\"point_id\":" + std::to_string(pointId) + ",\"channel\":\"" + media::jsonEscape(ch) +
+                     "\",\"message\":\"\"}");
+        };
+        if (remote && !curIsAdmin()) { fail("UNAUTHORIZED"); return; }
+        if (!measure_) { fail("NOT_IMPLEMENTED"); return; }
+        if (ch != "left" && ch != "right" && ch != "mono") { fail("IR_NOT_FOUND"); return; }
+        if (type == "measurement_response_get") {
+            const std::string j = measure_->responseJson(pointId, ch, lastMeasureConfig_.micCal);
+            if (j.empty()) fail("IR_NOT_FOUND");
+            else sendText(j);
+            return;
+        }
+        aqulify::room::MeasurementSession::StoredIr s;
+        if (!measure_->getIr(pointId, ch, s)) { fail("IR_NOT_FOUND"); return; }
+        IrData ir;
+        ir.sampleRate = aqulify::room::MeasurementSession::kRate;
+        if (s.ir.size() > kBridgeMaxIrFrames) s.ir.resize(kBridgeMaxIrFrames);
+        ir.left = std::move(s.ir);
+        if (type == "measurement_ir_get") {
+            // A soros (Bluetooth) kliens csak szöveget kaphat
+            if (cur_ && cur_->line) { fail("IR_BINARY_UNSUPPORTED"); return; }
+            ir.name = "aqmeas:" + std::to_string(pointId) + ":" + ch;
+            sendFrame(0x2, encodeIrMessage(ir));
+            return;
+        }
+        if (!cb_.loadLibraryIr || !cb_.saveLibraryIr) { fail("NOT_IMPLEMENTED"); return; }
+        // A nevet a felület adja (fordítva); vezérlőkarakter nélkül, legfeljebb 120 bájt, UTF-8 karakterhatáron vágva
+        std::string name;
+        for (unsigned char c : (msg.get("name") ? msg.get("name")->stringOr("") : std::string()))
+            if (c >= 0x20 && c != 0x7f) name.push_back(static_cast<char>(c));
+        if (name.size() > 120) {
+            size_t cut = 120;
+            while (cut > 0 && (static_cast<unsigned char>(name[cut]) & 0xC0) == 0x80) --cut;
+            name.resize(cut);
+        }
+        ir.name = name.empty() ? "aqmeas-" + std::to_string(pointId) + "-" + ch : name;
+        bool wrote = false;
+        const std::string id = storeIrUnique(ir, cb_.loadLibraryIr, cb_.saveLibraryIr, wrote);
+        if (id.empty()) { fail("IR_STORE_FAILED"); return; }
+        sendText("{\"type\":\"measurement_ir_saved\",\"point_id\":" + std::to_string(pointId) + ",\"channel\":\"" + ch +
+                 "\",\"id\":\"" + id + "\",\"sr\":" + std::to_string(ir.sampleRate) + ",\"frames\":" +
+                 std::to_string(ir.frames()) + ",\"existed\":" + (wrote ? "false" : "true") + "}");
     }
 
     void handleRecomputeMeasurement(const json::Value& msg) {

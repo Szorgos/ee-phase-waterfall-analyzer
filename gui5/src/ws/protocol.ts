@@ -661,6 +661,36 @@ export interface MeasurementPointSummary {
   id: number;
   snr_db: number;
   peak_db: number;
+  /** R0: a pont hosszú IR-je megvan a motorban (csak `keep_ir` mérésnél, legfeljebb 10 pontnál) */
+  has_ir?: boolean;
+}
+
+/** A mért IR csatornája: "both" mérésnél bal és jobb, egycsatornásnál "left" / "right" */
+export type MeasurementIrChannel = "left" | "right" | "mono";
+
+/** R0: a mért IR a motor IR-tárába került (az `ir_select` ezzel az azonosítóval tölti a konvolverbe) */
+export interface MeasurementIrSavedMessage {
+  type: "measurement_ir_saved";
+  point_id: number;
+  channel: MeasurementIrChannel;
+  id: string;
+  sr: number;
+  frames: number;
+  /** true: bitre ugyanez az IR már a tárban volt (a motor nem írt) */
+  existed: boolean;
+}
+
+/** R0: komplex frekvenciamenet a pont hosszú IR-jéből (1/48 oktáv, 10 Hz – 20 kHz, késés levonva) */
+export interface MeasurementResponseMessage {
+  type: "measurement_response";
+  point_id: number;
+  channel: MeasurementIrChannel;
+  sr: number;
+  delay_ms: number;
+  f: number[];
+  db: number[];
+  ph: number[];
+  ph_unwrap: number[];
 }
 
 export interface MeasurementResultMessage {
@@ -694,6 +724,8 @@ export interface MeasurementResultMessage {
   human_summary_hu?: string;
   human_summary_en?: string;
   cal_file?: string | null;
+  /** R0: ennél a mérésnél ennek a pontnak az IR-je törlődött (legfeljebb 10 pont IR-je marad) */
+  ir_dropped_point_id?: number;
 }
 
 export interface MeasurementPointsUpdatedMessage {
@@ -707,6 +739,9 @@ export interface MeasurementErrorMessage {
   step_id?: string;
   error: string;
   message?: string;
+  /** R0 IR-műveleteknél (step_id: "ir_save" | "ir_get" | "ir_response") */
+  point_id?: number;
+  channel?: string;
 }
 
 export interface PlayerStatusMessage {
@@ -748,6 +783,8 @@ export type ServerMessage =
   | MeasurementResultMessage
   | MeasurementPointsUpdatedMessage
   | MeasurementErrorMessage
+  | MeasurementIrSavedMessage
+  | MeasurementResponseMessage
   | PlayerStatusMessage
   | UnknownServerMessage;
 
@@ -937,8 +974,15 @@ export type ClientMessage =
       append: boolean;
       input_device: string;
       cal_points?: Array<{ freq: number; db: number }>;
+      /** R0: a mérőjel utáni felvétel (1,5–4 s); "zengés" mód: hosszabb */
+      tail_sec?: number;
+      /** R0: a hosszú IR megtartása pontonként */
+      keep_ir?: boolean;
     }
   | { type: "stop_measurement" }
+  | { type: "measurement_ir_save"; point_id: number; channel: MeasurementIrChannel; name: string }
+  | { type: "measurement_ir_get"; point_id: number; channel: MeasurementIrChannel }
+  | { type: "measurement_response_get"; point_id: number; channel: MeasurementIrChannel }
   | {
       type: "measurement_recompute";
       target: "room_balanced" | "room_warm" | "flat";

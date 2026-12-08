@@ -21,6 +21,7 @@ import {
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PromptDialog } from "@/components/PromptDialog";
 import { RoomCurveCanvas } from "@/components/dialogs/RoomCurveCanvas";
+import { RoomIrPanel } from "@/components/dialogs/RoomIrPanel";
 import { saveCurrentRoomAsProfile } from "@/dsp/importApply";
 import { triggerTextDownload } from "@/dsp/presets";
 import { computeRoomAbMidbandDeltaDb, computeRoomPreampDb } from "@/dsp/roomMath";
@@ -96,6 +97,7 @@ export function RoomCorrectionDialog() {
   const applyRoomCorrection = useToolsStore((s) => s.applyRoomCorrection);
   const toggleRoomAbCompare = useToolsStore((s) => s.toggleRoomAbCompare);
   const undoRoomCorrection = useToolsStore((s) => s.undoRoomCorrection);
+  const setRoomReverbMode = useToolsStore((s) => s.setRoomReverbMode);
 
   const [helpOpen, setHelpOpen] = useState(false);
   const [modeHelpOpen, setModeHelpOpen] = useState(false);
@@ -580,6 +582,22 @@ export function RoomCorrectionDialog() {
                     </button>
                   </div>
 
+                  {/* R0: „Zengés” mód – hosszabb mérőjel és lecsengés a terem utózengéséhez */}
+                  <label className="flex items-start gap-2 text-[11px] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={room.reverbMode}
+                      disabled={room.sweepRunning}
+                      onChange={(e) => setRoomReverbMode(e.target.checked)}
+                      data-testid="chk-room-reverb-mode"
+                    />
+                    <span>
+                      <span className="text-ink">{t("room.ir.reverbMode")}</span>
+                      <span className="block text-ink-muted">{t("room.ir.reverbModeHint")}</span>
+                    </span>
+                  </label>
+
                   {/* Folyamatjelző (R2 scaleX, R8 tabular-nums) */}
                   <div className="flex flex-col gap-1">
                     <div className="aq-meter-track h-2.5">
@@ -736,6 +754,9 @@ export function RoomCorrectionDialog() {
                     </>
                   )}
                 </div>
+
+                {/* R0: a mért impulzusválaszok (pontonként, csatornánként) */}
+                <RoomIrPanel />
 
                 {/* 3 fő csúszka: Mélyek, Magasak, Headroom */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

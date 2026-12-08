@@ -19,7 +19,10 @@ import type {
   EqBandPayload,
   IrStoredMessage,
   MeasurementErrorMessage,
+  MeasurementIrChannel,
+  MeasurementIrSavedMessage,
   MeasurementPointSummary,
+  MeasurementResponseMessage,
   MeasurementPointsUpdatedMessage,
   MeasurementProgressMessage,
   MeasurementResultMessage,
@@ -28,6 +31,15 @@ import type {
 } from "@/ws/protocol";
 import { setNativeKeepAwake } from "@/ws/nativeBridge";
 import { sendEngineMessage } from "@/ws/session";
+import { encodeFloatWav, parseAeirFrame } from "@/dsp/irBinary";
+import { triggerTextDownload } from "@/dsp/presets";
+import {
+  buildResponseText,
+  measExportStem,
+  measIrKey,
+  parseMeasIrTag,
+  triggerBinaryDownload,
+} from "@/dsp/roomIrExport";
 
 const STORAGE_AUTO_PROFILE = "aq_auto_profile_cfg";
 const STORAGE_MIC_CAL_PREFIX = "aq_mic_cal_";
@@ -90,7 +102,25 @@ export interface RoomCorrectionState {
   appliedPreampDb: number | null;
   abOriginal: boolean;
   preApplySnapshot: RoomPreApplySnapshot | null;
+
+  // R0: a mért impulzusválasz (IR) megtartása, mentése, exportja
+  /** „Zengés” mód: hosszabb mérőjel (8 s) és lecsengés (4 s) */
+  reverbMode: boolean;
+  /** Folyamatban lévő IR-művelet: `<pont>:<csatorna>:<save|load|txt|wav>` */
+  irBusy: string | null;
+  /** Az utolsó IR-művelet hibája (a motor kódja) */
+  irError: { key: string; code: string } | null;
+  /** Elmentett IR-ek: `<pont>:<csatorna>` → a profil neve */
+  irSaved: Record<string, string>;
+  /** Az utolsó mérésnél ennek a pontnak az IR-je törlődött (legfeljebb 10 pont IR-je marad) */
+  irDroppedPointId: number | null;
 }
+
+/** „Zengés” mód paraméterei: hosszabb sweep a jobb jel-zaj viszonyért, és 4 s lecsengés (a motor felső határa). */
+export const ROOM_REVERB_SWEEP_SEC = 8;
+export const ROOM_REVERB_TAIL_SEC = 4;
+
+export type RoomIrOp = "save" | "load" | "txt" | "wav";
 
 export interface BurnInState {
   running: boolean;
@@ -236,7 +266,44 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   appliedPreampDb: null,
   abOriginal: false,
   preApplySnapshot: null,
+
+  reverbMode: false,
+  irBusy: null,
+  irError: null,
+  irSaved: {},
+  irDroppedPointId: null,
 };
+
+/** Mentés után azonnal a konvolverbe töltendő IR-ek (`<pont>:<csatorna>`) */
+const pendingIrLoad = new Set<string>();
+/** A mentéskor kért (lefordított) profilnév */
+const pendingIrName = new Map<string, string>();
+/** A letöltésre kért IR-ek: csak a kért keretet mentjük fájlba */
+const pendingIrWav = new Set<string>();
+let irBusyTimer: ReturnType<typeof setTimeout> | null = null;
+/** Ha a motor nem válaszol, ennyi idő után a gomb újra használható. */
+const IR_BUSY_TIMEOUT_MS = 20000;
+
+type RoomSetter = (fn: (prev: { room: RoomCorrectionState }) => { room: RoomCorrectionState }) => void;
+
+/**
+ * IR-profil betöltése a konvolverbe. A konvolvert az `ir_select` ELŐTT kapcsoljuk be: a motor az `ir_select` után
+ * mindenkinek állapotot küld, és ha abban a konvolver még ki van kapcsolva, az felülírná a felület bekapcsolt
+ * állapotát (a motorban közben bekapcsol, a felület mégis kikapcsoltat mutatna).
+ */
+function loadIrProfileIntoConvolver(profile: string): void {
+  const dsp = useDspStore.getState();
+  if (!dsp.modules.convolver) dsp.setModuleEnabled("convolver", true);
+  dsp.selectPreset(profile);
+}
+
+function endIrBusy(set: RoomSetter): void {
+  if (irBusyTimer) {
+    clearTimeout(irBusyTimer);
+    irBusyTimer = null;
+  }
+  set((prev) => ({ room: { ...prev.room, irBusy: null } }));
+}
 
 export interface ToolsState {
   // Automatikus profilváltó (F-069)
@@ -250,6 +317,8 @@ export interface ToolsState {
 
   // Bejövő üzenetek feldolgozása
   ingestServerMessage: (msg: ServerMessage) => void;
+  /** Motor → felület bináris keret (R0: a mért IR `AEIR` kerete) */
+  ingestBinary: (data: ArrayBuffer) => void;
 
   // Automatikus profilváltó akciók
   saveAutoProfileConfig: (cfg: AutoProfileConfig) => void;
@@ -278,6 +347,10 @@ export interface ToolsState {
   applyRoomCorrection: (preampDb: number) => void;
   toggleRoomAbCompare: () => void;
   undoRoomCorrection: () => void;
+  // R0
+  setRoomReverbMode: (on: boolean) => void;
+  /** IR-művelet egy pont egy csatornáján: mentés a konvolver-tárba, betöltés a konvolverbe, szöveg- vagy WAV-export */
+  runMeasurementIrOp: (pointId: number, channel: MeasurementIrChannel, op: RoomIrOp, pointNo?: number) => void;
 
   // Burn-in akciók
   setBurnInDuration: (min: number) => void;
@@ -465,6 +538,12 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
             result: enriched,
             eqMode: hasSplit ? prev.room.eqMode : "common",
             step: m.recomputed ? prev.room.step : 4,
+            irDroppedPointId:
+              typeof m.ir_dropped_point_id === "number" && m.ir_dropped_point_id > 0
+                ? m.ir_dropped_point_id
+                : m.recomputed
+                  ? prev.room.irDroppedPointId
+                  : null,
           },
         };
       });
@@ -492,6 +571,59 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           sweepRunning: false,
         },
       }));
+      return;
+    }
+
+    if (msg.type === "measurement_ir_saved") {
+      const m = msg as MeasurementIrSavedMessage;
+      const key = measIrKey(m.point_id, m.channel);
+      const name = pendingIrName.get(key) ?? `aqmeas-${m.point_id}-${m.channel}`;
+      pendingIrName.delete(key);
+      const profile = useDspStore.getState().registerIrProfile({
+        id: m.id,
+        name,
+        sr: m.sr,
+        ch: 1,
+        frames: m.frames,
+      });
+      const load = pendingIrLoad.delete(key);
+      if (load) loadIrProfileIntoConvolver(profile);
+      endIrBusy(set);
+      set((prev) => ({
+        room: { ...prev.room, irError: null, irSaved: { ...prev.room.irSaved, [key]: profile } },
+      }));
+      const lang = useAppStore.getState().lang;
+      useSystemStore
+        .getState()
+        .showToast(translate(lang, load ? "room.ir.loadedToast" : "room.ir.savedToast", { name: profile }), "ok");
+      return;
+    }
+
+    if (msg.type === "measurement_response") {
+      const m = msg as MeasurementResponseMessage;
+      endIrBusy(set);
+      const lang = useAppStore.getState().lang;
+      const header = [
+        translate(lang, "room.ir.txtHeader", {
+          point: m.point_id,
+          channel: translate(lang, `room.ir.ch.${m.channel}`),
+        }),
+        `Delay ${Number(m.delay_ms).toFixed(3)} ms, SR ${m.sr} Hz`,
+        "Freq(Hz) SPL(dB) Phase(degrees)",
+      ];
+      triggerTextDownload(`${measExportStem(m.point_id, m.channel)}.txt`, buildResponseText(m, header));
+      return;
+    }
+
+    if (msg.type === "measurement_error" && String((msg as MeasurementErrorMessage).step_id ?? "").startsWith("ir_")) {
+      // Az IR-műveletek hibája nem a mérés hibája: a mérés eredménye megmarad, csak a gomb mellett jelenik meg.
+      const m = msg as MeasurementErrorMessage;
+      const key = measIrKey(Number(m.point_id) || 0, (m.channel ?? "mono") as MeasurementIrChannel);
+      pendingIrLoad.delete(key);
+      pendingIrName.delete(key);
+      pendingIrWav.delete(key);
+      endIrBusy(set);
+      set((prev) => ({ room: { ...prev.room, irError: { key, code: m.error || "ERROR" } } }));
       return;
     }
 
@@ -601,7 +733,10 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       type: "start_measurement",
       channel: r.channel,
       level_db: r.levelDb,
-      duration: 3.0,
+      duration: r.reverbMode ? ROOM_REVERB_SWEEP_SEC : 3.0,
+      // R0: az IR megtartása mindig (a motor legfeljebb 10 pontét őrzi); a lecsengés csak „zengés” módban hosszabb
+      keep_ir: true,
+      ...(r.reverbMode ? { tail_sec: ROOM_REVERB_TAIL_SEC } : {}),
       target: r.target,
       target_bass_db: r.bassDb,
       target_treble_db: r.trebleDb,
@@ -648,8 +783,71 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
   clearMeasurementPoints: () => {
     sendEngineMessage({ type: "measurement_clear_points" });
     set((prev) => ({
-      room: { ...prev.room, pointCount: 0, points: [], result: null, appendNextPoint: false },
+      room: {
+        ...prev.room,
+        pointCount: 0,
+        points: [],
+        result: null,
+        appendNextPoint: false,
+        irSaved: {},
+        irError: null,
+        irDroppedPointId: null,
+      },
     }));
+  },
+
+  setRoomReverbMode: (on) => {
+    set((prev) => ({ room: { ...prev.room, reverbMode: on } }));
+  },
+
+  runMeasurementIrOp: (pointId, channel, op, pointNo) => {
+    const r = get().room;
+    if (r.irBusy) return;
+    const key = measIrKey(pointId, channel);
+    // Már elmentett IR betöltése: nincs új mentés, csak a profil kiválasztása (az ir_select-et a profil küldi).
+    if (op === "load" && r.irSaved[key]) {
+      loadIrProfileIntoConvolver(r.irSaved[key]);
+      const lang = useAppStore.getState().lang;
+      useSystemStore
+        .getState()
+        .showToast(translate(lang, "room.ir.loadedToast", { name: r.irSaved[key] }), "ok");
+      return;
+    }
+    set((prev) => ({ room: { ...prev.room, irBusy: `${key}:${op}`, irError: null } }));
+    if (irBusyTimer) clearTimeout(irBusyTimer);
+    irBusyTimer = setTimeout(() => {
+      irBusyTimer = null;
+      pendingIrLoad.delete(key);
+      pendingIrName.delete(key);
+      pendingIrWav.delete(key);
+      set((prev) => ({ room: { ...prev.room, irBusy: null, irError: { key, code: "TIMEOUT" } } }));
+    }, IR_BUSY_TIMEOUT_MS);
+
+    if (op === "save" || op === "load") {
+      const lang = useAppStore.getState().lang;
+      const chLabel = translate(lang, `room.ir.ch.${channel}`);
+      const name = translate(lang, "room.ir.profileName", { point: pointNo ?? pointId, channel: chLabel });
+      pendingIrName.set(key, name);
+      if (op === "load") pendingIrLoad.add(key);
+      sendEngineMessage({ type: "measurement_ir_save", point_id: pointId, channel, name });
+    } else if (op === "txt") {
+      sendEngineMessage({ type: "measurement_response_get", point_id: pointId, channel });
+    } else {
+      pendingIrWav.add(key);
+      sendEngineMessage({ type: "measurement_ir_get", point_id: pointId, channel });
+    }
+  },
+
+  ingestBinary: (data) => {
+    const ir = parseAeirFrame(data);
+    if (!ir) return;
+    const tag = parseMeasIrTag(ir.name);
+    if (!tag) return;
+    const key = measIrKey(tag.pointId, tag.channel);
+    // Csak a felület által kért letöltés kerül fájlba (más ügyfél kérése ide nem érkezik, de védekezünk).
+    if (!pendingIrWav.delete(key)) return;
+    endIrBusy(set);
+    triggerBinaryDownload(`${measExportStem(tag.pointId, tag.channel)}.wav`, encodeFloatWav(ir));
   },
 
   setRoomEqMode: (eqMode) => {
