@@ -133,6 +133,18 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     `Mélyvágás: 30 Hz (motor: ${st.monoBass && st.monoBass.subsonicHz})`
   );
 
+  // 6b. Mono: javasolt beállítás (Bakelit: 25 Hz vágás, 100 %, mono 150 Hz-ig); a gomb aktív lesz
+  await page.click('[data-testid="btn-mono-preset-vinyl"]');
+  await wait(450);
+  st = engine();
+  const mb = st.monoBass || {};
+  const vinylPressed = await page.getAttribute('[data-testid="btn-mono-preset-vinyl"]', "aria-pressed");
+  const musicPressed = await page.getAttribute('[data-testid="btn-mono-preset-music"]', "aria-pressed");
+  check(
+    mb.subsonicHz === 25 && mb.amount === 100 && mb.freqHz === 150 && vinylPressed === "true" && musicPressed === "false",
+    `Mono javasolt beállítás: Bakelit (motor: ${mb.subsonicHz} Hz / ${mb.amount} % / ${mb.freqHz} Hz, gomb: ${vinylPressed})`
+  );
+
   // 7. Munkaterületek bejárása Alt+1..5 gyorsbillentyűvel (F-019)
   await page.keyboard.press("Alt+2");
   await page.waitForSelector('[data-testid="lib-subtab-albums"]', { timeout: 4000 });

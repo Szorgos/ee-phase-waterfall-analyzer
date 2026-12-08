@@ -108,6 +108,7 @@ def main():
 
     tone = write_wav("tone.wav", sines([(100, 0.25), (4000, 0.25)]), sines([(100, 0.25), (4000, 0.25)]))
     left_only = write_wav("left.wav", sines([(1000, 0.3), (60, 0.3)]), np.zeros(SR * 6))
+    left_fc = write_wav("left_fc.wav", sines([(100, 0.3)]), np.zeros(SR * 6))
     loud = write_wav("loud.wav", sines([(1000, 0.9)]), sines([(1000, 0.9)]))
     bass = write_wav("bass.wav", sines([(60, 0.3)]), sines([(60, 0.3)]))
     sub = write_wav("sub.wav", sines([(20, 0.25), (1000, 0.25)]), sines([(20, 0.25), (1000, 0.25)]))
@@ -205,9 +206,17 @@ def main():
     time.sleep(0.8)
     s = seg(record("mono", left_only), start=1.0)
     l60, r60, l1k, r1k = level(s[:, 0], 60), level(s[:, 1], 60), level(s[:, 0], 1000), level(s[:, 1], 1000)
-    # 1 kHz-en az oldalsó jel érintetlen, csak a felüláteresztő kis fázisfordítása szivárog át (a felület jelzi)
-    check(abs(l60 - r60) < 1.0 and r1k < l1k - 15,
+    # Fáziskoherens keverés (S_out = HP4(S), a középsővel azonos fázisforgatással): 60 Hz-en az oldalsó maradék
+    # (|HP4| = −18,8 dB) a középsővel fázisban adódik, így bal/jobb = |2·HP4 + LP4| / |LP4| = 1,259 (+2,0 dB).
+    # 1 kHz-en a jobb csatornán csak az LR4 aluláteresztő maradéka (kb. −80 dB) szól.
+    check(abs((l60 - r60) - 2.0) < 1.0 and r1k < l1k - 15,
           f"mono 100 % 100 Hz alatt: 60 Hz bal {l60:.1f} / jobb {r60:.1f} dBFS; 1 kHz bal {l1k:.1f} / jobb {r1k:.1f} (fázismaradék)")
+    # A határfrekvencián (fáziskoherens keverés): a csak bal oldali hang bal 0,75, jobb 0,25 (+9,5 dB a bal javára).
+    # A régi képletnél ez fordítva volt (a jobb oldal szólt hangosabban).
+    s = seg(record("mono_fc", left_fc), start=1.0)
+    l100, r100 = level(s[:, 0], 100), level(s[:, 1], 100)
+    check(abs((l100 - r100) - 9.54) < 1.0,
+          f"mono 100 %, csak bal oldali 100 Hz (a határon): bal {l100:.1f} / jobb {r100:.1f} dBFS (várt: a bal +9,5 dB)")
     all_off()
 
     print("[10] Autogain: halk (−34 dBFS) hang lassú felhúzása (legfeljebb 1 dB/s, pumpálás nélkül)")

@@ -1263,14 +1263,77 @@ static void testMonoBass() {
     CHECK(std::abs(s50 + 24.6) < 0.5 && std::abs(s100 + 6.0) < 0.3 && std::abs(s1k) < 0.1,
           "mono 100%%: oldalsó szint 50 Hz %.2f dB, 100 Hz %.2f dB, 1 kHz %.2f dB (LR4, fc 100 Hz)", s50, s100, s1k);
     CHECK(std::abs(m50) < 0.05 && std::abs(m100) < 0.05 && std::abs(m1k) < 0.05,
-          "mono 100%%: a középső csatorna érintetlen (50 Hz %.3f, 100 Hz %.3f, 1 kHz %.3f dB)", m50, m100, m1k);
-    // A keverés komplex összeg: a HP4 fázisa 50 Hz-en kb. −87°, ezért az eredő amplitúdó |0,5 + 0,5·H|
-    const double x = 50.0 / 100.0;
-    const std::complex<double> hp2 = -x * x / std::complex<double>(1.0 - x * x, std::sqrt(2.0) * x);
-    const std::complex<double> h = hp2 * hp2;   // Linkwitz–Riley 4.: két azonos szakasz
-    const double expect = 20.0 * std::log10(std::abs(0.5 + 0.5 * h));
+          "mono 100%%: a középső csatorna szintje nem változik (50 Hz %.3f, 100 Hz %.3f, 1 kHz %.3f dB)", m50, m100, m1k);
+    // Fáziskoherens keverés: S_out = AP(S) − a·LP(S), ahol AP = HP4 + LP4 (analóg prototípus, a bilineáris
+    // transzformáció ezt az azonosságot megtartja). 50 %-on az eredő amplitúdó |HP4 + 0,5·LP4|.
+    auto lr4 = [](double f, double fc, std::complex<double>& hp, std::complex<double>& lp) {
+        const double x = f / fc;
+        const std::complex<double> den(1.0 - x * x, std::sqrt(2.0) * x);
+        hp = std::pow(-x * x / den, 2);
+        lp = std::pow(1.0 / den, 2);
+    };
+    std::complex<double> hp50, lp50;
+    lr4(50.0, 100.0, hp50, lp50);
+    const double expect = 20.0 * std::log10(std::abs(hp50 + 0.5 * lp50));
     CHECK(std::abs(s50h - expect) < 0.1 && std::abs(m50h) < 0.05,
           "mono 50%%: 50 Hz-es oldalsó szint %.2f dB (várt %.2f dB, a fázissal együtt)", s50h, expect);
+
+    // A régi képlet hibái a határfrekvencián (HP4 = −0,5): 67 %-on bevágás az oldalsó jelben, 100 %-on a csak bal oldali
+    // basszus a jobb oldalon szólt hangosabban. Helyesen 67 %-on |−1 + ⅔·0,5| = ⅔ (−3,5 dB), 100 %-on a bal csatorna
+    // 0,75, a jobb 0,25 (a bemenethez képest).
+    double m100t, s100t;
+    monoLevels(100.0, 100.0 * 2.0 / 3.0, m100t, s100t);
+    CHECK(std::abs(s100t - 20.0 * std::log10(2.0 / 3.0)) < 0.2 && std::abs(m100t) < 0.05,
+          "mono 67%%, 100 Hz (a határon): oldalsó szint %.2f dB (várt −3,52 dB, nincs bevágás), középső %.3f dB", s100t, m100t);
+    auto lrLevels = [&](double f, double amount, double& lAmp, double& rAmp) {
+        AetherChain chain;
+        chain.setSampleRate(sr);
+        ParamData d = transparentParams();
+        d.set(kFlagMono, true);
+        d.monoAmount = static_cast<float>(amount);
+        chain.applyParamsRT(d);
+        const size_t n = static_cast<size_t>(4.0 * sr);
+        std::vector<float> L = sine(f, 0.5, n, sr), R(n, 0.0f);
+        runBlocks([&](float* l, float* r, size_t m) { chain.process(l, r, m); }, L, R, 480);
+        const size_t from = n - static_cast<size_t>(sr);
+        lAmp = toneAmp(L, from, f, sr) / 0.5;
+        rAmp = toneAmp(R, from, f, sr) / 0.5;
+    };
+    double lFc, rFc, l40, r40;
+    lrLevels(100.0, 100.0, lFc, rFc);
+    lrLevels(40.0, 100.0, l40, r40);
+    CHECK(std::abs(lFc - 0.75) < 0.01 && std::abs(rFc - 0.25) < 0.01,
+          "mono 100%%, csak bal oldali 100 Hz (a határon): bal %.3f, jobb %.3f (várt 0,75 / 0,25: nem fordul át)", lFc, rFc);
+    std::complex<double> hp40, lp40;
+    lr4(40.0, 100.0, hp40, lp40);
+    // L = AP·M + HP·S = 0,5·(AP + HP), R = 0,5·(AP − HP); AP = HP + LP
+    const double l40e = std::abs(0.5 * (2.0 * hp40 + lp40)), r40e = std::abs(0.5 * lp40);
+    CHECK(std::abs(l40 - l40e) < 0.01 && std::abs(r40 - r40e) < 0.01 && l40 > r40,
+          "mono 100%%, csak bal oldali 40 Hz: bal %.3f (várt %.3f), jobb %.3f (várt %.3f)", l40, l40e, r40, r40e);
+
+    // Keverés vissza 0 %-ra: az áttűnés (20 + 20 ms) után a kimenet ismét bit-pontosan a bemenet
+    {
+        AetherChain chain;
+        chain.setSampleRate(sr);
+        ParamData d = transparentParams();
+        d.set(kFlagMono, true);
+        d.monoAmount = 100.0f;
+        chain.applyParamsRT(d);
+        const size_t n = static_cast<size_t>(0.5 * sr);
+        std::vector<float> L = sine(60.0, 0.5, n, sr), R = sine(90.0, 0.3, n, sr);
+        runBlocks([&](float* l, float* r, size_t m) { chain.process(l, r, m); }, L, R, 480);
+        d.monoAmount = 0.0f;
+        chain.applyParamsRT(d);
+        std::vector<float> L2 = sine(60.0, 0.5, n, sr), R2 = sine(90.0, 0.3, n, sr);
+        const std::vector<float> L2in = L2, R2in = R2;
+        runBlocks([&](float* l, float* r, size_t m) { chain.process(l, r, m); }, L2, R2, 480);
+        const size_t from = static_cast<size_t>(0.1 * sr);
+        bool same = true;
+        for (size_t i = from; i < n; ++i) same = same && L2[i] == L2in[i] && R2[i] == R2in[i];
+        bool changedBefore = false;
+        for (size_t i = 0; i < static_cast<size_t>(0.02 * sr); ++i) changedBefore = changedBefore || L2[i] != L2in[i];
+        CHECK(same && changedBefore, "keverés 100 %% -> 0 %%: 100 ms után bit-pontosan átlátszó (az áttűnés alatt még feldolgozott)");
+    }
 
     // Állítható határfrekvencia: 200 Hz-nél a 200 Hz-es oldalsó jel −6 dB (LR4 fc), a 100 Hz-es kb. −24,6 dB,
     // 50 Hz-nél a 100 Hz-es már csak kb. −0,5 dB (egy oktávval a határ fölött); a középső csatorna érintetlen
