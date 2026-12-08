@@ -768,6 +768,7 @@ struct Core {
         c->engine.setOutputVolume(static_cast<float>(level), mute);
     };
     c->upnpService = std::make_unique<upnp::UpnpService>(c->filePlayer, c->playQueue, cb.setVolume, cb.getVolume);
+    cb.selfUpnpUdn = [] { return upnp::UpnpService::udn(); };
     {
         std::lock_guard<std::mutex> lk(c->audioMutex);
         c->upnpService->apply(c->audioOpts.upnp, c->audioOpts.upnpName, c->audioOpts.upnpFixedVolume, c->audioOpts.upnpAllow);

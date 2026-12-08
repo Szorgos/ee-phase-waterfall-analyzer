@@ -176,6 +176,16 @@ if(WIN32)
     target_link_libraries(test_upnp PRIVATE ws2_32 iphlpapi)
 endif()
 
+# 9s. Tesztalkalmazás: streamer-felderítés (SSDP-kereső, leíró-XML, mDNS-szolgáltatáslista, LMS, BluOS, összevonás;
+#     élő HTTP-próba loopbacken, és ha van magánhálózati cím, ál-eszközös SSDP- és LMS-felderítés)
+add_executable(test_streamers src/test_streamers.cpp)
+target_include_directories(test_streamers PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(test_streamers PRIVATE Threads::Threads)
+target_compile_definitions(test_streamers PRIVATE AQULIFY_VERSION="${PROJECT_VERSION}")
+if(WIN32)
+    target_link_libraries(test_streamers PRIVATE ws2_32 iphlpapi)
+endif()
+
 # 9. Tesztalkalmazás: a beépített lejátszó (dekóderek, címkék, tekerés, a lejátszás vége)
 add_executable(test_player src/test_player.cpp)
 target_link_libraries(test_player PRIVATE aq_player ee_dsp_core Threads::Threads)   # ee_dsp_core: a híd fejlécei (zenetár-üzenetek)

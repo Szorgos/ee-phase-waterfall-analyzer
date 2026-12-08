@@ -1338,6 +1338,7 @@ int main(int argc, char* argv[]) {
     audioOpts.upnpFixedVolume = savedAudio.upnpFixedVolume;
     audioOpts.upnpAllow = savedAudio.upnpAllow;
     upnp::UpnpService upnpService(filePlayer, playQueue, cb.setVolume, cb.getVolume);
+    cb.selfUpnpUdn = [] { return upnp::UpnpService::udn(); };
     cb.mediaJson = [&]() {
         const media::Info ext = mediaSession.snapshot();
         if (!mediaUsePlayer(ext)) return media::toJson(ext);

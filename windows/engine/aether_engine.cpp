@@ -1316,6 +1316,7 @@ int main(int argc, char** argv) {
     // UPnP / DLNA lejátszó (upnp_bridge.hpp): a telefonos vezérlők (BubbleUPnP, mconnect, foobar2000, …) a beépített
     // lejátszón át, a teljes láncon (kizárólagos WASAPI / ASIO, DoP / natív DSD). Alapból ki (audio.json).
     upnp::UpnpService upnpService(filePlayer, playQueue, cb.setVolume, cb.getVolume);
+    cb.selfUpnpUdn = [] { return upnp::UpnpService::udn(); };
     cb.mediaJson = [&]() {
         const media::Info ext = mediaSession.snapshot();
         if (!mediaUsePlayer(ext)) return media::toJson(ext);

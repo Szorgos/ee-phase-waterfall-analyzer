@@ -1717,6 +1717,105 @@ static void testMdnsBrowser() {
     bridgeB.stop();
 }
 
+static void testBridgeStreamers() {
+    std::printf("[17b] Híd: discover_streamers / streamers üzenetpár\n");
+
+    // 1. A sorosítás: eszköztől jött szöveg escape-elve és hosszkorláttal
+    {
+        streamer::Device d;
+        d.id = "s1";
+        d.name = std::string("Nappali \"A\" \\ B\n") + std::string(300, 'x');
+        d.manufacturer = "Gy\"";
+        d.model = "M-1";
+        d.addrs = { "192.168.1.5" };
+        streamer::Protocol p;
+        p.kind = "upnp-renderer";
+        p.port = 1400;
+        p.controllable = true;
+        d.protocols = { p };
+        const std::string j = bridge_detail::streamersJson({ d });
+        json::Value v;
+        CHECK(json::parse(j, v), "streamers: érvényes JSON ellenséges névvel is");
+        const json::Value* list = v.get("devices");
+        CHECK(list && list->arr.size() == 1 && !v.get("error"), "streamers: egy eszköz, error nélkül");
+        if (list && list->arr.size() == 1) {
+            const json::Value& x = list->arr[0];
+            const std::string name = x.get("name") ? x.get("name")->stringOr("") : "";
+            CHECK(name.rfind("Nappali \"A\" \\ B ", 0) == 0 && name.size() <= streamer::kMaxTextBytes,
+                  "streamers: a név escape-elve, vezérlőkarakter nélkül, legfeljebb 128 bájt (%zu)", name.size());
+            CHECK(j.find("\"addrs\":[\"192.168.1.5\"],\"protocols\":[{\"kind\":\"upnp-renderer\",\"port\":1400,\"controllable\":true}]") !=
+                      std::string::npos, "streamers: addrs és protocols alakja");
+        }
+    }
+
+    // 2. Valódi socketeken: helyi válasz, hibaág, távoli elutasítás
+    std::atomic<bool> failUdn{false};
+    std::atomic<int> udnCalls{0};
+    std::string savedRemote;
+    std::mutex mu;
+    BridgeCallbacks cb{};
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.saveRemote = [&](const std::string& s) { std::lock_guard<std::mutex> lk(mu); savedRemote = s; return true; };
+    cb.loadRemote = [&] { std::lock_guard<std::mutex> lk(mu); return savedRemote; };
+    cb.selfUpnpUdn = [&]() -> std::string {
+        ++udnCalls;
+        if (failUdn) throw std::runtime_error("proba");
+        return "uuid:00000000-0000-0000-0000-000000000000";
+    };
+    WebSocketBridge bridge(47902);
+    const bool started = bridge.start(cb);
+    CHECK(started, "a híd elindul a 47902-es porton");
+    if (!started) return;
+    net::socket_t s = wsConnectLive(47902, "/");
+    CHECK(s != net::kInvalidSocket, "helyi kliens csatlakozik a 47902-es portra");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+
+    wsSendText(s, "{\"type\":\"discover_streamers\",\"timeoutMs\":1}");   // 1000 ms-ra emelve
+    const std::string res = wsWaitFor(s, "\"type\":\"streamers\"", 12000);
+    json::Value v;
+    CHECK(!res.empty() && json::parse(res, v) && v.get("devices") && v.get("devices")->type == json::Value::Type::Array &&
+              !v.get("error"), "discover_streamers: streamers válasz devices tömbbel, hiba nélkül");
+    CHECK(udnCalls == 1, "a saját vevő UDN-jét a híd lekérte");
+
+    failUdn = true;
+    wsSendText(s, "{\"type\":\"discover_streamers\"}");
+    const std::string bad = wsWaitFor(s, "\"type\":\"streamers\"", 3000);
+    CHECK(bad == "{\"type\":\"streamers\",\"devices\":[],\"error\":\"failed\"}", "hiba esetén is van válasz: failed");
+    failUdn = false;
+
+    wsSendText(s, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":47922}");
+    wsWaitFor(s, "\"enabled\":true", 2000);
+    wsSendText(s, "{\"type\":\"remote_new_code\"}");
+    std::string code;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
+    while (std::chrono::steady_clock::now() < until && code.size() != 6)
+        code = jsonField(wsWaitFor(s, "\"code\":\"", 500), "code");
+    CHECK(code.size() == 6, "párosító kód lekérve");
+    if (code.size() == 6) {
+        net::socket_t r = wsConnectLive(47922, "/?pair=" + code + "&client=aqulify_desktop&name=StreamerGuest");
+        CHECK(r != net::kInvalidSocket, "távoli kliens csatlakozik");
+        if (r != net::kInvalidSocket) {
+            wsWaitFor(r, "\"type\":\"paired\"", 2000);
+            const int before = udnCalls;
+            wsSendText(r, "{\"type\":\"discover_streamers\"}");
+            const std::string rr = wsWaitFor(r, "\"type\":\"streamers\"", 2000);
+            CHECK(rr == "{\"type\":\"streamers\",\"devices\":[],\"error\":\"remote\"}", "távoli kliens: error remote, üres lista");
+            CHECK(udnCalls == before, "távoli kérés nem indít keresést");
+            net::closeSocket(r);
+        }
+    }
+
+    // 3. Leállítás futó keresés közben: nem akad el
+    wsSendText(s, "{\"type\":\"discover_streamers\",\"timeoutMs\":6000}");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto t0 = std::chrono::steady_clock::now();
+    net::closeSocket(s);
+    bridge.stop();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(ms < 9000, "leállítás futó keresés közben: %lld ms", static_cast<long long>(ms));
+}
+
 static void testRemoteRelay() {
     std::printf("[18] Távvezérlés és átjátszó (relay) réteg (RemoteRelayManager)\n");
 
@@ -3071,6 +3170,7 @@ int main() {
     testPairCli();
     testBridgeLoudnessStereo();
     testMdnsBrowser();
+    testBridgeStreamers();
     testRemoteRelay();
     testRemoteAdmin();
     testVersionCheck();
