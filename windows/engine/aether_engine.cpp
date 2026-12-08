@@ -402,7 +402,7 @@ public:
     double gainReductionDb() const { return gr_.load(); }
     double bassHarmonicsDb() const { return bass_.load(); }
     bool transparent() const { return transparent_.load(); }
-    MonoRuntime monoRuntime() const { return chain_.monoRuntime(); }
+    MonoRuntime monoRuntime(const ParamData& wanted) const { return chain_.monoRuntime(wanted); }
     uint64_t lastDataMs() const { return lastData_.load(); }
     std::string magicDiagJson() const {
         magic::MagicDiag d;
@@ -589,10 +589,10 @@ public:
     }
 
     /** Csak a motorban futó láncból ismert; az APO plugin a közös memórián nem adja át (known = false). */
-    MonoRuntime monoRuntime() {
+    MonoRuntime monoRuntime(const ParamData& w) {
         std::lock_guard<std::mutex> lk(mutex_);
-        if (playerActive_) return playerOut_.dopActive() ? MonoRuntime{} : player_.monoRuntime();
-        if (bridgeActive_) return player_.monoRuntime();
+        if (playerActive_) return playerOut_.dopActive() ? MonoRuntime{} : player_.monoRuntime(w);
+        if (bridgeActive_) return player_.monoRuntime(w);
         return MonoRuntime{};
     }
 
@@ -938,7 +938,7 @@ int main(int argc, char** argv) {
     cb.pullAudio = [&](float* lr, size_t maxFrames) { return sources.pull(lr, maxFrames); };
     cb.sampleRate = [&]() { return sources.sampleRate(); };
     cb.bassHarmonics = [&]() { return sources.bassHarmonicsDb(); };
-    cb.monoRuntime = [&](int) { return sources.monoRuntime(); };   // Windowson nincs több kimenet
+    cb.monoRuntime = [&](int, const ParamData& w) { return sources.monoRuntime(w); };   // Windowson nincs több kimenet
     cb.getParams = [&]() { std::lock_guard<std::mutex> lk(paramMutex); return current; };
     cb.setParams = [&](const ParamData& p) {
         {

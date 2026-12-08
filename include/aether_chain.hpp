@@ -258,11 +258,21 @@ public:
     }
     /** A Mono és a Mélyvágás FIR-állapota (a ténylegesen futó mód, a teszteknek a bemelegedés). */
     const mono::MonoBass& monoBass() const { return monoBass_; }
-    /** A state.monoBass futásidejű mezői (bármely szálról). 384 kHz fölött (átengedés) nincs késleltetés. */
-    MonoRuntime monoRuntime() const {
+    /**
+     * A state.monoBass futásidejű mezői (bármely szálról). wanted: a kért (mentett) beállítás. known = false, amíg a lánc
+     * a mono és a mélyvágás módját még nem vette át (csak hang feldolgozásakor veszi át). 384 kHz fölött (átengedés)
+     * nincs késleltetés.
+     */
+    MonoRuntime monoRuntime(const ParamData& wanted) const {
         MonoRuntime r;
+        if (dspBypassedForRate()) { r.known = true; return r; }
+        ParamData w = wanted;
+        sanitizeParams(w);
+        applyMaxQuality(w);
+        if (current_.subsonicHz != w.subsonicHz || current_.subsonicMode != w.subsonicMode ||
+            current_.monoMode != w.monoMode || current_.has(kFlagMono) != w.has(kFlagMono))
+            return r;
         r.known = true;
-        if (dspBypassedForRate()) return r;
         r.modeActive = monoBass_.mixModeActive();
         r.subModeActive = monoBass_.subModeActive();
         const double sr = sampleRate();

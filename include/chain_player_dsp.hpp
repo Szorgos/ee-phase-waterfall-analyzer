@@ -122,7 +122,7 @@ public:
     StereoTapRing<65536>& tap() { return tap_; }
     uint32_t sampleRate() const { return rate_.load(); }
     double gainReductionDb() const { return gr_.load(); }
-    MonoRuntime monoRuntime() const { return chain_.monoRuntime(); }
+    MonoRuntime monoRuntime(const ParamData& wanted) const { return chain_.monoRuntime(wanted); }
     double bassHarmonicsDb() const { return bass_.load(); }
     /** A lánc nem módosítja a jelet (az utolsó alkalmazott beállítás szerint). */
     bool transparent() const { return transparent_.load(); }

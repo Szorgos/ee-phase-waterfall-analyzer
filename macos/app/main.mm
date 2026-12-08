@@ -646,10 +646,10 @@ struct Core {
         c->engine.params.write(p);
         c->playerDsp.setParams(p);
     };
-    cb.monoRuntime = [c](int zone) -> MonoRuntime {
-        if (zone > 0) return zone < multiout::kMaxOutputs ? c->engine.zoneChain(zone).monoRuntime() : MonoRuntime{};
-        if (c->playerExclusive()) return c->playerDsp.monoRuntime();
-        return c->engine.chain.monoRuntime();
+    cb.monoRuntime = [c](int zone, const ParamData& w) -> MonoRuntime {
+        if (zone > 0) return zone < multiout::kMaxOutputs ? c->engine.zoneChain(zone).monoRuntime(w) : MonoRuntime{};
+        if (c->playerExclusive()) return c->playerDsp.monoRuntime(w);
+        return c->engine.chain.monoRuntime(w);
     };
     cb.gainReduction = [c]() {
         if (c->playerExclusive()) return c->playerDsp.gainReductionDb();

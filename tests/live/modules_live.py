@@ -231,7 +231,14 @@ def main():
     def short(mb):
         return {k: mb.get(k) for k in ("mode", "modeActive", "latencyMs", "subMode", "subModeActive", "subLatencyMs")}
 
+    time.sleep(8)                      # tétlen lánc: a hang nélkül küldött beállítást még nem veszi át
     send({"type": "set_module_mono", "val": 1})
+    send({"type": "set_mono", "subsonic": 20, "mode": 1, "subMode": 1})
+    time.sleep(0.5)
+    mb = engine_state().get("monoBass") or {}
+    check(mb.get("mode") == 1 and mb.get("subMode") == 1
+          and not any(k in mb for k in ("modeActive", "subModeActive", "latencyMs", "subLatencyMs")),
+          f"tétlen lánc: a futásidejű mezők kimaradnak: {mb}")
     mb, ms0 = mono_state({"type": "set_mono", "subsonic": 0, "amount": 100, "freq": 100, "mode": 0, "subMode": 0})
     check(mb.get("mode") == 0 and mb.get("modeActive") == 0 and mb.get("latencyMs") == 0 and mb.get("subLatencyMs") == 0,
           f"IIR: {short(mb)}, dspMs {ms0}")

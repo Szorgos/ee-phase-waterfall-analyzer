@@ -3134,7 +3134,7 @@ static void testBridgeSetMonoModes() {
     cb.sampleRate = [] { return 48000.0; };
     cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
     cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
-    cb.monoRuntime = [&](int) { std::lock_guard<std::mutex> lk(mu); return rt; };
+    cb.monoRuntime = [&](int, const ParamData&) { std::lock_guard<std::mutex> lk(mu); return rt; };
 
     WebSocketBridge bridge(47903);
     const bool started = bridge.start(cb);

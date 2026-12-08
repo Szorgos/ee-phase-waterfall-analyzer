@@ -76,7 +76,7 @@ struct BridgeCallbacks {
     std::function<double()> bassHarmonics;
     // A mono-keverés és a mélyvágás futásidejű állapota a kért kimenet láncából (state.monoBass); known = false vagy
     // nincs beállítva: a futásidejű mezők elmaradnak
-    std::function<MonoRuntime(int zone)> monoRuntime;
+    std::function<MonoRuntime(int zone, const ParamData& wanted)> monoRuntime;
     /** Új konvolver impulzusválasz a GUI-ból (üres IrData = törlés). */
     std::function<void(IrData&&)> setIr;
     /** A betöltött IR adatai (név, mintavétel, előnézet) az állapotüzenethez. */
@@ -3415,7 +3415,7 @@ public:
         s += ",\"mode\":" + std::to_string(p.monoMode);
         s += ",\"subMode\":" + std::to_string(p.subsonicMode);
         if (cb_.monoRuntime) {
-            const MonoRuntime r = cb_.monoRuntime(zoned ? zone : 0);
+            const MonoRuntime r = cb_.monoRuntime(zoned ? zone : 0, p);
             if (r.known) {
                 s += ",\"modeActive\":" + std::to_string(r.modeActive);
                 s += ",\"subModeActive\":" + std::to_string(r.subModeActive);

@@ -3938,8 +3938,16 @@ static void testMonoFirChain() {
         ParamData d = transparentParams();
         d.subsonicHz = 20; d.subsonicMode = 1;
         d.set(kFlagMono, true); d.monoMode = 1; d.monoAmount = 100.0f; d.monoFreqHz = 100.0f;
+        const bool before = chain.monoRuntime(d).known;
         chain.applyParamsRT(d);
         const bool ok = chainPrime(chain, 480, true, true);
+        const MonoRuntime rt = chain.monoRuntime(d);
+        ParamData other = d;
+        other.monoMode = 0;
+        CHECK(!before && rt.known && rt.modeActive == 1 && rt.subModeActive == 1 && rt.latencyMs > 76.0 &&
+              rt.subLatencyMs > 153.0 && !chain.monoRuntime(other).known,
+              "futásidejű mezők: átvétel előtt és eltérő kérésnél nincsenek, utána mono %.2f ms, mélyvágás %.2f ms",
+              rt.latencyMs, rt.subLatencyMs);
         const size_t rep = chain.dspLatencySamples(333);
         const size_t parts = chain.monoBass().subLatency() + chain.monoBass().mixLatency();
         std::vector<float> x(65536);
