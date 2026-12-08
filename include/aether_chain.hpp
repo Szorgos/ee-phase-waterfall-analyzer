@@ -122,20 +122,72 @@ public:
     void applyParamsRT(const ParamData& in) {
         ParamData d = in;
         sanitizeParams(d);
+        // „Legjobb minőség”: a modulok (és a háttérszál FIR-építése) a hatásos másolatot kapják; a hívó ParamData-ja
+        // (a mentett beállítás) nem változik. Kikapcsolt jelzőnél d érintetlen. Csak mezőírás, foglalás nélkül.
+        const uint32_t ov = maxQualityOverrides(d);
+        applyMaxQuality(d);
         workerParams_.write(d);
-        if (fade_ == Fade::Out) { pending_ = d; return; }   // a leúsztatás végén ez lép életbe
+        if (fade_ == Fade::Out) { pending_ = d; pendingOv_ = ov; return; }   // a leúsztatás végén ez lép életbe
         if (needsDeclick(current_, d)) {
             pending_ = d;
+            pendingOv_ = ov;
             // Felúsztatás közben a pillanatnyi szintről indul a leúsztatás (néma várakozásnál azonnal vált)
             if (fade_ == Fade::None) fadePos_ = fadeLen_;
             fade_ = Fade::Out;
             return;
         }
         current_ = d;
+        activeOv_.store(ov, std::memory_order_relaxed);
         applyParamsInternal(d);
     }
 
+    /** A ténylegesen futó (hatásos) beállítás: bekapcsolt „Legjobb minőség” mellett a felülírt módokkal. */
     const ParamData& params() const { return current_; }
+
+    // ------------------------------------------------------------ „Legjobb minőség” (ParamData::maxQuality)
+
+    /** A „Legjobb minőség” módjai. Az EQ-é az SPM: az EQ-mérés (terv-eq-melyfelbontas) szerint 44,1/48 kHz-en ez követi
+     *  legpontosabban az IIR-görbét, és a késleltetése (N minta) kisebb, mint a FIR/FFT-é (1,5·N). */
+    static constexpr int32_t kBestEqMode = static_cast<int32_t>(EqMode::Spm);
+    static constexpr int32_t kBestLoudMode = 7;           // FFT 16384 (48 kHz-es egyenérték)
+    static constexpr int32_t kBestLimOversampling = 22;   // True Peak / 24 bit
+    static constexpr int32_t kBestDitherMode = 2;         // zajformált
+
+    /** Melyik mezőt írja felül a jelző (a felület „felülírva” jelzéséhez). */
+    enum MaxQualityOverride : uint32_t {
+        kOvSubsonic = 1u << 0, kOvMono = 1u << 1, kOvEq = 1u << 2, kOvLoud = 1u << 3, kOvLimiter = 1u << 4, kOvDither = 1u << 5,
+    };
+
+    /**
+     * A hatásos beállítás helyben: bekapcsolt jelzőnél a modulok módja a legpontosabb (mélyvágás és mono: FIR, EQ: SPM,
+     * Loudness: FFT 16384, limiter: True Peak / 24 bit, dither: zajformált, ha a kimeneti fokozat be van kapcsolva és
+     * a dither be van kapcsolva vagy a kimenet 16 bites). A modulok be/ki állapota, a szintek, a görbék és a hangerő
+     * nem változnak. Kikapcsolt jelzőnél d érintetlen. Valós idejű szálról is hívható (csak mezőírás).
+     */
+    static void applyMaxQuality(ParamData& d) {
+        if (d.maxQuality == 0) return;
+        d.subsonicMode = 1;
+        d.monoMode = 1;
+        d.eqMode = kBestEqMode;
+        d.loudMode = kBestLoudMode;
+        d.limOversampling = kBestLimOversampling;
+        if (d.has(kFlagOutStage) && (d.ditherMode != 0 || d.ditherBits == 16)) d.ditherMode = kBestDitherMode;
+    }
+    static ParamData effectiveParams(const ParamData& d) {
+        ParamData e = d;
+        applyMaxQuality(e);
+        return e;
+    }
+    /** A jelző által ténylegesen megváltoztatott mezők (MaxQualityOverride bitjei); kikapcsolt jelzőnél 0. */
+    static uint32_t maxQualityOverrides(const ParamData& d) {
+        if (d.maxQuality == 0) return 0;
+        const ParamData e = effectiveParams(d);
+        return (e.subsonicMode != d.subsonicMode ? kOvSubsonic : 0u) | (e.monoMode != d.monoMode ? kOvMono : 0u) |
+               (e.eqMode != d.eqMode ? kOvEq : 0u) | (e.loudMode != d.loudMode ? kOvLoud : 0u) |
+               (e.limOversampling != d.limOversampling ? kOvLimiter : 0u) | (e.ditherMode != d.ditherMode ? kOvDither : 0u);
+    }
+    /** A ténylegesen futó beállításban felülírt mezők (bármely szálról; a le-fel úsztatott váltás végén frissül). */
+    uint32_t activeMaxQualityOverrides() const { return activeOv_.load(std::memory_order_relaxed); }
 
     /**
      * Kimeneti hangerő (lineáris, 0..1) a limiter után, a dither előtt: a Windows-lejátszó kizárólagos módjában
@@ -257,7 +309,7 @@ private:
         outStage_.setSampleRate(sr);
         sampleRate_.store(sr);
         // Mintavétel-váltáskor a lánc úgyis újraindul: a függő váltás azonnal érvényes
-        if (fade_ == Fade::Out) current_ = pending_;
+        if (fade_ == Fade::Out) { current_ = pending_; activeOv_.store(pendingOv_, std::memory_order_relaxed); }
         fade_ = Fade::None;
         fadeSamples_ = std::max(1.0f, 0.005f * static_cast<float>(sr));   // 5 ms
         fadeLen_ = static_cast<size_t>(fadeSamples_ + 0.5f);
@@ -291,6 +343,7 @@ private:
     void switchToPending() {
         const ParamData old = current_;
         current_ = pending_;
+        activeOv_.store(pendingOv_, std::memory_order_relaxed);
         applyParamsInternal(current_);
         preampCur_ = preampTarget_;
         // A most bekapcsolt modul ne a régi (elavult) belső állapotából induljon
@@ -660,6 +713,7 @@ private:
     outstage::OutStage outStage_;
     ParamData current_;
     ParamData pending_;                 // le-fel úsztatott váltásnál a leúsztatás végén lép életbe
+    uint32_t pendingOv_ = 0;            // a pending_ felülírt mezői (MaxQualityOverride)
     enum class Fade { None, Out, In };
     Fade fade_ = Fade::None;
     float fadeSamples_ = 240.0f;        // 5 ms (a mintavételi frekvenciából számolva)
@@ -675,6 +729,7 @@ private:
 
     // megosztott
     std::atomic<float> outGainTarget_{1.0f};
+    std::atomic<uint32_t> activeOv_{0};         // a futó beállítás felülírt mezői (activeMaxQualityOverrides)
     std::atomic<uint32_t> sampleRate_{48000};
     bool dspBypass_ = false;                    // csak a valós idejű szál olvassa (a mintavétel leállított láncnál változik)
     std::atomic<bool> dspBypassFlag_{false};

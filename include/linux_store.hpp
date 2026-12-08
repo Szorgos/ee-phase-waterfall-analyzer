@@ -132,7 +132,7 @@ inline bool loadIr(IrData& out) { return loadIrFile("ir.bin", out); }
 
 /**
  * Több kimenet: a beállítás és a 2–4. kimenet lánca (multiout.bin). A fejléc a változatot és a méretet is tartalmazza;
- * a felsorolt régi elrendezések (params v11, v15) átvétellel töltődnek be, más régi fájl nem. A céleszközök nevei a végén.
+ * a felsorolt régi elrendezések (params v11, v15, v16) átvétellel töltődnek be, más régi fájl nem. A céleszközök nevei a végén.
  */
 constexpr uint32_t kMultiMagic = 0x4F4D5141;   // "AQMO"
 namespace legacy {
@@ -167,6 +167,17 @@ struct MultiConfigV15 {
     std::array<float, multiout::kMaxCrossovers> crossoverHz; int32_t slopeDbPerOct;
     std::array<OutputConfigV15, multiout::kMaxOutputs> outputs;
 };
+/** A v2 multiout.bin a params v16-tal: azonos a mostanival, csak a zónák lánca a v17 mezője („Legjobb minőség”) nélkül. */
+struct OutputConfigV16 {
+    bool enabled; int32_t band; float gainDb; float delayMs; bool invert;
+    alignas(alignof(ParamData)) unsigned char chain[kParamSizeV16];
+    multiout::WayEq way;
+};
+struct MultiConfigV16 {
+    bool enabled; multiout::Mode mode; int32_t numOutputs; int32_t numCrossovers;
+    std::array<float, multiout::kMaxCrossovers> crossoverHz; int32_t slopeDbPerOct;
+    std::array<OutputConfigV16, multiout::kMaxOutputs> outputs;
+};
 } // namespace legacy
 static_assert(sizeof(legacy::MultiConfigV11) ==
                   sizeof(legacy::MultiConfigV1) - multiout::kMaxOutputs * (kParamSizeV15 - kParamSizeV11),
@@ -178,6 +189,9 @@ static_assert(sizeof(legacy::MultiConfigV1) ==
 static_assert(sizeof(legacy::MultiConfigV15) ==
                   sizeof(multiout::MultiConfig) - multiout::kMaxOutputs * (sizeof(ParamData) - kParamSizeV15),
               "a params v15-ös (v2) multiout.bin elrendezése nem egyezik");
+static_assert(sizeof(legacy::MultiConfigV16) ==
+                  sizeof(multiout::MultiConfig) - multiout::kMaxOutputs * (sizeof(ParamData) - kParamSizeV16),
+              "a params v16-os (v2) multiout.bin elrendezése nem egyezik");
 inline bool saveMultiOut(const multiout::MultiConfig& c, const std::array<std::string, 3>& targets) {
     const uint32_t hdr[4] = { kMultiMagic, 2u, kParamLayoutVersion, static_cast<uint32_t>(sizeof(multiout::MultiConfig)) };
     std::vector<char> b(sizeof(hdr) + sizeof(multiout::MultiConfig));
@@ -205,6 +219,22 @@ inline bool loadMultiOut(multiout::MultiConfig& c, std::array<std::string, 3>& t
         if (b.size() < pos + sizeof(multiout::MultiConfig)) return false;
         std::memcpy(static_cast<void*>(&tmp), b.data() + pos, sizeof(multiout::MultiConfig));
         pos += sizeof(multiout::MultiConfig);
+    } else if (hdr[1] == 2u && hdr[2] == 16 && hdr[3] == sizeof(legacy::MultiConfigV16)) {
+        // a params v16-os v2 fájl: a zónák lánca a „Legjobb minőség” jelző nélkül (átvétel a loadParamBytes-szal)
+        if (b.size() < pos + sizeof(legacy::MultiConfigV16)) return false;
+        legacy::MultiConfigV16 o;
+        std::memcpy(static_cast<void*>(&o), b.data() + pos, sizeof(o));
+        pos += sizeof(o);
+        tmp.enabled = o.enabled; tmp.mode = o.mode; tmp.numOutputs = o.numOutputs; tmp.numCrossovers = o.numCrossovers;
+        tmp.crossoverHz = o.crossoverHz; tmp.slopeDbPerOct = o.slopeDbPerOct;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k) {
+            auto& n = tmp.outputs[k];
+            const auto& v = o.outputs[k];
+            n.enabled = v.enabled; n.band = v.band; n.gainDb = v.gainDb; n.delayMs = v.delayMs; n.invert = v.invert;
+            if (!loadParamBytes(reinterpret_cast<const char*>(v.chain), sizeof(v.chain), 16, sizeof(v.chain), n.chain))
+                n.chain = transparentParams();
+            n.way = v.way;
+        }
     } else if (hdr[1] == 2u && hdr[2] == 15 && hdr[3] == sizeof(legacy::MultiConfigV15)) {
         // a params v15-ös v2 fájl: a zónák lánca a Mono / Mélyvágás szűrőmódja nélkül (átvétel a loadParamBytes-szal)
         if (b.size() < pos + sizeof(legacy::MultiConfigV15)) return false;
