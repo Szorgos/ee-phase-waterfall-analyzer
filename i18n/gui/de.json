@@ -70,7 +70,7 @@
   "imp.title": "AutoEq & Profil-Importer",
   "imp.badge": "Offizielle AutoEq-Datenbank & manuelle Profile",
   "imp.tabOnline": "AutoEq Kopfhörer-Suche (8.850+ Modelle)",
-  "imp.tabManual": "Manueller Import (.txt / .csv / Squiglink / REW)",
+  "imp.tabManual": "Manueller Import (.txt / .csv / Squiglink)",
   "imp.searchPh": "Modell eingeben (z. B. HD 600, Sundara, Chu, XM4, DT 770)...",
   "imp.srcAll": "Alle Quellen",
   "imp.srcSquig": "Squiglink (Crinacle / Reviewer)",
@@ -210,7 +210,7 @@
   "preamp.file": "Aus Datei ({v} dB)",
   "preamp.guard": "Auto-Guard ({v} dB)",
   "preamp.cleanSignal": "0.0 dB (unverändertes Signal)",
-  "fmt.param": "Parametrischer EQ (AutoEq / Equalizer APO / REW) – Filter: {n}",
+  "fmt.param": "Parametrischer EQ (AutoEq / Equalizer APO) – Filter: {n}",
   "fmt.preamp": ", Preamp {v} dB",
   "fmt.skipped": " – übersprungene Zeilen: {n} ({reason})",
   "fmt.noneApplicable": "Kein anwendbarer Filter – übersprungene Zeilen: {n} ({reason})",
@@ -1711,7 +1711,7 @@
   "tgt.alignLabel": "Pegelanpassung beim Import",
   "tgt.align1k": "0 dB bei 1 kHz",
   "tgt.alignBand": "Mittel 200 Hz – 4 kHz auf 0 dB",
-  "tgt.importFormats": "AutoEq-CSV, zweispaltiger „Hz dB“-Text, REW House Curve (.txt) oder Aqulify-Zielkurve (.json)",
+  "tgt.importFormats": "AutoEq-CSV, zweispaltiger „Hz dB“-Text, House Curve (.txt) oder Aqulify-Zielkurve (.json)",
   "tgt.libNewer": "Die Zielkurven-Bibliothek wurde von einer neueren Aqulify-Version gespeichert. Diese Version kann sie nur lesen; Speichern ist deaktiviert.",
   "tgt.libCorrupt": "Die Zielkurven-Bibliothek ist nicht lesbar. Speichern ist deaktiviert, damit ihr Inhalt nicht verloren geht.",
   "tgt.libUnavailable": "Der lokale Speicher ist nicht verfügbar: Zielkurven können weder geladen noch gespeichert werden.",
@@ -1786,5 +1786,5 @@
   "tgt.originLib": "aus der eigenen Bibliothek",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

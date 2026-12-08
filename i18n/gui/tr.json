@@ -70,7 +70,7 @@
   "imp.title": "AutoEq ve Profil İçe Aktarıcı",
   "imp.badge": "Resmi AutoEq GitHub ve Manuel Profiller",
   "imp.tabOnline": "AutoEq Kulaklık Arama (8.850+ model)",
-  "imp.tabManual": "Manuel Dosya / Metin İçe Aktarma (Squiglink, REW, APO)",
+  "imp.tabManual": "Manuel Dosya / Metin İçe Aktarma (Squiglink, APO)",
   "imp.searchPh": "Modeli yazın (örn. HD 600, Sundara, Chu, XM4, DT 770, Zero:RED)...",
   "imp.srcAll": "Tüm kaynaklar",
   "imp.srcSquig": "Squiglink (Crinacle / İncelemeciler)",
@@ -210,7 +210,7 @@
   "preamp.file": "Dosyadan ({v} dB)",
   "preamp.guard": "Auto-Guard ({v} dB)",
   "preamp.cleanSignal": "Temiz sinyal: otomatik ön amfi kısma kapalı.",
-  "fmt.param": "Parametrik EQ (AutoEq / Equalizer APO / REW) – filtreler: {n}",
+  "fmt.param": "Parametrik EQ (AutoEq / Equalizer APO) – filtreler: {n}",
   "fmt.preamp": ", ön amfi {v} dB",
   "fmt.skipped": " – {n} satır atlandı ({reason})",
   "fmt.noneApplicable": "Uygulanabilir filtre yok – atlanan satırlar: {n} ({reason})",
@@ -1711,7 +1711,7 @@
   "tgt.alignLabel": "İçe aktarmada seviye hizalama",
   "tgt.align1k": "1 kHz’de 0 dB",
   "tgt.alignBand": "200 Hz – 4 kHz ortalaması 0 dB",
-  "tgt.importFormats": "AutoEq CSV, iki sütunlu “Hz dB” metni, REW house curve (.txt) veya Aqulify hedef eğrisi (.json)",
+  "tgt.importFormats": "AutoEq CSV, iki sütunlu “Hz dB” metni, house curve (.txt) veya Aqulify hedef eğrisi (.json)",
   "tgt.libNewer": "Hedef eğri kitaplığı daha yeni bir Aqulify sürümüyle kaydedilmiş. Bu sürüm onu yalnızca okuyabilir; kaydetme kapalı.",
   "tgt.libCorrupt": "Hedef eğri kitaplığı okunamıyor. İçeriği kaybolmasın diye kaydetme kapalı.",
   "tgt.libUnavailable": "Yerel depolama kullanılamıyor: hedef eğriler yüklenemez ve kaydedilemez.",
@@ -1786,5 +1786,5 @@
   "tgt.originLib": "kitaplığımdan",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

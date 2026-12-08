@@ -8261,7 +8261,7 @@ var qrcode = function() {
           </div>
         </div>
 
-        <p class="module-desc" data-i18n-html="cv.desc">Itt töltheted be a szobamérésből (pl. REW vagy Cavern QuickEQ) exportált <strong>szobakorrekciós WAV / IRS fájlt</strong>. A konvolúciót a zita-convolver végzi (mint az EasyEffects-ben).</p>
+        <p class="module-desc" data-i18n-html="cv.desc">Itt töltheted be a szobamérésből exportált <strong>szobakorrekciós WAV / IRS fájlt</strong>. A konvolúciót a zita-convolver végzi (mint az EasyEffects-ben).</p>
 
         <div id="convPendingBox" class="aq-note" style="display:none; border-left:3px solid var(--aq-amber); padding:10px 12px; gap:8px; flex-direction:column;">
           <div id="convPendingMsg" style="font-size:0.82rem; font-weight:600;"></div>
@@ -9761,7 +9761,7 @@ var qrcode = function() {
       <!-- Modál Fülválasztó -->
       <div style="display:flex; gap:10px; border-bottom:1px solid var(--aq-line); padding-bottom:2px;">
         <button class="modal-tab-btn active" id="tabBtnOnline" onclick="switchModalTab('online')"><svg class="aq-icon" aria-hidden="true"><use href="#i-globe"/></svg><span data-i18n="imp.tabOnline">AutoEq Fejhallgató Kereső (8 850+ modell)</span></button>
-        <button class="modal-tab-btn" id="tabBtnManual" onclick="switchModalTab('manual')"><svg class="aq-icon" aria-hidden="true"><use href="#i-folder"/></svg><span data-i18n="imp.tabManual">Kézi Fájl / Szöveg Import (Squiglink, REW, APO)</span></button>
+        <button class="modal-tab-btn" id="tabBtnManual" onclick="switchModalTab('manual')"><svg class="aq-icon" aria-hidden="true"><use href="#i-folder"/></svg><span data-i18n="imp.tabManual">Kézi Fájl / Szöveg Import (Squiglink, APO)</span></button>
       </div>
 
       <!-- 1. BELSŐ TAB: ONLINE FEJHALLGATÓ KERESŐ -->
@@ -12966,7 +12966,7 @@ async function loadRealAutoEqProfile(idx) {
 // =========================================================================
 // EQUALIZER APO / AUTOEQ PARAMÉTERES SZÖVEG FELDOLGOZÁSA (a felismerés és az importálás is ezt használja)
 // =========================================================================
-// Sor: "Filter[ N]: ON|OFF TÍPUS Fc <f> Hz [Gain <g> dB] [Q <q> | BW Oct <b>]" (AutoEq, REW, Equalizer APO)
+// Sor: "Filter[ N]: ON|OFF TÍPUS Fc <f> Hz [Gain <g> dB] [Q <q> | BW Oct <b>]" (AutoEq, Equalizer APO)
 // Típusok (EasyEffects APO-import szerint): PK -> Bell, LP/LPQ -> Lo-pass, HP/HPQ -> Hi-pass,
 // LS/LSC -> Lo-shelf, HS/HSC -> Hi-shelf, NO -> Notch, AP -> Allpass, BP -> Bandpass; mód: APO (DR)
 const APO_TYPES = { PK: 1, PEQ: 1, PEAK: 1, LP: 4, LPQ: 4, LPF: 4, HP: 2, HPQ: 2, HPF: 2,

@@ -70,7 +70,7 @@
   "imp.title": "AutoEq и импорт профилей",
   "imp.badge": "Официальная база AutoEq и профили вручную",
   "imp.tabOnline": "Поиск наушников AutoEq (8 850+ моделей)",
-  "imp.tabManual": "Ручной импорт файлов/текста (Squiglink, REW, APO)",
+  "imp.tabManual": "Ручной импорт файлов/текста (Squiglink, APO)",
   "imp.searchPh": "Введите модель (например, HD 600, Sundara, Chu, XM4, DT 770)...",
   "imp.srcAll": "Все источники",
   "imp.srcSquig": "Squiglink (Crinacle / обозреватели)",
@@ -210,7 +210,7 @@
   "preamp.file": "Из файла ({v} дБ)",
   "preamp.guard": "Auto-Guard ({v} дБ)",
   "preamp.cleanSignal": "0.0 дБ (чистый сигнал)",
-  "fmt.param": "Параметрический EQ (AutoEq / Equalizer APO / REW) – фильтры: {n}",
+  "fmt.param": "Параметрический EQ (AutoEq / Equalizer APO) – фильтры: {n}",
   "fmt.preamp": ", preamp {v} дБ",
   "fmt.skipped": " – пропущенные строки: {n} ({reason})",
   "fmt.noneApplicable": "Нет применимых фильтров – пропущенные строки: {n} ({reason})",
@@ -1711,7 +1711,7 @@
   "tgt.alignLabel": "Выравнивание уровня при импорте",
   "tgt.align1k": "0 дБ на 1 кГц",
   "tgt.alignBand": "среднее 200 Гц – 4 кГц = 0 дБ",
-  "tgt.importFormats": "CSV из AutoEq, текст «Hz dB» в два столбца, house curve из REW (.txt) или целевая кривая Aqulify (.json)",
+  "tgt.importFormats": "CSV из AutoEq, текст «Hz dB» в два столбца, house curve (.txt) или целевая кривая Aqulify (.json)",
   "tgt.libNewer": "Библиотеку целевых кривых сохранила более новая версия Aqulify. Эта версия может только читать её; сохранение отключено.",
   "tgt.libCorrupt": "Библиотеку целевых кривых не удаётся прочитать. Сохранение отключено, чтобы её содержимое не потерялось.",
   "tgt.libUnavailable": "Локальное хранилище недоступно: целевые кривые нельзя загрузить или сохранить.",
@@ -1786,5 +1786,5 @@
   "tgt.originLib": "из моей библиотеки",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

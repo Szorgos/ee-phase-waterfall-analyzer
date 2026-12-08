@@ -248,7 +248,7 @@
   "cf.bauer": "Bauer bs2b (700 Hz / 4.5 dB)",
   "cf.meier": "Jan Meier (650 Hz / 9.5 dB)",
   "cf.studio": "ニアフィールドスタジオ (600 Hz / 3.5 dB)",
-  "fmt.param": "パラメトリックEQ (AutoEq / Equalizer APO / REW): {n} フィルター",
+  "fmt.param": "パラメトリックEQ (AutoEq / Equalizer APO): {n} フィルター",
   "fmt.preamp": "、プリアンプ {v} dB",
   "fmt.skipped": " – スキップされた行: {n} ({reason})",
   "fmt.noneApplicable": "適用可能なフィルターがありません – スキップされた行: {n} ({reason})",
@@ -640,7 +640,7 @@
   "imp.title": "AutoEq & プロファイルインポーター",
   "imp.badge": "公式AutoEq GitHub & 手動プロファイル",
   "imp.tabOnline": "AutoEqヘッドホン検索 (8,850以上のモデル)",
-  "imp.tabManual": "手動ファイル / テキストインポート (Squiglink, REW, APO)",
+  "imp.tabManual": "手動ファイル / テキストインポート (Squiglink, APO)",
   "imp.loading": "GitHubから8,850以上のモデルを読み込み中...",
   "imp.dbCount": "実データベース: {n} 機種が利用可能",
   "imp.searchPh": "モデル名を入力 (例: HD 600, Sundara, Chu, XM4, DT 770, Zero:RED)...",
@@ -1711,7 +1711,7 @@
   "tgt.alignLabel": "読み込み時のレベル合わせ",
   "tgt.align1k": "1 kHz で 0 dB",
   "tgt.alignBand": "200 Hz – 4 kHz の平均を 0 dB",
-  "tgt.importFormats": "AutoEq の CSV、2 列の「Hz dB」テキスト、REW の house curve（.txt）、Aqulify ターゲットカーブ（.json）",
+  "tgt.importFormats": "AutoEq の CSV、2 列の「Hz dB」テキスト、house curve（.txt）、Aqulify ターゲットカーブ（.json）",
   "tgt.libNewer": "ターゲットカーブ・ライブラリは新しいバージョンの Aqulify で保存されています。このバージョンでは読み取りのみで、保存は無効です。",
   "tgt.libCorrupt": "ターゲットカーブ・ライブラリを読み取れません。内容を失わないよう保存は無効になっています。",
   "tgt.libUnavailable": "ローカルストレージを利用できません。ターゲットカーブの読み込みも保存もできません。",
@@ -1786,5 +1786,5 @@
   "tgt.originLib": "自分のライブラリから",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

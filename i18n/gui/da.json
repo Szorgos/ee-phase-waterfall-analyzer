@@ -248,7 +248,7 @@
   "cf.bauer": "Bauer bs2b (700 Hz / 4,5 dB)",
   "cf.meier": "Jan Meier (650 Hz / 9,5 dB)",
   "cf.studio": "Nærfeltsstudie (600 Hz / 3,5 dB)",
-  "fmt.param": "Parametrisk EQ (AutoEq / Equalizer APO / REW): {n} filtre",
+  "fmt.param": "Parametrisk EQ (AutoEq / Equalizer APO): {n} filtre",
   "fmt.preamp": ", preamp {v} dB",
   "fmt.skipped": " – {n} linjer sprunget over ({reason})",
   "fmt.noneApplicable": "Ingen anvendelige filtre – {n} linjer sprunget over ({reason})",
@@ -640,7 +640,7 @@
   "imp.title": "AutoEq & profilimportør",
   "imp.badge": "Officielle AutoEq GitHub & manuelle profiler",
   "imp.tabOnline": "AutoEq-hovedtelefonsøgning (8.850+ modeller)",
-  "imp.tabManual": "Manuel fil- / tekstimport (Squiglink, REW, APO)",
+  "imp.tabManual": "Manuel fil- / tekstimport (Squiglink, APO)",
   "imp.loading": "Indlæser 8.850+ modeller fra GitHub...",
   "imp.dbCount": "Faktisk database: {n} enheder tilgængelige",
   "imp.searchPh": "Indtast model (f.eks. HD 600, Sundara, Chu, XM4, DT 770, Zero:RED)...",
@@ -1711,7 +1711,7 @@
   "tgt.alignLabel": "Niveaujustering ved import",
   "tgt.align1k": "0 dB ved 1 kHz",
   "tgt.alignBand": "gennemsnit 200 Hz – 4 kHz på 0 dB",
-  "tgt.importFormats": "AutoEq-CSV, “Hz dB”-tekst i to kolonner, REW house curve (.txt) eller Aqulify-målkurve (.json)",
+  "tgt.importFormats": "AutoEq-CSV, “Hz dB”-tekst i to kolonner, house curve (.txt) eller Aqulify-målkurve (.json)",
   "tgt.libNewer": "Målkurvebiblioteket er gemt af en nyere Aqulify-version. Denne version kan kun læse det; gemning er slået fra.",
   "tgt.libCorrupt": "Målkurvebiblioteket kan ikke læses. Gemning er slået fra, så indholdet ikke går tabt.",
   "tgt.libUnavailable": "Lokal lagring er ikke tilgængelig: målkurver kan hverken indlæses eller gemmes.",
@@ -1786,5 +1786,5 @@
   "tgt.originLib": "fra mit bibliotek",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.txt": "Hz–dB text (.txt)"
 }

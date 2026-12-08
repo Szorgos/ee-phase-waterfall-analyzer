@@ -196,10 +196,10 @@ describe("célgörbe import és export", () => {
     expect(r.doc.base).toEqual(a.base);
   });
 
-  it.each(["csv", "rew"] as const)("%s oda-vissza: a kiszámolt görbe 0,01 dB-en belül, a választott szintillesztéssel", (kind) => {
+  it.each(["csv", "txt"] as const)("%s oda-vissza: a kiszámolt görbe 0,01 dB-en belül, a választott szintillesztéssel", (kind) => {
     const a = doc("Kitalált cél");
     const { fileName, text } = exportTarget(a, kind);
-    expect(fileName).toBe(kind === "csv" ? "Kitalált cél.autoeq.csv" : "Kitalált cél.rew-house-curve.txt");
+    expect(fileName).toBe(kind === "csv" ? "Kitalált cél.autoeq.csv" : "Kitalált cél.house-curve.txt");
     if (kind === "csv") expect(text.split("\n")[0]).toBe("frequency,raw");
     else expect(text.startsWith("* Kitalált cél\n")).toBe(true);
     const curve = targetToCurve(a);
@@ -251,7 +251,7 @@ describe("célgörbe import és export", () => {
   it("a fájlnév nem lehet veszélyes, és a formátum látszik rajta", () => {
     expect(targetExportFileName('a/b\\c:d*e?"f<g>h|i', "csv")).toBe("a_b_c_d_e_f_g_h_i.autoeq.csv");
     expect(targetExportFileName("..", "json")).toBe("target.aqulify-target.json");
-    expect(targetExportFileName("  ", "rew")).toBe("target.rew-house-curve.txt");
+    expect(targetExportFileName("  ", "txt")).toBe("target.house-curve.txt");
   });
 });
 

@@ -95,9 +95,9 @@ describe("elemzők", () => {
     expectParseError(() => parseAutoEqCsv("frequency,raw\n20,1\n40,2\n80,3\n"), "too_few_points");
   });
 
-  it("2 oszlopos szöveg: REW-export megjegyzéssel, fejléccel, 3 oszloppal", () => {
+  it("2 oszlopos szöveg: mérőprogram-export megjegyzéssel, fejléccel, 3 oszloppal", () => {
     const rows = Array.from({ length: 20 }, (_, i) => `${(20 * Math.pow(2, i / 2)).toFixed(3)} ${(70 + i).toFixed(1)} ${-i * 3}`);
-    const text = "* Measurement data measured by REW\n* Source: test\nFreq(Hz) SPL(dB) Phase(degrees)\n" + rows.join("\n") + "\n";
+    const text = "* Measurement data (test export)\n* Source: test\nFreq(Hz) SPL(dB) Phase(degrees)\n" + rows.join("\n") + "\n";
     const c = parseTwoColumnFr(text);
     expect(c.freq.length).toBe(20);
     expect(c.db[0]).toBe(70);
