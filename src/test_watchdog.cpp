@@ -76,14 +76,36 @@ static double secondsSince(std::chrono::steady_clock::time_point t0) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
 
+/** Az állapotfájl beolvasása. A motor átnevezéssel cseréli, és Windowson a csere pillanatában az olvasás üres lehet
+ *  (helyben kb. 0,1–0,2%), ezért legfeljebb 1 s-ig újrapróbál. false: ennyi idő alatt sem volt érvényes JSON. */
+static bool readState(const fs::path& dir, json::Value& out) {
+    const auto t0 = std::chrono::steady_clock::now();
+    for (;;) {
+        const std::string doc = readFile(dir / "state.json");
+        json::Value v;
+        if (!doc.empty() && json::parse(doc, v)) { out = std::move(v); return true; }
+        if (secondsSince(t0) >= 1.0) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+}
+
+/** Az állapotfájl „stalls” listája. Ha nem olvasható, az hiba: üres listaként a „nem jelez” ellenőrzések átmennének. */
+static bool readStalls(const fs::path& dir, std::vector<json::Value>& out) {
+    json::Value v;
+    const json::Value* st = readState(dir, v) ? v.get("stalls") : nullptr;
+    if (!st || st->type != json::Value::Type::Array) {
+        CHECK(false, "az állapotfájl „stalls” listája nem olvasható");
+        return false;
+    }
+    out = st->arr;
+    return true;
+}
+
 /** Az állapotfájl „stalls” listájában szerepel-e a szál (a fájlból, a motortól függetlenül). */
 static bool stateHasStall(const fs::path& dir, const std::string& thread, std::string* labelOut = nullptr) {
-    const std::string doc = readFile(dir / "state.json");
-    json::Value v;
-    if (doc.empty() || !json::parse(doc, v)) return false;
-    const json::Value* st = v.get("stalls");
-    if (!st || st->type != json::Value::Type::Array) return false;
-    for (const auto& s : st->arr) {
+    std::vector<json::Value> stalls;
+    if (!readStalls(dir, stalls)) return false;
+    for (const auto& s : stalls) {
         const json::Value* t = s.get("thread");
         if (t && t->type == json::Value::Type::String && t->str == thread) {
             if (labelOut) {
@@ -98,12 +120,9 @@ static bool stateHasStall(const fs::path& dir, const std::string& thread, std::s
 
 static std::vector<std::string> stallThreads(const fs::path& dir) {
     std::vector<std::string> out;
-    const std::string doc = readFile(dir / "state.json");
-    json::Value v;
-    if (doc.empty() || !json::parse(doc, v)) return out;
-    const json::Value* st = v.get("stalls");
-    if (!st || st->type != json::Value::Type::Array) return out;
-    for (const auto& s : st->arr)
+    std::vector<json::Value> stalls;
+    if (!readStalls(dir, stalls)) return out;
+    for (const auto& s : stalls)
         if (const json::Value* t = s.get("thread"); t && t->type == json::Value::Type::String) out.push_back(t->str);
     return out;
 }
@@ -176,7 +195,7 @@ static void testWatchdogBasic() {
 
     // állapotfájl: a kötelező mezők
     json::Value sv;
-    const bool parsed = json::parse(readFile(dir / "state.json"), sv);
+    const bool parsed = readState(dir, sv);
     CHECK(parsed, "az állapotfájl érvényes JSON");
     if (parsed) {
         CHECK(sv.get("version") && sv.get("platform") && sv.get("package"), "verzió, platform, csomagtípus");
@@ -193,7 +212,7 @@ static void testWatchdogBasic() {
     tIdle.join();
     mon.stopClean();
     json::Value sv2;
-    CHECK(json::parse(readFile(dir / "state.json"), sv2) && sv2.get("clean_exit") && sv2.get("clean_exit")->b,
+    CHECK(readState(dir, sv2) && sv2.get("clean_exit") && sv2.get("clean_exit")->b,
           "rendes leállás után clean_exit = true");
     CHECK(!fs::exists(dir / "running"), "rendes leállás után a „fut” jel törölve");
     std::error_code ec;
@@ -213,13 +232,13 @@ static void testWatchdogBasic() {
         if (started2) {
             m2.markClean();
             json::Value s3;
-            CHECK(json::parse(readFile(dir2 / "state.json"), s3) && s3.get("clean_exit") && s3.get("clean_exit")->b,
+            CHECK(readState(dir2, s3) &&s3.get("clean_exit") && s3.get("clean_exit")->b,
                   "markClean után azonnal clean_exit = true");
             CHECK(!fs::exists(dir2 / "running"), "markClean után a „fut” jel törölve");
             m2.stopClean();
             m2.stopClean();
             json::Value s4;
-            CHECK(json::parse(readFile(dir2 / "state.json"), s4) && s4.get("clean_exit") && s4.get("clean_exit")->b,
+            CHECK(readState(dir2, s4) &&s4.get("clean_exit") && s4.get("clean_exit")->b,
                   "stopClean után is clean_exit = true");
         }
         fs::remove_all(dir2, ec);
@@ -676,7 +695,7 @@ static void testCleanExitPaths() {
         for (auto& t : ths) t.join();
         mon.stopClean();
         json::Value sv;
-        CHECK(json::parse(readFile(dir / "state.json"), sv) && sv.get("clean_exit") && sv.get("clean_exit")->b,
+        CHECK(readState(dir, sv) && sv.get("clean_exit") && sv.get("clean_exit")->b,
               "párhuzamos markClean/stopClean után clean_exit = true");
         CHECK(!fs::exists(dir / "running"), "párhuzamos markClean/stopClean után a „fut” jel törölve");
         bool abnormal = true;
@@ -718,7 +737,7 @@ static void testCleanExitPaths() {
             while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {}
         }
         json::Value sv;
-        CHECK(json::parse(readFile(dir / "state.json"), sv) && sv.get("clean_exit") && sv.get("clean_exit")->b,
+        CHECK(readState(dir, sv) && sv.get("clean_exit") && sv.get("clean_exit")->b,
               "%s: azonnal clean_exit = true (a Windows/telepítő kilövése előtt)", tag);
         CHECK(!fs::exists(dir / "running"), "%s: a „fut” jel azonnal törölve", tag);
         mon.stop();   // szándékosan NEM stopClean(): a már kiírt állapot önmagában is tiszta kell legyen
@@ -739,7 +758,7 @@ static void testCleanExitPaths() {
         const LRESULT q = SendMessageW(h, WM_QUERYENDSESSION, 0, 0);
         CHECK(q == TRUE && queries == 1, "WM_QUERYENDSESSION válasza TRUE és hívja az onQueryEndSession-t (%d)", queries);
         json::Value svq;
-        CHECK(json::parse(readFile(dir / "state.json"), svq) && svq.get("clean_exit") && svq.get("clean_exit")->b &&
+        CHECK(readState(dir, svq) &&svq.get("clean_exit") && svq.get("clean_exit")->b &&
                   !fs::exists(dir / "running"),
               "WM_QUERYENDSESSION után már azonnal clean_exit = true és a „fut” jel törölve");
         // Megszakított leállítás (wParam = FALSE): ne zárja be, és állítsa vissza a futás-jelet
@@ -747,7 +766,7 @@ static void testCleanExitPaths() {
         json::Value svc;
         CHECK(cancels == 1 && endSessions == 0 && quits == 0 && IsWindow(h),
               "WM_ENDSESSION(FALSE) megszakítja a leállást és nem zárja be az ablakot (%d)", cancels);
-        CHECK(fs::exists(dir / "running") && json::parse(readFile(dir / "state.json"), svc) &&
+        CHECK(fs::exists(dir / "running") && readState(dir, svc) &&
                   svc.get("clean_exit") && !svc.get("clean_exit")->b,
               "WM_ENDSESSION(FALSE) után a „fut” jel és clean_exit = false visszaáll");
         // Valódi leállítás / kijelentkezés (wParam = TRUE)
@@ -1149,7 +1168,7 @@ static void testProcessSuspendProtection() {
               "a naplóban szerepel a felfüggesztés infó sor, és nincs hamis stall-sor");
         {
             json::Value sv;
-            const bool parsed = json::parse(readFile(dir / "state.json"), sv);
+            const bool parsed = readState(dir, sv);
             bool agesReset = false;
             if (parsed) {
                 if (const auto* hbs = sv.get("heartbeats"); hbs && hbs->type == json::Value::Type::Array && hbs->arr.size() >= 2) {
@@ -1174,7 +1193,7 @@ static void testProcessSuspendProtection() {
         {
             json::Value sv;
             double sec = -1.0;
-            if (json::parse(readFile(dir / "state.json"), sv)) {
+            if (readState(dir, sv)) {
                 if (const auto* st = sv.get("stalls"); st && st->type == json::Value::Type::Array && !st->arr.empty()) {
                     if (const auto* sc = st->arr[0].get("seconds")) sec = sc->numberOr(-1.0);
                 }

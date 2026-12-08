@@ -46,10 +46,9 @@ jobs:
             echo "::error title=Verzió::az mDNS verzió nincs a CMake-hez kötve"; exit 1; fi
 
       - name: Függőségek
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config libpipewire-0.3-dev libsystemd-dev libasound2-dev libfftw3-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+          bash tools/ci/apt_install.sh ninja-build pkg-config libpipewire-0.3-dev libsystemd-dev libasound2-dev libfftw3-dev libgtk-3-dev libwebkit2gtk-4.1-dev
 
       - name: Fordítások ellenőrzése (i18n/ és az előállított fájlok egyeznek)
         run: python3 tools/i18n_build.py --check
@@ -157,10 +156,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Függőségek
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential dpkg-dev fakeroot cmake ninja-build pkg-config g++ xz-utils libpipewire-0.3-dev libsystemd-dev libasound2-dev libfftw3-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+          bash tools/ci/apt_install.sh build-essential dpkg-dev fakeroot cmake ninja-build pkg-config g++ xz-utils libpipewire-0.3-dev libsystemd-dev libasound2-dev libfftw3-dev libgtk-3-dev libwebkit2gtk-4.1-dev
       - name: RNNoise modell (az Ubuntu forráscsomagjából)
         timeout-minutes: 10
         run: |
@@ -254,14 +252,13 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: llvm-mingw letöltése (Linuxról Windowsra fordító)
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: |
           curl -sSL -o /tmp/llvm-mingw.tar.xz \
             https://github.com/mstorsjo/llvm-mingw/releases/download/20250924/${LLVM_MINGW}.tar.xz
           sudo tar -xf /tmp/llvm-mingw.tar.xz -C /opt
           sudo ln -s /opt/${LLVM_MINGW} /opt/llvm-mingw
-          sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config libfftw3-dev
+          bash tools/ci/apt_install.sh ninja-build pkg-config libfftw3-dev
 
       - name: FFTW 3.3.10 forrás (a Windows binárisokba statikusan épül)
         timeout-minutes: 10
