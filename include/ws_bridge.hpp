@@ -3955,6 +3955,7 @@ private:
             ParamData p = measureSavedParams_;
             p.flags &= ~static_cast<uint32_t>(kFlagEq | kFlagCrossfeed | kFlagConvolver | kFlagBass | kFlagMagic | kFlagMono |
                                               kFlagAutogain | kFlagOutStage | kFlagLoudness | kFlagStereoTools);
+            p.subsonicHz = 0;   // a mélyvágás a Mono kapcsolójától független, ezért külön kell kikapcsolni
             p.preampDb = 0.0f;
             cb_.setParams(p);
         } else {

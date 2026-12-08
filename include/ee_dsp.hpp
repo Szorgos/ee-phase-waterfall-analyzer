@@ -195,6 +195,12 @@ public:
 
     /** @param quantum a hoszt blokkmérete (ebből számolja az EasyEffects a zita blokkméretét) */
     bool init(const ConvKernel& k, uint32_t quantum);
+    /**
+     * Egyszerű FIR: `channels` (1 vagy 2) független csatorna, mindegyiken ugyanaz a `h` kernel (a Mono / Mélyvágás
+     * lineáris fázisú szűrője). A `quantum` kettőhatvány (64..8192): a feldolgozás közvetlen, a példány saját késleltetése 0.
+     * Létrehozás csak a háttérszálon. Egycsatornás példánynál a process() R paramétere nullptr.
+     */
+    bool initFir(const std::vector<float>& h, uint32_t quantum, uint32_t channels);
     uint32_t quantum() const { return quantum_; }
     /**
      * A kimenet késleltetése a bemenethez képest (minta), hoszt-blokkméret mellett. Kettőhatvány blokknál közvetlen

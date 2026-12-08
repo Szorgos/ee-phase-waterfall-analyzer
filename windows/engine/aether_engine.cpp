@@ -389,9 +389,7 @@ public:
         tap_->write(L_.data(), R_.data(), static_cast<uint32_t>(n));
         gr_.store(static_cast<float>(chain_.gainReductionDb()), std::memory_order_relaxed);
         bass_.store(static_cast<float>(chain_.bassHarmonicsDb()), std::memory_order_relaxed);
-        latency_.store(chain_.eqLatencySamples() + chain_.limiterLatencySamples() +
-                           (chain_.params().has(kFlagConvolver) && chain_.convolverActive() ? ee::ZitaInstance::latencyFor(static_cast<uint32_t>(n)) : 0),
-                       std::memory_order_relaxed);
+        latency_.store(chain_.dspLatencySamples(static_cast<uint32_t>(n)), std::memory_order_relaxed);
         lastData_.store(GetTickCount64(), std::memory_order_relaxed);
         _mm_setcsr(oldCsr);
     }

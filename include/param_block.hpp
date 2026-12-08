@@ -24,7 +24,7 @@ namespace ee_analyzer {
 constexpr uint32_t kMaxEqBands = 32;
 
 /** A params.bin fájl és a közös memória paraméter-formátumának verziója. */
-constexpr uint32_t kParamLayoutVersion = 15;
+constexpr uint32_t kParamLayoutVersion = 16;
 
 enum ParamFlags : uint32_t {
     kFlagEq        = 1u << 0,
@@ -33,7 +33,7 @@ enum ParamFlags : uint32_t {
     kFlagLimiter   = 1u << 3,
     kFlagBass      = 1u << 4,
     kFlagMagic     = 1u << 5,   // Magic Touch
-    kFlagMono      = 1u << 6,   // Mono és mélyvágás (mono_bass.hpp)
+    kFlagMono      = 1u << 6,   // Mono-keverés (mono_bass.hpp); a mélyvágás a v16 óta ettől független (subsonicHz > 0)
     kFlagAutogain  = 1u << 7,   // Autogain (autogain.hpp)
     kFlagOutStage  = 1u << 8,   // Kimeneti fokozat: csatornánkénti késleltetés / szint / polaritás és dither (out_stage.hpp)
     kFlagLoudness  = 1u << 9,   // Loudness (ISO 226, LSP loud_comp)
@@ -190,6 +190,10 @@ struct ParamData {
     int32_t eqSplit = 0;                   // 0 = mindkét csatorna azonos (a bands mező), 1 = külön bal / jobb csatorna
     uint32_t numBandsR = 0;                // a jobb csatorna sávjainak száma (ha eqSplit != 0)
     EqBandPod bandsR[kMaxEqBands];         // a jobb csatorna sávjai (ha eqSplit != 0)
+
+    // --- Mono és Mélyvágás szűrőmódja (a v16-ban kerültek a végére; mono_bass.hpp) ---
+    int32_t monoMode = 0;                  // a mono-keverés: 0 = IIR (minimumfázis), 1 = FIR (lineáris fázis); 2 (FFT) fenntartva
+    int32_t subsonicMode = 0;              // a mélyvágás: 0 = IIR, 1 = FIR (lineáris fázis)
 
     bool has(uint32_t f) const { return (flags & f) != 0; }
     void set(uint32_t f, bool on) { flags = on ? (flags | f) : (flags & ~f); }
@@ -352,6 +356,8 @@ inline void sanitizeParams(ParamData& d) {
     cl(d.stDryDb, -100.0f, 20.0f, -100.0f);
     cl(d.stWetDb, -100.0f, 20.0f, 0.0f);
     ci(d.stCompare, 0, 1);
+    ci(d.monoMode, 0, 1);       // a 2 (FFT) nincs megvalósítva: a hozzá legközelebbi (azonos hangú) FIR fut
+    ci(d.subsonicMode, 0, 1);
 }
 
 /** A params.bin v4 mérete: a Magic Touch mezői előtti rész (v5-ben ezek a végére kerültek). */
@@ -375,6 +381,8 @@ constexpr size_t kParamSizeV12 = offsetof(ParamData, loudVolumeDb);
 /** A params.bin v13 mérete: a Stereo Tools mezői (v14-ben) előtti rész. */
 constexpr size_t kParamSizeV13 = offsetof(ParamData, stInputGainDb);
 constexpr size_t kParamSizeV14 = offsetof(ParamData, eqSplit);
+/** A params.bin v15 mérete: a Mono és a Mélyvágás szűrőmódja (v16-ban) előtti rész. */
+constexpr size_t kParamSizeV15 = offsetof(ParamData, monoMode);
 
 // ------------------------------------------------------------------ régi (v2/v3) params.bin átvétele
 
@@ -391,7 +399,9 @@ struct ParamDataV3 {
 
 /**
  * Paraméterfájl tartalmának betöltése (a 12 bájtos fejléc után).
- * v12: közvetlen másolat. v11: a kimeneti fokozat nélkül (alap: ki). v10: a mono határfrekvencia (alap: 100 Hz, mint addig) és a Bass / Mono A/B nélkül, v9: az
+ * v16: közvetlen másolat. v15 és korábbi: a Mono és a Mélyvágás szűrőmódja nélkül (alap: IIR, mint addig); a mélyvágás
+ * a v15-ig csak bekapcsolt Mono modullal hatott, ezért kikapcsolt Mono mellett a mentett vágás kikapcsolódik (különben
+ * magától bekapcsolna). v11: a kimeneti fokozat nélkül (alap: ki). v10: a mono határfrekvencia (alap: 100 Hz, mint addig) és a Bass / Mono A/B nélkül, v9: az
  * Autogain nélkül, v8: az A/B összehasonlítás nélkül (alap: ki), v7: a mono-keverés nélkül (alap: 0 %), v6: a mélyvágás nélkül (alap: ki), v5: ugyanaz a Karakter
  * és a Tartalom nélkül, v4: a Magic Touch mezői nélkül (ezek alapértéket kapnak). v2/v3: a régi saját DSP beállításai a
  * megfelelő EasyEffects paraméterekre: a régi RBJ biquad sávok "APO (DR)" szűrőmódot kapnak (ugyanaz a hangolás), a többi
@@ -399,9 +409,9 @@ struct ParamDataV3 {
  */
 inline bool loadParamBytes(const char* bytes, size_t len, uint32_t version, uint32_t size, ParamData& out) {
     if (size > len) return false;
-    if (version == kParamLayoutVersion || version == 14 || version == 13 || version == 12 || version == 11 || version == 10 || version == 9 || version == 8 || version == 7 || version == 6 ||
+    if (version == kParamLayoutVersion || version == 15 || version == 14 || version == 13 || version == 12 || version == 11 || version == 10 || version == 9 || version == 8 || version == 7 || version == 6 ||
         version == 5 || version == 4) {
-        const size_t want = version == kParamLayoutVersion ? sizeof(ParamData) : version == 14 ? kParamSizeV14 : version == 13 ? kParamSizeV13 : version == 12 ? kParamSizeV12
+        const size_t want = version == kParamLayoutVersion ? sizeof(ParamData) : version == 15 ? kParamSizeV15 : version == 14 ? kParamSizeV14 : version == 13 ? kParamSizeV13 : version == 12 ? kParamSizeV12
                           : version == 11 ? kParamSizeV11
                           : version == 10 ? kParamSizeV10
                           : version == 9 ? kParamSizeV9 : version == 8 ? kParamSizeV8
@@ -412,6 +422,7 @@ inline bool loadParamBytes(const char* bytes, size_t len, uint32_t version, uint
         d.magicCompare = 0;   // az A/B összehasonlítás nem marad bekapcsolva újraindítás után
         d.loudCompare = 0;
         d.stCompare = 0;
+        if (version < 16 && !d.has(kFlagMono)) d.subsonicHz = 0;   // v15-ig a vágás csak bekapcsolt Monóval hatott
         sanitizeParams(d);
         out = d;
         return true;

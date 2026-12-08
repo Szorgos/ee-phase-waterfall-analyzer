@@ -202,6 +202,43 @@ static void testParamFile() {
     CHECK(loadParamBytes(reinterpret_cast<const char*>(&dm), kParamSizeV14, 14, static_cast<uint32_t>(kParamSizeV14), r14) &&
               r14.eqSplit == 0 && r14.numBandsR == 0,
           "v14 paraméterfájl átvétele (külön bal/jobb: ki)");
+    // v15 (a Mono / Mélyvágás szűrőmódja előtti) fájl: IIR mód; a vágás a v15-ig csak bekapcsolt Monóval hatott, ezért
+    // kikapcsolt Mono mellett kikapcsol (különben magától bekapcsolna), bekapcsolt Monónál marad
+    {
+        ParamData v = dm;
+        v.subsonicHz = 25;
+        v.monoAmount = 60.0f;
+        v.set(kFlagMono, false);
+        v.monoMode = 1; v.subsonicMode = 1;   // a v15-ös fájlban ezek a bájtok nincsenek benne
+        ParamData r15off{}, r15on{};
+        const bool okOff = loadParamBytes(reinterpret_cast<const char*>(&v), kParamSizeV15, 15, static_cast<uint32_t>(kParamSizeV15), r15off);
+        v.set(kFlagMono, true);
+        const bool okOn = loadParamBytes(reinterpret_cast<const char*>(&v), kParamSizeV15, 15, static_cast<uint32_t>(kParamSizeV15), r15on);
+        CHECK(okOff && okOn && r15off.subsonicHz == 0 && r15off.monoAmount == 60.0f && r15on.subsonicHz == 25 &&
+                  r15on.has(kFlagMono) && r15off.monoMode == 0 && r15off.subsonicMode == 0 && r15on.monoMode == 0 &&
+                  r15on.subsonicMode == 0 && r15on.magicAmount == 70.0f && r15on.magicCharacter == 2,
+              "v15 paraméterfájl átvétele: Mono ki -> vágás ki (%d Hz), Mono be -> vágás marad (%d Hz), mindkét mód IIR",
+              r15off.subsonicHz, r15on.subsonicHz);
+        // Hibás méret (v15-ös fejléc v16-os hosszal) elutasítva
+        ParamData rbad{};
+        CHECK(!loadParamBytes(reinterpret_cast<const char*>(&v), sizeof(v), 15, sizeof(v), rbad),
+              "v15-ös fejléc hibás mérettel elutasítva");
+        // v16: a mód megmarad, a kikapcsolt Mono melletti vágás is (ez már független modul)
+        ParamData v16 = v, r16{};
+        v16.set(kFlagMono, false);
+        v16.monoMode = 1; v16.subsonicMode = 1; v16.subsonicHz = 20;
+        CHECK(loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), 16, sizeof(v16), r16) &&
+                  r16.monoMode == 1 && r16.subsonicMode == 1 && r16.subsonicHz == 20,
+              "v16 paraméterfájl: FIR módok és a Mono nélküli 20 Hz-es vágás megmarad");
+        ParamData s = v16;
+        s.monoMode = 2; s.subsonicMode = -3;
+        sanitizeParams(s);
+        ParamData s2 = v16;
+        s2.monoMode = 99; s2.subsonicMode = 7;
+        sanitizeParams(s2);
+        CHECK(s.monoMode == 1 && s.subsonicMode == 0 && s2.monoMode == 1 && s2.subsonicMode == 1,
+              "sanitizeParams: monoMode 2 (FFT, fenntartva) -> 1, -3 -> 0, 99 -> 1; subsonicMode 7 -> 1");
+    }
     // Tartományon kívüli választó: a megengedett tartományba kerül
     ParamData dx = d;
     dx.magicCharacter = 9; dx.magicContent = -4;
@@ -2376,7 +2413,7 @@ static void testMultiOutStorageImpl() {
             float gainDb = 0.0f;
             float delayMs = 0.0f;
             bool invert = false;
-            ParamData chain = transparentParams();
+            alignas(alignof(ParamData)) unsigned char chain[kParamSizeV15] = {};   // a 2.5.0 / params v15 lánca
         };
         struct OldMultiV1 {
             bool enabled = false;
@@ -2400,9 +2437,23 @@ static void testMultiOutStorageImpl() {
         oldCfg.outputs[1].band = 1;
         oldCfg.outputs[1].delayMs = 2.0f;
         oldCfg.outputs[1].invert = true;
+        {
+            // params v15-ös láncok: az 1. kimeneten kikapcsolt Mono mellett 25 Hz-es vágás (a v15-ig nem hatott),
+            // a 2.-on bekapcsolt Monóval 30 Hz (hatott)
+            ParamData c0 = transparentParams(), c1 = transparentParams();
+            c0.subsonicHz = 25;
+            c1.set(kFlagMono, true);
+            c1.subsonicHz = 30;
+            std::memcpy(oldCfg.outputs[0].chain, &c0, kParamSizeV15);
+            std::memcpy(oldCfg.outputs[1].chain, &c1, kParamSizeV15);
+            for (int k = 2; k < multiout::kMaxOutputs; ++k) {
+                const ParamData t0 = transparentParams();
+                std::memcpy(oldCfg.outputs[k].chain, &t0, kParamSizeV15);
+            }
+        }
 
         const uint32_t hdr[4] = {
-            linux_store::kMultiMagic, 1u, kParamLayoutVersion, static_cast<uint32_t>(sizeof(OldMultiV1))
+            linux_store::kMultiMagic, 1u, 15u, static_cast<uint32_t>(sizeof(OldMultiV1))
         };
         std::vector<char> bytes(sizeof(hdr) + sizeof(OldMultiV1));
         std::memcpy(bytes.data(), hdr, sizeof(hdr));
@@ -2431,6 +2482,60 @@ static void testMultiOutStorageImpl() {
               std::fabs(loaded.crossoverHz[0] - 650.0f) < 1e-4f && loaded.outputs[1].invert &&
               std::fabs(loaded.outputs[1].delayMs - 2.0f) < 1e-4f && gotTgts[0] == "sink_v1",
               "K11: 2.5.0-s (v1) multiout.bin betöltődik, way EQ kikapcsolva, adatok változatlanok");
+        CHECK(okV1 && loaded.outputs[0].chain.subsonicHz == 0 && loaded.outputs[1].chain.subsonicHz == 30 &&
+              loaded.outputs[1].chain.has(kFlagMono) && loaded.outputs[1].chain.monoMode == 0 &&
+              loaded.outputs[1].chain.subsonicMode == 0,
+              "K11: v1 (params v15) átvétel: kikapcsolt Monónál a vágás kikapcsol (%d Hz), bekapcsoltnál marad (%d Hz), IIR mód",
+              loaded.outputs[0].chain.subsonicHz, loaded.outputs[1].chain.subsonicHz);
+    }
+
+    // 2b. A params v15-ös v2 fájl (az útonkénti EQ-val) átvétele: a zónák lánca v16-ra, a többi bitre azonos
+    {
+        CfgT cur{};
+        cur.enabled = true;
+        cur.mode = multiout::Mode::Zones;
+        cur.numOutputs = 3;
+        cur.outputs[0].gainDb = -2.0f;
+        cur.outputs[2].delayMs = 7.5f;
+        cur.outputs[0].chain.subsonicHz = 20;                 // kikapcsolt Mono: a v15-ben nem hatott
+        cur.outputs[1].chain.set(kFlagMono, true);
+        cur.outputs[1].chain.subsonicHz = 35;
+        cur.outputs[1].chain.monoAmount = 80.0f;
+        cur.outputs[2].chain.set(kFlagEq, true);
+        cur.outputs[2].chain.preampDb = -3.0f;
+        if constexpr (HasCoreWayCfg<CfgT>) { cur.outputs[1].way.on = true; cur.outputs[1].way.numBands = 2; }
+        linux_store::legacy::MultiConfigV15 o{};
+        o.enabled = cur.enabled; o.mode = cur.mode; o.numOutputs = cur.numOutputs; o.numCrossovers = cur.numCrossovers;
+        o.crossoverHz = cur.crossoverHz; o.slopeDbPerOct = cur.slopeDbPerOct;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k) {
+            auto& v = o.outputs[k];
+            const auto& n = cur.outputs[k];
+            v.enabled = n.enabled; v.band = n.band; v.gainDb = n.gainDb; v.delayMs = n.delayMs; v.invert = n.invert;
+            std::memcpy(v.chain, &n.chain, kParamSizeV15);
+            if constexpr (HasCoreWayCfg<CfgT>) v.way = n.way;
+        }
+        const uint32_t hdr[4] = { linux_store::kMultiMagic, 2u, 15u, static_cast<uint32_t>(sizeof(o)) };
+        std::vector<char> bytes(sizeof(hdr) + sizeof(o));
+        std::memcpy(bytes.data(), hdr, sizeof(hdr));
+        std::memcpy(bytes.data() + sizeof(hdr), &o, sizeof(o));
+        for (int i = 0; i < 3; ++i) {
+            const uint32_t n = 0;
+            bytes.insert(bytes.end(), reinterpret_cast<const char*>(&n), reinterpret_cast<const char*>(&n) + 4);
+        }
+        {
+            std::ofstream f(binPath, std::ios::binary | std::ios::trunc);
+            f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        CfgT loaded{};
+        std::array<std::string, 3> gotTgts{};
+        const bool ok15 = linux_store::loadMultiOut(loaded, gotTgts);
+        bool wayKept = true;
+        if constexpr (HasCoreWayCfg<CfgT>) wayKept = loaded.outputs[1].way.on && loaded.outputs[1].way.numBands == 2;
+        CHECK(ok15 && wayKept && loaded.numOutputs == 3 && std::fabs(loaded.outputs[0].gainDb + 2.0f) < 1e-4f &&
+              std::fabs(loaded.outputs[2].delayMs - 7.5f) < 1e-4f && loaded.outputs[0].chain.subsonicHz == 0 &&
+              loaded.outputs[1].chain.subsonicHz == 35 && loaded.outputs[1].chain.monoAmount == 80.0f &&
+              loaded.outputs[2].chain.has(kFlagEq) && loaded.outputs[2].chain.preampDb == -3.0f,
+              "K11: params v15-ös v2 multiout.bin átvéve (zónák lánca v16-ra, Mono nélküli vágás ki, a többi változatlan)");
     }
 
     // 3. 2.0.7-es (v11) fajl visszafele kompatibilis betoltese

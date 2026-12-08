@@ -3,7 +3,8 @@
  * @file aether_chain.hpp
  * @brief A teljes Aqulify DSP lánc (Linux PipeWire csomópont és Windows EQ APO plugin közös magja).
  *
- *   Magic Touch -> Preamp -> Equalizer (LSP) -> Loudness (LSP loudcomp) -> Bass Enhancer (Calf) -> Crossfeed (bs2b) -> Convolver (zita) -> Autogain (libebur128)
+ *   Magic Touch -> Preamp -> Mélyvágás -> Equalizer (LSP) -> Loudness (LSP loudcomp) -> Bass Enhancer (Calf) -> Stereo Tools -> Mono-keverés
+ *   -> Crossfeed (bs2b) -> Convolver (zita) -> Autogain (libebur128)
  *   -> csatornák (késleltetés / szint / polaritás) -> Limiter (LSP) -> dither
  *
  * A Magic Touch (magic_touch.hpp) a felvételt javítja, ezért a lánc elején van; az elemzése a háttérszálon fut.
@@ -165,6 +166,22 @@ public:
     double autogainDb() const { return autogain_.gainDb(); }
     size_t eqLatencySamples() const { return current_.has(kFlagEq) ? eq_.latency() : 0; }
     size_t loudnessLatencySamples() const { return current_.has(kFlagLoudness) ? loudness_.latency() : 0; }
+    /** A mélyvágás és a mono-keverés késleltetése (FIR módban; IIR-ben 0). Bármely szálról. */
+    size_t subsonicLatencySamples() const { return current_.subsonicHz > 0 ? monoBass_.subLatency() : 0; }
+    size_t monoLatencySamples() const { return current_.has(kFlagMono) ? monoBass_.mixLatency() : 0; }
+    /**
+     * A lánc teljes saját késleltetése mintában: EQ, Loudness, mélyvágás, mono-keverés, konvolver (a hoszt `quantum`
+     * blokkméreténél) és limiter. 384 kHz fölött (átengedés) 0. Az állapotsor és a lejátszó késleltetés-jelentése ezt
+     * használja.
+     */
+    size_t dspLatencySamples(uint32_t quantum) const {
+        if (dspBypassedForRate()) return 0;
+        return eqLatencySamples() + loudnessLatencySamples() + subsonicLatencySamples() + monoLatencySamples() +
+               limiterLatencySamples() +
+               (current_.has(kFlagConvolver) && convolverActive() && quantum ? ee::ZitaInstance::latencyFor(quantum) : 0);
+    }
+    /** A Mono és a Mélyvágás FIR-állapota (a ténylegesen futó mód, a teszteknek a bemelegedés). */
+    const mono::MonoBass& monoBass() const { return monoBass_; }
     bool isLoudnessClipping() const { return current_.has(kFlagLoudness) && loudness_.isClipping(); }
     bool convolverActive() const { return irStage_.active != nullptr; }
 
@@ -174,10 +191,10 @@ public:
     /** A Magic Touch fut-e (bekapcsolva, nem 0 % intenzitással). */
     static bool magicActive(const ParamData& d) { return d.has(kFlagMagic) && d.magicAmount > 0.0f; }
 
-    /** Módosítja-e a lánc a jelet (ha nem, a kimenet bitpontos, és a dither sem fut). */
+    /** Módosítja-e a lánc a jelet (ha nem, a kimenet bitpontos, és a dither sem fut). A mélyvágás a Mono nélkül is. */
     static bool modifiesSignal(const ParamData& d) {
         const uint32_t mods = kFlagEq | kFlagLoudness | kFlagBass | kFlagStereoTools | kFlagMono | kFlagCrossfeed | kFlagConvolver | kFlagLimiter | kFlagAutogain;
-        return (d.flags & mods) != 0 || magicActive(d) || (d.has(kFlagOutStage) && !outstage::OutStage::neutral(d));
+        return (d.flags & mods) != 0 || d.subsonicHz > 0 || magicActive(d) || (d.has(kFlagOutStage) && !outstage::OutStage::neutral(d));
     }
 
     void reset() {
@@ -260,7 +277,9 @@ private:
         if ((a.flags & mods) != (b.flags & mods)) return true;
         if (b.has(kFlagOutStage) && (a.chDelayMs[0] != b.chDelayMs[0] || a.chDelayMs[1] != b.chDelayMs[1])) return true;
         if (magicActive(a) != magicActive(b)) return true;
-        if (b.has(kFlagMono) && a.subsonicHz != b.subsonicHz) return true;
+        // A mélyvágás a Mono modultól független; FIR-ben a késleltetése fc-függő, ezért a frekvencia és a mód váltása is úsztat
+        if (a.subsonicHz != b.subsonicHz || (b.subsonicHz > 0 && a.subsonicMode != b.subsonicMode)) return true;
+        if (b.has(kFlagMono) && a.monoMode != b.monoMode) return true;
         if (b.has(kFlagEq) && (a.eqMode != b.eqMode || a.eqDecramp != b.eqDecramp)) return true;
         if (b.has(kFlagLoudness) && (a.loudMode != b.loudMode || a.loudStd != b.loudStd || a.loudApprox != b.loudApprox)) return true;
         if (b.has(kFlagLimiter) && (a.limOversampling != b.limOversampling || a.limLookaheadMs != b.limLookaheadMs))
@@ -284,7 +303,8 @@ private:
         if (current_.has(kFlagLimiter)) limiter_.reset();
         if (current_.has(kFlagBass) && !old.has(kFlagBass)) bass_.reset();
         if (current_.has(kFlagStereoTools) && !old.has(kFlagStereoTools)) stereoTools_.reset();
-        if (current_.has(kFlagMono) && !old.has(kFlagMono)) monoBass_.reset();
+        if (current_.has(kFlagMono) && !old.has(kFlagMono)) monoBass_.resetMix();
+        if (current_.subsonicHz > 0 && old.subsonicHz <= 0) monoBass_.resetSub();
         if (current_.has(kFlagAutogain) && !old.has(kFlagAutogain)) autogain_.reset();
         if (current_.has(kFlagCrossfeed) && !old.has(kFlagCrossfeed)) crossfeed_.reset();
         if (current_.has(kFlagOutStage) &&
@@ -297,6 +317,8 @@ private:
      * Váltás után ennyi mintáig néma a kimenet: csak az újraindított (üres késleltető vonalú) modulok
      * késleltetése számít. A változatlanul futó EQ (pl. FIR módban, más modul kapcsolásakor) folytatja
      * a jelet, ott nem kell kivárni a késleltetését. Az EQ a pontos értéket a feldolgozás után adja meg.
+     * A Mono és a Mélyvágás FIR-ága ezt maga kezeli: amíg az új példány el nem készül és a késleltető vonala ki nem
+     * telik, a kimenete néma, utána 5 ms alatt felúsztat (mono_bass.hpp), így itt nem kell kivárni.
      */
     size_t chainLatency() const {
         return (eqWasReset_ && current_.has(kFlagEq) ? eq_.latency() : 0) +
@@ -442,21 +464,23 @@ private:
             for (size_t i = 0; i < m; ++i) { L[i] *= preampCur_; R[i] *= preampCur_; }
         }
 
-        // Mélyvágás (a Mono modul része) a Bass Enhancer előtt: a hallható tartomány alatti zörejből így nem keletkezik
-        // hallható felharmonikus. A mono-keverés a helyén marad (a Stereo Tools után). Az A/B a Mono modulé.
-        if (d.has(kFlagMono) && d.subsonicHz > 0)
-            abSub_.process(L, R, m, 0, d.monoCompare != 0, [this](float* a, float* b, size_t n) { monoBass_.processSubsonic(a, b, n); });
+        // Mélyvágás a Bass Enhancer előtt: a hallható tartomány alatti zörejből így nem keletkezik hallható felharmonikus.
+        // A Mono modultól független (subsonicHz > 0). Saját A/B-je még nincs (a protokoll egyeztetése után): bekapcsolt
+        // Mono mellett a Mono A/B-je hat rá, mint eddig. Az eredeti ág a mélyvágás késleltetésével illeszkedik.
+        if (d.subsonicHz > 0)
+            abSub_.process(L, R, m, monoBass_.subLatency(), d.has(kFlagMono) && d.monoCompare != 0,
+                           [this](float* a, float* b, size_t n) { monoBass_.processSubsonic(a, b, n); });
 
         if (d.has(kFlagEq)) abEq_.process(L, R, m, eq_.latency(), d.eqCompare != 0,
                                           [this](float* a, float* b, size_t n) { eq_.process(a, b, n); });
         if (d.has(kFlagLoudness)) abLoud_.process(L, R, m, loudness_.latency(), d.loudCompare != 0,
                                                   [this](float* a, float* b, size_t n) { loudness_.process(a, b, n); });
-        // A Bass Enhancer és a Mono nem késleltet: az A/B eredeti ága késleltetés nélkül illeszkedik
+        // A Bass Enhancer nem késleltet; a Mono FIR-ben a saját (állandó) késleltetésével illeszkedik
         if (d.has(kFlagBass)) abBass_.process(L, R, m, 0, d.bassCompare != 0,
                                               [this](float* a, float* b, size_t n) { bass_.process(a, b, n); });
         if (d.has(kFlagStereoTools)) abStereoTools_.process(L, R, m, 0, d.stCompare != 0,
                                                             [this](float* a, float* b, size_t n) { stereoTools_.process(a, b, n); });
-        if (d.has(kFlagMono)) abMono_.process(L, R, m, 0, d.monoCompare != 0,
+        if (d.has(kFlagMono)) abMono_.process(L, R, m, monoBass_.mixLatency(), d.monoCompare != 0,
                                               [this](float* a, float* b, size_t n) { monoBass_.processMix(a, b, n); });
         if (d.has(kFlagCrossfeed)) crossfeed_.process(L, R, m);
         if (d.has(kFlagConvolver)) {
@@ -561,6 +585,10 @@ private:
             const uint32_t sr = sampleRate_.load();
             const uint32_t quantum = quantum_.load(std::memory_order_relaxed);
 
+            // Mono / Mélyvágás FIR: a kért beállításhoz tartozó kernel és zita-példány (384 kHz fölött csak felszabadítás)
+            hb.beat("dsp: mono fir");
+            monoBass_.serviceWorker(d, sr, !dspBypassFlag_.load(std::memory_order_relaxed));
+
             IrKey want;
             IrData ir;
             uint64_t irVer = 0;
@@ -624,7 +652,9 @@ private:
     ee::StereoTools stereoTools_;
     mono::MonoBass monoBass_;
     agc::Autogain autogain_;
-    abcmp::AbCompare abEq_, abLoud_, abConv_, abBass_, abStereoTools_, abMono_, abSub_;
+    abcmp::AbCompare abEq_, abLoud_, abConv_, abBass_, abStereoTools_;
+    abcmp::AbCompare abMono_{ size_t{1} << 16 };   // a mono FIR-késleltetése (384 kHz-en kb. 30 000 minta) + blokk
+    abcmp::AbCompare abSub_{ size_t{1} << 18 };    // a mélyvágás FIR-késleltetése (384 kHz-en 10 Hz: kb. 118 700 minta) + blokk
     ee::Crossfeed crossfeed_;
     ee::Limiter limiter_;
     outstage::OutStage outStage_;
