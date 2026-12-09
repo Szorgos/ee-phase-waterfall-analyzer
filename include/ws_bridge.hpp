@@ -55,6 +55,7 @@
 #include "watchdog.hpp"
 #include "claim_audio.hpp"
 #include "headless_reset.hpp"
+#include "auto_profile.hpp"
 #include <fstream>
 
 namespace ee_analyzer {
@@ -90,6 +91,15 @@ struct BridgeCallbacks {
     /** EQ profilok (a felület által kezelt JSON dokumentum) olvasása / mentése (opcionális). */
     std::function<std::string()> getPresets;
     std::function<void(const std::string&)> setPresets;
+    /**
+     * Automatikus profilváltás (auto_profile.hpp): a beállítás fájlja (auto-profile.json) olvasása / mentése, és a
+     * ténylegesen szóló kimeneti eszköz („Alapértelmezett” választásnál is a valódi eszköz; üres kulcs: nem ismert).
+     * A híd a saját szálán, bekapcsolt váltásnál kb. másodpercenként kérdezi, és kimenetváltáskor maga tölti be a
+     * hozzárendelt profilt (opcionális; nélküle csak a set_output_sink indít váltást).
+     */
+    std::function<std::string()> loadAutoProfile;
+    std::function<bool(const std::string&)> saveAutoProfile;
+    std::function<autoprofile::OutputDevice()> currentOutputDevice;
     /** A felületen választott nyelv (pl. "de"; üres: még nem választott) – a tálcamenü és a rendszerüzenetek is ezt használják. */
     std::function<std::string()> getLanguage;
     std::function<void(const std::string&)> setLanguage;
@@ -543,6 +553,7 @@ public:
         std::cout << "[WS Bridge] Élő WebSocket híd: ws://127.0.0.1:" << port_ << "\n";
         if (lineTestPort_ > 0) lineTestListener_ = openListener(INADDR_LOOPBACK, lineTestPort_);
         loadRemoteConfig();
+        if (cb_.loadAutoProfile) autoProfile_ = autoprofile::parseConfig(cb_.loadAutoProfile());
         relayManager_.setStorage(
             [this]() { return cb_.loadTargets ? cb_.loadTargets() : std::string(); },
             [this](const std::string& j) { return cb_.saveTargets ? cb_.saveTargets(j) : false; }
@@ -830,6 +841,8 @@ private:
             progressAsyncRelayConnect();
             reapAsync();
             drainOutbox();
+            hb.beat("bridge: autoProfile");
+            pollAutoProfile();
 
             // 1. Hang lehúzása a motorból (akkor is, ha nincs kliens, hogy ne torlódjon fel).
             // Körönként legfeljebb a valós időben keletkezett hang kétszerese, és legfeljebb kBridgePullBudget ideig:
@@ -2639,7 +2652,7 @@ private:
             return;
         }
         if (type == "get_auto_profile_config") {
-            sendText("{\"type\":\"auto_profile_config\"," + autoProfileConfigJson_.substr(1));
+            sendText(autoProfileConfigMessage());
             return;
         }
         if (type == "set_auto_profile_config") {
@@ -2648,17 +2661,15 @@ private:
                 return;
             }
             if (const json::Value* cfg = msg.get("config"); cfg && cfg->type == json::Value::Type::Object) {
-                std::string s = "{\"enabled\":" + std::string(cfg->get("enabled") && cfg->get("enabled")->b ? "true" : "false") + ",\"mappings\":{";
-                if (const json::Value* m = cfg->get("mappings"); m && m->type == json::Value::Type::Object) {
-                    size_t idx = 0;
-                    for (const auto& kv : m->obj) {
-                        if (idx++) s += ",";
-                        s += "\"" + media::jsonEscape(kv.first) + "\":\"" + media::jsonEscape(kv.second.stringOr("")) + "\"";
-                    }
-                }
-                s += "}}";
-                autoProfileConfigJson_ = s;
-                sendText("{\"type\":\"auto_profile_config\"," + autoProfileConfigJson_.substr(1));
+                const bool wasEnabled = autoProfile_.enabled;
+                // A meglévőre: a régi felület a "bluetooth" kategóriát és a "devices" listát nem küldi, ezek megmaradnak
+                autoprofile::mergeConfig(autoProfile_, *cfg);
+                // Bekapcsoláskor az első észlelés csak rögzíti a mostani kimenetet (nem tölt be profilt)
+                if (autoProfile_.enabled && !wasEnabled) autoSeen_ = false;
+                if (cb_.saveAutoProfile && !cb_.saveAutoProfile(autoprofile::configJson(autoProfile_)))
+                    std::cerr << "[AutoProfile] Figyelem: az auto-profile.json nem írható.\n";
+                // Minden felület (és a telefon) ugyanazt lássa
+                broadcast(autoProfileConfigMessage());
             }
             return;
         }
@@ -2843,8 +2854,11 @@ private:
         if (type == "set_output_sink") {
             const std::string s = val ? val->stringOr("") : msg.get("sink") ? msg.get("sink")->stringOr("") : "";
             if (!s.empty() && cb_.setOutputSink) {
+                // A váltás előtti kimenet rögzítése (ha bekapcsolás óta még nem volt észlelés), hogy a mostani váltás
+                // már profilt töltsön
+                if (autoProfile_.enabled && !autoSeen_) observeOutput(currentOutput(""), false);
                 cb_.setOutputSink(s);
-                checkAutoProfileSwitch(s);
+                observeOutput(currentOutput(s), true);
             }
             return;
         }
@@ -3772,7 +3786,11 @@ private:
     net::socket_t lineTestListener_ = net::kInvalidSocket;
 
     // Szobamérés és automatikus profilkezelés (E, H feladat)
-    std::string autoProfileConfigJson_{ "{\"enabled\":false,\"mappings\":{}}" };
+    // Automatikus profilváltás (auto_profile.hpp): a beállítás, a legutóbb észlelt kimenet és a figyelés üteme
+    autoprofile::Config autoProfile_;
+    std::string autoLastKey_;
+    bool autoSeen_ = false;
+    clock::time_point autoLastPoll_{};
     aqulify::room::MeasureConfig lastMeasureConfig_{};
     std::mutex outboxMu_;
     std::vector<std::string> outbox_;
@@ -4107,35 +4125,85 @@ private:
         else sendText("{\"type\":\"audio_devices\",\"inputs\":[],\"available\":false}");
     }
 
-    void checkAutoProfileSwitch(const std::string& sinkName) {
-        if (autoProfileConfigJson_.find("\"enabled\":true") == std::string::npos) return;
-        std::string sinkLower = sinkName;
-        std::transform(sinkLower.begin(), sinkLower.end(), sinkLower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        std::string matchedPreset = "";
-
-        if (sinkLower.find("headphone") != std::string::npos || sinkLower.find("fejhallgato") != std::string::npos) {
-            matchedPreset = findAutoProfile("headphones");
-        } else if (sinkLower.find("dac") != std::string::npos || sinkLower.find("usb") != std::string::npos) {
-            matchedPreset = findAutoProfile("usb_dac");
-        } else {
-            matchedPreset = findAutoProfile("speakers");
-        }
-
-        if (!matchedPreset.empty()) {
-            std::cout << "[AutoProfile] Eszközváltás észlelve (" << sinkName << ") -> profil betöltése: " << matchedPreset << "\n";
-            sendText("{\"type\":\"auto_profile_switched\",\"sink\":\"" + media::jsonEscape(sinkName) +
-                     "\",\"profile\":\"" + media::jsonEscape(matchedPreset) + "\"}");
-        }
+    std::string autoProfileConfigMessage() const {
+        return "{\"type\":\"auto_profile_config\"," + autoprofile::configJson(autoProfile_).substr(1);
     }
 
-    std::string findAutoProfile(const std::string& key) {
-        std::string search = "\"" + key + "\":\"";
-        size_t pos = autoProfileConfigJson_.find(search);
-        if (pos == std::string::npos) return "";
-        size_t start = pos + search.size();
-        size_t end = autoProfileConfigJson_.find("\"", start);
-        if (end == std::string::npos) return "";
-        return autoProfileConfigJson_.substr(start, end - start);
+    /** A ténylegesen szóló kimenet; a platform nélkül (pl. teszt) a kért nyelő neve. */
+    autoprofile::OutputDevice currentOutput(const std::string& requested) {
+        if (cb_.currentOutputDevice) return cb_.currentOutputDevice();
+        autoprofile::OutputDevice d;
+        d.key = requested;
+        return d;
+    }
+
+    /** Bekapcsolt váltásnál kb. másodpercenként: automatikus kimenetváltás (eszköz kihúzása / visszatérése, a rendszer
+     *  alapértelmezettjének váltása) is profilt tölt, akkor is, ha nincs nyitott felület. */
+    void pollAutoProfile() {
+        if (!autoProfile_.enabled || !cb_.currentOutputDevice) return;
+        const auto now = clock::now();
+        if (now - autoLastPoll_ < std::chrono::milliseconds(1000)) return;
+        autoLastPoll_ = now;
+        observeOutput(cb_.currentOutputDevice(), false);
+    }
+
+    /**
+     * Egy kimenet-észlelés: ha a kimenet más, mint a legutóbbi, és van hozzárendelt profil, a motor maga tölti be.
+     * A bekapcsolás (vagy az indulás) utáni első észlelés csak rögzít. manual: a felület kérte (set_output_sink).
+     */
+    void observeOutput(const autoprofile::OutputDevice& dev, bool manual) {
+        if (dev.key.empty()) return;
+        if (!autoSeen_) {
+            autoSeen_ = true;
+            autoLastKey_ = dev.key;
+            if (!manual) return;
+        } else if (dev.key == autoLastKey_) {
+            return;
+        }
+        autoLastKey_ = dev.key;
+        if (!autoProfile_.enabled) return;
+        // Mérés közben a lánc nem változhat (a mérés a saját állapotát állítja vissza a végén)
+        if (measure_ && measure_->busy()) return;
+        const autoprofile::Choice c = autoprofile::chooseProfile(autoProfile_, dev);
+        if (c.profile.empty()) return;
+        applyAutoProfile(c.profile, dev, c.via);
+    }
+
+    /**
+     * A profil betöltése a motorban (a felület nélkül): paraméterek, IR-profilnál az IR, a profil-dokumentum aktív
+     * neve; utána minden kliens megkapja az új állapotot ("sync", a profilokkal), és az auto_profile_switched értesítést.
+     * A felület az értesítésre már nem tölt be újra, ha nála is ez az aktív profil (a "sync" után így van).
+     */
+    bool applyAutoProfile(const std::string& name, const autoprofile::OutputDevice& dev, const std::string& via) {
+        if (!cb_.getPresets || !cb_.getParams || !cb_.setParams) return false;
+        const std::string doc = cb_.getPresets();
+        json::Value root;
+        if (doc.empty() || !json::parse(doc, root) || root.type != json::Value::Type::Object) return false;
+        const json::Value* presets = root.get("presets");
+        const json::Value* entry = presets ? presets->get(name) : nullptr;
+        if (!entry || entry->type != json::Value::Type::Object) {
+            std::cout << "[AutoProfile] A hozzárendelt profil nem létezik: " << name << " (kimenet: " << dev.key << ")\n";
+            return false;
+        }
+        ParamData p = cb_.getParams();
+        const ParamData before = p;
+        std::string irId;
+        if (!autoprofile::applyPreset(*entry, p, irId)) return false;
+        p.set(kFlagInitialized, true);
+        sanitizeParams(p);
+        if (std::memcmp(&p, &before, sizeof(ParamData)) != 0) cb_.setParams(p);
+        if (!irId.empty() && !selectLibraryIr(irId, 0))
+            std::cout << "[AutoProfile] Az IR-profil fájlja nem található: " << irId << "\n";
+        if (cb_.setPresets) {
+            const std::string next = autoprofile::withActive(doc, name);
+            if (!next.empty() && next.size() <= kBridgeMaxPresetBytes) cb_.setPresets(next);
+        }
+        std::cout << "[AutoProfile] Kimenetváltás (" << (dev.desc.empty() ? dev.key : dev.desc) << ", " << via
+                  << ") -> profil betöltve: " << name << "\n";
+        broadcast(buildStateMessage("sync", true));
+        broadcast("{\"type\":\"auto_profile_switched\",\"sink\":\"" + media::jsonEscape(dev.key) +
+                  "\",\"profile\":\"" + media::jsonEscape(name) + "\"}");
+        return true;
     }
 };
 

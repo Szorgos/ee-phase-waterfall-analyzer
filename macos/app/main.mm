@@ -228,6 +228,7 @@ struct Core {
     std::mutex outputMutex;
     std::string selectedOutput;   // UID, vagy üres: a rendszer alapértelmezettje
     std::string sinksJson = "[]", currentSink = "default", currentSinkKind = "";
+    autoprofile::OutputDevice currentOutputDev;   // a ténylegesen szóló eszköz (automatikus profilváltás)
     std::chrono::steady_clock::time_point lastSinkQuery{};
 
     uint64_t readPos = 0;
@@ -328,10 +329,26 @@ struct Core {
             const bool match = useDefault ? d.isDefault : (d.uid == selected);
             if (match) { sinkKind = d.kind; break; }
         }
+        // Automatikus profilváltás: a ténylegesen szóló eszköz (alapértelmezett módban az, amin a motor szól; ha az
+        // nem azonosítható, a rendszer alapértelmezettje)
+        autoprofile::OutputDevice eff;
+        auto take = [&](const auto& d) { eff.key = d.uid; eff.desc = d.name; eff.kind = d.kind; };
+        if (!useDefault) {
+            for (const auto& d : devices)
+                if (d.uid == selected) { take(d); break; }
+        } else {
+            const std::string active = engine.activeOutputName();
+            for (const auto& d : devices)
+                if (!active.empty() && d.name == active) { take(d); break; }
+            if (eff.key.empty())
+                for (const auto& d : devices)
+                    if (d.isDefault) { take(d); break; }
+        }
         std::lock_guard<std::mutex> lk(outputMutex);
         sinksJson = json;
         currentSink = useDefault ? "default" : selected;
         currentSinkKind = sinkKind;
+        currentOutputDev = eff;
         lastSinkQuery = std::chrono::steady_clock::now();
     }
 
@@ -669,6 +686,20 @@ struct Core {
     };
     cb.bassHarmonics = [c]() { return c->engine.chain.bassHarmonicsDb(); };
     cb.setOutputSink = [c](const std::string& target) { c->setOutput(target); };
+    // Automatikus profilváltás: a beállítás fájlja és a ténylegesen szóló eszköz (a rendszer kimenetének váltása,
+    // az eszköz eltűnése is). A híd szála hívja; legfeljebb 1 s-os gyorsítótár.
+    cb.loadAutoProfile = [] { return linux_store::loadAutoProfile(); };
+    cb.saveAutoProfile = [](const std::string& doc) { return linux_store::saveAutoProfile(doc); };
+    cb.currentOutputDevice = [c]() {
+        bool stale = false;
+        {
+            std::lock_guard<std::mutex> lk(c->outputMutex);
+            stale = std::chrono::steady_clock::now() - c->lastSinkQuery > std::chrono::seconds(1);
+        }
+        if (stale) c->refreshSinks();
+        std::lock_guard<std::mutex> lk(c->outputMutex);
+        return c->currentOutputDev;
+    };
     cb.statusFields = [c]() { return c->statusFields() + c->updater.statusJson(); };
     cb.updateInstall = [c](const std::string& version, std::string& error) { return c->updater.start(version, error); };
     cb.setIr = [c](IrData&& ir) {

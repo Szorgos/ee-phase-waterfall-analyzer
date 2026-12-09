@@ -605,17 +605,25 @@ export interface AutoProfileMappings {
   headphones: string;
   speakers: string;
   usb_dac: string;
+  /** BT-EQ A2 (2026-12-09): negyedik kategória; a régi motor figyelmen kívül hagyja. */
+  bluetooth: string;
 }
 
 export interface AutoProfileConfig {
   enabled: boolean;
   mappings: AutoProfileMappings;
+  /**
+   * BT-EQ A2: eszközre szóló profil, a nyelő azonosítója (outputSinks[].name) → profilnév; erősebb a kategóriánál.
+   * Windowson a leírás (név) is kulcs lehet, mert a BT-végpont azonosítója újrapárosításkor megváltozhat.
+   */
+  devices: Record<string, string>;
 }
 
 export interface AutoProfileConfigMessage {
   type: "auto_profile_config";
   enabled: boolean;
-  mappings: AutoProfileMappings;
+  mappings: Partial<AutoProfileMappings>;
+  devices?: Record<string, string>;
 }
 
 export interface AutoProfileSwitchedMessage {

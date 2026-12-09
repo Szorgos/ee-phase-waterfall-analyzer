@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "audio_options.hpp"
+#include "auto_profile.hpp"
 #include "live_upsample_bridge.hpp"
 #include "wasapi_loopback.hpp"
 
@@ -108,6 +109,33 @@ inline std::string outputSinksJson(const std::vector<WasapiEndpointInfo>& device
     j += "]";
     currentSink = useDefault ? std::string(kDefaultOutputSink) : selectedUtf8;
     return j;
+}
+
+/**
+ * A ténylegesen szóló kimeneti eszköz az automatikus profilváltáshoz (auto_profile.hpp): a választott, ha csatlakoztatva
+ * van; különben a Windows alapértelmezettje, ha valódi eszköz; különben (a híd a kábelre állította az alapértelmezettet)
+ * a híd megjegyzett valódi DAC-ja. Kulcs: a végpont azonosítója, leírás: a neve (újrapárosítás után az azonosító
+ * változhat, a név a tartalék kulcs). Üres kulcs: nincs ismert eszköz.
+ */
+inline autoprofile::OutputDevice effectiveOutputDevice(const std::vector<WasapiEndpointInfo>& devices,
+                                                       const std::string& selectedUtf8, const std::wstring& bridgeRealId) {
+    autoprofile::OutputDevice out;
+    auto take = [&](const WasapiEndpointInfo& d) {
+        out.key = d.idUtf8;
+        out.desc = d.name;
+        out.kind = d.isBluetooth ? "bluetooth" : "";
+    };
+    const OutputChoice c = resolveOutputChoice(devices, selectedUtf8);
+    if (!c.id.empty()) {
+        for (const auto& d : devices)
+            if (d.id == c.id) { take(d); return out; }
+    }
+    for (const auto& d : devices)
+        if (d.isDefault && selectableOutput(d)) { take(d); return out; }
+    if (!bridgeRealId.empty())
+        for (const auto& d : devices)
+            if (d.id == bridgeRealId && selectableOutput(d)) { take(d); return out; }
+    return out;
 }
 
 /** A mentett választás (output_device.txt): első sor az azonosító, második a név (a naplóhoz). */

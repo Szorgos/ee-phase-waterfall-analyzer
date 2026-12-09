@@ -1057,12 +1057,15 @@ int main(int argc, char** argv) {
     std::mutex sinkMutex;
     std::string sinksJson = "[]", currentSink = win::kDefaultOutputSink;
     bool currentSinkIsBt = false;   // az aktív kimenet Bluetooth-végpont-e (bitpontosság-jelzőhöz)
+    autoprofile::OutputDevice currentOutputDev;   // a ténylegesen szóló eszköz (automatikus profilváltás)
     std::chrono::steady_clock::time_point lastSinkQuery{};
     auto refreshOutputSinks = [&]() {
         const auto devices = win::WasapiLoopback::listRenderEndpoints();
         outputSel.resolve(devices);   // naplózza, ha a választott eszközt kihúzták / visszadugták
         std::string cur;
         const std::string j = win::outputSinksJson(devices, outputSel.id(), winLiveBridge.playerDeviceId(), cur);
+        const autoprofile::OutputDevice effDev =
+            win::effectiveOutputDevice(devices, outputSel.id(), winLiveBridge.playerDeviceId());
         // Az aktív végpont BT-besorolása: "default" esetén az isDefault eszközt nézzük
         bool isBt = false;
         const bool useDefault = (cur == win::kDefaultOutputSink);
@@ -1073,6 +1076,7 @@ int main(int argc, char** argv) {
         sinksJson = j;
         currentSink = cur;
         currentSinkIsBt = isBt;
+        currentOutputDev = effDev;
         lastSinkQuery = std::chrono::steady_clock::now();
     };
     auto outputSinkFields = [&]() -> std::string {
@@ -1088,6 +1092,20 @@ int main(int argc, char** argv) {
     auto isCurrentOutputBt = [&]() -> bool {
         std::lock_guard<std::mutex> lk(sinkMutex);
         return currentSinkIsBt;
+    };
+    // Automatikus profilváltás: a beállítás fájlja és a ténylegesen szóló eszköz (a Windows alapértelmezettjének
+    // váltása, az eszköz kihúzása / visszadugása is). A híd szála hívja; legfeljebb 1 s-os gyorsítótár.
+    cb.loadAutoProfile = [] { return readSmallFile(userFilePath(L"auto-profile.json", false), 256 * 1024); };
+    cb.saveAutoProfile = [](const std::string& doc) { return writeFileAtomic(userFilePath(L"auto-profile.json", true), doc); };
+    cb.currentOutputDevice = [&]() {
+        bool stale = false;
+        {
+            std::lock_guard<std::mutex> lk(sinkMutex);
+            stale = std::chrono::steady_clock::now() - lastSinkQuery > std::chrono::seconds(1);
+        }
+        if (stale) refreshOutputSinks();
+        std::lock_guard<std::mutex> lk(sinkMutex);
+        return currentOutputDev;
     };
     cb.setOutputSink = [&](const std::string& target) {
         const std::string id = target == win::kDefaultOutputSink ? std::string() : target;

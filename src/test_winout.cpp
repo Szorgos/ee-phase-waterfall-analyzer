@@ -1122,6 +1122,56 @@ int main() {
         }
     }
 
+    std::printf("\n[21] effectiveOutputDevice: a ténylegesen szóló eszköz az automatikus profilváltáshoz (BT-EQ A2)\n");
+    {
+        using win::WasapiEndpointInfo;
+        WasapiEndpointInfo spk;
+        spk.id = L"{spk-id}"; spk.idUtf8 = "{spk-id}"; spk.name = "Hangszórók (HD Audio)";
+        WasapiEndpointInfo bt;
+        bt.id = L"{bt-id}"; bt.idUtf8 = "{bt-id}"; bt.name = "BT Headphones"; bt.isBluetooth = true;
+        WasapiEndpointInfo cable;
+        cable.id = L"{cable-id}"; cable.idUtf8 = "{cable-id}"; cable.name = "CABLE Input (VB-Audio Virtual Cable)";
+        cable.isVirtual = true;
+
+        // Választott, csatlakoztatott BT-eszköz: az a kulcs, a fajta bluetooth.
+        {
+            const std::vector<WasapiEndpointInfo> devs = {spk, bt};
+            const auto d = win::effectiveOutputDevice(devs, "{bt-id}", L"");
+            CHECK(d.key == "{bt-id}" && d.desc == "BT Headphones" && d.kind == "bluetooth",
+                  "[21] választott BT-végpont → kulcs, név, kind=bluetooth");
+            CHECK(std::string(autoprofile::categoryOf(d)) == "bluetooth", "[21] kategória: bluetooth");
+        }
+        // Alapértelmezett mód: a Windows alapértelmezettje (valódi eszköz).
+        {
+            WasapiEndpointInfo s = spk; s.isDefault = true;
+            const std::vector<WasapiEndpointInfo> devs = {s, bt};
+            const auto d = win::effectiveOutputDevice(devs, "", L"");
+            CHECK(d.key == "{spk-id}" && d.kind.empty(), "[21] alapértelmezett mód → a Windows alapértelmezettje");
+            CHECK(std::string(autoprofile::categoryOf(d)) == "speakers", "[21] kategória: speakers");
+        }
+        // A választott eszköz nincs csatlakoztatva: az alapértelmezettre esik vissza.
+        {
+            WasapiEndpointInfo b = bt; b.isDefault = true;
+            const std::vector<WasapiEndpointInfo> devs = {spk, b};
+            const auto d = win::effectiveOutputDevice(devs, "{eltunt-id}", L"");
+            CHECK(d.key == "{bt-id}", "[21] hiányzó választás → az alapértelmezett (BT) eszköz");
+        }
+        // A híd a kábelre állította az alapértelmezettet: a megjegyzett valódi DAC számít.
+        {
+            WasapiEndpointInfo c = cable; c.isDefault = true;
+            const std::vector<WasapiEndpointInfo> devs = {spk, bt, c};
+            const auto d = win::effectiveOutputDevice(devs, "default", L"{bt-id}");
+            CHECK(d.key == "{bt-id}" && d.kind == "bluetooth", "[21] kábel alapértelmezett → a híd valódi DAC-ja");
+        }
+        // Nincs ismert valódi eszköz: üres kulcs (a profilváltó nem vált).
+        {
+            WasapiEndpointInfo c = cable; c.isDefault = true;
+            const std::vector<WasapiEndpointInfo> devs = {c};
+            const auto d = win::effectiveOutputDevice(devs, "", L"{cable-id}");
+            CHECK(d.key.empty(), "[21] csak virtuális kábel → üres kulcs");
+        }
+    }
+
     std::printf("\n%s (%d hiba, %d rendben)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail, g_ok);
     return g_fail ? 1 : 0;
 }

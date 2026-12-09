@@ -3,12 +3,14 @@ import { Popover } from "@base-ui/react/popover";
 import {
   Activity,
   Download,
+  Link,
   MoreHorizontal,
   Pencil,
   Save,
   Search,
   Sliders,
   Trash2,
+  Unlink,
   Waves,
   X,
 } from "lucide-react";
@@ -19,6 +21,8 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
+import { useToolsStore } from "@/store/toolsStore";
+import { assignedDeviceProfile, effectiveOutputSink } from "@/utils/sinkUtils";
 
 /**
  * A Hangzás munkaterület felső eszközsora (F-026, F-027, F-028 + színpad nézetváltó).
@@ -51,6 +55,12 @@ export function ProfileToolbar() {
   const stageMode = useDspStore((s) => s.stageMode);
   const setStageMode = useDspStore((s) => s.setStageMode);
 
+  const currentSink = useDspStore((s) => s.currentSink);
+  const outputSinks = useDspStore((s) => s.outputSinks);
+  const autoProfile = useToolsStore((s) => s.autoProfile);
+  const assignProfileToDevice = useToolsStore((s) => s.assignProfileToDevice);
+  const showToast = useSystemStore((s) => s.showToast);
+
   const [menuOpen, setMenuOpen] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
@@ -64,6 +74,26 @@ export function ProfileToolbar() {
     Boolean(multiout?.enabled) &&
     multiout?.mode === "zones" &&
     (multiout.outputs?.length ?? 0) > 1;
+
+  // „Ehhez az eszközhöz”: a ténylegesen szóló kimenet (az „Alapértelmezett” választásnál is a valódi eszköz)
+  const deviceSink = effectiveOutputSink(currentSink, outputSinks);
+  const deviceLabel = deviceSink ? deviceSink.desc || deviceSink.label || deviceSink.name : "";
+  const assignedProfile = deviceSink ? assignedDeviceProfile(autoProfile.devices, deviceSink) : "";
+  const assignedHere = Boolean(activePreset) && assignedProfile === activePreset;
+  // A motor a fő láncra tölt be: zóna szerkesztése közben nem rendelhető hozzá
+  const canAssign = !offline && Boolean(deviceSink) && Boolean(activePreset) && editZone === 0;
+
+  const handleAssignDevice = () => {
+    setMenuOpen(false);
+    if (!deviceSink || !activePreset) return;
+    if (assignedHere) {
+      assignProfileToDevice(deviceSink, "");
+      showToast(t("preset.deviceUnassigned", { device: deviceLabel }), "info");
+    } else {
+      assignProfileToDevice(deviceSink, activePreset);
+      showToast(t("preset.deviceAssigned", { name: activePreset, device: deviceLabel }), "ok");
+    }
+  };
 
   const handleExportApo = () => {
     const txt = buildApoExportText({ preamp, bands, bandsR, eqSplit });
@@ -146,6 +176,31 @@ export function ProfileToolbar() {
                 >
                   <Trash2 size={13} aria-hidden="true" />
                   <span>{t("preset.delete")}</span>
+                </button>
+                {/* „Ehhez az eszközhöz” (BT-EQ A2): az aktív profil a ténylegesen szóló kimenethez; a motor tölti be */}
+                <button
+                  type="button"
+                  className="aq-btn aq-btn-ghost justify-start w-full"
+                  disabled={!canAssign}
+                  aria-disabled={!canAssign || undefined}
+                  title={
+                    !deviceSink
+                      ? t("preset.deviceAssignNoSink")
+                      : activePreset
+                        ? t("preset.deviceAssignTitle", { name: activePreset })
+                        : undefined
+                  }
+                  onClick={handleAssignDevice}
+                  data-testid="btn-preset-device"
+                >
+                  {assignedHere ? <Unlink size={13} aria-hidden="true" /> : <Link size={13} aria-hidden="true" />}
+                  <span className="truncate">
+                    {!deviceSink
+                      ? t("preset.deviceAssignPlain")
+                      : assignedHere
+                        ? t("preset.deviceUnassign", { device: deviceLabel })
+                        : t("preset.deviceAssign", { device: deviceLabel })}
+                  </span>
                 </button>
                 <div className="my-1 border-t border-border" />
                 <button
