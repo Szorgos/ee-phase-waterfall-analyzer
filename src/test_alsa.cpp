@@ -416,21 +416,36 @@ int main() {
               opened ? alsaDop->describe().c_str() : dopErr.c_str());
         CHECK(p.dopDsdRate() == kDsdRate, "DoP DSD-ráta egyezik (%u Hz)", p.dopDsdRate());
 
-        const size_t lead = static_cast<size_t>(p.leadInFrames());
-        CHECK(lead > 0 && (lead % 2) == 0, "DoP indítási csend: %zu keret (páros keretszám)", lead);
-
-        const bool gotEnough = waitUntil([&] {
+        // Az indítási csend hossza új megnyitáskor (a kimenet állt): kRateSettleMs a DoP-keretrátán, páros keretszámra
+        // kerekítve. A p.leadInFrames() visszaszámláló (a dekóder a csend kiírásával csökkenti): terhelt gépen a
+        // megnyitás után olvasva már 0 lehet, ezért a teszt a kimenetre ténylegesen kiírt kereteken számolja meg a csendet,
+        // miután megvárta, hogy a csend és utána adat is megérkezzen.
+        const size_t want = static_cast<size_t>((static_cast<uint64_t>(p.streamRate()) * FilePlayer::kRateSettleMs / 1000) &
+                                                ~uint64_t(1));
+        const bool gotEnough = want > 0 && waitUntil([&] {
             std::lock_guard<std::mutex> lk(dopGotMutex);
-            return dopGot.size() >= (lead + 512) * 2;
-        });
-        CHECK(gotEnough, "DoP keretek megérkeztek a kimenetre");
+            return dopGot.size() >= (want + 512) * 2;
+        }, 15000);
+        CHECK(gotEnough, "DoP keretek megérkeztek a kimenetre (a várt %zu keretnyi csend + 512 keret)", want);
 
         std::vector<int32_t> samples;
         {
             std::lock_guard<std::mutex> lk(dopGotMutex);
             samples = dopGot;
         }
-        bool leadSilenceOk = samples.size() >= lead * 2;
+        // a hangfolyam elején álló csendkeretek (csomagolt 0xAA, váltakozó jelölővel) száma
+        size_t lead = 0;
+        while ((lead + 1) * 2 <= samples.size()) {
+            const uint8_t m = (lead % 2 == 0) ? 0x05u : 0xFAu;
+            const int32_t w = dsd::packDopSample(dsd::kDsdSilenceByte, dsd::kDsdSilenceByte, m);
+            if (samples[lead * 2] != w || samples[lead * 2 + 1] != w) break;
+            ++lead;
+        }
+        CHECK(lead == want && lead > 0 && (lead % 2) == 0,
+              "DoP indítási csend: %zu keret a kimeneten (várt %zu = %u ms a %u Hz-es DoP-rátán, páros keretszám)", lead, want,
+              FilePlayer::kRateSettleMs, p.streamRate());
+
+        bool leadSilenceOk = lead > 0 && samples.size() >= lead * 2;
         bool nonZeroSilence = true;
         for (size_t f = 0; leadSilenceOk && f < lead; ++f) {
             const uint8_t wantMarker = (f % 2 == 0) ? 0x05u : 0xFAu;
