@@ -45,12 +45,40 @@ static int g_fail = 0;
 
 static const std::string kData = std::getenv("AQ_TEST_DATA_DIR") ? std::getenv("AQ_TEST_DATA_DIR") : AQ_TEST_DATA_DIR;
 
+/** UTF-8 útvonal (a renderer a DIDL címéből nevezi el a fájlt, pl. „Szám a.flac”; Windowson a sima fs::path(std::string)
+ *  az ANSI-kódlapként értené, és más fájlt keresne). */
+static fs::path u8(const std::string& p) {
+#if defined(__cpp_char8_t)
+    return fs::path(std::u8string(reinterpret_cast<const char8_t*>(p.data()), p.size()));
+#else
+    return fs::u8path(p);
+#endif
+}
 static std::string readFile(const std::string& p) {
-    std::ifstream f(fs::path(p), std::ios::binary);
+    std::ifstream f(u8(p), std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
+/** A fájl bájtra azonos-e a várttal; ha nem, why: a két méret és az első eltérő bájt helye (üres / csonka / eltérő). */
+static bool sameFile(const std::string& path, const std::string& want, std::string* why) {
+    std::ifstream f(u8(path), std::ios::binary);
+    if (path.empty() || !f) {
+        if (why) *why = path.empty() ? "nincs megnyitott fájl" : "a fájl nem nyitható meg: " + path;
+        return false;
+    }
+    const std::string got((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (got == want) return true;
+    if (why) {
+        size_t i = 0;
+        while (i < got.size() && i < want.size() && got[i] == want[i]) ++i;
+        const char* kind = got.empty() ? "üres" : (i == got.size() ? "csonka" : (i == want.size() ? "hosszabb" : "eltérő tartalom"));
+        char b[200];
+        std::snprintf(b, sizeof(b), "%s: kapott %zu bájt, várt %zu bájt, első eltérés a(z) %zu. bájtnál", kind, got.size(), want.size(), i);
+        *why = b;
+    }
+    return false;
+}
 static bool writeFile(const std::string& p, const std::string& d) {
-    std::ofstream f(fs::path(p), std::ios::binary);
+    std::ofstream f(u8(p), std::ios::binary);
     f.write(d.data(), static_cast<std::streamsize>(d.size()));
     return static_cast<bool>(f);
 }
@@ -63,6 +91,14 @@ static bool waitFor(const std::function<bool()>& f, int ms) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     return f();
+}
+/** Bájtra egyezésre vár (a renderer a fájlt a háttérben tölti le; a tartalmat utólag olvassuk, mint a test_upnp_cp);
+ *  bő határ, terhelt gépen is. why: "bájtra egyezik", vagy az utolsó eltérés leírása. */
+static bool waitSame(const std::function<std::string()>& pathOf, const std::string& want, std::string& why) {
+    std::string w;
+    const bool ok = waitFor([&] { return sameFile(pathOf(), want, &w); }, 20000);
+    why = ok ? "bájtra egyezik" : w;
+    return ok;
 }
 
 // ------------------------------------------------------------------------------------------------ hamisítványok
@@ -85,17 +121,16 @@ class FakePlayer final : public PlayerPort {
 public:
     mutable std::mutex m;
     std::string openedPath;
-    std::vector<std::string> opened;   // a megnyitott fájlok tartalma, sorban
+    std::vector<std::string> opened;   // a megnyitott fájlok útvonala, sorban (a tartalmat a teszt utólag olvassa)
     uint64_t token = 0;
     St st = St::Idle;
     double pos = 0, dur = 0, lastSeek = -1;
     int vol = 50, mute = 0, drops = 0;
 
     bool openFile(const std::string& path, uint64_t t, std::string&) override {
-        const std::string body = readFile(path);
         std::lock_guard<std::mutex> lk(m);
         openedPath = path; token = t; st = St::Playing; pos = 0; dur = 600.0;
-        opened.push_back(body);
+        opened.push_back(path);
         return true;
     }
     bool openLive(const std::string&, const radio::NetOptions&, const std::string&, uint64_t t, std::string&,
@@ -117,7 +152,7 @@ public:
     bool getVolume(int& p, bool& mu) const override { std::lock_guard<std::mutex> lk(m); p = vol; mu = mute != 0; return true; }
 
     size_t openedCount() const { std::lock_guard<std::mutex> lk(m); return opened.size(); }
-    std::string lastOpened() const { std::lock_guard<std::mutex> lk(m); return opened.empty() ? std::string() : opened.back(); }
+    std::string lastOpenedPath() const { std::lock_guard<std::mutex> lk(m); return opened.empty() ? std::string() : opened.back(); }
 };
 
 // ------------------------------------------------------------------------------------------------ tiszta részek
@@ -285,8 +320,10 @@ static void testSelfControl(const Iface& ifc, bool require) {
 
     // a sor a streameren
     CHECK(rig.queue.play(rig.items({ "a", "b", "c" }), 0), "sor lejátszása (a, b, c)");
-    CHECK(waitFor([&] { return fp.openedCount() >= 1; }, 15000) && fp.lastOpened() == bodies["a"],
-          "a renderer a médiakiszolgálóról töltötte le az első tételt, bájtra egyezik");
+    const auto lastPath = [&] { return fp.lastOpenedPath(); };
+    std::string why;
+    CHECK(waitFor([&] { return fp.openedCount() >= 1; }, 15000) && waitSame(lastPath, bodies["a"], why),
+          "a renderer a médiakiszolgálóról töltötte le az első tételt (%s)", why.c_str());
     CHECK(waitFor([&] { return svc.status() == "playing"; }, 10000), "állapot: playing");
     CHECK(svc.mediaServer().stats().audio >= 1, "a médiakiszolgáló hangfájlt szolgált ki (%llu)",
           static_cast<unsigned long long>(svc.mediaServer().stats().audio));
@@ -304,8 +341,9 @@ static void testSelfControl(const Iface& ifc, bool require) {
     uint64_t firstToken = fp.currentToken();
     std::string np;
     uint64_t nt = 0;
-    CHECK(waitFor([&] { return rend.nextFor(firstToken, np, nt); }, 15000) && readFile(np) == bodies["b"],
-          "SetNextAVTransportURI: a renderer előre letöltötte a következőt (b)");
+    why = "a renderer nem adta át a következőt";
+    CHECK(waitFor([&] { return rend.nextFor(firstToken, np, nt); }, 15000) && waitSame([&] { return np; }, bodies["b"], why),
+          "SetNextAVTransportURI: a renderer előre letöltötte a következőt (b: %s)", why.c_str());
     {
         std::lock_guard<std::mutex> lk(fp.m);
         fp.token = nt;   // a lejátszó szünetmentesen átlépett
@@ -327,7 +365,9 @@ static void testSelfControl(const Iface& ifc, bool require) {
     CHECK(svc.setVolume(-1, 1) && waitFor([&] { std::lock_guard<std::mutex> lk(fp.m); return fp.mute == 1; }, 5000), "némítás");
     svc.setVolume(-1, 0);
     CHECK(svc.mediaCommand("next", 0), "\"media\" next: a sor lép");
-    CHECK(waitFor([&] { return fp.lastOpened() == bodies["c"] && rig.queue.currentIndex() == 2; }, 15000), "következő: c a streameren, index 2");
+    why = "a sor indexe nem lett 2";
+    CHECK(waitFor([&] { return rig.queue.currentIndex() == 2; }, 15000) && waitSame(lastPath, bodies["c"], why),
+          "következő: c a streameren, index 2 (%s)", why.c_str());
 
     // átvétel: másik vezérlő küld zenét
     std::unique_ptr<cp::RendererClient> other;
@@ -346,8 +386,9 @@ static void testSelfControl(const Iface& ifc, bool require) {
         CHECK(other->getMediaInfo(m2).ok() && m2.currentUri == t.url, "a motor nem harcol: a streamer címe 1 s múlva is az idegené");
     }
     rig.queue.command("play", 0);   // a felhasználó visszaveszi
-    CHECK(waitFor([&] { return svc.status() == "playing" && fp.lastOpened() == bodies["c"] && fp.openedCount() >= 3; }, 15000),
-          "a lejátszás gomb visszaveszi: a sor tétele újra a streameren");
+    why = "nem szól újra / nem nyitott új fájlt";
+    CHECK(waitFor([&] { return svc.status() == "playing" && fp.openedCount() >= 3; }, 15000) && waitSame(lastPath, bodies["c"], why),
+          "a lejátszás gomb visszaveszi: a sor tétele újra a streameren (c: %s)", why.c_str());
     rig.queue.command("stop", 0);
     CHECK(waitFor([&] { return fp.state() == PlayerPort::St::Idle && svc.status() == "stopped"; }, 5000), "leállítás: a renderer áll, stopped");
 
@@ -359,8 +400,9 @@ static void testSelfControl(const Iface& ifc, bool require) {
     CHECK(rig.queue.play(rig.items({ "a", "b", "c" }), 1) && waitFor([&] { return rig.local.isPlaying(); }, 5000), "helyi lejátszás (b)");
     const size_t opened0 = fp.openedCount();
     CHECK(svc.select(dev.id, "", false), "kiválasztás szólás közben");
-    CHECK(waitFor([&] { return fp.openedCount() > opened0 && fp.lastOpened() == bodies["b"]; }, 15000) && !rig.local.hasTrack(),
-          "a szóló tétel (b) a streameren folytatódik, a helyi lejátszó leállt");
+    why = "a streamer nem nyitott új fájlt";
+    CHECK(waitFor([&] { return fp.openedCount() > opened0; }, 15000) && waitSame(lastPath, bodies["b"], why) && !rig.local.hasTrack(),
+          "a szóló tétel (b) a streameren folytatódik, a helyi lejátszó leállt (%s)", why.c_str());
     CHECK(waitFor([&] { return svc.status() == "playing" && rig.queue.currentIndex() == 1; }, 10000), "playing, index 1");
 
     // a streamer eltűnik: újrapróba, majd "unreachable"
