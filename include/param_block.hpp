@@ -400,6 +400,58 @@ struct MonoRuntime {
     double latencyMs = 0.0, subLatencyMs = 0.0;  // IIR-ben és kikapcsolt résznél 0
 };
 
+// ------------------------------------------------------------------ „Legjobb minőség” (ParamData::maxQuality)
+
+/**
+ * A „Legjobb minőség” felülírása. Itt van (nem a láncban), mert a lánc mellett a WS-híd is használja: a state
+ * „felülírva” jelzése és az eq_response a hatásos beállításból számol. Az AetherChain statikus függvényei ezekre
+ * mutatnak tovább.
+ */
+namespace maxq {
+
+/** Az EQ-é az SPM: az EQ-mérés (terv-eq-melyfelbontas) szerint 44,1/48 kHz-en ez követi legpontosabban az IIR-görbét,
+ *  és a késleltetése (N minta) kisebb, mint a FIR/FFT-é (1,5·N). */
+constexpr int32_t kBestEqMode = static_cast<int32_t>(EqMode::Spm);
+constexpr int32_t kBestLoudMode = 7;           // FFT 16384 (48 kHz-es egyenérték)
+constexpr int32_t kBestLimOversampling = 22;   // True Peak / 24 bit
+constexpr int32_t kBestDitherMode = 2;         // zajformált
+
+/** Melyik mezőt írja felül a jelző (a felület „felülírva” jelzéséhez). */
+enum Override : uint32_t {
+    kOvSubsonic = 1u << 0, kOvMono = 1u << 1, kOvEq = 1u << 2, kOvLoud = 1u << 3, kOvLimiter = 1u << 4, kOvDither = 1u << 5,
+};
+
+/**
+ * A hatásos beállítás helyben: bekapcsolt jelzőnél a modulok módja a legpontosabb (mélyvágás és mono: FIR, EQ: SPM,
+ * Loudness: FFT 16384, limiter: True Peak / 24 bit, dither: zajformált, ha a kimeneti fokozat be van kapcsolva és
+ * a dither be van kapcsolva vagy a kimenet 16 bites). A modulok be/ki állapota, a szintek, a görbék és a hangerő
+ * nem változnak. Kikapcsolt jelzőnél d érintetlen. Valós idejű szálról is hívható (csak mezőírás).
+ */
+inline void apply(ParamData& d) {
+    if (d.maxQuality == 0) return;
+    d.subsonicMode = 1;
+    d.monoMode = 1;
+    d.eqMode = kBestEqMode;
+    d.loudMode = kBestLoudMode;
+    d.limOversampling = kBestLimOversampling;
+    if (d.has(kFlagOutStage) && (d.ditherMode != 0 || d.ditherBits == 16)) d.ditherMode = kBestDitherMode;
+}
+inline ParamData effective(const ParamData& d) {
+    ParamData e = d;
+    apply(e);
+    return e;
+}
+/** A jelző által ténylegesen megváltoztatott mezők (Override bitjei); kikapcsolt jelzőnél 0. */
+inline uint32_t overrides(const ParamData& d) {
+    if (d.maxQuality == 0) return 0;
+    const ParamData e = effective(d);
+    return (e.subsonicMode != d.subsonicMode ? kOvSubsonic : 0u) | (e.monoMode != d.monoMode ? kOvMono : 0u) |
+           (e.eqMode != d.eqMode ? kOvEq : 0u) | (e.loudMode != d.loudMode ? kOvLoud : 0u) |
+           (e.limOversampling != d.limOversampling ? kOvLimiter : 0u) | (e.ditherMode != d.ditherMode ? kOvDither : 0u);
+}
+
+} // namespace maxq
+
 // ------------------------------------------------------------------ régi (v2/v3) params.bin átvétele
 
 namespace legacy {

@@ -340,6 +340,8 @@ export interface EngineStatusMessage {
     dsd?: number;
     bufferSamples?: number;
     dspLatencyMs?: number;
+    /** A lánc teljes saját késleltetése (ms, a motor path.dspMs mezője; a Windows megosztott útján 0, ott nem ismert) */
+    dspMs?: number;
     totalLatencyMs?: number;
     loadPct?: number;
     peakPct?: number;
@@ -390,6 +392,8 @@ export interface EngineStateMessage {
   ab?: Partial<Record<keyof AbState, number | boolean>>;
   eqMode?: number;
   decramp?: number;
+  /** „Legjobb minőség” (csak a fő lánc state-jében; régebbi motornál hiányzik) */
+  maxQuality?: { on?: number | boolean; overrides?: string[] };
   eqSplit?: number | boolean;
   bands?: EqBandPayload[];
   bandsR?: EqBandPayload[];
@@ -789,6 +793,7 @@ export type ClientMessage =
   | { type: "get_eq_response"; seq?: number; channel?: "L" | "R" }
   | { type: "set_eq_mode"; val: number; seq?: number }
   | { type: "set_decramp"; val: number; seq?: number }
+  | { type: "set_max_quality"; val: 0 | 1; seq?: number }
   | { type: "set_eq_compare"; compare: 0 | 1 }
   | { type: "set_conv_compare"; compare: 0 | 1 }
   | { type: "set_bass_compare"; compare: 0 | 1 }

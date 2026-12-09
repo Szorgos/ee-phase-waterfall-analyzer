@@ -9,6 +9,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { sendEngineMessage } from "@/ws/session";
+import { MaxQualityNote } from "../MaxQualityCard";
 
 const MONO_SUB_OPTS = [
   { value: 0, key: "mono.subOff" },
@@ -167,6 +168,8 @@ export function MonoPanel() {
       />
 
       <p className="m-0 text-[11px] leading-relaxed text-ink-muted">{t("mono.desc")}</p>
+      <MaxQualityNote id="subsonic" />
+      <MaxQualityNote id="mono" />
 
       <div className="flex flex-col gap-2.5 border-t border-border pt-2.5">
         <ParamSelect
