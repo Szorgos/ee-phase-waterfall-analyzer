@@ -266,7 +266,7 @@ public:
     /** Élő mDNS böngészés hálózaton keresztül. */
     static DiscoveryResult browse(std::chrono::milliseconds timeout, const std::string& myMachineId = "", int myPort = 0) {
         DiscoveryResult result;
-        net::socket_t sock = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        net::socket_t sock = net::openSocket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (sock == net::kInvalidSocket) return result;
 
         int reuse = 1;

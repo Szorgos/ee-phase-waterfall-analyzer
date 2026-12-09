@@ -781,7 +781,7 @@ private:
 
     // ------------------------------------------------------------------ hálózat
     static net::socket_t openListener(uint32_t hostAddr, int port) {
-        net::socket_t s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        net::socket_t s = net::openSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (s == net::kInvalidSocket) return s;
 #ifndef _WIN32
         int opt = 1;
@@ -909,7 +909,7 @@ private:
 #else
             socklen_t len = sizeof(ca);
 #endif
-            net::socket_t s = ::accept(listener, reinterpret_cast<sockaddr*>(&ca), &len);
+            net::socket_t s = net::acceptSocket(listener, reinterpret_cast<sockaddr*>(&ca), &len);
             if (s == net::kInvalidSocket) return;
             // Külön keret a helyi és a hálózati kapcsolatoknak: a hálózatról nem lehet kiszorítani a helyi felületet
             const auto waiting = std::count_if(pending_.begin(), pending_.end(), [&](const Pending& p) { return p.remote == remote; });
@@ -958,7 +958,7 @@ private:
         for (int k = 0; k < 4; ++k) {
             net::socket_t s = bt_.acceptOne();
             if (s == net::kInvalidSocket && lineTestListener_ != net::kInvalidSocket) {
-                s = ::accept(lineTestListener_, nullptr, nullptr);
+                s = net::acceptSocket(lineTestListener_, nullptr, nullptr);
                 if (s != net::kInvalidSocket) net::setNonBlocking(s, true);
             }
             if (s == net::kInvalidSocket) return;

@@ -5,7 +5,11 @@
 # 3) nem-USB fix 48 kHz-es sink (SPA_PARAM_EnumFormat rate=48000) + 48 kHz ×2 -> filter_only 48000 Hz;
 # 4) szabad DAC (EnumFormat 1..INT_MAX kiszűrve) + 44,1 kHz ×2 -> valódi 88200 Hz, pactl nélküli kimenetváltással.
 set -u
-EPORT=${AQ_ENGINE_PORT:-47810}
+EPORT=${AQ_ENGINE_PORT:-}
+if [ -z "$EPORT" ]; then
+    echo "AQ_ENGINE_PORT nincs megadva; a telepített motor portját (47810) a próba nem használja. Adj meg saját portot (pl. AQ_ENGINE_PORT=47892)." >&2
+    exit 2
+fi
 BUILD=${1:-build}
 ENGINE="$(cd "$BUILD" && pwd)/aqulify-engine"
 HERE="$(cd "$(dirname "$0")" && pwd)"

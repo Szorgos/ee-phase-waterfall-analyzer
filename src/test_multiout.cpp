@@ -1101,11 +1101,21 @@ static void testWayEqSeed50Impl() {
                     hAna *= makeAnalyticEq(static_cast<EqBandType>(bd.type), bd.freq, bd.gainDb, bd.q, sr).eval(f, sr);
                 }
                 const double expDb = db(hAna);
-                const double measDb = db(resp(oEq.L[targetWay], f, sr));
+                const std::complex<double> hMeas = resp(oEq.L[targetWay], f, sr);
+                const double measDb = db(hMeas);
                 const double err = std::fabs(measDb - expDb);
+                // Abszolút + relatív tűrés: egy pont jó, ha a dB-eltérés <= 0,05 dB, VAGY ha a komplex eltérés
+                // abszolút értéke <= 1e-5 (-100 dB). A mérés zajpadlója állandó, kb. -111,7 dB (a feltehető ok a
+                // float32-es impulzusválasz-mérés; a motor belső biquadjai double-ek). Egy mély stopsávi pontban
+                // (pl. -72 dB) ez a padló már ~0,07 dB-t számít, ezért ott csak a relatív tűrés nem teljesíthető
+                // (AQ_CHECK_SEED=1796823952, 39-es eset, 51,79 Hz). A -100 dB-es abszolút határ 11 dB-lel a padló
+                // fölött van: a valódi eltérés ott bukik, ahol az abszolút eltérés -100 dB fölé kerül (egy 0,2 dB-es
+                // sáveltolás kb. -67 dB fölötti jelszintnél, a többi frekvencián, a hangosabb részen pedig mindig).
+                // A -90 dB-es mérhetőségi határ marad: alatta az IR-ablak csonkolása is számítana.
+                const double errAbs = std::abs(hMeas - hAna);
                 if (expDb > -90.0) {
-                    worstGlobalErr = std::max(worstGlobalErr, err);
-                    if (err > 0.05) caseOk = false;
+                    if (errAbs > 1e-5) worstGlobalErr = std::max(worstGlobalErr, err);
+                    if (err > 0.05 && errAbs > 1e-5) caseOk = false;
                 }
             }
             for (int k = 0; k < nOut; ++k) {

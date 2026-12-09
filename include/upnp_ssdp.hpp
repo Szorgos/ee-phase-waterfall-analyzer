@@ -326,7 +326,7 @@ private:
 
     void run() {
         using Clock = std::chrono::steady_clock;
-        net::socket_t s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        net::socket_t s = net::openSocket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (s == net::kInvalidSocket) { running_ = false; return; }
         int one = 1;
         setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof(one));

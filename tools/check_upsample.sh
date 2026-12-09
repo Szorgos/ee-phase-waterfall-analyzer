@@ -4,6 +4,12 @@
 #   AQ_CHECK_SEED=12345 bash tools/check_upsample.sh        (teljes futtatás)
 #   bash tools/check_upsample.sh --quick                    (gyors mód: befagyasztott/élő/mutánsok nélkül)
 set -u
+# Az élő tesztkeret kötelezően kéri a saját, elszigetelt motor portját (a 47810 a telepített motoré).
+if [ -z "${AQ_ENGINE_PORT:-}" ]; then
+    echo "AQ_ENGINE_PORT nincs megadva; a telepített motor portját (47810) a próba nem használja. Adj meg saját portot (pl. AQ_ENGINE_PORT=47892)." >&2
+    exit 2
+fi
+export AQ_ENGINE_PORT
 
 QUICK=0
 [ "${1:-}" = "--quick" ] && QUICK=1

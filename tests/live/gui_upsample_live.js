@@ -42,6 +42,7 @@ function makeSineWav(filePath, sr = 44100, freq = 1000, seconds = 6) {
 
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  await require("./gui_port")(page);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   await page.addInitScript(() => {

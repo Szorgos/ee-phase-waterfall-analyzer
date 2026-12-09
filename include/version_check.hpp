@@ -91,7 +91,11 @@ inline std::string fetchWithCurl(const std::string& url) {
     if (url.find('\'') != std::string::npos || url.rfind("https://", 0) != 0) return {};
     const std::string cmd = "curl -fsSL --proto =https --max-time 15 --max-filesize " + std::to_string(kMaxBytes) +
                             " '" + url + "' 2>/dev/null";
+#if defined(__linux__)
+    FILE* p = ::popen(cmd.c_str(), "re");   // "e": a cső motor felőli vége CLOEXEC (glibc)
+#else
     FILE* p = ::popen(cmd.c_str(), "r");
+#endif
     if (!p) return {};
     std::string out;
     char buf[4096];

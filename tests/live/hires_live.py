@@ -15,10 +15,10 @@ import json, os, random, struct, subprocess, sys, time, wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from wsclient import WS  # noqa: E402
+from wsclient import WS, aq_port  # noqa: E402
 from upsample_live import pw_graph_rate, make_sine_wav  # noqa: E402
 
-PORT = int(os.environ.get("AQ_PORT", "47810"))
+PORT = aq_port()
 WORK = os.environ.get("AQ_WORK", "/tmp")
 fails = 0
 

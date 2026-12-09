@@ -195,7 +195,13 @@ inline std::string findProgram(const std::string& prog) {
 inline std::string captureOutput(const std::vector<std::string>& argv, int timeoutMs = 3000, size_t maxBytes = 65536) {
     if (argv.empty()) return {};
     int fds[2];
+#if defined(__linux__)
+    if (pipe2(fds, O_CLOEXEC) != 0) return {};   // más szál programindítása se örökölje (a dup2 a 1/2-n törli)
+#else
     if (pipe(fds) != 0) return {};
+    fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+#endif
     std::vector<char*> av;
     for (const auto& a : argv) av.push_back(const_cast<char*>(a.c_str()));
     av.push_back(nullptr);

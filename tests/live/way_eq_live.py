@@ -7,10 +7,10 @@ import json, math, os, signal, struct, subprocess, sys, time, wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from wsclient import WS      # noqa: E402
+from wsclient import WS, aq_port  # noqa: E402
 from analyze import levels   # noqa: E402
 
-PORT = int(os.environ.get("AQ_PORT", "47810"))
+PORT = aq_port()
 WORK = os.environ.get("AQ_WORK", HERE)
 if __name__ == "__main__":
     if len(sys.argv) > 1: PORT = int(sys.argv[1])

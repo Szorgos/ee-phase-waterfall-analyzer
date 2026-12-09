@@ -26,9 +26,9 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wsclient import WS  # noqa: E402
+from wsclient import WS, aq_port  # noqa: E402
 
-PORT = int(os.environ.get("AQ_PORT", "47810"))
+PORT = aq_port()
 NAME = "Aqulify élő teszt"
 AVT = "urn:schemas-upnp-org:service:AVTransport:1"
 RCS = "urn:schemas-upnp-org:service:RenderingControl:1"

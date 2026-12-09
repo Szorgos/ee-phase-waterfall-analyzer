@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import upsample_live as ul  # noqa: E402
 
-PORT = int(os.environ.get("AQ_PORT", "47810"))
+PORT = ul.aq_port()
 WORK = os.environ.get("AQ_WORK", "/tmp")
 if len(sys.argv) > 1:
     PORT = int(sys.argv[1])

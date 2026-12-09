@@ -5,6 +5,12 @@
 #   AQ_CHECK_SEED=12345 bash tools/check_hires_b.sh     (teljes: egységtesztek, élő teszt, mutánsok)
 #   bash tools/check_hires_b.sh --quick                  (élő teszt és mutánsok nélkül)
 set -u
+# Az élő tesztkeret kötelezően kéri a saját, elszigetelt motor portját (a 47810 a telepített motoré).
+if [ -z "${AQ_ENGINE_PORT:-}" ]; then
+    echo "AQ_ENGINE_PORT nincs megadva; a telepített motor portját (47810) a próba nem használja. Adj meg saját portot (pl. AQ_ENGINE_PORT=47892)." >&2
+    exit 2
+fi
+export AQ_ENGINE_PORT
 QUICK=0
 [ "${1:-}" = "--quick" ] && QUICK=1
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
