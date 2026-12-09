@@ -1056,15 +1056,23 @@ int main(int argc, char** argv) {
     // A felület kimenetválasztója (outputSinks + currentSink, mint Linuxon és macOS-en): legfeljebb 2 s-onként listázzuk
     std::mutex sinkMutex;
     std::string sinksJson = "[]", currentSink = win::kDefaultOutputSink;
+    bool currentSinkIsBt = false;   // az aktív kimenet Bluetooth-végpont-e (bitpontosság-jelzőhöz)
     std::chrono::steady_clock::time_point lastSinkQuery{};
     auto refreshOutputSinks = [&]() {
         const auto devices = win::WasapiLoopback::listRenderEndpoints();
         outputSel.resolve(devices);   // naplózza, ha a választott eszközt kihúzták / visszadugták
         std::string cur;
         const std::string j = win::outputSinksJson(devices, outputSel.id(), winLiveBridge.playerDeviceId(), cur);
+        // Az aktív végpont BT-besorolása: "default" esetén az isDefault eszközt nézzük
+        bool isBt = false;
+        const bool useDefault = (cur == win::kDefaultOutputSink);
+        for (const auto& d : devices) {
+            if (useDefault ? d.isDefault : d.idUtf8 == cur) { isBt = d.isBluetooth; break; }
+        }
         std::lock_guard<std::mutex> lk(sinkMutex);
         sinksJson = j;
         currentSink = cur;
+        currentSinkIsBt = isBt;
         lastSinkQuery = std::chrono::steady_clock::now();
     };
     auto outputSinkFields = [&]() -> std::string {
@@ -1076,6 +1084,10 @@ int main(int argc, char** argv) {
         if (stale) refreshOutputSinks();
         std::lock_guard<std::mutex> lk(sinkMutex);
         return ",\"currentSink\":\"" + audioopt::jsonStringBody(currentSink) + "\",\"outputSinks\":" + sinksJson;
+    };
+    auto isCurrentOutputBt = [&]() -> bool {
+        std::lock_guard<std::mutex> lk(sinkMutex);
+        return currentSinkIsBt;
     };
     cb.setOutputSink = [&](const std::string& target) {
         const std::string id = target == win::kDefaultOutputSink ? std::string() : target;
@@ -1266,8 +1278,10 @@ int main(int argc, char** argv) {
         const uint32_t rate = filePlayer.streamRate();
         const float rg = filePlayer.currentGainDb();
         const double dspMs = excl && !dop && rate ? 1000.0 * static_cast<double>(playerDsp.latencySamples()) / rate : 0.0;
-        const bool transparent = dop || (excl && playerDsp.transparent() && !playerDsp.volumeTouches() && rg == 0.0f &&
-                                         playerOut.quantExact());
+        // Bluetooth-végponton nincs bitpontos átvitel (tömörített codec): ha az aktív kimenet BT, transparent = false
+        const bool transparent = !isCurrentOutputBt() &&
+                                 (dop || (excl && playerDsp.transparent() && !playerDsp.volumeTouches() && rg == 0.0f &&
+                                          playerOut.quantExact()));
         std::string out = playerOut.statusJson(dspMs);
         const std::string dopFb = filePlayer.dopFallbackReason();
         char pb[384];

@@ -1,10 +1,11 @@
-import { ArrowRight, CheckCircle2, Cpu, Radio, Speaker } from "lucide-react";
+import { ArrowRight, Bluetooth, CheckCircle2, Cpu, Radio, Speaker } from "lucide-react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
 import type { DspModuleId } from "@/ws/protocol";
+import { isOutputBluetooth } from "@/utils/sinkUtils";
 
 const DSP_MODULE_KEYS: readonly DspModuleId[] = [
   "eq",
@@ -58,6 +59,9 @@ export function SignalPathCard({ compact = false, stacked = false }: { compact?:
 
   // Bitpontos állapot kizárólag a motor jelentéséből
   const isBitperfect = Boolean(path?.transparent === true);
+
+  // Bluetooth kimenet: "default" elemnél devKind, egyébként kind (isOutputBluetooth segédfüggvény)
+  const isBtSink = isOutputBluetooth(currentSink, outputSinks);
 
   // Forrás leírás
   const srcParts: string[] = [];
@@ -168,6 +172,12 @@ export function SignalPathCard({ compact = false, stacked = false }: { compact?:
           <div className="min-w-0">
             <div className="text-[10px] uppercase text-ink-subtle font-mono">{t("sig.output")}</div>
             <div className="text-ink truncate font-mono text-[11px]">{outputText}</div>
+            {isBtSink && (
+              <div className="flex items-center gap-1 text-[10px] text-ink-muted mt-0.5 font-mono">
+                <Bluetooth size={10} className="shrink-0" aria-hidden="true" />
+                <span>{t("sig.btCompressed")}</span>
+              </div>
+            )}
           </div>
         </div>
       </div>
