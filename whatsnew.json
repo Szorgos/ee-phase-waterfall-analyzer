@@ -1,6 +1,150 @@
 {
   "versions": [
     {
+      "version": "5.0.2",
+      "date": "2026-12-09",
+      "notes": {
+        "hu": [
+          "Windowson nyugodtan alhat a gép: a „Minden hang” mód csendben már nem tartja ébren a számítógépet, és a háttérben is kevesebbet fogyaszt.",
+          "Linuxon egy egész mappa is importálható az EQ-ba, és a tálcaikonról megbízhatóan nyílik és záródik a felület.",
+          "Kidolgozottabb fém gombok az 5.0-s felületen, a telefonos alkalmazás stílusához igazítva.",
+          "Pontosabb hangolás a telefonról (Android-távirányító 1.7.1): − és + gombok a csúszkák mellett, és az online EQ-profil egy érintéssel visszavonható."
+        ],
+        "en": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "es": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "fr": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "zh": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "de": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "it": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "nl": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "pl": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "ru": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "pt": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "ro": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "el": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "tr": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "fi": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "da": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "nb": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "sv": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "he": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "ja": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "ko": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "cs": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "uk": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux a whole folder can be imported into the EQ, and the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ]
+      }
+    },
+    {
       "version": "5.0.1",
       "date": "2026-12-08",
       "notes": {
