@@ -442,6 +442,7 @@ inline bool parseDescription(const std::string& xmlText, DeviceDescription& out)
 struct SsdpFinding {
     uint32_t ip = 0;                         // a válasz forráscíme (= a LOCATION hostja)
     uint16_t port = 0;                       // a LOCATION portja
+    std::string location;                    // a LOCATION (a checkLocation szabálya szerint ellenőrizve)
     std::vector<std::string> sts;            // a válaszok ST-i
     std::vector<std::string> usnUdns;        // a válaszok USN-jéből kiolvasott UDN-ek
     DeviceDescription desc;
@@ -456,10 +457,12 @@ struct SsdpLocation {
 /**
  * Az M-SEARCH kiküldése minden magánhálózati interfészen, másodpercenként ismételve, és a válaszok gyűjtése
  * timeoutMs ideig. A válasz forráscíme magáncím kell legyen, és valamelyik interfész alhálózatában; a LOCATION a
- * checkLocation szabálya szerint (más címre mutató LOCATION-t eldobunk).
+ * checkLocation szabálya szerint (más címre mutató LOCATION-t eldobunk). targets: a keresett ST-k (nullptr: a
+ * searchTargets() listája; a streamer-cél újracsatlakozásakor pl. "uuid:…", UDA 1.1, 1.3.2).
  */
 inline std::map<std::string, SsdpLocation> ssdpSearch(const std::vector<Iface>& ifs, int timeoutMs,
-                                                      const std::atomic<bool>* cancel = nullptr) {
+                                                      const std::atomic<bool>* cancel = nullptr,
+                                                      const std::vector<std::string>* targets = nullptr) {
     std::map<std::string, SsdpLocation> found;
     if (ifs.empty()) return found;
     net::socket_t s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -483,7 +486,8 @@ inline std::map<std::string, SsdpLocation> ssdpSearch(const std::vector<Iface>& 
             in_addr ia{};
             ia.s_addr = htonl(f.ip);
             setsockopt(s, IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char*>(&ia), sizeof(ia));
-            for (const auto& st : searchTargets()) {
+            for (const auto& st : targets ? *targets : searchTargets()) {
+                if (!safeHeaderText(st) || st.size() > 256) continue;
                 const std::string m = buildMSearch(st, 1);
                 ::sendto(s, m.data(), static_cast<int>(m.size()), 0, reinterpret_cast<const sockaddr*>(&group), sizeof(group));
             }
@@ -560,6 +564,7 @@ inline std::vector<SsdpFinding> fetchDescriptions(const std::map<std::string, Ss
                 if (!parseDescription(body, d)) return;
                 j.f.ip = j.loc.ip;
                 j.f.port = u.effectivePort();
+                j.f.location = u.str();
                 j.f.sts = j.loc.sts;
                 j.f.usnUdns = j.loc.udns;
                 j.f.desc = std::move(d);

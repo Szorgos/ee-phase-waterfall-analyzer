@@ -323,6 +323,7 @@ public:
     };
     struct Stats {
         uint64_t rejectedPeer = 0, overLimit = 0, badRequest = 0, notFound = 0, served = 0, bytes = 0, notify = 0, timeouts = 0;
+        uint64_t audio = 0;   // ebből a hangfájlra érkezett (GET / HEAD) kérések: a streamer-cél ebből látja, hogy letölt-e
     };
     /** A NOTIFY kezelője: a válasz HTTP-állapota (200, 400, 412 …). key: az /e/<token>/<key> utolsó része. */
     using NotifyFn = std::function<int(const std::string& key, const cp::NotifyRequest& rq, uint32_t peer)>;
@@ -343,7 +344,7 @@ public:
         cfg_ = c;
         peer_ = c.peer;
         token_ = newToken();
-        for (auto* a : { &rejected_, &overLimit_, &bad_, &notFound_, &served_, &bytes_, &notifies_, &timeouts_ }) *a = 0;
+        for (auto* a : { &rejected_, &overLimit_, &bad_, &notFound_, &served_, &bytes_, &notifies_, &timeouts_, &audio_ }) *a = 0;
         logged_ = 0;
         listener_ = openListener(c.bindIp, c.port, port_);
         if (listener_ == net::kInvalidSocket) { err = "port"; net::cleanup(); return false; }
@@ -469,6 +470,7 @@ public:
         s.bytes = bytes_.load();
         s.notify = notifies_.load();
         s.timeouts = timeouts_.load();
+        s.audio = audio_.load();
         return s;
     }
     int openConnections() const { std::lock_guard<std::mutex> lk(connM_); return static_cast<int>(open_.size()); }
@@ -847,6 +849,7 @@ private:
         }
         if (!sendStr(c, h)) return false;
         ++served_;
+        if (src.audio) ++audio_;
         if (isHead || len == 0) return true;
         if (src.data) {
             if (!sendAll(c, src.data->data() + first, static_cast<size_t>(len))) return false;
@@ -884,7 +887,7 @@ private:
     std::map<int, Entry> items_;
     int nextId_ = 0;
     std::atomic<uint64_t> rejected_{ 0 }, overLimit_{ 0 }, bad_{ 0 }, notFound_{ 0 }, served_{ 0 }, bytes_{ 0 }, notifies_{ 0 },
-        timeouts_{ 0 };
+        timeouts_{ 0 }, audio_{ 0 };
     std::atomic<int> logged_{ 0 };
 };
 

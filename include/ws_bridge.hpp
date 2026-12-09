@@ -148,6 +148,17 @@ struct BridgeCallbacks {
      */
     std::function<std::string()> selfUpnpUdn;
     /**
+     * Streamer-cél (streamer_bridge.hpp, ws-protokoll.md 5.): "streamer_select" (false: elutasítva, a cél nem változott),
+     * a "streamer_target" üzenet, és a változásszámláló (a híd a helyi klienseknek küldi, ha nőtt). A felderítés
+     * eredménye (a felderítés szálán; a streamer itt kérdezi le a renderer formátumait), és a "streamers" lista
+     * "sink" mezője (5.3; üres: ismeretlen, a mező kimarad). Mind opcionális.
+     */
+    std::function<bool(const std::string& id, const std::string& mode, bool remote)> streamerSelect;
+    std::function<std::string()> streamerTargetJson;
+    std::function<uint64_t()> streamerVersion;
+    std::function<void(const std::vector<streamer::Device>& devices)> streamersFound;
+    std::function<std::string(const std::string& id)> streamerSinkJson;
+    /**
      * A motor leállítása a felület kérésére (ablak bezárása „Bezárás” választással). Csak a saját gépről érkező
      * kérésre hívódik; a motor a szokásos leállási úton áll le (a lánc alapra áll, a hang nem változik).
      */
@@ -526,7 +537,8 @@ inline std::vector<std::string> localAddresses() {
  * A "streamers" üzenet (a "discover_streamers" válasza). error: nem üres esetén a lista mellé kerül ("remote",
  * "failed"). Minden eszköztől jött szöveg hosszkorlátot és JSON-escape-et kap.
  */
-inline std::string streamersJson(const std::vector<streamer::Device>& devices, const std::string& error = "") {
+inline std::string streamersJson(const std::vector<streamer::Device>& devices, const std::string& error = "",
+                                 const std::function<std::string(const std::string& id)>& sinkOf = nullptr) {
     constexpr size_t kMaxDevices = 256;
     auto text = [](const std::string& s) { return media::jsonEscape(radio::cleanText(s, streamer::kMaxTextBytes)); };
     std::string j = "{\"type\":\"streamers\",\"devices\":[";
@@ -540,10 +552,15 @@ inline std::string streamersJson(const std::vector<streamer::Device>& devices, c
             j += "\"" + text(d.addrs[a]) + "\"";
         }
         j += "],\"protocols\":[";
+        // 5.3: a renderer formátumai (a sinkCapsJson maga escape-el; üres: ismeretlen, a mező kimarad)
+        const std::string sink = sinkOf ? sinkOf(d.id) : std::string();
         for (size_t p = 0; p < d.protocols.size(); ++p) {
             if (p) j += ",";
-            j += "{\"kind\":\"" + text(d.protocols[p].kind) + "\",\"port\":" + std::to_string(d.protocols[p].port) +
-                 ",\"controllable\":" + (d.protocols[p].controllable ? "true" : "false") + "}";
+            const std::string& kind = d.protocols[p].kind;
+            j += "{\"kind\":\"" + text(kind) + "\",\"port\":" + std::to_string(d.protocols[p].port) +
+                 ",\"controllable\":" + (d.protocols[p].controllable ? "true" : "false");
+            if (!sink.empty() && (kind == "upnp-renderer" || kind == "openhome")) j += ",\"sink\":" + sink;
+            j += "}";
         }
         j += "]}";
     }
@@ -849,6 +866,8 @@ private:
         std::vector<float> chunk(8192 * 2);
         auto lastSpectrum = clock::now();
         auto lastStatus = clock::now();
+        auto lastStreamer = clock::now();
+        uint64_t streamerSent = cb_.streamerVersion ? cb_.streamerVersion() : 0;
         auto lastPull = clock::now();
         bool freshAudio = false;
         std::string spectrumMsg;
@@ -924,6 +943,17 @@ private:
                     for (auto& c : clients_)
                         if (!c->claimPending) queueText(*c, status, true);
                     lastStatus = now;
+                }
+                // a lejátszási cél változott: a helyi kliensek megkapják (legfeljebb 4-szer másodpercenként)
+                if (cb_.streamerVersion && cb_.streamerTargetJson && now - lastStreamer >= std::chrono::milliseconds(250)) {
+                    lastStreamer = now;
+                    const uint64_t v = cb_.streamerVersion();
+                    if (v != streamerSent) {
+                        streamerSent = v;
+                        const std::string t = cb_.streamerTargetJson();
+                        for (auto& c : clients_)
+                            if (!c->claimPending && !c->remote) queueText(*c, t);   // nem eldobható: az állapotváltás nem veszhet el
+                    }
                 }
                 hb.beat("bridge: commands");
                 for (size_t i = 0; i < clients_.size(); ++i) {
@@ -2448,6 +2478,18 @@ private:
             handleDiscoverStreamers(msg);
             return;
         }
+        // A lejátszási cél (ws-protokoll.md 5.1): csak a saját gépről; elutasításnál a kérő a változatlan célt kapja
+        if (type == "streamer_select") {
+            if (!cb_.streamerSelect) return;
+            const json::Value* idV = msg.get("id");
+            const json::Value* modeV = msg.get("mode");
+            const std::string id = idV ? idV->stringOr("") : "";
+            const std::string mode = modeV ? modeV->stringOr("") : "";
+            const bool ok = idV && idV->type == json::Value::Type::String && id.size() <= 64 && mode.size() <= 16 &&
+                            cb_.streamerSelect(id, mode, remote);
+            if (!ok && !remote && cb_.streamerTargetJson) sendText(cb_.streamerTargetJson());
+            return;
+        }
 
         // Távvezérelt célgépek kezelése (csak a saját gépről)
         if (type == "target_pair") {
@@ -2849,6 +2891,8 @@ private:
                 if (!r.empty()) sendText(r);
             }
             sendText(buildStateMessage());
+            // a lejátszási cél (5.2): a hello utáni állapotban is; a telefon (távoli kliens) még nem kapja
+            if (!remote && cb_.streamerTargetJson) sendText(cb_.streamerTargetJson());
             return;
         }
         if ((type == "restore_choice" || type == "restore_mode") && !remote) {
@@ -3655,7 +3699,9 @@ private:
             streamerWorker_ = std::thread([this, o]() {
                 std::string j;
                 try {
-                    j = bridge_detail::streamersJson(streamer::discoverStreamers(o));
+                    const auto devs = streamer::discoverStreamers(o);
+                    if (cb_.streamersFound && !streamerCancel_.load()) cb_.streamersFound(devs);
+                    j = bridge_detail::streamersJson(devs, "", cb_.streamerSinkJson);
                 } catch (...) {
                     j = bridge_detail::streamersJson({}, "failed");
                 }

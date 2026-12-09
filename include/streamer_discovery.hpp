@@ -55,6 +55,10 @@ struct Device {
     std::string id, name, manufacturer, model;
     std::vector<std::string> addrs;
     std::vector<Protocol> protocols;
+    // Csak a motoron belül (a "streamers" üzenetbe nem kerül): a UPnP-renderer vezérléséhez (streamer_bridge.hpp)
+    uint32_t ip = 0;               // a sor címe
+    std::string udn;               // a sor UDN-je (az újracsatlakozáskor ezzel keressük újra)
+    std::string rendererLocation;  // a MediaRenderer leírásának címe (üres: nincs vezérelhető renderer)
 };
 
 // ------------------------------------------------------------------ mDNS
@@ -389,6 +393,9 @@ inline std::vector<Device> mergeFindings(const Findings& in, const std::set<std:
         detail::setName(*row, f->desc.friendlyName, 0);
         detail::setModel(*row, f->desc.modelName, 0);
         if (row->dev.manufacturer.empty()) row->dev.manufacturer = f->desc.manufacturer;
+        if (row->dev.rendererLocation.empty() && !f->location.empty() &&
+            std::find(kinds.begin(), kinds.end(), "upnp-renderer") != kinds.end())
+            row->dev.rendererLocation = f->location;
         for (const auto& k : kinds) detail::addProto(*row, k, f->port);
     }
 
@@ -440,6 +447,8 @@ inline std::vector<Device> mergeFindings(const Findings& in, const std::set<std:
         if (r.dev.protocols.empty()) continue;
         const std::string ip = upnp::v4Text(r.ip);
         r.dev.addrs = { ip };
+        r.dev.ip = r.ip;
+        r.dev.udn = r.udn;
         if (r.dev.name.empty()) r.dev.name = ip;
         r.dev.id = stableId(r.udn.empty() ? "ip:" + ip : "udn:" + r.udn + "@" + ip);
         out.push_back(std::move(r.dev));

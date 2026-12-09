@@ -45,6 +45,7 @@
 #include "library_bridge.hpp"
 #include "radio_bridge.hpp"
 #include "upnp_bridge.hpp"
+#include "streamer_bridge.hpp"
 #include "play_queue.hpp"
 #include "playlists.hpp"
 #include "play_stats.hpp"
@@ -285,6 +286,9 @@ struct Core {
     // UPnP / DLNA lejátszó (upnp_bridge.hpp): a híd beállításakor jön létre (a hangerő a híd hívásait használja); a
     // híd után, a lejátszó előtt szűnik meg
     std::unique_ptr<upnp::UpnpService> upnpService;
+    // Streamer-cél (streamer_bridge.hpp): a sor, a "media" parancsok és a hangerő-csúszka a kiválasztott streamerre
+    // mennek. A híd leállítása (stop) után, a sor és a lejátszó előtt szűnik meg.
+    std::unique_ptr<upnp::target::StreamerService> streamerTarget;
 
     /** A felület kimenetválasztója: első a rendszer alapértelmezettje, utána az eszközök. */
     void refreshSinks() {
@@ -698,6 +702,7 @@ struct Core {
         return mediaPick->usePlayer(c->filePlayer.hasTrack(), c->filePlayer.isPlaying(), ext.available, ext.playing);
     };
     cb.mediaJson = [c, mediaUsePlayer]() {
+        if (c->streamerTarget && c->streamerTarget->active()) return media::toJson(c->playQueue.mediaInfo());   // a streamer szól (vagy áll)
         const media::Info ext = c->media.snapshot();
         if (!mediaUsePlayer(ext)) return media::toJson(ext);
         media::Info m = c->playQueue.mediaInfo();
@@ -705,6 +710,7 @@ struct Core {
         return media::toJson(m);
     };
     cb.mediaCommand = [c, mediaUsePlayer](const std::string& action, double value) {
+        if (c->streamerTarget && c->streamerTarget->mediaCommand(action, value)) return;
         if (mediaUsePlayer(c->media.snapshot())) c->playQueue.command(action, value);
         else c->media.command(action == "stop" ? "pause" : action, value);   // más lejátszót csak szüneteltetünk
     };
@@ -769,6 +775,22 @@ struct Core {
     };
     c->upnpService = std::make_unique<upnp::UpnpService>(c->filePlayer, c->playQueue, cb.setVolume, cb.getVolume);
     cb.selfUpnpUdn = [] { return upnp::UpnpService::udn(); };
+    {
+        // A UPnP-lejátszó (fent) a helyi hangerőt kapta: a telefonos vezérlő továbbra is a gépet szabályozza
+        upnp::target::StreamerService::Config sc;
+        sc.selfUdn = [] { return upnp::UpnpService::udn(); };
+        c->streamerTarget = std::make_unique<upnp::target::StreamerService>(c->playQueue, c->filePlayer, sc);
+        upnp::target::StreamerService* st = c->streamerTarget.get();
+        cb.streamerSelect = [st](const std::string& id, const std::string& mode, bool remote) { return st->select(id, mode, remote); };
+        cb.streamerTargetJson = [st] { return st->targetJson(); };
+        cb.streamerVersion = [st] { return st->version(); };
+        cb.streamersFound = [st](const std::vector<streamer::Device>& d) { st->devicesFound(d); };
+        cb.streamerSinkJson = [st](const std::string& id) { return st->sinkJson(id); };
+        auto localSet = cb.setVolume;
+        cb.setVolume = [st, localSet](double level, int mute) {
+            if (!st->setVolume(level, mute)) localSet(level, mute);
+        };
+    }
     {
         std::lock_guard<std::mutex> lk(c->audioMutex);
         c->upnpService->apply(c->audioOpts.upnp, c->audioOpts.upnpName, c->audioOpts.upnpFixedVolume, c->audioOpts.upnpAllow);
@@ -963,6 +985,7 @@ struct Core {
     [saveTimer_ invalidate];
     core_->broadcast = nullptr;
     if (core_->bridge) core_->bridge->stop();
+    core_->streamerTarget.reset();   // a híd után (a visszahívásai már nem futnak); a streamer megáll, a sor visszaáll a gépre
     core_->updater.stop();
     core_->filePlayer.setBeforePlayCallback(nullptr);
     core_->media.stop();

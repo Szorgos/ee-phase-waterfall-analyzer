@@ -22,6 +22,7 @@ NR_DIR=$(mktemp -d)
 PATH="$HERE/fake_netrecv:$PATH" AQ_FAKE_NETRECV_DIR="$NR_DIR" run "Motor: hálózati vevő (hamis program)" python3 -I "$HERE/netrecv_live.py"
 rm -rf "$NR_DIR"
 run "Motor: UPnP / DLNA renderer (felfedezés, SetURI / Play / Seek / SetNext / Stop)" python3 -I "$HERE/upnp_live.py"
+run "Motor: streamer-cél ál-rendererrel (minden hibamód)" python3 -I "$HERE/streamer_target_live.py" "$BUILD"
 echo; echo "=================== Motor: PipeWire újracsatlakozás (AQ-19)"
 bash "$HERE/reconnect_live.sh" "$BUILD" || fail=1
 echo; echo "=================== Motor: pactl nélküli PipeWire, wpctl és 48 kHz-es DAC (#56)"

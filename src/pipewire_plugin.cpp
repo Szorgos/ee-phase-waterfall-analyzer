@@ -29,6 +29,7 @@
 #include "library_bridge.hpp"
 #include "radio_bridge.hpp"
 #include "upnp_bridge.hpp"
+#include "streamer_bridge.hpp"
 #include "linux_headless.hpp"
 #include "linux_default_sink.hpp"
 #include "linux_store.hpp"
@@ -1414,12 +1415,36 @@ int main(int argc, char* argv[]) {
     audioOpts.upnpAllow = savedAudio.upnpAllow;
     upnp::UpnpService upnpService(filePlayer, playQueue, cb.setVolume, cb.getVolume);
     cb.selfUpnpUdn = [] { return upnp::UpnpService::udn(); };
+    // Streamer-cél (streamer_bridge.hpp): a sor, a "media" parancsok és a hangerő-csúszka a kiválasztott streamerre
+    // mennek. A UPnP-lejátszó (fent) a helyi hangerőt kapta: a telefonos vezérlő továbbra is a gépet szabályozza.
+    upnp::target::StreamerService::Config streamerCfg;
+    streamerCfg.selfUdn = [] { return upnp::UpnpService::udn(); };
+    upnp::target::StreamerService streamerTarget(playQueue, filePlayer, streamerCfg);
+    cb.streamerSelect = [&](const std::string& id, const std::string& mode, bool remote) { return streamerTarget.select(id, mode, remote); };
+    cb.streamerTargetJson = [&] { return streamerTarget.targetJson(); };
+    cb.streamerVersion = [&] { return streamerTarget.version(); };
+    cb.streamersFound = [&](const std::vector<streamer::Device>& d) { streamerTarget.devicesFound(d); };
+    cb.streamerSinkJson = [&](const std::string& id) { return streamerTarget.sinkJson(id); };
+    {
+        // a csúszka (set_volume) streamer-célnál a streameré; a párosítási kód felolvasása (ClaimVolumeGuard) a helyi
+        // kimeneten szól, az a helyi hangerőt állítja. A streamer hangereje a streamer_target "volume" mezőjében megy.
+        auto localSet = cb.setVolume;
+        cb.setVolume = [&, localSet](double level, int mute) {
+            if (claimVolumeActive.load() || !streamerTarget.setVolume(level, mute)) localSet(level, mute);
+        };
+    }
     cb.mediaJson = [&]() {
+        if (streamerTarget.active()) return media::toJson(playQueue.mediaInfo());   // a streamer szól (vagy áll)
         const media::Info ext = mediaSession.snapshot();
         if (!mediaUsePlayer(ext)) return media::toJson(ext);
         media::Info m = playQueue.mediaInfo();
         upnpService.patchInfo(m);
         return media::toJson(m);
+    };
+    cb.mediaCommand = [&](const std::string& action, double value) {
+        if (streamerTarget.mediaCommand(action, value)) return;
+        if (mediaUsePlayer(mediaSession.snapshot())) playQueue.command(action, value);
+        else mediaSession.command(action == "stop" ? "pause" : action, value);   // más lejátszót csak szüneteltetünk
     };
     auto optsToJsonWithDop = [](const audioopt::AudioOptions& o, bool dop) {
         std::string j = audioopt::toJson(o);

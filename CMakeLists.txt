@@ -197,6 +197,16 @@ if(WIN32)
     target_link_libraries(test_media_server PRIVATE ws2_32 iphlpapi)
 endif()
 
+# 9t. Tesztalkalmazás: streamer-cél (streamer-lejátszás 2. fázis, 3. lépés, streamer_bridge.hpp): a valódi
+#     StreamerService a valódi lejátszási sorral a saját rendererünket vezérli a gép magáncímén (kiválasztás, sor,
+#     SetNext, átvétel, újracsatlakozás; AQ_CP_REQUIRE_SELF=1: kötelező). A hibamódok: tests/live/streamer_target_live.py
+add_executable(test_streamer_target src/test_streamer_target.cpp)
+target_link_libraries(test_streamer_target PRIVATE aq_player ee_dsp_core Threads::Threads)
+target_compile_definitions(test_streamer_target PRIVATE AQULIFY_VERSION="${PROJECT_VERSION}" AQ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+if(WIN32)
+    target_link_libraries(test_streamer_target PRIVATE ws2_32 iphlpapi)
+endif()
+
 # 9s. Tesztalkalmazás: streamer-felderítés (SSDP-kereső, leíró-XML, mDNS-szolgáltatáslista, LMS, BluOS, összevonás;
 #     élő HTTP-próba loopbacken, és ha van magánhálózati cím, ál-eszközös SSDP- és LMS-felderítés)
 add_executable(test_streamers src/test_streamers.cpp)

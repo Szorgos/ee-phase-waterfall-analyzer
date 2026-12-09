@@ -15,6 +15,9 @@
  *   nem hívja a lejátszót (a zárak sorrendje: lejátszó, utána a sor).
  * - Mentés: a tételek, a hallott tétel, az ismétlés, a keverés és a keverés előtti sorrend (queue.json);
  *   újraindítás után a sor visszaáll, de magától nem indul el, és a lejátszót sem nyitja meg.
+ * - Kimenet: alapból a helyi FilePlayer. A streamer-cél (streamer_bridge.hpp) a setOutput-tal a saját kimenetét
+ *   állítja be: ilyenkor a sor a streamert vezérli (megnyitás, szünet, tekerés, következő / előző a sorban), a
+ *   „most szól” és a hallott tétel a streamertől jön. A sor a kimenetet sem a saját zárja alatt hívja.
  */
 #include <atomic>
 #include <condition_variable>
@@ -35,6 +38,28 @@ namespace ee_analyzer::player {
 struct QueueItem {
     std::string id, title, artist, album;
     double duration = 0.0;
+};
+
+/**
+ * A sor kimenete (lásd fent). A sor a saját zárja nélkül hívja; a megvalósítás nem hívhatja vissza a sort a saját zárja
+ * alatt. A hívások gyorsak legyenek (a híd szálán futnak): a hálózati munka a megvalósítás saját szálán megy.
+ */
+class QueueOutput {
+public:
+    virtual ~QueueOutput() = default;
+    /** A tétel megnyitása és lejátszása (token: a tétel jele). false: nem nyitható (error), a sor továbblép. */
+    virtual bool open(const std::string& path, const QueueItem& item, uint64_t token, std::string* error) = 0;
+    virtual void stop() = 0;
+    virtual void seek(double seconds) = 0;
+    /** A "media" parancsok közül a lejátszóé (play, pause, toggle, stop, seek). */
+    virtual void command(const std::string& action, double value) = 0;
+    /** A szóló (betöltött) tétel jele; 0: nincs. */
+    virtual uint64_t currentToken() const = 0;
+    virtual bool hasTrack() const = 0;
+    virtual double position() const = 0;
+    virtual media::Info info() const = 0;
+    /** A sor változott: az előre betöltött (a streamernél az előre megadott) következő szám érvénytelen. */
+    virtual void dropPrefetched() = 0;
 };
 
 class PlayQueue {
@@ -111,7 +136,48 @@ public:
      */
     void setForeignNext(FilePlayer::NextProvider next);
 
+    /**
+     * A sor kimenete (nullptr: a helyi FilePlayer). A kimenetnek a következő setOutput(nullptr)-ig élnie kell. A váltás
+     * a helyi lejátszót nem állítja le (azt a hívó dönti el).
+     */
+    void setOutput(QueueOutput* out);
+    /** Átirányított-e a sor (streamer-cél). */
+    bool redirected() const { return out_.load() != nullptr; }
+
+    /**
+     * A sor szerint az after jelű tétel után következő tétel (ismétlés szerint): 1 talált (path üres, ha nem oldható
+     * fel; item: a tétel adatai, ha nem null), 0 nincs következő, -1 az after nem a sor tétele. Bármely szálról hívható
+     * (csak a sor zárját veszi).
+     */
+    int nextAfter(uint64_t after, std::string& path, uint64_t& token, QueueItem* item = nullptr) const;
+    /** A sor tételének adatai a jele alapján; false: nincs ilyen. */
+    bool itemFor(uint64_t token, QueueItem& item) const;
+
 private:
+    /** A helyi kimenet: a FilePlayer. */
+    class LocalOutput final : public QueueOutput {
+    public:
+        explicit LocalOutput(FilePlayer& p) : p_(p) {}
+        bool open(const std::string& path, const QueueItem&, uint64_t token, std::string* error) override {
+            return p_.open(path, error, token);
+        }
+        void stop() override { p_.stop(); }
+        void seek(double s) override { p_.seek(s); }
+        void command(const std::string& action, double value) override { p_.command(action, value); }
+        uint64_t currentToken() const override { return p_.currentToken(); }
+        bool hasTrack() const override { return p_.hasTrack(); }
+        double position() const override { return p_.position(); }
+        media::Info info() const override { return p_.info(); }
+        void dropPrefetched() override { p_.dropPrefetched(); }
+
+    private:
+        FilePlayer& p_;
+    };
+    QueueOutput& out() const {
+        QueueOutput* o = out_.load();
+        return o ? *o : local_;
+    }
+
     struct Entry {
         QueueItem item;
         uint64_t uid = 0;
@@ -130,6 +196,8 @@ private:
     void refreshPlayer();
 
     FilePlayer& player_;
+    mutable LocalOutput local_{ player_ };
+    std::atomic<QueueOutput*> out_{ nullptr };
     Resolve resolve_;
     Save save_;
     mutable std::mutex m_;

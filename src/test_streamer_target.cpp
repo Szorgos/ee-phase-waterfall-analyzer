@@ -1,0 +1,415 @@
+// A streamer-cél (streamer-lejátszás, 2. fázis, 3. lépés: streamer_bridge.hpp) tesztje, a valódi kódra:
+//  - tiszta részek: a 96 kHz-es alap (ismeretlen ráta), a hibakódok, az állapotok, az azonosító;
+//  - a kiválasztás szabályai: távoli kliens, "dsp" mód, hibás azonosító, ismeretlen eszköz ("not_found");
+//  - önvezérlés: a valódi StreamerService a valódi PlayQueue-val a saját rendererünket (UpnpServer + Renderer egy hamis
+//    lejátszóval, hang nélkül) vezérli a gép magánhálózati címén: a felderítés utáni formátum-lekérdezés ("sink"),
+//    kiválasztás, a sor tétele a médiakiszolgálóról (a renderer bájtra azonosat tölt le), lejátszás, SetNext és
+//    szünetmentes átlépés (a sor indexe követi), szünet / folytatás / tekerés / hangerő, következő, átvétel másik
+//    vezérlőtől ("taken") és visszavétel, leállítás, a helyi lejátszás átvitele a streamerre, a streamer eltűnése
+//    (újrapróba, majd "unreachable"), és az újra megjelenése új porton (UDN-keresés).
+//    AQ_CP_REQUIRE_SELF=1: ha az önvezérlés nem futhat (nincs magáncím, tűzfal), az hiba (a CI így futtatja).
+// A hibamódok többségét (nincs SetNext, nincs esemény, 714, lassú letöltés, 500, másik IP) az élő próba ellenőrzi
+// egy külön folyamatban futó ál-rendererrel: tests/live/streamer_target_live.py.
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "file_player.hpp"
+#include "net_compat.hpp"
+#include "play_queue.hpp"
+#include "ssdp_search.hpp"
+#include "streamer_bridge.hpp"
+#include "upnp_http.hpp"
+#include "upnp_renderer.hpp"
+#include "upnp_ssdp.hpp"
+
+using namespace ee_analyzer;
+using namespace ee_analyzer::upnp;
+namespace cp = ee_analyzer::upnp::cp;
+namespace tg = ee_analyzer::upnp::target;
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+
+static int g_fail = 0;
+#define CHECK(cond, ...) do { if (!(cond)) { ++g_fail; std::printf("  [HIBA] " __VA_ARGS__); } else { std::printf("  [OK]   " __VA_ARGS__); } std::printf("\n"); std::fflush(stdout); } while (0)
+
+static const std::string kData = std::getenv("AQ_TEST_DATA_DIR") ? std::getenv("AQ_TEST_DATA_DIR") : AQ_TEST_DATA_DIR;
+
+static std::string readFile(const std::string& p) {
+    std::ifstream f(fs::path(p), std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+static bool writeFile(const std::string& p, const std::string& d) {
+    std::ofstream f(fs::path(p), std::ios::binary);
+    f.write(d.data(), static_cast<std::streamsize>(d.size()));
+    return static_cast<bool>(f);
+}
+static bool contains(const std::string& s, const std::string& t) { return s.find(t) != std::string::npos; }
+/** Állapotra vár (fix alvás helyett), bő határral: terhelt gépen is stabil. */
+static bool waitFor(const std::function<bool()>& f, int ms) {
+    const auto end = Clock::now() + std::chrono::milliseconds(ms);
+    while (Clock::now() < end) {
+        if (f()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return f();
+}
+
+// ------------------------------------------------------------------------------------------------ hamisítványok
+
+/** A helyi lejátszó kimenete: a hangot senki nem húzza le (néma), a lejátszó állapota viszont valódi. */
+class SilentOutput final : public player::PlayerOutput {
+public:
+    bool open(uint32_t, RenderFn, std::string*) override { return true; }
+    void close() override {}
+    void setActive(bool) override {}
+    void lock() override { m_.lock(); }
+    void unlock() override { m_.unlock(); }
+
+private:
+    std::mutex m_;
+};
+
+/** A renderer mögötti hamis lejátszó (mint a test_upnp_cp-ben): a renderer a letöltött fájlt adja át. */
+class FakePlayer final : public PlayerPort {
+public:
+    mutable std::mutex m;
+    std::string openedPath;
+    std::vector<std::string> opened;   // a megnyitott fájlok tartalma, sorban
+    uint64_t token = 0;
+    St st = St::Idle;
+    double pos = 0, dur = 0, lastSeek = -1;
+    int vol = 50, mute = 0, drops = 0;
+
+    bool openFile(const std::string& path, uint64_t t, std::string&) override {
+        const std::string body = readFile(path);
+        std::lock_guard<std::mutex> lk(m);
+        openedPath = path; token = t; st = St::Playing; pos = 0; dur = 600.0;
+        opened.push_back(body);
+        return true;
+    }
+    bool openLive(const std::string&, const radio::NetOptions&, const std::string&, uint64_t t, std::string&,
+                  const std::atomic<bool>*) override {
+        std::lock_guard<std::mutex> lk(m);
+        token = t; st = St::Playing;
+        return true;
+    }
+    void play() override { std::lock_guard<std::mutex> lk(m); if (st == St::Paused) st = St::Playing; }
+    void pause() override { std::lock_guard<std::mutex> lk(m); if (st == St::Playing) st = St::Paused; }
+    void stop() override { std::lock_guard<std::mutex> lk(m); st = St::Idle; token = 0; }
+    void seek(double s) override { std::lock_guard<std::mutex> lk(m); lastSeek = s; pos = s; }
+    St state() const override { std::lock_guard<std::mutex> lk(m); return st; }
+    uint64_t currentToken() const override { std::lock_guard<std::mutex> lk(m); return st == St::Idle ? 0 : token; }
+    double position() const override { std::lock_guard<std::mutex> lk(m); return pos; }
+    double duration() const override { std::lock_guard<std::mutex> lk(m); return dur; }
+    void dropPrefetched() override { std::lock_guard<std::mutex> lk(m); ++drops; }
+    void setVolume(int p, int mu) override { std::lock_guard<std::mutex> lk(m); if (p >= 0) vol = p; if (mu >= 0) mute = mu; }
+    bool getVolume(int& p, bool& mu) const override { std::lock_guard<std::mutex> lk(m); p = vol; mu = mute != 0; return true; }
+
+    size_t openedCount() const { std::lock_guard<std::mutex> lk(m); return opened.size(); }
+    std::string lastOpened() const { std::lock_guard<std::mutex> lk(m); return opened.empty() ? std::string() : opened.back(); }
+};
+
+// ------------------------------------------------------------------------------------------------ tiszta részek
+
+static void testPure() {
+    std::printf("Tiszta részek\n");
+    cp::SinkInfo s;
+    CHECK(tg::effectiveMaxRate(s) == 96000, "ismeretlen Sink: a felső ráta 96 kHz (13/6)");
+    s.known = true;
+    CHECK(tg::effectiveMaxRate(s) == 96000, "ismert Sink ráta nélkül: 96 kHz");
+    s.maxPcmRate = 192000;
+    CHECK(tg::effectiveMaxRate(s) == 192000, "kimondott ráta: az számít");
+    s.known = false;
+    CHECK(tg::effectiveMaxRate(s) == 96000, "sikertelen lekérdezés: 96 kHz");
+    CHECK(tg::errorForUpnp(714) == "format" && tg::errorForUpnp(716) == "resource" && tg::errorForUpnp(701) == "transition" &&
+              tg::errorForUpnp(718) == "instance" && tg::errorForUpnp(401) == "action" && tg::errorForUpnp(602) == "action" &&
+              tg::errorForUpnp(501) == "renderer",
+          "UPnPError -> gépi hibakód");
+    CHECK(tg::isNetworkError("timeout") && tg::isNetworkError("connect") && !tg::isNetworkError("upnp") && !tg::isNetworkError(""),
+          "hálózati hiba: csak a kapcsolat hibái");
+    CHECK(tg::statusForTransport("PLAYING") == "playing" && tg::statusForTransport("PAUSED_PLAYBACK") == "paused" &&
+              tg::statusForTransport("STOPPED") == "stopped" && tg::statusForTransport("NO_MEDIA_PRESENT") == "idle" &&
+              tg::statusForTransport("TRANSITIONING") == "connecting" && tg::statusForTransport("x").empty(),
+          "TransportState -> állapot");
+    const std::string id = tg::deviceIdFor("uuid:abc", 0xC0A80105u);
+    CHECK(id == streamer::stableId("udn:uuid:abc@192.168.1.5") && tg::validDeviceId(id) && !tg::validDeviceId("s12") &&
+              !tg::validDeviceId("x0123456789abcdef") && !tg::validDeviceId("s0123456789ABCDEF"),
+          "az azonosító a \"streamers\" lista szabálya szerint (%s)", id.c_str());
+}
+
+// ------------------------------------------------------------------------------------------------ a kiválasztás szabályai
+
+struct Rig {
+    std::map<std::string, std::string> paths;   // tétel -> fájl
+    player::FilePlayer local{ std::make_unique<SilentOutput>() };
+    player::PlayQueue queue{ local, [this](const std::string& id, std::string& p) {
+                                auto it = paths.find(id);
+                                if (it == paths.end()) return false;
+                                p = it->second;
+                                return true;
+                            } };
+    std::vector<player::QueueItem> items(std::initializer_list<const char*> ids) {
+        std::vector<player::QueueItem> v;
+        for (const char* i : ids) {
+            player::QueueItem it;
+            it.id = i;
+            it.title = std::string("Szám ") + i;
+            it.artist = "Előadó";
+            it.duration = 600.0;
+            v.push_back(it);
+        }
+        return v;
+    }
+};
+
+static tg::StreamerService::Config fastConfig(const std::vector<Iface>& ifs) {
+    tg::StreamerService::Config c;
+    c.mediaPort = 28780;          // fix, mint a motorban (ott 47825, az a motoré): az újraindulás után is ugyanaz a cím
+    c.pollMs = 200;
+    c.idlePollMs = 400;
+    c.retries = 2;
+    c.retryBaseMs = 150;
+    c.reconnectWindowMs = 6000;
+    c.searchMs = 2500;
+    c.fetchTimeoutMs = 8000;
+    c.customIfaces = true;
+    c.ifaces = ifs;
+    c.log = [](const std::string& s) { std::printf("    (streamer) %s\n", s.c_str()); };
+    return c;
+}
+
+static void testSelectRules() {
+    std::printf("A kiválasztás szabályai\n");
+    Rig rig;
+    tg::StreamerService svc(rig.queue, rig.local, fastConfig({}));
+    const std::string id = tg::deviceIdFor("uuid:nincs-ilyen", 0xC0A80163u);
+    CHECK(!svc.select(id, "", true), "távoli kliens: elutasítva");
+    CHECK(!svc.select(id, "dsp", false), "\"dsp\" mód (B szakasz): elutasítva");
+    CHECK(!svc.select("s12", "", false) && !svc.select("../x", "", false), "hibás azonosító: elutasítva");
+    CHECK(!svc.active() && svc.targetId().empty() && contains(svc.targetJson(), "\"id\":\"\"") &&
+              contains(svc.targetJson(), "\"status\":\"idle\""),
+          "elutasítás után a cél változatlan: ez a gép");
+    streamer::Device lms;
+    lms.id = tg::deviceIdFor("", 0xC0A80164u);
+    lms.name = "Csak LMS";
+    svc.devicesFound({ lms });
+    CHECK(!svc.select(lms.id, "file", false), "nem vezérelhető eszköz (nincs MediaRenderer): elutasítva");
+    const uint64_t v0 = svc.version();
+    CHECK(svc.select(id, "file", false) && svc.active() && rig.queue.redirected(), "ismeretlen, de érvényes azonosító: elfogadva");
+    // interfész nélkül a munkaszál azonnal végez: a "connecting" már "error" lehet
+    const std::string st0 = svc.status();
+    CHECK(svc.version() != v0 && (st0 == "connecting" || st0 == "error"), "azonnal: connecting (a változásszámláló nő) (%s)", st0.c_str());
+    CHECK(waitFor([&] { return svc.status() == "error"; }, 5000) && svc.error() == "not_found", "nem található: error / not_found");
+    CHECK(svc.select("", "", false) && !svc.active() && !rig.queue.redirected(), "vissza a helyi gépre");
+}
+
+// ------------------------------------------------------------------------------------------------ önvezérlés
+
+static bool selfReachable(uint32_t ip, int port) {
+    std::string body;
+    const std::string e = streamer::httpRequest(ip, static_cast<uint16_t>(port), "GET", "/description.xml", "", "", 1 << 20, 2000, body);
+    return e.empty() || e == "status";
+}
+
+static void testSelfControl(const Iface& ifc, bool require) {
+    std::printf("Önvezérlés: a streamer-cél a saját rendererünket vezérli (%s)\n", v4Text(ifc.ip).c_str());
+    const std::string flac = readFile(kData + "/player_stereo44.flac");
+    if (flac.empty()) { CHECK(false, "a tesztfájl hiányzik"); return; }
+    // három különböző tartalmú tétel (a renderer letöltését bájtra ellenőrizzük)
+    const fs::path dir = fs::temp_directory_path() / ("aq-streamer-target-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    Rig rig;
+    std::map<std::string, std::string> bodies;
+    for (const char* n : { "a", "b", "c" }) {
+        std::string body = flac;
+        body += std::string("AQTESZT-") + n;   // a FLAC vége utáni bájtok: a fájl más, a dekóder nem olvassa
+        const std::string p = (dir / (std::string(n) + ".flac")).string();
+        writeFile(p, body);
+        rig.paths[n] = p;
+        bodies[n] = body;
+    }
+
+    FakePlayer fp;
+    Renderer rend(fp);
+    UpnpServer server(rend);
+    UpnpServer::Config sc;
+    sc.name = "Streamer-cél teszt";
+    sc.uuid = stableUuid("streamer-target-teszt");
+    sc.port = 28740;   // az ideiglenes porttartományok alatt (lásd test_upnp)
+    std::string err;
+    if (!server.start(sc, err)) { CHECK(false, "a renderer nem indul (%s)", err.c_str()); return; }
+    if (!selfReachable(ifc.ip, server.port())) {
+        std::printf("  (a teszt nem tud kapcsolódni a saját címére – a gép tűzfala? –, az önvezérlés kimarad)\n");
+        CHECK(!require, "AQ_CP_REQUIRE_SELF=1: az önvezérlésnek futnia kell");
+        return;
+    }
+    const std::string location = "http://" + v4Text(ifc.ip) + ":" + std::to_string(server.port()) + "/description.xml";
+
+    streamer::Device dev;
+    dev.udn = "uuid:" + sc.uuid;
+    dev.ip = ifc.ip;
+    dev.id = tg::deviceIdFor(dev.udn, ifc.ip);
+    dev.name = sc.name;
+    dev.rendererLocation = location;
+    dev.addrs = { v4Text(ifc.ip) };
+    dev.protocols = { { "upnp-renderer", server.port(), true } };
+
+    tg::StreamerService svc(rig.queue, rig.local, fastConfig({ ifc }));
+
+    // felderítés után: a formátumok (5.3) a kiválasztás előtt
+    svc.devicesFound({ dev });
+    const std::string sink = svc.sinkJson(dev.id);
+    CHECK(contains(sink, "\"known\":true") && contains(sink, "audio/flac"), "felderítés után a \"sink\" ismert (GetProtocolInfo): %.80s", sink.c_str());
+
+    // kiválasztás: azonnal visszatér, a kapcsolódás a háttérben
+    const auto t0 = Clock::now();
+    CHECK(svc.select(dev.id, "", false), "kiválasztás");
+    const double selMs = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    CHECK(selMs < 200.0, "a kiválasztás nem vár a hálózatra (%.1f ms)", selMs);
+    CHECK(waitFor([&] { return svc.status() == "idle"; }, 10000), "kapcsolódva: idle (%s %s)", svc.status().c_str(), svc.error().c_str());
+    CHECK(waitFor([&] { return svc.capsReady(); }, 10000) && svc.sink().known, "a képességek a háttérből megjöttek");
+    CHECK(svc.mediaServer().running() && svc.mediaServer().bindIp() == ifc.ip, "a médiakiszolgáló fut a streamer felé néző címen");
+    CHECK(waitFor([&] { return server.subscriptions() == 2; }, 5000), "GENA-feliratkozás: AVTransport + RenderingControl");
+
+    // a sor a streameren
+    CHECK(rig.queue.play(rig.items({ "a", "b", "c" }), 0), "sor lejátszása (a, b, c)");
+    CHECK(waitFor([&] { return fp.openedCount() >= 1; }, 15000) && fp.lastOpened() == bodies["a"],
+          "a renderer a médiakiszolgálóról töltötte le az első tételt, bájtra egyezik");
+    CHECK(waitFor([&] { return svc.status() == "playing"; }, 10000), "állapot: playing");
+    CHECK(svc.mediaServer().stats().audio >= 1, "a médiakiszolgáló hangfájlt szolgált ki (%llu)",
+          static_cast<unsigned long long>(svc.mediaServer().stats().audio));
+    CHECK(!rig.local.hasTrack() && rig.queue.currentIndex() == 0, "a helyi lejátszó nem szól; a sor indexe 0");
+    media::Info mi = rig.queue.mediaInfo();
+    CHECK(mi.available && mi.app == "Aqulify" && mi.title == "Szám a" && mi.playing && mi.canNext, "„most szól”: a sor tétele a streameren");
+    const std::string tj = svc.targetJson();
+    CHECK(contains(tj, "\"type\":\"streamer_target\"") && contains(tj, "\"id\":\"" + dev.id + "\"") && contains(tj, "\"name\":\"Streamer-cél teszt\"") &&
+              contains(tj, "\"mode\":\"file\"") && contains(tj, "\"status\":\"playing\"") && contains(tj, "\"canSeek\":true") &&
+              contains(tj, "\"gapless\":true") && contains(tj, "\"fixedVolume\":false") && contains(tj, "\"volume\":0.50") &&
+              contains(tj, "\"posSec\":") && contains(tj, "\"durSec\":"),
+          "streamer_target: %s", tj.c_str());
+
+    // SetNext és szünetmentes átlépés
+    uint64_t firstToken = fp.currentToken();
+    std::string np;
+    uint64_t nt = 0;
+    CHECK(waitFor([&] { return rend.nextFor(firstToken, np, nt); }, 15000) && readFile(np) == bodies["b"],
+          "SetNextAVTransportURI: a renderer előre letöltötte a következőt (b)");
+    {
+        std::lock_guard<std::mutex> lk(fp.m);
+        fp.token = nt;   // a lejátszó szünetmentesen átlépett
+        fp.pos = 0;
+    }
+    CHECK(waitFor([&] { return rig.queue.currentIndex() == 1; }, 10000), "az átlépés után a sor indexe 1 (eseményből)");
+    CHECK(waitFor([&] { return rig.queue.mediaInfo().title == "Szám b"; }, 3000), "„most szól”: b");
+
+    // szünet, folytatás, tekerés, hangerő
+    rig.queue.command("pause", 0);
+    CHECK(waitFor([&] { return fp.state() == PlayerPort::St::Paused && svc.status() == "paused"; }, 5000), "szünet: a renderer áll, állapot paused");
+    rig.queue.command("toggle", 0);
+    CHECK(waitFor([&] { return fp.state() == PlayerPort::St::Playing && svc.status() == "playing"; }, 5000), "folytatás (toggle)");
+    rig.queue.command("seek", 3.0);
+    CHECK(waitFor([&] { std::lock_guard<std::mutex> lk(fp.m); return fp.lastSeek == 3.0; }, 5000), "tekerés: Seek 3 s");
+    CHECK(svc.setVolume(0.3, -1), "hangerő: a streamerre megy");
+    CHECK(waitFor([&] { std::lock_guard<std::mutex> lk(fp.m); return fp.vol == 30; }, 5000) && contains(svc.targetJson(), "\"volume\":0.30"),
+          "SetVolume 30, streamer_target volume 0.30");
+    CHECK(svc.setVolume(-1, 1) && waitFor([&] { std::lock_guard<std::mutex> lk(fp.m); return fp.mute == 1; }, 5000), "némítás");
+    svc.setVolume(-1, 0);
+    CHECK(svc.mediaCommand("next", 0), "\"media\" next: a sor lép");
+    CHECK(waitFor([&] { return fp.lastOpened() == bodies["c"] && rig.queue.currentIndex() == 2; }, 15000), "következő: c a streameren, index 2");
+
+    // átvétel: másik vezérlő küld zenét
+    std::unique_ptr<cp::RendererClient> other;
+    CHECK(cp::connectRenderer(location, ifc.ip, other).empty() && other, "másik vezérlő kapcsolódik");
+    if (other) {
+        cp::DidlTrack t;
+        t.title = "Idegen";
+        t.url = "http://" + v4Text(ifc.ip) + ":" + std::to_string(server.port()) + "/idegen.flac";
+        t.protocolInfo = cp::protocolInfoFor("audio/flac");
+        const cp::Result r = other->setAVTransportURI(t.url, cp::buildDidl(t));
+        CHECK(r.ok(), "a másik vezérlő SetAVTransportURI-t küld (%s %d)", r.err.c_str(), r.upnp);
+        CHECK(waitFor([&] { return svc.status() == "taken"; }, 5000), "állapot: taken");
+        CHECK(!svc.hasTrack() && !rig.queue.mediaInfo().playing, "a sor nem szól a streameren");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        cp::MediaInfo m2;
+        CHECK(other->getMediaInfo(m2).ok() && m2.currentUri == t.url, "a motor nem harcol: a streamer címe 1 s múlva is az idegené");
+    }
+    rig.queue.command("play", 0);   // a felhasználó visszaveszi
+    CHECK(waitFor([&] { return svc.status() == "playing" && fp.lastOpened() == bodies["c"] && fp.openedCount() >= 3; }, 15000),
+          "a lejátszás gomb visszaveszi: a sor tétele újra a streameren");
+    rig.queue.command("stop", 0);
+    CHECK(waitFor([&] { return fp.state() == PlayerPort::St::Idle && svc.status() == "stopped"; }, 5000), "leállítás: a renderer áll, stopped");
+
+    // vissza a helyi gépre, majd a helyi lejátszás átvitele a streamerre
+    CHECK(svc.select("", "", false) && !rig.queue.redirected(), "vissza a helyi gépre");
+    CHECK(waitFor([&] { return !svc.mediaServer().running(); }, 5000) && waitFor([&] { return server.subscriptions() == 0; }, 5000),
+          "a médiakiszolgáló leállt, a feliratkozások megszűntek");
+    CHECK(!rig.local.hasTrack(), "a helyi lejátszás magától nem indult el");
+    CHECK(rig.queue.play(rig.items({ "a", "b", "c" }), 1) && waitFor([&] { return rig.local.isPlaying(); }, 5000), "helyi lejátszás (b)");
+    const size_t opened0 = fp.openedCount();
+    CHECK(svc.select(dev.id, "", false), "kiválasztás szólás közben");
+    CHECK(waitFor([&] { return fp.openedCount() > opened0 && fp.lastOpened() == bodies["b"]; }, 15000) && !rig.local.hasTrack(),
+          "a szóló tétel (b) a streameren folytatódik, a helyi lejátszó leállt");
+    CHECK(waitFor([&] { return svc.status() == "playing" && rig.queue.currentIndex() == 1; }, 10000), "playing, index 1");
+
+    // a streamer eltűnik: újrapróba, majd "unreachable"
+    server.stop();
+    CHECK(waitFor([&] { return svc.status() == "connecting"; }, 5000), "a streamer nem válaszol: connecting (újrapróba)");
+    CHECK(waitFor([&] { return svc.status() == "error"; }, 15000) && svc.error() == "unreachable", "az idő után: error / unreachable (%s)",
+          svc.error().c_str());
+    CHECK(!svc.mediaServer().running() && !rig.local.hasTrack() && rig.queue.size() == 3, "a sor megmaradt, a helyi lejátszás nem indult el");
+
+    // újra megjelenik, új porton (ugyanaz az UDN): a felhasználó újra kiválasztja -> SSDP-keresés
+    UpnpServer::Config sc2 = sc;
+    sc2.port = 28760;
+    CHECK(server.start(sc2, err) && server.port() != 0, "a renderer újra elindul a %d porton", server.port());
+    streamer::Findings f;
+    std::vector<std::string> sts = { dev.udn };
+    // a válasz MX = 1 miatt legfeljebb 1 s-ot késhet, és az újraindult hirdető is most csatlakozik a csoporthoz
+    std::map<std::string, streamer::SsdpLocation> locs;
+    for (int i = 0; i < 3 && locs.empty(); ++i) locs = streamer::ssdpSearch({ ifc }, 2500, nullptr, &sts);
+    f.ssdp = streamer::fetchDescriptions(locs);
+    const size_t merged = streamer::mergeFindings(f, {}).size();
+    std::printf("  (UDN-keresés: %zu válaszcím, %zu leírás, %zu eszköz)\n", locs.size(), f.ssdp.size(), merged);
+    const bool ssdpWorks = merged > 0;
+    if (!ssdpWorks) {
+        std::printf("  (ebben a környezetben a saját SSDP-válasz nem érkezik meg – multicast –, az UDN-keresés ellenőrzése kimarad)\n");
+    } else {
+        CHECK(svc.select(dev.id, "", false), "újra kiválasztva (ugyanaz az azonosító: új próba)");
+        CHECK(waitFor([&] { return svc.status() == "idle" || svc.status() == "playing"; }, 15000),
+              "az UDN-keresés megtalálta az új porton (%s %s)", svc.status().c_str(), svc.error().c_str());
+        rig.queue.command("play", 0);
+        CHECK(waitFor([&] { return svc.status() == "playing"; }, 15000), "a sor tétele újra szól");
+    }
+    CHECK(svc.select("", "", false), "vissza a helyi gépre");
+    server.stop();
+    fs::remove_all(dir, ec);
+}
+
+int main() {
+    net::startup();
+    const bool require = std::getenv("AQ_CP_REQUIRE_SELF") && std::string(std::getenv("AQ_CP_REQUIRE_SELF")) == "1";
+    testPure();
+    testSelectRules();
+    const auto ifs = privateIfaces();
+    if (ifs.empty()) {
+        std::printf("(nincs magánhálózati cím: az önvezérlés kimarad)\n");
+        CHECK(!require, "AQ_CP_REQUIRE_SELF=1: az önvezérlésnek futnia kell");
+    } else {
+        testSelfControl(ifs.front(), require);
+    }
+    net::cleanup();
+    std::printf(g_fail ? "\n%d HIBA\n" : "\nMINDEN TESZT SIKERES\n", g_fail);
+    return g_fail ? 1 : 0;
+}

@@ -42,7 +42,8 @@
  * Ha a streamer nem mondja meg a legnagyobb rátát: 96 kHz az alap, streamerenként átállítható. Rátapróba nincs (a
  * tulajdonos döntése, 2026-12-09; a terv 13/6. pontja).
  *
- * NINCS MEGVALÓSÍTVA ebben a lépésben: a cél-állapotgép, a lekérdezéses tartalék és a motorba kötés (3. lépés).
+ * A cél-állapotgép (kiválasztás, a sor, események + lekérdezés, hibák, újracsatlakozás) és a motorba kötés:
+ * streamer_bridge.hpp.
  */
 #include <algorithm>
 #include <atomic>
@@ -903,25 +904,42 @@ private:
 };
 
 /**
- * Előkészítés a kiválasztáskor: a leírás lekérése a LOCATION-ről (ssdp_search.hpp checkLocation: http://, magáncím,
- * egyezik a forráscímmel; átirányítás nélkül, 64 KiB), a renderer szolgáltatásai a címszabállyal, az SCPD-k, és ha
- * sink nem null, a GetProtocolInfo (Sink; sikertelenségnél sink->known hamis). "" rendben, különben "location:<kód>",
- * "fetch:<kód>", "desc" vagy a rendererFromDescription kódja.
+ * Kapcsolódás: csak a leírás lekérése a LOCATION-ről (ssdp_search.hpp checkLocation: http://, magáncím, egyezik a
+ * forráscímmel; átirányítás nélkül, 64 KiB) és a renderer szolgáltatásai a címszabállyal; az SCPD-ket és a
+ * GetProtocolInfo-t nem kéri le (a streamer-cél ezeket háttérszálon kéri, hogy a kiválasztást ne tartsák fel).
+ * "" rendben, különben "location:<kód>", "fetch:<kód>", "desc" vagy a rendererFromDescription kódja.
  */
-inline std::string prepareRenderer(const std::string& location, uint32_t srcIp, std::unique_ptr<RendererClient>& out,
-                                   SinkInfo* sink = nullptr, int timeoutMs = kRequestTimeoutMs) {
+inline std::string connectRenderer(const std::string& location, uint32_t srcIp, std::unique_ptr<RendererClient>& out,
+                                   int timeoutMs = kRequestTimeoutMs, const std::atomic<bool>* cancel = nullptr) {
     radio::RadioUrl u;
     std::string e = streamer::checkLocation(location, srcIp, u);
     if (!e.empty()) return "location:" + e;
-    std::string body;
-    e = streamer::httpRequest(srcIp, u.effectivePort(), "GET", u.target, "", "", streamer::kMaxDescBytes, timeoutMs, body);
+    streamer::HttpMessage m;
+    e = streamer::httpExchange(srcIp, u.effectivePort(), "GET", u.target, { { "Accept", "*/*" } }, "", streamer::kMaxDescBytes,
+                               timeoutMs, m, cancel);
     if (!e.empty()) return "fetch:" + e;
+    if (m.head.status >= 300 && m.head.status < 400) return "fetch:redirect";   // átirányítást nem követünk
+    if (m.head.status != 200) return "fetch:status";
+    const std::string& body = m.body;
     streamer::DeviceDescription d;
     if (!streamer::parseDescription(body, d)) return "desc";
     RendererInfo info;
     e = rendererFromDescription(d, u, srcIp, info);
     if (!e.empty()) return e;
-    auto c = std::make_unique<RendererClient>(std::move(info), timeoutMs);
+    out = std::make_unique<RendererClient>(std::move(info), timeoutMs);
+    return "";
+}
+
+/**
+ * Előkészítés egyben (connectRenderer, utána az SCPD-k, és ha sink nem null, a GetProtocolInfo; sikertelenségnél
+ * sink->known hamis). "" rendben, különben a connectRenderer kódja. Blokkol (rossz esetben kérésenként 3 s):
+ * háttérszálról hívandó.
+ */
+inline std::string prepareRenderer(const std::string& location, uint32_t srcIp, std::unique_ptr<RendererClient>& out,
+                                   SinkInfo* sink = nullptr, int timeoutMs = kRequestTimeoutMs) {
+    std::unique_ptr<RendererClient> c;
+    const std::string e = connectRenderer(location, srcIp, c, timeoutMs);
+    if (!e.empty()) return e;
     c->loadScpd();
     if (sink) {
         *sink = SinkInfo{};

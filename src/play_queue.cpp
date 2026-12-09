@@ -46,30 +46,44 @@ PlayQueue::PlayQueue(FilePlayer& player, Resolve resolve, Save save)
     : player_(player), resolve_(std::move(resolve)), save_(std::move(save)) {
     // A lejátszó a szám végén ezt kérdezi: a következő tétel útvonala és jele (a lejátszó zárja alatt fut)
     player_.setNextProvider([this](uint64_t after, std::string& path, uint64_t& token) {
-        std::string id;
-        {
-            std::unique_lock<std::mutex> lk(m_);
-            const int i = indexOfLocked(after);
-            if (i < 0) {
-                lk.unlock();
-                std::lock_guard<std::mutex> fl(foreignM_);
-                return foreign_ ? foreign_(after, path, token) : false;   // nem a sor száma (pl. UPnP)
-            }
-            const size_t n = items_.size();
-            size_t j;
-            if (repeat_ == Repeat::One) j = static_cast<size_t>(i);
-            else if (static_cast<size_t>(i) + 1 < n) j = static_cast<size_t>(i) + 1;
-            else if (repeat_ == Repeat::All && n > 0) j = 0;
-            else return false;
-            id = items_[j].item.id;
-            token = items_[j].uid;
-        }
-        path.clear();
-        if (!resolve_ || !resolve_(id, path)) path.clear();   // ismeretlen tétel: üres útvonal, a lejátszó átugorja
-        return true;
+        const int r = nextAfter(after, path, token);
+        if (r >= 0) return r > 0;
+        std::lock_guard<std::mutex> fl(foreignM_);
+        return foreign_ ? foreign_(after, path, token) : false;   // nem a sor száma (pl. UPnP)
     });
     tick_ = std::thread([this] { trackLoop(); });
 }
+
+int PlayQueue::nextAfter(uint64_t after, std::string& path, uint64_t& token, QueueItem* item) const {
+    std::string id;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        const int i = indexOfLocked(after);
+        if (i < 0) return -1;
+        const size_t n = items_.size();
+        size_t j;
+        if (repeat_ == Repeat::One) j = static_cast<size_t>(i);
+        else if (static_cast<size_t>(i) + 1 < n) j = static_cast<size_t>(i) + 1;
+        else if (repeat_ == Repeat::All && n > 0) j = 0;
+        else return 0;
+        id = items_[j].item.id;
+        token = items_[j].uid;
+        if (item) *item = items_[j].item;
+    }
+    path.clear();
+    if (!resolve_ || !resolve_(id, path)) path.clear();   // ismeretlen tétel: üres útvonal, a lejátszó átugorja
+    return 1;
+}
+
+bool PlayQueue::itemFor(uint64_t token, QueueItem& item) const {
+    std::lock_guard<std::mutex> lk(m_);
+    const int i = indexOfLocked(token);
+    if (i < 0) return false;
+    item = items_[static_cast<size_t>(i)].item;
+    return true;
+}
+
+void PlayQueue::setOutput(QueueOutput* out) { out_.store(out); }
 
 PlayQueue::~PlayQueue() {
     {
@@ -103,8 +117,8 @@ void PlayQueue::trackLoop() {
         auto cb = played_;
         lk.unlock();
         // a lejátszó és a sor zárja a mérőszál saját zárja nélkül (a zárak sorrendje: lejátszó, utána a sor)
-        const uint64_t token = player_.currentToken();
-        const media::Info info = player_.info();
+        const uint64_t token = out().currentToken();
+        const media::Info info = out().info();
         if (tracker_.update(token, info.position, info.duration, info.playing, dt) && cb) {
             std::string id;
             {
@@ -129,8 +143,8 @@ int PlayQueue::currentIndexLocked(uint64_t token, bool hasTrack) const {
 }
 
 int PlayQueue::currentIndex() const {
-    const uint64_t token = player_.currentToken();
-    const bool hasTrack = player_.hasTrack();
+    const uint64_t token = out().currentToken();
+    const bool hasTrack = out().hasTrack();
     std::lock_guard<std::mutex> lk(m_);
     return currentIndexLocked(token, hasTrack);
 }
@@ -184,22 +198,22 @@ void PlayQueue::shuffleAfterLocked(int keep) {
 }
 
 void PlayQueue::refreshPlayer() {
-    if (player_.hasTrack()) player_.dropPrefetched();
+    if (out().hasTrack()) out().dropPrefetched();
 }
 
 bool PlayQueue::openIndex(size_t index, int dir, std::string* error) {
     std::string lastError = "unknown";
     for (int tries = 0; tries < kMaxSkip; ++tries) {
-        std::string id;
+        QueueItem item;
         uint64_t uid;
         {
             std::lock_guard<std::mutex> lk(m_);
             if (index >= items_.size()) break;
-            id = items_[index].item.id;
+            item = items_[index].item;
             uid = items_[index].uid;
         }
         std::string path, e;
-        if (resolve_ && resolve_(id, path) && player_.open(path, &e, uid)) {
+        if (resolve_ && resolve_(item.id, path) && out().open(path, item, uid, &e)) {
             std::lock_guard<std::mutex> lk(m_);
             currentUid_ = uid;
             if (save_) { save_(docLocked(indexOfLocked(uid))); savedUid_ = uid; }
@@ -291,9 +305,9 @@ bool PlayQueue::next() {
 
 bool PlayQueue::previous() {
     const int i = currentIndex();
-    if (i < 0 || !player_.hasTrack()) return false;
-    if (i == 0 || player_.position() > kRestartSeconds) {
-        player_.seek(0.0);
+    if (i < 0 || !out().hasTrack()) return false;
+    if (i == 0 || out().position() > kRestartSeconds) {
+        out().seek(0.0);
         return true;
     }
     return openIndex(static_cast<size_t>(i) - 1, -1, nullptr);
@@ -302,12 +316,19 @@ bool PlayQueue::previous() {
 void PlayQueue::command(const std::string& action, double value) {
     if (action == "next") next();
     else if (action == "previous") previous();
-    else player_.command(action, value);
+    else if ((action == "play" || action == "toggle") && redirected() && !out().hasTrack()) {
+        // Streamer-cél, betöltött szám nélkül (pl. kiválasztás vagy Stop után): a sor hallott tétele indul. A helyi
+        // lejátszó viselkedése nem változik (ott a "play" betöltött szám nélkül nem csinál semmit).
+        const int i = currentIndex();
+        if (i >= 0) openIndex(static_cast<size_t>(i), +1, nullptr);
+    } else {
+        out().command(action, value);
+    }
 }
 
 bool PlayQueue::add(std::vector<QueueItem> items, bool next) {
-    const uint64_t token = player_.currentToken();
-    const bool hasTrack = player_.hasTrack();
+    const uint64_t token = out().currentToken();
+    const bool hasTrack = out().hasTrack();
     {
         std::lock_guard<std::mutex> lk(m_);
         if (items_.size() >= kMaxItems || items.empty()) return false;
@@ -337,8 +358,8 @@ bool PlayQueue::add(std::vector<QueueItem> items, bool next) {
 }
 
 bool PlayQueue::remove(size_t index) {
-    const uint64_t token = player_.currentToken();
-    const bool hasTrack = player_.hasTrack();
+    const uint64_t token = out().currentToken();
+    const bool hasTrack = out().hasTrack();
     bool playingRemoved = false;
     size_t remaining = 0;
     {
@@ -357,7 +378,7 @@ bool PlayQueue::remove(size_t index) {
     if (playingRemoved) {
         // a hallott tétel törlése: a helyére lépő szól; ha nincs ilyen, a lejátszás leáll
         if (index < remaining) openIndex(index, +1, nullptr);
-        else player_.stop();
+        else out().stop();
     } else {
         refreshPlayer();
     }
@@ -380,8 +401,8 @@ bool PlayQueue::move(size_t from, size_t to) {
 }
 
 void PlayQueue::clear() {
-    const uint64_t token = player_.currentToken();
-    const bool hasTrack = player_.hasTrack();
+    const uint64_t token = out().currentToken();
+    const bool hasTrack = out().hasTrack();
     bool fromQueue;
     {
         std::lock_guard<std::mutex> lk(m_);
@@ -392,7 +413,7 @@ void PlayQueue::clear() {
         currentUid_ = 0;
         changedLocked();
     }
-    if (fromQueue) player_.stop();
+    if (fromQueue) out().stop();
 }
 
 void PlayQueue::setRepeat(Repeat mode) {
@@ -406,8 +427,8 @@ void PlayQueue::setRepeat(Repeat mode) {
 }
 
 void PlayQueue::setShuffle(bool on) {
-    const uint64_t token = player_.currentToken();
-    const bool hasTrack = player_.hasTrack();
+    const uint64_t token = out().currentToken();
+    const bool hasTrack = out().hasTrack();
     {
         std::lock_guard<std::mutex> lk(m_);
         if (shuffle_ == on) return;
@@ -440,8 +461,8 @@ void PlayQueue::setShuffle(bool on) {
 }
 
 media::Info PlayQueue::mediaInfo() const {
-    media::Info m = player_.info();
-    const uint64_t token = player_.currentToken();
+    media::Info m = out().info();
+    const uint64_t token = out().currentToken();
     std::lock_guard<std::mutex> lk(m_);
     const int i = indexOfLocked(token);
     const size_t n = items_.size();
@@ -451,8 +472,8 @@ media::Info PlayQueue::mediaInfo() const {
 }
 
 std::string PlayQueue::json() const {
-    const uint64_t token = player_.currentToken();
-    const bool hasTrack = player_.hasTrack();
+    const uint64_t token = out().currentToken();
+    const bool hasTrack = out().hasTrack();
     std::lock_guard<std::mutex> lk(m_);
     std::string s = "{\"type\":\"queue\",\"rev\":" + std::to_string(rev_) + ",\"index\":" +
                     std::to_string(currentIndexLocked(token, hasTrack)) + ",\"repeat\":\"" + repeatName(repeat_) +
@@ -462,8 +483,8 @@ std::string PlayQueue::json() const {
 }
 
 std::string PlayQueue::statusJson() {
-    const uint64_t token = player_.currentToken();
-    const bool hasTrack = player_.hasTrack();
+    const uint64_t token = out().currentToken();
+    const bool hasTrack = out().hasTrack();
     std::lock_guard<std::mutex> lk(m_);
     if (items_.empty()) return "";
     const int i = currentIndexLocked(token, hasTrack);
@@ -498,8 +519,8 @@ std::string PlayQueue::docLocked(int index) const {
 }
 
 std::string PlayQueue::doc() const {
-    const uint64_t token = player_.currentToken();
-    const bool hasTrack = player_.hasTrack();
+    const uint64_t token = out().currentToken();
+    const bool hasTrack = out().hasTrack();
     std::lock_guard<std::mutex> lk(m_);
     return docLocked(currentIndexLocked(token, hasTrack));
 }

@@ -68,6 +68,7 @@
 #include "library_bridge.hpp"
 #include "radio_bridge.hpp"
 #include "upnp_bridge.hpp"
+#include "streamer_bridge.hpp"
 #include "player_output_wasapi.hpp"
 #include "player_output_win.hpp"
 #include "win_live_bridge.hpp"
@@ -1118,8 +1119,10 @@ int main(int argc, char** argv) {
     // Lejátszási sor (3b): a zenetár azonosítóival; a queue.json-ból visszaáll, de magától nem indul el
     player::PlayQueue playQueue(
         filePlayer, [&](const std::string& id, std::string& path) -> bool {
-            // A beépített lejátszó sorból nyíló száma elsőbbséget élvez a rendszerhang-híddal szemben
-            winLiveBridge.suspendForPlayer();
+            // A beépített lejátszó sorból nyíló száma elsőbbséget élvez a rendszerhang-híddal szemben (streamer-célnál
+            // a szám a streameren szól: a gép DAC-ja a hídé marad)
+            const bool local = !playQueue.redirected();
+            if (local) winLiveBridge.suspendForPlayer();
             bool ok = false;
             if (id.rfind("p_", 0) == 0) {
                 if (phoneCache.resolve(id, path)) ok = true;
@@ -1132,7 +1135,7 @@ int main(int argc, char** argv) {
             } else {
                 ok = musicLibrary.trackPath(id, path);
             }
-            if (!ok && !filePlayer.isPlaying()) winLiveBridge.resumeAfterPlayer();
+            if (local && !ok && !filePlayer.isPlaying()) winLiveBridge.resumeAfterPlayer();
             return ok;
         },
         [](const std::string& doc) {
@@ -1317,7 +1320,28 @@ int main(int argc, char** argv) {
     // lejátszón át, a teljes láncon (kizárólagos WASAPI / ASIO, DoP / natív DSD). Alapból ki (audio.json).
     upnp::UpnpService upnpService(filePlayer, playQueue, cb.setVolume, cb.getVolume);
     cb.selfUpnpUdn = [] { return upnp::UpnpService::udn(); };
+    // Streamer-cél (streamer_bridge.hpp): a sor, a "media" parancsok és a hangerő-csúszka a kiválasztott streamerre
+    // mennek. A UPnP-lejátszó (fent) a helyi hangerőt kapta: a telefonos vezérlő továbbra is a gépet szabályozza.
+    upnp::target::StreamerService::Config streamerCfg;
+    streamerCfg.selfUdn = [] { return upnp::UpnpService::udn(); };
+    upnp::target::StreamerService streamerTarget(playQueue, filePlayer, streamerCfg);
+    cb.streamerSelect = [&](const std::string& id, const std::string& mode, bool remote) { return streamerTarget.select(id, mode, remote); };
+    cb.streamerTargetJson = [&] { return streamerTarget.targetJson(); };
+    cb.streamerVersion = [&] { return streamerTarget.version(); };
+    cb.streamersFound = [&](const std::vector<streamer::Device>& d) { streamerTarget.devicesFound(d); };
+    cb.streamerSinkJson = [&](const std::string& id) { return streamerTarget.sinkJson(id); };
+    {
+        auto localSet = cb.setVolume;
+        cb.setVolume = [&, localSet](double level, int mute) {
+            if (!streamerTarget.setVolume(level, mute)) localSet(level, mute);
+        };
+        auto localMedia = cb.mediaCommand;
+        cb.mediaCommand = [&, localMedia](const std::string& action, double value) {
+            if (!streamerTarget.mediaCommand(action, value)) localMedia(action, value);
+        };
+    }
     cb.mediaJson = [&]() {
+        if (streamerTarget.active()) return media::toJson(playQueue.mediaInfo());   // a streamer szól (vagy áll)
         const media::Info ext = mediaSession.snapshot();
         if (!mediaUsePlayer(ext)) return media::toJson(ext);
         media::Info m = playQueue.mediaInfo();
