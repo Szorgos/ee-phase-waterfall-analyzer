@@ -21292,7 +21292,17 @@ function exportApoConfig() {
       convL: '',
       convR: ''
     };
-    downloadTextFile('aqulify_eq_apo.txt', AqulifyImport.exportApoConfig(cfg));
+    if (typeof AqulifyImport.exportApoConfigDetailed === 'function') {
+      const res = AqulifyImport.exportApoConfigDetailed(cfg);
+      downloadTextFile('aqulify_eq_apo.txt', res.text);
+      // Amit az APO-szöveg nem tud pontosan visszaadni (pl. nem APO/Butterworth módú felüláteresztő), azt kimondjuk
+      if (res.inexact.length > 0) {
+        const f = res.inexact[0];
+        showToast(t('eq.exportInexact', { n: res.inexact.length, freq: fmtNum(f.freq, 0) }), 9000);
+      }
+    } else {
+      downloadTextFile('aqulify_eq_apo.txt', AqulifyImport.exportApoConfig(cfg));
+    }
     return;
   }
   const currentNodes = typeof nodes !== 'undefined' ? nodes : [];

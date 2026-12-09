@@ -279,40 +279,85 @@ const APO_TYPE_MAP: Record<number, string> = {
   9: "BP",
 };
 
-/** Equalizer APO szöveges formátum előállítása */
-export function buildApoExportText(opts: {
+/** A motor sávmódjai (ee_dsp_lsp.cpp, EFM_*): 2 = BWC (BT) Butterworth-kaszkád, 6 = APO (DR) egyetlen biquad. */
+const MODE_BWC_BT = 2;
+const MODE_APO_DR = 6;
+
+/**
+ * Egy sáv APO-sorai („Filter n:” nélkül) – ugyanaz a szabály, mint az `import_parser.js` `apoBandLines`-ában.
+ * - APO (DR) módú sáv: egy sor (pontos).
+ * - BWC (BT) módú felül-/aluláteresztő q = 0-val (a „HP/LP 24/36/48 dB” import ezt adja): N = 2 × (slope + 1)-ed
+ *   rendű Butterworth = N/2 HPQ/LPQ-sor ugyanazon a frekvencián, Q_k = 1 / (2 cos((2k + 1)π / 2N)). A motor a
+ *   BWC-szűrőt és az APO-biquadot is előtorzított bilineáris transzformációval számolja, így a visszaimport
+ *   ugyanazt a választ adja: a motorban −20 dB fölött legfeljebb 0,03 dB az eltérés, az APO-biquad float együtthatói
+ *   miatt (test_dsp oda-vissza próba). A Q 6 tizedessel megy ki, mert 4 tizedes már mérhető eltérést adott.
+ * - Más módú felül-/aluláteresztő: APO-sorral nem fejezhető ki pontosan → `exact: false`, a felület kimondja.
+ */
+export function apoBandLines(b: EqBandPayload): { lines: string[]; exact: boolean } {
+  const pass = b.type === 2 || b.type === 4;
+  const mode = b.mode ?? MODE_APO_DR;
+  if (pass && mode === MODE_BWC_BT && Math.abs(b.q || 0) < 1e-6) {
+    const order = 2 * (Math.max(0, Math.min(3, Math.trunc(b.slope || 0))) + 1);
+    const code = b.type === 2 ? "HPQ" : "LPQ";
+    const lines: string[] = [];
+    for (let k = 0; k < order / 2; k++) {
+      const qk = 1 / (2 * Math.cos(((2 * k + 1) * Math.PI) / (2 * order)));
+      lines.push(`ON ${code} Fc ${b.freq.toFixed(1)} Hz Q ${qk.toFixed(6)}`);
+    }
+    return { lines, exact: true };
+  }
+  const code = APO_TYPE_MAP[b.type] ?? "PK";
+  return {
+    lines: [`ON ${code} Fc ${b.freq.toFixed(1)} Hz Gain ${b.gain.toFixed(2)} dB Q ${b.q.toFixed(3)}`],
+    exact: !(pass && mode !== MODE_APO_DR),
+  };
+}
+
+export interface ApoExportResult {
+  text: string;
+  /** A pontosan nem exportálható sávok (a felület jelzi). */
+  inexact: Array<{ channel: "L" | "R" | "all"; index: number; type: number; freq: number }>;
+}
+
+/** Equalizer APO szöveges formátum előállítása, a pontosan nem kiírható sávok listájával. */
+export function buildApoExport(opts: {
   preamp: number;
   bands: readonly EqBandPayload[];
   bandsR?: readonly EqBandPayload[];
   eqSplit?: boolean;
-}): string {
+}): ApoExportResult {
   const lines: string[] = ["# Aqulify Equalizer APO Export"];
+  const inexact: ApoExportResult["inexact"] = [];
   if (Math.abs(opts.preamp) > 0.001) {
     lines.push(`Preamp: ${opts.preamp.toFixed(2)} dB`);
   }
 
-  const emitBands = (list: readonly EqBandPayload[], startIdx: number) => {
+  const emitBands = (list: readonly EqBandPayload[], startIdx: number, channel: "L" | "R" | "all") => {
     let idx = startIdx;
-    for (const b of list) {
-      if (b.type === 0) continue;
-      const code = APO_TYPE_MAP[b.type] ?? "PK";
-      lines.push(
-        `Filter ${idx++}: ON ${code} Fc ${b.freq.toFixed(1)} Hz Gain ${b.gain.toFixed(2)} dB Q ${b.q.toFixed(3)}`
-      );
-    }
+    list.forEach((b, i) => {
+      if (b.type === 0) return;
+      const r = apoBandLines(b);
+      if (!r.exact) inexact.push({ channel, index: i + 1, type: b.type, freq: b.freq });
+      for (const l of r.lines) lines.push(`Filter ${idx++}: ${l}`);
+    });
     return idx;
   };
 
   if (opts.eqSplit && opts.bandsR) {
     lines.push("Channel: L");
-    const nextIdx = emitBands(opts.bands, 1);
+    const nextIdx = emitBands(opts.bands, 1, "L");
     lines.push("Channel: R");
-    emitBands(opts.bandsR, nextIdx);
+    emitBands(opts.bandsR, nextIdx, "R");
   } else {
     lines.push("Channel: all");
-    emitBands(opts.bands, 1);
+    emitBands(opts.bands, 1, "all");
   }
-  return lines.join("\n") + "\n";
+  return { text: lines.join("\n") + "\n", inexact };
+}
+
+/** Equalizer APO szöveges formátum előállítása (csak a szöveg). */
+export function buildApoExportText(opts: Parameters<typeof buildApoExport>[0]): string {
+  return buildApoExport(opts).text;
 }
 
 export function triggerTextDownload(filename: string, content: string): void {

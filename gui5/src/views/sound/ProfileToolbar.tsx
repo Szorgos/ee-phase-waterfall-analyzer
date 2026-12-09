@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PromptDialog } from "@/components/PromptDialog";
-import { buildApoExportText, triggerTextDownload } from "@/dsp/presets";
+import { buildApoExport, triggerTextDownload } from "@/dsp/presets";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -27,6 +27,7 @@ export function ProfileToolbar() {
   const lang = useAppStore((s) => s.lang);
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const openModal = useSystemStore((s) => s.openModal);
+  const showToast = useSystemStore((s) => s.showToast);
 
   const presetsDoc = useDspStore((s) => s.presetsDoc);
   const presetNotice = useDspStore((s) => s.presetNotice);
@@ -66,8 +67,13 @@ export function ProfileToolbar() {
     (multiout.outputs?.length ?? 0) > 1;
 
   const handleExportApo = () => {
-    const txt = buildApoExportText({ preamp, bands, bandsR, eqSplit });
-    triggerTextDownload("aqulify_eq_apo.txt", txt);
+    const res = buildApoExport({ preamp, bands, bandsR, eqSplit });
+    triggerTextDownload("aqulify_eq_apo.txt", res.text);
+    // Amit az APO-szöveg nem tud pontosan visszaadni, azt kimondjuk (nem csendes közelítés)
+    const first = res.inexact[0];
+    if (first) {
+      showToast(t("eq.exportInexact", { n: res.inexact.length, freq: Math.round(first.freq) }), "warn");
+    }
     setMenuOpen(false);
   };
 

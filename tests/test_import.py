@@ -5,6 +5,8 @@ Futtatás: python tests/test_import.py
 """
 import sys
 import os
+import math
+import re
 import wave
 import struct
 
@@ -61,24 +63,23 @@ def run_tests():
     # 3. 03-azonos-bal-jobb.txt
     print("Teszt 3: 03-azonos-bal-jobb.txt")
     p3 = parse_apo_file(os.path.join(DATA_DIR, "03-azonos-bal-jobb.txt"))
-    assert_eq(len(p3.bands_l), 2, "03 L sávok száma")
-    assert_eq(len(p3.bands_r), 2, "03 R sávok száma")
+    # Az „LS 6dB” elsőfokú polc: a motor csak másodfokút tud, ezért megnevezve kimarad (mint a JS-ben)
+    assert_eq(len(p3.bands_l), 1, "03 L sávok száma (a 6 dB-es polc kimarad)")
+    assert_eq(len(p3.bands_r), 1, "03 R sávok száma (a 6 dB-es polc kimarad)")
     assert_approx(p3.bands_l[0].freq, 60.0, 0.1, "03 PK 60 Hz")
-    assert_approx(p3.bands_l[1].freq, 120.0, 0.1, "03 LS 120 Hz")
-    assert_approx(p3.bands_l[1].gain, 2.0, 0.1, "03 LS +2 dB")
+    assert_eq(sum("Elsőfokú" in s[1] for s in p3.skipped), 2, "03 mindkét LS 6dB sor megnevezve kimarad")
 
     # 4. 04-meredekseg.txt
     print("Teszt 4: 04-meredekseg.txt")
     p4 = parse_apo_file(os.path.join(DATA_DIR, "04-meredekseg.txt"))
-    assert_eq(len(p4.bands_l), 5, "04 Mind az 5 sáv betöltve")
-    # HP 25, LP 18k, LS 12dB 80, HS 6dB 6k, HP 24dB 30
+    assert_eq(len(p4.bands_l), 4, "04 4 sáv (a HS 6dB elsőfokú polc megnevezve kimarad)")
+    # HP 25, LP 18k, LS 12dB 80, HP 24dB 30
     assert_approx(p4.bands_l[0].freq, 25.0, 0.1, "04 HP 25")
     assert_approx(p4.bands_l[1].freq, 18000.0, 1.0, "04 LP 18k")
     assert_approx(p4.bands_l[2].freq, 80.0, 0.1, "04 LS 80")
-    assert_approx(p4.bands_l[3].freq, 6000.0, 1.0, "04 HS 6k")
-    assert_approx(p4.bands_l[4].freq, 30.0, 0.1, "04 HP 30")
+    assert_approx(p4.bands_l[3].freq, 30.0, 0.1, "04 HP 30")
     # „HP 24 dB”: APO (6) módban a slope a motorban hatástalan, ezért BWC (2), slope 1, q 0 (ugyanaz, mint a JS-ben)
-    assert_eq((p4.bands_l[4].mode, p4.bands_l[4].slope, p4.bands_l[4].q), (2, 1, 0.0), "04 HP 24 dB: BWC, slope 1, q 0")
+    assert_eq((p4.bands_l[3].mode, p4.bands_l[3].slope, p4.bands_l[3].q), (2, 1, 0.0), "04 HP 24 dB: BWC, slope 1, q 0")
     assert_eq((p4.bands_l[0].mode, p4.bands_l[0].slope), (6, 0), "04 HP meredekség nélkül: APO, slope 0")
 
     # 4b. HP/LP meredekség: 12 → APO, 24/36/48 → BWC; 18 és más érték megnevezve kimarad
@@ -102,6 +103,53 @@ def run_tests():
     os.unlink(tf.name)
     assert_eq(len(p.bands_l), 0, "HP 18 dB: nem töltődik be")
     assert_eq(any("Nem támogatott meredekség" in s[1] for s in p.skipped), True, "HP 18 dB: megnevezve kimarad")
+
+    # 4c. Polcmeredekség és export-visszaimport (ugyanaz a szabály, mint a JS-ben)
+    print("Teszt 4c: polcmeredekség, export-visszaimport")
+    def parse_line(text):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
+            tf.write(text)
+        try:
+            return parse_apo_file(tf.name)
+        finally:
+            os.unlink(tf.name)
+    for line in ("Filter: ON LS 6dB Fc 120 Hz Gain 2.0 dB\n", "Filter: ON HS 18dB Fc 6000 Hz Gain 2.0 dB\n"):
+        p = parse_line(line)
+        assert_eq(len(p.bands_l), 0, f"{line.strip()}: nem töltődik be")
+        assert_eq(len(p.skipped), 1, f"{line.strip()}: megnevezve kimarad")
+    p = parse_line("Filter: ON LSC 6 dB Fc 300 Hz Gain 6.0 dB\n")
+    a = 10 ** (6 / 40)
+    assert_approx(p.bands_l[0].q, 1 / math.sqrt((a + 1 / a) + 2), 1e-9, "LSC 6 dB: Q a cookbook S = 0,5 szerint")
+    for line, n in (("Filter: ON HP 24 dB Fc 80 Hz\n", 2), ("Filter: ON HP 36 dB Fc 40 Hz\n", 3),
+                    ("Filter: ON LP 48 dB Fc 6000 Hz\n", 4)):
+        orig = parse_line(line)
+        text = export_apo_config(orig)
+        assert_eq(len(re.findall(r"ON (?:HPQ|LPQ) ", text)), n, f"{line.strip()}: {n} HPQ/LPQ-sor a fájlban")
+        back = parse_line(text)
+        o = orig.bands_l[0]
+        assert_eq(len(back.bands_l), 1, f"{line.strip()}: visszaimportálva egy sáv")
+        r = back.bands_l[0]
+        assert_eq((r.type, r.mode, r.slope, r.q), (o.type, 2, o.slope, 0.0), f"{line.strip()}: BWC, slope, q 0")
+        worst = 0.0
+        for i in range(81):
+            f = 10 * 2000 ** (i / 80)
+            ref = o.eval_gain_db(f)
+            if ref < -100:
+                continue
+            worst = max(worst, abs(sum(b.eval_gain_db(f) for b in back.bands_l) - ref))
+        assert_eq(worst < 0.01, True, f"{line.strip()}: visszaimportálva ugyanaz a görbe ({worst:.4f} dB)")
+    # HPQ/LPQ-sorozat: csak a pontos Butterworth-sorozat egyesül
+    def fl(t, f, q):
+        return f"Filter: ON {t} Fc {f} Hz Q {q}\n"
+    for name, text, n in (
+        ("fordított sorrend", fl("HPQ", 80, 1.306563) + fl("HPQ", 80, 0.541196), 1),
+        ("eltérő Q", fl("HPQ", 80, 0.541196) + fl("HPQ", 80, 1.0), 2),
+        ("eltérő frekvencia", fl("HPQ", 80, 0.541196) + fl("HPQ", 81, 1.306563), 2),
+        ("közbeékelt sor", fl("HPQ", 80, 0.541196) + "Filter: ON PK Fc 1000 Hz Gain -2 dB Q 1.4\n" + fl("HPQ", 80, 1.306563), 3),
+        ("5 azonos sor", fl("HPQ", 80, 0.707107) * 5, 5),
+    ):
+        p = parse_line(text)
+        assert_eq(len(p.bands_l), n, f"HPQ-sorozat ({name}): {n} sáv")
 
     # 5. 05-grafikus.txt + Sávcsökkentő
     print("Teszt 5: 05-grafikus.txt + Sávcsökkentő")

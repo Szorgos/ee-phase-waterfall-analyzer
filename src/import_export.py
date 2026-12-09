@@ -42,6 +42,71 @@ def pass_slope_spec(db_val):
         return (MODE_BWC_BT, int(db_val // 12) - 1)
     return None
 
+def shelf_spec(type_str, db_val, gain, explicit_q):
+    """Polc meredekséggel → ("ok", q, slope) vagy ("skip", ok). Ugyanaz, mint az import_parser.js shelfSpec-je.
+
+    LS/HS 12dB: másodfokú polc (Q 0,707); LS/HS 6dB: elsőfokú, a motor nem tudja → kimarad; más LS/HS érték
+    kimarad; LSC/HSC x dB: a cookbook-féle S = x / 12 meredekségből pontos Q (1/Q² = (A + 1/A)(1/S − 1) + 2).
+    """
+    centered = type_str in ("LSC", "HSC")
+    if not centered:
+        if db_val == 12:
+            return ("ok", explicit_q if explicit_q is not None else 0.7071, 1)
+        if db_val == 6:
+            return ("skip", "Elsőfokú (6 dB/okt) polc nem támogatott: a motor csak másodfokú (12 dB/okt) polcot tud")
+        return ("skip", f"Nem támogatott polcmeredekség: {db_val:g} dB/okt (LS/HS-nél csak 6 vagy 12)")
+    if explicit_q is not None:
+        return ("ok", explicit_q, 0)
+    if abs(gain) < 1e-9:
+        return ("ok", 0.7071, 0)
+    s = db_val / 12.0
+    a = 10.0 ** (gain / 40.0)
+    inv = (a + 1.0 / a) * (1.0 / s - 1.0) + 2.0 if s > 0 else -1.0
+    if not inv > 0:
+        return ("skip", f"Nem támogatott polcmeredekség: {db_val:g} dB/okt ennél az erősítésnél")
+    return ("ok", 1.0 / math.sqrt(inv), 0)
+
+
+def apo_band_lines(b):
+    """Egy sáv APO-sorai ("Filter n:" nélkül) és hogy pontos-e – ugyanaz, mint az import_parser.js apoBandLines-a.
+
+    BWC (BT) módú HP/LP q = 0-val: N = 2·(slope+1)-ed rendű Butterworth = N/2 HPQ/LPQ-sor,
+    Q_k = 1 / (2·cos((2k+1)·π / 2N)).
+    """
+    names = {1: "PK", 2: "HP", 3: "HSC", 4: "LP", 5: "LSC", 6: "NO"}
+    passf = b.type in (2, 4)
+    mode = getattr(b, "mode", MODE_APO_DR)
+    if passf and mode == MODE_BWC_BT and abs(b.q) < 1e-6:
+        order = 2 * (max(0, min(3, int(b.slope))) + 1)
+        tn = "HPQ" if b.type == 2 else "LPQ"
+        lines = []
+        for k in range(order // 2):
+            qk = 1.0 / (2.0 * math.cos((2 * k + 1) * math.pi / (2 * order)))
+            lines.append(f"ON {tn} Fc {b.freq:.1f} Hz Q {qk:.6f}")
+        return lines, True
+    tn = names.get(b.type, "PK")
+    return [f"ON {tn} Fc {b.freq:.1f} Hz Gain {b.gain:.2f} dB Q {b.q:.3f}"], not (passf and mode != MODE_APO_DR)
+
+
+BW_CASCADE_TOL = 6e-4
+RUN_LINE_RE = re.compile(r"^Filter\s*\d*\s*:\s*ON\s+(HPQ|LPQ)\s+Fc\s", re.I)
+
+
+def butterworth_cascade_slope(qs):
+    """A Q-k (sorrendtől függetlenül) egy 2·n-ed rendű Butterworth n szakaszai-e (n = 2..4)? slope = n − 1, különben −1.
+    Ugyanaz, mint az import_parser.js butterworthCascadeSlope-ja."""
+    n = len(qs)
+    if n < 2 or n > 4:
+        return -1
+    order = 2 * n
+    want = sorted(1.0 / (2.0 * math.cos((2 * k + 1) * math.pi / (2 * order))) for k in range(n))
+    got = sorted(float(q) for q in qs)
+    for w, g in zip(want, got):
+        if not abs(g - w) <= BW_CASCADE_TOL:
+            return -1
+    return n - 1
+
+
 class EqBand:
     def __init__(self, type_id=1, freq=1000.0, gain=0.0, q=1.0, slope=0, mode=6, width=4.0):
         self.type = int(type_id)
@@ -258,12 +323,42 @@ def parse_apo_file(file_path, base_dir=None, visited_files=None):
         lines = f.readlines()
         
     current_channel = "all" # "all", "L", "R"
-    
+
+    def add_band(band, ch):
+        if ch == "L":
+            cfg.bands_l.append(band)
+            cfg.eq_split = True
+        elif ch == "R":
+            cfg.bands_r.append(band)
+            cfg.eq_split = True
+        else:
+            cfg.bands_l.append(band)
+            if cfg.eq_split:
+                cfg.bands_r.append(band)
+
+    # HPQ/LPQ-sorozat egyesítése, mint az import_parser.js-ben: a közvetlenül egymás után jövő, azonos típusú,
+    # csatornájú és frekvenciájú HPQ/LPQ-sorokból egy BWC-sáv lesz, ha a Q-k pontosan egy Butterworth-szűrő szakaszai.
+    run = None
+
+    def flush_run():
+        nonlocal run
+        if run is None:
+            return
+        sl = butterworth_cascade_slope([b.q for b in run["bands"]])
+        if sl >= 0:
+            add_band(EqBand(type_id=run["type"], freq=run["freq"], gain=0.0, q=0.0, slope=sl, mode=MODE_BWC_BT), run["ch"])
+        else:
+            for b in run["bands"]:
+                add_band(b, run["ch"])
+        run = None
+
     for raw_line in lines:
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-            
+        if not RUN_LINE_RE.match(line):
+            flush_run()
+
         # Preamp: -6.2 dB
         m = re.match(r"^Preamp:\s*([+-]?\d+(?:\.\d+)?)\s*dB", line, re.I)
         if m:
@@ -447,29 +542,32 @@ def parse_apo_file(file_path, base_dir=None, visited_files=None):
                                                       "(csak Butterworth, Q 0,707)"))
                             continue
                         q_val = 0.0
-                else:
-                    # Polcszűrők: APO_DR módban a slope hatástalan; a korábbi leképezés változatlan
-                    if sl_db >= 24: slope = 3
-                    elif sl_db >= 18: slope = 2
-                    elif sl_db >= 12: slope = 1
-                    else: slope = 0
+                elif type_id in (3, 5):
+                    # Polcszűrők: ugyanaz a szabály, mint az import_parser.js shelfSpec-jében
+                    has_q = m.group(6) is not None or m.group(7) is not None
+                    spec = shelf_spec(ft, sl_db, gain, q_val if has_q else None)
+                    if spec[0] == "skip":
+                        cfg.skipped.append((line, spec[1]))
+                        continue
+                    _, q_val, slope = spec
 
             band = EqBand(type_id=type_id, freq=freq, gain=gain, q=q_val, slope=slope, mode=mode)
-            if current_channel == "L":
-                cfg.bands_l.append(band)
-                cfg.eq_split = True
-            elif current_channel == "R":
-                cfg.bands_r.append(band)
-                cfg.eq_split = True
-            else:
-                cfg.bands_l.append(band)
-                if cfg.eq_split:
-                    cfg.bands_r.append(band)
+            if ft in ("HPQ", "LPQ") and not slope_str and m.group(6) is not None:
+                # HPQ/LPQ-sorozat: gyűjtés, a lezáráskor egyesíthető (import_parser.js, parseApoText)
+                if run is not None and (run["type"] != type_id or run["freq"] != freq or run["ch"] != current_channel):
+                    flush_run()
+                if run is None:
+                    run = {"type": type_id, "freq": freq, "ch": current_channel, "bands": []}
+                run["bands"].append(band)
+                continue
+            flush_run()
+            add_band(band, current_channel)
             continue
-            
+
         # Ismeretlen sor
         cfg.skipped.append((line, "Értelmezhetetlen sor figyelmen kívül hagyva"))
-        
+    flush_run()
+
     # Ha volt szétválasztott csatorna és mindkettőnek van sávja:
     if cfg.bands_r and not cfg.bands_l:
         cfg.eq_split = True
@@ -692,14 +790,11 @@ def export_apo_config(cfg):
             lines.append(f"Delay: {cfg.delay_l_ms:.2f} ms")
         if cfg.conv_l:
             lines.append(f"Convolution: {os.path.basename(cfg.conv_l)}")
-        for i, b in enumerate(cfg.bands_l, 1):
-            type_name = "PK"
-            if b.type == 2: type_name = "HP"
-            elif b.type == 3: type_name = "HSC"
-            elif b.type == 4: type_name = "LP"
-            elif b.type == 5: type_name = "LSC"
-            elif b.type == 6: type_name = "NO"
-            lines.append(f"Filter {i}: ON {type_name} Fc {b.freq:.1f} Hz Gain {b.gain:.2f} dB Q {b.q:.3f}")
+        n = 1
+        for b in cfg.bands_l:
+            for ln in apo_band_lines(b)[0]:
+                lines.append(f"Filter {n}: {ln}")
+                n += 1
             
         # Jobb csatorna
         lines.append("Channel: R")
@@ -707,27 +802,21 @@ def export_apo_config(cfg):
             lines.append(f"Delay: {cfg.delay_r_ms:.2f} ms")
         if cfg.conv_r:
             lines.append(f"Convolution: {os.path.basename(cfg.conv_r)}")
-        for i, b in enumerate(cfg.bands_r, 1):
-            type_name = "PK"
-            if b.type == 2: type_name = "HP"
-            elif b.type == 3: type_name = "HSC"
-            elif b.type == 4: type_name = "LP"
-            elif b.type == 5: type_name = "LSC"
-            elif b.type == 6: type_name = "NO"
-            lines.append(f"Filter {i}: ON {type_name} Fc {b.freq:.1f} Hz Gain {b.gain:.2f} dB Q {b.q:.3f}")
+        n = 1
+        for b in cfg.bands_r:
+            for ln in apo_band_lines(b)[0]:
+                lines.append(f"Filter {n}: {ln}")
+                n += 1
     else:
         if cfg.delay_l_ms > 0.0:
             lines.append(f"Delay: {cfg.delay_l_ms:.2f} ms")
         if cfg.conv_l:
             lines.append(f"Convolution: {os.path.basename(cfg.conv_l)}")
-        for i, b in enumerate(cfg.bands_l, 1):
-            type_name = "PK"
-            if b.type == 2: type_name = "HP"
-            elif b.type == 3: type_name = "HSC"
-            elif b.type == 4: type_name = "LP"
-            elif b.type == 5: type_name = "LSC"
-            elif b.type == 6: type_name = "NO"
-            lines.append(f"Filter {i}: ON {type_name} Fc {b.freq:.1f} Hz Gain {b.gain:.2f} dB Q {b.q:.3f}")
+        n = 1
+        for b in cfg.bands_l:
+            for ln in apo_band_lines(b)[0]:
+                lines.append(f"Filter {n}: {ln}")
+                n += 1
             
     return "\n".join(lines) + "\n"
 

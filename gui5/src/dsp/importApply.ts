@@ -60,6 +60,23 @@ export function skippedReasonText(
   return s.code ? tr(`skip.${s.code}`, s.params ?? {}) : s.reason;
 }
 
+/**
+ * Több fájl kihagyott sorainak összesítése (mappás / kötegelt import): darabszám és az első ok – ugyanaz a jelzés,
+ * mint az egyfájlos importnál (`fmt.skipped`). Üres szöveg, ha nem maradt ki semmi.
+ */
+export function skippedSummaryNote(
+  lists: ReadonlyArray<readonly ImportSkippedLine[]>,
+  tr: (key: string, params?: Record<string, string | number>) => string
+): string {
+  let n = 0;
+  let first: ImportSkippedLine | undefined;
+  for (const l of lists) {
+    n += l.length;
+    if (!first && l.length > 0) first = l[0];
+  }
+  return first ? tr("fmt.skipped", { n, reason: skippedReasonText(first, tr) }) : "";
+}
+
 function normalizeSkipped(raw: unknown): ImportSkippedLine[] {
   if (!Array.isArray(raw)) return [];
   const out: ImportSkippedLine[] = [];

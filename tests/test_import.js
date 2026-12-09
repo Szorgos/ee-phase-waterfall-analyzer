@@ -13,7 +13,8 @@ const {
   parseCsvPoints,
   parseMicCalibration,
   reduceBands,
-  exportApoConfig
+  exportApoConfig,
+  exportApoConfigDetailed
 } = require('../import_parser');
 
 const DATA_DIR = path.join(__dirname, 'data', 'import');
@@ -65,27 +66,29 @@ console.log("Teszt 3: 03-azonos-bal-jobb.txt");
 const t3 = fs.readFileSync(path.join(DATA_DIR, "03-azonos-bal-jobb.txt"), "utf8");
 const p3 = parseApoText(t3);
 assertEq(p3.eqSplit, false, "03 Azonos bal/jobb sávoknál eqSplit hamis");
-assertEq(p3.bandsL.length, 2, "03 L sávok száma");
-assertEq(p3.bandsR.length, 2, "03 R sávok száma");
+// Az „LS 6dB” elsőfokú polc; a motor csak másodfokút tud, ezért megnevezve kimarad (korábban csendben másodfokú lett)
+assertEq(p3.bandsL.length, 1, "03 L sávok száma (a 6 dB-es polc kimarad)");
+assertEq(p3.bandsR.length, 1, "03 R sávok száma (a 6 dB-es polc kimarad)");
 assertApprox(p3.bandsL[0].freq, 60.0, 0.1, "03 PK 60 Hz");
-assertApprox(p3.bandsL[1].freq, 120.0, 0.1, "03 LS 120 Hz");
-assertApprox(p3.bandsL[1].gain, 2.0, 0.1, "03 LS +2 dB");
+assertEq(p3.skipped.length, 2, "03 mindkét csatorna LS 6dB sora megnevezve kimarad");
+assertEq(p3.skipped.every(s => s[2] === "shelfFirstOrder"), true, "03 kód: skip.shelfFirstOrder");
 
 // 4. 04-meredekseg.txt
 console.log("Teszt 4: 04-meredekseg.txt");
 const t4 = fs.readFileSync(path.join(DATA_DIR, "04-meredekseg.txt"), "utf8");
 const p4 = parseApoText(t4);
-assertEq(p4.bandsL.length, 5, "04 Mind az 5 sáv betöltve");
+assertEq(p4.bandsL.length, 4, "04 4 sáv betöltve (a HS 6dB elsőfokú polc megnevezve kimarad)");
+assertEq(p4.skipped.length, 1, "04 egy sor kimarad");
+assertEq(p4.skipped[0][2], "shelfFirstOrder", "04 a HS 6dB kódja skip.shelfFirstOrder");
 assertApprox(p4.bandsL[0].freq, 25.0, 0.1, "04 HP 25");
 assertApprox(p4.bandsL[1].freq, 18000.0, 1.0, "04 LP 18k");
 assertApprox(p4.bandsL[2].freq, 80.0, 0.1, "04 LS 80");
-assertApprox(p4.bandsL[3].freq, 6000.0, 1.0, "04 HS 6k");
-assertApprox(p4.bandsL[4].freq, 30.0, 0.1, "04 HP 30");
+assertApprox(p4.bandsL[3].freq, 30.0, 0.1, "04 HP 30");
 // „HP 24 dB”: a motorban APO (6) módban a slope hatástalan (12 dB/okt), ezért BWC (2) mód, slope 1, q 0 (Butterworth).
 // Korábban mode 6 + slope 3 lett belőle: az 12 dB/okt-val szólt, miközben az előnézet 24-et rajzolt.
-assertEq(p4.bandsL[4].mode, 2, "04 HP 24 dB: BWC (BT) mód");
-assertEq(p4.bandsL[4].slope, 1, "04 HP 24 dB: slope 1 (2 kaszkád = 4. rend)");
-assertEq(p4.bandsL[4].q, 0, "04 HP 24 dB: q 0 (pontos Butterworth)");
+assertEq(p4.bandsL[3].mode, 2, "04 HP 24 dB: BWC (BT) mód");
+assertEq(p4.bandsL[3].slope, 1, "04 HP 24 dB: slope 1 (2 kaszkád = 4. rend)");
+assertEq(p4.bandsL[3].q, 0, "04 HP 24 dB: q 0 (pontos Butterworth)");
 assertEq(p4.bandsL[0].mode, 6, "04 HP meredekség nélkül: APO (DR) marad");
 assertEq(p4.bandsL[0].slope, 0, "04 HP meredekség nélkül: slope 0");
 
@@ -127,10 +130,126 @@ for (const line of ["Filter: ON HP 18 dB Fc 100 Hz", "Filter: ON LP 6 dB Fc 5000
   assertEq(p.skipped[0][3].db, 24, "HP 24 dB egyedi Q-val: a meredekség a paraméterben");
 }
 {
-  // A polcok meredeksége nem változott (APO módban a slope a motorban hatástalan)
+  // LS/HS 12dB: másodfokú polc, a korábbi leképezés (APO (DR), Q 0,707)
   const p = parseApoText("Filter: ON LS 12dB Fc 80 Hz Gain 3.0 dB");
   assertEq(p.bandsL[0].mode, 6, "LS 12dB: APO (DR) marad");
+  assertApprox(p.bandsL[0].q, 0.7071, 1e-4, "LS 12dB: Q 0,707");
   assertEq(p.skipped.length, 0, "LS 12dB: nincs kihagyás");
+}
+
+// 4c. Polcok meredeksége: elsőfokú (6 dB) és ismeretlen kimarad okkal; LSC/HSC x dB → pontos Q (cookbook S)
+console.log("Teszt 4c: polcmeredekség");
+for (const [line, code] of [
+  ["Filter: ON LS 6dB Fc 120 Hz Gain 2.0 dB", "shelfFirstOrder"],
+  ["Filter: ON HS 6dB Fc 6000 Hz Gain -2.0 dB", "shelfFirstOrder"],
+  ["Filter: ON LS 18dB Fc 120 Hz Gain 2.0 dB", "shelfSlope"],
+  ["Filter: ON HS 24 dB Fc 6000 Hz Gain 3 dB", "shelfSlope"],
+  ["Filter: ON LSC 120 dB Fc 100 Hz Gain 12 dB", "shelfSlope"], // S = 10: nincs valós Q
+]) {
+  const p = parseApoText(line);
+  assertEq(p.bandsL.length, 0, `${line}: nem töltődik be (csendes másodfokú közelítés tilos)`);
+  assertEq(p.skipped.length, 1, `${line}: megnevezve kimarad`);
+  assertEq(p.skipped[0][2], code, `${line}: kód skip.${code}`);
+  assertEq(p.skipped[0][1].length > 20, true, `${line}: olvasható ok`);
+}
+{
+  // LSC 6 dB, +6 dB: S = 0,5 → 1/Q² = (A + 1/A)(1/S − 1) + 2, A = 10^(6/40)
+  const A = Math.pow(10, 6 / 40);
+  const wantQ = 1 / Math.sqrt((A + 1 / A) * (2 - 1) + 2);
+  const p = parseApoText("Filter: ON LSC 6 dB Fc 300 Hz Gain 6.0 dB");
+  assertEq(p.skipped.length, 0, "LSC 6 dB: betöltve");
+  assertApprox(p.bandsL[0].q, wantQ, 1e-9, "LSC 6 dB: Q a cookbook S = 0,5 szerint");
+  assertEq(p.bandsL[0].mode, 6, "LSC 6 dB: APO (DR)");
+  const p12 = parseApoText("Filter: ON HSC 12 dB Fc 300 Hz Gain -4.0 dB");
+  assertApprox(p12.bandsL[0].q, 0.7071, 1e-3, "HSC 12 dB: S = 1 → Q 0,707");
+  const pq = parseApoText("Filter: ON LSC 6 dB Fc 300 Hz Gain 6.0 dB Q 0.9");
+  assertApprox(pq.bandsL[0].q, 0.9, 1e-9, "LSC Q-val: a fájl Q-ja az érvényes");
+}
+
+// 4d. APO-export: a 24/36/48 dB-es (BWC) felül-/aluláteresztő kaszkádolt HPQ/LPQ-sorokkal megy ki, és visszaimportálva
+// ugyanazt a görbét adja (a parser görbéje; a motorét a test_dsp és az élő teszt ellenőrzi)
+console.log("Teszt 4d: export – visszaimport, meredekség");
+for (const line of ["Filter: ON HP 24 dB Fc 80 Hz", "Filter: ON HP 48 dB Fc 80 Hz", "Filter: ON LP 24 dB Fc 6000 Hz",
+                    "Filter: ON LP 48 dB Fc 6000 Hz", "Filter: ON HP 36 dB Fc 40 Hz"]) {
+  const orig = parseApoText(line);
+  const det = exportApoConfigDetailed(orig);
+  assertEq(det.inexact.length, 0, `${line}: pontosan exportálható`);
+  const back = parseApoText(det.text);
+  const o = orig.bandsL[0];
+  assertEq(back.skipped.length, 0, `${line}: visszaimport kihagyás nélkül`);
+  assertEq(det.text.split("\n").filter(l => /^Filter \d+: ON (HPQ|LPQ) /.test(l)).length, o.slope + 1,
+    `${line}: ${o.slope + 1} másodfokú szakasz a fájlban`);
+  // A Butterworth-sorozat visszaimportálva egyetlen sáv lesz (egy sávhely), ugyanazokkal az adatokkal
+  assertEq(back.bandsL.length, 1, `${line}: visszaimportálva egy sáv`);
+  const r = back.bandsL[0];
+  assertEq(r.type === o.type && r.mode === 2 && r.slope === o.slope && r.q === 0 && Math.abs(r.freq - o.freq) < 0.05,
+    true, `${line}: visszaimportálva BWC, slope ${o.slope}, q 0, ugyanazon a frekvencián`);
+  let maxDiff = 0;
+  for (let i = 0; i <= 80; i++) {
+    const f = 10 * Math.pow(2000, i / 80);
+    const ref = o.evalGainDb(f);
+    if (ref < -100) continue; // a parser görbéje −120 dB-nél le van vágva; a kaszkád ott a vágások összegét adja
+    const sum = back.bandsL.reduce((s, b) => s + b.evalGainDb(f), 0);
+    maxDiff = Math.max(maxDiff, Math.abs(sum - ref));
+  }
+  assertEq(maxDiff < 0.01, true, `${line}: visszaimportálva ugyanaz a görbe (legnagyobb eltérés ${maxDiff.toFixed(4)} dB)`);
+}
+{
+  const t = exportApoConfig(parseApoText("Filter: ON HP 24 dB Fc 80 Hz"));
+  assertEq(t.includes("Filter 1: ON HPQ Fc 80.0 Hz Q 0.541196\nFilter 2: ON HPQ Fc 80.0 Hz Q 1.306563\n"), true,
+    "HP 24 dB export: két HPQ-sor a Butterworth Q-kkal");
+  // Nem pontos: RLC módú felüláteresztő (a felület választható módja)
+  const det = exportApoConfigDetailed({ preamp: 0, eqSplit: false,
+    bands: [new EqBand(2, 40, 0, 0.5, 1, 0)], bandsL: [], bandsR: [] });
+  assertEq(det.inexact.length, 1, "RLC HP: megnevezve nem pontos");
+  assertEq(det.inexact[0].freq, 40, "RLC HP: a frekvenciája a listában");
+}
+
+// 4e. HPQ/LPQ-sorozat egyesítése: csak a pontos Butterworth-sorozat lesz egy sáv; minden más külön sáv marad
+console.log("Teszt 4e: HPQ/LPQ-sorozat egyesítése");
+{
+  const F = (t, f, q) => `Filter: ON ${t} Fc ${f} Hz Q ${q}`;
+  const merged = [
+    ["fordított sorrend", [F("HPQ", 80, 1.306563), F("HPQ", 80, 0.541196)], 2, 1],
+    ["3 tizedes Q", [F("LPQ", 6000, 0.541), F("LPQ", 6000, 1.307)], 4, 1],
+    ["36 dB", [F("HPQ", 40, 0.517638), F("HPQ", 40, 0.707107), F("HPQ", 40, 1.931852)], 2, 2],
+    ["48 dB, megjegyzéssel", [F("HPQ", 30, 0.509796), "# megjegyzés", F("HPQ", 30, 0.601345), F("HPQ", 30, 0.899976),
+      F("HPQ", 30, 2.562915)], 2, 3],
+  ];
+  for (const [name, lines, type, slope] of merged) {
+    const p = parseApoText(lines.join("\n"));
+    assertEq(p.bandsL.length, 1, `egyesítés (${name}): egy sáv`);
+    const b = p.bandsL[0];
+    assertEq(b.type === type && b.mode === 2 && b.slope === slope && b.q === 0, true,
+      `egyesítés (${name}): BWC, slope ${slope}, q 0`);
+  }
+  const separate = [
+    ["eltérő Q", [F("HPQ", 80, 0.541196), F("HPQ", 80, 1.0)], 2],
+    ["eltérő frekvencia", [F("HPQ", 80, 0.541196), F("HPQ", 81, 1.306563)], 2],
+    ["közbeékelt szűrősor", [F("HPQ", 80, 0.541196), "Filter: ON PK Fc 1000 Hz Gain -2 dB Q 1.4", F("HPQ", 80, 1.306563)], 3],
+    ["közbeékelt Preamp", [F("HPQ", 80, 0.541196), "Preamp: -3 dB", F("HPQ", 80, 1.306563)], 2],
+    ["HPQ és LPQ", [F("HPQ", 80, 0.541196), F("LPQ", 80, 1.306563)], 2],
+    ["5 azonos sor", [0, 1, 2, 3, 4].map(() => F("HPQ", 80, 0.707107)), 5],
+    ["48 dB-es sorozat + 1 sor", [0.509796, 0.601345, 0.899976, 2.562915, 0.509796].map(q => F("HPQ", 30, q)), 5],
+    ["egy sor", [F("HPQ", 80, 0.707107)], 1],
+  ];
+  for (const [name, lines, n] of separate) {
+    const p = parseApoText(lines.join("\n"));
+    assertEq(p.bandsL.length, n, `nincs egyesítés (${name}): ${n} sáv`);
+    assertEq(p.bandsL.every(b => b.mode === 6), true, `nincs egyesítés (${name}): a sávok APO (DR) módúak`);
+  }
+  // Külön csatornán lévő sorok nem egyesülnek egymással
+  const pc = parseApoText(["Channel: L", F("HPQ", 80, 0.541196), "Channel: R", F("HPQ", 80, 1.306563)].join("\n"));
+  assertEq(pc.bandsL.length === 1 && pc.bandsR.length === 1 && pc.bandsL[0].mode === 6, true,
+    "nincs egyesítés: a két sor más csatornán van");
+  // Külön bal/jobb export oda-vissza: csatornánként egy sáv
+  const lr = new ParsedConfig();
+  lr.eqSplit = true;
+  lr.bandsL = [new EqBand(2, 80, 0, 0, 3, 2)];
+  lr.bandsR = [new EqBand(4, 6000, 0, 0, 1, 2)];
+  const back = parseApoText(exportApoConfig(lr));
+  assertEq(back.bandsL.length === 1 && back.bandsL[0].slope === 3 && back.bandsR.length === 1 &&
+           back.bandsR[0].slope === 1 && back.bandsR[0].type === 4, true, "külön bal/jobb export oda-vissza: csatornánként egy sáv");
 }
 
 // 5. 05-grafikus.txt + Sávcsökkentő

@@ -214,6 +214,98 @@ static void testEqualizer() {
         CHECK(std::abs(g - mag[0]) < 0.5 && std::abs(g + 48.2) < 1.0,
               "import HP 24 dB: 25 Hz-en a görbe %.1f dB, a feldolgozott jel %.1f dB (Butterworth: -48,2)", mag[0], g);
     }
+
+    // APO-export oda-vissza (import_parser.js apoBandLines): a BWC módú, q = 0-s HP/LP (N = 2·(slope+1)-ed rendű
+    // Butterworth) N/2 HPQ/LPQ-sorként megy ki, Q_k = 1/(2·cos((2k+1)·π/2N)), 6 tizedesre kerekítve. A visszaimport
+    // ezekből N/2 APO (DR) sávot csinál. A motor válasza a kettőre azonos (mindkettő előtorzított bilineáris).
+    {
+        struct RT { EqBandType type; int32_t slope; float fc; };
+        const RT rts[] = { { EqBandType::HiPass, 1, 80.0f }, { EqBandType::HiPass, 3, 80.0f },
+                           { EqBandType::LoPass, 1, 6000.0f }, { EqBandType::LoPass, 3, 6000.0f },
+                           { EqBandType::HiPass, 2, 40.0f } };
+        for (int sr : { 48000, 96000 }) {
+            for (const RT& r : rts) {
+                ParamData a = bellParams(0);
+                a.bands[0].type = static_cast<int32_t>(r.type);
+                a.bands[0].mode = static_cast<int32_t>(EqFilterMode::BwcBt);
+                a.bands[0].slope = r.slope;
+                a.bands[0].q = 0.0f;
+                a.bands[0].freq = r.fc;
+                a.bands[0].gainDb = 0.0f;
+                ParamData b = bellParams(0);
+                const int order = 2 * (r.slope + 1);
+                b.numBands = order / 2;
+                for (int k = 0; k < order / 2; ++k) {
+                    const double qk = 1.0 / (2.0 * std::cos((2 * k + 1) * std::acos(-1.0) / (2.0 * order)));
+                    b.bands[k] = a.bands[0];
+                    b.bands[k].mode = static_cast<int32_t>(EqFilterMode::ApoDr);
+                    b.bands[k].slope = 0;
+                    b.bands[k].q = static_cast<float>(std::round(qk * 1e6) / 1e6);   // a kiírt 6 tizedes
+                }
+                constexpr size_t N = 48;
+                float f[N], ma[N], mb[N], ph[N];
+                for (size_t i = 0; i < N; ++i) f[i] = static_cast<float>(10.0 * std::pow(2000.0, i / double(N - 1)));
+                ee::Equalizer::response(a, sr, f, N, ma, ph);
+                ee::Equalizer::response(b, sr, f, N, mb, ph);
+                // A pontos digitális Butterworth (előtorzított bilineáris): |H|² = t^2N / (1 + t^2N),
+                // t = tan(πf/fs) / tan(πfc/fs) (HP), illetve ennek reciproka (LP)
+                const double pi = std::acos(-1.0);
+                // hi: −20 dB fölött (áteresztő- és átmeneti tartomány), lo: −20 … −100 dB (zárótartomány)
+                double hiAB = 0.0, loAB = 0.0, worstA = 0.0;
+                for (size_t i = 0; i < N; ++i) {
+                    double t = std::tan(pi * f[i] / sr) / std::tan(pi * r.fc / sr);
+                    if (r.type == EqBandType::LoPass) t = 1.0 / t;
+                    const double t2n = std::pow(t, 2 * order);
+                    const double ideal = 10.0 * std::log10(t2n / (1.0 + t2n));
+                    if (ideal < -100.0) continue;
+                    const double dd = std::abs(double(ma[i]) - double(mb[i]));
+                    if (ideal > -20.0) hiAB = std::max(hiAB, dd);
+                    else loAB = std::max(loAB, dd);
+                    worstA = std::max(worstA, std::abs(double(ma[i]) - ideal));
+                }
+                // Az eredeti BWC-sáv maga a pontos Butterworth; a kiírt kaszkád −20 dB fölött legfeljebb 0,03 dB-re van
+                // tőle (mérve legfeljebb 0,024 dB), alatta 0,1 dB-re (mérve 0,057). Az eltérés a motor APO-biquadjának float
+                // együtthatóiból jön alacsony fc/fs-nél (bármely APO-felüláteresztőre ugyanígy hat). A Q 6 tizedessel megy ki:
+                // 4 tizedessel a HP 36 dB, 40 Hz, 96 kHz −72 dB-en 0,17 dB-lel tért el.
+                CHECK(worstA < 0.01 && hiAB < 0.03 && loAB < 0.1,
+                      "export oda-vissza %s %d dB/okt, %d Hz, %d Hz-en: BWC vs %d HPQ/LPQ legfeljebb %.4f dB (-20 dB fölött), "
+                      "%.4f dB (-20 ... -100 dB); a BWC a pontos Butterworth-tól %.4f dB",
+                      r.type == EqBandType::HiPass ? "HP" : "LP", 6 * order, int(r.fc), sr, order / 2, hiAB, loAB, worstA);
+            }
+        }
+    }
+
+    // „LSC x dB” polc: a parser a cookbook-féle S = x/12 meredekségből Q-t számol (1/Q² = (A + 1/A)(1/S − 1) + 2).
+    // A motor APO-polca ezzel a Q-val pontosan a cookbook S-alakú polcát adja (itt a cookbook képletéből számolva).
+    {
+        const double sr = 48000.0, fc = 300.0, gdb = 6.0, S = 0.5;   // „LSC 6 dB Fc 300 Hz Gain 6 dB”
+        const double A = std::pow(10.0, gdb / 40.0);
+        const double q = 1.0 / std::sqrt((A + 1.0 / A) * (1.0 / S - 1.0) + 2.0);
+        ParamData d = bellParams(0);
+        d.bands[0].type = static_cast<int32_t>(EqBandType::LoShelf);
+        d.bands[0].mode = static_cast<int32_t>(EqFilterMode::ApoDr);
+        d.bands[0].freq = float(fc); d.bands[0].gainDb = float(gdb); d.bands[0].q = float(q);
+        constexpr size_t N = 24;
+        float f[N], mag[N], ph[N];
+        for (size_t i = 0; i < N; ++i) f[i] = static_cast<float>(20.0 * std::pow(1000.0, i / double(N - 1)));
+        ee::Equalizer::response(d, int(sr), f, N, mag, ph);
+        // A cookbook alsó polca S-sel (alpha = sin(w0)/2 · sqrt((A + 1/A)(1/S − 1) + 2))
+        const double w0 = 2.0 * std::acos(-1.0) * fc / sr, cw = std::cos(w0);
+        const double alpha = std::sin(w0) / 2.0 * std::sqrt((A + 1.0 / A) * (1.0 / S - 1.0) + 2.0);
+        const double sa = 2.0 * std::sqrt(A) * alpha;
+        const double b0 = A * ((A + 1) - (A - 1) * cw + sa), b1 = 2 * A * ((A - 1) - (A + 1) * cw);
+        const double b2 = A * ((A + 1) - (A - 1) * cw - sa), a0 = (A + 1) + (A - 1) * cw + sa;
+        const double a1 = -2 * ((A - 1) + (A + 1) * cw), a2 = (A + 1) + (A - 1) * cw - sa;
+        double worst = 0.0;
+        for (size_t i = 0; i < N; ++i) {
+            const double w = 2.0 * std::acos(-1.0) * f[i] / sr;
+            const std::complex<double> z1 = std::polar(1.0, -w), z2 = std::polar(1.0, -2.0 * w);
+            const double ref = 20.0 * std::log10(std::abs((b0 + b1 * z1 + b2 * z2) / (a0 + a1 * z1 + a2 * z2)));
+            worst = std::max(worst, std::abs(ref - double(mag[i])));
+        }
+        CHECK(worst < 0.02, "LSC 6 dB (S = 0,5) → Q %.4f: a motor polca a cookbook S-polcával egyezik (legnagyobb eltérés %.4f dB)",
+              q, worst);
+    }
 }
 
 static void testLimiter() {
