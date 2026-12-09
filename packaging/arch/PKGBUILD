@@ -1,4 +1,4 @@
-# Maintainer: Szorgos <noreply@anthropic.com>
+# Maintainer: Szorgos <291709182+Szorgos@users.noreply.github.com>
 # Arch Linux csomag az Aqulify-hoz. A verziót és az ellenőrzőösszeget a Release munkafolyamat ellenőrzi:
 # a forrás sha256-ját `makepkg -g` állítja elő (a GitHub címke-archívuma), az RNNoise-modellé rögzített.
 pkgname=aqulify

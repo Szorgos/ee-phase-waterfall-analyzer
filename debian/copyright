@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Aqulify
-Upstream-Contact: Szorgos <noreply@anthropic.com>
+Upstream-Contact: Szorgos <291709182+Szorgos@users.noreply.github.com>
 Source: https://github.com/Szorgos/ee-phase-waterfall-analyzer
 
 Files: *
