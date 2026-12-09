@@ -3,12 +3,14 @@
  * @file room_analysis.hpp
  * @brief Az R1 elemzések („analysis_request” → „analysis_result”) JSON-válasza a megtartott, mért IR-ből.
  *
- * kind: "acoustics" (EDT/T20/T30, C50/C80/D50/Ts sávonként és szélessávban), "etc", "step", "csd".
+ * kind: "acoustics" (EDT/T20/T30, C50/C80/D50/Ts sávonként és szélessávban), "etc", "step", "csd";
+ * R3a (phase_analysis.hpp): "phase", "group_delay", "min_phase", "excess" (opcionális window_ms), "fdw" (cycles).
  * A motor csak számot és kódot küld, kész mondatot nem (a felület fordít). Érvénytelen értéknél null.
  * Háttérszálon hívandó (ws_bridge: az elemző munkaszál); a valós idejű szálhoz nem nyúl.
  */
 
 #include "ir_views.hpp"
+#include "phase_analysis.hpp"
 #include "room_acoustics.hpp"
 #include "smoothing.hpp"
 
@@ -23,11 +25,25 @@
 namespace aqulify::room {
 
 struct AnalysisRequest {
-    std::string kind;          // "acoustics" | "etc" | "step" | "csd"
+    std::string kind;          // "acoustics" | "etc" | "step" | "csd" | R3a: "phase" | "group_delay" | "min_phase" | "excess" | "fdw"
     bool third = false;        // acoustics: harmadoktáv (különben oktáv)
     double lenMs = 0.0;        // etc / step: az ablak hossza a fő csúcs után (0: alapérték)
     CsdParams csd;
+    double windowMs = 0.0;     // R3a fázisfajták: 0 = a teljes IR, különben kPhaseWindowMinMs..kPhaseWindowMaxMs
+    double cycles = 15.0;      // fdw: az ablak hossza ciklusban (kFdwMinCycles..kFdwMaxCycles)
 };
+
+/** Az R3a határai (a híd ezekre vág). */
+constexpr double kPhaseWindowMinMs = 5.0;
+constexpr double kPhaseWindowMaxMs = 2000.0;
+constexpr double kFdwDefaultCycles = 15.0;
+constexpr double kFdwMinCycles = 1.0;
+constexpr double kFdwMaxCycles = 200.0;
+
+/** Az R3a fázisfajtái (a teljes IR-ből vagy rögzített ablakkal). */
+inline bool isPhaseKind(const std::string& k) {
+    return k == "phase" || k == "group_delay" || k == "min_phase" || k == "excess";
+}
 
 /** Az etc/step alapértékei és határai. */
 constexpr double kEtcDefaultMs = 300.0;
@@ -40,7 +56,7 @@ constexpr int kCsdMaxSlices = 30;
 constexpr int kCsdMaxPoints = 200;
 
 inline bool isAnalysisKind(const std::string& k) {
-    return k == "acoustics" || k == "etc" || k == "step" || k == "csd";
+    return k == "acoustics" || k == "etc" || k == "step" || k == "csd" || isPhaseKind(k) || k == "fdw";
 }
 
 namespace detail {
@@ -107,10 +123,11 @@ inline void bandJson(std::ostringstream& o, const BandAcoustics& b, bool withBan
 /**
  * Az "analysis_result" JSON-ja, vagy üres szöveg, ha az elemzés nem készülhetett el (ANALYSIS_FAILED).
  * req: a kérés saját azonosítója (a hívó tisztítja; üres: nem kerül bele).
+ * sweepSec: a pont mérőjelének hossza (R3a: a minimálfázis érvényes sávjához; 0: a teljes sweep-sáv).
  */
 inline std::string analysisResultJson(const AnalysisRequest& rq, int pointId, const std::string& channel,
                                       const std::string& req, const std::vector<float>& ir, double peak, uint32_t sr,
-                                      const std::vector<FreqPoint>& micCal = {}) {
+                                      const std::vector<FreqPoint>& micCal = {}, double sweepSec = 0.0) {
     if (!isAnalysisKind(rq.kind) || ir.empty() || sr == 0) return {};
     std::ostringstream o;
     o << "{\"type\":\"analysis_result\",\"kind\":\"" << rq.kind << "\",\"point_id\":" << pointId << ",\"channel\":\""
@@ -163,6 +180,59 @@ inline std::string analysisResultJson(const AnalysisRequest& rq, int pointId, co
             }
             o << ']';
         }
+        o << '}';
+        return o.str();
+    }
+    if (isPhaseKind(rq.kind)) {
+        // R3a: a fázis és a csoportkésleltetés a fő csúcshoz képest; window_ms 0 = a teljes IR
+        const double win = rq.windowMs > 0.0 ? std::clamp(rq.windowMs, kPhaseWindowMinMs, kPhaseWindowMaxMs) : 0.0;
+        const PhaseAnalysis p =
+            computePhaseAnalysis(ir, peak, sr, win, micCal, 10.0, 20000.0, 48, sweepValidBand(sweepSec));
+        if (!p.ok) return {};
+        o << ",\"window_ms\":";
+        detail::num(o, p.windowMs, 1);
+        o << ",\"f\":";
+        detail::floats(o, p.freq, 3);
+        if (rq.kind == "phase") {
+            o << ",\"db\":";
+            detail::floats(o, p.magDb, 2);
+            o << ",\"ph\":";
+            detail::floats(o, p.phaseDeg, 2);
+            o << ",\"ph_unwrap\":";
+            detail::floats(o, p.phaseUnwrappedDeg, 2);
+        } else if (rq.kind == "group_delay") {
+            o << ",\"gd_ms\":";
+            detail::floats(o, p.gdMs, 4);
+        } else if (rq.kind == "min_phase") {
+            o << ",\"ph\":";
+            detail::floats(o, p.minPhaseDeg, 2);
+            o << ",\"gd_ms\":";
+            detail::floats(o, p.minGdMs, 4);
+        } else {   // excess
+            o << ",\"ph\":";
+            detail::floats(o, p.excessPhaseDeg, 2);
+            o << ",\"gd_ms\":";
+            detail::floats(o, p.excessGdMs, 4);
+        }
+        o << '}';
+        return o.str();
+    }
+    if (rq.kind == "fdw") {
+        const double cyc = std::clamp(rq.cycles, kFdwMinCycles, kFdwMaxCycles);
+        const FdwResult fr = computeFdw(ir, peak, sr, cyc, micCal);
+        if (!fr.ok) return {};
+        o << ",\"cycles\":";
+        detail::num(o, fr.cycles, 2);
+        o << ",\"f\":";
+        detail::floats(o, fr.freq, 3);
+        o << ",\"db\":";
+        detail::floats(o, fr.magDb, 2);
+        o << ",\"ph\":";
+        detail::floats(o, fr.phaseDeg, 2);
+        o << ",\"ph_unwrap\":";
+        detail::floats(o, fr.phaseUnwrappedDeg, 2);
+        o << ",\"win_ms\":";
+        detail::floats(o, fr.winMs, 3);
         o << '}';
         return o.str();
     }

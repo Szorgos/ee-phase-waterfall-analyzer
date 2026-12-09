@@ -4,17 +4,28 @@
  *   fejhallgató-illesztő ugyanezt a kétoszlopos-háromoszlopos szöveget olvassa be).
  * - IR: 32 bites lebegőpontos WAV (`encodeFloatWav`).
  */
-import type { MeasurementIrChannel, MeasurementResponseMessage } from "@/ws/protocol";
+import type { MeasurementIrChannel, MeasurementIrVariant, MeasurementResponseMessage } from "@/ws/protocol";
 
-/** A motor bináris IR-keretének névmezője: `aqmeas:<point_id>:<channel>` (a kérés és a válasz összerendelése). */
-export function parseMeasIrTag(name: string): { pointId: number; channel: MeasurementIrChannel } | null {
-  const m = /^aqmeas:(\d+):(left|right|mono)$/.exec(name);
+/**
+ * A motor bináris IR-keretének névmezője: `aqmeas:<point_id>:<channel>`, R3a minimálfázisú változatnál
+ * `aqmeas:<point_id>:<channel>:min_phase` (a kérés és a válasz összerendelése).
+ */
+export function parseMeasIrTag(
+  name: string
+): { pointId: number; channel: MeasurementIrChannel; variant?: MeasurementIrVariant } | null {
+  const m = /^aqmeas:(\d+):(left|right|mono)(:min_phase)?$/.exec(name);
   if (!m) return null;
-  return { pointId: Number(m[1]), channel: m[2] as MeasurementIrChannel };
+  const tag: { pointId: number; channel: MeasurementIrChannel; variant?: MeasurementIrVariant } = {
+    pointId: Number(m[1]),
+    channel: m[2] as MeasurementIrChannel,
+  };
+  if (m[3]) tag.variant = "min_phase";
+  return tag;
 }
 
-export function measIrKey(pointId: number, channel: MeasurementIrChannel): string {
-  return `${pointId}:${channel}`;
+/** Az IR-művelet kulcsa: `<pont>:<csatorna>`, a minimálfázisú változatnál `<pont>:<csatorna>:min_phase`. */
+export function measIrKey(pointId: number, channel: MeasurementIrChannel, variant?: MeasurementIrVariant): string {
+  return variant ? `${pointId}:${channel}:${variant}` : `${pointId}:${channel}`;
 }
 
 /**
@@ -46,6 +57,6 @@ export function triggerBinaryDownload(filename: string, data: Uint8Array, mime =
 }
 
 /** Biztonságos fájlnév-törzs (a böngésző a letöltésnél nem ír felül, sorszámot ad). */
-export function measExportStem(pointId: number, channel: MeasurementIrChannel): string {
-  return `aqulify_room_p${pointId}_${channel}`;
+export function measExportStem(pointId: number, channel: MeasurementIrChannel, variant?: MeasurementIrVariant): string {
+  return `aqulify_room_p${pointId}_${channel}${variant === "min_phase" ? "_minphase" : ""}`;
 }

@@ -9,10 +9,11 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import type { SharedMicCalResult } from "@/utils/sharedScripts";
-import { analysisKey, type RoomAnalysisEntry } from "@/dsp/roomAnalysis";
+import { analysisKey, isPhaseKind, type AnalysisOptions, type RoomAnalysisEntry } from "@/dsp/roomAnalysis";
 import type {
   AnalysisBands,
   AnalysisKind,
+  MeasurementIrVariant,
   AnalysisResultMessage,
   AudioDevicesMessage,
   AudioInputDeviceInfo,
@@ -376,13 +377,24 @@ export interface ToolsState {
   // R0
   setRoomReverbMode: (on: boolean) => void;
   /** IR-művelet egy pont egy csatornáján: mentés a konvolver-tárba, betöltés a konvolverbe, szöveg- vagy WAV-export */
-  runMeasurementIrOp: (pointId: number, channel: MeasurementIrChannel, op: RoomIrOp, pointNo?: number) => void;
-  /** R1: elemzés kérése a pont megtartott IR-jéből (`analysis_request`); az eredmény a `room.analysis`-ba kerül. */
+  /** R3a: `variant: "min_phase"` – a minimálfázisú változat (csak mentés, betöltés, WAV; caps „room_phase”) */
+  runMeasurementIrOp: (
+    pointId: number,
+    channel: MeasurementIrChannel,
+    op: RoomIrOp,
+    pointNo?: number,
+    variant?: MeasurementIrVariant
+  ) => void;
+  /**
+   * R1: elemzés kérése a pont megtartott IR-jéből (`analysis_request`); az eredmény a `room.analysis`-ba kerül.
+   * R3a: `opts.windowMs` (fázisfajták) és `opts.cycles` (fdw).
+   */
   requestRoomAnalysis: (
     pointId: number,
     channel: MeasurementIrChannel,
     kind: AnalysisKind,
-    bands?: AnalysisBands
+    bands?: AnalysisBands,
+    opts?: AnalysisOptions
   ) => void;
 
   // Burn-in akciók
@@ -620,8 +632,9 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
     if (msg.type === "measurement_ir_saved") {
       const m = msg as MeasurementIrSavedMessage;
-      const key = measIrKey(m.point_id, m.channel);
-      const name = pendingIrName.get(key) ?? `aqmeas-${m.point_id}-${m.channel}`;
+      const variant = m.variant === "min_phase" ? m.variant : undefined;
+      const key = measIrKey(m.point_id, m.channel, variant);
+      const name = pendingIrName.get(key) ?? `aqmeas-${m.point_id}-${m.channel}${variant ? "-minphase" : ""}`;
       pendingIrName.delete(key);
       const profile = useDspStore.getState().registerIrProfile({
         id: m.id,
@@ -710,7 +723,11 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     if (msg.type === "measurement_error" && String((msg as MeasurementErrorMessage).step_id ?? "").startsWith("ir_")) {
       // Az IR-műveletek hibája nem a mérés hibája: a mérés eredménye megmarad, csak a gomb mellett jelenik meg.
       const m = msg as MeasurementErrorMessage;
-      const key = measIrKey(Number(m.point_id) || 0, (m.channel ?? "mono") as MeasurementIrChannel);
+      const key = measIrKey(
+        Number(m.point_id) || 0,
+        (m.channel ?? "mono") as MeasurementIrChannel,
+        m.variant === "min_phase" ? "min_phase" : undefined
+      );
       pendingIrLoad.delete(key);
       pendingIrName.delete(key);
       pendingIrWav.delete(key);
@@ -898,8 +915,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     }));
   },
 
-  requestRoomAnalysis: (pointId, channel, kind, bands = "octave") => {
-    const key = analysisKey(pointId, channel, kind, bands);
+  requestRoomAnalysis: (pointId, channel, kind, bands = "octave", opts = {}) => {
+    const key = analysisKey(pointId, channel, kind, bands, opts);
     const cur = get().room.analysis[key];
     if (cur?.status === "pending") return;
     const req = `a${++analysisSeq}`;
@@ -910,6 +927,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       kind,
       req,
       ...(kind === "acoustics" ? { bands } : {}),
+      ...(isPhaseKind(kind) && (opts.windowMs ?? 0) > 0 ? { window_ms: opts.windowMs } : {}),
+      ...(kind === "fdw" && opts.cycles !== undefined ? { cycles: opts.cycles } : {}),
     });
     if (!sent) {
       set((prev) => ({
@@ -950,10 +969,12 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     set((prev) => ({ room: { ...prev.room, reverbMode: on } }));
   },
 
-  runMeasurementIrOp: (pointId, channel, op, pointNo) => {
+  runMeasurementIrOp: (pointId, channel, op, pointNo, variant) => {
     const r = get().room;
     if (r.irBusy) return;
-    const key = measIrKey(pointId, channel);
+    // A minimálfázisú változatnak nincs szövegexportja (a motor a measurement_response_get-re nem fogad változatot)
+    if (variant && op === "txt") return;
+    const key = measIrKey(pointId, channel, variant);
     // Már elmentett IR betöltése: nincs új mentés, csak a profil kiválasztása (az ir_select-et a profil küldi).
     if (op === "load" && r.irSaved[key]) {
       loadIrProfileIntoConvolver(r.irSaved[key]);
@@ -971,20 +992,30 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       pendingIrName.delete(key);
       pendingIrWav.delete(key);
       set((prev) => ({ room: { ...prev.room, irBusy: null, irError: { key, code: "TIMEOUT" } } }));
-    }, IR_BUSY_TIMEOUT_MS);
+      // A minimálfázisú változatot a motor az elemző sorban számolja (lassú gépen több másodperc is lehet)
+    }, variant ? ANALYSIS_TIMEOUT_MS : IR_BUSY_TIMEOUT_MS);
 
     if (op === "save" || op === "load") {
       const lang = useAppStore.getState().lang;
       const chLabel = translate(lang, `room.ir.ch.${channel}`);
-      const name = translate(lang, "room.ir.profileName", { point: pointNo ?? pointId, channel: chLabel });
+      const name = translate(lang, variant ? "room.ir.profileNameMin" : "room.ir.profileName", {
+        point: pointNo ?? pointId,
+        channel: chLabel,
+      });
       pendingIrName.set(key, name);
       if (op === "load") pendingIrLoad.add(key);
-      sendEngineMessage({ type: "measurement_ir_save", point_id: pointId, channel, name });
+      sendEngineMessage({
+        type: "measurement_ir_save",
+        point_id: pointId,
+        channel,
+        name,
+        ...(variant ? { variant } : {}),
+      });
     } else if (op === "txt") {
       sendEngineMessage({ type: "measurement_response_get", point_id: pointId, channel });
     } else {
       pendingIrWav.add(key);
-      sendEngineMessage({ type: "measurement_ir_get", point_id: pointId, channel });
+      sendEngineMessage({ type: "measurement_ir_get", point_id: pointId, channel, ...(variant ? { variant } : {}) });
     }
   },
 
@@ -993,11 +1024,11 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     if (!ir) return;
     const tag = parseMeasIrTag(ir.name);
     if (!tag) return;
-    const key = measIrKey(tag.pointId, tag.channel);
+    const key = measIrKey(tag.pointId, tag.channel, tag.variant);
     // Csak a felület által kért letöltés kerül fájlba (más ügyfél kérése ide nem érkezik, de védekezünk).
     if (!pendingIrWav.delete(key)) return;
     endIrBusy(set);
-    triggerBinaryDownload(`${measExportStem(tag.pointId, tag.channel)}.wav`, encodeFloatWav(ir));
+    triggerBinaryDownload(`${measExportStem(tag.pointId, tag.channel, tag.variant)}.wav`, encodeFloatWav(ir));
   },
 
   setRoomEqMode: (eqMode) => {

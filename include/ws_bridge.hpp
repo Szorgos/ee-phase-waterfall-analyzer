@@ -3319,6 +3319,9 @@ public:
         if (measure_) {   // R1: elemzés a mért IR-ből (analysis_request)
             if (hasCap) caps += ",";
             caps += "\"room_analysis\"";
+            // R3a: fázis, csoportkésleltetés, minimál- és többletfázis, FDW (analysis_request), valamint a
+            // measurement_ir_save / measurement_ir_get "variant": "min_phase" mezője
+            caps += ",\"room_phase\"";
             hasCap = true;
         }
         caps += "]";
@@ -3650,10 +3653,12 @@ private:
 
     void progressAsyncPairing() {
         std::vector<AsyncPairResult> ready;
+        std::vector<MinPhaseIrDone> irs;
         {
             std::lock_guard<std::mutex> lk(asyncPairMtx_);
-            if (asyncPairResults_.empty()) return;
+            if (asyncPairResults_.empty() && minPhaseIrDone_.empty()) return;
             ready.swap(asyncPairResults_);
+            irs.swap(minPhaseIrDone_);
         }
         for (const auto& r : ready) {
             for (auto& c : clients_) {
@@ -3662,6 +3667,7 @@ private:
                 }
             }
         }
+        if (!irs.empty()) deliverMinPhaseIrs(irs);
     }
 
     void progressAsyncRelayConnect() {
@@ -3747,6 +3753,7 @@ private:
         }
         std::lock_guard<std::mutex> lk(asyncPairMtx_);
         asyncPairResults_.clear();
+        minPhaseIrDone_.clear();
     }
     MdnsAnnouncer mdnsAnnouncer_;
     static constexpr size_t kMaxPendingPairRequests = 4;
@@ -3793,8 +3800,20 @@ private:
         aqulify::room::AnalysisRequest rq;
         std::vector<float> ir;
         double peak = 0.0;
+        double sweepSec = 0.0;   // R3a: a pont mérőjelének hossza (a minimálfázis érvényes sávjához)
         std::vector<aqulify::room::FreqPoint> micCal;
+        // R3a: minimálfázisú IR ("ir_save" / "ir_get"; üres: elemzés). A mentést és a küldést a híd szála végzi.
+        std::string irOp;
+        std::string irName;
     };
+    /** A munkaszálon elkészült minimálfázisú IR, amit a híd szála ment el vagy küld el a kérőnek. */
+    struct MinPhaseIrDone {
+        net::socket_t sock = net::kInvalidSocket;
+        int pointId = 0;
+        std::string channel, op, name;
+        std::vector<float> ir;   // üres: a számolás nem sikerült
+    };
+    std::vector<MinPhaseIrDone> minPhaseIrDone_;   // asyncPairMtx_ védi
     static constexpr size_t kAnalysisMaxQueued = 8;
     std::mutex analysisMu_;
     std::vector<AnalysisJob> analysisQueue_;
@@ -3939,13 +3958,13 @@ private:
                                : type == "measurement_ir_get" ? "ir_get" : "ir_response";
         const int pointId = static_cast<int>(num(msg, "point_id", 0.0));
         const std::string ch = msg.get("channel") ? msg.get("channel")->stringOr("") : "";
-        auto fail = [&](const char* code) {
-            sendText("{\"type\":\"measurement_error\",\"step_id\":\"" + step + "\",\"error\":\"" + code +
-                     "\",\"point_id\":" + std::to_string(pointId) + ",\"channel\":\"" + media::jsonEscape(ch) +
-                     "\",\"message\":\"\"}");
-        };
+        // R3a: "variant": "min_phase" – a megtartott IR minimálfázisú változata (csak mentésnél és letöltésnél)
+        const std::string variant = msg.get("variant") ? msg.get("variant")->stringOr("") : "";
+        const bool minPhase = variant == "min_phase";
+        auto fail = [&](const char* code) { sendText(measurementIrErrorJson(step, code, pointId, ch, minPhase)); };
         if (remote && !curIsAdmin()) { fail("UNAUTHORIZED"); return; }
         if (!measure_) { fail("NOT_IMPLEMENTED"); return; }
+        if (!variant.empty() && (!minPhase || type == "measurement_response_get")) { fail("INVALID_PARAMS"); return; }
         if (ch != "left" && ch != "right" && ch != "mono") { fail("IR_NOT_FOUND"); return; }
         if (type == "measurement_response_get") {
             const std::string j = measure_->responseJson(pointId, ch, lastMeasureConfig_.micCal);
@@ -3955,18 +3974,10 @@ private:
         }
         aqulify::room::MeasurementSession::StoredIr s;
         if (!measure_->getIr(pointId, ch, s)) { fail("IR_NOT_FOUND"); return; }
-        IrData ir;
-        ir.sampleRate = aqulify::room::MeasurementSession::kRate;
         if (s.ir.size() > kBridgeMaxIrFrames) s.ir.resize(kBridgeMaxIrFrames);
-        ir.left = std::move(s.ir);
-        if (type == "measurement_ir_get") {
-            // A soros (Bluetooth) kliens csak szöveget kaphat
-            if (cur_ && cur_->line) { fail("IR_BINARY_UNSUPPORTED"); return; }
-            ir.name = "aqmeas:" + std::to_string(pointId) + ":" + ch;
-            sendFrame(0x2, encodeIrMessage(ir));
-            return;
-        }
-        if (!cb_.loadLibraryIr || !cb_.saveLibraryIr) { fail("NOT_IMPLEMENTED"); return; }
+        // A soros (Bluetooth) kliens csak szöveget kaphat
+        if (type == "measurement_ir_get" && cur_ && cur_->line) { fail("IR_BINARY_UNSUPPORTED"); return; }
+        if (type == "measurement_ir_save" && (!cb_.loadLibraryIr || !cb_.saveLibraryIr)) { fail("NOT_IMPLEMENTED"); return; }
         // A nevet a felület adja (fordítva); vezérlőkarakter nélkül, legfeljebb 120 bájt, UTF-8 karakterhatáron vágva
         std::string name;
         for (unsigned char c : (msg.get("name") ? msg.get("name")->stringOr("") : std::string()))
@@ -3976,13 +3987,94 @@ private:
             while (cut > 0 && (static_cast<unsigned char>(name[cut]) & 0xC0) == 0x80) --cut;
             name.resize(cut);
         }
+
+        if (minPhase) {
+            // A minimálfázisú IR számolása (több nagy FFT) az elemző munkaszálon fut; a mentést / küldést utána a híd
+            // szála végzi (progressAsyncPairing), csak a kérőnek.
+            if (!cur_) { fail("NOT_IMPLEMENTED"); return; }
+            AnalysisJob job;
+            job.sock = cur_->sock;
+            job.pointId = pointId;
+            job.channel = ch;
+            job.step = step;
+            job.irOp = step;
+            job.irName = name;
+            job.ir = std::move(s.ir);
+            job.peak = s.peak;
+            job.sweepSec = s.sweepSec;
+            if (!enqueueAnalysisJob(std::move(job))) fail("BUSY");
+            return;
+        }
+
+        IrData ir;
+        ir.sampleRate = aqulify::room::MeasurementSession::kRate;
+        ir.left = std::move(s.ir);
+        if (type == "measurement_ir_get") {
+            ir.name = "aqmeas:" + std::to_string(pointId) + ":" + ch;
+            sendFrame(0x2, encodeIrMessage(ir));
+            return;
+        }
         ir.name = name.empty() ? "aqmeas-" + std::to_string(pointId) + "-" + ch : name;
+        sendText(storeMeasuredIrJson(ir, pointId, ch, false));
+    }
+
+    /** measurement_error egy IR-műveletre (R0; R3a-ban "variant": "min_phase"-zel, ha az volt a kérés). */
+    static std::string measurementIrErrorJson(const std::string& step, const char* code, int pointId,
+                                              const std::string& ch, bool minPhase) {
+        return "{\"type\":\"measurement_error\",\"step_id\":\"" + step + "\",\"error\":\"" + code +
+               "\",\"point_id\":" + std::to_string(pointId) + ",\"channel\":\"" + media::jsonEscape(ch) + "\"" +
+               (minPhase ? ",\"variant\":\"min_phase\"" : "") + ",\"message\":\"\"}";
+    }
+
+    /** IR mentése a konvolver tárába felülírás nélkül; a válasz (measurement_ir_saved vagy measurement_error) JSON-ja. */
+    std::string storeMeasuredIrJson(const IrData& ir, int pointId, const std::string& ch, bool minPhase) {
         bool wrote = false;
         const std::string id = storeIrUnique(ir, cb_.loadLibraryIr, cb_.saveLibraryIr, wrote);
-        if (id.empty()) { fail("IR_STORE_FAILED"); return; }
-        sendText("{\"type\":\"measurement_ir_saved\",\"point_id\":" + std::to_string(pointId) + ",\"channel\":\"" + ch +
-                 "\",\"id\":\"" + id + "\",\"sr\":" + std::to_string(ir.sampleRate) + ",\"frames\":" +
-                 std::to_string(ir.frames()) + ",\"existed\":" + (wrote ? "false" : "true") + "}");
+        if (id.empty()) return measurementIrErrorJson("ir_save", "IR_STORE_FAILED", pointId, ch, minPhase);
+        return "{\"type\":\"measurement_ir_saved\",\"point_id\":" + std::to_string(pointId) + ",\"channel\":\"" + ch +
+               "\"" + (minPhase ? ",\"variant\":\"min_phase\"" : "") + ",\"id\":\"" + id + "\",\"sr\":" +
+               std::to_string(ir.sampleRate) + ",\"frames\":" + std::to_string(ir.frames()) +
+               ",\"existed\":" + (wrote ? "false" : "true") + "}";
+    }
+
+    /** Elemzés vagy minimálfázisú IR a munkaszál sorába; false: tele a sor (BUSY). A híd szálán hívandó. */
+    bool enqueueAnalysisJob(AnalysisJob&& job) {
+        bool queued = false, start = false;
+        {
+            std::lock_guard<std::mutex> lk(analysisMu_);
+            if (analysisQueue_.size() < kAnalysisMaxQueued) {
+                analysisQueue_.push_back(std::move(job));
+                queued = true;
+                start = !analysisRunning_;
+                analysisRunning_ = true;
+            }
+        }
+        if (start) startAsync([this] { runAnalysisWorker(); });   // a híd szálán (az asyncWorkers_ csak itt változik)
+        return queued;
+    }
+
+    /** A munkaszálon elkészült minimálfázisú IR-ek mentése / küldése a kérőnek (a híd szálán). */
+    void deliverMinPhaseIrs(std::vector<MinPhaseIrDone>& ready) {
+        for (auto& d : ready) {
+            Client* target = nullptr;
+            for (auto& c : clients_)
+                if (c->sock == d.sock && !c->dead) target = c.get();
+            if (!target) continue;
+            if (d.ir.empty()) {
+                queueText(*target, measurementIrErrorJson(d.op, "ANALYSIS_FAILED", d.pointId, d.channel, true));
+                continue;
+            }
+            IrData ir;
+            ir.sampleRate = aqulify::room::MeasurementSession::kRate;
+            ir.left = std::move(d.ir);
+            if (d.op == "ir_get") {
+                ir.name = "aqmeas:" + std::to_string(d.pointId) + ":" + d.channel + ":min_phase";
+                queueFrame(*target, 0x2, encodeIrMessage(ir));
+            } else {
+                ir.name = d.name.empty() ? "aqmeas-" + std::to_string(d.pointId) + "-" + d.channel + "-minphase" : d.name;
+                queueText(*target, storeMeasuredIrJson(ir, d.pointId, d.channel, true));
+            }
+        }
     }
 
     static std::string analysisErrorJson(const std::string& step, const char* code, int pointId, const std::string& ch,
@@ -4028,6 +4120,16 @@ private:
             job.rq.third = bands == "third";
         } else if (kind == "etc" || kind == "step") {
             job.rq.lenMs = num(msg, "ms", 0.0);   // 0: alapérték; a határokra a room_analysis vág
+        } else if (aqulify::room::isPhaseKind(kind)) {
+            // R3a: window_ms 0 (vagy hiányzik) = a teljes IR; egyébként 5..2000 ms-ra vágva
+            const double w = num(msg, "window_ms", 0.0);
+            job.rq.windowMs = std::isfinite(w) && w > 0.0
+                                  ? std::clamp(w, aqulify::room::kPhaseWindowMinMs, aqulify::room::kPhaseWindowMaxMs)
+                                  : 0.0;
+        } else if (kind == "fdw") {
+            const double cyc = num(msg, "cycles", aqulify::room::kFdwDefaultCycles);
+            job.rq.cycles = std::isfinite(cyc) ? std::clamp(cyc, aqulify::room::kFdwMinCycles, aqulify::room::kFdwMaxCycles)
+                                               : aqulify::room::kFdwDefaultCycles;
         } else {   // csd
             auto& c = job.rq.csd;
             c.startMs = std::clamp(num(msg, "start_ms", 0.0), -20.0, 1000.0);
@@ -4048,19 +4150,9 @@ private:
         job.step = step;
         job.ir = std::move(s.ir);
         job.peak = s.peak;
+        job.sweepSec = s.sweepSec;
         job.micCal = lastMeasureConfig_.micCal;
-        bool queued = false, start = false;
-        {
-            std::lock_guard<std::mutex> lk(analysisMu_);
-            if (analysisQueue_.size() < kAnalysisMaxQueued) {
-                analysisQueue_.push_back(std::move(job));
-                queued = true;
-                start = !analysisRunning_;
-                analysisRunning_ = true;
-            }
-        }
-        if (!queued) { fail("BUSY"); return; }
-        if (start) startAsync([this] { runAnalysisWorker(); });   // a híd szálán (az asyncWorkers_ csak itt változik)
+        if (!enqueueAnalysisJob(std::move(job))) fail("BUSY");
     }
 
     /** Az elemző munkaszál: a sor kiürüléséig dolgozik; az eredmény a kérő socketjére megy (a híd szála küldi). */
@@ -4077,8 +4169,22 @@ private:
                 job = std::move(analysisQueue_.front());
                 analysisQueue_.erase(analysisQueue_.begin());
             }
+            if (!job.irOp.empty()) {   // R3a: minimálfázisú IR; a mentés / küldés a híd szálán
+                MinPhaseIrDone d;
+                d.sock = job.sock;
+                d.pointId = job.pointId;
+                d.channel = job.channel;
+                d.op = job.irOp;
+                d.name = job.irName;
+                d.ir = aqulify::room::minimumPhaseIr(job.ir, aqulify::room::MeasurementSession::kRate,
+                                                     aqulify::room::sweepValidBand(job.sweepSec));
+                std::lock_guard<std::mutex> lk(asyncPairMtx_);
+                minPhaseIrDone_.push_back(std::move(d));
+                continue;
+            }
             std::string res = aqulify::room::analysisResultJson(job.rq, job.pointId, job.channel, job.req, job.ir, job.peak,
-                                                                aqulify::room::MeasurementSession::kRate, job.micCal);
+                                                                aqulify::room::MeasurementSession::kRate, job.micCal,
+                                                                job.sweepSec);
             if (res.empty())
                 res = analysisErrorJson(job.step, "ANALYSIS_FAILED", job.pointId, job.channel, job.rq.kind, job.req);
             std::lock_guard<std::mutex> lk(asyncPairMtx_);

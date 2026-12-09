@@ -668,11 +668,16 @@ export interface MeasurementPointSummary {
 /** A mért IR csatornája: "both" mérésnél bal és jobb, egycsatornásnál "left" / "right" */
 export type MeasurementIrChannel = "left" | "right" | "mono";
 
+/** R3a: a mért IR változata a mentésnél / letöltésnél (csak `state.caps` „room_phase” esetén küldhető) */
+export type MeasurementIrVariant = "min_phase";
+
 /** R0: a mért IR a motor IR-tárába került (az `ir_select` ezzel az azonosítóval tölti a konvolverbe) */
 export interface MeasurementIrSavedMessage {
   type: "measurement_ir_saved";
   point_id: number;
   channel: MeasurementIrChannel;
+  /** R3a: a minimálfázisú változat mentése (`variant: "min_phase"` kérésre) */
+  variant?: MeasurementIrVariant;
   id: string;
   sr: number;
   frames: number;
@@ -745,10 +750,24 @@ export interface MeasurementErrorMessage {
   /** R1: az elemzés fajtája és a kérés azonosítója (`analysis_request`) */
   kind?: string;
   req?: string;
+  /** R3a: a minimálfázisú IR-művelet hibája */
+  variant?: string;
 }
 
-/** R1: az elemzés fajtája (`analysis_request.kind`) */
-export type AnalysisKind = "acoustics" | "etc" | "step" | "csd";
+/**
+ * Az elemzés fajtája (`analysis_request.kind`). R1: acoustics, etc, step, csd. R3a (`state.caps` „room_phase”):
+ * phase, group_delay, min_phase, excess, fdw.
+ */
+export type AnalysisKind =
+  | "acoustics"
+  | "etc"
+  | "step"
+  | "csd"
+  | "phase"
+  | "group_delay"
+  | "min_phase"
+  | "excess"
+  | "fdw";
 /** R1: az `acoustics` sávfelbontása */
 export type AnalysisBands = "octave" | "third";
 
@@ -818,11 +837,56 @@ export interface AnalysisCsdResult extends AnalysisResultBase {
   db: Array<Array<number | null>>;
 }
 
+/**
+ * R3a: fázis a log-frekvenciás rácson (1/48 oktáv, 10 Hz – 20 kHz), a fő csúcshoz igazítva. `window_ms` 0: a teljes
+ * IR; érvénytelen pontnál null.
+ */
+export interface AnalysisPhaseResult extends AnalysisResultBase {
+  kind: "phase";
+  window_ms: number;
+  f: number[];
+  db: Array<number | null>;
+  ph: Array<number | null>;
+  ph_unwrap: Array<number | null>;
+}
+
+/** R3a: mért csoportkésleltetés (ms, a fő csúcshoz képest) */
+export interface AnalysisGroupDelayResult extends AnalysisResultBase {
+  kind: "group_delay";
+  window_ms: number;
+  f: number[];
+  gd_ms: Array<number | null>;
+}
+
+/** R3a: minimálfázis (a valós kepsztrumból, kibontva) vagy többletfázis (mért − minimál), és a csoportkésleltetésük */
+export interface AnalysisMinExcessResult extends AnalysisResultBase {
+  kind: "min_phase" | "excess";
+  window_ms: number;
+  f: number[];
+  ph: Array<number | null>;
+  gd_ms: Array<number | null>;
+}
+
+/** R3a: frekvenciafüggő ablakozás; `win_ms` az ablak hossza a fő csúcs után (cycles / f, legfeljebb az IR végéig) */
+export interface AnalysisFdwResult extends AnalysisResultBase {
+  kind: "fdw";
+  cycles: number;
+  f: number[];
+  db: Array<number | null>;
+  ph: Array<number | null>;
+  ph_unwrap: Array<number | null>;
+  win_ms: number[];
+}
+
 export type AnalysisResultMessage =
   | AnalysisAcousticsResult
   | AnalysisEtcResult
   | AnalysisStepResult
-  | AnalysisCsdResult;
+  | AnalysisCsdResult
+  | AnalysisPhaseResult
+  | AnalysisGroupDelayResult
+  | AnalysisMinExcessResult
+  | AnalysisFdwResult;
 
 export interface PlayerStatusMessage {
   type: "player" | "player_status" | "now_playing";
@@ -1061,8 +1125,15 @@ export type ClientMessage =
       keep_ir?: boolean;
     }
   | { type: "stop_measurement" }
-  | { type: "measurement_ir_save"; point_id: number; channel: MeasurementIrChannel; name: string }
-  | { type: "measurement_ir_get"; point_id: number; channel: MeasurementIrChannel }
+  | {
+      type: "measurement_ir_save";
+      point_id: number;
+      channel: MeasurementIrChannel;
+      name: string;
+      /** R3a (caps „room_phase”): a minimálfázisú változat */
+      variant?: MeasurementIrVariant;
+    }
+  | { type: "measurement_ir_get"; point_id: number; channel: MeasurementIrChannel; variant?: MeasurementIrVariant }
   | { type: "measurement_response_get"; point_id: number; channel: MeasurementIrChannel }
   | {
       /** R1: elemzés a megtartott IR-ből; a válasz `analysis_result` (csak a kérőnek) */
@@ -1073,6 +1144,10 @@ export type ClientMessage =
       req?: string;
       bands?: AnalysisBands;
       ms?: number;
+      /** R3a fázisfajták: 0 / hiányzik = a teljes IR, különben 5..2000 ms-os ablak a fő csúcs után */
+      window_ms?: number;
+      /** R3a fdw: az ablak hossza ciklusban (1..200, alap 15) */
+      cycles?: number;
     }
   | {
       type: "measurement_recompute";

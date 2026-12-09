@@ -96,6 +96,7 @@ public:
         std::string channel;
         std::vector<float> ir;
         double peak = 0.0;
+        double sweepSec = 0.0;   // R3a: a mérőjel hossza (a minimálfázis érvényes sávjához, sweepValidBand)
     };
 
     explicit MeasurementSession(SessionDeps d) : d_(std::move(d)) {}
@@ -454,7 +455,7 @@ private:
             pt.peakLevelDbfs = res.peakLevelDbfs;
             if (cfg.keepIr && !res.longIr.empty())
                 pt.irs.push_back({ cfg.channel == "left" ? "left" : (cfg.channel == "right" ? "right" : "mono"),
-                                   std::move(res.longIr), res.longIrPeak });
+                                   std::move(res.longIr), res.longIrPeak, static_cast<double>(cfg.durationSec) });
         } else {
             // "both": a felvétel kettévágása a két sweep közti szünet közepénél (a rendszerkésés < 0,5 s); zengés
             // módban a bal sweep vége után tailSec-nél (a jobb sweep előtt 0,5 s-mal)
@@ -491,8 +492,9 @@ private:
             pt.snrDb = std::min(rl.snrDb, rr.snrDb);
             pt.peakLevelDbfs = std::max(rl.peakLevelDbfs, rr.peakLevelDbfs);
             if (cfg.keepIr) {
-                if (!rl.longIr.empty()) pt.irs.push_back({ "left", std::move(rl.longIr), rl.longIrPeak });
-                if (!rr.longIr.empty()) pt.irs.push_back({ "right", std::move(rr.longIr), rr.longIrPeak });
+                const double sec = static_cast<double>(cfg.durationSec);
+                if (!rl.longIr.empty()) pt.irs.push_back({ "left", std::move(rl.longIr), rl.longIrPeak, sec });
+                if (!rr.longIr.empty()) pt.irs.push_back({ "right", std::move(rr.longIr), rr.longIrPeak, sec });
             }
         }
 

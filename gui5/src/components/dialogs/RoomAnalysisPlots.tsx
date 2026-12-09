@@ -221,6 +221,134 @@ export function StepPlot({ result, label }: { result: AnalysisStepResult; label:
   return <PlotCanvas paint={paint} deps={[result]} label={label} testId="room-step-canvas" />;
 }
 
+/** R3a: egy görbe a frekvencia-grafikonon; a szín és a vonalminta a témából, hogy színtévesztéssel is elváljon. */
+export interface FreqSeries {
+  id: string;
+  f: ReadonlyArray<number>;
+  v: ReadonlyArray<number | null>;
+  style: "line" | "strong" | "text";
+  dash?: number[];
+}
+
+/** A görbe stílusa a vásznon és a jelmagyarázatban: szín-token és vonalminta. */
+export const SERIES_STYLE: Record<PhaseCurveStyle, { cssVar: string; dash: number[] }> = {
+  line: { cssVar: "--accent-text", dash: [] },
+  strong: { cssVar: "--ink", dash: [6, 3] },
+  text: { cssVar: "--ink-subtle", dash: [2, 2] },
+};
+export type PhaseCurveStyle = "line" | "strong" | "text";
+
+const FREQ_TICKS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
+
+function niceStep(span: number, target: number): number {
+  const raw = span / Math.max(1, target);
+  const mag = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1e-9))));
+  return [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
+}
+
+function fmtTick(v: number, step: number): string {
+  const digits = step >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(step)));
+  return v.toFixed(digits);
+}
+
+/**
+ * R3a: log-frekvenciás grafikon több görbével (fázis, csoportkésleltetés, FDW-amplitúdó). `range` a függőleges
+ * tartomány; `ticks` megadásával rögzített rácsvonalak (pl. ±180°). `wrap` burkolt fázisnál a ±180°-os átugrásnál
+ * megszakítja a vonalat (ne legyen függőleges vonal). Csak a motor `analysis_result` tömbjeiből rajzol.
+ */
+export function FreqPlot({
+  series,
+  range,
+  ticks,
+  wrap = false,
+  label,
+  testId,
+}: {
+  series: FreqSeries[];
+  range: [number, number];
+  ticks?: number[];
+  wrap?: boolean;
+  label: string;
+  testId: string;
+}) {
+  const paint: Painter = (ctx, w, h, c) => {
+    const first = series.find((s) => s.f.length > 1);
+    if (!first) return;
+    const fLo = Math.log10(first.f[0]!);
+    const fHi = Math.log10(first.f[first.f.length - 1]!);
+    const plotW = w - PAD.l - PAD.r;
+    const plotH = h - PAD.t - PAD.b;
+    const [lo, hi] = range;
+    const xOf = (f: number) => PAD.l + ((Math.log10(f) - fLo) / Math.max(1e-9, fHi - fLo)) * plotW;
+    const yOf = (v: number) => PAD.t + ((hi - Math.max(lo, Math.min(hi, v))) / Math.max(1e-9, hi - lo)) * plotH;
+
+    ctx.font = "10px monospace";
+    ctx.lineWidth = 1;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    for (const f of FREQ_TICKS) {
+      if (f < first.f[0]! * 0.999 || f > first.f[first.f.length - 1]! * 1.001) continue;
+      const x = Math.round(xOf(f)) + 0.5;
+      ctx.strokeStyle = c.grid;
+      ctx.beginPath();
+      ctx.moveTo(x, PAD.t);
+      ctx.lineTo(x, h - PAD.b);
+      ctx.stroke();
+      ctx.fillStyle = c.text;
+      ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x, h - PAD.b + 5);
+    }
+    const step = ticks ? 0 : niceStep(hi - lo, 6);
+    const yTicks = ticks ?? [];
+    if (!ticks) for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) yTicks.push(v);
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (const v of yTicks) {
+      const y = Math.round(yOf(v)) + 0.5;
+      ctx.strokeStyle = Math.abs(v) < 1e-9 ? c.text : c.grid;
+      ctx.beginPath();
+      ctx.moveTo(PAD.l, y);
+      ctx.lineTo(w - PAD.r, y);
+      ctx.stroke();
+      ctx.fillStyle = c.text;
+      ctx.fillText(ticks ? String(v) : fmtTick(v, step), PAD.l - 5, y);
+    }
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(PAD.l, PAD.t, plotW, plotH);
+    ctx.clip();
+    for (const s of series) {
+      ctx.strokeStyle = s.style === "line" ? c.line : s.style === "strong" ? c.strong : c.text;
+      ctx.lineWidth = s.style === "line" ? 1.5 : 1.25;
+      ctx.setLineDash(s.dash ?? SERIES_STYLE[s.style].dash);
+      ctx.beginPath();
+      let pen = false;
+      let prev: number | null = null;
+      const n = Math.min(s.f.length, s.v.length);
+      for (let i = 0; i < n; i++) {
+        const v = s.v[i];
+        const f = s.f[i]!;
+        if (typeof v !== "number" || !Number.isFinite(v) || !(f > 0)) {
+          pen = false;
+          prev = null;
+          continue;
+        }
+        if (wrap && prev !== null && Math.abs(v - prev) > 180) pen = false;
+        const x = xOf(f);
+        const y = yOf(v);
+        if (!pen) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+        pen = true;
+        prev = v;
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.setLineDash([]);
+  };
+  return <PlotCanvas paint={paint} deps={[series, range[0], range[1], wrap]} label={label} testId={testId} />;
+}
+
 const CSD_RANGE_DB = 60;
 
 /**
