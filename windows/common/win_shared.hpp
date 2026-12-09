@@ -248,8 +248,17 @@ inline void writeIrBlock(IrBlock& blk, const IrData& ir) {
     std::memset(blk.name, 0, kIrNameLen);
     std::memcpy(blk.name, ir.name.data(), std::min<size_t>(ir.name.size(), kIrNameLen - 1));
     for (uint32_t i = 0; i < frames; ++i) {
-        blk.data[static_cast<size_t>(i) * ch] = ir.left[i];
-        if (ch == 2) blk.data[static_cast<size_t>(i) * 2 + 1] = ir.right[i];
+        if (ch == 4u && ir.isTrueStereo()) {
+            blk.data[static_cast<size_t>(i) * 4u]      = ir.left[i];
+            blk.data[static_cast<size_t>(i) * 4u + 1u] = ir.lr[i];
+            blk.data[static_cast<size_t>(i) * 4u + 2u] = ir.rl[i];
+            blk.data[static_cast<size_t>(i) * 4u + 3u] = ir.right[i];
+        } else if (ch == 2u) {
+            blk.data[static_cast<size_t>(i) * 2u]      = ir.left[i];
+            blk.data[static_cast<size_t>(i) * 2u + 1u] = ir.right[i];
+        } else if (ch == 1u) {
+            blk.data[i] = ir.left[i];
+        }
     }
     std::atomic_thread_fence(std::memory_order_release);
     blk.seq.store((s | 1u) + 1u, std::memory_order_release);
@@ -260,12 +269,13 @@ inline bool readIrBlock(const IrBlock& blk, IrData& out, uint32_t& outSeq) {
     const uint32_t s1 = blk.seq.load(std::memory_order_acquire);
     if (s1 & 1u) return false;
     const uint32_t frames = std::min(blk.frames, kMaxIrFrames);
-    const uint32_t ch = std::min<uint32_t>(blk.channels, 2);
+    const uint32_t rawCh = blk.channels;
+    const uint32_t ch = (rawCh == 1u || rawCh == 2u || rawCh == 4u) ? rawCh : 0u;
     const uint32_t sr = blk.sampleRate;
     char name[kIrNameLen];
     std::memcpy(name, blk.name, kIrNameLen);
     name[kIrNameLen - 1] = '\0';
-    std::vector<float> data(static_cast<size_t>(frames) * (ch ? ch : 1));
+    std::vector<float> data(static_cast<size_t>(frames) * (ch ? ch : 1u));
     if (frames && ch) std::memcpy(data.data(), blk.data, data.size() * sizeof(float));
     std::atomic_thread_fence(std::memory_order_acquire);
     if (blk.seq.load(std::memory_order_relaxed) != s1) return false;
@@ -283,13 +293,18 @@ inline bool saveIrFile(const IrData& ir) {
     const std::wstring tmp = path + L".tmp";
     HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
-    const uint32_t hdr[6] = { kIrFileMagic, 1u, ir.sampleRate, ir.channels(), static_cast<uint32_t>(ir.frames()),
+    const uint32_t ch = ir.channels();
+    const uint32_t hdr[6] = { kIrFileMagic, 1u, ir.sampleRate, ch, static_cast<uint32_t>(ir.frames()),
                               static_cast<uint32_t>(ir.name.size()) };
     DWORD w = 0;
     bool ok = WriteFile(f, hdr, sizeof(hdr), &w, nullptr) && w == sizeof(hdr);
     ok = ok && WriteFile(f, ir.name.data(), static_cast<DWORD>(ir.name.size()), &w, nullptr);
     ok = ok && WriteFile(f, ir.left.data(), static_cast<DWORD>(ir.left.size() * 4), &w, nullptr);
-    if (!ir.right.empty()) ok = ok && WriteFile(f, ir.right.data(), static_cast<DWORD>(ir.right.size() * 4), &w, nullptr);
+    if (ch >= 2u && !ir.right.empty()) ok = ok && WriteFile(f, ir.right.data(), static_cast<DWORD>(ir.right.size() * 4), &w, nullptr);
+    if (ch == 4u && ir.isTrueStereo()) {
+        ok = ok && WriteFile(f, ir.lr.data(), static_cast<DWORD>(ir.lr.size() * 4), &w, nullptr);
+        ok = ok && WriteFile(f, ir.rl.data(), static_cast<DWORD>(ir.rl.size() * 4), &w, nullptr);
+    }
     CloseHandle(f);
     return ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
 }
@@ -302,7 +317,7 @@ inline bool loadIrFile(IrData& out) {
     uint32_t hdr[6] = {};
     DWORD r = 0;
     bool ok = ReadFile(f, hdr, sizeof(hdr), &r, nullptr) && r == sizeof(hdr) && hdr[0] == kIrFileMagic &&
-              hdr[1] == 1u && (hdr[3] == 1 || hdr[3] == 2) && hdr[4] > 0 && hdr[4] <= kMaxIrFrames && hdr[5] < 4096;
+              hdr[1] == 1u && (hdr[3] == 1u || hdr[3] == 2u || hdr[3] == 4u) && hdr[4] > 0 && hdr[4] <= kMaxIrFrames && hdr[5] < 4096;
     IrData ir;
     if (ok) {
         ir.sampleRate = hdr[2];
@@ -310,13 +325,23 @@ inline bool loadIrFile(IrData& out) {
         ok = ReadFile(f, ir.name.data(), hdr[5], &r, nullptr) && r == hdr[5];
         ir.left.resize(hdr[4]);
         ok = ok && ReadFile(f, ir.left.data(), hdr[4] * 4, &r, nullptr) && r == hdr[4] * 4;
-        if (ok && hdr[3] == 2) {
+        if (ok && hdr[3] >= 2u) {
             ir.right.resize(hdr[4]);
             ok = ReadFile(f, ir.right.data(), hdr[4] * 4, &r, nullptr) && r == hdr[4] * 4;
         }
+        if (ok && hdr[3] == 4u) {
+            ir.lr.resize(hdr[4]);
+            ir.rl.resize(hdr[4]);
+            ok = ReadFile(f, ir.lr.data(), hdr[4] * 4, &r, nullptr) && r == hdr[4] * 4;
+            ok = ok && ReadFile(f, ir.rl.data(), hdr[4] * 4, &r, nullptr) && r == hdr[4] * 4;
+        }
     }
     CloseHandle(f);
-    if (ok) out = std::move(ir);
+    if (ok) {
+        for (auto* v : { &ir.left, &ir.right, &ir.lr, &ir.rl })
+            for (float& x : *v) if (!std::isfinite(x)) x = 0.0f;
+        out = std::move(ir);
+    }
     return ok;
 }
 

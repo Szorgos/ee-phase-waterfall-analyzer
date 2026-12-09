@@ -459,6 +459,12 @@ export interface IrMissingMessage {
   id: string;
 }
 
+/** A motor elutasított egy AEIR keretet (pl. 3 vagy 5+ csatornás IR); az előző IR marad. */
+export interface IrErrorMessage {
+  type: "ir_error";
+  error: "invalid_ir" | string;
+}
+
 export interface AudioOptsData {
   buffer?: number;
   rateMode?: "system" | "follow" | "fixed";
@@ -918,6 +924,7 @@ export type ServerMessage =
   | WayEqErrorMessage
   | IrStoredMessage
   | IrMissingMessage
+  | IrErrorMessage
   | AudioOptsMessage
   | AutoProfileConfigMessage
   | AutoProfileSwitchedMessage

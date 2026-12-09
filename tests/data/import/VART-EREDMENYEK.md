@@ -30,7 +30,7 @@ Jelölés: „MA” = a `b33ce08` feldolgozó mért viselkedése (Claude, böng�
 | `09-copy-bonyolult.txt` | — | a `Copy:` sor megnevezve kimarad (keverés nem támogatott); a PK 100 betöltődik |
 | `09-egyeb-sorok.txt` | 1 sáv; Device / Stage / Eval megnevezve, az XYZ típus és az értelmezhetetlen sor is | ugyanez |
 | `10-meres.csv` | — | mérésként betöltve (1/24 okt. pontok, fázissal); a csúcs ~45 Hz-en +6 dB |
-| `10-mikrofon-kalibracio.txt` | — | kalibrációként: az első (idézőjeles) sor kimarad, 20–30 Hz +0,8 dB, 15 kHz felett −1,2 dB |
+| `10-mikrofon-kalibracio.txt` | — | kalibrációként: 30 pont (20 Hz-től harmadoktávonként, az utolsó 16,25 kHz), az első (idézőjeles) sor kimarad, 20–30 Hz +0,8 dB, 15 kHz felett −1,2 dB |
 | `10-celgorbe.txt` | — | célgörbeként (a `*` megjegyzés kimarad), a pontok között a frekvencia logaritmusa szerint interpolál |
 | `11-camilladsp.yml` | — | bal: −5 dB, HP 25, PK 44 −7 Q 5, késleltetés 0,35 ms, HS 8000 −1,5; jobb: −5 dB, HP 25, PK 47 −6 Q 5, HS 8000 −1,5; a `room_l` (Conv) nincs a láncban → nem kerül be; a `DiffEq` megnevezve kimarad |
 

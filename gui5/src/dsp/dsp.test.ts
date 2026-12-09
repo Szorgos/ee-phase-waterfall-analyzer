@@ -9,7 +9,10 @@ import {
   buildAeirFrame,
   buildAeisFrame,
   computeIrContentId,
+  decodeWavBuffer,
   generateSampleIr,
+  IrChannelCountError,
+  isSupportedIrChannelCount,
 } from "./irBinary";
 import { buildApoExportText, LEGACY_TYPES, normBand, sanitizePresetsDoc, uniquePresetName } from "./presets";
 
@@ -107,6 +110,70 @@ describe("IR bináris keretek (AEIR / AEIS)", () => {
       dv2.getUint8(3)
     );
     expect(magic2).toBe("AEIS");
+  });
+});
+
+/** N csatornás, 32 bites float WAV a dekóder teszteléséhez: a c. csatornán (c+1)·0,1 érték a c. mintán. */
+function floatWav(numCh: number, frames: number, sr = 48000): ArrayBuffer {
+  const dataBytes = frames * numCh * 4;
+  const buf = new ArrayBuffer(44 + dataBytes);
+  const dv = new DataView(buf);
+  const w = (off: number, s: string) => [...s].forEach((ch, i) => dv.setUint8(off + i, ch.charCodeAt(0)));
+  w(0, "RIFF");
+  dv.setUint32(4, 36 + dataBytes, true);
+  w(8, "WAVE");
+  w(12, "fmt ");
+  dv.setUint32(16, 16, true);
+  dv.setUint16(20, 3, true);
+  dv.setUint16(22, numCh, true);
+  dv.setUint32(24, sr, true);
+  dv.setUint32(28, sr * numCh * 4, true);
+  dv.setUint16(32, numCh * 4, true);
+  dv.setUint16(34, 32, true);
+  w(36, "data");
+  dv.setUint32(40, dataBytes, true);
+  for (let c = 0; c < numCh; c++) dv.setFloat32(44 + (c * numCh + c) * 4, (c + 1) * 0.1, true);
+  return buf;
+}
+
+describe("IR csatornaszám: 4 csatornás true stereo és a 3 / 5+ csatorna elutasítása", () => {
+  it("4 csatornás WAV: mind a 4 csatorna (LL, LR, RL, RR) megmarad, és az AEIR-keret 4 csatornát visz", () => {
+    const dec = decodeWavBuffer(floatWav(4, 64), "ts.wav");
+    expect(dec).not.toBeNull();
+    expect(dec!.channels.length).toBe(4);
+    // A c. csatorna egyetlen nem nulla mintája a c. helyen: a sorrend nem keveredik
+    for (let c = 0; c < 4; c++) {
+      expect(dec!.channels[c]![c]).toBeCloseTo((c + 1) * 0.1, 6);
+      expect(dec!.channels[c]!.reduce((a, v) => a + Math.abs(v), 0)).toBeCloseTo((c + 1) * 0.1, 6);
+    }
+    const aeir = buildAeirFrame(dec!);
+    const dv = new DataView(aeir.buffer, aeir.byteOffset, aeir.byteLength);
+    expect(dv.getUint32(12, true)).toBe(4);
+    const nameLen = dv.getUint32(20, true);
+    expect(aeir.byteLength).toBe(24 + nameLen + 64 * 4 * 4);
+    // Interleaved sorrend: az 1. képkocka 2. mintája az LR csatorna (index 1) 1. mintája
+    const base = 24 + nameLen;
+    expect(dv.getFloat32(base + (1 * 4 + 1) * 4, true)).toBeCloseTo(0.2, 6);
+    expect(dv.getFloat32(base + (3 * 4 + 3) * 4, true)).toBeCloseTo(0.4, 6);
+  });
+
+  it("3 és 5 csatornás WAV: IrChannelCountError a tényleges csatornaszámmal (nincs csendes csonkolás)", () => {
+    for (const n of [3, 5, 6]) {
+      let err: unknown = null;
+      try {
+        decodeWavBuffer(floatWav(n, 32), `x${n}.wav`);
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(IrChannelCountError);
+      expect((err as IrChannelCountError).channels).toBe(n);
+    }
+    expect(isSupportedIrChannelCount(1) && isSupportedIrChannelCount(2) && isSupportedIrChannelCount(4)).toBe(true);
+  });
+
+  it("mono és sztereó WAV változatlanul 1 és 2 csatornát ad", () => {
+    expect(decodeWavBuffer(floatWav(1, 16), "m.wav")!.channels.length).toBe(1);
+    expect(decodeWavBuffer(floatWav(2, 16), "s.wav")!.channels.length).toBe(2);
   });
 });
 

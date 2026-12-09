@@ -12,6 +12,7 @@ import {
   buildAeisFrame,
   computeIrContentId,
   decodeWavBuffer,
+  IrChannelCountError,
   type DecodedIr,
 } from "@/dsp/irBinary";
 import { normBand, type PresetEntry, type PresetKind, type PresetsDoc } from "@/dsp/presets";
@@ -201,9 +202,13 @@ function lookupFileInCache(cache: Map<string, File>, refPath: string): File | nu
 
 async function decodeIrFromFile(file: File): Promise<DecodedIr | null> {
   const buf = await file.arrayBuffer();
-  const wav = decodeWavBuffer(buf, file.name);
-  if (wav) return wav;
-  return null;
+  try {
+    return decodeWavBuffer(buf, file.name);
+  } catch (err) {
+    // 3 vagy 5+ csatornás IR: nem kerül be (a hívó sikertelennek jelzi), nem csonkoljuk csendben
+    if (err instanceof IrChannelCountError) return null;
+    throw err;
+  }
 }
 
 function savePresetDocEntry(name: string, entry: PresetEntry): { savedName: string; full: boolean } {

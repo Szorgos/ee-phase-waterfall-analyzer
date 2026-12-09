@@ -2200,6 +2200,7 @@ private:
         }
         if (!parseIrMessage(data, ir, kBridgeMaxIrFrames)) {
             std::cout << "[WS Bridge] Érvénytelen IR üzenet (" << data.size() << " bájt).\n";
+            sendText("{\"type\":\"ir_error\",\"error\":\"invalid_ir\"}");
             return;
         }
         std::cout << "[WS Bridge] Impulzusválasz érkezett: " << ir.name << " (" << ir.frames() << " minta, "

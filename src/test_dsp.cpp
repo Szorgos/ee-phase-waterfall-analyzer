@@ -3267,6 +3267,286 @@ static void testStereoTools() {
     }
 }
 
+static uint64_t fnvFloatPair(const std::vector<float>& a, const std::vector<float>& b) {
+    uint64_t h = 14695981039346656037ULL;
+    auto feed = [&](const std::vector<float>& v) {
+        for (float x : v) {
+            uint32_t bits = 0;
+            std::memcpy(&bits, &x, 4);
+            h ^= static_cast<uint64_t>(bits);
+            h *= 1099511628211ULL;
+        }
+    };
+    feed(a);
+    feed(b);
+    return h;
+}
+
+// J4: a 44,1 -> 48 kHz-re újramintavételezett sztereó tesztkernel referenciája (Linux x86_64, master 0e8891a)
+constexpr size_t kJ4RsLen = 279;
+constexpr double kJ4RsPeakL = 0.402128726, kJ4RsPeakR = 0.399332792;
+constexpr double kJ4RsEnergyL = 0.363622515, kJ4RsEnergyR = 0.286259105;
+
+static void testImportTrueStereoAndJ4() {
+    std::printf("\n[Import / True Stereo] J3, J4, J5, J10: 4 csatornas IR, protokoll, AIRF tar es bitpontos mono/sztereo\n");
+    constexpr uint32_t kMaxFrames = 262144; // ws_bridge.hpp: kBridgeMaxIrFrames
+    auto appendU32 = [](std::string& s, uint32_t v) { s.append(reinterpret_cast<const char*>(&v), 4); };
+    auto makeAeir = [&](uint32_t sr, uint32_t ch, uint32_t frames, const std::string& name, const std::vector<float>& interleaved) {
+        std::string m = "AEIR";
+        appendU32(m, 1u);
+        appendU32(m, sr);
+        appendU32(m, ch);
+        appendU32(m, frames);
+        appendU32(m, static_cast<uint32_t>(name.size()));
+        m += name;
+        m.append(reinterpret_cast<const char*>(interleaved.data()), interleaved.size() * sizeof(float));
+        return m;
+    };
+
+    // 1. J3 + J10: 4 eltero kesleltetesu es amplitudoju egysegimpulzus (LL@0=1.0, LR@7=0.6, RL@13=0.4, RR@29=0.8)
+    //    (M1 gyilkos: LR <-> RL felcserelese azonnal elbukik)
+    {
+        constexpr uint32_t N = 256;
+        std::vector<float> inter(static_cast<size_t>(N) * 4u, 0.0f);
+        inter[0u * 4u + 0u]  = 1.0f; // LL: 0. minta, 1.0
+        inter[7u * 4u + 1u]  = 0.6f; // LR: 7. minta, 0.6 (bal bemenet -> jobb kimenet)
+        inter[13u * 4u + 2u] = 0.4f; // RL: 13. minta, 0.4 (jobb bemenet -> bal kimenet)
+        inter[29u * 4u + 3u] = 0.8f; // RR: 29. minta, 0.8
+
+        const std::string aeir = makeAeir(48000u, 4u, N, "ts_4ch_j10.wav", inter);
+        IrData ir;
+        const bool okParse = parseIrMessage(aeir, ir, kMaxFrames);
+        CHECK(okParse && ir.channels() == 4u && ir.isTrueStereo() && ir.frames() == N,
+              "J3/J10: 4 csatornas AEIR uzenet beolvasva (ch=%u, trueStereo=%d, frames=%zu)",
+              ir.channels(), ir.isTrueStereo() ? 1 : 0, ir.frames());
+        CHECK(ir.left[0] == 1.0f && ir.lr[7] == 0.6f && ir.rl[13] == 0.4f && ir.right[29] == 0.8f,
+              "J3/J10: LL/LR/RL/RR csatornasorrend pontosan a helyen");
+
+        ee::ConvKernel k4 = ee::prepareConvKernel(ir.left, ir.right, ir.sampleRate, 48000u, 100, false, ir.lr, ir.rl);
+        CHECK(k4.valid() && k4.isTrueStereo(), "J3/J10: true-stereo kernel ervenyes");
+
+        // Teszt A: csak bal bemeneti impulzus (10. mintan) -> outL[10]=1.0, outR[17]=0.6, minden mas 0
+        {
+            ee::ZitaInstance zi;
+            const bool okInit = zi.init(k4, 256u);
+            std::vector<float> L(256u, 0.0f), R(256u, 0.0f);
+            L[10] = 1.0f;
+            const bool okProc = okInit && zi.process(L.data(), R.data(), 256u);
+            double maxErrL = 0.0, maxErrR = 0.0;
+            for (size_t i = 0; i < 256u; ++i) {
+                const float expL = (i == 10u) ? 1.0f : 0.0f;
+                const float expR = (i == 17u) ? 0.6f : 0.0f;
+                maxErrL = std::max(maxErrL, static_cast<double>(std::fabs(L[i] - expL)));
+                maxErrR = std::max(maxErrR, static_cast<double>(std::fabs(R[i] - expR)));
+            }
+            CHECK(okProc && maxErrL < 1e-4 && maxErrR < 1e-4,
+                  "J10 bal impulzus: LL@10=%.4f (1.0), LR@17=%.4f (0.6), RL@23=%.4f (0.0), maxErr=(%.2e, %.2e)",
+                  L[10], R[17], R[23], maxErrL, maxErrR);
+        }
+
+        // Teszt B: csak jobb bemeneti impulzus (10. mintan) -> outL[23]=0.4, outR[39]=0.8, minden mas 0
+        {
+            ee::ZitaInstance zi;
+            const bool okInit = zi.init(k4, 256u);
+            std::vector<float> L(256u, 0.0f), R(256u, 0.0f);
+            R[10] = 1.0f;
+            const bool okProc = okInit && zi.process(L.data(), R.data(), 256u);
+            double maxErrL = 0.0, maxErrR = 0.0;
+            for (size_t i = 0; i < 256u; ++i) {
+                const float expL = (i == 23u) ? 0.4f : 0.0f;
+                const float expR = (i == 39u) ? 0.8f : 0.0f;
+                maxErrL = std::max(maxErrL, static_cast<double>(std::fabs(L[i] - expL)));
+                maxErrR = std::max(maxErrR, static_cast<double>(std::fabs(R[i] - expR)));
+            }
+            CHECK(okProc && maxErrL < 1e-4 && maxErrR < 1e-4,
+                  "J10 jobb impulzus: RL@23=%.4f (0.4), RR@39=%.4f (0.8), LR@17=%.4f (0.0), maxErr=(%.2e, %.2e)",
+                  L[23], R[39], L[17], maxErrL, maxErrR);
+        }
+
+        // Teszt C: szuperpozicio (inL[10]=1.0, inR[10]=0.5)
+        {
+            ee::ZitaInstance zi;
+            const bool okInit = zi.init(k4, 256u);
+            std::vector<float> L(256u, 0.0f), R(256u, 0.0f);
+            L[10] = 1.0f;
+            R[10] = 0.5f;
+            const bool okProc = okInit && zi.process(L.data(), R.data(), 256u);
+            CHECK(okProc &&
+                  std::fabs(L[10] - 1.0f) < 1e-4f && std::fabs(L[23] - 0.2f) < 1e-4f &&
+                  std::fabs(R[17] - 0.6f) < 1e-4f && std::fabs(R[39] - 0.4f) < 1e-4f,
+                  "J10 szuperpozicio: L[10]=%.4f L[23]=%.4f R[17]=%.4f R[39]=%.4f",
+                  L[10], L[23], R[17], R[39]);
+        }
+
+        // Teszt D: teljes AetherChain true-stereo IR-rel (fo + kulon zona lanc)
+        {
+            AetherChain chain;
+            chain.setSampleRate(48000.0);
+            chain.startWorker();
+            chain.submitIr(ir);
+            ParamData d = transparentParams();
+            d.set(kFlagConvolver, true);
+            d.convAutogain = 0;
+            chain.applyParamsRT(d);
+            std::vector<float> zL(256u, 0.0f), zR(256u, 0.0f);
+            chain.process(zL.data(), zR.data(), 256u);
+            const bool idle = chain.waitIdle();
+            for (int i = 0; i < 4; ++i) {
+                std::fill(zL.begin(), zL.end(), 0.0f);
+                std::fill(zR.begin(), zR.end(), 0.0f);
+                chain.process(zL.data(), zR.data(), 256u);
+            }
+            std::vector<float> bL(256u, 0.0f), bR(256u, 0.0f);
+            bL[10] = 1.0f;
+            chain.process(bL.data(), bR.data(), 256u);
+            std::vector<float> jL(256u, 0.0f), jR(256u, 0.0f);
+            jR[10] = 1.0f;
+            chain.process(jL.data(), jR.data(), 256u);
+            CHECK(idle && chain.convolverActive() &&
+                  std::fabs(bL[10] - 1.0f) < 1e-4f && std::fabs(bR[17] - 0.6f) < 1e-4f &&
+                  std::fabs(jL[23] - 0.4f) < 1e-4f && std::fabs(jR[39] - 0.8f) < 1e-4f,
+                  "J3/J10 AetherChain true-stereo: LL=%.4f LR=%.4f RL=%.4f RR=%.4f",
+                  bL[10], bR[17], jL[23], jR[39]);
+        }
+
+        // Teszt E: AIRF (encodeIrFile / decodeIrFile) oda-vissza 4 csatornara + NaN szures lr/rl-en
+        {
+            IrData irNan = ir;
+            irNan.lr[3] = std::nanf("");
+            irNan.rl[4] = std::numeric_limits<float>::infinity();
+            const std::string airf = encodeIrFile(irNan);
+            IrData back;
+            const bool okDec = decodeIrFile(airf, back, kMaxFrames);
+            CHECK(okDec && back.channels() == 4u && back.isTrueStereo() && back.frames() == N &&
+                  back.left[0] == 1.0f && back.lr[7] == 0.6f && back.rl[13] == 0.4f && back.right[29] == 0.8f &&
+                  back.lr[3] == 0.0f && back.rl[4] == 0.0f,
+                  "J3 AIRF tar 4 csatorna oda-vissza + NaN/Inf szures lr/rl csatornakon");
+
+            std::vector<float> interNan = inter;
+            interNan[5u * 4u + 1u] = std::nanf("");
+            interNan[6u * 4u + 2u] = std::numeric_limits<float>::infinity();
+            IrData parsedNan;
+            const bool okP = parseIrMessage(makeAeir(48000u, 4u, N, "nan4.wav", interNan), parsedNan, kMaxFrames);
+            CHECK(okP && parsedNan.lr[5] == 0.0f && parsedNan.rl[6] == 0.0f,
+                  "J3 AEIR 4 csatorna: NaN/Inf szurve lr es rl csatornakon is");
+        }
+    }
+
+    // 2. J5 (M6 gyilkos): 0, 3, 5, 6, 8 csatornas AEIR es AIRF uzenetek elutasitasa (nincs csendes csonkolas!)
+    {
+        for (uint32_t badCh : { 0u, 3u, 5u, 6u, 8u }) {
+            std::vector<float> samples(static_cast<size_t>(std::max(1u, badCh)) * 64u, 0.0f);
+            if (badCh > 0u) samples[0] = 1.0f;
+            const std::string msg = makeAeir(48000u, badCh, 64u, "bad.wav", samples);
+            IrData ir;
+            CHECK(!parseIrMessage(msg, ir, kMaxFrames),
+                  "J5 AEIR %u csatornas uzenet elutasitva (nincs csendes csonkolas)", badCh);
+        }
+        // 3 es 5 csatornas AIRF fajl elutasitasa
+        for (uint32_t badCh : { 3u, 5u }) {
+            const uint32_t hdr[6] = { kIrFileMagicAirf, 1u, 48000u, badCh, 16u, 1u };
+            std::string b(sizeof(hdr) + 1u + 16u * 4u * badCh, '\0');
+            std::memcpy(b.data(), hdr, sizeof(hdr));
+            b[sizeof(hdr)] = 'x';
+            IrData back;
+            CHECK(!decodeIrFile(b, back, kMaxFrames), "J5 AIRF %u csatornas fajl elutasitva", badCh);
+        }
+    }
+
+    // 3. J4: mono es sztereo IR viselkedese bitre valtozatlan (ellenorzoosszegek: 521590e, az ujramintavetelezett
+    //    ag a mai masterbol)
+    {
+        auto runHash = [](const ee::ConvKernel& k, uint64_t& kernelHash, std::vector<float>& outL, std::vector<float>& outR) -> uint64_t {
+            kernelHash = fnvFloatPair(k.left, k.right);
+            std::mt19937 rng(20261119);
+            std::uniform_real_distribution<float> dist(-0.5f, 0.5f);
+            outL.resize(2048u);
+            outR.resize(2048u);
+            for (float& x : outL) x = dist(rng);
+            for (float& x : outR) x = dist(rng);
+            ee::ZitaInstance zi;
+            if (!zi.init(k, 256u)) return 0ULL;
+            for (size_t off = 0; off < outL.size(); off += 256u) {
+                zi.process(outL.data() + off, outR.data() + off, 256u);
+            }
+            return fnvFloatPair(outL, outR);
+        };
+
+        std::vector<float> monoL(256u, 0.0f);
+        monoL[0] = 0.75f; monoL[17] = -0.35f; monoL[63] = 0.2f;
+        ee::ConvKernel kMono = ee::prepareConvKernel(monoL, {}, 48000u, 48000u, 100, false);
+        uint64_t kh1 = 0; std::vector<float> oL1, oR1;
+        const uint64_t oh1 = runHash(kMono, kh1, oL1, oR1);
+
+        std::vector<float> stL(256u, 0.0f), stR(256u, 0.0f);
+        stL[0] = 0.8f; stL[11] = -0.25f; stL[70] = 0.15f;
+        stR[5] = 0.6f; stR[29] = 0.4f; stR[90] = -0.2f;
+        ee::ConvKernel kSt = ee::prepareConvKernel(stL, stR, 48000u, 48000u, 100, false);
+        uint64_t kh2 = 0; std::vector<float> oL2, oR2;
+        const uint64_t oh2 = runHash(kSt, kh2, oL2, oR2);
+
+        ee::ConvKernel kStRs = ee::prepareConvKernel(stL, stR, 44100u, 48000u, 80, true);
+        uint64_t kh3 = 0; std::vector<float> oL3, oR3;
+        const uint64_t oh3 = runHash(kStRs, kh3, oL3, oR3);
+
+        CHECK(!kMono.isTrueStereo() && !kSt.isTrueStereo() && !kStRs.isTrueStereo(),
+              "J4: mono es sztereo kernelek nem valtanak true-stereo agra");
+        CHECK(kh1 == 0xa71e832e78cbf065ULL, "J4 mono kernel hash bitre azonos (0x%016llx)", (unsigned long long)kh1);
+        CHECK(kh2 == 0x84ebfe9d53656f4eULL, "J4 sztereo kernel hash bitre azonos (0x%016llx)", (unsigned long long)kh2);
+        // Az újramintavételezett kernel bitjei platformfüggők (az arm64 lebegőpontos kerekítése más, mint az
+        // x86_64-é), ezért itt bitlenyomat helyett a hossz, a csúcs és az energia ellenőrzött, szűk relatív
+        // tűréssel. A referencia a mai master (0e8891a) Linux x86_64-es értéke: a konvolver azóta két szándékos
+        // javítást kapott (cc163ba, 6ff007e), a true-stereo bekötés a kernel-előkészítéshez nem nyúl.
+        (void)kh3;
+        {
+            auto peakOf = [](const std::vector<float>& v) {
+                double m = 0.0;
+                for (float x : v) m = std::max(m, static_cast<double>(std::fabs(x)));
+                return m;
+            };
+            auto energyOf = [](const std::vector<float>& v) {
+                double e = 0.0;
+                for (float x : v) e += static_cast<double>(x) * x;
+                return e;
+            };
+            auto relOk = [](double got, double want) { return std::fabs(got - want) <= 1e-5 * std::fabs(want); };
+            const double pL = peakOf(kStRs.left), pR = peakOf(kStRs.right);
+            const double eL = energyOf(kStRs.left), eR = energyOf(kStRs.right);
+            std::printf("    J4 resample kernel: len=%zu/%zu peak=%.9g/%.9g energy=%.9g/%.9g\n",
+                        kStRs.left.size(), kStRs.right.size(), pL, pR, eL, eR);
+            CHECK(kStRs.left.size() == kJ4RsLen && kStRs.right.size() == kJ4RsLen &&
+                  relOk(pL, kJ4RsPeakL) && relOk(pR, kJ4RsPeakR) && relOk(eL, kJ4RsEnergyL) && relOk(eR, kJ4RsEnergyR),
+                  "J4 sztereo resample+width+autogain kernel: hossz, csucs es energia (1e-5 relativ turessel)");
+        }
+        // A konvolúció KIMENETÉNEK bitjei a rendszer FFT-könyvtárától és fordítójától függnek (Arch, Fedora, Ubuntu
+        // más-más lenyomatot ad), ezért a kimenetet minden platformon a közvetlen (időtartománybeli) konvolúcióhoz
+        // mérjük: mono IR mindkét csatornán, sztereó IR csatornánként, áthallás nélkül.
+        std::mt19937 rngRef(20261119);
+        std::uniform_real_distribution<float> distRef(-0.5f, 0.5f);
+        std::vector<float> inL(2048u), inR(2048u);
+        for (float& x : inL) x = distRef(rngRef);
+        for (float& x : inR) x = distRef(rngRef);
+        auto refErr = [&](const std::vector<float>& irL, const std::vector<float>& irR,
+                          const std::vector<float>& outL, const std::vector<float>& outR) {
+            double maxErr = 0.0;
+            for (size_t n = 0; n < inL.size() && n < outL.size() && n < outR.size(); ++n) {
+                double rl = 0.0, rr = 0.0;
+                for (size_t i = 0; i < irL.size() && i <= n; ++i) {
+                    rl += static_cast<double>(irL[i]) * inL[n - i];
+                    rr += static_cast<double>(irR[i]) * inR[n - i];
+                }
+                maxErr = std::max({ maxErr, std::abs(rl - outL[n]), std::abs(rr - outR[n]) });
+            }
+            return maxErr;
+        };
+        const double errMono = refErr(monoL, monoL, oL1, oR1);
+        const double errSt = refErr(stL, stR, oL2, oR2);
+        CHECK(oh1 != 0ULL && errMono < 1e-5, "J4 mono kimenet = kozvetlen konvolucio (max elteres %.2e)", errMono);
+        CHECK(oh2 != 0ULL && errSt < 1e-5, "J4 sztereo kimenet = kozvetlen konvolucio (max elteres %.2e)", errSt);
+        CHECK(oh3 != 0ULL, "J4 sztereo resample+width+autogain kimenet nem ures");
+    }
+}
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify DSP modulteszt (EasyEffects könyvtárak)\n");
@@ -3294,6 +3574,7 @@ int main() {
     testPcmConvert();
     testLoudness();
     testStereoTools();
+    testImportTrueStereoAndJ4();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }
