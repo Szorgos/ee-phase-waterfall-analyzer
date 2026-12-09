@@ -111,9 +111,9 @@ inline EtcView computeEtc(const std::vector<float>& ir, double peakPos, uint32_t
     std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d > b.d; });
     for (const auto& c : cands) {
         if (out.peaks.size() >= maxPeaks) break;
-        bool near = false;
-        for (const auto& p : out.peaks) near = near || std::fabs(p.tMs - c.t) < 0.5;
-        if (!near) out.peaks.push_back({ c.t, c.d });
+        bool tooClose = false;
+        for (const auto& p : out.peaks) tooClose = tooClose || std::fabs(p.tMs - c.t) < 0.5;
+        if (!tooClose) out.peaks.push_back({ c.t, c.d });
     }
     std::sort(out.peaks.begin(), out.peaks.end(), [](const EtcPeak& a, const EtcPeak& b) { return a.tMs < b.tMs; });
     return out;
