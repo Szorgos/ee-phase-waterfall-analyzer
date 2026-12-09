@@ -227,7 +227,7 @@ struct Core {
 
     std::mutex outputMutex;
     std::string selectedOutput;   // UID, vagy üres: a rendszer alapértelmezettje
-    std::string sinksJson = "[]", currentSink = "default";
+    std::string sinksJson = "[]", currentSink = "default", currentSinkKind = "";
     std::chrono::steady_clock::time_point lastSinkQuery{};
 
     uint64_t readPos = 0;
@@ -304,8 +304,14 @@ struct Core {
         const bool useDefault = selected.empty() || !selectedPresent;
         // Alapértelmezett módban az az eszköz, amin a motor szól (BlackHole módban a rendszer kimenete maga a BlackHole)
         if (const std::string active = engine.activeOutputName(); useDefault && !active.empty()) defaultName = active;
+        // Az alapértelmezett eszköz tényleges fajtája (pl. "bluetooth") a devKind mezőhöz.
+        // A kind mező marad "default" – a régi felület és a telefon ez alapján írja ki az „Alapértelmezett" feliratot.
+        std::string defaultDevKind;
+        for (const auto& d : devices)
+            if (d.isDefault) { defaultDevKind = d.kind; break; }
         // kind + desc: a felület ezekből építi a feliratot a választott nyelven (a label tartalék)
-        std::string json = "[{\"id\":\"default\",\"name\":\"default\",\"kind\":\"default\",\"desc\":\"" +
+        std::string json = "[{\"id\":\"default\",\"name\":\"default\",\"kind\":\"default\",\"devKind\":\"" +
+                           jsonEscape(defaultDevKind) + "\",\"desc\":\"" +
                            jsonEscape(defaultName) + "\",\"label\":\"" +
                            jsonEscape(aq_i18n::fmt(Msg::mac_defaultOutput, { { "name", defaultName.empty() ? "—" : defaultName } })) +
                            "\",\"active\":" + (useDefault ? "true" : "false") + "}";
@@ -315,9 +321,17 @@ struct Core {
                     "\",\"active\":" + (!useDefault && d.uid == selected ? "true" : "false") + "}";
         }
         json += "]";
+        // Az aktuális kimenet fajtája a bitpontosság-jelzőhöz (Bluetooth = soha nem bitpontos).
+        // "default" módban az alapértelmezett eszköz fajtájával dolgozunk (pl. BT-fejhallgató mint rendszer-kimenet).
+        std::string sinkKind;
+        for (const auto& d : devices) {
+            const bool match = useDefault ? d.isDefault : (d.uid == selected);
+            if (match) { sinkKind = d.kind; break; }
+        }
         std::lock_guard<std::mutex> lk(outputMutex);
         sinksJson = json;
         currentSink = useDefault ? "default" : selected;
+        currentSinkKind = sinkKind;
         lastSinkQuery = std::chrono::steady_clock::now();
     }
 
@@ -348,9 +362,11 @@ struct Core {
         case mac::Problem::Device: s += ",\"problem\":\"device\""; break;
         case mac::Problem::None: break;
         }
+        bool isBtOutput = false;
         {
             std::lock_guard<std::mutex> lk(outputMutex);
             s += ",\"currentSink\":\"" + jsonEscape(currentSink) + "\",\"outputSinks\":" + sinksJson;
+            isBtOutput = (currentSinkKind == "bluetooth");
         }
         {
             float lv = 0.0f;
@@ -380,7 +396,9 @@ struct Core {
                       "\"dspMs\":%.2f,\"totalMs\":%.1f,\"load\":%.1f,\"peak\":%.1f,\"overruns\":%u,\"transparent\":%s,"
                       "\"keepAwake\":false,\"playerRate\":%u,\"playerGain\":%.2f}",
                       q, reqBuf, bufMs, eqLat, limLat, convLat, dspMs, 2.0 * bufMs + dspMs, 100.0 * engine.dspLoad(),
-                      100.0 * engine.takeDspPeak(), engine.overruns(), !AetherChain::modifiesSignal(p) && !crossover ? "true" : "false",
+                      100.0 * engine.takeDspPeak(), engine.overruns(),
+                      // Bluetooth-kimeneten nem bitpontos (tömörített codec), ezért isBtOutput esetén false
+                      !isBtOutput && !AetherChain::modifiesSignal(p) && !crossover ? "true" : "false",
                       filePlayer.streamRate(), filePlayer.hasTrack() ? filePlayer.currentGainDb() : 0.0f);
         const bool uActive = filePlayer.isUpsampleActive();
         const uint32_t uSrc = filePlayer.upsampleSrcRate();

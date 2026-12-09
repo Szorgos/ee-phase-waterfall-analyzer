@@ -42,6 +42,8 @@ static const IID kIID_IAudioClient = {0x1CB9AD4C, 0xDBFA, 0x4C32, {0xB1, 0x78, 0
 static const IID kIID_IAudioCaptureClient = {0xC8ADBD64, 0xE71E, 0x48A0, {0xA4, 0xDE, 0x18, 0x5C, 0x39, 0x5C, 0xD3, 0x17}};
 static const GUID kSubtypeFloat = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}};
 static const PROPERTYKEY kPKEY_Device_FriendlyName = {{0xA45C254E, 0xDF1C, 0x4EFD, {0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0}}, 14};
+/** PKEY_Device_EnumeratorName – az eszközt felsoroló alrendszer neve (pl. "BTHENUM", "HDAUDIO"). */
+static const PROPERTYKEY kPKEY_Device_EnumeratorName = {{0xA45C254E, 0xDF1C, 0x4EFD, {0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0}}, 24};
 static const GUID kSubtypePcm = {0x00000001, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}};
 
 template <class T>
@@ -57,6 +59,15 @@ struct ComPtr {
 static const PROPERTYKEY kPKEY_DeviceInterface_FriendlyName = {{0x026E516E, 0xB814, 0x414B, {0x83, 0xCD, 0x85, 0x6D, 0x6F, 0xEF, 0x48, 0x22}}, 2};
 static const PROPERTYKEY kPKEY_Device_ContainerId = {{0x8C7ED206, 0x3F8A, 0x4827, {0xB3, 0xAB, 0xAE, 0x9E, 0x1F, 0xAE, 0xFC, 0x6C}}, 2};
 
+/** Visszaadja-e, hogy a PKEY_Device_EnumeratorName értéke Bluetooth-végpontra utal-e. */
+inline bool isBtEnumeratorName(const std::wstring& name) {
+    // Windows három különböző alrendszert sorol fel a Bluetooth-végpontokhoz:
+    //   BTHENUM  – klasszikus Bluetooth A2DP (SBC, AAC, aptX…)
+    //   BTHHFENUM – Bluetooth Hands-Free (HSP/HFP, egycsatornás)
+    //   BTHLEDEVICE – Bluetooth Low Energy Audio (LC3)
+    return name == L"BTHENUM" || name == L"BTHHFENUM" || name == L"BTHLEDEVICE";
+}
+
 /** Egy aktív Windowsos WASAPI lejátszóeszköz adatai (pl. valódi DAC vagy virtuális hangkábel). */
 struct WasapiEndpointInfo {
     std::wstring id;
@@ -64,6 +75,8 @@ struct WasapiEndpointInfo {
     std::string name;
     bool isVirtual = false;
     bool isDefault = false;
+    /** Bluetooth-végpont-e (BTHENUM / BTHHFENUM / BTHLEDEVICE enumerátor). */
+    bool isBluetooth = false;
 };
 
 /** Egy hangvégpont párosításhoz szükséges adatai (a kábel lejátszó és rögzítő oldalának összekötéséhez). */
@@ -198,6 +211,11 @@ public:
                                 PropVariantInit(&pv);
                                 if (SUCCEEDED(props->GetValue(kPKEY_Device_FriendlyName, &pv)) && pv.vt == VT_LPWSTR) {
                                     info.name = wideToUtf8(pv.pwszVal);
+                                }
+                                PropVariantClear(&pv);
+                                // Bluetooth felismerés az enumerátor neve alapján
+                                if (SUCCEEDED(props->GetValue(kPKEY_Device_EnumeratorName, &pv)) && pv.vt == VT_LPWSTR) {
+                                    info.isBluetooth = isBtEnumeratorName(pv.pwszVal);
                                 }
                                 PropVariantClear(&pv);
                             }

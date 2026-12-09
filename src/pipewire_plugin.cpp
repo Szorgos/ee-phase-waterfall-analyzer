@@ -1927,7 +1927,9 @@ int main(int argc, char* argv[]) {
                 dsdFormat = alsaRaw->nativeDsdFormat();
             }
 #endif
-            const bool transparent = dopActive || (chainTransparent(p) && !crossover);
+            // Bluetooth-kimeneten nincs bitpontos átvitel (tömörített codec: SBC/AAC/aptX stb.)
+            const bool isBtOutput = sinkKind(cachedCurrentSink) == "bluetooth";
+            const bool transparent = !isBtOutput && (dopActive || (chainTransparent(p) && !crossover));
             const bool dspTransparent = dopActive || chainTransparent(p);
             char buf[720];
             std::snprintf(buf, sizeof(buf),

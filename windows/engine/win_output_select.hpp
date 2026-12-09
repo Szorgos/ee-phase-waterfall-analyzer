@@ -81,21 +81,28 @@ inline std::string defaultOutputName(const std::vector<WasapiEndpointInfo>& devi
 
 /**
  * A felület listája (a "outputSinks" tömb) és a kiválasztott elem neve (currentSink: "default" vagy az eszköz
- * azonosítója). A "kind" üres: a felirat a Windows eszközneve.
+ * azonosítója). A "kind" "bluetooth" Bluetooth-végpontnál, egyébként üres.
  */
 inline std::string outputSinksJson(const std::vector<WasapiEndpointInfo>& devices, const std::string& selectedUtf8,
                                    const std::wstring& bridgeRealId, std::string& currentSink) {
     const OutputChoice c = resolveOutputChoice(devices, selectedUtf8);
     const bool useDefault = c.id.empty();
     const std::string defName = defaultOutputName(devices, bridgeRealId);
-    std::string j = "[{\"id\":\"default\",\"name\":\"default\",\"kind\":\"default\",\"desc\":\"" +
+    // Az alapértelmezett eszköz tényleges fajtája (pl. "bluetooth") a devKind mezőhöz.
+    // A kind mező marad "default" – a régi felület és a telefon ez alapján írja ki az „Alapértelmezett" feliratot.
+    std::string defaultDevKind;
+    for (const auto* d : selectableOutputs(devices))
+        if (d->isDefault) { defaultDevKind = d->isBluetooth ? "bluetooth" : ""; break; }
+    std::string j = "[{\"id\":\"default\",\"name\":\"default\",\"kind\":\"default\",\"devKind\":\"" +
+                    defaultDevKind + "\",\"desc\":\"" +
                     audioopt::jsonStringBody(defName) + "\",\"label\":\"" +
                     audioopt::jsonStringBody(defName.empty() ? std::string("default") : defName) +
                     "\",\"active\":" + (useDefault ? "true" : "false") + "}";
     for (const WasapiEndpointInfo* d : selectableOutputs(devices)) {
         const bool active = !useDefault && d->id == c.id;
+        const std::string kind = d->isBluetooth ? "bluetooth" : "";
         j += ",{\"id\":\"" + audioopt::jsonStringBody(d->idUtf8) + "\",\"name\":\"" + audioopt::jsonStringBody(d->idUtf8) +
-             "\",\"kind\":\"\",\"desc\":\"" + audioopt::jsonStringBody(d->name) + "\",\"label\":\"" +
+             "\",\"kind\":\"" + kind + "\",\"desc\":\"" + audioopt::jsonStringBody(d->name) + "\",\"label\":\"" +
              audioopt::jsonStringBody(d->name) + "\",\"active\":" + (active ? "true" : "false") + "}";
     }
     j += "]";

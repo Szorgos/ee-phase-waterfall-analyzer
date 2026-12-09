@@ -13,7 +13,9 @@ import {
   X,
 } from "lucide-react";
 import { translate } from "@/i18n";
+import { isOutputBluetooth } from "@/utils/sinkUtils";
 import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { openApoConfigurator } from "@/ws/nativeBridge";
 import { changeTargetAndReconnect, reconnectEngineNow } from "@/ws/session";
@@ -54,6 +56,11 @@ export function GlobalBanners() {
   const laKeep = useSystemStore((s) => s.laKeep);
   const laNever = useSystemStore((s) => s.laNever);
   const showToast = useSystemStore((s) => s.showToast);
+
+  const currentSink = useDspStore((s) => s.currentSink);
+  const outputSinks = useDspStore((s) => s.outputSinks);
+  // Bluetooth kimenet: "default" elemnél devKind, egyébként kind (isOutputBluetooth segédfüggvény)
+  const isBtSink = isOutputBluetooth(currentSink, outputSinks);
 
   const [copiedDual, setCopiedDual] = useState(false);
   const [showOfflineBanner, setShowOfflineBanner] = useState(false);
@@ -431,7 +438,9 @@ export function GlobalBanners() {
                       device: lastStatus.device || "?",
                       apoDevice: lastStatus.apoDevice,
                     })
-                  : t("engine.pluginNotLoaded", { device: lastStatus.device || "?" })}
+                  : isBtSink
+                    ? t("engine.apoNotOnBt")
+                    : t("engine.pluginNotLoaded", { device: lastStatus.device || "?" })}
             </span>
           </div>
           {canOpenApo && (

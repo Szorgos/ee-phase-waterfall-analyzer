@@ -256,6 +256,8 @@ export interface SinkInfo {
   name: string;
   desc?: string;
   kind?: string;
+  /** Az alapértelmezett ("default") elem tényleges eszközfajtája; más elemnél nincs. */
+  devKind?: string;
   label?: string;
   active?: boolean;
 }
