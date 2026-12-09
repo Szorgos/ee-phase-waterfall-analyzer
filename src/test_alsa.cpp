@@ -232,7 +232,7 @@ static void testLongFilterFlush() {
     std::printf("\n[8] Hosszú szűrő a közvetlen kimeneten: késés, ürítés tekeréskor / szünetkor / kézi váltáskor, szünetmentes váltáskor nem\n");
     const fs::path a = fs::temp_directory_path() / "aq_alsa_m2_a.wav", b = fs::temp_directory_path() / "aq_alsa_m2_b.wav";
     writeWav(a, 44100, 22050);   // 0,5 s
-    writeWav(b, 44100, 88200);   // 2 s
+    writeWav(b, 44100, 441000);  // 10 s: a lánc 1,49 s-os késése mellett is bőven szól még, amikor a teszt szünetet kér
     ParamData d = transparentParams();
     d.set(kFlagEq, true);
     d.numBands = 1;
@@ -276,13 +276,16 @@ static void testLongFilterFlush() {
         CHECK(seekFlushed, "tekerés: a lánc ürül (%d)", spy.flushes.load() - f0);
 
         // szünet: a lánc ürül, a pozíció a hallott helyen marad (a dekóder oda áll vissza)
+        //         (a szünet csak szóló számon hat: a teszt előbb ellenőrzi, hogy a lejátszó még szól)
         waitUntil([&] { return p.position() > 0.6; }, 8000);
+        const bool playing = p.state() == FilePlayer::State::Playing;
         const double before = p.position();
         p.pause();
         const double after = p.position();
         const bool pauseFlushed = waitUntil([&] { return spy.flushes.load() == f0 + 2; });
-        CHECK(pauseFlushed && std::fabs(after - before) < 0.05 && p.state() == FilePlayer::State::Paused,
-              "szünet: a lánc ürül (%d), a pozíció %.3f s -> %.3f s (a hallott hely)", spy.flushes.load() - f0, before, after);
+        CHECK(playing && pauseFlushed && std::fabs(after - before) < 0.05 && p.state() == FilePlayer::State::Paused,
+              "szünet: a lánc ürül (%d), a pozíció %.3f s -> %.3f s (a hallott hely; szünet előtt szólt: %s)",
+              spy.flushes.load() - f0, before, after, playing ? "igen" : "nem");
 
         // kézi váltás (azonos formátum, ugyanaz a hangfolyam): a lánc ürül
         p.play();

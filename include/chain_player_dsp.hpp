@@ -55,6 +55,10 @@ private:
     uint64_t old_ = 0;
 };
 
+/**
+ * A lejátszó saját lánca. Nagy objektum (~610 KB, a megjelenítő 512 KB-os gyűrűjével): a kupacon legyen (make_unique vagy
+ * kupacon lévő tag), ne a vermen, mert a Windows 1 MB-os, a macOS mellékszálainak 512 KB-os verme ezt nem bírja.
+ */
 class ChainPlayerDsp : public ExclusiveDsp {
 public:
     explicit ChainPlayerDsp(const ParamData& initial) {

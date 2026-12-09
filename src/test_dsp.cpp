@@ -4637,6 +4637,13 @@ static long lagAround(Run&& run, size_t rep, size_t blk, long win, double* norm)
 }
 
 /** Lejátszó-lánc beállítás: egy +3 dB-es harang 1 kHz-en a megadott EQ-módban, a lejátszó alaprangjával. */
+/**
+ * A lejátszó lánca a kupacon, mint a motorban (pipewire_plugin.cpp: make_unique; macOS: a kupacon lévő Core tagja). A
+ * ChainPlayerDsp ~610 KB (a megjelenítő 512 KB-os gyűrűje is benne van): a vermen a Windows 1 MB-os főszál-vermét két
+ * egymásba ágyazott keret túllépi (0xC00000FD, a windows-tests CI-ben így omlott össze a test_dsp).
+ */
+static std::unique_ptr<ChainPlayerDsp> makePlayer(const ParamData& d) { return std::make_unique<ChainPlayerDsp>(d); }
+
 static ParamData eqOnly(int32_t eqMode, int32_t rankBase) {
     ParamData d = bellParams(static_cast<int32_t>(EqFilterMode::ApoDr), eqMode);
     d.bands[0].gainDb = 3.0f;
@@ -4682,7 +4689,8 @@ static void testPlayerLongFilter() {
         for (int32_t mode : { static_cast<int32_t>(EqMode::Spm), static_cast<int32_t>(EqMode::Fir) }) {
             for (double sr : rates) {
                 const ParamData d = eqOnly(mode, 16);
-                ChainPlayerDsp dsp(d);
+                const auto owner = makePlayer(d);
+                ChainPlayerDsp& dsp = *owner;
                 dsp.prepare(static_cast<uint32_t>(sr), blk, 0);
                 playerSilence(dsp, 0.1, sr, blk);
                 const size_t rep0 = dsp.latencySamples();
@@ -4770,7 +4778,8 @@ static void testPlayerLongFilter() {
     {
         const double sr = 48000.0;
         const size_t blk = 512;
-        ChainPlayerDsp dsp(eqOnly(static_cast<int32_t>(EqMode::Spm), 13));
+        const auto owner = makePlayer(eqOnly(static_cast<int32_t>(EqMode::Spm), 13));
+        ChainPlayerDsp& dsp = *owner;
         dsp.prepare(static_cast<uint32_t>(sr), blk, 0);
         playerSilence(dsp, 0.5, sr, blk);
         const size_t r13 = dsp.eqRank(), lat13 = dsp.latencySamples();
@@ -4828,7 +4837,8 @@ static void testPlayerLongFilter() {
         sanitizeParams(convOnly);
         bool convOk = true;
         auto tailAfter = [&](const ParamData& d, bool flush, size_t* latOut) {
-            ChainPlayerDsp dsp(d);
+            const auto owner = makePlayer(d);
+            ChainPlayerDsp& dsp = *owner;
             convOk = build(dsp) && convOk;
             const size_t lat0 = dsp.latencySamples();
             std::mt19937 g(5);
@@ -4888,7 +4898,8 @@ static void testPlayerLongFilter() {
         ParamData d = eqOnly(static_cast<int32_t>(EqMode::Fir), 16);
         d.set(kFlagLoudness, true); d.loudMode = 7;
         sanitizeParams(d);
-        ChainPlayerDsp dsp(d);
+        const auto owner = makePlayer(d);
+        ChainPlayerDsp& dsp = *owner;
         dsp.prepare(static_cast<uint32_t>(sr), blk, 0);
         playerSilence(dsp, 0.1, sr, blk);
         const size_t lat = dsp.latencySamples();
@@ -4917,7 +4928,8 @@ static void testPlayerLongFilter() {
         const double sr = 48000.0;
         const size_t blk = 1024;
         for (int32_t base : { 13, 16 }) {
-            ChainPlayerDsp dsp(eqOnly(static_cast<int32_t>(EqMode::Spm), base));
+            const auto owner = makePlayer(eqOnly(static_cast<int32_t>(EqMode::Spm), base));
+            ChainPlayerDsp& dsp = *owner;
             dsp.prepare(static_cast<uint32_t>(sr), blk, 0);
             playerSilence(dsp, 0.5, sr, blk);
             double worst = 0.0;
