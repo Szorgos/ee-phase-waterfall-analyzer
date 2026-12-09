@@ -889,6 +889,9 @@ int main(int argc, char* argv[]) {
     BridgeCallbacks cb;
     cb.liveCap = true;   // a rendszerhang és a zónák láncán fut a késési korlát (AetherSinkNode)
     cb.liveLowPower = lowPower;
+    // M1b: a korlát a hangforrás szerint (PipeWire-regiszter; live_source.hpp)
+    cb.liveCapActive = [&]() { return node.liveCapActive(); };
+    cb.liveCapStatus = [&]() { return node.liveCapStatusJson(); };
     cb.pullAudio = [&](float* lr, size_t maxFrames) {
 #if defined(AQ_TEST_HOOKS)
         // Csak tesztfordításban (AQ_TEST_HOOKS): AQ_TEST_STALL_PULL_AFTER=<s> után a híd szála itt beragad (élő próba)
@@ -1493,6 +1496,7 @@ int main(int argc, char* argv[]) {
         }
         const bool pauseForPlayer = o.rateMode == audioopt::RateMode::Follow && playerStreamOpen();
         node.setAudioOptions(o.bufferFrames, o.keepAwake, cachedAutoQuantum);
+        node.setLiveCapPolicy(o.liveCapMode, o.liveCapApps);   // élő korlát: üzemmód és felülbírálás (M1b)
         node.setKeepAliveSuppressedForPlayer(pauseForPlayer);
         node.setRateFollow(o.rateMode == audioopt::RateMode::Follow);
         {

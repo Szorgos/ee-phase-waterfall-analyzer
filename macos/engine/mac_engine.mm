@@ -1188,6 +1188,11 @@ void Engine::setOutputVolume(float level, int mute) {
     }
 }
 
+void Engine::setLiveCapEnabled(bool on) {
+    chain.setLiveCap(on);
+    p_->multi.setLiveCap(on);
+}
+
 void Engine::setBufferFrames(uint32_t frames) {
     wantFrames_ = frames;
     Impl* p = p_.get();

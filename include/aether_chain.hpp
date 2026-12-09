@@ -178,11 +178,13 @@ public:
     /**
      * Élő úti lánc-e (rendszerhang, zónák): ilyenkor a ParamData::liveCapMs korlátja hat (live_quality.hpp, applyLive).
      * Alapból ki: a lejátszó saját lánca (ChainPlayerDsp) a teljes beállítással fut. lowPower: Raspberry Pi (a Legjobb
-     * fokozat élő Loudness-e ott a 2-es mód). A feldolgozás indítása előtt hívd; a következő applyParamsRT-től hat.
+     * fokozat élő Loudness-e ott a 2-es mód). Bármely szálról hívható, futás közben is: változáskor a következő
+     * process() a mentett beállítást az új korláttal újra alkalmazza.
      */
     void setLiveCap(bool on, bool lowPower = false) {
-        liveCap_.store(on, std::memory_order_relaxed);
-        lowPower_.store(lowPower, std::memory_order_relaxed);
+        const bool was = liveCap_.exchange(on, std::memory_order_relaxed);
+        const bool wasLow = lowPower_.exchange(lowPower, std::memory_order_relaxed);
+        if (was != on || wasLow != lowPower) liveCapGen_.fetch_add(1, std::memory_order_release);
     }
     bool liveCapEnabled() const { return liveCap_.load(std::memory_order_relaxed); }
 
@@ -220,6 +222,12 @@ public:
     /** Helyben végzett sztereó feldolgozás. */
     void process(float* L, float* R, size_t n) {
         ee::DspScope scope;
+        // Futás közben átkapcsolt élő korlát (setLiveCap, pl. a hangforrás szerinti döntés): a mentett beállítást az új
+        // korláttal újra alkalmazzuk (a szokásos le-fel úsztatott váltással). Csak mezőírás, foglalás nélkül.
+        if (const uint32_t g = liveCapGen_.load(std::memory_order_acquire); g != appliedCapGen_) {
+            appliedCapGen_ = g;
+            applyParamsRT(saved_);
+        }
         size_t off = 0;
         while (off < n) {
             const size_t m = std::min(kChunk, n - off);
@@ -791,6 +799,8 @@ private:
     std::atomic<uint32_t> activeOv_{0};         // a futó beállítás lefelé léptetett moduljai (activeLiveOverrides)
     std::atomic<bool> liveCap_{false};          // élő úti lánc: a ParamData::liveCapMs korlátja hat (setLiveCap)
     std::atomic<bool> lowPower_{false};         // Raspberry Pi (setLiveCap)
+    std::atomic<uint32_t> liveCapGen_{0};       // setLiveCap változásainak számlálója (a process() ebből látja)
+    uint32_t appliedCapGen_ = 0;                // csak a valós idejű szál
     std::atomic<size_t> firLat_[7]{};        // FIR-késleltetés: 0..5 mélyvágás (kSubsonicChoices), 6 mono-keverés
     std::atomic<uint32_t> sampleRate_{48000};
     bool dspBypass_ = false;                    // csak a valós idejű szál olvassa (a mintavétel leállított láncnál változik)

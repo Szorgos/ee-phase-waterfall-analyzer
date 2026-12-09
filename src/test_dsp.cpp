@@ -4442,6 +4442,34 @@ static void testLiveQuality() {
                                        "48 kHz-en újra lelép");
     }
 
+    // 4b. Futás közbeni átkapcsolás (M1b, a hangforrás szerinti döntés): setLiveCap egy másik szálról, a következő
+    //     process() a mentett beállítást az új korláttal alkalmazza; a mért késés követi
+    {
+        AetherChain chain;
+        chain.setLiveCap(true);
+        chain.setSampleRate(48000.0);
+        chain.startWorker();
+        const ParamData best = tierParams(liveq::kTierBest);
+        chain.applyParamsRT(best);
+        const Lag capped = measureLag(chain, 48000.0);
+        const bool cappedOk = chain.params().eqMode == 0 && chain.activeLiveOverrides() != 0;
+        std::thread off([&] { chain.setLiveCap(false); });
+        off.join();
+        const Lag open = measureLag(chain, 48000.0);
+        const bool openOk = chain.params().eqMode == 3 && chain.params().loudMode == 7 && chain.activeLiveOverrides() == 0 &&
+                            std::memcmp(&chain.params(), &best, sizeof(ParamData)) == 0;
+        chain.setLiveCap(true);
+        const Lag again = measureLag(chain, 48000.0);
+        const bool againOk = chain.params().eqMode == 0 && chain.activeLiveOverrides() != 0;
+        CHECK(capped.ok && open.ok && again.ok && cappedOk && openOk && againOk &&
+                  std::labs(capped.lag - static_cast<long>(capped.rep)) <= 2 && std::labs(open.lag - static_cast<long>(open.rep)) <= 2 &&
+                  capped.rep * 1000.0 / 48000.0 <= 30.0 && open.rep * 1000.0 / 48000.0 > 100.0 && again.rep == capped.rep,
+              "futás közben ki-be: korláttal %.1f ms (mért %ld), korlát nélkül %.1f ms (mért %ld, a mentett beállítás bájtra), "
+              "vissza %.1f ms", capped.rep * 1000.0 / 48000.0, capped.lag, open.rep * 1000.0 / 48000.0, open.lag,
+              again.rep * 1000.0 / 48000.0);
+        chain.stopWorker();
+    }
+
     // 5. Bitpontos összevetések: (a) a v16-os bájtokból betöltött beállítás az élő láncon bitre azonos kimenetet ad;
     //    (b) a Kis gépigény élő és lejátszó lánca bitre azonos (az élő út nem léptet)
     {

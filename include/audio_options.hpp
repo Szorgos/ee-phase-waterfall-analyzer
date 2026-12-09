@@ -15,6 +15,7 @@
 #include <map>
 #include <string>
 
+#include "live_source.hpp"
 #include "mini_json.hpp"
 #include "net_receiver.hpp"
 
@@ -134,6 +135,11 @@ struct AudioOptions {
     std::string upnpName;
     bool upnpFixedVolume = false;
     std::string upnpAllow;
+    // Hangminőség M1b: az élő út (rendszerhang, zónák) késési korlátja (live_source.hpp). 0: automatikus (a hangforrás
+    // szerint), 1: mindig rövid, 2: mindig hosszú (nincs korlát). liveCapApps: alkalmazásonkénti felülbírálás
+    // (livesrc::appKey -> 1: zene, 2: videó; a hiányzó automatikus).
+    int liveCapMode = 0;
+    std::map<std::string, int> liveCapApps;
 
     bool operator==(const AudioOptions& o) const {
         return bufferFrames == o.bufferFrames && keepAwake == o.keepAwake && rateMode == o.rateMode &&
@@ -152,7 +158,8 @@ struct AudioOptions {
                upsampleMaxRate == o.upsampleMaxRate && dedicatedCore == o.dedicatedCore && loadAdvisor == o.loadAdvisor &&
                asio == o.asio && asioDriver == o.asioDriver && errorReports == o.errorReports &&
                errorReportsAsked == o.errorReportsAsked && netRecv == o.netRecv && netRecvName == o.netRecvName &&
-               upnp == o.upnp && upnpName == o.upnpName && upnpFixedVolume == o.upnpFixedVolume && upnpAllow == o.upnpAllow;
+               upnp == o.upnp && upnpName == o.upnpName && upnpFixedVolume == o.upnpFixedVolume && upnpAllow == o.upnpAllow &&
+               liveCapMode == o.liveCapMode && liveCapApps == o.liveCapApps;
     }
     bool operator!=(const AudioOptions& o) const { return !(*this == o); }
 };
@@ -270,6 +277,17 @@ inline void sanitize(AudioOptions& o) {
             if ((c >= '0' && c <= '9') || c == '.' || c == ',' || c == ' ') a += c;
         o.upnpAllow = a.substr(0, 512);
     }
+    if (o.liveCapMode < 0 || o.liveCapMode > 2) o.liveCapMode = 0;
+    {
+        // a kulcs az appKey szerinti alak; csak a zene / videó jelölés marad (az automatikus = nincs bejegyzés)
+        std::map<std::string, int> apps;
+        for (const auto& [k, v] : o.liveCapApps) {
+            const std::string key = livesrc::appKey(k);
+            if (key.empty() || (v != 1 && v != 2) || apps.size() >= livesrc::kMaxApps) continue;
+            apps[key] = v;
+        }
+        o.liveCapApps = std::move(apps);
+    }
 }
 
 /** Szöveg JSON-karakterlánc tartalmaként (idézőjel és visszaper escape; a vezérlőkaraktert a sanitize kiszűri). */
@@ -337,7 +355,15 @@ inline std::string toJson(const AudioOptions& o) {
          ",\"upnp\":" + (o.upnp ? "true" : "false") +
          ",\"upnpName\":\"" + jsonStringBody(o.upnpName) + "\"" +
          ",\"upnpFixedVolume\":" + (o.upnpFixedVolume ? "true" : "false") +
-         ",\"upnpAllow\":\"" + jsonStringBody(o.upnpAllow) + "\"}";
+         ",\"upnpAllow\":\"" + jsonStringBody(o.upnpAllow) + "\"" +
+         ",\"liveCapMode\":\"" + livesrc::modeName(static_cast<livesrc::Mode>(o.liveCapMode)) + "\",\"liveCapApps\":{";
+    first = true;
+    for (const auto& [k, v] : o.liveCapApps) {
+        if (!first) s += ",";
+        s += "\"" + jsonStringBody(k) + "\":\"" + livesrc::kindName(static_cast<livesrc::Kind>(v)) + "\"";
+        first = false;
+    }
+    s += "}}";
     return s;
 }
 
@@ -408,6 +434,17 @@ inline AudioOptions fromJson(const json::Value& v, AudioOptions base = {}) {
     if (const json::Value* x = v.get("upnpName"); x && x->type == T::String) base.upnpName = x->str.substr(0, 256);
     if (const json::Value* x = v.get("upnpFixedVolume"); x && x->type == T::Bool) base.upnpFixedVolume = x->b;
     if (const json::Value* x = v.get("upnpAllow"); x && x->type == T::String) base.upnpAllow = x->str.substr(0, 1024);
+    if (const json::Value* x = v.get("liveCapMode"); x && x->type == T::String) {
+        if (const int m = livesrc::modeFromName(x->str); m >= 0) base.liveCapMode = m;
+    }
+    if (const json::Value* x = v.get("liveCapApps"); x && x->type == T::Object) {
+        base.liveCapApps.clear();
+        for (const auto& kv : x->obj) {
+            if (kv.second.type != T::String) continue;
+            const int k = livesrc::overrideFromName(kv.second.str);
+            if (k > 0) base.liveCapApps[kv.first] = k;   // a sanitize normalizálja a kulcsot és korlátozza a méretet
+        }
+    }
 
     sanitize(base);
     return base;

@@ -3352,7 +3352,8 @@ static void testBridgeQualityTier() {
     CHECK(q.find("\"tier\":\"custom\"") != std::string::npos && q.find("\"undo\":false") != std::string::npos &&
               q.find("\"liveCapMs\":30") != std::string::npos && q.find("\"overrides\":[]") != std::string::npos &&
               q.find("\"ownChain\":false") != std::string::npos &&
-              q.find("\"notImplemented\":[\"player_long_filter\",\"player_own_chain\"]") != std::string::npos,
+              q.find("\"notImplemented\":[\"player_long_filter\",\"player_own_chain\",\"live_source_detection\"]") !=
+                  std::string::npos,
           "kiinduló állapot: Kis gépigény mezői köztes szűrővel = „Egyéni”, nincs visszaállítás, nincs léptetés (%s)", q.c_str());
 
     // Legjobb minőség: a mezők a táblázat szerint, a szűrő referencia; az élő út 48 kHz-en IIR-be lépteti az EQ-t,
@@ -3476,6 +3477,235 @@ static void testBridgeQualityTier() {
     wsSendText(s2, R"({"type":"get_eq_response"})");
     const std::string eq2 = wsWaitFor(s2, "\"eq_response\"", 2000);
     CHECK(eq2.find("\"mode\":3") != std::string::npos, "korlát nélkül az eq_response a mentett (SPM) módból");
+    net::closeSocket(s2);
+    bridge2.stop();
+}
+
+/** Az élő korlát döntése a hangforrás szerint (live_source.hpp) és a beállítás mentése (AudioOptions). */
+static void testLiveSourceDecision() {
+    std::printf("[24d] Élő korlát a hangforrás szerint: döntés, felülbírálás, hiszterézis, mentés\n");
+    using namespace livesrc;
+    auto src = [](const char* bin, const char* name, bool active) { Source s; s.binary = bin; s.name = name; s.active = active; return s; };
+    const std::map<std::string, int> none;
+
+    // Azonosító: a fájlnév kisbetűvel, útvonal nélkül; ha nincs fájl, a név
+    CHECK(appKey("/usr/lib/Spotify/Spotify") == "spotify" && appKey("  Firefox ") == "firefox" && appKey("") .empty() &&
+              appKey("a\x01\"b") == "ab" && sourceKey(src("", "Music Player Daemon", true)) == "music player daemon" &&
+              sourceKey(src("/opt/tidal-hifi/tidal-hifi", "Chromium", true)) == "tidal-hifi",
+          "appKey / sourceKey");
+    CHECK(appKey(std::string(300, 'x')).size() == kMaxAppKeyLen, "appKey: legfeljebb %zu bájt", kMaxAppKeyLen);
+    // Besorolás: a beépített lista a fájlnévre és a névre is; a böngésző ismeretlen; a felhasználó jelölése nyer
+    CHECK(classify(src("spotify", "Spotify", true), none) == Kind::Music &&
+              classify(src("", "Music Player Daemon", true), none) == Kind::Music &&
+              classify(src("/usr/bin/mpv", "mpv", true), none) == Kind::Video &&
+              classify(src("firefox", "Firefox", true), none) == Kind::Unknown &&
+              classify(src("electron", "Chromium", true), none) == Kind::Unknown,
+          "beépített besorolás: zene, videó, a böngésző ismeretlen");
+    const std::map<std::string, int> ov{ { "firefox", 1 }, { "spotify", 2 } };
+    CHECK(classify(src("firefox", "Firefox", true), ov) == Kind::Music && classify(src("spotify", "Spotify", true), ov) == Kind::Video,
+          "a felhasználó jelölése felülírja a beépített listát (fájlnév szerint)");
+    const std::map<std::string, int> ovName{ { "google chrome", 1 } };
+    CHECK(classify(src("", "Google Chrome", true), ovName) == Kind::Music, "jelölés a név szerint is (ha nincs fájlnév)");
+
+    // Kézi módok és felismerés nélküli platform
+    {
+        Decider d;
+        Decision x = d.update(0, Mode::Long, false, {}, none);
+        CHECK(!x.cap && x.reason == Reason::ManualLong, "Mindig hosszú: nincs korlát, felismerés nélkül is");
+        x = d.update(10, Mode::Short, true, { src("spotify", "Spotify", true) }, none);
+        CHECK(x.cap && x.reason == Reason::ManualShort, "Mindig rövid: korlát zene mellett is");
+        x = d.update(20, Mode::Auto, false, { src("spotify", "Spotify", true) }, none);
+        CHECK(x.cap && x.reason == Reason::NoDetection, "Automatikus felismerés nélkül (Windows, macOS): a biztonságos korlát");
+    }
+    // Automatikus: induláskor korlát; csak zene -> kReleaseMs után old fel; videó azonnal visszakapcsol
+    {
+        Decider d;
+        const std::vector<Source> music{ src("spotify", "Spotify", true), src("", "Music Player Daemon", true) };
+        Decision x = d.update(1000, Mode::Auto, true, {}, none);
+        CHECK(x.cap && x.reason == Reason::Idle, "nincs forrás: a kiinduló (biztonságos) döntés marad");
+        x = d.update(2000, Mode::Auto, true, music, none);
+        CHECK(x.cap && x.reason == Reason::Settling, "csak zene, de még nem telt el az idő: korlát (settling)");
+        x = d.update(2000 + kReleaseMs - 1, Mode::Auto, true, music, none);
+        CHECK(x.cap && x.reason == Reason::Settling, "kReleaseMs - 1 ms: még korlát");
+        x = d.update(2000 + kReleaseMs, Mode::Auto, true, music, none);
+        CHECK(!x.cap && x.reason == Reason::Music, "kReleaseMs tiszta zene után: nincs korlát");
+        // vegyes: zene + videó -> azonnal korlát
+        std::vector<Source> mixed = music;
+        mixed.push_back(src("mpv", "mpv", true));
+        x = d.update(6000, Mode::Auto, true, mixed, none);
+        CHECK(x.cap && x.reason == Reason::Video, "zene és videó egyszerre: azonnal korlát (video)");
+        // a videó szünetel (nem aktív): újra kell a várakozás
+        mixed.back().active = false;
+        x = d.update(6250, Mode::Auto, true, mixed, none);
+        CHECK(x.cap && x.reason == Reason::Settling, "a szüneteltetett forrás nem számít; a feloldás újra vár");
+        // ismeretlen forrás (böngésző) a várakozás alatt: a számláló elölről indul
+        std::vector<Source> withBrowser = music;
+        withBrowser.push_back(src("firefox", "Firefox", true));
+        x = d.update(7000, Mode::Auto, true, withBrowser, none);
+        CHECK(x.cap && x.reason == Reason::Unknown, "ismeretlen forrás: korlát (unknown)");
+        x = d.update(7250, Mode::Auto, true, music, none);
+        x = d.update(7250 + kReleaseMs - 250, Mode::Auto, true, music, none);
+        CHECK(x.cap, "az ismeretlen forrás után a várakozás elölről indult");
+        x = d.update(7250 + kReleaseMs, Mode::Auto, true, music, none);
+        CHECK(!x.cap, "a teljes várakozás után nincs korlát");
+        // a forrás elhallgat: a döntés marad (nincs fölösleges váltás csendben)
+        x = d.update(20000, Mode::Auto, true, {}, none);
+        CHECK(!x.cap && x.reason == Reason::Idle, "csendben a korlát nélküli döntés marad (idle)");
+        // a felhasználó zenének jelöli a böngészőt: korlát nélkül marad (már feloldott állapotból azonnal)
+        const std::map<std::string, int> browserMusic{ { "firefox", 1 } };
+        x = d.update(21000, Mode::Auto, true, withBrowser, browserMusic);
+        CHECK(!x.cap && x.reason == Reason::Music, "zenének jelölt böngésző: nincs korlát");
+        // ugyanez videónak jelölt zenei programmal: korlát
+        const std::map<std::string, int> spotifyVideo{ { "spotify", 2 } };
+        x = d.update(21250, Mode::Auto, true, music, spotifyVideo);
+        CHECK(x.cap && x.reason == Reason::Video, "videónak jelölt zenei program: korlát");
+        // Mindig hosszú -> Automatikus zene mellett: nincs újabb várakozás (nem kapcsol vissza fölöslegesen)
+        x = d.update(22000, Mode::Long, true, music, none);
+        x = d.update(22250, Mode::Auto, true, music, none);
+        CHECK(!x.cap && x.reason == Reason::Music, "Mindig hosszúról Automatikusra zene mellett: marad korlát nélkül");
+    }
+
+    // Mentés: az üzemmód és a felülbírálás a hangopciókkal (JSON oda-vissza; érvénytelen elemek kiszűrve)
+    {
+        json::Value v;
+        CHECK(json::parse(R"({"liveCapMode":"long","liveCapApps":{"Spotify":"music","/usr/bin/MPV":"video","x":"auto","y":"semmi","":"music"}})", v),
+              "JSON");
+        const audioopt::AudioOptions o = audioopt::fromJson(v);
+        CHECK(o.liveCapMode == 2 && o.liveCapApps.size() == 2 && o.liveCapApps.at("spotify") == 1 && o.liveCapApps.at("mpv") == 2,
+              "fromJson: mód long, két érvényes bejegyzés (kulcs normalizálva) (%zu)", o.liveCapApps.size());
+        const std::string js = audioopt::toJson(o);
+        CHECK(js.find("\"liveCapMode\":\"long\"") != std::string::npos &&
+                  js.find("\"liveCapApps\":{\"mpv\":\"video\",\"spotify\":\"music\"}") != std::string::npos,
+              "toJson: %s", js.c_str() + js.find("\"liveCapMode\""));
+        json::Value v2;
+        CHECK(json::parse(js, v2) && audioopt::fromJson(v2) == o, "oda-vissza azonos");
+        json::Value bad;
+        json::parse(R"({"liveCapMode":"ultra"})", bad);
+        CHECK(audioopt::fromJson(bad, o).liveCapMode == 2, "ismeretlen mód: a régi marad");
+        CHECK(audioopt::AudioOptions{}.liveCapMode == 0 && audioopt::AudioOptions{}.liveCapApps.empty(),
+              "alapérték: Automatikus, nincs felülbírálás (régi audio.json is így töltődik)");
+        audioopt::AudioOptions many;
+        for (int i = 0; i < 100; ++i) many.liveCapApps["app" + std::to_string(i)] = 1;
+        audioopt::sanitize(many);
+        CHECK(many.liveCapApps.size() == kMaxApps, "a lista legfeljebb %zu elem", kMaxApps);
+    }
+}
+
+/** A híd: set_live_cap_mode / set_live_cap_app, state.quality.liveCap, a futó modulmódok, szórás a döntés változásakor. */
+static void testBridgeLiveCap() {
+    std::printf("[24e] Híd: set_live_cap_mode / set_live_cap_app, state.quality.liveCap és a futó módok\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    cur.set(kFlagEq, true); cur.eqMode = 3;   // SPM: az élő korlát IIR-be léptetné
+    cur.set(kFlagInitialized, true);
+    sanitizeParams(cur);
+    audioopt::AudioOptions opts;
+    int optSets = 0;
+    bool capOn = true;
+    std::string status = R"({"active":true,"reason":"unknown","detection":true,"sources":[{"app":"firefox","name":"Firefox","kind":"unknown","override":"auto","active":true}]})";
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.audioOptionsJson = [&] { std::lock_guard<std::mutex> lk(mu); return "{\"opts\":" + audioopt::toJson(opts) + ",\"caps\":{}}"; };
+    cb.setAudioOptions = [&](const json::Value& v) { std::lock_guard<std::mutex> lk(mu); opts = audioopt::fromJson(v, opts); ++optSets; };
+    cb.liveCap = true;
+    cb.liveCapActive = [&] { std::lock_guard<std::mutex> lk(mu); return capOn; };
+    cb.liveCapStatus = [&] { std::lock_guard<std::mutex> lk(mu); return status; };
+
+    WebSocketBridge bridge(47906);
+    const bool started = bridge.start(cb);
+    CHECK(started, "liveCap: a híd elindul a 47906-os porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(47906, "/", &first);
+    CHECK(s != net::kInvalidSocket, "liveCap: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s, "\"type\":\"state\"", 2000);
+    std::string q = qualityObj(first);
+    CHECK(q.find("\"liveCap\":{\"mode\":\"auto\",\"active\":true,\"reason\":\"unknown\",\"detection\":true,\"sources\":[{\"app\":\"firefox\"") != std::string::npos &&
+              q.find("\"live\":{\"ms\":") != std::string::npos &&
+              q.find("\"overrides\":[\"eq\"],\"modes\":{\"eq\":0,") != std::string::npos &&
+              q.find("\"ownChain\":false,\"modes\":{\"eq\":0,") != std::string::npos &&
+              q.find("live_source_detection") == std::string::npos,
+          "state.quality.liveCap a platform döntéséből; az élő és a lejátszó futó EQ-módja IIR (%s)", q.c_str());
+
+    // A platform döntése megváltozik (pl. a böngésző leállt, zene szól): mindenki friss state-et kap, a futó mód SPM
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        capOn = false;
+        status = R"({"active":false,"reason":"music","detection":true,"sources":[{"app":"spotify","name":"Spotify","kind":"music","override":"auto","active":true}]})";
+    }
+    std::string m = wsWaitFor(s, "\"reason\":\"music\"", 2500);
+    q = qualityObj(m);
+    CHECK(q.find("\"active\":false,\"reason\":\"music\"") != std::string::npos &&
+              q.find("\"overrides\":[],\"modes\":{\"eq\":3,") != std::string::npos,
+          "a döntés változásakor magától jön state (sync), a futó EQ-mód SPM (%s)", q.c_str());
+    wsSendText(s, R"({"type":"get_eq_response"})");
+    CHECK(wsWaitFor(s, "\"eq_response\"", 2000).find("\"mode\":3") != std::string::npos, "korlát nélkül az eq_response a mentett (SPM) módból");
+
+    // Üzemmód: mentés a hangopciókba, audio_opts és state a küldőnek
+    wsSendText(s, R"({"type":"set_live_cap_mode","mode":"short"})");
+    auto r = wsWaitForAll(s, { "\"type\":\"audio_opts\"", "\"reason\":\"sync\"" }, 3000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(opts.liveCapMode == 1 && optSets == 1, "set_live_cap_mode short: liveCapMode %d", opts.liveCapMode);
+    }
+    CHECK(r[0].find("\"liveCapMode\":\"short\"") != std::string::npos, "audio_opts: liveCapMode short");
+    CHECK(qualityObj(r[1]).find("\"liveCap\":{\"mode\":\"short\"") != std::string::npos, "state.quality.liveCap.mode short");
+
+    // Alkalmazásonkénti felülbírálás: hozzáadás, a kulcs normalizálva; "auto" törli
+    wsSendText(s, R"({"type":"set_live_cap_app","app":"Firefox","kind":"music"})");
+    r = wsWaitForAll(s, { "\"type\":\"audio_opts\"" }, 3000);
+    CHECK(r[0].find("\"liveCapApps\":{\"firefox\":\"music\"}") != std::string::npos, "set_live_cap_app: firefox zene");
+    wsSendText(s, R"({"type":"set_live_cap_app","app":"mpv","kind":"video"})");
+    r = wsWaitForAll(s, { "\"type\":\"audio_opts\"" }, 3000);
+    CHECK(r[0].find("\"liveCapApps\":{\"firefox\":\"music\",\"mpv\":\"video\"}") != std::string::npos, "két bejegyzés");
+    wsSendText(s, R"({"type":"set_live_cap_app","app":"firefox","kind":"auto"})");
+    r = wsWaitForAll(s, { "\"type\":\"audio_opts\"" }, 3000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(opts.liveCapApps.size() == 1 && opts.liveCapApps.count("mpv") && optSets == 4,
+              "kind auto: a bejegyzés törölve (%zu, hívás %d)", opts.liveCapApps.size(), optSets);
+    }
+    // Hibás üzenetek: hiba, nincs változás
+    wsSendText(s, R"({"type":"set_live_cap_mode","mode":"ultra"})");
+    CHECK(!wsWaitFor(s, "\"error\":\"live_cap_mode\"", 2000).empty(), "ismeretlen mód: error live_cap_mode");
+    wsSendText(s, R"({"type":"set_live_cap_app","app":"","kind":"music"})");
+    CHECK(!wsWaitFor(s, "\"error\":\"live_cap_app\"", 2000).empty(), "üres alkalmazás: error live_cap_app");
+    wsSendText(s, R"({"type":"set_live_cap_app","app":"vlc","kind":"semmi"})");
+    CHECK(!wsWaitFor(s, "\"error\":\"live_cap_app\"", 2000).empty(), "ismeretlen besorolás: error live_cap_app");
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(optSets == 4 && opts.liveCapMode == 1, "a hibás üzenetek nem módosítanak");
+    }
+    net::closeSocket(s);
+    bridge.stop();
+
+    // Felismerés nélküli platform (macOS): a híd az üzemmódból dönt; Mindig hosszú -> nincs korlát, a mentett mód fut
+    BridgeCallbacks cb2 = cb;
+    cb2.liveCapActive = nullptr;
+    cb2.liveCapStatus = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        opts.liveCapMode = 0;
+    }
+    WebSocketBridge bridge2(47907);
+    if (!bridge2.start(cb2)) { CHECK(false, "liveCap: a második híd elindul a 47907-es porton"); return; }
+    net::socket_t s2 = wsConnectLive(47907, "/", &first);
+    if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s2, "\"type\":\"state\"", 2000);
+    q = qualityObj(first);
+    CHECK(q.find("\"liveCap\":{\"mode\":\"auto\",\"active\":true,\"reason\":\"no_detection\",\"detection\":false,\"sources\":[]}") !=
+                  std::string::npos && q.find("\"live_source_detection\"") != std::string::npos &&
+              q.find("\"modes\":{\"eq\":0,") != std::string::npos,
+          "felismerés nélkül Automatikusban korlát (no_detection), a hiánylistában live_source_detection (%s)", q.c_str());
+    wsSendText(s2, R"({"type":"set_live_cap_mode","mode":"long"})");
+    r = wsWaitForAll(s2, { "\"type\":\"audio_opts\"", "\"reason\":\"sync\"" }, 3000);
+    q = qualityObj(r[1]);
+    CHECK(q.find("\"liveCap\":{\"mode\":\"long\",\"active\":false,\"reason\":\"manual_long\"") != std::string::npos &&
+              q.find("\"overrides\":[],\"modes\":{\"eq\":3,") != std::string::npos,
+          "Mindig hosszú felismerés nélkül is: nincs korlát, a futó mód SPM (%s)", q.c_str());
     net::closeSocket(s2);
     bridge2.stop();
 }
@@ -3646,6 +3876,8 @@ int main() {
     testBridgeApplyMeasurementSplit();
     testBridgeSetMonoModes();
     testBridgeQualityTier();
+    testLiveSourceDecision();
+    testBridgeLiveCap();
 #ifdef __linux__
     testTerminateOwnProcesses();
 #endif

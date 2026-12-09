@@ -214,6 +214,7 @@ struct Core {
             audioOpts.resampleQuality = -1;
             engine.setBufferFrames(static_cast<uint32_t>(audioOpts.bufferFrames));
             engine.setLiveUpsampleOptions(audioOpts);
+            engine.setLiveCapEnabled(audioOpts.liveCapMode != static_cast<int>(livesrc::Mode::Long));
             filePlayer.setReplayGain(audioOpts.replayGain, audioOpts.rgPreampDb, audioOpts.rgPreventClip);
             filePlayer.setPreload(audioOpts.preload);
             filePlayer.setUpsampleOptions(audioOpts);
@@ -798,6 +799,8 @@ struct Core {
         c->reportService.setEnabled(o.errorReports);
         c->engine.setBufferFrames(static_cast<uint32_t>(o.bufferFrames));
         c->engine.setLiveUpsampleOptions(o);
+        // élő korlát (M1b): felismerés nélkül az Automatikus is a korlátot tartja, csak a Mindig hosszú oldja fel
+        c->engine.setLiveCapEnabled(o.liveCapMode != static_cast<int>(livesrc::Mode::Long));
         c->filePlayer.setReplayGain(o.replayGain, o.rgPreampDb, o.rgPreventClip);
         c->filePlayer.setPreload(o.preload);
         c->filePlayer.setUpsampleOptions(o);

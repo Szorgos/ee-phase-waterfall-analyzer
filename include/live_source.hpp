@@ -1,0 +1,202 @@
+#pragma once
+/**
+ * @file live_source.hpp
+ * @brief Hangminőség M1b: mikor fusson az élő út (rendszerhang, zónák) 30 ms-os késési korlátja.
+ *
+ * Az élő korlát (ParamData::liveCapMs, live_quality.hpp) a képhez kötött hangnál kell (videó, hívás, játék): ott a
+ * hosszú, lineáris fázisú szűrő késése elcsúsztatja a hangot. Zenénél fölösleges. Ez a fájl a döntést tartalmazza
+ * (platformfüggetlen, tesztelhető); a hangforrások felismerése platformonként történik (Linux: PipeWire-regiszter,
+ * pipewire_sink_node.hpp). Windowson és macOS-en a felismerés NINCS MEGVALÓSÍTVA: ott az Automatikus mód a biztonságos
+ * korlátot tartja (Reason::NoDetection), a kézi kapcsoló működik.
+ *
+ * Szabály (Automatikus mód):
+ *  - ha bármelyik aktív forrás videós vagy ismeretlen: korlát (azonnal);
+ *  - korlát nélkül csak akkor, ha minden aktív forrás zenei (a beépített lista vagy a felhasználó jelölése), és ez
+ *    legalább kReleaseMs ideje így van (hiszterézis: a váltás le-fel úsztatással és késésugrással jár, ne billegjen);
+ *  - ha nincs aktív forrás, a döntés marad (a csendben váltás fölösleges).
+ *
+ * A beépített zenei lista nevei csak itt, a kódban vannak; a felületre csak a felismert (a felhasználó által látott)
+ * forrásnév kerül.
+ */
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace ee_analyzer::livesrc {
+
+/** Az élő korlát üzemmódja (AudioOptions::liveCapMode). */
+enum class Mode : int { Auto = 0, Short = 1, Long = 2 };
+
+/** Egy alkalmazás besorolása (a felhasználó felülbírálása vagy a beépített lista szerint). */
+enum class Kind : int { Unknown = 0, Music = 1, Video = 2 };
+
+/** Miért ez a döntés (state.quality.liveCap.reason). */
+enum class Reason : int {
+    ManualShort = 0,   // a felhasználó: mindig rövid
+    ManualLong = 1,    // a felhasználó: mindig hosszú (nincs korlát)
+    NoDetection = 2,   // Automatikus, de ezen a platformon nincs forrásfelismerés: a biztonságos korlát
+    Idle = 3,          // nincs aktív forrás: az előző döntés marad
+    Video = 4,         // van aktív videós (képhez kötött) forrás
+    Unknown = 5,       // van aktív ismeretlen forrás
+    Settling = 6,      // csak zene szól, de még nem telt el kReleaseMs: a korlát még marad
+    Music = 7,         // csak zene szól: nincs korlát
+};
+
+inline constexpr int64_t kReleaseMs = 3000;      // ennyi tiszta zene után old fel a korlát
+inline constexpr size_t kMaxAppKeyLen = 128;     // az alkalmazásazonosító legnagyobb hossza (bájt)
+inline constexpr size_t kMaxApps = 64;           // a felülbírálási lista legnagyobb mérete
+
+inline const char* modeName(Mode m) {
+    return m == Mode::Short ? "short" : m == Mode::Long ? "long" : "auto";
+}
+/** -1: ismeretlen név. */
+inline int modeFromName(const std::string& s) {
+    if (s == "auto") return static_cast<int>(Mode::Auto);
+    if (s == "short") return static_cast<int>(Mode::Short);
+    if (s == "long") return static_cast<int>(Mode::Long);
+    return -1;
+}
+inline const char* kindName(Kind k) {
+    return k == Kind::Music ? "music" : k == Kind::Video ? "video" : "unknown";
+}
+/** A felülbírálás neve: "music", "video"; "auto" (= nincs felülbírálás) -> 0; -1: ismeretlen név. */
+inline int overrideFromName(const std::string& s) {
+    if (s == "music") return static_cast<int>(Kind::Music);
+    if (s == "video") return static_cast<int>(Kind::Video);
+    if (s == "auto") return 0;
+    return -1;
+}
+inline const char* reasonName(Reason r) {
+    switch (r) {
+    case Reason::ManualShort: return "manual_short";
+    case Reason::ManualLong: return "manual_long";
+    case Reason::NoDetection: return "no_detection";
+    case Reason::Idle: return "idle";
+    case Reason::Video: return "video";
+    case Reason::Unknown: return "unknown";
+    case Reason::Settling: return "settling";
+    case Reason::Music: return "music";
+    }
+    return "unknown";
+}
+
+/**
+ * Alkalmazásazonosító: kisbetűs, szóköz a végein nélkül, vezérlőkarakter nélkül, legfeljebb kMaxAppKeyLen bájt
+ * (UTF-8 határon). Útvonalból (process.binary) csak a fájlnév marad. Üres: érvénytelen.
+ */
+inline std::string appKey(const std::string& raw) {
+    std::string s = raw;
+    if (const size_t slash = s.find_last_of('/'); slash != std::string::npos) s = s.substr(slash + 1);
+    std::string out;
+    for (unsigned char c : s) {
+        if (c < 0x20 || c == 0x7F || c == '"' || c == '\\') continue;
+        out += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    }
+    const size_t b = out.find_first_not_of(' ');
+    if (b == std::string::npos) return {};
+    out = out.substr(b, out.find_last_not_of(' ') - b + 1);
+    if (out.size() > kMaxAppKeyLen) {
+        size_t cut = kMaxAppKeyLen;
+        while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80) --cut;
+        out.resize(cut);
+    }
+    return out;
+}
+
+/**
+ * A beépített lista (csak a kódban): zenei lejátszók és zenei szolgáltatások asztali alkalmazásai, illetve képhez
+ * kötött hangot adó programok (videólejátszók, hívások). Ami nincs rajta, ismeretlen (biztonságos: korlát).
+ * A böngésző szándékosan ismeretlen: ugyanaz a program ad zenét és videót.
+ */
+inline Kind builtinKind(const std::string& key) {
+    static const char* const kMusic[] = {
+        "spotify", "tidal", "tidal-hifi", "qobuz", "deezer", "deezer-desktop", "nuclear", "cider", "youtube-music",
+        "strawberry", "clementine", "rhythmbox", "lollypop", "elisa", "amarok", "audacious", "deadbeef", "quodlibet",
+        "cmus", "mpd", "music player daemon", "mopidy", "musikcube", "harmonoid", "gnome-music", "tauon",
+        "tauonmb", "sayonara", "guayadeque", "exaile", "juk", "foobar2000", "roon", "plexamp", "feishin",
+        "sublime-music", "shortwave", "goodvibes",
+    };
+    static const char* const kVideo[] = {
+        "mpv", "totem", "celluloid", "kodi", "smplayer", "haruna", "dragon", "parole", "showtime", "plex", "jellyfin",
+        "zoom", "teams", "teams-for-linux", "discord", "skype", "slack", "obs", "steam", "webcord", "vesktop",
+    };
+    for (const char* m : kMusic) if (key == m) return Kind::Music;
+    for (const char* v : kVideo) if (key == v) return Kind::Video;
+    return Kind::Unknown;
+}
+
+/** Egy felismert hangforrás (a platform tölti ki). */
+struct Source {
+    std::string binary;   // pl. application.process.binary (lehet üres)
+    std::string name;     // pl. application.name (a felületen ez látszik)
+    bool active = false;  // most szól (Linux: RUNNING és a saját nyelőre kötve)
+};
+
+/** Az azonosító, amire a felhasználó felülbírálása vonatkozik: a program fájlneve, ha ismert, különben a neve. */
+inline std::string sourceKey(const Source& s) {
+    std::string k = appKey(s.binary);
+    return k.empty() ? appKey(s.name) : k;
+}
+
+/** A forrás besorolása: előbb a felhasználó jelölése (fájlnév, majd név), utána a beépített lista. */
+inline Kind classify(const Source& s, const std::map<std::string, int>& overrides) {
+    const std::string kb = appKey(s.binary), kn = appKey(s.name);
+    for (const std::string* k : { &kb, &kn }) {
+        if (k->empty()) continue;
+        if (auto it = overrides.find(*k); it != overrides.end() && (it->second == 1 || it->second == 2))
+            return static_cast<Kind>(it->second);
+    }
+    for (const std::string* k : { &kb, &kn }) {
+        if (k->empty()) continue;
+        if (const Kind b = builtinKind(*k); b != Kind::Unknown) return b;
+    }
+    return Kind::Unknown;
+}
+
+struct Decision {
+    bool cap = true;
+    Reason reason = Reason::Idle;
+};
+
+/** A döntés hiszterézissel (egy példány egy motorhoz; nem szálbiztos, a hívó egy szálról hívja). */
+class Decider {
+public:
+    Decision update(int64_t nowMs, Mode mode, bool detection, const std::vector<Source>& sources,
+                    const std::map<std::string, int>& overrides) {
+        Decision d;
+        if (mode == Mode::Short) return set(true, Reason::ManualShort);
+        if (mode == Mode::Long) return set(false, Reason::ManualLong);
+        if (!detection) return set(true, Reason::NoDetection);
+        bool any = false, video = false, unknown = false;
+        for (const Source& s : sources) {
+            if (!s.active) continue;
+            any = true;
+            const Kind k = classify(s, overrides);
+            if (k == Kind::Video) video = true;
+            else if (k == Kind::Unknown) unknown = true;
+        }
+        if (!any) { musicSince_ = -1; d.cap = cap_; d.reason = Reason::Idle; return d; }
+        if (video) return set(true, Reason::Video);
+        if (unknown) return set(true, Reason::Unknown);
+        if (!cap_) return set(false, Reason::Music);
+        if (musicSince_ < 0) musicSince_ = nowMs;
+        if (nowMs - musicSince_ >= kReleaseMs) return set(false, Reason::Music);
+        d.cap = true;
+        d.reason = Reason::Settling;
+        return d;
+    }
+    bool cap() const { return cap_; }
+
+private:
+    Decision set(bool cap, Reason r) {
+        cap_ = cap;
+        musicSince_ = -1;
+        return Decision{ cap, r };
+    }
+    bool cap_ = true;            // induláskor a biztonságos korlát
+    int64_t musicSince_ = -1;
+};
+
+} // namespace ee_analyzer::livesrc
