@@ -41,8 +41,54 @@ export interface NormalizedImportResult {
   delayRMs: number;
   convL: string | null;
   convR: string | null;
-  skipped: Array<{ code: string; line?: number; detail?: string }>;
+  skipped: ImportSkippedLine[];
   format: string;
+}
+
+/** Egy kihagyott sor: a sor szövege, a parser magyar oka, és ha van, a fordítási kód a paramétereivel. */
+export interface ImportSkippedLine {
+  line: string;
+  reason: string;
+  code?: string;
+  params?: Record<string, string | number>;
+}
+
+/** A kihagyás oka a felület nyelvén: kódnál a `skip.<kód>` fordítás, különben a parser (magyar) szövege. */
+export function skippedReasonText(
+  s: ImportSkippedLine,
+  tr: (key: string, params?: Record<string, string | number>) => string
+): string {
+  return s.code ? tr(`skip.${s.code}`, s.params ?? {}) : s.reason;
+}
+
+/**
+ * Több fájl kihagyott sorainak összesítése (mappás / kötegelt import): darabszám és az első ok – ugyanaz a jelzés,
+ * mint az egyfájlos importnál (`fmt.skipped`). Üres szöveg, ha nem maradt ki semmi.
+ */
+export function skippedSummaryNote(
+  lists: ReadonlyArray<readonly ImportSkippedLine[]>,
+  tr: (key: string, params?: Record<string, string | number>) => string
+): string {
+  let n = 0;
+  let first: ImportSkippedLine | undefined;
+  for (const l of lists) {
+    n += l.length;
+    if (!first && l.length > 0) first = l[0];
+  }
+  return first ? tr("fmt.skipped", { n, reason: skippedReasonText(first, tr) }) : "";
+}
+
+function normalizeSkipped(raw: unknown): ImportSkippedLine[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ImportSkippedLine[] = [];
+  for (const s of raw) {
+    if (!Array.isArray(s)) continue;
+    const item: ImportSkippedLine = { line: String(s[0] ?? ""), reason: String(s[1] ?? "") };
+    if (typeof s[2] === "string" && s[2]) item.code = s[2];
+    if (s[3] && typeof s[3] === "object") item.params = s[3] as Record<string, string | number>;
+    out.push(item);
+  }
+  return out;
 }
 
 export interface ApplyImportOptions {
@@ -120,7 +166,7 @@ export function parseImportText(
     delayRMs: Number.isFinite(raw.delayRMs) && raw.delayRMs > 0 ? Number(raw.delayRMs) : 0,
     convL: raw.convL || null,
     convR: raw.convR || null,
-    skipped: Array.isArray(raw.skipped) ? raw.skipped : [],
+    skipped: normalizeSkipped(raw.skipped),
     format: raw.format || (isYaml ? "CamillaDSP YAML" : "APO Parametric EQ"),
   };
 }

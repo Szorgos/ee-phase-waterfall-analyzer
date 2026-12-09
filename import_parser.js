@@ -28,6 +28,111 @@
     "BP": 9, "BANDPASS": 9
   };
 
+  // A motor sávmódjai (ee_dsp_lsp.cpp, EFM_*): 2 = BWC_BT (Butterworth-kaszkád), 6 = APO_DR (egyetlen biquad).
+  const MODE_BWC_BT = 2;
+  const MODE_APO_DR = 6;
+
+  /**
+   * Felül- és aluláteresztő meredeksége (dB/okt) → a motor módja és slope-ja.
+   * APO_DR módban a slope hatástalan (egyetlen másodfokú szakasz, 12 dB/okt). BWC_BT módban a slope 0..3
+   * 2, 4, 6 vagy 8-ad rendű Butterworth-szűrőt ad (decode_filter: nSlope = 2 × (slope + 1)), azaz 12, 24, 36 vagy
+   * 48 dB/okt-ot. Páratlan rend (6, 18 dB/okt) és más érték nem állítható be: ilyenkor null.
+   */
+  function passSlopeSpec(dbVal) {
+    if (dbVal === 12) return { mode: MODE_APO_DR, slope: 0 };
+    if (dbVal === 24 || dbVal === 36 || dbVal === 48) return { mode: MODE_BWC_BT, slope: dbVal / 12 - 1 };
+    return null;
+  }
+
+  /**
+   * Polc meredekséggel („LS 6dB”, „LS 12dB”, „LSC 10.8 dB” …) → q és slope, vagy kihagyás okkal.
+   * Equalizer APO jelentése (Configuration reference): az „LS/HS 6dB” és „LS/HS 12dB” rögzített meredekségű polc
+   * sarokfrekvenciával; az „LSC/HSC x dB” középfrekvenciás másodfokú polc, ahol x a meredekség (dB/okt).
+   * - LS/HS 12dB: a korábbi leképezés marad (másodfokú polc, Q 0,707);
+   * - LS/HS 6dB: elsőfokú polc. A motor csak másodfokú polcot tud, ezért kimarad (nem közelítjük);
+   * - LS/HS más érték: az APO sem ismeri, kimarad;
+   * - LSC/HSC x dB: a meredekség a cookbook-féle S = x / 12 „shelf slope”; ebből a Q pontosan kiszámolható
+   *   (1/Q² = (A + 1/A)(1/S − 1) + 2, A = 10^(gain/40)), és a motor APO-polca (ugyanez a cookbook-képlet Q-val)
+   *   pontosan ezt adja. Ha a fájl Q-t is megad, az az érvényes. Ha a képlet nem ad valós Q-t, kimarad.
+   */
+  function shelfSpec(typeStr, dbVal, gain, explicitQ) {
+    const centered = typeStr === "LSC" || typeStr === "HSC";
+    if (!centered) {
+      if (dbVal === 12) return { skip: false, q: explicitQ !== null ? explicitQ : 0.7071, slope: 1 };
+      if (dbVal === 6) {
+        return { skip: true, code: "shelfFirstOrder",
+          reason: "Elsőfokú (6 dB/okt) polc nem támogatott: a motor csak másodfokú (12 dB/okt) polcot tud" };
+      }
+      return { skip: true, code: "shelfSlope",
+        reason: `Nem támogatott polcmeredekség: ${dbVal} dB/okt (LS/HS-nél csak 6 vagy 12)` };
+    }
+    if (explicitQ !== null) return { skip: false, q: explicitQ, slope: 0 };
+    if (Math.abs(gain) < 1e-9) return { skip: false, q: 0.7071, slope: 0 }; // 0 dB-nél a Q hatástalan
+    const S = dbVal / 12.0;
+    const A = Math.pow(10.0, gain / 40.0);
+    const inv = (S > 0) ? (A + 1.0 / A) * (1.0 / S - 1.0) + 2.0 : -1.0;
+    if (!(inv > 0)) {
+      return { skip: true, code: "shelfSlope",
+        reason: `Nem támogatott polcmeredekség: ${dbVal} dB/okt ennél az erősítésnél` };
+    }
+    return { skip: false, q: 1.0 / Math.sqrt(inv), slope: 0 };
+  }
+
+  /**
+   * Egy sáv APO-sorai. Pontos, ha a motor ugyanazt a választ adja a visszaimportált sorokra.
+   * - APO (DR) módú sáv: egy sor, ahogy eddig (pontos).
+   * - BWC (BT) módú felül-/aluláteresztő, q = 0 (a „HP/LP 24/36/48 dB” import ezt adja): N = 2 × (slope + 1)-ed
+   *   rendű Butterworth = N/2 másodfokú szakasz ugyanazon a frekvencián, Q_k = 1 / (2 cos((2k + 1)π / 2N)).
+   *   A motor a BWC-szűrőt és az APO-biquadot is a frekvenciára előtorzított bilineáris transzformációval
+   *   számolja, ezért a HPQ/LPQ-sorok kaszkádja ugyanazt a választ adja; a motorban −20 dB fölött legfeljebb 0,03 dB
+   *   az eltérés (az APO-biquad float együtthatói; test_dsp oda-vissza próba). A Q 6 tizedessel megy ki.
+   *   Az „HP 24 dB” forma helyett ez a kaszkád megy ki, mert az Equalizer APO meredekséget nem ismer HP/LP-nél.
+   *   Visszaimportáláskor a parseApoText a pontos Butterworth-sorozatot újra egyetlen BWC-sávvá egyesíti.
+   * - Más módú felül-/aluláteresztő (BWC q ≠ 0, RLC, LRX, MT): APO-sorral nem fejezhető ki pontosan; a sor
+   *   kimegy (a régi módon), de `exact: false`, és a felület ezt kimondja.
+   */
+  function apoBandLines(b) {
+    const typeNames = { 1: "PK", 2: "HP", 3: "HS", 4: "LP", 5: "LS", 6: "NO", 8: "AP", 9: "BP" };
+    const type = parseInt(b.type, 10);
+    const mode = b.mode === undefined ? MODE_APO_DR : parseInt(b.mode, 10);
+    const freq = Number(b.freq);
+    const pass = type === 2 || type === 4;
+    if (pass && mode === MODE_BWC_BT && Math.abs(Number(b.q) || 0) < 1e-6) {
+      const order = 2 * (Math.max(0, Math.min(3, parseInt(b.slope, 10) || 0)) + 1);
+      const tn = type === 2 ? "HPQ" : "LPQ";
+      const lines = [];
+      for (let k = 0; k < order / 2; ++k) {
+        const qk = 1.0 / (2.0 * Math.cos(((2 * k + 1) * Math.PI) / (2 * order)));
+        lines.push(`ON ${tn} Fc ${freq.toFixed(1)} Hz Q ${qk.toFixed(6)}`);
+      }
+      return { lines, exact: true };
+    }
+    const tn = typeNames[type] || "PK";
+    const line = `ON ${tn} Fc ${freq.toFixed(1)} Hz Gain ${Number(b.gain).toFixed(2)} dB Q ${Number(b.q).toFixed(3)}`;
+    return { lines: [line], exact: !(pass && mode !== MODE_APO_DR) };
+  }
+
+  /**
+   * Butterworth-kaszkád felismerése (az apoBandLines fordítottja): ha a Q-értékek – sorrendtől függetlenül – pontosan
+   * egy N = 2·n-ed rendű Butterworth-szűrő n szakaszának Q-i (n = 2, 3 vagy 4), a visszatérés a motor slope-ja
+   * (n − 1), különben −1. A tűrés 6e-4: a 3 tizedesre kerekített Q is egyezik, a különböző rendek Q-i viszont
+   * legalább 0,008-cal eltérnek egymástól, így nem keverednek.
+   */
+  const BW_CASCADE_TOL = 6e-4;
+  function butterworthCascadeSlope(qs) {
+    const n = qs.length;
+    if (n < 2 || n > 4) return -1;
+    const order = 2 * n;
+    const want = [];
+    for (let k = 0; k < n; ++k) want.push(1.0 / (2.0 * Math.cos(((2 * k + 1) * Math.PI) / (2 * order))));
+    want.sort((a, b) => a - b);
+    const got = qs.map(Number).sort((a, b) => a - b);
+    for (let k = 0; k < n; ++k) {
+      if (!(Math.abs(got[k] - want[k]) <= BW_CASCADE_TOL)) return -1;
+    }
+    return n - 1;
+  }
+
   class EqBand {
     constructor(type = 1, freq = 1000.0, gain = 0.0, q = 1.0, slope = 0, mode = 6, width = 4.0) {
       this.type = parseInt(type, 10);
@@ -55,26 +160,17 @@
         const den_im = w / (A * q);
         const mag2 = (num_re * num_re + num_im * num_im) / Math.max(1e-12, (den_re * den_re + den_im * den_im));
         return 10.0 * Math.log10(Math.max(1e-12, mag2));
-      } else if (this.type === 2) { // Highpass
-        const order = (this.slope === 0 && Math.abs(q - 0.707) > 0.2) ? 1 : (this.slope === 3 ? 4 : 2);
+      } else if (this.type === 2 || this.type === 4) { // Highpass / Lowpass
+        // A motor szerint: APO_DR (6) módban egyetlen másodfokú szakasz Q-val (a slope hatástalan); BWC módban
+        // (2, 3) q = 0 mellett 2 × (slope + 1)-ed rendű Butterworth. Más módot az import nem állít be.
+        const hp = this.type === 2;
+        const x = hp ? w : 1.0 / w;
         let mag2;
-        if (order === 2) {
-          mag2 = Math.pow(w, 4) / (1.0 + (1.0 / (q * q) - 2.0) * (w * w) + Math.pow(w, 4));
-        } else if (order === 4) {
-          mag2 = Math.pow(w, 8) / (1.0 + Math.pow(w, 8));
+        if ((this.mode === 2 || this.mode === 3) && this.q < 1e-6) {
+          const n2 = Math.pow(x, 4 * (Math.max(0, Math.min(3, this.slope)) + 1));
+          mag2 = n2 / (1.0 + n2);
         } else {
-          mag2 = (w * w) / (1.0 + w * w);
-        }
-        return 10.0 * Math.log10(Math.max(1e-12, mag2));
-      } else if (this.type === 4) { // Lowpass
-        const order = (this.slope === 0 && Math.abs(q - 0.707) > 0.2) ? 1 : (this.slope === 3 ? 4 : 2);
-        let mag2;
-        if (order === 2) {
-          mag2 = 1.0 / (1.0 + (1.0 / (q * q) - 2.0) * (w * w) + Math.pow(w, 4));
-        } else if (order === 4) {
-          mag2 = 1.0 / (1.0 + Math.pow(w, 8));
-        } else {
-          mag2 = 1.0 / (1.0 + w * w);
+          mag2 = Math.pow(x, 4) / (1.0 + (1.0 / (q * q) - 2.0) * (x * x) + Math.pow(x, 4));
         }
         return 10.0 * Math.log10(Math.max(1e-12, mag2));
       } else if (this.type === 3) { // Highshelf
@@ -141,9 +237,32 @@
     let curChannels = ["L", "R"];
     const lines = (text || "").split(/\r?\n/);
 
+    // HPQ/LPQ-sorozat egyesítése (az export kaszkádjának visszaolvasása): a közvetlenül egymás után jövő, azonos
+    // típusú, csatornájú és frekvenciájú, Q-val megadott HPQ/LPQ-sorok itt gyűlnek. Ha a Q-k pontosan egy 24/36/48 dB-es
+    // Butterworth-szűrő szakaszai (butterworthCascadeSlope), egyetlen BWC-sáv lesz belőlük (ugyanaz a válasz, egy
+    // sávhely); minden más esetben a sorok külön sávok maradnak, ahogy eddig. Bármely más sor (szűrő, Channel, Preamp…)
+    // lezárja a sorozatot; a megjegyzés nem.
+    let run = null; // { typeId, freq, channels, bands: [] }
+    const pushBand = (band, channels) => {
+      if (channels.includes("L")) config.bandsL.push(band);
+      if (channels.includes("R")) config.bandsR.push(band);
+    };
+    const flushRun = () => {
+      if (!run) return;
+      const slope = butterworthCascadeSlope(run.bands.map(b => b.q));
+      if (slope >= 0) {
+        pushBand(new EqBand(run.typeId, run.freq, 0.0, 0.0, slope, MODE_BWC_BT), run.channels);
+      } else {
+        run.bands.forEach(b => pushBand(b, run.channels));
+      }
+      run = null;
+    };
+    const RUN_LINE = /^Filter\s*\d*\s*:\s*ON\s+(HPQ|LPQ)\s+Fc\s/i;
+
     for (let rawLine of lines) {
       const line = rawLine.trim();
       if (!line || line.startsWith("#")) continue;
+      if (!RUN_LINE.test(line)) flushRun();
 
       // 1. Preamp
       const mPre = line.match(/^Preamp:\s*([+-]?\d+(?:\.\d+)?)\s*dB/i);
@@ -308,23 +427,59 @@
           q = Math.sqrt(b) / (b - 1.0);
         }
 
-        // Meredekség (slope): pl. "6 dB" vagy "12 dB" vagy "24 dB"
+        // Meredekség (pl. "HP 24 dB"). Felül- és aluláteresztőnél a motor módja és slope-ja ebből jön
+        // (passSlopeSpec); amit a motor nem tud pontosan (6, 18 dB/okt…), az megnevezve kimarad, nem közelítjük.
         let slope = 0;
+        let mode = MODE_APO_DR;
         if (mFilt[4]) {
-          const mSlp = mFilt[4].match(/(\d+)/);
-          if (mSlp) {
-            const dbVal = parseInt(mSlp[1], 10);
-            if (dbVal === 6) slope = 0;
-            else if (dbVal === 12) slope = 1;
-            else if (dbVal === 18) slope = 2;
-            else if (dbVal === 24) slope = 3;
+          const dbVal = parseFloat(mFilt[4]);
+          if (typeId === 2 || typeId === 4) {
+            const spec = passSlopeSpec(dbVal);
+            if (!spec) {
+              config.skipped.push([line,
+                `Nem támogatott meredekség: ${dbVal} dB/okt (felül- és aluláteresztőnél csak 12, 24, 36 vagy 48)`,
+                "passSlope", { db: dbVal }]);
+              continue;
+            }
+            if (spec.mode === MODE_BWC_BT) {
+              // A meredekséggel megadott szűrő Butterworth. A motor BWC-szűrőjében a „q” a jóság-eltérés (0 = pontos
+              // Butterworth), ezért 0 kerül bele; más, kifejezetten megadott Q-t nem tudunk hűen átvenni.
+              const hasQ = mFilt[7] !== undefined || mFilt[8] !== undefined;
+              if (hasQ && Math.abs(q - 0.7071) > 0.01) {
+                config.skipped.push([line,
+                  `A ${dbVal} dB/okt-os szűrő egyedi Q-val nem támogatott (csak Butterworth, Q 0,707)`,
+                  "passSlopeQ", { db: dbVal }]);
+                continue;
+              }
+              q = 0.0;
+            }
+            slope = spec.slope;
+            mode = spec.mode;
+          } else if (typeId === 3 || typeId === 5) {
+            // Polcszűrők (shelfSpec): a motor polca mindig másodfokú (APO_DR: egy biquad, a slope hatástalan),
+            // ezért a meredekséget nem közelítjük csendben.
+            const hasQ = mFilt[7] !== undefined || mFilt[8] !== undefined;
+            const spec = shelfSpec(typeStr, dbVal, gain, hasQ ? q : null);
+            if (spec.skip) {
+              config.skipped.push([line, spec.reason, spec.code, { db: dbVal }]);
+              continue;
+            }
+            q = spec.q;
+            slope = spec.slope;
           }
         }
 
-        const band = new EqBand(typeId, freq, gain, q, slope);
+        const band = new EqBand(typeId, freq, gain, q, slope, mode);
 
-        if (curChannels.includes("L")) config.bandsL.push(band);
-        if (curChannels.includes("R")) config.bandsR.push(band);
+        if ((typeStr === "HPQ" || typeStr === "LPQ") && !mFilt[4] && mFilt[7] !== undefined) {
+          const chKey = curChannels.join(",");
+          if (run && (run.typeId !== typeId || run.freq !== freq || run.channels.join(",") !== chKey)) flushRun();
+          if (!run) run = { typeId, freq, channels: curChannels.slice(), bands: [] };
+          run.bands.push(band);
+          continue;
+        }
+        flushRun();
+        pushBand(band, curChannels);
         continue;
       }
 
@@ -333,6 +488,7 @@
       const dirName = mDir ? mDir[1] : "Sor";
       config.skipped.push([line, `Nem támogatott parancs vagy beállítás: ${dirName}`]);
     }
+    flushRun();
 
     // Ha csatornacsere volt vagy a bal és jobb sávlista tartalmilag eltér, akkor van külön bal/jobb EQ
     config.eqSplit = !!config.channelSwap || !bandsListsEqual(config.bandsL, config.bandsR);
@@ -765,14 +921,21 @@
   /**
    * Exportálás Equalizer APO konfigurációs szöveggé.
    */
-  function exportApoConfig(config) {
+  function exportApoConfigDetailed(config) {
     let out = "# Aqulify Equalizer APO Export\n";
     if (config.preamp !== 0.0) {
       out += `Preamp: ${config.preamp.toFixed(2)} dB\n`;
     }
+    // A pontosan nem exportálható sávok (felület jelzi): { channel, index (1-től), type, freq }
+    const inexact = [];
 
-    const typeNames = {
-      1: "PK", 2: "HP", 3: "HS", 4: "LP", 5: "LS", 6: "NO", 8: "AP", 9: "BP"
+    const emit = (list, channel) => {
+      let n = 1;
+      (list || []).forEach((b, i) => {
+        const r = apoBandLines(b);
+        if (!r.exact) inexact.push({ channel, index: i + 1, type: parseInt(b.type, 10), freq: Number(b.freq) });
+        r.lines.forEach(l => { out += `Filter ${n++}: ${l}\n`; });
+      });
     };
 
     if (config.eqSplit) {
@@ -780,30 +943,26 @@
       out += "\nChannel: L\n";
       if (config.delayLMs > 0.0) out += `Delay: ${config.delayLMs.toFixed(3)} ms\n`;
       if (config.convL) out += `Convolution: "${config.convL}"\n`;
-      config.bandsL.forEach((b, i) => {
-        const tn = typeNames[b.type] || "PK";
-        out += `Filter ${i + 1}: ON ${tn} Fc ${b.freq.toFixed(1)} Hz Gain ${b.gain.toFixed(2)} dB Q ${b.q.toFixed(3)}\n`;
-      });
+      emit(config.bandsL, "L");
 
       // Jobb csatorna
       out += "\nChannel: R\n";
       if (config.delayRMs > 0.0) out += `Delay: ${config.delayRMs.toFixed(3)} ms\n`;
       if (config.convR) out += `Convolution: "${config.convR}"\n`;
-      config.bandsR.forEach((b, i) => {
-        const tn = typeNames[b.type] || "PK";
-        out += `Filter ${i + 1}: ON ${tn} Fc ${b.freq.toFixed(1)} Hz Gain ${b.gain.toFixed(2)} dB Q ${b.q.toFixed(3)}\n`;
-      });
+      emit(config.bandsR, "R");
     } else {
       out += "\nChannel: all\n";
       if (config.delayLMs > 0.0) out += `Delay: ${config.delayLMs.toFixed(3)} ms\n`;
       if (config.convL) out += `Convolution: "${config.convL}"\n`;
-      config.bands.forEach((b, i) => {
-        const tn = typeNames[b.type] || "PK";
-        out += `Filter ${i + 1}: ON ${tn} Fc ${b.freq.toFixed(1)} Hz Gain ${b.gain.toFixed(2)} dB Q ${b.q.toFixed(3)}\n`;
-      });
+      emit(config.bands, "all");
     }
 
-    return out;
+    return { text: out, inexact };
+  }
+
+  /** Exportálás Equalizer APO szöveggé (csak a szöveg; a pontatlan sávok listája: exportApoConfigDetailed). */
+  function exportApoConfig(config) {
+    return exportApoConfigDetailed(config).text;
   }
 
   return {
@@ -815,6 +974,10 @@
     parseMicCalibration,
     detectMicCalAngle,
     reduceBands,
-    exportApoConfig
+    exportApoConfig,
+    exportApoConfigDetailed,
+    apoBandLines,
+    butterworthCascadeSlope,
+    shelfSpec
   };
 }));

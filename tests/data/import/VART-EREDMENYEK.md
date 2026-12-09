@@ -11,8 +11,8 @@ Jelölés: „MA” = a `b33ce08` feldolgozó mért viselkedése (Claude, böng�
 |---|---|---|
 | `01-parametrikus.txt` | 4 sáv, preamp −6,2; az OFF sor megnevezve kimarad | ugyanez (regresszió) |
 | `02-szoba-bal-jobb.txt` | 1 sáv (a közös HSC), preamp −5; L / R szűrők és a `Delay:` megnevezve kimarad | **külön bal / jobb EQ**: L = PK 42 / 87 / 210 + HSC 8000; R = PK 45 / 160 + HSC 8000; késleltetés L 0,35 ms (48 kHz-en 16,8 → a kerekítést írd le), R 0; preamp −5 |
-| `03-azonos-bal-jobb.txt` | 1 sáv (PK 60), az `LS 6dB` megnevezve kimarad | 2 sáv mindkét csatornán: PK 60 Hz −6 dB Q 4 és 6 dB/okt-os alsó polc 120 Hz +2 dB |
-| `04-meredekseg.txt` | 2 sáv, 3 megnevezve kimarad | mind az 5: HP 25 (12 dB/okt, Q 0,707), LP 18 kHz Q 0,71, LS 12 dB/okt 80 Hz +3, HS 6 dB/okt 6 kHz −2, HP 24 dB/okt 30 Hz (két másodfokú kaszkád) |
+| `03-azonos-bal-jobb.txt` | 1 sáv (PK 60), az `LS 6dB` megnevezve kimarad | PK 60 Hz −6 dB Q 4 mindkét csatornán; az `LS 6dB` (elsőfokú polc) **megnevezve kimarad**, mert a motor csak másodfokú polcot tud (2026-12-09, tulajdonosi döntés: pontosan vagy kimondva kimarad) |
+| `04-meredekseg.txt` | 2 sáv, 3 megnevezve kimarad | 4 sáv: HP 25 (12 dB/okt, Q 0,707), LP 18 kHz Q 0,71, LS 12 dB/okt 80 Hz +3, HP 24 dB/okt 30 Hz (Butterworth, BWC mód); a `HS 6dB` megnevezve kimarad (elsőfokú polc) |
 | `05-grafikus.txt` | felismeri, nem tölti be | illesztett parametrikus sávok (≤ 32, ajánlott ≤ 10), a cél és az eredmény eltérése kijelezve (dB, 20 Hz–20 kHz) |
 | `06-include/fo.txt` | — | preamp −3; PK 50 −5 Q 3 és HSC 9000 −2 a két alfájlból |
 | `06-include/kilepo.txt` | — | mindhárom `Include:` **elutasítva** (kilép a mappából / abszolút út), megnevezve; fájlt nem olvas |
@@ -35,4 +35,10 @@ Jelölés: „MA” = a `b33ce08` feldolgozó mért viselkedése (Claude, böng�
 | `11-camilladsp.yml` | — | bal: −5 dB, HP 25, PK 44 −7 Q 5, késleltetés 0,35 ms, HS 8000 −1,5; jobb: −5 dB, HP 25, PK 47 −6 Q 5, HS 8000 −1,5; a `room_l` (Conv) nincs a láncban → nem kerül be; a `DiffEq` megnevezve kimarad |
 
 **Export–visszaimport:** a 02, 03, 04, 07 és 11 betöltése után az Aqulify exportja (szöveg + WAV) visszaolvasva
-ugyanazt a beállítást adja (sávonként frekvencia, erősítés, Q; késleltetés mintára; IR mintára).
+ugyanazt a beállítást adja (sávonként frekvencia, erősítés, Q; késleltetés mintára; IR mintára). A 24/36/48 dB/okt-os
+felül- és aluláteresztő 2/3/4 HPQ/LPQ-sorként megy ki (Butterworth-Q-k ugyanazon a frekvencián; a sorok kaszkádja a
+motorban −20 dB fölött legfeljebb 0,03 dB-lel tér el, `test_dsp`). Visszaimportálva az ilyen sorozat újra egyetlen
+BWC-sáv lesz (azonos típus, frekvencia, slope, q 0). Csak akkor egyesül, ha a HPQ/LPQ-sorok közvetlenül egymás után
+jönnek, azonos típusúak, csatornájúak és frekvenciájúak, és a Q-k (sorrendtől függetlenül, ±0,0006) pontosan egy
+24/36/48 dB-es Butterworth-szűrő szakaszai; minden más esetben (más Q vagy frekvencia, közbeékelt sor, 5 vagy több sor)
+a sorok külön sávok maradnak.

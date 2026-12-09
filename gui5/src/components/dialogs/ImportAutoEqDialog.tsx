@@ -27,6 +27,9 @@ import {
   importBaseName,
   importSingleIrPreset,
   parseImportText,
+  skippedReasonText,
+  skippedSummaryNote,
+  type ImportSkippedLine,
   type NormalizedImportResult,
 } from "@/dsp/importApply";
 import { translate } from "@/i18n";
@@ -47,6 +50,8 @@ interface BatchCandidate {
   kind: "eq" | "ir";
   name: string;
   bandsCount?: number;
+  /** A fájl kihagyott sorai (EQ-fájlnál), hogy a lista és az összesítő jelezze őket. */
+  skipped?: ImportSkippedLine[];
   selected: boolean;
 }
 
@@ -66,6 +71,11 @@ export function ImportAutoEqDialog() {
 
   const open = activeModal === "importAutoEq";
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  // Kihagyott sorok rövid jelzése (a régi felület fmt.skipped szövege): darabszám + az első ok
+  const skippedNote = (p: NormalizedImportResult): string =>
+    p.skipped.length > 0
+      ? t("fmt.skipped", { n: p.skipped.length, reason: skippedReasonText(p.skipped[0]!, t) })
+      : "";
 
   const [tab, setTab] = useState<"online" | "manual">("online");
   const [parserApi, setParserApi] = useState<AqulifyImportApi | null>(null);
@@ -179,9 +189,10 @@ export function ImportAutoEqDialog() {
         presetName,
       });
       if (res.ok) {
-        const msg = `${presetName} · Preamp ${res.finalPreamp.toFixed(1)} dB`;
+        const note = skippedNote(parsed);
+        const msg = `${presetName} · Preamp ${res.finalPreamp.toFixed(1)} dB${note}`;
         setOnlineFeedback({ ok: true, text: msg });
-        showToast(msg, "ok");
+        showToast(msg, note ? "warn" : "ok");
       }
     } catch (e) {
       const err = e instanceof Error ? e.message : "?";
@@ -218,6 +229,8 @@ export function ImportAutoEqDialog() {
 
     // Kötegelt / mappás import lista összeállítása
     const candidates: BatchCandidate[] = [];
+    // A semmit nem adó (ezért listába sem kerülő) fájlok kihagyott sorai: ezeket is jelezzük
+    const droppedSkipped: ImportSkippedLine[][] = [];
     for (const f of eqFiles) {
       const txt = await f.text();
       if (!api) continue;
@@ -229,8 +242,11 @@ export function ImportAutoEqDialog() {
           kind: "eq",
           name: importBaseName(f.name) || f.name,
           bandsCount: p.bandsL.length + p.bandsR.length,
+          skipped: p.skipped,
           selected: true,
         });
+      } else if (p.skipped.length > 0) {
+        droppedSkipped.push(p.skipped);
       }
     }
     for (const f of irFiles) {
@@ -244,7 +260,7 @@ export function ImportAutoEqDialog() {
     }
 
     if (candidates.length === 0) {
-      setManualFeedback({ ok: false, text: t("imp.folderEmpty") });
+      setManualFeedback({ ok: false, text: t("imp.folderEmpty") + skippedSummaryNote(droppedSkipped, t) });
     }
     setBatchItems(candidates);
   };
@@ -260,7 +276,7 @@ export function ImportAutoEqDialog() {
       fileCache: fileCacheRef.current,
     });
     if (!res.ok) {
-      setManualFeedback({ ok: false, text: t("imp.noParam") });
+      setManualFeedback({ ok: false, text: t("imp.noParam") + skippedNote(parsed) });
       return;
     }
     if (res.missingConvFiles.length > 0) {
@@ -270,9 +286,10 @@ export function ImportAutoEqDialog() {
       });
       return;
     }
-    const msg = `${res.savedPresetName} · Preamp ${res.finalPreamp.toFixed(1)} dB`;
+    const note = skippedNote(parsed);
+    const msg = `${res.savedPresetName} · Preamp ${res.finalPreamp.toFixed(1)} dB${note}`;
     setManualFeedback({ ok: true, text: msg });
-    showToast(msg, "ok");
+    showToast(msg, note ? "warn" : "ok");
   };
 
   const handleApplyBatch = async () => {
@@ -286,6 +303,7 @@ export function ImportAutoEqDialog() {
     let irCount = 0;
     let irDup = 0;
     const irFailed: string[] = [];
+    const skippedLists: ImportSkippedLine[][] = [];
 
     for (const item of chosen) {
       if (item.kind === "eq") {
@@ -297,7 +315,10 @@ export function ImportAutoEqDialog() {
           presetName: item.name,
           fileCache: fileCacheRef.current,
         });
-        if (res.ok) eqCount++;
+        if (res.ok) {
+          eqCount++;
+          skippedLists.push(parsed.skipped);
+        }
       } else {
         if (!connected) {
           irFailed.push(item.name);
@@ -317,7 +338,9 @@ export function ImportAutoEqDialog() {
     }
 
     const parts: string[] = [];
-    if (eqCount > 0) parts.push(t("imp.folderDone", { count: eqCount }));
+    // A kihagyott sorok jelzése ugyanaz, mint az egyfájlos importnál: darabszám + az első ok
+    const note = skippedSummaryNote(skippedLists, t);
+    if (eqCount > 0) parts.push(t("imp.folderDone", { count: eqCount }) + note);
     if (irCount > 0) parts.push(t("imp.folderDoneIrN", { n: irCount }));
     if (irDup > 0) parts.push(t("imp.irSame", { n: irDup }));
     if (irFailed.length > 0) {
@@ -327,7 +350,9 @@ export function ImportAutoEqDialog() {
           : t("imp.irNeedsEngine")
       );
     }
-    setManualFeedback({ ok: irFailed.length === 0, text: parts.join(" ") });
+    const text = parts.join(" ");
+    setManualFeedback({ ok: irFailed.length === 0, text });
+    if (eqCount > 0) showToast(text, note || irFailed.length > 0 ? "warn" : "ok");
     setBatchBusy(false);
   };
 
@@ -599,6 +624,7 @@ export function ImportAutoEqDialog() {
                     {...({ webkitdirectory: "" } as Record<string, string>)}
                     className="hidden"
                     onChange={(e) => void ingestFileList(e.target.files)}
+                    data-testid="manual-folder-input"
                   />
 
                   <button
@@ -668,6 +694,15 @@ export function ImportAutoEqDialog() {
                             {b.kind === "ir"
                               ? t("imp.kindIr")
                               : `${t("imp.kindEq")} · ${t("imp.bands", { n: b.bandsCount ?? 0 })}`}
+                            {b.skipped && b.skipped.length > 0 && (
+                              <span
+                                className="text-warn"
+                                title={skippedReasonText(b.skipped[0]!, t)}
+                                data-testid="batch-item-skipped"
+                              >
+                                {` · ${t("imp.skippedN", { n: b.skipped.length })}`}
+                              </span>
+                            )}
                           </span>
                         </label>
                       ))}
@@ -678,6 +713,7 @@ export function ImportAutoEqDialog() {
                         className="aq-btn aq-btn-primary h-[28px] text-[12px]"
                         disabled={batchBusy || selectedBatchCount === 0}
                         onClick={() => void handleApplyBatch()}
+                        data-testid="btn-batch-import"
                       >
                         {t("imp.folderImportN", { n: selectedBatchCount })}
                       </button>
@@ -704,6 +740,7 @@ export function ImportAutoEqDialog() {
                         {detected.delayLMs > 0 || detected.delayRMs > 0
                           ? ` · Delay ${detected.delayLMs}/${detected.delayRMs} ms`
                           : ""}
+                        {skippedNote(detected)}
                       </span>
                     )}
                   </div>
@@ -719,6 +756,7 @@ export function ImportAutoEqDialog() {
                 {manualFeedback && (
                   <div
                     role={manualFeedback.ok ? "status" : "alert"}
+                    data-testid="manual-feedback"
                     className={`flex items-center gap-2 px-3 py-2 rounded-sm border text-[12px] ${
                       manualFeedback.ok
                         ? "border-ok/60 bg-ok/15 text-ink"

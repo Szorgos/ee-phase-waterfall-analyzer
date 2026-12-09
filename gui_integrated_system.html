@@ -11813,8 +11813,32 @@ function bandHasWidth(n) {
   return n.type === 10 || n.type === 11 || (n.type === 9 && n.mode !== 6);
 }
 
-/** Helyi közelítés (csak amíg a motor nem küldött pontos görbét): RBJ biquadok. */
+/**
+ * Helyi közelítés (csak amíg a motor nem küldött pontos görbét). BWC módú (2, 3) felül- és aluláteresztőnél a
+ * motorhoz hasonlóan 2 × (slope + 1)-ed rendű Butterworth-kaszkád (LSP calc_bwc_filter, a q a jóság-eltérés);
+ * minden más sáv egyetlen RBJ biquad (APO_DR módban a motorban is egy szakasz, a slope ott hatástalan).
+ */
 function evalBiquad(flt, f, sr = 48000 * Math.max(1, [1, 2, 3, 4, 6, 8][currentDecramp] || 1)) {
+  if ((flt.type === 2 || flt.type === 4) && (flt.mode === 2 || flt.mode === 3)) {
+    const order = 2 * (Math.max(0, Math.min(3, flt.slope | 0)) + 1);
+    const k = 1 / (1 + Math.max(0, +flt.q || 0));
+    let re = 1, im = 0;
+    for (let j = 0; j < order; j += 2) {
+      const th = ((j + 1) * Math.PI / 2) / order;
+      const ts = Math.sin(th), tc = Math.cos(th);
+      const kf = ts * ts + k * k * tc * tc;
+      // Egy szakasz: APO módú (egyetlen RBJ biquad) sáv, így a hívás alább, az egyszakaszos ágon fut
+      const sec = {
+        type: flt.type, mode: 6, slope: 0, gain: 0,
+        freq: flt.type === 2 ? flt.freq / Math.sqrt(kf) : flt.freq * Math.sqrt(kf),
+        q: Math.sqrt(kf) / (2 * k * tc)
+      };
+      const h = evalBiquad(sec, f, sr);
+      const nr = re * h.re - im * h.im, ni = re * h.im + im * h.re;
+      re = nr; im = ni;
+    }
+    return { re, im, phase: Math.atan2(im, re) };
+  }
   const w0 = 2 * Math.PI * flt.freq / sr;
   const cos_w0 = Math.cos(w0);
   const sin_w0 = Math.sin(w0);
@@ -13029,7 +13053,8 @@ function parseApoParametric(text) {
       convL: parsed.convL,
       convR: parsed.convR,
       preamp: parsed.preamp !== 0.0 ? parsed.preamp : null,
-      skipped: parsed.skipped.map(s => ({ line: s[0], reason: s[1] })),
+      // A parser magyar okot ad; ha kódot is (3. elem), a fordított szöveg megy ki
+      skipped: parsed.skipped.map(s => ({ line: s[0], reason: s[2] ? t("skip." + s[2], s[3] || {}) : s[1] })),
       filterLines: parsed.bandsL.length + parsed.bandsR.length
     };
   }
@@ -21270,7 +21295,17 @@ function exportApoConfig() {
       convL: '',
       convR: ''
     };
-    downloadTextFile('aqulify_eq_apo.txt', AqulifyImport.exportApoConfig(cfg));
+    if (typeof AqulifyImport.exportApoConfigDetailed === 'function') {
+      const res = AqulifyImport.exportApoConfigDetailed(cfg);
+      downloadTextFile('aqulify_eq_apo.txt', res.text);
+      // Amit az APO-szöveg nem tud pontosan visszaadni (pl. nem APO/Butterworth módú felüláteresztő), azt kimondjuk
+      if (res.inexact.length > 0) {
+        const f = res.inexact[0];
+        showToast(t('eq.exportInexact', { n: res.inexact.length, freq: fmtNum(f.freq, 0) }), 9000);
+      }
+    } else {
+      downloadTextFile('aqulify_eq_apo.txt', AqulifyImport.exportApoConfig(cfg));
+    }
     return;
   }
   const currentNodes = typeof nodes !== 'undefined' ? nodes : [];

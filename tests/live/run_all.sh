@@ -29,6 +29,9 @@ FD_DIR=$(mktemp -d)
 PATH="$HERE/fd_probe:$PATH" AQ_FD_PROBE_DIR="$FD_DIR" run "Motor: a gyermekfolyamatok nem öröklik a socketeket (CLOEXEC)" python3 -I "$HERE/cloexec_live.py"
 rm -rf "$FD_DIR"
 run "Motor: UPnP / DLNA renderer (felfedezés, SetURI / Play / Seek / SetNext / Stop)" python3 -I "$HERE/upnp_live.py"
+if command -v node >/dev/null 2>&1; then
+    run "Motor + import: HP/LP meredekség (import_parser.js → set_eq → eq_response)" node "$HERE/eq_import_slope_live.js"
+fi
 echo; echo "=================== Motor: PipeWire újracsatlakozás (AQ-19)"
 bash "$HERE/reconnect_live.sh" "$BUILD" || fail=1
 echo; echo "=================== Motor: pactl nélküli PipeWire, wpctl és 48 kHz-es DAC (#56)"

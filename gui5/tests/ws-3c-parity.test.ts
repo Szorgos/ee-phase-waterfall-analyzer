@@ -25,7 +25,10 @@ import {
   applyImportedConfig,
   parseImportText,
   saveCurrentRoomAsProfile,
+  skippedReasonText,
 } from "@/dsp/importApply";
+import { compileBands, evalCompiledAt } from "@/dsp/eqMath";
+import { translate } from "@/i18n";
 import { computeRoomPreampDb } from "@/dsp/roomMath";
 import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
@@ -298,6 +301,60 @@ describe("3c WS-egyezés és biztonság (valódi import_parser.js + régi HTML s
     const sent = eqMsg.bands as Array<{ freq: number; gain: number }>;
     expect(sent.length).toBe(parsed.bandsL.length);
     expect(sent[0]?.freq).toBe(1000);
+  });
+
+  it("4c. HP/LP meredekség: 24/48 dB BWC módban megy a motorba, a 18 dB megnevezve kimarad, a helyi görbe egyezik", async () => {
+    const apo = [
+      "Filter 1: ON HP 24 dB Fc 100 Hz",
+      "Filter 2: ON LP 48 dB Fc 500 Hz",
+      "Filter 3: ON HP 12 dB Fc 30 Hz",
+      "Filter 4: ON HP 18 dB Fc 40 Hz",
+    ].join("\n");
+    const parsed = parseImportText(apo, sharedImportParser);
+
+    expect(parsed.bandsL.map((b) => [b.type, b.mode, b.slope, b.q])).toEqual([
+      [2, 2, 1, 0],
+      [4, 2, 3, 0],
+      [2, 6, 0, 0.7071],
+    ]);
+    expect(parsed.skipped).toEqual([
+      expect.objectContaining({ line: "Filter 4: ON HP 18 dB Fc 40 Hz", code: "passSlope", params: { db: 18 } }),
+    ]);
+    // Fordított ok (a felület ezt mutatja), és ha nincs kód, a parser szövege. A szótár a valódi gui_i18n.js.
+    const fs = require("node:fs") as typeof import("node:fs");
+    const vm = require("node:vm") as typeof import("node:vm");
+    const sandbox = { window: {} as Record<string, unknown> };
+    vm.runInNewContext(fs.readFileSync(require.resolve("../../gui_i18n.js"), "utf8"), sandbox);
+    window.AQ_I18N = sandbox.window.AQ_I18N as Record<string, Record<string, string>>;
+    const tr =(k: string, p?: Record<string, string | number>) => translate("en", k, p);
+    expect(skippedReasonText(parsed.skipped[0]!, tr)).toContain("18 dB/oct");
+    expect(skippedReasonText({ line: "x", reason: "magyar ok" }, tr)).toBe("magyar ok");
+
+    // A helyi görbe (motorválasz előtti tartalék és az automatikus preamp alapja) a motor rendjét követi
+    const c = compileBands([parsed.bandsL[0]!], 48000);
+    const d24 = evalCompiledAt(c, 25, 48000).magDb - evalCompiledAt(c, 12.5, 48000).magDb;
+    expect(d24).toBeGreaterThan(23.5);
+    expect(d24).toBeLessThan(24.5);
+    expect(evalCompiledAt(c, 100, 48000).magDb).toBeCloseTo(-3.01, 1);
+    const c48 = compileBands([parsed.bandsL[1]!], 48000);
+    const d48 = evalCompiledAt(c48, 2000, 48000).magDb - evalCompiledAt(c48, 1000, 48000).magDb;
+    expect(d48).toBeLessThan(-47.5);
+    expect(d48).toBeGreaterThan(-49.5);
+    // APO módban a slope hatástalan a motorban; a helyi görbén is (régi import: mode 6 + slope 3 = 12 dB/okt)
+    const cApo = compileBands([{ type: 2, mode: 6, slope: 3, freq: 100, gain: 0, q: 0.7071, width: 4 }], 48000);
+    const dApo = evalCompiledAt(cApo, 25, 48000).magDb - evalCompiledAt(cApo, 12.5, 48000).magDb;
+    expect(dApo).toBeGreaterThan(11.5);
+    expect(dApo).toBeLessThan(12.5);
+
+    const out = await applyImportedConfig(parsed, { resetOtherModules: true, kind: "import", presetName: "Meredekseg" });
+    expect(out.ok).toBe(true);
+    const eqMsg = sentMessages.find((m) => m.type === "set_eq") as Record<string, unknown>;
+    const sent = eqMsg.bands as Array<{ type: number; mode: number; slope: number; q: number }>;
+    expect(sent.map((b) => [b.mode, b.slope, b.q])).toEqual([
+      [2, 1, 0],
+      [2, 3, 0],
+      [6, 0, 0.7071],
+    ]);
   });
 
   it("5. F-063 régi hiba elkerülése: kalibráció megmarad mikrofonváltáskor (valódi parseMicCalibration)", () => {
