@@ -32,7 +32,14 @@ jobs:
         run: |
           curl -sSL -o "$TEMP_POSIX/llvm-mingw.zip" \
             "https://github.com/mstorsjo/llvm-mingw/releases/download/20250924/${LLVM_MINGW_DIR}.zip"
-          unzip -q "$TEMP_POSIX/llvm-mingw.zip" -d "$TEMP_POSIX"
+          # A runner Git Bash-éből 2026-12-09-én kikerült az unzip: a 7-Zip a Windows-képen van; ha mégsem, a
+          # PowerShell beépített Expand-Archive-ja bontja ki (lassabb, de mindig elérhető)
+          if command -v 7z >/dev/null 2>&1; then
+            7z x -y -bso0 -bsp0 "$TEMP_MIXED/llvm-mingw.zip" -o"$TEMP_MIXED"
+          else
+            powershell.exe -NoProfile -Command "\$ProgressPreference='SilentlyContinue'; Expand-Archive -LiteralPath '$TEMP_MIXED/llvm-mingw.zip' -DestinationPath '$TEMP_MIXED' -Force"
+          fi
+          test -d "$TEMP_POSIX/${LLVM_MINGW_DIR}/bin"
           echo "LLVM_MINGW_ROOT=$TEMP_MIXED/${LLVM_MINGW_DIR}" >> "$GITHUB_ENV"
           echo "$TEMP_POSIX/${LLVM_MINGW_DIR}/bin" >> "$GITHUB_PATH"
 
