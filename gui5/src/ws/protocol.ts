@@ -124,6 +124,17 @@ export interface MonoParams {
   subsonicHz: number;
   amount: number;
   freqHz: number;
+  /** A beállított szűrőmód (0 IIR, 1 FIR). Régebbi motornál hiányzik. */
+  mode?: number;
+  subMode?: number;
+}
+
+/** A futó lánc állapota; a motor kihagyja, amíg a lánc nem vette át a beállítást. */
+export interface MonoRuntime {
+  modeActive: number;
+  subModeActive: number;
+  latencyMs: number;
+  subLatencyMs: number;
 }
 
 export interface AutogainParams {
@@ -389,7 +400,7 @@ export interface EngineStateMessage {
   loudness?: Partial<Record<string, number | boolean>>;
   bass?: Partial<Record<string, number | boolean>>;
   stereo?: Partial<Record<string, number | boolean>>;
-  monoBass?: Partial<MonoParams>;
+  monoBass?: Partial<MonoParams> & Partial<MonoRuntime>;
   autogain?: Partial<AutogainParams>;
   outstage?: Partial<Record<string, number | boolean>>;
   magic?: Partial<Record<string, number | boolean>>;
@@ -761,6 +772,7 @@ export type ClientMessage =
     }
   | { type: "targets" }
   | { type: "get_multiout" }
+  | { type: "get_state" }
   | { type: "get_audio_opts" }
   | { type: "set_language"; val: string }
   | { type: "set_edit_zone"; zone: number }
@@ -861,7 +873,7 @@ export type ClientMessage =
       dry: number;
       wet: number;
     }
-  | { type: "set_mono"; subsonic: number; amount: number; freq: number }
+  | { type: "set_mono"; subsonic: number; amount: number; freq: number; mode?: number; subMode?: number }
   | { type: "set_autogain"; target: number; maxGain: number }
   | {
       type: "set_outstage";
