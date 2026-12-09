@@ -99,6 +99,16 @@ public:
 
     /** Interleaved sztereó minták betolása a csúszó ablakba (a setSampleRate szerinti mintavételen). */
     void push(const float* lr, size_t frames) {
+        // Csatornánkénti RMS (VU-mérő): a nyers bemenet minden mintájából, tizedelés előtt. Ha sokáig nincs compute()
+        // (nincs spektrumot kérő kliens), legfeljebb kb. 0,5 s gyűlik, így az első üzenet sem régi hangot átlagol.
+        const double maxCount = 0.5 * (inRate_ > 0.0 ? inRate_ : 48000.0);
+        if (static_cast<double>(sqCount_) >= maxCount) sumSqL_ = sumSqR_ = 0.0, sqCount_ = 0;
+        for (size_t i = 0; i < frames; ++i) {
+            const double l = lr[2 * i], r = lr[2 * i + 1];
+            sumSqL_ += l * l;
+            sumSqR_ += r * r;
+        }
+        sqCount_ += frames;
         if (hiD_ <= 1) {
             pushEffective(lr, frames);
             return;
@@ -109,6 +119,8 @@ public:
             const float l = lr[2 * i], r = lr[2 * i + 1];
             const float a = std::max(std::abs(l), std::abs(r));
             if (a > pendingPeak_) pendingPeak_ = a;
+            if (std::abs(l) > pendingPeakL_) pendingPeakL_ = std::abs(l);
+            if (std::abs(r) > pendingPeakR_) pendingPeakR_ = std::abs(r);
             hiL_[hiPos_] = l;
             hiR_[hiPos_] = r;
             hiPos_ = (hiPos_ + 1) % hiL_.size();
@@ -156,7 +168,10 @@ private:
         hiCount_ = 0;
         hiPos_ = 0;
         pendingPeak_ = latchedPeak_ = 0.0f;
+        pendingPeakL_ = pendingPeakR_ = latchedPeakL_ = latchedPeakR_ = 0.0f;
         samplesSincePeak_ = 0;
+        sumSqL_ = sumSqR_ = 0.0;
+        sqCount_ = 0;
         if (hiD_ <= 1) {
             hiTaps_.clear();
             return;
@@ -184,7 +199,17 @@ public:
         if (hiD_ > 1 && samplesSincePeak_ > 0) {   // a csúcs a legutóbbi számolás óta beérkezett összes mintából
             latchedPeak_ = pendingPeak_;
             pendingPeak_ = 0.0f;
+            latchedPeakL_ = pendingPeakL_;
+            latchedPeakR_ = pendingPeakR_;
+            pendingPeakL_ = pendingPeakR_ = 0.0f;
             samplesSincePeak_ = 0;
+        }
+        if (sqCount_ > 0) {   // RMS a legutóbbi compute() óta beérkezett mintákból; új minta nélkül az előző marad
+            const double n = static_cast<double>(sqCount_);
+            rmsL_ = std::sqrt(sumSqL_ / n);
+            rmsR_ = std::sqrt(sumSqR_ / n);
+            sumSqL_ = sumSqR_ = 0.0;
+            sqCount_ = 0;
         }
         const double sampleRate = sampleRate_;      // a tizedelt (tényleges elemzési) mintavétel
         for (size_t i = 0; i < n_; ++i) {
@@ -265,6 +290,31 @@ public:
         return mx > 1e-5f ? static_cast<float>(20.0 * std::log10(mx)) : -90.0f;
     }
 
+    /** A csatornánkénti mezők alsó határa (dBFS): ennél halkabb jel (és a csend) ezt az értéket kapja. */
+    static constexpr float kLevelFloorDb = -120.0f;
+
+    /**
+     * Egy csatorna csúcsszintje dBFS-ben (ch: 0 = bal, 1 = jobb), ugyanabból a forrásból, mint a peakDb(): a csúszó
+     * ablakból, 192 kHz fölött a legutóbbi compute() óta beérkezett nyers mintákból. Alsó határ: kLevelFloorDb.
+     */
+    float channelPeakDb(int ch) const {
+        const size_t c = ch == 0 ? 0 : 1;
+        float mx = 0.0f;
+        if (hiD_ > 1) {
+            mx = c == 0 ? latchedPeakL_ : latchedPeakR_;
+        } else {
+            for (size_t i = c; i < n_ * 2; i += 2) mx = std::max(mx, std::abs(history_[i]));
+        }
+        return toDbfs(mx);
+    }
+
+    /**
+     * Egy csatorna RMS-szintje dBFS-ben (ch: 0 = bal, 1 = jobb): a legutóbbi két compute() között beérkezett
+     * összes nyers minta négyzetes középértéke (tizedelés előtt). Teljes kivezérlésű szinusz: -3,01 dBFS.
+     * Alsó határ: kLevelFloorDb.
+     */
+    float channelRmsDb(int ch) const { return toDbfs(ch == 0 ? rmsL_ : rmsR_); }
+
 private:
     struct Biquad {
         double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0, z1 = 0.0, z2 = 0.0;
@@ -275,6 +325,11 @@ private:
             return y;
         }
     };
+
+    static float toDbfs(double lin) {
+        if (!(lin > 1e-6)) return kLevelFloorDb;   // a NaN is ide esik
+        return std::max(kLevelFloorDb, static_cast<float>(20.0 * std::log10(lin)));
+    }
 
     /**
      * Egy sáv csúcsértéke a [k0, k1] bin-tartományban; a binnél keskenyebb sáv a középfrekvencián lineárisan
@@ -348,6 +403,10 @@ private:
     std::vector<double> hiTaps_;
     std::vector<float> hiL_, hiR_, hiOut_;
     float pendingPeak_ = 0.0f, latchedPeak_ = 0.0f;
+    float pendingPeakL_ = 0.0f, pendingPeakR_ = 0.0f, latchedPeakL_ = 0.0f, latchedPeakR_ = 0.0f;
+    // csatornánkénti RMS: négyzetösszeg és mintaszám a legutóbbi compute() óta, és a legutóbb rögzített érték
+    double sumSqL_ = 0.0, sumSqR_ = 0.0, rmsL_ = 0.0, rmsR_ = 0.0;
+    size_t sqCount_ = 0;
     Biquad lowpass_[4];
     std::vector<float> history_, window_, lowWindow_, lowHistory_, levels_, phaseDeg_;
     std::vector<std::complex<float>> bufM_, bufL_, bufR_, bufLow_, twiddle_, lowTwiddle_;
