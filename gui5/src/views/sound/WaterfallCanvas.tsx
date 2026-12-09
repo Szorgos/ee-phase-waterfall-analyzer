@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { loadLocalThree, type ThreeRuntime } from "@/dsp/threeLoader";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore, type WfCameraView } from "@/store/dspStore";
+import { effectiveEqMode, useDspStore, type WfCameraView } from "@/store/dspStore";
 import type { SpectrumMessage } from "@/ws/protocol";
 import { getLastSpectrum, subscribeSpectrum } from "@/ws/session";
 
@@ -169,7 +169,7 @@ export function WaterfallCanvas() {
   const wfCamera = useDspStore((s) => s.wfCamera);
   const wfKeystone = useDspStore((s) => s.wfKeystone);
   const wfFade = useDspStore((s) => s.wfFade);
-  const eqMode = useDspStore((s) => s.eqMode);
+  const eqMode = useDspStore(effectiveEqMode);   // a „Legjobb minőség” alatt a futó (SPM) mód
   const eqOn = useDspStore((s) => s.modules.eq);
   const setWfOption = useDspStore((s) => s.setWfOption);
 

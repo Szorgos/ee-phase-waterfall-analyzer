@@ -1789,5 +1789,19 @@
   "tgt.originLib": "από τη βιβλιοθήκη μου",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.rew": "REW (.txt)",
+  "mq.title": "Best quality",
+  "mq.desc": "Every module runs in its most accurate mode. Your saved settings stay unchanged and come back when you switch this off.",
+  "mq.overriddenList": "Overridden: {list}",
+  "mq.noneOverridden": "No enabled module has an overridden mode right now.",
+  "mq.latency": "DSP chain latency: {ms} ms",
+  "mq.videoWarn": "With video, the sound may lag behind the picture; switch this off then.",
+  "mq.zonesNote": "Does not affect the chains of outputs 2–4 in multi-output mode.",
+  "mq.overridden": "Now set by Best quality: {mode}",
+  "mq.ovSubsonic": "Subsonic cut FIR",
+  "mq.ovMono": "Mono FIR",
+  "mq.ovEq": "EQ SPM",
+  "mq.ovLoudness": "Loudness FFT 16384",
+  "mq.ovLimiter": "Limiter True Peak/24 bit",
+  "mq.ovDither": "Dither noise-shaped"
 }

@@ -170,46 +170,24 @@ public:
 
     // ------------------------------------------------------------ „Legjobb minőség” (ParamData::maxQuality)
 
-    /** A „Legjobb minőség” módjai. Az EQ-é az SPM: az EQ-mérés (terv-eq-melyfelbontas) szerint 44,1/48 kHz-en ez követi
-     *  legpontosabban az IIR-görbét, és a késleltetése (N minta) kisebb, mint a FIR/FFT-é (1,5·N). */
-    static constexpr int32_t kBestEqMode = static_cast<int32_t>(EqMode::Spm);
-    static constexpr int32_t kBestLoudMode = 7;           // FFT 16384 (48 kHz-es egyenérték)
-    static constexpr int32_t kBestLimOversampling = 22;   // True Peak / 24 bit
-    static constexpr int32_t kBestDitherMode = 2;         // zajformált
+    /** A „Legjobb minőség” módjai és felülírása: a szabály a param_block.hpp maxq névterében van (a WS-híd is azt
+     *  használja); ezek csak továbbmutatnak. */
+    static constexpr int32_t kBestEqMode = maxq::kBestEqMode;
+    static constexpr int32_t kBestLoudMode = maxq::kBestLoudMode;
+    static constexpr int32_t kBestLimOversampling = maxq::kBestLimOversampling;
+    static constexpr int32_t kBestDitherMode = maxq::kBestDitherMode;
 
     /** Melyik mezőt írja felül a jelző (a felület „felülírva” jelzéséhez). */
     enum MaxQualityOverride : uint32_t {
-        kOvSubsonic = 1u << 0, kOvMono = 1u << 1, kOvEq = 1u << 2, kOvLoud = 1u << 3, kOvLimiter = 1u << 4, kOvDither = 1u << 5,
+        kOvSubsonic = maxq::kOvSubsonic, kOvMono = maxq::kOvMono, kOvEq = maxq::kOvEq, kOvLoud = maxq::kOvLoud,
+        kOvLimiter = maxq::kOvLimiter, kOvDither = maxq::kOvDither,
     };
 
-    /**
-     * A hatásos beállítás helyben: bekapcsolt jelzőnél a modulok módja a legpontosabb (mélyvágás és mono: FIR, EQ: SPM,
-     * Loudness: FFT 16384, limiter: True Peak / 24 bit, dither: zajformált, ha a kimeneti fokozat be van kapcsolva és
-     * a dither be van kapcsolva vagy a kimenet 16 bites). A modulok be/ki állapota, a szintek, a görbék és a hangerő
-     * nem változnak. Kikapcsolt jelzőnél d érintetlen. Valós idejű szálról is hívható (csak mezőírás).
-     */
-    static void applyMaxQuality(ParamData& d) {
-        if (d.maxQuality == 0) return;
-        d.subsonicMode = 1;
-        d.monoMode = 1;
-        d.eqMode = kBestEqMode;
-        d.loudMode = kBestLoudMode;
-        d.limOversampling = kBestLimOversampling;
-        if (d.has(kFlagOutStage) && (d.ditherMode != 0 || d.ditherBits == 16)) d.ditherMode = kBestDitherMode;
-    }
-    static ParamData effectiveParams(const ParamData& d) {
-        ParamData e = d;
-        applyMaxQuality(e);
-        return e;
-    }
+    /** maxq::apply: valós idejű szálról is hívható (csak mezőírás). */
+    static void applyMaxQuality(ParamData& d) { maxq::apply(d); }
+    static ParamData effectiveParams(const ParamData& d) { return maxq::effective(d); }
     /** A jelző által ténylegesen megváltoztatott mezők (MaxQualityOverride bitjei); kikapcsolt jelzőnél 0. */
-    static uint32_t maxQualityOverrides(const ParamData& d) {
-        if (d.maxQuality == 0) return 0;
-        const ParamData e = effectiveParams(d);
-        return (e.subsonicMode != d.subsonicMode ? kOvSubsonic : 0u) | (e.monoMode != d.monoMode ? kOvMono : 0u) |
-               (e.eqMode != d.eqMode ? kOvEq : 0u) | (e.loudMode != d.loudMode ? kOvLoud : 0u) |
-               (e.limOversampling != d.limOversampling ? kOvLimiter : 0u) | (e.ditherMode != d.ditherMode ? kOvDither : 0u);
-    }
+    static uint32_t maxQualityOverrides(const ParamData& d) { return maxq::overrides(d); }
     /** A ténylegesen futó beállításban felülírt mezők (bármely szálról; a le-fel úsztatott váltás végén frissül). */
     uint32_t activeMaxQualityOverrides() const { return activeOv_.load(std::memory_order_relaxed); }
 

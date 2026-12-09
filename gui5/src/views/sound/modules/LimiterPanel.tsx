@@ -9,6 +9,7 @@ import {
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { MaxQualityNote } from "../MaxQualityCard";
 
 const LIM_MODES = [
   "Herm Thin", "Herm Wide", "Herm Tail", "Herm Duck",
@@ -136,6 +137,7 @@ export function LimiterPanel() {
           onChange={(oversampling) => setLimiter({ oversampling })}
           testId="select-lim-ovs"
         />
+        <MaxQualityNote id="limiter" />
         <ParamSelect
           label="Dither"
           value={lim.dither}

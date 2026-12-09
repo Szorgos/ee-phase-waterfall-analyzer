@@ -2853,8 +2853,11 @@ private:
         }
         if (!cb_.getParams || !cb_.setParams) return;
 
-        // "zone": a 2–4. kimenet saját lánca (több kimenetnél); 0 vagy hiányzik: a fő lánc
-        const int zone = msg.get("zone") ? std::clamp(static_cast<int>(num(msg, "zone", 0.0)), 0, multiout::kMaxOutputs - 1)
+        // "zone": a 2–4. kimenet saját lánca (több kimenetnél); 0 vagy hiányzik: a fő lánc. A „Legjobb minőség” csak
+        // a fő láncra hat (a zónaláncokra külön lépés lesz), ezért annál a zóna mindig 0.
+        const bool mainOnly = type == "set_max_quality";
+        const int zone = mainOnly ? 0
+                       : msg.get("zone") ? std::clamp(static_cast<int>(num(msg, "zone", 0.0)), 0, multiout::kMaxOutputs - 1)
                                          : editZone();
         if (zone > 0 && (!cb_.getZoneParams || !cb_.setZoneParams)) return;
         ParamData p = zone > 0 ? cb_.getZoneParams(zone) : cb_.getParams();
@@ -2936,6 +2939,11 @@ private:
             const int mode = m == "iir" ? 0 : m == "fir" ? 1 : m == "fft" ? 2 : m == "spm" ? 3
                            : static_cast<int>(val->numberOr(0.0));
             p.eqMode = std::clamp(mode, 0, 3);
+            eqChanged = true;
+        } else if (type == "set_max_quality" && val) {
+            // Felülíró jelző: a mentett módok nem változnak, a lánc a hatásos (felülírt) másolatot futtatja.
+            // Az EQ-görbe (eq_response) a hatásos módból számol, ezért a küldő új görbét kap.
+            p.maxQuality = val->numberOr(0.0) != 0.0 ? 1 : 0;
             eqChanged = true;
         } else if (type == "set_decramp" && val) {
             p.eqDecramp = std::clamp(static_cast<int32_t>(val->numberOr(0.0)), 0, 3);
@@ -3082,6 +3090,7 @@ private:
         if (changed) {
             p.set(kFlagInitialized, true);
             sanitizeParams(p);
+            if (zone > 0) p.maxQuality = 0;   // a zónaláncokra a jelző (még) nem hat
             // Változatlan beállításnál nincs újraalkalmazás és nincs mentés (a mentés csak valódi változás után fut)
             if (std::memcmp(&p, &before, sizeof(ParamData)) != 0) {
                 if (zone > 0) {
@@ -3092,6 +3101,9 @@ private:
                 }
             }
             if (eqChanged) sendText(buildEqResponseMessage(p, reqSeq));
+            // A „Legjobb minőség” felülírt módjait (state.maxQuality.overrides) a motor számolja: a küldő is megkapja
+            // (a többi kliens a markSync szerint)
+            if (mainOnly) sendText(buildStateMessage("sync"));
         }
     }
 
@@ -3189,8 +3201,13 @@ private:
         return s;
     }
 
-    /** Az EQ eredő frekvenciamenete az LSP szűrőkkel (a felület görbéje ebből rajzol). */
-    std::string buildEqResponseMessage(const ParamData& p, double seq = -1.0, int channel = -1) const {
+    /**
+     * Az EQ eredő frekvenciamenete az LSP szűrőkkel (a felület görbéje ebből rajzol). A hatásos beállításból számol:
+     * bekapcsolt „Legjobb minőség” mellett a felülírt EQ-móddal (a mode mező is azt adja), hogy a görbe és a
+     * késleltetés azt mutassa, ami szól.
+     */
+    std::string buildEqResponseMessage(const ParamData& saved, double seq = -1.0, int channel = -1) const {
+        const ParamData p = maxq::effective(saved);
         constexpr size_t kPoints = 256;
         double sr = cb_.sampleRate ? cb_.sampleRate() : 48000.0;
         if (!(sr >= 8000.0)) sr = 48000.0;
@@ -3341,6 +3358,24 @@ public:
         s += "},\"crossfeedPreset\":" + std::to_string(p.crossfeedPreset);
         s += ",\"eqMode\":" + std::to_string(p.eqMode);
         s += ",\"decramp\":" + std::to_string(p.eqDecramp);
+        // „Legjobb minőség”: be/ki és a ténylegesen felülírt modulmódok (a mentett eqMode, loudness.mode stb. a fenti
+        // mezőkben változatlan). A teljes késleltetés a path.dspMs (statusFields). Zóna-állapotban nincs: ott nem hat.
+        if (!zoned) {
+            s += ",\"maxQuality\":{\"on\":" + std::to_string(p.maxQuality) + ",\"overrides\":[";
+            const uint32_t ov = maxq::overrides(p);
+            static constexpr std::pair<uint32_t, const char*> kOvNames[] = {
+                {maxq::kOvSubsonic, "subsonic"}, {maxq::kOvMono, "mono"}, {maxq::kOvEq, "eq"},
+                {maxq::kOvLoud, "loudness"}, {maxq::kOvLimiter, "limiter"}, {maxq::kOvDither, "dither"},
+            };
+            bool first = true;
+            for (const auto& [bit, name] : kOvNames) {
+                if (!(ov & bit)) continue;
+                if (!first) s += ',';
+                s += '"'; s += name; s += '"';
+                first = false;
+            }
+            s += "]}";
+        }
         s += ",\"crossfeed\":{\"fcut\":"; appendFloat(s, p.crossfeedFcut, 1);
         s += ",\"feed\":"; appendFloat(s, p.crossfeedFeedDb, 2); s += '}';
         s += ",\"limiter\":{\"mode\":" + std::to_string(p.limMode);

@@ -6,6 +6,7 @@ import {
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { MaxQualityNote } from "../MaxQualityCard";
 
 const MONO_SUB_OPTS = [
   { value: 0, key: "mono.subOff" },
@@ -54,6 +55,8 @@ export function MonoPanel() {
       />
 
       <p className="m-0 text-[11px] leading-relaxed text-ink-muted">{t("mono.desc")}</p>
+      <MaxQualityNote id="subsonic" />
+      <MaxQualityNote id="mono" />
 
       <div className="flex flex-col gap-1.5">
         <span className="text-[11px] font-medium text-ink-muted">{t("mono.presets")}</span>

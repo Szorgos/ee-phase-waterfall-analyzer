@@ -1789,5 +1789,19 @@
   "tgt.originLib": "saját tárból",
   "tgt.exp.json": "Aqulify (.json)",
   "tgt.exp.csv": "AutoEq (.csv)",
-  "tgt.exp.rew": "REW (.txt)"
+  "tgt.exp.rew": "REW (.txt)",
+  "mq.title": "Legjobb minőség",
+  "mq.desc": "Minden modul a legpontosabb módjában fut. A mentett beállítás nem változik, kikapcsoláskor visszaáll.",
+  "mq.overriddenList": "Felülírva: {list}",
+  "mq.noneOverridden": "Bekapcsolt modulnál most nincs felülírt mód.",
+  "mq.latency": "A DSP-lánc késleltetése: {ms} ms",
+  "mq.videoWarn": "Videónál a hang késhet a képhez képest; ilyenkor kapcsold ki.",
+  "mq.zonesNote": "A több kimenet 2–4. kimenetének láncára nem hat.",
+  "mq.overridden": "A Legjobb minőség miatt most: {mode}",
+  "mq.ovSubsonic": "Mélyvágás FIR",
+  "mq.ovMono": "Mono FIR",
+  "mq.ovEq": "EQ SPM",
+  "mq.ovLoudness": "Loudness FFT 16384",
+  "mq.ovLimiter": "Limiter True Peak/24 bit",
+  "mq.ovDither": "Dither zajformált"
 }

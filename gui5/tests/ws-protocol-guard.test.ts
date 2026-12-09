@@ -54,6 +54,7 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "get_eq_response",
   "set_eq_mode",
   "set_decramp",
+  "set_max_quality",
   "set_eq_compare",
   "set_conv_compare",
   "set_bass_compare",

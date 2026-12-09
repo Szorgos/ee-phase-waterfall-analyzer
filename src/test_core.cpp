@@ -3199,6 +3199,125 @@ static void testBridgeSetMonoModes() {
     bridge.stop();
 }
 
+static void testBridgeMaxQuality() {
+    std::printf("[24c] Híd: set_max_quality, state.maxQuality, eq_response a hatásos módból, zónák\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    cur.set(kFlagOutStage, true);
+    cur.ditherBits = 16;   // a dither is felülíródik (kimeneti fokozat be, 16 bit)
+    cur.eqMode = 0;
+    cur.loudMode = 2;
+    cur.limOversampling = 0;
+    ParamData zoneCur = transparentParams();
+    int zoneSets = 0;
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.getZoneParams = [&](int) { std::lock_guard<std::mutex> lk(mu); return zoneCur; };
+    cb.setZoneParams = [&](int, const ParamData& p) { std::lock_guard<std::mutex> lk(mu); zoneCur = p; ++zoneSets; };
+
+    WebSocketBridge bridge(47904);
+    const bool started = bridge.start(cb);
+    CHECK(started, "set_max_quality: a híd elindul a 47904-es porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(47904, "/", &first);
+    CHECK(s != net::kInvalidSocket, "set_max_quality: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    (void)wsWaitFor(s, "\"modules\"", 2000);
+
+    auto stateMq = [&](const char* path = "/") {
+        std::string msg;
+        net::socket_t c = wsConnectLive(47904, path, &msg);
+        if (msg.find("\"type\":\"state\"") == std::string::npos) msg = wsWaitFor(c, "\"type\":\"state\"", 2000);
+        net::closeSocket(c);
+        const size_t a = msg.find("\"maxQuality\":{");
+        return a == std::string::npos ? std::string() : msg.substr(a, msg.find('}', a) - a + 1);
+    };
+    std::string m = stateMq();
+    CHECK(m == R"("maxQuality":{"on":0,"overrides":[]})", "kikapcsolva: on 0, nincs felülírás (%s)", m.c_str());
+
+    // Bekapcsolás: a küldő a hatásos (SPM) EQ-móddal kap görbét; a mentett módok változatlanok
+    wsSendText(s, R"({"type":"set_max_quality","val":1})");
+    std::string eq = wsWaitFor(s, "\"eq_response\"", 2000);
+    CHECK(eq.find("\"mode\":3") != std::string::npos, "bekapcsolva az eq_response mode = 3 (SPM)");
+    // A küldő is megkapja a state-et (benne a motor által számolt felülírási listával)
+    const std::string own = wsWaitFor(s, "\"reason\":\"sync\"", 2000);
+    CHECK(own.find(R"("maxQuality":{"on":1,"overrides":["subsonic","mono","eq","loudness","limiter","dither"]})") != std::string::npos,
+          "a küldő state-et kap a felülírásokkal");
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(cur.maxQuality == 1 && cur.eqMode == 0 && cur.loudMode == 2 && cur.limOversampling == 0 &&
+              cur.monoMode == 0 && cur.subsonicMode == 0 && cur.ditherMode == 0,
+              "a jelző be, a mentett módok változatlanok (eq %d, loud %d, lim %d)", cur.eqMode, cur.loudMode, cur.limOversampling);
+    }
+    m = stateMq();
+    CHECK(m == R"("maxQuality":{"on":1,"overrides":["subsonic","mono","eq","loudness","limiter","dither"]})",
+          "bekapcsolva: mind a hat felülírás (%s)", m.c_str());
+    wsSendText(s, R"({"type":"get_eq_response"})");
+    eq = wsWaitFor(s, "\"eq_response\"", 2000);
+    CHECK(eq.find("\"mode\":3") != std::string::npos, "get_eq_response is a hatásos módot adja");
+
+    // Ami már a legjobb módban van, az nem „felülírt”
+    wsSendText(s, R"({"type":"set_eq_mode","val":"spm"})");
+    (void)wsWaitFor(s, "\"eq_response\"", 2000);
+    m = stateMq();
+    CHECK(m.find("\"eq\"") == std::string::npos && m.find("\"loudness\"") != std::string::npos,
+          "SPM-re állított EQ nem felülírt (%s)", m.c_str());
+
+    // Zóna: a jelző a zónaláncra nem hat (a zone mezőt figyelmen kívül hagyja, a fő láncot állítja)
+    wsSendText(s, R"({"type":"set_max_quality","val":0,"zone":2})");
+    eq = wsWaitFor(s, "\"eq_response\"", 2000);
+    CHECK(eq.find("\"mode\":3") != std::string::npos, "kikapcsolva (SPM-mentés mellett) az eq_response mode 3");
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(cur.maxQuality == 0 && zoneSets == 0 && zoneCur.maxQuality == 0,
+              "zone mezővel is a fő lánc kapcsol ki, a zóna nem változik (fő %d, zónahívás %d)", cur.maxQuality, zoneSets);
+    }
+    wsSendText(s, R"({"type":"set_max_quality","val":1})");
+    (void)wsWaitFor(s, "\"eq_response\"", 2000);
+    wsSendText(s, R"({"type":"set_eq_mode","val":"iir"})");
+    eq = wsWaitFor(s, "\"eq_response\"", 2000);
+    CHECK(eq.find("\"mode\":3") != std::string::npos, "bekapcsolva IIR-mentés mellett is SPM a görbe");
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(cur.maxQuality == 1 && cur.eqMode == 0, "set_eq_mode a mentett módot írja, a jelző marad");
+    }
+    // Zóna-szerkesztés közben a zónalánc nem kapja meg a jelzőt, és a zóna state-jében nincs maxQuality
+    wsSendText(s, R"({"type":"set_edit_zone","zone":2})");
+    wsSendText(s, R"({"type":"set_preamp","val":-2,"zone":2})");
+    wsSendText(s, R"({"type":"get_eq_response","zone":2})");
+    (void)wsWaitFor(s, "\"eq_response\"", 2000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(zoneSets == 1 && zoneCur.maxQuality == 0 && std::fabs(zoneCur.preampDb + 2.0f) < 0.01f,
+              "zónaállítás: a jelző 0 marad (%d, hívás %d)", zoneCur.maxQuality, zoneSets);
+    }
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        zoneCur.maxQuality = 1;   // akár hibás bemenetből: a zóna mentésekor a híd 0-ra írja
+    }
+    wsSendText(s, R"({"type":"set_preamp","val":-3,"zone":2})");
+    wsSendText(s, R"({"type":"get_eq_response","zone":2})");
+    (void)wsWaitFor(s, "\"eq_response\"", 2000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(zoneSets == 2 && zoneCur.maxQuality == 0, "zónamentéskor a jelző 0 (%d)", zoneCur.maxQuality);
+    }
+    // Hibás érték: nem szám -> 0, nagy szám -> 1
+    // (set_edit_zone 2 után is: a jelző a fő láncra megy)
+    wsSendText(s, R"({"type":"set_max_quality","val":"x"})");
+    CHECK(!wsWaitFor(s, "\"eq_response\"", 2000).empty(), "nem szám érték: válasz jön");
+    { std::lock_guard<std::mutex> lk(mu); CHECK(cur.maxQuality == 0 && zoneSets == 2, "nem szám érték: a fő lánc kikapcsol (%d)", cur.maxQuality); }
+    wsSendText(s, R"({"type":"set_max_quality","val":7})");
+    CHECK(!wsWaitFor(s, "\"eq_response\"", 2000).empty(), "7: válasz jön");
+    { std::lock_guard<std::mutex> lk(mu); CHECK(cur.maxQuality == 1 && zoneSets == 2, "7 -> 1, a fő láncon (%d)", cur.maxQuality); }
+    net::closeSocket(s);
+    bridge.stop();
+}
+
 static void testBridgeApplyMeasurementSplit() {
     std::printf("[24] Híd: apply_measurement csatornánkénti split, régi kompatibilitás és egycsatornás másolás (T5–T6)\n");
     std::mutex mu;
@@ -3331,6 +3450,7 @@ int main() {
     testDefaultDeviceFollow();
     testBridgeApplyMeasurementSplit();
     testBridgeSetMonoModes();
+    testBridgeMaxQuality();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

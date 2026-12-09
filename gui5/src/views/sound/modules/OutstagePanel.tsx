@@ -9,6 +9,7 @@ import {
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { MaxQualityNote } from "../MaxQualityCard";
 
 const DITHER_KEYS = ["os.ditherOff", "os.ditherTpdf", "os.ditherShaped"] as const;
 
@@ -103,6 +104,7 @@ export function OutstagePanel() {
           onChange={(dither) => setOutstage({ dither })}
           testId="select-os-dither"
         />
+        <MaxQualityNote id="dither" />
         <ParamSelect
           label={t("ctl.osBits")}
           value={os.bits}
