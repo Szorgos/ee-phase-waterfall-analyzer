@@ -242,7 +242,8 @@ jobs:
             ${{ steps.arch.outputs.file }}.sha256
 
   windows-installer:
-    needs: [linux-package, fedora-rpm, debian-deb, arch-pkg]
+    outputs:
+      file: ${{ steps.name.outputs.file }}
     runs-on: ubuntu-24.04
     env:
       LLVM_MINGW: llvm-mingw-20250924-ucrt-ubuntu-22.04-x86_64
@@ -379,6 +380,20 @@ jobs:
           path: |
             ${{ steps.name.outputs.file }}
             ${{ steps.name.outputs.file }}.sha256
+            Aqulify-Setup.exe
+
+  # A GitHub Release: csak akkor indul, ha MINDEN csomagjob (Linux, Fedora, Debian, Arch, Windows) sikerült.
+  # Ha bármelyik bukik, ez kimarad, így a kiadó jobok (macos-release, versions-json, copr-rebuild) sem futnak.
+  github-release:
+    needs: [linux-package, fedora-rpm, debian-deb, arch-pkg, windows-installer]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Windows telepítő átvétele a kiadáshoz
+        uses: actions/download-artifact@v4
+        with:
+          name: Aqulify-Windows
 
       - name: Linux csomag átvétele a kiadáshoz
         uses: actions/download-artifact@v4
@@ -428,8 +443,8 @@ jobs:
           name: Aqulify ${{ inputs.version }}
           body_path: RELEASE_NOTES.md
           files: |
-            ${{ steps.name.outputs.file }}
-            ${{ steps.name.outputs.file }}.sha256
+            ${{ needs.windows-installer.outputs.file }}
+            ${{ needs.windows-installer.outputs.file }}.sha256
             Aqulify-Setup.exe
             Aqulify-Linux.tar.gz
             Aqulify-Linux.tar.gz.sha256
@@ -449,8 +464,8 @@ jobs:
           name: Aqulify ${{ github.ref_name }}
           body_path: ${{ github.event_name == 'push' && 'RELEASE_NOTES.md' || '' }}
           files: |
-            ${{ steps.name.outputs.file }}
-            ${{ steps.name.outputs.file }}.sha256
+            ${{ needs.windows-installer.outputs.file }}
+            ${{ needs.windows-installer.outputs.file }}.sha256
             Aqulify-Setup.exe
             Aqulify-Linux.tar.gz
             Aqulify-Linux.tar.gz.sha256
@@ -471,7 +486,7 @@ jobs:
 
   # A macOS DMG a kiadáshoz; külön feladat, így a macOS fordítás nem tartja vissza a Windows és Linux kiadást
   macos-release:
-    needs: [macos-app, windows-installer]
+    needs: [macos-app, github-release]
     if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.version != '')
     runs-on: ubuntu-24.04
     steps:
@@ -497,7 +512,7 @@ jobs:
 
   # A verzióellenőrzés forrása (include/version_check.hpp): a motor és az appok ebből látják a legújabb kiadást
   versions-json:
-    needs: windows-installer
+    needs: github-release
     if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.version != '')
     runs-on: ubuntu-24.04
     steps:
@@ -519,7 +534,7 @@ jobs:
   # Settings → Secrets and variables → Actions → COPR_WEBHOOK_URL
   # (COPR: Settings → Integrations → Custom webhook, a végére a csomag neve: .../aqulify/).
   copr-rebuild:
-    needs: windows-installer
+    needs: github-release
     if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.version != '')
     runs-on: ubuntu-24.04
     steps:
