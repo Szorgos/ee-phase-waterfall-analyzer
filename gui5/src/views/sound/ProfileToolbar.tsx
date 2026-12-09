@@ -3,6 +3,7 @@ import { Popover } from "@base-ui/react/popover";
 import {
   Activity,
   Download,
+  Gauge,
   MoreHorizontal,
   Pencil,
   Save,
@@ -188,7 +189,7 @@ export function ProfileToolbar() {
           <span className="hidden xl:inline">{t("eq.importBtn")}</span>
         </button>
 
-        {/* Színpad nézetváltó: Görbe + élő spektrum | 3D vízesés */}
+        {/* Színpad nézetváltó: Görbe + élő spektrum | 3D vízesés | Analóg */}
         <div className="aq-seg ms-auto" role="group" aria-label={t("ui5.stageCurve")}>
           <button
             type="button"
@@ -207,6 +208,15 @@ export function ProfileToolbar() {
           >
             <Waves size={13} aria-hidden="true" />
             <span>{t("ui5.stageWaterfall")}</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={stageMode === "analog"}
+            onClick={() => setStageMode("analog")}
+            data-testid="btn-stage-analog"
+          >
+            <Gauge size={13} aria-hidden="true" />
+            <span>{t("analog.tab")}</span>
           </button>
         </div>
 
