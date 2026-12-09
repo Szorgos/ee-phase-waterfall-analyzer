@@ -133,7 +133,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     `Mélyvágás: 30 Hz (motor: ${st.monoBass && st.monoBass.subsonicHz})`
   );
 
-  // 6b. Mono: javasolt beállítás (Bakelit: 25 Hz vágás, 100 %, mono 150 Hz-ig); a gomb aktív lesz
+  // 6b. Mono: javasolt beállítás (Bakelit: 100 %, mono 150 Hz-ig); a gomb aktív lesz, a mélyvágás (30 Hz) marad
   await page.click('[data-testid="btn-mono-preset-vinyl"]');
   await wait(450);
   st = engine();
@@ -141,7 +141,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const vinylPressed = await page.getAttribute('[data-testid="btn-mono-preset-vinyl"]', "aria-pressed");
   const musicPressed = await page.getAttribute('[data-testid="btn-mono-preset-music"]', "aria-pressed");
   check(
-    mb.subsonicHz === 25 && mb.amount === 100 && mb.freqHz === 150 && vinylPressed === "true" && musicPressed === "false",
+    mb.subsonicHz === 30 && mb.amount === 100 && mb.freqHz === 150 && vinylPressed === "true" && musicPressed === "false",
     `Mono javasolt beállítás: Bakelit (motor: ${mb.subsonicHz} Hz / ${mb.amount} % / ${mb.freqHz} Hz, gomb: ${vinylPressed})`
   );
 
