@@ -93,14 +93,16 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE=windows/toolchain-llvm-mingw.cmake -DLLVM_MINGW_ROOT="$LLVM_MINGW_ROOT" \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DAQULIFY_FFTW_SOURCE_DIR="$FFTW_DIR" -DAQULIFY_RNNOISE_MODEL_DIR="$RNNOISE_DIR"
-          cmake --build build -j"$(nproc)" --target test_ringbuffer test_core test_dsp test_matrix test_multiout test_keepawake test_dsd test_player test_upsample test_hires test_hires_b test_src_ref test_hid_paritas test_watchdog test_report_sender test_mic_basic test_asio test_winout test_headless_pairing test_linux_pairing test_bt_bluez test_mpris_control test_log_debounce test_radio test_upnp test_streamers
+          cmake --build build -j"$(nproc)" --target test_ringbuffer test_core test_dsp test_matrix test_multiout test_keepawake test_dsd test_player test_upsample test_hires test_hires_b test_src_ref test_hid_paritas test_watchdog test_report_sender test_mic_basic test_asio test_winout test_headless_pairing test_linux_pairing test_bt_bluez test_mpris_control test_log_debounce test_radio test_upnp test_upnp_cp test_streamers
           ccache -s
 
       - name: Tesztek futtatása (Windows)
         shell: bash
+        env:
+          AQ_CP_REQUIRE_SELF: "1"   # test_upnp_cp: az önvezérlésnek (a gép magáncímén) futnia kell
         run: |
           fail=0
-          for t in test_ringbuffer test_core test_dsp test_matrix test_multiout test_keepawake test_dsd test_player test_upsample test_hires test_hires_b test_src_ref test_hid_paritas test_watchdog test_report_sender test_mic_basic test_asio test_winout test_headless_pairing test_linux_pairing test_bt_bluez test_mpris_control test_log_debounce test_radio test_upnp test_streamers; do
+          for t in test_ringbuffer test_core test_dsp test_matrix test_multiout test_keepawake test_dsd test_player test_upsample test_hires test_hires_b test_src_ref test_hid_paritas test_watchdog test_report_sender test_mic_basic test_asio test_winout test_headless_pairing test_linux_pairing test_bt_bluez test_mpris_control test_log_debounce test_radio test_upnp test_upnp_cp test_streamers; do
             echo "::group::$t"
             if ./build/$t.exe; then echo "$t: OK"; else echo "::error::$t sikertelen"; fail=1; fi
             echo "::endgroup::"

@@ -116,21 +116,18 @@ inline std::string checkLocation(const std::string& location, uint32_t srcIp, ra
     return "";
 }
 
-/**
- * HTTP-válasz bontása (a teljes, kapcsolatzárásig olvasott bájtsor). "" rendben (body: a törzs), különben:
- * "head" (nincs / túl nagy fejléc), "redirect" (3xx), "status" (nem 200), "size" (a törzs nagyobb maxBody-nál),
- * "short" (a Content-Length-nél rövidebb), "chunk" (hibás darabolás).
- */
-inline std::string parseHttpResponse(const std::string& raw, size_t maxBody, std::string& body) {
-    size_t headEnd = raw.find("\r\n\r\n");
-    size_t sep = 4;
-    if (headEnd == std::string::npos) { headEnd = raw.find("\n\n"); sep = 2; }
-    if (headEnd == std::string::npos || headEnd > kMaxHttpHead) return "head";
-    radio::HttpHead h;
-    if (!radio::parseHttpHead(raw.substr(0, headEnd + sep), h)) return "head";
-    if (h.status >= 300 && h.status < 400) return "redirect";
-    if (h.status != 200) return "status";
-    const std::string rest = raw.substr(headEnd + sep);
+namespace http_detail {
+/** A fejléc vége (a záró üres sor utáni első bájt); npos: nincs, vagy hosszabb kMaxHttpHead-nél. */
+inline size_t headEnd(const std::string& raw, size_t& sep) {
+    size_t e = raw.find("\r\n\r\n");
+    sep = 4;
+    if (e == std::string::npos) { e = raw.find("\n\n"); sep = 2; }
+    if (e == std::string::npos || e > kMaxHttpHead) return std::string::npos;
+    return e;
+}
+
+/** A törzs a fejléc szerint (darabolás, Content-Length vagy a kapcsolat zárásáig). "", "size", "short", "chunk", "head". */
+inline std::string decodeBody(const std::string& rest, const radio::HttpHead& h, size_t maxBody, std::string& body) {
     std::string te = h.get("transfer-encoding");
     for (char& c : te) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (te.find("chunked") != std::string::npos) {
@@ -178,16 +175,73 @@ inline std::string parseHttpResponse(const std::string& raw, size_t maxBody, std
     body = rest;
     return "";
 }
+} // namespace http_detail
 
 /**
- * Egyetlen HTTP/1.1 kérés egy IPv4-címre (Connection: close), a teljes időkorláttal és mérethatárral. Átirányítást
- * nem követ. "" rendben, különben a hiba kódja ("socket", "connect", "send", "timeout", "size" és a
- * parseHttpResponse kódjai).
+ * HTTP-válasz bontása (a teljes, kapcsolatzárásig olvasott bájtsor). "" rendben (body: a törzs), különben:
+ * "head" (nincs / túl nagy fejléc), "redirect" (3xx), "status" (nem 200), "size" (a törzs nagyobb maxBody-nál),
+ * "short" (a Content-Length-nél rövidebb), "chunk" (hibás darabolás).
  */
-inline std::string httpRequest(uint32_t ip, uint16_t port, const std::string& method, const std::string& target,
-                               const std::string& reqBody, const std::string& contentType, size_t maxBody, int timeoutMs,
-                               std::string& outBody) {
+inline std::string parseHttpResponse(const std::string& raw, size_t maxBody, std::string& body) {
+    size_t sep = 0;
+    const size_t he = http_detail::headEnd(raw, sep);
+    if (he == std::string::npos) return "head";
+    radio::HttpHead h;
+    if (!radio::parseHttpHead(raw.substr(0, he + sep), h)) return "head";
+    if (h.status >= 300 && h.status < 400) return "redirect";
+    if (h.status != 200) return "status";
+    return http_detail::decodeBody(raw.substr(he + sep), h, maxBody, body);
+}
+
+/** Egy teljes HTTP-válasz (bármely állapotkóddal): a vezérlőpontnak a SOAP-hiba (500) és a GENA-fejlécek kellenek. */
+struct HttpMessage {
+    radio::HttpHead head;   // head.status: az állapotkód; head.get("sid") stb. (kisbetűs kulcs)
+    std::string body;
+};
+
+/**
+ * HTTP-válasz bontása állapotszűrés nélkül. "" rendben, különben "head", "size", "short", "chunk". A 3xx-nél a törzs
+ * nem érdekes (átirányítást nem követünk), ott csak a fejléc kerül vissza.
+ */
+inline std::string parseHttpMessage(const std::string& raw, size_t maxBody, HttpMessage& out) {
+    size_t sep = 0;
+    const size_t he = http_detail::headEnd(raw, sep);
+    if (he == std::string::npos) return "head";
+    HttpMessage m;
+    if (!radio::parseHttpHead(raw.substr(0, he + sep), m.head)) return "head";
+    if (!(m.head.status >= 300 && m.head.status < 400)) {
+        const std::string e = http_detail::decodeBody(raw.substr(he + sep), m.head, maxBody, m.body);
+        if (!e.empty()) return e;
+    }
+    out = std::move(m);
+    return "";
+}
+
+/** Fejlécnév vagy -érték biztonságos-e (nincs benne sortörés vagy más vezérlőkarakter: fejléc-befecskendezés ellen). */
+inline bool safeHeaderText(const std::string& s) {
+    for (char c : s) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (u < 0x20 || u == 0x7F) return false;
+    }
+    return true;
+}
+
+namespace http_detail {
+/**
+ * Egyetlen HTTP/1.1 kérés egy IPv4-címre (Connection: close), a teljes időkorláttal; a válasz nyers bájtjai a
+ * kapcsolat zárásáig (vagy a Content-Length szerinti végéig). Átirányítást nem követ. "" rendben, különben "target",
+ * "header", "socket", "connect", "send", "timeout", "size", "cancel".
+ */
+inline std::string exchangeRaw(uint32_t ip, uint16_t port, const std::string& method, const std::string& target,
+                               const std::vector<std::pair<std::string, std::string>>& headers, const std::string& reqBody,
+                               size_t maxBody, int timeoutMs, std::string& raw, const std::atomic<bool>* cancel = nullptr) {
     using Clock = std::chrono::steady_clock;
+    if (method.empty() || target.empty() || target[0] != '/' || target.size() > radio::kMaxUrlLength ||
+        target.find(' ') != std::string::npos || !safeHeaderText(method) || !safeHeaderText(target))
+        return "target";
+    for (const auto& h : headers)
+        if (h.first.empty() || !safeHeaderText(h.first) || !safeHeaderText(h.second) || h.first.find(':') != std::string::npos)
+            return "header";
     const auto deadline = Clock::now() + std::chrono::milliseconds(timeoutMs);
     auto left = [&]() -> int {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
@@ -224,9 +278,9 @@ inline std::string httpRequest(uint32_t ip, uint16_t port, const std::string& me
         }
     }
     std::string req = method + " " + target + " HTTP/1.1\r\nHost: " + upnp::v4Text(ip) + ":" + std::to_string(port) +
-                      "\r\nUser-Agent: " + upnp::ssdp::serverHeader() + "\r\nAccept: */*\r\nConnection: close\r\n";
-    if (!reqBody.empty() || method == "POST")
-        req += "Content-Type: " + contentType + "\r\nContent-Length: " + std::to_string(reqBody.size()) + "\r\n";
+                      "\r\nUser-Agent: " + upnp::ssdp::serverHeader() + "\r\nConnection: close\r\n";
+    for (const auto& h : headers) req += h.first + ": " + h.second + "\r\n";
+    if (!reqBody.empty() || method == "POST") req += "Content-Length: " + std::to_string(reqBody.size()) + "\r\n";
     req += "\r\n" + reqBody;
     size_t off = 0;
     while (off < req.size()) {
@@ -249,10 +303,11 @@ inline std::string httpRequest(uint32_t ip, uint16_t port, const std::string& me
     }
     // olvasás a kapcsolat zárásáig; a fejléc + a törzs + a darabolás többlete fölött megszakítjuk
     const size_t cap = kMaxHttpHead + maxBody + maxBody / 8 + 1024;
-    std::string raw;
+    raw.clear();
     char buf[4096];
     bool closed = false;
     while (left() > 0) {
+        if (cancel && cancel->load()) { net::closeSocket(s); return "cancel"; }
         if (!upnp::waitReadable(s, std::min(left(), 100))) continue;
         const long long n = net::recvSome(s, buf, sizeof(buf));
         if (n == 0) { closed = true; break; }
@@ -280,8 +335,47 @@ inline std::string httpRequest(uint32_t ip, uint16_t port, const std::string& me
     }
     net::closeSocket(s);
     if (!closed) return "timeout";
+    return "";
+}
+} // namespace http_detail
+
+/**
+ * Egyetlen HTTP/1.1 kérés egy IPv4-címre (Connection: close), a teljes időkorláttal és mérethatárral. Átirányítást
+ * nem követ. "" rendben, különben a hiba kódja ("socket", "connect", "send", "timeout", "size" és a
+ * parseHttpResponse kódjai).
+ */
+inline std::string httpRequest(uint32_t ip, uint16_t port, const std::string& method, const std::string& target,
+                               const std::string& reqBody, const std::string& contentType, size_t maxBody, int timeoutMs,
+                               std::string& outBody) {
+    std::vector<std::pair<std::string, std::string>> hs = { { "Accept", "*/*" } };
+    if (!reqBody.empty() || method == "POST") hs.emplace_back("Content-Type", contentType);
+    std::string raw;
+    const std::string e = http_detail::exchangeRaw(ip, port, method, target, hs, reqBody, maxBody, timeoutMs, raw);
+    if (!e.empty()) return e;
     return parseHttpResponse(raw, maxBody, outBody);
 }
+
+/**
+ * Egy HTTP/1.1 kérés tetszőleges fejlécekkel (pl. SOAPACTION, CALLBACK, SID), a válasz bármely állapotkóddal
+ * (out.head.status). A fejlécnevekben és -értékekben vezérlőkarakter nem lehet ("header"). Átirányítást nem követ.
+ * "" rendben, különben a hiba kódja ("target", "header", "socket", "connect", "send", "timeout", "size", "cancel" és
+ * a parseHttpMessage kódjai).
+ */
+inline std::string httpExchange(uint32_t ip, uint16_t port, const std::string& method, const std::string& target,
+                                const std::vector<std::pair<std::string, std::string>>& headers, const std::string& reqBody,
+                                size_t maxBody, int timeoutMs, HttpMessage& out, const std::atomic<bool>* cancel = nullptr) {
+    std::string raw;
+    const std::string e = http_detail::exchangeRaw(ip, port, method, target, headers, reqBody, maxBody, timeoutMs, raw, cancel);
+    if (!e.empty()) return e;
+    return parseHttpMessage(raw, maxBody, out);
+}
+
+/** Egy szolgáltatás a leírás serviceList-jéből (UDA 1.1, 2.3), a címek még feloldás nélkül. */
+struct ServiceEntry {
+    std::string serviceType, serviceId;
+    std::string scpdUrl, controlUrl, eventSubUrl;   // a leírás szövege (relatív vagy abszolút); a feloldás és a címszabály: upnp_control.hpp
+    std::string deviceType, udn;                    // az eszköz (gyökér vagy beágyazott), amelyhez tartozik
+};
 
 /** A leíró-XML-ből továbbadott adatok (sorozatszám, MAC és más mező nélkül). */
 struct DeviceDescription {
@@ -289,6 +383,8 @@ struct DeviceDescription {
     std::vector<std::string> udns;           // a gyökér- és a beágyazott eszközök UDN-jei ("uuid:…"), az első a gyökéré
     std::vector<std::string> deviceTypes;    // a gyökér- és a beágyazott eszközök típusai
     std::vector<std::string> serviceTypes;   // az összes serviceList/service/serviceType
+    std::vector<ServiceEntry> services;      // a szolgáltatások címekkel (legfeljebb 64), a vezérlőpontnak
+    std::string urlBase;                     // a régi (UDA 1.0) URLBase, ha van; a címszabály erre is vonatkozik
 };
 
 namespace detail {
@@ -298,11 +394,27 @@ inline void collectDevice(const upnp::XmlNode& dev, DeviceDescription& d, int de
         const std::string t = radio::cleanText(upnp::trim(s), 256);
         if (!t.empty() && v.size() < 64 && std::find(v.begin(), v.end(), t) == v.end()) v.push_back(t);
     };
+    // a címek szövege változatlanul: a hibás alakot (vezérlőkarakter, túl hosszú, más séma) a feloldás utasítja el
+    auto url = [](const std::string& s) { return upnp::trim(s); };
     add(d.udns, dev.childText("UDN"));
     add(d.deviceTypes, dev.childText("deviceType"));
+    const std::string devType = radio::cleanText(upnp::trim(dev.childText("deviceType")), 256);
+    const std::string devUdn = radio::cleanText(upnp::trim(dev.childText("UDN")), 256);
     if (const upnp::XmlNode* sl = dev.child("serviceList"))
-        for (const auto& sv : sl->children)
-            if (sv.name == "service") add(d.serviceTypes, sv.childText("serviceType"));
+        for (const auto& sv : sl->children) {
+            if (sv.name != "service") continue;
+            add(d.serviceTypes, sv.childText("serviceType"));
+            if (d.services.size() >= 64) continue;
+            ServiceEntry e;
+            e.serviceType = radio::cleanText(upnp::trim(sv.childText("serviceType")), 256);
+            e.serviceId = radio::cleanText(upnp::trim(sv.childText("serviceId")), 256);
+            e.scpdUrl = url(sv.childText("SCPDURL"));
+            e.controlUrl = url(sv.childText("controlURL"));
+            e.eventSubUrl = url(sv.childText("eventSubURL"));
+            e.deviceType = devType;
+            e.udn = devUdn;
+            if (!e.serviceType.empty()) d.services.push_back(std::move(e));
+        }
     if (const upnp::XmlNode* dl = dev.child("deviceList"))
         for (const auto& c : dl->children)
             if (c.name == "device") collectDevice(c, d, depth + 1);
@@ -320,6 +432,7 @@ inline bool parseDescription(const std::string& xmlText, DeviceDescription& out)
     d.friendlyName = radio::cleanText(upnp::trim(dev->childText("friendlyName")), kMaxTextBytes);
     d.manufacturer = radio::cleanText(upnp::trim(dev->childText("manufacturer")), kMaxTextBytes);
     d.modelName = radio::cleanText(upnp::trim(dev->childText("modelName")), kMaxTextBytes);
+    d.urlBase = upnp::trim(root.childText("URLBase"));   // a hibás alakot a feloldás utasítja el (a leírás legfeljebb 64 KiB)
     detail::collectDevice(*dev, d, 0);
     out = std::move(d);
     return true;

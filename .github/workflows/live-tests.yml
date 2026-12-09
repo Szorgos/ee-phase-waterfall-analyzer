@@ -68,7 +68,7 @@ jobs:
           cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DBUILD_PIPEWIRE_PLUGIN=ON -DBUILD_LINUX_GUI=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DAQULIFY_RNNOISE_MODEL_DIR="$RUNNER_TEMP/rnnoise-model"
-          cmake --build build -j"$(nproc)" --target aqulify-engine test_alsa test_room test_mic_live test_measure_live test_pw_reconnect test_pw_live_upsample test_linux_default_sink test_linux_lock test_headless_pairing test_linux_pairing test_bt_bluez test_mpris_control test_log_debounce test_silence_watchdog test_radio test_net_receiver test_upnp test_streamers test_folder_collect
+          cmake --build build -j"$(nproc)" --target aqulify-engine test_alsa test_room test_mic_live test_measure_live test_pw_reconnect test_pw_live_upsample test_linux_default_sink test_linux_lock test_headless_pairing test_linux_pairing test_bt_bluez test_mpris_control test_log_debounce test_silence_watchdog test_radio test_net_receiver test_upnp test_upnp_cp test_streamers test_folder_collect
           ccache -s
 
       - name: Napló-hiszterézis egységteszt
@@ -83,6 +83,10 @@ jobs:
         run: ./build/test_net_receiver
       - name: UPnP / DLNA renderer (SOAP, DIDL, címszabály, SSDP; letöltés és HTTP a gép magáncímén)
         run: ./build/test_upnp
+      - name: UPnP-vezérlőpont (SOAP-kliens, GENA-feliratkozó, címszabály; önvezérlés a saját renderer ellen)
+        env:
+          AQ_CP_REQUIRE_SELF: "1"
+        run: ./build/test_upnp_cp
       - name: Streamer-felderítés (SSDP, mDNS, LMS, leírások, összevonás; ál-eszközök a gép magáncímén)
         run: ./build/test_streamers
 
