@@ -284,8 +284,6 @@ export interface EngineStatusMessage {
   buffer_size?: number;
   cpu_load?: number;
   gr?: number;
-  peak_l?: number;
-  peak_r?: number;
   bypass?: boolean;
   dspActive?: boolean;
   active_sink?: string;
@@ -409,7 +407,17 @@ export interface SpectrumMessage {
   f0?: number;
   levels?: number[];
   phase?: number[];
+  /** A két csatorna közös csúcsa, dBFS (alsó határ -90). */
   peak?: number;
+  /**
+   * Csatornánkénti szint (Analóg fül, VU-mérő), dBFS, alsó határ -120 (csend; soha nem -inf).
+   * rms_*: a legutóbbi spektrumüzenet óta beérkezett minták RMS-e; peak_*: ugyanaz az ablak, mint a `peak`-é.
+   * Régebbi motor nem küldi: hiányzó mező = nincs adat.
+   */
+  rms_l?: number;
+  rms_r?: number;
+  peak_l?: number;
+  peak_r?: number;
   gr?: number;
   bh?: number;
   [key: string]: unknown;

@@ -3273,6 +3273,16 @@ private:
         }
         s += "],\"peak\":";
         appendFloat(s, a.peakDb(), 1);
+        // Csatornánkénti szint (VU-mérő), dBFS, alsó határ -120 (SpectrumAnalyzer::kLevelFloorDb). Ugyanaz a jel,
+        // mint a "peak"-é (a kijelzési lehallgatópont); az rms a legutóbbi spektrumüzenet óta beérkezett mintákból.
+        s += ",\"rms_l\":";
+        appendFloat(s, a.channelRmsDb(0), 2);
+        s += ",\"rms_r\":";
+        appendFloat(s, a.channelRmsDb(1), 2);
+        s += ",\"peak_l\":";
+        appendFloat(s, a.channelPeakDb(0), 2);
+        s += ",\"peak_r\":";
+        appendFloat(s, a.channelPeakDb(1), 2);
         if (cb_.gainReduction) {
             s += ",\"gr\":";
             appendFloat(s, cb_.gainReduction(), 2);

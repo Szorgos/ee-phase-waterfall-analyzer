@@ -3,6 +3,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import type { ViewSlots } from "@/types/layout";
+import { AnalogStage } from "./sound/AnalogStage";
 import { DspChainInspector } from "./sound/DspChainInspector";
 import { EqHeaderControls } from "./sound/EqHeaderControls";
 import { EqInspectorPanel } from "./sound/EqInspectorPanel";
@@ -35,6 +36,10 @@ function SoundStage() {
   // R5: egyszerre kizárólag egy színpadvászon mountolódik és rajzol
   if (stageMode === "waterfall") {
     return <WaterfallCanvas />;
+  }
+
+  if (stageMode === "analog") {
+    return <AnalogStage />;
   }
 
   if (selectedModule === "eq") {

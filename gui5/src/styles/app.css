@@ -3,6 +3,7 @@
 @import "./fonts.css";
 @import "./tokens.css";
 @import "./support.css";
+@import "./analog.css";
 
 /* Tailwind v4 téma-leképezés a DESIGN.md 10. pontja szerint */
 @theme {

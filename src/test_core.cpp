@@ -66,6 +66,57 @@ static void pushMono(SpectrumAnalyzer& an, size_t frames, Gen gen) {
     }
 }
 
+/** Analóg fül (VU-mérő): csatornánkénti RMS és csúcs. Bal: -12 dBFS, jobb: -24 dBFS csúcsú 1 kHz-es szinusz. */
+static void testSpectrumChannelLevels() {
+    std::printf("[1b] Csatornánkénti szint (rms_l/rms_r/peak_l/peak_r)\n");
+    const double aL = std::pow(10.0, -12.0 / 20.0), aR = std::pow(10.0, -24.0 / 20.0);
+    const double rmsOff = 20.0 * std::log10(std::sqrt(0.5));   // szinusz: RMS = csúcs - 3,01 dB
+    for (const double sr : { 48000.0, 384000.0 }) {
+        SpectrumAnalyzer an(4096, 160);
+        an.setSampleRate(sr);
+        const size_t total = static_cast<size_t>(sr / 10.0);   // 100 ms = 100 teljes periódus
+        std::vector<float> lr(1024 * 2);
+        for (size_t done = 0; done < total;) {
+            const size_t n = std::min<size_t>(1024, total - done);
+            for (size_t i = 0; i < n; ++i) {
+                const double s = std::sin(2.0 * kPi * 1000.0 * static_cast<double>(done + i) / sr);
+                lr[2 * i] = static_cast<float>(aL * s);
+                lr[2 * i + 1] = static_cast<float>(aR * s);
+            }
+            an.push(lr.data(), n);
+            done += n;
+        }
+        an.compute(sr);
+        const float pl = an.channelPeakDb(0), pr = an.channelPeakDb(1), rl = an.channelRmsDb(0), rr = an.channelRmsDb(1);
+        CHECK(std::abs(pl + 12.0) < 0.1 && std::abs(pr + 24.0) < 0.1,
+              "%.0f Hz: peak_l %.2f (várt -12), peak_r %.2f (várt -24) dBFS", sr, pl, pr);
+        CHECK(std::abs(rl - (-12.0 + rmsOff)) < 0.1 && std::abs(rr - (-24.0 + rmsOff)) < 0.1,
+              "%.0f Hz: rms_l %.2f (várt %.2f), rms_r %.2f (várt %.2f) dBFS", sr, rl, -12.0 + rmsOff, rr, -24.0 + rmsOff);
+        CHECK(std::abs(std::max(pl, pr) - an.peakDb()) < 0.1,
+              "%.0f Hz: a közös peak (%.2f) változatlanul a két csatorna nagyobbika", sr, an.peakDb());
+
+        // Csend: a csúszó ablak és az RMS is kiürül; a közös peak a régi -90-es alsó határon marad
+        std::fill(lr.begin(), lr.end(), 0.0f);
+        for (size_t done = 0; done < total; done += 1024) an.push(lr.data(), std::min<size_t>(1024, total - done));
+        an.compute(sr);
+        CHECK(an.channelPeakDb(0) == SpectrumAnalyzer::kLevelFloorDb && an.channelPeakDb(1) == SpectrumAnalyzer::kLevelFloorDb &&
+                  an.channelRmsDb(0) == SpectrumAnalyzer::kLevelFloorDb && an.channelRmsDb(1) == SpectrumAnalyzer::kLevelFloorDb &&
+                  an.peakDb() == -90.0f,
+              "%.0f Hz: csendnél mind a négy mező %.0f dBFS (véges szám, nem -inf), a peak -90", sr,
+              static_cast<double>(SpectrumAnalyzer::kLevelFloorDb));
+    }
+    // Új minta nélküli compute(): az RMS nem ugrik csendre (nincs új adat, az előző érték marad)
+    SpectrumAnalyzer an(4096, 160);
+    std::vector<float> lr(480 * 2);
+    for (size_t i = 0; i < 480; ++i) lr[2 * i] = lr[2 * i + 1] = static_cast<float>(0.5 * std::sin(2.0 * kPi * 1000.0 * i / 48000.0));
+    an.push(lr.data(), 480);
+    an.compute(48000.0);
+    const float first = an.channelRmsDb(0);
+    an.compute(48000.0);
+    CHECK(std::abs(first - an.channelRmsDb(0)) < 1e-6f && std::abs(first + 9.03f) < 0.1f,
+          "új minta nélkül az RMS marad (%.2f dBFS, várt -9,03)", first);
+}
+
 static void testSpectrum() {
     std::printf("[1] FFT spektrum\n");
     const double sr = 48000.0;
@@ -2912,6 +2963,101 @@ static void testVisualSourceDsd() {
           "egyébként: a motor lehallgatópontja");
 }
 
+/** A valódi híd spektrumüzenete: bal -12, jobb -24 dBFS csúcsú szinusz → rms_l/rms_r/peak_l/peak_r a várt értékek. */
+static void testBridgeSpectrumChannels() {
+    std::printf("[1c] A híd spektrumüzenetében a csatornánkénti szint (élő WebSocket)\n");
+    const double aL = std::pow(10.0, -12.0 / 20.0), aR = std::pow(10.0, -24.0 / 20.0);
+    std::atomic<bool> silent{ false };
+    double phase = 0.0;
+    bool give = false;
+    BridgeCallbacks cb;
+    cb.pullAudio = [&](float* lr, size_t maxFrames) -> size_t {
+        give = !give;   // minden második hívás üres: egy körben egy adag
+        if (!give) return 0;
+        const size_t n = std::min<size_t>(maxFrames, 480);
+        for (size_t i = 0; i < n; ++i) {
+            const double s = silent.load() ? 0.0 : std::sin(phase);
+            lr[2 * i] = static_cast<float>(aL * s);
+            lr[2 * i + 1] = static_cast<float>(aR * s);
+            phase += 2.0 * kPi * 1000.0 / 48000.0;
+        }
+        return n;
+    };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [] { return transparentParams(); };
+    cb.setParams = [](const ParamData&) {};
+    cb.loadRemote = [] { return std::string("{\"enabled\":false,\"port\":28933,\"bluetooth\":false,\"devices\":[]}"); };
+    cb.saveRemote = [](const std::string&) { return true; };
+    WebSocketBridge bridge(28932);
+    const bool started = bridge.start(cb);
+    CHECK(started, "a híd elindul (127.0.0.1:28932)");
+    if (!started) return;
+    net::socket_t s = wsConnectLive(28932, "/", nullptr, 3000);
+    CHECK(s != net::kInvalidSocket, "a felület csatlakozik");
+    if (s != net::kInvalidSocket) {
+        // Az utolsó a megadott idő alatt beérkezett spektrumüzenetek közül (a puffer a hívások között megmarad,
+        // így félbevágott keret nem vész el)
+#ifdef _WIN32
+        DWORD tv = 100;
+#else
+        timeval tv{ 0, 100000 };
+#endif
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+        std::string buf;
+        auto lastSpectrum = [&](int ms) {
+            std::string last;
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            while (std::chrono::steady_clock::now() < end) {
+                char tmp[8192];
+                const int r = static_cast<int>(::recv(s, tmp, sizeof(tmp), 0));
+                if (r > 0) buf.append(tmp, static_cast<size_t>(r));
+                while (buf.size() >= 2) {
+                    const int op = static_cast<unsigned char>(buf[0]) & 0x0F;
+                    size_t len = static_cast<unsigned char>(buf[1]) & 0x7F, off = 2;
+                    if (len == 126) {
+                        if (buf.size() < 4) break;
+                        len = (static_cast<unsigned char>(buf[2]) << 8) | static_cast<unsigned char>(buf[3]);
+                        off = 4;
+                    } else if (len == 127) {
+                        if (buf.size() < 10) break;
+                        len = 0;
+                        for (int i = 2; i < 10; ++i) len = (len << 8) | static_cast<unsigned char>(buf[i]);
+                        off = 10;
+                    }
+                    if (buf.size() < off + len) break;
+                    std::string payload = buf.substr(off, len);
+                    buf.erase(0, off + len);
+                    if (op == 1 && payload.find("\"type\":\"spectrum\"") != std::string::npos) last = std::move(payload);
+                }
+                if (r == 0) break;
+            }
+            return last;
+        };
+        auto num = [](const json::Value& v, const char* k) { return v.get(k) ? v.get(k)->numberOr(1e9) : 1e9; };
+        const std::string msg = lastSpectrum(600);
+        json::Value v;
+        const bool ok = !msg.empty() && json::parse(msg, v);
+        CHECK(ok && msg.find("\"levels\":[") != std::string::npos && msg.find("\"phase\":[") != std::string::npos,
+              "spektrumüzenet érkezett, a régi mezők (levels, phase, peak) megvannak");
+        if (ok) {
+            const double rl = num(v, "rms_l"), rr = num(v, "rms_r"), pl = num(v, "peak_l"), pr = num(v, "peak_r"), pk = num(v, "peak");
+            CHECK(std::abs(pl + 12.0) < 0.1 && std::abs(pr + 24.0) < 0.1, "peak_l %.2f (várt -12), peak_r %.2f (várt -24)", pl, pr);
+            CHECK(std::abs(rl + 15.01) < 0.1 && std::abs(rr + 27.01) < 0.1, "rms_l %.2f (várt -15,01), rms_r %.2f (várt -27,01)", rl, rr);
+            CHECK(std::abs(pk + 12.0) < 0.15, "a közös peak (%.1f) változatlanul a nagyobbik csatorna csúcsa", pk);
+        }
+        // Csend (a forrás nullát ad): a mezők az alsó határra esnek, véges számként
+        silent = true;
+        const std::string q = lastSpectrum(600);
+        json::Value qv;
+        const bool qok = !q.empty() && json::parse(q, qv);
+        CHECK(qok && num(qv, "rms_l") == -120.0 && num(qv, "rms_r") == -120.0 && num(qv, "peak_l") == -120.0 &&
+                  num(qv, "peak_r") == -120.0,
+              "digitális csendnél a négy mező -120 dBFS (érvényes JSON-szám)");
+        net::closeSocket(s);
+    }
+    bridge.stop();
+}
+
 static void testBridgeEndlessAudio() {
     std::printf("[25] Mindig adatot adó hangforrás mellett is válaszol a híd, és gyorsan leáll\n");
     // Őrszem: ha a híd beragad, a teszt ne fusson örökké (a beragadt szálat leállítani nem lehet, ezért kilépés)
@@ -3202,6 +3348,8 @@ int main() {
     std::printf(" Aqulify magteszt (Windows/Linux közös kód)\n");
     std::printf("========================================================\n");
     testSpectrum();
+    testSpectrumChannelLevels();
+    testBridgeSpectrumChannels();
     testParamFile();
     testSeqlock();
     testTapRing();

@@ -43,10 +43,19 @@ import type {
 } from "@/ws/protocol";
 import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
 import { useSystemStore } from "@/store/systemStore";
+import {
+  loadAnalogMachine,
+  loadAnalogStyles,
+  saveAnalogMachine,
+  saveAnalogStyles,
+  type AnalogMachine,
+  type AnalogStyle,
+  type AnalogStyleMap,
+} from "@/analog/analogSettings";
 
 export const EQ_BAND_UNDO_TOAST_TAG = "eq-band-undo";
 
-export type StageMode = "curve" | "waterfall";
+export type StageMode = "curve" | "waterfall" | "analog";
 export type WfCameraView = "iso" | "side" | "top";
 
 export const EQ_BAND_PALETTE = [
@@ -268,6 +277,9 @@ export interface DspState {
   wfCamera: WfCameraView;
   wfKeystone: number;
   wfFade: number;
+  // Analóg fül (mentett): a választott gép és gépenként a stílus
+  analogMachine: AnalogMachine;
+  analogStyles: AnalogStyleMap;
 
   // Bejövő üzenetek feldolgozása
   ingestServerMessage: (msg: ServerMessage) => void;
@@ -302,6 +314,8 @@ export interface DspState {
       >
     >
   ) => void;
+  setAnalogMachine: (machine: AnalogMachine) => void;
+  setAnalogStyle: (machine: AnalogMachine, style: AnalogStyle) => void;
 
   // DSP parancsok (WS küldéssel)
   setModuleEnabled: (mod: ChainModuleId, enabled: boolean) => void;
@@ -594,6 +608,8 @@ export const useDspStore = create<DspState>((set, get) => ({
   wfCamera: "iso",
   wfKeystone: readNumStorage("aqulify_wf_keystone", 0, -6, 12),
   wfFade: readNumStorage("aqulify_wf_fade", 100, 0, 100),
+  analogMachine: loadAnalogMachine(),
+  analogStyles: loadAnalogStyles(),
 
   ingestServerMessage: (msg) => {
     if (msg.type === "state") {
@@ -870,6 +886,16 @@ export const useDspStore = create<DspState>((set, get) => ({
     if (patch.wfKeystone !== undefined) writeStorage("aqulify_wf_keystone", String(patch.wfKeystone));
     if (patch.wfFade !== undefined) writeStorage("aqulify_wf_fade", String(patch.wfFade));
     set(patch);
+  },
+
+  setAnalogMachine: (machine) => {
+    saveAnalogMachine(machine);
+    set({ analogMachine: machine });
+  },
+  setAnalogStyle: (machine, style) => {
+    const next = { ...get().analogStyles, [machine]: style };
+    saveAnalogStyles(next);
+    set({ analogStyles: next });
   },
 
   setModuleEnabled: (mod, enabled) => {
