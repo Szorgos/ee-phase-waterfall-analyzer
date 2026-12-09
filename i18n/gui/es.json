@@ -820,6 +820,8 @@
   "skip.includeEscape": "Ruta de Include no permitida (sale del directorio): {path}",
   "skip.fileNotFound": "Archivo no encontrado: {path}",
   "skip.copyMix": "Mezcla de canales no soportada (solo intercambio): {line}",
+  "skip.passSlope": "unsupported slope: {db} dB/oct (high-pass and low-pass: 12, 24, 36 or 48 only)",
+  "skip.passSlopeQ": "a {db} dB/oct filter with a custom Q is not supported (Butterworth only, Q 0.707)",
   "room.wizardBtn": "Corrección de sala",
   "room.wizardTitle": "Corrección acústica",
   "room.step1Title": "1. Micrófono y calibración",

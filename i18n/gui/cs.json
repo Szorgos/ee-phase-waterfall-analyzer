@@ -820,6 +820,8 @@
   "skip.includeEscape": "Zakázaná cesta Include (opuštění adresáře): {path}",
   "skip.fileNotFound": "Soubor nebyl nalezen: {path}",
   "skip.copyMix": "Mixování kanálů není podporováno (pouze prohození): {line}",
+  "skip.passSlope": "unsupported slope: {db} dB/oct (high-pass and low-pass: 12, 24, 36 or 48 only)",
+  "skip.passSlopeQ": "a {db} dB/oct filter with a custom Q is not supported (Butterworth only, Q 0.707)",
   "room.wizardBtn": "Room Correction",
   "room.wizardTitle": "Korekce místnosti",
   "room.step1Title": "1. Microphone & Calibration",

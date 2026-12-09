@@ -77,6 +77,31 @@ def run_tests():
     assert_approx(p4.bands_l[2].freq, 80.0, 0.1, "04 LS 80")
     assert_approx(p4.bands_l[3].freq, 6000.0, 1.0, "04 HS 6k")
     assert_approx(p4.bands_l[4].freq, 30.0, 0.1, "04 HP 30")
+    # „HP 24 dB”: APO (6) módban a slope a motorban hatástalan, ezért BWC (2), slope 1, q 0 (ugyanaz, mint a JS-ben)
+    assert_eq((p4.bands_l[4].mode, p4.bands_l[4].slope, p4.bands_l[4].q), (2, 1, 0.0), "04 HP 24 dB: BWC, slope 1, q 0")
+    assert_eq((p4.bands_l[0].mode, p4.bands_l[0].slope), (6, 0), "04 HP meredekség nélkül: APO, slope 0")
+
+    # 4b. HP/LP meredekség: 12 → APO, 24/36/48 → BWC; 18 és más érték megnevezve kimarad
+    print("Teszt 4b: HP/LP meredekség")
+    import tempfile
+    for line, want, f1, f2, db in (("Filter: ON HP 24 dB Fc 100 Hz", (2, 1), 25, 12.5, 24),
+                                   ("Filter: ON LP 24 dB Fc 500 Hz", (2, 1), 2000, 4000, 24),
+                                   ("Filter: ON HP 48 dB Fc 100 Hz", (2, 3), 50, 25, 48),
+                                   ("Filter: ON HP 12 dB Fc 100 Hz", (6, 0), 25, 12.5, 12)):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as tf:
+            tf.write(line + "\n")
+        p = parse_apo_file(tf.name)
+        os.unlink(tf.name)
+        assert_eq(len(p.bands_l), 1, f"{line}: betöltve")
+        b = p.bands_l[0]
+        assert_eq((b.mode, b.slope), want, f"{line}: mód és slope")
+        assert_approx(abs(b.eval_gain_db(f2) - b.eval_gain_db(f1)), db, 0.5, f"{line}: {db} dB/okt")
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as tf:
+        tf.write("Filter: ON HP 18 dB Fc 100 Hz\n")
+    p = parse_apo_file(tf.name)
+    os.unlink(tf.name)
+    assert_eq(len(p.bands_l), 0, "HP 18 dB: nem töltődik be")
+    assert_eq(any("Nem támogatott meredekség" in s[1] for s in p.skipped), True, "HP 18 dB: megnevezve kimarad")
 
     # 5. 05-grafikus.txt + Sávcsökkentő
     print("Teszt 5: 05-grafikus.txt + Sávcsökkentő")

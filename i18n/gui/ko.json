@@ -820,6 +820,8 @@
   "skip.includeEscape": "금지된 Include 경로 (디렉터리 벗어남): {path}",
   "skip.fileNotFound": "파일을 찾을 수 없습니다: {path}",
   "skip.copyMix": "채널 믹싱은 지원되지 않습니다 (교체만 가능): {line}",
+  "skip.passSlope": "unsupported slope: {db} dB/oct (high-pass and low-pass: 12, 24, 36 or 48 only)",
+  "skip.passSlopeQ": "a {db} dB/oct filter with a custom Q is not supported (Butterworth only, Q 0.707)",
   "room.wizardBtn": "룸 코렉션",
   "room.wizardTitle": "룸 음향 보정",
   "room.step1Title": "1. 마이크 및 캘리브레이션",

@@ -28,6 +28,22 @@
     "BP": 9, "BANDPASS": 9
   };
 
+  // A motor sávmódjai (ee_dsp_lsp.cpp, EFM_*): 2 = BWC_BT (Butterworth-kaszkád), 6 = APO_DR (egyetlen biquad).
+  const MODE_BWC_BT = 2;
+  const MODE_APO_DR = 6;
+
+  /**
+   * Felül- és aluláteresztő meredeksége (dB/okt) → a motor módja és slope-ja.
+   * APO_DR módban a slope hatástalan (egyetlen másodfokú szakasz, 12 dB/okt). BWC_BT módban a slope 0..3
+   * 2, 4, 6 vagy 8-ad rendű Butterworth-szűrőt ad (decode_filter: nSlope = 2 × (slope + 1)), azaz 12, 24, 36 vagy
+   * 48 dB/okt-ot. Páratlan rend (6, 18 dB/okt) és más érték nem állítható be: ilyenkor null.
+   */
+  function passSlopeSpec(dbVal) {
+    if (dbVal === 12) return { mode: MODE_APO_DR, slope: 0 };
+    if (dbVal === 24 || dbVal === 36 || dbVal === 48) return { mode: MODE_BWC_BT, slope: dbVal / 12 - 1 };
+    return null;
+  }
+
   class EqBand {
     constructor(type = 1, freq = 1000.0, gain = 0.0, q = 1.0, slope = 0, mode = 6, width = 4.0) {
       this.type = parseInt(type, 10);
@@ -55,26 +71,17 @@
         const den_im = w / (A * q);
         const mag2 = (num_re * num_re + num_im * num_im) / Math.max(1e-12, (den_re * den_re + den_im * den_im));
         return 10.0 * Math.log10(Math.max(1e-12, mag2));
-      } else if (this.type === 2) { // Highpass
-        const order = (this.slope === 0 && Math.abs(q - 0.707) > 0.2) ? 1 : (this.slope === 3 ? 4 : 2);
+      } else if (this.type === 2 || this.type === 4) { // Highpass / Lowpass
+        // A motor szerint: APO_DR (6) módban egyetlen másodfokú szakasz Q-val (a slope hatástalan); BWC módban
+        // (2, 3) q = 0 mellett 2 × (slope + 1)-ed rendű Butterworth. Más módot az import nem állít be.
+        const hp = this.type === 2;
+        const x = hp ? w : 1.0 / w;
         let mag2;
-        if (order === 2) {
-          mag2 = Math.pow(w, 4) / (1.0 + (1.0 / (q * q) - 2.0) * (w * w) + Math.pow(w, 4));
-        } else if (order === 4) {
-          mag2 = Math.pow(w, 8) / (1.0 + Math.pow(w, 8));
+        if ((this.mode === 2 || this.mode === 3) && this.q < 1e-6) {
+          const n2 = Math.pow(x, 4 * (Math.max(0, Math.min(3, this.slope)) + 1));
+          mag2 = n2 / (1.0 + n2);
         } else {
-          mag2 = (w * w) / (1.0 + w * w);
-        }
-        return 10.0 * Math.log10(Math.max(1e-12, mag2));
-      } else if (this.type === 4) { // Lowpass
-        const order = (this.slope === 0 && Math.abs(q - 0.707) > 0.2) ? 1 : (this.slope === 3 ? 4 : 2);
-        let mag2;
-        if (order === 2) {
-          mag2 = 1.0 / (1.0 + (1.0 / (q * q) - 2.0) * (w * w) + Math.pow(w, 4));
-        } else if (order === 4) {
-          mag2 = 1.0 / (1.0 + Math.pow(w, 8));
-        } else {
-          mag2 = 1.0 / (1.0 + w * w);
+          mag2 = Math.pow(x, 4) / (1.0 + (1.0 / (q * q) - 2.0) * (x * x) + Math.pow(x, 4));
         }
         return 10.0 * Math.log10(Math.max(1e-12, mag2));
       } else if (this.type === 3) { // Highshelf
@@ -308,20 +315,44 @@
           q = Math.sqrt(b) / (b - 1.0);
         }
 
-        // Meredekség (slope): pl. "6 dB" vagy "12 dB" vagy "24 dB"
+        // Meredekség (pl. "HP 24 dB"). Felül- és aluláteresztőnél a motor módja és slope-ja ebből jön
+        // (passSlopeSpec); amit a motor nem tud pontosan (6, 18 dB/okt…), az megnevezve kimarad, nem közelítjük.
         let slope = 0;
+        let mode = MODE_APO_DR;
         if (mFilt[4]) {
-          const mSlp = mFilt[4].match(/(\d+)/);
-          if (mSlp) {
-            const dbVal = parseInt(mSlp[1], 10);
-            if (dbVal === 6) slope = 0;
-            else if (dbVal === 12) slope = 1;
-            else if (dbVal === 18) slope = 2;
-            else if (dbVal === 24) slope = 3;
+          const dbVal = parseFloat(mFilt[4]);
+          if (typeId === 2 || typeId === 4) {
+            const spec = passSlopeSpec(dbVal);
+            if (!spec) {
+              config.skipped.push([line,
+                `Nem támogatott meredekség: ${dbVal} dB/okt (felül- és aluláteresztőnél csak 12, 24, 36 vagy 48)`,
+                "passSlope", { db: dbVal }]);
+              continue;
+            }
+            if (spec.mode === MODE_BWC_BT) {
+              // A meredekséggel megadott szűrő Butterworth. A motor BWC-szűrőjében a „q” a jóság-eltérés (0 = pontos
+              // Butterworth), ezért 0 kerül bele; más, kifejezetten megadott Q-t nem tudunk hűen átvenni.
+              const hasQ = mFilt[7] !== undefined || mFilt[8] !== undefined;
+              if (hasQ && Math.abs(q - 0.7071) > 0.01) {
+                config.skipped.push([line,
+                  `A ${dbVal} dB/okt-os szűrő egyedi Q-val nem támogatott (csak Butterworth, Q 0,707)`,
+                  "passSlopeQ", { db: dbVal }]);
+                continue;
+              }
+              q = 0.0;
+            }
+            slope = spec.slope;
+            mode = spec.mode;
+          } else {
+            // Polcszűrők: APO_DR módban a slope hatástalan; a korábbi leképezés változatlan.
+            const dbInt = Math.round(dbVal);
+            if (dbInt === 12) slope = 1;
+            else if (dbInt === 18) slope = 2;
+            else if (dbInt === 24) slope = 3;
           }
         }
 
-        const band = new EqBand(typeId, freq, gain, q, slope);
+        const band = new EqBand(typeId, freq, gain, q, slope, mode);
 
         if (curChannels.includes("L")) config.bandsL.push(band);
         if (curChannels.includes("R")) config.bandsR.push(band);

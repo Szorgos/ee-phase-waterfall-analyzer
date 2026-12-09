@@ -81,6 +81,57 @@ assertApprox(p4.bandsL[1].freq, 18000.0, 1.0, "04 LP 18k");
 assertApprox(p4.bandsL[2].freq, 80.0, 0.1, "04 LS 80");
 assertApprox(p4.bandsL[3].freq, 6000.0, 1.0, "04 HS 6k");
 assertApprox(p4.bandsL[4].freq, 30.0, 0.1, "04 HP 30");
+// „HP 24 dB”: a motorban APO (6) módban a slope hatástalan (12 dB/okt), ezért BWC (2) mód, slope 1, q 0 (Butterworth).
+// Korábban mode 6 + slope 3 lett belőle: az 12 dB/okt-val szólt, miközben az előnézet 24-et rajzolt.
+assertEq(p4.bandsL[4].mode, 2, "04 HP 24 dB: BWC (BT) mód");
+assertEq(p4.bandsL[4].slope, 1, "04 HP 24 dB: slope 1 (2 kaszkád = 4. rend)");
+assertEq(p4.bandsL[4].q, 0, "04 HP 24 dB: q 0 (pontos Butterworth)");
+assertEq(p4.bandsL[0].mode, 6, "04 HP meredekség nélkül: APO (DR) marad");
+assertEq(p4.bandsL[0].slope, 0, "04 HP meredekség nélkül: slope 0");
+
+// 4b. Felül- és aluláteresztő meredeksége (dB/okt) → a motor módja és slope-ja; a nem támogatott kimarad, kóddal
+console.log("Teszt 4b: HP/LP meredekség");
+/** A parser saját görbéjéből mért meredekség (dB/okt) f1 és f2 = f1/2 (HP) vagy 2·f1 (LP) között. */
+function slopeOf(band, f1, f2) {
+  return Math.abs(band.evalGainDb(f2) - band.evalGainDb(f1));
+}
+const slopeCases = [
+  { line: "Filter: ON HP 24 dB Fc 100 Hz", type: 2, mode: 2, slope: 1, f1: 25, f2: 12.5, db: 24 },
+  { line: "Filter: ON LP 24 dB Fc 500 Hz", type: 4, mode: 2, slope: 1, f1: 2000, f2: 4000, db: 24 },
+  { line: "Filter: ON HP 36 dB Fc 100 Hz", type: 2, mode: 2, slope: 2, f1: 50, f2: 25, db: 36 },
+  { line: "Filter: ON HP 48 dB Fc 100 Hz", type: 2, mode: 2, slope: 3, f1: 50, f2: 25, db: 48 },
+  { line: "Filter: ON HP 12 dB Fc 100 Hz", type: 2, mode: 6, slope: 0, f1: 25, f2: 12.5, db: 12 },
+  { line: "Filter: ON LP 24dB Fc 500 Hz Q 0.707", type: 4, mode: 2, slope: 1, f1: 2000, f2: 4000, db: 24 },
+];
+for (const c of slopeCases) {
+  const p = parseApoText(c.line);
+  assertEq(p.bandsL.length, 1, `${c.line}: betöltve`);
+  assertEq(p.skipped.length, 0, `${c.line}: nincs kihagyás`);
+  const b = p.bandsL[0];
+  assertEq(b.type, c.type, `${c.line}: típus`);
+  assertEq(b.mode, c.mode, `${c.line}: mód`);
+  assertEq(b.slope, c.slope, `${c.line}: slope`);
+  assertApprox(slopeOf(b, c.f1, c.f2), c.db, 0.5, `${c.line}: a parser görbéje ${c.db} dB/okt`);
+}
+for (const line of ["Filter: ON HP 18 dB Fc 100 Hz", "Filter: ON LP 6 dB Fc 5000 Hz", "Filter: ON HP 30 dB Fc 80 Hz"]) {
+  const p = parseApoText(line);
+  assertEq(p.bandsL.length, 0, `${line}: nem töltődik be (csendes közelítés tilos)`);
+  assertEq(p.skipped.length, 1, `${line}: megnevezve kimarad`);
+  assertEq(p.skipped[0][2], "passSlope", `${line}: fordítható kód (skip.passSlope)`);
+  assertEq(p.skipped[0][1].includes("Nem támogatott meredekség"), true, `${line}: olvasható ok`);
+}
+{
+  const p = parseApoText("Filter: ON HP 24 dB Fc 100 Hz Q 2.0");
+  assertEq(p.bandsL.length, 0, "HP 24 dB egyedi Q-val: nem töltődik be");
+  assertEq(p.skipped[0][2], "passSlopeQ", "HP 24 dB egyedi Q-val: kód skip.passSlopeQ");
+  assertEq(p.skipped[0][3].db, 24, "HP 24 dB egyedi Q-val: a meredekség a paraméterben");
+}
+{
+  // A polcok meredeksége nem változott (APO módban a slope a motorban hatástalan)
+  const p = parseApoText("Filter: ON LS 12dB Fc 80 Hz Gain 3.0 dB");
+  assertEq(p.bandsL[0].mode, 6, "LS 12dB: APO (DR) marad");
+  assertEq(p.skipped.length, 0, "LS 12dB: nincs kihagyás");
+}
 
 // 5. 05-grafikus.txt + Sávcsökkentő
 console.log("Teszt 5: 05-grafikus.txt + Sávcsökkentő");

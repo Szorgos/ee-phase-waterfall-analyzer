@@ -820,6 +820,8 @@
   "skip.includeEscape": "Tiltott Include elérési út (kilép a könyvtárból): {path}",
   "skip.fileNotFound": "A fájl nem található: {path}",
   "skip.copyMix": "Csatornakeverés nem támogatott (csak felcserélés): {line}",
+  "skip.passSlope": "nem támogatott meredekség: {db} dB/okt (felül- és aluláteresztőnél csak 12, 24, 36 vagy 48)",
+  "skip.passSlopeQ": "a {db} dB/okt-os szűrő egyedi Q-val nem támogatott (csak Butterworth, Q 0,707)",
   "room.wizardBtn": "Szobakorrekció",
   "room.wizardTitle": "Szobakorrekció",
   "room.step1Title": "1. Mikrofon és kalibráció",

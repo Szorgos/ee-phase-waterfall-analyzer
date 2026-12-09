@@ -820,6 +820,8 @@
   "skip.includeEscape": "禁止された Include パス（ディレクトリ外への参照）: {path}",
   "skip.fileNotFound": "ファイルが見つかりません: {path}",
   "skip.copyMix": "チャンネル混合は未対応です（入れ替えのみ可）: {line}",
+  "skip.passSlope": "unsupported slope: {db} dB/oct (high-pass and low-pass: 12, 24, 36 or 48 only)",
+  "skip.passSlopeQ": "a {db} dB/oct filter with a custom Q is not supported (Butterworth only, Q 0.707)",
   "room.wizardBtn": "ルーム補正",
   "room.wizardTitle": "ルーム音響補正",
   "room.step1Title": "1. マイクとキャリブレーション",

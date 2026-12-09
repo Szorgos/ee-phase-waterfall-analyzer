@@ -27,6 +27,7 @@ import {
   importBaseName,
   importSingleIrPreset,
   parseImportText,
+  skippedReasonText,
   type NormalizedImportResult,
 } from "@/dsp/importApply";
 import { translate } from "@/i18n";
@@ -66,6 +67,11 @@ export function ImportAutoEqDialog() {
 
   const open = activeModal === "importAutoEq";
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  // Kihagyott sorok rövid jelzése (a régi felület fmt.skipped szövege): darabszám + az első ok
+  const skippedNote = (p: NormalizedImportResult): string =>
+    p.skipped.length > 0
+      ? t("fmt.skipped", { n: p.skipped.length, reason: skippedReasonText(p.skipped[0]!, t) })
+      : "";
 
   const [tab, setTab] = useState<"online" | "manual">("online");
   const [parserApi, setParserApi] = useState<AqulifyImportApi | null>(null);
@@ -179,9 +185,10 @@ export function ImportAutoEqDialog() {
         presetName,
       });
       if (res.ok) {
-        const msg = `${presetName} · Preamp ${res.finalPreamp.toFixed(1)} dB`;
+        const note = skippedNote(parsed);
+        const msg = `${presetName} · Preamp ${res.finalPreamp.toFixed(1)} dB${note}`;
         setOnlineFeedback({ ok: true, text: msg });
-        showToast(msg, "ok");
+        showToast(msg, note ? "warn" : "ok");
       }
     } catch (e) {
       const err = e instanceof Error ? e.message : "?";
@@ -260,7 +267,7 @@ export function ImportAutoEqDialog() {
       fileCache: fileCacheRef.current,
     });
     if (!res.ok) {
-      setManualFeedback({ ok: false, text: t("imp.noParam") });
+      setManualFeedback({ ok: false, text: t("imp.noParam") + skippedNote(parsed) });
       return;
     }
     if (res.missingConvFiles.length > 0) {
@@ -270,9 +277,10 @@ export function ImportAutoEqDialog() {
       });
       return;
     }
-    const msg = `${res.savedPresetName} · Preamp ${res.finalPreamp.toFixed(1)} dB`;
+    const note = skippedNote(parsed);
+    const msg = `${res.savedPresetName} · Preamp ${res.finalPreamp.toFixed(1)} dB${note}`;
     setManualFeedback({ ok: true, text: msg });
-    showToast(msg, "ok");
+    showToast(msg, note ? "warn" : "ok");
   };
 
   const handleApplyBatch = async () => {
@@ -704,6 +712,7 @@ export function ImportAutoEqDialog() {
                         {detected.delayLMs > 0 || detected.delayRMs > 0
                           ? ` · Delay ${detected.delayLMs}/${detected.delayRMs} ms`
                           : ""}
+                        {skippedNote(detected)}
                       </span>
                     )}
                   </div>

@@ -79,7 +79,8 @@ function buildBiquad(band: EqBandPayload, sr: number): BiquadCoeffs | null {
   const A = Math.pow(10, band.gain / 40);
   const alpha = sw / (2 * q);
   const sA = 2 * Math.sqrt(A) * alpha;
-  const repeat = Math.max(1, Math.min(4, (band.slope ?? 0) + 1));
+  // APO (DR) módban a motor egyetlen szakaszt számol, a slope ott hatástalan (ee_dsp_lsp.cpp, calc_apo_filter)
+  const repeat = band.mode === 6 ? 1 : Math.max(1, Math.min(4, (band.slope ?? 0) + 1));
 
   switch (band.type) {
     case 1: // Bell
@@ -170,9 +171,43 @@ function buildBiquad(band: EqBandPayload, sr: number): BiquadCoeffs | null {
   }
 }
 
+/**
+ * BWC módú (2, 3) felül- és aluláteresztő: a motorhoz hasonlóan 2 × (slope + 1)-ed rendű Butterworth-kaszkád
+ * (LSP calc_bwc_filter; a q itt a jóság-eltérés, 0 = pontos Butterworth). Szakaszonként egy RBJ biquad a
+ * megfelelő sarokfrekvenciával és Q-val.
+ */
+function buildBwcPass(band: EqBandPayload, sr: number): BiquadCoeffs[] {
+  const order = 2 * (Math.max(0, Math.min(3, band.slope ?? 0)) + 1);
+  const k = 1 / (1 + Math.max(0, band.q || 0));
+  const out: BiquadCoeffs[] = [];
+  for (let j = 0; j < order; j += 2) {
+    const th = (((j + 1) * Math.PI) / 2) / order;
+    const ts = Math.sin(th);
+    const tc = Math.cos(th);
+    const kf = ts * ts + k * k * tc * tc;
+    const sec = buildBiquad(
+      {
+        ...band,
+        mode: 6,
+        slope: 0,
+        gain: 0,
+        freq: band.type === 2 ? band.freq / Math.sqrt(kf) : band.freq * Math.sqrt(kf),
+        q: Math.sqrt(kf) / (2 * k * tc),
+      },
+      sr
+    );
+    if (sec) out.push(sec);
+  }
+  return out;
+}
+
 export function compileBands(bands: readonly EqBandPayload[], sr = 48000): BiquadCoeffs[] {
   const out: BiquadCoeffs[] = [];
   for (const b of bands) {
+    if ((b.type === 2 || b.type === 4) && (b.mode === 2 || b.mode === 3)) {
+      out.push(...buildBwcPass(b, sr));
+      continue;
+    }
     const c = buildBiquad(b, sr);
     if (c) out.push(c);
   }

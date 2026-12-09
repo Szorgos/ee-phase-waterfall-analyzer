@@ -26,7 +26,11 @@ export interface SharedParsedConfig {
   convR: string | null;
   /** GraphicEQ pontok `[frekvencia Hz, erősítés dB]` párokként (import_parser.js: `config.points.push([f, g])`) */
   points: Array<[number, number]>;
-  skipped: Array<{ code: string; line?: number; detail?: string }>;
+  /**
+   * Kihagyott sorok (import_parser.js: `[sor, magyar ok, kód?, paraméterek?]`). Ha van kód, a felület a
+   * `skip.<kód>` fordítást mutatja, különben a magyar okot.
+   */
+  skipped: Array<[string, string, string?, Record<string, string | number>?]>;
   format?: string;
 }
 

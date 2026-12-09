@@ -26,6 +26,22 @@ APO_TYPES = {
     "BP": 9, "BANDPASS": 9
 }
 
+# A motor sávmódjai (ee_dsp_lsp.cpp, EFM_*): 2 = BWC_BT (Butterworth-kaszkád), 6 = APO_DR (egyetlen biquad)
+MODE_BWC_BT = 2
+MODE_APO_DR = 6
+
+
+def pass_slope_spec(db_val):
+    """Felül- és aluláteresztő meredeksége (dB/okt) → (mód, slope), vagy None, ha a motor nem tudja pontosan.
+
+    APO_DR módban a slope hatástalan (12 dB/okt); BWC_BT módban slope 0..3 = 12, 24, 36, 48 dB/okt.
+    """
+    if db_val == 12:
+        return (MODE_APO_DR, 0)
+    if db_val in (24, 36, 48):
+        return (MODE_BWC_BT, int(db_val // 12) - 1)
+    return None
+
 class EqBand:
     def __init__(self, type_id=1, freq=1000.0, gain=0.0, q=1.0, slope=0, mode=6, width=4.0):
         self.type = int(type_id)
@@ -62,24 +78,15 @@ class EqBand:
             den_im = w / (A * q)
             mag2 = (num_re * num_re + num_im * num_im) / max(1e-12, (den_re * den_re + den_im * den_im))
             return 10.0 * math.log10(max(1e-12, mag2))
-        elif self.type == 2: # Highpass
-            order = 1 if self.slope == 0 and abs(q - 0.707) > 0.2 else (4 if self.slope == 3 else 2)
-            # 12 dB/oct Butterworth standard: |H|^2 = w^4 / (1 + w^4)
-            if order == 2:
-                mag2 = (w ** 4) / (1.0 + (1.0 / (q * q) - 2.0) * (w ** 2) + (w ** 4))
-            elif order == 4:
-                mag2 = (w ** 8) / (1.0 + w ** 8)
+        elif self.type in (2, 4): # Highpass / Lowpass
+            # A motor szerint: APO_DR (6) módban egyetlen másodfokú szakasz Q-val (a slope hatástalan); BWC módban
+            # (2, 3) q = 0 mellett 2 × (slope + 1)-ed rendű Butterworth. Más módot az import nem állít be.
+            x = w if self.type == 2 else 1.0 / w
+            if self.mode in (2, 3) and self.q < 1e-6:
+                n2 = x ** (4 * (max(0, min(3, self.slope)) + 1))
+                mag2 = n2 / (1.0 + n2)
             else:
-                mag2 = (w ** 2) / (1.0 + w ** 2)
-            return 10.0 * math.log10(max(1e-12, mag2))
-        elif self.type == 4: # Lowpass
-            order = 1 if self.slope == 0 and abs(q - 0.707) > 0.2 else (4 if self.slope == 3 else 2)
-            if order == 2:
-                mag2 = 1.0 / (1.0 + (1.0 / (q * q) - 2.0) * (w ** 2) + (w ** 4))
-            elif order == 4:
-                mag2 = 1.0 / (1.0 + w ** 8)
-            else:
-                mag2 = 1.0 / (1.0 + w ** 2)
+                mag2 = (x ** 4) / (1.0 + (1.0 / (q * q) - 2.0) * (x ** 2) + (x ** 4))
             return 10.0 * math.log10(max(1e-12, mag2))
         elif self.type == 3: # Highshelf
             A = 10.0 ** (g / 40.0)
@@ -420,18 +427,34 @@ def parse_apo_file(file_path, base_dir=None, visited_files=None):
             if q_val is None:
                 q_val = 0.7071 # Butterworth alapértelmezés
                 
-            # Meredekség
+            # Meredekség (pl. "HP 24 dB"); ugyanaz a szabály, mint az import_parser.js-ben (passSlopeSpec)
             slope = 0
+            mode = MODE_APO_DR
             if slope_str:
                 sl_db = float(slope_str)
-                if sl_db >= 24: slope = 3 # 24 dB/oct
-                elif sl_db >= 18: slope = 2 # 18 dB/oct
-                elif sl_db >= 12: slope = 1 # 12 dB/oct
-                else: slope = 0 # 6 dB/oct
-            elif ft in ("HP", "LP", "LS", "HS"):
-                slope = 0
-                
-            band = EqBand(type_id=type_id, freq=freq, gain=gain, q=q_val, slope=slope)
+                if type_id in (2, 4):
+                    spec = pass_slope_spec(sl_db)
+                    if spec is None:
+                        cfg.skipped.append((line, f"Nem támogatott meredekség: {sl_db:g} dB/okt "
+                                                  "(felül- és aluláteresztőnél csak 12, 24, 36 vagy 48)"))
+                        continue
+                    mode, slope = spec
+                    if mode == MODE_BWC_BT:
+                        # Butterworth: a motor BWC-szűrőjében a q a jóság-eltérés, 0 = pontos Butterworth
+                        has_q = m.group(6) is not None or m.group(7) is not None
+                        if has_q and abs(q_val - 0.7071) > 0.01:
+                            cfg.skipped.append((line, f"A {sl_db:g} dB/okt-os szűrő egyedi Q-val nem támogatott "
+                                                      "(csak Butterworth, Q 0,707)"))
+                            continue
+                        q_val = 0.0
+                else:
+                    # Polcszűrők: APO_DR módban a slope hatástalan; a korábbi leképezés változatlan
+                    if sl_db >= 24: slope = 3
+                    elif sl_db >= 18: slope = 2
+                    elif sl_db >= 12: slope = 1
+                    else: slope = 0
+
+            band = EqBand(type_id=type_id, freq=freq, gain=gain, q=q_val, slope=slope, mode=mode)
             if current_channel == "L":
                 cfg.bands_l.append(band)
                 cfg.eq_split = True

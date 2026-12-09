@@ -820,6 +820,8 @@
   "skip.includeEscape": "Μη επιτρεπτή διαδρομή Include (έξοδος από τον κατάλογο): {path}",
   "skip.fileNotFound": "Το αρχείο δεν βρέθηκε: {path}",
   "skip.copyMix": "Η μίξη καναλιών δεν υποστηρίζεται (μόνο εναλλαγή): {line}",
+  "skip.passSlope": "unsupported slope: {db} dB/oct (high-pass and low-pass: 12, 24, 36 or 48 only)",
+  "skip.passSlopeQ": "a {db} dB/oct filter with a custom Q is not supported (Butterworth only, Q 0.707)",
   "room.wizardBtn": "Room Correction",
   "room.wizardTitle": "Ακουστική διόρθωση χώρου",
   "room.step1Title": "1. Microphone & Calibration",

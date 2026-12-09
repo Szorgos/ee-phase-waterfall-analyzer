@@ -162,6 +162,58 @@ static void testEqualizer() {
                   "x4", maxJump);
         }
     }
+
+    // EQ-import meredekség-táblázata (import_parser.js passSlopeSpec): a „HP/LP N dB” sorból képzett sáv a motorban
+    // valóban N dB/okt-val vág. APO (DR) módban a slope hatástalan (12 dB/okt), ezért 12 dB fölött BWC (BT) mód kell,
+    // q = 0 (pontos Butterworth), slope = N/12 - 1.
+    {
+        struct Case { const char* name; EqBandType type; EqFilterMode mode; int32_t slope; float q; float fc;
+                      float f1, f2; double want; };
+        const Case cases[] = {
+            { "HP 12 dB  -> APO, slope 0", EqBandType::HiPass, EqFilterMode::ApoDr, 0, 0.7071f, 100.0f, 25.0f, 12.5f, 12.0 },
+            { "HP 24 dB  -> BWC, slope 1", EqBandType::HiPass, EqFilterMode::BwcBt, 1, 0.0f, 100.0f, 25.0f, 12.5f, 24.0 },
+            { "HP 36 dB  -> BWC, slope 2", EqBandType::HiPass, EqFilterMode::BwcBt, 2, 0.0f, 100.0f, 50.0f, 25.0f, 36.0 },
+            { "HP 48 dB  -> BWC, slope 3", EqBandType::HiPass, EqFilterMode::BwcBt, 3, 0.0f, 100.0f, 50.0f, 25.0f, 48.0 },
+            // Aluláteresztő: a bilineáris transzformáció a Nyquisthez közel meredekít (500 Hz-nél 2–4 kHz között
+            // 24,7), ezért mélyebben mérünk
+            { "LP 24 dB  -> BWC, slope 1", EqBandType::LoPass, EqFilterMode::BwcBt, 1, 0.0f, 200.0f, 800.0f, 1600.0f, 24.0 },
+            // A régi import ezt adta a „HP 24 dB”-re: APO módban a slope 3 is csak 12 dB/okt
+            { "régi: APO, slope 3 (hatástalan)", EqBandType::HiPass, EqFilterMode::ApoDr, 3, 0.7071f, 100.0f, 25.0f, 12.5f, 12.0 },
+        };
+        for (const Case& c : cases) {
+            ParamData d = bellParams(0);
+            d.bands[0].type = static_cast<int32_t>(c.type);
+            d.bands[0].mode = static_cast<int32_t>(c.mode);
+            d.bands[0].slope = c.slope;
+            d.bands[0].q = c.q;
+            d.bands[0].freq = c.fc;
+            d.bands[0].gainDb = 0.0f;
+            float f[3] = { c.f1, c.f2, c.fc }, mag[3], ph[3];
+            ee::Equalizer::response(d, 48000, f, 3, mag, ph);
+            const double slope = std::abs(double(mag[1]) - double(mag[0]));
+            const bool bwc = c.mode == EqFilterMode::BwcBt;
+            CHECK(std::abs(slope - c.want) < 0.5 && (!bwc || std::abs(mag[2] + 3.01) < 0.2),
+                  "import %s: %.1f dB/okt (várt %.0f), a sarokfrekvencián %.2f dB", c.name, slope, c.want, mag[2]);
+        }
+        // A görbe a valódi feldolgozással egyezik (HP 24 dB, 100 Hz, 25 Hz-es szinusz)
+        ParamData d = bellParams(0);
+        d.bands[0].type = static_cast<int32_t>(EqBandType::HiPass);
+        d.bands[0].mode = static_cast<int32_t>(EqFilterMode::BwcBt);
+        d.bands[0].slope = 1;
+        d.bands[0].q = 0.0f;
+        d.bands[0].freq = 100.0f;
+        d.bands[0].gainDb = 0.0f;
+        float f[1] = { 25.0f }, mag[1], ph[1];
+        ee::Equalizer::response(d, 48000, f, 1, mag, ph);
+        ee::Equalizer eq;
+        eq.setSampleRate(48000);
+        eq.update(d);
+        std::vector<float> L = sine(25.0, 0.5, 192000, sr), R = L;
+        runBlocks([&](float* l, float* r, size_t m) { eq.process(l, r, m); }, L, R, 480);
+        const double g = 20 * std::log10(toneAmp(L, 96000, 25.0, sr) / 0.5);
+        CHECK(std::abs(g - mag[0]) < 0.5 && std::abs(g + 48.2) < 1.0,
+              "import HP 24 dB: 25 Hz-en a görbe %.1f dB, a feldolgozott jel %.1f dB (Butterworth: -48,2)", mag[0], g);
+    }
 }
 
 static void testLimiter() {

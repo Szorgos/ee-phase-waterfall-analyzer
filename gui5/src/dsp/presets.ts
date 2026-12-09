@@ -86,7 +86,10 @@ export function normBand(raw: unknown): EqBandPayload | null {
   const slope = legacy ? 0 : clampInt(b.slope ?? 0, 0, 3, 0);
   const freq = clampFinite(b.freq, 10, 24000, 1000);
   const gain = clampFinite(b.gain, -36, 36, 0);
-  const q = clampFinite(b.q, 0.05, 100, 1.0);
+  // BWC módú (2, 3) felül- és aluláteresztőnél a q a jóság-eltérés: 0 = pontos Butterworth (a meredekséggel
+  // importált szűrő ezt kapja), ezért ott a 0 is érvényes; máshol marad a 0,05-ös alsó határ.
+  const bwcPass = (type === 2 || type === 4) && (mode === 2 || mode === 3);
+  const q = clampFinite(b.q, bwcPass ? 0 : 0.05, 100, 1.0);
   const width =
     b.width === undefined || b.width === null
       ? 4.0
