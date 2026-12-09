@@ -278,13 +278,17 @@ ws.s.close()
   // --- 03: 03-azonos-bal-jobb.txt ---
   console.log("[03] 03-azonos-bal-jobb.txt");
   {
-    await importViaModal([path.join(sampleDir, "03-azonos-bal-jobb.txt")]);
+    // Az „LS 6dB” elsőfokú polc: a motor csak másodfokút tud, ezért a sor megnevezve kimarad (tulajdonosi döntés,
+    // 2026-12-09: pontosan vagy kimondva kimarad; VART-EREDMENYEK.md). A motorba csak a PK 60 Hz kerül.
+    const ui = await importViaModal([path.join(sampleDir, "03-azonos-bal-jobb.txt")]);
     const st = engineState();
     const b = st.bands || [];
-    const ok = st.eqSplit === 0 && b.length === 2 &&
-      approx(b[0].freq, 60, 0.5) && approx(b[0].gain, -6.0, 0.1) && approx(b[0].q, 4.0, 0.05) &&
-      approx(b[1].freq, 120, 0.5) && approx(b[1].gain, 2.0, 0.1);
-    check(ok, `03: motor eqSplit=${st.eqSplit}, 2 azonos sáv (60 Hz -6 dB, 120 Hz +2 dB)`);
+    const ok = st.eqSplit === 0 && b.length === 1 &&
+      approx(b[0].freq, 60, 0.5) && approx(b[0].gain, -6.0, 0.1) && approx(b[0].q, 4.0, 0.05);
+    check(ok, `03: motor eqSplit=${st.eqSplit}, ${b.length} sáv (várt: 1, PK 60 Hz -6 dB Q 4)`);
+    // A felület meg is nevezi a kihagyott sort (a sor szövege nyelvfüggetlen)
+    check(/LS 6dB/.test(ui.toast) && ui.alerts.length === 0,
+          `03: a kihagyott „LS 6dB” sor a visszajelzésben megnevezve (toast="${ui.toast.replace(/\s+/g, " ").slice(0, 160)}")`);
   }
 
   // --- 05: 05-grafikus.txt ---
