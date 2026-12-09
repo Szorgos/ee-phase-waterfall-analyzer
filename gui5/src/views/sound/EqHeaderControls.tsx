@@ -5,7 +5,7 @@ import { EQ_DECRAMP_MODES, EQ_GLOBAL_MODES } from "@/dsp/eqMath";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
-import { MaxQualityNote } from "./MaxQualityCard";
+import { QualityNote } from "./SoundQualityCard";
 
 const DB_RANGES = [1, 3, 6, 12, 18, 24, 36, 48] as const;
 
@@ -97,7 +97,7 @@ export function EqHeaderControls() {
             ))}
           </select>
         </label>
-        <MaxQualityNote id="eq" />
+        <QualityNote id="eq" />
 
         <label
           className="flex items-center gap-1.5 text-[12px] text-ink-muted"

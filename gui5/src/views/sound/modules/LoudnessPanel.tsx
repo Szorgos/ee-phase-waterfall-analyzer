@@ -7,7 +7,7 @@ import {
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
-import { MaxQualityNote } from "../MaxQualityCard";
+import { QualityNote } from "../SoundQualityCard";
 
 const LOUD_STD_KEYS = [
   "loud.stdFlat",
@@ -87,7 +87,7 @@ export function LoudnessPanel() {
           onChange={(mode) => setLoudness({ mode })}
           testId="select-loud-mode"
         />
-        <MaxQualityNote id="loudness" />
+        <QualityNote id="loudness" />
         {loud.mode === 0 && (
           <ParamSelect
             label={t("ctl.loudApprox")}

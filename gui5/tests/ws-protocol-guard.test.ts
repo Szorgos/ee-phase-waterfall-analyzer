@@ -34,6 +34,7 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "get_bt_info",
   "engine_quit",
   "discover",
+  "discover_streamers", // streamer-felderites ág
   "targets",
   "target_pair",
   "target_forget",
@@ -54,7 +55,7 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "get_eq_response",
   "set_eq_mode",
   "set_decramp",
-  "set_max_quality", // KIVEZETVE (Hangminőség M1): a motor már nem kezeli; a MaxQualityCard az M6-ban megy ki
+  "set_max_quality", // KIVEZETVE (Hangminőség M1) — a motor és a gui5 már nem használja, de a ws-protokoll.md tartalmazza
   "set_quality_tier",
   "undo_quality_tier",
   "set_live_cap_mode",
@@ -108,6 +109,10 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "measurement_recompute",
   "measurement_delete_point",
   "measurement_clear_points",
+  "measurement_ir_save", // R0 (2026-12-08)
+  "measurement_ir_get", // R0 (2026-12-08)
+  "measurement_response_get", // R0 (2026-12-08)
+  "analysis_request", // R1 (2026-12-09, room_analysis)
   "apply_measurement",
   // 2.6 Lejátszó, Zenetár, Sor, Listák, Rádió és Telefonos átvitel
   "media",

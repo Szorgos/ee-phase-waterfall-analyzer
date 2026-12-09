@@ -37,6 +37,7 @@ import type {
   MonoRuntime,
   MultiOutStatus,
   OutstageParams,
+  QualityState,
   ServerMessage,
   SinkInfo,
   StereoParams,
@@ -206,7 +207,7 @@ export interface EqDeletedBandUndo {
 
 export type RestoreDeletedBandResult = "restored" | "stale" | "full";
 
-/** A „Legjobb minőség” által felülírt modulmódok (a motor state.maxQuality.overrides nevei, ebben a sorrendben) */
+/** A „Legjobb minőség" által felülírt modulmódok (a motor state.maxQuality.overrides nevei, ebben a sorrendben) */
 export const MAX_QUALITY_OVERRIDES = ["subsonic", "mono", "eq", "loudness", "limiter", "dither"] as const;
 export type MaxQualityOverride = (typeof MAX_QUALITY_OVERRIDES)[number];
 
@@ -228,12 +229,54 @@ export function parseMaxQuality(v: unknown): MaxQualityState | null {
   };
 }
 
-/** Az EQ ténylegesen futó módja: bekapcsolt „Legjobb minőség” mellett SPM (3), mint a motor maxq::apply szabálya */
+/** state.quality beolvasása; null, ha hiányzik vagy hibás (régebbi motor, zóna-state) */
+export function parseQualityState(v: unknown): QualityState | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.tier !== "string") return null;
+  const tier = o.tier as QualityState["tier"];
+  if (tier !== "low" && tier !== "balanced" && tier !== "best" && tier !== "custom") return null;
+  const live = o.live as Record<string, unknown> | undefined;
+  const player = o.player as Record<string, unknown> | undefined;
+  if (!live || typeof live !== "object") return null;
+  if (!player || typeof player !== "object") return null;
+  const liveModes = live.modes as Record<string, unknown> | undefined;
+  const playerModes = player.modes as Record<string, unknown> | undefined;
+  const toModes = (m: Record<string, unknown> | undefined) => ({
+    eq: typeof m?.eq === "number" ? m.eq : 0,
+    loudness: typeof m?.loudness === "number" ? m.loudness : 0,
+    mono: typeof m?.mono === "number" ? m.mono : 0,
+    subsonic: typeof m?.subsonic === "number" ? m.subsonic : 0,
+    limiterOversampling: typeof m?.limiterOversampling === "number" ? m.limiterOversampling : 0,
+  });
+  return {
+    tier,
+    undo: Boolean(o.undo),
+    liveCapMs: typeof o.liveCapMs === "number" ? o.liveCapMs : 0,
+    live: {
+      ms: typeof live.ms === "number" ? live.ms : 0,
+      overrides: Array.isArray(live.overrides)
+        ? (live.overrides as unknown[]).filter((x): x is string => typeof x === "string")
+        : [],
+      modes: toModes(liveModes),
+    },
+    player: {
+      ms: typeof player.ms === "number" ? player.ms : 0,
+      ownChain: Boolean(player.ownChain),
+      modes: toModes(playerModes),
+    },
+    notImplemented: Array.isArray(o.notImplemented)
+      ? (o.notImplemented as unknown[]).filter((x): x is string => typeof x === "string")
+      : [],
+  };
+}
+
+/** Az EQ ténylegesen futó módja: bekapcsolt „Legjobb minőség" mellett SPM (3), mint a motor maxq::apply szabálya */
 export function effectiveEqMode(s: Pick<DspState, "eqMode" | "maxQuality">): number {
   return s.maxQuality?.on ? 3 : s.eqMode;
 }
 
-/** Felülírja-e a „Legjobb minőség” az adott modulmódot (a felület „felülírva” jelzéséhez) */
+/** Felülírja-e a „Legjobb minőség" az adott modulmódot (a felület „felülírva" jelzéséhez) */
 export function isMaxQualityOverride(s: Pick<DspState, "maxQuality">, id: MaxQualityOverride): boolean {
   return Boolean(s.maxQuality?.on && s.maxQuality.overrides.includes(id));
 }
@@ -255,8 +298,10 @@ export interface DspState {
   // EQ állapot
   eqMode: number; // 0:IIR, 1:FIR, 2:FFT, 3:SPM
   decramp: number; // 0..3
-  /** „Legjobb minőség” a fő láncon; null: a motor nem küldi (régebbi motor), a kapcsoló nem látszik */
+  /** „Legjobb minőség" a fő láncon; null: a motor nem küldi (régebbi motor), a kapcsoló nem látszik – KIVEZETVE M1 */
   maxQuality: MaxQualityState | null;
+  /** Hangminőség fokozat és élő út késés (M1+); null: régebbi motor vagy zóna-state */
+  quality: QualityState | null;
   preamp: number;
   preampOrigin: "clean" | "manual" | "auto" | "profile";
   eqSplit: boolean;
@@ -356,7 +401,8 @@ export interface DspState {
   setEditZone: (zone: number) => void;
   setEqMode: (mode: number) => void;
   setDecramp: (val: number) => void;
-  setMaxQuality: (on: boolean) => void;
+  setQualityTier: (tier: "low" | "balanced" | "best") => void;
+  undoQualityTier: () => void;
   setPreamp: (val: number, origin?: DspState["preampOrigin"]) => void;
   setEqSplit: (split: boolean) => void;
   updateActiveBands: (updater: (prev: EqBandPayload[]) => EqBandPayload[], immediate?: boolean) => void;
@@ -580,6 +626,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   eqMode: 0,
   decramp: 0,
   maxQuality: null,
+  quality: null,
   preamp: 0,
   preampOrigin: "clean",
   eqSplit: false,
@@ -710,8 +757,9 @@ export const useDspStore = create<DspState>((set, get) => ({
         ab: nextAb,
         eqMode: typeof m.eqMode === "number" ? m.eqMode : prev.eqMode,
         decramp: typeof m.decramp === "number" ? m.decramp : prev.decramp,
-        // A zóna-state-ben nincs maxQuality (a jelző csak a fő láncra hat): ilyenkor marad az előző
+        // A zóna-state-ben nincs maxQuality és quality (csak a fő láncra jönnek): ilyenkor marad az előző
         maxQuality: parseMaxQuality(m.maxQuality) ?? prev.maxQuality,
+        quality: parseQualityState(m.quality) ?? prev.quality,
         preamp: nextPreamp,
         preampOrigin: nextPreampOrigin,
         eqSplit,
@@ -999,14 +1047,21 @@ export const useDspStore = create<DspState>((set, get) => ({
     sendEngineMessage({ type: "get_eq_response", seq });
   },
 
-  setMaxQuality: (on) => {
-    const prev = get().maxQuality;
-    if (!prev) return;
-    const seq = nextEqSeq();
-    // A felülírt modulok listáját a motor válasza (state, sync) adja; addig a régi marad (kikapcsoláskor üres)
-    set({ maxQuality: { on, overrides: on ? prev.overrides : [] }, lastEqSeq: seq });
-    // A motor a hatásos EQ-móddal küldi vissza a görbét (eq_response, ugyanezzel a seq-kel), utána a state-et
-    sendEngineMessage({ type: "set_max_quality", val: on ? 1 : 0, seq });
+  setQualityTier: (tier) => {
+    if (!get().quality) return; // régebbi motor, nincs quality state
+    // Az új quality-t a motor state-válaszból kapjuk vissza; addig optimista frissítés a tier-re
+    set((prev) => ({
+      quality: prev.quality ? { ...prev.quality, tier, undo: true } : prev.quality,
+    }));
+    sendEngineMessage({ type: "set_quality_tier", tier });
+  },
+
+  undoQualityTier: () => {
+    if (!get().quality?.undo) return; // ha quality null vagy undo false: nem küld
+    set((prev) => ({
+      quality: prev.quality ? { ...prev.quality, undo: false } : prev.quality,
+    }));
+    sendEngineMessage({ type: "undo_quality_tier" });
   },
 
   setPreamp: (val, origin = "manual") => {

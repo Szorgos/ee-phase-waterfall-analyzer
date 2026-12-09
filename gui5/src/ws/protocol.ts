@@ -215,6 +215,33 @@ export interface IrMetadata {
   preview?: number[];
 }
 
+/** Az élő út / lejátszó futó modulmódjai (state.quality.live.modes, player.modes). */
+export interface QualityModes {
+  eq: number; // 0=IIR, 1=FIR, 2=FFT, 3=SPM
+  loudness: number;
+  mono: number; // 0=IIR, 1=FIR
+  subsonic: number; // 0=IIR, 1=FIR
+  limiterOversampling: number;
+}
+
+/** state.quality: fokozat, visszaállíthatóság, élő út és lejátszó késleltetése (Hangminőség M1). */
+export interface QualityState {
+  tier: "low" | "balanced" | "best" | "custom";
+  undo: boolean;
+  liveCapMs: number;
+  live: {
+    ms: number;
+    overrides: string[];
+    modes: QualityModes;
+  };
+  player: {
+    ms: number;
+    ownChain: boolean;
+    modes: QualityModes;
+  };
+  notImplemented: string[];
+}
+
 export interface AbState {
   eq: boolean;
   conv: boolean;
@@ -392,8 +419,10 @@ export interface EngineStateMessage {
   ab?: Partial<Record<keyof AbState, number | boolean>>;
   eqMode?: number;
   decramp?: number;
-  /** „Legjobb minőség” (csak a fő lánc state-jében; régebbi motornál hiányzik) */
+  /** „Legjobb minőség” (csak a fő lánc state-jében; régebbi motornál hiányzik) – KIVEZETVE M1-ben */
   maxQuality?: { on?: number | boolean; overrides?: string[] };
+  /** Hangminőség fokozat és élő út késés (M1+; régebbi motornál hiányzik) */
+  quality?: QualityState;
   eqSplit?: number | boolean;
   bands?: EqBandPayload[];
   bandsR?: EqBandPayload[];
@@ -793,7 +822,8 @@ export type ClientMessage =
   | { type: "get_eq_response"; seq?: number; channel?: "L" | "R" }
   | { type: "set_eq_mode"; val: number; seq?: number }
   | { type: "set_decramp"; val: number; seq?: number }
-  | { type: "set_max_quality"; val: 0 | 1; seq?: number }
+  | { type: "set_quality_tier"; tier: "low" | "balanced" | "best"; zone?: number }
+  | { type: "undo_quality_tier"; zone?: number }
   | { type: "set_eq_compare"; compare: 0 | 1 }
   | { type: "set_conv_compare"; compare: 0 | 1 }
   | { type: "set_bass_compare"; compare: 0 | 1 }
