@@ -6,7 +6,9 @@
 #include "room/room_correction.hpp"
 #include "room/measurement_manager.hpp"
 #include "room/measurement_session.hpp"
+#include "room/room_analysis.hpp"
 #include "ir_data.hpp"
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -1522,6 +1524,316 @@ static void testR0SessionKeepIrAndLimit() {
           irL.ir.size() / 48000.0);
 }
 
+// ---- R1: elemzések a mért IR-ből ----
+
+/** Exponenciálisan lecsengő fehér zaj (LCG, rögzített mag): e^(−6,908·t/T) amplitúdó a pre-edik mintától. */
+static std::vector<float> expNoiseIr(double T, double lenSec, size_t pre, double floorRms = 0.0, uint32_t seed = 99) {
+    const uint32_t sr = 48000;
+    std::vector<float> h(static_cast<size_t>(lenSec * sr), 0.0f);
+    uint32_t s = seed, s2 = seed ^ 0xA5A5A5u;
+    const double k = 6.907755 / T / sr;
+    for (size_t i = 0; i < h.size(); ++i) {
+        double v = 0.0;
+        if (i >= pre) {
+            s = s * 1664525u + 1013904223u;
+            v = (static_cast<double>(s >> 8) / 8388608.0 - 1.0) * std::sqrt(3.0) * std::exp(-k * static_cast<double>(i - pre));
+        }
+        if (floorRms > 0.0) {
+            s2 = s2 * 1664525u + 1013904223u;
+            v += (static_cast<double>(s2 >> 8) / 8388608.0 - 1.0) * std::sqrt(3.0) * floorRms;
+        }
+        h[i] = static_cast<float>(v);
+    }
+    return h;
+}
+
+static const BandAcoustics* bandAt(const AcousticsResult& a, double fc) {
+    for (const auto& b : a.bands) if (b.nominal == fc) return &b;
+    return nullptr;
+}
+
+static void testR1AcousticsKnownRt() {
+    std::printf("[17] R1 utózengés: ismert T60-ú szintetikus IR-en EDT/T20/T30 (±5 %%), C50/C80/D50/Ts az elmélethez\n");
+    const uint32_t sr = 48000;
+    // (a) Szélessávú exponenciális zaj, T = 0,5 s: az elméleti értékek (a = 13,82·t/T)
+    const double T = 0.5;
+    const auto h = expNoiseIr(T, 1.5, 480);
+    const AcousticsResult a = computeAcoustics(h, 480.0, sr, false);
+    CHECK(a.ok && a.bands.size() == 8, "oktávsávok: 63 Hz – 8 kHz (%zu)", a.bands.size());
+    const BandAcoustics& bb = a.broadband;
+    const double c80 = 10.0 * std::log10(std::exp(13.8155 * 0.08 / T) - 1.0);
+    const double c50 = 10.0 * std::log10(std::exp(13.8155 * 0.05 / T) - 1.0);
+    const double d50 = 1.0 - std::exp(-13.8155 * 0.05 / T);
+    const double ts = 1000.0 * T / 13.8155;
+    std::printf("   -> szélessáv: EDT %.3f, T20 %.3f, T30 %.3f s; C50 %.2f (%.2f), C80 %.2f (%.2f) dB, D50 %.3f (%.3f), "
+                "Ts %.1f (%.1f) ms, INR %.0f dB\n",
+                bb.edt.sec, bb.t20.sec, bb.t30.sec, bb.c50, c50, bb.c80, c80, bb.d50, d50, bb.tsMs, ts, bb.inrDb);
+    CHECK(bb.edt.status == "ok" && bb.t20.status == "ok" && bb.t30.status == "ok", "szélessáv: mindhárom érvényes");
+    CHECK(std::fabs(bb.edt.sec / T - 1.0) < 0.05 && std::fabs(bb.t20.sec / T - 1.0) < 0.05 &&
+              std::fabs(bb.t30.sec / T - 1.0) < 0.05,
+          "szélessáv: EDT %.3f, T20 %.3f, T30 %.3f (várt %.3f ±5 %%)", bb.edt.sec, bb.t20.sec, bb.t30.sec, T);
+    CHECK(std::fabs(bb.c80 - c80) < 0.5 && std::fabs(bb.c50 - c50) < 0.5, "C50/C80 az elméleti értéken ±0,5 dB");
+    CHECK(std::fabs(bb.d50 - d50) < 0.02 && std::fabs(bb.tsMs - ts) < 2.0, "D50 ±0,02, Ts ±2 ms");
+    CHECK(bb.t20.xi < 10.0 && bb.t20.r < -0.99 && bb.hasCurvature && std::fabs(bb.curvaturePct) < 5.0,
+          "egyenes lecsengés: ξ %.2f ‰, r %.4f, görbület %.1f %%", bb.t20.xi, bb.t20.r, bb.curvaturePct);
+    CHECK(std::fabs(a.onsetMs) < 0.2, "a közvetlen hang érkezése a csúcsnál (%.3f ms)", a.onsetMs);
+
+    // (b) Sávonként más T60 (125 Hz: 0,8 s; 1 kHz: 0,5 s; 4 kHz: 0,35 s), determinisztikusan: közvetlen hang +
+    //     sávközepi „módusok” (exponenciálisan lecsengő szinuszok). A sáv energiája így pontosan e^(−13,8·t/T)
+    //     szerint esik (zajnál egyetlen realizáció maga is eltér a névlegestől, lásd (c)).
+    const struct { double fc, T; } want[] = { { 125, 0.8 }, { 1000, 0.5 }, { 4000, 0.35 } };
+    std::vector<float> ir(static_cast<size_t>(1.6 * sr), 0.0f);
+    ir[480] = 1.0f;
+    for (const auto& w : want)
+        for (size_t i = 480; i < ir.size(); ++i) {
+            const double t = (i - 480.0) / sr;
+            ir[i] += static_cast<float>(0.2 * std::sin(2.0 * M_PI * w.fc * t) * std::exp(-6.907755 * t / w.T));
+        }
+    const AcousticsResult oct = computeAcoustics(ir, 480.0, sr, false);
+    const AcousticsResult thd = computeAcoustics(ir, 480.0, sr, true);
+    CHECK(oct.ok && thd.ok && thd.bands.size() == 24, "harmadoktáv: 50 Hz – 10 kHz (%zu)", thd.bands.size());
+    for (const auto& w : want) {
+        const BandAcoustics* o = bandAt(oct, w.fc);
+        const BandAcoustics* t = bandAt(thd, w.fc);
+        CHECK(o && t, "a %.0f Hz-es sáv megvan", w.fc);
+        std::printf("   -> %5.0f Hz: oktáv EDT %.3f, T20 %.3f, T30 %.3f; harmadoktáv T20 %.3f, T30 %.3f (várt %.2f), "
+                    "INR %.0f dB\n", w.fc, o->edt.sec, o->t20.sec, o->t30.sec, t->t20.sec, t->t30.sec, w.T, o->inrDb);
+        CHECK(o->t20.status == "ok" && o->t30.status == "ok" && std::fabs(o->t20.sec / w.T - 1.0) < 0.05 &&
+                  std::fabs(o->t30.sec / w.T - 1.0) < 0.05,
+              "oktáv %.0f Hz: T20 %.3f, T30 %.3f (várt %.2f ±5 %%)", w.fc, o->t20.sec, o->t30.sec, w.T);
+        CHECK(t->t20.status == "ok" && t->t30.status == "ok" && std::fabs(t->t20.sec / w.T - 1.0) < 0.05 &&
+                  std::fabs(t->t30.sec / w.T - 1.0) < 0.05,
+              "harmadoktáv %.0f Hz: T20 %.3f, T30 %.3f (várt %.2f ±5 %%)", w.fc, t->t20.sec, t->t30.sec, w.T);
+        CHECK(!o->filterLimited, "%.0f Hz: B·T ≥ 16, a szűrő nem korlátoz", w.fc);
+    }
+
+    // (c) A szimulátor zajos zengő farka (sávszűrt, e^(−6,91·t/T) burkolójú zaj). Egyetlen zajrealizáció lecsengése
+    //     maga is ingadozik, annál jobban, minél kisebb a sávszélesség és a T szorzata: a szimulátor 125 Hz-es farka
+    //     (≈ 0,64 oktáv) szűrés nélkül elemezve is ≈ 0,70 s-ot ad 0,8 helyett. Ezért a sávszűrt eredményt ugyanennek a
+    //     realizációnak a szűretlen (szélessávú) elemzéséhez mérjük (±5 %), a névlegeshez csak lazán (±20 %).
+    std::vector<float> in(481, 0.0f);
+    in[480] = 1.0f;
+    for (const auto& w : want) {
+        SyntheticRoom room;
+        room.delayMs = 0.0f;
+        room.noiseLevel = 0.0f;
+        room.acousticFilters.clear();
+        room.reverbBands = { { static_cast<float>(w.fc), static_cast<float>(w.T), 0.0f } };
+        const auto rir = room.simulateResponse(in, sr);
+        std::vector<double> tailOnly(rir.begin(), rir.end());
+        tailOnly[480] = 0.0;   // a közvetlen hang nélkül: a farok saját lecsengése
+        const BandAcoustics truth = analyzeDecay(tailOnly, 480, sr);
+        const BandAcoustics* o = bandAt(computeAcoustics(rir, 480.0, sr, false), w.fc);
+        CHECK(truth.t20.status == "ok" && truth.t30.status == "ok" && o && o->t20.status == "ok" && o->t30.status == "ok",
+              "zajos farok %.0f Hz: érvényes", w.fc);
+        std::printf("   -> zajos farok %5.0f Hz: sávszűrve T20 %.3f, T30 %.3f; a realizáció saját lecsengése T20 %.3f, "
+                    "T30 %.3f (névleges %.2f)\n", w.fc, o->t20.sec, o->t30.sec, truth.t20.sec, truth.t30.sec, w.T);
+        CHECK(std::fabs(o->t20.sec / truth.t20.sec - 1.0) < 0.05 && std::fabs(o->t30.sec / truth.t30.sec - 1.0) < 0.05,
+              "zajos farok %.0f Hz: a sávszűrt érték a realizációéhoz ±5 %%", w.fc);
+        CHECK(std::fabs(o->t20.sec / w.T - 1.0) < 0.20 && std::fabs(o->t30.sec / w.T - 1.0) < 0.20,
+              "zajos farok %.0f Hz: a névlegeshez ±20 %%", w.fc);
+    }
+    SyntheticRoom room;
+    room.delayMs = 0.0f;
+    room.noiseLevel = 0.0f;
+    room.acousticFilters.clear();
+    // A szűrő saját lecsengése: harmadoktávban 50 Hz-en egy rövid (0,15 s) zengés B·T < 16 → jelzés
+    SyntheticRoom shortRoom = room;
+    shortRoom.reverbBands = { { 50.0f, 0.15f, 0.0f } };
+    const AcousticsResult sh = computeAcoustics(shortRoom.simulateResponse(in, sr), 480.0, sr, true);
+    const BandAcoustics* b50 = bandAt(sh, 50);
+    CHECK(b50 && b50->filterLimited, "50 Hz harmadoktáv, T ≈ 0,15 s: filter_limited jelzés (B·T = %.1f)",
+          b50 ? b50->bandwidthHz * b50->t20.sec : 0.0);
+}
+
+static void testR1NoiseFloorValidity() {
+    std::printf("[18] R1 zajpadló: −40 dB-es zajnál a T30 „nem megbízható” (null), a T20-ra szám jön\n");
+    const uint32_t sr = 48000;
+    const double T = 0.5;
+    const auto h = expNoiseIr(T, 1.5, 480, 0.01);   // a zaj energiája −40 dB a lecsengés kezdetéhez képest
+    const AcousticsResult a = computeAcoustics(h, 480.0, sr, false);
+    const BandAcoustics& bb = a.broadband;
+    std::printf("   -> INR %.1f dB, csonkítás %.0f ms; T20 %s %.3f s, T30 %s, EDT %s %.3f s\n", bb.inrDb, bb.crossMs,
+                bb.t20.status.c_str(), bb.t20.sec, bb.t30.status.c_str(), bb.edt.status.c_str(), bb.edt.sec);
+    CHECK(bb.lundebyOk && bb.inrDb > 37.0 && bb.inrDb < 43.0, "INR ≈ 40 dB: %.1f", bb.inrDb);
+    CHECK(bb.t30.status == "low_inr", "T30: low_inr (%s)", bb.t30.status.c_str());
+    CHECK(bb.t20.status == "ok" && std::fabs(bb.t20.sec / T - 1.0) < 0.05, "T20 a zaj ellenére ±5 %%-on belül: %.3f",
+          bb.t20.sec);
+    // A csonkítási pont ott, ahol a lecsengés eléri a zajt: 40 dB / (60 dB / 0,5 s) ≈ 333 ms
+    CHECK(std::fabs(bb.crossMs - 333.0) < 60.0, "csonkítási pont %.0f ms (várt ≈ 333)", bb.crossMs);
+    // A JSON-ban a T30 értéke null, az állapota low_inr
+    AnalysisRequest rq;
+    rq.kind = "acoustics";
+    const std::string j = analysisResultJson(rq, 7, "left", "r1", h, 480.0, sr);
+    CHECK(j.find("\"t30\":{\"status\":\"low_inr\",\"s\":null") != std::string::npos, "JSON: t30 null, low_inr");
+    CHECK(j.find("\"t20\":{\"status\":\"ok\",\"s\":0.") != std::string::npos && j.find("\"req\":\"r1\"") != std::string::npos &&
+              j.find("\"bands\":\"octave\"") != std::string::npos && j.find("\"point_id\":7") != std::string::npos,
+          "JSON: t20 szám, req, bands, point_id");
+    // Zajmentes, csak zaj: nincs lecsengés → no_decay, a paraméterek null-ok (nincs kitalált szám)
+    std::vector<float> flat(48000);
+    uint32_t s = 5;
+    for (auto& v : flat) { s = s * 1664525u + 1013904223u; v = static_cast<float>(s >> 8) / 8388608.0f - 1.0f; }
+    const BandAcoustics nz = computeAcoustics(flat, 0.0, sr, false).broadband;
+    CHECK(nz.t20.status != "ok" && nz.t30.status != "ok", "csak zaj: T20 %s, T30 %s", nz.t20.status.c_str(),
+          nz.t30.status.c_str());
+}
+
+static void testR1Etc() {
+    std::printf("[19] R1 ETC: két ismert késésű visszaverődés csúcsa ±0,1 ms-on belül, a szintjük a csúcshoz képest\n");
+    const uint32_t sr = 48000;
+    SyntheticRoom room;
+    room.delayMs = 0.0f;
+    room.noiseLevel = 0.0f;
+    room.acousticFilters.clear();
+    room.reflections = { { 4.0f, 0.5f }, { 7.3f, 0.3f } };   // 7,3 ms = 350,4 minta → kerekítve 350 (7,2917 ms)
+    std::vector<float> in(1001, 0.0f);
+    in[1000] = 1.0f;
+    const auto ir = room.simulateResponse(in, sr);
+    const EtcView e = computeEtc(ir, 1000.0, sr, 5.0, 300.0, 3000);
+    CHECK(e.curve.ok && e.curve.v.size() <= 3000 && std::fabs(e.curve.t0Ms + 5.0) < 1e-9, "ETC görbe: %zu pont, t0 %.3f ms",
+          e.curve.v.size(), e.curve.t0Ms);
+    auto findPeak = [&](double t) -> const EtcPeak* {
+        for (const auto& p : e.peaks) if (std::fabs(p.tMs - t) < 0.1) return &p;
+        return nullptr;
+    };
+    const EtcPeak* p0 = findPeak(0.0);
+    const EtcPeak* p1 = findPeak(4.0);
+    const EtcPeak* p2 = findPeak(350.0 / 48.0);
+    for (const auto& p : e.peaks) std::printf("   -> csúcs %.4f ms, %.2f dB\n", p.tMs, p.db);
+    CHECK(p0 && p1 && p2, "a közvetlen hang, a 4 ms-os és a 7,29 ms-os visszaverődés a csúcsok között");
+    CHECK(std::fabs(p1->db - 20.0 * std::log10(0.5)) < 0.5 && std::fabs(p2->db - 20.0 * std::log10(0.3)) < 0.5,
+          "a szintek: %.2f dB (−6,02), %.2f dB (−10,46)", p1->db, p2->db);
+    // A görbe a csúcsnál 0 dB, 5 ms-mal előtte mély (egy ideális Dirac Hilbert-burkolója 1/(π·n) szerint cseng, ehhez
+    // jön a visszaverődéseké és a csúcstartó ritkítás: ≈ −48 dB)
+    const size_t i0 = static_cast<size_t>(std::lround(5.0 / e.curve.dtMs));
+    CHECK(e.curve.v[i0] > -0.01f && e.curve.v[0] < -40.0f, "a görbe 0 dB a csúcsnál (%.2f), 5 ms-mal előtte %.1f dB",
+          e.curve.v[i0], e.curve.v[0]);
+}
+
+static void testR1Step() {
+    std::printf("[20] R1 lépésválasz: késleltetett Dirac → egységugrás; fordított polaritás → −1\n");
+    const uint32_t sr = 48000;
+    std::vector<float> d(9600, 0.0f);
+    d[1000] = 1.0f;
+    const TimeCurve s = computeStep(d, 1000.0, sr, 5.0, 50.0, 3000);
+    CHECK(s.ok && std::fabs(s.t0Ms + 5.0) < 1e-9 && std::fabs(s.dtMs - 1000.0 / sr) < 1e-9, "egyenletes rács, minden minta");
+    double worst = 0.0;
+    for (size_t i = 0; i < s.v.size(); ++i) {
+        const double t = s.t0Ms + i * s.dtMs;
+        const double want = t >= -1e-9 ? 1.0 : 0.0;
+        worst = std::max(worst, std::fabs(s.v[i] - want));
+    }
+    CHECK(worst < 1e-6, "egységugrás (legnagyobb eltérés %.2e)", worst);
+    d[1000] = -0.3f;
+    const TimeCurve n = computeStep(d, 1000.0, sr, 5.0, 50.0, 3000);
+    CHECK(n.ok && std::fabs(n.v.back() + 1.0f) < 1e-6 && n.v.front() == 0.0f, "fordított polaritás: −1 (%.3f)", n.v.back());
+    // Ritkítás: 2000 ms-os ablak is legfeljebb 3000 pont
+    std::vector<float> longIr(48000 * 3, 0.0f);
+    longIr[480] = 1.0f;
+    const TimeCurve l = computeStep(longIr, 480.0, sr, 5.0, 2000.0, 3000);
+    CHECK(l.ok && l.v.size() <= 3000 && l.v.size() > 2900, "ritkítás: %zu pont", l.v.size());
+}
+
+static void testR1Csd() {
+    std::printf("[21] R1 vízesés (CSD): Dirac → sík első szelet; lecsengő 100 Hz-es módus → a T60 szerinti esés\n");
+    const uint32_t sr = 48000;
+    std::vector<float> d(48000, 0.0f);
+    d[1000] = 1.0f;
+    CsdParams p;
+    const CsdView c = computeCsd(d, 1000.0, sr, p);
+    CHECK(c.ok && c.db.size() == 30 && c.freq.size() == 200 && c.tMs.size() == 30, "30 szelet × 200 pont");
+    CHECK(std::fabs(c.freq.front() - 20.0f) < 1e-3f && std::fabs(c.freq.back() - 20000.0f) < 0.5f, "20 Hz – 20 kHz");
+    double flat = 0.0;
+    for (float v : c.db[0]) flat = std::max(flat, std::fabs(static_cast<double>(v)));
+    CHECK(flat < 0.1, "Dirac: az első szelet sík (±%.3f dB)", flat);
+    CHECK(c.db[1][100] <= -149.0f, "Dirac: a második szeletben nincs energia (%.1f dB)", c.db[1][100]);
+    // Lecsengő módus: sin(2π·100·t)·e^(−6,908·t/T), T = 0,6 s → 200 ms alatt 20 dB esés 100 Hz-en
+    const double T = 0.6;
+    std::vector<float> m(48000 * 2, 0.0f);
+    for (size_t i = 1000; i < m.size(); ++i) {
+        const double t = (i - 1000.0) / sr;
+        m[i] = static_cast<float>(std::sin(2.0 * M_PI * 100.0 * t) * std::exp(-6.907755 * t / T));
+    }
+    CsdParams q;
+    q.startMs = 0.0;
+    q.rangeMs = 200.0;
+    q.slices = 3;
+    q.fMin = 50.0;
+    q.fMax = 200.0;
+    q.points = 61;
+    const CsdView cm = computeCsd(m, 1000.0, sr, q);
+    size_t k100 = 0;
+    for (size_t i = 0; i < cm.freq.size(); ++i)
+        if (std::fabs(cm.freq[i] - 100.0f) < std::fabs(cm.freq[k100] - 100.0f)) k100 = i;
+    const double drop1 = cm.db[0][k100] - cm.db[1][k100], drop2 = cm.db[0][k100] - cm.db[2][k100];
+    std::printf("   -> 100 Hz: 0 ms %.2f dB, 100 ms %.2f dB, 200 ms %.2f dB (várt esés 10 és 20 dB)\n", cm.db[0][k100],
+                cm.db[1][k100], cm.db[2][k100]);
+    CHECK(std::fabs(cm.tMs[1] - 100.0f) < 1e-3f && std::fabs(drop1 - 10.0) < 1.0 && std::fabs(drop2 - 20.0) < 1.0,
+          "a módus a T60 szerint cseng le: %.2f és %.2f dB", drop1, drop2);
+    CHECK(std::fabs(cm.db[0][k100]) < 0.5, "a módus az első szelet csúcsa (%.2f dB)", cm.db[0][k100]);
+}
+
+static void testR1SessionAndJson() {
+    std::printf("[22] R1 a mérésvezénylőn át: mért IR (zengés mód) → analysis_result mind a 4 fajtára\n");
+    FakeWorld w;
+    w.roomL.delayMs = 3.0f;
+    w.roomL.noiseLevel = 0.0f;
+    w.roomL.acousticFilters.clear();
+    w.roomL.reverbBands = { { 1000.0f, 0.5f, -6.0f } };
+    w.roomL.reflections = { { 4.0f, 0.4f } };
+    MeasurementSession s(fakeDeps(w));
+    MeasureConfig cfg;
+    cfg.durationSec = 1.0f;
+    cfg.channel = "left";
+    cfg.targetType = "flat";
+    cfg.keepIr = true;
+    cfg.tailSec = 2.0f;
+    std::string err;
+    CHECK(s.startMeasurement(cfg, "mic1", err), "mérés keepIr-rel, zengés módban");
+    const std::string res = waitFor(w, s, "measurement_result", 25.0);
+    CHECK(!res.empty(), "mérési eredmény");
+    const int pid = static_cast<int>(jsonNum(res.substr(res.find("\"points\":[")), "id"));
+    MeasurementSession::StoredIr ir;
+    CHECK(s.getIr(pid, "left", ir), "a pont IR-je megvan");
+
+    AnalysisRequest rq;
+    rq.kind = "acoustics";
+    const AcousticsResult a = computeAcoustics(ir.ir, ir.peak, MeasurementSession::kRate, false);
+    const BandAcoustics* b1k = bandAt(a, 1000);
+    CHECK(b1k && b1k->t20.status == "ok" && std::fabs(b1k->t20.sec / 0.5 - 1.0) < 0.05,
+          "mért IR, 1 kHz oktáv: T20 %.3f s (várt 0,5 ±5 %%)", b1k ? b1k->t20.sec : 0.0);
+    std::printf("   -> mért IR %.2f s; 1 kHz: T20 %.3f, T30 %s %.3f s, INR %.0f dB, C80 %.2f dB\n", ir.ir.size() / 48000.0,
+                b1k->t20.sec, b1k->t30.status.c_str(), b1k->t30.sec, b1k->inrDb, b1k->c80);
+    const std::string ja = analysisResultJson(rq, pid, "left", "", ir.ir, ir.peak, MeasurementSession::kRate);
+    CHECK(ja.find("{\"type\":\"analysis_result\",\"kind\":\"acoustics\"") == 0 &&
+              ja.find("\"items\":[{\"fc\":63") != std::string::npos && ja.find("\"broadband\":{\"fc\":null") != std::string::npos &&
+              ja.find("\"req\"") == std::string::npos,
+          "acoustics JSON: items, broadband, req nélkül");
+    rq.kind = "etc";
+    const std::string je = analysisResultJson(rq, pid, "left", "a1", ir.ir, ir.peak, MeasurementSession::kRate);
+    const auto etcDb = jsonArr(je, "db");
+    bool refl = false;
+    for (size_t p = je.find("\"t_ms\":"); p != std::string::npos; p = je.find("\"t_ms\":", p + 1))
+        refl = refl || std::fabs(std::atof(je.c_str() + p + 7) - 4.0) < 0.1;
+    CHECK(!etcDb.empty() && etcDb.size() <= 3000 && refl, "etc JSON: %zu pont, a 4 ms-os visszaverődés a csúcsok között",
+          etcDb.size());
+    rq.kind = "step";
+    const std::string js = analysisResultJson(rq, pid, "left", "", ir.ir, ir.peak, MeasurementSession::kRate);
+    const size_t nStep = jsonArr(js, "v").size();
+    CHECK((nStep == 2641 || nStep == 2642) && std::fabs(jsonNum(js, "t0_ms") + 5.0) < 0.05,
+          "step JSON: −5…+50 ms minden minta (%zu pont), t0 %.3f ms", nStep, jsonNum(js, "t0_ms"));
+    rq.kind = "csd";
+    const std::string jc = analysisResultJson(rq, pid, "left", "", ir.ir, ir.peak, MeasurementSession::kRate);
+    CHECK(jsonArr(jc, "t_ms").size() == 30 && jsonArr(jc, "f").size() == 200 &&
+              std::count(jc.begin(), jc.end(), '[') == 1 + 2 + 30,
+          "csd JSON: 30 szelet × 200 pont");
+    rq.kind = "valami";
+    CHECK(analysisResultJson(rq, pid, "left", "", ir.ir, ir.peak, MeasurementSession::kRate).empty(),
+          "ismeretlen fajta: nincs válasz");
+    rq.kind = "etc";
+    CHECK(analysisResultJson(rq, pid, "left", "", {}, 0.0, MeasurementSession::kRate).empty(), "üres IR: nincs válasz");
+}
+
 int main() {
     std::printf("==========================================\n");
     std::printf("Aqulify Szobamérő Mag Tesztek (include/room/)\n");
@@ -1543,6 +1855,12 @@ int main() {
     testR0ComplexResponse();
     testR0IrStoreAndFrames();
     testR0SessionKeepIrAndLimit();
+    testR1AcousticsKnownRt();
+    testR1NoiseFloorValidity();
+    testR1Etc();
+    testR1Step();
+    testR1Csd();
+    testR1SessionAndJson();
 
     std::printf("\n==========================================\n");
     std::printf("SIKER: Minden szobamérő mag teszt sikeres!\n");

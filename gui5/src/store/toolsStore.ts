@@ -9,7 +9,11 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import type { SharedMicCalResult } from "@/utils/sharedScripts";
+import { analysisKey, type RoomAnalysisEntry } from "@/dsp/roomAnalysis";
 import type {
+  AnalysisBands,
+  AnalysisKind,
+  AnalysisResultMessage,
   AudioDevicesMessage,
   AudioInputDeviceInfo,
   AutoProfileConfig,
@@ -114,6 +118,9 @@ export interface RoomCorrectionState {
   irSaved: Record<string, string>;
   /** Az utolsó mérésnél ennek a pontnak az IR-je törlődött (legfeljebb 10 pont IR-je marad) */
   irDroppedPointId: number | null;
+
+  // R1: elemzések a megtartott IR-ből (`<pont>:<csatorna>:<fajta>` → állapot és eredmény)
+  analysis: Record<string, RoomAnalysisEntry>;
 }
 
 /** „Zengés” mód paraméterei: hosszabb sweep a jobb jel-zaj viszonyért, és 4 s lecsengés (a motor felső határa). */
@@ -272,7 +279,26 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   irError: null,
   irSaved: {},
   irDroppedPointId: null,
+  analysis: {},
 };
+
+/** R1: a kérés azonosítója (`req`) → az elemzés kulcsa; a válasz és a hiba ezzel párosul. */
+const analysisReqs = new Map<string, string>();
+const analysisTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let analysisSeq = 0;
+/** A motor legfeljebb 8 kérést sorol; a lassú (Pi) gépen a harmadoktáv több másodperc is lehet. */
+const ANALYSIS_TIMEOUT_MS = 60000;
+
+function forgetAnalysisReq(req: string): void {
+  analysisReqs.delete(req);
+  const t = analysisTimers.get(req);
+  if (t) clearTimeout(t);
+  analysisTimers.delete(req);
+}
+
+function dropAllAnalysisReqs(): void {
+  for (const req of [...analysisReqs.keys()]) forgetAnalysisReq(req);
+}
 
 /** Mentés után azonnal a konvolverbe töltendő IR-ek (`<pont>:<csatorna>`) */
 const pendingIrLoad = new Set<string>();
@@ -351,6 +377,13 @@ export interface ToolsState {
   setRoomReverbMode: (on: boolean) => void;
   /** IR-művelet egy pont egy csatornáján: mentés a konvolver-tárba, betöltés a konvolverbe, szöveg- vagy WAV-export */
   runMeasurementIrOp: (pointId: number, channel: MeasurementIrChannel, op: RoomIrOp, pointNo?: number) => void;
+  /** R1: elemzés kérése a pont megtartott IR-jéből (`analysis_request`); az eredmény a `room.analysis`-ba kerül. */
+  requestRoomAnalysis: (
+    pointId: number,
+    channel: MeasurementIrChannel,
+    kind: AnalysisKind,
+    bands?: AnalysisBands
+  ) => void;
 
   // Burn-in akciók
   setBurnInDuration: (min: number) => void;
@@ -552,14 +585,25 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
     if (msg.type === "measurement_points_updated") {
       const m = msg as MeasurementPointsUpdatedMessage;
-      set((prev) => ({
-        room: {
-          ...prev.room,
-          pointCount: m.point_count ?? 0,
-          points: Array.isArray(m.points) ? m.points : [],
-          result: (m.point_count ?? 0) === 0 ? null : prev.room.result,
-        },
-      }));
+      set((prev) => {
+        const points = Array.isArray(m.points) ? m.points : [];
+        // A törölt pontok elemzései eltűnnek (a megmaradó pontoké érvényes).
+        const ids = new Set(points.map((p) => p.id));
+        const analysis: Record<string, RoomAnalysisEntry> = {};
+        for (const [k, e] of Object.entries(prev.room.analysis)) {
+          if (ids.has(Number(k.split(":")[0]))) analysis[k] = e;
+          else forgetAnalysisReq(e.req);
+        }
+        return {
+          room: {
+            ...prev.room,
+            pointCount: m.point_count ?? 0,
+            points,
+            result: (m.point_count ?? 0) === 0 ? null : prev.room.result,
+            analysis,
+          },
+        };
+      });
       return;
     }
 
@@ -612,6 +656,54 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         "Freq(Hz) SPL(dB) Phase(degrees)",
       ];
       triggerTextDownload(`${measExportStem(m.point_id, m.channel)}.txt`, buildResponseText(m, header));
+      return;
+    }
+
+    if (msg.type === "analysis_result") {
+      const m = msg as AnalysisResultMessage;
+      const key = m.req ? analysisReqs.get(m.req) : undefined;
+      if (!key) return; // nem ennek a felületnek a kérése (vagy már elvetettük)
+      forgetAnalysisReq(m.req!);
+      set((prev) => ({
+        room: {
+          ...prev.room,
+          analysis: { ...prev.room.analysis, [key]: { req: m.req!, status: "ok", result: m, error: null } },
+        },
+      }));
+      return;
+    }
+
+    if (
+      msg.type === "measurement_error" &&
+      String((msg as MeasurementErrorMessage).step_id ?? "").startsWith("analysis_")
+    ) {
+      // Az elemzés hibája nem a mérés hibája: a mérés eredménye megmarad, a hiba az elemzés mellett jelenik meg.
+      const m = msg as MeasurementErrorMessage;
+      const code = m.error || "ERROR";
+      if (m.req) {
+        const key = analysisReqs.get(m.req);
+        if (!key) return;
+        forgetAnalysisReq(m.req);
+        set((prev) => ({
+          room: {
+            ...prev.room,
+            analysis: { ...prev.room.analysis, [key]: { req: m.req!, status: "error", result: null, error: code } },
+          },
+        }));
+        return;
+      }
+      // A motor `req` nélkül is küldhet hibát (pl. jogosultság): ilyenkor a pont/csatorna/fajta egyező, függő kérései kapják.
+      const prefix = `${Number(m.point_id) || 0}:${m.channel ?? ""}:${m.kind ?? ""}`;
+      set((prev) => {
+        const next = { ...prev.room.analysis };
+        for (const [k, e] of Object.entries(next)) {
+          if (e.status === "pending" && k.startsWith(prefix)) {
+            forgetAnalysisReq(e.req);
+            next[k] = { req: e.req, status: "error", result: null, error: code };
+          }
+        }
+        return { room: { ...prev.room, analysis: next } };
+      });
       return;
     }
 
@@ -748,8 +840,16 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         ? { cal_points: r.cal.parsed.points.map((p) => ({ freq: p.freq, db: p.db })) }
         : {}),
     };
+    // Új (nem hozzáfűzött) mérésnél a pontok és az IR-ek újak: a korábbi elemzések már nem igazak.
+    if (!r.appendNextPoint) dropAllAnalysisReqs();
     set((prev) => ({
-      room: { ...prev.room, sweepRunning: true, sweepProgress: 0, measureError: null },
+      room: {
+        ...prev.room,
+        sweepRunning: true,
+        sweepProgress: 0,
+        measureError: null,
+        analysis: prev.room.appendNextPoint ? prev.room.analysis : {},
+      },
     }));
     sendEngineMessage(msg);
   },
@@ -782,6 +882,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
   clearMeasurementPoints: () => {
     sendEngineMessage({ type: "measurement_clear_points" });
+    dropAllAnalysisReqs();
     set((prev) => ({
       room: {
         ...prev.room,
@@ -792,6 +893,55 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         irSaved: {},
         irError: null,
         irDroppedPointId: null,
+        analysis: {},
+      },
+    }));
+  },
+
+  requestRoomAnalysis: (pointId, channel, kind, bands = "octave") => {
+    const key = analysisKey(pointId, channel, kind, bands);
+    const cur = get().room.analysis[key];
+    if (cur?.status === "pending") return;
+    const req = `a${++analysisSeq}`;
+    const sent = sendEngineMessage({
+      type: "analysis_request",
+      point_id: pointId,
+      channel,
+      kind,
+      req,
+      ...(kind === "acoustics" ? { bands } : {}),
+    });
+    if (!sent) {
+      set((prev) => ({
+        room: {
+          ...prev.room,
+          analysis: { ...prev.room.analysis, [key]: { req, status: "error", result: null, error: "NOT_SENT" } },
+        },
+      }));
+      return;
+    }
+    analysisReqs.set(req, key);
+    analysisTimers.set(
+      req,
+      setTimeout(() => {
+        if (!analysisReqs.has(req)) return;
+        forgetAnalysisReq(req);
+        set((prev) => ({
+          room: {
+            ...prev.room,
+            analysis: { ...prev.room.analysis, [key]: { req, status: "error", result: null, error: "TIMEOUT" } },
+          },
+        }));
+      }, ANALYSIS_TIMEOUT_MS)
+    );
+    // A korábbi eredményt a számolás alatt is megtartjuk (a felület jelzi, hogy új készül).
+    set((prev) => ({
+      room: {
+        ...prev.room,
+        analysis: {
+          ...prev.room.analysis,
+          [key]: { req, status: "pending", result: cur?.result ?? null, error: null },
+        },
       },
     }));
   },

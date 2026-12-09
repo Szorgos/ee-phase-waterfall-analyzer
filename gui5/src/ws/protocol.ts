@@ -739,10 +739,90 @@ export interface MeasurementErrorMessage {
   step_id?: string;
   error: string;
   message?: string;
-  /** R0 IR-műveleteknél (step_id: "ir_save" | "ir_get" | "ir_response") */
+  /** R0 IR-műveleteknél (step_id: "ir_save" | "ir_get" | "ir_response"), R1 elemzésnél ("analysis_<fajta>") */
   point_id?: number;
   channel?: string;
+  /** R1: az elemzés fajtája és a kérés azonosítója (`analysis_request`) */
+  kind?: string;
+  req?: string;
 }
+
+/** R1: az elemzés fajtája (`analysis_request.kind`) */
+export type AnalysisKind = "acoustics" | "etc" | "step" | "csd";
+/** R1: az `acoustics` sávfelbontása */
+export type AnalysisBands = "octave" | "third";
+
+/** R1: egy lecsengési idő (EDT / T20 / T30) a sávban; `s` 60 dB-re vetített másodperc, nem „ok”-nál null */
+export interface AnalysisDecay {
+  status: "ok" | "low_inr" | "no_range" | "no_decay";
+  s: number | null;
+  r: number | null;
+  xi: number | null;
+}
+
+/** R1: egy sáv (vagy a szélessávú) akusztikai mutatói; `fc: null` a szélessávú */
+export interface AnalysisBand {
+  fc: number | null;
+  bw_hz: number | null;
+  edt: AnalysisDecay;
+  t20: AnalysisDecay;
+  t30: AnalysisDecay;
+  curvature_pct: number | null;
+  inr_db: number | null;
+  crosspoint_ms: number | null;
+  c50: number | null;
+  c80: number | null;
+  d50: number | null;
+  ts_ms: number | null;
+  /** B·T < 16: a sávszűrő saját lecsengése torzíthatja az értéket */
+  filter_limited: boolean;
+}
+
+interface AnalysisResultBase {
+  type: "analysis_result";
+  point_id: number;
+  channel: MeasurementIrChannel;
+  req?: string;
+  sr: number;
+}
+
+export interface AnalysisAcousticsResult extends AnalysisResultBase {
+  kind: "acoustics";
+  bands: AnalysisBands;
+  onset_ms: number | null;
+  broadband: AnalysisBand;
+  items: AnalysisBand[];
+}
+
+export interface AnalysisEtcResult extends AnalysisResultBase {
+  kind: "etc";
+  t0_ms: number;
+  dt_ms: number;
+  db: Array<number | null>;
+  peaks: Array<{ t_ms: number; db: number }>;
+}
+
+export interface AnalysisStepResult extends AnalysisResultBase {
+  kind: "step";
+  t0_ms: number;
+  dt_ms: number;
+  v: Array<number | null>;
+}
+
+export interface AnalysisCsdResult extends AnalysisResultBase {
+  kind: "csd";
+  window_ms: number;
+  t_ms: number[];
+  f: number[];
+  /** `[szelet][frekvencia]`, az első szelet maximuma 0 dB, alul −150 dB */
+  db: Array<Array<number | null>>;
+}
+
+export type AnalysisResultMessage =
+  | AnalysisAcousticsResult
+  | AnalysisEtcResult
+  | AnalysisStepResult
+  | AnalysisCsdResult;
 
 export interface PlayerStatusMessage {
   type: "player" | "player_status" | "now_playing";
@@ -785,6 +865,7 @@ export type ServerMessage =
   | MeasurementErrorMessage
   | MeasurementIrSavedMessage
   | MeasurementResponseMessage
+  | AnalysisResultMessage
   | PlayerStatusMessage
   | UnknownServerMessage;
 
@@ -983,6 +1064,16 @@ export type ClientMessage =
   | { type: "measurement_ir_save"; point_id: number; channel: MeasurementIrChannel; name: string }
   | { type: "measurement_ir_get"; point_id: number; channel: MeasurementIrChannel }
   | { type: "measurement_response_get"; point_id: number; channel: MeasurementIrChannel }
+  | {
+      /** R1: elemzés a megtartott IR-ből; a válasz `analysis_result` (csak a kérőnek) */
+      type: "analysis_request";
+      point_id: number;
+      channel: MeasurementIrChannel;
+      kind: AnalysisKind;
+      req?: string;
+      bands?: AnalysisBands;
+      ms?: number;
+    }
   | {
       type: "measurement_recompute";
       target: "room_balanced" | "room_warm" | "flat";
