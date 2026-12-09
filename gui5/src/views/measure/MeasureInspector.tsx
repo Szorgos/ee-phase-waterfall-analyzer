@@ -31,9 +31,7 @@ function Section({
         {onToggle ? (
           <button
             type="button"
-            className="aq-btn aq-btn-ghost w-full h-[28px] px-1 text-[12px] font-semibold text-ink"
-            // az .aq-btn középre igazít (rétegen kívüli szabály); a szakaszfejléc a sor elejéről indul
-            style={{ justifyContent: "flex-start" }}
+            className="aq-btn aq-btn-ghost justify-start w-full h-[28px] px-1 text-[12px] font-semibold text-ink"
             aria-expanded={open}
             aria-controls={bodyId}
             onClick={onToggle}
@@ -188,15 +186,16 @@ export function MeasureInspector() {
   const hasResult = useToolsStore((s) => s.room.result !== null);
   const settings = viewSettings(model, t);
   const eqOpen = m.eqOpen ?? model.view === "response";
-  // A megtartott impulzusválaszok száma: pontonként csatornánként egy (terv makettje: „2 pont · 4 IR”)
-  const irCount = model.points.filter((p) => p.has_ir).length * model.channels.length;
+  // Az elemezhető pontok száma: a motor pontlistájának `has_ir` jelzése (pontos adat, nem becslés). A csatornánkénti
+  // IR-szám a motor pontlistájából nem derül ki, ezért nem írjuk ki (F4: vegyes csatornás sorozatnál a régi „K IR” csak becslés volt).
+  const analysable = model.points.filter((p) => p.has_ir).length;
 
   return (
     <div className="flex flex-col gap-2" data-testid="meas-inspector">
       <Section
         id="points"
         title={t("meas.pointsTitle")}
-        summary={model.points.length > 0 ? t("meas.pointsSummary", { n: model.points.length, k: irCount }) : undefined}
+        summary={model.points.length > 0 ? t("meas.pointsSummary", { n: model.points.length, k: analysable }) : undefined}
         open
       >
         <PointList model={model} t={t} />

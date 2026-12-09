@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { SERIES_CAP, SERIES_DASH, SERIES_WIDTH, seriesToken, type SeriesKind } from "@/theme/chartSeries";
+import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 
 /** Szín- és vonalminta: ugyanaz a token, minta és vastagság, mint a vásznon. */
 export function SeriesSwatch({ colorIndex, kind }: { colorIndex: number; kind: SeriesKind }) {
@@ -31,6 +32,8 @@ export interface LegendItem {
 
 /** A sorok száma, ami alapból látszik (2 oszlop × 3 sor, R20); a többi a „Még N görbe” mögött. */
 export const LEGEND_VISIBLE_ROWS = 6;
+/** Telefonon (egy oszlop) a látható sorok száma (R20). */
+export const LEGEND_VISIBLE_ROWS_PHONE = 4;
 
 /**
  * Jelmagyarázat a grafikon alatt (R20): soronként jelölőnégyzet (látszik-e), szín- és vonalminta, név, érték a
@@ -59,8 +62,11 @@ export function ChartLegend({
   testId: string;
 }) {
   const [more, setMore] = useState(false);
+  // Telefonon egy oszlop van, ezért legfeljebb 4 sor látszik alapból (R20); máshol 2 oszlop × 3 sor
+  const phone = useMediaQuery(PHONE_QUERY);
+  const limit = phone ? LEGEND_VISIBLE_ROWS_PHONE : LEGEND_VISIBLE_ROWS;
   const single = items.length === 1;
-  const shown = more ? items : items.slice(0, LEGEND_VISIBLE_ROWS);
+  const shown = more ? items : items.slice(0, limit);
   const rest = items.length - shown.length;
 
   return (
@@ -115,7 +121,7 @@ export function ChartLegend({
           );
         })}
       </ul>
-      {(rest > 0 || more) && items.length > LEGEND_VISIBLE_ROWS && (
+      {(rest > 0 || more) && items.length > limit && (
         <button
           type="button"
           className="aq-btn aq-btn-ghost self-start h-[24px] px-2 text-[11px]"

@@ -290,6 +290,38 @@
   }
 }
 
+/* Telefon (< 768px, F4): az inspektor alulról nyíló fiók, nem oldalról becsúszó panel (terv 4.3).
+ * Ugyanaz a nyitás/zárás (backdrop, Escape, gomb), csak a geometria más. */
+@media (max-width: 767px) {
+  .e2-inspector,
+  :root[dir="rtl"] .e2-inspector {
+    inset-block-start: auto;
+    inset-block-end: 0;
+    inset-inline: 0;
+    width: auto;
+    flex: none;
+    max-height: 80%;
+    border-inline-start: 0;
+    border-top: var(--stroke) solid var(--border);
+    border-start-start-radius: var(--r-lg);
+    border-start-end-radius: var(--r-lg);
+    transform: translateY(100%);
+  }
+
+  .e2-inspector[data-open="true"],
+  :root[dir="rtl"] .e2-inspector[data-open="true"] {
+    transform: translateY(0);
+  }
+
+  .e2-stage {
+    padding: 10px;
+  }
+
+  .e2-toolbar {
+    padding: 8px 10px;
+  }
+}
+
 /* Nagyon keskeny ablak (<= 900px, pl. 800×600): tömör márka és fejléc-elemek, 0 átfedés */
 @media (max-width: 900px) {
   .e2-topbar {

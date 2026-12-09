@@ -1,8 +1,9 @@
-import { useRef, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronLeft, Plus } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
+import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { groupOf, type MeasureViewId } from "@/views/measure/measureViews";
 import { useMeasureModel, useT } from "@/views/measure/useMeasureModel";
@@ -29,7 +30,48 @@ function onRowKeys<V>(e: KeyboardEvent<HTMLElement>, values: readonly V[], curre
  */
 export function MeasureToolbar() {
   const t = useT();
+  const lang = useAppStore((s) => s.lang);
+  const phoneQuery = useMediaQuery(PHONE_QUERY);
   const model = useMeasureModel();
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  // Az eszköztár mindig egy sorban marad (F4). 0: szöveges „Eszközök” gomb + két szint; 1: ikonos vissza gomb + két
+  // szint; 2: a két szint egy csoportosított lenyílóban. A szint a valódi szélességből jön (nyelvfüggő), nem becslésből.
+  const [level, setLevel] = useState<0 | 1 | 2>(0);
+  const needByLevel = useRef<number[]>([]);
+  const groupsKey = model.groups.map((g) => g.id + g.views.length).join(",");
+
+  useLayoutEffect(() => {
+    // A felirat- vagy nézetkészlet változása után újra kell mérni
+    needByLevel.current = [];
+    setLevel(0);
+  }, [lang, groupsKey]);
+
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (level < 2) {
+        const need = el.scrollWidth;
+        needByLevel.current[level] = need;
+        if (need > el.clientWidth + 1) setLevel((level + 1) as 1 | 2);
+        else if (level === 1 && (needByLevel.current[0] ?? Infinity) <= el.clientWidth) setLevel(0);
+      } else {
+        // lenyílós állapotból vissza, ha a korábban mért szélesség már elfér
+        const w = el.clientWidth;
+        if ((needByLevel.current[0] ?? Infinity) <= w) setLevel(0);
+        else if ((needByLevel.current[1] ?? Infinity) <= w) setLevel(1);
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [level, lang, groupsKey]);
+
+  const phone = phoneQuery;
+  const compact = phone || level >= 2;
+  const iconBack = phone || level >= 1;
   const setToolsPage = useAppStore((s) => s.setToolsPage);
   const setView = useMeasureStore((s) => s.setView);
   const lastViewByGroup = useRef<Record<string, MeasureViewId>>({});
@@ -57,79 +99,109 @@ export function MeasureToolbar() {
     openModal("roomCorrection");
   };
 
+  const newButton = (
+    <button
+      type="button"
+      className={`aq-btn aq-btn-primary h-[30px] text-[12px] ms-auto shrink-0 ${phone ? "px-2" : "px-3"}`}
+      disabled={!model.connected}
+      aria-disabled={!model.connected || undefined}
+      aria-label={phone ? t("meas.new") : undefined}
+      title={model.connected ? (phone ? t("meas.new") : undefined) : t("room.an.offline")}
+      onClick={newMeasurement}
+      data-testid="btn-meas-new"
+    >
+      <Plus size={13} aria-hidden="true" />
+      {!phone && <span>{t("meas.new")}</span>}
+    </button>
+  );
+
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 w-full min-w-0" data-testid="meas-toolbar">
-      <nav className="flex items-center gap-1 min-w-0 text-[13px]" aria-label={t("meas.breadcrumb")}>
+    <div ref={rootRef} className="flex flex-nowrap items-center gap-x-3 w-full min-w-0" data-testid="meas-toolbar" data-level={compact ? 2 : level}>
+      <nav className="flex items-center gap-1 min-w-0 shrink-0 text-[13px]" aria-label={t("meas.breadcrumb")}>
         <button
           type="button"
           className="aq-btn aq-btn-ghost h-[28px] px-1.5 text-[12px]"
           onClick={() => setToolsPage("cards")}
+          aria-label={iconBack ? t("nav.tools") : undefined}
+          title={iconBack ? t("nav.tools") : undefined}
           data-testid="meas-back"
         >
           <ChevronLeft size={14} className="rtl:rotate-180" aria-hidden="true" />
-          <span>{t("nav.tools")}</span>
+          {!iconBack && <span>{t("nav.tools")}</span>}
         </button>
         <h1 className="m-0 text-[14px] font-semibold text-ink" aria-current="page">
           {t("meas.title")}
         </h1>
       </nav>
 
-      <div
-        className="aq-seg"
-        role="group"
-        aria-label={t("meas.groupLabel")}
-        onKeyDown={(e) => onRowKeys(e, groupIds, group, pickGroup)}
-        data-testid="meas-groups"
-      >
-        {model.groups.map((g) => (
-          <button
-            key={g.id}
-            type="button"
-            aria-pressed={g.id === group}
-            tabIndex={g.id === group ? 0 : -1}
-            onClick={() => pickGroup(g.id)}
-            data-testid={`meas-group-${g.id}`}
-          >
-            {t(`meas.group.${g.id}`)}
-          </button>
-        ))}
-      </div>
-
-      {views.length > 1 && (
-        <div
-          className="meas-tabs"
-          role="group"
+      {compact ? (
+        <select
+          className="aq-select flex-1 min-w-0"
           aria-label={t("meas.viewLabel")}
-          onKeyDown={(e) => onRowKeys(e, views, model.view, setView)}
-          data-testid="meas-views"
+          value={model.view}
+          onChange={(e) => setView(e.target.value as MeasureViewId)}
+          data-testid="meas-view-select"
         >
-          {views.map((v) => (
-            <button
-              key={v}
-              type="button"
-              aria-pressed={v === model.view}
-              tabIndex={v === model.view ? 0 : -1}
-              onClick={() => setView(v)}
-              data-testid={`meas-view-${v}`}
-            >
-              {t(`meas.view.${v}`)}
-            </button>
+          {model.groups.map((g) => (
+            <optgroup key={g.id} label={t(`meas.group.${g.id}`)}>
+              {g.views.map((v) => (
+                <option key={v} value={v}>
+                  {t(`meas.view.${v}`)}
+                </option>
+              ))}
+            </optgroup>
           ))}
-        </div>
+        </select>
+      ) : (
+        <>
+          <div
+            className="aq-seg shrink-0"
+            // (a szélesség mérése miatt a választó nem szűkülhet: ha nem fér el, a szint változik)
+            role="group"
+            aria-label={t("meas.groupLabel")}
+            onKeyDown={(e) => onRowKeys(e, groupIds, group, pickGroup)}
+            data-testid="meas-groups"
+          >
+            {model.groups.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                aria-pressed={g.id === group}
+                tabIndex={g.id === group ? 0 : -1}
+                onClick={() => pickGroup(g.id)}
+                data-testid={`meas-group-${g.id}`}
+              >
+                {t(`meas.group.${g.id}`)}
+              </button>
+            ))}
+          </div>
+
+          {views.length > 1 && (
+            <div
+              className="meas-tabs shrink-0"
+              role="group"
+              aria-label={t("meas.viewLabel")}
+              onKeyDown={(e) => onRowKeys(e, views, model.view, setView)}
+              data-testid="meas-views"
+            >
+              {views.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={v === model.view}
+                  tabIndex={v === model.view ? 0 : -1}
+                  onClick={() => setView(v)}
+                  data-testid={`meas-view-${v}`}
+                >
+                  {t(`meas.view.${v}`)}
+                </button>
+              ))}
+            </div>
+          )}
+        </>
       )}
 
-      <button
-        type="button"
-        className="aq-btn aq-btn-primary h-[30px] px-3 text-[12px] ms-auto"
-        disabled={!model.connected}
-        aria-disabled={!model.connected || undefined}
-        title={model.connected ? undefined : t("room.an.offline")}
-        onClick={newMeasurement}
-        data-testid="btn-meas-new"
-      >
-        <Plus size={13} aria-hidden="true" />
-        <span>{t("meas.new")}</span>
-      </button>
+      {newButton}
     </div>
   );
 }

@@ -21,6 +21,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore, type RoomChannel, type RoomEqMode } from "@/store/toolsStore";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ensureImportParserLoaded } from "@/utils/sharedScripts";
 import { openMeasureView } from "@/views/measure/navigation";
 import type { MeasurementResultMessage } from "@/ws/protocol";
@@ -80,6 +81,7 @@ export function RoomCorrectionDialog() {
   const setRoomReverbMode = useToolsStore((s) => s.setRoomReverbMode);
 
   const [helpOpen, setHelpOpen] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
   const [visited, setVisited] = useState(1);
   const calInputRef = useRef<HTMLInputElement | null>(null);
   const sessionInputRef = useRef<HTMLInputElement | null>(null);
@@ -98,10 +100,20 @@ export function RoomCorrectionDialog() {
     setVisited((v) => Math.max(v, room.step));
   }, [room.step]);
 
-  const handleClose = () => {
+  const closeNow = () => {
     if (room.levelCheckRunning) stopLevelCheck();
     if (room.sweepRunning) stopMeasurement();
+    setConfirmClose(false);
     closeModal();
+  };
+
+  // F4: mérés közben a bezárás leállítaná a mérést, ezért előbb megerősítést kér (R12); a „Mégse” a mérést tovább futtatja.
+  const handleClose = () => {
+    if (room.sweepRunning) {
+      setConfirmClose(true);
+      return;
+    }
+    closeNow();
   };
 
   const handleCalFile = async (file: File | null) => {
@@ -188,6 +200,7 @@ export function RoomCorrectionDialog() {
   const hasPoints = room.points.length > 0;
 
   return (
+    <>
     <Dialog.Root open={open} onOpenChange={(o) => !o && handleClose()}>
       <Dialog.Portal>
         <Dialog.Backdrop className="aq-dialog-backdrop" />
@@ -678,5 +691,15 @@ export function RoomCorrectionDialog() {
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
+      <ConfirmDialog
+        open={confirmClose && room.sweepRunning}
+        onOpenChange={setConfirmClose}
+        title={t("meas.closeBusyTitle")}
+        description={t("meas.closeBusyText")}
+        confirmLabel={t("meas.closeBusyConfirm")}
+        danger={false}
+        onConfirm={closeNow}
+      />
+    </>
   );
 }

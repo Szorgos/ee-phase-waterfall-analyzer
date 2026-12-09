@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Loader2, RotateCcw, WifiOff } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Loader2, RotateCcw, WifiOff } from "lucide-react";
+import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 import { curveValues, robustRange } from "@/dsp/roomAnalysis";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -421,6 +422,7 @@ export function MeasureStage() {
   const t = useT();
   const model = useMeasureModel();
   useAutoAnalysis(model);
+  const phone = useMediaQuery(PHONE_QUERY);
   const result = useToolsStore((s) => s.room.result);
   const resultAt = useToolsStore((s) => s.room.resultAt);
   const eqMode = useToolsStore((s) => s.room.eqMode);
@@ -536,6 +538,28 @@ export function MeasureStage() {
       <div className="min-h-[20px] text-[11px] shrink-0" role="status" aria-live="polite" data-testid="meas-status">
         {status}
       </div>
+
+      {phone && <SheetButton model={model} t={t} />}
     </div>
+  );
+}
+
+/** Telefonon: a mérések és beállítások (az inspektor) alulról nyíló fiókban; ez a nyitógombja. */
+function SheetButton({ model, t }: { model: MeasureModel; t: T }) {
+  const open = useAppStore((s) => s.inspectorOpen);
+  const toggle = useAppStore((s) => s.toggleInspector);
+  return (
+    <button
+      type="button"
+      className="aq-btn w-full h-[34px] text-[12px] shrink-0"
+      aria-expanded={open}
+      aria-controls="e2-inspector-pane"
+      onClick={toggle}
+      data-testid="meas-sheet-open"
+    >
+      <ChevronUp size={14} aria-hidden="true" />
+      <span>{t("meas.sheetOpen")}</span>
+      <span className="text-ink-muted tabular-nums">· {t("meas.points", { n: model.points.length })}</span>
+    </button>
   );
 }
