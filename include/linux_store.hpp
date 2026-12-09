@@ -95,13 +95,20 @@ inline bool saveIrFile(const std::string& file, const IrData& ir) {
     const std::string path = configDir(true) + "/" + file;
     if (ir.empty()) { std::remove(path.c_str()); return true; }
     const uint32_t frames = static_cast<uint32_t>(std::min<size_t>(ir.frames(), kMaxIrFrames));
-    const uint32_t hdr[6] = { kIrMagic, 1u, ir.sampleRate, ir.channels(), frames, static_cast<uint32_t>(ir.name.size()) };
-    std::vector<char> b(sizeof(hdr) + ir.name.size() + frames * 4u * ir.channels());
+    const uint32_t ch = ir.channels();
+    const uint32_t hdr[6] = { kIrMagic, 1u, ir.sampleRate, ch, frames, static_cast<uint32_t>(ir.name.size()) };
+    std::vector<char> b(sizeof(hdr) + ir.name.size() + static_cast<size_t>(frames) * 4u * ch);
     char* p = b.data();
     std::memcpy(p, hdr, sizeof(hdr)); p += sizeof(hdr);
     std::memcpy(p, ir.name.data(), ir.name.size()); p += ir.name.size();
-    std::memcpy(p, ir.left.data(), frames * 4u); p += frames * 4u;
-    if (!ir.right.empty()) std::memcpy(p, ir.right.data(), frames * 4u);
+    std::memcpy(p, ir.left.data(), static_cast<size_t>(frames) * 4u); p += static_cast<size_t>(frames) * 4u;
+    if (ch >= 2u && !ir.right.empty()) {
+        std::memcpy(p, ir.right.data(), static_cast<size_t>(frames) * 4u); p += static_cast<size_t>(frames) * 4u;
+    }
+    if (ch == 4u && ir.isTrueStereo()) {
+        std::memcpy(p, ir.lr.data(), static_cast<size_t>(frames) * 4u); p += static_cast<size_t>(frames) * 4u;
+        std::memcpy(p, ir.rl.data(), static_cast<size_t>(frames) * 4u);
+    }
     return writeAtomic(path, b);
 }
 
@@ -110,19 +117,27 @@ inline bool loadIrFile(const std::string& file, IrData& out) {
     if (!f) return false;
     uint32_t hdr[6] = {};
     if (!f.read(reinterpret_cast<char*>(hdr), sizeof(hdr))) return false;
-    if (hdr[0] != kIrMagic || hdr[1] != 1u || (hdr[3] != 1 && hdr[3] != 2) || hdr[4] == 0 || hdr[4] > kMaxIrFrames ||
-        hdr[5] >= 4096)
+    if (hdr[0] != kIrMagic || hdr[1] != 1u || (hdr[3] != 1u && hdr[3] != 2u && hdr[3] != 4u) || hdr[4] == 0 ||
+        hdr[4] > kMaxIrFrames || hdr[5] >= 4096)
         return false;
     IrData ir;
     ir.sampleRate = hdr[2];
     ir.name.resize(hdr[5]);
     ir.left.resize(hdr[4]);
     if (!f.read(ir.name.data(), hdr[5])) return false;
-    if (!f.read(reinterpret_cast<char*>(ir.left.data()), hdr[4] * 4u)) return false;
-    if (hdr[3] == 2) {
+    if (!f.read(reinterpret_cast<char*>(ir.left.data()), static_cast<std::streamsize>(hdr[4]) * 4)) return false;
+    if (hdr[3] >= 2u) {
         ir.right.resize(hdr[4]);
-        if (!f.read(reinterpret_cast<char*>(ir.right.data()), hdr[4] * 4u)) return false;
+        if (!f.read(reinterpret_cast<char*>(ir.right.data()), static_cast<std::streamsize>(hdr[4]) * 4)) return false;
     }
+    if (hdr[3] == 4u) {
+        ir.lr.resize(hdr[4]);
+        ir.rl.resize(hdr[4]);
+        if (!f.read(reinterpret_cast<char*>(ir.lr.data()), static_cast<std::streamsize>(hdr[4]) * 4)) return false;
+        if (!f.read(reinterpret_cast<char*>(ir.rl.data()), static_cast<std::streamsize>(hdr[4]) * 4)) return false;
+    }
+    for (auto* v : { &ir.left, &ir.right, &ir.lr, &ir.rl })
+        for (float& x : *v) if (!std::isfinite(x)) x = 0.0f;
     out = std::move(ir);
     return true;
 }

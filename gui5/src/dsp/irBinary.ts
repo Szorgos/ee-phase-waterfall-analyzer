@@ -8,8 +8,26 @@ export const CONV_MAX_FRAMES = 262144;
 export interface DecodedIr {
   name: string;
   sr: number;
-  channels: Float32Array[]; // 1 vagy 2 csatorna
+  channels: Float32Array[]; // 1, 2 vagy 4 csatorna (4: true stereo, sorrend LL, LR, RL, RR)
   frames: number;
+}
+
+/** A konvolver által elfogadott csatornaszám: 1 (mono), 2 (sztereó) vagy 4 (true stereo: LL, LR, RL, RR). */
+export function isSupportedIrChannelCount(n: number): boolean {
+  return n === 1 || n === 2 || n === 4;
+}
+
+/**
+ * Nem támogatott csatornaszámú IR (3, 5 vagy több). Ilyenkor nem tudható, melyik csatorna melyik szűrő, ezért
+ * rossz hang helyett elutasítjuk; a felület a tényleges csatornaszámot írja ki (cv.multiChannel).
+ */
+export class IrChannelCountError extends Error {
+  readonly channels: number;
+  constructor(channels: number) {
+    super(`unsupported IR channel count: ${channels}`);
+    this.name = "IrChannelCountError";
+    this.channels = channels;
+  }
 }
 
 /** Determinisztikus 16 hex karakteres tartalom-azonosító (2×32-bit FNV/Murmur hash) */
@@ -39,7 +57,7 @@ export function computeIrContentId(sr: number, channels: readonly Float32Array[]
 
 /** AEIR bináris üzenet összeállítása (Little-Endian) */
 export function buildAeirFrame(ir: DecodedIr): Uint8Array {
-  const chCount = Math.min(2, Math.max(1, ir.channels.length));
+  const chCount = ir.channels.length === 4 ? 4 : Math.min(2, Math.max(1, ir.channels.length));
   const frames = Math.min(CONV_MAX_FRAMES, ir.frames);
   const nameBytes = new TextEncoder().encode(ir.name.slice(0, 1000));
   const headerLen = 24 + nameBytes.length;
@@ -128,7 +146,9 @@ export function decodeWavBuffer(buf: ArrayBuffer, filename: string): DecodedIr |
   const totalFrames = Math.min(CONV_MAX_FRAMES, Math.floor(dataLen / (numCh * bytesPerSample)));
   if (totalFrames <= 0) return null;
 
-  const outChCount = numCh >= 2 ? 2 : 1;
+  // Csak 1, 2 vagy 4 (true stereo) csatorna: a 3 és az 5+ csatornás fájl nem csonkolható csendben két csatornára
+  if (!isSupportedIrChannelCount(numCh)) throw new IrChannelCountError(numCh);
+  const outChCount = numCh;
   const channels = Array.from({ length: outChCount }, () => new Float32Array(totalFrames));
   let pos = dataOff;
 

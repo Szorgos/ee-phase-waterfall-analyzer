@@ -25,27 +25,34 @@ struct IrData {
     uint32_t channels() const { return left.empty() ? 0u : (isTrueStereo() ? 4u : (right.empty() ? 1u : 2u)); }
     size_t frames() const { return left.size(); }
 
+    /**
+     * Interleaved lebegőpontos mintákból IrData felépítése.
+     * Elfogadott csatornaszám: 1 (mono), 2 (sztereó) vagy 4 (true stereo). A 3 és az 5+ csatornás bemenet üres IR-t
+     * ad (elutasítás), mert ezeknél nem tudható, melyik csatorna melyik szűrő.
+     * A 4 csatornás true-stereo IR-formátum csatornasorrendje: 1=LL (bal→bal), 2=LR (bal→jobb), 3=RL (jobb→bal),
+     * 4=RR (jobb→jobb). Ez a 4 csatornás true-stereo IR-fájlok szokásos sorrendje.
+     */
     static IrData fromInterleaved(const float* data, uint32_t frames, uint32_t channels, uint32_t sr, std::string nm) {
         IrData ir;
         ir.sampleRate = sr;
         ir.name = std::move(nm);
-        if (!data || frames == 0 || channels == 0) return ir;
+        if (!data || frames == 0 || (channels != 1 && channels != 2 && channels != 4)) return ir;
         ir.left.resize(frames);
-        if (channels >= 4) {
+        if (channels == 4) {
             ir.right.resize(frames);
             ir.lr.resize(frames);
             ir.rl.resize(frames);
             for (uint32_t i = 0; i < frames; ++i) {
-                ir.left[i]  = data[static_cast<size_t>(i) * channels];
-                ir.lr[i]    = data[static_cast<size_t>(i) * channels + 1];
-                ir.rl[i]    = data[static_cast<size_t>(i) * channels + 2];
-                ir.right[i] = data[static_cast<size_t>(i) * channels + 3];
+                ir.left[i]  = data[static_cast<size_t>(i) * 4u];
+                ir.lr[i]    = data[static_cast<size_t>(i) * 4u + 1u];
+                ir.rl[i]    = data[static_cast<size_t>(i) * 4u + 2u];
+                ir.right[i] = data[static_cast<size_t>(i) * 4u + 3u];
             }
-        } else if (channels >= 2) {
+        } else if (channels == 2) {
             ir.right.resize(frames);
             for (uint32_t i = 0; i < frames; ++i) {
-                ir.left[i]  = data[static_cast<size_t>(i) * channels];
-                ir.right[i] = data[static_cast<size_t>(i) * channels + 1];
+                ir.left[i]  = data[static_cast<size_t>(i) * 2u];
+                ir.right[i] = data[static_cast<size_t>(i) * 2u + 1u];
             }
         } else {
             for (uint32_t i = 0; i < frames; ++i) ir.left[i] = data[i];
@@ -73,10 +80,15 @@ struct IrData {
         const size_t n = frames();
         points = std::min(points, n);
         out.resize(points, 0.0f);
+        const bool ts = isTrueStereo();
         float peak = 1e-9f;
         for (size_t i = 0; i < n; ++i) {
             peak = std::max(peak, std::abs(left[i]));
             if (!right.empty()) peak = std::max(peak, std::abs(right[i]));
+            if (ts) {
+                peak = std::max(peak, std::abs(lr[i]));
+                peak = std::max(peak, std::abs(rl[i]));
+            }
         }
         for (size_t p = 0; p < points; ++p) {
             const size_t a = p * n / points, b = std::max(a + 1, (p + 1) * n / points);
@@ -84,6 +96,10 @@ struct IrData {
             for (size_t i = a; i < b && i < n; ++i) {
                 m = std::max(m, std::abs(left[i]));
                 if (!right.empty()) m = std::max(m, std::abs(right[i]));
+                if (ts) {
+                    m = std::max(m, std::abs(lr[i]));
+                    m = std::max(m, std::abs(rl[i]));
+                }
             }
             const float db = 20.0f * std::log10(std::max(m / peak, 1e-6f));
             out[p] = std::clamp((db + 60.0f) / 60.0f, 0.0f, 1.0f);
@@ -94,7 +110,7 @@ struct IrData {
 
 /**
  * Bináris WebSocket üzenet a GUI-tól (kis-endián):
- *   "AEIR" | u32 verzió(1) | u32 sr | u32 csatornák | u32 frame-ek | u32 névhossz | név (UTF-8) | float32 interleaved minták
+ *   "AEIR" | u32 verzió(1) | u32 sr | u32 csatornák (1, 2 vagy 4: LL, LR, RL, RR) | u32 frame-ek | u32 névhossz | név (UTF-8) | float32 interleaved minták
  */
 inline bool parseIrMessage(const std::string& msg, IrData& out, uint32_t maxFrames) {
     auto rd = [&](size_t off) {
@@ -104,19 +120,16 @@ inline bool parseIrMessage(const std::string& msg, IrData& out, uint32_t maxFram
     };
     if (msg.size() < 24 || std::memcmp(msg.data(), "AEIR", 4) != 0 || rd(4) != 1) return false;
     const uint32_t sr = rd(8), ch = rd(12), frames = rd(16), nameLen = rd(20);
-    if (sr < 8000 || sr > 768000 || ch < 1 || ch > 8 || frames == 0 || nameLen > 1024) return false;
+    // Csak 1 (mono), 2 (sztereó) vagy 4 (true stereo: LL, LR, RL, RR) csatorna fogadható el; 3 és 5+ elutasítva
+    if (sr < 8000 || sr > 768000 || (ch != 1u && ch != 2u && ch != 4u) || frames == 0 || nameLen > 1024) return false;
     const size_t dataOff = 24 + nameLen;
     if (msg.size() < dataOff + static_cast<size_t>(frames) * ch * 4) return false;
     const uint32_t useFrames = std::min(frames, maxFrames);
     std::vector<float> inter(static_cast<size_t>(useFrames) * ch);
     std::memcpy(inter.data(), msg.data() + dataOff, inter.size() * 4);
-    const uint32_t outCh = (ch >= 4) ? 4u : (ch >= 2 ? 2u : 1u);
-    std::vector<float> st(static_cast<size_t>(useFrames) * outCh);
-    for (uint32_t i = 0; i < useFrames; ++i)
-        for (uint32_t c = 0; c < outCh; ++c) st[static_cast<size_t>(i) * outCh + c] = inter[static_cast<size_t>(i) * ch + c];
-    out = IrData::fromInterleaved(st.data(), useFrames, outCh, sr, msg.substr(24, nameLen));
-    // Hibás (NaN/Inf) minták kiszűrése
-    for (auto* v : { &out.left, &out.right })
+    out = IrData::fromInterleaved(inter.data(), useFrames, ch, sr, msg.substr(24, nameLen));
+    // Hibás (NaN/Inf) minták kiszűrése minden csatornán
+    for (auto* v : { &out.left, &out.right, &out.lr, &out.rl })
         for (float& x : *v) if (!std::isfinite(x)) x = 0.0f;
     return true;
 }
@@ -131,17 +144,24 @@ inline bool isValidIrId(const std::string& id) {
 
 constexpr uint32_t kIrFileMagicAirf = 0x46524941; // 'AIRF' – az ir.bin formátuma (Linux, macOS, Windows)
 
-/** Az ir.bin formátuma bájtokként: 'AIRF' | 1 | sr | csatornák | frame-ek | névhossz | név | bal | jobb. */
+/** Az ir.bin formátuma bájtokként: 'AIRF' | 1 | sr | csatornák (1/2/4) | frame-ek | névhossz | név | bal [| jobb [| lr | rl]]. */
 inline std::string encodeIrFile(const IrData& ir) {
     if (ir.empty()) return {};
-    const uint32_t hdr[6] = { kIrFileMagicAirf, 1u, ir.sampleRate, ir.channels(), static_cast<uint32_t>(ir.frames()),
+    const uint32_t ch = ir.channels();
+    const uint32_t hdr[6] = { kIrFileMagicAirf, 1u, ir.sampleRate, ch, static_cast<uint32_t>(ir.frames()),
                               static_cast<uint32_t>(ir.name.size()) };
-    std::string b(sizeof(hdr) + ir.name.size() + ir.frames() * 4u * ir.channels(), '\0');
+    std::string b(sizeof(hdr) + ir.name.size() + ir.frames() * 4u * ch, '\0');
     char* p = b.data();
     std::memcpy(p, hdr, sizeof(hdr)); p += sizeof(hdr);
     std::memcpy(p, ir.name.data(), ir.name.size()); p += ir.name.size();
     std::memcpy(p, ir.left.data(), ir.frames() * 4u); p += ir.frames() * 4u;
-    if (!ir.right.empty()) std::memcpy(p, ir.right.data(), ir.frames() * 4u);
+    if (ch >= 2u && !ir.right.empty()) {
+        std::memcpy(p, ir.right.data(), ir.frames() * 4u); p += ir.frames() * 4u;
+    }
+    if (ch == 4u && ir.isTrueStereo()) {
+        std::memcpy(p, ir.lr.data(), ir.frames() * 4u); p += ir.frames() * 4u;
+        std::memcpy(p, ir.rl.data(), ir.frames() * 4u);
+    }
     return b;
 }
 
@@ -149,7 +169,7 @@ inline bool decodeIrFile(const std::string& b, IrData& out, uint32_t maxFrames) 
     uint32_t hdr[6] = {};
     if (b.size() < sizeof(hdr)) return false;
     std::memcpy(hdr, b.data(), sizeof(hdr));
-    if (hdr[0] != kIrFileMagicAirf || hdr[1] != 1u || (hdr[3] != 1 && hdr[3] != 2) || hdr[4] == 0 ||
+    if (hdr[0] != kIrFileMagicAirf || hdr[1] != 1u || (hdr[3] != 1u && hdr[3] != 2u && hdr[3] != 4u) || hdr[4] == 0 ||
         hdr[4] > maxFrames || hdr[5] >= 4096 || hdr[2] < 8000 || hdr[2] > 768000)
         return false;
     const size_t frames = hdr[4], need = sizeof(hdr) + hdr[5] + frames * 4u * hdr[3];
@@ -160,11 +180,17 @@ inline bool decodeIrFile(const std::string& b, IrData& out, uint32_t maxFrames) 
     ir.name.assign(p, hdr[5]); p += hdr[5];
     ir.left.resize(frames);
     std::memcpy(ir.left.data(), p, frames * 4u); p += frames * 4u;
-    if (hdr[3] == 2) {
+    if (hdr[3] >= 2u) {
         ir.right.resize(frames);
-        std::memcpy(ir.right.data(), p, frames * 4u);
+        std::memcpy(ir.right.data(), p, frames * 4u); p += frames * 4u;
     }
-    for (auto* v : { &ir.left, &ir.right })
+    if (hdr[3] == 4u) {
+        ir.lr.resize(frames);
+        ir.rl.resize(frames);
+        std::memcpy(ir.lr.data(), p, frames * 4u); p += frames * 4u;
+        std::memcpy(ir.rl.data(), p, frames * 4u);
+    }
+    for (auto* v : { &ir.left, &ir.right, &ir.lr, &ir.rl })
         for (float& x : *v) if (!std::isfinite(x)) x = 0.0f;
     out = std::move(ir);
     return true;

@@ -7,7 +7,12 @@ import {
   ParamToggle,
   stripInlineHtml,
 } from "@/components/ParamControls";
-import { decodeWavBuffer, generateSampleIr } from "@/dsp/irBinary";
+import {
+  decodeWavBuffer,
+  generateSampleIr,
+  IrChannelCountError,
+  isSupportedIrChannelCount,
+} from "@/dsp/irBinary";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -48,7 +53,8 @@ export function ConvolverPanel() {
         const ac = new AudioContext();
         try {
           const ab = await ac.decodeAudioData(buf.slice(0));
-          const chCount = Math.min(2, ab.numberOfChannels);
+          if (!isSupportedIrChannelCount(ab.numberOfChannels)) throw new IrChannelCountError(ab.numberOfChannels);
+          const chCount = ab.numberOfChannels;
           const channels: Float32Array[] = [];
           for (let c = 0; c < chCount; c++) {
             channels.push(new Float32Array(ab.getChannelData(c)));
@@ -64,8 +70,10 @@ export function ConvolverPanel() {
       }
       uploadIr(decoded);
       setStatusMsg(null);
-    } catch {
-      setStatusMsg(t("cv.readFail", { name: file.name }));
+    } catch (err) {
+      // Nem támogatott csatornaszám (3, 5+): a tényleges okot írjuk ki, a korábbi IR érintetlen marad
+      if (err instanceof IrChannelCountError) setStatusMsg(t("cv.multiChannel", { n: err.channels }));
+      else setStatusMsg(t("cv.readFail", { name: file.name }));
     }
   };
 

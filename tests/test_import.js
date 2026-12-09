@@ -317,6 +317,32 @@ const k09 = parseMicCalibration(fs.readFileSync(path.join(CAL_DIR, "09-mikrofon-
 assertEq(k09.ok, true, "k09 0°-os fájlnév");
 assertEq(k09.calAngle, 0, "k09 fájlnévből 0° felismerve");
 
+// 21. Szigorú J2 / M3 / M4 / M5 ellenőrzések (csatornánkénti sávok, késleltetés, hiányzó konvolúció)
+console.log("Teszt 21: Szigorú csatorna-, késleltetés- és kihagyás-ellenőrzések");
+// 02-szoba-bal-jobb: minden sáv pontosan a saját oldalán, és a jobb oldaliak nem keverednek a balra (M3, M4)
+const expL02 = [[42, -7.5, 6.0], [87, -4.0, 3.5], [210, 2.5, 2.0], [8000, -1.5, 0.71]];
+const expR02 = [[45, -6.0, 5.5], [160, -3.5, 4.0], [8000, -1.5, 0.71]];
+expL02.forEach(([f, g, q], i) => {
+  assertApprox(p2.bandsL[i].freq, f, 0.05, `02 L[${i}] freq`);
+  assertApprox(p2.bandsL[i].gain, g, 0.05, `02 L[${i}] gain`);
+  assertApprox(p2.bandsL[i].q, q, 0.02, `02 L[${i}] Q`);
+});
+expR02.forEach(([f, g, q], i) => {
+  assertApprox(p2.bandsR[i].freq, f, 0.05, `02 R[${i}] freq`);
+  assertApprox(p2.bandsR[i].gain, g, 0.05, `02 R[${i}] gain`);
+  assertApprox(p2.bandsR[i].q, q, 0.02, `02 R[${i}] Q`);
+});
+assertEq(p2.bandsL.some(b => Math.abs(b.freq - 45) < 0.5 || Math.abs(b.freq - 160) < 0.5), false, "02 L nem tartalmazza R sávjait");
+assertEq(p2.bandsR.some(b => Math.abs(b.freq - 42) < 0.5 || Math.abs(b.freq - 87) < 0.5), false, "02 R nem tartalmazza L sávjait");
+// Delay ms egységben marad (0.35 ms, nem 0.35/48 mintában: M5)
+assertEq(p2.delayLMs > 0.30 && p2.delayLMs < 0.40, true, "02 Delay: 0.35 ms pontosan ms-ban értelmezve (M5)");
+// 07-konvolucio: tetszőleges nem létező fájl is elutasítva, nem csak beégetett név
+const p7Arbitrary = parseApoText("Convolution: tetszoleges-nem-letezo-999.wav\n", { checkFileExists: () => false });
+assertEq(p7Arbitrary.convL, "", "07 nem létező WAV nem töltődik be");
+assertEq(p7Arbitrary.skipped.length >= 1, true, "07 nem létező WAV a kihagyottak közé kerül");
+// NINCS MEGVALÓSÍTVA (külön lépés, az EQ-import javítása): a 24 dB/okt HP meredeksége (x2 kaszkád) és a YAML-import
+// DiffEq-sorának megnevezett kihagyása. A régi, befagyasztott elvárások a mai import_parser.js-en buknak.
+
 console.log(`\n========================================`);
 console.log(`MINDEN TESZT SIKERES: ${passed} / ${total} ellenőrzés rendben!`);
 console.log(`========================================\n`);

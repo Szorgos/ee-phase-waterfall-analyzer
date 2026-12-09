@@ -15653,7 +15653,7 @@ var convIrRemote = null;   // { name, sr, channels, frames, preview: [...] } a m
 
 function describeIr(name, sr, ch, frames) {
   const sec = frames / sr;
-  return t("cv.describe", { name, sr: fmtNum(sr), ch: ch === 1 ? t("cv.mono") : t("cv.stereo"), frames: fmtNum(frames), sec: fmtNum(sec, 2) });
+  return t("cv.describe", { name, sr: fmtNum(sr), ch: ch === 1 ? t("cv.mono") : (ch === 4 ? t("cv.trueStereo") : t("cv.stereo")), frames: fmtNum(frames), sec: fmtNum(sec, 2) });
 }
 /** Az IR felirata: a legutóbb leírt IR (vagy „nincs betöltve”) – nyelvváltáskor újra kiírható. */
 var convIrDesc = null;   // { name, sr, ch, frames }
@@ -15685,7 +15685,8 @@ function decodeWavNative(buf) {
   }
   if (!fmt || dataOff < 0 || fmt.channels < 1) return null;
   const bps = fmt.bits / 8, frames = Math.floor(dataLen / (bps * fmt.channels));
-  const useCh = Math.min(fmt.channels, 2);
+  // 1, 2 vagy 4 (true stereo: LL, LR, RL, RR) csatorna kerül át; a többi csatornaszámot a decodeIrFile elutasítja
+  const useCh = fmt.channels === 4 ? 4 : Math.min(fmt.channels, 2);
   const chans = [];
   for (let c = 0; c < useCh; c++) chans.push(new Float32Array(frames));
   for (let i = 0; i < frames; i++) {
@@ -15840,13 +15841,15 @@ async function decodeIrFile(file) {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const ab = await ctx.decodeAudioData(buf.slice(0));
     const chans = [];
-    for (let c = 0; c < Math.min(2, ab.numberOfChannels); c++) chans.push(ab.getChannelData(c).slice());
+    const useCh = ab.numberOfChannels === 4 ? 4 : Math.min(2, ab.numberOfChannels);
+    for (let c = 0; c < useCh; c++) chans.push(ab.getChannelData(c).slice());
     ctx.close();
     dec = { sr: ab.sampleRate, channels: chans, srcChannels: ab.numberOfChannels };
   }
-  // A konvolver mono vagy sztereó IR-t használ. A több csatornás (pl. 4 csatornás „true stereo”: LL, LR, RL, RR)
-  // fájlból az első kettő nem a bal és a jobb csatorna szűrője: ilyenkor rossz eredmény helyett elutasítjuk.
-  if (dec.srcChannels > 2) throw new Error(t("cv.multiChannel", { n: dec.srcChannels }));
+  // A konvolver mono, sztereó vagy 4 csatornás true-stereo (LL, LR, RL, RR) IR-t használ. Más csatornaszámnál
+  // (3, 5 vagy több) nem tudható, melyik csatorna melyik szűrő: rossz hang helyett elutasítjuk, a tényleges okkal.
+  const sc = dec.srcChannels;
+  if (sc !== 1 && sc !== 2 && sc !== 4) throw new Error(t("cv.multiChannel", { n: sc }));
   return dec;
 }
 
