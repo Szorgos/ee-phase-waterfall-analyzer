@@ -145,7 +145,7 @@ def ws_call(msg, wait_s=0.6):
 
 def main():
     work = os.environ.get("AQ_WORK", "/tmp")
-    ul.PORT = int(os.environ.get("AQ_PORT", "47810"))
+    ul.PORT = ul.aq_port()
     print("========================================================")
     print(" MPRIS külső lejátszó automatikus szüneteltetése (élő)")
     print("========================================================")

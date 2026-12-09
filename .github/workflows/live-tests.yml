@@ -141,4 +141,7 @@ jobs:
           echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
 
       - name: Élő tesztek (motor + 4.0 és 5.0 felület)
+        env:
+          # a CI saját, elszigetelt környezetében fut; a portot a keret kifejezetten kapja
+          AQ_ENGINE_PORT: "47810"
         run: tests/live/run_all.sh build

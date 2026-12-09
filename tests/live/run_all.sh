@@ -3,6 +3,10 @@
 # Használat: tests/live/run_all.sh <build-mappa>   (a felületi tesztekhez Node.js és Playwright kell)
 set -u
 BUILD=${1:-build}
+if [ -z "${AQ_ENGINE_PORT:-}" ]; then
+    echo "AQ_ENGINE_PORT nincs megadva; a telepített motor portját (47810) a próba nem használja. Adj meg saját portot (pl. AQ_ENGINE_PORT=47892)." >&2
+    exit 2
+fi
 HERE="$(cd "$(dirname "$0")" && pwd)"
 fail=0
 run() {

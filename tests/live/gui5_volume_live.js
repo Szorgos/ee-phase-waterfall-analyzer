@@ -4,7 +4,8 @@ const { chromium } = require("playwright");
 const { execFileSync } = require("child_process");
 const path = require("path");
 const here = __dirname;
-const port = process.env.AQ_PORT || "47810";
+const port = process.env.AQ_PORT;
+if (!/^\d+$/.test(port || "")) { console.error("AQ_PORT nincs megadva; a telepített motor portjára (47810) a teszt nem kapcsolódik. Add meg a saját portodat (pl. AQ_PORT=47892), vagy indítsd a tesztet a multiout_live.sh kereten át."); process.exit(2); }
 
 let fails = 0;
 const check = (ok, msg) => {

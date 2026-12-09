@@ -3,9 +3,13 @@
 # pactl, dbus-daemon kell). Használat: tests/live/multiout_live.sh <build-mappa> [parancs…]
 # Parancs nélkül a motor élő tesztje (multiout_live.py) fut; különben a megadott parancs, AQ_PORT és AQ_WORK
 # és AQ_ENGINE_PID (a saját motor PID-je) környezeti változóval (pl. a felület böngészős tesztje).
-# AQ_ENGINE_PORT: a motor portja (alapból 47810; más, ha a gépen már fut egy Aqulify).
+# AQ_ENGINE_PORT: a motor portja (kötelező; alapérték nincs, a 47810 a telepített motoré).
 set -u
-EPORT=${AQ_ENGINE_PORT:-47810}
+EPORT=${AQ_ENGINE_PORT:-}
+if [ -z "$EPORT" ]; then
+    echo "AQ_ENGINE_PORT nincs megadva; a telepített motor portját (47810) a próba nem használja. Adj meg saját portot (pl. AQ_ENGINE_PORT=47892)." >&2
+    exit 2
+fi
 BUILD=${1:-build}
 shift || true
 ENGINE="$(cd "$BUILD" && pwd)/aqulify-engine"
@@ -56,7 +60,7 @@ sleep 3
 if [ $# -gt 0 ]; then
     AQ_PORT=$EPORT AQ_WORK="$W" AQ_ENGINE_PID=$ENGINE_PID "$@"
 else
-    python3 -I "$HERE/multiout_live.py" "$EPORT" "$W"
+    AQ_PORT=$EPORT python3 -I "$HERE/multiout_live.py" "$EPORT" "$W"
 fi
 rc=$?
 # Ha a motor a teszt alatt kilépett: összeomlás (jelzés, 128 fölötti kód) nem lehet

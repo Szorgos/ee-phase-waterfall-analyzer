@@ -11,6 +11,7 @@ const levels = name => JSON.parse(execFileSync("python3", ["-I", path.join(here,
 (async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  await require("./gui_port")(page);
   const errors = [];
   const kGithubUpdateUrl = "https://api.github.com/repos/Szorgos/ee-phase-waterfall-analyzer/releases/latest";
   page.on("pageerror", e => errors.push("pageerror: " + e.message));

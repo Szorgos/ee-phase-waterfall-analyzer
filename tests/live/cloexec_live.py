@@ -10,9 +10,9 @@ próba motorja futhat a gépen), és a /proc/<gyermek>/fd alapján ellenőriz.
 """
 import os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wsclient import WS  # noqa: E402
+from wsclient import WS, aq_port  # noqa: E402
 
-PORT = int(os.environ.get("AQ_PORT", "47810"))
+PORT = aq_port()
 ENGINE_PID = int(os.environ.get("AQ_ENGINE_PID", "0") or 0)
 PROBE = os.environ.get("AQ_FD_PROBE_DIR", "")
 fails = 0

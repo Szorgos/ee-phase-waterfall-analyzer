@@ -4,8 +4,12 @@
 #    majd megjelenik a test_dac (module-null-sink) -> magától újracsatlakozik és szól.
 # 2) Futás közben a test_dac eltávolítása, majd újbóli létrehozása -> motor-újraindítás nélkül újra szól.
 set -u
-# AQ_ENGINE_PORT: a motor portja (alapból 47810; más, ha a gépen már fut egy Aqulify vagy egy másik próba)
-EPORT=${AQ_ENGINE_PORT:-47810}
+# AQ_ENGINE_PORT: a motor portja (kötelező; alapérték nincs, a 47810 a telepített motoré)
+EPORT=${AQ_ENGINE_PORT:-}
+if [ -z "$EPORT" ]; then
+    echo "AQ_ENGINE_PORT nincs megadva; a telepített motor portját (47810) a próba nem használja. Adj meg saját portot (pl. AQ_ENGINE_PORT=47892)." >&2
+    exit 2
+fi
 BUILD=${1:-build}
 ENGINE="$(cd "$BUILD" && pwd)/aqulify-engine"
 HERE="$(cd "$(dirname "$0")" && pwd)"

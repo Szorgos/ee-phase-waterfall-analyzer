@@ -6,9 +6,9 @@ Indítás: tests/live/multiout_live.sh <build> python3 -I tests/live/audio_opts_
 """
 import json, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wsclient import WS  # noqa: E402
+from wsclient import WS, aq_port  # noqa: E402
 
-PORT = int(os.environ.get("AQ_PORT", "47810"))
+PORT = aq_port()
 WORK = os.environ.get("AQ_WORK", "/tmp")
 fails = 0
 

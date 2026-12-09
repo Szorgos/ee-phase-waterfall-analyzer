@@ -11,6 +11,7 @@ const engineState = () => JSON.parse(execFileSync("python3", ["-I", path.join(he
 (async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  await require("./gui_port")(page);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   await page.addInitScript(() => { try { localStorage.setItem("aqulify_lang", "hu"); } catch (e) {} });

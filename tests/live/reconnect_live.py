@@ -17,8 +17,9 @@ import wave
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from analyze import levels  # noqa: E402
+from wsclient import aq_port  # noqa: E402
 
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 47810
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else aq_port()
 WORK = sys.argv[2] if len(sys.argv) > 2 else HERE
 
 fails = 0

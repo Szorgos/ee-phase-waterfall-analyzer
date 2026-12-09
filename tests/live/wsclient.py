@@ -1,6 +1,18 @@
 """Minimális WebSocket-kliens a motor hídjához (szöveges keretek), a tesztekhez."""
 import base64, json, os, socket, struct, sys
 
+def aq_port():
+    """A próbált motor portja az AQ_PORT környezeti változóból. Alapérték szándékosan nincs: a 47810-es port a
+    telepített motoré, a teszt oda nem kapcsolódhat (egy kézzel indított teszt a valódi beállításokat írná át).
+    A tesztkeret (multiout_live.sh stb.) kifejezetten megadja a saját motorja portját."""
+    v = os.environ.get("AQ_PORT", "").strip()
+    if not v.isdigit():
+        sys.stderr.write("AQ_PORT nincs megadva; a telepített motor portjára (47810) a teszt nem kapcsolódik. "
+                         "Add meg a saját, elszigetelt motorod portját (pl. AQ_PORT=47892), vagy indítsd a tesztet "
+                         "a tests/live/multiout_live.sh kereten át.\n")
+        sys.exit(2)
+    return int(v)
+
 class WS:
     def __init__(self, port):
         self.s = socket.create_connection(("127.0.0.1", port), timeout=5)
