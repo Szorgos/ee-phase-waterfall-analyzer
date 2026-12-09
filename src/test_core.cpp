@@ -830,6 +830,55 @@ static std::string wsWaitFor(net::socket_t s, const std::string& needle, int ms)
     return "";
 }
 
+/**
+ * Szöveges keretek gyűjtése, amíg minden mintához megjött egy illeszkedő keret (ms-en belül). Eredmény: mintánként az első
+ * illeszkedő keret (üres, ha nem jött). A wsWaitFor-ral ellentétben az egy recv-ben érkező további kereteket sem dobja el,
+ * ezért két, közvetlenül egymás után küldött üzenet (pl. eq_response, majd state) is biztosan megvan.
+ */
+static std::vector<std::string> wsWaitForAll(net::socket_t s, const std::vector<std::string>& needles, int ms) {
+#ifdef _WIN32
+    DWORD tv = 100;
+#else
+    timeval tv{ 0, 100000 };
+#endif
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+    std::vector<std::string> found(needles.size());
+    size_t missing = needles.size();
+    std::string buf;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while (missing > 0 && std::chrono::steady_clock::now() < end) {
+        char tmp[4096];
+        const int r = static_cast<int>(::recv(s, tmp, sizeof(tmp), 0));
+        if (r > 0) buf.append(tmp, static_cast<size_t>(r));
+        while (buf.size() >= 2) {
+            const int op = static_cast<unsigned char>(buf[0]) & 0x0F;
+            size_t len = static_cast<unsigned char>(buf[1]) & 0x7F, off = 2;
+            if (len == 126) {
+                if (buf.size() < 4) break;
+                len = (static_cast<unsigned char>(buf[2]) << 8) | static_cast<unsigned char>(buf[3]);
+                off = 4;
+            } else if (len == 127) {
+                if (buf.size() < 10) break;
+                len = 0;
+                for (int i = 2; i < 10; ++i) len = (len << 8) | static_cast<unsigned char>(buf[i]);
+                off = 10;
+            }
+            if (buf.size() < off + len) break;
+            std::string payload = buf.substr(off, len);
+            buf.erase(0, off + len);
+            if (op != 1) continue;
+            for (size_t i = 0; i < needles.size(); ++i) {
+                if (found[i].empty() && payload.find(needles[i]) != std::string::npos) {
+                    found[i] = payload;
+                    --missing;
+                }
+            }
+        }
+        if (r == 0) break;
+    }
+    return found;
+}
+
 [[maybe_unused]] static std::string orig_wsWaitFor(net::socket_t s, const std::string& needle, int ms) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     while (std::chrono::steady_clock::now() < end) {
@@ -3246,11 +3295,13 @@ static void testBridgeMaxQuality() {
     CHECK(m == R"("maxQuality":{"on":0,"overrides":[]})", "kikapcsolva: on 0, nincs felülírás (%s)", m.c_str());
 
     // Bekapcsolás: a küldő a hatásos (SPM) EQ-móddal kap görbét; a mentett módok változatlanok
+    // A híd az eq_response után rögtön küldi a state-et: a kettő egy recv-ben is jöhet, ezért együtt várjuk őket
     wsSendText(s, R"({"type":"set_max_quality","val":1})");
-    std::string eq = wsWaitFor(s, "\"eq_response\"", 2000);
+    const auto replies = wsWaitForAll(s, { "\"eq_response\"", "\"reason\":\"sync\"" }, 2000);
+    std::string eq = replies[0];
     CHECK(eq.find("\"mode\":3") != std::string::npos, "bekapcsolva az eq_response mode = 3 (SPM)");
     // A küldő is megkapja a state-et (benne a motor által számolt felülírási listával)
-    const std::string own = wsWaitFor(s, "\"reason\":\"sync\"", 2000);
+    const std::string& own = replies[1];
     CHECK(own.find(R"("maxQuality":{"on":1,"overrides":["subsonic","mono","eq","loudness","limiter","dither"]})") != std::string::npos,
           "a küldő state-et kap a felülírásokkal");
     {
