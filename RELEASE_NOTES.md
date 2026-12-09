@@ -13,6 +13,8 @@
 
 - **Linux – mappás EQ-import:** a linuxos ablakban a „Mappa hozzáadása” most valóban mappát választ, és a mappa (almappáival együtt) importálható EQ- és IR-fájljai profilként betöltődnek.
 
+- **macOS – mappás EQ-import:** a macOS-ablak fájlválasztója a „Mappa hozzáadása” gombnál most mappát enged választani (eddig csak fájlt), így a mappás import macOS-en is a mappa fájljaival dolgozik. Más fájlválasztóknál nem változott semmi.
+
 - **Linux – tálcaikon és távvezérlés:** a tálcáról indított felület a grafikus munkamenet környezetével indul (akkor is, ha a motor az asztal előtt indult el); a felület nem foglalja tovább a motor hálózati portját, így a motor újraindítása után sem jelenik meg tévesen a „másik Aqulify-motor is fut” figyelmeztetés; a tálcamenü „Kilépés” pontja a nyitott felületablakot is bezárja. A csomagok (RPM, deb, Arch) „aqulify” firewalld-szolgáltatást hoznak a telefonos távvezérléshez; ezt nem kapcsolják be maguktól, a bekapcsolás módja a README-ben van.
 
 - **Felület 5.0 – fém gombok:** a fém stílusú gombok a telefonos alkalmazás gombjaihoz igazodnak (lekerekítés, csiszolt alumínium, a kiválasztott elem LED-del, félig benyomva); a LED középre került, és kiválasztáskor nem ugrik el a felirat. A sima stílus nem változott.
