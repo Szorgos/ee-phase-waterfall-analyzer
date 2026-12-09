@@ -23,9 +23,12 @@ BuildRequires:  pkgconfig(webkit2gtk-4.1)
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  desktop-file-utils
 BuildRequires:  libappstream-glib
+BuildRequires:  firewalld-filesystem
 
 Requires:       pipewire
 Requires:       hicolor-icon-theme
+# A tűzfal-szolgáltatás (aqulify.xml) mappája; a firewalld nem kötelező, csak a szolgáltatás leírása települ
+Requires(post): firewalld-filesystem
 # Hálózati vevő (alapból ki): a rendszer shairport-sync programja, a motor gyermekfolyamatként indítja
 Recommends:     shairport-sync
 # three.js r128 (MIT) a 3D vízeséshez
@@ -72,6 +75,8 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/io.github.szor
 
 %post
 %systemd_user_post aqulify.service
+# A firewalld megismeri az új „aqulify” szolgáltatást (engedélyezni a felhasználónak kell)
+%firewalld_reload
 # Frissítéskor ($1 = 2) az új csomag is jelzi a motor újraindítását: a régi csomag %postun része ezt az 1.8.0 előtt
 # még nem tette meg, ezért 1.7.x-ről frissítve a régi motor a következő bejelentkezésig futott tovább. A tényleges
 # újraindítás a tranzakció végén történik (systemd-update-helper, csak a futó motort indítja újra).
@@ -100,6 +105,7 @@ fi
 %{_datadir}/icons/hicolor/256x256/apps/aqulify.png
 %{_userunitdir}/aqulify.service
 %{_userpresetdir}/80-aqulify.preset
+%{_prefix}/lib/firewalld/services/aqulify.xml
 
 %changelog
 * Tue Oct 20 2026 Szorgos - 1.5.3-1

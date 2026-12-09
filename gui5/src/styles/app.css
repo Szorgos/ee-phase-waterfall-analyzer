@@ -2,6 +2,7 @@
 @source not "../**/*.test.*";
 @import "./fonts.css";
 @import "./tokens.css";
+@import "./support.css";
 
 /* Tailwind v4 téma-leképezés a DESIGN.md 10. pontja szerint */
 @theme {
@@ -129,58 +130,6 @@
   background-color: var(--surface-2);
   border-color: var(--border);
   color: var(--ink);
-}
-
-/* Szálcsiszolt fém felület: két finom réteg, garantált ≥ 4.5:1 szövegkontraszttal */
-[data-btn="metal"] .aq-btn:not(.aq-btn-ghost) {
-  background-image:
-    repeating-linear-gradient(
-      90deg,
-      var(--metal-sheen) 0px,
-      var(--metal-sheen) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    linear-gradient(180deg, var(--metal-top) 0%, var(--metal-mid) 52%, var(--metal-bot) 100%);
-  border-color: var(--border-strong);
-  box-shadow:
-    inset 0 1px 0 var(--metal-hi),
-    inset 0 -1px 0 var(--metal-lo),
-    var(--shadow-sm);
-}
-
-[data-btn="metal"] .aq-btn:not(.aq-btn-ghost):hover:not(:disabled) {
-  background-image:
-    repeating-linear-gradient(
-      90deg,
-      var(--metal-sheen) 0px,
-      var(--metal-sheen) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    linear-gradient(180deg, var(--metal-hover-top) 0%, var(--metal-mid) 55%, var(--metal-hover-bot) 100%);
-}
-
-[data-btn="metal"] .aq-btn.aq-btn-primary {
-  background-image:
-    repeating-linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.04) 0px,
-      rgba(255, 255, 255, 0.04) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    linear-gradient(180deg, var(--accent-metal-top) 0%, var(--accent-metal-mid) 52%, var(--accent-metal-bot) 100%);
-  border-color: var(--accent-metal-bot);
-  color: var(--accent-ink);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.32),
-    var(--shadow-sm);
-}
-
-[data-btn="metal"] .aq-btn.aq-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
 }
 
 /* Szelektálható űrlap-mezők (R4: natív dropdown színöröklés) */
@@ -407,11 +356,13 @@
   box-shadow: 0 0 6px var(--ok);
 }
 
-[data-btn="metal"] .aq-led-switch {
-  background-image: linear-gradient(180deg, var(--metal-top) 0%, var(--metal-mid) 52%, var(--metal-bot) 100%);
-  box-shadow: inset 0 1px 0 var(--metal-hi), inset 0 -1px 0 var(--metal-lo);
+/* Most szól gyorskártya: a modulgombnak saját jelzőpontja van, ezért az a LED (sarok-LED nélkül).
+   A pont színe a komponensben soron belüli stílus, ezért kell az !important. */
+[data-btn="metal"] [data-testid^="cover-quick-mod-"]::after { display: none; }
+[data-btn="metal"] [data-testid^="cover-quick-mod-"][aria-pressed="true"] > span[aria-hidden="true"] {
+  background-color: var(--led-on) !important;
+  box-shadow: 0 0 0 1.5px var(--led-socket), 0 0 7px 2px color-mix(in srgb, var(--led-on) 75%, transparent);
 }
-
 /* Veszélyes gomb LED-jelzéssel (DESIGN.md 9. pont: fémen LED, nem olvashatatlan piros szöveg) */
 .aq-btn-danger-led {
   display: inline-flex;
@@ -428,6 +379,180 @@
   flex-shrink: 0;
 }
 
+/* ==========================================================================
+ * SZÁLCSISZOLT FÉM stílus (DESIGN.md 6. pont) – minta a telefonos app fémgombja.
+ * Minden szabály [data-btn="metal"] alatt van; a sima stílust nem érinti.
+ * ========================================================================== */
+[data-btn="metal"] {
+  --metal-face: color-mix(in srgb, var(--metal-alu), var(--accent) var(--metal-tint));
+  --metal-face-hi: color-mix(in srgb, var(--metal-face), #fff var(--metal-hi-p));
+  --metal-face-lo: color-mix(in srgb, var(--metal-face), #000 var(--metal-lo-p));
+  /* Vízszintes csiszolás: egyenetlen közű, hol világos, hol sötét hajszálvonalak */
+  --metal-brush: repeating-linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.06) 0 1px,
+    transparent 1px 3px,
+    rgba(0, 0, 0, 0.06) 3px 4px,
+    transparent 4px 5px,
+    rgba(255, 255, 255, 0.025) 5px 6px,
+    transparent 6px 8px,
+    rgba(0, 0, 0, 0.035) 8px 9px,
+    rgba(255, 255, 255, 0.045) 9px 10px,
+    transparent 10px 13px
+  );
+  --metal-sheen-layer: linear-gradient(115deg, transparent 30%, var(--metal-diag) 46%, var(--metal-diag) 54%, transparent 70%);
+  --metal-raised: inset 0 1px 0 var(--metal-hi), inset 0 -1px 0 var(--metal-lo), 0 2px 4px rgba(0, 0, 0, 0.3);
+  --metal-latched: inset 0 2px 5px rgba(0, 0, 0, 0.42), inset 0 -1px 0 var(--metal-hi), 0 0 0 rgba(0, 0, 0, 0);
+}
+
+[data-btn="metal"] .aq-btn { border-radius: var(--r-metal); }
+
+[data-btn="metal"] .aq-btn:not(.aq-btn-ghost),
+[data-btn="metal"] .aq-seg > button,
+[data-btn="metal"] .e2-tab,
+[data-btn="metal"] .aq-led-switch {
+  position: relative;
+  border-radius: var(--r-metal);
+  border-color: var(--metal-edge);
+  background-image:
+    var(--metal-sheen-layer),
+    var(--metal-brush),
+    linear-gradient(180deg, var(--metal-face-hi) 0%, var(--metal-face) 48%, var(--metal-face-lo) 100%);
+  /* a rácsvonalak a keret alatt is a felülethez igazodnak */
+  background-origin: border-box;
+  color: var(--ink);
+  box-shadow: var(--metal-raised);
+  transition: transform 90ms var(--ease-out), box-shadow 90ms var(--ease-out), filter 90ms var(--ease-out);
+}
+
+[data-btn="metal"] .aq-btn:not(.aq-btn-ghost):hover:not(:disabled),
+[data-btn="metal"] .aq-seg > button:hover:not(:disabled),
+[data-btn="metal"] .e2-tab:hover,
+[data-btn="metal"] .aq-led-switch:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+/* Kiemelt gomb: erősen eloxált, kiemelőszínű árnyék, átlós csillanás, fénylő felső perem */
+[data-btn="metal"] .aq-btn.aq-btn-primary {
+  background-image:
+    linear-gradient(115deg, transparent 4%, var(--accent-diag) 17%, var(--accent-diag) 23%, transparent 38%),
+    var(--metal-brush),
+    linear-gradient(180deg, color-mix(in srgb, var(--accent-metal-top), #000 9%) 0%, color-mix(in srgb, var(--accent-metal-mid), #000 6%) 52%, var(--accent-metal-bot) 100%);
+  border-color: var(--accent-metal-bot);
+  color: var(--accent-ink);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.32),
+    0 3px 11px -1px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+/* A kiemelt gombon a világosítás rontaná a fehér felirat kontrasztját: rámutatásra az árnyék erősödik */
+[data-btn="metal"] .aq-btn.aq-btn-primary:hover:not(:disabled) {
+  filter: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.32),
+    0 4px 15px -1px color-mix(in srgb, var(--accent) 85%, transparent);
+}
+
+/* Kiválasztott / bekapcsolt: a billentyű félig benn marad, a LED a felirat előtt világít */
+[data-btn="metal"] .aq-seg > button:is([aria-pressed="true"], [aria-selected="true"], [data-active="true"]),
+[data-btn="metal"] .e2-tab[aria-selected="true"],
+[data-btn="metal"] .aq-btn:is(.aq-btn-active, [aria-pressed="true"]):not(.aq-btn-ghost, .aq-btn-primary),
+[data-btn="metal"] .aq-led-switch[aria-checked="true"] {
+  position: relative;
+  color: var(--ink);
+  background-image:
+    linear-gradient(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.08)),
+    var(--metal-brush),
+    linear-gradient(180deg, var(--metal-face-lo) 0%, var(--metal-face) 55%, var(--metal-face) 100%);
+  box-shadow: var(--metal-latched);
+  transform: translateY(0.55px) scale(0.981);
+}
+
+[data-btn="metal"] .aq-seg > button:is([aria-pressed="true"], [aria-selected="true"], [data-active="true"])::after,
+[data-btn="metal"] .e2-tab[aria-selected="true"]::after,
+[data-btn="metal"] .aq-btn:is(.aq-btn-active, [aria-pressed="true"]):not(.aq-btn-ghost, .aq-btn-primary)::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  inset-inline-start: 8px;
+  transform: translateY(-50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background-color: var(--led-on);
+  box-shadow: 0 0 0 1.5px var(--led-socket), 0 0 7px 2px color-mix(in srgb, var(--led-on) 75%, transparent);
+  pointer-events: none;
+}
+
+/* BE/KI kapcsoló LED-je: sötét foglalat, bekapcsolva a téma LED-színe fényudvarral */
+[data-btn="metal"] .aq-led-dot {
+  background-color: color-mix(in srgb, var(--led-on) 18%, #5a616b);
+  opacity: 1;
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--led-socket) 60%, transparent);
+}
+
+[data-btn="metal"] .aq-led-switch[aria-checked="true"] .aq-led-dot {
+  background-color: var(--led-on);
+  box-shadow: 0 0 0 1.5px var(--led-socket), 0 0 7px 2px color-mix(in srgb, var(--led-on) 75%, transparent);
+}
+
+/* Most szól gyorskártya: a modulgombnak saját jelzőpontja van, ezért az a LED (sarok-LED nélkül).
+   A pont színe a komponensben soron belüli stílus, ezért kell az !important. */
+[data-btn="metal"] [data-testid^="cover-quick-mod-"]::after { display: none; }
+[data-btn="metal"] [data-testid^="cover-quick-mod-"][aria-pressed="true"] > span[aria-hidden="true"] {
+  background-color: var(--led-on) !important;
+  box-shadow: 0 0 0 1.5px var(--led-socket), 0 0 7px 2px color-mix(in srgb, var(--led-on) 75%, transparent);
+}
+/* Veszélyes gomb: a felirat --text marad, előtte piros LED */
+[data-btn="metal"] .aq-btn-danger-led::before {
+  background-color: var(--led-danger);
+  box-shadow: 0 0 0 1.5px var(--led-socket), 0 0 6px 1px color-mix(in srgb, var(--led-danger) 70%, transparent);
+}
+
+/* Lenyomás (a félig benyomott állapotot is felülírja) */
+[data-btn="metal"] .aq-btn:active:not(:disabled):not(:disabled),
+[data-btn="metal"] .aq-seg > button:active:not(:disabled):not(:disabled),
+[data-btn="metal"] .e2-tab:active:not(:disabled):not(:disabled),
+[data-btn="metal"] .aq-led-switch:active:not(:disabled):not(:disabled) {
+  transform: translateY(1px) scale(0.965);
+}
+
+/* A LED-nek mindig van helye a felirat előtt, így kiválasztáskor nem ugrik el a szöveg */
+[data-btn="metal"] .aq-seg > button { padding-inline: 20px 11px; }
+[data-btn="metal"] .e2-tab { padding-inline: 20px 10px; }
+[data-btn="metal"] .aq-btn:is(.aq-btn-active, [aria-pressed]):not(
+  .aq-btn-ghost,
+  .aq-btn-primary,
+  [data-testid^="cover-quick-mod-"],
+  [data-testid^="btn-toggle-"],
+  [data-testid="btn-eq-autofit"],
+  [data-testid="btn-eq-split"],
+  [data-testid^="btn-cf-preset-"],
+  [data-testid^="btn-mono-preset-"]
+) {
+  padding-inline-start: 20px;
+}
+
+/* Keskenyebb ablakokban tömörebb fül-margó, hogy a fülek ne törjenek sorba és ne vágódjanak le */
+@media (max-width: 1460px) {
+  [data-btn="metal"] .e2-tab { padding-inline: 19px 8px; }
+  [data-btn="metal"] .e2-tab[aria-selected="true"]::after { inset-inline-start: 7px; }
+}
+
+@media (max-width: 900px) {
+  [data-btn="metal"] .e2-tab { padding-inline: 18px 7px; }
+}
+
+[data-btn="metal"] .aq-seg { border-radius: calc(var(--r-metal) + 2px); gap: 3px; }
+[data-btn="metal"] .aq-led-switch { border-radius: calc(var(--r-metal) - 1px); }
+
+/* Nagyobb billentyűk ott, ahol az elrendezés elbírja: lejátszósáv és Beállítások */
+[data-btn="metal"] .e2-playerbar .aq-btn { min-height: 32px; }
+[data-btn="metal"] .e2-playerbar .aq-btn.aq-btn-primary { min-height: 34px; min-width: 48px; }
+[data-btn="metal"] [data-testid="settings-workspace"] .aq-btn { min-height: 32px; }
+[data-btn="metal"] [data-testid="settings-tablist"] > button { height: 28px; }
 /* Base UI Dialog / AlertDialog rétegzés (R1: --z-modal, R6: nincs animált blur) */
 .aq-dialog-backdrop {
   position: fixed;

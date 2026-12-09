@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
 project(aqulify 
-    VERSION 5.0.0
+    VERSION 5.0.2
     DESCRIPTION "Aqulify - Real-time Phase, Group Delay & Acoustic Waterfall DSP Suite"
     LANGUAGES C CXX
 )
@@ -666,6 +666,10 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
     target_include_directories(test_net_receiver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(test_net_receiver PRIVATE Threads::Threads)
 
+    # A linuxos ablak mappás importjának fájlgyűjtője (szűrés, rekurzió, linkek, korlátok)
+    add_executable(test_folder_collect src/test_folder_collect.cpp)
+    target_include_directories(test_folder_collect PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
     if(BUILD_LINUX_GUI)
         pkg_check_modules(WEBKITGTK IMPORTED_TARGET webkit2gtk-4.1)
         if(NOT WEBKITGTK_FOUND)
@@ -674,7 +678,8 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
         pkg_check_modules(GTK3 IMPORTED_TARGET gtk+-3.0)
         if(WEBKITGTK_FOUND AND GTK3_FOUND)
             add_executable(aqulify-gui src/aether_gui_linux.cpp)
-            target_include_directories(aqulify-gui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party ${EE_INCLUDE_DIR})
+            target_include_directories(aqulify-gui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party ${EE_INCLUDE_DIR}
+                                       ${CMAKE_CURRENT_SOURCE_DIR}/include)
             target_link_libraries(aqulify-gui PRIVATE PkgConfig::GTK3 PkgConfig::WEBKITGTK dl)
             target_compile_definitions(aqulify-gui PRIVATE AQULIFY_VERSION="${PROJECT_VERSION}")
             message(STATUS "Saját ablakos felület (WebKitGTK) építése engedélyezve")
@@ -713,6 +718,8 @@ install(FILES third_party/faad2/COPYING DESTINATION ${CMAKE_INSTALL_DATADIR}/aqu
     install(FILES linux/aqulify.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/aqulify.service DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user)
     install(FILES linux/80-aqulify.preset DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user-preset)
+    # Tűzfal (firewalld): a hálózati távvezérlés portjai „aqulify” szolgáltatásként; csak leírás, nem engedélyezi magát
+    install(FILES linux/aqulify-firewalld.xml DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/firewalld/services RENAME aqulify.xml)
     install(PROGRAMS linux/aqulify-reset-check.sh DESTINATION ${CMAKE_INSTALL_LIBDIR}/aqulify RENAME aqulify-reset-check)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/aqulify-reset.service DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/system)
     install(DIRECTORY data/claim_audio DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify)

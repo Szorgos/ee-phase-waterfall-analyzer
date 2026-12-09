@@ -33,6 +33,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
+import { folderInputAccept } from "@/ws/nativeBridge";
 import {
   ensureImportParserLoaded,
   ensureLocalAutoEqIndexLoaded,
@@ -594,6 +595,7 @@ export function ImportAutoEqDialog() {
                     ref={folderInputRef}
                     type="file"
                     multiple
+                    accept={folderInputAccept()}
                     {...({ webkitdirectory: "" } as Record<string, string>)}
                     className="hidden"
                     onChange={(e) => void ingestFileList(e.target.files)}

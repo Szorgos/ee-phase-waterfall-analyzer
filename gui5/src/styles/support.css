@@ -1,0 +1,115 @@
+/* ==========================================================================
+ * TÁMOGATÁS GOMB a felső sávban – a 4.x „donateSubtlePulse” mintájára.
+ * A rózsaszín felvillanás kivétel a „nézetenként egy kiemelőszín” szabály alól
+ * (DESIGN.md 4.1): a tulajdonos kifejezett kérése.
+ * R2: csak opacity és transform animálódik; a keret és a fényudvar egy ::after
+ * rétegen van, a rózsaszín felirat egy második, egymásra tett példányon.
+ * ========================================================================== */
+
+/* Témánként állítható szín; világos témán sötétebb rózsaszín kell a 3:1 kontraszthoz. */
+:root {
+  --support-pink: #ff9eb3;
+}
+
+:root[data-theme$="-light"] {
+  --support-pink: #c2255c;
+}
+
+.aq-support {
+  position: relative;
+  animation: aq-support-scale 20s ease-in-out infinite;
+}
+
+.aq-support::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: var(--stroke) solid color-mix(in srgb, var(--support-pink) 40%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--support-pink) 28%, transparent);
+  pointer-events: none;
+  opacity: 0;
+  animation: aq-support-glow 20s ease-in-out infinite;
+}
+
+/* A nyugalmi és a rózsaszín tartalom ugyanabban a rácscellában ül */
+.aq-support-stack {
+  display: grid;
+}
+
+.aq-support-face {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.aq-support-base {
+  animation: aq-support-base 20s ease-in-out infinite;
+}
+
+.aq-support-pink {
+  color: var(--support-pink);
+  opacity: 0;
+  animation: aq-support-glow 20s ease-in-out infinite;
+}
+
+@keyframes aq-support-scale {
+  0%, 25%, 100% { transform: scale(1); }
+  12% { transform: scale(1.04); }
+}
+
+@keyframes aq-support-glow {
+  0%, 25%, 100% { opacity: 0; }
+  12% { opacity: 1; }
+}
+
+@keyframes aq-support-base {
+  0%, 25%, 100% { opacity: 1; }
+  12% { opacity: 0; }
+}
+
+/* Rámutatáskor (és billentyűzet-fókusznál) a pulzálás megáll, a fény világít */
+.aq-support:hover,
+.aq-support:focus-visible {
+  animation: none;
+  transform: scale(1.04);
+}
+
+.aq-support:hover::after,
+.aq-support:focus-visible::after,
+.aq-support:hover .aq-support-pink,
+.aq-support:focus-visible .aq-support-pink {
+  animation: none;
+  opacity: 1;
+}
+
+.aq-support:hover .aq-support-base,
+.aq-support:focus-visible .aq-support-base {
+  animation: none;
+  opacity: 0;
+}
+
+/* R4: csökkentett mozgásnál nincs pulzálás, helyette állandó, jól látható kiemelés */
+@media (prefers-reduced-motion: reduce) {
+  .aq-support,
+  .aq-support::after,
+  .aq-support-base,
+  .aq-support-pink {
+    animation: none;
+  }
+
+  .aq-support::after,
+  .aq-support-pink {
+    opacity: 1;
+  }
+
+  .aq-support::after {
+    border-color: var(--support-pink);
+  }
+
+  .aq-support-base {
+    opacity: 0;
+  }
+}

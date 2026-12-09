@@ -123,12 +123,25 @@ function makeSineWav(filePath, sr = 44100, freq = 1000, seconds = 6) {
   await page.waitForTimeout(500);
 
   // 7. Újratöltés után megmarad
+  // Diagnosztika az ingadozó „utoljára nyitott fül” ellenőrzéshez: bukáskor ebből látszik, hol veszett el a fül
+  const devState = () => page.evaluate(() => ({
+    saved: localStorage.getItem("aqDevPane"),
+    active: aqActiveDevPane,
+    view: aqMainView,
+    upsHidden: document.getElementById("aoUpsampleWrap").hidden,
+    tabs: Array.from(document.querySelectorAll("#sinkPopover .dev-tab")).filter(b => !b.hidden).map(b => b.dataset.pane),
+  }));
+  const beforeReload = await devState();
   await page.reload();
   await page.waitForFunction(() => typeof aoCaps !== "undefined" && aoCaps === true && aoOpts !== null, null, { timeout: 15000 });
   // A Mintavételezés fül csak a motor képességei után látható (aoUpsampleWrap); addig a megnyitás az Eszköz fülre esik
   await page.waitForFunction(() => { const w = document.getElementById("aoUpsampleWrap"); return w && !w.hidden; }, null, { timeout: 15000 });
+  const beforeOpen = await devState();
   await page.click("#btnSinkMenu");
-  check((await page.getAttribute("#devTab-rate", "aria-selected")) === "true", "K13: az Eszköz ablak az utoljára nyitott fülön nyílik");
+  const rateSelected = (await page.getAttribute("#devTab-rate", "aria-selected")) === "true";
+  check(rateSelected, "K13: az Eszköz ablak az utoljára nyitott fülön nyílik" + (rateSelected ? "" :
+        ` | újratöltés előtt: ${JSON.stringify(beforeReload)} | megnyitás előtt: ${JSON.stringify(beforeOpen)}` +
+        ` | megnyitás után: ${JSON.stringify(await devState())} | JS-hibák: ${JSON.stringify(errors)}`));
   const ruleAfterReload = await page.inputValue("#upsRule");
   check(ruleAfterReload === "1" && (await page.evaluate(() => aoOpts.upsampleRule === 1)),
         `K13: újratöltés után a beállítás megmaradt (upsRule=${ruleAfterReload})`);

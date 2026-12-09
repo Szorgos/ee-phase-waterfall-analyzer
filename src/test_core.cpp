@@ -38,6 +38,12 @@
 #include <unistd.h>
 #include "linux_store.hpp"
 #endif
+#ifdef __linux__
+#include <sys/prctl.h>
+#include <sys/wait.h>
+#include <csignal>
+#include "linux_gui_close.hpp"
+#endif
 
 using namespace ee_analyzer;
 
@@ -564,6 +570,15 @@ static void testPushPairing() {
     CHECK(thirdPartyClient != "aqulify_remote", "harmadik féltől származó kliens felismerve és kizárva");
 }
 
+/** A „remote” üzenetben jelzett tényleges hálózati port: foglalt portnál a híd a következőn figyel. */
+static int remotePortOf(const std::string& msg, int requested) {
+    json::Value v;
+    if (json::parse(msg, v) && v.get("port")) return static_cast<int>(v.get("port")->numberOr(requested));
+    return requested;
+}
+
+// A teszthidak portjai (288xx, 289xx) szándékosan az ideiglenes porttartomány (Linux: 32768-) alatt vannak.
+
 /** Élő WebSocket-kapcsolat a hídhoz (valódi socket, kézfogás); kInvalidSocket, ha nem sikerült. */
 static net::socket_t wsConnectLive(int port, const std::string& path, std::string* leftover = nullptr, int timeoutMs = 0) {
     net::socket_t s = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -640,7 +655,7 @@ static void testEngineQuit() {
     std::printf("[11] Motor leállítása az ablak bezárásakor (engine_quit): a saját gép igen, a távirányító nem\n");
     std::atomic<int> quits{ 0 };
     const std::string token = bridge_detail::randomHex(32);
-    const std::string remoteDoc = "{\"enabled\":true,\"port\":47870,\"devices\":[{\"id\":\"0a0b0c0d\",\"name\":\"Teszt\",\"hash\":\"" +
+    const std::string remoteDoc = "{\"enabled\":true,\"port\":28870,\"devices\":[{\"id\":\"0a0b0c0d\",\"name\":\"Teszt\",\"hash\":\"" +
                                   bridge_detail::sha1Hex(token) + "\",\"created\":0,\"last\":0}]}";
     BridgeCallbacks cb;
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
@@ -650,9 +665,9 @@ static void testEngineQuit() {
     cb.loadRemote = [&] { return remoteDoc; };
     cb.saveRemote = [](const std::string&) { return true; };
     cb.quitEngine = [&] { ++quits; };
-    WebSocketBridge bridge(47869);
+    WebSocketBridge bridge(28869);
     const bool started = bridge.start(cb);
-    CHECK(started, "a híd elindul (127.0.0.1:47869)");
+    CHECK(started, "a híd elindul (127.0.0.1:28869)");
     if (!started) return;
     auto waitQuit = [&](int want, int ms) {
         for (int i = 0; i < ms / 20 && quits.load() < want; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -662,7 +677,7 @@ static void testEngineQuit() {
     // Jóváhagyásos párosítás, amíg a gépen nincs nyitva a felület: 503 és a pontos ok (no-window); idegen alkalmazás: client
     int remotePort = 0;
     std::string noWin;
-    for (int port = 47870; port < 47875 && noWin.empty(); ++port) {
+    for (int port = 28870; port < 28875 && noWin.empty(); ++port) {
         noWin = wsHandshakeLive(port, "/?pair=request&client=aqulify_remote&name=Teszt");
         if (!noWin.empty()) remotePort = port;
     }
@@ -674,7 +689,7 @@ static void testEngineQuit() {
 
     // Távirányító (párosított eszköz, hálózati port): a kérést a híd figyelmen kívül hagyja
     net::socket_t r = net::kInvalidSocket;
-    for (int port = 47870; port < 47875 && r == net::kInvalidSocket; ++port)
+    for (int port = 28870; port < 28875 && r == net::kInvalidSocket; ++port)
         r = wsConnectLive(port, "/?token=" + token + "&client=aqulify_remote&name=Teszt");
     CHECK(r != net::kInvalidSocket, "párosított távoli eszköz csatlakozik (token)");
     if (r != net::kInvalidSocket) {
@@ -684,7 +699,7 @@ static void testEngineQuit() {
     }
 
     // A saját gépen futó felület (127.0.0.1): a motor leállítását kéri
-    net::socket_t l = wsConnectLive(47869, "/");
+    net::socket_t l = wsConnectLive(28869, "/");
     CHECK(l != net::kInvalidSocket, "helyi felület csatlakozik (127.0.0.1)");
     if (l != net::kInvalidSocket) {
         wsSendText(l, "{\"type\":\"engine_quit\"}");
@@ -811,7 +826,7 @@ static void testRepairReplacesDevice() {
     std::mutex mu;
     std::string saved;
     const std::string remoteDoc =
-        "{\"enabled\":true,\"port\":47880,\"devices\":["
+        "{\"enabled\":true,\"port\":28880,\"devices\":["
         "{\"id\":\"0a0b0c0d\",\"name\":\"Teszt-telefon\",\"hash\":\"" + std::string(40, 'a') + "\",\"created\":0,\"last\":0},"
         "{\"id\":\"1a1b1c1d\",\"name\":\"Masik\",\"hash\":\"" + std::string(40, 'b') + "\",\"created\":0,\"last\":0}]}";
     BridgeCallbacks cb;
@@ -821,9 +836,9 @@ static void testRepairReplacesDevice() {
     cb.setParams = [](const ParamData&) {};
     cb.loadRemote = [&] { return remoteDoc; };
     cb.saveRemote = [&](const std::string& s) { std::lock_guard<std::mutex> g(mu); saved = s; return true; };
-    WebSocketBridge bridge(47879);
+    WebSocketBridge bridge(28879);
     const bool started = bridge.start(cb);
-    CHECK(started, "a híd elindul (127.0.0.1:47879)");
+    CHECK(started, "a híd elindul (127.0.0.1:28879)");
     if (!started) return;
     auto savedDoc = [&] { std::lock_guard<std::mutex> g(mu); return saved; };
     auto count = [](const std::string& doc, const std::string& needle) {
@@ -832,7 +847,7 @@ static void testRepairReplacesDevice() {
         return n;
     };
 
-    net::socket_t local = wsConnectLive(47879, "/");
+    net::socket_t local = wsConnectLive(28879, "/");
     CHECK(local != net::kInvalidSocket, "helyi felület csatlakozik");
     if (local == net::kInvalidSocket) { bridge.stop(); return; }
     const std::string app = "0123456789abcdef0123456789abcdef";
@@ -845,7 +860,7 @@ static void testRepairReplacesDevice() {
         for (int i = 0; i < 10 && code.empty(); ++i) code = jsonField(wsWaitFor(local, "\"code\":\"", 2000), "code");
         net::socket_t r = net::kInvalidSocket;
         std::string first;
-        for (int port = remotePort ? remotePort : 47880; port < 47885 && r == net::kInvalidSocket; ++port) {
+        for (int port = remotePort ? remotePort : 28880; port < 28885 && r == net::kInvalidSocket; ++port) {
             r = wsConnectLive(port, "/?pair=" + code + "&client=aqulify_remote&name=Teszt-telefon&app=" + app, &first);
             if (r != net::kInvalidSocket) remotePort = port;
         }
@@ -992,7 +1007,7 @@ static void testUpdate() {
     std::string got;
     std::atomic<int> calls{ 0 };
     const std::string token = bridge_detail::randomHex(32);
-    const std::string remoteDoc = "{\"enabled\":true,\"port\":47877,\"devices\":[{\"id\":\"0a0b0c0e\",\"name\":\"Teszt\",\"hash\":\"" +
+    const std::string remoteDoc = "{\"enabled\":true,\"port\":28877,\"devices\":[{\"id\":\"0a0b0c0e\",\"name\":\"Teszt\",\"hash\":\"" +
                                   bridge_detail::sha1Hex(token) + "\",\"created\":0,\"last\":0}]}";
     BridgeCallbacks cb;
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
@@ -1007,16 +1022,16 @@ static void testUpdate() {
         ++calls;
         return true;
     };
-    WebSocketBridge bridge(47876);
+    WebSocketBridge bridge(28876);
     const bool started = bridge.start(cb);
-    CHECK(started, "a híd elindul (127.0.0.1:47876)");
+    CHECK(started, "a híd elindul (127.0.0.1:28876)");
     if (!started) return;
     auto waitCalls = [&](int want, int ms) {
         for (int i = 0; i < ms / 20 && calls.load() < want; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
         return calls.load();
     };
     net::socket_t r = net::kInvalidSocket;
-    for (int port = 47877; port < 47882 && r == net::kInvalidSocket; ++port)
+    for (int port = 28877; port < 28882 && r == net::kInvalidSocket; ++port)
         r = wsConnectLive(port, "/?token=" + token + "&client=aqulify_remote&name=Teszt");
     CHECK(r != net::kInvalidSocket, "párosított távoli eszköz csatlakozik (token)");
     if (r != net::kInvalidSocket) {
@@ -1024,7 +1039,7 @@ static void testUpdate() {
         CHECK(waitCalls(1, 500) == 0, "távirányítóról érkező update_install: a motor NEM tölt le és NEM telepít");
         net::closeSocket(r);
     }
-    net::socket_t l = wsConnectLive(47876, "/");
+    net::socket_t l = wsConnectLive(28876, "/");
     CHECK(l != net::kInvalidSocket, "helyi felület csatlakozik (127.0.0.1)");
     if (l != net::kInvalidSocket) {
         wsSendText(l, "{\"type\":\"update_install\",\"version\":\"2.2.0\"}");
@@ -1140,12 +1155,12 @@ static void testOpenUrl() {
         cb.sampleRate = [] { return 48000.0; };
         cb.getParams = [] { return transparentParams(); };
         cb.setParams = [](const ParamData&) {};
-        WebSocketBridge bridge(47888);
+        WebSocketBridge bridge(28888);
         const bool started = bridge.start(cb);
-        CHECK(started, "a híd elindul openUrl nélkül (127.0.0.1:47888)");
+        CHECK(started, "a híd elindul openUrl nélkül (127.0.0.1:28888)");
         if (started) {
             std::string first;
-            net::socket_t l = wsConnectLive(47888, "/", &first);
+            net::socket_t l = wsConnectLive(28888, "/", &first);
             CHECK(l != net::kInvalidSocket, "helyi kliens csatlakozik az openUrl nélküli hídhoz");
             if (l != net::kInvalidSocket) {
                 const std::string state = first + recvFor(l, 400);
@@ -1165,7 +1180,7 @@ static void testOpenUrl() {
         std::string gotUrl;
         std::atomic<int> calls{ 0 };
         const std::string token = bridge_detail::randomHex(32);
-        const std::string remoteDoc = "{\"enabled\":true,\"port\":47889,\"devices\":[{\"id\":\"0a0b0c0d\",\"name\":\"Mobil\",\"hash\":\"" +
+        const std::string remoteDoc = "{\"enabled\":true,\"port\":28889,\"devices\":[{\"id\":\"0a0b0c0d\",\"name\":\"Mobil\",\"hash\":\"" +
                                       bridge_detail::sha1Hex(token) + "\",\"created\":0,\"last\":0}]}";
         BridgeCallbacks cb;
         cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
@@ -1183,14 +1198,14 @@ static void testOpenUrl() {
         std::atomic<bool> tidalApp{ false };
         cb.hasUrlHandler = [&](const std::string& scheme) { return scheme == "tidal" && tidalApp.load(); };
 
-        WebSocketBridge bridge(47888);
+        WebSocketBridge bridge(28888);
         const bool started = bridge.start(cb);
-        CHECK(started, "a híd elindul openUrl-lel (127.0.0.1:47888)");
+        CHECK(started, "a híd elindul openUrl-lel (127.0.0.1:28888)");
         if (started) {
             // Helyi felület csatlakozik
             std::string localFirst;
-            net::socket_t local = wsConnectLive(47888, "/", &localFirst);
-            CHECK(local != net::kInvalidSocket, "helyi felület csatlakozik (127.0.0.1:47888)");
+            net::socket_t local = wsConnectLive(28888, "/", &localFirst);
+            CHECK(local != net::kInvalidSocket, "helyi felület csatlakozik (127.0.0.1:28888)");
             if (local != net::kInvalidSocket) {
                 const std::string state = localFirst + recvFor(local, 400);
                 CHECK(state.find("\"open_url\"") != std::string::npos, "a caps tartalmazza az \"open_url\"-t");
@@ -1198,7 +1213,7 @@ static void testOpenUrl() {
 
             // Párosított távoli kliens csatlakozik
             net::socket_t remote = net::kInvalidSocket;
-            for (int port = 47889; port < 47894 && remote == net::kInvalidSocket; ++port) {
+            for (int port = 28889; port < 28894 && remote == net::kInvalidSocket; ++port) {
                 remote = wsConnectLive(port, "/?token=" + token + "&client=aqulify_remote&name=Mobil");
             }
             CHECK(remote != net::kInvalidSocket, "párosított telefon csatlakozik (token)");
@@ -1393,14 +1408,14 @@ static void testPairCli() {
         cb.getParams = [] { return transparentParams(); };
         cb.setParams = [](const ParamData&) {};
         std::string saved;
-        cb.loadRemote = [] { return std::string("{\"enabled\":false,\"port\":47911,\"bluetooth\":false,\"devices\":[]}"); };
+        cb.loadRemote = [] { return std::string("{\"enabled\":false,\"port\":28911,\"bluetooth\":false,\"devices\":[]}"); };
         cb.saveRemote = [&](const std::string& s) { saved = s; return true; };
-        WebSocketBridge bridge(47910);
+        WebSocketBridge bridge(28910);
         const bool started = bridge.start(cb);
-        CHECK(started, "a híd elindul (127.0.0.1:47910)");
+        CHECK(started, "a híd elindul (127.0.0.1:28910)");
         if (started) {
             std::FILE* out = std::tmpfile();
-            const int rc = run({ 47910 }, "indítsd el", out);
+            const int rc = run({ 28910 }, "indítsd el", out);
             const std::string txt = out ? readAllFile(out) : "";
             if (out) std::fclose(out);
             std::printf("  --pair kimenete:\n%s", txt.c_str());
@@ -1414,7 +1429,7 @@ static void testPairCli() {
             // A kiírt kóddal a telefon párosodhat a hálózati porton (kódos párosítás)
             std::string resp;
             for (int i = 0; i < 20 && resp.empty(); ++i) {
-                resp = wsHandshakeLive(47911, "/?pair=" + code + "&client=aqulify_remote&tier=paid&name=PairCli");
+                resp = wsHandshakeLive(28911, "/?pair=" + code + "&client=aqulify_remote&tier=paid&name=PairCli");
                 if (resp.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
             }
             CHECK(resp.rfind("HTTP/1.1 101", 0) == 0, "a kiírt kóddal a párosítás elfogadva (101)");
@@ -1422,7 +1437,7 @@ static void testPairCli() {
         }
         // Nincs futó motor ezen a porton: 1-es kód és útmutatás
         std::FILE* out2 = std::tmpfile();
-        const int rc2 = run({ 47912 }, "Indítsd el a motort.", out2);
+        const int rc2 = run({ 28912 }, "Indítsd el a motort.", out2);
         const std::string txt2 = out2 ? readAllFile(out2) : "";
         if (out2) std::fclose(out2);
         CHECK(rc2 == 1 && txt2.find("A motor nem fut") != std::string::npos && txt2.find("Indítsd el a motort.") != std::string::npos,
@@ -1499,7 +1514,7 @@ static void testBluetoothLine() {
 
     // 5. Élő próba a valódi híddal: a soros tesztporton ugyanaz a kód fut, mint a Bluetoothról jövő kapcsolatnál
     const std::string token = bridge_detail::randomHex(32);
-    const std::string remoteDoc = "{\"enabled\":true,\"port\":47897,\"devices\":[{\"id\":\"0b0c0d0e\",\"name\":\"BT-teszt\",\"hash\":\"" +
+    const std::string remoteDoc = "{\"enabled\":true,\"port\":28897,\"devices\":[{\"id\":\"0b0c0d0e\",\"name\":\"BT-teszt\",\"hash\":\"" +
                                   bridge_detail::sha1Hex(token) + "\",\"created\":0,\"last\":0}]}";
     BridgeCallbacks cb;
     double phase = 0.0;
@@ -1519,14 +1534,14 @@ static void testBluetoothLine() {
     cb.setParams = [](const ParamData&) {};
     cb.loadRemote = [&] { return remoteDoc; };
     cb.saveRemote = [](const std::string&) { return true; };
-    WebSocketBridge bridge(47896);
-    bridge.setLineTestPort(47902);
+    WebSocketBridge bridge(28896);
+    bridge.setLineTestPort(28902);
     const bool started = bridge.start(cb);
-    CHECK(started, "a híd elindul (127.0.0.1:47896, soros tesztport: 47902)");
+    CHECK(started, "a híd elindul (127.0.0.1:28896, soros tesztport: 28902)");
     if (!started) return;
 
     // Jó token: az első sor után "machine" és "state", a rögtön utána küldött ping is választ kap
-    net::socket_t s = tcpConnectLive(47902);
+    net::socket_t s = tcpConnectLive(28902);
     CHECK(s != net::kInvalidSocket, "soros kapcsolat a tesztportra");
     if (s != net::kInvalidSocket) {
         rawSend(s, "{\"type\":\"hello\",\"client\":\"aqulify-remote\",\"token\":\"" + token + "\"}\n{\"type\":\"ping\",\"t\":7}\n");
@@ -1566,7 +1581,7 @@ static void testBluetoothLine() {
     }
     // Ellenőrzés: ugyanekkor a helyi WebSocket-felület kap spektrumot (vagyis a spektrum ténylegesen készül)
     {
-        net::socket_t l = wsConnectLive(47896, "/");
+        net::socket_t l = wsConnectLive(28896, "/");
         CHECK(l != net::kInvalidSocket && !wsWaitFor(l, "\"type\":\"spectrum\"", 1500).empty(),
               "összevetés: a helyi felület ugyanekkor kap spektrumot");
         // A párosítás visszavonása a gépen: a Bluetoothon csatlakozott telefon is lekapcsolódik
@@ -1582,7 +1597,7 @@ static void testBluetoothLine() {
 
     // Rossz esetek: rossz token, nem hello első sor, túl hosszú sor, hiányzó első sor
     auto refused = [&](const std::string& first, const char* what) {
-        net::socket_t r = tcpConnectLive(47902);
+        net::socket_t r = tcpConnectLive(28902);
         if (r == net::kInvalidSocket) { CHECK(false, "%s: nem sikerült kapcsolódni", what); return; }
         rawSend(r, first);
         bool closed = false;
@@ -1595,7 +1610,7 @@ static void testBluetoothLine() {
     refused("{\"type\":\"hello\",\"token\":\"" + std::string(64, 'f') + "\"}\n", "ismeretlen token");
     refused("{\"type\":\"get_state\"}\n", "nem hello az első sor");
     {
-        net::socket_t r = tcpConnectLive(47902);
+        net::socket_t r = tcpConnectLive(28902);
         bool closed = false;
         if (r != net::kInvalidSocket) {
             rawSend(r, std::string(btlink::kMaxLineBytes + 16, 'x'));
@@ -1605,7 +1620,7 @@ static void testBluetoothLine() {
         }
     }
     {
-        net::socket_t r = tcpConnectLive(47902);
+        net::socket_t r = tcpConnectLive(28902);
         bool closed = false;
         if (r != net::kInvalidSocket) {
             const auto lines = lineReadFor(r, (btlink::kHelloTimeoutSeconds + 2) * 1000, &closed);
@@ -1617,7 +1632,7 @@ static void testBluetoothLine() {
     refused("{\"type\":\"hello\",\"token\":\"" + std::string(64, 'e') + "\"}\n", "4. hibás token");
     refused("{\"type\":\"hello\",\"token\":\"" + std::string(64, 'd') + "\"}\n", "5. hibás token");
     {
-        net::socket_t r = tcpConnectLive(47902);
+        net::socket_t r = tcpConnectLive(28902);
         bool closed = false;
         if (r != net::kInvalidSocket) {
             rawSend(r, "{\"type\":\"hello\",\"token\":\"" + std::string(64, 'c') + "\"}\n");
@@ -1691,18 +1706,18 @@ static void testMdnsBrowser() {
     cbB.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cbB.sampleRate = [] { return 48000.0; };
 
-    WebSocketBridge bridgeA(47891);
-    WebSocketBridge bridgeB(47892);
+    WebSocketBridge bridgeA(28891);
+    WebSocketBridge bridgeB(28892);
     bridgeA.start(cbA);
     bridgeB.start(cbB);
 
-    net::socket_t sb = wsConnectLive(47892, "/");
+    net::socket_t sb = wsConnectLive(28892, "/");
     if (sb != net::kInvalidSocket) {
         wsSendText(sb, "{\"type\":\"set_remote\",\"enabled\":true,\"name\":\"Távoli Aqulify\"}");
         wsWaitFor(sb, "\"enabled\":true", 1000);
     }
 
-    net::socket_t sa = wsConnectLive(47891, "/");
+    net::socket_t sa = wsConnectLive(28891, "/");
     if (sa != net::kInvalidSocket) {
         wsSendText(sa, "{\"type\":\"discover\",\"timeoutMs\":600}");
         std::string discResp = wsWaitFor(sa, "\"type\":\"discovered\"", 2500);
@@ -1821,7 +1836,7 @@ static void testRemoteRelay() {
 
     // 1. Célok tárolása és JSON szerializáció: token soha nem szivárog ki
     std::vector<RemoteTarget> tgts = {
-        {"t_pi", "Pi Nappali", "127.0.0.1", 47925, "1122334455667788112233445566778811223344556677881122334455667788", "mach_pi", 1000}
+        {"t_pi", "Pi Nappali", "127.0.0.1", 28925, "1122334455667788112233445566778811223344556677881122334455667788", "mach_pi", 1000}
     };
     std::string pubJson = relay_detail::targetsToJson(tgts, false);
     CHECK(pubJson.find("token") == std::string::npos, "kimenő targets üzenetben SOHA nincs token");
@@ -1845,23 +1860,23 @@ static void testRemoteRelay() {
     cbB.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cbB.sampleRate = [] { return 48000.0; };
 
-    WebSocketBridge bridgeA(47893);
-    WebSocketBridge bridgeB(47894);
+    WebSocketBridge bridgeA(28893);
+    WebSocketBridge bridgeB(28894);
     bridgeA.start(cbA);
     bridgeB.start(cbB);
 
-    net::socket_t sB = wsConnectLive(47894, "/");
-    int bPort = 47915;
+    net::socket_t sB = wsConnectLive(28894, "/");
+    int bPort = 28915;
     if (sB != net::kInvalidSocket) {
-        wsSendText(sB, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":47915}");
+        wsSendText(sB, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":28915}");
         std::string remMsg = wsWaitFor(sB, "\"enabled\":true", 2000);
         json::Value rVal;
         if (json::parse(remMsg, rVal) && rVal.get("port")) {
-            bPort = static_cast<int>(rVal.get("port")->numberOr(47915));
+            bPort = static_cast<int>(rVal.get("port")->numberOr(28915));
         }
     }
 
-    net::socket_t sA = wsConnectLive(47893, "/");
+    net::socket_t sA = wsConnectLive(28893, "/");
     CHECK(sA != net::kInvalidSocket, "helyi kliens csatlakozik Host A-hoz");
 
     if (sA != net::kInvalidSocket && sB != net::kInvalidSocket) {
@@ -1897,7 +1912,7 @@ static void testRemoteRelay() {
         CHECK(tgtsResp.find("token") == std::string::npos, "targets válaszban SOHA nincs token");
 
         // Átjátszó (relay) teszt: kapcsolódás GET /relay?target=<targetId>
-        net::socket_t rly = wsConnectLive(47893, "/relay?target=" + targetId);
+        net::socket_t rly = wsConnectLive(28893, "/relay?target=" + targetId);
         CHECK(rly != net::kInvalidSocket, "kapcsolódás a relay végponthoz sikeres");
         if (rly != net::kInvalidSocket) {
             std::string st = wsWaitFor(rly, "\"type\":", 2000);
@@ -1911,7 +1926,7 @@ static void testRemoteRelay() {
         }
 
         // Ismeretlen target-id tesztje
-        net::socket_t unkSock = wsConnectLive(47893, "/relay?target=non_existent");
+        net::socket_t unkSock = wsConnectLive(28893, "/relay?target=non_existent");
         if (unkSock != net::kInvalidSocket) {
             std::string rerr = wsWaitFor(unkSock, "\"relay_error\"", 1000);
             CHECK(rerr.find("not_found") != std::string::npos, "ismeretlen célra relay_error not_found érkezik");
@@ -1924,7 +1939,7 @@ static void testRemoteRelay() {
         CHECK(fgtResp.find("\"ok\":true") != std::string::npos, "cél elfelejtve");
 
         // Elfelejtett cél után a relay már nem csatlakozik
-        net::socket_t deadRly = wsConnectLive(47893, "/relay?target=" + targetId);
+        net::socket_t deadRly = wsConnectLive(28893, "/relay?target=" + targetId);
         if (deadRly != net::kInvalidSocket) {
             std::string rerr = wsWaitFor(deadRly, "\"relay_error\"", 1000);
             CHECK(rerr.find("not_found") != std::string::npos, "elfelejtett célra nem csatlakozik, not_found");
@@ -1958,25 +1973,25 @@ static void testRemoteAdmin() {
     cb.saveRemote = [&](const std::string& j) { savedRemote = j; return true; };
     cb.loadRemote = [&] { return savedRemote; };
 
-    WebSocketBridge bridge(47895);
+    WebSocketBridge bridge(28895);
     const bool started = bridge.start(cb);
-    CHECK(started, "a híd elindul a 47895-ös porton");
+    CHECK(started, "a híd elindul a 28895-ös porton");
     if (!started) return;
 
-    net::socket_t sLocal = wsConnectLive(47895, "/");
-    CHECK(sLocal != net::kInvalidSocket, "helyi kliens csatlakozik a 47895-ös hídhoz");
+    net::socket_t sLocal = wsConnectLive(28895, "/");
+    CHECK(sLocal != net::kInvalidSocket, "helyi kliens csatlakozik a 28895-ös hídhoz");
     if (sLocal == net::kInvalidSocket) {
         bridge.stop();
         return;
     }
 
     // Távoli elérés bekapcsolása a helyi vezérlőcsatornán
-    int remPort = 47916;
-    wsSendText(sLocal, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":47916}");
+    int remPort = 28916;
+    wsSendText(sLocal, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":28916}");
     std::string remMsg = wsWaitFor(sLocal, "\"enabled\":true", 2000);
     json::Value rVal;
     if (json::parse(remMsg, rVal) && rVal.get("port")) {
-        remPort = static_cast<int>(rVal.get("port")->numberOr(47916));
+        remPort = static_cast<int>(rVal.get("port")->numberOr(28916));
     }
 
     // 1. Normál (nem admin) távoli kliens párosítása
@@ -2102,11 +2117,11 @@ static void testRemoteAdmin() {
     bridge.stop();
 
     // Újraindítás ugyanazzal a perzisztens tárolóval
-    WebSocketBridge bridge2(47895);
+    WebSocketBridge bridge2(28895);
     const bool started2 = bridge2.start(cb);
     CHECK(started2, "a 2. híd elindul a mentett konfigurációval");
 
-    net::socket_t sLocal2 = wsConnectLive(47895, "/");
+    net::socket_t sLocal2 = wsConnectLive(28895, "/");
     CHECK(sLocal2 != net::kInvalidSocket, "helyi kliens csatlakozik az újraindított hídhoz");
 
     std::string remMsg2;
@@ -2118,7 +2133,7 @@ static void testRemoteAdmin() {
     wsSendText(sLocal2, "{\"type\":\"target_pair\",\"host\":\"192.0.2.1\",\"port\":47820,\"code\":\"123456\",\"name\":\"Unreachable\"}");
 
     auto tConnStart = std::chrono::steady_clock::now();
-    net::socket_t sOther = wsConnectLive(47895, "/");
+    net::socket_t sOther = wsConnectLive(28895, "/");
     auto tConnMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tConnStart).count();
     CHECK(sOther != net::kInvalidSocket && tConnMs < 500, "új kliens azonnal csatlakozhat háttérbeli kapcsolódás alatt (csatlakozás: %ld ms)", (long)tConnMs);
     if (sOther != net::kInvalidSocket) {
@@ -2190,11 +2205,11 @@ static void testVersionCheck() {
     chk2.apply(parseVersions("{\"desktop\":\"2.3.0\",\"protocol\":2,\"min_client_protocol\":2}"));
     cb.versionStatus = [&chk2] { return chk2.statusJson(); };
 
-    WebSocketBridge bridge(47897);
+    WebSocketBridge bridge(28897);
     const bool started = bridge.start(cb);
-    CHECK(started, "a híd elindul a 47897-es porton");
+    CHECK(started, "a híd elindul a 28897-es porton");
     if (!started) return;
-    net::socket_t sLocal = wsConnectLive(47897, "/");
+    net::socket_t sLocal = wsConnectLive(28897, "/");
     CHECK(sLocal != net::kInvalidSocket, "helyi kliens csatlakozik");
     if (sLocal == net::kInvalidSocket) { bridge.stop(); return; }
 
@@ -2202,10 +2217,10 @@ static void testVersionCheck() {
     const std::string state = wsWaitFor(sLocal, "\"type\":\"state\"", 2000);
     CHECK(state.find("\"min_client_protocol\":2") != std::string::npos, "a state üzenetben min_client_protocol: 2");
 
-    wsSendText(sLocal, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":47918}");
+    wsSendText(sLocal, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":28918}");
     std::string rem = wsWaitFor(sLocal, "\"enabled\":true", 2000);
-    int remPort = 47918;
-    if (json::Value rv; json::parse(rem, rv) && rv.get("port")) remPort = static_cast<int>(rv.get("port")->numberOr(47918));
+    int remPort = 28918;
+    if (json::Value rv; json::parse(rem, rv) && rv.get("port")) remPort = static_cast<int>(rv.get("port")->numberOr(28918));
     CHECK(rem.find("\"update_available\":{\"ver\":\"2.3.0\"}") != std::string::npos,
           "a remote üzenetben a gép saját ellenőrzése: update_available 2.3.0");
 
@@ -2238,9 +2253,9 @@ static void testVersionCheck() {
     bridge.stop();
 
     // 5. Újraindítás után is megvan
-    WebSocketBridge bridge2(47897);
+    WebSocketBridge bridge2(28897);
     CHECK(bridge2.start(cb), "a 2. híd elindul a mentett beállítással");
-    net::socket_t s2 = wsConnectLive(47897, "/");
+    net::socket_t s2 = wsConnectLive(28897, "/");
     if (s2 != net::kInvalidSocket) {
         wsSendText(s2, "{\"type\":\"get_remote\"}");
         CHECK(!wsWaitFor(s2, "\"ver\":\"1.0.1\"", 2000).empty(), "újraindítás után az eszköz verziója megmaradt");
@@ -2267,13 +2282,13 @@ static void testBridgeLoudnessStereo() {
     cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
     cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
 
-    WebSocketBridge bridge(47898);
+    WebSocketBridge bridge(28898);
     const bool started = bridge.start(cb);
-    CHECK(started, "a híd elindul a 47898-as porton");
+    CHECK(started, "a híd elindul a 28898-as porton");
     if (!started) return;
 
     std::string first;
-    net::socket_t s = wsConnectLive(47898, "/", &first);
+    net::socket_t s = wsConnectLive(28898, "/", &first);
     CHECK(s != net::kInvalidSocket, "helyi kliens csatlakozik a hídhoz");
     if (s == net::kInvalidSocket) {
         bridge.stop();
@@ -2671,13 +2686,13 @@ static void testBridgeWayEqImpl() {
             }
         };
 
-        WebSocketBridge bridge(47899);
+        WebSocketBridge bridge(28899);
         const bool started = bridge.start(cb);
-        CHECK(started, "K13: a híd elindul a 47899-es porton");
+        CHECK(started, "K13: a híd elindul a 28899-es porton");
         if (!started) return;
 
-        net::socket_t s1 = wsConnectLive(47899, "/");
-        net::socket_t s2 = wsConnectLive(47899, "/");
+        net::socket_t s1 = wsConnectLive(28899, "/");
+        net::socket_t s2 = wsConnectLive(28899, "/");
         CHECK(s1 != net::kInvalidSocket && s2 != net::kInvalidSocket, "K13: két helyi kliens csatlakozik");
         if (s1 == net::kInvalidSocket || s2 == net::kInvalidSocket) {
             if (s1 != net::kInvalidSocket) net::closeSocket(s1);
@@ -2725,8 +2740,8 @@ static void testBridgeWayEqImpl() {
         }
         CHECK(preserved, "K13: set_multiout (way mező nélkül) megőrzi az útonkénti EQ-t");
 
-        wsSendText(s1, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":47920}");
-        wsWaitFor(s1, "\"enabled\":true", 2000);
+        wsSendText(s1, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":28920}");
+        const int remPort = remotePortOf(wsWaitFor(s1, "\"enabled\":true", 2000), 28920);
         wsSendText(s1, "{\"type\":\"remote_new_code\"}");
         std::string code;
         const auto codeUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
@@ -2737,7 +2752,7 @@ static void testBridgeWayEqImpl() {
         }
         CHECK(code.size() == 6, "K13: párosító kód lekérve (%s)", code.c_str());
         if (code.size() == 6) {
-            net::socket_t sRem = wsConnectLive(47920, "/?pair=" + code + "&client=aqulify_desktop&name=Guest");
+            net::socket_t sRem = wsConnectLive(remPort, "/?pair=" + code + "&client=aqulify_desktop&name=Guest");
             CHECK(sRem != net::kInvalidSocket, "K13: távoli nem-admin kliens csatlakozott");
             if (sRem != net::kInvalidSocket) {
                 wsWaitFor(sRem, "\"type\":\"paired\"", 2000);
@@ -2795,19 +2810,20 @@ static void testBridgeMultiOutRemoteAuth() {
                "\",\"crossovers\":[" + std::to_string(curMulti.crossoverHz[0]) + "]}";
     };
 
-    WebSocketBridge bridge(47900);
+    WebSocketBridge bridge(28900);
     const bool started = bridge.start(cb);
-    CHECK(started, "a híd elindul a 47900-as porton");
+    CHECK(started, "a híd elindul a 28900-as porton");
     if (!started) return;
 
-    net::socket_t sLocal = wsConnectLive(47900, "/");
-    CHECK(sLocal != net::kInvalidSocket, "helyi kliens csatlakozik a 47900-as portra");
+    net::socket_t sLocal = wsConnectLive(28900, "/");
+    CHECK(sLocal != net::kInvalidSocket, "helyi kliens csatlakozik a 28900-as portra");
     if (sLocal == net::kInvalidSocket) { bridge.stop(); return; }
     wsWaitFor(sLocal, "\"modules\"", 1000);
 
-    wsSendText(sLocal, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":47921}");
+    wsSendText(sLocal, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":28921}");
     std::string remOn = wsWaitFor(sLocal, "\"enabled\":true", 2000);
-    CHECK(!remOn.empty(), "távoli elérés bekapcsolva (47921)");
+    const int remPort = remotePortOf(remOn, 28921);
+    CHECK(!remOn.empty(), "távoli elérés bekapcsolva (%d)", remPort);
 
     wsSendText(sLocal, "{\"type\":\"remote_new_code\"}");
     std::string code;
@@ -2820,7 +2836,7 @@ static void testBridgeMultiOutRemoteAuth() {
     CHECK(code.size() == 6, "párosító kód lekérve: %s", code.c_str());
 
     if (code.size() == 6) {
-        net::socket_t sRem = wsConnectLive(47921, "/?pair=" + code + "&client=aqulify_desktop&name=MultiGuest");
+        net::socket_t sRem = wsConnectLive(remPort, "/?pair=" + code + "&client=aqulify_desktop&name=MultiGuest");
         CHECK(sRem != net::kInvalidSocket, "távoli kliens csatlakozik");
         if (sRem != net::kInvalidSocket) {
             std::string paired = wsWaitFor(sRem, "\"type\":\"paired\"", 2000);
@@ -2919,13 +2935,13 @@ static void testBridgeEndlessAudio() {
     cb.sampleRate = [] { return 352800.0; };
     cb.getParams = [] { return transparentParams(); };
     cb.setParams = [](const ParamData&) {};
-    cb.loadRemote = [] { return std::string("{\"enabled\":false,\"port\":47931,\"bluetooth\":false,\"devices\":[]}"); };
+    cb.loadRemote = [] { return std::string("{\"enabled\":false,\"port\":28931,\"bluetooth\":false,\"devices\":[]}"); };
     cb.saveRemote = [](const std::string&) { return true; };
-    auto bridge = std::make_unique<WebSocketBridge>(47930);
+    auto bridge = std::make_unique<WebSocketBridge>(28930);
     const bool started = bridge->start(cb);
-    CHECK(started, "a híd elindul (127.0.0.1:47930)");
+    CHECK(started, "a híd elindul (127.0.0.1:28930)");
     if (started) {
-        net::socket_t s = wsConnectLive(47930, "/", nullptr, 3000);
+        net::socket_t s = wsConnectLive(28930, "/", nullptr, 3000);
         CHECK(s != net::kInvalidSocket, "a felület 3 s-on belül csatlakozik");
         if (s != net::kInvalidSocket) {
             wsSendText(s, "{\"type\":\"ping\",\"t\":42}");
@@ -3062,13 +3078,13 @@ static void testBridgeApplyMeasurementSplit() {
     cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
     cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
 
-    WebSocketBridge bridge(47901);
+    WebSocketBridge bridge(28901);
     const bool started = bridge.start(cb);
-    CHECK(started, "T5-T6: a híd elindul a 47901-es porton");
+    CHECK(started, "T5-T6: a híd elindul a 28901-es porton");
     if (!started) return;
 
     std::string first;
-    net::socket_t s = wsConnectLive(47901, "/", &first);
+    net::socket_t s = wsConnectLive(28901, "/", &first);
     CHECK(s != net::kInvalidSocket, "T5-T6: helyi kliens csatlakozik a hídhoz");
     if (s == net::kInvalidSocket) { bridge.stop(); return; }
     (void)wsWaitFor(s, "\"modules\"", 2000);
@@ -3148,6 +3164,39 @@ static void testBridgeApplyMeasurementSplit() {
     bridge.stop();
 }
 
+#ifdef __linux__
+/** A tálca „Kilépés” ablakzárója: csak a pontosan ilyen nevű folyamat kap SIGTERM-et. */
+static void testTerminateOwnProcesses() {
+    std::printf("[Tálca] Kilépés: a nyitott felület-folyamatok bezárása (név szerint, SIGTERM)\n");
+    const std::string target = "aqt" + std::to_string(getpid()), other = target + "x";
+    const auto startNamed = [](const std::string& name) -> pid_t {
+        int ready[2];
+        if (pipe(ready) != 0) return -1;
+        const pid_t pid = fork();
+        if (pid == 0) {
+            std::signal(SIGTERM, SIG_DFL);
+            prctl(PR_SET_NAME, name.c_str(), 0, 0, 0);
+            if (write(ready[1], "1", 1) != 1) _exit(1);
+            for (;;) pause();
+        }
+        char c = 0;
+        close(ready[1]);
+        if (read(ready[0], &c, 1) != 1) c = 0;
+        close(ready[0]);
+        return pid;
+    };
+    const pid_t a = startNamed(target), b = startNamed(other);
+    CHECK(a > 0 && b > 0, "a két próbafolyamat elindult");
+    if (a <= 0 || b <= 0) return;
+    CHECK(terminateOwnProcesses(target.c_str()) == 1, "pontosan egy folyamat kapott jelzést");
+    int st = 0;
+    CHECK(waitpid(a, &st, 0) == a && WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM, "a megnevezett folyamat SIGTERM-mel leállt");
+    CHECK(waitpid(b, &st, WNOHANG) == 0, "a más nevű folyamat fut tovább");
+    kill(b, SIGKILL);
+    waitpid(b, &st, 0);
+}
+#endif
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify magteszt (Windows/Linux közös kód)\n");
@@ -3184,6 +3233,9 @@ int main() {
     testBridgeEndlessAudio();
     testDefaultDeviceFollow();
     testBridgeApplyMeasurementSplit();
+#ifdef __linux__
+    testTerminateOwnProcesses();
+#endif
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

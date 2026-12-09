@@ -1,6 +1,271 @@
 {
   "versions": [
     {
+      "version": "5.0.2",
+      "date": "2026-12-09",
+      "notes": {
+        "hu": [
+          "Windowson nyugodtan alhat a gép: a „Minden hang” mód csendben már nem tartja ébren a számítógépet, és a háttérben is kevesebbet fogyaszt.",
+          "Linuxon és macOS-en egy egész mappa is importálható az EQ-ba, Linuxon pedig a tálcaikonról megbízhatóan nyílik és záródik a felület.",
+          "Kidolgozottabb fém gombok az 5.0-s felületen, a telefonos alkalmazás stílusához igazítva.",
+          "Pontosabb hangolás a telefonról (Android-távirányító 1.7.1): − és + gombok a csúszkák mellett, és az online EQ-profil egy érintéssel visszavonható."
+        ],
+        "en": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "es": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "fr": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "zh": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "de": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "it": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "nl": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "pl": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "ru": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "pt": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "ro": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "el": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "tr": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "fi": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "da": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "nb": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "sv": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "he": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "ja": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "ko": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "cs": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ],
+        "uk": [
+          "On Windows your computer can sleep in peace: the “All audio” mode no longer keeps it awake during silence and uses less power in the background.",
+          "On Linux and macOS a whole folder can be imported into the EQ, and on Linux the interface opens and closes reliably from the tray icon.",
+          "More refined metal buttons in the 5.0 interface, matched to the style of the phone app.",
+          "Finer tuning from your phone (Android remote 1.7.1): − and + buttons next to the sliders, and an online EQ profile can be undone with one tap."
+        ]
+      }
+    },
+    {
+      "version": "5.0.1",
+      "date": "2026-12-08",
+      "notes": {
+        "hu": [
+          "Kiegyensúlyozottabb mély a Mono modullal: a mélytartomány összevonása most fázishelyes, és két javasolt beállítással (Zenehallgatás, Bakelit) egy kattintással beállítható.",
+          "A Támogatás gomb most könnyen megtalálható az 5.0-s felület felső sávjában; a régi felületre a ⋯ menüből lehet visszaváltani.",
+          "Kényelmesebb Android-távirányító (1.7.0): átrendezett Párosítás lap, érthetőbb állapotjelzések, a lejátszón a gép neve és jobb akadálymentesség."
+        ],
+        "en": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "es": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "fr": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "zh": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "de": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "it": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "nl": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "pl": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "ru": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "pt": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "ro": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "el": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "tr": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "fi": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "da": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "nb": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "sv": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "he": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "ja": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "ko": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "cs": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ],
+        "uk": [
+          "More balanced bass with the Mono module: low frequencies are now combined phase-correctly, and two suggested settings (Music listening, Vinyl) set it up in one click.",
+          "The Donate button is now easy to find in the top bar of the 5.0 interface; switching back to the previous interface is in the ⋯ menu.",
+          "A more convenient Android remote (1.7.0): a reorganized Pairing tab, clearer status messages, the computer's name on the player and better accessibility."
+        ]
+      }
+    },
+    {
       "version": "5.0.0",
       "date": "2026-12-07",
       "notes": {

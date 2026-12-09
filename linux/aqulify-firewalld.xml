@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aqulify hálózati távvezérlés (firewalld szolgáltatás). Alapból nincs engedélyezve; a bekapcsolás
+     parancsa a README „Android Remote &amp; firewall” részében van (add-service=aqulify). -->
+<service>
+  <short>Aqulify</short>
+  <description>Aqulify remote control: WebSocket access and pairing for the Aqulify mobile app (TCP 47820-47824) and engine discovery over mDNS.</description>
+  <port protocol="tcp" port="47820-47824"/>
+  <include service="mdns"/>
+</service>

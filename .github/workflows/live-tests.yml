@@ -13,6 +13,7 @@ on:
       - "gui5/**"
       - "tests/live/**"
       - "tools/pi/**"
+      - "tools/ci/**"
       - "CMakeLists.txt"
       - ".github/workflows/live-tests.yml"
   workflow_dispatch:
@@ -28,10 +29,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Függőségek
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q build-essential cmake pkg-config libpipewire-0.3-dev libfftw3-dev libsystemd-dev libasound2-dev \
+          bash tools/ci/apt_install.sh build-essential ccache cmake pkg-config libpipewire-0.3-dev libfftw3-dev libsystemd-dev libasound2-dev \
             pipewire wireplumber pipewire-pulse pulseaudio-utils dbus python3-numpy python3-dbus python3-gi
 
       - name: RNNoise modell (az Ubuntu forráscsomagjából)
@@ -41,11 +41,35 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rnnoise-model"
           tar -xJf /tmp/rnnoise.tar.xz -C "$RUNNER_TEMP/rnnoise-model" --strip-components=2 rnnoise-0.2/src/rnnoise_data.c rnnoise-0.2/src/rnnoise_data.h
 
+      # Fordítási gyorsítótár (ccache) csak a teszt-CI-ben; a kiadás (release.yml) tisztán fordul.
+      # A kulcs: workflow + job + OS + fordító. A restore-keys a master gyorsítótárára is visszaesik (az ágak olvashatják).
+      - name: ccache előkészítése
+        id: ccache-env
+        run: |
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+          echo "cc=$(gcc -dumpfullversion)" >> "$GITHUB_OUTPUT"
+      - name: ccache gyorsítótár visszaállítása
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-live-tests-live-${{ runner.os }}-gcc${{ steps.ccache-env.outputs.cc }}-${{ github.sha }}
+          restore-keys: |
+            ccache-live-tests-live-${{ runner.os }}-gcc${{ steps.ccache-env.outputs.cc }}-
+      - name: ccache korlátozása és nullázása
+        run: |
+          ccache --max-size=500M
+          ccache -z
+          ccache --version | head -n1
+
       - name: Fordítás (motor)
         run: |
           cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DBUILD_PIPEWIRE_PLUGIN=ON -DBUILD_LINUX_GUI=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DAQULIFY_RNNOISE_MODEL_DIR="$RUNNER_TEMP/rnnoise-model"
-          cmake --build build -j"$(nproc)" --target aqulify-engine test_alsa test_room test_mic_live test_measure_live test_pw_reconnect test_pw_live_upsample test_linux_default_sink test_linux_lock test_headless_pairing test_linux_pairing test_bt_bluez test_mpris_control test_log_debounce test_silence_watchdog test_radio test_net_receiver test_upnp
+          cmake --build build -j"$(nproc)" --target aqulify-engine test_alsa test_room test_mic_live test_measure_live test_pw_reconnect test_pw_live_upsample test_linux_default_sink test_linux_lock test_headless_pairing test_linux_pairing test_bt_bluez test_mpris_control test_log_debounce test_silence_watchdog test_radio test_net_receiver test_upnp test_folder_collect
+          ccache -s
 
       - name: Napló-hiszterézis egységteszt
         run: ./build/test_log_debounce
@@ -73,13 +97,14 @@ jobs:
           ./build/test_bt_bluez
           bash tests/live/bt_bluez_live.sh build
 
-      - name: ALSA-kimenet, PipeWire újracsatlakozás, ráta-invariáns őrző és Linux példányzár egységtesztje
+      - name: ALSA-kimenet, PipeWire újracsatlakozás, ráta-invariáns őrző, Linux példányzár és mappás import fájlgyűjtő egységtesztje
         run: |
           ./build/test_alsa
           ./build/test_pw_reconnect
           ./build/test_pw_live_upsample
           ./build/test_linux_default_sink
           ./build/test_linux_lock
+          ./build/test_folder_collect
 
       - name: Szobamérés – mag, mikrofonfelvétel és teljes mérés élőben
         run: |

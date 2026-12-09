@@ -17,10 +17,10 @@ import { changeTargetAndReconnect, switchToClassicUi } from "@/ws/session";
 
 /**
  * A felső sáv jobb oldali vezérlői (F-004, F-007, F-010):
- * - Gyors dialógus gombok (Távirányító, Hibajelentés, Támogatás)
+ * - „…” menü (Távirányító, Hibajelentés, vissza a 4.0 klasszikus felületre)
  * - Vezérelt gép választó (Ez a gép + mentett gépek + „+ Gép hozzáadása…”)
  * - Részletes élő motorjelvény (Live/Offline, mintavétel/DSD, verzió-eltérés tooltip)
- * - Visszaút a 4.0 klasszikus felületre
+ * - Támogatás gomb a sáv szélén
  */
 export function TopRightControls() {
   const lang = useAppStore((s) => s.lang);
@@ -130,7 +130,7 @@ export function TopRightControls() {
 
   return (
     <div className="flex items-center gap-1.5">
-      {/* F-004 / 4b #1: Gyors dialógusok „…” Base UI menüben (Távirányító, Hibajelentés, Támogatás) */}
+      {/* F-004 / 4b #1: Gyors dialógusok „…” Base UI menüben (Távirányító, Hibajelentés, klasszikus felület) */}
       <Menu.Root>
         <Menu.Trigger
           className="aq-btn aq-btn-ghost h-[30px] px-2"
@@ -166,11 +166,12 @@ export function TopRightControls() {
               <Menu.Separator className="aq-menu-separator" />
               <Menu.Item
                 className="aq-menu-item"
-                onClick={() => openModal("support")}
-                data-testid="btn-open-support"
+                onClick={switchToClassicUi}
+                title={t("ui5.backToClassicHint")}
+                data-testid="btn-back-to-classic"
               >
-                <Heart size={14} aria-hidden="true" />
-                <span>{t("support.btn")}</span>
+                <ArrowLeft size={14} aria-hidden="true" />
+                <span>{t("ui5.backToClassic")}</span>
               </Menu.Item>
             </Menu.Popup>
           </Menu.Positioner>
@@ -240,17 +241,23 @@ export function TopRightControls() {
         )}
       </div>
 
+      {/* Támogatás: a sáv szélén, ritka rózsaszín felvillanással (styles/support.css) */}
       <button
         type="button"
-        className="aq-btn h-[30px]"
-        onClick={switchToClassicUi}
-        title={t("ui5.backToClassicHint")}
-        aria-label={t("ui5.backToClassic")}
-        data-testid="btn-back-to-classic"
+        className="aq-btn aq-btn-ghost aq-support h-[30px] px-2"
+        onClick={() => openModal("support")}
+        title={t("support.btnTitle")}
+        aria-label={t("support.btn")}
+        data-testid="btn-open-support"
       >
-        <ArrowLeft size={14} aria-hidden="true" />
-        <span className="e2-classic-long">{t("ui5.backToClassic")}</span>
-        <span className="e2-classic-short font-mono">4.0</span>
+        <span className="aq-support-stack" aria-hidden="true">
+          {["aq-support-base", "aq-support-pink"].map((face) => (
+            <span key={face} className={`aq-support-face ${face}`}>
+              <Heart size={14} />
+              <span className="e2-classic-long">{t("support.btn")}</span>
+            </span>
+          ))}
+        </span>
       </button>
     </div>
   );

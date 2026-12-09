@@ -1402,10 +1402,14 @@ struct Core {
     runOpenPanelWithParameters:(WKOpenPanelParameters*)parameters
               initiatedByFrame:(WKFrameInfo*)frame
              completionHandler:(void (^)(NSArray<NSURL*>*))completionHandler {
+    // A webkitdirectory inputnál (pl. EQ-import „Mappa hozzáadása”) a WebKit allowsDirectories-szal kér mappát.
+    // Ilyenkor mappát választunk, és a mappa URL-jét adjuk vissza: a fájlokat maga a WebCore gyűjti ki belőle
+    // (DirectoryFileListCreator, webkitRelativePath-szal). Más inputnál marad a fájlválasztás.
+    const BOOL wantsDirectory = parameters.allowsDirectories;
     NSOpenPanel* p = [NSOpenPanel openPanel];
     p.allowsMultipleSelection = parameters.allowsMultipleSelection;
-    p.canChooseDirectories = NO;
-    p.canChooseFiles = YES;
+    p.canChooseDirectories = wantsDirectory;
+    p.canChooseFiles = !wantsDirectory;
     [p beginSheetModalForWindow:window_
               completionHandler:^(NSModalResponse r) { completionHandler(r == NSModalResponseOK ? p.URLs : nil); }];
 }

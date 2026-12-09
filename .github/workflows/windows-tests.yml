@@ -61,13 +61,40 @@ jobs:
           tar -xJf "$TEMP_POSIX/rnnoise.tar.xz" -C "$TEMP_POSIX/rnnoise-model" --strip-components=2 rnnoise-0.2/src/rnnoise_data.c rnnoise-0.2/src/rnnoise_data.h
           echo "RNNOISE_DIR=$TEMP_MIXED/rnnoise-model" >> "$GITHUB_ENV"
 
+      # Fordítási gyorsítótár (ccache) csak a teszt-CI-ben. A fordító az llvm-mingw clang (rögzített kiadás), ezért a
+      # kulcsban az llvm-mingw verziója szerepel. A ccache a clanggal megbízhatóan működik; a tartalom-alapú
+      # fordítóellenőrzés kell, mert az llvm-mingw minden futáson frissen kicsomagolódik (új időbélyegekkel).
+      - name: ccache telepítése
+        shell: bash
+        run: |
+          choco install ccache --no-progress -y > "$TEMP_POSIX/choco-ccache.log" 2>&1 || { cat "$TEMP_POSIX/choco-ccache.log"; exit 1; }
+          echo "CCACHE_DIR=$TEMP_MIXED/ccache" >> "$GITHUB_ENV"
+          echo "CCACHE_BASEDIR=$(cygpath -m "$GITHUB_WORKSPACE")" >> "$GITHUB_ENV"
+          echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+          echo "$(cygpath -u 'C:/ProgramData/chocolatey/bin')" >> "$GITHUB_PATH"
+      - name: ccache gyorsítótár visszaállítása
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-windows-tests-windows-tests-${{ runner.os }}-${{ env.LLVM_MINGW_DIR }}-${{ github.sha }}
+          restore-keys: |
+            ccache-windows-tests-windows-tests-${{ runner.os }}-${{ env.LLVM_MINGW_DIR }}-
+      - name: ccache korlátozása és nullázása
+        shell: bash
+        run: |
+          ccache --max-size=500M
+          ccache -z
+          ccache --version | head -n1
+
       - name: Fordítás (tesztek, Windows)
         shell: bash
         run: |
           cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE=windows/toolchain-llvm-mingw.cmake -DLLVM_MINGW_ROOT="$LLVM_MINGW_ROOT" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DAQULIFY_FFTW_SOURCE_DIR="$FFTW_DIR" -DAQULIFY_RNNOISE_MODEL_DIR="$RNNOISE_DIR"
           cmake --build build -j"$(nproc)" --target test_ringbuffer test_core test_dsp test_matrix test_multiout test_keepawake test_dsd test_player test_upsample test_hires test_hires_b test_src_ref test_hid_paritas test_watchdog test_report_sender test_mic_basic test_asio test_winout test_headless_pairing test_linux_pairing test_bt_bluez test_mpris_control test_log_debounce test_radio test_upnp
+          ccache -s
 
       - name: Tesztek futtatása (Windows)
         shell: bash
