@@ -13,7 +13,8 @@
 namespace ee_analyzer {
 
 constexpr uint32_t kSharedMagic = 0x41455448;   // 'AETH'
-constexpr uint32_t kSharedVersion = 18;           // 18: „Legjobb minőség” jelző (params v17)
+constexpr uint32_t kSharedVersion = 18;           // 18: params v17 (hangminőség: élő korlát, lejátszó-rang, fokozat;
+                                                  // a ki nem adott „Legjobb minőség” jelző helyén, ezért nem léptetve)
 
 // A közös memória a ParamData-t tartalmazza: ha az elrendezése változik, a régi plugin és az új motor nem
 // használhatja ugyanazt a memóriát. Ezért a paraméterverzió léptetésekor ezt is léptetni kell (a nevével együtt).

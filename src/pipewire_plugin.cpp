@@ -686,7 +686,8 @@ int main(int argc, char* argv[]) {
     bool dirty = false;
     auto lastChange = std::chrono::steady_clock::now();
 
-    AetherSinkNode node(48000);
+    const bool lowPower = load::isRaspberryPi();
+    AetherSinkNode node(48000, lowPower);
     g_node = &node;
 #if defined(AQ_HAVE_SYSTEMD)
     LinuxTray tray;   // tálcaikon: a motor az ablak nélkül is fut, a menü: Megnyitás / Kilépés
@@ -886,6 +887,8 @@ int main(int argc, char* argv[]) {
     auto playerExclusive = []() { return false; };
 #endif
     BridgeCallbacks cb;
+    cb.liveCap = true;   // a rendszerhang és a zónák láncán fut a késési korlát (AetherSinkNode)
+    cb.liveLowPower = lowPower;
     cb.pullAudio = [&](float* lr, size_t maxFrames) {
 #if defined(AQ_TEST_HOOKS)
         // Csak tesztfordításban (AQ_TEST_HOOKS): AQ_TEST_STALL_PULL_AFTER=<s> után a híd szála itt beragad (élő próba)

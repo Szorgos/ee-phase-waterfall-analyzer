@@ -1070,6 +1070,9 @@ Engine::Engine() : p_(std::make_unique<Impl>()) {
         p_->zR[k].assign(kMaxFrames, 0.0f);
         p_->zoneActive[k] = false;
     }
+    // A rendszerhang (tap) és a zónák élő úton futnak: a késési korlát (ParamData::liveCapMs) hat rájuk
+    chain.setLiveCap(true);
+    p_->multi.setLiveCap(true);
     chain.setSampleRate(48000);
     chain.startWorker();
     p_->multi.setExternalMainChain(&chain);

@@ -220,12 +220,17 @@ def main():
     all_off()
 
     print("[9b] Mono / mélyvágás FIR: set_mono mode, subMode és state.monoBass, dspMs")
+    # A rendszerhang (élő) útján 30 ms-os késési korlát fut (Hangminőség M1, ParamData::liveCapMs): a 77 ms-os mono és
+    # a 154 ms-os mélyvágás FIR-ága itt IIR-be lép (a mentett mód FIR marad), és a state.quality.live.overrides jelzi.
+    # A FIR-ág késését a lejátszó saját lánca és a test_dsp méri.
+    overrides = {}
 
     def mono_state(msg):
         send(msg)
         time.sleep(0.3)
         record("monofir", tone)          # a lánc a hang feldolgozásakor veszi át a beállítást
         st = engine_state()
+        overrides["live"] = ((st.get("quality") or {}).get("live") or {}).get("overrides")
         return st.get("monoBass") or {}, (st.get("path") or {}).get("dspMs")
 
     def short(mb):
@@ -243,21 +248,25 @@ def main():
     check(mb.get("mode") == 0 and mb.get("modeActive") == 0 and mb.get("latencyMs") == 0 and mb.get("subLatencyMs") == 0,
           f"IIR: {short(mb)}, dspMs {ms0}")
     mb, ms1 = mono_state({"type": "set_mono", "mode": 1})
-    check(mb.get("mode") == 1 and mb.get("modeActive") == 1 and 76 < mb.get("latencyMs", 0) < 80 and mb.get("subLatencyMs") == 0
-          and ms1 is not None and abs(ms1 - ms0 - mb["latencyMs"]) < 0.1, f"mono FIR: {short(mb)}, dspMs {ms1}")
+    check(mb.get("mode") == 1 and mb.get("modeActive") == 0 and mb.get("latencyMs") == 0 and mb.get("subLatencyMs") == 0
+          and ms1 is not None and abs(ms1 - ms0) < 0.1 and "mono" in (overrides["live"] or []),
+          f"mono FIR az élő úton: IIR-be lép (a mentett mód FIR): {short(mb)}, dspMs {ms1}, léptetve {overrides['live']}")
     mb, ms2 = mono_state({"type": "set_mono", "subsonic": 20, "subMode": 1})
-    check(mb.get("subMode") == 1 and mb.get("subModeActive") == 1 and 153 < mb.get("subLatencyMs", 0) < 157
-          and 76 < mb.get("latencyMs", 0) < 80 and ms2 is not None
-          and abs(ms2 - ms0 - mb["latencyMs"] - mb["subLatencyMs"]) < 0.1, f"mélyvágás FIR is: {short(mb)}, dspMs {ms2}")
+    check(mb.get("subMode") == 1 and mb.get("subModeActive") == 0 and mb.get("subLatencyMs") == 0
+          and mb.get("latencyMs") == 0 and ms2 is not None and abs(ms2 - ms0) < 0.1
+          and {"mono", "subsonic"} <= set(overrides["live"] or []),
+          f"mélyvágás FIR is: mindkettő IIR-ben: {short(mb)}, dspMs {ms2}, léptetve {overrides['live']}")
     mb, _ = mono_state({"type": "set_mono", "subsonic": 20, "amount": 100, "freq": 100})
     check(mb.get("mode") == 1 and mb.get("subMode") == 1, f"régi kliens (mód nélkül): a mód marad: {short(mb)}")
     mb, _ = mono_state({"type": "set_mono", "mode": "x", "subMode": "x"})
     check(mb.get("mode") == 1 and mb.get("subMode") == 1, f'mode:"x": a mód marad: {short(mb)}')
     mb, _ = mono_state({"type": "set_mono", "mode": 2})
-    check(mb.get("mode") == 1 and mb.get("modeActive") == 1, f"mode:2 (FFT, fenntartva) -> 1: {short(mb)}")
+    check(mb.get("mode") == 1 and mb.get("modeActive") == 0, f"mode:2 (FFT, fenntartva) -> 1 (élő úton IIR-ben fut): {short(mb)}")
     send({"type": "set_module_mono", "val": 0})
     mb, ms3 = mono_state({"type": "set_mono", "subsonic": 20})
-    check(mb.get("latencyMs") == 0 and 153 < mb.get("subLatencyMs", 0) < 157, f"Mono ki, mélyvágás fut: {short(mb)}, dspMs {ms3}")
+    check(mb.get("latencyMs") == 0 and mb.get("subLatencyMs") == 0 and mb.get("subModeActive") == 0
+          and overrides["live"] == ["subsonic"],
+          f"Mono ki, mélyvágás fut (élő úton IIR-ben): {short(mb)}, dspMs {ms3}, léptetve {overrides['live']}")
     mb, ms4 = mono_state({"type": "set_mono", "subsonic": 0, "mode": 0, "subMode": 0})
     check(mb.get("latencyMs") == 0 and mb.get("subLatencyMs") == 0, f"visszaállítva: {short(mb)}, dspMs {ms4}")
     all_off()

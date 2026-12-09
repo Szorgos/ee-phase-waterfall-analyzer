@@ -26,6 +26,11 @@ constexpr uint32_t kMaxEqBands = 32;
 /** A params.bin fájl és a közös memória paraméter-formátumának verziója. */
 constexpr uint32_t kParamLayoutVersion = 17;
 
+/** Az élő út alapértelmezett késési korlátja (ms): ITU-R BT.1359-1, a hang megengedett késése a képhez képest. */
+constexpr int32_t kLiveCapDefaultMs = 30;
+/** Az élő út késési korlátjának felső határa (ms): EBU R37-2007, végpontok között a hang legfeljebb ennyit késhet. */
+constexpr int32_t kLiveCapMaxMs = 60;
+
 enum ParamFlags : uint32_t {
     kFlagEq        = 1u << 0,
     kFlagCrossfeed = 1u << 1,
@@ -195,10 +200,14 @@ struct ParamData {
     int32_t monoMode = 0;                  // a mono-keverés: 0 = IIR (minimumfázis), 1 = FIR (lineáris fázis); 2 (FFT) fenntartva
     int32_t subsonicMode = 0;              // a mélyvágás: 0 = IIR, 1 = FIR (lineáris fázis)
 
-    // --- „Legjobb minőség” (a v17-ben került a végére) ---
-    int32_t maxQuality = 0;                // 0..1: felülíró jelző. Bekapcsolva a lánc a modulok módjait a legpontosabbra
-                                           // cseréli (AetherChain::effectiveParams); a többi mező (szintek, görbék) és a
-                                           // mentett beállítás nem változik, kikapcsolva minden a korábbi.
+    // --- Hangminőség (a v17-ben kerültek a végére; live_quality.hpp) ---
+    int32_t liveCapMs = kLiveCapDefaultMs; // az élő út (rendszerhang, zónák) késési korlátja ms-ban; 0 = nincs korlát.
+                                           // Az élő láncok a korlát fölötti modulmódokat lefelé léptetik (a mentett
+                                           // beállítás nem változik); a lejátszó saját lánca a teljes beállítással fut.
+    int32_t playerEqRank = 0;              // a lejátszó saját láncának EQ-alaprangja 48 kHz-en (12..16; 0 = automatikus).
+                                           // NINCS MEGVALÓSÍTVA a láncban: az M2 lépés használja.
+    int32_t qualityTier = 0;               // a legutóbb alkalmazott fokozat (0 nincs, 1 Kis gépigény, 2 Kiegyensúlyozott,
+                                           // 3 Legjobb minőség); csak tájékoztató, a lánc nem olvassa
 
     bool has(uint32_t f) const { return (flags & f) != 0; }
     void set(uint32_t f, bool on) { flags = on ? (flags | f) : (flags & ~f); }
@@ -363,7 +372,14 @@ inline void sanitizeParams(ParamData& d) {
     ci(d.stCompare, 0, 1);
     ci(d.monoMode, 0, 1);       // a 2 (FFT) nincs megvalósítva: a hozzá legközelebbi (azonos hangú) FIR fut
     ci(d.subsonicMode, 0, 1);
-    ci(d.maxQuality, 0, 1);
+    // Élő úti korlát: 0 = nincs; 1–9 ms (pl. a kiadatlan v17-es „Legjobb minőség” jelző 1-ese) és negatív -> alap
+    if (d.liveCapMs < 0 || (d.liveCapMs > 0 && d.liveCapMs < 10)) d.liveCapMs = kLiveCapDefaultMs;
+    if (d.liveCapMs > kLiveCapMaxMs) d.liveCapMs = kLiveCapMaxMs;
+    // A lejátszó EQ-alaprangja: 0 = automatikus, különben 12..16 (a 16 fölötti rang késése 96 kHz fölött nem egyezett a
+    // jelentettel, terv 2.3)
+    if (d.playerEqRank <= 0) d.playerEqRank = 0;
+    else ci(d.playerEqRank, 12, 16);
+    ci(d.qualityTier, 0, 3);
 }
 
 /** A params.bin v4 mérete: a Magic Touch mezői előtti rész (v5-ben ezek a végére kerültek). */
@@ -389,9 +405,14 @@ constexpr size_t kParamSizeV13 = offsetof(ParamData, stInputGainDb);
 constexpr size_t kParamSizeV14 = offsetof(ParamData, eqSplit);
 /** A params.bin v15 mérete: a Mono és a Mélyvágás szűrőmódja (v16-ban) előtti rész. */
 constexpr size_t kParamSizeV15 = offsetof(ParamData, monoMode);
-/** A params.bin v16 mérete: a „Legjobb minőség” jelző (v17-ben) előtti rész. */
-constexpr size_t kParamSizeV16 = offsetof(ParamData, maxQuality);
-static_assert(sizeof(ParamData) == kParamSizeV16 + sizeof(int32_t), "a v17 csak a maxQuality mezővel bővült");
+/** A params.bin v16 mérete: a hangminőség mezői (v17-ben) előtti rész. */
+constexpr size_t kParamSizeV16 = offsetof(ParamData, liveCapMs);
+/**
+ * A kiadatlan (2026-12-08-i, 8544919) v17 mérete: a v16 + egyetlen int32 („Legjobb minőség” jelző). A v17 ezt
+ * helyben átdolgozta (terv-hangminoseg-ablak 4.3, K1-A); az ilyen fejlesztői fájl v16-ként töltődik be.
+ */
+constexpr size_t kParamSizeV17Pre = kParamSizeV16 + sizeof(int32_t);
+static_assert(sizeof(ParamData) == kParamSizeV16 + 3 * sizeof(int32_t), "a v17 a három hangminőség-mezővel bővült");
 
 /** A mono-keverés és a mélyvágás futásidejű állapota a futó láncból (state.monoBass). known = false: nem olvasható ki. */
 struct MonoRuntime {
@@ -399,58 +420,6 @@ struct MonoRuntime {
     int32_t modeActive = 0, subModeActive = 0;   // a ténylegesen futó mód (0 IIR, 1 FIR)
     double latencyMs = 0.0, subLatencyMs = 0.0;  // IIR-ben és kikapcsolt résznél 0
 };
-
-// ------------------------------------------------------------------ „Legjobb minőség” (ParamData::maxQuality)
-
-/**
- * A „Legjobb minőség” felülírása. Itt van (nem a láncban), mert a lánc mellett a WS-híd is használja: a state
- * „felülírva” jelzése és az eq_response a hatásos beállításból számol. Az AetherChain statikus függvényei ezekre
- * mutatnak tovább.
- */
-namespace maxq {
-
-/** Az EQ-é az SPM: az EQ-mérés (terv-eq-melyfelbontas) szerint 44,1/48 kHz-en ez követi legpontosabban az IIR-görbét,
- *  és a késleltetése (N minta) kisebb, mint a FIR/FFT-é (1,5·N). */
-constexpr int32_t kBestEqMode = static_cast<int32_t>(EqMode::Spm);
-constexpr int32_t kBestLoudMode = 7;           // FFT 16384 (48 kHz-es egyenérték)
-constexpr int32_t kBestLimOversampling = 22;   // True Peak / 24 bit
-constexpr int32_t kBestDitherMode = 2;         // zajformált
-
-/** Melyik mezőt írja felül a jelző (a felület „felülírva” jelzéséhez). */
-enum Override : uint32_t {
-    kOvSubsonic = 1u << 0, kOvMono = 1u << 1, kOvEq = 1u << 2, kOvLoud = 1u << 3, kOvLimiter = 1u << 4, kOvDither = 1u << 5,
-};
-
-/**
- * A hatásos beállítás helyben: bekapcsolt jelzőnél a modulok módja a legpontosabb (mélyvágás és mono: FIR, EQ: SPM,
- * Loudness: FFT 16384, limiter: True Peak / 24 bit, dither: zajformált, ha a kimeneti fokozat be van kapcsolva és
- * a dither be van kapcsolva vagy a kimenet 16 bites). A modulok be/ki állapota, a szintek, a görbék és a hangerő
- * nem változnak. Kikapcsolt jelzőnél d érintetlen. Valós idejű szálról is hívható (csak mezőírás).
- */
-inline void apply(ParamData& d) {
-    if (d.maxQuality == 0) return;
-    d.subsonicMode = 1;
-    d.monoMode = 1;
-    d.eqMode = kBestEqMode;
-    d.loudMode = kBestLoudMode;
-    d.limOversampling = kBestLimOversampling;
-    if (d.has(kFlagOutStage) && (d.ditherMode != 0 || d.ditherBits == 16)) d.ditherMode = kBestDitherMode;
-}
-inline ParamData effective(const ParamData& d) {
-    ParamData e = d;
-    apply(e);
-    return e;
-}
-/** A jelző által ténylegesen megváltoztatott mezők (Override bitjei); kikapcsolt jelzőnél 0. */
-inline uint32_t overrides(const ParamData& d) {
-    if (d.maxQuality == 0) return 0;
-    const ParamData e = effective(d);
-    return (e.subsonicMode != d.subsonicMode ? kOvSubsonic : 0u) | (e.monoMode != d.monoMode ? kOvMono : 0u) |
-           (e.eqMode != d.eqMode ? kOvEq : 0u) | (e.loudMode != d.loudMode ? kOvLoud : 0u) |
-           (e.limOversampling != d.limOversampling ? kOvLimiter : 0u) | (e.ditherMode != d.ditherMode ? kOvDither : 0u);
-}
-
-} // namespace maxq
 
 // ------------------------------------------------------------------ régi (v2/v3) params.bin átvétele
 
@@ -467,7 +436,8 @@ struct ParamDataV3 {
 
 /**
  * Paraméterfájl tartalmának betöltése (a 12 bájtos fejléc után).
- * v17: közvetlen másolat. v16: a „Legjobb minőség” jelző nélkül (alap: ki). v15 és korábbi: a Mono és a Mélyvágás szűrőmódja nélkül (alap: IIR, mint addig); a mélyvágás
+ * v17: közvetlen másolat; a kiadatlan, rövidebb v17 (kParamSizeV17Pre, „Legjobb minőség” jelzővel) v16-ként. v16: a
+ * hangminőség mezői nélkül (alap: 30 ms-os élő korlát, automatikus EQ-rang, nincs fokozat). v15 és korábbi: a Mono és a Mélyvágás szűrőmódja nélkül (alap: IIR, mint addig); a mélyvágás
  * a v15-ig csak bekapcsolt Mono modullal hatott, ezért kikapcsolt Mono mellett a mentett vágás kikapcsolódik (különben
  * magától bekapcsolna). v11: a kimeneti fokozat nélkül (alap: ki). v10: a mono határfrekvencia (alap: 100 Hz, mint addig) és a Bass / Mono A/B nélkül, v9: az
  * Autogain nélkül, v8: az A/B összehasonlítás nélkül (alap: ki), v7: a mono-keverés nélkül (alap: 0 %), v6: a mélyvágás nélkül (alap: ki), v5: ugyanaz a Karakter
@@ -477,6 +447,11 @@ struct ParamDataV3 {
  */
 inline bool loadParamBytes(const char* bytes, size_t len, uint32_t version, uint32_t size, ParamData& out) {
     if (size > len) return false;
+    // A kiadatlan v17 (v16 + „Legjobb minőség” jelző): a jelző megszűnt, a többi bájt a v16-é
+    if (version == kParamLayoutVersion && size == kParamSizeV17Pre) {
+        version = 16;
+        size = static_cast<uint32_t>(kParamSizeV16);
+    }
     if (version == kParamLayoutVersion || version == 16 || version == 15 || version == 14 || version == 13 || version == 12 || version == 11 || version == 10 || version == 9 || version == 8 || version == 7 || version == 6 ||
         version == 5 || version == 4) {
         const size_t want = version == kParamLayoutVersion ? sizeof(ParamData) : version == 16 ? kParamSizeV16 : version == 15 ? kParamSizeV15 : version == 14 ? kParamSizeV14 : version == 13 ? kParamSizeV13 : version == 12 ? kParamSizeV12

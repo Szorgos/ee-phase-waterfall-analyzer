@@ -4189,7 +4189,7 @@ static void testMonoFirBench() {
 
 namespace mqtest {
 
-/** A késleltető modulok (mélyvágás, EQ, Loudness, mono, limiter) a felhasználó (nem a legjobb) módjaival. */
+/** A késleltető modulok (mélyvágás, EQ, Loudness, mono, limiter) a felhasználó módjaival (a fokozat írja át őket). */
 static ParamData delayingParams() {
     ParamData d = transparentParams();
     d.subsonicHz = 20; d.subsonicMode = 0;
@@ -4205,16 +4205,34 @@ static ParamData delayingParams() {
     return d;
 }
 
-/** A lánc csenddel, amíg a FIR-ágak elkészülnek, majd még `extraSec` (a váltás utáni némítás és felúsztatás). */
-static bool settle(AetherChain& chain, size_t blk, bool fir, double extraSec) {
-    if (fir && !firtest::chainPrime(chain, blk, true, true)) return false;
+/** A fokozat a késleltető modulokra írva (sanitize után, ahogy a híd is alkalmazza). */
+static ParamData tierParams(int32_t tier) {
+    ParamData d = delayingParams();
+    liveq::applyTier(d, tier);
+    sanitizeParams(d);
+    return d;
+}
+
+/**
+ * A lánc csenddel, amíg a futó beállítás FIR-ágai (mélyvágás, mono) elkészülnek, majd még `extraSec` (a váltás utáni
+ * némítás és felúsztatás). Az élő láncon a FIR-ág léptetve IIR is lehet: ilyenkor nem vár rá.
+ */
+static bool settle(AetherChain& chain, size_t blk, double extraSec) {
     std::vector<float> L(blk), R(blk);
-    const size_t blocks = static_cast<size_t>(extraSec * chain.sampleRate()) / blk + 2;
-    for (size_t k = 0; k < blocks; ++k) {
-        std::fill(L.begin(), L.end(), 0.0f);
-        std::fill(R.begin(), R.end(), 0.0f);
-        chain.process(L.data(), R.data(), blk);
-    }
+    auto silence = [&](double sec) {
+        const size_t blocks = static_cast<size_t>(sec * chain.sampleRate()) / blk + 2;
+        for (size_t k = 0; k < blocks; ++k) {
+            std::fill(L.begin(), L.end(), 0.0f);
+            std::fill(R.begin(), R.end(), 0.0f);
+            chain.process(L.data(), R.data(), blk);
+        }
+    };
+    silence(0.05);   // a le-fel úsztatott váltás vége: a params() már a futó beállítás
+    const ParamData& p = chain.params();
+    const bool needSub = p.subsonicHz > 0 && p.subsonicMode != 0;
+    const bool needMix = p.has(kFlagMono) && p.monoMode != 0;
+    if ((needSub || needMix) && !firtest::chainPrime(chain, blk, needSub, needMix)) return false;
+    silence(extraSec);
     return true;
 }
 
@@ -4232,95 +4250,208 @@ static long xcorrLag(const std::vector<float>& x, const std::vector<float>& y, s
     return best;
 }
 
+struct Lag {
+    bool ok = false;
+    size_t rep = 0;   // a lánc által jelentett késleltetés (dspLatencySamples)
+    long lag = -1;    // mért (keresztkorreláció)
+};
+
+/** A beállított lánc késleltetése: jelentett és mért (fehér zaj, 1024-es blokk). */
+static Lag measureLag(AetherChain& chain, double sr) {
+    Lag r;
+    const size_t blk = 1024;
+    bool ok = settle(chain, blk, 0.2);
+    const size_t rep0 = chain.dspLatencySamples(blk);
+    ok = ok && settle(chain, blk, static_cast<double>(rep0) / sr + 0.2);
+    r.rep = chain.dspLatencySamples(blk);
+    const size_t s0 = blk * 4, len = 8192;
+    const size_t n = ((s0 + len + r.rep + 8192) / blk + 1) * blk;
+    std::mt19937 g(21);
+    std::uniform_real_distribution<float> uu(-0.1f, 0.1f);
+    std::vector<float> x(n), xr(n);
+    for (size_t i = 0; i < n; ++i) { x[i] = uu(g); xr[i] = uu(g); }
+    std::vector<float> L = x, R = xr;
+    runBlocks([&](float* a, float* b, size_t m) { chain.process(a, b, m); }, L, R, blk);
+    r.lag = xcorrLag(x, L, s0, len, static_cast<long>(r.rep) + 4000);
+    r.ok = ok && r.rep == rep0;
+    return r;
+}
+
 } // namespace mqtest
 
 /**
- * „Legjobb minőség” (ParamData::maxQuality): felülíró jelző a láncban. Bekapcsolva a modulok a legpontosabb módban
- * futnak, a hívó ParamData-ja nem változik; kikapcsolva a korábbi módok térnek vissza; a jelentett késleltetés = a mért
- * (48 és 384 kHz); a be- és kikapcsolás ugrás nélküli; CPU-mérés minden modullal.
+ * Hangminőség (live_quality.hpp): a fokozatok táblázata, az élő út késési korlátja (ParamData::liveCapMs) és a
+ * lejátszó saját lánca. Minden fokozat élő és lejátszó oldali késése keresztkorrelációval mérve (48, 96, 192 kHz); az
+ * élő út legfeljebb 30 ms; a becslő a jelentett modulkésés fölött és közel hozzá; korlát nélkül a futó beállítás bájtra
+ * a felhasználóé; a v16-os beállítás bitre azonos kimenetet ad; CPU minden modullal.
  */
-static void testMaxQuality() {
+static void testLiveQuality() {
     using namespace mqtest;
-    std::printf("[9f] „Legjobb minőség”: felülírt módok, visszaállás, késleltetés, úsztatott váltás, CPU\n");
+    std::printf("[9f] Hangminőség: fokozatok, élő út késési korlátja (30 ms), becslő, mért késés, CPU\n");
 
-    // 1. A hatásos beállítás (tiszta függvény): kikapcsolva bájtra azonos; bekapcsolva csak a módok változnak
+    // 1. A fokozatok mezői és az élő út léptetése (a lánc szabálya, feldolgozás nélkül)
     {
-        ParamData u = delayingParams();
-        u.set(kFlagOutStage, true); u.ditherMode = 1; u.ditherBits = 24;
-        u.preampDb = -2.5f; u.loudVolumeDb = -20.0f; u.limThresholdDb = -1.0f; u.chGainDb[0] = -3.0f;
-        sanitizeParams(u);
-        const ParamData off = AetherChain::effectiveParams(u);
-        ParamData on = u;
-        on.maxQuality = 1;
-        const ParamData e = AetherChain::effectiveParams(on);
-        ParamData back = e;   // a felülírt mezők visszaírva: minden más bájt azonos kell legyen
-        back.subsonicMode = on.subsonicMode; back.monoMode = on.monoMode; back.eqMode = on.eqMode;
-        back.loudMode = on.loudMode; back.limOversampling = on.limOversampling; back.ditherMode = on.ditherMode;
-        CHECK(std::memcmp(&off, &u, sizeof(u)) == 0 && AetherChain::maxQualityOverrides(u) == 0,
-              "kikapcsolt jelző: a hatásos beállítás bájtra azonos a felhasználóéval, nincs felülírt mező");
-        CHECK(e.subsonicMode == 1 && e.monoMode == 1 && e.eqMode == static_cast<int32_t>(EqMode::Spm) && e.loudMode == 7 &&
-                  e.limOversampling == 22 && e.ditherMode == 2 && std::memcmp(&back, &on, sizeof(on)) == 0 &&
-                  AetherChain::maxQualityOverrides(on) == 0x3Fu,
-              "bekapcsolva: mélyvágás/mono FIR, EQ SPM, Loudness 7, limiter 22, dither 2; minden más (szint, görbe, "
-              "hangerő, be/ki) bájtra azonos; felülírt mezők: 0x%02X", AetherChain::maxQualityOverrides(on));
-        // Dither: csak bekapcsolt kimeneti fokozatnál, és ha a dither be van kapcsolva vagy a kimenet 16 bites
-        ParamData a = on, b = on, c = on, f = on;
-        a.ditherMode = 0; a.ditherBits = 16;                        // fokozat be, dither ki, 16 bit -> 2
-        b.ditherMode = 0; b.ditherBits = 24;                        // fokozat be, dither ki, 24 bit -> marad
-        c.set(kFlagOutStage, false); c.ditherMode = 1;              // fokozat ki -> marad
-        f.ditherMode = 2;                                           // már zajformált -> nem felülírt
-        CHECK(AetherChain::effectiveParams(a).ditherMode == 2 && AetherChain::effectiveParams(b).ditherMode == 0 &&
-                  AetherChain::effectiveParams(c).ditherMode == 1 && !AetherChain::effectiveParams(c).has(kFlagOutStage) &&
-                  (AetherChain::maxQualityOverrides(f) & AetherChain::kOvDither) == 0,
-              "dither: 16 bites kimenetnél 2, 24 biten kikapcsolva marad, kikapcsolt kimeneti fokozatnál nem nyúl hozzá");
+        const ParamData low = tierParams(liveq::kTierLow), bal = tierParams(liveq::kTierBalanced),
+                        best = tierParams(liveq::kTierBest);
+        CHECK(liveq::matchTierParams(low) == liveq::kTierLow && liveq::matchTierParams(bal) == liveq::kTierBalanced &&
+                  liveq::matchTierParams(best) == liveq::kTierBest && low.qualityTier == 1 && best.qualityTier == 3 &&
+                  best.eqMode == 3 && best.playerEqRank == 16 && best.loudMode == 7 && best.limOversampling == 22 &&
+                  bal.eqMode == 3 && bal.playerEqRank == 13 && bal.loudMode == 5 && low.eqMode == 0 && low.loudMode == 2,
+              "a három fokozat mezői a táblázat szerint, és a fokozat felismerhető");
+        ParamData custom = bal;
+        custom.loudMode = 6;
+        CHECK(liveq::matchTierParams(custom) == liveq::kTierNone, "eltérő mező: „Egyéni”");
+
+        auto eff = [](const ParamData& d, double sr, bool live, bool lowPower, uint32_t* ov) {
+            AetherChain c;
+            c.setLiveCap(live, lowPower);
+            c.setSampleRate(sr);
+            return c.effectiveFor(d, ov);
+        };
+        uint32_t ov = 0;
+        const ParamData l48 = eff(low, 48000.0, true, false, &ov);
+        CHECK(std::memcmp(&l48, &low, sizeof(ParamData)) == 0 && ov == 0, "Kis gépigény: az élő út nem léptet (bájtra azonos)");
+        const ParamData b48 = eff(bal, 48000.0, true, false, &ov);
+        CHECK(b48.eqMode == 0 && b48.subsonicMode == 0 && b48.monoMode == 0 && b48.loudMode == 2 && b48.limOversampling == 22 &&
+                  ov == (liveq::kOvEq | liveq::kOvSubsonic | liveq::kOvMono | liveq::kOvLoud),
+              "Kiegyensúlyozott, 48 kHz élő: EQ / mélyvágás / mono IIR, Loudness 2, limiter 22 (léptetés 0x%02X)", ov);
+        const ParamData e48 = eff(best, 48000.0, true, false, &ov);
+        const ParamData e192 = eff(best, 192000.0, true, false, nullptr);
+        const ParamData ePi = eff(best, 48000.0, true, true, nullptr);
+        CHECK(e48.loudMode == 0 && e48.limOversampling == 22 && e192.loudMode == 2 && ePi.loudMode == 2 &&
+                  e48.eqMode == 0 && e192.eqMode == 0,
+              "Legjobb élő: 48 kHz-en Loudness IIR, 192 kHz-en és Pi-n 2-es mód (%d / %d / %d)", e48.loudMode, e192.loudMode,
+              ePi.loudMode);
+        // Korlát nélkül (lejátszó lánca, vagy liveCapMs = 0): bájtra a felhasználóé
+        ParamData noCap = best;
+        noCap.liveCapMs = 0;
+        uint32_t ov2 = 1, ov3 = 1;
+        const ParamData p48 = eff(best, 48000.0, false, false, &ov2);
+        const ParamData n48 = eff(noCap, 48000.0, true, false, &ov3);
+        CHECK(std::memcmp(&p48, &best, sizeof(ParamData)) == 0 && std::memcmp(&n48, &noCap, sizeof(ParamData)) == 0 &&
+                  ov2 == 0 && ov3 == 0,
+              "korlát nélkül (lejátszó lánca, liveCapMs 0) a hatásos beállítás bájtra a felhasználóé");
+        // A szintek, a görbék, a be/ki állapot nem változik: csak a módok
+        ParamData back = e48;
+        back.eqMode = best.eqMode; back.subsonicMode = best.subsonicMode; back.monoMode = best.monoMode;
+        back.loudMode = best.loudMode; back.limOversampling = best.limOversampling;
+        CHECK(std::memcmp(&back, &best, sizeof(ParamData)) == 0, "élő léptetés: a módokon kívül minden bájt azonos");
     }
 
-    // 2–3. A láncon: bekapcsolva a modulok a felülírt módban futnak, a hívó ParamData-ja változatlan; kikapcsolva a
-    //      korábbi módok térnek vissza
+    // 2. A becslő (liveq::chainLatency) a lánc jelentett modulkésése fölött, és legfeljebb a túlmintavételező
+    //    becsült részével nagyobb (a Loudness, a mélyvágás és a mono pontos)
     {
-        AetherChain chain;
-        chain.setSampleRate(48000.0);
-        chain.startWorker();
-        ParamData u = delayingParams();
-        u.maxQuality = 1;
-        const ParamData saved = u;
-        chain.applyParamsRT(u);
-        const bool ok = settle(chain, 480, true, 1.5);
-        const ParamData& p = chain.params();
-        const bool onModes = p.eqMode == 3 && p.loudMode == 7 && p.limOversampling == 22 && p.subsonicMode == 1 &&
-                             p.monoMode == 1 && chain.monoBass().subModeActive() == 1 && chain.monoBass().mixModeActive() == 1;
-        const uint32_t ovOn = chain.activeMaxQualityOverrides();
-        CHECK(ok && onModes && std::memcmp(&saved, &u, sizeof(u)) == 0 && u.eqMode == 0 && u.loudMode == 5 &&
-                  ovOn == (AetherChain::kOvSubsonic | AetherChain::kOvMono | AetherChain::kOvEq | AetherChain::kOvLoud |
-                           AetherChain::kOvLimiter),
-              "bekapcsolva: a lánc SPM / FFT 16384 / True Peak 24 / FIR-ben fut (a FIR-ágak futó módja is), a hívó "
-              "ParamData-ja bájtra változatlan (eqMode %d, loudMode %d), felülírt mezők 0x%02X",
-              u.eqMode, u.loudMode, ovOn);
-        u.maxQuality = 0;
-        chain.applyParamsRT(u);
-        const bool ok2 = settle(chain, 480, false, 1.0);
-        ParamData want = u;
-        sanitizeParams(want);
-        CHECK(ok2 && std::memcmp(&chain.params(), &want, sizeof(want)) == 0 && chain.monoBass().subModeActive() == 0 &&
-                  chain.monoBass().mixModeActive() == 0 && chain.activeMaxQualityOverrides() == 0,
-              "kikapcsolva: a futó beállítás bájtra a felhasználóé (IIR, FFT 4096, túlmintavételezés nélkül), a FIR-ágak "
-              "IIR-ben");
-    }
-
-    // 4. Kikapcsolt jelzőnél a kimenet bitre azonos: (a) két friss lánc, a jelző mezője 0, illetve a régi (v16-os)
-    //    elrendezés szerinti bájtokból betöltött beállítás; (b) a futó beállítás a hívóé
-    {
-        ParamData u = delayingParams();
-        u.set(kFlagBass, true); u.set(kFlagCrossfeed, true); u.set(kFlagStereoTools, true);
-        ParamData fromV16{};
-        const bool loaded = loadParamBytes(reinterpret_cast<const char*>(&u), kParamSizeV16, 16,
-                                           static_cast<uint32_t>(kParamSizeV16), fromV16);
-        auto run = [&](const ParamData& d) {
+        bool estOk = true;
+        int cases = 0;
+        for (double sr : { 44100.0, 48000.0, 96000.0, 192000.0 }) {
             AetherChain chain;
+            chain.setSampleRate(sr);
+            chain.startWorker();
+            const uint32_t rate = static_cast<uint32_t>(sr);
+            const liveq::FirLatency fir = chain.firLatency();
+            const liveq::FirLatency firRef = liveq::firLatencyFor(rate);
+            bool firSame = std::memcmp(&fir, &firRef, sizeof(fir)) == 0;
+            if (!firSame) { estOk = false; std::printf("    %.0f Hz: a lánc és a becslő FIR-késése eltér\n", sr); }
+            struct Cfg { int32_t eq, dec, loud, lim; bool fir; };
+            std::vector<Cfg> cfgs;
+            for (int32_t eq = 0; eq <= 3; ++eq)
+                for (int32_t dec = 0; dec <= 3; dec += 3) cfgs.push_back({ eq, dec, 0, 0, false });
+            for (int32_t loud = 1; loud <= 7; ++loud) cfgs.push_back({ 0, 0, loud, 0, false });
+            cfgs.push_back({ 0, 0, 0, 22, false });
+            if (sr == 48000.0 || sr == 192000.0) cfgs.push_back({ 0, 0, 0, 0, true });
+            for (const Cfg& c : cfgs) {
+                ParamData d = delayingParams();
+                d.eqMode = c.eq; d.eqDecramp = c.dec;
+                d.set(kFlagLoudness, c.loud != 0); d.loudMode = c.loud;
+                d.limOversampling = c.lim;
+                d.subsonicMode = c.fir ? 1 : 0; d.monoMode = c.fir ? 1 : 0;
+                sanitizeParams(d);
+                chain.applyParamsRT(d);
+                if (!settle(chain, 1024, 0.02)) { estOk = false; std::printf("    %.0f Hz: a FIR-ágak nem készültek el\n", sr); continue; }
+                const size_t eqR = chain.eqLatencySamples(), loudR = chain.loudnessLatencySamples(),
+                             limR = chain.limiterLatencySamples(), subR = chain.subsonicLatencySamples(),
+                             monoR = chain.monoLatencySamples();
+                const ParamData& p = chain.params();
+                const size_t eqE = liveq::eqLatency(p, rate), loudE = liveq::loudnessLatency(p.has(kFlagLoudness) ? p.loudMode : 0, rate),
+                             limE = liveq::limiterLatency(p, rate), subE = liveq::subsonicLatency(p, fir),
+                             monoE = liveq::monoLatency(p, fir);
+                const bool ok = eqE >= eqR && eqE - eqR <= liveq::kOversamplerMaxLatency && loudE == loudR &&
+                                limE >= limR && limE - limR <= 2 * liveq::kOversamplerMaxLatency + 2 && subE == subR && monoE == monoR;
+                ++cases;
+                if (!ok) {
+                    estOk = false;
+                    std::printf("    %.0f Hz eq %d dec %d loud %d lim %d fir %d: EQ %zu/%zu, Loud %zu/%zu, lim %zu/%zu, "
+                                "sub %zu/%zu, mono %zu/%zu (becsült/jelentett)\n",
+                                sr, c.eq, c.dec, c.loud, c.lim, c.fir ? 1 : 0, eqE, eqR, loudE, loudR, limE, limR, subE, subR,
+                                monoE, monoR);
+                }
+            }
+        }
+        CHECK(estOk, "becslő: %d eset (44,1–192 kHz, EQ-mód × decramp, Loudness 1–7, limiter-túlmintavételezés, FIR-ágak): "
+                     "becsült >= jelentett, a különbség legfeljebb a túlmintavételező", cases);
+    }
+
+    // 3. Minden fokozat élő és lejátszó oldali késése keresztkorrelációval (48, 96, 192 kHz); az élő út <= 30 ms
+    {
+        bool allOk = true, liveCapOk = true;
+        for (double sr : { 48000.0, 96000.0, 192000.0 }) {
+            for (int32_t tier = liveq::kTierLow; tier <= liveq::kTierBest; ++tier) {
+                for (int live = 1; live >= 0; --live) {
+                    AetherChain chain;
+                    chain.setLiveCap(live != 0);
+                    chain.setSampleRate(sr);
+                    chain.startWorker();
+                    chain.applyParamsRT(tierParams(tier));
+                    const Lag m = measureLag(chain, sr);
+                    const uint32_t rate = static_cast<uint32_t>(sr);
+                    const size_t est = liveq::chainLatency(chain.params(), rate, chain.firLatency());
+                    const double ms = 1000.0 * static_cast<double>(m.lag) / sr;
+                    const bool ok = m.ok && std::labs(m.lag - static_cast<long>(m.rep)) <= 2 && est >= m.rep;
+                    allOk = allOk && ok;
+                    if (live) liveCapOk = liveCapOk && m.lag >= 0 && ms <= 30.0;
+                    std::printf("         %5.1f kHz %-16s %s: mért %6ld minta (%6.1f ms), jelentett %6zu, becsült %6zu; "
+                                "EQ %d, Loudness %d, mélyvágás %d, mono %d, limiter %d%s\n",
+                                sr / 1000.0, tier == 1 ? "Kis gépigény" : tier == 2 ? "Kiegyensúlyozott" : "Legjobb",
+                                live ? "élő     " : "lejátszó", m.lag, ms, m.rep, est, chain.params().eqMode,
+                                chain.params().loudMode, chain.params().subsonicMode, chain.params().monoMode,
+                                chain.params().limOversampling, ok ? "" : "  <-- HIBA");
+                }
+            }
+        }
+        CHECK(allOk, "minden fokozat, élő és lejátszó: a mért késés = a jelentett (±2 minta), a becsült >= a jelentett");
+        CHECK(liveCapOk, "az élő út minden fokozatban és rátán legfeljebb 30 ms (mérve)");
+    }
+
+    // 4. A korlát mintában rátafüggő: mintavétel-váltáskor a lánc a mentett beállításból újra léptet
+    {
+        ParamData d = transparentParams();
+        d.set(kFlagLimiter, true); d.limOversampling = 22; d.limLookaheadMs = 8.0f;
+        d.liveCapMs = 10;   // 8 ms + 126 minta: 48 kHz-en 10,6 ms (léptet), 192 kHz-en 8,7 ms (nem)
+        sanitizeParams(d);
+        AetherChain chain;
+        chain.setLiveCap(true);
+        chain.setSampleRate(48000.0);
+        chain.applyParamsRT(d);
+        settle(chain, 480, 0.0);   // a le-fel úsztatott váltás végén lép életbe
+        const bool at48 =chain.params().limOversampling == 0 && chain.activeLiveOverrides() == liveq::kOvLimiter;
+        chain.setSampleRate(192000.0);
+        const bool at192 = chain.params().limOversampling == 22 && chain.activeLiveOverrides() == 0;
+        chain.setSampleRate(48000.0);
+        const bool back48 = chain.params().limOversampling == 0 && chain.activeLiveOverrides() == liveq::kOvLimiter;
+        CHECK(at48 && at192 && back48, "rátaváltás: 48 kHz-en a limiter túlmintavételezése lelép, 192 kHz-en visszaáll, "
+                                       "48 kHz-en újra lelép");
+    }
+
+    // 5. Bitpontos összevetések: (a) a v16-os bájtokból betöltött beállítás az élő láncon bitre azonos kimenetet ad;
+    //    (b) a Kis gépigény élő és lejátszó lánca bitre azonos (az élő út nem léptet)
+    {
+        auto run = [&](const ParamData& d, bool live) {
+            AetherChain chain;
+            chain.setLiveCap(live);
             chain.setSampleRate(48000.0);
             chain.startWorker();
             chain.applyParamsRT(d);
-            settle(chain, 480, false, 1.0);
+            settle(chain, 480, 1.0);
             std::mt19937 g(11);
             std::uniform_real_distribution<float> uu(-0.3f, 0.3f);
             std::vector<float> L(96000), R(96000);
@@ -4329,116 +4460,32 @@ static void testMaxQuality() {
             L.insert(L.end(), R.begin(), R.end());
             return L;
         };
-        const std::vector<float> a = run(u), b = run(fromV16);
-        CHECK(loaded && fromV16.maxQuality == 0 && a.size() == b.size() &&
+        ParamData u = tierParams(liveq::kTierBalanced);
+        u.set(kFlagBass, true); u.set(kFlagCrossfeed, true); u.set(kFlagStereoTools, true);
+        u.playerEqRank = 0; u.qualityTier = 0;   // a v16-os fájlban ezek nincsenek (alapérték)
+        ParamData fromV16{};
+        const bool loaded = loadParamBytes(reinterpret_cast<const char*>(&u), kParamSizeV16, 16,
+                                           static_cast<uint32_t>(kParamSizeV16), fromV16);
+        const std::vector<float> a = run(u, true), b = run(fromV16, true);
+        CHECK(loaded && fromV16.liveCapMs == kLiveCapDefaultMs && a.size() == b.size() &&
                   std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0,
-              "kikapcsolt jelző: a lánc kimenete bitre azonos a v16-os (jelző nélküli) beállításból betöltött lánccal "
-              "(%zu minta, memcmp)", a.size());
+              "v16-os beállítás az élő láncon: a kimenet bitre azonos (%zu minta, memcmp)", a.size());
+        const ParamData low = tierParams(liveq::kTierLow);
+        const std::vector<float> c = run(low, true), e = run(low, false);
+        CHECK(c.size() == e.size() && std::memcmp(c.data(), e.data(), c.size() * sizeof(float)) == 0,
+              "Kis gépigény: az élő és a lejátszó lánc kimenete bitre azonos (%zu minta, memcmp)", c.size());
     }
 
-    // 5. A jelentett késleltetés = a mért (keresztkorreláció), bekapcsolt jelzővel, 48 és 384 kHz-en
-    for (double sr : { 48000.0, 384000.0 }) {
-        AetherChain chain;
-        chain.setSampleRate(sr);
-        chain.startWorker();
-        ParamData u = delayingParams();
-        u.maxQuality = 1;
-        chain.applyParamsRT(u);
-        const size_t blk = 1024;
-        bool ok = settle(chain, blk, true, 0.2);
-        const size_t rep0 = chain.dspLatencySamples(blk);
-        ok = ok && settle(chain, blk, false, static_cast<double>(rep0) / sr + 0.2);   // a váltás utáni némítás kitelte
-        const size_t rep = chain.dspLatencySamples(blk);
-        const size_t s0 = blk * 4, len = 8192;
-        const size_t n = ((s0 + len + rep + 8192) / blk + 1) * blk;
-        std::mt19937 g(21);
-        std::uniform_real_distribution<float> uu(-0.1f, 0.1f);
-        std::vector<float> x(n), xr(n);
-        for (size_t i = 0; i < n; ++i) { x[i] = uu(g); xr[i] = uu(g); }
-        std::vector<float> L = x, R = xr;
-        runBlocks([&](float* a, float* b, size_t m) { chain.process(a, b, m); }, L, R, blk);
-        const long lag = xcorrLag(x, L, s0, len, static_cast<long>(rep) + 4000);
-        const size_t sub = chain.subsonicLatencySamples(), mono = chain.monoLatencySamples(), eq = chain.eqLatencySamples(),
-                     loud = chain.loudnessLatencySamples(), lim = chain.limiterLatencySamples();
-        std::printf("         %.0f kHz: mélyvágás %zu + mono %zu + EQ %zu + Loudness %zu + limiter %zu = %zu minta (%.1f ms)\n",
-                    sr / 1000.0, sub, mono, eq, loud, lim, rep, 1000.0 * rep / sr);
-        CHECK(ok && rep == rep0 && rep == sub + mono + eq + loud + lim && lag == static_cast<long>(rep) &&
-                  chain.params().eqMode == 3 && chain.monoBass().subModeActive() == 1,
-              "%.0f kHz, bekapcsolva: jelentett késleltetés %zu minta (%.1f ms), mért (keresztkorreláció) %ld minta",
-              sr / 1000.0, rep, 1000.0 * rep / sr, lag);
-    }
-
-    // 6. A be- és kikapcsolás ugrás nélküli (le-fel úsztatás), és kikapcsolás után ugyanaz a jel, mint előtte
-    {
-        const double sr = 48000.0;
-        AetherChain chain;
-        chain.setSampleRate(sr);
-        chain.startWorker();
-        ParamData u = delayingParams();
-        u.set(kFlagOutStage, true); u.ditherMode = 1; u.ditherBits = 24;
-        chain.applyParamsRT(u);
-        const bool ok = settle(chain, 480, false, 0.5);
-        // Bekapcsolás tOn-nál; a kikapcsolás és a vége nem rögzített mintaindexnél jön, hanem a készjelzés után: a
-        // FIR-ágakat a háttérszál falidőben építi, a teszt a valós időnél gyorsabban dolgozik (lassú gépen több minta
-        // telik el közben). Bekapcsolva: a FIR-ágak készek és kiteltek + 2 s (a lánc kb. 0,67 s-os késleltetése, a
-        // felúsztatás és a mérési ablak); kikapcsolva: a felülírás megszűnt + 2 s. Falidő-határ: 30 s.
-        const size_t tOn = static_cast<size_t>(1.5 * sr), tail = static_cast<size_t>(2.0 * sr);
-        const size_t maxN = static_cast<size_t>(60.0 * sr) / 480 * 480;
-        const std::vector<float> x = sine(200.0, 0.3, maxN, sr);
-        std::vector<float> L = x, R = x;
-        bool latBig = false;
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        size_t n = 0, onReady = 0, tOff = 0, offReady = 0;
-        for (size_t off = 0; off < maxN; off += 480) {
-            if (off == tOn) { u.maxQuality = 1; chain.applyParamsRT(u); }
-            if (tOff != 0 && off == tOff) { u.maxQuality = 0; chain.applyParamsRT(u); }
-            chain.process(L.data() + off, R.data() + off, 480);
-            n = off + 480;
-            const auto& mb = chain.monoBass();
-            if (off >= tOn && tOff == 0) {
-                latBig = latBig || chain.dspLatencySamples(480) > static_cast<size_t>(0.5 * sr);
-                if (onReady == 0 && chain.activeMaxQualityOverrides() != 0 && mb.subModeActive() == 1 && mb.mixModeActive() == 1 &&
-                    mb.subFirReady() && mb.mixFirReady())
-                    onReady = n;
-                if (onReady != 0 && n >= onReady + tail) tOff = n;
-            }
-            if (tOff != 0 && off >= tOff) {
-                if (offReady == 0 && chain.activeMaxQualityOverrides() == 0 && mb.subModeActive() == 0) offReady = n;
-                if (offReady != 0 && n >= offReady + tail) break;
-            }
-            if (std::chrono::steady_clock::now() > until) break;
-            std::this_thread::sleep_for(std::chrono::microseconds(300));   // a háttérszál dolgozhasson
-        }
-        const bool ready = onReady != 0 && tOff != 0 && offReady != 0 && n >= offReady + tail;
-        if (tOff == 0) tOff = n;   // csak a kiírás miatt (a CHECK a ready-n megbukik)
-        double stepBefore = 0, stepAfter = 0;
-        for (size_t i = tOn - 24000; i < tOn; ++i) stepBefore = std::max(stepBefore, static_cast<double>(std::fabs(L[i] - L[i - 1])));
-        for (size_t i = tOn; i < n; ++i) stepAfter = std::max(stepAfter, static_cast<double>(std::fabs(L[i] - L[i - 1])));
-        auto silentMs = [&](size_t a, size_t b) {
-            size_t s = 0;
-            for (size_t i = a; i < b; ++i) s += std::fabs(L[i]) < 1e-4f ? 1 : 0;
-            return 1000.0 * s / sr;
-        };
-        std::vector<float> seg;
-        auto amp = [&](size_t a, size_t b) { seg.assign(L.begin(), L.begin() + b); return toneAmp(seg, a, 200.0, sr); };
-        const double aBefore = amp(tOn - 24000, tOn), aOn = amp(tOff - 24000, tOff), aAfter = amp(n - 24000, n);
-        CHECK(ok && ready && stepAfter < 1.2 * stepBefore && latBig && std::fabs(aOn / aBefore - 1.0) < 0.05 &&
-                  std::fabs(aAfter / aBefore - 1.0) < 0.002 && chain.params().loudMode == 5 && chain.monoBass().subModeActive() == 0,
-              "be/ki 200 Hz-es jelen: legnagyobb lépés %.4f (előtte %.4f), némítás bekapcsoláskor %.0f ms, kikapcsoláskor "
-              "%.0f ms (a gép sebességétől függ; a FIR-ágak %.0f ms után készek); szint előtte %.4f, bekapcsolva %.4f, "
-              "kikapcsolás után %.4f",
-              stepAfter, stepBefore, silentMs(tOn, tOff), silentMs(tOff, n), onReady ? 1000.0 * (onReady - tOn) / sr : -1.0,
-              aBefore, aOn, aAfter);
-    }
-
-    // 7. CPU: minden modul bekapcsolva (Magic Touch, EQ 5 sáv, Loudness, Bass, Stereo Tools, Mono + mélyvágás,
-    //    Crossfeed, Convolver 0,5 s-os IR, Autogain, kimeneti fokozat + dither, limiter), jelző ki / be, 1024-es blokk
-    std::printf("         CPU, minden modul (a valós idő %%-ában; fal-idő a hívó szálon / CPU az összes szálon):\n");
+    // 6. CPU: minden modul bekapcsolva (Magic Touch, EQ 5 sáv, Loudness, Bass, Stereo Tools, Mono + mélyvágás,
+    //    Crossfeed, Convolver 0,5 s-os IR, Autogain, kimeneti fokozat + dither, limiter), Legjobb fokozat, élő és
+    //    lejátszó lánc, 1024-es blokk
+    std::printf("         CPU, minden modul, Legjobb fokozat (a valós idő %%-ában; fal-idő a hívó szálon / CPU az összes szálon):\n");
     bool rt48 = true;
-    for (double sr : { 48000.0, 384000.0 }) {
+    for (double sr : { 48000.0, 192000.0 }) {
         std::printf("         %6.1f kHz:", sr / 1000.0);
-        for (int mq = 0; mq < 2; ++mq) {
+        for (int live = 1; live >= 0; --live) {
             AetherChain chain;
+            chain.setLiveCap(live != 0);
             chain.setSampleRate(sr);
             chain.startWorker();
             {
@@ -4455,7 +4502,7 @@ static void testMaxQuality() {
                 }
                 chain.submitIr(std::move(ir));
             }
-            ParamData d = delayingParams();
+            ParamData d = tierParams(liveq::kTierBest);
             d.set(kFlagMagic, true); d.magicAmount = 50.0f;
             d.numBands = 5;
             for (uint32_t k = 0; k < 5; ++k) {
@@ -4467,12 +4514,11 @@ static void testMaxQuality() {
             }
             d.set(kFlagBass, true); d.set(kFlagStereoTools, true); d.set(kFlagCrossfeed, true);
             d.set(kFlagConvolver, true); d.set(kFlagAutogain, true);
-            d.set(kFlagOutStage, true); d.chDelayMs[0] = 1.0f; d.ditherMode = 1; d.ditherBits = 24;
+            d.set(kFlagOutStage, true); d.chDelayMs[0] = 1.0f; d.ditherMode = 2; d.ditherBits = 24;
             d.limThresholdDb = -1.0f;
-            d.maxQuality = mq;
             chain.applyParamsRT(d);
             const size_t blk = 1024;
-            bool ok = settle(chain, blk, mq != 0, 0.1);
+            bool ok = settle(chain, blk, 0.1);
             // A konvolver példánya a háttérszálon készül el a blokkmérethez
             std::vector<float> zl(blk), zr(blk);
             for (int it = 0; it < 20000 && !chain.convolverActive(); ++it) {
@@ -4481,7 +4527,7 @@ static void testMaxQuality() {
                 chain.process(zl.data(), zr.data(), blk);
                 std::this_thread::sleep_for(std::chrono::microseconds(500));
             }
-            ok = ok && chain.convolverActive() && settle(chain, blk, false, static_cast<double>(chain.dspLatencySamples(blk)) / sr + 0.1);
+            ok = ok && chain.convolverActive() && settle(chain, blk, static_cast<double>(chain.dspLatencySamples(blk)) / sr + 0.1);
             const double secs = 3.0;
             const size_t n = static_cast<size_t>(secs * sr);
             std::mt19937 g(3);
@@ -4493,13 +4539,13 @@ static void testMaxQuality() {
             runBlocks([&](float* a, float* b, size_t m) { chain.process(a, b, m); }, L, R, blk);
             const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             const double cpu = static_cast<double>(std::clock() - c0) / CLOCKS_PER_SEC;
-            std::printf("  jelző %s: %.1f / %.1f %% (késleltetés %.0f ms)%s", mq ? "be" : "ki", 100.0 * wall / secs,
+            std::printf("  %s: %.1f / %.1f %% (késleltetés %.0f ms)%s", live ? "élő" : "lejátszó", 100.0 * wall / secs,
                         100.0 * cpu / secs, 1000.0 * chain.dspLatencySamples(blk) / sr, ok ? "" : " (NEM KÉSZ)");
             if (sr == 48000.0) rt48 = rt48 && ok && wall < secs;
         }
         std::printf("\n");
     }
-    CHECK(rt48, "48 kHz-en minden modullal, a jelzővel és nélküle is a valós időnél gyorsabb (1024-es blokk)");
+    CHECK(rt48, "48 kHz-en minden modullal, Legjobb fokozatban, élő és lejátszó láncon is a valós időnél gyorsabb (1024-es blokk)");
 }
 
 int main() {
@@ -4523,7 +4569,7 @@ int main() {
     testMonoFirResponse();
     testMonoFirChain();
     testMonoFirBench();
-    testMaxQuality();
+    testLiveQuality();
     testAutogain();
     testEqLatency();
     testEqRateRank();

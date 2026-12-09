@@ -175,9 +175,13 @@ public:
         int createdQuality = -1;                      // az újramintavételezés minősége a létrehozáskor
     };
 
-    explicit AetherSinkNode(uint32_t initialRate = 48000) {
+    /** lowPower: Raspberry Pi (az élő késési korlát léptetéséhez, AetherChain::setLiveCap). */
+    explicit AetherSinkNode(uint32_t initialRate = 48000, bool lowPower = false) {
         outputHeartbeat.setLabel("pw-output: process");
         sampleRate.store(initialRate);
+        // A rendszerhang és a zónák élő úton futnak: a késési korlát (ParamData::liveCapMs) hat rájuk
+        chain.setLiveCap(true, lowPower);
+        multi_.setLiveCap(true, lowPower);
         chain.setSampleRate(initialRate);
         chain.startWorker();
         multi_.setExternalMainChain(&chain);

@@ -167,7 +167,18 @@ struct MultiConfigV15 {
     std::array<float, multiout::kMaxCrossovers> crossoverHz; int32_t slopeDbPerOct;
     std::array<OutputConfigV15, multiout::kMaxOutputs> outputs;
 };
-/** A v2 multiout.bin a params v16-tal: azonos a mostanival, csak a zónák lánca a v17 mezője („Legjobb minőség”) nélkül. */
+/** A v2 multiout.bin a kiadatlan (rövidebb) params v17-tel: a zónák lánca a v16 + a megszűnt „Legjobb minőség” jelző. */
+struct OutputConfigV17Pre {
+    bool enabled; int32_t band; float gainDb; float delayMs; bool invert;
+    alignas(alignof(ParamData)) unsigned char chain[kParamSizeV17Pre];
+    multiout::WayEq way;
+};
+struct MultiConfigV17Pre {
+    bool enabled; multiout::Mode mode; int32_t numOutputs; int32_t numCrossovers;
+    std::array<float, multiout::kMaxCrossovers> crossoverHz; int32_t slopeDbPerOct;
+    std::array<OutputConfigV17Pre, multiout::kMaxOutputs> outputs;
+};
+/** A v2 multiout.bin a params v16-tal: azonos a mostanival, csak a zónák lánca a v17 hangminőség-mezői nélkül. */
 struct OutputConfigV16 {
     bool enabled; int32_t band; float gainDb; float delayMs; bool invert;
     alignas(alignof(ParamData)) unsigned char chain[kParamSizeV16];
@@ -192,6 +203,9 @@ static_assert(sizeof(legacy::MultiConfigV15) ==
 static_assert(sizeof(legacy::MultiConfigV16) ==
                   sizeof(multiout::MultiConfig) - multiout::kMaxOutputs * (sizeof(ParamData) - kParamSizeV16),
               "a params v16-os (v2) multiout.bin elrendezése nem egyezik");
+static_assert(sizeof(legacy::MultiConfigV17Pre) ==
+                  sizeof(multiout::MultiConfig) - multiout::kMaxOutputs * (sizeof(ParamData) - kParamSizeV17Pre),
+              "a kiadatlan params v17-es (v2) multiout.bin elrendezése nem egyezik");
 inline bool saveMultiOut(const multiout::MultiConfig& c, const std::array<std::string, 3>& targets) {
     const uint32_t hdr[4] = { kMultiMagic, 2u, kParamLayoutVersion, static_cast<uint32_t>(sizeof(multiout::MultiConfig)) };
     std::vector<char> b(sizeof(hdr) + sizeof(multiout::MultiConfig));
@@ -219,8 +233,26 @@ inline bool loadMultiOut(multiout::MultiConfig& c, std::array<std::string, 3>& t
         if (b.size() < pos + sizeof(multiout::MultiConfig)) return false;
         std::memcpy(static_cast<void*>(&tmp), b.data() + pos, sizeof(multiout::MultiConfig));
         pos += sizeof(multiout::MultiConfig);
+    } else if (hdr[1] == 2u && hdr[2] == kParamLayoutVersion && hdr[3] == sizeof(legacy::MultiConfigV17Pre) &&
+               sizeof(legacy::MultiConfigV17Pre) != sizeof(multiout::MultiConfig)) {
+        // a kiadatlan (rövidebb) params v17-es v2 fájl: a zónák lánca v16-ként (a loadParamBytes a jelzőt elhagyja)
+        if (b.size() < pos + sizeof(legacy::MultiConfigV17Pre)) return false;
+        legacy::MultiConfigV17Pre o;
+        std::memcpy(static_cast<void*>(&o), b.data() + pos, sizeof(o));
+        pos += sizeof(o);
+        tmp.enabled = o.enabled; tmp.mode = o.mode; tmp.numOutputs = o.numOutputs; tmp.numCrossovers = o.numCrossovers;
+        tmp.crossoverHz = o.crossoverHz; tmp.slopeDbPerOct = o.slopeDbPerOct;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k) {
+            auto& n = tmp.outputs[k];
+            const auto& v = o.outputs[k];
+            n.enabled = v.enabled; n.band = v.band; n.gainDb = v.gainDb; n.delayMs = v.delayMs; n.invert = v.invert;
+            if (!loadParamBytes(reinterpret_cast<const char*>(v.chain), sizeof(v.chain), kParamLayoutVersion,
+                                static_cast<uint32_t>(sizeof(v.chain)), n.chain))
+                n.chain = transparentParams();
+            n.way = v.way;
+        }
     } else if (hdr[1] == 2u && hdr[2] == 16 && hdr[3] == sizeof(legacy::MultiConfigV16)) {
-        // a params v16-os v2 fájl: a zónák lánca a „Legjobb minőség” jelző nélkül (átvétel a loadParamBytes-szal)
+        // a params v16-os v2 fájl: a zónák lánca a hangminőség-mezők nélkül (átvétel a loadParamBytes-szal)
         if (b.size() < pos + sizeof(legacy::MultiConfigV16)) return false;
         legacy::MultiConfigV16 o;
         std::memcpy(static_cast<void*>(&o), b.data() + pos, sizeof(o));

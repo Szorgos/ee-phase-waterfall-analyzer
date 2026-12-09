@@ -327,6 +327,10 @@ public:
      */
     void setExternalMainChain(AetherChain* c) { external_ = c; }
 
+    /** A zónák (saját) láncai élő úton futnak: a ParamData::liveCapMs korlátja hat rájuk (AetherChain::setLiveCap). A
+     *  külső fő láncot a hívó állítja. A feldolgozás indítása előtt hívd. */
+    void setLiveCap(bool on, bool lowPower = false) { for (auto& c : chains_) c->setLiveCap(on, lowPower); }
+
     /** A zónák láncának háttérszálai (FIR-módok, konvolver); a motor indítja és állítja le. */
     void startWorkers() { for (auto& c : chains_) c->startWorker(); }
     void stopWorkers() { for (auto& c : chains_) c->stopWorker(); }

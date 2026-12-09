@@ -26,6 +26,7 @@
 
 #include "param_block.hpp"
 #include "audio_options.hpp"
+#include "live_quality.hpp"
 #include "ir_data.hpp"
 #include "ee_dsp.hpp"
 #include "magic_touch.hpp"
@@ -46,6 +47,7 @@ public:
         ee::initDsp();
         for (auto* v : { &aL_, &aR_, &bL_, &bR_, &dryL_, &dryR_ }) v->assign(kChunk, 0.0f);
         current_ = transparentParams();
+        saved_ = current_;
         setSampleRateInternal(48000);
     }
 
@@ -146,10 +148,13 @@ public:
     void applyParamsRT(const ParamData& in) {
         ParamData d = in;
         sanitizeParams(d);
-        // „Legjobb minőség”: a modulok (és a háttérszál FIR-építése) a hatásos másolatot kapják; a hívó ParamData-ja
-        // (a mentett beállítás) nem változik. Kikapcsolt jelzőnél d érintetlen. Csak mezőírás, foglalás nélkül.
-        const uint32_t ov = maxQualityOverrides(d);
-        applyMaxQuality(d);
+        saved_ = d;
+        // Élő út (setLiveCap): a modulok (és a háttérszál FIR-építése) a korlát alá léptetett hatásos másolatot kapják;
+        // a hívó ParamData-ja (a mentett beállítás) nem változik. Csak mezőírás és számolás, foglalás nélkül.
+        const uint32_t ov = liveCap_.load(std::memory_order_relaxed)
+                                ? liveq::applyLive(d, sampleRate_.load(std::memory_order_relaxed),
+                                                   lowPower_.load(std::memory_order_relaxed), firLatency())
+                                : 0u;
         workerParams_.write(d);
         if (fade_ == Fade::Out) { pending_ = d; pendingOv_ = ov; return; }   // a leúsztatás végén ez lép életbe
         if (needsDeclick(current_, d)) {
@@ -165,31 +170,45 @@ public:
         applyParamsInternal(d);
     }
 
-    /** A ténylegesen futó (hatásos) beállítás: bekapcsolt „Legjobb minőség” mellett a felülírt módokkal. */
+    /** A ténylegesen futó (hatásos) beállítás: élő úton a korlát alá léptetett módokkal. */
     const ParamData& params() const { return current_; }
 
-    // ------------------------------------------------------------ „Legjobb minőség” (ParamData::maxQuality)
+    // ------------------------------------------------------------ élő út: késési korlát (ParamData::liveCapMs)
 
-    /** A „Legjobb minőség” módjai és felülírása: a szabály a param_block.hpp maxq névterében van (a WS-híd is azt
-     *  használja); ezek csak továbbmutatnak. */
-    static constexpr int32_t kBestEqMode = maxq::kBestEqMode;
-    static constexpr int32_t kBestLoudMode = maxq::kBestLoudMode;
-    static constexpr int32_t kBestLimOversampling = maxq::kBestLimOversampling;
-    static constexpr int32_t kBestDitherMode = maxq::kBestDitherMode;
+    /**
+     * Élő úti lánc-e (rendszerhang, zónák): ilyenkor a ParamData::liveCapMs korlátja hat (live_quality.hpp, applyLive).
+     * Alapból ki: a lejátszó saját lánca (ChainPlayerDsp) a teljes beállítással fut. lowPower: Raspberry Pi (a Legjobb
+     * fokozat élő Loudness-e ott a 2-es mód). A feldolgozás indítása előtt hívd; a következő applyParamsRT-től hat.
+     */
+    void setLiveCap(bool on, bool lowPower = false) {
+        liveCap_.store(on, std::memory_order_relaxed);
+        lowPower_.store(lowPower, std::memory_order_relaxed);
+    }
+    bool liveCapEnabled() const { return liveCap_.load(std::memory_order_relaxed); }
 
-    /** Melyik mezőt írja felül a jelző (a felület „felülírva” jelzéséhez). */
-    enum MaxQualityOverride : uint32_t {
-        kOvSubsonic = maxq::kOvSubsonic, kOvMono = maxq::kOvMono, kOvEq = maxq::kOvEq, kOvLoud = maxq::kOvLoud,
-        kOvLimiter = maxq::kOvLimiter, kOvDither = maxq::kOvDither,
-    };
+    /** A Mono és a Mélyvágás FIR-ágának késleltetése a mostani rátán (bármely szálról). */
+    liveq::FirLatency firLatency() const {
+        liveq::FirLatency f;
+        for (size_t i = 0; i < 6; ++i) f.sub[i] = firLat_[i].load(std::memory_order_relaxed);
+        f.mix = firLat_[6].load(std::memory_order_relaxed);
+        return f;
+    }
 
-    /** maxq::apply: valós idejű szálról is hívható (csak mezőírás). */
-    static void applyMaxQuality(ParamData& d) { maxq::apply(d); }
-    static ParamData effectiveParams(const ParamData& d) { return maxq::effective(d); }
-    /** A jelző által ténylegesen megváltoztatott mezők (MaxQualityOverride bitjei); kikapcsolt jelzőnél 0. */
-    static uint32_t maxQualityOverrides(const ParamData& d) { return maxq::overrides(d); }
-    /** A ténylegesen futó beállításban felülírt mezők (bármely szálról; a le-fel úsztatott váltás végén frissül). */
-    uint32_t activeMaxQualityOverrides() const { return activeOv_.load(std::memory_order_relaxed); }
+    /** A wanted (mentett) beállítás hatásos másolata ezen a láncon (élő úton a korlát alá léptetve; bármely szálról). */
+    ParamData effectiveFor(const ParamData& wanted, uint32_t* overrides = nullptr) const {
+        ParamData w = wanted;
+        sanitizeParams(w);
+        const uint32_t ov = liveCap_.load(std::memory_order_relaxed)
+                                ? liveq::applyLive(w, sampleRate_.load(std::memory_order_relaxed),
+                                                   lowPower_.load(std::memory_order_relaxed), firLatency())
+                                : 0u;
+        if (overrides) *overrides = ov;
+        return w;
+    }
+
+    /** A ténylegesen futó beállításban lefelé léptetett modulok (liveq::Override bitjei; a le-fel úsztatott váltás
+     *  végén frissül; bármely szálról). */
+    uint32_t activeLiveOverrides() const { return activeOv_.load(std::memory_order_relaxed); }
 
     /**
      * Kimeneti hangerő (lineáris, 0..1) a limiter után, a dither előtt: a Windows-lejátszó kizárólagos módjában
@@ -244,9 +263,7 @@ public:
     MonoRuntime monoRuntime(const ParamData& wanted) const {
         MonoRuntime r;
         if (dspBypassedForRate()) { r.known = true; return r; }
-        ParamData w = wanted;
-        sanitizeParams(w);
-        applyMaxQuality(w);
+        const ParamData w = effectiveFor(wanted);
         if (current_.subsonicHz != w.subsonicHz || current_.subsonicMode != w.subsonicMode ||
             current_.monoMode != w.monoMode || current_.has(kFlagMono) != w.has(kFlagMono))
             return r;
@@ -323,6 +340,9 @@ private:
         bass_.setSampleRate(sr);
         stereoTools_.setSampleRate(sr);
         monoBass_.setSampleRate(sr);
+        for (size_t i = 0; i < 6; ++i)
+            firLat_[i].store(monoBass_.subFirLatency(mono::kSubsonicChoices[i]), std::memory_order_relaxed);
+        firLat_[6].store(monoBass_.mixFirLatency(), std::memory_order_relaxed);
         autogain_.setSampleRate(sr);
         abEq_.setSampleRate(sr, kChunk);
         abLoud_.setSampleRate(sr, kChunk);
@@ -336,6 +356,16 @@ private:
         sampleRate_.store(sr);
         // Mintavétel-váltáskor a lánc úgyis újraindul: a függő váltás azonnal érvényes
         if (fade_ == Fade::Out) { current_ = pending_; activeOv_.store(pendingOv_, std::memory_order_relaxed); }
+        // Élő úton a korlát mintában rátafüggő: a mentett beállításból újra léptetünk (a háttérszál is ezt kapja)
+        if (liveCap_.load(std::memory_order_relaxed)) {
+            ParamData d = saved_;
+            const uint32_t ov = liveq::applyLive(d, sr, lowPower_.load(std::memory_order_relaxed), firLatency());
+            current_ = d;
+            pending_ = d;
+            pendingOv_ = ov;
+            activeOv_.store(ov, std::memory_order_relaxed);
+            workerParams_.write(d);
+        }
         fade_ = Fade::None;
         fadeSamples_ = std::max(1.0f, 0.005f * static_cast<float>(sr));   // 5 ms
         fadeLen_ = static_cast<size_t>(fadeSamples_ + 0.5f);
@@ -741,7 +771,8 @@ private:
     outstage::OutStage outStage_;
     ParamData current_;
     ParamData pending_;                 // le-fel úsztatott váltásnál a leúsztatás végén lép életbe
-    uint32_t pendingOv_ = 0;            // a pending_ felülírt mezői (MaxQualityOverride)
+    uint32_t pendingOv_ = 0;            // a pending_ lefelé léptetett moduljai (liveq::Override)
+    ParamData saved_;                   // a legutóbb kapott (mentett) beállítás, az élő korlát előtt
     enum class Fade { None, Out, In };
     Fade fade_ = Fade::None;
     float fadeSamples_ = 240.0f;        // 5 ms (a mintavételi frekvenciából számolva)
@@ -757,7 +788,10 @@ private:
 
     // megosztott
     std::atomic<float> outGainTarget_{1.0f};
-    std::atomic<uint32_t> activeOv_{0};         // a futó beállítás felülírt mezői (activeMaxQualityOverrides)
+    std::atomic<uint32_t> activeOv_{0};         // a futó beállítás lefelé léptetett moduljai (activeLiveOverrides)
+    std::atomic<bool> liveCap_{false};          // élő úti lánc: a ParamData::liveCapMs korlátja hat (setLiveCap)
+    std::atomic<bool> lowPower_{false};         // Raspberry Pi (setLiveCap)
+    std::atomic<size_t> firLat_[7]{};        // FIR-késleltetés: 0..5 mélyvágás (kSubsonicChoices), 6 mono-keverés
     std::atomic<uint32_t> sampleRate_{48000};
     bool dspBypass_ = false;                    // csak a valós idejű szál olvassa (a mintavétel leállított láncnál változik)
     std::atomic<bool> dspBypassFlag_{false};

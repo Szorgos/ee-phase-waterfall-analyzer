@@ -234,23 +234,54 @@ static void testParamFile() {
         v16.set(kFlagMono, false);
         v16.monoMode = 1; v16.subsonicMode = 1; v16.subsonicHz = 20;
         v16.magicCompare = 0;  // az A/B betöltéskor úgyis kikapcsol (a bájtos összevetéshez)
-        v16.maxQuality = 1;   // a v16-os fájlban ez a bájt nincs benne
+        // a v16-os fájlban ezek a bájtok nincsenek benne: betöltéskor az alapértékek (30 ms, automatikus, nincs fokozat)
+        v16.liveCapMs = 55; v16.playerEqRank = 14; v16.qualityTier = 3;
         CHECK(loadParamBytes(reinterpret_cast<const char*>(&v16), kParamSizeV16, 16, static_cast<uint32_t>(kParamSizeV16), r16) &&
-                  r16.monoMode == 1 && r16.subsonicMode == 1 && r16.subsonicHz == 20 && r16.maxQuality == 0 &&
-                  std::memcmp(&r16, &v16, kParamSizeV16) == 0,
+                  r16.monoMode == 1 && r16.subsonicMode == 1 && r16.subsonicHz == 20 && r16.liveCapMs == kLiveCapDefaultMs &&
+                  r16.playerEqRank == 0 && r16.qualityTier == 0 && std::memcmp(&r16, &v16, kParamSizeV16) == 0,
               "v16 paraméterfájl: FIR módok és a Mono nélküli 20 Hz-es vágás megmarad, a többi bájtra azonos, "
-              "„Legjobb minőség”: ki");
-        // v16-os fejléc v17-es hosszal: elutasítva; v17: a jelző megmarad
+              "élő korlát %d ms, lejátszó-rang 0, fokozat 0", r16.liveCapMs);
+        // v16-os fejléc v17-es hosszal: elutasítva; v17: a három mező megmarad
         ParamData r16bad{}, r17{};
         CHECK(!loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), 16, sizeof(v16), r16bad),
               "v16-os fejléc hibás (v17-es) mérettel elutasítva");
-        CHECK(loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), 17, sizeof(v16), r17) && r17.maxQuality == 1 &&
-                  r17.monoMode == 1 && r17.eqMode == v16.eqMode,
-              "v17 paraméterfájl: a „Legjobb minőség” jelző és a módok megmaradnak");
-        ParamData q1 = v16, q2 = v16, q3 = v16;
-        q1.maxQuality = 5; q2.maxQuality = -1; q3.maxQuality = 1;
-        sanitizeParams(q1); sanitizeParams(q2); sanitizeParams(q3);
-        CHECK(q1.maxQuality == 1 && q2.maxQuality == 0 && q3.maxQuality == 1, "sanitizeParams: maxQuality 5 -> 1, -1 -> 0, 1 marad");
+        CHECK(loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), 17, sizeof(v16), r17) && r17.liveCapMs == 55 &&
+                  r17.playerEqRank == 14 && r17.qualityTier == 3 && r17.monoMode == 1 && r17.eqMode == v16.eqMode,
+              "v17 paraméterfájl: az élő korlát, a lejátszó-rang, a fokozat és a módok megmaradnak");
+        // A ki nem adott (fejlesztői) v17: a v16 után egyetlen int32 (a „Legjobb minőség” jelző). v16-ként töltődik be,
+        // a jelző bájtja nem lesz élő korlát
+        {
+            std::vector<char> pre(kParamSizeV17Pre, 0);
+            std::memcpy(pre.data(), &v16, kParamSizeV16);
+            const int32_t oldFlag = 1;
+            std::memcpy(pre.data() + kParamSizeV16, &oldFlag, sizeof(oldFlag));
+            ParamData rp{};
+            CHECK(loadParamBytes(pre.data(), pre.size(), 17, static_cast<uint32_t>(pre.size()), rp) &&
+                      rp.liveCapMs == kLiveCapDefaultMs && rp.playerEqRank == 0 && rp.qualityTier == 0 &&
+                      std::memcmp(&rp, &v16, kParamSizeV16) == 0,
+                  "kiadatlan v17 (%zu bájt): v16-ként, élő korlát %d ms", pre.size(), rp.liveCapMs);
+        }
+        // sanitize: liveCapMs 0 (nincs korlát) vagy 10..60; a hibás érték az alap 30, a túl nagy 60.
+        // playerEqRank 0 vagy 12..16; qualityTier 0..3
+        {
+            const int32_t capIn[] = { 0, -5, 3, 10, 30, 60, 500 };
+            const int32_t capOut[] = { 0, 30, 30, 10, 30, 60, 60 };
+            bool capOk = true;
+            for (size_t i = 0; i < 7; ++i) {
+                ParamData q = v16;
+                q.liveCapMs = capIn[i];
+                sanitizeParams(q);
+                if (q.liveCapMs != capOut[i]) { capOk = false; std::printf("    liveCapMs %d -> %d (várt %d)\n", capIn[i], q.liveCapMs, capOut[i]); }
+            }
+            CHECK(capOk, "sanitizeParams: liveCapMs 0 marad, -5/3 -> 30, 10/30/60 marad, 500 -> 60");
+            ParamData r1 = v16, r2 = v16, r3 = v16, r4 = v16;
+            r1.playerEqRank = -2; r2.playerEqRank = 5; r3.playerEqRank = 99; r4.playerEqRank = 14;
+            r1.qualityTier = -1; r2.qualityTier = 7; r4.qualityTier = 2;
+            sanitizeParams(r1); sanitizeParams(r2); sanitizeParams(r3); sanitizeParams(r4);
+            CHECK(r1.playerEqRank == 0 && r2.playerEqRank == 12 && r3.playerEqRank == 16 && r4.playerEqRank == 14 &&
+                      r1.qualityTier == 0 && r2.qualityTier == 3 && r4.qualityTier == 2,
+                  "sanitizeParams: playerEqRank -2 -> 0, 5 -> 12, 99 -> 16, 14 marad; qualityTier -1 -> 0, 7 -> 3");
+        }
         ParamData s = v16;
         s.monoMode = 2; s.subsonicMode = -3;
         sanitizeParams(s);
@@ -2617,8 +2648,9 @@ static void testMultiOutStorageImpl() {
               "K11: params v15-ös v2 multiout.bin átvéve (zónák lánca v16-ra, Mono nélküli vágás ki, a többi változatlan)");
     }
 
-    // 2c. A params v16-os v2 fájl átvétele: a zónák lánca v17-re („Legjobb minőség”: ki), a többi bitre azonos
-    {
+    // 2c. A params v16-os és a kiadatlan v17-es v2 fájl átvétele: a zónák lánca v17-re (élő korlát 30 ms, a régi
+    // „Legjobb minőség” jelző elhagyva), a többi bitre azonos
+    auto legacyV16Like = [&]<class LegacyT>(uint32_t paramVer, size_t chainBytes, const char* label) {
         CfgT cur{};
         cur.enabled = true;
         cur.mode = multiout::Mode::Zones;
@@ -2629,9 +2661,9 @@ static void testMultiOutStorageImpl() {
         cur.outputs[1].chain.set(kFlagMono, true);
         cur.outputs[1].chain.monoMode = 1;
         cur.outputs[1].chain.monoAmount = 80.0f;
-        cur.outputs[1].chain.maxQuality = 1;                  // a v16-os fájlban ez a bájt nincs benne
+        cur.outputs[1].chain.liveCapMs = 45;                  // a régi fájlban ez a bájt nincs benne
         if constexpr (HasCoreWayCfg<CfgT>) { cur.outputs[0].way.on = true; cur.outputs[0].way.numBands = 3; }
-        linux_store::legacy::MultiConfigV16 o{};
+        LegacyT o{};
         o.enabled = cur.enabled; o.mode = cur.mode; o.numOutputs = cur.numOutputs; o.numCrossovers = cur.numCrossovers;
         o.crossoverHz = cur.crossoverHz; o.slopeDbPerOct = cur.slopeDbPerOct;
         for (int k = 0; k < multiout::kMaxOutputs; ++k) {
@@ -2639,9 +2671,13 @@ static void testMultiOutStorageImpl() {
             const auto& n = cur.outputs[k];
             v.enabled = n.enabled; v.band = n.band; v.gainDb = n.gainDb; v.delayMs = n.delayMs; v.invert = n.invert;
             std::memcpy(v.chain, &n.chain, kParamSizeV16);
+            if (chainBytes > kParamSizeV16) {   // kiadatlan v17: a „Legjobb minőség” jelző bekapcsolva
+                const int32_t oldFlag = 1;
+                std::memcpy(v.chain + kParamSizeV16, &oldFlag, sizeof(oldFlag));
+            }
             if constexpr (HasCoreWayCfg<CfgT>) v.way = n.way;
         }
-        const uint32_t hdr[4] = { linux_store::kMultiMagic, 2u, 16u, static_cast<uint32_t>(sizeof(o)) };
+        const uint32_t hdr[4] = { linux_store::kMultiMagic, 2u, paramVer, static_cast<uint32_t>(sizeof(o)) };
         std::vector<char> bytes(sizeof(hdr) + sizeof(o));
         std::memcpy(bytes.data(), hdr, sizeof(hdr));
         std::memcpy(bytes.data() + sizeof(hdr), &o, sizeof(o));
@@ -2661,12 +2697,17 @@ static void testMultiOutStorageImpl() {
         bool chainsSame = true;
         for (int k = 0; k < multiout::kMaxOutputs; ++k)
             chainsSame = chainsSame && std::memcmp(&loaded.outputs[k].chain, &cur.outputs[k].chain, kParamSizeV16) == 0 &&
-                         loaded.outputs[k].chain.maxQuality == 0;
+                         loaded.outputs[k].chain.liveCapMs == kLiveCapDefaultMs &&
+                         loaded.outputs[k].chain.playerEqRank == 0 && loaded.outputs[k].chain.qualityTier == 0;
         CHECK(ok16 && wayKept && chainsSame && loaded.numOutputs == 2 && std::fabs(loaded.outputs[1].gainDb + 6.0f) < 1e-4f &&
                   loaded.outputs[0].chain.subsonicHz == 20 && loaded.outputs[0].chain.subsonicMode == 1 &&
                   loaded.outputs[1].chain.monoMode == 1,
-              "params v16-os v2 multiout.bin átvéve (zónák lánca v17-re bájtra azonosan, „Legjobb minőség”: ki)");
-    }
+              "%s v2 multiout.bin átvéve (zónák lánca v17-re bájtra azonosan, élő korlát 30 ms)", label);
+        (void)chainBytes;
+    };
+    legacyV16Like.template operator()<linux_store::legacy::MultiConfigV16>(16u, kParamSizeV16, "params v16-os");
+    legacyV16Like.template operator()<linux_store::legacy::MultiConfigV17Pre>(
+        static_cast<uint32_t>(kParamLayoutVersion), kParamSizeV17Pre, "a kiadatlan params v17-es");
 
     // 3. 2.0.7-es (v11) fajl visszafele kompatibilis betoltese
     {
@@ -3254,17 +3295,38 @@ static void testBridgeSetMonoModes() {
     bridge.stop();
 }
 
-static void testBridgeMaxQuality() {
-    std::printf("[24c] Híd: set_max_quality, state.maxQuality, eq_response a hatásos módból, zónák\n");
+/** A state üzenet "quality" objektuma (a beágyazott objektumokkal együtt); üres: nincs benne. */
+static std::string qualityObj(const std::string& msg) {
+    const size_t a = msg.find("\"quality\":{");
+    if (a == std::string::npos) return std::string();
+    const size_t start = a + 10;
+    int depth = 0;
+    for (size_t i = start; i < msg.size(); ++i) {
+        if (msg[i] == '{') ++depth;
+        else if (msg[i] == '}' && --depth == 0) return msg.substr(start, i - start + 1);
+    }
+    return std::string();
+}
+
+static void testBridgeQualityTier() {
+    std::printf("[24c] Híd: set_quality_tier / undo_quality_tier, state.quality („Egyéni”), eq_response az élő módból\n");
     std::mutex mu;
+    // Kiinduló beállítás: a Kis gépigény mezői, de a felmintavételezés a köztes előbeállításon -> „Egyéni”
     ParamData cur = transparentParams();
-    cur.set(kFlagOutStage, true);
-    cur.ditherBits = 16;   // a dither is felülíródik (kimeneti fokozat be, 16 bit)
-    cur.eqMode = 0;
-    cur.loudMode = 2;
-    cur.limOversampling = 0;
+    cur.set(kFlagEq, true); cur.eqMode = 0;
+    cur.set(kFlagLoudness, true); cur.loudMode = 2;
+    cur.set(kFlagLimiter, true); cur.limOversampling = 0;
+    cur.set(kFlagMono, true); cur.monoMode = 0; cur.monoAmount = 100.0f;
+    cur.subsonicHz = 20; cur.subsonicMode = 0;
+    cur.set(kFlagOutStage, true); cur.ditherMode = 1; cur.ditherBits = 24;
+    cur.set(kFlagInitialized, true);   // a híd minden állításnál beírja (a bájtos összevetéshez)
+    sanitizeParams(cur);
+    const ParamData orig = cur;
     ParamData zoneCur = transparentParams();
-    int zoneSets = 0;
+    int zoneSets = 0, optSets = 0;
+    audioopt::AudioOptions opts;
+    opts.upsampleEngine = 0;
+    opts.upsamplePreset = 1;
     BridgeCallbacks cb;
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cb.sampleRate = [] { return 48000.0; };
@@ -3272,107 +3334,150 @@ static void testBridgeMaxQuality() {
     cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
     cb.getZoneParams = [&](int) { std::lock_guard<std::mutex> lk(mu); return zoneCur; };
     cb.setZoneParams = [&](int, const ParamData& p) { std::lock_guard<std::mutex> lk(mu); zoneCur = p; ++zoneSets; };
+    cb.audioOptionsJson = [&] { std::lock_guard<std::mutex> lk(mu); return "{\"opts\":" + audioopt::toJson(opts) + ",\"caps\":{}}"; };
+    cb.setAudioOptions = [&](const json::Value& v) { std::lock_guard<std::mutex> lk(mu); opts = audioopt::fromJson(v, opts); ++optSets; };
+    cb.liveCap = true;
 
     WebSocketBridge bridge(47904);
     const bool started = bridge.start(cb);
-    CHECK(started, "set_max_quality: a híd elindul a 47904-es porton");
+    CHECK(started, "quality: a híd elindul a 47904-es porton");
     if (!started) return;
     std::string first;
     net::socket_t s = wsConnectLive(47904, "/", &first);
-    CHECK(s != net::kInvalidSocket, "set_max_quality: helyi kliens csatlakozik");
+    CHECK(s != net::kInvalidSocket, "quality: helyi kliens csatlakozik");
     if (s == net::kInvalidSocket) { bridge.stop(); return; }
-    (void)wsWaitFor(s, "\"modules\"", 2000);
+    if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s, "\"type\":\"state\"", 2000);
 
-    auto stateMq = [&](const char* path = "/") {
+    std::string q = qualityObj(first);
+    CHECK(q.find("\"tier\":\"custom\"") != std::string::npos && q.find("\"undo\":false") != std::string::npos &&
+              q.find("\"liveCapMs\":30") != std::string::npos && q.find("\"overrides\":[]") != std::string::npos &&
+              q.find("\"ownChain\":false") != std::string::npos &&
+              q.find("\"notImplemented\":[\"player_long_filter\",\"player_own_chain\"]") != std::string::npos,
+          "kiinduló állapot: Kis gépigény mezői köztes szűrővel = „Egyéni”, nincs visszaállítás, nincs léptetés (%s)", q.c_str());
+
+    // Legjobb minőség: a mezők a táblázat szerint, a szűrő referencia; az élő út 48 kHz-en IIR-be lépteti az EQ-t,
+    // a mélyvágást, a monót és a Loudnesst, ezért a görbe IIR módból jön (a mentett mód SPM)
+    wsSendText(s, R"({"type":"set_quality_tier","tier":"best"})");
+    auto r = wsWaitForAll(s, { "\"type\":\"audio_opts\"", "\"type\":\"eq_response\"", "\"reason\":\"sync\"" }, 3000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(cur.eqMode == 3 && cur.eqDecramp == 0 && cur.playerEqRank == 16 && cur.subsonicMode == 1 && cur.monoMode == 1 &&
+                  cur.loudMode == 7 && cur.limOversampling == 22 && cur.ditherMode == 2 && cur.qualityTier == 3 &&
+                  opts.upsampleEngine == 0 && opts.upsamplePreset == 4 && optSets == 1,
+              "Legjobb: eq %d, rang %d, sub %d, mono %d, loud %d, lim %d, dither %d, fokozat %d, szűrő %d/%d",
+              cur.eqMode, cur.playerEqRank, cur.subsonicMode, cur.monoMode, cur.loudMode, cur.limOversampling,
+              cur.ditherMode, cur.qualityTier, opts.upsampleEngine, opts.upsamplePreset);
+        CHECK(cur.has(kFlagEq) && cur.has(kFlagLoudness) && cur.has(kFlagMono) && cur.subsonicHz == 20 &&
+                  cur.monoAmount == 100.0f && cur.ditherBits == 24,
+              "Legjobb: a be/ki állapot, a szintek és a bitmélység nem változik");
+    }
+    CHECK(r[0].find("\"upsamplePreset\":4") != std::string::npos, "a küldő audio_opts-ot kap a referencia szűrővel");
+    CHECK(r[1].find("\"mode\":0") != std::string::npos, "eq_response az élő (IIR) módból");
+    q = qualityObj(r[2]);
+    CHECK(q.find("\"tier\":\"best\"") != std::string::npos && q.find("\"undo\":true") != std::string::npos &&
+              q.find("\"overrides\":[\"subsonic\",\"mono\",\"eq\",\"loudness\"]") != std::string::npos,
+          "Legjobb: state.quality tier best, undo, élő léptetés (%s)", q.c_str());
+    {
+        const size_t a = q.find("\"live\":{\"ms\":");
+        const double liveMs = a == std::string::npos ? 999.0 : std::atof(q.c_str() + a + 13);
+        const size_t b = q.find("\"player\":{\"ms\":");
+        const double playerMs = b == std::string::npos ? -1.0 : std::atof(q.c_str() + b + 15);
+        CHECK(liveMs <= 30.0 && std::fabs(playerMs - liveMs) < 1e-9,
+              "élő út %.1f ms <= 30 ms; osztott módban a lejátszó is az élő úton (%.1f ms)", liveMs, playerMs);
+    }
+
+    // Visszaállítás: egy lépés, a régi mezők és a régi szűrő; utána nincs mit visszaállítani
+    wsSendText(s, R"({"type":"undo_quality_tier"})");
+    r = wsWaitForAll(s, { "\"type\":\"audio_opts\"", "\"type\":\"eq_response\"", "\"reason\":\"sync\"" }, 3000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(std::memcmp(&cur, &orig, sizeof(ParamData)) == 0 && opts.upsamplePreset == 1 && optSets == 2,
+              "undo: a mentett beállítás bájtra visszaáll, a szűrő köztes (%d)", opts.upsamplePreset);
+    }
+    q = qualityObj(r[2]);
+    CHECK(q.find("\"tier\":\"custom\"") != std::string::npos && q.find("\"undo\":false") != std::string::npos,
+          "undo után: „Egyéni”, nincs további visszaállítás (%s)", q.c_str());
+    wsSendText(s, R"({"type":"undo_quality_tier"})");
+    r = wsWaitForAll(s, { "\"reason\":\"sync\"" }, 2000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(!r[0].empty() && std::memcmp(&cur, &orig, sizeof(ParamData)) == 0 && optSets == 2,
+              "üres visszaállító hely: állapot jön, semmi nem változik");
+    }
+
+    // Kiegyensúlyozott, majd kézi EQ-módváltás: a fokozat „Egyéni” lesz, és ezt a küldő is megkapja
+    wsSendText(s, R"({"type":"set_quality_tier","tier":"balanced"})");
+    r = wsWaitForAll(s, { "\"type\":\"eq_response\"", "\"reason\":\"sync\"" }, 3000);
+    q = qualityObj(r[1]);
+    CHECK(q.find("\"tier\":\"balanced\"") != std::string::npos, "Kiegyensúlyozott: tier balanced (%s)", q.c_str());
+    wsSendText(s, R"({"type":"set_eq_mode","val":"iir"})");
+    r = wsWaitForAll(s, { "\"type\":\"eq_response\"", "\"reason\":\"sync\"" }, 3000);
+    q = qualityObj(r[1]);
+    CHECK(q.find("\"tier\":\"custom\"") != std::string::npos && q.find("\"undo\":true") != std::string::npos,
+          "kézi EQ-módváltás után „Egyéni”, a visszaállítás megmarad (%s)", q.c_str());
+    wsSendText(s, R"({"type":"undo_quality_tier"})");
+    (void)wsWaitForAll(s, { "\"reason\":\"sync\"" }, 3000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(std::memcmp(&cur, &orig, sizeof(ParamData)) == 0 && opts.upsamplePreset == 1,
+              "visszaállítás a kézi módosítás után is a fokozat előtti állapotra");
+    }
+
+    // Zóna: csak a zóna lánca változik (a hangopciók és a fő lánc nem); a zóna fokozata a ParamData-ból
+    wsSendText(s, R"({"type":"set_quality_tier","tier":"low","zone":2})");
+    r = wsWaitForAll(s, { "\"type\":\"eq_response\"", "\"zone\":2" }, 3000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(zoneSets == 1 && zoneCur.qualityTier == 1 && zoneCur.loudMode == 2 && zoneCur.eqMode == 0 &&
+                  optSets == 2 && std::memcmp(&cur, &orig, sizeof(ParamData)) == 0,
+              "zóna: a zónalánc Kis gépigény (loud %d), a fő lánc és a szűrő nem változik (zónahívás %d)",
+              zoneCur.loudMode, zoneSets);
+    }
+    q = qualityObj(r[1]);
+    CHECK(q.find("\"tier\":\"low\"") != std::string::npos && q.find("\"undo\":true") != std::string::npos,
+          "zóna state.quality: low, saját visszaállító hely (%s)", q.c_str());
+    {
+        // A fő lánc visszaállító helye üres maradt
         std::string msg;
-        net::socket_t c = wsConnectLive(47904, path, &msg);
+        net::socket_t c = wsConnectLive(47904, "/", &msg);
         if (msg.find("\"type\":\"state\"") == std::string::npos) msg = wsWaitFor(c, "\"type\":\"state\"", 2000);
         net::closeSocket(c);
-        const size_t a = msg.find("\"maxQuality\":{");
-        return a == std::string::npos ? std::string() : msg.substr(a, msg.find('}', a) - a + 1);
-    };
-    std::string m = stateMq();
-    CHECK(m == R"("maxQuality":{"on":0,"overrides":[]})", "kikapcsolva: on 0, nincs felülírás (%s)", m.c_str());
+        q = qualityObj(msg);
+        CHECK(q.find("\"undo\":false") != std::string::npos, "a fő lánc visszaállító helye független a zónáétól (%s)", q.c_str());
+    }
 
-    // Bekapcsolás: a küldő a hatásos (SPM) EQ-móddal kap görbét; a mentett módok változatlanok
-    // A híd az eq_response után rögtön küldi a state-et: a kettő egy recv-ben is jöhet, ezért együtt várjuk őket
-    wsSendText(s, R"({"type":"set_max_quality","val":1})");
-    const auto replies = wsWaitForAll(s, { "\"eq_response\"", "\"reason\":\"sync\"" }, 2000);
-    std::string eq = replies[0];
-    CHECK(eq.find("\"mode\":3") != std::string::npos, "bekapcsolva az eq_response mode = 3 (SPM)");
-    // A küldő is megkapja a state-et (benne a motor által számolt felülírási listával)
-    const std::string& own = replies[1];
-    CHECK(own.find(R"("maxQuality":{"on":1,"overrides":["subsonic","mono","eq","loudness","limiter","dither"]})") != std::string::npos,
-          "a küldő state-et kap a felülírásokkal");
+    // Hibás fokozat: hiba, semmi nem változik
+    wsSendText(s, R"({"type":"set_quality_tier","tier":"ultra"})");
+    r = wsWaitForAll(s, { "\"error\":\"quality_tier\"" }, 2000);
     {
         std::lock_guard<std::mutex> lk(mu);
-        CHECK(cur.maxQuality == 1 && cur.eqMode == 0 && cur.loudMode == 2 && cur.limOversampling == 0 &&
-              cur.monoMode == 0 && cur.subsonicMode == 0 && cur.ditherMode == 0,
-              "a jelző be, a mentett módok változatlanok (eq %d, loud %d, lim %d)", cur.eqMode, cur.loudMode, cur.limOversampling);
+        CHECK(!r[0].empty() && std::memcmp(&cur, &orig, sizeof(ParamData)) == 0 && optSets == 2,
+              "ismeretlen fokozat: error quality_tier, nincs változás");
     }
-    m = stateMq();
-    CHECK(m == R"("maxQuality":{"on":1,"overrides":["subsonic","mono","eq","loudness","limiter","dither"]})",
-          "bekapcsolva: mind a hat felülírás (%s)", m.c_str());
-    wsSendText(s, R"({"type":"get_eq_response"})");
-    eq = wsWaitFor(s, "\"eq_response\"", 2000);
-    CHECK(eq.find("\"mode\":3") != std::string::npos, "get_eq_response is a hatásos módot adja");
-
-    // Ami már a legjobb módban van, az nem „felülírt”
-    wsSendText(s, R"({"type":"set_eq_mode","val":"spm"})");
-    (void)wsWaitFor(s, "\"eq_response\"", 2000);
-    m = stateMq();
-    CHECK(m.find("\"eq\"") == std::string::npos && m.find("\"loudness\"") != std::string::npos,
-          "SPM-re állított EQ nem felülírt (%s)", m.c_str());
-
-    // Zóna: a jelző a zónaláncra nem hat (a zone mezőt figyelmen kívül hagyja, a fő láncot állítja)
-    wsSendText(s, R"({"type":"set_max_quality","val":0,"zone":2})");
-    eq = wsWaitFor(s, "\"eq_response\"", 2000);
-    CHECK(eq.find("\"mode\":3") != std::string::npos, "kikapcsolva (SPM-mentés mellett) az eq_response mode 3");
-    {
-        std::lock_guard<std::mutex> lk(mu);
-        CHECK(cur.maxQuality == 0 && zoneSets == 0 && zoneCur.maxQuality == 0,
-              "zone mezővel is a fő lánc kapcsol ki, a zóna nem változik (fő %d, zónahívás %d)", cur.maxQuality, zoneSets);
-    }
-    wsSendText(s, R"({"type":"set_max_quality","val":1})");
-    (void)wsWaitFor(s, "\"eq_response\"", 2000);
-    wsSendText(s, R"({"type":"set_eq_mode","val":"iir"})");
-    eq = wsWaitFor(s, "\"eq_response\"", 2000);
-    CHECK(eq.find("\"mode\":3") != std::string::npos, "bekapcsolva IIR-mentés mellett is SPM a görbe");
-    {
-        std::lock_guard<std::mutex> lk(mu);
-        CHECK(cur.maxQuality == 1 && cur.eqMode == 0, "set_eq_mode a mentett módot írja, a jelző marad");
-    }
-    // Zóna-szerkesztés közben a zónalánc nem kapja meg a jelzőt, és a zóna state-jében nincs maxQuality
-    wsSendText(s, R"({"type":"set_edit_zone","zone":2})");
-    wsSendText(s, R"({"type":"set_preamp","val":-2,"zone":2})");
-    wsSendText(s, R"({"type":"get_eq_response","zone":2})");
-    (void)wsWaitFor(s, "\"eq_response\"", 2000);
-    {
-        std::lock_guard<std::mutex> lk(mu);
-        CHECK(zoneSets == 1 && zoneCur.maxQuality == 0 && std::fabs(zoneCur.preampDb + 2.0f) < 0.01f,
-              "zónaállítás: a jelző 0 marad (%d, hívás %d)", zoneCur.maxQuality, zoneSets);
-    }
-    {
-        std::lock_guard<std::mutex> lk(mu);
-        zoneCur.maxQuality = 1;   // akár hibás bemenetből: a zóna mentésekor a híd 0-ra írja
-    }
-    wsSendText(s, R"({"type":"set_preamp","val":-3,"zone":2})");
-    wsSendText(s, R"({"type":"get_eq_response","zone":2})");
-    (void)wsWaitFor(s, "\"eq_response\"", 2000);
-    {
-        std::lock_guard<std::mutex> lk(mu);
-        CHECK(zoneSets == 2 && zoneCur.maxQuality == 0, "zónamentéskor a jelző 0 (%d)", zoneCur.maxQuality);
-    }
-    // Hibás érték: nem szám -> 0, nagy szám -> 1
-    // (set_edit_zone 2 után is: a jelző a fő láncra megy)
-    wsSendText(s, R"({"type":"set_max_quality","val":"x"})");
-    CHECK(!wsWaitFor(s, "\"eq_response\"", 2000).empty(), "nem szám érték: válasz jön");
-    { std::lock_guard<std::mutex> lk(mu); CHECK(cur.maxQuality == 0 && zoneSets == 2, "nem szám érték: a fő lánc kikapcsol (%d)", cur.maxQuality); }
-    wsSendText(s, R"({"type":"set_max_quality","val":7})");
-    CHECK(!wsWaitFor(s, "\"eq_response\"", 2000).empty(), "7: válasz jön");
-    { std::lock_guard<std::mutex> lk(mu); CHECK(cur.maxQuality == 1 && zoneSets == 2, "7 -> 1, a fő láncon (%d)", cur.maxQuality); }
     net::closeSocket(s);
     bridge.stop();
+
+    // Élő korlát nélküli platform (Windows, M4): a görbe a mentett módból, a lista jelzi a hiányt
+    BridgeCallbacks cb2;
+    cb2.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb2.sampleRate = [] { return 48000.0; };
+    ParamData best = orig;
+    liveq::applyTier(best, liveq::kTierBest);
+    cb2.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return best; };
+    cb2.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); best = p; };
+    WebSocketBridge bridge2(47905);
+    if (!bridge2.start(cb2)) { CHECK(false, "quality: a második híd elindul a 47905-ös porton"); return; }
+    net::socket_t s2 = wsConnectLive(47905, "/", &first);
+    if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s2, "\"type\":\"state\"", 2000);
+    q = qualityObj(first);
+    CHECK(q.find("\"tier\":\"best\"") != std::string::npos && q.find("\"overrides\":[]") != std::string::npos &&
+              q.find("\"liveCapMs\":0") != std::string::npos && q.find("\"live_cap\"") != std::string::npos,
+          "korlát nélkül: best (hangopciók nélkül a ParamData dönt), nincs léptetés, notImplemented live_cap (%s)", q.c_str());
+    wsSendText(s2, R"({"type":"get_eq_response"})");
+    const std::string eq2 = wsWaitFor(s2, "\"eq_response\"", 2000);
+    CHECK(eq2.find("\"mode\":3") != std::string::npos, "korlát nélkül az eq_response a mentett (SPM) módból");
+    net::closeSocket(s2);
+    bridge2.stop();
 }
 
 static void testBridgeApplyMeasurementSplit() {
@@ -3540,7 +3645,7 @@ int main() {
     testDefaultDeviceFollow();
     testBridgeApplyMeasurementSplit();
     testBridgeSetMonoModes();
-    testBridgeMaxQuality();
+    testBridgeQualityTier();
 #ifdef __linux__
     testTerminateOwnProcesses();
 #endif
