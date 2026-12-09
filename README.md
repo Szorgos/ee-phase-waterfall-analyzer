@@ -84,6 +84,12 @@ sudo dnf install aqulify
 ```
 Ready-made `.rpm`, `_amd64.deb`, Arch `.pkg.tar.zst`, and Raspberry Pi 4/5 64-bit (`arm64 .deb`) packages are also available on the [latest release page](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest).
 
+**Android Remote & firewall:** if `firewalld` is active (Fedora default), the phone cannot reach or discover the engine until you allow it. The packages ship an `aqulify` firewalld service (TCP 47820–47824 + mDNS):
+```bash
+sudo firewall-cmd --permanent --add-service=aqulify && sudo firewall-cmd --reload
+```
+With the one-line installer, open the ports directly: `sudo firewall-cmd --permanent --add-port=47820-47824/tcp && sudo firewall-cmd --permanent --add-service=mdns && sudo firewall-cmd --reload`.
+
 **Build from source (Linux):**
 ```bash
 git clone https://github.com/Szorgos/ee-phase-waterfall-analyzer.git

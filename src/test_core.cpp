@@ -38,6 +38,12 @@
 #include <unistd.h>
 #include "linux_store.hpp"
 #endif
+#ifdef __linux__
+#include <sys/prctl.h>
+#include <sys/wait.h>
+#include <csignal>
+#include "linux_gui_close.hpp"
+#endif
 
 using namespace ee_analyzer;
 
@@ -3414,6 +3420,39 @@ static void testBridgeApplyMeasurementSplit() {
     bridge.stop();
 }
 
+#ifdef __linux__
+/** A tálca „Kilépés” ablakzárója: csak a pontosan ilyen nevű folyamat kap SIGTERM-et. */
+static void testTerminateOwnProcesses() {
+    std::printf("[Tálca] Kilépés: a nyitott felület-folyamatok bezárása (név szerint, SIGTERM)\n");
+    const std::string target = "aqt" + std::to_string(getpid()), other = target + "x";
+    const auto startNamed = [](const std::string& name) -> pid_t {
+        int ready[2];
+        if (pipe(ready) != 0) return -1;
+        const pid_t pid = fork();
+        if (pid == 0) {
+            std::signal(SIGTERM, SIG_DFL);
+            prctl(PR_SET_NAME, name.c_str(), 0, 0, 0);
+            if (write(ready[1], "1", 1) != 1) _exit(1);
+            for (;;) pause();
+        }
+        char c = 0;
+        close(ready[1]);
+        if (read(ready[0], &c, 1) != 1) c = 0;
+        close(ready[0]);
+        return pid;
+    };
+    const pid_t a = startNamed(target), b = startNamed(other);
+    CHECK(a > 0 && b > 0, "a két próbafolyamat elindult");
+    if (a <= 0 || b <= 0) return;
+    CHECK(terminateOwnProcesses(target.c_str()) == 1, "pontosan egy folyamat kapott jelzést");
+    int st = 0;
+    CHECK(waitpid(a, &st, 0) == a && WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM, "a megnevezett folyamat SIGTERM-mel leállt");
+    CHECK(waitpid(b, &st, WNOHANG) == 0, "a más nevű folyamat fut tovább");
+    kill(b, SIGKILL);
+    waitpid(b, &st, 0);
+}
+#endif
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify magteszt (Windows/Linux közös kód)\n");
@@ -3451,6 +3490,9 @@ int main() {
     testBridgeApplyMeasurementSplit();
     testBridgeSetMonoModes();
     testBridgeMaxQuality();
+#ifdef __linux__
+    testTerminateOwnProcesses();
+#endif
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

@@ -48,8 +48,10 @@
 #include "startup_restore.hpp"
 #if defined(AQ_HAVE_SYSTEMD)
 #include "linux_tray.hpp"
+#include "linux_gui_close.hpp"
 #endif
 #include <unistd.h>
+#include <fcntl.h>
 #include <spawn.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -530,6 +532,37 @@ std::string systemSectionJson() {
 } // namespace
 
 #if defined(AQ_HAVE_SYSTEMD)
+/** A felület környezete: a motoré, a grafikus munkamenet változóival a systemd felhasználói példányától. A motor a
+ *  Plasma előtt is elindulhat (default.target), ilyenkor a saját környezetéből hiányzik a DISPLAY / WAYLAND_DISPLAY;
+ *  ezeket a munkamenet csak később tölti be a systemd-be, ezért kattintáskor kérdezzük le őket. */
+std::vector<std::string> guiEnvironment() {
+    static const char* const kKeys[] = { "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_SESSION_TYPE",
+                                         "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION" };
+    std::vector<std::string> env;
+    for (char** e = environ; *e; ++e) env.emplace_back(*e);
+    sd_bus* bus = nullptr;
+    char** mgr = nullptr;
+    if (sd_bus_open_user(&bus) >= 0) {
+        sd_bus_get_property_strv(bus, "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                                 "org.freedesktop.systemd1.Manager", "Environment", nullptr, &mgr);
+        sd_bus_flush_close_unref(bus);
+    }
+    if (!mgr) return env;
+    for (char** m = mgr; *m; ++m) {
+        const std::string kv = *m;
+        free(*m);
+        const size_t eq = kv.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string prefix = kv.substr(0, eq + 1);
+        if (std::none_of(std::begin(kKeys), std::end(kKeys), [&](const char* k) { return prefix == std::string(k) + "="; }))
+            continue;
+        env.erase(std::remove_if(env.begin(), env.end(), [&](const std::string& s) { return s.rfind(prefix, 0) == 0; }), env.end());
+        env.push_back(kv);
+    }
+    free(mgr);
+    return env;
+}
+
 /** A felület megnyitása a tálcáról: az aqulify-gui a motor mappájából (vagy a PATH-ból), a háttérben indul. */
 void openGuiFromTray() {
     std::string gui = "aqulify-gui";
@@ -539,7 +572,34 @@ void openGuiFromTray() {
         const std::string candidate = self.substr(0, slash) + "/aqulify-gui";
         if (access(candidate.c_str(), X_OK) == 0) gui = candidate;
     }
-    std::thread([gui] { std::system(("\"" + gui + "\" >/dev/null 2>&1 &").c_str()); }).detach();
+    std::thread([gui] {
+        std::vector<std::string> env = guiEnvironment();
+        const bool graphical = std::any_of(env.begin(), env.end(), [](const std::string& s) {
+            return (s.rfind("DISPLAY=", 0) == 0 && s.size() > 8) || (s.rfind("WAYLAND_DISPLAY=", 0) == 0 && s.size() > 16);
+        });
+        if (!graphical) std::cout << "[Tálca] Nincs grafikus munkamenet (DISPLAY / WAYLAND_DISPLAY): a felület nem nyitható meg.\n";
+        std::vector<char*> envp;
+        for (auto& s : env) envp.push_back(s.data());
+        envp.push_back(nullptr);
+        char* const argv[] = { const_cast<char*>(gui.c_str()), nullptr };
+        posix_spawn_file_actions_t fa;
+        posix_spawn_file_actions_init(&fa);
+        posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+        posix_spawn_file_actions_adddup2(&fa, STDOUT_FILENO, STDERR_FILENO);
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 34)
+        // A felület ne örökölje a motor socketjeit (47810-es WebSocket-port, mDNS): a motor újraindítása
+        // után különben a felület tartaná foglalva a portot, és az új motor „másik példányt” jelezne.
+        posix_spawn_file_actions_addclosefrom_np(&fa, STDERR_FILENO + 1);
+#endif
+        pid_t pid = -1;
+        const int rc = posix_spawnp(&pid, gui.c_str(), &fa, nullptr, argv, envp.data());
+        posix_spawn_file_actions_destroy(&fa);
+        if (rc != 0) {
+            std::cout << "[Tálca] A felület (" << gui << ") nem indult el: " << std::strerror(rc) << "\n";
+            return;
+        }
+        waitpid(pid, nullptr, 0);
+    }).detach();
 }
 #endif
 int main(int argc, char* argv[]) {
@@ -641,7 +701,14 @@ int main(int argc, char* argv[]) {
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
 #if defined(AQ_HAVE_SYSTEMD)
-    if (tray.start({ std::string(aq_i18n::tr(aq_i18n::Msg::tray_open)), std::string(aq_i18n::tr(aq_i18n::Msg::tray_exit)) }, { openGuiFromTray, [] { if (g_node) g_node->quit(); } }))
+    // Tálca „Kilépés”: a nyitott felületablak se maradjon motor nélkül. A systemctl stop és a csomagfrissítés
+    // újraindítása nem jár ezen az úton, ott az ablak nyitva marad.
+    const auto quitFromTray = [] {
+        if (const int n = terminateOwnProcesses("aqulify-gui"))
+            std::cout << "[Tálca] Kilépés: bezárási jelzés " << n << " nyitott felületnek.\n";
+        if (g_node) g_node->quit();
+    };
+    if (tray.start({ std::string(aq_i18n::tr(aq_i18n::Msg::tray_open)), std::string(aq_i18n::tr(aq_i18n::Msg::tray_exit)) }, { openGuiFromTray, quitFromTray }))
         std::cout << "[Tálca] A tálcaikon exportálva; a tálcagazda csatlakozását figyeli.\n";
     else
         std::cout << "[Tálca] Nincs session-busz: a motor tálcaikon nélkül fut.\n";
@@ -1158,7 +1225,15 @@ int main(int argc, char* argv[]) {
                 const_cast<char*>(u.c_str()),
                 nullptr
             };
-            if (posix_spawnp(&pid, "xdg-open", nullptr, nullptr, argv, environ) != 0) {
+            posix_spawn_file_actions_t fa;
+            posix_spawn_file_actions_init(&fa);
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 34)
+            // A megnyitott alkalmazás (böngésző stb.) ne örökölje a motor socketjeit (lásd openGuiFromTray)
+            posix_spawn_file_actions_addclosefrom_np(&fa, STDERR_FILENO + 1);
+#endif
+            const int rc = posix_spawnp(&pid, "xdg-open", &fa, nullptr, argv, environ);
+            posix_spawn_file_actions_destroy(&fa);
+            if (rc != 0) {
                 return false;
             }
             std::thread([pid]() {
