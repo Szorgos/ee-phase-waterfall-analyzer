@@ -406,6 +406,32 @@
 }
 
 /* ==========================================================================
+ * ADATPALETTA (R20, DESIGN.md 12. pont): a grafikonok görbéi
+ * --series-1…6: pontonként állandó szín; nincs benne zöld (--ok) és piros (--danger).
+ * A fajtát (mért / minimál / többlet…) a vonalminta mutatja (src/lib/chartSeries.ts), nem a szín.
+ * Mért: >= 3:1 a --surface-0 (grafikonháttér) és a --surface-1 (panel) ellen, mind a 10 témában
+ * (_eszkozok/ui5/kontraszt-series.txt; a src/styles/series.test.ts minden futáskor újra méri).
+ * ========================================================================== */
+:root,
+:root[data-theme$="-dark"] {
+  --series-1: #5aa2ff;  /* kék */
+  --series-2: #ffa94d;  /* narancs */
+  --series-3: #c99bff;  /* ibolya */
+  --series-4: #3fd0e0;  /* ciánkék */
+  --series-5: #ff7fb5;  /* rózsaszín */
+  --series-6: #e8d44d;  /* sárga */
+}
+
+:root[data-theme$="-light"] {
+  --series-1: #1f5fd1;
+  --series-2: #b25400;
+  --series-3: #7b3fc4;
+  --series-4: #00758a;
+  --series-5: #c0296b;
+  --series-6: #7d6500;
+}
+
+/* ==========================================================================
  * FÉM GOMBSTÍLUS – világos változatok és a témacsaládok LED-színe
  * ========================================================================== */
 :root[data-theme$="-light"] {
