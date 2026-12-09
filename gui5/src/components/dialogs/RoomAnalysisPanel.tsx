@@ -24,42 +24,21 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
 import type { AnalysisBand, AnalysisBands, AnalysisKind, AnalysisResultMessage, MeasurementIrChannel } from "@/ws/protocol";
-import {
-  CsdPlot,
-  EtcPlot,
-  FreqPlot,
-  SERIES_STYLE,
-  StepPlot,
-  type FreqSeries,
-  type PhaseCurveStyle,
-} from "@/components/dialogs/RoomAnalysisPlots";
+import { CsdPlot, EtcPlot, FreqPlot, StepPlot } from "@/components/dialogs/RoomAnalysisPlots";
+import { SeriesSwatch } from "@/components/chart/ChartLegend";
+import type { ChartState } from "@/components/chart/MeasureChart";
+import type { ChartSeries } from "@/components/chart/chartModel";
+import type { SeriesKind } from "@/theme/chartSeries";
 
 const KINDS: AnalysisKind[] = ["acoustics", "etc", "step", "csd"];
 /** R3a fülek (caps „room_phase”); a minimál- és a többletfázis a Fázis és a Csoportkésleltetés fül görbéi. */
 const PHASE_TABS: AnalysisKind[] = ["phase", "group_delay", "fdw"];
 
-const CURVE_STYLE: Record<PhaseCurve, PhaseCurveStyle> = { measured: "line", min: "strong", excess: "text" };
+/** A görbe fajtája a vonalmintához (R20): mért = folytonos, minimál = szaggatott, többlet = pontozott. */
+const CURVE_KIND: Record<PhaseCurve, SeriesKind> = { measured: "measured", min: "minimum", excess: "excess" };
 const PHASE_TICKS = [-180, -90, 0, 90, 180];
 /** A kiértékelt sáv alsó széle (a mérőjel egy oktávval alatta indul; motor: phase_analysis.hpp kSweepEvalLoHz). */
 const RANGE_MIN_HZ = 20;
-
-/** A görbe mintája a kapcsológombon (ugyanaz a szín és szaggatás, mint a vásznon). */
-function CurveSwatch({ style }: { style: PhaseCurveStyle }) {
-  const s = SERIES_STYLE[style];
-  return (
-    <svg width="18" height="6" aria-hidden="true" className="shrink-0">
-      <line
-        x1="0"
-        y1="3"
-        x2="18"
-        y2="3"
-        stroke={`var(${s.cssVar})`}
-        strokeWidth={style === "line" ? 2 : 1.5}
-        strokeDasharray={s.dash.length ? s.dash.join(" ") : undefined}
-      />
-    </svg>
-  );
-}
 
 const ERROR_KEY: Record<string, string> = {
   IR_NOT_FOUND: "room.an.errNotFound",
@@ -191,6 +170,8 @@ export function RoomAnalysisPanel() {
   const [unwrap, setUnwrap] = useState(false);
   const [windowMs, setWindowMs] = useState(0);
   const [cycles, setCycles] = useState(FDW_DEFAULT_CYCLES);
+  // F2: az FDW két grafikonja (amplitúdó, fázis) közös kurzort használ
+  const [fdwCursor, setFdwCursor] = useState<number | null>(null);
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
   const tabs = hasPhaseCap ? [...KINDS, ...PHASE_TABS] : KINDS;
@@ -231,18 +212,50 @@ export function RoomAnalysisPanel() {
     for (const r of requests) request(sel.p.id, channel, r.kind, bands, opts);
   };
 
+  // F2: a görbe neve „#pont · csatorna · görbe”, a színe a pont sorszámából (pontonként állandó, R20)
+  const colorIndex = sel ? sel.no - 1 : 0;
+  const prefix = sel ? `#${sel.no} · ${t(`room.ir.ch.${channel}`)}` : "";
+  const exportStem = sel ? `aqulify_room_p${sel.no}_${channel}_${kind}` : undefined;
+
+  // A grafikon állapota a helyén (R20): hiba „Újra” gombbal, számolás, még nincs eredmény, kész
+  const chartState: ChartState = errCode
+    ? {
+        kind: "error",
+        text: ERROR_KEY[errCode] ? t(ERROR_KEY[errCode]!) : t("room.an.errGeneric", { code: errCode }),
+        onRetry: runAll,
+        testId: "room-an-error",
+      }
+    : pending
+      ? { kind: "loading" }
+      : !anyResult
+        ? {
+            kind: "empty",
+            text: t("chart.emptyAnalysis"),
+            action: { label: t("room.an.run"), onClick: runAll, testId: "btn-room-an-empty-run" },
+          }
+        : { kind: "ready" };
+
   // R3a: a görbék a már megérkezett eredményekből (a számolás alatt a korábbi eredmény látszik)
-  const phaseSeries: FreqSeries[] = [];
+  const phaseSeries: ChartSeries[] = [];
+  const phaseWrapped = phaseView === "phase" && !unwrap;
   if (phaseView) {
     requests.forEach((r, i) => {
       const res: AnalysisResultMessage | null | undefined = entries[i]?.result;
       const v = r.curve ? curveValues(phaseView, r.curve, res, unwrap) : null;
-      if (res && v && "f" in res) phaseSeries.push({ id: r.curve!, f: res.f, v, style: CURVE_STYLE[r.curve!] });
+      if (res && v && "f" in res)
+        phaseSeries.push({
+          id: r.curve!,
+          label: `${prefix} · ${t(`room.an.curve.${r.curve}`)}`,
+          colorIndex,
+          kind: CURVE_KIND[r.curve!],
+          x: res.f,
+          y: v,
+          wrap: phaseWrapped,
+        });
     });
   }
-  const phaseWrapped = phaseView === "phase" && !unwrap;
   // A skála a kiértékelt sávból (20 Hz-től): a mérőjel alsó széle alatti kiugrások ne nyomják össze a görbét
-  const inRange = phaseSeries.map((s) => s.v.filter((_, i) => (s.f[i] ?? 0) >= RANGE_MIN_HZ));
+  const inRange = phaseSeries.map((s) => s.y.filter((_, i) => (s.x[i] ?? 0) >= RANGE_MIN_HZ));
   const phaseRange: [number, number] =
     phaseView === "phase"
       ? unwrap
@@ -376,7 +389,7 @@ export function RoomAnalysisPanel() {
                         onClick={() => toggleCurve(c)}
                         data-testid={`room-an-curve-${c}`}
                       >
-                        <CurveSwatch style={CURVE_STYLE[c]} />
+                        <SeriesSwatch colorIndex={colorIndex} kind={CURVE_KIND[c]} />
                         <span className="truncate" title={t(`room.an.curve.${c}`)}>
                           {t(`room.an.curve.${c}`)}
                         </span>
@@ -465,7 +478,7 @@ export function RoomAnalysisPanel() {
                 )}
               </div>
 
-              {errCode && (
+              {errCode && kind === "acoustics" && (
                 <div className="flex items-center gap-1.5 text-ink" role="alert" data-testid="room-an-error">
                   <AlertTriangle size={12} className="text-danger shrink-0" aria-hidden="true" />
                   <span>{ERROR_KEY[errCode] ? t(ERROR_KEY[errCode]!) : t("room.an.errGeneric", { code: errCode })}</span>
@@ -475,84 +488,155 @@ export function RoomAnalysisPanel() {
               {entry && result && result.kind === "acoustics" && kind === "acoustics" && (
                 <AcousticsTable entry={entry} t={t} />
               )}
-              {result && result.kind === "etc" && kind === "etc" && (
+              {kind === "etc" && (
                 <>
-                  <EtcPlot result={result} label={t("room.an.plot.etc")} />
-                  <div className="text-ink-muted" data-testid="room-an-peaks">
-                    <span>{t("room.an.peaks")}: </span>
-                    {result.peaks.length === 0 ? (
-                      <span>{DASH}</span>
-                    ) : (
-                      <span className="font-mono tabular-nums">
-                        {result.peaks
-                          .map((p) => `${(Math.round(p.t_ms * 10) / 10).toFixed(1)} ms ${p.db.toFixed(1)} dB`)
-                          .join(" · ")}
-                      </span>
-                    )}
-                  </div>
+                  <EtcPlot
+                    result={result && result.kind === "etc" ? result : null}
+                    label={t("room.an.plot.etc")}
+                    seriesLabel={`${prefix} · ${t("room.an.kind.etc")}`}
+                    colorIndex={colorIndex}
+                    state={chartState}
+                    exportName={exportStem}
+                    t={t}
+                  />
+                  {result && result.kind === "etc" && (
+                    <div className="text-ink-muted" data-testid="room-an-peaks">
+                      <span>{t("room.an.peaks")}: </span>
+                      {result.peaks.length === 0 ? (
+                        <span>{DASH}</span>
+                      ) : (
+                        <span className="font-mono tabular-nums">
+                          {result.peaks
+                            .map((p) => `${(Math.round(p.t_ms * 10) / 10).toFixed(1)} ms ${p.db.toFixed(1)} dB`)
+                            .join(" · ")}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </>
               )}
-              {result && result.kind === "step" && kind === "step" && (
-                <StepPlot result={result} label={t("room.an.plot.step")} />
+              {kind === "step" && (
+                <StepPlot
+                  result={result && result.kind === "step" ? result : null}
+                  label={t("room.an.plot.step")}
+                  seriesLabel={`${prefix} · ${t("room.an.kind.step")}`}
+                  colorIndex={colorIndex}
+                  state={chartState}
+                  exportName={exportStem}
+                  t={t}
+                />
               )}
-              {result && result.kind === "csd" && kind === "csd" && (
+              {kind === "csd" && (
                 <>
-                  <CsdPlot result={result} label={t("room.an.plot.csd")} />
-                  <div className="text-ink-muted" data-testid="room-an-csd-note">
-                    {t("room.an.csdNote", { n: result.db.length, ms: result.window_ms })}
-                  </div>
+                  <CsdPlot
+                    result={result && result.kind === "csd" ? result : null}
+                    label={t("room.an.plot.csd")}
+                    seriesLabel={prefix}
+                    colorIndex={colorIndex}
+                    state={chartState}
+                    exportName={exportStem}
+                    t={t}
+                  />
+                  {result && result.kind === "csd" && (
+                    <div className="text-ink-muted" data-testid="room-an-csd-note">
+                      {t("room.an.csdNote", { n: result.db.length, ms: result.window_ms })}
+                    </div>
+                  )}
                 </>
               )}
-              {phaseView && phaseSeries.length > 0 && (
+              {phaseView && requests.length > 0 && (
                 <>
-                  <div className="text-ink-muted">
-                    {t(phaseView === "phase" ? "room.an.unit.deg" : "room.an.unit.ms")}
-                  </div>
                   <FreqPlot
                     series={phaseSeries}
-                    range={phaseRange}
-                    ticks={phaseWrapped ? PHASE_TICKS : undefined}
-                    wrap={phaseWrapped}
+                    yAxis={
+                      phaseView === "phase"
+                        ? {
+                            title: t("chart.axis.phase"),
+                            unit: "°",
+                            range: phaseRange,
+                            ticks: phaseWrapped ? PHASE_TICKS : undefined,
+                            decimals: 1,
+                            signed: true,
+                          }
+                        : { title: t("chart.axis.gd"), unit: "ms", range: phaseRange, decimals: 2, signed: true }
+                    }
+                    shadeBelow={RANGE_MIN_HZ}
                     label={t(phaseView === "phase" ? "room.an.plot.phase" : "room.an.plot.gd")}
                     testId={phaseView === "phase" ? "room-phase-canvas" : "room-gd-canvas"}
+                    state={chartState}
+                    exportName={exportStem}
+                    t={t}
                   />
-                  <div className="text-ink-muted flex flex-col gap-0.5" data-testid="room-an-phase-note">
-                    <span>{t("room.an.phaseNote")}</span>
-                    {windowMs > 0 && (
-                      <span>{t("room.an.windowNote", { ms: windowMs, hz: Math.round(1000 / windowMs) })}</span>
-                    )}
-                    {phaseView === "group_delay" && <span>{t("room.an.gdNote")}</span>}
-                  </div>
+                  {phaseSeries.length > 0 && (
+                    <div className="text-ink-muted flex flex-col gap-0.5" data-testid="room-an-phase-note">
+                      <span>{t("room.an.phaseNote")}</span>
+                      {windowMs > 0 && (
+                        <span>{t("room.an.windowNote", { ms: windowMs, hz: Math.round(1000 / windowMs) })}</span>
+                      )}
+                      {phaseView === "group_delay" && <span>{t("room.an.gdNote")}</span>}
+                    </div>
+                  )}
                 </>
               )}
-              {fdwResult && (
+              {kind === "fdw" && (
                 <>
-                  <div className="text-ink-muted">{t("room.an.unit.db")}</div>
                   <FreqPlot
-                    series={[{ id: "fdw-db", f: fdwResult.f, v: fdwResult.db, style: "line" }]}
-                    range={robustRange(
-                      [fdwResult.db.filter((_, i) => (fdwResult.f[i] ?? 0) >= RANGE_MIN_HZ)],
-                      [-30, 10],
-                      12
-                    )}
+                    series={
+                      fdwResult
+                        ? [{ id: "fdw-db", label: `${prefix} · ${t("room.an.curve.measured")}`, colorIndex, kind: "measured", x: fdwResult.f, y: fdwResult.db }]
+                        : []
+                    }
+                    yAxis={{
+                      title: t("chart.axis.amp"),
+                      unit: "dB",
+                      range: fdwResult
+                        ? robustRange([fdwResult.db.filter((_, i) => (fdwResult.f[i] ?? 0) >= RANGE_MIN_HZ)], [-30, 10], 12)
+                        : [-30, 10],
+                      decimals: 1,
+                      signed: true,
+                    }}
+                    shadeBelow={RANGE_MIN_HZ}
                     label={t("room.an.plot.fdwMag")}
                     testId="room-fdw-mag-canvas"
+                    state={chartState}
+                    exportName={exportStem ? `${exportStem}_db` : undefined}
+                    cursor={fdwCursor}
+                    onCursorChange={setFdwCursor}
+                    t={t}
                   />
-                  <div className="text-ink-muted">{t("room.an.unit.deg")}</div>
-                  <FreqPlot
-                    series={[{ id: "fdw-ph", f: fdwResult.f, v: fdwResult.ph, style: "line" }]}
-                    range={[-180, 180]}
-                    ticks={PHASE_TICKS}
-                    wrap
-                    label={t("room.an.plot.fdwPhase")}
-                    testId="room-fdw-phase-canvas"
-                  />
-                  <div className="text-ink-muted" data-testid="room-an-fdw-note">
-                    {t("room.an.fdwNote", {
-                      n: fdwResult.cycles,
-                      ms: fdwAt1k !== null ? (Math.round(fdwAt1k * 10) / 10).toFixed(1) : "–",
-                    })}
-                  </div>
+                  {fdwResult && (
+                    <>
+                      <div className="text-ink-muted">{t("room.an.unit.db")}</div>
+                      <FreqPlot
+                        series={[
+                          {
+                            id: "fdw-ph",
+                            label: `${prefix} · ${t("room.an.curve.measured")}`,
+                            colorIndex,
+                            kind: "measured",
+                            x: fdwResult.f,
+                            y: fdwResult.ph,
+                            wrap: true,
+                          },
+                        ]}
+                        yAxis={{ title: t("chart.axis.phase"), unit: "°", range: [-180, 180], ticks: PHASE_TICKS, decimals: 1, signed: true }}
+                        shadeBelow={RANGE_MIN_HZ}
+                        label={t("room.an.plot.fdwPhase")}
+                        testId="room-fdw-phase-canvas"
+                        state={chartState}
+                        exportName={exportStem ? `${exportStem}_ph` : undefined}
+                        cursor={fdwCursor}
+                        onCursorChange={setFdwCursor}
+                        t={t}
+                      />
+                      <div className="text-ink-muted" data-testid="room-an-fdw-note">
+                        {t("room.an.fdwNote", {
+                          n: fdwResult.cycles,
+                          ms: fdwAt1k !== null ? (Math.round(fdwAt1k * 10) / 10).toFixed(1) : "–",
+                        })}
+                      </div>
+                    </>
+                  )}
                 </>
               )}
             </>

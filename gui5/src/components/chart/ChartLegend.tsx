@@ -1,0 +1,131 @@
+import { useState, type ReactNode } from "react";
+import { SERIES_CAP, SERIES_DASH, SERIES_WIDTH, seriesToken, type SeriesKind } from "@/theme/chartSeries";
+
+/** Szín- és vonalminta: ugyanaz a token, minta és vastagság, mint a vásznon. */
+export function SeriesSwatch({ colorIndex, kind }: { colorIndex: number; kind: SeriesKind }) {
+  const dash = SERIES_DASH[kind];
+  return (
+    <svg width="26" height="8" aria-hidden="true" className="shrink-0" data-kind={kind}>
+      <line
+        x1="2"
+        y1="4"
+        x2="24"
+        y2="4"
+        stroke={`var(${seriesToken(colorIndex)})`}
+        strokeWidth={SERIES_WIDTH[kind]}
+        strokeLinecap={SERIES_CAP[kind]}
+        strokeDasharray={dash.length ? dash.join(" ") : undefined}
+      />
+    </svg>
+  );
+}
+
+export interface LegendItem {
+  id: string;
+  label: string;
+  colorIndex: number;
+  kind: SeriesKind;
+  /** Az érték a kurzornál, egységgel formázva; `null` = nincs érték ott. */
+  value: string | null;
+}
+
+/** A sorok száma, ami alapból látszik (2 oszlop × 3 sor, R20); a többi a „Még N görbe” mögött. */
+export const LEGEND_VISIBLE_ROWS = 6;
+
+/**
+ * Jelmagyarázat a grafikon alatt (R20): soronként jelölőnégyzet (látszik-e), szín- és vonalminta, név, érték a
+ * kurzornál. Egyetlen görbénél egy sor jelölőnégyzet nélkül. A fejléc a kurzor helyét és a kezelést mondja.
+ */
+export function ChartLegend({
+  items,
+  isHidden,
+  onToggle,
+  cursorText,
+  hint,
+  actions,
+  t,
+  testId,
+}: {
+  items: LegendItem[];
+  isHidden: (id: string) => boolean;
+  onToggle: (id: string) => void;
+  /** „Kurzor 1,00 kHz” */
+  cursorText: string;
+  /** Kezelési tipp (billentyű, kattintás). */
+  hint: string;
+  /** A fejléc jobb oldalán (Táblázat, Export). */
+  actions?: ReactNode;
+  t: (key: string, vars?: Record<string, string | number>) => string;
+  testId: string;
+}) {
+  const [more, setMore] = useState(false);
+  const single = items.length === 1;
+  const shown = more ? items : items.slice(0, LEGEND_VISIBLE_ROWS);
+  const rest = items.length - shown.length;
+
+  return (
+    <div className="flex flex-col gap-1 text-[11px]" data-testid={`${testId}-legend`}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-muted">
+        <span className="font-mono tabular-nums text-ink" data-testid={`${testId}-cursor-x`}>
+          {cursorText}
+        </span>
+        <span className="min-w-0 truncate" title={hint}>
+          {hint}
+        </span>
+        {actions && <span className="ml-auto flex items-center gap-1.5">{actions}</span>}
+      </div>
+      <ul className={`grid gap-x-4 gap-y-0.5 ${single ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"}`}>
+        {shown.map((it) => {
+          const hidden = !single && isHidden(it.id);
+          return (
+            <li
+              key={it.id}
+              className={`flex items-center gap-2 min-w-0 min-h-[22px] ${hidden ? "max-sm:hidden" : ""}`}
+              data-testid={`${testId}-legend-${it.id}`}
+            >
+              {single ? (
+                <SeriesSwatch colorIndex={it.colorIndex} kind={it.kind} />
+              ) : (
+                <label className="flex items-center gap-2 min-w-0 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5 shrink-0 accent-accent"
+                    checked={!hidden}
+                    onChange={() => onToggle(it.id)}
+                    data-testid={`${testId}-toggle-${it.id}`}
+                  />
+                  <SeriesSwatch colorIndex={it.colorIndex} kind={it.kind} />
+                  <span className={`truncate ${hidden ? "text-ink-subtle" : "text-ink"}`} title={it.label}>
+                    {it.label}
+                  </span>
+                </label>
+              )}
+              {single && (
+                <span className="truncate text-ink" title={it.label}>
+                  {it.label}
+                </span>
+              )}
+              <span
+                className="ml-auto pl-2 font-mono tabular-nums text-right whitespace-nowrap text-ink"
+                data-testid={`${testId}-value-${it.id}`}
+              >
+                {hidden ? <span className="text-ink-subtle">{t("chart.hidden")}</span> : (it.value ?? "–")}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {(rest > 0 || more) && items.length > LEGEND_VISIBLE_ROWS && (
+        <button
+          type="button"
+          className="aq-btn aq-btn-ghost self-start h-[24px] px-2 text-[11px]"
+          aria-expanded={more}
+          onClick={() => setMore((v) => !v)}
+          data-testid={`${testId}-legend-more`}
+        >
+          {more ? t("chart.less") : t("chart.more", { n: rest })}
+        </button>
+      )}
+    </div>
+  );
+}

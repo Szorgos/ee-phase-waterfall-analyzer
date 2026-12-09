@@ -734,27 +734,8 @@ export function RoomCorrectionDialog() {
                     </div>
                   )}
 
-                {/* 2D görbe-előnézet (kizárólag motor-adatból) */}
+                {/* 2D görbe-előnézet (kizárólag motor-adatból), alatta a jelmagyarázat kurzorértékkel (R20) */}
                 <RoomCurveCanvas result={room.result} eqMode={room.eqMode} />
-
-                {/* Jelmagyarázat */}
-                <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono text-ink-muted">
-                  {hasSplitOption && room.eqMode === "split" ? (
-                    <>
-                      <span style={{ color: "#7aa7d9" }}>{t("rw.legendMeasuredL")}</span>
-                      <span style={{ color: "#f0a368" }}>{t("rw.legendMeasuredR")}</span>
-                      <span style={{ color: "#00aaff" }}>--- {t("rw.legendTarget")}</span>
-                      <span style={{ color: "#00ff88" }}>{t("rw.legendCorrectedL")}</span>
-                      <span style={{ color: "#ffbe3b" }}>{t("rw.legendCorrectedR")}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span style={{ color: "#888899" }}>● {t("rw.legendMeasured")}</span>
-                      <span style={{ color: "#00aaff" }}>--- {t("rw.legendTarget")}</span>
-                      <span style={{ color: "#00ff88" }}>● {t("rw.legendCorrected")}</span>
-                    </>
-                  )}
-                </div>
 
                 {/* R0: a mért impulzusválaszok (pontonként, csatornánként) */}
                 <RoomIrPanel />
