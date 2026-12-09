@@ -34,6 +34,7 @@ import type {
   MagicDiagStatus,
   MagicParams,
   MonoParams,
+  MonoRuntime,
   MultiOutStatus,
   OutstageParams,
   ServerMessage,
@@ -132,6 +133,16 @@ export const DEFAULT_STEREO: StereoParams = {
   outputGain: 0,
 };
 export const DEFAULT_MONO: MonoParams = { subsonicHz: 0, amount: 0, freqHz: 100 };
+
+function toMonoRuntime(m: Partial<MonoRuntime>): MonoRuntime | null {
+  const { modeActive, subModeActive, latencyMs, subLatencyMs } = m;
+  return typeof modeActive === "number" &&
+    typeof subModeActive === "number" &&
+    typeof latencyMs === "number" &&
+    typeof subLatencyMs === "number"
+    ? { modeActive, subModeActive, latencyMs, subLatencyMs }
+    : null;
+}
 export const DEFAULT_AUTOGAIN: AutogainParams = { target: -18, maxGain: 6 };
 export const DEFAULT_OUTSTAGE: OutstageParams = {
   delayL: 0,
@@ -233,6 +244,8 @@ export interface DspState {
   bass: BassParams;
   stereo: StereoParams;
   monoBass: MonoParams;
+  /** null: a motor (még) nem jelentette a futó módot és a késleltetést. */
+  monoRuntime: MonoRuntime | null;
   autogain: AutogainParams;
   outstage: OutstageParams;
   magic: MagicParams;
@@ -551,6 +564,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   bass: { ...DEFAULT_BASS },
   stereo: { ...DEFAULT_STEREO },
   monoBass: { ...DEFAULT_MONO },
+  monoRuntime: null,
   autogain: { ...DEFAULT_AUTOGAIN },
   outstage: { ...DEFAULT_OUTSTAGE },
   magic: { ...DEFAULT_MAGIC },
@@ -760,8 +774,11 @@ export const useDspStore = create<DspState>((set, get) => ({
               subsonicHz: toNum(m.monoBass.subsonicHz, prev.monoBass.subsonicHz),
               amount: toNum(m.monoBass.amount, prev.monoBass.amount),
               freqHz: toNum(m.monoBass.freqHz, prev.monoBass.freqHz),
+              mode: typeof m.monoBass.mode === "number" ? m.monoBass.mode : undefined,
+              subMode: typeof m.monoBass.subMode === "number" ? m.monoBass.subMode : undefined,
             }
           : prev.monoBass,
+        monoRuntime: m.monoBass ? toMonoRuntime(m.monoBass) : prev.monoRuntime,
         autogain: m.autogain
           ? {
               target: toNum(m.autogain.target, prev.autogain.target),
@@ -867,6 +884,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   setModuleEnabled: (mod, enabled) => {
+    if (mod === "mono") set({ monoRuntime: null }); // a régi késleltetés már nem érvényes
     if (mod === "outputs") {
       const mo = get().multiout;
       if (!mo) {
@@ -1281,13 +1299,18 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   setMono: (patch) => {
-    const next = { ...get().monoBass, ...patch };
-    set({ monoBass: next });
+    const prev = get().monoBass;
+    const next = { ...prev, ...patch };
+    // Mélyvágás- vagy módváltás után a korábban jelentett futásidejű állapot elavult
+    const stale = next.subsonicHz !== prev.subsonicHz || next.mode !== prev.mode || next.subMode !== prev.subMode;
+    set(stale ? { monoBass: next, monoRuntime: null } : { monoBass: next });
     sendEngineMessage({
       type: "set_mono",
       subsonic: next.subsonicHz,
       amount: next.amount,
       freq: next.freqHz,
+      ...(next.mode === undefined ? {} : { mode: next.mode }),
+      ...(next.subMode === undefined ? {} : { subMode: next.subMode }),
     });
   },
 
