@@ -106,6 +106,7 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "measurement_ir_save",
   "measurement_ir_get",
   "measurement_response_get",
+  "analysis_request",
   "apply_measurement",
   // 2.6 Lejátszó, Zenetár, Sor, Listák, Rádió és Telefonos átvitel
   "media",

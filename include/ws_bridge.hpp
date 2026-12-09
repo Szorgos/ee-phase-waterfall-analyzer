@@ -50,6 +50,7 @@
 #include "version_check.hpp"
 #include "multi_output_config.hpp"
 #include "room/measurement_session.hpp"
+#include "room/room_analysis.hpp"
 #include "media_url.hpp"
 #include "bt_link.hpp"
 #include "watchdog.hpp"
@@ -2638,6 +2639,10 @@ private:
             handleMeasurementIr(type, msg, remote);
             return;
         }
+        if (type == "analysis_request") {
+            handleAnalysisRequest(msg, remote);
+            return;
+        }
         if (type == "list_audio_devices") {
             handleListAudioDevices();
             return;
@@ -3311,6 +3316,11 @@ public:
             caps += "\"open_url\"";
             hasCap = true;
         }
+        if (measure_) {   // R1: elemzés a mért IR-ből (analysis_request)
+            if (hasCap) caps += ",";
+            caps += "\"room_analysis\"";
+            hasCap = true;
+        }
         caps += "]";
         if (hasCap) {
             s += ",\"caps\":" + caps;
@@ -3679,7 +3689,7 @@ private:
         std::string json;
     };
     std::mutex asyncPairMtx_;
-    std::vector<AsyncPairResult> asyncPairResults_;
+    std::vector<AsyncPairResult> asyncPairResults_;   // egy kliensnek szóló, háttérben kész JSON (párosítás, R1-elemzés)
 
     struct AsyncRelayBridge {
         net::socket_t localSock;
@@ -3774,6 +3784,21 @@ private:
     std::vector<LinePending> linePending_;
     int lineTestPort_ = 0;
     net::socket_t lineTestListener_ = net::kInvalidSocket;
+
+    /** Egy várakozó R1-elemzés: a kérő socketje, a kérés és az IR másolata (a munkaszál a mérőhöz nem nyúl). */
+    struct AnalysisJob {
+        net::socket_t sock = net::kInvalidSocket;
+        int pointId = 0;
+        std::string channel, req, step;
+        aqulify::room::AnalysisRequest rq;
+        std::vector<float> ir;
+        double peak = 0.0;
+        std::vector<aqulify::room::FreqPoint> micCal;
+    };
+    static constexpr size_t kAnalysisMaxQueued = 8;
+    std::mutex analysisMu_;
+    std::vector<AnalysisJob> analysisQueue_;
+    bool analysisRunning_ = false;
 
     // Szobamérés és automatikus profilkezelés (E, H feladat)
     std::string autoProfileConfigJson_{ "{\"enabled\":false,\"mappings\":{}}" };
@@ -3958,6 +3983,107 @@ private:
         sendText("{\"type\":\"measurement_ir_saved\",\"point_id\":" + std::to_string(pointId) + ",\"channel\":\"" + ch +
                  "\",\"id\":\"" + id + "\",\"sr\":" + std::to_string(ir.sampleRate) + ",\"frames\":" +
                  std::to_string(ir.frames()) + ",\"existed\":" + (wrote ? "false" : "true") + "}");
+    }
+
+    static std::string analysisErrorJson(const std::string& step, const char* code, int pointId, const std::string& ch,
+                                         const std::string& kind, const std::string& req) {
+        std::string j = "{\"type\":\"measurement_error\",\"step_id\":\"" + step + "\",\"error\":\"" + code +
+                        "\",\"point_id\":" + std::to_string(pointId) + ",\"channel\":\"" + media::jsonEscape(ch) +
+                        "\",\"kind\":\"" + kind + "\"";
+        if (!req.empty()) j += ",\"req\":\"" + req + "\"";
+        return j + ",\"message\":\"\"}";
+    }
+
+    /**
+     * R1: elemzés a megtartott, mért IR-ből: "analysis_request" {point_id, channel, kind, …} → "analysis_result"
+     * csak a kérőnek (room/room_analysis.hpp). A híd szála csak ellenőriz és kimásolja az IR-t; a számítás az elemző
+     * munkaszálon fut, a kérések sorban (legfeljebb kAnalysisMaxQueued várhat, fölötte BUSY). Jogosultság: mint a
+     * mérésnél (helyi gép vagy admin). Hiba: measurement_error, step_id "analysis_<kind>" (ismeretlen kindnál
+     * "analysis_request"), error: UNAUTHORIZED | INVALID_KIND | INVALID_PARAMS | NOT_IMPLEMENTED | IR_NOT_FOUND |
+     * BUSY | ANALYSIS_FAILED; kész mondatot nem küldünk (a felület fordít).
+     */
+    void handleAnalysisRequest(const json::Value& msg, bool remote) {
+        const int pointId = static_cast<int>(std::clamp(num(msg, "point_id", 0.0), -1e9, 1e9));
+        const std::string ch = msg.get("channel") ? msg.get("channel")->stringOr("") : "";
+        std::string kind = msg.get("kind") ? msg.get("kind")->stringOr("") : "";
+        if (!aqulify::room::isAnalysisKind(kind)) kind.clear();
+        // A kérés saját azonosítója (változatlanul visszakapja): [A-Za-z0-9_-], legfeljebb 32 karakter, különben elhagyjuk
+        std::string req = msg.get("req") ? msg.get("req")->stringOr("") : "";
+        if (req.size() > 32 || !std::all_of(req.begin(), req.end(), [](unsigned char c) {
+                return std::isalnum(c) || c == '_' || c == '-';
+            }))
+            req.clear();
+        const std::string step = kind.empty() ? "analysis_request" : "analysis_" + kind;
+        auto fail = [&](const char* code) { sendText(analysisErrorJson(step, code, pointId, ch, kind, req)); };
+        if (remote && !curIsAdmin()) { fail("UNAUTHORIZED"); return; }
+        if (kind.empty()) { fail("INVALID_KIND"); return; }
+        if (!measure_ || !cur_) { fail("NOT_IMPLEMENTED"); return; }
+        if (ch != "left" && ch != "right" && ch != "mono") { fail("IR_NOT_FOUND"); return; }
+
+        AnalysisJob job;
+        job.rq.kind = kind;
+        if (kind == "acoustics") {
+            const std::string bands = msg.get("bands") ? msg.get("bands")->stringOr("octave") : "octave";
+            if (bands != "octave" && bands != "third") { fail("INVALID_PARAMS"); return; }
+            job.rq.third = bands == "third";
+        } else if (kind == "etc" || kind == "step") {
+            job.rq.lenMs = num(msg, "ms", 0.0);   // 0: alapérték; a határokra a room_analysis vág
+        } else {   // csd
+            auto& c = job.rq.csd;
+            c.startMs = std::clamp(num(msg, "start_ms", 0.0), -20.0, 1000.0);
+            c.rangeMs = std::clamp(num(msg, "range_ms", 300.0), 0.0, 2000.0);
+            c.slices = static_cast<int>(std::clamp(num(msg, "slices", 30.0), 1.0, double(aqulify::room::kCsdMaxSlices)));
+            c.windowMs = std::clamp(num(msg, "window_ms", 300.0), 5.0, 1000.0);
+            c.fMin = std::clamp(num(msg, "f_min", 20.0), 10.0, 20000.0);
+            c.fMax = std::clamp(num(msg, "f_max", 20000.0), 10.0, 20000.0);
+            c.points = static_cast<int>(std::clamp(num(msg, "points", 200.0), 10.0, double(aqulify::room::kCsdMaxPoints)));
+            if (!(c.fMax >= 1.5 * c.fMin)) { fail("INVALID_PARAMS"); return; }
+        }
+        aqulify::room::MeasurementSession::StoredIr s;
+        if (!measure_->getIr(pointId, ch, s)) { fail("IR_NOT_FOUND"); return; }
+        job.sock = cur_->sock;
+        job.pointId = pointId;
+        job.channel = ch;
+        job.req = req;
+        job.step = step;
+        job.ir = std::move(s.ir);
+        job.peak = s.peak;
+        job.micCal = lastMeasureConfig_.micCal;
+        bool queued = false, start = false;
+        {
+            std::lock_guard<std::mutex> lk(analysisMu_);
+            if (analysisQueue_.size() < kAnalysisMaxQueued) {
+                analysisQueue_.push_back(std::move(job));
+                queued = true;
+                start = !analysisRunning_;
+                analysisRunning_ = true;
+            }
+        }
+        if (!queued) { fail("BUSY"); return; }
+        if (start) startAsync([this] { runAnalysisWorker(); });   // a híd szálán (az asyncWorkers_ csak itt változik)
+    }
+
+    /** Az elemző munkaszál: a sor kiürüléséig dolgozik; az eredmény a kérő socketjére megy (a híd szála küldi). */
+    void runAnalysisWorker() {
+        for (;;) {
+            AnalysisJob job;
+            {
+                std::lock_guard<std::mutex> lk(analysisMu_);
+                if (analysisQueue_.empty() || !running_) {
+                    analysisQueue_.clear();
+                    analysisRunning_ = false;
+                    return;
+                }
+                job = std::move(analysisQueue_.front());
+                analysisQueue_.erase(analysisQueue_.begin());
+            }
+            std::string res = aqulify::room::analysisResultJson(job.rq, job.pointId, job.channel, job.req, job.ir, job.peak,
+                                                                aqulify::room::MeasurementSession::kRate, job.micCal);
+            if (res.empty())
+                res = analysisErrorJson(job.step, "ANALYSIS_FAILED", job.pointId, job.channel, job.rq.kind, job.req);
+            std::lock_guard<std::mutex> lk(asyncPairMtx_);
+            asyncPairResults_.push_back({ job.sock, std::move(res) });
+        }
     }
 
     void handleRecomputeMeasurement(const json::Value& msg) {
