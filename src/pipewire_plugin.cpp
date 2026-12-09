@@ -889,6 +889,7 @@ int main(int argc, char* argv[]) {
     BridgeCallbacks cb;
     cb.liveCap = true;   // a rendszerhang és a zónák láncán fut a késési korlát (AetherSinkNode)
     cb.liveLowPower = lowPower;
+    cb.playerLongFilter = true;   // M2: a lejátszó saját lánca (ChainPlayerDsp, ALSA) a hosszú EQ-szűrővel fut
     // M1b: a korlát a hangforrás szerint (PipeWire-regiszter; live_source.hpp)
     cb.liveCapActive = [&]() { return node.liveCapActive(); };
     cb.liveCapStatus = [&]() { return node.liveCapStatusJson(); };

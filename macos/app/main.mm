@@ -625,6 +625,7 @@ struct Core {
     Core* c = core_.get();
     BridgeCallbacks cb;
     cb.liveCap = true;   // a rendszerhang (tap) és a zónák láncán fut a késési korlát (mac_engine.mm)
+    cb.playerLongFilter = true;   // M2: a lejátszó saját lánca (ChainPlayerDsp, kizárólagos mód) a hosszú EQ-szűrővel fut
     cb.pullAudio = [c](float* lr, size_t maxFrames) {
         if (c->playerExclusive()) return readTapRing(c->playerDsp.tap(), c->playerReadPos, lr, maxFrames);
         return readTapRing(c->engine.visualizerTap, c->readPos, lr, maxFrames);

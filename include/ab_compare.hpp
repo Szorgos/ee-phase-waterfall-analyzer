@@ -25,8 +25,8 @@ public:
     /**
      * @param ring a késleltető vonal hossza (2 hatványa): legalább a modul legnagyobb késleltetése + a legnagyobb blokk.
      *             A mélyvágás FIR-jéhez 2^18 (384 kHz-en 10 Hz: kb. 118 000 minta), a mono FIR-hez 2^16 kell. Az EQ
-     *             FIR/FFT-késleltetése ms-ben állandó (44,1/48 kHz-en 6144 minta, 384 kHz-en 49 152), a 8192-es
-     *             blokkal együtt ehhez is 2^16 kell. A Loudness FFT-je legfeljebb 65 536 minta: ehhez 2^18.
+     *             FIR/FFT-késleltetése a lejátszó 16-os rangján 98 304 minta: a 8192-es blokkal együtt ehhez 2^17 kell.
+     *             A Loudness FFT-je legfeljebb 65 536 minta: ehhez 2^18.
      */
     explicit AbCompare(size_t ring = kRing) : ring_(ring) {}
 

@@ -307,6 +307,13 @@ uint32_t Equalizer::firRankFor(uint32_t sampleRate) {
     return EQ_RANK + 3;
 }
 
+uint32_t Equalizer::rankFor(uint32_t sampleRate, int32_t base) {
+    const uint32_t autoRank = firRankFor(sampleRate);
+    if (base <= 0) return autoRank;
+    const uint32_t b = std::clamp<uint32_t>(static_cast<uint32_t>(base), static_cast<uint32_t>(EQ_RANK), kMaxRank);
+    return std::min<uint32_t>(b + (autoRank - static_cast<uint32_t>(EQ_RANK)), kMaxRank);
+}
+
 struct Equalizer::Impl {
     struct Filter {
         dspu::filter_params_t sFP{};
@@ -347,6 +354,8 @@ struct Equalizer::Impl {
     std::atomic<EqPair*> retired{nullptr};
     std::atomic<bool> swapping{false};
     std::atomic<size_t> activeRank{EQ_RANK};
+    std::atomic<int32_t> rankBase{0};   // Equalizer::setRankBase (0 = automatikus)
+    std::mutex prepMu;                  // a prepare() hívói (nem valós idejű szálak) egymás után
 
     Impl() {
         initDsp();
@@ -373,6 +382,7 @@ struct Equalizer::Impl {
 
     /** Nem valós idejű: a `rank` rangú tartalékpár elkészítése. false, ha a foglalás nem sikerült (a régi rang marad). */
     bool prepare(size_t rank) {
+        std::lock_guard<std::mutex> lk(prepMu);  // több nem valós idejű hívó (motor, kimenet szála) ne fusson egyszerre
         EqPair* old = spare.exchange(nullptr);   // a feldolgozó szál ezt már nem veheti át
         while (swapping.load()) std::this_thread::yield();
         delete retired.exchange(nullptr);
@@ -552,13 +562,33 @@ struct Equalizer::Impl {
 Equalizer::Equalizer() : p_(std::make_unique<Impl>()) {}
 Equalizer::~Equalizer() = default;
 
-bool Equalizer::prepare(uint32_t sr) { return p_->prepare(firRankFor(sr)); }
+bool Equalizer::prepare(uint32_t sr) { return p_->prepare(rankFor(sr, p_->rankBase.load())); }
 void Equalizer::setSampleRate(uint32_t sr) {
     p_->fSampleRate = sr;
     for (auto& c : p_->ch) c.sOversampler.set_sample_rate(sr);
-    p_->adoptSpare(firRankFor(sr));
+    p_->adoptSpare(rankFor(sr, p_->rankBase.load()));
 }
 size_t Equalizer::firRank() const { return p_->active->rank; }
+void Equalizer::setRankBase(int32_t base) { p_->rankBase.store(base <= 0 ? 0 : base); }
+int32_t Equalizer::rankBase() const { return p_->rankBase.load(); }
+size_t Equalizer::wantedRank() const {
+    return rankFor(p_->fSampleRate ? p_->fSampleRate : 48000u, p_->rankBase.load());
+}
+bool Equalizer::spareReady() const {
+    // Mint az adoptSpare: a `swapping` alatt olvas, így egy párhuzamos prepare() nem szabadítja fel közben a tartalékot
+    if (p_->retired.load() != nullptr) return false;
+    const size_t want = wantedRank();
+    p_->swapping.store(true);
+    const auto* s = p_->spare.load();
+    const bool ok = s && s->rank == want;
+    p_->swapping.store(false);
+    return ok;
+}
+bool Equalizer::adoptWantedRank() {
+    const size_t before = p_->active->rank;
+    p_->adoptSpare(wantedRank());
+    return p_->active->rank != before;
+}
 void Equalizer::update(const ParamData& d) { p_->update(d); }
 void Equalizer::process(float* L, float* R, size_t n) {
     p_->process(L, R, n);

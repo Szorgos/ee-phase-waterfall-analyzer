@@ -180,6 +180,12 @@ struct BridgeCallbacks {
     bool liveCap = false;
     bool liveLowPower = false;
     /**
+     * Hangminőség M2: a lejátszó saját lánca (kizárólagos mód) a ParamData::playerEqRank hosszú EQ-szűrőjével fut
+     * (ChainPlayerDsp: Linux, macOS). Hamis (Windows, M4): a state.quality "notImplemented" listájában
+     * "player_long_filter" áll, és a lejátszó késésbecslése az automatikus ranggal számol.
+     */
+    bool playerLongFilter = false;
+    /**
      * Hangminőség M1b (live_source.hpp): a hangforrás szerinti döntés a platformtól (Linux). liveCapActive: fut-e most a
      * korlát; liveCapStatus: JSON-objektum {"active","reason","detection":true,"sources":[{"app","name","kind",
      * "override","active"}]}. Ha nincs megadva (Windows, macOS), a híd a hangopciók üzemmódjából dönt (felismerés
@@ -2413,7 +2419,8 @@ private:
         const bool ownChain = haveOpts && (opts.exclusive || opts.asio);
         ParamData full = saved;
         sanitizeParams(full);
-        const double playerMs = ownChain ? liveq::toMs(liveq::chainLatency(full, sr, fir), sr) : liveMs;
+        const double playerMs =
+            ownChain ? liveq::toMs(liveq::chainLatency(full, sr, fir, cb_.playerLongFilter), sr) : liveMs;
 
         std::string s = "{\"tier\":\"";
         s += liveq::tierName(tier);
@@ -2438,14 +2445,17 @@ private:
         s += ",\"ownChain\":";
         s += ownChain ? "true" : "false";
         appendModes(s, ownChain ? full : live);
-        // NINCS MEGVALÓSÍTVA (a terv későbbi lépései): a lejátszó hosszú szűrője (M2), a lejátszó saját lánca osztott
-        // módban (M3, M5), az élő úti felmintavételezés korlátja, és Windowson az élő korlát (M4)
-        s += "},\"notImplemented\":[\"player_long_filter\"";
-        if (!ownChain) s += ",\"player_own_chain\"";
-        if (haveOpts && opts.upsampleSystemAudio) s += ",\"live_upsample_cap\"";
-        if (!cb_.liveCap) s += ",\"live_cap\"";
+        // NINCS MEGVALÓSÍTVA (a terv későbbi lépései): a lejátszó hosszú szűrője Windowson (M4), a lejátszó saját lánca
+        // osztott módban (M3, M5), az élő úti felmintavételezés korlátja, és Windowson az élő korlát (M4)
+        s += "},\"notImplemented\":[";
+        const char* sep = "";
+        auto ni = [&](const char* name) { s += sep; s += '"'; s += name; s += '"'; sep = ","; };
+        if (!cb_.playerLongFilter) ni("player_long_filter");
+        if (!ownChain) ni("player_own_chain");
+        if (haveOpts && opts.upsampleSystemAudio) ni("live_upsample_cap");
+        if (!cb_.liveCap) ni("live_cap");
         // A hangforrás felismerése csak Linuxon van (M1b); máshol az Automatikus mód a korlátot tartja (M4, M5)
-        if (cb_.liveCap && !cb_.liveCapStatus) s += ",\"live_source_detection\"";
+        if (cb_.liveCap && !cb_.liveCapStatus) ni("live_source_detection");
         s += "]}";
         return s;
     }

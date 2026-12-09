@@ -52,7 +52,7 @@ inline const char* tierName(int32_t t) {
 struct TierPreset {
     int32_t eqMode;            // EqMode
     int32_t eqDecramp;
-    int32_t playerEqRank;      // 0 = automatikus (NINCS MEGVALÓSÍTVA a láncban: M2)
+    int32_t playerEqRank;      // a lejátszó saját láncának EQ-alaprangja (0 = automatikus; AetherChain::setPlayerEqRank)
     int32_t subsonicMode;      // 0 IIR, 1 FIR
     int32_t monoMode;          // 0 IIR, 1 FIR
     int32_t loudMode;          // 0..7
@@ -142,18 +142,20 @@ inline size_t loudnessLatency(int32_t mode, uint32_t sr) {
 }
 
 /**
- * Az EQ késleltetése: IIR-ben csak a decramp túlmintavételezője; FIR/FFT-ben 1,5·N, SPM-ben N (N = 2^firRankFor).
+ * Az EQ késleltetése: IIR-ben csak a decramp túlmintavételezője; FIR/FFT-ben 1,5·N, SPM-ben N (N = 2^rang).
  * A decramp (túlmintavételezés) csak IIR és FIR módban fut (ee_dsp_lsp.cpp calc_oversampler_mode): FIR-ben a kernel
  * késése a szorzóval osztva, plusz a túlmintavételező (felső becslés); FFT / SPM módban nincs decramp.
+ * playerRank: a lejátszó saját lánca (a rang a ParamData::playerEqRank szerint, Equalizer::rankFor); különben az élő
+ * láncok automatikus rangja (Equalizer::firRankFor).
  */
-inline size_t eqLatency(const ParamData& d, uint32_t sr) {
+inline size_t eqLatency(const ParamData& d, uint32_t sr, bool playerRank = false) {
     if (!d.has(kFlagEq) || sr == 0) return 0;
     const bool iir = d.eqMode == static_cast<int32_t>(EqMode::Iir);
     const bool fir = d.eqMode == static_cast<int32_t>(EqMode::Fir);
     const uint32_t dec = iir || fir ? std::max<uint32_t>(1, ee::Equalizer::decrampFactor(d.eqDecramp, sr)) : 1u;
     const size_t ovs = dec > 1 ? kOversamplerMaxLatency : 0;
     if (iir) return ovs;
-    const size_t n = size_t{1} << ee::Equalizer::firRankFor(sr);
+    const size_t n = size_t{1} << (playerRank ? ee::Equalizer::rankFor(sr, d.playerEqRank) : ee::Equalizer::firRankFor(sr));
     const size_t base = d.eqMode == static_cast<int32_t>(EqMode::Spm) ? n : n + n / 2;
     return base / dec + ovs;
 }
@@ -178,10 +180,13 @@ inline size_t monoLatency(const ParamData& d, const FirLatency& fir) {
     return d.has(kFlagMono) && d.monoMode != 0 ? fir.mix : 0;
 }
 
-/** A korlát alá tartozó modulok becsült összes késleltetése, mintában (384 kHz fölött a lánc átenged: 0). */
-inline size_t chainLatency(const ParamData& d, uint32_t sr, const FirLatency& fir) {
+/**
+ * A korlát alá tartozó modulok becsült összes késleltetése, mintában (384 kHz fölött a lánc átenged: 0). playerRank: a
+ * lejátszó saját lánca (az EQ hosszú szűrője, lásd eqLatency).
+ */
+inline size_t chainLatency(const ParamData& d, uint32_t sr, const FirLatency& fir, bool playerRank = false) {
     if (sr == 0 || sr > audioopt::kMaxDspRate) return 0;
-    return eqLatency(d, sr) + loudnessLatency(d.has(kFlagLoudness) ? d.loudMode : 0, sr) + subsonicLatency(d, fir) +
+    return eqLatency(d, sr, playerRank) + loudnessLatency(d.has(kFlagLoudness) ? d.loudMode : 0, sr) + subsonicLatency(d, fir) +
            monoLatency(d, fir) + limiterLatency(d, sr);
 }
 

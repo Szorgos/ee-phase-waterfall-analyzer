@@ -3479,6 +3479,43 @@ static void testBridgeQualityTier() {
     CHECK(eq2.find("\"mode\":3") != std::string::npos, "korlát nélkül az eq_response a mentett (SPM) módból");
     net::closeSocket(s2);
     bridge2.stop();
+
+    // M2: a lejátszó hosszú szűrője megvan (Linux, macOS: cb.playerLongFilter), kizárólagos módban a lejátszó saját
+    // lánca a 16-os EQ-ranggal fut: a becsült késés ehhez tartozik, és a lista nem jelzi hiányként
+    BridgeCallbacks cb3;
+    cb3.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb3.sampleRate = [] { return 48000.0; };
+    ParamData best3 = orig;
+    liveq::applyTier(best3, liveq::kTierBest);
+    sanitizeParams(best3);
+    audioopt::AudioOptions excl;
+    excl.exclusive = true;
+    excl.upsampleEngine = 0;
+    excl.upsamplePreset = 4;
+    cb3.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return best3; };
+    cb3.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); best3 = p; };
+    cb3.audioOptionsJson = [&] { std::lock_guard<std::mutex> lk(mu); return "{\"opts\":" + audioopt::toJson(excl) + ",\"caps\":{}}"; };
+    cb3.liveCap = true;
+    cb3.playerLongFilter = true;
+    WebSocketBridge bridge3(47908);
+    if (!bridge3.start(cb3)) { CHECK(false, "quality: a harmadik híd elindul a 47908-as porton"); return; }
+    net::socket_t s3 = wsConnectLive(47908, "/", &first);
+    if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s3, "\"type\":\"state\"", 2000);
+    q = qualityObj(first);
+    {
+        const size_t b = q.find("\"player\":{\"ms\":");
+        const double playerMs = b == std::string::npos ? -1.0 : std::atof(q.c_str() + b + 15);
+        const liveq::FirLatency fir = liveq::firLatencyFor(48000);
+        const double want16 = liveq::toMs(liveq::chainLatency(best3, 48000, fir, true), 48000);
+        const double wantAuto = liveq::toMs(liveq::chainLatency(best3, 48000, fir, false), 48000);
+        CHECK(q.find("\"tier\":\"best\"") != std::string::npos && q.find("\"ownChain\":true") != std::string::npos &&
+                  q.find("\"notImplemented\":[\"live_source_detection\"]") != std::string::npos &&
+                  std::fabs(playerMs - want16) < 0.06 && want16 > wantAuto + 500.0,
+              "hosszú szűrővel, kizárólagos módban: a lejátszó becsült késése %.1f ms (16-os rang; automatikus ranggal "
+              "%.1f ms volna), a lista nem jelzi a player_long_filter-t (%s)", playerMs, wantAuto, q.c_str());
+    }
+    net::closeSocket(s3);
+    bridge3.stop();
 }
 
 /** Az élő korlát döntése a hangforrás szerint (live_source.hpp) és a beállítás mentése (AudioOptions). */

@@ -10,12 +10,14 @@
 #include <vector>
 
 #include "aether_chain.hpp"
+#include "chain_player_dsp.hpp"
 #include "ebur128.h"
 #include "pcm_convert.hpp"
 #include <chrono>
 #include <bit>
 #include <ctime>
 #include <thread>
+#include <tuple>
 
 #include <generated/iso226/defs.h>
 #include <generated/iso226/iso226-2003.h>
@@ -4576,6 +4578,367 @@ static void testLiveQuality() {
     CHECK(rt48, "48 kHz-en minden modullal, Legjobb fokozatban, élő és lejátszó láncon is a valós időnél gyorsabb (1024-es blokk)");
 }
 
+namespace m2test {
+using player::ChainPlayerDsp;
+
+/** A ChainPlayerDsp (a lejátszó valódi lánca) feldolgozása váltott soros (interleaved) blokkokban, mint a kimenet szála. */
+static void runPlayer(ChainPlayerDsp& d, std::vector<float>& L, std::vector<float>& R, size_t blk) {
+    std::vector<float> lr(blk * 2);
+    for (size_t off = 0; off < L.size(); off += blk) {
+        const size_t m = std::min(blk, L.size() - off);
+        for (size_t i = 0; i < m; ++i) { lr[2 * i] = L[off + i]; lr[2 * i + 1] = R[off + i]; }
+        d.process(lr.data(), m);
+        for (size_t i = 0; i < m; ++i) { L[off + i] = lr[2 * i]; R[off + i] = lr[2 * i + 1]; }
+    }
+}
+
+static void playerSilence(ChainPlayerDsp& d, double sec, double sr, size_t blk) {
+    std::vector<float> L(static_cast<size_t>(sec * sr) / blk * blk + blk), R(L.size());
+    runPlayer(d, L, R, blk);
+}
+
+/**
+ * Keresztkorreláció egy ablakban: a legjobb késés [lo, hi] között, és a normált korreláció ott. Fehér zajnál az
+ * ablakon kívüli valódi késés a normált értéken látszik (≈ 0), így a szűk ablak nem ad hamis egyezést.
+ */
+static long xcorrWin(const std::vector<float>& x, const std::vector<float>& y, size_t s0, size_t len, long lo, long hi,
+                     double* norm) {
+    long best = lo;
+    double bestC = -1e300;
+    for (long k = std::max(0L, lo); k <= hi; ++k) {
+        if (s0 + k + len > y.size()) break;
+        double c = 0.0;
+        const float* a = x.data() + s0;
+        const float* b = y.data() + s0 + k;
+        for (size_t i = 0; i < len; ++i) c += static_cast<double>(a[i]) * b[i];
+        if (c > bestC) { bestC = c; best = k; }
+    }
+    double ex = 0.0, ey = 0.0;
+    for (size_t i = 0; i < len; ++i) {
+        ex += static_cast<double>(x[s0 + i]) * x[s0 + i];
+        ey += static_cast<double>(y[s0 + best + i]) * y[s0 + best + i];
+    }
+    if (norm) *norm = ex > 0 && ey > 0 ? bestC / std::sqrt(ex * ey) : 0.0;
+    return best;
+}
+
+/** Fehér zaj a láncon (AetherChain vagy ChainPlayerDsp: `run`), a késés ablakos keresztkorrelációval a jelentett körül. */
+template <class Run>
+static long lagAround(Run&& run, size_t rep, size_t blk, long win, double* norm) {
+    const size_t s0 = blk * 4, len = 8192;
+    const size_t n = ((s0 + len + rep + static_cast<size_t>(win) + 8192) / blk + 1) * blk;
+    std::mt19937 g(33);
+    std::uniform_real_distribution<float> uu(-0.1f, 0.1f);
+    std::vector<float> x(n), xr(n);
+    for (size_t i = 0; i < n; ++i) { x[i] = uu(g); xr[i] = uu(g); }
+    std::vector<float> L = x, R = xr;
+    run(L, R);
+    return xcorrWin(x, L, s0, len, static_cast<long>(rep) - win, static_cast<long>(rep) + win, norm);
+}
+
+/** Lejátszó-lánc beállítás: egy +3 dB-es harang 1 kHz-en a megadott EQ-módban, a lejátszó alaprangjával. */
+static ParamData eqOnly(int32_t eqMode, int32_t rankBase) {
+    ParamData d = bellParams(static_cast<int32_t>(EqFilterMode::ApoDr), eqMode);
+    d.bands[0].gainDb = 3.0f;
+    d.playerEqRank = rankBase;
+    sanitizeParams(d);
+    return d;
+}
+
+} // namespace m2test
+
+/**
+ * Hangminőség M2: a lejátszó hosszú szűrői (ChainPlayerDsp). Az EQ-rang a lejátszó láncán ParamData::playerEqRank
+ * szerint, felső határa minden rátán 16 (ee::Equalizer::kMaxRank; a 17-es és a 18-as rangon az LSP FFT-je hibás,
+ * mérve); a késés keresztkorrelációval = a jelentett; a teljes lejátszói késés <= 5 s; az élő lánc automatikus rangon
+ * marad; futás közbeni rangváltás; ürítés (tekerés / szünet / kézi váltás) után nincs régi hang, a konvolver
+ * utózengése sem; a hangerő a láncon kívül, azonnal hat.
+ */
+static void testPlayerLongFilter() {
+    using namespace mqtest;
+    using namespace m2test;
+    std::printf("[9g] Hangminőség M2: hosszú szűrők a lejátszón (EQ-rang 16-ig, Loudness 7, ürítés, hangerő)\n");
+    const double rates[] = { 44100.0, 48000.0, 96000.0, 192000.0, 384000.0 };
+
+    // 1. A rang: alaprangból a rátával nő, legfeljebb 16; 0 = automatikus (az élő láncoké)
+    {
+        bool ok = true;
+        const uint32_t rs[] = { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
+        for (uint32_t r : rs) {
+            const uint32_t a = ee::Equalizer::firRankFor(r);
+            ok = ok && ee::Equalizer::rankFor(r, 0) == a && ee::Equalizer::rankFor(r, 16) == 16 &&
+                 ee::Equalizer::rankFor(r, 13) == std::min<uint32_t>(13 + (a - 12), 16) &&
+                 ee::Equalizer::rankFor(r, 99) == 16 && ee::Equalizer::rankFor(r, 5) == a;
+        }
+        CHECK(ok && ee::Equalizer::kMaxRank == 16,
+              "rang: 16-os alap minden rátán 16; 13-as alap a rátával nő (13/14/15/16), legfeljebb 16; 0 = automatikus");
+    }
+
+    // 2. Rang 16, EQ SPM és FIR módban, 44,1–384 kHz: a lejátszó lánca (ChainPlayerDsp) a 16-os rangon fut, a mért
+    //    késés (keresztkorreláció) = a jelentett = a becsült (liveq::eqLatency, lejátszói rang)
+    {
+        bool allOk = true;
+        const size_t blk = 1024;
+        for (int32_t mode : { static_cast<int32_t>(EqMode::Spm), static_cast<int32_t>(EqMode::Fir) }) {
+            for (double sr : rates) {
+                const ParamData d = eqOnly(mode, 16);
+                ChainPlayerDsp dsp(d);
+                dsp.prepare(static_cast<uint32_t>(sr), blk, 0);
+                playerSilence(dsp, 0.1, sr, blk);
+                const size_t rep0 = dsp.latencySamples();
+                playerSilence(dsp, static_cast<double>(rep0) / sr + 0.2, sr, blk);
+                const size_t rep = dsp.latencySamples();
+                double norm = 0.0;
+                const long lag = lagAround([&](std::vector<float>& L, std::vector<float>& R) { runPlayer(dsp, L, R, blk); },
+                                           rep, blk, 3000, &norm);
+                const size_t est = liveq::eqLatency(d, static_cast<uint32_t>(sr), true);
+                const size_t n16 = size_t{1} << 16;
+                const size_t want = mode == static_cast<int32_t>(EqMode::Spm) ? n16 : n16 + n16 / 2;
+                const bool ok = dsp.eqRank() == 16 && rep == rep0 && std::labs(lag - static_cast<long>(rep)) <= 2 &&
+                                norm > 0.8 && est >= rep && est - rep <= liveq::kOversamplerMaxLatency && rep >= want &&
+                                rep - want <= liveq::kOversamplerMaxLatency;
+                allOk = allOk && ok;
+                std::printf("         %5.1f kHz EQ %s rang %zu: mért %6ld minta (%7.1f ms, korr. %.3f), jelentett %6zu, becsült %6zu%s\n",
+                            sr / 1000.0, mode == static_cast<int32_t>(EqMode::Spm) ? "SPM" : "FIR", dsp.eqRank(), lag,
+                            1000.0 * static_cast<double>(lag) / sr, norm, rep, est, ok ? "" : "  <-- HIBA");
+            }
+        }
+        CHECK(allOk, "rang 16 (SPM: 65536, FIR: 98304 minta), 44,1–384 kHz: a mért késés = a jelentett (±2 minta) = a becsült");
+    }
+
+    // 3. A teljes lejátszói lánc (Legjobb fokozat: EQ SPM, Loudness 7, mélyvágás és mono FIR, limiter 22) alaprang
+    //    szerint 12–16 és rátánként: mért = jelentett, és a felmintavételezéssel (libsoxr Referencia, legfeljebb 373 ms,
+    //    mérve: terv-hangminoseg-ablak 1.4) együtt is <= 5 s. Az alaprang = ParamData::playerEqRank (a fokozat írja).
+    {
+        bool allOk = true;
+        double worstMs = 0.0;
+        std::printf("         Lejátszói lánc, Legjobb fokozat, ms (mért; a zárójelben a futó EQ-rang):\n");
+        std::printf("         alaprang |  44,1 kHz  |   48 kHz   |   96 kHz   |  192 kHz   |  384 kHz\n");
+        for (int32_t base = 12; base <= 16; ++base) {
+            std::printf("            %2d    ", base);
+            for (double sr : rates) {
+                AetherChain chain;
+                chain.setSampleRate(sr);
+                chain.setPlayerEqRank(base);
+                chain.setSampleRate(sr);
+                chain.startWorker();
+                ParamData d = tierParams(liveq::kTierBest);
+                d.playerEqRank = base;
+                chain.applyParamsRT(d);
+                const size_t blk = 1024;
+                bool ok = settle(chain, blk, 0.2);
+                const size_t rep0 = chain.dspLatencySamples(blk);
+                ok = ok && settle(chain, blk, static_cast<double>(rep0) / sr + 0.2);
+                const size_t rep = chain.dspLatencySamples(blk);
+                double norm = 0.0;
+                const long lag = lagAround([&](std::vector<float>& L, std::vector<float>& R) {
+                    runBlocks([&](float* a, float* b, size_t m) { chain.process(a, b, m); }, L, R, blk);
+                }, rep, blk, 3000, &norm);
+                const uint32_t rate = static_cast<uint32_t>(sr);
+                const size_t est = liveq::chainLatency(chain.params(), rate, chain.firLatency(), true);
+                ok = ok && rep == rep0 && std::labs(lag - static_cast<long>(rep)) <= 2 && norm > 0.5 && est >= rep &&
+                     chain.eqFirRank() == ee::Equalizer::rankFor(rate, base) && chain.params().loudMode == 7;
+                const double ms = 1000.0 * static_cast<double>(lag) / sr;
+                worstMs = std::max(worstMs, ms);
+                allOk = allOk && ok;
+                std::printf("| %6.1f (%zu)%s", ms, chain.eqFirRank(), ok ? " " : "!");
+                chain.stopWorker();
+            }
+            std::printf("\n");
+        }
+        CHECK(allOk, "Legjobb fokozat, alaprang 12–16, 44,1–384 kHz: mért = jelentett (±2 minta), a becslő nem kevesebb, a rang a rankFor szerint");
+        CHECK(worstMs + 373.0 <= 5000.0, "a legnagyobb lejátszói lánckésés %.0f ms + felmintavételezés (Referencia) legfeljebb 373 ms = %.0f ms <= 5 s",
+              worstMs, worstMs + 373.0);
+    }
+
+    // 4. Az élő lánc (setPlayerEqRank nélkül) a 16-os playerEqRank mellett is az automatikus rangon marad
+    {
+        bool ok = true;
+        for (double sr : { 48000.0, 192000.0 }) {
+            AetherChain chain;
+            chain.setLiveCap(false);   // korlát nélkül is: a rang csak a lejátszó láncán nő
+            chain.setSampleRate(sr);
+            chain.applyParamsRT(eqOnly(static_cast<int32_t>(EqMode::Spm), 16));
+            settle(chain, 1024, 0.05);
+            ok = ok && chain.eqFirRank() == ee::Equalizer::firRankFor(static_cast<uint32_t>(sr));
+        }
+        CHECK(ok, "az élő lánc (rendszerhang) a playerEqRank 16 mellett is az automatikus rangon fut (48 kHz: 13, 192 kHz: 15)");
+    }
+
+    // 5. Futás közbeni rangváltás (másik szálról, mint a motor setParams-a): a lánc le-fel úsztatással veszi át, a
+    //    kimenet nem ugrik (a szinusz burkolója legfeljebb a bemeneté), utána a mért késés az új rangé
+    {
+        const double sr = 48000.0;
+        const size_t blk = 512;
+        ChainPlayerDsp dsp(eqOnly(static_cast<int32_t>(EqMode::Spm), 13));
+        dsp.prepare(static_cast<uint32_t>(sr), blk, 0);
+        playerSilence(dsp, 0.5, sr, blk);
+        const size_t r13 = dsp.eqRank(), lat13 = dsp.latencySamples();
+        std::thread t([&] { dsp.setParams(eqOnly(static_cast<int32_t>(EqMode::Spm), 16)); });
+        t.join();
+        // szinusz a váltás alatt: a kimenet sehol nem lépi túl a bemenet 1,5-szeresét (a +3 dB-es harang 1 kHz-en
+        // 1,41-szeres), és nincs ugrás
+        std::vector<float> L = sine(1000.0, 0.5, static_cast<size_t>(4.0 * sr), sr), R = L;
+        runPlayer(dsp, L, R, blk);
+        float peak = 0.0f;
+        for (float v : L) peak = std::max(peak, std::fabs(v));
+        const size_t r16 = dsp.eqRank(), lat16 = dsp.latencySamples();
+        playerSilence(dsp, static_cast<double>(lat16) / sr + 0.2, sr, blk);
+        double norm = 0.0;
+        const long lag = lagAround([&](std::vector<float>& a, std::vector<float>& b) { runPlayer(dsp, a, b, blk); }, lat16,
+                                   blk, 3000, &norm);
+        CHECK(r13 == 13 && lat13 >= (size_t{1} << 13) && lat13 < (size_t{1} << 14) && r16 == 16 &&
+                  lat16 >= (size_t{1} << 16) && lat16 < (size_t{1} << 16) + 2048 && peak <= 0.5f * 1.5f &&
+                  std::labs(lag - static_cast<long>(lat16)) <= 2 && norm > 0.8,
+              "futás közben 13 -> 16: átvéve (rang %zu -> %zu, késés %zu -> %zu, mért %ld), a kimenet csúcsa %.3f (bemenet 0,5)",
+              r13, r16, lat13, lat16, lag, peak);
+    }
+
+    // 6. Ürítés (tekerés, szünet, kézi váltás: ExclusiveDsp::flush): utána csak a csend kimenete csend, a konvolver
+    //    utózengése sem szól; ugyanez ürítés nélkül hangot ad (a próba érzékeny). Utána a lánc újra helyesen szól.
+    {
+        const double sr = 48000.0;
+        const size_t blk = 1024;
+        auto build = [&](ChainPlayerDsp& dsp) {
+            IrData ir;
+            ir.sampleRate = static_cast<uint32_t>(sr);
+            ir.left.assign(static_cast<size_t>(0.5 * sr), 0.0f);
+            ir.right = ir.left;
+            // közvetlen hang és három visszhang (0,1 / 0,3 / 0,45 s): az utózengés 0,45 s-ig tart, a szint mérsékelt
+            ir.left[0] = 1.0f;
+            ir.left[static_cast<size_t>(0.10 * sr)] = 0.5f;
+            ir.left[static_cast<size_t>(0.30 * sr)] = 0.3f;
+            ir.left[static_cast<size_t>(0.45 * sr)] = 0.2f;
+            ir.right = ir.left;
+            dsp.submitIr(std::move(ir));
+            dsp.prepare(static_cast<uint32_t>(sr), blk, 0);
+            for (int it = 0; it < 20000 && !dsp.convolverActive(); ++it) {   // a példány a háttérszálon készül
+                playerSilence(dsp, 0.02, sr, blk);
+                std::this_thread::sleep_for(std::chrono::microseconds(500));
+            }
+            playerSilence(dsp, 2.5, sr, blk);
+            return dsp.convolverActive();
+        };
+        ParamData best = tierParams(liveq::kTierBest);
+        best.subsonicMode = 0; best.monoMode = 0;   // IIR ágak: a próba nem vár a FIR-ágakra
+        best.set(kFlagConvolver, true);
+        sanitizeParams(best);
+        ParamData convOnly = transparentParams();   // csak a konvolver: az utózengés ürítése önmagában
+        convOnly.set(kFlagConvolver, true);
+        sanitizeParams(convOnly);
+        bool convOk = true;
+        auto tailAfter = [&](const ParamData& d, bool flush, size_t* latOut) {
+            ChainPlayerDsp dsp(d);
+            convOk = build(dsp) && convOk;
+            const size_t lat0 = dsp.latencySamples();
+            std::mt19937 g(5);
+            std::uniform_real_distribution<float> uu(-0.3f, 0.3f);
+            // zaj a lánc kiteléséig + 1 s (teljes blokkokban): a késleltető vonalak és az utózengés is tele vannak vele
+            std::vector<float> L((lat0 + static_cast<size_t>(sr)) / blk * blk + blk), R(L.size());
+            for (size_t i = 0; i < L.size(); ++i) { L[i] = uu(g); R[i] = uu(g); }
+            runPlayer(dsp, L, R, blk);
+            const size_t lat = dsp.latencySamples();
+            if (latOut) *latOut = lat;
+            const auto t0 = std::chrono::steady_clock::now();
+            if (flush) dsp.flush();
+            // csend a lánc késése + az IR hossza + 0,5 s-ig: ürítés után ennek a kimenete csak csend lehet
+            std::vector<float> S(static_cast<size_t>(static_cast<double>(lat) + 1.0 * sr), 0.0f), SR(S.size(), 0.0f);
+            runPlayer(dsp, S, SR, blk);
+            float mx = 0.0f;
+            for (size_t i = 0; i < S.size(); ++i) mx = std::max({ mx, std::fabs(S[i]), std::fabs(SR[i]) });
+            // utána új zaj: a lánc a jelentett késéssel szól (a konvolver ürítés után épített új példányával)
+            for (int it = 0; it < 20000 && dsp.convolverRebuilding(); ++it) {
+                playerSilence(dsp, 0.005, sr, blk);
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+            }
+            if (flush)
+                std::printf("         ürítés után a konvolver új példánya %.1f ms alatt készült el (0,5 s-os IR, 48 kHz; a "
+                            "csend feldolgozásával együtt)\n",
+                            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            convOk = dsp.convolverActive() && !dsp.convolverRebuilding() && convOk;
+            playerSilence(dsp, 0.3, sr, blk);
+            double norm = 0.0;
+            const size_t rep = dsp.latencySamples();
+            const long lag = lagAround([&](std::vector<float>& a, std::vector<float>& b) { runPlayer(dsp, a, b, blk); }, rep,
+                                       blk, 3000, &norm);
+            return std::make_tuple(mx, lag, rep, norm);
+        };
+        size_t lat = 0, latC = 0;
+        const auto [mxFlush, lagF, repF, normF] = tailAfter(best, true, &lat);
+        const auto [mxKeep, lagK, repK, normK] = tailAfter(best, false, nullptr);
+        const auto [mxFlushC, lagFC, repFC, normFC] = tailAfter(convOnly, true, &latC);
+        const auto [mxKeepC, lagKC, repKC, normKC] = tailAfter(convOnly, false, nullptr);
+        (void)lagK; (void)repK; (void)normK; (void)lagKC; (void)repKC; (void)normKC;
+        CHECK(convOk && mxFlush == 0.0f && mxKeep > 0.1f,
+              "Legjobb fokozat + 0,5 s-os IR (lánckésés %.0f ms): ürítés után a csend kimenete bitre csend (max %.3g; "
+              "ürítés nélkül %.3f)", 1000.0 * lat / sr, mxFlush, mxKeep);
+        CHECK(convOk && mxFlushC == 0.0f && mxKeepC > 0.1f,
+              "csak konvolver (0,45 s-os visszhang, lánckésés %zu minta): ürítés után nincs utózengés (max %.3g; ürítés "
+              "nélkül %.3f)", latC, mxFlushC, mxKeepC);
+        CHECK(std::labs(lagF - static_cast<long>(repF)) <= 2 && normF > 0.5 && std::labs(lagFC - static_cast<long>(repFC)) <= 2 &&
+                  normFC > 0.5,
+              "ürítés után a lánc az új konvolver-példánnyal újra szól: mért késés %ld = jelentett %zu (korr. %.3f); csak "
+              "konvolver: %ld = %zu (korr. %.3f)", lagF, repF, normF, lagFC, repFC, normFC);
+    }
+
+    // 7. A hangerő a láncon kívül hat: 2 s-nál hosszabb láncnál is legfeljebb 5 ms + egy blokk alatt áll be
+    {
+        const double sr = 48000.0;
+        const size_t blk = 512;
+        ParamData d = eqOnly(static_cast<int32_t>(EqMode::Fir), 16);
+        d.set(kFlagLoudness, true); d.loudMode = 7;
+        sanitizeParams(d);
+        ChainPlayerDsp dsp(d);
+        dsp.prepare(static_cast<uint32_t>(sr), blk, 0);
+        playerSilence(dsp, 0.1, sr, blk);
+        const size_t lat = dsp.latencySamples();
+        // állandó szinusz a lánc kiteléséig
+        std::vector<float> L = sine(1000.0, 0.25, lat + static_cast<size_t>(0.5 * sr), sr), R = L;
+        runPlayer(dsp, L, R, blk);
+        const size_t tail = 4800;
+        const double before = toneAmp(std::vector<float>(L.end() - tail, L.end()), 0, 1000.0, sr);
+        dsp.setVolume(0.8, -1);   // (0,8 - 1) · 50 dB = -10 dB
+        // a hangerő-váltás utáni első 10 ms (5 ms simítás + a blokk) után már a végső szint
+        const size_t n2 = static_cast<size_t>(0.1 * sr);
+        std::vector<float> L2(n2), R2(n2);
+        for (size_t i = 0; i < n2; ++i) L2[i] = R2[i] = 0.25f * static_cast<float>(std::sin(2.0 * kPi * 1000.0 * (L.size() + i) / sr));
+        runPlayer(dsp, L2, R2, blk);
+        const size_t from = static_cast<size_t>(0.010 * sr) + blk;
+        const double after = toneAmp(std::vector<float>(L2.begin() + static_cast<std::ptrdiff_t>(from), L2.end()), 0, 1000.0, sr);
+        const double db = 20.0 * std::log10(after / before);
+        CHECK(lat > static_cast<size_t>(1.5 * sr) && std::fabs(db + 10.0) < 0.1,
+              "hangerő -10 dB a %.0f ms-os láncon: %.0f ms után már %.2f dB (nem a lánc késése után)", 1000.0 * lat / sr,
+              1000.0 * static_cast<double>(from) / sr, db);
+    }
+
+    // 8. A rangváltás és a sávállítás ára a feldolgozó szálon: a 16-os rangú EQ kerneleinek újraszámolása (sávállítás
+    //    után az első blokkban). Mérés, nem követelmény: a jelentés ezt a számot közli.
+    {
+        const double sr = 48000.0;
+        const size_t blk = 1024;
+        for (int32_t base : { 13, 16 }) {
+            ChainPlayerDsp dsp(eqOnly(static_cast<int32_t>(EqMode::Spm), base));
+            dsp.prepare(static_cast<uint32_t>(sr), blk, 0);
+            playerSilence(dsp, 0.5, sr, blk);
+            double worst = 0.0;
+            std::vector<float> lr(blk * 2, 0.0f);
+            for (int k = 0; k < 10; ++k) {
+                ParamData p = eqOnly(static_cast<int32_t>(EqMode::Spm), base);
+                p.bands[0].gainDb = 1.0f + 0.5f * static_cast<float>(k);
+                dsp.setParams(p);
+                for (int b = 0; b < 4; ++b) {
+                    std::fill(lr.begin(), lr.end(), 0.0f);
+                    const auto t0 = std::chrono::steady_clock::now();
+                    dsp.process(lr.data(), blk);
+                    worst = std::max(worst, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+                }
+            }
+            std::printf("  [INFO] EQ sávállítás, rang %zu: a leglassabb blokk %.2f ms (a blokk ideje %.2f ms, 48 kHz, 1024)\n",
+                        dsp.eqRank(), worst, 1000.0 * blk / sr);
+        }
+    }
+}
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify DSP modulteszt (EasyEffects könyvtárak)\n");
@@ -4598,6 +4961,7 @@ int main() {
     testMonoFirChain();
     testMonoFirBench();
     testLiveQuality();
+    testPlayerLongFilter();
     testAutogain();
     testEqLatency();
     testEqRateRank();

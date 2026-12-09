@@ -59,12 +59,20 @@ class ChainPlayerDsp : public ExclusiveDsp {
 public:
     explicit ChainPlayerDsp(const ParamData& initial) {
         chain_.setSampleRate(48000);
+        chain_.setPlayerEqRank(initial.playerEqRank);
         chain_.startWorker();
         params_.write(initial);
     }
     ~ChainPlayerDsp() override { chain_.stopWorker(); }
 
-    void setParams(const ParamData& p) { params_.write(p); }
+    /**
+     * Új beállítás (nem valós idejű szálról). A lejátszó saját lánca a teljes beállítással fut (nincs élő korlát); az EQ
+     * hosszú szűrője (ParamData::playerEqRank) itt készül el, mielőtt a kimenet szála a beállítást átveszi.
+     */
+    void setParams(const ParamData& p) {
+        chain_.setPlayerEqRank(p.playerEqRank);
+        params_.write(p);
+    }
     void submitIr(IrData ir) { chain_.submitIr(std::move(ir)); }
 
     /** Digitális hangerő (0..1, hallás szerinti skála) és némítás; level < 0 / mute < 0: nem változik. */
@@ -83,6 +91,7 @@ public:
     void prepare(uint32_t rate, uint32_t blockFrames, int ditherBits) override {
         chain_.setSampleRate(rate);
         chain_.reset();
+        chain_.requestFlush();           // új hangfolyam (pl. más formátumú szám): a konvolver előző utózengése se szóljon
         rate_ = rate;
         bits_ = ditherBits;
         appliedSeq_ = 0;                 // a beállítás újra, az új bitmélységgel
@@ -117,6 +126,14 @@ public:
     }
 
     size_t latencySamples() const override { return latency_.load(std::memory_order_relaxed); }
+    /** Tekerés, szünet, kézi számváltás: a lánc a következő blokk előtt üres (AetherChain::requestFlush). */
+    void flush() override { chain_.requestFlush(); }
+    /** A lánc futó EQ-rangja (teszteknek; a kimenet szálán vagy leállított kimenetnél). */
+    size_t eqRank() const { return chain_.eqFirRank(); }
+    /** Fut-e már a konvolver példánya (teszteknek; a kimenet szálán vagy leállított kimenetnél). */
+    bool convolverActive() const { return chain_.convolverActive(); }
+    /** Ürítés után készül-e még a konvolver új példánya (teszteknek; a kimenet szálán vagy leállított kimenetnél). */
+    bool convolverRebuilding() const { return chain_.convolverRebuilding(); }
 
     // ---- a motornak (bármely szálról)
     StereoTapRing<65536>& tap() { return tap_; }

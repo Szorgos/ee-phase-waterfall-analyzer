@@ -71,6 +71,34 @@ public:
      * frekvenciafelbontása (Hz) és a késleltetés (ms) minden rátán a 44,1/48 kHz-es (decramp nem számít bele).
      */
     static uint32_t firRankFor(uint32_t sampleRate);
+
+    /**
+     * A rang felső határa. Mérve (WSL, x86 AVX-512, 2026-12-09, a hangminoseg-m2 jelentésében): az LSP csomagolt FFT-je
+     * (az SPM mód ezt használja) 17-es rangtól hibás eredményt ad (oda-vissza eltérés ±1-es bemeneten 3,5 a 16-os rang
+     * 6·10⁻⁵-je helyett), a gyors konvolúció (FIR / FFT mód) 18-as rangon csupa nullát. Az ok: az LSP SIMD FFT-táblái
+     * eddig a rangig érnek. Ezért 16 fölé semmilyen rátán nem megyünk.
+     */
+    static constexpr uint32_t kMaxRank = 16;
+    /**
+     * A rang alaprangból. base <= 0: automatikus (firRankFor). Különben a 48 kHz-es alaprang (12..16) a rátával
+     * ugyanúgy nő, mint a firRankFor-é (88,2 kHz-től +1, 176,4 kHz-től +2, 352,8 kHz-től +3), de legfeljebb kMaxRank.
+     */
+    static uint32_t rankFor(uint32_t sampleRate, int32_t base);
+    /**
+     * Az alaprang (ParamData::playerEqRank; 0 = automatikus). Csak a lejátszó saját lánca állítja; az élő láncok
+     * automatikus rangon maradnak. Bármely szálról; a prepare() és a setSampleRate() ebből számol.
+     */
+    void setRankBase(int32_t base);
+    int32_t rankBase() const;
+    /** A mostani mintavételhez és alaprangjához tartozó rang (a feldolgozó szálról). */
+    size_t wantedRank() const;
+    /** Kész-e a wantedRank() rangú tartalék (a feldolgozó szálról; a prepare() készíti el). */
+    bool spareReady() const;
+    /**
+     * Valós idejű: ha kész a wantedRank() rangú tartalék, átveszi (mutatócsere, foglalás nélkül). A késleltető vonal
+     * üres lesz. true: a futó rang most más, mint előtte volt.
+     */
+    bool adoptWantedRank();
     /** Beállítások átvétele (a plugin update_settings() megfelelője; valós idejű szálból is hívható). */
     void update(const ParamData& d);
     /** Helyben végzett sztereó feldolgozás. */

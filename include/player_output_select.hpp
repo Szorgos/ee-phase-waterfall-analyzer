@@ -105,6 +105,7 @@ public:
     void unlock() override { if (PlayerOutput* c = cur_.load()) c->unlock(); else idle_.unlock(); }
     void flush() override { if (PlayerOutput* c = cur_.load()) c->flush(); }
     uint64_t consumedFrames() const override { PlayerOutput* c = cur_.load(); return c ? c->consumedFrames() : UINT64_MAX; }
+    uint64_t dspLatencyFrames() const override { PlayerOutput* c = cur_.load(); return c ? c->dspLatencyFrames() : 0; }
     bool settlesOnRateChange() const override { PlayerOutput* c = cur_.load(); return c && c->settlesOnRateChange(); }
     std::vector<uint32_t> supportedRates() const override {
         if (want_.load() && exclusive_) return exclusive_->supportedRates();

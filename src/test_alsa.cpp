@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <filesystem>
@@ -105,9 +106,13 @@ public:
         std::lock_guard<std::mutex> lk(m);
         for (size_t i = 0; i < n * 2 && got.size() < cap_ * 2; ++i) got.push_back(s[i]);
     }
+    size_t latencySamples() const override { return inner_.latencySamples(); }
+    /** Az ürítés (tekerés, szünet, kézi váltás) a valódi láncnak is megy; a hívásokat számolja. */
+    void flush() override { ++flushes; inner_.flush(); }
     std::mutex m;
     std::vector<float> got;
     std::atomic<uint32_t> prepared{0};
+    std::atomic<int> flushes{0};
 
 private:
     ChainPlayerDsp& inner_;
@@ -216,6 +221,78 @@ static void testBusyDevice() {
         a.setOpenHooksForTest({}, 3000, 10000);
         CHECK(a.open(44100, silence, &err) && a.isOpen(), "utána a valódi megnyitás (null eszköz) rendben működik");
     }
+}
+
+/**
+ * Hangminőség M2: a lejátszó hosszú szűrője (EQ SPM, 16-os rang, 1,49 s 44,1 kHz-en) a közvetlen ALSA-kimeneten (null
+ * eszköz, hang nélkül). A kimenet a lánc késését jelenti a lejátszónak; a lánc ürítése (ExclusiveDsp::flush, a kimenet
+ * szálán) tekeréskor, szünetkor és kézi számváltáskor fut, szünetmentes váltáskor nem.
+ */
+static void testLongFilterFlush() {
+    std::printf("\n[8] Hosszú szűrő a közvetlen kimeneten: késés, ürítés tekeréskor / szünetkor / kézi váltáskor, szünetmentes váltáskor nem\n");
+    const fs::path a = fs::temp_directory_path() / "aq_alsa_m2_a.wav", b = fs::temp_directory_path() / "aq_alsa_m2_b.wav";
+    writeWav(a, 44100, 22050);   // 0,5 s
+    writeWav(b, 44100, 88200);   // 2 s
+    ParamData d = transparentParams();
+    d.set(kFlagEq, true);
+    d.numBands = 1;
+    d.bands[0].type = static_cast<int32_t>(EqBandType::Bell);
+    d.bands[0].mode = static_cast<int32_t>(EqFilterMode::ApoDr);
+    d.bands[0].freq = 1000.0f; d.bands[0].gainDb = 3.0f; d.bands[0].q = 1.0f;
+    d.eqMode = static_cast<int32_t>(EqMode::Spm);
+    d.playerEqRank = 16;
+    sanitizeParams(d);
+    ChainPlayerDsp chain(d);
+    SpyDsp spy(chain, 0);
+    auto* alsa = new AlsaPlayerOutput("null");
+    alsa->setExclusiveDsp(&spy);
+    auto* shared = new NullShared;
+    auto* sel = new SelectablePlayerOutput(std::unique_ptr<PlayerOutput>(shared), std::unique_ptr<PlayerOutput>(alsa));
+    sel->setExclusive(true);
+    {
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(sel) };
+        int nextCalls = 0;
+        p.setNextProvider([&](uint64_t, std::string& path, uint64_t& tok) {
+            if (++nextCalls > 1) return false;
+            path = b.string();
+            tok = 2;
+            return true;
+        });
+        const bool opened = p.open(a.string()) && sel->exclusiveActive();
+        const bool latOk = waitUntil([&] { return sel->dspLatencyFrames() >= 65536; });
+        CHECK(opened && latOk && chain.eqRank() == 16,
+              "a közvetlen kimenet a lánc késését jelenti: %llu keret (%.0f ms, EQ-rang %zu)",
+              static_cast<unsigned long long>(sel->dspLatencyFrames()), 1000.0 * sel->dspLatencyFrames() / 44100.0, chain.eqRank());
+        const int f0 = spy.flushes.load();
+
+        // szünetmentes váltás A -> B: a hallott szám a B lesz (a lánc késése után), ürítés nélkül
+        const bool switched = waitUntil([&] { return p.currentToken() == 2; }, 15000);
+        CHECK(switched && spy.flushes.load() == f0, "szünetmentes váltás A -> B: a lánc nem ürül (ürítések: %d -> %d)", f0,
+              spy.flushes.load());
+
+        // tekerés: a kimenet szála üríti a láncot
+        p.seek(0.5);
+        const bool seekFlushed = waitUntil([&] { return spy.flushes.load() == f0 + 1; });
+        CHECK(seekFlushed, "tekerés: a lánc ürül (%d)", spy.flushes.load() - f0);
+
+        // szünet: a lánc ürül, a pozíció a hallott helyen marad (a dekóder oda áll vissza)
+        waitUntil([&] { return p.position() > 0.6; }, 8000);
+        const double before = p.position();
+        p.pause();
+        const double after = p.position();
+        const bool pauseFlushed = waitUntil([&] { return spy.flushes.load() == f0 + 2; });
+        CHECK(pauseFlushed && std::fabs(after - before) < 0.05 && p.state() == FilePlayer::State::Paused,
+              "szünet: a lánc ürül (%d), a pozíció %.3f s -> %.3f s (a hallott hely)", spy.flushes.load() - f0, before, after);
+
+        // kézi váltás (azonos formátum, ugyanaz a hangfolyam): a lánc ürül
+        p.play();
+        const bool manual = p.open(a.string());
+        const bool manualFlushed = waitUntil([&] { return spy.flushes.load() == f0 + 3; });
+        CHECK(manual && manualFlushed, "kézi számváltás: a lánc ürül (%d)", spy.flushes.load() - f0);
+        p.stop();
+    }
+    fs::remove(a);
+    fs::remove(b);
 }
 
 int main() {
@@ -465,6 +542,8 @@ int main() {
         CHECK(selFail7.open(96000, silence, nullptr) && !selFail7.exclusiveActive() && failHookCalls == 0,
               "előzetes aktív ALSA nélküli sikertelen kizárólagos nyitáskor nincs felesleges várakozás (hook = 0)");
     }
+
+    testLongFilterFlush();
 
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;

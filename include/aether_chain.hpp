@@ -94,6 +94,25 @@ public:
     /** Az EQ futó FIR/FFT/SPM rangja (teszteknek; a feldolgozó szálról vagy leállított láncnál olvasd). */
     size_t eqFirRank() const { return eq_.firRank(); }
 
+    /**
+     * A lejátszó saját láncának EQ-alaprangja (ParamData::playerEqRank; 0 = automatikus, különben 12..16 48 kHz-en, a
+     * rátával nő, legfeljebb ee::Equalizer::kMaxRank). Csak a ChainPlayerDsp hívja: az élő láncok (rendszerhang, zónák)
+     * automatikus rangon maradnak, mert ott a késési korlát él. Nem valós idejű (a futó feldolgozás mellett, másik
+     * szálról is): az új rangú példányt itt foglalja le; a feldolgozó szál egy le-fel úsztatott váltással veszi át.
+     */
+    void setPlayerEqRank(int32_t base) {
+        playerRank_.store(true, std::memory_order_relaxed);
+        eq_.setRankBase(base);
+        prepareSampleRate(static_cast<double>(sampleRate_.load()));
+    }
+
+    /**
+     * A lánc belső állapotának ürítése a következő process() előtt (bármely szálról): a késleltető vonalak, a szűrők és
+     * a konvolver utózengése. A lejátszó tekeréskor, szünetkor és kézi számváltáskor hívja (a régi hang ne szóljon). A
+     * konvolver példányát a háttérszál újraépíti; addig a konvolver ága nem szól tovább a régi jelből.
+     */
+    void requestFlush() { flushReq_.store(true, std::memory_order_release); }
+
     double sampleRate() const { return sampleRate_.load(); }
 
     /** 384 kHz fölötti mintavételen a lánc nem dolgozik (bitpontos átvitel); bármely szálról olvasható. */
@@ -222,6 +241,8 @@ public:
     /** Helyben végzett sztereó feldolgozás. */
     void process(float* L, float* R, size_t n) {
         ee::DspScope scope;
+        if (flushReq_.load(std::memory_order_relaxed) && flushReq_.exchange(false, std::memory_order_acq_rel)) flushRT();
+        if (playerRank_.load(std::memory_order_relaxed)) checkEqRankRT();
         // Futás közben átkapcsolt élő korlát (setLiveCap, pl. a hangforrás szerinti döntés): a mentett beállítást az új
         // korláttal újra alkalmazzuk (a szokásos le-fel úsztatott váltással). Csak mezőírás, foglalás nélkül.
         if (const uint32_t g = liveCapGen_.load(std::memory_order_acquire); g != appliedCapGen_) {
@@ -287,6 +308,8 @@ public:
     }
     bool isLoudnessClipping() const { return current_.has(kFlagLoudness) && loudness_.isClipping(); }
     bool convolverActive() const { return irStage_.active != nullptr; }
+    /** Ürítés után a konvolver új, üres példánya még készül (addig az ága csendes); a feldolgozó szálról olvasd. */
+    bool convolverRebuilding() const { return convHold_; }
 
     /** A Magic Touch mérései és beavatkozásai (bármely szálról). false, ha még nincs adat. */
     bool magicDiag(magic::MagicDiag& out) const { return magic_.diag(out); }
@@ -386,6 +409,45 @@ private:
         crossfeed_.reset();
     }
 
+    /**
+     * requestFlush végrehajtása a feldolgozó szálon (foglalás nélkül, csak nullázás): minden modul és A/B-késleltető
+     * üres, a konvolver régi példánya nem szól tovább (a háttérszál újat épít ugyanabból a kernelből). Utána a kimenet
+     * a késleltető modulok kiteltéig néma, majd 5 ms alatt felúsztat (applyFade); a folyamatban lévő váltás azonnal
+     * életbe lép.
+     */
+    void flushRT() {
+        reset();
+        if (irStage_.active) {
+            convHold_ = true;
+            convRebuild_.fetch_add(1, std::memory_order_release);
+        }
+        if (fade_ == Fade::Out) switchToPending();   // a függő váltás most, a néma pillanatban
+        eqWasReset_ = current_.has(kFlagEq);
+        loudnessWasReset_ = current_.has(kFlagLoudness);
+        fade_ = Fade::In;
+        fadePos_ = 0;
+        sinceSwitch_ = 0;
+    }
+
+    /**
+     * A lejátszó EQ-rangja (setPlayerEqRank) eltér-e a futótól, és kész-e az új példány: ha igen, le-fel úsztatott
+     * váltás indul (a switchToPending veszi át, mert a késleltetés változik). Kikapcsolt EQ-nál azonnal átveszi; IIR
+     * módban a rang nem számít, ott a következő váltásig vár (az IIR-szűrő állapota ne vesszen el).
+     */
+    void checkEqRankRT() {
+        if (fade_ != Fade::None || eq_.firRank() == eq_.wantedRank() || !eq_.spareReady()) return;
+        if (!current_.has(kFlagEq)) {
+            eq_.adoptWantedRank();
+            eq_.update(current_);
+            return;
+        }
+        if (current_.eqMode == static_cast<int32_t>(EqMode::Iir)) return;
+        pending_ = current_;
+        pendingOv_ = activeOv_.load(std::memory_order_relaxed);
+        fadePos_ = fadeLen_;
+        fade_ = Fade::Out;
+    }
+
     /** Kell-e kattanásmentes (le-fel úsztatott) váltás a két beállítás között. */
     static bool needsDeclick(const ParamData& a, const ParamData& b) {
         const uint32_t mods = kFlagEq | kFlagLoudness | kFlagBass | kFlagStereoTools | kFlagMono | kFlagCrossfeed | kFlagConvolver | kFlagLimiter | kFlagAutogain |
@@ -408,11 +470,13 @@ private:
         const ParamData old = current_;
         current_ = pending_;
         activeOv_.store(pendingOv_, std::memory_order_relaxed);
+        // A lejátszó EQ-rangja (setPlayerEqRank): a néma pillanatban veszi át az elkészült új példányt (üres késleltető vonal)
+        const bool rankChanged = playerRank_.load(std::memory_order_relaxed) && eq_.adoptWantedRank();
         applyParamsInternal(current_);
         preampCur_ = preampTarget_;
         // A most bekapcsolt modul ne a régi (elavult) belső állapotából induljon
         eqWasReset_ = current_.has(kFlagEq) &&
-                      (!old.has(kFlagEq) || old.eqMode != current_.eqMode || old.eqDecramp != current_.eqDecramp);
+                      (rankChanged || !old.has(kFlagEq) || old.eqMode != current_.eqMode || old.eqDecramp != current_.eqDecramp);
         if (eqWasReset_) eq_.reset();
         loudnessWasReset_ = current_.has(kFlagLoudness) &&
                             (!old.has(kFlagLoudness) || old.loudMode != current_.loudMode || old.loudStd != current_.loudStd || old.loudApprox != current_.loudApprox);
@@ -530,11 +594,22 @@ private:
             u = st.pending.exchange(nullptr, std::memory_order_acq_rel);
         }
         if (!u) {
-            if (on && st.active) convolverPath(st.active, L, R, m);
+            // Ürítés után (convHold_) a régi példány utózengése nem szól, és a száraz jel sem (az konvolúció nélkül
+            // szólna): amíg az új, üres példány el nem készül, csend; utána egy blokk alatt úszik be
+            if (on && st.active) {
+                if (convHold_) {
+                    std::memset(L, 0, m * sizeof(float));
+                    std::memset(R, 0, m * sizeof(float));
+                } else {
+                    convolverPath(st.active, L, R, m);
+                }
+            }
             return;
         }
         ee::ZitaInstance* oldInst = st.active;
         ee::ZitaInstance* newInst = u->inst;
+        const bool hold = convHold_;
+        convHold_ = false;   // az új (még nem használt) példány üres
         if (!on) {
             st.active = newInst;
             u->old = oldInst;
@@ -545,7 +620,12 @@ private:
         std::memcpy(aR_.data(), R, m * sizeof(float));
         std::memcpy(bL_.data(), L, m * sizeof(float));
         std::memcpy(bR_.data(), R, m * sizeof(float));
-        if (oldInst) convolverPath(oldInst, aL_.data(), aR_.data(), m);
+        if (hold) {
+            std::memset(aL_.data(), 0, m * sizeof(float));
+            std::memset(aR_.data(), 0, m * sizeof(float));
+        } else if (oldInst) {
+            convolverPath(oldInst, aL_.data(), aR_.data(), m);
+        }
         if (newInst) convolverPath(newInst, bL_.data(), bR_.data(), m);
         const float inv = 1.0f / static_cast<float>(m);
         for (size_t i = 0; i < m; ++i) {
@@ -679,6 +759,7 @@ private:
         IrKey lastIr;
         ee::ConvKernel kernel;
         uint32_t builtQuantum = 0;
+        uint32_t seenConvRebuild = convRebuild_.load();
         bool published = false;
         const ee::ZitaInstance* publishedInst = nullptr;
         while (workerRunning_) {
@@ -731,6 +812,11 @@ private:
                 }
                 // A hoszt blokkmérete változott, vagy a példány túlterhelés miatt leállt: új példány
                 if (quantum != 0 && quantum != builtQuantum) rebuild = true;
+                // Ürítés (requestFlush): a régi példány a régi jel utózengését tartja, üres példány kell
+                if (const uint32_t fr = convRebuild_.load(std::memory_order_acquire); fr != seenConvRebuild) {
+                    seenConvRebuild = fr;
+                    rebuild = true;
+                }
                 if (published && publishedInst && publishedInst->failed()) rebuild = true;
                 if (rebuild && kernel.valid() && quantum != 0) {
                     auto* inst = new ee::ZitaInstance();
@@ -769,7 +855,8 @@ private:
     ee::StereoTools stereoTools_;
     mono::MonoBass monoBass_;
     agc::Autogain autogain_;
-    abcmp::AbCompare abEq_{ size_t{1} << 16 };     // az EQ FIR/FFT-késleltetése (384 kHz-en 49 152 minta) + blokk
+    // Az EQ FIR/FFT-késleltetése + blokk: a lejátszó 16-os rangján 98 304 minta (+ a decramp túlmintavételezője) + 8192
+    abcmp::AbCompare abEq_{ size_t{1} << 17 };
     abcmp::AbCompare abLoud_{ size_t{1} << 18 };   // a Loudness FFT-késleltetése (legfeljebb 65 536 minta) + blokk
     abcmp::AbCompare abConv_, abBass_, abStereoTools_;
     abcmp::AbCompare abMono_{ size_t{1} << 16 };   // a mono FIR-késleltetése (384 kHz-en kb. 30 000 minta) + blokk
@@ -791,6 +878,7 @@ private:
     float preampCur_ = 1.0f, preampTarget_ = 1.0f, preampStep_ = 0.0f;
     float convIn_ = 1.0f, convOut_ = 1.0f, convDry_ = 0.0f, convWet_ = 1.0f;
     float outGainCur_ = 1.0f;           // a kimeneti hangerő pillanatnyi értéke (setOutputGain)
+    bool convHold_ = false;             // ürítés után a konvolver régi példánya nem szól (csak a valós idejű szál)
     std::vector<float> aL_, aR_, bL_, bR_, dryL_, dryR_;
     Stage irStage_;
 
@@ -801,6 +889,9 @@ private:
     std::atomic<bool> lowPower_{false};         // Raspberry Pi (setLiveCap)
     std::atomic<uint32_t> liveCapGen_{0};       // setLiveCap változásainak számlálója (a process() ebből látja)
     uint32_t appliedCapGen_ = 0;                // csak a valós idejű szál
+    std::atomic<bool> playerRank_{false};       // lejátszó lánca: az EQ-rang a setPlayerEqRank szerint
+    std::atomic<bool> flushReq_{false};         // requestFlush: a következő process() üríti a láncot
+    std::atomic<uint32_t> convRebuild_{0};      // ürítéskor nő: a háttérszál üres konvolver-példányt épít
     std::atomic<size_t> firLat_[7]{};        // FIR-késleltetés: 0..5 mélyvágás (kSubsonicChoices), 6 mono-keverés
     std::atomic<uint32_t> sampleRate_{48000};
     bool dspBypass_ = false;                    // csak a valós idejű szál olvassa (a mintavétel leállított láncnál változik)
