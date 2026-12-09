@@ -68,7 +68,8 @@ export interface RoomPreApplySnapshot {
 }
 
 export interface RoomCorrectionState {
-  step: 1 | 2 | 3 | 4 | 5;
+  /** F3: az „Új mérés” dialógus lépése (mikrofon → hangszint → mérés) */
+  step: 1 | 2 | 3;
   devicesAvailable: boolean;
   inputs: AudioInputDeviceInfo[];
   selectedMicId: string;
@@ -92,8 +93,13 @@ export interface RoomCorrectionState {
   points: MeasurementPointSummary[];
   measureError: string | null;
 
-  // 4. lépés: Eredmény & finomhangolás (F-066)
+  /** F3: a 3. lépés végén a felvett pont (a „Kész” sorhoz); új mérésnél, lépésváltáskor törlődik */
+  measureDone: { pointId: number; no: number; snr: number } | null;
+
+  // Eredmény & finomhangolás (F-066; F3 óta a Mérés nézet inspektorában)
   result: MeasurementResultMessage | null;
+  /** F3: mikor érkezett az eredmény (a „frissítve hh:mm” felirathoz) */
+  resultAt: number | null;
   eqMode: RoomEqMode;
   target: RoomTargetModel;
   bassDb: number;
@@ -260,8 +266,10 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   pointCount: 0,
   points: [],
   measureError: null,
+  measureDone: null,
 
   result: null,
+  resultAt: null,
   eqMode: "split",
   target: "room_balanced",
   bassDb: 4.0,
@@ -299,6 +307,20 @@ function forgetAnalysisReq(req: string): void {
 
 function dropAllAnalysisReqs(): void {
   for (const req of [...analysisReqs.keys()]) forgetAnalysisReq(req);
+}
+
+/**
+ * F3: függő pontlista-lekérés (mező nélküli `measurement_recompute`). Amíg függ, a motor „analysis” lépésű hibája
+ * (`NO_POINTS`, `BUSY`, `NOT_IMPLEMENTED`) nem mérési hiba, hanem azt jelenti, hogy most nincs mit megmutatni.
+ */
+let syncPending = false;
+let syncTimer: ReturnType<typeof setTimeout> | null = null;
+const SYNC_TIMEOUT_MS = 10000;
+
+function endSync(): void {
+  syncPending = false;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = null;
 }
 
 /** Mentés után azonnal a konvolverbe töltendő IR-ek (`<pont>:<csatorna>`) */
@@ -352,7 +374,13 @@ export interface ToolsState {
   syncAutoProfileToEngine: () => void;
 
   // Szobakorrekció akciók
-  setRoomStep: (step: 1 | 2 | 3 | 4 | 5) => void;
+  setRoomStep: (step: 1 | 2 | 3) => void;
+  /**
+   * F3: a motor által megőrzött pontok és eredmény lekérése (új ablak, újracsatlakozás). A meglévő, mező nélküli
+   * `measurement_recompute`: a motor a legutóbbi beállításával számol újra, és a `measurement_result`-ot küldi a
+   * pontlistával; ha nincs pont, `measurement_error` `NO_POINTS` jön, amit a felület csendben elnyel.
+   */
+  syncMeasurementPoints: () => void;
   selectRoomMic: (micId: string) => void;
   setRoomChannel: (ch: RoomChannel) => void;
   setRoomCal: (cal: StoredMicCalibration | null, error?: string | null) => void;
@@ -362,6 +390,8 @@ export interface ToolsState {
   startMeasurement: () => void;
   stopMeasurement: () => void;
   prepareNextPoint: () => void;
+  /** F3: a következő mérés a meglévő pontokhoz adódik (`true`) vagy új sorozatot kezd (`false`). */
+  setRoomAppend: (append: boolean) => void;
   deleteMeasurementPoint: (pointId: number) => void;
   clearMeasurementPoints: () => void;
   setRoomEqMode: (mode: RoomEqMode) => void;
@@ -396,6 +426,11 @@ export interface ToolsState {
     bands?: AnalysisBands,
     opts?: AnalysisOptions
   ) => void;
+  /**
+   * F3: a megadott kulcsú, hibás elemzések törlése, hogy az automatikus elemzés sorban újrakérje őket („Újra”).
+   * Függő vagy kész bejegyzéshez nem nyúl.
+   */
+  forgetFailedAnalyses: (keys: readonly string[]) => void;
 
   // Burn-in akciók
   setBurnInDuration: (min: number) => void;
@@ -564,6 +599,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
     if (msg.type === "measurement_result") {
       const m = msg as MeasurementResultMessage;
+      endSync();
       set((prev) => {
         const calFile = prev.room.cal?.fileName ?? m.cal_file ?? null;
         const enriched: MeasurementResultMessage = { ...m, cal_file: calFile };
@@ -571,18 +607,25 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           m.channel === "both" &&
           Array.isArray(m.bands_left) &&
           Array.isArray(m.bands_right);
+        const points = Array.isArray(m.points) ? m.points : [];
+        const last = points[points.length - 1];
         return {
           room: {
             ...prev.room,
             sweepRunning: false,
-            sweepProgress: 1,
+            sweepProgress: m.recomputed ? prev.room.sweepProgress : 1,
             appendNextPoint: false,
             measureError: null,
             pointCount: m.point_count ?? m.points?.length ?? 1,
-            points: Array.isArray(m.points) ? m.points : [],
+            points,
             result: enriched,
+            resultAt: Date.now(),
             eqMode: hasSplit ? prev.room.eqMode : "common",
-            step: m.recomputed ? prev.room.step : 4,
+            // F3: a dialógus a 3. lépésen marad, és a „Kész” sor a most felvett pontot mutatja
+            measureDone:
+              !m.recomputed && last
+                ? { pointId: last.id, no: points.length, snr: last.snr_db }
+                : prev.room.measureDone,
             irDroppedPointId:
               typeof m.ir_dropped_point_id === "number" && m.ir_dropped_point_id > 0
                 ? m.ir_dropped_point_id
@@ -612,6 +655,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
             pointCount: m.point_count ?? 0,
             points,
             result: (m.point_count ?? 0) === 0 ? null : prev.room.result,
+            measureDone: (m.point_count ?? 0) === 0 ? null : prev.room.measureDone,
             analysis,
           },
         };
@@ -680,7 +724,10 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       set((prev) => ({
         room: {
           ...prev.room,
-          analysis: { ...prev.room.analysis, [key]: { req: m.req!, status: "ok", result: m, error: null } },
+          analysis: {
+            ...prev.room.analysis,
+            [key]: { req: m.req!, status: "ok", result: m, error: null, at: Date.now() },
+          },
         },
       }));
       return;
@@ -738,6 +785,11 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
     if (msg.type === "measurement_error") {
       const m = msg as MeasurementErrorMessage;
+      if (syncPending && m.step_id === "analysis") {
+        // F3: a csatlakozáskori pontlista-lekérés válasza („nincs pont” / foglalt): nem mérési hiba.
+        endSync();
+        return;
+      }
       set((prev) => ({
         room: {
           ...prev.room,
@@ -777,8 +829,16 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         ...prev.room,
         step,
         levelCheckRunning: step === 2 ? prev.room.levelCheckRunning : false,
+        measureDone: null,
       },
     }));
+  },
+
+  syncMeasurementPoints: () => {
+    endSync();
+    syncPending = true;
+    syncTimer = setTimeout(endSync, SYNC_TIMEOUT_MS);
+    sendEngineMessage({ type: "measurement_recompute" });
   },
 
   // F-063: Mikrofonváltáskor a kalibrációs fájl NEM veszhet el!
@@ -865,6 +925,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         sweepRunning: true,
         sweepProgress: 0,
         measureError: null,
+        measureDone: null,
         analysis: prev.room.appendNextPoint ? prev.room.analysis : {},
       },
     }));
@@ -880,8 +941,12 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
   prepareNextPoint: () => {
     set((prev) => ({
-      room: { ...prev.room, appendNextPoint: true, step: 3, measureError: null },
+      room: { ...prev.room, appendNextPoint: true, step: 3, measureError: null, measureDone: null, sweepProgress: 0 },
     }));
+  },
+
+  setRoomAppend: (append) => {
+    set((prev) => ({ room: { ...prev.room, appendNextPoint: append } }));
   },
 
   deleteMeasurementPoint: (pointId) => {
@@ -906,6 +971,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         pointCount: 0,
         points: [],
         result: null,
+        resultAt: null,
+        measureDone: null,
         appendNextPoint: false,
         irSaved: {},
         irError: null,
@@ -913,6 +980,20 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         analysis: {},
       },
     }));
+  },
+
+  forgetFailedAnalyses: (keys) => {
+    set((prev) => {
+      const next = { ...prev.room.analysis };
+      let changed = false;
+      for (const k of keys) {
+        if (next[k]?.status === "error") {
+          delete next[k];
+          changed = true;
+        }
+      }
+      return changed ? { room: { ...prev.room, analysis: next } } : prev;
+    });
   },
 
   requestRoomAnalysis: (pointId, channel, kind, bands = "octave", opts = {}) => {
@@ -959,7 +1040,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         ...prev.room,
         analysis: {
           ...prev.room.analysis,
-          [key]: { req, status: "pending", result: cur?.result ?? null, error: null },
+          [key]: { req, status: "pending", result: cur?.result ?? null, error: null, at: cur?.at },
         },
       },
     }));
@@ -1079,7 +1160,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         pointCount: data.point_count ?? data.points?.length ?? 1,
         points: Array.isArray(data.points) ? data.points : [],
         eqMode: eqMode ?? (hasSplit ? "split" : "common"),
-        step: 4,
+        resultAt: Date.now(),
+        measureDone: null,
         measureError: null,
       },
     }));

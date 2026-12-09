@@ -1150,12 +1150,16 @@ export type ClientMessage =
       cycles?: number;
     }
   | {
+      /**
+       * Újraszámolás. F3: mező nélkül is küldhető; ilyenkor a motor a legutóbbi beállítással számol, és a
+       * `measurement_result`-ot (pontlistával) újra elküldi; pont nélkül `measurement_error` `NO_POINTS` jön.
+       */
       type: "measurement_recompute";
-      target: "room_balanced" | "room_warm" | "flat";
-      target_bass_db: number;
-      target_treble_db: number;
-      target_knee_hz: number;
-      smoothing: "var" | 1 | 3 | 6 | 12;
+      target?: "room_balanced" | "room_warm" | "flat";
+      target_bass_db?: number;
+      target_treble_db?: number;
+      target_knee_hz?: number;
+      smoothing?: "var" | 1 | 3 | 6 | 12;
     }
   | {
       type: "measurement_delete_point";

@@ -44,12 +44,12 @@ import {
   valueAt,
   type ChartSeries,
 } from "@/components/chart/chartModel";
-import { RoomAnalysisPanel } from "@/components/dialogs/RoomAnalysisPanel";
 import { RoomCurveCanvas } from "@/components/dialogs/RoomCurveCanvas";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { SERIES_CAP, SERIES_DASH, SERIES_WIDTH } from "@/theme/chartSeries";
+import { renderMeasure, resetMeasure } from "./measureHarness";
 
 const FIX = path.resolve(__dirname, "fixtures/room-analysis");
 const fx = <T,>(name: string): T => JSON.parse(fs.readFileSync(path.join(FIX, name), "utf8")) as T;
@@ -269,13 +269,14 @@ describe("F2: MeasureChart és ChartLegend (valódi komponens)", () => {
   });
 });
 
-describe("F2: az átköltöztetett rajzolók a dialógusban", () => {
+describe("F2 (F3): a rajzolók a Mérés nézetben", () => {
   let container: HTMLDivElement;
   let root: Root;
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
+    useAppStore.setState({ lang: "hu", connectionPhase: "connected" });
     useDspStore.setState({ caps: ["library", "room_analysis", "room_phase"] });
     useToolsStore.setState((prev) => ({
       room: {
@@ -287,6 +288,7 @@ describe("F2: az átköltöztetett rajzolók a dialógusban", () => {
         analysis: {},
       },
     }));
+    resetMeasure("phase");
   });
   afterEach(() => {
     act(() => root.unmount());
@@ -296,65 +298,80 @@ describe("F2: az átköltöztetett rajzolók a dialógusban", () => {
   const click = (id: string) => act(() => q(id)!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   type Req = Extract<ClientMessage, { type: "analysis_request" }>;
   const reqs = () => sent.filter((m): m is Req => m.type === "analysis_request");
-  const deliver = (n: number) =>
+  const deliverLast = () =>
     act(() => {
-      for (const r of reqs().slice(-n))
-        useToolsStore.getState().ingestServerMessage({ ...(r.kind === "phase" ? PHASE : MIN), req: r.req } as never);
+      const r = reqs().at(-1)!;
+      useToolsStore.getState().ingestServerMessage({ ...(r.kind === "phase" ? PHASE : MIN), req: r.req } as never);
     });
 
-  it("Fázis: üres állapot gombbal, jelmagyarázat a motor értékeivel, a rejtés fülváltás után is megmarad", () => {
-    act(() => root.render(<RoomAnalysisPanel />));
-    click("room-an-tab-phase");
-    expect(q("room-phase-canvas-state")?.dataset.state).toBe("empty");
-    click("btn-room-an-empty-run");
-    expect(reqs().map((r) => r.kind)).toEqual(["phase", "min_phase"]);
+  it("Fázis: „Számolás…” a helyén, jelmagyarázat a motor értékeivel, a rejtés nézetváltás után is megmarad", () => {
+    const before = reqs().length;
+    renderMeasure(root);
     expect(q("room-phase-canvas-state")?.dataset.state).toBe("loading");
-    deliver(2);
+    deliverLast();
+    deliverLast();
+    expect(reqs().slice(before).map((r) => r.kind)).toEqual(["phase", "min_phase"]);
     expect(q("room-phase-canvas")).not.toBeNull();
     // a kurzor 1 kHz-en: a mért görbe értéke a fixture-ből, burkolt fázis, fok egységgel
     const i1k = PHASE.f.findIndex((f) => f >= 1000);
     const expected = PHASE.ph[i1k];
     expect(q("room-phase-canvas-cursor-x")?.textContent).toBe("Kurzor 1,00 kHz");
-    const v = q("room-phase-canvas-value-measured")!.textContent!;
+    const id = `p${POINT}-measured`;
+    const v = q(`room-phase-canvas-value-${id}`)!.textContent!;
     expect(v).toMatch(/°$/);
     expect(Math.abs(Number(v.replace("−", "-").replace(",", ".").replace("°", "")) - (expected as number))).toBeLessThan(
       Math.abs((PHASE.ph[i1k] as number) - (PHASE.ph[i1k - 1] as number)) + 0.06
     );
-    expect(q("room-phase-canvas-legend-measured")?.textContent).toContain("#1 · bal · Mért");
-    expect(q("room-phase-canvas-legend-min")?.textContent).toContain("Minimálfázis");
+    expect(q(`room-phase-canvas-legend-${id}`)?.textContent).toContain("1. pont · Mért");
+    expect(q(`room-phase-canvas-legend-p${POINT}-min`)?.textContent).toContain("Minimálfázis");
 
-    act(() => q("room-phase-canvas-toggle-min")!.click());
-    expect(q("room-phase-canvas-value-min")?.textContent).toBe("(rejtve)");
-    click("room-an-tab-etc");
+    act(() => q(`room-phase-canvas-toggle-p${POINT}-min`)!.click());
+    expect(q(`room-phase-canvas-value-p${POINT}-min`)?.textContent).toBe("(rejtve)");
+    click("meas-group-time");
     expect(q("room-phase-canvas")).toBeNull();
-    click("room-an-tab-phase");
-    expect((q("room-phase-canvas-toggle-min") as HTMLInputElement).checked).toBe(false);
+    click("meas-group-freq");
+    // a csoport a legutóbbi nézetére tér vissza
+    expect(q("meas-view-phase")?.getAttribute("aria-pressed")).toBe("true");
+    expect((q(`room-phase-canvas-toggle-p${POINT}-min`) as HTMLInputElement).checked).toBe(false);
     // tengelycím a vásznon belül: a vászon fölötti egységsor megszűnt
     expect(container.textContent).not.toContain("Fázis (fok)");
   });
 
   it("hiba a grafikon helyén: a szöveg és az „Újra” gomb, ami újra kér", () => {
-    act(() => root.render(<RoomAnalysisPanel />));
-    click("room-an-tab-phase");
-    click("btn-room-an-run");
+    renderMeasure(root);
     act(() => {
-      for (const r of reqs())
-        useToolsStore.getState().ingestServerMessage({
-          type: "measurement_error",
-          step_id: `analysis_${r.kind}`,
-          error: "BUSY",
-          point_id: POINT,
-          channel: "left",
-          kind: r.kind,
-          req: r.req,
-          message: "",
-        } as never);
+      const r = reqs().at(-1)!;
+      useToolsStore.getState().ingestServerMessage({
+        type: "measurement_error",
+        step_id: `analysis_${r.kind}`,
+        error: "BUSY",
+        point_id: POINT,
+        channel: "left",
+        kind: r.kind,
+        req: r.req,
+        message: "",
+      } as never);
+    });
+    // a második görbe kérése a hiba után megy ki (egyszerre egy); arra is hiba jön
+    act(() => {
+      const r = reqs().at(-1)!;
+      useToolsStore.getState().ingestServerMessage({
+        type: "measurement_error",
+        step_id: `analysis_${r.kind}`,
+        error: "BUSY",
+        point_id: POINT,
+        channel: "left",
+        kind: r.kind,
+        req: r.req,
+        message: "",
+      } as never);
     });
     expect(q("room-an-error")?.textContent).toContain("elemzési sora tele van");
     expect(q("room-phase-canvas-state")?.dataset.state).toBe("error");
     const n = reqs().length;
     click("room-phase-canvas-retry");
-    expect(reqs().length).toBe(n + 2);
+    // az „Újra” a hibásakat sorban kéri újra: az első azonnal megy
+    expect(reqs().length).toBe(n + 1);
   });
 
   it("szobakorrekció görbéje: témaszín, vonalminta és név a jelmagyarázatban; beégetett szín nincs", () => {
@@ -376,15 +393,16 @@ describe("F2: az átköltöztetett rajzolók a dialógusban", () => {
     const stroke = q("room-curve-canvas-legend-measured")!.querySelector("line")!.getAttribute("stroke");
     expect(stroke).toBe("var(--series-1)");
 
-    // R20 / 7.1.5: a grafikonforrásokban nincs beégetett hex-szín
+    // R20 / 7.1.5: a grafikonforrásokban és a Mérés nézetben nincs beégetett hex-szín
+    const measureDir = path.resolve(process.cwd(), "src/views/measure");
     for (const f of [
       "src/components/chart/MeasureChart.tsx",
       "src/components/chart/ChartLegend.tsx",
       "src/components/chart/chartModel.ts",
       "src/components/dialogs/RoomCurveCanvas.tsx",
       "src/components/dialogs/RoomAnalysisPlots.tsx",
-      "src/components/dialogs/RoomAnalysisPanel.tsx",
       "src/components/dialogs/RoomCorrectionDialog.tsx",
+      ...fs.readdirSync(measureDir).map((n) => `src/views/measure/${n}`),
     ]) {
       const src = fs.readFileSync(path.resolve(process.cwd(), f), "utf8");
       expect(src.match(/#[0-9a-fA-F]{3,8}\b/g), f).toBeNull();

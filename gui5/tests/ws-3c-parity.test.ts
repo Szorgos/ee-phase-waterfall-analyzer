@@ -359,7 +359,10 @@ describe("3c WS-egyezés és biztonság (valódi import_parser.js + régi HTML s
 
     // Eredmény fogadása a motorból
     useToolsStore.getState().ingestServerMessage(SAMPLE_MEASUREMENT);
-    expect(useToolsStore.getState().room.step).toBe(4);
+    // F3: a dialógus nem lép tovább (3 lépés); az eredmény a Mérés nézetbe kerül, a „frissítve” időponttal
+    expect(useToolsStore.getState().room.step).toBe(1);
+    expect(useToolsStore.getState().room.result).not.toBeNull();
+    expect(typeof useToolsStore.getState().room.resultAt).toBe("number");
 
     // Pont törlése (measurement_delete_point)
     useToolsStore.getState().deleteMeasurementPoint(2);

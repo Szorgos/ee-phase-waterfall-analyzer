@@ -22,6 +22,9 @@ interface PlotBase {
   colorIndex: number;
   state?: ChartState;
   exportName?: string;
+  /** F3: a grafikon magassága és a gyökér osztályai (a Mérés nézetben kitölti a színpadot) */
+  heightClass?: string;
+  className?: string;
   t: T;
 }
 
@@ -30,7 +33,7 @@ function timeSeries(id: string, label: string, colorIndex: number, t0: number, d
 }
 
 /** Energia-idő görbe (ETC): dB az idő függvényében, a kiemelt csúcsok jelölve. */
-export function EtcPlot({ result, label, seriesLabel, colorIndex, state, exportName, t }: PlotBase & { result: AnalysisEtcResult | null }) {
+export function EtcPlot({ result, label, seriesLabel, colorIndex, state, exportName, heightClass, className, t }: PlotBase & { result: AnalysisEtcResult | null }) {
   const series = useMemo<ChartSeries[]>(
     () => (result ? [timeSeries("etc", seriesLabel, colorIndex, result.t0_ms, result.dt_ms, result.db)] : []),
     [result, seriesLabel, colorIndex]
@@ -46,12 +49,14 @@ export function EtcPlot({ result, label, seriesLabel, colorIndex, state, exportN
       markers={markers}
       state={state}
       exportName={exportName}
+      heightClass={heightClass}
+      className={className}
     />
   );
 }
 
 /** Lépésválasz: a normált érték (±1) az idő függvényében. */
-export function StepPlot({ result, label, seriesLabel, colorIndex, state, exportName, t }: PlotBase & { result: AnalysisStepResult | null }) {
+export function StepPlot({ result, label, seriesLabel, colorIndex, state, exportName, heightClass, className, t }: PlotBase & { result: AnalysisStepResult | null }) {
   const series = useMemo<ChartSeries[]>(
     () => (result ? [timeSeries("step", seriesLabel, colorIndex, result.t0_ms, result.dt_ms, result.v)] : []),
     [result, seriesLabel, colorIndex]
@@ -65,6 +70,8 @@ export function StepPlot({ result, label, seriesLabel, colorIndex, state, export
       series={series}
       state={state}
       exportName={exportName}
+      heightClass={heightClass}
+      className={className}
     />
   );
 }
@@ -84,6 +91,8 @@ export function FreqPlot({
   shadeBelow,
   cursor,
   onCursorChange,
+  heightClass,
+  className,
   t,
 }: {
   series: ChartSeries[];
@@ -95,6 +104,8 @@ export function FreqPlot({
   shadeBelow?: number;
   cursor?: number | null;
   onCursorChange?: (x: number) => void;
+  heightClass?: string;
+  className?: string;
   t: T;
 }) {
   return (
@@ -109,6 +120,8 @@ export function FreqPlot({
       shadeBelow={shadeBelow}
       cursor={cursor}
       onCursorChange={onCursorChange}
+      heightClass={heightClass}
+      className={className}
     />
   );
 }
@@ -124,7 +137,7 @@ function fmtMs(v: number): string {
  * a függőleges skála `CSD_RANGE_DB` dB. Szeletenként egy görbe a jelmagyarázatban (a kurzor minden szeleten jelöl).
  * A three.js-es élő vízesés külön marad; ez a mért IR statikus képe.
  */
-export function CsdPlot({ result, label, seriesLabel, colorIndex, state, exportName, t }: PlotBase & { result: AnalysisCsdResult | null }) {
+export function CsdPlot({ result, label, seriesLabel, colorIndex, state, exportName, heightClass = "h-[260px]", className, t }: PlotBase & { result: AnalysisCsdResult | null }) {
   const series = useMemo<ChartSeries[]>(() => {
     if (!result) return [];
     const n = result.db.length;
@@ -251,7 +264,8 @@ export function CsdPlot({ result, label, seriesLabel, colorIndex, state, exportN
       painter={painter}
       state={state}
       exportName={exportName}
-      heightClass="h-[260px]"
+      heightClass={heightClass}
+      className={className}
     />
   );
 }

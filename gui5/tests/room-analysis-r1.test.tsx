@@ -32,11 +32,11 @@ vi.mock("@/ws/session", () => ({
   switchToClassicUi: () => {},
 }));
 
-import { RoomAnalysisPanel } from "@/components/dialogs/RoomAnalysisPanel";
 import { decayText } from "@/dsp/roomAnalysis";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
+import { click, q, renderMeasure, resetMeasure } from "./measureHarness";
 
 const FIX = path.resolve(__dirname, "fixtures/room-analysis");
 function fx<T>(name: string): T {
@@ -208,7 +208,7 @@ describe("R1: az elemzés kérése és a válaszok párosítása a tárolóban",
   });
 });
 
-describe("R1: a panel a valódi komponens, a motor valódi válaszaival", () => {
+describe("R1 (F3): az elemzések a Mérés nézetben, a valódi komponensekkel és a motor valódi válaszaival", () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -222,14 +222,7 @@ describe("R1: a panel a valódi komponens, a motor valódi válaszaival", () => 
     container.remove();
   });
 
-  const q = (id: string) => container.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
-  const click = (el: HTMLElement | null) => {
-    expect(el).not.toBeNull();
-    act(() => {
-      el!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-  };
-  const render = () => act(() => root.render(<RoomAnalysisPanel />));
+  const reqs = () => sent.filter((m) => m.type === "analysis_request");
   const deliver = (res: { kind: string }) => {
     const req = lastReq().req!;
     act(() => {
@@ -237,35 +230,41 @@ describe("R1: a panel a valódi komponens, a motor valódi válaszaival", () => 
     });
   };
 
-  it("ha a motor nem tud elemezni, felirat mondja meg, és nincs kérőgomb", () => {
+  it("ha a motor nem tud elemezni, az Idő / Lecsengés / Utózengés csoport nem látszik, és kérés sem megy", () => {
     useDspStore.setState({ caps: ["library"] });
-    render();
-    expect(q("room-an-blocked")?.textContent).toContain("nem tud szobaakusztikai elemzést");
-    expect(q("btn-room-an-run")).toBeNull();
+    resetMeasure("acoustics");
+    renderMeasure(root);
+    expect(q("meas-group-freq")).not.toBeNull();
+    expect(q("meas-group-time")).toBeNull();
+    expect(q("meas-group-reverb")).toBeNull();
+    expect(q("meas-stage")?.getAttribute("data-view")).toBe("response");
+    expect(reqs()).toHaveLength(0);
   });
 
-  it("ha nincs kapcsolat, a felirat ezt mondja", () => {
+  it("ha nincs kapcsolat, a grafikon helyén ez áll, és kérés nem megy", () => {
     useAppStore.setState({ connectionPhase: "disconnected" });
-    render();
-    expect(q("room-an-blocked")?.textContent).toContain("nincs kapcsolat");
-    expect(q("btn-room-an-run")).toBeNull();
+    resetMeasure("acoustics");
+    renderMeasure(root);
+    expect(q("room-an-acoustics-chart-state")?.getAttribute("data-state")).toBe("blocked");
+    expect(q("room-an-acoustics-chart-state")?.textContent).toContain("nincs kapcsolat");
+    expect(reqs()).toHaveLength(0);
   });
 
-  it("ha nincs megőrzött impulzusválasz, a felirat ezt mondja", () => {
+  it("ha nincs megőrzött impulzusválasz, a felirat ezt mondja, és kérés nem megy", () => {
     setRoom({ points: [{ id: POINT, snr_db: 40, peak_db: -10, has_ir: false }] });
-    render();
-    expect(q("room-an-blocked")?.textContent).toContain("megőrzött impulzusválasz");
-    expect(q("btn-room-an-run")).toBeNull();
+    resetMeasure("etc");
+    renderMeasure(root);
+    expect(q("room-etc-canvas-state")?.textContent).toContain("megőrzött impulzusválasz");
+    expect(reqs()).toHaveLength(0);
   });
 
-  it("utózengés: a gomb kér, a táblázat a motor értékeit mutatja, a nem számolható cella „–”", () => {
-    render();
-    expect(q("room-an-blocked")).toBeNull();
-    expect(q("room-an-status")?.textContent).toContain("még nincs számított eredmény");
-    click(q("btn-room-an-run"));
+  it("utózengés: a nézet magától kér, „Számolás…”, majd a táblázat a motor értékeit mutatja, a nem számolható cella „–”", () => {
+    resetMeasure("acoustics");
+    renderMeasure(root);
+    expect(reqs()).toHaveLength(1);
     expect(lastReq()).toMatchObject({ kind: "acoustics", bands: "octave", point_id: POINT, channel: "left" });
-    expect(q("btn-room-an-run")?.getAttribute("aria-busy")).toBe("true");
-    expect(q("room-an-status")?.textContent).toContain("A motor számol");
+    expect(q("meas-status")?.textContent).toContain("Számolás");
+    expect(q("room-an-acoustics-chart-state")?.getAttribute("data-state")).toBe("loading");
 
     deliver(ACOUSTICS_OCT);
     const table = q("room-an-acoustics")!;
@@ -274,60 +273,70 @@ describe("R1: a panel a valódi komponens, a motor valódi válaszaival", () => 
     expect(table.querySelectorAll("tbody tr").length).toBe(9);
     const row1k = q("room-an-row-1000")!;
     const band1k = ACOUSTICS_OCT.items.find((b) => b.fc === 1000)!;
+    expect(row1k.querySelector("th")?.textContent).toContain("1k");
     const cells = [...row1k.querySelectorAll("td")].map((c) => c.textContent);
-    expect(cells[0]).toContain("1k");
-    expect(cells[1]).toBe(decayText(band1k.edt) ?? "–");
-    expect(cells[2]).toBe(decayText(band1k.t20) ?? "–");
-    expect(cells[3]).toBe(decayText(band1k.t30) ?? "–");
-    expect(cells[4]).toBe(band1k.c50 === null ? "–" : band1k.c50.toFixed(1));
-    expect(cells[7]).toBe(band1k.ts_ms === null ? "–" : band1k.ts_ms.toFixed(0));
+    expect(cells[0]).toBe(decayText(band1k.edt) ?? "–");
+    expect(cells[1]).toBe(decayText(band1k.t20) ?? "–");
+    expect(cells[2]).toBe(decayText(band1k.t30) ?? "–");
+    expect(cells[3]).toBe(band1k.c50 === null ? "–" : band1k.c50.toFixed(1));
+    expect(cells[6]).toBe(band1k.ts_ms === null ? "–" : band1k.ts_ms.toFixed(0));
     // minden olyan időcella, amelynek a státusza nem „ok”, „–”-t kap (nincs kitalált szám)
     for (const b of ACOUSTICS_OCT.items) {
       const tds = [...q(`room-an-row-${b.fc}`)!.querySelectorAll("td")].map((c) => c.textContent);
       (["edt", "t20", "t30"] as const).forEach((k, i) => {
-        if (b[k].status !== "ok") expect(tds[1 + i]).toBe("–");
+        if (b[k].status !== "ok") expect(tds[i]).toBe("–");
       });
     }
-    expect(q("room-an-status")?.textContent).toContain("megérkezett");
+    expect(q("meas-status")?.textContent).toMatch(/Kész · frissítve \d\d:\d\d/);
+    // nem kér újra, ami megvan
+    expect(reqs()).toHaveLength(1);
   });
 
-  it("harmadoktáv: 24 sáv, külön kulcson; a váltás nem törli az oktávos eredményt", () => {
-    render();
-    click(q("btn-room-an-run"));
+  it("harmadoktáv: 24 sáv, külön kulcson; a visszaváltás a megvan eredményt mutatja, új kérés nélkül", () => {
+    resetMeasure("acoustics");
+    renderMeasure(root);
     deliver(ACOUSTICS_OCT);
     click(q("room-an-bands-third"));
+    expect(q("room-an-bands-third")?.getAttribute("aria-pressed")).toBe("true");
     expect(q("room-an-acoustics")).toBeNull();
-    click(q("btn-room-an-run"));
     expect(lastReq().bands).toBe("third");
     deliver(ACOUSTICS_THIRD);
     expect(q("room-an-acoustics")!.querySelectorAll("tbody tr").length).toBe(25);
+    const n = reqs().length;
     click(q("room-an-bands-octave"));
     expect(q("room-an-acoustics")!.querySelectorAll("tbody tr").length).toBe(9);
+    expect(reqs()).toHaveLength(n);
   });
 
-  it("ETC, lépésválasz, vízesés: a megfelelő fajtát kéri és a saját vásznát rajzolja; a hibát kódja szerint írja ki", () => {
-    render();
-    click(q("room-an-tab-etc"));
-    click(q("btn-room-an-run"));
+  it("ETC, lépésválasz, vízesés: a nézet a megfelelő fajtát kéri és a saját vásznát rajzolja", () => {
+    resetMeasure("response");
+    renderMeasure(root);
+    expect(reqs()).toHaveLength(0);
+    click(q("meas-group-time"));
+    expect(q("meas-group-time")?.getAttribute("aria-pressed")).toBe("true");
+    expect(q("meas-view-etc")?.getAttribute("aria-pressed")).toBe("true");
     expect(lastReq().kind).toBe("etc");
     deliver(ETC);
     expect(q("room-etc-canvas")).not.toBeNull();
     expect(q("room-an-peaks")?.textContent).toContain("ms");
 
-    click(q("room-an-tab-step"));
-    click(q("btn-room-an-run"));
+    click(q("meas-view-step"));
     expect(lastReq().kind).toBe("step");
     deliver(STEP);
     expect(q("room-step-canvas")).not.toBeNull();
 
-    click(q("room-an-tab-csd"));
-    click(q("btn-room-an-run"));
+    click(q("meas-group-decay"));
     expect(lastReq().kind).toBe("csd");
     deliver(CSD);
     expect(q("room-csd-canvas")).not.toBeNull();
     expect(q("room-an-csd-note")?.textContent).toContain(`${CSD.db.length} szelet`);
+  });
 
-    click(q("btn-room-an-run"));
+  it("hiba a grafikon helyén, kódja szerinti szöveggel; az „Újra” sorban újrakér, ismeretlen kódnál a kód látszik", () => {
+    resetMeasure("csd");
+    renderMeasure(root);
+    expect(lastReq().kind).toBe("csd");
+    const n = reqs().length;
     act(() => {
       useToolsStore.getState().ingestServerMessage({
         type: "measurement_error",
@@ -341,8 +350,11 @@ describe("R1: a panel a valódi komponens, a motor valódi válaszaival", () => 
       });
     });
     expect(q("room-an-error")?.textContent).toContain("elemzési sora tele van");
-    // ismeretlen hibakódnál a kód látszik
-    click(q("btn-room-an-run"));
+    // hiba után magától nem kér újra (a hiba megjelenése utáni rendereléskor sem)
+    expect(reqs()).toHaveLength(n);
+    click(q("room-csd-canvas-retry"));
+    expect(reqs()).toHaveLength(n + 1);
+    expect(lastReq().kind).toBe("csd");
     act(() => {
       useToolsStore.getState().ingestServerMessage({
         type: "measurement_error",

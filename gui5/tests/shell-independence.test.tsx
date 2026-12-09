@@ -118,6 +118,32 @@ describe("Keretfüggetlenség: minden nézet renderelődik a shell/test-grid ker
     });
   }
 
+  it("F3: az Eszközök › Mérés oldal (eszköztár, színpad, inspektor) is megjelenik a TestGridShell-ben", async () => {
+    await act(async () => {
+      root.render(
+        <TestGridShell
+          navItems={NAV_ITEMS}
+          activeView="tools"
+          onSelectView={() => {}}
+          slots={buildToolsViewSlots("measure")}
+          topRight={<TopRightControls />}
+          playerBar={<PlayerBar />}
+          inspectorOpen={false}
+          onToggleInspector={() => {}}
+          onCloseInspector={() => {}}
+          inspectorToggleLabel="Inspektor"
+          mainNavAriaLabel="Fő navigáció"
+          closeLabel="Bezárás"
+        />
+      );
+    });
+    expect(container.querySelector('[data-slot="inspector"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="meas-toolbar"]')).not.toBeNull();
+    // még nincs pont: a színpad az üres állapotot mutatja
+    expect(container.querySelector('[data-testid="meas-empty"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="meas-sec-points"]')).not.toBeNull();
+  });
+
   it("DiagFpsBadge alapból kikapcsolva (nulla DOM), csak ?ui5fps=1 esetén jelenik meg", async () => {
     window.history.replaceState({}, "", "/gui5/index.html");
     await act(async () => {

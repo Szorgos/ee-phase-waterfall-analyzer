@@ -64,6 +64,8 @@ export function startEngineSession(): () => void {
         wsClient?.send({ type: "radio_list" });
         wsClient?.send({ type: "get_auto_profile_config" });
         wsClient?.send({ type: "get_remote" });
+        // F3: a motorban megtartott mérési pontok új ablakban és újracsatlakozás után is látszanak
+        useToolsStore.getState().syncMeasurementPoints();
       }
     },
     onMessage: (msg) => {

@@ -41,14 +41,13 @@ vi.mock("@/dsp/roomIrExport", async (orig) => {
   };
 });
 
-import { RoomAnalysisPanel } from "@/components/dialogs/RoomAnalysisPanel";
-import { RoomIrPanel } from "@/components/dialogs/RoomIrPanel";
 import { buildAeirFrame, type DecodedIr } from "@/dsp/irBinary";
 import { analysisKey, curveValues, robustRange, wrapDeg } from "@/dsp/roomAnalysis";
 import { measExportStem, parseMeasIrTag } from "@/dsp/roomIrExport";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
+import { choose, click, clickAsync, q, renderMeasure, resetMeasure } from "./measureHarness";
 
 const FIX = path.resolve(__dirname, "fixtures/room-analysis");
 function fx<T>(name: string): T {
@@ -280,7 +279,7 @@ describe("R3a: minimálfázisú IR a tárolóban", () => {
   });
 });
 
-describe("R3a: a panelek a valódi komponensek, a motor valódi válaszaival", () => {
+describe("R3a (F3): a Mérés nézet a valódi komponensekkel, a motor valódi válaszaival", () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -294,129 +293,113 @@ describe("R3a: a panelek a valódi komponensek, a motor valódi válaszaival", (
     container.remove();
   });
 
-  const q = (id: string) => container.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
-  const click = (el: HTMLElement | null) => {
-    expect(el).not.toBeNull();
-    act(() => {
-      el!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-  };
-  const choose = (el: HTMLElement | null, value: string) => {
-    expect(el).not.toBeNull();
-    act(() => {
-      (el as HTMLSelectElement).value = value;
-      el!.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-  };
-  /** Az utolsó n kérésre a fajtájának megfelelő fixture-t válaszolja (a saját `req`-jével). */
-  const deliverLast = (n: number) => {
-    const reqs = analysisReqs().slice(-n);
-    act(() => {
-      for (const r of reqs) useToolsStore.getState().ingestServerMessage({ ...FIXTURE_BY_KIND[r.kind], req: r.req } as never);
-    });
+  /** A függő kérésekre a fajtájuknak megfelelő fixture-t válaszolja, amíg a nézet kér (egyszerre egyet). */
+  const deliverAll = () => {
+    for (let guard = 0; guard < 10; guard++) {
+      const pending = analysisReqs().filter((r) => {
+        const e = Object.values(useToolsStore.getState().room.analysis).find((x) => x.req === r.req);
+        return e?.status === "pending";
+      });
+      if (pending.length === 0) return;
+      act(() => {
+        for (const r of pending) useToolsStore.getState().ingestServerMessage({ ...FIXTURE_BY_KIND[r.kind], req: r.req } as never);
+      });
+    }
   };
 
-  it("régi motor (nincs room_phase): nincs fázisfül és nincs minimálfázisú IR-sor", () => {
+  it("régi motor (nincs room_phase): a Frekvencia csoportban csak a Frekvenciamenet van, és a ⋯ menüben nincs minimálfázisú IR", async () => {
     useDspStore.setState({ caps: ["library", "room_analysis"] });
-    act(() => root.render(<><RoomAnalysisPanel /><RoomIrPanel /></>));
-    expect(q("room-an-tab-acoustics")).not.toBeNull();
-    expect(q("room-an-tab-phase")).toBeNull();
-    expect(q("room-an-tab-fdw")).toBeNull();
-    expect(q(`room-ir-min-${POINT}-left`)).toBeNull();
+    resetMeasure("phase");
+    renderMeasure(root);
+    expect(q("meas-stage")?.getAttribute("data-view")).toBe("response");
+    expect(q("meas-view-phase")).toBeNull();
+    expect(q("meas-view-fdw")).toBeNull();
+    expect(q("meas-group-time")).not.toBeNull();
+    await clickAsync(q(`meas-point-menu-${POINT}`));
     expect(q(`btn-room-ir-wav-${POINT}-left`)).not.toBeNull();
+    expect(q(`btn-room-ir-wav-min_phase-${POINT}-left`)).toBeNull();
   });
 
-  it("Fázis fül: alapból mért + minimálfázis, egy gomb két kérést küld; a vászon a válaszokból rajzol", () => {
-    act(() => root.render(<RoomAnalysisPanel />));
-    click(q("room-an-tab-phase"));
-    expect(q("room-an-curve-measured")?.getAttribute("aria-pressed")).toBe("true");
-    expect(q("room-an-curve-min")?.getAttribute("aria-pressed")).toBe("true");
-    expect(q("room-an-curve-excess")?.getAttribute("aria-pressed")).toBe("false");
+  it("Fázis: alapból mért + minimálfázis; a nézet sorban kéri őket (egyszerre egyet), a vászon a válaszokból rajzol", () => {
+    resetMeasure("phase");
+    renderMeasure(root);
+    expect((q("room-an-curve-min") as HTMLInputElement).checked).toBe(true);
+    expect((q("room-an-curve-excess") as HTMLInputElement).checked).toBe(false);
     expect(q("room-an-wrapped")?.getAttribute("aria-pressed")).toBe("true");
-    click(q("btn-room-an-run"));
+    // egyszerre egy kérés: amíg az első függ, a második nem megy ki
+    expect(analysisReqs().map((r) => r.kind)).toEqual(["phase"]);
+    expect(q("meas-status")?.textContent).toContain("Számolás");
+    deliverAll();
     expect(analysisReqs().map((r) => r.kind)).toEqual(["phase", "min_phase"]);
-    expect(q("btn-room-an-run")?.getAttribute("aria-busy")).toBe("true");
-    expect(q("room-phase-canvas")).toBeNull();
-
-    deliverLast(2);
     expect(q("room-phase-canvas")).not.toBeNull();
-    expect(q("room-an-status")?.textContent).toContain("megérkezett");
-    expect(q("room-an-phase-note")).not.toBeNull();
+    expect(q("meas-status")?.textContent).toContain("Kész");
 
-    // a többletfázis bekapcsolása: a futtatás csak az új görbéhez kell, a régi eredmény marad
+    // a többletfázis bekapcsolása: csak az új görbét kéri, a régi eredmény marad
     click(q("room-an-curve-excess"));
-    click(q("btn-room-an-run"));
-    expect(analysisReqs().slice(-3).map((r) => r.kind)).toEqual(["phase", "min_phase", "excess"]);
-    deliverLast(3);
+    expect(analysisReqs().map((r) => r.kind)).toEqual(["phase", "min_phase", "excess"]);
+    deliverAll();
     expect(q("room-phase-canvas")).not.toBeNull();
     click(q("room-an-unwrapped"));
     expect(q("room-an-unwrapped")?.getAttribute("aria-pressed")).toBe("true");
     expect(q("room-phase-canvas")).not.toBeNull();
+    expect(analysisReqs()).toHaveLength(3);
   });
 
-  it("ha minden görbe ki van kapcsolva, a felirat szól és a gomb nem kér", () => {
-    act(() => root.render(<RoomAnalysisPanel />));
-    click(q("room-an-tab-phase"));
-    click(q("room-an-curve-measured"));
-    click(q("room-an-curve-min"));
-    expect(q("room-an-status")?.textContent).toContain("Válassz legalább egy görbét");
-    expect((q("btn-room-an-run") as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it("ablak: a választott hossz a kérésben és a megjegyzésben is megjelenik", () => {
-    act(() => root.render(<RoomAnalysisPanel />));
-    click(q("room-an-tab-phase"));
+  it("ablak: a Nézet beállításai fejléce az értéket mutatja; a választott hossz a kérésben és a megjegyzésben", () => {
+    resetMeasure("phase");
+    renderMeasure(root);
+    deliverAll();
+    expect(q("meas-sec-settings-toggle")?.getAttribute("aria-expanded")).toBe("false");
+    expect(q("meas-sec-settings-toggle")?.textContent).toContain("Teljes IR");
+    click(q("meas-sec-settings-toggle"));
     choose(q("room-an-window"), "100");
-    click(q("btn-room-an-run"));
-    expect(analysisReqs().map((r) => r.window_ms)).toEqual([100, 100]);
-    deliverLast(2);
-    expect(q("room-an-phase-note")?.textContent).toContain("100 ms-os ablak");
+    expect(q("meas-sec-settings-toggle")?.textContent).toContain("100 ms");
+    deliverAll();
+    expect(analysisReqs().slice(-2).map((r) => r.window_ms)).toEqual([100, 100]);
+    expect(q("room-an-window-note")?.textContent).toContain("100 ms-os ablak");
   });
 
-  it("Csoportkésleltetés fül: alapból a mért görbe; a minimál görbe a minimálfázis fajtát kéri", () => {
-    act(() => root.render(<RoomAnalysisPanel />));
-    click(q("room-an-tab-group_delay"));
-    expect(q("room-an-curve-min")?.getAttribute("aria-pressed")).toBe("false");
+  it("Csoportkésleltetés: alapból csak a mért görbe; a minimál görbe a minimálfázis fajtát kéri", () => {
+    resetMeasure("group_delay");
+    renderMeasure(root);
+    expect((q("room-an-curve-min") as HTMLInputElement).checked).toBe(false);
     expect(q("room-an-wrapped")).toBeNull();
+    deliverAll();
     click(q("room-an-curve-min"));
-    click(q("btn-room-an-run"));
+    deliverAll();
     expect(analysisReqs().map((r) => r.kind)).toEqual(["group_delay", "min_phase"]);
-    deliverLast(2);
     expect(q("room-gd-canvas")).not.toBeNull();
-    expect(q("room-an-phase-note")?.textContent).toContain("csoportkésleltetés nagyot ugorhat");
   });
 
-  it("FDW fül: a ciklusszám a kérésben; két vászon és a megjegyzés az 1 kHz-es ablakkal", () => {
-    act(() => root.render(<RoomAnalysisPanel />));
-    click(q("room-an-tab-fdw"));
-    expect((q("room-an-cycles") as HTMLSelectElement).value).toBe("15");
-    choose(q("room-an-cycles"), "30");
-    click(q("btn-room-an-run"));
-    expect(lastReq()).toMatchObject({ kind: "fdw", cycles: 30 });
-    choose(q("room-an-cycles"), "15");
-    expect(q("room-fdw-mag-canvas")).toBeNull();
-    click(q("btn-room-an-run"));
+  it("FDW: a ciklusszám a kérésben; amplitúdó és fázis váltóval; a megjegyzés az 1 kHz-es ablakkal", () => {
+    resetMeasure("fdw");
+    renderMeasure(root);
     expect(lastReq()).toMatchObject({ kind: "fdw", cycles: 15 });
-    deliverLast(1);
+    deliverAll();
     expect(q("room-fdw-mag-canvas")).not.toBeNull();
+    click(q("meas-fdw-phase"));
     expect(q("room-fdw-phase-canvas")).not.toBeNull();
     const note = q("room-an-fdw-note")?.textContent ?? "";
     expect(note).toContain("15 ciklus");
     expect(note).toContain("15.0 ms");
+    click(q("meas-sec-settings-toggle"));
+    choose(q("room-an-cycles"), "30");
+    expect(lastReq()).toMatchObject({ kind: "fdw", cycles: 30 });
   });
 
-  it("IR-panel: a minimálfázisú sorban mentés, betöltés és WAV van, szövegexport nincs", () => {
-    act(() => root.render(<RoomIrPanel />));
-    expect(q(`room-ir-min-${POINT}-left`)?.textContent).toContain("Minimálfázisú változat");
+  it("⋯ menü: a minimálfázisú változatnak mentés, betöltés és WAV van, szövegexport nincs; a hiba a pont sorában", async () => {
+    resetMeasure("response");
+    renderMeasure(root);
+    await clickAsync(q(`meas-point-menu-${POINT}`));
     expect(q(`btn-room-ir-save-min_phase-${POINT}-left`)).not.toBeNull();
     expect(q(`btn-room-ir-load-min_phase-${POINT}-left`)).not.toBeNull();
     expect(q(`btn-room-ir-wav-min_phase-${POINT}-left`)).not.toBeNull();
     expect(q(`btn-room-ir-txt-min_phase-${POINT}-left`)).toBeNull();
     expect(q(`btn-room-ir-txt-${POINT}-left`)).not.toBeNull();
 
-    click(q(`btn-room-ir-wav-min_phase-${POINT}-left`));
+    await clickAsync(q(`btn-room-ir-wav-min_phase-${POINT}-left`));
     expect(sent.at(-1)).toMatchObject({ type: "measurement_ir_get", variant: "min_phase", point_id: POINT });
-    expect(q(`btn-room-ir-wav-min_phase-${POINT}-left`)?.textContent).toContain("Számol");
+    expect(q(`meas-point-${POINT}`)?.textContent).toContain("Folyamatban");
     act(() => {
       useToolsStore.getState().ingestServerMessage({
         type: "measurement_error",

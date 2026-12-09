@@ -117,6 +117,8 @@ export interface RoomAnalysisEntry {
   result: AnalysisResultMessage | null;
   /** Hibakód: a motoré (`IR_NOT_FOUND`, `BUSY` …) vagy a felületé (`TIMEOUT`, `NOT_SENT`) */
   error: string | null;
+  /** F3: a megtartott eredmény érkezésének ideje (ms, `Date.now()`), a „frissítve hh:mm” sorhoz */
+  at?: number;
 }
 
 /** A sáv középfrekvenciájának felirata: 1000 → „1k”, 63 → „63”, 31,5 → „31,5”. */

@@ -230,6 +230,7 @@ export function MeasureChart({
   onCursorChange,
   legend = true,
   exportName,
+  className = "",
 }: {
   /** A vászon `data-testid`-je; a többi elem ebből képzett (`-wrap`, `-legend`, `-state` …). */
   testId: string;
@@ -250,6 +251,8 @@ export function MeasureChart({
   legend?: boolean;
   /** A szövegexport fájlneve kiterjesztés nélkül; ha nincs, nincs Export gomb. */
   exportName?: string;
+  /** F3: a gyökérelem további osztályai (pl. `flex-1 min-h-0`, hogy a grafikon kitöltse a színpadot). */
+  className?: string;
 }) {
   const lang = useAppStore((s) => s.lang);
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -629,7 +632,7 @@ export function MeasureChart({
   }
 
   return (
-    <div className="flex flex-col gap-1.5" data-testid={`${testId}-chart`}>
+    <div className={`flex flex-col gap-1.5 ${className}`.trim()} data-testid={`${testId}-chart`}>
       {body}
       <span id={descId} className="sr-only">
         {description}

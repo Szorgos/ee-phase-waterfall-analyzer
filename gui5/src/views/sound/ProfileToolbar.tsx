@@ -19,6 +19,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
+import { openMeasureView } from "@/views/measure/navigation";
 
 /**
  * A Hangzás munkaterület felső eszközsora (F-026, F-027, F-028 + színpad nézetváltó).
@@ -159,11 +160,10 @@ export function ProfileToolbar() {
                 <button
                   type="button"
                   className="aq-btn aq-btn-ghost justify-start w-full"
-                  disabled={offline}
-                  aria-disabled={offline || undefined}
                   onClick={() => {
                     setMenuOpen(false);
-                    openModal("roomCorrection");
+                    // F3: a szobakorrekció az Eszközök › Mérés nézet Frekvenciamenet nézetében (EQ-rész)
+                    openMeasureView("response");
                   }}
                 >
                   <Sliders size={13} aria-hidden="true" />
