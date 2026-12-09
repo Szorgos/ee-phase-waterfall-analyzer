@@ -26,7 +26,8 @@ export type ActiveModalId =
   | "importAutoEq"
   | "roomCorrection"
   | "burnIn"
-  | "autoProfile";
+  | "autoProfile"
+  | "soundQuality";
 
 export interface ToastAction {
   label: string;

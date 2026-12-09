@@ -564,6 +564,22 @@ void FilePlayer::pause() {
     if (state_.load() != State::Playing) return;
     state_ = State::Paused;
     out_->setActive(false);
+    // Késleltető DSP-lánc a kimeneten (a lejátszó hosszú szűrője, akár 2 s): a lánc szünetkor kiürül, hogy folytatáskor
+    // ne a szünet előtt beolvasott, a láncban várakozó hang szóljon. A dekóder a hallott helyre áll vissza (a láncban
+    // várakozó rész újra dekódolódik), így semmi nem vész el. Élő folyamnál (internetrádió) nincs tekerés: ott csak a
+    // kimenet és a lánc ürül, a lejátszó pufferében várakozó rész folytatáskor szól.
+    if (out_->dspLatencyFrames() > 0) {
+        const Segment* a = audibleLocked();
+        if (a && a->total > 0) {
+            const uint64_t t = audibleFrame();
+            seekLocked(std::min(t > a->start ? t - a->start : 0, a->total));
+        } else {
+            out_->lock();
+            base_ = played_.load();   // a kimenetnek átadott, el nem hangzott rész elveszett: a számláló innen indul
+            out_->flush();
+            out_->unlock();
+        }
+    }
 }
 
 void FilePlayer::toggle() {
@@ -626,9 +642,11 @@ uint64_t FilePlayer::audibleFrame() const {
     const uint64_t base = base_.load(), played = played_.load();
     const uint64_t given = played > base ? played - base : 0;
     uint64_t consumed = out_->consumedFrames();
-    if (consumed != UINT64_MAX) {   // a hangfolyam eleji csend nem része a számnak
-        const uint64_t lead = leadTotal_.load();
-        consumed = consumed > lead ? consumed - lead : 0;
+    if (consumed != UINT64_MAX) {
+        // A hangfolyam eleji csend nem része a számnak, és a kimenet DSP-lánca (a lejátszó hosszú szűrője) is késleltet:
+        // a megszólalt keretek eleje a lánc üres késleltető vonalából jött
+        const uint64_t skip = leadTotal_.load() + out_->dspLatencyFrames();
+        consumed = consumed > skip ? consumed - skip : 0;
     }
     return base + std::min(given, consumed);
 }

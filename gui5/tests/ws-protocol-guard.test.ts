@@ -55,6 +55,11 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "get_eq_response",
   "set_eq_mode",
   "set_decramp",
+  "set_max_quality", // KIVEZETVE (Hangminőség M1) — a motor és a gui5 már nem használja, de a ws-protokoll.md tartalmazza
+  "set_quality_tier",
+  "undo_quality_tier",
+  "set_live_cap_mode",
+  "set_live_cap_app",
   "set_eq_compare",
   "set_conv_compare",
   "set_bass_compare",

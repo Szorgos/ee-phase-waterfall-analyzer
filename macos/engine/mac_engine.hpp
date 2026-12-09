@@ -81,6 +81,12 @@ public:
     /** A k-adik kimenet (1–3) saját lánca (pl. impulzusválasz egy zónának). */
     AetherChain& zoneChain(int k);
 
+    /**
+     * Az élő út (rendszerhang, zónák) késési korlátja be / ki (Hangminőség M1b; bármely szálról, futás közben is). A
+     * hangforrás felismerése macOS-en NINCS MEGVALÓSÍTVA: az Automatikus és a Mindig rövid mód be-, a Mindig hosszú
+     * kikapcsolja.
+     */
+    void setLiveCapEnabled(bool on);
     /** Rendszerhang-felmintavételezés beállításai (bármely szálról; szükség esetén újraépíti az IO-t). */
     void setLiveUpsampleOptions(const audioopt::AudioOptions& opts);
     /** Aktív-e a saját motoros (libsoxr / Aqulify FFT64) rendszerhang-felmintavételezés. */

@@ -390,9 +390,7 @@ public:
         tap_->write(L_.data(), R_.data(), static_cast<uint32_t>(n));
         gr_.store(static_cast<float>(chain_.gainReductionDb()), std::memory_order_relaxed);
         bass_.store(static_cast<float>(chain_.bassHarmonicsDb()), std::memory_order_relaxed);
-        latency_.store(chain_.eqLatencySamples() + chain_.limiterLatencySamples() +
-                           (chain_.params().has(kFlagConvolver) && chain_.convolverActive() ? ee::ZitaInstance::latencyFor(static_cast<uint32_t>(n)) : 0),
-                       std::memory_order_relaxed);
+        latency_.store(chain_.dspLatencySamples(static_cast<uint32_t>(n)), std::memory_order_relaxed);
         lastData_.store(GetTickCount64(), std::memory_order_relaxed);
         _mm_setcsr(oldCsr);
     }
@@ -405,6 +403,7 @@ public:
     double gainReductionDb() const { return gr_.load(); }
     double bassHarmonicsDb() const { return bass_.load(); }
     bool transparent() const { return transparent_.load(); }
+    MonoRuntime monoRuntime(const ParamData& wanted) const { return chain_.monoRuntime(wanted); }
     uint64_t lastDataMs() const { return lastData_.load(); }
     std::string magicDiagJson() const {
         magic::MagicDiag d;
@@ -588,6 +587,14 @@ public:
         if (playerActive_) return playerOut_.dopActive() ? playerOut_.currentRate() : player_.sampleRate();
         if (pluginActive_ && mapping_.state()) return mapping_.state()->sampleRate.load();
         return loopback_.sampleRate();
+    }
+
+    /** Csak a motorban futó láncból ismert; az APO plugin a közös memórián nem adja át (known = false). */
+    MonoRuntime monoRuntime(const ParamData& w) {
+        std::lock_guard<std::mutex> lk(mutex_);
+        if (playerActive_) return playerOut_.dopActive() ? MonoRuntime{} : player_.monoRuntime(w);
+        if (bridgeActive_) return player_.monoRuntime(w);
+        return MonoRuntime{};
     }
 
     /** A Bass Enhancer felharmonikus-szintje (dB) a pluginból; plugin nélkül nincs feldolgozás (-100). */
@@ -932,6 +939,7 @@ int main(int argc, char** argv) {
     cb.pullAudio = [&](float* lr, size_t maxFrames) { return sources.pull(lr, maxFrames); };
     cb.sampleRate = [&]() { return sources.sampleRate(); };
     cb.bassHarmonics = [&]() { return sources.bassHarmonicsDb(); };
+    cb.monoRuntime = [&](int, const ParamData& w) { return sources.monoRuntime(w); };   // Windowson nincs több kimenet
     cb.getParams = [&]() { std::lock_guard<std::mutex> lk(paramMutex); return current; };
     cb.setParams = [&](const ParamData& p) {
         {

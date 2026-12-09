@@ -259,6 +259,7 @@ ConvKernel prepareConvKernel(const std::vector<float>& left, const std::vector<f
 struct ZitaInstance::Impl {
     ArdourZita::Convproc* conv = nullptr;
     uint32_t blocksize = 0;
+    uint32_t channels = 2;       // initFir: 1 vagy 2
     bool direct = true;          // n_samples_is_power_of_2 (és a blokk egyezik)
     Fifo inL, inR, outL, outR;
     std::vector<float> dataL, dataR;
@@ -279,10 +280,10 @@ struct ZitaInstance::Impl {
     bool zitaProcess(float* L, float* R) {
         if (!conv || conv->state() != ArdourZita::Convproc::ST_PROC) return false;
         std::memcpy(conv->inpdata(0), L, blocksize * sizeof(float));
-        std::memcpy(conv->inpdata(1), R, blocksize * sizeof(float));
+        if (channels > 1) std::memcpy(conv->inpdata(1), R, blocksize * sizeof(float));
         if (conv->process() != 0 && conv->state() != ArdourZita::Convproc::ST_PROC) return false;
         std::memcpy(L, conv->outdata(0), blocksize * sizeof(float));
-        std::memcpy(R, conv->outdata(1), blocksize * sizeof(float));
+        if (channels > 1) std::memcpy(R, conv->outdata(1), blocksize * sizeof(float));
         return true;
     }
 };
@@ -330,6 +331,29 @@ bool ZitaInstance::init(const ConvKernel& k, uint32_t quantum) {
         }
     }
     if (conv->start_process(0, convolverSchedPolicy()) != 0) {
+        conv->cleanup();
+        delete conv;
+        return false;
+    }
+    p_->conv = conv;
+    return true;
+}
+
+bool ZitaInstance::initFir(const std::vector<float>& h, uint32_t quantum, uint32_t channels) {
+    const bool pow2 = quantum != 0 && (quantum & (quantum - 1U)) == 0U;
+    if (h.empty() || !pow2 || quantum < 64 || quantum > 8192 || channels < 1 || channels > 2 || p_->conv) return false;
+    quantum_ = quantum;
+    p_->blocksize = quantum;
+    p_->channels = channels;
+    p_->direct = true;
+    std::lock_guard<std::mutex> lk(fftwLock());
+    auto* conv = new ArdourZita::Convproc();
+    conv->set_options(0);
+    const uint32_t size = static_cast<uint32_t>(h.size());
+    bool ok = conv->configure(channels, channels, size, quantum, quantum, ArdourZita::Convproc::MAXPART, 0.5F) == 0;
+    for (uint32_t c = 0; ok && c < channels; ++c)
+        ok = conv->impdata_create(c, c, 1, const_cast<float*>(h.data()), 0, static_cast<int>(size)) == 0;
+    if (!ok || conv->start_process(0, convolverSchedPolicy()) != 0) {
         conv->cleanup();
         delete conv;
         return false;

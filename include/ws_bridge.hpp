@@ -41,6 +41,7 @@
 #include "mini_json.hpp"
 #include "ir_data.hpp"
 #include "ee_dsp.hpp"
+#include "live_quality.hpp"
 #include "self_path.hpp"
 #include "media_session.hpp"
 #include "room/measurement_manager.hpp"
@@ -76,6 +77,9 @@ struct BridgeCallbacks {
     std::function<double()> gainReduction;
     /** A Bass Enhancer felharmonikus-szintje dB-ben (opcionális, a spektrum üzenethez). */
     std::function<double()> bassHarmonics;
+    // A mono-keverés és a mélyvágás futásidejű állapota a kért kimenet láncából (state.monoBass); known = false vagy
+    // nincs beállítva: a futásidejű mezők elmaradnak
+    std::function<MonoRuntime(int zone, const ParamData& wanted)> monoRuntime;
     /** Új konvolver impulzusválasz a GUI-ból (üres IrData = törlés). */
     std::function<void(IrData&&)> setIr;
     /** A betöltött IR adatai (név, mintavétel, előnézet) az állapotüzenethez. */
@@ -186,6 +190,27 @@ struct BridgeCallbacks {
      */
     std::function<std::string()> audioOptionsJson;
     std::function<void(const json::Value& opts)> setAudioOptions;
+    /**
+     * Hangminőség (live_quality.hpp): fut-e a platformon az élő út késési korlátja (ParamData::liveCapMs; Linux,
+     * macOS), és alacsony teljesítményű gép-e (Raspberry Pi). Kikapcsolva a state.quality "notImplemented" listájában
+     * "live_cap" áll, és az eq_response a mentett módot adja.
+     */
+    bool liveCap = false;
+    bool liveLowPower = false;
+    /**
+     * Hangminőség M2: a lejátszó saját lánca (kizárólagos mód) a ParamData::playerEqRank hosszú EQ-szűrőjével fut
+     * (ChainPlayerDsp: Linux, macOS). Hamis (Windows, M4): a state.quality "notImplemented" listájában
+     * "player_long_filter" áll, és a lejátszó késésbecslése az automatikus ranggal számol.
+     */
+    bool playerLongFilter = false;
+    /**
+     * Hangminőség M1b (live_source.hpp): a hangforrás szerinti döntés a platformtól (Linux). liveCapActive: fut-e most a
+     * korlát; liveCapStatus: JSON-objektum {"active","reason","detection":true,"sources":[{"app","name","kind",
+     * "override","active"}]}. Ha nincs megadva (Windows, macOS), a híd a hangopciók üzemmódjából dönt (felismerés
+     * nélkül: Automatikusban a korlát fut).
+     */
+    std::function<bool()> liveCapActive;
+    std::function<std::string()> liveCapStatus;
 
     /** Indításkori visszaállítás (startup_restore.hpp): a helyi felületnek küldött állapot (üres: nincs), és a
      *  felület válasza ("restore_choice" a kérdésre, "restore_mode" a beállításra). Távoli kliensnek nem megy. */
@@ -940,6 +965,16 @@ private:
                 }
                 if (now - lastStatus >= std::chrono::milliseconds(500)) {
                     hb.beat("bridge: status");
+                    // Az élő korlát hangforrás szerinti döntése (M1b) a motorban változott (forrás indult / leállt):
+                    // mindenki friss state-et kap (a futó modulmódok és a késés is változhat)
+                    if (cb_.liveCap && cb_.liveCapStatus) {
+                        std::string sig = cb_.liveCapStatus();
+                        // (az első ütemben is: a kliens a híd indulása és az első ütem között is csatlakozhatott)
+                        if (sig != lastLiveCapSig_) {
+                            lastLiveCapSig_ = std::move(sig);
+                            if (!clients_.empty()) broadcast(buildStateMessage("sync"));
+                        }
+                    }
                     const std::string status = buildStatusMessage();
                     for (auto& c : clients_)
                         if (!c->claimPending) queueText(*c, status, true);
@@ -2297,6 +2332,300 @@ private:
         return std::clamp(cur_->editZone, 0, multiout::kMaxOutputs - 1);
     }
 
+    // ------------------------------------------------------------ hangminőség (live_quality.hpp)
+
+    /** A lánc mintavétele (a platform szerint; ismeretlen: 48 kHz). */
+    uint32_t qualityRate() const {
+        double sr = cb_.sampleRate ? cb_.sampleRate() : 48000.0;
+        if (!(sr >= 8000.0)) sr = 48000.0;
+        return static_cast<uint32_t>(std::lround(sr));
+    }
+
+    /** A Mono / Mélyvágás FIR-késleltetése a rátán (a kernel tervezése drága: rátánként egyszer számoljuk). */
+    liveq::FirLatency qualityFirLatency(uint32_t sr) const {
+        if (sr > audioopt::kMaxDspRate) return {};
+        std::lock_guard<std::mutex> lk(qualityMu_);
+        if (firCacheSr_ != sr) {
+            firCache_ = liveq::firLatencyFor(sr);
+            firCacheSr_ = sr;
+        }
+        return firCache_;
+    }
+
+    /** Az élő úton ténylegesen futó beállítás (a lánc applyLive-jával azonos szabály); korlát nélküli platformon a
+     *  mentett. ov: a lefelé léptetett modulok. */
+    ParamData qualityLiveParams(const ParamData& saved, uint32_t sr, uint32_t* ov = nullptr) const {
+        ParamData d = saved;
+        sanitizeParams(d);
+        const uint32_t o = qualityCapActive() ? liveq::applyLive(d, sr, cb_.liveLowPower, qualityFirLatency(sr)) : 0u;
+        if (ov) *ov = o;
+        return d;
+    }
+
+    /** A platform hangopciói (Linux, macOS); false: nincs ilyen. */
+    bool qualityAudioOptions(audioopt::AudioOptions& o) const {
+        if (!cb_.audioOptionsJson) return false;
+        json::Value v;
+        if (!json::parse(cb_.audioOptionsJson(), v)) return false;
+        const json::Value* x = v.get("opts");
+        if (!x || x->type != json::Value::Type::Object) return false;
+        o = audioopt::fromJson(*x);
+        return true;
+    }
+
+    /** Fut-e most az élő út korlátja (M1b): a platform döntése, vagy felismerés nélkül az üzemmód szerint. */
+    bool qualityCapActive() const {
+        if (!cb_.liveCap) return false;
+        if (cb_.liveCapActive) return cb_.liveCapActive();
+        audioopt::AudioOptions o;
+        return !(qualityAudioOptions(o) && o.liveCapMode == static_cast<int>(livesrc::Mode::Long));
+    }
+
+    /** state.quality.liveCap: az üzemmód, a döntés és oka, a felismert források (live_source.hpp). */
+    std::string buildLiveCapJson(const audioopt::AudioOptions* opts) const {
+        const int mode = opts ? opts->liveCapMode : 0;
+        std::string s = "{\"mode\":\"";
+        s += livesrc::modeName(static_cast<livesrc::Mode>(mode));
+        s += "\",";
+        std::string st = cb_.liveCap && cb_.liveCapStatus ? cb_.liveCapStatus() : std::string();
+        if (st.size() > 2 && st.front() == '{' && st.back() == '}') {
+            s += st.substr(1);
+            return s;
+        }
+        // Felismerés nélküli platform (vagy nincs élő korlát): az üzemmód szerint
+        const bool active = qualityCapActive();
+        const char* reason = !cb_.liveCap ? "unavailable"
+                           : mode == static_cast<int>(livesrc::Mode::Short) ? "manual_short"
+                           : mode == static_cast<int>(livesrc::Mode::Long) ? "manual_long" : "no_detection";
+        s += "\"active\":";
+        s += active ? "true" : "false";
+        s += ",\"reason\":\"";
+        s += reason;
+        s += "\",\"detection\":false,\"sources\":[]}";
+        return s;
+    }
+
+    /** A ténylegesen futó modulmódok (a felület ezt mutatja a mentett mód mellett). */
+    static void appendModes(std::string& s, const ParamData& d) {
+        s += ",\"modes\":{\"eq\":" + std::to_string(d.eqMode) + ",\"loudness\":" + std::to_string(d.loudMode) +
+             ",\"mono\":" + std::to_string(d.monoMode) + ",\"subsonic\":" + std::to_string(d.subsonicMode) +
+             ",\"limiterOversampling\":" + std::to_string(d.limOversampling) + "}";
+    }
+
+    /**
+     * set_live_cap_mode {mode:"auto"|"short"|"long"} / set_live_cap_app {app, kind:"music"|"video"|"auto"}: az élő
+     * korlát üzemmódja és az alkalmazásonkénti felülbírálás (AudioOptions::liveCapMode / liveCapApps, a hangopciókkal
+     * együtt mentve). A küldő és a többi kliens audio_opts-ot, a küldő state-et (sync) kap.
+     */
+    void handleLiveCap(const std::string& type, const json::Value& msg, bool remote) {
+        if (remote && !curIsAdmin()) {
+            sendText("{\"type\":\"error\",\"error\":\"remote\"}");
+            return;
+        }
+        audioopt::AudioOptions opts;
+        if (!cb_.setAudioOptions || !qualityAudioOptions(opts)) {
+            sendText("{\"type\":\"error\",\"error\":\"live_cap\"}");
+            return;
+        }
+        std::string patch;
+        if (type == "set_live_cap_mode") {
+            const json::Value* m = msg.get("mode");
+            const int mode = livesrc::modeFromName(m ? m->stringOr("") : "");
+            if (mode < 0) {
+                sendText("{\"type\":\"error\",\"error\":\"live_cap_mode\"}");
+                return;
+            }
+            patch = std::string("{\"liveCapMode\":\"") + livesrc::modeName(static_cast<livesrc::Mode>(mode)) + "\"}";
+        } else {
+            const json::Value* a = msg.get("app");
+            const json::Value* k = msg.get("kind");
+            const std::string key = livesrc::appKey(a ? a->stringOr("") : "");
+            const int kind = livesrc::overrideFromName(k ? k->stringOr("") : "");
+            if (key.empty() || kind < 0) {
+                sendText("{\"type\":\"error\",\"error\":\"live_cap_app\"}");
+                return;
+            }
+            std::map<std::string, int> apps = opts.liveCapApps;
+            if (kind == 0) apps.erase(key);
+            else if (apps.count(key) || apps.size() < livesrc::kMaxApps) apps[key] = kind;
+            else {
+                sendText("{\"type\":\"error\",\"error\":\"live_cap_app_full\"}");
+                return;
+            }
+            patch = "{\"liveCapApps\":{";
+            bool first = true;
+            for (const auto& [ak, av] : apps) {
+                if (!first) patch += ',';
+                patch += '"' + audioopt::jsonStringBody(ak) + "\":\"" + livesrc::kindName(static_cast<livesrc::Kind>(av)) + '"';
+                first = false;
+            }
+            patch += "}}";
+        }
+        json::Value o;
+        if (json::parse(patch, o)) cb_.setAudioOptions(o);
+        const std::string reply = "{\"type\":\"audio_opts\"," + cb_.audioOptionsJson().substr(1);
+        sendText(reply);
+        broadcast(reply, cur_);
+        markSync();   // a többi kliens state.quality.liveCap-je is frissüljön
+        sendText(buildStateMessage("sync", false, editZone()));
+    }
+
+    /**
+     * state.quality: a fokozat (a mezők egyeznek-e a táblázattal; ha nem: "custom" = „Egyéni”), a visszaállítás
+     * lehetősége, az élő út és a lejátszó becsült késése, és ami ezen a platformon még nincs megvalósítva.
+     */
+    std::string buildQualityJson(const ParamData& saved, int zone) const {
+        const uint32_t sr = qualityRate();
+        audioopt::AudioOptions opts;
+        const bool haveOpts = zone == 0 && qualityAudioOptions(opts);
+        int32_t tier = liveq::matchTierParams(saved);
+        if (haveOpts && !liveq::matchesUpsample(opts.upsampleEngine, opts.upsamplePreset, tier)) tier = liveq::kTierNone;
+        bool undo = false;
+        {
+            std::lock_guard<std::mutex> lk(qualityMu_);
+            undo = qualityUndo_[static_cast<size_t>(std::clamp(zone, 0, multiout::kMaxOutputs - 1))].valid;
+        }
+        uint32_t ov = 0;
+        const ParamData live = qualityLiveParams(saved, sr, &ov);
+        const liveq::FirLatency fir = qualityFirLatency(sr);
+        const double liveMs = liveq::toMs(liveq::chainLatency(live, sr, fir), sr);
+        // A lejátszó saját lánca (kizárólagos mód, ASIO) a teljes beállítással fut; osztott módban a rendszerhang (élő)
+        // útján szól
+        const bool ownChain = haveOpts && (opts.exclusive || opts.asio);
+        ParamData full = saved;
+        sanitizeParams(full);
+        const double playerMs =
+            ownChain ? liveq::toMs(liveq::chainLatency(full, sr, fir, cb_.playerLongFilter), sr) : liveMs;
+
+        std::string s = "{\"tier\":\"";
+        s += liveq::tierName(tier);
+        s += "\",\"undo\":";
+        s += undo ? "true" : "false";
+        s += ",\"liveCapMs\":" + std::to_string(cb_.liveCap ? saved.liveCapMs : 0);
+        s += ",\"liveCap\":" + buildLiveCapJson(haveOpts ? &opts : nullptr);
+        s += ",\"live\":{\"ms\":";
+        appendFloat(s, liveMs, 1);
+        s += ",\"overrides\":[";
+        bool first = true;
+        for (const auto& o : liveq::kOverrideNames) {
+            if (!(ov & o.bit)) continue;
+            if (!first) s += ',';
+            s += '"'; s += o.name; s += '"';
+            first = false;
+        }
+        s += "]";
+        appendModes(s, live);
+        s += "},\"player\":{\"ms\":";
+        appendFloat(s, playerMs, 1);
+        s += ",\"ownChain\":";
+        s += ownChain ? "true" : "false";
+        appendModes(s, ownChain ? full : live);
+        // NINCS MEGVALÓSÍTVA (a terv későbbi lépései): a lejátszó hosszú szűrője Windowson (M4), a lejátszó saját lánca
+        // osztott módban (M3, M5), az élő úti felmintavételezés korlátja, és Windowson az élő korlát (M4)
+        s += "},\"notImplemented\":[";
+        const char* sep = "";
+        auto ni = [&](const char* name) { s += sep; s += '"'; s += name; s += '"'; sep = ","; };
+        if (!cb_.playerLongFilter) ni("player_long_filter");
+        if (!ownChain) ni("player_own_chain");
+        if (haveOpts && opts.upsampleSystemAudio) ni("live_upsample_cap");
+        if (!cb_.liveCap) ni("live_cap");
+        // A hangforrás felismerése csak Linuxon van (M1b); máshol az Automatikus mód a korlátot tartja (M4, M5)
+        if (cb_.liveCap && !cb_.liveCapStatus) ni("live_source_detection");
+        s += "]}";
+        return s;
+    }
+
+    /** A fokozatmezők átmásolása (visszaállításhoz). A dither csak akkor, ha most is és a mentéskor is be volt kapcsolva. */
+    static void copyQualityFields(ParamData& to, const ParamData& from) {
+        to.eqMode = from.eqMode;
+        to.eqDecramp = from.eqDecramp;
+        to.playerEqRank = from.playerEqRank;
+        to.subsonicMode = from.subsonicMode;
+        to.monoMode = from.monoMode;
+        to.loudMode = from.loudMode;
+        to.limOversampling = from.limOversampling;
+        if (to.ditherMode != 0 && from.ditherMode != 0) to.ditherMode = from.ditherMode;
+        to.qualityTier = from.qualityTier;
+    }
+
+    /**
+     * set_quality_tier {tier, zone?} / undo_quality_tier {zone?}. A fokozat előtt a mostani minőségi mezők (és a fő
+     * láncon a felmintavételezési szűrő) egy visszaállító helyre kerülnek; a visszaállítás egyetlen lépés, utána a hely
+     * üres. A küldő eq_response-t és state-et (sync) kap; a többi kliens a markSync, illetve az audio_opts szórása szerint.
+     */
+    void handleQualityTier(const std::string& type, const json::Value& msg, bool remote) {
+        if (remote && !curIsAdmin()) {
+            sendText("{\"type\":\"error\",\"error\":\"remote\"}");
+            return;
+        }
+        const int zone = msg.get("zone") ? std::clamp(static_cast<int>(num(msg, "zone", 0.0)), 0, multiout::kMaxOutputs - 1)
+                                         : editZone();
+        if (zone > 0 && (!cb_.getZoneParams || !cb_.setZoneParams)) return;
+        ParamData p = zone > 0 ? cb_.getZoneParams(zone) : cb_.getParams();
+        const ParamData before = p;
+        audioopt::AudioOptions opts;
+        const bool haveOpts = zone == 0 && cb_.setAudioOptions && qualityAudioOptions(opts);
+        int engine = opts.upsampleEngine, upPreset = opts.upsamplePreset;
+        auto& slot = qualityUndo_[static_cast<size_t>(zone)];
+        if (type == "set_quality_tier") {
+            const json::Value* t = msg.get("tier");
+            const std::string name = t ? t->stringOr("") : "";
+            const int32_t tier = name == "low" ? liveq::kTierLow : name == "balanced" ? liveq::kTierBalanced
+                               : name == "best" ? liveq::kTierBest : liveq::kTierNone;
+            if (tier == liveq::kTierNone) {
+                sendText("{\"type\":\"error\",\"error\":\"quality_tier\"}");
+                return;
+            }
+            {
+                std::lock_guard<std::mutex> lk(qualityMu_);
+                slot.valid = true;
+                slot.fields = p;
+                slot.hasOpts = haveOpts;
+                slot.upsampleEngine = engine;
+                slot.upsamplePreset = upPreset;
+            }
+            liveq::applyTier(p, tier);
+            engine = liveq::preset(tier).upsampleEngine;
+            upPreset = liveq::preset(tier).upsamplePreset;
+        } else {
+            QualityUndo u;
+            {
+                std::lock_guard<std::mutex> lk(qualityMu_);
+                u = slot;
+                slot.valid = false;
+            }
+            if (!u.valid) {   // nincs mit visszaállítani: a küldő a friss állapotot kapja (undo: false)
+                sendText(buildStateMessage("sync", false, zone));
+                return;
+            }
+            copyQualityFields(p, u.fields);
+            if (u.hasOpts) { engine = u.upsampleEngine; upPreset = u.upsamplePreset; }
+        }
+        p.set(kFlagInitialized, true);
+        sanitizeParams(p);
+        if (std::memcmp(&p, &before, sizeof(ParamData)) != 0) {
+            if (zone > 0) {
+                cb_.setZoneParams(zone, p);
+            } else {
+                cb_.setParams(p);
+                markSync();
+            }
+        }
+        if (haveOpts && (engine != opts.upsampleEngine || upPreset != opts.upsamplePreset)) {
+            json::Value o;
+            if (json::parse("{\"upsampleEngine\":" + std::to_string(engine) + ",\"upsamplePreset\":" +
+                                std::to_string(upPreset) + "}", o)) {
+                cb_.setAudioOptions(o);
+                const std::string reply = "{\"type\":\"audio_opts\"," + cb_.audioOptionsJson().substr(1);
+                sendText(reply);
+                broadcast(reply, cur_);
+                markSync();   // a többi kliens state.quality-je is az új fokozatot mutassa
+            }
+        }
+        sendText(buildEqResponseMessage(p));
+        sendText(buildStateMessage("sync", false, zone));
+    }
+
     /** IR-profil megnyitása: a tárban lévő IR lesz a konvolveré. @return false, ha nincs ilyen (vagy hibás). */
     bool selectLibraryIr(const std::string& id, int zone = 0) {
         if (!isValidIrId(id) || !cb_.loadLibraryIr || !cb_.setIr) return false;
@@ -2956,6 +3285,14 @@ private:
             return;
         }
         if (!cb_.getParams || !cb_.setParams) return;
+        if (type == "set_quality_tier" || type == "undo_quality_tier") {
+            handleQualityTier(type, msg, remote);
+            return;
+        }
+        if (type == "set_live_cap_mode" || type == "set_live_cap_app") {
+            handleLiveCap(type, msg, remote);
+            return;
+        }
 
         // "zone": a 2–4. kimenet saját lánca (több kimenetnél); 0 vagy hiányzik: a fő lánc
         const int zone = msg.get("zone") ? std::clamp(static_cast<int>(num(msg, "zone", 0.0)), 0, multiout::kMaxOutputs - 1)
@@ -3011,6 +3348,14 @@ private:
             p.subsonicHz = static_cast<int32_t>(num(msg, "subsonic", p.subsonicHz));
             p.monoAmount = static_cast<float>(num(msg, "amount", p.monoAmount));
             p.monoFreqHz = static_cast<float>(num(msg, "freq", p.monoFreqHz));
+            // Elhagyható mezők: 0 IIR, 1 FIR (a 2 = FFT fenntartva, a sanitizeParams szabálya szerint FIR lesz). Hiányzó
+            // vagy nem szám érték: marad a régi, így a régi kliens üzenete nem állítja vissza a módot
+            const auto mode = [&msg](const char* key, int32_t def) {
+                const json::Value* v = msg.get(key);
+                return v && v->type == json::Value::Type::Number ? static_cast<int32_t>(std::clamp(v->num, 0.0, 1.0)) : def;
+            };
+            p.monoMode = mode("mode", p.monoMode);
+            p.subsonicMode = mode("subMode", p.subsonicMode);
         } else if (type == "set_outstage") {
             p.chDelayMs[0] = static_cast<float>(num(msg, "delayL", p.chDelayMs[0]));
             p.chDelayMs[1] = static_cast<float>(num(msg, "delayR", p.chDelayMs[1]));
@@ -3188,6 +3533,14 @@ private:
                 }
             }
             if (eqChanged) sendText(buildEqResponseMessage(p, reqSeq));
+            // A fokozat („Egyéni”) és az élő út léptetése a motor számítása: ha változott, a küldő is megkapja az új
+            // state.quality-t (a többi kliens a markSync szerint)
+            const uint32_t sr = qualityRate();
+            uint32_t ovBefore = 0, ovAfter = 0;
+            qualityLiveParams(before, sr, &ovBefore);
+            qualityLiveParams(p, sr, &ovAfter);
+            if (ovBefore != ovAfter || liveq::matchTierParams(before) != liveq::matchTierParams(p))
+                sendText(buildStateMessage("sync", false, zone));
         }
     }
 
@@ -3295,11 +3648,16 @@ private:
         return s;
     }
 
-    /** Az EQ eredő frekvenciamenete az LSP szűrőkkel (a felület görbéje ebből rajzol). */
-    std::string buildEqResponseMessage(const ParamData& p, double seq = -1.0, int channel = -1) const {
+    /**
+     * Az EQ eredő frekvenciamenete az LSP szűrőkkel (a felület görbéje ebből rajzol). Az élő úton ténylegesen futó
+     * beállításból számol: ha a késési korlát lelépteti az EQ-t, a lelépett móddal (a mode mező is azt adja), hogy a
+     * görbe és a késleltetés azt mutassa, ami szól.
+     */
+    std::string buildEqResponseMessage(const ParamData& saved, double seq = -1.0, int channel = -1) const {
+        const uint32_t rate = qualityRate();
+        const ParamData p = qualityLiveParams(saved, rate);
         constexpr size_t kPoints = 256;
-        double sr = cb_.sampleRate ? cb_.sampleRate() : 48000.0;
-        if (!(sr >= 8000.0)) sr = 48000.0;
+        const double sr = static_cast<double>(rate);
         float f[kPoints], mag[kPoints], ph[kPoints];
         for (size_t i = 0; i < kPoints; ++i)
             f[i] = static_cast<float>(10.0 * std::pow(2200.0, static_cast<double>(i) / (kPoints - 1))); // 10 Hz .. 22 kHz
@@ -3455,6 +3813,9 @@ public:
         s += "},\"crossfeedPreset\":" + std::to_string(p.crossfeedPreset);
         s += ",\"eqMode\":" + std::to_string(p.eqMode);
         s += ",\"decramp\":" + std::to_string(p.eqDecramp);
+        // Hangminőség: a fokozat („Egyéni” is), a visszaállítás, és az élő út lefelé léptetett modulmódjai (a mentett
+        // eqMode, loudness.mode stb. a fenti mezőkben változatlan). A teljes késleltetés a path.dspMs (statusFields).
+        s += ",\"quality\":" + buildQualityJson(p, zoned ? zone : 0);
         s += ",\"crossfeed\":{\"fcut\":"; appendFloat(s, p.crossfeedFcut, 1);
         s += ",\"feed\":"; appendFloat(s, p.crossfeedFeedDb, 2); s += '}';
         s += ",\"limiter\":{\"mode\":" + std::to_string(p.limMode);
@@ -3525,7 +3886,19 @@ public:
         s += ",\"wet\":"; appendFloat(s, p.stWetDb, 2); s += '}';
         s += ",\"monoBass\":{\"subsonicHz\":" + std::to_string(p.subsonicHz);
         s += ",\"amount\":"; appendFloat(s, p.monoAmount, 1);
-        s += ",\"freqHz\":"; appendFloat(s, p.monoFreqHz, 0); s += '}';
+        s += ",\"freqHz\":"; appendFloat(s, p.monoFreqHz, 0);
+        s += ",\"mode\":" + std::to_string(p.monoMode);
+        s += ",\"subMode\":" + std::to_string(p.subsonicMode);
+        if (cb_.monoRuntime) {
+            const MonoRuntime r = cb_.monoRuntime(zoned ? zone : 0, p);
+            if (r.known) {
+                s += ",\"modeActive\":" + std::to_string(r.modeActive);
+                s += ",\"subModeActive\":" + std::to_string(r.subModeActive);
+                s += ",\"latencyMs\":"; appendFloat(s, r.latencyMs, 2);
+                s += ",\"subLatencyMs\":"; appendFloat(s, r.subLatencyMs, 2);
+            }
+        }
+        s += '}';
         s += ",\"autogain\":{\"target\":"; appendFloat(s, p.agcTargetLufs, 1);
         s += ",\"maxGain\":"; appendFloat(s, p.agcMaxGainDb, 1); s += '}';
         s += ",\"outstage\":{\"delayL\":"; appendFloat(s, p.chDelayMs[0], 2);
@@ -3623,6 +3996,18 @@ private:
 
     int port_;
     BridgeCallbacks cb_;
+    /** Hangminőség: a fokozatváltás előtti állapot kimenetenként (egy lépés), és a FIR-késleltetés rátánkénti tára. */
+    struct QualityUndo {
+        bool valid = false;
+        ParamData fields{};
+        bool hasOpts = false;
+        int upsampleEngine = 0;
+        int upsamplePreset = 1;
+    };
+    mutable std::mutex qualityMu_;
+    std::array<QualityUndo, multiout::kMaxOutputs> qualityUndo_{};
+    mutable uint32_t firCacheSr_ = 0;
+    mutable liveq::FirLatency firCache_{};
     std::atomic<bool> running_{false};
     std::atomic<size_t> clientCount_{0};
     std::atomic<size_t> remoteClientCount_{0};
@@ -3633,6 +4018,7 @@ private:
     Client* cur_ = nullptr;             // akinek az üzenetét éppen feldolgozzuk
     bool syncPending_ = false, syncPresets_ = false;
     const Client* syncSource_ = nullptr;
+    std::string lastLiveCapSig_;        // az élő korlát utoljára látott döntése (M1b; csak a híd szála)
     std::string activeIrId_;            // a betöltött IR tárbeli azonosítója (üres: nem IR-profilból jött)
     std::array<std::string, multiout::kMaxOutputs> activeIrIds_{};   // a 2–4. kimenet IR-profiljai
     clock::time_point lastChange_{};
@@ -4438,6 +4824,7 @@ private:
             ParamData p = measureSavedParams_;
             p.flags &= ~static_cast<uint32_t>(kFlagEq | kFlagCrossfeed | kFlagConvolver | kFlagBass | kFlagMagic | kFlagMono |
                                               kFlagAutogain | kFlagOutStage | kFlagLoudness | kFlagStereoTools);
+            p.subsonicHz = 0;   // a mélyvágás a Mono kapcsolójától független, ezért külön kell kikapcsolni
             p.preampDb = 0.0f;
             cb_.setParams(p);
         } else {

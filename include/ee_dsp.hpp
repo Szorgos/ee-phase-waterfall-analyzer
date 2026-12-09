@@ -52,8 +52,53 @@ public:
     Equalizer(const Equalizer&) = delete;
     Equalizer& operator=(const Equalizer&) = delete;
 
-    /** Nem valós idejű. */
+    /**
+     * Nem valós idejű: előkészíti az `sr` mintavételhez tartozó FIR-rangú (firRankFor) példányt, ha az eltér a
+     * futótól (foglal). Utána a setSampleRate(sr) foglalás nélkül vált rá. false: a foglalás nem sikerült.
+     */
+    bool prepare(uint32_t sr);
+    /**
+     * Mintavétel beállítása; valós idejű szálból is hívható (nem foglal, nem zárol). Ha a ráta más FIR-rangot kér,
+     * és a prepare(sr) már elkészítette, mutatócserével átveszi (minden szűrőbeállítást újraküld); ha nincs kész,
+     * a régi rang marad. A lecserélt példányt a következő prepare() vagy a destruktor szabadítja fel.
+     * A beállítások az utána következő update()-tel lépnek életbe az új rátán.
+     */
     void setSampleRate(uint32_t sr);
+    /** A futó FIR/FFT/SPM kernel rangja (2^rang minta). */
+    size_t firRank() const;
+    /**
+     * A mintavételhez tartozó rang: < 88,2 kHz: 12, < 176,4 kHz: 13, < 352,8 kHz: 14, fölötte 15. Így a kernel
+     * frekvenciafelbontása (Hz) és a késleltetés (ms) minden rátán a 44,1/48 kHz-es (decramp nem számít bele).
+     */
+    static uint32_t firRankFor(uint32_t sampleRate);
+
+    /**
+     * A rang felső határa. Mérve (WSL, x86 AVX-512, 2026-12-09, a hangminoseg-m2 jelentésében): az LSP csomagolt FFT-je
+     * (az SPM mód ezt használja) 17-es rangtól hibás eredményt ad (oda-vissza eltérés ±1-es bemeneten 3,5 a 16-os rang
+     * 6·10⁻⁵-je helyett), a gyors konvolúció (FIR / FFT mód) 18-as rangon csupa nullát. Az ok: az LSP SIMD FFT-táblái
+     * eddig a rangig érnek. Ezért 16 fölé semmilyen rátán nem megyünk.
+     */
+    static constexpr uint32_t kMaxRank = 16;
+    /**
+     * A rang alaprangból. base <= 0: automatikus (firRankFor). Különben a 48 kHz-es alaprang (12..16) a rátával
+     * ugyanúgy nő, mint a firRankFor-é (88,2 kHz-től +1, 176,4 kHz-től +2, 352,8 kHz-től +3), de legfeljebb kMaxRank.
+     */
+    static uint32_t rankFor(uint32_t sampleRate, int32_t base);
+    /**
+     * Az alaprang (ParamData::playerEqRank; 0 = automatikus). Csak a lejátszó saját lánca állítja; az élő láncok
+     * automatikus rangon maradnak. Bármely szálról; a prepare() és a setSampleRate() ebből számol.
+     */
+    void setRankBase(int32_t base);
+    int32_t rankBase() const;
+    /** A mostani mintavételhez és alaprangjához tartozó rang (a feldolgozó szálról). */
+    size_t wantedRank() const;
+    /** Kész-e a wantedRank() rangú tartalék (a feldolgozó szálról; a prepare() készíti el). */
+    bool spareReady() const;
+    /**
+     * Valós idejű: ha kész a wantedRank() rangú tartalék, átveszi (mutatócsere, foglalás nélkül). A késleltető vonal
+     * üres lesz. true: a futó rang most más, mint előtte volt.
+     */
+    bool adoptWantedRank();
     /** Beállítások átvétele (a plugin update_settings() megfelelője; valós idejű szálból is hívható). */
     void update(const ParamData& d);
     /** Helyben végzett sztereó feldolgozás. */
@@ -195,6 +240,12 @@ public:
 
     /** @param quantum a hoszt blokkmérete (ebből számolja az EasyEffects a zita blokkméretét) */
     bool init(const ConvKernel& k, uint32_t quantum);
+    /**
+     * Egyszerű FIR: `channels` (1 vagy 2) független csatorna, mindegyiken ugyanaz a `h` kernel (a Mono / Mélyvágás
+     * lineáris fázisú szűrője). A `quantum` kettőhatvány (64..8192): a feldolgozás közvetlen, a példány saját késleltetése 0.
+     * Létrehozás csak a háttérszálon. Egycsatornás példánynál a process() R paramétere nullptr.
+     */
+    bool initFir(const std::vector<float>& h, uint32_t quantum, uint32_t channels);
     uint32_t quantum() const { return quantum_; }
     /**
      * A kimenet késleltetése a bemenethez képest (minta), hoszt-blokkméret mellett. Kettőhatvány blokknál közvetlen

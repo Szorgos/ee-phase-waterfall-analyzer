@@ -9,7 +9,7 @@ import {
 } from "@/dsp/eqMath";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { EQ_BAND_PALETTE, EQ_BAND_UNDO_TOAST_TAG, useDspStore } from "@/store/dspStore";
+import { EQ_BAND_PALETTE, EQ_BAND_UNDO_TOAST_TAG, effectiveEqMode, useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import type { EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 import { getLastEqResponse, getLastSpectrum, subscribeEqResponse, subscribeSpectrum } from "@/ws/session";
@@ -216,15 +216,17 @@ export function EqSpectrumCanvas() {
       if (comp.length === 0) {
         return { magDb: 0, phaseDeg: 0, delayMs: 0 };
       }
-      if (resp && resp.mode === st.eqMode) {
+      // A motor a hatásos (a „Legjobb minőség” által felülírt) móddal számol
+      const runMode = effectiveEqMode(st);
+      if (resp && resp.mode === runMode) {
         const eng = evalEngineResponseAt(resp, f, ch);
         if (eng && Number.isFinite(eng.magDb) && eng.magDb > -90) return eng;
       }
       const loc = evalCompiledAt(comp, f, sr);
       return {
         magDb: loc.magDb,
-        phaseDeg: st.eqMode === 0 ? loc.phaseDeg : 0,
-        delayMs: st.eqMode === 0 ? evalLocalGroupDelayMs(comp, f, sr) : 0,
+        phaseDeg: runMode === 0 ? loc.phaseDeg : 0,
+        delayMs: runMode === 0 ? evalLocalGroupDelayMs(comp, f, sr) : 0,
       };
     };
 

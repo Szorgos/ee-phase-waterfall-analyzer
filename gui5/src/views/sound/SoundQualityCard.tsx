@@ -1,0 +1,107 @@
+import { translate } from "@/i18n";
+import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
+import { useSystemStore } from "@/store/systemStore";
+import type { QualityState } from "@/ws/protocol";
+
+/** A fokozat megjelenített neve (a translate kulcsai: sq.tierLow / sq.tierBalanced / sq.tierBest) */
+export function tierLabel(tier: QualityState["tier"], t: (key: string) => string): string {
+  switch (tier) {
+    case "low":      return t("sq.tierLow");
+    case "balanced": return t("sq.tierBalanced");
+    case "best":     return t("sq.tierBest");
+    case "custom":   return t("sq.badgeCustom");
+  }
+}
+
+/** Az élő korlát miatt leváltott modul módnevének rövid szövege (IIR, FIR, FFT, SPM stb.) */
+function liveModeText(id: string, q: QualityState): string {
+  const m = q.live.modes;
+  switch (id) {
+    case "eq": {
+      const names = ["IIR", "FIR", "FFT", "SPM"];
+      return names[m.eq] ?? "IIR";
+    }
+    case "subsonic":
+      return m.subsonic === 0 ? "IIR" : "FIR";
+    case "mono":
+      return m.mono === 0 ? "IIR" : "FIR";
+    case "loudness":
+      // 0 = IIR-szerű, 2/4 = FFT hossz; a legfontosabb eset a 0
+      return m.loudness === 0 ? "IIR" : String(m.loudness);
+    case "limiter":
+      return m.limiterOversampling === 0 ? "ki" : String(m.limiterOversampling);
+    default:
+      return "";
+  }
+}
+
+/**
+ * „Élő korlát" jelzősor egy modulpanel módválasztója alatt: akkor jelenik meg, ha az élő út
+ * a 30 ms-os korlát miatt kisebb módban fut, mint ami be van állítva (state.quality.live.overrides).
+ */
+export function QualityNote({ id }: { id: string }) {
+  const lang = useAppStore((s) => s.lang);
+  const quality = useDspStore((s) => s.quality);
+  if (!quality || !quality.live.overrides.includes(id)) return null;
+  const mode = liveModeText(id, quality);
+  const text = translate(lang, "sq.liveOverride", { mode });
+  return (
+    <p
+      className="m-0 text-[11px] leading-relaxed text-accent-text"
+      data-testid={`quality-note-${id}`}
+    >
+      {text}
+    </p>
+  );
+}
+
+/**
+ * „Hangminőség" kis sor a DSP-lánc inspektorában (MaxQualityCard helyett, M6).
+ * Régebbi motornál (nincs state.quality) nem jelenik meg.
+ */
+export function SoundQualityCard() {
+  const lang = useAppStore((s) => s.lang);
+  const offline = useAppStore((s) => s.connectionPhase !== "connected");
+  const quality = useDspStore((s) => s.quality);
+  const openModal = useSystemStore((s) => s.openModal);
+  const isMixer = useSystemStore((s) => s.lastStatus?.path?.mixer === true);
+
+  if (!quality) return null;
+
+  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+
+  const msText = isMixer ? t("sq.msMixer") : `${Math.round(quality.live.ms)} ms`;
+
+  return (
+    <section
+      className="flex flex-col gap-1 pb-3 border-b border-border"
+      aria-label={t("sq.title")}
+      data-testid="sound-quality-card"
+    >
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span className="text-[12px] font-semibold text-ink">{t("sq.title")}</span>
+        <span
+          className="px-2 py-0.5 rounded-sm font-mono text-[11px] border border-accent/60 bg-accent/15 text-ink shrink-0 truncate max-w-[180px]"
+          title={tierLabel(quality.tier, t)}
+          data-testid="sound-quality-badge"
+        >
+          {tierLabel(quality.tier, t)}
+        </span>
+      </div>
+      <div className="flex items-center justify-between gap-1 text-[11px] text-ink-muted">
+        <span className="font-mono tabular-nums">{t("sq.liveMs")}: {msText}</span>
+        <button
+          type="button"
+          className="text-accent hover:underline bg-transparent border-0 p-0 cursor-pointer text-[11px] shrink-0"
+          disabled={offline}
+          aria-disabled={offline || undefined}
+          onClick={() => openModal("soundQuality")}
+          data-testid="btn-sound-quality-details"
+        >
+          {t("sq.details")}
+        </button>
+      </div>
+    </section>
+  );
+}

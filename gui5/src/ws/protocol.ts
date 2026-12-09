@@ -124,6 +124,17 @@ export interface MonoParams {
   subsonicHz: number;
   amount: number;
   freqHz: number;
+  /** A beállított szűrőmód (0 IIR, 1 FIR). Régebbi motornál hiányzik. */
+  mode?: number;
+  subMode?: number;
+}
+
+/** A futó lánc állapota; a motor kihagyja, amíg a lánc nem vette át a beállítást. */
+export interface MonoRuntime {
+  modeActive: number;
+  subModeActive: number;
+  latencyMs: number;
+  subLatencyMs: number;
 }
 
 export interface AutogainParams {
@@ -202,6 +213,33 @@ export interface IrMetadata {
   channels: number;
   frames: number;
   preview?: number[];
+}
+
+/** Az élő út / lejátszó futó modulmódjai (state.quality.live.modes, player.modes). */
+export interface QualityModes {
+  eq: number; // 0=IIR, 1=FIR, 2=FFT, 3=SPM
+  loudness: number;
+  mono: number; // 0=IIR, 1=FIR
+  subsonic: number; // 0=IIR, 1=FIR
+  limiterOversampling: number;
+}
+
+/** state.quality: fokozat, visszaállíthatóság, élő út és lejátszó késleltetése (Hangminőség M1). */
+export interface QualityState {
+  tier: "low" | "balanced" | "best" | "custom";
+  undo: boolean;
+  liveCapMs: number;
+  live: {
+    ms: number;
+    overrides: string[];
+    modes: QualityModes;
+  };
+  player: {
+    ms: number;
+    ownChain: boolean;
+    modes: QualityModes;
+  };
+  notImplemented: string[];
 }
 
 export interface AbState {
@@ -329,6 +367,8 @@ export interface EngineStatusMessage {
     dsd?: number;
     bufferSamples?: number;
     dspLatencyMs?: number;
+    /** A lánc teljes saját késleltetése (ms, a motor path.dspMs mezője; a Windows megosztott útján 0, ott nem ismert) */
+    dspMs?: number;
     totalLatencyMs?: number;
     loadPct?: number;
     peakPct?: number;
@@ -379,6 +419,10 @@ export interface EngineStateMessage {
   ab?: Partial<Record<keyof AbState, number | boolean>>;
   eqMode?: number;
   decramp?: number;
+  /** „Legjobb minőség” (csak a fő lánc state-jében; régebbi motornál hiányzik) – KIVEZETVE M1-ben */
+  maxQuality?: { on?: number | boolean; overrides?: string[] };
+  /** Hangminőség fokozat és élő út késés (M1+; régebbi motornál hiányzik) */
+  quality?: QualityState;
   eqSplit?: number | boolean;
   bands?: EqBandPayload[];
   bandsR?: EqBandPayload[];
@@ -389,7 +433,7 @@ export interface EngineStateMessage {
   loudness?: Partial<Record<string, number | boolean>>;
   bass?: Partial<Record<string, number | boolean>>;
   stereo?: Partial<Record<string, number | boolean>>;
-  monoBass?: Partial<MonoParams>;
+  monoBass?: Partial<MonoParams> & Partial<MonoRuntime>;
   autogain?: Partial<AutogainParams>;
   outstage?: Partial<Record<string, number | boolean>>;
   magic?: Partial<Record<string, number | boolean>>;
@@ -996,6 +1040,7 @@ export type ClientMessage =
     }
   | { type: "targets" }
   | { type: "get_multiout" }
+  | { type: "get_state" }
   | { type: "get_audio_opts" }
   | { type: "set_language"; val: string }
   | { type: "set_edit_zone"; zone: number }
@@ -1012,6 +1057,8 @@ export type ClientMessage =
   | { type: "get_eq_response"; seq?: number; channel?: "L" | "R" }
   | { type: "set_eq_mode"; val: number; seq?: number }
   | { type: "set_decramp"; val: number; seq?: number }
+  | { type: "set_quality_tier"; tier: "low" | "balanced" | "best"; zone?: number }
+  | { type: "undo_quality_tier"; zone?: number }
   | { type: "set_eq_compare"; compare: 0 | 1 }
   | { type: "set_conv_compare"; compare: 0 | 1 }
   | { type: "set_bass_compare"; compare: 0 | 1 }
@@ -1096,7 +1143,7 @@ export type ClientMessage =
       dry: number;
       wet: number;
     }
-  | { type: "set_mono"; subsonic: number; amount: number; freq: number }
+  | { type: "set_mono"; subsonic: number; amount: number; freq: number; mode?: number; subMode?: number }
   | { type: "set_autogain"; target: number; maxGain: number }
   | {
       type: "set_outstage";

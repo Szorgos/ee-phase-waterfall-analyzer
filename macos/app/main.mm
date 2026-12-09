@@ -215,6 +215,7 @@ struct Core {
             audioOpts.resampleQuality = -1;
             engine.setBufferFrames(static_cast<uint32_t>(audioOpts.bufferFrames));
             engine.setLiveUpsampleOptions(audioOpts);
+            engine.setLiveCapEnabled(audioOpts.liveCapMode != static_cast<int>(livesrc::Mode::Long));
             filePlayer.setReplayGain(audioOpts.replayGain, audioOpts.rgPreampDb, audioOpts.rgPreventClip);
             filePlayer.setPreload(audioOpts.preload);
             filePlayer.setUpsampleOptions(audioOpts);
@@ -391,7 +392,8 @@ struct Core {
         const size_t eqLat = p.has(kFlagEq) ? engine.chain.eqLatencySamples() : 0;
         const size_t limLat = p.has(kFlagLimiter) ? engine.chain.limiterLatencySamples() : 0;
         const size_t convLat = p.has(kFlagConvolver) && engine.chain.convolverActive() && q ? ee::ZitaInstance::latencyFor(q) : 0;
-        const double dspMs = 1000.0 * static_cast<double>(eqLat + limLat + convLat) / sr, bufMs = 1000.0 * q / sr;
+        // A teljes DSP-késleltetés (a Loudness, a mélyvágás és a mono FIR-je is); az eqLat / limLat / convLat mezők maradnak
+        const double dspMs = 1000.0 * static_cast<double>(engine.chain.dspLatencySamples(q)) / sr, bufMs = 1000.0 * q / sr;
         int reqBuf = 0;
         { std::lock_guard<std::mutex> lk(audioMutex); reqBuf = audioOpts.bufferFrames; }
         char pb[512];
@@ -644,6 +646,8 @@ struct Core {
 - (BOOL)startBridge {
     Core* c = core_.get();
     BridgeCallbacks cb;
+    cb.liveCap = true;   // a rendszerhang (tap) és a zónák láncán fut a késési korlát (mac_engine.mm)
+    cb.playerLongFilter = true;   // M2: a lejátszó saját lánca (ChainPlayerDsp, kizárólagos mód) a hosszú EQ-szűrővel fut
     cb.pullAudio = [c](float* lr, size_t maxFrames) {
         if (c->playerExclusive()) return readTapRing(c->playerDsp.tap(), c->playerReadPos, lr, maxFrames);
         return readTapRing(c->engine.visualizerTap, c->readPos, lr, maxFrames);
@@ -666,6 +670,11 @@ struct Core {
         }
         c->engine.params.write(p);
         c->playerDsp.setParams(p);
+    };
+    cb.monoRuntime = [c](int zone, const ParamData& w) -> MonoRuntime {
+        if (zone > 0) return zone < multiout::kMaxOutputs ? c->engine.zoneChain(zone).monoRuntime(w) : MonoRuntime{};
+        if (c->playerExclusive()) return c->playerDsp.monoRuntime(w);
+        return c->engine.chain.monoRuntime(w);
     };
     cb.gainReduction = [c]() {
         if (c->playerExclusive()) return c->playerDsp.gainReductionDb();
@@ -832,6 +841,8 @@ struct Core {
         c->reportService.setEnabled(o.errorReports);
         c->engine.setBufferFrames(static_cast<uint32_t>(o.bufferFrames));
         c->engine.setLiveUpsampleOptions(o);
+        // élő korlát (M1b): felismerés nélkül az Automatikus is a korlátot tartja, csak a Mindig hosszú oldja fel
+        c->engine.setLiveCapEnabled(o.liveCapMode != static_cast<int>(livesrc::Mode::Long));
         c->filePlayer.setReplayGain(o.replayGain, o.rgPreampDb, o.rgPreventClip);
         c->filePlayer.setPreload(o.preload);
         c->filePlayer.setUpsampleOptions(o);

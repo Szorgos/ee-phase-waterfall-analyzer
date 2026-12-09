@@ -687,7 +687,8 @@ int main(int argc, char* argv[]) {
     bool dirty = false;
     auto lastChange = std::chrono::steady_clock::now();
 
-    AetherSinkNode node(48000);
+    const bool lowPower = load::isRaspberryPi();
+    AetherSinkNode node(48000, lowPower);
     g_node = &node;
 #if defined(AQ_HAVE_SYSTEMD)
     LinuxTray tray;   // tálcaikon: a motor az ablak nélkül is fut, a menü: Megnyitás / Kilépés
@@ -887,6 +888,12 @@ int main(int argc, char* argv[]) {
     auto playerExclusive = []() { return false; };
 #endif
     BridgeCallbacks cb;
+    cb.liveCap = true;   // a rendszerhang és a zónák láncán fut a késési korlát (AetherSinkNode)
+    cb.liveLowPower = lowPower;
+    cb.playerLongFilter = true;   // M2: a lejátszó saját lánca (ChainPlayerDsp, ALSA) a hosszú EQ-szűrővel fut
+    // M1b: a korlát a hangforrás szerint (PipeWire-regiszter; live_source.hpp)
+    cb.liveCapActive = [&]() { return node.liveCapActive(); };
+    cb.liveCapStatus = [&]() { return node.liveCapStatusJson(); };
     cb.pullAudio = [&](float* lr, size_t maxFrames) {
 #if defined(AQ_TEST_HOOKS)
         // Csak tesztfordításban (AQ_TEST_HOOKS): AQ_TEST_STALL_PULL_AFTER=<s> után a híd szála itt beragad (élő próba)
@@ -926,6 +933,14 @@ int main(int argc, char* argv[]) {
 #if defined(AQ_HAVE_ALSA)
         if (playerDsp) playerDsp->setParams(p);
 #endif
+    };
+    cb.monoRuntime = [&](int zone, const ParamData& w) -> MonoRuntime {
+        if (zone > 0) return zone < multiout::kMaxOutputs ? node.zoneChain(zone).monoRuntime(w) : MonoRuntime{};
+#if defined(AQ_HAVE_ALSA)
+        if (playerFilePlayer && playerFilePlayer->isDopActive()) return MonoRuntime{};
+        if (playerExclusive()) return playerDsp->monoRuntime(w);
+#endif
+        return node.chain.monoRuntime(w);
     };
     cb.gainReduction = [&]() {
 #if defined(AQ_HAVE_ALSA)
@@ -1508,6 +1523,7 @@ int main(int argc, char* argv[]) {
         }
         const bool pauseForPlayer = o.rateMode == audioopt::RateMode::Follow && playerStreamOpen();
         node.setAudioOptions(o.bufferFrames, o.keepAwake, cachedAutoQuantum);
+        node.setLiveCapPolicy(o.liveCapMode, o.liveCapApps);   // élő korlát: üzemmód és felülbírálás (M1b)
         node.setKeepAliveSuppressedForPlayer(pauseForPlayer);
         node.setRateFollow(o.rateMode == audioopt::RateMode::Follow);
         {
@@ -1933,7 +1949,8 @@ int main(int argc, char* argv[]) {
             const size_t eqLat = p.has(kFlagEq) ? node.chain.eqLatencySamples() : 0;
             const size_t limLat = p.has(kFlagLimiter) ? node.chain.limiterLatencySamples() : 0;
             const size_t convLat = p.has(kFlagConvolver) && node.chain.convolverActive() && q ? ee::ZitaInstance::latencyFor(q) : 0;
-            const double dspMs = 1000.0 * static_cast<double>(eqLat + limLat + convLat) / sr;
+            // A teljes DSP-késleltetés (a Loudness, a mélyvágás és a mono FIR-je is); az eqLat / limLat / convLat mezők maradnak
+            const double dspMs = 1000.0 * static_cast<double>(node.chain.dspLatencySamples(q)) / sr;
             const double bufMs = 1000.0 * q / sr;
             int reqBuf = 0;
             bool keep = false;
