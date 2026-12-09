@@ -34,6 +34,13 @@ const scaleAngle = (x: number): number => -90 + needleAngleDeg(x);
 
 export const VU_REF_LABEL = `0 VU = −${Math.abs(VU_REF_DBFS)} dBFS`;
 
+/** A csúcslámpa sora a mérőablak tetejétől (a skálaív legfelső pontja kb. 104 egységgel lejjebb van). */
+const PEAK_ROW_Y = 34;
+/** A lámpa középpontja és a felirat jobb széle a mérőablak jobb szélétől (SVG-egység). */
+export const PEAK_LAMP_INSET = 30;
+export const PEAK_LABEL_INSET = 50;
+const PEAK_LAMP_R = 10;
+
 function Meter({ i, look, idp, reg, t }: DrawingProps & { i: 0 | 1 }) {
   const line = look === "line";
   const wood = look === "wood";
@@ -94,12 +101,6 @@ function Meter({ i, look, idp, reg, t }: DrawingProps & { i: 0 | 1 }) {
         <text x={cx} y={TOP + H - 66} textAnchor="middle" style={font(14, 500, line ? v("ink-muted") : ink)}>
           {VU_REF_LABEL}
         </text>
-        <g transform={`translate(${x0 + W - 78} ${TOP + 28})`} style={font(14, 500, line ? v("ink-muted") : ink)}>
-          <circle ref={reg(`lamp${i}`)} data-part={`lamp${i}`} r={7} {...paint(v("an-lamp-off"))} />
-          <text x={14} y={5}>
-            {t("analog.peak")}
-          </text>
-        </g>
         <g ref={reg(`needle${i}`)} data-part={`needle${i}`} transform={`rotate(${needleAngleDeg(0)} ${pvx} ${pvy})`}>
           <line
             x1={pvx}
@@ -120,11 +121,32 @@ function Meter({ i, look, idp, reg, t }: DrawingProps & { i: 0 | 1 }) {
         />
         {!line && <path d={`M${x0} ${TOP}h${W * 0.62}l-${W * 0.32} ${H * 0.55}H${x0}z`} {...paint(v("an-glass"))} />}
       </g>
+      {/* Csúcslámpa a mérőablak jobb felső sarkában, a skálaív fölött. A lámpa áll a jobb szélen, a felirat jobbra
+          igazítva tőle balra nő, így bármilyen hosszú fordítás az ablakon belül marad (telefonszélességen sem lóg a
+          két mérő közti résbe vagy a keretre). A 36 egységes betű 375 px-en is olvasható. */}
+      <g style={font(36, 500, line ? v("ink-muted") : ink)}>
+        <circle
+          ref={reg(`lamp${i}`)}
+          data-part={`lamp${i}`}
+          cx={x0 + W - PEAK_LAMP_INSET}
+          cy={TOP + PEAK_ROW_Y}
+          r={PEAK_LAMP_R}
+          {...paint(v("an-lamp-off"))}
+        />
+        <text
+          data-part={`peaklabel${i}`}
+          x={x0 + W - PEAK_LABEL_INSET}
+          y={TOP + PEAK_ROW_Y + 13}
+          textAnchor="end"
+        >
+          {t("analog.peak")}
+        </text>
+      </g>
       <text
         x={cx}
         y={TOP + H + 46}
         textAnchor="middle"
-        style={font(16, 500, wood ? v("an-wood-ink") : v("ink-muted"))}
+        style={font(44, 500, wood ? v("an-wood-ink") : v("ink-muted"))}
       >
         {t(i === 0 ? "analog.left" : "analog.right")}
       </text>

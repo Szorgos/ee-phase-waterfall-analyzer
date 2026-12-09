@@ -112,9 +112,27 @@ export function isStageVisible(hidden: boolean, occluded: boolean, intersecting:
 }
 
 /**
+ * 30 kocka/s-os korlát (V1d). A rajz költsége szinte teljesen a festés, nem a JS. Mérés: WebKitGTK 2.52.6, Xvfb,
+ * GPU nélkül, CPU-s raszterezés, 1480×940, x86, a webes folyamat CPU-ideje 10 s alatt (2026-12-09). A képkockánkénti
+ * JS-munka átlagosan 0,1–0,2 ms volt; a webes folyamat korlát nélkül 45–98 %, a korláttal 31–79 % CPU-t használt
+ * egy magra vetítve (gépenként 14–35 %-kal kevesebbet). A mozgás időalapú (`stepMotion` a valódi `dt`-vel), a
+ * sebességek nem változnak.
+ * A küszöb a 33,3 ms-nál kicsit kisebb, hogy 60 Hz-es kijelzőn minden második kocka biztosan rajzoljon (a rAF
+ * időbélyegének ingadozása ne felezze 20 kocka/s-ra), 30 Hz-en pedig egy se maradjon ki.
+ */
+export const ANALOG_MAX_FPS = 30;
+export const ANALOG_MIN_FRAME_MS = 1000 / ANALOG_MAX_FPS - 4;
+
+/** Rajzoljon-e ez a képkocka: az első mindig, utána csak ha az előző rajzolt kocka óta eltelt a minimális idő. */
+export function shouldDrawFrame(lastDrawnMs: number | null, nowMs: number): boolean {
+  return lastDrawnMs === null || nowMs - lastDrawnMs >= ANALOG_MIN_FRAME_MS;
+}
+
+/**
  * A képkocka-hurok: csak akkor kér `requestAnimationFrame`-et, ha a fül látszik ÉS mozog valami
  * (szól, lassul, a kar beáll, a tű még visszatér). Különben egyetlen statikus kép marad.
- * A `onFrame` minden képkockán megkapja az új mozgásállapotot és a bemenetet.
+ * A `onFrame` legfeljebb 30/s kapja meg az új mozgásállapotot és a bemenetet (`ANALOG_MAX_FPS`); a közbülső
+ * kockák nem módosítják a DOM-ot, így nincs festés sem.
  */
 export function useAnalogAnimation(
   hostRef: RefObject<Element | null>,
@@ -146,6 +164,10 @@ export function useAnalogAnimation(
         return;
       }
       const now = performance.now();
+      if (!shouldDrawFrame(lastT, now)) {
+        raf = window.requestAnimationFrame(frame);
+        return;
+      }
       const dt = lastT === null ? 0 : (now - lastT) / 1000;
       lastT = now;
       const sample = feed.sample(now);

@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { armTargetAngle, reelRadii, REEL } from "@/analog/analogMath";
 import { ANALOG_MACHINES, ANALOG_STYLES } from "@/analog/analogSettings";
 import { useAppStore } from "@/store/appStore";
+import { VU_LAYOUT } from "@/views/sound/analog/geometry";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { AnalogStage } from "@/views/sound/AnalogStage";
@@ -183,6 +184,35 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
     expect(part("speedlamp")?.getAttribute("style")).toContain("--an-lamp)");
   });
 
+  it("30 kocka/s-os korlát: 60 Hz-es rAF mellett csak minden második kocka rajzol, 30 Hz-en mind; a forgás sebessége ugyanaz", () => {
+    act(() => root.render(<AnalogStage />));
+    runFrames(120); // a forgás felpörög (0,35 s-os időállandó)
+    const drive = (stepMs: number, frames: number) => {
+      const start = rotation("rot0");
+      let prev = start;
+      let draws = 0;
+      for (let n = 0; n < frames && rafQueue.length > 0; n++) {
+        const cb = rafQueue.shift()!;
+        now += stepMs;
+        act(() => cb(now));
+        const cur = rotation("rot0");
+        if (cur !== prev) draws++;
+        prev = cur;
+      }
+      return { draws, deg: (start - prev + 360) % 360 };
+    };
+    const at60 = drive(1000 / 60, 60); // 1 s
+    expect(at60.draws).toBeGreaterThanOrEqual(29);
+    expect(at60.draws).toBeLessThanOrEqual(31);
+    const at30 = drive(1000 / 30, 30); // 1 s
+    expect(at30.draws).toBeGreaterThanOrEqual(29);
+    // időalapú mozgás: 1 s alatt (a lépésköz miatti kis eltéréssel) ugyanannyit fordul, bármilyen ütemben jön a rAF
+    expect(at60.deg).toBeGreaterThan(30);
+    expect(Math.abs(at30.deg - at60.deg)).toBeLessThan(0.05 * at60.deg);
+    // a hurok közben is fut (kihagyott kockánál is kér újat), és nem áll le
+    expect(rafQueue.length).toBe(1);
+  });
+
   it("a pozíció két status között a falióra szerint lép tovább (a playerStore időbélyege Date.now alapú)", () => {
     setMedia({ position: 30 }); // positionAtMs = wall (álfalióra a beforeEach-ből)
     act(() => root.render(<AnalogStage />));
@@ -237,6 +267,36 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
     expect(q('[data-testid="analog-readout"]')?.textContent).toBe(
       "Bal −10,0 dBFS RMS · Jobb −20,0 dBFS RMS · Csúcs a bal csatornán"
     );
+  });
+
+  it("VU: a csúcslámpa és a „Csúcs” felirat mindhárom stílusban a saját mérőablakán belül marad (telefonszélességen sem lóg ki)", () => {
+    useDspStore.setState({ analogMachine: "vu" });
+    act(() => root.render(<AnalogStage />));
+    for (const lang of ["hu", "en"] as const) {
+      act(() => useAppStore.setState({ lang }));
+      for (const s of ANALOG_STYLES) {
+        click(`btn-analog-style-${s}`);
+        for (const i of [0, 1] as const) {
+          const x0 = VU_LAYOUT.CX[i] - VU_LAYOUT.W / 2;
+          const x1 = x0 + VU_LAYOUT.W;
+          const lamp = part(`lamp${i}`)!;
+          const label = part(`peaklabel${i}`)!;
+          const txt = label.textContent ?? "";
+          expect(txt, `${lang}/${s}`).toBe(lang === "hu" ? "Csúcs" : "Peak");
+          // a lámpa a jobb szélen, a felirat jobbra igazítva tőle balra
+          const cx = Number(lamp.getAttribute("cx"));
+          const r = Number(lamp.getAttribute("r"));
+          expect(cx + r, `${lang}/${s} lámpa ${i}`).toBeLessThanOrEqual(x1 - 8);
+          expect(label.getAttribute("text-anchor")).toBe("end");
+          const right = Number(label.getAttribute("x"));
+          expect(right).toBeLessThan(cx - r);
+          // a jsdom nem mér szöveget: becslés a betűméretből (Inter, ≤ 0,62 em / karakter)
+          const fontPx = Number(/font-size:\s*([\d.]+)px/.exec(label.parentElement?.getAttribute("style") ?? "")?.[1]);
+          expect(fontPx).toBeGreaterThanOrEqual(36);
+          expect(right - txt.length * 0.62 * fontPx, `${lang}/${s} felirat ${i} bal széle`).toBeGreaterThan(x0 + 8);
+        }
+      }
+    }
   });
 
   it("név és bejelentés: a rajz neve a gép, a stílus és az állapot; csak váltáskor jelent be, a pozíció változásakor nem", () => {
