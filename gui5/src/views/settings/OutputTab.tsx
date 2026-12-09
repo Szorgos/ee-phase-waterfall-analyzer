@@ -3,6 +3,7 @@ import { Activity, Cast, Radio, Sliders } from "lucide-react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
+import { StreamerList } from "./StreamerList";
 
 const BUFFER_OPTIONS = [0, 64, 128, 256, 512, 1024, 2048, 4096] as const;
 const FIXED_RATES = [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000] as const;
@@ -340,6 +341,9 @@ export function OutputTab({ readOnly }: { readOnly: boolean }) {
           )}
         </section>
       )}
+
+      {/* Hálózati lejátszók felismerése */}
+      <StreamerList />
     </div>
   );
 }

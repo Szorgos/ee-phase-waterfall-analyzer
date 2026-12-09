@@ -3682,6 +3682,15 @@ var qrcode = function() {
   .ao-row { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:6px 0; font-size:0.82rem; color:var(--aq-text); }
   .ao-row { flex-wrap:wrap; row-gap:4px; }
   .ao-row[hidden], .ao-hint[hidden] { display:none !important; }
+  .streamers-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; }
+  .streamers-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+  .streamers-list[hidden] { display:none; }
+  .streamers-list li { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border:1px solid var(--border-subtle, rgba(128,128,128,0.2)); border-radius:6px; }
+  .streamers-info { flex:1 1 190px; min-width:0; font-size:0.75rem; color:var(--aq-text-3); overflow-wrap:anywhere; }
+  .streamers-name { font-size:0.85rem; font-weight:600; color:var(--aq-text); }
+  .streamers-addr { font-family:monospace; }
+  .streamers-labels { display:flex; flex-wrap:wrap; gap:4px; }
+  .streamers-labels span { font-size:0.72rem; color:var(--aq-text-3); padding:1px 6px; border:1px solid var(--border-subtle, rgba(128,128,128,0.2)); border-radius:4px; }
   .ao-row > span { flex:1 0 auto; }
   .ao-row select { flex:1 0 150px; max-width:100%; }
   .ao-check { justify-content:flex-start; gap:6px; cursor:pointer; flex-wrap:nowrap; }
@@ -8702,6 +8711,15 @@ var qrcode = function() {
             
             <div class="ao-path" id="aoPath"></div>
           </div>
+<div class="dev-sec" id="streamersWrap" hidden>
+            <div class="streamers-head">
+              <div class="sink-sec-title" data-i18n="ao.streamers">Hálózati lejátszók</div>
+              <button type="button" id="btnStreamersSearch" class="adw-btn" onclick="searchStreamers()" data-i18n="ao.streamersSearch">Keresés</button>
+            </div>
+            <div class="ao-hint ao-hint-flush" data-i18n="ao.streamersHint">A lista csak a felismert eszközöket mutatja, a rájuk való lejátszás még nincs megvalósítva.</div>
+            <div class="ao-hint ao-hint-flush" id="streamersStatus" role="status"></div>
+            <ul class="streamers-list" id="streamersList" hidden></ul>
+          </div>
               </section>
               <section class="dev-pane" id="devPane-player" data-pane="player" role="tabpanel" aria-labelledby="devTab-player" hidden>
 <div id="aoPlayerWrap" hidden>
@@ -9917,6 +9935,7 @@ function setLanguage(code, persist) {
   }
   applyI18nDom();
   if (typeof refreshDynamicTexts === "function") refreshDynamicTexts();
+  if (typeof streamersState !== "undefined" && streamersState) renderStreamers();
   if (typeof rwPoints !== "undefined" && Array.isArray(rwPoints)) {
     if (typeof renderRwCalStatus === "function") renderRwCalStatus();
     if (typeof updateRwPointCountUi === "function") updateRwPointCountUi();
@@ -13701,6 +13720,8 @@ function aoOnCaps(caps) {
   const has = Array.isArray(caps) && caps.includes("audio_opts");
   const w = document.getElementById("audioOptsWrap");
   if (w) w.hidden = !has;
+  const sw = document.getElementById("streamersWrap");
+  if (sw) sw.hidden = !has;
   if (has && !aoCaps) moSend({ type: "get_audio_opts" });
   aoCaps = has;
 }
@@ -17290,6 +17311,79 @@ function startTargetDiscovery() {
   }
 }
 
+// Hálózati lejátszók (csak felismerés, lejátszás nincs): discover_streamers -> streamers
+const STREAMERS_TIMEOUT_MS = 20000;   // válasz nélkül (pl. régebbi motor) a keresés hibának számít
+var streamersState = { devices: [], loading: false, error: null, searched: false };
+var streamersTimer = null;
+
+function searchStreamers() {
+  if (streamersState.loading) return;
+  clearTimeout(streamersTimer);
+  if (!pipewireWs || pipewireWs.readyState !== WebSocket.OPEN) { streamersFail(); return; }
+  pipewireWs.send(JSON.stringify({ type: "discover_streamers" }));
+  streamersState.loading = true;
+  streamersState.error = null;
+  streamersTimer = setTimeout(streamersFail, STREAMERS_TIMEOUT_MS);
+  renderStreamers();
+}
+
+function streamersFail() {
+  clearTimeout(streamersTimer);
+  streamersState = { devices: [], loading: false, error: "failed", searched: true };
+  renderStreamers();
+}
+
+function onStreamers(data) {
+  clearTimeout(streamersTimer);
+  streamersState = {
+    devices: Array.isArray(data.devices) ? data.devices : [],
+    loading: false,
+    error: data.error ? (data.error === "remote" ? "remote" : "failed") : null,
+    searched: true
+  };
+  renderStreamers();
+}
+
+/** Név szerint csak a nyílt szabvány szerepel; minden más (a nem ismert is) egyetlen általános címkét kap. */
+function streamerLabels(protocols) {
+  const kinds = (protocols || []).map(p => String(p.kind));
+  const out = [];
+  if (kinds.includes("upnp-renderer")) out.push("UPnP/DLNA");
+  if (kinds.includes("openhome")) out.push("OpenHome");
+  if (kinds.some(k => k !== "upnp-renderer" && k !== "openhome")) out.push(t("ao.streamersVendor"));
+  return out;
+}
+
+function renderStreamers() {
+  const status = document.getElementById("streamersStatus");
+  const list = document.getElementById("streamersList");
+  const btn = document.getElementById("btnStreamersSearch");
+  if (!status || !list || !btn) return;
+  const s = streamersState;
+  btn.disabled = s.loading;
+  status.textContent = s.loading ? t("ao.streamersSearching")
+    : s.error === "remote" ? t("ao.streamersRemote")
+    : s.error === "failed" ? t("ao.streamersFailed")
+    : (s.searched && !s.devices.length) ? t("ao.streamersEmpty") : "";
+  list.innerHTML = "";
+  list.hidden = !s.devices.length;
+  const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+  s.devices.forEach(d => {
+    // az eszköztől jött szöveg csak textContent-ként kerülhet a lapra
+    const addr = (d.addrs || []).join(", ");
+    const maker = [d.manufacturer, d.model].filter(Boolean).join(" · ");
+    const info = el("div", "streamers-info", "");
+    info.append(el("div", "streamers-name", d.name || d.model || addr));
+    if (maker) info.append(el("div", "streamers-maker", maker));
+    info.append(el("div", "streamers-addr", addr));
+    const labels = el("div", "streamers-labels", "");
+    streamerLabels(d.protocols).forEach(l => labels.append(el("span", "", l)));
+    const li = el("li", "", "");
+    li.append(info, labels);
+    list.appendChild(li);
+  });
+}
+
 function onDiscoveredEngines(data) {
   const list = document.getElementById("targetDiscoveredList");
   if (!list) return;
@@ -17650,13 +17744,16 @@ function initPipewireBridge() {
         if (data && data.type === "discovered") {
           onDiscoveredEngines(data);
         }
+        if (data && data.type === "streamers") {
+          onStreamers(data);
+        }
         if (data && data.type === "relay_error") {
           const reason = data.reason || "unknown";
           showToast(t("target.pairingFailed", { reason: reason }));
           switchControlledMachine("");
           return;
         }
-        if (data && data.error === "remote") {
+        if (data && data.error === "remote" && data.type !== "streamers") {
           showToast(t("target.remoteForbiddenToast") || "Ez a művelet távolról nem engedélyezett.");
         }
         if (data && data.type === "restore") { engineRestoreSeen = true; onRestoreState(data); return; }
@@ -17814,6 +17911,7 @@ function initPipewireBridge() {
     pipewireWs.onclose = () => {
       isPipewireConnected = false;
       if (aqNowPlaying) aqNowPlaying.onDisconnect();
+      if (streamersState.loading) streamersFail();
       closePairRequestModal();
       updateLibraryCaps(false);
       liveSpectrumLevels = null;

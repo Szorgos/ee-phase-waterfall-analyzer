@@ -911,6 +911,41 @@ export interface PlayerStatusMessage {
   [key: string]: unknown;
 }
 
+/** A hálózati lejátszó egy felismert protokollja; a `kind` gépi azonosító, a felületre nem kerül ki. */
+export interface StreamerProtocol {
+  kind:
+    | "upnp-renderer"
+    | "openhome"
+    | "heos"
+    | "sonos"
+    | "lms"
+    | "bluos"
+    | "raop"
+    | "airplay"
+    | "cast"
+    | "spotify"
+    | "tidal";
+  /** 0: nincs saját portja */
+  port: number;
+  controllable: boolean;
+}
+
+export interface StreamerDevice {
+  id: string;
+  name: string;
+  manufacturer: string;
+  model: string;
+  addrs: string[];
+  protocols: StreamerProtocol[];
+}
+
+/** A `discover_streamers` válasza. */
+export interface StreamersMessage {
+  type: "streamers";
+  devices: StreamerDevice[];
+  error?: "remote" | "failed";
+}
+
 export interface UnknownServerMessage {
   type: string;
   [key: string]: unknown;
@@ -940,6 +975,7 @@ export type ServerMessage =
   | MeasurementResponseMessage
   | AnalysisResultMessage
   | PlayerStatusMessage
+  | StreamersMessage
   | UnknownServerMessage;
 
 // Kliens -> Motor parancsok (ws-protokoll.md szerint)
@@ -1089,6 +1125,7 @@ export type ClientMessage =
   | { type: "set_audio_opts"; opts: AudioOptsData }
   | { type: "engine_quit" }
   | { type: "discover" }
+  | { type: "discover_streamers"; timeoutMs?: number }
   | { type: "target_pair"; host: string; port: number; code: string; name?: string }
   | { type: "target_forget"; id: string }
   | { type: "get_remote" }

@@ -46,6 +46,7 @@
 #include "room/measurement_manager.hpp"
 #include "mdns_announcer.hpp"
 #include "mdns_browser.hpp"
+#include "streamer_discovery.hpp"
 #include "remote_relay.hpp"
 #include "version_check.hpp"
 #include "multi_output_config.hpp"
@@ -142,6 +143,22 @@ struct BridgeCallbacks {
     std::function<void(const std::string& text)> broadcast;
     /** Van-e csatlakozott távoli (telefonos) kliens (4d). */
     std::function<bool()> hasRemoteClient;
+    /**
+     * A saját gép UPnP-vevőjének UDN-je ("uuid:…"), hogy a streamer-felderítés ("discover_streamers") ne mutassa
+     * önmagát (opcionális; ahol nincs vevő, nincs mit kiszűrni). A híd szálán hívódik.
+     */
+    std::function<std::string()> selfUpnpUdn;
+    /**
+     * Streamer-cél (streamer_bridge.hpp, ws-protokoll.md 5.): "streamer_select" (false: elutasítva, a cél nem változott),
+     * a "streamer_target" üzenet, és a változásszámláló (a híd a helyi klienseknek küldi, ha nőtt). A felderítés
+     * eredménye (a felderítés szálán; a streamer itt kérdezi le a renderer formátumait), és a "streamers" lista
+     * "sink" mezője (5.3; üres: ismeretlen, a mező kimarad). Mind opcionális.
+     */
+    std::function<bool(const std::string& id, const std::string& mode, bool remote)> streamerSelect;
+    std::function<std::string()> streamerTargetJson;
+    std::function<uint64_t()> streamerVersion;
+    std::function<void(const std::vector<streamer::Device>& devices)> streamersFound;
+    std::function<std::string(const std::string& id)> streamerSinkJson;
     /**
      * A motor leállítása a felület kérésére (ablak bezárása „Bezárás” választással). Csak a saját gépről érkező
      * kérésre hívódik; a motor a szokásos leállási úton áll le (a lánc alapra áll, a hang nem változik).
@@ -517,12 +534,52 @@ inline std::vector<std::string> localAddresses() {
     return rankLocalAddresses(raw);
 }
 
+/**
+ * A "streamers" üzenet (a "discover_streamers" válasza). error: nem üres esetén a lista mellé kerül ("remote",
+ * "failed"). Minden eszköztől jött szöveg hosszkorlátot és JSON-escape-et kap.
+ */
+inline std::string streamersJson(const std::vector<streamer::Device>& devices, const std::string& error = "",
+                                 const std::function<std::string(const std::string& id)>& sinkOf = nullptr) {
+    constexpr size_t kMaxDevices = 256;
+    auto text = [](const std::string& s) { return media::jsonEscape(radio::cleanText(s, streamer::kMaxTextBytes)); };
+    std::string j = "{\"type\":\"streamers\",\"devices\":[";
+    for (size_t i = 0; i < devices.size() && i < kMaxDevices; ++i) {
+        const auto& d = devices[i];
+        if (i) j += ",";
+        j += "{\"id\":\"" + text(d.id) + "\",\"name\":\"" + text(d.name) + "\",\"manufacturer\":\"" +
+             text(d.manufacturer) + "\",\"model\":\"" + text(d.model) + "\",\"addrs\":[";
+        for (size_t a = 0; a < d.addrs.size(); ++a) {
+            if (a) j += ",";
+            j += "\"" + text(d.addrs[a]) + "\"";
+        }
+        j += "],\"protocols\":[";
+        // 5.3: a renderer formátumai (a sinkCapsJson maga escape-el; üres: ismeretlen, a mező kimarad)
+        const std::string sink = sinkOf ? sinkOf(d.id) : std::string();
+        for (size_t p = 0; p < d.protocols.size(); ++p) {
+            if (p) j += ",";
+            const std::string& kind = d.protocols[p].kind;
+            j += "{\"kind\":\"" + text(kind) + "\",\"port\":" + std::to_string(d.protocols[p].port) +
+                 ",\"controllable\":" + (d.protocols[p].controllable ? "true" : "false");
+            if (!sink.empty() && (kind == "upnp-renderer" || kind == "openhome")) j += ",\"sink\":" + sink;
+            j += "}";
+        }
+        j += "]}";
+    }
+    j += "]";
+    if (!error.empty()) j += ",\"error\":\"" + media::jsonEscape(error) + "\"";
+    return j + "}";
+}
+
 } // namespace bridge_detail
 
 class WebSocketBridge {
 public:
     explicit WebSocketBridge(int port = 8080) : port_(port) {}
-    ~WebSocketBridge() { stop(); if (discoveryWorker_.joinable()) discoveryWorker_.join(); }
+    ~WebSocketBridge() {
+        stop();
+        if (discoveryWorker_.joinable()) discoveryWorker_.join();
+        stopStreamerDiscovery();
+    }
 
     WebSocketBridge(const WebSocketBridge&) = delete;
     WebSocketBridge& operator=(const WebSocketBridge&) = delete;
@@ -560,6 +617,7 @@ public:
             d.post = [this](const std::string& s) { postBroadcast(s); };
             measure_ = std::make_unique<aqulify::room::MeasurementSession>(std::move(d));
         }
+        streamerCancel_ = false;
         running_ = true;
         thread_ = std::thread(&WebSocketBridge::run, this);
         return true;
@@ -576,6 +634,7 @@ public:
         if (thread_.joinable()) thread_.join();
         measure_.reset();   // egy futó mérés leáll, a lánc visszaáll
         if (discoveryWorker_.joinable()) discoveryWorker_.join();
+        stopStreamerDiscovery();
         joinAsync();
         relayManager_.closeAll();
         for (auto& c : clients_) net::closeSocket(c->sock);
@@ -808,6 +867,8 @@ private:
         std::vector<float> chunk(8192 * 2);
         auto lastSpectrum = clock::now();
         auto lastStatus = clock::now();
+        auto lastStreamer = clock::now();
+        uint64_t streamerSent = cb_.streamerVersion ? cb_.streamerVersion() : 0;
         auto lastPull = clock::now();
         bool freshAudio = false;
         std::string spectrumMsg;
@@ -827,6 +888,7 @@ private:
             progressLinePending();
             relayManager_.pumpRelays(kBridgeMaxQueuedBytes);
             progressAsyncDiscovery();
+            progressStreamerDiscovery();
             progressAsyncPairing();
             progressAsyncRelayConnect();
             reapAsync();
@@ -882,6 +944,17 @@ private:
                     for (auto& c : clients_)
                         if (!c->claimPending) queueText(*c, status, true);
                     lastStatus = now;
+                }
+                // a lejátszási cél változott: a helyi kliensek megkapják (legfeljebb 4-szer másodpercenként)
+                if (cb_.streamerVersion && cb_.streamerTargetJson && now - lastStreamer >= std::chrono::milliseconds(250)) {
+                    lastStreamer = now;
+                    const uint64_t v = cb_.streamerVersion();
+                    if (v != streamerSent) {
+                        streamerSent = v;
+                        const std::string t = cb_.streamerTargetJson();
+                        for (auto& c : clients_)
+                            if (!c->claimPending && !c->remote) queueText(*c, t);   // nem eldobható: az állapotváltás nem veszhet el
+                    }
                 }
                 hb.beat("bridge: commands");
                 for (size_t i = 0; i < clients_.size(); ++i) {
@@ -2398,6 +2471,28 @@ private:
             return;
         }
 
+        // Hálózati lejátszók (streamerek) felderítése: csak a saját gépről
+        if (type == "discover_streamers") {
+            if (remote) {
+                sendText(bridge_detail::streamersJson({}, "remote"));
+                return;
+            }
+            handleDiscoverStreamers(msg);
+            return;
+        }
+        // A lejátszási cél (ws-protokoll.md 5.1): csak a saját gépről; elutasításnál a kérő a változatlan célt kapja
+        if (type == "streamer_select") {
+            if (!cb_.streamerSelect) return;
+            const json::Value* idV = msg.get("id");
+            const json::Value* modeV = msg.get("mode");
+            const std::string id = idV ? idV->stringOr("") : "";
+            const std::string mode = modeV ? modeV->stringOr("") : "";
+            const bool ok = idV && idV->type == json::Value::Type::String && id.size() <= 64 && mode.size() <= 16 &&
+                            cb_.streamerSelect(id, mode, remote);
+            if (!ok && !remote && cb_.streamerTargetJson) sendText(cb_.streamerTargetJson());
+            return;
+        }
+
         // Távvezérelt célgépek kezelése (csak a saját gépről)
         if (type == "target_pair") {
             if (remote) {
@@ -2806,6 +2901,8 @@ private:
                 if (!r.empty()) sendText(r);
             }
             sendText(buildStateMessage());
+            // a lejátszási cél (5.2): a hello utáni állapotban is; a telefon (távoli kliens) még nem kapja
+            if (!remote && cb_.streamerTargetJson) sendText(cb_.streamerTargetJson());
             return;
         }
         if ((type == "restore_choice" || type == "restore_mode") && !remote) {
@@ -3599,6 +3696,75 @@ private:
         }
     }
 
+    /**
+     * A "discover_streamers" kérés: a "discover"-től független háttérszál; a futó keresés alatt érkező újabb kérés
+     * ugyanazt az eredményt kapja.
+     */
+    void handleDiscoverStreamers(const json::Value& msg) {
+        if (!cur_) return;
+        const net::socket_t s = cur_->sock;
+        const double t = num(msg, "timeoutMs", 3500.0);
+        streamer::Options o;
+        o.timeoutMs = static_cast<int>(std::isfinite(t) ? std::clamp(t, 1000.0, 6000.0) : 3500.0);
+        o.cancel = &streamerCancel_;
+        try {
+            if (cb_.selfUpnpUdn) o.selfUdns.insert(cb_.selfUpnpUdn());
+            std::lock_guard<std::mutex> lk(streamerMtx_);
+            if (std::find(streamerWaiters_.begin(), streamerWaiters_.end(), s) == streamerWaiters_.end())
+                streamerWaiters_.push_back(s);
+            if (streamerRunning_) return;
+            if (streamerWorker_.joinable()) streamerWorker_.join();
+            streamerWorker_ = std::thread([this, o]() {
+                std::string j;
+                try {
+                    const auto devs = streamer::discoverStreamers(o);
+                    if (cb_.streamersFound && !streamerCancel_.load()) cb_.streamersFound(devs);
+                    j = bridge_detail::streamersJson(devs, "", cb_.streamerSinkJson);
+                } catch (...) {
+                    j = bridge_detail::streamersJson({}, "failed");
+                }
+                std::lock_guard<std::mutex> lk2(streamerMtx_);
+                streamerResult_ = std::move(j);
+                streamerDone_ = true;
+            });
+            streamerRunning_ = true;
+        } catch (...) {
+            {
+                std::lock_guard<std::mutex> lk(streamerMtx_);
+                streamerWaiters_.erase(std::remove(streamerWaiters_.begin(), streamerWaiters_.end(), s), streamerWaiters_.end());
+            }
+            sendText(bridge_detail::streamersJson({}, "failed"));
+        }
+    }
+
+    void progressStreamerDiscovery() {
+        if (!streamerDone_.load()) return;
+        std::string res;
+        std::vector<net::socket_t> waiters;
+        {
+            std::lock_guard<std::mutex> lk(streamerMtx_);
+            res = std::move(streamerResult_);
+            waiters.swap(streamerWaiters_);
+            streamerDone_ = false;
+            streamerRunning_ = false;
+        }
+        for (net::socket_t s : waiters)
+            for (auto& c : clients_)
+                // !remote: a közben bontott helyi kliens socket-számát egy távoli kapcsolat is megkaphatta
+                if (c->sock == s && !c->dead && !c->remote) queueText(*c, res);
+    }
+
+    /** Leállításkor: a keresés megszakítása és megvárása (a híd szála ekkor már nem fut). */
+    void stopStreamerDiscovery() {
+        streamerCancel_ = true;
+        if (streamerWorker_.joinable()) streamerWorker_.join();
+        std::lock_guard<std::mutex> lk(streamerMtx_);
+        streamerWaiters_.clear();
+        streamerResult_.clear();
+        streamerDone_ = false;
+        streamerRunning_ = false;
+    }
+
     void handleTargetPair(const json::Value& msg) {
         std::string host = msg.get("host") ? msg.get("host")->stringOr("") : "";
         int port = static_cast<int>(num(msg, "port", 47820.0));
@@ -3690,6 +3856,13 @@ private:
     std::vector<net::socket_t> discoveryWaiters_;
     std::string discoveryResult_;
     std::thread discoveryWorker_;
+    std::mutex streamerMtx_;
+    bool streamerRunning_ = false;             // csak a híd szála (és a leállítás) írja
+    std::atomic<bool> streamerDone_{false};
+    std::atomic<bool> streamerCancel_{false};
+    std::vector<net::socket_t> streamerWaiters_;
+    std::string streamerResult_;
+    std::thread streamerWorker_;
 
     struct AsyncPairResult {
         net::socket_t sock;

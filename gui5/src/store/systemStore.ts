@@ -7,6 +7,8 @@ import type {
   RemoteStateMessage,
   RestoreParts,
   ServerMessage,
+  StreamerDevice,
+  StreamersMessage,
 } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
 
@@ -54,6 +56,18 @@ export interface DiscoveredEngine {
   host?: string;
   port?: number;
 }
+
+export interface StreamersState {
+  devices: StreamerDevice[];
+  loading: boolean;
+  error: "remote" | "failed" | null;
+  /** Érkezett már válasz (az üres lista csak ekkor jelent „nem található”-t). */
+  searched: boolean;
+}
+
+/** Ennyi idő után a válasz nélküli keresés hibának számít (pl. régebbi motor, ami nem ismeri az üzenetet). */
+export const STREAMERS_TIMEOUT_MS = 20000;
+let streamersTimer: ReturnType<typeof setTimeout> | undefined;
 
 export interface RestoreStateData {
   pending: boolean;
@@ -241,6 +255,7 @@ export interface SystemState {
   remoteState: RemoteStateMessage | null;
   pairRequest: PairRequestData | null;
   discoveredEngines: DiscoveredEngine[];
+  streamers: StreamersState;
   targetPairFeedback: { ok: boolean; error?: string } | null;
   restoreState: RestoreStateData;
   errorReport: ErrorReportState;
@@ -303,6 +318,7 @@ export interface SystemState {
   revokeRemoteDevice: (id: string) => void;
   respondPairRequest: (approve: boolean) => void;
   requestDiscover: () => void;
+  searchStreamers: () => void;
   pairTarget: (host: string, port: number, code: string, name?: string) => void;
   forgetTarget: (id: string) => void;
 }
@@ -367,6 +383,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
   remoteState: null,
   pairRequest: null,
   discoveredEngines: [],
+  streamers: { devices: [], loading: false, error: null, searched: false },
   targetPairFeedback: null,
   restoreState: DEFAULT_RESTORE,
   errorReport: DEFAULT_ERR_REP,
@@ -503,6 +520,20 @@ export const useSystemStore = create<SystemState>((set, get) => ({
       const raw = (msg as { engines?: unknown }).engines;
       const engines = Array.isArray(raw) ? (raw as DiscoveredEngine[]) : [];
       set({ discoveredEngines: engines });
+      return;
+    }
+
+    if (msg.type === "streamers") {
+      const m = msg as StreamersMessage;
+      clearTimeout(streamersTimer);
+      set({
+        streamers: {
+          devices: Array.isArray(m.devices) ? m.devices : [],
+          loading: false,
+          error: m.error ? (m.error === "remote" ? "remote" : "failed") : null,
+          searched: true,
+        },
+      });
       return;
     }
 
@@ -812,6 +843,19 @@ export const useSystemStore = create<SystemState>((set, get) => ({
 
   requestDiscover: () => {
     sendEngineMessage({ type: "discover" });
+  },
+
+  searchStreamers: () => {
+    if (get().streamers.loading) return;
+    clearTimeout(streamersTimer);
+    const fail = () =>
+      set({ streamers: { devices: [], loading: false, error: "failed", searched: true } });
+    if (!sendEngineMessage({ type: "discover_streamers" })) {
+      fail();
+      return;
+    }
+    set((prev) => ({ streamers: { ...prev.streamers, loading: true, error: null } }));
+    streamersTimer = setTimeout(fail, STREAMERS_TIMEOUT_MS);
   },
 
   pairTarget: (host, port, code, name) => {

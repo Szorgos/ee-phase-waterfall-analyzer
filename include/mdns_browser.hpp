@@ -3,17 +3,20 @@
  * @file mdns_browser.hpp
  * @brief Aqulify mDNS szolgáltatás-felderítő (RFC 6762).
  *
- * PTR-lekérdezések küldése (_aqulify._tcp.local, _smb._tcp.local, _nfs._tcp.local)
- * és válaszcsomagok (PTR/SRV/TXT/A) értelmezése.
+ * PTR-lekérdezések küldése és válaszcsomagok (PTR/SRV/TXT/A) értelmezése. A keresett szolgáltatások listája
+ * paraméter (szolgáltatástípus -> kind); az alapértelmezett lista (_aqulify._tcp.local, _smb._tcp.local,
+ * _nfs._tcp.local) a `discover` WS-üzeneté (browse), ennek viselkedése nem változott.
  */
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <map>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "net_compat.hpp"
@@ -22,13 +25,18 @@
 namespace ee_analyzer {
 
 struct DiscoveredService {
-    std::string kind; // "engine" | "smb" | "nfs"
+    std::string kind; // a szolgáltatáslista kindje, pl. "engine" | "smb" | "nfs" | "cast" …
     std::string name;
+    std::string instance; // a példánynév (az első címkék a szolgáltatástípus előtt), a TXT "name" nélkül
+    std::string source;   // az első hirdetés forráscíme (browseServices; a csomagbontó üresen hagyja)
     std::string host;
     std::vector<std::string> addrs;
     int port = 0;
     std::map<std::string, std::string> txt;
 };
+
+/** A keresett szolgáltatások: (szolgáltatástípus, pl. "_googlecast._tcp.local") -> kind. */
+using MdnsServiceList = std::vector<std::pair<std::string, std::string>>;
 
 struct DiscoveryResult {
     std::vector<DiscoveredService> engines;
@@ -86,8 +94,43 @@ public:
         return pkt;
     }
 
-    /** Beérkező DNS válaszcsomag biztonságos feldolgozása. */
+    /** Az alapértelmezett lista: a `discover` üzenet motorjai és megosztásai. */
+    static const MdnsServiceList& defaultServices() {
+        static const MdnsServiceList k = {
+            { "_aqulify._tcp.local", "engine" },
+            { "_smb._tcp.local", "smb" },
+            { "_nfs._tcp.local", "nfs" },
+        };
+        return k;
+    }
+
+    /** Beérkező DNS válaszcsomag biztonságos feldolgozása (az alapértelmezett szolgáltatáslistával). */
     static std::vector<DiscoveredService> parsePacket(const uint8_t* p, size_t size) {
+        return parsePacket(p, size, defaultServices());
+    }
+
+    /** A rekordnév melyik keresett szolgáltatáshoz tartozik (kis- és nagybetű nem számít); "" ha egyikhez sem. */
+    static std::string kindForName(const std::string& recName, const MdnsServiceList& services, std::string* type = nullptr) {
+        std::string n = recName;
+        for (char& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (const auto& sv : services) {
+            // a ".local" nélküli rész (pl. "_raop._tcp"), mint a korábbi kindFromType-ban
+            std::string t = sv.first;
+            const size_t loc = t.find("._tcp");
+            const size_t locU = t.find("._udp");
+            const size_t cut = loc != std::string::npos ? loc + 5 : (locU != std::string::npos ? locU + 5 : t.size());
+            t.resize(cut);
+            for (char& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (n.find(t) != std::string::npos) {
+                if (type) *type = t;
+                return sv.second;
+            }
+        }
+        return "";
+    }
+
+    /** Beérkező DNS válaszcsomag biztonságos feldolgozása a megadott szolgáltatáslistával. */
+    static std::vector<DiscoveredService> parsePacket(const uint8_t* p, size_t size, const MdnsServiceList& services) {
         std::vector<DiscoveredService> results;
         if (!p || size < 12) return results;
 
@@ -142,12 +185,7 @@ public:
         };
         std::map<std::string, InstanceContext> instances;
 
-        auto kindFromType = [](const std::string& s) -> std::string {
-            if (s.find("_aqulify._tcp") != std::string::npos) return "engine";
-            if (s.find("_smb._tcp") != std::string::npos) return "smb";
-            if (s.find("_nfs._tcp") != std::string::npos) return "nfs";
-            return "";
-        };
+        auto kindFromType = [&services](const std::string& s) -> std::string { return kindForName(s, services); };
 
         for (const auto& r : records) {
             if (r.type == 0x000C) { // PTR
@@ -241,6 +279,15 @@ public:
             auto& ctx = pair.second;
             DiscoveredService svc;
             svc.kind = ctx.kind;
+            {
+                // példánynév: a szolgáltatástípus előtti rész (a címkében is lehet pont, ezért nem az első pontig)
+                std::string type;
+                kindForName(ctx.instanceName, services, &type);
+                std::string lower = ctx.instanceName;
+                for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                const size_t at = type.empty() ? std::string::npos : lower.find("." + type);
+                svc.instance = at != std::string::npos ? ctx.instanceName.substr(0, at) : ctx.instanceName;
+            }
             if (ctx.txt.count("name") && !ctx.txt["name"].empty()) {
                 svc.name = ctx.txt["name"];
             } else {
@@ -263,11 +310,40 @@ public:
         return results;
     }
 
-    /** Élő mDNS böngészés hálózaton keresztül. */
+    /** A fogadópuffer mérete: a nagy TXT-rekordú (pl. AirPlay) válaszok is elférjenek (Ethernet jumbo-keret). */
+    static constexpr size_t kRecvBuffer = 9000;
+
+    /** Élő mDNS böngészés hálózaton keresztül (a `discover` üzenet: motorok és megosztások). */
     static DiscoveryResult browse(std::chrono::milliseconds timeout, const std::string& myMachineId = "", int myPort = 0) {
         DiscoveryResult result;
+        std::vector<DiscoveredService> all = browseServices(timeout, defaultServices());
+        for (auto& s : all) {
+            if (s.kind == "engine") {
+                // Saját gép kihagyása (machineId vagy saját port/loopback alapján)
+                if (!myMachineId.empty() && s.txt.count("id") && s.txt["id"] == myMachineId) continue;
+                if (myPort > 0 && s.port == myPort) {
+                    bool selfIp = false;
+                    for (const auto& ip : s.addrs) {
+                        if (ip == "127.0.0.1" || ip == "localhost") { selfIp = true; break; }
+                    }
+                    if (selfIp && !myMachineId.empty()) continue;
+                }
+                result.engines.push_back(std::move(s));
+            } else if (s.kind == "smb" || s.kind == "nfs") {
+                result.shares.push_back(std::move(s));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Élő mDNS böngészés a megadott szolgáltatáslistával: másodpercenként újra kérdez, a válaszokat kind + név szerint
+     * összevonja. A forráscím (ha magán-, link-local vagy loopback cím) a címek közé kerül.
+     */
+    static std::vector<DiscoveredService> browseServices(std::chrono::milliseconds timeout, const MdnsServiceList& services) {
+        std::vector<DiscoveredService> out;
         net::socket_t sock = net::openSocket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (sock == net::kInvalidSocket) return result;
+        if (sock == net::kInvalidSocket) return out;
 
         int reuse = 1;
         setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
@@ -302,15 +378,9 @@ public:
         dest.sin_port = htons(dns_packet::kMdnsPort);
         inet_pton(AF_INET, dns_packet::kMulticastGroup, &dest.sin_addr);
 
-        std::vector<std::string> queryServices = {
-            "_aqulify._tcp.local",
-            "_smb._tcp.local",
-            "_nfs._tcp.local"
-        };
-
         auto sendQueries = [&]() {
-            for (const auto& svc : queryServices) {
-                auto qPkt = buildQuery(svc);
+            for (const auto& svc : services) {
+                auto qPkt = buildQuery(svc.first);
                 ::sendto(sock, reinterpret_cast<const char*>(qPkt.data()), static_cast<int>(qPkt.size()), 0,
                          reinterpret_cast<const sockaddr*>(&dest), sizeof(dest));
             }
@@ -321,7 +391,7 @@ public:
         std::map<std::string, DiscoveredService> discovered;
         auto start = std::chrono::steady_clock::now();
         auto lastBurst = start;
-        uint8_t inBuf[2048];
+        std::vector<uint8_t> inBuf(kRecvBuffer);
 
         while (std::chrono::steady_clock::now() - start < timeout) {
             auto now = std::chrono::steady_clock::now();
@@ -336,15 +406,16 @@ public:
 #else
             socklen_t srcLen = sizeof(srcAddr);
 #endif
-            int n = ::recvfrom(sock, reinterpret_cast<char*>(inBuf), sizeof(inBuf), 0,
+            int n = ::recvfrom(sock, reinterpret_cast<char*>(inBuf.data()), static_cast<int>(inBuf.size()), 0,
                                reinterpret_cast<sockaddr*>(&srcAddr), &srcLen);
             if (n > 12) {
-                auto list = parsePacket(inBuf, static_cast<size_t>(n));
+                auto list = parsePacket(inBuf.data(), static_cast<size_t>(n), services);
                 for (auto& s : list) {
                     char srcIp[INET_ADDRSTRLEN] = {0};
                     inet_ntop(AF_INET, &srcAddr.sin_addr, srcIp, sizeof(srcIp));
                     std::string srcIpStr(srcIp);
                     if (isPrivateOrLinkLocal(srcIpStr)) {
+                        s.source = srcIpStr;
                         if (std::find(s.addrs.begin(), s.addrs.end(), srcIpStr) == s.addrs.end()) {
                             s.addrs.push_back(srcIpStr);
                             sortAddresses(s.addrs);
@@ -357,6 +428,8 @@ public:
                     } else {
                         if (it->second.port == 0 && s.port != 0) it->second.port = s.port;
                         if (it->second.host.empty() && !s.host.empty()) it->second.host = s.host;
+                        if (it->second.instance.empty() && !s.instance.empty()) it->second.instance = s.instance;
+                        if (it->second.source.empty() && !s.source.empty()) it->second.source = s.source;
                         for (const auto& ip : s.addrs) {
                             if (std::find(it->second.addrs.begin(), it->second.addrs.end(), ip) == it->second.addrs.end()) {
                                 it->second.addrs.push_back(ip);
@@ -377,25 +450,9 @@ public:
 
         net::closeSocket(sock);
 
-        for (auto& pair : discovered) {
-            auto& s = pair.second;
-            if (s.kind == "engine") {
-                // Saját gép kihagyása (machineId vagy saját port/loopback alapján)
-                if (!myMachineId.empty() && s.txt.count("id") && s.txt["id"] == myMachineId) continue;
-                if (myPort > 0 && s.port == myPort) {
-                    bool selfIp = false;
-                    for (const auto& ip : s.addrs) {
-                        if (ip == "127.0.0.1" || ip == "localhost") { selfIp = true; break; }
-                    }
-                    if (selfIp && !myMachineId.empty()) continue;
-                }
-                result.engines.push_back(std::move(s));
-            } else if (s.kind == "smb" || s.kind == "nfs") {
-                result.shares.push_back(std::move(s));
-            }
-        }
-
-        return result;
+        out.reserve(discovered.size());
+        for (auto& pair : discovered) out.push_back(std::move(pair.second));
+        return out;
     }
 };
 
