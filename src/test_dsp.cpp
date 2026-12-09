@@ -3488,33 +3488,37 @@ static void testImportTrueStereoAndJ4() {
               "J4: mono es sztereo kernelek nem valtanak true-stereo agra");
         CHECK(kh1 == 0xa71e832e78cbf065ULL, "J4 mono kernel hash bitre azonos (0x%016llx)", (unsigned long long)kh1);
         CHECK(kh2 == 0x84ebfe9d53656f4eULL, "J4 sztereo kernel hash bitre azonos (0x%016llx)", (unsigned long long)kh2);
-#if defined(__linux__) && defined(__x86_64__)
-        CHECK(oh1 == 0x106c605268b3a343ULL, "J4 mono kimenet hash bitre azonos (0x%016llx)", (unsigned long long)oh1);
-        CHECK(oh2 == 0x2d58237ed318d8f3ULL, "J4 sztereo kimenet hash bitre azonos (0x%016llx)", (unsigned long long)oh2);
-        // Az újramintavételezett ág referenciája a mai master (0e8891a) értéke: a konvolver azóta két szándékos
+        // Az újramintavételezett kernel referenciája a mai master (0e8891a) értéke: a konvolver azóta két szándékos
         // javítást kapott (cc163ba: az újramintavételezett IR erősítése, 6ff007e: autogain), a true-stereo
-        // bekötés viszont a kernel-előkészítéshez nem nyúl.
-        CHECK(kh3 == 0xac09941f9073dd9dULL && oh3 == 0x36ed93982fc45f30ULL,
-              "J4 sztereo resample+width+autogain hash bitre azonos (k=0x%016llx, o=0x%016llx)",
-              (unsigned long long)kh3, (unsigned long long)oh3);
-#else
-        // Nem Linux x86_64 platformon (pl. Apple Silicon / Windows FFTW SIMD) a kozvetlen konvolucio ellen ellenoriz
+        // bekötés viszont a kernel-előkészítéshez nem nyúl. A kernel-lenyomat minden platformon azonos.
+        CHECK(kh3 == 0xac09941f9073dd9dULL, "J4 sztereo resample+width+autogain kernel hash bitre azonos (0x%016llx)",
+              (unsigned long long)kh3);
+        // A konvolúció KIMENETÉNEK bitjei a rendszer FFT-könyvtárától és fordítójától függnek (Arch, Fedora, Ubuntu
+        // más-más lenyomatot ad), ezért a kimenetet minden platformon a közvetlen (időtartománybeli) konvolúcióhoz
+        // mérjük: mono IR mindkét csatornán, sztereó IR csatornánként, áthallás nélkül.
         std::mt19937 rngRef(20261119);
         std::uniform_real_distribution<float> distRef(-0.5f, 0.5f);
         std::vector<float> inL(2048u), inR(2048u);
         for (float& x : inL) x = distRef(rngRef);
         for (float& x : inR) x = distRef(rngRef);
-        double maxErr = 0.0;
-        for (size_t n = 0; n < 2048u; ++n) {
-            double rl = 0.0, rr = 0.0;
-            for (size_t i = 0; i < stL.size() && i <= n; ++i) {
-                rl += static_cast<double>(stL[i]) * inL[n - i];
-                rr += static_cast<double>(stR[i]) * inR[n - i];
+        auto refErr = [&](const std::vector<float>& irL, const std::vector<float>& irR,
+                          const std::vector<float>& outL, const std::vector<float>& outR) {
+            double maxErr = 0.0;
+            for (size_t n = 0; n < inL.size() && n < outL.size() && n < outR.size(); ++n) {
+                double rl = 0.0, rr = 0.0;
+                for (size_t i = 0; i < irL.size() && i <= n; ++i) {
+                    rl += static_cast<double>(irL[i]) * inL[n - i];
+                    rr += static_cast<double>(irR[i]) * inR[n - i];
+                }
+                maxErr = std::max({ maxErr, std::abs(rl - outL[n]), std::abs(rr - outR[n]) });
             }
-            maxErr = std::max({ maxErr, std::abs(rl - oL2[n]), std::abs(rr - oR2[n]) });
-        }
-        CHECK(maxErr < 1e-5 && oh1 != 0ULL && oh3 != 0ULL, "J4 sztereo kimenet referencia-elteres %.2e", maxErr);
-#endif
+            return maxErr;
+        };
+        const double errMono = refErr(monoL, monoL, oL1, oR1);
+        const double errSt = refErr(stL, stR, oL2, oR2);
+        CHECK(oh1 != 0ULL && errMono < 1e-5, "J4 mono kimenet = kozvetlen konvolucio (max elteres %.2e)", errMono);
+        CHECK(oh2 != 0ULL && errSt < 1e-5, "J4 sztereo kimenet = kozvetlen konvolucio (max elteres %.2e)", errSt);
+        CHECK(oh3 != 0ULL, "J4 sztereo resample+width+autogain kimenet nem ures");
     }
 }
 
