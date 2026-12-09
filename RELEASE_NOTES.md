@@ -1,3 +1,26 @@
+### Újdonságok (5.0.2)
+
+**Letöltés (5.0.2):**
+- Windows 11: [Aqulify-Setup-5.0.2.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.2/Aqulify-Setup-5.0.2.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.2/Aqulify-Setup-5.0.2.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.0.2-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.2/Aqulify-5.0.2-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.2/Aqulify-5.0.2-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.0.2.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.2/Aqulify-Linux-5.0.2.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.2/Aqulify-Linux-5.0.2.tar.gz.sha256))
+- Fedora: [aqulify-5.0.2-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.2/aqulify-5.0.2-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.0.2-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.2/aqulify_5.0.2-1_amd64.deb) · Arch: [aqulify-5.0.2-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.2/aqulify-5.0.2-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.0.2-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.2/aqulify_5.0.2-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.2/aqulify_5.0.2-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-távirányító (Android 8+): [Aqulify-Remote-1.7.1.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.2/Aqulify-Remote-1.7.1.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.0.2/Aqulify-Remote-1.7.1.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+- **Windows – „Minden hang” és energiatakarékosság:** a rendszerhang-híd 10 s teljes csend után megállítja a DAC-kimenetét, és az első hallható hangra azonnal újraindítja, így csendben nem tartja ébren a gépet (alvás, hibernálás, Modern Standby). Alváskor a híd és a vízesés lehallgatása leáll, ébredéskor újraindul; tartós csendben ritkábban kérdez le, és az őrszem ritkábban ír a lemezre. A beépített lejátszó működése nem változott.
+
+- **Linux – mappás EQ-import:** a linuxos ablakban a „Mappa hozzáadása” most valóban mappát választ, és a mappa (almappáival együtt) importálható EQ- és IR-fájljai profilként betöltődnek.
+
+- **macOS – mappás EQ-import:** a macOS-ablak fájlválasztója a „Mappa hozzáadása” gombnál most mappát enged választani (eddig csak fájlt), így a mappás import macOS-en is a mappa fájljaival dolgozik. Más fájlválasztóknál nem változott semmi.
+
+- **Linux – tálcaikon és távvezérlés:** a tálcáról indított felület a grafikus munkamenet környezetével indul (akkor is, ha a motor az asztal előtt indult el); a felület nem foglalja tovább a motor hálózati portját, így a motor újraindítása után sem jelenik meg tévesen a „másik Aqulify-motor is fut” figyelmeztetés; a tálcamenü „Kilépés” pontja a nyitott felületablakot is bezárja. A csomagok (RPM, deb, Arch) „aqulify” firewalld-szolgáltatást hoznak a telefonos távvezérléshez; ezt nem kapcsolják be maguktól, a bekapcsolás módja a README-ben van.
+
+- **Felület 5.0 – fém gombok:** a fém stílusú gombok a telefonos alkalmazás gombjaihoz igazodnak (lekerekítés, csiszolt alumínium, a kiválasztott elem LED-del, félig benyomva); a LED középre került, és kiválasztáskor nem ugrik el a felirat. A sima stílus nem változott.
+
+- **Android-távirányító 1.7.1:** − és + léptetőgomb a DSP-csúszkák, az EQ-előerősítés és a haladó felmintavételezés csúszkái mellett (nyomva tartva ismétel, a gép a végső értéket kapja); az online adatbázisból alkalmazott EQ-profil 10 másodpercig visszavonható a Profilok lap alján.
+
 ### Újdonságok (5.0.1)
 
 **Letöltés (5.0.1):**
