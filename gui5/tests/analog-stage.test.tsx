@@ -53,6 +53,8 @@ describe("Analóg fül (V1b): nézetváltó, mentett választás, adatfolyam", (
     });
     vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
     vi.spyOn(performance, "now").mockImplementation(() => now);
+    // Álfalióra: a pozíció-interpoláció Date.now()-t olvas; valódi órával a gép terhelése elcsúsztatná.
+    vi.spyOn(Date, "now").mockImplementation(() => 1_700_000_000_000);
     vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
     useAppStore.setState({ lang: "hu", connectionPhase: "connected", occluded: false });
     useDspStore.setState({
@@ -94,8 +96,8 @@ describe("Analóg fül (V1b): nézetváltó, mentett választás, adatfolyam", (
 
   const sendSpectrum = (m: SpectrumMessage) => act(() => spectrumListener?.(m));
   const needleAngle = (i: number) => {
-    const lines = container.querySelectorAll<SVGLineElement>('[data-testid="analog-drawing"] line[stroke="var(--accent-text)"]');
-    const tr = lines[i]?.getAttribute("transform") ?? "";
+    const g = container.querySelector(`[data-testid="analog-drawing"] [data-part="needle${i}"]`);
+    const tr = g?.getAttribute("transform") ?? "";
     return Number(/rotate\(([-\d.]+)/.exec(tr)?.[1]);
   };
 
@@ -192,13 +194,19 @@ describe("Analóg fül (V1b): nézetváltó, mentett választás, adatfolyam", (
     expect(rafQueue.length).toBe(1);
   });
 
-  it("régebbi motor: a felirat kimondja, hogy nincs csatornánkénti szint", () => {
+  it("régebbi motor: a rajz helyén kimondja, hogy nincs csatornánkénti szint (R20), a számkijelzés üres", () => {
     act(() => root.render(<AnalogStage />));
+    runFrames(3);
+    // amíg nem jött spectrum, nem tudjuk, régebbi-e a motor: nem állítjuk
+    expect(container.querySelector('[data-testid="analog-panel"]')).toBeNull();
     sendSpectrum({ type: "spectrum", peak: -6 });
     runFrames(3);
-    expect(container.querySelector('[data-testid="analog-caption"]')?.textContent).toContain(
+    const panel = container.querySelector('[data-testid="analog-panel"]');
+    expect(panel?.getAttribute("data-panel")).toBe("nocap");
+    expect(panel?.textContent).toContain("nem küld csatornánkénti szintet");
+    expect(container.querySelector('[data-testid="analog-caption"]')?.textContent).not.toContain(
       "nem küld csatornánkénti szintet"
     );
-    expect(container.querySelector('[data-testid="analog-readout"]')).toBeNull();
+    expect(container.querySelector('[data-testid="analog-readout"]')?.textContent).toBe("");
   });
 });

@@ -37,6 +37,11 @@ export interface AnalogLevels {
   peak: number;
   /** a motor küld-e csatornánkénti szintet (V1a óta) */
   perChannel: boolean;
+  /**
+   * tudjuk-e már, hogy küld-e: csak `spectrum` üzenet után (csendben és szünetben nem jön üzenet, ezért addig
+   * nem állítható, hogy régebbi a motor)
+   */
+  perChannelKnown: boolean;
   /** van-e 300 ms-nál frissebb `spectrum` */
   fresh: boolean;
   /** −1 dBFS fölötti csúcs az utóbbi 1,5 s-ban, csatornánként */
@@ -44,7 +49,7 @@ export interface AnalogLevels {
   peakLampR: boolean;
 }
 
-const SILENT_LEVELS: Omit<AnalogLevels, "perChannel" | "peakLampL" | "peakLampR"> = {
+const SILENT_LEVELS: Omit<AnalogLevels, "perChannel" | "perChannelKnown" | "peakLampL" | "peakLampR"> = {
   rmsL: LEVEL_FLOOR_DB,
   rmsR: LEVEL_FLOOR_DB,
   peakL: LEVEL_FLOOR_DB,
@@ -95,9 +100,10 @@ export class AnalogFeedModel {
   levelsAt(nowMs: number): AnalogLevels {
     const fresh = this.last !== null && nowMs - this.lastAt <= FEED_TIMEOUT_MS;
     const perChannel = this.last ? this.last.perChannel : this.everPerChannel;
+    const perChannelKnown = this.last !== null || this.everPerChannel;
     const lamps = { peakLampL: nowMs < this.peakUntilL, peakLampR: nowMs < this.peakUntilR };
-    if (!fresh || !this.last) return { ...SILENT_LEVELS, perChannel, ...lamps };
-    return { ...this.last, fresh: true, ...lamps };
+    if (!fresh || !this.last) return { ...SILENT_LEVELS, perChannel, perChannelKnown, ...lamps };
+    return { ...this.last, perChannelKnown, fresh: true, ...lamps };
   }
 
   /** Szól-e most hang a jel alapján (médiamenet nélküli forgáshoz). */

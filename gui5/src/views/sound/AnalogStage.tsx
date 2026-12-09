@@ -1,13 +1,6 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { AnalogMediaView, AnalogSource } from "@/analog/analogFeed";
-import {
-  formatClock,
-  LEVEL_FLOOR_DB,
-  needleAngleDeg,
-  REEL,
-  TT,
-  vuToFraction,
-} from "@/analog/analogMath";
+import { formatClock, LEVEL_FLOOR_DB, needleAngleDeg, TT } from "@/analog/analogMath";
 import type { AnalogMotionState } from "@/analog/analogMotion";
 import { ANALOG_MACHINES, ANALOG_STYLES, type AnalogMachine } from "@/analog/analogSettings";
 import {
@@ -19,11 +12,22 @@ import {
 import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { usePlayerStore } from "@/store/playerStore";
+import type { PartMap } from "./analog/common";
+import { f1, REEL_LAYOUT, reelTapePath, vuPivot } from "./analog/geometry";
+import { ReelDrawing } from "./analog/ReelDrawing";
+import { TurntableDrawing, type TurntableLabel } from "./analog/TurntableDrawing";
+import { VuDrawing } from "./analog/VuDrawing";
 
 /**
- * Analóg fül (V1b): adatfolyam, mozgás és geometria egy egyszerűsített rajzon.
- * A három gép végleges, stílusonkénti rajza a V1c része; itt csak egy vonalas helyőrző mutatja az adatokat.
- * R5: csak akkor van mountolva, ha a színpad az Analóg nézetben áll; képkockát csak látható fülön és mozgáskor kér.
+ * Analóg fül: orsós magnó, lemezjátszó és két VU-mérő, három stílusban (Fém, Fa, Vonalas).
+ * - Az adatfolyam, a mozgás és a geometria a V1b moduljaiból jön (`@/analog/*`); a rajzok (V1c) csak a képkockánként
+ *   változó attribútumokat kapják meg, React-újrarenderelés nélkül.
+ * - R5: csak akkor van mountolva, ha a színpad az Analóg nézetben áll; képkockát csak látható fülön és mozgáskor kér.
+ * - Hozzáférhetőség: a rajz neve a gép, a stílus és az állapot; gép- vagy stílusváltáskor, illetve a forrás vagy az
+ *   állapot váltásakor rövid bejelentés (élő régió); a szintek és a pozíció számkijelzése nem élő régió (≤ 4/s).
+ * - R20: a rajz helyén, a keret ugrása nélkül: nincs kapcsolat · nem szól semmi (egy mondat + egy gomb) ·
+ *   nincs csatornánkénti szint (régebbi motor). Egyszerre egy állapot látszik.
  */
 
 /** A feliratok és a számkijelzés frissítése legfeljebb 4/s (nem élő régió). */
@@ -37,6 +41,7 @@ interface UiInfo {
   duration: number | null;
   spinFromSignal: boolean;
   perChannel: boolean;
+  perChannelKnown: boolean;
   rmsL: number;
   rmsR: number;
   peakLampL: boolean;
@@ -51,6 +56,7 @@ const INITIAL_UI: UiInfo = {
   duration: null,
   spinFromSignal: false,
   perChannel: false,
+  perChannelKnown: false,
   rmsL: LEVEL_FLOOR_DB,
   rmsR: LEVEL_FLOOR_DB,
   peakLampL: false,
@@ -66,6 +72,7 @@ function uiFromSample(s: AnalogSample): UiInfo {
     duration: s.media.duration,
     spinFromSignal: s.media.spinFromSignal,
     perChannel: s.levels.perChannel,
+    perChannelKnown: s.levels.perChannelKnown,
     rmsL: s.levels.rmsL,
     rmsR: s.levels.rmsR,
     peakLampL: s.levels.peakLampL,
@@ -75,7 +82,16 @@ function uiFromSample(s: AnalogSample): UiInfo {
 
 /** Állapotváltás (nem a számok változása): ilyenkor azonnal frissül a felirat. */
 function discreteKey(u: UiInfo): string {
-  return [u.source, u.state, u.positionFrom, u.spinFromSignal, u.perChannel, u.peakLampL, u.peakLampR].join("|");
+  return [
+    u.source,
+    u.state,
+    u.positionFrom,
+    u.spinFromSignal,
+    u.perChannel,
+    u.perChannelKnown,
+    u.peakLampL,
+    u.peakLampR,
+  ].join("|");
 }
 
 export function formatDb(lang: LangCode, db: number): string {
@@ -92,7 +108,7 @@ const SOURCE_KEY: Record<AnalogSource, string> = {
   none: "analog.src.none",
 };
 
-function captionKeys(machine: AnalogMachine, u: UiInfo, reducedMotion: boolean): string[] {
+export function captionKeys(machine: AnalogMachine, u: UiInfo, reducedMotion: boolean): string[] {
   const keys: string[] = [];
   if (u.source === "none") {
     keys.push("analog.cap.none");
@@ -105,252 +121,115 @@ function captionKeys(machine: AnalogMachine, u: UiInfo, reducedMotion: boolean):
     else keys.push(machine === "reel" ? "analog.cap.noPosReel" : "analog.cap.noPosTt");
   }
   if (u.spinFromSignal && machine !== "vu") keys.push("analog.cap.signalSpin");
-  if (machine === "vu") keys.push(u.perChannel ? "analog.cap.vuRef" : "analog.cap.noChannel");
+  // régebbi motornál az ok a rajz helyén áll (R20), itt nem ismételjük
+  if (machine === "vu" && u.perChannel) keys.push("analog.cap.vuRef");
   if (reducedMotion && machine !== "vu") keys.push("analog.cap.rm");
   return keys;
 }
 
-type PartMap = Record<string, SVGElement | null>;
+/** R20: a rajz helyén egyszerre egy állapot. */
+export type AnalogPanel = "offline" | "empty" | "nocap" | null;
+
+export function analogPanel(machine: AnalogMachine, offline: boolean, u: UiInfo): AnalogPanel {
+  if (offline) return "offline";
+  if (u.source === "none") return "empty";
+  if (machine === "vu" && u.perChannelKnown && !u.perChannel) return "nocap";
+  return null;
+}
 
 function setAttr(el: SVGElement | null | undefined, name: string, value: string): void {
   if (el && el.getAttribute(name) !== value) el.setAttribute(name, value);
 }
 
+function setFill(el: SVGElement | null | undefined, value: string): void {
+  if (el && el.style.fill !== value) el.style.fill = value;
+}
+
 const r1 = (v: number) => v.toFixed(1);
-
-/* ---------- helyőrző rajzok (vonalas; a végleges rajz a V1c) ---------- */
-
-const VU_METERS = [
-  { cx: 250, side: "L" as const },
-  { cx: 750, side: "R" as const },
-];
-const VU_PIVOT_Y = 390;
-const VU_LEN = 290;
-const VU_TICKS = [-20, -10, -7, -5, -3, 0, 3];
-
-function VuPlaceholder({ parts, t }: { parts: PartMap; t: (k: string) => string }) {
-  return (
-    <svg viewBox="0 0 1000 440" className="w-full h-full" aria-hidden="true">
-      {VU_METERS.map((m, i) => (
-        <g key={m.side}>
-          {VU_TICKS.map((vu) => {
-            const a = (needleAngleDeg(vuToFraction(vu)) * Math.PI) / 180;
-            const x1 = m.cx + Math.sin(a) * (VU_LEN - 22);
-            const y1 = VU_PIVOT_Y - Math.cos(a) * (VU_LEN - 22);
-            const x2 = m.cx + Math.sin(a) * (VU_LEN + 4);
-            const y2 = VU_PIVOT_Y - Math.cos(a) * (VU_LEN + 4);
-            const tx = m.cx + Math.sin(a) * (VU_LEN + 30);
-            const ty = VU_PIVOT_Y - Math.cos(a) * (VU_LEN + 30);
-            const red = vu > 0;
-            return (
-              <g key={vu}>
-                <line
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
-                  stroke={red ? "var(--danger)" : "var(--border-strong)"}
-                  strokeWidth={3}
-                />
-                <text
-                  x={tx}
-                  y={ty + 6}
-                  textAnchor="middle"
-                  fontSize={20}
-                  fill={red ? "var(--danger)" : "var(--ink-muted)"}
-                >
-                  {vu > 0 ? `+${vu}` : vu < 0 ? `−${-vu}` : "0"}
-                </text>
-              </g>
-            );
-          })}
-          <line
-            ref={(el) => {
-              parts[`needle${i}`] = el;
-            }}
-            x1={m.cx}
-            y1={VU_PIVOT_Y}
-            x2={m.cx}
-            y2={VU_PIVOT_Y - VU_LEN}
-            stroke="var(--accent-text)"
-            strokeWidth={4}
-            strokeLinecap="round"
-            transform={`rotate(${needleAngleDeg(0)} ${m.cx} ${VU_PIVOT_Y})`}
-          />
-          <circle cx={m.cx} cy={VU_PIVOT_Y} r={10} fill="var(--ink-muted)" />
-          <circle
-            ref={(el) => {
-              parts[`lamp${i}`] = el;
-            }}
-            cx={m.cx + 150}
-            cy={VU_PIVOT_Y - 20}
-            r={9}
-            fill="var(--led-socket)"
-            stroke="var(--border-strong)"
-          />
-          <text x={m.cx + 166} y={VU_PIVOT_Y - 13} fontSize={18} fill="var(--ink-muted)">
-            {t("analog.peak")}
-          </text>
-          <text x={m.cx} y={VU_PIVOT_Y + 42} textAnchor="middle" fontSize={22} fill="var(--ink-muted)">
-            {t(m.side === "L" ? "analog.left" : "analog.right")}
-          </text>
-        </g>
-      ))}
-    </svg>
-  );
-}
-
-const REEL_C: ReadonlyArray<readonly [number, number]> = [
-  [300, 290],
-  [900, 290],
-];
-const REEL_FLANGE = 238;
-
-function ReelPlaceholder({ parts }: { parts: PartMap }) {
-  return (
-    <svg viewBox="0 0 1200 600" className="w-full h-full" aria-hidden="true">
-      {REEL_C.map(([x, y], i) => (
-        <g key={i}>
-          <circle cx={x} cy={y} r={REEL_FLANGE} fill="none" stroke="var(--border-strong)" strokeWidth={3} />
-          <circle
-            ref={(el) => {
-              parts[`pack${i}`] = el;
-            }}
-            cx={x}
-            cy={y}
-            r={REEL.R0}
-            fill="var(--surface-3)"
-            stroke="var(--ink-muted)"
-            strokeWidth={2}
-          />
-          <g
-            ref={(el) => {
-              parts[`spokes${i}`] = el;
-            }}
-          >
-            {[0, 120, 240].map((a) => {
-              const rad = ((a - 90) * Math.PI) / 180;
-              return (
-                <line
-                  key={a}
-                  x1={x}
-                  y1={y}
-                  x2={x + Math.cos(rad) * (REEL_FLANGE - 12)}
-                  y2={y + Math.sin(rad) * (REEL_FLANGE - 12)}
-                  stroke="var(--accent-text)"
-                  strokeWidth={5}
-                  strokeLinecap="round"
-                />
-              );
-            })}
-          </g>
-          <circle cx={x} cy={y} r={REEL.R0 * 0.62} fill="var(--surface-2)" stroke="var(--border-strong)" />
-        </g>
-      ))}
-      <text
-        ref={(el) => {
-          parts.counter = el;
-        }}
-        x={600}
-        y={570}
-        textAnchor="middle"
-        fontSize={34}
-        fill="var(--ink)"
-        style={{ fontFamily: "var(--font-mono)" }}
-      >
-        –:––
-      </text>
-    </svg>
-  );
-}
-
-function TurntablePlaceholder({ parts }: { parts: PartMap }) {
-  const [cx, cy] = TT.C;
-  const [px, py] = TT.P;
-  return (
-    <svg viewBox="0 0 950 780" className="w-full h-full" aria-hidden="true">
-      <circle cx={cx} cy={cy} r={312} fill="var(--surface-1)" stroke="var(--border-strong)" strokeWidth={3} />
-      <g
-        ref={(el) => {
-          parts.disc = el;
-        }}
-      >
-        <circle cx={cx} cy={cy} r={292} fill="var(--surface-3)" stroke="var(--ink-muted)" strokeWidth={2} />
-        {[TT.RSTART, TT.RMID, TT.REND].map((r) => (
-          <circle key={r} cx={cx} cy={cy} r={r} fill="none" stroke="var(--border)" strokeDasharray="6 8" />
-        ))}
-        <circle cx={cx} cy={cy} r={96} fill="var(--surface-2)" stroke="var(--border-strong)" />
-        <line x1={cx} y1={cy - 96} x2={cx} y2={cy - 292} stroke="var(--accent-text)" strokeWidth={5} />
-      </g>
-      <circle cx={cx} cy={cy} r={8} fill="var(--ink-muted)" />
-      <g
-        ref={(el) => {
-          parts.arm = el;
-        }}
-        transform={`translate(${px} ${py}) rotate(${TT.REST})`}
-      >
-        <line x1={0} y1={0} x2={TT.L} y2={0} stroke="var(--ink)" strokeWidth={6} strokeLinecap="round" />
-        <circle cx={TT.L} cy={0} r={9} fill="var(--accent-text)" />
-      </g>
-      <circle cx={px} cy={py} r={22} fill="var(--surface-2)" stroke="var(--border-strong)" strokeWidth={3} />
-      <text
-        ref={(el) => {
-          parts.counter = el;
-        }}
-        x={900}
-        y={740}
-        textAnchor="end"
-        fontSize={30}
-        fill="var(--ink)"
-        style={{ fontFamily: "var(--font-mono)" }}
-      >
-        –:––
-      </text>
-    </svg>
-  );
-}
+const LAMP_ON = "var(--an-lamp)";
+const LAMP_OFF = "var(--an-lamp-off)";
+const PEAK_ON = "var(--danger)";
+/** a forgás jelzőfénye e fölött világít (az indulás / megállás simításának vége) */
+const RUN_LAMP_SPIN = 0.02;
 
 function applyFrame(machine: AnalogMachine, parts: PartMap, m: AnalogMotionState, s: AnalogSample): void {
   if (machine === "vu") {
     [m.needleL, m.needleR].forEach((n, i) => {
-      const cx = VU_METERS[i]!.cx;
-      setAttr(parts[`needle${i}`], "transform", `rotate(${r1(needleAngleDeg(n.x))} ${cx} ${VU_PIVOT_Y})`);
+      const [px, py] = vuPivot(i as 0 | 1);
+      setAttr(parts[`needle${i}`], "transform", `rotate(${r1(needleAngleDeg(n.x))} ${px} ${py})`);
     });
-    setAttr(parts.lamp0, "fill", s.levels.peakLampL ? "var(--danger)" : "var(--led-socket)");
-    setAttr(parts.lamp1, "fill", s.levels.peakLampR ? "var(--danger)" : "var(--led-socket)");
+    setFill(parts.lamp0, s.levels.peakLampL ? PEAK_ON : LAMP_OFF);
+    setFill(parts.lamp1, s.levels.peakLampR ? PEAK_ON : LAMP_OFF);
     return;
   }
-  const clock =
-    s.media.position === null || s.media.duration === null
-      ? "–:––"
-      : `${formatClock(s.media.position)} / ${formatClock(s.media.duration)}`;
-  if (parts.counter && parts.counter.textContent !== clock) parts.counter.textContent = clock;
+  const running = m.spin > RUN_LAMP_SPIN;
   if (machine === "reel") {
-    REEL_C.forEach(([x, y], i) => {
-      setAttr(parts[`pack${i}`], "r", r1(m.reelRadius[i]!));
-      setAttr(parts[`spokes${i}`], "transform", `rotate(${r1(m.reelDeg[i]!)} ${x} ${y})`);
+    const clock = formatClock(s.media.position);
+    if (parts.counter && parts.counter.textContent !== clock) parts.counter.textContent = clock;
+    REEL_LAYOUT.C.forEach(([x, y], i) => {
+      setAttr(parts[`pack${i}`], "r", String(f1(m.reelRadius[i]!)));
+      const tr = `rotate(${r1(m.reelDeg[i]!)} ${x} ${y})`;
+      setAttr(parts[`rot${i}`], "transform", tr);
+      setAttr(parts[`hub${i}`], "transform", tr);
     });
+    setAttr(parts.tape, "d", reelTapePath(f1(m.reelRadius[0]), f1(m.reelRadius[1])));
+    setFill(parts.speedlamp, running ? LAMP_ON : LAMP_OFF);
     return;
   }
   const [cx, cy] = TT.C;
   const [px, py] = TT.P;
-  setAttr(parts.disc, "transform", `rotate(${r1(m.platterDeg)} ${cx} ${cy})`);
+  const tr = `rotate(${r1(m.platterDeg)} ${cx} ${cy})`;
+  setAttr(parts.disc, "transform", tr);
+  setAttr(parts.strobe, "transform", tr);
   setAttr(parts.arm, "transform", `translate(${px} ${py}) rotate(${r1(m.armDeg)})`);
+  setFill(parts.runlamp, running ? LAMP_ON : LAMP_OFF);
 }
 
 export function AnalogStage() {
   const lang = useAppStore((s) => s.lang);
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
+  const setActiveView = useAppStore((s) => s.setActiveView);
   const machine = useDspStore((s) => s.analogMachine);
   const styles = useDspStore((s) => s.analogStyles);
   const setMachine = useDspStore((s) => s.setAnalogMachine);
   const setStyle = useDspStore((s) => s.setAnalogStyle);
-  const style = styles[machine];
+  const look = styles[machine];
+
+  // a lemezcímke: cím, előadó, borító (a lejátszósávval azonos forrásból)
+  const mediaOn = usePlayerStore((s) => s.media.available);
+  const title = usePlayerStore((s) => s.media.title);
+  const artist = usePlayerStore((s) => s.media.artist);
+  const artId = usePlayerStore((s) => s.media.artId);
+  const mediaArtUrl = usePlayerStore((s) => s.mediaArtUrl);
+  const cachedArt = usePlayerStore((s) => (s.media.artId ? s.artCache[s.media.artId] : undefined));
+  const label = useMemo<TurntableLabel>(
+    () =>
+      mediaOn
+        ? { title, artist, art: mediaArtUrl || (artId ? cachedArt ?? null : null) }
+        : { title: "", artist: "", art: null },
+    [mediaOn, title, artist, artId, mediaArtUrl, cachedArt]
+  );
 
   const t = useCallback((key: string, vars?: Record<string, string | number>) => translate(lang, key, vars), [lang]);
+  const speedLabels = useMemo<readonly [string, string]>(() => {
+    const nf = new Intl.NumberFormat(lang);
+    return [nf.format(9.5), `${nf.format(19)} cm/s`];
+  }, [lang]);
 
+  const idp = `aqan${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const partsRef = useRef<PartMap>({});
+  const regCache = useRef(new Map<string, (el: SVGElement | null) => void>());
+  const reg = useCallback((name: string) => {
+    let cb = regCache.current.get(name);
+    if (!cb) {
+      cb = (el) => {
+        partsRef.current[name] = el;
+      };
+      regCache.current.set(name, cb);
+    }
+    return cb;
+  }, []);
   const machineRef = useRef(machine);
   machineRef.current = machine;
 
@@ -360,7 +239,7 @@ export function AnalogStage() {
   const [ui, setUi] = useState<UiInfo>(INITIAL_UI);
   const uiRef = useRef({ at: 0, key: discreteKey(INITIAL_UI) });
 
-  useAnalogAnimation(hostRef, feed, reducedMotion, `${machine}|${style}|${lang}`, (motion, sample, now) => {
+  useAnalogAnimation(hostRef, feed, reducedMotion, `${machine}|${look}|${lang}`, (motion, sample, now) => {
     applyFrame(machineRef.current, partsRef.current, motion, sample);
     const next = uiFromSample(sample);
     const key = discreteKey(next);
@@ -371,24 +250,78 @@ export function AnalogStage() {
   });
 
   const machineName = t(`analog.machine.${machine}`);
+  const styleName = t(`analog.style.${look}`);
   const stateWord = t(`analog.state.${ui.state}`);
+  const hasPos = machine !== "vu" && ui.position !== null && ui.duration !== null;
+  const drawingLabel = hasPos
+    ? t("analog.labelPos", {
+        machine: machineName,
+        style: styleName,
+        state: stateWord,
+        pos: formatClock(ui.position),
+        dur: formatClock(ui.duration),
+      })
+    : t("analog.label", { machine: machineName, style: styleName, state: stateWord });
+
+  // Bejelentés (élő régió): csak váltáskor, a számok változásakor soha.
+  const [announce, setAnnounce] = useState("");
+  // a bejelentés oka a gép vagy a stílus váltása; a szöveg a pillanatnyi nevekből és állapotból
+  const machineStyleText = useRef("");
+  machineStyleText.current = t("analog.label", { machine: machineName, style: styleName, state: stateWord });
+  const lastMachineStyle = useRef(`${machine}|${look}`);
+  useEffect(() => {
+    const k = `${machine}|${look}`;
+    if (k === lastMachineStyle.current) return;
+    lastMachineStyle.current = k;
+    setAnnounce(machineStyleText.current);
+  }, [machine, look]);
+  const lastSourceState = useRef<string | null>(null);
+  useEffect(() => {
+    const k = `${ui.source}|${ui.state}`;
+    if (uiRef.current.at === 0) return; // még nem jött képkocka: a kezdőállapotot nem jelentjük be
+    if (lastSourceState.current === null) {
+      lastSourceState.current = k;
+      return;
+    }
+    if (k === lastSourceState.current) return;
+    lastSourceState.current = k;
+    setAnnounce(t("analog.announceState", { source: t(SOURCE_KEY[ui.source]), state: t(`analog.state.${ui.state}`) }));
+  }, [ui.source, ui.state, t]);
+
   const caption = useMemo(
     () =>
       captionKeys(machine, ui, reducedMotion)
-        .map((k) =>
-          t(k, {
-            pos: formatClock(ui.position),
-            dur: formatClock(ui.duration),
-          })
-        )
+        .map((k) => t(k))
         .join(" "),
     [machine, ui, reducedMotion, t]
   );
 
-  const parts = partsRef.current;
+  const panel = analogPanel(machine, offline, ui);
+
+  let readout = "";
+  if (machine === "vu") {
+    if (ui.perChannel) {
+      readout = t("analog.readout", { l: formatDb(lang, ui.rmsL), r: formatDb(lang, ui.rmsR) });
+      const peak =
+        ui.peakLampL && ui.peakLampR
+          ? "analog.peakLitLR"
+          : ui.peakLampL
+            ? "analog.peakLitL"
+            : ui.peakLampR
+              ? "analog.peakLitR"
+              : null;
+      if (peak) readout += ` · ${t(peak)}`;
+    }
+  } else if (ui.source !== "none") {
+    readout = hasPos
+      ? t("analog.readoutPos", { pos: formatClock(ui.position), dur: formatClock(ui.duration) })
+      : t("analog.readoutNoPos");
+  }
+
+  const drawingProps = { look, idp, reg, t };
 
   return (
-    <div className="flex flex-col gap-2.5 h-full min-h-0" data-testid="analog-stage" data-style={style}>
+    <div className="aq-analog flex flex-col gap-2.5 h-full min-h-0" data-testid="analog-stage" data-style={look}>
       <div className="flex items-center gap-3 flex-wrap">
         <div className="aq-seg" role="group" aria-label={t("analog.machineGroup")}>
           {ANALOG_MACHINES.map((m) => (
@@ -408,7 +341,7 @@ export function AnalogStage() {
             <button
               key={s}
               type="button"
-              aria-pressed={style === s}
+              aria-pressed={look === s}
               onClick={() => setStyle(machine, s)}
               data-testid={`btn-analog-style-${s}`}
             >
@@ -427,43 +360,61 @@ export function AnalogStage() {
 
       <div
         ref={hostRef}
-        className={`relative flex-1 min-h-[300px] rounded-md border border-border bg-surface-0 overflow-hidden flex flex-col ${
-          offline ? "opacity-60" : ""
-        }`}
+        className="relative flex-1 min-h-[240px] rounded-md border border-border bg-surface-0 overflow-hidden flex flex-col"
         dir="ltr"
       >
         <div
-          className="flex-1 min-h-0 p-3"
+          className={`flex-1 min-h-0 p-3 transition-opacity ${panel === "offline" || panel === "nocap" ? "opacity-50" : ""}`}
           role="img"
-          aria-label={`${machineName}: ${stateWord}`}
+          aria-label={drawingLabel}
           data-testid="analog-drawing"
           data-machine={machine}
+          data-look={look}
           data-state={ui.state}
         >
           {machine === "vu" ? (
-            <VuPlaceholder key="vu" parts={parts} t={t} />
+            <VuDrawing key={`vu-${look}`} {...drawingProps} />
           ) : machine === "reel" ? (
-            <ReelPlaceholder key="reel" parts={parts} />
+            <ReelDrawing key={`reel-${look}`} {...drawingProps} speedLabels={speedLabels} />
           ) : (
-            <TurntablePlaceholder key="tt" parts={parts} />
+            <TurntableDrawing key={`tt-${look}`} {...drawingProps} label={label} rpmLabel={t("analog.rpm")} />
           )}
         </div>
-        {machine === "vu" && ui.perChannel && (
-          <div className="px-3 pb-2 text-center font-mono text-[12px] text-ink-muted" data-testid="analog-readout">
-            {t("analog.readout", { l: formatDb(lang, ui.rmsL), r: formatDb(lang, ui.rmsR) })}
-          </div>
-        )}
-        {offline && (
-          <div className="absolute inset-x-0 top-3 text-center text-[12px] text-ink-muted" data-testid="analog-offline">
-            {t("analog.offline")}
+        <div
+          className="min-h-[26px] px-3 pb-2 text-center font-mono text-[12px] text-ink-muted"
+          data-testid="analog-readout"
+        >
+          {readout}
+        </div>
+        {panel !== null && (
+          <div
+            className="absolute left-1/2 top-3 -translate-x-1/2 w-max max-w-[calc(100%-24px)] flex items-center gap-3 flex-wrap justify-center rounded-md border border-border bg-surface-1 px-3 py-2 text-[12px] text-ink shadow-[var(--shadow-panel)]"
+            data-testid="analog-panel"
+            data-panel={panel}
+          >
+            <span>
+              {panel === "offline" ? t("analog.offline") : panel === "nocap" ? t("analog.cap.noChannel") : t("analog.empty")}
+            </span>
+            {panel === "empty" && (
+              <button
+                type="button"
+                className="aq-btn h-[28px] text-[12px]"
+                onClick={() => setActiveView("library")}
+                data-testid="btn-analog-open-library"
+              >
+                {t("analog.openLibrary")}
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      <p className="text-[12px] text-ink-muted m-0" data-testid="analog-caption">
+      <p className="text-[12px] text-ink-muted m-0 min-h-[18px]" data-testid="analog-caption">
         {caption}
       </p>
-      <p className="text-[11px] text-ink-subtle m-0">{t("analog.placeholder")}</p>
+      <p className="sr-only" role="status" aria-live="polite" data-testid="analog-announce">
+        {announce}
+      </p>
     </div>
   );
 }

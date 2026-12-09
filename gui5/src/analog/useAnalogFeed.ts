@@ -29,7 +29,9 @@ export function useAnalogFeed(): AnalogFeed {
     const feed: AnalogFeed = {
       sample(nowMs) {
         const levels = model.levelsAt(nowMs);
-        const media = deriveAnalogMedia(usePlayerStore.getState().media, nowMs, model.signalOn(nowMs));
+        // A `positionAtMs` a playerStore-ban Date.now() alapú (a `nowMs` performance.now()), ezért a pozíció
+        // interpolációja a falióra szerint megy; különben a pozíció csak a 2/s `status`-szal lépne.
+        const media = deriveAnalogMedia(usePlayerStore.getState().media, Date.now(), model.signalOn(nowMs));
         return { levels, media };
       },
       onActivity(cb) {

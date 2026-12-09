@@ -1,0 +1,302 @@
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { armTargetAngle, reelRadii, REEL } from "@/analog/analogMath";
+import { ANALOG_MACHINES, ANALOG_STYLES } from "@/analog/analogSettings";
+import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
+import { usePlayerStore } from "@/store/playerStore";
+import { AnalogStage } from "@/views/sound/AnalogStage";
+import type { SpectrumMessage } from "@/ws/protocol";
+import * as wsSession from "@/ws/session";
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** A gépenként képkockánként változó részek (a rajz és az AnalogStage közti szerződés). */
+const PARTS: Record<string, string[]> = {
+  reel: ["pack0", "pack1", "rot0", "rot1", "hub0", "hub1", "tape", "counter", "speedlamp"],
+  tt: ["disc", "strobe", "arm", "runlamp"],
+  vu: ["needle0", "needle1", "lamp0", "lamp1"],
+};
+
+describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférhetőség, R20-állapotok", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let spectrumListener: ((m: SpectrumMessage) => void) | null;
+  let rafQueue: Array<FrameRequestCallback>;
+  let now: number;
+  let wall: number;
+  let reduced: boolean;
+
+  beforeAll(() => {
+    const code = fs.readFileSync(path.resolve(process.cwd(), "../gui_i18n.js"), "utf8");
+    const sandbox = { window: {} as Record<string, unknown> };
+    vm.runInNewContext(code, sandbox);
+    window.AQ_I18N = sandbox.window.AQ_I18N as Record<string, Record<string, string>>;
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    spectrumListener = null;
+    rafQueue = [];
+    now = 10_000;
+    reduced = false;
+    vi.spyOn(wsSession, "subscribeSpectrum").mockImplementation((l) => {
+      spectrumListener = l;
+      return () => {
+        spectrumListener = null;
+      };
+    });
+    vi.spyOn(wsSession, "sendEngineMessage").mockReturnValue(true);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    // Álfalióra: a pozíció-interpoláció Date.now()-t olvas; valódi órával a gép terhelése elcsúsztatná.
+    wall = 1_700_000_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => wall);
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: (q: string) => ({
+        matches: q.includes("reduced-motion") ? reduced : false,
+        media: q,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }),
+    });
+    useAppStore.setState({ lang: "hu", connectionPhase: "connected", occluded: false, activeView: "sound" });
+    useDspStore.setState({
+      stageMode: "analog",
+      analogMachine: "reel",
+      analogStyles: { reel: "metal", tt: "metal", vu: "metal" },
+    });
+    setMedia({ available: true, live: false, playing: true, position: 30, duration: 100, fmt: { rate: 48000, bits: 16 } });
+    usePlayerStore.setState({ mediaArtUrl: null });
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+    delete (window as unknown as { matchMedia?: unknown }).matchMedia;
+  });
+
+  function setMedia(p: Partial<ReturnType<typeof usePlayerStore.getState>["media"]>) {
+    act(() =>
+      usePlayerStore.setState({
+        media: { ...usePlayerStore.getState().media, title: "", artist: "", artId: "", positionAtMs: Date.now(), ...p },
+      })
+    );
+  }
+
+  function runFrames(maxFrames: number): number {
+    let n = 0;
+    while (rafQueue.length > 0 && n < maxFrames) {
+      const cb = rafQueue.shift()!;
+      now += 1000 / 60;
+      act(() => cb(now));
+      n++;
+    }
+    return n;
+  }
+
+  const q = (sel: string) => container.querySelector(sel);
+  const part = (name: string) => q(`[data-testid="analog-drawing"] [data-part="${name}"]`) as SVGElement | null;
+  const rotation = (name: string) => Number(/rotate\(([-\d.]+)/.exec(part(name)?.getAttribute("transform") ?? "")?.[1]);
+  const click = (id: string) => act(() => q(`[data-testid="${id}"]`)?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+
+  it("mind a 9 változat (3 gép × 3 stílus) kirajzolódik a képkockánként változó részekkel; az azonosítók egyediek és feloldhatók", () => {
+    act(() => root.render(<AnalogStage />));
+    for (const m of ANALOG_MACHINES) {
+      click(`btn-analog-machine-${m}`);
+      for (const s of ANALOG_STYLES) {
+        click(`btn-analog-style-${s}`);
+        runFrames(2);
+        const drawing = q('[data-testid="analog-drawing"]')!;
+        expect(drawing.getAttribute("data-machine")).toBe(m);
+        expect(drawing.getAttribute("data-look")).toBe(s);
+        const svg = drawing.querySelector("svg")!;
+        expect(svg.getAttribute("aria-hidden")).toBe("true");
+        for (const p of PARTS[m]!) expect(part(p), `${m}/${s}: ${p}`).not.toBeNull();
+        const ids = [...svg.querySelectorAll("[id]")].map((e) => e.id);
+        expect(new Set(ids).size, `${m}/${s}: egyedi id-k`).toBe(ids.length);
+        const html = svg.outerHTML;
+        const refs = [...html.matchAll(/url\(#([^)"]+)\)/g)].map((x) => x[1]!);
+        // a Fém és a Fa színátmenetekből és mintákból áll; a Vonalas csak a téma felületszíneiből
+        if (s !== "line") expect(refs.length, `${m}/${s}: url(#…) hivatkozások`).toBeGreaterThan(3);
+        for (const r of refs) expect(ids, `${m}/${s}: url(#${r})`).toContain(r);
+        // a helyőrző és a régi kulcs eltűnt
+        expect(container.textContent).not.toContain("Egyszerűsített előnézet");
+      }
+    }
+  });
+
+  it("a rajz színei a téma tokenjeiből jönnek: nincs beégetett hex- vagy rgb-szín", () => {
+    act(() => root.render(<AnalogStage />));
+    for (const m of ANALOG_MACHINES) {
+      click(`btn-analog-machine-${m}`);
+      for (const s of ANALOG_STYLES) {
+        click(`btn-analog-style-${s}`);
+        const svg = q('[data-testid="analog-drawing"] svg')!;
+        for (const el of svg.querySelectorAll("*")) {
+          for (const attr of ["fill", "stroke", "stop-color", "style"]) {
+            const val = el.getAttribute(attr) ?? "";
+            expect(val, `${m}/${s} <${el.tagName} ${attr}="${val}">`).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
+          }
+        }
+        // a változók legalább a kitöltésekben megjelennek (a stílus tényleg a tokenekből jön)
+        expect(svg.outerHTML).toMatch(/var\(--(an-|surface-|ink|border-strong|danger|accent-text)/);
+      }
+    }
+  });
+
+  it("orsós magnó: a tekercsek sugara, a szalag útja és a számláló a pozíciót követi", () => {
+    act(() => root.render(<AnalogStage />));
+    runFrames(3);
+    const { r1, r2 } = reelRadii(0.3);
+    expect(Number(part("pack0")?.getAttribute("r"))).toBeCloseTo(r1, 0);
+    expect(Number(part("pack1")?.getAttribute("r"))).toBeCloseTo(r2, 0);
+    expect(part("counter")?.textContent).toBe("0:30");
+    const tape30 = part("tape")?.getAttribute("d");
+    setMedia({ position: 90 });
+    runFrames(20); // a számkijelzés legfeljebb 4/s frissül
+    expect(Number(part("pack0")?.getAttribute("r"))).toBeCloseTo(reelRadii(0.9).r1, 0);
+    expect(part("tape")?.getAttribute("d")).not.toBe(tape30);
+    expect(q('[data-testid="analog-readout"]')?.textContent).toBe("Pozíció 1:30 / 1:40");
+    // forog: a két orsó elfordul (ω = v / r: a kisebb tekercs gyorsabban)
+    const a0 = rotation("rot0");
+    const a1 = rotation("rot1");
+    runFrames(30);
+    const d0 = (a0 - rotation("rot0") + 360) % 360;
+    const d1 = (a1 - rotation("rot1") + 360) % 360;
+    expect(d0).toBeGreaterThan(1);
+    expect(d0).toBeGreaterThan(d1); // a bal tekercs (p = 0,9) a kisebb
+    expect(Number(part("pack0")?.getAttribute("r"))).toBeLessThan((REEL.R0 + REEL.RMAX) / 2);
+    expect(part("speedlamp")?.getAttribute("style")).toContain("--an-lamp)");
+  });
+
+  it("a pozíció két status között a falióra szerint lép tovább (a playerStore időbélyege Date.now alapú)", () => {
+    setMedia({ position: 30 }); // positionAtMs = wall (álfalióra a beforeEach-ből)
+    act(() => root.render(<AnalogStage />));
+    runFrames(20);
+    expect(part("counter")?.textContent).toBe("0:30");
+    wall += 2_500; // 2,5 s múlva, új status nélkül
+    runFrames(20);
+    expect(part("counter")?.textContent).toBe("0:32");
+    expect(q('[data-testid="analog-readout"]')?.textContent).toBe("Pozíció 0:32 / 1:40");
+  });
+
+  it("lemezjátszó: a kar a pozíció szerinti szögben, a tányér forog; a címkén a cím, borítóval a borító", () => {
+    useDspStore.setState({ analogMachine: "tt" });
+    setMedia({ title: "Minta cím", artist: "Minta előadó" });
+    act(() => root.render(<AnalogStage />));
+    runFrames(120);
+    expect(rotation("arm")).toBeCloseTo(armTargetAngle("playing", 0.3), 0);
+    const p0 = rotation("disc");
+    runFrames(15);
+    expect(rotation("disc")).not.toBe(p0);
+    expect(rotation("strobe")).toBe(rotation("disc"));
+    expect(part("labeltext")?.textContent).toContain("Minta cím");
+    expect(q('[data-testid="analog-drawing"] image')).toBeNull();
+    act(() => usePlayerStore.setState({ mediaArtUrl: "data:image/png;base64,AAAA" }));
+    expect(q('[data-testid="analog-drawing"] image')?.getAttribute("href")).toBe("data:image/png;base64,AAAA");
+    expect(part("labeltext")).toBeNull();
+    expect(part("runlamp")?.getAttribute("style")).toContain("--an-lamp)");
+    // megállás után a kar a támaszra megy, a fény kialszik
+    setMedia({ available: false, playing: false, duration: 0, fmt: null });
+    runFrames(600);
+    expect(rotation("arm")).toBeCloseTo(armTargetAngle("stopped", null), 0);
+    expect(part("runlamp")?.getAttribute("style")).toContain("--an-lamp-off)");
+  });
+
+  it("kevesebb mozgás: lejátszás közben sem forog a tányér, a kar azonnal a helyén", () => {
+    reduced = true;
+    useDspStore.setState({ analogMachine: "tt" });
+    act(() => root.render(<AnalogStage />));
+    runFrames(30);
+    expect(rotation("disc")).toBe(0);
+    expect(rotation("arm")).toBeCloseTo(armTargetAngle("playing", 0.3), 0);
+    expect(q('[data-testid="analog-caption"]')?.textContent).toContain("Kevesebb mozgás");
+  });
+
+  it("VU: a csúcsfény a csatornán világít, és a számkijelzés szövegben is kimondja", () => {
+    useDspStore.setState({ analogMachine: "vu" });
+    act(() => root.render(<AnalogStage />));
+    act(() => spectrumListener?.({ type: "spectrum", peak: -0.5, peak_l: -0.5, peak_r: -12, rms_l: -10, rms_r: -20 }));
+    runFrames(3);
+    expect(part("lamp0")?.getAttribute("style")).toContain("--danger");
+    expect(part("lamp1")?.getAttribute("style")).toContain("--an-lamp-off");
+    expect(q('[data-testid="analog-readout"]')?.textContent).toBe(
+      "Bal −10,0 dBFS RMS · Jobb −20,0 dBFS RMS · Csúcs a bal csatornán"
+    );
+  });
+
+  it("név és bejelentés: a rajz neve a gép, a stílus és az állapot; csak váltáskor jelent be, a pozíció változásakor nem", () => {
+    act(() => root.render(<AnalogStage />));
+    runFrames(3);
+    const drawing = q('[data-testid="analog-drawing"]')!;
+    expect(drawing.getAttribute("role")).toBe("img");
+    expect(drawing.getAttribute("aria-label")).toBe("Orsós magnó, Fém stílus: szól, 0:30 / 1:40");
+    const live = q('[data-testid="analog-announce"]')!;
+    expect(live.getAttribute("role")).toBe("status");
+    expect(live.textContent).toBe("");
+
+    click("btn-analog-machine-tt");
+    click("btn-analog-style-wood");
+    runFrames(2);
+    expect(live.textContent).toBe("Lemezjátszó, Fa stílus: szól");
+
+    // a pozíció változása nem bejelentés
+    setMedia({ position: 60 });
+    runFrames(20);
+    expect(live.textContent).toBe("Lemezjátszó, Fa stílus: szól");
+
+    // az állapot váltása igen
+    setMedia({ playing: false });
+    runFrames(5);
+    expect(live.textContent).toBe("Saját lejátszó: szünetel");
+  });
+
+  it("R20 / R17: nem szól semmi → egy mondat és egy gomb a Zenetárhoz; nincs kapcsolat → az ok, a rajz halványítva", () => {
+    setMedia({ available: false, playing: false, duration: 0, fmt: null });
+    act(() => root.render(<AnalogStage />));
+    runFrames(3);
+    const panel = q('[data-testid="analog-panel"]')!;
+    expect(panel.getAttribute("data-panel")).toBe("empty");
+    expect(panel.textContent).toContain("Indíts el egy számot");
+    expect(q('[data-testid="analog-source-badge"]')?.textContent).toBe("Nem szól semmi");
+    expect(q('[data-testid="analog-readout"]')?.textContent).toBe("");
+    click("btn-analog-open-library");
+    expect(useAppStore.getState().activeView).toBe("library");
+
+    act(() => useAppStore.setState({ connectionPhase: "disconnected" }));
+    const p2 = q('[data-testid="analog-panel"]')!;
+    expect(p2.getAttribute("data-panel")).toBe("offline");
+    expect(p2.textContent).toBe("Nincs kapcsolat a motorral: a gépek állnak.");
+    expect(q('[data-testid="btn-analog-open-library"]')).toBeNull();
+    expect(q('[data-testid="analog-drawing"]')?.className).toContain("opacity-50");
+  });
+
+  it("angolul a rajz feliratai és a nevek is angolok", () => {
+    act(() => useAppStore.setState({ lang: "en" }));
+    useDspStore.setState({ analogMachine: "tt" });
+    act(() => root.render(<AnalogStage />));
+    runFrames(3);
+    expect(q('[data-testid="analog-drawing"]')?.getAttribute("aria-label")).toBe(
+      "Turntable, Metal style: playing, 0:30 / 1:40"
+    );
+    expect(q('[data-testid="analog-drawing"] svg')?.textContent).toContain("33⅓ rpm");
+    expect(q('[data-testid="analog-readout"]')?.textContent).toBe("Position 0:30 / 1:40");
+    click("btn-analog-machine-reel");
+    expect(q('[data-testid="analog-drawing"] svg')?.textContent).toContain("Time");
+    expect(q('[data-testid="analog-drawing"] svg')?.textContent).toContain("9.5");
+  });
+});
