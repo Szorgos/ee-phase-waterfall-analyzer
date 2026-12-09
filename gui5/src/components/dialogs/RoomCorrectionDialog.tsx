@@ -21,6 +21,7 @@ import {
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PromptDialog } from "@/components/PromptDialog";
 import { RoomCurveCanvas } from "@/components/dialogs/RoomCurveCanvas";
+import { RoomAnalysisPanel } from "@/components/dialogs/RoomAnalysisPanel";
 import { RoomIrPanel } from "@/components/dialogs/RoomIrPanel";
 import { saveCurrentRoomAsProfile } from "@/dsp/importApply";
 import { triggerTextDownload } from "@/dsp/presets";
@@ -757,6 +758,9 @@ export function RoomCorrectionDialog() {
 
                 {/* R0: a mért impulzusválaszok (pontonként, csatornánként) */}
                 <RoomIrPanel />
+
+                {/* R1: szobaakusztikai elemzések a megtartott IR-ből */}
+                <RoomAnalysisPanel />
 
                 {/* 3 fő csúszka: Mélyek, Magasak, Headroom */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
