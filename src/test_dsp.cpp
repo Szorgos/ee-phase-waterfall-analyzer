@@ -3282,6 +3282,11 @@ static uint64_t fnvFloatPair(const std::vector<float>& a, const std::vector<floa
     return h;
 }
 
+// J4: a 44,1 -> 48 kHz-re újramintavételezett sztereó tesztkernel referenciája (Linux x86_64, master 0e8891a)
+constexpr size_t kJ4RsLen = 279;
+constexpr double kJ4RsPeakL = 0.402128726, kJ4RsPeakR = 0.399332792;
+constexpr double kJ4RsEnergyL = 0.363622515, kJ4RsEnergyR = 0.286259105;
+
 static void testImportTrueStereoAndJ4() {
     std::printf("\n[Import / True Stereo] J3, J4, J5, J10: 4 csatornas IR, protokoll, AIRF tar es bitpontos mono/sztereo\n");
     constexpr uint32_t kMaxFrames = 262144; // ws_bridge.hpp: kBridgeMaxIrFrames
@@ -3488,11 +3493,31 @@ static void testImportTrueStereoAndJ4() {
               "J4: mono es sztereo kernelek nem valtanak true-stereo agra");
         CHECK(kh1 == 0xa71e832e78cbf065ULL, "J4 mono kernel hash bitre azonos (0x%016llx)", (unsigned long long)kh1);
         CHECK(kh2 == 0x84ebfe9d53656f4eULL, "J4 sztereo kernel hash bitre azonos (0x%016llx)", (unsigned long long)kh2);
-        // Az újramintavételezett kernel referenciája a mai master (0e8891a) értéke: a konvolver azóta két szándékos
-        // javítást kapott (cc163ba: az újramintavételezett IR erősítése, 6ff007e: autogain), a true-stereo
-        // bekötés viszont a kernel-előkészítéshez nem nyúl. A kernel-lenyomat minden platformon azonos.
-        CHECK(kh3 == 0xac09941f9073dd9dULL, "J4 sztereo resample+width+autogain kernel hash bitre azonos (0x%016llx)",
-              (unsigned long long)kh3);
+        // Az újramintavételezett kernel bitjei platformfüggők (az arm64 lebegőpontos kerekítése más, mint az
+        // x86_64-é), ezért itt bitlenyomat helyett a hossz, a csúcs és az energia ellenőrzött, szűk relatív
+        // tűréssel. A referencia a mai master (0e8891a) Linux x86_64-es értéke: a konvolver azóta két szándékos
+        // javítást kapott (cc163ba, 6ff007e), a true-stereo bekötés a kernel-előkészítéshez nem nyúl.
+        (void)kh3;
+        {
+            auto peakOf = [](const std::vector<float>& v) {
+                double m = 0.0;
+                for (float x : v) m = std::max(m, static_cast<double>(std::fabs(x)));
+                return m;
+            };
+            auto energyOf = [](const std::vector<float>& v) {
+                double e = 0.0;
+                for (float x : v) e += static_cast<double>(x) * x;
+                return e;
+            };
+            auto relOk = [](double got, double want) { return std::fabs(got - want) <= 1e-5 * std::fabs(want); };
+            const double pL = peakOf(kStRs.left), pR = peakOf(kStRs.right);
+            const double eL = energyOf(kStRs.left), eR = energyOf(kStRs.right);
+            std::printf("    J4 resample kernel: len=%zu/%zu peak=%.9g/%.9g energy=%.9g/%.9g\n",
+                        kStRs.left.size(), kStRs.right.size(), pL, pR, eL, eR);
+            CHECK(kStRs.left.size() == kJ4RsLen && kStRs.right.size() == kJ4RsLen &&
+                  relOk(pL, kJ4RsPeakL) && relOk(pR, kJ4RsPeakR) && relOk(eL, kJ4RsEnergyL) && relOk(eR, kJ4RsEnergyR),
+                  "J4 sztereo resample+width+autogain kernel: hossz, csucs es energia (1e-5 relativ turessel)");
+        }
         // A konvolúció KIMENETÉNEK bitjei a rendszer FFT-könyvtárától és fordítójától függnek (Arch, Fedora, Ubuntu
         // más-más lenyomatot ad), ezért a kimenetet minden platformon a közvetlen (időtartománybeli) konvolúcióhoz
         // mérjük: mono IR mindkét csatornán, sztereó IR csatornánként, áthallás nélkül.
