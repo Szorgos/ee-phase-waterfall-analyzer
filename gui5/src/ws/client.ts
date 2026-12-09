@@ -14,6 +14,8 @@ export interface AqulifyWsClientOptions {
   onPhaseChange?: (phase: ConnectionPhase, port: number | null) => void;
   onMessage?: (msg: ServerMessage) => void;
   onSpectrum?: (msg: SpectrumMessage) => void;
+  /** Motor → felület bináris keret (R0: a mért IR `AEIR` kerete, csak kérésre) */
+  onBinary?: (data: ArrayBuffer) => void;
 }
 
 /**
@@ -50,6 +52,7 @@ export class AqulifyWsClient {
   private readonly onPhaseChange?: (phase: ConnectionPhase, port: number | null) => void;
   private readonly onMessage?: (msg: ServerMessage) => void;
   private readonly onSpectrum?: (msg: SpectrumMessage) => void;
+  private readonly onBinary?: (data: ArrayBuffer) => void;
 
   private ws: WebSocket | null = null;
   private portIndex = 0;
@@ -68,6 +71,7 @@ export class AqulifyWsClient {
     this.onPhaseChange = options.onPhaseChange;
     this.onMessage = options.onMessage;
     this.onSpectrum = options.onSpectrum;
+    this.onBinary = options.onBinary;
   }
 
   public start(): void {
@@ -192,6 +196,12 @@ export class AqulifyWsClient {
       return;
     }
     this.ws = sock;
+    try {
+      // A bináris keret (mért IR) ArrayBufferként érkezzen, ne Blobként
+      sock.binaryType = "arraybuffer";
+    } catch {
+      // Tesztbeli ál-socketnél figyelmen kívül hagyható
+    }
 
     sock.onopen = () => {
       if (this.ws !== sock || this.stopped) return;
@@ -220,6 +230,11 @@ export class AqulifyWsClient {
 
     sock.onmessage = (event) => {
       if (this.ws !== sock || this.stopped) return;
+      if (event.data instanceof ArrayBuffer) {
+        // Bináris keretet csak a már igazolt motortól fogadunk el
+        if (this.isVerified) this.onBinary?.(event.data);
+        return;
+      }
       if (typeof event.data !== "string") return;
 
       let parsed: ServerMessage;

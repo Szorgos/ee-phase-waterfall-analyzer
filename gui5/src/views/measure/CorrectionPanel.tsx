@@ -1,0 +1,305 @@
+import { useState } from "react";
+import { CheckCircle2, Download, HelpCircle, RotateCcw, Save } from "lucide-react";
+import { PromptDialog } from "@/components/PromptDialog";
+import { saveCurrentRoomAsProfile } from "@/dsp/importApply";
+import { triggerTextDownload } from "@/dsp/presets";
+import { computeRoomAbMidbandDeltaDb, computeRoomPreampDb } from "@/dsp/roomMath";
+import { useSystemStore } from "@/store/systemStore";
+import { useToolsStore, type RoomSmoothing, type RoomTargetModel } from "@/store/toolsStore";
+import type { T } from "@/views/measure/useMeasureModel";
+
+const signed = (v: number) => (v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1));
+
+/**
+ * F3 „Szobakorrekció (EQ)” rész (korábban a dialógus 4–5. lépése): mód (csatornánként / közös), a három fő csúszka,
+ * a haladó beállítások (célgörbe, simítás, töréspont, szűrőlista, mérés mentése), valamint alkalmazás, A/B,
+ * visszavonás és mentés profilként. Ugyanazokat a tárolóműveleteket hívja, mint a dialógus, így a motornak küldött
+ * üzenetek sem változnak.
+ */
+export function CorrectionPanel({ t }: { t: T }) {
+  const room = useToolsStore((s) => s.room);
+  const setRoomEqMode = useToolsStore((s) => s.setRoomEqMode);
+  const setRoomTargetPreset = useToolsStore((s) => s.setRoomTargetPreset);
+  const updateRoomTune = useToolsStore((s) => s.updateRoomTune);
+  const applyRoomCorrection = useToolsStore((s) => s.applyRoomCorrection);
+  const toggleRoomAbCompare = useToolsStore((s) => s.toggleRoomAbCompare);
+  const undoRoomCorrection = useToolsStore((s) => s.undoRoomCorrection);
+  const showToast = useSystemStore((s) => s.showToast);
+  const [modeHelpOpen, setModeHelpOpen] = useState(false);
+  const [advOpen, setAdvOpen] = useState(false);
+  const [saveProfileOpen, setSaveProfileOpen] = useState(false);
+
+  const result = room.result;
+  if (!result) return <p className="m-0 text-[12px] text-ink-muted">{t("meas.eqNoResult")}</p>;
+
+  const hasSplitOption =
+    result.channel === "both" && Array.isArray(result.bands_left) && Array.isArray(result.bands_right);
+  const split = hasSplitOption && room.eqMode === "split";
+  const computedPreampDb = computeRoomPreampDb(result, room.eqMode, room.headroomDb);
+  const abMidbandDelta = computeRoomAbMidbandDeltaDb(result, room.eqMode, room.appliedPreampDb ?? computedPreampDb);
+  const bandLine = (b: { freq: number; gainDb: number; q: number }, i: number, indent = "") =>
+    `${indent}${i + 1}. ${b.freq.toFixed(1)} Hz  ${b.gainDb >= 0 ? "+" : ""}${b.gainDb.toFixed(1)} dB  Q=${b.q.toFixed(2)}`;
+
+  const saveSession = () => {
+    const payload = { ...result, cal_file: room.cal?.fileName ?? result.cal_file ?? null, eq_mode: room.eqMode };
+    triggerTextDownload("aqulify_room_measurement.json", JSON.stringify(payload, null, 2));
+  };
+
+  return (
+    <div className="flex flex-col gap-3 text-[12px]" data-testid="meas-eq">
+      {hasSplitOption && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <span className="text-ink-muted">{t("rw.modeLabel")}</span>
+            <div className="aq-seg" role="group" aria-label={t("rw.modeLabel")}>
+              <button
+                type="button"
+                aria-pressed={room.eqMode === "split"}
+                onClick={() => setRoomEqMode("split")}
+                data-testid="btn-room-mode-split"
+              >
+                {t("rw.modeSplit")}
+              </button>
+              <button
+                type="button"
+                aria-pressed={room.eqMode === "common"}
+                onClick={() => setRoomEqMode("common")}
+                data-testid="btn-room-mode-common"
+              >
+                {t("rw.modeCommon")}
+              </button>
+            </div>
+            <button
+              type="button"
+              className="aq-btn aq-btn-ghost h-6 w-6 p-0"
+              onClick={() => setModeHelpOpen((v) => !v)}
+              aria-expanded={modeHelpOpen}
+              aria-label={t("rw.modeHelpBtn")}
+              title={t("rw.modeHelpBtn")}
+            >
+              <HelpCircle size={13} aria-hidden="true" />
+            </button>
+          </div>
+          {modeHelpOpen && <p className="m-0 text-[11px] text-ink-muted">{t("rw.modeHelpText")}</p>}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2">
+        <label className="flex flex-col gap-1">
+          <span className="flex justify-between">
+            <span className="text-ink-muted">{t("rw.bass")}</span>
+            <span className="font-mono tabular-nums">{signed(room.bassDb)} dB</span>
+          </span>
+          <input
+            type="range"
+            className="aq-range"
+            min={-6}
+            max={10}
+            step={0.5}
+            value={room.bassDb}
+            onChange={(e) => updateRoomTune({ bassDb: Number(e.target.value) }, true)}
+            data-testid="room-bass-slider"
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="flex justify-between">
+            <span className="text-ink-muted">{t("rw.treble")}</span>
+            <span className="font-mono tabular-nums">{signed(room.trebleDb)} dB</span>
+          </span>
+          <input
+            type="range"
+            className="aq-range"
+            min={-6}
+            max={3}
+            step={0.5}
+            value={room.trebleDb}
+            onChange={(e) => updateRoomTune({ trebleDb: Number(e.target.value) }, true)}
+            data-testid="room-treble-slider"
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="flex justify-between">
+            <span className="text-ink-muted">{t("rw.headroom")}</span>
+            <span className="font-mono tabular-nums">{room.headroomDb.toFixed(1)} dB</span>
+          </span>
+          <input
+            type="range"
+            className="aq-range"
+            min={-12}
+            max={-1}
+            step={0.5}
+            value={room.headroomDb}
+            onChange={(e) => updateRoomTune({ headroomDb: Number(e.target.value) }, false)}
+            data-testid="room-headroom-slider"
+          />
+        </label>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <p className="m-0 text-[11px] text-ink-muted">{t("rw.applyHelp")}</p>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            className="aq-btn h-[30px] text-[12px]"
+            disabled={!room.result}
+            onClick={() => applyRoomCorrection(computedPreampDb)}
+            data-testid="btn-room-apply"
+          >
+            <CheckCircle2 size={13} aria-hidden="true" />
+            <span>{t("room.applyBtn")}</span>
+          </button>
+          <button
+            type="button"
+            className={`aq-btn h-[30px] text-[12px] ${room.abOriginal ? "aq-btn-active" : ""}`}
+            disabled={!room.applied}
+            onClick={toggleRoomAbCompare}
+            aria-pressed={room.abOriginal}
+            data-testid="btn-room-ab"
+          >
+            <span className="truncate">
+              {t("room.abBtn")}: {room.abOriginal ? t("ab.original") : t("ab.processed")}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="aq-btn h-[30px] text-[12px]"
+            disabled={!room.preApplySnapshot}
+            onClick={undoRoomCorrection}
+            data-testid="btn-room-undo"
+          >
+            <RotateCcw size={13} aria-hidden="true" />
+            <span>{t("room.undoBtn")}</span>
+          </button>
+          <button
+            type="button"
+            className="aq-btn h-[30px] text-[12px]"
+            disabled={!room.applied}
+            onClick={() => setSaveProfileOpen(true)}
+            data-testid="btn-room-save-profile"
+          >
+            <Save size={13} aria-hidden="true" />
+            <span className="truncate">{t("room.saveProfileBtn")}</span>
+          </button>
+        </div>
+        {room.applied && (
+          <div className="rounded-sm border border-ok/60 bg-ok/15 p-2 text-ink flex flex-col gap-1" role="status">
+            <span>
+              {(room.appliedPreampDb ?? 0) === 0
+                ? t("rw.appliedCutOnly")
+                : t("rw.appliedWithPreamp", { preamp: (room.appliedPreampDb ?? 0).toFixed(1) })}
+            </span>
+            {Math.abs(abMidbandDelta) >= 1.0 && (
+              <span className="text-[11px] text-ink-muted">
+                {abMidbandDelta < 0
+                  ? t("rw.abQuieterNotice", { db: Math.abs(abMidbandDelta).toFixed(1) })
+                  : t("rw.abLouderNotice", { db: Math.abs(abMidbandDelta).toFixed(1) })}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="border-t border-border pt-2">
+        <button
+          type="button"
+          className="aq-btn aq-btn-ghost h-[26px] px-1 text-[11px]"
+          onClick={() => setAdvOpen((v) => !v)}
+          aria-expanded={advOpen}
+          data-testid="btn-room-adv-toggle"
+        >
+          <span>{t("rw.advancedToggle")}</span>
+        </button>
+        {advOpen && (
+          <div className="flex flex-col gap-2.5 mt-2">
+            <label className="flex flex-col gap-1">
+              <span className="text-ink-muted">{t("rw.targetModelLabel")}</span>
+              <select
+                className="aq-select w-full"
+                value={room.target}
+                onChange={(e) => setRoomTargetPreset(e.target.value as RoomTargetModel)}
+                data-testid="room-target-select"
+              >
+                <option value="room_balanced">{t("rw.targetBalanced")}</option>
+                <option value="room_warm">{t("rw.targetWarm")}</option>
+                <option value="flat">{t("rw.targetFlat")}</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-ink-muted">{t("rw.smoothingLabel")}</span>
+              <select
+                className="aq-select w-full"
+                value={String(room.smoothing)}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  const val: RoomSmoothing = raw === "var" ? "var" : (Number(raw) as 1 | 3 | 6 | 12);
+                  updateRoomTune({ smoothing: val }, true);
+                }}
+                data-testid="room-smoothing-select"
+              >
+                <option value="var">{t("rw.smoothVar")}</option>
+                <option value="1">1/1 oct</option>
+                <option value="3">1/3 oct</option>
+                <option value="6">1/6 oct</option>
+                <option value="12">1/12 oct</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="flex justify-between">
+                <span className="text-ink-muted">{t("rw.kneeLabel")}</span>
+                <span className="font-mono tabular-nums">{room.kneeHz} Hz</span>
+              </span>
+              <input
+                type="range"
+                className="aq-range"
+                min={60}
+                max={250}
+                step={10}
+                value={room.kneeHz}
+                onChange={(e) => updateRoomTune({ kneeHz: Number(e.target.value) }, true)}
+                data-testid="room-knee-slider"
+              />
+            </label>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] text-ink-subtle">
+                {t("imp.bands", {
+                  n: split ? (result.bands_left?.length ?? 0) + (result.bands_right?.length ?? 0) : result.bands.length,
+                })}
+              </span>
+              <button
+                type="button"
+                className="aq-btn h-[26px] text-[11px]"
+                onClick={saveSession}
+                data-testid="btn-room-save-session"
+              >
+                <Download size={12} aria-hidden="true" />
+                <span>{t("rw.saveSession")}</span>
+              </button>
+            </div>
+            <pre className="m-0 p-2 rounded-sm border border-border bg-surface-0 font-mono text-[10px] max-h-[140px] overflow-auto">
+              {split
+                ? [
+                    t("rw.filterListLeft"),
+                    ...(result.bands_left ?? []).map((b, i) => bandLine(b, i, "  ")),
+                    t("rw.filterListRight"),
+                    ...(result.bands_right ?? []).map((b, i) => bandLine(b, i, "  ")),
+                  ].join("\n")
+                : (result.bands ?? []).map((b, i) => bandLine(b, i)).join("\n") || t("rw.filterListNone")}
+            </pre>
+          </div>
+        )}
+      </div>
+
+      <PromptDialog
+        open={saveProfileOpen}
+        onOpenChange={setSaveProfileOpen}
+        title={t("room.saveProfileBtn")}
+        initialValue={t("rw.defaultProfileName")}
+        confirmLabel={t("lib.save")}
+        onSubmit={(name) => {
+          const saved = saveCurrentRoomAsProfile(name);
+          showToast(t("lib.saved", { name: saved }), "ok");
+        }}
+      />
+    </div>
+  );
+}

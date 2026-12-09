@@ -902,7 +902,7 @@ export function TargetCurveEditor({
       <div className="flex flex-col gap-2">
         <span className="text-[12px] text-ink-muted">{t("tgt.export")}</span>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-          {(["json", "csv", "rew"] as const).map((k) => (
+          {(["json", "csv", "txt"] as const).map((k) => (
             <button key={k} type="button" className="aq-btn h-[28px] text-[12px] justify-center" onClick={() => handleExport(k)} title={exportTarget(draft, k).fileName} data-testid={`tgt-export-${k}`}>
               <Download size={12} aria-hidden="true" />
               <span className="truncate">{t(`tgt.exp.${k}`)}</span>

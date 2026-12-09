@@ -9,6 +9,8 @@ export interface ActionMenuEntry {
   danger?: boolean;
   disabled?: boolean;
   separatorBefore?: boolean;
+  /** F3: a menüpont `data-testid`-je (pl. a mérési pont IR-műveletei) */
+  testId?: string;
   onSelect: () => void;
 }
 
@@ -51,6 +53,7 @@ export function ActionMenu({
                 <Menu.Item
                   className={`aq-menu-item ${entry.danger ? "aq-menu-item-danger" : ""}`}
                   disabled={entry.disabled}
+                  data-testid={entry.testId}
                   onClick={() => entry.onSelect()}
                 >
                   {entry.icon && <span aria-hidden="true">{entry.icon}</span>}

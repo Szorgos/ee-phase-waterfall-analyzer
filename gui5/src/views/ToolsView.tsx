@@ -14,6 +14,8 @@ import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
 import type { ViewSlots } from "@/types/layout";
+import { buildMeasureViewSlots } from "@/views/measure/MeasureView";
+import { openMeasureView } from "@/views/measure/navigation";
 
 function Badge({ text, active }: { text: string; active?: boolean }) {
   return (
@@ -42,6 +44,7 @@ function ToolsStage() {
   const openModal = useSystemStore((s) => s.openModal);
   const autoProfile = useToolsStore((s) => s.autoProfile);
   const burnRunning = useToolsStore((s) => s.burnIn.running);
+  const roomPoints = useToolsStore((s) => s.room.points.length);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -107,24 +110,26 @@ function ToolsStage() {
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
               <Activity size={16} className="text-accent shrink-0" aria-hidden="true" />
-              <Badge text={t("tools.roomBadge")} />
+              <Badge
+                text={roomPoints > 0 ? t("meas.cardBadgePoints", { n: roomPoints }) : t("meas.cardBadge")}
+                active={roomPoints > 0}
+              />
             </div>
             <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
-              {t("room.wizardTitle")}
+              {t("meas.cardTitle")}
             </h2>
-            <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.roomDesc")}</p>
+            <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("meas.cardDesc")}</p>
           </div>
           <div className="grid gap-2 pt-2 border-t border-border">
+            {/* F3: a mérés és az elemzés az Eszközök › Mérés nézetben; kapcsolat nélkül is megnyitható (utolsó eredmény) */}
             <button
               type="button"
               className="aq-btn aq-btn-primary h-[32px] w-full justify-center text-[12px]"
-              disabled={offline}
-              aria-disabled={offline || undefined}
-              onClick={() => openModal("roomCorrection")}
+              onClick={() => openMeasureView()}
               data-testid="btn-tool-room"
             >
               <Activity size={13} aria-hidden="true" />
-              <span>{t("tools.btnRoom")}</span>
+              <span>{t("meas.cardOpen")}</span>
             </button>
           </div>
         </section>
@@ -243,7 +248,9 @@ function ToolsStage() {
 /**
  * Eszközök munkaterület: 5 kártya a teljes színpadon, inspektor nélkül (az eszközök Base UI Dialogban nyílnak).
  */
-export function buildToolsViewSlots(): ViewSlots {
+export function buildToolsViewSlots(page: "cards" | "measure" = "cards"): ViewSlots {
+  // F3: a „measure” oldal az Eszközök › Mérés nézet (eszköztár, színpad, inspektor)
+  if (page === "measure") return buildMeasureViewSlots();
   return {
     stage: <ToolsStage />,
   };

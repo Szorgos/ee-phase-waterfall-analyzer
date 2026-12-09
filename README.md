@@ -25,7 +25,7 @@ Everything runs locally on your machine. No account, no subscription, no telemet
 - **LSP Parametric Equalizer:** up to 32 bands, 12 filter types, `RLC` / `BWC` / `LRX` / `APO` filter modes, `x1`–`x4` slopes, and `IIR`, `FIR`, `FFT`, and `SPM` processing modes (linear-phase in `FIR` / `FFT` / `SPM`), plus Decramp oversampling.
 - **Live Phase & Group Delay ($-d\phi / d\omega$):** computed in the engine using the exact same filter math that processes the audio.
 - **Built-in AutoEq Browser (8,850 entries):** one-click search and import from Jaakko Pasanen's [AutoEq](https://github.com/jaakkopasanen/AutoEq) repository (oratory1990, Crinacle, Rtings, etc.).
-- **Manual Import:** file or pasted text in `Filter N: ON PK Fc ... Hz Gain ... dB Q ...` format (AutoEq ParametricEQ, Equalizer APO, REW), including `Preamp:` lines.
+- **Manual Import:** file or pasted text in `Filter N: ON PK Fc ... Hz Gain ... dB Q ...` format (AutoEq ParametricEQ, Equalizer APO), including `Preamp:` lines.
 - **Automatic Preamp:** adjusts to the peak of the summed EQ curve to avoid clipping (or uses the imported profile's preamp) without double-deduction; bypassed when EQ is off.
 
 ### 2. Convolver, Crossfeed, Limiter & DSP Chain
@@ -117,7 +117,7 @@ Honest status as of **v5.0.2**:
 - **"Filter at DAC rate" upsampling & Raspberry Pi DSD:** the v3.0.0 "filter at DAC rate" mode and real-time `DSD1024 -> PCM` throughput on physical Raspberry Pi hardware have not yet been fully benchmarked on real DACs/hardware.
 - **macOS DSD:** on macOS, DSD files always convert to PCM (88.2 / 96 kHz), with the DSP chain applied; native DSD and DoP output are not implemented on macOS yet (DoP is planned; native DSD is not, as Core Audio has no common API for it). Even with DoP, DSD1024 converts to PCM on every platform (its DoP stream is 2.8224 MHz, which no DAC accepts), and DSD512 only passes through if the DAC accepts a 1.4112 MHz stream.
 - **DSP sample-rate ceiling (`384 kHz`):** DSP modules process up to `384 kHz`. At `705.6 / 768 kHz`, audio passes through untouched and bit-perfect (shown in the UI).
-- **AutoEq / REW manual import:** imports parametric filter lists (`Filter N: ON ...`), and intentionally skips `GraphicEQ` lines and raw CSV frequency-response curves.
+- **AutoEq / parametric filter list manual import:** imports parametric filter lists (`Filter N: ON ...`), and intentionally skips `GraphicEQ` lines and raw CSV frequency-response curves.
 - **Linux multi-output clock sync:** outputs 2–4 are independent zones and are not sample-locked (up to ~2 PipeWire quanta offset on Linux).
 - **Internet radio streams:** HLS (`hls`) and MP4-container AAC streams are not supported yet.
 - **Mobile remote:** Android 8+ only (no iOS app).

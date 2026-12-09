@@ -18,6 +18,7 @@
  * Minden visszahívás a munkaszálról hívódik: a post-nak szálbiztosnak kell lennie (ws_bridge: postBroadcast).
  * Platformfüggő rész nincs: a mikrofont a makeMic adja (mic_capture.hpp), a lejátszást a playFile.
  */
+#include "complex_response.hpp"
 #include "measurement_manager.hpp"
 #include "mic_capture.hpp"
 #include "sweep.hpp"
@@ -87,6 +88,16 @@ public:
     static constexpr double kTailSec = 1.5;        // a mérőjel utáni felvétel (lecsengés + rendszerkésés)
     static constexpr double kStartTrimSec = 0.20;  // az USB-mikrofon indítási kattanásának eldobása (200 ms)
     static constexpr double kNoiseWindowSec = 0.20;// a háttérzaj a lejátszás előtti utolsó 200 ms-ból
+    static constexpr double kMaxTailSec = 4.0;     // "zengés" mód: a leghosszabb lecsengés (a konvolver-tár 5,46 s-ig fogad)
+    static constexpr size_t kMaxIrPoints = 10;     // ennyi pont IR-je marad meg; a régebbieké törlődik (a pont marad)
+
+    /** Egy pont megtartott hosszú IR-je egy csatornán ("left", "right" vagy "mono"). */
+    struct StoredIr {
+        std::string channel;
+        std::vector<float> ir;
+        double peak = 0.0;
+        double sweepSec = 0.0;   // R3a: a mérőjel hossza (a minimálfázis érvényes sávjához, sweepValidBand)
+    };
 
     explicit MeasurementSession(SessionDeps d) : d_(std::move(d)) {}
     ~MeasurementSession() { stop(); join(); }
@@ -162,6 +173,67 @@ public:
         return points_.size();
     }
 
+    /**
+     * Legfeljebb maxPts pont IR-je marad: a legrégebbi(ek)é törlődik, a pont maga (és vele az átlag, a görbe és a
+     * sávok) marad. @return a legutolsó olyan pont azonosítója, amelyiknek az IR-je most törlődött (0: egyik sem).
+     */
+    template <class P>
+    static int dropOldestIrs(std::vector<P>& pts, size_t maxPts) {
+        int dropped = 0;
+        size_t withIr = 0;
+        for (const auto& p : pts) withIr += p.irs.empty() ? 0 : 1;
+        for (auto& p : pts) {
+            if (withIr <= maxPts) break;
+            if (p.irs.empty()) continue;
+            p.irs.clear();
+            p.irs.shrink_to_fit();
+            dropped = p.id;
+            --withIr;
+        }
+        return dropped;
+    }
+
+    /** Egy pont megtartott IR-je ("left" / "right" / "mono"); false: nincs ilyen pont, vagy az IR-je nincs meg. */
+    bool getIr(int pointId, const std::string& channel, StoredIr& out) const {
+        std::lock_guard<std::mutex> lk(pointsMu_);
+        for (const auto& p : points_) {
+            if (p.id != pointId) continue;
+            for (const auto& s : p.irs) {
+                if (s.channel == channel && !s.ir.empty()) { out = s; return true; }
+            }
+            return false;
+        }
+        return false;
+    }
+
+    /**
+     * A pont IR-jéből számolt komplex frekvenciamenet JSON-ja ("measurement_response"), vagy üres, ha nincs IR.
+     * Késés: a hosszú IR elejétől (10 ms a csúcs előtt) mért csúcshely ms-ban.
+     */
+    std::string responseJson(int pointId, const std::string& channel, const std::vector<FreqPoint>& micCal) const {
+        StoredIr s;
+        if (!getIr(pointId, channel, s)) return {};
+        const ComplexResponse cr = computeComplexResponse(s.ir, s.peak, kRate, micCal);
+        if (!cr.ok) return {};
+        std::ostringstream o;
+        o.setf(std::ios::fixed);
+        o << "{\"type\":\"measurement_response\",\"point_id\":" << pointId << ",\"channel\":" << jsonStr(channel);
+        o.precision(4);
+        o << ",\"sr\":" << kRate << ",\"delay_ms\":" << (cr.delaySamples * 1000.0 / kRate);
+        auto arr = [&](const char* key, const std::vector<float>& v, int prec) {
+            o.precision(prec);
+            o << ",\"" << key << "\":[";
+            for (size_t i = 0; i < v.size(); ++i) o << (i ? "," : "") << v[i];
+            o << ']';
+        };
+        arr("f", cr.freq, 3);
+        arr("db", cr.magDb, 3);
+        arr("ph", cr.phaseDeg, 2);
+        arr("ph_unwrap", cr.phaseUnwrappedDeg, 2);
+        o << '}';
+        return o.str();
+    }
+
     /** Szintellenőrzés: rózsaszín zaj a megadott szinten és csatornán, közben "mic_level" üzenetek. */
     bool startLevelCheck(const std::string& device, float levelDb, const std::string& channel, std::string& error) {
         if (!begin(error)) return false;
@@ -183,6 +255,8 @@ private:
         float snrDb = 0.0f;
         float peakLevelDbfs = -100.0f;
         LrCompare lr{};
+        std::vector<StoredIr> irs;   // csak keepIr esetén (legfeljebb kMaxIrPoints pontnál)
+        bool hasIr = false;          // csak az újraszámoló másolatban (az IR-ek nélkül másolunk)
     };
 
     SessionDeps d_;
@@ -192,6 +266,7 @@ private:
     mutable std::mutex pointsMu_;
     std::vector<StoredPoint> points_;
     int nextPointId_ = 1;
+    int irDroppedPointId_ = 0;   // a legutóbbi mérésnél IR-jét vesztett pont (0: nem esett ki), a következő eredménybe
 
     bool begin(std::string& error) {
         bool expected = false;
@@ -291,12 +366,17 @@ private:
         const float amp = static_cast<float>(std::pow(10.0, std::clamp(cfg.levelDb, -60.0f, -6.0f) / 20.0));
         const auto sweep = generateLogSweep(cfg.startFreq, cfg.endFreq, cfg.durationSec, kRate, amp);
         const bool both = cfg.channel != "left" && cfg.channel != "right";
+        // "Zengés" mód: hosszabb lecsengés, és "mindkettő" módban a szünet is nő, hogy a bal csatorna lecsengése is a
+        // bal felvételbe essen. Alapértéknél (1,5 s) a szünet, a vágás és a felvétel hossza bitre a régi.
+        const double tailSec = std::clamp(static_cast<double>(cfg.tailSec), kTailSec, kMaxTailSec);
+        const bool longTail = tailSec > kTailSec;
         const size_t lead = static_cast<size_t>(kLeadSec * kRate);
-        const size_t gap = static_cast<size_t>(kGapSec * kRate);
+        const size_t gap = static_cast<size_t>((longTail ? tailSec + 0.5 : kGapSec) * kRate);
+        const size_t splitOff = longTail ? static_cast<size_t>(tailSec * kRate) : gap / 2;   // a vágás a bal sweep vége után
         const size_t secondStart = lead + sweep.size() + gap;          // a jobb sweep kezdete a fájlban ("both")
         const size_t signalEnd = both ? secondStart + sweep.size() : lead + sweep.size();
         // A fájl hosszabb, mint a felvétel: a lejátszást a felvétel végén mi állítjuk le (nincs fájlvége-esemény)
-        const size_t total = signalEnd + static_cast<size_t>((kTailSec + 3.0) * kRate);
+        const size_t total = signalEnd + static_cast<size_t>((tailSec + 3.0) * kRate);
         std::vector<float> st(total * 2, 0.0f);
         for (size_t i = 0; i < sweep.size(); ++i) {
             if (both) {
@@ -311,7 +391,7 @@ private:
             postError("preparing", "TEMP_FILE", "Az ideiglenes mérőjel-fájl nem írható.");
             return;
         }
-        const double recordSec = static_cast<double>(signalEnd) / kRate + kTailSec;
+        const double recordSec = static_cast<double>(signalEnd) / kRate + tailSec;
         std::vector<float> rec;
         size_t atPlay = 0;
         std::string step;
@@ -373,9 +453,13 @@ private:
             pt.rawResponse = std::move(res.rawResponse);
             pt.snrDb = res.snrDb;
             pt.peakLevelDbfs = res.peakLevelDbfs;
+            if (cfg.keepIr && !res.longIr.empty())
+                pt.irs.push_back({ cfg.channel == "left" ? "left" : (cfg.channel == "right" ? "right" : "mono"),
+                                   std::move(res.longIr), res.longIrPeak, static_cast<double>(cfg.durationSec) });
         } else {
-            // "both": a felvétel kettévágása a két sweep közti szünet közepénél (a rendszerkésés < 0,5 s)
-            const size_t split = std::min(rec.size(), atPlay + lead + sweep.size() + gap / 2);
+            // "both": a felvétel kettévágása a két sweep közti szünet közepénél (a rendszerkésés < 0,5 s); zengés
+            // módban a bal sweep vége után tailSec-nél (a jobb sweep előtt 0,5 s-mal)
+            const size_t split = std::min(rec.size(), atPlay + lead + sweep.size() + splitOff);
             std::vector<float> recL(rec.begin(), rec.begin() + static_cast<std::ptrdiff_t>(split));
             std::vector<float> recR(rec.begin() + static_cast<std::ptrdiff_t>(split), rec.end());
             MeasureResult rl = mgr.analyzeRecording(cfg, kRate, recL, progress);
@@ -407,6 +491,11 @@ private:
             pt.rawResponse = powerAveragePositions({ pt.rawLeft, pt.rawRight });
             pt.snrDb = std::min(rl.snrDb, rr.snrDb);
             pt.peakLevelDbfs = std::max(rl.peakLevelDbfs, rr.peakLevelDbfs);
+            if (cfg.keepIr) {
+                const double sec = static_cast<double>(cfg.durationSec);
+                if (!rl.longIr.empty()) pt.irs.push_back({ "left", std::move(rl.longIr), rl.longIrPeak, sec });
+                if (!rr.longIr.empty()) pt.irs.push_back({ "right", std::move(rr.longIr), rr.longIrPeak, sec });
+            }
         }
 
         {
@@ -414,6 +503,7 @@ private:
             if (!append) points_.clear();
             pt.id = nextPointId_++;
             points_.push_back(std::move(pt));
+            irDroppedPointId_ = dropOldestIrs(points_, kMaxIrPoints);
         }
         recomputeAndPost(cfg, false, progress);
     }
@@ -422,10 +512,27 @@ private:
     bool recomputeAndPost(const MeasureConfig& cfg, bool isRecompute,
                           MeasurementManager::ProgressCallback progress) {
         std::vector<StoredPoint> pts;
+        int irDropped = 0;
         {
             std::lock_guard<std::mutex> lk(pointsMu_);
             if (points_.empty()) return false;
-            pts = points_;
+            // Másolat az IR-ek nélkül (azok több MB-osak; az újraszámolás a csúszkáknál gyakori)
+            pts.reserve(points_.size());
+            for (const auto& p : points_) {
+                StoredPoint c;
+                c.id = p.id;
+                c.channel = p.channel;
+                c.rawResponse = p.rawResponse;
+                c.rawLeft = p.rawLeft;
+                c.rawRight = p.rawRight;
+                c.snrDb = p.snrDb;
+                c.peakLevelDbfs = p.peakLevelDbfs;
+                c.lr = p.lr;
+                c.hasIr = !p.irs.empty();
+                pts.push_back(std::move(c));
+            }
+            irDropped = irDroppedPointId_;
+            irDroppedPointId_ = 0;
         }
 
         std::vector<std::vector<FreqPoint>> smoothedAll;
@@ -502,7 +609,7 @@ private:
             // Közös előerősítés a két csatornára: a kettő közül a negatívabb, hogy az L/R egyensúly ne tolódjon el
             avg.recommendedPreampDb = std::min(avgL.recommendedPreampDb, avgR.recommendedPreampDb);
         }
-        post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute));
+        post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped));
         return true;
     }
 
@@ -624,7 +731,7 @@ private:
      */
     std::string resultJson(const MeasureConfig& cfg, const MeasureResult& r, const LrCompare* lr,
                            const MeasureResult* rl, const MeasureResult* rr, float lrLevelDiffDb,
-                           const std::vector<StoredPoint>& pts, bool isRecompute) {
+                           const std::vector<StoredPoint>& pts, bool isRecompute, int irDroppedPointId = 0) {
         std::ostringstream o;
         o.setf(std::ios::fixed);
         o.precision(2);
@@ -637,9 +744,12 @@ private:
           << ",\"points\":[";
         for (size_t i = 0; i < pts.size(); ++i) {
             o << (i ? "," : "") << "{\"id\":" << pts[i].id << ",\"snr_db\":" << pts[i].snrDb
-              << ",\"peak_db\":" << pts[i].peakLevelDbfs << '}';
+              << ",\"peak_db\":" << pts[i].peakLevelDbfs;
+            if (pts[i].hasIr) o << ",\"has_ir\":true";   // csak ha van: IR nélkül a régi formátum marad
+            o << '}';
         }
         o << ']';
+        if (irDroppedPointId > 0) o << ",\"ir_dropped_point_id\":" << irDroppedPointId;
         appendFloats(o, "skipped_dips", r.skippedDips);
         o << ",\"freqs\":[";
         for (size_t i = 0; i < r.smoothedResponse.size(); ++i) o << (i ? "," : "") << r.smoothedResponse[i].freq;

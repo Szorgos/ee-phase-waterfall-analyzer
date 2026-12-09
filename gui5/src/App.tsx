@@ -9,7 +9,7 @@ import { TopRightControls } from "@/components/TopRightControls";
 import { translate } from "@/i18n";
 import { InspektorShell } from "@/shell/inspektor/Shell";
 import type { ShellNavItem } from "@/shell/types";
-import { useAppStore, type WorkspaceId } from "@/store/appStore";
+import { useAppStore, type ToolsPage, type WorkspaceId } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { buildLibraryViewSlots } from "@/views/LibraryView";
 import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
@@ -18,7 +18,7 @@ import { buildSoundViewSlots } from "@/views/SoundView";
 import { buildToolsViewSlots } from "@/views/ToolsView";
 import { startEngineSession } from "@/ws/session";
 
-function getSlotsForView(view: WorkspaceId) {
+function getSlotsForView(view: WorkspaceId, toolsPage: ToolsPage) {
   switch (view) {
     case "sound":
       return buildSoundViewSlots();
@@ -27,7 +27,7 @@ function getSlotsForView(view: WorkspaceId) {
     case "cover":
       return buildNowPlayingViewSlots();
     case "tools":
-      return buildToolsViewSlots();
+      return buildToolsViewSlots(toolsPage);
     case "settings":
       return buildSettingsViewSlots();
   }
@@ -36,6 +36,7 @@ function getSlotsForView(view: WorkspaceId) {
 export function App() {
   const lang = useAppStore((s) => s.lang);
   const activeView = useAppStore((s) => s.activeView);
+  const toolsPage = useAppStore((s) => s.toolsPage);
   const setActiveView = useAppStore((s) => s.setActiveView);
   const inspectorOpen = useAppStore((s) => s.inspectorOpen);
   const toggleInspector = useAppStore((s) => s.toggleInspector);
@@ -81,7 +82,7 @@ export function App() {
     [lang]
   );
 
-  const slots = useMemo(() => getSlotsForView(activeView), [activeView]);
+  const slots = useMemo(() => getSlotsForView(activeView, toolsPage), [activeView, toolsPage]);
 
   const handleSpacePlayPause = useCallback(() => {
     usePlayerStore.getState().togglePlay();

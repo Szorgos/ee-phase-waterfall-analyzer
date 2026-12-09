@@ -1,0 +1,235 @@
+import { useId, type ReactNode } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { SeriesSwatch } from "@/components/chart/ChartLegend";
+import { FDW_CYCLES, PHASE_WINDOWS_MS, ROOM_PHASE_CAP } from "@/dsp/roomAnalysis";
+import { useToolsStore } from "@/store/toolsStore";
+import { CorrectionPanel } from "@/views/measure/CorrectionPanel";
+import { useMeasureStore } from "@/views/measure/measureStore";
+import { PointList } from "@/views/measure/PointList";
+import { useMeasureModel, useT, type MeasureModel, type T } from "@/views/measure/useMeasureModel";
+
+/** Összecsukható inspektor-rész: a fejléc a jelenlegi értéket is mutatja (terv 3.4). */
+function Section({
+  id,
+  title,
+  summary,
+  open,
+  onToggle,
+  children,
+}: {
+  id: string;
+  title: string;
+  summary?: string;
+  open: boolean;
+  onToggle?: () => void;
+  children: ReactNode;
+}) {
+  const bodyId = useId();
+  return (
+    <section className="flex flex-col border-t border-border pt-2 first:border-t-0 first:pt-0" data-testid={`meas-sec-${id}`}>
+      <h2 className="m-0 text-[12px]">
+        {onToggle ? (
+          <button
+            type="button"
+            className="aq-btn aq-btn-ghost justify-start w-full h-[28px] px-1 text-[12px] font-semibold text-ink"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={onToggle}
+            data-testid={`meas-sec-${id}-toggle`}
+          >
+            {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+            <span className="shrink-0">{title}</span>
+            {summary && <span className="ms-auto ps-2 font-normal text-[11px] text-ink-muted truncate">{summary}</span>}
+          </button>
+        ) : (
+          <span className="flex items-center h-[28px] px-1 font-semibold text-ink">
+            <span className="shrink-0">{title}</span>
+            {summary && <span className="ms-auto ps-2 font-normal text-[11px] text-ink-muted truncate">{summary}</span>}
+          </span>
+        )}
+      </h2>
+      {open && (
+        <div id={bodyId} className="pt-1 pb-1 px-1 flex flex-col gap-2">
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** A nézet görbéi: a mért mindig; a Fázis és a Csoportkésleltetés nézetben a minimál- és a többletfázis választható. */
+function Curves({ model, t }: { model: MeasureModel; t: T }) {
+  const m = useMeasureStore();
+  const colorIndex = Math.max(0, model.points.findIndex((p) => p.id === model.selectedId));
+  const phaseView = model.view === "phase" || model.view === "group_delay" ? model.view : null;
+  const minKey = phaseView === "phase" ? "phaseMin" : "gdMin";
+  const exKey = phaseView === "phase" ? "phaseExcess" : "gdExcess";
+  return (
+    <div className="flex flex-col gap-1.5 text-[12px]" data-testid="meas-curves">
+      <div className="flex items-center gap-2">
+        <input type="checkbox" checked disabled aria-label={t("room.an.curve.measured")} />
+        <SeriesSwatch colorIndex={colorIndex} kind="measured" />
+        <span className="text-ink">{t(model.view === "response" ? "meas.curvesResponse" : "room.an.curve.measured")}</span>
+        <span className="ms-auto text-[11px] text-ink-muted">{t("meas.always")}</span>
+      </div>
+      {phaseView &&
+        (
+          [
+            { key: minKey, curve: "min", kind: "minimum", pattern: "meas.dashed" },
+            { key: exKey, curve: "excess", kind: "excess", pattern: "meas.dotted" },
+          ] as const
+        ).map((c) => (
+          <label key={c.curve} className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={m[c.key]}
+              onChange={(e) => m.setPref(c.key, e.target.checked)}
+              data-testid={`room-an-curve-${c.curve}`}
+            />
+            <SeriesSwatch colorIndex={colorIndex} kind={c.kind} />
+            <span className="text-ink">{t(`room.an.curve.${c.curve}`)}</span>
+            <span className="ms-auto text-[11px] text-ink-muted">{t(c.pattern)}</span>
+          </label>
+        ))}
+      {model.view === "response" && <p className="m-0 text-[11px] text-ink-muted">{t("meas.curvesResponseHint")}</p>}
+    </div>
+  );
+}
+
+/** A ritkán állított nézetbeállítások; `null`, ha a nézetnek nincs ilyenje. */
+function viewSettings(model: MeasureModel, t: T): { summary: string; body: ReactNode } | null {
+  const { view, params } = model;
+  if (view === "phase" || view === "group_delay")
+    return {
+      summary: params.windowMs === 0 ? t("room.an.window.full") : t("meas.windowMs", { ms: params.windowMs }),
+      body: <WindowSelect t={t} />,
+    };
+  if (view === "fdw") return { summary: t("meas.cycles", { n: params.cycles }), body: <CyclesSelect t={t} /> };
+  return null;
+}
+
+function WindowSelect({ t }: { t: T }) {
+  const windowMs = useMeasureStore((s) => s.windowMs);
+  const setPref = useMeasureStore((s) => s.setPref);
+  return (
+    <label className="flex flex-col gap-1 text-[12px]">
+      <span className="text-ink-muted">{t("room.an.window")}</span>
+      <select
+        className="aq-select w-full"
+        value={windowMs}
+        onChange={(e) => setPref("windowMs", Number(e.target.value))}
+        data-testid="room-an-window"
+      >
+        {PHASE_WINDOWS_MS.map((ms) => (
+          <option key={ms} value={ms}>
+            {ms === 0 ? t("room.an.window.full") : t("room.an.window.ms", { ms })}
+          </option>
+        ))}
+      </select>
+      <span className="text-[11px] text-ink-muted">{t("meas.windowHint")}</span>
+    </label>
+  );
+}
+
+function CyclesSelect({ t }: { t: T }) {
+  const cycles = useMeasureStore((s) => s.cycles);
+  const setPref = useMeasureStore((s) => s.setPref);
+  return (
+    <label className="flex flex-col gap-1 text-[12px]">
+      <span className="text-ink-muted">{t("room.an.cycles")}</span>
+      <select
+        className="aq-select w-full"
+        value={cycles}
+        onChange={(e) => setPref("cycles", Number(e.target.value))}
+        data-testid="room-an-cycles"
+      >
+        {FDW_CYCLES.map((n) => (
+          <option key={n} value={n}>
+            {n}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** Súgó: hogyan olvasd a nézetet (a szabványos nevek csak itt szerepelnek). */
+function MeasureHelp({ model, t }: { model: MeasureModel; t: T }) {
+  const hasPhaseCap = model.caps.includes(ROOM_PHASE_CAP);
+  const lines: string[] = [t(`meas.help.${model.view}`)];
+  if (model.view === "phase" || model.view === "group_delay") lines.push(t("room.an.phaseNote"));
+  if (model.view === "group_delay") lines.push(t("room.an.gdNote"));
+  if (model.view === "acoustics" || model.view === "etc" || model.view === "step" || model.view === "csd")
+    lines.push(t("room.an.hint"));
+  if (hasPhaseCap && model.view === "fdw") lines.push(t("room.an.hintPhase"));
+  lines.push(t("meas.help.cursor"));
+  return (
+    <div className="flex flex-col gap-1.5 text-[11px] text-ink-muted" data-testid="meas-help">
+      {lines.map((l, i) => (
+        <p key={i} className="m-0">
+          {l}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * F3 inspektor (terv 3.4): Mérések (pontlista, csatorna), Görbék, Nézet beállításai (összecsukva, a fejléc mutatja
+ * az értéket), Szobakorrekció (összecsukva, de a Frekvenciamenet nézetben magától nyitva) és Súgó.
+ */
+export function MeasureInspector() {
+  const t = useT();
+  const model = useMeasureModel();
+  const m = useMeasureStore();
+  const applied = useToolsStore((s) => s.room.applied);
+  const hasResult = useToolsStore((s) => s.room.result !== null);
+  const settings = viewSettings(model, t);
+  const eqOpen = m.eqOpen ?? model.view === "response";
+  // Az elemezhető pontok száma: a motor pontlistájának `has_ir` jelzése (pontos adat, nem becslés). A csatornánkénti
+  // IR-szám a motor pontlistájából nem derül ki, ezért nem írjuk ki (F4: vegyes csatornás sorozatnál a régi „K IR” csak becslés volt).
+  const analysable = model.points.filter((p) => p.has_ir).length;
+
+  return (
+    <div className="flex flex-col gap-2" data-testid="meas-inspector">
+      <Section
+        id="points"
+        title={t("meas.pointsTitle")}
+        summary={model.points.length > 0 ? t("meas.pointsSummary", { n: model.points.length, k: analysable }) : undefined}
+        open
+      >
+        <PointList model={model} t={t} />
+      </Section>
+
+      <Section id="curves" title={t("meas.curvesTitle")} open>
+        <Curves model={model} t={t} />
+      </Section>
+
+      {settings && (
+        <Section
+          id="settings"
+          title={t("meas.settingsTitle")}
+          summary={settings.summary}
+          open={m.settingsOpen}
+          onToggle={() => m.setSettingsOpen(!m.settingsOpen)}
+        >
+          {settings.body}
+        </Section>
+      )}
+
+      <Section
+        id="eq"
+        title={t("meas.eqTitle")}
+        summary={!hasResult ? undefined : applied ? t("meas.eqApplied") : t("meas.eqNotApplied")}
+        open={eqOpen}
+        onToggle={() => m.setEqOpen(!eqOpen)}
+      >
+        <CorrectionPanel t={t} />
+      </Section>
+
+      <Section id="help" title={t("meas.helpTitle")} open={m.helpOpen} onToggle={() => m.setHelpOpen(!m.helpOpen)}>
+        <MeasureHelp model={model} t={t} />
+      </Section>
+    </div>
+  );
+}

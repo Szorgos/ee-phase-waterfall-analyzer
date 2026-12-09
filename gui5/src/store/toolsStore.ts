@@ -9,7 +9,12 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import type { SharedMicCalResult } from "@/utils/sharedScripts";
+import { analysisKey, isPhaseKind, type AnalysisOptions, type RoomAnalysisEntry } from "@/dsp/roomAnalysis";
 import type {
+  AnalysisBands,
+  AnalysisKind,
+  MeasurementIrVariant,
+  AnalysisResultMessage,
   AudioDevicesMessage,
   AudioInputDeviceInfo,
   AutoProfileConfig,
@@ -19,7 +24,10 @@ import type {
   EqBandPayload,
   IrStoredMessage,
   MeasurementErrorMessage,
+  MeasurementIrChannel,
+  MeasurementIrSavedMessage,
   MeasurementPointSummary,
+  MeasurementResponseMessage,
   MeasurementPointsUpdatedMessage,
   MeasurementProgressMessage,
   MeasurementResultMessage,
@@ -28,6 +36,15 @@ import type {
 } from "@/ws/protocol";
 import { setNativeKeepAwake } from "@/ws/nativeBridge";
 import { sendEngineMessage } from "@/ws/session";
+import { encodeFloatWav, parseAeirFrame } from "@/dsp/irBinary";
+import { triggerTextDownload } from "@/dsp/presets";
+import {
+  buildResponseText,
+  measExportStem,
+  measIrKey,
+  parseMeasIrTag,
+  triggerBinaryDownload,
+} from "@/dsp/roomIrExport";
 
 const STORAGE_AUTO_PROFILE = "aq_auto_profile_cfg";
 const STORAGE_MIC_CAL_PREFIX = "aq_mic_cal_";
@@ -51,7 +68,8 @@ export interface RoomPreApplySnapshot {
 }
 
 export interface RoomCorrectionState {
-  step: 1 | 2 | 3 | 4 | 5;
+  /** F3: az „Új mérés” dialógus lépése (mikrofon → hangszint → mérés) */
+  step: 1 | 2 | 3;
   devicesAvailable: boolean;
   inputs: AudioInputDeviceInfo[];
   selectedMicId: string;
@@ -75,8 +93,13 @@ export interface RoomCorrectionState {
   points: MeasurementPointSummary[];
   measureError: string | null;
 
-  // 4. lépés: Eredmény & finomhangolás (F-066)
+  /** F3: a 3. lépés végén a felvett pont (a „Kész” sorhoz); új mérésnél, lépésváltáskor törlődik */
+  measureDone: { pointId: number; no: number; snr: number } | null;
+
+  // Eredmény & finomhangolás (F-066; F3 óta a Mérés nézet inspektorában)
   result: MeasurementResultMessage | null;
+  /** F3: mikor érkezett az eredmény (a „frissítve hh:mm” felirathoz) */
+  resultAt: number | null;
   eqMode: RoomEqMode;
   target: RoomTargetModel;
   bassDb: number;
@@ -90,7 +113,28 @@ export interface RoomCorrectionState {
   appliedPreampDb: number | null;
   abOriginal: boolean;
   preApplySnapshot: RoomPreApplySnapshot | null;
+
+  // R0: a mért impulzusválasz (IR) megtartása, mentése, exportja
+  /** „Zengés” mód: hosszabb mérőjel (8 s) és lecsengés (4 s) */
+  reverbMode: boolean;
+  /** Folyamatban lévő IR-művelet: `<pont>:<csatorna>:<save|load|txt|wav>` */
+  irBusy: string | null;
+  /** Az utolsó IR-művelet hibája (a motor kódja) */
+  irError: { key: string; code: string } | null;
+  /** Elmentett IR-ek: `<pont>:<csatorna>` → a profil neve */
+  irSaved: Record<string, string>;
+  /** Az utolsó mérésnél ennek a pontnak az IR-je törlődött (legfeljebb 10 pont IR-je marad) */
+  irDroppedPointId: number | null;
+
+  // R1: elemzések a megtartott IR-ből (`<pont>:<csatorna>:<fajta>` → állapot és eredmény)
+  analysis: Record<string, RoomAnalysisEntry>;
 }
+
+/** „Zengés” mód paraméterei: hosszabb sweep a jobb jel-zaj viszonyért, és 4 s lecsengés (a motor felső határa). */
+export const ROOM_REVERB_SWEEP_SEC = 8;
+export const ROOM_REVERB_TAIL_SEC = 4;
+
+export type RoomIrOp = "save" | "load" | "txt" | "wav";
 
 export interface BurnInState {
   running: boolean;
@@ -222,8 +266,10 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   pointCount: 0,
   points: [],
   measureError: null,
+  measureDone: null,
 
   result: null,
+  resultAt: null,
   eqMode: "split",
   target: "room_balanced",
   bassDb: 4.0,
@@ -236,7 +282,77 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   appliedPreampDb: null,
   abOriginal: false,
   preApplySnapshot: null,
+
+  reverbMode: false,
+  irBusy: null,
+  irError: null,
+  irSaved: {},
+  irDroppedPointId: null,
+  analysis: {},
 };
+
+/** R1: a kérés azonosítója (`req`) → az elemzés kulcsa; a válasz és a hiba ezzel párosul. */
+const analysisReqs = new Map<string, string>();
+const analysisTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let analysisSeq = 0;
+/** A motor legfeljebb 8 kérést sorol; a lassú (Pi) gépen a harmadoktáv több másodperc is lehet. */
+const ANALYSIS_TIMEOUT_MS = 60000;
+
+function forgetAnalysisReq(req: string): void {
+  analysisReqs.delete(req);
+  const t = analysisTimers.get(req);
+  if (t) clearTimeout(t);
+  analysisTimers.delete(req);
+}
+
+function dropAllAnalysisReqs(): void {
+  for (const req of [...analysisReqs.keys()]) forgetAnalysisReq(req);
+}
+
+/**
+ * F3: függő pontlista-lekérés (mező nélküli `measurement_recompute`). Amíg függ, a motor „analysis” lépésű hibája
+ * (`NO_POINTS`, `BUSY`, `NOT_IMPLEMENTED`) nem mérési hiba, hanem azt jelenti, hogy most nincs mit megmutatni.
+ */
+let syncPending = false;
+let syncTimer: ReturnType<typeof setTimeout> | null = null;
+const SYNC_TIMEOUT_MS = 10000;
+
+function endSync(): void {
+  syncPending = false;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = null;
+}
+
+/** Mentés után azonnal a konvolverbe töltendő IR-ek (`<pont>:<csatorna>`) */
+const pendingIrLoad = new Set<string>();
+/** A mentéskor kért (lefordított) profilnév */
+const pendingIrName = new Map<string, string>();
+/** A letöltésre kért IR-ek: csak a kért keretet mentjük fájlba */
+const pendingIrWav = new Set<string>();
+let irBusyTimer: ReturnType<typeof setTimeout> | null = null;
+/** Ha a motor nem válaszol, ennyi idő után a gomb újra használható. */
+const IR_BUSY_TIMEOUT_MS = 20000;
+
+type RoomSetter = (fn: (prev: { room: RoomCorrectionState }) => { room: RoomCorrectionState }) => void;
+
+/**
+ * IR-profil betöltése a konvolverbe. A konvolvert az `ir_select` ELŐTT kapcsoljuk be: a motor az `ir_select` után
+ * mindenkinek állapotot küld, és ha abban a konvolver még ki van kapcsolva, az felülírná a felület bekapcsolt
+ * állapotát (a motorban közben bekapcsol, a felület mégis kikapcsoltat mutatna).
+ */
+function loadIrProfileIntoConvolver(profile: string): void {
+  const dsp = useDspStore.getState();
+  if (!dsp.modules.convolver) dsp.setModuleEnabled("convolver", true);
+  dsp.selectPreset(profile);
+}
+
+function endIrBusy(set: RoomSetter): void {
+  if (irBusyTimer) {
+    clearTimeout(irBusyTimer);
+    irBusyTimer = null;
+  }
+  set((prev) => ({ room: { ...prev.room, irBusy: null } }));
+}
 
 export interface ToolsState {
   // Automatikus profilváltó (F-069)
@@ -250,13 +366,21 @@ export interface ToolsState {
 
   // Bejövő üzenetek feldolgozása
   ingestServerMessage: (msg: ServerMessage) => void;
+  /** Motor → felület bináris keret (R0: a mért IR `AEIR` kerete) */
+  ingestBinary: (data: ArrayBuffer) => void;
 
   // Automatikus profilváltó akciók
   saveAutoProfileConfig: (cfg: AutoProfileConfig) => void;
   syncAutoProfileToEngine: () => void;
 
   // Szobakorrekció akciók
-  setRoomStep: (step: 1 | 2 | 3 | 4 | 5) => void;
+  setRoomStep: (step: 1 | 2 | 3) => void;
+  /**
+   * F3: a motor által megőrzött pontok és eredmény lekérése (új ablak, újracsatlakozás). A meglévő, mező nélküli
+   * `measurement_recompute`: a motor a legutóbbi beállításával számol újra, és a `measurement_result`-ot küldi a
+   * pontlistával; ha nincs pont, `measurement_error` `NO_POINTS` jön, amit a felület csendben elnyel.
+   */
+  syncMeasurementPoints: () => void;
   selectRoomMic: (micId: string) => void;
   setRoomChannel: (ch: RoomChannel) => void;
   setRoomCal: (cal: StoredMicCalibration | null, error?: string | null) => void;
@@ -266,6 +390,8 @@ export interface ToolsState {
   startMeasurement: () => void;
   stopMeasurement: () => void;
   prepareNextPoint: () => void;
+  /** F3: a következő mérés a meglévő pontokhoz adódik (`true`) vagy új sorozatot kezd (`false`). */
+  setRoomAppend: (append: boolean) => void;
   deleteMeasurementPoint: (pointId: number) => void;
   clearMeasurementPoints: () => void;
   setRoomEqMode: (mode: RoomEqMode) => void;
@@ -278,6 +404,33 @@ export interface ToolsState {
   applyRoomCorrection: (preampDb: number) => void;
   toggleRoomAbCompare: () => void;
   undoRoomCorrection: () => void;
+  // R0
+  setRoomReverbMode: (on: boolean) => void;
+  /** IR-művelet egy pont egy csatornáján: mentés a konvolver-tárba, betöltés a konvolverbe, szöveg- vagy WAV-export */
+  /** R3a: `variant: "min_phase"` – a minimálfázisú változat (csak mentés, betöltés, WAV; caps „room_phase”) */
+  runMeasurementIrOp: (
+    pointId: number,
+    channel: MeasurementIrChannel,
+    op: RoomIrOp,
+    pointNo?: number,
+    variant?: MeasurementIrVariant
+  ) => void;
+  /**
+   * R1: elemzés kérése a pont megtartott IR-jéből (`analysis_request`); az eredmény a `room.analysis`-ba kerül.
+   * R3a: `opts.windowMs` (fázisfajták) és `opts.cycles` (fdw).
+   */
+  requestRoomAnalysis: (
+    pointId: number,
+    channel: MeasurementIrChannel,
+    kind: AnalysisKind,
+    bands?: AnalysisBands,
+    opts?: AnalysisOptions
+  ) => void;
+  /**
+   * F3: a megadott kulcsú, hibás elemzések törlése, hogy az automatikus elemzés sorban újrakérje őket („Újra”).
+   * Függő vagy kész bejegyzéshez nem nyúl.
+   */
+  forgetFailedAnalyses: (keys: readonly string[]) => void;
 
   // Burn-in akciók
   setBurnInDuration: (min: number) => void;
@@ -446,6 +599,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
     if (msg.type === "measurement_result") {
       const m = msg as MeasurementResultMessage;
+      endSync();
       set((prev) => {
         const calFile = prev.room.cal?.fileName ?? m.cal_file ?? null;
         const enriched: MeasurementResultMessage = { ...m, cal_file: calFile };
@@ -453,18 +607,31 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           m.channel === "both" &&
           Array.isArray(m.bands_left) &&
           Array.isArray(m.bands_right);
+        const points = Array.isArray(m.points) ? m.points : [];
+        const last = points[points.length - 1];
         return {
           room: {
             ...prev.room,
             sweepRunning: false,
-            sweepProgress: 1,
+            sweepProgress: m.recomputed ? prev.room.sweepProgress : 1,
             appendNextPoint: false,
             measureError: null,
             pointCount: m.point_count ?? m.points?.length ?? 1,
-            points: Array.isArray(m.points) ? m.points : [],
+            points,
             result: enriched,
+            resultAt: Date.now(),
             eqMode: hasSplit ? prev.room.eqMode : "common",
-            step: m.recomputed ? prev.room.step : 4,
+            // F3: a dialógus a 3. lépésen marad, és a „Kész” sor a most felvett pontot mutatja
+            measureDone:
+              !m.recomputed && last
+                ? { pointId: last.id, no: points.length, snr: last.snr_db }
+                : prev.room.measureDone,
+            irDroppedPointId:
+              typeof m.ir_dropped_point_id === "number" && m.ir_dropped_point_id > 0
+                ? m.ir_dropped_point_id
+                : m.recomputed
+                  ? prev.room.irDroppedPointId
+                  : null,
           },
         };
       });
@@ -473,14 +640,26 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
     if (msg.type === "measurement_points_updated") {
       const m = msg as MeasurementPointsUpdatedMessage;
-      set((prev) => ({
-        room: {
-          ...prev.room,
-          pointCount: m.point_count ?? 0,
-          points: Array.isArray(m.points) ? m.points : [],
-          result: (m.point_count ?? 0) === 0 ? null : prev.room.result,
-        },
-      }));
+      set((prev) => {
+        const points = Array.isArray(m.points) ? m.points : [];
+        // A törölt pontok elemzései eltűnnek (a megmaradó pontoké érvényes).
+        const ids = new Set(points.map((p) => p.id));
+        const analysis: Record<string, RoomAnalysisEntry> = {};
+        for (const [k, e] of Object.entries(prev.room.analysis)) {
+          if (ids.has(Number(k.split(":")[0]))) analysis[k] = e;
+          else forgetAnalysisReq(e.req);
+        }
+        return {
+          room: {
+            ...prev.room,
+            pointCount: m.point_count ?? 0,
+            points,
+            result: (m.point_count ?? 0) === 0 ? null : prev.room.result,
+            measureDone: (m.point_count ?? 0) === 0 ? null : prev.room.measureDone,
+            analysis,
+          },
+        };
+      });
       return;
     }
 
@@ -495,8 +674,122 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       return;
     }
 
+    if (msg.type === "measurement_ir_saved") {
+      const m = msg as MeasurementIrSavedMessage;
+      const variant = m.variant === "min_phase" ? m.variant : undefined;
+      const key = measIrKey(m.point_id, m.channel, variant);
+      const name = pendingIrName.get(key) ?? `aqmeas-${m.point_id}-${m.channel}${variant ? "-minphase" : ""}`;
+      pendingIrName.delete(key);
+      const profile = useDspStore.getState().registerIrProfile({
+        id: m.id,
+        name,
+        sr: m.sr,
+        ch: 1,
+        frames: m.frames,
+      });
+      const load = pendingIrLoad.delete(key);
+      if (load) loadIrProfileIntoConvolver(profile);
+      endIrBusy(set);
+      set((prev) => ({
+        room: { ...prev.room, irError: null, irSaved: { ...prev.room.irSaved, [key]: profile } },
+      }));
+      const lang = useAppStore.getState().lang;
+      useSystemStore
+        .getState()
+        .showToast(translate(lang, load ? "room.ir.loadedToast" : "room.ir.savedToast", { name: profile }), "ok");
+      return;
+    }
+
+    if (msg.type === "measurement_response") {
+      const m = msg as MeasurementResponseMessage;
+      endIrBusy(set);
+      const lang = useAppStore.getState().lang;
+      const header = [
+        translate(lang, "room.ir.txtHeader", {
+          point: m.point_id,
+          channel: translate(lang, `room.ir.ch.${m.channel}`),
+        }),
+        `Delay ${Number(m.delay_ms).toFixed(3)} ms, SR ${m.sr} Hz`,
+        "Freq(Hz) SPL(dB) Phase(degrees)",
+      ];
+      triggerTextDownload(`${measExportStem(m.point_id, m.channel)}.txt`, buildResponseText(m, header));
+      return;
+    }
+
+    if (msg.type === "analysis_result") {
+      const m = msg as AnalysisResultMessage;
+      const key = m.req ? analysisReqs.get(m.req) : undefined;
+      if (!key) return; // nem ennek a felületnek a kérése (vagy már elvetettük)
+      forgetAnalysisReq(m.req!);
+      set((prev) => ({
+        room: {
+          ...prev.room,
+          analysis: {
+            ...prev.room.analysis,
+            [key]: { req: m.req!, status: "ok", result: m, error: null, at: Date.now() },
+          },
+        },
+      }));
+      return;
+    }
+
+    if (
+      msg.type === "measurement_error" &&
+      String((msg as MeasurementErrorMessage).step_id ?? "").startsWith("analysis_")
+    ) {
+      // Az elemzés hibája nem a mérés hibája: a mérés eredménye megmarad, a hiba az elemzés mellett jelenik meg.
+      const m = msg as MeasurementErrorMessage;
+      const code = m.error || "ERROR";
+      if (m.req) {
+        const key = analysisReqs.get(m.req);
+        if (!key) return;
+        forgetAnalysisReq(m.req);
+        set((prev) => ({
+          room: {
+            ...prev.room,
+            analysis: { ...prev.room.analysis, [key]: { req: m.req!, status: "error", result: null, error: code } },
+          },
+        }));
+        return;
+      }
+      // A motor `req` nélkül is küldhet hibát (pl. jogosultság): ilyenkor a pont/csatorna/fajta egyező, függő kérései kapják.
+      const prefix = `${Number(m.point_id) || 0}:${m.channel ?? ""}:${m.kind ?? ""}`;
+      set((prev) => {
+        const next = { ...prev.room.analysis };
+        for (const [k, e] of Object.entries(next)) {
+          if (e.status === "pending" && k.startsWith(prefix)) {
+            forgetAnalysisReq(e.req);
+            next[k] = { req: e.req, status: "error", result: null, error: code };
+          }
+        }
+        return { room: { ...prev.room, analysis: next } };
+      });
+      return;
+    }
+
+    if (msg.type === "measurement_error" && String((msg as MeasurementErrorMessage).step_id ?? "").startsWith("ir_")) {
+      // Az IR-műveletek hibája nem a mérés hibája: a mérés eredménye megmarad, csak a gomb mellett jelenik meg.
+      const m = msg as MeasurementErrorMessage;
+      const key = measIrKey(
+        Number(m.point_id) || 0,
+        (m.channel ?? "mono") as MeasurementIrChannel,
+        m.variant === "min_phase" ? "min_phase" : undefined
+      );
+      pendingIrLoad.delete(key);
+      pendingIrName.delete(key);
+      pendingIrWav.delete(key);
+      endIrBusy(set);
+      set((prev) => ({ room: { ...prev.room, irError: { key, code: m.error || "ERROR" } } }));
+      return;
+    }
+
     if (msg.type === "measurement_error") {
       const m = msg as MeasurementErrorMessage;
+      if (syncPending && m.step_id === "analysis") {
+        // F3: a csatlakozáskori pontlista-lekérés válasza („nincs pont” / foglalt): nem mérési hiba.
+        endSync();
+        return;
+      }
       set((prev) => ({
         room: {
           ...prev.room,
@@ -536,8 +829,16 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         ...prev.room,
         step,
         levelCheckRunning: step === 2 ? prev.room.levelCheckRunning : false,
+        measureDone: null,
       },
     }));
+  },
+
+  syncMeasurementPoints: () => {
+    endSync();
+    syncPending = true;
+    syncTimer = setTimeout(endSync, SYNC_TIMEOUT_MS);
+    sendEngineMessage({ type: "measurement_recompute" });
   },
 
   // F-063: Mikrofonváltáskor a kalibrációs fájl NEM veszhet el!
@@ -601,7 +902,10 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       type: "start_measurement",
       channel: r.channel,
       level_db: r.levelDb,
-      duration: 3.0,
+      duration: r.reverbMode ? ROOM_REVERB_SWEEP_SEC : 3.0,
+      // R0: az IR megtartása mindig (a motor legfeljebb 10 pontét őrzi); a lecsengés csak „zengés” módban hosszabb
+      keep_ir: true,
+      ...(r.reverbMode ? { tail_sec: ROOM_REVERB_TAIL_SEC } : {}),
       target: r.target,
       target_bass_db: r.bassDb,
       target_treble_db: r.trebleDb,
@@ -613,8 +917,17 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         ? { cal_points: r.cal.parsed.points.map((p) => ({ freq: p.freq, db: p.db })) }
         : {}),
     };
+    // Új (nem hozzáfűzött) mérésnél a pontok és az IR-ek újak: a korábbi elemzések már nem igazak.
+    if (!r.appendNextPoint) dropAllAnalysisReqs();
     set((prev) => ({
-      room: { ...prev.room, sweepRunning: true, sweepProgress: 0, measureError: null },
+      room: {
+        ...prev.room,
+        sweepRunning: true,
+        sweepProgress: 0,
+        measureError: null,
+        measureDone: null,
+        analysis: prev.room.appendNextPoint ? prev.room.analysis : {},
+      },
     }));
     sendEngineMessage(msg);
   },
@@ -628,8 +941,12 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
   prepareNextPoint: () => {
     set((prev) => ({
-      room: { ...prev.room, appendNextPoint: true, step: 3, measureError: null },
+      room: { ...prev.room, appendNextPoint: true, step: 3, measureError: null, measureDone: null, sweepProgress: 0 },
     }));
+  },
+
+  setRoomAppend: (append) => {
+    set((prev) => ({ room: { ...prev.room, appendNextPoint: append } }));
   },
 
   deleteMeasurementPoint: (pointId) => {
@@ -647,9 +964,152 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
   clearMeasurementPoints: () => {
     sendEngineMessage({ type: "measurement_clear_points" });
+    dropAllAnalysisReqs();
     set((prev) => ({
-      room: { ...prev.room, pointCount: 0, points: [], result: null, appendNextPoint: false },
+      room: {
+        ...prev.room,
+        pointCount: 0,
+        points: [],
+        result: null,
+        resultAt: null,
+        measureDone: null,
+        appendNextPoint: false,
+        irSaved: {},
+        irError: null,
+        irDroppedPointId: null,
+        analysis: {},
+      },
     }));
+  },
+
+  forgetFailedAnalyses: (keys) => {
+    set((prev) => {
+      const next = { ...prev.room.analysis };
+      let changed = false;
+      for (const k of keys) {
+        if (next[k]?.status === "error") {
+          delete next[k];
+          changed = true;
+        }
+      }
+      return changed ? { room: { ...prev.room, analysis: next } } : prev;
+    });
+  },
+
+  requestRoomAnalysis: (pointId, channel, kind, bands = "octave", opts = {}) => {
+    const key = analysisKey(pointId, channel, kind, bands, opts);
+    const cur = get().room.analysis[key];
+    if (cur?.status === "pending") return;
+    const req = `a${++analysisSeq}`;
+    const sent = sendEngineMessage({
+      type: "analysis_request",
+      point_id: pointId,
+      channel,
+      kind,
+      req,
+      ...(kind === "acoustics" ? { bands } : {}),
+      ...(isPhaseKind(kind) && (opts.windowMs ?? 0) > 0 ? { window_ms: opts.windowMs } : {}),
+      ...(kind === "fdw" && opts.cycles !== undefined ? { cycles: opts.cycles } : {}),
+    });
+    if (!sent) {
+      set((prev) => ({
+        room: {
+          ...prev.room,
+          analysis: { ...prev.room.analysis, [key]: { req, status: "error", result: null, error: "NOT_SENT" } },
+        },
+      }));
+      return;
+    }
+    analysisReqs.set(req, key);
+    analysisTimers.set(
+      req,
+      setTimeout(() => {
+        if (!analysisReqs.has(req)) return;
+        forgetAnalysisReq(req);
+        set((prev) => ({
+          room: {
+            ...prev.room,
+            analysis: { ...prev.room.analysis, [key]: { req, status: "error", result: null, error: "TIMEOUT" } },
+          },
+        }));
+      }, ANALYSIS_TIMEOUT_MS)
+    );
+    // A korábbi eredményt a számolás alatt is megtartjuk (a felület jelzi, hogy új készül).
+    set((prev) => ({
+      room: {
+        ...prev.room,
+        analysis: {
+          ...prev.room.analysis,
+          [key]: { req, status: "pending", result: cur?.result ?? null, error: null, at: cur?.at },
+        },
+      },
+    }));
+  },
+
+  setRoomReverbMode: (on) => {
+    set((prev) => ({ room: { ...prev.room, reverbMode: on } }));
+  },
+
+  runMeasurementIrOp: (pointId, channel, op, pointNo, variant) => {
+    const r = get().room;
+    if (r.irBusy) return;
+    // A minimálfázisú változatnak nincs szövegexportja (a motor a measurement_response_get-re nem fogad változatot)
+    if (variant && op === "txt") return;
+    const key = measIrKey(pointId, channel, variant);
+    // Már elmentett IR betöltése: nincs új mentés, csak a profil kiválasztása (az ir_select-et a profil küldi).
+    if (op === "load" && r.irSaved[key]) {
+      loadIrProfileIntoConvolver(r.irSaved[key]);
+      const lang = useAppStore.getState().lang;
+      useSystemStore
+        .getState()
+        .showToast(translate(lang, "room.ir.loadedToast", { name: r.irSaved[key] }), "ok");
+      return;
+    }
+    set((prev) => ({ room: { ...prev.room, irBusy: `${key}:${op}`, irError: null } }));
+    if (irBusyTimer) clearTimeout(irBusyTimer);
+    irBusyTimer = setTimeout(() => {
+      irBusyTimer = null;
+      pendingIrLoad.delete(key);
+      pendingIrName.delete(key);
+      pendingIrWav.delete(key);
+      set((prev) => ({ room: { ...prev.room, irBusy: null, irError: { key, code: "TIMEOUT" } } }));
+      // A minimálfázisú változatot a motor az elemző sorban számolja (lassú gépen több másodperc is lehet)
+    }, variant ? ANALYSIS_TIMEOUT_MS : IR_BUSY_TIMEOUT_MS);
+
+    if (op === "save" || op === "load") {
+      const lang = useAppStore.getState().lang;
+      const chLabel = translate(lang, `room.ir.ch.${channel}`);
+      const name = translate(lang, variant ? "room.ir.profileNameMin" : "room.ir.profileName", {
+        point: pointNo ?? pointId,
+        channel: chLabel,
+      });
+      pendingIrName.set(key, name);
+      if (op === "load") pendingIrLoad.add(key);
+      sendEngineMessage({
+        type: "measurement_ir_save",
+        point_id: pointId,
+        channel,
+        name,
+        ...(variant ? { variant } : {}),
+      });
+    } else if (op === "txt") {
+      sendEngineMessage({ type: "measurement_response_get", point_id: pointId, channel });
+    } else {
+      pendingIrWav.add(key);
+      sendEngineMessage({ type: "measurement_ir_get", point_id: pointId, channel, ...(variant ? { variant } : {}) });
+    }
+  },
+
+  ingestBinary: (data) => {
+    const ir = parseAeirFrame(data);
+    if (!ir) return;
+    const tag = parseMeasIrTag(ir.name);
+    if (!tag) return;
+    const key = measIrKey(tag.pointId, tag.channel, tag.variant);
+    // Csak a felület által kért letöltés kerül fájlba (más ügyfél kérése ide nem érkezik, de védekezünk).
+    if (!pendingIrWav.delete(key)) return;
+    endIrBusy(set);
+    triggerBinaryDownload(`${measExportStem(tag.pointId, tag.channel, tag.variant)}.wav`, encodeFloatWav(ir));
   },
 
   setRoomEqMode: (eqMode) => {
@@ -700,7 +1160,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         pointCount: data.point_count ?? data.points?.length ?? 1,
         points: Array.isArray(data.points) ? data.points : [],
         eqMode: eqMode ?? (hasSplit ? "split" : "common"),
-        step: 4,
+        resultAt: Date.now(),
+        measureDone: null,
         measureError: null,
       },
     }));

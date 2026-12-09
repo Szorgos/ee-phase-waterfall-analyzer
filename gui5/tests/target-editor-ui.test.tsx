@@ -284,13 +284,13 @@ describe("célgörbe-szerkesztő az import ablakban", { timeout: 90000 }, () => 
       names.push(this.download);
     });
     await openLibrary();
-    for (const k of ["json", "csv", "rew"]) await click(q(`tgt-export-${k}`));
-    expect(names).toEqual(["Export cél.aqulify-target.json", "Export cél.autoeq.csv", "Export cél.rew-house-curve.txt"]);
+    for (const k of ["json", "csv", "txt"]) await click(q(`tgt-export-${k}`));
+    expect(names).toEqual(["Export cél.aqulify-target.json", "Export cél.autoeq.csv", "Export cél.house-curve.txt"]);
     const texts = await Promise.all(blobs.map((b) => b.text()));
     expect(JSON.parse(texts[0]!)).toMatchObject({ format: "aqulify-target", version: 1, meta: { name: "Export cél", rig: "gras" } });
     expect(texts[1]!.split("\n")[0]).toBe("frequency,raw");
     expect(texts[2]!.split("\n")[0]).toBe("* Export cél");
-    expect(text("tgt-feedback")).toBe("Exportálva: Export cél.rew-house-curve.txt");
+    expect(text("tgt-feedback")).toBe("Exportálva: Export cél.house-curve.txt");
     expect(text("tgt-export-csv")).toBe("AutoEq (.csv)");
   });
 

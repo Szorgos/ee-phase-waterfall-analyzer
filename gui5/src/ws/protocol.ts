@@ -661,6 +661,41 @@ export interface MeasurementPointSummary {
   id: number;
   snr_db: number;
   peak_db: number;
+  /** R0: a pont hosszú IR-je megvan a motorban (csak `keep_ir` mérésnél, legfeljebb 10 pontnál) */
+  has_ir?: boolean;
+}
+
+/** A mért IR csatornája: "both" mérésnél bal és jobb, egycsatornásnál "left" / "right" */
+export type MeasurementIrChannel = "left" | "right" | "mono";
+
+/** R3a: a mért IR változata a mentésnél / letöltésnél (csak `state.caps` „room_phase” esetén küldhető) */
+export type MeasurementIrVariant = "min_phase";
+
+/** R0: a mért IR a motor IR-tárába került (az `ir_select` ezzel az azonosítóval tölti a konvolverbe) */
+export interface MeasurementIrSavedMessage {
+  type: "measurement_ir_saved";
+  point_id: number;
+  channel: MeasurementIrChannel;
+  /** R3a: a minimálfázisú változat mentése (`variant: "min_phase"` kérésre) */
+  variant?: MeasurementIrVariant;
+  id: string;
+  sr: number;
+  frames: number;
+  /** true: bitre ugyanez az IR már a tárban volt (a motor nem írt) */
+  existed: boolean;
+}
+
+/** R0: komplex frekvenciamenet a pont hosszú IR-jéből (1/48 oktáv, 10 Hz – 20 kHz, késés levonva) */
+export interface MeasurementResponseMessage {
+  type: "measurement_response";
+  point_id: number;
+  channel: MeasurementIrChannel;
+  sr: number;
+  delay_ms: number;
+  f: number[];
+  db: number[];
+  ph: number[];
+  ph_unwrap: number[];
 }
 
 export interface MeasurementResultMessage {
@@ -694,6 +729,8 @@ export interface MeasurementResultMessage {
   human_summary_hu?: string;
   human_summary_en?: string;
   cal_file?: string | null;
+  /** R0: ennél a mérésnél ennek a pontnak az IR-je törlődött (legfeljebb 10 pont IR-je marad) */
+  ir_dropped_point_id?: number;
 }
 
 export interface MeasurementPointsUpdatedMessage {
@@ -707,7 +744,149 @@ export interface MeasurementErrorMessage {
   step_id?: string;
   error: string;
   message?: string;
+  /** R0 IR-műveleteknél (step_id: "ir_save" | "ir_get" | "ir_response"), R1 elemzésnél ("analysis_<fajta>") */
+  point_id?: number;
+  channel?: string;
+  /** R1: az elemzés fajtája és a kérés azonosítója (`analysis_request`) */
+  kind?: string;
+  req?: string;
+  /** R3a: a minimálfázisú IR-művelet hibája */
+  variant?: string;
 }
+
+/**
+ * Az elemzés fajtája (`analysis_request.kind`). R1: acoustics, etc, step, csd. R3a (`state.caps` „room_phase”):
+ * phase, group_delay, min_phase, excess, fdw.
+ */
+export type AnalysisKind =
+  | "acoustics"
+  | "etc"
+  | "step"
+  | "csd"
+  | "phase"
+  | "group_delay"
+  | "min_phase"
+  | "excess"
+  | "fdw";
+/** R1: az `acoustics` sávfelbontása */
+export type AnalysisBands = "octave" | "third";
+
+/** R1: egy lecsengési idő (EDT / T20 / T30) a sávban; `s` 60 dB-re vetített másodperc, nem „ok”-nál null */
+export interface AnalysisDecay {
+  status: "ok" | "low_inr" | "no_range" | "no_decay";
+  s: number | null;
+  r: number | null;
+  xi: number | null;
+}
+
+/** R1: egy sáv (vagy a szélessávú) akusztikai mutatói; `fc: null` a szélessávú */
+export interface AnalysisBand {
+  fc: number | null;
+  bw_hz: number | null;
+  edt: AnalysisDecay;
+  t20: AnalysisDecay;
+  t30: AnalysisDecay;
+  curvature_pct: number | null;
+  inr_db: number | null;
+  crosspoint_ms: number | null;
+  c50: number | null;
+  c80: number | null;
+  d50: number | null;
+  ts_ms: number | null;
+  /** B·T < 16: a sávszűrő saját lecsengése torzíthatja az értéket */
+  filter_limited: boolean;
+}
+
+interface AnalysisResultBase {
+  type: "analysis_result";
+  point_id: number;
+  channel: MeasurementIrChannel;
+  req?: string;
+  sr: number;
+}
+
+export interface AnalysisAcousticsResult extends AnalysisResultBase {
+  kind: "acoustics";
+  bands: AnalysisBands;
+  onset_ms: number | null;
+  broadband: AnalysisBand;
+  items: AnalysisBand[];
+}
+
+export interface AnalysisEtcResult extends AnalysisResultBase {
+  kind: "etc";
+  t0_ms: number;
+  dt_ms: number;
+  db: Array<number | null>;
+  peaks: Array<{ t_ms: number; db: number }>;
+}
+
+export interface AnalysisStepResult extends AnalysisResultBase {
+  kind: "step";
+  t0_ms: number;
+  dt_ms: number;
+  v: Array<number | null>;
+}
+
+export interface AnalysisCsdResult extends AnalysisResultBase {
+  kind: "csd";
+  window_ms: number;
+  t_ms: number[];
+  f: number[];
+  /** `[szelet][frekvencia]`, az első szelet maximuma 0 dB, alul −150 dB */
+  db: Array<Array<number | null>>;
+}
+
+/**
+ * R3a: fázis a log-frekvenciás rácson (1/48 oktáv, 10 Hz – 20 kHz), a fő csúcshoz igazítva. `window_ms` 0: a teljes
+ * IR; érvénytelen pontnál null.
+ */
+export interface AnalysisPhaseResult extends AnalysisResultBase {
+  kind: "phase";
+  window_ms: number;
+  f: number[];
+  db: Array<number | null>;
+  ph: Array<number | null>;
+  ph_unwrap: Array<number | null>;
+}
+
+/** R3a: mért csoportkésleltetés (ms, a fő csúcshoz képest) */
+export interface AnalysisGroupDelayResult extends AnalysisResultBase {
+  kind: "group_delay";
+  window_ms: number;
+  f: number[];
+  gd_ms: Array<number | null>;
+}
+
+/** R3a: minimálfázis (a valós kepsztrumból, kibontva) vagy többletfázis (mért − minimál), és a csoportkésleltetésük */
+export interface AnalysisMinExcessResult extends AnalysisResultBase {
+  kind: "min_phase" | "excess";
+  window_ms: number;
+  f: number[];
+  ph: Array<number | null>;
+  gd_ms: Array<number | null>;
+}
+
+/** R3a: frekvenciafüggő ablakozás; `win_ms` az ablak hossza a fő csúcs után (cycles / f, legfeljebb az IR végéig) */
+export interface AnalysisFdwResult extends AnalysisResultBase {
+  kind: "fdw";
+  cycles: number;
+  f: number[];
+  db: Array<number | null>;
+  ph: Array<number | null>;
+  ph_unwrap: Array<number | null>;
+  win_ms: number[];
+}
+
+export type AnalysisResultMessage =
+  | AnalysisAcousticsResult
+  | AnalysisEtcResult
+  | AnalysisStepResult
+  | AnalysisCsdResult
+  | AnalysisPhaseResult
+  | AnalysisGroupDelayResult
+  | AnalysisMinExcessResult
+  | AnalysisFdwResult;
 
 export interface PlayerStatusMessage {
   type: "player" | "player_status" | "now_playing";
@@ -748,6 +927,9 @@ export type ServerMessage =
   | MeasurementResultMessage
   | MeasurementPointsUpdatedMessage
   | MeasurementErrorMessage
+  | MeasurementIrSavedMessage
+  | MeasurementResponseMessage
+  | AnalysisResultMessage
   | PlayerStatusMessage
   | UnknownServerMessage;
 
@@ -937,15 +1119,47 @@ export type ClientMessage =
       append: boolean;
       input_device: string;
       cal_points?: Array<{ freq: number; db: number }>;
+      /** R0: a mérőjel utáni felvétel (1,5–4 s); "zengés" mód: hosszabb */
+      tail_sec?: number;
+      /** R0: a hosszú IR megtartása pontonként */
+      keep_ir?: boolean;
     }
   | { type: "stop_measurement" }
   | {
+      type: "measurement_ir_save";
+      point_id: number;
+      channel: MeasurementIrChannel;
+      name: string;
+      /** R3a (caps „room_phase”): a minimálfázisú változat */
+      variant?: MeasurementIrVariant;
+    }
+  | { type: "measurement_ir_get"; point_id: number; channel: MeasurementIrChannel; variant?: MeasurementIrVariant }
+  | { type: "measurement_response_get"; point_id: number; channel: MeasurementIrChannel }
+  | {
+      /** R1: elemzés a megtartott IR-ből; a válasz `analysis_result` (csak a kérőnek) */
+      type: "analysis_request";
+      point_id: number;
+      channel: MeasurementIrChannel;
+      kind: AnalysisKind;
+      req?: string;
+      bands?: AnalysisBands;
+      ms?: number;
+      /** R3a fázisfajták: 0 / hiányzik = a teljes IR, különben 5..2000 ms-os ablak a fő csúcs után */
+      window_ms?: number;
+      /** R3a fdw: az ablak hossza ciklusban (1..200, alap 15) */
+      cycles?: number;
+    }
+  | {
+      /**
+       * Újraszámolás. F3: mező nélkül is küldhető; ilyenkor a motor a legutóbbi beállítással számol, és a
+       * `measurement_result`-ot (pontlistával) újra elküldi; pont nélkül `measurement_error` `NO_POINTS` jön.
+       */
       type: "measurement_recompute";
-      target: "room_balanced" | "room_warm" | "flat";
-      target_bass_db: number;
-      target_treble_db: number;
-      target_knee_hz: number;
-      smoothing: "var" | 1 | 3 | 6 | 12;
+      target?: "room_balanced" | "room_warm" | "flat";
+      target_bass_db?: number;
+      target_treble_db?: number;
+      target_knee_hz?: number;
+      smoothing?: "var" | 1 | 3 | 6 | 12;
     }
   | {
       type: "measurement_delete_point";

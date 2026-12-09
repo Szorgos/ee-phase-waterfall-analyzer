@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { PanelRight, X } from "lucide-react";
 import type { ShellProps } from "@/shell/types";
 import "./shell.css";
@@ -27,6 +27,22 @@ export function InspektorShell({
   closeLabel,
 }: ShellProps) {
   const hasInspector = Boolean(slots.inspector);
+  const asideRef = useRef<HTMLElement | null>(null);
+  const returnFocusTo = useRef<HTMLElement | null>(null);
+
+  // F4: fiókként (< 1180 px) megnyitva a fókusz a fiók bezárógombjára kerül, bezáráskor vissza oda, ahonnan nyitották
+  // (különben a billentyűzetes felhasználó a rejtett fiók mögött maradna).
+  useEffect(() => {
+    if (!hasInspector) return;
+    const drawer = typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1179px)").matches;
+    if (inspectorOpen && drawer) {
+      returnFocusTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      asideRef.current?.querySelector<HTMLElement>(".e2-inspector-drawer-header button")?.focus();
+    } else if (!inspectorOpen && returnFocusTo.current) {
+      returnFocusTo.current.focus();
+      returnFocusTo.current = null;
+    }
+  }, [inspectorOpen, hasInspector]);
 
   // Alt+1…5 munkaterület-váltás, Space lejátszás/szünet és Escape az inspektor fiók bezárásához (F-019)
   useEffect(() => {
@@ -158,6 +174,7 @@ export function InspektorShell({
               aria-hidden="true"
             />
             <aside
+              ref={asideRef}
               id="e2-inspector-pane"
               className="e2-inspector"
               data-open={inspectorOpen ? "true" : "false"}

@@ -103,6 +103,12 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "measurement_recompute",
   "measurement_delete_point",
   "measurement_clear_points",
+  // R3a: a measurement_ir_save / measurement_ir_get opcionális "variant": "min_phase" mezője (új típus nincs)
+  "measurement_ir_save",
+  "measurement_ir_get",
+  "measurement_response_get",
+  // R3a: új kind-ok (phase, group_delay, min_phase, excess, fdw) és mezők (window_ms, cycles); caps "room_phase"
+  "analysis_request",
   "apply_measurement",
   // 2.6 Lejátszó, Zenetár, Sor, Listák, Rádió és Telefonos átvitel
   "media",

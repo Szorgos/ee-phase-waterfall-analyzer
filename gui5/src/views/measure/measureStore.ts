@@ -1,0 +1,146 @@
+import { create } from "zustand";
+import { FDW_CYCLES, FDW_DEFAULT_CYCLES, PHASE_WINDOWS_MS } from "@/dsp/roomAnalysis";
+import type { AnalysisBands, MeasurementIrChannel } from "@/ws/protocol";
+import { ALL_VIEWS, type MeasureViewId } from "@/views/measure/measureViews";
+
+const STORAGE_KEY = "aqulify_measure_view";
+
+/** Az FDW nézet két grafikonja közül melyik látszik (a fejlécváltó). */
+export type FdwPart = "mag" | "phase";
+
+/**
+ * A Mérés nézet saját beállításai (F3). A nézet és a megjelenítési beállítások a böngésző tárában is megmaradnak
+ * (mint a `layout`); a pontokhoz kötött adatok (láthatóság, kijelölés, átnevezés) csak a munkamenet idejére, mert a
+ * pontazonosítót a motor adja, és újraindítás után más pontot jelölhet.
+ */
+export interface MeasurePrefs {
+  view: MeasureViewId;
+  phaseMin: boolean;
+  phaseExcess: boolean;
+  gdMin: boolean;
+  gdExcess: boolean;
+  unwrap: boolean;
+  windowMs: number;
+  cycles: number;
+  bands: AnalysisBands;
+  fdwPart: FdwPart;
+}
+
+export interface MeasureState extends MeasurePrefs {
+  selectedPointId: number | null;
+  hiddenPoints: Record<number, true>;
+  names: Record<number, string>;
+  /** A választott csatorna (ha a mérésnek több van); `null` = az első elérhető. */
+  channel: MeasurementIrChannel | null;
+  /** Az inspektor összecsukható részei; az EQ `null` = automatikus (a Frekvenciamenet nézetben nyitva). */
+  settingsOpen: boolean;
+  eqOpen: boolean | null;
+  helpOpen: boolean;
+
+  setView: (view: MeasureViewId) => void;
+  setPref: <K extends keyof MeasurePrefs>(key: K, value: MeasurePrefs[K]) => void;
+  selectPoint: (id: number | null) => void;
+  togglePointVisible: (id: number) => void;
+  renamePoint: (id: number, name: string) => void;
+  setChannel: (ch: MeasurementIrChannel) => void;
+  setSettingsOpen: (open: boolean) => void;
+  setEqOpen: (open: boolean) => void;
+  setHelpOpen: (open: boolean) => void;
+}
+
+const DEFAULT_PREFS: MeasurePrefs = {
+  view: "response",
+  phaseMin: true,
+  phaseExcess: false,
+  gdMin: false,
+  gdExcess: false,
+  unwrap: false,
+  windowMs: 0,
+  cycles: FDW_DEFAULT_CYCLES,
+  bands: "octave",
+  fdwPart: "mag",
+};
+
+/** A tárolt beállítások beolvasása; minden mező ellenőrizve, ismeretlen érték helyett az alapérték. */
+export function readMeasurePrefs(): MeasurePrefs {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_PREFS };
+    const o = JSON.parse(raw) as Partial<Record<keyof MeasurePrefs, unknown>>;
+    const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
+    return {
+      view: ALL_VIEWS.includes(o.view as MeasureViewId) ? (o.view as MeasureViewId) : DEFAULT_PREFS.view,
+      phaseMin: bool(o.phaseMin, DEFAULT_PREFS.phaseMin),
+      phaseExcess: bool(o.phaseExcess, DEFAULT_PREFS.phaseExcess),
+      gdMin: bool(o.gdMin, DEFAULT_PREFS.gdMin),
+      gdExcess: bool(o.gdExcess, DEFAULT_PREFS.gdExcess),
+      unwrap: bool(o.unwrap, DEFAULT_PREFS.unwrap),
+      windowMs: PHASE_WINDOWS_MS.includes(o.windowMs as number) ? (o.windowMs as number) : DEFAULT_PREFS.windowMs,
+      cycles: FDW_CYCLES.includes(o.cycles as number) ? (o.cycles as number) : DEFAULT_PREFS.cycles,
+      bands: o.bands === "third" ? "third" : "octave",
+      fdwPart: o.fdwPart === "phase" ? "phase" : "mag",
+    };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+function writePrefs(s: MeasurePrefs): void {
+  const prefs: MeasurePrefs = {
+    view: s.view,
+    phaseMin: s.phaseMin,
+    phaseExcess: s.phaseExcess,
+    gdMin: s.gdMin,
+    gdExcess: s.gdExcess,
+    unwrap: s.unwrap,
+    windowMs: s.windowMs,
+    cycles: s.cycles,
+    bands: s.bands,
+    fdwPart: s.fdwPart,
+  };
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Figyelmen kívül hagyható (privát ablak, tiltott tár)
+  }
+}
+
+export const useMeasureStore = create<MeasureState>((set, get) => ({
+  ...readMeasurePrefs(),
+  selectedPointId: null,
+  hiddenPoints: {},
+  names: {},
+  channel: null,
+  settingsOpen: false,
+  eqOpen: null,
+  helpOpen: false,
+
+  setView: (view) => {
+    set({ view });
+    writePrefs(get());
+  },
+  setPref: (key, value) => {
+    set({ [key]: value } as Partial<MeasureState>);
+    writePrefs(get());
+  },
+  selectPoint: (id) => set({ selectedPointId: id }),
+  togglePointVisible: (id) =>
+    set((prev) => {
+      const next = { ...prev.hiddenPoints };
+      if (next[id]) delete next[id];
+      else next[id] = true;
+      return { hiddenPoints: next };
+    }),
+  renamePoint: (id, name) =>
+    set((prev) => {
+      const next = { ...prev.names };
+      const clean = name.trim().slice(0, 60);
+      if (clean) next[id] = clean;
+      else delete next[id];
+      return { names: next };
+    }),
+  setChannel: (channel) => set({ channel }),
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setEqOpen: (eqOpen) => set({ eqOpen }),
+  setHelpOpen: (helpOpen) => set({ helpOpen }),
+}));

@@ -42,6 +42,19 @@ function readInitialView(): WorkspaceId {
   return "sound";
 }
 
+/** F3: az Eszközök munkaterület oldala: a kártyák vagy a Mérés nézet. */
+export type ToolsPage = "cards" | "measure";
+const STORAGE_TOOLS_PAGE = "aqulify_tools_page";
+
+function readInitialToolsPage(): ToolsPage {
+  try {
+    if (localStorage.getItem(STORAGE_TOOLS_PAGE) === "measure") return "measure";
+  } catch {
+    // Figyelmen kívül hagyható
+  }
+  return "cards";
+}
+
 export interface PlayerSummary {
   available: boolean;
   app: string;
@@ -81,6 +94,8 @@ export interface AppState {
 
   // UI beállítások és navigáció
   activeView: WorkspaceId;
+  /** F3: az Eszközök munkaterületen belüli oldal */
+  toolsPage: ToolsPage;
   layoutId: "inspektor";
   themePref: ThemePreference;
   resolvedTheme: ConcreteThemeId;
@@ -92,6 +107,7 @@ export interface AppState {
   setConnectionPhase: (phase: ConnectionPhase, port: number | null) => void;
   ingestServerMessage: (msg: ServerMessage) => void;
   setActiveView: (view: WorkspaceId) => void;
+  setToolsPage: (page: ToolsPage) => void;
   setThemePref: (pref: ThemePreference) => void;
   refreshSystemTheme: () => void;
   setButtonStyle: (style: ButtonStyle) => void;
@@ -142,6 +158,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   occluded: false,
 
   activeView: readInitialView(),
+  toolsPage: readInitialToolsPage(),
   layoutId: "inspektor",
   themePref: initialThemePref,
   resolvedTheme: initialResolvedTheme,
@@ -293,6 +310,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Figyelmen kívül hagyható
     }
     set({ activeView: view, inspectorOpen: false });
+  },
+
+  setToolsPage: (page) => {
+    try {
+      localStorage.setItem(STORAGE_TOOLS_PAGE, page);
+    } catch {
+      // Figyelmen kívül hagyható
+    }
+    set({ toolsPage: page, inspectorOpen: false });
   },
 
   setThemePref: (pref) => {

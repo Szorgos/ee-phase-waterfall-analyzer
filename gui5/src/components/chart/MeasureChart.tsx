@@ -1,0 +1,657 @@
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent } from "react";
+import { AlertTriangle, Loader2, RotateCcw } from "lucide-react";
+import { translate } from "@/i18n";
+import { triggerTextDownload } from "@/dsp/presets";
+import { useAppStore } from "@/store/appStore";
+import { SERIES_CAP, SERIES_COUNT, SERIES_DASH, SERIES_WIDTH } from "@/theme/chartSeries";
+import { ChartLegend, type LegendItem } from "@/components/chart/ChartLegend";
+import { hiddenKey, useChartPrefs } from "@/components/chart/chartPrefs";
+import {
+  buildExportText,
+  buildTable,
+  defaultCursor,
+  formatValue,
+  formatX,
+  freqTickLabel,
+  freqTicks,
+  niceTicks,
+  stepCursor,
+  tickLabel,
+  valueAt,
+  xDomain,
+  type ChartSeries,
+  type XAxisSpec,
+  type YAxisSpec,
+} from "@/components/chart/chartModel";
+
+/** A témából (CSS-tokenek) olvasott rajzszínek; témaváltáskor újraolvasva. Beégetett szín nincs (R20). */
+export interface ChartColors {
+  bg: string;
+  grid: string;
+  text: string;
+  strong: string;
+  mark: string;
+  series: string[];
+}
+
+function readColors(): ChartColors {
+  const s = getComputedStyle(document.documentElement);
+  const v = (name: string, fb: string) => s.getPropertyValue(name).trim() || fb;
+  const text = v("--ink-subtle", "gray");
+  return {
+    bg: v("--surface-0", "transparent"),
+    grid: v("--border", text),
+    text,
+    strong: v("--ink", text),
+    mark: v("--warn-text", text),
+    series: Array.from({ length: SERIES_COUNT }, (_, i) => v(`--series-${i + 1}`, text)),
+  };
+}
+
+/** A rajzolt terület leképezése; a kurzorréteg ebből rajzol, így nem kell az egész grafikont újrarajzolni. */
+export interface ChartLayout {
+  plot: { l: number; t: number; w: number; h: number };
+  xOf: (x: number) => number;
+  invX: (px: number) => number;
+  /** A görbe pontja a vásznon (képpont), vagy `null`, ha nem rajzolható. */
+  point: (s: ChartSeries, x: number, v: number) => [number, number] | null;
+}
+
+/** Saját rajzoló (pl. vízesés): ugyanazt a keretet, kurzort, jelmagyarázatot és állapotokat kapja. */
+export type ChartPainter = (
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  colors: ChartColors,
+  visible: ChartSeries[],
+  domain: [number, number]
+) => ChartLayout | null;
+
+export type ChartState =
+  | { kind: "ready" }
+  | { kind: "loading" }
+  | { kind: "empty"; text: string; action?: { label: string; onClick: () => void; testId?: string } }
+  | { kind: "error"; text: string; onRetry?: () => void; testId?: string }
+  | { kind: "blocked"; text: string };
+
+export const PAD = { l: 50, r: 12, t: 10, b: 32 } as const;
+
+/** A rajzolás közös része: tengelycím (a grafikonon belül, R20). */
+export function drawAxisTitles(ctx: CanvasRenderingContext2D, c: ChartColors, w: number, h: number, x: string, y: string) {
+  ctx.save();
+  ctx.fillStyle = c.text;
+  ctx.font = "11px Inter, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText(x, PAD.l + (w - PAD.l - PAD.r) / 2, h - 4);
+  ctx.translate(11, PAD.t + (h - PAD.t - PAD.b) / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textBaseline = "middle";
+  ctx.fillText(y, 0, 0);
+  ctx.restore();
+}
+
+/** A görbe vonalstílusa: szín a pontból, minta, vastagság és vonalvég a fajtából. */
+export function applyStroke(ctx: CanvasRenderingContext2D, c: ChartColors, s: ChartSeries) {
+  ctx.strokeStyle = c.series[((s.colorIndex % SERIES_COUNT) + SERIES_COUNT) % SERIES_COUNT]!;
+  ctx.lineWidth = SERIES_WIDTH[s.kind];
+  ctx.lineCap = SERIES_CAP[s.kind];
+  ctx.setLineDash([...SERIES_DASH[s.kind]]);
+  ctx.globalAlpha = s.alpha ?? 1;
+}
+
+/** Az alap XY-rajzoló: rács 1-2-5 (frekvencián 10-20-50), tengelycímek, görbék, jelölők. */
+function xyPainter(
+  xAxis: XAxisSpec,
+  yAxis: YAxisSpec,
+  markers: ReadonlyArray<{ x: number; y: number }> | undefined,
+  shadeBelow: number | undefined
+): ChartPainter {
+  return (ctx, w, h, c, visible, domain) => {
+    const [x0, x1] = domain;
+    const plot = { l: PAD.l, t: PAD.t, w: w - PAD.l - PAD.r, h: h - PAD.t - PAD.b };
+    const log = xAxis.kind === "logFreq";
+    const px = (x: number) => (log ? Math.log10(x) : x);
+    const p0 = px(x0);
+    const span = Math.max(1e-12, px(x1) - p0);
+    const xOf = (x: number) => plot.l + ((px(x) - p0) / span) * plot.w;
+    const invX = (p: number) => {
+      const u = p0 + ((p - plot.l) / plot.w) * span;
+      return Math.max(x0, Math.min(x1, log ? Math.pow(10, u) : u));
+    };
+    const [lo, hi] = yAxis.range;
+    const yOf = (v: number) => plot.t + ((hi - Math.max(lo, Math.min(hi, v))) / Math.max(1e-12, hi - lo)) * plot.h;
+
+    if (shadeBelow !== undefined && shadeBelow > x0) {
+      ctx.save();
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = c.grid;
+      ctx.fillRect(plot.l, plot.t, Math.min(plot.w, xOf(shadeBelow) - plot.l), plot.h);
+      ctx.restore();
+    }
+
+    ctx.font = "10px monospace";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([]);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    const xt = log ? freqTicks(x0, x1) : niceTicks(x0, x1, 8);
+    const xTicks = Array.isArray(xt) ? xt : xt.ticks;
+    for (const xv of xTicks) {
+      const x = Math.round(xOf(xv)) + 0.5;
+      ctx.strokeStyle = c.grid;
+      ctx.beginPath();
+      ctx.moveTo(x, plot.t);
+      ctx.lineTo(x, plot.t + plot.h);
+      ctx.stroke();
+      ctx.fillStyle = c.text;
+      ctx.fillText(log ? freqTickLabel(xv) : tickLabel(xv, Array.isArray(xt) ? 1 : xt.step), x, plot.t + plot.h + 4);
+    }
+    const yt = yAxis.ticks ? { ticks: yAxis.ticks, step: 1 } : niceTicks(lo, hi, 6);
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (const v of yt.ticks) {
+      const y = Math.round(yOf(v)) + 0.5;
+      ctx.strokeStyle = Math.abs(v) < 1e-9 ? c.text : c.grid;
+      ctx.beginPath();
+      ctx.moveTo(plot.l, y);
+      ctx.lineTo(plot.l + plot.w, y);
+      ctx.stroke();
+      ctx.fillStyle = c.text;
+      ctx.fillText(yAxis.ticks ? String(v) : tickLabel(v, yt.step), plot.l - 5, y);
+    }
+    drawAxisTitles(ctx, c, w, h, xAxis.title, yAxis.title);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(plot.l, plot.t, plot.w, plot.h);
+    ctx.clip();
+    for (const s of visible) {
+      applyStroke(ctx, c, s);
+      ctx.beginPath();
+      let pen = false;
+      let prev: number | null = null;
+      const n = Math.min(s.x.length, s.y.length);
+      for (let i = 0; i < n; i++) {
+        const v = s.y[i];
+        const xv = s.x[i]!;
+        if (typeof v !== "number" || !Number.isFinite(v) || (log && !(xv > 0))) {
+          pen = false;
+          prev = null;
+          continue;
+        }
+        if (s.wrap && prev !== null && Math.abs(v - prev) > 180) pen = false;
+        const x = xOf(xv);
+        const y = yOf(v);
+        if (!pen) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+        pen = true;
+        prev = v;
+      }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([]);
+    if (markers) {
+      ctx.fillStyle = c.mark;
+      for (const m of markers) {
+        ctx.beginPath();
+        ctx.arc(xOf(m.x), yOf(m.y), 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    return { plot, xOf, invX, point: (_s, x, v) => [xOf(x), yOf(v)] };
+  };
+}
+
+/** A kurzorérték képernyőolvasónak legfeljebb ennyi ms-onként frissül (R20: legfeljebb 4/s). */
+const STATUS_THROTTLE_MS = 250;
+
+/**
+ * Közös mérési grafikon (DESIGN.md 12. pont, R20): tengelycím egységgel, görbék `--series-*` színnel és
+ * vonalmintával, kurzor (egér: követ, kattintás: rögzít; billentyű: ← → 1/48 oktáv, Shift 1/3 oktáv, Home/End;
+ * érintés: húzás), jelmagyarázat jelölőnégyzettel és kurzorértékkel, állapotok a grafikon helyén, táblázat és
+ * szövegexport a látható görbékből. Csak a kapott adatból rajzol; a kurzor külön vásznon, hogy egérmozgásra ne
+ * kelljen mindent újrarajzolni. Rejtett vászon nem rajzol (R5), DPR ≤ 2, `ResizeObserver`.
+ */
+export function MeasureChart({
+  testId,
+  label,
+  xAxis,
+  yAxis,
+  series,
+  markers,
+  shadeBelow,
+  state = { kind: "ready" },
+  heightClass = "h-[200px]",
+  painter,
+  cursor: cursorProp,
+  onCursorChange,
+  legend = true,
+  exportName,
+  className = "",
+}: {
+  /** A vászon `data-testid`-je; a többi elem ebből képzett (`-wrap`, `-legend`, `-state` …). */
+  testId: string;
+  /** A grafikon neve (képernyőolvasó). */
+  label: string;
+  xAxis: XAxisSpec;
+  yAxis: YAxisSpec;
+  series: ChartSeries[];
+  markers?: ReadonlyArray<{ x: number; y: number }>;
+  /** Az érvényes sáv alsó széle: alatta halvány sáv. */
+  shadeBelow?: number;
+  state?: ChartState;
+  heightClass?: string;
+  painter?: ChartPainter;
+  /** Közös kurzor több grafikon között (pl. FDW amplitúdó + fázis); ha nincs, saját. */
+  cursor?: number | null;
+  onCursorChange?: (x: number) => void;
+  legend?: boolean;
+  /** A szövegexport fájlneve kiterjesztés nélkül; ha nincs, nincs Export gomb. */
+  exportName?: string;
+  /** F3: a gyökérelem további osztályai (pl. `flex-1 min-h-0`, hogy a grafikon kitöltse a színpadot). */
+  className?: string;
+}) {
+  const lang = useAppStore((s) => s.lang);
+  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const hiddenMap = useChartPrefs((s) => s.hidden);
+  const toggleHidden = useChartPrefs((s) => s.toggleHidden);
+  const tableOn = useChartPrefs((s) => s.table[testId] ?? false);
+  const setTable = useChartPrefs((s) => s.setTable);
+  const isHidden = (id: string) => series.length > 1 && !!hiddenMap[hiddenKey(testId, id)];
+  const visible = series.filter((s) => !isHidden(s.id));
+
+  const domain = useMemo(() => xDomain(xAxis, series), [xAxis, series]);
+  const hasData = domain !== null && series.some((s) => s.y.some((v) => typeof v === "number"));
+  const stateBox = state.kind === "empty" || state.kind === "error" || state.kind === "blocked";
+  const loading = state.kind === "loading";
+  const showCanvas = hasData && !stateBox && !tableOn;
+
+  const [ownCursor, setOwnCursor] = useState<number | null>(null);
+  const [locked, setLocked] = useState(false);
+  const controlled = cursorProp !== undefined;
+  const rawCursor = controlled ? cursorProp : ownCursor;
+  const cursor =
+    domain === null
+      ? null
+      : Math.max(domain[0], Math.min(domain[1], rawCursor ?? defaultCursor(xAxis.kind, domain)));
+  const setCursor = (x: number) => {
+    if (!controlled) setOwnCursor(x);
+    onCursorChange?.(x);
+  };
+
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const baseRef = useRef<HTMLCanvasElement | null>(null);
+  const overRef = useRef<HTMLCanvasElement | null>(null);
+  const layoutRef = useRef<ChartLayout | null>(null);
+  const colorsRef = useRef<ChartColors | null>(null);
+  const draggingRef = useRef(false);
+  const [layoutGen, setLayoutGen] = useState(0);
+
+  const paint = painter ?? xyPainter(xAxis, yAxis, markers, shadeBelow);
+  const hiddenSig = series.map((s) => (isHidden(s.id) ? "0" : "1")).join("");
+
+  // Alapréteg: rács, tengelyek, görbék. Adat-, méret- és témaváltáskor rajzol újra.
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const base = baseRef.current;
+    const over = overRef.current;
+    if (!showCanvas || !wrap || !base || !over || !domain) return;
+    const draw = () => {
+      const rect = wrap.getBoundingClientRect();
+      const w = Math.floor(rect.width);
+      const h = Math.floor(rect.height);
+      if (w < 40 || h < 40) return; // rejtett vagy összecsukott: nem rajzol (R5)
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      for (const cv of [base, over]) {
+        if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+          cv.width = Math.round(w * dpr);
+          cv.height = Math.round(h * dpr);
+        }
+      }
+      const ctx = base.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const colors = readColors();
+      colorsRef.current = colors;
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = colors.bg;
+      ctx.fillRect(0, 0, w, h);
+      layoutRef.current = paint(ctx, w, h, colors, visible, domain);
+      setLayoutGen((g) => g + 1);
+    };
+    draw();
+    const ro = new ResizeObserver(draw);
+    ro.observe(wrap);
+    // Témaváltás: a `data-theme` attribútum változására újrarajzolunk.
+    const mo = new MutationObserver(draw);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showCanvas, series, hiddenSig, domain?.[0], domain?.[1], yAxis.range[0], yAxis.range[1], yAxis.title, xAxis.title, markers, painter]);
+
+  // Kurzorréteg: függőleges vonal és pont minden látható görbén.
+  useEffect(() => {
+    const over = overRef.current;
+    const L = layoutRef.current;
+    const c = colorsRef.current;
+    if (!showCanvas || !over || !L || !c) return;
+    const ctx = over.getContext("2d");
+    if (!ctx) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, over.width, over.height);
+    if (cursor === null) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const x = Math.round(L.xOf(cursor)) + 0.5;
+    ctx.strokeStyle = c.strong;
+    ctx.globalAlpha = locked ? 0.9 : 0.55;
+    ctx.lineWidth = 1;
+    ctx.setLineDash(locked ? [] : [3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x, L.plot.t);
+    ctx.lineTo(x, L.plot.t + L.plot.h);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    for (const s of visible) {
+      const v = valueAt(s, cursor, xAxis.kind);
+      if (v === null) continue;
+      const p = L.point(s, cursor, v);
+      if (!p) continue;
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = c.series[((s.colorIndex % SERIES_COUNT) + SERIES_COUNT) % SERIES_COUNT]!;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = c.bg;
+      ctx.stroke();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showCanvas, cursor, locked, layoutGen]);
+
+  const cursorText = cursor === null ? "" : t("chart.cursor", { x: formatX(cursor, xAxis.kind, lang) });
+  const items: LegendItem[] = series.map((s) => {
+    const v = cursor === null ? null : valueAt(s, cursor, xAxis.kind);
+    return {
+      id: s.id,
+      label: s.label,
+      colorIndex: s.colorIndex,
+      kind: s.kind,
+      value: v === null ? null : formatValue(v, yAxis, lang),
+    };
+  });
+
+  // Képernyőolvasó: a kurzor értékei ritkítva (legfeljebb 4/s).
+  const liveText = hasData
+    ? `${cursorText}: ${items
+        .filter((it) => !isHidden(it.id))
+        .map((it) => `${it.label} ${it.value ?? "–"}`)
+        .join("; ")}`
+    : "";
+  const [statusText, setStatusText] = useState("");
+  const lastStatusAt = useRef(0);
+  useEffect(() => {
+    const wait = STATUS_THROTTLE_MS - (Date.now() - lastStatusAt.current);
+    const apply = () => {
+      lastStatusAt.current = Date.now();
+      setStatusText(liveText);
+    };
+    if (wait <= 0) {
+      apply();
+      return;
+    }
+    const id = window.setTimeout(apply, wait);
+    return () => window.clearTimeout(id);
+  }, [liveText]);
+
+  const xFromEvent = (e: PointerEvent<HTMLDivElement>): number | null => {
+    const L = layoutRef.current;
+    const wrap = wrapRef.current;
+    if (!L || !wrap) return null;
+    const rect = wrap.getBoundingClientRect();
+    return L.invX(e.clientX - rect.left);
+  };
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "mouse" ? locked : !draggingRef.current) return;
+    const x = xFromEvent(e);
+    if (x !== null) setCursor(x);
+  };
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "mouse") return;
+    draggingRef.current = true;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    const x = xFromEvent(e);
+    if (x !== null) setCursor(x);
+    setLocked(true);
+  };
+  const onPointerEnd = () => {
+    draggingRef.current = false;
+  };
+  const onClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const pt = (e.nativeEvent as Partial<globalThis.PointerEvent>).pointerType;
+    if (pt && pt !== "mouse") return;
+    const L = layoutRef.current;
+    const wrap = wrapRef.current;
+    setLocked(!locked);
+    if (L && wrap) setCursor(L.invX(e.clientX - wrap.getBoundingClientRect().left));
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!domain || cursor === null) return;
+    let next: number | null = null;
+    if (e.key === "ArrowRight") next = stepCursor(cursor, 1, e.shiftKey, xAxis.kind, domain);
+    else if (e.key === "ArrowLeft") next = stepCursor(cursor, -1, e.shiftKey, xAxis.kind, domain);
+    else if (e.key === "Home") next = domain[0];
+    else if (e.key === "End") next = domain[1];
+    else if (e.key === "Escape" && locked) {
+      setLocked(false);
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (next === null) return;
+    e.preventDefault();
+    setCursor(next);
+    setLocked(true);
+  };
+
+  const descId = useId();
+  const visibleWithData = visible.filter((s) => s.y.length > 0);
+  const description = t("chart.desc", { n: visibleWithData.length });
+  const doExport = () => {
+    if (!exportName) return;
+    triggerTextDownload(`${exportName}.txt`, buildExportText(visibleWithData, xAxis.kind, xAxis.title, yAxis.title));
+  };
+
+  const actions = hasData && !stateBox && (
+    <>
+      <button
+        type="button"
+        className="aq-btn aq-btn-ghost h-[24px] px-2 text-[11px]"
+        aria-pressed={tableOn}
+        onClick={() => setTable(testId, !tableOn)}
+        data-testid={`${testId}-table-toggle`}
+      >
+        {t("chart.table")}
+      </button>
+      {exportName && (
+        <button
+          type="button"
+          className="aq-btn aq-btn-ghost h-[24px] px-2 text-[11px]"
+          onClick={doExport}
+          data-testid={`${testId}-export`}
+        >
+          {t("chart.export")}
+        </button>
+      )}
+    </>
+  );
+
+  const frameCls = `relative w-full ${heightClass} rounded-sm border border-border overflow-hidden bg-surface-0`;
+
+  let body;
+  if (stateBox || !hasData) {
+    const errorState = state.kind === "error" ? state : null;
+    body = (
+      <div className={`${frameCls} flex items-center justify-center p-3`} data-testid={`${testId}-wrap`}>
+        <div
+          className="flex flex-col items-center gap-2 text-center text-ink-muted max-w-[44ch]"
+          data-testid={`${testId}-state`}
+          data-state={stateBox ? state.kind : loading ? "loading" : "empty"}
+        >
+          {errorState ? (
+            <>
+              <span className="flex items-center gap-1.5 text-ink" role="alert" data-testid={errorState.testId}>
+                <AlertTriangle size={13} className="text-danger shrink-0" aria-hidden="true" />
+                {errorState.text}
+              </span>
+              {errorState.onRetry && (
+                <button
+                  type="button"
+                  className="aq-btn h-[26px] px-3 text-[11px]"
+                  onClick={errorState.onRetry}
+                  data-testid={`${testId}-retry`}
+                >
+                  <RotateCcw size={12} aria-hidden="true" />
+                  <span>{t("chart.retry")}</span>
+                </button>
+              )}
+            </>
+          ) : loading ? (
+            <span className="flex items-center gap-1.5">
+              <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+              {t("chart.loading")}
+            </span>
+          ) : state.kind === "empty" || state.kind === "blocked" ? (
+            <>
+              <span>{state.text}</span>
+              {state.kind === "empty" && state.action && (
+                <button
+                  type="button"
+                  className="aq-btn h-[26px] px-3 text-[11px]"
+                  onClick={state.action.onClick}
+                  data-testid={state.action.testId}
+                >
+                  {state.action.label}
+                </button>
+              )}
+            </>
+          ) : (
+            <span>{t("chart.noData")}</span>
+          )}
+        </div>
+      </div>
+    );
+  } else if (tableOn) {
+    const tbl = buildTable(visibleWithData, xAxis.kind);
+    body = (
+      <div className={`${frameCls} overflow-auto`} data-testid={`${testId}-wrap`}>
+        <table className="w-full text-[11px] border-collapse" data-testid={`${testId}-table`}>
+          <caption className="sr-only">{label}</caption>
+          <thead className="bg-surface-1 text-ink-muted sticky top-0">
+            <tr>
+              <th scope="col" className="px-2 py-1 text-right font-normal whitespace-nowrap">
+                {xAxis.title}
+              </th>
+              {visibleWithData.map((s) => (
+                <th key={s.id} scope="col" className="px-2 py-1 text-right font-normal whitespace-nowrap">
+                  {s.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {tbl.x.map((xv, i) => (
+              <tr key={i} className="border-t border-border">
+                <td className="px-2 py-0.5 text-right font-mono tabular-nums whitespace-nowrap">
+                  {formatX(xv, xAxis.kind, lang)}
+                </td>
+                {tbl.cols.map((col, j) => (
+                  <td key={j} className="px-2 py-0.5 text-right font-mono tabular-nums whitespace-nowrap">
+                    {col[i] === null ? "–" : formatValue(col[i] as number, yAxis, lang)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  } else {
+    body = (
+      <div
+        ref={wrapRef}
+        className={`${frameCls} cursor-crosshair touch-pan-y select-none`}
+        tabIndex={0}
+        role="group"
+        aria-label={label}
+        aria-describedby={descId}
+        aria-busy={loading || undefined}
+        onPointerMove={onPointerMove}
+        onPointerDown={onPointerDown}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
+        onClick={onClick}
+        onKeyDown={onKeyDown}
+        data-testid={`${testId}-wrap`}
+        data-cursor={cursor ?? undefined}
+        data-locked={locked ? "true" : "false"}
+      >
+        <canvas
+          ref={baseRef}
+          className={`absolute inset-0 w-full h-full block ${loading ? "opacity-40" : ""}`}
+          role="img"
+          aria-label={label}
+          data-testid={testId}
+        />
+        <canvas
+          ref={overRef}
+          className="absolute inset-0 w-full h-full block pointer-events-none"
+          aria-hidden="true"
+          data-testid={`${testId}-cursor`}
+        />
+        {loading && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <span
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-surface-1 border border-border text-ink-muted text-[11px]"
+              data-testid={`${testId}-state`}
+              data-state="loading"
+            >
+              <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+              {t("chart.loading")}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className={`flex flex-col gap-1.5 ${className}`.trim()} data-testid={`${testId}-chart`}>
+      {body}
+      <span id={descId} className="sr-only">
+        {description}
+      </span>
+      <span className="sr-only" role="status" aria-live="polite" data-testid={`${testId}-live`}>
+        {statusText}
+      </span>
+      {legend && hasData && !stateBox && (
+        <ChartLegend
+          items={items}
+          isHidden={isHidden}
+          onToggle={(id) => toggleHidden(testId, id)}
+          cursorText={cursorText}
+          hint={t(xAxis.kind === "logFreq" ? "chart.hintFreq" : "chart.hintTime") + " · " + t(locked ? "chart.locked" : "chart.clickToLock")}
+          actions={actions}
+          t={t}
+          testId={testId}
+        />
+      )}
+    </div>
+  );
+}

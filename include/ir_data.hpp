@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -168,6 +169,85 @@ inline bool decodeIrFile(const std::string& b, IrData& out, uint32_t maxFrames) 
         for (float& x : *v) if (!std::isfinite(x)) x = 0.0f;
     out = std::move(ir);
     return true;
+}
+
+/**
+ * "AEIR" üzenet összeállítása (a parseIrMessage tükre; a motor → felület irányban a mért IR letöltéséhez).
+ * Mono és sztereó IR-t ír (a true stereo áthallás-csatornákat nem).
+ */
+inline std::string encodeIrMessage(const IrData& ir) {
+    if (ir.empty()) return {};
+    const uint32_t ch = ir.right.empty() ? 1u : 2u;
+    const uint32_t frames = static_cast<uint32_t>(ir.frames());
+    const uint32_t hdr[6] = { 0, 1u, ir.sampleRate, ch, frames, static_cast<uint32_t>(ir.name.size()) };
+    std::string b(sizeof(hdr) + ir.name.size() + static_cast<size_t>(frames) * ch * 4u, '\0');
+    char* p = b.data();
+    std::memcpy(p, hdr, sizeof(hdr));
+    std::memcpy(p, "AEIR", 4);
+    p += sizeof(hdr);
+    std::memcpy(p, ir.name.data(), ir.name.size());
+    p += ir.name.size();
+    for (uint32_t i = 0; i < frames; ++i) {
+        std::memcpy(p, &ir.left[i], 4); p += 4;
+        if (ch == 2) { std::memcpy(p, &ir.right[i], 4); p += 4; }
+    }
+    return b;
+}
+
+/**
+ * Tartalom-azonosító (16 hex): ugyanaz a két 32 bites keverő hash, mint a felületé (gui5/src/dsp/irBinary.ts,
+ * computeIrContentId), így ugyanaz az IR mindkét oldalon ugyanazt az azonosítót kapja.
+ */
+inline std::string irContentId(const IrData& ir) {
+    uint32_t h1 = 0x811c9dc5u, h2 = 0x9e3779b9u;
+    auto mix = [&](uint32_t v) {
+        h1 ^= v;
+        h1 *= 0x01000193u;
+        h2 ^= v;
+        h2 *= 0x85ebca6bu;
+        h2 = (h2 << 13) | (h2 >> 19);
+    };
+    const std::vector<const std::vector<float>*> chans =
+        ir.right.empty() ? std::vector<const std::vector<float>*>{ &ir.left }
+                         : std::vector<const std::vector<float>*>{ &ir.left, &ir.right };
+    mix(ir.sampleRate);
+    mix(static_cast<uint32_t>(chans.size()));
+    for (const auto* c : chans) {
+        mix(static_cast<uint32_t>(c->size()));
+        for (float f : *c) {
+            uint32_t u;
+            std::memcpy(&u, &f, 4);
+            mix(u);
+        }
+    }
+    char buf[17];
+    std::snprintf(buf, sizeof(buf), "%08x%08x", h1, h2);
+    return buf;
+}
+
+/**
+ * IR mentése a tárba felülírás nélkül. Az azonosító a tartalom-hash; ha a tárban ilyen azonosítón már MÁS tartalom
+ * van, a következő szabad sorszámos azonosító (<id>2, <id>3 …) lesz. Ha bitre ugyanez a fájl már ott van, nem ír
+ * (wrote = false). @return a használt azonosító, vagy üres, ha a mentés nem sikerült.
+ */
+template <class LoadFn, class SaveFn>
+inline std::string storeIrUnique(const IrData& ir, LoadFn&& load, SaveFn&& save, bool& wrote) {
+    wrote = false;
+    const std::string bytes = encodeIrFile(ir);
+    if (bytes.empty()) return {};
+    const std::string base = irContentId(ir);
+    for (int n = 1; n <= 99; ++n) {
+        const std::string id = n == 1 ? base : base + std::to_string(n);
+        if (!isValidIrId(id)) return {};
+        const std::string existing = load(id);
+        if (existing.empty()) {
+            if (!save(id, bytes)) return {};
+            wrote = true;
+            return id;
+        }
+        if (existing == bytes) return id;   // ugyanez már ott van: nem írjuk újra
+    }
+    return {};
 }
 
 /**
