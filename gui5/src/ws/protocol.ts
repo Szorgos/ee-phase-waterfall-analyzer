@@ -282,8 +282,6 @@ export interface EngineStatusMessage {
   buffer_size?: number;
   cpu_load?: number;
   gr?: number;
-  peak_l?: number;
-  peak_r?: number;
   bypass?: boolean;
   dspActive?: boolean;
   active_sink?: string;
