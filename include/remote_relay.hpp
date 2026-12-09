@@ -122,7 +122,7 @@ inline void sendWsTextFrame(net::socket_t s, const std::string& text) {
 }
 
 inline net::socket_t connectTcp(const std::string& host, int port, int timeoutMs = 3000) {
-    net::socket_t s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    net::socket_t s = net::openSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == net::kInvalidSocket) return net::kInvalidSocket;
 
     sockaddr_in addr{};

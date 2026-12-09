@@ -103,7 +103,7 @@ std::string jsonEscape(const std::string& in) {
 
 std::string runCapture(const std::string& cmd) {
     std::string out;
-    FILE* fp = popen(("LC_ALL=C " + cmd + " 2>/dev/null").c_str(), "r");
+    FILE* fp = popen(("LC_ALL=C " + cmd + " 2>/dev/null").c_str(), "re");   // "e": a cső motor felőli vége CLOEXEC
     if (!fp) return out;
     char buf[1024];
     while (fgets(buf, sizeof(buf), fp)) out += buf;
@@ -1241,7 +1241,7 @@ int main(int argc, char* argv[]) {
             for (char ch : scheme)
                 if (ch < 'a' || ch > 'z') return false;
             const std::string cmd = "xdg-mime query default x-scheme-handler/" + scheme + " 2>/dev/null";
-            FILE* f = popen(cmd.c_str(), "r");
+            FILE* f = popen(cmd.c_str(), "re");
             if (!f) return false;
             char buf[256] = {};
             const bool got = std::fgets(buf, sizeof(buf), f) != nullptr;

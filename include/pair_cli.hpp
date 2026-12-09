@@ -147,7 +147,7 @@ public:
 
     bool connect(int port, int timeoutMs = 2000) {
         close();
-        s_ = ::socket(AF_INET, SOCK_STREAM, 0);
+        s_ = net::openSocket(AF_INET, SOCK_STREAM, 0);
         if (s_ == net::kInvalidSocket) return false;
         setTimeout(timeoutMs);
         sockaddr_in a{};

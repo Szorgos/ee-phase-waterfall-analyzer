@@ -192,7 +192,14 @@ private:
     /** Program futtatása paraméterlistával (shell nélkül); a szabványos kimenet, legfeljebb ~2 s várakozással. */
     static bool run(const std::vector<std::string>& argv, std::string* out = nullptr) {
         int pipefd[2];
+        // CLOEXEC: más szál egyidejű programindítása se örökölje (a gyermekben a dup2-vel kapott 1-es leíró megmarad)
+#if defined(__linux__)
+        if (pipe2(pipefd, O_CLOEXEC) != 0) return false;
+#else
         if (pipe(pipefd) != 0) return false;
+        fcntl(pipefd[0], F_SETFD, FD_CLOEXEC);
+        fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
+#endif
         posix_spawn_file_actions_t fa;
         posix_spawn_file_actions_init(&fa);
         posix_spawn_file_actions_adddup2(&fa, pipefd[1], STDOUT_FILENO);

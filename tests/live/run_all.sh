@@ -21,6 +21,9 @@ run "Motor: nagy felbontás (352,8–768 kHz)" python3 -I "$HERE/hires_live.py"
 NR_DIR=$(mktemp -d)
 PATH="$HERE/fake_netrecv:$PATH" AQ_FAKE_NETRECV_DIR="$NR_DIR" run "Motor: hálózati vevő (hamis program)" python3 -I "$HERE/netrecv_live.py"
 rm -rf "$NR_DIR"
+FD_DIR=$(mktemp -d)
+PATH="$HERE/fd_probe:$PATH" AQ_FD_PROBE_DIR="$FD_DIR" run "Motor: a gyermekfolyamatok nem öröklik a socketeket (CLOEXEC)" python3 -I "$HERE/cloexec_live.py"
+rm -rf "$FD_DIR"
 run "Motor: UPnP / DLNA renderer (felfedezés, SetURI / Play / Seek / SetNext / Stop)" python3 -I "$HERE/upnp_live.py"
 echo; echo "=================== Motor: PipeWire újracsatlakozás (AQ-19)"
 bash "$HERE/reconnect_live.sh" "$BUILD" || fail=1

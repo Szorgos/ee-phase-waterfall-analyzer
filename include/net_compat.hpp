@@ -56,6 +56,43 @@ inline void cleanup() {
 #endif
 }
 
+#ifdef _WIN32
+using socklen_compat_t = int;
+#else
+using socklen_compat_t = socklen_t;
+#endif
+
+/**
+ * Socket, amit a motor által indított gyermekfolyamat (pactl, curl, a hálózati vevő…) nem örököl. Enélkül egy
+ * gyermekfolyamat is „hallgatóként” látszik a motor portján, és a port a motor leállása után is foglalt maradhat.
+ * Linuxon atomikusan (SOCK_CLOEXEC), macOS-en a létrehozás után (FD_CLOEXEC; ott nincs SOCK_CLOEXEC). Windowson a
+ * motor csak ShellExecute-tel indít programot, ami nem örököltet handle-t, ezért ott nincs külön beállítás.
+ */
+inline socket_t openSocket(int domain, int type, int protocol) {
+#if defined(__linux__)
+    return ::socket(domain, type | SOCK_CLOEXEC, protocol);
+#elif defined(_WIN32)
+    return ::socket(domain, type, protocol);
+#else
+    const socket_t s = ::socket(domain, type, protocol);
+    if (s != kInvalidSocket) fcntl(s, F_SETFD, FD_CLOEXEC);
+    return s;
+#endif
+}
+
+/** accept, az openSocket-tel azonos öröklési szabállyal (Linuxon accept4 + SOCK_CLOEXEC). */
+inline socket_t acceptSocket(socket_t listener, sockaddr* addr, socklen_compat_t* len) {
+#if defined(__linux__)
+    return ::accept4(listener, addr, len, SOCK_CLOEXEC);
+#elif defined(_WIN32)
+    return ::accept(listener, addr, len);
+#else
+    const socket_t s = ::accept(listener, addr, len);
+    if (s != kInvalidSocket) fcntl(s, F_SETFD, FD_CLOEXEC);
+    return s;
+#endif
+}
+
 inline void closeSocket(socket_t s) {
     if (s == kInvalidSocket) return;
 #ifdef _WIN32

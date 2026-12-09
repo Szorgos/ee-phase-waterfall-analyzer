@@ -2,8 +2,8 @@
 # Több kimenet élő tesztje elszigetelt PipeWire-környezetben (Linux; pipewire, wireplumber, pipewire-pulse,
 # pactl, dbus-daemon kell). Használat: tests/live/multiout_live.sh <build-mappa> [parancs…]
 # Parancs nélkül a motor élő tesztje (multiout_live.py) fut; különben a megadott parancs, AQ_PORT és AQ_WORK
-# környezeti változóval (pl. a felület böngészős tesztje). AQ_ENGINE_PORT: a motor portja (alapból 47810; más, ha a
-# gépen már fut egy Aqulify).
+# és AQ_ENGINE_PID (a saját motor PID-je) környezeti változóval (pl. a felület böngészős tesztje).
+# AQ_ENGINE_PORT: a motor portja (alapból 47810; más, ha a gépen már fut egy Aqulify).
 set -u
 EPORT=${AQ_ENGINE_PORT:-47810}
 BUILD=${1:-build}
@@ -54,7 +54,7 @@ sleep 2.5
 ENGINE_PID=$!
 sleep 3
 if [ $# -gt 0 ]; then
-    AQ_PORT=$EPORT AQ_WORK="$W" "$@"
+    AQ_PORT=$EPORT AQ_WORK="$W" AQ_ENGINE_PID=$ENGINE_PID "$@"
 else
     python3 -I "$HERE/multiout_live.py" "$EPORT" "$W"
 fi

@@ -4,6 +4,8 @@
 #    majd megjelenik a test_dac (module-null-sink) -> magától újracsatlakozik és szól.
 # 2) Futás közben a test_dac eltávolítása, majd újbóli létrehozása -> motor-újraindítás nélkül újra szól.
 set -u
+# AQ_ENGINE_PORT: a motor portja (alapból 47810; más, ha a gépen már fut egy Aqulify vagy egy másik próba)
+EPORT=${AQ_ENGINE_PORT:-47810}
 BUILD=${1:-build}
 ENGINE="$(cd "$BUILD" && pwd)/aqulify-engine"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -22,11 +24,11 @@ pipewire-pulse > "$W/pulse.log" 2>&1 &
 sleep 2.5
 
 # A motor kimeneti eszköz nélkül indul (valódi "no target node available" helyzet, mint AQ-19)
-"$ENGINE" --port 47810 > "$W/engine.log" 2>&1 &
+"$ENGINE" --port "$EPORT" > "$W/engine.log" 2>&1 &
 ENGINE_PID=$!
 sleep 2.5
 
-AQ_PORT=47810 AQ_WORK="$W" python3 -I "$HERE/reconnect_live.py" 47810 "$W"
+AQ_PORT=$EPORT AQ_WORK="$W" python3 -I "$HERE/reconnect_live.py" "$EPORT" "$W"
 rc=$?
 
 if ! kill -0 $ENGINE_PID 2>/dev/null; then

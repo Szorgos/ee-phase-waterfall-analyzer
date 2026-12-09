@@ -1,0 +1,15 @@
+#!/bin/sh
+# Leírópróba az élő teszthez (tests/live/cloexec_live.py): a motor ezt a programot (pactl / pw-metadata) a PATH-ból
+# indítja, a shellen át. Feljegyzi, milyen leírókat örökölt a motortól (AQ_FD_PROBE_DIR/<név>.<PID>), aztán a
+# valódi programot futtatja, így a motor működése nem változik.
+name=$(basename "$0")
+if [ -n "${AQ_FD_PROBE_DIR:-}" ]; then
+    out="$AQ_FD_PROBE_DIR/$name.$$"
+    for f in /proc/$$/fd/*; do
+        printf '%s %s\n' "${f##*/}" "$(readlink "$f" 2>/dev/null)"
+    done > "$out.tmp" 2>/dev/null && mv "$out.tmp" "$out"
+fi
+here=$(cd "$(dirname "$0")" && pwd)
+PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vx "$here" | paste -sd: -)
+export PATH
+exec "$name" "$@"

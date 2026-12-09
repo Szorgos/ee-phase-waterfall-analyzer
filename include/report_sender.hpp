@@ -285,7 +285,11 @@ inline HttpResponse postJsonNative(const std::string& url, const std::string& js
                             " -X POST -H 'Content-Type: application/json; charset=utf-8' --data-binary '@" +
                             bodyGuard.path + "' -D '" + hdrGuard.path + "' -w '\\n%{http_code}' '" + url +
                             "' 2>/dev/null";
+#if defined(__linux__)
+    FILE* p = ::popen(cmd.c_str(), "re");   // "e": a cső motor felőli vége CLOEXEC (glibc)
+#else
     FILE* p = ::popen(cmd.c_str(), "r");
+#endif
     if (!p) { res.networkError = true; return res; }
     std::string out;
     char buf[4096];

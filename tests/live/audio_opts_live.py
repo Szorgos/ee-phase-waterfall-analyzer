@@ -13,6 +13,36 @@ WORK = os.environ.get("AQ_WORK", "/tmp")
 fails = 0
 
 
+def find_engine_by_port():
+    """Tartalék, ha a keretszkript nem adta át a PID-et: az aqulify-engine, amelyik a saját portunkkal fut."""
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            with open(f"/proc/{d}/cmdline", "rb") as f:
+                args = [a.decode("utf-8", "ignore") for a in f.read().split(b"\0") if a]
+        except OSError:
+            continue
+        if args and os.path.basename(args[0]) == "aqulify-engine" and "--port" in args \
+                and args.index("--port") + 1 < len(args) and args[args.index("--port") + 1] == str(PORT):
+            return int(d)
+    return 0
+
+
+def engine_alive(pid):
+    """A saját motor fut-e még. A zombi már kilépett (a keretszkript csak a teszt után várja be)."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return False
+
+
+# A saját motor PID-je (multiout_live.sh: AQ_ENGINE_PID). Nem gépszintű keresés: a gépen más próba motorja is
+# futhat (másik porton), az nem befolyásolhatja az eredményt.
+ENGINE_PID = int(os.environ.get("AQ_ENGINE_PID", "0") or 0) or find_engine_by_port()
+
+
 def check(ok, msg):
     global fails
     print(("  [OK]   " if ok else "  [HIBA] ") + msg)
@@ -71,6 +101,7 @@ def tone(path, seconds=4):
 
 
 print("Haladó hangkimenet")
+check(ENGINE_PID > 0 and engine_alive(ENGINE_PID), f"a saját motor megvan (PID {ENGINE_PID}, port {PORT})")
 m = opts()
 check(m is not None and m.get("opts", {}).get("buffer") == 0 and m.get("caps", {}).get("buffer") is True,
       f"alapállapot: automatikus puffer, a képességek megvannak ({json.dumps(m and m.get('opts'))})")
@@ -187,8 +218,12 @@ ws.send({"type": "player_open", "path": os.path.abspath(flac)})   # leállás sz
 time.sleep(1.5)
 ws.send({"type": "engine_quit"})
 time.sleep(2.0)
-check(subprocess.run(["pgrep", "-x", "aqulify-engine"], capture_output=True).returncode != 0,
-      "a motor leállt szóló lejátszóval (a kilépési kódot a multiout_live.sh ellenőrzi)")
+for _ in range(30):
+    if not engine_alive(ENGINE_PID):
+        break
+    time.sleep(0.1)
+check(ENGINE_PID > 0 and not engine_alive(ENGINE_PID),
+      f"a saját motor (PID {ENGINE_PID}) leállt szóló lejátszóval (a kilépési kódot a multiout_live.sh ellenőrzi)")
 check(setting("clock.allowed-rates") == orig_allowed, f"leálláskor a mintavétel visszaállt ({setting('clock.allowed-rates')})")
 
 print("SIKERES" if fails == 0 else f"{fails} HIBA")

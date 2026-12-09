@@ -273,7 +273,7 @@ private:
     }
 
     void sendAnnouncement(uint32_t ttl) {
-        net::socket_t sock = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        net::socket_t sock = net::openSocket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (sock == net::kInvalidSocket) return;
 
         unsigned char loop = 1;
@@ -293,7 +293,7 @@ private:
     }
 
     void run() {
-        net::socket_t sock = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        net::socket_t sock = net::openSocket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (sock == net::kInvalidSocket) return;
 
         int reuse = 1;

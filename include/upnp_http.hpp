@@ -372,7 +372,7 @@ private:
     static bool deliver(const radio::RadioUrl& cb, const std::string& sid, uint32_t seq, const std::string& body) {
         uint32_t ip;
         if (!parseV4(cb.host, ip)) return false;
-        net::socket_t s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        net::socket_t s = net::openSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (s == net::kInvalidSocket) return false;
         net::setNonBlocking(s, true);
         sockaddr_in a{};
@@ -526,7 +526,7 @@ public:
 
 private:
     static net::socket_t openListener(int port) {
-        net::socket_t s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        net::socket_t s = net::openSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (s == net::kInvalidSocket) return s;
 #ifndef _WIN32
         int opt = 1;
@@ -563,7 +563,7 @@ private:
 #else
             socklen_t pl = sizeof(peer);
 #endif
-            net::socket_t c = ::accept(listener_, reinterpret_cast<sockaddr*>(&peer), &pl);
+            net::socket_t c = net::acceptSocket(listener_, reinterpret_cast<sockaddr*>(&peer), &pl);
             if (c == net::kInvalidSocket) continue;
             sockaddr_in local{};
 #ifdef _WIN32
