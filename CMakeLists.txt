@@ -186,6 +186,17 @@ if(WIN32)
     target_link_libraries(test_upnp_cp PRIVATE ws2_32 iphlpapi)
 endif()
 
+# 9w. Tesztalkalmazás: streamer-médiakiszolgáló (streamer-lejátszás 2. fázis, 2. lépés): Range, az út bontása, token,
+#     idegen cím, %2e%2e, fejléckorlátok, NOTIFY-végpont, időkorlátok, a gép magáncímén (AQ_CP_REQUIRE_SELF=1: kötelező);
+#     kiszolgáló mód az élő próbához: test_media_server --serve <fájl> (tests/live/media_server_live.py)
+add_executable(test_media_server src/test_media_server.cpp)
+target_include_directories(test_media_server PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(test_media_server PRIVATE Threads::Threads)
+target_compile_definitions(test_media_server PRIVATE AQULIFY_VERSION="${PROJECT_VERSION}" AQ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+if(WIN32)
+    target_link_libraries(test_media_server PRIVATE ws2_32 iphlpapi)
+endif()
+
 # 9s. Tesztalkalmazás: streamer-felderítés (SSDP-kereső, leíró-XML, mDNS-szolgáltatáslista, LMS, BluOS, összevonás;
 #     élő HTTP-próba loopbacken, és ha van magánhálózati cím, ál-eszközös SSDP- és LMS-felderítés)
 add_executable(test_streamers src/test_streamers.cpp)

@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Aqulify hálózati távvezérlés (firewalld szolgáltatás). Alapból nincs engedélyezve; a bekapcsolás
-     parancsa a README „Android Remote &amp; firewall” részében van (add-service=aqulify). -->
+<!-- Aqulify hálózati távvezérlés és streamer-lejátszás (firewalld szolgáltatás). Alapból nincs engedélyezve; a
+     bekapcsolás parancsa a README „Android Remote &amp; firewall” részében van (add-service=aqulify).
+     TCP 47825: a médiakiszolgáló, ahonnan a kiválasztott hálózati streamer letölti a számot (include/upnp_media_server.hpp;
+     csak a kiválasztott streamer címéről fogad kapcsolatot; a motor csak streamer-lejátszáshoz indítja, a bekötés a
+     streamer-lejátszás 3. lépése). -->
 <service>
   <short>Aqulify</short>
-  <description>Aqulify remote control: WebSocket access and pairing for the Aqulify mobile app (TCP 47820-47824) and engine discovery over mDNS.</description>
+  <description>Aqulify remote control: WebSocket access and pairing for the Aqulify mobile app (TCP 47820-47824) and engine discovery over mDNS. Streamer playback: the selected network streamer downloads the track from TCP 47825.</description>
   <port protocol="tcp" port="47820-47824"/>
+  <port protocol="tcp" port="47825"/>
   <include service="mdns"/>
 </service>

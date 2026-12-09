@@ -36,11 +36,13 @@
  * Szálak: minden művelet blokkoló hálózati hívás a hívó saját háttérszálán; hálózati hívás alatt egyik osztály sem
  * tart zárat. Valós idejű szálról, illetve a lejátszó vagy a sor zárja alatt nem hívható.
  *
- * NINCS MEGVALÓSÍTVA ebben a lépésben:
- *  - a NOTIFY-t fogadó HTTP-végpont (a 2. lépés médiakiszolgálóján lesz, /e/<token>; itt csak a kérés ellenőrzése és
- *    bontása van: EventSubscriber::onNotify);
- *  - a cél-állapotgép, a lekérdezéses tartalék és a motorba kötés (3. lépés);
- *  - a ráta kipróbálása, ha a streamer nem mondja meg (a tulajdonos dönt róla; addig a terv 13/6. pontja: 96 kHz).
+ * A NOTIFY-t fogadó HTTP-végpont a médiakiszolgálón van (upnp_media_server.hpp, /e/<token>/<kulcs>); ez a fájl csak a
+ * kérés ellenőrzését és bontását adja (EventSubscriber::onNotify).
+ *
+ * Ha a streamer nem mondja meg a legnagyobb rátát: 96 kHz az alap, streamerenként átállítható. Rátapróba nincs (a
+ * tulajdonos döntése, 2026-12-09; a terv 13/6. pontja).
+ *
+ * NINCS MEGVALÓSÍTVA ebben a lépésben: a cél-állapotgép, a lekérdezéses tartalék és a motorba kötés (3. lépés).
  */
 #include <algorithm>
 #include <atomic>
