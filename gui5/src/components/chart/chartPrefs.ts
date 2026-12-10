@@ -1,22 +1,57 @@
 import { create } from "zustand";
+import { TUNING_DEFAULT_HZ, TUNING_MAX_HZ, TUNING_MIN_HZ, type NoteNotation } from "@/dsp/musicNote";
+
+const STORAGE_KEY = "aqulify_chart_cursor";
+
+/** A kurzor és a sávcsík beállításai: minden grafikonra közösek, a böngésző tárában megmaradnak. */
+export interface CursorPrefs {
+  noteOn: boolean;
+  /** `null` = a felület nyelve szerint (magyarul `h`, egyébként `b`). */
+  notation: NoteNotation | null;
+  tuningHz: number;
+  /** `null` = automatikus (telefonon ki, különben be). */
+  bandsOn: boolean | null;
+}
+
+export const resolveNotation = (notation: NoteNotation | null, lang: string): NoteNotation =>
+  notation ?? (lang === "hu" ? "h" : "b");
+
+/** A tárolt beállítások beolvasása; minden mező ellenőrizve, ismeretlen érték helyett az alapérték. */
+export function readCursorPrefs(): CursorPrefs {
+  const def: CursorPrefs = { noteOn: true, notation: null, tuningHz: TUNING_DEFAULT_HZ, bandsOn: null };
+  try {
+    const o = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Partial<Record<keyof CursorPrefs, unknown>>;
+    const hz = o.tuningHz;
+    return {
+      noteOn: typeof o.noteOn === "boolean" ? o.noteOn : def.noteOn,
+      notation: o.notation === "h" || o.notation === "b" ? o.notation : null,
+      tuningHz: typeof hz === "number" && hz >= TUNING_MIN_HZ && hz <= TUNING_MAX_HZ ? hz : def.tuningHz,
+      bandsOn: typeof o.bandsOn === "boolean" ? o.bandsOn : null,
+    };
+  } catch {
+    return def;
+  }
+}
 
 /**
- * A grafikonok megjelenítési beállításai: rejtett görbék és táblázatos nézet, grafikononként (`chartId`).
- * Modulszintű tár, ezért a beállítás nézetváltás (a grafikon újracsatolása) után is megmarad. Nem kerül a
- * motorhoz és a `localStorage`-ba; a tartós mentés az F3 nézetével jön.
+ * A grafikonok megjelenítési beállításai. A rejtett görbék és a táblázatos nézet grafikononként (`chartId`), csak a
+ * munkamenet idejére; a kurzor beállításai (`cursor`) a böngésző tárában is megmaradnak. A motorhoz nem kerül semmi.
  */
 interface ChartPrefsState {
   hidden: Record<string, true>;
   table: Record<string, boolean>;
+  cursor: CursorPrefs;
   toggleHidden: (chartId: string, seriesId: string) => void;
   setTable: (chartId: string, on: boolean) => void;
+  setCursorPref: <K extends keyof CursorPrefs>(key: K, value: CursorPrefs[K]) => void;
 }
 
 export const hiddenKey = (chartId: string, seriesId: string) => `${chartId}:${seriesId}`;
 
-export const useChartPrefs = create<ChartPrefsState>((set) => ({
+export const useChartPrefs = create<ChartPrefsState>((set, get) => ({
   hidden: {},
   table: {},
+  cursor: readCursorPrefs(),
   toggleHidden: (chartId, seriesId) =>
     set((prev) => {
       const k = hiddenKey(chartId, seriesId);
@@ -26,4 +61,12 @@ export const useChartPrefs = create<ChartPrefsState>((set) => ({
       return { hidden: next };
     }),
   setTable: (chartId, on) => set((prev) => ({ table: { ...prev.table, [chartId]: on } })),
+  setCursorPref: (key, value) => {
+    set((prev) => ({ cursor: { ...prev.cursor, [key]: value } }));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(get().cursor));
+    } catch {
+      // Figyelmen kívül hagyható (privát ablak, tiltott tár)
+    }
+  },
 }));

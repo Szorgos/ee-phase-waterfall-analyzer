@@ -46,6 +46,7 @@ export function ChartLegend({
   cursorText,
   hint,
   actions,
+  settings,
   t,
   testId,
 }: {
@@ -58,6 +59,8 @@ export function ChartLegend({
   hint: string;
   /** A fejléc jobb oldalán (Táblázat, Export). */
   actions?: ReactNode;
+  /** A fejléc alatt nyíló beállítássor („Kurzor és sávok”). */
+  settings?: ReactNode;
   t: (key: string, vars?: Record<string, string | number>) => string;
   testId: string;
 }) {
@@ -78,8 +81,9 @@ export function ChartLegend({
         <span className="min-w-0 truncate" title={hint}>
           {hint}
         </span>
-        {actions && <span className="ml-auto flex items-center gap-1.5">{actions}</span>}
+        {actions && <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">{actions}</span>}
       </div>
+      {settings}
       <ul className={`grid gap-x-4 gap-y-0.5 ${single ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"}`}>
         {shown.map((it) => {
           const hidden = !single && isHidden(it.id);

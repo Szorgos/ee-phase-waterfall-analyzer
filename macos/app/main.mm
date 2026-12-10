@@ -1251,6 +1251,13 @@ struct Core {
                                            "window.aetherPickAudioFile = function () { return window.webkit.messageHandlers.aetherPickAudioFile.postMessage(null); };"
                             injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                          forMainFrameOnly:YES]];
+    // Fájlmentés a felületből (grafikon képe, szövegexport): a WKWebView a blob: letöltést nem menti, ezért
+    // natív mentési ablak (NSSavePanel). Válasz: "saved", "cancelled" vagy "error".
+    [ucc addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"aetherSaveFile"];
+    [ucc addUserScript:[[WKUserScript alloc]
+                           initWithSource:@"window.aetherSaveFile = function (n, d) { return window.webkit.messageHandlers.aetherSaveFile.postMessage({ name: String(n), data: String(d) }); };"
+                            injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                         forMainFrameOnly:YES]];
     cfg.userContentController = ucc;
     web_ = [[WKWebView alloc] initWithFrame:window_.contentView.bounds configuration:cfg];
     web_.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -1314,6 +1321,7 @@ struct Core {
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherClose"];
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherPickFolder" contentWorld:WKContentWorld.pageWorld];
     [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherPickAudioFile" contentWorld:WKContentWorld.pageWorld];
+    [web.configuration.userContentController removeScriptMessageHandlerForName:@"aetherSaveFile" contentWorld:WKContentWorld.pageWorld];
     closeAllowed_ = NO;
     closePending_ = NO;
     web.UIDelegate = nil;
@@ -1360,9 +1368,43 @@ struct Core {
     if (allowedExternalUrl(url)) [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:url]];
 }
 
+/**
+ * A felület által átadott fájl (név + base64 tartalom) mentése oda, ahová a felhasználó a mentési ablakban kéri.
+ * A névből csak az utolsó útvonal-elem marad; felülírás előtt az NSSavePanel kérdez.
+ */
+- (void)saveFileFromPage:(id)body reply:(void (^)(id _Nullable reply, NSString* _Nullable errorMessage))replyHandler {
+    NSDictionary* d = [body isKindOfClass:[NSDictionary class]] ? (NSDictionary*)body : nil;
+    NSString* name = [d[@"name"] isKindOfClass:[NSString class]] ? [d[@"name"] lastPathComponent] : nil;
+    NSString* b64 = [d[@"data"] isKindOfClass:[NSString class]] ? d[@"data"] : nil;
+    NSData* data = b64 ? [[NSData alloc] initWithBase64EncodedString:b64 options:0] : nil;
+    if (name.length == 0 || !data) {
+        replyHandler(@"error", nil);
+        return;
+    }
+    NSSavePanel* p = [NSSavePanel savePanel];
+    p.nameFieldStringValue = name;
+    p.canCreateDirectories = YES;
+    void (^finish)(NSModalResponse) = ^(NSModalResponse r) {
+        if (r != NSModalResponseOK || !p.URL) {
+            replyHandler(@"cancelled", nil);
+        } else {
+            replyHandler([data writeToURL:p.URL atomically:YES] ? @"saved" : @"error", nil);
+        }
+    };
+    if (window_) {
+        [p beginSheetModalForWindow:window_ completionHandler:finish];
+    } else {
+        finish([p runModal]);
+    }
+}
+
 - (void)userContentController:(WKUserContentController*)ucc
       didReceiveScriptMessage:(WKScriptMessage*)message
                  replyHandler:(void (^)(id _Nullable reply, NSString* _Nullable errorMessage))replyHandler {
+    if ([message.name isEqualToString:@"aetherSaveFile"]) {
+        [self saveFileFromPage:message.body reply:replyHandler];
+        return;
+    }
     const BOOL pickFolder = [message.name isEqualToString:@"aetherPickFolder"];
     const BOOL pickAudio = [message.name isEqualToString:@"aetherPickAudioFile"];
     if (!pickFolder && !pickAudio) {

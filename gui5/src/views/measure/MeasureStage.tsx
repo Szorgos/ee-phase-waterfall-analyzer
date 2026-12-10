@@ -194,6 +194,7 @@ function ViewBody({ model, state, t }: { model: MeasureModel; state: ChartState;
         testId={testId}
         state={state}
         exportName={stem}
+        imageTitle={t(`meas.view.${view}`)}
         cursor={view === "fdw" ? fdwCursor : undefined}
         onCursorChange={view === "fdw" ? setFdwCursor : undefined}
         {...FILL}
@@ -217,6 +218,7 @@ function ViewBody({ model, state, t }: { model: MeasureModel; state: ChartState;
         colorIndex={colorIndex}
         state={state}
         exportName={stem}
+        imageTitle={t(`meas.view.${view}`)}
         {...FILL}
         t={t}
       />
@@ -230,6 +232,7 @@ function ViewBody({ model, state, t }: { model: MeasureModel; state: ChartState;
         colorIndex={colorIndex}
         state={state}
         exportName={stem}
+        imageTitle={t(`meas.view.${view}`)}
         {...FILL}
         t={t}
       />
@@ -298,6 +301,7 @@ function EtcMulti({
         markers={markers}
         state={state}
         exportName={stem}
+        imageTitle={t("meas.view.etc")}
         {...FILL}
       />
       {single && (

@@ -2,10 +2,15 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type M
 import { AlertTriangle, Loader2, RotateCcw } from "lucide-react";
 import { translate } from "@/i18n";
 import { triggerTextDownload } from "@/dsp/presets";
+import { formatNote } from "@/dsp/musicNote";
+import { paintChart } from "@/components/chart/bandStrip";
+import { ChartImageDialog, type ChartImageSource } from "@/components/chart/ChartImageDialog";
+import { CursorSettings } from "@/components/chart/CursorSettings";
+import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 import { useAppStore } from "@/store/appStore";
 import { SERIES_CAP, SERIES_COUNT, SERIES_DASH, SERIES_WIDTH } from "@/theme/chartSeries";
 import { ChartLegend, type LegendItem } from "@/components/chart/ChartLegend";
-import { hiddenKey, useChartPrefs } from "@/components/chart/chartPrefs";
+import { hiddenKey, resolveNotation, useChartPrefs } from "@/components/chart/chartPrefs";
 import {
   buildExportText,
   buildTable,
@@ -34,7 +39,7 @@ export interface ChartColors {
   series: string[];
 }
 
-function readColors(): ChartColors {
+export function readColors(): ChartColors {
   const s = getComputedStyle(document.documentElement);
   const v = (name: string, fb: string) => s.getPropertyValue(name).trim() || fb;
   const text = v("--ink-subtle", "gray");
@@ -230,6 +235,7 @@ export function MeasureChart({
   onCursorChange,
   legend = true,
   exportName,
+  imageTitle,
   className = "",
 }: {
   /** A vászon `data-testid`-je; a többi elem ebből képzett (`-wrap`, `-legend`, `-state` …). */
@@ -249,8 +255,10 @@ export function MeasureChart({
   cursor?: number | null;
   onCursorChange?: (x: number) => void;
   legend?: boolean;
-  /** A szövegexport fájlneve kiterjesztés nélkül; ha nincs, nincs Export gomb. */
+  /** A szövegexport és a kép fájlneve kiterjesztés nélkül; ha nincs, nincs Export és Kép gomb. */
   exportName?: string;
+  /** A kép címe, ha a grafikon neve (`label`) ahhoz túl hosszú. */
+  imageTitle?: string;
   /** F3: a gyökérelem további osztályai (pl. `flex-1 min-h-0`, hogy a grafikon kitöltse a színpadot). */
   className?: string;
 }) {
@@ -268,6 +276,15 @@ export function MeasureChart({
   const stateBox = state.kind === "empty" || state.kind === "error" || state.kind === "blocked";
   const loading = state.kind === "loading";
   const showCanvas = hasData && !stateBox && !tableOn;
+  const isFreq = xAxis.kind === "logFreq";
+
+  const cursorPrefs = useChartPrefs((s) => s.cursor);
+  const phone = useMediaQuery(PHONE_QUERY);
+  const notation = resolveNotation(cursorPrefs.notation, lang);
+  const bandsOn = isFreq && (cursorPrefs.bandsOn ?? !phone);
+  const bandLabel = bandsOn ? (id: string) => t(`chart.band.${id}`) : null;
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [imageOpen, setImageOpen] = useState(false);
 
   const [ownCursor, setOwnCursor] = useState<number | null>(null);
   const [locked, setLocked] = useState(false);
@@ -319,7 +336,7 @@ export function MeasureChart({
       ctx.globalAlpha = 1;
       ctx.fillStyle = colors.bg;
       ctx.fillRect(0, 0, w, h);
-      layoutRef.current = paint(ctx, w, h, colors, visible, domain);
+      layoutRef.current = paintChart(paint, ctx, w, h, colors, visible, domain, bandLabel);
       setLayoutGen((g) => g + 1);
     };
     draw();
@@ -333,7 +350,7 @@ export function MeasureChart({
       mo.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCanvas, series, hiddenSig, domain?.[0], domain?.[1], yAxis.range[0], yAxis.range[1], yAxis.title, xAxis.title, markers, painter]);
+  }, [showCanvas, series, hiddenSig, domain?.[0], domain?.[1], yAxis.range[0], yAxis.range[1], yAxis.title, xAxis.title, markers, painter, bandsOn, lang]);
 
   // Kurzorréteg: függőleges vonal és pont minden látható görbén.
   useEffect(() => {
@@ -375,7 +392,9 @@ export function MeasureChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showCanvas, cursor, locked, layoutGen]);
 
-  const cursorText = cursor === null ? "" : t("chart.cursor", { x: formatX(cursor, xAxis.kind, lang) });
+  const note = isFreq && cursorPrefs.noteOn && cursor !== null ? formatNote(cursor, cursorPrefs.tuningHz, notation) : "";
+  const cursorText =
+    cursor === null ? "" : t("chart.cursor", { x: formatX(cursor, xAxis.kind, lang) }) + (note ? ` · ${note}` : "");
   const items: LegendItem[] = series.map((s) => {
     const v = cursor === null ? null : valueAt(s, cursor, xAxis.kind);
     return {
@@ -468,6 +487,18 @@ export function MeasureChart({
     triggerTextDownload(`${exportName}.txt`, buildExportText(visibleWithData, xAxis.kind, xAxis.title, yAxis.title));
   };
 
+  const imageSource = (): ChartImageSource => ({
+    painter: paint,
+    series: visibleWithData,
+    domain: domain!,
+    axisKind: xAxis.kind,
+    yRange: yAxis.range,
+    bandLabel,
+    title: imageTitle ?? label,
+    legend: painter ? null : { more: (n) => t("chart.more", { n }) },
+    cursor: locked && cursor !== null ? { x: cursor, text: cursorText, value: (v) => formatValue(v, yAxis, lang) } : null,
+  });
+
   const actions = hasData && !stateBox && (
     <>
       <button
@@ -487,6 +518,27 @@ export function MeasureChart({
           data-testid={`${testId}-export`}
         >
           {t("chart.export")}
+        </button>
+      )}
+      {exportName && (
+        <button
+          type="button"
+          className="aq-btn aq-btn-ghost h-[24px] px-2 text-[11px]"
+          onClick={() => setImageOpen(true)}
+          data-testid={`${testId}-image`}
+        >
+          {t("chart.image")}
+        </button>
+      )}
+      {isFreq && (
+        <button
+          type="button"
+          className="aq-btn aq-btn-ghost h-[24px] px-2 text-[11px]"
+          aria-expanded={settingsOpen}
+          onClick={() => setSettingsOpen((v) => !v)}
+          data-testid={`${testId}-cursor-toggle`}
+        >
+          {t("chart.cursorSettings")}
         </button>
       )}
     </>
@@ -648,6 +700,23 @@ export function MeasureChart({
           cursorText={cursorText}
           hint={t(xAxis.kind === "logFreq" ? "chart.hintFreq" : "chart.hintTime") + " · " + t(locked ? "chart.locked" : "chart.clickToLock")}
           actions={actions}
+          settings={
+            isFreq && settingsOpen ? (
+              <CursorSettings notation={notation} bandsOn={bandsOn} t={t} testId={testId} />
+            ) : null
+          }
+          t={t}
+          testId={testId}
+        />
+      )}
+      {exportName && imageOpen && domain && (
+        <ChartImageDialog
+          open={imageOpen}
+          onOpenChange={setImageOpen}
+          source={imageSource}
+          fileName={`${exportName}.png`}
+          allowDbDecade={isFreq && !painter && yAxis.unit === "dB"}
+          lang={lang}
           t={t}
           testId={testId}
         />

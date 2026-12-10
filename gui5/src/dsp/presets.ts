@@ -3,6 +3,7 @@
  * Forrás: gui_integrated_system.html (normBand L11786, eqSnapshot L17838, sanitizePresetsDoc L17877, applyPresetData L17988).
  */
 import type { EqBandPayload } from "@/ws/protocol";
+import { saveBlob } from "@/utils/saveFile";
 
 /** A motor által egyszerre feldolgozható maximális EQ-sávszám (include/param_block.hpp: kMaxEqBands). */
 export const MOTOR_MAX_EQ_BANDS = 32;
@@ -361,13 +362,5 @@ export function buildApoExportText(opts: Parameters<typeof buildApoExport>[0]): 
 }
 
 export function triggerTextDownload(filename: string, content: string): void {
-  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void saveBlob(filename, new Blob([content], { type: "text/plain;charset=utf-8" }));
 }
