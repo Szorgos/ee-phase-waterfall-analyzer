@@ -557,15 +557,16 @@ private:
             const uint32_t lip = ntohl(local.sin_addr.s_addr), pip = ntohl(peer.sin_addr.s_addr);
             const uint32_t want = peer_.load();
             if (want == 0 || pip != want || lip != cfg_.bindIp) {
-                net::closeSocket(c);   // idegen cím: azonnali bontás, válasz nélkül
+                // számolás és naplózás a bontás ELŐTT: aki a bontást látja, annak már látszania kell
                 ++rejected_;
                 logLine("elutasított kapcsolat: " + v4Text(pip) + " (nem a kiválasztott streamer)");
+                net::closeSocket(c);   // idegen cím: azonnali bontás, válasz nélkül
                 continue;
             }
             std::lock_guard<std::mutex> lk(connM_);
             if (static_cast<int>(open_.size()) >= kMaxConnections) {
-                net::closeSocket(c);
                 ++overLimit_;
+                net::closeSocket(c);
                 continue;
             }
             // nem blokkoló: a send() soha nem áll meg egy darab közepén (így a stallMs és a leállítás mindig hat)
@@ -847,9 +848,9 @@ private:
         } else {
             h = head(200, len, common, keep);
         }
-        if (!sendStr(c, h)) return false;
-        ++served_;
+        ++served_;   // a válasz ELŐTT, hogy aki a fejlécet megkapta, a számlálóban már lássa
         if (src.audio) ++audio_;
+        if (!sendStr(c, h)) return false;
         if (isHead || len == 0) return true;
         if (src.data) {
             if (!sendAll(c, src.data->data() + first, static_cast<size_t>(len))) return false;
