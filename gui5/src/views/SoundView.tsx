@@ -1,8 +1,10 @@
+import { HideModuleTitleRow } from "@/components/ParamControls";
 import { QueuePanel } from "@/components/QueuePanel";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import type { ViewSlots } from "@/types/layout";
+import type { ChainModuleId } from "@/ws/protocol";
 import { AnalogStage } from "./sound/AnalogStage";
 import { DspChainInspector } from "./sound/DspChainInspector";
 import { EqHeaderControls } from "./sound/EqHeaderControls";
@@ -66,8 +68,7 @@ function SoundStage() {
   return <LiveSpectrumCanvas />;
 }
 
-function SelectedModulePanel() {
-  const selectedModule = useDspStore((s) => s.selectedModule);
+function ModulePanel({ selectedModule }: { selectedModule: ChainModuleId }) {
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
 
   const panel = (() => {
@@ -123,14 +124,17 @@ function SoundInspector() {
     );
   }
 
+  // 5.1.1: egyetlen görgetés (az inspektor keretéé); a lista a teljes sávot kapja, a kijelölt modul
+  // beállítása a modulsora alatt nyílik le (harmonika), nem a sáv alsó felében.
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-3">
-      <div className="shrink-0 max-h-[42%] overflow-y-auto pe-1">
-        <DspChainInspector />
-      </div>
-      <div className="flex-1 min-h-0 overflow-y-auto pe-1 border-t border-border pt-3">
-        <SelectedModulePanel />
-      </div>
+    <div className="flex flex-col shrink-0">
+      <DspChainInspector
+        renderParams={(id) => (
+          <HideModuleTitleRow>
+            <ModulePanel selectedModule={id} />
+          </HideModuleTitleRow>
+        )}
+      />
       <WayEqDialog />
     </div>
   );

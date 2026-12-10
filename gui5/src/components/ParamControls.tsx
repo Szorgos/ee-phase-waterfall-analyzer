@@ -1,6 +1,23 @@
-import { type ReactNode, useId } from "react";
+import { createContext, type ReactNode, useContext, useId } from "react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+
+/**
+ * Igaz, ha a modulpanel a DSP-lánc modulsora alatt nyílik le (harmonika, 5.1.1). Ilyenkor a panel saját
+ * név + BE/KI sora nem jelenik meg, mert a modulsorban már ott van a név és az egyetlen kapcsoló;
+ * a fejléc többi része (pl. az A/B választó) marad. Máshol (önálló panel) a fejléc változatlan.
+ */
+const ModuleTitleRowHiddenContext = createContext(false);
+
+export function HideModuleTitleRow({ children }: { children: ReactNode }) {
+  return (
+    <ModuleTitleRowHiddenContext.Provider value={true}>{children}</ModuleTitleRowHiddenContext.Provider>
+  );
+}
+
+export function useModuleTitleRowHidden(): boolean {
+  return useContext(ModuleTitleRowHiddenContext);
+}
 
 export function stripInlineHtml(s: string): string {
   return s.replace(/<[^>]+>/g, "");
@@ -31,9 +48,13 @@ export function ModulePanelHeader({
   const lang = useAppStore((s) => s.lang);
   const t = (key: string) => translate(lang, key);
   const showAb = onCompareChange !== undefined && (!hideCompareWhenOff || enabled);
+  const titleRowHidden = useModuleTitleRowHidden();
+
+  if (titleRowHidden && !showAb) return null;
 
   return (
     <div className="flex flex-col gap-2">
+      {!titleRowHidden && (
       <div className="flex items-center justify-between gap-2">
         <h3 className="m-0 text-[13px] font-semibold text-ink leading-tight">{title}</h3>
         <button
@@ -48,6 +69,7 @@ export function ModulePanelHeader({
           <span>{enabled ? t("mod.btnOn") : t("mod.btnOff")}</span>
         </button>
       </div>
+      )}
 
       {showAb && (
         <div className="flex items-center justify-between gap-2">

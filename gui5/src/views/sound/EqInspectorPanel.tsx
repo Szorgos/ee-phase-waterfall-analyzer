@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Plus, Scissors, ShieldAlert, Trash2 } from "lucide-react";
+import { useModuleTitleRowHidden } from "@/components/ParamControls";
 import { PromptDialog } from "@/components/PromptDialog";
 import {
   EQ_FILTER_MODES,
@@ -50,6 +51,7 @@ export function EqInspectorPanel() {
   const reduceEqBands = useDspStore((s) => s.reduceEqBands);
   const showToast = useSystemStore((s) => s.showToast);
 
+  const titleRowHidden = useModuleTitleRowHidden();
   const [reduceDialogOpen, setReduceDialogOpen] = useState(false);
   const [reduceMsg, setReduceMsg] = useState<string | null>(null);
 
@@ -81,7 +83,8 @@ export function EqInspectorPanel() {
 
   return (
     <section className="flex flex-col gap-3" data-testid="eq-inspector-panel">
-      {/* Modul fejléc */}
+      {/* Modul fejléc (a harmonikában nincs: ott a modulsor adja a nevet és a kapcsolót) */}
+      {!titleRowHidden && (
       <div className="flex items-center justify-between gap-2">
         <h3 className="m-0 text-[13px] font-semibold text-ink">{t("mod.eq")}</h3>
         <button
@@ -97,6 +100,7 @@ export function EqInspectorPanel() {
           <span>{hasEngineState ? (eqOn ? t("mod.btnOn") : t("mod.btnOff")) : "—"}</span>
         </button>
       </div>
+      )}
 
       {/* Preamp (F-032) */}
       <div className="rounded-sm border border-border bg-surface-2 p-2.5 flex flex-col gap-2">

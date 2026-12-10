@@ -351,6 +351,8 @@ export interface DspState {
 
   // UI nézetállapot (Hangzás munkaterület)
   selectedModule: ChainModuleId;
+  /** A kijelölt modul beállításai le vannak-e nyitva a DSP-lánc sorában (harmonika; nem mentett) */
+  moduleParamsOpen: boolean;
   stageMode: StageMode;
   // EQ grafikon nézet
   showEqCurve: boolean;
@@ -379,7 +381,10 @@ export interface DspState {
   resetEngineState: () => void;
 
   // Navigáció / UI műveletek
+  /** Kijelöli a modult, és lenyitja a beállításait (programból hívva is: a célmodul beállítása látszik) */
   setSelectedModule: (mod: ChainModuleId) => void;
+  /** A DSP-lánc modulnevének gombja: más modulnál kijelöl és lenyit, a kijelöltnél nyit/csuk */
+  toggleModuleParams: (mod: ChainModuleId) => void;
   setStageMode: (mode: StageMode) => void;
   setSelectedBandIndex: (idx: number) => void;
   setEqActiveChannel: (ch: "L" | "R") => void;
@@ -740,6 +745,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   presetNotice: null,
 
   selectedModule: "eq",
+  moduleParamsOpen: false,
   stageMode: "curve",
   showEqCurve: true,
   showDelay: false,
@@ -1028,7 +1034,13 @@ export const useDspStore = create<DspState>((set, get) => ({
     useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
     set((s) => ({ hasEngineState: false, eqUndoEpoch: s.eqUndoEpoch + 1 }));
   },
-  setSelectedModule: (mod) => set({ selectedModule: mod }),
+  setSelectedModule: (mod) => set({ selectedModule: mod, moduleParamsOpen: true }),
+  toggleModuleParams: (mod) =>
+    set((s) =>
+      s.selectedModule === mod
+        ? { moduleParamsOpen: !s.moduleParamsOpen }
+        : { selectedModule: mod, moduleParamsOpen: true }
+    ),
   setStageMode: (mode) => set({ stageMode: mode }),
   setSelectedBandIndex: (idx) => set({ selectedBandIndex: idx }),
   setEqActiveChannel: (ch) =>

@@ -37,7 +37,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // Kimenetek panel megnyitása és bekapcsolása
   await page.click('[data-dsp-row="outputs"] button:first-child');
   await page.waitForSelector('[data-testid="panel-outputs"]', { timeout: 5000 });
-  await page.click('[data-testid="mo-toggle"]');
+  // 5.1.1: a lenyíló panelben nincs saját kapcsoló, a modulsoré az egyetlen
+  await page.click('[data-dsp-switch="outputs"]');
   await page.waitForSelector('[data-testid="select-mo-sink-1"] option[value="dac_b"]', {
     state: "attached",
     timeout: 15000,
@@ -57,8 +58,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // Kikapcsolás
   await page.click('[data-dsp-row="outputs"] button:first-child');
-  await page.waitForSelector('[data-testid="mo-toggle"]', { timeout: 5000 });
-  await page.click('[data-testid="mo-toggle"]');
+  await page.waitForSelector('[data-testid="panel-outputs"]', { timeout: 5000 });
+  await page.click('[data-dsp-switch="outputs"]');
   await wait(700);
   const hasZoneAfter = (await page.locator('[data-testid="zone-bar"]').count()) > 0;
   check(!hasZoneAfter, "több kimenet kikapcsolása után a zónaválasztó eltűnik");

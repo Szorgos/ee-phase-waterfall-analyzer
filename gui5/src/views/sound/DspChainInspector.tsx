@@ -1,3 +1,5 @@
+import { ChevronRight } from "lucide-react";
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -40,11 +42,53 @@ const CHAIN_GROUPS: readonly ChainGroupDef[] = [
 ] as const;
 
 /**
- * DSP-lánc az inspektor felső felében (DESIGN.md 2. pont, 3 csoport × 4 modul).
- * - A sorra kattintás kizárólag kijelöl (nem kapcsol).
+ * A lenyitott beállításrész. Ha becsukáskor (vagy modulváltáskor) a fókusz benne volt, a fókusz
+ * a modul nevének gombjára kerül vissza, hogy ne vesszen el (a cleanup még a DOM eltávolítása előtt fut).
+ */
+function ModuleParamsRegion({
+  id,
+  labelledBy,
+  children,
+}: {
+  id: ChainModuleId;
+  labelledBy: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (el && el.contains(document.activeElement)) {
+        document.getElementById(labelledBy)?.focus();
+      }
+    };
+  }, [labelledBy]);
+  return (
+    <div
+      ref={ref}
+      id={`dsp-params-${id}`}
+      role="region"
+      aria-labelledby={labelledBy}
+      className="ms-1 me-0.5 mt-1 mb-2 ps-2.5 border-s-2 border-border-strong"
+      data-dsp-params={id}
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * DSP-lánc az inspektorban (DESIGN.md 2. pont, 3 csoport × 4 modul).
+ * - A modul nevére kattintás nem kapcsol: más modulnál kijelöl és lenyitja a beállításait,
+ *   a kijelöltnél nyit/csuk (harmonika, egyszerre egy; induláskor becsukva, 5.1.1).
+ * - A beállítás tartalmát a szülő adja (`renderParams`), a lánc nem importálja a paneleket (DESIGN 2.1).
  * - A jobb szélen külön szemantikus role="switch" BE/KI gomb LED-del (R13, R15).
  */
-export function DspChainInspector() {
+export function DspChainInspector({
+  renderParams,
+}: {
+  renderParams?: (id: ChainModuleId) => ReactNode;
+} = {}) {
   const lang = useAppStore((s) => s.lang);
   const phase = useAppStore((s) => s.connectionPhase);
   const hasEngineState = useDspStore((s) => s.hasEngineState);
@@ -52,7 +96,8 @@ export function DspChainInspector() {
   const caps = useDspStore((s) => s.caps);
   const multiout = useDspStore((s) => s.multiout);
   const selectedModule = useDspStore((s) => s.selectedModule);
-  const setSelectedModule = useDspStore((s) => s.setSelectedModule);
+  const paramsOpen = useDspStore((s) => s.moduleParamsOpen);
+  const toggleModuleParams = useDspStore((s) => s.toggleModuleParams);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -97,9 +142,12 @@ export function DspChainInspector() {
                 const active = isOn(mod.id);
                 const selected = selectedModule === mod.id;
                 const label = t(mod.labelKey);
+                const expandable = Boolean(renderParams);
+                const expanded = expandable && selected && paramsOpen;
+                const nameId = `dsp-name-${mod.id}`;
                 return (
+                  <Fragment key={mod.id}>
                   <div
-                    key={mod.id}
                     className={`flex items-center justify-between gap-2 rounded-sm px-1.5 py-1 border transition-colors ${
                       selected
                         ? "bg-surface-2 border-border-strong"
@@ -109,12 +157,24 @@ export function DspChainInspector() {
                   >
                     <button
                       type="button"
-                      className="flex-1 min-w-0 text-start bg-transparent border-0 p-0 cursor-pointer truncate text-[12px] font-medium text-ink"
-                      onClick={() => setSelectedModule(mod.id)}
+                      id={nameId}
+                      className="flex flex-1 min-w-0 items-center gap-1 text-start bg-transparent border-0 p-0 cursor-pointer text-[12px] font-medium text-ink"
+                      onClick={() => toggleModuleParams(mod.id)}
                       aria-pressed={selected}
+                      aria-expanded={expandable ? expanded : undefined}
+                      aria-controls={expanded ? `dsp-params-${mod.id}` : undefined}
                       title={label}
                     >
-                      {label}
+                      {expandable && (
+                        <ChevronRight
+                          aria-hidden="true"
+                          size={14}
+                          className={`shrink-0 text-ink-subtle transition-transform duration-[90ms] rtl:-scale-x-100 ${
+                            expanded ? "rotate-90 rtl:-rotate-90" : ""
+                          }`}
+                        />
+                      )}
+                      <span className="min-w-0 truncate">{label}</span>
                     </button>
                     <button
                       type="button"
@@ -131,6 +191,12 @@ export function DspChainInspector() {
                       <span>{hasEngineState ? (active ? t("mod.btnOn") : t("mod.btnOff")) : "—"}</span>
                     </button>
                   </div>
+                  {expanded && renderParams && (
+                    <ModuleParamsRegion id={mod.id} labelledBy={nameId}>
+                      {renderParams(mod.id)}
+                    </ModuleParamsRegion>
+                  )}
+                  </Fragment>
                 );
               })}
             </div>
