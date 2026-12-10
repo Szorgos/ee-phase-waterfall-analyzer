@@ -358,3 +358,30 @@
   z-index: var(--z-sticky);
   min-width: 0;
 }
+
+/* Telefonméret (<= 640px): a sáv három soros (szám a „Lejátszás itt” sorral, vezérlők, kimenet + hangerő); egy
+ * sorban 375px-en a cím eltűnt és a hangerő kilógott. */
+@media (max-width: 640px) {
+  :root {
+    --playerbar-h: 150px;   /* az értesítések ennyivel a sáv fölött jelennek meg */
+  }
+
+  .e2-playerbar {
+    flex-direction: column;
+    align-items: stretch;
+    height: auto;
+    gap: 4px;
+    padding: 6px 10px;
+  }
+
+  .e2-playerbar > * {
+    flex: none;
+    min-width: 0;
+  }
+
+  .e2-playerbar > :nth-child(1),
+  .e2-playerbar > :nth-child(2),
+  .e2-playerbar > :nth-child(3) {
+    max-width: none;
+  }
+}

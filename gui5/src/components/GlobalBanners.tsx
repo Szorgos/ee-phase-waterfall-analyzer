@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  Cast,
   Check,
   Copy,
   Cpu,
@@ -16,11 +17,14 @@ import { translate } from "@/i18n";
 import { isOutputBluetooth } from "@/utils/sinkUtils";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { isStreaming, streamerErrorKey, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { openApoConfigurator } from "@/ws/nativeBridge";
 import { changeTargetAndReconnect, reconnectEngineNow } from "@/ws/session";
 
 const OFFLINE_BANNER_DELAY_MS = 1500;
+/** A README-beli parancs: a csomagok `aqulify` firewalld-szolgáltatása a TCP 47825-öt is tartalmazza. */
+const FIREWALL_CMD = "sudo firewall-cmd --permanent --add-service=aqulify && sudo firewall-cmd --reload";
 
 function formatKhz(hz: number): string {
   const k = hz / 1000;
@@ -57,6 +61,11 @@ export function GlobalBanners() {
   const laNever = useSystemStore((s) => s.laNever);
   const showToast = useSystemStore((s) => s.showToast);
 
+  const activeView = useAppStore((s) => s.activeView);
+  const streamerTarget = useStreamerStore((s) => s.target);
+  const retryStreamer = useStreamerStore((s) => s.retry);
+  const selectStreamer = useStreamerStore((s) => s.select);
+
   const currentSink = useDspStore((s) => s.currentSink);
   const outputSinks = useDspStore((s) => s.outputSinks);
   // Bluetooth kimenet: "default" elemnél devKind, egyébként kind (isOutputBluetooth segédfüggvény)
@@ -78,6 +87,11 @@ export function GlobalBanners() {
   }, [phase === "connected"]);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+
+  // Hálózati lejátszó a cél: a hibája minden nézetben, a „beállítások nem hatnak” tudnivaló a Hangzás nézetben.
+  const streaming = isStreaming(streamerTarget);
+  const showStreamerError = phase === "connected" && streaming && streamerTarget.status === "error";
+  const showStreamerNote = phase === "connected" && streaming && !showStreamerError && activeView === "sound";
 
   // F-011: Vezérelt távoli gép sáv
   const isRemoteTarget = activeTargetId !== "local";
@@ -145,7 +159,9 @@ export function GlobalBanners() {
     !showHiRes &&
     !showLoadAdvisorWarn &&
     !showLoadAdvisorUndo &&
-    !showWinApoWarn
+    !showWinApoWarn &&
+    !showStreamerError &&
+    !showStreamerNote
   ) {
     return null;
   }
@@ -214,6 +230,53 @@ export function GlobalBanners() {
           >
             {t("target.switchBack")}
           </button>
+        </div>
+      )}
+
+      {showStreamerError && streaming && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-warn/15 border-b border-border text-[12px]"
+          role="alert"
+          data-testid="banner-streamer-error"
+        >
+          <div className="flex items-start gap-2 text-ink min-w-0 flex-1 basis-64">
+            <AlertTriangle size={14} className="text-warn shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="min-w-0 flex flex-col gap-1">
+              <span>
+                <strong className="me-1.5">{streamerTarget.name || streamerTarget.id}:</strong>
+                {t(streamerErrorKey(streamerTarget.error))}
+              </span>
+              {streamerTarget.error === "no_fetch" && lastStatus?.platform === "linux" && (
+                <code className="font-mono text-[11px] bg-surface-0 px-2 py-0.5 rounded-sm border border-border w-fit max-w-full break-all select-all">
+                  {FIREWALL_CMD}
+                </code>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button type="button" className="aq-btn aq-btn-primary h-[26px] text-[11px]" onClick={retryStreamer}>
+              {t("streamer.retry")}
+            </button>
+            <button
+              type="button"
+              className="aq-btn h-[26px] text-[11px]"
+              onClick={() => selectStreamer("")}
+              data-testid="btn-streamer-to-local"
+            >
+              {t("streamer.thisDevice")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showStreamerNote && streaming && (
+        <div
+          className="flex items-center gap-2 px-3.5 py-1.5 bg-accent/15 border-b border-border text-[12px] text-ink"
+          role="status"
+          data-testid="banner-streamer-note"
+        >
+          <Cast size={14} className="text-accent shrink-0" aria-hidden="true" />
+          <span>{t("streamer.soundBanner", { name: streamerTarget.name || streamerTarget.id })}</span>
         </div>
       )}
 

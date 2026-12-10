@@ -35,6 +35,7 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "engine_quit",
   "discover",
   "discover_streamers",
+  "streamer_select",
   "targets",
   "target_pair",
   "target_forget",

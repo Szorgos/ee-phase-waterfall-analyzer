@@ -13,9 +13,11 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { OutputPicker } from "@/components/OutputPicker";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { isStreaming, streamerStatusKey, useStreamerStore } from "@/store/streamerStore";
 
 export function formatDuration(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return "0:00";
@@ -77,6 +79,22 @@ export function PlayerBar() {
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle);
   const queueJump = usePlayerStore((s) => s.queueJump);
   const setQueuePanelInSound = usePlayerStore((s) => s.setQueuePanelInSound);
+
+  // Streamer-célnál a hangerő és a némítás a lejátszóé, nem ezé a gépé.
+  const target = useStreamerStore((s) => s.target);
+  const volumeHold = useStreamerStore((s) => s.volumeHold);
+  const muteHold = useStreamerStore((s) => s.muteHold);
+  const setStreamerVolume = useStreamerStore((s) => s.setVolume);
+  const toggleStreamerMute = useStreamerStore((s) => s.toggleMute);
+  const retryStreamer = useStreamerStore((s) => s.retry);
+  const streaming = isStreaming(target);
+  const fixedVolume = streaming && target.fixedVolume;
+  const volAvailable = streaming ? !target.fixedVolume && target.volume !== null : volumeAvailable;
+  const volLevel = streaming ? (volumeHold ?? target.volume ?? 0) : volumeLevel;
+  const muted = streaming ? (muteHold ?? target.muted) === true : volumeMuted;
+  const showMute = !streaming || target.muted !== null;
+  const applyVolume = streaming ? setStreamerVolume : setVolumeLevel;
+  const applyMute = streaming ? toggleStreamerMute : toggleMute;
 
   const [displayPos, setDisplayPos] = useState(media.position);
   const [seekingPos, setSeekingPos] = useState<number | null>(null);
@@ -156,12 +174,12 @@ export function PlayerBar() {
         clearTimeout(volTimerRef.current);
         volTimerRef.current = null;
       }
-      setVolumeLevel(clamped / 100);
+      applyVolume(clamped / 100);
     } else if (!volTimerRef.current) {
       volTimerRef.current = setTimeout(() => {
         volTimerRef.current = null;
         volThrottleRef.current = Date.now();
-        setVolumeLevel(clamped / 100);
+        applyVolume(clamped / 100);
       }, wait);
     }
   };
@@ -178,7 +196,7 @@ export function PlayerBar() {
     const clamped = Math.max(0, Math.min(100, pct));
     setDragVolPct(null);
     volThrottleRef.current = Date.now();
-    setVolumeLevel(clamped / 100);
+    applyVolume(clamped / 100);
   };
 
   const repeatLabel =
@@ -187,6 +205,10 @@ export function PlayerBar() {
       : queueRepeat === "all"
         ? t("np.repeatAll")
         : t("np.repeatOff");
+
+  const streamerLine = streaming
+    ? t("streamer.line", { name: target.name || target.id, status: t(streamerStatusKey(target, media.available)) })
+    : "";
 
   return (
     <>
@@ -243,6 +265,27 @@ export function PlayerBar() {
               "Aqulify"
             )}
           </div>
+          {streaming && (
+            <div className="flex items-center gap-1.5 min-w-0 text-[11px]" data-testid="player-streamer">
+              <span
+                className={`truncate ${target.status === "error" ? "text-danger" : "text-accent"}`}
+                title={streamerLine}
+                role="status"
+              >
+                {streamerLine}
+              </span>
+              {target.status === "error" && (
+                <button
+                  type="button"
+                  className="shrink-0 text-accent underline bg-transparent border-0 p-0 cursor-pointer text-[11px]"
+                  onClick={retryStreamer}
+                  data-testid="player-streamer-retry"
+                >
+                  {t("streamer.retry")}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -397,44 +440,49 @@ export function PlayerBar() {
         )}
       </div>
 
-      {/* Jobb: Hangerő (F-047) */}
+      {/* Jobb: kimenetválasztó + hangerő (F-047). A választó a görgős hangerő dobozán kívül van, mert a felugró
+          listájának görgetése (portálon át is) a dobozhoz buborékolna. */}
+      <div className="flex items-center justify-end gap-2 flex-1 max-w-[260px]">
+      <OutputPicker />
       <div
-        className="flex items-center justify-end gap-2 min-w-[140px] flex-1 max-w-[220px]"
+        className="flex items-center justify-end gap-2 min-w-[140px]"
         onWheel={(e) => {
-          if (!connected || !volumeAvailable) return;
+          if (!connected || !volAvailable) return;
           e.preventDefault();
           const delta = e.deltaY < 0 ? 0.02 : -0.02;
-          setVolumeLevel(Math.max(0, Math.min(1, volumeLevel + delta)));
+          applyVolume(Math.max(0, Math.min(1, volLevel + delta)));
         }}
         data-testid="player-volume-box"
       >
-        {volumeAvailable ? (
+        {volAvailable ? (
           <>
-            <button
-              type="button"
-              className="aq-btn aq-btn-ghost h-[28px] px-1.5"
-              disabled={!connected}
-              onClick={() => {
-                setDragVolPct(null);
-                toggleMute();
-              }}
-              aria-label={volumeMuted ? t("np.unmute") : t("np.mute")}
-              title={volumeMuted ? t("np.unmute") : t("np.mute")}
-              data-testid="player-mute"
-            >
-              {volumeMuted || volumeLevel <= 0.001 ? (
-                <VolumeX size={15} className="text-ink-muted" aria-hidden="true" />
-              ) : (
-                <Volume2 size={15} className="text-ink-muted" aria-hidden="true" />
-              )}
-            </button>
+            {showMute && (
+              <button
+                type="button"
+                className="aq-btn aq-btn-ghost h-[28px] px-1.5"
+                disabled={!connected}
+                onClick={() => {
+                  setDragVolPct(null);
+                  applyMute();
+                }}
+                aria-label={muted ? t("np.unmute") : t("np.mute")}
+                title={muted ? t("np.unmute") : t("np.mute")}
+                data-testid="player-mute"
+              >
+                {muted || volLevel <= 0.001 ? (
+                  <VolumeX size={15} className="text-ink-muted" aria-hidden="true" />
+                ) : (
+                  <Volume2 size={15} className="text-ink-muted" aria-hidden="true" />
+                )}
+              </button>
+            )}
             <input
               type="range"
               className="w-24 h-1.5 accent-[var(--accent)] cursor-pointer"
               min={0}
               max={100}
               step={1}
-              value={dragVolPct !== null ? dragVolPct : volumeMuted ? 0 : Math.round(volumeLevel * 100)}
+              value={dragVolPct !== null ? dragVolPct : muted ? 0 : Math.round(volLevel * 100)}
               disabled={!connected}
               aria-label={t("np.volume")}
               onChange={(e) => handleVolumeChange(Number(e.target.value))}
@@ -449,14 +497,19 @@ export function PlayerBar() {
             >
               {dragVolPct !== null
                 ? `${dragVolPct}%`
-                : volumeMuted
+                : muted
                   ? "0%"
-                  : `${Math.round(volumeLevel * 100)}%`}
+                  : `${Math.round(volLevel * 100)}%`}
             </span>
           </>
+        ) : fixedVolume ? (
+          <span className="text-[11px] text-ink-muted" data-testid="player-volume-fixed">
+            {t("streamer.fixedVolume")}
+          </span>
         ) : (
           <span className="font-mono text-[11px] text-ink-subtle">—</span>
         )}
+      </div>
       </div>
     </>
   );

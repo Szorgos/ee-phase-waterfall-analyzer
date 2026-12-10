@@ -7,6 +7,7 @@ LastChange-dzsel), SSDP-válasz (MediaRenderer:1, ssdp:all, upnp:rootdevice, uui
 
 Hibamódok (kapcsolók):
   --no-next          nincs SetNextAVTransportURI (az SCPD-ben sincs; a hívásra 401)
+  --no-mute          nincs GetMute / SetMute (az SCPD-ben sincs; a hívásra 401): a streamer_target-ben nincs "muted"
   --no-events        a SUBSCRIBE-ra 501 (a motor lekérdezéssel dolgozik)
   --reject-wav       a WAV-ra 714 (Illegal MIME-type), pedig a Sink-listában szerepel
   --slow BPS         a letöltés lassú (bájt / s)
@@ -263,7 +264,7 @@ class Renderer:
         acts = {
             "avt": ["SetAVTransportURI", "Play", "Pause", "Stop", "Seek", "GetTransportInfo", "GetPositionInfo", "GetMediaInfo"]
                    + ([] if self.a.no_next else ["SetNextAVTransportURI"]),
-            "rcs": ["GetVolume", "SetVolume", "GetMute", "SetMute"],
+            "rcs": ["GetVolume", "SetVolume"] + ([] if self.a.no_mute else ["GetMute", "SetMute"]),
             "cm": ["GetProtocolInfo"],
         }.get(key)
         if acts is None:
@@ -344,9 +345,9 @@ class Renderer:
                     except ValueError:
                         return 500, 402
                     return 200, {}
-                if action == "GetMute":
+                if action == "GetMute" and not self.a.no_mute:
                     return 200, {"CurrentMute": "1" if self.mute else "0"}
-                if action == "SetMute":
+                if action == "SetMute" and not self.a.no_mute:
                     self.mute = args.get("DesiredMute", "0") in ("1", "true")
                     return 200, {}
             if key == "cm" and action == "GetProtocolInfo":
@@ -490,6 +491,7 @@ def main():
     p.add_argument("--name", default="Ál-renderer")
     p.add_argument("--track-sec", type=float, default=4.0)
     p.add_argument("--no-next", action="store_true")
+    p.add_argument("--no-mute", action="store_true")
     p.add_argument("--no-events", action="store_true")
     p.add_argument("--reject-wav", action="store_true")
     p.add_argument("--slow", type=float, default=0.0)

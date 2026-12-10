@@ -267,6 +267,7 @@ public:
             std::snprintf(v, sizeof(v), ",\"volume\":%.2f", s_.volume / 100.0);
             j += v;
         }
+        if (s_.muted >= 0) j += std::string(",\"muted\":") + (s_.muted ? "true" : "false");   // ismeretlennél nincs mező
         j += std::string(",\"fixedVolume\":") + (s_.fixedVolume ? "true" : "false");
         j += num;
         return j + "}";
@@ -289,7 +290,7 @@ public:
         c.mute = mute;
         cmds_.push_back(c);
         if (level >= 0) s_.volume = static_cast<int>(std::lround(std::clamp(level, 0.0, 1.0) * 100.0));
-        if (mute >= 0) s_.muted = mute != 0;
+        // a némítás csak a streamer nyugtája után változik (a munkaszálon): a "muted" a megerősített állapot
         bumpLocked();
         cv_.notify_all();
         return true;
@@ -511,7 +512,8 @@ private:
         bool gaplessBroken = false;         // a SetNext nem működik: a szám végén SetURI + Play
         bool fixedVolume = false;
         int volume = -1;                    // 0–100; -1: ismeretlen
-        bool muted = false;
+        int muted = -1;                     // 0 / 1; -1: ismeretlen (nincs sikeres GetMute / SetMute)
+        bool noMute = false;                // nincs GetMute: az esemény Mute mezőjét sem vesszük át (nincs mivel állítani)
     };
 
     /** A munkaszál kapcsolata (csak a munkaszál írja / olvassa, kivéve a jelzett mezőket). */
@@ -535,6 +537,7 @@ private:
         std::chrono::steady_clock::time_point quietUntil{};   // eddig a STOPPED nem a szám vége (saját Stop / új szám)
         double pendingSeek = -1.0;
         bool watching = false;              // a letöltést várjuk
+        bool noFetch = false;               // "no_fetch" volt, és azóta sem kérte a fájlt
         uint64_t audioAtPlay = 0;
         std::chrono::steady_clock::time_point fetchDeadline{};
         // a következő tétel
@@ -660,7 +663,10 @@ private:
             if (conn_.connected) {
                 cp::Result r;
                 if (c.value >= 0) r = conn_.client->setVolume(static_cast<int>(std::lround(std::clamp(c.value, 0.0, 1.0) * 100.0)));
-                if (r.ok() && c.mute >= 0) r = conn_.client->setMute(c.mute != 0);
+                if (r.ok() && c.mute >= 0) {
+                    r = conn_.client->setMute(c.mute != 0);
+                    if (r.ok()) update(gen, [&](State& s) { s.muted = c.mute != 0 ? 1 : 0; bumpLocked(); });
+                }
                 if (r.err == "unsupported" || (r.err == "upnp" && (r.upnp == 401 || r.upnp == 602)))
                     update(gen, [&](State& s) { s.fixedVolume = true; bumpLocked(); });
                 else if (!r.ok() && isNetworkError(r.err)) startReconnect(gen);
@@ -870,13 +876,18 @@ private:
             return;
         }
         int v = -1;
-        bool mu = false;
+        bool mu = false, muKnown = false, noMute = false;
         const cp::Result r = conn_.client->getVolume(v);
-        if (r.ok()) conn_.client->getMute(mu);
+        if (r.ok()) {
+            const cp::Result rm = conn_.client->getMute(mu);
+            muKnown = rm.ok();
+            noMute = rm.err == "unsupported" || (rm.err == "upnp" && (rm.upnp == 401 || rm.upnp == 602));
+        }
         update(gen, [&](State& s) {
+            s.noMute = noMute;
             if (r.ok()) {
                 s.volume = std::clamp(v, 0, 100);
-                s.muted = mu;
+                s.muted = muKnown ? (mu ? 1 : 0) : -1;
             } else if (r.err == "unsupported" || (r.err == "upnp" && (r.upnp == 401 || r.upnp == 602))) {
                 s.fixedVolume = true;
             }
@@ -972,6 +983,7 @@ private:
         conn_.nextSent = false;
         conn_.nextToken = 0;
         conn_.nextUrl.clear();
+        conn_.noFetch = false;
         server_.clear();   // a régi szám és a régi következő (a kiszolgáló legfeljebb 4 tételt tart)
         conn_.curId = conn_.nextId = 0;
         std::string url, didl, mime;
@@ -1117,8 +1129,8 @@ private:
                     s_.volume = std::clamp(std::stoi(v), 0, 100);
                     bumpLocked();
                 }
-            } else if (svc == cp::kRcs && kv.first == "Mute") {
-                s_.muted = kv.second == "1" || kv.second == "true";
+            } else if (svc == cp::kRcs && kv.first == "Mute" && !s_.noMute) {
+                s_.muted = kv.second == "1" || kv.second == "true" ? 1 : 0;
                 bumpLocked();
             } else if (svc == cp::kAvt) {
                 evAvt_[kv.first] = kv.second;
@@ -1165,6 +1177,7 @@ private:
                 conn_.watching = false;
             } else if (now >= conn_.fetchDeadline) {
                 conn_.watching = false;
+                conn_.noFetch = true;
                 const auto st = server_.stats();
                 logLine("A streamer " + std::to_string(cfg_.fetchTimeoutMs / 1000) + " s alatt sem kérte a fájlt (elutasított kapcsolat: " +
                         std::to_string(st.rejectedPeer) + ").");
@@ -1277,7 +1290,13 @@ private:
             }
             const std::string mapped = statusForTransport(ts);
             if (!mapped.empty() && conn_.curToken != 0) {
+                // van streamer, amely fájlkérés nélkül is PLAYING-et mond: az nem törli a "no_fetch"-et
+                if (conn_.noFetch && server_.stats().audio > conn_.audioAtPlay) conn_.noFetch = false;   // mégis kéri
                 update(gen, [&](State& s) {
+                    if (conn_.noFetch && mapped == "playing") {
+                        setStatusLocked("error", "no_fetch");
+                        return;
+                    }
                     if (s.status == "error" && mapped != "playing") return;   // a hiba látszik, amíg nem szól
                     if (mapped == "connecting" && s.status != "connecting") return;
                     setStatusLocked(mapped, "");
