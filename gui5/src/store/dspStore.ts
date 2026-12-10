@@ -554,64 +554,78 @@ function persistPresetsToEngine(doc: PresetsDoc): void {
 }
 
 function schedulePresetAutosave(get: () => DspState, set: (p: Partial<DspState>) => void): void {
+  // Zónaszerkesztéskor a sávok a zónáé, az aktív profil viszont a fő kimeneté: nincs automatikus mentés
+  if (get().editZone > 0) return;
   if (presetAutosaveTimer) clearTimeout(presetAutosaveTimer);
   presetAutosaveTimer = setTimeout(() => {
     presetAutosaveTimer = null;
-    const s = get();
-    const active = s.presetsDoc.active;
-    if (!active) return;
-    const cur = s.presetsDoc.presets[active];
-    if (!cur || cur.kind === "ir") return;
+    savePresetFromState(get, set);
+  }, 900);
+}
 
-    const curPreamp = typeof cur.preamp === "number" ? cur.preamp : 0;
-    const sigNow = bandsSignature(s.bands);
-    const sigSaved = bandsSignature(cur.bands);
-    // Külön bal/jobb nélkül a jobb csatorna maga a bal: így a külön B/J bekapcsolásakor készülő másolat még nem
-    // sávmódosítás, a csak a jobb oldalon végzett változtatás viszont az
-    const sigNowR = s.eqSplit ? bandsSignature(s.bandsR) : sigNow;
-    const sigSavedR = cur.eqSplit && cur.bandsR ? bandsSignature(cur.bandsR) : sigSaved;
-    const bandsChanged = sigNow !== sigSaved || sigNowR !== sigSavedR;
-    const preampChanged = Math.abs(s.preamp - curPreamp) > 0.005;
-    if (!bandsChanged && !preampChanged && Boolean(cur.eqSplit) === s.eqSplit) return;
+/** A függőben lévő sáv-mentés azonnali lefuttatása, amíg a store még a fő kimenet sávjait tartja. */
+function flushPresetAutosave(get: () => DspState, set: (p: Partial<DspState>) => void): void {
+  if (!presetAutosaveTimer) return;
+  clearTimeout(presetAutosaveTimer);
+  presetAutosaveTimer = null;
+  savePresetFromState(get, set);
+}
 
-    const nowIso = new Date().toISOString();
-    const snap = buildEqSnapshot(s);
+function savePresetFromState(get: () => DspState, set: (p: Partial<DspState>) => void): void {
+  const s = get();
+  const active = s.presetsDoc.active;
+  if (!active || s.editZone > 0) return;
+  const cur = s.presetsDoc.presets[active];
+  if (!cur || cur.kind === "ir") return;
 
-    if ((cur.kind === "autoeq" || cur.kind === "import") && bandsChanged) {
-      const nextName = uniquePresetName(`${active} – egyedi`, s.presetsDoc.presets);
-      const nextEntry: PresetEntry = {
-        ...snap,
-        kind: "manual",
-        created: nowIso,
-        updated: nowIso,
-      };
-      const nextDoc: PresetsDoc = {
-        ...s.presetsDoc,
-        active: nextName,
-        presets: { ...s.presetsDoc.presets, [nextName]: nextEntry },
-      };
-      set({ presetsDoc: nextDoc });
-      persistPresetsToEngine(nextDoc);
-      return;
-    }
+  const curPreamp = typeof cur.preamp === "number" ? cur.preamp : 0;
+  const sigNow = bandsSignature(s.bands);
+  const sigSaved = bandsSignature(cur.bands);
+  // Külön bal/jobb nélkül a jobb csatorna maga a bal: így a külön B/J bekapcsolásakor készülő másolat még nem
+  // sávmódosítás, a csak a jobb oldalon végzett változtatás viszont az
+  const sigNowR = s.eqSplit ? bandsSignature(s.bandsR) : sigNow;
+  const sigSavedR = cur.eqSplit && cur.bandsR ? bandsSignature(cur.bandsR) : sigSaved;
+  const bandsChanged = sigNow !== sigSaved || sigNowR !== sigSavedR;
+  const preampChanged = Math.abs(s.preamp - curPreamp) > 0.005;
+  if (!bandsChanged && !preampChanged && Boolean(cur.eqSplit) === s.eqSplit) return;
 
-    const updatedEntry: PresetEntry = {
-      ...cur,
+  const nowIso = new Date().toISOString();
+  const snap = buildEqSnapshot(s);
+
+  if ((cur.kind === "autoeq" || cur.kind === "import") && bandsChanged) {
+    const nextName = uniquePresetName(`${active} – egyedi`, s.presetsDoc.presets);
+    const nextEntry: PresetEntry = {
       ...snap,
+      kind: "manual",
+      created: nowIso,
       updated: nowIso,
     };
-    if (!s.eqSplit) {
-      delete updatedEntry.eqSplit;
-      delete updatedEntry.bandsR;
-    }
     const nextDoc: PresetsDoc = {
       ...s.presetsDoc,
-      active,
-      presets: { ...s.presetsDoc.presets, [active]: updatedEntry },
+      active: nextName,
+      presets: { ...s.presetsDoc.presets, [nextName]: nextEntry },
     };
     set({ presetsDoc: nextDoc });
     persistPresetsToEngine(nextDoc);
-  }, 900);
+    return;
+  }
+
+  const updatedEntry: PresetEntry = {
+    ...cur,
+    ...snap,
+    updated: nowIso,
+  };
+  if (!s.eqSplit) {
+    delete updatedEntry.eqSplit;
+    delete updatedEntry.bandsR;
+  }
+  const nextDoc: PresetsDoc = {
+    ...s.presetsDoc,
+    active,
+    presets: { ...s.presetsDoc.presets, [active]: updatedEntry },
+  };
+  set({ presetsDoc: nextDoc });
+  persistPresetsToEngine(nextDoc);
 }
 
 /** Egyes mezők helyben frissítése az aktív profilban (EQ-mód, késleltetés): új profil nem készül, a sávok maradnak. */
@@ -1104,6 +1118,8 @@ export const useDspStore = create<DspState>((set, get) => ({
   setEditZone: (zone) => {
     const z = clamp(Math.round(zone), 0, 3);
     useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
+    // A fő kimenet még el nem mentett sávmódosítása a váltás előtt mentődik
+    if (z > 0) flushPresetAutosave(get, set);
     set((s) => ({ editZone: z, eqUndoEpoch: s.eqUndoEpoch + 1 }));
     sendEngineMessage({ type: "set_edit_zone", zone: z });
   },
