@@ -11,7 +11,10 @@
 const path = require("path");
 const { parseApoText, exportApoConfigDetailed } = require(path.join(__dirname, "..", "..", "import_parser.js"));
 
-const PORT = parseInt(process.env.AQ_PORT || process.argv[2] || "47810", 10);
+// Alapérték szándékosan nincs: a 47810-es port a telepített motoré. A port ellenőrzése minden kapcsolódás előtt fut.
+const portArg = process.env.AQ_PORT || process.argv[2] || "";
+if (!/^\d+$/.test(portArg)) { console.error("AQ_PORT nincs megadva; a telepített motor portjára (47810) a teszt nem kapcsolódik. Add meg a saját portodat (pl. AQ_PORT=47892), vagy indítsd a tesztet a multiout_live.sh kereten át."); process.exit(2); }
+const PORT = parseInt(portArg, 10);
 let fails = 0;
 function check(ok, text) {
   console.log((ok ? "  [OK]   " : "  [HIBA] ") + text);

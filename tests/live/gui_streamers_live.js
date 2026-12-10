@@ -10,7 +10,9 @@ const fs = require("fs");
 const path = require("path");
 const here = __dirname;
 const repo = path.resolve(here, "../..");
-const port = process.env.AQ_PORT || "47810";
+// Alapérték szándékosan nincs: a 47810-es port a telepített motoré. A port ellenőrzése minden kapcsolódás előtt fut.
+if (!/^\d+$/.test(process.env.AQ_PORT || "")) { console.error("AQ_PORT nincs megadva; a telepített motor portjára (47810) a teszt nem kapcsolódik. Add meg a saját portodat (pl. AQ_PORT=47892), vagy indítsd a tesztet a multiout_live.sh kereten át."); process.exit(2); }
+const port = process.env.AQ_PORT;
 let fails = 0;
 const check = (ok, msg) => { console.log((ok ? "  [OK]   " : "  [HIBA] ") + msg); if (!ok) fails++; };
 const shots = process.env.AQ_SHOTS || process.env.AQ_WORK || here;

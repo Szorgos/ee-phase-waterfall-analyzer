@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """CI füstteszt: kapcsolódik a futó Aqulify hídjához (ws://127.0.0.1:PORT), és kiírja az első "status" üzenetet.
-Kilépési kód: 0, ha az üzenet macOS motortól jött; 1 egyébként. Használat: ws_status.py [port] [időkorlát_mp]"""
+Kilépési kód: 0, ha az üzenet macOS motortól jött; 1 egyébként. Használat: ws_status.py <port> [időkorlát_mp]"""
 import base64
 import json
 import os
@@ -8,7 +8,10 @@ import socket
 import sys
 import time
 
-port = int(sys.argv[1]) if len(sys.argv) > 1 else 47810
+# A port kötelező, alapérték szándékosan nincs: a CI kifejezetten átadja, helyben pedig a 47810 a telepített motoré.
+if len(sys.argv) < 2 or not sys.argv[1].isdigit():
+    sys.exit("a port megadása kötelező (pl. ws_status.py 47892 20); a telepített motor portjára (47810) nem kapcsolódik")
+port = int(sys.argv[1])
 deadline = time.time() + (float(sys.argv[2]) if len(sys.argv) > 2 else 20.0)
 
 s = socket.create_connection(("127.0.0.1", port), timeout=5)
