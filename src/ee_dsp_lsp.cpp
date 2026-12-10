@@ -271,6 +271,127 @@ void band_params(const ParamData& d, size_t j, dspu::filter_params_t* fp) {
     band_params_channel(d, 0, j, fp);
 }
 
+bool isKernelMode(dspu::equalizer_mode_t m) {
+    return m == dspu::EQM_FIR || m == dspu::EQM_FFT || m == dspu::EQM_SPM;
+}
+
+/** A dspu::Equalizer késleltetése a túlmintavételezett tartományban (Equalizer::reconfigure: FIR / FFT 1,5·N, SPM N). */
+size_t kernelLatency(dspu::equalizer_mode_t m, size_t rank) {
+    const size_t n = size_t{1} << rank;
+    return m == dspu::EQM_SPM ? n : n + n / 2;
+}
+
+/**
+ * A dspu::Equalizer leszármazottja a kernel háttérszálas építéséhez (M2b): a kész kernelt két azonos rangú példány
+ * között mutatócserével adja át, a kernel újraszámolása nélkül.
+ *
+ * FIGYELEM: az LSP védett tagjaira támaszkodik (vConv, vNewConv, vFft, vInBuffer, vOutBuffer, nFlags, nMode, nLatency,
+ * nBufSize, nFirSize, reconfigure), a lsp-dsp-units 1.0.38 (third_party/lsp) Equalizer.cpp-je szerint:
+ *   - FIR / FFT: a kernel a vConv-ban van (fastconv_parse, 4·N float), és csak a kerethatáron (N mintánként) kell;
+ *     EF_SMOOTH mellett az új kernel a vNewConv-ba kerül, és az EF_XFADE jelzi, hogy a következő keret átúsztat rá
+ *     (a process() ekkor a vNewConv-ot a vConv-ba másolja);
+ *   - SPM: a magnitúdó a vConv-ban (2·N float), az ablak a vFft-ben van, és csak a kerethatáron (N/2 mintánként) kell;
+ *   - a reconfigure() csak akkor számol, ha az EF_REBUILD vagy az EF_CLEAR áll.
+ * Az LSP frissítésekor ezt újra ellenőrizni kell. A test_dsp [9h] pontja a háttérszál nélküli (az eredeti LSP-úton
+ * építő) lánccal veti össze a kimenetet, így az eltérést jelzi.
+ */
+class AqEq : public dspu::Equalizer {
+public:
+    /** A következő process() / get_latency() FIR / FFT / SPM kernelt építene-e a hívó szálán. */
+    bool kernelDirty() const { return isKernelMode(nMode) && (nFlags & (EF_REBUILD | EF_CLEAR)) != 0; }
+
+    /** A következő reconfigure() mindenképp újraszámolja a kernelt (a késleltető vonal marad). */
+    void forceRebuild() { nFlags |= EF_REBUILD; }
+
+    /** Háttérszálas mód, a beállítások átküldése után: a kernelt nem ez a példány számolja (a régi kernel szól tovább). */
+    void markClean() { nFlags &= ~static_cast<size_t>(EF_REBUILD | EF_CLEAR); }
+
+    /**
+     * Háttérszálas mód, szerkezetváltás (mód, ráta): üres késleltető vonal, mint a reconfigure() EF_CLEAR ága, kernel
+     * nélkül. A kernel az első kerethatárig (graceRoom) ráér.
+     */
+    void restartEmpty() {
+        dsp::fill_zero(vInBuffer, size_t{nFirSize} << 1);
+        dsp::fill_zero(vOutBuffer, size_t{nFirSize} << 1);
+        nBufSize = 0;
+        nLatency = static_cast<uint32_t>(kernelLatency(nMode, nFirRank));
+        nFlags &= ~static_cast<size_t>(EF_REBUILD | EF_CLEAR | EF_XFADE);
+    }
+
+    /** Ennyi minta dolgozható még fel úgy, hogy a process() ne nyúljon a kernelhez (az első kerethatárig). */
+    size_t graceRoom() const {
+        const size_t limit = nMode == dspu::EQM_SPM ? (nFirSize >> 1) : nFirSize;
+        return nBufSize < limit ? limit - nBufSize : 0;
+    }
+
+    /** A kernel megépítése a hívó szálán, keresztúsztatás nélkül, a késleltető vonal megtartásával (tartalék út). */
+    void buildNow() {
+        const size_t smooth = nFlags & EF_SMOOTH;
+        nFlags = (nFlags & ~static_cast<size_t>(EF_SMOOTH | EF_CLEAR | EF_XFADE)) | EF_REBUILD;
+        reconfigure();
+        nFlags |= smooth;
+    }
+
+    /** Valós idejű: az első kernel átvétele a `b` építőből (azonos mód, ráta, rang); a késleltető vonal marad. */
+    void adoptFirst(AqEq& b) {
+        std::swap(vConv, b.vConv);
+        if (nMode == dspu::EQM_SPM) std::swap(vFft, b.vFft);
+        nFlags &= ~static_cast<size_t>(EF_XFADE);
+    }
+
+    /**
+     * Valós idejű, sávállítás: az azonos szerkezetű `b` építő kész kernelének átvétele. A késleltető vonal marad; az
+     * átmenet az LSP-é. SPM: a következő kerettől az új magnitúdó, az átfedő ablak úsztat. FIR / FFT: a következő keret
+     * átúsztat (EF_XFADE); hard = true (szűrőtípus vagy meredekség váltása): azonnali csere, ahogy háttérszál nélkül.
+     */
+    void adoptBands(AqEq& b, bool hard) {
+        if (nMode == dspu::EQM_SPM) {
+            std::swap(vConv, b.vConv);
+            std::swap(vFft, b.vFft);
+        } else if (hard) {
+            std::swap(vConv, b.vConv);
+            nFlags &= ~static_cast<size_t>(EF_XFADE);
+        } else {
+            std::swap(vNewConv, b.vConv);
+            nFlags |= EF_XFADE;
+        }
+    }
+};
+inline bool bitEq(float a, float b) { return std::memcmp(&a, &b, sizeof(float)) == 0; }
+
+/** Egy kernel teljes leírása: ebből (és csak ebből) számolódik. A háttérszál és a feldolgozó szál ezt veti össze. */
+struct EqSpec {
+    uint32_t sr = 0;          // a feldolgozás mintavétele
+    uint32_t decramp = 0;     // a decramp szorzója (a dspu::Equalizer rátája sr · decramp)
+    uint32_t rank = 0;        // a kernel rangja
+    int mode = -1;            // dspu::equalizer_mode_t
+    dspu::filter_params_t fp[2][EQ_FILTERS] = {};   // a sávok, csatornánként (limit_params előtt)
+
+    /** A késleltetést és a puffereket meghatározó rész: ha ez egyezik, a kernel sávállításként cserélhető. */
+    bool sameStructure(const EqSpec& o) const {
+        return sr == o.sr && decramp == o.decramp && rank == o.rank && mode == o.mode;
+    }
+    bool operator==(const EqSpec& o) const {
+        if (!sameStructure(o)) return false;
+        for (size_t c = 0; c < 2; ++c)
+            for (size_t j = 0; j < EQ_FILTERS; ++j) {
+                const dspu::filter_params_t& a = fp[c][j];
+                const dspu::filter_params_t& b = o.fp[c][j];
+                if (a.nType != b.nType || a.nSlope != b.nSlope || !bitEq(a.fFreq, b.fFreq) || !bitEq(a.fFreq2, b.fFreq2) ||
+                    !bitEq(a.fGain, b.fGain) || !bitEq(a.fQuality, b.fQuality))
+                    return false;
+            }
+        return true;
+    }
+};
+
+// A kész kernel helyének állapota (EqPair::kstate)
+enum : int {
+    kKernelIdle = 0,      // az építő a háttérszálé (nincs közzétett kernel)
+    kKernelReady = 1,     // közzétett kernel az építőben: a feldolgozó szál átveheti, a háttérszál visszaveheti
+    kKernelAdopting = 2,  // a feldolgozó szál épp nézi vagy átveszi (a háttérszál nem nyúl hozzá)
+};
+
 } // namespace
 
 uint32_t Equalizer::decrampFactor(int32_t decramp, uint32_t sampleRate) {
@@ -320,12 +441,16 @@ struct Equalizer::Impl {
         dspu::filter_params_t sOldFP{};
     };
     struct Channel {
-        dspu::Equalizer* pEq = nullptr;   // a futó rangú példány (EqPair), csak a feldolgozó szál cseréli
+        AqEq* pEq = nullptr;   // a futó rangú példány (EqPair), csak a feldolgozó szál cseréli
         dspu::Oversampler sOversampler;
         Filter vFilters[EQ_FILTERS];
         float vOutBuffer[EQ_BUFFER_SIZE];
     };
-    /** Egy adott rangú dspu::Equalizer csatornánként. A foglalás (init) a konstruktorban, nem valós idejű szálon. */
+    /**
+     * Egy adott rangú dspu::Equalizer csatornánként (eq), és a háttérszálas kernelépítés „építő” példányai (bld). A
+     * foglalás (init) nem valós idejű szálon történik: a futó példányoké a konstruktorban, az építőké az első építés
+     * előtt (initBuilder). A két példány kernelpufferei az átvételkor helyet cserélnek; együtt szűnnek meg.
+     */
     struct EqPair {
         explicit EqPair(size_t r) : rank(r) {
             for (auto& e : eq) {
@@ -333,9 +458,21 @@ struct Equalizer::Impl {
                 e.set_smooth(true);
             }
         }
+        /** Nem valós idejű (prepMu alatt): az építő példányok lefoglalása. false: nem sikerült. */
+        bool initBuilder() {
+            if (bldTried) return bldOk;
+            bldTried = true;
+            bldOk = true;
+            for (auto& b : bld) bldOk = bldOk && b.init(EQ_FILTERS, rank);
+            return bldOk;
+        }
         size_t rank;
         bool ok = true;
-        dspu::Equalizer eq[2];
+        AqEq eq[2];
+        AqEq bld[2];
+        bool bldTried = false, bldOk = false;    // prepMu alatt
+        std::atomic<int> kstate{kKernelIdle};    // a bld-ben lévő kernel állapota (kKernel*)
+        EqSpec built;   // a közzétett kernel leírása: a háttérszál írja (kKernelIdle), a feldolgozó szál olvassa (kKernelAdopting)
     };
     Channel ch[2];
     float vBuffer[EQ_BUFFER_SIZE];
@@ -355,11 +492,44 @@ struct Equalizer::Impl {
     std::atomic<bool> swapping{false};
     std::atomic<size_t> activeRank{EQ_RANK};
     std::atomic<int32_t> rankBase{0};   // Equalizer::setRankBase (0 = automatikus)
-    std::mutex prepMu;                  // a prepare() hívói (nem valós idejű szálak) egymás után
+    std::mutex prepMu;                  // a prepare() és a serviceWorker() hívói (nem valós idejű szálak) egymás után
+
+    // ---- Háttérszálas kernelépítés (M2b; a leírás az ee_dsp.hpp-ban)
+    //
+    // A feldolgozó szál az update()-ben közzéteszi a kért kernel leírását (wantShared, seqlock). A serviceWorker()
+    // (prepMu alatt) a futó pár építő példányaiban megépíti, a leírását a pár `built` mezőjébe írja, és a `kstate`-et
+    // kKernelReady-re állítja. A feldolgozó szál (tryAdopt) a kstate-et kKernelAdopting-ra váltva veszi át: a
+    // kernelpufferek mutatóit cseréli a futó és az építő példány között. Az építőhöz a háttérszál csak kKernelIdle
+    // állapotban nyúl, a feldolgozó szál csak kKernelAdopting állapotban. A párokat csak a prepare() és a destruktor
+    // szabadítja fel, a prepMu alatt, ezért a serviceWorker() alatt a futó pár biztosan él.
+    std::atomic<bool> asyncOn{false};
+    std::atomic<EqPair*> activeShared{nullptr};   // az `active` másolata a háttérszálnak
+    std::atomic<uint32_t> wantSeq{0};             // a wantShared seqlockja (páratlan: írás folyamatban)
+    EqSpec wantShared;
+    uint32_t wantBuild = 0;                       // a wantShared-hez kell-e háttérszálas építés (a seqlock védi)
+    std::atomic<uint32_t> needGen{0};             // nő, amikor a futó példány kernel nélkül marad (szerkezetváltás)
+    std::atomic<uint64_t> rtBuilds{0};
+    std::atomic<uint64_t> workerBuilds{0};
+    // csak a feldolgozó szál
+    EqSpec want;               // a legutóbbi update() leírása
+    EqSpec run;                // a futó kernel leírása (ha haveKernel)
+    EqSpec scratch;
+    bool physValid = false;    // a futó példányok FIR / FFT / SPM módban, a `want` szerkezetében állnak
+    bool haveKernel = false;   // és van hozzá kernelük
+    bool asyncRegime = false;  // a legutóbbi update() a háttérszálas úton ment
+    // csak a serviceWorker() (prepMu alatt)
+    EqPair* wPair = nullptr;
+    EqSpec wSpec;              // a legutóbb közzétett kernel leírása
+    EqSpec wWant;
+    bool wValid = false;
+    uint32_t wNeedGen = 0;
+    std::atomic<uint32_t> wSeenSeq{0};   // az eddig feldolgozott kérés (wantSeq) és needGen
+    std::atomic<uint32_t> wSeenGen{0};
 
     Impl() {
         initDsp();
         active = new EqPair(EQ_RANK);
+        activeShared.store(active);
         for (size_t c_idx = 0; c_idx < 2; ++c_idx) {
             Channel& c = ch[c_idx];
             c.sOversampler.init();
@@ -383,6 +553,8 @@ struct Equalizer::Impl {
     /** Nem valós idejű: a `rank` rangú tartalékpár elkészítése. false, ha a foglalás nem sikerült (a régi rang marad). */
     bool prepare(size_t rank) {
         std::lock_guard<std::mutex> lk(prepMu);  // több nem valós idejű hívó (motor, kimenet szála) ne fusson egyszerre
+        wPair = nullptr;                         // a serviceWorker() ne hivatkozzon itt felszabadított párra
+        wValid = false;
         EqPair* old = spare.exchange(nullptr);   // a feldolgozó szál ezt már nem veheti át
         while (swapping.load()) std::this_thread::yield();
         delete retired.exchange(nullptr);
@@ -413,7 +585,7 @@ struct Equalizer::Impl {
         EqPair* s = spare.load();
         if (s && s->rank == rank && spare.compare_exchange_strong(s, nullptr)) {
             for (size_t c_idx = 0; c_idx < 2; ++c_idx) {
-                dspu::Equalizer& n = s->eq[c_idx];
+                AqEq& n = s->eq[c_idx];
                 n.set_mode(active->eq[c_idx].mode());
                 n.set_sample_rate(fSampleRate * nDecramp);
                 n.set_actual_sample_rate(fSampleRate);
@@ -422,16 +594,172 @@ struct Equalizer::Impl {
             }
             EqPair* old = active;
             active = s;
+            activeShared.store(s);
             activeRank.store(rank);
             retired.store(old);
             bSmoothMode = false;
+            physValid = false;    // az új példányoknak még nincs kernelük: a következő update() rendezi
+            haveKernel = false;
         }
         swapping.store(false);
     }
 
+    // ---------------------------------------------------------- háttérszálas kernelépítés
+
+    /** Valós idejű: a kért kernel leírásának közzététele a háttérszálnak (seqlock, mint a ParamBlock). */
+    void publishWant(const EqSpec& s, bool build) {
+        const uint32_t q = wantSeq.load(std::memory_order_relaxed);
+        wantSeq.store(q + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+        std::memcpy(static_cast<void*>(&wantShared), &s, sizeof(EqSpec));
+        wantBuild = build ? 1u : 0u;
+        std::atomic_thread_fence(std::memory_order_release);
+        wantSeq.store(q + 2, std::memory_order_release);
+    }
+
+    bool readWant(EqSpec& out, bool& build, uint32_t& seq) const {
+        const uint32_t s1 = wantSeq.load(std::memory_order_acquire);
+        if (s1 & 1u) return false;
+        std::memcpy(static_cast<void*>(&out), static_cast<const void*>(&wantShared), sizeof(EqSpec));
+        const uint32_t b = wantBuild;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (wantSeq.load(std::memory_order_relaxed) != s1) return false;
+        build = b != 0;
+        seq = s1;
+        return true;
+    }
+
+    /** Nem valós idejű: a legutóbb kért kernel megépítése a futó pár építő példányaiban (Equalizer::serviceWorker). */
+    bool serviceWorker() {
+        if (!asyncOn.load(std::memory_order_relaxed)) return true;
+        // Gyors út: nincs új kérés, és a futó példány sem maradt kernel nélkül
+        if (wantSeq.load(std::memory_order_acquire) == wSeenSeq.load(std::memory_order_relaxed) &&
+            needGen.load(std::memory_order_acquire) == wSeenGen.load(std::memory_order_relaxed))
+            return true;
+
+        std::lock_guard<std::mutex> lk(prepMu);
+        const uint32_t g = needGen.load(std::memory_order_acquire);   // a kérés olvasása előtt
+        EqSpec& w = wWant;
+        bool build = false;
+        uint32_t seq = 0;
+        if (!readWant(w, build, seq)) return false;   // épp írás zajlik
+        const auto done = [&]() {
+            wSeenSeq.store(seq, std::memory_order_relaxed);
+            wSeenGen.store(g, std::memory_order_relaxed);
+            return true;
+        };
+        const auto mode = static_cast<dspu::equalizer_mode_t>(w.mode);
+        if (!build || !isKernelMode(mode)) return done();
+
+        EqPair* p = activeShared.load(std::memory_order_acquire);
+        if (!p || p->rank != w.rank) return false;   // rangcsere közben: a feldolgozó szál mindjárt új kérést tesz közzé
+        if (wPair != p) {
+            wPair = p;
+            wValid = false;
+        }
+        int st = p->kstate.load(std::memory_order_acquire);
+        if (st == kKernelAdopting) return false;
+        if (wValid && wSpec == w) {
+            // Ez a kernel már elkészült. Ha még a helyén van, a feldolgozó szál át fogja venni. Ha már elvitte, csak
+            // akkor kell újra, ha a futó példány azóta kernel nélkül maradt (needGen).
+            if (st == kKernelReady) {
+                wNeedGen = g;
+                return done();
+            }
+            if (g == wNeedGen) return done();
+        }
+        // Az elavult, még át nem vett kernel visszavétele (ha a feldolgozó szál épp most kezdte nézni: később újra)
+        if (st == kKernelReady && !p->kstate.compare_exchange_strong(st, kKernelIdle, std::memory_order_acq_rel)) return false;
+        wValid = false;
+        if (!p->initBuilder()) {
+            asyncOn.store(false);   // nincs memória az építőnek: vissza a hívó szálán építéshez (a feldolgozó szál átvált)
+            return done();
+        }
+        {
+            DspScope scope;
+            for (size_t c_idx = 0; c_idx < 2; ++c_idx) {
+                AqEq& b = p->bld[c_idx];
+                b.set_mode(mode);
+                b.set_sample_rate(size_t{w.sr} * w.decramp);
+                b.set_actual_sample_rate(w.sr);
+                for (size_t j = 0; j < EQ_FILTERS; ++j) {
+                    dspu::filter_params_t fp = w.fp[c_idx][j];
+                    b.limit_params(j, &fp);
+                    b.set_params(j, &fp);
+                }
+                b.forceRebuild();   // a pufferei az átvételkor cserélődhettek: mindig teljes számolás
+                b.get_latency();    // itt épül a kernel (EF_SMOOTH nélkül: a vConv-ba)
+            }
+        }
+        p->built = w;
+        wSpec = w;
+        wValid = true;
+        wNeedGen = g;
+        workerBuilds.fetch_add(1, std::memory_order_relaxed);
+        p->kstate.store(kKernelReady, std::memory_order_release);
+        return done();
+    }
+
+    static bool typesDiffer(const EqSpec& a, const EqSpec& b) {
+        for (size_t c = 0; c < 2; ++c)
+            for (size_t j = 0; j < EQ_FILTERS; ++j)
+                if (a.fp[c][j].nType != b.fp[c][j].nType || a.fp[c][j].nSlope != b.fp[c][j].nSlope) return true;
+        return false;
+    }
+
+    /** Valós idejű: a közzétett kernel átvétele, ha a futó szerkezethez készült (mutatócsere, foglalás és zár nélkül). */
+    void tryAdopt() {
+        if (!asyncRegime || !physValid) return;
+        EqPair* p = active;
+        if (p->kstate.load(std::memory_order_acquire) != kKernelReady) return;
+        int exp = kKernelReady;
+        if (!p->kstate.compare_exchange_strong(exp, kKernelAdopting, std::memory_order_acq_rel)) return;
+        const EqSpec& b = p->built;
+        int next = kKernelReady;   // más szerkezethez készült: marad, a háttérszál veszi vissza, amikor az új kérést látja
+        if (b.sameStructure(want)) {
+            next = kKernelIdle;
+            if (!haveKernel) {
+                for (size_t c = 0; c < 2; ++c) p->eq[c].adoptFirst(p->bld[c]);
+                haveKernel = true;
+                run = b;
+            } else if (!(b == run) && !(run == want)) {
+                // Sávállítás. (Ha a futó kernel már a kért, a közzétett pedig más, akkor az elavult: eldobjuk.)
+                const bool hard = typesDiffer(run, b);
+                for (size_t c = 0; c < 2; ++c) p->eq[c].adoptBands(p->bld[c], hard);
+                run = b;
+            }
+        }
+        p->kstate.store(next, std::memory_order_release);
+    }
+
+    /** Tartalék út: a kernel megépítése a hívó (feldolgozó) szálon, a késleltető vonal megtartásával. */
+    void buildOnCaller() {
+        for (Channel& c : ch) c.pEq->buildNow();
+        rtBuilds.fetch_add(2, std::memory_order_relaxed);
+        haveKernel = true;
+        run = want;
+    }
+
+    /** Valós idejű: a háttérszál leállt (setAsync(false)): ami függőben maradt, az a hívó szálán épül meg. */
+    void leaveAsync() {
+        if (physValid) {
+            if (!haveKernel) {
+                buildOnCaller();
+            } else if (!(run == want)) {
+                for (Channel& c : ch) c.pEq->forceRebuild();   // a process() építi meg, az LSP keresztúsztatásával
+                run = want;
+            }
+        }
+        asyncRegime = false;
+    }
+
+    // ---------------------------------------------------------- beállítás és feldolgozás
+
     void update(const ParamData& d) {
         if (fSampleRate == 0) return;
         const dspu::equalizer_mode_t eq_mode = get_eq_mode(d.eqMode);
+        const bool kernelMode = isKernelMode(eq_mode);
+        const bool useAsync = kernelMode && asyncOn.load(std::memory_order_relaxed);
         bool mode_changed = false;
         bool decramp_changed = false;
         bSmoothMode = false;
@@ -441,6 +769,12 @@ struct Equalizer::Impl {
             nDecramp = decramp;
             decramp_changed = true;
         }
+        // A kernel leírása (a sávok a limit_params előtti értékkel: az építő példány ugyanúgy korlátoz)
+        EqSpec& s = scratch;
+        s.sr = fSampleRate;
+        s.decramp = decramp;
+        s.rank = static_cast<uint32_t>(active->rank);
+        s.mode = static_cast<int>(eq_mode);
         for (size_t c_idx = 0; c_idx < 2; ++c_idx) {
             Channel& c = ch[c_idx];
             c.sOversampler.set_sample_rate(fSampleRate);
@@ -462,6 +796,7 @@ struct Equalizer::Impl {
                 dspu::filter_params_t* fp = &f.sFP;
                 dspu::filter_params_t* op = &f.sOldFP;
                 band_params_channel(d, static_cast<int>(c_idx), j, fp);
+                s.fp[c_idx][j] = *fp;
                 c.pEq->limit_params(j, fp);
                 const bool type_changed = (fp->nType != op->nType) || (fp->nSlope != op->nSlope);
                 const bool param_changed = (fp->fGain != op->fGain) || (fp->fFreq != op->fFreq) ||
@@ -477,19 +812,65 @@ struct Equalizer::Impl {
         if (mode_changed || (eq_mode != dspu::EQM_IIR))
             bSmoothMode = false;
 
+        if (useAsync) {
+            // Háttérszálas út: itt nem épül kernel. Sávállításnál a régi kernel szól tovább, amíg az új meg nem érkezik;
+            // szerkezetváltásnál (mód, decramp, ráta, rang) a késleltető vonal üresen indul, és a kernel az első
+            // kerethatárig ráér (process()).
+            const bool structChanged = !physValid || !s.sameStructure(want);
+            size_t lat = 0;
+            for (Channel& c : ch) {
+                if (structChanged) c.pEq->restartEmpty();
+                else c.pEq->markClean();
+                lat = std::max(lat, c.sOversampler.latency() +
+                                        eqLatencyBase(kernelLatency(eq_mode, active->rank), c.sOversampler.get_oversampling()));
+            }
+            if (structChanged) {
+                physValid = true;
+                haveKernel = false;
+                needGen.fetch_add(1, std::memory_order_release);
+            }
+            asyncRegime = true;
+            want = s;
+            publishWant(s, true);
+            latency = lat;
+            tryAdopt();   // ha a kernel már kész (pl. leállított feldolgozásnál a hívó építtette meg)
+            return;
+        }
+
+        // A hívó szálán építő út (háttérszál nélkül, és IIR módban mindig).
+        // Szerkezetváltásnál (mód, decramp, ráta, rang) a késleltető vonal üresen indul, ezért az új kernel közvetlenül
+        // lép életbe, ahogy a háttérszálas úton is: nincs miből átúsztatni (a régi kernel más rátára készült, a most
+        // átvett rangú példányé pedig üres).
+        bool direct = mode_changed || (kernelMode && (!physValid || !s.sameStructure(want)));
+        if (asyncRegime && kernelMode && physValid) {
+            // A háttérszálas útról vissza (leállt a háttérszál): ami ott függőben maradt, itt épül meg
+            if (!haveKernel) {
+                for (Channel& c : ch) c.pEq->forceRebuild();
+                direct = true;
+            } else if (!(run == s)) {
+                for (Channel& c : ch) c.pEq->forceRebuild();
+            }
+        }
+        asyncRegime = false;
         size_t lat = 0;
         for (size_t c_idx = 0; c_idx < 2; ++c_idx) {
             Channel& c = ch[c_idx];
             const size_t ovs_lat = c.sOversampler.latency();
+            if (c.pEq->kernelDirty()) rtBuilds.fetch_add(1, std::memory_order_relaxed);
             // Módváltáskor az új FIR/FFT kernel közvetlenül lép életbe (get_latency() itt építi fel).
             // Simítással az LSP az első blokkban még a régi kernellel számolna és abból úsztatna át, de SPM után
             // ott nem FIR kernel van (hanem SPM magnitúdó) -> kattanás. A váltást a lánc úgyis le-fel úsztatja.
-            if (mode_changed) c.pEq->set_smooth(false);
+            if (direct) c.pEq->set_smooth(false);
             const size_t eq_lat = c.pEq->get_latency();
-            if (mode_changed) c.pEq->set_smooth(true);
+            if (direct) c.pEq->set_smooth(true);
             lat = std::max(lat, ovs_lat + eqLatencyBase(eq_lat, c.sOversampler.get_oversampling()));
         }
         latency = lat;
+        physValid = kernelMode;
+        haveKernel = kernelMode;
+        if (kernelMode) run = s;
+        want = s;
+        publishWant(s, false);
     }
 
     void process_channel(Channel& c, const float* in, size_t start, size_t samples, size_t total_samples) {
@@ -541,6 +922,23 @@ struct Equalizer::Impl {
     }
 
     void process(float* L, float* R, size_t samples) {
+        if (asyncRegime) {
+            if (!asyncOn.load(std::memory_order_relaxed)) {
+                leaveAsync();
+            } else if (physValid && !haveKernel) {
+                // Szerkezetváltás után, kernel nélkül: az első kerethatárig a dspu::Equalizer csak gyűjti a bemenetet
+                // (a kimenete az üres késleltető vonal). Ha ez a blokk átlépné a határt, most kell a kernel: ha a
+                // háttérszál addig sem készült el vele, a tartalék út építi meg, itt.
+                const size_t room = std::min(ch[0].pEq->graceRoom(), ch[1].pEq->graceRoom());
+                if (samples * ch[0].sOversampler.get_oversampling() > room) {
+                    tryAdopt();
+                    if (!haveKernel) buildOnCaller();
+                }
+            }
+        }
+        for (Channel& c : ch)
+            if (c.pEq->kernelDirty()) rtBuilds.fetch_add(1, std::memory_order_relaxed);   // a process() itt építene
+
         float* io[2] = { L, R };
         for (size_t offset = 0; offset < samples;) {
             const size_t to_process = std::min(samples - offset, EQ_BUFFER_SIZE);
@@ -590,6 +988,20 @@ bool Equalizer::adoptWantedRank() {
     return p_->active->rank != before;
 }
 void Equalizer::update(const ParamData& d) { p_->update(d); }
+
+void Equalizer::setAsync(bool on) { p_->asyncOn.store(on); }
+bool Equalizer::async() const { return p_->asyncOn.load(); }
+bool Equalizer::serviceWorker() { return p_->serviceWorker(); }
+bool Equalizer::workerIdle() const {
+    if (!p_->asyncOn.load()) return true;
+    const uint32_t q = p_->wantSeq.load();
+    return (q & 1u) == 0 && q == p_->wSeenSeq.load() && p_->needGen.load() == p_->wSeenGen.load();
+}
+void Equalizer::pollKernel() { p_->tryAdopt(); }
+bool Equalizer::kernelCurrent() const { return !p_->asyncRegime || (p_->haveKernel && p_->run == p_->want); }
+uint64_t Equalizer::rtKernelBuilds() const { return p_->rtBuilds.load(); }
+uint64_t Equalizer::workerKernelBuilds() const { return p_->workerBuilds.load(); }
+
 void Equalizer::process(float* L, float* R, size_t n) {
     p_->process(L, R, n);
     // A FIR/FFT/SPM átkonfigurálás a feldolgozáskor történik; a késleltetés utána érvényes

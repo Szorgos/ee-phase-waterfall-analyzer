@@ -64,11 +64,16 @@ public:
 
     // ------------------------------------------------------------ vezérlés (nem valós idejű)
 
-    /** Mintavételi frekvencia (hívás csak leállított feldolgozás mellett): prepareSampleRate + setSampleRateRT. */
+    /**
+     * Mintavételi frekvencia (hívás csak leállított feldolgozás mellett; foglal és zárol): prepareSampleRate +
+     * setSampleRateRT. Futó háttérszál mellett az EQ új rátához tartozó FIR / FFT / SPM kernele is itt, a hívó szálán
+     * készül el (ee::Equalizer::serviceWorker), így az első process() már készen találja.
+     */
     void setSampleRate(double sr) {
         if (sr <= 0) return;
         prepareSampleRate(sr);
         setSampleRateInternal(static_cast<uint32_t>(std::lround(sr)));
+        if (workerRunning_.load()) eq_.serviceWorker();
     }
 
     /**
@@ -93,6 +98,11 @@ public:
 
     /** Az EQ futó FIR/FFT/SPM rangja (teszteknek; a feldolgozó szálról vagy leállított láncnál olvasd). */
     size_t eqFirRank() const { return eq_.firRank(); }
+    /** Az EQ futó kernele a legutóbb alkalmazott beállításé-e (teszteknek; a feldolgozó szálról vagy leállított láncnál). */
+    bool eqKernelCurrent() const { return eq_.kernelCurrent(); }
+    /** A feldolgozó szálon, illetve a háttérszálon épült EQ-kernelek száma (ee::Equalizer; bármely szálról). */
+    uint64_t eqRtKernelBuilds() const { return eq_.rtKernelBuilds(); }
+    uint64_t eqWorkerKernelBuilds() const { return eq_.workerKernelBuilds(); }
 
     /**
      * A lejátszó saját láncának EQ-alaprangja (ParamData::playerEqRank; 0 = automatikus, különben 12..16 48 kHz-en, a
@@ -130,24 +140,34 @@ public:
         return ir_;
     }
 
-    /** Háttérszál indítása. A tick (opcionális) minden körben lefut (pl. közös memória figyelése). */
+    /**
+     * Háttérszál indítása. A tick (opcionális) minden körben lefut (pl. közös memória figyelése). Innentől az EQ
+     * FIR / FFT / SPM kernelét is a háttérszál építi (ee::Equalizer::setAsync), a feldolgozó szál csak átveszi.
+     */
     void startWorker(std::function<void()> tick = {}) {
         if (workerRunning_.exchange(true)) return;
         tick_ = std::move(tick);
+        eq_.setAsync(true);
         worker_ = std::thread(&AetherChain::workerLoop, this);
     }
 
+    /** A háttérszál leállítása. Utána az EQ kernele újra a feldolgozó szálon épül (ami függőben maradt, az is). */
     void stopWorker() {
         if (!workerRunning_.exchange(false)) return;
         if (worker_.joinable()) worker_.join();
+        eq_.setAsync(false);
     }
 
-    /** Teszteknek: megvárja, amíg a háttérszál minden változást feldolgozott. */
+    /**
+     * Teszteknek (és a valós időnél gyorsabb feldolgozásnak): megvárja, amíg a háttérszál minden változást feldolgozott,
+     * az EQ kért kernelét is. A kész példányokat a következő process() veszi át.
+     */
     bool waitIdle(int timeoutMs = 5000) {
         const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
         while (std::chrono::steady_clock::now() < until) {
             if (workerIdle_.load() && workerParams_.currentSeq() == workerSeenSeq_.load() &&
-                irVersion_.load() == workerSeenIr_.load() && quantum_.load() == workerSeenQuantum_.load()) {
+                irVersion_.load() == workerSeenIr_.load() && quantum_.load() == workerSeenQuantum_.load() &&
+                eq_.workerIdle()) {
                 return true;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -241,6 +261,7 @@ public:
     /** Helyben végzett sztereó feldolgozás. */
     void process(float* L, float* R, size_t n) {
         ee::DspScope scope;
+        eq_.pollKernel();   // a háttérszálon elkészült EQ-kernel átvétele (mutatócsere, foglalás és zár nélkül)
         if (flushReq_.load(std::memory_order_relaxed) && flushReq_.exchange(false, std::memory_order_acq_rel)) flushRT();
         if (playerRank_.load(std::memory_order_relaxed)) checkEqRankRT();
         // Futás közben átkapcsolt élő korlát (setLiveCap, pl. a hangforrás szerinti döntés): a mentett beállítást az új
@@ -787,6 +808,10 @@ private:
             hb.beat("dsp: mono fir");
             monoBass_.serviceWorker(d, sr, !dspBypassFlag_.load(std::memory_order_relaxed));
 
+            // EQ: a feldolgozó szál által kért FIR / FFT / SPM kernel (a legutolsó beállításé)
+            hb.beat("dsp: eq kernel");
+            eq_.serviceWorker();
+
             IrKey want;
             IrData ir;
             uint64_t irVer = 0;
@@ -843,7 +868,12 @@ private:
             workerSeenIr_ = irVer;
             workerSeenQuantum_ = quantum;
             workerIdle_ = true; // minden ismert változás feldolgozva (az átvétel a valós idejű szálon történik)
-            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            // 15 ms pihenő, közben 5 ms-onként az EQ kérése: szerkezetváltás után a kernelnek az első keret végéig
+            // (élő úton kb. 43 ms) meg kell érkeznie, különben a feldolgozó szál építi meg. Kérés nélkül ez két atomi olvasás.
+            for (int i = 0; i < 3 && workerRunning_; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                if (i < 2) eq_.serviceWorker();
+            }
         }
     }
 

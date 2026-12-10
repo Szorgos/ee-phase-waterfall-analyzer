@@ -99,8 +99,46 @@ public:
      * üres lesz. true: a futó rang most más, mint előtte volt.
      */
     bool adoptWantedRank();
-    /** Beállítások átvétele (a plugin update_settings() megfelelője; valós idejű szálból is hívható). */
+    /**
+     * Beállítások átvétele (a plugin update_settings() megfelelője; valós idejű szálból is hívható). Háttérszálas
+     * kernelépítésnél (setAsync) FIR / FFT / SPM módban itt nem épül kernel: lásd serviceWorker() és pollKernel().
+     */
     void update(const ParamData& d);
+
+    // ---- A FIR / FFT / SPM kernel építése háttérszálon (M2b)
+    //
+    // Háttérszál nélkül (setAsync(false), alapállapot) a kernel az update() / process() hívójának szálán épül, mint az
+    // LSP pluginban. Bekapcsolva az update() csak közzéteszi, milyen kernel kell; a serviceWorker() építi meg egy azonos
+    // rangú „építő” példányban, a feldolgozó szál pedig mutatócserével veszi át (foglalás, felszabadítás, zár nélkül).
+    //  - Sávállítás (a mód, a decramp, a ráta és a rang ugyanaz): a régi kernel szól, amíg az új el nem készül; az
+    //    átmenet ugyanaz, mint háttérszál nélkül (SPM: az átfedő ablakos összeadás, FIR / FFT: az LSP keresztúsztatása).
+    //  - Szerkezetváltás (mód, decramp, ráta, rang): a késleltető vonal üresen indul, és az első keret végéig (FIR / FFT:
+    //    2^rang, SPM: 2^rang / 2 minta) az EQ kernel nélkül is fut (addig csak gyűjti a bemenetet, a kimenete csend, mint
+    //    háttérszál nélkül). Ha a kernel addig megérkezik, a kimenet mintára ugyanaz, mint háttérszál nélkül.
+    //  - Tartalék: ha a kernel az első keret végéig nem érkezik meg (túlterhelt gép, vagy a valós időnél gyorsabb
+    //    feldolgozás), a feldolgozó szál maga építi meg, ahogy háttérszál nélkül mindig; az rtKernelBuilds() ezt számolja.
+    // Az IIR mód mindig a hívó szálán számol (ott csak biquad-együtthatók készülnek).
+
+    /** A háttérszálas kernelépítés be- és kikapcsolása (a lánc háttérszálának indulásakor és leállásakor; bármely szálról). */
+    void setAsync(bool on);
+    bool async() const;
+    /**
+     * Nem valós idejű (a lánc háttérszála; leállított feldolgozásnál a hívó szál is): a legutóbbi update() által kért
+     * kernel elkészítése, ha még nincs kész. Mindig a legutolsó kérésből épít; a még át nem vett, elavult kernelt
+     * visszaveszi. Zárol és (az első építésnél) foglal.
+     * @return true, ha nincs több teendő; false, ha a hely épp foglalt (rövid várakozás után újra kell hívni).
+     */
+    bool serviceWorker();
+    /** A serviceWorker() minden eddigi kérést feldolgozott-e (bármely szálról; háttérszál nélkül mindig true). */
+    bool workerIdle() const;
+    /** Valós idejű: az elkészült kernel átvétele, ha a futó szerkezethez készült. Minden blokk elején hívandó. */
+    void pollKernel();
+    /** A futó kernel a legutóbbi update() beállításához tartozik-e (a feldolgozó szálról; háttérszál nélkül mindig). */
+    bool kernelCurrent() const;
+    /** A feldolgozó szálon (update / process) épült FIR / FFT / SPM kernelek száma, csatornánként számolva. */
+    uint64_t rtKernelBuilds() const;
+    /** A serviceWorker() által épített kernelek száma (sztereó páronként egy). */
+    uint64_t workerKernelBuilds() const;
     /** Helyben végzett sztereó feldolgozás. */
     void process(float* L, float* R, size_t n);
     /** Késleltetés mintában (FIR/FFT/SPM mód és decramp túlmintavételezés). */
