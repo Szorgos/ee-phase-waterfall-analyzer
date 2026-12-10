@@ -67,6 +67,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   );
   check(true, "kívülről 70%-ra állítva: az 5.0 felület követi");
 
+  // Egérgörgő a csúszka fölött: egy lépés felfelé = +1 %, a motoron át a nyelő hangerejéig
+  const box = await page.locator('[data-testid="player-volume-slider"]').boundingBox();
+  check(box && box.width >= 143, `a csúszka szélessége ${box ? Math.round(box.width) : "?"} px (144 kell)`);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -100);
+  await sleep(900);
+  check(volPct() === 71, `egy görgőlépés felfelé: dac_a hangereje ${volPct()}% (71 kell)`);
+  check(/71%/.test(await page.innerText('[data-testid="player-volume-pct"]')), "a felület 71%-ot mutat");
+
   check(
     errors.length === 0,
     "nincs JavaScript-hiba" + (errors.length ? ": " + errors.join(" | ") : "")

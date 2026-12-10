@@ -187,8 +187,8 @@ describe("Streamer-cél a felületen", () => {
     act(() => {
       byId("player-volume-box")!.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
     });
-    expect(sent).toContainEqual({ type: "set_volume", level: 0.42 });
-    expect(byId("player-volume-pct")!.textContent).toBe("42%");
+    expect(sent).toContainEqual({ type: "set_volume", level: 0.41 });
+    expect(byId("player-volume-pct")!.textContent).toBe("41%");
     // a helyi hangerő nem változik
     expect(usePlayerStore.getState().volumeLevel).toBe(1);
   });

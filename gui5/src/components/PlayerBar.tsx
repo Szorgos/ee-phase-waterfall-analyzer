@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import {
   Disc3,
   ListMusic,
@@ -47,8 +47,9 @@ export function formatMediaFmt(fmt: { rate?: number; bits?: number; dsd?: number
  * Fix alsó lejátszósáv (F-046, F-047, F-048, DESIGN.md 2. pont, 64px).
  * - Bal: kattintható borító → Most szól, cím/előadó, formátumcímke / LIVE jelvény
  * - Közép: szállításvezérlők, keverés/ismétlés, sor gomb (F-048), interaktív tekerősáv (R5)
- * - Jobb: némítás + hangerőcsúszka (60 ms throttle + görgő ±2%)
+ * - Jobb: némítás + hangerőcsúszka (144 px, 60 ms throttle + görgő ±1%)
  */
+export const VOLUME_WHEEL_STEP_PCT = 1;
 export function PlayerBar() {
   const lang = useAppStore((s) => s.lang);
   const connected = useAppStore((s) => s.connectionPhase === "connected");
@@ -102,6 +103,11 @@ export function PlayerBar() {
   const volThrottleRef = useRef<number>(0);
   const volTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const volReleaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A felhasználó utoljára beállított értéke (%), amíg a helyi húzás-zár él. A görgő ebből lép tovább, mert gyors
+  // görgetésnél a következő esemény a React újrarajzolása előtt is megérkezhet.
+  const volPctRef = useRef<number | null>(null);
+  const volBoxRef = useRef<HTMLDivElement | null>(null);
+  const wheelRef = useRef<(e: WheelEvent) => void>(() => {});
 
   useEffect(() => {
     return () => {
@@ -142,6 +148,7 @@ export function PlayerBar() {
   const artSrc = mediaArtUrl || (media.artId ? artCache[media.artId] : null);
   const fmtBadge = media.live ? "LIVE" : formatMediaFmt(media.fmt);
   // Léptetés közben (amíg az új dal el nem indul) a csúszka és a számláló áll.
+  const shownVolPct = dragVolPct !== null ? dragVolPct : muted ? 0 : Math.round(volLevel * 100);
   const shownPos = seekingPos !== null ? seekingPos : mediaSwitchPos !== null ? mediaSwitchPos : displayPos;
 
   const handleQueueClick = () => {
@@ -158,12 +165,14 @@ export function PlayerBar() {
 
   const handleVolumeChange = (pct: number) => {
     const clamped = Math.max(0, Math.min(100, pct));
+    volPctRef.current = clamped;
     setDragVolPct(clamped);
     // Ha egérfelengedés nélküli input/change érkezik, 300 ms után engedje el a helyi húzás-zárat,
     // hogy a külső rendszer-hangerőváltozások (pl. OS mixer / pactl) mindig látszódjanak.
     if (volReleaseTimerRef.current) clearTimeout(volReleaseTimerRef.current);
     volReleaseTimerRef.current = setTimeout(() => {
       volReleaseTimerRef.current = null;
+      volPctRef.current = null;
       setDragVolPct(null);
     }, 300);
     const now = Date.now();
@@ -179,7 +188,8 @@ export function PlayerBar() {
       volTimerRef.current = setTimeout(() => {
         volTimerRef.current = null;
         volThrottleRef.current = Date.now();
-        applyVolume(clamped / 100);
+        // a várakozás alatt érkezett legutolsó érték menjen ki, ne az, amelyik az időzítőt elindította
+        applyVolume((volPctRef.current ?? clamped) / 100);
       }, wait);
     }
   };
@@ -194,10 +204,29 @@ export function PlayerBar() {
       volReleaseTimerRef.current = null;
     }
     const clamped = Math.max(0, Math.min(100, pct));
+    volPctRef.current = null;
     setDragVolPct(null);
     volThrottleRef.current = Date.now();
     applyVolume(clamped / 100);
   };
+
+  // Görgő a hangerő dobozán (némítás + csúszka + százalék): lépésenként 1 %, ugyanazon a 60 ms-os ritkított úton,
+  // mint a húzás, így gyors görgetésnél sem áradnak a set_volume üzenetek; az utolsó érték mindig elmegy.
+  wheelRef.current = (e: WheelEvent) => {
+    if (!connected || !volAvailable || e.deltaY === 0) return;
+    e.preventDefault();
+    const base = volPctRef.current ?? Math.round(volLevel * 100);
+    handleVolumeChange(base + (e.deltaY < 0 ? VOLUME_WHEEL_STEP_PCT : -VOLUME_WHEEL_STEP_PCT));
+  };
+
+  // Natív, nem passzív figyelő: a React onWheel passzív, abban a preventDefault nem akadályozza meg a görgetést.
+  useEffect(() => {
+    const el = volBoxRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => wheelRef.current(e);
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
 
   const repeatLabel =
     queueRepeat === "one"
@@ -442,16 +471,11 @@ export function PlayerBar() {
 
       {/* Jobb: kimenetválasztó + hangerő (F-047). A választó a görgős hangerő dobozán kívül van, mert a felugró
           listájának görgetése (portálon át is) a dobozhoz buborékolna. */}
-      <div className="flex items-center justify-end gap-2 flex-1 max-w-[260px]">
+      <div className="flex items-center justify-end gap-2 flex-1 max-w-[320px] min-w-0">
       <OutputPicker />
       <div
-        className="flex items-center justify-end gap-2 min-w-[140px]"
-        onWheel={(e) => {
-          if (!connected || !volAvailable) return;
-          e.preventDefault();
-          const delta = e.deltaY < 0 ? 0.02 : -0.02;
-          applyVolume(Math.max(0, Math.min(1, volLevel + delta)));
-        }}
+        ref={volBoxRef}
+        className="flex items-center justify-end gap-2 min-w-0"
         data-testid="player-volume-box"
       >
         {volAvailable ? (
@@ -459,9 +483,10 @@ export function PlayerBar() {
             {showMute && (
               <button
                 type="button"
-                className="aq-btn aq-btn-ghost h-[28px] px-1.5"
+                className="aq-btn aq-btn-ghost h-[28px] px-1.5 shrink-0"
                 disabled={!connected}
                 onClick={() => {
+                  volPctRef.current = null;
                   setDragVolPct(null);
                   applyMute();
                 }}
@@ -478,11 +503,12 @@ export function PlayerBar() {
             )}
             <input
               type="range"
-              className="w-24 h-1.5 accent-[var(--accent)] cursor-pointer"
+              className="aq-volume-range w-[144px] min-w-[96px] shrink"
+              style={{ "--vol": shownVolPct / 100 } as CSSProperties}
               min={0}
               max={100}
               step={1}
-              value={dragVolPct !== null ? dragVolPct : muted ? 0 : Math.round(volLevel * 100)}
+              value={shownVolPct}
               disabled={!connected}
               aria-label={t("np.volume")}
               onChange={(e) => handleVolumeChange(Number(e.target.value))}
@@ -492,14 +518,10 @@ export function PlayerBar() {
               data-testid="player-volume-slider"
             />
             <span
-              className="font-mono text-[11px] text-ink-muted tabular-nums w-8 text-end"
+              className="font-mono text-[11px] text-ink-muted tabular-nums w-8 text-end shrink-0"
               data-testid="player-volume-pct"
             >
-              {dragVolPct !== null
-                ? `${dragVolPct}%`
-                : muted
-                  ? "0%"
-                  : `${Math.round(volLevel * 100)}%`}
+              {`${shownVolPct}%`}
             </span>
           </>
         ) : fixedVolume ? (

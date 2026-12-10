@@ -718,6 +718,51 @@ textarea.aq-text-input {
   cursor: pointer;
 }
 
+/* Lejátszósáv hangerőcsúszkája (felhasználói kérés, 2026-12-10: egérrel pontosabban állítható legyen).
+ * A látható sáv vékony (6 px), a kattintható terület 24 px magas, a fogópont 16 px. A kitöltés a fogópont
+ * közepéig ér: a komponens a --vol (0…1) változót adja meg. */
+.aq-volume-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 24px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.aq-volume-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0,
+    var(--accent) calc(8px + (100% - 16px) * var(--vol, 0)),
+    var(--border-strong) calc(8px + (100% - 16px) * var(--vol, 0)),
+    var(--border-strong) 100%
+  );
+}
+
+.aq-volume-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background-color: var(--accent);
+  border: 2px solid var(--accent-ink);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.aq-volume-range:hover:not(:disabled)::-webkit-slider-thumb {
+  background-color: var(--accent-hover);
+}
+
+.aq-volume-range:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 /* R2: szintmérő sáv csak transform: scaleX-szel animálódik */
 .aq-meter-track {
   position: relative;
