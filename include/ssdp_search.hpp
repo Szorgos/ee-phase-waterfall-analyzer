@@ -247,7 +247,7 @@ inline std::string exchangeRaw(uint32_t ip, uint16_t port, const std::string& me
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
         return ms > 0 ? static_cast<int>(ms) : 0;
     };
-    net::socket_t s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    net::socket_t s = net::openSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == net::kInvalidSocket) return "socket";
     net::setNonBlocking(s, true);
     sockaddr_in a{};
@@ -465,7 +465,7 @@ inline std::map<std::string, SsdpLocation> ssdpSearch(const std::vector<Iface>& 
                                                       const std::vector<std::string>* targets = nullptr) {
     std::map<std::string, SsdpLocation> found;
     if (ifs.empty()) return found;
-    net::socket_t s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    net::socket_t s = net::openSocket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == net::kInvalidSocket) return found;
     sockaddr_in local{};
     local.sin_family = AF_INET;

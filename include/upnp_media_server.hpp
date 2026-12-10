@@ -501,7 +501,7 @@ private:
     std::string base() const { return "http://" + v4Text(cfg_.bindIp) + ":" + std::to_string(port_); }
 
     static net::socket_t openListener(uint32_t ip, int port, int& bound) {
-        net::socket_t s = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        net::socket_t s = net::openSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (s == net::kInvalidSocket) return s;
 #ifndef _WIN32
         int opt = 1;
@@ -545,7 +545,7 @@ private:
 #else
             socklen_t pl = sizeof(peer);
 #endif
-            net::socket_t c = ::accept(listener_, reinterpret_cast<sockaddr*>(&peer), &pl);
+            net::socket_t c = net::acceptSocket(listener_, reinterpret_cast<sockaddr*>(&peer), &pl);
             if (c == net::kInvalidSocket) continue;
             sockaddr_in local{};
 #ifdef _WIN32

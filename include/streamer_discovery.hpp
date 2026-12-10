@@ -185,7 +185,7 @@ inline bool parseLmsPlayers(const std::string& body, std::vector<LmsPlayer>& out
 inline std::vector<LmsServer> lmsSearch(const std::vector<Iface>& ifs, int timeoutMs, const std::atomic<bool>* cancel = nullptr) {
     std::vector<LmsServer> out;
     if (ifs.empty()) return out;
-    net::socket_t s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    net::socket_t s = net::openSocket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == net::kInvalidSocket) return out;
     int one = 1;
     setsockopt(s, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&one), sizeof(one));
