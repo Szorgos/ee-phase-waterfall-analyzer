@@ -185,12 +185,16 @@ class ParsedConfig:
         self.points = [] # list of (freq, db, phase) for CSV/GraphicEQ
 
 def resolve_safe_path(base_dir, rel_path):
-    """Path traversal védelem: csak a base_dir alatt lévő fájlok engedélyezettek."""
-    norm_base = os.path.abspath(base_dir)
-    # Ha abszolút útvonalat adtak meg (pl. C:\... vagy /etc/...)
-    if os.path.isabs(rel_path):
+    r"""Path traversal védelem: csak a base_dir alatt lévő fájlok engedélyezettek.
+
+    A konfigurációk jellemzően Windowson készülnek, ezért a Windows-os írásmód (meghajtóbetű, hálózati út, "\"
+    elválasztó) Linuxon és macOS-en is útvonal, nem egy fájlnév része.
+    """
+    # Abszolút, meghajtó-relatív ("C:x"), gyökér-relatív ("\x") és hálózati ("\\gép\megosztás") út
+    if rel_path.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", rel_path):
         return None
-    target = os.path.abspath(os.path.join(norm_base, rel_path))
+    norm_base = os.path.abspath(base_dir)
+    target = os.path.abspath(os.path.join(norm_base, *rel_path.split("\\")))
     # Ellenőrzés: target a base_dir alatt van-e
     common = os.path.commonpath([norm_base, target])
     if common != norm_base:
@@ -443,11 +447,8 @@ def parse_apo_file(file_path, base_dir=None, visited_files=None):
         if m:
             copy_expr = m.group(1).replace(" ", "").upper()
             if copy_expr == "L=RR=L" or copy_expr == "R=LL=R":
-                # Bal és jobb csatorna felcserélése
-                cfg.eq_split = True
-                cfg.bands_l, cfg.bands_r = cfg.bands_r, cfg.bands_l
-                cfg.delay_l_ms, cfg.delay_r_ms = cfg.delay_r_ms, cfg.delay_l_ms
-                cfg.conv_l, cfg.conv_r = cfg.conv_r, cfg.conv_l
+                # NINCS MEGVALÓSÍTVA: csatornacsere az importban; a sor megnevezve kimarad (mint az import_parser.js-ben).
+                cfg.skipped.append((line, "A csatornacsere nem került át (a bal és a jobb nincs felcserélve)"))
             else:
                 cfg.skipped.append((line, f"Csatornakeverés nem támogatott (csak felcserélés): {line}"))
             continue
