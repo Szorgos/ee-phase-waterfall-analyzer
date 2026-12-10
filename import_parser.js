@@ -192,7 +192,6 @@
       this.bandsL = [];
       this.bandsR = [];
       this.eqSplit = false;
-      this.channelSwap = false;
       this.delayLMs = 0.0;
       this.delayRMs = 0.0;
       this.convL = "";
@@ -335,8 +334,8 @@
       const mInc = line.match(/^Include:\s*(.*)$/i);
       if (mInc) {
         let incPath = mInc[1].trim().replace(/^["']|["']$/g, "");
-        // Biztonsági ellenőrzés (Path traversal és abszolút utak tiltása)
-        const isAbsolute = incPath.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(incPath);
+        // Biztonsági ellenőrzés (Path traversal és abszolút utak tiltása): "/x", "\x", "\\gép\megosztás", "C:\x", "C:x"
+        const isAbsolute = /^[\\/]/.test(incPath) || /^[a-zA-Z]:/.test(incPath);
         const hasParentDir = incPath.includes("..") || incPath.includes("../") || incPath.includes("..\\");
 
         if (isAbsolute || hasParentDir) {
@@ -383,20 +382,14 @@
         // Ellenőrizzük, hogy egyszerű csere-e (L=R R=L)
         const cleanSpec = copySpec.replace(/\s+/g, "").toUpperCase();
         if (cleanSpec === "L=RR=L" || cleanSpec === "R=LL=R") {
-          // Csatornacsere
-          config.channelSwap = true;
-          const tempBands = config.bandsL;
-          config.bandsL = config.bandsR;
-          config.bandsR = tempBands;
-          const tempDelay = config.delayLMs;
-          config.delayLMs = config.delayRMs;
-          config.delayRMs = tempDelay;
-          continue;
+          // NINCS MEGVALÓSÍTVA: csatornacsere az importban. A sor megnevezve kimarad; a sávlisták felcserélése a jelet
+          // nem cserélné fel, csak a bal és a jobb oldal szűrőit tenné rossz csatornára.
+          config.skipped.push([line, "A csatornacsere nem került át (a bal és a jobb nincs felcserélve)", "copySwap"]);
         } else {
           // Bonyolult keverés nem támogatott
           config.skipped.push([line, `Bonyolult csatornakeverés nem támogatott: ${copySpec}`]);
-          continue;
         }
+        continue;
       }
 
       // 8. Filter sorok
@@ -490,8 +483,8 @@
     }
     flushRun();
 
-    // Ha csatornacsere volt vagy a bal és jobb sávlista tartalmilag eltér, akkor van külön bal/jobb EQ
-    config.eqSplit = !!config.channelSwap || !bandsListsEqual(config.bandsL, config.bandsR);
+    // Ha a bal és jobb sávlista tartalmilag eltér, akkor van külön bal/jobb EQ
+    config.eqSplit = !bandsListsEqual(config.bandsL, config.bandsR);
 
     return config;
   }
@@ -656,6 +649,14 @@
         }
       }
     });
+
+    // A pipeline-ban nem hivatkozott DiffEq szűrő is megnevezve marad ki (ugyanaz, mint az import_export.py-ban)
+    const used = new Set([...(pipelineChannels[0] || []), ...(pipelineChannels[1] || [])]);
+    for (const [fName, f] of Object.entries(filterDefs)) {
+      if (!used.has(fName) && f.type === "DiffEq") {
+        config.skipped.push([fName, `Nem támogatott CamillaDSP szűrőtípus: ${f.type}`]);
+      }
+    }
 
     config.eqSplit = !bandsListsEqual(config.bandsL, config.bandsR);
 

@@ -148,6 +148,11 @@ jobs:
           npm test
           npm run build:check
 
+      - name: Import-feldolgozó tesztjei (APO / CamillaDSP, JS és Python)
+        run: |
+          python3 -I tests/test_import.py
+          node tests/test_import.js
+
       - name: Playwright (headless Chromium a felületi tesztekhez)
         run: |
           mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"

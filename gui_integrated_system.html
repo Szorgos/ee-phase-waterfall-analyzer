@@ -13287,13 +13287,21 @@ function applyImportedConfig(parsed, opts) {
   // Konvolúciós fájlok
   const convReadyNow = resolveImportedConvolution(parsed.convL, parsed.convR);
 
-  const limiterInfo = armLimiterForProfile(finalPreamp, true);
+  let limiterInfo = armLimiterForProfile(finalPreamp, true);
   applyEqModeUi(0);
   sendCurveMsg({ type: "set_eq_mode", val: 0 });
 
   closeImportModal();
   updateEqUI();
   drawEq();
+
+  // A drawEq() a túlvezérlés elleni védelemmel a fájl preampja alá állíthatja az értéket: a visszajelzés a ténylegesen
+  // beállított értéket és azt mondja, hogy a védelem állította be
+  if (Math.abs(currentPreamp - finalPreamp) > 0.05) {
+    if (explicitPreamp !== null) preampNote = t("imp.noteGuardFile", { file: explicitPreamp.toFixed(1) });
+    finalPreamp = currentPreamp;
+    limiterInfo = armLimiterForProfile(finalPreamp, false);   // a limiter-sor is a végleges preamphoz igazodjon
+  }
 
   const totalBands = parsed.eqSplit ? (bandsL.length + bandsR.length) : bandsL.length;
   createPresetFromCurrent(opts.presetName, opts.kind);

@@ -43,30 +43,35 @@ const engineState = () => JSON.parse(execFileSync("python3", ["-I", path.join(he
   check(true, "visszaállítva: automatikus, ébren tartás ki, rendszer mintavétel");
   // A 4.0-s felületen a Beállítások önálló munkaterület: a Hangzás gombra kattintva térünk vissza a DSP-modulokhoz
   await page.click("#btnViewSound");
-  await page.waitForSelector("#tabBtn-outstage", { state: "visible", timeout: 5000 });
+  await page.waitForSelector("#tabBtn-outstage", { state: "visible" });   // egy magon, terhelés alatt ~12 mp is lehet
 
   console.log("Csatornák és dither");
   check(await page.isVisible("#tabBtn-outstage"), "a „Csatornák” fül látszik");
   await page.click("#tabBtn-outstage");
-  await page.waitForTimeout(400);
   await page.click("#btnToggle-outstage");
   await page.fill("#in-osDelayL", "1.5");
   await page.fill("#in-osGainR", "-3");
   await page.click("#in-osInvertR");
   await page.selectOption("#in-osDither", "2");
   await page.selectOption("#in-osBits", "0");
-  await page.waitForTimeout(1200);
-  const st = engineState();
+  // Fix alvás helyett: addig kérdezi a motort, amíg a várt állapot meg nem jön (legfeljebb 10 mp)
+  const waitEngine = async ok => {
+    let st = engineState();
+    for (const end = Date.now() + 10000; !ok(st) && Date.now() < end; st = engineState()) await page.waitForTimeout(100);
+    return st;
+  };
+  const moduleOn = s => !!s.modules && s.modules.outstage === 1;
+  const asSet = o => Math.abs(o.delayL - 1.5) < 1e-3 && Math.abs(o.gainR + 3) < 1e-3 && o.invertR === 1 && o.dither === 2 && o.bits === 16;
+  const st = await waitEngine(s => moduleOn(s) && asSet(s.outstage || {}));
   const o = st.outstage || {};
-  check(st.modules && st.modules.outstage === 1, "a modul bekapcsolva a motorban");
-  check(Math.abs(o.delayL - 1.5) < 1e-3 && Math.abs(o.gainR + 3) < 1e-3 && o.invertR === 1 && o.dither === 2 && o.bits === 16,
-        `a motor beállítása: ${JSON.stringify(o)}`);
+  check(moduleOn(st), "a modul bekapcsolva a motorban");
+  check(asSet(o), `a motor beállítása: ${JSON.stringify(o)}`);
   await page.screenshot({ path: path.join(process.env.AQ_SHOTS || process.env.AQ_WORK || here, "gui_outstage.png") });
   await page.waitForFunction(() => /módosítja/.test(document.getElementById("aoPath").innerText), null, { timeout: 8000 });
   check(true, "jelút: a bekapcsolt csatornakiegyenlítés után „A DSP módosítja a jelet”");
   await page.click("#btnToggle-outstage");
-  await page.waitForTimeout(800);
-  check(engineState().modules.outstage === 0, "kikapcsolás a felületről");
+  const off = s => !!s.modules && s.modules.outstage === 0;
+  check(off(await waitEngine(off)), "kikapcsolás a felületről");
 
   check(errors.length === 0, "nincs JavaScript-hiba" + (errors.length ? ": " + errors.join(" | ") : ""));
   await browser.close();

@@ -292,6 +292,14 @@ const p6_kil = parseApoText(t6_kil, { readFileFn: readFileHelper, basePath: dir6
 assertEq(p6_kil.bandsL.length, 0, "06 Kilépő: nincs betöltött sáv");
 const escapeSkips = p6_kil.skipped.filter(s => s[1].includes("kilép") || s[1].includes("Tiltott"));
 assertEq(escapeSkips.length, 3, "06 Mindhárom kilepo Include elutasítva");
+// A kilépő út egyik írásmódja sem jut el a fájlolvasóig, és mind megnevezve marad ki
+for (const inc of ["..\\..\\titkos.txt", "C:/Windows/win.ini", "C:win.ini", "\\Windows\\win.ini",
+  "\\\\gep\\megosztas\\x.txt", "//gep/megosztas/x.txt", "\"../titkos.txt\""]) {
+  const asked = [];
+  const p = parseApoText(`Include: ${inc}\n`, { readFileFn: f => { asked.push(f); return null; }, basePath: dir6 });
+  assertEq(asked.length, 0, `06 kilépő Include (${inc}): nem olvas fájlt`);
+  assertEq(p.skipped.length === 1 && p.skipped[0][1].includes("Tiltott"), true, `06 kilépő Include (${inc}): megnevezve elutasítva`);
+}
 
 // 8. 06-include/kor-a.txt (Ciklusvédelem)
 console.log("Teszt 8: 06-include/kor-a.txt");
@@ -321,9 +329,18 @@ assertEq(missingSkips.length >= 1, true, "07 Hiányzó fájl hibaüzenet");
 console.log("Teszt 11: 09-copy.txt");
 const t9_copy = fs.readFileSync(path.join(DATA_DIR, "09-copy.txt"), "utf8");
 const p9_copy = parseApoText(t9_copy);
-assertEq(p9_copy.eqSplit, true, "09 Copy: szétválasztva");
+assertEq(p9_copy.skipped.length, 1, "09 Copy: a csere sora megnevezve kimarad");
+assertEq(p9_copy.skipped[0][0], "Copy: L=R R=L", "09 Copy: a kimaradt sor a Copy sor");
+assertEq(p9_copy.skipped[0][2], "copySwap", "09 Copy: kód skip.copySwap");
+assertEq(p9_copy.eqSplit, false, "09 Copy: csere nélkül a két oldal azonos");
 assertEq(p9_copy.bandsL.length, 1, "09 Copy: PK 100 mindkét csatornán");
 assertEq(p9_copy.bandsR.length, 1, "09 Copy: PK 100 mindkét csatornán");
+// A kimaradó csere a bal és jobb oldal szűrőit sem cserélheti fel (a Copy előtti Channel-szűrők a helyükön maradnak)
+const p9_before = parseApoText("Channel: L\nFilter 1: ON PK Fc 50 Hz Gain -1 dB Q 1\nDelay: 1 ms\nCopy: L=R R=L\n");
+assertEq(p9_before.bandsL.length, 1, "09 Copy: a bal szűrő a bal oldalon marad");
+assertEq(p9_before.bandsR.length, 0, "09 Copy: a jobb oldal üres marad");
+assertEq(p9_before.delayLMs, 1, "09 Copy: a bal késleltetés a bal oldalon marad");
+assertEq(p9_before.delayRMs, 0, "09 Copy: a jobb késleltetés 0 marad");
 
 // 12. 09-copy-bonyolult.txt
 console.log("Teszt 12: 09-copy-bonyolult.txt");
@@ -510,8 +527,8 @@ assertEq(p2.delayLMs > 0.30 && p2.delayLMs < 0.40, true, "02 Delay: 0.35 ms pont
 const p7Arbitrary = parseApoText("Convolution: tetszoleges-nem-letezo-999.wav\n", { checkFileExists: () => false });
 assertEq(p7Arbitrary.convL, "", "07 nem létező WAV nem töltődik be");
 assertEq(p7Arbitrary.skipped.length >= 1, true, "07 nem létező WAV a kihagyottak közé kerül");
-// NINCS MEGVALÓSÍTVA (külön lépés, az EQ-import javítása): a 24 dB/okt HP meredeksége (x2 kaszkád) és a YAML-import
-// DiffEq-sorának megnevezett kihagyása. A régi, befagyasztott elvárások a mai import_parser.js-en buknak.
+// 11-camilladsp: a pipeline-ban nem hivatkozott DiffEq megnevezve marad ki, a láncon kívüli Conv nem kerül a kimenetbe
+assertEq(p11.skipped.filter(s => s[1].includes("DiffEq")).length, 1, "11 DiffEq nem támogatott -> megnevezve kimaradt");
 
 console.log(`\n========================================`);
 console.log(`MINDEN TESZT SIKERES: ${passed} / ${total} ellenőrzés rendben!`);

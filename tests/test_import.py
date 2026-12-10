@@ -175,6 +175,30 @@ def run_tests():
     escape_skips = [s for s in p6_kil.skipped if "kilép" in s[1] or "Tiltott" in s[1]]
     assert_eq(len(escape_skips), 3, "06 Mindhárom kilepo Include elutasítva")
 
+    # 7b. Valódi csalifájl a mappán kívül: egyik írásmóddal sem olvasható be; a "\" elválasztós almappa viszont igen
+    print("Teszt 7b: kilépő Include formái, csalifájllal")
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        base = os.path.join(td, "alap")
+        os.makedirs(os.path.join(base, "reszek"))
+        secret = os.path.join(td, "titkos.txt")
+        for path in (secret, os.path.join(base, "reszek", "jo.txt")):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("Filter: ON PK Fc 100 Hz Gain 1 dB Q 1\n")
+        main = os.path.join(base, "fo.txt")
+        def include(inc):
+            with open(main, "w", encoding="utf-8") as f:
+                f.write(f"Include: {inc}\n")
+            return parse_apo_file(main)
+        for inc in ("../titkos.txt", "..\\titkos.txt", "reszek\\..\\..\\titkos.txt", secret,
+                    "C:\\Windows\\win.ini", "C:/Windows/win.ini", "C:win.ini", "\\Windows\\win.ini",
+                    "\\\\gep\\megosztas\\x.txt", "//gep/megosztas/x.txt", '"../titkos.txt"'):
+            p = include(inc)
+            assert_eq(len(p.bands_l), 0, f"06 kilépő Include ({inc}): semmit nem tölt be")
+            assert_eq(len(p.skipped) == 1 and "Tiltott" in p.skipped[0][1], True,
+                      f"06 kilépő Include ({inc}): megnevezve elutasítva")
+        assert_eq(len(include("reszek\\jo.txt").bands_l), 1, "06 \"\\\" elválasztós almappa betöltődik")
+
     # 8. 06-include/kor-a.txt (Ciklusvédelem)
     print("Teszt 8: 06-include/kor-a.txt")
     p6_kor = parse_apo_file(os.path.join(DATA_DIR, "06-include", "kor-a.txt"))
@@ -221,9 +245,11 @@ def run_tests():
     # 12. 09-copy.txt
     print("Teszt 12: 09-copy.txt")
     p9_copy = parse_apo_file(os.path.join(DATA_DIR, "09-copy.txt"))
-    assert_eq(p9_copy.eq_split, True, "09 Copy: szétválasztva")
+    assert_eq(len(p9_copy.skipped), 1, "09 Copy: a csere sora megnevezve kimarad")
+    assert_eq("csatornacsere nem került át" in p9_copy.skipped[0][1], True, "09 Copy: a csere megnevezett oka")
+    assert_eq(p9_copy.eq_split, False, "09 Copy: csere nélkül a két oldal azonos")
     assert_eq(len(p9_copy.bands_l), 1, "09 Copy: PK 100 mindkét csatornán")
-    assert_eq(len(p9_copy.bands_r), 1, "09 Copy: PK 100 mindkét csatornán")
+    assert_eq(len(p9_copy.bands_r), 0, "09 Copy: szétválasztás nélkül a bal lista szól mindkét csatornára")
 
     # 13. 09-copy-bonyolult.txt
     print("Teszt 13: 09-copy-bonyolult.txt")
