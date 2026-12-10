@@ -257,8 +257,17 @@ static std::string pathOf(const std::string& url) {
 static std::string get(const std::string& path, const std::string& extra = "", const char* method = "GET") {
     return std::string(method) + " " + path + " HTTP/1.1\r\nHost: x\r\n" + extra + "\r\n";
 }
+/** A bontott kapcsolat a kiszolgálón még egy rövid ideig helyet foglal (a szál lezárásáig). Terhelt gépen ezek
+ *  felgyűlhetnek a kapcsolatkorlátig, és a következő kapcsolatot a kiszolgáló jogosan elutasítaná: megvárjuk, amíg
+ *  legfeljebb `most` marad nyitva. */
+static void freeSlots(const ms::MediaServer& s, int most = ms::kMaxConnections / 2) {
+    waitFor([&] { return s.openConnections() <= most; }, 5000);
+}
+static const ms::MediaServer* g_srv = nullptr;   // a once() ennek a kiszolgálónak a szabad helyeire vár
+
 /** Egy kérés egy új kapcsolaton. */
 static Resp once(uint32_t ip, int port, const std::string& req, bool head = false) {
+    if (g_srv) freeSlots(*g_srv);
     Conn c;
     if (!c.open(ip, port) || !c.send(req)) return {};
     return c.read(head);
@@ -325,6 +334,7 @@ static void testServer(const Iface& ifc) {
     if (!srv.start(cfg, err)) { CHECK(false, "a kiszolgáló nem indul (%s)", err.c_str()); return; }
     const int port = srv.port();
     CHECK(port > 0 && srv.running(), "elindult (port %d)", port);
+    g_srv = &srv;
 
     // közzététel
     std::string perr;
@@ -425,6 +435,7 @@ static void testServer(const Iface& ifc) {
     // tiltott út: 400 és bontás
     for (const std::string& p : { "/m/" + tok + "/%2e%2e/%2e%2e/etc/passwd", "/m/%2e%2e/%2e%2e/" + std::to_string(id) + ".flac",
                                  "/m/" + tok + "/../" + std::to_string(id) + ".flac", "/m/" + tok + "/%31.flac", "//m/" + tok + "/1.flac" }) {
+        freeSlots(srv);
         Conn c;
         c.open(me, port);
         c.send(get(p));
@@ -530,6 +541,7 @@ static void testServer(const Iface& ifc) {
     }
     // kapcsolatkorlát
     {
+        freeSlots(srv, 0);   // az előző szakaszok kapcsolatai már ne foglaljanak helyet
         std::vector<std::unique_ptr<Conn>> idle;
         for (int i = 0; i < ms::kMaxConnections; ++i) {
             idle.push_back(std::make_unique<Conn>());
@@ -538,7 +550,7 @@ static void testServer(const Iface& ifc) {
         CHECK(waitFor([&] { return srv.openConnections() == ms::kMaxConnections; }, 3000), "%d nyitott kapcsolat", ms::kMaxConnections);
         Conn extra;
         CHECK(extra.open(me, port) && extra.closedSilently(), "a %d. kapcsolat azonnal bontva", ms::kMaxConnections + 1);
-        CHECK(srv.stats().overLimit >= 1, "számolva");
+        CHECK(waitFor([&] { return srv.stats().overLimit >= 1; }, 2000), "számolva");
         idle.clear();
         CHECK(waitFor([&] { return srv.openConnections() == 0; }, 5000), "a kapcsolatok felszabadultak");
     }
@@ -562,6 +574,7 @@ static void testServer(const Iface& ifc) {
         CHECK(once(me, srv.port(), get("/m/" + tok + "/" + std::to_string(id2) + ".flac")).status == 404, "a régi token nem érvényes");
         srv.stop();
     }
+    g_srv = nullptr;
 }
 
 /** Időkorlátok: lassú fejléc, nem olvasó kliens, leállítás letöltés közben. */
@@ -591,7 +604,7 @@ static void testTimeouts(const Iface& ifc) {
         c.open(me, srv.port());
         c.send("GET " + mp + " HTTP/1.1\r\nHo");   // a fej soha nem ér véget
         CHECK(c.closedSilently(8000), "lassú fejléc: a kiszolgáló bontja");
-        CHECK(srv.stats().timeouts >= 1, "időtúllépésként számolva");
+        CHECK(waitFor([&] { return srv.stats().timeouts >= 1; }, 2000), "időtúllépésként számolva");
         Conn idle;
         idle.open(me, srv.port());
         CHECK(idle.closedSilently(8000), "semmit nem küldő kliens: bontva");
