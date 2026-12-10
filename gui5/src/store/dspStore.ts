@@ -324,6 +324,8 @@ export interface DspState {
   // 10 további modul paraméterei
   crossfeedPreset: number;
   crossfeed: CrossfeedParams;
+  /** A Crossfeed javasolt beállítás előtti („Egyéni”) határ és erősség; csak a futó felületen él, nincs mentve */
+  crossfeedPresetPrev: CrossfeedParams | null;
   convolver: ConvolverParams;
   ir: IrMetadata | null;
   irMissingId: string | null;
@@ -437,6 +439,12 @@ export interface DspState {
   reduceEqBands: (targetCount: number) => { kept: number; maxDiff: number } | null;
 
   setCrossfeed: (patch: Partial<CrossfeedParams>, preset?: number) => void;
+  /** Crossfeed javasolt beállítás; az „Egyéni” állapotot elmenti, hogy az aktív gomb vissza tudjon állni rá */
+  applyCrossfeedPreset: (presetId: number, params: CrossfeedParams) => void;
+  /** Az aktív javasolt beállítás kikapcsolása: vissza a megnyomás előtti állapotra (ha nem ismert: „Egyéni”, értékek maradnak) */
+  revertCrossfeedPreset: () => void;
+  /** Kézi állítás (határ, erősség): „Egyéni”, a mentett előző állapot elévül */
+  setCrossfeedManual: (patch: Partial<CrossfeedParams>) => void;
   setConvolver: (patch: Partial<ConvolverParams>) => void;
   uploadIr: (ir: DecodedIr, saveAsProfile?: boolean) => void;
   /**
@@ -492,6 +500,9 @@ function toBool(v: unknown, def: boolean): boolean {
 function toNum(v: unknown, def: number): number {
   return typeof v === "number" && Number.isFinite(v) ? v : def;
 }
+
+/** A Crossfeed „Egyéni” (nem javasolt) beállításának azonosítója a motor `preset` mezőjében */
+const CROSSFEED_CUSTOM_PRESET = 3;
 
 function defaultCrossfeedPreset(fcut: number, feed: number): number {
   if (Math.abs(fcut - 700) < 0.5 && Math.abs(feed - 4.5) < 0.05) return 0;
@@ -736,6 +747,7 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   crossfeedPreset: 0,
   crossfeed: { ...DEFAULT_CROSSFEED },
+  crossfeedPresetPrev: null,
   convolver: { ...DEFAULT_CONVOLVER },
   ir: null,
   irMissingId: null,
@@ -1370,6 +1382,28 @@ export const useDspStore = create<DspState>((set, get) => ({
     get().updateActiveBands(() => kept, true);
     set({ selectedBandIndex: kept.length > 0 ? 0 : -1 });
     return { kept: kept.length, maxDiff: Number(maxDiff.toFixed(1)) };
+  },
+
+  applyCrossfeedPreset: (presetId, params) => {
+    const s = get();
+    // Csak a javasolt beállításon kívüli („Egyéni”) állapotot mentjük; A → B váltáskor az A előtti marad
+    if (s.crossfeedPresetPrev === null && s.crossfeedPreset === CROSSFEED_CUSTOM_PRESET) {
+      set({ crossfeedPresetPrev: { ...s.crossfeed } });
+    }
+    get().setCrossfeed(params, presetId);
+  },
+
+  revertCrossfeedPreset: () => {
+    const prev = get().crossfeedPresetPrev;
+    set({ crossfeedPresetPrev: null });
+    // Ismeretlen előző állapot: a Crossfeednek nincs hatástalan értéke (azt a modul BE/KI kapcsolója adja, ahhoz
+    // nem nyúlunk), ezért az értékek maradnak, és a kijelölés „Egyéni” lesz.
+    get().setCrossfeed(prev ?? {}, CROSSFEED_CUSTOM_PRESET);
+  },
+
+  setCrossfeedManual: (patch) => {
+    set({ crossfeedPresetPrev: null });
+    get().setCrossfeed(patch, CROSSFEED_CUSTOM_PRESET);
   },
 
   setCrossfeed: (patch, preset) => {

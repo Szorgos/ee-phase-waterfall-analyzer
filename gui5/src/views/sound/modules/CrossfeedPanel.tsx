@@ -18,7 +18,9 @@ export function CrossfeedPanel() {
   const crossfeed = useDspStore((s) => s.crossfeed);
   const preset = useDspStore((s) => s.crossfeedPreset);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
-  const setCrossfeed = useDspStore((s) => s.setCrossfeed);
+  const applyCrossfeedPreset = useDspStore((s) => s.applyCrossfeedPreset);
+  const revertCrossfeedPreset = useDspStore((s) => s.revertCrossfeedPreset);
+  const setCrossfeedManual = useDspStore((s) => s.setCrossfeedManual);
 
   const t = (key: string) => translate(lang, key);
 
@@ -42,7 +44,10 @@ export function CrossfeedPanel() {
               type="button"
               className={`aq-btn justify-start ${preset === p.id ? "aq-btn-primary" : ""}`}
               aria-pressed={preset === p.id}
-              onClick={() => setCrossfeed({ fcut: p.fcut, feed: p.feed }, p.id)}
+              // Az aktív gomb kikapcsol: vissza a megnyomás előtti állapotra (5.1.1)
+              onClick={() =>
+                preset === p.id ? revertCrossfeedPreset() : applyCrossfeedPreset(p.id, { fcut: p.fcut, feed: p.feed })
+              }
               data-testid={`btn-cf-preset-${p.id}`}
             >
               {t(p.key)}
@@ -60,7 +65,7 @@ export function CrossfeedPanel() {
           step={1}
           unit="Hz"
           hint={t("ctl.cfFcutHint")}
-          onChange={(fcut) => setCrossfeed({ fcut }, 3)}
+          onChange={(fcut) => setCrossfeedManual({ fcut })}
           testId="input-cf-fcut"
         />
         <ParamSlider
@@ -71,7 +76,7 @@ export function CrossfeedPanel() {
           step={0.1}
           unit="dB"
           hint={t("ctl.cfFeedHint")}
-          onChange={(feed) => setCrossfeed({ feed }, 3)}
+          onChange={(feed) => setCrossfeedManual({ feed })}
           testId="input-cf-feed"
         />
       </div>
