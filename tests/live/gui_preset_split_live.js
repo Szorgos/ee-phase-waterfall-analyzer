@@ -118,10 +118,15 @@ const split = (kind, extra) => Object.assign(
   await load(split("manual"));
   await page.click("#tabBtn-outputs");
   await page.waitForFunction(() => typeof moStatus !== "undefined" && moStatus, null, { timeout: 15000 });
+  // A kimenet-beállítás a motor legutóbbi állapotüzenetéből épül: minden lépés után meg kell várni a választ,
+  // különben a következő lépés a régi állapotot küldi vissza (pl. kikapcsolja a több kimenetet)
   if (!(await page.evaluate(() => moStatus.enabled === true))) await page.click("#btnMoToggle");
+  await page.waitForFunction(() => moStatus && moStatus.enabled === true, null, { timeout: 30000 });
+  await page.waitForSelector('#moTable tr[data-k="1"] .mo-sink option[value="dac_b"]', { state: "attached", timeout: 30000 });
   await page.selectOption('#moTable tr[data-k="1"] .mo-sink', "dac_b");
+  await page.waitForFunction(() => moStatus && moStatus.outputs[1] && moStatus.outputs[1].sink === "dac_b", null, { timeout: 30000 });
   await page.selectOption("#moMode", "zones");
-  await page.waitForFunction(() => moStatus && moStatus.mode === "zones" && moStatus.outputs[1].sink === "dac_b", null, { timeout: 15000 });
+  await page.waitForFunction(() => moStatus && moStatus.enabled === true && moStatus.mode === "zones" && moStatus.outputs[1].sink === "dac_b", null, { timeout: 30000 });
   /** Egy másik kliens üzenete a motornak. */
   const fromOther = (msg) => page.evaluate(({ port, msg }) => new Promise(done => {
     const other = new WebSocket("ws://127.0.0.1:" + port);
@@ -133,7 +138,7 @@ const split = (kind, extra) => Object.assign(
   }), { port: process.env.AQ_PORT, msg });
   await fromOther({ type: "set_eq", zone: 1, bands: [band(5000, 4)], split: 0, preamp: -6 });
   await page.evaluate(() => setEditZone(1));
-  await page.waitForFunction(() => aqEditZone === 1 && nodes.length === 1 && nodes[0].freq === 5000, null, { timeout: 15000 });
+  await page.waitForFunction(() => aqEditZone === 1 && nodes.length === 1 && nodes[0].freq === 5000, null, { timeout: 30000 });
   const other = engine().presets;
   other.presets.Masik = split("manual");
   await fromOther({ type: "save_presets", data: JSON.stringify(other) });
