@@ -4,6 +4,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <random>
@@ -5375,6 +5376,543 @@ static void testPlayerLongFilter() {
     }
 }
 
+namespace m2btest {
+using player::ChainPlayerDsp;
+
+// A blokkidő órája: a hívó szál CPU-ideje (más folyamatok terhelése így alig torzít). A blokkidő-határ csak Linuxon
+// feltétel (kBlockTimeStrict), máshol tájékoztató:
+//  - Windowson nincs elég finom szál-CPU-óra, ott falióra megy;
+//  - macOS-en a szál-CPU-óra a CI-ben nem megbízható: Rosetta alatt a 16-os rangú blokkra 0,07–0,37 ms-ot adott (a
+//    natív arm64 2,7–5,3 ms-a helyett), túlterhelt futtatón (terhelés 8) pedig SPM-nél, ahol az átvétel csak
+//    mutatócsere, a nyugalmi blokk 1,8–4,5-szeresét.
+// A hangszálon épülő kernelt a számlálója (eqRtKernelBuilds) minden platformon feltételként ellenőrzi.
+#if defined(_WIN32)
+static constexpr bool kThreadCpuClock = false;
+static constexpr bool kBlockTimeStrict = false;
+static double blockClockMs() {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+static double loadAvg() { return -1.0; }
+#else
+static constexpr bool kThreadCpuClock = true;
+#if defined(__linux__)
+static constexpr bool kBlockTimeStrict = true;
+#else
+static constexpr bool kBlockTimeStrict = false;
+#endif
+static double blockClockMs() {
+    timespec ts{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return static_cast<double>(ts.tv_sec) * 1000.0 + static_cast<double>(ts.tv_nsec) / 1e6;
+}
+static double loadAvg() {
+    double la[1] = { -1.0 };
+    return getloadavg(la, 1) == 1 ? la[0] : -1.0;
+}
+#endif
+
+static const char* modeName(int32_t m) {
+    return m == static_cast<int32_t>(EqMode::Fir) ? "FIR" : m == static_cast<int32_t>(EqMode::Fft) ? "FFT" : "SPM";
+}
+
+struct ScenarioResult {
+    bool same = true;          // minden összevetett blokk bitre azonos a háttérszál nélküli lánccal
+    bool reached = true;       // az állapotra várás időn belül teljesült, a rang a várt
+    size_t firstDiff = 0;      // az első eltérő blokk kezdete (minta)
+    const char* where = "";    // melyik lépésben
+    uint64_t rtBuilds = 0, workerBuilds = 0;
+};
+
+/**
+ * Két azonos AetherChain ugyanazzal a zajjal és ugyanazokkal a hívásokkal: az egyik háttérszállal (a kernelt az építi),
+ * a másik anélkül (a kernel a hívó szálán épül, az eredeti LSP-úton: ez a referencia). Lépések: az EQ bekapcsolása,
+ * 20 sávállítás lejátszás közben, módváltás oda-vissza, decramp, ki-be kapcsolás, rangváltás, rátaváltás (leállított
+ * láncon és a feldolgozó szálon). paced: a háttérszálas lánc minden blokk előtt megvárja a kért kernelt (állapotra vár,
+ * mint a valós idejű lejátszásnál, ahol a kernel az első keret vége előtt megérkezik); enélkül a teszt a valós időnél
+ * gyorsabban fut, és a tartalék út (a hívó szálán építés) is sorra kerül.
+ */
+static ScenarioResult kernelScenario(int32_t mode, double sr, int32_t base, bool paced) {
+    ScenarioResult r;
+    const size_t blk = 1024;
+    AetherChain a, s;
+    for (AetherChain* c : { &a, &s }) {
+        c->setSampleRate(sr);
+        c->setPlayerEqRank(base);
+        c->setSampleRate(sr);
+    }
+    a.startWorker();
+    std::mt19937 g(77);
+    std::uniform_real_distribution<float> u(-0.1f, 0.1f);
+    std::vector<float> La(blk), Ra(blk), Ls(blk), Rs(blk);
+    size_t pos = 0;
+    const char* phase = "";
+    auto run = [&](size_t blocks, bool compare) {
+        for (size_t b = 0; b < blocks; ++b) {
+            for (size_t i = 0; i < blk; ++i) {
+                La[i] = Ls[i] = u(g);
+                Ra[i] = Rs[i] = u(g);
+            }
+            if (paced && !a.eqKernelCurrent() && !a.waitIdle(5000)) {
+                r.reached = false;
+                paced = false;
+            }
+            a.process(La.data(), Ra.data(), blk);
+            s.process(Ls.data(), Rs.data(), blk);
+            if (compare && r.same &&
+                (std::memcmp(La.data(), Ls.data(), blk * sizeof(float)) != 0 ||
+                 std::memcmp(Ra.data(), Rs.data(), blk * sizeof(float)) != 0)) {
+                r.same = false;
+                r.firstDiff = pos;
+                r.where = phase;
+            }
+            pos += blk;
+        }
+    };
+    auto apply = [&](const ParamData& p) {
+        a.applyParamsRT(p);
+        s.applyParamsRT(p);
+    };
+    // a váltás utáni némítás (legfeljebb 1,5·N) és még egy keret
+    auto after = [&](uint32_t rank) { return (size_t{5} << rank) / 2 / blk + 8; };
+    uint32_t rank = ee::Equalizer::rankFor(static_cast<uint32_t>(sr), base);
+
+    ParamData p = m2test::eqOnly(mode, base);
+    phase = "bekapcsolás";
+    apply(p);
+    run(after(rank), true);
+
+    phase = "sávállítás";
+    for (int k = 0; k < 20; ++k) {
+        p.bands[0].gainDb = 1.0f + 0.25f * static_cast<float>(k);
+        apply(p);
+        run(2, false);
+    }
+    // állapotra várás: amíg a futó kernel a legutolsó beállításé; utána a keresztúsztató keret (legfeljebb 3·N)
+    for (int k = 0; k < 400 && !a.eqKernelCurrent(); ++k) {
+        a.waitIdle(5000);
+        run(1, false);
+    }
+    r.reached = r.reached && a.eqKernelCurrent();
+    run((size_t{4} << rank) / blk + 8, false);
+    run(16, true);
+
+    phase = "módváltás";
+    const int32_t other = static_cast<int32_t>(mode == static_cast<int32_t>(EqMode::Spm) ? EqMode::Fir : EqMode::Spm);
+    p.eqMode = other;
+    apply(p);
+    run(after(rank), true);
+    p.eqMode = mode;
+    apply(p);
+    run(after(rank), true);
+
+    phase = "decramp";
+    p.eqDecramp = 1;
+    apply(p);
+    run(after(rank), true);
+    p.eqDecramp = 0;
+    apply(p);
+    run(after(rank), true);
+
+    phase = "ki-be kapcsolás";
+    p.set(kFlagEq, false);
+    apply(p);
+    run(32, true);
+    p.set(kFlagEq, true);
+    apply(p);
+    run(after(rank), true);
+
+    phase = "rangváltás";
+    const int32_t base2 = base >= 16 ? 13 : 14;
+    for (AetherChain* c : { &a, &s }) c->setPlayerEqRank(base2);
+    p.playerEqRank = base2;
+    apply(p);
+    rank = ee::Equalizer::rankFor(static_cast<uint32_t>(sr), base2);
+    run(after(16), true);
+    r.reached = r.reached && a.eqFirRank() == rank && s.eqFirRank() == rank;
+
+    phase = "rátaváltás (leállított láncon)";
+    const double sr2 = 96000.0;
+    for (AetherChain* c : { &a, &s }) c->setSampleRate(sr2);
+    rank = ee::Equalizer::rankFor(static_cast<uint32_t>(sr2), base2);
+    run(after(rank), true);
+    r.reached = r.reached && a.eqFirRank() == rank && s.eqFirRank() == rank;
+
+    phase = "rátaváltás (a feldolgozó szálon)";
+    const double sr3 = sr < 100000.0 ? 44100.0 : 384000.0;
+    for (AetherChain* c : { &a, &s }) {
+        c->prepareSampleRate(sr3);
+        c->setSampleRateRT(sr3);
+    }
+    rank = ee::Equalizer::rankFor(static_cast<uint32_t>(sr3), base2);
+    run(after(rank), true);
+    r.reached = r.reached && a.eqFirRank() == rank && s.eqFirRank() == rank;
+
+    r.rtBuilds = a.eqRtKernelBuilds();
+    r.workerBuilds = a.eqWorkerKernelBuilds();
+    a.stopWorker();
+    return r;
+}
+
+/** A ChainPlayerDsp és a háttérszál nélküli referencialánc (AetherChain) ugyanazokkal a hívásokkal, szinusszal. */
+struct SinePair {
+    SinePair(const ParamData& p0, double rate, size_t block) : owner(m2test::makePlayer(p0)), dsp(*owner), sr(rate), blk(block), lr(block * 2), l(block), r(block) {
+        dsp.prepare(static_cast<uint32_t>(sr), static_cast<uint32_t>(blk), 0);
+        // ugyanaz a hívássor, mint a ChainPlayerDsp konstruktorában, prepare()-jében és process()-ében, háttérszál nélkül
+        ref.setSampleRate(48000);
+        ref.setPlayerEqRank(p0.playerEqRank);
+        ref.setSampleRate(sr);
+        ref.reset();
+        ref.requestFlush();
+        refParams = p0;
+        refPending = true;
+    }
+    void setParams(const ParamData& p) {
+        dsp.setParams(p);
+        ref.setPlayerEqRank(p.playerEqRank);
+        refParams = p;
+        refPending = true;
+    }
+    /** Egy blokk; a kimenet a gyűjtőkbe (a háttérszálas lánc bal csatornája: y). waitState: előtte megvárja a kért kernelt. */
+    void block(bool waitState, double* costMs = nullptr) {
+        if (waitState && !dsp.eqKernelCurrent() && !dsp.waitWorkerIdle(5000)) timedOut = true;
+        for (size_t i = 0; i < blk; ++i) {
+            const float v = static_cast<float>(amp * std::sin(2.0 * kPi * freq * static_cast<double>(pos + i) / sr));
+            lr[2 * i] = lr[2 * i + 1] = v;
+            l[i] = r[i] = v;
+        }
+        const double t0 = costMs ? blockClockMs() : 0.0;
+        dsp.process(lr.data(), blk);
+        if (costMs) *costMs = blockClockMs() - t0;
+        if (refPending) {
+            ref.applyParamsRT(refParams);
+            refPending = false;
+        }
+        ref.process(l.data(), r.data(), blk);
+        bool eq = true;
+        for (size_t i = 0; i < blk; ++i) {
+            eq = eq && std::memcmp(&lr[2 * i], &l[i], sizeof(float)) == 0 && std::memcmp(&lr[2 * i + 1], &r[i], sizeof(float)) == 0;
+            y.push_back(lr[2 * i]);
+        }
+        if (!eq) lastDiff = pos + blk;
+        pos += blk;
+    }
+    std::unique_ptr<ChainPlayerDsp> owner;
+    ChainPlayerDsp& dsp;
+    AetherChain ref;
+    ParamData refParams;
+    bool refPending = false;
+    double sr;
+    size_t blk;
+    double freq = 1000.0, amp = 0.5;
+    std::vector<float> lr, l, r, y;
+    size_t pos = 0;
+    size_t lastDiff = 0;       // az utolsó, a referenciától eltérő blokk vége (minta)
+    bool timedOut = false;
+};
+
+} // namespace m2btest
+
+/**
+ * M2b: az EQ FIR / FFT / SPM kernele a lánc háttérszálán épül (ee::Equalizer::serviceWorker), a feldolgozó szál csak
+ * átveszi. A referencia mindenhol egy háttérszál nélküli lánc, ahol a kernel az eredeti LSP-úton, a hívó szálán épül:
+ * ez védi az AqEq (ee_dsp_lsp.cpp) LSP-belső feltevéseit is.
+ */
+static void testEqKernelBlockTime();
+
+static void testEqKernelWorker() {
+    using namespace m2btest;
+    using m2test::eqOnly;
+    std::printf("[9h] M2b: az EQ-kernel a háttérszálon épül (a feldolgozó szálon 0 építés, a kimenet a referenciáé)\n");
+
+    // 1. FIR / FFT / SPM × 48 / 192 kHz × alaprang 12 / 16: bekapcsolás, 20 sávállítás lejátszás közben, mód-, decramp-,
+    //    rang- és rátaváltás. A feldolgozó szálon egy kernel sem épül; a kimenet a szerkezetváltásokon végig, a
+    //    sávállítások után a kitelést követően bitre a háttérszál nélküli láncé.
+    {
+        bool allOk = true;
+        uint64_t worker = 0, rt = 0;
+        for (int32_t mode : { static_cast<int32_t>(EqMode::Fir), static_cast<int32_t>(EqMode::Fft), static_cast<int32_t>(EqMode::Spm) }) {
+            for (double sr : { 48000.0, 192000.0 }) {
+                for (int32_t base : { 12, 16 }) {
+                    const ScenarioResult r = kernelScenario(mode, sr, base, true);
+                    const bool ok = r.same && r.reached && r.rtBuilds == 0 && r.workerBuilds >= 9;
+                    allOk = allOk && ok;
+                    worker += r.workerBuilds;
+                    rt += r.rtBuilds;
+                    if (!ok)
+                        std::printf("         %s %.0f kHz alaprang %d: a feldolgozó szálon %llu építés, a háttérszálon %llu, %s%s%s (minta %zu)  <-- HIBA\n",
+                                    modeName(mode), sr / 1000.0, base, static_cast<unsigned long long>(r.rtBuilds),
+                                    static_cast<unsigned long long>(r.workerBuilds), r.reached ? "" : "az állapot nem állt be, ",
+                                    r.same ? "a kimenet azonos" : "ELTÉRŐ kimenet: ", r.same ? "" : r.where, r.firstDiff);
+                }
+            }
+        }
+        CHECK(allOk && rt == 0,
+              "FIR/FFT/SPM × 48/192 kHz × alaprang 12/16, 20 sávállítás + mód-, decramp-, ki-be, rang- és rátaváltás: a "
+              "feldolgozó szálon %llu kernel épült (a háttérszálon %llu), a kimenet bitre a háttérszál nélküli láncé",
+              static_cast<unsigned long long>(rt), static_cast<unsigned long long>(worker));
+    }
+
+    // 2. Tartalék út: a valós időnél gyorsabb feldolgozásnál (várakozás nélkül) a kernel nem mindig érkezik meg az első
+    //    keret végéig; ilyenkor a feldolgozó szál építi meg. A kimenet ekkor is bitre a referenciáé.
+    {
+        bool allOk = true;
+        uint64_t rt = 0, worker = 0;
+        const std::tuple<int32_t, double, int32_t> cases[] = {
+            { static_cast<int32_t>(EqMode::Spm), 48000.0, 16 },
+            { static_cast<int32_t>(EqMode::Fir), 48000.0, 12 },
+            { static_cast<int32_t>(EqMode::Fft), 192000.0, 16 },
+        };
+        for (const auto& [mode, sr, base] : cases) {
+            const ScenarioResult r = kernelScenario(mode, sr, base, false);
+            allOk = allOk && r.same && r.reached;
+            rt += r.rtBuilds;
+            worker += r.workerBuilds;
+            if (!r.same) std::printf("         %s %.0f kHz alaprang %d: ELTÉRŐ kimenet: %s (minta %zu)  <-- HIBA\n", modeName(mode), sr / 1000.0, base, r.where, r.firstDiff);
+        }
+        CHECK(allOk, "várakozás nélkül (a valós időnél gyorsabban): a kimenet ekkor is bitre a referenciáé "
+                     "(a feldolgozó szálon %llu, a háttérszálon %llu kernel épült)",
+              static_cast<unsigned long long>(rt), static_cast<unsigned long long>(worker));
+    }
+
+    // 3. A háttérszál leállítása és újraindítása menet közben: ami függőben maradt, a hívó szálán épül meg
+    {
+        const double sr = 48000.0;
+        const size_t blk = 1024;
+        AetherChain a, s;
+        for (AetherChain* c : { &a, &s }) c->setSampleRate(sr);
+        a.startWorker();
+        std::mt19937 g(5);
+        std::uniform_real_distribution<float> u(-0.1f, 0.1f);
+        std::vector<float> La(blk), Ra(blk), Ls(blk), Rs(blk);
+        bool same = true;
+        auto run = [&](size_t blocks, bool compare) {
+            for (size_t b = 0; b < blocks; ++b) {
+                for (size_t i = 0; i < blk; ++i) { La[i] = Ls[i] = u(g); Ra[i] = Rs[i] = u(g); }
+                a.process(La.data(), Ra.data(), blk);
+                s.process(Ls.data(), Rs.data(), blk);
+                if (compare) same = same && std::memcmp(La.data(), Ls.data(), blk * sizeof(float)) == 0 &&
+                                    std::memcmp(Ra.data(), Rs.data(), blk * sizeof(float)) == 0;
+            }
+        };
+        ParamData p = eqOnly(static_cast<int32_t>(EqMode::Fir), 0);
+        a.applyParamsRT(p); s.applyParamsRT(p);
+        run(1, true);              // a váltás megtörtént, a kernel még nincs meg
+        a.stopWorker();            // a háttérszál leáll: a kernelt a feldolgozó szál építi meg az első keret végén
+        run(40, true);
+        p.bands[0].gainDb = 5.0f;  // háttérszál nélkül: mindkét lánc a hívó szálán épít
+        a.applyParamsRT(p); s.applyParamsRT(p);
+        run(40, true);
+        a.startWorker();           // újra háttérszállal: sávállítás, állapotra várás, kitelés
+        p.bands[0].gainDb = 2.0f;
+        a.applyParamsRT(p); s.applyParamsRT(p);
+        bool reached = false;
+        for (int k = 0; k < 400 && !reached; ++k) {
+            a.waitIdle(5000);
+            run(1, false);
+            reached = a.eqKernelCurrent();
+        }
+        run(24, false);            // 3·N (rang 12) + tartalék
+        run(16, true);
+        p.bands[0].gainDb = 4.0f;  // sávállítás függőben, és közben leáll a háttérszál
+        a.applyParamsRT(p); s.applyParamsRT(p);
+        a.stopWorker();
+        run(24, false);
+        run(16, true);
+        CHECK(same && reached, "a háttérszál leállítása (kernel nélkül, és függő sávállítással) és újraindítása: a kimenet a referenciáé");
+    }
+
+    // 4. Kikapcsolt EQ-nál a jel érintetlen (kimenet == bemenet, bitre), miközben a háttérszál a kernelt építi
+    {
+        const double sr = 48000.0;
+        const size_t blk = 1024;
+        ParamData p = eqOnly(static_cast<int32_t>(EqMode::Spm), 16);
+        p.set(kFlagEq, false);
+        const auto owner = m2test::makePlayer(p);
+        ChainPlayerDsp& dsp = *owner;
+        dsp.prepare(static_cast<uint32_t>(sr), blk, 0);
+        std::mt19937 g(9);
+        std::uniform_real_distribution<float> u(-0.9f, 0.9f);
+        std::vector<float> in(blk * 2), out(blk * 2);
+        dsp.process(out.data(), blk);   // az indulás (ürítés) utáni 5 ms-os felúsztatás blokkja nem része az összevetésnek
+        bool same = true;
+        for (int k = 0; k < 6; ++k) {
+            p.bands[0].gainDb = 1.0f + static_cast<float>(k);
+            dsp.setParams(p);
+            for (int b = 0; b < 8; ++b) {
+                for (float& v : in) v = u(g);
+                out = in;
+                dsp.process(out.data(), blk);
+                same = same && std::memcmp(in.data(), out.data(), in.size() * sizeof(float)) == 0;
+                if (b == 1) dsp.waitWorkerIdle(5000);   // a kernel elkészül, a következő blokk átveszi
+            }
+        }
+        CHECK(same && dsp.transparent() && dsp.eqWorkerKernelBuilds() >= 2 && dsp.eqRtKernelBuilds() == 0,
+              "kikapcsolt EQ, futó háttérszál (%llu kernel épült közben): kimenet == bemenet, bitre",
+              static_cast<unsigned long long>(dsp.eqWorkerKernelBuilds()));
+    }
+
+    // 5. Szinusz a lejátszó láncán, 30 sávállítás 30 ms-onként, majd egy utolsó: nincs szakadás, nincs szintesés, nincs
+    //    ugrás; az utolsó állítás után (állapotra várva) a kimenet bitre a háttérszál nélküli referencialáncé.
+    for (const auto& [mode, base] : { std::pair<int32_t, int32_t>{ static_cast<int32_t>(EqMode::Spm), 16 },
+                                      std::pair<int32_t, int32_t>{ static_cast<int32_t>(EqMode::Fir), 13 } }) {
+        const double sr = 48000.0;
+        const size_t blk = 480;   // 10 ms
+        ParamData p = eqOnly(mode, base);
+        p.bands[0].gainDb = 1.0f;
+        SinePair sp(p, sr, blk);
+        const size_t n = size_t{1} << ee::Equalizer::rankFor(static_cast<uint32_t>(sr), base);
+        // a lánc kitelése (a kernel megérkezését állapotra várva), utána 0,3 s állandó hang
+        for (size_t k = 0; k < (2 * n + static_cast<size_t>(0.3 * sr)) / blk + 1; ++k) sp.block(true);
+        const size_t i0 = sp.pos - static_cast<size_t>(0.2 * sr);
+        const bool sameBefore = sp.lastDiff == 0;
+        const uint64_t w0 = sp.dsp.eqWorkerKernelBuilds();
+        for (int k = 1; k <= 30; ++k) {
+            p.bands[0].gainDb = 1.0f + 0.1f * static_cast<float>(k);   // 1,1 … 4,0 dB
+            sp.setParams(p);
+            for (int b = 0; b < 3; ++b) {
+                sp.block(false);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));   // csak az összefésülés kedvéért; a feltételek nem függnek tőle
+            }
+        }
+        p.bands[0].gainDb = 2.5f;   // az utolsó
+        sp.setParams(p);
+        sp.block(false);
+        bool reached = false;
+        for (int k = 0; k < 500 && !reached; ++k) {   // állapotra várás: a futó kernel a legutolsó beállításé
+            sp.dsp.waitWorkerIdle(5000);
+            sp.block(false);
+            reached = sp.dsp.eqKernelCurrent();
+        }
+        const uint64_t builds = sp.dsp.eqWorkerKernelBuilds() - w0;
+        for (size_t k = 0; k < (4 * n) / blk + 1; ++k) sp.block(false);   // a keresztúsztató keret vége (legfeljebb 3·N)
+        const size_t settled = sp.pos;
+        for (size_t k = 0; k < static_cast<size_t>(0.2 * sr) / blk; ++k) sp.block(false);
+        const bool sameAfter = sp.lastDiff <= settled;
+
+        // a kimenet elemzése a kiteléstől a végéig
+        const std::vector<float>& y = sp.y;
+        size_t zeroRun = 0, worstZero = 0;
+        double worstStep = 0.0, minRms = 1e9;
+        for (size_t i = i0; i < y.size(); ++i) {
+            zeroRun = y[i] == 0.0f ? zeroRun + 1 : 0;
+            worstZero = std::max(worstZero, zeroRun);
+            if (i > i0) worstStep = std::max(worstStep, static_cast<double>(std::fabs(y[i] - y[i - 1])));
+        }
+        const size_t win = static_cast<size_t>(0.010 * sr);
+        for (size_t i = i0; i + win <= y.size(); i += win) {
+            double e = 0.0;
+            for (size_t k = 0; k < win; ++k) e += static_cast<double>(y[i + k]) * y[i + k];
+            minRms = std::min(minRms, std::sqrt(e / static_cast<double>(win)));
+        }
+        const double lowAmp = 0.5 * std::pow(10.0, 1.0 / 20.0), highAmp = 0.5 * std::pow(10.0, 4.0 / 20.0);
+        const double stepLimit = 1.2 * (2.0 * kPi * 1000.0 / sr) * highAmp;
+        const double rmsLimit = 0.5 * lowAmp / std::sqrt(2.0);
+        const uint64_t rt = sp.dsp.eqRtKernelBuilds();
+        CHECK(reached && !sp.timedOut && worstZero <= 2 && minRms >= rmsLimit && worstStep <= stepLimit && rt == 0,
+              "%s rang %zu, 1 kHz szinusz, 31 sávállítás: leghosszabb nullás szakasz %zu minta (<= 2), a 10 ms-os ablakok "
+              "legkisebb RMS-e %.3f (>= %.3f), a legnagyobb mintalépés %.4f (<= %.4f); a kimenet szálán %llu építés",
+              modeName(mode), sp.dsp.eqRank(), worstZero, minRms, rmsLimit, worstStep, stepLimit, static_cast<unsigned long long>(rt));
+        CHECK(sameBefore && sameAfter && builds >= 1,
+              "%s rang %zu: a sávállítások előtt és az utolsó után (állapotra várva, + 4·N minta) a kimenet bitre a "
+              "háttérszál nélküli referencialáncé; a 31 állításra a háttérszálon %llu kernel épült",
+              modeName(mode), sp.dsp.eqRank(), static_cast<unsigned long long>(builds));
+    }
+
+    // 6. Csak a legutolsó számít: 30 állítás egymás után, várakozás nélkül (blokkonként egy), 16-os rangon
+    {
+        const double sr = 48000.0;
+        const size_t blk = 480;
+        ParamData p = eqOnly(static_cast<int32_t>(EqMode::Spm), 16);
+        SinePair sp(p, sr, blk);
+        for (size_t k = 0; k < (size_t{2} << 16) / blk + 20; ++k) sp.block(true);
+        const uint64_t w0 = sp.dsp.eqWorkerKernelBuilds();
+        for (int k = 1; k <= 30; ++k) {
+            p.bands[0].gainDb = 3.0f - 0.05f * static_cast<float>(k);
+            sp.setParams(p);
+            sp.block(false);
+        }
+        bool reached = false;
+        for (int k = 0; k < 500 && !reached; ++k) {
+            sp.dsp.waitWorkerIdle(5000);
+            sp.block(false);
+            reached = sp.dsp.eqKernelCurrent();
+        }
+        const uint64_t builds = sp.dsp.eqWorkerKernelBuilds() - w0;
+        for (size_t k = 0; k < (size_t{4} << 16) / blk + 1; ++k) sp.block(false);
+        const size_t settled = sp.pos;
+        for (int k = 0; k < 20; ++k) sp.block(false);
+        CHECK(reached && builds >= 1 && builds < 30 && sp.lastDiff <= settled && sp.dsp.eqRtKernelBuilds() == 0,
+              "30 gyors sávállítás (SPM, rang 16): a háttérszálon %llu kernel épült (< 30), a futó a legutolsó beállításé, "
+              "a kimenet a kitelés után a referenciáé",
+              static_cast<unsigned long long>(builds));
+    }
+
+    testEqKernelBlockTime();
+}
+
+/**
+ * [9h] 7. pontja. Blokkidő a lejátszó láncán, 16-os rangon (48 kHz, 1024-es blokk), a hívó szál CPU-idejével: a sávállítás
+ * utáni blokkok (az átvétel és az utána jövő keretek) a nyugalmi blokkokhoz mérve. SPM: az átvétel mutatócsere. FIR /
+ * FFT: az átvétel utáni keretben az LSP kétszer konvolvál (keresztúsztatás), ezért ott 3-szoros a határ.
+ * Más folyamatok terhelése a szál CPU-idejét is megnyújthatja egy-egy blokknál, ezért a mérés legfeljebb háromszor fut,
+ * és az első olyan számít, amelyik a határon belül van. A kimenet szálán épülő kernel (16-os rangon ~6–10 ms) mindhárom
+ * mérést elrontaná, és a számlálója külön is ellenőrzi.
+ */
+static void testEqKernelBlockTime() {
+    using namespace m2btest;
+    using m2test::eqOnly;
+    for (int32_t mode : { static_cast<int32_t>(EqMode::Spm), static_cast<int32_t>(EqMode::Fir), static_cast<int32_t>(EqMode::Fft) }) {
+        const double sr = 48000.0;
+        const size_t blk = 1024;
+        ParamData p = eqOnly(mode, 16);
+        SinePair sp(p, sr, blk);
+        for (size_t k = 0; k < (size_t{2} << 16) / blk + 20; ++k) sp.block(true);
+        const double factor = mode == static_cast<int32_t>(EqMode::Spm) ? 1.5 : 3.0;
+        const uint64_t rt0 = sp.dsp.eqRtKernelBuilds();
+        double idleMax = 0.0, postMax = 0.0, limit = 0.0, cost = 0.0;
+        for (int attempt = 1; attempt <= 3; ++attempt) {
+            idleMax = 0.0;
+            postMax = 0.0;
+            int postChange = 0, postBlock = 0;   // a leglassabb blokk helye: hányadik állítás, és az állítás utáni hányadik blokk
+            for (int k = 0; k < 256; ++k) {
+                sp.block(false, &cost);
+                idleMax = std::max(idleMax, cost);
+            }
+            for (int k = 0; k < 6; ++k) {
+                p.bands[0].gainDb = 1.0f + 0.5f * static_cast<float>(k) + 0.1f * static_cast<float>(attempt);
+                sp.setParams(p);
+                // az átvételig (a kernelre állapotra várva, a mért szakaszon kívül), utána 80 blokk (benne a következő keret)
+                int sinceCurrent = -1;
+                for (int b = 0; b < 600 && sinceCurrent < 80; ++b) {
+                    sp.block(b > 0, &cost);
+                    if (cost > postMax) {
+                        postMax = cost;
+                        postChange = k + 1;
+                        postBlock = b;
+                    }
+                    if (sinceCurrent >= 0 || (b > 0 && sp.dsp.eqKernelCurrent())) ++sinceCurrent;
+                }
+            }
+            limit = idleMax * factor + 0.5;
+            std::printf("  [INFO] %s rang 16, blokk 1024 (%.2f ms), %d. mérés: nyugalmi leglassabb blokk %.3f ms, sávállítás után "
+                        "%.3f ms (a %d. állítás utáni %d. blokk; határ %.3f ms; %s; terhelés: %.2f)\n",
+                        modeName(mode), 1000.0 * blk / sr, attempt, idleMax, postMax, postChange, postBlock, limit,
+                        kThreadCpuClock ? "szál-CPU-idő" : "falióra", loadAvg());
+            if (!kBlockTimeStrict || postMax <= limit) break;
+        }
+        const uint64_t rtBuilt = sp.dsp.eqRtKernelBuilds() - rt0;
+        CHECK(rtBuilt == 0, "%s rang 16: sávállításnál a kimenet szálán nem épült kernel (épült: %llu)", modeName(mode),
+              static_cast<unsigned long long>(rtBuilt));
+        if (kBlockTimeStrict) {
+            CHECK(postMax <= limit, "%s rang 16: a sávállítás utáni leglassabb blokk %.3f ms <= a nyugalmi %.3f ms × %.1f + 0,5 ms",
+                  modeName(mode), postMax, idleMax, factor);
+        } else {
+            std::printf("  [INFO] %s rang 16: a blokkidő-határ ezen a platformon csak tájékoztató (%s)\n", modeName(mode),
+                        postMax <= limit ? "a határon belül" : "a határ fölött");
+        }
+    }
+}
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify DSP modulteszt (EasyEffects könyvtárak)\n");
@@ -5398,6 +5936,7 @@ int main() {
     testMonoFirBench();
     testLiveQuality();
     testPlayerLongFilter();
+    testEqKernelWorker();
     testAutogain();
     testEqLatency();
     testEqRateRank();

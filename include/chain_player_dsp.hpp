@@ -134,6 +134,13 @@ public:
     void flush() override { chain_.requestFlush(); }
     /** A lánc futó EQ-rangja (teszteknek; a kimenet szálán vagy leállított kimenetnél). */
     size_t eqRank() const { return chain_.eqFirRank(); }
+    /** Az EQ futó kernele a legutóbb alkalmazott beállításé-e (teszteknek; a kimenet szálán vagy leállított kimenetnél). */
+    bool eqKernelCurrent() const { return chain_.eqKernelCurrent(); }
+    /** A kimenet szálán, illetve a háttérszálon épült EQ-kernelek száma (teszteknek; bármely szálról). */
+    uint64_t eqRtKernelBuilds() const { return chain_.eqRtKernelBuilds(); }
+    uint64_t eqWorkerKernelBuilds() const { return chain_.eqWorkerKernelBuilds(); }
+    /** Teszteknek: megvárja, amíg a lánc háttérszála minden változást feldolgozott (AetherChain::waitIdle). */
+    bool waitWorkerIdle(int timeoutMs = 5000) { return chain_.waitIdle(timeoutMs); }
     /** Fut-e már a konvolver példánya (teszteknek; a kimenet szálán vagy leállított kimenetnél). */
     bool convolverActive() const { return chain_.convolverActive(); }
     /** Ürítés után készül-e még a konvolver új példánya (teszteknek; a kimenet szálán vagy leállított kimenetnél). */
