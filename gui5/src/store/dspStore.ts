@@ -335,6 +335,11 @@ export interface DspState {
   monoBass: MonoParams;
   /** null: a motor (még) nem jelentette a futó módot és a késleltetést. */
   monoRuntime: MonoRuntime | null;
+  /**
+   * A Mono javasolt beállítás bekapcsolása előtti keverés, határ és mód (csak a futó felületen él, nincs mentve).
+   * null: nincs ilyen (nem javasolt beállításból indult, vagy azóta kézzel állítottak).
+   */
+  monoPresetPrev: Pick<MonoParams, "amount" | "freqHz" | "mode"> | null;
   autogain: AutogainParams;
   outstage: OutstageParams;
   magic: MagicParams;
@@ -446,6 +451,15 @@ export interface DspState {
   setBass: (patch: Partial<BassParams>) => void;
   setStereo: (patch: Partial<StereoParams>) => void;
   setMono: (patch: Partial<MonoParams>) => void;
+  /**
+   * Mono javasolt beállítás. `captureCurrent`: a mostani állapot nem egy javasolt beállítás, így ez lesz a
+   * „gomb megnyomása előtti” állapot. Ha már van mentett előző (A → B váltás), az marad.
+   */
+  applyMonoPreset: (preset: Pick<MonoParams, "amount" | "freqHz" | "mode">, captureCurrent: boolean) => void;
+  /** Az aktív javasolt beállítás kikapcsolása: vissza a megnyomás előtti állapotra, ha nem ismert, 0 % keverés */
+  revertMonoPreset: () => void;
+  /** Kézi állítás (keverés, határ, mód): a mentett előző állapot elévül */
+  setMonoManual: (patch: Partial<MonoParams>) => void;
   setAutogain: (patch: Partial<AutogainParams>) => void;
   setOutstage: (patch: Partial<OutstageParams>) => void;
   setMagic: (patch: Partial<MagicParams>) => void;
@@ -732,6 +746,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   stereo: { ...DEFAULT_STEREO },
   monoBass: { ...DEFAULT_MONO },
   monoRuntime: null,
+  monoPresetPrev: null,
   autogain: { ...DEFAULT_AUTOGAIN },
   outstage: { ...DEFAULT_OUTSTAGE },
   magic: { ...DEFAULT_MAGIC },
@@ -1528,6 +1543,33 @@ export const useDspStore = create<DspState>((set, get) => ({
       dry: next.dry,
       wet: next.wet,
     });
+  },
+
+  applyMonoPreset: (preset, captureCurrent) => {
+    const s = get();
+    if (s.monoPresetPrev === null && captureCurrent) {
+      const cur = s.monoBass;
+      set({
+        monoPresetPrev: {
+          amount: cur.amount,
+          freqHz: cur.freqHz,
+          ...(preset.mode !== undefined && cur.mode !== undefined ? { mode: cur.mode } : {}),
+        },
+      });
+    }
+    get().setMono(preset);
+  },
+
+  revertMonoPreset: () => {
+    const prev = get().monoPresetPrev;
+    set({ monoPresetPrev: null });
+    // Ismeretlen előző állapot: 0 % keverés (a jel változatlanul megy át), a határ és a mód marad
+    get().setMono(prev ?? { amount: 0 });
+  },
+
+  setMonoManual: (patch) => {
+    set({ monoPresetPrev: null });
+    get().setMono(patch);
   },
 
   setMono: (patch) => {

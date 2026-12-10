@@ -31,6 +31,7 @@ describe("Mono panel: javasolt beállítások, szűrőmód és futó állapot", 
       modules: { ...useDspStore.getState().modules, mono: true },
       monoBass: { subsonicHz: 0, amount: 0, freqHz: 100, mode: 0, subMode: 0 },
       monoRuntime: null,
+      monoPresetPrev: null,
     });
   });
 
@@ -73,6 +74,68 @@ describe("Mono panel: javasolt beállítások, szűrőmód és futó állapot", 
     // Azonos határ és keverés, de más mód: nem aktív
     click("seg-mono-mode-fir");
     expect(pressed("btn-mono-preset-vinyl")).toBe("false");
+  });
+
+  describe("az aktív javasolt beállításra kattintva vissza az előzőre (5.1.1)", () => {
+    const start = { subsonicHz: 30, amount: 40, freqHz: 120, mode: 1, subMode: 0 };
+
+    it("be, majd ki: visszajön a megnyomás előtti keverés, határ és mód (a mélyvágás nem változik)", () => {
+      const send = spy();
+      useDspStore.setState({ monoBass: { ...start } });
+      act(() => root.render(<MonoPanel />));
+
+      click("btn-mono-preset-music");
+      expect(useDspStore.getState().monoBass).toEqual({ ...start, amount: 100, freqHz: 80, mode: 0 });
+      expect(pressed("btn-mono-preset-music")).toBe("true");
+
+      click("btn-mono-preset-music");
+      expect(useDspStore.getState().monoBass).toEqual(start);
+      expect(pressed("btn-mono-preset-music")).toBe("false");
+      expect(send).toHaveBeenLastCalledWith({ type: "set_mono", subsonic: 30, amount: 40, freq: 120, mode: 1, subMode: 0 });
+      expect(useDspStore.getState().monoPresetPrev).toBeNull();
+    });
+
+    it("A → B → B: a javasolt beállítás előtti állapot jön vissza, nem az A", () => {
+      spy();
+      useDspStore.setState({ monoBass: { ...start } });
+      act(() => root.render(<MonoPanel />));
+
+      click("btn-mono-preset-music");
+      click("btn-mono-preset-linear");
+      expect(useDspStore.getState().monoBass).toEqual({ ...start, amount: 100, freqHz: 100, mode: 1 });
+      expect(pressed("btn-mono-preset-linear")).toBe("true");
+
+      click("btn-mono-preset-linear");
+      expect(useDspStore.getState().monoBass).toEqual(start);
+    });
+
+    it("kézi állítás után az aktív gombra kattintva 0 % keverés (a határ és a mód marad)", () => {
+      spy();
+      useDspStore.setState({ monoBass: { ...start } });
+      act(() => root.render(<MonoPanel />));
+
+      click("btn-mono-preset-vinyl");
+      // kézi állítás: más mód, majd vissza ugyanarra → a gomb újra aktív, de a mentett előző elévült
+      click("seg-mono-mode-fir");
+      click("seg-mono-mode-iir");
+      expect(pressed("btn-mono-preset-vinyl")).toBe("true");
+
+      click("btn-mono-preset-vinyl");
+      expect(useDspStore.getState().monoBass).toEqual({ ...start, amount: 0, freqHz: 150, mode: 0 });
+      expect(pressed("btn-mono-preset-vinyl")).toBe("false");
+    });
+
+    it("ha a felület már aktív javasolt beállítással indult, a kattintás 0 % keverést ad", () => {
+      spy();
+      useDspStore.setState({ monoBass: { subsonicHz: 0, amount: 100, freqHz: 80, mode: 0, subMode: 0 } });
+      act(() => root.render(<MonoPanel />));
+      expect(pressed("btn-mono-preset-music")).toBe("true");
+
+      // A (indulási) → B → B: az indulási A nem „megnyomás előtti” állapot, ezért 0 %
+      click("btn-mono-preset-vinyl");
+      click("btn-mono-preset-vinyl");
+      expect(useDspStore.getState().monoBass).toEqual({ subsonicHz: 0, amount: 0, freqHz: 150, mode: 0, subMode: 0 });
+    });
   });
 
   it("a mélyvágás módja a subMode mezőben megy ki", () => {

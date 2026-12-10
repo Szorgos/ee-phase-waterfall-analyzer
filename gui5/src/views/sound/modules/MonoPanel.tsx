@@ -144,10 +144,18 @@ export function MonoPanel() {
     (s) => (s.lastStatus?.sr ?? 0) > 384000 || Boolean(s.lastStatus?.loadAdvisor?.dspBypassed)
   );
 
+  const applyMonoPreset = useDspStore((s) => s.applyMonoPreset);
+  const revertMonoPreset = useDspStore((s) => s.revertMonoPreset);
+  const setMonoManual = useDspStore((s) => s.setMonoManual);
+
   const t: T = (key, vars) => translate(lang, key, vars);
 
   const { mode, subMode } = mono;
   const supported = mode !== undefined && subMode !== undefined;
+  const visiblePresets = MONO_PRESETS.filter((p) => supported || p.mode === MODE_IIR);
+  const isPresetActive = (p: (typeof MONO_PRESETS)[number]) =>
+    (!supported || mode === p.mode) && mono.amount === p.amount && mono.freqHz === p.freqHz;
+  const anyPresetActive = visiblePresets.some(isPresetActive);
   const subOn = mono.subsonicHz > 0;
   useRuntimeRefresh(
     supported && (enabled || subOn),
@@ -201,16 +209,22 @@ export function MonoPanel() {
         <div className="flex flex-col gap-1.5">
           <span className="text-[11px] font-medium text-ink-muted">{t("mono.presets")}</span>
           <div className="flex flex-col gap-1">
-            {MONO_PRESETS.filter((p) => supported || p.mode === MODE_IIR).map((p) => {
-              const active = (!supported || mode === p.mode) && mono.amount === p.amount && mono.freqHz === p.freqHz;
+            {visiblePresets.map((p) => {
+              const active = isPresetActive(p);
               return (
                 <button
                   key={p.id}
                   type="button"
                   className={`aq-btn justify-between ${active ? "aq-btn-primary" : ""}`}
                   aria-pressed={active}
+                  // Az aktív gomb kikapcsol: vissza a megnyomás előtti állapotra (5.1.1)
                   onClick={() =>
-                    setMono({ amount: p.amount, freqHz: p.freqHz, ...(supported ? { mode: p.mode } : {}) })
+                    active
+                      ? revertMonoPreset()
+                      : applyMonoPreset(
+                          { amount: p.amount, freqHz: p.freqHz, ...(supported ? { mode: p.mode } : {}) },
+                          !anyPresetActive
+                        )
                   }
                   data-testid={`btn-mono-preset-${p.id}`}
                 >
@@ -226,7 +240,7 @@ export function MonoPanel() {
 
         {supported && (
           <>
-            <ModeSelect t={t} value={mode} onChange={(m) => setMono({ mode: m })} testId="seg-mono-mode" />
+            <ModeSelect t={t} value={mode} onChange={(m) => setMonoManual({ mode: m })} testId="seg-mono-mode" />
             <p className="m-0 text-[11px] leading-snug text-ink-subtle">{t("mono.modeHint")}</p>
             {enabled && (
               <RunningStatus
@@ -250,7 +264,7 @@ export function MonoPanel() {
           unit="%"
           // A fázisforgatásról szóló súgó csak az IIR módra igaz
           hint={(runtime?.modeActive ?? mode) === MODE_FIR ? undefined : t("ctl.monoAmountHint")}
-          onChange={(amount) => setMono({ amount })}
+          onChange={(amount) => setMonoManual({ amount })}
           testId="input-mono-amount"
         />
         <ParamSlider
@@ -261,7 +275,7 @@ export function MonoPanel() {
           step={1}
           unit="Hz"
           hint={t("ctl.monoFreqHint")}
-          onChange={(freqHz) => setMono({ freqHz })}
+          onChange={(freqHz) => setMonoManual({ freqHz })}
           testId="input-mono-freq"
         />
       </div>
