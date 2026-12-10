@@ -5379,16 +5379,27 @@ static void testPlayerLongFilter() {
 namespace m2btest {
 using player::ChainPlayerDsp;
 
-// A blokkidő órája: a hívó szál CPU-ideje (más folyamatok terhelése így alig torzít). Windowson nincs elég finom
-// szál-CPU-óra, ott falióra: a blokkidő-feltétel ott csak tájékoztató.
+// A blokkidő órája: a hívó szál CPU-ideje (más folyamatok terhelése így alig torzít). A blokkidő-határ csak Linuxon
+// feltétel (kBlockTimeStrict), máshol tájékoztató:
+//  - Windowson nincs elég finom szál-CPU-óra, ott falióra megy;
+//  - macOS-en a szál-CPU-óra a CI-ben nem megbízható: Rosetta alatt a 16-os rangú blokkra 0,07–0,37 ms-ot adott (a
+//    natív arm64 2,7–5,3 ms-a helyett), túlterhelt futtatón (terhelés 8) pedig SPM-nél, ahol az átvétel csak
+//    mutatócsere, a nyugalmi blokk 1,8–4,5-szeresét.
+// A hangszálon épülő kernelt a számlálója (eqRtKernelBuilds) minden platformon feltételként ellenőrzi.
 #if defined(_WIN32)
 static constexpr bool kThreadCpuClock = false;
+static constexpr bool kBlockTimeStrict = false;
 static double blockClockMs() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 static double loadAvg() { return -1.0; }
 #else
 static constexpr bool kThreadCpuClock = true;
+#if defined(__linux__)
+static constexpr bool kBlockTimeStrict = true;
+#else
+static constexpr bool kBlockTimeStrict = false;
+#endif
 static double blockClockMs() {
     timespec ts{};
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
@@ -5887,14 +5898,17 @@ static void testEqKernelBlockTime() {
                         "%.3f ms (a %d. állítás utáni %d. blokk; határ %.3f ms; %s; terhelés: %.2f)\n",
                         modeName(mode), 1000.0 * blk / sr, attempt, idleMax, postMax, postChange, postBlock, limit,
                         kThreadCpuClock ? "szál-CPU-idő" : "falióra", loadAvg());
-            if (!kThreadCpuClock || postMax <= limit) break;
+            if (!kBlockTimeStrict || postMax <= limit) break;
         }
-        const bool noRt = sp.dsp.eqRtKernelBuilds() == rt0;
-        if (kThreadCpuClock) {
-            CHECK(noRt && postMax <= limit, "%s rang 16: a sávállítás utáni leglassabb blokk %.3f ms <= a nyugalmi %.3f ms × %.1f + 0,5 ms; "
-                                             "a kimenet szálán nem épült kernel", modeName(mode), postMax, idleMax, factor);
+        const uint64_t rtBuilt = sp.dsp.eqRtKernelBuilds() - rt0;
+        CHECK(rtBuilt == 0, "%s rang 16: sávállításnál a kimenet szálán nem épült kernel (épült: %llu)", modeName(mode),
+              static_cast<unsigned long long>(rtBuilt));
+        if (kBlockTimeStrict) {
+            CHECK(postMax <= limit, "%s rang 16: a sávállítás utáni leglassabb blokk %.3f ms <= a nyugalmi %.3f ms × %.1f + 0,5 ms",
+                  modeName(mode), postMax, idleMax, factor);
         } else {
-            CHECK(noRt, "%s rang 16: sávállításnál a kimenet szálán nem épült kernel (a blokkidő itt faliórával, csak tájékoztató)", modeName(mode));
+            std::printf("  [INFO] %s rang 16: a blokkidő-határ ezen a platformon csak tájékoztató (%s)\n", modeName(mode),
+                        postMax <= limit ? "a határon belül" : "a határ fölött");
         }
     }
 }
