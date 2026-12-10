@@ -1,6 +1,127 @@
 {
   "versions": [
     {
+      "version": "5.1.1",
+      "date": "2026-12-10",
+      "notes": {
+        "hu": [
+          "Áttekinthetőbb DSP-lánc: az 5.0-s felületen a modulok listája kitölti a jobb oldali sávot, és a modul beállításai közvetlenül a sora alatt nyílnak le, egyszerre egy.",
+          "Annyi hely a beállításoknak, amennyi kell: a jobb oldali sáv szélessége egérrel vagy billentyűzettel állítható, és a program megjegyzi.",
+          "Egy kattintással visszaléphetsz: ha a Mono vagy a Crossfeed aktív javasolt beállítására újra kattintasz, visszajön az előző beállításod."
+        ],
+        "en": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "es": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "fr": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "zh": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "de": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "it": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "nl": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "pl": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "ru": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "pt": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "ro": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "el": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "tr": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "fi": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "da": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "nb": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "sv": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "he": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "ja": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "ko": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "cs": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ],
+        "uk": [
+          "A clearer DSP chain: in the 5.0 interface the module list fills the right-hand panel, and a module's settings open right below its row, one at a time.",
+          "As much room for the settings as you need: the width of the right-hand panel can be adjusted with the mouse or the keyboard, and it is remembered.",
+          "Step back with one click: clicking an active Mono or Crossfeed suggested setting again undoes it and brings back your previous settings."
+        ]
+      }
+    },
+    {
       "version": "5.1.0",
       "date": "2026-12-10",
       "notes": {

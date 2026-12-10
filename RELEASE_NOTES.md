@@ -1,3 +1,29 @@
+### Újdonságok (5.1.1)
+
+**Letöltés (5.1.1):**
+- Windows 11: [Aqulify-Setup-5.1.1.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.1/Aqulify-Setup-5.1.1.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.1/Aqulify-Setup-5.1.1.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.1.1-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.1/Aqulify-5.1.1-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.1/Aqulify-5.1.1-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.1.1.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.1/Aqulify-Linux-5.1.1.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.1/Aqulify-Linux-5.1.1.tar.gz.sha256))
+- Fedora: [aqulify-5.1.1-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.1/aqulify-5.1.1-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.1.1-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.1/aqulify_5.1.1-1_amd64.deb) · Arch: [aqulify-5.1.1-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.1/aqulify-5.1.1-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.1.1-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.1/aqulify_5.1.1-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.1/aqulify_5.1.1-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-alkalmazás 1.8.0 (változatlan, az 5.1.0-s kiadásban): [Aqulify-Remote-1.8.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+> **Ha 5.0.0–5.0.2-es verzióról frissítesz az új, 5.0-s felületen:** ezekben a verziókban az 5.0-s felület frissítés-keresése nem találja meg az új kiadásokat. Kérünk, ezt az egy frissítést töltsd le a weboldalról (https://aqulify.pages.dev/hu/) vagy a fenti linkekről, és telepítsd a meglévő fölé. Az 5.1.0-tól a frissítés-keresés az 5.0-s felületen is magától működik.
+
+Ez a kiadás csak az 5.0-s felületet érinti; a hangfeldolgozás és a régi felület nem változott.
+
+- **DSP-lánc lista a teljes sávon:** a jobb oldali sávban a modulok listája a teljes magasságot kapja, a kijelölt modul beállításai pedig a modul sora alatt nyílnak le (egyszerre egy, induláskor mind csukva). A lenyíló részben nincs második név és BE/KI kapcsoló: a modul sora az egyetlen.
+
+- **Állítható sávszélesség:** a jobb oldali sáv széle egérrel húzható, 300 px-től az ablak feléig (alapból 340 px). Billentyűzettel a ←/→ (Shifttel nagyobb lépésben), a Home és az End állítja; dupla kattintás vagy Enter visszaállítja az alapméretet. A választott szélesség megmarad.
+
+- **Mono: visszavonható javasolt beállítások:** a Zenehallgatás, a Bakelit és a Lineáris fázis gomb újabb megnyomása visszavonja a javasolt beállítást, és visszaállítja a megnyomás előtti keverést, határfrekvenciát és módot. A mélyvágás nem része a javasolt beállításnak, ezért nem változik.
+
+- **Crossfeed: visszavonható javasolt beállítások:** az aktív javasolt beállítás gombjának újabb megnyomása visszaállítja a megnyomás előtti határfrekvenciát és erősséget, „Egyéni” jelöléssel; a modul be- vagy kikapcsolt állapota nem változik. Ha az előző állapot nem ismert, a határ és az erősség marad, és csak a jelölés lesz „Egyéni”.
+  - Ismert korlát (Mono és Crossfeed): ha a beállítást közben a telefonról vagy egy másik ablakból módosították, a gomb egy korábbi, mentett állapotot hozhat vissza.
+
+- **Fordítások:** az új felirat (a sáv fogantyújáé) magyarul és angolul készült; a többi nyelven egyelőre angolul jelenik meg.
+
 ### Újdonságok (5.1.0)
 
 **Letöltés (5.1.0):**
