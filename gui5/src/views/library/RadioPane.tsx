@@ -17,6 +17,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore, type RadioStation } from "@/store/playerStore";
+import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 
 /**
@@ -46,6 +47,7 @@ export function RadioPane() {
   const removeRadioStation = usePlayerStore((s) => s.removeRadioStation);
   const moveRadioStation = usePlayerStore((s) => s.moveRadioStation);
   const showToast = useSystemStore((s) => s.showToast);
+  const streaming = useStreamerStore((s) => isStreaming(s.target));
 
   const [stationModal, setStationModal] = useState<{
     mode: "add" | "edit";
@@ -123,6 +125,12 @@ export function RadioPane() {
           <span>{radioCatalog ? t("lib.radioCatalogOff") : t("lib.radioCatalogOn")}</span>
         </button>
       </div>
+
+      {streaming && (
+        <div className="rounded-md border border-border bg-surface-1 px-3 py-2 text-[12px] text-ink-muted" role="status" data-testid="radio-streamer-note">
+          {t("streamer.radioBlocked")}
+        </div>
+      )}
 
       {/* Közösségi katalógus kereső (csak ha opt-in bekapcsolva) */}
       {radioCatalog && (
@@ -235,6 +243,10 @@ export function RadioPane() {
                   className={`aq-btn h-7 w-7 p-0 shrink-0 ${isActive && isPlayingRadio ? "aq-btn-primary" : ""}`}
                   onClick={() => (isActive && isPlayingRadio ? stopRadio() : playRadio(st.id))}
                   aria-label={isActive && isPlayingRadio ? t("lib.radioStop") : t("lib.radioPlay")}
+                  // Lejátszó-célnál a rádió nem indítható (ezen a gépen szólna); a leállítás megmarad.
+                  disabled={streaming && !(isActive && isPlayingRadio)}
+                  title={streaming ? t("streamer.radioBlocked") : undefined}
+                  data-testid={`radio-play-${st.id}`}
                 >
                   {isActive && isPlayingRadio ? (
                     <Square size={11} aria-hidden="true" />

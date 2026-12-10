@@ -7,6 +7,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import type { ViewSlots } from "@/types/layout";
 import { COVER_SMALL_PX, coverKey, imageShortSide, searchCover, useCoverOnlineEnabled } from "@/utils/coverSearch";
 import { upscaleCover } from "@/utils/coverUpscale";
@@ -40,6 +41,7 @@ function NowPlayingStage() {
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const setActiveView = useAppStore((s) => s.setActiveView);
 
+  const streaming = useStreamerStore((s) => isStreaming(s.target));
   const media = usePlayerStore((s) => s.media);
   const mediaArtUrl = usePlayerStore((s) => s.mediaArtUrl);
   const artCache = usePlayerStore((s) => s.artCache);
@@ -140,10 +142,15 @@ function NowPlayingStage() {
         <div className="aq-np-side flex flex-col gap-3 min-w-0">
           <div>
             <div className="flex flex-wrap items-center gap-1.5 mb-2">
-              <span className="px-2 py-0.5 rounded-sm border border-border bg-surface-2 font-mono text-[11px] text-ink-muted">
-                {media.playing
-                  ? t("cover.playingBadge", { n: activeDspCount })
-                  : t("cover.idleBadge", { n: activeDspCount })}
+              <span
+                className="px-2 py-0.5 rounded-sm border border-border bg-surface-2 font-mono text-[11px] text-ink-muted"
+                data-testid="cover-state-badge"
+              >
+                {streaming
+                  ? t("streamer.originalFile")
+                  : media.playing
+                    ? t("cover.playingBadge", { n: activeDspCount })
+                    : t("cover.idleBadge", { n: activeDspCount })}
               </span>
               {fmtBadge && (
                 <span className="px-2 py-0.5 rounded-sm border border-accent/50 bg-accent/12 font-mono text-[11px] text-ink">
@@ -184,6 +191,11 @@ function NowPlayingStage() {
             aria-label={t("view.sound")}
             data-testid="cover-quick-card"
           >
+            {streaming && (
+              <p className="m-0 text-[11px] text-ink-muted" data-testid="cover-streamer-note">
+                {t("streamer.quickNote")}
+              </p>
+            )}
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <label

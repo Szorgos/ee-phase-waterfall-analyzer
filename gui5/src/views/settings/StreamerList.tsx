@@ -1,14 +1,18 @@
 import { Network } from "lucide-react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+import { useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
-import { streamerLabels } from "@/utils/streamers";
+import { isControllable, streamerLabels } from "@/utils/streamers";
 
-/** Beállítások → Hangkimenet: a helyi hálózaton felismert lejátszók (csak felismerés, lejátszás nincs). */
+/** Beállítások → Hangkimenet: a helyi hálózaton felismert lejátszók; a vezérelhetőkre innen is át lehet váltani. */
 export function StreamerList() {
   const lang = useAppStore((s) => s.lang);
   const { devices, loading, error, searched } = useSystemStore((s) => s.streamers);
   const search = useSystemStore((s) => s.searchStreamers);
+  const remote = useAppStore((s) => s.activeTargetId !== "local");
+  const target = useStreamerStore((s) => s.target);
+  const select = useStreamerStore((s) => s.select);
   const t = (key: string) => translate(lang, key);
 
   const status = loading
@@ -42,7 +46,7 @@ export function StreamerList() {
         </button>
       </div>
 
-      <div className="text-[11px] text-ink-muted">{t("ao.streamersHint")}</div>
+      <div className="text-[11px] text-ink-muted">{t("streamer.help")}</div>
 
       <div role="status" data-testid="streamers-status" className={status ? "text-ink-muted" : "sr-only"}>
         {status}
@@ -71,7 +75,7 @@ export function StreamerList() {
                   )}
                   <div className="text-[11px] text-ink-subtle font-mono break-all">{addr}</div>
                 </div>
-                <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                   {streamerLabels(d.protocols).map((l) => (
                     <span
                       key={l.id}
@@ -81,6 +85,17 @@ export function StreamerList() {
                       {l.key ? t(l.key) : l.text}
                     </span>
                   ))}
+                  {target && !remote && isControllable(d.protocols) && (
+                    <button
+                      type="button"
+                      className={`aq-btn h-[28px] text-[12px] ${target.id === d.id ? "aq-btn-active" : ""}`}
+                      aria-pressed={target.id === d.id}
+                      onClick={() => select(d.id)}
+                      data-testid="btn-streamer-play-here"
+                    >
+                      {t("streamer.playHere")}
+                    </button>
+                  )}
                 </div>
               </li>
             );

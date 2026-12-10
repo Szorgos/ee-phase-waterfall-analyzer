@@ -233,7 +233,7 @@ static void testSelectRules() {
     CHECK(!svc.select(id, "dsp", false), "\"dsp\" mód (B szakasz): elutasítva");
     CHECK(!svc.select("s12", "", false) && !svc.select("../x", "", false), "hibás azonosító: elutasítva");
     CHECK(!svc.active() && svc.targetId().empty() && contains(svc.targetJson(), "\"id\":\"\"") &&
-              contains(svc.targetJson(), "\"status\":\"idle\""),
+              contains(svc.targetJson(), "\"status\":\"idle\"") && !contains(svc.targetJson(), "\"muted\""),
           "elutasítás után a cél változatlan: ez a gép");
     streamer::Device lms;
     lms.id = tg::deviceIdFor("", 0xC0A80164u);
@@ -362,8 +362,10 @@ static void testSelfControl(const Iface& ifc, bool require) {
     CHECK(svc.setVolume(0.3, -1), "hangerő: a streamerre megy");
     CHECK(waitFor([&] { std::lock_guard<std::mutex> lk(fp.m); return fp.vol == 30; }, 5000) && contains(svc.targetJson(), "\"volume\":0.30"),
           "SetVolume 30, streamer_target volume 0.30");
+    CHECK(contains(svc.targetJson(), "\"muted\":false"), "streamer_target.muted: a streamertől olvasott állapot (nincs némítva)");
     CHECK(svc.setVolume(-1, 1) && waitFor([&] { std::lock_guard<std::mutex> lk(fp.m); return fp.mute == 1; }, 5000), "némítás");
-    svc.setVolume(-1, 0);
+    CHECK(waitFor([&] { return contains(svc.targetJson(), "\"muted\":true"); }, 5000), "streamer_target.muted a nyugta után true");
+    CHECK(svc.setVolume(-1, 0) && waitFor([&] { return contains(svc.targetJson(), "\"muted\":false"); }, 5000), "némítás ki: muted false");
     CHECK(svc.mediaCommand("next", 0), "\"media\" next: a sor lép");
     why = "a sor indexe nem lett 2";
     CHECK(waitFor([&] { return rig.queue.currentIndex() == 2; }, 15000) && waitSame(lastPath, bodies["c"], why),
@@ -373,6 +375,11 @@ static void testSelfControl(const Iface& ifc, bool require) {
     std::unique_ptr<cp::RendererClient> other;
     CHECK(cp::connectRenderer(location, ifc.ip, other).empty() && other, "másik vezérlő kapcsolódik");
     if (other) {
+        // a streamer saját oldalán (itt: másik vezérlőből) állított némítás eseményből látszik
+        CHECK(other->setMute(true).ok() && waitFor([&] { return contains(svc.targetJson(), "\"muted\":true"); }, 5000),
+              "másik vezérlő némít: streamer_target.muted true");
+        CHECK(other->setMute(false).ok() && waitFor([&] { return contains(svc.targetJson(), "\"muted\":false"); }, 5000),
+              "és vissza: muted false");
         cp::DidlTrack t;
         t.title = "Idegen";
         t.url = "http://" + v4Text(ifc.ip) + ":" + std::to_string(server.port()) + "/idegen.flac";
@@ -439,6 +446,114 @@ static void testSelfControl(const Iface& ifc, bool require) {
     fs::remove_all(dir, ec);
 }
 
+// ------------------------------------------------------------------------------------------------ "no_fetch"
+
+/**
+ * A renderer "szól"-t mond, de a motor fájlját nem kéri: a renderer letöltését egy másik kiszolgálóra irányítjuk,
+ * így PLAYING lesz, a streamer-cél médiakiszolgálójára pedig nem jön kérés. A "no_fetch" hibának meg kell maradnia.
+ */
+static void testNoFetch(const Iface& ifc) {
+    std::printf("Fájlkérés nélkül „szól”: a \"no_fetch\" hiba megmarad\n");
+    const std::string src = kData + "/player_stereo44.flac";
+    if (readFile(src).empty()) { CHECK(false, "a tesztfájl hiányzik"); return; }
+    Rig rig;
+    rig.paths["a"] = src;
+    rig.paths["b"] = src;
+
+    ms::MediaServer decoy;
+    ms::MediaServer::Config dc;
+    dc.bindIp = ifc.ip;
+    dc.peer = ifc.ip;
+    dc.port = 0;
+    std::string err;
+    if (!decoy.start(dc, err)) { CHECK(false, "a másik kiszolgáló nem indul (%s)", err.c_str()); return; }
+    ms::MediaServer::Item item;
+    item.path = src;
+    const int decoyId = decoy.publish(item, &err);
+    if (!decoyId) { CHECK(false, "a másik kiszolgáló nem teszi közzé a fájlt (%s)", err.c_str()); return; }
+
+    std::atomic<bool> redirect{ true };
+    std::mutex cfgM;
+    HttpTrack::Config original;   // az utolsó átirányított kérés: a streamer-cél kiszolgálójának címe
+    FakePlayer fp;
+    Renderer rend(fp, [&](const HttpTrack::Config& c) {
+        HttpTrack::Config x = c;
+        if (redirect.load()) {
+            std::lock_guard<std::mutex> lk(cfgM);
+            original = c;
+            x.url = decoy.mediaUrl(decoyId);
+        }
+        return HttpTrack::start(x);
+    });
+    UpnpServer server(rend);
+    UpnpServer::Config sc;
+    sc.name = "Nem tölt le";
+    sc.uuid = stableUuid("streamer-nofetch-teszt");
+    sc.port = 28720;
+    if (!server.start(sc, err)) { CHECK(false, "a renderer nem indul (%s)", err.c_str()); return; }
+    if (!selfReachable(ifc.ip, server.port())) {
+        std::printf("  (a teszt nem tud kapcsolódni a saját címére, a \"no_fetch\" teszt kimarad)\n");
+        return;
+    }
+
+    streamer::Device dev;
+    dev.udn = "uuid:" + sc.uuid;
+    dev.ip = ifc.ip;
+    dev.id = tg::deviceIdFor(dev.udn, ifc.ip);
+    dev.name = sc.name;
+    dev.rendererLocation = "http://" + v4Text(ifc.ip) + ":" + std::to_string(server.port()) + "/description.xml";
+    dev.addrs = { v4Text(ifc.ip) };
+    dev.protocols = { { "upnp-renderer", server.port(), true } };
+
+    tg::StreamerService::Config cfg = fastConfig({ ifc });
+    cfg.mediaPort = 28790;
+    cfg.fetchTimeoutMs = 2000;
+    tg::StreamerService svc(rig.queue, rig.local, cfg);
+    svc.devicesFound({ dev });
+    CHECK(svc.select(dev.id, "", false) && waitFor([&] { return svc.status() == "idle"; }, 10000), "kiválasztva: idle (%s)",
+          svc.status().c_str());
+    CHECK(rig.queue.play(rig.items({ "a", "b" }), 0), "sor lejátszása (a, b)");
+    CHECK(waitFor([&] { return fp.state() == PlayerPort::St::Playing; }, 10000), "a renderer „szól” (a másik címről töltött)");
+    CHECK(waitFor([&] { return svc.error() == "no_fetch"; }, 10000), "hiba: no_fetch (%s %s)", svc.status().c_str(),
+          svc.error().c_str());
+
+    // a renderer tovább is PLAYING-et mond (esemény és lekérdezés): a hiba nem tűnhet el
+    const auto stays = [&](int ms) {
+        const auto end = Clock::now() + std::chrono::milliseconds(ms);
+        while (Clock::now() < end) {
+            if (svc.status() != "error" || svc.error() != "no_fetch") return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return true;
+    };
+    CHECK(stays(2000), "2 s múlva is error / no_fetch (%s %s)", svc.status().c_str(), svc.error().c_str());
+    CHECK(fp.state() == PlayerPort::St::Playing && contains(svc.targetJson(), "\"error\":\"no_fetch\""), "streamer_target: no_fetch");
+
+    // a renderer később mégis kéri a fájlt (pl. kinyílt a tűzfal): a hiba megszűnik
+    HttpTrack::Config c;
+    {
+        std::lock_guard<std::mutex> lk(cfgM);
+        c = original;
+    }
+    auto late = HttpTrack::start(c);
+    CHECK(late->wait(10000) && late->state() == HttpTrack::State::Ready, "késői letöltés a streamer-cél kiszolgálójáról");
+    CHECK(waitFor([&] { return svc.status() == "playing" && svc.error().empty(); }, 10000), "utána: playing (%s %s)",
+          svc.status().c_str(), svc.error().c_str());
+
+    // új tétel, amelyet rendesen kér: nincs hiba
+    redirect = false;
+    CHECK(svc.mediaCommand("next", 0), "következő tétel");
+    CHECK(waitFor([&] { return rig.queue.currentIndex() == 1 && svc.status() == "playing"; }, 15000), "b szól (%s %s)",
+          svc.status().c_str(), svc.error().c_str());
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+    CHECK(svc.status() == "playing" && svc.error().empty(), "a letöltés-időkorlát után is playing (%s %s)", svc.status().c_str(),
+          svc.error().c_str());
+
+    CHECK(svc.select("", "", false), "vissza a helyi gépre");
+    server.stop();
+    decoy.stop();
+}
+
 int main() {
     net::startup();
     const bool require = std::getenv("AQ_CP_REQUIRE_SELF") && std::string(std::getenv("AQ_CP_REQUIRE_SELF")) == "1";
@@ -450,6 +565,7 @@ int main() {
         CHECK(!require, "AQ_CP_REQUIRE_SELF=1: az önvezérlésnek futnia kell");
     } else {
         testSelfControl(ifs.front(), require);
+        testNoFetch(ifs.front());
     }
     net::cleanup();
     std::printf(g_fail ? "\n%d HIBA\n" : "\nMINDEN TESZT SIKERES\n", g_fail);

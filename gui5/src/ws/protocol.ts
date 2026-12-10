@@ -988,6 +988,34 @@ export interface StreamerProtocol {
   /** 0: nincs saját portja */
   port: number;
   controllable: boolean;
+  /** A lejátszó fogadóképessége (ws-protokoll.md 5.3), ha a motor már lekérdezte. */
+  sink?: {
+    known?: boolean;
+    any?: boolean;
+    maxRate?: number;
+    rateBasis?: "stated" | "profile" | "none";
+    maxBits?: number;
+    formats?: Array<{ mime?: string }>;
+  };
+}
+
+/** A lejátszás célja (ws-protokoll.md 5.2). `id` "" = ez a gép. */
+export interface StreamerTargetMessage {
+  type: "streamer_target";
+  id: string;
+  name?: string;
+  mode?: "file";
+  status?: string;
+  error?: string;
+  canSeek?: boolean;
+  gapless?: boolean;
+  /** 0..1; ha a lejátszó nem közli, nincs mező */
+  volume?: number;
+  /** a lejátszó megerősített némítása; ha ismeretlen, nincs mező */
+  muted?: boolean;
+  fixedVolume?: boolean;
+  posSec?: number;
+  durSec?: number;
 }
 
 export interface StreamerDevice {
@@ -1036,6 +1064,7 @@ export type ServerMessage =
   | AnalysisResultMessage
   | PlayerStatusMessage
   | StreamersMessage
+  | StreamerTargetMessage
   | UnknownServerMessage;
 
 // Kliens -> Motor parancsok (ws-protokoll.md szerint)
@@ -1189,6 +1218,7 @@ export type ClientMessage =
   | { type: "engine_quit" }
   | { type: "discover" }
   | { type: "discover_streamers"; timeoutMs?: number }
+  | { type: "streamer_select"; id: string; mode?: "file" }
   | { type: "target_pair"; host: string; port: number; code: string; name?: string }
   | { type: "target_forget"; id: string }
   | { type: "get_remote" }

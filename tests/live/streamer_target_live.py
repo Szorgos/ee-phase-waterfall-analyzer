@@ -5,7 +5,7 @@
 Hang nem szól: a motor a saját, elszigetelt PipeWire-környezetében null sinkekre dolgozik (multiout_live.sh), az
 ál-renderer pedig csak letölti a fájlt (SHA-256-ot számol) és időben eljátssza a lejátszást.
 
-Hibamódok, mindegyik külön ál-rendererrel: alap (SetNext, események), --no-next, --no-events (SUBSCRIBE 501),
+Hibamódok, mindegyik külön ál-rendererrel: alap (SetNext, események), --no-next, --no-mute, --no-events (SUBSCRIBE 501),
 --reject-wav (714), --slow (lassú letöltés), --no-fetch, --error500, --vanish-after (eltűnik, új porton tér vissza
 ugyanazzal az UDN-nel), --takeover-after (másik vezérlő átveszi).
 
@@ -295,6 +295,14 @@ def mode_basic(eng, ids, files):
         check(sv is not None, "set_volume 0,3 -> SetVolume 30 a streameren")
         v = eng.wait_target(lambda t: abs(t.get("volume", -1) - 0.30) < 0.011, 5)
         check(v is not None, "streamer_target.volume = 0,30")
+        # némítás: a "muted" a streamer nyugtája után változik
+        check(eng.target.get("muted") is False, "streamer_target.muted = false (a streamertől olvasva)")
+        eng.send({"type": "set_volume", "muted": True})
+        mu = fake.wait_event(lambda e: e.get("name") == "SetMute" and e.get("args", {}).get("DesiredMute") == "1", 5)
+        check(mu is not None and eng.wait_target(lambda t: t.get("muted") is True, 5) is not None,
+              "set_volume muted -> SetMute 1, streamer_target.muted = true")
+        eng.send({"type": "set_volume", "muted": False})
+        check(eng.wait_target(lambda t: t.get("muted") is False, 5) is not None, "némítás ki -> muted = false")
         # szünet és folytatás (a b szám hossza 3 s: új lejátszással)
         eng.request({"type": "queue_play", "source": "tracks", "ids": [ids["c.wav"]]}, "queue")
         eng.wait_target(lambda t: t.get("status") == "playing", 10)
@@ -326,6 +334,26 @@ def mode_no_next(eng, ids, files):
         sets = fake.events("action", "SetAVTransportURI")
         check(len(sets) >= 2 and not fake.events("action", "SetNextAVTransportURI"),
               f"tartalék út: {len(sets)} SetAVTransportURI, SetNext nélkül")
+        deselect(eng)
+    finally:
+        fake.stop()
+
+
+def mode_no_mute(eng):
+    fake = Fake("no-mute", "--no-mute", track_sec=3.0)
+    try:
+        if not setup_mode(eng, "nincs GetMute / SetMute", fake):
+            return
+        t = eng.wait_target(lambda t: "volume" in t, 5)
+        check(t is not None and "muted" not in t and t.get("fixedVolume") is False,
+              "hangerő van, a \"muted\" mező kimarad (ismeretlen)")
+        # ez az eszköz az eseményben küld Mute-ot, pedig SetMute-ja nincs: a motor azt nem veheti át
+        n = len(eng.targets)
+        eng.send({"type": "set_volume", "level": 0.25})
+        eng.drain(2.5)
+        late = eng.targets[n:]
+        check(bool(late) and late[-1][1].get("volume") == 0.25 and all("muted" not in m for _, m in late),
+              "az esemény Mute mezője sem hozza létre a \"muted\"-et")
         deselect(eng)
     finally:
         fake.stop()
@@ -404,6 +432,11 @@ def mode_no_fetch(eng, ids):
         eng.request({"type": "queue_play", "source": "tracks", "ids": [ids["x.flac"]]}, "queue")
         e = eng.wait_target(lambda t: t.get("error") == "no_fetch", 25)
         check(e is not None and e.get("status") == "error", f"hiba: no_fetch ({(e or {}).get('status')})")
+        # az ál-renderer közben is PLAYING-et mond: a hiba nem íródhat felül
+        n = len(eng.targets)
+        eng.drain(4.0)
+        check(all(m.get("error") == "no_fetch" for _, m in eng.targets[n:]) and eng.target.get("error") == "no_fetch",
+              f"4 s múlva is no_fetch ({eng.target.get('status')} {eng.target.get('error', '')})")
         deselect(eng)
     finally:
         fake.stop()
@@ -484,6 +517,7 @@ def main():
     modes = [
         ("alap", lambda: mode_basic(eng, ids, files)),
         ("no-next", lambda: mode_no_next(eng, ids, files)),
+        ("no-mute", lambda: mode_no_mute(eng)),
         ("no-events", lambda: mode_no_events(eng, ids, files)),
         ("reject-wav", lambda: mode_reject_wav(eng, ids, files)),
         ("slow", lambda: mode_slow(eng, ids, files, music)),

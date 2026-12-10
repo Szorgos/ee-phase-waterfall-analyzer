@@ -3,6 +3,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
+import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 import type { DspModuleId } from "@/ws/protocol";
 import { isOutputBluetooth } from "@/utils/sinkUtils";
@@ -46,6 +47,9 @@ export function SignalPathCard({ compact = false, stacked = false }: { compact?:
 
   const media = usePlayerStore((s) => s.media);
   const lastStatus = useSystemStore((s) => s.lastStatus);
+  // Streamer-célnál a lejátszó az eredeti fájlt kapja: a helyi DSP, a helyi kimenet és a profil nem része a jelútnak.
+  const target = useStreamerStore((s) => s.target);
+  const streaming = isStreaming(target);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -57,11 +61,11 @@ export function SignalPathCard({ compact = false, stacked = false }: { compact?:
   const exclInfo = path?.exclusive && typeof path.exclusive === "object" ? path.exclusive : null;
   const exclActive = path?.exclusive === true || Boolean(exclInfo?.active);
 
-  // Bitpontos állapot kizárólag a motor jelentéséből
-  const isBitperfect = Boolean(path?.transparent === true);
+  // Bitpontos állapot kizárólag a motor jelentéséből (a motor `path` mezője a helyi kimenetről szól)
+  const isBitperfect = !streaming && Boolean(path?.transparent === true);
 
   // Bluetooth kimenet: "default" elemnél devKind, egyébként kind (isOutputBluetooth segédfüggvény)
-  const isBtSink = isOutputBluetooth(currentSink, outputSinks);
+  const isBtSink = !streaming && isOutputBluetooth(currentSink, outputSinks);
 
   // Forrás leírás
   const srcParts: string[] = [];
@@ -76,11 +80,14 @@ export function SignalPathCard({ compact = false, stacked = false }: { compact?:
     const rateStr = fmtRate(srcRate);
     if (rateStr) srcParts.push(rateStr);
   }
-  const sourceText = srcParts.join(" · ");
+  // Streamer-célnál nincs helyi formátum-adat: a sor számát nevezzük meg, a helyi rátát nem.
+  const sourceText = streaming ? (media.available && media.title ? media.title : "Aqulify") : srcParts.join(" · ");
 
   // DSP leírás
   let dspText: string;
-  if (dopActive && dopInfo?.native) {
+  if (streaming) {
+    dspText = t("streamer.dspSkipped");
+  } else if (dopActive && dopInfo?.native) {
     dspText = t("ao.asioDsdNative");
   } else if (isBitperfect) {
     dspText = t("sig.bitperfect");
@@ -103,7 +110,7 @@ export function SignalPathCard({ compact = false, stacked = false }: { compact?:
   if (exclActive && !asioInfo?.active) outTags.push("Exclusive");
   if (dopActive) outTags.push(dopInfo?.native ? "DSD" : "DoP");
   if (outRateStr) outTags.push(outRateStr);
-  const outputText = outTags.join(" · ");
+  const outputText = streaming ? target.name || target.id : outTags.join(" · ");
 
   return (
     <section
@@ -134,7 +141,7 @@ export function SignalPathCard({ compact = false, stacked = false }: { compact?:
           </span>
         </div>
 
-        {activePreset && (
+        {activePreset && !streaming && (
           <span className="text-[11px] text-ink-muted truncate max-w-[240px]">
             {t("sig.presetPrefix", { name: activePreset })}
           </span>
