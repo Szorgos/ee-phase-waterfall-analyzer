@@ -199,6 +199,7 @@ function writeStorage(key: string, val: string): void {
 let eqSeqCounter = 1;
 let eqDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let presetAutosaveTimer: ReturnType<typeof setTimeout> | null = null;
+let presetDelayTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function nextEqSeq(): number {
   return ++eqSeqCounter;
@@ -565,13 +566,18 @@ function schedulePresetAutosave(get: () => DspState, set: (p: Partial<DspState>)
     const curPreamp = typeof cur.preamp === "number" ? cur.preamp : 0;
     const sigNow = bandsSignature(s.bands);
     const sigSaved = bandsSignature(cur.bands);
+    // Külön bal/jobb nélkül a jobb csatorna maga a bal: így a külön B/J bekapcsolásakor készülő másolat még nem
+    // sávmódosítás, a csak a jobb oldalon végzett változtatás viszont az
+    const sigNowR = s.eqSplit ? bandsSignature(s.bandsR) : sigNow;
+    const sigSavedR = cur.eqSplit && cur.bandsR ? bandsSignature(cur.bandsR) : sigSaved;
+    const bandsChanged = sigNow !== sigSaved || sigNowR !== sigSavedR;
     const preampChanged = Math.abs(s.preamp - curPreamp) > 0.005;
-    if (sigNow === sigSaved && !preampChanged && Boolean(cur.eqSplit) === s.eqSplit) return;
+    if (!bandsChanged && !preampChanged && Boolean(cur.eqSplit) === s.eqSplit) return;
 
     const nowIso = new Date().toISOString();
     const snap = buildEqSnapshot(s);
 
-    if ((cur.kind === "autoeq" || cur.kind === "import") && sigNow !== sigSaved) {
+    if ((cur.kind === "autoeq" || cur.kind === "import") && bandsChanged) {
       const nextName = uniquePresetName(`${active} – egyedi`, s.presetsDoc.presets);
       const nextEntry: PresetEntry = {
         ...snap,
@@ -605,6 +611,45 @@ function schedulePresetAutosave(get: () => DspState, set: (p: Partial<DspState>)
     };
     set({ presetsDoc: nextDoc });
     persistPresetsToEngine(nextDoc);
+  }, 900);
+}
+
+/** Egyes mezők helyben frissítése az aktív profilban (EQ-mód, késleltetés): új profil nem készül, a sávok maradnak. */
+function patchActivePreset(
+  get: () => DspState,
+  set: (p: Partial<DspState>) => void,
+  change: (cur: PresetEntry) => Partial<PresetEntry> | null
+): void {
+  const s = get();
+  const active = s.presetsDoc.active;
+  // Zónaszerkesztéskor az értékek a zónáé, a fő kimenet aktív profiljába nem íródhatnak
+  if (!active || s.editZone > 0) return;
+  const cur = s.presetsDoc.presets[active];
+  if (!cur || cur.kind === "ir") return;
+  const patch = change(cur);
+  if (!patch) return;
+  const entry: PresetEntry = { ...cur, ...patch, updated: new Date().toISOString() };
+  const nextDoc: PresetsDoc = { ...s.presetsDoc, presets: { ...s.presetsDoc.presets, [active]: entry } };
+  set({ presetsDoc: nextDoc });
+  persistPresetsToEngine(nextDoc);
+}
+
+/**
+ * A késleltetés módosítása a már késleltetést tároló profilban frissül. A többi profilhoz – mint eddig – csak egy
+ * sáv- vagy preamp-mentés csatolja.
+ */
+function schedulePresetDelaySave(get: () => DspState, set: (p: Partial<DspState>) => void): void {
+  if (presetDelayTimer) clearTimeout(presetDelayTimer);
+  presetDelayTimer = setTimeout(() => {
+    presetDelayTimer = null;
+    patchActivePreset(get, set, (cur) => {
+      const { modules, outstage } = get();
+      if (!modules.outstage || (cur.delayLMs === undefined && cur.delayRMs === undefined)) return null;
+      const delayLMs = +(Number(outstage.delayL) || 0).toFixed(3);
+      const delayRMs = +(Number(outstage.delayR) || 0).toFixed(3);
+      const same = (a: number, b: number | undefined) => Math.abs(a - (b ?? 0)) < 0.0005;
+      return same(delayLMs, cur.delayLMs) && same(delayRMs, cur.delayRMs) ? null : { delayLMs, delayRMs };
+    });
   }, 900);
 }
 
@@ -1069,6 +1114,8 @@ export const useDspStore = create<DspState>((set, get) => ({
     set({ eqMode: val, lastEqSeq: seq });
     sendEngineMessage({ type: "set_eq_mode", val, seq });
     sendEngineMessage({ type: "get_eq_response", seq });
+    // Az EQ-mód nem a profil hangolása: importált profilnál sem készül miatta új profil
+    patchActivePreset(get, set, (cur) => (cur.eqMode === val ? null : { eqMode: val }));
   },
 
   setDecramp: (val) => {
@@ -1495,6 +1542,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       dither: next.dither,
       bits: next.bits,
     });
+    if (patch.delayL !== undefined || patch.delayR !== undefined) schedulePresetDelaySave(get, set);
   },
 
   setMagic: (patch) => {
@@ -1554,6 +1602,10 @@ export const useDspStore = create<DspState>((set, get) => ({
     if (presetAutosaveTimer) {
       clearTimeout(presetAutosaveTimer);
       presetAutosaveTimer = null;
+    }
+    if (presetDelayTimer) {
+      clearTimeout(presetDelayTimer);
+      presetDelayTimer = null;
     }
     useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
     const nextDoc: PresetsDoc = { ...s.presetsDoc, active: name };
