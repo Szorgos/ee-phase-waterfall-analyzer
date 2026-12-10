@@ -17032,7 +17032,11 @@ function sinkTitleAttr(s) {
   return tt ? ` title="${escHtml(tt)}"` : "";
 }
 var lastPhysicalSinks = null, lastCurrentSink = "";
+// A motor maga váltja a profilt (válaszolt a get_auto_profile_config-ra): a felület nem tölt be még egyszer, mert a
+// saját, név alapú besorolása mást választhat (pl. eszközhöz rendelt profil, Bluetooth-kategória)
+var engineAutoProfile = false;
 function checkAndTriggerAutoProfile(sinkName) {
+  if (engineAutoProfile) return;
   const saved = localStorage.getItem('aq_auto_profile_cfg');
   if (!saved) return;
   try {
@@ -17577,15 +17581,10 @@ function initPipewireBridge() {
       if (!controlledTargetId) {
         try { pipewireWs.send(JSON.stringify({ type: "targets" })); } catch (e) {}
       }
-      try {
-        const savedAutoProfile = localStorage.getItem('aq_auto_profile_cfg');
-        if (savedAutoProfile) {
-          pipewireWs.send(JSON.stringify({
-            type: 'set_auto_profile_config',
-            config: JSON.parse(savedAutoProfile)
-          }));
-        }
-      } catch (e) {}
+      // Az automatikus profilváltás beállítását a motor tárolja (auto-profile.json): előbb azt kérdezzük; a helyi
+      // tárból csak akkor küldünk, ha a motorban még nincs beállítás (lásd: auto_profile_config)
+      engineAutoProfile = false;
+      try { pipewireWs.send(JSON.stringify({ type: 'get_auto_profile_config' })); } catch (e) {}
       // Új kapcsolaton a motor a fő láncot tekinti szerkesztettnek: a felület is visszaáll rá, és a motor
       // állapotát veszi át (a zóna nézetét nem tolja rá a fő láncra)
       if (aqEditZone !== 0) {
@@ -17713,10 +17712,15 @@ function initPipewireBridge() {
             else note.textContent = '';
           }
         }
+        if (data && data.type === "auto_profile_config") onAutoProfileConfigFromEngine(data);
         if (data && data.type === "auto_profile_switched" && data.profile) {
           if (typeof showToast === "function") showToast(t("profile.autoSwitch") + ": " + data.profile);
-          if (typeof onPresetSelected === "function") onPresetSelected(data.profile);
-          else if (typeof loadPreset === "function") loadPreset(data.profile);
+          // Az új motor maga tölti be a profilt, és előtte "sync" állapotot küld (ott már ez az aktív profil): nincs
+          // második betöltés. A régi motornál a felület tölti be.
+          if (activePresetName !== data.profile) {
+            if (typeof onPresetSelected === "function") onPresetSelected(data.profile);
+            else if (typeof loadPreset === "function") loadPreset(data.profile);
+          }
         }
         if (data && data.type === "library_browse") {
           onLibraryBrowseResult(data);
@@ -21475,6 +21479,32 @@ function openAutoProfileModal() {
       }
     } catch(e) {}
   }
+}
+
+/**
+ * A motor beállítása (auto_profile_config). A motor a mérvadó: a helyi tárba kerül (a párbeszédablak ebből tölt).
+ * Ha a motorban még semmi nincs beállítva, de a helyi tárban van (a beállítást korábban csak a felület tárolta),
+ * egyszer átküldjük. A motor a "bluetooth" kategóriát és az eszközlistát megtartja, ha ez a felület nem küldi.
+ */
+function onAutoProfileConfigFromEngine(data) {
+  engineAutoProfile = true;
+  const m = data.mappings || {};
+  const engineEmpty = !data.enabled && !Object.keys(m).some(k => m[k]) &&
+                      !(data.devices && Object.keys(data.devices).length);
+  let local = null;
+  try { local = JSON.parse(localStorage.getItem('aq_auto_profile_cfg') || 'null'); } catch (e) {}
+  const localHas = local && (local.enabled || (local.mappings && Object.keys(local.mappings).some(k => local.mappings[k])));
+  if (engineEmpty && localHas) {
+    if (typeof pipewireWs !== 'undefined' && pipewireWs && pipewireWs.readyState === WebSocket.OPEN) {
+      pipewireWs.send(JSON.stringify({ type: 'set_auto_profile_config', config: local }));
+    }
+    return;
+  }
+  const cfg = {
+    enabled: !!data.enabled,
+    mappings: { headphones: m.headphones || '', speakers: m.speakers || '', usb_dac: m.usb_dac || '' }
+  };
+  try { localStorage.setItem('aq_auto_profile_cfg', JSON.stringify(cfg)); } catch (e) {}
 }
 
 function closeAutoProfileModal() {

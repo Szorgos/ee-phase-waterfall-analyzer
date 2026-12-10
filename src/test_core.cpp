@@ -4088,6 +4088,239 @@ static void testBridgeApplyMeasurementSplit() {
     bridge.stop();
 }
 
+/**
+ * BT-EQ A2: eszközönkénti profil és automatikus váltás. A valódi híd a set_auto_profile_config után a kimenetváltást
+ * maga észleli (currentOutputDevice), és a profilt maga tölti be a presets-ből – nyitott felület nélkül is; a beállítás
+ * fájlba kerül, és újraindítás után is él.
+ */
+static void testBridgeAutoProfile() {
+    std::printf("[27] Híd: automatikus profilváltás kimenetenként (BT-EQ A2), felület nélkül, újraindítás után is\n");
+    using autoprofile::OutputDevice;
+
+    // --- Besorolás, profilválasztás, beállítás (tiszta függvények) ---
+    {
+        const OutputDevice bluezByName{ "bluez_output.AA_BB_CC.1", "Fejes", "" };
+        CHECK(autoprofile::categoryOf(bluezByName) == "bluetooth",
+              "bluez_ nyelő (kind nélkül) -> bluetooth (korábban \"speakers\" lett)");
+        CHECK(autoprofile::categoryOf({ "{0.0.0.00000000}.{abc}", "Headphones (Buds)", "bluetooth" }) == "bluetooth",
+              "Windows BT-végpont (kind=bluetooth) -> bluetooth, a \"Headphones\" név ellenére");
+        CHECK(autoprofile::categoryOf({ "{0.0.0.00000000}.{def}", "Headphones (Realtek Audio)", "" }) == "headphones",
+              "Windows: a leírás alapján headphones (az azonosítóban nincs név)");
+        CHECK(autoprofile::categoryOf({ "alsa_output.usb-Topping_D10-00.analog-stereo", "", "usb" }) == "usb_dac",
+              "USB-DAC -> usb_dac");
+        CHECK(autoprofile::categoryOf({ "alsa_output.pci-0000_00_1f.3.analog-stereo", "Built-in Audio", "analog" }) == "speakers",
+              "beépített analóg -> speakers");
+
+        autoprofile::Config cfg;
+        json::Value v;
+        CHECK(json::parse(R"({"enabled":true,"mappings":{"speakers":"S","bluetooth":"B","x":"rossz"},"devices":{"bluez_output.11.1":"D"}})", v), "config JSON");
+        autoprofile::mergeConfig(cfg, v);
+        CHECK(cfg.enabled && cfg.mappings.count("x") == 0 && cfg.mappings["bluetooth"] == "B" && cfg.devices.size() == 1,
+              "mergeConfig: ismert kategóriák és az eszközlista");
+        json::Value old;
+        CHECK(json::parse(R"({"enabled":true,"mappings":{"headphones":"H","speakers":"S2","usb_dac":""}})", old), "régi felület JSON");
+        autoprofile::mergeConfig(cfg, old);
+        CHECK(cfg.mappings["bluetooth"] == "B" && cfg.devices.count("bluez_output.11.1") == 1 && cfg.mappings["speakers"] == "S2",
+              "a régi felület (3 kategória, devices nélkül) nem törli a bluetooth-kategóriát és az eszközlistát");
+        CHECK(autoprofile::chooseProfile(cfg, { "bluez_output.11.1", "", "bluetooth" }).profile == "D",
+              "az eszközre szóló bejegyzés erősebb a kategóriánál");
+        CHECK(autoprofile::chooseProfile(cfg, { "bluez_output.22.1", "", "" }).profile == "B", "más BT-eszköz: bluetooth-kategória");
+        cfg.devices["Buds (Windows-név)"] = "N";
+        CHECK(autoprofile::chooseProfile(cfg, { "{uj-azonosito}", "Buds (Windows-név)", "bluetooth" }).profile == "N",
+              "Windows: új végpont-azonosító, a név (leírás) a tartalék kulcs");
+        const autoprofile::Config back = autoprofile::parseConfig(autoprofile::configJson(cfg));
+        CHECK(back.enabled && back.mappings == cfg.mappings && back.devices == cfg.devices, "configJson -> parseConfig oda-vissza azonos");
+        cfg.enabled = false;
+        CHECK(autoprofile::chooseProfile(cfg, { "bluez_output.11.1", "", "bluetooth" }).profile.empty(), "kikapcsolva nincs váltás");
+        const std::string act = autoprofile::withActive(R"({"version":1,"active":"A","presets":{"Ű \"x\"":{"bands":[]}}})", "Ű \"x\"");
+        json::Value av;
+        CHECK(json::parse(act, av) && av.get("active") && av.get("active")->str == "Ű \"x\"" && av.get("presets")->get("Ű \"x\""),
+              "withActive: az aktív név átírva, a dokumentum érvényes JSON marad (ékezet, idézőjel)");
+    }
+
+    // --- Valódi híd ---
+    const std::string presetsDoc0 = R"({"version":1,"active":"Hangfal","presets":{)"
+        R"("Hangfal":{"kind":"manual","bands":[{"type":1,"mode":0,"slope":0,"freq":100,"gain":-3,"q":1,"width":4}],"preamp":-3,"eqMode":0},)"
+        R"("BT fej":{"kind":"autoeq","bands":[{"type":5,"freq":105,"gain":6.5,"q":0.7},{"type":"peaking","freq":3000,"gain":-2,"q":2}],"preamp":-6.5,"eqMode":"fir"},)"
+        R"("Fejes":{"kind":"manual","eqSplit":true,"bands":[{"type":1,"freq":200,"gain":2,"q":1}],"bandsR":[{"type":1,"freq":250,"gain":-2,"q":1}],"preamp":-2,"eqMode":1,"delayLMs":0.5,"delayRMs":0}}})";
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    std::string presetsDoc = presetsDoc0, apFile;
+    int setParamsCalls = 0;
+    OutputDevice dev{ "alsa_output.pci-0000_00_1f.3.analog-stereo", "Built-in Audio Analog Stereo", "analog" };
+    auto makeCb = [&]() {
+        BridgeCallbacks cb;
+        cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+        cb.sampleRate = [] { return 48000.0; };
+        cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+        cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; ++setParamsCalls; };
+        cb.getPresets = [&] { std::lock_guard<std::mutex> lk(mu); return presetsDoc; };
+        cb.setPresets = [&](const std::string& d) { std::lock_guard<std::mutex> lk(mu); presetsDoc = d; };
+        cb.loadAutoProfile = [&] { std::lock_guard<std::mutex> lk(mu); return apFile; };
+        cb.saveAutoProfile = [&](const std::string& d) { std::lock_guard<std::mutex> lk(mu); apFile = d; return true; };
+        cb.currentOutputDevice = [&] { std::lock_guard<std::mutex> lk(mu); return dev; };
+        cb.setOutputSink = [&](const std::string& s) {
+            std::lock_guard<std::mutex> lk(mu);
+            dev = OutputDevice{ s, "", s.rfind("bluez_", 0) == 0 ? "bluetooth" : "" };
+        };
+        return cb;
+    };
+    auto setDev = [&](const OutputDevice& d) { std::lock_guard<std::mutex> lk(mu); dev = d; };
+    auto snap = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    auto activeName = [&] {
+        std::lock_guard<std::mutex> lk(mu);
+        json::Value v;
+        return json::parse(presetsDoc, v) && v.get("active") ? v.get("active")->stringOr("") : std::string("?");
+    };
+    // Állapotra vár (nem fix ideig): a híd kb. másodpercenként kérdezi a kimenetet
+    auto waitUntil = [&](const std::function<bool()>& pred, int ms) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (std::chrono::steady_clock::now() < end) {
+            if (pred()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        return pred();
+    };
+    const int kPort = 28940;
+    const OutputDevice speaker = dev;
+    const OutputDevice btOther{ "bluez_output.AA_BB_CC.1", "", "" };     // csak a név alapján BT (Linux)
+    const OutputDevice btAssigned{ "bluez_output.11_22_33.1", "Saját fejes", "bluetooth" };
+
+    {
+        WebSocketBridge bridge(kPort);
+        const bool started = bridge.start(makeCb());
+        CHECK(started, "a híd elindul (127.0.0.1:%d)", kPort);
+        if (!started) return;
+        net::socket_t s = wsConnectLive(kPort, "/", nullptr, 3000);
+        CHECK(s != net::kInvalidSocket, "helyi felület csatlakozik");
+        if (s == net::kInvalidSocket) { bridge.stop(); return; }
+        wsSendText(s, R"({"type":"set_auto_profile_config","config":{"enabled":true,"mappings":{"headphones":"","speakers":"Hangfal","usb_dac":"","bluetooth":"BT fej"},"devices":{"bluez_output.11_22_33.1":"Fejes"}}})");
+        const std::string reply = wsWaitFor(s, "\"auto_profile_config\"", 2000);
+        CHECK(reply.find("\"bluetooth\":\"BT fej\"") != std::string::npos && reply.find("\"bluez_output.11_22_33.1\":\"Fejes\"") != std::string::npos,
+              "auto_profile_config válasz: a negyedik kategória és az eszközlista benne van");
+        // A régi felület (3 kategória, devices nélkül) mentése nem törli a többit
+        wsSendText(s, R"({"type":"set_auto_profile_config","config":{"enabled":true,"mappings":{"headphones":"","speakers":"Hangfal","usb_dac":""}}})");
+        const std::string reply2 = wsWaitFor(s, "\"auto_profile_config\"", 2000);
+        CHECK(reply2.find("\"bluetooth\":\"BT fej\"") != std::string::npos && reply2.find("\"Fejes\"") != std::string::npos,
+              "régi felület mentése után is megmarad a bluetooth-kategória és az eszközlista");
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            CHECK(apFile.find("\"bluez_output.11_22_33.1\":\"Fejes\"") != std::string::npos && apFile.find("\"enabled\":true") != std::string::npos,
+                  "a beállítás a fájlba került (saveAutoProfile)");
+        }
+        // A felület bezárul: innentől csak a motor dolgozik
+        net::closeSocket(s);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));   // az első észlelés csak rögzít
+        CHECK(snap().numBands == 0 && activeName() == "Hangfal",
+              "bekapcsolás után az első észlelés (hangfal) nem tölt be profilt");
+
+        setDev(btOther);
+        // A paraméterek és a profil-dokumentum két lépésben frissül: mindkettőre várunk (lassú ütemezés mellett is)
+        CHECK(waitUntil([&] { return snap().numBands == 2 && activeName() == "BT fej"; }, 5000), "felület nélkül: BT-kimenetre váltáskor a motor betölti a \"BT fej\" profilt");
+        {
+            const ParamData p = snap();
+            CHECK(p.bands[0].type == 5 && std::fabs(p.bands[0].freq - 105.0f) < 0.01f && std::fabs(p.bands[0].gainDb - 6.5f) < 0.01f &&
+                      std::fabs(p.bands[0].q - 0.7f) < 0.001f,
+                  "1. sáv: Low shelf 105 Hz +6,5 dB Q 0,7");
+            CHECK(p.bands[1].type == 1 && p.bands[1].mode == 6 && std::fabs(p.bands[1].freq - 3000.0f) < 0.01f,
+                  "2. sáv: régi szöveges \"peaking\" -> Bell, APO DR mód (mint a felület normBand-je)");
+            CHECK(std::fabs(p.preampDb - (-6.5f)) < 0.001f && p.eqMode == 1 && p.has(kFlagEq) && !p.has(kFlagConvolver) && p.eqSplit == 0,
+                  "preamp -6,5 dB, EQ-mód FIR, EQ BE, Konvolver KI");
+            CHECK(activeName() == "BT fej", "a profil-dokumentum aktív neve: \"BT fej\"");
+        }
+
+        setDev(btAssigned);
+        CHECK(waitUntil([&] { return snap().eqSplit == 1 && activeName() == "Fejes"; }, 5000), "a hozzárendelt BT-eszközre váltáskor az eszköz saját profilja jön (\"Fejes\")");
+        {
+            const ParamData p = snap();
+            CHECK(p.numBands == 1 && std::fabs(p.bands[0].freq - 200.0f) < 0.01f && p.numBandsR == 1 && std::fabs(p.bandsR[0].freq - 250.0f) < 0.01f,
+                  "csatornánkénti sávok (200 Hz bal, 250 Hz jobb)");
+            CHECK(std::fabs(p.chDelayMs[0] - 0.5f) < 0.001f && p.has(kFlagOutStage), "a profil késleltetése (0,5 ms) és a kimeneti fokozat BE");
+            CHECK(activeName() == "Fejes", "aktív profil: \"Fejes\"");
+        }
+
+        setDev(speaker);
+        CHECK(waitUntil([&] { return snap().eqSplit == 0 && snap().numBands == 1 && activeName() == "Hangfal"; }, 5000), "vissza a hangfalra: \"Hangfal\" profil");
+        {
+            const ParamData p = snap();
+            CHECK(std::fabs(p.bands[0].freq - 100.0f) < 0.01f && std::fabs(p.preampDb - (-3.0f)) < 0.001f && p.eqMode == 0,
+                  "Hangfal: 100 Hz, preamp -3 dB, IIR");
+        }
+        // Ugyanaz a kimenet: nincs újabb betöltés
+        int callsBefore;
+        { std::lock_guard<std::mutex> lk(mu); callsBefore = setParamsCalls; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+        { std::lock_guard<std::mutex> lk(mu); CHECK(setParamsCalls == callsBefore, "változatlan kimenetnél nincs ismételt betöltés"); }
+        bridge.stop();
+    }
+
+    // --- Újraindítás: a beállítás a fájlból, a felület nélkül is ---
+    {
+        { std::lock_guard<std::mutex> lk(mu); cur = transparentParams(); presetsDoc = presetsDoc0; dev = speaker; }
+        WebSocketBridge bridge(kPort);
+        const bool started = bridge.start(makeCb());
+        CHECK(started, "a híd újraindul");
+        if (!started) return;
+        net::socket_t s = wsConnectLive(kPort, "/", nullptr, 3000);
+        CHECK(s != net::kInvalidSocket, "a felület újra csatlakozik");
+        if (s != net::kInvalidSocket) {
+            wsSendText(s, R"({"type":"get_auto_profile_config"})");
+            const std::string cfgMsg = wsWaitFor(s, "\"auto_profile_config\"", 2000);
+            CHECK(cfgMsg.find("\"enabled\":true") != std::string::npos && cfgMsg.find("\"Fejes\"") != std::string::npos,
+                  "újraindítás után a motor a mentett beállítást adja (be, eszközlista)");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1300));   // az első észlelés rögzít
+            // Nyitott felületnél: előbb az új állapot ("sync", a profilokkal), utána az értesítés
+            setDev(btAssigned);
+            bool sawSync = false, sawSwitched = false, syncFirst = false;
+            // Keretek sorrendben, megtartott pufferrel (egy recv több keretet is hozhat)
+#ifdef _WIN32
+            DWORD tv = 100;
+#else
+            timeval tv{ 0, 100000 };
+#endif
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+            std::string rx;
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(5000);
+            while (!sawSwitched && std::chrono::steady_clock::now() < end) {
+                char tmp[8192];
+                const int r = static_cast<int>(::recv(s, tmp, sizeof(tmp), 0));
+                if (r > 0) rx.append(tmp, static_cast<size_t>(r));
+                while (rx.size() >= 2 && !sawSwitched) {
+                    const int op = static_cast<unsigned char>(rx[0]) & 0x0F;
+                    size_t len = static_cast<unsigned char>(rx[1]) & 0x7F, off = 2;
+                    if (len == 126) {
+                        if (rx.size() < 4) break;
+                        len = (static_cast<unsigned char>(rx[2]) << 8) | static_cast<unsigned char>(rx[3]);
+                        off = 4;
+                    } else if (len == 127) {
+                        if (rx.size() < 10) break;
+                        len = 0;
+                        for (int i = 2; i < 10; ++i) len = (len << 8) | static_cast<unsigned char>(rx[i]);
+                        off = 10;
+                    }
+                    if (rx.size() < off + len) break;
+                    const std::string f = op == 1 ? rx.substr(off, len) : std::string();
+                    rx.erase(0, off + len);
+                    if (f.find("\"reason\":\"sync\"") != std::string::npos && f.find("\"active\":\"Fejes\"") != std::string::npos) sawSync = true;
+                    if (f.find("\"auto_profile_switched\"") != std::string::npos) {
+                        sawSwitched = f.find("\"profile\":\"Fejes\"") != std::string::npos &&
+                                      f.find("\"sink\":\"bluez_output.11_22_33.1\"") != std::string::npos;
+                        syncFirst = sawSync;
+                    }
+                }
+            }
+            CHECK(sawSwitched && syncFirst, "nyitott felületnél: \"sync\" állapot (aktív: Fejes), utána auto_profile_switched");
+            CHECK(snap().eqSplit == 1, "újraindítás után is a motor töltötte be a profilt");
+            // A felület kézi kimenetválasztása (set_output_sink) is váltást indít
+            wsSendText(s, R"({"type":"set_output_sink","val":"bluez_output.99.1"})");
+            CHECK(waitUntil([&] { return snap().numBands == 2 && snap().eqSplit == 0; }, 3000),
+                  "kézi kimenetválasztás (set_output_sink) BT-eszközre: \"BT fej\" profil");
+            net::closeSocket(s);
+        }
+        bridge.stop();
+    }
+}
+
 #ifdef __linux__
 /** A tálca „Kilépés” ablakzárója: csak a pontosan ilyen nevű folyamat kap SIGTERM-et. */
 static void testTerminateOwnProcesses() {
@@ -4163,6 +4396,7 @@ int main() {
     testBridgeQualityTier();
     testLiveSourceDecision();
     testBridgeLiveCap();
+    testBridgeAutoProfile();
 #ifdef __linux__
     testTerminateOwnProcesses();
 #endif

@@ -496,6 +496,18 @@ inline std::string loadRemoteTargets() {
     return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
 }
 
+/** Az automatikus profilváltás beállítása (auto-profile.json: be/ki, kategóriák, eszközönkénti profil). */
+inline bool saveAutoProfile(const std::string& doc) {
+    return writeAtomic(configDir(true) + "/auto-profile.json", std::vector<char>(doc.begin(), doc.end()));
+}
+
+inline std::string loadAutoProfile() {
+    std::ifstream f(configDir(false) + "/auto-profile.json", std::ios::binary);
+    if (!f) return "";
+    std::string s(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>{});
+    return s.size() > (256u << 10) ? std::string() : s;
+}
+
 inline bool saveOutputSink(const std::string& sinkName) {
     const std::string path = configDir(true) + "/output_sink.txt";
     std::ofstream f(path, std::ios::trunc);

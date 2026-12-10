@@ -564,12 +564,6 @@ export const useSystemStore = create<SystemState>((set, get) => ({
       return;
     }
 
-    if (msg.type === "auto_profile_switched") {
-      const profile = String((msg as { profile?: string }).profile ?? "");
-      if (profile) get().showToast(`Automatikus profil: ${profile}`, "info", 4000);
-      return;
-    }
-
     if (msg.type === "restore") {
       const r = msg as unknown as Partial<RestoreStateData>;
       const next: RestoreStateData = {

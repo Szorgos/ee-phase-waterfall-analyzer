@@ -10,11 +10,13 @@ import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import type { SharedMicCalResult } from "@/utils/sharedScripts";
 import { analysisKey, isPhaseKind, type AnalysisOptions, type RoomAnalysisEntry } from "@/dsp/roomAnalysis";
+import { deviceProfileKeys } from "@/utils/sinkUtils";
 import type {
   AnalysisBands,
   AnalysisKind,
   MeasurementIrVariant,
   AnalysisResultMessage,
+  SinkInfo,
   AudioDevicesMessage,
   AudioInputDeviceInfo,
   AutoProfileConfig,
@@ -147,27 +149,36 @@ export interface BurnInState {
   savedModules: Partial<Record<DspModuleId, boolean>> | null;
 }
 
+/** A motor üzenetéből vagy a helyi tárból: mindig teljes alak (négy kategória, eszközlista csak szöveges értékkel). */
+export function normAutoProfileConfig(raw: unknown): AutoProfileConfig {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const m = o.mappings && typeof o.mappings === "object" ? (o.mappings as Record<string, unknown>) : {};
+  const devices: Record<string, string> = {};
+  if (o.devices && typeof o.devices === "object" && !Array.isArray(o.devices)) {
+    for (const [k, v] of Object.entries(o.devices as Record<string, unknown>)) {
+      if (k && typeof v === "string" && v) devices[k] = v;
+    }
+  }
+  return {
+    enabled: Boolean(o.enabled),
+    mappings: {
+      headphones: String(m.headphones ?? ""),
+      speakers: String(m.speakers ?? ""),
+      usb_dac: String(m.usb_dac ?? ""),
+      bluetooth: String(m.bluetooth ?? ""),
+    },
+    devices,
+  };
+}
+
 function readAutoProfileStorage(): AutoProfileConfig {
   try {
     const raw = localStorage.getItem(STORAGE_AUTO_PROFILE);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<AutoProfileConfig>;
-      return {
-        enabled: Boolean(parsed.enabled),
-        mappings: {
-          headphones: String(parsed.mappings?.headphones ?? ""),
-          speakers: String(parsed.mappings?.speakers ?? ""),
-          usb_dac: String(parsed.mappings?.usb_dac ?? ""),
-        },
-      };
-    }
+    if (raw) return normAutoProfileConfig(JSON.parse(raw));
   } catch {
     // Alapértelmezett
   }
-  return {
-    enabled: false,
-    mappings: { headphones: "", speakers: "", usb_dac: "" },
-  };
+  return normAutoProfileConfig(null);
 }
 
 function writeAutoProfileStorage(cfg: AutoProfileConfig): void {
@@ -372,6 +383,8 @@ export interface ToolsState {
   // Automatikus profilváltó akciók
   saveAutoProfileConfig: (cfg: AutoProfileConfig) => void;
   syncAutoProfileToEngine: () => void;
+  /** „Ehhez az eszközhöz”: a profil a ténylegesen szóló kimenethez (üres profil: a hozzárendelés törlése). */
+  assignProfileToDevice: (sink: SinkInfo, profile: string) => void;
 
   // Szobakorrekció akciók
   setRoomStep: (step: 1 | 2 | 3) => void;
@@ -500,15 +513,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     }
 
     if (msg.type === "auto_profile_config") {
-      const m = msg as AutoProfileConfigMessage;
-      const next: AutoProfileConfig = {
-        enabled: Boolean(m.enabled),
-        mappings: {
-          headphones: String(m.mappings?.headphones ?? ""),
-          speakers: String(m.mappings?.speakers ?? ""),
-          usb_dac: String(m.mappings?.usb_dac ?? ""),
-        },
-      };
+      const next = normAutoProfileConfig(msg as AutoProfileConfigMessage);
       writeAutoProfileStorage(next);
       set({ autoProfile: next });
       return;
@@ -517,7 +522,11 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     if (msg.type === "auto_profile_switched") {
       const m = msg as AutoProfileSwitchedMessage;
       if (m.profile) {
-        useDspStore.getState().selectPreset(m.profile);
+        // Az új motor maga tölti be a profilt, és előtte "sync" állapotot küld: ott már ez az aktív profil, így nincs
+        // második betöltés. A régi (nem betöltő) motornál a felület tölti be.
+        if (useDspStore.getState().presetsDoc.active !== m.profile) {
+          useDspStore.getState().selectPreset(m.profile);
+        }
         const lang = useAppStore.getState().lang;
         useSystemStore
           .getState()
@@ -817,6 +826,17 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
   syncAutoProfileToEngine: () => {
     const cfg = get().autoProfile;
     sendEngineMessage({ type: "set_auto_profile_config", config: cfg });
+  },
+
+  assignProfileToDevice: (sink, profile) => {
+    const cfg = get().autoProfile;
+    const devices = { ...cfg.devices };
+    for (const k of deviceProfileKeys(sink, useAppStore.getState().enginePlatform ?? "")) {
+      if (profile) devices[k] = profile;
+      else delete devices[k];
+    }
+    // A hozzárendelés értelme az automatikus betöltés: hozzárendeléskor a váltó bekapcsol
+    get().saveAutoProfileConfig({ ...cfg, enabled: profile ? true : cfg.enabled, devices });
   },
 
   setRoomStep: (step) => {

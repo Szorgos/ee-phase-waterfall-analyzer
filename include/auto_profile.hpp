@@ -1,0 +1,417 @@
+#pragma once
+/**
+ * @file auto_profile.hpp
+ * @brief Automatikus profilváltás kimenetenként (BT-EQ terv, A2 lépés).
+ *
+ * A motor maga dönt és maga tölt be, a felület nélkül is:
+ *  - a beállítás (auto_profile_config): be/ki, négy kategória (headphones, speakers, usb_dac, bluetooth) és az
+ *    eszközre szóló lista (devices: nyelő azonosítója → profilnév); fájlba mentve, újraindítás után is megmarad;
+ *  - a kimenet besorolása: a platform "kind" mezője ("bluetooth") az első, utána a név és a leírás alapján;
+ *  - a profil kiválasztása: az eszközre szóló bejegyzés erősebb a kategóriánál (előbb az azonosító, utána a leírás –
+ *    Windowson a BT-végpont azonosítója újrapárosításkor megváltozhat, a név marad);
+ *  - a profil (presets.json bejegyzés) alkalmazása a ParamData-ra a gui5 selectPreset() szabályai szerint
+ *    (sávok, csatornánkénti sávok, preamp, EQ-mód, csatornánkénti késleltetés, IR-profilnál a Konvolver).
+ */
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <map>
+#include <string>
+
+#include "mini_json.hpp"
+#include "param_block.hpp"
+
+namespace ee_analyzer::autoprofile {
+
+constexpr size_t kMaxDevices = 64;      // eszközre szóló bejegyzések legfeljebb
+constexpr size_t kMaxKeyLen = 512;      // nyelő azonosítója / leírása
+constexpr size_t kMaxNameLen = 256;     // profilnév
+
+/** A négy kategória (a régi kliensek az első hármat ismerik). */
+inline constexpr const char* kCategories[] = { "headphones", "speakers", "usb_dac", "bluetooth" };
+
+inline bool isCategory(const std::string& k) {
+    for (const char* c : kCategories)
+        if (k == c) return true;
+    return false;
+}
+
+struct Config {
+    bool enabled = false;
+    std::map<std::string, std::string> mappings;   // kategória → profilnév (csak a négy ismert kulcs)
+    std::map<std::string, std::string> devices;    // nyelő azonosítója (vagy Windowson a leírása) → profilnév
+};
+
+/** A ténylegesen szóló kimeneti eszköz (az „Alapértelmezett” választásnál is a valódi eszköz). */
+struct OutputDevice {
+    std::string key;    // Linux: nyelő neve (bluez_output.<MAC>.<profil>), Windows: végpont-azonosító, macOS: UID
+    std::string desc;   // olvasható név
+    std::string kind;   // a platform besorolása ("bluetooth", "usb", "speaker", …; lehet üres)
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// JSON kiírás (a mini_json csak olvas)
+// ---------------------------------------------------------------------------------------------------------------
+
+inline void appendJsonString(std::string& out, const std::string& s) {
+    out += '"';
+    for (const char ch : s) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        switch (c) {
+        case '"': out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:
+            if (c < 0x20) {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+                out += buf;
+            } else {
+                out += ch;   // UTF-8 változatlanul
+            }
+        }
+    }
+    out += '"';
+}
+
+inline void appendJsonNumber(std::string& out, double v) {
+    if (!std::isfinite(v)) { out += "0"; return; }
+    char buf[40];
+    // A legrövidebb alak, ami visszaolvasva ugyanazt a számot adja
+    std::snprintf(buf, sizeof(buf), "%.15g", v);
+    if (std::strtod(buf, nullptr) != v) std::snprintf(buf, sizeof(buf), "%.17g", v);
+    out += buf;
+}
+
+inline void appendJson(std::string& out, const json::Value& v) {
+    using T = json::Value::Type;
+    switch (v.type) {
+    case T::Null: out += "null"; break;
+    case T::Bool: out += v.b ? "true" : "false"; break;
+    case T::Number: appendJsonNumber(out, v.num); break;
+    case T::String: appendJsonString(out, v.str); break;
+    case T::Array: {
+        out += '[';
+        bool first = true;
+        for (const auto& item : v.arr) {
+            if (!first) out += ',';
+            first = false;
+            appendJson(out, item);
+        }
+        out += ']';
+        break;
+    }
+    case T::Object: {
+        out += '{';
+        bool first = true;
+        for (const auto& kv : v.obj) {
+            if (!first) out += ',';
+            first = false;
+            appendJsonString(out, kv.first);
+            out += ':';
+            appendJson(out, kv.second);
+        }
+        out += '}';
+        break;
+    }
+    }
+}
+
+inline std::string toJsonText(const json::Value& v) {
+    std::string s;
+    appendJson(s, v);
+    return s;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Beállítás
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * A "config" objektum átvétele a meglévőre (set_auto_profile_config és a mentett fájl):
+ *  - enabled: ha szerepel;
+ *  - mappings: a jelen lévő ismert kulcsok (a régi felület csak hármat küld: a "bluetooth" ilyenkor megmarad);
+ *  - devices: ha szerepel, teljes csere (a régi felület nem küldi: a lista megmarad).
+ * Ismeretlen kulcs, túl hosszú név, nem szöveges érték kimarad.
+ */
+inline void mergeConfig(Config& cfg, const json::Value& v) {
+    if (v.type != json::Value::Type::Object) return;
+    if (const json::Value* e = v.get("enabled")) cfg.enabled = e->numberOr(0.0) != 0.0;
+    if (const json::Value* m = v.get("mappings"); m && m->type == json::Value::Type::Object) {
+        for (const auto& kv : m->obj) {
+            if (!isCategory(kv.first) || kv.second.type != json::Value::Type::String) continue;
+            if (kv.second.str.size() > kMaxNameLen) continue;
+            cfg.mappings[kv.first] = kv.second.str;
+        }
+    }
+    if (const json::Value* d = v.get("devices"); d && d->type == json::Value::Type::Object) {
+        cfg.devices.clear();
+        for (const auto& kv : d->obj) {
+            if (cfg.devices.size() >= kMaxDevices) break;
+            if (kv.first.empty() || kv.first.size() > kMaxKeyLen) continue;
+            if (kv.second.type != json::Value::Type::String) continue;
+            if (kv.second.str.empty() || kv.second.str.size() > kMaxNameLen) continue;
+            cfg.devices[kv.first] = kv.second.str;
+        }
+    }
+}
+
+/** A mentett fájl (vagy üres / hibás szöveg: alapállapot, kikapcsolva). */
+inline Config parseConfig(const std::string& text) {
+    Config cfg;
+    json::Value v;
+    if (!text.empty() && json::parse(text, v)) mergeConfig(cfg, v);
+    return cfg;
+}
+
+/** {"enabled":…,"mappings":{"headphones":…,"speakers":…,"usb_dac":…,"bluetooth":…},"devices":{…}} */
+inline std::string configJson(const Config& cfg) {
+    std::string s = "{\"enabled\":";
+    s += cfg.enabled ? "true" : "false";
+    s += ",\"mappings\":{";
+    bool first = true;
+    for (const char* c : kCategories) {
+        if (!first) s += ',';
+        first = false;
+        appendJsonString(s, c);
+        s += ':';
+        const auto it = cfg.mappings.find(c);
+        appendJsonString(s, it == cfg.mappings.end() ? std::string() : it->second);
+    }
+    s += "},\"devices\":{";
+    first = true;
+    for (const auto& kv : cfg.devices) {
+        if (!first) s += ',';
+        first = false;
+        appendJsonString(s, kv.first);
+        s += ':';
+        appendJsonString(s, kv.second);
+    }
+    s += "}}";
+    return s;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Besorolás és profilválasztás
+// ---------------------------------------------------------------------------------------------------------------
+
+inline std::string lowerAscii(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
+/**
+ * A kimenet kategóriája. A Bluetooth a platform besorolásából (kind) vagy a PipeWire-nyelő nevéből (bluez_) jön –
+ * korábban a BT-fejhallgató a név alapján „speakers” lett. Utána a régi szabály, de a leírást is nézve (Windowson és
+ * macOS-en a nyelő neve azonosító, abban nincs „headphone” vagy „usb”).
+ */
+inline std::string categoryOf(const OutputDevice& d) {
+    if (d.kind == "bluetooth") return "bluetooth";
+    const std::string text = lowerAscii(d.key + " " + d.desc);
+    if (text.find("bluez") != std::string::npos) return "bluetooth";
+    if (text.find("headphone") != std::string::npos || text.find("fejhallgat") != std::string::npos) return "headphones";
+    if (d.kind == "usb" || text.find("dac") != std::string::npos || text.find("usb") != std::string::npos) return "usb_dac";
+    return "speakers";
+}
+
+struct Choice {
+    std::string profile;   // üres: nincs hozzárendelt profil
+    std::string via;       // "device" vagy a kategória neve
+};
+
+inline Choice chooseProfile(const Config& cfg, const OutputDevice& d) {
+    Choice c;
+    if (!cfg.enabled || d.key.empty()) return c;
+    if (const auto it = cfg.devices.find(d.key); it != cfg.devices.end() && !it->second.empty()) {
+        c.profile = it->second;
+        c.via = "device";
+        return c;
+    }
+    if (!d.desc.empty()) {
+        if (const auto it = cfg.devices.find(d.desc); it != cfg.devices.end() && !it->second.empty()) {
+            c.profile = it->second;
+            c.via = "device";
+            return c;
+        }
+    }
+    const std::string cat = categoryOf(d);
+    if (const auto it = cfg.mappings.find(cat); it != cfg.mappings.end() && !it->second.empty()) {
+        c.profile = it->second;
+        c.via = cat;
+    }
+    return c;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Profil alkalmazása (a gui5 selectPreset / normBand / normEqMode szabályai)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A JavaScript Number() megfelelője: hiányzó → NaN, null → 0, logikai → 0/1, szöveg → szám vagy NaN. */
+inline double jsNumber(const json::Value* v) {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    if (!v) return nan;
+    switch (v->type) {
+    case json::Value::Type::Null: return 0.0;
+    case json::Value::Type::Bool: return v->b ? 1.0 : 0.0;
+    case json::Value::Type::Number: return v->num;
+    case json::Value::Type::String: {
+        size_t a = 0, b = v->str.size();
+        while (a < b && std::isspace(static_cast<unsigned char>(v->str[a]))) ++a;
+        while (b > a && std::isspace(static_cast<unsigned char>(v->str[b - 1]))) --b;
+        if (a == b) return 0.0;
+        const std::string t = v->str.substr(a, b - a);
+        char* end = nullptr;
+        const double r = std::strtod(t.c_str(), &end);
+        return (end && *end == '\0') ? r : nan;
+    }
+    default: return nan;
+    }
+}
+
+inline double clampFinite(const json::Value* v, double lo, double hi, double fallback) {
+    const double n = jsNumber(v);
+    if (!std::isfinite(n)) return fallback;
+    return std::min(hi, std::max(lo, n));
+}
+
+inline int clampInt(const json::Value* v, int lo, int hi, int fallback) {
+    const double n = jsNumber(v);
+    if (!std::isfinite(n)) return fallback;
+    return static_cast<int>(std::min<double>(hi, std::max<double>(lo, std::trunc(n))));
+}
+
+/** Egy profil-sáv (presets.json) a motor sávjává; false: nem objektum (kimarad). */
+inline bool normBand(const json::Value& b, EqBandPod& out) {
+    if (b.type != json::Value::Type::Object) return false;
+    out = EqBandPod{};
+    const json::Value* type = b.get("type");
+    const bool legacy = type && type->type == json::Value::Type::String;
+    if (legacy) {
+        const std::string t = lowerAscii(type->str);
+        out.type = t == "peaking" ? 1 : t == "lowshelf" ? 5 : t == "highshelf" ? 3 : t == "lowpass" ? 4
+                 : t == "highpass" ? 2 : 1;
+        out.mode = 6;
+        out.slope = 0;
+    } else {
+        out.type = clampInt(type, 0, 11, 1);
+        const json::Value* mode = b.get("mode");
+        out.mode = mode ? clampInt(mode, 0, 6, 0) : 0;
+        const json::Value* slope = b.get("slope");
+        out.slope = (slope && slope->type != json::Value::Type::Null) ? clampInt(slope, 0, 3, 0) : 0;
+    }
+    out.freq = static_cast<float>(clampFinite(b.get("freq"), 10.0, 24000.0, 1000.0));
+    out.gainDb = static_cast<float>(clampFinite(b.get("gain"), -36.0, 36.0, 0.0));
+    out.q = static_cast<float>(clampFinite(b.get("q"), 0.05, 100.0, 1.0));
+    const json::Value* w = b.get("width");
+    out.width = (!w || w->type == json::Value::Type::Null) ? 4.0f
+                                                           : static_cast<float>(clampFinite(w, 0.01, 12.0, 4.0));
+    return true;
+}
+
+inline int normEqMode(const json::Value* m) {
+    if (!m) return 0;
+    if (m->type == json::Value::Type::Number && std::isfinite(m->num))
+        return static_cast<int>(std::max(0.0, std::min(3.0, std::trunc(m->num))));
+    if (m->type == json::Value::Type::String) {
+        const std::string low = lowerAscii(m->str);
+        if (low == "iir") return 0;
+        if (low == "fir") return 1;
+        if (low == "fft") return 2;
+        if (low == "spm") return 3;
+        return 1;
+    }
+    return 0;
+}
+
+inline bool truthy(const json::Value* v) {
+    if (!v) return false;
+    switch (v->type) {
+    case json::Value::Type::Bool: return v->b;
+    case json::Value::Type::Number: return v->num != 0.0 && !std::isnan(v->num);
+    case json::Value::Type::String: return !v->str.empty();
+    case json::Value::Type::Array:
+    case json::Value::Type::Object: return true;
+    default: return false;
+    }
+}
+
+/**
+ * A profil alkalmazása a paraméterekre (a fő láncon), ugyanúgy, mint a gui5 selectPreset():
+ *  - delayLMs / delayRMs (ha valamelyik szerepel): csatornánkénti késleltetés 0–50 ms, és ha bármelyik > 0, a kimeneti
+ *    fokozat bekapcsol;
+ *  - IR-profil (kind "ir", ir.id): irId-ba kerül az azonosító (a hívó tölti be), a Konvolver BE, az EQ KI;
+ *  - különben: sávok (legfeljebb 32 csatornánként), eqSplit csak bandsR tömbbel, preamp, EQ-mód; az EQ BE, ha van sáv
+ *    (ilyenkor a Konvolver KI), különben KI.
+ * false: a bejegyzés nem objektum (semmi nem változik).
+ */
+inline bool applyPreset(const json::Value& preset, ParamData& p, std::string& irId) {
+    irId.clear();
+    if (preset.type != json::Value::Type::Object) return false;
+
+    const json::Value* dLv = preset.get("delayLMs");
+    const json::Value* dRv = preset.get("delayRMs");
+    if (dLv || dRv) {
+        auto delay = [](const json::Value* v) {
+            const double n = v ? jsNumber(v) : std::numeric_limits<double>::quiet_NaN();
+            return std::isfinite(n) ? std::max(0.0, std::min(50.0, n)) : 0.0;
+        };
+        const double dL = delay(dLv), dR = delay(dRv);
+        if (dL > 0.0 || dR > 0.0) p.set(kFlagOutStage, true);
+        p.chDelayMs[0] = static_cast<float>(dL);
+        p.chDelayMs[1] = static_cast<float>(dR);
+    }
+
+    const json::Value* kind = preset.get("kind");
+    const json::Value* ir = preset.get("ir");
+    if (kind && kind->stringOr("") == "ir" && ir && ir->type == json::Value::Type::Object) {
+        const json::Value* id = ir->get("id");
+        if (id && id->type == json::Value::Type::String && !id->str.empty()) {
+            irId = id->str;
+            p.set(kFlagConvolver, true);
+            p.set(kFlagEq, false);
+            return true;
+        }
+    }
+
+    auto readBands = [](const json::Value* arr, EqBandPod* outArr, uint32_t& count) {
+        count = 0;
+        if (!arr || arr->type != json::Value::Type::Array) return;
+        for (const auto& b : arr->arr) {
+            if (count >= kMaxEqBands) break;
+            if (normBand(b, outArr[count])) ++count;
+        }
+    };
+    const json::Value* bandsR = preset.get("bandsR");
+    const bool split = truthy(preset.get("eqSplit")) && bandsR && bandsR->type == json::Value::Type::Array;
+    readBands(preset.get("bands"), p.bands, p.numBands);
+    if (split) readBands(bandsR, p.bandsR, p.numBandsR);
+    p.eqSplit = split ? 1 : 0;
+
+    const json::Value* pre = preset.get("preamp");
+    p.preampDb = (pre && pre->type == json::Value::Type::Number && std::isfinite(pre->num)) ? static_cast<float>(pre->num) : 0.0f;
+    p.eqMode = normEqMode(preset.get("eqMode"));
+
+    const bool eqOn = p.numBands > 0 || (split && p.numBandsR > 0);
+    p.set(kFlagEq, eqOn);
+    if (eqOn) p.set(kFlagConvolver, false);
+    else p.eqCompare = 0;
+    return true;
+}
+
+/** A profil-dokumentum "active" mezője a megadott névre; üres: a dokumentum nem értelmezhető. */
+inline std::string withActive(const std::string& doc, const std::string& name) {
+    json::Value v;
+    if (doc.empty() || !json::parse(doc, v) || v.type != json::Value::Type::Object) return {};
+    json::Value a;
+    a.type = json::Value::Type::String;
+    a.str = name;
+    v.obj["active"] = a;
+    return toJsonText(v);
+}
+
+}  // namespace ee_analyzer::autoprofile

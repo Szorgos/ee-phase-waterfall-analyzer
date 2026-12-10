@@ -982,6 +982,27 @@ int main(int argc, char* argv[]) {
             std::cerr << "[PipeWire] A kért kimenet nem található vagy nem állítható be.\n";
         updateSinksCache();
     };
+    // Automatikus profilváltás: a fizikai nyelő, amelyre a DSP kimenete ténylegesen szól (a pw_reconnect tartaléka, a
+    // visszatérés és a kézi váltás után is). A híd szála hívja, mint a statusFields-et; legfeljebb 1 s-os gyorsítótár.
+    cb.loadAutoProfile = [] { return linux_store::loadAutoProfile(); };
+    cb.saveAutoProfile = [](const std::string& doc) { return linux_store::saveAutoProfile(doc); };
+    cb.currentOutputDevice = [&]() {
+        if (std::chrono::steady_clock::now() - lastSinkQuery > std::chrono::seconds(1)) updateSinksCache();
+        autoprofile::OutputDevice d;
+        d.key = cachedCurrentSink;
+        d.kind = sinkKind(cachedCurrentSink);
+        json::Value list;
+        if (!d.key.empty() && json::parse(cachedSinksJson, list) && list.type == json::Value::Type::Array) {
+            for (const auto& s : list.arr) {
+                const json::Value* n = s.get("name");
+                if (n && n->stringOr("") == d.key) {
+                    if (const json::Value* desc = s.get("desc")) d.desc = desc->stringOr("");
+                    break;
+                }
+            }
+        }
+        return d;
+    };
 
     // A telepítés módja (csomag, COPR, install.sh): a felület ebből tudja, milyen paranccsal frissíthető a program
     const char* installKind = update::linuxInstallName(update::detectLinuxInstall(selfExePath(), update::realFs()));
