@@ -41,6 +41,7 @@ if command -v node >/dev/null 2>&1 && node -e "require('playwright')" 2>/dev/nul
     run "Felület: több kimenet" node "$HERE/gui_multiout_live.js"
     run "Felület: útonkénti EQ" node "$HERE/gui_way_eq_live.js"
     run "Felület: kezelőszervek" node "$HERE/gui_controls_live.js"
+    run "Felület: profilmentés külön bal/jobb módban" node "$HERE/gui_preset_split_live.js"
     run "Felület: hangkimenet és csatornák" node "$HERE/gui_audio_live.js"
     run "Felület: felmintavételezés" node "$HERE/gui_upsample_live.js"
     run "Felület: hangerő" node "$HERE/gui_volume_live.js"

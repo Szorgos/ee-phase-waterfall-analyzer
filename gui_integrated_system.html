@@ -16544,7 +16544,11 @@ function sendAutogain() {
 
 // --- Csatornák és dither (out_stage.hpp): bal / jobb késleltetés, szint, polaritás; dither a hangkártya bitmélységére
 {
-  const onOs = () => { sendOutstage(); nudgeIfOff('outstage'); };
+  const onOs = (id) => {
+    sendOutstage();
+    nudgeIfOff('outstage');
+    if (id.startsWith("osDelay")) schedulePresetDelaySave();
+  };
   const side = (S) => [
     { id: "osDelay" + S, kind: "num", label: "ctl.osDelay", min: 0, max: 50, step: 0.01, unit: "ms", def: 0 },
     { id: "osGain" + S, kind: "num", label: "ctl.osGain", min: -24, max: 6, step: 0.1, unit: "dB", def: 0, sign: true },
@@ -17961,6 +17965,7 @@ var lastImportFileName = "";
 var presetsDoc = { version: 1, active: null, presets: {} };
 var activePresetName = null;
 var presetAutosaveTimer = null;
+var presetDelayTimer = null;
 var presetsDirtyForEngine = false;
 var userTouchedUi = false;         // csak valódi felhasználói beavatkozás hoz létre új profilt
 var presetBaseSig = null;          // aktív profil nélkül: a sávok és a preamp a legutóbbi betöltéskor (ehhez képest új profil)
@@ -18013,7 +18018,13 @@ function bandsSig(list) {
     .map(b => [b.type, b.mode, b.slope, +b.freq.toFixed(2), +b.gain.toFixed(2), +b.q.toFixed(3), +b.width.toFixed(3)]));
 }
 // Az EQ mód (IIR / FIR / FFT / SPM) nem a profil hangolása: a váltása nem számít módosításnak
-function snapshotSig(sn) { return JSON.stringify([bandsSig(sn.bands), +(+(sn.preamp || 0)).toFixed(2)]); }
+// Külön bal/jobb nélkül a jobb csatorna maga a bal: így a külön B/J bekapcsolása még nem sávmódosítás, a csak a
+// jobb oldalon végzett változtatás viszont az
+function eqBandsSig(sn) {
+  const left = bandsSig(sn.bands);
+  return JSON.stringify([left, sn.eqSplit && Array.isArray(sn.bandsR) ? bandsSig(sn.bandsR) : left]);
+}
+function snapshotSig(sn) { return JSON.stringify([eqBandsSig(sn), !!sn.eqSplit, +(+(sn.preamp || 0)).toFixed(2)]); }
 /** Az EQ mód az aktív profilban helyben megmarad: új profil nem készül, az importált profil sávjai érintetlenek. */
 function rememberEqModeInPreset() {
   const cur = activePresetName ? presetsDoc.presets[activePresetName] : null;
@@ -18158,6 +18169,7 @@ function applyPresetData(p) {
 function loadPreset(name) {
   const p = presetsDoc.presets[name];
   if (!p) return;
+  clearTimeout(presetDelayTimer);
   activePresetName = name;
   applyPresetData(p);
   scheduleEqAutoFit();
@@ -18263,7 +18275,7 @@ function schedulePresetAutosave() {
     if (snapshotSig(cur) === snapshotSig(sn)) return;
     if (cur.kind === "autoeq" || cur.kind === "import") {
       // Csak akkor hozunk létre módosított profilt, ha valóban módosultak a sávok
-      const bandsEqual = bandsSig(cur.bands) === bandsSig(sn.bands);
+      const bandsEqual = eqBandsSig(cur) === eqBandsSig(sn);
       if (bandsEqual) return;
       // Az importált (AutoEq) profil érintetlen marad: a kézi sávmódosítás új, saját profilba kerül
       createPresetFromCurrent(activePresetName + t("preset.modifiedSuffix"), "manual");
@@ -18271,6 +18283,26 @@ function schedulePresetAutosave() {
       return;
     }
     Object.assign(cur, sn, { updated: new Date().toISOString() });
+    if (!sn.eqSplit) { delete cur.eqSplit; delete cur.bandsR; }
+    persistPresets();
+  }, 900);
+}
+
+/**
+ * A késleltetés módosítása a már késleltetést tároló profilban frissül (0 is). A többi profilhoz – mint eddig –
+ * csak egy sáv- vagy preamp-mentés csatolja. Zónaszerkesztéskor nem ír.
+ */
+function schedulePresetDelaySave() {
+  if (suppressEngineSync || !userTouchedUi) return;
+  clearTimeout(presetDelayTimer);
+  presetDelayTimer = setTimeout(() => {
+    if (suppressEngineSync || aqEditZone > 0 || !activePresetName || !isOutstageEnabled) return;
+    const cur = presetsDoc.presets[activePresetName];
+    if (!cur || cur.kind === "ir" || (cur.delayLMs === undefined && cur.delayRMs === undefined)) return;
+    const delayLMs = +(+getCtl("osDelayL") || 0).toFixed(3);
+    const delayRMs = +(+getCtl("osDelayR") || 0).toFixed(3);
+    if (Math.abs(delayLMs - (cur.delayLMs || 0)) < 0.0005 && Math.abs(delayRMs - (cur.delayRMs || 0)) < 0.0005) return;
+    Object.assign(cur, { delayLMs, delayRMs, updated: new Date().toISOString() });
     persistPresets();
   }, 900);
 }
