@@ -1725,6 +1725,7 @@
   "ui5.backToClassic": "Voltar à interface clássica",
   "ui5.backToClassicHint": "Retornar à interface de desktop 4.0.",
   "ui5.inspectorToggle": "Inspetor",
+  "ui5.inspectorResize": "Panel width (drag or arrow keys; double-click: default size)",
   "ui5.engineVersion": "Motor v{ver}",
   "ui5.connecting": "Conectando…",
   "ui5.disconnected": "Desconectado",

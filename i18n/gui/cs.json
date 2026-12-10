@@ -1725,6 +1725,7 @@
   "ui5.backToClassic": "Zpět na klasické UI",
   "ui5.backToClassicHint": "Návrat k desktopovému rozhraní 4.0.",
   "ui5.inspectorToggle": "Inspektor",
+  "ui5.inspectorResize": "Panel width (drag or arrow keys; double-click: default size)",
   "ui5.engineVersion": "Engine v{ver}",
   "ui5.connecting": "Připojování…",
   "ui5.disconnected": "Odpojeno",

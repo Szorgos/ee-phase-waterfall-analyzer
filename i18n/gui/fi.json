@@ -1725,6 +1725,7 @@
   "ui5.backToClassic": "Palaa vanhaan käyttöliittymään",
   "ui5.backToClassicHint": "Palaa 4.0-työpöytäkäyttöliittymään.",
   "ui5.inspectorToggle": "Tarkastaja",
+  "ui5.inspectorResize": "Panel width (drag or arrow keys; double-click: default size)",
   "ui5.engineVersion": "Moottori v{ver}",
   "ui5.connecting": "Yhdistetään…",
   "ui5.disconnected": "Ei yhteyttä",

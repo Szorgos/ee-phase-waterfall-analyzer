@@ -1725,6 +1725,7 @@
   "ui5.backToClassic": "Повернутися до класичного UI",
   "ui5.backToClassicHint": "Повернення до десктопного інтерфейсу 4.0.",
   "ui5.inspectorToggle": "Інспектор",
+  "ui5.inspectorResize": "Panel width (drag or arrow keys; double-click: default size)",
   "ui5.engineVersion": "Рушій v{ver}",
   "ui5.connecting": "Підключення…",
   "ui5.disconnected": "Відключено",

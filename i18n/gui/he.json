@@ -1725,6 +1725,7 @@
   "ui5.backToClassic": "חזרה לממשק הקלאסי",
   "ui5.backToClassicHint": "חזרה לממשק שולחן העבודה 4.0.",
   "ui5.inspectorToggle": "מפקח",
+  "ui5.inspectorResize": "Panel width (drag or arrow keys; double-click: default size)",
   "ui5.engineVersion": "מנוע v{ver}",
   "ui5.connecting": "מתחבר…",
   "ui5.disconnected": "מנותק",

@@ -3,6 +3,8 @@
  */
 
 .e2-shell {
+  /* 5.1.1: a felhasználó által húzott szélesség (--inspector-w-user), széles ablakban az ablak feléig */
+  --inspector-w: clamp(300px, var(--inspector-w-user, 340px), 50vw);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -207,6 +209,46 @@
   padding: 12px;
 }
 
+/* Szélességállító fogantyú az inspektor kezdő élén (5.1.1). 8 px-es fogási sáv a határvonal fölött,
+ * rámutatáskor és húzás közben kiemelőszínű 2 px-es vonal; billentyűzettel fókuszálható (R14). */
+.e2-insp-resizer {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: calc(var(--inspector-w) - 4px);
+  width: 8px;
+  z-index: calc(var(--z-drawer) + 1);
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+
+.e2-insp-resizer::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 3px;
+  width: 2px;
+  background-color: transparent;
+  transition: background-color 90ms ease;
+}
+
+.e2-insp-resizer:hover::after,
+.e2-insp-resizer[data-active="true"]::after {
+  background-color: var(--accent);
+}
+
+.e2-insp-resizer:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* Húzás közben nincs szövegkijelölés, és a kurzor mindenütt átméretező */
+:root.e2-resizing,
+:root.e2-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
 .e2-inspector-mobile-btn {
   display: none;
 }
@@ -221,6 +263,15 @@
 
 /* Keskeny ablak (< 1180px): az inspektor becsúszó fiók, a fülek csak ikont mutatnak (DESIGN.md 2. pont, 4b #1) */
 @media (max-width: 1179px) {
+  .e2-shell {
+    --inspector-w: clamp(300px, var(--inspector-w-user, 340px), 90vw);
+  }
+
+  /* Fiókként a fogantyú csak nyitott fióknál látszik */
+  .e2-insp-resizer[data-open="false"] {
+    display: none;
+  }
+
   .e2-topbar {
     gap: 8px;
     padding-inline: 10px;
@@ -311,6 +362,11 @@
   .e2-inspector[data-open="true"],
   :root[dir="rtl"] .e2-inspector[data-open="true"] {
     transform: translateY(0);
+  }
+
+  /* Telefonon a fiók alulról nyílik, teljes szélességű: nincs szélességállítás */
+  .e2-insp-resizer {
+    display: none;
   }
 
   .e2-stage {

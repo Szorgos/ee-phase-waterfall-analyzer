@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { PanelRight, X } from "lucide-react";
 import type { ShellProps } from "@/shell/types";
+import { InspectorResizer, useInspectorWidth } from "./InspectorResizer";
 import "./shell.css";
 
 /**
@@ -25,9 +26,11 @@ export function InspektorShell({
   inspectorToggleLabel,
   mainNavAriaLabel,
   closeLabel,
+  inspectorResizeLabel,
 }: ShellProps) {
   const hasInspector = Boolean(slots.inspector);
   const asideRef = useRef<HTMLElement | null>(null);
+  const inspectorWidth = useInspectorWidth();
   const returnFocusTo = useRef<HTMLElement | null>(null);
 
   // F4: fiókként (< 1180 px) megnyitva a fókusz a fiók bezárógombjára kerül, bezáráskor vissza oda, ahonnan nyitották
@@ -95,7 +98,7 @@ export function InspektorShell({
   }, [navItems, onSelectView, inspectorOpen, onCloseInspector, onSpacePlayPause]);
 
   return (
-    <div className="e2-shell" data-shell="inspektor">
+    <div className="e2-shell" data-shell="inspektor" style={inspectorWidth.style}>
       <header className="e2-topbar">
         <div className="e2-brand">
           <span className="e2-brand-mark" aria-hidden="true">
@@ -173,6 +176,15 @@ export function InspektorShell({
               onClick={onCloseInspector}
               aria-hidden="true"
             />
+            {inspectorResizeLabel && (
+              <InspectorResizer
+                label={inspectorResizeLabel}
+                userW={inspectorWidth.userW}
+                onChange={inspectorWidth.set}
+                asideRef={asideRef}
+                open={inspectorOpen}
+              />
+            )}
             <aside
               ref={asideRef}
               id="e2-inspector-pane"

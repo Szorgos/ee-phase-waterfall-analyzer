@@ -1725,6 +1725,7 @@
   "ui5.backToClassic": "기존 화면으로 돌아가기",
   "ui5.backToClassicHint": "4.0 데스크톱 인터페이스로 돌아갑니다.",
   "ui5.inspectorToggle": "인스펙터",
+  "ui5.inspectorResize": "Panel width (drag or arrow keys; double-click: default size)",
   "ui5.engineVersion": "엔진 v{ver}",
   "ui5.connecting": "연결 중…",
   "ui5.disconnected": "연결 끊김",

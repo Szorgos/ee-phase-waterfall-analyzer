@@ -1725,6 +1725,7 @@
   "ui5.backToClassic": "Vissza a régi felületre",
   "ui5.backToClassicHint": "Visszatérés a 4.0-s asztali felületre.",
   "ui5.inspectorToggle": "Inspektor",
+  "ui5.inspectorResize": "Sáv szélessége (húzás vagy a nyilak; dupla kattintás: alapméret)",
   "ui5.engineVersion": "Motor v{ver}",
   "ui5.connecting": "Kapcsolódás…",
   "ui5.disconnected": "Nincs kapcsolat",

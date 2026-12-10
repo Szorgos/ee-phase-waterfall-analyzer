@@ -27,4 +27,6 @@ export interface ShellProps {
   inspectorToggleLabel: string;
   mainNavAriaLabel: string;
   closeLabel: string;
+  /** Az inspektor szélességét állító fogantyú felirata (ha nincs megadva, a keret nem ad fogantyút) */
+  inspectorResizeLabel?: string;
 }
