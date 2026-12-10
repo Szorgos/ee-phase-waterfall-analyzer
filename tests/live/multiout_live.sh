@@ -4,6 +4,8 @@
 # Parancs nélkül a motor élő tesztje (multiout_live.py) fut; különben a megadott parancs, AQ_PORT és AQ_WORK
 # és AQ_ENGINE_PID (a saját motor PID-je) környezeti változóval (pl. a felület böngészős tesztje).
 # AQ_ENGINE_PORT: a motor portja (kötelező; alapérték nincs, a 47810 a telepített motoré).
+# AQ_LIVE_KEEP: ha meg van adva, sikertelen futás után ide kerülnek a keret saját fájljai (a null-nyelőkről készült
+# felvételek, a generált teszthangok és a naplók), hogy a hiba utólag elemezhető legyen (a CI műterméknek menti).
 set -u
 EPORT=${AQ_ENGINE_PORT:-}
 if [ -z "$EPORT" ]; then
@@ -69,4 +71,15 @@ if ! kill -0 $ENGINE_PID 2>/dev/null; then
     if [ $erc -ge 128 ]; then echo "  [HIBA] a motor összeomlott (kilépési kód $erc)"; rc=1; fi
 fi
 [ $rc -ne 0 ] && { echo "--- motor napló ---"; tail -n 40 "$W/engine.log"; }
+if [ $rc -ne 0 ] && [ -n "${AQ_LIVE_KEEP:-}" ]; then
+    label=multiout_live
+    for a in "$@"; do case "$a" in *.py|*.js) label=$(basename "$a") ;; esac; done
+    KEEP="$AQ_LIVE_KEEP/$(date +%H%M%S)-${label%.*}"
+    # csak a munkamappa legfelső szintjének .wav és .log fájljai (fájlonként legfeljebb 40 MB)
+    if mkdir -p "$KEEP" && find "$W" -maxdepth 1 -type f \( -name '*.wav' -o -name '*.log' \) -size -40M -exec cp {} "$KEEP/" \; ; then
+        echo "--- a felvételek és a naplók elmentve: $KEEP ($(ls "$KEEP" | wc -l) fájl) ---"
+    else
+        echo "--- a felvételek mentése nem sikerült: $KEEP ---"
+    fi
+fi
 exit $rc

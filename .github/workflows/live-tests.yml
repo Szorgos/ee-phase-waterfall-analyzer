@@ -165,4 +165,17 @@ jobs:
         env:
           # a CI saját, elszigetelt környezetében fut; a portot a keret kifejezetten kapja
           AQ_ENGINE_PORT: "47810"
+          # sikertelen szakasz után a keret ide menti a saját felvételeit és naplóit (multiout_live.sh)
+          AQ_LIVE_KEEP: ${{ runner.temp }}/live-fail
         run: tests/live/run_all.sh build
+
+      # Csak hibánál: a tesztkeret null-nyelőkről készült felvételei, generált teszthangjai és naplói (valódi zene nincs
+      # köztük), hogy egy ritka, helyben nem ismételhető mérési hiba utólag elemezhető legyen.
+      - name: Hibánál a tesztkeret felvételei és naplói (műtermék)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: elo-teszt-hiba-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/live-fail
+          if-no-files-found: ignore
+          retention-days: 14

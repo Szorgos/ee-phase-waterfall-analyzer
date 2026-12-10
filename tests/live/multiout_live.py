@@ -11,7 +11,7 @@ import json, os, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from wsclient import WS, aq_port  # noqa: E402
-from analyze import levels       # noqa: E402
+from analyze import levels, envelope   # noqa: E402
 
 PORT = aq_port()
 WORK = os.environ.get("AQ_WORK", HERE)
@@ -27,10 +27,27 @@ def check(ok, text):
     fails += 0 if ok else 1
 
 
+last_rec = ()   # a legutóbbi record() két felvétele (DAC A, DAC B)
+
+
+def check_rec(ok, text):
+    """Szintmérés ellenőrzése; hibánál a két felvétel időbeli lefolyását is kiírja (a szintmérés csak a középső
+    másodpercet látja: ebből derül ki, hogy a szint végig más volt-e, vagy a hang közben kihagyott)."""
+    check(ok, text)
+    if not ok:
+        for label, path in zip(("DAC A", "DAC B"), last_rec):
+            try:
+                print(f"         {label} felvétel: {envelope(path)}")
+            except Exception as e:   # a diagnosztika hibája ne takarja el az eredeti hibát
+                print(f"         {label} felvétel: nem elemezhető ({e})")
+
+
 def record(name, seconds_tone):
     """Felvétel mindkét hangkártyáról, közben a teszthang az Aqulify eszközre szól."""
+    global last_rec
     a = os.path.join(WORK, name + "_a.wav")
     b = os.path.join(WORK, name + "_b.wav")
+    last_rec = (a, b)
     rec = [subprocess.Popen(["pw-record", "--target", t, "-P", "{ stream.capture.sink = true }", "--rate", "48000",
                              "--channels", "2", "--format", "s16", f]) for t, f in (("dac_a", a), ("dac_b", b))]
     time.sleep(0.8)
@@ -80,7 +97,7 @@ def main():
     ws.send({"type": "set_multiout", "enabled": True, "mode": "zones", "outputs": [{}, {"sink": "dac_b", "gain": -6}]})
     time.sleep(0.8)
     a, b = record("zones", t)
-    check(abs(a[100] + 12) < 0.3 and abs(a[4000] + 12) < 0.3 and abs(b[100] + 18) < 0.3 and abs(b[4000] + 18) < 0.3, fmt(a, b))
+    check_rec(abs(a[100] + 12) < 0.3 and abs(a[4000] + 12) < 0.3 and abs(b[100] + 18) < 0.3 and abs(b[4000] + 18) < 0.3, fmt(a, b))
 
     print("[2] A 2. zóna saját EQ-ja (+6 dB 4 kHz-en); az 1. kimenet érintetlen")
     ws.send({"type": "set_multiout", "enabled": True, "mode": "zones", "outputs": [{}, {"sink": "dac_b"}]})
@@ -88,7 +105,7 @@ def main():
     ws.send({"type": "set_eq", "zone": 1, "bands": [{"type": 1, "mode": 0, "freq": 4000, "gain": 6, "q": 1.0}]})
     time.sleep(0.8)
     a, b = record("zeq", t)
-    check(abs(a[4000] + 12) < 0.3 and abs(b[4000] + 6) < 0.5 and abs(b[100] + 12) < 0.3, fmt(a, b))
+    check_rec(abs(a[4000] + 12) < 0.3 and abs(b[4000] + 6) < 0.5 and abs(b[100] + 12) < 0.3, fmt(a, b))
     ws.send({"type": "set_module_eq", "val": 0, "zone": 1})
 
     print("[3] Keresztváltó 500 Hz, LR4: DAC A a mély, DAC B a magas sáv")
@@ -96,7 +113,7 @@ def main():
              "outputs": [{"band": 0}, {"sink": "dac_b", "band": 1}]})
     time.sleep(0.8)
     a, b = record("xo", t)
-    check(abs(a[100] + 12) < 0.3 and a[4000] < -60 and abs(b[4000] + 12) < 0.3 and b[100] < -55, fmt(a, b))
+    check_rec(abs(a[100] + 12) < 0.3 and a[4000] < -60 and abs(b[4000] + 12) < 0.3 and b[100] < -55, fmt(a, b))
     st = fresh_status(ws)
     z = (st.get("zones") or [{}])[0]
     check(z.get("underruns", 1) == 0, f"alulcsordulás a 2. kimeneten: {z.get('underruns')}")
@@ -106,7 +123,7 @@ def main():
     ws.send({"type": "set_multiout", "enabled": False})
     time.sleep(0.8)
     a, b = record("off", t)
-    check(abs(a[100] + 12) < 0.3 and abs(a[4000] + 12) < 0.3 and b[100] < -80 and b[4000] < -80, fmt(a, b))
+    check_rec(abs(a[100] + 12) < 0.3 and abs(a[4000] + 12) < 0.3 and b[100] < -80 and b[4000] < -80, fmt(a, b))
 
     print("[5] Eltűnő céleszköz: a 3. kimenet streamje nem kötődik át máshová")
     mod = subprocess.run(["pactl", "load-module", "module-null-sink", "sink_name=dac_c"], capture_output=True, text=True).stdout.strip()
@@ -120,7 +137,7 @@ def main():
     links = subprocess.run(["pw-link", "-l"], capture_output=True, text=True).stdout
     check(not any("zone3" in l for l in links.splitlines()), "a DAC C eltávolítása után a 3. kimenetnek nincs kapcsolata")
     a, b = record("gone", t)
-    check(abs(a[100] + 12) < 0.3 and abs(a[4000] + 12) < 0.3, "a DAC A-n nincs többletjel: " + fmt(a, b))
+    check_rec(abs(a[100] + 12) < 0.3 and abs(a[4000] + 12) < 0.3, "a DAC A-n nincs többletjel: " + fmt(a, b))
 
     print("[6] Ismeretlen céleszköz: elutasítva")
     ws.send({"type": "set_multiout", "enabled": True, "mode": "zones", "outputs": [{}, {"sink": "nincs_ilyen"}]})
@@ -150,8 +167,8 @@ def main():
     ws.send({"type": "set_mono", "subsonic": 35})
     time.sleep(1.0)
     a, b = record("edit", t)
-    check(abs(a[100] + 12) < 0.3 and abs(a[4000] + 12) < 0.3, "a fő kimenet érintetlen: " + fmt(a, b))
-    check(abs(b[4000] + 18) < 0.5 and abs(b[100] + 18.4) < 0.6, "a 2. kimeneten az IR (−6 dB) és a 35 Hz-es mélyvágás él: " + fmt(a, b))
+    check_rec(abs(a[100] + 12) < 0.3 and abs(a[4000] + 12) < 0.3, "a fő kimenet érintetlen: " + fmt(a, b))
+    check_rec(abs(b[4000] + 18) < 0.5 and abs(b[100] + 18.4) < 0.6, "a 2. kimeneten az IR (−6 dB) és a 35 Hz-es mélyvágás él: " + fmt(a, b))
     ws.send({"type": "set_edit_zone", "zone": 0})
     ws.send({"type": "set_multiout", "enabled": False})
 
