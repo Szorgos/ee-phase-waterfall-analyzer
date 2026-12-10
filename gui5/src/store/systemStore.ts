@@ -331,6 +331,24 @@ const DEFAULT_RESTORE: RestoreStateData = {
   available: { chain: true, multi: true, audio: true },
 };
 
+/** Tünetváltás után ennyi idővel kér új előnézetet a hibajelentő ablak (gyors kattintgatásnál csak egyszer). */
+export const ERR_REP_PREVIEW_DEBOUNCE_MS = 300;
+let errRepPreviewTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Késleltetett előnézet-kérés. A végrehajtáskor nézi meg az állapotot: ha az ablak közben bezárult, vagy
+ * naplónézetre váltott, nem kér semmit.
+ */
+function scheduleErrorReportPreview(get: () => SystemState): void {
+  if (errRepPreviewTimer !== null) clearTimeout(errRepPreviewTimer);
+  errRepPreviewTimer = setTimeout(() => {
+    errRepPreviewTimer = null;
+    const s = get();
+    if (s.activeModal !== "errorReport" || s.errorReport.mode === "log") return;
+    s.requestErrorReportPreview();
+  }, ERR_REP_PREVIEW_DEBOUNCE_MS);
+}
+
 const DEFAULT_ERR_REP: ErrorReportState = {
   mode: "manual",
   symptom: "",
@@ -604,15 +622,20 @@ export const useSystemStore = create<SystemState>((set, get) => ({
 
     if (msg.type === "error_report_result") {
       const m = msg as { ok?: boolean; id?: string; error?: string };
+      // Sikeres küldés után a megjegyzés és a tünet alaphelyzetbe áll, hogy a következő jelentés tisztán induljon
+      // (#109). Sikertelen küldésnél minden marad, hogy újra lehessen próbálni.
       set((prev) => ({
         errorReport: {
           ...prev.errorReport,
+          ...(m.ok ? { note: "", symptom: "" } : {}),
           loading: false,
           feedback: m.ok
             ? { ok: true, text: m.id ? `AQ-${m.id}` : "OK", id: m.id }
             : { ok: false, text: m.error || "Hiba" },
         },
       }));
+      // Az előnézet a kiürített mezőket mutassa, ne az elküldött szöveget
+      if (m.ok) scheduleErrorReportPreview(get);
       return;
     }
 
@@ -757,6 +780,8 @@ export const useSystemStore = create<SystemState>((set, get) => ({
   },
 
   setErrorReportDraft: (patch) => {
+    const symptomChanged = patch.symptom !== undefined && patch.symptom !== get().errorReport.symptom;
+    if (symptomChanged) scheduleErrorReportPreview(get);
     set((prev) => ({
       errorReport: {
         ...prev.errorReport,

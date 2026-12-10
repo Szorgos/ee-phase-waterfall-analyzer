@@ -109,8 +109,9 @@ export function ErrorReportDialog() {
                           <button
                             key={sym}
                             type="button"
-                            className={`aq-btn h-[28px] text-[12px] ${active ? "aq-btn-active" : ""}`}
+                            className={`aq-btn aq-er-symptom h-[28px] text-[12px] ${active ? "aq-btn-active" : ""}`}
                             aria-pressed={active}
+                            data-testid={`btn-er-sym-${sym}`}
                             onClick={() => setDraft({ symptom: active ? "" : sym })}
                           >
                             {t(`er.sym_${sym}`)}

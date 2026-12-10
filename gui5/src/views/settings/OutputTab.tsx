@@ -40,6 +40,10 @@ export function OutputTab({ readOnly }: { readOnly: boolean }) {
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const srHz = lastStatus?.sr ?? sampleRate ?? 48000;
   const path = lastStatus?.path;
+  // A Windows- és a macOS-motor a caps-ban keepAwake:false-t ad, és a beállítást mindig hamisra állítja:
+  // ott a jelölőnégyzet letiltva, a tényleges állapottal. Ha a mező hiányzik, a régi viselkedés marad.
+  const keepAwakeMissing = caps.keepAwake === false;
+  const platform = lastStatus?.platform ?? "";
 
   return (
     <div className="flex flex-col gap-4 max-w-4xl" data-testid="settings-tab-output">
@@ -128,18 +132,34 @@ export function OutputTab({ readOnly }: { readOnly: boolean }) {
           </label>
         </div>
 
-        <label className="flex items-start gap-2.5 text-[12px] pt-1 cursor-pointer">
+        <label
+          className={`flex items-start gap-2.5 text-[12px] pt-1 ${keepAwakeMissing ? "cursor-not-allowed" : "cursor-pointer"}`}
+        >
           <input
             type="checkbox"
             className="mt-0.5"
-            disabled={readOnly}
-            checked={Boolean(opts.keepAwake)}
+            disabled={readOnly || keepAwakeMissing}
+            checked={keepAwakeMissing ? false : Boolean(opts.keepAwake)}
             onChange={(e) => updateAudioOpts({ keepAwake: e.target.checked })}
             data-testid="ao-keepawake-chk"
           />
           <div>
-            <div className="font-medium text-ink">{t("ao.keepAwake")}</div>
-            <div className="text-[11px] text-ink-muted">{t("ao.keepAwakeHint")}</div>
+            <div className={`font-medium ${keepAwakeMissing ? "text-ink-muted" : "text-ink"}`}>
+              {t("ao.keepAwake")}
+            </div>
+            {keepAwakeMissing ? (
+              <div className="text-[11px] text-warn" data-testid="ao-keepawake-missing">
+                {t(
+                  platform === "windows"
+                    ? "ao.keepAwakeNoWin"
+                    : platform === "macos"
+                      ? "ao.keepAwakeNoMac"
+                      : "ao.keepAwakeNoHere"
+                )}
+              </div>
+            ) : (
+              <div className="text-[11px] text-ink-muted">{t("ao.keepAwakeHint")}</div>
+            )}
           </div>
         </label>
       </section>

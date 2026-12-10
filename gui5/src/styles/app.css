@@ -232,6 +232,15 @@
   color: var(--accent-ink);
 }
 
+/* Hibajelentő tünetgombjai, sima gombstílus: a kiválasztott tünet a szegmensgomb recepjével látszik (#109).
+   A fémes stílusban a meglévő LED-jelzés mutatja. */
+:root:not([data-btn="metal"]) .aq-er-symptom[aria-pressed="true"],
+:root:not([data-btn="metal"]) .aq-er-symptom[aria-pressed="true"]:hover:not(:disabled) {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
 .aq-seg > button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
