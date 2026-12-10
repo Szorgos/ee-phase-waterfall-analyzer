@@ -1,6 +1,104 @@
 {
   "versions": [
     {
+      "version": "5.1.2",
+      "date": "2026-12-10",
+      "notes": {
+        "hu": [
+          "Egyértelműbb beállítások: ahol a rendszer nem támogatja a hangkártya ébrentartását, a kapcsoló le van tiltva, és a program megmondja, miért.",
+          "Gördülékenyebb hibajelentés: küldés után az ablak kiürül, a kiválasztott tünet jól látszik, és az előnézet azonnal követi a választást."
+        ],
+        "en": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "es": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "fr": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "zh": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "de": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "it": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "nl": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "pl": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "ru": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "pt": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "ro": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "el": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "tr": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "fi": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "da": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "nb": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "sv": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "he": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "ja": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "ko": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "cs": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ],
+        "uk": [
+          "Clearer settings: where your system does not support keeping the sound card awake, the switch is disabled and the app tells you why.",
+          "Smoother problem reports: after sending, the window is cleared, the selected symptom is clearly highlighted, and the preview follows your choice right away."
+        ]
+      }
+    },
+    {
       "version": "5.1.1",
       "date": "2026-12-10",
       "notes": {

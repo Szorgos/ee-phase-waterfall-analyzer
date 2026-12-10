@@ -1,3 +1,24 @@
+### Újdonságok (5.1.2)
+
+**Letöltés (5.1.2):**
+- Windows 11: [Aqulify-Setup-5.1.2.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.2/Aqulify-Setup-5.1.2.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.2/Aqulify-Setup-5.1.2.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.1.2-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.2/Aqulify-5.1.2-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.2/Aqulify-5.1.2-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.1.2.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.2/Aqulify-Linux-5.1.2.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.2/Aqulify-Linux-5.1.2.tar.gz.sha256))
+- Fedora: [aqulify-5.1.2-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.2/aqulify-5.1.2-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.1.2-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.2/aqulify_5.1.2-1_amd64.deb) · Arch: [aqulify-5.1.2-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.2/aqulify-5.1.2-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.1.2-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.2/aqulify_5.1.2-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.2/aqulify_5.1.2-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-alkalmazás 1.8.0 (változatlan, az 5.1.0-s kiadásban): [Aqulify-Remote-1.8.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+> **Ha 5.0.0–5.0.2-es verzióról frissítesz az új, 5.0-s felületen:** ezekben a verziókban az 5.0-s felület frissítés-keresése nem találja meg az új kiadásokat. Kérünk, ezt az egy frissítést töltsd le a weboldalról (https://aqulify.pages.dev/hu/) vagy a fenti linkekről, és telepítsd a meglévő fölé. Az 5.1.0-tól a frissítés-keresés az 5.0-s felületen is magától működik.
+
+Ez a kiadás csak az 5.0-s felületet érinti; a hangfeldolgozás nem változott. A macOS-telepítő az 5.1.1-ből kimaradt; ebben a kiadásban benne van.
+
+- **Ébrentartás-kapcsoló:** Windowson és macOS-en, ahol a motor nem támogatja a hangkártya ébrentartását, a kapcsoló le van tiltva, és mellette felirat jelzi, hogy ezen a rendszeren nincs megvalósítva.
+
+- **Hibajelentő ablak:** küldés után az ablak kiürül, tünetváltáskor az előnézet azonnal frissül, és a kiválasztott tünet gombja a sima stílusban is jól látszik.
+
+- **Fordítások:** az új feliratok magyarul és angolul készültek; a többi nyelven egyelőre angolul jelennek meg.
+
 ### Újdonságok (5.1.1)
 
 **Letöltés (5.1.1):**
