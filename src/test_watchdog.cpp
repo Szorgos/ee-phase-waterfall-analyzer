@@ -1310,6 +1310,49 @@ static void testProcessSuspendProtection() {
     }
 }
 
+// ------------------------------------------------------------------------------------------------ [12]
+/** A futó őrszem folyamatosan cseréli az állapotfájlt, közben a termék olvasója (kézi hibajelentés:
+ *  report::readStateJson) folyamatosan olvassa. Windowson a csere pillanatában az olvasás korábban üres lehetett
+ *  (mérve ~0,5%); az olvasónak minden alkalommal érvényes állapotot kell kapnia, és az író sem akadhat el. */
+static void testConcurrentStateRead() {
+    std::printf("[12] Állapotfájl: folyamatos csere közben a hibajelentés olvasója mindig érvényes állapotot kap\n");
+    const fs::path dir = makeTempDir("concurrent");
+    aq::wd::Registry reg;
+    aq::health::Config c;
+    c.dir = dir.string();
+    c.logPath = (dir / "engine.log").string();
+    c.version = "0.0.0-test";
+    c.platform = "test";
+    c.package = "test";
+    c.thresholdSec = 60.0;
+    c.checkIntervalMs = 2;
+    c.writeIntervalMs = 1;    // minden ellenőrzéskor új állapotfájl (átmeneti fájl + csere)
+    c.registry = &reg;
+    aq::health::Monitor mon;
+    CHECK(mon.start(c), "az őrszem elindul (2 ms-onkénti csere)");
+    long reads = 0, bad = 0;
+    std::vector<std::string> seen;
+    const auto t0 = std::chrono::steady_clock::now();
+    while (secondsSince(t0) < 3.0) {
+        std::string txt;
+        json::Value v;
+        if (!aq::report::readStateJson(dir, txt, v)) {
+            ++bad;
+        } else if (const json::Value* u = v.get("uptime_s"); u && u->type == json::Value::Type::Number) {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%.1f", u->num);
+            if (seen.empty() || seen.back() != buf) seen.push_back(buf);
+        }
+        ++reads;
+    }
+    mon.stopClean();
+    std::printf("    olvasás %ld, érvénytelen %ld, látott állapotváltozás %zu\n", reads, bad, seen.size());
+    CHECK(reads > 1000 && bad == 0, "3 s folyamatos olvasás alatt 0 érvénytelen állapot (%ld / %ld)", bad, reads);
+    CHECK(seen.size() >= 10, "közben az író is haladt: legalább 10 különböző állapot (%zu)", seen.size());
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 int main(int argc, char** argv) {
     if (argc >= 5 && std::strcmp(argv[1], "--child") == 0) return runChild(argv[2], argv[3], argv[4]);
     uint32_t seed = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -1326,6 +1369,7 @@ int main(int argc, char** argv) {
     testPrivacyBridgeDmiUsb();
     testShutdownSessionAndStateRecovery();
     testProcessSuspendProtection();
+    testConcurrentStateRead();
     std::printf("\n%s (%d hiba)\n", g_fail == 0 ? "MINDEN TESZT SIKERES" : "SIKERTELEN", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

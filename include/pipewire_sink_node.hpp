@@ -727,6 +727,11 @@ private:
     // Beragadt csend őr (közvetlen mód): a valós idejű szálak csak növelik, a fő hurok az ütemenkénti különbséget nézi
     std::atomic<uint32_t> rtCaptureCalls_{0}, rtPlaybackCalls_{0}, rtCopied_{0}, rtMismatchQ_{0}, rtNoInputQ_{0};
     std::atomic<uint32_t> rtInZeroQ_{0};              // átmásolt, SPA_CHUNK_FLAG_EMPTY jelzőjű, pontosan nulla bemenet
+    // Ütemhiba-diagnosztika (közvetlen mód): üres bemeneti puffer, eldobott régebbi bemenet, kimeneti puffer nélküli
+    // ütem. A valós idejű szál csak növeli; a fő hurok ritkítva naplózza (gapLog_).
+    std::atomic<uint32_t> rtEmptyInQ_{0}, rtDroppedInQ_{0}, rtNoOutQ_{0};
+    pw_silence_watchdog::GapLog gapLog_;              // csak a fő hurok szála
+    uint32_t glLastNoInput_ = 0, glLastEmptyIn_ = 0, glLastDropped_ = 0, glLastNoOut_ = 0, glLastMismatch_ = 0;
     uint32_t wdLastCapture_ = 0, wdLastPlayback_ = 0, wdLastCopied_ = 0, wdLastMismatch_ = 0, wdLastNoInput_ = 0;
     uint32_t wdStuckMismatch_ = 0, wdStuckNoInput_ = 0, wdStuckCapture_ = 0, wdStuckPlayback_ = 0;
     pw_silence_watchdog::SilenceWatchdog silenceWatchdog_;  // csak a fő hurok szála
@@ -1054,6 +1059,34 @@ private:
             std::cout << "[PipeWire] Beragadt csend: az aqulify_sink node nem érhető el, csak a capture indult újra.\n"
                       << std::flush;
         }
+    }
+
+    /**
+     * Közvetlen módú ütemhibák ritkított naplója (fő hurok, 250 ms): csendes, eldobott és kimenet nélküli ütemek.
+     * Az első esemény azonnal, utána legfeljebb 10 s-onként egy összegző sor kerül a naplóba.
+     */
+    void evaluateGapLog() {
+        const uint32_t ni = rtNoInputQ_.load(std::memory_order_relaxed);
+        const uint32_t ei = rtEmptyInQ_.load(std::memory_order_relaxed);
+        const uint32_t dr = rtDroppedInQ_.load(std::memory_order_relaxed);
+        const uint32_t no = rtNoOutQ_.load(std::memory_order_relaxed);
+        const uint32_t mm = rtMismatchQ_.load(std::memory_order_relaxed);
+        pw_silence_watchdog::GapCounts d;
+        d.noInput = ni - glLastNoInput_;
+        d.emptyIn = ei - glLastEmptyIn_;
+        d.dropped = dr - glLastDropped_;
+        d.noOutput = no - glLastNoOut_;
+        d.mismatch = mm - glLastMismatch_;
+        glLastNoInput_ = ni; glLastEmptyIn_ = ei; glLastDropped_ = dr; glLastNoOut_ = no; glLastMismatch_ = mm;
+        pw_silence_watchdog::GapCounts sum;
+        int64_t spanMs = 0;
+        if (!gapLog_.update(monoMs(), d, sum, spanMs)) return;
+        const pw_silence_watchdog::GapCounts& tot = gapLog_.total();
+        std::cout << "[PipeWire] Közvetlen mód, ütemhiba " << (spanMs / 1000) << "." << ((spanMs % 1000) / 100)
+                  << " s alatt: bemenet nélkül " << sum.noInput << ", üres bemenet " << sum.emptyIn
+                  << ", eldobott bemenet " << sum.dropped << ", kimeneti puffer nélkül " << sum.noOutput
+                  << ", ráta-eltérés " << sum.mismatch << " (indulás óta: " << tot.noInput << "/" << tot.emptyIn << "/"
+                  << tot.dropped << "/" << tot.noOutput << "/" << tot.mismatch << ")\n" << std::flush;
     }
 
     /** A cél fizikai Audio/Sink csomópont valódi SPA_PARAM_Format mintavételének figyelése (fő hurok szála). */
@@ -2168,6 +2201,7 @@ private:
         self->reconcileKeepAlive();
         self->reconcileRateLog();
         self->evaluateSilenceWatchdog();
+        self->evaluateGapLog();
         self->evaluateLiveSources();
         if (!self->liveUpsActive_.load(std::memory_order_acquire) &&
             self->playbackStreaming.load(std::memory_order_acquire)) {
@@ -2381,13 +2415,19 @@ private:
         struct pw_buffer* in = nullptr;
         if (!liveUps) {
             while (struct pw_buffer* t = pw_stream_dequeue_buffer(self->capture)) {
-                if (in) pw_stream_queue_buffer(self->capture, in);
+                if (in) {
+                    pw_stream_queue_buffer(self->capture, in);
+                    self->rtDroppedInQ_.fetch_add(1, std::memory_order_relaxed);   // a régebbi bemenet elveszett
+                }
                 in = t;
             }
         }
         struct pw_buffer* out = pw_stream_dequeue_buffer(pb);
         if (!out) {
-            if (in) pw_stream_queue_buffer(self->capture, in);
+            if (in) {
+                pw_stream_queue_buffer(self->capture, in);
+                self->rtNoOutQ_.fetch_add(1, std::memory_order_relaxed);   // kimenet nélkül: a bemenet elveszett
+            }
             return;
         }
 
@@ -2449,6 +2489,7 @@ private:
             if (n > 0) self->rtCopied_.fetch_add(1, std::memory_order_relaxed);
             else if (rateMismatch) self->rtMismatchQ_.fetch_add(1, std::memory_order_relaxed);
             else if (!in) self->rtNoInputQ_.fetch_add(1, std::memory_order_relaxed);
+            else self->rtEmptyInQ_.fetch_add(1, std::memory_order_relaxed);
             if (n == 0) {
                 // Nincs bemenet (senki nem játszik ide): csend, a gráf által kért hosszban
                 n = out->requested ? std::min<uint32_t>(static_cast<uint32_t>(out->requested), maxFrames) : 0;
