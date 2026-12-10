@@ -490,6 +490,48 @@ inline std::string jsonEsc(const std::string& in) {
     return o;
 }
 
+#ifdef _WIN32
+/**
+ * Windows: a fájl olvasása teljes megosztással (olvasás, írás, törlés). A motor az állapotfájlt átnevezéssel cseréli
+ * (MoveFileExW): a csere pillanatában a megnyitás megosztási hibát vagy „hozzáférés megtagadva” hibát adhat (mérve:
+ * folyamatos olvasásnál az olvasások ~0,5%-a), ezért rövid ideig (legfeljebb ~50 ms) újrapróbál. Nem létező fájlnál
+ * azonnal üreset ad. (Az író oldali csere ritkán így is elbukhat, ha épp nyitva van a fájl: az író a következő
+ * írásnál pótolja.)
+ */
+inline std::string readAll(const std::filesystem::path& path, size_t maxBytes) {
+    HANDLE h = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        h = CreateFileW(path.wstring().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) break;
+        const DWORD err = GetLastError();
+        if (err != ERROR_SHARING_VIOLATION && err != ERROR_ACCESS_DENIED && err != ERROR_LOCK_VIOLATION) return {};
+        Sleep(5);
+    }
+    if (h == INVALID_HANDLE_VALUE) return {};
+    std::string data;
+    LARGE_INTEGER size{};
+    if (GetFileSizeEx(h, &size) && size.QuadPart > 0) {
+        const long long total = size.QuadPart;
+        const long long start = total > static_cast<long long>(maxBytes) ? total - static_cast<long long>(maxBytes) : 0;
+        LARGE_INTEGER pos{};
+        pos.QuadPart = start;
+        if (SetFilePointerEx(h, pos, nullptr, FILE_BEGIN)) {
+            data.resize(static_cast<size_t>(total - start));
+            size_t off = 0;
+            while (off < data.size()) {
+                const DWORD chunk = static_cast<DWORD>(std::min<size_t>(data.size() - off, 1u << 20));
+                DWORD got = 0;
+                if (!ReadFile(h, &data[off], chunk, &got, nullptr) || got == 0) break;
+                off += got;
+            }
+            data.resize(off);
+        }
+    }
+    CloseHandle(h);
+    return data;
+}
+#else
 inline std::string readAll(const std::filesystem::path& path, size_t maxBytes) {
     std::ifstream f(path, std::ios::binary);
     if (!f) return {};
@@ -503,6 +545,7 @@ inline std::string readAll(const std::filesystem::path& path, size_t maxBytes) {
     data.resize(static_cast<size_t>(f.gcount()));
     return data;
 }
+#endif
 
 inline std::vector<std::string> splitLines(const std::string& data) {
     std::vector<std::string> lines;

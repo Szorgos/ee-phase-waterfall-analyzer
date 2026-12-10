@@ -5,7 +5,8 @@
 # és AQ_ENGINE_PID (a saját motor PID-je) környezeti változóval (pl. a felület böngészős tesztje).
 # AQ_ENGINE_PORT: a motor portja (kötelező; alapérték nincs, a 47810 a telepített motoré).
 # AQ_LIVE_KEEP: ha meg van adva, sikertelen futás után ide kerülnek a keret saját fájljai (a null-nyelőkről készült
-# felvételek, a generált teszthangok és a naplók), hogy a hiba utólag elemezhető legyen (a CI műterméknek menti).
+# felvételek, a generált teszthangok és a naplók, köztük a pw-top másodpercenkénti kimenete), hogy a hiba utólag
+# elemezhető legyen (a CI műterméknek menti).
 set -u
 EPORT=${AQ_ENGINE_PORT:-}
 if [ -z "$EPORT" ]; then
@@ -59,18 +60,33 @@ sleep 2.5
 "$ENGINE" --port "$EPORT" > "$W/engine.log" 2>&1 &
 ENGINE_PID=$!
 sleep 3
+# A gráf ütemezési állapota (csomópontonként kvantum, ráta, várakozás, feldolgozási idő, ERR = kimaradt ütemek)
+# másodpercenként, hogy egy szintmérési hiba utólag szétválasztható legyen: a motor dobott-e el ütemet (a motor
+# naplójában „Közvetlen mód, ütemhiba”), vagy a gráf akadt el. Hibánál a többi naplóval együtt megmarad (pwtop.log).
+TOP_PID=
+if command -v pw-top >/dev/null 2>&1; then
+    pw-top -b > "$W/pwtop.log" 2>&1 &
+    TOP_PID=$!
+fi
 if [ $# -gt 0 ]; then
     AQ_PORT=$EPORT AQ_WORK="$W" AQ_ENGINE_PID=$ENGINE_PID "$@"
 else
     AQ_PORT=$EPORT python3 -I "$HERE/multiout_live.py" "$EPORT" "$W"
 fi
 rc=$?
+[ -n "$TOP_PID" ] && kill "$TOP_PID" 2>/dev/null
 # Ha a motor a teszt alatt kilépett: összeomlás (jelzés, 128 fölötti kód) nem lehet
 if ! kill -0 $ENGINE_PID 2>/dev/null; then
     wait $ENGINE_PID; erc=$?
     if [ $erc -ge 128 ]; then echo "  [HIBA] a motor összeomlott (kilépési kód $erc)"; rc=1; fi
 fi
-[ $rc -ne 0 ] && { echo "--- motor napló ---"; tail -n 40 "$W/engine.log"; }
+[ $rc -ne 0 ] && { echo "--- motor napló ---"; tail -n 40 "$W/engine.log";
+    echo "--- a motor ütemhiba-sorai (közvetlen mód; ha nincs: a motor nem dobott el és nem pótolt ütemet) ---";
+    grep -a "Közvetlen mód, ütemhiba" "$W/engine.log" | tail -n 10;
+    if [ -s "$W/pwtop.log" ]; then
+        echo "--- pw-top utolsó mintája (ERR: a csomópont ennyiszer nem végzett időben, a gráf ilyenkor csendet ad) ---"
+        awk '/^S +ID +QUANT/ { n = 0 } { blk[n++] = $0 } END { for (i = 0; i < n; i++) print blk[i] }' "$W/pwtop.log"
+    fi; }
 if [ $rc -ne 0 ] && [ -n "${AQ_LIVE_KEEP:-}" ]; then
     label=multiout_live
     for a in "$@"; do case "$a" in *.py|*.js) label=$(basename "$a") ;; esac; done

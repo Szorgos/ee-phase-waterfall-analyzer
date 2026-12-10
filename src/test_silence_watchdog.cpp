@@ -150,6 +150,37 @@ void testZeroFed() {
     check(!stop.stuck && !stop.recovered, "leálló forrásnál nincs hamis helyreállás-jelzés");
 }
 
+void testGapLog() {
+    std::cout << "[8] Ütemhiba-napló: első esemény azonnal, utána legfeljebb 10 s-onként, összegezve...\n";
+    GapLog log;
+    GapCounts out;
+    int64_t span = 0;
+    check(!log.update(1000, GapCounts{}, out, span), "esemény nélkül nincs napló");
+    GapCounts d1;
+    d1.dropped = 2;
+    check(log.update(1250, d1, out, span) && out.dropped == 2 && out.noInput == 0 && span == 0,
+          "az első eseménynél azonnal napló (2 eldobott)");
+    GapCounts d2;
+    d2.noInput = 1;
+    d2.mismatch = 3;
+    int logs = 0;
+    for (int64_t t = 1500; t < 11250; t += 250) logs += log.update(t, t == 2000 ? d2 : (t == 6000 ? d1 : GapCounts{}), out, span) ? 1 : 0;
+    check(logs == 0, "10 s-on belül nincs újabb napló (" + std::to_string(logs) + ")");
+    check(log.update(11250, GapCounts{}, out, span), "10 s után a köztes események összegzése");
+    check(out.noInput == 1 && out.mismatch == 3 && out.dropped == 2 && span == 9250,
+          "az összegzés semmit nem veszít (noInput 1, mismatch 3, dropped 2, 9,25 s)");
+    check(!log.update(11500, GapCounts{}, out, span), "kiürült után nincs napló");
+    GapCounts d3;
+    d3.emptyIn = 1;
+    d3.noOutput = 4;
+    check(!log.update(12000, d3, out, span), "új esemény a 10 s-os korláton belül: vár");
+    check(log.update(21250, GapCounts{}, out, span) && out.emptyIn == 1 && out.noOutput == 4,
+          "a korlát lejártával kiírja");
+    const GapCounts& tot = log.total();
+    check(tot.dropped == 4 && tot.noInput == 1 && tot.mismatch == 3 && tot.emptyIn == 1 && tot.noOutput == 4,
+          "az indulás óta összesen helyes");
+}
+
 } // namespace
 
 int main() {
@@ -160,6 +191,7 @@ int main() {
     testSuspendGapKeepsSchedule();
     testDecoupledMode();
     testZeroFed();
+    testGapLog();
     std::cout << "\n" << (g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES") << " (" << g_pass << " ok, " << g_fail
               << " hiba)\n";
     return g_fail ? 1 : 0;

@@ -86,4 +86,53 @@ private:
     int attempts_ = 0;
 };
 
+/**
+ * Közvetlen módú ütemhibák (diagnosztika). A valós idejű szál csak számol; a fő hurok ütemenként a növekményt adja
+ * át, és ez az osztály dönti el, mikor kerüljön egy összegző sor a naplóba.
+ *  - noInput:   a playback ütemben nem volt bemeneti puffer, csend ment ki
+ *  - emptyIn:   volt bemeneti puffer, de üres (0 hosszú) volt, csend ment ki
+ *  - dropped:   egy ütemben több bemeneti puffer gyűlt össze, a régebbi(ek) tartalma elveszett
+ *  - noOutput:  nem volt szabad kimeneti puffer, a bemenet tartalma elveszett
+ *  - mismatch:  a capture és a playback rátája eltért, csend ment ki
+ * Az első esemény azonnal naplózható, utána legfeljebb kMinLogIntervalMs-onként egy összegzés (a köztes események
+ * összeadódnak, nem vesznek el).
+ */
+struct GapCounts {
+    uint32_t noInput = 0, emptyIn = 0, dropped = 0, noOutput = 0, mismatch = 0;
+    bool any() const { return (noInput | emptyIn | dropped | noOutput | mismatch) != 0; }
+    void add(const GapCounts& o) {
+        noInput += o.noInput; emptyIn += o.emptyIn; dropped += o.dropped; noOutput += o.noOutput; mismatch += o.mismatch;
+    }
+};
+
+inline constexpr int64_t kMinLogIntervalMs = 10000;
+
+class GapLog {
+public:
+    /** Egy fő hurok ütem. true: most kell naplózni; ekkor out a legutóbbi napló óta összegyűlt események összege,
+     *  spanMs pedig az első ilyen esemény óta eltelt idő. */
+    bool update(int64_t nowMs, const GapCounts& delta, GapCounts& out, int64_t& spanMs) {
+        if (delta.any()) {
+            if (!pending_.any()) firstMs_ = nowMs;
+            pending_.add(delta);
+            total_.add(delta);
+        }
+        if (!pending_.any()) return false;
+        if (logged_ && nowMs - lastLogMs_ < kMinLogIntervalMs) return false;
+        out = pending_;
+        spanMs = nowMs - firstMs_;
+        pending_ = GapCounts{};
+        lastLogMs_ = nowMs;
+        logged_ = true;
+        return true;
+    }
+    /** Az indulás óta összesen (a naplósorhoz). */
+    const GapCounts& total() const { return total_; }
+
+private:
+    GapCounts pending_{}, total_{};
+    int64_t firstMs_ = 0, lastLogMs_ = 0;
+    bool logged_ = false;
+};
+
 } // namespace ee_analyzer::pw_silence_watchdog
