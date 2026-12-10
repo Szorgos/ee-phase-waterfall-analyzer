@@ -201,6 +201,30 @@ describe("profil automatikus mentése – EQ-mód és késleltetés", () => {
     expect(saves()).toHaveLength(0);
   });
 
+  it.each(["manual", "autoeq"])("zónaszerkesztéskor a zóna sávjai nem írják a fő kimenet %s profilját", (kind) => {
+    load(splitEntry(kind));
+    useDspStore.getState().setEditZone(1);
+    // a motor a zóna láncát küldi vissza
+    useDspStore.setState({ bands: [band(5000, 4)], bandsR: [], eqSplit: false });
+    edit("L", { gain: 7 });
+    useDspStore.getState().addEqBand(8000, 2);
+    useDspStore.getState().setEqSplit(true);
+    vi.advanceTimersByTime(1000);
+    expect(saves()).toHaveLength(0);
+    expect(useDspStore.getState().presetsDoc.presets.P).toEqual(splitEntry(kind));
+  });
+
+  it("a zónára váltás előtt a fő kimenet még el nem mentett módosítása mentődik", () => {
+    load(splitEntry("manual"));
+    useDspStore.getState().updateActiveBands((prev) => prev.map((b) => ({ ...b, gain: -6 })));
+    vi.advanceTimersByTime(100);
+    useDspStore.getState().setEditZone(1);
+    expect(lastSave().presets.P!.bands).toEqual([band(100, -6)]);
+    useDspStore.setState({ bands: [band(5000, 4)] });
+    vi.advanceTimersByTime(2000);
+    expect(saves()).toHaveLength(1);
+  });
+
   it("zónaszerkesztéskor az EQ-mód és a késleltetés nem íródik a fő kimenet profiljába", () => {
     load(splitEntry("manual", { delayLMs: 1, delayRMs: 0.5 }));
     useDspStore.setState({ editZone: 1 });

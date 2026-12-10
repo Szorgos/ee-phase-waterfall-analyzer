@@ -114,6 +114,39 @@ const split = (kind, extra) => Object.assign(
   check(doc.presets.Proba.delayLMs === undefined && doc.presets.Proba.delayRMs === undefined,
         "késleltetést nem tároló profilhoz a késleltetés magában nem ír");
 
+  // 6. Zónaszerkesztés közben egy másik kliens profilt ment: a zóna módosítása nem írhat a fő kimenet profiljába
+  await load(split("manual"));
+  await page.click("#tabBtn-outputs");
+  await page.waitForFunction(() => typeof moStatus !== "undefined" && moStatus, null, { timeout: 15000 });
+  if (!(await page.evaluate(() => moStatus.enabled === true))) await page.click("#btnMoToggle");
+  await page.selectOption('#moTable tr[data-k="1"] .mo-sink', "dac_b");
+  await page.selectOption("#moMode", "zones");
+  await page.waitForFunction(() => moStatus && moStatus.mode === "zones" && moStatus.outputs[1].sink === "dac_b", null, { timeout: 15000 });
+  /** Egy másik kliens üzenete a motornak. */
+  const fromOther = (msg) => page.evaluate(({ port, msg }) => new Promise(done => {
+    const other = new WebSocket("ws://127.0.0.1:" + port);
+    other.onopen = () => {
+      other.send(JSON.stringify({ type: "hello", client: "teszt" }));
+      other.send(JSON.stringify(msg));
+      setTimeout(() => { other.close(); done(); }, 300);
+    };
+  }), { port: process.env.AQ_PORT, msg });
+  await fromOther({ type: "set_eq", zone: 1, bands: [band(5000, 4)], split: 0, preamp: -6 });
+  await page.evaluate(() => setEditZone(1));
+  await page.waitForFunction(() => aqEditZone === 1 && nodes.length === 1 && nodes[0].freq === 5000, null, { timeout: 15000 });
+  const other = engine().presets;
+  other.presets.Masik = split("manual");
+  await fromOther({ type: "save_presets", data: JSON.stringify(other) });
+  await page.waitForFunction(() => !!presetsDoc.presets.Masik, null, { timeout: 15000 });
+  await page.click("#tabBtn-eq");
+  doc = await edit(null, "#inputGain", "7", false);
+  p = doc.presets.Proba;
+  check(near(p.bands[0].freq, 100) && near(p.bands[0].gain, 2) && near(p.bandsR[0].freq, 1000),
+        `zónaszerkesztés más kliens mentése után: a fő profil érintetlen (${p.bands[0].freq} Hz / ${p.bands[0].gain} dB)`);
+  await page.evaluate(() => setEditZone(0));
+  await page.waitForFunction(() => aqEditZone === 0 && activePresetName === "Proba", null, { timeout: 15000 });
+  check(true, "a fő kimenetre visszaváltva a fő profil az aktív");
+
   check(errors.length === 0, "nincs JS-hiba" + (errors.length ? ": " + errors.join(" | ") : ""));
   await browser.close();
   console.log(fails ? `\nSIKERTELEN (${fails} hiba)` : "\nMINDEN PROFILMENTÉSI TESZT SIKERES (0 hiba)");

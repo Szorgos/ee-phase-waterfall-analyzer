@@ -18091,7 +18091,13 @@ function receivePresetsFromEngine(doc) {
     persistPresets();                       // offline tett változtatások a motorba
   } else if (doc && typeof doc === "object") {
     presetsDoc = sanitizePresetsDoc(doc);
-    activePresetName = presetsDoc.active;
+    if (aqEditZone > 0) {
+      // Zónaszerkesztéskor a dokumentum „active” mezője a fő kimeneté: a zóna aktív profilja megmarad (ha még létezik)
+      aqZoneActive[0] = presetsDoc.active;
+      if (!presetsDoc.presets[activePresetName]) activePresetName = null;
+    } else {
+      activePresetName = presetsDoc.active;
+    }
     storePresetsLocal(JSON.stringify(presetsDoc));
   } else if (Object.keys(presetsDoc.presets).length > 0) {
     persistPresets();
