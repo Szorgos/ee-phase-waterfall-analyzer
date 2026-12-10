@@ -110,7 +110,7 @@ bash install.sh
 
 ## Limitations, Known Issues & "What It Does Not Do Yet"
 
-Honest status as of **v5.0.2**:
+Honest status as of **v5.1.0**:
 
 - **Windows multi-output:** simultaneous 2–4 DAC outputs and active multi-way crossovers work on Linux and macOS only; Windows support is not implemented yet.
 - **Room measurement & correction (experimental):** verified extensively with automated tests and a simulated microphone, **not yet validated in the field with a real physical measurement microphone**.
@@ -118,6 +118,9 @@ Honest status as of **v5.0.2**:
 - **macOS DSD:** on macOS, DSD files always convert to PCM (88.2 / 96 kHz), with the DSP chain applied; native DSD and DoP output are not implemented on macOS yet (DoP is planned; native DSD is not, as Core Audio has no common API for it). Even with DoP, DSD1024 converts to PCM on every platform (its DoP stream is 2.8224 MHz, which no DAC accepts), and DSD512 only passes through if the DAC accepts a 1.4112 MHz stream.
 - **DSP sample-rate ceiling (`384 kHz`):** DSP modules process up to `384 kHz`. At `705.6 / 768 kHz`, audio passes through untouched and bit-perfect (shown in the UI).
 - **AutoEq / parametric filter list manual import:** imports parametric filter lists (`Filter N: ON ...`), and intentionally skips `GraphicEQ` lines and raw CSV frequency-response curves.
+- **Sound Quality levels (experimental):** the long EQ filter of the built-in player works in exclusive mode on Linux and macOS only (not implemented on Windows); the 30 ms latency cap on the system-audio path is not implemented on Windows, and source detection for that cap exists on Linux only. Not yet tried on a real DAC or Raspberry Pi.
+- **Network players (experimental):** playback on UPnP/DLNA and OpenHome players (from the 5.0 interface) has only been tested with simulated players. The player decodes the original file itself, so Aqulify's DSP settings do not apply. Radio cannot be sent to a network player, there is no cover art, and the selection is not kept after a restart. A track the player rejects may be skipped without notice, and after an error the connection can stay in "connecting" until Retry is pressed.
+- **Bluetooth per-device profiles, true-stereo IR, new measurement views (experimental):** not yet tested with a real Bluetooth device, a real 4-channel IR file or a real measurement microphone.
 - **Linux multi-output clock sync:** outputs 2–4 are independent zones and are not sample-locked (up to ~2 PipeWire quanta offset on Linux).
 - **Internet radio streams:** HLS (`hls`) and MP4-container AAC streams are not supported yet.
 - **Mobile remote:** Android 8+ only (no iOS app).

@@ -1,6 +1,150 @@
 {
   "versions": [
     {
+      "version": "5.1.0",
+      "date": "2026-12-10",
+      "notes": {
+        "hu": [
+          "Linuxon és macOS-en pontosabb mély a beépített lejátszón kizárólagos módban: az új Hangminőség ablakban három fokozat közül választhatsz; a Legjobb hosszabb, pontosabb EQ-szűrőt használ, a rendszerhang pedig videóhoz is kis késleltetéssel szól (kísérleti).",
+          "Analóg hangulat a képernyőn: az 5.0-s felület új Analóg nézetében orsós magnó, lemezjátszó vagy VU-mérő mutatja a zenét, bal és jobb csatornán külön, három stílusban.",
+          "Többet megtudhatsz a szobádról: a mérés új nézetei a frekvenciamenet mellett a fázist, a lecsengést és az utózengési időket is megmutatják, a mért impulzusválasz pedig elmenthető és a konvolverbe tölthető (kísérleti).",
+          "Kevesebb kézi állítgatás: a Bluetooth-fejhallgatóhoz és bármely kimenethez saját EQ-profil rendelhető, ami váltáskor magától betöltődik, és a zene hálózati lejátszón is megszólaltatható (mindkettő kísérleti)."
+        ],
+        "en": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "es": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "fr": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "zh": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "de": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "it": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "nl": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "pl": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "ru": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "pt": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "ro": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "el": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "tr": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "fi": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "da": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "nb": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "sv": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "he": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "ja": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "ko": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "cs": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ],
+        "uk": [
+          "On Linux and macOS, more accurate bass from the built-in player in exclusive mode: choose from three levels in the new Sound Quality window; Best uses a longer, more accurate EQ filter, while system audio keeps a low delay for video (experimental).",
+          "Analog mood on screen: in the new Analog view of the 5.0 interface a reel-to-reel deck, a turntable or a VU meter shows your music, with separate left and right channels, in three styles.",
+          "Learn more about your room: the new measurement views show phase, decay and reverberation times alongside the frequency response, and the measured impulse response can be saved and loaded into the convolver (experimental).",
+          "Less manual tweaking: assign an EQ profile to a Bluetooth headphone or to any output and it loads automatically when you switch, and music can now play on a network player too (both experimental)."
+        ]
+      }
+    },
+    {
       "version": "5.0.2",
       "date": "2026-12-09",
       "notes": {
