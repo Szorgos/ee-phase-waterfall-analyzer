@@ -154,6 +154,9 @@ public:
         }
     }
 
+    /** A saját vevő UDN-je ("uuid:…"): a gépnévből adódik, a streamer-felderítés ezt szűri ki. */
+    static std::string udn() { return "uuid:" + stableUuid(MdnsAnnouncer::computerName()); }
+
     /** Az audio_opts válasz "upnpState" mezője. */
     std::string statusJson() {
         std::lock_guard<std::mutex> lk(m_);

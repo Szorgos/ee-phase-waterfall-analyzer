@@ -384,8 +384,10 @@ public:
     }
     void lock() override { renderMutex_.lock(); }
     void unlock() override { renderMutex_.unlock(); }
+    /** A lánc késleltető vonalát a kimenet szála üríti (run), a hangeszköz pufferével együtt. */
     void flush() override { flushReq_ = true; consumed_ = 0; }
     uint64_t consumedFrames() const override { return consumed_.load(); }
+    uint64_t dspLatencyFrames() const override { return dsp_ && !dopMode_ ? dsp_->latencySamples() : 0; }
     bool settlesOnRateChange() const override { return open_.load(); }
 
     /** A DAC / ALSA eszköz által támogatott mintavételi frekvenciák lekérdezése (K11). */
@@ -723,6 +725,9 @@ private:
                 running = paused = false;
                 sinceFlush = 0;
                 packer.reset();
+                // A DSP-lánc késleltető vonala is (a lejátszó hosszú szűrője akár 2 s-ot tart): itt, a kimenet szálán,
+                // hogy a flush előtt kiolvasott blokk se kerüljön az ürített láncba
+                if (dsp_ && !dopMode_) dsp_->flush();
             }
             if (!active_) {
                 if (running && !paused) {

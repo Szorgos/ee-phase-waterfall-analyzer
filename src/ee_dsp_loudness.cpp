@@ -7,7 +7,10 @@
  *   - Szabványok: ISO 226:2003, ISO 226:2023, Fletcher-Munson, Robinson-Dadson
  *   - Üzemmódok:
  *       0: IIR mód (Zero Latency) - Linkwitz-Riley sávok (Fastest: 16, Low: 24, Normal: 32, High: 48, Best: 64 szűrő), 0 minta késleltetés
- *       1..7: FFT mód (Linear Phase) - SpectralProcessor (256, 512, 1024, 2048, 4096, 8192, 16384 méret)
+ *       1..7: FFT mód (Linear Phase) - SpectralProcessor (256, 512, 1024, 2048, 4096, 8192, 16384 méret 48 kHz-en).
+ *             A méret a mintavétellel kettőhatványokban skálázódik (rank + round(log2(sr / 48000)), 8..16 között),
+ *             így a frekvenciafelbontás és a ms-ban mért késleltetés mintavételtől független. Eltérés az LSP-től és az
+ *             EasyEffectstől: ott a méret mintában rögzített (48 kHz-től eltérő mintavételen más a felbontás).
  *   - Bemeneti és kimeneti erősítés (-36 .. +36 dB)
  *   - Hard-clipping védelem dinamikus küszöbbel
  *
@@ -23,6 +26,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -66,7 +70,13 @@ constexpr size_t EQ_SMOOTH_STEP = 32;
 constexpr size_t NUM_CURVES = 4;
 constexpr float CURVE_APPROX = 0.0005f * M_LN10;
 constexpr size_t LOUD_FILTER_BANDS = meta::FILTER_BANDS; // 64 sáv
-constexpr size_t MAX_FFT_RANK = meta::FFT_RANK_MAX;     // 14 -> 16384 minta
+// A legnagyobb tényleges méret: rank 16, 65536 minta (352,8-384 kHz-en a mód 6 és 7 is ennyi). A 17-es rank
+// (131072) NEM használható: az LSP x86 AVX/SSE packed FFT-jének helyben futó bitfordító keverése (packed_scramble_self_*)
+// uint16_t indexet használ, ezért 2^16 fölött hibás; a SpectralProcessor helyben futtatja az FFT-t. Mérés (test_dsp,
+// 384 kHz, rank 17): a 30/100 Hz-es erősítés 24-27 dB-lel kisebb volt a vártnál, a keresztkorreláció 0,10.
+constexpr size_t MAX_FFT_RANK = 16;
+constexpr size_t MIN_FFT_RANK = meta::FFT_RANK_MIN;     // 8 -> 256 minta
+constexpr size_t BIN_TABLE_SIZE = (size_t{1} << (MAX_FFT_RANK - 1)) + 1; // a MAX_FFT_RANK-es FFT bin-jei 0..N/2
 
 static const freq_curve_t* const s_freqCurves[NUM_CURVES] = {
     &iso226_2003_curve,     // 1: ISO 226:2003
@@ -95,6 +105,17 @@ inline size_t modeToRank(int32_t mode) {
     }
 }
 
+/** A mintavételhez tartozó rank-eltolás: round(log2(sr / 48000)). 44,1-48 kHz: 0; 88,2-96: +1; 352,8-384: +3. */
+inline int rankShiftFor(uint32_t sr) {
+    return static_cast<int>(std::lround(std::log2(static_cast<double>(sr) / 48000.0)));
+}
+
+/** A tényleges FFT-rank: a mód 48 kHz-es mérete a mintavételhez igazítva, 8..16 között. */
+inline size_t effectiveRank(int32_t mode, int shift) {
+    const int r = static_cast<int>(modeToRank(mode)) + shift;
+    return static_cast<size_t>(std::clamp(r, static_cast<int>(MIN_FFT_RANK), static_cast<int>(MAX_FFT_RANK)));
+}
+
 } // namespace
 
 struct Loudness::Impl {
@@ -107,6 +128,14 @@ struct Loudness::Impl {
     std::vector<float> tmpBuf_;       // 2048 float
     float* vFreqApply_ = nullptr;
     float* vTmpBuf_ = nullptr;
+
+    // Bin -> görbeindex táblák szabványonként (ISO 226:2003, Fletcher-Munson, Robinson-Dadson, ISO 226:2023), a
+    // MAX_FFT_RANK-es FFT bin-jeire. Egy r rankú FFT i. bin-je a táblában az (i << (MAX_FFT_RANK - r)). elem (ugyanaz
+    // a frekvencia). A konstruktor és a setSampleRate számolja (nem valós idejű szál): a hangszálon nincs log.
+    std::vector<uint16_t> binIdx_[NUM_CURVES];
+    int rankShift_ = 0;        // round(log2(sr / 48000))
+    float fftMinGain_ = 1.0f;  // a vFreqApply_ legkisebb és legnagyobb eleme (a hclip-küszöbhöz)
+    float fftMaxGain_ = 1.0f;
 
     float vGains_[LOUD_FILTER_BANDS];
     float vOldGains_[LOUD_FILTER_BANDS];
@@ -136,6 +165,9 @@ struct Loudness::Impl {
         tmpBuf_.assign(2048, 0.0f);
         vFreqApply_ = freqApplyBuf_.data();
         vTmpBuf_ = tmpBuf_.data();
+        for (auto& t : binIdx_) t.assign(BIN_TABLE_SIZE, 0);
+        rankShift_ = rankShiftFor(sampleRate_);
+        buildBinTables();
 
         dsp::fill(vGains_, 1.0f, LOUD_FILTER_BANDS);
         dsp::fill(vOldGains_, 1.0f, LOUD_FILTER_BANDS);
@@ -169,9 +201,34 @@ struct Loudness::Impl {
         for (int ch = 0; ch < 2; ++ch) {
             equalizer_[ch].set_sample_rate(sampleRate_);
         }
+        rankShift_ = rankShiftFor(sampleRate_);
+        buildBinTables();
         const float vol = (currentVolume_ < -500.0f) ? 0.0f : currentVolume_;
         currentVolume_ = -999.0f;
         updateCurves(vol, currentStd_, currentMode_, currentApprox_, true);
+    }
+
+    /**
+     * A bin -> görbeindex táblák a jelenlegi mintavételre (nem valós idejű szál). A képlet az LSP loud_comp
+     * update_settings() FFT-ágáé; a frekvencia kf * i, ahol kf = sr / 2^MAX_FFT_RANK. Mivel a kettőhatvánnyal való
+     * szorzás float-ban pontos, egy kisebb rankú FFT bin-jének frekvenciája bitre ugyanaz, mint a régi számításé.
+     */
+    void buildBinTables() {
+        const float kf = static_cast<float>(sampleRate_) / static_cast<float>(size_t{1} << MAX_FFT_RANK);
+        for (size_t s = 0; s < NUM_CURVES; ++s) {
+            const freq_curve_t* c = s_freqCurves[s];
+            const float rfmin = 1.0f / c->fmin;
+            const float kdf = (c->hdots - 1) / std::log(c->fmax * rfmin);
+            uint16_t* t = binIdx_[s].data();
+            for (size_t i = 0; i < BIN_TABLE_SIZE; ++i) {
+                const float f = kf * static_cast<float>(i);
+                ssize_t idx = 0;
+                if (f <= c->fmin) idx = 0;
+                else if (f >= c->fmax) idx = c->hdots - 1;
+                else idx = static_cast<ssize_t>(std::log(f * rfmin) * kdf);
+                t[i] = static_cast<uint16_t>(idx);
+            }
+        }
     }
 
     static void processSpectrumCb(void* object, void* /*subject*/, float* buf, size_t rank) {
@@ -185,15 +242,17 @@ struct Loudness::Impl {
     }
 
     void updateCurves(float volume, int32_t stdIdx, int32_t mode, int32_t approx, bool force) {
-        const size_t rank = modeToRank(mode);
+        const size_t rank = effectiveRank(mode, rankShift_);
         const bool modeChanged = (mode != currentMode_);
         const bool stdChanged = (stdIdx != currentStd_);
         const bool approxChanged = (approx != currentApprox_);
         const bool volChanged = (std::abs(volume - currentVolume_) > 1e-4f);
+        // A mintavétel váltásakor ugyanabban a módban is változhat a tényleges méret
+        const bool rankChanged = (mode != 0 && rank != currentRank_);
 
         if (!force && !modeChanged && !stdChanged && !approxChanged && !volChanged) return;
 
-        if (modeChanged) {
+        if (modeChanged || rankChanged) {
             for (int ch = 0; ch < 2; ++ch) {
                 proc_[ch].reset();
                 equalizer_[ch].reset();
@@ -226,7 +285,7 @@ struct Loudness::Impl {
                 proc_[ch].set_rank(rank);
             }
 
-            updateFftCurve(c, volume, rank);
+            updateFftCurve(c, stdIdx, volume, rank);
         }
     }
 
@@ -313,7 +372,12 @@ struct Loudness::Impl {
         }
     }
 
-    void updateFftCurve(const freq_curve_t* c, float volume, size_t rank) {
+    /**
+     * Az FFT-szorzó a hangerőhöz (valós idejű szálból is hívódik): a görbe exp-táblája (hdots elem) és bin-enként egy
+     * kikeresés az előre számolt bin -> görbeindex táblából. Közben a legkisebb és legnagyobb erősítés is megvan (a
+     * hclip-küszöbhöz), így nem kell utána a teljes (2 << rank) puffert végigolvasni.
+     */
+    void updateFftCurve(const freq_curve_t* c, int32_t stdIdx, float volume, size_t rank) {
         const size_t fft_size = 1 << rank;
         const size_t fft_csize = (fft_size >> 1) + 1;
 
@@ -334,29 +398,28 @@ struct Loudness::Impl {
             dsp::exp1(vTmpBuf_, c->hdots);
 
             float* v = vFreqApply_;
-            const float rfmin = 1.0f / c->fmin;
-            const float kf = static_cast<float>(sampleRate_) / static_cast<float>(fft_size);
-            const float kdf = (c->hdots - 1) / std::log(c->fmax * rfmin);
+            const uint16_t* tbl = binIdx_[stdIdx - 1].data();
+            const size_t stride = size_t{1} << (MAX_FFT_RANK - rank);
+            float gmin = vTmpBuf_[tbl[0]], gmax = gmin;
 
             for (size_t i = 0; i < fft_csize; ++i, v += 2) {
-                const float f = kf * static_cast<float>(i);
-                ssize_t idx = 0;
-                if (f <= c->fmin) idx = 0;
-                else if (f >= c->fmax) idx = c->hdots - 1;
-                else idx = static_cast<ssize_t>(std::log(f * rfmin) * kdf);
-
-                const float gain = vTmpBuf_[idx];
+                const float gain = vTmpBuf_[tbl[i * stride]];
                 v[0] = gain;
                 v[1] = gain;
+                gmin = std::min(gmin, gain);
+                gmax = std::max(gmax, gain);
             }
 
             dsp::reverse2(&vFreqApply_[fft_size + 2], &vFreqApply_[2], fft_size - 2);
             curveMaxGain_ = dsp::max(vFreqApply_, fft_csize);
+            fftMinGain_ = gmin;   // az exp() kimenete pozitív: ez egyezik az abs_minmax eredményével
+            fftMaxGain_ = gmax;
         } else {
             // Flat mód (c == nullptr)
             const float vol = dspu::db_to_gain(volume);
             dsp::fill(vFreqApply_, vol, fft_size * 2);
             curveMaxGain_ = vol;
+            fftMinGain_ = fftMaxGain_ = std::abs(vol);
         }
     }
 
@@ -373,9 +436,8 @@ struct Loudness::Impl {
             if (currentMode_ == 0) {
                 hclipLvl_ = range * curveMaxGain_;
             } else {
-                float minVal = 0.0f, maxVal = 0.0f;
-                dsp::abs_minmax(vFreqApply_, 2 << currentRank_, &minVal, &maxVal);
-                hclipLvl_ = range * std::sqrt(minVal * maxVal);
+                // LSP: abs_minmax(vFreqApply, 2 << rank); az updateFftCurve ugyanezt a két értéket adja a kitöltés közben
+                hclipLvl_ = range * std::sqrt(fftMinGain_ * fftMaxGain_);
             }
         } else {
             hclipLvl_ = 1.0f;

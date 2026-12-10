@@ -2,6 +2,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import type { ChainModuleId } from "@/ws/protocol";
+import { SoundQualityCard } from "./SoundQualityCard";
 
 interface ChainGroupDef {
   titleKey: string;
@@ -65,6 +66,8 @@ export function DspChainInspector() {
     Object.values(modules).filter(Boolean).length + (hasMultiout && multiout?.enabled ? 1 : 0);
 
   return (
+    <>
+    <SoundQualityCard />
     <section className="flex flex-col gap-2 pb-3 border-b border-border" aria-label={t("chain.title")}>
       <div className="flex items-center justify-between gap-2">
         <h2 className="m-0 text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
@@ -135,5 +138,6 @@ export function DspChainInspector() {
         })}
       </div>
     </section>
+    </>
   );
 }

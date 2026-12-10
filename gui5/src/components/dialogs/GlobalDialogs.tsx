@@ -8,6 +8,7 @@ import { PairRequestDialog } from "./PairRequestDialog";
 import { RemoteDialog } from "./RemoteDialog";
 import { RestoreDialog } from "./RestoreDialog";
 import { RoomCorrectionDialog } from "./RoomCorrectionDialog";
+import { SoundQualityDialog } from "./SoundQualityDialog";
 import { SupportDialog } from "./SupportDialog";
 import { TargetPairDialog } from "./TargetPairDialog";
 import { UpdateDialog } from "./UpdateDialog";
@@ -31,6 +32,7 @@ export function GlobalDialogs() {
       <RoomCorrectionDialog />
       <BurnInDialog />
       <AutoProfileDialog />
+      <SoundQualityDialog />
     </>
   );
 }

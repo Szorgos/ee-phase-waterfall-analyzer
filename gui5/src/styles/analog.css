@@ -1,0 +1,89 @@
+/* Analóg fül (V1c): a három gép anyagtokenjei.
+ * Minden szín a téma tokenjeiből származik (--metal-alu, --accent, --led-on, --surface-*, --ink-*), ezért mind a
+ * 10 témához (5 család × sötét/világos) illik. Rögzített anyagszín csak a dió, a szalag barnája, a bakelit
+ * feketéje és a papírskála; ezek is itt vannak, a rajz maga nem tartalmaz beégetett színt
+ * (a tests/analog-drawings.test.tsx ellenőrzi).
+ * A color-mix a gombstílussal azonos módon srgb-ben keveredik (app.css). */
+
+.aq-analog {
+  /* szálcsiszolt fém (Fém stílus) */
+  --an-plate: color-mix(in srgb, var(--metal-alu), var(--accent) 7%);
+  --an-plate-hi: color-mix(in srgb, var(--an-plate), #fff 15%);
+  --an-plate-lo: color-mix(in srgb, var(--an-plate), #000 30%);
+  --an-hair: rgba(255, 255, 255, 0.055);
+  --an-edge-hi: rgba(255, 255, 255, 0.12);
+  --an-chrome-hi: #f3f5f8;
+  --an-chrome-mid: color-mix(in srgb, var(--metal-alu), #fff 48%);
+  --an-chrome-lo: color-mix(in srgb, var(--metal-alu), #000 38%);
+  --an-glint: rgba(255, 255, 255, 0.55);
+  --an-glint-dark: rgba(0, 0, 0, 0.25);
+  --an-glass: rgba(255, 255, 255, 0.08);
+  --an-shadow: rgba(0, 0, 0, 0.3);
+  --an-spoke-edge: rgba(0, 0, 0, 0.35);
+
+  /* sötét eloxált előlap (Fa stílus) */
+  --an-anod: color-mix(in srgb, var(--surface-0), #000 30%);
+  --an-anod-hi: color-mix(in srgb, var(--surface-2), #000 10%);
+
+  /* dió */
+  --an-wood-1: color-mix(in srgb, #7a4a28, var(--surface-1) 8%);
+  --an-wood-2: color-mix(in srgb, #4e2c16, var(--surface-1) 8%);
+  --an-wood-3: color-mix(in srgb, #9b6538, var(--surface-1) 8%);
+  --an-grain: rgba(28, 10, 2, 0.3);
+  --an-wood-inset: rgba(0, 0, 0, 0.35);
+  --an-wood-ink: #ece2d0;
+  --an-wood-well: #16120e;
+
+  /* szalag, bakelit, gumi */
+  --an-tape: #3a2416;
+  --an-tape-hi: #6a4429;
+  --an-vinyl: #0c0c0e;
+  --an-vinyl-hi: #1b1b1e;
+  --an-groove: rgba(255, 255, 255, 0.05);
+  --an-band: rgba(0, 0, 0, 0.65);
+  --an-sheen: #fff;
+  --an-rubber: #161616;
+  --an-strobe: rgba(0, 0, 0, 0.55);
+  --an-dark-part: #1c1d20;
+  --an-stylus: #d5d0c6;
+
+  /* kijelző (számláló) */
+  --an-display: #0d0e10;
+  --an-display-ink: #e9e4da;
+  --an-display-edge: #000;
+
+  /* VU-mérő */
+  --an-bezel: #0c0c0d;
+  --an-bezel-edge: #000;
+  --an-meter-foot: #111;
+  --an-face: color-mix(in srgb, var(--led-on) 22%, #fff4d8);
+  --an-face-edge: color-mix(in srgb, var(--led-on) 42%, #5a3e18);
+  --an-face-mid: color-mix(in srgb, var(--an-face), var(--an-face-edge) 45%);
+  --an-paper: #f1e9d6;
+  --an-face-ink: #1c1915;
+  --an-needle: #151515;
+  /* a túlvezérlés piros jele a világos (világító vagy papír) skálán: a sötét témák --danger-e ott túl világos */
+  --an-scale-red: color-mix(in srgb, var(--danger), #000 42%);
+
+  /* lemezcímke, gravírozás, fény */
+  --an-label: color-mix(in srgb, var(--led-on) 28%, #efe4cc);
+  --an-label-ink: #2b241b;
+  --an-label-sub: rgba(255, 255, 255, 0.28);
+  --an-engrave: color-mix(in srgb, var(--metal-alu), #fff 70%);
+  --an-lamp: var(--led-on);
+  --an-lamp-off: var(--led-socket);
+
+  /* Vonalas stílus: csak a téma felületszínei */
+  --an-line-pack: color-mix(in srgb, var(--ink-muted) 28%, var(--surface-1));
+  --an-line-groove: color-mix(in srgb, var(--border-strong) 45%, transparent);
+}
+
+:root[data-theme$="-light"] .aq-analog {
+  --an-hair: rgba(0, 0, 0, 0.05);
+  --an-face: color-mix(in srgb, var(--surface-1) 86%, var(--led-on) 14%);
+  --an-face-edge: color-mix(in srgb, var(--surface-1), #7a6a50 22%);
+  --an-anod: #2a2d33;
+  --an-anod-hi: #3a3e46;
+  --an-engrave: color-mix(in srgb, var(--metal-alu), #000 62%);
+  --an-scale-red: color-mix(in srgb, var(--danger), #000 15%);
+}

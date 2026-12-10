@@ -8,6 +8,10 @@ module.exports = async function redirectEngine(page) {
     process.exit(2);
   }
   await page.addInitScript((p) => {
+    // A teszt nem függhet a GitHubtól: a felület betöltés után 5,5 mp-cel új kiadást keres, és ha a vizsgált ág régebbi
+    // a legújabb kiadásnál, a teljes képernyős frissítési ablak elfogja a kattintásokat. Ugyanaz a beállítás, mint a
+    // felület „automatikus frissítés-keresés” kapcsolója kikapcsolva.
+    try { localStorage.setItem("aqulify_upd_auto", "0"); } catch (e) {}
     const Orig = window.WebSocket;
     const re = /^ws:\/\/127\.0\.0\.1:(4781\d|8080)(?![0-9])/;
     function Redirected(url, protocols) {

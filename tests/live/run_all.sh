@@ -32,6 +32,7 @@ run "Motor: UPnP / DLNA renderer (felfedezés, SetURI / Play / Seek / SetNext / 
 if command -v node >/dev/null 2>&1; then
     run "Motor + import: HP/LP meredekség (import_parser.js → set_eq → eq_response)" node "$HERE/eq_import_slope_live.js"
 fi
+run "Motor: streamer-cél ál-rendererrel (minden hibamód)" python3 -I "$HERE/streamer_target_live.py" "$BUILD"
 echo; echo "=================== Motor: PipeWire újracsatlakozás (AQ-19)"
 bash "$HERE/reconnect_live.sh" "$BUILD" || fail=1
 echo; echo "=================== Motor: pactl nélküli PipeWire, wpctl és 48 kHz-es DAC (#56)"
@@ -44,6 +45,7 @@ if command -v node >/dev/null 2>&1 && node -e "require('playwright')" 2>/dev/nul
     run "Felület: felmintavételezés" node "$HERE/gui_upsample_live.js"
     run "Felület: hangerő" node "$HERE/gui_volume_live.js"
     run "Felület: import és 4 csatornás true-stereo IR" node "$HERE/gui_import_live.js"
+    run "Felület: hálózati lejátszók (ál-streamer)" node "$HERE/gui_streamers_live.js"
     run "5.0 felület: kezelőszervek" node "$HERE/gui5_controls_live.js"
     run "5.0 felület: hangkimenet, felmintavételezés és csatornák" node "$HERE/gui5_audio_live.js"
     run "5.0 felület: hangerő" node "$HERE/gui5_volume_live.js"

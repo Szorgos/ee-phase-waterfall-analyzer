@@ -68,6 +68,7 @@
 #include "library_bridge.hpp"
 #include "radio_bridge.hpp"
 #include "upnp_bridge.hpp"
+#include "streamer_bridge.hpp"
 #include "player_output_wasapi.hpp"
 #include "player_output_win.hpp"
 #include "win_live_bridge.hpp"
@@ -389,9 +390,7 @@ public:
         tap_->write(L_.data(), R_.data(), static_cast<uint32_t>(n));
         gr_.store(static_cast<float>(chain_.gainReductionDb()), std::memory_order_relaxed);
         bass_.store(static_cast<float>(chain_.bassHarmonicsDb()), std::memory_order_relaxed);
-        latency_.store(chain_.eqLatencySamples() + chain_.limiterLatencySamples() +
-                           (chain_.params().has(kFlagConvolver) && chain_.convolverActive() ? ee::ZitaInstance::latencyFor(static_cast<uint32_t>(n)) : 0),
-                       std::memory_order_relaxed);
+        latency_.store(chain_.dspLatencySamples(static_cast<uint32_t>(n)), std::memory_order_relaxed);
         lastData_.store(GetTickCount64(), std::memory_order_relaxed);
         _mm_setcsr(oldCsr);
     }
@@ -404,6 +403,7 @@ public:
     double gainReductionDb() const { return gr_.load(); }
     double bassHarmonicsDb() const { return bass_.load(); }
     bool transparent() const { return transparent_.load(); }
+    MonoRuntime monoRuntime(const ParamData& wanted) const { return chain_.monoRuntime(wanted); }
     uint64_t lastDataMs() const { return lastData_.load(); }
     std::string magicDiagJson() const {
         magic::MagicDiag d;
@@ -587,6 +587,14 @@ public:
         if (playerActive_) return playerOut_.dopActive() ? playerOut_.currentRate() : player_.sampleRate();
         if (pluginActive_ && mapping_.state()) return mapping_.state()->sampleRate.load();
         return loopback_.sampleRate();
+    }
+
+    /** Csak a motorban futó láncból ismert; az APO plugin a közös memórián nem adja át (known = false). */
+    MonoRuntime monoRuntime(const ParamData& w) {
+        std::lock_guard<std::mutex> lk(mutex_);
+        if (playerActive_) return playerOut_.dopActive() ? MonoRuntime{} : player_.monoRuntime(w);
+        if (bridgeActive_) return player_.monoRuntime(w);
+        return MonoRuntime{};
     }
 
     /** A Bass Enhancer felharmonikus-szintje (dB) a pluginból; plugin nélkül nincs feldolgozás (-100). */
@@ -931,6 +939,7 @@ int main(int argc, char** argv) {
     cb.pullAudio = [&](float* lr, size_t maxFrames) { return sources.pull(lr, maxFrames); };
     cb.sampleRate = [&]() { return sources.sampleRate(); };
     cb.bassHarmonics = [&]() { return sources.bassHarmonicsDb(); };
+    cb.monoRuntime = [&](int, const ParamData& w) { return sources.monoRuntime(w); };   // Windowson nincs több kimenet
     cb.getParams = [&]() { std::lock_guard<std::mutex> lk(paramMutex); return current; };
     cb.setParams = [&](const ParamData& p) {
         {
@@ -1056,15 +1065,27 @@ int main(int argc, char** argv) {
     // A felület kimenetválasztója (outputSinks + currentSink, mint Linuxon és macOS-en): legfeljebb 2 s-onként listázzuk
     std::mutex sinkMutex;
     std::string sinksJson = "[]", currentSink = win::kDefaultOutputSink;
+    bool currentSinkIsBt = false;   // az aktív kimenet Bluetooth-végpont-e (bitpontosság-jelzőhöz)
+    autoprofile::OutputDevice currentOutputDev;   // a ténylegesen szóló eszköz (automatikus profilváltás)
     std::chrono::steady_clock::time_point lastSinkQuery{};
     auto refreshOutputSinks = [&]() {
         const auto devices = win::WasapiLoopback::listRenderEndpoints();
         outputSel.resolve(devices);   // naplózza, ha a választott eszközt kihúzták / visszadugták
         std::string cur;
         const std::string j = win::outputSinksJson(devices, outputSel.id(), winLiveBridge.playerDeviceId(), cur);
+        const autoprofile::OutputDevice effDev =
+            win::effectiveOutputDevice(devices, outputSel.id(), winLiveBridge.playerDeviceId());
+        // Az aktív végpont BT-besorolása: "default" esetén az isDefault eszközt nézzük
+        bool isBt = false;
+        const bool useDefault = (cur == win::kDefaultOutputSink);
+        for (const auto& d : devices) {
+            if (useDefault ? d.isDefault : d.idUtf8 == cur) { isBt = d.isBluetooth; break; }
+        }
         std::lock_guard<std::mutex> lk(sinkMutex);
         sinksJson = j;
         currentSink = cur;
+        currentSinkIsBt = isBt;
+        currentOutputDev = effDev;
         lastSinkQuery = std::chrono::steady_clock::now();
     };
     auto outputSinkFields = [&]() -> std::string {
@@ -1076,6 +1097,24 @@ int main(int argc, char** argv) {
         if (stale) refreshOutputSinks();
         std::lock_guard<std::mutex> lk(sinkMutex);
         return ",\"currentSink\":\"" + audioopt::jsonStringBody(currentSink) + "\",\"outputSinks\":" + sinksJson;
+    };
+    auto isCurrentOutputBt = [&]() -> bool {
+        std::lock_guard<std::mutex> lk(sinkMutex);
+        return currentSinkIsBt;
+    };
+    // Automatikus profilváltás: a beállítás fájlja és a ténylegesen szóló eszköz (a Windows alapértelmezettjének
+    // váltása, az eszköz kihúzása / visszadugása is). A híd szála hívja; legfeljebb 1 s-os gyorsítótár.
+    cb.loadAutoProfile = [] { return readSmallFile(userFilePath(L"auto-profile.json", false), 256 * 1024); };
+    cb.saveAutoProfile = [](const std::string& doc) { return writeFileAtomic(userFilePath(L"auto-profile.json", true), doc); };
+    cb.currentOutputDevice = [&]() {
+        bool stale = false;
+        {
+            std::lock_guard<std::mutex> lk(sinkMutex);
+            stale = std::chrono::steady_clock::now() - lastSinkQuery > std::chrono::seconds(1);
+        }
+        if (stale) refreshOutputSinks();
+        std::lock_guard<std::mutex> lk(sinkMutex);
+        return currentOutputDev;
     };
     cb.setOutputSink = [&](const std::string& target) {
         const std::string id = target == win::kDefaultOutputSink ? std::string() : target;
@@ -1118,8 +1157,10 @@ int main(int argc, char** argv) {
     // Lejátszási sor (3b): a zenetár azonosítóival; a queue.json-ból visszaáll, de magától nem indul el
     player::PlayQueue playQueue(
         filePlayer, [&](const std::string& id, std::string& path) -> bool {
-            // A beépített lejátszó sorból nyíló száma elsőbbséget élvez a rendszerhang-híddal szemben
-            winLiveBridge.suspendForPlayer();
+            // A beépített lejátszó sorból nyíló száma elsőbbséget élvez a rendszerhang-híddal szemben (streamer-célnál
+            // a szám a streameren szól: a gép DAC-ja a hídé marad)
+            const bool local = !playQueue.redirected();
+            if (local) winLiveBridge.suspendForPlayer();
             bool ok = false;
             if (id.rfind("p_", 0) == 0) {
                 if (phoneCache.resolve(id, path)) ok = true;
@@ -1132,7 +1173,7 @@ int main(int argc, char** argv) {
             } else {
                 ok = musicLibrary.trackPath(id, path);
             }
-            if (!ok && !filePlayer.isPlaying()) winLiveBridge.resumeAfterPlayer();
+            if (local && !ok && !filePlayer.isPlaying()) winLiveBridge.resumeAfterPlayer();
             return ok;
         },
         [](const std::string& doc) {
@@ -1266,8 +1307,10 @@ int main(int argc, char** argv) {
         const uint32_t rate = filePlayer.streamRate();
         const float rg = filePlayer.currentGainDb();
         const double dspMs = excl && !dop && rate ? 1000.0 * static_cast<double>(playerDsp.latencySamples()) / rate : 0.0;
-        const bool transparent = dop || (excl && playerDsp.transparent() && !playerDsp.volumeTouches() && rg == 0.0f &&
-                                         playerOut.quantExact());
+        // Bluetooth-végponton nincs bitpontos átvitel (tömörített codec): ha az aktív kimenet BT, transparent = false
+        const bool transparent = !isCurrentOutputBt() &&
+                                 (dop || (excl && playerDsp.transparent() && !playerDsp.volumeTouches() && rg == 0.0f &&
+                                          playerOut.quantExact()));
         std::string out = playerOut.statusJson(dspMs);
         const std::string dopFb = filePlayer.dopFallbackReason();
         char pb[384];
@@ -1316,7 +1359,29 @@ int main(int argc, char** argv) {
     // UPnP / DLNA lejátszó (upnp_bridge.hpp): a telefonos vezérlők (BubbleUPnP, mconnect, foobar2000, …) a beépített
     // lejátszón át, a teljes láncon (kizárólagos WASAPI / ASIO, DoP / natív DSD). Alapból ki (audio.json).
     upnp::UpnpService upnpService(filePlayer, playQueue, cb.setVolume, cb.getVolume);
+    cb.selfUpnpUdn = [] { return upnp::UpnpService::udn(); };
+    // Streamer-cél (streamer_bridge.hpp): a sor, a "media" parancsok és a hangerő-csúszka a kiválasztott streamerre
+    // mennek. A UPnP-lejátszó (fent) a helyi hangerőt kapta: a telefonos vezérlő továbbra is a gépet szabályozza.
+    upnp::target::StreamerService::Config streamerCfg;
+    streamerCfg.selfUdn = [] { return upnp::UpnpService::udn(); };
+    upnp::target::StreamerService streamerTarget(playQueue, filePlayer, streamerCfg);
+    cb.streamerSelect = [&](const std::string& id, const std::string& mode, bool remote) { return streamerTarget.select(id, mode, remote); };
+    cb.streamerTargetJson = [&] { return streamerTarget.targetJson(); };
+    cb.streamerVersion = [&] { return streamerTarget.version(); };
+    cb.streamersFound = [&](const std::vector<streamer::Device>& d) { streamerTarget.devicesFound(d); };
+    cb.streamerSinkJson = [&](const std::string& id) { return streamerTarget.sinkJson(id); };
+    {
+        auto localSet = cb.setVolume;
+        cb.setVolume = [&, localSet](double level, int mute) {
+            if (!streamerTarget.setVolume(level, mute)) localSet(level, mute);
+        };
+        auto localMedia = cb.mediaCommand;
+        cb.mediaCommand = [&, localMedia](const std::string& action, double value) {
+            if (!streamerTarget.mediaCommand(action, value)) localMedia(action, value);
+        };
+    }
     cb.mediaJson = [&]() {
+        if (streamerTarget.active()) return media::toJson(playQueue.mediaInfo());   // a streamer szól (vagy áll)
         const media::Info ext = mediaSession.snapshot();
         if (!mediaUsePlayer(ext)) return media::toJson(ext);
         media::Info m = playQueue.mediaInfo();

@@ -9,6 +9,7 @@ import {
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { QualityNote } from "../SoundQualityCard";
 
 const LIM_MODES = [
   "Herm Thin", "Herm Wide", "Herm Tail", "Herm Duck",
@@ -136,6 +137,7 @@ export function LimiterPanel() {
           onChange={(oversampling) => setLimiter({ oversampling })}
           testId="select-lim-ovs"
         />
+        <QualityNote id="limiter" />
         <ParamSelect
           label="Dither"
           value={lim.dither}

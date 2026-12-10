@@ -66,6 +66,57 @@ static void pushMono(SpectrumAnalyzer& an, size_t frames, Gen gen) {
     }
 }
 
+/** Analóg fül (VU-mérő): csatornánkénti RMS és csúcs. Bal: -12 dBFS, jobb: -24 dBFS csúcsú 1 kHz-es szinusz. */
+static void testSpectrumChannelLevels() {
+    std::printf("[1b] Csatornánkénti szint (rms_l/rms_r/peak_l/peak_r)\n");
+    const double aL = std::pow(10.0, -12.0 / 20.0), aR = std::pow(10.0, -24.0 / 20.0);
+    const double rmsOff = 20.0 * std::log10(std::sqrt(0.5));   // szinusz: RMS = csúcs - 3,01 dB
+    for (const double sr : { 48000.0, 384000.0 }) {
+        SpectrumAnalyzer an(4096, 160);
+        an.setSampleRate(sr);
+        const size_t total = static_cast<size_t>(sr / 10.0);   // 100 ms = 100 teljes periódus
+        std::vector<float> lr(1024 * 2);
+        for (size_t done = 0; done < total;) {
+            const size_t n = std::min<size_t>(1024, total - done);
+            for (size_t i = 0; i < n; ++i) {
+                const double s = std::sin(2.0 * kPi * 1000.0 * static_cast<double>(done + i) / sr);
+                lr[2 * i] = static_cast<float>(aL * s);
+                lr[2 * i + 1] = static_cast<float>(aR * s);
+            }
+            an.push(lr.data(), n);
+            done += n;
+        }
+        an.compute(sr);
+        const float pl = an.channelPeakDb(0), pr = an.channelPeakDb(1), rl = an.channelRmsDb(0), rr = an.channelRmsDb(1);
+        CHECK(std::abs(pl + 12.0) < 0.1 && std::abs(pr + 24.0) < 0.1,
+              "%.0f Hz: peak_l %.2f (várt -12), peak_r %.2f (várt -24) dBFS", sr, pl, pr);
+        CHECK(std::abs(rl - (-12.0 + rmsOff)) < 0.1 && std::abs(rr - (-24.0 + rmsOff)) < 0.1,
+              "%.0f Hz: rms_l %.2f (várt %.2f), rms_r %.2f (várt %.2f) dBFS", sr, rl, -12.0 + rmsOff, rr, -24.0 + rmsOff);
+        CHECK(std::abs(std::max(pl, pr) - an.peakDb()) < 0.1,
+              "%.0f Hz: a közös peak (%.2f) változatlanul a két csatorna nagyobbika", sr, an.peakDb());
+
+        // Csend: a csúszó ablak és az RMS is kiürül; a közös peak a régi -90-es alsó határon marad
+        std::fill(lr.begin(), lr.end(), 0.0f);
+        for (size_t done = 0; done < total; done += 1024) an.push(lr.data(), std::min<size_t>(1024, total - done));
+        an.compute(sr);
+        CHECK(an.channelPeakDb(0) == SpectrumAnalyzer::kLevelFloorDb && an.channelPeakDb(1) == SpectrumAnalyzer::kLevelFloorDb &&
+                  an.channelRmsDb(0) == SpectrumAnalyzer::kLevelFloorDb && an.channelRmsDb(1) == SpectrumAnalyzer::kLevelFloorDb &&
+                  an.peakDb() == -90.0f,
+              "%.0f Hz: csendnél mind a négy mező %.0f dBFS (véges szám, nem -inf), a peak -90", sr,
+              static_cast<double>(SpectrumAnalyzer::kLevelFloorDb));
+    }
+    // Új minta nélküli compute(): az RMS nem ugrik csendre (nincs új adat, az előző érték marad)
+    SpectrumAnalyzer an(4096, 160);
+    std::vector<float> lr(480 * 2);
+    for (size_t i = 0; i < 480; ++i) lr[2 * i] = lr[2 * i + 1] = static_cast<float>(0.5 * std::sin(2.0 * kPi * 1000.0 * i / 48000.0));
+    an.push(lr.data(), 480);
+    an.compute(48000.0);
+    const float first = an.channelRmsDb(0);
+    an.compute(48000.0);
+    CHECK(std::abs(first - an.channelRmsDb(0)) < 1e-6f && std::abs(first + 9.03f) < 0.1f,
+          "új minta nélkül az RMS marad (%.2f dBFS, várt -9,03)", first);
+}
+
 static void testSpectrum() {
     std::printf("[1] FFT spektrum\n");
     const double sr = 48000.0;
@@ -208,6 +259,89 @@ static void testParamFile() {
     CHECK(loadParamBytes(reinterpret_cast<const char*>(&dm), kParamSizeV14, 14, static_cast<uint32_t>(kParamSizeV14), r14) &&
               r14.eqSplit == 0 && r14.numBandsR == 0,
           "v14 paraméterfájl átvétele (külön bal/jobb: ki)");
+    // v15 (a Mono / Mélyvágás szűrőmódja előtti) fájl: IIR mód; a vágás a v15-ig csak bekapcsolt Monóval hatott, ezért
+    // kikapcsolt Mono mellett kikapcsol (különben magától bekapcsolna), bekapcsolt Monónál marad
+    {
+        ParamData v = dm;
+        v.subsonicHz = 25;
+        v.monoAmount = 60.0f;
+        v.set(kFlagMono, false);
+        v.monoMode = 1; v.subsonicMode = 1;   // a v15-ös fájlban ezek a bájtok nincsenek benne
+        ParamData r15off{}, r15on{};
+        const bool okOff = loadParamBytes(reinterpret_cast<const char*>(&v), kParamSizeV15, 15, static_cast<uint32_t>(kParamSizeV15), r15off);
+        v.set(kFlagMono, true);
+        const bool okOn = loadParamBytes(reinterpret_cast<const char*>(&v), kParamSizeV15, 15, static_cast<uint32_t>(kParamSizeV15), r15on);
+        CHECK(okOff && okOn && r15off.subsonicHz == 0 && r15off.monoAmount == 60.0f && r15on.subsonicHz == 25 &&
+                  r15on.has(kFlagMono) && r15off.monoMode == 0 && r15off.subsonicMode == 0 && r15on.monoMode == 0 &&
+                  r15on.subsonicMode == 0 && r15on.magicAmount == 70.0f && r15on.magicCharacter == 2,
+              "v15 paraméterfájl átvétele: Mono ki -> vágás ki (%d Hz), Mono be -> vágás marad (%d Hz), mindkét mód IIR",
+              r15off.subsonicHz, r15on.subsonicHz);
+        // Hibás méret (v15-ös fejléc v16-os hosszal) elutasítva
+        ParamData rbad{};
+        CHECK(!loadParamBytes(reinterpret_cast<const char*>(&v), sizeof(v), 15, sizeof(v), rbad),
+              "v15-ös fejléc hibás mérettel elutasítva");
+        // v16: a mód megmarad, a kikapcsolt Mono melletti vágás is (ez már független modul)
+        ParamData v16 = v, r16{};
+        v16.set(kFlagMono, false);
+        v16.monoMode = 1; v16.subsonicMode = 1; v16.subsonicHz = 20;
+        v16.magicCompare = 0;  // az A/B betöltéskor úgyis kikapcsol (a bájtos összevetéshez)
+        // a v16-os fájlban ezek a bájtok nincsenek benne: betöltéskor az alapértékek (30 ms, automatikus, nincs fokozat)
+        v16.liveCapMs = 55; v16.playerEqRank = 14; v16.qualityTier = 3;
+        CHECK(loadParamBytes(reinterpret_cast<const char*>(&v16), kParamSizeV16, 16, static_cast<uint32_t>(kParamSizeV16), r16) &&
+                  r16.monoMode == 1 && r16.subsonicMode == 1 && r16.subsonicHz == 20 && r16.liveCapMs == kLiveCapDefaultMs &&
+                  r16.playerEqRank == 0 && r16.qualityTier == 0 && std::memcmp(&r16, &v16, kParamSizeV16) == 0,
+              "v16 paraméterfájl: FIR módok és a Mono nélküli 20 Hz-es vágás megmarad, a többi bájtra azonos, "
+              "élő korlát %d ms, lejátszó-rang 0, fokozat 0", r16.liveCapMs);
+        // v16-os fejléc v17-es hosszal: elutasítva; v17: a három mező megmarad
+        ParamData r16bad{}, r17{};
+        CHECK(!loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), 16, sizeof(v16), r16bad),
+              "v16-os fejléc hibás (v17-es) mérettel elutasítva");
+        CHECK(loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), 17, sizeof(v16), r17) && r17.liveCapMs == 55 &&
+                  r17.playerEqRank == 14 && r17.qualityTier == 3 && r17.monoMode == 1 && r17.eqMode == v16.eqMode,
+              "v17 paraméterfájl: az élő korlát, a lejátszó-rang, a fokozat és a módok megmaradnak");
+        // A ki nem adott (fejlesztői) v17: a v16 után egyetlen int32 (a „Legjobb minőség” jelző). v16-ként töltődik be,
+        // a jelző bájtja nem lesz élő korlát
+        {
+            std::vector<char> pre(kParamSizeV17Pre, 0);
+            std::memcpy(pre.data(), &v16, kParamSizeV16);
+            const int32_t oldFlag = 1;
+            std::memcpy(pre.data() + kParamSizeV16, &oldFlag, sizeof(oldFlag));
+            ParamData rp{};
+            CHECK(loadParamBytes(pre.data(), pre.size(), 17, static_cast<uint32_t>(pre.size()), rp) &&
+                      rp.liveCapMs == kLiveCapDefaultMs && rp.playerEqRank == 0 && rp.qualityTier == 0 &&
+                      std::memcmp(&rp, &v16, kParamSizeV16) == 0,
+                  "kiadatlan v17 (%zu bájt): v16-ként, élő korlát %d ms", pre.size(), rp.liveCapMs);
+        }
+        // sanitize: liveCapMs 0 (nincs korlát) vagy 10..60; a hibás érték az alap 30, a túl nagy 60.
+        // playerEqRank 0 vagy 12..16; qualityTier 0..3
+        {
+            const int32_t capIn[] = { 0, -5, 3, 10, 30, 60, 500 };
+            const int32_t capOut[] = { 0, 30, 30, 10, 30, 60, 60 };
+            bool capOk = true;
+            for (size_t i = 0; i < 7; ++i) {
+                ParamData q = v16;
+                q.liveCapMs = capIn[i];
+                sanitizeParams(q);
+                if (q.liveCapMs != capOut[i]) { capOk = false; std::printf("    liveCapMs %d -> %d (várt %d)\n", capIn[i], q.liveCapMs, capOut[i]); }
+            }
+            CHECK(capOk, "sanitizeParams: liveCapMs 0 marad, -5/3 -> 30, 10/30/60 marad, 500 -> 60");
+            ParamData r1 = v16, r2 = v16, r3 = v16, r4 = v16;
+            r1.playerEqRank = -2; r2.playerEqRank = 5; r3.playerEqRank = 99; r4.playerEqRank = 14;
+            r1.qualityTier = -1; r2.qualityTier = 7; r4.qualityTier = 2;
+            sanitizeParams(r1); sanitizeParams(r2); sanitizeParams(r3); sanitizeParams(r4);
+            CHECK(r1.playerEqRank == 0 && r2.playerEqRank == 12 && r3.playerEqRank == 16 && r4.playerEqRank == 14 &&
+                      r1.qualityTier == 0 && r2.qualityTier == 3 && r4.qualityTier == 2,
+                  "sanitizeParams: playerEqRank -2 -> 0, 5 -> 12, 99 -> 16, 14 marad; qualityTier -1 -> 0, 7 -> 3");
+        }
+        ParamData s = v16;
+        s.monoMode = 2; s.subsonicMode = -3;
+        sanitizeParams(s);
+        ParamData s2 = v16;
+        s2.monoMode = 99; s2.subsonicMode = 7;
+        sanitizeParams(s2);
+        CHECK(s.monoMode == 1 && s.subsonicMode == 0 && s2.monoMode == 1 && s2.subsonicMode == 1,
+              "sanitizeParams: monoMode 2 (FFT, fenntartva) -> 1, -3 -> 0, 99 -> 1; subsonicMode 7 -> 1");
+    }
     // Tartományon kívüli választó: a megengedett tartományba kerül
     ParamData dx = d;
     dx.magicCharacter = 9; dx.magicContent = -4;
@@ -776,6 +910,55 @@ static std::string wsWaitFor(net::socket_t s, const std::string& needle, int ms)
         if (r == 0) break;
     }
     return "";
+}
+
+/**
+ * Szöveges keretek gyűjtése, amíg minden mintához megjött egy illeszkedő keret (ms-en belül). Eredmény: mintánként az első
+ * illeszkedő keret (üres, ha nem jött). A wsWaitFor-ral ellentétben az egy recv-ben érkező további kereteket sem dobja el,
+ * ezért két, közvetlenül egymás után küldött üzenet (pl. eq_response, majd state) is biztosan megvan.
+ */
+static std::vector<std::string> wsWaitForAll(net::socket_t s, const std::vector<std::string>& needles, int ms) {
+#ifdef _WIN32
+    DWORD tv = 100;
+#else
+    timeval tv{ 0, 100000 };
+#endif
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+    std::vector<std::string> found(needles.size());
+    size_t missing = needles.size();
+    std::string buf;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while (missing > 0 && std::chrono::steady_clock::now() < end) {
+        char tmp[4096];
+        const int r = static_cast<int>(::recv(s, tmp, sizeof(tmp), 0));
+        if (r > 0) buf.append(tmp, static_cast<size_t>(r));
+        while (buf.size() >= 2) {
+            const int op = static_cast<unsigned char>(buf[0]) & 0x0F;
+            size_t len = static_cast<unsigned char>(buf[1]) & 0x7F, off = 2;
+            if (len == 126) {
+                if (buf.size() < 4) break;
+                len = (static_cast<unsigned char>(buf[2]) << 8) | static_cast<unsigned char>(buf[3]);
+                off = 4;
+            } else if (len == 127) {
+                if (buf.size() < 10) break;
+                len = 0;
+                for (int i = 2; i < 10; ++i) len = (len << 8) | static_cast<unsigned char>(buf[i]);
+                off = 10;
+            }
+            if (buf.size() < off + len) break;
+            std::string payload = buf.substr(off, len);
+            buf.erase(0, off + len);
+            if (op != 1) continue;
+            for (size_t i = 0; i < needles.size(); ++i) {
+                if (found[i].empty() && payload.find(needles[i]) != std::string::npos) {
+                    found[i] = payload;
+                    --missing;
+                }
+            }
+        }
+        if (r == 0) break;
+    }
+    return found;
 }
 
 [[maybe_unused]] static std::string orig_wsWaitFor(net::socket_t s, const std::string& needle, int ms) {
@@ -1732,6 +1915,105 @@ static void testMdnsBrowser() {
     bridgeB.stop();
 }
 
+static void testBridgeStreamers() {
+    std::printf("[17b] Híd: discover_streamers / streamers üzenetpár\n");
+
+    // 1. A sorosítás: eszköztől jött szöveg escape-elve és hosszkorláttal
+    {
+        streamer::Device d;
+        d.id = "s1";
+        d.name = std::string("Nappali \"A\" \\ B\n") + std::string(300, 'x');
+        d.manufacturer = "Gy\"";
+        d.model = "M-1";
+        d.addrs = { "192.168.1.5" };
+        streamer::Protocol p;
+        p.kind = "upnp-renderer";
+        p.port = 1400;
+        p.controllable = true;
+        d.protocols = { p };
+        const std::string j = bridge_detail::streamersJson({ d });
+        json::Value v;
+        CHECK(json::parse(j, v), "streamers: érvényes JSON ellenséges névvel is");
+        const json::Value* list = v.get("devices");
+        CHECK(list && list->arr.size() == 1 && !v.get("error"), "streamers: egy eszköz, error nélkül");
+        if (list && list->arr.size() == 1) {
+            const json::Value& x = list->arr[0];
+            const std::string name = x.get("name") ? x.get("name")->stringOr("") : "";
+            CHECK(name.rfind("Nappali \"A\" \\ B ", 0) == 0 && name.size() <= streamer::kMaxTextBytes,
+                  "streamers: a név escape-elve, vezérlőkarakter nélkül, legfeljebb 128 bájt (%zu)", name.size());
+            CHECK(j.find("\"addrs\":[\"192.168.1.5\"],\"protocols\":[{\"kind\":\"upnp-renderer\",\"port\":1400,\"controllable\":true}]") !=
+                      std::string::npos, "streamers: addrs és protocols alakja");
+        }
+    }
+
+    // 2. Valódi socketeken: helyi válasz, hibaág, távoli elutasítás
+    std::atomic<bool> failUdn{false};
+    std::atomic<int> udnCalls{0};
+    std::string savedRemote;
+    std::mutex mu;
+    BridgeCallbacks cb{};
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.saveRemote = [&](const std::string& s) { std::lock_guard<std::mutex> lk(mu); savedRemote = s; return true; };
+    cb.loadRemote = [&] { std::lock_guard<std::mutex> lk(mu); return savedRemote; };
+    cb.selfUpnpUdn = [&]() -> std::string {
+        ++udnCalls;
+        if (failUdn) throw std::runtime_error("proba");
+        return "uuid:00000000-0000-0000-0000-000000000000";
+    };
+    WebSocketBridge bridge(47902);
+    const bool started = bridge.start(cb);
+    CHECK(started, "a híd elindul a 47902-es porton");
+    if (!started) return;
+    net::socket_t s = wsConnectLive(47902, "/");
+    CHECK(s != net::kInvalidSocket, "helyi kliens csatlakozik a 47902-es portra");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+
+    wsSendText(s, "{\"type\":\"discover_streamers\",\"timeoutMs\":1}");   // 1000 ms-ra emelve
+    const std::string res = wsWaitFor(s, "\"type\":\"streamers\"", 12000);
+    json::Value v;
+    CHECK(!res.empty() && json::parse(res, v) && v.get("devices") && v.get("devices")->type == json::Value::Type::Array &&
+              !v.get("error"), "discover_streamers: streamers válasz devices tömbbel, hiba nélkül");
+    CHECK(udnCalls == 1, "a saját vevő UDN-jét a híd lekérte");
+
+    failUdn = true;
+    wsSendText(s, "{\"type\":\"discover_streamers\"}");
+    const std::string bad = wsWaitFor(s, "\"type\":\"streamers\"", 3000);
+    CHECK(bad == "{\"type\":\"streamers\",\"devices\":[],\"error\":\"failed\"}", "hiba esetén is van válasz: failed");
+    failUdn = false;
+
+    wsSendText(s, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":47922}");
+    wsWaitFor(s, "\"enabled\":true", 2000);
+    wsSendText(s, "{\"type\":\"remote_new_code\"}");
+    std::string code;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
+    while (std::chrono::steady_clock::now() < until && code.size() != 6)
+        code = jsonField(wsWaitFor(s, "\"code\":\"", 500), "code");
+    CHECK(code.size() == 6, "párosító kód lekérve");
+    if (code.size() == 6) {
+        net::socket_t r = wsConnectLive(47922, "/?pair=" + code + "&client=aqulify_desktop&name=StreamerGuest");
+        CHECK(r != net::kInvalidSocket, "távoli kliens csatlakozik");
+        if (r != net::kInvalidSocket) {
+            wsWaitFor(r, "\"type\":\"paired\"", 2000);
+            const int before = udnCalls;
+            wsSendText(r, "{\"type\":\"discover_streamers\"}");
+            const std::string rr = wsWaitFor(r, "\"type\":\"streamers\"", 2000);
+            CHECK(rr == "{\"type\":\"streamers\",\"devices\":[],\"error\":\"remote\"}", "távoli kliens: error remote, üres lista");
+            CHECK(udnCalls == before, "távoli kérés nem indít keresést");
+            net::closeSocket(r);
+        }
+    }
+
+    // 3. Leállítás futó keresés közben: nem akad el
+    wsSendText(s, "{\"type\":\"discover_streamers\",\"timeoutMs\":6000}");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto t0 = std::chrono::steady_clock::now();
+    net::closeSocket(s);
+    bridge.stop();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(ms < 9000, "leállítás futó keresés közben: %lld ms", static_cast<long long>(ms));
+}
+
 static void testRemoteRelay() {
     std::printf("[18] Távvezérlés és átjátszó (relay) réteg (RemoteRelayManager)\n");
 
@@ -2391,7 +2673,7 @@ static void testMultiOutStorageImpl() {
             float gainDb = 0.0f;
             float delayMs = 0.0f;
             bool invert = false;
-            ParamData chain = transparentParams();
+            alignas(alignof(ParamData)) unsigned char chain[kParamSizeV15] = {};   // a 2.5.0 / params v15 lánca
         };
         struct OldMultiV1 {
             bool enabled = false;
@@ -2415,9 +2697,23 @@ static void testMultiOutStorageImpl() {
         oldCfg.outputs[1].band = 1;
         oldCfg.outputs[1].delayMs = 2.0f;
         oldCfg.outputs[1].invert = true;
+        {
+            // params v15-ös láncok: az 1. kimeneten kikapcsolt Mono mellett 25 Hz-es vágás (a v15-ig nem hatott),
+            // a 2.-on bekapcsolt Monóval 30 Hz (hatott)
+            ParamData c0 = transparentParams(), c1 = transparentParams();
+            c0.subsonicHz = 25;
+            c1.set(kFlagMono, true);
+            c1.subsonicHz = 30;
+            std::memcpy(oldCfg.outputs[0].chain, &c0, kParamSizeV15);
+            std::memcpy(oldCfg.outputs[1].chain, &c1, kParamSizeV15);
+            for (int k = 2; k < multiout::kMaxOutputs; ++k) {
+                const ParamData t0 = transparentParams();
+                std::memcpy(oldCfg.outputs[k].chain, &t0, kParamSizeV15);
+            }
+        }
 
         const uint32_t hdr[4] = {
-            linux_store::kMultiMagic, 1u, kParamLayoutVersion, static_cast<uint32_t>(sizeof(OldMultiV1))
+            linux_store::kMultiMagic, 1u, 15u, static_cast<uint32_t>(sizeof(OldMultiV1))
         };
         std::vector<char> bytes(sizeof(hdr) + sizeof(OldMultiV1));
         std::memcpy(bytes.data(), hdr, sizeof(hdr));
@@ -2446,7 +2742,122 @@ static void testMultiOutStorageImpl() {
               std::fabs(loaded.crossoverHz[0] - 650.0f) < 1e-4f && loaded.outputs[1].invert &&
               std::fabs(loaded.outputs[1].delayMs - 2.0f) < 1e-4f && gotTgts[0] == "sink_v1",
               "K11: 2.5.0-s (v1) multiout.bin betöltődik, way EQ kikapcsolva, adatok változatlanok");
+        CHECK(okV1 && loaded.outputs[0].chain.subsonicHz == 0 && loaded.outputs[1].chain.subsonicHz == 30 &&
+              loaded.outputs[1].chain.has(kFlagMono) && loaded.outputs[1].chain.monoMode == 0 &&
+              loaded.outputs[1].chain.subsonicMode == 0,
+              "K11: v1 (params v15) átvétel: kikapcsolt Monónál a vágás kikapcsol (%d Hz), bekapcsoltnál marad (%d Hz), IIR mód",
+              loaded.outputs[0].chain.subsonicHz, loaded.outputs[1].chain.subsonicHz);
     }
+
+    // 2b. A params v15-ös v2 fájl (az útonkénti EQ-val) átvétele: a zónák lánca v16-ra, a többi bitre azonos
+    {
+        CfgT cur{};
+        cur.enabled = true;
+        cur.mode = multiout::Mode::Zones;
+        cur.numOutputs = 3;
+        cur.outputs[0].gainDb = -2.0f;
+        cur.outputs[2].delayMs = 7.5f;
+        cur.outputs[0].chain.subsonicHz = 20;                 // kikapcsolt Mono: a v15-ben nem hatott
+        cur.outputs[1].chain.set(kFlagMono, true);
+        cur.outputs[1].chain.subsonicHz = 35;
+        cur.outputs[1].chain.monoAmount = 80.0f;
+        cur.outputs[2].chain.set(kFlagEq, true);
+        cur.outputs[2].chain.preampDb = -3.0f;
+        if constexpr (HasCoreWayCfg<CfgT>) { cur.outputs[1].way.on = true; cur.outputs[1].way.numBands = 2; }
+        linux_store::legacy::MultiConfigV15 o{};
+        o.enabled = cur.enabled; o.mode = cur.mode; o.numOutputs = cur.numOutputs; o.numCrossovers = cur.numCrossovers;
+        o.crossoverHz = cur.crossoverHz; o.slopeDbPerOct = cur.slopeDbPerOct;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k) {
+            auto& v = o.outputs[k];
+            const auto& n = cur.outputs[k];
+            v.enabled = n.enabled; v.band = n.band; v.gainDb = n.gainDb; v.delayMs = n.delayMs; v.invert = n.invert;
+            std::memcpy(v.chain, &n.chain, kParamSizeV15);
+            if constexpr (HasCoreWayCfg<CfgT>) v.way = n.way;
+        }
+        const uint32_t hdr[4] = { linux_store::kMultiMagic, 2u, 15u, static_cast<uint32_t>(sizeof(o)) };
+        std::vector<char> bytes(sizeof(hdr) + sizeof(o));
+        std::memcpy(bytes.data(), hdr, sizeof(hdr));
+        std::memcpy(bytes.data() + sizeof(hdr), &o, sizeof(o));
+        for (int i = 0; i < 3; ++i) {
+            const uint32_t n = 0;
+            bytes.insert(bytes.end(), reinterpret_cast<const char*>(&n), reinterpret_cast<const char*>(&n) + 4);
+        }
+        {
+            std::ofstream f(binPath, std::ios::binary | std::ios::trunc);
+            f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        CfgT loaded{};
+        std::array<std::string, 3> gotTgts{};
+        const bool ok15 = linux_store::loadMultiOut(loaded, gotTgts);
+        bool wayKept = true;
+        if constexpr (HasCoreWayCfg<CfgT>) wayKept = loaded.outputs[1].way.on && loaded.outputs[1].way.numBands == 2;
+        CHECK(ok15 && wayKept && loaded.numOutputs == 3 && std::fabs(loaded.outputs[0].gainDb + 2.0f) < 1e-4f &&
+              std::fabs(loaded.outputs[2].delayMs - 7.5f) < 1e-4f && loaded.outputs[0].chain.subsonicHz == 0 &&
+              loaded.outputs[1].chain.subsonicHz == 35 && loaded.outputs[1].chain.monoAmount == 80.0f &&
+              loaded.outputs[2].chain.has(kFlagEq) && loaded.outputs[2].chain.preampDb == -3.0f,
+              "K11: params v15-ös v2 multiout.bin átvéve (zónák lánca v16-ra, Mono nélküli vágás ki, a többi változatlan)");
+    }
+
+    // 2c. A params v16-os és a kiadatlan v17-es v2 fájl átvétele: a zónák lánca v17-re (élő korlát 30 ms, a régi
+    // „Legjobb minőség” jelző elhagyva), a többi bitre azonos
+    auto legacyV16Like = [&]<class LegacyT>(uint32_t paramVer, size_t chainBytes, const char* label) {
+        CfgT cur{};
+        cur.enabled = true;
+        cur.mode = multiout::Mode::Zones;
+        cur.numOutputs = 2;
+        cur.outputs[1].gainDb = -6.0f;
+        cur.outputs[0].chain.subsonicHz = 20;                 // a v16-ban már Mono nélkül is hat
+        cur.outputs[0].chain.subsonicMode = 1;
+        cur.outputs[1].chain.set(kFlagMono, true);
+        cur.outputs[1].chain.monoMode = 1;
+        cur.outputs[1].chain.monoAmount = 80.0f;
+        cur.outputs[1].chain.liveCapMs = 45;                  // a régi fájlban ez a bájt nincs benne
+        if constexpr (HasCoreWayCfg<CfgT>) { cur.outputs[0].way.on = true; cur.outputs[0].way.numBands = 3; }
+        LegacyT o{};
+        o.enabled = cur.enabled; o.mode = cur.mode; o.numOutputs = cur.numOutputs; o.numCrossovers = cur.numCrossovers;
+        o.crossoverHz = cur.crossoverHz; o.slopeDbPerOct = cur.slopeDbPerOct;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k) {
+            auto& v = o.outputs[k];
+            const auto& n = cur.outputs[k];
+            v.enabled = n.enabled; v.band = n.band; v.gainDb = n.gainDb; v.delayMs = n.delayMs; v.invert = n.invert;
+            std::memcpy(v.chain, &n.chain, kParamSizeV16);
+            if (chainBytes > kParamSizeV16) {   // kiadatlan v17: a „Legjobb minőség” jelző bekapcsolva
+                const int32_t oldFlag = 1;
+                std::memcpy(v.chain + kParamSizeV16, &oldFlag, sizeof(oldFlag));
+            }
+            if constexpr (HasCoreWayCfg<CfgT>) v.way = n.way;
+        }
+        const uint32_t hdr[4] = { linux_store::kMultiMagic, 2u, paramVer, static_cast<uint32_t>(sizeof(o)) };
+        std::vector<char> bytes(sizeof(hdr) + sizeof(o));
+        std::memcpy(bytes.data(), hdr, sizeof(hdr));
+        std::memcpy(bytes.data() + sizeof(hdr), &o, sizeof(o));
+        for (int i = 0; i < 3; ++i) {
+            const uint32_t n = 0;
+            bytes.insert(bytes.end(), reinterpret_cast<const char*>(&n), reinterpret_cast<const char*>(&n) + 4);
+        }
+        {
+            std::ofstream f(binPath, std::ios::binary | std::ios::trunc);
+            f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        CfgT loaded{};
+        std::array<std::string, 3> gotTgts{};
+        const bool ok16 = linux_store::loadMultiOut(loaded, gotTgts);
+        bool wayKept = true;
+        if constexpr (HasCoreWayCfg<CfgT>) wayKept = loaded.outputs[0].way.on && loaded.outputs[0].way.numBands == 3;
+        bool chainsSame = true;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k)
+            chainsSame = chainsSame && std::memcmp(&loaded.outputs[k].chain, &cur.outputs[k].chain, kParamSizeV16) == 0 &&
+                         loaded.outputs[k].chain.liveCapMs == kLiveCapDefaultMs &&
+                         loaded.outputs[k].chain.playerEqRank == 0 && loaded.outputs[k].chain.qualityTier == 0;
+        CHECK(ok16 && wayKept && chainsSame && loaded.numOutputs == 2 && std::fabs(loaded.outputs[1].gainDb + 6.0f) < 1e-4f &&
+                  loaded.outputs[0].chain.subsonicHz == 20 && loaded.outputs[0].chain.subsonicMode == 1 &&
+                  loaded.outputs[1].chain.monoMode == 1,
+              "%s v2 multiout.bin átvéve (zónák lánca v17-re bájtra azonosan, élő korlát 30 ms)", label);
+        (void)chainBytes;
+    };
+    legacyV16Like.template operator()<linux_store::legacy::MultiConfigV16>(16u, kParamSizeV16, "params v16-os");
+    legacyV16Like.template operator()<linux_store::legacy::MultiConfigV17Pre>(
+        static_cast<uint32_t>(kParamLayoutVersion), kParamSizeV17Pre, "a kiadatlan params v17-es");
 
     // 3. 2.0.7-es (v11) fajl visszafele kompatibilis betoltese
     {
@@ -2813,6 +3224,101 @@ static void testVisualSourceDsd() {
           "egyébként: a motor lehallgatópontja");
 }
 
+/** A valódi híd spektrumüzenete: bal -12, jobb -24 dBFS csúcsú szinusz → rms_l/rms_r/peak_l/peak_r a várt értékek. */
+static void testBridgeSpectrumChannels() {
+    std::printf("[1c] A híd spektrumüzenetében a csatornánkénti szint (élő WebSocket)\n");
+    const double aL = std::pow(10.0, -12.0 / 20.0), aR = std::pow(10.0, -24.0 / 20.0);
+    std::atomic<bool> silent{ false };
+    double phase = 0.0;
+    bool give = false;
+    BridgeCallbacks cb;
+    cb.pullAudio = [&](float* lr, size_t maxFrames) -> size_t {
+        give = !give;   // minden második hívás üres: egy körben egy adag
+        if (!give) return 0;
+        const size_t n = std::min<size_t>(maxFrames, 480);
+        for (size_t i = 0; i < n; ++i) {
+            const double s = silent.load() ? 0.0 : std::sin(phase);
+            lr[2 * i] = static_cast<float>(aL * s);
+            lr[2 * i + 1] = static_cast<float>(aR * s);
+            phase += 2.0 * kPi * 1000.0 / 48000.0;
+        }
+        return n;
+    };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [] { return transparentParams(); };
+    cb.setParams = [](const ParamData&) {};
+    cb.loadRemote = [] { return std::string("{\"enabled\":false,\"port\":28933,\"bluetooth\":false,\"devices\":[]}"); };
+    cb.saveRemote = [](const std::string&) { return true; };
+    WebSocketBridge bridge(28932);
+    const bool started = bridge.start(cb);
+    CHECK(started, "a híd elindul (127.0.0.1:28932)");
+    if (!started) return;
+    net::socket_t s = wsConnectLive(28932, "/", nullptr, 3000);
+    CHECK(s != net::kInvalidSocket, "a felület csatlakozik");
+    if (s != net::kInvalidSocket) {
+        // Az utolsó a megadott idő alatt beérkezett spektrumüzenetek közül (a puffer a hívások között megmarad,
+        // így félbevágott keret nem vész el)
+#ifdef _WIN32
+        DWORD tv = 100;
+#else
+        timeval tv{ 0, 100000 };
+#endif
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+        std::string buf;
+        auto lastSpectrum = [&](int ms) {
+            std::string last;
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            while (std::chrono::steady_clock::now() < end) {
+                char tmp[8192];
+                const int r = static_cast<int>(::recv(s, tmp, sizeof(tmp), 0));
+                if (r > 0) buf.append(tmp, static_cast<size_t>(r));
+                while (buf.size() >= 2) {
+                    const int op = static_cast<unsigned char>(buf[0]) & 0x0F;
+                    size_t len = static_cast<unsigned char>(buf[1]) & 0x7F, off = 2;
+                    if (len == 126) {
+                        if (buf.size() < 4) break;
+                        len = (static_cast<unsigned char>(buf[2]) << 8) | static_cast<unsigned char>(buf[3]);
+                        off = 4;
+                    } else if (len == 127) {
+                        if (buf.size() < 10) break;
+                        len = 0;
+                        for (int i = 2; i < 10; ++i) len = (len << 8) | static_cast<unsigned char>(buf[i]);
+                        off = 10;
+                    }
+                    if (buf.size() < off + len) break;
+                    std::string payload = buf.substr(off, len);
+                    buf.erase(0, off + len);
+                    if (op == 1 && payload.find("\"type\":\"spectrum\"") != std::string::npos) last = std::move(payload);
+                }
+                if (r == 0) break;
+            }
+            return last;
+        };
+        auto num = [](const json::Value& v, const char* k) { return v.get(k) ? v.get(k)->numberOr(1e9) : 1e9; };
+        const std::string msg = lastSpectrum(600);
+        json::Value v;
+        const bool ok = !msg.empty() && json::parse(msg, v);
+        CHECK(ok && msg.find("\"levels\":[") != std::string::npos && msg.find("\"phase\":[") != std::string::npos,
+              "spektrumüzenet érkezett, a régi mezők (levels, phase, peak) megvannak");
+        if (ok) {
+            const double rl = num(v, "rms_l"), rr = num(v, "rms_r"), pl = num(v, "peak_l"), pr = num(v, "peak_r"), pk = num(v, "peak");
+            CHECK(std::abs(pl + 12.0) < 0.1 && std::abs(pr + 24.0) < 0.1, "peak_l %.2f (várt -12), peak_r %.2f (várt -24)", pl, pr);
+            CHECK(std::abs(rl + 15.01) < 0.1 && std::abs(rr + 27.01) < 0.1, "rms_l %.2f (várt -15,01), rms_r %.2f (várt -27,01)", rl, rr);
+            CHECK(std::abs(pk + 12.0) < 0.15, "a közös peak (%.1f) változatlanul a nagyobbik csatorna csúcsa", pk);
+        }
+        // Csend (a forrás nullát ad): a mezők az alsó határra esnek, véges számként
+        silent = true;
+        const std::string q = lastSpectrum(600);
+        json::Value qv;
+        const bool qok = !q.empty() && json::parse(q, qv);
+        CHECK(qok && num(qv, "rms_l") == -120.0 && num(qv, "rms_r") == -120.0 && num(qv, "peak_l") == -120.0 &&
+                  num(qv, "peak_r") == -120.0,
+              "digitális csendnél a négy mező -120 dBFS (érvényes JSON-szám)");
+        net::closeSocket(s);
+    }
+    bridge.stop();
+}
+
 static void testBridgeEndlessAudio() {
     std::printf("[25] Mindig adatot adó hangforrás mellett is válaszol a híd, és gyorsan leáll\n");
     // Őrszem: ha a híd beragad, a teszt ne fusson örökké (a beragadt szálat leállítani nem lehet, ezért kilépés)
@@ -2969,6 +3475,523 @@ static void testUpsampleOptionsK17() {
     }
 }
 
+static void testBridgeSetMonoModes() {
+    std::printf("[24b] Híd: set_mono mode / subMode és state.monoBass\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    MonoRuntime rt;
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.monoRuntime = [&](int, const ParamData&) { std::lock_guard<std::mutex> lk(mu); return rt; };
+
+    WebSocketBridge bridge(47903);
+    const bool started = bridge.start(cb);
+    CHECK(started, "set_mono: a híd elindul a 47903-as porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(47903, "/", &first);
+    CHECK(s != net::kInvalidSocket, "set_mono: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    (void)wsWaitFor(s, "\"modules\"", 2000);
+
+    // Az üzenet után egy válaszos kérés: mire a válasz megjön, a set_mono feldolgozása is kész
+    auto setMono = [&](const char* json) {
+        wsSendText(s, json);
+        wsSendText(s, R"({"type":"get_eq_response"})");
+        CHECK(!wsWaitFor(s, "\"eq_response\"", 2000).empty(), "set_mono: a híd válaszol (%s)", json);
+        std::lock_guard<std::mutex> lk(mu);
+        return cur;
+    };
+    ParamData p = setMono(R"({"type":"set_mono","subsonic":20,"amount":100,"freq":100,"mode":1,"subMode":1})");
+    CHECK(p.monoMode == 1 && p.subsonicMode == 1 && p.subsonicHz == 20, "mode / subMode átvéve (%d / %d)", p.monoMode, p.subsonicMode);
+    p = setMono(R"({"type":"set_mono","subsonic":25,"amount":50,"freq":120})");
+    CHECK(p.monoMode == 1 && p.subsonicMode == 1 && p.subsonicHz == 25 && p.monoAmount == 50.0f,
+          "régi kliens (mód nélkül): a mód marad (%d / %d)", p.monoMode, p.subsonicMode);
+    p = setMono(R"({"type":"set_mono","mode":0})");
+    CHECK(p.monoMode == 0 && p.subsonicMode == 1 && p.subsonicHz == 25, "csak mode: a többi mező marad");
+    p = setMono(R"({"type":"set_mono","mode":"x","subMode":"0"})");
+    CHECK(p.monoMode == 0 && p.subsonicMode == 1, "nem szám: a régi érték marad (%d / %d)", p.monoMode, p.subsonicMode);
+    p = setMono(R"({"type":"set_mono","mode":2,"subMode":-3})");
+    CHECK(p.monoMode == 1 && p.subsonicMode == 0, "mode 2 -> 1, subMode -3 -> 0 (%d / %d)", p.monoMode, p.subsonicMode);
+    p = setMono(R"({"type":"set_mono","mode":1e30})");
+    CHECK(p.monoMode == 1, "óriási érték: 1 (%d)", p.monoMode);
+
+    auto state = [&] {
+        std::string msg;
+        net::socket_t c = wsConnectLive(47903, "/", &msg);
+        if (msg.find("\"monoBass\"") == std::string::npos) msg = wsWaitFor(c, "\"monoBass\"", 2000);
+        net::closeSocket(c);
+        const size_t a = msg.find("\"monoBass\":{");
+        return a == std::string::npos ? std::string() : msg.substr(a, msg.find('}', a) - a + 1);
+    };
+    std::string m = state();
+    CHECK(m.find("\"mode\":1") != std::string::npos && m.find("\"subMode\":0") != std::string::npos &&
+          m.find("modeActive") == std::string::npos && m.find("atencyMs") == std::string::npos,
+          "ismeretlen futásidejű állapot: csak a beállított mód (%s)", m.c_str());
+    { std::lock_guard<std::mutex> lk(mu); rt.known = true; rt.modeActive = 1; rt.latencyMs = 77.0; rt.subLatencyMs = 154.5; }
+    m = state();
+    CHECK(m.find("\"modeActive\":1") != std::string::npos && m.find("\"subModeActive\":0") != std::string::npos &&
+          m.find("\"latencyMs\":77.00") != std::string::npos && m.find("\"subLatencyMs\":154.50") != std::string::npos,
+          "futásidejű mezők a state-ben (%s)", m.c_str());
+    net::closeSocket(s);
+    bridge.stop();
+}
+
+/** A state üzenet "quality" objektuma (a beágyazott objektumokkal együtt); üres: nincs benne. */
+static std::string qualityObj(const std::string& msg) {
+    const size_t a = msg.find("\"quality\":{");
+    if (a == std::string::npos) return std::string();
+    const size_t start = a + 10;
+    int depth = 0;
+    for (size_t i = start; i < msg.size(); ++i) {
+        if (msg[i] == '{') ++depth;
+        else if (msg[i] == '}' && --depth == 0) return msg.substr(start, i - start + 1);
+    }
+    return std::string();
+}
+
+static void testBridgeQualityTier() {
+    std::printf("[24c] Híd: set_quality_tier / undo_quality_tier, state.quality („Egyéni”), eq_response az élő módból\n");
+    std::mutex mu;
+    // Kiinduló beállítás: a Kis gépigény mezői, de a felmintavételezés a köztes előbeállításon -> „Egyéni”
+    ParamData cur = transparentParams();
+    cur.set(kFlagEq, true); cur.eqMode = 0;
+    cur.set(kFlagLoudness, true); cur.loudMode = 2;
+    cur.set(kFlagLimiter, true); cur.limOversampling = 0;
+    cur.set(kFlagMono, true); cur.monoMode = 0; cur.monoAmount = 100.0f;
+    cur.subsonicHz = 20; cur.subsonicMode = 0;
+    cur.set(kFlagOutStage, true); cur.ditherMode = 1; cur.ditherBits = 24;
+    cur.set(kFlagInitialized, true);   // a híd minden állításnál beírja (a bájtos összevetéshez)
+    sanitizeParams(cur);
+    const ParamData orig = cur;
+    ParamData zoneCur = transparentParams();
+    int zoneSets = 0, optSets = 0;
+    audioopt::AudioOptions opts;
+    opts.upsampleEngine = 0;
+    opts.upsamplePreset = 1;
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.getZoneParams = [&](int) { std::lock_guard<std::mutex> lk(mu); return zoneCur; };
+    cb.setZoneParams = [&](int, const ParamData& p) { std::lock_guard<std::mutex> lk(mu); zoneCur = p; ++zoneSets; };
+    cb.audioOptionsJson = [&] { std::lock_guard<std::mutex> lk(mu); return "{\"opts\":" + audioopt::toJson(opts) + ",\"caps\":{}}"; };
+    cb.setAudioOptions = [&](const json::Value& v) { std::lock_guard<std::mutex> lk(mu); opts = audioopt::fromJson(v, opts); ++optSets; };
+    cb.liveCap = true;
+
+    WebSocketBridge bridge(47904);
+    const bool started = bridge.start(cb);
+    CHECK(started, "quality: a híd elindul a 47904-es porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(47904, "/", &first);
+    CHECK(s != net::kInvalidSocket, "quality: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s, "\"type\":\"state\"", 2000);
+
+    std::string q = qualityObj(first);
+    CHECK(q.find("\"tier\":\"custom\"") != std::string::npos && q.find("\"undo\":false") != std::string::npos &&
+              q.find("\"liveCapMs\":30") != std::string::npos && q.find("\"overrides\":[]") != std::string::npos &&
+              q.find("\"ownChain\":false") != std::string::npos &&
+              q.find("\"notImplemented\":[\"player_long_filter\",\"player_own_chain\",\"live_source_detection\"]") !=
+                  std::string::npos,
+          "kiinduló állapot: Kis gépigény mezői köztes szűrővel = „Egyéni”, nincs visszaállítás, nincs léptetés (%s)", q.c_str());
+
+    // Legjobb minőség: a mezők a táblázat szerint, a szűrő referencia; az élő út 48 kHz-en IIR-be lépteti az EQ-t,
+    // a mélyvágást, a monót és a Loudnesst, ezért a görbe IIR módból jön (a mentett mód SPM)
+    wsSendText(s, R"({"type":"set_quality_tier","tier":"best"})");
+    auto r = wsWaitForAll(s, { "\"type\":\"audio_opts\"", "\"type\":\"eq_response\"", "\"reason\":\"sync\"" }, 3000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(cur.eqMode == 3 && cur.eqDecramp == 0 && cur.playerEqRank == 16 && cur.subsonicMode == 1 && cur.monoMode == 1 &&
+                  cur.loudMode == 7 && cur.limOversampling == 22 && cur.ditherMode == 2 && cur.qualityTier == 3 &&
+                  opts.upsampleEngine == 0 && opts.upsamplePreset == 4 && optSets == 1,
+              "Legjobb: eq %d, rang %d, sub %d, mono %d, loud %d, lim %d, dither %d, fokozat %d, szűrő %d/%d",
+              cur.eqMode, cur.playerEqRank, cur.subsonicMode, cur.monoMode, cur.loudMode, cur.limOversampling,
+              cur.ditherMode, cur.qualityTier, opts.upsampleEngine, opts.upsamplePreset);
+        CHECK(cur.has(kFlagEq) && cur.has(kFlagLoudness) && cur.has(kFlagMono) && cur.subsonicHz == 20 &&
+                  cur.monoAmount == 100.0f && cur.ditherBits == 24,
+              "Legjobb: a be/ki állapot, a szintek és a bitmélység nem változik");
+    }
+    CHECK(r[0].find("\"upsamplePreset\":4") != std::string::npos, "a küldő audio_opts-ot kap a referencia szűrővel");
+    CHECK(r[1].find("\"mode\":0") != std::string::npos, "eq_response az élő (IIR) módból");
+    q = qualityObj(r[2]);
+    CHECK(q.find("\"tier\":\"best\"") != std::string::npos && q.find("\"undo\":true") != std::string::npos &&
+              q.find("\"overrides\":[\"subsonic\",\"mono\",\"eq\",\"loudness\"]") != std::string::npos,
+          "Legjobb: state.quality tier best, undo, élő léptetés (%s)", q.c_str());
+    {
+        const size_t a = q.find("\"live\":{\"ms\":");
+        const double liveMs = a == std::string::npos ? 999.0 : std::atof(q.c_str() + a + 13);
+        const size_t b = q.find("\"player\":{\"ms\":");
+        const double playerMs = b == std::string::npos ? -1.0 : std::atof(q.c_str() + b + 15);
+        CHECK(liveMs <= 30.0 && std::fabs(playerMs - liveMs) < 1e-9,
+              "élő út %.1f ms <= 30 ms; osztott módban a lejátszó is az élő úton (%.1f ms)", liveMs, playerMs);
+    }
+
+    // Visszaállítás: egy lépés, a régi mezők és a régi szűrő; utána nincs mit visszaállítani
+    wsSendText(s, R"({"type":"undo_quality_tier"})");
+    r = wsWaitForAll(s, { "\"type\":\"audio_opts\"", "\"type\":\"eq_response\"", "\"reason\":\"sync\"" }, 3000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(std::memcmp(&cur, &orig, sizeof(ParamData)) == 0 && opts.upsamplePreset == 1 && optSets == 2,
+              "undo: a mentett beállítás bájtra visszaáll, a szűrő köztes (%d)", opts.upsamplePreset);
+    }
+    q = qualityObj(r[2]);
+    CHECK(q.find("\"tier\":\"custom\"") != std::string::npos && q.find("\"undo\":false") != std::string::npos,
+          "undo után: „Egyéni”, nincs további visszaállítás (%s)", q.c_str());
+    wsSendText(s, R"({"type":"undo_quality_tier"})");
+    r = wsWaitForAll(s, { "\"reason\":\"sync\"" }, 2000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(!r[0].empty() && std::memcmp(&cur, &orig, sizeof(ParamData)) == 0 && optSets == 2,
+              "üres visszaállító hely: állapot jön, semmi nem változik");
+    }
+
+    // Kiegyensúlyozott, majd kézi EQ-módváltás: a fokozat „Egyéni” lesz, és ezt a küldő is megkapja
+    wsSendText(s, R"({"type":"set_quality_tier","tier":"balanced"})");
+    r = wsWaitForAll(s, { "\"type\":\"eq_response\"", "\"reason\":\"sync\"" }, 3000);
+    q = qualityObj(r[1]);
+    CHECK(q.find("\"tier\":\"balanced\"") != std::string::npos, "Kiegyensúlyozott: tier balanced (%s)", q.c_str());
+    wsSendText(s, R"({"type":"set_eq_mode","val":"iir"})");
+    r = wsWaitForAll(s, { "\"type\":\"eq_response\"", "\"reason\":\"sync\"" }, 3000);
+    q = qualityObj(r[1]);
+    CHECK(q.find("\"tier\":\"custom\"") != std::string::npos && q.find("\"undo\":true") != std::string::npos,
+          "kézi EQ-módváltás után „Egyéni”, a visszaállítás megmarad (%s)", q.c_str());
+    wsSendText(s, R"({"type":"undo_quality_tier"})");
+    (void)wsWaitForAll(s, { "\"reason\":\"sync\"" }, 3000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(std::memcmp(&cur, &orig, sizeof(ParamData)) == 0 && opts.upsamplePreset == 1,
+              "visszaállítás a kézi módosítás után is a fokozat előtti állapotra");
+    }
+
+    // Zóna: csak a zóna lánca változik (a hangopciók és a fő lánc nem); a zóna fokozata a ParamData-ból
+    wsSendText(s, R"({"type":"set_quality_tier","tier":"low","zone":2})");
+    r = wsWaitForAll(s, { "\"type\":\"eq_response\"", "\"zone\":2" }, 3000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(zoneSets == 1 && zoneCur.qualityTier == 1 && zoneCur.loudMode == 2 && zoneCur.eqMode == 0 &&
+                  optSets == 2 && std::memcmp(&cur, &orig, sizeof(ParamData)) == 0,
+              "zóna: a zónalánc Kis gépigény (loud %d), a fő lánc és a szűrő nem változik (zónahívás %d)",
+              zoneCur.loudMode, zoneSets);
+    }
+    q = qualityObj(r[1]);
+    CHECK(q.find("\"tier\":\"low\"") != std::string::npos && q.find("\"undo\":true") != std::string::npos,
+          "zóna state.quality: low, saját visszaállító hely (%s)", q.c_str());
+    {
+        // A fő lánc visszaállító helye üres maradt
+        std::string msg;
+        net::socket_t c = wsConnectLive(47904, "/", &msg);
+        if (msg.find("\"type\":\"state\"") == std::string::npos) msg = wsWaitFor(c, "\"type\":\"state\"", 2000);
+        net::closeSocket(c);
+        q = qualityObj(msg);
+        CHECK(q.find("\"undo\":false") != std::string::npos, "a fő lánc visszaállító helye független a zónáétól (%s)", q.c_str());
+    }
+
+    // Hibás fokozat: hiba, semmi nem változik
+    wsSendText(s, R"({"type":"set_quality_tier","tier":"ultra"})");
+    r = wsWaitForAll(s, { "\"error\":\"quality_tier\"" }, 2000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(!r[0].empty() && std::memcmp(&cur, &orig, sizeof(ParamData)) == 0 && optSets == 2,
+              "ismeretlen fokozat: error quality_tier, nincs változás");
+    }
+    net::closeSocket(s);
+    bridge.stop();
+
+    // Élő korlát nélküli platform (Windows, M4): a görbe a mentett módból, a lista jelzi a hiányt
+    BridgeCallbacks cb2;
+    cb2.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb2.sampleRate = [] { return 48000.0; };
+    ParamData best = orig;
+    liveq::applyTier(best, liveq::kTierBest);
+    cb2.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return best; };
+    cb2.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); best = p; };
+    WebSocketBridge bridge2(47905);
+    if (!bridge2.start(cb2)) { CHECK(false, "quality: a második híd elindul a 47905-ös porton"); return; }
+    net::socket_t s2 = wsConnectLive(47905, "/", &first);
+    if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s2, "\"type\":\"state\"", 2000);
+    q = qualityObj(first);
+    CHECK(q.find("\"tier\":\"best\"") != std::string::npos && q.find("\"overrides\":[]") != std::string::npos &&
+              q.find("\"liveCapMs\":0") != std::string::npos && q.find("\"live_cap\"") != std::string::npos,
+          "korlát nélkül: best (hangopciók nélkül a ParamData dönt), nincs léptetés, notImplemented live_cap (%s)", q.c_str());
+    wsSendText(s2, R"({"type":"get_eq_response"})");
+    const std::string eq2 = wsWaitFor(s2, "\"eq_response\"", 2000);
+    CHECK(eq2.find("\"mode\":3") != std::string::npos, "korlát nélkül az eq_response a mentett (SPM) módból");
+    net::closeSocket(s2);
+    bridge2.stop();
+
+    // M2: a lejátszó hosszú szűrője megvan (Linux, macOS: cb.playerLongFilter), kizárólagos módban a lejátszó saját
+    // lánca a 16-os EQ-ranggal fut: a becsült késés ehhez tartozik, és a lista nem jelzi hiányként
+    BridgeCallbacks cb3;
+    cb3.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb3.sampleRate = [] { return 48000.0; };
+    ParamData best3 = orig;
+    liveq::applyTier(best3, liveq::kTierBest);
+    sanitizeParams(best3);
+    audioopt::AudioOptions excl;
+    excl.exclusive = true;
+    excl.upsampleEngine = 0;
+    excl.upsamplePreset = 4;
+    cb3.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return best3; };
+    cb3.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); best3 = p; };
+    cb3.audioOptionsJson = [&] { std::lock_guard<std::mutex> lk(mu); return "{\"opts\":" + audioopt::toJson(excl) + ",\"caps\":{}}"; };
+    cb3.liveCap = true;
+    cb3.playerLongFilter = true;
+    WebSocketBridge bridge3(47908);
+    if (!bridge3.start(cb3)) { CHECK(false, "quality: a harmadik híd elindul a 47908-as porton"); return; }
+    net::socket_t s3 = wsConnectLive(47908, "/", &first);
+    if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s3, "\"type\":\"state\"", 2000);
+    q = qualityObj(first);
+    {
+        const size_t b = q.find("\"player\":{\"ms\":");
+        const double playerMs = b == std::string::npos ? -1.0 : std::atof(q.c_str() + b + 15);
+        const liveq::FirLatency fir = liveq::firLatencyFor(48000);
+        const double want16 = liveq::toMs(liveq::chainLatency(best3, 48000, fir, true), 48000);
+        const double wantAuto = liveq::toMs(liveq::chainLatency(best3, 48000, fir, false), 48000);
+        CHECK(q.find("\"tier\":\"best\"") != std::string::npos && q.find("\"ownChain\":true") != std::string::npos &&
+                  q.find("\"notImplemented\":[\"live_source_detection\"]") != std::string::npos &&
+                  std::fabs(playerMs - want16) < 0.06 && want16 > wantAuto + 500.0,
+              "hosszú szűrővel, kizárólagos módban: a lejátszó becsült késése %.1f ms (16-os rang; automatikus ranggal "
+              "%.1f ms volna), a lista nem jelzi a player_long_filter-t (%s)", playerMs, wantAuto, q.c_str());
+    }
+    net::closeSocket(s3);
+    bridge3.stop();
+}
+
+/** Az élő korlát döntése a hangforrás szerint (live_source.hpp) és a beállítás mentése (AudioOptions). */
+static void testLiveSourceDecision() {
+    std::printf("[24d] Élő korlát a hangforrás szerint: döntés, felülbírálás, hiszterézis, mentés\n");
+    using namespace livesrc;
+    auto src = [](const char* bin, const char* name, bool active) { Source s; s.binary = bin; s.name = name; s.active = active; return s; };
+    const std::map<std::string, int> none;
+
+    // Azonosító: a fájlnév kisbetűvel, útvonal nélkül; ha nincs fájl, a név
+    CHECK(appKey("/usr/lib/Spotify/Spotify") == "spotify" && appKey("  Firefox ") == "firefox" && appKey("") .empty() &&
+              appKey("a\x01\"b") == "ab" && sourceKey(src("", "Music Player Daemon", true)) == "music player daemon" &&
+              sourceKey(src("/opt/tidal-hifi/tidal-hifi", "Chromium", true)) == "tidal-hifi",
+          "appKey / sourceKey");
+    CHECK(appKey(std::string(300, 'x')).size() == kMaxAppKeyLen, "appKey: legfeljebb %zu bájt", kMaxAppKeyLen);
+    // Besorolás: a beépített lista a fájlnévre és a névre is; a böngésző ismeretlen; a felhasználó jelölése nyer
+    CHECK(classify(src("spotify", "Spotify", true), none) == Kind::Music &&
+              classify(src("", "Music Player Daemon", true), none) == Kind::Music &&
+              classify(src("/usr/bin/mpv", "mpv", true), none) == Kind::Video &&
+              classify(src("firefox", "Firefox", true), none) == Kind::Unknown &&
+              classify(src("electron", "Chromium", true), none) == Kind::Unknown,
+          "beépített besorolás: zene, videó, a böngésző ismeretlen");
+    const std::map<std::string, int> ov{ { "firefox", 1 }, { "spotify", 2 } };
+    CHECK(classify(src("firefox", "Firefox", true), ov) == Kind::Music && classify(src("spotify", "Spotify", true), ov) == Kind::Video,
+          "a felhasználó jelölése felülírja a beépített listát (fájlnév szerint)");
+    const std::map<std::string, int> ovName{ { "google chrome", 1 } };
+    CHECK(classify(src("", "Google Chrome", true), ovName) == Kind::Music, "jelölés a név szerint is (ha nincs fájlnév)");
+
+    // Kézi módok és felismerés nélküli platform
+    {
+        Decider d;
+        Decision x = d.update(0, Mode::Long, false, {}, none);
+        CHECK(!x.cap && x.reason == Reason::ManualLong, "Mindig hosszú: nincs korlát, felismerés nélkül is");
+        x = d.update(10, Mode::Short, true, { src("spotify", "Spotify", true) }, none);
+        CHECK(x.cap && x.reason == Reason::ManualShort, "Mindig rövid: korlát zene mellett is");
+        x = d.update(20, Mode::Auto, false, { src("spotify", "Spotify", true) }, none);
+        CHECK(x.cap && x.reason == Reason::NoDetection, "Automatikus felismerés nélkül (Windows, macOS): a biztonságos korlát");
+    }
+    // Automatikus: induláskor korlát; csak zene -> kReleaseMs után old fel; videó azonnal visszakapcsol
+    {
+        Decider d;
+        const std::vector<Source> music{ src("spotify", "Spotify", true), src("", "Music Player Daemon", true) };
+        Decision x = d.update(1000, Mode::Auto, true, {}, none);
+        CHECK(x.cap && x.reason == Reason::Idle, "nincs forrás: a kiinduló (biztonságos) döntés marad");
+        x = d.update(2000, Mode::Auto, true, music, none);
+        CHECK(x.cap && x.reason == Reason::Settling, "csak zene, de még nem telt el az idő: korlát (settling)");
+        x = d.update(2000 + kReleaseMs - 1, Mode::Auto, true, music, none);
+        CHECK(x.cap && x.reason == Reason::Settling, "kReleaseMs - 1 ms: még korlát");
+        x = d.update(2000 + kReleaseMs, Mode::Auto, true, music, none);
+        CHECK(!x.cap && x.reason == Reason::Music, "kReleaseMs tiszta zene után: nincs korlát");
+        // vegyes: zene + videó -> azonnal korlát
+        std::vector<Source> mixed = music;
+        mixed.push_back(src("mpv", "mpv", true));
+        x = d.update(6000, Mode::Auto, true, mixed, none);
+        CHECK(x.cap && x.reason == Reason::Video, "zene és videó egyszerre: azonnal korlát (video)");
+        // a videó szünetel (nem aktív): újra kell a várakozás
+        mixed.back().active = false;
+        x = d.update(6250, Mode::Auto, true, mixed, none);
+        CHECK(x.cap && x.reason == Reason::Settling, "a szüneteltetett forrás nem számít; a feloldás újra vár");
+        // ismeretlen forrás (böngésző) a várakozás alatt: a számláló elölről indul
+        std::vector<Source> withBrowser = music;
+        withBrowser.push_back(src("firefox", "Firefox", true));
+        x = d.update(7000, Mode::Auto, true, withBrowser, none);
+        CHECK(x.cap && x.reason == Reason::Unknown, "ismeretlen forrás: korlát (unknown)");
+        x = d.update(7250, Mode::Auto, true, music, none);
+        x = d.update(7250 + kReleaseMs - 250, Mode::Auto, true, music, none);
+        CHECK(x.cap, "az ismeretlen forrás után a várakozás elölről indult");
+        x = d.update(7250 + kReleaseMs, Mode::Auto, true, music, none);
+        CHECK(!x.cap, "a teljes várakozás után nincs korlát");
+        // a forrás elhallgat: a döntés marad (nincs fölösleges váltás csendben)
+        x = d.update(20000, Mode::Auto, true, {}, none);
+        CHECK(!x.cap && x.reason == Reason::Idle, "csendben a korlát nélküli döntés marad (idle)");
+        // a felhasználó zenének jelöli a böngészőt: korlát nélkül marad (már feloldott állapotból azonnal)
+        const std::map<std::string, int> browserMusic{ { "firefox", 1 } };
+        x = d.update(21000, Mode::Auto, true, withBrowser, browserMusic);
+        CHECK(!x.cap && x.reason == Reason::Music, "zenének jelölt böngésző: nincs korlát");
+        // ugyanez videónak jelölt zenei programmal: korlát
+        const std::map<std::string, int> spotifyVideo{ { "spotify", 2 } };
+        x = d.update(21250, Mode::Auto, true, music, spotifyVideo);
+        CHECK(x.cap && x.reason == Reason::Video, "videónak jelölt zenei program: korlát");
+        // Mindig hosszú -> Automatikus zene mellett: nincs újabb várakozás (nem kapcsol vissza fölöslegesen)
+        x = d.update(22000, Mode::Long, true, music, none);
+        x = d.update(22250, Mode::Auto, true, music, none);
+        CHECK(!x.cap && x.reason == Reason::Music, "Mindig hosszúról Automatikusra zene mellett: marad korlát nélkül");
+    }
+
+    // Mentés: az üzemmód és a felülbírálás a hangopciókkal (JSON oda-vissza; érvénytelen elemek kiszűrve)
+    {
+        json::Value v;
+        CHECK(json::parse(R"({"liveCapMode":"long","liveCapApps":{"Spotify":"music","/usr/bin/MPV":"video","x":"auto","y":"semmi","":"music"}})", v),
+              "JSON");
+        const audioopt::AudioOptions o = audioopt::fromJson(v);
+        CHECK(o.liveCapMode == 2 && o.liveCapApps.size() == 2 && o.liveCapApps.at("spotify") == 1 && o.liveCapApps.at("mpv") == 2,
+              "fromJson: mód long, két érvényes bejegyzés (kulcs normalizálva) (%zu)", o.liveCapApps.size());
+        const std::string js = audioopt::toJson(o);
+        CHECK(js.find("\"liveCapMode\":\"long\"") != std::string::npos &&
+                  js.find("\"liveCapApps\":{\"mpv\":\"video\",\"spotify\":\"music\"}") != std::string::npos,
+              "toJson: %s", js.c_str() + js.find("\"liveCapMode\""));
+        json::Value v2;
+        CHECK(json::parse(js, v2) && audioopt::fromJson(v2) == o, "oda-vissza azonos");
+        json::Value bad;
+        json::parse(R"({"liveCapMode":"ultra"})", bad);
+        CHECK(audioopt::fromJson(bad, o).liveCapMode == 2, "ismeretlen mód: a régi marad");
+        CHECK(audioopt::AudioOptions{}.liveCapMode == 0 && audioopt::AudioOptions{}.liveCapApps.empty(),
+              "alapérték: Automatikus, nincs felülbírálás (régi audio.json is így töltődik)");
+        audioopt::AudioOptions many;
+        for (int i = 0; i < 100; ++i) many.liveCapApps["app" + std::to_string(i)] = 1;
+        audioopt::sanitize(many);
+        CHECK(many.liveCapApps.size() == kMaxApps, "a lista legfeljebb %zu elem", kMaxApps);
+    }
+}
+
+/** A híd: set_live_cap_mode / set_live_cap_app, state.quality.liveCap, a futó modulmódok, szórás a döntés változásakor. */
+static void testBridgeLiveCap() {
+    std::printf("[24e] Híd: set_live_cap_mode / set_live_cap_app, state.quality.liveCap és a futó módok\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    cur.set(kFlagEq, true); cur.eqMode = 3;   // SPM: az élő korlát IIR-be léptetné
+    cur.set(kFlagInitialized, true);
+    sanitizeParams(cur);
+    audioopt::AudioOptions opts;
+    int optSets = 0;
+    bool capOn = true;
+    std::string status = R"({"active":true,"reason":"unknown","detection":true,"sources":[{"app":"firefox","name":"Firefox","kind":"unknown","override":"auto","active":true}]})";
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.audioOptionsJson = [&] { std::lock_guard<std::mutex> lk(mu); return "{\"opts\":" + audioopt::toJson(opts) + ",\"caps\":{}}"; };
+    cb.setAudioOptions = [&](const json::Value& v) { std::lock_guard<std::mutex> lk(mu); opts = audioopt::fromJson(v, opts); ++optSets; };
+    cb.liveCap = true;
+    cb.liveCapActive = [&] { std::lock_guard<std::mutex> lk(mu); return capOn; };
+    cb.liveCapStatus = [&] { std::lock_guard<std::mutex> lk(mu); return status; };
+
+    WebSocketBridge bridge(47906);
+    const bool started = bridge.start(cb);
+    CHECK(started, "liveCap: a híd elindul a 47906-os porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(47906, "/", &first);
+    CHECK(s != net::kInvalidSocket, "liveCap: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s, "\"type\":\"state\"", 2000);
+    std::string q = qualityObj(first);
+    CHECK(q.find("\"liveCap\":{\"mode\":\"auto\",\"active\":true,\"reason\":\"unknown\",\"detection\":true,\"sources\":[{\"app\":\"firefox\"") != std::string::npos &&
+              q.find("\"live\":{\"ms\":") != std::string::npos &&
+              q.find("\"overrides\":[\"eq\"],\"modes\":{\"eq\":0,") != std::string::npos &&
+              q.find("\"ownChain\":false,\"modes\":{\"eq\":0,") != std::string::npos &&
+              q.find("live_source_detection") == std::string::npos,
+          "state.quality.liveCap a platform döntéséből; az élő és a lejátszó futó EQ-módja IIR (%s)", q.c_str());
+
+    // A platform döntése megváltozik (pl. a böngésző leállt, zene szól): mindenki friss state-et kap, a futó mód SPM
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        capOn = false;
+        status = R"({"active":false,"reason":"music","detection":true,"sources":[{"app":"spotify","name":"Spotify","kind":"music","override":"auto","active":true}]})";
+    }
+    std::string m = wsWaitFor(s, "\"reason\":\"music\"", 2500);
+    q = qualityObj(m);
+    CHECK(q.find("\"active\":false,\"reason\":\"music\"") != std::string::npos &&
+              q.find("\"overrides\":[],\"modes\":{\"eq\":3,") != std::string::npos,
+          "a döntés változásakor magától jön state (sync), a futó EQ-mód SPM (%s)", q.c_str());
+    wsSendText(s, R"({"type":"get_eq_response"})");
+    CHECK(wsWaitFor(s, "\"eq_response\"", 2000).find("\"mode\":3") != std::string::npos, "korlát nélkül az eq_response a mentett (SPM) módból");
+
+    // Üzemmód: mentés a hangopciókba, audio_opts és state a küldőnek
+    wsSendText(s, R"({"type":"set_live_cap_mode","mode":"short"})");
+    auto r = wsWaitForAll(s, { "\"type\":\"audio_opts\"", "\"reason\":\"sync\"" }, 3000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(opts.liveCapMode == 1 && optSets == 1, "set_live_cap_mode short: liveCapMode %d", opts.liveCapMode);
+    }
+    CHECK(r[0].find("\"liveCapMode\":\"short\"") != std::string::npos, "audio_opts: liveCapMode short");
+    CHECK(qualityObj(r[1]).find("\"liveCap\":{\"mode\":\"short\"") != std::string::npos, "state.quality.liveCap.mode short");
+
+    // Alkalmazásonkénti felülbírálás: hozzáadás, a kulcs normalizálva; "auto" törli
+    wsSendText(s, R"({"type":"set_live_cap_app","app":"Firefox","kind":"music"})");
+    r = wsWaitForAll(s, { "\"type\":\"audio_opts\"" }, 3000);
+    CHECK(r[0].find("\"liveCapApps\":{\"firefox\":\"music\"}") != std::string::npos, "set_live_cap_app: firefox zene");
+    wsSendText(s, R"({"type":"set_live_cap_app","app":"mpv","kind":"video"})");
+    r = wsWaitForAll(s, { "\"type\":\"audio_opts\"" }, 3000);
+    CHECK(r[0].find("\"liveCapApps\":{\"firefox\":\"music\",\"mpv\":\"video\"}") != std::string::npos, "két bejegyzés");
+    wsSendText(s, R"({"type":"set_live_cap_app","app":"firefox","kind":"auto"})");
+    r = wsWaitForAll(s, { "\"type\":\"audio_opts\"" }, 3000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(opts.liveCapApps.size() == 1 && opts.liveCapApps.count("mpv") && optSets == 4,
+              "kind auto: a bejegyzés törölve (%zu, hívás %d)", opts.liveCapApps.size(), optSets);
+    }
+    // Hibás üzenetek: hiba, nincs változás
+    wsSendText(s, R"({"type":"set_live_cap_mode","mode":"ultra"})");
+    CHECK(!wsWaitFor(s, "\"error\":\"live_cap_mode\"", 2000).empty(), "ismeretlen mód: error live_cap_mode");
+    wsSendText(s, R"({"type":"set_live_cap_app","app":"","kind":"music"})");
+    CHECK(!wsWaitFor(s, "\"error\":\"live_cap_app\"", 2000).empty(), "üres alkalmazás: error live_cap_app");
+    wsSendText(s, R"({"type":"set_live_cap_app","app":"vlc","kind":"semmi"})");
+    CHECK(!wsWaitFor(s, "\"error\":\"live_cap_app\"", 2000).empty(), "ismeretlen besorolás: error live_cap_app");
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(optSets == 4 && opts.liveCapMode == 1, "a hibás üzenetek nem módosítanak");
+    }
+    net::closeSocket(s);
+    bridge.stop();
+
+    // Felismerés nélküli platform (macOS): a híd az üzemmódból dönt; Mindig hosszú -> nincs korlát, a mentett mód fut
+    BridgeCallbacks cb2 = cb;
+    cb2.liveCapActive = nullptr;
+    cb2.liveCapStatus = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        opts.liveCapMode = 0;
+    }
+    WebSocketBridge bridge2(47907);
+    if (!bridge2.start(cb2)) { CHECK(false, "liveCap: a második híd elindul a 47907-es porton"); return; }
+    net::socket_t s2 = wsConnectLive(47907, "/", &first);
+    if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s2, "\"type\":\"state\"", 2000);
+    q = qualityObj(first);
+    CHECK(q.find("\"liveCap\":{\"mode\":\"auto\",\"active\":true,\"reason\":\"no_detection\",\"detection\":false,\"sources\":[]}") !=
+                  std::string::npos && q.find("\"live_source_detection\"") != std::string::npos &&
+              q.find("\"modes\":{\"eq\":0,") != std::string::npos,
+          "felismerés nélkül Automatikusban korlát (no_detection), a hiánylistában live_source_detection (%s)", q.c_str());
+    wsSendText(s2, R"({"type":"set_live_cap_mode","mode":"long"})");
+    r = wsWaitForAll(s2, { "\"type\":\"audio_opts\"", "\"reason\":\"sync\"" }, 3000);
+    q = qualityObj(r[1]);
+    CHECK(q.find("\"liveCap\":{\"mode\":\"long\",\"active\":false,\"reason\":\"manual_long\"") != std::string::npos &&
+              q.find("\"overrides\":[],\"modes\":{\"eq\":3,") != std::string::npos,
+          "Mindig hosszú felismerés nélkül is: nincs korlát, a futó mód SPM (%s)", q.c_str());
+    net::closeSocket(s2);
+    bridge2.stop();
+}
+
 static void testBridgeApplyMeasurementSplit() {
     std::printf("[24] Híd: apply_measurement csatornánkénti split, régi kompatibilitás és egycsatornás másolás (T5–T6)\n");
     std::mutex mu;
@@ -3065,6 +4088,239 @@ static void testBridgeApplyMeasurementSplit() {
     bridge.stop();
 }
 
+/**
+ * BT-EQ A2: eszközönkénti profil és automatikus váltás. A valódi híd a set_auto_profile_config után a kimenetváltást
+ * maga észleli (currentOutputDevice), és a profilt maga tölti be a presets-ből – nyitott felület nélkül is; a beállítás
+ * fájlba kerül, és újraindítás után is él.
+ */
+static void testBridgeAutoProfile() {
+    std::printf("[27] Híd: automatikus profilváltás kimenetenként (BT-EQ A2), felület nélkül, újraindítás után is\n");
+    using autoprofile::OutputDevice;
+
+    // --- Besorolás, profilválasztás, beállítás (tiszta függvények) ---
+    {
+        const OutputDevice bluezByName{ "bluez_output.AA_BB_CC.1", "Fejes", "" };
+        CHECK(autoprofile::categoryOf(bluezByName) == "bluetooth",
+              "bluez_ nyelő (kind nélkül) -> bluetooth (korábban \"speakers\" lett)");
+        CHECK(autoprofile::categoryOf({ "{0.0.0.00000000}.{abc}", "Headphones (Buds)", "bluetooth" }) == "bluetooth",
+              "Windows BT-végpont (kind=bluetooth) -> bluetooth, a \"Headphones\" név ellenére");
+        CHECK(autoprofile::categoryOf({ "{0.0.0.00000000}.{def}", "Headphones (Realtek Audio)", "" }) == "headphones",
+              "Windows: a leírás alapján headphones (az azonosítóban nincs név)");
+        CHECK(autoprofile::categoryOf({ "alsa_output.usb-Topping_D10-00.analog-stereo", "", "usb" }) == "usb_dac",
+              "USB-DAC -> usb_dac");
+        CHECK(autoprofile::categoryOf({ "alsa_output.pci-0000_00_1f.3.analog-stereo", "Built-in Audio", "analog" }) == "speakers",
+              "beépített analóg -> speakers");
+
+        autoprofile::Config cfg;
+        json::Value v;
+        CHECK(json::parse(R"({"enabled":true,"mappings":{"speakers":"S","bluetooth":"B","x":"rossz"},"devices":{"bluez_output.11.1":"D"}})", v), "config JSON");
+        autoprofile::mergeConfig(cfg, v);
+        CHECK(cfg.enabled && cfg.mappings.count("x") == 0 && cfg.mappings["bluetooth"] == "B" && cfg.devices.size() == 1,
+              "mergeConfig: ismert kategóriák és az eszközlista");
+        json::Value old;
+        CHECK(json::parse(R"({"enabled":true,"mappings":{"headphones":"H","speakers":"S2","usb_dac":""}})", old), "régi felület JSON");
+        autoprofile::mergeConfig(cfg, old);
+        CHECK(cfg.mappings["bluetooth"] == "B" && cfg.devices.count("bluez_output.11.1") == 1 && cfg.mappings["speakers"] == "S2",
+              "a régi felület (3 kategória, devices nélkül) nem törli a bluetooth-kategóriát és az eszközlistát");
+        CHECK(autoprofile::chooseProfile(cfg, { "bluez_output.11.1", "", "bluetooth" }).profile == "D",
+              "az eszközre szóló bejegyzés erősebb a kategóriánál");
+        CHECK(autoprofile::chooseProfile(cfg, { "bluez_output.22.1", "", "" }).profile == "B", "más BT-eszköz: bluetooth-kategória");
+        cfg.devices["Buds (Windows-név)"] = "N";
+        CHECK(autoprofile::chooseProfile(cfg, { "{uj-azonosito}", "Buds (Windows-név)", "bluetooth" }).profile == "N",
+              "Windows: új végpont-azonosító, a név (leírás) a tartalék kulcs");
+        const autoprofile::Config back = autoprofile::parseConfig(autoprofile::configJson(cfg));
+        CHECK(back.enabled && back.mappings == cfg.mappings && back.devices == cfg.devices, "configJson -> parseConfig oda-vissza azonos");
+        cfg.enabled = false;
+        CHECK(autoprofile::chooseProfile(cfg, { "bluez_output.11.1", "", "bluetooth" }).profile.empty(), "kikapcsolva nincs váltás");
+        const std::string act = autoprofile::withActive(R"({"version":1,"active":"A","presets":{"Ű \"x\"":{"bands":[]}}})", "Ű \"x\"");
+        json::Value av;
+        CHECK(json::parse(act, av) && av.get("active") && av.get("active")->str == "Ű \"x\"" && av.get("presets")->get("Ű \"x\""),
+              "withActive: az aktív név átírva, a dokumentum érvényes JSON marad (ékezet, idézőjel)");
+    }
+
+    // --- Valódi híd ---
+    const std::string presetsDoc0 = R"({"version":1,"active":"Hangfal","presets":{)"
+        R"("Hangfal":{"kind":"manual","bands":[{"type":1,"mode":0,"slope":0,"freq":100,"gain":-3,"q":1,"width":4}],"preamp":-3,"eqMode":0},)"
+        R"("BT fej":{"kind":"autoeq","bands":[{"type":5,"freq":105,"gain":6.5,"q":0.7},{"type":"peaking","freq":3000,"gain":-2,"q":2}],"preamp":-6.5,"eqMode":"fir"},)"
+        R"("Fejes":{"kind":"manual","eqSplit":true,"bands":[{"type":1,"freq":200,"gain":2,"q":1}],"bandsR":[{"type":1,"freq":250,"gain":-2,"q":1}],"preamp":-2,"eqMode":1,"delayLMs":0.5,"delayRMs":0}}})";
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    std::string presetsDoc = presetsDoc0, apFile;
+    int setParamsCalls = 0;
+    OutputDevice dev{ "alsa_output.pci-0000_00_1f.3.analog-stereo", "Built-in Audio Analog Stereo", "analog" };
+    auto makeCb = [&]() {
+        BridgeCallbacks cb;
+        cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+        cb.sampleRate = [] { return 48000.0; };
+        cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+        cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; ++setParamsCalls; };
+        cb.getPresets = [&] { std::lock_guard<std::mutex> lk(mu); return presetsDoc; };
+        cb.setPresets = [&](const std::string& d) { std::lock_guard<std::mutex> lk(mu); presetsDoc = d; };
+        cb.loadAutoProfile = [&] { std::lock_guard<std::mutex> lk(mu); return apFile; };
+        cb.saveAutoProfile = [&](const std::string& d) { std::lock_guard<std::mutex> lk(mu); apFile = d; return true; };
+        cb.currentOutputDevice = [&] { std::lock_guard<std::mutex> lk(mu); return dev; };
+        cb.setOutputSink = [&](const std::string& s) {
+            std::lock_guard<std::mutex> lk(mu);
+            dev = OutputDevice{ s, "", s.rfind("bluez_", 0) == 0 ? "bluetooth" : "" };
+        };
+        return cb;
+    };
+    auto setDev = [&](const OutputDevice& d) { std::lock_guard<std::mutex> lk(mu); dev = d; };
+    auto snap = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    auto activeName = [&] {
+        std::lock_guard<std::mutex> lk(mu);
+        json::Value v;
+        return json::parse(presetsDoc, v) && v.get("active") ? v.get("active")->stringOr("") : std::string("?");
+    };
+    // Állapotra vár (nem fix ideig): a híd kb. másodpercenként kérdezi a kimenetet
+    auto waitUntil = [&](const std::function<bool()>& pred, int ms) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (std::chrono::steady_clock::now() < end) {
+            if (pred()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        return pred();
+    };
+    const int kPort = 28940;
+    const OutputDevice speaker = dev;
+    const OutputDevice btOther{ "bluez_output.AA_BB_CC.1", "", "" };     // csak a név alapján BT (Linux)
+    const OutputDevice btAssigned{ "bluez_output.11_22_33.1", "Saját fejes", "bluetooth" };
+
+    {
+        WebSocketBridge bridge(kPort);
+        const bool started = bridge.start(makeCb());
+        CHECK(started, "a híd elindul (127.0.0.1:%d)", kPort);
+        if (!started) return;
+        net::socket_t s = wsConnectLive(kPort, "/", nullptr, 3000);
+        CHECK(s != net::kInvalidSocket, "helyi felület csatlakozik");
+        if (s == net::kInvalidSocket) { bridge.stop(); return; }
+        wsSendText(s, R"({"type":"set_auto_profile_config","config":{"enabled":true,"mappings":{"headphones":"","speakers":"Hangfal","usb_dac":"","bluetooth":"BT fej"},"devices":{"bluez_output.11_22_33.1":"Fejes"}}})");
+        const std::string reply = wsWaitFor(s, "\"auto_profile_config\"", 2000);
+        CHECK(reply.find("\"bluetooth\":\"BT fej\"") != std::string::npos && reply.find("\"bluez_output.11_22_33.1\":\"Fejes\"") != std::string::npos,
+              "auto_profile_config válasz: a negyedik kategória és az eszközlista benne van");
+        // A régi felület (3 kategória, devices nélkül) mentése nem törli a többit
+        wsSendText(s, R"({"type":"set_auto_profile_config","config":{"enabled":true,"mappings":{"headphones":"","speakers":"Hangfal","usb_dac":""}}})");
+        const std::string reply2 = wsWaitFor(s, "\"auto_profile_config\"", 2000);
+        CHECK(reply2.find("\"bluetooth\":\"BT fej\"") != std::string::npos && reply2.find("\"Fejes\"") != std::string::npos,
+              "régi felület mentése után is megmarad a bluetooth-kategória és az eszközlista");
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            CHECK(apFile.find("\"bluez_output.11_22_33.1\":\"Fejes\"") != std::string::npos && apFile.find("\"enabled\":true") != std::string::npos,
+                  "a beállítás a fájlba került (saveAutoProfile)");
+        }
+        // A felület bezárul: innentől csak a motor dolgozik
+        net::closeSocket(s);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));   // az első észlelés csak rögzít
+        CHECK(snap().numBands == 0 && activeName() == "Hangfal",
+              "bekapcsolás után az első észlelés (hangfal) nem tölt be profilt");
+
+        setDev(btOther);
+        // A paraméterek és a profil-dokumentum két lépésben frissül: mindkettőre várunk (lassú ütemezés mellett is)
+        CHECK(waitUntil([&] { return snap().numBands == 2 && activeName() == "BT fej"; }, 5000), "felület nélkül: BT-kimenetre váltáskor a motor betölti a \"BT fej\" profilt");
+        {
+            const ParamData p = snap();
+            CHECK(p.bands[0].type == 5 && std::fabs(p.bands[0].freq - 105.0f) < 0.01f && std::fabs(p.bands[0].gainDb - 6.5f) < 0.01f &&
+                      std::fabs(p.bands[0].q - 0.7f) < 0.001f,
+                  "1. sáv: Low shelf 105 Hz +6,5 dB Q 0,7");
+            CHECK(p.bands[1].type == 1 && p.bands[1].mode == 6 && std::fabs(p.bands[1].freq - 3000.0f) < 0.01f,
+                  "2. sáv: régi szöveges \"peaking\" -> Bell, APO DR mód (mint a felület normBand-je)");
+            CHECK(std::fabs(p.preampDb - (-6.5f)) < 0.001f && p.eqMode == 1 && p.has(kFlagEq) && !p.has(kFlagConvolver) && p.eqSplit == 0,
+                  "preamp -6,5 dB, EQ-mód FIR, EQ BE, Konvolver KI");
+            CHECK(activeName() == "BT fej", "a profil-dokumentum aktív neve: \"BT fej\"");
+        }
+
+        setDev(btAssigned);
+        CHECK(waitUntil([&] { return snap().eqSplit == 1 && activeName() == "Fejes"; }, 5000), "a hozzárendelt BT-eszközre váltáskor az eszköz saját profilja jön (\"Fejes\")");
+        {
+            const ParamData p = snap();
+            CHECK(p.numBands == 1 && std::fabs(p.bands[0].freq - 200.0f) < 0.01f && p.numBandsR == 1 && std::fabs(p.bandsR[0].freq - 250.0f) < 0.01f,
+                  "csatornánkénti sávok (200 Hz bal, 250 Hz jobb)");
+            CHECK(std::fabs(p.chDelayMs[0] - 0.5f) < 0.001f && p.has(kFlagOutStage), "a profil késleltetése (0,5 ms) és a kimeneti fokozat BE");
+            CHECK(activeName() == "Fejes", "aktív profil: \"Fejes\"");
+        }
+
+        setDev(speaker);
+        CHECK(waitUntil([&] { return snap().eqSplit == 0 && snap().numBands == 1 && activeName() == "Hangfal"; }, 5000), "vissza a hangfalra: \"Hangfal\" profil");
+        {
+            const ParamData p = snap();
+            CHECK(std::fabs(p.bands[0].freq - 100.0f) < 0.01f && std::fabs(p.preampDb - (-3.0f)) < 0.001f && p.eqMode == 0,
+                  "Hangfal: 100 Hz, preamp -3 dB, IIR");
+        }
+        // Ugyanaz a kimenet: nincs újabb betöltés
+        int callsBefore;
+        { std::lock_guard<std::mutex> lk(mu); callsBefore = setParamsCalls; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+        { std::lock_guard<std::mutex> lk(mu); CHECK(setParamsCalls == callsBefore, "változatlan kimenetnél nincs ismételt betöltés"); }
+        bridge.stop();
+    }
+
+    // --- Újraindítás: a beállítás a fájlból, a felület nélkül is ---
+    {
+        { std::lock_guard<std::mutex> lk(mu); cur = transparentParams(); presetsDoc = presetsDoc0; dev = speaker; }
+        WebSocketBridge bridge(kPort);
+        const bool started = bridge.start(makeCb());
+        CHECK(started, "a híd újraindul");
+        if (!started) return;
+        net::socket_t s = wsConnectLive(kPort, "/", nullptr, 3000);
+        CHECK(s != net::kInvalidSocket, "a felület újra csatlakozik");
+        if (s != net::kInvalidSocket) {
+            wsSendText(s, R"({"type":"get_auto_profile_config"})");
+            const std::string cfgMsg = wsWaitFor(s, "\"auto_profile_config\"", 2000);
+            CHECK(cfgMsg.find("\"enabled\":true") != std::string::npos && cfgMsg.find("\"Fejes\"") != std::string::npos,
+                  "újraindítás után a motor a mentett beállítást adja (be, eszközlista)");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1300));   // az első észlelés rögzít
+            // Nyitott felületnél: előbb az új állapot ("sync", a profilokkal), utána az értesítés
+            setDev(btAssigned);
+            bool sawSync = false, sawSwitched = false, syncFirst = false;
+            // Keretek sorrendben, megtartott pufferrel (egy recv több keretet is hozhat)
+#ifdef _WIN32
+            DWORD tv = 100;
+#else
+            timeval tv{ 0, 100000 };
+#endif
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+            std::string rx;
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(5000);
+            while (!sawSwitched && std::chrono::steady_clock::now() < end) {
+                char tmp[8192];
+                const int r = static_cast<int>(::recv(s, tmp, sizeof(tmp), 0));
+                if (r > 0) rx.append(tmp, static_cast<size_t>(r));
+                while (rx.size() >= 2 && !sawSwitched) {
+                    const int op = static_cast<unsigned char>(rx[0]) & 0x0F;
+                    size_t len = static_cast<unsigned char>(rx[1]) & 0x7F, off = 2;
+                    if (len == 126) {
+                        if (rx.size() < 4) break;
+                        len = (static_cast<unsigned char>(rx[2]) << 8) | static_cast<unsigned char>(rx[3]);
+                        off = 4;
+                    } else if (len == 127) {
+                        if (rx.size() < 10) break;
+                        len = 0;
+                        for (int i = 2; i < 10; ++i) len = (len << 8) | static_cast<unsigned char>(rx[i]);
+                        off = 10;
+                    }
+                    if (rx.size() < off + len) break;
+                    const std::string f = op == 1 ? rx.substr(off, len) : std::string();
+                    rx.erase(0, off + len);
+                    if (f.find("\"reason\":\"sync\"") != std::string::npos && f.find("\"active\":\"Fejes\"") != std::string::npos) sawSync = true;
+                    if (f.find("\"auto_profile_switched\"") != std::string::npos) {
+                        sawSwitched = f.find("\"profile\":\"Fejes\"") != std::string::npos &&
+                                      f.find("\"sink\":\"bluez_output.11_22_33.1\"") != std::string::npos;
+                        syncFirst = sawSync;
+                    }
+                }
+            }
+            CHECK(sawSwitched && syncFirst, "nyitott felületnél: \"sync\" állapot (aktív: Fejes), utána auto_profile_switched");
+            CHECK(snap().eqSplit == 1, "újraindítás után is a motor töltötte be a profilt");
+            // A felület kézi kimenetválasztása (set_output_sink) is váltást indít
+            wsSendText(s, R"({"type":"set_output_sink","val":"bluez_output.99.1"})");
+            CHECK(waitUntil([&] { return snap().numBands == 2 && snap().eqSplit == 0; }, 3000),
+                  "kézi kimenetválasztás (set_output_sink) BT-eszközre: \"BT fej\" profil");
+            net::closeSocket(s);
+        }
+        bridge.stop();
+    }
+}
+
 #ifdef __linux__
 /** A tálca „Kilépés” ablakzárója: csak a pontosan ilyen nevű folyamat kap SIGTERM-et. */
 static void testTerminateOwnProcesses() {
@@ -3103,6 +4359,8 @@ int main() {
     std::printf(" Aqulify magteszt (Windows/Linux közös kód)\n");
     std::printf("========================================================\n");
     testSpectrum();
+    testSpectrumChannelLevels();
+    testBridgeSpectrumChannels();
     testParamFile();
     testSeqlock();
     testTapRing();
@@ -3120,6 +4378,7 @@ int main() {
     testPairCli();
     testBridgeLoudnessStereo();
     testMdnsBrowser();
+    testBridgeStreamers();
     testRemoteRelay();
     testRemoteAdmin();
     testVersionCheck();
@@ -3133,6 +4392,11 @@ int main() {
     testBridgeEndlessAudio();
     testDefaultDeviceFollow();
     testBridgeApplyMeasurementSplit();
+    testBridgeSetMonoModes();
+    testBridgeQualityTier();
+    testLiveSourceDecision();
+    testBridgeLiveCap();
+    testBridgeAutoProfile();
 #ifdef __linux__
     testTerminateOwnProcesses();
 #endif

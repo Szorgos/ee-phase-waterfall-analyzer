@@ -2,6 +2,7 @@ import {
   Activity,
   AudioLines,
   Download,
+  Gauge,
   Headphones,
   Radio,
   Smartphone,
@@ -13,6 +14,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
+import { tierLabel } from "./sound/SoundQualityCard";
 import type { ViewSlots } from "@/types/layout";
 import { buildMeasureViewSlots } from "@/views/measure/MeasureView";
 import { openMeasureView } from "@/views/measure/navigation";
@@ -34,12 +36,13 @@ function Badge({ text, active }: { text: string; active?: boolean }) {
 
 /**
  * Eszközök munkaterület (F-060):
- * 5 kártya a színpadon élő állapotjelvényekkel (inspektor nélkül; a funkciók Base UI Dialogban nyílnak).
+ * 6 kártya a színpadon élő állapotjelvényekkel (inspektor nélkül; a funkciók Base UI Dialogban nyílnak).
  */
 function ToolsStage() {
   const lang = useAppStore((s) => s.lang);
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const activePreset = useDspStore((s) => s.presetsDoc.active);
+  const quality = useDspStore((s) => s.quality);
   const remoteState = useSystemStore((s) => s.remoteState);
   const openModal = useSystemStore((s) => s.openModal);
   const autoProfile = useToolsStore((s) => s.autoProfile);
@@ -240,6 +243,41 @@ function ToolsStage() {
             </button>
           </div>
         </section>
+
+        {/* 6. Hangminőség (M6) – csak ha a motor küldi */}
+        {quality && (
+          <section
+            className="flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-1 p-4"
+            data-testid="tool-card-soundquality"
+          >
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <Gauge size={16} className="text-accent shrink-0" aria-hidden="true" />
+                <Badge
+                  text={tierLabel(quality.tier, t)}
+                  active={quality.tier !== "custom"}
+                />
+              </div>
+              <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
+                {t("sq.title")}
+              </h2>
+              <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("sq.desc")}</p>
+            </div>
+            <div className="grid gap-2 pt-2 border-t border-border">
+              <button
+                type="button"
+                className="aq-btn aq-btn-primary h-[32px] w-full justify-center text-[12px]"
+                disabled={offline}
+                aria-disabled={offline || undefined}
+                onClick={() => openModal("soundQuality")}
+                data-testid="btn-tool-soundquality"
+              >
+                <Gauge size={13} aria-hidden="true" />
+                <span>{t("sq.openBtn")}</span>
+              </button>
+            </div>
+          </section>
+        )}
       </div>
     </div>
   );

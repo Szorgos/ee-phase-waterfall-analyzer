@@ -1,0 +1,208 @@
+import { describe, expect, it } from "vitest";
+import {
+  armAngleForRadius,
+  armTargetAngle,
+  formatClock,
+  grooveRadius,
+  needleAngleDeg,
+  needleResting,
+  progressOf,
+  reelOmega,
+  reelRadii,
+  REEL,
+  stepArm,
+  stepNeedle,
+  stepSpin,
+  stylusPoint,
+  TT,
+  vuFraction,
+  type NeedleState,
+} from "./analogMath";
+
+/** Lépésválasz 0-ról `target`-re adott képkocka-ütemmel; visszaadja a 99 %-os időt (ms) és a túllendülést. */
+function stepResponse(dtS: number, target = 0.708, reducedMotion = false) {
+  let s: NeedleState = { x: 0, v: 0 };
+  let t = 0;
+  let t99: number | null = null;
+  let maxX = 0;
+  while (t < 2) {
+    s = stepNeedle(s, target, dtS, reducedMotion);
+    t += dtS;
+    maxX = Math.max(maxX, s.x);
+    if (t99 === null && s.x >= 0.99 * target) t99 = t * 1000;
+  }
+  return { t99, overshootPct: ((maxX - target) / target) * 100, final: s };
+}
+
+describe("VU-tű: lépésválasz (99 % 280–330 ms között)", () => {
+  it.each([
+    ["1 ms", 0.001],
+    ["60 kocka/s", 1 / 60],
+    ["144 kocka/s", 1 / 144],
+    // 30 kocka/s-nál a mozgás ugyanaz (lásd a képkocka-függetlenségi tesztet), csak a 33 ms-os mintavétel
+    // rácsán látszik később az átlépés, ezért itt nem szerepel.
+  ])("%s ütemnél", (_label, dt) => {
+    const r = stepResponse(dt);
+    expect(r.t99).not.toBeNull();
+    expect(r.t99!).toBeGreaterThanOrEqual(280);
+    expect(r.t99!).toBeLessThanOrEqual(330);
+    // ζ = 0,81: kb. 1,3 % túllendülés, a makettel egyezően
+    expect(r.overshootPct).toBeGreaterThan(0.8);
+    expect(r.overshootPct).toBeLessThan(2);
+    expect(Math.abs(r.final.x - 0.708)).toBeLessThan(1e-4);
+  });
+
+  it("a mozgás nem függ a képkocka-ütemtől (pontos állapotátmenet)", () => {
+    let a: NeedleState = { x: 0, v: 0 };
+    let b: NeedleState = { x: 0, v: 0 };
+    for (let i = 0; i < 12; i++) a = stepNeedle(a, 1, 1 / 60);
+    for (let i = 0; i < 24; i++) b = stepNeedle(b, 1, 1 / 120);
+    expect(Math.abs(a.x - b.x)).toBeLessThan(1e-9);
+    expect(Math.abs(a.v - b.v)).toBeLessThan(1e-9);
+  });
+
+  it("visszaesés csendre: 300 ms után a tű a nyugalmi helyzet közelében van", () => {
+    let s: NeedleState = { x: 0.708, v: 0 };
+    let t = 0;
+    while (t < 0.3) {
+      s = stepNeedle(s, vuFraction(-120), 1 / 60);
+      t += 1 / 60;
+    }
+    expect(s.x).toBeLessThan(0.708 * 0.02);
+    for (let i = 0; i < 120; i++) s = stepNeedle(s, vuFraction(-120), 1 / 60);
+    expect(needleResting(s)).toBe(true);
+  });
+
+  it("kevesebb mozgásnál nincs túllendülés", () => {
+    const r = stepResponse(1 / 60, 0.708, true);
+    expect(r.overshootPct).toBeLessThanOrEqual(0);
+    expect(r.final.v).toBe(0);
+  });
+
+  it("az ütközők: a tű nem megy −0,02 alá és 1,08 fölé", () => {
+    let s: NeedleState = { x: 0, v: 50 };
+    s = stepNeedle(s, 1.06, 0.05);
+    expect(s.x).toBeLessThanOrEqual(1.08);
+    let d: NeedleState = { x: 0.1, v: -50 };
+    d = stepNeedle(d, 0, 0.05);
+    expect(d.x).toBeGreaterThanOrEqual(-0.02);
+  });
+});
+
+describe("VU-skála: 0 VU = −18 dBFS RMS", () => {
+  it("−18 dBFS a skála kb. 71 %-ánál, −15 dBFS (+3 VU) a végén", () => {
+    expect(vuFraction(-18)).toBeCloseTo(0.7079, 3);
+    expect(vuFraction(-15)).toBeCloseTo(1, 6);
+    expect(vuFraction(-38)).toBeCloseTo(0.0708, 3); // −20 VU
+  });
+  it("csend (−120) gyakorlatilag 0, túlvezérlés legfeljebb 1,06", () => {
+    expect(vuFraction(-120)).toBeLessThan(1e-4);
+    expect(vuFraction(0)).toBe(1.06);
+  });
+  it("a tű szöge −42° … +42°", () => {
+    expect(needleAngleDeg(0)).toBe(-42);
+    expect(needleAngleDeg(1)).toBe(42);
+    expect(needleAngleDeg(0.5)).toBe(0);
+  });
+});
+
+describe("szalagtekercs: sugár a pozícióból (területmegmaradás)", () => {
+  it("elején a bal tekercs teli, a jobb üres; a végén fordítva", () => {
+    expect(reelRadii(0)).toEqual({ r1: REEL.RMAX, r2: REEL.R0 });
+    const end = reelRadii(1);
+    expect(end.r1).toBeCloseTo(REEL.R0, 9);
+    expect(end.r2).toBeCloseTo(REEL.RMAX, 9);
+  });
+
+  it.each([0, 0.1, 0.25, 0.5, 0.73, 1])("p = %s: a szalag teljes területe állandó", (p) => {
+    const { r1, r2 } = reelRadii(p);
+    const tapeArea = r1 * r1 - REEL.R0 * REEL.R0 + (r2 * r2 - REEL.R0 * REEL.R0);
+    expect(tapeArea).toBeCloseTo(REEL.RMAX * REEL.RMAX - REEL.R0 * REEL.R0, 6);
+    // a jobb tekercsre átment terület a pozícióval arányos
+    expect((r2 * r2 - REEL.R0 * REEL.R0) / (REEL.RMAX * REEL.RMAX - REEL.R0 * REEL.R0)).toBeCloseTo(p, 9);
+  });
+
+  it("ismert pozíciókra (makett-egység)", () => {
+    expect(reelRadii(0.5).r1).toBeCloseTo(172.33, 2);
+    expect(reelRadii(0.25).r1).toBeCloseTo(199.84, 2);
+    expect(reelRadii(0.25).r2).toBeCloseTo(139.48, 2);
+  });
+
+  it("pozíció nélkül a két tekercs egyforma", () => {
+    const { r1, r2 } = reelRadii(null);
+    expect(r1).toBeCloseTo(r2, 9);
+  });
+
+  it("ω = v / r: üres agyon kb. 3,6 rad/s, teli tekercsen kb. 1,5 rad/s (19 cm/s)", () => {
+    expect(reelOmega(REEL.R0)).toBeCloseTo(3.5625, 3);
+    expect(reelOmega(REEL.RMAX)).toBeCloseTo(1.5268, 3);
+    expect(reelOmega(REEL.RMAX, 0)).toBe(0);
+  });
+});
+
+describe("hangkar: szög ismert pozíciókra", () => {
+  const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!);
+
+  it.each([
+    [0, TT.RSTART],
+    [0.5, (TT.RSTART + TT.REND) / 2],
+    [1, TT.REND],
+  ])("p = %s: a tű a tányér középpontjától a várt sugáron van", (p, r) => {
+    expect(grooveRadius(p)).toBeCloseTo(r, 9);
+    const tip = stylusPoint(armAngleForRadius(grooveRadius(p)));
+    expect(dist(tip, TT.C)).toBeCloseTo(r, 6);
+    expect(dist(tip, TT.P)).toBeCloseTo(TT.L, 6);
+  });
+
+  it("ismert szögek (fok)", () => {
+    // a makett elrendezésében: lemez eleje ~104,8°, közepe ~116,2°, vége ~129,0° (nyugalom: 87°)
+    expect(armAngleForRadius(TT.RSTART)).toBeCloseTo(104.84, 1);
+    expect(armAngleForRadius(TT.RMID)).toBeCloseTo(116.22, 1);
+    expect(armAngleForRadius(TT.REND)).toBeCloseTo(129.01, 1);
+  });
+
+  it("a kar a lemez végéig befelé (növekvő szöggel) halad", () => {
+    let prev = -Infinity;
+    for (let p = 0; p <= 1.0001; p += 0.05) {
+      const a = armAngleForRadius(grooveRadius(p));
+      expect(a).toBeGreaterThan(prev);
+      prev = a;
+    }
+  });
+
+  it("álló gépnél a támaszon, pozíció nélkül a lemez közepén", () => {
+    expect(armTargetAngle("stopped", 0.4)).toBe(TT.REST);
+    expect(armTargetAngle("playing", null)).toBeCloseTo(armAngleForRadius(TT.RMID), 9);
+    expect(armTargetAngle("paused", 1)).toBeCloseTo(armAngleForRadius(TT.REND), 9);
+  });
+
+  it("a kar beállása: kevesebb mozgásnál azonnal", () => {
+    expect(stepArm(87, 120, 1 / 60, true)).toBe(120);
+    const a = stepArm(87, 120, 1 / 60);
+    expect(a).toBeGreaterThan(87);
+    expect(a).toBeLessThan(120);
+  });
+});
+
+describe("forgás és segédfüggvények", () => {
+  it("indulás 0,35 s-os időállandóval; álló célnál pontosan 0", () => {
+    expect(stepSpin(0, 1, 0.35)).toBeCloseTo(1 - Math.exp(-1), 6);
+    let s = 1;
+    for (let i = 0; i < 300; i++) s = stepSpin(s, 0, 1 / 60);
+    expect(s).toBe(0);
+  });
+
+  it("progressOf: hossz nélkül null, különben 0…1", () => {
+    expect(progressOf(10, 0)).toBeNull();
+    expect(progressOf(null, 100)).toBeNull();
+    expect(progressOf(50, 100)).toBe(0.5);
+    expect(progressOf(150, 100)).toBe(1);
+  });
+
+  it("formatClock", () => {
+    expect(formatClock(null)).toBe("–:––");
+    expect(formatClock(5.9)).toBe("0:05");
+    expect(formatClock(125)).toBe("2:05");
+    expect(formatClock(3725)).toBe("1:02:05");
+  });
+});

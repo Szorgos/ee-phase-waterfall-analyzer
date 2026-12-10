@@ -1056,6 +1056,122 @@ int main() {
               "a gép valódi eszközlistája érvényes JSON");
     }
 
+    std::printf("\n[19] Bluetooth-végpont felismerése (isBtEnumeratorName)\n");
+    {
+        // Bluetooth alrendszerek → true
+        CHECK(win::isBtEnumeratorName(L"BTHENUM"),    "BTHENUM → Bluetooth");
+        CHECK(win::isBtEnumeratorName(L"BTHHFENUM"),  "BTHHFENUM → Bluetooth (Hands-Free)");
+        CHECK(win::isBtEnumeratorName(L"BTHLEDEVICE"),"BTHLEDEVICE → Bluetooth (LE Audio)");
+        // Nem-Bluetooth alrendszerek → false
+        CHECK(!win::isBtEnumeratorName(L"HDAUDIO"),   "HDAUDIO → nem Bluetooth");
+        CHECK(!win::isBtEnumeratorName(L"USB"),        "USB → nem Bluetooth");
+        CHECK(!win::isBtEnumeratorName(L"HDMI"),       "HDMI → nem Bluetooth");
+        CHECK(!win::isBtEnumeratorName(L""),           "üres → nem Bluetooth");
+    }
+
+    std::printf("\n[20] outputSinksJson: BT-végpont és \"default\" elem kind-ja\n");
+    {
+        using win::WasapiEndpointInfo;
+        // Áleszközök: egy nem-BT (alapértelmezett) és egy BT (nem alapértelmezett)
+        WasapiEndpointInfo nonBt;
+        nonBt.id = L"{non-bt-id}"; nonBt.idUtf8 = "{non-bt-id}"; nonBt.name = "HDAUDIO Device";
+        nonBt.isDefault = true; nonBt.isBluetooth = false;
+
+        WasapiEndpointInfo bt;
+        bt.id = L"{bt-id}"; bt.idUtf8 = "{bt-id}"; bt.name = "BT Headphones";
+        bt.isDefault = false; bt.isBluetooth = true;
+
+        // --- 1. eset: alapértelmezett kimenet NEM BT ---
+        {
+            const std::vector<WasapiEndpointInfo> devs = {nonBt, bt};
+            std::string cur;
+            const std::string json = win::outputSinksJson(devs, "default", L"", cur);
+            CHECK(cur == "default", "[20] useDefault=true → currentSink=default");
+            // kind mindig "default" (a régi felület és a telefon „Alapértelmezett" felirathoz)
+            CHECK(json.find("\"id\":\"default\",\"name\":\"default\",\"kind\":\"default\"") != std::string::npos,
+                  "[20] default elem kind=default (nem BT esetén)");
+            // devKind: nem-BT alapértelmezettél üres
+            CHECK(json.find("\"devKind\":\"\"") != std::string::npos,
+                  "[20] default elem devKind=üres, ha az alapértelmezett NEM BT");
+            // BT eszköz saját bejegyzése
+            CHECK(json.find("\"kind\":\"bluetooth\"") != std::string::npos,
+                  "[20] BT eszköz saját bejegyzése kind=bluetooth");
+        }
+
+        // --- 2. eset: alapértelmezett kimenet BT ---
+        {
+            WasapiEndpointInfo nonBt2 = nonBt; nonBt2.isDefault = false;
+            WasapiEndpointInfo bt2    = bt;    bt2.isDefault = true;
+            const std::vector<WasapiEndpointInfo> devs = {nonBt2, bt2};
+            std::string cur;
+            const std::string json = win::outputSinksJson(devs, "default", L"", cur);
+            CHECK(cur == "default", "[20] useDefault=true (BT alapértelmezett) → currentSink=default");
+            // kind marad "default", devKind="bluetooth"
+            CHECK(json.find("\"id\":\"default\",\"name\":\"default\",\"kind\":\"default\",\"devKind\":\"bluetooth\"") != std::string::npos,
+                  "[20] default elem kind=default, devKind=bluetooth, ha az alapértelmezett BT");
+        }
+
+        // --- 3. eset: explicit BT-végpont választva ---
+        {
+            const std::vector<WasapiEndpointInfo> devs = {nonBt, bt};
+            std::string cur;
+            const std::string json = win::outputSinksJson(devs, "{bt-id}", L"", cur);
+            CHECK(cur == "{bt-id}", "[20] explicit BT választás → currentSink={bt-id}");
+            CHECK(json.find("\"active\":true") != std::string::npos,
+                  "[20] az explicit BT bejegyzés active=true");
+        }
+    }
+
+    std::printf("\n[21] effectiveOutputDevice: a ténylegesen szóló eszköz az automatikus profilváltáshoz (BT-EQ A2)\n");
+    {
+        using win::WasapiEndpointInfo;
+        WasapiEndpointInfo spk;
+        spk.id = L"{spk-id}"; spk.idUtf8 = "{spk-id}"; spk.name = "Hangszórók (HD Audio)";
+        WasapiEndpointInfo bt;
+        bt.id = L"{bt-id}"; bt.idUtf8 = "{bt-id}"; bt.name = "BT Headphones"; bt.isBluetooth = true;
+        WasapiEndpointInfo cable;
+        cable.id = L"{cable-id}"; cable.idUtf8 = "{cable-id}"; cable.name = "CABLE Input (VB-Audio Virtual Cable)";
+        cable.isVirtual = true;
+
+        // Választott, csatlakoztatott BT-eszköz: az a kulcs, a fajta bluetooth.
+        {
+            const std::vector<WasapiEndpointInfo> devs = {spk, bt};
+            const auto d = win::effectiveOutputDevice(devs, "{bt-id}", L"");
+            CHECK(d.key == "{bt-id}" && d.desc == "BT Headphones" && d.kind == "bluetooth",
+                  "[21] választott BT-végpont → kulcs, név, kind=bluetooth");
+            CHECK(std::string(autoprofile::categoryOf(d)) == "bluetooth", "[21] kategória: bluetooth");
+        }
+        // Alapértelmezett mód: a Windows alapértelmezettje (valódi eszköz).
+        {
+            WasapiEndpointInfo s = spk; s.isDefault = true;
+            const std::vector<WasapiEndpointInfo> devs = {s, bt};
+            const auto d = win::effectiveOutputDevice(devs, "", L"");
+            CHECK(d.key == "{spk-id}" && d.kind.empty(), "[21] alapértelmezett mód → a Windows alapértelmezettje");
+            CHECK(std::string(autoprofile::categoryOf(d)) == "speakers", "[21] kategória: speakers");
+        }
+        // A választott eszköz nincs csatlakoztatva: az alapértelmezettre esik vissza.
+        {
+            WasapiEndpointInfo b = bt; b.isDefault = true;
+            const std::vector<WasapiEndpointInfo> devs = {spk, b};
+            const auto d = win::effectiveOutputDevice(devs, "{eltunt-id}", L"");
+            CHECK(d.key == "{bt-id}", "[21] hiányzó választás → az alapértelmezett (BT) eszköz");
+        }
+        // A híd a kábelre állította az alapértelmezettet: a megjegyzett valódi DAC számít.
+        {
+            WasapiEndpointInfo c = cable; c.isDefault = true;
+            const std::vector<WasapiEndpointInfo> devs = {spk, bt, c};
+            const auto d = win::effectiveOutputDevice(devs, "default", L"{bt-id}");
+            CHECK(d.key == "{bt-id}" && d.kind == "bluetooth", "[21] kábel alapértelmezett → a híd valódi DAC-ja");
+        }
+        // Nincs ismert valódi eszköz: üres kulcs (a profilváltó nem vált).
+        {
+            WasapiEndpointInfo c = cable; c.isDefault = true;
+            const std::vector<WasapiEndpointInfo> devs = {c};
+            const auto d = win::effectiveOutputDevice(devs, "", L"{cable-id}");
+            CHECK(d.key.empty(), "[21] csak virtuális kábel → üres kulcs");
+        }
+    }
+
     std::printf("\n%s (%d hiba, %d rendben)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail, g_ok);
     return g_fail ? 1 : 0;
 }

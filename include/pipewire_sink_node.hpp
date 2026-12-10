@@ -39,10 +39,12 @@
 #include <cstring>
 #include <ctime>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <pthread.h>
 #include <unistd.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -50,6 +52,7 @@
 
 #include "aether_chain.hpp"
 #include "audio_options.hpp"
+#include "live_source.hpp"
 #include "live_upsample.hpp"
 #include "live_upsample_bridge.hpp"
 #include "log_debounce.hpp"
@@ -174,9 +177,13 @@ public:
         int createdQuality = -1;                      // az újramintavételezés minősége a létrehozáskor
     };
 
-    explicit AetherSinkNode(uint32_t initialRate = 48000) {
+    /** lowPower: Raspberry Pi (az élő késési korlát léptetéséhez, AetherChain::setLiveCap). */
+    explicit AetherSinkNode(uint32_t initialRate = 48000, bool lowPower = false) : liveLowPower_(lowPower) {
         outputHeartbeat.setLabel("pw-output: process");
         sampleRate.store(initialRate);
+        // A rendszerhang és a zónák élő úton futnak: a késési korlát (ParamData::liveCapMs) hat rájuk
+        chain.setLiveCap(true, lowPower);
+        multi_.setLiveCap(true, lowPower);
         chain.setSampleRate(initialRate);
         chain.startWorker();
         multi_.setExternalMainChain(&chain);
@@ -533,6 +540,24 @@ public:
     /** Fő eseményhurok (blokkol, amíg quit() nem hívódik). */
     void run() { if (loop) pw_main_loop_run(loop); }
 
+    // ------------------------------------------------------------ élő korlát a hangforrás szerint (M1b)
+
+    /** Az üzemmód és az alkalmazásonkénti felülbírálás (AudioOptions::liveCapMode / liveCapApps); bármely szálról. A
+     *  döntés azonnal, a legutóbb felismert forrásokkal újra lefut. */
+    void setLiveCapPolicy(int mode, std::map<std::string, int> apps) {
+        std::lock_guard<std::mutex> lk(liveSrcMu_);
+        liveMode_ = std::clamp(mode, 0, 2);
+        liveApps_ = std::move(apps);
+        decideLiveCapLocked();
+    }
+    /** Fut-e most az élő korlát (bármely szálról). */
+    bool liveCapActive() const { return liveCapOn_.load(std::memory_order_acquire); }
+    /** A döntés és a felismert források (ws_bridge BridgeCallbacks::liveCapStatus formája; bármely szálról). */
+    std::string liveCapStatusJson() const {
+        std::lock_guard<std::mutex> lk(liveSrcMu_);
+        return liveStatusJson_;
+    }
+
     /** Szálbiztos leállítás-kérés (szignálkezelőből is hívható). */
     void quit() { if (loop) pw_main_loop_quit(loop); }
 
@@ -712,10 +737,20 @@ private:
         struct pw_node* proxy = nullptr;
         struct spa_hook listener{};
         enum pw_node_state state = PW_NODE_STATE_IDLE;
+        std::string appName, binary;   // application.name / application.process.binary (a node teljes tulajdonságaiból)
     };
     std::unordered_map<uint32_t, std::unique_ptr<FeederNode>> feederNodes_;
     struct LinkEnds { uint32_t outNode = 0, inNode = 0; };
     std::unordered_map<uint32_t, LinkEnds> registryLinks_;
+    // Élő korlát a hangforrás szerint (M1b, live_source.hpp): a liveSrcMu_ alatt (fő hurok + a beállító szál)
+    const bool liveLowPower_ = false;
+    mutable std::mutex liveSrcMu_;
+    int liveMode_ = 0;
+    std::map<std::string, int> liveApps_;
+    std::vector<livesrc::Source> liveSources_;
+    livesrc::Decider liveDecider_;
+    std::string liveStatusJson_;
+    std::atomic<bool> liveCapOn_{true};               // induláskor a biztonságos korlát (a konstruktor így állítja)
     std::vector<float> inL_, inR_;
     std::vector<float> capInterleaved_, playInterleaved_;
     std::array<std::vector<float>, kExtraZones> zoneL_, zoneR_;
@@ -735,6 +770,9 @@ private:
     std::atomic<uint32_t> captureDriverClockRate_{0}; // a capture stream (Dummy-Driver) pw_stream_get_time_n órajele
     std::atomic<uint32_t> driverClockRate_{0};        // a playback stream pw_stream_get_time_n órajele
     std::atomic<uint32_t> targetSinkRate_{0};         // a fizikai célszköz (pw_node) valódi SPA_PARAM_Format mintavétele
+    std::atomic<pthread_t> playbackRtThread_{};       // a lejátszó stream feldolgozó szála (csak a naplózáshoz)
+    std::atomic<bool> playbackRtThreadKnown_{false};
+    uint32_t lastPreparedDspRate_ = 0;                // csak a param_changed eseményeket futtató szál
     struct pw_node* targetNodeProxy_ = nullptr;       // csak a fő hurok szála (cél-sink valódi rátájának figyelése)
     struct spa_hook targetNodeListener_{};
     uint32_t targetNodeId_ = 0;                       // csak a fő hurok szála
@@ -858,8 +896,15 @@ private:
             pw_node_events e{};
             e.version = PW_VERSION_NODE_EVENTS;
             e.info = [](void* d, const struct pw_node_info* info) {
-                if (info && (info->change_mask & PW_NODE_CHANGE_MASK_STATE))
-                    static_cast<FeederNode*>(d)->state = info->state;
+                if (!info) return;
+                auto* f = static_cast<FeederNode*>(d);
+                if (info->change_mask & PW_NODE_CHANGE_MASK_STATE) f->state = info->state;
+                // A hangforrás felismeréséhez (élő korlát, live_source.hpp): a regiszter globális tulajdonságai nem
+                // mindig tartalmazzák a program nevét és fájlját, a node teljes tulajdonságai igen
+                if ((info->change_mask & PW_NODE_CHANGE_MASK_PROPS) && info->props) {
+                    if (const char* a = spa_dict_lookup(info->props, PW_KEY_APP_NAME)) f->appName = a;
+                    if (const char* b = spa_dict_lookup(info->props, PW_KEY_APP_PROCESS_BINARY)) f->binary = b;
+                }
             };
             return e;
         }();
@@ -867,6 +912,71 @@ private:
         f->proxy = node;
         pw_node_add_listener(node, &f->listener, &feederEvents, f.get());
         feederNodes_[id] = std::move(f);
+    }
+
+    /**
+     * Élő korlát (M1b): a saját aqulify_sink-re kötött külső hangfolyamok (a program neve és fájlja, szól-e) és a döntés
+     * újraszámolása (fő hurok szála, negyedmásodpercenként: a hiszterézis ideje is ebből telik).
+     */
+    void evaluateLiveSources() {
+        std::vector<livesrc::Source> src;
+        const uint32_t own = ownSinkNodeId_.load(std::memory_order_acquire);
+        if (own != 0) {
+            std::vector<uint32_t> seen;
+            for (const auto& [lid, ends] : registryLinks_) {
+                (void)lid;
+                if (ends.inNode != own || std::find(seen.begin(), seen.end(), ends.outNode) != seen.end()) continue;
+                auto it = feederNodes_.find(ends.outNode);
+                if (it == feederNodes_.end()) continue;   // nem külső hangfolyam (saját lejátszó, ébren tartás)
+                seen.push_back(ends.outNode);
+                livesrc::Source s;
+                s.binary = it->second->binary;
+                s.name = it->second->appName;
+                if (s.name.empty()) {
+                    if (auto r = registryOutputStreams_.find(ends.outNode); r != registryOutputStreams_.end())
+                        s.name = r->second.appName.empty() ? r->second.nodeName : r->second.appName;
+                }
+                s.active = it->second->state == PW_NODE_STATE_RUNNING;
+                src.push_back(std::move(s));
+            }
+        }
+        std::lock_guard<std::mutex> lk(liveSrcMu_);
+        liveSources_ = std::move(src);
+        decideLiveCapLocked();
+    }
+
+    /** A döntés (liveSrcMu_ alatt) és a láncok korlátjának átkapcsolása, ha változott. */
+    void decideLiveCapLocked() {
+        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch()).count();
+        const livesrc::Decision d =
+            liveDecider_.update(now, static_cast<livesrc::Mode>(liveMode_), true, liveSources_, liveApps_);
+        if (d.cap != liveCapOn_.load(std::memory_order_relaxed)) {
+            liveCapOn_.store(d.cap, std::memory_order_release);
+            chain.setLiveCap(d.cap, liveLowPower_);
+            multi_.setLiveCap(d.cap, liveLowPower_);
+            std::cout << "[Hangminőség] Az élő út késési korlátja: " << (d.cap ? "be" : "ki")
+                      << " (" << livesrc::reasonName(d.reason) << ")\n";
+        }
+        std::string s = "{\"active\":";
+        s += d.cap ? "true" : "false";
+        s += ",\"reason\":\"";
+        s += livesrc::reasonName(d.reason);
+        s += "\",\"detection\":true,\"sources\":[";
+        bool first = true;
+        for (const auto& src : liveSources_) {
+            const std::string key = livesrc::sourceKey(src);
+            if (key.empty()) continue;
+            auto ov = liveApps_.find(key);
+            if (!first) s += ',';
+            first = false;
+            s += "{\"app\":\"" + audioopt::jsonStringBody(key) + "\",\"name\":\"" + audioopt::jsonStringBody(src.name) +
+                 "\",\"kind\":\"" + livesrc::kindName(livesrc::classify(src, liveApps_)) + "\",\"override\":\"" +
+                 (ov == liveApps_.end() ? "auto" : livesrc::kindName(static_cast<livesrc::Kind>(ov->second))) +
+                 "\",\"active\":" + (src.active ? "true" : "false") + "}";
+        }
+        s += "]}";
+        liveStatusJson_ = std::move(s);
     }
 
     /** Van-e RUNNING állapotú külső stream a saját aqulify_sink-re kötve (fő hurok szála). */
@@ -1667,6 +1777,26 @@ private:
     }
 
     /**
+     * A DSP-láncok előkészítése egy új feldolgozási mintavételre (param_changed, nem valós idejű szál): az EQ új
+     * FIR-rangú példányát itt foglaljuk le, a feldolgozó visszahívás csak átveszi (setSampleRateRT). A sampleRate
+     * tárolása (release) ez után jöjjön, hogy a feldolgozó szál már a kész példányt lássa.
+     */
+    void prepareDspRate(uint32_t rate) {
+        if (rate == 0) return;
+        const bool ok = chain.prepareSampleRate(rate);
+        multi_.prepareSampleRate(rate);
+        if (rate != lastPreparedDspRate_) {
+            lastPreparedDspRate_ = rate;
+            const char* onRt = "ismeretlen (még nem futott)";
+            if (playbackRtThreadKnown_.load(std::memory_order_acquire))
+                onRt = pthread_equal(pthread_self(), playbackRtThread_.load(std::memory_order_relaxed)) ? "IGEN" : "nem";
+            std::cout << "[PipeWire] DSP előkészítve " << rate << " Hz-re (EQ FIR-rang "
+                      << ee::Equalizer::firRankFor(rate) << (ok ? "" : ", foglalás sikertelen: a régi rang marad")
+                      << "); a feldolgozó szálon: " << onRt << "\n" << std::flush;
+        }
+    }
+
+    /**
      * Ébren tartás: csendes, nem passzív hangfolyam a saját virtuális eszközünkre (nem a link-group tagja, így a
      * WirePlumber rá köti). Amíg szól, a lánc fut, és a hangkártya nem függesztődik fel.
      */
@@ -2038,6 +2168,7 @@ private:
         self->reconcileKeepAlive();
         self->reconcileRateLog();
         self->evaluateSilenceWatchdog();
+        self->evaluateLiveSources();
         if (!self->liveUpsActive_.load(std::memory_order_acquire) &&
             self->playbackStreaming.load(std::memory_order_acquire)) {
             const uint32_t pbR = self->playbackRate_.load(std::memory_order_relaxed);
@@ -2129,7 +2260,8 @@ private:
             } else {
                 const uint32_t pbRate = self->playbackRate_.load(std::memory_order_relaxed);
                 if (pbRate == 0 || info.rate == pbRate) {
-                    self->sampleRate.store(info.rate, std::memory_order_relaxed);
+                    self->prepareDspRate(info.rate);
+                    self->sampleRate.store(info.rate, std::memory_order_release);
                     self->captureMismatchTicks_ = 0;
                 }
             }
@@ -2143,7 +2275,8 @@ private:
         if (spa_format_audio_raw_parse(param, &info) >= 0 && info.rate > 0) {
             self->playbackRate_.store(info.rate, std::memory_order_relaxed);
             self->graphRate.store(info.rate, std::memory_order_relaxed);
-            self->sampleRate.store(info.rate, std::memory_order_relaxed);
+            self->prepareDspRate(info.rate);   // a DSP a playback rátáján fut (felmintavételezéskor is)
+            self->sampleRate.store(info.rate, std::memory_order_release);
             self->reconcileRateLog();
             if (self->liveUpsActive_.load(std::memory_order_acquire)) {
                 self->updateLiveBridgeRateGate();
@@ -2234,6 +2367,10 @@ private:
         struct pw_stream* pb = self->playbackPtr_.load(std::memory_order_acquire);
         if (!pb) return;
         self->outputHeartbeat.beat();
+        if (!self->playbackRtThreadKnown_.load(std::memory_order_relaxed)) {   // csak a naplózáshoz (prepareDspRate)
+            self->playbackRtThread_.store(pthread_self(), std::memory_order_relaxed);
+            self->playbackRtThreadKnown_.store(true, std::memory_order_release);
+        }
         struct timespec t0;
         clock_gettime(CLOCK_MONOTONIC, &t0);
 
@@ -2327,11 +2464,12 @@ private:
             self->graphRate.store(pwt.rate.denom, std::memory_order_relaxed);
             self->driverClockRate_.store(pwt.rate.denom, std::memory_order_relaxed);
         }
-        // Mintavétel-váltás (allowed-rates): ritka esemény, a lánc újrahangolása itt történik
-        const uint32_t sr = self->sampleRate.load(std::memory_order_relaxed);
+        // Mintavétel-váltás (allowed-rates): ritka esemény, a lánc újrahangolása itt történik. Az EQ új rangú
+        // példányát a param_changed már lefoglalta (prepareDspRate), itt csak átvesszük (setSampleRateRT).
+        const uint32_t sr = self->sampleRate.load(std::memory_order_acquire);
         if (sr > 0 && static_cast<uint32_t>(self->chain.sampleRate()) != sr) {
-            self->chain.setSampleRate(sr);
-            self->multi_.setSampleRate(sr);
+            self->chain.setSampleRateRT(sr);
+            self->multi_.setSampleRateRT(sr);
         }
 
         // GUI-ból érkezett új beállítások (nem blokkoló seqlock olvasás)

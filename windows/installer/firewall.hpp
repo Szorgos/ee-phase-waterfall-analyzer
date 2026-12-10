@@ -2,10 +2,15 @@
  * @file firewall.hpp
  * @brief A telefonos távirányító tűzfal-engedélyei (Windows Defender tűzfal, INetFwPolicy2).
  *
- * A telepítő (rendszergazdaként) két bejövő engedélyt vesz fel, csak az Aqulify.exe-re, minden hálózattípusra
+ * A telepítő (rendszergazdaként) három bejövő engedélyt vesz fel, csak az Aqulify.exe-re, minden hálózattípusra
  * (tartományi, magán és nyilvános), de csak a helyi alhálózatról (LocalSubnet), az internet felől nem:
  *  - TCP 47820–47824: a telefon WebSocket-kapcsolata (ws_bridge.hpp: kRemotePortFirst, kRemotePortCount),
- *  - UDP 5353: a gépkeresés (mDNS, mdns_announcer.hpp).
+ *  - UDP 5353: a gépkeresés (mDNS, mdns_announcer.hpp),
+ *  - TCP 47825: a streamer-lejátszás médiakiszolgálója (upnp_media_server.hpp: kMediaPort). A szabály a helyi
+ *    alhálózatra szól; a motor ennél szűkebben, csak a kiválasztott streamer címéről fogad kapcsolatot, csak
+ *    véletlen tokennel ad ki fájlt; csak streamer-lejátszáshoz indul (a motorba kötés a 3. lépés). Csak a
+ *    kiválasztott streamer címére szűkített, változó szabályt rendszergazdai jog nélkül nem lehetne felvenni, ezért
+ *    a szűkítést a motor végzi.
  * A nyilvános profil azért kell, mert a Windows sok otthoni Wi-Fit is nyilvánosnak vesz fel; ilyenkor a csak magán-
  * hálózatra szóló szabállyal a telefon nem érte el a gépet. A távoli porton a motor csak párosított eszközt (token)
  * vagy érvényes, próbálkozásszámban korlátozott párosító kódot fogad el (ws_bridge.hpp:
@@ -32,6 +37,7 @@ const GUID kIidRule = { 0xAF230D27, 0xBABA, 0x4E42, { 0xAC, 0xED, 0xF5, 0x24, 0x
 
 constexpr const wchar_t* kRuleTcp = L"Aqulify Remote (TCP 47820-47824)";
 constexpr const wchar_t* kRuleMdns = L"Aqulify Remote (mDNS, UDP 5353)";
+constexpr const wchar_t* kRuleMedia = L"Aqulify Streamer playback (TCP 47825)";
 constexpr const wchar_t* kGroup = L"Aqulify";
 
 /** BSTR, ami a hatókör végén felszabadul. */
@@ -83,7 +89,7 @@ inline bool addRule(INetFwRules* rules, const wchar_t* name, const std::wstring&
 
 /**
  * A távirányító tűzfal-engedélyeinek felvétele (a korábbi saját szabályok helyére). A hívó szálon a COM-nak
- * inicializálva kell lennie. Visszatérés: mindkét szabály felkerült-e.
+ * inicializálva kell lennie. Visszatérés: mindhárom szabály felkerült-e.
  */
 inline bool addRemoteFirewallRules(const std::wstring& exe) {
     INetFwPolicy2* p = fw_detail::policy();
@@ -93,11 +99,14 @@ inline bool addRemoteFirewallRules(const std::wstring& exe) {
     if (SUCCEEDED(p->get_Rules(&rules)) && rules) {
         fw_detail::removeByName(rules, fw_detail::kRuleTcp);
         fw_detail::removeByName(rules, fw_detail::kRuleMdns);
+        fw_detail::removeByName(rules, fw_detail::kRuleMedia);
         const bool tcp = fw_detail::addRule(rules, fw_detail::kRuleTcp, exe, NET_FW_IP_PROTOCOL_TCP, L"47820-47824",
                                             L"Aqulify: connection of the Aqulify Remote phone app (local subnet only)");
         const bool udp = fw_detail::addRule(rules, fw_detail::kRuleMdns, exe, NET_FW_IP_PROTOCOL_UDP, L"5353",
                                             L"Aqulify: the phone app finds this computer on the local network (mDNS, local subnet only)");
-        ok = tcp && udp;
+        const bool media = fw_detail::addRule(rules, fw_detail::kRuleMedia, exe, NET_FW_IP_PROTOCOL_TCP, L"47825",
+                                              L"Aqulify: the selected network streamer downloads the track (local subnet only)");
+        ok = tcp && udp && media;
         rules->Release();
     }
     p->Release();
@@ -112,6 +121,7 @@ inline void removeRemoteFirewallRules() {
     if (SUCCEEDED(p->get_Rules(&rules)) && rules) {
         fw_detail::removeByName(rules, fw_detail::kRuleTcp);
         fw_detail::removeByName(rules, fw_detail::kRuleMdns);
+        fw_detail::removeByName(rules, fw_detail::kRuleMedia);
         rules->Release();
     }
     p->Release();

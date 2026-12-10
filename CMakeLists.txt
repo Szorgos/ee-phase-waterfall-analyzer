@@ -176,6 +176,47 @@ if(WIN32)
     target_link_libraries(test_upnp PRIVATE ws2_32 iphlpapi)
 endif()
 
+# 9v. Tesztalkalmazás: UPnP-vezérlőpont (streamer-lejátszás 2. fázis, 1. lépés): SOAP-kliens, SCPD, protocolInfo,
+#     LastChange, DIDL-Lite írása, címszabály (SSRF), GENA-feliratkozó; önvezérlés a saját renderer ellen a gép
+#     magáncímén (AQ_CP_REQUIRE_SELF=1: kötelező); élő mód: test_upnp_cp --live <leírás-URL>
+add_executable(test_upnp_cp src/test_upnp_cp.cpp)
+target_link_libraries(test_upnp_cp PRIVATE aq_player ee_dsp_core Threads::Threads)
+target_compile_definitions(test_upnp_cp PRIVATE AQULIFY_VERSION="${PROJECT_VERSION}" AQ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+if(WIN32)
+    target_link_libraries(test_upnp_cp PRIVATE ws2_32 iphlpapi)
+endif()
+
+# 9w. Tesztalkalmazás: streamer-médiakiszolgáló (streamer-lejátszás 2. fázis, 2. lépés): Range, az út bontása, token,
+#     idegen cím, %2e%2e, fejléckorlátok, NOTIFY-végpont, időkorlátok, a gép magáncímén (AQ_CP_REQUIRE_SELF=1: kötelező);
+#     kiszolgáló mód az élő próbához: test_media_server --serve <fájl> (tests/live/media_server_live.py)
+add_executable(test_media_server src/test_media_server.cpp)
+target_include_directories(test_media_server PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(test_media_server PRIVATE Threads::Threads)
+target_compile_definitions(test_media_server PRIVATE AQULIFY_VERSION="${PROJECT_VERSION}" AQ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+if(WIN32)
+    target_link_libraries(test_media_server PRIVATE ws2_32 iphlpapi)
+endif()
+
+# 9t. Tesztalkalmazás: streamer-cél (streamer-lejátszás 2. fázis, 3. lépés, streamer_bridge.hpp): a valódi
+#     StreamerService a valódi lejátszási sorral a saját rendererünket vezérli a gép magáncímén (kiválasztás, sor,
+#     SetNext, átvétel, újracsatlakozás; AQ_CP_REQUIRE_SELF=1: kötelező). A hibamódok: tests/live/streamer_target_live.py
+add_executable(test_streamer_target src/test_streamer_target.cpp)
+target_link_libraries(test_streamer_target PRIVATE aq_player ee_dsp_core Threads::Threads)
+target_compile_definitions(test_streamer_target PRIVATE AQULIFY_VERSION="${PROJECT_VERSION}" AQ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+if(WIN32)
+    target_link_libraries(test_streamer_target PRIVATE ws2_32 iphlpapi)
+endif()
+
+# 9s. Tesztalkalmazás: streamer-felderítés (SSDP-kereső, leíró-XML, mDNS-szolgáltatáslista, LMS, BluOS, összevonás;
+#     élő HTTP-próba loopbacken, és ha van magánhálózati cím, ál-eszközös SSDP- és LMS-felderítés)
+add_executable(test_streamers src/test_streamers.cpp)
+target_include_directories(test_streamers PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(test_streamers PRIVATE Threads::Threads)
+target_compile_definitions(test_streamers PRIVATE AQULIFY_VERSION="${PROJECT_VERSION}")
+if(WIN32)
+    target_link_libraries(test_streamers PRIVATE ws2_32 iphlpapi)
+endif()
+
 # 9. Tesztalkalmazás: a beépített lejátszó (dekóderek, címkék, tekerés, a lejátszás vége)
 add_executable(test_player src/test_player.cpp)
 target_link_libraries(test_player PRIVATE aq_player ee_dsp_core Threads::Threads)   # ee_dsp_core: a híd fejlécei (zenetár-üzenetek)

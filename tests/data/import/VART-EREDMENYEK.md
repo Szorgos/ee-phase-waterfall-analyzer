@@ -26,7 +26,7 @@ Jelölés: „MA” = a `b33ce08` feldolgozó mért viselkedése (Claude, böng�
 | `08-ir/mono-bal.wav` + `mono-jobb.wav` | egyszerre egy | együtt kiválasztva: bal = 0. minta, jobb = 24. minta |
 | `08-ir/harom-csatorna.wav` | elutasítja | elutasítja, érthető üzenettel |
 | `08-ir/serult.wav` | nem olvasható | nem olvasható, érthető üzenettel, összeomlás nélkül |
-| `09-copy.txt` | — | bal ↔ jobb csere, majd PK 100 mindkét csatornán |
+| `09-copy.txt` | — | a `Copy: L=R R=L` sor **megnevezve kimarad** (a csatornacsere nincs megvalósítva az importban; 2026-12-09, tulajdonosi döntés); PK 100 mindkét csatornán |
 | `09-copy-bonyolult.txt` | — | a `Copy:` sor megnevezve kimarad (keverés nem támogatott); a PK 100 betöltődik |
 | `09-egyeb-sorok.txt` | 1 sáv; Device / Stage / Eval megnevezve, az XYZ típus és az értelmezhetetlen sor is | ugyanez |
 | `10-meres.csv` | — | mérésként betöltve (1/24 okt. pontok, fázissal); a csúcs ~45 Hz-en +6 dB |

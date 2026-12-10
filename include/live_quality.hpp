@@ -1,0 +1,260 @@
+#pragma once
+/**
+ * @file live_quality.hpp
+ * @brief Hangminőség-fokozatok (Kis gépigény / Kiegyensúlyozott / Legjobb minőség) és az élő út késési korlátja.
+ *
+ * Terv: _eszkozok/terv-hangminoseg-ablak-2026-12-09.md (2. és 4. fejezet, a tulajdonos 9 döntésével).
+ *
+ * - A fokozat beállításcsomag: a valódi (mentett) mezőket írja át (applyTier), a felület a modulpaneleken ugyanezt
+ *   látja. Ha a mezők eltérnek a táblázattól, a fokozat „Egyéni” (matchTier = kTierNone).
+ * - A mentett beállítás a lejátszó oszlopa. Az élő láncok (rendszerhang, zónák) ebből egy hatásos másolatot futtatnak
+ *   (applyLive): amíg a becsült késés a ParamData::liveCapMs fölött van, a modulmódok lefelé lépnek: EQ -> IIR,
+ *   mélyvágás -> IIR, mono -> IIR, Loudness -> rövidebb mód, végül a limiter túlmintavételezése -> ki.
+ * - A késés becslése a modulok saját képleteiből számol (a decramp és a limiter túlmintavételezőjének késését felülről
+ *   becsli: az LSP Oversampler legfeljebb 62 mintát késleltet). A lánc által jelentett késést nem lépheti túl; ezt a
+ *   test_dsp [9f] ellenőrzi, a keresztkorrelációval mért késéssel együtt.
+ * - Nem része a korlátnak (nem lép le): a konvolver blokkillesztése (a hoszt blokkméretétől függ), a kimeneti fokozat
+ *   csatornakésleltetése (a hangszórók távolságának kiegyenlítése) és a Stereo Tools késleltetése (csatornák közötti).
+ *
+ * Minden függvény valós idejű szálról is hívható (csak mezőírás és számolás, foglalás nélkül), kivéve a
+ * firLatencyFor-t (FIR-kernel tervezése: nem valós idejű).
+ */
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+#include "param_block.hpp"
+#include "audio_options.hpp"
+#include "ee_dsp.hpp"
+#include "mono_bass.hpp"
+
+namespace ee_analyzer::liveq {
+
+/** A fokozatok azonosítója (ParamData::qualityTier és a protokoll "tier" mezője). */
+enum Tier : int32_t { kTierNone = 0, kTierLow = 1, kTierBalanced = 2, kTierBest = 3 };
+
+/** A protokoll neve: "low", "balanced", "best"; ismeretlen / nincs fokozat: "custom" („Egyéni”). */
+inline const char* tierName(int32_t t) {
+    switch (t) {
+        case kTierLow: return "low";
+        case kTierBalanced: return "balanced";
+        case kTierBest: return "best";
+        default: return "custom";
+    }
+}
+
+/**
+ * Egy fokozat mentett (lejátszó oldali) mezői. A szintek, a görbék, a modulok be/ki állapota és a konvolver nem
+ * változnak. A felmintavételezésből csak a szűrő minősége (motor és előbeállítás; a 7. döntés), a szabály és a
+ * célráta nem.
+ */
+struct TierPreset {
+    int32_t eqMode;            // EqMode
+    int32_t eqDecramp;
+    int32_t playerEqRank;      // a lejátszó saját láncának EQ-alaprangja (0 = automatikus; AetherChain::setPlayerEqRank)
+    int32_t subsonicMode;      // 0 IIR, 1 FIR
+    int32_t monoMode;          // 0 IIR, 1 FIR
+    int32_t loudMode;          // 0..7
+    int32_t limOversampling;   // 0..22
+    int32_t ditherMode;        // csak bekapcsolt dither mellett (ditherMode != 0) íródik
+    int upsampleEngine;        // audioopt: 0 libsoxr
+    int upsamplePreset;        // audioopt: 0 lineáris, 1 köztes, 2 minimum, 4 referencia
+};
+
+/**
+ * A táblázat (terv 2.1; mérve: 1. fejezet). A Kis gépigény az élő út korlátja alatt van (15,7 ms), így ott az élő út és
+ * a lejátszó ugyanazt kapja; a másik kettő élő oszlopát az applyLive állítja elő.
+ */
+inline const TierPreset& preset(int32_t tier) {
+    static constexpr TierPreset kLow{ 0, 0, 0, 0, 0, 2, 0, 1, 0, 2 };
+    static constexpr TierPreset kBalanced{ 3, 0, 13, 1, 1, 5, 22, 1, 0, 1 };
+    static constexpr TierPreset kBest{ 3, 0, 16, 1, 1, 7, 22, 2, 0, 4 };
+    return tier == kTierLow ? kLow : tier == kTierBest ? kBest : kBalanced;
+}
+
+/** A fokozat beírása a mentett mezőkbe (1..3; más érték: nem változik semmi). */
+inline void applyTier(ParamData& d, int32_t tier) {
+    if (tier < kTierLow || tier > kTierBest) return;
+    const TierPreset& t = preset(tier);
+    d.eqMode = t.eqMode;
+    d.eqDecramp = t.eqDecramp;
+    d.playerEqRank = t.playerEqRank;
+    d.subsonicMode = t.subsonicMode;
+    d.monoMode = t.monoMode;
+    d.loudMode = t.loudMode;
+    d.limOversampling = t.limOversampling;
+    if (d.ditherMode != 0) d.ditherMode = t.ditherMode;
+    d.qualityTier = tier;
+}
+
+/** A ParamData fokozatmezői egyeznek-e a fokozattal (a kikapcsolt dither nem számít). */
+inline bool matchesParams(const ParamData& d, int32_t tier) {
+    if (tier < kTierLow || tier > kTierBest) return false;
+    const TierPreset& t = preset(tier);
+    return d.eqMode == t.eqMode && d.eqDecramp == t.eqDecramp && d.playerEqRank == t.playerEqRank &&
+           d.subsonicMode == t.subsonicMode && d.monoMode == t.monoMode && d.loudMode == t.loudMode &&
+           d.limOversampling == t.limOversampling && (d.ditherMode == 0 || d.ditherMode == t.ditherMode);
+}
+
+/** Melyik fokozattal egyezik a ParamData (a felmintavételezés nélkül); kTierNone: „Egyéni”. */
+inline int32_t matchTierParams(const ParamData& d) {
+    for (int32_t t = kTierLow; t <= kTierBest; ++t)
+        if (matchesParams(d, t)) return t;
+    return kTierNone;
+}
+
+/** A fokozat felmintavételezési szűrője egyezik-e (motor és előbeállítás). */
+inline bool matchesUpsample(int engine, int upsamplePreset, int32_t tier) {
+    if (tier < kTierLow || tier > kTierBest) return false;
+    return engine == preset(tier).upsampleEngine && upsamplePreset == preset(tier).upsamplePreset;
+}
+
+// ------------------------------------------------------------------ késésbecslés (mintában, a lánc rátáján)
+
+/** A Mono és a Mélyvágás FIR-ágának késleltetése (mono_bass.hpp: félhossz + blokk), mintában; 0: ismeretlen. */
+struct FirLatency {
+    size_t sub[6] = {};   // mono::kSubsonicChoices sorrendjében (10..35 Hz)
+    size_t mix = 0;
+};
+
+/** Nem valós idejű (a FIR-kernelt megtervezi): ugyanaz a számítás, mint a MonoBass::setSampleRate-é. */
+inline FirLatency firLatencyFor(uint32_t sr) {
+    FirLatency f;
+    if (sr == 0) return f;
+    const double s = static_cast<double>(sr);
+    const size_t block = mono::firBlock(s);
+    f.mix = mono::firHalfLength(mono::kFirMonoDesignHz, s) + block;
+    for (size_t i = 0; i < 6; ++i) f.sub[i] = mono::firHalfLength(mono::kSubsonicChoices[i], s) + block;
+    return f;
+}
+
+/** Az LSP Oversampler legnagyobb késleltetése (Lanczos 24 bit, lsp-dsp-units Oversampler::latency). */
+constexpr size_t kOversamplerMaxLatency = 62;
+
+/** A Loudness késleltetése: 1 << rang, a rang a mód 48 kHz-es mérete a rátához igazítva, 8..16 (ee_dsp_loudness.cpp). */
+inline size_t loudnessLatency(int32_t mode, uint32_t sr) {
+    if (mode <= 0 || sr == 0) return 0;
+    static constexpr int kRank[8] = { 0, 8, 9, 10, 11, 12, 13, 14 };
+    const int shift = static_cast<int>(std::lround(std::log2(static_cast<double>(sr) / 48000.0)));
+    const int r = std::clamp(kRank[std::min(mode, 7)] + shift, 8, 16);
+    return size_t{1} << r;
+}
+
+/**
+ * Az EQ késleltetése: IIR-ben csak a decramp túlmintavételezője; FIR/FFT-ben 1,5·N, SPM-ben N (N = 2^rang).
+ * A decramp (túlmintavételezés) csak IIR és FIR módban fut (ee_dsp_lsp.cpp calc_oversampler_mode): FIR-ben a kernel
+ * késése a szorzóval osztva, plusz a túlmintavételező (felső becslés); FFT / SPM módban nincs decramp.
+ * playerRank: a lejátszó saját lánca (a rang a ParamData::playerEqRank szerint, Equalizer::rankFor); különben az élő
+ * láncok automatikus rangja (Equalizer::firRankFor).
+ */
+inline size_t eqLatency(const ParamData& d, uint32_t sr, bool playerRank = false) {
+    if (!d.has(kFlagEq) || sr == 0) return 0;
+    const bool iir = d.eqMode == static_cast<int32_t>(EqMode::Iir);
+    const bool fir = d.eqMode == static_cast<int32_t>(EqMode::Fir);
+    const uint32_t dec = iir || fir ? std::max<uint32_t>(1, ee::Equalizer::decrampFactor(d.eqDecramp, sr)) : 1u;
+    const size_t ovs = dec > 1 ? kOversamplerMaxLatency : 0;
+    if (iir) return ovs;
+    const size_t n = size_t{1} << (playerRank ? ee::Equalizer::rankFor(sr, d.playerEqRank) : ee::Equalizer::firRankFor(sr));
+    const size_t base = d.eqMode == static_cast<int32_t>(EqMode::Spm) ? n : n + n / 2;
+    return base / dec + ovs;
+}
+
+/** A limiter késleltetése: előretekintés + kétszer a túlmintavételező (felső becslés, ee_dsp_lsp.cpp Limiter::update). */
+inline size_t limiterLatency(const ParamData& d, uint32_t sr) {
+    if (!d.has(kFlagLimiter) || sr == 0) return 0;
+    const size_t look = static_cast<size_t>(std::ceil(static_cast<double>(d.limLookaheadMs) * sr / 1000.0));
+    return look + (d.limOversampling > 0 ? 2 * kOversamplerMaxLatency : 0) + 2;
+}
+
+/** A mélyvágás FIR-késleltetése (IIR-ben és kikapcsolva 0). */
+inline size_t subsonicLatency(const ParamData& d, const FirLatency& fir) {
+    if (d.subsonicHz <= 0 || d.subsonicMode == 0) return 0;
+    for (size_t i = 0; i < 6; ++i)
+        if (mono::kSubsonicChoices[i] == d.subsonicHz) return fir.sub[i];
+    return 0;
+}
+
+/** A mono-keverés FIR-késleltetése (IIR-ben és kikapcsolva 0). */
+inline size_t monoLatency(const ParamData& d, const FirLatency& fir) {
+    return d.has(kFlagMono) && d.monoMode != 0 ? fir.mix : 0;
+}
+
+/**
+ * A korlát alá tartozó modulok becsült összes késleltetése, mintában (384 kHz fölött a lánc átenged: 0). playerRank: a
+ * lejátszó saját lánca (az EQ hosszú szűrője, lásd eqLatency).
+ */
+inline size_t chainLatency(const ParamData& d, uint32_t sr, const FirLatency& fir, bool playerRank = false) {
+    if (sr == 0 || sr > audioopt::kMaxDspRate) return 0;
+    return eqLatency(d, sr, playerRank) + loudnessLatency(d.has(kFlagLoudness) ? d.loudMode : 0, sr) + subsonicLatency(d, fir) +
+           monoLatency(d, fir) + limiterLatency(d, sr);
+}
+
+inline double toMs(size_t samples, uint32_t sr) { return sr ? 1000.0 * static_cast<double>(samples) / sr : 0.0; }
+
+// ------------------------------------------------------------------ az élő út korlátja
+
+/** Melyik modul módját léptette le az élő út (a felület „élő úton: …” jelzéséhez). */
+enum Override : uint32_t {
+    kOvSubsonic = 1u << 0, kOvMono = 1u << 1, kOvEq = 1u << 2, kOvLoud = 1u << 3, kOvLimiter = 1u << 4,
+};
+
+/** A felülírások protokollneve, ebben a sorrendben. */
+struct OverrideName { uint32_t bit; const char* name; };
+inline constexpr OverrideName kOverrideNames[] = {
+    { kOvSubsonic, "subsonic" }, { kOvMono, "mono" }, { kOvEq, "eq" }, { kOvLoud, "loudness" }, { kOvLimiter, "limiter" },
+};
+
+/**
+ * Az élő út hatásos beállítása helyben. Ha a becsült késés (chainLatency) a d.liveCapMs fölött van, sorban lefelé lép:
+ * 1. EQ -> IIR; 2. mélyvágás -> IIR; 3. mono -> IIR; 4. Loudness -> a Legjobb fokozatban IIR (176,4 kHz alatt, nem
+ * Raspberry Pi-n; a 8. döntés), különben a 4-es, a 2-es, végül a 0-s (IIR) mód közül az első, amelyik a korlát alá
+ * visz (a 3-as nem pontosabb a 2-esnél, az 1-es pontatlanabb, terv 1.2); 5. a limiter túlmintavételezése -> ki.
+ * Minden lépés után újraszámol, és megáll, amint a korlát alá ért. liveCapMs = 0: nincs korlát, d érintetlen.
+ * lowPower: Raspberry Pi (a Legjobb fokozat élő Loudness-e ott a 2-es mód). A szintek, a görbék, a be/ki állapot és a
+ * hangerő nem változnak. @return a lefelé léptetett modulok (Override bitjei).
+ */
+inline uint32_t applyLive(ParamData& d, uint32_t sr, bool lowPower, const FirLatency& fir) {
+    if (d.liveCapMs <= 0 || sr == 0 || sr > audioopt::kMaxDspRate) return 0;
+    const size_t cap = static_cast<size_t>(static_cast<double>(d.liveCapMs) * sr / 1000.0);
+    auto over = [&] { return chainLatency(d, sr, fir) > cap; };
+    if (!over()) return 0;
+    const bool bestTier = matchTierParams(d) == kTierBest;
+    uint32_t ov = 0;
+    if (d.has(kFlagEq) && d.eqMode != static_cast<int32_t>(EqMode::Iir)) {
+        d.eqMode = static_cast<int32_t>(EqMode::Iir);
+        ov |= kOvEq;
+        if (!over()) return ov;
+    }
+    if (d.subsonicHz > 0 && d.subsonicMode != 0) {
+        d.subsonicMode = 0;
+        ov |= kOvSubsonic;
+        if (!over()) return ov;
+    }
+    if (d.has(kFlagMono) && d.monoMode != 0) {
+        d.monoMode = 0;
+        ov |= kOvMono;
+        if (!over()) return ov;
+    }
+    if (d.has(kFlagLoudness) && d.loudMode != 0) {
+        ov |= kOvLoud;
+        if (bestTier && sr < 176400 && !lowPower) {
+            d.loudMode = 0;
+        } else {
+            static constexpr int32_t kSteps[] = { 4, 2, 0 };
+            for (const int32_t m : kSteps) {
+                if (m != 0 && m >= d.loudMode) continue;
+                d.loudMode = m;
+                if (!over()) break;
+            }
+        }
+        if (!over()) return ov;
+    }
+    if (d.has(kFlagLimiter) && d.limOversampling != 0) {
+        d.limOversampling = 0;
+        ov |= kOvLimiter;
+    }
+    return ov;
+}
+
+} // namespace ee_analyzer::liveq

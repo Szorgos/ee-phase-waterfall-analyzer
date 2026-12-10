@@ -3682,6 +3682,15 @@ var qrcode = function() {
   .ao-row { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:6px 0; font-size:0.82rem; color:var(--aq-text); }
   .ao-row { flex-wrap:wrap; row-gap:4px; }
   .ao-row[hidden], .ao-hint[hidden] { display:none !important; }
+  .streamers-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; }
+  .streamers-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+  .streamers-list[hidden] { display:none; }
+  .streamers-list li { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border:1px solid var(--border-subtle, rgba(128,128,128,0.2)); border-radius:6px; }
+  .streamers-info { flex:1 1 190px; min-width:0; font-size:0.75rem; color:var(--aq-text-3); overflow-wrap:anywhere; }
+  .streamers-name { font-size:0.85rem; font-weight:600; color:var(--aq-text); }
+  .streamers-addr { font-family:monospace; }
+  .streamers-labels { display:flex; flex-wrap:wrap; gap:4px; }
+  .streamers-labels span { font-size:0.72rem; color:var(--aq-text-3); padding:1px 6px; border:1px solid var(--border-subtle, rgba(128,128,128,0.2)); border-radius:4px; }
   .ao-row > span { flex:1 0 auto; }
   .ao-row select { flex:1 0 150px; max-width:100%; }
   .ao-check { justify-content:flex-start; gap:6px; cursor:pointer; flex-wrap:nowrap; }
@@ -8702,6 +8711,15 @@ var qrcode = function() {
             
             <div class="ao-path" id="aoPath"></div>
           </div>
+<div class="dev-sec" id="streamersWrap" hidden>
+            <div class="streamers-head">
+              <div class="sink-sec-title" data-i18n="ao.streamers">Hálózati lejátszók</div>
+              <button type="button" id="btnStreamersSearch" class="adw-btn" onclick="searchStreamers()" data-i18n="ao.streamersSearch">Keresés</button>
+            </div>
+            <div class="ao-hint ao-hint-flush" data-i18n="ao.streamersHint">A lista csak a felismert eszközöket mutatja, a rájuk való lejátszás még nincs megvalósítva.</div>
+            <div class="ao-hint ao-hint-flush" id="streamersStatus" role="status"></div>
+            <ul class="streamers-list" id="streamersList" hidden></ul>
+          </div>
               </section>
               <section class="dev-pane" id="devPane-player" data-pane="player" role="tabpanel" aria-labelledby="devTab-player" hidden>
 <div id="aoPlayerWrap" hidden>
@@ -9917,6 +9935,7 @@ function setLanguage(code, persist) {
   }
   applyI18nDom();
   if (typeof refreshDynamicTexts === "function") refreshDynamicTexts();
+  if (typeof streamersState !== "undefined" && streamersState) renderStreamers();
   if (typeof rwPoints !== "undefined" && Array.isArray(rwPoints)) {
     if (typeof renderRwCalStatus === "function") renderRwCalStatus();
     if (typeof updateRwPointCountUi === "function") updateRwPointCountUi();
@@ -13268,13 +13287,21 @@ function applyImportedConfig(parsed, opts) {
   // Konvolúciós fájlok
   const convReadyNow = resolveImportedConvolution(parsed.convL, parsed.convR);
 
-  const limiterInfo = armLimiterForProfile(finalPreamp, true);
+  let limiterInfo = armLimiterForProfile(finalPreamp, true);
   applyEqModeUi(0);
   sendCurveMsg({ type: "set_eq_mode", val: 0 });
 
   closeImportModal();
   updateEqUI();
   drawEq();
+
+  // A drawEq() a túlvezérlés elleni védelemmel a fájl preampja alá állíthatja az értéket: a visszajelzés a ténylegesen
+  // beállított értéket és azt mondja, hogy a védelem állította be
+  if (Math.abs(currentPreamp - finalPreamp) > 0.05) {
+    if (explicitPreamp !== null) preampNote = t("imp.noteGuardFile", { file: explicitPreamp.toFixed(1) });
+    finalPreamp = currentPreamp;
+    limiterInfo = armLimiterForProfile(finalPreamp, false);   // a limiter-sor is a végleges preamphoz igazodjon
+  }
 
   const totalBands = parsed.eqSplit ? (bandsL.length + bandsR.length) : bandsL.length;
   createPresetFromCurrent(opts.presetName, opts.kind);
@@ -13701,6 +13728,8 @@ function aoOnCaps(caps) {
   const has = Array.isArray(caps) && caps.includes("audio_opts");
   const w = document.getElementById("audioOptsWrap");
   if (w) w.hidden = !has;
+  const sw = document.getElementById("streamersWrap");
+  if (sw) sw.hidden = !has;
   if (has && !aoCaps) moSend({ type: "get_audio_opts" });
   aoCaps = has;
 }
@@ -17011,7 +17040,11 @@ function sinkTitleAttr(s) {
   return tt ? ` title="${escHtml(tt)}"` : "";
 }
 var lastPhysicalSinks = null, lastCurrentSink = "";
+// A motor maga váltja a profilt (válaszolt a get_auto_profile_config-ra): a felület nem tölt be még egyszer, mert a
+// saját, név alapú besorolása mást választhat (pl. eszközhöz rendelt profil, Bluetooth-kategória)
+var engineAutoProfile = false;
 function checkAndTriggerAutoProfile(sinkName) {
+  if (engineAutoProfile) return;
   const saved = localStorage.getItem('aq_auto_profile_cfg');
   if (!saved) return;
   try {
@@ -17290,6 +17323,79 @@ function startTargetDiscovery() {
   }
 }
 
+// Hálózati lejátszók (csak felismerés, lejátszás nincs): discover_streamers -> streamers
+const STREAMERS_TIMEOUT_MS = 20000;   // válasz nélkül (pl. régebbi motor) a keresés hibának számít
+var streamersState = { devices: [], loading: false, error: null, searched: false };
+var streamersTimer = null;
+
+function searchStreamers() {
+  if (streamersState.loading) return;
+  clearTimeout(streamersTimer);
+  if (!pipewireWs || pipewireWs.readyState !== WebSocket.OPEN) { streamersFail(); return; }
+  pipewireWs.send(JSON.stringify({ type: "discover_streamers" }));
+  streamersState.loading = true;
+  streamersState.error = null;
+  streamersTimer = setTimeout(streamersFail, STREAMERS_TIMEOUT_MS);
+  renderStreamers();
+}
+
+function streamersFail() {
+  clearTimeout(streamersTimer);
+  streamersState = { devices: [], loading: false, error: "failed", searched: true };
+  renderStreamers();
+}
+
+function onStreamers(data) {
+  clearTimeout(streamersTimer);
+  streamersState = {
+    devices: Array.isArray(data.devices) ? data.devices : [],
+    loading: false,
+    error: data.error ? (data.error === "remote" ? "remote" : "failed") : null,
+    searched: true
+  };
+  renderStreamers();
+}
+
+/** Név szerint csak a nyílt szabvány szerepel; minden más (a nem ismert is) egyetlen általános címkét kap. */
+function streamerLabels(protocols) {
+  const kinds = (protocols || []).map(p => String(p.kind));
+  const out = [];
+  if (kinds.includes("upnp-renderer")) out.push("UPnP/DLNA");
+  if (kinds.includes("openhome")) out.push("OpenHome");
+  if (kinds.some(k => k !== "upnp-renderer" && k !== "openhome")) out.push(t("ao.streamersVendor"));
+  return out;
+}
+
+function renderStreamers() {
+  const status = document.getElementById("streamersStatus");
+  const list = document.getElementById("streamersList");
+  const btn = document.getElementById("btnStreamersSearch");
+  if (!status || !list || !btn) return;
+  const s = streamersState;
+  btn.disabled = s.loading;
+  status.textContent = s.loading ? t("ao.streamersSearching")
+    : s.error === "remote" ? t("ao.streamersRemote")
+    : s.error === "failed" ? t("ao.streamersFailed")
+    : (s.searched && !s.devices.length) ? t("ao.streamersEmpty") : "";
+  list.innerHTML = "";
+  list.hidden = !s.devices.length;
+  const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+  s.devices.forEach(d => {
+    // az eszköztől jött szöveg csak textContent-ként kerülhet a lapra
+    const addr = (d.addrs || []).join(", ");
+    const maker = [d.manufacturer, d.model].filter(Boolean).join(" · ");
+    const info = el("div", "streamers-info", "");
+    info.append(el("div", "streamers-name", d.name || d.model || addr));
+    if (maker) info.append(el("div", "streamers-maker", maker));
+    info.append(el("div", "streamers-addr", addr));
+    const labels = el("div", "streamers-labels", "");
+    streamerLabels(d.protocols).forEach(l => labels.append(el("span", "", l)));
+    const li = el("li", "", "");
+    li.append(info, labels);
+    list.appendChild(li);
+  });
+}
+
 function onDiscoveredEngines(data) {
   const list = document.getElementById("targetDiscoveredList");
   if (!list) return;
@@ -17483,15 +17589,10 @@ function initPipewireBridge() {
       if (!controlledTargetId) {
         try { pipewireWs.send(JSON.stringify({ type: "targets" })); } catch (e) {}
       }
-      try {
-        const savedAutoProfile = localStorage.getItem('aq_auto_profile_cfg');
-        if (savedAutoProfile) {
-          pipewireWs.send(JSON.stringify({
-            type: 'set_auto_profile_config',
-            config: JSON.parse(savedAutoProfile)
-          }));
-        }
-      } catch (e) {}
+      // Az automatikus profilváltás beállítását a motor tárolja (auto-profile.json): előbb azt kérdezzük; a helyi
+      // tárból csak akkor küldünk, ha a motorban még nincs beállítás (lásd: auto_profile_config)
+      engineAutoProfile = false;
+      try { pipewireWs.send(JSON.stringify({ type: 'get_auto_profile_config' })); } catch (e) {}
       // Új kapcsolaton a motor a fő láncot tekinti szerkesztettnek: a felület is visszaáll rá, és a motor
       // állapotát veszi át (a zóna nézetét nem tolja rá a fő láncra)
       if (aqEditZone !== 0) {
@@ -17619,10 +17720,15 @@ function initPipewireBridge() {
             else note.textContent = '';
           }
         }
+        if (data && data.type === "auto_profile_config") onAutoProfileConfigFromEngine(data);
         if (data && data.type === "auto_profile_switched" && data.profile) {
           if (typeof showToast === "function") showToast(t("profile.autoSwitch") + ": " + data.profile);
-          if (typeof onPresetSelected === "function") onPresetSelected(data.profile);
-          else if (typeof loadPreset === "function") loadPreset(data.profile);
+          // Az új motor maga tölti be a profilt, és előtte "sync" állapotot küld (ott már ez az aktív profil): nincs
+          // második betöltés. A régi motornál a felület tölti be.
+          if (activePresetName !== data.profile) {
+            if (typeof onPresetSelected === "function") onPresetSelected(data.profile);
+            else if (typeof loadPreset === "function") loadPreset(data.profile);
+          }
         }
         if (data && data.type === "library_browse") {
           onLibraryBrowseResult(data);
@@ -17650,13 +17756,16 @@ function initPipewireBridge() {
         if (data && data.type === "discovered") {
           onDiscoveredEngines(data);
         }
+        if (data && data.type === "streamers") {
+          onStreamers(data);
+        }
         if (data && data.type === "relay_error") {
           const reason = data.reason || "unknown";
           showToast(t("target.pairingFailed", { reason: reason }));
           switchControlledMachine("");
           return;
         }
-        if (data && data.error === "remote") {
+        if (data && data.error === "remote" && data.type !== "streamers") {
           showToast(t("target.remoteForbiddenToast") || "Ez a művelet távolról nem engedélyezett.");
         }
         if (data && data.type === "restore") { engineRestoreSeen = true; onRestoreState(data); return; }
@@ -17814,6 +17923,7 @@ function initPipewireBridge() {
     pipewireWs.onclose = () => {
       isPipewireConnected = false;
       if (aqNowPlaying) aqNowPlaying.onDisconnect();
+      if (streamersState.loading) streamersFail();
       closePairRequestModal();
       updateLibraryCaps(false);
       liveSpectrumLevels = null;
@@ -21377,6 +21487,32 @@ function openAutoProfileModal() {
       }
     } catch(e) {}
   }
+}
+
+/**
+ * A motor beállítása (auto_profile_config). A motor a mérvadó: a helyi tárba kerül (a párbeszédablak ebből tölt).
+ * Ha a motorban még semmi nincs beállítva, de a helyi tárban van (a beállítást korábban csak a felület tárolta),
+ * egyszer átküldjük. A motor a "bluetooth" kategóriát és az eszközlistát megtartja, ha ez a felület nem küldi.
+ */
+function onAutoProfileConfigFromEngine(data) {
+  engineAutoProfile = true;
+  const m = data.mappings || {};
+  const engineEmpty = !data.enabled && !Object.keys(m).some(k => m[k]) &&
+                      !(data.devices && Object.keys(data.devices).length);
+  let local = null;
+  try { local = JSON.parse(localStorage.getItem('aq_auto_profile_cfg') || 'null'); } catch (e) {}
+  const localHas = local && (local.enabled || (local.mappings && Object.keys(local.mappings).some(k => local.mappings[k])));
+  if (engineEmpty && localHas) {
+    if (typeof pipewireWs !== 'undefined' && pipewireWs && pipewireWs.readyState === WebSocket.OPEN) {
+      pipewireWs.send(JSON.stringify({ type: 'set_auto_profile_config', config: local }));
+    }
+    return;
+  }
+  const cfg = {
+    enabled: !!data.enabled,
+    mappings: { headphones: m.headphones || '', speakers: m.speakers || '', usb_dac: m.usb_dac || '' }
+  };
+  try { localStorage.setItem('aq_auto_profile_cfg', JSON.stringify(cfg)); } catch (e) {}
 }
 
 function closeAutoProfileModal() {

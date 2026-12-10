@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
-import { Save, Sparkles, X } from "lucide-react";
+import { Save, Sparkles, Trash2, X } from "lucide-react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -19,6 +19,7 @@ export function AutoProfileDialog() {
   const showToast = useSystemStore((s) => s.showToast);
 
   const presetsDoc = useDspStore((s) => s.presetsDoc);
+  const outputSinks = useDspStore((s) => s.outputSinks);
   const autoProfile = useToolsStore((s) => s.autoProfile);
   const saveAutoProfileConfig = useToolsStore((s) => s.saveAutoProfileConfig);
 
@@ -32,11 +33,30 @@ export function AutoProfileDialog() {
       setDraft({
         enabled: autoProfile.enabled,
         mappings: { ...autoProfile.mappings },
+        devices: { ...autoProfile.devices },
       });
     }
   }, [open, autoProfile]);
 
   const presetNames = Object.keys(presetsDoc.presets);
+
+  // Eszközönkénti bejegyzések: a felirat a nyelő leírása (ha a listában van), különben maga a kulcs. Windowson egy
+  // eszközhöz két kulcs is tartozhat (azonosító + név): ugyanazzal a felirattal és profillal egy sorként jelenik meg.
+  const deviceRows: { label: string; profile: string; keys: string[] }[] = [];
+  for (const [key, profile] of Object.entries(draft.devices)) {
+    const sink = outputSinks.find((s) => s.name === key && s.name !== "default");
+    const label = sink ? sink.desc || sink.label || sink.name : key;
+    const row = deviceRows.find((r) => r.label === label && r.profile === profile);
+    if (row) row.keys.push(key);
+    else deviceRows.push({ label, profile, keys: [key] });
+  }
+
+  const categories = [
+    { key: "headphones", label: t("profile.headphonesLabel"), testId: "sel-autoprofile-headphones" },
+    { key: "speakers", label: t("profile.speakersLabel"), testId: "sel-autoprofile-speakers" },
+    { key: "usb_dac", label: t("profile.usbDacLabel"), testId: "sel-autoprofile-usbdac" },
+    { key: "bluetooth", label: t("profile.bluetoothLabel"), testId: "sel-autoprofile-bluetooth" },
+  ] as const;
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,71 +97,67 @@ export function AutoProfileDialog() {
               <span>{t("profile.enableLabel")}</span>
             </label>
 
-            <label className="flex flex-col gap-1">
-              <span className="text-ink-muted">{t("profile.headphonesLabel")}</span>
-              <select
-                className="aq-select w-full"
-                value={draft.mappings.headphones}
-                onChange={(e) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    mappings: { ...prev.mappings, headphones: e.target.value },
-                  }))
-                }
-                data-testid="sel-autoprofile-headphones"
-              >
-                <option value="">{t("profile.unassigned")}</option>
-                {presetNames.map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {categories.map((c) => (
+              <label key={c.key} className="flex flex-col gap-1">
+                <span className="text-ink-muted">{c.label}</span>
+                <select
+                  className="aq-select w-full"
+                  value={draft.mappings[c.key]}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      mappings: { ...prev.mappings, [c.key]: e.target.value },
+                    }))
+                  }
+                  data-testid={c.testId}
+                >
+                  <option value="">{t("profile.unassigned")}</option>
+                  {presetNames.map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
 
-            <label className="flex flex-col gap-1">
-              <span className="text-ink-muted">{t("profile.speakersLabel")}</span>
-              <select
-                className="aq-select w-full"
-                value={draft.mappings.speakers}
-                onChange={(e) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    mappings: { ...prev.mappings, speakers: e.target.value },
-                  }))
-                }
-                data-testid="sel-autoprofile-speakers"
-              >
-                <option value="">{t("profile.unassigned")}</option>
-                {presetNames.map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="flex flex-col gap-1">
-              <span className="text-ink-muted">{t("profile.usbDacLabel")}</span>
-              <select
-                className="aq-select w-full"
-                value={draft.mappings.usb_dac}
-                onChange={(e) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    mappings: { ...prev.mappings, usb_dac: e.target.value },
-                  }))
-                }
-                data-testid="sel-autoprofile-usbdac"
-              >
-                <option value="">{t("profile.unassigned")}</option>
-                {presetNames.map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="flex flex-col gap-1.5 pt-2 border-t border-border" data-testid="autoprofile-devices">
+              <span className="font-medium text-ink">{t("profile.devicesTitle")}</span>
+              <span className="text-[11px] text-ink-subtle">{t("profile.devicesHint")}</span>
+              {deviceRows.length === 0 ? (
+                <span className="text-ink-muted">{t("profile.devicesEmpty")}</span>
+              ) : (
+                <ul className="flex flex-col gap-1 m-0 p-0 list-none">
+                  {deviceRows.map((row) => (
+                    <li
+                      key={row.keys.join("\n")}
+                      className="flex items-center gap-2 justify-between"
+                      data-testid="autoprofile-device-row"
+                    >
+                      <span className="min-w-0 truncate" title={row.keys.join("\n")}>
+                        <span className="text-ink">{row.label}</span>
+                        <span className="text-ink-muted"> → {row.profile}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="aq-btn aq-btn-ghost px-1.5"
+                        aria-label={`${t("profile.deviceRemove")}: ${row.label}`}
+                        title={t("profile.deviceRemove")}
+                        onClick={() =>
+                          setDraft((prev) => {
+                            const devices = { ...prev.devices };
+                            for (const k of row.keys) delete devices[k];
+                            return { ...prev, devices };
+                          })
+                        }
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
 
             <div className="flex items-center justify-end gap-2 aq-actions pt-3 border-t border-border">
               <Dialog.Close className="aq-btn">{t("common.cancel")}</Dialog.Close>

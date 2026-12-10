@@ -68,7 +68,7 @@ jobs:
           cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DBUILD_PIPEWIRE_PLUGIN=ON -DBUILD_LINUX_GUI=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DAQULIFY_RNNOISE_MODEL_DIR="$RUNNER_TEMP/rnnoise-model"
-          cmake --build build -j"$(nproc)" --target aqulify-engine test_alsa test_room test_mic_live test_measure_live test_pw_reconnect test_pw_live_upsample test_linux_default_sink test_linux_lock test_headless_pairing test_linux_pairing test_bt_bluez test_mpris_control test_log_debounce test_silence_watchdog test_radio test_net_receiver test_upnp test_folder_collect
+          cmake --build build -j"$(nproc)" --target aqulify-engine test_alsa test_room test_mic_live test_measure_live test_pw_reconnect test_pw_live_upsample test_linux_default_sink test_linux_lock test_headless_pairing test_linux_pairing test_bt_bluez test_mpris_control test_log_debounce test_silence_watchdog test_radio test_net_receiver test_upnp test_upnp_cp test_media_server test_streamers test_streamer_target test_folder_collect
           ccache -s
 
       - name: Napló-hiszterézis egységteszt
@@ -83,6 +83,22 @@ jobs:
         run: ./build/test_net_receiver
       - name: UPnP / DLNA renderer (SOAP, DIDL, címszabály, SSDP; letöltés és HTTP a gép magáncímén)
         run: ./build/test_upnp
+      - name: UPnP-vezérlőpont (SOAP-kliens, GENA-feliratkozó, címszabály; önvezérlés a saját renderer ellen)
+        env:
+          AQ_CP_REQUIRE_SELF: "1"
+        run: ./build/test_upnp_cp
+      - name: Streamer-médiakiszolgáló (token, idegen cím, Range, %2e%2e, fejléckorlátok; a gép magáncímén)
+        env:
+          AQ_CP_REQUIRE_SELF: "1"
+        run: ./build/test_media_server
+      - name: Streamer-médiakiszolgáló élő próba (külön folyamat tölt le; SHA-256, Range, idegen cím)
+        run: python3 -I tests/live/media_server_live.py build
+      - name: Streamer-felderítés (SSDP, mDNS, LMS, leírások, összevonás; ál-eszközök a gép magáncímén)
+        run: ./build/test_streamers
+      - name: Streamer-cél (kiválasztás, sor, SetNext, hangerő, átvétel, újracsatlakozás; a saját renderer ellen)
+        env:
+          AQ_CP_REQUIRE_SELF: "1"
+        run: ./build/test_streamer_target
 
       - name: MPRIS vezérlés egységtesztje
         run: ./build/test_mpris_control
@@ -132,6 +148,11 @@ jobs:
           npm test
           npm run build:check
 
+      - name: Import-feldolgozó tesztjei (APO / CamillaDSP, JS és Python)
+        run: |
+          python3 -I tests/test_import.py
+          node tests/test_import.js
+
       - name: Playwright (headless Chromium a felületi tesztekhez)
         run: |
           mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
@@ -144,4 +165,17 @@ jobs:
         env:
           # a CI saját, elszigetelt környezetében fut; a portot a keret kifejezetten kapja
           AQ_ENGINE_PORT: "47810"
+          # sikertelen szakasz után a keret ide menti a saját felvételeit és naplóit (multiout_live.sh)
+          AQ_LIVE_KEEP: ${{ runner.temp }}/live-fail
         run: tests/live/run_all.sh build
+
+      # Csak hibánál: a tesztkeret null-nyelőkről készült felvételei, generált teszthangjai és naplói (valódi zene nincs
+      # köztük), hogy egy ritka, helyben nem ismételhető mérési hiba utólag elemezhető legyen.
+      - name: Hibánál a tesztkeret felvételei és naplói (műtermék)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: elo-teszt-hiba-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/live-fail
+          if-no-files-found: ignore
+          retention-days: 14

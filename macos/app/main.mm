@@ -45,6 +45,7 @@
 #include "library_bridge.hpp"
 #include "radio_bridge.hpp"
 #include "upnp_bridge.hpp"
+#include "streamer_bridge.hpp"
 #include "play_queue.hpp"
 #include "playlists.hpp"
 #include "play_stats.hpp"
@@ -214,6 +215,7 @@ struct Core {
             audioOpts.resampleQuality = -1;
             engine.setBufferFrames(static_cast<uint32_t>(audioOpts.bufferFrames));
             engine.setLiveUpsampleOptions(audioOpts);
+            engine.setLiveCapEnabled(audioOpts.liveCapMode != static_cast<int>(livesrc::Mode::Long));
             filePlayer.setReplayGain(audioOpts.replayGain, audioOpts.rgPreampDb, audioOpts.rgPreventClip);
             filePlayer.setPreload(audioOpts.preload);
             filePlayer.setUpsampleOptions(audioOpts);
@@ -227,7 +229,8 @@ struct Core {
 
     std::mutex outputMutex;
     std::string selectedOutput;   // UID, vagy üres: a rendszer alapértelmezettje
-    std::string sinksJson = "[]", currentSink = "default";
+    std::string sinksJson = "[]", currentSink = "default", currentSinkKind = "";
+    autoprofile::OutputDevice currentOutputDev;   // a ténylegesen szóló eszköz (automatikus profilváltás)
     std::chrono::steady_clock::time_point lastSinkQuery{};
 
     uint64_t readPos = 0;
@@ -285,6 +288,9 @@ struct Core {
     // UPnP / DLNA lejátszó (upnp_bridge.hpp): a híd beállításakor jön létre (a hangerő a híd hívásait használja); a
     // híd után, a lejátszó előtt szűnik meg
     std::unique_ptr<upnp::UpnpService> upnpService;
+    // Streamer-cél (streamer_bridge.hpp): a sor, a "media" parancsok és a hangerő-csúszka a kiválasztott streamerre
+    // mennek. A híd leállítása (stop) után, a sor és a lejátszó előtt szűnik meg.
+    std::unique_ptr<upnp::target::StreamerService> streamerTarget;
 
     /** A felület kimenetválasztója: első a rendszer alapértelmezettje, utána az eszközök. */
     void refreshSinks() {
@@ -304,8 +310,14 @@ struct Core {
         const bool useDefault = selected.empty() || !selectedPresent;
         // Alapértelmezett módban az az eszköz, amin a motor szól (BlackHole módban a rendszer kimenete maga a BlackHole)
         if (const std::string active = engine.activeOutputName(); useDefault && !active.empty()) defaultName = active;
+        // Az alapértelmezett eszköz tényleges fajtája (pl. "bluetooth") a devKind mezőhöz.
+        // A kind mező marad "default" – a régi felület és a telefon ez alapján írja ki az „Alapértelmezett" feliratot.
+        std::string defaultDevKind;
+        for (const auto& d : devices)
+            if (d.isDefault) { defaultDevKind = d.kind; break; }
         // kind + desc: a felület ezekből építi a feliratot a választott nyelven (a label tartalék)
-        std::string json = "[{\"id\":\"default\",\"name\":\"default\",\"kind\":\"default\",\"desc\":\"" +
+        std::string json = "[{\"id\":\"default\",\"name\":\"default\",\"kind\":\"default\",\"devKind\":\"" +
+                           jsonEscape(defaultDevKind) + "\",\"desc\":\"" +
                            jsonEscape(defaultName) + "\",\"label\":\"" +
                            jsonEscape(aq_i18n::fmt(Msg::mac_defaultOutput, { { "name", defaultName.empty() ? "—" : defaultName } })) +
                            "\",\"active\":" + (useDefault ? "true" : "false") + "}";
@@ -315,9 +327,33 @@ struct Core {
                     "\",\"active\":" + (!useDefault && d.uid == selected ? "true" : "false") + "}";
         }
         json += "]";
+        // Az aktuális kimenet fajtája a bitpontosság-jelzőhöz (Bluetooth = soha nem bitpontos).
+        // "default" módban az alapértelmezett eszköz fajtájával dolgozunk (pl. BT-fejhallgató mint rendszer-kimenet).
+        std::string sinkKind;
+        for (const auto& d : devices) {
+            const bool match = useDefault ? d.isDefault : (d.uid == selected);
+            if (match) { sinkKind = d.kind; break; }
+        }
+        // Automatikus profilváltás: a ténylegesen szóló eszköz (alapértelmezett módban az, amin a motor szól; ha az
+        // nem azonosítható, a rendszer alapértelmezettje)
+        autoprofile::OutputDevice eff;
+        auto take = [&](const auto& d) { eff.key = d.uid; eff.desc = d.name; eff.kind = d.kind; };
+        if (!useDefault) {
+            for (const auto& d : devices)
+                if (d.uid == selected) { take(d); break; }
+        } else {
+            const std::string active = engine.activeOutputName();
+            for (const auto& d : devices)
+                if (!active.empty() && d.name == active) { take(d); break; }
+            if (eff.key.empty())
+                for (const auto& d : devices)
+                    if (d.isDefault) { take(d); break; }
+        }
         std::lock_guard<std::mutex> lk(outputMutex);
         sinksJson = json;
         currentSink = useDefault ? "default" : selected;
+        currentSinkKind = sinkKind;
+        currentOutputDev = eff;
         lastSinkQuery = std::chrono::steady_clock::now();
     }
 
@@ -348,9 +384,11 @@ struct Core {
         case mac::Problem::Device: s += ",\"problem\":\"device\""; break;
         case mac::Problem::None: break;
         }
+        bool isBtOutput = false;
         {
             std::lock_guard<std::mutex> lk(outputMutex);
             s += ",\"currentSink\":\"" + jsonEscape(currentSink) + "\",\"outputSinks\":" + sinksJson;
+            isBtOutput = (currentSinkKind == "bluetooth");
         }
         {
             float lv = 0.0f;
@@ -371,7 +409,8 @@ struct Core {
         const size_t eqLat = p.has(kFlagEq) ? engine.chain.eqLatencySamples() : 0;
         const size_t limLat = p.has(kFlagLimiter) ? engine.chain.limiterLatencySamples() : 0;
         const size_t convLat = p.has(kFlagConvolver) && engine.chain.convolverActive() && q ? ee::ZitaInstance::latencyFor(q) : 0;
-        const double dspMs = 1000.0 * static_cast<double>(eqLat + limLat + convLat) / sr, bufMs = 1000.0 * q / sr;
+        // A teljes DSP-késleltetés (a Loudness, a mélyvágás és a mono FIR-je is); az eqLat / limLat / convLat mezők maradnak
+        const double dspMs = 1000.0 * static_cast<double>(engine.chain.dspLatencySamples(q)) / sr, bufMs = 1000.0 * q / sr;
         int reqBuf = 0;
         { std::lock_guard<std::mutex> lk(audioMutex); reqBuf = audioOpts.bufferFrames; }
         char pb[512];
@@ -380,7 +419,9 @@ struct Core {
                       "\"dspMs\":%.2f,\"totalMs\":%.1f,\"load\":%.1f,\"peak\":%.1f,\"overruns\":%u,\"transparent\":%s,"
                       "\"keepAwake\":false,\"playerRate\":%u,\"playerGain\":%.2f}",
                       q, reqBuf, bufMs, eqLat, limLat, convLat, dspMs, 2.0 * bufMs + dspMs, 100.0 * engine.dspLoad(),
-                      100.0 * engine.takeDspPeak(), engine.overruns(), !AetherChain::modifiesSignal(p) && !crossover ? "true" : "false",
+                      100.0 * engine.takeDspPeak(), engine.overruns(),
+                      // Bluetooth-kimeneten nem bitpontos (tömörített codec), ezért isBtOutput esetén false
+                      !isBtOutput && !AetherChain::modifiesSignal(p) && !crossover ? "true" : "false",
                       filePlayer.streamRate(), filePlayer.hasTrack() ? filePlayer.currentGainDb() : 0.0f);
         const bool uActive = filePlayer.isUpsampleActive();
         const uint32_t uSrc = filePlayer.upsampleSrcRate();
@@ -622,6 +663,8 @@ struct Core {
 - (BOOL)startBridge {
     Core* c = core_.get();
     BridgeCallbacks cb;
+    cb.liveCap = true;   // a rendszerhang (tap) és a zónák láncán fut a késési korlát (mac_engine.mm)
+    cb.playerLongFilter = true;   // M2: a lejátszó saját lánca (ChainPlayerDsp, kizárólagos mód) a hosszú EQ-szűrővel fut
     cb.pullAudio = [c](float* lr, size_t maxFrames) {
         if (c->playerExclusive()) return readTapRing(c->playerDsp.tap(), c->playerReadPos, lr, maxFrames);
         return readTapRing(c->engine.visualizerTap, c->readPos, lr, maxFrames);
@@ -645,12 +688,31 @@ struct Core {
         c->engine.params.write(p);
         c->playerDsp.setParams(p);
     };
+    cb.monoRuntime = [c](int zone, const ParamData& w) -> MonoRuntime {
+        if (zone > 0) return zone < multiout::kMaxOutputs ? c->engine.zoneChain(zone).monoRuntime(w) : MonoRuntime{};
+        if (c->playerExclusive()) return c->playerDsp.monoRuntime(w);
+        return c->engine.chain.monoRuntime(w);
+    };
     cb.gainReduction = [c]() {
         if (c->playerExclusive()) return c->playerDsp.gainReductionDb();
         return c->engine.chain.gainReductionDb();
     };
     cb.bassHarmonics = [c]() { return c->engine.chain.bassHarmonicsDb(); };
     cb.setOutputSink = [c](const std::string& target) { c->setOutput(target); };
+    // Automatikus profilváltás: a beállítás fájlja és a ténylegesen szóló eszköz (a rendszer kimenetének váltása,
+    // az eszköz eltűnése is). A híd szála hívja; legfeljebb 1 s-os gyorsítótár.
+    cb.loadAutoProfile = [] { return linux_store::loadAutoProfile(); };
+    cb.saveAutoProfile = [](const std::string& doc) { return linux_store::saveAutoProfile(doc); };
+    cb.currentOutputDevice = [c]() {
+        bool stale = false;
+        {
+            std::lock_guard<std::mutex> lk(c->outputMutex);
+            stale = std::chrono::steady_clock::now() - c->lastSinkQuery > std::chrono::seconds(1);
+        }
+        if (stale) c->refreshSinks();
+        std::lock_guard<std::mutex> lk(c->outputMutex);
+        return c->currentOutputDev;
+    };
     cb.statusFields = [c]() { return c->statusFields() + c->updater.statusJson(); };
     cb.updateInstall = [c](const std::string& version, std::string& error) { return c->updater.start(version, error); };
     cb.setIr = [c](IrData&& ir) {
@@ -698,6 +760,7 @@ struct Core {
         return mediaPick->usePlayer(c->filePlayer.hasTrack(), c->filePlayer.isPlaying(), ext.available, ext.playing);
     };
     cb.mediaJson = [c, mediaUsePlayer]() {
+        if (c->streamerTarget && c->streamerTarget->active()) return media::toJson(c->playQueue.mediaInfo());   // a streamer szól (vagy áll)
         const media::Info ext = c->media.snapshot();
         if (!mediaUsePlayer(ext)) return media::toJson(ext);
         media::Info m = c->playQueue.mediaInfo();
@@ -705,6 +768,7 @@ struct Core {
         return media::toJson(m);
     };
     cb.mediaCommand = [c, mediaUsePlayer](const std::string& action, double value) {
+        if (c->streamerTarget && c->streamerTarget->mediaCommand(action, value)) return;
         if (mediaUsePlayer(c->media.snapshot())) c->playQueue.command(action, value);
         else c->media.command(action == "stop" ? "pause" : action, value);   // más lejátszót csak szüneteltetünk
     };
@@ -768,6 +832,23 @@ struct Core {
         c->engine.setOutputVolume(static_cast<float>(level), mute);
     };
     c->upnpService = std::make_unique<upnp::UpnpService>(c->filePlayer, c->playQueue, cb.setVolume, cb.getVolume);
+    cb.selfUpnpUdn = [] { return upnp::UpnpService::udn(); };
+    {
+        // A UPnP-lejátszó (fent) a helyi hangerőt kapta: a telefonos vezérlő továbbra is a gépet szabályozza
+        upnp::target::StreamerService::Config sc;
+        sc.selfUdn = [] { return upnp::UpnpService::udn(); };
+        c->streamerTarget = std::make_unique<upnp::target::StreamerService>(c->playQueue, c->filePlayer, sc);
+        upnp::target::StreamerService* st = c->streamerTarget.get();
+        cb.streamerSelect = [st](const std::string& id, const std::string& mode, bool remote) { return st->select(id, mode, remote); };
+        cb.streamerTargetJson = [st] { return st->targetJson(); };
+        cb.streamerVersion = [st] { return st->version(); };
+        cb.streamersFound = [st](const std::vector<streamer::Device>& d) { st->devicesFound(d); };
+        cb.streamerSinkJson = [st](const std::string& id) { return st->sinkJson(id); };
+        auto localSet = cb.setVolume;
+        cb.setVolume = [st, localSet](double level, int mute) {
+            if (!st->setVolume(level, mute)) localSet(level, mute);
+        };
+    }
     {
         std::lock_guard<std::mutex> lk(c->audioMutex);
         c->upnpService->apply(c->audioOpts.upnp, c->audioOpts.upnpName, c->audioOpts.upnpFixedVolume, c->audioOpts.upnpAllow);
@@ -791,6 +872,8 @@ struct Core {
         c->reportService.setEnabled(o.errorReports);
         c->engine.setBufferFrames(static_cast<uint32_t>(o.bufferFrames));
         c->engine.setLiveUpsampleOptions(o);
+        // élő korlát (M1b): felismerés nélkül az Automatikus is a korlátot tartja, csak a Mindig hosszú oldja fel
+        c->engine.setLiveCapEnabled(o.liveCapMode != static_cast<int>(livesrc::Mode::Long));
         c->filePlayer.setReplayGain(o.replayGain, o.rgPreampDb, o.rgPreventClip);
         c->filePlayer.setPreload(o.preload);
         c->filePlayer.setUpsampleOptions(o);
@@ -962,6 +1045,7 @@ struct Core {
     [saveTimer_ invalidate];
     core_->broadcast = nullptr;
     if (core_->bridge) core_->bridge->stop();
+    core_->streamerTarget.reset();   // a híd után (a visszahívásai már nem futnak); a streamer megáll, a sor visszaáll a gépre
     core_->updater.stop();
     core_->filePlayer.setBeforePlayCallback(nullptr);
     core_->media.stop();

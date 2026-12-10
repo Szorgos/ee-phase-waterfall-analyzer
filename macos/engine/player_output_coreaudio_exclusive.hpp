@@ -273,9 +273,13 @@ public:
         if (unit_) {
             AudioUnitReset(unit_, kAudioUnitScope_Global, 0);
         }
+        // A DSP-lánc késleltető vonala is: a lejátszó a render zárja alatt hív ide, így a következő render már üres
+        // lánccal dolgozik (a lánc a következő process() elején ürít)
+        if (dsp_) dsp_->flush();
     }
 
     uint64_t consumedFrames() const override { return consumed_.load(); }
+    uint64_t dspLatencyFrames() const override { return dsp_ ? dsp_->latencySamples() : 0; }
     bool settlesOnRateChange() const override { return open_.load(); }
 
 private:

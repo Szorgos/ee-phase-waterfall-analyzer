@@ -180,8 +180,8 @@ public:
         if (opt.autostart) regWriteString(HKEY_CURRENT_USER, kRunKey, L"Aqulify", L"\"" + exe + L"\" --background");
         else regDeleteValue(HKEY_CURRENT_USER, kRunKey, L"Aqulify");
 
-        // Tűzfal: a telefonos távirányító magán- és tartományi hálózaton elérje a gépet (firewall.hpp)
-        log(addRemoteFirewallRules(exe) ? L"  Windows Firewall: Aqulify Remote (TCP 47820-47824, UDP 5353)"
+        // Tűzfal: a telefonos távirányító elérje a gépet, és a kiválasztott streamer letölthesse a számot (firewall.hpp)
+        log(addRemoteFirewallRules(exe) ? L"  Windows Firewall: Aqulify Remote (TCP 47820-47824, UDP 5353), streamer playback (TCP 47825)"
                                         : L"  Windows Firewall: rule not added");
         progress(90);
 

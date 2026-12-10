@@ -124,6 +124,17 @@ export interface MonoParams {
   subsonicHz: number;
   amount: number;
   freqHz: number;
+  /** A beállított szűrőmód (0 IIR, 1 FIR). Régebbi motornál hiányzik. */
+  mode?: number;
+  subMode?: number;
+}
+
+/** A futó lánc állapota; a motor kihagyja, amíg a lánc nem vette át a beállítást. */
+export interface MonoRuntime {
+  modeActive: number;
+  subModeActive: number;
+  latencyMs: number;
+  subLatencyMs: number;
 }
 
 export interface AutogainParams {
@@ -204,6 +215,33 @@ export interface IrMetadata {
   preview?: number[];
 }
 
+/** Az élő út / lejátszó futó modulmódjai (state.quality.live.modes, player.modes). */
+export interface QualityModes {
+  eq: number; // 0=IIR, 1=FIR, 2=FFT, 3=SPM
+  loudness: number;
+  mono: number; // 0=IIR, 1=FIR
+  subsonic: number; // 0=IIR, 1=FIR
+  limiterOversampling: number;
+}
+
+/** state.quality: fokozat, visszaállíthatóság, élő út és lejátszó késleltetése (Hangminőség M1). */
+export interface QualityState {
+  tier: "low" | "balanced" | "best" | "custom";
+  undo: boolean;
+  liveCapMs: number;
+  live: {
+    ms: number;
+    overrides: string[];
+    modes: QualityModes;
+  };
+  player: {
+    ms: number;
+    ownChain: boolean;
+    modes: QualityModes;
+  };
+  notImplemented: string[];
+}
+
 export interface AbState {
   eq: boolean;
   conv: boolean;
@@ -256,6 +294,8 @@ export interface SinkInfo {
   name: string;
   desc?: string;
   kind?: string;
+  /** Az alapértelmezett ("default") elem tényleges eszközfajtája; más elemnél nincs. */
+  devKind?: string;
   label?: string;
   active?: boolean;
 }
@@ -282,8 +322,6 @@ export interface EngineStatusMessage {
   buffer_size?: number;
   cpu_load?: number;
   gr?: number;
-  peak_l?: number;
-  peak_r?: number;
   bypass?: boolean;
   dspActive?: boolean;
   active_sink?: string;
@@ -329,6 +367,8 @@ export interface EngineStatusMessage {
     dsd?: number;
     bufferSamples?: number;
     dspLatencyMs?: number;
+    /** A lánc teljes saját késleltetése (ms, a motor path.dspMs mezője; a Windows megosztott útján 0, ott nem ismert) */
+    dspMs?: number;
     totalLatencyMs?: number;
     loadPct?: number;
     peakPct?: number;
@@ -379,6 +419,10 @@ export interface EngineStateMessage {
   ab?: Partial<Record<keyof AbState, number | boolean>>;
   eqMode?: number;
   decramp?: number;
+  /** „Legjobb minőség” (csak a fő lánc state-jében; régebbi motornál hiányzik) – KIVEZETVE M1-ben */
+  maxQuality?: { on?: number | boolean; overrides?: string[] };
+  /** Hangminőség fokozat és élő út késés (M1+; régebbi motornál hiányzik) */
+  quality?: QualityState;
   eqSplit?: number | boolean;
   bands?: EqBandPayload[];
   bandsR?: EqBandPayload[];
@@ -389,7 +433,7 @@ export interface EngineStateMessage {
   loudness?: Partial<Record<string, number | boolean>>;
   bass?: Partial<Record<string, number | boolean>>;
   stereo?: Partial<Record<string, number | boolean>>;
-  monoBass?: Partial<MonoParams>;
+  monoBass?: Partial<MonoParams> & Partial<MonoRuntime>;
   autogain?: Partial<AutogainParams>;
   outstage?: Partial<Record<string, number | boolean>>;
   magic?: Partial<Record<string, number | boolean>>;
@@ -407,7 +451,17 @@ export interface SpectrumMessage {
   f0?: number;
   levels?: number[];
   phase?: number[];
+  /** A két csatorna közös csúcsa, dBFS (alsó határ -90). */
   peak?: number;
+  /**
+   * Csatornánkénti szint (Analóg fül, VU-mérő), dBFS, alsó határ -120 (csend; soha nem -inf).
+   * rms_*: a legutóbbi spektrumüzenet óta beérkezett minták RMS-e; peak_*: ugyanaz az ablak, mint a `peak`-é.
+   * Régebbi motor nem küldi: hiányzó mező = nincs adat.
+   */
+  rms_l?: number;
+  rms_r?: number;
+  peak_l?: number;
+  peak_r?: number;
   gr?: number;
   bh?: number;
   [key: string]: unknown;
@@ -609,17 +663,25 @@ export interface AutoProfileMappings {
   headphones: string;
   speakers: string;
   usb_dac: string;
+  /** BT-EQ A2 (2026-12-09): negyedik kategória; a régi motor figyelmen kívül hagyja. */
+  bluetooth: string;
 }
 
 export interface AutoProfileConfig {
   enabled: boolean;
   mappings: AutoProfileMappings;
+  /**
+   * BT-EQ A2: eszközre szóló profil, a nyelő azonosítója (outputSinks[].name) → profilnév; erősebb a kategóriánál.
+   * Windowson a leírás (név) is kulcs lehet, mert a BT-végpont azonosítója újrapárosításkor megváltozhat.
+   */
+  devices: Record<string, string>;
 }
 
 export interface AutoProfileConfigMessage {
   type: "auto_profile_config";
   enabled: boolean;
-  mappings: AutoProfileMappings;
+  mappings: Partial<AutoProfileMappings>;
+  devices?: Record<string, string>;
 }
 
 export interface AutoProfileSwitchedMessage {
@@ -909,6 +971,41 @@ export interface PlayerStatusMessage {
   [key: string]: unknown;
 }
 
+/** A hálózati lejátszó egy felismert protokollja; a `kind` gépi azonosító, a felületre nem kerül ki. */
+export interface StreamerProtocol {
+  kind:
+    | "upnp-renderer"
+    | "openhome"
+    | "heos"
+    | "sonos"
+    | "lms"
+    | "bluos"
+    | "raop"
+    | "airplay"
+    | "cast"
+    | "spotify"
+    | "tidal";
+  /** 0: nincs saját portja */
+  port: number;
+  controllable: boolean;
+}
+
+export interface StreamerDevice {
+  id: string;
+  name: string;
+  manufacturer: string;
+  model: string;
+  addrs: string[];
+  protocols: StreamerProtocol[];
+}
+
+/** A `discover_streamers` válasza. */
+export interface StreamersMessage {
+  type: "streamers";
+  devices: StreamerDevice[];
+  error?: "remote" | "failed";
+}
+
 export interface UnknownServerMessage {
   type: string;
   [key: string]: unknown;
@@ -938,6 +1035,7 @@ export type ServerMessage =
   | MeasurementResponseMessage
   | AnalysisResultMessage
   | PlayerStatusMessage
+  | StreamersMessage
   | UnknownServerMessage;
 
 // Kliens -> Motor parancsok (ws-protokoll.md szerint)
@@ -950,6 +1048,7 @@ export type ClientMessage =
     }
   | { type: "targets" }
   | { type: "get_multiout" }
+  | { type: "get_state" }
   | { type: "get_audio_opts" }
   | { type: "set_language"; val: string }
   | { type: "set_edit_zone"; zone: number }
@@ -966,6 +1065,8 @@ export type ClientMessage =
   | { type: "get_eq_response"; seq?: number; channel?: "L" | "R" }
   | { type: "set_eq_mode"; val: number; seq?: number }
   | { type: "set_decramp"; val: number; seq?: number }
+  | { type: "set_quality_tier"; tier: "low" | "balanced" | "best"; zone?: number }
+  | { type: "undo_quality_tier"; zone?: number }
   | { type: "set_eq_compare"; compare: 0 | 1 }
   | { type: "set_conv_compare"; compare: 0 | 1 }
   | { type: "set_bass_compare"; compare: 0 | 1 }
@@ -1050,7 +1151,7 @@ export type ClientMessage =
       dry: number;
       wet: number;
     }
-  | { type: "set_mono"; subsonic: number; amount: number; freq: number }
+  | { type: "set_mono"; subsonic: number; amount: number; freq: number; mode?: number; subMode?: number }
   | { type: "set_autogain"; target: number; maxGain: number }
   | {
       type: "set_outstage";
@@ -1087,6 +1188,7 @@ export type ClientMessage =
   | { type: "set_audio_opts"; opts: AudioOptsData }
   | { type: "engine_quit" }
   | { type: "discover" }
+  | { type: "discover_streamers"; timeoutMs?: number }
   | { type: "target_pair"; host: string; port: number; code: string; name?: string }
   | { type: "target_forget"; id: string }
   | { type: "get_remote" }

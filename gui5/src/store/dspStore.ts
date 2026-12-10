@@ -34,8 +34,10 @@ import type {
   MagicDiagStatus,
   MagicParams,
   MonoParams,
+  MonoRuntime,
   MultiOutStatus,
   OutstageParams,
+  QualityState,
   ServerMessage,
   SinkInfo,
   StereoParams,
@@ -43,10 +45,19 @@ import type {
 } from "@/ws/protocol";
 import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
 import { useSystemStore } from "@/store/systemStore";
+import {
+  loadAnalogMachine,
+  loadAnalogStyles,
+  saveAnalogMachine,
+  saveAnalogStyles,
+  type AnalogMachine,
+  type AnalogStyle,
+  type AnalogStyleMap,
+} from "@/analog/analogSettings";
 
 export const EQ_BAND_UNDO_TOAST_TAG = "eq-band-undo";
 
-export type StageMode = "curve" | "waterfall";
+export type StageMode = "curve" | "waterfall" | "analog";
 export type WfCameraView = "iso" | "side" | "top";
 
 export const EQ_BAND_PALETTE = [
@@ -132,6 +143,16 @@ export const DEFAULT_STEREO: StereoParams = {
   outputGain: 0,
 };
 export const DEFAULT_MONO: MonoParams = { subsonicHz: 0, amount: 0, freqHz: 100 };
+
+function toMonoRuntime(m: Partial<MonoRuntime>): MonoRuntime | null {
+  const { modeActive, subModeActive, latencyMs, subLatencyMs } = m;
+  return typeof modeActive === "number" &&
+    typeof subModeActive === "number" &&
+    typeof latencyMs === "number" &&
+    typeof subLatencyMs === "number"
+    ? { modeActive, subModeActive, latencyMs, subLatencyMs }
+    : null;
+}
 export const DEFAULT_AUTOGAIN: AutogainParams = { target: -18, maxGain: 6 };
 export const DEFAULT_OUTSTAGE: OutstageParams = {
   delayL: 0,
@@ -195,6 +216,80 @@ export interface EqDeletedBandUndo {
 
 export type RestoreDeletedBandResult = "restored" | "stale" | "full";
 
+/** A „Legjobb minőség" által felülírt modulmódok (a motor state.maxQuality.overrides nevei, ebben a sorrendben) */
+export const MAX_QUALITY_OVERRIDES = ["subsonic", "mono", "eq", "loudness", "limiter", "dither"] as const;
+export type MaxQualityOverride = (typeof MAX_QUALITY_OVERRIDES)[number];
+
+export interface MaxQualityState {
+  on: boolean;
+  /** A ténylegesen felülírt módok (ami már a legjobb módban van, az nincs benne) */
+  overrides: MaxQualityOverride[];
+}
+
+/** state.maxQuality beolvasása; null, ha hiányzik vagy hibás (régebbi motor, zóna-state) */
+export function parseMaxQuality(v: unknown): MaxQualityState | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as { on?: unknown; overrides?: unknown };
+  if (typeof o.on !== "number" && typeof o.on !== "boolean") return null;
+  const list = Array.isArray(o.overrides) ? o.overrides : [];
+  return {
+    on: Boolean(o.on),
+    overrides: MAX_QUALITY_OVERRIDES.filter((id) => list.includes(id)),
+  };
+}
+
+/** state.quality beolvasása; null, ha hiányzik vagy hibás (régebbi motor, zóna-state) */
+export function parseQualityState(v: unknown): QualityState | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.tier !== "string") return null;
+  const tier = o.tier as QualityState["tier"];
+  if (tier !== "low" && tier !== "balanced" && tier !== "best" && tier !== "custom") return null;
+  const live = o.live as Record<string, unknown> | undefined;
+  const player = o.player as Record<string, unknown> | undefined;
+  if (!live || typeof live !== "object") return null;
+  if (!player || typeof player !== "object") return null;
+  const liveModes = live.modes as Record<string, unknown> | undefined;
+  const playerModes = player.modes as Record<string, unknown> | undefined;
+  const toModes = (m: Record<string, unknown> | undefined) => ({
+    eq: typeof m?.eq === "number" ? m.eq : 0,
+    loudness: typeof m?.loudness === "number" ? m.loudness : 0,
+    mono: typeof m?.mono === "number" ? m.mono : 0,
+    subsonic: typeof m?.subsonic === "number" ? m.subsonic : 0,
+    limiterOversampling: typeof m?.limiterOversampling === "number" ? m.limiterOversampling : 0,
+  });
+  return {
+    tier,
+    undo: Boolean(o.undo),
+    liveCapMs: typeof o.liveCapMs === "number" ? o.liveCapMs : 0,
+    live: {
+      ms: typeof live.ms === "number" ? live.ms : 0,
+      overrides: Array.isArray(live.overrides)
+        ? (live.overrides as unknown[]).filter((x): x is string => typeof x === "string")
+        : [],
+      modes: toModes(liveModes),
+    },
+    player: {
+      ms: typeof player.ms === "number" ? player.ms : 0,
+      ownChain: Boolean(player.ownChain),
+      modes: toModes(playerModes),
+    },
+    notImplemented: Array.isArray(o.notImplemented)
+      ? (o.notImplemented as unknown[]).filter((x): x is string => typeof x === "string")
+      : [],
+  };
+}
+
+/** Az EQ ténylegesen futó módja: bekapcsolt „Legjobb minőség" mellett SPM (3), mint a motor maxq::apply szabálya */
+export function effectiveEqMode(s: Pick<DspState, "eqMode" | "maxQuality">): number {
+  return s.maxQuality?.on ? 3 : s.eqMode;
+}
+
+/** Felülírja-e a „Legjobb minőség" az adott modulmódot (a felület „felülírva" jelzéséhez) */
+export function isMaxQualityOverride(s: Pick<DspState, "maxQuality">, id: MaxQualityOverride): boolean {
+  return Boolean(s.maxQuality?.on && s.maxQuality.overrides.includes(id));
+}
+
 export interface DspState {
   // Képességek és szinkron
   hasEngineState: boolean;
@@ -212,6 +307,10 @@ export interface DspState {
   // EQ állapot
   eqMode: number; // 0:IIR, 1:FIR, 2:FFT, 3:SPM
   decramp: number; // 0..3
+  /** „Legjobb minőség" a fő láncon; null: a motor nem küldi (régebbi motor), a kapcsoló nem látszik – KIVEZETVE M1 */
+  maxQuality: MaxQualityState | null;
+  /** Hangminőség fokozat és élő út késés (M1+); null: régebbi motor vagy zóna-state */
+  quality: QualityState | null;
   preamp: number;
   preampOrigin: "clean" | "manual" | "auto" | "profile";
   eqSplit: boolean;
@@ -233,6 +332,8 @@ export interface DspState {
   bass: BassParams;
   stereo: StereoParams;
   monoBass: MonoParams;
+  /** null: a motor (még) nem jelentette a futó módot és a késleltetést. */
+  monoRuntime: MonoRuntime | null;
   autogain: AutogainParams;
   outstage: OutstageParams;
   magic: MagicParams;
@@ -268,6 +369,9 @@ export interface DspState {
   wfCamera: WfCameraView;
   wfKeystone: number;
   wfFade: number;
+  // Analóg fül (mentett): a választott gép és gépenként a stílus
+  analogMachine: AnalogMachine;
+  analogStyles: AnalogStyleMap;
 
   // Bejövő üzenetek feldolgozása
   ingestServerMessage: (msg: ServerMessage) => void;
@@ -302,6 +406,8 @@ export interface DspState {
       >
     >
   ) => void;
+  setAnalogMachine: (machine: AnalogMachine) => void;
+  setAnalogStyle: (machine: AnalogMachine, style: AnalogStyle) => void;
 
   // DSP parancsok (WS küldéssel)
   setModuleEnabled: (mod: ChainModuleId, enabled: boolean) => void;
@@ -309,6 +415,8 @@ export interface DspState {
   setEditZone: (zone: number) => void;
   setEqMode: (mode: number) => void;
   setDecramp: (val: number) => void;
+  setQualityTier: (tier: "low" | "balanced" | "best") => void;
+  undoQualityTier: () => void;
   setPreamp: (val: number, origin?: DspState["preampOrigin"]) => void;
   setEqSplit: (split: boolean) => void;
   updateActiveBands: (updater: (prev: EqBandPayload[]) => EqBandPayload[], immediate?: boolean) => void;
@@ -537,6 +645,8 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   eqMode: 0,
   decramp: 0,
+  maxQuality: null,
+  quality: null,
   preamp: 0,
   preampOrigin: "clean",
   eqSplit: false,
@@ -557,6 +667,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   bass: { ...DEFAULT_BASS },
   stereo: { ...DEFAULT_STEREO },
   monoBass: { ...DEFAULT_MONO },
+  monoRuntime: null,
   autogain: { ...DEFAULT_AUTOGAIN },
   outstage: { ...DEFAULT_OUTSTAGE },
   magic: { ...DEFAULT_MAGIC },
@@ -594,6 +705,8 @@ export const useDspStore = create<DspState>((set, get) => ({
   wfCamera: "iso",
   wfKeystone: readNumStorage("aqulify_wf_keystone", 0, -6, 12),
   wfFade: readNumStorage("aqulify_wf_fade", 100, 0, 100),
+  analogMachine: loadAnalogMachine(),
+  analogStyles: loadAnalogStyles(),
 
   ingestServerMessage: (msg) => {
     if (msg.type === "state") {
@@ -666,6 +779,9 @@ export const useDspStore = create<DspState>((set, get) => ({
         ab: nextAb,
         eqMode: typeof m.eqMode === "number" ? m.eqMode : prev.eqMode,
         decramp: typeof m.decramp === "number" ? m.decramp : prev.decramp,
+        // A zóna-state-ben nincs maxQuality és quality (csak a fő láncra jönnek): ilyenkor marad az előző
+        maxQuality: parseMaxQuality(m.maxQuality) ?? prev.maxQuality,
+        quality: parseQualityState(m.quality) ?? prev.quality,
         preamp: nextPreamp,
         preampOrigin: nextPreampOrigin,
         eqSplit,
@@ -766,8 +882,11 @@ export const useDspStore = create<DspState>((set, get) => ({
               subsonicHz: toNum(m.monoBass.subsonicHz, prev.monoBass.subsonicHz),
               amount: toNum(m.monoBass.amount, prev.monoBass.amount),
               freqHz: toNum(m.monoBass.freqHz, prev.monoBass.freqHz),
+              mode: typeof m.monoBass.mode === "number" ? m.monoBass.mode : undefined,
+              subMode: typeof m.monoBass.subMode === "number" ? m.monoBass.subMode : undefined,
             }
           : prev.monoBass,
+        monoRuntime: m.monoBass ? toMonoRuntime(m.monoBass) : prev.monoRuntime,
         autogain: m.autogain
           ? {
               target: toNum(m.autogain.target, prev.autogain.target),
@@ -872,7 +991,18 @@ export const useDspStore = create<DspState>((set, get) => ({
     set(patch);
   },
 
+  setAnalogMachine: (machine) => {
+    saveAnalogMachine(machine);
+    set({ analogMachine: machine });
+  },
+  setAnalogStyle: (machine, style) => {
+    const next = { ...get().analogStyles, [machine]: style };
+    saveAnalogStyles(next);
+    set({ analogStyles: next });
+  },
+
   setModuleEnabled: (mod, enabled) => {
+    if (mod === "mono") set({ monoRuntime: null }); // a régi késleltetés már nem érvényes
     if (mod === "outputs") {
       const mo = get().multiout;
       if (!mo) {
@@ -947,6 +1077,23 @@ export const useDspStore = create<DspState>((set, get) => ({
     set({ decramp: v, lastEqSeq: seq });
     sendEngineMessage({ type: "set_decramp", val: v, seq });
     sendEngineMessage({ type: "get_eq_response", seq });
+  },
+
+  setQualityTier: (tier) => {
+    if (!get().quality) return; // régebbi motor, nincs quality state
+    // Az új quality-t a motor state-válaszból kapjuk vissza; addig optimista frissítés a tier-re
+    set((prev) => ({
+      quality: prev.quality ? { ...prev.quality, tier, undo: true } : prev.quality,
+    }));
+    sendEngineMessage({ type: "set_quality_tier", tier });
+  },
+
+  undoQualityTier: () => {
+    if (!get().quality?.undo) return; // ha quality null vagy undo false: nem küld
+    set((prev) => ({
+      quality: prev.quality ? { ...prev.quality, undo: false } : prev.quality,
+    }));
+    sendEngineMessage({ type: "undo_quality_tier" });
   },
 
   setPreamp: (val, origin = "manual") => {
@@ -1309,13 +1456,18 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   setMono: (patch) => {
-    const next = { ...get().monoBass, ...patch };
-    set({ monoBass: next });
+    const prev = get().monoBass;
+    const next = { ...prev, ...patch };
+    // Mélyvágás- vagy módváltás után a korábban jelentett futásidejű állapot elavult
+    const stale = next.subsonicHz !== prev.subsonicHz || next.mode !== prev.mode || next.subMode !== prev.subMode;
+    set(stale ? { monoBass: next, monoRuntime: null } : { monoBass: next });
     sendEngineMessage({
       type: "set_mono",
       subsonic: next.subsonicHz,
       amount: next.amount,
       freq: next.freqHz,
+      ...(next.mode === undefined ? {} : { mode: next.mode }),
+      ...(next.subMode === undefined ? {} : { subMode: next.subMode }),
     });
   },
 

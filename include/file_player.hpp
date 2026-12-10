@@ -75,6 +75,12 @@ public:
      */
     virtual uint64_t consumedFrames() const { return UINT64_MAX; }
     /**
+     * A kimenet saját DSP-láncának késleltetése keretben (kizárólagos mód: a lejátszó lánca, akár 2 s is). A
+     * megszólaltatott keretekből (consumedFrames) ennyi a lánc késleltető vonalából jött: a hallott pozíció ennyivel
+     * kisebb, és a szám vége csak ennyi keret után szól el. 0: nincs ilyen lánc. Bármely szálról.
+     */
+    virtual uint64_t dspLatencyFrames() const { return 0; }
+    /**
      * Kizárólagos (bitpontos) hangfolyam szól-e: ilyenkor a DAC a mintavétel váltásakor új órajelre áll (relék, PLL),
      * és ez alatt a szám eleje csattanhat vagy levágódhat. Ha igaz, a lejátszó az új hangfolyamot rövid csenddel
      * kezdi (FilePlayer::kRateSettleMs). Megosztott módban a rendszer keverője igazít, a DAC nem vált: false.

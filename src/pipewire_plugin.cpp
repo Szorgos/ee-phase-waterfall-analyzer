@@ -29,6 +29,7 @@
 #include "library_bridge.hpp"
 #include "radio_bridge.hpp"
 #include "upnp_bridge.hpp"
+#include "streamer_bridge.hpp"
 #include "linux_headless.hpp"
 #include "linux_default_sink.hpp"
 #include "linux_store.hpp"
@@ -686,7 +687,8 @@ int main(int argc, char* argv[]) {
     bool dirty = false;
     auto lastChange = std::chrono::steady_clock::now();
 
-    AetherSinkNode node(48000);
+    const bool lowPower = load::isRaspberryPi();
+    AetherSinkNode node(48000, lowPower);
     g_node = &node;
 #if defined(AQ_HAVE_SYSTEMD)
     LinuxTray tray;   // tálcaikon: a motor az ablak nélkül is fut, a menü: Megnyitás / Kilépés
@@ -886,6 +888,12 @@ int main(int argc, char* argv[]) {
     auto playerExclusive = []() { return false; };
 #endif
     BridgeCallbacks cb;
+    cb.liveCap = true;   // a rendszerhang és a zónák láncán fut a késési korlát (AetherSinkNode)
+    cb.liveLowPower = lowPower;
+    cb.playerLongFilter = true;   // M2: a lejátszó saját lánca (ChainPlayerDsp, ALSA) a hosszú EQ-szűrővel fut
+    // M1b: a korlát a hangforrás szerint (PipeWire-regiszter; live_source.hpp)
+    cb.liveCapActive = [&]() { return node.liveCapActive(); };
+    cb.liveCapStatus = [&]() { return node.liveCapStatusJson(); };
     cb.pullAudio = [&](float* lr, size_t maxFrames) {
 #if defined(AQ_TEST_HOOKS)
         // Csak tesztfordításban (AQ_TEST_HOOKS): AQ_TEST_STALL_PULL_AFTER=<s> után a híd szála itt beragad (élő próba)
@@ -926,6 +934,14 @@ int main(int argc, char* argv[]) {
         if (playerDsp) playerDsp->setParams(p);
 #endif
     };
+    cb.monoRuntime = [&](int zone, const ParamData& w) -> MonoRuntime {
+        if (zone > 0) return zone < multiout::kMaxOutputs ? node.zoneChain(zone).monoRuntime(w) : MonoRuntime{};
+#if defined(AQ_HAVE_ALSA)
+        if (playerFilePlayer && playerFilePlayer->isDopActive()) return MonoRuntime{};
+        if (playerExclusive()) return playerDsp->monoRuntime(w);
+#endif
+        return node.chain.monoRuntime(w);
+    };
     cb.gainReduction = [&]() {
 #if defined(AQ_HAVE_ALSA)
         if (playerFilePlayer && playerFilePlayer->isDopActive()) return 0.0;
@@ -965,6 +981,27 @@ int main(int argc, char* argv[]) {
         if (!applyOutputSink(target, true))
             std::cerr << "[PipeWire] A kért kimenet nem található vagy nem állítható be.\n";
         updateSinksCache();
+    };
+    // Automatikus profilváltás: a fizikai nyelő, amelyre a DSP kimenete ténylegesen szól (a pw_reconnect tartaléka, a
+    // visszatérés és a kézi váltás után is). A híd szála hívja, mint a statusFields-et; legfeljebb 1 s-os gyorsítótár.
+    cb.loadAutoProfile = [] { return linux_store::loadAutoProfile(); };
+    cb.saveAutoProfile = [](const std::string& doc) { return linux_store::saveAutoProfile(doc); };
+    cb.currentOutputDevice = [&]() {
+        if (std::chrono::steady_clock::now() - lastSinkQuery > std::chrono::seconds(1)) updateSinksCache();
+        autoprofile::OutputDevice d;
+        d.key = cachedCurrentSink;
+        d.kind = sinkKind(cachedCurrentSink);
+        json::Value list;
+        if (!d.key.empty() && json::parse(cachedSinksJson, list) && list.type == json::Value::Type::Array) {
+            for (const auto& s : list.arr) {
+                const json::Value* n = s.get("name");
+                if (n && n->stringOr("") == d.key) {
+                    if (const json::Value* desc = s.get("desc")) d.desc = desc->stringOr("");
+                    break;
+                }
+            }
+        }
+        return d;
     };
 
     // A telepítés módja (csomag, COPR, install.sh): a felület ebből tudja, milyen paranccsal frissíthető a program
@@ -1413,12 +1450,37 @@ int main(int argc, char* argv[]) {
     audioOpts.upnpFixedVolume = savedAudio.upnpFixedVolume;
     audioOpts.upnpAllow = savedAudio.upnpAllow;
     upnp::UpnpService upnpService(filePlayer, playQueue, cb.setVolume, cb.getVolume);
+    cb.selfUpnpUdn = [] { return upnp::UpnpService::udn(); };
+    // Streamer-cél (streamer_bridge.hpp): a sor, a "media" parancsok és a hangerő-csúszka a kiválasztott streamerre
+    // mennek. A UPnP-lejátszó (fent) a helyi hangerőt kapta: a telefonos vezérlő továbbra is a gépet szabályozza.
+    upnp::target::StreamerService::Config streamerCfg;
+    streamerCfg.selfUdn = [] { return upnp::UpnpService::udn(); };
+    upnp::target::StreamerService streamerTarget(playQueue, filePlayer, streamerCfg);
+    cb.streamerSelect = [&](const std::string& id, const std::string& mode, bool remote) { return streamerTarget.select(id, mode, remote); };
+    cb.streamerTargetJson = [&] { return streamerTarget.targetJson(); };
+    cb.streamerVersion = [&] { return streamerTarget.version(); };
+    cb.streamersFound = [&](const std::vector<streamer::Device>& d) { streamerTarget.devicesFound(d); };
+    cb.streamerSinkJson = [&](const std::string& id) { return streamerTarget.sinkJson(id); };
+    {
+        // a csúszka (set_volume) streamer-célnál a streameré; a párosítási kód felolvasása (ClaimVolumeGuard) a helyi
+        // kimeneten szól, az a helyi hangerőt állítja. A streamer hangereje a streamer_target "volume" mezőjében megy.
+        auto localSet = cb.setVolume;
+        cb.setVolume = [&, localSet](double level, int mute) {
+            if (claimVolumeActive.load() || !streamerTarget.setVolume(level, mute)) localSet(level, mute);
+        };
+    }
     cb.mediaJson = [&]() {
+        if (streamerTarget.active()) return media::toJson(playQueue.mediaInfo());   // a streamer szól (vagy áll)
         const media::Info ext = mediaSession.snapshot();
         if (!mediaUsePlayer(ext)) return media::toJson(ext);
         media::Info m = playQueue.mediaInfo();
         upnpService.patchInfo(m);
         return media::toJson(m);
+    };
+    cb.mediaCommand = [&](const std::string& action, double value) {
+        if (streamerTarget.mediaCommand(action, value)) return;
+        if (mediaUsePlayer(mediaSession.snapshot())) playQueue.command(action, value);
+        else mediaSession.command(action == "stop" ? "pause" : action, value);   // más lejátszót csak szüneteltetünk
     };
     auto optsToJsonWithDop = [](const audioopt::AudioOptions& o, bool dop) {
         std::string j = audioopt::toJson(o);
@@ -1482,6 +1544,7 @@ int main(int argc, char* argv[]) {
         }
         const bool pauseForPlayer = o.rateMode == audioopt::RateMode::Follow && playerStreamOpen();
         node.setAudioOptions(o.bufferFrames, o.keepAwake, cachedAutoQuantum);
+        node.setLiveCapPolicy(o.liveCapMode, o.liveCapApps);   // élő korlát: üzemmód és felülbírálás (M1b)
         node.setKeepAliveSuppressedForPlayer(pauseForPlayer);
         node.setRateFollow(o.rateMode == audioopt::RateMode::Follow);
         {
@@ -1907,7 +1970,8 @@ int main(int argc, char* argv[]) {
             const size_t eqLat = p.has(kFlagEq) ? node.chain.eqLatencySamples() : 0;
             const size_t limLat = p.has(kFlagLimiter) ? node.chain.limiterLatencySamples() : 0;
             const size_t convLat = p.has(kFlagConvolver) && node.chain.convolverActive() && q ? ee::ZitaInstance::latencyFor(q) : 0;
-            const double dspMs = 1000.0 * static_cast<double>(eqLat + limLat + convLat) / sr;
+            // A teljes DSP-késleltetés (a Loudness, a mélyvágás és a mono FIR-je is); az eqLat / limLat / convLat mezők maradnak
+            const double dspMs = 1000.0 * static_cast<double>(node.chain.dspLatencySamples(q)) / sr;
             const double bufMs = 1000.0 * q / sr;
             int reqBuf = 0;
             bool keep = false;
@@ -1927,7 +1991,9 @@ int main(int argc, char* argv[]) {
                 dsdFormat = alsaRaw->nativeDsdFormat();
             }
 #endif
-            const bool transparent = dopActive || (chainTransparent(p) && !crossover);
+            // Bluetooth-kimeneten nincs bitpontos átvitel (tömörített codec: SBC/AAC/aptX stb.)
+            const bool isBtOutput = sinkKind(cachedCurrentSink) == "bluetooth";
+            const bool transparent = !isBtOutput && (dopActive || (chainTransparent(p) && !crossover));
             const bool dspTransparent = dopActive || chainTransparent(p);
             char buf[720];
             std::snprintf(buf, sizeof(buf),

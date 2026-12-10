@@ -230,6 +230,8 @@ ws.s.close()
   const alerts = [];
   page.on("pageerror", e => jsErrors.push(e.message));
   page.on("dialog", async d => { alerts.push(d.message()); await d.accept(); });
+  // A teszt nem függhet a GitHubtól: az automatikus frissítés-keresés ablaka elfogná a kattintásokat (lásd gui_port.js)
+  await page.addInitScript(() => { try { localStorage.setItem("aqulify_upd_auto", "0"); } catch (e) {} });
 
   await page.goto("file://" + guiFile + "?ui=4"); // a régi (4.x) felület; alapból az 5.0 indulna
   await page.waitForFunction(() => typeof isPipewireConnected !== "undefined" && isPipewireConnected && guiStateSynced, null, { timeout: 15000 });
@@ -256,14 +258,35 @@ ws.s.close()
     return { detected, toast, alerts: [...alerts] };
   }
 
-  // NINCS MEGVALÓSÍTVA (külön lépés, az EQ-import javítása): a régi, befagyasztott 01 (OFF-sáv), 04 (24 dB/okt HP
-  // meredekség), 06 (Include), 09 (Copy bal<->jobb) és 11 (YAML DiffEq) elvárások a mai importon buknak; ide nem tartoznak.
+  // --- 01: 01-parametrikus.txt ---
+  console.log("[01] 01-parametrikus.txt");
+  {
+    const ui = await importViaModal([path.join(sampleDir, "01-parametrikus.txt")]);
+    const st = engineState();
+    const b = st.bands || [];
+    const exp = [[65, 5.8, 1.41], [120, -8.5, 4.2], [105, 3.0, 0.7], [10000, -2.0, 0.71]];
+    const okBands = b.length === 4 &&
+      exp.every(([f, g, q], i) => approx(b[i].freq, f, 0.5) && approx(b[i].gain, g, 0.1) && approx(b[i].q, q, 0.05));
+    // A fájl -6,2 dB-t ír elő, de az EQ-görbe csúcsa ennél nagyobb: a túlvezérlés elleni védelem -8,5 dB-t állít be, és
+    // a visszajelzés ezt mondja (tulajdonosi döntés, 2026-12-09: a védelem marad, igaz felirat)
+    check(okBands && st.eqSplit === 0 && approx(st.preamp, -8.5, 0.05),
+          `01: motor eqSplit=${st.eqSplit}, ${b.length} sáv (várt: 4), preamp=${st.preamp} (várt: -8.5)`);
+    const txt = await page.evaluate(() => ({ guard: t("imp.noteGuardFile", { file: "-6.2" }), file: t("imp.noteFromFile") }));
+    check(/-8\.5 dB/.test(ui.toast) && ui.toast.includes(txt.guard) && !ui.toast.includes(txt.file),
+          `01: a visszajelzés a beállított -8,5 dB-t és a védelmet nevezi meg (toast="${ui.toast.replace(/\s+/g, " ").slice(0, 220)}")`);
+    check(/OFF/.test(ui.toast) && ui.alerts.length === 0,
+          `01: a kihagyott OFF sor a visszajelzésben megnevezve (toast="${ui.toast.replace(/\s+/g, " ").slice(0, 200)}")`);
+  }
 
   // --- 02: 02-szoba-bal-jobb.txt (J2, M3, M4, M5) ---
   console.log("[02] 02-szoba-bal-jobb.txt");
   {
-    await importViaModal([path.join(sampleDir, "02-szoba-bal-jobb.txt")]);
+    const ui = await importViaModal([path.join(sampleDir, "02-szoba-bal-jobb.txt")]);
     const st = engineState();
+    // Ellenpróba a 01-hez: ha a védelem nem módosít, a felirat a fájlból beolvasott értéket mondja
+    const fromFile = await page.evaluate(() => t("imp.noteFromFile"));
+    check(/-5\.0 dB/.test(ui.toast) && ui.toast.includes(fromFile),
+          `02: a visszajelzés a fájlból beolvasott -5,0 dB-t mondja`);
     const bL = st.bands || [];
     const bR = st.bandsR || [];
     const expL = [[42, -7.5, 6.0], [87, -4.0, 3.5], [210, 2.5, 2.0], [8000, -1.5, 0.71]];
@@ -291,6 +314,26 @@ ws.s.close()
           `03: a kihagyott „LS 6dB” sor a visszajelzésben megnevezve (toast="${ui.toast.replace(/\s+/g, " ").slice(0, 160)}")`);
   }
 
+  // --- 04: 04-meredekseg.txt ---
+  console.log("[04] 04-meredekseg.txt");
+  {
+    const ui = await importViaModal([path.join(sampleDir, "04-meredekseg.txt")]);
+    const st = engineState();
+    const b = st.bands || [];
+    // Típusok: 2 = felül-, 4 = aluláteresztő, 5 = mélypolc; mód: 6 = APO, 2 = BWC (a 24 dB/okt meredekség csak ott hat)
+    const exp = [
+      { type: 2, mode: 6, slope: 0, freq: 25 },
+      { type: 4, mode: 6, slope: 0, freq: 18000, q: 0.71 },
+      { type: 5, freq: 80, gain: 3.0 },
+      { type: 2, mode: 2, slope: 1, freq: 30 },
+    ];
+    const ok = b.length === exp.length && exp.every((e, i) =>
+      Object.entries(e).every(([k, v]) => approx(b[i][k], v, k === "freq" ? 0.5 : 0.05)));
+    check(ok, `04: motorban ${b.length} sáv (várt: 4), HP 30 Hz mód/slope=${b[3]?.mode}/${b[3]?.slope} (várt 2/1)`);
+    check(/HS 6dB/.test(ui.toast) && ui.alerts.length === 0,
+          `04: a kihagyott „HS 6dB” sor a visszajelzésben megnevezve (toast="${ui.toast.replace(/\s+/g, " ").slice(0, 200)}")`);
+  }
+
   // --- 05: 05-grafikus.txt ---
   console.log("[05] 05-grafikus.txt");
   {
@@ -299,6 +342,37 @@ ws.s.close()
     const errShown = /dB/i.test(ui.detected) || /dB/i.test(ui.toast);
     check(st.modules.eq === 1 && st.bands && st.bands.length >= 1 && st.bands.length <= 10 && errShown,
           `05: GraphicEQ illesztve (${st.bands?.length} sáv, eltérés dB-ben kijelezve: ${errShown})`);
+  }
+
+  // --- 06: 06-include (fo.txt, kilepo.txt, kor-a.txt) ---
+  console.log("[06] 06-include (fo.txt, kilepo.txt, kor-a.txt)");
+  {
+    // NINCS MEGVALÓSÍTVA: Include követése a felületen (a böngésző nem olvashatja a hivatkozott fájlt; tulajdonosi döntés,
+    // 2026-12-09: most nem). A teszt a mai, megnevezett viselkedést ellenőrzi; a követést a tests/test_import.js fedi le.
+    // fo.txt: csak Include-okat ad hozzá a preamphoz, ezért nincs betölthető szűrő: megnevezett figyelmeztetés, a motor
+    // állapota változatlan.
+    const beforeFo = engineState();
+    const uiFo = await importViaModal([path.join(sampleDir, "06-include/fo.txt")]);
+    const stFo = engineState();
+    const namedFo = uiFo.alerts.length === 1 && /Include/.test(uiFo.alerts[0]) &&
+      /basszus\.txt/.test(uiFo.alerts[0]) && /magas\.txt/.test(uiFo.alerts[0]);
+    const keptFo = JSON.stringify(stFo.bands) === JSON.stringify(beforeFo.bands) && stFo.preamp === beforeFo.preamp;
+    check(namedFo && keptFo, `06/fo.txt: az Include-ok megnevezve (${namedFo}), motor változatlan (${keptFo})`);
+
+    // kilepo.txt: mindhárom Include elutasítva, a motor előző állapota változatlan
+    const before = engineState();
+    const uiKil = await importViaModal([path.join(sampleDir, "06-include/kilepo.txt")]);
+    const stKil = engineState();
+    const rejected = uiKil.alerts.length > 0 && /kilép|tiltott|forbidden|escape/i.test(uiKil.alerts.join(" ") + " " + uiKil.detected);
+    const unchanged = JSON.stringify(stKil.bands) === JSON.stringify(before.bands) && stKil.preamp === before.preamp;
+    check(rejected && unchanged, `06/kilepo.txt: elutasítva (${rejected}), motor változatlan (${unchanged})`);
+
+    // kor-a.txt: PK 100 betöltődik, az Include (kor-b.txt) megnevezve kimarad (a körkörösség felismerése: test_import.js)
+    const uiKor = await importViaModal([path.join(sampleDir, "06-include/kor-a.txt")]);
+    const stKor = engineState();
+    const namedKor = /Include/.test(uiKor.toast) && /kor-b\.txt/.test(uiKor.toast);
+    const okKor = stKor.bands && stKor.bands.length === 1 && approx(stKor.bands[0].freq, 100, 0.5) && namedKor;
+    check(okKor && uiKor.alerts.length === 0, `06/kor-a.txt: PK 100 betöltve, az Include megnevezve (${namedKor})`);
   }
 
   // --- 07: 07-konvolucio (eq.txt + WAV-ok, hianyzo.txt) ---
@@ -320,6 +394,31 @@ ws.s.close()
     const missMsg = /nincs-ilyen\.wav/i.test(uiMiss.alerts.join(" ") + " " + uiMiss.detected);
     const kept = approx(stMiss.preamp, -2.0, 0.05) && stMiss.modules.convolver === 1 && stMiss.ir && stMiss.ir.frames === 256;
     check(missMsg && kept, `07/hianyzo.txt: hibaüzenet (${missMsg}), korábbi motorállapot érintetlen (${kept})`);
+  }
+
+  // --- 09: 09-copy.txt, 09-copy-bonyolult.txt, 09-egyeb-sorok.txt ---
+  console.log("[09] 09-copy, 09-copy-bonyolult, 09-egyeb-sorok");
+  {
+    // NINCS MEGVALÓSÍTVA: csatornacsere az importban (tulajdonosi döntés, 2026-12-09: a sor megnevezve marad ki)
+    const uiC = await importViaModal([path.join(sampleDir, "09-copy.txt")]);
+    const stC = engineState();
+    const swapTxt = await page.evaluate(() => t("skip.copySwap"));
+    const namedSwap = /Copy: L=R R=L/.test(uiC.toast) && uiC.toast.includes(swapTxt);
+    const noSwap = !(stC.modules.stereo === 1 && stC.stereo && stC.stereo.mode === 6) && stC.eqSplit === 0;
+    const okBand = stC.bands && stC.bands.length === 1 && approx(stC.bands[0].freq, 100, 0.5) && approx(stC.bands[0].gain, -2.0, 0.1);
+    check(namedSwap && noSwap && okBand, `09/copy: a csere sora megnevezve kimarad (${namedSwap}), nincs csere (${noSwap}), PK 100 betöltve`);
+
+    const uiBony = await importViaModal([path.join(sampleDir, "09-copy-bonyolult.txt")]);
+    const stBony = engineState();
+    const skipBony = /Copy:/.test(uiBony.toast);
+    check(skipBony && stBony.bands && stBony.bands.length === 1 && approx(stBony.bands[0].freq, 100, 0.5),
+          `09/copy-bonyolult: a Copy sor megnevezve kimarad (${skipBony}), PK 100 betöltve`);
+
+    const uiEgy = await importViaModal([path.join(sampleDir, "09-egyeb-sorok.txt")]);
+    const stEgy = engineState();
+    const skipEgy = /Device|Stage|Eval|XYZ/.test(uiEgy.toast);
+    check(skipEgy && stEgy.bands && stEgy.bands.length === 1 && approx(stEgy.bands[0].freq, 1000, 0.5),
+          `09/egyeb-sorok: PK 1000 betöltve, a többi sor megnevezve kimarad (toast="${uiEgy.toast.replace(/\s+/g, " ").slice(0, 240)}")`);
   }
 
   // --- 10: 10-mikrofon-kalibracio.txt (+ 10-meres.csv, 10-celgorbe.txt) ---
@@ -349,6 +448,23 @@ ws.s.close()
     check(csvRes.mCount > 100 && approx(csvRes.peakF, 45, 5) && approx(csvRes.peakDb - 75, 6, 0.5) &&
           csvRes.cCount === 6 && approx(csvRes.cFirst[1], 4.0, 0.1) && approx(csvRes.cLast[1], -4.0, 0.1),
           `10/meres+celgorbe: mérés ${csvRes.mCount} pont (csúcs ${csvRes.peakF.toFixed(1)} Hz / ${csvRes.peakDb.toFixed(1)} dB), célgörbe ${csvRes.cCount} pont`);
+  }
+
+  // --- 11: 11-camilladsp.yml ---
+  console.log("[11] 11-camilladsp.yml");
+  {
+    const ui = await importViaModal([path.join(sampleDir, "11-camilladsp.yml")]);
+    const st = engineState();
+    const bL = st.bands || [];
+    const bR = st.bandsR || [];
+    const side = (b, peak) => b.length === 3 && approx(b[0].freq, 25, 0.5) && b[0].type === 2 &&
+      approx(b[1].freq, peak[0], 0.5) && approx(b[1].gain, peak[1], 0.1) && approx(b[1].q, 5.0, 0.05) &&
+      approx(b[2].freq, 8000, 1.0) && approx(b[2].gain, -1.5, 0.1) && b[2].type === 3;
+    check(st.eqSplit === 1 && side(bL, [44, -7.0]) && side(bR, [47, -6.0]) && approx(st.preamp, -5.0, 0.05) &&
+          approx(st.outstage?.delayL, 0.35, 0.02) && approx(st.outstage?.delayR, 0.0, 0.02) && st.modules.convolver === 0,
+          `11/camilladsp: eqSplit=${st.eqSplit}, L=${bL.length}, R=${bR.length}, preamp=${st.preamp}, delayL=${st.outstage?.delayL}, convolver=${st.modules.convolver}`);
+    check(/DiffEq|iir_custom/i.test(ui.toast) && ui.alerts.length === 0,
+          `11: a kihagyott DiffEq szűrő a visszajelzésben megnevezve (toast="${ui.toast.replace(/\s+/g, " ").slice(0, 200)}")`);
   }
 
   // --- 08: 08-ir WAV változatok + 4 csatornás true-stereo + 3/5 csatorna elutasítás + sérült ---

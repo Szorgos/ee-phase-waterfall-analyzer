@@ -523,6 +523,114 @@ static void testOutputLatency() {
     fs::remove(path, ec);
 }
 
+/** Késleltető DSP-láncot jelentő próba-kimenet (mint a közvetlen kimenet a lejátszó hosszú szűrőjével). */
+class LatencyOutput : public FakeOutput {
+public:
+    std::atomic<uint64_t> dspLat{0};
+    uint64_t dspLatencyFrames() const override { return dspLat.load(); }
+};
+
+static void testDspLatencyPosition() {
+    std::printf("[7b] Késleltető DSP-lánc a kimeneten (M2): a pozíció és a szám vége a lánc késésével, szünet a hallott helyen\n");
+    const uint32_t sr = 48000;
+    {
+        std::vector<float> src(sr / 5 * 2, 0.1f);   // 0,2 s
+        const std::string path = tmpPath("aq_player_dsplat.wav");
+        writeWavFloat(path, sr, 2, src);
+        auto* out = new LatencyOutput;
+        out->dspLat = sr / 10;                      // a lánc 0,1 s-ot késleltet
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.open(path);
+        out->consumed = 0;
+        pullFrames(p, *out, sr / 5 + sr / 10 + 1024);   // minden adat a kimenetnél, utána csend (a lánc kiürül)
+        out->consumed = sr / 10;                        // csak a lánc üres késleltető vonala szólt
+        const double posLat = p.position();
+        out->consumed = sr / 10 + sr / 20;
+        const double posHalf = p.position();
+        out->consumed = sr / 5;                         // a szám 0,1 s-a szólt: még nincs vége
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const bool notYet = p.state() == FilePlayer::State::Playing;
+        out->consumed = sr / 5 + sr / 10;               // a szám utolsó mintája is kijött a láncból
+        const bool ended = waitState(p, FilePlayer::State::Ended);
+        CHECK(posLat == 0.0 && std::abs(posHalf - 0.05) < 1e-9 && notYet && ended && std::abs(p.position() - 0.2) < 1e-9,
+              "0,1 s-os lánc: a pozíció %.3f, majd %.3f s; 0,1 s elszólás után még szól, a vége a lánc késése után jön",
+              posLat, posHalf);
+        p.stop();
+        std::error_code ec;
+        fs::remove(path, ec);
+    }
+    {
+        const size_t n = 2 * sr;
+        std::vector<float> src(n * 2);
+        for (size_t i = 0; i < n; ++i) src[2 * i] = src[2 * i + 1] = static_cast<float>(0.5 * std::sin(2 * kPi * 440 * i / sr));
+        const std::string path = tmpPath("aq_player_dsplat_pause.wav");
+        writeWavFloat(path, sr, 2, src);
+        auto* out = new LatencyOutput;
+        out->dspLat = sr / 2;                          // 0,5 s-os lánc
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.open(path);
+        out->consumed = 0;
+        pullFrames(p, *out, sr);                       // 1 s átadva a kimenetnek
+        out->consumed = sr;                            // 1 s szólt: ebből 0,5 s a lánc késése, a hallott hely 0,5 s
+        const int fl0 = out->flushes;
+        const double before = p.position();
+        p.pause();
+        out->consumed = 0;                             // a valódi kimenet ürítéskor nullázza a számlálót
+        const double after = p.position();
+        p.play();
+        const std::vector<float> c = pullFrames(p, *out, 256);
+        bool exact = c.size() == 512;
+        for (size_t i = 0; exact && i < c.size(); ++i) exact = c[i] == src[sr / 2 * 2 + i];
+        CHECK(out->flushes == fl0 + 1 && std::abs(before - 0.5) < 1e-9 && std::abs(after - 0.5) < 1e-9 && exact,
+              "szünet 0,5 s-os lánccal: a kimenet és a lánc ürül (%d), a pozíció %.3f s marad, folytatáskor a hallott "
+              "helytől szól, bitpontosan (a láncban várakozó rész nem vész el)", out->flushes - fl0, after);
+        // a lánc nélkül (késés 0) a szünet nem ürít: a hangfolyam a régi módon áll meg és indul
+        out->dspLat = 0;
+        const int fl1 = out->flushes;
+        p.pause();
+        p.play();
+        CHECK(out->flushes == fl1, "késés nélküli kimeneten a szünet nem ürít (a régi viselkedés)");
+        p.stop();
+        std::error_code ec;
+        fs::remove(path, ec);
+    }
+    {
+        // szünetmentes váltás késleltető lánccal: nincs ürítés; kézi váltás (open): van
+        const std::string pa = tmpPath("aq_player_dsplat_a.wav"), pb = tmpPath("aq_player_dsplat_b.wav");
+        writeWavFloat(pa, sr, 2, std::vector<float>(sr / 10 * 2, 0.1f));
+        writeWavFloat(pb, sr, 2, std::vector<float>(sr / 2 * 2, -0.1f));
+        auto* out = new LatencyOutput;
+        out->dspLat = sr / 10;
+        out->settle = true;                            // kizárólagos kimenet (a közvetlen kimenet, ahol a lánc fut)
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        int nextCalls = 0;
+        p.setNextProvider([&](uint64_t, std::string& path, uint64_t& tok) {
+            if (++nextCalls > 1) return false;
+            path = pb;
+            tok = 2;
+            return true;
+        });
+        p.open(pa);
+        out->consumed = 0;
+        const int fl0 = out->flushes;
+        const size_t lead = sr * FilePlayer::kRateSettleMs / 1000;   // indításkor a DAC átállásának csendje
+        const std::vector<float> c = pullFrames(p, *out, lead + sr / 10 + sr / 10);
+        bool joined = c.size() == (lead + sr / 5) * 2;
+        for (size_t i = 0; joined && i < c.size(); ++i)
+            joined = c[i] == (i < lead * 2 ? 0.0f : i < (lead + sr / 10) * 2 ? 0.1f : -0.1f);
+        out->consumed = lead + sr / 10 + sr / 10 + sr / 20;   // a lánc késése után a B 0,05 s-a szólt
+        const bool inB = p.currentToken() == 2 && std::abs(p.position() - 0.05) < 1e-9;
+        CHECK(joined && inB && out->flushes == fl0 && out->opens == 1,
+              "szünetmentes váltás 0,1 s-os lánccal: egy hangfolyam, mintapontos illesztés, nincs ürítés, a B-ben 0,05 s");
+        p.open(pa);
+        CHECK(out->flushes == fl0 + 1, "kézi váltás (új szám megnyitása): a kimenet és a lánc ürül");
+        p.stop();
+        std::error_code ec;
+        fs::remove(pa, ec);
+        fs::remove(pb, ec);
+    }
+}
+
 static void testLibrary() {
     std::printf("[8] Zenetár: mappák és almappák, albumok, borító, azonosítók, a híd üzenetei\n");
     const fs::path root = fs::temp_directory_path() / "aq_library_test";
@@ -3210,6 +3318,7 @@ int main() {
     testPlayer();
     testDownmix();
     testOutputLatency();
+    testDspLatencyPosition();
     testLibrary();
     testLibraryBrowse();
     testLibraryHardening();
