@@ -1,15 +1,44 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Check, Copy, Download, ExternalLink, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
+import {
+  UPD_AUTO_DELAY_MS,
+  UPD_PAGE,
+  currentVersion,
+  isNewer,
+  ownReleaseUrl,
+  runAutoUpdateCheck,
+  skipVersion,
+  useUpdateStore,
+} from "@/utils/updateCheck";
 import { openExternalUrl } from "@/ws/nativeBridge";
 import { sendEngineMessage } from "@/ws/session";
 
+// A motor fázisai (windows/engine/updater.hpp, macos/app/mac_updater.hpp), amíg a frissítés tart
+const PHASE_KEYS: Record<string, string> = {
+  download: "upd.downloadingStart",
+  verify: "upd.verifying",
+  launch: "upd.launching",
+  installing: "upd.installing",
+  open: "upd.opening",
+  opened: "upd.opened",
+};
+
+const ERROR_KEYS: Record<string, string> = {
+  download: "upd.errDownload",
+  checksum: "upd.errChecksum",
+  uac: "upd.errUac",
+  launch: "upd.errLaunch",
+  open: "upd.errOpen",
+  busy: "upd.errBusy",
+};
+
 /**
- * Frissítés dialógus (F-083).
+ * Frissítés dialógus (F-083). Itt indul a napi automatikus keresés is, mert az ablak mindig fel van csatolva.
  * - R12: A `update_install` kizárólag AlertDialog megerősítés után küldhető el.
  * - F-022: Távoli gépnél letiltva.
  */
@@ -19,6 +48,7 @@ export function UpdateDialog() {
   const activeTargetId = useAppStore((s) => s.activeTargetId);
 
   const activeModal = useSystemStore((s) => s.activeModal);
+  const openModal = useSystemStore((s) => s.openModal);
   const closeModal = useSystemStore((s) => s.closeModal);
   const lastStatus = useSystemStore((s) => s.lastStatus);
   const updateResultError = useSystemStore((s) => s.updateResultError);
@@ -35,8 +65,32 @@ export function UpdateDialog() {
   const installKind = lastStatus?.install ?? "";
   const isRemote = activeTargetId !== "local";
 
-  const newVer = avail?.ver || progress?.version || "";
-  const releaseUrl = avail?.url || "https://github.com/gergoqhg6/Aqulify/releases/latest";
+  // A felület saját keresésének eredménye csak a helyi gépre vonatkozik; a motor 6 óránként néz, ezért ez frissebb lehet
+  const checked = useUpdateStore((s) => s.latest);
+  const popupPending = useUpdateStore((s) => s.popupPending);
+  const current = currentVersion(engineVersion);
+  const own = !isRemote && checked && isNewer(checked.ver, current) ? checked : null;
+  const newVer =
+    own && (!avail?.ver || isNewer(own.ver, avail.ver)) ? own.ver : avail?.ver || progress?.version || "";
+  const releaseUrl = (own?.ver === newVer && own.url) || ownReleaseUrl(avail?.url) || UPD_PAGE;
+
+  const job = progress && (!progress.version || progress.version === newVer) ? progress : undefined;
+  const errorCode = job?.phase === "error" ? job.error || "other" : updateResultError;
+  const running = Boolean(job?.phase && PHASE_KEYS[job.phase]);
+  // Sikertelen telepítés után a gomb a kiadás oldalát nyitja meg (kézi letöltés); a „már fut” nem hiba
+  const installFailed = Boolean(errorCode) && errorCode !== "busy";
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void runAutoUpdateCheck(), UPD_AUTO_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Más nyitott ablak fölé nem ugrik fel: megvárja, amíg az bezárul
+  useEffect(() => {
+    if (!popupPending || (activeModal !== null && activeModal !== "update")) return;
+    useUpdateStore.setState({ popupPending: false });
+    if (activeModal === null && !isRemote) openModal("update");
+  }, [popupPending, activeModal, isRemote, openModal]);
 
   const linuxCmd =
     platform === "linux"
@@ -63,11 +117,17 @@ export function UpdateDialog() {
             : "upd.linuxScript";
 
   const pct =
-    progress && progress.total && progress.total > 0 && typeof progress.got === "number"
-      ? Math.min(100, Math.round((progress.got / progress.total) * 100))
+    job && job.total && job.total > 0 && typeof job.got === "number"
+      ? Math.min(100, Math.round((job.got / job.total) * 100))
       : null;
+  const statusText = !running
+    ? ""
+    : job?.phase === "download" && pct !== null
+      ? t("upd.downloading", { pct })
+      : t(PHASE_KEYS[job!.phase!]!);
 
-  const canAutoInstall = !isRemote && (platform === "windows" || platform === "macos");
+  const canAutoInstall =
+    !isRemote && !installFailed && Boolean(newVer) && (platform === "windows" || platform === "macos");
 
   const handleInstallConfirmed = () => {
     if (!newVer) return;
@@ -75,13 +135,7 @@ export function UpdateDialog() {
   };
 
   const handleSkip = () => {
-    if (newVer) {
-      try {
-        localStorage.setItem("aq_upd_skip", newVer);
-      } catch {
-        // Figyelmen kívül hagyható
-      }
-    }
+    if (newVer) skipVersion(newVer);
     closeModal();
   };
 
@@ -109,27 +163,21 @@ export function UpdateDialog() {
             <p className="m-0 text-ink-muted">{t("upd.noNotes")}</p>
 
             {/* Letöltési / telepítési állapot */}
-            {progress?.phase && (
-              <div className="p-2.5 rounded-sm border border-border bg-surface-0 font-mono text-[11px] text-ink">
-                {progress.phase === "downloading"
-                  ? pct !== null
-                    ? t("upd.downloading", { pct })
-                    : t("upd.downloadingStart")
-                  : progress.phase === "verifying"
-                    ? t("upd.verifying")
-                    : progress.phase === "launching"
-                      ? t("upd.launching")
-                      : progress.phase === "installing"
-                        ? t("upd.installing")
-                        : progress.phase === "opened"
-                          ? t("upd.opened")
-                          : progress.phase}
+            {statusText && (
+              <div
+                className="p-2.5 rounded-sm border border-border bg-surface-0 font-mono text-[11px] text-ink"
+                data-testid="update-status"
+              >
+                {statusText}
               </div>
             )}
 
-            {(updateResultError || progress?.error) && (
-              <div className="p-2.5 rounded-sm border border-danger/60 bg-danger/15 text-ink">
-                {t("upd.errOther")} ({updateResultError || progress?.error}) — {t("upd.errHint")}
+            {errorCode && (
+              <div
+                className="p-2.5 rounded-sm border border-danger/60 bg-danger/15 text-ink"
+                data-testid="update-error"
+              >
+                {t(ERROR_KEYS[errorCode] ?? "upd.errOther")} {installFailed && t("upd.errHint")}
               </div>
             )}
 
@@ -166,6 +214,8 @@ export function UpdateDialog() {
                 <button
                   type="button"
                   className="aq-btn aq-btn-primary"
+                  disabled={running}
+                  aria-disabled={running || undefined}
                   onClick={() => setConfirmInstallOpen(true)}
                   data-testid="btn-update-install"
                 >
@@ -177,6 +227,7 @@ export function UpdateDialog() {
                   type="button"
                   className="aq-btn aq-btn-primary"
                   onClick={() => openExternalUrl(releaseUrl)}
+                  data-testid="btn-update-page"
                 >
                   <ExternalLink size={13} aria-hidden="true" />
                   <span>{t("upd.update")}</span>

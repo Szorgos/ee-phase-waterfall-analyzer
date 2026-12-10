@@ -19,17 +19,15 @@ import { useAppStore } from "@/store/appStore";
 import { useSystemStore, type CloseActionPref } from "@/store/systemStore";
 import { THEME_OPTIONS, type ButtonStyle, type ThemePreference } from "@/theme/themes";
 import { setCoverOnlineEnabled, useCoverOnlineEnabled } from "@/utils/coverSearch";
+import {
+  currentVersion,
+  fetchLatestRelease,
+  isNewer,
+  readUpdAuto,
+  runAutoUpdateCheck,
+  writeUpdAuto,
+} from "@/utils/updateCheck";
 import { changeLanguageAndSync, switchToClassicUi } from "@/ws/session";
-
-const STORAGE_UPD_AUTO = "aq_upd_auto";
-
-function readUpdAuto(): boolean {
-  try {
-    return localStorage.getItem(STORAGE_UPD_AUTO) !== "0";
-  } catch {
-    return true;
-  }
-}
 
 /**
  * Beállítások → Általános fül (F-078, F-079 + Megjelenés/Nyelv/Béta):
@@ -77,29 +75,21 @@ export function GeneralTab({
 
   const handleToggleUpdAuto = (enabled: boolean) => {
     setUpdAuto(enabled);
-    try {
-      localStorage.setItem(STORAGE_UPD_AUTO, enabled ? "1" : "0");
-    } catch {
-      // Figyelmen kívül hagyható
-    }
+    writeUpdAuto(enabled);
+    if (enabled) void runAutoUpdateCheck();
   };
 
   const handleManualUpdateCheck = async () => {
     if (isRemote || updChecking) return;
     setUpdChecking(true);
     try {
-      const r = await fetch("https://api.github.com/repos/gergoqhg6/Aqulify/releases/latest", {
-        headers: { Accept: "application/vnd.github+json" },
-        cache: "no-store",
-      });
-      if (!r.ok) throw new Error(String(r.status));
-      const rel = (await r.json()) as { tag_name?: string };
-      const ver = String(rel.tag_name ?? "").replace(/^v/, "");
-      if (ver && ver !== engineVersion) {
+      const { ver } = await fetchLatestRelease();
+      const current = currentVersion();
+      if (isNewer(ver, current)) {
         showToast(t("upd.available", { ver }), "ok");
         openModal("update");
       } else {
-        showToast(t("upd.upToDate", { ver: engineVersion || ver || "—" }), "info");
+        showToast(t("upd.upToDate", { ver: current }), "info");
       }
     } catch {
       showToast(t("upd.failed"), "warn");
