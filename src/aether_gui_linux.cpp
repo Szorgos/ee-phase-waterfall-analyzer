@@ -31,6 +31,7 @@
 
 #include "aq_folder_collect.hpp"
 #include "aq_i18n.hpp"
+#include "aq_ui_defaults.hpp"
 
 extern char** environ;
 
@@ -475,6 +476,15 @@ int main() {
             if (gtkWin) g_idle_add(closeWindowIdle, gtkWin);
             return "null";
         });
+        // A felület rendszerszintű alapértékei (Pi-telepítő: /etc/aqulify/ui-defaults.conf, lásd aq_ui_defaults.hpp):
+        // a lap betöltése előtt futó szkript adja át (window.__aqDefaults). Hiányzó vagy hibás fájlnál nincs szkript.
+        // Próbához az AQULIFY_UI_DEFAULTS környezeti változó adhat meg más fájlt.
+        {
+            const char* env = std::getenv("AQULIFY_UI_DEFAULTS");
+            const std::string js = aq_ui_defaults::initScript(
+                aq_ui_defaults::readFile(env && *env ? env : aq_ui_defaults::kDefaultPath));
+            if (!js.empty()) w.init(js);
+        }
         g_wv = &w;
         w.navigate(url);
         w.run();

@@ -80,20 +80,43 @@ EOF
 # Bejelentkezés nélküli futás (lingering, tools/pi/linger.sh): képernyő nélküli Pi-n enélkül az SSH bezárásakor a
 # systemd leállítja az aqulify.service felhasználói szolgáltatást. A postinst bekapcsolja, a prerm visszavonja.
 cp "$SCRIPT_DIR/linger.sh" debian/aqulify-linger.sh
+# A felület alapértékei (tools/pi/ui-defaults.sh): Raspberry Pi-n a postinst megírja az /etc/aqulify/ui-defaults.conf
+# fájlt (graphics=low, alacsony grafika), ha még nincs ott; a helyi ablak ezt adja át a felületnek. Purge-kor törlődik.
+bash "$SCRIPT_DIR/test-ui-defaults.sh" >/dev/null || { echo "HIBA: a tools/pi/test-ui-defaults.sh nem sikerült"; exit 1; }
+cp "$SCRIPT_DIR/ui-defaults.sh" debian/aqulify-ui-defaults.sh
 [ "$(tail -n 1 debian/postinst)" = "exit 0" ] || { echo "HIBA: a debian/postinst nem 'exit 0'-val végződik"; exit 1; }
 { sed '$d' debian/postinst; cat <<'EOF'
 # Raspberry Pi: az Aqulify bejelentkezés nélkül is fusson (loginctl enable-linger a telepítő felhasználónak)
 if [ "$1" = "configure" ] && [ -x /usr/lib/aqulify/aqulify-linger ]; then
     /usr/lib/aqulify/aqulify-linger enable || true
 fi
+# Raspberry Pi: a felület alapból alacsony grafikával induljon (csak ha a fájl még nincs ott)
+if [ "$1" = "configure" ] && [ -x /usr/lib/aqulify/aqulify-ui-defaults ]; then
+    /usr/lib/aqulify/aqulify-ui-defaults apply || true
+fi
 exit 0
 EOF
 } > debian/postinst.new
 mv debian/postinst.new debian/postinst
-chmod 755 debian/aqulify-tune.sh debian/prerm debian/aqulify-linger.sh debian/postinst
-sed -i 's|\(\tinstall -m 755 debian/postrm \$(D)/DEBIAN/postrm\)|\1\n\tinstall -m 755 debian/aqulify-tune.sh $(D)/usr/bin/aqulify-tune\n\tinstall -m 755 debian/prerm $(D)/DEBIAN/prerm\n\tinstall -D -m 755 debian/aqulify-linger.sh $(D)/usr/lib/aqulify/aqulify-linger|' debian/rules
+[ "$(tail -n 1 debian/postrm)" = "exit 0" ] || { echo "HIBA: a debian/postrm nem 'exit 0'-val végződik"; exit 1; }
+{ sed '$d' debian/postrm; cat <<'EOF'
+# Teljes eltávolításkor (purge) a felület alapérték-fájlja is törlődik (nem conffile, ezért a dpkg magától nem törölné).
+# A segédszkript ekkor már nincs meg, ezért a törlés itt helyben van.
+if [ "$1" = "purge" ]; then
+    rm -f /etc/aqulify/ui-defaults.conf
+    rmdir /etc/aqulify 2>/dev/null || true
+fi
+exit 0
+EOF
+} > debian/postrm.new
+mv debian/postrm.new debian/postrm
+chmod 755 debian/aqulify-tune.sh debian/prerm debian/aqulify-linger.sh debian/aqulify-ui-defaults.sh debian/postinst debian/postrm
+sed -i 's|\(\tinstall -m 755 debian/postrm \$(D)/DEBIAN/postrm\)|\1\n\tinstall -m 755 debian/aqulify-tune.sh $(D)/usr/bin/aqulify-tune\n\tinstall -m 755 debian/prerm $(D)/DEBIAN/prerm\n\tinstall -D -m 755 debian/aqulify-linger.sh $(D)/usr/lib/aqulify/aqulify-linger\n\tinstall -D -m 755 debian/aqulify-ui-defaults.sh $(D)/usr/lib/aqulify/aqulify-ui-defaults|' debian/rules
 grep -Fq $'\tinstall -D -m 755 debian/aqulify-linger.sh $(D)/usr/lib/aqulify/aqulify-linger' debian/rules || { echo "HIBA: az aqulify-linger telepítése nem került be a debian/rules fájlba"; exit 1; }
+grep -Fq $'\tinstall -D -m 755 debian/aqulify-ui-defaults.sh $(D)/usr/lib/aqulify/aqulify-ui-defaults' debian/rules || { echo "HIBA: az aqulify-ui-defaults telepítése nem került be a debian/rules fájlba"; exit 1; }
 grep -Fq 'aqulify-linger enable' debian/postinst || { echo "HIBA: a lingering nem került be a debian/postinst fájlba"; exit 1; }
+grep -Fq 'aqulify-ui-defaults apply' debian/postinst || { echo "HIBA: a felület alapértéke nem került be a debian/postinst fájlba"; exit 1; }
+grep -Fq 'rm -f /etc/aqulify/ui-defaults.conf' debian/postrm || { echo "HIBA: a felület alapérték-fájljának törlése nem került be a debian/postrm fájlba"; exit 1; }
 grep -Fq $'\tinstall -m 755 debian/aqulify-tune.sh $(D)/usr/bin/aqulify-tune' debian/rules || { echo "HIBA: az aqulify-tune telepítése nem került be a debian/rules fájlba"; exit 1; }
 grep -Fq $'\tinstall -m 755 debian/prerm $(D)/DEBIAN/prerm' debian/rules || { echo "HIBA: a debian/prerm telepítése nem került be a debian/rules fájlba"; exit 1; }
 start=$(date +%s)
