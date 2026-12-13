@@ -2,13 +2,19 @@
  * @file test_rt_load_stats.cpp
  * @brief Egységtesztek a túlterhelés-érzékelés közös mérőszám-szerkezetéhez (include/rt_load_stats.hpp).
  */
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <thread>
+#include <vector>
 
+#include "ee_dsp.hpp"
+#include "mono_bass.hpp"
 #include "rt_load_stats.hpp"
+#include "thread_cpu_clock.hpp"
 
 namespace {
 
@@ -381,6 +387,139 @@ void testConcurrentAtomicReadWrite() {
     check(end.lateAudioPeriods == kIters, "összes T3 megérkezett");
 }
 
+void testPlatformCpuMeterRealThreads() {
+    std::printf("[8] Valódi szálon CPU-idő mérő: pörgő vs. alvó szál, két szálas segédszál...\n");
+#if defined(_WIN32)
+    PlatformThreadCpuMeter m;
+    const auto s0 = m.snapshot();
+    const uint64_t t0 = m.beginSpan();
+    m.endSpan(t0, 50'000'000ULL);
+    const auto s1 = m.snapshot();
+    const auto r = computeCpuRatio(s0, s1);
+    check(!PlatformThreadCpuClock::kSupported, "Windowson kSupported == false (1w lépés)");
+    check(!r.valid && near(r.reserve(), 0.0), "Windowson a hányad valid == false (nincs hamis tartalék)");
+#else
+    check(PlatformThreadCpuClock::kSupported, "POSIX-on PlatformThreadCpuClock támogatott");
+
+    // a) Pörgő szál: CPU-időben 30 ms munkát végez 30 ms hangidőre -> hányad közel 1,0 (terhelésfüggetlen!)
+    PlatformThreadCpuMeter busyMeter;
+    const auto b0 = busyMeter.snapshot();
+    volatile double sink = 0.0;
+    std::thread busyThread([&]() {
+        const uint64_t targetCpuNs = 30'000'000ULL;
+        const uint64_t start = busyMeter.beginSpan();
+        double acc = 1.0;
+        while (counterDelta(start, busyMeter.clock()()) < targetCpuNs) {
+            for (int i = 0; i < 4000; ++i) acc = acc * 1.0000001 + 0.0000003;
+        }
+        sink = acc;
+        busyMeter.endSpan(start, targetCpuNs);
+    });
+    busyThread.join();
+    (void)sink;
+    const auto b1 = busyMeter.snapshot();
+    const auto rBusy = computeCpuRatio(b0, b1);
+    check(rBusy.valid && rBusy.ratio() >= 0.70 && rBusy.ratio() <= 2.50,
+          "pörgő valódi szál hányada nagy (CPU-idő alapon terhelés mellett is stabil)");
+
+    // b) Alvó szál: 50 ms alvás 50 ms hangidőre -> szál-CPU-idő közel 0, hányad kicsi
+    PlatformThreadCpuMeter sleepMeter;
+    const auto sl0 = sleepMeter.snapshot();
+    std::thread sleepThread([&]() {
+        const uint64_t start = sleepMeter.beginSpan();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        sleepMeter.endSpan(start, 50'000'000ULL);
+    });
+    sleepThread.join();
+    const auto sl1 = sleepMeter.snapshot();
+    const auto rSleep = computeCpuRatio(sl0, sl1);
+    check(rSleep.valid && rSleep.ratio() < 0.15, "alvó valódi szál hányada közel 0 (< 0,15)");
+
+    // c) Két szál (főszál + segédszál): a segédszál CPU-ideje beleszámít az összegbe
+    PlatformThreadCpuMeter primaryMeter;
+    PlatformThreadCpuMeter workerMeter;
+    const ThreadPairCpuSnapshot p0{ primaryMeter.snapshot(), workerMeter.snapshot() };
+    volatile double sinkP = 0.0, sinkW = 0.0;
+    std::thread tPrimary([&]() {
+        const uint64_t start = primaryMeter.beginSpan();
+        double acc = 1.0;
+        while (counterDelta(start, primaryMeter.clock()()) < 25'000'000ULL) {
+            for (int i = 0; i < 4000; ++i) acc = acc * 1.0000001 + 0.0000002;
+        }
+        sinkP = acc;
+        primaryMeter.endSpan(start, 50'000'000ULL); // ~0,50 hányad
+    });
+    std::thread tWorker([&]() {
+        const uint64_t start = workerMeter.beginSpan();
+        double acc = 1.0;
+        while (counterDelta(start, workerMeter.clock()()) < 15'000'000ULL) {
+            for (int i = 0; i < 4000; ++i) acc = acc * 1.0000001 + 0.0000004;
+        }
+        sinkW = acc;
+        workerMeter.endSpanCpuOnly(start); // ~0,30 hányad a közös 50 ms hangidőre
+    });
+    tPrimary.join();
+    tWorker.join();
+    (void)sinkP;
+    (void)sinkW;
+    const ThreadPairCpuSnapshot p1{ primaryMeter.snapshot(), workerMeter.snapshot() };
+    const auto rDual = computeCpuRatio(p0, p1);
+    check(rDual.valid && rDual.ratioMax >= 0.35 && rDual.ratioSum > rDual.ratioMax + 0.15 &&
+          near(rDual.ratio(), rDual.ratioMax),
+          "két valódi szálnál a segédszál ideje beleszámít (ratioSum > ratioMax, ratio() == ratioMax)");
+#endif
+}
+
+void testT4HelperStopsTransitions() {
+    std::printf("[9] T4 helperStops: konvolver és FIR leállás átmenetenként egyszer nő...\n");
+
+    // a) Konvolver (ee::ZitaInstance): első hiba 0 -> 1, további blokkok nem növelik
+    {
+        AtomicCounter stops;
+        ee_analyzer::ee::ZitaInstance zi;
+        zi.setStopCounter(&stops);
+        float l = 0.0f, r = 0.0f;
+        check(!zi.failed() && stops.load() == 0, "ZitaInstance kezdetben ép, stops == 0");
+        check(!zi.process(&l, &r, 0), "nem inicializált ZitaInstance process(0) leállást vált ki");
+        check(zi.failed() && stops.load() == 1, "első átmenetnél helperStops 1 lett");
+        for (int i = 0; i < 10; ++i) {
+            check(!zi.process(&l, &r, 0), "további blokkok továbbra is false-t adnak");
+        }
+        check(stops.load() == 1, "további blokkok nem növelik újra a ZitaInstance helperStops számlálót");
+    }
+
+    // b) MonoBass FIR: ép működésnél helperStops == 0, és FirUnit valódi zita-hibánál failed() -> true
+    {
+        ee_analyzer::mono::MonoBass mb;
+        mb.setSampleRate(48000);
+        ee_analyzer::ParamData d = ee_analyzer::transparentParams();
+        d.subsonicHz = 20;
+        d.subsonicMode = ee_analyzer::mono::kModeFir;
+        d.set(ee_analyzer::kFlagMono, true);
+        d.monoMode = ee_analyzer::mono::kModeFir;
+        mb.update(d);
+        mb.serviceWorker(d, 48000, true);
+
+        std::vector<float> L(256, 0.1f), R(256, -0.1f);
+        for (int blk = 0; blk < 16; ++blk) {
+            mb.process(L.data(), R.data(), L.size());
+        }
+        check(mb.helperStops() == 0 && !mb.helperFallbackActive(),
+              "ép FIR futásnál MonoBass::helperStops == 0 és nincs tartalék-üzem");
+        check(mb.subModeActive() == ee_analyzer::mono::kModeFir &&
+              mb.mixModeActive() == ee_analyzer::mono::kModeFir,
+              "ép futásnál mindkét MonoBass rész FIR módban marad");
+
+        // Valódi FirUnit sikertelen zita-példánnyal (build() üres kernellel false -> zita nem ST_PROC -> failed())
+        ee_analyzer::mono::FirUnit badUnit;
+        check(!badUnit.build({}, 0, 20.0, 48000, 1), "üres kernelű FirUnit::build() false");
+        check(!badUnit.failed(), "process előtt a FirUnit még nem failed");
+        std::vector<float> x(128, 0.25f), y(128, 0.0f);
+        badUnit.process(x.data(), nullptr, y.data(), nullptr, x.size());
+        check(badUnit.failed(), "FirUnit valódi zita_.process() hibánál failed() == true");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -392,6 +531,8 @@ int main() {
     testBuildOverloadTickInputAndExclusions();
     testConversionsAndEdgeCases();
     testConcurrentAtomicReadWrite();
+    testPlatformCpuMeterRealThreads();
+    testT4HelperStopsTransitions();
     std::printf("\n%s (%d OK, %d hiba)\n", g_fail == 0 ? "MINDEN TESZT SIKERES" : "SIKERTELEN", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

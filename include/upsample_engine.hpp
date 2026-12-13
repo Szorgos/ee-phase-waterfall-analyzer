@@ -20,6 +20,7 @@
 #include <soxr.h>
 #include "audio_options.hpp"
 #include "src_fft64.hpp"
+#include "thread_cpu_clock.hpp"
 
 namespace ee_analyzer {
 
@@ -35,6 +36,8 @@ public:
      */
     void setThreads(int n) { threads_ = (n == 2) ? 2 : 1; }
     int threads() const { return threads_; }
+    /** Két szálas számítás segédszálának halmozott CPU-ideje (figyelő szál olvassa, nem nulláz). */
+    load::ThreadCpuSnapshot workerCpuSnapshot() const noexcept { return workerCpuMeter_.snapshot(); }
 
     UpsampleEngine(const UpsampleEngine&) = delete;
     UpsampleEngine& operator=(const UpsampleEngine&) = delete;
@@ -532,7 +535,9 @@ private:
                 const size_t inFrames = jobInFrames_, cap = jobOutCap_;
                 lk.unlock();
                 size_t done = 0;
+                const uint64_t cpuStart = workerCpuMeter_.beginSpan();
                 const soxr_error_t e = runOne(soxrR_, in, inFrames, outR_.data(), cap, done);
+                workerCpuMeter_.endSpanCpuOnly(cpuStart);
                 lk.lock();
                 jobOutFrames_ = done;
                 jobErr_ = e;
@@ -563,6 +568,8 @@ private:
     const float* jobIn_ = nullptr;
     size_t jobInFrames_ = 0, jobOutCap_ = 0, jobOutFrames_ = 0;
     soxr_error_t jobErr_ = nullptr;
+    // Halmozott segédszál-CPU-mérő (reset() és stopWorker() nem nullázza; írja: worker_, olvassa: figyelő szál)
+    load::PlatformThreadCpuMeter workerCpuMeter_;
 
     soxr_t soxr_ = nullptr;
     soxr_t down_ = nullptr;          // szűrő a DAC rátáján: a második (2·srcRate → srcRate) lépés

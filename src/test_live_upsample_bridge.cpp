@@ -555,6 +555,95 @@ int main() {
               "az új forrás bemenetével újra előtöltve szól tovább");
     }
 
+    std::printf("[L10] Halmozott T2 számlálók (lagUnderrunFrames, inputOverrunFrames, inFrames), configure() megőrzés és CPU-mérő\n");
+    {
+        audioopt::AudioOptions o;
+        o.upsampleEngine = 0;
+        o.upsamplePrecision = 24;
+        o.upsampleThreads = 2;
+        o.upsampleHeadroomDb = 0.0f;
+        const uint32_t sr = 48000, dr = 96000;
+        LiveUpsampleBridge br;
+        CHECK(br.configure(sr, dr, o, nullptr, /*enableDriftControl=*/false), "L10: configure");
+
+        std::vector<float> inBlk(1024 * 2, 0.2f), outBlk(512 * 2, 0.0f);
+        // 1. Előtöltés és kiürítés üres bemenettel: sima alulcsordulásnál lagUnderrunFrames NEM nő
+        for (int b = 0; b < 16; ++b) {
+            br.pushInput(inBlk.data(), 1024);
+            while (br.stepOnce()) {}
+        }
+        CHECK(br.pullOutput(outBlk.data(), 512) == 512 && br.status().prefilled, "L10: előtöltve szól");
+        while (br.outAvailableFrames() > 0) {
+            br.pullOutput(outBlk.data(), std::min<size_t>(512, br.outAvailableFrames()));
+        }
+        CHECK(br.inAvailableFrames() == 0, "L10: bemeneti gyűrű üres");
+        const auto cEmptyBefore = br.loadCountersSnapshot();
+        br.pullOutput(outBlk.data(), 512);
+        const auto cEmptyAfter = br.loadCountersSnapshot();
+        CHECK(br.status().underruns >= 512 && cEmptyAfter.lagUnderrunFrames == cEmptyBefore.lagUnderrunFrames,
+              "L10: kiürült bemenetnél underruns nő, de T2 lagUnderrunFrames nem nő");
+
+        // 2. Késleltetett stepOnce várakozó bemenettel (>= kWorkChunk = 1024) -> lagUnderrunFrames nő
+        br.pushInput(inBlk.data(), 1024);
+        br.pushInput(inBlk.data(), 1024);
+        CHECK(br.inAvailableFrames() >= 1024, "L10: bemeneti gyűrűben >= 1024 keret vár");
+        br.pullOutput(outBlk.data(), 512);
+        const auto cLag = br.loadCountersSnapshot();
+        CHECK(cLag.lagUnderrunFrames == cEmptyAfter.lagUnderrunFrames + 512,
+              "L10: várakozó bemenettel + késleltetett stepOnce mellett lagUnderrunFrames +512");
+        CHECK(cLag.inFrames >= 18 * 1024, "L10: inFrames halmozódott");
+
+        // 3. Szabad kimeneti gyűrű + futó kimenet mellett bemeneti túlcsordulás -> inputOverrunFrames nő
+        const auto cBeforeFreeOv = br.loadCountersSnapshot();
+        for (int b = 0; b < 70; ++b) br.pushInput(inBlk.data(), 1024); // > 65536 -> túlcsordul
+        const auto cAfterFreeOv = br.loadCountersSnapshot();
+        CHECK(br.status().overruns > 0 && cAfterFreeOv.inputOverrunFrames > cBeforeFreeOv.inputOverrunFrames,
+              "L10: szabad kimeneti gyűrű mellett bemeneti túlcsordulás növeli inputOverrunFrames-t");
+
+        // 4. Teli kimeneti gyűrűnél (freeSpace < minOutFreeFrames) a bemeneti túlcsordulás NEM növeli inputOverrunFrames-t
+        while (br.stepOnce()) {}
+        for (int b = 0; b < 200; ++b) {
+            br.pushInput(inBlk.data(), 1024);
+            while (br.stepOnce()) {}
+            if (br.outAvailableFrames() > 262144 - 16384) break;
+        }
+        CHECK(br.outAvailableFrames() > 262144 - 16384, "L10: kimeneti gyűrű megtelt (freeSpace < minOutFreeFrames)");
+        const uint64_t legacyOvBefore = br.status().overruns;
+        const auto cFullBefore = br.loadCountersSnapshot();
+        for (int b = 0; b < 75; ++b) br.pushInput(inBlk.data(), 1024); // inRing megtelik és túlcsordul
+        const auto cFullAfter = br.loadCountersSnapshot();
+        CHECK(br.status().overruns > legacyOvBefore &&
+              cFullAfter.inputOverrunFrames == cFullBefore.inputOverrunFrames,
+              "L10: teli kimeneti gyűrűnél a bemeneti túlcsordulás nem növeli inputOverrunFrames-t");
+
+        // 5. configure() után a halmozott számlálók megmaradnak, míg a régi status() számlálók 0-ra állnak
+        const auto beforeReconf = br.loadCountersSnapshot();
+        CHECK(br.configure(sr, dr, o, nullptr, /*enableDriftControl=*/false), "L10: második configure");
+        const auto afterReconf = br.loadCountersSnapshot();
+        CHECK(br.status().underruns == 0 && br.status().overruns == 0,
+              "L10: configure() után a régi status().underruns/overruns 0 marad (kompatibilitás)");
+        CHECK(afterReconf.lagUnderrunFrames == beforeReconf.lagUnderrunFrames &&
+              afterReconf.inputOverrunFrames == beforeReconf.inputOverrunFrames &&
+              afterReconf.inFrames == beforeReconf.inFrames,
+              "L10: configure() után a halmozott T2 számlálók megmaradnak");
+
+        // 6. Híd CPU-mérő (Linux/macOS: főszál + 2 szálas segédszál)
+        const auto cpu0 = br.bridgePairCpuSnapshot();
+        for (int b = 0; b < 12; ++b) {
+            br.pushInput(inBlk.data(), 1024);
+            while (br.stepOnce()) {}
+        }
+        const auto cpu1 = br.bridgePairCpuSnapshot();
+        const auto ratio = load::computeCpuRatio(cpu0, cpu1);
+#if defined(_WIN32)
+        CHECK(!ratio.valid, "L10: Windowson a szál-CPU-óra még NINCS MEGVALÓSÍTVA -> valid == false");
+#else
+        CHECK(ratio.valid && ratio.audioTimeNs > 0 && ratio.cpuTimeNs > 0 &&
+              cpu1.worker.cpuTimeNs > cpu0.worker.cpuTimeNs,
+              "L10: híd CPU-mérő aktív főszálon és 2 szálas segédszálon");
+#endif
+    }
+
     if (g_fail == 0) std::printf("\nMINDEN LIVE BRIDGE TESZT SIKERES (0 hiba)\n");
     else std::printf("\n%d HIBA: SIKERTELEN\n", g_fail);
     return g_fail == 0 ? 0 : 1;

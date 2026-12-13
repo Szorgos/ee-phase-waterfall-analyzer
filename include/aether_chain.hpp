@@ -34,6 +34,7 @@
 #include "autogain.hpp"
 #include "ab_compare.hpp"
 #include "out_stage.hpp"
+#include "rt_load_stats.hpp"
 #include "watchdog.hpp"
 
 namespace ee_analyzer {
@@ -329,6 +330,18 @@ public:
     }
     bool isLoudnessClipping() const { return current_.has(kFlagLoudness) && loudness_.isClipping(); }
     bool convolverActive() const { return irStage_.active != nullptr; }
+    /** T4: FIR- és konvolver-segédszál leállások halmozott száma (átmenetenként egyszer nő; nem nullázódik). */
+    uint64_t helperStops() const noexcept { return monoBass_.helperStops() + convHelperStops_.load(); }
+    /** T4 reteszelt állapot (J4): jelenleg is IIR-tartalékon fut-e a FIR-rész, vagy leállt-e a futó konvolver. */
+    bool helperFallbackActive() const noexcept {
+        return monoBass_.helperFallbackActive() || convFailed_.load(std::memory_order_relaxed);
+    }
+    /**
+     * FIR- és konvolver-segédszál (zita Convlevel) CPU-pillanatképe.
+     * NINCS MEGVALÓSÍTVA: a zita-convolver belső ZConvlevel szálai a third_party/zita-convolver alatt futnak,
+     * amely nem módosítható jóváhagyás nélkül (a visszatérő pillanatkép 0 -> valid == false).
+     */
+    load::ThreadCpuSnapshot helperCpuSnapshot() const noexcept { return load::ThreadCpuSnapshot{}; }
     /** Ürítés után a konvolver új, üres példánya még készül (addig az ága csendes); a feldolgozó szálról olvasd. */
     bool convolverRebuilding() const { return convHold_; }
 
@@ -596,6 +609,7 @@ private:
         std::memcpy(dryL_.data(), L, m * sizeof(float));
         std::memcpy(dryR_.data(), R, m * sizeof(float));
         inst->process(L, R, m); // sikertelen hívásnál a puffer a bemenet marad (EasyEffects-ben is)
+        convFailed_.store(inst->failed(), std::memory_order_relaxed);
         for (size_t i = 0; i < m; ++i) {
             L[i] = (convWet_ * L[i]) + (convDry_ * dryL_[i]);
             R[i] = (convWet_ * R[i]) + (convDry_ * dryR_[i]);
@@ -845,7 +859,9 @@ private:
                 if (published && publishedInst && publishedInst->failed()) rebuild = true;
                 if (rebuild && kernel.valid() && quantum != 0) {
                     auto* inst = new ee::ZitaInstance();
+                    inst->setStopCounter(&convHelperStops_);
                     if (inst->init(kernel, quantum)) {
+                        convFailed_.store(false, std::memory_order_relaxed);
                         publish(inst);
                         publishedInst = inst;
                         published = true;
@@ -856,6 +872,7 @@ private:
                     }
                 }
             } else if (published) {
+                convFailed_.store(false, std::memory_order_relaxed);
                 publish(nullptr);
                 published = false;
                 publishedInst = nullptr;
@@ -938,6 +955,8 @@ private:
     std::atomic<uint32_t> workerSeenSeq_{0};
     std::atomic<uint64_t> workerSeenIr_{0};
     std::atomic<uint32_t> workerSeenQuantum_{0};
+    load::AtomicCounter convHelperStops_;       // T4 (konvolver): írja: hangszál (ZitaInstance átmenetkor); olvassa: figyelő szál
+    std::atomic<bool> convFailed_{false};       // T4 reteszelt jelző (konvolver): írja: hangszál / háttérszál; olvassa: figyelő szál
     std::function<void()> tick_;
     std::thread worker_;
 };

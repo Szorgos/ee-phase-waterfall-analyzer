@@ -55,6 +55,7 @@
 
 #include "ee_dsp.hpp"
 #include "param_block.hpp"
+#include "rt_load_stats.hpp"
 
 namespace ee_analyzer {
 namespace mono {
@@ -473,6 +474,12 @@ public:
     /** A ténylegesen futó mód (0 IIR, 1 FIR): túlterhelés után IIR, ha a beállított FIR. */
     int32_t subModeActive() const { return subModeActive_.load(std::memory_order_relaxed); }
     int32_t mixModeActive() const { return mixModeActive_.load(std::memory_order_relaxed); }
+    /** T4: FIR-segédszál leállások halmozott száma (ép -> leállt átmenetenként egyszer nő; nem nullázódik). */
+    uint64_t helperStops() const noexcept { return helperStops_.load(); }
+    /** T4 reteszelt állapot (J4): jelenleg is IIR-tartalékon fut-e bármelyik FIR-rész. */
+    bool helperFallbackActive() const noexcept {
+        return subFailed_.load(std::memory_order_relaxed) || mixFailed_.load(std::memory_order_relaxed);
+    }
     /** A FIR késleltetése egy mélyvágás-értékre és a mono-keverésre a mostani mintavételen (a tesztnek és a felületnek). */
     size_t subFirLatency(int32_t hz) const { const int i = subIndex(hz); return i < 0 ? 0 : subD_[i] + block_; }
     size_t mixFirLatency() const { return mixD_ + block_; }
@@ -600,7 +607,9 @@ private:
     void failSub() {
         retire(subActive_);
         subActive_ = nullptr;
-        subFailed_.store(true, std::memory_order_relaxed);
+        if (!subFailed_.exchange(true, std::memory_order_relaxed)) {
+            helperStops_.add(1);
+        }
         subL_.reset();
         subR_.reset();
         subPrime_ = 0.0;
@@ -609,7 +618,9 @@ private:
 
     void failMix() {
         dropMixUnits();
-        mixFailed_.store(true, std::memory_order_relaxed);
+        if (!mixFailed_.exchange(true, std::memory_order_relaxed)) {
+            helperStops_.add(1);
+        }
         apM_.reset();
         apS_.reset();
         lpS_.reset();
@@ -772,6 +783,7 @@ private:
     std::atomic<FirUnit*> subPending_{nullptr}, mixPending_{nullptr};
     std::atomic<FirUnit*> retired_[kRetired]{};
     std::atomic<bool> subFailed_{false}, mixFailed_{false};
+    load::AtomicCounter helperStops_;   // T4: írja: hangszál (failSub/failMix átmenetkor); olvassa: figyelő szál / hibajelentés
     std::atomic<uint64_t> activeSubKey_{0}, activeMixKey_{0}, warmMixKey_{0};
     std::atomic<size_t> subLat_{0}, mixLat_{0};
     std::atomic<int32_t> subModeActive_{kModeIir}, mixModeActive_{kModeIir};

@@ -349,6 +349,9 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
             dopDsdRate_ = seg->dsdRate;
             dopFallback_.clear();
             rate_ = seg->dopRate;
+            engineInUse_.store(-1, std::memory_order_relaxed);
+            precisionInUse_.store(0, std::memory_order_relaxed);
+            targetRateInUse_.store(seg->dopRate, std::memory_order_relaxed);
             seg->total = seg->dopTotal;
             seg->start = 0;
             seg->end = UINT64_MAX;
@@ -408,6 +411,9 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
             if (targetRate < srcRate && upsampleOpts_.downsampleEngine >= 0) convOpts.upsampleEngine = upsampleOpts_.downsampleEngine;
             upsampler_.initWithOptions(srcRate, targetRate, 2, convOpts);
         }
+        engineInUse_.store(upsampler_.engineType(), std::memory_order_relaxed);
+        precisionInUse_.store(upsampleOpts_.upsamplePrecision, std::memory_order_relaxed);
+        targetRateInUse_.store(targetRate, std::memory_order_relaxed);
         rate_ = targetRate;
         if (seg->total > 0) {
             seg->total = static_cast<uint64_t>(std::round(static_cast<double>(seg->dec->totalFrames()) * targetRate / srcRate));
@@ -417,6 +423,9 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
         upsampleFilterOnly_ = false;
         upsampleSrcRate_ = srcRate;
         upsampleTargetRate_ = srcRate;
+        engineInUse_.store(-1, std::memory_order_relaxed);
+        precisionInUse_.store(0, std::memory_order_relaxed);
+        targetRateInUse_.store(srcRate, std::memory_order_relaxed);
         upsampler_.reset();
         rate_ = srcRate;
     }
@@ -436,6 +445,9 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
     if (!out_->open(rate_, [this](float* s, size_t n) { render(s, n); }, &err)) {
         segs_.clear();
         state_ = State::Idle;
+        engineInUse_.store(-1, std::memory_order_relaxed);
+        precisionInUse_.store(0, std::memory_order_relaxed);
+        targetRateInUse_.store(0, std::memory_order_relaxed);
         if (error) *error = err.empty() ? "A hangkimenet nem nyitható meg." : err;
         return false;
     }
@@ -486,6 +498,9 @@ void FilePlayer::stopLocked() {
     dopDsdRate_ = 0;
     dopFallback_.clear();
     outputReleased_ = false;
+    engineInUse_.store(-1, std::memory_order_relaxed);
+    precisionInUse_.store(0, std::memory_order_relaxed);
+    targetRateInUse_.store(0, std::memory_order_relaxed);
     if (state_.load() == State::Idle) return;
     state_ = State::Idle;
     out_->close();
@@ -783,7 +798,7 @@ bool FilePlayer::appendNextLocked() {
     return false;
 }
 
-bool FilePlayer::fillLocked() {
+bool FilePlayer::fillLocked(bool measureCpu) {
     if (dopActive_.load()) {
         while (!eof_.load() && !segs_.empty()) {
             Segment& s = segs_.back();
@@ -796,6 +811,7 @@ bool FilePlayer::fillLocked() {
                 if (!appendNextLocked()) { eof_ = true; break; }
                 continue;
             }
+            const uint64_t cpuStart = measureCpu ? decoderCpuMeter_.beginSpan() : 0u;
             // 1 DoP keret = 2 DSD bájt csatornánként (MSB-first); ReplayGain és mintamódosítás nélkül
             if (dopRawBuf_.size() < kChunkFrames * 2 * srcCh)
                 dopRawBuf_.assign(kChunkFrames * 2 * srcCh, dsd::kDsdSilenceByte);
@@ -836,6 +852,7 @@ bool FilePlayer::fillLocked() {
                 dopRing_[idx + 1] = dopFrameBuf_[2 * i + 1];
             }
             wr_.store(w + gotFrames, std::memory_order_release);
+            if (measureCpu) decoderCpuMeter_.endSpanFrames(cpuStart, gotFrames, rate_);
         }
         return false;
     }
@@ -849,6 +866,7 @@ bool FilePlayer::fillLocked() {
         const size_t minFree = std::max<size_t>(kChunkFrames * ratioCeil + 1024, upsampleActive_.load() ? 16384u : kChunkFrames);
         if (free < minFree) return true;
         if (draining_.load()) {
+            const uint64_t cpuStart = measureCpu ? decoderCpuMeter_.beginSpan() : 0u;
             // A szám vége felmintavételezéskor: a szűrő kiürítése lépésenként, legfeljebb annyi, amennyi elfér; amíg a
             // libsoxr ad mintát, a szám nem ért véget (hosszú szűrőnél egyetlen hívás nem üríti ki, a vége elveszne)
             if (upsampleOutBuf_.size() < kFlushChunkFrames * 2) upsampleOutBuf_.resize(kFlushChunkFrames * 2);
@@ -861,6 +879,7 @@ bool FilePlayer::fillLocked() {
                 ring_[idx + 1] = upsampleOutBuf_[2 * i + 1];
             }
             wr_.store(w + flFrames, std::memory_order_release);
+            if (measureCpu && flFrames > 0) decoderCpuMeter_.endSpanFrames(cpuStart, flFrames, rate_);
             if (flFrames == 0) {
                 s.end = base_.load() + wr_.load();
                 draining_ = false;
@@ -869,6 +888,7 @@ bool FilePlayer::fillLocked() {
             }
             continue;
         }
+        const uint64_t cpuStart = measureCpu ? decoderCpuMeter_.beginSpan() : 0u;
         if (decodeBuf_.size() < kChunkFrames * s.channels) decodeBuf_.assign(kChunkFrames * s.channels, 0.0f);
         const size_t got = s.dec->read(decodeBuf_.data(), kChunkFrames);
         if (got == 0) {
@@ -909,9 +929,10 @@ bool FilePlayer::fillLocked() {
             stereoMixBuf_[2 * i + 1] = rr;
         }
 
+        const uint32_t decRate = s.dec->sampleRate();
         if (upsampleActive_.load()) {
             size_t neededOut = std::max<size_t>(
-                static_cast<size_t>(std::ceil(got * (static_cast<double>(rate_) / s.dec->sampleRate()))) + 256,
+                static_cast<size_t>(std::ceil(got * (static_cast<double>(rate_) / decRate))) + 256,
                 16384u);
             if (upsampleOutBuf_.size() < neededOut * 2) upsampleOutBuf_.resize(neededOut * 2);
             const size_t cap = std::min(free, upsampleOutBuf_.size() / 2);
@@ -931,6 +952,7 @@ bool FilePlayer::fillLocked() {
             }
             wr_.store(w + got, std::memory_order_release);
         }
+        if (measureCpu) decoderCpuMeter_.endSpanFrames(cpuStart, got, decRate > 0 ? decRate : rate_);
     }
     return false;
 }
@@ -1040,7 +1062,7 @@ void FilePlayer::decodeLoop() {
         }
         if (state_.load() == State::Playing || state_.load() == State::Paused) {
             hb.beat("player: decode");
-            fillLocked();
+            fillLocked(/*measureCpu=*/true);
         }
     }
 }

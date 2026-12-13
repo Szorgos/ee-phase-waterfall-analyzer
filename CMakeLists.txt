@@ -291,6 +291,15 @@ if(WIN32)
     target_link_libraries(test_rt_load_stats PRIVATE ws2_32 iphlpapi)
 endif()
 
+# Valódi túlterhelés-érzékelés, 1. lépés: mérőprogram a 6.3 lista hat méréséhez (nem CI-célpont).
+# A teljes buildbe nem kerül; kézzel: cmake --build build --target bench_overload
+add_executable(bench_overload EXCLUDE_FROM_ALL src/bench_overload.cpp)
+target_link_libraries(bench_overload PRIVATE aq_player ee_dsp_core soxr Threads::Threads)
+target_include_directories(bench_overload PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+if(WIN32)
+    target_link_libraries(bench_overload PRIVATE ws2_32 iphlpapi)
+endif()
+
 # Beépített hibajelentés, küldő: hozzájárulás, méretkorlát, tisztítás, helyi HTTP-próba (curl / WinHTTP)
 add_executable(test_report_sender src/test_report_sender.cpp)
 target_link_libraries(test_report_sender PRIVATE ee_dsp_core Threads::Threads)

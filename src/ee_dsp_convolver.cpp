@@ -373,9 +373,15 @@ size_t ZitaInstance::latencyFor(uint32_t quantum) {
 
 bool ZitaInstance::process(float* L, float* R, size_t n) {
     if (failed_.load(std::memory_order_relaxed) || n != quantum_) return false;
+    auto markFailed = [&]() noexcept {
+        // T4: csak az ép -> leállt átmenetenként egyszer nő (valós idejű szál: 0 zár, 0 foglalás)
+        if (!failed_.exchange(true, std::memory_order_relaxed) && stopCounter_) {
+            stopCounter_->add(1);
+        }
+    };
     Impl& p = *p_;
     if (p.direct) {
-        if (!p.zitaProcess(L, R)) { failed_.store(true); return false; }
+        if (!p.zitaProcess(L, R)) { markFailed(); return false; }
         return true;
     }
     // Nem kettőhatvány blokkméret: FIFO (Convolver::process)
@@ -384,7 +390,7 @@ bool ZitaInstance::process(float* L, float* R, size_t n) {
     while (p.inL.size >= p.blocksize) {
         p.inL.pop(p.dataL.data(), p.blocksize);
         p.inR.pop(p.dataR.data(), p.blocksize);
-        if (!p.zitaProcess(p.dataL.data(), p.dataR.data())) { failed_.store(true); return false; }
+        if (!p.zitaProcess(p.dataL.data(), p.dataR.data())) { markFailed(); return false; }
         p.outL.push(p.dataL.data(), p.blocksize);
         p.outR.push(p.dataR.data(), p.blocksize);
     }

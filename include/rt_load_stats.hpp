@@ -287,12 +287,24 @@ private:
     AtomicCounter audioTimeNs_; // írja: a mért szál; olvassa: figyelő szál / hibajelentés
 };
 
+template <typename Clock, typename = void>
+struct ClockSupportTrait : std::true_type {};
+
+template <typename Clock>
+struct ClockSupportTrait<Clock, std::void_t<decltype(Clock::kSupported)>>
+    : std::bool_constant<static_cast<bool>(Clock::kSupported)> {};
+
+/** Igaz, ha a Clock sablonparaméter ezen a platformon valóban mér (kSupported hiányában true). */
+template <typename Clock>
+inline constexpr bool kClockSupported = ClockSupportTrait<Clock>::value;
+
 /**
  * Sablonparaméteres szál-CPU-idő mérő (terv 2.4, J1, 6.1).
  *
  * A Clock sablonparaméter egy hívható objektum, amely a mért szál aktuális halmozott CPU-idejét adja
- * vissza nanoszekundumban (`uint64_t`). Az 1. lépés platformspecifikus órát köt be, a tesztek pedig
- * determinisztikus tesztórát injektálhatnak.
+ * vissza nanoszekundumban (`uint64_t`). Ha a Clock `static constexpr bool kSupported = false` tagot
+ * definiál (pl. még nem megvalósított platformon), a mérő nem könyvel hang- és CPU-időt, így a
+ * computeCpuRatio() garantáltan valid == false eredményt ad.
  *
  * Két mérési mód támogatott:
  *   1. Egy-olvasásos mód (hangszál visszahívásának végén, J1): prime() + markStep(audioNs).
@@ -306,6 +318,8 @@ private:
 template <typename Clock>
 class ThreadCpuMeter {
 public:
+    static constexpr bool kSupported = kClockSupported<Clock>;
+
     explicit ThreadCpuMeter(Clock clock = Clock{}) noexcept(std::is_nothrow_move_constructible_v<Clock>)
         : clock_(std::move(clock)) {}
 
@@ -314,6 +328,7 @@ public:
      * A halmozott számlálókat NEM nullázza.
      */
     void prime() noexcept {
+        if constexpr (!kSupported) return;
         lastCpuNs_ = static_cast<uint64_t>(clock_());
         initialized_ = true;
     }
@@ -325,6 +340,10 @@ public:
      * Visszaadja a hozzáadott CPU-időt (ns).
      */
     uint64_t markStep(uint64_t audioNs) noexcept {
+        if constexpr (!kSupported) {
+            (void)audioNs;
+            return 0u;
+        }
         const uint64_t now = static_cast<uint64_t>(clock_());
         if (!initialized_) {
             lastCpuNs_ = now;
@@ -346,6 +365,7 @@ public:
      * Egy-olvasásos mérési lépés csak CPU-idővel (két szálas segédszálhoz, ahol a hangidőt a főszál méri, K8).
      */
     uint64_t markStepCpuOnly() noexcept {
+        if constexpr (!kSupported) return 0u;
         const uint64_t now = static_cast<uint64_t>(clock_());
         if (!initialized_) {
             lastCpuNs_ = now;
@@ -360,11 +380,17 @@ public:
 
     /** Szakasz-mód kezdete a mért szálon: visszaadja a kezdő CPU-óra értéket (ns). */
     uint64_t beginSpan() noexcept {
+        if constexpr (!kSupported) return 0u;
         return static_cast<uint64_t>(clock_());
     }
 
     /** Szakasz-mód vége a mért szálon: a startCpuNs óta eltelt CPU-időt és a hangidőt könyveli. */
     uint64_t endSpan(uint64_t startCpuNs, uint64_t audioNs) noexcept {
+        if constexpr (!kSupported) {
+            (void)startCpuNs;
+            (void)audioNs;
+            return 0u;
+        }
         const uint64_t now = static_cast<uint64_t>(clock_());
         const uint64_t dCpu = counterDelta(startCpuNs, now);
         lastCpuNs_ = now;
@@ -380,6 +406,10 @@ public:
 
     /** Szakasz-mód vége csak CPU-idővel (két szálas segédszálhoz, K8). */
     uint64_t endSpanCpuOnly(uint64_t startCpuNs) noexcept {
+        if constexpr (!kSupported) {
+            (void)startCpuNs;
+            return 0u;
+        }
         const uint64_t now = static_cast<uint64_t>(clock_());
         const uint64_t dCpu = counterDelta(startCpuNs, now);
         lastCpuNs_ = now;

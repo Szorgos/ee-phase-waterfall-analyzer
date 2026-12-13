@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "audio_options.hpp"
+#include "thread_cpu_clock.hpp"
 #include "upsample_engine.hpp"
 
 namespace ee_analyzer::livebridge {
@@ -353,6 +354,7 @@ public:
         targetFillFrames_ = std::clamp<size_t>(target, 4096, outRing_.capacity() / 2);
         prefillFrames_ = targetFillFrames_;
         minOutFreeFrames_ = (isFft || sharpSoxr) ? 65536u : 16384u;
+        minOutFreeFramesAtomic_.store(minOutFreeFrames_, std::memory_order_relaxed);
 
         const size_t ratioCeil = static_cast<size_t>(std::ceil(static_cast<double>(dstRate) / static_cast<double>(srcRate))) + 1;
         inStage_.assign(kWorkChunk * 2, 0.0f);
@@ -408,9 +410,16 @@ public:
      */
     size_t pushInput(const float* stereo, size_t frames) {
         if (!configured_.load(std::memory_order_acquire) || !stereo || frames == 0) return 0;
+        loadCounters_.inFrames.add(frames);
         const size_t pushed = inRing_.push(stereo, frames);
         if (pushed < frames) {
-            overruns_.fetch_add(frames - pushed, std::memory_order_relaxed);
+            const size_t dropped = frames - pushed;
+            overruns_.fetch_add(dropped, std::memory_order_relaxed);
+            // T2 (K3/3): bemeneti túlcsordulás csak futó kimenet és szabad kimeneti gyűrű mellett feldolgozási tünet
+            if (prefilled_.load(std::memory_order_relaxed) &&
+                outRing_.freeSpace() >= minOutFreeFramesAtomic_.load(std::memory_order_relaxed)) {
+                loadCounters_.inputOverrunFrames.add(dropped);
+            }
         }
         if (pushed > 0 && running_.load(std::memory_order_relaxed)) {
             if (wakeMu_.try_lock()) {
@@ -442,8 +451,13 @@ public:
         }
         const size_t got = outRing_.pop(stereo, frames);
         if (got < frames) {
-            std::memset(stereo + got * 2, 0, (frames - got) * 2 * sizeof(float));
-            underruns_.fetch_add(frames - got, std::memory_order_relaxed);
+            const size_t missing = frames - got;
+            std::memset(stereo + got * 2, 0, missing * 2 * sizeof(float));
+            underruns_.fetch_add(missing, std::memory_order_relaxed);
+            // T2 (2.2): csak akkor feldolgozási éhezés, ha közben a bemeneten legalább kWorkChunk keret várt
+            if (inRing_.available() >= kWorkChunk) {
+                loadCounters_.lagUnderrunFrames.add(missing);
+            }
         }
         return got;
     }
@@ -461,6 +475,16 @@ public:
         const size_t take = std::min(availIn, kWorkChunk);
         const size_t got = inRing_.pop(inStage_.data(), take);
         if (got == 0) return false;
+
+        // Szakasz-módú CPU-idő mérés a munkaszálon (a hangidő ugyanerre a got forráskeretre vonatkozik)
+        struct CpuSpanGuard {
+            load::PlatformThreadCpuMeter& meter;
+            uint64_t startNs;
+            size_t frames;
+            uint32_t rate;
+            ~CpuSpanGuard() noexcept { meter.endSpanFrames(startNs, frames, rate); }
+        };
+        const CpuSpanGuard cpuSpan{ workerCpuMeter_, workerCpuMeter_.beginSpan(), got, srcRate_ };
 
         const auto emitOutput = [&](const float* prodPtr, size_t prodFrames) {
             if (prodFrames == 0) return;
@@ -588,6 +612,17 @@ public:
         return st;
     }
 
+    /** Halmozott T2 számlálók pillanatképe (configure() és olvasás nem nullázza; figyelő szál olvassa). */
+    load::BridgeCountersSnapshot loadCountersSnapshot() const noexcept { return loadCounters_.snapshot(); }
+    /** A híd munkaszálának halmozott CPU- és hangideje (figyelő szál olvassa, nem nulláz). */
+    load::ThreadCpuSnapshot workerCpuSnapshot() const noexcept { return workerCpuMeter_.snapshot(); }
+    /** A felmintavételező segédszálának halmozott CPU-ideje (figyelő szál olvassa, nem nulláz). */
+    load::ThreadCpuSnapshot upsampleWorkerCpuSnapshot() const noexcept { return upsampler_.workerCpuSnapshot(); }
+    /** A híd fő- és segédszálának együttes CPU-pillanatképe (K8; figyelő szál olvassa). */
+    load::ThreadPairCpuSnapshot bridgePairCpuSnapshot() const noexcept {
+        return load::ThreadPairCpuSnapshot{ workerCpuMeter_.snapshot(), upsampler_.workerCpuSnapshot() };
+    }
+
 private:
     static constexpr size_t kWorkChunk = 1024;
 
@@ -632,6 +667,7 @@ private:
     size_t targetFillFrames_ = 4096;
     size_t prefillFrames_ = 4096;
     size_t minOutFreeFrames_ = 16384;
+    std::atomic<size_t> minOutFreeFramesAtomic_{16384}; // írja: configure() (configured_==false); olvassa: pushInput RT-szál
 
     // Atomikus telemetria-gyorsítótár a status() számára (így nem olvas közvetlenül upsampler_-ből / soxr_-ből)
     std::atomic<uint32_t> statusSrcRate_{0};
@@ -651,6 +687,9 @@ private:
     std::atomic<bool> prefilled_{false};
     std::atomic<uint64_t> underruns_{0};
     std::atomic<uint64_t> overruns_{0};
+    // Halmozott, configure()-rel sem nullázódó T2 számlálók és munkaszál CPU-mérő
+    load::BridgeCounters loadCounters_;
+    load::PlatformThreadCpuMeter workerCpuMeter_;
 
     std::vector<float> inStage_;
     std::vector<float> upStage_;

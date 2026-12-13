@@ -38,6 +38,7 @@
 #include "audio_decoder.hpp"
 #include "dsd.hpp"
 #include "media_session.hpp"
+#include "thread_cpu_clock.hpp"
 #include "upsample_engine.hpp"
 
 namespace ee_analyzer::player {
@@ -92,6 +93,8 @@ public:
     }
     /** A hardver / keverő ténylegesen futó mintavétele (0: a kért mintavétel érvényes). */
     virtual uint32_t actualRate() const { return 0; }
+    /** T3: elkésett hangperiódusok / írási hibák halmozott száma ezen a kimeneten (nem nullázódik). */
+    virtual uint64_t lateAudioPeriods() const noexcept { return 0; }
 };
 
 class FilePlayer {
@@ -178,8 +181,30 @@ public:
     std::string upsampleReason() const;
     /** A felmintavételezés ténylegesen használt szálainak száma (1 vagy 2; 0, ha nincs átalakítás). */
     int upsampleThreadsInUse() const { return upsampleActive_.load() ? upsampleThreadsUsed_.load() : 0; }
+    /**
+     * A futó adatfolyamban ténylegesen használt felmintavételezési beállítások (terv 4.2 / 3., K1):
+     * csak a startStreamLocked() / stopLocked() frissíti őket, a setUpsampleOptions() nem.
+     * - engineInUse(): 0 = libsoxr, 1 = FFT64, 2 = FFT-DD; -1, ha nincs aktív átalakítás vagy DoP fut.
+     * - precisionInUse(): 20 / 24 / 28 / 32 bit; 0, ha nincs aktív átalakítás vagy DoP fut.
+     * - targetRateInUse(): a futó adatfolyam célmintavétele (Hz); 0, ha nincs futó adatfolyam.
+     */
+    int engineInUse() const noexcept { return engineInUse_.load(std::memory_order_relaxed); }
+    int precisionInUse() const noexcept { return precisionInUse_.load(std::memory_order_relaxed); }
+    uint32_t targetRateInUse() const noexcept { return targetRateInUse_.load(std::memory_order_relaxed); }
     /** Hangkimaradások: a kimenet több keretet kért, mint amennyi a pufferben volt (a fájl vége előtt). */
     uint64_t underruns() const { return underruns_.load(std::memory_order_relaxed); }
+    /** T1: a lejátszó gyűrűjének halmozott kiürülései (soha nem nullázódik; figyelő szál olvassa). */
+    uint64_t playerUnderruns() const noexcept { return underruns_.load(std::memory_order_relaxed); }
+    /** T3: a lejátszó kimenetének (pl. ALSA) halmozott elkésett periódusai / írási hibái. */
+    uint64_t outputLateAudioPeriods() const noexcept { return out_ ? out_->lateAudioPeriods() : 0; }
+    /** A dekódoló szál halmozott CPU- és hangideje (figyelő szál olvassa, nem nulláz). */
+    load::ThreadCpuSnapshot decoderCpuSnapshot() const noexcept { return decoderCpuMeter_.snapshot(); }
+    /** A felmintavételező segédszálának halmozott CPU-ideje (figyelő szál olvassa, nem nulláz). */
+    load::ThreadCpuSnapshot upsampleWorkerCpuSnapshot() const noexcept { return upsampler_.workerCpuSnapshot(); }
+    /** A dekódoló fő- és segédszálának együttes CPU-pillanatképe (K8; figyelő szál olvassa). */
+    load::ThreadPairCpuSnapshot decoderPairCpuSnapshot() const noexcept {
+        return load::ThreadPairCpuSnapshot{ decoderCpuMeter_.snapshot(), upsampler_.workerCpuSnapshot() };
+    }
     /** A dekóder-szál tényleges rögzítése (-1: nincs rögzítve; csak Linux / Windows). */
     int dedicatedCoreApplied() const { return coreApplied_.load(); }
     static constexpr uint64_t kPreloadMaxBytes = 400ull << 20;
@@ -298,7 +323,7 @@ private:
     /** Új szám a meglévő hangfolyamon (azonos mintavétel, kizárólagos mód); streamStopped: a kimenet állt. */
     void replaceTrackLocked(std::unique_ptr<Segment> seg, bool streamStopped);
     /** Dekódolás a puffer szabad részébe; false: az idővonal vége (nincs több azonos mintavételű szám). */
-    bool fillLocked();
+    bool fillLocked(bool measureCpu = false);
     /** A fájl végén: a következő szám a sorból (azonos mintavételnél a szakaszok végére, különben a pending_-be). */
     bool appendNextLocked();
     /** A ténylegesen hallott pozíció keretben: a tekerés helye + a kimenet által már megszólaltatott rész. */
@@ -360,7 +385,13 @@ private:
     UpsampleEngine upsampler_;
     std::vector<float> upsampleOutBuf_;
     std::atomic<int> upsampleThreadsUsed_{1};
+    // Futó adatfolyam visszaolvasható beállításai (írja: startStreamLocked/stopLocked; olvassa: figyelő szál / vezérlés)
+    std::atomic<int> engineInUse_{-1};
+    std::atomic<int> precisionInUse_{0};
+    std::atomic<uint32_t> targetRateInUse_{0};
     std::atomic<uint64_t> underruns_{0};
+    // Dekódoló szál halmozott CPU-mérője (írja: kizárólag decodeLoop(); olvassa: figyelő szál / hibajelentés)
+    load::PlatformThreadCpuMeter decoderCpuMeter_;
     std::atomic<int> coreWanted_{-1};    // a beállítás szerint kért mag (-1: nincs rögzítés)
     std::atomic<int> coreApplied_{-1};   // a dekóder-szálon ténylegesen beállított mag
     std::vector<float> stereoMixBuf_;

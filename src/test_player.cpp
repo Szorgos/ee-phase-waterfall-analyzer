@@ -3305,6 +3305,83 @@ static void testReleaseOutput() {
     fs::remove(path, ec);
 }
 
+static void testRunningSettingsInUseAndLoadStats() {
+    std::printf("[22] Futó adatfolyam beállításai (…InUse) újranyitás előtt/után és dekódoló CPU-mérő (K1)\n");
+    const uint32_t sr = 48000;
+    const size_t n = sr * 4; // 4 s, hogy a gyűrű többször is újratöltődjön a decodeLoop()-ból
+    std::vector<float> tone(n * 2);
+    for (size_t i = 0; i < n; ++i) {
+        const float v = 0.25f * std::sin(2.0f * static_cast<float>(kPi) * 1000.0f * static_cast<float>(i) / sr);
+        tone[2 * i] = v;
+        tone[2 * i + 1] = -v;
+    }
+    const std::string path = tmpPath("aq_inuse_tone.wav");
+    writeWavFloat(path, sr, 2, tone);
+
+    auto* out = new FakeOutput;
+    FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+
+    audioopt::AudioOptions o1;
+    o1.upsampleRule = audioopt::UpsampleRule::PowerOfTwo;
+    o1.upsampleMaxRate = 192000;
+    o1.upsampleEngine = 0;      // libsoxr
+    o1.upsamplePrecision = 32;
+    o1.upsampleThreads = 1;
+    p.setUpsampleOptions(o1);
+
+    CHECK(p.engineInUse() == -1 && p.precisionInUse() == 0 && p.targetRateInUse() == 0,
+          "nyitás előtt a …InUse értékek üresek");
+
+    std::string err;
+    CHECK(p.open(path, &err), "tesztfájl megnyitva");
+    CHECK(p.engineInUse() == 0 && p.precisionInUse() == 32 && p.targetRateInUse() == 192000 &&
+          p.upsampleThreadsInUse() == 1,
+          "induláskor …InUse az 1. beállítást mutatja (engine=%d, prec=%d, rate=%u, thr=%d)",
+          p.engineInUse(), p.precisionInUse(), p.targetRateInUse(), p.upsampleThreadsInUse());
+
+    // Beállítás módosítása újranyitás NÉLKÜL -> a futó adatfolyam …InUse értékei a RÉGIEK maradnak!
+    audioopt::AudioOptions o2 = o1;
+    o2.upsampleEngine = 1;      // FFT64
+    o2.upsamplePrecision = 24;
+    o2.upsampleMaxRate = 96000;
+    o2.upsampleThreads = 2;
+    p.setUpsampleOptions(o2);
+    CHECK(p.engineInUse() == 0 && p.precisionInUse() == 32 && p.targetRateInUse() == 192000 &&
+          p.upsampleThreadsInUse() == 1,
+          "setUpsampleOptions() önmagában nem írja át a futó …InUse értékeket");
+
+    // Újranyitás után a futó adatfolyam már az ÚJ beállítást mutatja (K1)
+    const auto cpu0 = p.decoderPairCpuSnapshot();
+    p.reopenOutput();
+    CHECK(p.engineInUse() == 1 && p.precisionInUse() == 24 && p.targetRateInUse() == 96000,
+          "reopenOutput() után a …InUse értékek az újak (engine=%d, prec=%d, rate=%u)",
+          p.engineInUse(), p.precisionInUse(), p.targetRateInUse());
+
+    // Annyi keretet húzunk ki (1,5 s @ 96 kHz), hogy a dekódoló szál biztosan újratöltse a gyűrűt
+    pullFrames(p, *out, 144000);
+    for (int i = 0; i < 200; ++i) {
+        if (p.decoderCpuSnapshot().audioTimeNs > cpu0.primary.audioTimeNs) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const auto cpu1 = p.decoderPairCpuSnapshot();
+    const auto decRatio = ee_analyzer::load::computeCpuRatio(cpu0, cpu1);
+#if defined(_WIN32)
+    CHECK(!decRatio.valid, "Windowson a dekódoló szál-CPU-óra még NINCS MEGVALÓSÍTVA -> valid == false");
+#else
+    CHECK(decRatio.valid && decRatio.audioTimeNs > 0 && decRatio.cpuTimeNs > 0,
+          "dekódoló szál CPU-mérője valós feldolgozásnál mér (audioNs=%llu, cpuNs=%llu)",
+          static_cast<unsigned long long>(decRatio.audioTimeNs),
+          static_cast<unsigned long long>(decRatio.cpuTimeNs));
+#endif
+
+    // Stop után visszaáll üresre
+    p.stop();
+    CHECK(p.engineInUse() == -1 && p.precisionInUse() == 0 && p.targetRateInUse() == 0,
+          "stop() után a …InUse értékek visszaállnak üresre");
+    std::error_code ec;
+    fs::remove(path, ec);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -3333,6 +3410,7 @@ int main() {
     testFilterOnlyPlayer();
     testBeforePlayCallback();
     testReleaseOutput();
+    testRunningSettingsInUseAndLoadStats();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

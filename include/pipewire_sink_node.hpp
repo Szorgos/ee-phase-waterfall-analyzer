@@ -64,6 +64,7 @@
 #include "pw_reconnect_policy.hpp"
 #include "pw_silence_watchdog.hpp"
 #include "tap_ring.hpp"
+#include "thread_cpu_clock.hpp"
 
 namespace ee_analyzer {
 
@@ -402,6 +403,14 @@ public:
     float takeDspPeak() { return loadPeak_.exchange(0.0f, std::memory_order_relaxed); }
     /** Hányszor tartott a feldolgozás tovább, mint egy quantum ideje (akadásveszély) az indítás óta. */
     uint32_t overruns() const { return overruns_.load(std::memory_order_relaxed); }
+    /** T3: elkésett hangperiódusok halmozott 64 bites számlálója (soha nem nullázódik; figyelő szál olvassa). */
+    uint64_t lateAudioPeriods() const noexcept { return lateAudioPeriods_.load(); }
+    /** A hangszál (DSP-lánc) halmozott CPU- és hangideje (figyelő szál olvassa, nem nulláz). */
+    load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept { return rtCpuMeter_.snapshot(); }
+    /** A rendszerhang-felmintavételező híd halmozott T2 számlálói (figyelő szál olvassa). */
+    load::BridgeCountersSnapshot liveBridgeLoadCounters() const noexcept { return liveBridge_.loadCountersSnapshot(); }
+    /** A rendszerhang-felmintavételező híd fő- és segédszálának CPU-pillanatképe (K8; figyelő szál olvassa). */
+    load::ThreadPairCpuSnapshot liveBridgeCpuSnapshot() const noexcept { return liveBridge_.bridgePairCpuSnapshot(); }
     /** Fut-e az ébren tartó hangfolyam. */
     bool keepAwakeActive() const { return keepAliveStreaming_.load(); }
     /** Van-e egynél több aqulify_sink csomópont a PipeWire-gráfban (pl. régi, zár nélküli motor is fut). */
@@ -719,6 +728,11 @@ private:
     std::atomic<uint32_t> lastQuantum_{0};
     std::atomic<float> loadAvg_{0.0f}, loadPeak_{0.0f};
     std::atomic<uint32_t> overruns_{0};
+    // T3 és hangszál CPU-mérő (valós idejű szál írja relaxed/egy-olvasásos módban; figyelő szál olvassa, nem nulláz)
+    load::AtomicCounter lateAudioPeriods_;
+    load::PlatformThreadCpuMeter rtCpuMeter_;
+    pthread_t rtCpuThread_{};                         // kizárólag a hangszál írja/olvassa (szálváltás felismeréséhez)
+    bool rtCpuThreadSet_ = false;                     // kizárólag a hangszál írja/olvassa
     std::string group_, sinkName_, description_;
     bool playbackCreatedOnce_ = false;                // csak a fő hurok szála
     struct pw_node* ownSinkProxy_ = nullptr;          // saját aqulify_sink pw_node proxy (SPA_NODE_COMMAND_Suspend küldéséhez)
@@ -2264,7 +2278,20 @@ private:
         const float avg = loadAvg_.load(std::memory_order_relaxed);
         loadAvg_.store(avg + 0.05f * (load - avg), std::memory_order_relaxed);
         if (load > loadPeak_.load(std::memory_order_relaxed)) loadPeak_.store(load, std::memory_order_relaxed);
-        if (load > 1.0f) overruns_.fetch_add(1, std::memory_order_relaxed);
+        if (load > 1.0f) {
+            overruns_.fetch_add(1, std::memory_order_relaxed);
+            lateAudioPeriods_.add(1);
+        }
+        // Hangszál CPU-idő: egyetlen clock_gettime(CLOCK_THREAD_CPUTIME_ID) hívás a visszahívás végén (J1).
+        // Ha a PipeWire új adatszálat indított, prime() új alapértéket vesz a halmozott számlálók megőrzésével.
+        const pthread_t curThread = pthread_self();
+        if (!rtCpuThreadSet_ || !pthread_equal(curThread, rtCpuThread_)) {
+            rtCpuThread_ = curThread;
+            rtCpuThreadSet_ = true;
+            rtCpuMeter_.prime();
+        } else {
+            rtCpuMeter_.markStepFrames(n, sr);
+        }
     }
 
     bool fail(const char* what) {
