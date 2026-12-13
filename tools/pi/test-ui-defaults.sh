@@ -45,6 +45,10 @@ mkdir -p "$(dirname "$CONF")"
 printf 'graphics=full\n' > "$CONF"
 run "$T/model-pi5" apply >/dev/null
 check "a kézi graphics=full érintetlen" test "$(cat "$CONF")" = "graphics=full"
+# a felhasználó törli a fájlt: a következő frissítés újra létrehozza (a tulajdonos döntése, 2026-12-13)
+rm -f "$CONF"
+run "$T/model-pi5" apply >/dev/null
+check "törlés után a frissítés újra létrehozza (graphics=low)" grep -qx "graphics=low" "$CONF"
 
 check "ismeretlen parancs hibával tér vissza" bash -c "! env AQ_SYSROOT='$T/root' sh '$UD' valami 2>/dev/null"
 
