@@ -29,4 +29,6 @@ export interface ShellProps {
   closeLabel: string;
   /** Az inspektor szélességét állító fogantyú felirata (ha nincs megadva, a keret nem ad fogantyút) */
   inspectorResizeLabel?: string;
+  /** Az inspektor magasságát állító fogantyú felirata alsó elhelyezésnél */
+  inspectorResizeHeightLabel?: string;
 }

@@ -8,6 +8,7 @@ import { GlobalBanners } from "@/components/GlobalBanners";
 import { PlayerBar } from "@/components/PlayerBar";
 import { TopRightControls } from "@/components/TopRightControls";
 import { InspektorShell } from "@/shell/inspektor/Shell";
+import { useInspectorDockStore, type InspectorDock } from "@/shell/inspektor/useInspectorDock";
 import type { ShellNavItem } from "@/shell/types";
 import type { WorkspaceId } from "@/store/appStore";
 import { buildLibraryViewSlots } from "@/views/LibraryView";
@@ -68,6 +69,8 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  localStorage.clear();
+  useInspectorDockStore.getState().reloadFromStorage();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -88,46 +91,54 @@ const views: ReadonlyArray<{ id: WorkspaceId; inspector: boolean; testIds: strin
 ];
 
 describe("Megjelenítési paritás az új Inspektor-keretben", () => {
-  for (const v of views) {
-    it(`"${v.id}": a nézet, a fülsor, a felső sáv és a lejátszósáv elemei megjelennek`, async () => {
-      await act(async () =>
-        root.render(
-          <InspektorShell
-            navItems={NAV}
-            activeView={v.id}
-            onSelectView={() => {}}
-            slots={slotsFor(v.id)}
-            topRight={<TopRightControls />}
-            banners={<GlobalBanners />}
-            playerBar={<PlayerBar />}
-            inspectorOpen={false}
-            onToggleInspector={() => {}}
-            onCloseInspector={() => {}}
-            inspectorToggleLabel="Inspektor"
-            mainNavAriaLabel="Fő navigáció"
-            closeLabel="Bezárás"
-            inspectorResizeLabel="Inspektor szélessége"
-          />,
-        ),
-      );
-      const has = (id: string) => container.querySelector(`[data-testid="${id}"]`) !== null;
-      for (const id of v.testIds) expect(has(id), id).toBe(true);
-      // keret: pirula-fülsor, atmoszféra, felső sáv (témaváltó, nyelv, motorjelvény), lejátszósáv
-      for (const n of NAV) expect(has(`tab-${n.id}`), `tab-${n.id}`).toBe(true);
-      expect(container.querySelector(`#tab-${v.id}`)?.getAttribute("aria-selected")).toBe("true");
-      for (const id of [
-        "shell-atmosphere",
-        "btn-theme-toggle",
-        "top-lang-select",
-        "engine-version-text",
-        "btn-top-more",
-        "select-target-machine",
-        "btn-open-support",
-      ]) {
-        expect(has(id), id).toBe(true);
-      }
-      expect(has("btn-inspector-toggle")).toBe(v.inspector);
-      expect(container.querySelector("#e2-inspector-pane") !== null).toBe(v.inspector);
-    });
+  const docks: readonly InspectorDock[] = ["end", "start", "bottom"];
+  for (const dock of docks) {
+    for (const v of views) {
+      it(`"${v.id}" (dock=${dock}): a nézet, a fülsor, a felső sáv és a lejátszósáv elemei megjelennek`, async () => {
+        useInspectorDockStore.getState().setDock(dock, true);
+        await act(async () =>
+          root.render(
+            <InspektorShell
+              navItems={NAV}
+              activeView={v.id}
+              onSelectView={() => {}}
+              slots={slotsFor(v.id)}
+              topRight={<TopRightControls />}
+              banners={<GlobalBanners />}
+              playerBar={<PlayerBar />}
+              inspectorOpen={false}
+              onToggleInspector={() => {}}
+              onCloseInspector={() => {}}
+              inspectorToggleLabel="Inspektor"
+              mainNavAriaLabel="Fő navigáció"
+              closeLabel="Bezárás"
+              inspectorResizeLabel="Inspektor szélessége"
+              inspectorResizeHeightLabel="Inspektor magassága"
+            />,
+          ),
+        );
+        const has = (id: string) => container.querySelector(`[data-testid="${id}"]`) !== null;
+        for (const id of v.testIds) expect(has(id), id).toBe(true);
+        // keret: pirula-fülsor, atmoszféra, felső sáv (témaváltó, nyelv, motorjelvény), lejátszósáv
+        for (const n of NAV) expect(has(`tab-${n.id}`), `tab-${n.id}`).toBe(true);
+        expect(container.querySelector(`#tab-${v.id}`)?.getAttribute("aria-selected")).toBe("true");
+        for (const id of [
+          "shell-atmosphere",
+          "btn-theme-toggle",
+          "top-lang-select",
+          "engine-version-text",
+          "btn-top-more",
+          "select-target-machine",
+          "btn-open-support",
+        ]) {
+          expect(has(id), id).toBe(true);
+        }
+        expect(has("btn-inspector-toggle")).toBe(v.inspector);
+        expect(has("btn-inspector-dock")).toBe(v.inspector);
+        expect(has("inspector-resizer")).toBe(v.inspector);
+        expect(container.querySelector("#e2-inspector-pane") !== null).toBe(v.inspector);
+        expect(document.documentElement.getAttribute("data-dock")).toBe(dock);
+      });
+    }
   }
 });

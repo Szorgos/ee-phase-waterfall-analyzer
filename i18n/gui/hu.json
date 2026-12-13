@@ -2186,5 +2186,16 @@
   "theme.lagunaDark": "🌊 Lagúna (Sötét)",
   "theme.lagunaLight": "🌊 Lagúna (Világos)",
   "theme.mohaDark": "🌿 Moha (Sötét)",
-  "theme.mohaLight": "🌿 Moha (Világos)"
+  "theme.mohaLight": "🌿 Moha (Világos)",
+  "dock.title": "Oldalsáv helye",
+  "dock.right": "Jobbra",
+  "dock.left": "Balra",
+  "dock.bottom": "Alul",
+  "dock.reset": "Alaphelyzet",
+  "dock.narrowHint": "Keskeny ablakban fiókként nyílik",
+  "dock.announcedRight": "Oldalsáv: jobb oldalon",
+  "dock.announcedLeft": "Oldalsáv: bal oldalon",
+  "dock.announcedBottom": "Oldalsáv: alul",
+  "dock.announcedReset": "Oldalsáv: alaphelyzetben",
+  "ui5.inspectorResizeH": "Sáv magassága (húzás vagy a nyilak; dupla kattintás: alapméret)"
 }

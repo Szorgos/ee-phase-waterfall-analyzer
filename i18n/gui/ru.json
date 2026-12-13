@@ -2186,5 +2186,16 @@
   "theme.lagunaDark": "🌊 Lagoon (Dark)",
   "theme.lagunaLight": "🌊 Lagoon (Light)",
   "theme.mohaDark": "🌿 Moss (Dark)",
-  "theme.mohaLight": "🌿 Moss (Light)"
+  "theme.mohaLight": "🌿 Moss (Light)",
+  "dock.title": "Sidebar position",
+  "dock.right": "Right",
+  "dock.left": "Left",
+  "dock.bottom": "Bottom",
+  "dock.reset": "Reset",
+  "dock.narrowHint": "Opens as a drawer in narrow windows",
+  "dock.announcedRight": "Sidebar: on the right",
+  "dock.announcedLeft": "Sidebar: on the left",
+  "dock.announcedBottom": "Sidebar: at the bottom",
+  "dock.announcedReset": "Sidebar: reset to default",
+  "ui5.inspectorResizeH": "Panel height (drag or arrow keys; double-click: default size)"
 }

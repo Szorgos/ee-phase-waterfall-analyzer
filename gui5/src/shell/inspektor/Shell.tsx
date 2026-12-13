@@ -1,17 +1,25 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PanelRight, X } from "lucide-react";
 import { PillTabs } from "@/components/ui/PillTabs";
+import { translate } from "@/i18n";
 import type { ShellProps } from "@/shell/types";
-import type { WorkspaceId } from "@/store/appStore";
+import { useAppStore, type WorkspaceId } from "@/store/appStore";
 import { hasLinuxWindowBridge, isWebKitGtk } from "@/utils/hostEnv";
 import { runStaggerEnter } from "@/utils/staggerEnter";
-import { InspectorResizer, useInspectorWidth } from "./InspectorResizer";
+import { InspectorDockMenu } from "./InspectorDock";
+import { InspectorResizer } from "./InspectorResizer";
+import {
+  dockToVisualSide,
+  useInspectorDock,
+  useInspectorDrawerState,
+  type InspectorDock,
+} from "./useInspectorDock";
 import "./shell.css";
 
 /**
- * E2 · Inspektor keret (DESIGN.md 2. és 2.1 pont)
+ * E2 · Inspektor keret (DESIGN.md 2. és 2.1 pont + V3 1b)
  * - Felső sáv: márka, 5 munkaterület fül (Alt+1…5), jobb oldali slot
- * - Középső terület: színpad (+ opcionális eszköztár) és opcionális inspektor
+ * - Középső terület: színpad (+ opcionális eszköztár) és opcionális inspektor (jobbra / balra / alul)
  * - Alsó lejátszósáv
  */
 export function InspektorShell({
@@ -31,13 +39,61 @@ export function InspektorShell({
   mainNavAriaLabel,
   closeLabel,
   inspectorResizeLabel,
+  inspectorResizeHeightLabel,
 }: ShellProps) {
+  const lang = useAppStore((s) => s.lang);
   const hasInspector = Boolean(slots.inspector);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const asideRef = useRef<HTMLElement | null>(null);
-  const inspectorWidth = useInspectorWidth();
+  const dockTriggerRef = useRef<HTMLButtonElement | null>(null);
   const returnFocusTo = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
   const prevView = useRef<WorkspaceId | null>(null);
+
+  const { dock, userW, userH, setDock, setUserW, setUserH, resetAll, style: inspectorStyle } = useInspectorDock();
+  const { isDrawer, lowHeight } = useInspectorDrawerState(bodyRef);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
+  const liveSeq = useRef(0);
+
+  const announceDock = useCallback(
+    (nextDock: InspectorDock, isReset: boolean) => {
+      liveSeq.current += 1;
+      const visual = dockToVisualSide(nextDock);
+      const key = isReset
+        ? "dock.announcedReset"
+        : visual === "bottom"
+          ? "dock.announcedBottom"
+          : visual === "left"
+            ? "dock.announcedLeft"
+            : "dock.announcedRight";
+      const text = translate(lang, key);
+      // Ha kétszer egymás után ugyanaz a szöveg érkezik, láthatatlan karakterrel kényszerítjük a bejelentést
+      setLiveAnnouncement(liveSeq.current % 2 === 0 ? `${text}\u200B` : text);
+    },
+    [lang]
+  );
+
+  const refocusDockTrigger = useCallback(() => {
+    dockTriggerRef.current?.focus();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => dockTriggerRef.current?.focus());
+    }
+  }, []);
+
+  const handleSelectDock = useCallback(
+    (nextDock: InspectorDock) => {
+      setDock(nextDock, true);
+      announceDock(nextDock, false);
+      refocusDockTrigger();
+    },
+    [setDock, announceDock, refocusDockTrigger]
+  );
+
+  const handleResetDock = useCallback(() => {
+    resetAll();
+    announceDock("end", true);
+    refocusDockTrigger();
+  }, [resetAll, announceDock, refocusDockTrigger]);
 
   // WebKitGTK-n (Linux-ablak, Pi) a lépcsős belépő és a témaváltó kör kimarad; egyszer naplózzuk, a híd csak megerősítés
   useEffect(() => {
@@ -56,24 +112,22 @@ export function InspektorShell({
     prevView.current = activeView;
   }, [activeView]);
 
-  // F4: fiókként (< 1180 px) megnyitva a fókusz a fiók bezárógombjára kerül, bezáráskor vissza oda, ahonnan nyitották
-  // (különben a billentyűzetes felhasználó a rejtett fiók mögött maradna).
+  // F4: fiókként (< 1180 px vagy < 560 px törzsmagasság) megnyitva a fókusz a bezárógombra kerül, bezáráskor vissza
   useEffect(() => {
     if (!hasInspector) return;
-    const drawer = typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1179px)").matches;
-    if (inspectorOpen && drawer) {
+    if (inspectorOpen && isDrawer) {
       returnFocusTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      asideRef.current?.querySelector<HTMLElement>(".e2-inspector-drawer-header button")?.focus();
+      asideRef.current?.querySelector<HTMLElement>(".e2-inspector-close-btn")?.focus();
     } else if (!inspectorOpen && returnFocusTo.current) {
       returnFocusTo.current.focus();
       returnFocusTo.current = null;
     }
-  }, [inspectorOpen, hasInspector]);
+  }, [inspectorOpen, hasInspector, isDrawer]);
 
   // Alt+1…5 munkaterület-váltás, Space lejátszás/szünet és Escape az inspektor fiók bezárásához (F-019)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && inspectorOpen) {
+      if (e.key === "Escape" && !e.defaultPrevented && inspectorOpen && !document.querySelector('[role="menu"]')) {
         onCloseInspector();
         return;
       }
@@ -108,7 +162,8 @@ export function InspektorShell({
           Boolean(target?.isContentEditable) ||
           target?.getAttribute("role") === "slider" ||
           target?.getAttribute("role") === "tab" ||
-          target?.getAttribute("role") === "menuitem";
+          target?.getAttribute("role") === "menuitem" ||
+          target?.getAttribute("role") === "menuitemradio";
         const hasDialog = Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
         if (!isEditable && !hasDialog) {
           e.preventDefault();
@@ -121,7 +176,13 @@ export function InspektorShell({
   }, [navItems, onSelectView, inspectorOpen, onCloseInspector, onSpacePlayPause]);
 
   return (
-    <div className="e2-shell" data-shell="inspektor" style={inspectorWidth.style}>
+    <div
+      className="e2-shell"
+      data-shell="inspektor"
+      data-drawer={isDrawer ? "true" : "false"}
+      data-drawer-low={lowHeight ? "true" : "false"}
+      style={inspectorStyle}
+    >
       {/* R23: egyetlen álló atmoszféra-réteg a kártyák alatt; alacsony grafikánál rejtett */}
       <div className="e2-atmo" aria-hidden="true" data-testid="shell-atmosphere" />
       <header className="e2-topbar">
@@ -164,7 +225,11 @@ export function InspektorShell({
 
       <div className="e2-banners">{banners}</div>
 
-      <div className="e2-body">
+      <div
+        ref={bodyRef}
+        className="e2-body"
+        data-has-inspector={hasInspector ? "true" : "false"}
+      >
         <div className="e2-stage-col">
           {slots.toolbar && <div className="e2-toolbar">{slots.toolbar}</div>}
           <main
@@ -189,9 +254,16 @@ export function InspektorShell({
             {inspectorResizeLabel && (
               <InspectorResizer
                 label={inspectorResizeLabel}
-                userW={inspectorWidth.userW}
-                onChange={inspectorWidth.set}
+                horizontalLabel={inspectorResizeHeightLabel}
+                dock={dock}
+                isDrawer={isDrawer}
+                userW={userW}
+                userH={userH}
+                onChange={setUserW}
+                onChangeHeight={setUserH}
+                onAltShiftDock={handleSelectDock}
                 asideRef={asideRef}
+                bodyRef={bodyRef}
                 open={inspectorOpen}
               />
             )}
@@ -202,24 +274,36 @@ export function InspektorShell({
               data-open={inspectorOpen ? "true" : "false"}
               aria-label={inspectorToggleLabel}
             >
-              <div className="e2-inspector-drawer-header">
-                <span className="font-mono text-[11px] uppercase tracking-wide text-ink-subtle">
+              <div className="e2-inspector-header">
+                <span className="font-mono text-[11px] uppercase tracking-wide text-ink-subtle truncate">
                   {inspectorToggleLabel}
                 </span>
-                <button
-                  type="button"
-                  className="aq-btn aq-btn-ghost"
-                  onClick={onCloseInspector}
-                  aria-label={closeLabel}
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
+                <div className="e2-inspector-header-actions">
+                  <InspectorDockMenu
+                    dock={dock}
+                    onSelectDock={handleSelectDock}
+                    onReset={handleResetDock}
+                    triggerRef={dockTriggerRef}
+                  />
+                  <button
+                    type="button"
+                    className="aq-btn aq-btn-ghost e2-inspector-close-btn"
+                    onClick={onCloseInspector}
+                    aria-label={closeLabel}
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </div>
               </div>
-              {slots.inspector}
+              <div className="e2-inspector-content">{slots.inspector}</div>
             </aside>
           </>
         )}
       </div>
+
+      <p className="sr-only" role="status" aria-live="polite" data-testid="inspector-dock-live">
+        {liveAnnouncement}
+      </p>
 
       <footer className="e2-playerbar">{playerBar}</footer>
       {overlays}

@@ -1,10 +1,12 @@
-/* E2 · Inspektor keret stílusai (DESIGN.md 2. és 2.1 pont)
+/* E2 · Inspektor keret stílusai (DESIGN.md 2. és 2.1 pont + V3 1b)
  * RTL-kompatibilis: logikai tulajdonságokkal (border-inline-*, inset-inline-*, padding-inline-*).
  */
 
 .e2-shell {
   /* 5.1.1: a felhasználó által húzott szélesség (--inspector-w-user), széles ablakban az ablak feléig */
   --inspector-w: clamp(300px, var(--inspector-w-user, 340px), 50vw);
+  /* V3 1b: alsó elhelyezésnél a magasság 160 px – a törzsterület 50%-a, a színpad legalább 240 px */
+  --inspector-h: clamp(160px, var(--inspector-h-user, 280px), min(50%, calc(100% - 240px)));
   /* 2.0: az inspektor kártya, ennyi rés van körülötte (fiókként 0) */
   --insp-gap: 12px;
   display: flex;
@@ -147,23 +149,92 @@
   flex-shrink: 0;
 }
 
+/* Törzsterület: CSS Grid, hogy a színpad szélessége mindhárom elrendezésben a minmax(0,1fr) rácssávból jöjjön,
+ * ne a tartalmából (container-type: inline-size miatt). Helyváltáskor egyetlen újratördelés, animáció nélkül. */
 .e2-body {
   position: relative;
   /* az atmoszféra (--z-base, fixed) fölött: azonos szint, későbbi a fában */
   z-index: var(--z-base);
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   flex: 1 1 0%;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
 }
 
+/* Jobbra (end, alapértelmezett) */
+:root:not([data-dock="start"]):not([data-dock="bottom"])
+  .e2-shell[data-drawer="false"]
+  .e2-body[data-has-inspector="true"] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+/* Balra (start) */
+:root[data-dock="start"]
+  .e2-shell[data-drawer="false"]
+  .e2-body[data-has-inspector="true"] {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+:root[data-dock="start"]
+  .e2-shell[data-drawer="false"]
+  .e2-body[data-has-inspector="true"]
+  > .e2-inspector {
+  grid-column: 1;
+  grid-row: 1;
+  margin-inline-start: var(--insp-gap);
+  margin-inline-end: 0;
+}
+
+:root[data-dock="start"]
+  .e2-shell[data-drawer="false"]
+  .e2-body[data-has-inspector="true"]
+  > .e2-stage-col {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+/* Alul (bottom): a színpad legalább 240 px, az inspektor alatta, a lejátszósáv fölött.
+ * A magasság-clamp közvetlenül a grid-template-rows-ban van, hogy az 50% és 100% a .e2-body magasságára vonatkozzon. */
+:root[data-dock="bottom"]
+  .e2-shell[data-drawer="false"]
+  .e2-body[data-has-inspector="true"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(240px, 1fr) calc(var(--inspector-h) + var(--insp-gap));
+}
+
+:root[data-dock="bottom"]
+  .e2-shell[data-drawer="false"]
+  .e2-body[data-has-inspector="true"]
+  > .e2-stage-col {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+:root[data-dock="bottom"]
+  .e2-shell[data-drawer="false"]
+  .e2-body[data-has-inspector="true"]
+  > .e2-inspector {
+  grid-column: 1;
+  grid-row: 2;
+  width: auto;
+  height: auto;
+  align-self: stretch;
+  margin-block: 0 var(--insp-gap);
+  margin-inline: var(--insp-gap);
+}
+
 .e2-stage-col {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .e2-toolbar {
@@ -177,20 +248,23 @@
 }
 
 .e2-stage {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  width: 100%;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
   padding: var(--stage-pad);
+  /* R21: a nézetek töréspontja a színpad szélességéhez igazodhat */
+  container-type: inline-size;
 }
 
 .e2-inspector {
   display: flex;
   flex-direction: column;
   width: var(--inspector-w);
-  flex: 0 0 var(--inspector-w);
+  min-width: 0;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden;
   /* 2.0: az inspektor tömör kártya (DESIGN.md 2. pont), méretezhető marad */
   margin-block: 4px var(--insp-gap);
   margin-inline-end: var(--insp-gap);
@@ -208,17 +282,125 @@
   border: 0;
 }
 
-/* Szélességállító fogantyú az inspektor kezdő élén (5.1.1). 8 px-es fogási sáv a határvonal fölött,
+/* Inspektor fejléc: asztali módban a helyválasztó gombbal, fiókban a bezáró gombbal is */
+.e2-inspector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+  border-bottom: var(--stroke) solid var(--border);
+}
+
+.e2-inspector-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* Saját osztály az app.css rétegen kívüli .aq-btn paddingjának felülírásához */
+.e2-dock-btn,
+.e2-inspector-close-btn {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.e2-inspector-close-btn {
+  display: none;
+}
+
+.e2-dock-positioner {
+  z-index: var(--z-popover);
+}
+
+.e2-dock-menu {
+  min-width: 204px;
+}
+
+.e2-dock-item {
+  gap: 6px;
+}
+
+.e2-dock-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--accent-text);
+}
+
+.e2-dock-narrow-hint {
+  padding: 4px 10px 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ink-muted);
+  max-width: 224px;
+}
+
+/* Az inspektor görgethető tartalmi része */
+.e2-inspector-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+/* Alsó helyzetben általános tartalékrács (V3 1b, 4.9): közvetlen kártyák több oszlopba, függőlegesen görgetve */
+:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-inspector-content {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+  align-items: start;
+  align-content: start;
+}
+
+:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-insp-unwrap {
+  display: contents;
+}
+
+:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-inspector-content > * {
+  min-width: 0;
+}
+
+/* A lejátszási sor alul sem eshet össze 0-ra, és minden gombja + sorai elérhetők maradnak */
+:root[data-dock="bottom"]
+  .e2-shell[data-drawer="false"]
+  .e2-inspector-content
+  [data-testid="queue-panel"] {
+  flex: none;
+  min-height: auto;
+}
+
+/* Méretező fogantyú (5.1.1 + V3 1b): 8 px-es fogási sáv a színpad felőli élen,
  * rámutatáskor és húzás közben kiemelőszínű 2 px-es vonal; billentyűzettel fókuszálható (R14). */
 .e2-insp-resizer {
   position: absolute;
   inset-block: 0;
   inset-inline-end: calc(var(--inspector-w) + var(--insp-gap) - 4px);
+  inset-inline-start: auto;
   width: 8px;
+  height: auto;
   z-index: calc(var(--z-drawer) + 1);
   cursor: col-resize;
   touch-action: none;
   background: transparent;
+}
+
+.e2-insp-resizer[data-edge="start"] {
+  inset-inline-start: calc(var(--inspector-w) + var(--insp-gap) - 4px);
+  inset-inline-end: auto;
 }
 
 .e2-insp-resizer::after {
@@ -229,6 +411,24 @@
   width: 2px;
   background-color: transparent;
   transition: background-color 90ms ease;
+}
+
+/* Alsó elhelyezésnél vízszintes elválasztó a színpad és az inspektor között */
+.e2-insp-resizer-h {
+  inset-inline: var(--insp-gap);
+  inset-block-end: calc(var(--inspector-h) + var(--insp-gap) - 4px);
+  inset-block-start: auto;
+  width: auto;
+  height: 8px;
+  cursor: row-resize;
+}
+
+.e2-insp-resizer-h::after {
+  inset-inline: 0;
+  inset-block-start: 3px;
+  inset-block-end: auto;
+  width: auto;
+  height: 2px;
 }
 
 .e2-insp-resizer:hover::after,
@@ -244,8 +444,17 @@
 /* Húzás közben nincs szövegkijelölés, és a kurzor mindenütt átméretező */
 :root.e2-resizing,
 :root.e2-resizing * {
-  cursor: col-resize !important;
   user-select: none !important;
+}
+
+:root.e2-resizing-x,
+:root.e2-resizing-x * {
+  cursor: col-resize !important;
+}
+
+:root.e2-resizing-y,
+:root.e2-resizing-y * {
+  cursor: row-resize !important;
 }
 
 .e2-inspector-mobile-btn {
@@ -256,8 +465,57 @@
   display: none;
 }
 
-.e2-inspector-drawer-header {
+/* Alacsony törzsterület (< 560 px, hiszterézissel 576 px-ig): az inspektor fiók, a mentett hely nem hat */
+.e2-shell[data-drawer-low="true"] {
+  --inspector-w: clamp(300px, var(--inspector-w-user, 340px), 90vw);
+  --insp-gap: 0px;
+}
+
+.e2-shell[data-drawer-low="true"] .e2-insp-resizer[data-open="false"] {
   display: none;
+}
+
+.e2-shell[data-drawer-low="true"] .e2-inspector-mobile-btn {
+  display: inline-flex;
+}
+
+.e2-shell[data-drawer-low="true"] .e2-inspector {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inset-inline-start: auto;
+  z-index: var(--z-drawer);
+  margin: 0;
+  height: auto;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  box-shadow: var(--shadow-pop);
+  transform: translateX(100%);
+  transition: transform 160ms ease;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+:root[dir="rtl"] .e2-shell[data-drawer-low="true"] .e2-inspector {
+  transform: translateX(-100%);
+}
+
+.e2-shell[data-drawer-low="true"] .e2-inspector[data-open="true"] {
+  transform: translateX(0);
+  pointer-events: auto;
+  visibility: visible;
+}
+
+.e2-shell[data-drawer-low="true"] .e2-inspector-backdrop[data-open="true"] {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-drawer) - 1);
+  background-color: rgba(0, 0, 0, 0.45);
+}
+
+.e2-shell[data-drawer-low="true"] .e2-inspector-close-btn {
+  display: inline-flex;
 }
 
 /* Keskeny ablak (< 1180px): az inspektor becsúszó fiók, a fülek csak ikont mutatnak (DESIGN.md 2. pont, 4b #1) */
@@ -265,6 +523,16 @@
   .e2-shell {
     --inspector-w: clamp(300px, var(--inspector-w-user, 340px), 90vw);
     --insp-gap: 0px;
+  }
+
+  .e2-body[data-has-inspector="true"] {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: minmax(0, 1fr) !important;
+  }
+
+  .e2-body[data-has-inspector="true"] > .e2-stage-col {
+    grid-column: 1 !important;
+    grid-row: 1 !important;
   }
 
   /* Fiókként a fogantyú csak nyitott fióknál látszik */
@@ -305,8 +573,11 @@
     position: absolute;
     inset-block: 0;
     inset-inline-end: 0;
+    inset-inline-start: auto;
     z-index: var(--z-drawer);
-    margin: 0;
+    margin: 0 !important;
+    height: auto !important;
+    width: var(--inspector-w) !important;
     border-start-end-radius: 0;
     border-end-end-radius: 0;
     box-shadow: var(--shadow-pop);
@@ -334,13 +605,8 @@
     background-color: rgba(0, 0, 0, 0.45);
   }
 
-  .e2-inspector-drawer-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 12px;
-    padding-bottom: 8px;
-    border-bottom: var(--stroke) solid var(--border);
+  .e2-inspector-close-btn {
+    display: inline-flex;
   }
 }
 
@@ -348,12 +614,14 @@
  * Ugyanaz a nyitás/zárás (backdrop, Escape, gomb), csak a geometria más. */
 @media (max-width: 767px) {
   .e2-inspector,
-  :root[dir="rtl"] .e2-inspector {
+  :root[dir="rtl"] .e2-inspector,
+  .e2-shell[data-drawer-low="true"] .e2-inspector,
+  :root[dir="rtl"] .e2-shell[data-drawer-low="true"] .e2-inspector {
     inset-block-start: auto;
     inset-block-end: 0;
     inset-inline: 0;
-    width: auto;
-    flex: none;
+    width: auto !important;
+    height: auto !important;
     max-height: 80%;
     border-inline-start: 0;
     border-top: var(--stroke) solid var(--border);
@@ -365,7 +633,9 @@
   }
 
   .e2-inspector[data-open="true"],
-  :root[dir="rtl"] .e2-inspector[data-open="true"] {
+  :root[dir="rtl"] .e2-inspector[data-open="true"],
+  .e2-shell[data-drawer-low="true"] .e2-inspector[data-open="true"],
+  :root[dir="rtl"] .e2-shell[data-drawer-low="true"] .e2-inspector[data-open="true"] {
     transform: translateY(0);
   }
 

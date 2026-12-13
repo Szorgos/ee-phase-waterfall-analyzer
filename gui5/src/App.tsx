@@ -112,6 +112,7 @@ export function App() {
       mainNavAriaLabel={translate(lang, "nav.mainAria")}
       closeLabel={translate(lang, "np.close")}
       inspectorResizeLabel={translate(lang, "ui5.inspectorResize")}
+      inspectorResizeHeightLabel={translate(lang, "ui5.inspectorResizeH")}
     />
   );
 }

@@ -16,6 +16,12 @@ import {
 } from "lucide-react";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { LANG_LIST, stripLeadingDecorativeSymbol, translate, type LangCode } from "@/i18n";
+import {
+  isRtlDocument,
+  useInspectorDockStore,
+  visualSideToDock,
+  type InspectorDock,
+} from "@/store/inspectorDockStore";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore, type CloseActionPref } from "@/store/systemStore";
 import { THEME_OPTIONS, type ButtonStyle, type ThemePreference } from "@/theme/themes";
@@ -57,6 +63,8 @@ export function GeneralTab({
   const gfxMode = useAppStore((s) => s.gfxMode);
   const gfxSource = useAppStore((s) => s.gfxSource);
   const setGfxMode = useAppStore((s) => s.setGfxMode);
+  const dock = useInspectorDockStore((s) => s.dock);
+  const setDock = useInspectorDockStore((s) => s.setDock);
 
   const audioOpts = useSystemStore((s) => s.audioOpts);
   const lastStatus = useSystemStore((s) => s.lastStatus);
@@ -78,6 +86,9 @@ export function GeneralTab({
   const lightThemes = THEME_OPTIONS.filter((item) => item.mode === "light");
   const updateAvail = lastStatus?.update_available;
   const gfxModeName = gfxMode === "low" ? t("pref.gfxLow") : t("pref.gfxFull");
+  const rtl = lang === "he" || isRtlDocument();
+  const dockRightVal = visualSideToDock("right", rtl);
+  const dockLeftVal = visualSideToDock("left", rtl);
 
   const handleToggleUpdAuto = (enabled: boolean) => {
     setUpdAuto(enabled);
@@ -179,6 +190,28 @@ export function GeneralTab({
                 : t("pref.gfxNow", { mode: gfxModeName })}
             </div>
             <div className="text-[11px] text-ink-muted">{t("pref.gfxHint")}</div>
+          </div>
+
+          {/* V3 1b – Oldalsáv helye: közös beállítás minden nézetre */}
+          <div className="flex flex-col gap-1.5" data-testid="settings-inspector-dock">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-ink" id="settings-inspector-dock-label">
+                {t("dock.title")}
+              </span>
+              <SegmentedControl<InspectorDock>
+                ariaLabel={t("dock.title")}
+                value={dock}
+                onChange={(next) => setDock(next, true)}
+                options={[
+                  { value: dockRightVal, label: t("dock.right"), testId: "settings-inspector-dock-right" },
+                  { value: dockLeftVal, label: t("dock.left"), testId: "settings-inspector-dock-left" },
+                  { value: "bottom", label: t("dock.bottom"), testId: "settings-inspector-dock-bottom" },
+                ]}
+              />
+            </div>
+            <div className="text-[11px] text-ink-muted" data-testid="settings-inspector-dock-narrow-hint">
+              {t("dock.narrowHint")}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
