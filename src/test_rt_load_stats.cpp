@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "aether_chain.hpp"
+#include "chain_player_dsp.hpp"
 #include "ee_dsp.hpp"
 #include "mono_bass.hpp"
 #include "rt_load_stats.hpp"
@@ -606,18 +607,61 @@ void testZitaHelperCpuMeasurementK1() {
               near(r.ratio(), 0.60) && near(r.reserve(), 0.40) && near(r.reserveSum(), 0.05),
               "K1: szintenkénti computeCpuRatio: ratioMax = 0,60 (2. szint), ratioSum = 0,95");
 
-        // buildOverloadTickInput előnyben részesíti helperLevelsCpu-t, ha audioTimeNs nőtt
+        // buildOverloadTickInput előnyben részesíti helperModulesCpu-t, ha bármelyik modul hangideje nőtt
         RtLoadRawSnapshot raw0, raw1;
         raw0.timeMs = 1000;
         raw1.timeMs = 2000;
-        raw0.helperLevelsCpu = s0;
-        raw1.helperLevelsCpu = s1;
+        raw0.helperModulesCpu.modules[kHelperConvolver] = s0;
+        raw1.helperModulesCpu.modules[kHelperConvolver] = s1;
         TickContext ctx;
         ctx.playerPlaying = true;
         const auto tick = buildOverloadTickInput(raw0, raw1, ctx);
         check(tick.ratios.helper.valid && near(tick.ratios.helper.ratio(), 0.60) &&
               near(tick.ratios.helper.ratioSum, 0.95),
-              "K1: buildOverloadTickInput helperLevelsCpu-ból számolja a helper hányadot");
+              "K1: buildOverloadTickInput helperModulesCpu-ból számolja a helper hányadot");
+    }
+
+    // a2) U5: két egyszerre aktív modul, mindkettő 1. szintje 0,3 körül, külön számlálóban -> ratioMax 0,3 (nem 0,6)
+    {
+        HelperCpuCounters sub, conv, mix;
+        HelperModulesCpuSnapshot m0;
+        m0.modules[kHelperSubFir] = sub.snapshot();
+        m0.modules[kHelperMixFir] = mix.snapshot();
+        m0.modules[kHelperConvolver] = conv.snapshot();
+        check(!helperAudioAdvanced(m0, m0) && !computeCpuRatio(m0, m0).valid,
+              "U5: modulonkénti üres pillanatkép -> valid == false");
+
+        sub.addLevelCpuNs(1, 300'000'000ULL);
+        sub.addLevelCpuNs(2, 100'000'000ULL);
+        conv.addLevelCpuNs(1, 280'000'000ULL);
+        conv.addLevelCpuNs(3, 50'000'000ULL);
+        sub.addAudioNs(1'000'000'000ULL);
+        conv.addAudioNs(1'000'000'000ULL);
+        HelperModulesCpuSnapshot m1;
+        m1.modules[kHelperSubFir] = sub.snapshot();
+        m1.modules[kHelperMixFir] = mix.snapshot();
+        m1.modules[kHelperConvolver] = conv.snapshot();
+        const auto r = computeCpuRatio(m0, m1);
+        check(helperAudioAdvanced(m0, m1) && r.valid && near(r.ratioMax, 0.30) && near(r.ratioSum, 0.73) &&
+                  r.audioTimeNs == 1'000'000'000ULL && r.cpuTimeNs == 730'000'000ULL && r.maxThreadCpuNs == 300'000'000ULL,
+              "U5: ratioMax = a legjobban terhelt egyetlen segédszál (0,30, nem az azonos szintek összege, 0,58), "
+              "ratioSum = 0,73");
+
+        // Ugyanez közös számlálóval (az 1j-ben így volt): az azonos szintek összeadódnak -> felső becslés
+        HelperCpuCounters shared;
+        const auto sh0 = shared.snapshot();
+        shared.addLevelCpuNs(1, 300'000'000ULL + 280'000'000ULL);
+        shared.addAudioNs(1'000'000'000ULL);
+        check(near(computeCpuRatio(sh0, shared.snapshot()).ratioMax, 0.58),
+              "U5 ellenpróba: közös számlálóval ugyanez 0,58 lenne");
+
+        // Csak egy modul dolgozik: a másik kettő kimarad, nem húzza le és nem növeli a hányadot
+        HelperModulesCpuSnapshot m2 = m1;
+        m2.modules[kHelperMixFir].levelCpuNs[1] += 400'000'000ULL;
+        m2.modules[kHelperMixFir].audioTimeNs += 500'000'000ULL;
+        const auto r2 = computeCpuRatio(m1, m2);
+        check(r2.valid && near(r2.ratioMax, 0.80) && near(r2.ratioSum, 0.80) && r2.audioTimeNs == 500'000'000ULL,
+              "U5: csak a mono-keverés dolgozott (0,4 s CPU / 0,5 s hang): 0,80");
     }
 
     // b) Valódi AetherChain + több szintű konvolver (IR = 16384 minta, quantum = 256 -> több Convlevel szál)
@@ -673,10 +717,15 @@ void testZitaHelperCpuMeasurementK1() {
 #else
         bool anyWorkerLevel = false;
         for (size_t lv = 1; lv < kMaxHelperLevels; ++lv) {
-            if (counterDelta(c0.levelCpuNs[lv], c1.levelCpuNs[lv]) > 0) anyWorkerLevel = true;
+            if (counterDelta(c0.modules[kHelperConvolver].levelCpuNs[lv], c1.modules[kHelperConvolver].levelCpuNs[lv]) > 0)
+                anyWorkerLevel = true;
         }
         check(rc.valid && rc.audioTimeNs > 0 && anyWorkerLevel && rc.ratioMax > 0.0 && rc.ratioSum >= rc.ratioMax,
               "K1: valódi konvolver zita-segédszálai mérnek (legalább egy k>=1 szint > 0, valid, ratioMax > 0)");
+        check(c1.modules[kHelperConvolver].audioTimeNs - c0.modules[kHelperConvolver].audioTimeNs == 128 * framesToNs(256, 48000) &&
+                  c1.modules[kHelperSubFir].audioTimeNs == c0.modules[kHelperSubFir].audioTimeNs &&
+                  c1.modules[kHelperMixFir].audioTimeNs == c0.modules[kHelperMixFir].audioTimeNs,
+              "U5: csak a konvolver modul könyvel hangidőt (128 blokk), a két FIR modul nem");
 #endif
 
         // Keresztúsztatás új IR-rel: két zita példány egyidejűleg futhat azonos szinten adatverseny nélkül
@@ -688,7 +737,8 @@ void testZitaHelperCpuMeasurementK1() {
         }
         const auto c2 = chain.helperCpuSnapshot();
 #if !defined(_WIN32)
-        check(c2.audioTimeNs > c1.audioTimeNs && computeCpuRatio(c1, c2).valid,
+        check(c2.modules[kHelperConvolver].audioTimeNs > c1.modules[kHelperConvolver].audioTimeNs &&
+                  computeCpuRatio(c1, c2).valid,
               "K1: keresztúsztatás közben is monoton nőnek a halmozott segédszál-számlálók");
 #endif
 
@@ -712,12 +762,86 @@ void testZitaHelperCpuMeasurementK1() {
 #else
         bool anyFirWorkerLevel = false;
         for (size_t lv = 1; lv < kMaxHelperLevels; ++lv) {
-            if (counterDelta(f0.levelCpuNs[lv], f1.levelCpuNs[lv]) > 0) anyFirWorkerLevel = true;
+            if (counterDelta(f0.modules[kHelperSubFir].levelCpuNs[lv], f1.modules[kHelperSubFir].levelCpuNs[lv]) > 0)
+                anyFirWorkerLevel = true;
         }
         check(rf.valid && rf.audioTimeNs > 0 && anyFirWorkerLevel && rf.ratioMax > 0.0,
               "K1: valódi MonoBass FIR zita-segédszálai mérnek (legalább egy k>=1 szint > 0, valid, ratioMax > 0)");
+        check(f1.modules[kHelperSubFir].audioTimeNs - f0.modules[kHelperSubFir].audioTimeNs == 128 * framesToNs(256, 48000) &&
+                  f1.modules[kHelperConvolver].audioTimeNs == f0.modules[kHelperConvolver].audioTimeNs,
+              "U5: a mélyvágás FIR-je a saját modulszámlálójába könyvel, a konvolveré nem nő");
+#endif
+
+        // U5: két modul egyszerre (mélyvágás FIR + konvolver), a valódi láncon
+        p.set(ee_analyzer::kFlagConvolver, true);
+        chain.applyParamsRT(p);
+        for (int blk = 0; blk < 16; ++blk) chain.process(L.data(), R.data(), L.size());
+        check(chain.waitIdle(5000), "U5: a konvolver a FIR mellé is elkészült");
+        chain.process(L.data(), R.data(), L.size()); // átvétel
+        check(chain.convolverActive(), "U5: a konvolver és a FIR együtt aktív");
+        const auto b0 = chain.helperCpuSnapshot();
+        for (int blk = 0; blk < 128; ++blk) chain.process(L.data(), R.data(), L.size());
+        const auto b1 = chain.helperCpuSnapshot();
+        const auto rb = computeCpuRatio(b0, b1);
+        const auto rbSub = computeCpuRatio(b0.modules[kHelperSubFir], b1.modules[kHelperSubFir]);
+        const auto rbConv = computeCpuRatio(b0.modules[kHelperConvolver], b1.modules[kHelperConvolver]);
+#if defined(_WIN32)
+        check(!rb.valid, "U5 (Windows): valid == false");
+#else
+        check(rbSub.valid && rbConv.valid && rbSub.audioTimeNs == 128 * framesToNs(256, 48000) &&
+                  rbConv.audioTimeNs == rbSub.audioTimeNs &&
+                  b1.modules[kHelperMixFir].audioTimeNs == b0.modules[kHelperMixFir].audioTimeNs,
+              "U5: két aktív modul külön számlálóban, mindkettő 128 blokk hangidővel; a keverés FIR-je nem könyvel");
+        check(rb.valid && near(rb.ratioMax, std::max(rbSub.ratioMax, rbConv.ratioMax), 1e-12) &&
+                  near(rb.ratioSum, rbSub.ratioSum + rbConv.ratioSum, 1e-12),
+              "U5: a lánc hányada a két modul közül a nagyobbik, az összeg csak diagnosztika");
+        std::printf("  U5 valódi lánc: FIR %.4f, konvolver %.4f, lánc (ratioMax) %.4f\n", rbSub.ratioMax, rbConv.ratioMax,
+                    rb.ratioMax);
 #endif
         chain.stopWorker();
+    }
+
+    // c) U1: a ChainPlayerDsp (kizárólagos kimenet lánca) továbbítja a saját láncának T4- és segédszál-adatait
+    {
+        ee_analyzer::ParamData p = ee_analyzer::transparentParams();
+        p.set(ee_analyzer::kFlagConvolver, true);
+        p.convAutogain = 0;
+        ee_analyzer::player::ChainPlayerDsp dsp(p);
+        ee_analyzer::IrData ir;
+        ir.sampleRate = 48000;
+        ir.left.assign(16384, 0.0f);
+        ir.right.assign(16384, 0.0f);
+        ir.left[0] = 1.0f;
+        ir.right[0] = 1.0f;
+        for (size_t i = 1; i < ir.left.size(); ++i) {
+            ir.left[i] = 0.001f / static_cast<float>(i);
+            ir.right[i] = -ir.left[i];
+        }
+        dsp.submitIr(ir);
+        dsp.prepare(48000, 256, 0);
+        std::vector<float> lr(256 * 2, 0.1f);
+        dsp.process(lr.data(), 256);   // a beállítás átvétele, quantum = 256
+        check(dsp.waitWorkerIdle(5000), "U1: a ChainPlayerDsp lánca elkészítette a konvolvert");
+        dsp.process(lr.data(), 256);   // a példány átvétele
+        check(dsp.convolverActive(), "U1: a ChainPlayerDsp konvolvere aktív");
+        const auto d0 = dsp.helperCpuSnapshot();
+        for (int blk = 0; blk < 64; ++blk) {
+            for (size_t i = 0; i < 256; ++i) {
+                lr[2 * i] = 0.25f * std::sin(0.05f * static_cast<float>(blk * 256 + static_cast<int>(i)));
+                lr[2 * i + 1] = -lr[2 * i];
+            }
+            dsp.process(lr.data(), 256);
+        }
+        const auto d1 = dsp.helperCpuSnapshot();
+#if defined(_WIN32)
+        check(!computeCpuRatio(d0, d1).valid, "U1 (Windows): valid == false");
+#else
+        check(d1.modules[kHelperConvolver].audioTimeNs - d0.modules[kHelperConvolver].audioTimeNs == 64 * framesToNs(256, 48000) &&
+                  computeCpuRatio(d0, d1).valid,
+              "U1: ChainPlayerDsp::helperCpuSnapshot() a valódi lánc konvolver-moduljának hangidejét adja (64 blokk)");
+#endif
+        check(dsp.helperStops() == 0 && !dsp.helperFallbackActive(),
+              "U1: ép konvolvernél a továbbított helperStops 0, a tartalék-jelző hamis");
     }
 }
 

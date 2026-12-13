@@ -298,10 +298,14 @@ public:
     // ------------------------------------------------------------ nem valós idejű
 
     /**
-     * Szintenkénti segédszál CPU-számláló beállítása (nem valós idejű, serviceWorker indulása előtt).
-     * A mutatott objektumnak tovább kell élnie, mint a MonoBass (a destruktor leállítja a zita szálakat).
+     * Szintenkénti segédszál CPU-számlálók beállítása (nem valós idejű, serviceWorker indulása előtt), részenként
+     * külön (U5): a mélyvágás és a mono-keverés FIR-je más számlálóba ír. A mutatott objektumoknak tovább kell
+     * élniük, mint a MonoBass (a destruktor leállítja a zita szálakat).
      */
-    void setHelperCpuCounters(load::HelperCpuCounters* counters) noexcept { helperCpuCounters_ = counters; }
+    void setHelperCpuCounters(load::HelperCpuCounters* sub, load::HelperCpuCounters* mix) noexcept {
+        subHelperCpu_ = sub;
+        mixHelperCpu_ = mix;
+    }
 
     /** Mintavételi frekvencia (leállított feldolgozás mellett): az IIR-szűrők és a FIR-késleltetések újraszámolása. */
     void setSampleRate(uint32_t sr) {
@@ -749,7 +753,7 @@ private:
         const size_t D = highPass ? firHalfLength(fc, sr_d) : firHalfLength(kFirMonoDesignHz, sr_d);
         const std::vector<float> h = linearPhaseKernel(fc, sr_d, D, highPass);
         auto* u = new FirUnit();
-        if (!u->build(h, D, fc, sr, highPass ? 2u : 1u, helperCpuCounters_)) {
+        if (!u->build(h, D, fc, sr, highPass ? 2u : 1u, highPass ? subHelperCpu_ : mixHelperCpu_)) {
             delete u;
             // A példány nem indítható: a rész IIR-ben fut (látható), amíg a beállítása nem változik
             (highPass ? subFailed_ : mixFailed_).store(true);
@@ -807,7 +811,8 @@ private:
     std::atomic<FirUnit*> retired_[kRetired]{};
     std::atomic<bool> subFailed_{false}, mixFailed_{false};
     load::AtomicCounter helperStops_;   // T4: írja: hangszál (failSub/failMix átmenetkor); olvassa: figyelő szál / hibajelentés
-    load::HelperCpuCounters* helperCpuCounters_ = nullptr; // írja: létrehozó szál; olvassa: serviceWorker (háttérszál)
+    load::HelperCpuCounters* subHelperCpu_ = nullptr; // mélyvágás FIR (U5); írja: létrehozó szál; olvassa: serviceWorker (háttérszál)
+    load::HelperCpuCounters* mixHelperCpu_ = nullptr; // mono-keverés FIR (U5); írja: létrehozó szál; olvassa: serviceWorker (háttérszál)
     std::atomic<uint64_t> activeSubKey_{0}, activeMixKey_{0}, warmMixKey_{0};
     std::atomic<size_t> subLat_{0}, mixLat_{0};
     std::atomic<int32_t> subModeActive_{kModeIir}, mixModeActive_{kModeIir};

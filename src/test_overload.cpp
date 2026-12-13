@@ -423,13 +423,13 @@ void testApply() {
         // Határidő: 10 s (valós idő, hang nélkül is) visszajelzés nélkül.
         Sim s(baseFacts());
         reachOverload(s);
-        check(s.pol.requestApply(StepId::Precision, 24, s.now()) == ApplyResult::Accepted, "a pontosság-lépés elfogadva");
+        check(s.pol.requestApply(StepId::MaxRate, 96000, s.now()) == ApplyResult::Accepted, "a célráta-korlát elfogadva");
         const Decision& d9 = s.run(silent(), 9);
         check(d9.phase == Phase::Applying, "9 s után még applying");
         const Decision& d10 = s.step(silent());
         check(d10.phase == Phase::Overload && d10.event == Event::ApplyFailed, "10 s visszajelzés nélkül: visszaállás és hibaesemény");
         check(d10.badSec30 == 3 && d10.where == Where::Decoder, "a visszaállással az ablak és a hely is visszajön");
-        check(d10.options.find(StepId::Precision) != nullptr, "a javaslat újra látszik");
+        check(d10.options.find(StepId::MaxRate) != nullptr, "a javaslat újra látszik");
         check(s.pol.requestApply(StepId::TwoThreads, 0, s.now()) == ApplyResult::Accepted, "a hiba után másik lépés kérhető");
     }
 }
@@ -645,6 +645,28 @@ void testAttribution() {
         check(near(b.step(t).reserveDecoder.value, 0.2), "tartalék egy magon: 1 - 0,8");
         check(a.pol.last().reserveDsp.valid && !a.pol.last().reserveBridge.valid, "a nem dolgozó szál tartaléka kimarad");
     }
+
+    // reserve.dsp (9.4): a dsp és a helper hányad közül a nagyobbikból, vagyis a kisebb tartalék megy ki.
+    {
+        const auto reserveDspOf = [&](int dspPm, int helperPm) {
+            Tick t = clean();
+            t.dsp = dspPm;
+            t.helper = helperPm;
+            Sim s(f);
+            return s.step(t).reserveDsp;
+        };
+        const ReserveValue onlyDsp = reserveDspOf(200, -1);
+        check(onlyDsp.valid && near(onlyDsp.value, 0.8), "reserve.dsp: csak a hangszál dolgozik (0,2): 0,8");
+        const ReserveValue helperBigger = reserveDspOf(200, 600);
+        check(helperBigger.valid && near(helperBigger.value, 0.4),
+              "reserve.dsp: a segédszál (0,6) a nagyobbik: 1 - 0,6 = 0,4 (nem a hangszál 0,8-a)");
+        const ReserveValue dspBigger = reserveDspOf(700, 300);
+        check(dspBigger.valid && near(dspBigger.value, 0.3), "reserve.dsp: a hangszál (0,7) a nagyobbik: 0,3");
+        const ReserveValue onlyHelper = reserveDspOf(-1, 500);
+        check(onlyHelper.valid && near(onlyHelper.value, 0.5), "reserve.dsp: csak a segédszál mérhető (0,5): 0,5");
+        const ReserveValue none = reserveDspOf(-1, -1);
+        check(!none.valid, "reserve.dsp: egyik szál sem dolgozott: kimarad");
+    }
 }
 
 /** A korlát a valódi beállítás-ellenőrzésen (audioopt::sanitize) változatlanul megy át-e. */
@@ -661,18 +683,22 @@ void testOptionRanking() {
 
     {
         const OptionList l = buildOptions(kSiteDecoder, base);
-        check(l.size() == 4, "alapeset (libsoxr, 28 bit, 1 szál, 44,1 -> 176,4 kHz): négy lépés");
-        check(l.size() == 4 && l[0].id == StepId::TwoThreads && l[1].id == StepId::Precision && l[2].id == StepId::MaxRate &&
-                  l[3].id == StepId::UpsampleOff,
-              "sorrend: két szál, pontosság, célráta-korlát, felmintavételezés ki");
-        const Option* p = l.find(StepId::Precision);
-        check(p && p->hasValue && p->from == 28 && p->to == 24, "pontosság: 28 -> 24");
+        check(l.size() == 3, "alapeset (libsoxr, 28 bit, 1 szál, 44,1 -> 176,4 kHz): három lépés");
+        check(l.size() == 3 && l[0].id == StepId::TwoThreads && l[1].id == StepId::MaxRate && l[2].id == StepId::UpsampleOff,
+              "sorrend: két szál, célráta-korlát, felmintavételezés ki (pontosság-lépés nincs, 9.5 b)");
         const Option* m = l.find(StepId::MaxRate);
         check(m && m->from == 176400 && m->to == 96000, "korlát: 176,4 kHz-es célról 96 kHz-es korlát (88,2 kHz-en szól)");
         check(m && m->effects == kEffectOtherRate, "a korlát címkéje: más mintavételen szól");
         const Option* t = l.find(StepId::TwoThreads);
         check(t && !t->hasValue && t->effects == (kTwoThreadsBitExactAllPhases ? kEffectNone : kEffectInaudible),
-              "a két szál címkéje a 0-s és a 25-ös fázis méréséig „mérhetetlenül kis változás”");
+              "a két szál címkéje a jelzőt követi");
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_M_ARM64EC)
+        check(kTwoThreadsBitExactAllPhases && t && t->effects == kEffectNone,
+              "x86_64: a két szál címkéje „Nem változtat a hangon” (bench_overload --only-2: 39/39 bitre azonos)");
+#else
+        check(!kTwoThreadsBitExactAllPhases && t && t->effects == kEffectInaudible,
+              "nem x86_64 (pl. ARM64 / Pi): mérés nélkül marad a „Mérhetetlenül kis változás”");
+#endif
         check(l.find(StepId::Tier) == nullptr && l.find(StepId::Engine) == nullptr && l.find(StepId::LiveOff) == nullptr,
               "fokozat, motor és rendszerhang-lépés itt nem jár");
     }
@@ -695,7 +721,7 @@ void testOptionRanking() {
         check(buildOptions(kSiteDecoder, f).find(StepId::TwoThreads) == nullptr, "két szál: nem sztereó anyagra nem");
     }
 
-    // Motor és pontosság.
+    // Motor; a pontosság-lépés sehol (9.5 b).
     {
         Facts f = base;
         f.player.engine = 2;
@@ -703,16 +729,29 @@ void testOptionRanking() {
         const OptionList l = buildOptions(kSiteDecoder, f);
         const Option* e = l.find(StepId::Engine);
         check(l.size() >= 1 && l[0].id == StepId::Engine && e && e->from == 2 && e->to == 1, "FFT-DD: az első lépés a motor, 2 -> 1");
-        check(l.find(StepId::Precision) == nullptr, "FFT-motornál a pontosság nem kerül a listára (a költség nem függ tőle)");
         f.player.engine = 1;
         const Picked e1 = pick(kSiteDecoder, f, StepId::Engine);
         check(e1 && e1->from == 1 && e1->to == 0, "FFT64: 1 -> 0");
-        f = base;
-        f.player.precision = 32;
-        const Picked p32 = pick(kSiteDecoder, f, StepId::Precision);
-        check(p32 && p32->to == 28, "pontosság: 32 -> 28");
-        f.player.precision = 24;
-        check(buildOptions(kSiteDecoder, f).find(StepId::Precision) == nullptr, "pontosság: 24 bitnél nincs lejjebb");
+
+        // Egyik lépés sem „precision” nevű, semmilyen pontosság, motor, hely és út mellett.
+        bool anyPrecision = false;
+        for (const int engine : { 0, 1, 2 }) {
+            for (const int precision : { 20, 24, 28, 32 }) {
+                for (const uint8_t sites : { kSiteDecoder, kSiteBridge, kSiteDsp, kSiteHelper,
+                                             static_cast<uint8_t>(kSiteDecoder | kSiteBridge | kSiteDsp | kSiteHelper) }) {
+                    Facts g = base;
+                    g.player.engine = engine;
+                    g.player.precision = precision;
+                    g.live = g.player;
+                    g.systemAudioOn = true;
+                    const OptionList lg = buildOptions(sites, g);
+                    for (size_t i = 0; i < lg.size(); ++i) {
+                        if (same(stepIdName(lg[i].id), "precision")) anyPrecision = true;
+                    }
+                }
+            }
+        }
+        check(!anyPrecision, "a pontosság-lépés egyik esetben sem kerül a listára (9.5 b)");
     }
 
     // max_rate 384 kHz-en belül: érvényes érték, soha nem a forrás alá.
@@ -1083,7 +1122,7 @@ void testStateMachineDetails() {
         s.run(clean(), 2);
         const Decision& d = s.step(badT1());
         check(d.phase == Phase::Overload && d.event == Event::StillStuttering, "ha a figyelés alatt újra tartós: overload, „még mindig akadozik”");
-        check(!d.options.empty() && d.options[0].id == StepId::Precision, "a következő javaslat jön (a két szál már fut)");
+        check(!d.options.empty() && d.options[0].id == StepId::MaxRate, "a következő javaslat jön (a két szál már fut)");
     }
     {
         Sim s(baseFacts());
@@ -1144,10 +1183,15 @@ void testStateMachineDetails() {
                   same(whereName(Where::Mixed), "mixed") && same(whereName(Where::None), ""),
               "where nevek");
         check(same(stepIdName(StepId::TwoThreads), "two_threads") && same(stepIdName(StepId::Engine), "engine") &&
-                  same(stepIdName(StepId::Precision), "precision") && same(stepIdName(StepId::MaxRate), "max_rate") &&
+                  same(stepIdName(StepId::MaxRate), "max_rate") &&
                   same(stepIdName(StepId::LiveOff), "live_off") && same(stepIdName(StepId::Tier), "tier") &&
                   same(stepIdName(StepId::UpsampleOff), "upsample_off") && same(stepIdName(StepId::Preload), "preload"),
               "lépésazonosítók");
+        bool precisionName = false;
+        for (int v = 0; v <= static_cast<int>(StepId::Preload); ++v) {
+            if (same(stepIdName(static_cast<StepId>(v)), "precision")) precisionName = true;
+        }
+        check(!precisionName, "nincs „precision” lépésazonosító (9.5 b)");
         check(same(tierName(Tier::Best), liveq::tierName(liveq::kTierBest)) && same(tierName(Tier::Balanced), liveq::tierName(liveq::kTierBalanced)) &&
                   same(tierName(Tier::Low), liveq::tierName(liveq::kTierLow)),
               "a fokozatnevek a valódi fokozatnevekkel egyeznek");

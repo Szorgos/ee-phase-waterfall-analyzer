@@ -328,8 +328,13 @@ private:
     bool startStreamLocked(std::unique_ptr<Segment> seg, std::string* error, bool modeChanged = false);
     /** Új szám a meglévő hangfolyamon (azonos mintavétel, kizárólagos mód); streamStopped: a kimenet állt. */
     void replaceTrackLocked(std::unique_ptr<Segment> seg, bool streamStopped);
-    /** Dekódolás a puffer szabad részébe; false: az idővonal vége (nincs több azonos mintavételű szám). */
-    bool fillLocked(bool measureCpu = false);
+    /**
+     * Dekódolás a puffer szabad részébe; false: az idővonal vége (nincs több azonos mintavételű szám).
+     * Minden hívás mér (U2), az indításkori előtöltés is: a decoderCpuMeter_ szakaszonként a HÍVÓ szál CPU-óráját
+     * olvassa (beginSpan / endSpan ugyanazon a szálon), így a vezérlő szálon futó előtöltés is helyesen könyvelődik.
+     * A hívások az m_ zár alatt sorban futnak.
+     */
+    bool fillLocked();
     /** A fájl végén: a következő szám a sorból (azonos mintavételnél a szakaszok végére, különben a pending_-be). */
     bool appendNextLocked();
     /** A ténylegesen hallott pozíció keretben: a tekerés helye + a kimenet által már megszólaltatott rész. */
@@ -396,7 +401,8 @@ private:
     std::atomic<int> precisionInUse_{0};
     std::atomic<uint32_t> targetRateInUse_{0};
     std::atomic<uint64_t> underruns_{0};
-    // Dekódoló szál halmozott CPU-mérője (írja: kizárólag decodeLoop(); olvassa: figyelő szál / hibajelentés)
+    // A dekódolás halmozott CPU-mérője (írja: fillLocked() az m_ zár alatt, a decodeLoop() szálán és az előtöltésnél a
+    // vezérlő szálon; olvassa: figyelő szál / hibajelentés)
     load::PlatformThreadCpuMeter decoderCpuMeter_;
     std::atomic<int> coreWanted_{-1};    // a beállítás szerint kért mag (-1: nincs rögzítés)
     std::atomic<int> coreApplied_{-1};   // a dekóder-szálon ténylegesen beállított mag

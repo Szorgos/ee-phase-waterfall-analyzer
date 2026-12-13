@@ -419,6 +419,24 @@ public:
     /** A k-adik kimenet (1–3) saját lánca, pl. impulzusválasz egy zónának (submitIr szálbiztos). */
     AetherChain& zoneChain(int k) { return multi_.chain(k); }
 
+    /**
+     * T4 (U1): a további kimenetek (2–4.) saját láncainak halmozott FIR- és konvolver-leállásai összesen (figyelő szál
+     * olvassa, nem nulláz). Az 1. kimenet a `chain` tag (külső fő lánc), az nincs benne. A zónák CPU-hányada nincs
+     * lefedve (fő terv 2.5).
+     */
+    uint64_t zoneHelperStops() const noexcept {
+        uint64_t sum = 0;
+        for (int k = 1; k < multiout::kMaxOutputs; ++k) sum += multi_.chain(k).helperStops();
+        return sum;
+    }
+    /** T4 reteszelt állapot (U1): a további kimenetek bármelyik lánca IIR-tartalékon fut, vagy leállt a konvolvere. */
+    bool zoneHelperFallbackActive() const noexcept {
+        for (int k = 1; k < multiout::kMaxOutputs; ++k) {
+            if (multi_.chain(k).helperFallbackActive()) return true;
+        }
+        return false;
+    }
+
     /** A további kimenetek állapota JSON-ként (a felületnek): céleszköz, szól-e, alulcsordulások. */
     std::string multiStatusJson() {
         std::lock_guard<std::mutex> lk(zoneMutex_);

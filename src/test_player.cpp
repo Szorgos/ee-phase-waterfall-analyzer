@@ -3379,8 +3379,11 @@ static void testRunningSettingsInUseAndLoadStats() {
     CHECK(p.engineInUse() == -1 && p.precisionInUse() == 0 && p.targetRateInUse() == 0,
           "stop() után a …InUse értékek visszaállnak üresre");
 
-    // A1: a felmintavételezés drain-ága (szűrő kiürítése a fájl végén) csak CPU-időt könyvel,
-    // a bemeneti keretek hangidejét nem számolja duplán
+    // A1 + U2: a dekódoló mérője a teljes fájlt pontosan egyszer könyveli. Az előtöltés (a megnyitáskor, a vezérlő
+    // szálon) is mért, a felmintavételezés drain-ága (a szűrő kiürítése a fájl végén) pedig csak CPU-időt ad hozzá.
+    // Elvárás: a mért hangidő = a fájl hossza (a darabonkénti ns-kerekítés miatt legfeljebb 1 ms eltéréssel). A régi
+    // drain-sor (a kiürített kimeneti kereteket is könyvelte) az 1j átnézésekor mérve 258 ms-mal többet adott, az
+    // előtöltés kihagyása pedig a gyűrű első feltöltésével (a gyűrű mérete, kb. 1 s) kevesebbet.
     {
         const uint32_t dSr = 44100;
         const size_t dFrames = static_cast<size_t>(dSr) * 3 / 2; // 1,5 s -> előtöltés + decodeLoop + draining_
@@ -3412,10 +3415,12 @@ static void testRunningSettingsInUseAndLoadStats() {
 #if defined(_WIN32)
         CHECK(dAudioNs == 0, "A1 (Windows): nem támogatott óránál dAudioNs == 0");
 #else
-        CHECK(p.decodeAtEnd() && dAudioNs > 0 && dAudioNs <= fileDurationNs,
-              "A1: drain-ág nem duplázza a hangidőt (mért=%llu ns <= fájl=%llu ns)",
+        const uint64_t diffNs = dAudioNs > fileDurationNs ? dAudioNs - fileDurationNs : fileDurationNs - dAudioNs;
+        CHECK(p.decodeAtEnd() && diffNs <= 1'000'000ULL,
+              "A1 + U2: a mért hangidő a fájl hossza (mért=%llu ns, fájl=%llu ns, eltérés=%llu ns <= 1 ms)",
               static_cast<unsigned long long>(dAudioNs),
-              static_cast<unsigned long long>(fileDurationNs));
+              static_cast<unsigned long long>(fileDurationNs),
+              static_cast<unsigned long long>(diffNs));
 #endif
         p.stop();
         std::error_code ecD;

@@ -32,6 +32,9 @@
  *   - T3 (9.4 a): a hányad a `dsp` és a `helper` közül a nagyobbik, a hely azé, amelyiké nagyobb. Ha a `helper`
  *     hányad nem mérhető (valid == false), de futhat segédszál (Facts::helpersRunning), akkor az alacsony `dsp`
  *     hányadból NEM következik, hogy „más program” a hibás: az ilyen másodperc nem szavaz helyre.
+ *   - A `reserve.dsp` (9.4) ugyanígy a `dsp` és a `helper` hányad közül a nagyobbikból számol: a hangszál és a
+ *     segédszál közül a kisebb tartalék megy ki.
+ *   - A pontosság-lépés (9.5 b) nincs a könnyítések között.
  *   - A T4 azonnali jel, de a döntés nem épít rá: a mostani zita-változattal túlterhelésből nem old ki.
  *   - A küszöbök (0,3 / 0,7 / 0,85) a terv értékei, nem az 1. lépés abszolút számaiból származnak; a mérésekből
  *     csak a megbízható SORRENDEK épültek be (FFT-DD > FFT64 > libsoxr; az FFT-motorok költsége nem függ a
@@ -58,8 +61,11 @@ enum class Phase : uint8_t { Ok, Watch, Overload, Applying, Observe, Resolved, S
 /** Melyik rész akadozik (terv 2.4, 5.1 `where`). None: nem közölhető, a mező kimarad. */
 enum class Where : uint8_t { None, Decoder, Bridge, Dsp, Helper, Io, System, Mixed };
 
-/** Könnyítő lépés azonosítója (terv 3.2, 5.1 `id`). */
-enum class StepId : uint8_t { TwoThreads, Engine, Precision, MaxRate, LiveOff, Tier, UpsampleOff, Preload };
+/**
+ * Könnyítő lépés azonosítója (terv 3.2, 5.1 `id`). A pontosság-lépés (`precision`) a 9.5 b döntés szerint nincs a
+ * listán; a régi `step` mező `precision24` értéke (LegacyStep) ettől független, az marad.
+ */
+enum class StepId : uint8_t { TwoThreads, Engine, MaxRate, LiveOff, Tier, UpsampleOff, Preload };
 
 /** Minőségi fokozat; az értékek a liveq::Tier (live_quality.hpp) értékeivel egyeznek. Custom: „Egyéni”. */
 enum class Tier : int8_t { Custom = 0, Low = 1, Balanced = 2, Best = 3 };
@@ -110,7 +116,6 @@ inline constexpr const char* stepIdName(StepId s) noexcept {
     switch (s) {
     case StepId::TwoThreads: return "two_threads";
     case StepId::Engine: return "engine";
-    case StepId::Precision: return "precision";
     case StepId::MaxRate: return "max_rate";
     case StepId::LiveOff: return "live_off";
     case StepId::Tier: return "tier";
@@ -162,11 +167,19 @@ inline constexpr uint8_t kEffectAudible = 4;   // „Hallható lehet”
 inline constexpr uint8_t kEffectChainOn = 8;   // „Bekapcsol a hangzás-lánc”
 
 /**
- * A `two_threads` lépés címkéje. A „Nem változtat a hangon” csak akkor írható ki, ha a bitre egyezést a 0-s és a
- * 25-ös fázisra is megmérték (terv 9.4 c; az 1. lépés mérése csak az 50-es, lineáris fázist fedte le, x86_64-en).
- * Amíg ez hamis, a címke „Mérhetetlenül kis változás”.
+ * A `two_threads` lépés címkéje: igaz esetén „Nem változtat a hangon”, hamis esetén „Mérhetetlenül kis változás”.
+ *
+ * Mérés (terv 9.4 c, a tulajdonos döntése 9.7): `bench_overload --only-2`, x86_64, Linux (WSL2), GCC Release. Egy
+ * sztereó libsoxr-példány és két mono példány (két szálas számítás) kimenetének mintánkénti összevetése azonos
+ * szűrővel: 39 beállításból 39 bitre azonos (felmintavételezés, 0-s / 25-ös / 50-es fázis, három rátapár, 24 / 28 /
+ * 32 bit). A mérés csak felmintavételezést fed le; a lépés is csak felmintavételező úton kerül a listára.
+ * ARM64-en (Pi) és más architektúrán nincs mérés, ott a címke a régi marad, amíg ott is meg nem mérik.
  */
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_M_ARM64EC)
+inline constexpr bool kTwoThreadsBitExactAllPhases = true;
+#else
 inline constexpr bool kTwoThreadsBitExactAllPhases = false;
+#endif
 
 /** A DSP-lánc legnagyobb mintavétele (audioopt::kMaxDspRate tükre; a teszt az eredetivel veti össze). */
 inline constexpr uint32_t kMaxDspRateHz = 384000;
@@ -227,7 +240,7 @@ struct Tuning {
 struct PathFacts {
     bool active = false;           // ezen az úton most FELmintavételezés fut (futó adatfolyam / a híd tényleges állapota); a lefelé alakítás nem számít ide
     int engine = 0;                // a futó motor: 0 libsoxr, 1 FFT64, 2 FFT-DD (engineInUse)
-    int precision = 0;             // a futó pontosság bitben (precisionInUse)
+    int precision = 0;             // a futó pontosság bitben (precisionInUse); csak tájékoztató, lépés nem épül rá (9.5 b)
     uint32_t sourceRate = 0;       // a forrás mintavétele (Hz)
     uint32_t targetRate = 0;       // a futó célmintavétel (Hz; targetRateInUse, illetve a híd célrátája)
     int threadsInUse = 1;          // a ténylegesen használt szálak száma (1 vagy 2)
@@ -262,9 +275,9 @@ struct Facts {
 /** Egy könnyítő lépés (5.1 `options` / `applied` eleme). */
 struct Option {
     StepId id = StepId::Preload;
-    bool hasValue = false; // van-e `from` / `to` (engine, precision, max_rate, tier)
-    int64_t from = 0;      // engine: 0–2; precision: bit; max_rate: a futó célráta (Hz); tier: a Tier értéke
-    int64_t to = 0;        // engine: 0–2; precision: bit; max_rate: az új felső korlát (Hz); tier: a Tier értéke
+    bool hasValue = false; // van-e `from` / `to` (engine, max_rate, tier)
+    int64_t from = 0;      // engine: 0–2; max_rate: a futó célráta (Hz); tier: a Tier értéke
+    int64_t to = 0;        // engine: 0–2; max_rate: az új felső korlát (Hz); tier: a Tier értéke
     uint8_t effects = kEffectNone; // hatáscímkék (kEffect*); a protokollban nem megy ki
     uint8_t paths = 0;             // melyik úton alkalmazható (kPath*); a visszaigazolás ezeket nézi
 };
@@ -382,12 +395,12 @@ inline constexpr LegacyStep legacyStepFor(Where where, bool warn, const Facts& f
  * A könnyítések rangsora (terv 3.2) a tünet helyeihez (`sites`, kSite*) a futó értékekből.
  * Csak az alkalmazható és az adott helyen segítő lépés kerül a listára; az első az ajánlott.
  *
- * Sorrend: two_threads -> engine -> precision -> max_rate (384 kHz-en belül) -> live_off ->
+ * Sorrend: two_threads -> engine -> max_rate (384 kHz-en belül) -> live_off ->
  *          max_rate (705,6 / 768 -> 384 kHz) -> tier -> upsample_off.
+ * A pontosság-lépés (`precision`) a 9.5 b döntés szerint nincs a listán.
  *
  * A mérésekből (1. lépés) beépített sorrendi tények:
  *   - a motorok költsége FFT-DD > FFT64 > libsoxr: az `engine` lépés mindig eggyel olcsóbbra vált;
- *   - az FFT-motorok költsége nem függ a pontosságtól: a `precision` csak libsoxr mellett kerül a listára;
  *   - a 768 -> 384 kHz bekapcsolja a hangzás-láncot, aminek a terhe a hangszálra kerül: aktív modulok mellett
  *     csak FFT-DD motornál ajánlható, és akkor sem, ha a hangszál (dsp / helper) is a tünet helye;
  *   - a `tier` ma nem csökkenti a felmintavételező terhét (M4): csak dsp és helper helyre ajánlott.
@@ -450,34 +463,7 @@ inline OptionList buildOptions(uint8_t sites, const Facts& f) noexcept {
         }
     }
 
-    // 3. Pontosság: 32 -> 28 -> 24 bit, csak libsoxr mellett (az FFT-motorok költsége nem függ tőle).
-    {
-        uint8_t paths = 0;
-        int from = 0;
-        const auto fits = [](const PathFacts& p) { return p.engine == 0 && p.precision > 24; };
-        if (convPlayer && fits(f.player)) {
-            paths |= kPathPlayer;
-            from = f.player.precision;
-        }
-        if (convLive && fits(f.live)) {
-            if (paths == 0) {
-                from = f.live.precision;
-                paths |= kPathLive;
-            } else if (f.live.precision == from) {
-                paths |= kPathLive;
-            }
-        }
-        if (paths != 0) {
-            Option o;
-            o.id = StepId::Precision;
-            o.hasValue = true;
-            o.from = from;
-            o.to = from > 28 ? 28 : 24;
-            o.effects = kEffectInaudible;
-            o.paths = paths;
-            out.push(o);
-        }
-    }
+    // (A pontosság-lépés a 9.5 b döntés szerint kimaradt.)
 
     // 4. és 6. Célráta-korlát. A legnagyobb futó célhoz igazodik (a korlát közös a két útra).
     Option highRate;       // a 705,6 / 768 -> 384 kHz változat: a felmintavételezési lépések végére kerül
@@ -583,8 +569,6 @@ inline bool optionInEffect(const Option& o, const Facts& f) noexcept {
         return all([](const PathFacts& p) { return p.threadsInUse == 2; });
     case StepId::Engine:
         return all([&](const PathFacts& p) { return p.engine == o.to; });
-    case StepId::Precision:
-        return all([&](const PathFacts& p) { return p.precision == o.to; });
     case StepId::MaxRate:
         return all([&](const PathFacts& p) { return static_cast<int64_t>(rateAs48Family(p.targetRate)) <= o.to; });
     case StepId::LiveOff:
@@ -759,7 +743,11 @@ public:
 
         const RatioValue rd = effectiveRatio(in.ratios.decoder, f.player.threadsShareCore);
         const RatioValue rb = effectiveRatio(in.ratios.bridge, f.live.threadsShareCore);
-        const RatioValue rs = effectiveRatio(in.ratios.dsp, false);
+        // reserve.dsp (9.4): a hangszál és a segédszál közül a nagyobbik hányad, vagyis a kisebb tartalék
+        const RatioValue rsDsp = effectiveRatio(in.ratios.dsp, false);
+        const RatioValue rsHelper = effectiveRatio(in.ratios.helper, false);
+        RatioValue rs = rsDsp;
+        if (rsHelper.valid && (!rs.valid || rsHelper.value > rs.value)) rs = rsHelper;
         if (rd.valid) d.reserveDecoder = { true, reserveFromRatio(rd.value) };
         if (rb.valid) d.reserveBridge = { true, reserveFromRatio(rb.value) };
         if (rs.valid) d.reserveDsp = { true, reserveFromRatio(rs.value) };

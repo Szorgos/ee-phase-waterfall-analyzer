@@ -156,6 +156,12 @@ public:
     bool transparent() const { return transparent_.load(); }
     /** A digitális hangerő módosítja-e most a jelet. */
     bool volumeTouches() const { return chain_.outputGain() != 1.0f; }
+    /** T4 (U1): a lánc FIR- és konvolver-segédszálainak halmozott leállásai (AetherChain::helperStops; figyelő szál). */
+    uint64_t helperStops() const noexcept { return chain_.helperStops(); }
+    /** T4 reteszelt állapot (U1): IIR-tartalékon fut-e a FIR, vagy leállt-e a konvolver (figyelő szál). */
+    bool helperFallbackActive() const noexcept { return chain_.helperFallbackActive(); }
+    /** A lánc segédszálainak modulonkénti CPU-pillanatképe (U1, U5; figyelő szál olvassa, nem nulláz). */
+    load::HelperModulesCpuSnapshot helperCpuSnapshot() const noexcept { return chain_.helperCpuSnapshot(); }
 
 private:
     AetherChain chain_;

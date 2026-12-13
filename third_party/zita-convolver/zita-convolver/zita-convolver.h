@@ -412,7 +412,8 @@ public:
 	typedef Convlevel::WorkerBeginCb WorkerBeginCb;
 	typedef Convlevel::WorkerEndCb   WorkerEndCb;
 
-	/** Optional worker-thread cycle callbacks (call before start_process). */
+	/** Optional worker-thread cycle callbacks. Only before start_process():
+	 *  ignored unless the state is ST_IDLE or ST_STOP. */
 	void set_worker_callbacks (WorkerBeginCb begin_cb, WorkerEndCb end_cb, void* ctx);
 
 	int reset (void);

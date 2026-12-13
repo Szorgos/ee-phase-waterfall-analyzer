@@ -626,6 +626,57 @@ inline ThreadLoadRatio computeCpuRatio(const HelperCpuSnapshot& prev,
     return r;
 }
 
+/**
+ * A segédszálas modulok sorszáma egy láncon belül (U5). Minden modul saját HelperCpuCounters-be ír, hogy két
+ * egyszerre aktív modul azonos szintjei ne adódjanak össze (közös számlálóval két 0,3-as modul 0,6-nak látszana).
+ */
+inline constexpr size_t kHelperSubFir = 0;     // mélyvágás FIR-je (MonoBass, sub)
+inline constexpr size_t kHelperMixFir = 1;     // mono-keverés FIR-je (MonoBass, mix)
+inline constexpr size_t kHelperConvolver = 2;  // konvolver (ZitaInstance)
+inline constexpr size_t kHelperModules = 3;
+
+/** Egy lánc segédszálas moduljainak pillanatképei, modulonként külön (U5; figyelő szál olvassa). */
+struct HelperModulesCpuSnapshot {
+    std::array<HelperCpuSnapshot, kHelperModules> modules{};
+};
+
+/** Nőtt-e bármelyik modul hangideje a két pillanatkép között (volt-e segédszálas feldolgozás). */
+inline bool helperAudioAdvanced(const HelperModulesCpuSnapshot& prev,
+                                const HelperModulesCpuSnapshot& curr) noexcept {
+    for (size_t k = 0; k < kHelperModules; ++k) {
+        if (counterDelta(prev.modules[k].audioTimeNs, curr.modules[k].audioTimeNs) > 0) return true;
+    }
+    return false;
+}
+
+/**
+ * A lánc segédszálainak hányada modulonkénti pillanatképekből (U5).
+ *
+ * Modulonként a szintenkénti computeCpuRatio() fut. A döntés hányada (ratioMax) a modulok legnagyobb ratioMax
+ * értéke, vagyis a legjobban terhelt egyetlen segédszálé. A ratioSum a modulok ratioSum értékeinek összege (csak
+ * diagnosztika). Az audioTimeNs a modulok közül a leghosszabb feldolgozott hangidő, a cpuTimeNs az összeg. Ha egyik
+ * modul sem dolgozott, valid == false.
+ */
+inline ThreadLoadRatio computeCpuRatio(const HelperModulesCpuSnapshot& prev,
+                                       const HelperModulesCpuSnapshot& curr) noexcept {
+    ThreadLoadRatio r;
+    for (size_t k = 0; k < kHelperModules; ++k) {
+        const ThreadLoadRatio m = computeCpuRatio(prev.modules[k], curr.modules[k]);
+        if (!m.valid) continue;
+        if (!r.valid || m.ratioMax > r.ratioMax) {
+            r.ratioMax = m.ratioMax;
+            r.maxThreadCpuNs = m.maxThreadCpuNs;
+        }
+        r.valid = true;
+        r.ratioSum += m.ratioSum;
+        r.cpuTimeNs = (r.cpuTimeNs > std::numeric_limits<uint64_t>::max() - m.cpuTimeNs)
+                          ? std::numeric_limits<uint64_t>::max()
+                          : (r.cpuTimeNs + m.cpuTimeNs);
+        r.audioTimeNs = std::max(r.audioTimeNs, m.audioTimeNs);
+    }
+    return r;
+}
+
 // =================================================================================================
 // 3. A döntési logika másodpercenkénti bemeneti szerkezete (terv 2., 2.3, 2.4, 4.1)
 // =================================================================================================
@@ -635,7 +686,7 @@ struct LoadRatios {
     ThreadLoadRatio decoder; // dekódoló szál + felmintavételező segédszál (K8)
     ThreadLoadRatio bridge;  // a híd munkaszála + segédszála (K8; csak felmintavételezés, K2)
     ThreadLoadRatio dsp;     // a kimenet hangszála (DSP-lánc lejátszón és élő úton, K2)
-    ThreadLoadRatio helper;  // FIR / konvolver segédszál: csak belső (watch-előjelzés és hibajelentés), a protokoll reserve mezőjébe nem kerül; a T4 tulajdonítása hányadtól független
+    ThreadLoadRatio helper;  // FIR / konvolver segédszál (U5: a legjobban terhelt modul); a protokoll reserve.dsp mezője a dsp és a helper közül a nagyobbik hányadból számol (9.4); a T4 tulajdonítása hányadtól független
 };
 
 /** Kizárások jelzői egy 1 s-os ütemre (terv 2.3; a figyelő szál állítja össze, a döntési logika olvassa). */
@@ -661,8 +712,8 @@ struct RtLoadRawSnapshot {
     ThreadPairCpuSnapshot decoderCpu; // dekódoló főszál + segédszál (figyelő szál olvassa)
     ThreadPairCpuSnapshot bridgeCpu;  // híd munkaszál + segédszál (figyelő szál olvassa)
     ThreadCpuSnapshot dspCpu;         // kimenet hangszála (figyelő szál olvassa)
-    ThreadCpuSnapshot helperCpu;      // egyszálas FIR / konvolver pillanatkép (ha helperLevelsCpu üres, ezt használjuk)
-    HelperCpuSnapshot helperLevelsCpu;// szintenkénti FIR / konvolver segédszálak (K1; ha audioTimeNs nő, elsőbbséget élvez)
+    ThreadCpuSnapshot helperCpu;      // egyszálas FIR / konvolver pillanatkép (ha helperModulesCpu hangideje nem nő, ezt használjuk)
+    HelperModulesCpuSnapshot helperModulesCpu; // modulonkénti, szintenkénti FIR / konvolver segédszálak (K1, U5; ha bármelyik modul hangideje nő, elsőbbséget élvez)
 };
 
 /** Az ütem nem-számláló állapotjelzői (figyelő szál tölti ki a motor állapotából). */
@@ -720,8 +771,8 @@ inline OverloadTickInput buildOverloadTickInput(const RtLoadRawSnapshot& prev,
     out.ratios.decoder = computeCpuRatio(prev.decoderCpu, curr.decoderCpu);
     out.ratios.bridge = computeCpuRatio(prev.bridgeCpu, curr.bridgeCpu);
     out.ratios.dsp = computeCpuRatio(prev.dspCpu, curr.dspCpu);
-    if (counterDelta(prev.helperLevelsCpu.audioTimeNs, curr.helperLevelsCpu.audioTimeNs) > 0) {
-        out.ratios.helper = computeCpuRatio(prev.helperLevelsCpu, curr.helperLevelsCpu);
+    if (helperAudioAdvanced(prev.helperModulesCpu, curr.helperModulesCpu)) {
+        out.ratios.helper = computeCpuRatio(prev.helperModulesCpu, curr.helperModulesCpu);
     } else {
         out.ratios.helper = computeCpuRatio(prev.helperCpu, curr.helperCpu);
     }

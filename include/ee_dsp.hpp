@@ -291,7 +291,7 @@ public:
      * a feldolgozás (0); más blokkméretnél a zita kettőhatvány blokkjai miatt a blokkméret és a blokk maradéka.
      */
     static size_t latencyFor(uint32_t quantum);
-    /** Valós idejű: n == quantum() mintát dolgoz fel helyben; false, ha a példány leállt (túlterhelés). */
+    /** Valós idejű: n == quantum() mintát dolgoz fel helyben; false, ha a példány leállt (failed()). */
     bool process(float* L, float* R, size_t n);
     bool failed() const { return failed_.load(std::memory_order_relaxed); }
     /**

@@ -97,7 +97,9 @@ Convproc::set_options (uint32_t options)
 void
 Convproc::set_worker_callbacks (WorkerBeginCb begin_cb, WorkerEndCb end_cb, void* ctx)
 {
-	if (_state == ST_PROC) {
+	/* Only before start_process(): in ST_PROC and ST_WAIT the level threads
+	 * may still read the callbacks, so the call is ignored there. */
+	if (_state != ST_IDLE && _state != ST_STOP) {
 		return;
 	}
 	_cb_begin = begin_cb;

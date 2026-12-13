@@ -798,7 +798,7 @@ bool FilePlayer::appendNextLocked() {
     return false;
 }
 
-bool FilePlayer::fillLocked(bool measureCpu) {
+bool FilePlayer::fillLocked() {
     if (dopActive_.load()) {
         while (!eof_.load() && !segs_.empty()) {
             Segment& s = segs_.back();
@@ -811,7 +811,7 @@ bool FilePlayer::fillLocked(bool measureCpu) {
                 if (!appendNextLocked()) { eof_ = true; break; }
                 continue;
             }
-            const uint64_t cpuStart = measureCpu ? decoderCpuMeter_.beginSpan() : 0u;
+            const uint64_t cpuStart = decoderCpuMeter_.beginSpan();
             // 1 DoP keret = 2 DSD bájt csatornánként (MSB-first); ReplayGain és mintamódosítás nélkül
             if (dopRawBuf_.size() < kChunkFrames * 2 * srcCh)
                 dopRawBuf_.assign(kChunkFrames * 2 * srcCh, dsd::kDsdSilenceByte);
@@ -852,7 +852,7 @@ bool FilePlayer::fillLocked(bool measureCpu) {
                 dopRing_[idx + 1] = dopFrameBuf_[2 * i + 1];
             }
             wr_.store(w + gotFrames, std::memory_order_release);
-            if (measureCpu) decoderCpuMeter_.endSpanFrames(cpuStart, gotFrames, rate_);
+            decoderCpuMeter_.endSpanFrames(cpuStart, gotFrames, rate_);
         }
         return false;
     }
@@ -866,7 +866,7 @@ bool FilePlayer::fillLocked(bool measureCpu) {
         const size_t minFree = std::max<size_t>(kChunkFrames * ratioCeil + 1024, upsampleActive_.load() ? 16384u : kChunkFrames);
         if (free < minFree) return true;
         if (draining_.load()) {
-            const uint64_t cpuStart = measureCpu ? decoderCpuMeter_.beginSpan() : 0u;
+            const uint64_t cpuStart = decoderCpuMeter_.beginSpan();
             // A szám vége felmintavételezéskor: a szűrő kiürítése lépésenként, legfeljebb annyi, amennyi elfér; amíg a
             // libsoxr ad mintát, a szám nem ért véget (hosszú szűrőnél egyetlen hívás nem üríti ki, a vége elveszne)
             if (upsampleOutBuf_.size() < kFlushChunkFrames * 2) upsampleOutBuf_.resize(kFlushChunkFrames * 2);
@@ -881,7 +881,7 @@ bool FilePlayer::fillLocked(bool measureCpu) {
             wr_.store(w + flFrames, std::memory_order_release);
             // A1: a szűrő kiürítésekor (drain) a bemeneti keretek hangideje már el lett könyvelve,
             // ezért itt csak a szál CPU-idejét adjuk hozzá (nincs dupla hangidő).
-            if (measureCpu) decoderCpuMeter_.endSpanCpuOnly(cpuStart);
+            decoderCpuMeter_.endSpanCpuOnly(cpuStart);
             if (flFrames == 0) {
                 s.end = base_.load() + wr_.load();
                 draining_ = false;
@@ -890,7 +890,7 @@ bool FilePlayer::fillLocked(bool measureCpu) {
             }
             continue;
         }
-        const uint64_t cpuStart = measureCpu ? decoderCpuMeter_.beginSpan() : 0u;
+        const uint64_t cpuStart = decoderCpuMeter_.beginSpan();
         if (decodeBuf_.size() < kChunkFrames * s.channels) decodeBuf_.assign(kChunkFrames * s.channels, 0.0f);
         const size_t got = s.dec->read(decodeBuf_.data(), kChunkFrames);
         if (got == 0) {
@@ -954,7 +954,7 @@ bool FilePlayer::fillLocked(bool measureCpu) {
             }
             wr_.store(w + got, std::memory_order_release);
         }
-        if (measureCpu) decoderCpuMeter_.endSpanFrames(cpuStart, got, decRate > 0 ? decRate : rate_);
+        decoderCpuMeter_.endSpanFrames(cpuStart, got, decRate > 0 ? decRate : rate_);
     }
     return false;
 }
@@ -1064,7 +1064,7 @@ void FilePlayer::decodeLoop() {
         }
         if (state_.load() == State::Playing || state_.load() == State::Paused) {
             hb.beat("player: decode");
-            fillLocked(/*measureCpu=*/true);
+            fillLocked();
         }
     }
 }
