@@ -184,9 +184,12 @@ export interface InspectorDockStoreState {
   dock: InspectorDock;
   userW: number | null;
   userH: number | null;
+  /** Fiók-mód (< 1180 px szélesség vagy < 560 px törzsmagasság); a keret szinkronizálja. */
+  isDrawer: boolean;
   setDock: (dock: InspectorDock, persist?: boolean) => void;
   setUserW: (w: number | null, persist: boolean) => void;
   setUserH: (h: number | null, persist: boolean) => void;
+  setIsDrawer: (drawer: boolean) => void;
   resetAll: () => void;
   reloadFromStorage: () => void;
 }
@@ -198,6 +201,7 @@ export const useInspectorDockStore = create<InspectorDockStoreState>((set) => ({
   dock: initialDock,
   userW: loadSavedWidth(),
   userH: loadSavedHeight(),
+  isDrawer: isDrawerLayout(),
 
   setDock: (dock, persist = true) => {
     const valid = isValidDock(dock) ? dock : INSPECTOR_DOCK_DEFAULT;
@@ -216,6 +220,10 @@ export const useInspectorDockStore = create<InspectorDockStoreState>((set) => ({
     if (persist) saveHeight(h);
   },
 
+  setIsDrawer: (drawer) => {
+    set((prev) => (prev.isDrawer === drawer ? prev : { isDrawer: drawer }));
+  },
+
   resetAll: () => {
     saveDock(null);
     saveWidth(null);
@@ -231,6 +239,7 @@ export const useInspectorDockStore = create<InspectorDockStoreState>((set) => ({
       dock,
       userW: loadSavedWidth(),
       userH: loadSavedHeight(),
+      isDrawer: isDrawerLayout(),
     });
   },
 }));

@@ -26,7 +26,7 @@ export function AutogainPanel() {
 
       <p className="m-0 text-[11px] leading-relaxed text-ink-muted">{t("agc.desc")}</p>
 
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-2.5 e2-mod-params">
         <ParamSlider
           label={t("agc.target")}
           value={agc.target}

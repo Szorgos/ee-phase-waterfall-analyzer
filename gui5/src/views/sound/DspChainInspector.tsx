@@ -1,8 +1,9 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { useInspectorDockStore } from "@/store/inspectorDockStore";
 import type { ChainModuleId } from "@/ws/protocol";
 import { SoundQualityCard } from "./SoundQualityCard";
 
@@ -48,10 +49,12 @@ const CHAIN_GROUPS: readonly ChainGroupDef[] = [
 function ModuleParamsRegion({
   id,
   labelledBy,
+  detailMode = false,
   children,
 }: {
   id: ChainModuleId;
   labelledBy: string;
+  detailMode?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -69,7 +72,11 @@ function ModuleParamsRegion({
       id={`dsp-params-${id}`}
       role="region"
       aria-labelledby={labelledBy}
-      className="ms-1 me-0.5 mt-1 mb-2 ps-2.5 border-s-2 border-border-strong"
+      className={
+        detailMode
+          ? "e2-chain-detail-scroll min-w-0"
+          : "ms-1 me-0.5 mt-1 mb-2 ps-2.5 border-s-2 border-border-strong min-w-0"
+      }
       data-dsp-params={id}
     >
       {children}
@@ -99,10 +106,20 @@ export function DspChainInspector({
   const paramsOpen = useDspStore((s) => s.moduleParamsOpen);
   const toggleModuleParams = useDspStore((s) => s.toggleModuleParams);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
+  const dock = useInspectorDockStore((s) => s.dock);
+  const isDrawer = useInspectorDockStore((s) => s.isDrawer);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const offline = phase !== "connected";
   const hasMultiout = caps.includes("multiout") || Boolean(multiout);
+  // Alul (nem fiók): a megnyitott modul a jobb oldali részletpanelben jelenik meg; oldalt/fiókban marad a harmonika.
+  const useSideDetail = Boolean(renderParams) && dock === "bottom" && !isDrawer;
+  const openMod =
+    useSideDetail && paramsOpen
+      ? CHAIN_GROUPS.flatMap((g) => g.modules).find(
+          (m) => m.id === selectedModule && (m.id !== "outputs" || hasMultiout)
+        ) ?? null
+      : null;
 
   const isOn = (id: ChainModuleId): boolean =>
     id === "outputs" ? Boolean(multiout?.enabled) : Boolean(modules[id]);
@@ -110,11 +127,18 @@ export function DspChainInspector({
   const activeCount =
     Object.values(modules).filter(Boolean).length + (hasMultiout && multiout?.enabled ? 1 : 0);
 
+  const closeDetail = () => {
+    if (!openMod) return;
+    const btnId = `dsp-name-${openMod.id}`;
+    toggleModuleParams(openMod.id);
+    document.getElementById(btnId)?.focus();
+  };
+
   return (
     <>
-    <SoundQualityCard />
-    <section className="flex flex-col gap-2 pb-3 border-b border-border" aria-label={t("chain.title")}>
-      <div className="flex items-center justify-between gap-2">
+    <div className="e2-sound-header-bar">
+      <SoundQualityCard />
+      <div className="flex items-center justify-between gap-2 e2-chain-head">
         <h2 className="m-0 text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
           {t("chain.title")}
         </h2>
@@ -129,12 +153,18 @@ export function DspChainInspector({
               : t("ui5.stateLoading")}
         </span>
       </div>
-
-      <div className="flex flex-col gap-2">
+    </div>
+    <section
+      className="flex flex-col gap-2 pb-3 border-b border-border e2-chain-sec"
+      data-bottom-detail={openMod ? "true" : "false"}
+      aria-label={t("chain.title")}
+    >
+      <div className="e2-chain-body">
+      <div className="flex flex-col gap-2 e2-chain-groups">
         {CHAIN_GROUPS.map((grp) => {
           const visibleMods = grp.modules.filter((m) => m.id !== "outputs" || hasMultiout);
           return (
-            <div key={grp.titleKey} className="flex flex-col gap-0.5">
+            <div key={grp.titleKey} className="flex flex-col gap-0.5 min-w-0 e2-chain-group">
               <div className="text-[10px] font-semibold uppercase tracking-wide text-ink-subtle px-1 pt-0.5">
                 {t(grp.titleKey)}
               </div>
@@ -170,7 +200,7 @@ export function DspChainInspector({
                           aria-hidden="true"
                           size={14}
                           className={`shrink-0 text-ink-subtle transition-transform duration-[90ms] rtl:-scale-x-100 ${
-                            expanded ? "rotate-90 rtl:-rotate-90" : ""
+                            expanded && !useSideDetail ? "rotate-90 rtl:-rotate-90" : ""
                           }`}
                         />
                       )}
@@ -191,7 +221,7 @@ export function DspChainInspector({
                       <span>{hasEngineState ? (active ? t("mod.btnOn") : t("mod.btnOff")) : "—"}</span>
                     </button>
                   </div>
-                  {expanded && renderParams && (
+                  {expanded && renderParams && !useSideDetail && (
                     <ModuleParamsRegion id={mod.id} labelledBy={nameId}>
                       {renderParams(mod.id)}
                     </ModuleParamsRegion>
@@ -202,6 +232,30 @@ export function DspChainInspector({
             </div>
           );
         })}
+      </div>
+
+      {openMod && renderParams && (
+        <div className="e2-chain-detail" data-testid="dsp-detail-pane">
+          <div className="e2-chain-detail-head">
+            <span className="text-[12px] font-semibold text-ink truncate">
+              {t(openMod.labelKey)}
+            </span>
+            <button
+              type="button"
+              className="aq-btn aq-btn-ghost e2-chain-detail-close"
+              onClick={closeDetail}
+              aria-label={t("np.close")}
+              title={t("np.close")}
+              data-testid="btn-dsp-detail-close"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+          <ModuleParamsRegion id={openMod.id} labelledBy={`dsp-name-${openMod.id}`} detailMode>
+            {renderParams(openMod.id)}
+          </ModuleParamsRegion>
+        </div>
+      )}
       </div>
     </section>
     </>

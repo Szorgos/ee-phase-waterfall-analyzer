@@ -61,7 +61,7 @@ export function LoudnessPanel() {
         testIdPrefix="loud"
       />
 
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-2.5 e2-mod-params">
         <ParamSlider
           label={t("ctl.loudVolume")}
           value={loud.volume}

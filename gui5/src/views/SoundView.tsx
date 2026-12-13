@@ -127,7 +127,7 @@ function SoundInspector() {
   // 5.1.1: egyetlen görgetés (az inspektor keretéé); a lista a teljes sávot kapja, a kijelölt modul
   // beállítása a modulsora alatt nyílik le (harmonika), nem a sáv alsó felében.
   return (
-    <div className="flex flex-col shrink-0 e2-insp-unwrap">
+    <div className="flex flex-col shrink-0 e2-sound-insp">
       <DspChainInspector
         renderParams={(id) => (
           <HideModuleTitleRow>

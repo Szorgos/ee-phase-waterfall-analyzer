@@ -93,7 +93,7 @@ export function ConvolverPanel() {
       </p>
 
       {/* IR betöltés és minta gombok */}
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5 e2-conv-files">
         <input
           ref={fileInputRef}
           type="file"
@@ -124,7 +124,7 @@ export function ConvolverPanel() {
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             className="aq-btn flex-1"
@@ -161,7 +161,7 @@ export function ConvolverPanel() {
       </div>
 
       {/* 6 Convolver paraméter */}
-      <div className="flex flex-col gap-2.5 border-t border-border pt-2.5">
+      <div className="flex flex-col gap-2.5 border-t border-border pt-2.5 e2-conv-params">
         <ParamSlider
           label={t("ctl.irWidth")}
           value={conv.irWidth}

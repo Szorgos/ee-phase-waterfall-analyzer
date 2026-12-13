@@ -36,7 +36,7 @@ export function BassPanel() {
         <strong className="font-semibold text-ink">{t("bass.principle")}</strong> {t("bass.desc")}
       </p>
 
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-2.5 e2-mod-params">
         <ParamSlider
           label={t("ctl.bassAmount")}
           value={bass.amount}

@@ -226,6 +226,12 @@
   align-self: stretch;
   margin-block: 0 var(--insp-gap);
   margin-inline: var(--insp-gap);
+  padding: 8px 12px;
+}
+
+:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-inspector-header {
+  padding-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .e2-stage-col {
@@ -357,30 +363,468 @@
   scrollbar-gutter: stable;
 }
 
-/* Alsó helyzetben általános tartalékrács (V3 1b, 4.9): közvetlen kártyák több oszlopba, függőlegesen görgetve */
-:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-inspector-content {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 12px;
-  align-items: start;
-  align-content: start;
+/* Hangzás fejlécsor: oldalt és fiókban egymás alatt (pixelre változatlan), alul széles helyen 1 sorban */
+.e2-sound-header-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
-:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-insp-unwrap {
-  display: contents;
+.e2-chain-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+  border-bottom: var(--stroke) solid var(--border);
+}
+
+.e2-chain-detail-close {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Alsó helyzetben (V3 1c2): konténer-lekérdezés a .e2-inspector-content szélességére.
+ * Tartalék (konténer-lekérdezés nélkül / keskenyen): teljes szélességű, használható 1 oszlopos elrendezés.
+ * Oldalt (end/start) és fiókként a container-name nincs aktív, így ott pixelre semmi nem változik. */
+:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-inspector-content {
+  container-type: inline-size;
+  container-name: inspector;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 8px;
 }
 
 :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-inspector-content > * {
+  width: 100%;
+  min-width: 0;
+}
+
+:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-sound-insp {
+  gap: 6px;
+  width: 100%;
+}
+
+:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-sec {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 
 /* A lejátszási sor alul sem eshet össze 0-ra, és minden gombja + sorai elérhetők maradnak */
-:root[data-dock="bottom"]
-  .e2-shell[data-drawer="false"]
-  .e2-inspector-content
-  [data-testid="queue-panel"] {
+:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-queue-panel {
   flex: none;
   min-height: auto;
+  width: 100%;
+}
+
+:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-queue-list {
+  flex: none;
+  overflow: visible;
+}
+
+/* Közepes alsó szélesség (>= 620 px): zárt DSP-csoportok 2 oszlopban; Mérés szekciók auto-fit rácsban */
+@container inspector (min-width: 620px) {
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-chain-sec[data-bottom-detail="false"]
+    .e2-chain-groups {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] [data-testid="meas-inspector"] {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 12px;
+    align-items: start;
+    width: 100%;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] [data-testid="meas-inspector"] > section {
+    border-top: 0;
+    padding-top: 0;
+    min-width: 0;
+  }
+}
+
+/* Most szól / Hangzás sor-mód (>= 640 px): fejléc + gombsor egy sorban, lista-pillék sorban, sor teljes szélességben */
+@container inspector (min-width: 640px) {
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-queue-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    align-items: center;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-queue-head {
+    grid-column: 1;
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-queue-actions {
+    grid-column: 2;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-queue-actions-pair {
+    flex: 0 0 auto;
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: max-content;
+    gap: 6px;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-queue-playlists {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-queue-playlists-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: none;
+    overflow: visible;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-queue-playlists-grid > button {
+    width: auto;
+    padding-inline: 10px;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-queue-list {
+    grid-column: 1 / -1;
+    width: 100%;
+    border-top: var(--stroke) solid var(--border);
+    padding-top: 6px;
+  }
+}
+
+/* Szélesebb alsó elrendezés (>= 720 px):
+ * - Egysoros Hangminőség + DSP-lánc fejléc
+ * - Nyitott modulnál master–detail: balra 224 px modullista, jobbra a beállítások több oszlopban, külön görgetéssel
+ * - Most szól sorában a cím és előadó egy sorban */
+@container inspector (min-width: 720px) {
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-sound-insp {
+    flex: 1 1 0%;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-sound-header-bar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 0;
+    padding-bottom: 5px;
+    border-bottom: var(--stroke) solid var(--border);
+    flex-shrink: 0;
+  }
+
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-sound-header-bar
+    [data-testid="sound-quality-card"] {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding-bottom: 0;
+    border-bottom: 0;
+    min-width: 0;
+  }
+
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-sound-header-bar
+    [data-testid="sound-quality-card"]
+    > div {
+    gap: 8px;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-sound-header-bar .e2-chain-head {
+    margin-inline-start: auto;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-sec {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-sec[data-bottom-detail="false"] > .e2-chain-body {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-sec[data-bottom-detail="true"] > .e2-chain-body {
+    display: grid;
+    grid-template-columns: 224px minmax(0, 1fr);
+    gap: 14px;
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-sec[data-bottom-detail="true"] .e2-chain-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    padding-inline-end: 2px;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail {
+    min-height: 0;
+    overflow: hidden;
+    border-inline-start: var(--stroke) solid var(--border);
+    padding-inline-start: 14px;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-head {
+    margin-bottom: 4px;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-scroll {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    padding-inline-end: 2px;
+  }
+
+  /* Kompakt vezérlők az alsó részletpanelen (csak alul; oldalt és fiókban változatlan) */
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-scroll .aq-range {
+    height: 14px;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-scroll .aq-num-input {
+    height: 24px;
+    padding-block: 0;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-scroll .aq-select {
+    height: 26px;
+    padding-block: 0;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-scroll .aq-btn {
+    min-height: 26px;
+    height: 26px;
+    padding-block: 0;
+  }
+
+  /* Equalizer alul: balra Preamp + sávválasztó, jobbra a sávszerkesztő 2 oszlopos paraméterpárban */
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-chain-detail-scroll
+    [data-testid="eq-inspector-panel"] {
+    display: grid;
+    grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
+    gap: 6px 14px;
+    align-items: start;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-scroll .e2-eq-preamp {
+    grid-column: 1;
+    grid-row: 1;
+    padding: 6px 8px;
+    gap: 4px;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-scroll .e2-eq-band-bar {
+    grid-column: 1;
+    grid-row: 2;
+    gap: 4px;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-scroll .e2-eq-band-grid {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto minmax(0, 1fr) auto;
+    gap: 6px 8px;
+    align-items: center;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-scroll .e2-eq-band-state {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
+  /* Convolver alul: 1. sor A/B + IR gombok, 2. sor teljes szélességű leírás, 3. sor 3×2 paraméterrács */
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-chain-detail-scroll
+    [data-testid="panel-convolver"] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 5px 12px;
+    align-items: center;
+  }
+
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-chain-detail-scroll
+    [data-testid="panel-convolver"]
+    > :first-child {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-scroll .e2-conv-files {
+    grid-column: 2;
+    grid-row: 1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-chain-detail-scroll
+    .e2-conv-files
+    > div {
+    display: contents;
+  }
+
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-chain-detail-scroll
+    .e2-conv-files
+    button {
+    flex: 0 1 auto;
+  }
+
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-chain-detail-scroll
+    [data-testid="panel-convolver"]
+    > p {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    line-height: 1.35;
+  }
+
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-scroll .e2-conv-params {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px 14px;
+    align-items: start;
+    padding-top: 6px;
+  }
+
+  /* ParamGroup-os nagy modulok (Limiter, Stereo Tools, Outstage, Magic): leírás teljes szélességben, csoportok 2 oszlopban */
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-chain-detail-scroll
+    :is(
+      [data-testid="panel-limiter"],
+      [data-testid="panel-stereo"],
+      [data-testid="panel-outstage"],
+      [data-testid="panel-magic"]
+    ) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+    align-items: start;
+  }
+
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-chain-detail-scroll
+    :is(
+      [data-testid="panel-limiter"],
+      [data-testid="panel-stereo"],
+      [data-testid="panel-outstage"],
+      [data-testid="panel-magic"]
+    )
+    > :not(details) {
+    grid-column: 1 / -1;
+  }
+
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-chain-detail-scroll
+    details {
+    padding: 6px 10px;
+  }
+
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-chain-detail-scroll
+    details
+    > div {
+    gap: 6px;
+    padding-top: 6px;
+  }
+
+  /* Csúszkalistás modulok (Bass, Loudness, Crossfeed, Autogain): 3 oszlopos rács */
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-scroll .e2-mod-params {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px 14px;
+    align-items: start;
+  }
+
+  /* Most szól sor: cím és előadó egy sorban egymás mellett */
+  :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-queue-meta {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+  }
+}
+
+/* Széles alsó hely (>= 900 px): zárt állapotban a 3 DSP-csoport egy sorban, 3 egyforma oszlopban */
+@container inspector (min-width: 900px) {
+  :root[data-dock="bottom"]
+    .e2-shell[data-drawer="false"]
+    .e2-chain-sec[data-bottom-detail="false"]
+    .e2-chain-groups {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
 }
 
 /* Méretező fogantyú (5.1.1 + V3 1b): 8 px-es fogási sáv a színpad felőli élen,

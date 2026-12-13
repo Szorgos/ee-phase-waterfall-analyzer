@@ -56,9 +56,9 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
         : t("queue.repeatOff");
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-2.5" data-testid="queue-panel">
+    <div className="flex flex-col flex-1 min-h-0 gap-2.5 e2-queue-panel" data-testid="queue-panel">
       {/* Fejléc */}
-      <div className="flex items-center justify-between gap-2 pb-2 border-b border-border shrink-0">
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-border shrink-0 e2-queue-head">
         <div className="flex items-center gap-2 min-w-0">
           <ListMusic size={14} className="text-accent shrink-0" aria-hidden="true" />
           <span className="text-[13px] font-semibold text-ink truncate">{t("queue.title")}</span>
@@ -81,8 +81,8 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
       </div>
 
       {/* Keverés / ismétlés / ürítés */}
-      <div className="flex items-center justify-between gap-1.5 shrink-0">
-        <div className="grid grid-cols-2 gap-1 flex-1 min-w-0">
+      <div className="flex items-center justify-between gap-1.5 shrink-0 e2-queue-actions">
+        <div className="grid grid-cols-2 gap-1 flex-1 min-w-0 e2-queue-actions-pair">
           <button
             type="button"
             className={`aq-btn h-[26px] w-full justify-center text-[11px] ${queueShuffle ? "aq-btn-active" : ""}`}
@@ -126,11 +126,11 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
 
       {/* Lejátszási lista-pillék (F-049) */}
       {playlists.length > 0 && (
-        <div className="flex flex-col gap-1 shrink-0">
+        <div className="flex flex-col gap-1 shrink-0 e2-queue-playlists">
           <span className="font-mono text-[10px] uppercase tracking-wide text-ink-subtle">
             {t("queue.playlists")}
           </span>
-          <div className="grid grid-cols-2 gap-1 max-h-[68px] overflow-y-auto">
+          <div className="grid grid-cols-2 gap-1 max-h-[68px] overflow-y-auto e2-queue-playlists-grid">
             {playlists.map((pl) => (
               <button
                 key={pl.id}
@@ -147,7 +147,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
       )}
 
       {/* Sor elemei */}
-      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 pe-0.5">
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 pe-0.5 e2-queue-list">
         {queueItems.length === 0 ? (
           <div className="flex items-center justify-center flex-1 text-center p-4 text-[12px] text-ink-muted">
             {t("queue.empty")}
@@ -177,7 +177,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
                       idx + 1
                     )}
                   </span>
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 e2-queue-meta">
                     <div className="truncate font-medium leading-tight">{item.title}</div>
                     {item.artist && (
                       <div className="truncate text-[11px] text-ink-muted leading-tight">

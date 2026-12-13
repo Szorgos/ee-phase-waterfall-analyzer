@@ -56,7 +56,7 @@ export function CrossfeedPanel() {
         </div>
       </div>
 
-      <div className="flex flex-col gap-2.5 border-t border-border pt-2.5">
+      <div className="flex flex-col gap-2.5 border-t border-border pt-2.5 e2-mod-params">
         <ParamSlider
           label={t("ctl.cfFcut")}
           value={crossfeed.fcut}

@@ -103,7 +103,7 @@ export function EqInspectorPanel() {
       )}
 
       {/* Preamp (F-032) */}
-      <div className="rounded-sm border border-border bg-surface-2 p-2.5 flex flex-col gap-2">
+      <div className="rounded-sm border border-border bg-surface-2 p-2.5 flex flex-col gap-2 e2-eq-preamp">
         <div className="flex items-center justify-between gap-2">
           <label htmlFor="ui5-preamp" className="text-[12px] text-ink-muted font-medium">
             Preamp
@@ -150,7 +150,7 @@ export function EqInspectorPanel() {
       </div>
 
       {/* Sávválasztó + műveletek (F-032) */}
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 e2-eq-band-bar">
         <div className="flex items-center gap-1.5">
           <select
             className="aq-select flex-1 min-w-0 font-mono tabular-nums"
@@ -245,7 +245,7 @@ export function EqInspectorPanel() {
       {/* Sávszerkesztő (F-033), betöltés/nem elérhető (4b #4) vagy üres állapot (R17) */}
       {!hasEngineState ? (
         <div
-          className="rounded-sm border border-border bg-surface-2 p-3 text-[12px] text-ink-muted"
+          className="rounded-sm border border-border bg-surface-2 p-3 text-[12px] text-ink-muted e2-eq-band-state"
           role="status"
           data-testid={phase === "disconnected" ? "eq-state-unavailable" : "eq-state-loading"}
         >
@@ -254,7 +254,7 @@ export function EqInspectorPanel() {
           </p>
         </div>
       ) : !band ? (
-        <div className="rounded-sm border border-border bg-surface-2 p-3 flex flex-col gap-2 text-[12px] text-ink-muted">
+        <div className="rounded-sm border border-border bg-surface-2 p-3 flex flex-col gap-2 text-[12px] text-ink-muted e2-eq-band-state">
           <p className="m-0">{t("band.none")}</p>
           <button
             type="button"
@@ -268,7 +268,7 @@ export function EqInspectorPanel() {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-[96px_1fr_auto] items-center gap-x-2 gap-y-2 text-[12px]">
+        <div className="grid grid-cols-[96px_1fr_auto] items-center gap-x-2 gap-y-2 text-[12px] e2-eq-band-grid">
           <label htmlFor="ui5-band-type" className="text-ink-muted">
             {t("band.type")}
           </label>

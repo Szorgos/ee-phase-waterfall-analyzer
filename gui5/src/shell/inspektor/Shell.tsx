@@ -11,6 +11,7 @@ import { InspectorResizer } from "./InspectorResizer";
 import {
   dockToVisualSide,
   useInspectorDock,
+  useInspectorDockStore,
   useInspectorDrawerState,
   type InspectorDock,
 } from "./useInspectorDock";
@@ -54,6 +55,10 @@ export function InspektorShell({
   const { isDrawer, lowHeight } = useInspectorDrawerState(bodyRef);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const liveSeq = useRef(0);
+
+  useEffect(() => {
+    useInspectorDockStore.getState().setIsDrawer(isDrawer);
+  }, [isDrawer]);
 
   const announceDock = useCallback(
     (nextDock: InspectorDock, isReset: boolean) => {

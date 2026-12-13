@@ -30,7 +30,11 @@ import type { ShellNavItem } from "@/shell/types";
 import { useAppStore } from "@/store/appStore";
 import { applyGfxToDocument } from "@/utils/hostEnv";
 import { GeneralTab } from "@/views/settings/GeneralTab";
+import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
 import { buildSoundViewSlots } from "@/views/SoundView";
+import { buildToolsViewSlots } from "@/views/ToolsView";
+import { useDspStore } from "@/store/dspStore";
+import { usePlayerStore } from "@/store/playerStore";
 
 /**
  * V3 1b – Hangminőség-oszlop helye és mérete: viselkedési tesztek a valódi komponensekkel és hookokkal.
@@ -582,5 +586,145 @@ describe("Beállítások › Általános váltó, animációmentesség és vász
       window.requestAnimationFrame = origRaf;
       window.cancelAnimationFrame = origCancelRaf;
     }
+  });
+});
+
+describe("V3 1c2 – Alsó inspektor-elrendezés (master–detail, konténer-lekérdezés, tartalék, fókusz, helyváltás)", () => {
+  it("a shell.css konténer-lekérdezéssel bont alul, tartalékban teljes szélességű 1 oszlop, CSS order nincs", () => {
+    const css = fs.readFileSync(
+      path.resolve(process.cwd(), "src/shell/inspektor/shell.css"),
+      "utf8"
+    );
+
+    // 1. Nincs CSS order tulajdonság
+    const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(cssNoComments).not.toMatch(/(?:^|[;{\s])order\s*:/);
+
+    // 2. Konténer csak alsó, nem-fiók helyzetben aktív (oldalt és fiókban minden változatlan)
+    expect(css).toMatch(
+      /:root\[data-dock="bottom"\]\s+\.e2-shell\[data-drawer="false"\]\s+\.e2-inspector-content\s*\{[^}]*container-type:\s*inline-size;[^}]*container-name:\s*inspector;/s
+    );
+
+    // 3. Tartalék konténer-lekérdezés nélkül (régebbi WebKitGTK): teljes szélességű, egyoszlopos flex-column
+    const fallbackMatch = css.match(
+      /:root\[data-dock="bottom"\]\s+\.e2-shell\[data-drawer="false"\]\s+\.e2-inspector-content\s*\{([^}]*)\}/
+    );
+    expect(fallbackMatch?.[1]).toContain("display: flex");
+    expect(fallbackMatch?.[1]).toContain("flex-direction: column");
+    expect(fallbackMatch?.[1]).toContain("width: 100%");
+    expect(fallbackMatch?.[1]).not.toContain("auto-fill");
+
+    // 4. Konténer-töréspontok: 620 px (2 oszlop / Mérés auto-fit), 640 px (Most szól sor), 720 px (master–detail + EQ/Convolver/Limiter), 900 px (zárt 3 oszlop)
+    expect(css).toContain("@container inspector (min-width: 620px)");
+    expect(css).toContain("@container inspector (min-width: 640px)");
+    expect(css).toContain("@container inspector (min-width: 720px)");
+    expect(css).toContain("@container inspector (min-width: 900px)");
+    expect(css).toMatch(/@container inspector \(min-width: 620px\)[\s\S]*repeat\(auto-fit,\s*minmax\(260px,\s*1fr\)\)/);
+    expect(css).toMatch(/@container inspector \(min-width: 720px\)[\s\S]*grid-template-columns:\s*224px\s+minmax\(0,\s*1fr\)/);
+    expect(css).toMatch(/@container inspector \(min-width: 900px\)[\s\S]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+    // RTL tükrözéshez logikai elválasztó (border-inline-start)
+    expect(css).toContain("border-inline-start:");
+  });
+
+  it("alul nyitáskor a modulgomb nem remountol, a fókusz rajta marad; bezáráskor (× és újrakattintás) visszatér rá", async () => {
+    useInspectorDockStore.getState().setDock("bottom", true);
+    useDspStore.setState({ selectedModule: "eq", moduleParamsOpen: false });
+
+    await act(async () => root.render(renderShell({ activeView: "sound", slots: buildSoundViewSlots() })));
+
+    const eqBtnBefore = container.querySelector<HTMLButtonElement>("#dsp-name-eq")!;
+    expect(eqBtnBefore).not.toBeNull();
+    expect(container.querySelector('[data-testid="dsp-detail-pane"]')).toBeNull();
+
+    // Megnyitás: nincs remount, fókusz marad a gombon, a részletpanel a jobb oszlopban nyílik meg
+    await act(async () => {
+      eqBtnBefore.focus();
+      eqBtnBefore.click();
+    });
+    const eqBtnAfter = container.querySelector<HTMLButtonElement>("#dsp-name-eq")!;
+    expect(eqBtnAfter).toBe(eqBtnBefore);
+    expect(document.activeElement).toBe(eqBtnBefore);
+    expect(eqBtnAfter.getAttribute("aria-expanded")).toBe("true");
+    expect(eqBtnAfter.getAttribute("aria-controls")).toBe("dsp-params-eq");
+
+    const detailPane = container.querySelector('[data-testid="dsp-detail-pane"]')!;
+    expect(detailPane).not.toBeNull();
+    const region = detailPane.querySelector("#dsp-params-eq")!;
+    expect(region).not.toBeNull();
+    expect(region.getAttribute("role")).toBe("region");
+    expect(region.getAttribute("aria-labelledby")).toBe("dsp-name-eq");
+    expect(detailPane.querySelector('[data-testid="eq-inspector-panel"]')).not.toBeNull();
+    // A modullistában nincs duplikált harmonika-régió
+    expect(container.querySelectorAll('[data-dsp-params="eq"]')).toHaveLength(1);
+    expect(container.querySelector(".e2-chain-groups")?.querySelector('[data-dsp-params="eq"]')).toBeNull();
+
+    // Bezárás a × gombbal -> fókusz visszatér a modul gombjára
+    const closeBtn = container.querySelector<HTMLButtonElement>('[data-testid="btn-dsp-detail-close"]')!;
+    await act(async () => {
+      closeBtn.focus();
+      closeBtn.click();
+    });
+    expect(container.querySelector('[data-testid="dsp-detail-pane"]')).toBeNull();
+    expect(document.activeElement).toBe(eqBtnBefore);
+
+    // Újranyitás és bezárás a modulgombra való újrakattintással -> fókusz a modul gombján marad
+    await act(async () => eqBtnBefore.click());
+    expect(container.querySelector('[data-testid="dsp-detail-pane"]')).not.toBeNull();
+    await act(async () => eqBtnBefore.click());
+    expect(container.querySelector('[data-testid="dsp-detail-pane"]')).toBeNull();
+    expect(document.activeElement).toBe(eqBtnBefore);
+  });
+
+  it("helyváltáskor a megnyitott modul állapota megmarad: alul (részletpanel) ↔ jobbra (harmonika) és vissza", async () => {
+    useInspectorDockStore.getState().setDock("bottom", true);
+    useDspStore.setState({ selectedModule: "eq", moduleParamsOpen: false });
+
+    await act(async () => root.render(renderShell({ activeView: "sound", slots: buildSoundViewSlots() })));
+
+    // Alul megnyitjuk az EQ-t
+    await act(async () => container.querySelector<HTMLButtonElement>("#dsp-name-eq")!.click());
+    expect(container.querySelector('[data-testid="dsp-detail-pane"] [data-dsp-params="eq"]')).not.toBeNull();
+
+    // Átváltás jobbra -> harmonikában nyitva marad az EQ, részletpanel nincs
+    await act(async () => useInspectorDockStore.getState().setDock("end", true));
+    expect(container.querySelector('[data-testid="dsp-detail-pane"]')).toBeNull();
+    expect(container.querySelector('.e2-chain-group [data-dsp-params="eq"]')).not.toBeNull();
+    expect(container.querySelector("#dsp-name-eq")?.getAttribute("aria-expanded")).toBe("true");
+
+    // Visszaváltás alulra -> ismét a részletpanelben nyitva van az EQ
+    await act(async () => useInspectorDockStore.getState().setDock("bottom", true));
+    expect(container.querySelector('[data-testid="dsp-detail-pane"] [data-dsp-params="eq"]')).not.toBeNull();
+  });
+
+  it("Most szól és Mérés alul: egysoros meta-osztály és teljes szélességű szerkezet megvan", async () => {
+    useInspectorDockStore.getState().setDock("bottom", true);
+    usePlayerStore.setState({
+      playlists: [
+        { id: "p1", name: "Kedvencek", count: 12 },
+        { id: "p2", name: "Esti", count: 8 },
+      ],
+      queueItems: [
+        { id: "t1", title: "Első szám", artist: "Előadó A", duration: 210 },
+        { id: "t2", title: "Második szám", artist: "Előadó B" },
+      ],
+    });
+
+    await act(async () => root.render(renderShell({ activeView: "cover", slots: buildNowPlayingViewSlots() })));
+    const qp = container.querySelector<HTMLElement>(".e2-queue-panel")!;
+    expect(qp).not.toBeNull();
+    const directClasses = Array.from(qp.children).map((el) => el.className);
+    expect(directClasses[0]).toContain("e2-queue-head");
+    expect(directClasses[1]).toContain("e2-queue-actions");
+    expect(directClasses[2]).toContain("e2-queue-playlists");
+    expect(directClasses[3]).toContain("e2-queue-list");
+    expect(container.querySelectorAll(".e2-queue-meta")).toHaveLength(2);
+    // Hossz nélküli sornál nem jelenik meg hamis időtartam
+    expect(container.querySelector('[data-testid="queue-row-1"]')?.textContent).not.toContain(":");
+
+    // Eszközök › Mérés inspektora is megjelenik alul
+    await act(async () => root.render(renderShell({ activeView: "tools", slots: buildToolsViewSlots("measure") })));
+    const measInsp = container.querySelector('[data-testid="meas-inspector"]');
+    expect(measInsp).not.toBeNull();
+    expect(measInsp!.querySelectorAll(":scope > section").length).toBeGreaterThanOrEqual(3);
   });
 });

@@ -72,7 +72,7 @@ export function ModulePanelHeader({
       )}
 
       {showAb && (
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
           <span className="text-[11px] text-ink-muted">{t("ab.hear")}</span>
           <div
             className="aq-seg"
