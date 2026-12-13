@@ -1537,6 +1537,8 @@
   "np.volume": "Hlasitost",
   "np.mute": "Ztlumit",
   "np.unmute": "Zrušit ztlumení",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Alba",
   "lib.folders": "Složky",
   "lib.lists": "Seznamy skladeb",

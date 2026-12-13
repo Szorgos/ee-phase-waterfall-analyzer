@@ -5,8 +5,9 @@ import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
-import type { DspModuleId } from "@/ws/protocol";
+import { computeSignalBadge } from "@/utils/signalPathBadge";
 import { isOutputBluetooth } from "@/utils/sinkUtils";
+import type { DspModuleId } from "@/ws/protocol";
 
 const DSP_MODULE_KEYS: readonly DspModuleId[] = [
   "eq",
@@ -33,7 +34,15 @@ function fmtRate(hz?: number | null): string {
  * Forrás → DSP (aktív modulok / motor által igazolt Bitpontos / DSP ki) → Kimenet + aktív profil.
  * Szabály: Bitpontos jelzés CSAK a motor `path.transparent === true` jelentése alapján jelenik meg.
  */
-export function SignalPathCard({ compact = false, stacked = false }: { compact?: boolean; stacked?: boolean }) {
+export function SignalPathCard({
+  compact = false,
+  stacked = false,
+  embedded = false,
+}: {
+  compact?: boolean;
+  stacked?: boolean;
+  embedded?: boolean;
+}) {
   const lang = useAppStore((s) => s.lang);
   const phase = useAppStore((s) => s.connectionPhase);
   const sampleRate = useAppStore((s) => s.sampleRate);
@@ -61,8 +70,9 @@ export function SignalPathCard({ compact = false, stacked = false }: { compact?:
   const exclInfo = path?.exclusive && typeof path.exclusive === "object" ? path.exclusive : null;
   const exclActive = path?.exclusive === true || Boolean(exclInfo?.active);
 
-  // Bitpontos állapot kizárólag a motor jelentéséből (a motor `path` mezője a helyi kimenetről szól)
-  const isBitperfect = !streaming && Boolean(path?.transparent === true);
+  // Közös jelút-jelvény számítás (a DSP-kártya fejléce és a SignalPathCard ugyanazt a függvényt használja)
+  const badge = computeSignalBadge(phase === "connected", streaming, path?.transparent);
+  const isBitperfect = badge.isBitperfect;
 
   // Bluetooth kimenet: "default" elemnél devKind, egyébként kind (isOutputBluetooth segédfüggvény)
   const isBtSink = !streaming && isOutputBluetooth(currentSink, outputSinks);
@@ -114,73 +124,130 @@ export function SignalPathCard({ compact = false, stacked = false }: { compact?:
 
   return (
     <section
-      className={`rounded-md border border-border bg-surface-1 ${compact ? "p-2.5" : "p-3.5"}`}
+      className={
+        embedded
+          ? "aq-signal-embedded"
+          : `rounded-md border border-border bg-surface-1 ${compact ? "p-2.5" : "p-3.5"}`
+      }
       aria-label={t("sig.pathAria")}
       data-testid="signal-path-card"
+      data-embedded={embedded ? "true" : undefined}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-mono uppercase tracking-wide text-ink-subtle">
+          <span
+            className={`text-[11px] font-mono uppercase tracking-wide ${
+              embedded ? "aq-signal-k" : "text-ink-subtle"
+            }`}
+          >
             {t("sig.title")}
           </span>
           <span
             className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-[10px] font-mono border ${
-              phase === "connected"
-                ? isBitperfect
-                  ? "border-ok/60 bg-ok/15 text-ink"
-                  : "border-border bg-surface-2 text-ink-muted"
-                : "border-danger/60 bg-danger/15 text-ink"
+              badge.kind === "bitperfect"
+                ? "border-ok/60 bg-ok/15 text-ink"
+                : badge.kind === "offline"
+                  ? "border-danger/60 bg-danger/15 text-ink"
+                  : embedded
+                    ? "aq-signal-live-pill"
+                    : "border-border bg-surface-2 text-ink-muted"
             }`}
+            data-testid="signal-path-badge"
+            data-signal-kind={badge.kind}
           >
             {isBitperfect && <CheckCircle2 size={10} className="text-ok" aria-hidden="true" />}
-            {phase === "connected"
-              ? isBitperfect
-                ? t("sig.bitperfect")
-                : t("sig.live")
-              : t("sig.offline")}
+            {t(badge.i18nKey)}
           </span>
         </div>
 
         {activePreset && !streaming && (
-          <span className="text-[11px] text-ink-muted truncate max-w-[240px]">
+          <span
+            className={`text-[11px] truncate max-w-[240px] ${
+              embedded ? "aq-signal-preset" : "text-ink-muted"
+            }`}
+          >
             {t("sig.presetPrefix", { name: activePreset })}
           </span>
         )}
       </div>
 
-      {/* stacked: keskeny oszlopban (Most szól) a három lépés mindig egymás alatt van, nyilak nélkül */}
+      {/* embedded: konténer-szélesség alapján 3 vízszintes lépés vagy egymás alatt; stacked: mindig egymás alatt */}
       <div
-        className={`grid grid-cols-1 items-center text-[12px] ${
-          stacked ? "gap-1.5 [&>svg]:hidden" : "gap-2 md:grid-cols-[1fr_auto_1fr_auto_1fr]"
-        }`}
+        className={
+          embedded
+            ? "aq-signal-steps text-[12px]"
+            : `grid grid-cols-1 items-center text-[12px] ${
+                stacked ? "gap-1.5 [&>svg]:hidden" : "gap-2 md:grid-cols-[1fr_auto_1fr_auto_1fr]"
+              }`
+        }
       >
-        <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-sm bg-surface-0 border border-border min-w-0">
-          <Radio size={13} className="text-ink-muted shrink-0" aria-hidden="true" />
+        <div
+          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-sm border min-w-0 ${
+            embedded ? "aq-signal-node" : "bg-surface-0 border-border"
+          }`}
+        >
+          <Radio size={13} className={`${embedded ? "aq-signal-ico" : "text-ink-muted"} shrink-0`} aria-hidden="true" />
           <div className="min-w-0">
-            <div className="text-[10px] uppercase text-ink-subtle font-mono">{t("sig.source")}</div>
-            <div className="text-ink truncate font-mono text-[11px]">{sourceText}</div>
+            <div className={`text-[10px] uppercase font-mono ${embedded ? "aq-signal-k" : "text-ink-subtle"}`}>
+              {t("sig.source")}
+            </div>
+            <div className={`truncate font-mono text-[11px] ${embedded ? "aq-signal-v" : "text-ink"}`}>
+              {sourceText}
+            </div>
           </div>
         </div>
 
-        <ArrowRight size={13} className="text-ink-subtle hidden md:block shrink-0 rtl:rotate-180" aria-hidden="true" />
+        <ArrowRight
+          size={13}
+          className={`shrink-0 rtl:rotate-180 ${
+            embedded ? "aq-signal-arrow" : "text-ink-subtle hidden md:block"
+          }`}
+          aria-hidden="true"
+        />
 
-        <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-sm bg-surface-0 border border-border min-w-0">
-          <Cpu size={13} className="text-accent shrink-0" aria-hidden="true" />
+        <div
+          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-sm border min-w-0 ${
+            embedded ? "aq-signal-node" : "bg-surface-0 border-border"
+          }`}
+        >
+          <Cpu size={13} className={`${embedded ? "aq-signal-accent" : "text-accent"} shrink-0`} aria-hidden="true" />
           <div className="min-w-0">
-            <div className="text-[10px] uppercase text-ink-subtle font-mono">{t("sig.dsp")}</div>
-            <div className="text-ink truncate font-mono text-[11px]">{dspText}</div>
+            <div className={`text-[10px] uppercase font-mono ${embedded ? "aq-signal-k" : "text-ink-subtle"}`}>
+              {t("sig.dsp")}
+            </div>
+            <div className={`truncate font-mono text-[11px] ${embedded ? "aq-signal-v" : "text-ink"}`}>
+              {dspText}
+            </div>
           </div>
         </div>
 
-        <ArrowRight size={13} className="text-ink-subtle hidden md:block shrink-0 rtl:rotate-180" aria-hidden="true" />
+        <ArrowRight
+          size={13}
+          className={`shrink-0 rtl:rotate-180 ${
+            embedded ? "aq-signal-arrow" : "text-ink-subtle hidden md:block"
+          }`}
+          aria-hidden="true"
+        />
 
-        <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-sm bg-surface-0 border border-border min-w-0">
-          <Speaker size={13} className="text-ink-muted shrink-0" aria-hidden="true" />
+        <div
+          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-sm border min-w-0 ${
+            embedded ? "aq-signal-node" : "bg-surface-0 border-border"
+          }`}
+        >
+          <Speaker size={13} className={`${embedded ? "aq-signal-ico" : "text-ink-muted"} shrink-0`} aria-hidden="true" />
           <div className="min-w-0">
-            <div className="text-[10px] uppercase text-ink-subtle font-mono">{t("sig.output")}</div>
-            <div className="text-ink truncate font-mono text-[11px]">{outputText}</div>
+            <div className={`text-[10px] uppercase font-mono ${embedded ? "aq-signal-k" : "text-ink-subtle"}`}>
+              {t("sig.output")}
+            </div>
+            <div className={`truncate font-mono text-[11px] ${embedded ? "aq-signal-v" : "text-ink"}`}>
+              {outputText}
+            </div>
             {isBtSink && (
-              <div className="flex items-center gap-1 text-[10px] text-ink-muted mt-0.5 font-mono">
+              <div
+                className={`flex items-center gap-1 text-[10px] mt-0.5 font-mono ${
+                  embedded ? "aq-signal-k" : "text-ink-muted"
+                }`}
+              >
                 <Bluetooth size={10} className="shrink-0" aria-hidden="true" />
                 <span>{t("sig.btCompressed")}</span>
               </div>

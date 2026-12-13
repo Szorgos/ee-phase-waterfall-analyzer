@@ -245,7 +245,7 @@ export function PlayerBar() {
       <div className="flex items-center gap-3 min-w-0 flex-1 max-w-[340px]">
         <button
           type="button"
-          className="relative flex items-center justify-center w-11 h-11 rounded-sm border border-border bg-surface-2 text-ink-muted shrink-0 overflow-hidden cursor-pointer hover:border-border-strong p-0"
+          className="relative flex items-center justify-center w-11 h-11 rounded-[var(--r-md)] border border-border bg-surface-2 text-ink-muted shrink-0 overflow-hidden cursor-pointer hover:border-border-strong p-0"
           onClick={() => setActiveView("cover")}
           title={t("cover.artTitle")}
           aria-label={t("nav.cover")}
@@ -348,7 +348,7 @@ export function PlayerBar() {
 
           <button
             type="button"
-            className="aq-btn aq-btn-primary h-[30px] px-3"
+            className="aq-btn aq-btn-primary aq-player-play h-[32px] px-3"
             disabled={!canTogglePlay && !showResume}
             onClick={() => {
               if (showResume) queueJump(Math.max(0, queueIndex));
@@ -434,7 +434,12 @@ export function PlayerBar() {
             </span>
             <input
               type="range"
-              className="flex-1 h-1.5 accent-[var(--accent)] cursor-pointer disabled:opacity-40"
+              className="aq-seek-range flex-1 cursor-pointer disabled:opacity-40"
+              style={
+                {
+                  "--seek": Math.min(1, Math.max(0, shownPos / Math.max(1, media.duration))),
+                } as CSSProperties
+              }
               min={0}
               max={Math.max(1, media.duration)}
               step={0.5}

@@ -1537,6 +1537,8 @@
   "np.volume": "Ένταση",
   "np.mute": "Σίγαση",
   "np.unmute": "Κατάργηση σίγασης",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Άλμπουμ",
   "lib.folders": "Φάκελοι",
   "lib.lists": "Λίστες αναπαραγωγής",

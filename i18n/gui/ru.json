@@ -1537,6 +1537,8 @@
   "np.volume": "Громкость",
   "np.mute": "Заглушить",
   "np.unmute": "Включить звук",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Альбомы",
   "lib.folders": "Папки",
   "lib.lists": "Плейлисты",

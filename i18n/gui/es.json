@@ -1537,6 +1537,8 @@
   "np.volume": "Volumen",
   "np.mute": "Silenciar",
   "np.unmute": "Reactivar sonido",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Álbumes",
   "lib.folders": "Carpetas",
   "lib.lists": "Listas de reproducción",

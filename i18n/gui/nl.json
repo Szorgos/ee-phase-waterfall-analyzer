@@ -1537,6 +1537,8 @@
   "np.volume": "Volume",
   "np.mute": "Dempen",
   "np.unmute": "Dempen opheffen",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Albums",
   "lib.folders": "Mappen",
   "lib.lists": "Afspeellijsten",

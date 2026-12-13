@@ -1537,6 +1537,8 @@
   "np.volume": "Głośność",
   "np.mute": "Wycisz",
   "np.unmute": "Wyłącz wyciszenie",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Albumy",
   "lib.folders": "Foldery",
   "lib.lists": "Listy odtwarzania",

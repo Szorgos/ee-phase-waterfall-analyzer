@@ -177,7 +177,7 @@
 }
 
 .e2-topbar[data-topbar-tier="1"] .e2-target-select {
-  max-width: 104px;
+  max-width: 136px;
 }
 
 /* V3 1d – 2. fokozat: tömör jobb oldal (nyelv, wifi-ikon, 48 kHz utótag, 5.0 β, fiókgomb felirat elrejtve),
@@ -212,7 +212,7 @@
 
 .e2-topbar[data-topbar-tier="2"] .e2-target-select,
 .e2-topbar[data-topbar-tier="3"] .e2-target-select {
-  max-width: 104px;
+  max-width: 136px;
 }
 
 .e2-topbar[data-topbar-tier="2"] .e2-compact-icon,

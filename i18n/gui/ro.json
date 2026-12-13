@@ -1537,6 +1537,8 @@
   "np.volume": "Volum",
   "np.mute": "Dezactivează sunetul",
   "np.unmute": "Reactivează sunetul",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Albume",
   "lib.folders": "Foldere",
   "lib.lists": "Playlisturi",

@@ -1537,6 +1537,8 @@
   "np.volume": "Äänenvoimakkuus",
   "np.mute": "Mykistä",
   "np.unmute": "Poista mykistys",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Albumit",
   "lib.folders": "Kansiot",
   "lib.lists": "Soittolistat",

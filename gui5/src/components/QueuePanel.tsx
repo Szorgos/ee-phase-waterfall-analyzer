@@ -90,6 +90,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
             aria-disabled={offline || undefined}
             onClick={toggleShuffle}
             aria-pressed={queueShuffle}
+            data-testid="btn-queue-shuffle"
           >
             <Shuffle size={12} aria-hidden="true" />
             <span>{t("queue.shuffle")}</span>
@@ -100,6 +101,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
             disabled={offline}
             aria-disabled={offline || undefined}
             onClick={cycleRepeat}
+            data-testid="btn-queue-repeat"
           >
             {queueRepeat === "one" ? (
               <Repeat1 size={12} aria-hidden="true" />
@@ -138,6 +140,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
                 className="aq-btn h-[24px] w-full min-w-0 justify-center px-2 text-[11px] rounded-full"
                 onClick={() => queueLoadPlaylist(pl.id)}
                 title={`${pl.name}${typeof pl.count === "number" ? ` (${pl.count})` : ""}`}
+                data-testid={`btn-queue-playlist-${pl.id}`}
               >
                 <span className="truncate">{pl.name}</span>
               </button>
@@ -158,9 +161,9 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
             return (
               <div
                 key={`${item.id}-${idx}`}
-                className={`group flex items-center gap-2 px-2 py-1.5 rounded-sm border text-[12px] ${
+                className={`group flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--r-ctl)] border text-[12px] ${
                   isCurrent
-                    ? "border-accent bg-accent/12 text-ink"
+                    ? "e2-queue-row-current border-accent/50 text-ink"
                     : "border-transparent hover:border-border hover:bg-surface-2 text-ink"
                 }`}
                 data-testid={`queue-row-${idx}`}
@@ -201,6 +204,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
                     onClick={() => queueMove(idx, idx - 1)}
                     aria-label={t("lib.moveUp")}
                     title={t("lib.moveUp")}
+                    data-testid={`btn-queue-up-${idx}`}
                   >
                     <ArrowUp size={11} aria-hidden="true" />
                   </button>
@@ -211,6 +215,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
                     onClick={() => queueMove(idx, idx + 1)}
                     aria-label={t("lib.moveDown")}
                     title={t("lib.moveDown")}
+                    data-testid={`btn-queue-down-${idx}`}
                   >
                     <ArrowDown size={11} aria-hidden="true" />
                   </button>
@@ -220,6 +225,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
                     onClick={() => queueRemove(idx)}
                     aria-label={t("lib.remove")}
                     title={t("lib.remove")}
+                    data-testid={`btn-queue-remove-${idx}`}
                   >
                     <X size={11} aria-hidden="true" />
                   </button>

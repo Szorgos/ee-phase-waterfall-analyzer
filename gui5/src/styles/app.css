@@ -603,63 +603,371 @@
   min-width: 104px;
 }
 
-/* Most szól: a borító a lehető legnagyobb, a vezérlők keskeny oszlopban mellette.
-   A borító a szélességhez (konténer) és az ablak magasságához is igazodik, így nem kell görgetni. */
+/* ==========================================================================
+ * Most szól nézet – V3 2. lépés (DESIGN.md 2.0, R6, R21, R22)
+ * - 2D méretkonténer (container-type: size) a színpadon, hogy a borító a szélességhez ÉS
+ *   magassághoz is igazodjon, és alul / kis magasságon se lógjon az inspektor mögé.
+ * - A borító-kártya szélessége a borítóhoz simul (auto / fit-content), a maradék szélesség
+ *   a DSP-kártyáé (minmax(0, 1fr)), így alul sem marad felesleges üres sáv.
+ * - Tartalék (régebbi WebKitGTK, container-type: size nélkül): @supports előtti viewport-korlát.
+ * - R6: nincs filter: blur és nincs backdrop-filter; a 24×24-es kicsinyített háttér statikus,
+ *   alacsony grafikánál rejtett.
+ * ========================================================================== */
 .aq-np {
-  container-type: inline-size;
-  /* a színpad belső margóját is kitölti, hogy az ambient háttér a teljes felületen látsszon */
-  margin: calc(-1 * var(--stage-pad, 0px));
-  padding: var(--stage-pad, 0px);
-  min-height: calc(100% + 2 * var(--stage-pad, 0px));
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
-.aq-np-main {
+
+.aq-np-bento {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap-bento, 12px);
+  align-items: start;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+@media (min-width: 900px) {
+  .aq-np-bento {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+
+.aq-np-cover-card {
+  --np-card-pad: 14px;
+  --np-cover-w: clamp(160px, min(42vw, calc(100vh - 290px)), 460px);
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 24px;
+  gap: 10px;
+  padding: var(--np-card-pad);
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  background-color: color-mix(in oklab, var(--hero-bg) 18%, var(--card-bg));
 }
-/* --np-ar: a borító képaránya (1 … 16/9), hogy a széles videókép ne legyen levágva. A magasság a meghatározó. */
-.aq-np-cover {
-  width: min(100%, 560px * var(--np-ar, 1), max(240px, 100dvh - 230px) * var(--np-ar, 1));
-  aspect-ratio: var(--np-ar, 1);
+
+:root[data-dock="bottom"] .e2-shell[data-drawer="false"] .aq-np-cover-card {
+  --np-card-pad: 12px;
+  --np-cover-w: clamp(148px, min(40vw, calc(100vh - 480px)), 340px);
 }
-.aq-np-side {
-  width: 100%;
-  max-width: 560px;
+
+.aq-np-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0.28;
 }
-@container (min-width: 720px) {
-  .aq-np-main {
-    flex-direction: row;
-    justify-content: center;
-  }
-  .aq-np-cover {
-    width: clamp(240px, min(100cqw - 424px, (100dvh - 230px) * var(--np-ar, 1)), 640px * var(--np-ar, 1));
-    flex: 0 0 auto;
-  }
-  .aq-np-side {
-    width: 400px;
-    flex: 0 0 400px;
-  }
-}
-/* Ambient háttér: a borító erősen elmosott, telített változata, fölötte a felület színéből egy
-   áttetsző réteg, hogy a szöveg minden témában olvasható maradjon. Statikus (R6). */
-.aq-np-ambient > img {
+
+.aq-np-backdrop > img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transform: scale(1.2);
-  filter: blur(56px) saturate(1.5);
-  opacity: 0.75;
+  display: block;
 }
-.aq-np-ambient::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(
-    ellipse at 30% 40%,
-    color-mix(in srgb, var(--surface-0) 25%, transparent),
-    color-mix(in srgb, var(--surface-0) 60%, transparent)
-  );
+
+:root[data-gfx="low"] .aq-np-backdrop,
+:root[data-gfx="lite"] .aq-np-backdrop {
+  display: none !important;
+}
+
+.aq-np-cover-frame {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--np-cover-w);
+  aspect-ratio: var(--np-ar, 1);
+  max-width: 100%;
+  border-radius: var(--r-cover, 12px);
+  border: var(--stroke) solid var(--border-strong);
+  background-color: var(--surface-1);
+  color: var(--ink-muted);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.aq-np-cover-meta {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  width: var(--np-cover-w);
+  max-width: 100%;
+  min-width: 0;
+  min-height: 24px;
+  overflow: hidden;
+}
+
+/* Modern ág: 2D méretkonténer a színpad tényleges szélességére (cqw) és magasságára (cqh) */
+@supports (container-type: size) {
+  .aq-np {
+    container-type: size;
+    container-name: np-stage;
+  }
+
+  .aq-np-bento {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow-y: auto;
+  }
+
+  .aq-np-cover-card {
+    --np-card-pad: 14px;
+    --np-meta-chrome: 38px;
+    --np-cover-max-w: calc(100cqw - 2 * var(--np-card-pad));
+    --np-cover-max-h: max(120px, calc(52cqh - 2 * var(--np-card-pad) - var(--np-meta-chrome)));
+    --np-cover-h: min(var(--np-cover-max-h), calc(var(--np-cover-max-w) / var(--np-ar, 1)));
+    --np-cover-w: calc(var(--np-cover-h) * var(--np-ar, 1));
+    justify-self: center;
+  }
+
+  .aq-np-cover-frame {
+    width: var(--np-cover-w);
+    height: var(--np-cover-h);
+  }
+
+  @container np-stage (min-width: 700px) {
+    .aq-np-bento {
+      grid-template-columns: auto minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+      overflow: hidden;
+    }
+
+    .aq-np-cover-card {
+      --np-cover-max-w: min(calc(54cqw - 2 * var(--np-card-pad)), 540px);
+      --np-cover-max-h: max(120px, calc(100cqh - 2 * var(--np-card-pad) - var(--np-meta-chrome)));
+      --np-cover-h: min(var(--np-cover-max-h), calc(var(--np-cover-max-w) / var(--np-ar, 1)));
+      --np-cover-w: calc(var(--np-cover-h) * var(--np-ar, 1));
+      justify-self: start;
+      align-self: start;
+    }
+
+    :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .aq-np-cover-card {
+      --np-card-pad: 12px;
+      --np-cover-max-w: min(calc(46cqw - 2 * var(--np-card-pad)), 500px);
+      --np-cover-max-h: max(120px, calc(100cqh - 2 * var(--np-card-pad) - var(--np-meta-chrome)));
+      --np-cover-h: min(var(--np-cover-max-h), calc(var(--np-cover-max-w) / var(--np-ar, 1)));
+      --np-cover-w: calc(var(--np-cover-h) * var(--np-ar, 1));
+    }
+  }
+}
+
+/* Összecsukható DSP-kártya (Most szól) */
+.aq-np-dsp-card {
+  container-type: inline-size;
+  container-name: dsp-card;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: var(--pad-card, 16px);
+  align-self: start;
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  min-width: 0;
+}
+
+.aq-np-dsp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.aq-np-dsp-toggle {
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 10px 8px;
+  border-radius: var(--r-pill);
+  font-size: 12px;
+  font-weight: 600;
+  gap: 4px;
+}
+
+.aq-np-dsp-chevron {
+  transition: transform 160ms var(--ease-out);
+}
+
+.aq-np-dsp-card[data-open="true"] .aq-np-dsp-chevron {
+  transform: rotate(180deg);
+}
+
+:root[data-gfx="low"] .aq-np-dsp-chevron,
+:root[data-gfx="lite"] .aq-np-dsp-chevron {
+  transition: none !important;
+}
+
+.aq-np-dsp-details {
+  min-width: 0;
+}
+
+/* Beágyazott Aktív jelút a DSP-kártyában: világos témán világos, sötéten sötét (a két téma nem keveredik) */
+.aq-signal-embedded {
+  border-radius: var(--r-ctl, 10px);
+  background-color: var(--hero-bg);
+  color: var(--hero-text);
+  border: var(--stroke) solid color-mix(in oklab, var(--hero-text) 14%, var(--hero-bg));
+  padding: 10px 12px;
+}
+
+.aq-signal-embedded .aq-signal-k {
+  color: var(--hero-text-2);
+}
+
+.aq-signal-embedded .aq-signal-v {
+  color: var(--hero-text);
+  font-weight: 600;
+}
+
+.aq-signal-embedded .aq-signal-ico {
+  color: var(--hero-text-2);
+}
+
+.aq-signal-embedded .aq-signal-accent {
+  color: var(--hero-accent);
+}
+
+.aq-signal-embedded .aq-signal-preset {
+  color: var(--hero-text-2);
+}
+
+.aq-signal-embedded .aq-signal-live-pill {
+  background-color: color-mix(in oklab, var(--hero-text) 10%, var(--hero-bg));
+  border-color: color-mix(in oklab, var(--hero-text) 20%, var(--hero-bg));
+  color: var(--hero-text);
+}
+
+.aq-signal-embedded .aq-signal-node {
+  background-color: color-mix(in oklab, var(--card-bg) 42%, var(--hero-bg));
+  border-color: color-mix(in oklab, var(--hero-text) 14%, var(--hero-bg));
+}
+
+.aq-signal-embedded .aq-signal-arrow {
+  display: none;
+  color: var(--hero-text-2);
+}
+
+.aq-signal-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+@container dsp-card (min-width: 480px) {
+  .aq-signal-steps {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+
+  .aq-signal-embedded .aq-signal-arrow {
+    display: block;
+  }
+}
+
+/* DSP-kártya kapcsolócsempék: 4×1 csukva / 4×2 nyitva széles kártyán, 2 oszlop keskenyen */
+.aq-np-dsp-mods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@container dsp-card (min-width: 380px) {
+  .aq-np-dsp-mods {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.aq-np-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: 54px;
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--r-ctl, 10px);
+  border: var(--stroke) solid var(--border);
+  background-color: var(--surface-2);
+  color: var(--ink);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 90ms var(--ease-out), border-color 90ms var(--ease-out);
+}
+
+.aq-np-tile:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.aq-np-tile:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.aq-np-tile-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aq-np-tile-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.aq-np-tile-led {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--ink-subtle);
+  flex-shrink: 0;
+}
+
+.aq-np-tile[aria-pressed="true"] {
+  background: linear-gradient(150deg, var(--grad-on-1), var(--grad-on-2));
+  border-color: transparent;
+  color: var(--grad-on-ink);
+}
+
+.aq-np-tile[aria-pressed="true"] .aq-np-tile-state {
+  color: var(--grad-on-ink-2);
+}
+
+.aq-np-tile[aria-pressed="true"] .aq-np-tile-led {
+  background-color: var(--grad-on-ink);
+}
+
+/* Sor-inspektor aktuális elem kiemelése (V3) */
+.e2-queue-row-current {
+  background-color: color-mix(in oklab, var(--accent) 12%, var(--card-bg));
 }
 
 /* BE/KI LED kapcsoló a DSP-lánc sorokban és modulfejlécekben (R3, R15) */
@@ -1018,6 +1326,56 @@ textarea.aq-text-input {
   height: 18px;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+/* Lejátszósáv kiemelt Play gomb és pozíciósáv (--prog-fill / --prog-track, V3 2. lépés) */
+:root:not([data-btn="metal"]) .aq-player-play {
+  border-radius: var(--r-pill);
+}
+
+.aq-seek-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+}
+
+.aq-seek-range::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--prog-fill) 0,
+    var(--prog-fill) calc(6px + (100% - 12px) * var(--seek, 0)),
+    var(--prog-track) calc(6px + (100% - 12px) * var(--seek, 0)),
+    var(--prog-track) 100%
+  );
+}
+
+:root[dir="rtl"] .aq-seek-range::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to left,
+    var(--prog-fill) 0,
+    var(--prog-fill) calc(6px + (100% - 12px) * var(--seek, 0)),
+    var(--prog-track) calc(6px + (100% - 12px) * var(--seek, 0)),
+    var(--prog-track) 100%
+  );
+}
+
+.aq-seek-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background-color: var(--prog-fill);
+  border: 1.5px solid var(--card-bg);
+}
+
+.aq-seek-range:disabled {
+  cursor: default;
 }
 
 /* Lejátszósáv hangerőcsúszkája (felhasználói kérés, 2026-12-10: egérrel pontosabban állítható legyen).

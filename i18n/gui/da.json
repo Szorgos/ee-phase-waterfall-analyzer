@@ -1537,6 +1537,8 @@
   "np.volume": "Lydstyrke",
   "np.mute": "Slå lyd fra",
   "np.unmute": "Slå lyd til",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Albummer",
   "lib.folders": "Mapper",
   "lib.lists": "Playlister",

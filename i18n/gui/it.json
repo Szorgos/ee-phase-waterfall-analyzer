@@ -1537,6 +1537,8 @@
   "np.volume": "Volume",
   "np.mute": "Disattiva audio",
   "np.unmute": "Riattiva audio",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Album",
   "lib.folders": "Cartelle",
   "lib.lists": "Playlist",

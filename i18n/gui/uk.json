@@ -1537,6 +1537,8 @@
   "np.volume": "Гучність",
   "np.mute": "Вимкнути звук",
   "np.unmute": "Увімкнути звук",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Альбоми",
   "lib.folders": "Папки",
   "lib.lists": "Списки відтворення",

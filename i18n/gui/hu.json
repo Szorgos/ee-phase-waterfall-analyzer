@@ -1537,6 +1537,8 @@
   "np.volume": "Hangerő",
   "np.mute": "Némítás",
   "np.unmute": "Némítás ki",
+  "np.dspExpand": "Kinyitás",
+  "np.dspCollapse": "Összecsukás",
   "lib.albums": "Albumok",
   "lib.folders": "Mappák",
   "lib.lists": "Listák",

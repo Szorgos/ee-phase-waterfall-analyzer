@@ -26,5 +26,12 @@
       "dontes": "2026-12-11, a tulajdonos (terv-v3-megvalositas.md 3.2)"
     }
   ],
-  "i18n": []
+  "i18n": [
+    {
+      "regi": "cover.openConsole",
+      "uj": null,
+      "ok": "Szándékos megszüntetés: a „DSP-konzol megnyitása” gomb megszűnt (a konzol maga a Hangzás fül).",
+      "dontes": "2026-12-11, a tulajdonos (terv-v3-megvalositas.md 3.2)"
+    }
+  ]
 }

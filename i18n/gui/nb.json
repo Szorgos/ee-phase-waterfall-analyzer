@@ -1537,6 +1537,8 @@
   "np.volume": "Volum",
   "np.mute": "Demp",
   "np.unmute": "Opphev demping",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Albumer",
   "lib.folders": "Mapper",
   "lib.lists": "Spillelister",

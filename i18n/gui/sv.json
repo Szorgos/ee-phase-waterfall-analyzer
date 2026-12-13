@@ -1537,6 +1537,8 @@
   "np.volume": "Volym",
   "np.mute": "Ljud av",
   "np.unmute": "Ljud på",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Album",
   "lib.folders": "Mappar",
   "lib.lists": "Spellistor",

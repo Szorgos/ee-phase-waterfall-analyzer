@@ -1537,6 +1537,8 @@
   "np.volume": "볼륨",
   "np.mute": "음소거",
   "np.unmute": "음소거 해제",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "앨범",
   "lib.folders": "폴더",
   "lib.lists": "재생목록",

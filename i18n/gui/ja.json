@@ -1537,6 +1537,8 @@
   "np.volume": "音量",
   "np.mute": "ミュート",
   "np.unmute": "ミュート解除",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "アルバム",
   "lib.folders": "フォルダ",
   "lib.lists": "プレイリスト",

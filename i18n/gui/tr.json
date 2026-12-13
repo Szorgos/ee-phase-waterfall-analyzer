@@ -1537,6 +1537,8 @@
   "np.volume": "Ses düzeyi",
   "np.mute": "Sessize al",
   "np.unmute": "Sesi aç",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "Albümler",
   "lib.folders": "Klasörler",
   "lib.lists": "Çalma Listeleri",

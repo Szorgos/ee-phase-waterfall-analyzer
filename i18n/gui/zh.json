@@ -1537,6 +1537,8 @@
   "np.volume": "音量",
   "np.mute": "静音",
   "np.unmute": "取消静音",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "专辑",
   "lib.folders": "文件夹",
   "lib.lists": "播放列表",

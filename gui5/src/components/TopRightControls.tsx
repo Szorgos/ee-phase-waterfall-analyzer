@@ -16,6 +16,7 @@ import {
   Wifi,
   WifiOff,
 } from "lucide-react";
+import { UI_GEN_BRAND } from "@/constants/uiGen";
 import { LANG_LIST, stripLeadingDecorativeSymbol, translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -145,12 +146,12 @@ export function TopRightControls() {
     phase === "connected" && Boolean(rateLabel) && !isWinIdle && !isWinAnalysisOnly && !isMacProblem;
   const statusSummary = showRateSuffix && rateLabel ? `${statusText} · ${rateLabel}` : statusText;
   const fullStatusTitle = [
-    `Aqulify 5.0 β · ${statusSummary}`,
+    `${UI_GEN_BRAND} · ${statusSummary}`,
     statusTitle,
   ]
     .filter(Boolean)
     .join("\n");
-  const statusAriaLabel = `${statusSummary} (Aqulify 5.0 β)`;
+  const statusAriaLabel = `${statusSummary} (${UI_GEN_BRAND})`;
   const currentLangName = LANG_LIST.find((item) => item.code === lang)?.nativeName ?? lang;
   const activeTargetName =
     activeTargetId === "local"
@@ -321,7 +322,7 @@ export function TopRightControls() {
                 <>
                   <Menu.Separator className="aq-menu-separator" />
                   <div className="e2-menu-meta" data-testid="top-more-version">
-                    Aqulify 5.0 β · {statusSummary}
+                    {UI_GEN_BRAND} · {statusSummary}
                   </div>
                 </>
               )}
@@ -335,12 +336,13 @@ export function TopRightControls() {
         <label className="flex items-center gap-1" aria-label={t("ui5.targetLabel")}>
           <Radio size={13} className="text-ink-muted shrink-0 e2-classic-long" aria-hidden="true" />
           <select
-            className="aq-select h-[30px] max-w-[116px] text-[12px] e2-target-select"
+            className="aq-select h-[30px] max-w-[144px] text-[12px] e2-target-select"
             value={activeTargetId}
             disabled={offline && activeTargetId === "local"}
             aria-disabled={offline && activeTargetId === "local" ? true : undefined}
             onChange={(e) => handleTargetChange(e.target.value)}
             aria-label={t("ui5.targetLabel")}
+            title={activeTargetName}
             data-testid="select-target-machine"
           >
             <option value="local">{t("target.thisMachine")}</option>

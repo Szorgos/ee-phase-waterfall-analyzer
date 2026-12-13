@@ -1537,6 +1537,8 @@
   "np.volume": "עוצמת שמע",
   "np.mute": "השתק",
   "np.unmute": "בטל השתקה",
+  "np.dspExpand": "Expand",
+  "np.dspCollapse": "Collapse",
   "lib.albums": "אלבומים",
   "lib.folders": "תיקיות",
   "lib.lists": "פלייליסטים",
