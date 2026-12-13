@@ -59,6 +59,7 @@
 }
 
 .e2-brand {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -100,16 +101,11 @@
   letter-spacing: 0.02em;
 }
 
-/* A fülsor maga a PillTabs (.aq-tabs, app.css); itt csak a keretbeli elhelyezés */
+/* A fülsor maga a PillTabs (.aq-tabs, app.css); V3 1d: nincs láthatatlan görgetés/levágás */
 .e2-nav {
   min-width: 0;
-  flex-shrink: 1;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.e2-nav::-webkit-scrollbar {
-  display: none;
+  flex-shrink: 0;
+  overflow: visible;
 }
 
 .e2-tab-kbd {
@@ -125,20 +121,10 @@
   }
 }
 
-/* 1460px alatt a felső sávban a tömör (csak szív) Támogatás gomb és az ikonok hagynak helyet mind az 5 fülnek */
+/* 1460px alatt a Támogatás gomb szív-ikonra és a gépválasztó ikonja elrejtve hagy helyet */
 @media (max-width: 1460px) {
   .e2-classic-long {
     display: none;
-  }
-
-  .e2-topbar {
-    gap: 8px;
-    padding-inline: 10px;
-  }
-
-  .e2-tab {
-    padding-inline: 8px;
-    gap: 5px;
   }
 }
 
@@ -147,6 +133,172 @@
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.e2-menu-meta {
+  padding: 4px 10px 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+/* V3 1d: mérés közben szabad, össze nem nyomott max-content szélesség */
+.e2-topbar[data-topbar-measure="true"] .e2-brand,
+.e2-topbar[data-topbar-measure="true"] .e2-nav,
+.e2-topbar[data-topbar-measure="true"] .e2-topright {
+  flex-shrink: 0;
+  width: max-content;
+  max-width: none;
+}
+
+/* V3 1d – 1. fokozat: tömörebb fül-padding és sávköz, minden fül szöveges, minden jobb oldali elem kint */
+.e2-topbar[data-topbar-tier="1"] {
+  gap: 8px;
+  padding-inline: 10px;
+}
+
+.e2-topbar[data-topbar-tier="1"] .e2-tab {
+  padding-inline: 8px;
+  gap: 4px;
+}
+
+[data-btn="metal"] .e2-topbar[data-topbar-tier="1"] .e2-tab {
+  padding-inline: 18px 8px;
+}
+
+[data-btn="metal"] .e2-topbar[data-topbar-tier="1"] .e2-tab[aria-selected="true"]::after {
+  inset-inline-start: 6px;
+}
+
+.e2-topbar[data-topbar-tier="1"] .e2-topright {
+  gap: 6px;
+}
+
+.e2-topbar[data-topbar-tier="1"] .e2-target-select {
+  max-width: 104px;
+}
+
+/* V3 1d – 2. fokozat: tömör jobb oldal (nyelv, wifi-ikon, 48 kHz utótag, 5.0 β, fiókgomb felirat elrejtve),
+ * mind az 5 fül szöveggel látható; a 5.0 β és a mintavétel sr-only/title/aria és „…” menü útján megmarad */
+.e2-topbar[data-topbar-tier="2"],
+.e2-topbar[data-topbar-tier="3"],
+.e2-topbar[data-topbar-tier="4"] {
+  gap: 6px;
+  padding-inline: 10px;
+}
+
+.e2-topbar[data-topbar-tier="2"] .e2-tab {
+  padding-inline: 7px;
+  gap: 4px;
+}
+
+[data-btn="metal"] .e2-topbar[data-topbar-tier="2"] .e2-tab {
+  padding-inline: 17px 7px;
+}
+
+[data-btn="metal"] .e2-topbar[data-topbar-tier="2"] .e2-tab[aria-selected="true"]::after,
+[data-btn="metal"] .e2-topbar[data-topbar-tier="3"] .e2-tab[aria-selected="true"]::after,
+[data-btn="metal"] .e2-topbar[data-topbar-tier="4"] .e2-tab[aria-selected="true"]::after {
+  inset-inline-start: 6px;
+}
+
+.e2-topbar[data-topbar-tier="2"] .e2-topright,
+.e2-topbar[data-topbar-tier="3"] .e2-topright,
+.e2-topbar[data-topbar-tier="4"] .e2-topright {
+  gap: 5px;
+}
+
+.e2-topbar[data-topbar-tier="2"] .e2-target-select,
+.e2-topbar[data-topbar-tier="3"] .e2-target-select {
+  max-width: 104px;
+}
+
+.e2-topbar[data-topbar-tier="2"] .e2-compact-icon,
+.e2-topbar[data-topbar-tier="3"] .e2-compact-icon,
+.e2-topbar[data-topbar-tier="4"] .e2-compact-icon,
+.e2-topbar[data-topbar-tier="2"] .e2-lang-select,
+.e2-topbar[data-topbar-tier="3"] .e2-lang-select,
+.e2-topbar[data-topbar-tier="4"] .e2-lang-select,
+.e2-topbar[data-topbar-tier="2"] .e2-inspector-mobile-label,
+.e2-topbar[data-topbar-tier="3"] .e2-inspector-mobile-label,
+.e2-topbar[data-topbar-tier="4"] .e2-inspector-mobile-label {
+  display: none;
+}
+
+.e2-topbar[data-topbar-tier="2"] .e2-inspector-mobile-btn,
+.e2-topbar[data-topbar-tier="3"] .e2-inspector-mobile-btn,
+.e2-topbar[data-topbar-tier="4"] .e2-inspector-mobile-btn {
+  padding-inline: 7px;
+  min-width: 30px;
+  justify-content: center;
+}
+
+/* Képernyőolvasónak elérhető marad, 0 px vizuális szélességgel (sr-only) */
+.e2-topbar[data-topbar-tier="2"] .e2-beta-badge,
+.e2-topbar[data-topbar-tier="3"] .e2-beta-badge,
+.e2-topbar[data-topbar-tier="4"] .e2-beta-badge,
+.e2-topbar[data-topbar-tier="2"] .e2-compact-rate,
+.e2-topbar[data-topbar-tier="3"] .e2-compact-rate,
+.e2-topbar[data-topbar-tier="4"] .e2-compact-rate,
+.e2-topbar[data-topbar-tier="3"] .e2-brand-name,
+.e2-topbar[data-topbar-tier="4"] .e2-brand-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* V3 1d – 3. fokozat: ikon-fülek (a felirat aria-label és title marad), márka „Aq” ikonra szűkül */
+.e2-topbar[data-topbar-tier="3"],
+.e2-topbar[data-topbar-tier="4"] {
+  padding-inline: 8px;
+}
+
+.e2-topbar[data-topbar-tier="3"] .e2-tab {
+  padding-inline: 9px;
+  min-width: 34px;
+  gap: 0;
+  justify-content: center;
+}
+
+[data-btn="metal"] .e2-topbar[data-topbar-tier="3"] .e2-tab {
+  padding-inline: 18px 8px;
+  min-width: 38px;
+}
+
+.e2-topbar[data-topbar-tier="3"] .e2-tab-label,
+.e2-topbar[data-topbar-tier="4"] .e2-tab-label,
+.e2-topbar[data-topbar-tier="3"] .e2-tab-kbd,
+.e2-topbar[data-topbar-tier="4"] .e2-tab-kbd {
+  display: none;
+}
+
+/* V3 1d – 4. fokozat: szélsőségesen keskeny ablak – a gépválasztó és „+” is a „…” menüben */
+.e2-topbar[data-topbar-tier="4"] .e2-target-wrap {
+  display: none;
+}
+
+.e2-topbar[data-topbar-tier="4"] .e2-tab {
+  padding-inline: 7px;
+  min-width: 30px;
+  gap: 0;
+  justify-content: center;
+}
+
+[data-btn="metal"] .e2-topbar[data-topbar-tier="4"] .e2-tab {
+  padding-inline: 16px 7px;
+  min-width: 34px;
+}
+
+.e2-topbar[data-topbar-tier="4"] .e2-engine-badge {
+  padding-inline: 8px;
 }
 
 /* Törzsterület: CSS Grid, hogy a színpad szélessége mindhárom elrendezésben a minmax(0,1fr) rácssávból jöjjön,
@@ -962,7 +1114,7 @@
   display: inline-flex;
 }
 
-/* Keskeny ablak (< 1180px): az inspektor becsúszó fiók, a fülek csak ikont mutatnak (DESIGN.md 2. pont, 4b #1) */
+/* Keskeny ablak (< 1180px): az inspektor becsúszó fiók (a felső sáv sűrűségét a data-topbar-tier vezérli) */
 @media (max-width: 1179px) {
   .e2-shell {
     --inspector-w: clamp(300px, var(--inspector-w-user, 340px), 90vw);
@@ -984,33 +1136,8 @@
     display: none;
   }
 
-  .e2-topbar {
-    gap: 8px;
-    padding-inline: 10px;
-  }
-
-  .e2-nav {
-    flex-shrink: 0;
-    overflow-x: visible;
-  }
-
-  .e2-tab {
-    padding-inline: 8px;
-    min-width: 32px;
-    justify-content: center;
-    gap: 0;
-  }
-
-  .e2-tab-label {
-    display: none;
-  }
-
   .e2-inspector-mobile-btn {
     display: inline-flex;
-  }
-
-  .e2-compact-hide {
-    display: none;
   }
 
   .e2-inspector {
@@ -1094,29 +1221,6 @@
 
   .e2-toolbar {
     padding: 8px 10px;
-  }
-}
-
-/* Nagyon keskeny ablak (<= 900px, pl. 800×600): tömör márka és fejléc-elemek, 0 átfedés */
-@media (max-width: 900px) {
-  .e2-topbar {
-    gap: 6px;
-    padding-inline: 8px;
-  }
-
-  .e2-brand-name,
-  .e2-beta-badge,
-  .e2-inspector-mobile-label {
-    display: none;
-  }
-
-  .e2-topright {
-    gap: 5px;
-  }
-
-  .e2-tab {
-    padding-inline: 7px;
-    min-width: 30px;
   }
 }
 

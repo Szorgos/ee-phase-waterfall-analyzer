@@ -1,10 +1,10 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 
 /**
- * Pirula-fülsor (DESIGN.md 2.0, 2. pont és 7. táblázat): `--tabs-bg` sáv, egyetlen csúszó `--pill-bg` pirula
- * 1 px `--pill-edge` kerettel. A fülek egyforma szélesek (rács, `1fr`), ezért a pirula csak `transform`-mal csúszik
- * (R2), a fül sorszáma szerint (`--tab-i`), `--dur-pill` idő alatt. A kijelölés nem csak szín: 600-as súly + keretes pirula.
- * Fémen az 1.x fém fülgombok maradnak (a végleges fém-kinézet a 4. lépésben dől el), a pirula ott rejtett.
+ * Pirula-fülsor (DESIGN.md 2.0, 2. pont és 7. táblázat; V3 1d): `--tabs-bg` sáv, egyetlen csúszó `--pill-bg` pirula
+ * 1 px `--pill-edge` kerettel. A fülek tartalomhoz igazodó szélességűek; a pirula a kijelölt fül tényleges pozícióját
+ * és szélességét követi (`--pill-x`, `--pill-w`, `transform` + `width`, `--dur-pill`). A kijelölés nem csak szín:
+ * 600-as súly + keretes pirula. Fémen az 1.x fém fülgombok maradnak, a pirula ott rejtett.
  */
 export interface PillTabItem {
   id: string;
@@ -22,6 +22,8 @@ export interface PillTabsProps {
   idPrefix?: string;
   /** a vezérelt panel azonosítója: `${panelPrefix}-${id}` */
   panelPrefix?: string;
+  /** külső elrendezésváltozás (pl. felső sáv fokozatváltása), amelyre a pirula azonnal újramér */
+  layoutKey?: string | number;
   className?: string;
   tabClassName?: string;
 }
@@ -33,13 +35,54 @@ export function PillTabs({
   ariaLabel,
   idPrefix = "tab",
   panelPrefix = "panel",
+  layoutKey,
   className,
   tabClassName,
 }: PillTabsProps) {
+  const navRef = useRef<HTMLElement | null>(null);
   const activeIndex = items.findIndex((it) => it.id === activeId);
   const style = { "--tab-n": items.length, "--tab-i": Math.max(0, activeIndex) } as CSSProperties;
+
+  const measurePill = useCallback(() => {
+    const nav = navRef.current;
+    if (!nav || activeIndex < 0) return;
+    const activeBtn = nav.querySelectorAll<HTMLElement>('[role="tab"]')[activeIndex];
+    if (!activeBtn) return;
+    const navRect = nav.getBoundingClientRect();
+    const btnRect = activeBtn.getBoundingClientRect();
+    if (navRect.width <= 0 || btnRect.width <= 0) return;
+    const x = btnRect.left - navRect.left - nav.clientLeft;
+    nav.style.setProperty("--pill-x", `${x.toFixed(1)}px`);
+    nav.style.setProperty("--pill-w", `${btnRect.width.toFixed(1)}px`);
+    nav.setAttribute("data-pill-measured", "true");
+  }, [activeIndex]);
+
+  useLayoutEffect(() => {
+    measurePill();
+  }, [measurePill, items, layoutKey]);
+
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    if (!nav || typeof ResizeObserver === "undefined") return;
+    let rafId = 0;
+    const schedule = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        measurePill();
+      });
+    };
+    const ro = new ResizeObserver(schedule);
+    ro.observe(nav);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [measurePill]);
+
   return (
     <nav
+      ref={navRef}
       className={["aq-tabs", className ?? ""].filter(Boolean).join(" ")}
       aria-label={ariaLabel}
       role="tablist"

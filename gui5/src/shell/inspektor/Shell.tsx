@@ -1,9 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PanelRight, X } from "lucide-react";
 import { PillTabs } from "@/components/ui/PillTabs";
 import { translate } from "@/i18n";
 import type { ShellProps } from "@/shell/types";
 import { useAppStore, type WorkspaceId } from "@/store/appStore";
+import { useSystemStore } from "@/store/systemStore";
+import {
+  normalizeTierWidths,
+  pickTopbarTier,
+  useTopbarStore,
+  type TopbarTier,
+  type TopbarTierWidths,
+} from "@/store/topbarStore";
 import { hasLinuxWindowBridge, isWebKitGtk } from "@/utils/hostEnv";
 import { runStaggerEnter } from "@/utils/staggerEnter";
 import { InspectorDockMenu } from "./InspectorDock";
@@ -43,7 +51,19 @@ export function InspektorShell({
   inspectorResizeHeightLabel,
 }: ShellProps) {
   const lang = useAppStore((s) => s.lang);
+  const connectionPhase = useAppStore((s) => s.connectionPhase);
+  const engineVersion = useAppStore((s) => s.engineVersion);
+  const sampleRate = useAppStore((s) => s.sampleRate);
+  const outputRate = useAppStore((s) => s.outputRate);
+  const activeTargetId = useAppStore((s) => s.activeTargetId);
+  const targetsCount = useAppStore((s) => s.targets.length);
+  const lastStatusSr = useSystemStore((s) => s.lastStatus?.sr ?? null);
+  const lastStatusSource = useSystemStore((s) => s.lastStatus?.source ?? "");
+  const lastStatusProblem = useSystemStore((s) => s.lastStatus?.problem ?? "");
+  const lastStatusDspState = useSystemStore((s) => s.lastStatus?.dspState ?? "");
+
   const hasInspector = Boolean(slots.inspector);
+  const headerRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const asideRef = useRef<HTMLElement | null>(null);
   const dockTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -55,6 +75,143 @@ export function InspektorShell({
   const { isDrawer, lowHeight } = useInspectorDrawerState(bodyRef);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const liveSeq = useRef(0);
+
+  // V3 1d: a felső sáv alkalmazkodási fokozata (0..4) a fokozatonként mért max-content szélességek + hiszterézis alapján
+  const [topbarTier, setTopbarTier] = useState<TopbarTier>(0);
+  const tierRef = useRef<TopbarTier>(0);
+  const tierWidthsRef = useRef<TopbarTierWidths | null>(null);
+
+  const applyTopbarTier = useCallback((next: TopbarTier) => {
+    const header = headerRef.current;
+    if (header) header.setAttribute("data-topbar-tier", String(next));
+    if (next === tierRef.current) return;
+    tierRef.current = next;
+    setTopbarTier(next);
+    useTopbarStore.getState().setTier(next);
+  }, []);
+
+  const measureTopbarTiers = useCallback(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const brand = header.querySelector<HTMLElement>(".e2-brand");
+    const nav = header.querySelector<HTMLElement>(".e2-nav");
+    const right = header.querySelector<HTMLElement>(".e2-topright");
+    if (!brand || !nav || !right) return;
+
+    const avail = header.getBoundingClientRect().width;
+    if (avail <= 0) return;
+
+    const prevAttr = header.getAttribute("data-topbar-tier") ?? "0";
+    header.setAttribute("data-topbar-measure", "true");
+    const raw: [number, number, number, number, number] = [0, 0, 0, 0, 0];
+    for (let t = 0; t <= 4; t++) {
+      header.setAttribute("data-topbar-tier", String(t));
+      const cs = getComputedStyle(header);
+      const gap = Number.parseFloat(cs.columnGap || cs.gap || "0") || 0;
+      const pad = (Number.parseFloat(cs.paddingLeft || "0") || 0) + (Number.parseFloat(cs.paddingRight || "0") || 0);
+      const bw = brand.getBoundingClientRect().width;
+      const nw = Math.max(nav.getBoundingClientRect().width, nav.scrollWidth);
+      const rw = right.getBoundingClientRect().width;
+      raw[t] = Math.ceil(bw + nw + rw + 2 * gap + pad);
+    }
+    header.removeAttribute("data-topbar-measure");
+
+    if (raw[0] <= 0) {
+      header.setAttribute("data-topbar-tier", prevAttr);
+      return;
+    }
+
+    const normalized = normalizeTierWidths(raw);
+    tierWidthsRef.current = normalized;
+    const next = pickTopbarTier(avail, normalized, tierRef.current);
+    applyTopbarTier(next);
+  }, [applyTopbarTier]);
+
+  useLayoutEffect(() => {
+    measureTopbarTiers();
+  }, [
+    measureTopbarTiers,
+    lang,
+    navItems,
+    hasInspector,
+    isDrawer,
+    inspectorToggleLabel,
+    connectionPhase,
+    engineVersion,
+    sampleRate,
+    outputRate,
+    activeTargetId,
+    targetsCount,
+    lastStatusSr,
+    lastStatusSource,
+    lastStatusProblem,
+    lastStatusDspState,
+  ]);
+
+  useEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+
+    // Csak a tiszta szélességből + előre mért max-content táblából döntünk; a DOM/állapot frissítése rAF-ben fut,
+    // így a ResizeObserver körben semmilyen méretváltozás nem történik (0 „ResizeObserver loop” hiba)
+    let ro: ResizeObserver | null = null;
+    let roRafId = 0;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        const width = entry?.borderBoxSize?.[0]?.inlineSize ?? header.getBoundingClientRect().width;
+        const widths = tierWidthsRef.current;
+        if (!widths || width <= 0) return;
+        const next = pickTopbarTier(width, widths, tierRef.current);
+        if (next !== tierRef.current) {
+          if (roRafId) cancelAnimationFrame(roRafId);
+          roRafId = requestAnimationFrame(() => {
+            roRafId = 0;
+            const curWidths = tierWidthsRef.current;
+            if (!curWidths) return;
+            const latestW = header.getBoundingClientRect().width;
+            if (latestW <= 0) return;
+            const latestNext = pickTopbarTier(latestW, curWidths, tierRef.current);
+            if (latestNext !== tierRef.current) {
+              applyTopbarTier(latestNext);
+            }
+          });
+        }
+      });
+      ro.observe(header);
+    }
+
+    // Ha a gyökér attribútumai (data-btn, data-theme, dir) vagy a 1460 px media query változik, újramérjük a max-content táblát
+    let mo: MutationObserver | null = null;
+    if (typeof MutationObserver !== "undefined") {
+      mo = new MutationObserver(() => {
+        requestAnimationFrame(() => measureTopbarTiers());
+      });
+      mo.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-btn", "data-theme", "dir", "data-gfx"],
+      });
+    }
+
+    const mq1460 = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 1460px)") : null;
+    const onMq = () => measureTopbarTiers();
+    mq1460?.addEventListener?.("change", onMq);
+
+    let cancelled = false;
+    if (typeof document !== "undefined" && "fonts" in document && document.fonts?.ready) {
+      document.fonts.ready.then(() => {
+        if (!cancelled) measureTopbarTiers();
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      if (roRafId) cancelAnimationFrame(roRafId);
+      ro?.disconnect();
+      mo?.disconnect();
+      mq1460?.removeEventListener?.("change", onMq);
+    };
+  }, [applyTopbarTier, measureTopbarTiers]);
 
   useEffect(() => {
     useInspectorDockStore.getState().setIsDrawer(isDrawer);
@@ -190,7 +347,7 @@ export function InspektorShell({
     >
       {/* R23: egyetlen álló atmoszféra-réteg a kártyák alatt; alacsony grafikánál rejtett */}
       <div className="e2-atmo" aria-hidden="true" data-testid="shell-atmosphere" />
-      <header className="e2-topbar">
+      <header ref={headerRef} className="e2-topbar" data-topbar-tier={topbarTier}>
         <div className="e2-brand">
           <span className="e2-brand-mark" aria-hidden="true">
             Aq
@@ -204,6 +361,7 @@ export function InspektorShell({
           activeId={activeView}
           onSelect={(id) => onSelectView(id as WorkspaceId)}
           ariaLabel={mainNavAriaLabel}
+          layoutKey={topbarTier}
           className="e2-nav"
           tabClassName="e2-tab"
         />

@@ -322,13 +322,12 @@
   border: 0;
 }
 
-/* Pirula-fülsor: --tabs-bg sáv, egyforma fülek, egyetlen csúszó pirula (csak transform, --dur-pill) */
+/* Pirula-fülsor (V3 1d): --tabs-bg sáv, tartalomhoz igazodó fülek, egyetlen csúszó pirula (transform + width) */
 .aq-tabs {
   position: relative;
-  display: inline-grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
+  display: inline-flex;
   align-items: center;
+  gap: 2px;
   height: var(--tab-h);
   padding: 3px;
   border-radius: var(--r-pill);
@@ -348,11 +347,22 @@
   box-shadow: var(--pill-shadow);
   pointer-events: none;
   transform: translateX(calc(var(--tab-i, 0) * 100%));
-  transition: transform var(--dur-pill) var(--ease-out);
+  transition:
+    transform var(--dur-pill) var(--ease-out),
+    width var(--dur-pill) var(--ease-out);
 }
 
 :root[dir="rtl"] .aq-pill {
   transform: translateX(calc(var(--tab-i, 0) * -100%));
+}
+
+.aq-tabs[data-pill-measured="true"] .aq-pill,
+:root[dir="rtl"] .aq-tabs[data-pill-measured="true"] .aq-pill {
+  inset-inline-start: auto;
+  left: 0;
+  right: auto;
+  width: var(--pill-w);
+  transform: translateX(var(--pill-x));
 }
 
 .aq-tab {
@@ -879,14 +889,10 @@
   padding-inline-start: 20px;
 }
 
-/* Keskenyebb ablakokban tömörebb fül-margó, hogy a fülek ne törjenek sorba és ne vágódjanak le */
+/* Keskenyebb ablakokban a fül-margót a shell.css data-topbar-tier fokozatai szabályozzák */
 @media (max-width: 1460px) {
   [data-btn="metal"] .e2-tab { padding-inline: 19px 8px; }
   [data-btn="metal"] .e2-tab[aria-selected="true"]::after { inset-inline-start: 7px; }
-}
-
-@media (max-width: 900px) {
-  [data-btn="metal"] .e2-tab { padding-inline: 18px 7px; }
 }
 
 [data-btn="metal"] .aq-seg { border-radius: calc(var(--r-metal) + 2px); gap: 3px; }
@@ -1076,8 +1082,7 @@ textarea.aq-text-input {
   transition: transform 60ms linear;
 }
 
-/* Mozgáscsökkentés (DESIGN.md 2.0, R4): olyan, mint az alacsony grafika; csak a fül-pirula csúszása és a toast
- * áttűnése marad (a --toast-rise ilyenkor 0, a tokens.css adja). */
+/* Mozgáscsökkentés (DESIGN.md 2.0, R4 + V3 1d): a fül-pirula azonnal ugrik, animáció nélkül */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0.01ms !important;
@@ -1085,7 +1090,7 @@ textarea.aq-text-input {
   }
 
   .aq-pill {
-    transition-duration: var(--dur-pill) !important;
+    transition: none !important;
   }
 
   .aq-toast {
@@ -1093,7 +1098,13 @@ textarea.aq-text-input {
   }
 }
 
-/* R22: alacsony grafikánál nincs belépő és témaváltó kör (a JS nem indítja); a fül-pirula és a toast marad */
-:root[data-gfx="low"] .e2-atmo {
+/* R22 + V3 1d: alacsony/könnyített grafikánál nincs atmoszféra és a pirula is azonnal ugrik */
+:root[data-gfx="low"] .e2-atmo,
+:root[data-gfx="lite"] .e2-atmo {
   display: none;
+}
+
+:root[data-gfx="low"] .aq-pill,
+:root[data-gfx="lite"] .aq-pill {
+  transition: none !important;
 }

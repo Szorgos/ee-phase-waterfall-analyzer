@@ -1248,20 +1248,23 @@
  * ALACSONY GRAFIKA (R22): árnyék helyett 1 px vonal, nincs atmoszféra; mozgásból csak a fül-pirula és a toast
  * áttűnése marad (a lépcsős belépő és a témaváltó kör a hostEnv.ts-ben is ki van kapcsolva).
  * ========================================================================== */
-:root[data-gfx="low"] {
+:root[data-gfx="low"],
+:root[data-gfx="lite"] {
   --shadow-card: 0 0 0 1px var(--card-edge);
   --pill-shadow: 0 0 0 1px var(--pill-edge);
   --ambient-op: 0;
   --toast-rise: 0px;
   --dur-enter: 0ms;
   --dur-theme: 0ms;
+  --dur-pill: 0ms;
 }
 
-/* R4: csökkentett mozgásnál ugyanaz a mozgás, mint alacsony grafikánál; a díszítés (árnyék, atmoszféra) marad */
+/* R4 + V3 1d: csökkentett mozgásnál a pirula is azonnal ugrik; a díszítés (árnyék, atmoszféra) marad */
 @media (prefers-reduced-motion: reduce) {
   :root {
     --toast-rise: 0px;
     --dur-enter: 0ms;
     --dur-theme: 0ms;
+    --dur-pill: 0ms;
   }
 }
