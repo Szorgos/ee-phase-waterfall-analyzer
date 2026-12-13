@@ -12,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <random>
 #include <sstream>
 #include <string>
@@ -21,6 +22,7 @@
 #include "audio_options.hpp"
 #include "error_report.hpp"
 #include "health_monitor.hpp"
+#include "io_start_guard.hpp"
 #include "mini_json.hpp"
 #include "watchdog.hpp"
 #include "ws_bridge.hpp"
@@ -1353,6 +1355,170 @@ static void testConcurrentStateRead() {
     fs::remove_all(dir, ec);
 }
 
+// ------------------------------------------------------------------------------------------------ [13]
+static void testIoStartGuard() {
+    std::printf("[13] Indítás-felügyelet (io_start_guard.hpp, hibajelentés #116): el nem induló IOProc\n");
+    using aq::iostart::Guard;
+    using aq::iostart::Verdict;
+    const int64_t s = 1000000000LL;
+
+    Guard g(3 * s, 1);
+    CHECK(g.check(0, 0) == Verdict::Idle && g.last() == Verdict::Idle, "felügyelt indítás nélkül: Idle");
+
+    // A #116 esete: a számláló nem nő. Türelmi időn belül vár, utána egy újraépítés, majd feladás.
+    g.arm(10, 0);
+    CHECK(g.check(10, 1 * s) == Verdict::Wait && g.armed(), "1 s után, hívás nélkül: még vár");
+    CHECK(g.check(10, 3 * s + 1) == Verdict::Retry && !g.armed() && g.retries() == 1,
+          "a türelmi idő után, hívás nélkül: újraépítés (1. újrapróba)");
+    g.arm(10, 4 * s);
+    CHECK(g.check(10, 7 * s + 1) == Verdict::GiveUp && !g.armed(), "az újraépítés után sem fut: feladás");
+    g.disarm();
+    CHECK(g.last() == Verdict::GiveUp, "a feladás a következő indításig megmarad (állapotfájl: failed)");
+    CHECK(std::string(aq::iostart::stateName(g.last())) == "failed", "a feladás neve: failed");
+
+    // A felhasználó vagy a rendszer kérte újraépítés (pl. kimenetváltás) újra kap próbát
+    g.resetRetries();
+    g.arm(10, 10 * s);
+    CHECK(g.check(10, 13 * s + 1) == Verdict::Retry, "új (nem a felügyelet kérte) indítás után ismét van újrapróba");
+
+    // Fut: már egy hívás elég, a türelmi időn belül is, és az újrapróbák száma nullázódik
+    g.arm(10, 14 * s);
+    CHECK(g.check(11, 14 * s + s / 2) == Verdict::Running && !g.armed() && g.retries() == 0,
+          "az újrapróba után fut: Running, az újrapróbák száma 0");
+    CHECK(g.check(500, 20 * s) == Verdict::Idle, "Running után nincs további döntés");
+    g.arm(500, 21 * s);
+    CHECK(g.check(500, 24 * s + 1) == Verdict::Retry, "egy későbbi, el nem induló felépítés újra kap egy próbát");
+
+    // A türelmi idő határa: pontosan a határon még vár
+    Guard h(3 * s, 0);
+    h.arm(0, 0);
+    CHECK(h.check(0, 3 * s - 1) == Verdict::Wait, "a határ előtt 1 ns-mal még vár");
+    CHECK(h.check(0, 3 * s) == Verdict::GiveUp, "0 újrapróbával a határon azonnal feladja");
+    h.arm(0, 0);
+    h.disarm();
+    CHECK(h.last() == Verdict::Idle && h.check(0, 10 * s) == Verdict::Idle, "disarm után nincs döntés (leállítás)");
+
+    // A diagnosztikai mezők: érvényes JSON-töredék, escape-eléssel
+    aq::iostart::OutputDiag d;
+    d.ioCalls = 0;
+    d.ioStart = Verdict::GiveUp;
+    d.tcc = "unknown";
+    d.tapOwnExcluded = 1;
+    d.hogPid = -1;
+    d.runningSomewhere = 1;
+    d.aggRunning = 0;
+    d.osVersion = "Version 15.1 (Build 24B83)";
+    d.defaultOutput = "Mac mini \"Lautsprecher\"\\x";
+    d.engineOutput = "ADI-2 Pro\n(1)";
+    d.playerOutput = "system_default";
+    const std::string doc = "{\"path\":\"x\"" + aq::iostart::toJsonFields(d) + "}";
+    json::Value v;
+    const bool ok = json::parse(doc, v);
+    CHECK(ok, "a mezőkkel kiegészített objektum érvényes JSON");
+    if (ok) {
+        auto num = [&](const char* k) { const json::Value* x = v.get(k); return x && x->type == json::Value::Type::Number ? x->num : -99.0; };
+        auto str = [&](const char* k) { const json::Value* x = v.get(k); return x && x->type == json::Value::Type::String ? x->str : std::string("?"); };
+        CHECK(num("io_calls") == 0 && str("io_start") == "failed", "io_calls = 0, io_start = failed");
+        CHECK(str("tcc") == "unknown" && num("tap_own_excluded") == 1 && num("out_hog_pid") == -1,
+              "tcc, tap_own_excluded, out_hog_pid");
+        CHECK(num("out_running_somewhere") == 1 && num("agg_running") == 0, "out_running_somewhere, agg_running");
+        CHECK(str("os") == "Version 15.1 (Build 24B83)" && str("player_output") == "system_default", "os, player_output");
+        CHECK(str("default_output") == "Mac mini \"Lautsprecher\"\\x", "az idézőjel és a fordított perjel sértetlen");
+        CHECK(str("engine_output") == "ADI-2 Pro (1)", "a vezérlőkarakter szóközzé válik");
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ [14]
+static bool waitFor(double maxSec, const std::function<bool()>& cond) {
+    const auto t0 = std::chrono::steady_clock::now();
+    while (secondsSince(t0) < maxSec) {
+        if (cond()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return cond();
+}
+
+static void testStallEndKinds() {
+    std::printf("[14] Őrszem: a leállás nem „ismét jelez” (hibajelentés #116), a valódi helyreállás igen\n");
+    using aq::wd::Event;
+    const int64_t s = 1000000000LL;
+
+    // A döntés injektált idővel (a Watchdog szintjén)
+    {
+        aq::wd::Registry reg;
+        std::atomic<bool> expect{ true };
+        aq::wd::Heartbeat hb("t-out", &expect, &reg);
+        aq::wd::Watchdog wd(reg, 5.0);
+        hb.beatAt(100 * s, "t-out: felépítés");
+        std::vector<Event> e1 = wd.check(106 * s);
+        CHECK(e1.size() == 1 && !e1[0].recovered && e1[0].label == "t-out: felépítés", "6 s jelzés nélkül: beragadás");
+        expect = false;   // a kimenet leáll (teardown), a szívverés nem jött meg
+        std::vector<Event> e2 = wd.check(107 * s);
+        CHECK(e2.size() == 1 && e2[0].recovered && e2[0].stopped, "a leállás „stopped” fajtájú lezárás, nem szívverés");
+        CHECK(e2.size() == 1 && e2[0].seconds > 6.9 && e2[0].seconds < 7.1, "a kiesés hossza 7 s (%.2f)",
+              e2.empty() ? -1.0 : e2[0].seconds);
+        CHECK(wd.check(120 * s).empty(), "nem várt szálnál nincs újabb esemény");
+
+        expect = true;
+        hb.beatAt(130 * s, "t-out: felépítés");
+        CHECK(wd.check(136 * s).size() == 1, "új epizód: ismét beragadás");
+        hb.beatAt(137 * s, "t-out: IOProc");
+        std::vector<Event> e3 = wd.check(137 * s + s / 10);
+        CHECK(e3.size() == 1 && e3[0].recovered && !e3[0].stopped && e3[0].label == "t-out: IOProc",
+              "valódi szívverés: helyreállás (nem stopped), a címkével");
+    }
+
+    // A naplósor és az állapotfájl (a Monitor szintjén, valódi idővel)
+    const fs::path dir = makeTempDir("endkinds");
+    const fs::path log = dir / "engine.log";
+    aq::wd::Registry reg;
+    aq::health::Config c;
+    c.dir = dir.string();
+    c.logPath = log.string();
+    c.version = "0.0.0-test";
+    c.platform = "test";
+    c.package = "test";
+    c.thresholdSec = 0.5;
+    c.writeIntervalMs = 100;
+    c.checkIntervalMs = 20;
+    c.registry = &reg;
+    aq::health::Monitor mon;
+    CHECK(mon.start(c), "az őrszem elindul (küszöb 0,5 s)");
+    std::atomic<bool> expStop{ true }, expBeat{ true };
+    aq::wd::Heartbeat hbStop("t-stop2", &expStop, &reg);
+    aq::wd::Heartbeat hbBeat("t-beat2", &expBeat, &reg);
+    hbStop.beat("t-stop2: felépítés (még nem futott)");
+    hbBeat.beat("t-beat2: felépítés (még nem futott)");
+    CHECK(waitFor(5.0, [&] { return stateHasStall(dir, "t-stop2") && stateHasStall(dir, "t-beat2"); }),
+          "mindkét szál beragadása az állapotfájlban");
+    expStop = false;   // leáll
+    hbBeat.beat("t-beat2: IOProc");   // valóban újra jelez
+    CHECK(waitFor(5.0, [&] {
+              const std::string t = readFile(log);
+              return contains(t, "\"t-stop2\" szál") && contains(t, "leállt (már nem várunk rá)") &&
+                     contains(t, "\"t-beat2\" szál ismét jelez");
+          }),
+          "a naplóban: a leállt szál „leállt”, a jelző szál „ismét jelez”");
+    const std::string logText = readFile(log);
+    CHECK(!contains(logText, "\"t-stop2\" szál ismét jelez"), "a leállt szál nem „ismét jelez”");
+    CHECK(contains(logText, "ismét jelez") && contains(logText, "t-beat2: IOProc"), "a helyreállás sorában az utolsó címke");
+    auto endedOf = [&](const char* thread) {
+        std::vector<json::Value> st;
+        if (!readStalls(dir, st)) return std::string("?");
+        for (const auto& x : st) {
+            const json::Value* t = x.get("thread");
+            const json::Value* e = x.get("ended");
+            if (t && t->str == thread) return e && e->type == json::Value::Type::String ? e->str : std::string("-");
+        }
+        return std::string("nincs");
+    };
+    CHECK(waitFor(3.0, [&] { return endedOf("t-stop2") == "stopped" && endedOf("t-beat2") == "beat"; }),
+          "az állapotfájlban: ended = stopped (%s) és beat (%s)", endedOf("t-stop2").c_str(), endedOf("t-beat2").c_str());
+    mon.stopClean();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 int main(int argc, char** argv) {
     if (argc >= 5 && std::strcmp(argv[1], "--child") == 0) return runChild(argv[2], argv[3], argv[4]);
     uint32_t seed = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -1370,6 +1536,8 @@ int main(int argc, char** argv) {
     testShutdownSessionAndStateRecovery();
     testProcessSuspendProtection();
     testConcurrentStateRead();
+    testIoStartGuard();
+    testStallEndKinds();
     std::printf("\n%s (%d hiba)\n", g_fail == 0 ? "MINDEN TESZT SIKERES" : "SIKERTELEN", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

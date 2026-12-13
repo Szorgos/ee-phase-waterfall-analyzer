@@ -474,6 +474,7 @@ private:
         long long atUnix = 0;
         double seconds = 0.0;
         bool ongoing = true;
+        bool stopped = false;   // a kiesés úgy ért véget, hogy a szálat már nem várjuk (nem szívveréssel)
     };
 
     int64_t nowNs() const { return cfg_.clockFn ? cfg_.clockFn() : aq::wd::nowNs(); }
@@ -527,7 +528,7 @@ private:
                     } else {
                         powerSuspendedTicks_ = 0;
                         for (const aq::wd::Event& e : wd_->check(now)) {
-                            char buf[160];
+                            char buf[256];
                             if (!e.recovered) {
                                 Stall s;
                                 s.thread = e.thread;
@@ -541,9 +542,19 @@ private:
                                               e.thread.c_str(), e.seconds, e.label.c_str());
                             } else {
                                 for (auto it = stalls_.rbegin(); it != stalls_.rend(); ++it)
-                                    if (it->ongoing && it->thread == e.thread) { it->ongoing = false; it->seconds = e.seconds; break; }
-                                std::snprintf(buf, sizeof(buf), "[Őrszem] A(z) \"%s\" szál ismét jelez (%.1f s kiesés után).\n",
-                                              e.thread.c_str(), e.seconds);
+                                    if (it->ongoing && it->thread == e.thread) {
+                                        it->ongoing = false;
+                                        it->seconds = e.seconds;
+                                        it->stopped = e.stopped;
+                                        break;
+                                    }
+                                if (e.stopped)   // nem szívverés: a szálat már nem várjuk (leállt vagy újraépül)
+                                    std::snprintf(buf, sizeof(buf),
+                                                  "[Őrszem] A(z) \"%s\" szál %.1f s jelzés nélkül leállt (már nem várunk rá).\n",
+                                                  e.thread.c_str(), e.seconds);
+                                else
+                                    std::snprintf(buf, sizeof(buf), "[Őrszem] A(z) \"%s\" szál ismét jelez (%.1f s kiesés után; %s).\n",
+                                                  e.thread.c_str(), e.seconds, e.label.c_str());
                             }
                             log(buf);
                             dirty_ = true;
@@ -581,8 +592,10 @@ private:
         for (size_t i = 0; i < stalls_.size(); ++i) {
             const Stall& s = stalls_[i];
             const double secs = s.ongoing ? static_cast<double>(now - s.sinceNs) / 1e9 : s.seconds;
-            std::snprintf(num, sizeof(num), "\",\"seconds\":%.1f,\"at_unix\":%lld,\"ongoing\":%s}", secs, s.atUnix,
-                          s.ongoing ? "true" : "false");
+            // ended: hogyan ért véget a kiesés ("beat": a szál ismét jelzett; "stopped": a szálat már nem várjuk)
+            std::snprintf(num, sizeof(num), "\",\"seconds\":%.1f,\"at_unix\":%lld,\"ongoing\":%s%s}", secs, s.atUnix,
+                          s.ongoing ? "true" : "false",
+                          s.ongoing ? "" : (s.stopped ? ",\"ended\":\"stopped\"" : ",\"ended\":\"beat\""));
             j += std::string(i ? "," : "") + "{\"thread\":\"" + esc(s.thread) + "\",\"label\":\"" + esc(s.label) + num;
         }
         j += "]";

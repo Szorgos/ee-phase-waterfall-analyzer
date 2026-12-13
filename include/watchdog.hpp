@@ -120,6 +120,9 @@ struct Event {
     std::string label;
     double seconds = 0.0;   // ennyi ideje nem jelzett (helyreállásnál: a kiesés hossza)
     bool recovered = false;
+    // A kiesés nem szívveréssel ért véget, hanem mert a szálat már nem várjuk (az „expect” jelző hamis lett: a
+    // kimenet leállt vagy újraépül). Ez nem „ismét jelez” (hibajelentés #116: a leállítás helyreállásnak látszott).
+    bool stopped = false;
 };
 
 class Watchdog {
@@ -160,7 +163,8 @@ public:
                 out.push_back(Event{ copyName(s), copyLabel(s), static_cast<double>(age) / 1e9, false });
             } else if (t.reported && (age <= thresholdNs_ || !expected)) {
                 t.reported = false;
-                out.push_back(Event{ copyName(s), copyLabel(s), static_cast<double>(now - t.since) / 1e9, true });
+                out.push_back(Event{ copyName(s), copyLabel(s), static_cast<double>(now - t.since) / 1e9, true,
+                                     age > thresholdNs_ });
             }
         }
         return out;

@@ -181,7 +181,9 @@ struct Core {
                       engine.processing() ? "true" : "false", static_cast<int>(engine.problem()),
                       static_cast<unsigned>(engine.overruns()), static_cast<unsigned long long>(filePlayer.underruns()),
                       filePlayer.isUpsampleActive() ? "true" : "false");
-        health.setSection("engine", std::string(buf) + audioopt::toJson(o) + "}");
+        // A kimenet diagnosztikája (io_calls, io_start, tcc, out_hog_pid…, hibajelentés #116): pillanatkép, nem a
+        // WebSocket-protokoll része
+        health.setSection("engine", std::string(buf) + audioopt::toJson(o) + engine.outputDiagJson(playerExclusive()) + "}");
     }
 
     /** A kért részek élesítése (indításkor „always” módban, vagy a felület kérésére). */
