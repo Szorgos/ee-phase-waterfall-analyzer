@@ -9,8 +9,12 @@
  *  [3] Fizikai cél visszacsatolás-védelme: üres, aqulify_sink, auto_null, dummy elutasítva; valódi DAC elfogadva.
  *  [4] RateInvariantGuard állapotgép: #52 capture-eltérés, #51 hardveres 48 kHz-en ragadó DAC (sof-hda-dsp),
  *      ping-pong blokkolás, majd feloldás kimenetváltáskor (dac_a -> dac_b) és rateMode-váltáskor (system -> follow).
+ *  [#118] A forrás szünetel: a kiürülő híd nem tartós akadás (nincs visszalépés), a folytatás előtöltéssel indul,
+ *      a tartós akadás miatti tiltás a forrás munkamenetének végén feloldódik.
  */
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <unordered_map>
@@ -371,6 +375,136 @@ int main() {
               "tartós híd-alulcsordulás (1,6 s, >250 ms) -> FallbackBridgeStarvation");
         CHECK(std::string(verdictReasonCode(vStarv)) == "rate_mismatch",
               "tartós híd-alulcsordulás okkódja rate_mismatch");
+    }
+
+    std::printf("[#118] A forrás szünetel: a kiürülő híd nem tartós akadás; folytatás előtöltéssel, tiltás feloldása\n");
+    {
+        // Valódi LiveUpsampleBridge + valódi RateInvariantGuard, 10 ms-os lépésekkel és 200 ms-os őrző-ütemmel,
+        // ugyanúgy, ahogy az AetherSinkNode::evaluateLiveUpsGuard() hívja őket (inputIdle -> reprime -> evaluate).
+        struct Result {
+            GuardVerdict worst = GuardVerdict::Ok;
+            uint64_t undAtResume = 0;
+            uint64_t undEnd = 0;
+            size_t minFillAfterResume = SIZE_MAX;
+            size_t target = 0;
+        };
+        auto runPause = [&](int pauseMs, bool withFix) {
+            audioopt::AudioOptions o;
+            o.upsampleEngine = 0;
+            o.upsampleHeadroomDb = 0.0f;
+            livebridge::LiveUpsampleBridge br;
+            br.configure(48000, 96000, o, nullptr, /*enableDriftControl=*/false);
+            RateInvariantGuard g;
+            const int64_t t0 = 1000;
+            g.resetSession(t0, 48000, 96000);
+            std::vector<float> inBlk(480 * 2), outBlk(960 * 2);
+            uint64_t idx = 0;
+            int64_t lastInputMs = 0;
+            Result r;
+            r.target = br.targetFillFrames();
+            const int playMs = 3000, resumeMs = 3000;
+            bool resumed = false;
+            for (int64_t t = 0; t < playMs + pauseMs + resumeMs; t += 10) {
+                const int64_t now = t0 + t;
+                const bool paused = t >= playMs && t < playMs + pauseMs;
+                if (!paused) {
+                    for (size_t i = 0; i < 480; ++i) {
+                        const float v = 0.25f * std::sin(2.0f * static_cast<float>(kPi) * 1000.0f *
+                                                         static_cast<float>(idx++) / 48000.0f);
+                        inBlk[2 * i] = v;
+                        inBlk[2 * i + 1] = v;
+                    }
+                    br.pushInput(inBlk.data(), 480);
+                    lastInputMs = now;
+                    while (br.stepOnce()) {}
+                }
+                br.pullOutput(outBlk.data(), 960);
+                if (!paused && t >= playMs && !resumed) {
+                    resumed = true;
+                    r.undAtResume = br.status().underruns;
+                }
+                if (resumed && br.status().prefilled)
+                    r.minFillAfterResume = std::min(r.minFillAfterResume, br.outAvailableFrames());
+                if (t % pw_live_ups::kGuardCheckIntervalMs == 0) {
+                    const bool idle = withFix && g.inputIdle(now, lastInputMs);
+                    if (idle && br.outAvailableFrames() == 0) br.reprime();
+                    const auto st = br.status();
+                    const GuardVerdict v = g.evaluate(now, 48000, 96000, 96000, true, true, 48000,
+                                                      st.underruns + st.overruns, idle);
+                    if (v != GuardVerdict::Ok && r.worst == GuardVerdict::Ok) r.worst = v;
+                }
+            }
+            r.undEnd = br.status().underruns;
+            return r;
+        };
+
+        const Result bug = runPause(5000, /*withFix=*/false);
+        CHECK(bug.worst == GuardVerdict::FallbackBridgeStarvation,
+              "javítás nélkül az 5 s-os szünet FallbackBridgeStarvation-t ad (a #118 hibája, a teszt érzékeny rá)");
+
+        const Result fix = runPause(5000, /*withFix=*/true);
+        CHECK(fix.worst == GuardVerdict::Ok, "5 s-os szünet: az őrző végig Ok (nincs visszalépés)");
+        CHECK(fix.undEnd == fix.undAtResume,
+              "5 s-os szünet után a folytatás 0 alulcsordulással szól (%llu keret)",
+              static_cast<unsigned long long>(fix.undEnd - fix.undAtResume));
+        CHECK(fix.minFillAfterResume != SIZE_MAX && fix.minFillAfterResume >= fix.target / 2,
+              "folytatás után újra a célpufferrel szól (legkisebb kitöltés %zu, cél %zu)",
+              fix.minFillAfterResume, fix.target);
+
+        const Result shortBug = runPause(1000, /*withFix=*/false);
+        const Result shortFix = runPause(1000, /*withFix=*/true);
+        CHECK(shortBug.minFillAfterResume < shortBug.target / 4,
+              "javítás nélkül 1 s-os szünet után szinte üres pufferrel megy tovább (legkisebb kitöltés %zu, cél %zu)",
+              shortBug.minFillAfterResume, shortBug.target);
+        CHECK(shortFix.worst == GuardVerdict::Ok && shortFix.undEnd == shortFix.undAtResume &&
+                  shortFix.minFillAfterResume >= shortFix.target / 2,
+              "1 s-os szünet: Ok, folytatás 0 alulcsordulással, a célpufferrel (legkisebb kitöltés %zu)",
+              shortFix.minFillAfterResume);
+
+        // Futó forrásnál (bemenet 10 ms-onként) a szünet-felismerés nem jelez
+        RateInvariantGuard gIdle;
+        gIdle.resetSession(1000, 48000, 96000);
+        CHECK(!gIdle.inputIdle(1200, 0), "a munkamenet elején (200 ms, bemenet még nincs) még nem szünet");
+        CHECK(gIdle.inputIdle(1300, 0), "a munkamenet eleje óta 300 ms bemenet nélkül: szünet");
+        CHECK(!gIdle.inputIdle(5000, 4830), "170 ms-os capture-kvantum (8192 keret @ 48 kHz) nem szünet");
+        CHECK(gIdle.inputIdle(5000, 4700), "300 ms bemenet nélkül: szünet");
+        RateInvariantGuard gOff;
+        CHECK(!gOff.inputIdle(5000, 0), "inaktív őrzőnél nincs szünet");
+
+        // Tartós akadás bemenet MELLETT továbbra is visszalép (a valódi túlterhelés-védelem megmaradt)
+        RateInvariantGuard gLoad;
+        gLoad.resetSession(1000, 48000, 96000);
+        gLoad.evaluate(3000, 48000, 96000, 96000, true, true, 48000, 0, false);
+        gLoad.evaluate(3200, 48000, 96000, 96000, true, true, 48000, 6000, false);
+        gLoad.evaluate(4000, 48000, 96000, 96000, true, true, 48000, 18000, false);
+        CHECK(gLoad.evaluate(4800, 48000, 96000, 96000, true, true, 48000, 40000, false) ==
+                  GuardVerdict::FallbackBridgeStarvation,
+              "bemenet mellett tartós alulcsordulás -> továbbra is FallbackBridgeStarvation");
+        RateInvariantGuard gIdleXrun;
+        gIdleXrun.resetSession(1000, 48000, 96000);
+        gIdleXrun.evaluate(3000, 48000, 96000, 96000, true, true, 48000, 0, true);
+        gIdleXrun.evaluate(3200, 48000, 96000, 96000, true, true, 48000, 6000, true);
+        gIdleXrun.evaluate(4000, 48000, 96000, 96000, true, true, 48000, 18000, true);
+        CHECK(gIdleXrun.evaluate(4800, 48000, 96000, 96000, true, true, 48000, 40000, true) == GuardVerdict::Ok,
+              "ugyanez bemeneti szünetben -> Ok");
+
+        // A tartós akadás miatti tiltás a forrás munkamenetének végén feloldódik, a DAC-korlát miatti nem
+        const FallbackKey k{ "dac_a", 44100, 88200, 1 };
+        RateInvariantGuard gBlk;
+        gBlk.blockKey(k, "rate_mismatch", GuardVerdict::FallbackBridgeStarvation);
+        gBlk.resetSession(2000, 48000, 96000);   // közben más rátapár futott (a lastVerdict ilyenkor Ok lesz)
+        gBlk.stopSession();
+        CHECK(gBlk.isBlocked(k), "a tartós akadás miatti tiltás a forrás végéig megmarad");
+        CHECK(gBlk.onSourceSessionEnded() && !gBlk.isBlocked(k) && gBlk.lastReason().empty(),
+              "a forrás munkamenetének végén a tartós akadás miatti tiltás feloldódik (újrapróbálható)");
+        RateInvariantGuard gDac;
+        gDac.blockKey(k, "dac_unsupported", GuardVerdict::FallbackDacRateMismatch);
+        CHECK(!gDac.onSourceSessionEnded() && gDac.isBlocked(k),
+              "a DAC-korlát miatti tiltás a forrás végén is megmarad (nincs ping-pong)");
+        RateInvariantGuard gCapB;
+        gCapB.blockKey(k, "rate_mismatch", GuardVerdict::FallbackCaptureMismatch);
+        CHECK(!gCapB.onSourceSessionEnded() && gCapB.isBlocked(k),
+              "a capture ráta-eltérés miatti tiltás a forrás végén is megmarad");
     }
 
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN PW LIVE UPSAMPLE TESZT SIKERES", g_fail);

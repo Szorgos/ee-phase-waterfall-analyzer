@@ -14,6 +14,7 @@
  *    visszalép közvetlen módba és blokkolja az ismételt hibás próbálkozást (ping-pong védelem), amíg a
  *    kimeneti eszköz, a mintavételi mód vagy a kért rátapár nem változik.
  */
+#include <algorithm>
 #include <cstdint>
 #include <string>
 
@@ -25,6 +26,9 @@ inline constexpr int kGuardCheckIntervalMs = 200;
 inline constexpr int kSettleGraceMs = 1500;       // indulás utáni türelmi ablak a driver-órajel beállásáig
 inline constexpr int kMismatchConfirmMs = 350;    // stream formátum-eltérés megerősítése (callback-sorrend ellen)
 inline constexpr int kBridgeStarvationWindowMs = 1500; // tartós híd-alul-/túlcsordulás megerősítési ablaka
+// Bemeneti szünet (#118): ennyi ideig nem érkezett bemenet a capture streamen (pl. a forrás szünetel, „corked”).
+// Hosszabb a leghosszabb szokásos capture-kvantumnál (8192 keret 48 kHz-en = 171 ms), így futó forrásnál nem jelez.
+inline constexpr int kInputGapMs = 300;
 
 /**
  * Egy PipeWire hangfolyam node.latency nevezőjének meghatározása: szétválasztott módban a capture és a playback
@@ -184,6 +188,7 @@ public:
     void blockKey(const FallbackKey& key, const std::string& reason, GuardVerdict verdict) {
         blockedKey_ = key;
         hasBlocked_ = key.valid();
+        blockedVerdict_ = verdict;
         lastReason_ = reason;
         lastVerdict_ = verdict;
     }
@@ -195,6 +200,7 @@ public:
     void clearBlocked() {
         hasBlocked_ = false;
         blockedKey_ = FallbackKey{};
+        blockedVerdict_ = GuardVerdict::Ok;
         lastReason_.clear();
         lastVerdict_ = GuardVerdict::Ok;
     }
@@ -207,6 +213,28 @@ public:
     /** Mintavételi mód váltáskor (pl. system -> follow) törli az előző módhoz tartozó tiltást. */
     void onRateModeChanged(int newRateMode) {
         if (hasBlocked_ && blockedKey_.rateMode != newRateMode) clearBlocked();
+    }
+
+    /**
+     * A külső forrás munkamenete véget ért (nincs forrás, a felmintavételezés kikapcsolását kérték). A tartós
+     * alul-/túlcsordulás miatti tiltás (#118) a következő forrásnál újrapróbálható, mert annak oka (pl. egy átmeneti
+     * akadás) nem a kimeneti eszköz tulajdonsága. A ráta-eltérés és a DAC-korlát miatti tiltás marad (az az eszközé).
+     * Visszaadja, hogy feloldott-e tiltást.
+     */
+    bool onSourceSessionEnded() {
+        if (!hasBlocked_ || blockedVerdict_ != GuardVerdict::FallbackBridgeStarvation) return false;
+        clearBlocked();
+        return true;
+    }
+
+    /**
+     * Bemeneti szünet: a munkamenet kezdete (vagy az utolsó bemenet) óta legalább kInputGapMs ideje nem jött bemenet.
+     * lastInputMs: a capture stream utolsó, a hídba tolt bemenetének ideje (0: még nem jött).
+     */
+    bool inputIdle(int64_t nowMs, int64_t lastInputMs) const {
+        if (!active_) return false;
+        const int64_t ref = std::max(lastInputMs, startedMs_);
+        return nowMs - ref >= kInputGapMs;
     }
 
     bool isBlocked(const FallbackKey& key) const {
@@ -227,6 +255,7 @@ public:
      * - playbackStreaming: PW_STREAM_STATE_STREAMING állapotban van-e a playback stream
      * - captureDriverClockRate: a capture stream (Dummy-Driver) pw_stream_get_time_n órajele (0: még nem érkezett)
      * - bridgeXrunFrames: a híd kumulált underrun + overrun keretszáma (tartós akadozás felismeréséhez)
+     * - inputIdle: bemeneti szünet (inputIdle()); ilyenkor a kiürülő híd nem túlterhelés, a sorozat nem számít (#118)
      */
     GuardVerdict evaluate(int64_t nowMs,
                           uint32_t captureRate,
@@ -235,7 +264,8 @@ public:
                           bool playbackStreaming,
                           bool hasDummyDriver = true,
                           uint32_t captureDriverClockRate = 0,
-                          uint64_t bridgeXrunFrames = 0) {
+                          uint64_t bridgeXrunFrames = 0,
+                          bool inputIdle = false) {
         if (!active_) return GuardVerdict::Ok;
         if (!hasDummyDriver) return GuardVerdict::FallbackMissingDummyDriver;
 
@@ -245,8 +275,9 @@ public:
 
         if (streamRatesOk && dacClockOk) {
             mismatchSinceMs_ = 0;
-            // Beállás után a híd tartós alul-/túlcsordulását is figyeljük (egyszeri kis hiba nem vált vissza)
-            if (playbackStreaming && nowMs - startedMs_ >= kSettleGraceMs) {
+            // Beállás után a híd tartós alul-/túlcsordulását is figyeljük (egyszeri kis hiba nem vált vissza).
+            // Bemeneti szünetben (a forrás szünetel) a kiürülő híd nem akadás: a sorozat ilyenkor alaphelyzetbe áll.
+            if (playbackStreaming && !inputIdle && nowMs - startedMs_ >= kSettleGraceMs) {
                 if (bridgeXrunFrames > lastXrunFrames_) {
                     if (xrunStreakStartMs_ == 0) {
                         xrunStreakStartMs_ = nowMs;
@@ -305,6 +336,7 @@ private:
     uint64_t lastXrunFrames_ = 0;
     bool hasBlocked_ = false;
     FallbackKey blockedKey_{};
+    GuardVerdict blockedVerdict_ = GuardVerdict::Ok;   // a tiltás oka (a lastVerdict_ új munkamenetnél Ok-ra áll)
     std::string lastReason_;
     GuardVerdict lastVerdict_ = GuardVerdict::Ok;
 };

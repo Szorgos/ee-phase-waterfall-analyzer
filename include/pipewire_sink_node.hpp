@@ -773,6 +773,7 @@ private:
     std::atomic<uint32_t> captureRate_{48000};        // a capture stream aktuális mintavétele (SPA_PARAM_Format)
     std::atomic<uint32_t> playbackRate_{0};           // a playback stream aktuális mintavétele (SPA_PARAM_Format)
     std::atomic<uint32_t> captureDriverClockRate_{0}; // a capture stream (Dummy-Driver) pw_stream_get_time_n órajele
+    std::atomic<int64_t> liveLastInputMs_{0};         // szétválasztott módban az utolsó, a hídba tolt bemenet ideje (#118)
     std::atomic<uint32_t> driverClockRate_{0};        // a playback stream pw_stream_get_time_n órajele
     std::atomic<uint32_t> targetSinkRate_{0};         // a fizikai célszköz (pw_node) valódi SPA_PARAM_Format mintavétele
     std::atomic<pthread_t> playbackRtThread_{};       // a lejátszó stream feldolgozó szála (csak a naplózáshoz)
@@ -1364,6 +1365,12 @@ private:
         }
         const uint32_t tSinkR = targetSinkRate_.load(std::memory_order_relaxed);
         const uint32_t effectiveDacClock = tSinkR > 0 ? tSinkR : driverClockRate_.load(std::memory_order_relaxed);
+        // Bemeneti szünet (#118): a forrás szünetel, nem jön bemenet. Ha a szünet előtti utolsó hang már elszólt (a kimeneti
+        // gyűrű üres), a hidat újra előtöltésre állítjuk: addig csendet ad alulcsordulás-számlálás nélkül, és a
+        // folytatáskor a teljes célpufferrel indul (nem üres gyűrűvel). Üres gyűrűnél, mert különben a benne maradt régi
+        // hangra rakódna az új előtöltés, és a késleltetés tartósan megnőne. Az őrző a kiürülést nem számolja akadásnak.
+        const bool inputIdle = liveUpsGuard_.inputIdle(monoMs(), liveLastInputMs_.load(std::memory_order_relaxed));
+        if (inputIdle && liveBridge_.outAvailableFrames() == 0) liveBridge_.reprime();
         const auto bst = liveBridge_.status();
         const auto verdict = liveUpsGuard_.evaluate(
             monoMs(),
@@ -1373,7 +1380,8 @@ private:
             playbackStreaming.load(std::memory_order_acquire),
             dummyDriverAvailable_,
             captureDriverClockRate_.load(std::memory_order_relaxed),
-            bst.underruns + bst.overruns);
+            bst.underruns + bst.overruns,
+            inputIdle);
         if (verdict == pw_live_ups::GuardVerdict::FallbackMissingDummyDriver) {
             fallbackLiveUpsToDirect(pw_live_ups::FallbackKey{},
                                     pw_live_ups::verdictReasonCode(verdict),
@@ -1487,6 +1495,8 @@ private:
                 return;
             }
         } else {
+            // A forrás munkamenete véget ért: a tartós akadás miatti tiltás a következő forrásnál újrapróbálható (#118)
+            if (self->liveUpsGuard_.onSourceSessionEnded()) self->setLiveUpsGuardReason("");
             if (!self->liveUpsApplied_.enable) {
                 if (self->liveUpsGuard_.lastReason() == "no_output_device" ||
                     (!self->dummyDriverAvailable_ && self->liveUpsGuard_.lastReason() == "rate_mismatch")) {
@@ -2378,6 +2388,8 @@ private:
                     const float* sL = SPA_PTROFF(d0->data, off0, float);
                     const float* sR = SPA_PTROFF(d1->data, off1, float);
                     self->noteInput(sL, sR, total);
+                    // Bemenet érkezett (a néma is bemenet): a fő hurok ebből ismeri fel a forrás szünetét (#118)
+                    self->liveLastInputMs_.store(monoMs(), std::memory_order_relaxed);
                     uint32_t done = 0;
                     while (done < total) {
                         const uint32_t chunk = std::min<uint32_t>(total - done, kScratch);
