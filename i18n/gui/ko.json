@@ -2171,5 +2171,20 @@
   "sq.notImplPlayerOwnChain": "Player own DSP chain",
   "sq.notImplLiveUpsample": "Live path upsampling",
   "sq.notImplLiveCap": "Live cap mode",
-  "sq.notImplLiveSourceDetection": "Source detection"
+  "sq.notImplLiveSourceDetection": "Source detection",
+  "ui5.themeToggle": "Theme: {cur} – click for: {next}",
+  "pref.gfx": "Graphics",
+  "pref.gfxFull": "Full",
+  "pref.gfxLow": "Low graphics",
+  "pref.gfxNow": "Now: {mode}",
+  "pref.gfxNowInstaller": "Now: {mode} (set by the installer on this computer)",
+  "pref.gfxHint": "Low graphics keeps the same layout and colours, but drops the background tint and shadows (cards get a 1 px line), and the only motion left is the sliding tab pill and the fading notifications.",
+  "theme.ametisztDark": "💎 Amethyst (Dark)",
+  "theme.ametisztLight": "💎 Amethyst (Light)",
+  "theme.duneDark": "🏜️ Dune (Dark)",
+  "theme.duneLight": "🏜️ Dune (Light)",
+  "theme.lagunaDark": "🌊 Lagoon (Dark)",
+  "theme.lagunaLight": "🌊 Lagoon (Light)",
+  "theme.mohaDark": "🌿 Moss (Dark)",
+  "theme.mohaLight": "🌿 Moss (Light)"
 }

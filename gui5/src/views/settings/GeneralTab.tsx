@@ -14,11 +14,13 @@ import {
   Settings2,
   Smartphone,
 } from "lucide-react";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { LANG_LIST, stripLeadingDecorativeSymbol, translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore, type CloseActionPref } from "@/store/systemStore";
 import { THEME_OPTIONS, type ButtonStyle, type ThemePreference } from "@/theme/themes";
 import { setCoverOnlineEnabled, useCoverOnlineEnabled } from "@/utils/coverSearch";
+import type { GfxMode } from "@/utils/hostEnv";
 import {
   currentVersion,
   fetchLatestRelease,
@@ -31,7 +33,7 @@ import { changeLanguageAndSync, switchToClassicUi } from "@/ws/session";
 
 /**
  * Beállítások → Általános fül (F-078, F-079 + Megjelenés/Nyelv/Béta):
- * - Megjelenés (10 téma + Rendszer, Gombstílus, 23 nyelv)
+ * - Megjelenés (18 téma + Rendszer, Gombstílus, Grafika: Teljes / Alacsony, 23 nyelv)
  * - Indítási visszaállítás (`restore_mode`) és Ablak bezárásakor (`localStorage["aqulify_close_action"]`)
  * - Frissítések (`update_auto`, `update_check`, F-022 távoli tiltás)
  * - Hibajelentés (`set_audio_opts` részleges toggle, Mit küld?, Hibát jelentek, Napló)
@@ -52,6 +54,9 @@ export function GeneralTab({
   const buttonStyle = useAppStore((s) => s.buttonStyle);
   const setThemePref = useAppStore((s) => s.setThemePref);
   const setButtonStyle = useAppStore((s) => s.setButtonStyle);
+  const gfxMode = useAppStore((s) => s.gfxMode);
+  const gfxSource = useAppStore((s) => s.gfxSource);
+  const setGfxMode = useAppStore((s) => s.setGfxMode);
 
   const audioOpts = useSystemStore((s) => s.audioOpts);
   const lastStatus = useSystemStore((s) => s.lastStatus);
@@ -72,6 +77,7 @@ export function GeneralTab({
   const darkThemes = THEME_OPTIONS.filter((item) => item.mode === "dark");
   const lightThemes = THEME_OPTIONS.filter((item) => item.mode === "light");
   const updateAvail = lastStatus?.update_available;
+  const gfxModeName = gfxMode === "low" ? t("pref.gfxLow") : t("pref.gfxFull");
 
   const handleToggleUpdAuto = (enabled: boolean) => {
     setUpdAuto(enabled);
@@ -149,6 +155,30 @@ export function GeneralTab({
               <option value="metal">{t("pref.btnMetal")}</option>
               <option value="flat">{t("pref.btnFlat")}</option>
             </select>
+          </div>
+
+          {/* R22 – Alacsony grafika: kézi kapcsoló; a felirat a tényleges állapotot mondja (telepítői alapérték is) */}
+          <div className="flex flex-col gap-1.5" data-testid="settings-gfx">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-ink" id="settings-gfx-label">
+                {t("pref.gfx")}
+              </span>
+              <SegmentedControl<GfxMode>
+                ariaLabel={t("pref.gfx")}
+                value={gfxMode}
+                onChange={setGfxMode}
+                options={[
+                  { value: "full", label: t("pref.gfxFull"), testId: "settings-gfx-full" },
+                  { value: "low", label: t("pref.gfxLow"), testId: "settings-gfx-low" },
+                ]}
+              />
+            </div>
+            <div className="text-[11px] text-ink-muted" data-testid="settings-gfx-now">
+              {gfxSource === "installer"
+                ? t("pref.gfxNowInstaller", { mode: gfxModeName })
+                : t("pref.gfxNow", { mode: gfxModeName })}
+            </div>
+            <div className="text-[11px] text-ink-muted">{t("pref.gfxHint")}</div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">

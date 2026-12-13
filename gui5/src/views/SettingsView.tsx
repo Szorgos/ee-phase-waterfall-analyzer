@@ -94,7 +94,7 @@ function SettingsWorkspace() {
       {/* 5 fül sáv */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border">
         <div
-          className="aq-seg"
+          className="aq-seg aq-seg-full"
           role="tablist"
           aria-label={t("nav.settings")}
           data-testid="settings-tablist"

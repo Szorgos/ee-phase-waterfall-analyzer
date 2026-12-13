@@ -38,8 +38,8 @@ function contrast(a: string, b: string): number {
 }
 
 describe("grafikon-adatpaletta (R20)", () => {
-  it("mind a 10 témában van 6 szín, és mind ≥ 3:1 a grafikonháttéren és a panelen", () => {
-    expect(THEME_OPTIONS).toHaveLength(10);
+  it("mind a 18 témában van 6 szín, és mind ≥ 3:1 a grafikonháttéren és a panelen", () => {
+    expect(THEME_OPTIONS).toHaveLength(18);
     for (const t of THEME_OPTIONS) {
       const v = tokensFor(t.id);
       for (const bg of ["--surface-0", "--surface-1"]) {

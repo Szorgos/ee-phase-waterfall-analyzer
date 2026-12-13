@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="hu" dir="ltr" data-theme="studio-dark" data-btn="metal" data-layout="inspektor">
+<html lang="hu" dir="ltr" data-theme="studio-dark" data-btn="metal" data-layout="inspektor" data-gfx="full">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -56,7 +56,11 @@
         "studio-dark": 1, "studio-light": 1,
         "precizio-dark": 1, "precizio-light": 1,
         "sapphire-dark": 1, "sapphire-light": 1,
-        "british-dark": 1, "british-light": 1
+        "british-dark": 1, "british-light": 1,
+        "ametiszt-dark": 1, "ametiszt-light": 1,
+        "dune-dark": 1, "dune-light": 1,
+        "laguna-dark": 1, "laguna-light": 1,
+        "moha-dark": 1, "moha-light": 1
       };
       var VALID_LANGS = {
         hu: 1, en: 1, es: 1, fr: 1, zh: 1, de: 1, it: 1, nl: 1, pl: 1,
@@ -64,13 +68,29 @@
         he: 1, ja: 1, ko: 1, cs: 1, uk: 1
       };
       var root = document.documentElement;
+      // Alacsony grafika (R22): mentett választás > a telepítő alapértéke (window.__aqDefaults.graphics) > Teljes
+      try {
+        var gfx = null;
+        try {
+          var rawGfx = localStorage.getItem("aqulify_gfx");
+          if (rawGfx === "low" || rawGfx === "full") gfx = rawGfx;
+        } catch (_g) {}
+        var defs = window.__aqDefaults;
+        if (!gfx && defs && (defs.graphics === "low" || defs.graphics === "full")) gfx = defs.graphics;
+        root.setAttribute("data-gfx", gfx || "full");
+      } catch (_e2) {
+        root.setAttribute("data-gfx", "full");
+      }
       try {
         // Olvasás kompatibilisen a 4.0 initThemeEarly logikájával (localStorage módosítása nélkül)
         var rawTheme = localStorage.getItem("aqulify_theme") || "system";
         var resolvedTheme = rawTheme;
         if (rawTheme === "system") {
+          // „Rendszer a családon belül”: a legutóbb választott család (alapból Stúdió, mint a 4.0-ban)
           var prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
-          resolvedTheme = prefersLight ? "studio-light" : "studio-dark";
+          var fam = localStorage.getItem("aqulify_theme_family") || "studio";
+          if (!VALID_THEMES[fam + "-dark"]) fam = "studio";
+          resolvedTheme = fam + (prefersLight ? "-light" : "-dark");
         } else if (rawTheme === "dark") {
           resolvedTheme = "studio-dark";
         } else if (rawTheme === "light") {

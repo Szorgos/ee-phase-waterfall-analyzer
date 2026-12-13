@@ -13,6 +13,8 @@ declare global {
     // Béta-biztonsági őr jelzője (index.html boot szkript <-> main.tsx)
     __aqUi5Mounted?: boolean;
     __aqMarkUi5Mounted?: () => void;
+    // A Pi-telepítő alapértéke (natív init-szkript, csak ha az /etc/aqulify/ui-defaults.conf érvényes; R22)
+    __aqDefaults?: Readonly<{ graphics?: string }>;
     // Közös fájlok globális exportjai (../gui_i18n.js, ../import_parser.js, ../autoeq_index.js)
     AQ_I18N?: Record<string, Record<string, string>>;
     AQ_WHATSNEW?: Array<{ version: string; date: string; notes: Record<string, string[]> }>;

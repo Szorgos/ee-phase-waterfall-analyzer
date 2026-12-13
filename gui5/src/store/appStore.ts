@@ -12,10 +12,13 @@ import {
   readStoredButtonStyle,
   readStoredTheme,
   resolveConcreteTheme,
+  themeFamilyOf,
   type ButtonStyle,
   type ConcreteThemeId,
+  type ThemeFamily,
   type ThemePreference,
 } from "@/theme/themes";
+import { applyGfxToDocument, resolveGfx, saveGfx, type GfxMode, type GfxSource } from "@/utils/hostEnv";
 import type {
   AudioOptsMessage,
   ConnectionPhase,
@@ -99,7 +102,12 @@ export interface AppState {
   layoutId: "inspektor";
   themePref: ThemePreference;
   resolvedTheme: ConcreteThemeId;
+  /** A témaváltó gomb ehhez a családhoz tér vissza a „Rendszer” után (a legutóbb választott család). */
+  lastThemeFamily: ThemeFamily;
   buttonStyle: ButtonStyle;
+  /** R22: az érvényes grafikai mód és a forrása (felhasználó / telepítő / alapérték) */
+  gfxMode: GfxMode;
+  gfxSource: GfxSource;
   lang: LangCode;
   inspectorOpen: boolean;
 
@@ -111,6 +119,7 @@ export interface AppState {
   setThemePref: (pref: ThemePreference) => void;
   refreshSystemTheme: () => void;
   setButtonStyle: (style: ButtonStyle) => void;
+  setGfxMode: (mode: GfxMode) => void;
   setLang: (lang: LangCode, persist?: boolean) => void;
   setActiveTargetId: (targetId: string) => void;
   setInspectorOpen: (open: boolean) => void;
@@ -121,6 +130,7 @@ export interface AppState {
 const initialThemePref = readStoredTheme();
 const initialResolvedTheme = resolveConcreteTheme(initialThemePref);
 const initialButtonStyle = readStoredButtonStyle();
+const initialGfx = resolveGfx();
 const initialLang = detectInitialLang();
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -162,7 +172,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   layoutId: "inspektor",
   themePref: initialThemePref,
   resolvedTheme: initialResolvedTheme,
+  lastThemeFamily: themeFamilyOf(initialResolvedTheme),
   buttonStyle: initialButtonStyle,
+  gfxMode: initialGfx.mode,
+  gfxSource: initialGfx.source,
   lang: initialLang,
   inspectorOpen: false,
 
@@ -323,7 +336,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setThemePref: (pref) => {
     const resolved = applyThemeToDocument(pref, true);
-    set({ themePref: pref, resolvedTheme: resolved });
+    set((prev) => ({
+      themePref: pref,
+      resolvedTheme: resolved,
+      lastThemeFamily: pref === "system" ? prev.lastThemeFamily : themeFamilyOf(pref),
+    }));
   },
 
   refreshSystemTheme: () => {
@@ -337,6 +354,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   setButtonStyle: (style) => {
     applyButtonStyleToDocument(style, true);
     set({ buttonStyle: style });
+  },
+
+  setGfxMode: (mode) => {
+    saveGfx(mode);
+    applyGfxToDocument(mode);
+    set({ gfxMode: mode, gfxSource: "user" });
   },
 
   setLang: (lang, persist = true) => {
@@ -353,5 +376,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   setOccluded: (hidden) => set({ occluded: hidden }),
 }));
 
-// Induláskor az elrendezés attribútum biztosítása
+// Induláskor az elrendezés és a grafikai mód attribútumának biztosítása (az index.html már beállította)
 applyLayoutToDocument("inspektor", false);
+applyGfxToDocument(initialGfx.mode);

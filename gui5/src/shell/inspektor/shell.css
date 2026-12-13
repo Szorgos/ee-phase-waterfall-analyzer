@@ -5,6 +5,8 @@
 .e2-shell {
   /* 5.1.1: a felhasználó által húzott szélesség (--inspector-w-user), széles ablakban az ablak feléig */
   --inspector-w: clamp(300px, var(--inspector-w-user, 340px), 50vw);
+  /* 2.0: az inspektor kártya, ennyi rés van körülötte (fiókként 0) */
+  --insp-gap: 12px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -12,6 +14,20 @@
   background-color: var(--bg);
   color: var(--ink);
   overflow: hidden;
+}
+
+/* R23 – Atmoszféra: egyetlen álló réteg, három radiális színátmenet, nem animált, a kártyák alatt.
+ * A felső sáv, a sávok és a törzs a fa sorrendje miatt fölötte van (a törzs saját rétegrendje: --z-base). */
+.e2-atmo {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-base);
+  pointer-events: none;
+  opacity: var(--ambient-op);
+  background:
+    radial-gradient(60vmax 50vmax at 0% 0%, var(--ambient-1), transparent 70%),
+    radial-gradient(55vmax 45vmax at 100% 100%, var(--ambient-2), transparent 70%),
+    radial-gradient(40vmax 35vmax at 70% 10%, var(--ambient-3), transparent 70%);
 }
 
 .e2-banners {
@@ -34,8 +50,8 @@
   height: var(--topbar-h);
   flex-shrink: 0;
   padding-inline: 14px;
-  background-color: var(--surface-0);
-  border-bottom: var(--stroke) solid var(--border);
+  /* 2.0: a felső sáv az atmoszférán áll, saját felület és alsó vonal nélkül (makett v3) */
+  background-color: transparent;
   z-index: var(--z-sticky);
   min-width: 0;
 }
@@ -82,47 +98,16 @@
   letter-spacing: 0.02em;
 }
 
+/* A fülsor maga a PillTabs (.aq-tabs, app.css); itt csak a keretbeli elhelyezés */
 .e2-nav {
-  display: flex;
-  align-items: center;
-  gap: 4px;
   min-width: 0;
+  flex-shrink: 1;
   overflow-x: auto;
   scrollbar-width: none;
 }
 
 .e2-nav::-webkit-scrollbar {
   display: none;
-}
-
-.e2-tab {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding-inline: 10px;
-  border-radius: var(--r-sm);
-  border: var(--stroke) solid transparent;
-  background-color: transparent;
-  color: var(--ink-muted);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
-}
-
-.e2-tab:hover {
-  background-color: var(--surface-2);
-  color: var(--ink);
-}
-
-.e2-tab[aria-selected="true"] {
-  background-color: var(--surface-2);
-  border-color: var(--border-strong);
-  color: var(--ink);
-  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .e2-tab-kbd {
@@ -164,6 +149,8 @@
 
 .e2-body {
   position: relative;
+  /* az atmoszféra (--z-base, fixed) fölött: azonos szint, későbbi a fában */
+  z-index: var(--z-base);
   display: flex;
   flex: 1 1 0%;
   min-height: 0;
@@ -204,9 +191,21 @@
   flex: 0 0 var(--inspector-w);
   min-height: 0;
   overflow-y: auto;
-  background-color: var(--surface-1);
-  border-inline-start: var(--stroke) solid var(--border);
+  /* 2.0: az inspektor tömör kártya (DESIGN.md 2. pont), méretezhető marad */
+  margin-block: 4px var(--insp-gap);
+  margin-inline-end: var(--insp-gap);
+  border-radius: var(--r-card);
+  background-color: var(--card-bg);
+  box-shadow: var(--shadow-card);
   padding: 12px;
+}
+
+:root[data-theme$="-light"] .e2-inspector {
+  border: var(--stroke) solid var(--card-edge);
+}
+
+:root[data-gfx="low"] .e2-inspector {
+  border: 0;
 }
 
 /* Szélességállító fogantyú az inspektor kezdő élén (5.1.1). 8 px-es fogási sáv a határvonal fölött,
@@ -214,7 +213,7 @@
 .e2-insp-resizer {
   position: absolute;
   inset-block: 0;
-  inset-inline-end: calc(var(--inspector-w) - 4px);
+  inset-inline-end: calc(var(--inspector-w) + var(--insp-gap) - 4px);
   width: 8px;
   z-index: calc(var(--z-drawer) + 1);
   cursor: col-resize;
@@ -265,6 +264,7 @@
 @media (max-width: 1179px) {
   .e2-shell {
     --inspector-w: clamp(300px, var(--inspector-w-user, 340px), 90vw);
+    --insp-gap: 0px;
   }
 
   /* Fiókként a fogantyú csak nyitott fióknál látszik */
@@ -306,6 +306,9 @@
     inset-block: 0;
     inset-inline-end: 0;
     z-index: var(--z-drawer);
+    margin: 0;
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
     box-shadow: var(--shadow-pop);
     transform: translateX(100%);
     transition: transform 160ms ease;
@@ -354,8 +357,10 @@
     max-height: 80%;
     border-inline-start: 0;
     border-top: var(--stroke) solid var(--border);
-    border-start-start-radius: var(--r-lg);
-    border-start-end-radius: var(--r-lg);
+    border-start-start-radius: var(--r-card);
+    border-start-end-radius: var(--r-card);
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
     transform: translateY(100%);
   }
 
@@ -409,8 +414,9 @@
   height: var(--playerbar-h);
   flex-shrink: 0;
   padding-inline: 16px;
-  background-color: var(--surface-0);
-  border-top: var(--stroke) solid var(--border);
+  /* 2.0 (makett v3): a kártyafelület és a háttér keveréke, --card-edge felső vonallal */
+  background-color: color-mix(in oklab, var(--card-bg) 92%, var(--bg));
+  border-top: var(--stroke) solid var(--card-edge);
   z-index: var(--z-sticky);
   min-width: 0;
 }

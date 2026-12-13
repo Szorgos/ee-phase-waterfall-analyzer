@@ -3,23 +3,28 @@ import {
   ArrowLeft,
   Bug,
   Heart,
+  Monitor,
+  Moon,
   MoreHorizontal,
   Plus,
   Radio,
   Smartphone,
+  Sun,
   Wifi,
   WifiOff,
 } from "lucide-react";
-import { translate } from "@/i18n";
+import { LANG_LIST, stripLeadingDecorativeSymbol, translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
-import { changeTargetAndReconnect, switchToClassicUi } from "@/ws/session";
+import { nextToggleTheme, switchThemeWithTransition, toggleStateOf } from "@/theme/themes";
+import { changeLanguageAndSync, changeTargetAndReconnect, switchToClassicUi } from "@/ws/session";
 
 /**
  * A felső sáv jobb oldali vezérlői (F-004, F-007, F-010):
  * - „…” menü (Távirányító, Hibajelentés, vissza a 4.0 klasszikus felületre)
  * - Vezérelt gép választó (Ez a gép + mentett gépek + „+ Gép hozzáadása…”)
  * - Részletes élő motorjelvény (Live/Offline, mintavétel/DSD, verzió-eltérés tooltip)
+ * - 2.0: nyelvválasztó és egy kattintásos témaváltó (DESIGN.md 2. pont)
  * - Támogatás gomb a sáv szélén
  */
 export function TopRightControls() {
@@ -30,12 +35,20 @@ export function TopRightControls() {
   const outputRate = useAppStore((s) => s.outputRate);
   const targets = useAppStore((s) => s.targets);
   const activeTargetId = useAppStore((s) => s.activeTargetId);
+  const themePref = useAppStore((s) => s.themePref);
+  const lastThemeFamily = useAppStore((s) => s.lastThemeFamily);
+  const setThemePref = useAppStore((s) => s.setThemePref);
 
   const lastStatus = useSystemStore((s) => s.lastStatus);
   const openModal = useSystemStore((s) => s.openModal);
   const openErrorReport = useSystemStore((s) => s.openErrorReport);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+
+  const themeState = toggleStateOf(themePref);
+  const nextState = toggleStateOf(nextToggleTheme(themePref, lastThemeFamily));
+  const stateName = (s: "dark" | "light" | "system") => stripLeadingDecorativeSymbol(t(`theme.${s}`));
+  const themeToggleLabel = t("ui5.themeToggle", { cur: stateName(themeState), next: stateName(nextState) });
 
   const rateHz = lastStatus?.sr ?? outputRate ?? sampleRate;
   const dopInfo =
@@ -215,7 +228,7 @@ export function TopRightControls() {
 
       {/* F-010: Részletes élő motorjelvény */}
       <div
-        className="flex items-center gap-1.5 h-[30px] px-2 rounded-sm border border-border bg-surface-1 text-[12px] tabular-nums"
+        className="flex items-center gap-1.5 h-[30px] px-2.5 rounded-full border border-border bg-surface-1 text-[12px] tabular-nums"
         role="status"
         aria-live="polite"
         title={statusTitle}
@@ -240,6 +253,44 @@ export function TopRightControls() {
           </span>
         )}
       </div>
+
+      {/* 2.0: nyelvválasztó (ugyanaz a set_language, mint a Beállításokban; keskeny ablakban csak ott) */}
+      <select
+        className="aq-select h-[30px] max-w-[112px] text-[12px] e2-compact-hide"
+        value={lang}
+        onChange={(e) => changeLanguageAndSync(e.target.value as LangCode)}
+        aria-label={t("ui5.language")}
+        title={t("ui5.language")}
+        data-testid="top-lang-select"
+      >
+        {LANG_LIST.map((item) => (
+          <option key={item.code} value={item.code}>
+            {item.nativeName}
+          </option>
+        ))}
+      </select>
+
+      {/* 2.0: egy kattintásos témaváltó (sötét → világos → rendszer, a családon belül), kör alakú áttűnéssel */}
+      <button
+        type="button"
+        className="aq-btn aq-btn-ghost aq-theme-toggle h-[30px] w-[30px] px-0"
+        onClick={(e) => {
+          const target = nextToggleTheme(themePref, lastThemeFamily);
+          switchThemeWithTransition(() => setThemePref(target), e.currentTarget);
+        }}
+        aria-label={themeToggleLabel}
+        title={themeToggleLabel}
+        data-state={themeState}
+        data-testid="btn-theme-toggle"
+      >
+        {themeState === "dark" ? (
+          <Moon size={15} aria-hidden="true" />
+        ) : themeState === "light" ? (
+          <Sun size={15} aria-hidden="true" />
+        ) : (
+          <Monitor size={15} aria-hidden="true" />
+        )}
+      </button>
 
       {/* Támogatás: a sáv szélén, ritka rózsaszín felvillanással (styles/support.css) */}
       <button

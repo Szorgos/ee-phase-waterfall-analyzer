@@ -99,7 +99,11 @@ export function InspectorResizer({
     const body = asideRef.current?.parentElement?.getBoundingClientRect();
     const right = body ? body.right : window.innerWidth;
     const left = body ? body.left : 0;
-    return clampInspectorWidth(rtl ? clientX - left : right - clientX);
+    // 2.0: az inspektor kártya, a záró élén margóval; a szélesség a kártyáé, a margó nélkül
+    const aside = asideRef.current;
+    const cs = aside ? window.getComputedStyle(aside) : null;
+    const gap = cs ? Number.parseFloat(rtl ? cs.marginLeft : cs.marginRight) || 0 : 0;
+    return clampInspectorWidth((rtl ? clientX - left : right - clientX) - gap);
   };
 
   useEffect(

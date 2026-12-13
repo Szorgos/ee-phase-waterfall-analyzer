@@ -183,11 +183,12 @@ export function GlobalBanners() {
   };
 
   return (
-    <div className="flex flex-col border-b border-border" data-testid="global-banners">
+    <div className="aq-banners flex flex-col" data-testid="global-banners">
       {/* 4b #3: Motor nem elérhető (globális figyelmeztető sáv + Újrapróbálás) */}
       {showOfflineBanner && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-danger/15 border-b border-danger/40 text-[12px]"
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-danger/15 border-b border-danger/40 text-[12px]"
+          data-tone="danger"
           role="alert"
           data-testid="banner-engine-offline"
         >
@@ -213,7 +214,8 @@ export function GlobalBanners() {
       {/* F-011: Vezérelt távoli gép */}
       {isRemoteTarget && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-accent/15 border-b border-border text-[12px]"
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-accent/15 border-b border-border text-[12px]"
+          data-tone="accent"
           role="status"
           data-testid="banner-remote-target"
         >
@@ -227,6 +229,7 @@ export function GlobalBanners() {
             type="button"
             className="aq-btn h-[26px] text-[11px]"
             onClick={() => changeTargetAndReconnect("local")}
+                data-testid="btn-target-switch-back"
           >
             {t("target.switchBack")}
           </button>
@@ -235,7 +238,8 @@ export function GlobalBanners() {
 
       {showStreamerError && streaming && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-warn/15 border-b border-border text-[12px]"
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-warn/15 border-b border-border text-[12px]"
+          data-tone="warn"
           role="alert"
           data-testid="banner-streamer-error"
         >
@@ -254,7 +258,8 @@ export function GlobalBanners() {
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <button type="button" className="aq-btn aq-btn-primary h-[26px] text-[11px]" onClick={retryStreamer}>
+            <button type="button" className="aq-btn aq-btn-primary h-[26px] text-[11px]" onClick={retryStreamer}
+                data-testid="btn-streamer-retry">
               {t("streamer.retry")}
             </button>
             <button
@@ -271,7 +276,8 @@ export function GlobalBanners() {
 
       {showStreamerNote && streaming && (
         <div
-          className="flex items-center gap-2 px-3.5 py-1.5 bg-accent/15 border-b border-border text-[12px] text-ink"
+          className="aq-banner flex items-center gap-2 px-3.5 py-1.5 bg-accent/15 border-b border-border text-[12px] text-ink"
+          data-tone="accent"
           role="status"
           data-testid="banner-streamer-note"
         >
@@ -283,7 +289,8 @@ export function GlobalBanners() {
       {/* F-012: Első indítású névtelen hibajelentés hozzájárulás */}
       {showFirstRunErrConsent && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-surface-1 border-b border-border text-[12px]"
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-surface-1 border-b border-border text-[12px]"
+          data-tone="neutral"
           role="region"
           aria-label={t("er.section")}
           data-testid="banner-first-run-error-report"
@@ -316,7 +323,8 @@ export function GlobalBanners() {
       {/* F-013: Előző rendellenes leállás */}
       {showPrevCrash && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-warn/15 border-b border-border text-[12px]"
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-warn/15 border-b border-border text-[12px]"
+          data-tone="warn"
           role="alert"
           data-testid="banner-prev-crash"
         >
@@ -329,6 +337,7 @@ export function GlobalBanners() {
               type="button"
               className="aq-btn aq-btn-primary h-[26px] text-[11px]"
               onClick={() => openErrorReport("previous")}
+                data-testid="btn-prev-crash-review"
             >
               {t("er.prevReviewBtn")}
             </button>
@@ -336,6 +345,7 @@ export function GlobalBanners() {
               type="button"
               className="aq-btn aq-btn-ghost h-[26px] px-1.5"
               onClick={dismissPrevErrorBanner}
+                data-testid="btn-prev-crash-dismiss"
               aria-label={t("dual.dismiss")}
             >
               <X size={13} aria-hidden="true" />
@@ -347,7 +357,8 @@ export function GlobalBanners() {
       {/* F-014: Kettős telepítés / másik futó Aqulify motor */}
       {showDual && dual && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-warn/15 border-b border-border text-[12px]"
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-warn/15 border-b border-border text-[12px]"
+          data-tone="warn"
           role="alert"
           data-testid="banner-dual-install"
         >
@@ -379,6 +390,7 @@ export function GlobalBanners() {
                 type="button"
                 className="aq-btn h-[26px] text-[11px]"
                 onClick={copyDualCmd}
+                data-testid="btn-dual-copy"
               >
                 {copiedDual ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                 <span>{copiedDual ? t("dual.copied") : t("dual.copy")}</span>
@@ -388,6 +400,7 @@ export function GlobalBanners() {
               type="button"
               className="aq-btn aq-btn-ghost h-[26px] text-[11px]"
               onClick={dismissDualInstall}
+                data-testid="btn-dual-dismiss"
             >
               {t("dual.dismiss")}
             </button>
@@ -398,7 +411,8 @@ export function GlobalBanners() {
       {/* F-015: Hi-Res >384 kHz DSP bypass tájékoztató */}
       {showHiRes && (
         <div
-          className="flex items-center gap-2 px-3.5 py-1.5 bg-surface-1 border-b border-border text-[12px] text-ink-muted"
+          className="aq-banner flex items-center gap-2 px-3.5 py-1.5 bg-surface-1 border-b border-border text-[12px] text-ink-muted"
+          data-tone="neutral"
           role="status"
           data-testid="banner-hires"
         >
@@ -410,7 +424,8 @@ export function GlobalBanners() {
       {/* F-016: CPU terhelés-tanácsadó (javaslat vagy visszavonás) */}
       {showLoadAdvisorUndo && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-ok/15 border-b border-border text-[12px]"
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-ok/15 border-b border-border text-[12px]"
+          data-tone="ok"
           role="status"
           data-testid="banner-load-advisor-undo"
         >
@@ -425,6 +440,7 @@ export function GlobalBanners() {
               type="button"
               className="aq-btn h-[26px] text-[11px]"
               onClick={laUndo}
+                data-testid="btn-la-undo"
             >
               {t("la.undo")}
             </button>
@@ -432,6 +448,7 @@ export function GlobalBanners() {
               type="button"
               className="aq-btn aq-btn-ghost h-[26px] px-1.5"
               onClick={laKeep}
+              data-testid="btn-la-undo-keep"
               aria-label={t("dual.dismiss")}
             >
               <X size={13} aria-hidden="true" />
@@ -442,7 +459,8 @@ export function GlobalBanners() {
 
       {showLoadAdvisorWarn && la && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-warn/15 border-b border-border text-[12px]"
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-warn/15 border-b border-border text-[12px]"
+          data-tone="warn"
           role="alert"
           data-testid="banner-load-advisor"
         >
@@ -462,6 +480,7 @@ export function GlobalBanners() {
                 type="button"
                 className="aq-btn aq-btn-primary h-[26px] text-[11px]"
                 onClick={laOptimize}
+                data-testid="btn-la-optimize"
               >
                 {t("la.optimize")}
               </button>
@@ -470,6 +489,7 @@ export function GlobalBanners() {
               type="button"
               className="aq-btn h-[26px] text-[11px]"
               onClick={laKeep}
+                data-testid="btn-la-keep"
             >
               {t("la.keep")}
             </button>
@@ -477,6 +497,7 @@ export function GlobalBanners() {
               type="button"
               className="aq-btn aq-btn-ghost h-[26px] text-[11px]"
               onClick={laNever}
+                data-testid="btn-la-never"
             >
               {t("la.never")}
             </button>
@@ -487,7 +508,8 @@ export function GlobalBanners() {
       {/* F-017: Windows APO DSP figyelmeztetés */}
       {showWinApoWarn && lastStatus && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-warn/15 border-b border-border text-[12px]"
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-warn/15 border-b border-border text-[12px]"
+          data-tone="warn"
           role="alert"
           data-testid="banner-win-apo"
         >
@@ -511,6 +533,7 @@ export function GlobalBanners() {
               type="button"
               className="aq-btn h-[26px] text-[11px]"
               onClick={handleOpenApo}
+                data-testid="btn-open-apo-config"
               title={t("engine.apoConfiguratorTitle")}
             >
               <Wrench size={12} aria-hidden="true" />

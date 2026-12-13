@@ -1,6 +1,10 @@
 import { useEffect, useRef } from "react";
 import { PanelRight, X } from "lucide-react";
+import { PillTabs } from "@/components/ui/PillTabs";
 import type { ShellProps } from "@/shell/types";
+import type { WorkspaceId } from "@/store/appStore";
+import { hasLinuxWindowBridge, isWebKitGtk } from "@/utils/hostEnv";
+import { runStaggerEnter } from "@/utils/staggerEnter";
 import { InspectorResizer, useInspectorWidth } from "./InspectorResizer";
 import "./shell.css";
 
@@ -32,6 +36,25 @@ export function InspektorShell({
   const asideRef = useRef<HTMLElement | null>(null);
   const inspectorWidth = useInspectorWidth();
   const returnFocusTo = useRef<HTMLElement | null>(null);
+  const stageRef = useRef<HTMLElement | null>(null);
+  const prevView = useRef<WorkspaceId | null>(null);
+
+  // WebKitGTK-n (Linux-ablak, Pi) a lépcsős belépő és a témaváltó kör kimarad; egyszer naplózzuk, a híd csak megerősítés
+  useEffect(() => {
+    if (isWebKitGtk()) {
+      console.info("[aqulify] WebKitGTK: lépcsős belépés és kör alakú témaváltás kikapcsolva", {
+        linuxBridge: hasLinuxWindowBridge(),
+      });
+    }
+  }, []);
+
+  // Lépcsős belépés: csak nézetváltáskor (az első megjelenéskor nem), legfeljebb 6 kártyán (DESIGN.md 3.1)
+  useEffect(() => {
+    if (prevView.current !== null && prevView.current !== activeView) {
+      runStaggerEnter(stageRef.current);
+    }
+    prevView.current = activeView;
+  }, [activeView]);
 
   // F4: fiókként (< 1180 px) megnyitva a fókusz a fiók bezárógombjára kerül, bezáráskor vissza oda, ahonnan nyitották
   // (különben a billentyűzetes felhasználó a rejtett fiók mögött maradna).
@@ -99,6 +122,8 @@ export function InspektorShell({
 
   return (
     <div className="e2-shell" data-shell="inspektor" style={inspectorWidth.style}>
+      {/* R23: egyetlen álló atmoszféra-réteg a kártyák alatt; alacsony grafikánál rejtett */}
+      <div className="e2-atmo" aria-hidden="true" data-testid="shell-atmosphere" />
       <header className="e2-topbar">
         <div className="e2-brand">
           <span className="e2-brand-mark" aria-hidden="true">
@@ -108,36 +133,20 @@ export function InspektorShell({
           <span className="e2-beta-badge">5.0 β</span>
         </div>
 
-        <nav className="e2-nav" aria-label={mainNavAriaLabel} role="tablist">
-          {navItems.map((item) => {
-            const selected = item.id === activeView;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                id={`tab-${item.id}`}
-                aria-selected={selected}
-                aria-controls={`panel-${item.id}`}
-                aria-label={`${item.label} (${item.shortcut})`}
-                title={`${item.label} (${item.shortcut})`}
-                className="e2-tab"
-                onClick={() => onSelectView(item.id)}
-              >
-                <span aria-hidden="true">{item.icon}</span>
-                <span className="e2-tab-label">{item.label}</span>
-                <span className="e2-tab-kbd" aria-hidden="true">
-                  {item.shortcut}
-                </span>
-              </button>
-            );
-          })}
-        </nav>
+        <PillTabs
+          items={navItems}
+          activeId={activeView}
+          onSelect={(id) => onSelectView(id as WorkspaceId)}
+          ariaLabel={mainNavAriaLabel}
+          className="e2-nav"
+          tabClassName="e2-tab"
+        />
 
         <div className="e2-topright">
           {hasInspector && (
             <button
               type="button"
+              data-testid="btn-inspector-toggle"
               className="aq-btn e2-inspector-mobile-btn"
               onClick={onToggleInspector}
               aria-expanded={inspectorOpen}
@@ -159,6 +168,7 @@ export function InspektorShell({
         <div className="e2-stage-col">
           {slots.toolbar && <div className="e2-toolbar">{slots.toolbar}</div>}
           <main
+            ref={stageRef}
             id={`panel-${activeView}`}
             role="tabpanel"
             aria-labelledby={`tab-${activeView}`}

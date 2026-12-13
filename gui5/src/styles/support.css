@@ -113,3 +113,24 @@
     opacity: 0;
   }
 }
+
+/* R22 (2.0): alacsony grafikánál ugyanígy, pulzálás nélkül, állandó kiemeléssel */
+:root[data-gfx="low"] .aq-support,
+:root[data-gfx="low"] .aq-support::after,
+:root[data-gfx="low"] .aq-support-base,
+:root[data-gfx="low"] .aq-support-pink {
+  animation: none;
+}
+
+:root[data-gfx="low"] .aq-support::after,
+:root[data-gfx="low"] .aq-support-pink {
+  opacity: 1;
+}
+
+:root[data-gfx="low"] .aq-support::after {
+  border-color: var(--support-pink);
+}
+
+:root[data-gfx="low"] .aq-support-base {
+  opacity: 0;
+}

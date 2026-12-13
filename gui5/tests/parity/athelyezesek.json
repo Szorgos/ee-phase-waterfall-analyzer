@@ -1,0 +1,30 @@
+{
+  "leiras": "Szándékos áthelyezések és megszüntetések a V3 újradizájnban (terv-v3-megvalositas.md 3. és 5. pont). Egy 5.1.2-es testid vagy i18n-kulcs csak akkor tűnhet el, ha itt szerepel, okkal és a tulajdonosi döntés dátumával. Ha a régi elem még megvan, a bejegyzés előre jóváhagyott, de még nincs végrehajtva.",
+  "testids": [
+    {
+      "regi": "cover-preset-select",
+      "uj": "select-preset",
+      "ok": "A profilválasztó a Most szól gyorskártyájáról a Hangzás fejlécébe kerül; a Most szól DSP-kártyáján csak ki-be kapcsolók maradnak.",
+      "dontes": "2026-12-11, a tulajdonos (jelentes-v3.md 10a/6)"
+    },
+    {
+      "regi": "cover-ab-processed",
+      "uj": "btn-eq-ab-processed",
+      "ok": "Az A/B váltó a Hangzás fejlécébe kerül.",
+      "dontes": "2026-12-11, a tulajdonos (jelentes-v3.md 10a/6)"
+    },
+    {
+      "regi": "cover-ab-original",
+      "uj": "btn-eq-ab-original",
+      "ok": "Az A/B váltó a Hangzás fejlécébe kerül.",
+      "dontes": "2026-12-11, a tulajdonos (jelentes-v3.md 10a/6)"
+    },
+    {
+      "regi": "cover-open-console",
+      "uj": null,
+      "ok": "Szándékos megszüntetés: a konzol maga a Hangzás nézet.",
+      "dontes": "2026-12-11, a tulajdonos (terv-v3-megvalositas.md 3.2)"
+    }
+  ],
+  "i18n": []
+}

@@ -2171,5 +2171,20 @@
   "sq.notImplPlayerOwnChain": "Lejátszóban saját DSP-lánc",
   "sq.notImplLiveUpsample": "Élő úton felülmintavételezés",
   "sq.notImplLiveCap": "Élő korlát mód",
-  "sq.notImplLiveSourceDetection": "Forrásfelismerés"
+  "sq.notImplLiveSourceDetection": "Forrásfelismerés",
+  "ui5.themeToggle": "Téma: {cur} – kattintásra: {next}",
+  "pref.gfx": "Grafika",
+  "pref.gfxFull": "Teljes",
+  "pref.gfxLow": "Alacsony grafika",
+  "pref.gfxNow": "Most: {mode}",
+  "pref.gfxNowInstaller": "Most: {mode} (a telepítő állította be ezen a gépen)",
+  "pref.gfxHint": "Alacsony grafikánál ugyanaz az elrendezés és ugyanazok a színek, de nincs háttérszínezés és árnyék (a kártyákat 1 px-es vonal határolja), és mozgásból csak a fül-pirula csúszása és az értesítések áttűnése marad.",
+  "theme.ametisztDark": "💎 Ametiszt (Sötét)",
+  "theme.ametisztLight": "💎 Ametiszt (Világos)",
+  "theme.duneDark": "🏜️ Dűne (Sötét)",
+  "theme.duneLight": "🏜️ Dűne (Világos)",
+  "theme.lagunaDark": "🌊 Lagúna (Sötét)",
+  "theme.lagunaLight": "🌊 Lagúna (Világos)",
+  "theme.mohaDark": "🌿 Moha (Sötét)",
+  "theme.mohaLight": "🌿 Moha (Világos)"
 }

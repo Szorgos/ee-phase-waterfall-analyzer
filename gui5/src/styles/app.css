@@ -83,7 +83,7 @@
   gap: 6px;
   min-height: 30px;
   padding: 0 11px;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-ctl);
   border: var(--stroke) solid var(--border);
   background-color: var(--surface-2);
   color: var(--ink);
@@ -143,8 +143,8 @@
 .aq-select {
   height: 30px;
   padding: 0 26px 0 9px;
-  border-radius: var(--r-sm);
-  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-ctl);
+  border: var(--stroke) solid var(--border-strong);
   background-color: var(--surface-2);
   color: var(--ink);
   font-size: var(--fs-sm);
@@ -161,8 +161,8 @@
 .aq-num-input {
   height: 28px;
   padding: 0 7px;
-  border-radius: var(--r-sm);
-  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-ctl);
+  border: var(--stroke) solid var(--border-strong);
   background-color: var(--surface-0);
   color: var(--ink);
   font-family: var(--font-mono);
@@ -179,8 +179,8 @@
 .aq-text-input {
   height: 30px;
   padding: 0 9px;
-  border-radius: var(--r-sm);
-  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-ctl);
+  border: var(--stroke) solid var(--border-strong);
   background-color: var(--surface-0);
   color: var(--ink);
   font-size: var(--fs-sm);
@@ -244,6 +244,293 @@
 .aq-seg > button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* ==========================================================================
+ * 2.0 – Tömör kártya, pirula-fülsor, szegmentált váltó (DESIGN.md 2.0; makett v3)
+ * Fémen az 1.x fém szabályai érvényesek (a végleges fém-kinézet a 4. lépésben dől el), ezért a sima recept
+ * :root:not([data-btn="metal"]) alatt van.
+ * ========================================================================== */
+
+/* R19 bővítés: a háttér csak a szegmensekig ér, a kiválasztott szegmens keretes pirula */
+:root:not([data-btn="metal"]) .aq-seg {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px;
+  gap: 0;
+  border-radius: var(--r-pill);
+  border: var(--stroke) solid var(--card-edge);
+  background-color: var(--tabs-bg);
+}
+
+:root:not([data-btn="metal"]) .aq-seg > button {
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+}
+
+/* Alnézet-fülsor a tartalom teljes szélességében (Beállítások): a két széle egyvonalban a kártyákkal, a fülek
+   egyforma szélesek (a tulajdonos, 2026-12-13: „balra zárt az alatta levő tartalomhoz képest”). Fémen is. */
+:root .aq-seg.aq-seg-full {
+  display: grid;
+  width: 100%;
+  max-width: 100%;
+}
+
+:root:not([data-btn="metal"]) .aq-seg > button:not([aria-pressed="true"], [aria-selected="true"], [data-active="true"]):hover:not(:disabled) {
+  background-color: transparent;
+  color: var(--ink);
+}
+
+:root:not([data-btn="metal"]) .aq-seg > button:is([aria-pressed="true"], [aria-selected="true"], [data-active="true"]) {
+  background-color: var(--pill-bg);
+  border-color: var(--pill-edge);
+  color: var(--pill-ink);
+  font-weight: 600;
+  box-shadow: var(--pill-shadow);
+}
+
+/* Tömör kártya: világoson 1 px --card-edge keret, sötéten felső fényél; alacsony grafikánál a --shadow-card 1 px vonal */
+.aq-card {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--r-card);
+  background-color: var(--card-bg);
+  box-shadow: var(--shadow-card);
+  padding: var(--pad-card);
+}
+
+.aq-card-lg {
+  padding: var(--pad-card-lg);
+}
+
+:root[data-theme$="-light"] .aq-card {
+  border: var(--stroke) solid var(--card-edge);
+}
+
+:root:not([data-theme$="-light"]) .aq-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 1px 0 var(--card-hi);
+}
+
+/* Alacsony grafikánál a vonalat a --shadow-card adja; a keret mellette dupla vonal lenne */
+:root[data-gfx="low"] .aq-card {
+  border: 0;
+}
+
+/* Pirula-fülsor: --tabs-bg sáv, egyforma fülek, egyetlen csúszó pirula (csak transform, --dur-pill) */
+.aq-tabs {
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  align-items: center;
+  height: var(--tab-h);
+  padding: 3px;
+  border-radius: var(--r-pill);
+  border: var(--stroke) solid var(--card-edge);
+  background-color: var(--tabs-bg);
+}
+
+.aq-pill {
+  position: absolute;
+  top: 3px;
+  inset-inline-start: 3px;
+  width: calc((100% - 6px) / var(--tab-n, 1));
+  height: var(--tab-pill-h);
+  border-radius: var(--r-pill);
+  border: var(--stroke) solid var(--pill-edge);
+  background-color: var(--pill-bg);
+  box-shadow: var(--pill-shadow);
+  pointer-events: none;
+  transform: translateX(calc(var(--tab-i, 0) * 100%));
+  transition: transform var(--dur-pill) var(--ease-out);
+}
+
+:root[dir="rtl"] .aq-pill {
+  transform: translateX(calc(var(--tab-i, 0) * -100%));
+}
+
+.aq-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--tab-pill-h);
+  padding-inline: 14px;
+  border-radius: var(--r-pill);
+  border: var(--stroke) solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: var(--fs-base);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-base) var(--ease-out);
+}
+
+/* a fülsor görgethető sáv, ezért a fókuszgyűrű befelé kerül (különben levágná) */
+.aq-tab:focus-visible {
+  outline-offset: -2px;
+}
+
+.aq-tab-icon {
+  display: inline-flex;
+}
+
+/* Témaváltó: ikongomb; az .aq-btn vízszintes belső margója (rétegen kívül) a Tailwind px-0-t felülírná */
+.aq-theme-toggle {
+  width: 30px;
+  padding: 0;
+}
+
+.aq-theme-toggle > svg {
+  flex-shrink: 0;
+}
+
+/* A félkövér kijelölt felirat helyét előre lefoglaljuk, így a fülek szélessége kijelöléskor nem változik */
+.aq-tab-label {
+  display: inline-grid;
+}
+
+.aq-tab-label::after {
+  content: attr(data-label);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 600;
+}
+
+:root:not([data-btn="metal"]) .aq-tab:hover:not([aria-selected="true"]) {
+  color: var(--ink);
+}
+
+:root:not([data-btn="metal"]) .aq-tab[aria-selected="true"] {
+  color: var(--pill-ink);
+  font-weight: 600;
+}
+
+/* Fémen az 1.x fém fülgombok (app.css, .e2-tab); sáv és pirula nélkül */
+[data-btn="metal"] .aq-tabs {
+  display: flex;
+  gap: 4px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+[data-btn="metal"] .aq-pill {
+  display: none;
+}
+
+[data-btn="metal"] .aq-tab {
+  border-radius: var(--r-metal);
+  font-size: var(--fs-sm);
+}
+
+/* Globális sávok (2.0): kártyastílusban, a tartalmuk és a feltételük változatlan. Tömör, enyhén színezett felület
+ * (nem áttetsző), a fajtát az ikon és a szöveg is mondja. */
+.aq-banners {
+  gap: 8px;
+  padding: 4px 12px 8px;
+}
+
+.aq-banner {
+  --tone: var(--accent);
+  border: 0;
+  border-radius: var(--r-card);
+  background-color: color-mix(in oklab, var(--tone) 10%, var(--card-bg));
+  box-shadow: var(--shadow-card);
+  padding: 8px 14px;
+}
+
+.aq-banner[data-tone="danger"] { --tone: var(--danger); }
+.aq-banner[data-tone="warn"] { --tone: var(--warn); }
+.aq-banner[data-tone="ok"] { --tone: var(--ok); }
+.aq-banner[data-tone="neutral"] { background-color: var(--card-bg); }
+
+:root[data-theme$="-light"]:not([data-gfx="low"]) .aq-banner {
+  border: var(--stroke) solid var(--card-edge);
+}
+
+/* Toast (2.0): alul középen, a lejátszósáv fölött, tömör pirula; belépéskor áttűnés + --toast-rise */
+.aq-toast-host {
+  position: fixed;
+  inset-inline: 0;
+  bottom: calc(var(--playerbar-h) + 16px);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 12px;
+  pointer-events: none;
+}
+
+.aq-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  max-width: min(520px, 100%);
+  padding: 6px 8px 6px 12px;
+  border-radius: 19px;
+  background-color: var(--toast-bg);
+  color: var(--toast-ink);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  box-shadow: 0 10px 24px -10px rgb(0 0 0 / 0.5);
+  animation: aq-toast-in var(--dur-toast) var(--ease-out) both;
+}
+
+.aq-toast-icon {
+  color: var(--toast-icon);
+}
+
+.aq-toast-close {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.aq-toast-close:hover {
+  background-color: color-mix(in oklab, var(--toast-ink) 14%, transparent);
+}
+
+@keyframes aq-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--toast-rise));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+:root[data-gfx="low"] .aq-toast {
+  box-shadow: none;
+}
+
+/* Kör alakú témaváltás (aqulify-temavalto): csak a kör látsszon, keresztáttűnés nélkül */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
 
 /* F3 Mérés nézet: a nézetcsoporton belüli nézetek (2. szint) aláhúzott fülsorként, hogy ne versengjen a csoporttal */
@@ -789,10 +1076,24 @@ textarea.aq-text-input {
   transition: transform 60ms linear;
 }
 
-/* Mozgáscsökkentés (DESIGN.md 8. pont) */
+/* Mozgáscsökkentés (DESIGN.md 2.0, R4): olyan, mint az alacsony grafika; csak a fül-pirula csúszása és a toast
+ * áttűnése marad (a --toast-rise ilyenkor 0, a tokens.css adja). */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+
+  .aq-pill {
+    transition-duration: var(--dur-pill) !important;
+  }
+
+  .aq-toast {
+    animation-duration: var(--dur-toast) !important;
+  }
+}
+
+/* R22: alacsony grafikánál nincs belépő és témaváltó kör (a JS nem indítja); a fül-pirula és a toast marad */
+:root[data-gfx="low"] .e2-atmo {
+  display: none;
 }
