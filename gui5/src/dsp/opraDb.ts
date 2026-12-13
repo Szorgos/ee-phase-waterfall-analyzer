@@ -7,6 +7,8 @@
  *   töltjük le, és a feldolgozott, tömör változatát a felhasználó gépén (IndexedDB) tartjuk meg.
  * - Ha az IndexedDB nem érhető el (vagy a mentés nem sikerül), az adatbázis csak a munkamenet végéig marad meg; ezt a
  *   felület kiírja.
+ * - Az OPRA-logót (a feltüntetéshez) ugyanígy, az adatbázissal együtt, kattintásra töltjük le és tároljuk; ha nem
+ *   jön le, a felület a szöveges hivatkozásnál marad.
  * - Az átvitel a meglévő `importApply` úton megy (`applyImportedConfig`), a WS-protokoll nem változik.
  */
 import type { NormalizedImportResult, ImportSkippedLine } from "@/dsp/importApply";
@@ -18,6 +20,13 @@ export const OPRA_REPO_URL = "https://github.com/opra-project/OPRA";
 export const OPRA_LICENSE_URL = "https://creativecommons.org/licenses/by-sa/4.0/";
 /** Biztonsági felső határ a letöltésre (a fájl 2026-12-ben 12,6 MB). */
 export const OPRA_MAX_BYTES = 64 * 1024 * 1024;
+/**
+ * Az OPRA-logó (a tároló `images/` mappájából; a README a böngészők feltüntetéséhez kéri). Nem csomagoljuk be: az
+ * adatbázissal együtt, kattintásra töltjük le, és ugyanabba a helyi tárba kerül.
+ */
+export const OPRA_LOGO_URL = "https://raw.githubusercontent.com/opra-project/OPRA/main/images/opra_logo.png";
+/** A logó 2026-12-ben 46 KB; ennél jóval nagyobb válasz nem logó. */
+export const OPRA_LOGO_MAX_BYTES = 512 * 1024;
 
 export type OpraSubtype = "over_the_ear" | "on_ear" | "in_ear" | "earbuds";
 
@@ -429,9 +438,44 @@ export async function downloadOpraDb(
   return parseOpraJsonl(text);
 }
 
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/**
+ * PNG-ellenőrzés a fájl fejléce alapján: aláírás, az első blokk IHDR, és értelmes képméret. Nem PNG (pl. egy HTML
+ * hibaoldal), üres vagy csonka adat: null. Így hamis vagy üres kép nem kerül a felületre.
+ */
+export function pngSize(buf: ArrayBuffer): { width: number; height: number } | null {
+  const b = new Uint8Array(buf);
+  if (b.length < 33) return null;
+  for (let i = 0; i < PNG_SIGNATURE.length; i++) if (b[i] !== PNG_SIGNATURE[i]) return null;
+  if (String.fromCharCode(b[12]!, b[13]!, b[14]!, b[15]!) !== "IHDR") return null;
+  const dv = new DataView(buf);
+  const width = dv.getUint32(16);
+  const height = dv.getUint32(20);
+  if (width < 1 || height < 1 || width > 10000 || height > 10000) return null;
+  return { width, height };
+}
+
+/**
+ * Az OPRA-logó letöltése (csak a felhasználó kattintására, az adatbázissal együtt). Soha nem dob: bármilyen hibánál
+ * (hálózat, HTTP, nem PNG, túl nagy) null, és a felület a szöveges hivatkozásnál marad.
+ */
+export async function downloadOpraLogo(fetchImpl: typeof fetch = fetch): Promise<ArrayBuffer | null> {
+  try {
+    const resp = await fetchImpl(OPRA_LOGO_URL, { cache: "no-store" });
+    if (!resp.ok) return null;
+    const buf = await resp.arrayBuffer();
+    if (buf.byteLength > OPRA_LOGO_MAX_BYTES) return null;
+    return pngSize(buf) ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
 const IDB_NAME = "aqulify_opra";
 const IDB_STORE = "db";
 const IDB_KEY = "database_v1";
+const IDB_LOGO_KEY = "logo_v1";
 
 interface StoredOpra {
   v: 1;
@@ -484,18 +528,14 @@ function isStoredOpra(x: unknown): x is StoredOpra {
   );
 }
 
-/** A helyi másolat (IndexedDB) beolvasása; nincs vagy hibás: null. Hálózatot nem használ. */
-export async function readOpraCache(): Promise<{ db: OpraDb; savedAt: string } | null> {
+async function idbGet(key: string): Promise<unknown> {
   const idb = await openIdb();
   if (!idb) return null;
   try {
-    return await new Promise((resolve) => {
+    return await new Promise<unknown>((resolve) => {
       const tx = idb.transaction(IDB_STORE, "readonly");
-      const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
-      req.onsuccess = () => {
-        const v: unknown = req.result;
-        resolve(isStoredOpra(v) ? { db: v.db, savedAt: v.savedAt } : null);
-      };
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => resolve(req.result);
       req.onerror = () => resolve(null);
     });
   } catch {
@@ -505,15 +545,13 @@ export async function readOpraCache(): Promise<{ db: OpraDb; savedAt: string } |
   }
 }
 
-/** A feldolgozott adatbázis mentése a gépre. Visszatérés: sikerült-e. */
-export async function writeOpraCache(db: OpraDb, savedAt: string): Promise<boolean> {
+async function idbPut(key: string, value: unknown): Promise<boolean> {
   const idb = await openIdb();
   if (!idb) return false;
   try {
-    return await new Promise((resolve) => {
+    return await new Promise<boolean>((resolve) => {
       const tx = idb.transaction(IDB_STORE, "readwrite");
-      const payload: StoredOpra = { v: 1, savedAt, db };
-      tx.objectStore(IDB_STORE).put(payload, IDB_KEY);
+      tx.objectStore(IDB_STORE).put(value, key);
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => resolve(false);
       tx.onabort = () => resolve(false);
@@ -523,4 +561,40 @@ export async function writeOpraCache(db: OpraDb, savedAt: string): Promise<boole
   } finally {
     idb.close();
   }
+}
+
+/** A helyi másolat (IndexedDB) beolvasása; nincs vagy hibás: null. Hálózatot nem használ. */
+export async function readOpraCache(): Promise<{ db: OpraDb; savedAt: string } | null> {
+  const v = await idbGet(IDB_KEY);
+  return isStoredOpra(v) ? { db: v.db, savedAt: v.savedAt } : null;
+}
+
+/** A feldolgozott adatbázis mentése a gépre. Visszatérés: sikerült-e. */
+export function writeOpraCache(db: OpraDb, savedAt: string): Promise<boolean> {
+  const payload: StoredOpra = { v: 1, savedAt, db };
+  return idbPut(IDB_KEY, payload);
+}
+
+/** A munkamenet saját logópéldánya (akkor is, ha a helyi mentés nem sikerült). */
+let logoMemory: ArrayBuffer | null = null;
+
+export function opraLogoMemory(): ArrayBuffer | null {
+  return logoMemory;
+}
+
+export function setOpraLogoMemory(png: ArrayBuffer | null): void {
+  logoMemory = png;
+}
+
+/** A logó helyi másolata; nincs, vagy nem érvényes PNG: null. Hálózatot nem használ. */
+export async function readOpraLogoCache(): Promise<ArrayBuffer | null> {
+  const v = (await idbGet(IDB_LOGO_KEY)) as { v?: number; png?: unknown } | null;
+  if (!v || v.v !== 1 || !(v.png instanceof ArrayBuffer)) return null;
+  return pngSize(v.png) ? v.png : null;
+}
+
+/** A logó mentése ugyanabba a helyi tárba, mint az adatbázis. Csak érvényes PNG kerül be. */
+export function writeOpraLogoCache(png: ArrayBuffer): Promise<boolean> {
+  if (!pngSize(png)) return Promise.resolve(false);
+  return idbPut(IDB_LOGO_KEY, { v: 1, png });
 }

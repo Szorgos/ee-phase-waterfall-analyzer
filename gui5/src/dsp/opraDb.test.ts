@@ -17,7 +17,13 @@ import { applyImportedConfig } from "./importApply";
 import {
   buildOpraIndex,
   downloadOpraDb,
+  downloadOpraLogo,
   filterOpraVendors,
+  OPRA_LOGO_MAX_BYTES,
+  OPRA_LOGO_URL,
+  pngSize,
+  readOpraLogoCache,
+  writeOpraLogoCache,
   opraEqToImport,
   opraFold,
   opraPresetName,
@@ -220,6 +226,63 @@ describe("OPRA letöltés (csak kattintásra hívva)", () => {
     expect(typeof indexedDB).toBe("undefined");
     expect(await writeOpraCache(parseOpraJsonl(SAMPLE), "2026-12-13T12:00:00.000Z")).toBe(false);
     expect(await readOpraCache()).toBeNull();
+  });
+});
+
+/** Legkisebb, fejlécében érvényes PNG (aláírás + IHDR, 1590 × 628, mint a valódi logó). */
+function fakePng(width = 1590, height = 628): ArrayBuffer {
+  const b = new Uint8Array(45);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  b.set([0, 0, 0, 13], 8);
+  b.set([0x49, 0x48, 0x44, 0x52], 12); // "IHDR"
+  const dv = new DataView(b.buffer);
+  dv.setUint32(16, width);
+  dv.setUint32(20, height);
+  b.set([8, 6, 0, 0, 0], 24);
+  return b.buffer;
+}
+
+describe("OPRA-logó (kattintásra, az adatbázissal együtt)", () => {
+  it("PNG-fejléc ellenőrzése: érvényes, HTML-hibaoldal, üres, csonka, képtelen méret", () => {
+    expect(pngSize(fakePng())).toEqual({ width: 1590, height: 628 });
+    expect(pngSize(new TextEncoder().encode("<html>404: Not Found</html>                ").buffer)).toBeNull();
+    expect(pngSize(new ArrayBuffer(0))).toBeNull();
+    expect(pngSize(fakePng().slice(0, 20))).toBeNull();
+    expect(pngSize(fakePng(0, 628))).toBeNull();
+  });
+
+  it("sikeres letöltés: a valódi logó-URL-ről, a PNG adatai változatlanul", async () => {
+    const urls: string[] = [];
+    const png = fakePng();
+    const fake = (async (url: string) => {
+      urls.push(url);
+      return new Response(png, { status: 200, headers: { "Content-Type": "image/png" } });
+    }) as unknown as typeof fetch;
+    const got = await downloadOpraLogo(fake);
+    expect(urls).toEqual([OPRA_LOGO_URL]);
+    expect(got).not.toBeNull();
+    expect(new Uint8Array(got!)).toEqual(new Uint8Array(png));
+  });
+
+  it("sikertelen letöltés: 404, hálózati hiba, nem PNG, túl nagy válasz → null (nincs hamis kép)", async () => {
+    const respond = (body: BodyInit, status = 200) =>
+      (async () => new Response(body, { status })) as unknown as typeof fetch;
+    expect(await downloadOpraLogo(respond("404: Not Found", 404))).toBeNull();
+    expect(await downloadOpraLogo(respond("<html>captive portal</html>"))).toBeNull();
+    expect(await downloadOpraLogo(respond(new ArrayBuffer(0)))).toBeNull();
+    const huge = new Uint8Array(OPRA_LOGO_MAX_BYTES + 1);
+    huge.set(new Uint8Array(fakePng()), 0);
+    expect(await downloadOpraLogo(respond(huge))).toBeNull();
+    const offline = (async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+    expect(await downloadOpraLogo(offline)).toBeNull();
+  });
+
+  it("IndexedDB nélkül a logó mentése és beolvasása nem sikerül; érvénytelen adat be sem kerül", async () => {
+    expect(await writeOpraLogoCache(fakePng())).toBe(false);
+    expect(await writeOpraLogoCache(new ArrayBuffer(8))).toBe(false);
+    expect(await readOpraLogoCache()).toBeNull();
   });
 });
 

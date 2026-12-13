@@ -4,6 +4,11 @@ import { applyImportedConfig, skippedReasonText } from "@/dsp/importApply";
 import {
   buildOpraIndex,
   downloadOpraDb,
+  downloadOpraLogo,
+  opraLogoMemory,
+  readOpraLogoCache,
+  setOpraLogoMemory,
+  writeOpraLogoCache,
   filterOpraVendors,
   opraEqToImport,
   opraMemory,
@@ -39,6 +44,21 @@ function errorText(e: OpraLoadError, t: TFn): string {
   return t("opra.errNetwork");
 }
 
+/** A logó képcíme (Blob URL), vagy null, ha nincs logó, vagy a környezet nem tud Blob URL-t. */
+function useLogoUrl(png: ArrayBuffer | null): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!png || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+      setUrl(null);
+      return;
+    }
+    const u = URL.createObjectURL(new Blob([png], { type: "image/png" }));
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [png]);
+  return url;
+}
+
 function LinkButton({ url, children, testId }: { url: string; children: ReactNode; testId?: string }) {
   return (
     <button
@@ -71,6 +91,10 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<OpraLoadError | null>(null);
+  const [logo, setLogo] = useState<ArrayBuffer | null>(() => opraLogoMemory());
+  // Ha a kép mégsem jeleníthető meg (sérült adat), a szöveges hivatkozás marad, üres kép nem
+  const [logoBroken, setLogoBroken] = useState(false);
+  const logoUrl = useLogoUrl(logo);
 
   const [query, setQuery] = useState("");
   const [vendorId, setVendorId] = useState<string | null>(null);
@@ -97,6 +121,21 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
     };
   }, [cacheChecked]);
 
+  // A logó helyi másolata (hálózat nélkül)
+  useEffect(() => {
+    if (opraLogoMemory()) return;
+    let alive = true;
+    void readOpraLogoCache().then((png) => {
+      if (!alive || !png) return;
+      setOpraLogoMemory(png);
+      setLogoBroken(false);
+      setLogo(png);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const nf = useMemo(() => new Intl.NumberFormat(lang), [lang]);
 
   const handleDownload = async () => {
@@ -104,6 +143,14 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
     setProgress(0);
     setError(null);
     setFeedback(null);
+    // A logó az adatbázissal együtt, ugyanarra a kattintásra jön; a hibája az adatbázist nem érinti
+    const logoJob = downloadOpraLogo().then(async (png) => {
+      if (!png) return;
+      await writeOpraLogoCache(png);
+      setOpraLogoMemory(png);
+      setLogoBroken(false);
+      setLogo(png);
+    });
     try {
       const db = await downloadOpraDb((b) => setProgress(b));
       const at = new Date().toISOString();
@@ -117,6 +164,7 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
     } catch (e) {
       setError(e instanceof OpraLoadError ? e : new OpraLoadError("network"));
     } finally {
+      await logoJob;
       setDownloading(false);
     }
   };
@@ -204,6 +252,24 @@ export function OpraBrowser({ t, lang }: { t: TFn; lang: string }) {
         className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 rounded-sm border border-border bg-surface-0 text-[11px] text-ink-muted"
         data-testid="opra-attribution"
       >
+        {logoUrl && !logoBroken && (
+          <button
+            type="button"
+            className="inline-flex items-center rounded-sm bg-white px-1.5 py-1"
+            onClick={() => openExternalUrl(OPRA_REPO_URL)}
+            title={OPRA_REPO_URL}
+            data-testid="opra-logo-link"
+          >
+            {/* Fehér alapon, hogy minden témában látsszon (a logó átlátszó hátterű, fekete rajzolatú) */}
+            <img
+              src={logoUrl}
+              alt="OPRA"
+              className="block h-[14px] w-auto"
+              onError={() => setLogoBroken(true)}
+              data-testid="opra-logo"
+            />
+          </button>
+        )}
         <span>{t("opra.about")}</span>
         <LinkButton url={OPRA_REPO_URL} testId="opra-link-repo">
           OPRA
