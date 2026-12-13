@@ -1349,6 +1349,49 @@ static void testSmart() {
           "szabályok: hibás mező, művelet, érték, korlát, rendezés elutasítva; egységes alak oda-vissza; a négy alaplista "
           "érvényes (magyar és angol névvel)");
 
+    {   // alaplisták nyelve: átnevezés mindkét irányba, a felhasználó listái maradnak, ismételve nem ment
+        std::string saved;
+        int saves = 0;
+        player::PlaylistStore s([&](const std::string& d) { saved = d; ++saves; });
+        s.seedOnce(library::defaultSmartLists(false));
+        const auto en = library::defaultSmartLists(false), hu = library::defaultSmartLists(true);
+        const auto names = [&] {
+            std::vector<std::string> v;
+            for (const auto& l : s.all()) v.push_back(l.name);
+            return v;
+        };
+        const auto before = s.all();
+        const uint64_t rev0 = s.rev();
+        const bool toHu = library::relocalizeDefaultSmartLists(s, true) && s.rev() == rev0 + 1 && saves == 2 &&
+                          names() == std::vector<std::string>{ hu[0].first, hu[1].first, hu[2].first, hu[3].first } &&
+                          saved.find("Legutóbb hozzáadott") != std::string::npos && saved.find("Recently added") == std::string::npos;
+        bool updatedKept = true;
+        for (size_t i = 0; i < before.size(); ++i) updatedKept = updatedKept && s.all()[i].updated == before[i].updated;
+        const uint64_t rev1 = s.rev();
+        const bool again = !library::relocalizeDefaultSmartLists(s, true) && s.rev() == rev1 && saves == 2;
+        const bool toEn = library::relocalizeDefaultSmartLists(s, false) &&
+                          names() == std::vector<std::string>{ en[0].first, en[1].first, en[2].first, en[3].first };
+        const std::string renamedId = s.all()[0].id, ruledId = s.all()[1].id;
+        s.rename(renamedId, "Saját kedvenceim");                                 // a felhasználó átnevezte
+        s.setRules(ruledId, "{\"match\":\"all\",\"conditions\":[],\"sort\":\"title\",\"desc\":false,\"limit\":3}");
+        std::string manual, ownSmart;
+        s.create("Never played", {}, manual);                                    // kézi (nem okos) lista alapnévvel
+        s.createSmart("Recently played", "{\"match\":\"any\",\"conditions\":[],\"sort\":\"added\",\"desc\":true,\"limit\":0}", ownSmart);
+        library::relocalizeDefaultSmartLists(s, true);
+        const std::vector<std::string> after = names();
+        const bool kept = after.size() == 6 && after[0] == "Saját kedvenceim" && after[1] == en[1].first &&
+                          after[2] == hu[2].first && after[3] == hu[3].first && after[4] == "Never played" &&
+                          after[5] == "Recently played";
+        std::string clean;
+        int cleanSaves = 0;
+        player::PlaylistStore fresh([&](const std::string&) { ++cleanSaves; });
+        fresh.seedOnce(hu);
+        const bool noWrite = !library::relocalizeDefaultSmartLists(fresh, true) && cleanSaves == 1;   // csak a magolás mentett
+        CHECK(toHu && updatedKept && again && toEn && kept && noWrite,
+              "alaplisták nyelve: átnevezés magyarra és angolra, az átnevezett, átszabott és kézi lista marad, "
+              "ismételve és egyező nyelven nem ment");
+    }
+
     // kiértékelés egy ismert zenetáron
     library::Index idx;
     const int64_t now = 2000000000;

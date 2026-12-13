@@ -145,24 +145,29 @@ describe("Mono panel: javasolt beállítások, szűrőmód és futó állapot", 
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "set_mono", mode: 0, subMode: 1 }));
   });
 
-  it("futásidejű mezők nélkül átvételre vár, nem ír túlterhelést; velük a futó módot és a késleltetést", () => {
+  it("futásidejű mezők nélkül átvételre vár, nem ír FIR-hibát; velük a futó módot és a késleltetést", () => {
     spy();
     act(() => root.render(<MonoPanel />));
     engineState(base);
     for (const id of ["status-sub-mode", "status-mono-mode"]) {
       expect(q(id)?.textContent).toContain("Átvételre vár");
-      expect(q(id)?.textContent).not.toContain("túlterhelés");
+      expect(q(id)?.textContent).not.toContain("nem indult el");
     }
 
     engineState({ ...base, modeActive: 1, subModeActive: 1, latencyMs: 78.29, subLatencyMs: 155.25 });
     expect(q("status-mono-mode")?.textContent).toContain("késleltetés: 78 ms");
     expect(q("status-sub-mode")?.textContent).toContain("késleltetés: 155 ms");
-    expect(container.textContent).not.toContain("túlterhelés");
+    expect(container.textContent).not.toContain("nem indult el");
 
-    // Átvett FIR beállítás mellett IIR fut: ez a túlterhelés
+    // Átvett FIR beállítás mellett IIR fut: a FIR nem indult el vagy leállt
     engineState({ ...base, modeActive: 0, subModeActive: 1, latencyMs: 0, subLatencyMs: 155.25 });
-    expect(q("status-mono-mode")?.textContent).toContain("túlterhelés");
-    expect(q("status-sub-mode")?.textContent).not.toContain("túlterhelés");
+    expect(q("status-mono-mode")?.textContent).toContain("A FIR-szűrő nem indult el, vagy leállt");
+    expect(q("status-sub-mode")?.textContent).not.toContain("nem indult el");
+
+    // A mélyvágásnál ugyanez
+    engineState({ ...base, modeActive: 1, subModeActive: 0, latencyMs: 78.29, subLatencyMs: 0 });
+    expect(q("status-sub-mode")?.textContent).toContain("A FIR-szűrő nem indult el, vagy leállt");
+    expect(container.textContent).not.toContain("túlterhelés");
 
     // Beállításváltás után a régi futásidejű adat nem marad kint
     click("seg-sub-mode-iir");

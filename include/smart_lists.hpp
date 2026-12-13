@@ -23,6 +23,7 @@
 #include "music_library.hpp"
 #include "play_queue.hpp"
 #include "play_stats.hpp"
+#include "playlists.hpp"
 
 namespace ee_analyzer::library {
 
@@ -67,5 +68,10 @@ std::string foldCase(const std::string& s);
 
 /** A beépített alaplisták (név, szabályok JSON), az első induláskor kerülnek a listák közé. hungarian: a nevek nyelve. */
 std::vector<std::pair<std::string, std::string>> defaultSmartLists(bool hungarian);
+
+/** A felhasználó által át nem nevezett alaplisták a motor nyelvére (induláskor és nyelvváltáskor). true: volt átnevezés. */
+inline bool relocalizeDefaultSmartLists(player::PlaylistStore& store, bool hungarian) {
+    return store.relocalizeDefaults(defaultSmartLists(hungarian), defaultSmartLists(!hungarian));
+}
 
 } // namespace ee_analyzer::library

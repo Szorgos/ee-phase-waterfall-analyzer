@@ -36,7 +36,8 @@ const MONO_PRESETS = [
 
 /**
  * A motor a `set_mono` után a küldőnek nem küld új állapotot, ezért a futó módot és a késleltetést a panel kéri le
- * (`get_state`): egyszer a változás után, amíg nincs adat 2 s-onként, FIR mellett 10 s-onként (túlterhelés észlelése).
+ * (`get_state`): egyszer a változás után, amíg nincs adat 2 s-onként, FIR mellett 10 s-onként (a menet közbeni
+ * FIR-leállás észlelése).
  * Lenyomott egérgomb (húzás) közben nem kér, hogy a válasz ne írja felül a félkész állítást.
  */
 function useRuntimeRefresh(needed: boolean, unknown: boolean, fir: boolean, settings: string) {
@@ -113,7 +114,7 @@ function RunningStatus({
       mode: t(active === MODE_FIR ? "mono.modeFir" : "mono.modeIir"),
       ms: Math.round(latencyMs),
     });
-    // Átvett beállításnál FIR helyett IIR csak a FIR leállása (túlterhelés) után fut
+    // Átvett beállításnál FIR helyett IIR akkor fut, ha a FIR-példány nem indult el vagy leállt (nem CPU-terhelés miatt)
     if (selected === MODE_FIR && active === MODE_IIR) warn = t("mono.firFallback");
     else if (selected !== active) warn = t("mono.runningDiffers");
   }
