@@ -283,6 +283,14 @@ if(WIN32)
     target_link_libraries(test_watchdog PRIVATE ws2_32 iphlpapi shell32 ole32 advapi32)
 endif()
 
+# Valódi túlterhelés-érzékelés, 1a lépés: közös mérőszám-szerkezet, halmozott számlálók, CPU-idő hányad
+add_executable(test_rt_load_stats src/test_rt_load_stats.cpp)
+target_link_libraries(test_rt_load_stats PRIVATE ee_dsp_core Threads::Threads)
+target_include_directories(test_rt_load_stats PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+if(WIN32)
+    target_link_libraries(test_rt_load_stats PRIVATE ws2_32 iphlpapi)
+endif()
+
 # Beépített hibajelentés, küldő: hozzájárulás, méretkorlát, tisztítás, helyi HTTP-próba (curl / WinHTTP)
 add_executable(test_report_sender src/test_report_sender.cpp)
 target_link_libraries(test_report_sender PRIVATE ee_dsp_core Threads::Threads)
