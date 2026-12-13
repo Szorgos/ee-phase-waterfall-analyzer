@@ -12,6 +12,7 @@
  * A zita-convolver forrása az Ardour projekt hordozható (Windows-on is futó) változata (third_party/zita-convolver).
  */
 #include "ee_dsp.hpp"
+#include "thread_cpu_clock.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +35,30 @@ namespace {
 std::mutex& fftwLock() {
     static std::mutex m;
     return m;
+}
+
+/**
+ * Zita Convlevel munkaszál-visszahívások (K1): a zita nem olvas órát, az Aqulify itt méri a segédszál
+ * CPU-idejét és könyveli a szinthez tartozó atomi számlálóba (0 foglalás, 0 zár, 0 kivétel).
+ */
+uint64_t zitaWorkerBegin(void* /*ctx*/, uint32_t /*level*/) noexcept {
+    if constexpr (load::PlatformThreadCpuClock::kSupported) {
+        return load::PlatformThreadCpuClock{}();
+    }
+    return 0u;
+}
+
+void zitaWorkerEnd(void* ctx, uint32_t level, uint64_t startCpuNs) noexcept {
+    if constexpr (load::PlatformThreadCpuClock::kSupported) {
+        auto* counters = static_cast<load::HelperCpuCounters*>(ctx);
+        if (!counters) return;
+        const uint64_t now = load::PlatformThreadCpuClock{}();
+        counters->addLevelCpuNs(level, load::counterDelta(startCpuNs, now));
+    } else {
+        (void)ctx;
+        (void)level;
+        (void)startCpuNs;
+    }
 }
 
 std::vector<float> resampleChannel(const std::vector<float>& in, uint32_t inRate, uint32_t outRate) {
@@ -313,6 +338,9 @@ bool ZitaInstance::init(const ConvKernel& k, uint32_t quantum) {
     std::lock_guard<std::mutex> lk(fftwLock());
     auto* conv = new ArdourZita::Convproc();
     conv->set_options(0);
+    if (helperCpuCounters_ && load::PlatformThreadCpuClock::kSupported) {
+        conv->set_worker_callbacks(&zitaWorkerBegin, &zitaWorkerEnd, helperCpuCounters_);
+    }
     const float density = 0.5F;
     const uint32_t size = static_cast<uint32_t>(k.left.size());
     if (conv->configure(2, 2, size, blocksize, blocksize, ArdourZita::Convproc::MAXPART, density) != 0 ||
@@ -349,6 +377,9 @@ bool ZitaInstance::initFir(const std::vector<float>& h, uint32_t quantum, uint32
     std::lock_guard<std::mutex> lk(fftwLock());
     auto* conv = new ArdourZita::Convproc();
     conv->set_options(0);
+    if (helperCpuCounters_ && load::PlatformThreadCpuClock::kSupported) {
+        conv->set_worker_callbacks(&zitaWorkerBegin, &zitaWorkerEnd, helperCpuCounters_);
+    }
     const uint32_t size = static_cast<uint32_t>(h.size());
     bool ok = conv->configure(channels, channels, size, quantum, quantum, ArdourZita::Convproc::MAXPART, 0.5F) == 0;
     for (uint32_t c = 0; ok && c < channels; ++c)

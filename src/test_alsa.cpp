@@ -563,6 +563,47 @@ int main() {
 
     testLongFilterFlush();
 
+    std::printf("\n[H1] ALSA kimeneti szál CPU-idő mérése (PlayerOutput / FilePlayer)\n");
+    {
+        const fs::path wavH1 = fs::temp_directory_path() / "aq_test_alsa_h1.wav";
+        writeWav(wavH1, 48000, 48000 * 2);
+        ChainPlayerDsp dsp(transparentParams());
+        auto* alsaH1 = new AlsaPlayerOutput("null");
+        alsaH1->setExclusiveDsp(&dsp);
+        auto* sharedH1 = new NullShared;
+        auto* selH1 = new SelectablePlayerOutput(std::unique_ptr<PlayerOutput>(sharedH1), std::unique_ptr<PlayerOutput>(alsaH1));
+        selH1->setExclusive(true);
+        FilePlayer fpH1{ std::unique_ptr<PlayerOutput>(selH1) };
+
+        const auto s0 = fpH1.outputDspCpuSnapshot();
+        CHECK(fpH1.open(wavH1.string()), "H1: teszt WAV megnyitása ALSA null kimeneten");
+        const bool gotWork = waitUntil([&] {
+            const auto cur = fpH1.outputDspCpuSnapshot();
+            return cur.audioTimeNs > s0.audioTimeNs && cur.cpuTimeNs > s0.cpuTimeNs;
+        }, 3000);
+        const auto s1 = fpH1.outputDspCpuSnapshot();
+        const auto s1Direct = alsaH1->dspCpuSnapshot();
+        const auto r = ee_analyzer::load::computeCpuRatio(s0, s1);
+        CHECK(gotWork && r.valid && r.audioTimeNs > 0 && r.cpuTimeNs > 0 && r.ratio() > 0.0,
+              "H1: ALSA kimeneti szál mér lejátszás közben (audioNs=%llu, cpuNs=%llu, ratio=%.4f)",
+              static_cast<unsigned long long>(r.audioTimeNs),
+              static_cast<unsigned long long>(r.cpuTimeNs), r.ratio());
+        CHECK(s1.audioTimeNs == s1Direct.audioTimeNs && s1.cpuTimeNs == s1Direct.cpuTimeNs,
+              "H1: FilePlayer::outputDspCpuSnapshot() továbbítja az ALSA számlálókat");
+
+        // Szünet alatt nem nő a feldolgozott hangidő
+        fpH1.pause();
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        const auto p0 = fpH1.outputDspCpuSnapshot();
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        const auto p1 = fpH1.outputDspCpuSnapshot();
+        CHECK(!ee_analyzer::load::computeCpuRatio(p0, p1).valid,
+              "H1: szünet alatt az ALSA hangideje nem nő (valid == false)");
+        fpH1.stop();
+        std::error_code ec;
+        fs::remove(wavH1, ec);
+    }
+
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

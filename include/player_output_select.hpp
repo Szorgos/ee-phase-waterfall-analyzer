@@ -116,6 +116,16 @@ public:
         if (PlayerOutput* c = cur_.load()) return c->actualRate();
         return 0;
     }
+    /** T3: mindkét kimenet halmozott elkésett periódusai (kimenetváltáskor sem csökken). */
+    uint64_t lateAudioPeriods() const noexcept override {
+        return (shared_ ? shared_->lateAudioPeriods() : 0u) + (exclusive_ ? exclusive_->lateAudioPeriods() : 0u);
+    }
+    /** A kimeneti hangszál halmozott CPU- és hangideje (mindkét kimenet összege, hogy váltáskor se csökkenjen). */
+    load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept override {
+        const auto s = shared_ ? shared_->dspCpuSnapshot() : load::ThreadCpuSnapshot{};
+        const auto e = exclusive_ ? exclusive_->dspCpuSnapshot() : load::ThreadCpuSnapshot{};
+        return load::ThreadCpuSnapshot{ s.cpuTimeNs + e.cpuTimeNs, s.audioTimeNs + e.audioTimeNs };
+    }
 
 private:
     void setFallback(const std::string& s) { std::lock_guard<std::mutex> lk(m_); fallback_ = s; }

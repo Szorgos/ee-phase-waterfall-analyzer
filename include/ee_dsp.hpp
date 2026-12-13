@@ -299,6 +299,11 @@ public:
      * A példány életében legfeljebb egyszer (ép -> leállt átmenetkor) hív rajta relaxed add(1)-et.
      */
     void setStopCounter(load::AtomicCounter* counter) noexcept { stopCounter_ = counter; }
+    /**
+     * Szintenkénti segédszál CPU-számláló beállítása (nem valós idejű, init() / initFir() előtt).
+     * A mutatott objektumnak tovább kell élnie, mint a ZitaInstance (a destruktor leállítja a szálakat).
+     */
+    void setHelperCpuCounters(load::HelperCpuCounters* counters) noexcept { helperCpuCounters_ = counters; }
     void reset();
 
 private:
@@ -307,6 +312,7 @@ private:
     uint32_t quantum_ = 0;
     std::atomic<bool> failed_{false};
     load::AtomicCounter* stopCounter_ = nullptr; // írja: létrehozó szál init előtt; valós idejű szál csak relaxed add(1)
+    load::HelperCpuCounters* helperCpuCounters_ = nullptr; // írja: létrehozó szál init előtt; zita munkaszálak relaxed fetch_add
 };
 
 // ============================================================ Loudness (LSP loud_comp)

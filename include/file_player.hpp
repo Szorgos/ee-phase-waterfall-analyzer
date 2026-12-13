@@ -95,6 +95,8 @@ public:
     virtual uint32_t actualRate() const { return 0; }
     /** T3: elkésett hangperiódusok / írási hibák halmozott száma ezen a kimeneten (nem nullázódik). */
     virtual uint64_t lateAudioPeriods() const noexcept { return 0; }
+    /** A kimeneti hangszál (pl. kizárólagos ALSA + DSP) halmozott CPU- és hangideje (nem nullázódik). */
+    virtual load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept { return {}; }
 };
 
 class FilePlayer {
@@ -197,6 +199,10 @@ public:
     uint64_t playerUnderruns() const noexcept { return underruns_.load(std::memory_order_relaxed); }
     /** T3: a lejátszó kimenetének (pl. ALSA) halmozott elkésett periódusai / írási hibái. */
     uint64_t outputLateAudioPeriods() const noexcept { return out_ ? out_->lateAudioPeriods() : 0; }
+    /** A kimeneti hangszál (kizárólagos ALSA + DSP) halmozott CPU- és hangideje (figyelő szál olvassa). */
+    load::ThreadCpuSnapshot outputDspCpuSnapshot() const noexcept {
+        return out_ ? out_->dspCpuSnapshot() : load::ThreadCpuSnapshot{};
+    }
     /** A dekódoló szál halmozott CPU- és hangideje (figyelő szál olvassa, nem nulláz). */
     load::ThreadCpuSnapshot decoderCpuSnapshot() const noexcept { return decoderCpuMeter_.snapshot(); }
     /** A felmintavételező segédszálának halmozott CPU-ideje (figyelő szál olvassa, nem nulláz). */

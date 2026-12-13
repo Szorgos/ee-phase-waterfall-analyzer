@@ -35,6 +35,7 @@
 #include "ab_compare.hpp"
 #include "out_stage.hpp"
 #include "rt_load_stats.hpp"
+#include "thread_cpu_clock.hpp"
 #include "watchdog.hpp"
 
 namespace ee_analyzer {
@@ -46,6 +47,7 @@ public:
 
     AetherChain() {
         ee::initDsp();
+        monoBass_.setHelperCpuCounters(&helperCpuCounters_);
         for (auto* v : { &aL_, &aR_, &bL_, &bR_, &dryL_, &dryR_ }) v->assign(kChunk, 0.0f);
         current_ = transparentParams();
         saved_ = current_;
@@ -337,11 +339,11 @@ public:
         return monoBass_.helperFallbackActive() || convFailed_.load(std::memory_order_relaxed);
     }
     /**
-     * FIR- és konvolver-segédszál (zita Convlevel) CPU-pillanatképe.
-     * NINCS MEGVALÓSÍTVA: a zita-convolver belső ZConvlevel szálai a third_party/zita-convolver alatt futnak,
-     * amely nem módosítható jóváhagyás nélkül (a visszatérő pillanatkép 0 -> valid == false).
+     * FIR- és konvolver-segédszálak (zita Convlevel) szintenkénti halmozott CPU-pillanatképe (K1).
+     * A hangidőt a hangszál könyveli aktív FIR vagy konvolver blokkoknál; nem támogatott CPU-óra (pl. Windows)
+     * esetén az audioTimeNs 0 marad, így computeCpuRatio() garantáltan valid == false értéket ad.
      */
-    load::ThreadCpuSnapshot helperCpuSnapshot() const noexcept { return load::ThreadCpuSnapshot{}; }
+    load::HelperCpuSnapshot helperCpuSnapshot() const noexcept { return helperCpuCounters_.snapshot(); }
     /** Ürítés után a konvolver új, üres példánya még készül (addig az ága csendes); a feldolgozó szálról olvasd. */
     bool convolverRebuilding() const { return convHold_; }
 
@@ -699,9 +701,12 @@ private:
         // Mélyvágás a Bass Enhancer előtt: a hallható tartomány alatti zörejből így nem keletkezik hallható felharmonikus.
         // A Mono modultól független (subsonicHz > 0). Saját A/B-je még nincs (a protokoll egyeztetése után): bekapcsolt
         // Mono mellett a Mono A/B-je hat rá, mint eddig. Az eredeti ág a mélyvágás késleltetésével illeszkedik.
-        if (d.subsonicHz > 0)
+        bool helperActive = false;
+        if (d.subsonicHz > 0) {
             abSub_.process(L, R, m, monoBass_.subLatency(), d.has(kFlagMono) && d.monoCompare != 0,
                            [this](float* a, float* b, size_t n) { monoBass_.processSubsonic(a, b, n); });
+            if (monoBass_.hasActiveSubFir()) helperActive = true;
+        }
 
         if (d.has(kFlagEq)) abEq_.process(L, R, m, eq_.latency(), d.eqCompare != 0,
                                           [this](float* a, float* b, size_t n) { eq_.process(a, b, n); });
@@ -712,15 +717,24 @@ private:
                                               [this](float* a, float* b, size_t n) { bass_.process(a, b, n); });
         if (d.has(kFlagStereoTools)) abStereoTools_.process(L, R, m, 0, d.stCompare != 0,
                                                             [this](float* a, float* b, size_t n) { stereoTools_.process(a, b, n); });
-        if (d.has(kFlagMono)) abMono_.process(L, R, m, monoBass_.mixLatency(), d.monoCompare != 0,
-                                              [this](float* a, float* b, size_t n) { monoBass_.processMix(a, b, n); });
+        if (d.has(kFlagMono)) {
+            abMono_.process(L, R, m, monoBass_.mixLatency(), d.monoCompare != 0,
+                            [this](float* a, float* b, size_t n) { monoBass_.processMix(a, b, n); });
+            if (monoBass_.hasActiveMixFir()) helperActive = true;
+        }
         if (d.has(kFlagCrossfeed)) crossfeed_.process(L, R, m);
         if (d.has(kFlagConvolver)) {
             // A konvolver saját késleltetése (blokkméret-illesztés): ugyanannyival késlelteti az eredeti ágat
             abConv_.process(L, R, m, ee::ZitaInstance::latencyFor(static_cast<uint32_t>(m)), d.convCompare != 0,
                             [this](float* a, float* b, size_t n) { runConvolver(a, b, n, true); });
+            if (irStage_.active != nullptr && !convHold_) helperActive = true;
         } else {
             runConvolver(L, R, m, false);
+        }
+        if constexpr (load::PlatformThreadCpuClock::kSupported) {
+            if (helperActive) {
+                helperCpuCounters_.addAudioFrames(m, sampleRate_.load(std::memory_order_relaxed));
+            }
         }
 
         if (d.has(kFlagAutogain)) autogain_.process(L, R, m);
@@ -860,6 +874,7 @@ private:
                 if (rebuild && kernel.valid() && quantum != 0) {
                     auto* inst = new ee::ZitaInstance();
                     inst->setStopCounter(&convHelperStops_);
+                    inst->setHelperCpuCounters(&helperCpuCounters_);
                     if (inst->init(kernel, quantum)) {
                         convFailed_.store(false, std::memory_order_relaxed);
                         publish(inst);
@@ -893,6 +908,10 @@ private:
             }
         }
     }
+
+    // A segédszál-mérőknek tovább kell élniük, mint a monoBass_ és az irStage_ (fordított destruktor-sorrend)
+    load::HelperCpuCounters helperCpuCounters_; // K1: írja: Convlevel szálak és hangszál; olvassa: figyelő szál
+    load::AtomicCounter convHelperStops_;       // T4 (konvolver): írja: hangszál (ZitaInstance átmenetkor); olvassa: figyelő szál
 
     // valós idejű állapot
     magic::MagicTouch magic_;
@@ -955,7 +974,6 @@ private:
     std::atomic<uint32_t> workerSeenSeq_{0};
     std::atomic<uint64_t> workerSeenIr_{0};
     std::atomic<uint32_t> workerSeenQuantum_{0};
-    load::AtomicCounter convHelperStops_;       // T4 (konvolver): írja: hangszál (ZitaInstance átmenetkor); olvassa: figyelő szál
     std::atomic<bool> convFailed_{false};       // T4 reteszelt jelző (konvolver): írja: hangszál / háttérszál; olvassa: figyelő szál
     std::function<void()> tick_;
     std::thread worker_;

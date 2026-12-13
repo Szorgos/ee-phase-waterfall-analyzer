@@ -165,44 +165,79 @@ void measure1_EngineCostOrder() {
 }
 
 void measure2_TwoThreadsBitExact() {
-    std::printf("\n=== [2] libsoxr 1 vs. 2 szál bitre egyezése ===\n");
+    std::printf("\n=== [2] libsoxr 1 vs. 2 szál bitre egyezése (fázis: 50, 25, 0 + előbeállítások, H4) ===\n");
     struct Pair { uint32_t src, dst; };
     const Pair pairs[] = { { 44100, 352800 }, { 96000, 384000 }, { 48000, 192000 } };
     const int precs[] = { 24, 28, 32 };
+    struct PhaseCase { const char* name; double phase; };
+    const PhaseCase phases[] = {
+        { "Lineáris (50)",       50.0 },
+        { "Kiegyensúlyozott (25)", 25.0 },
+        { "Alacsony (0)",         0.0 },
+    };
+
+    auto runOne = [](const char* label, uint32_t src, uint32_t dst, const audioopt::AudioOptions& o,
+                     const std::vector<float>& sig) {
+        std::vector<float> out1, out2;
+        const auto r1 = benchUpsample(src, dst, o, 1, sig, &out1);
+        const auto r2 = benchUpsample(src, dst, o, 2, sig, &out2);
+        const size_t minN = std::min(out1.size(), out2.size());
+        const bool sameLen = (out1.size() == out2.size());
+        const bool bitExact = sameLen && (minN > 0) && (std::memcmp(out1.data(), out2.data(), minN * sizeof(float)) == 0);
+        size_t diffCount = 0;
+        double maxAbsDiff = 0.0;
+        uint32_t maxUlp = 0;
+        for (size_t i = 0; i < minN; ++i) {
+            uint32_t u1 = 0, u2 = 0;
+            std::memcpy(&u1, &out1[i], 4);
+            std::memcpy(&u2, &out2[i], 4);
+            if (u1 != u2) {
+                ++diffCount;
+                maxAbsDiff = std::max(maxAbsDiff, std::fabs(static_cast<double>(out1[i]) - static_cast<double>(out2[i])));
+                const uint32_t d = (u1 > u2) ? (u1 - u2) : (u2 - u1);
+                if (d > maxUlp) maxUlp = d;
+            }
+        }
+        std::printf("%-22s | %6u -> %6u Hz | %2d bit | pb=%.3f | ph=%4.1f | ok=%d/%d | len=%zu/%zu | bitre=%s | eltérő=%zu | maxAbs=%.3e | maxUlp=%u\n",
+                    label, src, dst, o.upsamplePrecision, o.upsamplePassbandEnd, o.upsamplePhase,
+                    r1.ok ? 1 : 0, r2.ok ? 1 : 0, out1.size(), out2.size(),
+                    bitExact ? "IGEN" : "NEM", diffCount, maxAbsDiff, maxUlp);
+    };
+
+    for (const auto& ph : phases) {
+        std::printf("\n-- Fázis: %s --\n", ph.name);
+        for (const auto& p : pairs) {
+            const auto sig = makeStereoSignal(p.src, 0.5);
+            for (int bit : precs) {
+                audioopt::AudioOptions o;
+                o.upsampleEngine = 0;
+                o.upsamplePrecision = bit;
+                o.upsamplePassbandEnd = (bit >= 32) ? 0.99 : 0.95;
+                o.upsampleStopbandBegin = 1.00;
+                o.upsamplePhase = ph.phase;
+                o.upsampleHeadroomDb = -1.0f;
+                runOne(ph.name, p.src, p.dst, o, sig);
+            }
+        }
+    }
+
+    // Gyári előbeállítások (applyUpsamplePreset): Kiegyensúlyozott (1, ph=25) és Alacsony (2, ph=0) + Lineáris (0) + Referencia (4)
+    std::printf("\n-- Gyári előbeállítások (applyUpsamplePreset) --\n");
+    struct PresetCase { const char* name; int preset; };
+    const PresetCase presets[] = {
+        { "Preset: Lineáris",        0 },
+        { "Preset: Kiegyensúlyozott", 1 },
+        { "Preset: Alacsony",        2 },
+        { "Preset: Referencia",      4 },
+    };
     for (const auto& p : pairs) {
         const auto sig = makeStereoSignal(p.src, 0.5);
-        for (int bit : precs) {
+        for (const auto& pr : presets) {
             audioopt::AudioOptions o;
             o.upsampleEngine = 0;
-            o.upsamplePrecision = bit;
-            o.upsamplePassbandEnd = (bit >= 32) ? 0.99 : 0.95;
-            o.upsampleStopbandBegin = 1.00;
-            o.upsamplePhase = 50.0;
+            audioopt::applyUpsamplePreset(o, pr.preset);
             o.upsampleHeadroomDb = -1.0f;
-
-            std::vector<float> out1, out2;
-            const auto r1 = benchUpsample(p.src, p.dst, o, 1, sig, &out1);
-            const auto r2 = benchUpsample(p.src, p.dst, o, 2, sig, &out2);
-            const size_t minN = std::min(out1.size(), out2.size());
-            const bool sameLen = (out1.size() == out2.size());
-            const bool bitExact = sameLen && (minN > 0) && (std::memcmp(out1.data(), out2.data(), minN * sizeof(float)) == 0);
-            size_t diffCount = 0;
-            double maxAbsDiff = 0.0;
-            uint32_t maxUlp = 0;
-            for (size_t i = 0; i < minN; ++i) {
-                uint32_t u1 = 0, u2 = 0;
-                std::memcpy(&u1, &out1[i], 4);
-                std::memcpy(&u2, &out2[i], 4);
-                if (u1 != u2) {
-                    ++diffCount;
-                    maxAbsDiff = std::max(maxAbsDiff, std::fabs(static_cast<double>(out1[i]) - static_cast<double>(out2[i])));
-                    const uint32_t d = (u1 > u2) ? (u1 - u2) : (u2 - u1);
-                    if (d > maxUlp) maxUlp = d;
-                }
-            }
-            std::printf("%6u -> %6u Hz, %2d bit: ok=%d/%d, len=%zu/%zu, bitre_azonos=%s, eltérő=%zu, maxAbs=%.3e, maxUlp=%u\n",
-                        p.src, p.dst, bit, r1.ok ? 1 : 0, r2.ok ? 1 : 0, out1.size(), out2.size(),
-                        bitExact ? "IGEN" : "NEM", diffCount, maxAbsDiff, maxUlp);
+            runOne(pr.name, p.src, p.dst, o, sig);
         }
     }
 }
@@ -584,6 +619,11 @@ void measure6_MeasurementOverhead() {
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     const std::string argPath = (argc >= 2 && argv[1]) ? std::string(argv[1]) : std::string();
+    if (argPath == "--only-2") {
+        std::printf("Aqulify túlterhelés-érzékelés (1j) – 2. mérés (két szál bitre egyezése, H4)\n");
+        measure2_TwoThreadsBitExact();
+        return 0;
+    }
     std::printf("Aqulify túlterhelés-érzékelés (1. lépés) – hat mérés (CPU-idővel)\n");
     if (!argPath.empty()) std::printf("5. mérés bemeneti fájlja: argumentumból megadva\n");
 

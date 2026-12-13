@@ -38,8 +38,10 @@
  *
  * A FIR-példányt (kernel + zita) a lánc háttérszála készíti (serviceWorker), a valós idejű szál zár nélkül veszi át
  * (pending), a lecserélt példányt a háttérszál szabadítja fel (retired). Amíg az új példány nincs kész, illetve az üres
- * késleltető vonal ki nem telik, a rész kimenete néma, utána 5 ms alatt felúsztat. Ha a zita-példány túlterhelés miatt
- * leáll (failed()), a rész IIR-re vált (subModeActive / mixModeActive = 0), amíg a beállítása nem változik.
+ * késleltető vonal ki nem telik, a rész kimenete néma, utána 5 ms alatt felúsztat. Ha a zita-példány nem indítható vagy
+ * leállt állapotba kerül (failed()), a rész IIR-re vált (subModeActive / mixModeActive = 0), amíg a beállítása nem
+ * változik. Megjegyzés: a mellékelt Ardour zita-convolver blokkoló kiolvasást (_done.wait) használ, ezért puszta
+ * CPU-túlterhelésből nem áll le és nem vált IIR-re (túlterheléskor a hangszál vár, ami T3-ként jelentkezik).
  *
  * Kikapcsolt résznél (a láncban nem hívjuk) és IIR módban 0 % keverésnél a kimenet bit-pontosan a bemenet. A 0 % és a
  * bekapcsolt keverés között a váltás 20 ms-os áttűnéssel megy.
@@ -218,7 +220,8 @@ inline std::vector<float> linearPhaseKernel(double fc, double sr, size_t D, bool
 class FirUnit {
 public:
     /** Nem valós idejű. channels: 1 vagy 2 (azonos kernel). false: a példány nem használható. */
-    bool build(const std::vector<float>& h, size_t center, double fc, uint32_t sr, uint32_t channels) {
+    bool build(const std::vector<float>& h, size_t center, double fc, uint32_t sr, uint32_t channels,
+               load::HelperCpuCounters* helperCpu = nullptr) {
         sr_ = sr;
         fc_ = fc;
         center_ = center;
@@ -232,6 +235,7 @@ public:
         rHead_ = 0;
         rSize_ = block_;   // B minta csend: ennyivel késik a FIFO
         fed_ = 0;
+        zita_.setHelperCpuCounters(helperCpu);
         return zita_.initFir(h, block_, channels_);
     }
 
@@ -292,6 +296,12 @@ public:
     MonoBass& operator=(const MonoBass&) = delete;
 
     // ------------------------------------------------------------ nem valós idejű
+
+    /**
+     * Szintenkénti segédszál CPU-számláló beállítása (nem valós idejű, serviceWorker indulása előtt).
+     * A mutatott objektumnak tovább kell élnie, mint a MonoBass (a destruktor leállítja a zita szálakat).
+     */
+    void setHelperCpuCounters(load::HelperCpuCounters* counters) noexcept { helperCpuCounters_ = counters; }
 
     /** Mintavételi frekvencia (leállított feldolgozás mellett): az IIR-szűrők és a FIR-késleltetések újraszámolása. */
     void setSampleRate(uint32_t sr) {
@@ -408,7 +418,7 @@ public:
             const size_t fedBefore = subActive_->fed();
             subActive_->process(L, R, L, R, n);
             if (subActive_->failed()) {
-                // Túlterhelés: a blokk elveszett (a bemenet helyben felülíródott), innen IIR, felúsztatással
+                // A FIR-példány leállt: a blokk elveszett (a bemenet helyben felülíródott), innen IIR, felúsztatással
                 std::fill_n(L, n, 0.0f);
                 std::fill_n(R, n, 0.0f);
                 failSub();
@@ -436,7 +446,7 @@ public:
         if (!mixFirWanted()) { processMixIir(L, R, n); return; }
         for (size_t off = 0; off < n;) {
             const size_t c = std::min(kWork, n - off);
-            if (!processMixFir(L + off, R + off, c)) {   // túlterhelés: a hátralévő rész IIR-ben
+            if (!processMixFir(L + off, R + off, c)) {   // a FIR-példány leállt: a hátralévő rész IIR-ben
                 processMixIir(L + off, R + off, n - off);
                 return;
             }
@@ -471,7 +481,7 @@ public:
     size_t subLatency() const { return subLat_.load(std::memory_order_relaxed); }
     /** A mono-keverés késleltetése mintában a mostani beállítással (IIR-ben 0). */
     size_t mixLatency() const { return mixLat_.load(std::memory_order_relaxed); }
-    /** A ténylegesen futó mód (0 IIR, 1 FIR): túlterhelés után IIR, ha a beállított FIR. */
+    /** A ténylegesen futó mód (0 IIR, 1 FIR): FIR-példány hibája / leállása után IIR, ha a beállított FIR. */
     int32_t subModeActive() const { return subModeActive_.load(std::memory_order_relaxed); }
     int32_t mixModeActive() const { return mixModeActive_.load(std::memory_order_relaxed); }
     /** T4: FIR-segédszál leállások halmozott száma (ép -> leállt átmenetenként egyszer nő; nem nullázódik). */
@@ -489,6 +499,19 @@ public:
     /** A FIR-ág kész és kitelt-e (a kimenet már valódi jel). */
     bool subFirReady() const { return subActive_ && subActive_->fed() >= subActive_->latency(); }
     bool mixFirReady() const { return mixActive_ && mixActive_->fed() >= mixActive_->latency() && !mixWarm_; }
+    /** Van-e aktív FIR-példány (csak a valós idejű szálról olvasd; a hangidő-könyveléshez). */
+    bool hasActiveSubFir() const noexcept { return subActive_ != nullptr; }
+    bool hasActiveMixFir() const noexcept { return mixActive_ != nullptr || mixWarm_ != nullptr; }
+    /**
+     * Csak egységteszthez (H2): egy készített FirUnit példány behelyezése a pending helyre, hogy a valós idejű
+     * processSubsonic() / processMix() valódi failSub() / failMix() ága is ellenőrizhető legyen (tulajdonjog átadás).
+     */
+    void injectSubPendingForTest(FirUnit* u) noexcept {
+        if (FirUnit* old = subPending_.exchange(u, std::memory_order_acq_rel)) delete old;
+    }
+    void injectMixPendingForTest(FirUnit* u) noexcept {
+        if (FirUnit* old = mixPending_.exchange(u, std::memory_order_acq_rel)) delete old;
+    }
 
 private:
     static constexpr size_t kWork = 1024;       // a FIR-keverés belső egysége (a segédpufferek mérete)
@@ -543,7 +566,7 @@ private:
         warmMixKey_.store(mixWarm_ ? key(mixWarm_->sampleRate(), mixWarm_->fc()) : 0, std::memory_order_release);
     }
 
-    /** Felúsztatás (a FIR-példány indulása, illetve túlterhelés miatti IIR-re váltás után); 1-nél nem nyúl a jelhez. */
+    /** Felúsztatás (a FIR-példány indulása, illetve FIR-hiba miatti IIR-re váltás után); 1-nél nem nyúl a jelhez. */
     void applyPrime(double& g, float* L, float* R, size_t from, size_t n) const {
         for (size_t i = from; i < n && g < 1.0; ++i) {
             g = std::min(1.0, g + primeStep_);
@@ -650,7 +673,7 @@ private:
         applyPrime(mixPrime_, L, R, 0, n);
     }
 
-    /** A FIR-keverés legfeljebb kWork mintára. false: a példány túlterhelés miatt leállt (a blokk érintetlen). */
+    /** A FIR-keverés legfeljebb kWork mintára. false: a példány leállt (failed(), a blokk érintetlen). */
     bool processMixFir(float* L, float* R, size_t n) {
         takeMixPending();
         if (!mixActive_) {   // a példány még készül: csend
@@ -726,7 +749,7 @@ private:
         const size_t D = highPass ? firHalfLength(fc, sr_d) : firHalfLength(kFirMonoDesignHz, sr_d);
         const std::vector<float> h = linearPhaseKernel(fc, sr_d, D, highPass);
         auto* u = new FirUnit();
-        if (!u->build(h, D, fc, sr, highPass ? 2u : 1u)) {
+        if (!u->build(h, D, fc, sr, highPass ? 2u : 1u, helperCpuCounters_)) {
             delete u;
             // A példány nem indítható: a rész IIR-ben fut (látható), amíg a beállítása nem változik
             (highPass ? subFailed_ : mixFailed_).store(true);
@@ -784,6 +807,7 @@ private:
     std::atomic<FirUnit*> retired_[kRetired]{};
     std::atomic<bool> subFailed_{false}, mixFailed_{false};
     load::AtomicCounter helperStops_;   // T4: írja: hangszál (failSub/failMix átmenetkor); olvassa: figyelő szál / hibajelentés
+    load::HelperCpuCounters* helperCpuCounters_ = nullptr; // írja: létrehozó szál; olvassa: serviceWorker (háttérszál)
     std::atomic<uint64_t> activeSubKey_{0}, activeMixKey_{0}, warmMixKey_{0};
     std::atomic<size_t> subLat_{0}, mixLat_{0};
     std::atomic<int32_t> subModeActive_{kModeIir}, mixModeActive_{kModeIir};

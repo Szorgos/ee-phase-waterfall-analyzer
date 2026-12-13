@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "aether_chain.hpp"
 #include "ee_dsp.hpp"
 #include "mono_bass.hpp"
 #include "rt_load_stats.hpp"
@@ -518,6 +519,206 @@ void testT4HelperStopsTransitions() {
         badUnit.process(x.data(), nullptr, y.data(), nullptr, x.size());
         check(badUnit.failed(), "FirUnit valódi zita_.process() hibánál failed() == true");
     }
+
+    // c) H2: FIR-leállás a valódi MonoBass belsejében (failSub / failMix -> helperStops 1×, beállításváltás után újra)
+    {
+        ee_analyzer::mono::MonoBass mb;
+        mb.setSampleRate(48000);
+        ee_analyzer::ParamData d = ee_analyzer::transparentParams();
+        d.subsonicHz = 20;
+        d.subsonicMode = ee_analyzer::mono::kModeFir;
+        d.set(ee_analyzer::kFlagMono, true);
+        d.monoMode = ee_analyzer::mono::kModeFir;
+        d.monoFreqHz = 100.0f;
+        d.monoAmount = 50.0f;
+        mb.update(d);
+
+        // 1. Mélyvágás (sub) valódi failSub() út: elindítatlan FirUnit -> processSubsonic() -> helperStops 0 -> 1
+        auto* badSub1 = new ee_analyzer::mono::FirUnit();
+        check(!badSub1->build({}, 0, 20.0, 48000, 2), "H2 sub #1: üres kernelű FirUnit::build() false");
+        mb.injectSubPendingForTest(badSub1);
+        std::vector<float> L(128, 0.2f), R(128, -0.2f);
+        mb.processSubsonic(L.data(), R.data(), L.size());
+        check(mb.helperStops() == 1 && mb.helperFallbackActive() && mb.subModeActive() == ee_analyzer::mono::kModeIir,
+              "H2 sub #1: MonoBass::failSub() 0 -> 1, IIR-tartalék aktív");
+
+        // További blokkok NEM növelik újra a számlálót
+        for (int blk = 0; blk < 8; ++blk) {
+            mb.processSubsonic(L.data(), R.data(), L.size());
+        }
+        check(mb.helperStops() == 1, "H2 sub #1: további blokkok nem növelik újra a helperStops számlálót");
+
+        // Beállításváltás (20 -> 25 Hz): subFailed_ törlődik, újabb hiba újra 1 -> 2
+        d.subsonicHz = 25;
+        mb.update(d);
+        check(!mb.helperFallbackActive() && mb.subModeActive() == ee_analyzer::mono::kModeFir,
+              "H2 sub: beállításváltás után a FIR újra próbálható (fallback törölve)");
+        auto* badSub2 = new ee_analyzer::mono::FirUnit();
+        check(!badSub2->build({}, 0, 25.0, 48000, 2), "H2 sub #2: üres kernelű FirUnit::build() false");
+        mb.injectSubPendingForTest(badSub2);
+        mb.processSubsonic(L.data(), R.data(), L.size());
+        check(mb.helperStops() == 2 && mb.helperFallbackActive(),
+              "H2 sub #2: beállításváltás utáni újabb hiba ismét számol (1 -> 2)");
+
+        // 2. Mono-keverés (mix) valódi failMix() út: helperStops 2 -> 3, marad 3, beállításváltás után 3 -> 4
+        auto* badMix1 = new ee_analyzer::mono::FirUnit();
+        check(!badMix1->build({}, 0, 100.0, 48000, 1), "H2 mix #1: üres kernelű FirUnit::build() false");
+        mb.injectMixPendingForTest(badMix1);
+        mb.processMix(L.data(), R.data(), L.size());
+        check(mb.helperStops() == 3 && mb.mixModeActive() == ee_analyzer::mono::kModeIir,
+              "H2 mix #1: MonoBass::failMix() 2 -> 3, IIR-tartalék aktív");
+        for (int blk = 0; blk < 8; ++blk) {
+            mb.processMix(L.data(), R.data(), L.size());
+        }
+        check(mb.helperStops() == 3, "H2 mix #1: további blokkok nem növelik újra a helperStops számlálót");
+
+        d.monoFreqHz = 120.0f;
+        mb.update(d);
+        check(mb.mixModeActive() == ee_analyzer::mono::kModeFir,
+              "H2 mix: határfrekvencia-váltás után a FIR újra próbálható");
+        auto* badMix2 = new ee_analyzer::mono::FirUnit();
+        check(!badMix2->build({}, 0, 120.0, 48000, 1), "H2 mix #2: üres kernelű FirUnit::build() false");
+        mb.injectMixPendingForTest(badMix2);
+        mb.processMix(L.data(), R.data(), L.size());
+        check(mb.helperStops() == 4 && mb.mixModeActive() == ee_analyzer::mono::kModeIir,
+              "H2 mix #2: beállításváltás utáni újabb hiba ismét számol (3 -> 4)");
+    }
+}
+
+void testZitaHelperCpuMeasurementK1() {
+    std::printf("[10] K1: zita-segédszál szintenkénti CPU-mérése (HelperCpuCounters + AetherChain)...\n");
+
+    // a) Tiszta szintenkénti hányadszámítás (9.3/2: ratioMax = legnagyobb szint, ratioSum = összeg)
+    {
+        HelperCpuCounters hc;
+        const auto s0 = hc.snapshot();
+        check(!computeCpuRatio(s0, s0).valid && near(computeCpuRatio(s0, s0).reserve(), 0.0),
+              "K1: üres HelperCpuSnapshot -> valid == false, reserve() == 0,0");
+
+        hc.addLevelCpuNs(1, 200'000'000ULL);
+        hc.addLevelCpuNs(2, 600'000'000ULL);
+        hc.addLevelCpuNs(3, 150'000'000ULL);
+        hc.addLevelCpuNs(99, 500'000'000ULL); // határon túli szint biztonságosan eldobva
+        hc.addAudioNs(1'000'000'000ULL);
+        const auto s1 = hc.snapshot();
+        const auto r = computeCpuRatio(s0, s1);
+        check(r.valid && near(r.ratioMax, 0.60) && near(r.ratioSum, 0.95) &&
+              near(r.ratio(), 0.60) && near(r.reserve(), 0.40) && near(r.reserveSum(), 0.05),
+              "K1: szintenkénti computeCpuRatio: ratioMax = 0,60 (2. szint), ratioSum = 0,95");
+
+        // buildOverloadTickInput előnyben részesíti helperLevelsCpu-t, ha audioTimeNs nőtt
+        RtLoadRawSnapshot raw0, raw1;
+        raw0.timeMs = 1000;
+        raw1.timeMs = 2000;
+        raw0.helperLevelsCpu = s0;
+        raw1.helperLevelsCpu = s1;
+        TickContext ctx;
+        ctx.playerPlaying = true;
+        const auto tick = buildOverloadTickInput(raw0, raw1, ctx);
+        check(tick.ratios.helper.valid && near(tick.ratios.helper.ratio(), 0.60) &&
+              near(tick.ratios.helper.ratioSum, 0.95),
+              "K1: buildOverloadTickInput helperLevelsCpu-ból számolja a helper hányadot");
+    }
+
+    // b) Valódi AetherChain + több szintű konvolver (IR = 16384 minta, quantum = 256 -> több Convlevel szál)
+    {
+        ee_analyzer::AetherChain chain;
+        chain.setSampleRate(48000);
+        chain.startWorker();
+
+        // Kikapcsolt konvolver és FIR mellett a helperCpuSnapshot hangideje nem nő
+        std::vector<float> L(256, 0.1f), R(256, -0.1f);
+        const auto off0 = chain.helperCpuSnapshot();
+        for (int i = 0; i < 8; ++i) chain.process(L.data(), R.data(), L.size());
+        const auto off1 = chain.helperCpuSnapshot();
+        check(!computeCpuRatio(off0, off1).valid,
+              "K1: kikapcsolt konvolver és FIR mellett helperCpuSnapshot -> valid == false");
+
+        // Több szintű konvolver aktiválása
+        ee_analyzer::IrData ir;
+        ir.sampleRate = 48000;
+        ir.left.assign(16384, 0.0f);
+        ir.right.assign(16384, 0.0f);
+        ir.left[0] = 1.0f;
+        ir.right[0] = 1.0f;
+        for (size_t i = 1; i < ir.left.size(); ++i) {
+            const float decay = 0.001f / static_cast<float>(i);
+            ir.left[i] = decay;
+            ir.right[i] = -decay;
+        }
+        chain.submitIr(ir);
+
+        ee_analyzer::ParamData p = ee_analyzer::transparentParams();
+        p.set(ee_analyzer::kFlagConvolver, true);
+        p.convAutogain = 0;
+        chain.applyParamsRT(p);
+        chain.process(L.data(), R.data(), L.size()); // quantum_ = 256 rögzítése
+        check(chain.waitIdle(5000), "K1: konvolver háttérszál elkészítette a több szintű zita példányt");
+        // Első blokk átveszi az új példányt
+        chain.process(L.data(), R.data(), L.size());
+        check(chain.convolverActive(), "K1: konvolver aktív a láncon");
+
+        const auto c0 = chain.helperCpuSnapshot();
+        for (int blk = 0; blk < 128; ++blk) {
+            for (size_t i = 0; i < L.size(); ++i) {
+                L[i] = 0.25f * std::sin(0.05f * static_cast<float>(blk * 256 + i));
+                R[i] = -L[i];
+            }
+            chain.process(L.data(), R.data(), L.size());
+        }
+        const auto c1 = chain.helperCpuSnapshot();
+        const auto rc = computeCpuRatio(c0, c1);
+#if defined(_WIN32)
+        check(!rc.valid, "K1 (Windows): nem támogatott óránál helperCpuSnapshot -> valid == false");
+#else
+        bool anyWorkerLevel = false;
+        for (size_t lv = 1; lv < kMaxHelperLevels; ++lv) {
+            if (counterDelta(c0.levelCpuNs[lv], c1.levelCpuNs[lv]) > 0) anyWorkerLevel = true;
+        }
+        check(rc.valid && rc.audioTimeNs > 0 && anyWorkerLevel && rc.ratioMax > 0.0 && rc.ratioSum >= rc.ratioMax,
+              "K1: valódi konvolver zita-segédszálai mérnek (legalább egy k>=1 szint > 0, valid, ratioMax > 0)");
+#endif
+
+        // Keresztúsztatás új IR-rel: két zita példány egyidejűleg futhat azonos szinten adatverseny nélkül
+        ir.left[1] = 0.25f;
+        chain.submitIr(ir);
+        check(chain.waitIdle(5000), "K1: 2. IR elkészült a keresztúsztatáshoz");
+        for (int blk = 0; blk < 32; ++blk) {
+            chain.process(L.data(), R.data(), L.size());
+        }
+        const auto c2 = chain.helperCpuSnapshot();
+#if !defined(_WIN32)
+        check(c2.audioTimeNs > c1.audioTimeNs && computeCpuRatio(c1, c2).valid,
+              "K1: keresztúsztatás közben is monoton nőnek a halmozott segédszál-számlálók");
+#endif
+
+        // MonoBass FIR segédszál mérése (konvolver kikapcsolva)
+        p.set(ee_analyzer::kFlagConvolver, false);
+        p.subsonicHz = 20;
+        p.subsonicMode = ee_analyzer::mono::kModeFir;
+        chain.applyParamsRT(p);
+        for (int blk = 0; blk < 16; ++blk) chain.process(L.data(), R.data(), L.size());
+        check(chain.waitIdle(5000), "K1: MonoBass FIR elkészült");
+        chain.process(L.data(), R.data(), L.size()); // átvétel
+
+        const auto f0 = chain.helperCpuSnapshot();
+        for (int blk = 0; blk < 128; ++blk) {
+            chain.process(L.data(), R.data(), L.size());
+        }
+        const auto f1 = chain.helperCpuSnapshot();
+        const auto rf = computeCpuRatio(f0, f1);
+#if defined(_WIN32)
+        check(!rf.valid, "K1 FIR (Windows): valid == false");
+#else
+        bool anyFirWorkerLevel = false;
+        for (size_t lv = 1; lv < kMaxHelperLevels; ++lv) {
+            if (counterDelta(f0.levelCpuNs[lv], f1.levelCpuNs[lv]) > 0) anyFirWorkerLevel = true;
+        }
+        check(rf.valid && rf.audioTimeNs > 0 && anyFirWorkerLevel && rf.ratioMax > 0.0,
+              "K1: valódi MonoBass FIR zita-segédszálai mérnek (legalább egy k>=1 szint > 0, valid, ratioMax > 0)");
+#endif
+        chain.stopWorker();
+    }
 }
 
 } // namespace
@@ -533,6 +734,7 @@ int main() {
     testConcurrentAtomicReadWrite();
     testPlatformCpuMeterRealThreads();
     testT4HelperStopsTransitions();
+    testZitaHelperCpuMeasurementK1();
     std::printf("\n%s (%d OK, %d hiba)\n", g_fail == 0 ? "MINDEN TESZT SIKERES" : "SIKERTELEN", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

@@ -879,7 +879,9 @@ bool FilePlayer::fillLocked(bool measureCpu) {
                 ring_[idx + 1] = upsampleOutBuf_[2 * i + 1];
             }
             wr_.store(w + flFrames, std::memory_order_release);
-            if (measureCpu && flFrames > 0) decoderCpuMeter_.endSpanFrames(cpuStart, flFrames, rate_);
+            // A1: a szűrő kiürítésekor (drain) a bemeneti keretek hangideje már el lett könyvelve,
+            // ezért itt csak a szál CPU-idejét adjuk hozzá (nincs dupla hangidő).
+            if (measureCpu) decoderCpuMeter_.endSpanCpuOnly(cpuStart);
             if (flFrames == 0) {
                 s.end = base_.load() + wr_.load();
                 draining_ = false;

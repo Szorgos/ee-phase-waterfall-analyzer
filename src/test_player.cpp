@@ -3378,6 +3378,50 @@ static void testRunningSettingsInUseAndLoadStats() {
     p.stop();
     CHECK(p.engineInUse() == -1 && p.precisionInUse() == 0 && p.targetRateInUse() == 0,
           "stop() után a …InUse értékek visszaállnak üresre");
+
+    // A1: a felmintavételezés drain-ága (szűrő kiürítése a fájl végén) csak CPU-időt könyvel,
+    // a bemeneti keretek hangidejét nem számolja duplán
+    {
+        const uint32_t dSr = 44100;
+        const size_t dFrames = static_cast<size_t>(dSr) * 3 / 2; // 1,5 s -> előtöltés + decodeLoop + draining_
+        std::vector<float> dTone(dFrames * 2, 0.1f);
+        const std::string dPath = tmpPath("aq_drain_a1.wav");
+        writeWavFloat(dPath, dSr, 2, dTone);
+
+        audioopt::AudioOptions od;
+        od.upsampleRule = audioopt::UpsampleRule::PowerOfTwo;
+        od.upsampleMaxRate = 176400;
+        od.upsampleEngine = 0; // libsoxr
+        od.upsamplePrecision = 32;
+        od.upsamplePassbandEnd = 0.99;
+        od.upsamplePhase = 50.0;
+        od.upsampleThreads = 1;
+        p.setUpsampleOptions(od);
+
+        const auto d0 = p.decoderCpuSnapshot();
+        CHECK(p.open(dPath, &err) && p.isUpsampleActive(), "A1: drain tesztfájl megnyitva felmintavételezéssel");
+        // Kihúzzuk a fájl teljes végét, hogy a draining_ ág biztosan lefusson az EOF-ig
+        std::vector<float> drainSink(4096 * 2);
+        for (int i = 0; i < 400 && p.state() != FilePlayer::State::Ended; ++i) {
+            out->pull(drainSink.data(), 4096);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        const auto d1 = p.decoderCpuSnapshot();
+        const uint64_t dAudioNs = ee_analyzer::load::counterDelta(d0.audioTimeNs, d1.audioTimeNs);
+        const uint64_t fileDurationNs = ee_analyzer::load::framesToNs(dFrames, dSr);
+#if defined(_WIN32)
+        CHECK(dAudioNs == 0, "A1 (Windows): nem támogatott óránál dAudioNs == 0");
+#else
+        CHECK(p.decodeAtEnd() && dAudioNs > 0 && dAudioNs <= fileDurationNs,
+              "A1: drain-ág nem duplázza a hangidőt (mért=%llu ns <= fájl=%llu ns)",
+              static_cast<unsigned long long>(dAudioNs),
+              static_cast<unsigned long long>(fileDurationNs));
+#endif
+        p.stop();
+        std::error_code ecD;
+        fs::remove(dPath, ecD);
+    }
+
     std::error_code ec;
     fs::remove(path, ec);
 }

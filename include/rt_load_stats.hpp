@@ -25,6 +25,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -526,6 +527,105 @@ inline ThreadLoadRatio computeCpuRatio(const ThreadPairCpuSnapshot& prev,
     return computeDualThreadCpuRatio(prev.primary, curr.primary, prev.worker, curr.worker);
 }
 
+/** A zita-convolver szintjeinek felső korlátja (Convproc::MAXLEV == 8). */
+inline constexpr size_t kMaxHelperLevels = 8;
+
+/**
+ * FIR- és konvolver-segédszálak (zita Convlevel) szintenkénti halmozott CPU-ideje és a hangszál által
+ * feldolgozott hangidő pillanatképe (terv 9.4 / K1).
+ *
+ * Miért szintenkénti: egy partícionált konvolver több szintet (Convlevel) futtat külön szálakon, és
+ * keresztúsztatáskor két példány azonos szintje is futhat egy időben. A döntés a legnagyobb szint
+ * hányadát (ratioMax) használja (9.3/2), az összeg (ratioSum) csak diagnosztika.
+ */
+struct HelperCpuSnapshot {
+    std::array<uint64_t, kMaxHelperLevels> levelCpuNs{}; // szintenkénti halmozott CPU-idő (ns; írta: Convlevel szálak; olvassa: figyelő szál)
+    uint64_t audioTimeNs = 0;                            // halmozott hangidő aktív segédszálas feldolgozásnál (ns; írta: hangszál; olvassa: figyelő szál)
+};
+
+/**
+ * FIR- és konvolver-segédszálak szintenkénti halmozott atomi számlálói (K1).
+ *
+ * Szálhasználat:
+ *   - addLevelCpuNs(): a zita Convlevel segédszálai hívják (több szál is írhatja egyszerre azonos szintre
+ *     keresztúsztatáskor -> kizárólag relaxed fetch_add, nincs nem-atomi állapot, nincs zár, nincs foglalás).
+ *   - addAudioNs() / addAudioFrames(): a hangszál hívja aktív FIR/konvolver feldolgozásnál (relaxed fetch_add).
+ *   - snapshot(): a figyelő szál vagy hibajelentés hívja (nem nulláz).
+ */
+class HelperCpuCounters {
+public:
+    constexpr HelperCpuCounters() noexcept = default;
+    HelperCpuCounters(const HelperCpuCounters&) = delete;
+    HelperCpuCounters& operator=(const HelperCpuCounters&) = delete;
+    HelperCpuCounters(HelperCpuCounters&&) = delete;
+    HelperCpuCounters& operator=(HelperCpuCounters&&) = delete;
+
+    /** Szint CPU-idejének könyvelése (RT/munkaszál-biztos: csak relaxed fetch_add). */
+    void addLevelCpuNs(uint32_t level, uint64_t cpuNs) noexcept {
+        if (level < kMaxHelperLevels && cpuNs > 0) {
+            levelCpuNs_[level].add(cpuNs);
+        }
+    }
+
+    /** A hangszál által feldolgozott hangidő könyvelése (RT-biztos: csak relaxed fetch_add). */
+    void addAudioNs(uint64_t audioNs) noexcept {
+        if (audioNs > 0) audioTimeNs_.add(audioNs);
+    }
+
+    /** Hangidő könyvelése keretszámból és mintavételi rátából (RT-biztos). */
+    void addAudioFrames(uint64_t frames, uint32_t sampleRateHz) noexcept {
+        addAudioNs(framesToNs(frames, sampleRateHz));
+    }
+
+    /** Halmozott pillanatkép kiolvasása (nem nulláz). Figyelő szál vagy hibajelentés hívja. */
+    HelperCpuSnapshot snapshot() const noexcept {
+        HelperCpuSnapshot s;
+        for (size_t k = 0; k < kMaxHelperLevels; ++k) {
+            s.levelCpuNs[k] = levelCpuNs_[k].load();
+        }
+        s.audioTimeNs = audioTimeNs_.load();
+        return s;
+    }
+
+private:
+    std::array<AtomicCounter, kMaxHelperLevels> levelCpuNs_{}; // írja: Convlevel segédszálak; olvassa: figyelő szál / hibajelentés
+    AtomicCounter audioTimeNs_;                                // írja: hangszál; olvassa: figyelő szál / hibajelentés
+};
+
+/**
+ * FIR / konvolver segédszálak CPU-idő hányada két szintenkénti pillanatkép különbségéből (K1, 9.3/2).
+ *
+ * A döntés a legnagyobb szintű segédszál hányadát (ratioMax, ratio()) használja; a szintek összege
+ * (ratioSum) csak diagnosztika. Ha dAudio == 0 (nem futott segédszálas modul, vagy a platform órája nem
+ * támogatott), valid == false.
+ */
+inline ThreadLoadRatio computeCpuRatio(const HelperCpuSnapshot& prev,
+                                       const HelperCpuSnapshot& curr) noexcept {
+    ThreadLoadRatio r;
+    const uint64_t dAudio = counterDelta(prev.audioTimeNs, curr.audioTimeNs);
+    if (dAudio == 0) return r;
+
+    uint64_t dMaxCpu = 0;
+    uint64_t dSumCpu = 0;
+    double dSumDouble = 0.0;
+    for (size_t k = 0; k < kMaxHelperLevels; ++k) {
+        const uint64_t dk = counterDelta(prev.levelCpuNs[k], curr.levelCpuNs[k]);
+        if (dk > dMaxCpu) dMaxCpu = dk;
+        dSumCpu = (dSumCpu > std::numeric_limits<uint64_t>::max() - dk)
+                      ? std::numeric_limits<uint64_t>::max()
+                      : (dSumCpu + dk);
+        dSumDouble += static_cast<double>(dk);
+    }
+
+    r.valid = true;
+    r.cpuTimeNs = dSumCpu;
+    r.maxThreadCpuNs = dMaxCpu;
+    r.audioTimeNs = dAudio;
+    r.ratioSum = dSumDouble / static_cast<double>(dAudio);
+    r.ratioMax = static_cast<double>(dMaxCpu) / static_cast<double>(dAudio);
+    return r;
+}
+
 // =================================================================================================
 // 3. A döntési logika másodpercenkénti bemeneti szerkezete (terv 2., 2.3, 2.4, 4.1)
 // =================================================================================================
@@ -561,7 +661,8 @@ struct RtLoadRawSnapshot {
     ThreadPairCpuSnapshot decoderCpu; // dekódoló főszál + segédszál (figyelő szál olvassa)
     ThreadPairCpuSnapshot bridgeCpu;  // híd munkaszál + segédszál (figyelő szál olvassa)
     ThreadCpuSnapshot dspCpu;         // kimenet hangszála (figyelő szál olvassa)
-    ThreadCpuSnapshot helperCpu;      // FIR / konvolver segédszál (figyelő szál olvassa)
+    ThreadCpuSnapshot helperCpu;      // egyszálas FIR / konvolver pillanatkép (ha helperLevelsCpu üres, ezt használjuk)
+    HelperCpuSnapshot helperLevelsCpu;// szintenkénti FIR / konvolver segédszálak (K1; ha audioTimeNs nő, elsőbbséget élvez)
 };
 
 /** Az ütem nem-számláló állapotjelzői (figyelő szál tölti ki a motor állapotából). */
@@ -619,7 +720,11 @@ inline OverloadTickInput buildOverloadTickInput(const RtLoadRawSnapshot& prev,
     out.ratios.decoder = computeCpuRatio(prev.decoderCpu, curr.decoderCpu);
     out.ratios.bridge = computeCpuRatio(prev.bridgeCpu, curr.bridgeCpu);
     out.ratios.dsp = computeCpuRatio(prev.dspCpu, curr.dspCpu);
-    out.ratios.helper = computeCpuRatio(prev.helperCpu, curr.helperCpu);
+    if (counterDelta(prev.helperLevelsCpu.audioTimeNs, curr.helperLevelsCpu.audioTimeNs) > 0) {
+        out.ratios.helper = computeCpuRatio(prev.helperLevelsCpu, curr.helperLevelsCpu);
+    } else {
+        out.ratios.helper = computeCpuRatio(prev.helperCpu, curr.helperCpu);
+    }
     return out;
 }
 
