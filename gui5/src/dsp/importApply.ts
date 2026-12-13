@@ -6,7 +6,7 @@
  * - Automatikus Limiter-védelem (-1.0 dB threshold, oversampling 22, boost 0; negatív preampnál BE)
  * - Delay/Outstage bekapcsolás, Split L/R EQ, IR-hivatkozás (AEIR/AEIS), 12 MB profiltár-korlát.
  */
-import { computeAutoPreamp } from "@/dsp/eqMath";
+import { computeAutoPreamp, computePreampGuard } from "@/dsp/eqMath";
 import {
   buildAeirFrame,
   buildAeisFrame,
@@ -16,6 +16,7 @@ import {
   type DecodedIr,
 } from "@/dsp/irBinary";
 import { normBand, type PresetEntry, type PresetKind, type PresetsDoc } from "@/dsp/presets";
+import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { waitForIrStored } from "@/store/toolsStore";
 import type {
@@ -103,6 +104,11 @@ export interface ApplyImportOutcome {
   error?: string;
   finalPreamp: number;
   preampSource: "factory" | "guard" | "clean";
+  /**
+   * A fájl saját preampja, ha a túlvezérlés elleni védelem ennél lejjebb állította (a görbecsúcs nagyobb volt);
+   * különben null. A visszajelzés ilyenkor a beállított értéket és az eredetit is megnevezi (`imp.noteGuardFile`).
+   */
+  guardedFilePreamp: number | null;
   limiterArmed: boolean;
   savedPresetName?: string;
   missingConvFiles: string[];
@@ -306,6 +312,7 @@ export async function applyImportedConfig(
       error: "empty",
       finalPreamp: 0,
       preampSource: "clean",
+      guardedFilePreamp: null,
       limiterArmed: false,
       missingConvFiles: [],
       irLoaded: false,
@@ -317,11 +324,23 @@ export async function applyImportedConfig(
   // 1. Zéró Dupla-Preamp védelem (L13201–13223)
   let finalPreamp = 0;
   let preampSource: "factory" | "guard" | "clean" = "clean";
+  let guardedFilePreamp: number | null = null;
+  const sr = useAppStore.getState().sampleRate ?? 48000;
   if (parsed.preamp !== null) {
     finalPreamp = parsed.preamp;
     preampSource = "factory";
+    // A fájl preampja marad, ha elég; ha a görbecsúcs nagyobb, a túlvezérlés elleni védelem lejjebb viszi
+    // (4.x: drawEq + imp.noteGuardFile, gui_integrated_system.html L13298–13304)
+    if (hasEq) {
+      const g = computePreampGuard(parsed.bandsL, parsed.bandsR, parsed.eqSplit, finalPreamp, "profile", sr);
+      if (g.changed && g.preamp < finalPreamp) {
+        guardedFilePreamp = finalPreamp;
+        finalPreamp = g.preamp;
+        preampSource = "guard";
+      }
+    }
   } else if (hasEq) {
-    const auto = computeAutoPreamp(parsed.bandsL, parsed.bandsR, parsed.eqSplit);
+    const auto = computeAutoPreamp(parsed.bandsL, parsed.bandsR, parsed.eqSplit, sr);
     if (auto.peakDb > 0.05) {
       finalPreamp = auto.recommendedPreamp;
       preampSource = "guard";
@@ -445,7 +464,14 @@ export async function applyImportedConfig(
   useDspStore.setState({
     eqMode: 0,
     preamp: finalPreamp,
-    preampOrigin: preampSource === "factory" ? "profile" : preampSource === "guard" ? "auto" : "clean",
+    preampOrigin:
+      Math.abs(finalPreamp) < 0.01
+        ? "clean"
+        : preampSource === "factory"
+          ? "profile"
+          : preampSource === "guard"
+            ? "auto"
+            : "clean",
     eqSplit: parsed.eqSplit,
     bands: parsed.bandsL,
     bandsR: parsed.eqSplit ? parsed.bandsR : [],
@@ -458,6 +484,8 @@ export async function applyImportedConfig(
     split: parsed.eqSplit ? 1 : 0,
     ...(parsed.eqSplit ? { bandsR: parsed.bandsR } : {}),
   });
+  // Bekapcsolt „Auto” mellett a függőleges nézet a betöltött görbéhez igazodik (4.x: scheduleEqAutoFit)
+  if (hasEq) useDspStore.getState().autoFitEqView();
 
   // 8. Profil mentése (`save_presets`, L13253)
   const entry: PresetEntry = {
@@ -474,6 +502,7 @@ export async function applyImportedConfig(
     ok: true,
     finalPreamp,
     preampSource,
+    guardedFilePreamp,
     limiterArmed,
     savedPresetName: savedName,
     missingConvFiles,

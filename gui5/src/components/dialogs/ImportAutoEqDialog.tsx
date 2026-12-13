@@ -30,6 +30,7 @@ import {
   skippedReasonText,
   skippedSummaryNote,
   type ImportSkippedLine,
+  type ApplyImportOutcome,
   type NormalizedImportResult,
 } from "@/dsp/importApply";
 import { translate } from "@/i18n";
@@ -75,6 +76,11 @@ export function ImportAutoEqDialog() {
   const skippedNote = (p: NormalizedImportResult): string =>
     p.skipped.length > 0
       ? t("fmt.skipped", { n: p.skipped.length, reason: skippedReasonText(p.skipped[0]!, t) })
+      : "";
+  // Ha a túlvezérlés elleni védelem a fájl preampja alá állította az értéket, ezt és az eredetit is megnevezzük
+  const guardNote = (res: Pick<ApplyImportOutcome, "guardedFilePreamp">): string =>
+    res.guardedFilePreamp !== null
+      ? ` – ${t("imp.noteGuardFile", { file: res.guardedFilePreamp.toFixed(1) })}`
       : "";
 
   const [tab, setTab] = useState<"online" | "manual">("online");
@@ -190,7 +196,7 @@ export function ImportAutoEqDialog() {
       });
       if (res.ok) {
         const note = skippedNote(parsed);
-        const msg = `${presetName} · Preamp ${res.finalPreamp.toFixed(1)} dB${note}`;
+        const msg = `${presetName} · Preamp ${res.finalPreamp.toFixed(1)} dB${guardNote(res)}${note}`;
         setOnlineFeedback({ ok: true, text: msg });
         showToast(msg, note ? "warn" : "ok");
       }
@@ -287,7 +293,7 @@ export function ImportAutoEqDialog() {
       return;
     }
     const note = skippedNote(parsed);
-    const msg = `${res.savedPresetName} · Preamp ${res.finalPreamp.toFixed(1)} dB${note}`;
+    const msg = `${res.savedPresetName} · Preamp ${res.finalPreamp.toFixed(1)} dB${guardNote(res)}${note}`;
     setManualFeedback({ ok: true, text: msg });
     showToast(msg, note ? "warn" : "ok");
   };

@@ -54,6 +54,12 @@ export function EqInspectorPanel() {
   const titleRowHidden = useModuleTitleRowHidden();
   const [reduceDialogOpen, setReduceDialogOpen] = useState(false);
   const [reduceMsg, setReduceMsg] = useState<string | null>(null);
+  const [preampDraft, setPreampDraft] = useState<string | null>(null);
+  const commitPreamp = (raw: string) => {
+    setPreampDraft(null);
+    const v = parseFloat(raw);
+    if (Number.isFinite(v)) setPreamp(v, "manual");
+  };
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const activeBands = eqSplit && eqActiveChannel === "R" ? bandsR : bands;
@@ -115,8 +121,19 @@ export function EqInspectorPanel() {
               min={-36}
               max={12}
               step={0.1}
-              value={preamp}
-              onChange={(e) => setPreamp(Number(e.target.value), "manual")}
+              value={preampDraft ?? preamp}
+              onChange={(e) => {
+                // A léptető nyilak (nincs inputType) azonnal hatnak; a gépelt érték Enterre vagy a mező elhagyásakor
+                // kerül a motorba, különben a túlvezérlés elleni védelem a félig beírt értéket (pl. „-1”) írná felül
+                const typed = Boolean((e.nativeEvent as InputEvent).inputType);
+                if (typed) setPreampDraft(e.target.value);
+                else commitPreamp(e.target.value);
+              }}
+              onBlur={() => preampDraft !== null && commitPreamp(preampDraft)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && preampDraft !== null) commitPreamp(preampDraft);
+                if (e.key === "Escape") setPreampDraft(null);
+              }}
               className="aq-num-input w-[76px]"
               data-testid="input-preamp"
             />
