@@ -14,6 +14,7 @@
  * keresztúsztatással; a régit a háttérszál szabadítja fel.
  */
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>

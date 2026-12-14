@@ -304,6 +304,7 @@ bool FilePlayer::openSegment(std::unique_ptr<Segment> seg, std::string* error) {
 }
 
 void FilePlayer::replaceTrackLocked(std::unique_ptr<Segment> seg, bool streamStopped) {
+    settleEpoch_.fetch_add(1, std::memory_order_relaxed);   // kézi számváltás: a puffer ürül és újratölt
     out_->lock();                       // a render most nem fut: a puffer biztonságosan üríthető
     const bool dop = dopActive_.load() && seg->dopRaw != nullptr;
     if (dop) {
@@ -342,6 +343,7 @@ void FilePlayer::replaceTrackLocked(std::unique_ptr<Segment> seg, bool streamSto
 }
 
 bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* error, bool modeChanged) {
+    settleEpoch_.fetch_add(1, std::memory_order_relaxed);   // új hangfolyam: indulás, új mintavétel, újranyitás
     if (seg->dopRaw) {
         std::string dopErr;
         if (out_->openDop(seg->dopRate, [this](int32_t* d, size_t n) { renderDop(d, n); }, &dopErr)) {
@@ -615,6 +617,7 @@ void FilePlayer::seek(double seconds) {
 }
 
 void FilePlayer::seekLocked(uint64_t frame) {
+    settleEpoch_.fetch_add(1, std::memory_order_relaxed);   // tekerés: a puffer ürül és újratölt
     out_->lock();                       // a render most nem fut: a puffer biztonságosan üríthető
     // A hallott szám marad egyedül az idővonalon (a már előre dekódolt következő szám kiesik, a sor újra megadja)
     const size_t k = audibleIndexLocked();

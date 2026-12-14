@@ -411,6 +411,9 @@ public:
     load::BridgeCountersSnapshot liveBridgeLoadCounters() const noexcept { return liveBridge_.loadCountersSnapshot(); }
     /** A rendszerhang-felmintavételező híd fő- és segédszálának CPU-pillanatképe (K8; figyelő szál olvassa). */
     load::ThreadPairCpuSnapshot liveBridgeCpuSnapshot() const noexcept { return liveBridge_.bridgePairCpuSnapshot(); }
+    /** A híd tényleges számítási szálszáma (1 vagy 2) és pontossága (bit); csak aktív hídnál van értelmük. */
+    int liveBridgeThreadsInUse() const noexcept { return liveBridge_.threadsInUse(); }
+    int liveBridgePrecisionInUse() const noexcept { return liveBridge_.precisionInUse(); }
     /** Fut-e az ébren tartó hangfolyam. */
     bool keepAwakeActive() const { return keepAliveStreaming_.load(); }
     /** Van-e egynél több aqulify_sink csomópont a PipeWire-gráfban (pl. régi, zár nélküli motor is fut). */

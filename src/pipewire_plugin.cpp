@@ -36,6 +36,7 @@
 #include "linux_instance_lock.hpp"
 #include "live_upsample.hpp"
 #include "load_advisor.hpp"
+#include "load_watcher.hpp"
 #include "media_mpris.hpp"
 #include "pair_cli.hpp"
 #if defined(AQ_HAVE_ALSA)
@@ -875,6 +876,8 @@ int main(int argc, char* argv[]) {
     } };
 
     uint64_t readPos = 0;
+    // Túlterhelés-figyelő: nő, ha új impulzusválasz kerül a láncba (a konvolver újraépül; a figyelő beállásnak veszi)
+    std::atomic<uint64_t> loadChainEpoch{0};
 #if defined(AQ_HAVE_ALSA)
     // A beépített lejátszó közvetlen ALSA-kimenete (kizárólagos mód): ilyenkor a DSP a lejátszó saját láncában fut,
     // és a mérők / a vízesés ebből kapják a jelet (a PipeWire „Aqulify” eszközén nem szól semmi)
@@ -1088,6 +1091,7 @@ int main(int argc, char* argv[]) {
     };
     cb.setIr = [&](IrData&& ir) {
         if (!linux_store::saveIr(ir)) std::cerr << "[Konvolver] Figyelem: az IR nem menthető.\n";
+        loadChainEpoch.fetch_add(1, std::memory_order_relaxed);
 #if defined(AQ_HAVE_ALSA)
         if (playerDsp) playerDsp->submitIr(IrData(ir));
 #endif
@@ -1586,6 +1590,7 @@ int main(int argc, char* argv[]) {
             }
             if (hasIr) {
                 std::cout << "[Konvolver] Mentett impulzusválasz visszaállítva: " << savedIr.name << "\n";
+                loadChainEpoch.fetch_add(1, std::memory_order_relaxed);
                 node.chain.submitIr(IrData(savedIr));
 #if defined(AQ_HAVE_ALSA)
                 if (playerDsp) playerDsp->submitIr(IrData(savedIr));
@@ -1954,8 +1959,121 @@ int main(int argc, char* argv[]) {
         if (!linux_store::saveAudioOptions(savedJson)) std::cerr << "[Hangkimenet] Figyelem: az audio.json nem írható.\n";
         std::cout << "[Hangkimenet] " << savedJson << "\n";
     };
-    // Terhelés-tanácsadó (a motor processzorterhelése, hangkimaradások; Pi-n szigorúbb küszöb)
-    load::Tracker loadTracker(load::defaultThresholdPct());
+    // Terhelés-tanácsadó (valódi túlterhelés-érzékelés, 3a): saját szálon, másodpercenként olvassa a halmozott
+    // mérőszámokat (tünetek, szálankénti CPU-idő / hangidő), és ebből adja a `loadAdvisor` mezőit. Csak megfigyel:
+    // semmit nem állít át. A forrásolvasó a figyelő szálán fut; a motor zárait egyenként, röviden veszi fel, és csak
+    // atomi olvasókat hív (a hangszálat nem érinti). Itt jön létre, a lejátszó és a csomópont UTÁN, így előttük
+    // szűnik meg; a szálát a leállítás a bridge->stop() után, a lejátszó és a csomópont lebontása előtt állítja le.
+    load::overload::Watcher loadWatcher([&]() -> load::overload::WatchSample {
+        namespace ov = load::overload;
+        ov::WatchSample w;
+        audioopt::AudioOptions o;
+        { std::lock_guard<std::mutex> lk(audioMutex); o = audioOpts; }
+        ParamData p;
+        { std::lock_guard<std::mutex> lk(paramMutex); p = current; }
+        bool zonesOn = false;
+        { std::lock_guard<std::mutex> lk(multiMutex); zonesOn = multiState.enabled; }
+        uint32_t ownTarget = 0;
+        { std::lock_guard<std::mutex> lk(liveMu); ownTarget = liveOwnTarget; }
+        const livebridge::BridgeStatus bst = node.liveUpsampleStatus();
+        const bool bridgeOn = node.liveUpsampleActive() && ownTarget > 0 && bst.active;
+        bool exclusive = false;
+        uint32_t chainRate = node.sampleRate.load();
+
+        // Tünetek (T1–T4) és szálankénti mérők; a dsp és a helper két forrása külön marad (a figyelő a nagyobbikat veszi)
+        w.symptoms.playerUnderruns = filePlayer.playerUnderruns();
+        w.symptoms.setBridge(node.liveBridgeLoadCounters());
+        w.symptoms.lateAudioPeriods = node.lateAudioPeriods() + filePlayer.outputLateAudioPeriods();
+        w.symptoms.helperStops = node.chain.helperStops() + node.zoneHelperStops();
+        bool fallback = node.chain.helperFallbackActive() || node.zoneHelperFallbackActive();
+        w.decoderCpu = filePlayer.decoderPairCpuSnapshot();
+        w.bridgeCpu = node.liveBridgeCpuSnapshot();
+        w.dspCpu[0] = node.dspCpuSnapshot();
+        w.dspCpu[1] = filePlayer.outputDspCpuSnapshot();
+        w.helperCpu[0] = node.chain.helperCpuSnapshot();
+#if defined(AQ_HAVE_ALSA)
+        exclusive = playerExclusive();
+        if (playerDsp) {
+            w.symptoms.helperStops += playerDsp->helperStops();
+            fallback = fallback || playerDsp->helperFallbackActive();
+            w.helperCpu[1] = playerDsp->helperCpuSnapshot();
+            if (exclusive) chainRate = playerDsp->sampleRate();
+        }
+#endif
+        w.ctx.playerPlaying = filePlayer.isPlaying();
+        w.ctx.helperFallbackActive = fallback;
+        w.ctx.bridgeOutRateHz = bst.dstRate > 0 ? bst.dstRate : ownTarget;
+        w.bridgePrefilling = bst.active && !bst.prefilled;   // előtöltés alatt (ha jön bemenet) a mérés nem számít
+        // NINCS MEGVALÓSÍTVA: outputNotOurs és bridgeSilentIdle (Linuxon nincs forrásuk; hamis marad)
+
+        // A motor futó tényei
+        const unsigned usable = ov::usableCores();
+        ov::Facts& f = w.facts;
+        f.cores = usable;
+        const bool uActive = filePlayer.isUpsampleActive();
+        const uint32_t uSrc = filePlayer.upsampleSrcRate();
+        const uint32_t streamTarget = filePlayer.targetRateInUse();
+        const int eng = filePlayer.engineInUse();
+        // Két szálra csak a libsoxr-ág bont (UpsampleEngine::init); az FFT-motoroknál a kért 2 szál mellett is 1 fut
+        const bool split = eng == 0 && filePlayer.upsampleThreadsInUse() == 2;
+        const int workerCore = filePlayer.upsampleWorkerCore();
+        f.player.active = uActive && eng >= 0 && uSrc > 0 && streamTarget > uSrc;
+        f.player.engine = std::max(eng, 0);
+        f.player.precision = filePlayer.precisionInUse();
+        f.player.sourceRate = uSrc;
+        f.player.targetRate = streamTarget;
+        f.player.threadsInUse = split ? 2 : 1;
+        f.player.stereo = true;   // a lejátszó felmintavételezője mindig két csatornát kap (a monót előbb sztereóra keveri)
+        f.player.threadsShareCore = usable <= 1 || (split && workerCore >= 0 && workerCore == filePlayer.dedicatedCoreApplied());
+        f.live.active = bridgeOn && bst.srcRate > 0 && bst.dstRate > bst.srcRate;
+        f.live.engine = bst.engineType;
+        f.live.precision = node.liveBridgePrecisionInUse();
+        f.live.sourceRate = bst.srcRate;
+        f.live.targetRate = bst.dstRate;
+        f.live.threadsInUse = node.liveBridgeThreadsInUse();
+        f.live.stereo = true;
+        f.live.threadsShareCore = usable <= 1;   // a híd szálait senki nem rögzíti magra
+        const bool firHelpers = (p.has(kFlagMono) && p.monoMode >= mono::kModeFir) ||
+                                (p.subsonicHz > 0 && p.subsonicMode >= mono::kModeFir);
+        // A zónák segédszálainak CPU-idejét nem mérjük: bekapcsolt zónáknál a „futhat segédszál” óvatos feltevés marad
+        f.helpersRunning = zonesOn || p.has(kFlagConvolver) || firHelpers;
+        f.dspModulesActive = !chainTransparent(p);
+        f.outputRate = chainRate;
+        f.tier = ov::Tier::Custom;   // a 3a-ban nincs rangsor: a fokozat és a helyi fájl jelzője a 3b-ben kap forrást
+        f.localFile = false;
+        f.preloadOn = o.preload;
+        f.advisorEnabled = o.loadAdvisor;
+        f.upsampleOn = o.upsampleRule != audioopt::UpsampleRule::Off;
+        f.systemAudioOn = o.upsampleSystemAudio;
+        f.upsampleThreadsSetting = o.upsampleThreads;
+        f.precisionSetting = o.upsamplePrecision;
+        f.legacyCurrentTarget = uActive ? filePlayer.upsampleTargetRate() : uSrc;
+
+        // Beállási kulcs: ha bármelyik eleme változik, a következő másodpercek mérése nem számít
+        ov::SettleKey& k = w.settleKey;
+        k.playerEpoch = filePlayer.settleEpoch();
+        k.streamRate = streamTarget;
+        k.exclusive = exclusive;
+        k.bridgeOn = bst.active;
+        k.bridgeSrcRate = bst.srcRate;
+        k.bridgeDstRate = bst.dstRate;
+        k.bridgeEngine = bst.engineType;
+        k.graphRate = node.actualGraphRate();
+        k.outputDevice = std::hash<std::string>{}(node.outputTarget());
+        // A segédszálas modulok újraépülése (új IR, a FIR-módok és a határfrekvenciák, a quantum): az áttűnés alatt két
+        // példány ír ugyanabba a számlálóba, ezért a váltás utáni másodpercek hányada nem megbízható
+        uint64_t ce = loadChainEpoch.load(std::memory_order_relaxed);
+        const auto mix = [&ce](uint64_t v) { ce = (ce ^ v) * 1099511628211ull; };
+        mix(p.has(kFlagConvolver) ? 1u : 0u);
+        mix(p.has(kFlagMono) ? 1u : 0u);
+        mix(static_cast<uint64_t>(static_cast<uint32_t>(p.monoMode)));
+        mix(static_cast<uint64_t>(static_cast<uint32_t>(p.subsonicHz)));
+        mix(static_cast<uint64_t>(static_cast<uint32_t>(p.subsonicMode)));
+        mix(static_cast<uint64_t>(std::lround(static_cast<double>(p.monoFreqHz) * 10.0)));
+        mix(node.actualQuantum());
+        k.chainEpoch = ce;
+        return w;
+    }, load::defaultThresholdPct());
     // Jelút és késleltetés a felület állapotsorába: quantum, a DSP saját késleltetése, terhelés, bitpontosság
     {
         auto base = cb.statusFields;
@@ -2060,12 +2178,12 @@ int main(int argc, char* argv[]) {
                               static_cast<unsigned long long>(ownOn ? bst.underruns : 0),
                               jsonEscape(effectiveReason).c_str(), liveDacKnown ? "true" : "false", conv);
             }
-            audioopt::AudioOptions curOpts;
-            { std::lock_guard<std::mutex> lk(audioMutex); curOpts = audioOpts; }
             const bool dspBypassed = node.chain.dspBypassedForRate() || filePlayer.streamRate() > audioopt::kMaxDspRate;
+            // A figyelő json()-ja csak olvas: az állapot a saját ütemén lép, nem a kliensek kérésein
             return s + buf + ubuf + lbuf +
-                   loadTracker.json(curOpts, uActive ? uTgt : uSrc, filePlayer.underruns(), dspBypassed,
-                                    filePlayer.upsampleThreadsInUse(), filePlayer.dedicatedCoreApplied());
+                   loadWatcher.json(load::overload::LegacyLive{ filePlayer.underruns(), dspBypassed,
+                                                                filePlayer.upsampleThreadsInUse(),
+                                                                filePlayer.dedicatedCoreApplied() });
         };
     }
     cb.getLanguage = [] { return aq_i18n::savedLanguage(); };
@@ -2220,16 +2338,21 @@ int main(int argc, char* argv[]) {
                                  (pwPlayerRaw ? (std::string(",\"player_pw_state\":\"") + pwPlayerRaw->streamStateName() + "\"") : std::string()) + ",";
         std::string head(buf);
         head.insert(1, diag);   // a nyitó { után
-        health.setSection("engine", head + audioopt::toJson(o) + "}");
+        // A túlterhelés-figyelő pillanatképe (csak számok és rögzített szavak): "load":{...}
+        health.setSection("engine", head + audioopt::toJson(o) + "," + loadWatcher.reportJson() + "}");
     };
     s_healthTick();
     node.addTimer([](void*, uint64_t) { if (s_healthTick) s_healthTick(); }, nullptr, 2000);
+    loadWatcher.start();
 
     std::cout << "Fut. Leállítás: Ctrl+C (vagy systemctl --user stop aqulify).\n";
     node.run();
 
     std::cout << "[Info] Leállítás...\n";
     bridge->stop();
+    // A figyelő szál a forrásai (lejátszó, csomópont, láncok) lebontása ELŐTT áll le: a stop() megvárja a futó ütemet,
+    // utána a forrásolvasó többé nem fut. A híd (a json() egyetlen hívója) ekkor már áll.
+    loadWatcher.stop();
     s_engineQuit = true;
     filePlayer.setBeforePlayCallback(nullptr);
 #if defined(AQ_HAVE_ALSA)

@@ -34,7 +34,7 @@ void check(bool cond, const char* label) {
     }
 }
 
-bool near(double a, double b, double eps = 1e-6) {
+bool nearEq(double a, double b, double eps = 1e-6) {
     return std::fabs(a - b) <= eps;
 }
 
@@ -116,7 +116,7 @@ void testCumulativeSymptomCounters() {
     check(d12.helperStops == 0, "T4 delta: 0");
 
     // T2 küszöbellenőrzés (96 keret @ 48 kHz == pontosan 2,0 ms)
-    check(near(d12.bridgeLagMs(48000), 2.0), "96 keret 48 kHz-en 2,0 ms");
+    check(nearEq(d12.bridgeLagMs(48000), 2.0), "96 keret 48 kHz-en 2,0 ms");
     check(d12.hasT2(48000), "96 keret @ 48 kHz eléri a 2 ms küszöböt");
     check(!d12.hasT2(96000), "96 keret @ 96 kHz csak 1,0 ms -> nem T2");
     check(!d12.hasT2(0), "0 Hz-es rátán a lag nem válthat ki T2-t");
@@ -155,11 +155,11 @@ void testCpuMeterInjectedClock() {
 
     const ThreadLoadRatio r1 = computeCpuRatio(a0, a1);
     check(r1.valid, "r1 érvényes");
-    check(near(r1.ratioSum, 0.35), "egy szál ratioSum == 0,35");
-    check(near(r1.ratioMax, 0.35), "egy szál ratioMax == 0,35");
-    check(near(r1.ratio(), 0.35), "egy szál ratio() == 0,35");
-    check(near(r1.reserveSum(), 0.65), "tartalék (reserveSum) == 0,65");
-    check(near(r1.reserve(), 0.65), "egy szál reserve() == 0,65");
+    check(nearEq(r1.ratioSum, 0.35), "egy szál ratioSum == 0,35");
+    check(nearEq(r1.ratioMax, 0.35), "egy szál ratioMax == 0,35");
+    check(nearEq(r1.ratio(), 0.35), "egy szál ratio() == 0,35");
+    check(nearEq(r1.reserveSum(), 0.65), "tartalék (reserveSum) == 0,65");
+    check(nearEq(r1.reserve(), 0.65), "egy szál reserve() == 0,65");
 
     // b) prime() újrahívása (pl. szál újraindulás / szünet után) NEM nullázza a halmozott számlálókat
     meter.clock().advance(900'000'000ULL); // más munka / kihagyott idő
@@ -170,7 +170,7 @@ void testCpuMeterInjectedClock() {
     const ThreadLoadRatio r2 = computeCpuRatio(a1, a2);
     check(r2.valid && r2.cpuTimeNs == 80'000'000ULL && r2.audioTimeNs == 100'000'000ULL,
           "prime() után a következő ablak pontos (80 ms / 100 ms), számláló halmozott maradt");
-    check(near(r2.ratioSum, 0.80) && near(r2.ratio(), 0.80) && near(r2.reserve(), 0.20),
+    check(nearEq(r2.ratioSum, 0.80) && nearEq(r2.ratio(), 0.80) && nearEq(r2.reserve(), 0.20),
           "r2 hányad 0,80, tartalék 0,20 (ratio/reserve)");
 
     // c) Szakasz-mód (beginSpan / endSpan): két szakasz között eltelt idő nem számít bele
@@ -187,12 +187,12 @@ void testCpuMeterInjectedClock() {
     const ThreadLoadRatio rb = computeCpuRatio(b0, b1);
     check(rb.valid && rb.cpuTimeNs == 40'000'000ULL && rb.audioTimeNs == 100'000'000ULL,
           "szakasz-mód csak a beginSpan..endSpan közti CPU-időt számolja");
-    check(near(rb.ratioSum, 0.40), "szakasz-mód hányad: 0,40");
+    check(nearEq(rb.ratioSum, 0.40), "szakasz-mód hányad: 0,40");
 
     // d) Nulla hangidő -> valid == false, ratio() == 0,0, reserve() == 0,0
     const ThreadLoadRatio rEmpty = computeCpuRatio(b1, b1);
-    check(!rEmpty.valid && near(rEmpty.ratioSum, 0.0) && near(rEmpty.ratio(), 0.0) &&
-          near(rEmpty.reserveSum(), 0.0) && near(rEmpty.reserve(), 0.0),
+    check(!rEmpty.valid && nearEq(rEmpty.ratioSum, 0.0) && nearEq(rEmpty.ratio(), 0.0) &&
+          nearEq(rEmpty.reserveSum(), 0.0) && nearEq(rEmpty.reserve(), 0.0),
           "változatlan pillanatképnél valid == false, ratio() == 0,0 és reserve() == 0,0");
 }
 
@@ -219,12 +219,12 @@ void testDualThreadCpuRatioK8() {
     check(r.cpuTimeNs == 800'000'000ULL, "két szál összes CPU-ideje: 450 + 350 = 800 ms");
     check(r.maxThreadCpuNs == 450'000'000ULL, "nagyobbik szál CPU-ideje: 450 ms");
     check(r.audioTimeNs == 1'000'000'000ULL, "feldolgozott hangidő: 1000 ms");
-    check(near(r.ratioSum, 0.80), "két szálas összeg-hányad (ratioSum) == 0,80");
-    check(near(r.ratioMax, 0.45), "két szálas nagyobbik hányad (ratioMax) == 0,45");
-    check(near(r.ratio(), 0.45), "két szálas döntési ratio() == ratioMax (0,45)");
-    check(near(r.reserveSum(), 0.20), "összeg-tartalék == 0,20");
-    check(near(r.reserveMax(), 0.55), "szűk-keresztmetszet tartalék == 0,55");
-    check(near(r.reserve(), 0.55), "két szálas döntési reserve() == reserveMax (0,55)");
+    check(nearEq(r.ratioSum, 0.80), "két szálas összeg-hányad (ratioSum) == 0,80");
+    check(nearEq(r.ratioMax, 0.45), "két szálas nagyobbik hányad (ratioMax) == 0,45");
+    check(nearEq(r.ratio(), 0.45), "két szálas döntési ratio() == ratioMax (0,45)");
+    check(nearEq(r.reserveSum(), 0.20), "összeg-tartalék == 0,20");
+    check(nearEq(r.reserveMax(), 0.55), "szűk-keresztmetszet tartalék == 0,55");
+    check(nearEq(r.reserve(), 0.55), "két szálas döntési reserve() == reserveMax (0,55)");
 
     // Eset, amikor a segédszál a nehezebb ÉS ő is könyveli a hangidőt (ne felezze meg a hányadot!)
     const ThreadPairCpuSnapshot q0{ { 100'000'000ULL, 1'000'000'000ULL }, { 50'000'000ULL, 1'000'000'000ULL } };
@@ -234,16 +234,16 @@ void testDualThreadCpuRatioK8() {
     check(rq.audioTimeNs == 1'000'000'000ULL, "a hangidő 1 s marad, nem 2 s");
     check(rq.cpuTimeNs == 1'400'000'000ULL, "összes CPU: 500 + 900 = 1400 ms");
     check(rq.maxThreadCpuNs == 900'000'000ULL, "nagyobbik szál a segédszál: 900 ms");
-    check(near(rq.ratioSum, 1.40), "két magon ratioSum > 1,0 megengedett (1,40)");
-    check(near(rq.ratioMax, 0.90), "ratioMax == 0,90");
-    check(near(rq.ratio(), 0.90), "döntési ratio() == 0,90");
-    check(near(rq.reserveSum(), 0.0), "ratioSum > 1,0 esetén reserveSum 0,0-ra korlátozva");
-    check(near(rq.reserveMax(), 0.10), "reserveMax == 0,10");
-    check(near(rq.reserve(), 0.10), "döntési reserve() == 0,10");
+    check(nearEq(rq.ratioSum, 1.40), "két magon ratioSum > 1,0 megengedett (1,40)");
+    check(nearEq(rq.ratioMax, 0.90), "ratioMax == 0,90");
+    check(nearEq(rq.ratio(), 0.90), "döntési ratio() == 0,90");
+    check(nearEq(rq.reserveSum(), 0.0), "ratioSum > 1,0 esetén reserveSum 0,0-ra korlátozva");
+    check(nearEq(rq.reserveMax(), 0.10), "reserveMax == 0,10");
+    check(nearEq(rq.reserve(), 0.10), "döntési reserve() == 0,10");
 
     // Két szálas, de 0 hangidő -> valid == false, ratio() == 0,0, reserve() == 0,0
     const ThreadLoadRatio rDualEmpty = computeCpuRatio(q1, q1);
-    check(!rDualEmpty.valid && near(rDualEmpty.ratio(), 0.0) && near(rDualEmpty.reserve(), 0.0),
+    check(!rDualEmpty.valid && nearEq(rDualEmpty.ratio(), 0.0) && nearEq(rDualEmpty.reserve(), 0.0),
           "két szálas változatlan pillanatképnél valid == false, ratio() == 0,0, reserve() == 0,0");
 }
 
@@ -288,11 +288,11 @@ void testBuildOverloadTickInputAndExclusions() {
     check(in.symptoms.hasT2(in.bridgeOutRateHz) && in.symptoms.lagUnderrunFrames == 192, "T2 lag 192 @ 96 kHz == 2,0 ms");
     check(in.symptoms.hasT3() && in.symptoms.lateAudioPeriods == 1, "T3 különbség 1");
     check(in.symptoms.hasT4() && in.symptoms.helperStops == 1 && in.helperFallbackActive, "T4 és reteszelt állapot");
-    check(in.ratios.decoder.valid && near(in.ratios.decoder.ratioSum, 0.75) && near(in.ratios.decoder.ratioMax, 0.40),
+    check(in.ratios.decoder.valid && nearEq(in.ratios.decoder.ratioSum, 0.75) && nearEq(in.ratios.decoder.ratioMax, 0.40),
           "decoder két szálas hányad: összeg 0,75, nagyobbik 0,40");
-    check(in.ratios.bridge.valid && near(in.ratios.bridge.ratioSum, 0.60), "bridge hányad: 0,60");
-    check(in.ratios.dsp.valid && near(in.ratios.dsp.ratioSum, 0.15), "dsp hányad: 0,15");
-    check(in.ratios.helper.valid && near(in.ratios.helper.ratioSum, 0.05), "helper hányad: 0,05");
+    check(in.ratios.bridge.valid && nearEq(in.ratios.bridge.ratioSum, 0.60), "bridge hányad: 0,60");
+    check(in.ratios.dsp.valid && nearEq(in.ratios.dsp.ratioSum, 0.15), "dsp hányad: 0,15");
+    check(in.ratios.helper.valid && nearEq(in.ratios.helper.ratioSum, 0.05), "helper hányad: 0,05");
     check(!in.exclusions.anyHardExclusion(), "normál ütemnél nincs kizárás");
 
     // b) Szünet / nincs bemenet (K7): lejátszó áll és inFrames nem nőtt -> audibleSec == false
@@ -347,16 +347,16 @@ void testConversionsAndEdgeCases() {
     check(framesToNs(std::numeric_limits<uint64_t>::max(), 1) == std::numeric_limits<uint64_t>::max(),
           "extrém framesToNs telít UINT64_MAX-ra");
 
-    check(near(framesToMs(0, 48000), 0.0) && near(framesToMs(48, 0), 0.0), "framesToMs 0 bemenetre 0");
-    check(near(framesToMs(96, 48000), 2.0), "96 keret @ 48 kHz = 2,0 ms");
-    check(near(framesToMs(768, 384000), 2.0), "768 keret @ 384 kHz = 2,0 ms");
+    check(nearEq(framesToMs(0, 48000), 0.0) && nearEq(framesToMs(48, 0), 0.0), "framesToMs 0 bemenetre 0");
+    check(nearEq(framesToMs(96, 48000), 2.0), "96 keret @ 48 kHz = 2,0 ms");
+    check(nearEq(framesToMs(768, 384000), 2.0), "768 keret @ 384 kHz = 2,0 ms");
 
-    check(near(reserveFromRatio(0.0), 1.0), "0,0 hányad -> 1,0 tartalék");
-    check(near(reserveFromRatio(0.7), 0.3), "0,7 hányad -> 0,3 tartalék");
-    check(near(reserveFromRatio(1.5), 0.0), "1,5 hányad -> 0,0 tartalék");
-    check(near(reserveFromRatio(-0.2), 1.0), "negatív hányad -> 1,0 tartalék");
-    check(near(reserveFromRatio(std::numeric_limits<double>::quiet_NaN()), 0.0), "NaN -> 0,0 tartalék");
-    check(near(reserveFromRatio(std::numeric_limits<double>::infinity()), 0.0), "Inf -> 0,0 tartalék");
+    check(nearEq(reserveFromRatio(0.0), 1.0), "0,0 hányad -> 1,0 tartalék");
+    check(nearEq(reserveFromRatio(0.7), 0.3), "0,7 hányad -> 0,3 tartalék");
+    check(nearEq(reserveFromRatio(1.5), 0.0), "1,5 hányad -> 0,0 tartalék");
+    check(nearEq(reserveFromRatio(-0.2), 1.0), "negatív hányad -> 1,0 tartalék");
+    check(nearEq(reserveFromRatio(std::numeric_limits<double>::quiet_NaN()), 0.0), "NaN -> 0,0 tartalék");
+    check(nearEq(reserveFromRatio(std::numeric_limits<double>::infinity()), 0.0), "Inf -> 0,0 tartalék");
 }
 
 void testConcurrentAtomicReadWrite() {
@@ -399,7 +399,7 @@ void testPlatformCpuMeterRealThreads() {
     const auto s1 = m.snapshot();
     const auto r = computeCpuRatio(s0, s1);
     check(!PlatformThreadCpuClock::kSupported, "Windowson kSupported == false (1w lépés)");
-    check(!r.valid && near(r.reserve(), 0.0), "Windowson a hányad valid == false (nincs hamis tartalék)");
+    check(!r.valid && nearEq(r.reserve(), 0.0), "Windowson a hányad valid == false (nincs hamis tartalék)");
 #else
     check(PlatformThreadCpuClock::kSupported, "POSIX-on PlatformThreadCpuClock támogatott");
 
@@ -467,7 +467,7 @@ void testPlatformCpuMeterRealThreads() {
     const ThreadPairCpuSnapshot p1{ primaryMeter.snapshot(), workerMeter.snapshot() };
     const auto rDual = computeCpuRatio(p0, p1);
     check(rDual.valid && rDual.ratioMax >= 0.35 && rDual.ratioSum > rDual.ratioMax + 0.15 &&
-          near(rDual.ratio(), rDual.ratioMax),
+          nearEq(rDual.ratio(), rDual.ratioMax),
           "két valódi szálnál a segédszál ideje beleszámít (ratioSum > ratioMax, ratio() == ratioMax)");
 #endif
 }
@@ -593,7 +593,7 @@ void testZitaHelperCpuMeasurementK1() {
     {
         HelperCpuCounters hc;
         const auto s0 = hc.snapshot();
-        check(!computeCpuRatio(s0, s0).valid && near(computeCpuRatio(s0, s0).reserve(), 0.0),
+        check(!computeCpuRatio(s0, s0).valid && nearEq(computeCpuRatio(s0, s0).reserve(), 0.0),
               "K1: üres HelperCpuSnapshot -> valid == false, reserve() == 0,0");
 
         hc.addLevelCpuNs(1, 200'000'000ULL);
@@ -603,8 +603,8 @@ void testZitaHelperCpuMeasurementK1() {
         hc.addAudioNs(1'000'000'000ULL);
         const auto s1 = hc.snapshot();
         const auto r = computeCpuRatio(s0, s1);
-        check(r.valid && near(r.ratioMax, 0.60) && near(r.ratioSum, 0.95) &&
-              near(r.ratio(), 0.60) && near(r.reserve(), 0.40) && near(r.reserveSum(), 0.05),
+        check(r.valid && nearEq(r.ratioMax, 0.60) && nearEq(r.ratioSum, 0.95) &&
+              nearEq(r.ratio(), 0.60) && nearEq(r.reserve(), 0.40) && nearEq(r.reserveSum(), 0.05),
               "K1: szintenkénti computeCpuRatio: ratioMax = 0,60 (2. szint), ratioSum = 0,95");
 
         // buildOverloadTickInput előnyben részesíti helperModulesCpu-t, ha bármelyik modul hangideje nőtt
@@ -616,8 +616,8 @@ void testZitaHelperCpuMeasurementK1() {
         TickContext ctx;
         ctx.playerPlaying = true;
         const auto tick = buildOverloadTickInput(raw0, raw1, ctx);
-        check(tick.ratios.helper.valid && near(tick.ratios.helper.ratio(), 0.60) &&
-              near(tick.ratios.helper.ratioSum, 0.95),
+        check(tick.ratios.helper.valid && nearEq(tick.ratios.helper.ratio(), 0.60) &&
+              nearEq(tick.ratios.helper.ratioSum, 0.95),
               "K1: buildOverloadTickInput helperModulesCpu-ból számolja a helper hányadot");
     }
 
@@ -642,7 +642,7 @@ void testZitaHelperCpuMeasurementK1() {
         m1.modules[kHelperMixFir] = mix.snapshot();
         m1.modules[kHelperConvolver] = conv.snapshot();
         const auto r = computeCpuRatio(m0, m1);
-        check(helperAudioAdvanced(m0, m1) && r.valid && near(r.ratioMax, 0.30) && near(r.ratioSum, 0.73) &&
+        check(helperAudioAdvanced(m0, m1) && r.valid && nearEq(r.ratioMax, 0.30) && nearEq(r.ratioSum, 0.73) &&
                   r.audioTimeNs == 1'000'000'000ULL && r.cpuTimeNs == 730'000'000ULL && r.maxThreadCpuNs == 300'000'000ULL,
               "U5: ratioMax = a legjobban terhelt egyetlen segédszál (0,30, nem az azonos szintek összege, 0,58), "
               "ratioSum = 0,73");
@@ -652,7 +652,7 @@ void testZitaHelperCpuMeasurementK1() {
         const auto sh0 = shared.snapshot();
         shared.addLevelCpuNs(1, 300'000'000ULL + 280'000'000ULL);
         shared.addAudioNs(1'000'000'000ULL);
-        check(near(computeCpuRatio(sh0, shared.snapshot()).ratioMax, 0.58),
+        check(nearEq(computeCpuRatio(sh0, shared.snapshot()).ratioMax, 0.58),
               "U5 ellenpróba: közös számlálóval ugyanez 0,58 lenne");
 
         // Csak egy modul dolgozik: a másik kettő kimarad, nem húzza le és nem növeli a hányadot
@@ -660,7 +660,7 @@ void testZitaHelperCpuMeasurementK1() {
         m2.modules[kHelperMixFir].levelCpuNs[1] += 400'000'000ULL;
         m2.modules[kHelperMixFir].audioTimeNs += 500'000'000ULL;
         const auto r2 = computeCpuRatio(m1, m2);
-        check(r2.valid && near(r2.ratioMax, 0.80) && near(r2.ratioSum, 0.80) && r2.audioTimeNs == 500'000'000ULL,
+        check(r2.valid && nearEq(r2.ratioMax, 0.80) && nearEq(r2.ratioSum, 0.80) && r2.audioTimeNs == 500'000'000ULL,
               "U5: csak a mono-keverés dolgozott (0,4 s CPU / 0,5 s hang): 0,80");
     }
 
@@ -792,8 +792,8 @@ void testZitaHelperCpuMeasurementK1() {
                   rbConv.audioTimeNs == rbSub.audioTimeNs &&
                   b1.modules[kHelperMixFir].audioTimeNs == b0.modules[kHelperMixFir].audioTimeNs,
               "U5: két aktív modul külön számlálóban, mindkettő 128 blokk hangidővel; a keverés FIR-je nem könyvel");
-        check(rb.valid && near(rb.ratioMax, std::max(rbSub.ratioMax, rbConv.ratioMax), 1e-12) &&
-                  near(rb.ratioSum, rbSub.ratioSum + rbConv.ratioSum, 1e-12),
+        check(rb.valid && nearEq(rb.ratioMax, std::max(rbSub.ratioMax, rbConv.ratioMax), 1e-12) &&
+                  nearEq(rb.ratioSum, rbSub.ratioSum + rbConv.ratioSum, 1e-12),
               "U5: a lánc hányada a két modul közül a nagyobbik, az összeg csak diagnosztika");
         std::printf("  U5 valódi lánc: FIR %.4f, konvolver %.4f, lánc (ratioMax) %.4f\n", rbSub.ratioMax, rbConv.ratioMax,
                     rb.ratioMax);

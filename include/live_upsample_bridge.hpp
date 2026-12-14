@@ -368,6 +368,10 @@ public:
         statusEngineType_.store(upsampler_.engineType(), std::memory_order_relaxed);
         statusDelayFrames_.store((srcRate_ != dstRate_) ? upsampler_.delayFrames() : 0.0, std::memory_order_relaxed);
         statusClipped_.store(upsampler_.clippedSamples(), std::memory_order_relaxed);
+        // A két szálas számítás csak a libsoxr-ágban és valódi átalakításnál bont két szálra (UpsampleEngine::init)
+        statusThreads_.store((thr == 2 && srcRate != dstRate && upsampler_.engineType() == 0) ? 2 : 1,
+                             std::memory_order_relaxed);
+        statusPrecision_.store(static_cast<int>(opts.upsamplePrecision), std::memory_order_relaxed);
 
         configured_.store(true, std::memory_order_release);
         return true;
@@ -400,6 +404,12 @@ public:
     bool isRunning() const { return running_.load(std::memory_order_acquire); }
     uint32_t srcRate() const { return statusSrcRate_.load(std::memory_order_relaxed); }
     uint32_t dstRate() const { return statusDstRate_.load(std::memory_order_relaxed); }
+    /**
+     * A legutóbbi sikeres configure() tényleges számítási szálszáma (1 vagy 2) és pontossága (bit). Csak aktív hídnál
+     * (status().active) van értelmük; bármely szálról olvashatók (a túlterhelés-figyelő olvassa).
+     */
+    int threadsInUse() const noexcept { return statusThreads_.load(std::memory_order_relaxed); }
+    int precisionInUse() const noexcept { return statusPrecision_.load(std::memory_order_relaxed); }
     size_t targetFillFrames() const { return targetFillFrames_; }
     size_t outAvailableFrames() const { return outRing_.available(); }
     size_t inAvailableFrames() const { return inRing_.available(); }
@@ -673,6 +683,8 @@ private:
     std::atomic<uint32_t> statusSrcRate_{0};
     std::atomic<uint32_t> statusDstRate_{0};
     std::atomic<int> statusEngineType_{0};
+    std::atomic<int> statusThreads_{1};     // írja: configure(); olvassa: figyelő szál
+    std::atomic<int> statusPrecision_{0};   // írja: configure(); olvassa: figyelő szál
     std::atomic<double> statusDelayFrames_{0.0};
     std::atomic<uint64_t> statusClipped_{0};
 

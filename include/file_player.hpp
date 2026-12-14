@@ -213,6 +213,18 @@ public:
     }
     /** A dekóder-szál tényleges rögzítése (-1: nincs rögzítve; csak Linux / Windows). */
     int dedicatedCoreApplied() const { return coreApplied_.load(); }
+    /**
+     * A felmintavételező segédszálának magja, ha pontosan egy magra van szorítva (különben -1; lásd
+     * UpsampleEngine::workerCore()). A figyelő szál ebből és a dedicatedCoreApplied()-ből tudja, hogy a két szál egy
+     * magon fut-e.
+     */
+    int upsampleWorkerCore() const noexcept { return upsampler_.workerCore(); }
+    /**
+     * Beállási számláló (túlterhelés-figyelő): nő minden új hangfolyamnál (indulás, új mintavételű szám, újranyitás),
+     * kézi számváltásnál és tekerésnél, vagyis amikor a puffer kiürül és újratölt. A szünetmentes továbblépés nem
+     * növeli. A vezérlő és a dekódoló szál írja az m_ zár alatt, a figyelő szál olvassa; a hangszál nem nyúl hozzá.
+     */
+    uint64_t settleEpoch() const noexcept { return settleEpoch_.load(std::memory_order_relaxed); }
     static constexpr uint64_t kPreloadMaxBytes = 400ull << 20;
     /** Natív DSD (DoP 1.1) kérése (csak kizárólagos kimeneten; elutasításkor a lejátszó PCM-re lép vissza). */
     void setDsdDop(bool on);
@@ -400,6 +412,7 @@ private:
     std::atomic<int> engineInUse_{-1};
     std::atomic<int> precisionInUse_{0};
     std::atomic<uint32_t> targetRateInUse_{0};
+    std::atomic<uint64_t> settleEpoch_{0};   // lásd settleEpoch(); írja: startStreamLocked / replaceTrackLocked / seekLocked
     std::atomic<uint64_t> underruns_{0};
     // A dekódolás halmozott CPU-mérője (írja: fillLocked() az m_ zár alatt, a decodeLoop() szálán és az előtöltésnél a
     // vezérlő szálon; olvassa: figyelő szál / hibajelentés)

@@ -36,7 +36,7 @@ void check(bool cond, const char* label) {
     }
 }
 
-bool near(double a, double b, double eps = 1e-9) {
+bool nearEq(double a, double b, double eps = 1e-9) {
     return std::fabs(a - b) <= eps;
 }
 
@@ -641,8 +641,8 @@ void testAttribution() {
         check(placeOf(t2, f) == Where::Io, "külön magon 0,2 + 0,2: io");
         check(placeOf(t2, fs) == Where::Mixed, "egy magon 0,2 + 0,2: mixed");
         Sim a(f), b(fs);
-        check(near(a.step(t).reserveDecoder.value, 0.6), "tartalék külön magon: 1 - 0,4");
-        check(near(b.step(t).reserveDecoder.value, 0.2), "tartalék egy magon: 1 - 0,8");
+        check(nearEq(a.step(t).reserveDecoder.value, 0.6), "tartalék külön magon: 1 - 0,4");
+        check(nearEq(b.step(t).reserveDecoder.value, 0.2), "tartalék egy magon: 1 - 0,8");
         check(a.pol.last().reserveDsp.valid && !a.pol.last().reserveBridge.valid, "a nem dolgozó szál tartaléka kimarad");
     }
 
@@ -656,14 +656,14 @@ void testAttribution() {
             return s.step(t).reserveDsp;
         };
         const ReserveValue onlyDsp = reserveDspOf(200, -1);
-        check(onlyDsp.valid && near(onlyDsp.value, 0.8), "reserve.dsp: csak a hangszál dolgozik (0,2): 0,8");
+        check(onlyDsp.valid && nearEq(onlyDsp.value, 0.8), "reserve.dsp: csak a hangszál dolgozik (0,2): 0,8");
         const ReserveValue helperBigger = reserveDspOf(200, 600);
-        check(helperBigger.valid && near(helperBigger.value, 0.4),
+        check(helperBigger.valid && nearEq(helperBigger.value, 0.4),
               "reserve.dsp: a segédszál (0,6) a nagyobbik: 1 - 0,6 = 0,4 (nem a hangszál 0,8-a)");
         const ReserveValue dspBigger = reserveDspOf(700, 300);
-        check(dspBigger.valid && near(dspBigger.value, 0.3), "reserve.dsp: a hangszál (0,7) a nagyobbik: 0,3");
+        check(dspBigger.valid && nearEq(dspBigger.value, 0.3), "reserve.dsp: a hangszál (0,7) a nagyobbik: 0,3");
         const ReserveValue onlyHelper = reserveDspOf(-1, 500);
-        check(onlyHelper.valid && near(onlyHelper.value, 0.5), "reserve.dsp: csak a segédszál mérhető (0,5): 0,5");
+        check(onlyHelper.valid && nearEq(onlyHelper.value, 0.5), "reserve.dsp: csak a segédszál mérhető (0,5): 0,5");
         const ReserveValue none = reserveDspOf(-1, -1);
         check(!none.valid, "reserve.dsp: egyik szál sem dolgozott: kimarad");
     }
@@ -1062,7 +1062,7 @@ void testStateMachineDetails() {
         const Decision& d10 = s.step(clean(900));
         check(d10.phase == Phase::Watch && d10.prewarn && d10.where == Where::Decoder, "10 másodperc után watch, a hely a dekódoló");
         check(d10.badSec30 == 0 && d10.options.empty() && !d10.legacy.warn, "az előjelzés nem ad javaslatot: tünet nélkül nincs sáv");
-        check(near(d10.reserveDecoder.value, 0.1), "a mért tartalék 0,1");
+        check(nearEq(d10.reserveDecoder.value, 0.1), "a mért tartalék 0,1");
         const Decision& dmid = s.run(clean(800), 30);
         check(dmid.prewarn, "0,75 és 0,85 között az előjelzés megmarad (hiszterézis)");
         const Decision& dc9 = s.run(clean(500), 9);

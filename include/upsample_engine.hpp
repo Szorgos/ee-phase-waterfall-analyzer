@@ -5,6 +5,7 @@
  *        A dekódoló szálon fut, a render szálat nem terheli és nem blokkolja.
  */
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -16,6 +17,11 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#if defined(__linux__)
+#include <pthread.h>
+#include <sched.h>
+#endif
 
 #include <soxr.h>
 #include "audio_options.hpp"
@@ -38,6 +44,13 @@ public:
     int threads() const { return threads_; }
     /** Két szálas számítás segédszálának halmozott CPU-ideje (figyelő szál olvassa, nem nulláz). */
     load::ThreadCpuSnapshot workerCpuSnapshot() const noexcept { return workerCpuMeter_.snapshot(); }
+    /**
+     * A segédszál magja, ha a szál pontosan egy magra van szorítva; különben -1 (nincs segédszál, több magon futhat,
+     * vagy nem Linux). A segédszál az indulásakor egyszer olvassa ki a saját magkijelölését: Linuxon az új szál örökli
+     * a létrehozó szálét, így ha a dedikált magra rögzített dekódoló szál hozza létre, ugyanarra a magra kerül. A
+     * segédszál a motor élettartamáig él, és a kijelölését később senki nem állítja. Bármely szálról olvasható.
+     */
+    int workerCore() const noexcept { return workerCore_.load(std::memory_order_relaxed); }
 
     UpsampleEngine(const UpsampleEngine&) = delete;
     UpsampleEngine& operator=(const UpsampleEngine&) = delete;
@@ -526,6 +539,7 @@ private:
         if (worker_.joinable()) return;
         quit_ = false;
         worker_ = std::thread([this] {
+            workerCore_.store(ownSingleCore(), std::memory_order_relaxed);   // egyszer, induláskor (nem a feldolgozó ciklusban)
             std::unique_lock<std::mutex> lk(jobMu_);
             for (;;) {
                 jobCv_.wait(lk, [&] { return jobPending_ || quit_; });
@@ -557,6 +571,20 @@ private:
         worker_.join();
     }
 
+    /** A hívó szál magja, ha pontosan egy magra van szorítva; különben -1 (Linuxon kívül mindig -1). */
+    static int ownSingleCore() noexcept {
+#if defined(__linux__)
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        if (pthread_getaffinity_np(pthread_self(), sizeof(set), &set) != 0 || CPU_COUNT(&set) != 1) return -1;
+        for (int i = 0; i < CPU_SETSIZE; ++i) {
+            if (CPU_ISSET(i, &set)) return i;
+        }
+#endif
+        return -1;
+    }
+
+    std::atomic<int> workerCore_{-1};   // írja: worker_ az indulásakor; olvassa: figyelő szál
     int threads_ = 1;
     bool split_ = false;
     soxr_t soxrR_ = nullptr;

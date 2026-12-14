@@ -314,6 +314,10 @@ inline constexpr bool kClockSupported = ClockSupportTrait<Clock>::value;
  *
  * Szálhasználat:
  *   - prime(), markStep*(), beginSpan(), endSpan*(): kizárólag a mért szál hívja (nem zárol, nem foglal).
+ *   - Szakasz-mód több szálról: egy szakasz (beginSpan + endSpan*) mindig egyetlen szálon fut, és annak a szálnak
+ *     az óráját olvassa, ezért több szál is mérhet ugyanabba a mérőbe. Az endSpan*() azonban nem atomi tagot is ír,
+ *     ezért több szálról csak külső zárral hívható (példa: a lejátszó dekódoló mérője az m_ zár alatt). Ugyanazon a
+ *     mérőn az egy-olvasásos és a több szálas szakasz-mód nem keverhető.
  *   - snapshot(), counters(): a figyelő szál vagy hibajelentés hívja (nem nulláz).
  */
 template <typename Clock>
