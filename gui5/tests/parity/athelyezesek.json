@@ -32,6 +32,12 @@
       "uj": null,
       "ok": "Szándékos megszüntetés: a „DSP-konzol megnyitása” gomb megszűnt (a konzol maga a Hangzás fül).",
       "dontes": "2026-12-11, a tulajdonos (terv-v3-megvalositas.md 3.2)"
+    },
+    {
+      "regi": "mo.enabled",
+      "uj": "mod.btnOn",
+      "ok": "Hibajavítás (F19): a 2–4. kimenet kapcsolójának felirata kikapcsolva is „Be” volt; most az állapotot mondja (mod.btnOn / mod.btnOff). A kulcs a régi felületen megmarad.",
+      "dontes": "2026-12-14, a tulajdonos (J1 jóváhagyása, tesztkör 1)"
     }
   ]
 }

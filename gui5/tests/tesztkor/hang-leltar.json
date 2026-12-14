@@ -326,7 +326,7 @@
   "mo-card-0>number#1": {"fajta":"ertek","uzenet":"set_multiout","mezo":"outputs.0.delay"},
   "mo-card-0>checkbox": {"fajta":"kapcsolo","uzenet":"set_multiout","mezo":"outputs.0.invert"},
   "btn-mo-wayeq-1": {"fajta":"gomb","uzenet":null},
-  "mo-card-1>switch": {"fajta":"kapcsolo","uzenet":"set_multiout","mezo":"outputs.1.enabled","ismertHiba":"F19: a kimenet kapcsolójának felirata kikapcsolva is „Be”"},
+  "mo-card-1>switch": {"fajta":"kapcsolo","uzenet":"set_multiout","mezo":"outputs.1.enabled"},
   "select-mo-sink-1": {"fajta":"lista","uzenet":"set_multiout","mezo":"outputs.1.sink"},
   "select-mo-band-1": {"fajta":"lista","uzenet":"set_multiout","mezo":"outputs.1.band"},
   "mo-card-1>number": {"fajta":"ertek","uzenet":"set_multiout","mezo":"outputs.1.gain"},

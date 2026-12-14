@@ -248,7 +248,7 @@ export function OutputsPanel() {
                       onClick={() => patchOutput(idx, { enabled: !out.enabled })}
                     >
                       <span className="aq-led-dot" aria-hidden="true" />
-                      <span>{t("mo.enabled")}</span>
+                      <span>{out.enabled ? t("mod.btnOn") : t("mod.btnOff")}</span>
                     </button>
                   )}
                 </div>

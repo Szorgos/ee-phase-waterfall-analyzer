@@ -709,32 +709,39 @@ describe.skipIf(JAVASLAT)("Tesztkör 1: a Hang nézet felület-bejárása", () =
 });
 
 /**
- * Ismert hibák. Mindegyiknél két eset van:
- *  - a sima eset az előfeltételt rögzíti (a felület ígérete megvan, a vezérlő megnyomható), és eltárolja, mi történt;
- *  - az `it.fails` eset egyetlen állítás a helyes működésről: addig zöld, amíg a hiba megvan.
- * Így az `it.fails` nem lehet zöld azért, mert a teszt előkészítése romlott el. A javítás után az `it.fails` megbukik:
- * akkor sima `it` lesz belőle (F19-nél a leltár `ismertHiba` jelölése is törlendő).
+ * A tesztkör 1. lépésében megerősített hibák (F19, F4, F6), a J1 javítás után sima esetként. Az `ismertHiba`
+ * jelölés a leltárban megmarad eszköznek: új ismert hibánál ott jelölendő, és külön `it.fails` esetben látszik.
  */
-describe.skipIf(JAVASLAT)("Tesztkör 1: ismert hibák a Hang nézetben (javításra várnak)", () => {
+describe.skipIf(JAVASLAT)("Tesztkör 1: a javított hibák (F19, F4, F6) a Hang nézetben", () => {
   const ismert = (id: string) => [...eredmenyek.values()].flatMap((r) => r.ismert[id] ?? []);
-  let f4: { kikapcsolt: boolean } | undefined;
-  let f6: { tipusok: string[] } | undefined;
 
-  it("a leltár ismertHiba jelölései: csak az F19, és alatta csak a felirat hibája áll", () => {
+  it("a leltárban nincs ismertHiba jelölés, és a bejárás sem gyűjtött ilyet", () => {
     const ids = new Set<string>();
     for (const sorok of Object.values(LELTAR)) {
       for (const s of Object.values(sorok)) if (s.ismertHiba) ids.add(s.ismertHiba.split(":")[0]!.trim());
     }
-    expect([...ids].sort()).toEqual(["F19"]);
-    // a jelölés nem takarhat el más hibát (például azt, hogy a kapcsoló nem kapcsol vagy nem küld)
-    for (const p of ismert("F19")) expect(p).toMatch(/^mo-card-1>switch: a felirata mindkét állapotban/);
-  });
-
-  it.fails("F19: a kimenet kapcsolójának felirata a két állásban eltér", () => {
+    expect([...ids]).toEqual([]);
     expect(ismert("F19")).toEqual([]);
   });
 
-  it("F4 előfeltétel: a megerősítő ablak azt írja, hogy a Convolver kikapcsol, és a törlés kiküldi a clear_ir üzenetet", () => {
+  it("F19: a 2. kimenet kapcsolójának felirata kikapcsolva „KI”, bekapcsolva „BE” (mint a többi modulkapcsoló)", () => {
+    mount(TERULETEK.find((x) => x.nev === "Modul – outputs")!);
+    try {
+      const sw = () => document.querySelector<HTMLButtonElement>('[data-testid="mo-card-1"] [role="switch"]');
+      expect(sw()).not.toBeNull();
+      expect(sw()!.getAttribute("aria-checked")).toBe("true");
+      expect(ownText(sw()!)).toBe("BE");
+      click(sw()!);
+      expect(sw()!.getAttribute("aria-checked")).toBe("false");
+      expect(ownText(sw()!)).toBe("KI");
+      const m = sent.filter((x) => x.type === "set_multiout").pop() as { outputs?: Array<{ enabled?: boolean }> } | undefined;
+      expect(m?.outputs?.[1]?.enabled).toBe(false);
+    } finally {
+      unmount();
+    }
+  });
+
+  it("F4: az IR törlése a megerősítő ablak ígérete szerint a Convolvert is kikapcsolja (clear_ir, majd set_module_convolver 0)", () => {
     mount(TERULETEK.find((x) => x.nev === "Konvolver – IR törlése")!);
     try {
       const popup = document.querySelector(MEGEROSITO);
@@ -743,38 +750,52 @@ describe.skipIf(JAVASLAT)("Tesztkör 1: ismert hibák a Hang nézetben (javítá
       const torles = popup!.querySelector("button.aq-btn-danger-led");
       expect(torles).not.toBeNull();
       expect(useDspStore.getState().modules.convolver).toBe(true);
+      sent.splice(0);
       click(torles!);
-      expect(sent.map((m) => m.type)).toContain("clear_ir");
-      f4 = {
-        kikapcsolt:
-          sent.some((m) => m.type === "set_module_convolver" && m.val === 0) ||
-          useDspStore.getState().modules.convolver === false,
-      };
+      const types = sent.map((m) => m.type);
+      expect(types).toContain("clear_ir");
+      const off = sent.find((m) => m.type === "set_module_convolver");
+      expect(off?.val).toBe(0);
+      expect(types.indexOf("clear_ir")).toBeLessThan(types.indexOf("set_module_convolver"));
+      expect(useDspStore.getState().modules.convolver).toBe(false);
+      expect(useDspStore.getState().ir).toBeNull();
     } finally {
       unmount();
     }
   });
 
-  it.fails("F4: az IR törlése után a Convolver ki van kapcsolva, ahogy a megerősítő ablak ígéri", () => {
-    expect(f4?.kikapcsolt).toBe(true);
+  it("F4: kikapcsolt Convolvernél az IR törlése nem küld fölösleges modulüzenetet", () => {
+    baseline();
+    useDspStore.setState((s) => ({ modules: { ...s.modules, convolver: false } }));
+    sent.splice(0);
+    act(() => useDspStore.getState().clearIr());
+    expect(sent.map((m) => m.type)).toEqual(["clear_ir"]);
   });
 
-  it("F6 előfeltétel: a több kimenet állapota nélkül is ott a Kimenetek kapcsoló, és megnyomható", () => {
+  it("F6: a Kimenetek kapcsoló első megnyomása a több kimenet állapota nélkül sem vész el", () => {
     mount({ nev: "F6", mit: "inspektor", allapot: { moduleParamsOpen: false, multiout: null } });
     try {
       const sw = document.querySelector<HTMLButtonElement>('[data-dsp-switch="outputs"]');
       expect(sw).not.toBeNull();
       expect(sw!.disabled).toBe(false);
+      sent.splice(0);
       click(sw!);
-      f6 = { tipusok: sent.map((m) => m.type) };
-      // a mostani viselkedés: csak lekérdezés megy ki
-      expect(f6.tipusok).toContain("get_multiout");
+      // még nincs állapot: csak lekérdezés megy ki (meglévő üzenet), set_multiout nem
+      expect(sent.map((m) => m.type)).toEqual(["get_multiout"]);
+      sent.splice(0);
+      // a motor válasza (kikapcsolt több kimenet): a kért bekapcsolás most megy ki
+      act(() => useDspStore.getState().ingestServerMessage({ type: "multiout", status: { ...multiout("crossover"), enabled: false } } as never));
+      tick();
+      const m = sent.find((x) => x.type === "set_multiout");
+      expect(m?.enabled).toBe(true);
+      expect(useDspStore.getState().multiout?.enabled).toBe(true);
+      // a következő (lekérdezésre jött) válasz már nem küld újra
+      sent.splice(0);
+      act(() => useDspStore.getState().ingestServerMessage({ type: "multiout", status: { ...multiout("crossover"), enabled: true } } as never));
+      tick();
+      expect(sent.filter((x) => x.type === "set_multiout")).toEqual([]);
     } finally {
       unmount();
     }
-  });
-
-  it.fails("F6: a Kimenetek kapcsoló első megnyomása bekapcsolja a több kimenetet (set_multiout megy ki)", () => {
-    expect(f6?.tipusok).toContain("set_multiout");
   });
 });
