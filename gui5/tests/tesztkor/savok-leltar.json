@@ -1,0 +1,83 @@
+{
+ "Sávok – távoli gép, lejátszó hibája, összeomlás, kettős telepítés, terhelés": {
+  "btn-target-switch-back": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-streamer-retry": {
+   "fajta": "gomb",
+   "uzenet": "queue_jump",
+   "megj": "betöltött számnál a számot indítja újra a lejátszón (streamerStore.retry)"
+  },
+  "btn-streamer-to-local": {
+   "fajta": "gomb",
+   "uzenet": "streamer_select",
+   "mezo": "id",
+   "ertek": ""
+  },
+  "btn-prev-crash-review": {
+   "fajta": "gomb",
+   "uzenet": "error_report_preview"
+  },
+  "btn-prev-crash-dismiss": {
+   "fajta": "gomb",
+   "uzenet": "error_report_dismiss_previous"
+  },
+  "btn-dual-copy": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-dual-dismiss": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-la-optimize": {
+   "fajta": "gomb",
+   "uzenet": "set_audio_opts"
+  },
+  "btn-la-keep": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-la-never": {
+   "fajta": "gomb",
+   "uzenet": "set_audio_opts"
+  }
+ },
+ "Sávok – terhelés visszavonása": {
+  "btn-la-undo": {
+   "fajta": "gomb",
+   "uzenet": "set_audio_opts"
+  },
+  "btn-la-undo-keep": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ },
+ "Sávok – első indítás hibajelentés": {
+  "btn-er-consent-no": {
+   "fajta": "gomb",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.errorReports",
+   "ertek": false
+  },
+  "btn-er-consent-yes": {
+   "fajta": "gomb",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.errorReports",
+   "ertek": true
+  }
+ },
+ "Sávok – Windows APO": {
+  "btn-open-apo-config": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ },
+ "Sávok – motor nem elérhető": {
+  "btn-engine-retry": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ }
+}

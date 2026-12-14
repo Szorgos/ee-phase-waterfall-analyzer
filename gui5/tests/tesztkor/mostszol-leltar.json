@@ -1,0 +1,125 @@
+{
+ "Most szól – borító és DSP-kártya": {
+  "btn-np-dsp-toggle": {
+   "fajta": "lenyito",
+   "uzenet": null
+  }
+ },
+ "Most szól – sor (inspektor)": {
+  "btn-queue-shuffle": {
+   "fajta": "kapcsolo",
+   "uzenet": "queue_shuffle",
+   "mezo": "on"
+  },
+  "btn-queue-repeat": {
+   "fajta": "gomb",
+   "uzenet": "queue_repeat"
+  },
+  "btn-queue-clear": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-queue-playlist-p1": {
+   "fajta": "gomb",
+   "uzenet": "queue_load"
+  },
+  "btn-queue-playlist-recent": {
+   "fajta": "gomb",
+   "uzenet": "queue_load"
+  },
+  "button[button]:First TrackArtist One": {
+   "fajta": "gomb",
+   "uzenet": "queue_jump"
+  },
+  "btn-queue-up-0": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "az első sor nem mozdítható feljebb (helyesen letiltva)"
+  },
+  "btn-queue-down-0": {
+   "fajta": "gomb",
+   "uzenet": "queue_move"
+  },
+  "btn-queue-remove-0": {
+   "fajta": "gomb",
+   "uzenet": "queue_remove"
+  },
+  "button[button]:2Second TrackArtist Two": {
+   "fajta": "gomb",
+   "uzenet": "queue_jump"
+  },
+  "btn-queue-up-1": {
+   "fajta": "gomb",
+   "uzenet": "queue_move"
+  },
+  "btn-queue-down-1": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "az utolsó sor nem mozdítható lejjebb (helyesen letiltva)"
+  },
+  "btn-queue-remove-1": {
+   "fajta": "gomb",
+   "uzenet": "queue_remove"
+  }
+ },
+ "Lejátszósáv": {
+  "player-art-btn": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "player-shuffle": {
+   "fajta": "kapcsolo",
+   "uzenet": "queue_shuffle",
+   "mezo": "on"
+  },
+  "player-prev": {
+   "fajta": "gomb",
+   "uzenet": "media",
+   "ertek": "previous",
+   "mezo": "action"
+  },
+  "player-play": {
+   "fajta": "gomb",
+   "uzenet": "media",
+   "ertek": "pause",
+   "mezo": "action"
+  },
+  "player-next": {
+   "fajta": "gomb",
+   "uzenet": "media",
+   "ertek": "next",
+   "mezo": "action"
+  },
+  "player-stop": {
+   "fajta": "gomb",
+   "uzenet": "media",
+   "ertek": "stop",
+   "mezo": "action"
+  },
+  "player-repeat": {
+   "fajta": "gomb",
+   "uzenet": "queue_repeat"
+  },
+  "player-queue-btn": {
+   "fajta": "kapcsolo",
+   "uzenet": null,
+   "megj": "a sor panelt nyitja és zárja; nyitáskor queue_get megy ki"
+  },
+  "player-seek": {
+   "fajta": "ertek",
+   "uzenet": null,
+   "megj": "a pozíció a csúszka elengedésekor megy ki (media seek); itt csak az érték állítása"
+  },
+  "player-mute": {
+   "fajta": "gomb",
+   "uzenet": "set_volume",
+   "mezo": "muted",
+   "ertek": true
+  },
+  "player-volume-slider": {
+   "fajta": "ertek",
+   "uzenet": "set_volume",
+   "megj": "a csúszka 0–100, a set_volume.level 0–1"
+  }
+ }
+}

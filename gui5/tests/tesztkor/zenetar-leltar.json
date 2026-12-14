@@ -1,0 +1,501 @@
+{
+ "Zenetár – eszköztár": {
+  "lib-subtab-albums": {
+   "fajta": "valaszto",
+   "uzenet": "library_albums"
+  },
+  "lib-subtab-folders": {
+   "fajta": "valaszto",
+   "uzenet": "library_folder"
+  },
+  "lib-subtab-lists": {
+   "fajta": "valaszto",
+   "uzenet": "playlist_list"
+  },
+  "lib-subtab-queue": {
+   "fajta": "valaszto",
+   "uzenet": "queue_get"
+  },
+  "lib-subtab-radio": {
+   "fajta": "valaszto",
+   "uzenet": "radio_list"
+  },
+  "button[button]:1": {
+   "fajta": "gomb",
+   "uzenet": "library_info"
+  },
+  "btn-open-library-roots": {
+   "fajta": "gomb",
+   "uzenet": "library_info"
+  }
+ },
+ "Zenetár – albumok": {
+  "button[button]:Album OneArtist One": {
+   "fajta": "gomb",
+   "uzenet": "library_album"
+  },
+  "button[button]:Album TwoArtist Two": {
+   "fajta": "gomb",
+   "uzenet": "library_album"
+  },
+  "button[button]:Továbbiak": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
+  "button[button]:Továbbiak#1": {
+   "fajta": "lenyito",
+   "uzenet": null
+  }
+ },
+ "Zenetár – album részletei": {
+  "btn-album-back": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-album-play": {
+   "fajta": "gomb",
+   "uzenet": "queue_play",
+   "megj": "előtte queue_shuffle {on:false} is kimegy (F11)"
+  },
+  "button[button]:Keverve": {
+   "fajta": "gomb",
+   "uzenet": "queue_play",
+   "megj": "előtte queue_shuffle {on:true}"
+  },
+  "button[button]:Következőként": {
+   "fajta": "gomb",
+   "uzenet": "queue_add"
+  },
+  "button[button]:A sor végére": {
+   "fajta": "gomb",
+   "uzenet": "queue_add"
+  },
+  "button[button]:1First TrackArtist One": {
+   "fajta": "gomb",
+   "uzenet": "queue_play",
+   "mezo": "start",
+   "ertek": "t1"
+  },
+  "button[button]:2Second TrackArtist Two": {
+   "fajta": "gomb",
+   "uzenet": "queue_play",
+   "mezo": "start",
+   "ertek": "t2"
+  },
+  "button[button]:Továbbiak": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
+  "button[button]:Továbbiak#1": {
+   "fajta": "lenyito",
+   "uzenet": null
+  }
+ },
+ "Zenetár – mappák": {
+  "btn-folder-up": {
+   "fajta": "gomb",
+   "uzenet": "library_folder"
+  },
+  "button[button]:Lejátszás": {
+   "fajta": "gomb",
+   "uzenet": "queue_play"
+  },
+  "button[button]:Keverve": {
+   "fajta": "gomb",
+   "uzenet": "queue_play"
+  },
+  "button[button]:Sub Folder": {
+   "fajta": "gomb",
+   "uzenet": "library_folder"
+  },
+  "button[button]:First TrackArtist One — Album One": {
+   "fajta": "gomb",
+   "uzenet": "queue_play"
+  },
+  "button[button]:Second TrackArtist Two — Album One": {
+   "fajta": "gomb",
+   "uzenet": "queue_play"
+  },
+  "button[button]:Továbbiak": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
+  "button[button]:Továbbiak#1": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
+  "button[button]:Továbbiak#2": {
+   "fajta": "lenyito",
+   "uzenet": null
+  }
+ },
+ "Zenetár – lejátszási listák": {
+  "btn-playlist-new": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-playlist-new-smart": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:My List2 szám": {
+   "fajta": "gomb",
+   "uzenet": "playlist_get"
+  },
+  "button[button]:Recently added2 szám": {
+   "fajta": "gomb",
+   "uzenet": "playlist_get"
+  },
+  "button[button]:Továbbiak": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
+  "button[button]:Továbbiak#1": {
+   "fajta": "lenyito",
+   "uzenet": null
+  }
+ },
+ "Zenetár – lejátszási lista részletei": {
+  "btn-playlist-back": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Lejátszás": {
+   "fajta": "gomb",
+   "uzenet": "queue_play"
+  },
+  "button[button]:Keverve": {
+   "fajta": "gomb",
+   "uzenet": "queue_play"
+  },
+  "button[button]:1First TrackArtist One": {
+   "fajta": "gomb",
+   "uzenet": "queue_play"
+  },
+  "button[button]:Feljebb": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "az első sor nem mozdítható feljebb (helyesen letiltva)"
+  },
+  "button[button]:Lejjebb": {
+   "fajta": "gomb",
+   "uzenet": "playlist_move"
+  },
+  "button[button]:Törlés a listából": {
+   "fajta": "gomb",
+   "uzenet": "playlist_remove"
+  },
+  "button[button]:2Second TrackArtist Two": {
+   "fajta": "gomb",
+   "uzenet": "queue_play"
+  },
+  "button[button]:Feljebb#1": {
+   "fajta": "gomb",
+   "uzenet": "playlist_move"
+  },
+  "button[button]:Lejjebb#1": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "az utolsó sor nem mozdítható lejjebb (helyesen letiltva)"
+  },
+  "button[button]:Törlés a listából#1": {
+   "fajta": "gomb",
+   "uzenet": "playlist_remove"
+  }
+ },
+ "Zenetár – sor": {
+  "button[button]:Keverés: ki": {
+   "fajta": "gomb",
+   "uzenet": "queue_shuffle",
+   "mezo": "on",
+   "ertek": true,
+   "megj": "a felirata az állapotot mondja (Keverés: ki / be), ezért a kulcsa megnyomás után változik"
+  },
+  "button[button]:Ismétlés: ki": {
+   "fajta": "gomb",
+   "uzenet": "queue_repeat",
+   "mezo": "mode",
+   "ertek": "all",
+   "megj": "a felirata az állapotot mondja; körbe vált (ki → mind → egy)"
+  },
+  "btn-queue-save-list": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-queue-full-clear": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:First TrackArtist One — Album One": {
+   "fajta": "gomb",
+   "uzenet": "queue_jump"
+  },
+  "button[button]:Feljebb": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "az első sor nem mozdítható feljebb (helyesen letiltva)"
+  },
+  "button[button]:Lejjebb": {
+   "fajta": "gomb",
+   "uzenet": "queue_move"
+  },
+  "button[button]:Eltávolítás": {
+   "fajta": "gomb",
+   "uzenet": "queue_remove"
+  },
+  "button[button]:2Second TrackArtist Two — Album One": {
+   "fajta": "gomb",
+   "uzenet": "queue_jump"
+  },
+  "button[button]:Feljebb#1": {
+   "fajta": "gomb",
+   "uzenet": "queue_move"
+  },
+  "button[button]:Lejjebb#1": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "az utolsó sor nem mozdítható lejjebb (helyesen letiltva)"
+  },
+  "button[button]:Eltávolítás#1": {
+   "fajta": "gomb",
+   "uzenet": "queue_remove"
+  }
+ },
+ "Zenetár – rádió": {
+  "btn-radio-add": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-radio-stop": {
+   "fajta": "gomb",
+   "uzenet": "radio_stop"
+  },
+  "btn-radio-catalog-toggle": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "radio-play-r1": {
+   "fajta": "gomb",
+   "uzenet": "radio_stop",
+   "megj": "a szóló állomás gombja leállít (radio_stop)"
+  },
+  "button[button]:Feljebb": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "az első sor nem mozdítható feljebb (helyesen letiltva)"
+  },
+  "button[button]:Lejjebb": {
+   "fajta": "gomb",
+   "uzenet": "radio_move"
+  },
+  "button[button]:Cím módosítása": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Törlés": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "megerősítő ablakot nyit (külön terület: Rádió – törlés megerősítése)"
+  },
+  "radio-play-r2": {
+   "fajta": "gomb",
+   "uzenet": "radio_play",
+   "mezo": "id",
+   "ertek": "r2"
+  },
+  "button[button]:Feljebb#1": {
+   "fajta": "gomb",
+   "uzenet": "radio_move"
+  },
+  "button[button]:Lejjebb#1": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "az utolsó sor nem mozdítható lejjebb (helyesen letiltva)"
+  },
+  "button[button]:Cím módosítása#1": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Törlés#1": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ },
+ "Rádió – katalógus keresés": {
+  "input[text]:Állomás keresése": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "button[submit]:Állomás keresése": {
+   "fajta": "gomb",
+   "uzenet": "radio_search"
+  }
+ },
+ "Rádió – új állomás ablak": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "input[text]:Az állomás neve": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "input[url]:Az állomás címe (http:// vagy https://)": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "button[button]:Mégse": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[submit]:Mentés": {
+   "fajta": "gomb",
+   "uzenet": "radio_add"
+  }
+ },
+ "Rádió – szerkesztés ablak": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "input[text]:Az állomás neve": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "input[url]:Az állomás címe (http:// vagy https://)": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "button[button]:Mégse": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[submit]:Mentés": {
+   "fajta": "gomb",
+   "uzenet": "radio_update"
+  }
+ },
+ "Rádió – törlés megerősítése": {
+  "button[button]:Mégse": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Törlés": {
+   "fajta": "gomb",
+   "uzenet": "radio_remove",
+   "mezo": "id",
+   "ertek": "r1"
+  }
+ },
+ "Rádió – katalógus hozzájárulás": {
+  "button[button]:Mégse": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Bekapcsolom": {
+   "fajta": "gomb",
+   "uzenet": "radio_catalog"
+  }
+ },
+ "Lejátszási lista – új lista ablak": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "input[text]:": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "button[button]:Mégse": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[submit]:Mentés": {
+   "fajta": "gomb",
+   "uzenet": "playlist_create"
+  }
+ },
+ "Lejátszási lista – új okos lista ablak": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "input[text]:Név": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "select:mind teljesüljönbármelyik teljesüljön": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "select:ElőadóAlbumCímMűfajÉvHossz (mp)Lejátszás": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "select:tartalmazzanem tartalmazzapontosannemezz": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "input[text]:": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "button[button]:Eltávolítás": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "egyetlen feltétel nem törölhető (helyesen letiltva)"
+  },
+  "button[button]:+ Feltétel": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "select:FelkerülésUtolsó lejátszásLejátszásszámÉ": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "input[number]:Legfeljebb (0: mind)": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "input[checkbox]:csökkenő": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "button[button]:Mégse": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[submit]:Mentés": {
+   "fajta": "gomb",
+   "uzenet": "playlist_create"
+  }
+ },
+ "Sor – mentés listaként ablak": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "input[text]:": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "button[button]:Mégse": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[submit]:Mentés": {
+   "fajta": "gomb",
+   "uzenet": "playlist_create"
+  }
+ },
+ "Sor – ürítés megerősítése": {
+  "button[button]:Mégse": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Ürítés": {
+   "fajta": "gomb",
+   "uzenet": "queue_clear"
+  }
+ }
+}

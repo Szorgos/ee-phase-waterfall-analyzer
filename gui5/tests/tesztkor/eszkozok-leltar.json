@@ -1,0 +1,28 @@
+{
+ "Eszközök": {
+  "btn-tool-autoeq": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-tool-room": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-tool-remote": {
+   "fajta": "gomb",
+   "uzenet": "get_remote"
+  },
+  "btn-tool-target-pair": {
+   "fajta": "gomb",
+   "uzenet": "discover"
+  },
+  "btn-tool-burnin": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-tool-autoprofile": {
+   "fajta": "gomb",
+   "uzenet": "get_auto_profile_config"
+  }
+ }
+}

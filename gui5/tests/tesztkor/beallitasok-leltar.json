@@ -1,0 +1,394 @@
+{
+ "Beállítások – device": {
+  "settings-subtab-device": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "settings-subtab-output": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "settings-subtab-player": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "settings-subtab-rate": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "settings-subtab-general": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "settings-sink-select": {
+   "fajta": "lista",
+   "uzenet": "set_output_sink",
+   "mezo": "sink"
+  },
+  "button[button]:Kimenetek beállítása": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "settings-tab-device>select": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "button[button]:Hangzás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Impulzusválasz (Konvolver) betöltése": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ },
+ "Beállítások – output": {
+  "ao-buffer-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.buffer"
+  },
+  "ao-ratemode-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.rateMode"
+  },
+  "ao-resample-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.resampleQuality"
+  },
+  "ao-keepawake-chk": {
+   "fajta": "kapcsolo",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.keepAwake"
+  },
+  "ao-netrecv-chk": {
+   "fajta": "kapcsolo",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.netRecv"
+  },
+  "ao-netrecv-name": {
+   "fajta": "ertek",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.netRecvName"
+  },
+  "ao-upnp-chk": {
+   "fajta": "kapcsolo",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upnp"
+  },
+  "ao-upnp-name": {
+   "fajta": "ertek",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upnpName"
+  },
+  "ao-upnp-allow": {
+   "fajta": "ertek",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upnpAllow"
+  },
+  "ao-upnp-fixed-chk": {
+   "fajta": "kapcsolo",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upnpFixedVolume"
+  },
+  "btn-streamers-search": {
+   "fajta": "gomb",
+   "uzenet": "discover_streamers"
+  }
+ },
+ "Beállítások – player": {
+  "btn-player-library-roots": {
+   "fajta": "gomb",
+   "uzenet": "library_info"
+  },
+  "ao-rg-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.replayGain"
+  },
+  "ao-rg-preamp": {
+   "fajta": "ertek",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.rgPreamp"
+  },
+  "ao-rg-clip": {
+   "fajta": "kapcsolo",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.rgClip"
+  },
+  "ao-preload": {
+   "fajta": "kapcsolo",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.preload"
+  },
+  "ao-load-advisor": {
+   "fajta": "kapcsolo",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.loadAdvisor"
+  },
+  "ao-exclusive-chk": {
+   "fajta": "kapcsolo",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.exclusive"
+  },
+  "ao-excl-vol": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "megj": "az érték (digital / hw) logikai mezőre fordul: opts.exclHwVolume"
+  },
+  "ao-dsd-dop-chk": {
+   "fajta": "gomb",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.dsdDop",
+   "ertek": false,
+   "megj": "bekapcsolva indul; kikapcsolva azonnal küld, bekapcsoláskor megerősítő ablak nyílik (külön terület)"
+  }
+ },
+ "Beállítások – rate": {
+  "ups-rule-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsampleRule"
+  },
+  "ups-maxrate-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsampleMaxRate"
+  },
+  "ups-engine-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsampleEngine"
+  },
+  "ups-downengine-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.downsampleEngine"
+  },
+  "ups-preset-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsamplePreset"
+  },
+  "ups-headroom-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsampleHeadroomDb"
+  },
+  "btn-ups-advanced-toggle": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
+  "ups-system-audio-chk": {
+   "fajta": "kapcsolo",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsampleSystemAudio"
+  },
+  "ups-decramp-select": {
+   "fajta": "lista",
+   "uzenet": "set_decramp",
+   "mezo": "val"
+  },
+  "ups-threads-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsampleThreads"
+  }
+ },
+ "Beállítások – general": {
+  "settings-tab-general>select": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "settings-tab-general>select#1": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "settings-gfx-full": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "settings-gfx-low": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "settings-inspector-dock-right": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "settings-inspector-dock-left": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "settings-inspector-dock-bottom": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "settings-tab-general>select#2": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "settings-cover-online": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "settings-restore-mode": {
+   "fajta": "lista",
+   "uzenet": "restore_mode",
+   "mezo": "mode"
+  },
+  "settings-close-action": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "settings-tab-general>checkbox": {
+   "fajta": "kapcsolo",
+   "uzenet": "restore_mode",
+   "mezo": "parts.chain"
+  },
+  "settings-tab-general>checkbox#1": {
+   "fajta": "kapcsolo",
+   "uzenet": "restore_mode",
+   "mezo": "parts.multi"
+  },
+  "settings-tab-general>checkbox#2": {
+   "fajta": "kapcsolo",
+   "uzenet": "restore_mode",
+   "mezo": "parts.audio"
+  },
+  "settings-update-auto": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "btn-update-check": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "settings-er-toggle": {
+   "fajta": "kapcsolo",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.errorReports"
+  },
+  "btn-settings-report-bug": {
+   "fajta": "gomb",
+   "uzenet": "error_report_preview"
+  },
+  "button[button]:Mit küld?": {
+   "fajta": "gomb",
+   "uzenet": "error_report_preview"
+  },
+  "btn-settings-error-log": {
+   "fajta": "gomb",
+   "uzenet": "error_log"
+  },
+  "button[button]:Távirányító": {
+   "fajta": "gomb",
+   "uzenet": "get_remote"
+  },
+  "button[button]:Távoli gép vezérlése": {
+   "fajta": "gomb",
+   "uzenet": "discover"
+  },
+  "button[button]:Vissza a régi felületre": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ },
+ "Beállítások – rate, haladó": {
+  "ups-rule-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsampleRule"
+  },
+  "ups-maxrate-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsampleMaxRate"
+  },
+  "ups-engine-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsampleEngine"
+  },
+  "ups-downengine-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.downsampleEngine"
+  },
+  "ups-preset-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsamplePreset"
+  },
+  "ups-headroom-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsampleHeadroomDb"
+  },
+  "btn-ups-advanced-toggle": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
+  "ups-passband-input": {
+   "fajta": "ertek",
+   "uzenet": "set_audio_opts",
+   "megj": "a mező elhagyásakor küld; az érték százalékban, a mező törtben (opts.upsamplePassbandEnd)"
+  },
+  "ups-stopband-input": {
+   "fajta": "ertek",
+   "uzenet": "set_audio_opts",
+   "megj": "a mező elhagyásakor küld; az érték százalékban, a mező törtben (opts.upsampleStopbandBegin)"
+  },
+  "ups-precision-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsamplePrecision"
+  },
+  "ups-phase-slider": {
+   "fajta": "ertek",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsamplePhase"
+  },
+  "ups-system-audio-chk": {
+   "fajta": "kapcsolo",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsampleSystemAudio"
+  },
+  "ups-decramp-select": {
+   "fajta": "lista",
+   "uzenet": "set_decramp",
+   "mezo": "val"
+  },
+  "ups-threads-select": {
+   "fajta": "lista",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.upsampleThreads"
+  }
+ },
+ "Beállítások – output, hálózati lejátszók": {
+  "btn-streamers-search": {
+   "fajta": "gomb",
+   "uzenet": "discover_streamers"
+  },
+  "btn-streamer-play-here": {
+   "fajta": "kapcsolo",
+   "uzenet": "streamer_select",
+   "mezo": "id",
+   "ismertHiba": "F16: a „Lejátszás itt” gomb aria-pressed kapcsolóként jelenik meg, de lenyomva nem kapcsolható ki (újranyomásra semmi nem történik)"
+  }
+ },
+ "Beállítások – DoP megerősítése": {
+  "button[button]:Mégse": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Bekapcsolás": {
+   "fajta": "gomb",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.dsdDop",
+   "ertek": true
+  }
+ }
+}

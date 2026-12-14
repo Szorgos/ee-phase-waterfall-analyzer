@@ -1,0 +1,351 @@
+{
+ "Ablak – zenei mappák": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-library-rescan": {
+   "fajta": "gomb",
+   "uzenet": "library_rescan"
+  },
+  "input[text]:": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "button[button]:Beillesztés": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Hozzáadás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-library-server-browse": {
+   "fajta": "gomb",
+   "uzenet": "library_browse"
+  },
+  "button[button]:Mégse": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-library-roots-save": {
+   "fajta": "gomb",
+   "uzenet": "library_set_roots"
+  }
+ },
+ "Ablak – távvezérlés": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "chk-remote-enable": {
+   "fajta": "gomb",
+   "uzenet": "set_remote",
+   "mezo": "enabled",
+   "ertek": 0,
+   "megj": "a jelölő állapotát a motor válasza (remote_state) állítja; motor nélkül nem vált"
+  },
+  "btn-remote-new-code": {
+   "fajta": "gomb",
+   "uzenet": "remote_new_code"
+  },
+  "button[button]:Másolás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "dialog-remote>checkbox": {
+   "fajta": "gomb",
+   "uzenet": "remote_set_admin",
+   "mezo": "admin",
+   "ertek": 1,
+   "megj": "a jelölő állapotát a motor válasza állítja"
+  },
+  "btn-remote-revoke-d1": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Bezárás#1": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ },
+ "Ablak – párosítási kérés": {
+  "btn-pair-reject": {
+   "fajta": "gomb",
+   "uzenet": "pair_approve",
+   "mezo": "approve",
+   "ertek": false
+  },
+  "btn-pair-approve": {
+   "fajta": "gomb",
+   "uzenet": "pair_approve",
+   "mezo": "approve",
+   "ertek": true
+  }
+ },
+ "Ablak – másik gép párosítása": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Keresés most": {
+   "fajta": "gomb",
+   "uzenet": "discover"
+  },
+  "input[text]:Cím (IP vagy gépnév):": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "dialog-target-pair>number": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "input[text]:6 jegyű párosító kód:": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "input[text]:Gép elnevezése (opcionális):": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "button[button]:Mégse": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-target-pair-submit": {
+   "fajta": "gomb",
+   "uzenet": "target_pair"
+  }
+ },
+ "Ablak – frissítés": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Másolás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Később": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-update-page": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ },
+ "Ablak – bezárás": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-close-tray": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-close-quit": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "dialog-close>checkbox": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  }
+ },
+ "Ablak – visszaállítás": {
+  "dialog-restore>checkbox": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "dialog-restore>checkbox#1": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "dialog-restore>checkbox#2": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "dialog-restore>checkbox#3": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "btn-restore-yes": {
+   "fajta": "gomb",
+   "uzenet": "restore_choice",
+   "mezo": "choice",
+   "ertek": "restore"
+  },
+  "btn-restore-default": {
+   "fajta": "gomb",
+   "uzenet": "restore_choice",
+   "mezo": "choice",
+   "ertek": "default"
+  }
+ },
+ "Ablak – támogatás": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Bezárás#1": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Megnyitás a Revoluton": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ },
+ "Ablak – AutoEq importálás": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "import-tab-online": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "import-tab-manual": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "autoeq-search-input": {
+   "fajta": "ertek",
+   "uzenet": null
+  },
+  "autoeq-source-filter": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "btn-own-measurement": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-target-library": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "button[button]:Bezárás#1": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ },
+ "Ablak – szobakorrekció": {
+  "button[button]:Súgó a méréshez": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "room-step-pill-1": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "a varázsló aktív lépése: megnyomva helyesen nem tesz semmit (aria-current, nem választó)"
+  },
+  "room-step-pill-2": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "a varázsló 2. lépése az 1. lépés (mérés) előtt nem választható (helyesen letiltva)"
+  },
+  "room-step-pill-3": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "a varázsló 3. lépése mérés előtt nem választható (helyesen letiltva)"
+  },
+  "room-mic-select": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "jsdom-ban nincs hangbemenet (mediaDevices), a listában egyetlen elem van; élő próba: S5"
+  },
+  "room-channel-select": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "input[file]:": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "fájlválasztó mező"
+  },
+  "btn-room-load-cal": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "input[file]:#1": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "fájlválasztó mező"
+  },
+  "btn-room-load-session": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-room-prev": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "az első lépésnél nincs előző (helyesen letiltva)"
+  },
+  "button[button]:Bezárás#1": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-room-next": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ },
+ "Ablak – bejáratás": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "burnin-duration-select": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "button[button]:Bezárás#1": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-burnin-start": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ },
+ "Ablak – automatikus profil": {
+  "button[button]:Bezárás": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "chk-autoprofile-enabled": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "sel-autoprofile-headphones": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "sel-autoprofile-speakers": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "sel-autoprofile-usbdac": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "sel-autoprofile-bluetooth": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "button[button]:Mégse": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-autoprofile-save": {
+   "fajta": "gomb",
+   "uzenet": "set_auto_profile_config"
+  }
+ }
+}

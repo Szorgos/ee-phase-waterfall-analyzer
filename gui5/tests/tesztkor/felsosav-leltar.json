@@ -1,0 +1,52 @@
+{
+ "Felső sáv – „…” menü": {
+  "btn-open-remote": {
+   "fajta": "gomb",
+   "uzenet": "get_remote"
+  },
+  "btn-open-error-report": {
+   "fajta": "gomb",
+   "uzenet": "error_report_preview"
+  },
+  "btn-back-to-classic": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ },
+ "Felső sáv – „…” menü, legkeskenyebb fokozat": {
+  "btn-open-remote": {
+   "fajta": "gomb",
+   "uzenet": "get_remote"
+  },
+  "btn-open-error-report": {
+   "fajta": "gomb",
+   "uzenet": "error_report_preview"
+  },
+  "menu-language-trigger": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
+  "menu-target-trigger": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
+  "btn-back-to-classic": {
+   "fajta": "gomb",
+   "uzenet": null
+  }
+ },
+ "Felső sáv – almenü: menu-target-trigger": {
+  "menu-add-target": {
+   "fajta": "gomb",
+   "uzenet": "discover"
+  },
+  "div:Ez a gép": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "div:Living Room": {
+   "fajta": "valaszto",
+   "uzenet": null
+  }
+ }
+}
