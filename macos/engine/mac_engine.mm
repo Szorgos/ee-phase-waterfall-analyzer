@@ -16,6 +16,7 @@
 #endif
 
 #include <dlfcn.h>
+#include <pthread.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -283,6 +284,11 @@ struct Engine::Impl {
     AudioObjectPropertyListenerBlock capRateListener = nil;
     AudioObjectID capRateObj = kAudioObjectUnknown;
     uint32_t capRateSeen = 0;
+    // Túlterhelés-figyelő (1m): a Core Audio túlterhelés-jelzése az aggregált eszközön (T3), és az IOProc szála a
+    // CPU-idő méréséhez (ha a Core Audio új szálon hívja, a mérő új alapot vesz; csak az IOProc írja és olvassa)
+    AudioObjectPropertyListenerBlock overloadListener = nil;
+    pthread_t rtCpuThread{};
+    bool rtCpuThreadSet = false;
     UInt32 defaultFrames = 0;   // az aggregált eszköz saját IO-puffere létrehozáskor (az „automatikus” érték)
 
     // Indítás-felügyelet (hibajelentés #116): az AudioDeviceStart után hívja-e a Core Audio az IOProc-ot. Csak a sorban.
@@ -439,7 +445,21 @@ struct Engine::Impl {
         const float avg = owner->loadAvg_.load(std::memory_order_relaxed);
         owner->loadAvg_.store(avg + 0.05f * (load - avg), std::memory_order_relaxed);
         if (load > owner->loadPeak_.load(std::memory_order_relaxed)) owner->loadPeak_.store(load, std::memory_order_relaxed);
-        if (load > 1.0f) owner->overruns_.fetch_add(1, std::memory_order_relaxed);
+        if (load > 1.0f) {
+            owner->overruns_.fetch_add(1, std::memory_order_relaxed);
+            owner->lateAudioPeriods_.add(1);   // T3 (túlterhelés-figyelő, 1m): halmozott, az olvasás nem nulláz
+        }
+        // Hangszál CPU-idő (1m): egyetlen clock_gettime(CLOCK_THREAD_CPUTIME_ID) a visszahívás végén (J1; foglalás és
+        // zár nélkül). Ha a Core Audio új szálon hívja az IOProc-ot (újraépítés), prime() új alapot vesz, a halmozott
+        // számlálók megmaradnak.
+        const pthread_t cur = pthread_self();
+        if (!rtCpuThreadSet || !pthread_equal(cur, rtCpuThread)) {
+            rtCpuThread = cur;
+            rtCpuThreadSet = true;
+            owner->rtCpuMeter_.prime();
+        } else {
+            owner->rtCpuMeter_.markStepFrames(frames, sr);
+        }
     }
 
     /** Az aggregált eszköz IO-puffere a kért méretre (az eszköz tartományában); 0: marad a rendszer alapértéke. */
@@ -551,6 +571,11 @@ struct Engine::Impl {
             AudioObjectRemovePropertyListenerBlock(aggId, &a, queue, rateListener);
         }
         rateListener = nil;
+        if (aggId != kAudioObjectUnknown && overloadListener) {
+            const auto a = addr(kAudioDeviceProcessorOverload);
+            AudioObjectRemovePropertyListenerBlock(aggId, &a, queue, overloadListener);
+        }
+        overloadListener = nil;
         if (capRateObj != kAudioObjectUnknown && capRateListener) {
             const auto a = addr(kAudioDevicePropertyNominalSampleRate);
             AudioObjectRemovePropertyListenerBlock(capRateObj, &a, queue, capRateListener);
@@ -816,6 +841,7 @@ struct Engine::Impl {
      */
     void rebuild(bool fromGuard = false) {
         ++buildGen;
+        owner->buildEpoch_.fetch_add(1, std::memory_order_relaxed);   // túlterhelés-figyelő (1m): beállási kulcs
         ioGuard.disarm();
         if (!fromGuard) ioGuard.resetRetries();
         tapOwnExcluded = -1;
@@ -973,6 +999,15 @@ struct Engine::Impl {
         };
         const auto ra = addr(kAudioDevicePropertyNominalSampleRate);
         AudioObjectAddPropertyListenerBlock(aggId, &ra, queue, rateListener);
+
+        // T3 (túlterhelés-figyelő, 1m): a Core Audio saját túlterhelés-jelzése az aggregált eszközön (az IOProc lekéste
+        // a határidejét). A blokk a motor sorában fut, nem a hangszálon; csak egy relaxed atomi számláló nő. A
+        // lejelentkezés a teardown()-ban van, az aggregált eszköz megszüntetése előtt (újraépítés, #116 újrapróba is).
+        overloadListener = ^(UInt32, const AudioObjectPropertyAddress*) {
+            impl->owner->processorOverloads_.add(1);
+        };
+        const auto oa = addr(kAudioDeviceProcessorOverload);
+        AudioObjectAddPropertyListenerBlock(aggId, &oa, queue, overloadListener);
 
         // Forrásráta-követés: a BlackHole (a programok kimenete) rátaváltása újraépíti a hidat az új forrásrátával. Az
         // összehasonlítási alap a felépítés utáni ráta, így a saját aggregált eszközünk okozta váltás nem okoz hurkot.
@@ -1238,6 +1273,27 @@ bool Engine::liveUpsampleActive() const {
 
 livebridge::BridgeStatus Engine::liveUpsampleStatus() const {
     return p_->liveBridge.status();
+}
+
+load::BridgeCountersSnapshot Engine::liveBridgeLoadCounters() const noexcept { return p_->liveBridge.loadCountersSnapshot(); }
+
+load::ThreadPairCpuSnapshot Engine::liveBridgeCpuSnapshot() const noexcept { return p_->liveBridge.bridgePairCpuSnapshot(); }
+
+int Engine::liveBridgeThreadsInUse() const noexcept { return p_->liveBridge.threadsInUse(); }
+
+int Engine::liveBridgePrecisionInUse() const noexcept { return p_->liveBridge.precisionInUse(); }
+
+uint64_t Engine::zoneHelperStops() const noexcept {
+    uint64_t sum = 0;
+    for (int k = 1; k < multiout::kMaxOutputs; ++k) sum += p_->multi.chain(k).helperStops();
+    return sum;
+}
+
+bool Engine::zoneHelperFallbackActive() const noexcept {
+    for (int k = 1; k < multiout::kMaxOutputs; ++k) {
+        if (p_->multi.chain(k).helperFallbackActive()) return true;
+    }
+    return false;
 }
 
 std::string Engine::liveUpsampleReason() const {

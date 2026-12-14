@@ -665,6 +665,27 @@ void testKeepEqSecondLine() {
     }
 }
 
+// 10. A macOS-motor beállítása (1m, macos/app/main.mm): a forrásolvasó nem hívja a keepEqChain()-t, és a vezérlő második
+// védvonala ki van kapcsolva, mert macOS-en a felmintavételező híd leállítása után is a láncon megy át a hang
+// (mac_engine.mm, process()). A hangszál túlterhelésénél a live_off ajánlható ÉS beírható, és visszavonható.
+void testMacRule() {
+    std::printf("[10] macOS-szabály: a live_off beírható\n");
+    using C = LoadAdvisorResult::Code;
+    Rig r(liveFacts(), /*keepEqHook=*/false);   // ahogy a main.mm köti be: windowsRule hamis, keepEqChain hamis
+    r.opts.upsampleSystemAudio = true;
+    r.ctl->attach(false);
+    check(r.reachOverload(badT3()).decision.phase == Phase::Overload, "hangszál-tünet az élő úton: túlterhelés");
+    check(has(r.optionIds(), "live_off"), "a live_off a listán");
+    const LoadAdvisorResult res = r.ctl->command("apply", "live_off", nullptr);
+    check(res.code == C::Ok && res.optsChanged, "live_off: ok, a hangopciók változtak");
+    check(!r.opts.upsampleSystemAudio && r.commits == 1, "a rendszerhang-felmintavételezés kikapcsolva (a motor élesítette)");
+    check(!r.hasLine("elutasítva"), "nincs K3-elutasítás");
+    check(r.ctl->hasApplied() && has(r.ctl->appliedJson(), "\"id\":\"live_off\""), "a könnyítés a listán");
+    const LoadAdvisorResult u = r.ctl->command("undo", "", nullptr);
+    check(u.code == C::Ok && r.opts.upsampleSystemAudio, "visszavonás: a rendszerhang-felmintavételezés újra be");
+    check(r.ctl->command("live_retry", "", nullptr).code == C::NotOffered, "védőháló nélkül (macOS) a live_retry: not_offered");
+}
+
 } // namespace
 
 int main() {
@@ -678,6 +699,7 @@ int main() {
     testKeepEqChain();
     testReleasedPlayer();
     testKeepEqSecondLine();
+    testMacRule();
     std::printf("\n%d OK, %d HIBA\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

@@ -1,7 +1,7 @@
 #pragma once
 /**
  * @file load_advisor_engine.hpp
- * @brief Túlterhelés-tanácsadó, a motor oldali vezérlő (1w, K2). A Windows-motor és később a macOS-motor (1m) közös
+ * @brief Túlterhelés-tanácsadó, a motor oldali vezérlő (1w, K2). A Windows-motor és a macOS-motor (1m) közös
  *        része: a könnyítő lépés beírása, a visszavonás, a határidőig át nem vett lépés visszaírása, a külső
  *        beállításváltás és a pillanatkép-fájl. A Linux-motor ugyanezt a logikát a saját forrásában tartja
  *        (src/pipewire_plugin.cpp, 3b), az ebben a lépésben nem változott; a vezérlő annak a mintáját követi.

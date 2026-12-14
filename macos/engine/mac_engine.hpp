@@ -29,7 +29,9 @@
 #include "live_upsample_bridge.hpp"
 #include "multi_output_config.hpp"
 #include "param_block.hpp"
+#include "rt_load_stats.hpp"
 #include "tap_ring.hpp"
+#include "thread_cpu_clock.hpp"
 #include "watchdog.hpp"
 
 namespace ee_analyzer::mac {
@@ -109,6 +111,32 @@ public:
     float takeDspPeak() { return loadPeak_.exchange(0.0f, std::memory_order_relaxed); }
     uint32_t overruns() const { return overruns_.load(std::memory_order_relaxed); }
 
+    // Túlterhelés-figyelő (1m): halmozott mérőszámok a közös figyelőnek (load_watcher.hpp); az olvasás nem nulláz.
+    /**
+     * T3: elkésett hangperiódusok, két forrásból: az IOProc feldolgozása tovább tartott a puffer idejénél (faliórával,
+     * mint az `overruns`), és a Core Audio saját túlterhelés-jelzése az aggregált eszközön
+     * (kAudioDeviceProcessorOverload). Ugyanaz az esemény mindkettőben megjelenhet; a figyelő a T3-at ütemenként
+     * igen / nem alapon nézi (rt_load_stats.hpp, hasT3), ezért a kettős számlálás nem torzít.
+     */
+    uint64_t lateAudioPeriods() const noexcept { return lateAudioPeriods_.load() + processorOverloads_.load(); }
+    /** Ebből a Core Audio túlterhelés-jelzései (hibajelentéshez). */
+    uint64_t processorOverloads() const noexcept { return processorOverloads_.load(); }
+    /** A hangszál (IOProc: a DSP-lánc a rendszerhangon és a zónákon) CPU-ideje és hangideje. */
+    load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept { return rtCpuMeter_.snapshot(); }
+    /** A rendszerhang-felmintavételező híd számlálói, szálpárjának CPU-ideje, szálszáma és pontossága (szálbiztos). */
+    load::BridgeCountersSnapshot liveBridgeLoadCounters() const noexcept;
+    load::ThreadPairCpuSnapshot liveBridgeCpuSnapshot() const noexcept;
+    int liveBridgeThreadsInUse() const noexcept;
+    int liveBridgePrecisionInUse() const noexcept;
+    /** A 2–4. kimenet láncainak segédszál-leállásai és tartalék módja (a fő lánc a `chain`). */
+    uint64_t zoneHelperStops() const noexcept;
+    bool zoneHelperFallbackActive() const noexcept;
+    /**
+     * Minden újraépítéskor nő (eszköz- vagy rátaváltás, ébredés utáni újraindulás, #116 újrapróba): a figyelő beállási
+     * kulcsába kerül, hogy az újraépítés körüli másodpercek mérése ne számítson.
+     */
+    uint64_t buildEpoch() const noexcept { return buildEpoch_.load(std::memory_order_relaxed); }
+
     /**
      * A kimeneti eszköz hangereje (0–1, a Core Audio skálája, mint a menüsor hangerő-szabályzójáé) és némítása.
      * false: az eszköznek nincs állítható hangereje. level < 0 / mute < 0: az adott érték nem változik.
@@ -146,6 +174,10 @@ private:
     std::atomic<uint32_t> wantFrames_{0}, ioFrames_{0};
     std::atomic<float> loadAvg_{0.0f}, loadPeak_{0.0f};
     std::atomic<uint32_t> overruns_{0};
+    load::AtomicCounter lateAudioPeriods_;     // T3: írja az IOProc; olvassa a figyelő szál / hibajelentés
+    load::AtomicCounter processorOverloads_;   // T3: írja a motor sora (a túlterhelés-jelzés figyelője)
+    load::PlatformThreadCpuMeter rtCpuMeter_;  // írja az IOProc (egy-olvasásos mód, J1); olvassa a figyelő szál
+    std::atomic<uint64_t> buildEpoch_{0};      // írja a motor sora (rebuild); olvassa a figyelő szál
     friend struct Impl;
 };
 

@@ -18,10 +18,14 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -29,7 +33,9 @@
 
 #include "aq_i18n.hpp"
 #include "audio_options.hpp"
+#include "live_quality.hpp"
 #include "load_advisor.hpp"
+#include "load_advisor_engine.hpp"
 #include "linux_store.hpp"
 #include "mac_engine.hpp"
 #include "multi_output.hpp"
@@ -59,6 +65,8 @@ using namespace ee_analyzer;
 using aq_i18n::Msg;
 
 namespace {
+
+namespace ov = load::overload;
 
 // A GUI (gui_integrated_system.html: ENGINE_PORTS) ugyanezt a listát próbálja végig
 const int kEnginePorts[] = { 47810, 47811, 47812, 47813, 47814, 8080 };
@@ -139,8 +147,13 @@ struct Core {
     // Core Audio kezeli; az IOProc folyamatosan fut, így a hangkártya nem alszik el)
     std::mutex audioMutex;
     audioopt::AudioOptions audioOpts;
-    // Terhelés-tanácsadó (a motor processzorterhelése, a lejátszó hangkimaradásai)
-    load::Tracker loadTracker{ load::defaultThresholdPct() };
+
+    /** macOS-en ezek nem állíthatók (a mintavételt és az órajel-eltérést a Core Audio kezeli). */
+    static void pinMacAudioFields(audioopt::AudioOptions& o) {
+        o.keepAwake = false;
+        o.rateMode = audioopt::RateMode::System;
+        o.resampleQuality = -1;
+    }
 
     // Indításkori visszaállítás (startup_restore.hpp): a mentett állapot, és hogy a felület kérdez-e
     std::mutex restoreMutex;
@@ -173,17 +186,18 @@ struct Core {
             path = "Core Audio (system sound via " + engine.sourceName() + ")";
         else
             path = "Core Audio (not processing)";
-        char buf[512];
+        char buf[576];
         std::snprintf(buf, sizeof(buf),
                       "{\"path\":\"%s\",\"rate\":%u,\"player\":%s,\"processing\":%s,\"problem\":%d,\"overruns\":%u,"
-                      "\"player_underruns\":%llu,\"upsample\":%s,\"audio_opts\":",
+                      "\"ca_overloads\":%llu,\"player_underruns\":%llu,\"upsample\":%s,\"audio_opts\":",
                       jsonEscape(path).c_str(), static_cast<unsigned>(engine.sampleRate()), filePlayer.hasTrack() ? "true" : "false",
                       engine.processing() ? "true" : "false", static_cast<int>(engine.problem()),
-                      static_cast<unsigned>(engine.overruns()), static_cast<unsigned long long>(filePlayer.underruns()),
-                      filePlayer.isUpsampleActive() ? "true" : "false");
-        // A kimenet diagnosztikája (io_calls, io_start, tcc, out_hog_pid…, hibajelentés #116): pillanatkép, nem a
-        // WebSocket-protokoll része
-        health.setSection("engine", std::string(buf) + audioopt::toJson(o) + engine.outputDiagJson(playerExclusive()) + "}");
+                      static_cast<unsigned>(engine.overruns()), static_cast<unsigned long long>(engine.processorOverloads()),
+                      static_cast<unsigned long long>(filePlayer.underruns()), filePlayer.isUpsampleActive() ? "true" : "false");
+        // A kimenet diagnosztikája (io_calls, io_start, tcc, out_hog_pid…, hibajelentés #116) és a túlterhelés-figyelő
+        // összegzése (1m; ca_overloads: a Core Audio túlterhelés-jelzései): pillanatkép, nem a WebSocket-protokoll része
+        health.setSection("engine", std::string(buf) + audioopt::toJson(o) + engine.outputDiagJson(playerExclusive()) +
+                                        (loadWatcher ? "," + loadWatcher->reportJson() : std::string()) + "}");
     }
 
     /** A kért részek élesítése (indításkor „always” módban, vagy a felület kérésére). */
@@ -293,6 +307,14 @@ struct Core {
     // Streamer-cél (streamer_bridge.hpp): a sor, a "media" parancsok és a hangerő-csúszka a kiválasztott streamerre
     // mennek. A híd leállítása (stop) után, a sor és a lejátszó előtt szűnik meg.
     std::unique_ptr<upnp::target::StreamerService> streamerTarget;
+
+    // Terhelés-tanácsadó (1m): a figyelő (load_watcher.hpp) és a közös vezérlő (load_advisor_engine.hpp). A híd
+    // beállításakor jönnek létre (startBridge), és a többi tag ELŐTT szűnnek meg (a forrásolvasó a lejátszót, a motort
+    // és a láncokat olvassa). A figyelő a vezérlő előtt szűnik meg (a destruktora leállítja a szálát, ami a busy()-t
+    // kérdezi); a szálat a leállítás a WebSocket-híd után külön is leállítja.
+    std::atomic<uint64_t> loadChainEpoch{0};   // új IR: a segédszálas modul újraépül (beállási kulcs)
+    std::unique_ptr<ov::AdvisorEngine> advisor;
+    std::unique_ptr<ov::Watcher> loadWatcher;
 
     /** A felület kimenetválasztója: első a rendszer alapértelmezettje, utána az eszközök. */
     void refreshSinks() {
@@ -460,12 +482,165 @@ struct Core {
                       lActive ? lSt.driftPpm : 0.0,
                       static_cast<unsigned long long>(lActive ? lSt.underruns : 0),
                       jsonEscape(lReason).c_str(), lConv);
-        audioopt::AudioOptions curOpts;
-        { std::lock_guard<std::mutex> lk(audioMutex); curOpts = audioOpts; }
         const bool dspBypassed = engine.chain.dspBypassedForRate() || filePlayer.streamRate() > audioopt::kMaxDspRate;
-        return s + pb + ubuf + lbuf +
-               loadTracker.json(curOpts, uActive ? uTgt : uSrc, filePlayer.underruns(), dspBypassed,
-                                filePlayer.upsampleThreadsInUse(), filePlayer.dedicatedCoreApplied());
+        // Terhelés-tanácsadó (1m): a figyelő json()-ja csak olvas, az állapot a saját ütemén lép (a régi mezők és az új
+        // `loadAdvisor` mezők; a célráta a forrásolvasó tényeiből jön)
+        std::string loadJson;
+        if (loadWatcher && advisor)
+            loadJson = loadWatcher->json(ov::LegacyLive{ filePlayer.underruns(), dspBypassed, filePlayer.upsampleThreadsInUse(),
+                                                         filePlayer.dedicatedCoreApplied() },
+                                         advisor->appliedJson());
+        return s + pb + ubuf + lbuf + loadJson;
+    }
+
+    /**
+     * Túlterhelés-figyelő (1m): a figyelő forrásolvasója (a figyelő szálán, másodpercenként). A motor zárait egyenként,
+     * röviden veszi fel, és nem várakozó olvasókat hív; a hangszálat nem érinti.
+     *   - T3 (elkésett periódus): a motor IOProc-ja (faliórával) és a Core Audio túlterhelés-jelzése az aggregált
+     *     eszközön (mac_engine.hpp, lateAudioPeriods), valamint a kizárólagos lejátszó render-visszahívása.
+     *   - dspCpu: [0] a motor IOProc-ja (rendszerhang és zónák lánca), [1] a kizárólagos lejátszó render-szála. A
+     *     megosztott lejátszó (AudioUnit) saját szálát nem mérjük, mint Linuxon a PipeWire-kimenetét: ott a lánc a
+     *     motorban fut, a lejátszó csak átadja a mintákat.
+     *   - NINCS MEGVALÓSÍTVA: outputNotOurs és bridgeSilentIdle (macOS-en nincs forrásuk; hamis marad), és a kizárólagos
+     *     kimenet (hog mode) eszközén nem figyeljük a Core Audio túlterhelés-jelzését (csak a render-idő számít).
+     */
+    ov::WatchSample loadSample() {
+        ov::WatchSample w;
+        audioopt::AudioOptions o;
+        { std::lock_guard<std::mutex> lk(audioMutex); o = audioOpts; }
+        ParamData p;
+        { std::lock_guard<std::mutex> lk(paramMutex); p = current; }
+        bool zonesOn = false;
+        { std::lock_guard<std::mutex> lk(multiMutex); zonesOn = multiState.enabled; }
+        const bool liveOn = engine.liveUpsampleActive();
+        const livebridge::BridgeStatus bst = liveOn ? engine.liveUpsampleStatus() : livebridge::BridgeStatus{};
+        const bool bridgeOn = liveOn && bst.active;
+        const bool exclusive = playerExclusive();
+        // A lánc mintavétele ott, ahol szól: kizárólagos módban a lejátszó saját lánca, egyébként a motoré
+        const uint32_t chainRate = exclusive ? playerDsp.sampleRate() : engine.sampleRate();
+
+        // Tünetek (T1–T4) és szálankénti mérők; a dsp és a helper két forrása külön marad (a figyelő a nagyobbikat veszi)
+        w.symptoms.playerUnderruns = filePlayer.playerUnderruns();
+        w.symptoms.setBridge(engine.liveBridgeLoadCounters());
+        w.symptoms.lateAudioPeriods = engine.lateAudioPeriods() + filePlayer.outputLateAudioPeriods();
+        w.symptoms.helperStops = engine.chain.helperStops() + engine.zoneHelperStops() + playerDsp.helperStops();
+        w.decoderCpu = filePlayer.decoderPairCpuSnapshot();
+        w.bridgeCpu = engine.liveBridgeCpuSnapshot();
+        w.dspCpu[0] = engine.dspCpuSnapshot();
+        w.dspCpu[1] = filePlayer.outputDspCpuSnapshot();
+        w.helperCpu[0] = engine.chain.helperCpuSnapshot();
+        w.helperCpu[1] = playerDsp.helperCpuSnapshot();
+        w.ctx.playerPlaying = filePlayer.isPlaying();
+        w.ctx.helperFallbackActive =
+            engine.chain.helperFallbackActive() || engine.zoneHelperFallbackActive() || playerDsp.helperFallbackActive();
+        w.ctx.bridgeOutRateHz = bst.dstRate;
+        w.bridgePrefilling = bst.active && !bst.prefilled;   // előtöltés alatt (ha jön bemenet) a mérés nem számít
+
+        // A motor futó tényei
+        const unsigned usable = ov::usableCores();
+        ov::Facts& f = w.facts;
+        f.cores = usable;
+        const bool uActive = filePlayer.isUpsampleActive();
+        const uint32_t uSrc = filePlayer.upsampleSrcRate();
+        const uint32_t streamTarget = filePlayer.targetRateInUse();
+        const int eng = filePlayer.engineInUse();
+        // Két szálra csak a libsoxr-ág bont (UpsampleEngine::init); az FFT-motoroknál a kért 2 szál mellett is 1 fut
+        const bool split = eng == 0 && filePlayer.upsampleThreadsInUse() == 2;
+        const int workerCore = filePlayer.upsampleWorkerCore();
+        f.player.active = uActive && eng >= 0 && uSrc > 0 && streamTarget > uSrc;
+        f.player.engine = std::max(eng, 0);
+        f.player.precision = filePlayer.precisionInUse();
+        f.player.sourceRate = uSrc;
+        f.player.targetRate = streamTarget;
+        f.player.threadsInUse = split ? 2 : 1;
+        f.player.stereo = true;   // a lejátszó felmintavételezője mindig két csatornát kap
+        f.player.threadsShareCore = usable <= 1 || (split && workerCore >= 0 && workerCore == filePlayer.dedicatedCoreApplied());
+        f.live.active = bridgeOn && bst.srcRate > 0 && bst.dstRate > bst.srcRate;
+        f.live.engine = bst.engineType;
+        f.live.precision = engine.liveBridgePrecisionInUse();
+        f.live.sourceRate = bst.srcRate;
+        f.live.targetRate = bst.dstRate;
+        f.live.threadsInUse = engine.liveBridgeThreadsInUse();
+        f.live.stereo = true;
+        f.live.threadsShareCore = usable <= 1;   // a híd szálait senki nem rögzíti magra
+        const bool firHelpers = (p.has(kFlagMono) && p.monoMode >= mono::kModeFir) ||
+                                (p.subsonicHz > 0 && p.subsonicMode >= mono::kModeFir);
+        // A zónák segédszálainak CPU-idejét nem mérjük: bekapcsolt zónáknál a „futhat segédszál” óvatos feltevés marad
+        f.helpersRunning = zonesOn || p.has(kFlagConvolver) || firHelpers;
+        f.dspModulesActive = AetherChain::modifiesSignal(p);
+        f.outputRate = chainRate;
+        // A fokozat ugyanúgy, ahogy a state.quality adja: a mentett mezők ÉS a felmintavételezési szűrő egyezése
+        int32_t tier = liveq::matchTierParams(p);
+        if (!liveq::matchesUpsample(o.upsampleEngine, o.upsamplePreset, tier)) tier = liveq::kTierNone;
+        f.tier = static_cast<ov::Tier>(tier);
+        f.localFile = filePlayer.audibleIsPlainFile();
+        f.engineSetting = o.upsampleEngine;
+        f.maxRateSetting = o.upsampleMaxRate;
+        f.applyBusy = advisor && advisor->busy();
+        f.preloadOn = o.preload;
+        f.advisorEnabled = o.loadAdvisor;
+        f.upsampleOn = o.upsampleRule != audioopt::UpsampleRule::Off;
+        f.systemAudioOn = o.upsampleSystemAudio;
+        f.upsampleThreadsSetting = o.upsampleThreads;
+        f.precisionSetting = o.upsamplePrecision;
+        f.legacyCurrentTarget = uActive ? filePlayer.upsampleTargetRate() : uSrc;
+        // Elengedett kimenetű lejátszó: macOS-en nincs releaseOutput() (a kimenetet senki nem veszi át), ezért ez itt csak
+        // védőkorlát; a szüneteltetett vagy véget ért szám a beállításért újranyitható (FilePlayer::reopenForSettings)
+        ov::dropReleasedPlayer(f, filePlayer.outputReleased());
+        // K3: macOS-en a `live_off` és az `upsample_off` nem állítja le a hangzás-láncot. A motor IOProc-ja (mac_engine.mm,
+        // process()) a felmintavételező híd nélkül is a forrásból olvas, és a láncon (chain / multi.process) vezeti át;
+        // a kizárólagos lejátszó lánca a render-visszahívásban az átalakítótól függetlenül fut. Ezért itt nincs
+        // keepEqChain(), és a vezérlő második védvonala sincs bekapcsolva (AdvisorHooks::keepEqChain hamis).
+
+        // Beállási kulcs: ha bármelyik eleme változik, a következő másodpercek mérése nem számít
+        ov::SettleKey& k = w.settleKey;
+        k.playerEpoch = filePlayer.settleEpoch();
+        k.streamRate = streamTarget;
+        k.exclusive = exclusive;
+        k.bridgeOn = bst.active;
+        k.bridgeSrcRate = bst.srcRate;
+        k.bridgeDstRate = bst.dstRate;
+        k.bridgeEngine = bst.engineType;
+        k.graphRate = chainRate;
+        k.outputDevice = std::hash<std::string>{}(engine.activeOutputUid());
+        // A segédszálas modulok újraépülése (új IR, a FIR-módok és a határfrekvenciák, az IO-puffer), és a motor
+        // újraépítése (eszköz- vagy rátaváltás, ébredés utáni újraindulás): az áttűnés alatti másodpercek nem megbízhatók
+        uint64_t ce = loadChainEpoch.load(std::memory_order_relaxed);
+        const auto mix = [&ce](uint64_t v) { ce = (ce ^ v) * 1099511628211ull; };
+        mix(p.has(kFlagConvolver) ? 1u : 0u);
+        mix(p.has(kFlagMono) ? 1u : 0u);
+        mix(static_cast<uint64_t>(static_cast<uint32_t>(p.monoMode)));
+        mix(static_cast<uint64_t>(static_cast<uint32_t>(p.subsonicHz)));
+        mix(static_cast<uint64_t>(static_cast<uint32_t>(p.subsonicMode)));
+        mix(static_cast<uint64_t>(std::lround(static_cast<double>(p.monoFreqHz) * 10.0)));
+        mix(engine.bufferFrames());
+        mix(engine.buildEpoch());
+        k.chainEpoch = ce;
+        return w;
+    }
+
+    /**
+     * A hangopciók élesítése és mentése; az audioMutex alatt hívandó. A kliens set_audio_opts üzenete és a
+     * terhelés-tanácsadó (1m) közös útja.
+     */
+    void commitAudioLocked(const audioopt::AudioOptions& o) {
+        audioOpts = o;
+        health.setEnabled(o.errorReports);
+        reportService.setEnabled(o.errorReports);
+        engine.setBufferFrames(static_cast<uint32_t>(o.bufferFrames));
+        engine.setLiveUpsampleOptions(o);
+        // élő korlát (M1b): felismerés nélkül az Automatikus is a korlátot tartja, csak a Mindig hosszú oldja fel
+        engine.setLiveCapEnabled(o.liveCapMode != static_cast<int>(livesrc::Mode::Long));
+        filePlayer.setReplayGain(o.replayGain, o.rgPreampDb, o.rgPreventClip);
+        filePlayer.setPreload(o.preload);
+        filePlayer.setUpsampleOptions(o);
+        if (upnpService) upnpService->apply(o.upnp, o.upnpName, o.upnpFixedVolume, o.upnpAllow);
+        if (playerSel && playerSel->wantExclusive() != o.exclusive) {
+            playerSel->setExclusive(o.exclusive);   // a következő számtól
+            std::cout << "[Lejátszó] Core Audio kizárólagos kimenet (hog mode): " << (o.exclusive ? "be" : "ki")
+                      << " (a következő számtól).\n";
+        }
+        if (!linux_store::saveAudioOptions(audioopt::toJson(o))) std::cerr << "[Hangkimenet] Figyelem: az audio.json nem írható.\n";
     }
 
     void setOutput(const std::string& target) {
@@ -865,27 +1040,9 @@ struct Core {
     cb.setAudioOptions = [c](const json::Value& v) {
         std::lock_guard<std::mutex> lk(c->audioMutex);
         audioopt::AudioOptions o = audioopt::fromJson(v, c->audioOpts);
-        o.keepAwake = false;
-        o.rateMode = audioopt::RateMode::System;
-        o.resampleQuality = -1;
+        Core::pinMacAudioFields(o);
         if (o == c->audioOpts) return;
-        c->audioOpts = o;
-        c->health.setEnabled(o.errorReports);
-        c->reportService.setEnabled(o.errorReports);
-        c->engine.setBufferFrames(static_cast<uint32_t>(o.bufferFrames));
-        c->engine.setLiveUpsampleOptions(o);
-        // élő korlát (M1b): felismerés nélkül az Automatikus is a korlátot tartja, csak a Mindig hosszú oldja fel
-        c->engine.setLiveCapEnabled(o.liveCapMode != static_cast<int>(livesrc::Mode::Long));
-        c->filePlayer.setReplayGain(o.replayGain, o.rgPreampDb, o.rgPreventClip);
-        c->filePlayer.setPreload(o.preload);
-        c->filePlayer.setUpsampleOptions(o);
-        if (c->upnpService) c->upnpService->apply(o.upnp, o.upnpName, o.upnpFixedVolume, o.upnpAllow);
-        if (c->playerSel && c->playerSel->wantExclusive() != o.exclusive) {
-            c->playerSel->setExclusive(o.exclusive);   // a következő számtól
-            std::cout << "[Lejátszó] Core Audio kizárólagos kimenet (hog mode): " << (o.exclusive ? "be" : "ki")
-                      << " (a következő számtól).\n";
-        }
-        if (!linux_store::saveAudioOptions(audioopt::toJson(o))) std::cerr << "[Hangkimenet] Figyelem: az audio.json nem írható.\n";
+        c->commitAudioLocked(o);
     };
 
     // A több kimenet alapja induláskor kikapcsolt; a mentett állapot a visszaállítás (multi rész) után él
@@ -1021,11 +1178,112 @@ struct Core {
     cb.errorReportDismissPrevious = [c] { c->reportService.dismissPrevious(); };
     cb.errorLogRead = [c](int lines, int& outLines) { return c->reportService.readLog(lines, outLines); };
 
+    // ---------------------------------------------------------------------------------------------------------
+    // Terhelés-tanácsadó (1m): valódi túlterhelés-érzékelés a macOS-motor forrásaiból (Core::loadSample), és a könnyítő
+    // lépések beírása a közös vezérlővel (load_advisor_engine.hpp), ugyanúgy, mint Windowson. A figyelő saját szálon,
+    // másodpercenként olvassa a halmozott mérőszámokat; maga semmit nem állít át. Itt, minden visszahívás beállítása
+    // UTÁN jön létre, hogy a burkolók a végleges utakat fogják közre.
+    //   - K3: macOS-en a `live_off` és az `upsample_off` nem állítja le az EQ-t (Core::loadSample, K3 megjegyzés), ezért
+    //     nincs keepEqChain() és második védvonal sem.
+    //   - NINCS MEGVALÓSÍTVA: `live_upsample_retry` (macOS-en nincs védőháló a rendszerhang-felmintavételezésre; a
+    //     válasz not_offered).
+    //   - NINCS MEGVALÓSÍTVA: ébredés utáni külön jelzés (Windowson loadResumeEpoch). macOS-en csak a motor újraépítése
+    //     (Engine::buildEpoch) kerül a beállási kulcsba.
+    // ---------------------------------------------------------------------------------------------------------
+    c->loadWatcher = std::make_unique<ov::Watcher>([c] { return c->loadSample(); }, load::defaultThresholdPct());
+    {
+        // A tanácsadó a paramétereket a kliensek útja MELLETT írja (a lenti külső burkolók nélkül): a saját írása nem
+        // „külső beállításváltás”, nem oldja fel az állapotot.
+        ov::AdvisorHooks h;
+        h.readOpts = [c] {
+            std::lock_guard<std::mutex> lk(c->audioMutex);
+            return c->audioOpts;
+        };
+        h.readParams = [c] {
+            std::lock_guard<std::mutex> lk(c->paramMutex);
+            return c->current;
+        };
+        h.modifyAudio = [c](const std::function<void(audioopt::AudioOptions&)>& edit) {
+            std::lock_guard<std::mutex> lk(c->audioMutex);
+            audioopt::AudioOptions o = c->audioOpts;
+            edit(o);
+            Core::pinMacAudioFields(o);
+            if (o == c->audioOpts) return false;
+            c->commitAudioLocked(o);
+            return true;
+        };
+        h.writeParams = cb.setParams;   // még a lenti burkoló nélkül
+        h.reopenForSettings = [c] { c->filePlayer.reopenForSettings(); };
+        h.saveDoc = [](const std::string& doc) {
+            return linux_store::writeAtomic(linux_store::configDir(true) + "/load_advisor.json",
+                                            std::vector<char>(doc.begin(), doc.end()));
+        };
+        h.loadDoc = [] {
+            std::ifstream f(linux_store::configDir(false) + "/load_advisor.json", std::ios::binary);
+            if (!f) return std::string();
+            std::string doc((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            return doc.size() > 64 * 1024 ? std::string() : doc;   // a pillanatkép néhány száz bájt; a nagyobb hibás
+        };
+        h.log = [](const std::string& line) { std::cout << line << "\n"; };
+        h.keepEqChain = false;   // K3: macOS-en egyik lépés sem állítja le a láncot (lásd fent)
+        c->advisor = std::make_unique<ov::AdvisorEngine>(*c->loadWatcher, std::move(h));
+    }
+    cb.loadAdvisorCommand = [c](const std::string& command, const std::string& idName, const json::Value* to) {
+        return c->advisor->command(command, idName, to);
+    };
+    cb.loadAdvisorPoll = [c] { return c->advisor->poll(); };
+    // A kliensek beállító útjai mostantól jelzik a tanácsadónak a külső váltást
+    {
+        const auto base = cb.setAudioOptions;
+        cb.setAudioOptions = [c, base](const json::Value& v) {
+            audioopt::AudioOptions before, after;
+            { std::lock_guard<std::mutex> lk(c->audioMutex); before = c->audioOpts; }
+            base(v);
+            { std::lock_guard<std::mutex> lk(c->audioMutex); after = c->audioOpts; }
+            c->advisor->externalChange(ov::loadSettingsDiffer(before, after));
+        };
+    }
+    {
+        const auto base = cb.setParams;
+        cb.setParams = [c, base](const ParamData& p) {
+            ParamData before;
+            { std::lock_guard<std::mutex> lk(c->paramMutex); before = c->current; }
+            base(p);
+            c->advisor->externalChange(ov::loadSettingsDiffer(before, p));
+        };
+    }
+    {
+        const auto base = cb.setIr;
+        cb.setIr = [c, base](IrData&& ir) {
+            c->loadChainEpoch.fetch_add(1, std::memory_order_relaxed);
+            base(std::move(ir));
+            c->loadWatcher->notifyLoadSettingsChanged();   // új impulzusválasz: a konvolver terhe más
+        };
+    }
+    {
+        const auto base = cb.setOutputSink;
+        cb.setOutputSink = [c, base](const std::string& target) {
+            base(target);
+            c->loadWatcher->notifyLoadSettingsChanged();   // másik kimeneti eszköz
+        };
+    }
+    {
+        const auto base = cb.restoreRequest;
+        cb.restoreRequest = [c, base](const std::string& type, const json::Value& msg) {
+            base(type, msg);
+            if (type == "restore_choice") c->advisor->externalChange(true);   // a mentett beállítások most léptek életbe (vagy nem)
+        };
+    }
+    // Indulás: képességjelző, eseménykezelő, a pillanatkép betöltése. Ha a felület még megkérdezi, mit állítson vissza,
+    // az ellenőrzés a válasz után fut (fent, restore_choice).
+    c->advisor->attach(c->restorePending.load());
+
     for (int p : kEnginePorts) {
         auto b = std::make_unique<WebSocketBridge>(p);
         if (b->start(cb)) {
             c->bridge = std::move(b);
             c->broadcast = cb.broadcast;
+            c->loadWatcher->start();   // a híd indulása után (a figyelő szála a WebSocket-híd után áll le)
             return YES;
         }
         std::cout << "[Info] A " << p << " port foglalt, a következőt próbálom.\n";
@@ -1047,6 +1305,7 @@ struct Core {
     [saveTimer_ invalidate];
     core_->broadcast = nullptr;
     if (core_->bridge) core_->bridge->stop();
+    if (core_->loadWatcher) core_->loadWatcher->stop();   // a híd után, a lejátszó és a motor leállítása előtt
     core_->streamerTarget.reset();   // a híd után (a visszahívásai már nem futnak); a streamer megáll, a sor visszaáll a gépre
     core_->updater.stop();
     core_->filePlayer.setBeforePlayCallback(nullptr);

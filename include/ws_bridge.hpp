@@ -2689,7 +2689,7 @@ private:
             sendText("{\"type\":\"error\",\"error\":\"remote\"}");
             return;
         }
-        if (!cb_.loadAdvisorCommand || !cb_.audioOptionsJson) {   // a platform nem tudja (macOS)
+        if (!cb_.loadAdvisorCommand || !cb_.audioOptionsJson) {   // a platform nem tudja
             sendText(loadAdvisorError(LoadAdvisorResult::Code::NotOffered));
             return;
         }
