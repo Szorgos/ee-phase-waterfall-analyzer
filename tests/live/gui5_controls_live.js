@@ -105,8 +105,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await wait(250);
 
   // 4. Előerősítés (Preamp)
+  // A gépelt érték Enterre (vagy a mező elhagyásakor) kerül a motorba, félig beírt értéket nem küld
   await page.fill('[data-testid="input-preamp"]', "-4.5");
-  await page.dispatchEvent('[data-testid="input-preamp"]', "change");
+  await page.locator('[data-testid="input-preamp"]').press("Enter");
   await wait(500);
   st = engine();
   check(Math.abs(st.preamp + 4.5) < 0.05, `Előerősítés: -4,5 dB (motor: ${st.preamp})`);

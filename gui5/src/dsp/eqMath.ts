@@ -372,6 +372,34 @@ export function computeAutoPreamp(
   };
 }
 
+export type PreampOrigin = "clean" | "manual" | "auto" | "profile";
+
+/** Ennyivel mehet a nettó görbe (EQ + preamp) 0 dB fölé, mielőtt a védelem közbelép (a 4.x felület küszöbe). */
+export const PREAMP_CLIP_MARGIN_DB = 0.1;
+
+/**
+ * Túlvezérlés elleni védelem a 4.x felület szabálya szerint (`gui_integrated_system.html`, `drawEq`):
+ * - kézi, profilból vagy fájlból jött preamp marad, amíg a nettó görbecsúcs (EQ + preamp) legfeljebb +0,1 dB;
+ * - ha e fölé menne, a preamp automatikus módba vált, és a `computeAutoPreamp` értékére áll;
+ * - automatikus módban a preamp követi a görbét le és fel is, legfeljebb 0 dB-ig (0 dB-nél „tiszta” lesz).
+ * `changed`: a preamp vagy az eredete változott.
+ */
+export function computePreampGuard(
+  bands: readonly EqBandPayload[],
+  bandsR: readonly EqBandPayload[],
+  eqSplit: boolean,
+  preamp: number,
+  origin: PreampOrigin,
+  sr = 48000
+): { preamp: number; origin: PreampOrigin; changed: boolean; peakDb: number } {
+  const { peakDb, recommendedPreamp } = computeAutoPreamp(bands, bandsR, eqSplit, sr);
+  const auto = origin === "auto" || peakDb + preamp > PREAMP_CLIP_MARGIN_DB;
+  if (!auto) return { preamp, origin, changed: false, peakDb };
+  const nextOrigin: PreampOrigin = recommendedPreamp < 0 ? "auto" : "clean";
+  const changed = Math.abs(recommendedPreamp - preamp) > 0.005 || nextOrigin !== origin;
+  return { preamp: recommendedPreamp, origin: nextOrigin, changed, peakDb };
+}
+
 /**
  * A motor `spectrum` üzenetének (f0 warp tengely, 160 bin, 0..1 = -90..0 dBFS)
  * kiolvasása egy adott f (Hz) frekvencián – így az élő spektrum pontosan az EQ tengelyére illeszkedik.

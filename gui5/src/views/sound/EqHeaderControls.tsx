@@ -27,9 +27,7 @@ export function EqHeaderControls() {
   const eqAutoFit = useDspStore((s) => s.eqAutoFit);
   const eqZoomX = useDspStore((s) => s.eqZoomX);
   const eqExpanded = useDspStore((s) => s.eqExpanded);
-  const bands = useDspStore((s) => s.bands);
-  const bandsR = useDspStore((s) => s.bandsR);
-  const preamp = useDspStore((s) => s.preamp);
+  const fitEqView = useDspStore((s) => s.fitEqView);
 
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
   const setEqMode = useDspStore((s) => s.setEqMode);
@@ -42,15 +40,9 @@ export function EqHeaderControls() {
 
   const t = (key: string) => translate(lang, key);
 
-  const handleFitY = () => {
-    const active = eqSplit && eqActiveChannel === "R" ? bandsR : bands;
-    const maxAbs = active.reduce(
-      (acc, b) => Math.max(acc, Math.abs(b.gain + preamp), Math.abs(b.gain)),
-      Math.abs(preamp)
-    );
-    const chosen = DB_RANGES.find((r) => r >= maxAbs + 3) ?? 48;
-    setEqGraphOption({ eqDbRange: chosen, eqDbCenter: 0 });
-  };
+  // „Igazít”: a teljes látható görbe (preamppal, külön B/J-nél mindkét csatorna) és a sávpontok férjenek el
+  const handleFitY = () => fitEqView();
+  const isPresetRange = DB_RANGES.some((r) => Math.abs(r - eqDbRange) < 0.01);
 
   const handleResetView = () => {
     setEqGraphOption({
@@ -160,18 +152,26 @@ export function EqHeaderControls() {
           <span>±dB</span>
           <select
             className="aq-select font-mono tabular-nums"
-            value={DB_RANGES.includes(eqDbRange as (typeof DB_RANGES)[number]) ? eqDbRange : 12}
-            onChange={(e) =>
-              setEqGraphOption({ eqDbRange: Number(e.target.value), eqAutoFit: false })
-            }
+            value={isPresetRange ? String(DB_RANGES.find((r) => Math.abs(r - eqDbRange) < 0.01)) : "custom"}
+            onChange={(e) => {
+              if (e.target.value === "custom") return;
+              setEqGraphOption({ eqDbRange: Number(e.target.value), eqAutoFit: false });
+            }}
             aria-label="dB"
             data-testid="select-eq-db-range"
+            data-range={eqDbRange}
           >
             {DB_RANGES.map((r) => (
               <option key={r} value={r}>
                 ±{r} dB
               </option>
             ))}
+            {/* Igazításkor (vagy görgetéses nagyításkor) a tartomány nem lépcsős: ezt egyedi sorként mutatjuk (4.x) */}
+            {!isPresetRange && (
+              <option value="custom" data-testid="opt-eq-db-custom">
+                ±{eqDbRange < 10 ? eqDbRange.toFixed(1) : Math.round(eqDbRange)} dB
+              </option>
+            )}
           </select>
         </label>
 

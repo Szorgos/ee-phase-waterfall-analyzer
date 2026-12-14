@@ -44,6 +44,9 @@ import type {
   WayEqBand,
 } from "@/ws/protocol";
 import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
+import { computePreampGuard } from "@/dsp/eqMath";
+import { eqCurveExtent, fitDbView, visibleLogBounds } from "@/dsp/eqView";
+import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import {
   loadAnalogMachine,
@@ -444,6 +447,10 @@ export interface DspState {
   undoQualityTier: () => void;
   setPreamp: (val: number, origin?: DspState["preampOrigin"]) => void;
   setEqSplit: (split: boolean) => void;
+  /** „Igazít”: a függőleges nézet (±dB, közép) a teljes látható görbéhez igazodik (az „Auto” állapota nem változik) */
+  fitEqView: () => void;
+  /** Bekapcsolt „Auto” mellett ugyanez (import, profilbetöltés, csatornaváltás után) */
+  autoFitEqView: () => void;
   updateActiveBands: (updater: (prev: EqBandPayload[]) => EqBandPayload[], immediate?: boolean) => void;
   addEqBand: (freq?: number, gain?: number) => void;
   deleteSelectedBand: () => EqDeletedBandUndo | null;
@@ -545,6 +552,28 @@ function sendEqNow(state: DspState): number {
   sendEngineMessage(payload);
   sendEngineMessage({ type: "get_eq_response", seq });
   return seq;
+}
+
+function engineSampleRate(): number {
+  const sr = useAppStore.getState().sampleRate;
+  return typeof sr === "number" && sr > 0 ? sr : 48000;
+}
+
+/**
+ * Túlvezérlés elleni védelem (`computePreampGuard`, a 4.x szabálya) az adott EQ-állapotra: a módosítandó preamp és
+ * eredet, vagy null, ha nincs változás. A motor saját állapotüzenetére nem fut (más kliens, szobakorrekció).
+ */
+function preampGuardPatch(
+  s: Pick<DspState, "bands" | "bandsR" | "eqSplit" | "preamp" | "preampOrigin">
+): Pick<DspState, "preamp" | "preampOrigin"> | null {
+  const g = computePreampGuard(s.bands, s.bandsR, s.eqSplit, s.preamp, s.preampOrigin, engineSampleRate());
+  return g.changed ? { preamp: g.preamp, preampOrigin: g.origin } : null;
+}
+
+/** Ha a védelem a preampot 0 dB alá vitte, a limiter is bekapcsol a mintaközi csúcsok ellen (4.x: `drawEq`). */
+function armLimiterAfterGuard(get: () => DspState, prevPreamp: number): void {
+  const s = get();
+  if (s.preamp < 0 && prevPreamp >= 0 && !s.modules.limiter) s.setModuleEnabled("limiter", true);
 }
 
 function buildEqSnapshot(s: DspState): Partial<PresetEntry> & {
@@ -1020,6 +1049,9 @@ export const useDspStore = create<DspState>((set, get) => ({
         presetsDoc: nextPresets,
       });
 
+      // Az első állapot (csatlakozás) és a más klienstől jött EQ-váltás után a nézet a görbéhez igazodik („Auto”)
+      if (!prev.hasEngineState || externalEqChanged) get().autoFitEqView();
+
       if (m.reason === "full" || m.reason === "zone" || Array.isArray(m.bands)) {
         const seq = nextEqSeq();
         set({ lastEqSeq: seq });
@@ -1088,15 +1120,45 @@ export const useDspStore = create<DspState>((set, get) => ({
     ),
   setStageMode: (mode) => set({ stageMode: mode }),
   setSelectedBandIndex: (idx) => set({ selectedBandIndex: idx }),
-  setEqActiveChannel: (ch) =>
+  setEqActiveChannel: (ch) => {
+    const before = get().eqActiveChannel;
     set((s) => {
       const list = ch === "R" && s.eqSplit ? s.bandsR : s.bands;
       return {
         eqActiveChannel: ch,
         selectedBandIndex: list.length > 0 ? 0 : -1,
       };
-    }),
-  setEqGraphOption: (patch) => set(patch),
+    });
+    if (before !== ch) get().autoFitEqView();
+  },
+  setEqGraphOption: (patch) => {
+    const wasAuto = get().eqAutoFit;
+    set(patch);
+    // Az „Auto” bekapcsolásakor azonnal igazít (kivéve, ha ugyanez a hívás kifejezett tartományt is ad, pl. „Reset”)
+    if (patch.eqAutoFit === true && !wasAuto && patch.eqDbRange === undefined) get().fitEqView();
+  },
+
+  fitEqView: () => {
+    const s = get();
+    const { minLog, maxLog } = visibleLogBounds(s.eqZoomX, s.eqPanCenterLog);
+    const split = s.eqSplit;
+    const activeR = split && s.eqActiveChannel === "R";
+    const { lo, hi } = eqCurveExtent({
+      activeBands: activeR ? s.bandsR : s.bands,
+      otherBands: split ? (activeR ? s.bands : s.bandsR) : null,
+      preamp: s.preamp,
+      minLog,
+      maxLog,
+      showCurve: s.showEqCurve,
+      sr: engineSampleRate(),
+    });
+    const v = fitDbView(lo, hi);
+    set({ eqDbRange: v.range, eqDbCenter: v.center });
+  },
+
+  autoFitEqView: () => {
+    if (get().eqAutoFit) get().fitEqView();
+  },
 
   setWfOption: (patch) => {
     if (patch.wfOn !== undefined) writeStorage("aqulify_wf_on", patch.wfOn ? "1" : "0");
@@ -1221,40 +1283,49 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   setPreamp: (val, origin = "manual") => {
+    if (!Number.isFinite(val)) return; // gépelés közben (pl. csak „-”)
+    const prevPreamp = get().preamp;
     const clamped = Number(clamp(val, -36, 12).toFixed(2));
     set({
       preamp: clamped,
       preampOrigin: Math.abs(clamped) < 0.01 ? "clean" : origin,
     });
-    sendEngineMessage({ type: "set_preamp", val: clamped });
+    // Kézi érték: amíg az EQ nem klippel, ez marad; ha klippelne, a védelem automatikusra vált (4.x)
+    const guard = preampGuardPatch(get());
+    if (guard) set(guard);
+    sendEngineMessage({ type: "set_preamp", val: get().preamp });
+    armLimiterAfterGuard(get, prevPreamp);
     schedulePresetAutosave(get, set);
   },
 
   setEqSplit: (split) => {
     useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
+    const prevPreamp = get().preamp;
     set((s) => {
       const nextBandsR = split && s.bandsR.length === 0 ? s.bands.map((b) => ({ ...b })) : s.bandsR;
-      return {
+      const next = {
         eqSplit: split,
         bandsR: nextBandsR,
-        eqActiveChannel: split ? s.eqActiveChannel : "L",
+        eqActiveChannel: split ? s.eqActiveChannel : ("L" as const),
         eqUndoEpoch: s.eqUndoEpoch + 1,
       };
+      return { ...next, ...preampGuardPatch({ ...s, ...next }) };
     });
     const seq = sendEqNow(get());
     set({ lastEqSeq: seq });
+    armLimiterAfterGuard(get, prevPreamp);
     schedulePresetAutosave(get, set);
   },
 
   updateActiveBands: (updater, immediate = false) => {
+    const prevPreamp = get().preamp;
     set((s) => {
-      if (s.eqSplit && s.eqActiveChannel === "R") {
-        const nextR = updater(s.bandsR);
-        return { bandsR: nextR };
-      }
-      const nextL = updater(s.bands);
-      return { bands: nextL };
+      const patch =
+        s.eqSplit && s.eqActiveChannel === "R" ? { bandsR: updater(s.bandsR) } : { bands: updater(s.bands) };
+      // A preamp a sávokkal együtt (ugyanabban a set_eq üzenetben) megy a motornak
+      return { ...patch, ...preampGuardPatch({ ...s, ...patch }) };
     });
+    armLimiterAfterGuard(get, prevPreamp);
 
     const flush = () => {
       const seq = sendEqNow(get());
@@ -1373,14 +1444,19 @@ export const useDspStore = create<DspState>((set, get) => ({
     }
 
     const sameChannelVisible = !s.eqSplit || s.eqActiveChannel === undo.channel;
-    set((prev) => ({
-      ...(isR ? { bandsR: nextList } : { bands: nextList }),
-      selectedBandIndex: sameChannelVisible ? insertIdx : prev.selectedBandIndex,
-      eqUndoEpoch: prev.eqUndoEpoch + 1,
-    }));
+    set((prev) => {
+      const patch = isR ? { bandsR: nextList } : { bands: nextList };
+      return {
+        ...patch,
+        ...preampGuardPatch({ ...prev, ...patch }),
+        selectedBandIndex: sameChannelVisible ? insertIdx : prev.selectedBandIndex,
+        eqUndoEpoch: prev.eqUndoEpoch + 1,
+      };
+    });
 
     const seq = sendEqNow(get());
     set({ lastEqSeq: seq });
+    armLimiterAfterGuard(get, s.preamp);
     if (undo.prevEqOn && !get().modules.eq) {
       get().setModuleEnabled("eq", true);
     }
@@ -1774,13 +1850,18 @@ export const useDspStore = create<DspState>((set, get) => ({
     const preampVal = typeof p.preamp === "number" && Number.isFinite(p.preamp) ? p.preamp : 0;
     const eqModeVal = normEqMode(p.eqMode);
 
-    set({
+    // A profil preampja marad, amíg az EQ nem klippel; ha kevés, a védelem lejjebb viszi (4.x: applyPresetData + drawEq)
+    const loaded = {
       bands: normL,
       bandsR: normR,
       eqSplit,
-      eqActiveChannel: "L",
       preamp: preampVal,
-      preampOrigin: Math.abs(preampVal) < 0.01 ? "clean" : "profile",
+      preampOrigin: (Math.abs(preampVal) < 0.01 ? "clean" : "profile") as DspState["preampOrigin"],
+    };
+    set({
+      ...loaded,
+      ...preampGuardPatch(loaded),
+      eqActiveChannel: "L",
       eqMode: eqModeVal,
       selectedBandIndex: normL.length > 0 ? 0 : -1,
       presetNotice: overLimitNotice,
@@ -1789,6 +1870,9 @@ export const useDspStore = create<DspState>((set, get) => ({
     set({ lastEqSeq: seq });
     sendEngineMessage({ type: "set_eq_mode", val: eqModeVal, seq });
     get().setModuleEnabled("eq", normL.length > 0 || (eqSplit && normR.length > 0));
+    // Negatív preampnál a limiter bekapcsol (4.x: armLimiterForProfile)
+    if (get().preamp < 0 && !get().modules.limiter) get().setModuleEnabled("limiter", true);
+    get().autoFitEqView();
   },
 
   savePresetAs: (name) => {
