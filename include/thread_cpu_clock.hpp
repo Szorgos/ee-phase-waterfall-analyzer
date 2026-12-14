@@ -29,6 +29,7 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <utility>
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 #else
@@ -51,6 +52,8 @@ namespace ee_analyzer::load {
 namespace detail {
 /** Nanoszekundum / ciklus (0: még nincs kalibrálva). Írja: calibrateThreadCpuClock(); olvassa: a mért szálak. */
 inline std::atomic<double> gThreadCycleNs{0.0};
+// A valós idejű szál olvassa: zár nélkülinek kell lennie (x64-en az)
+static_assert(std::atomic<double>::is_always_lock_free, "a szál-CPU-óra szorzója zár nélküli atomi kell legyen");
 } // namespace detail
 #endif
 

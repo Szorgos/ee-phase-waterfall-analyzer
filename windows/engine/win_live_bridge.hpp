@@ -415,6 +415,14 @@ public:
     uint64_t outputLateAudioPeriods() const noexcept { return output_.lateAudioPeriods(); }
     /** A híd kimeneti szálának CPU- és hangideje (a DSP-lánc a hídnál itt fut). */
     load::ThreadCpuSnapshot outputDspCpuSnapshot() const noexcept { return output_.dspCpuSnapshot(); }
+    /**
+     * A kimenet nem a miénk (1w-2, a figyelő `outputNotOurs` kizárása): a kizárólagos kimenetet más foglalja, a híd
+     * 10 s-onként újrapróbál („device_busy”). Ilyenkor a mérés nem számít.
+     */
+    bool outputBusy() const {
+        std::lock_guard<std::mutex> lk(statusMu_);
+        return lastReason_ == "device_busy";
+    }
     /** A híd valódi kimeneti WASAPI-eszközének azonosítója (üres, ha a híd nem nyitott WASAPI-t vagy ASIO fut). */
     std::wstring currentOutputId() const {
         std::lock_guard<std::mutex> lk(statusMu_);

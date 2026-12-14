@@ -32,10 +32,10 @@
  * Mit NEM csinál:
  *   - Nem ír a motor beállításaiba: az elfogadott lépést a motor írja be (load_advisor_actions.hpp), és ő nyitja
  *     újra a szóló számot. A figyelő csak az állapotgépet vezeti és visszaigazol.
- *   - NINCS MEGVALÓSÍTVA: az `outputNotOurs` és a `bridgeSilentIdle` kizárás forrása (Windows, 1w lépés); a
- *     forrásolvasó adja, Linuxon hamis marad.
- *   - NINCS MEGVALÓSÍTVA: macOS-en az alvás alatt álló óra kezelése (1m lépés); Linuxon az ütem ideje a
- *     CLOCK_BOOTTIME, ami alvás alatt is jár, így az ébredés ütemkihagyásnak látszik.
+ *   - Az `outputNotOurs` és a `bridgeSilentIdle` kizárást a forrásolvasó adja: Windowson a híd állapotából (1w),
+ *     Linuxon nincs forrásuk, ott hamis marad.
+ *   - NINCS MEGVALÓSÍTVA: macOS-en az alvás alatt álló óra kezelése (1m lépés). Az ütem ideje Linuxon a
+ *     CLOCK_BOOTTIME, Windowson a GetTickCount64; mindkettő alvás alatt is jár, így az ébredés ütemkihagyásnak látszik.
  *
  * Szálhasználat:
  *   - tickOnce(): egyetlen szál hívja (a saját figyelő szál, vagy szál nélkül a teszt). A forrásolvasó és az
@@ -65,6 +65,17 @@
 #include <pthread.h>
 #include <sched.h>
 #include <time.h>
+#elif defined(_WIN32)
+// A windows.h szándékosan nincs behúzva (a min / max / near makrók ütköznének, mint a thread_cpu_clock.hpp-ban); a
+// deklarációk a windows.h-éval azonosak. A GetProcessAffinityMask DWORD_PTR paramétere csak 64 biten unsigned long long.
+extern "C" {
+__declspec(dllimport) unsigned long long __stdcall GetTickCount64(void);
+#if defined(_WIN64)
+__declspec(dllimport) void* __stdcall GetCurrentProcess(void);
+__declspec(dllimport) int __stdcall GetProcessAffinityMask(void* hProcess, unsigned long long* lpProcessAffinityMask,
+                                                            unsigned long long* lpSystemAffinityMask);
+#endif
+}
 #endif
 
 #include "load_meter.hpp"
@@ -176,7 +187,10 @@ inline ThreadLoadRatio helperWindowRatio(const HelperModulesCpuSnapshot& prev, c
     return r;
 }
 
-/** A folyamat számára használható logikai magok száma (Linux: a hívó szál magkijelölése; máshol az összes mag). */
+/**
+ * A folyamat számára használható logikai magok száma. Linux: a hívó szál magkijelölése; Windows (64 bit): a folyamat
+ * affinitásmaszkja (csak a saját processzorcsoportja, 64 magig); máshol az összes mag.
+ */
 inline unsigned usableCores() noexcept {
 #if defined(__linux__)
     cpu_set_t set;
@@ -185,13 +199,21 @@ inline unsigned usableCores() noexcept {
         const int n = CPU_COUNT(&set);
         if (n > 0) return static_cast<unsigned>(n);
     }
+#elif defined(_WIN32) && defined(_WIN64)
+    unsigned long long procMask = 0, sysMask = 0;
+    if (GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask) != 0 && procMask != 0) {
+        unsigned n = 0;
+        for (unsigned long long m = procMask; m != 0; m &= m - 1) ++n;
+        return n;
+    }
 #endif
     return logicalCores();
 }
 
 /**
- * A figyelő órája (ms, monoton). Linuxon CLOCK_BOOTTIME: alvás alatt is jár, így ébredés után a két ütem közti
- * ugrás látszik (J3). Máshol a steady_clock.
+ * A figyelő órája (ms, monoton). Linuxon CLOCK_BOOTTIME, Windowson GetTickCount64 (kb. 16 ms-os lépés, az 1 s-os
+ * ütemhez elég): mindkettő alvás alatt is jár, így ébredés után a két ütem közti ugrás látszik (J3). Máshol (macOS)
+ * a steady_clock.
  */
 inline uint64_t watchClockMs() noexcept {
 #if defined(__linux__)
@@ -199,6 +221,8 @@ inline uint64_t watchClockMs() noexcept {
     if (clock_gettime(CLOCK_BOOTTIME, &ts) == 0) {
         return static_cast<uint64_t>(ts.tv_sec) * 1000u + static_cast<uint64_t>(ts.tv_nsec) / 1'000'000u;
     }
+#elif defined(_WIN32)
+    return static_cast<uint64_t>(GetTickCount64());
 #endif
     return static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());

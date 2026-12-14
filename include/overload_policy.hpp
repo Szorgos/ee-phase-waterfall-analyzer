@@ -289,6 +289,11 @@ struct Facts {
     int engineSetting = -1;          // upsampleEngine (0–2); -1: nem ismert (ilyenkor a beállítás nem igazol vissza)
     uint32_t maxRateSetting = 0;     // upsampleMaxRate (Hz); 0: nincs korlát
     bool applyBusy = false;          // a motor még dolgozik az átállításon (beállítás írása, a szám újranyitása): addig nincs visszaigazolás
+    // Platformkorlát (1w, a tulajdonos K3 döntése): ajánlható-e a `live_off` és az `upsample_off` lépés. Windowson a
+    // rendszerhang-híd leállítása a Windows kimenetét a virtuális kábelről a valódi eszközre teszi, ahol a hangzás-lánc
+    // (EQ) csak Equalizer APO-val szól: könnyítés nem állíthatja le az EQ-t. Alapból igaz (Linuxon nincs ilyen korlát).
+    bool liveOffAllowed = true;
+    bool upsampleOffAllowed = true;
 };
 
 // =================================================================================================
@@ -406,7 +411,7 @@ inline constexpr LegacyStep legacyStepFor(Where where, bool warn, const Facts& f
         if (f.cores >= 4 && f.upsampleThreadsSetting != 2) return LegacyStep::TwoThreads;
         if (f.precisionSetting > 24) return LegacyStep::Precision24;
         if (f.legacyCurrentTarget > 192000) return LegacyStep::LowerTarget;
-        return LegacyStep::UpsampleOff;
+        return f.upsampleOffAllowed ? LegacyStep::UpsampleOff : LegacyStep::None;
     }
     if (where == Where::Dsp) {
         return f.legacyCurrentTarget > 192000 ? LegacyStep::LowerTarget : LegacyStep::None;
@@ -541,7 +546,7 @@ inline OptionList buildOptions(uint8_t sites, const Facts& f) noexcept {
     }
 
     // 5. A rendszerhang felmintavételezése ki: a hídnak és az élő úton a hangszálnak segít.
-    if (f.systemAudioOn && f.live.active && (sites & (kSiteBridge | kChainSites)) != 0) {
+    if (f.liveOffAllowed && f.systemAudioOn && f.live.active && (sites & (kSiteBridge | kChainSites)) != 0) {
         Option o;
         o.id = StepId::LiveOff;
         o.effects = kEffectOtherRate;
@@ -565,7 +570,7 @@ inline OptionList buildOptions(uint8_t sites, const Facts& f) noexcept {
     }
 
     // 8. Felmintavételezés ki.
-    if (f.upsampleOn && (convPlayer || convLive)) {
+    if (f.upsampleOffAllowed && f.upsampleOn && (convPlayer || convLive)) {
         Option o;
         o.id = StepId::UpsampleOff;
         o.effects = kEffectOtherRate;

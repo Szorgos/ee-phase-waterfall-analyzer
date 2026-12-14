@@ -64,6 +64,8 @@
 #include "audio_options.hpp"
 #include "log_debounce.hpp"
 #include "load_advisor.hpp"
+#include "load_watcher.hpp"
+#include "load_advisor_engine.hpp"
 #include "file_player.hpp"
 #include "library_bridge.hpp"
 #include "radio_bridge.hpp"
@@ -1499,12 +1501,9 @@ int main(int argc, char** argv) {
                ",\"exclusive\":true,\"dop\":true,\"asio\":true,\"asioDrivers\":" + drivers + ",\"upnp\":true}" +
                ",\"upnpState\":" + upnpService.statusJson() + "}";
     };
-    cb.setAudioOptions = [&](const json::Value& v) {
-        std::lock_guard<std::mutex> lk(audioMutex);
-        const audioopt::AudioOptions o = playerOnly(audioopt::fromJson(v, audioOpts));
-        bool wantDop = dsdDop;
-        if (const json::Value* d = v.get("dsdDop"); d && d->type == json::Value::Type::Bool) wantDop = d->b;
-        if (o == audioOpts && wantDop == dsdDop) return;
+    // Az új hangopciók élesítése és mentése. Az audioMutex alatt hívandó. A kliens üzenete (cb.setAudioOptions) és a
+    // terhelés-tanácsadó könnyítő lépése (lent) is ezt hívja, így a kettő ugyanazt csinálja.
+    const auto commitAudioLocked = [&](const audioopt::AudioOptions& o, bool wantDop) {
         audioOpts = o;
         dsdDop = wantDop;
         health.setEnabled(o.errorReports);
@@ -1535,17 +1534,224 @@ int main(int argc, char** argv) {
         if (asioChanged) filePlayer.reopenOutput();
         writeFileAtomic(userFilePath(L"audio.json", true), optsToJsonWithDop(o, dsdDop));
     };
-    // Terhelés-tanácsadó: a motor processzorterhelése és a lejátszó hangkimaradásai az állapot végére
-    load::Tracker loadTracker(load::defaultThresholdPct());
+    cb.setAudioOptions = [&](const json::Value& v) {
+        std::lock_guard<std::mutex> lk(audioMutex);
+        const audioopt::AudioOptions o = playerOnly(audioopt::fromJson(v, audioOpts));
+        bool wantDop = dsdDop;
+        if (const json::Value* d = v.get("dsdDop"); d && d->type == json::Value::Type::Bool) wantDop = d->b;
+        if (o == audioOpts && wantDop == dsdDop) return;
+        commitAudioLocked(o, wantDop);
+    };
+    // ---------------------------------------------------------------------------------------------------------
+    // Terhelés-tanácsadó (1w-2): valódi túlterhelés-érzékelés a Windows-motor forrásaiból, és a könnyítő lépések
+    // beírása a közös vezérlővel (load_advisor_engine.hpp). A figyelő saját szálon, másodpercenként olvassa a
+    // halmozott mérőszámokat; maga semmit nem állít át. Itt jön létre, a lejátszó, a PlayerDsp és a rendszerhang-híd
+    // UTÁN, így előttük szűnik meg; a szálát a leállítás a WebSocket-híd után, a rendszerhang-híd és a lejátszó
+    // lebontása előtt állítja le.
+    //   - A hangzás-lánc csak kizárólagos kimeneten (lejátszó vagy híd) fut a motorban; megosztott módban az Equalizer
+    //     APO-ban (audiodg), ott a motor nem mér.
+    //   - K3: könnyítés nem állíthatja le az EQ-t (keepEqChain): nincs `live_off`, és bekapcsolt rendszerhangnál
+    //     `upsample_off` sem (mindkettő a hidat állítaná le). Második védvonal: a vezérlő beírás előtt is elutasítja.
+    //   - Elengedett kimenetű lejátszónál (szünet / vége, a híd szól) a lejátszó útja nem fut (dropReleasedPlayer).
+    //   - NINCS MEGVALÓSÍTVA: `live_upsample_retry` (Windowson nincs védőháló, a válasz not_offered).
+    // ---------------------------------------------------------------------------------------------------------
+    namespace ov = load::overload;
+    std::atomic<uint64_t> loadChainEpoch{0};   // új IR: a segédszálas modul újraépül (beállási kulcs)
+    std::atomic<uint64_t> loadResumeEpoch{0};  // ébredés (tálca onResume): a hangfolyamok újraindulnak (beállási kulcs)
+    std::unique_ptr<ov::AdvisorEngine> advisor;   // a figyelő után jön létre (a forrásolvasó a busy()-t kérdezi)
+    ov::Watcher loadWatcher([&]() -> ov::WatchSample {
+        ov::WatchSample w;
+        audioopt::AudioOptions o;
+        { std::lock_guard<std::mutex> lk(audioMutex); o = audioOpts; }
+        ParamData p;
+        { std::lock_guard<std::mutex> lk(paramMutex); p = current; }
+        const livebridge::BridgeStatus bst = winLiveBridge.bridgeStatus();
+        const bool bridgeOn = winLiveBridge.isActive() && bst.active;
+        const bool exclusive = playerOut.exclusiveActive();
+        const bool bridgeChain = !filePlayer.isPlaying() && winLiveBridge.dspInEngine();
+
+        // Tünetek (T1–T4) és szálankénti mérők. dspCpu: [0] a híd kimenete, [1] a lejátszó kimenete; a FIR- és
+        // konvolver-segédszálak a közös PlayerDsp láncéi (a lejátszó és a híd ugyanazt a láncot használja).
+        w.symptoms.playerUnderruns = filePlayer.playerUnderruns();
+        w.symptoms.setBridge(winLiveBridge.loadCountersSnapshot());
+        w.symptoms.lateAudioPeriods = winLiveBridge.outputLateAudioPeriods() + filePlayer.outputLateAudioPeriods();
+        w.symptoms.helperStops = playerDsp.helperStops();
+        w.decoderCpu = filePlayer.decoderPairCpuSnapshot();
+        w.bridgeCpu = winLiveBridge.bridgePairCpuSnapshot();
+        w.dspCpu[0] = winLiveBridge.outputDspCpuSnapshot();
+        w.dspCpu[1] = filePlayer.outputDspCpuSnapshot();
+        w.helperCpu[0] = playerDsp.helperCpuSnapshot();
+        w.ctx.playerPlaying = filePlayer.isPlaying();
+        w.ctx.helperFallbackActive = playerDsp.helperFallbackActive();
+        w.ctx.bridgeOutRateHz = bst.dstRate;
+        w.bridgePrefilling = bst.active && !bst.prefilled;   // előtöltés alatt (ha jön bemenet) a mérés nem számít
+        w.ctx.exclusions.bridgeSilentIdle = winLiveBridge.isIdle();   // E10: a híd csend miatt áll
+        w.ctx.exclusions.outputNotOurs = winLiveBridge.outputBusy();  // a kizárólagos kimenetet más foglalja
+
+        // A motor futó tényei
+        const unsigned usable = ov::usableCores();
+        ov::Facts& f = w.facts;
+        f.cores = usable;
+        const bool uActive = filePlayer.isUpsampleActive();
+        const uint32_t uSrc = filePlayer.upsampleSrcRate();
+        const uint32_t streamTarget = filePlayer.targetRateInUse();
+        const int eng = filePlayer.engineInUse();
+        // Két szálra csak a libsoxr-ág bont (UpsampleEngine::init); az FFT-motoroknál a kért 2 szál mellett is 1 fut
+        const bool split = eng == 0 && filePlayer.upsampleThreadsInUse() == 2;
+        const int workerCore = filePlayer.upsampleWorkerCore();
+        f.player.active = uActive && eng >= 0 && uSrc > 0 && streamTarget > uSrc;
+        f.player.engine = std::max(eng, 0);
+        f.player.precision = filePlayer.precisionInUse();
+        f.player.sourceRate = uSrc;
+        f.player.targetRate = streamTarget;
+        f.player.threadsInUse = split ? 2 : 1;
+        f.player.stereo = true;   // a lejátszó felmintavételezője mindig két csatornát kap
+        f.player.threadsShareCore = usable <= 1 || (split && workerCore >= 0 && workerCore == filePlayer.dedicatedCoreApplied());
+        f.live.active = bridgeOn && bst.srcRate > 0 && bst.dstRate > bst.srcRate;
+        f.live.engine = bst.engineType;
+        f.live.precision = winLiveBridge.precisionInUse();
+        f.live.sourceRate = bst.srcRate;
+        f.live.targetRate = bst.dstRate;
+        f.live.threadsInUse = winLiveBridge.threadsInUse();
+        f.live.stereo = true;
+        f.live.threadsShareCore = usable <= 1;   // a híd szálait senki nem rögzíti magra
+        const bool firHelpers = (p.has(kFlagMono) && p.monoMode >= mono::kModeFir) ||
+                                (p.subsonicHz > 0 && p.subsonicMode >= mono::kModeFir);
+        f.helpersRunning = p.has(kFlagConvolver) || firHelpers;
+        f.dspModulesActive = AetherChain::modifiesSignal(p);
+        // A lánc mintavétele, ahol a motorban fut (kizárólagos lejátszó vagy a híd); megosztott módban 0: ott a lánc
+        // az Equalizer APO-ban fut, a fokozat-lépés a motor terhén nem segít
+        f.outputRate = (exclusive || bridgeChain) ? playerDsp.sampleRate() : 0;
+        // A fokozat ugyanúgy, ahogy a state.quality adja: a mentett mezők ÉS a felmintavételezési szűrő egyezése
+        int32_t tier = liveq::matchTierParams(p);
+        if (!liveq::matchesUpsample(o.upsampleEngine, o.upsamplePreset, tier)) tier = liveq::kTierNone;
+        f.tier = static_cast<ov::Tier>(tier);
+        f.localFile = filePlayer.audibleIsPlainFile();
+        f.engineSetting = o.upsampleEngine;
+        f.maxRateSetting = o.upsampleMaxRate;
+        f.applyBusy = advisor && advisor->busy();
+        f.preloadOn = o.preload;
+        f.advisorEnabled = o.loadAdvisor;
+        f.upsampleOn = o.upsampleRule != audioopt::UpsampleRule::Off;
+        f.systemAudioOn = o.upsampleSystemAudio;
+        f.upsampleThreadsSetting = o.upsampleThreads;
+        f.precisionSetting = o.upsamplePrecision;
+        f.legacyCurrentTarget = uActive ? filePlayer.upsampleTargetRate() : uSrc;
+        // Elengedett kimenetű lejátszó (a híd vette át a DAC-ot): a beragadt lejátszó-tények nem számítanak
+        ov::dropReleasedPlayer(f, filePlayer.outputReleased());
+        ov::keepEqChain(f, o.upsampleSystemAudio);   // K3
+
+        // Beállási kulcs: ha bármelyik eleme változik, a következő másodpercek mérése nem számít
+        ov::SettleKey& k = w.settleKey;
+        k.playerEpoch = filePlayer.settleEpoch();
+        k.streamRate = streamTarget;
+        k.exclusive = exclusive;
+        k.bridgeOn = bst.active;
+        k.bridgeSrcRate = bst.srcRate;
+        k.bridgeDstRate = bst.dstRate;
+        k.bridgeEngine = bst.engineType;
+        k.graphRate = playerDsp.sampleRate();   // a motorbeli lánc rátája (a kizárólagos lejátszó vagy a híd nyitja)
+        k.outputDevice = std::hash<std::wstring>{}(activeOutputId());
+        // A segédszálas modulok újraépülése (új IR, a FIR-módok és a határfrekvenciák): az áttűnés alatt két példány
+        // ír ugyanabba a számlálóba, ezért a váltás utáni másodpercek hányada nem megbízható
+        uint64_t ce = loadChainEpoch.load(std::memory_order_relaxed);
+        const auto mix = [&ce](uint64_t v) { ce = (ce ^ v) * 1099511628211ull; };
+        mix(p.has(kFlagConvolver) ? 1u : 0u);
+        mix(p.has(kFlagMono) ? 1u : 0u);
+        mix(static_cast<uint64_t>(static_cast<uint32_t>(p.monoMode)));
+        mix(static_cast<uint64_t>(static_cast<uint32_t>(p.subsonicHz)));
+        mix(static_cast<uint64_t>(static_cast<uint32_t>(p.subsonicMode)));
+        mix(static_cast<uint64_t>(std::lround(static_cast<double>(p.monoFreqHz) * 10.0)));
+        // Ébredés után a lehallgatás és a híd újraindul: a két ütem közti ugrás (J3) mellett beállási idő is jár
+        mix(loadResumeEpoch.load(std::memory_order_relaxed));
+        k.chainEpoch = ce;
+        return w;
+    }, load::defaultThresholdPct());
+    {
+        // A tanácsadó a paramétereket a kliensek útja MELLETT írja (a lenti külső burkolók nélkül): a saját írása nem
+        // „külső beállításváltás”, nem oldja fel az állapotot.
+        ov::AdvisorHooks h;
+        h.readOpts = [&] {
+            std::lock_guard<std::mutex> lk(audioMutex);
+            return audioOpts;
+        };
+        h.readParams = [&] {
+            std::lock_guard<std::mutex> lk(paramMutex);
+            return current;
+        };
+        h.modifyAudio = [&](const std::function<void(audioopt::AudioOptions&)>& edit) {
+            std::lock_guard<std::mutex> lk(audioMutex);
+            audioopt::AudioOptions o = audioOpts;
+            edit(o);
+            if (o == audioOpts) return false;
+            commitAudioLocked(o, dsdDop);
+            return true;
+        };
+        h.writeParams = cb.setParams;
+        h.reopenForSettings = [&] { filePlayer.reopenForSettings(); };
+        h.saveDoc = [](const std::string& doc) { return writeFileAtomic(userFilePath(L"load_advisor.json", true), doc); };
+        h.loadDoc = [] { return readSmallFile(userFilePath(L"load_advisor.json", false), 64 * 1024); };
+        h.log = [](const std::string& line) { std::cout << line << "\n"; };
+        h.keepEqChain = true;   // K3, második védvonal: a láncot leállító lépés beírás előtt is elutasítva
+        advisor =std::make_unique<ov::AdvisorEngine>(loadWatcher, std::move(h));
+    }
+    cb.loadAdvisorCommand = [&](const std::string& command, const std::string& idName, const json::Value* to) {
+        return advisor->command(command, idName, to);
+    };
+    cb.loadAdvisorPoll = [&]() { return advisor->poll(); };
+    // A kliensek beállító útjai mostantól jelzik a tanácsadónak a külső váltást
+    {
+        const auto base = cb.setAudioOptions;
+        cb.setAudioOptions = [&, base](const json::Value& v) {
+            audioopt::AudioOptions before, after;
+            { std::lock_guard<std::mutex> lk(audioMutex); before = audioOpts; }
+            base(v);
+            { std::lock_guard<std::mutex> lk(audioMutex); after = audioOpts; }
+            advisor->externalChange(ov::loadSettingsDiffer(before, after));
+        };
+    }
+    {
+        const auto base = cb.setParams;
+        cb.setParams = [&, base](const ParamData& p) {
+            ParamData before;
+            { std::lock_guard<std::mutex> lk(paramMutex); before = current; }
+            base(p);
+            advisor->externalChange(ov::loadSettingsDiffer(before, p));
+        };
+    }
+    {
+        const auto base = cb.setIr;
+        cb.setIr = [&, base](IrData&& ir) {
+            loadChainEpoch.fetch_add(1, std::memory_order_relaxed);
+            base(std::move(ir));
+            loadWatcher.notifyLoadSettingsChanged();   // új impulzusválasz: a konvolver terhe más
+        };
+    }
+    {
+        const auto base = cb.setOutputSink;
+        cb.setOutputSink = [&, base](const std::string& target) {
+            base(target);
+            loadWatcher.notifyLoadSettingsChanged();   // másik kimeneti eszköz
+        };
+    }
+    {
+        const auto base = cb.restoreRequest;
+        cb.restoreRequest = [&, base](const std::string& type, const json::Value& msg) {
+            base(type, msg);
+            if (type == "restore_choice") advisor->externalChange(true);   // a mentett beállítások most léptek életbe (vagy nem)
+        };
+    }
+    // Indulás: képességjelző, eseménykezelő, a pillanatkép betöltése. Ha a felület még megkérdezi, mit állítson vissza,
+    // az ellenőrzés a válasz után fut (fent, restore_choice).
+    advisor->attach(restorePending.load());
     {
         auto base = cb.statusFields;
         cb.statusFields = [&, base]() {
             std::string s = base ? base() : std::string();
-            audioopt::AudioOptions curOpts;
-            { std::lock_guard<std::mutex> lk(audioMutex); curOpts = audioOpts; }
-            const uint32_t tgt = filePlayer.isUpsampleActive() ? filePlayer.upsampleTargetRate() : filePlayer.upsampleSrcRate();
-            return s + loadTracker.json(curOpts, tgt, filePlayer.underruns(), filePlayer.streamRate() > audioopt::kMaxDspRate,
-                                        filePlayer.upsampleThreadsInUse(), filePlayer.dedicatedCoreApplied());
+            // A figyelő json()-ja csak olvas: az állapot a saját ütemén lép, nem a kliensek kérésein
+            return s + loadWatcher.json(ov::LegacyLive{ filePlayer.underruns(), filePlayer.streamRate() > audioopt::kMaxDspRate,
+                                                        filePlayer.upsampleThreadsInUse(), filePlayer.dedicatedCoreApplied() },
+                                        advisor->appliedJson());
         };
     }
     cb.getLanguage = [] { return aq_i18n::savedLanguage(); };
@@ -1695,9 +1901,11 @@ int main(int argc, char** argv) {
                       audioopt::jsonStringBody(path).c_str(), filePlayer.streamRate(), filePlayer.hasTrack() ? "true" : "false",
                       static_cast<unsigned long long>(filePlayer.underruns()), filePlayer.isUpsampleActive() ? "true" : "false",
                       dop ? "true" : "false");
-        health.setSection("engine", std::string(buf) + audioopt::toJson(o) + "}");
+        // A túlterhelés-figyelő pillanatképe (csak számok és rögzített szavak): "load":{...}
+        health.setSection("engine", std::string(buf) + audioopt::toJson(o) + "," + loadWatcher.reportJson() + "}");
     };
     healthTick();
+    loadWatcher.start();
 
     win::TrayApp::Callbacks tcb;
     tcb.openGui = [] { openGui(); };
@@ -1746,6 +1954,7 @@ int main(int argc, char** argv) {
         std::cout << "[Info] A gép felébredt: a lehallgatás és a rendszerhang-híd újraindul.\n";
         loopback->start();
         winLiveBridge.setSleeping(false);
+        loadResumeEpoch.fetch_add(1, std::memory_order_relaxed);   // a túlterhelés-figyelő beállási időt kap
     };
     win::TrayApp tray(tcb);
     s_tray.store(&tray);
@@ -1765,6 +1974,9 @@ int main(int argc, char** argv) {
     s_health.store(nullptr);
     bridge->stop();
     updater.stop();
+    // A figyelő szál a forrásai (a rendszerhang-híd, a lejátszó, a PlayerDsp) lebontása ELŐTT áll le: a stop()
+    // megvárja a futó ütemet, utána a forrásolvasó többé nem fut. A WebSocket-híd (a json() hívója) ekkor már áll.
+    loadWatcher.stop();
     winLiveBridge.stop();
     filePlayer.setBeforePlayCallback(nullptr);
     filePlayer.stop();

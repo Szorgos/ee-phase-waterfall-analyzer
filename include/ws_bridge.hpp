@@ -61,15 +61,9 @@
 #include "auto_profile.hpp"
 #include <fstream>
 
-namespace ee_analyzer {
+#include "load_advisor_result.hpp"   // LoadAdvisorResult
 
-/** A terhelés-tanácsadó parancsainak eredménye (BridgeCallbacks::loadAdvisorCommand / loadAdvisorPoll). */
-struct LoadAdvisorResult {
-    enum class Code { Ok, NotOffered, Busy, Failed };
-    Code code = Code::Ok;
-    bool optsChanged = false;    // a hangopciók változtak: a többi kliens is `audio_opts`-ot kap
-    bool paramsChanged = false;  // a fokozat mentett mezői változtak: `state`-szinkron is megy
-};
+namespace ee_analyzer {
 
 struct BridgeCallbacks {
     /** Interleaved sztereó minták lehúzása a motorból (nem blokkolhat). */
@@ -2695,7 +2689,7 @@ private:
             sendText("{\"type\":\"error\",\"error\":\"remote\"}");
             return;
         }
-        if (!cb_.loadAdvisorCommand || !cb_.audioOptionsJson) {   // a platform nem tudja (Windows, macOS)
+        if (!cb_.loadAdvisorCommand || !cb_.audioOptionsJson) {   // a platform nem tudja (macOS)
             sendText(loadAdvisorError(LoadAdvisorResult::Code::NotOffered));
             return;
         }

@@ -315,6 +315,14 @@ if(WIN32)
     target_link_libraries(test_load_advisor_actions PRIVATE ws2_32 iphlpapi)
 endif()
 
+# Túlterhelés-tanácsadó, 1w lépés: a motor oldali közös vezérlő (Windows, később macOS) és a K3 szabály (az EQ nem áll le)
+add_executable(test_load_advisor_engine src/test_load_advisor_engine.cpp)
+target_link_libraries(test_load_advisor_engine PRIVATE ee_dsp_core Threads::Threads)
+target_include_directories(test_load_advisor_engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+if(WIN32)
+    target_link_libraries(test_load_advisor_engine PRIVATE ws2_32 iphlpapi)
+endif()
+
 # Valódi túlterhelés-érzékelés, 1. lépés: mérőprogram a 6.3 lista hat méréséhez (nem CI-célpont).
 # A teljes buildbe nem kerül; kézzel: cmake --build build --target bench_overload
 add_executable(bench_overload EXCLUDE_FROM_ALL src/bench_overload.cpp)
