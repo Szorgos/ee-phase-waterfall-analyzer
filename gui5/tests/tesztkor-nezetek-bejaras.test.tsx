@@ -866,8 +866,8 @@ describe.skipIf(JAVASLAT)("Tesztkör 3: angol nyelvű futás (minden terület, a
     unmount();
   });
 
-  // Az Általános fül nyelvválasztója (select#2) helyesen átvált egy másik nyelvre: ott magyar szöveg várható
-  const NYELVVALASZTO = "^settings-tab-general>select#2$";
+  // Az Általános fül nyelvválasztója (settings-lang-select) helyesen átvált egy másik nyelvre: ott magyar szöveg várható
+  const NYELVVALASZTO = "^settings-lang-select$";
   const teruletek: Terulet[] = [...MIND, ...hangTeruletek("en")].map((t) =>
     t.nev === "Beállítások – general" ? { ...t, kiveve: new RegExp(`${t.kiveve ? `${t.kiveve.source}|` : ""}${NYELVVALASZTO}`) } : t
   );

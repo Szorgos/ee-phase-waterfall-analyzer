@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Cpu, Gauge, Waves } from "lucide-react";
+import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -91,9 +92,9 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
   const upsStatus = lastStatus?.upsample;
 
   return (
-    <div className="flex flex-col gap-4 max-w-4xl" data-testid="settings-tab-rate">
+    <div className="flex flex-col gap-[var(--gap-bento,12px)] max-w-4xl" data-testid="settings-tab-rate">
       {/* Felmintavételezés szabály + kimeneti korlát */}
-      <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]">
+      <Card className="flex flex-col gap-3 text-[12px]">
         <div className="flex items-center gap-2">
           <Waves size={15} className="text-accent" aria-hidden="true" />
           <h2 className="m-0 text-[14px] font-semibold text-ink">{t("ups.outTitle")}</h2>
@@ -196,10 +197,10 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
               : upsStatus.detail || t("ups.statusOff")}
           </div>
         )}
-      </section>
+      </Card>
 
       {/* Átalakító motor, szűrő előbeállítás és haladó szűrőparaméterek */}
-      <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]">
+      <Card className="flex flex-col gap-3 text-[12px]">
         <div className="flex items-center gap-2">
           <Gauge size={15} className="text-accent" aria-hidden="true" />
           <h3 className="m-0 text-[14px] font-semibold text-ink">{t("ups.engine")}</h3>
@@ -382,12 +383,12 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
             </div>
           )}
         </div>
-      </section>
+      </Card>
 
       {/* Minden hang (rendszerhang felmintavételezés) */}
       {caps.systemUpsample === true && (
-        <section
-          className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]"
+        <Card
+          className="flex flex-col gap-3 text-[12px]"
           data-testid="section-system-upsample"
         >
           <label className="flex items-start gap-2.5 cursor-pointer">
@@ -441,11 +442,11 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
               </label>
             </div>
           )}
-        </section>
+        </Card>
       )}
 
       {/* DSP Decramp + CPU szálak és dedikált mag */}
-      <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]">
+      <Card className="flex flex-col gap-3 text-[12px]">
         <div className="flex items-center gap-2">
           <Cpu size={15} className="text-accent" aria-hidden="true" />
           <h3 className="m-0 text-[14px] font-semibold text-ink">{t("ups.dspTitle")}</h3>
@@ -503,7 +504,7 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
             </label>
           )}
         </div>
-      </section>
+      </Card>
     </div>
   );
 }

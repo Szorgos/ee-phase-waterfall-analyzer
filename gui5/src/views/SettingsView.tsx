@@ -90,9 +90,9 @@ function SettingsWorkspace() {
   };
 
   return (
-    <div className="flex flex-col gap-4 w-full max-w-4xl mx-auto" data-testid="settings-workspace">
+    <div className="flex flex-col gap-[var(--gap-bento,12px)] w-full max-w-4xl mx-auto" data-testid="settings-workspace">
       {/* 5 fül sáv */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-border">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           className="aq-seg aq-seg-full"
           role="tablist"

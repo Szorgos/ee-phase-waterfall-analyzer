@@ -76,7 +76,7 @@
   --r-metal: 9px;
   --metal-alu: #454b55;        /* nyers alumínium */
   --metal-tint: 16%;           /* ennyire színezi a téma kiemelőszíne */
-  --metal-hi-p: 18%;           /* felső világosítás */
+  --metal-hi-p: 16%;           /* felső világosítás (mérve: ≥ 4,5:1 a gomb teljes magasságán) */
   --metal-lo-p: 30%;           /* alsó sötétítés */
   --metal-edge: #14171b;       /* sötét keret */
   --metal-diag: rgba(255, 255, 255, 0.08);  /* átlós csillanás */
@@ -768,6 +768,9 @@
   --pill-shadow: 0 0 0 1px var(--pill-edge), 0 1px 0 rgb(255 255 255 / .06) inset;
   --accent-soft: rgba(181, 142, 255, 0.18);
   --accent-ring: rgba(181, 142, 255, 0.45);
+  /* világos pasztell kiemelőszínhez hangolt fém gombalap (≥ 4,5:1 a felső fényélen is) */
+  --metal-alu: #363c45;
+  --metal-tint: 10%;
 }
 
 :root[data-theme="ametiszt-light"] {
@@ -892,6 +895,9 @@
   --pill-shadow: 0 0 0 1px var(--pill-edge), 0 1px 0 rgb(255 255 255 / .06) inset;
   --accent-soft: rgba(127, 156, 255, 0.18);
   --accent-ring: rgba(127, 156, 255, 0.45);
+  /* világos pasztell kiemelőszínhez hangolt fém gombalap (≥ 4,5:1 a felső fényélen is) */
+  --metal-alu: #363c45;
+  --metal-tint: 10%;
 }
 
 :root[data-theme="dune-light"] {
@@ -1016,6 +1022,9 @@
   --pill-shadow: 0 0 0 1px var(--pill-edge), 0 1px 0 rgb(255 255 255 / .06) inset;
   --accent-soft: rgba(127, 232, 176, 0.18);
   --accent-ring: rgba(127, 232, 176, 0.45);
+  /* világos pasztell kiemelőszínhez hangolt fém gombalap (≥ 4,5:1 a felső fényélen is) */
+  --metal-alu: #363c45;
+  --metal-tint: 10%;
 }
 
 :root[data-theme="laguna-light"] {
@@ -1140,6 +1149,9 @@
   --pill-shadow: 0 0 0 1px var(--pill-edge), 0 1px 0 rgb(255 255 255 / .06) inset;
   --accent-soft: rgba(207, 255, 116, 0.18);
   --accent-ring: rgba(207, 255, 116, 0.45);
+  /* világos pasztell kiemelőszínhez hangolt fém gombalap (≥ 4,5:1 a felső fényélen is) */
+  --metal-alu: #363c45;
+  --metal-tint: 10%;
 }
 
 :root[data-theme="moha-light"] {

@@ -2370,5 +2370,11 @@
   "analog.clipLitLR": "Túlvezérlés mindkét csatornán",
   "pref.playerLevelMeter": "Szintcsík a lejátszósávban",
   "pref.playerLevelMeterHint": "Kompakt bal/jobb dBFS szintcsík és 0 dBFS túlvezérlés-jelző a lejátszósávban. Kikapcsolva nem fut.",
-  "player.levelMeterAria": "Kompakt sztereó szintmérő (−60…0 dBFS)"
+  "player.levelMeterAria": "Kompakt sztereó szintmérő (−60…0 dBFS)",
+  "pref.gfxAndMotion": "Grafika és mozgás",
+  "pref.motion": "Mozgás csökkentése",
+  "pref.motionOn": "Most: Bekapcsolva (a rendszer beállítása)",
+  "pref.motionOff": "Most: Kikapcsolva (a rendszer beállítása)",
+  "pref.motionHint": "A rendszer beállítása irányítja; bekapcsolva az animációk és a csúszó áttűnések kikapcsolnak.",
+  "pref.playerExtras": "Lejátszósáv és borító"
 }

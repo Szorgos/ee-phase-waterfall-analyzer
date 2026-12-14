@@ -198,11 +198,15 @@
   }
  },
  "Beállítások – general": {
-  "settings-tab-general>select": {
+  "settings-theme-select": {
    "fajta": "lista",
    "uzenet": null
   },
-  "settings-tab-general>select#1": {
+  "settings-btn-style": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "settings-lang-select": {
    "fajta": "lista",
    "uzenet": null
   },
@@ -224,10 +228,6 @@
   },
   "settings-inspector-dock-bottom": {
    "fajta": "valaszto",
-   "uzenet": null
-  },
-  "settings-tab-general>select#2": {
-   "fajta": "lista",
    "uzenet": null
   },
   "settings-player-level-meter": {

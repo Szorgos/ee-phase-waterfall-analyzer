@@ -1,4 +1,5 @@
 import { Network } from "lucide-react";
+import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useStreamerStore } from "@/store/streamerStore";
@@ -26,8 +27,8 @@ export function StreamerList() {
           : "";
 
   return (
-    <section
-      className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]"
+    <Card
+      className="flex flex-col gap-3 text-[12px]"
       data-testid="section-streamers"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -104,6 +105,6 @@ export function StreamerList() {
           })}
         </ul>
       )}
-    </section>
+    </Card>
   );
 }

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Disc3, FolderCog, ShieldAlert, Volume2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -54,9 +55,9 @@ export function PlayerTab({
   const asioPath = lastStatus?.path?.asio;
 
   return (
-    <div className="flex flex-col gap-4 max-w-4xl" data-testid="settings-tab-player">
+    <div className="flex flex-col gap-[var(--gap-bento,12px)] max-w-4xl" data-testid="settings-tab-player">
       {/* Beépített lejátszó: ReplayGain, preload, terhelés-tanácsadó, Zenei mappák (4b #14) */}
-      <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]">
+      <Card className="flex flex-col gap-3 text-[12px]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Volume2 size={15} className="text-accent" aria-hidden="true" />
@@ -163,12 +164,12 @@ export function PlayerTab({
             <div className="text-[11px] text-ink-muted">{t("la.settingHint")}</div>
           </div>
         </label>
-      </section>
+      </Card>
 
       {/* Kizárólagos mód, ASIO és Natív DSD / DoP */}
       {caps.exclusive === true && (
-        <section
-          className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]"
+        <Card
+          className="flex flex-col gap-3 text-[12px]"
           data-testid="section-exclusive"
         >
           <div className="flex items-center justify-between gap-2">
@@ -310,7 +311,7 @@ export function PlayerTab({
               </label>
             </div>
           )}
-        </section>
+        </Card>
       )}
 
       {/* R12: DSD DoP zaj-figyelmeztetés */}

@@ -127,7 +127,9 @@ export function SignalPathCard({
       className={
         embedded
           ? "aq-signal-embedded"
-          : `rounded-md border border-border bg-surface-1 ${compact ? "p-2.5" : "p-3.5"}`
+          : compact
+            ? "aq-card p-2.5"
+            : "aq-card"
       }
       aria-label={t("sig.pathAria")}
       data-testid="signal-path-card"

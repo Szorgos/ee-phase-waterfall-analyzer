@@ -7,6 +7,8 @@ import {
   FileText,
   Globe,
   Image as ImageIcon,
+  LayoutPanelLeft,
+  Monitor,
   Palette,
   Power,
   Radio,
@@ -15,6 +17,8 @@ import {
   Settings2,
   Smartphone,
 } from "lucide-react";
+import { useReducedMotion } from "@/analog/useAnalogFeed";
+import { Card } from "@/components/ui/Card";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { LANG_LIST, stripLeadingDecorativeSymbol, translate, type LangCode } from "@/i18n";
 import {
@@ -83,6 +87,7 @@ export function GeneralTab({
   const [updAuto, setUpdAuto] = useState(readUpdAuto);
   const coverOnline = useCoverOnlineEnabled();
   const [updChecking, setUpdChecking] = useState(false);
+  const reducedMotion = useReducedMotion();
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const darkThemes = THEME_OPTIONS.filter((item) => item.mode === "dark");
@@ -119,62 +124,91 @@ export function GeneralTab({
   };
 
   return (
-    <div className="flex flex-col gap-4 max-w-4xl" data-testid="settings-tab-general">
-      {/* Megjelenés és nyelv */}
-      <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3">
-        <div className="flex items-center gap-2">
-          <Palette size={15} className="text-accent" aria-hidden="true" />
-          <h2 className="m-0 text-[14px] font-semibold text-ink">{t("pref.appearance")}</h2>
-        </div>
-
-        <div className="flex flex-col gap-3 text-[12px]">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <label htmlFor="ui5-theme-select" className="text-ink">
-              {t("ui5.themeFamily")}
-            </label>
-            <select
-              id="ui5-theme-select"
-              className="aq-select min-w-[240px]"
-              value={themePref}
-              onChange={(e) => setThemePref(e.target.value as ThemePreference)}
-            >
-              <option value="system">{stripLeadingDecorativeSymbol(t("theme.system"))}</option>
-              <optgroup label={stripLeadingDecorativeSymbol(t("theme.groupDark"))}>
-                {darkThemes.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {stripLeadingDecorativeSymbol(t(item.i18nKey))}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label={stripLeadingDecorativeSymbol(t("theme.groupLight"))}>
-                {lightThemes.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {stripLeadingDecorativeSymbol(t(item.i18nKey))}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
+    <div className="flex flex-col gap-[var(--gap-bento,12px)] max-w-4xl" data-testid="settings-tab-general">
+      {/* V3 4. lépés – Megjelenés kártyás (bento) elrendezés */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-[var(--gap-bento,12px)]" data-testid="settings-appearance-grid">
+        {/* Témacsalád, gombstílus és nyelv */}
+        <Card className="flex flex-col gap-3 text-[12px]">
+          <div className="flex items-center gap-2">
+            <Palette size={15} className="text-accent" aria-hidden="true" />
+            <h2 className="m-0 text-[14px] font-semibold text-ink">{t("pref.appearance")}</h2>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <label htmlFor="ui5-btn-select" className="text-ink">
-              {t("pref.btnStyle")}
+          <div className="flex flex-col gap-3">
+            <label htmlFor="ui5-theme-select" className="flex flex-col gap-1">
+              <span className="text-ink-muted">{t("ui5.themeFamily")}</span>
+              <select
+                id="ui5-theme-select"
+                className="aq-select w-full"
+                value={themePref}
+                onChange={(e) => setThemePref(e.target.value as ThemePreference)}
+                data-testid="settings-theme-select"
+              >
+                <option value="system">{stripLeadingDecorativeSymbol(t("theme.system"))}</option>
+                <optgroup label={stripLeadingDecorativeSymbol(t("theme.groupDark"))}>
+                  {darkThemes.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {stripLeadingDecorativeSymbol(t(item.i18nKey))}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label={stripLeadingDecorativeSymbol(t("theme.groupLight"))}>
+                  {lightThemes.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {stripLeadingDecorativeSymbol(t(item.i18nKey))}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
             </label>
-            <select
-              id="ui5-btn-select"
-              className="aq-select min-w-[240px]"
-              value={buttonStyle}
-              onChange={(e) => setButtonStyle(e.target.value as ButtonStyle)}
-            >
-              <option value="metal">{t("pref.btnMetal")}</option>
-              <option value="flat">{t("pref.btnFlat")}</option>
-            </select>
+
+            <label htmlFor="ui5-btn-select" className="flex flex-col gap-1">
+              <span className="text-ink-muted">{t("pref.btnStyle")}</span>
+              <select
+                id="ui5-btn-select"
+                className="aq-select w-full"
+                value={buttonStyle}
+                onChange={(e) => setButtonStyle(e.target.value as ButtonStyle)}
+                data-testid="settings-btn-style"
+              >
+                <option value="metal">{t("pref.btnMetal")}</option>
+                <option value="flat">{t("pref.btnFlat")}</option>
+              </select>
+            </label>
+
+            <label htmlFor="ui5-lang-select" className="flex flex-col gap-1">
+              <span className="flex items-center gap-1.5 text-ink-muted">
+                <Globe size={13} aria-hidden="true" />
+                <span>{t("ui5.language")}</span>
+              </span>
+              <select
+                id="ui5-lang-select"
+                className="aq-select w-full"
+                value={lang}
+                onChange={(e) => changeLanguageAndSync(e.target.value as LangCode)}
+                data-testid="settings-lang-select"
+              >
+                {LANG_LIST.map((item) => (
+                  <option key={item.code} value={item.code}>
+                    {item.nativeName}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </Card>
+
+        {/* Grafika és Mozgás csökkentése (R22) */}
+        <Card className="flex flex-col gap-3 text-[12px]">
+          <div className="flex items-center gap-2">
+            <Monitor size={15} className="text-accent" aria-hidden="true" />
+            <h3 className="m-0 text-[14px] font-semibold text-ink">{t("pref.gfxAndMotion")}</h3>
           </div>
 
           {/* R22 – Alacsony grafika: kézi kapcsoló; a felirat a tényleges állapotot mondja (telepítői alapérték is) */}
           <div className="flex flex-col gap-1.5" data-testid="settings-gfx">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-ink" id="settings-gfx-label">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-ink" id="settings-gfx-label">
                 {t("pref.gfx")}
               </span>
               <SegmentedControl<GfxMode>
@@ -195,87 +229,83 @@ export function GeneralTab({
             <div className="text-[11px] text-ink-muted">{t("pref.gfxHint")}</div>
           </div>
 
-          {/* V3 1b – Oldalsáv helye: közös beállítás minden nézetre */}
-          <div className="flex flex-col gap-1.5" data-testid="settings-inspector-dock">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-ink" id="settings-inspector-dock-label">
-                {t("dock.title")}
-              </span>
-              <SegmentedControl<InspectorDock>
-                ariaLabel={t("dock.title")}
-                value={dock}
-                onChange={(next) => setDock(next, true)}
-                options={[
-                  { value: dockRightVal, label: t("dock.right"), testId: "settings-inspector-dock-right" },
-                  { value: dockLeftVal, label: t("dock.left"), testId: "settings-inspector-dock-left" },
-                  { value: "bottom", label: t("dock.bottom"), testId: "settings-inspector-dock-bottom" },
-                ]}
-              />
+          {/* Rendszer-beállítás: csak kiírja a tényleges prefers-reduced-motion állapotot (nem interaktív gomb) */}
+          <div className="flex flex-col gap-1 pt-2.5 border-t border-border">
+            <div className="font-medium text-ink">{t("pref.motion")}</div>
+            <div className="text-[11px] text-ink-muted" data-testid="settings-motion-now">
+              {reducedMotion ? t("pref.motionOn") : t("pref.motionOff")}
             </div>
-            <div className="text-[11px] text-ink-muted" data-testid="settings-inspector-dock-narrow-hint">
-              {t("dock.narrowHint")}
-            </div>
+            <div className="text-[11px] text-ink-muted">{t("pref.motionHint")}</div>
           </div>
+        </Card>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <label htmlFor="ui5-lang-select" className="flex items-center gap-1.5 text-ink">
-              <Globe size={14} className="text-ink-muted" aria-hidden="true" />
-              <span>{t("ui5.language")}</span>
-            </label>
-            <select
-              id="ui5-lang-select"
-              className="aq-select min-w-[240px]"
-              value={lang}
-              onChange={(e) => changeLanguageAndSync(e.target.value as LangCode)}
-            >
-              {LANG_LIST.map((item) => (
-                <option key={item.code} value={item.code}>
-                  {item.nativeName}
-                </option>
-              ))}
-            </select>
+        {/* Oldalsáv helye (V3 1b – közös beállítás minden nézetre) */}
+        <Card className="flex flex-col gap-3 text-[12px]" data-testid="settings-inspector-dock">
+          <div className="flex items-center gap-2">
+            <LayoutPanelLeft size={15} className="text-accent" aria-hidden="true" />
+            <h3 className="m-0 text-[14px] font-semibold text-ink" id="settings-inspector-dock-label">
+              {t("dock.title")}
+            </h3>
+          </div>
+          <SegmentedControl<InspectorDock>
+            ariaLabel={t("dock.title")}
+            value={dock}
+            onChange={(next) => setDock(next, true)}
+            options={[
+              { value: dockRightVal, label: t("dock.right"), testId: "settings-inspector-dock-right" },
+              { value: dockLeftVal, label: t("dock.left"), testId: "settings-inspector-dock-left" },
+              { value: "bottom", label: t("dock.bottom"), testId: "settings-inspector-dock-bottom" },
+            ]}
+          />
+          <div className="text-[11px] text-ink-muted" data-testid="settings-inspector-dock-narrow-hint">
+            {t("dock.narrowHint")}
+          </div>
+        </Card>
+
+        {/* Lejátszósáv-szintcsík (3c) és Online borítókeresés */}
+        <Card className="flex flex-col gap-3 text-[12px]">
+          <div className="flex items-center gap-2">
+            <Activity size={15} className="text-accent" aria-hidden="true" />
+            <h3 className="m-0 text-[14px] font-semibold text-ink">{t("pref.playerExtras")}</h3>
           </div>
 
           {/* V3 3c: kompakt sztereó szintcsík a lejátszósávban (alapból ki, R5) */}
-          <label className="flex items-start gap-2.5 cursor-pointer pt-1 border-t border-border">
+          <label className="flex items-start gap-2.5 cursor-pointer">
             <input
               type="checkbox"
-              className="mt-2.5"
+              className="mt-0.5"
               checked={playerLevelMeter}
               onChange={(e) => setPlayerLevelMeter(e.target.checked)}
               data-testid="settings-player-level-meter"
             />
-            <div className="pt-2">
-              <div className="flex items-center gap-1.5 font-medium text-ink">
-                <Activity size={14} className="text-ink-muted" aria-hidden="true" />
-                <span>{t("pref.playerLevelMeter")}</span>
-              </div>
+            <div>
+              <div className="font-medium text-ink">{t("pref.playerLevelMeter")}</div>
               <div className="text-[11px] text-ink-muted">{t("pref.playerLevelMeterHint")}</div>
             </div>
           </label>
 
           {/* Online borítókeresés (alapból KI): csak ez a felület kérdez, a motor nem */}
-          <label className="flex items-start gap-2.5 cursor-pointer pt-1 border-t border-border">
+          <label className="flex items-start gap-2.5 cursor-pointer pt-2.5 border-t border-border">
             <input
               type="checkbox"
-              className="mt-2.5"
+              className="mt-0.5"
               checked={coverOnline}
               onChange={(e) => setCoverOnlineEnabled(e.target.checked)}
               data-testid="settings-cover-online"
             />
-            <div className="pt-2">
+            <div>
               <div className="flex items-center gap-1.5 font-medium text-ink">
-                <ImageIcon size={14} className="text-ink-muted" aria-hidden="true" />
+                <ImageIcon size={13} className="text-ink-muted" aria-hidden="true" />
                 <span>{t("covsrch.toggle")}</span>
               </div>
               <div className="text-[11px] text-ink-muted">{t("covsrch.hint")}</div>
             </div>
           </label>
-        </div>
-      </section>
+        </Card>
+      </div>
 
       {/* Indításkor (restore_mode) és ablak bezárásakor (F-078) */}
-      <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]">
+      <Card className="flex flex-col gap-3 text-[12px]">
         <div className="flex items-center gap-2">
           <RotateCcw size={15} className="text-accent" aria-hidden="true" />
           <h3 className="m-0 text-[14px] font-semibold text-ink">{t("restore.setting")}</h3>
@@ -339,10 +369,10 @@ export function GeneralTab({
             </label>
           ))}
         </div>
-      </section>
+      </Card>
 
       {/* Frissítések (F-078) */}
-      <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]">
+      <Card className="flex flex-col gap-3 text-[12px]">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Download size={15} className="text-accent" aria-hidden="true" />
@@ -392,10 +422,10 @@ export function GeneralTab({
             </button>
           )}
         </div>
-      </section>
+      </Card>
 
       {/* Hibajelentés és napló (F-079) */}
-      <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]">
+      <Card className="flex flex-col gap-3 text-[12px]">
         <div className="flex items-center gap-2">
           <Bug size={15} className="text-accent" aria-hidden="true" />
           <h3 className="m-0 text-[14px] font-semibold text-ink">{t("er.section")}</h3>
@@ -449,10 +479,10 @@ export function GeneralTab({
             <span>{t("er.logBtn")}</span>
           </button>
         </div>
-      </section>
+      </Card>
 
       {/* Távirányító, Távoli gép és 5.0 béta */}
-      <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]">
+      <Card className="flex flex-col gap-3 text-[12px]">
         <div className="flex items-center gap-2">
           <Settings2 size={15} className="text-accent" aria-hidden="true" />
           <h3 className="m-0 text-[14px] font-semibold text-ink">{t("ui5.betaLabel")}</h3>
@@ -488,7 +518,7 @@ export function GeneralTab({
             <span>{t("ui5.backToClassic")}</span>
           </button>
         </div>
-      </section>
+      </Card>
     </div>
   );
 }

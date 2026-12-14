@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Activity, Cast, Radio, Sliders } from "lucide-react";
+import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -46,9 +47,9 @@ export function OutputTab({ readOnly }: { readOnly: boolean }) {
   const platform = lastStatus?.platform ?? "";
 
   return (
-    <div className="flex flex-col gap-4 max-w-4xl" data-testid="settings-tab-output">
+    <div className="flex flex-col gap-[var(--gap-bento,12px)] max-w-4xl" data-testid="settings-tab-output">
       {/* Haladó hangkimenet (F-073) */}
-      <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3">
+      <Card className="flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <Sliders size={15} className="text-accent" aria-hidden="true" />
           <h2 className="m-0 text-[14px] font-semibold text-ink">{t("ao.title")}</h2>
@@ -162,11 +163,11 @@ export function OutputTab({ readOnly }: { readOnly: boolean }) {
             )}
           </div>
         </label>
-      </section>
+      </Card>
 
       {/* Jelút telemetria kártya */}
       {path && (
-        <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-2 text-[12px]">
+        <Card className="flex flex-col gap-2 text-[12px]">
           <div className="flex items-center gap-2">
             <Activity size={14} className="text-accent" aria-hidden="true" />
             <h3 className="m-0 text-[13px] font-semibold text-ink">{t("ao.statusTitle")}</h3>
@@ -203,13 +204,13 @@ export function OutputTab({ readOnly }: { readOnly: boolean }) {
               </div>
             </div>
           </div>
-        </section>
+        </Card>
       )}
 
       {/* Hálózati vevő (F-074) */}
       {caps.netRecv === true && (
-        <section
-          className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]"
+        <Card
+          className="flex flex-col gap-3 text-[12px]"
           data-testid="section-netrecv"
         >
           <div className="flex items-center gap-2">
@@ -264,13 +265,13 @@ export function OutputTab({ readOnly }: { readOnly: boolean }) {
                       : t("ao.netRecvStarting")}
             </div>
           )}
-        </section>
+        </Card>
       )}
 
       {/* UPnP / DLNA lejátszó (F-075) */}
       {caps.upnp === true && (
-        <section
-          className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3 text-[12px]"
+        <Card
+          className="flex flex-col gap-3 text-[12px]"
           data-testid="section-upnp"
         >
           <div className="flex items-center gap-2">
@@ -359,7 +360,7 @@ export function OutputTab({ readOnly }: { readOnly: boolean }) {
                   : upnpState.state}
             </div>
           )}
-        </section>
+        </Card>
       )}
 
       {/* Hálózati lejátszók felismerése */}

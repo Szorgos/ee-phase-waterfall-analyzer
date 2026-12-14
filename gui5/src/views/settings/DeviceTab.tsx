@@ -1,5 +1,6 @@
 import { Headphones, Layers, SlidersHorizontal, Speaker } from "lucide-react";
 import { SignalPathCard } from "@/components/SignalPathCard";
+import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -33,9 +34,9 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
   };
 
   return (
-    <div className="flex flex-col gap-4 max-w-4xl" data-testid="settings-tab-device">
+    <div className="flex flex-col gap-[var(--gap-bento,12px)] max-w-4xl" data-testid="settings-tab-device">
       {/* Kimeneti eszköz (DAC) */}
-      <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3">
+      <Card className="flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <Speaker size={15} className="text-accent" aria-hidden="true" />
           <h2 className="m-0 text-[14px] font-semibold text-ink">{t("sink.label")}</h2>
@@ -73,10 +74,10 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
         </div>
 
         <p className="m-0 text-[11px] text-ink-muted">{t("sink.systemHint")}</p>
-      </section>
+      </Card>
 
       {/* Fejhallgató-profil és gyors műveletek */}
-      <section className="rounded-md border border-border bg-surface-1 p-4 flex flex-col gap-3">
+      <Card className="flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <Headphones size={15} className="text-accent" aria-hidden="true" />
           <h2 className="m-0 text-[14px] font-semibold text-ink">{t("dev.profileTitle")}</h2>
@@ -128,7 +129,7 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
         </div>
 
         <p className="m-0 text-[11px] text-ink-muted">{t("dev.profileHint")}</p>
-      </section>
+      </Card>
 
       {/* F-005: Aktív jelút */}
       <SignalPathCard />
