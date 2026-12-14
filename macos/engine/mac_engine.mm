@@ -16,6 +16,7 @@
 #endif
 
 #include <dlfcn.h>
+#include <pthread.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -283,7 +284,21 @@ struct Engine::Impl {
     AudioObjectPropertyListenerBlock capRateListener = nil;
     AudioObjectID capRateObj = kAudioObjectUnknown;
     uint32_t capRateSeen = 0;
+    // Túlterhelés-figyelő (1m): a Core Audio túlterhelés-jelzése az aggregált eszközön (T3), és az IOProc szála a
+    // CPU-idő méréséhez (ha a Core Audio új szálon hívja, a mérő új alapot vesz; csak az IOProc írja és olvassa)
+    AudioObjectPropertyListenerBlock overloadListener = nil;
+    pthread_t rtCpuThread{};
+    bool rtCpuThreadSet = false;
     UInt32 defaultFrames = 0;   // az aggregált eszköz saját IO-puffere létrehozáskor (az „automatikus” érték)
+
+    // Indítás-felügyelet (hibajelentés #116): az AudioDeviceStart után hívja-e a Core Audio az IOProc-ot. Csak a sorban.
+    aq::iostart::Guard ioGuard;
+    uint64_t buildGen = 0;            // minden rebuild() növeli: a késleltetett ellenőrzés a régi felépítésnél nem lép
+    int tapOwnExcluded = -1;          // a legutóbbi tapnél a saját folyamat kizárása sikerült-e (1/0, -1: nem volt tap)
+    // A késleltetett blokkok (dispatch_after) ezzel látják, hogy az Impl még él (a ~Engine a sorban hamisra állítja)
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
+    mutable std::mutex diagMutex;
+    aq::iostart::OutputDiag diag;     // pillanatkép az állapotfájlnak (diagMutex)
 
     void setInfo(const std::string& uid, const std::string& name, const std::string& src) {
         std::lock_guard<std::mutex> lk(infoMutex);
@@ -349,7 +364,9 @@ struct Engine::Impl {
     }
 
     void process(const AudioBufferList* in, AudioBufferList* out) {
-        owner->outputHeartbeat_.beat();   // őrszem: csak atomikus időbélyeg
+        // Őrszem: atomikus időbélyeg és címke (szövegliterál), valamint a hívásszám; foglalás és zár nélkül
+        owner->outputHeartbeat_.beat("mac-output: IOProc");
+        owner->ioCalls_.fetch_add(1, std::memory_order_relaxed);
         if (!out || out->mNumberBuffers == 0) return;
         struct timespec t0;
         clock_gettime(CLOCK_MONOTONIC, &t0);
@@ -428,7 +445,21 @@ struct Engine::Impl {
         const float avg = owner->loadAvg_.load(std::memory_order_relaxed);
         owner->loadAvg_.store(avg + 0.05f * (load - avg), std::memory_order_relaxed);
         if (load > owner->loadPeak_.load(std::memory_order_relaxed)) owner->loadPeak_.store(load, std::memory_order_relaxed);
-        if (load > 1.0f) owner->overruns_.fetch_add(1, std::memory_order_relaxed);
+        if (load > 1.0f) {
+            owner->overruns_.fetch_add(1, std::memory_order_relaxed);
+            owner->lateAudioPeriods_.add(1);   // T3 (túlterhelés-figyelő, 1m): halmozott, az olvasás nem nulláz
+        }
+        // Hangszál CPU-idő (1m): egyetlen clock_gettime(CLOCK_THREAD_CPUTIME_ID) a visszahívás végén (J1; foglalás és
+        // zár nélkül). Ha a Core Audio új szálon hívja az IOProc-ot (újraépítés), prime() új alapot vesz, a halmozott
+        // számlálók megmaradnak.
+        const pthread_t cur = pthread_self();
+        if (!rtCpuThreadSet || !pthread_equal(cur, rtCpuThread)) {
+            rtCpuThread = cur;
+            rtCpuThreadSet = true;
+            owner->rtCpuMeter_.prime();
+        } else {
+            owner->rtCpuMeter_.markStepFrames(frames, sr);
+        }
     }
 
     /** Az aggregált eszköz IO-puffere a kért méretre (az eszköz tartományában); 0: marad a rendszer alapértéke. */
@@ -540,6 +571,11 @@ struct Engine::Impl {
             AudioObjectRemovePropertyListenerBlock(aggId, &a, queue, rateListener);
         }
         rateListener = nil;
+        if (aggId != kAudioObjectUnknown && overloadListener) {
+            const auto a = addr(kAudioDeviceProcessorOverload);
+            AudioObjectRemovePropertyListenerBlock(aggId, &a, queue, overloadListener);
+        }
+        overloadListener = nil;
         if (capRateObj != kAudioObjectUnknown && capRateListener) {
             const auto a = addr(kAudioDevicePropertyNominalSampleRate);
             AudioObjectRemovePropertyListenerBlock(capRateObj, &a, queue, capRateListener);
@@ -579,6 +615,7 @@ struct Engine::Impl {
             UInt32 psize = sizeof(own);
             AudioObjectGetPropertyData(kAudioObjectSystemObject, &pa, sizeof(pid), &pid, &psize, &own);
             NSArray<NSNumber*>* exclude = own != kAudioObjectUnknown ? @[ @(own) ] : @[];
+            tapOwnExcluded = own != kAudioObjectUnknown ? 1 : 0;   // diagnosztika: sikerült-e a saját hangot kizárni
             // Az SDK a CATapDescription osztályt nem jelöli 14.2-esnek: a közvetlen hivatkozás erős kötést adna, és a
             // program macOS 14.2 előtt el sem indulna. Ezért név szerint, futásidőben kérjük el.
             Class tapClass = NSClassFromString(@"CATapDescription");
@@ -708,13 +745,106 @@ struct Engine::Impl {
 
     void fail(Problem p) {
         teardown();
+        ioGuard.disarm();
         owner->problem_ = p;
         owner->source_ = Source::None;
         setInfo("", "", "");
+        updateDiag();
     }
 
-    /** A forrás és a kimenet kiválasztása, az aggregált eszköz felépítése és az IO indítása. */
-    void rebuild() {
+    // ------------------------------------------------------------ indítás-felügyelet és diagnosztika (a sorban)
+
+    static const char* tccName(Tcc t) {
+        return t == Tcc::Authorized ? "authorized" : t == Tcc::Denied ? "denied" : "unknown";
+    }
+
+    /** A kimenet diagnosztikájának pillanatképe (Core Audio-lekérdezések; csak a sorban). */
+    void updateDiag() {
+        aq::iostart::OutputDiag d;
+        d.ioCalls = owner->ioCalls_.load(std::memory_order_relaxed);
+        d.ioStart = ioGuard.last();
+        d.tcc = tapApiAvailable() ? tccName(tccPreflight()) : "";
+        d.tapOwnExcluded = tapOwnExcluded;
+        if (outputDev != kAudioObjectUnknown && !deviceUid(outputDev).empty()) {
+            pid_t hog = -1;
+            if (getProp(outputDev, kAudioDevicePropertyHogMode, hog, kAudioObjectPropertyScopeOutput) ||
+                getProp(outputDev, kAudioDevicePropertyHogMode, hog))
+                d.hogPid = static_cast<int>(hog);
+            UInt32 rs = 0;
+            if (getProp(outputDev, kAudioDevicePropertyDeviceIsRunningSomewhere, rs)) d.runningSomewhere = rs ? 1 : 0;
+            d.engineOutput = deviceName(outputDev);
+        }
+        if (aggId != kAudioObjectUnknown) {
+            UInt32 r = 0;
+            if (getProp(aggId, kAudioDevicePropertyDeviceIsRunning, r)) d.aggRunning = r ? 1 : 0;
+        }
+        const char* os = NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String;
+        d.osVersion = os ? os : "";
+        d.defaultOutput = deviceName(defaultOutputDevice());
+        std::lock_guard<std::mutex> lk(diagMutex);
+        diag = d;
+    }
+
+    /** Rövid diagnosztikai szöveg a naplósorhoz (a pillanatképből). */
+    std::string diagLine() {
+        std::lock_guard<std::mutex> lk(diagMutex);
+        return "kimenet: " + (diag.engineOutput.empty() ? std::string("?") : diag.engineOutput) +
+               ", ráta: " + std::to_string(owner->sampleRate_.load()) + " Hz, engedély: " +
+               (diag.tcc.empty() ? std::string("-") : diag.tcc) + ", saját hang kizárva: " + std::to_string(diag.tapOwnExcluded) +
+               ", kizárólagos foglaló (pid): " + std::to_string(diag.hogPid) + ", az eszköz fut valahol: " +
+               std::to_string(diag.runningSomewhere) + ", aggregált fut: " + std::to_string(diag.aggRunning) +
+               ", rendszer: " + diag.osVersion;
+    }
+
+    /** A késleltetett ellenőrzés ütemezése (a türelmi idő után, a sorban). */
+    void scheduleIoCheck(uint64_t gen) {
+        Impl* impl = this;
+        const std::shared_ptr<std::atomic<bool>> token = alive;
+        const int64_t delayNs = ioGuard.graceNs() + 200'000'000LL;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delayNs), queue, ^{
+            if (!token->load()) return;   // az Engine közben megszűnt
+            impl->checkIoStart(gen);
+        });
+    }
+
+    /**
+     * Fut-e az IOProc az indítás után. Ha nem: egy újraépítés, utána a feldolgozás leáll őszinte hibakóddal (hiányzó
+     * rendszerhang-felvételi engedély, ha a Tap-forrásnál az engedély nem „megadva”; különben eszközhiba). A leállás a
+     * tapet is megszünteti, így a többi alkalmazás hangja feldolgozás nélkül, de újra szól.
+     */
+    void checkIoStart(uint64_t gen) {
+        if (gen != buildGen || !started || !ioGuard.armed()) return;
+        const aq::iostart::Verdict v = ioGuard.check(owner->ioCalls_.load(std::memory_order_relaxed), aq::wd::nowNs());
+        if (v == aq::iostart::Verdict::Wait) { scheduleIoCheck(gen); return; }
+        updateDiag();
+        if (v != aq::iostart::Verdict::Retry && v != aq::iostart::Verdict::GiveUp) return;
+        const double graceS = static_cast<double>(ioGuard.graceNs()) / 1e9;
+        if (v == aq::iostart::Verdict::Retry) {
+            std::cerr << "[Core Audio] Az IOProc " << graceS << " s alatt egyszer sem futott (" << diagLine()
+                      << "); újraépítés.\n";
+            rebuild(/*fromGuard=*/true);
+            return;
+        }
+        // Engedélyhiány csak akkor, ha a TCC tényleg lekérdezhető, és nem „megadva” (ha a keretrendszer nem tölthető
+        // be, az „Unknown” nem jelent engedélyhiányt: akkor eszközhiba)
+        const Tcc tcc = tccPreflight();
+        const bool permission = owner->source_.load() == Source::ProcessTap && tapApiAvailable() &&
+                                (tcc == Tcc::Denied || (tcc == Tcc::Unknown && tccHandle() != nullptr));
+        std::cerr << "[Core Audio] Az IOProc újraépítés után sem futott (" << diagLine() << "); a feldolgozás leáll: "
+                  << (permission ? "hiányzó rendszerhang-felvételi engedély" : "eszközhiba") << ".\n";
+        fail(permission ? Problem::Permission : Problem::Device);
+    }
+
+    /**
+     * A forrás és a kimenet kiválasztása, az aggregált eszköz felépítése és az IO indítása.
+     * fromGuard: az indítás-felügyelet kérte (az újrapróbák száma ilyenkor nem nullázódik).
+     */
+    void rebuild(bool fromGuard = false) {
+        ++buildGen;
+        owner->buildEpoch_.fetch_add(1, std::memory_order_relaxed);   // túlterhelés-figyelő (1m): beállási kulcs
+        ioGuard.disarm();
+        if (!fromGuard) ioGuard.resetRetries();
+        tapOwnExcluded = -1;
         teardown();
         if (!started) return;
 
@@ -870,6 +1000,15 @@ struct Engine::Impl {
         const auto ra = addr(kAudioDevicePropertyNominalSampleRate);
         AudioObjectAddPropertyListenerBlock(aggId, &ra, queue, rateListener);
 
+        // T3 (túlterhelés-figyelő, 1m): a Core Audio saját túlterhelés-jelzése az aggregált eszközön (az IOProc lekéste
+        // a határidejét). A blokk a motor sorában fut, nem a hangszálon; csak egy relaxed atomi számláló nő. A
+        // lejelentkezés a teardown()-ban van, az aggregált eszköz megszüntetése előtt (újraépítés, #116 újrapróba is).
+        overloadListener = ^(UInt32, const AudioObjectPropertyAddress*) {
+            impl->owner->processorOverloads_.add(1);
+        };
+        const auto oa = addr(kAudioDeviceProcessorOverload);
+        AudioObjectAddPropertyListenerBlock(aggId, &oa, queue, overloadListener);
+
         // Forrásráta-követés: a BlackHole (a programok kimenete) rátaváltása újraépíti a hidat az új forrásrátával. Az
         // összehasonlítási alap a felépítés utáni ráta, így a saját aggregált eszközünk okozta váltás nem okoz hurkot.
         if (!tapOk && blackHole != kAudioObjectUnknown) {
@@ -905,8 +1044,15 @@ struct Engine::Impl {
         if (AudioDeviceStart(aggId, procId) != noErr) { fail(Problem::Device); return; }
 
         owner->problem_ = Problem::None;
-        owner->outputHeartbeat_.beat("mac-output: IOProc");   // az IOProc órája innen indul
+        // Az őrszem órája innen indul. Saját címkével: ha az IOProc el sem indul, az őrszem sora ezt mondja (a
+        // visszahívás az első hívásakor a saját címkéjére írja át)
+        owner->outputHeartbeat_.beat("mac-output: felépítés (az IOProc még nem futott)");
         owner->processing_ = true;
+        // Túlterhelés-figyelő (1m, átnézés A1): az IO tényleges indulásakor is nő, így a beállási idő innen is újraindul
+        // (a tap és az aggregált eszköz létrehozása másodpercekig tarthat, az indulás körüli periódusok nem számítanak)
+        owner->buildEpoch_.fetch_add(1, std::memory_order_relaxed);
+        ioGuard.arm(owner->ioCalls_.load(std::memory_order_relaxed), aq::wd::nowNs());
+        scheduleIoCheck(buildGen);
         const std::string src = tapOk ? "Core Audio Tap" : deviceName(blackHole);
         setInfo(deviceUid(output), deviceName(output), src);
         if (decoupledOk) {
@@ -916,6 +1062,7 @@ struct Engine::Impl {
         } else {
             std::cout << "[Core Audio] Forrás: " << src << ", kimenet: " << deviceName(output) << ", " << sr << " Hz\n";
         }
+        updateDiag();
     }
 
     /** A kimeneti eszköz saját bemeneteit (pl. egy hangkártya mikrofonbemenetét) nem olvassuk. */
@@ -1082,6 +1229,9 @@ Engine::Engine() : p_(std::make_unique<Impl>()) {
 
 Engine::~Engine() {
     stop();
+    // A még függő késleltetett ellenőrzések (dispatch_after) ezután nem nyúlnak az Impl-hez
+    Impl* p = p_.get();
+    dispatch_sync(p->queue, ^{ p->alive->store(false); });
     chain.stopWorker();
     p_->multi.stopWorkers();
 }
@@ -1126,6 +1276,27 @@ bool Engine::liveUpsampleActive() const {
 
 livebridge::BridgeStatus Engine::liveUpsampleStatus() const {
     return p_->liveBridge.status();
+}
+
+load::BridgeCountersSnapshot Engine::liveBridgeLoadCounters() const noexcept { return p_->liveBridge.loadCountersSnapshot(); }
+
+load::ThreadPairCpuSnapshot Engine::liveBridgeCpuSnapshot() const noexcept { return p_->liveBridge.bridgePairCpuSnapshot(); }
+
+int Engine::liveBridgeThreadsInUse() const noexcept { return p_->liveBridge.threadsInUse(); }
+
+int Engine::liveBridgePrecisionInUse() const noexcept { return p_->liveBridge.precisionInUse(); }
+
+uint64_t Engine::zoneHelperStops() const noexcept {
+    uint64_t sum = 0;
+    for (int k = 1; k < multiout::kMaxOutputs; ++k) sum += p_->multi.chain(k).helperStops();
+    return sum;
+}
+
+bool Engine::zoneHelperFallbackActive() const noexcept {
+    for (int k = 1; k < multiout::kMaxOutputs; ++k) {
+        if (p_->multi.chain(k).helperFallbackActive()) return true;
+    }
+    return false;
 }
 
 std::string Engine::liveUpsampleReason() const {
@@ -1225,6 +1396,18 @@ void Engine::stop() {
         p->teardown();
         p->restoreSystemDefault();
     });
+}
+
+std::string Engine::outputDiagJson(bool playerExclusive) const {
+    aq::iostart::OutputDiag d;
+    {
+        std::lock_guard<std::mutex> lk(p_->diagMutex);
+        d = p_->diag;
+    }
+    // A megosztott módú lejátszó saját AudioUnittal mindig a rendszer alapértelmezett kimenetére szól
+    // (player_output_coreaudio.hpp: DefaultOutput AudioUnit), a kizárólagos mód saját kimenettel (hog mode)
+    d.playerOutput = playerExclusive ? "exclusive" : "system_default";
+    return aq::iostart::toJsonFields(d);
 }
 
 std::vector<OutputDevice> Engine::outputDevices() const {

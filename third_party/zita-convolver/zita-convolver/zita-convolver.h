@@ -2,6 +2,10 @@
 //
 //  Copyright (C) 2006-2018 Fons Adriaensen <fons@linuxaudio.org>
 //
+//  Modified 2026-12-13 for Aqulify: optional worker-cycle callbacks
+//  (Convproc::set_worker_callbacks) around process() in Convlevel::main().
+//  The callbacks are supplied by the host; zita itself reads no clock.
+//
 //  This program is free software; you can redistribute it and/or modify
 //  it under the terms of the GNU General Public License as published by
 //  the Free Software Foundation; either version 3 of the License, or
@@ -271,6 +275,17 @@ private:
 
 	void start (int absprio, int policy);
 
+	typedef uint64_t (*WorkerBeginCb)(void* ctx, uint32_t level);
+	typedef void (*WorkerEndCb)(void* ctx, uint32_t level, uint64_t token);
+
+	void set_worker_callbacks (uint32_t level, WorkerBeginCb begin_cb, WorkerEndCb end_cb, void* ctx)
+	{
+		_level    = level;
+		_cb_begin = begin_cb;
+		_cb_end   = end_cb;
+		_cb_ctx   = ctx;
+	}
+
 	void process ();
 
 	int readout ();
@@ -316,6 +331,10 @@ private:
 	fftwf_complex*    _freq_data; // workspace
 	float**           _inpbuff;   // array of shared input buffers
 	float**           _outbuff;   // array of shared output buffers
+	uint32_t          _level;     // level index (0..MAXLEV-1) for worker callbacks
+	WorkerBeginCb     _cb_begin;  // optional worker cycle begin callback (no clock in zita)
+	WorkerEndCb       _cb_end;    // optional worker cycle end callback
+	void*             _cb_ctx;    // opaque user context for worker callbacks
 };
 
 // ----------------------------------------------------------------------------
@@ -390,6 +409,13 @@ public:
 
 	void set_options (uint32_t options);
 
+	typedef Convlevel::WorkerBeginCb WorkerBeginCb;
+	typedef Convlevel::WorkerEndCb   WorkerEndCb;
+
+	/** Optional worker-thread cycle callbacks. Only before start_process():
+	 *  ignored unless the state is ST_IDLE or ST_STOP. */
+	void set_worker_callbacks (WorkerBeginCb begin_cb, WorkerEndCb end_cb, void* ctx);
+
 	int reset (void);
 
 	int start_process (int abspri, int policy);
@@ -422,6 +448,9 @@ private:
 	uint32_t   _inpsize;         // size of input buffers
 	uint32_t   _latecnt;         // count of cycles ending too late
 	Convlevel* _convlev[MAXLEV]; // array of processors
+	WorkerBeginCb _cb_begin;     // optional worker cycle begin callback
+	WorkerEndCb   _cb_end;       // optional worker cycle end callback
+	void*         _cb_ctx;       // opaque user context for worker callbacks
 	void*      _dummy[64];
 
 	static float _mac_cost;

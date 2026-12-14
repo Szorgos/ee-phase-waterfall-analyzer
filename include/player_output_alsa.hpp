@@ -38,6 +38,8 @@
 #include "exclusive_dsp.hpp"
 #include "file_player.hpp"
 #include "pcm_convert.hpp"
+#include "rt_load_stats.hpp"
+#include "thread_cpu_clock.hpp"
 #include "watchdog.hpp"
 
 namespace ee_analyzer::player {
@@ -436,6 +438,10 @@ public:
     std::string lastError() const { std::lock_guard<std::mutex> lk(infoMutex_); return error_; }
     std::string device() const { std::lock_guard<std::mutex> lk(infoMutex_); return openedDevice_; }
     uint32_t overruns() const { return overruns_.load(); }
+    /** T3: ALSA írási hibák / elkésett hangperiódusok halmozott 64 bites számlálója (soha nem nullázódik). */
+    uint64_t lateAudioPeriods() const noexcept override { return lateAudioPeriods_.load(); }
+    /** H1: az ALSA kimeneti szál (render + DSP + írás) halmozott CPU- és hangideje (nem nullázódik). */
+    load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept override { return rtCpuMeter_.snapshot(); }
     /** A kimeneti szál valós idejű (SCHED_FIFO) prioritása, vagy 0, ha normál prioritással fut. */
     int realtimePriority() const { return rtPriority_.load(); }
     bool isDopMode() const { return dopMode_.load(); }
@@ -716,6 +722,8 @@ private:
         uint64_t sinceFlush = 0;
         hb_.beat("alsa: start");
         hbRunning_ = true;
+        // Az új szál kiinduló CPU-órája: nem keveredik bele a megnyitás vagy egy korábbi szál CPU-ideje
+        bool needPrime = true;
         while (!quit_) {
             hb_.beat("alsa: loop");
             reservation_.process();
@@ -728,17 +736,23 @@ private:
                 // A DSP-lánc késleltető vonala is (a lejátszó hosszú szűrője akár 2 s-ot tart): itt, a kimenet szálán,
                 // hogy a flush előtt kiolvasott blokk se kerüljön az ürített láncba
                 if (dsp_ && !dopMode_) dsp_->flush();
+                needPrime = true;
             }
             if (!active_) {
                 if (running && !paused) {
                     if (canPause && snd_pcm_pause(pcm, 1) == 0) paused = true;
                     else { snd_pcm_drop(pcm); snd_pcm_prepare(pcm); running = false; }
                 }
+                needPrime = true;
                 std::unique_lock<std::mutex> lk(wakeMutex_);
                 wakeCv_.wait_for(lk, std::chrono::milliseconds(50), [this] { return quit_.load() || active_.load() || flushReq_.load(); });
                 continue;
             }
-            if (paused) { snd_pcm_pause(pcm, 0); paused = false; }
+            if (paused) { snd_pcm_pause(pcm, 0); paused = false; needPrime = true; }
+            if (needPrime) {
+                rtCpuMeter_.prime();
+                needPrime = false;
+            }
             if (nativeDsd_) {
                 // a periódushoz kell `period · nb` bájt / csatorna; egy DoP-szó 2 bájtot ad (b0, majd b1, időrendben)
                 const size_t dopFrames = packer.dopFramesFor(period);
@@ -786,6 +800,7 @@ private:
                 if (n == -EAGAIN) continue;
                 if (n < 0) {
                     ++overruns_;
+                    lateAudioPeriods_.add(1);
                     if (snd_pcm_recover(pcm, static_cast<int>(n), 1) < 0) { setError(snd_strerror(static_cast<int>(n))); quit_ = true; break; }
                     continue;
                 }
@@ -801,6 +816,9 @@ private:
             const uint64_t playedHw = sinceFlush > d ? sinceFlush - d : 0;
             // a lejátszó DoP-keretben számol: natív DSD-nél egy ALSA-keret nb / 2 DoP-keret
             consumed_ = nativeDsd_ ? playedHw * nb / 2 : playedHw;
+            if (!quit_) {
+                rtCpuMeter_.markStepFrames(period, rate_.load(std::memory_order_relaxed));
+            }
         }
         hb_.beat("alsa: close");
         // DSD / DoP lezárása előtt 2 periódusnyi tiszta DSD/DoP csend (kDsdSilenceByte),
@@ -819,7 +837,10 @@ private:
             }
             for (int k = 0; k < 2; ++k) {
                 const snd_pcm_sframes_t n = snd_pcm_writei(pcm, out.data(), period);
-                if (n < 0) break;
+                if (n < 0) {
+                    if (n != -EAGAIN) lateAudioPeriods_.add(1);
+                    break;
+                }
                 written_ += static_cast<uint64_t>(n);
             }
         }
@@ -850,6 +871,8 @@ private:
     std::atomic<int> rtPriority_{0};
     std::atomic<uint64_t> written_{0}, consumed_{0};
     std::atomic<uint32_t> overruns_{0};
+    load::AtomicCounter lateAudioPeriods_;  // T3: írja: ALSA kimeneti szál (snd_pcm_writei < 0); olvassa: figyelő szál / hibajelentés
+    load::PlatformThreadCpuMeter rtCpuMeter_; // H1: írja: ALSA kimeneti szál (run); olvassa: figyelő szál / hibajelentés
     std::function<void(const int32_t*, size_t)> dopTap_;
     std::function<void(const uint8_t*, size_t, const AlsaFormat&)> rawTap_;
     std::mutex initMutex_, wakeMutex_;

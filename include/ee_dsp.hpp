@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "param_block.hpp"
+#include "rt_load_stats.hpp"
 
 namespace ee_analyzer::ee {
 
@@ -290,9 +291,19 @@ public:
      * a feldolgozás (0); más blokkméretnél a zita kettőhatvány blokkjai miatt a blokkméret és a blokk maradéka.
      */
     static size_t latencyFor(uint32_t quantum);
-    /** Valós idejű: n == quantum() mintát dolgoz fel helyben; false, ha a példány leállt (túlterhelés). */
+    /** Valós idejű: n == quantum() mintát dolgoz fel helyben; false, ha a példány leállt (failed()). */
     bool process(float* L, float* R, size_t n);
     bool failed() const { return failed_.load(std::memory_order_relaxed); }
+    /**
+     * T4 eseményszámláló beállítása (nem valós idejű, a példány létrehozásakor a háttérszálon).
+     * A példány életében legfeljebb egyszer (ép -> leállt átmenetkor) hív rajta relaxed add(1)-et.
+     */
+    void setStopCounter(load::AtomicCounter* counter) noexcept { stopCounter_ = counter; }
+    /**
+     * Szintenkénti segédszál CPU-számláló beállítása (nem valós idejű, init() / initFir() előtt).
+     * A mutatott objektumnak tovább kell élnie, mint a ZitaInstance (a destruktor leállítja a szálakat).
+     */
+    void setHelperCpuCounters(load::HelperCpuCounters* counters) noexcept { helperCpuCounters_ = counters; }
     void reset();
 
 private:
@@ -300,6 +311,8 @@ private:
     std::unique_ptr<Impl> p_;
     uint32_t quantum_ = 0;
     std::atomic<bool> failed_{false};
+    load::AtomicCounter* stopCounter_ = nullptr; // írja: létrehozó szál init előtt; valós idejű szál csak relaxed add(1)
+    load::HelperCpuCounters* helperCpuCounters_ = nullptr; // írja: létrehozó szál init előtt; zita munkaszálak relaxed fetch_add
 };
 
 // ============================================================ Loudness (LSP loud_comp)

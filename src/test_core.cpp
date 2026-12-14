@@ -3873,6 +3873,257 @@ static void testLiveSourceDecision() {
     }
 }
 
+/**
+ * A híd: load_advisor_apply / load_advisor_undo / load_advisor_snooze. A valódi üzenetkezelőt hívja élő
+ * WebSocket-kapcsolaton; a „motor” (a lépés elbírálása és beírása) itt próba-visszahívás, annak valódi kódját a
+ * test_load_advisor_actions, a test_overload és a test_load_watcher ellenőrzi.
+ */
+static void testBridgeLoadAdvisor() {
+    std::printf("[24d] Híd: load_advisor_apply / _undo / _snooze: jogosultság, a motor hívása, siker- és hibaválasz\n");
+    struct Call {
+        std::string command, id;
+        int toType = -1; // -1: nem kapott `to` mezőt
+        double toNum = 0.0;
+        std::string toStr;
+    };
+    using Code = LoadAdvisorResult::Code;
+    std::mutex mu;
+    std::vector<Call> calls;
+    LoadAdvisorResult next;     // amit a „motor” a következő parancsra felel
+    LoadAdvisorResult pollNext; // amit a következő lekérdezésre felel (egyszer)
+    int polls = 0;
+    audioopt::AudioOptions opts;
+    ParamData cur = transparentParams();
+    std::string savedRemote;
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.audioOptionsJson = [&] { std::lock_guard<std::mutex> lk(mu); return "{\"opts\":" + audioopt::toJson(opts) + ",\"caps\":{}}"; };
+    cb.setAudioOptions = [&](const json::Value& v) { std::lock_guard<std::mutex> lk(mu); opts = audioopt::fromJson(v, opts); };
+    cb.saveRemote = [&](const std::string& j) { std::lock_guard<std::mutex> lk(mu); savedRemote = j; return true; };
+    cb.loadRemote = [&] { std::lock_guard<std::mutex> lk(mu); return savedRemote; };
+    cb.loadAdvisorCommand = [&](const std::string& command, const std::string& id, const json::Value* to) {
+        std::lock_guard<std::mutex> lk(mu);
+        Call c;
+        c.command = command;
+        c.id = id;
+        if (to) {
+            c.toType = static_cast<int>(to->type);
+            c.toNum = to->num;
+            c.toStr = to->str;
+        }
+        calls.push_back(c);
+        if (next.code == Code::Ok && next.optsChanged) opts.upsampleMaxRate = 96000; // a „motor” beírta a lépést
+        return next;
+    };
+    cb.loadAdvisorPoll = [&] {
+        std::lock_guard<std::mutex> lk(mu);
+        ++polls;
+        const LoadAdvisorResult r = pollNext;
+        pollNext = LoadAdvisorResult{};
+        return r;
+    };
+    const auto setNext = [&](Code c, bool optsChanged = false, bool paramsChanged = false) {
+        std::lock_guard<std::mutex> lk(mu);
+        next.code = c;
+        next.optsChanged = optsChanged;
+        next.paramsChanged = paramsChanged;
+    };
+    const auto callCount = [&] { std::lock_guard<std::mutex> lk(mu); return calls.size(); };
+    const auto lastCall = [&] { std::lock_guard<std::mutex> lk(mu); return calls.empty() ? Call{} : calls.back(); };
+    const std::string errRemote = "{\"type\":\"error\",\"error\":\"remote\"}";
+    const auto errAdvisor = [](const char* reason) {
+        return std::string("{\"type\":\"error\",\"error\":\"load_advisor\",\"reason\":\"") + reason + "\"}";
+    };
+
+    WebSocketBridge bridge(28985);
+    const bool started = bridge.start(cb);
+    CHECK(started, "tanácsadó: a híd elindul a 28985-ös porton");
+    if (!started) return;
+    net::socket_t a = wsConnectLive(28985, "/");
+    net::socket_t b = wsConnectLive(28985, "/");
+    CHECK(a != net::kInvalidSocket && b != net::kInvalidSocket, "tanácsadó: két helyi kliens csatlakozik");
+    if (a == net::kInvalidSocket || b == net::kInvalidSocket) { bridge.stop(); return; }
+
+    // 1. Helyi kliens, elfogadott lépés: a motor megkapja a lépést és az értéket; a küldő ÉS a másik kliens is
+    //    audio_opts-ot kap (a másik felülete különben a régi értéket írná vissza).
+    setNext(Code::Ok, /*optsChanged=*/true);
+    wsSendText(a, R"({"type":"load_advisor_apply","id":"max_rate","to":96000})");
+    const std::string a1 = wsWaitFor(a, "\"type\":\"audio_opts\"", 2000);
+    const std::string b1 = wsWaitFor(b, "\"type\":\"audio_opts\"", 2000);
+    Call c = lastCall();
+    CHECK(callCount() == 1 && c.command == "apply" && c.id == "max_rate" &&
+              c.toType == static_cast<int>(json::Value::Type::Number) && c.toNum == 96000.0,
+          "apply: a motor megkapja a lépést és a számértéket (%s, %s, %.0f)", c.command.c_str(), c.id.c_str(), c.toNum);
+    CHECK(a1.find("\"upsampleMaxRate\":96000") != std::string::npos, "siker: a küldő audio_opts-ot kap az új értékkel");
+    CHECK(b1.find("\"upsampleMaxRate\":96000") != std::string::npos, "siker: a többi kliens is megkapja az audio_opts-ot");
+
+    // A fokozat neve szövegként megy át; a híd nem értelmezi (a motor dönt róla).
+    setNext(Code::Ok, true, /*paramsChanged=*/true);
+    wsSendText(a, R"({"type":"load_advisor_apply","id":"tier","to":"balanced"})");
+    const auto a2 = wsWaitForAll(a, { "\"type\":\"audio_opts\"", "\"type\":\"eq_response\"", "\"reason\":\"sync\"" }, 3000);
+    // (a másik kliens minden hangopció-változásnál pontosan egy audio_opts-ot kap: lépésenként kiolvassuk, hogy a
+    // későbbi „nem kap” ellenőrzés ne egy korábbi lépés üzenetét találja meg)
+    CHECK(!wsWaitFor(b, "\"type\":\"audio_opts\"", 2000).empty(), "fokozatlépés: a másik kliens is megkapja az audio_opts-ot");
+    c = lastCall();
+    CHECK(c.command == "apply" && c.id == "tier" && c.toType == static_cast<int>(json::Value::Type::String) && c.toStr == "balanced",
+          "apply tier: a fokozat neve szövegként jut el a motorhoz");
+    CHECK(!a2[0].empty() && !a2[1].empty() && !a2[2].empty(), "fokozatlépés: a küldő audio_opts-ot, eq_response-t és state-et (sync) kap");
+
+    // 2. Hibaválaszok: a terv szerinti forma, szó szerint.
+    setNext(Code::NotOffered);
+    wsSendText(a, R"({"type":"load_advisor_apply","id":"engine","to":1})");
+    CHECK(wsWaitFor(a, "\"type\":\"error\"", 2000) == errAdvisor("not_offered"), "nem ajánlott lépés: reason not_offered (pontos forma)");
+    setNext(Code::Busy);
+    wsSendText(a, R"({"type":"load_advisor_apply","id":"two_threads"})");
+    CHECK(wsWaitFor(a, "\"type\":\"error\"", 2000) == errAdvisor("busy"), "alkalmazás közben: reason busy");
+    c = lastCall();
+    CHECK(c.id == "two_threads" && c.toType == -1, "érték nélküli lépés: a motor nem kap `to` mezőt");
+    setNext(Code::Failed);
+    wsSendText(a, R"({"type":"load_advisor_apply","id":"max_rate","to":96000})");
+    CHECK(wsWaitFor(a, "\"type\":\"error\"", 2000) == errAdvisor("failed"), "sikertelen beírás: reason failed");
+    // Hibás `id` (nem szöveg, hiányzik): a motor üres azonosítót kap, a döntés az övé.
+    setNext(Code::NotOffered);
+    wsSendText(a, R"({"type":"load_advisor_apply","id":7,"to":1})");
+    CHECK(wsWaitFor(a, "\"type\":\"error\"", 2000) == errAdvisor("not_offered") && lastCall().id.empty(), "nem szöveges id: üres azonosító, not_offered");
+    wsSendText(a, R"({"type":"load_advisor_apply"})");
+    CHECK(wsWaitFor(a, "\"type\":\"error\"", 2000) == errAdvisor("not_offered") && lastCall().id.empty(), "hiányzó id: üres azonosító, not_offered");
+
+    // 3. Visszavonás és „Most nem”: a parancs neve megy át; az üzenetben lévő `id` / `to` nem.
+    setNext(Code::Ok, true);
+    wsSendText(a, R"({"type":"load_advisor_undo","id":"max_rate","to":5})");
+    const std::string a3 = wsWaitFor(a, "\"type\":\"audio_opts\"", 2000);
+    c = lastCall();
+    CHECK(!a3.empty() && c.command == "undo" && c.id.empty() && c.toType == -1, "undo: a motor a parancsot kapja, lépés és érték nélkül");
+    CHECK(!wsWaitFor(b, "\"type\":\"audio_opts\"", 2000).empty(), "undo: a másik kliens is megkapja a visszaállított beállítást");
+    recvFor(b, 150); // ami még úton van (state-szinkron), kiolvasva
+    setNext(Code::Ok);
+    wsSendText(a, R"({"type":"load_advisor_snooze"})");
+    const std::string a4 = wsWaitFor(a, "\"type\":\"audio_opts\"", 2000);
+    c = lastCall();
+    CHECK(!a4.empty() && c.command == "snooze" && c.id.empty(), "snooze: a küldő audio_opts-ot kap (új választípus nincs)");
+    CHECK(wsWaitFor(b, "\"type\":\"audio_opts\"", 400).empty(), "snooze: a hangopciók nem változtak, a többi kliens nem kap audio_opts-ot");
+    setNext(Code::NotOffered);
+    wsSendText(a, R"({"type":"load_advisor_undo"})");
+    CHECK(wsWaitFor(a, "\"type\":\"error\"", 2000) == errAdvisor("not_offered"), "undo, ha nincs mit visszavonni: not_offered");
+
+    // A védőháló újrapróbálása (live_upsample_retry): ugyanaz a jogosultság és válaszforma, a motor „live_retry”
+    // parancsot kap.
+    setNext(Code::Ok);
+    wsSendText(a, R"({"type":"live_upsample_retry"})");
+    const std::string aRetry = wsWaitFor(a, "\"type\":\"audio_opts\"", 2000);
+    c = lastCall();
+    CHECK(!aRetry.empty() && c.command == "live_retry" && c.id.empty() && c.toType == -1,
+          "live_upsample_retry: a motor live_retry parancsot kap, a küldő audio_opts-ot");
+    setNext(Code::NotOffered);
+    wsSendText(a, R"({"type":"live_upsample_retry"})");
+    CHECK(wsWaitFor(a, "\"type\":\"error\"", 2000) == errAdvisor("not_offered"),
+          "live_upsample_retry, ha a védőháló nem tilt: not_offered");
+
+    // 4. Utólagos hiba (a futó adatfolyam nem vette át a lépést): a kérő hibát kap, mindenki a visszaírt beállítást.
+    setNext(Code::Ok, true);
+    wsSendText(a, R"({"type":"load_advisor_apply","id":"max_rate","to":96000})");
+    wsWaitFor(a, "\"type\":\"audio_opts\"", 2000);
+    wsWaitFor(b, "\"type\":\"audio_opts\"", 2000);
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        opts.upsampleMaxRate = 0; // a „motor” visszaírta
+        pollNext.code = Code::Failed;
+        pollNext.optsChanged = true;
+    }
+    const auto a5 = wsWaitForAll(a, { "\"error\":\"load_advisor\"", "\"type\":\"audio_opts\"" }, 3000);
+    CHECK(a5[0] == errAdvisor("failed"), "utólagos hiba: a kérő reason failed hibát kap");
+    CHECK(a5[1].find("\"upsampleMaxRate\":0") != std::string::npos, "utólagos hiba: a kérő megkapja a visszaírt beállítást");
+    const auto b5 = wsWaitForAll(b, { "\"type\":\"audio_opts\"", "\"error\":\"load_advisor\"" }, 1200);
+    CHECK(b5[0].find("\"upsampleMaxRate\":0") != std::string::npos && b5[1].empty(),
+          "utólagos hiba: a másik kliens a beállítást megkapja, a hibát nem");
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(polls > 0, "a híd az állapot-ütemben lekérdezi a motort (%d lekérdezés)", polls);
+    }
+
+    // 5. Távoli kliens: admin-jog nélkül mindhárom üzenet tiltva, és a motor meg sem kapja.
+    int remPort = 28986;
+    wsSendText(a, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":28986}");
+    {
+        json::Value rv;
+        const std::string rm = wsWaitFor(a, "\"enabled\":true", 2000);
+        if (json::parse(rm, rv) && rv.get("port")) remPort = static_cast<int>(rv.get("port")->numberOr(28986));
+    }
+    wsSendText(a, "{\"type\":\"remote_new_code\"}");
+    const std::string code = jsonField(wsWaitFor(a, "\"code\":\"", 2000), "code");
+    net::socket_t r = code.size() == 6 ? wsConnectLive(remPort, "/?pair=" + code + "&client=aqulify_desktop&name=Tavoli")
+                                       : net::kInvalidSocket;
+    CHECK(r != net::kInvalidSocket, "tanácsadó: távoli kliens párosítva csatlakozik");
+    if (r != net::kInvalidSocket) {
+        const std::string devId = jsonField(wsWaitFor(r, "\"type\":\"paired\"", 2000), "id");
+        setNext(Code::Ok, true);
+        const size_t before = callCount();
+        wsSendText(r, R"({"type":"load_advisor_apply","id":"max_rate","to":96000})");
+        const std::string r1 = wsWaitFor(r, "\"type\":\"error\"", 2000);
+        wsSendText(r, R"({"type":"load_advisor_undo"})");
+        const std::string r2 = wsWaitFor(r, "\"type\":\"error\"", 2000);
+        wsSendText(r, R"({"type":"load_advisor_snooze"})");
+        const std::string r3 = wsWaitFor(r, "\"type\":\"error\"", 2000);
+        wsSendText(r, R"({"type":"load_advisor_apply","admin":true,"id":"max_rate","to":96000})");
+        const std::string r4 = wsWaitFor(r, "\"type\":\"error\"", 2000);
+        wsSendText(r, R"({"type":"live_upsample_retry"})");
+        const std::string rRetry = wsWaitFor(r, "\"type\":\"error\"", 2000);
+        CHECK(r1 == errRemote && r2 == errRemote && r3 == errRemote, "nem admin távoli kliens: apply, undo, snooze egyaránt error remote");
+        CHECK(rRetry == errRemote, "nem admin távoli kliens: live_upsample_retry is error remote");
+        CHECK(r4 == errRemote, "hamis 'admin':true az üzenetben nem ad jogot");
+        CHECK(callCount() == before, "nem admin távoli kliens kérése nem jut el a motorhoz");
+
+        // Admin-joggal ugyanaz a kapcsolat már kérhet.
+        wsSendText(a, "{\"type\":\"remote_set_admin\",\"id\":\"" + devId + "\",\"admin\":true}");
+        wsWaitFor(r, "\"admin\":true", 2000);
+        wsSendText(r, R"({"type":"load_advisor_apply","id":"max_rate","to":96000})");
+        const std::string r5 = wsWaitFor(r, "\"type\":\"audio_opts\"", 2000);
+        c = lastCall();
+        CHECK(!r5.empty() && callCount() == before + 1 && c.command == "apply" && c.id == "max_rate",
+              "admin távoli kliens: a kérés eljut a motorhoz, audio_opts a válasz");
+        // A jog visszavonása után azonnal újra tiltva.
+        wsSendText(a, "{\"type\":\"remote_set_admin\",\"id\":\"" + devId + "\",\"admin\":false}");
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        wsSendText(r, R"({"type":"load_advisor_undo"})");
+        CHECK(wsWaitFor(r, "\"type\":\"error\"", 2000) == errRemote && callCount() == before + 1, "a jog visszavonása után újra error remote");
+        net::closeSocket(r);
+    }
+    net::closeSocket(a);
+    net::closeSocket(b);
+    bridge.stop();
+
+    // 6. Olyan platform, ahol a motor nem adja meg a visszahívást (Windows, macOS): not_offered, nem néma semmi.
+    {
+        BridgeCallbacks cb2;
+        cb2.pullAudio = [](float*, size_t) -> size_t { return 0; };
+        cb2.sampleRate = [] { return 48000.0; };
+        cb2.getParams = [] { return transparentParams(); };
+        cb2.setParams = [](const ParamData&) {};
+        cb2.audioOptionsJson = [] { return std::string("{\"opts\":{},\"caps\":{}}"); };
+        WebSocketBridge bridge2(28987);
+        const bool started2 = bridge2.start(cb2);
+        CHECK(started2, "tanácsadó: a visszahívás nélküli híd elindul");
+        if (started2) {
+            net::socket_t s = wsConnectLive(28987, "/");
+            if (s != net::kInvalidSocket) {
+                wsSendText(s, R"({"type":"load_advisor_apply","id":"two_threads"})");
+                const std::string e1 = wsWaitFor(s, "\"type\":\"error\"", 2000);
+                wsSendText(s, R"({"type":"load_advisor_undo"})");
+                const std::string e2 = wsWaitFor(s, "\"type\":\"error\"", 2000);
+                wsSendText(s, R"({"type":"live_upsample_retry"})");
+                const std::string e3 = wsWaitFor(s, "\"type\":\"error\"", 2000);
+                CHECK(e1 == errAdvisor("not_offered") && e2 == errAdvisor("not_offered") && e3 == errAdvisor("not_offered"),
+                      "visszahívás nélkül (más platform): not_offered hibaválasz mind a négy üzenetre");
+                net::closeSocket(s);
+            }
+            bridge2.stop();
+        }
+    }
+}
+
 /** A híd: set_live_cap_mode / set_live_cap_app, state.quality.liveCap, a futó modulmódok, szórás a döntés változásakor. */
 static void testBridgeLiveCap() {
     std::printf("[24e] Híd: set_live_cap_mode / set_live_cap_app, state.quality.liveCap és a futó módok\n");
@@ -4394,6 +4645,7 @@ int main() {
     testBridgeApplyMeasurementSplit();
     testBridgeSetMonoModes();
     testBridgeQualityTier();
+    testBridgeLoadAdvisor();
     testLiveSourceDecision();
     testBridgeLiveCap();
     testBridgeAutoProfile();

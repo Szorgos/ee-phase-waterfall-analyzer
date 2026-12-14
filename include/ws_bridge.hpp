@@ -61,6 +61,8 @@
 #include "auto_profile.hpp"
 #include <fstream>
 
+#include "load_advisor_result.hpp"   // LoadAdvisorResult
+
 namespace ee_analyzer {
 
 struct BridgeCallbacks {
@@ -200,6 +202,19 @@ struct BridgeCallbacks {
      */
     std::function<std::string()> audioOptionsJson;
     std::function<void(const json::Value& opts)> setAudioOptions;
+    /**
+     * Terhelés-tanácsadó, beavatkozás (a `load_advisor_apply` / `_undo` / `_snooze` és a `live_upsample_retry`
+     * üzenetek; ahol a platform tudja: Linux). command: "apply" | "undo" | "snooze" | "live_retry" (a védőháló
+     * tiltásának feloldása); id és to: az `apply` lépése (a `to` szám, a `tier` lépésnél szöveg; nullptr, ha az
+     * üzenetben nincs). A motor maga írja be a beállítást és nyitja újra a szóló számot; a híd csak szétküldi az
+     * eredményt. Ha nincs megadva, a híd `not_offered` hibát válaszol.
+     */
+    std::function<LoadAdvisorResult(const std::string& command, const std::string& id, const json::Value* to)> loadAdvisorCommand;
+    /**
+     * A tanácsadó utólagos eseménye (a híd szála kérdezi, 500 ms-onként): Code::Failed, ha egy elfogadott lépést a
+     * futó adatfolyam nem vett át, és a motor a beállítást már visszaírta; különben Code::Ok (nincs teendő).
+     */
+    std::function<LoadAdvisorResult()> loadAdvisorPoll;
     /**
      * Hangminőség (live_quality.hpp): fut-e a platformon az élő út késési korlátja (ParamData::liveCapMs; Linux,
      * macOS), és alacsony teljesítményű gép-e (Raspberry Pi). Kikapcsolva a state.quality "notImplemented" listájában
@@ -739,7 +754,14 @@ public:
 private:
     using clock = std::chrono::steady_clock;
 
+    /** Kliensenként egyedi sorszám (a mutató újra kiosztható, a sorszám nem). */
+    static uint64_t nextClientSerial() {
+        static std::atomic<uint64_t> n{0};
+        return ++n;
+    }
+
     struct Client {
+        uint64_t serial = nextClientSerial();   // utólagos válasz címzéséhez (pl. sikertelen könnyítés)
         net::socket_t sock = net::kInvalidSocket;
         bool remote = false;            // a helyi hálózatról, párosított eszköz tokenjével
         std::string deviceId, deviceName;
@@ -988,6 +1010,7 @@ private:
                             if (!clients_.empty()) broadcast(buildStateMessage("sync"));
                         }
                     }
+                    pollLoadAdvisor();
                     const std::string status = buildStatusMessage();
                     for (auto& c : clients_)
                         if (!c->claimPending) queueText(*c, status, true);
@@ -2597,9 +2620,7 @@ private:
                 slot.upsampleEngine = engine;
                 slot.upsamplePreset = upPreset;
             }
-            liveq::applyTier(p, tier);
-            engine = liveq::preset(tier).upsampleEngine;
-            upPreset = liveq::preset(tier).upsamplePreset;
+            liveq::applyTierWithUpsample(p, engine, upPreset, tier);
         } else {
             QualityUndo u;
             {
@@ -2637,6 +2658,84 @@ private:
         }
         sendText(buildEqResponseMessage(p));
         sendText(buildStateMessage("sync", false, zone));
+    }
+
+    // ------------------------------------------------------------ terhelés-tanácsadó, beavatkozás (terv 5.2)
+
+    static const char* loadAdvisorReason(LoadAdvisorResult::Code c) {
+        switch (c) {
+        case LoadAdvisorResult::Code::Busy: return "busy";
+        case LoadAdvisorResult::Code::Failed: return "failed";
+        default: return "not_offered";
+        }
+    }
+
+    static std::string loadAdvisorError(LoadAdvisorResult::Code c) {
+        return std::string("{\"type\":\"error\",\"error\":\"load_advisor\",\"reason\":\"") + loadAdvisorReason(c) + "\"}";
+    }
+
+    /**
+     * load_advisor_apply {id, to?} / load_advisor_undo / load_advisor_snooze / live_upsample_retry. Távoli kliensnél
+     * admin-jog kell (a set_audio_opts szabálya). A lépést a motor bírálja el és írja be
+     * (BridgeCallbacks::loadAdvisorCommand); a híd az eredményt küldi szét:
+     *   - siker: a küldő `audio_opts`-ot kap (új választípus nincs); ha a hangopciók változtak, a többi kliens is,
+     *     különben a felületük következő beállításküldése a régi értéket írná vissza. Fokozatlépésnél a küldő
+     *     eq_response-t és state-et (sync) is kap, a többiek a markSync szerint.
+     *   - hiba: {"type":"error","error":"load_advisor","reason":"not_offered|busy|failed"}.
+     * A tanácsadó `tier` lépése a qualityUndo_ helyet nem írja: a két visszaállítás külön marad (terv 4.2 / 6.).
+     */
+    void handleLoadAdvisor(const std::string& type, const json::Value& msg, bool remote) {
+        if (remote && !curIsAdmin()) {
+            sendText("{\"type\":\"error\",\"error\":\"remote\"}");
+            return;
+        }
+        if (!cb_.loadAdvisorCommand || !cb_.audioOptionsJson) {   // a platform nem tudja
+            sendText(loadAdvisorError(LoadAdvisorResult::Code::NotOffered));
+            return;
+        }
+        const bool apply = type == "load_advisor_apply";
+        const json::Value* id = msg.get("id");
+        const std::string step = (apply && id && id->type == json::Value::Type::String) ? id->str : std::string();
+        const std::string command = type == "live_upsample_retry" ? std::string("live_retry")
+                                                                  : type.substr(std::strlen("load_advisor_"));
+        const LoadAdvisorResult r = cb_.loadAdvisorCommand(command, step, apply ? msg.get("to") : nullptr);
+        if (r.code != LoadAdvisorResult::Code::Ok) {
+            sendText(loadAdvisorError(r.code));
+            return;
+        }
+        // Az alkalmazás eredménye később dől el (a futó adatfolyam visszajelzése): a kérőt megjegyezzük a hibához
+        if (apply && cur_) loadAdvisorRequester_ = cur_->serial;
+        const std::string reply = "{\"type\":\"audio_opts\"," + cb_.audioOptionsJson().substr(1);
+        sendText(reply);
+        if (r.optsChanged) broadcast(reply, cur_);
+        if (r.paramsChanged) {
+            markSync();
+            const int zone = editZone();
+            if (zone == 0 && cb_.getParams) sendText(buildEqResponseMessage(cb_.getParams()));
+            sendText(buildStateMessage("sync", false, zone));
+        } else if (r.optsChanged) {
+            markSync();   // a többi kliens state.quality-je is a mostani beállítást mutassa
+        }
+    }
+
+    /**
+     * A tanácsadó utólagos eseménye (csak a híd szála hívja): ha egy elfogadott lépést a futó adatfolyam nem vett
+     * át, a motor a beállítást már visszaírta. A kérő (ha még kapcsolódik) hibát kap, és mindenki a visszaírt
+     * beállítást.
+     */
+    void pollLoadAdvisor() {
+        if (!cb_.loadAdvisorPoll) return;
+        const LoadAdvisorResult r = cb_.loadAdvisorPoll();
+        if (r.code != LoadAdvisorResult::Code::Failed) return;
+        const uint64_t who = loadAdvisorRequester_;
+        loadAdvisorRequester_ = 0;
+        const std::string err = loadAdvisorError(LoadAdvisorResult::Code::Failed);
+        for (auto& c : clients_) {
+            if (who != 0 && c->serial == who && !c->claimPending) queueText(*c, err);
+        }
+        if (clients_.empty()) return;
+        if (r.optsChanged && cb_.audioOptionsJson) broadcast("{\"type\":\"audio_opts\"," + cb_.audioOptionsJson().substr(1));
+        if (r.optsChanged || r.paramsChanged) broadcast(buildStateMessage("sync"));
     }
 
     /** IR-profil megnyitása: a tárban lévő IR lesz a konvolveré. @return false, ha nincs ilyen (vagy hibás). */
@@ -2969,6 +3068,11 @@ private:
             // A többi nyitott felület (gép, telefon) is az új beállítást lássa: különben a régit mutatja, és a következő
             // ottani módosítás a teljes, elavult állapotot küldené vissza (felülírva ezt a változtatást)
             if (type == "set_audio_opts") broadcast(reply, cur_);
+            return;
+        }
+        if (type == "load_advisor_apply" || type == "load_advisor_undo" || type == "load_advisor_snooze" ||
+            type == "live_upsample_retry") {
+            handleLoadAdvisor(type, msg, remote);
             return;
         }
         if (type == "error_report_preview" || type == "error_report_send" || type == "error_report_save" ||
@@ -4033,6 +4137,7 @@ private:
     bool syncPending_ = false, syncPresets_ = false;
     const Client* syncSource_ = nullptr;
     std::string lastLiveCapSig_;        // az élő korlát utoljára látott döntése (M1b; csak a híd szála)
+    uint64_t loadAdvisorRequester_ = 0; // a legutóbbi load_advisor_apply küldőjének sorszáma (0: nincs; csak a híd szála)
     std::string activeIrId_;            // a betöltött IR tárbeli azonosítója (üres: nem IR-profilból jött)
     std::array<std::string, multiout::kMaxOutputs> activeIrIds_{};   // a 2–4. kimenet IR-profiljai
     clock::time_point lastChange_{};

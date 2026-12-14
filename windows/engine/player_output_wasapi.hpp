@@ -165,6 +165,11 @@ public:
      * A jelút adatai a felületnek (a "path" objektum mezői, vessző nélkül kezdve): a kért és a tényleges mód, a
      * visszalépés oka, a kimenet formátuma, a puffer, a terhelés. dspMs: a DSP késleltetése (az összesbe számít).
      */
+    /** T3 (1w): elkésett kizárólagos PCM-periódusok, halmozottan (a megnyitás nem nullázza; figyelő szál olvassa). */
+    uint64_t lateAudioPeriods() const noexcept override { return lateAudioPeriods_.load(); }
+    /** A kimeneti szál CPU-ideje a kizárólagos PCM-periódusok kitöltésére (szakasz-mód; figyelő szál olvassa). */
+    load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept override { return rtCpuMeter_.snapshot(); }
+
     std::string statusJson(double dspMs) const {
         std::lock_guard<std::mutex> lk(infoMutex_);
         const uint32_t rate = rate_ ? rate_ : 48000;
@@ -644,8 +649,13 @@ private:
         return true;
     }
 
-    /** A terhelés: a kitöltés ideje a puffer idejéhez képest. */
-    void noteLoad(std::chrono::steady_clock::time_point t0, UINT32 frames) {
+    /**
+     * A terhelés: a kitöltés ideje a puffer idejéhez képest. ownChain: a periódus a motor DSP-láncán ment át
+     * (kizárólagos PCM); csak ilyenkor számol a túlterhelés-figyelőnek (T3 és a hangszál CPU-ideje, 1w). Megosztott
+     * módban a lánc az Equalizer APO-ban fut, ott a szál csak másol; DoP-ban nincs lánc (terv 2.5, NINCS LEFEDVE).
+     * cpu0: a szál CPU-órája a kitöltés elején (rtCpuMeter_.beginSpan()). Csak relaxed atomi művelet és órahívás.
+     */
+    void noteLoad(std::chrono::steady_clock::time_point t0, UINT32 frames, bool ownChain = false, uint64_t cpu0 = 0) {
         if (frames == 0 || rate_ == 0) return;
         const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         const float load = static_cast<float>(dt * rate_ / frames);
@@ -653,6 +663,10 @@ private:
         loadAvg_.store(avg + 0.05f * (load - avg), std::memory_order_relaxed);
         if (load > loadPeak_.load(std::memory_order_relaxed)) loadPeak_.store(load, std::memory_order_relaxed);
         if (load > 1.0f) overruns_.fetch_add(1, std::memory_order_relaxed);
+        if (ownChain) {
+            if (load > 1.0f) lateAudioPeriods_.add(1);
+            rtCpuMeter_.endSpanFrames(cpu0, frames, rate_);
+        }
     }
 
     /**
@@ -664,6 +678,8 @@ private:
         std::lock_guard<std::mutex> lk(renderMutex_);
         if (flushReq_) return true;                 // előbb a puffer eldobása (a szál következő köre)
         const auto t0 = std::chrono::steady_clock::now();
+        const bool ownChain = s.exclusive && !s.dop;   // a motor DSP-lánca ezen a szálon fut (1w: T3 és CPU-idő)
+        const uint64_t cpu0 = ownChain ? rtCpuMeter_.beginSpan() : 0u;
         UINT32 padding = 0;
         if (FAILED(s.client->GetCurrentPadding(&padding))) return false;
         if (padding > s.bufferFrames) padding = s.bufferFrames;
@@ -700,7 +716,7 @@ private:
         }
         if (FAILED(s.render->ReleaseBuffer(n, 0))) return false;
         written_ += n;
-        noteLoad(t0, n);
+        noteLoad(t0, n, ownChain, cpu0);
         return true;
     }
 
@@ -834,6 +850,9 @@ private:
     UINT32 infoBuffer_ = 0;
     mutable std::atomic<float> loadAvg_{0.0f}, loadPeak_{0.0f};
     std::atomic<uint32_t> overruns_{0};
+    // Túlterhelés-figyelő (1w): írja a kimeneti szál (fill, a render zárja alatt), olvassa a figyelő szál
+    load::AtomicCounter lateAudioPeriods_;     // T3, halmozott: sem a megnyitás, sem az olvasás nem nullázza
+    load::PlatformThreadCpuMeter rtCpuMeter_;  // a kitöltés CPU-ideje és hangideje (szakasz-mód)
 };
 
 } // namespace ee_analyzer::player

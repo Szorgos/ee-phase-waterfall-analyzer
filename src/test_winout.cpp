@@ -90,6 +90,11 @@ struct FakeWasapi : PlayerOutput {
     uint64_t consumedFrames() const override { return 7; }
     std::vector<uint32_t> supportedRates() const override { return { 44100, 48000 }; }
     uint32_t actualRate() const override { return open_ ? rate : 0; }
+    // 1w: a WASAPI-ág halmozott T3-ja és CPU-ideje (a váltó ezeket az ASIO-ágéval összeadja)
+    uint64_t late = 0;
+    load::ThreadCpuSnapshot cpu{};
+    uint64_t lateAudioPeriods() const noexcept override { return late; }
+    load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept override { return cpu; }
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1170,6 +1175,71 @@ int main() {
             const auto d = win::effectiveOutputDevice(devs, "", L"{cable-id}");
             CHECK(d.key.empty(), "[21] csak virtuális kábel → üres kulcs");
         }
+    }
+
+    std::printf("\n[22] Túlterhelés-figyelő (1w-1): az ASIO-ág halmozott T3-ja és CPU-ideje a valódi váltón\n");
+    {
+        // A szál-CPU-óra csak kalibráció után mér (a motor a main()-ben kalibrál; a plugin soha).
+        const bool clockOk = load::calibrateThreadCpuClock();
+        CHECK(clockOk && load::PlatformThreadCpuClock::active(), "a szál-CPU-óra kalibrálva, aktív");
+
+        // A lassú DSP periódusonként 15 ms-ig pörög (faliórán); 256 keret 44,1 kHz-en 5,8 ms, így minden periódus késik.
+        struct SlowDsp : ExclusiveDsp {
+            int processed = 0;
+            void prepare(uint32_t, uint32_t, int) override {}
+            void process(float* s, size_t n) override {
+                const auto t0 = std::chrono::steady_clock::now();
+                volatile float acc = 0.0f;
+                while (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(15))
+                    for (int i = 0; i < 1000; ++i) acc = acc + 1e-7f;
+                for (size_t i = 0; i < n * 2; ++i) s[i] *= 0.5f;
+                ++processed;
+            }
+        };
+        auto st = std::make_shared<DrvState>();
+        auto out = makeOut(st);
+        out->wasapi().late = 5;
+        out->wasapi().cpu = load::ThreadCpuSnapshot{ 1000, 2000 };
+        SlowDsp dsp;
+        out->setExclusiveDsp(&dsp);
+        out->setAsio(true, "");
+        std::string err;
+        const bool ok = out->open(44100, [](float* s, size_t n) { std::fill(s, s + n * 2, 0.1f); }, &err);
+        out->setActive(true);
+        waitFor([&] { return st->haveCb; });
+        CHECK(ok && out->asioActive() && out->lateAudioPeriods() == 5,
+              "ASIO-n szól; a T3 kezdetben csak a WASAPI-ág értéke (%llu, várt 5)",
+              static_cast<unsigned long long>(out->lateAudioPeriods()));
+        const auto c0 = out->dspCpuSnapshot();
+        for (int i = 0; i < 3; ++i) st->cb.bufferSwitch(i & 1, ASIOTrue);
+        const auto c1 = out->dspCpuSnapshot();
+        CHECK(dsp.processed == 3 && out->lateAudioPeriods() == 5 + 3,
+              "3 lassú periódus → a T3 3-mal nőtt (%llu, várt 8; a WASAPI-ágé hozzáadva)",
+              static_cast<unsigned long long>(out->lateAudioPeriods()));
+        const uint64_t audioNs = load::counterDelta(c0.audioTimeNs, c1.audioTimeNs);
+        const uint64_t cpuNs = load::counterDelta(c0.cpuTimeNs, c1.cpuTimeNs);
+        CHECK(audioNs == 3 * load::framesToNs(256, 44100),
+              "a CPU-mérő hangideje pontosan 3 × 256 keret (%llu ns)", static_cast<unsigned long long>(audioNs));
+        // A pörgés 3 × 15 ms faliórán; terhelés mellett a szál ennél kevesebb CPU-időt kaphat, ezért laza alsó határ.
+        // Felső határ: a CPU-idő nem lehet több a teljes faliórás időnél (rossz kalibráció itt bukna).
+        CHECK(cpuNs >= 3 * 5'000'000ULL && cpuNs <= 3 * 15'000'000ULL * 3,
+              "a CPU-idő a lassú DSP pörgését méri (%.1f ms; várt kb. 45 ms, terhelés mellett kevesebb)", cpuNs / 1e6);
+        CHECK(c0.cpuTimeNs == 1000 && c0.audioTimeNs == 2000,
+              "a váltó a WASAPI-ág CPU-mérőjét is hozzáadja (az ASIO-ágé kezdetben 0)");
+
+        // Újranyitás (pl. számváltás vagy ASIO-reset): a halmozott értékek nem nullázódnak.
+        out->close();
+        CHECK(out->lateAudioPeriods() == 8 && out->dspCpuSnapshot().audioTimeNs == c1.audioTimeNs,
+              "zárás után a halmozott T3 és hangidő megmarad");
+        out->open(44100, [](float* s, size_t n) { std::fill(s, s + n * 2, 0.1f); }, &err);
+        out->setActive(true);
+        waitFor([&] { return st->haveCb; });
+        st->cb.bufferSwitch(0, ASIOTrue);
+        CHECK(out->asioActive() && out->lateAudioPeriods() == 9 &&
+                  out->dspCpuSnapshot().audioTimeNs == c1.audioTimeNs + load::framesToNs(256, 44100),
+              "újranyitás után a számlálók tovább nőnek (T3 = %llu, várt 9)",
+              static_cast<unsigned long long>(out->lateAudioPeriods()));
+        out->close();
     }
 
     std::printf("\n%s (%d hiba, %d rendben)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail, g_ok);

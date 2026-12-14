@@ -64,6 +64,7 @@
 #include "pw_reconnect_policy.hpp"
 #include "pw_silence_watchdog.hpp"
 #include "tap_ring.hpp"
+#include "thread_cpu_clock.hpp"
 
 namespace ee_analyzer {
 
@@ -292,6 +293,25 @@ public:
         if (loop && liveUpsEvent_) pw_loop_signal_event(pw_main_loop_get_loop(loop), liveUpsEvent_);
     }
 
+    /**
+     * A végső védőháló kapcsolta-e ki a rendszerhang felmintavételezését (súlyos, tartós akadozás), és a tiltás még
+     * él (`liveUpsample.safetyOff`). Bármely szálról olvasható.
+     */
+    bool liveUpsampleSafetyOff() const { return liveUpsSafetyOff_.load(std::memory_order_acquire); }
+
+    /**
+     * „Újrapróbálás” (live_upsample_retry): a védőháló tiltásának feloldása a futó forrásmunkameneten belül (bármely
+     * szálról). A feloldás a fő hurok szálán történik; a híd a következő eseménynél újraindul. A ráta-eltérés és a
+     * DAC-korlát miatti tiltást nem oldja fel.
+     */
+    void retryLiveUpsampleAfterSafetyOff() {
+        {
+            std::lock_guard<std::mutex> lk(liveUpsMu_);
+            liveUpsRetryWanted_ = true;
+        }
+        if (loop && liveUpsEvent_) pw_loop_signal_event(pw_main_loop_get_loop(loop), liveUpsEvent_);
+    }
+
     /** A capture és playback streamek tényleges, PipeWire által kitárgyalt mintavételei (diagnosztika). */
     uint32_t captureRate() const { return captureRate_.load(std::memory_order_relaxed); }
     uint32_t playbackRate() const { return playbackRate_.load(std::memory_order_relaxed); }
@@ -402,6 +422,17 @@ public:
     float takeDspPeak() { return loadPeak_.exchange(0.0f, std::memory_order_relaxed); }
     /** Hányszor tartott a feldolgozás tovább, mint egy quantum ideje (akadásveszély) az indítás óta. */
     uint32_t overruns() const { return overruns_.load(std::memory_order_relaxed); }
+    /** T3: elkésett hangperiódusok halmozott 64 bites számlálója (soha nem nullázódik; figyelő szál olvassa). */
+    uint64_t lateAudioPeriods() const noexcept { return lateAudioPeriods_.load(); }
+    /** A hangszál (DSP-lánc) halmozott CPU- és hangideje (figyelő szál olvassa, nem nulláz). */
+    load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept { return rtCpuMeter_.snapshot(); }
+    /** A rendszerhang-felmintavételező híd halmozott T2 számlálói (figyelő szál olvassa). */
+    load::BridgeCountersSnapshot liveBridgeLoadCounters() const noexcept { return liveBridge_.loadCountersSnapshot(); }
+    /** A rendszerhang-felmintavételező híd fő- és segédszálának CPU-pillanatképe (K8; figyelő szál olvassa). */
+    load::ThreadPairCpuSnapshot liveBridgeCpuSnapshot() const noexcept { return liveBridge_.bridgePairCpuSnapshot(); }
+    /** A híd tényleges számítási szálszáma (1 vagy 2) és pontossága (bit); csak aktív hídnál van értelmük. */
+    int liveBridgeThreadsInUse() const noexcept { return liveBridge_.threadsInUse(); }
+    int liveBridgePrecisionInUse() const noexcept { return liveBridge_.precisionInUse(); }
     /** Fut-e az ébren tartó hangfolyam. */
     bool keepAwakeActive() const { return keepAliveStreaming_.load(); }
     /** Van-e egynél több aqulify_sink csomópont a PipeWire-gráfban (pl. régi, zár nélküli motor is fut). */
@@ -409,6 +440,24 @@ public:
 
     /** A k-adik kimenet (1–3) saját lánca, pl. impulzusválasz egy zónának (submitIr szálbiztos). */
     AetherChain& zoneChain(int k) { return multi_.chain(k); }
+
+    /**
+     * T4 (U1): a további kimenetek (2–4.) saját láncainak halmozott FIR- és konvolver-leállásai összesen (figyelő szál
+     * olvassa, nem nulláz). Az 1. kimenet a `chain` tag (külső fő lánc), az nincs benne. A zónák CPU-hányada nincs
+     * lefedve (fő terv 2.5).
+     */
+    uint64_t zoneHelperStops() const noexcept {
+        uint64_t sum = 0;
+        for (int k = 1; k < multiout::kMaxOutputs; ++k) sum += multi_.chain(k).helperStops();
+        return sum;
+    }
+    /** T4 reteszelt állapot (U1): a további kimenetek bármelyik lánca IIR-tartalékon fut, vagy leállt a konvolvere. */
+    bool zoneHelperFallbackActive() const noexcept {
+        for (int k = 1; k < multiout::kMaxOutputs; ++k) {
+            if (multi_.chain(k).helperFallbackActive()) return true;
+        }
+        return false;
+    }
 
     /** A további kimenetek állapota JSON-ként (a felületnek): céleszköz, szól-e, alulcsordulások. */
     std::string multiStatusJson() {
@@ -719,6 +768,11 @@ private:
     std::atomic<uint32_t> lastQuantum_{0};
     std::atomic<float> loadAvg_{0.0f}, loadPeak_{0.0f};
     std::atomic<uint32_t> overruns_{0};
+    // T3 és hangszál CPU-mérő (valós idejű szál írja relaxed/egy-olvasásos módban; figyelő szál olvassa, nem nulláz)
+    load::AtomicCounter lateAudioPeriods_;
+    load::PlatformThreadCpuMeter rtCpuMeter_;
+    pthread_t rtCpuThread_{};                         // kizárólag a hangszál írja/olvassa (szálváltás felismeréséhez)
+    bool rtCpuThreadSet_ = false;                     // kizárólag a hangszál írja/olvassa
     std::string group_, sinkName_, description_;
     bool playbackCreatedOnce_ = false;                // csak a fő hurok szála
     struct pw_node* ownSinkProxy_ = nullptr;          // saját aqulify_sink pw_node proxy (SPA_NODE_COMMAND_Suspend küldéséhez)
@@ -773,6 +827,7 @@ private:
     std::atomic<uint32_t> captureRate_{48000};        // a capture stream aktuális mintavétele (SPA_PARAM_Format)
     std::atomic<uint32_t> playbackRate_{0};           // a playback stream aktuális mintavétele (SPA_PARAM_Format)
     std::atomic<uint32_t> captureDriverClockRate_{0}; // a capture stream (Dummy-Driver) pw_stream_get_time_n órajele
+    std::atomic<int64_t> liveLastInputMs_{0};         // szétválasztott módban az utolsó, a hídba tolt bemenet ideje (#118)
     std::atomic<uint32_t> driverClockRate_{0};        // a playback stream pw_stream_get_time_n órajele
     std::atomic<uint32_t> targetSinkRate_{0};         // a fizikai célszköz (pw_node) valódi SPA_PARAM_Format mintavétele
     std::atomic<pthread_t> playbackRtThread_{};       // a lejátszó stream feldolgozó szála (csak a naplózáshoz)
@@ -788,6 +843,8 @@ private:
     std::mutex liveUpsMu_;
     LiveUpsRequest liveUpsWanted_;                    // liveUpsMu_ alatt
     bool liveUpsGuardResetWanted_ = false;            // liveUpsMu_ alatt
+    bool liveUpsRetryWanted_ = false;                 // liveUpsMu_ alatt (live_upsample_retry)
+    std::atomic<bool> liveUpsSafetyOff_{false};       // írja: fő hurok szála (az őrző állapotából); olvassa: bármely szál
     LiveUpsRequest liveUpsApplied_;                   // csak a fő hurok szála
     std::string liveUpsAppliedTarget_;                // a szétválasztott playback stream aktuális fizikai célja (fő hurok)
     uint32_t appliedCaptureForceRate_ = 0;            // a capture streamen beállított node.force-rate (csak a fő hurok szála)
@@ -1266,8 +1323,14 @@ private:
     }
 
     void setLiveUpsGuardReason(const std::string& reason) {
+        syncLiveUpsSafetyOff();
         std::lock_guard<std::mutex> lk(liveUpsGuardMu_);
         liveUpsGuardReason_ = reason;
+    }
+
+    /** A fő hurok szálán: a védőháló jelzőjének frissítése az őrző tiltásából (minden tiltás-változás után). */
+    void syncLiveUpsSafetyOff() {
+        liveUpsSafetyOff_.store(liveUpsGuard_.safetyOff(), std::memory_order_release);
     }
 
     void updateLiveBridgeRateGate() {
@@ -1364,7 +1427,12 @@ private:
         }
         const uint32_t tSinkR = targetSinkRate_.load(std::memory_order_relaxed);
         const uint32_t effectiveDacClock = tSinkR > 0 ? tSinkR : driverClockRate_.load(std::memory_order_relaxed);
-        const auto bst = liveBridge_.status();
+        // Bemeneti szünet (#118): a forrás szünetel, nem jön bemenet. Ha a szünet előtti utolsó hang már elszólt (a kimeneti
+        // gyűrű üres), a hidat újra előtöltésre állítjuk: addig csendet ad alulcsordulás-számlálás nélkül, és a
+        // folytatáskor a teljes célpufferrel indul (nem üres gyűrűvel). Üres gyűrűnél, mert különben a benne maradt régi
+        // hangra rakódna az új előtöltés, és a késleltetés tartósan megnőne. Az őrző a kiürülést nem számolja akadásnak.
+        const bool inputIdle = liveUpsGuard_.inputIdle(monoMs(), liveLastInputMs_.load(std::memory_order_relaxed));
+        if (inputIdle && liveBridge_.outAvailableFrames() == 0) liveBridge_.reprime();
         const auto verdict = liveUpsGuard_.evaluate(
             monoMs(),
             captureRate_.load(std::memory_order_relaxed),
@@ -1373,7 +1441,8 @@ private:
             playbackStreaming.load(std::memory_order_acquire),
             dummyDriverAvailable_,
             captureDriverClockRate_.load(std::memory_order_relaxed),
-            bst.underruns + bst.overruns);
+            liveBridge_.loadCountersSnapshot(),   // végső védőháló: a T2 tünet számlálói (terv 4.5)
+            inputIdle);
         if (verdict == pw_live_ups::GuardVerdict::FallbackMissingDummyDriver) {
             fallbackLiveUpsToDirect(pw_live_ups::FallbackKey{},
                                     pw_live_ups::verdictReasonCode(verdict),
@@ -1420,15 +1489,23 @@ private:
         auto* self = static_cast<AetherSinkNode*>(data);
         LiveUpsRequest want;
         bool resetGuard = false;
+        bool retry = false;
         {
             std::lock_guard<std::mutex> lk(self->liveUpsMu_);
             want = self->liveUpsWanted_;
             resetGuard = self->liveUpsGuardResetWanted_;
             self->liveUpsGuardResetWanted_ = false;
+            retry = self->liveUpsRetryWanted_;
+            self->liveUpsRetryWanted_ = false;
         }
         if (resetGuard) {
             self->liveUpsGuard_.clearBlocked();
             self->setLiveUpsGuardReason("");
+        }
+        // „Újrapróbálás”: csak a védőháló tiltását oldja fel; ha a kérés él, a híd lejjebb újraépül.
+        if (retry && self->liveUpsGuard_.retryAfterSafetyOff()) {
+            self->setLiveUpsGuardReason("");
+            std::cout << "[Felmintavételezés] Saját motor (rendszerhang): újrapróbálás a védőháló után.\n";
         }
 
         const std::string target = self->resolvePhysicalTargetForLiveUps();
@@ -1438,6 +1515,7 @@ private:
         if (want.enable) {
             self->liveUpsGuard_.onRateModeChanged(static_cast<int>(want.opts.rateMode));
         }
+        self->syncLiveUpsSafetyOff();   // a kimenet- vagy módváltás a tiltást (és a jelzőt) is törölheti
 
         if (want.enable) {
             // Visszacsatolás-védelem: érvényes külső fizikai kimenet nélkül nem lépünk szétválasztott módba
@@ -1487,6 +1565,8 @@ private:
                 return;
             }
         } else {
+            // A forrás munkamenete véget ért: a tartós akadás miatti tiltás a következő forrásnál újrapróbálható (#118)
+            if (self->liveUpsGuard_.onSourceSessionEnded()) self->setLiveUpsGuardReason("");
             if (!self->liveUpsApplied_.enable) {
                 if (self->liveUpsGuard_.lastReason() == "no_output_device" ||
                     (!self->dummyDriverAvailable_ && self->liveUpsGuard_.lastReason() == "rate_mismatch")) {
@@ -2254,7 +2334,20 @@ private:
         const float avg = loadAvg_.load(std::memory_order_relaxed);
         loadAvg_.store(avg + 0.05f * (load - avg), std::memory_order_relaxed);
         if (load > loadPeak_.load(std::memory_order_relaxed)) loadPeak_.store(load, std::memory_order_relaxed);
-        if (load > 1.0f) overruns_.fetch_add(1, std::memory_order_relaxed);
+        if (load > 1.0f) {
+            overruns_.fetch_add(1, std::memory_order_relaxed);
+            lateAudioPeriods_.add(1);
+        }
+        // Hangszál CPU-idő: egyetlen clock_gettime(CLOCK_THREAD_CPUTIME_ID) hívás a visszahívás végén (J1).
+        // Ha a PipeWire új adatszálat indított, prime() új alapértéket vesz a halmozott számlálók megőrzésével.
+        const pthread_t curThread = pthread_self();
+        if (!rtCpuThreadSet_ || !pthread_equal(curThread, rtCpuThread_)) {
+            rtCpuThread_ = curThread;
+            rtCpuThreadSet_ = true;
+            rtCpuMeter_.prime();
+        } else {
+            rtCpuMeter_.markStepFrames(n, sr);
+        }
     }
 
     bool fail(const char* what) {
@@ -2378,6 +2471,8 @@ private:
                     const float* sL = SPA_PTROFF(d0->data, off0, float);
                     const float* sR = SPA_PTROFF(d1->data, off1, float);
                     self->noteInput(sL, sR, total);
+                    // Bemenet érkezett (a néma is bemenet): a fő hurok ebből ismeri fel a forrás szünetét (#118)
+                    self->liveLastInputMs_.store(monoMs(), std::memory_order_relaxed);
                     uint32_t done = 0;
                     while (done < total) {
                         const uint32_t chunk = std::min<uint32_t>(total - done, kScratch);

@@ -2,6 +2,10 @@
 //
 //  Copyright (C) 2006-2018 Fons Adriaensen <fons@linuxaudio.org>
 //
+//  Modified 2026-12-13 for Aqulify: optional worker-cycle callbacks
+//  (Convproc::set_worker_callbacks) around process() in Convlevel::main().
+//  The callbacks are supplied by the host; zita itself reads no clock.
+//
 //  This program is free software; you can redistribute it and/or modify
 //  it under the terms of the GNU General Public License as published by
 //  the Free Software Foundation; either version 3 of the License, or
@@ -69,6 +73,9 @@ Convproc::Convproc (void)
 	, _maxpart (0)
 	, _nlevels (0)
 	, _latecnt (0)
+	, _cb_begin (0)
+	, _cb_end (0)
+	, _cb_ctx (0)
 {
 	memset (_inpbuff, 0, MAXINP * sizeof (float*));
 	memset (_outbuff, 0, MAXOUT * sizeof (float*));
@@ -85,6 +92,24 @@ void
 Convproc::set_options (uint32_t options)
 {
 	_options = options;
+}
+
+void
+Convproc::set_worker_callbacks (WorkerBeginCb begin_cb, WorkerEndCb end_cb, void* ctx)
+{
+	/* Only before start_process(): in ST_PROC and ST_WAIT the level threads
+	 * may still read the callbacks, so the call is ignored there. */
+	if (_state != ST_IDLE && _state != ST_STOP) {
+		return;
+	}
+	_cb_begin = begin_cb;
+	_cb_end   = end_cb;
+	_cb_ctx   = ctx;
+	for (uint32_t k = 0; k < _nlevels; k++) {
+		if (_convlev[k]) {
+			_convlev[k]->set_worker_callbacks (k, _cb_begin, _cb_end, _cb_ctx);
+		}
+	}
 }
 
 int
@@ -157,6 +182,7 @@ Convproc::configure (uint32_t ninp,
 				}
 			}
 			_convlev[pind] = new Convlevel ();
+			_convlev[pind]->set_worker_callbacks (pind, _cb_begin, _cb_end, _cb_ctx);
 			_convlev[pind]->configure (prio, offs, npar, size, _options);
 			offs += size * npar;
 			if (offs < maxsize) {
@@ -487,6 +513,10 @@ Convlevel::Convlevel (void)
 	, _time_data (0)
 	, _prep_data (0)
 	, _freq_data (0)
+	, _level (0)
+	, _cb_begin (0)
+	, _cb_end (0)
+	, _cb_ctx (0)
 {
 }
 
@@ -749,7 +779,11 @@ Convlevel::main (void)
 #endif
 			return;
 		}
+		uint64_t tok = _cb_begin ? _cb_begin (_cb_ctx, _level) : 0;
 		process ();
+		if (_cb_end) {
+			_cb_end (_cb_ctx, _level, tok);
+		}
 		_done.post ();
 	}
 }

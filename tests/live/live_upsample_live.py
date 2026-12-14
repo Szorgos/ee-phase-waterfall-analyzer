@@ -9,8 +9,9 @@ Ellenőrzi (valódi PipeWire-gráfon, a null DAC-nak nincs /proc/asound adata, �
   (b) a szabály kikapcsolásakor a kényszer megszűnik (clock.force-rate 0, active false);
   (c) fix mintavételnél nincs kényszer (reason "rate_mode");
   (d) a külső hangfolyam vége után (3 s türelem) a kényszer megszűnik (reason "no_source").
+  K14j (#118): a forrás szünetel és folytatja (aq_pause_player): nincs tartós akadás miatti visszalépés és tiltás.
 """
-import os, struct, subprocess, sys, time
+import os, signal, struct, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -99,6 +100,116 @@ def record_tones(target_sink, rec_sr, duration=1.5):
         "db2000": ul.goertzel_db(left, rec_sr, 2000.0),
         "dbImg": ul.goertzel_db(left, rec_sr, 47000.0) if rec_sr >= 96000 else None,
     }
+
+
+def pause_player_path():
+    """Az aq_pause_player a motorral azonos build-mappában van (a motor PID-jéből: /proc/<pid>/exe)."""
+    pid = os.environ.get("AQ_ENGINE_PID", "")
+    try:
+        exe = os.readlink(f"/proc/{pid}/exe")
+    except OSError:
+        return None
+    p = os.path.join(os.path.dirname(exe), "aq_pause_player")
+    return p if os.access(p, os.X_OK) else None
+
+
+def engine_log_since(pos):
+    path = os.path.join(os.environ.get("AQ_WORK", "/tmp"), "engine.log")
+    if not os.path.exists(path):
+        return ""
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        f.seek(pos)
+        return f.read()
+
+
+def engine_log_size():
+    path = os.path.join(os.environ.get("AQ_WORK", "/tmp"), "engine.log")
+    return os.path.getsize(path) if os.path.exists(path) else 0
+
+
+def sample_latency(seconds, drifts=None):
+    """A híd késleltetésének (latencyMs) mintái 0,25 s-onként; a drift (ppm) mintái a drifts listába."""
+    out = []
+    end = time.time() + seconds
+    while time.time() < end:
+        x = live()
+        out.append(float(x.get("latencyMs", 0.0)))
+        if drifts is not None:
+            drifts.append(float(x.get("driftPpm", 0.0)))
+        time.sleep(0.25)
+    return out or [0.0]
+
+
+def k14j_pause_resume():
+    """#118: a forrás szünetel („corked”, pw_stream_set_active false), majd folytatja. A saját motor nem lép vissza
+    tartós akadásra hivatkozva, rövid szünet után a folytatás alulcsordulás nélkül szól, hosszú szünet (a 3 s-os
+    no_source elengedés) után pedig a felmintavételezés újraindul (nem marad tiltva)."""
+    print("\n[K14j] Szünet és folytatás saját motoros rendszerhang-felmintavételezés közben (#118)")
+    player = pause_player_path()
+    check(player is not None, f"K14j: aq_pause_player megtalálva ({player})")
+    if player is None:
+        return
+    set_output_sink("dac_a")
+    for engine, name in ((0, "libsoxr"), (1, "fft64")):
+        ul.set_opts(rateMode="follow", keepAwake=False, upsampleRule=1, upsampleMaxRate=0, upsampleSystemAudio=True,
+                    upsampleEngine=engine)
+        pos = engine_log_size()
+        p = subprocess.Popen([player, "48000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            lu0 = wait_for(lambda: (lambda x: x if x.get("active") and x.get("ownEngine")
+                                    and x.get("converter") == name else None)(live()), 10.0) or live()
+            check(lu0.get("active") is True and lu0.get("targetRate") == 96000,
+                  f"K14j ({name}): 48 -> 96 kHz aktív a szünet előtt ({lu0})")
+            # A késleltetés FFT-blokkonként ingadozik: 2 s-os ablak legnagyobb értéke a viszonyítási alap
+            lat0 = max(sample_latency(2.0))
+
+            # Rövid szünet (1,5 s, a 3 s-os no_source elengedés előtt): végig aktív, a folytatás 0 alulcsordulással
+            p.send_signal(signal.SIGUSR1)
+            seen_off = []
+            end = time.time() + 1.5
+            while time.time() < end:
+                x = live()
+                if not x.get("active"):
+                    seen_off.append(x.get("reason"))
+                time.sleep(0.25)
+            p.send_signal(signal.SIGUSR2)
+            check(not seen_off, f"K14j ({name}): 1,5 s-os szünet alatt végig aktív (kikapcsolt: {seen_off})")
+            time.sleep(1.5)
+            u0 = live().get("underruns", -1)
+            time.sleep(4.0)
+            lu1 = live()
+            u1 = lu1.get("underruns", -1)
+            check(lu1.get("active") is True and lu1.get("ownEngine") is True and u0 >= 0 and u1 == u0,
+                  f"K14j ({name}): rövid szünet után 4 s alatt 0 új alulcsordulás ({u0} -> {u1}, {lu1})")
+            # A folytatás nem rakódik a szünet előtti, a gyűrűben maradt hangra: a késleltetés nem nő meg tartósan, és a
+            # drift-szabályzó nem ütközik ±500 ppm-re (tartós kitöltés-eltérés jele)
+            drifts = []
+            lat1 = max(sample_latency(2.0, drifts))
+            check(lat0 > 0 and lat1 <= lat0 * 1.3 + 30.0,
+                  f"K14j ({name}): a késleltetés a szünet után sem nőtt meg (max {lat0:.1f} ms -> max {lat1:.1f} ms)")
+            check(drifts and max(abs(d) for d in drifts) < 450.0,
+                  f"K14j ({name}): a drift-szabályzó a folytatás után nem ütközik ±500 ppm-re ({drifts})")
+
+            # Hosszú szünet (5 s): szabályos elengedés (nem tartós akadás miatti visszalépés), folytatáskor újraindul
+            p.send_signal(signal.SIGUSR1)
+            time.sleep(5.0)
+            p.send_signal(signal.SIGUSR2)
+            lu2 = wait_for(lambda: (lambda x: x if x.get("active") and x.get("ownEngine") else None)(live()), 8.0) \
+                or live()
+            check(lu2.get("active") is True and lu2.get("ownEngine") is True and lu2.get("targetRate") == 96000,
+                  f"K14j ({name}): 5 s-os szünet után a felmintavételezés újraindult, nem maradt tiltva ({lu2})")
+        finally:
+            p.terminate()
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        delta = engine_log_since(pos)
+        check("visszalépett közvetlen módba" not in delta,
+              f"K14j ({name}): a motor nem lépett vissza tartós akadásra hivatkozva "
+              f"({delta.count('visszalépett közvetlen módba')} visszalépés)")
+        ul.set_opts(upsampleRule=0, upsampleSystemAudio=False)
+        time.sleep(4.0)
 
 
 def main():
@@ -374,6 +485,8 @@ def main():
         ul.set_opts(rateMode="system", keepAwake=False, upsampleRule=0, upsampleMaxRate=0, upsampleSystemAudio=False,
                     upsamplePreset=1, upsamplePassbandEnd=0.95, upsamplePrecision=28, upsamplePhase=25.0)
         time.sleep(0.5)
+
+    k14j_pause_resume()
 
     print(f"\n{('SIKERTELEN' if fails else 'MINDEN TESZT SIKERES')} ({fails} hiba)")
     return 1 if fails else 0

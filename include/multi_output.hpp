@@ -337,6 +337,7 @@ public:
 
     /** A k-adik kimenet saját lánca (pl. impulzusválasz egy zónának). */
     AetherChain& chain(int k) { return *chains_[std::clamp(k, 0, kMaxOutputs - 1)]; }
+    const AetherChain& chain(int k) const { return *chains_[std::clamp(k, 0, kMaxOutputs - 1)]; }
 
     /** A hangszálon hívandó, a beállítás pillanatképével (a hívó gondoskodik a szálak közti átadásról). */
     void applyConfigRT(const MultiConfig& in) {

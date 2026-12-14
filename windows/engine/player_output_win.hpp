@@ -161,10 +161,11 @@ public:
         if (tryAsio()) {
             auto wrapped = [this, r = render](float* s, size_t n) {
                 const auto t0 = std::chrono::steady_clock::now();
+                const uint64_t cpu0 = asioCpuMeter_.beginSpan();   // 1w: a periódus CPU-ideje (szakasz-mód)
                 if (r) r(s, n);
                 else std::fill(s, s + n * 2, 0.0f);
                 if (dsp_) dsp_->process(s, n);
-                noteLoad(t0, n);
+                noteLoad(t0, n, cpu0);
             };
             std::string e;
             if (asio_->open(sampleRate, wrapped, &e)) {
@@ -252,6 +253,14 @@ public:
     bool settlesOnRateChange() const override {
         return active_.load() == Active::Asio ? true : wasapi_->settlesOnRateChange();
     }
+    /** T3 (1w): az ASIO és a kizárólagos WASAPI elkésett periódusai együtt, halmozottan (egyszerre csak az egyik fut). */
+    uint64_t lateAudioPeriods() const noexcept override { return asioLatePeriods_.load() + wasapi_->lateAudioPeriods(); }
+    /** A hangszál CPU- és hangideje (1w): az ASIO-ág és a WASAPI-ág összege (egyszerre csak az egyik könyvel). */
+    load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept override {
+        const load::ThreadCpuSnapshot a = asioCpuMeter_.snapshot();
+        const load::ThreadCpuSnapshot w = wasapi_->dspCpuSnapshot();
+        return load::ThreadCpuSnapshot{ a.cpuTimeNs + w.cpuTimeNs, a.audioTimeNs + w.audioTimeNs };
+    }
     std::vector<uint32_t> supportedRates() const override {
         if (wantAsio()) {
             syncDriver();
@@ -336,7 +345,12 @@ private:
         asioError_ = err;
         asioDetail_ = detail;
     }
-    void noteLoad(std::chrono::steady_clock::time_point t0, size_t frames) {
+    /**
+     * Az ASIO-periódus terhelése (a meghajtó szálán). A régi overruns_ megnyitáskor nullázódik (diagnosztika); a
+     * túlterhelés-figyelőnek (1w) a halmozott T3 és a periódus CPU-ideje megy (cpu0: asioCpuMeter_.beginSpan()).
+     * Csak relaxed atomi művelet és órahívás.
+     */
+    void noteLoad(std::chrono::steady_clock::time_point t0, size_t frames, uint64_t cpu0) {
         const uint32_t rate = rate_.load(std::memory_order_relaxed);
         if (frames == 0 || rate == 0) return;
         const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -344,7 +358,11 @@ private:
         const float avg = loadAvg_.load(std::memory_order_relaxed);
         loadAvg_.store(avg + 0.05f * (load - avg), std::memory_order_relaxed);
         if (load > loadPeak_.load(std::memory_order_relaxed)) loadPeak_.store(load, std::memory_order_relaxed);
-        if (load > 1.0f) overruns_.fetch_add(1, std::memory_order_relaxed);
+        if (load > 1.0f) {
+            overruns_.fetch_add(1, std::memory_order_relaxed);
+            asioLatePeriods_.add(1);
+        }
+        asioCpuMeter_.endSpanFrames(cpu0, frames, rate);
     }
 
     std::unique_ptr<W> wasapi_;
@@ -354,6 +372,9 @@ private:
     std::atomic<uint32_t> rate_{0};
     mutable std::atomic<float> loadAvg_{0.0f}, loadPeak_{0.0f};
     std::atomic<uint32_t> overruns_{0};
+    // Túlterhelés-figyelő (1w): írja az ASIO-meghajtó szála (a PCM-visszahívás), olvassa a figyelő szál. Halmozott.
+    load::AtomicCounter asioLatePeriods_;      // T3 az ASIO-ágon
+    load::PlatformThreadCpuMeter asioCpuMeter_; // az ASIO-periódusok CPU- és hangideje (szakasz-mód)
     std::atomic<bool> stopAcked_{false};
 
     mutable std::mutex cfgMutex_;

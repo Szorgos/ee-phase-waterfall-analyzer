@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
+#include <condition_variable>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -117,6 +118,60 @@ public:
 private:
     ChainPlayerDsp& inner_;
     size_t cap_;
+};
+
+/**
+ * U6: kapu a valódi lánc körül. A kimenet szála csak annyi periódust dolgozhat fel, amennyit a teszt enged, így a
+ * pillanatképek ismert állapotban készülnek (a szál a kapuban vár), fix alvás nélkül. A „null” eszköz nem várakoztat,
+ * kapu nélkül a szál a fájlt néhány ezredmásodperc alatt lejátszaná.
+ * A várakozásnak 10 s-os felső korlátja van, hogy hibás teszt se akassza meg a kimenet leállítását.
+ */
+class GateDsp : public ExclusiveDsp {
+public:
+    explicit GateDsp(ChainPlayerDsp& inner) : inner_(inner) {}
+    void prepare(uint32_t rate, uint32_t block, int bits) override {
+        inner_.prepare(rate, block, bits);
+        std::lock_guard<std::mutex> lk(m_);
+        rate_ = rate;
+    }
+    void process(float* s, size_t n) override {
+        {
+            std::unique_lock<std::mutex> lk(m_);
+            ++entered_;
+            cv_.notify_all();
+            cv_.wait_for(lk, std::chrono::seconds(10), [this] { return open_ || credits_ > 0; });
+            if (credits_ > 0) --credits_;
+        }
+        inner_.process(s, n);
+        std::lock_guard<std::mutex> lk(m_);
+        doneAudioNs_ += ee_analyzer::load::framesToNs(n, rate_);
+        cv_.notify_all();
+    }
+    size_t latencySamples() const override { return inner_.latencySamples(); }
+    void flush() override { inner_.flush(); }
+
+    /** k további periódus engedélyezése. */
+    void grant(uint32_t k) { std::lock_guard<std::mutex> lk(m_); credits_ += k; cv_.notify_all(); }
+    /** A kapu nyitva: a szál korlát nélkül dolgozhat (leállítás előtt kötelező). */
+    void openGate() { std::lock_guard<std::mutex> lk(m_); open_ = true; cv_.notify_all(); }
+    /** Vár, amíg a szál legalább n-szer belépett a process()-be (állapotra vár, időkorláttal). */
+    bool waitEntered(uint64_t n, int ms) {
+        std::unique_lock<std::mutex> lk(m_);
+        return cv_.wait_for(lk, std::chrono::milliseconds(ms), [&] { return entered_ >= n; });
+    }
+    uint64_t entered() { std::lock_guard<std::mutex> lk(m_); return entered_; }
+    /** A befejezett process() hívások hangideje összesen (ns), a kimenet rátájával. */
+    uint64_t doneAudioNs() { std::lock_guard<std::mutex> lk(m_); return doneAudioNs_; }
+
+private:
+    ChainPlayerDsp& inner_;
+    std::mutex m_;
+    std::condition_variable cv_;
+    uint32_t rate_ = 48000;
+    uint32_t credits_ = 0;
+    bool open_ = false;
+    uint64_t entered_ = 0;
+    uint64_t doneAudioNs_ = 0;
 };
 
 /** Megosztott (PipeWire helyett) próba-kimenet: csak a megnyitást jegyzi. */
@@ -562,6 +617,62 @@ int main() {
     }
 
     testLongFilterFlush();
+
+    std::printf("\n[H1] ALSA kimeneti szál CPU-idő mérése (PlayerOutput / FilePlayer)\n");
+    {
+        const fs::path wavH1 = fs::temp_directory_path() / "aq_test_alsa_h1.wav";
+        writeWav(wavH1, 48000, 48000 * 2);
+        ChainPlayerDsp dsp(transparentParams());
+        GateDsp gate(dsp);
+        auto* alsaH1 = new AlsaPlayerOutput("null");
+        alsaH1->setExclusiveDsp(&gate);
+        auto* sharedH1 = new NullShared;
+        auto* selH1 = new SelectablePlayerOutput(std::unique_ptr<PlayerOutput>(sharedH1), std::unique_ptr<PlayerOutput>(alsaH1));
+        selH1->setExclusive(true);
+        FilePlayer fpH1{ std::unique_ptr<PlayerOutput>(selH1) };
+
+        // U6: a szál pontosan kPeriods periódust dolgoz fel, a következőnél a kapuban vár. Ekkor az első kPeriods
+        // periódus mérése (markStepFrames a writei után) már lefutott, a következőé még nem: a számlálók állnak.
+        constexpr uint32_t kPeriods = 4;
+        const auto s0 = fpH1.outputDspCpuSnapshot();
+        CHECK(fpH1.open(wavH1.string()), "H1: teszt WAV megnyitása ALSA null kimeneten");
+        gate.grant(kPeriods);
+        const bool blocked = gate.waitEntered(kPeriods + 1, 5000);
+        const auto s1 = fpH1.outputDspCpuSnapshot();
+        const auto s1Direct = alsaH1->dspCpuSnapshot();
+        const uint64_t expectedNs = gate.doneAudioNs();
+        const auto r = ee_analyzer::load::computeCpuRatio(s0, s1);
+        CHECK(blocked && r.valid && r.audioTimeNs == expectedNs && r.cpuTimeNs > 0 && r.ratio() > 0.0,
+              "H1: ALSA kimeneti szál mér: pontosan %u periódus hangideje (audioNs=%llu, várt=%llu, cpuNs=%llu, ratio=%.4f)",
+              kPeriods, static_cast<unsigned long long>(r.audioTimeNs), static_cast<unsigned long long>(expectedNs),
+              static_cast<unsigned long long>(r.cpuTimeNs), r.ratio());
+        CHECK(blocked && s1.audioTimeNs == s1Direct.audioTimeNs && s1.cpuTimeNs == s1Direct.cpuTimeNs,
+              "H1: FilePlayer::outputDspCpuSnapshot() továbbítja az ALSA számlálókat (álló szálnál olvasva)");
+
+        // Szünet a lejátszás közepén (a 2 s-os fájlból eddig kPeriods periódus szólt), nem a szám végén
+        fpH1.pause();
+        CHECK(fpH1.state() == FilePlayer::State::Paused, "H1: a szünet a lejátszás közepén jött (állapot: Paused)");
+        gate.openGate();
+        // A kapuban várt periódus még lefut és könyvelődik; utána a szál a szünet ágában vár.
+        const bool lastBooked = waitUntil([&] {
+            const uint64_t done = gate.doneAudioNs();
+            return done > expectedNs && fpH1.outputDspCpuSnapshot().audioTimeNs == s0.audioTimeNs + done;
+        }, 3000);
+        const uint64_t pausedEntered = gate.entered();
+        const auto p0 = fpH1.outputDspCpuSnapshot();
+        // A kapu nyitva van, tehát csak a szünet tarthatja vissza a szálat: nem léphet újra a process()-be.
+        const bool ranDuringPause = waitUntil([&] { return gate.entered() > pausedEntered; }, 300);
+        const auto p1 = fpH1.outputDspCpuSnapshot();
+        CHECK(lastBooked && pausedEntered == kPeriods + 1 && !ranDuringPause &&
+                  !ee_analyzer::load::computeCpuRatio(p0, p1).valid,
+              "H1: szünet alatt az ALSA-szál nem dolgozik, a hangideje nem nő (valid == false)");
+        // Ellenpróba: folytatás után a szál újra dolgozik (élt, csak a szünet tartotta vissza).
+        fpH1.play();
+        CHECK(gate.waitEntered(pausedEntered + 1, 5000), "H1: folytatás után az ALSA-szál újra dolgozik");
+        fpH1.stop();
+        std::error_code ec;
+        fs::remove(wavH1, ec);
+    }
 
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;

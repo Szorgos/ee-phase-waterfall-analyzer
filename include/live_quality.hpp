@@ -88,6 +88,18 @@ inline void applyTier(ParamData& d, int32_t tier) {
     d.qualityTier = tier;
 }
 
+/**
+ * A fokozat teljes beírása: a mentett mezők (applyTier) és a felmintavételezési szűrő (motor és előbeállítás).
+ * A set_quality_tier üzenet és a terhelés-tanácsadó `tier` lépése is ezt hívja, így a kettő ugyanazt írja.
+ * Érvénytelen fokozatra nem változik semmi.
+ */
+inline void applyTierWithUpsample(ParamData& d, int& upsampleEngine, int& upsamplePreset, int32_t tier) {
+    if (tier < kTierLow || tier > kTierBest) return;
+    applyTier(d, tier);
+    upsampleEngine = preset(tier).upsampleEngine;
+    upsamplePreset = preset(tier).upsamplePreset;
+}
+
 /** A ParamData fokozatmezői egyeznek-e a fokozattal (a kikapcsolt dither nem számít). */
 inline bool matchesParams(const ParamData& d, int32_t tier) {
     if (tier < kTierLow || tier > kTierBest) return false;

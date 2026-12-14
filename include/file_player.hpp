@@ -25,6 +25,7 @@
  * lejátszás alatt nincs lemez- vagy hálózati olvasás (pl. elalvó külső lemez, NAS).
  */
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -38,6 +39,7 @@
 #include "audio_decoder.hpp"
 #include "dsd.hpp"
 #include "media_session.hpp"
+#include "thread_cpu_clock.hpp"
 #include "upsample_engine.hpp"
 
 namespace ee_analyzer::player {
@@ -92,6 +94,10 @@ public:
     }
     /** A hardver / keverő ténylegesen futó mintavétele (0: a kért mintavétel érvényes). */
     virtual uint32_t actualRate() const { return 0; }
+    /** T3: elkésett hangperiódusok / írási hibák halmozott száma ezen a kimeneten (nem nullázódik). */
+    virtual uint64_t lateAudioPeriods() const noexcept { return 0; }
+    /** A kimeneti hangszál (pl. kizárólagos ALSA + DSP) halmozott CPU- és hangideje (nem nullázódik). */
+    virtual load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept { return {}; }
 };
 
 class FilePlayer {
@@ -178,10 +184,48 @@ public:
     std::string upsampleReason() const;
     /** A felmintavételezés ténylegesen használt szálainak száma (1 vagy 2; 0, ha nincs átalakítás). */
     int upsampleThreadsInUse() const { return upsampleActive_.load() ? upsampleThreadsUsed_.load() : 0; }
+    /**
+     * A futó adatfolyamban ténylegesen használt felmintavételezési beállítások (terv 4.2 / 3., K1):
+     * csak a startStreamLocked() / stopLocked() frissíti őket, a setUpsampleOptions() nem.
+     * - engineInUse(): 0 = libsoxr, 1 = FFT64, 2 = FFT-DD; -1, ha nincs aktív átalakítás vagy DoP fut.
+     * - precisionInUse(): 20 / 24 / 28 / 32 bit; 0, ha nincs aktív átalakítás vagy DoP fut.
+     * - targetRateInUse(): a futó adatfolyam célmintavétele (Hz); 0, ha nincs futó adatfolyam.
+     */
+    int engineInUse() const noexcept { return engineInUse_.load(std::memory_order_relaxed); }
+    int precisionInUse() const noexcept { return precisionInUse_.load(std::memory_order_relaxed); }
+    uint32_t targetRateInUse() const noexcept { return targetRateInUse_.load(std::memory_order_relaxed); }
     /** Hangkimaradások: a kimenet több keretet kért, mint amennyi a pufferben volt (a fájl vége előtt). */
     uint64_t underruns() const { return underruns_.load(std::memory_order_relaxed); }
+    /** T1: a lejátszó gyűrűjének halmozott kiürülései (soha nem nullázódik; figyelő szál olvassa). */
+    uint64_t playerUnderruns() const noexcept { return underruns_.load(std::memory_order_relaxed); }
+    /** T3: a lejátszó kimenetének (pl. ALSA) halmozott elkésett periódusai / írási hibái. */
+    uint64_t outputLateAudioPeriods() const noexcept { return out_ ? out_->lateAudioPeriods() : 0; }
+    /** A kimeneti hangszál (kizárólagos ALSA + DSP) halmozott CPU- és hangideje (figyelő szál olvassa). */
+    load::ThreadCpuSnapshot outputDspCpuSnapshot() const noexcept {
+        return out_ ? out_->dspCpuSnapshot() : load::ThreadCpuSnapshot{};
+    }
+    /** A dekódoló szál halmozott CPU- és hangideje (figyelő szál olvassa, nem nulláz). */
+    load::ThreadCpuSnapshot decoderCpuSnapshot() const noexcept { return decoderCpuMeter_.snapshot(); }
+    /** A felmintavételező segédszálának halmozott CPU-ideje (figyelő szál olvassa, nem nulláz). */
+    load::ThreadCpuSnapshot upsampleWorkerCpuSnapshot() const noexcept { return upsampler_.workerCpuSnapshot(); }
+    /** A dekódoló fő- és segédszálának együttes CPU-pillanatképe (K8; figyelő szál olvassa). */
+    load::ThreadPairCpuSnapshot decoderPairCpuSnapshot() const noexcept {
+        return load::ThreadPairCpuSnapshot{ decoderCpuMeter_.snapshot(), upsampler_.workerCpuSnapshot() };
+    }
     /** A dekóder-szál tényleges rögzítése (-1: nincs rögzítve; csak Linux / Windows). */
     int dedicatedCoreApplied() const { return coreApplied_.load(); }
+    /**
+     * A felmintavételező segédszálának magja, ha pontosan egy magra van szorítva (különben -1; lásd
+     * UpsampleEngine::workerCore()). A figyelő szál ebből és a dedicatedCoreApplied()-ből tudja, hogy a két szál egy
+     * magon fut-e.
+     */
+    int upsampleWorkerCore() const noexcept { return upsampler_.workerCore(); }
+    /**
+     * Beállási számláló (túlterhelés-figyelő): nő minden új hangfolyamnál (indulás, új mintavételű szám, újranyitás),
+     * kézi számváltásnál és tekerésnél, vagyis amikor a puffer kiürül és újratölt. A szünetmentes továbblépés nem
+     * növeli. A vezérlő és a dekódoló szál írja az m_ zár alatt, a figyelő szál olvassa; a hangszál nem nyúl hozzá.
+     */
+    uint64_t settleEpoch() const noexcept { return settleEpoch_.load(std::memory_order_relaxed); }
     static constexpr uint64_t kPreloadMaxBytes = 400ull << 20;
     /** Natív DSD (DoP 1.1) kérése (csak kizárólagos kimeneten; elutasításkor a lejátszó PCM-re lép vissza). */
     void setDsdDop(bool on);
@@ -191,6 +235,21 @@ public:
      * nyitja meg újra, a szünet megmarad. Ha nincs betöltött szám, nem csinál semmit.
      */
     void reopenOutput();
+    /**
+     * A hallott szám újranyitása a helyén, hogy a közben megváltozott felmintavételezési beállítás (motor, felső
+     * korlát, szálak) a FUTÓ adatfolyamra is hasson (a setUpsampleOptions() csak eltárol). Mint a reopenOutput(), de
+     * ha az újranyitással a kimenet mintavétele változott, kizárólagos módban a hangfolyam eleji csend
+     * (kRateSettleMs) a helyreállító tekerés után is megmarad, amíg a DAC az új órajelre áll.
+     * Hamis, ha nem volt mit újranyitni (nincs betöltött szám, a kimenet el van engedve) vagy a megnyitás nem
+     * sikerült; ilyenkor a beállítás a következő indítástól hat.
+     */
+    bool reopenForSettings();
+    /**
+     * A hallott szám tekerhető fájl-e (nem élő folyam, és nem SACD ISO sávja): erre hat a „Fájl betöltése memóriába”.
+     * Nem várakozik: ha a lejátszó zárja épp foglalt (megnyitás, dekódolás), a legutóbb látott értéket adja. A
+     * túlterhelés-figyelő másodpercenként hívja.
+     */
+    bool audibleIsPlainFile() const;
     /** Most ténylegesen DoP-kereteket ad-e a lejátszó. */
     bool isDopActive() const { return dopActive_.load(); }
     /** A szóló DSD-fájl eredeti 1 bites mintavétele (pl. 2822400 DSD64-nél; 0, ha nem DSD). */
@@ -228,6 +287,28 @@ public:
      * DoP/DSD csend, hogy a két független 1-bites sigma-delta bitfolyam határán ne legyen hallható pattanás.
      */
     static constexpr uint32_t kDsdSwitchSilenceMs = 60;
+    /**
+     * A dekódoló szál időszeletelt töltése: egy körben legfeljebb ennyi ideig tölt a lejátszó zárja alatt (az éppen
+     * futó adag még befejeződik), utána kFillYieldMs időre elengedi a zárat. Enélkül a valós időnél lassabb dekódolás
+     * (túlterhelt gép) mellett a puffer soha nem telik meg, a zár soha nem szabadul fel, és megáll az állapot, a
+     * szünet, a tekerés és a beállításváltás. Ha a puffer megtelik, a kör a szelet vége előtt véget ér (rendes gépen
+     * ez a szokásos eset, ott nincs változás).
+     */
+    static constexpr uint32_t kFillSliceMs = 40;
+    static constexpr uint32_t kFillYieldMs = 1;
+    /**
+     * Az előtöltés (megnyitás, tekerés, számváltás, újranyitás) időkorlátja: a hívó szál a zár alatt legfeljebb eddig
+     * tölt (az éppen futó adag még befejeződik). Ha a puffer addig nem telik meg, a hívás visszatér, és a dekódoló szál
+     * tölt tovább. Ahol a puffer ennél hamarabb megtelik (rendes gép), ott nincs változás.
+     */
+    static constexpr uint32_t kPrefillMaxMs = 500;
+    /**
+     * A zár elengedésének módja a szeletek között. false: a szál alszik (pontos időzítőjű rendszeren ez a legolcsóbb).
+     * true: alvás helyett a szál a futási jogát adja át újra és újra, mert durva időzítőnél (Windows, alapból kb.
+     * 15,6 ms) az 1 ms-os alvás a dekódolás idejének akár negyedét is elvinné. Alapérték: Windowson true, máshol false;
+     * a teszt mindkét módot kipróbálja.
+     */
+    void setFillYieldSpin(bool spin) { fillYieldSpin_.store(spin, std::memory_order_relaxed); }
     /** Az új hangfolyam elején még hátralévő csend kerete (tesztekhez). */
     uint64_t leadInFrames() const { return leadIn_.load(); }
     /**
@@ -243,8 +324,15 @@ public:
     }
 
 private:
-    /** A hallott szám újranyitása a mostani helyről (dsdOnly: csak DSD-fájlnál; a DoP-váltáshoz). */
-    void reopenAudible(bool dsdOnly);
+    /**
+     * A hallott szám újranyitása a mostani helyről (dsdOnly: csak DSD-fájlnál; a DoP-váltáshoz).
+     * keepLeadOnRateChange: lásd reopenForSettings(). Igaz, ha a szám újra megnyílt.
+     */
+    bool reopenAudible(bool dsdOnly, bool keepLeadOnRateChange = false);
+    /** A seek() törzse; settleLead: a tekerés után a hangfolyam eleji csend újraindul (kizárólagos módban). */
+    void seekInternal(double seconds, bool settleLead);
+    /** Az audibleIsPlainFile() legutóbb látott értéke (ha a zár foglalt). */
+    mutable std::atomic<bool> plainFileSeen_{false};
     /** A következő open() új hangfolyamot nyit (nem csak a számot cseréli) – a reopenOutput() kéri. */
     std::atomic<bool> forceNewStream_{false};
     /** A kimenet el van engedve (releaseOutput); a play() a reopenReleasedLocked()-dal nyitja újra. */
@@ -292,13 +380,23 @@ private:
     float gainFor(const TrackTags& t) const;
     void decodeLoop();
     void stopLocked();
-    void seekLocked(uint64_t frame);
+    void seekLocked(uint64_t frame, bool settleLead = false);
     /** Új hangfolyam az első szakasszal (megnyitás, illetve eltérő mintavételű / módú következő szám). */
     bool startStreamLocked(std::unique_ptr<Segment> seg, std::string* error, bool modeChanged = false);
     /** Új szám a meglévő hangfolyamon (azonos mintavétel, kizárólagos mód); streamStopped: a kimenet állt. */
     void replaceTrackLocked(std::unique_ptr<Segment> seg, bool streamStopped);
-    /** Dekódolás a puffer szabad részébe; false: az idővonal vége (nincs több azonos mintavételű szám). */
-    bool fillLocked();
+    /**
+     * Dekódolás a puffer szabad részébe; false: az idővonal vége (nincs több azonos mintavételű szám).
+     * Minden hívás mér (U2), az indításkori előtöltés is: a decoderCpuMeter_ szakaszonként a HÍVÓ szál CPU-óráját
+     * olvassa (beginSpan / endSpan ugyanazon a szálon), így a vezérlő szálon futó előtöltés is helyesen könyvelődik.
+     * A hívások az m_ zár alatt sorban futnak.
+     * sliceEnd / sliceExpired: ha a puffer a sliceEnd időpontig nem telt meg, a függvény a következő adag előtt
+     * visszatér, és *sliceExpired igaz lesz (van még tölteni való). A dekódoló szál kFillSliceMs-os szeletekkel hívja,
+     * az előtöltés a prefillLocked()-on át kPrefillMaxMs korláttal.
+     */
+    bool fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool* sliceExpired);
+    /** Előtöltés a vezérlő szálon (megnyitás, tekerés, számváltás): a puffer megteltéig, de legfeljebb kPrefillMaxMs-ig. */
+    void prefillLocked();
     /** A fájl végén: a következő szám a sorból (azonos mintavételnél a szakaszok végére, különben a pending_-be). */
     bool appendNextLocked();
     /** A ténylegesen hallott pozíció keretben: a tekerés helye + a kimenet által már megszólaltatott rész. */
@@ -314,8 +412,13 @@ private:
     std::condition_variable cv_;
     std::thread thread_;
     bool quit_ = false;
+#if defined(_WIN32)
+    std::atomic<bool> fillYieldSpin_{true};    // lásd setFillYieldSpin()
+#else
+    std::atomic<bool> fillYieldSpin_{false};
+#endif
 
-    std::deque<Segment> segs_;              // elöl a hallott (vagy korábbi), hátul a dekódolás alatt álló szám
+    std::deque<Segment> segs_;             // elöl a hallott (vagy korábbi), hátul a dekódolás alatt álló szám
     std::unique_ptr<Segment> pending_;      // a következő szám eltérő mintavétellel: a mostani vége után indul
     NextProvider next_;
     uint32_t rate_ = 0;
@@ -360,7 +463,15 @@ private:
     UpsampleEngine upsampler_;
     std::vector<float> upsampleOutBuf_;
     std::atomic<int> upsampleThreadsUsed_{1};
+    // Futó adatfolyam visszaolvasható beállításai (írja: startStreamLocked/stopLocked; olvassa: figyelő szál / vezérlés)
+    std::atomic<int> engineInUse_{-1};
+    std::atomic<int> precisionInUse_{0};
+    std::atomic<uint32_t> targetRateInUse_{0};
+    std::atomic<uint64_t> settleEpoch_{0};   // lásd settleEpoch(); írja: startStreamLocked / replaceTrackLocked / seekLocked
     std::atomic<uint64_t> underruns_{0};
+    // A dekódolás halmozott CPU-mérője (írja: fillLocked() az m_ zár alatt, a decodeLoop() szálán és az előtöltésnél a
+    // vezérlő szálon; olvassa: figyelő szál / hibajelentés)
+    load::PlatformThreadCpuMeter decoderCpuMeter_;
     std::atomic<int> coreWanted_{-1};    // a beállítás szerint kért mag (-1: nincs rögzítés)
     std::atomic<int> coreApplied_{-1};   // a dekóder-szálon ténylegesen beállított mag
     std::vector<float> stereoMixBuf_;
