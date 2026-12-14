@@ -1048,6 +1048,9 @@ struct Engine::Impl {
         // visszahívás az első hívásakor a saját címkéjére írja át)
         owner->outputHeartbeat_.beat("mac-output: felépítés (az IOProc még nem futott)");
         owner->processing_ = true;
+        // Túlterhelés-figyelő (1m, átnézés A1): az IO tényleges indulásakor is nő, így a beállási idő innen is újraindul
+        // (a tap és az aggregált eszköz létrehozása másodpercekig tarthat, az indulás körüli periódusok nem számítanak)
+        owner->buildEpoch_.fetch_add(1, std::memory_order_relaxed);
         ioGuard.arm(owner->ioCalls_.load(std::memory_order_relaxed), aq::wd::nowNs());
         scheduleIoCheck(buildGen);
         const std::string src = tapOk ? "Core Audio Tap" : deviceName(blackHole);

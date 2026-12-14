@@ -33,9 +33,10 @@
  *   - Nem ír a motor beállításaiba: az elfogadott lépést a motor írja be (load_advisor_actions.hpp), és ő nyitja
  *     újra a szóló számot. A figyelő csak az állapotgépet vezeti és visszaigazol.
  *   - Az `outputNotOurs` és a `bridgeSilentIdle` kizárást a forrásolvasó adja: Windowson a híd állapotából (1w),
- *     Linuxon nincs forrásuk, ott hamis marad.
- *   - NINCS MEGVALÓSÍTVA: macOS-en az alvás alatt álló óra kezelése (1m lépés). Az ütem ideje Linuxon a
+ *     Linuxon és macOS-en (1m) nincs forrásuk, ott hamis marad.
+ *   - NINCS MEGVALÓSÍTVA: macOS-en az alvás alatt álló óra kezelése (az 1m sem oldotta meg). Az ütem ideje Linuxon a
  *     CLOCK_BOOTTIME, Windowson a GetTickCount64; mindkettő alvás alatt is jár, így az ébredés ütemkihagyásnak látszik.
+ *     macOS-en a std::chrono::steady_clock; hogy alvás alatt jár-e, Macen nincs ellenőrizve.
  *
  * Szálhasználat:
  *   - tickOnce(): egyetlen szál hívja (a saját figyelő szál, vagy szál nélkül a teszt). A forrásolvasó és az

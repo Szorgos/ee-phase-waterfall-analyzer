@@ -668,6 +668,8 @@ void testKeepEqSecondLine() {
 // 10. A macOS-motor beállítása (1m, macos/app/main.mm): a forrásolvasó nem hívja a keepEqChain()-t, és a vezérlő második
 // védvonala ki van kapcsolva, mert macOS-en a felmintavételező híd leállítása után is a láncon megy át a hang
 // (mac_engine.mm, process()). A hangszál túlterhelésénél a live_off ajánlható ÉS beírható, és visszavonható.
+// Ez a közös vezérlő viselkedését rögzíti ezzel a beállítással; a main.mm bekötését nem ellenőrzi (az Linuxon nem
+// fordítható), és a K3 macOS-bizonyítéka kódolvasás, nem ez a teszt.
 void testMacRule() {
     std::printf("[10] macOS-szabály: a live_off beírható\n");
     using C = LoadAdvisorResult::Code;

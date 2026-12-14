@@ -132,8 +132,9 @@ public:
     uint64_t zoneHelperStops() const noexcept;
     bool zoneHelperFallbackActive() const noexcept;
     /**
-     * Minden újraépítéskor nő (eszköz- vagy rátaváltás, ébredés utáni újraindulás, #116 újrapróba): a figyelő beállási
-     * kulcsába kerül, hogy az újraépítés körüli másodpercek mérése ne számítson.
+     * Minden újraépítés elején és a sikeres IO-indításkor nő (eszköz- vagy rátaváltás, a 2–4. kimenet változása, #116
+     * újrapróba): a figyelő beállási kulcsába kerül, hogy az újraépítés körüli másodpercek mérése ne számítson. Külön
+     * ébredés-kezelő nincs: az ébredés csak akkor számít, ha a Core Audio eseménye újraépítést indít.
      */
     uint64_t buildEpoch() const noexcept { return buildEpoch_.load(std::memory_order_relaxed); }
 

@@ -604,7 +604,8 @@ struct Core {
         k.graphRate = chainRate;
         k.outputDevice = std::hash<std::string>{}(engine.activeOutputUid());
         // A segédszálas modulok újraépülése (új IR, a FIR-módok és a határfrekvenciák, az IO-puffer), és a motor
-        // újraépítése (eszköz- vagy rátaváltás, ébredés utáni újraindulás): az áttűnés alatti másodpercek nem megbízhatók
+        // újraépítése (eszköz- vagy rátaváltás, #116 újrapróba; Engine::buildEpoch): az áttűnés alatti másodpercek nem
+        // megbízhatók
         uint64_t ce = loadChainEpoch.load(std::memory_order_relaxed);
         const auto mix = [&ce](uint64_t v) { ce = (ce ^ v) * 1099511628211ull; };
         mix(p.has(kFlagConvolver) ? 1u : 0u);
@@ -1189,6 +1190,11 @@ struct Core {
     //     válasz not_offered).
     //   - NINCS MEGVALÓSÍTVA: ébredés utáni külön jelzés (Windowson loadResumeEpoch). macOS-en csak a motor újraépítése
     //     (Engine::buildEpoch) kerül a beállási kulcsba.
+    //   - NINCS MEGVALÓSÍTVA (Linux-paritás): beépített lejátszó és rendszerhang-híd nélkül (pl. böngészőből szóló zene,
+    //     kikapcsolt „Minden hang”) nincs megfigyelt másodperc, így a motor láncának túlterhelése nem jelez; a Core Audio
+    //     túlterhelés-jelzése ilyenkor csak az állapotfájlba (ca_overloads) kerül.
+    //   - Élő Mac-próbára vár: kizárólagos (hog mode) lejátszás alatt a motor IOProc-jának késése és CPU-ideje is
+    //     beleszámít (téves jelzés kockázata, átnézés A2).
     // ---------------------------------------------------------------------------------------------------------
     c->loadWatcher = std::make_unique<ov::Watcher>([c] { return c->loadSample(); }, load::defaultThresholdPct());
     {
