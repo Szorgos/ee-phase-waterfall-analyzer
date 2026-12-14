@@ -338,7 +338,7 @@ bool ZitaInstance::init(const ConvKernel& k, uint32_t quantum) {
     std::lock_guard<std::mutex> lk(fftwLock());
     auto* conv = new ArdourZita::Convproc();
     conv->set_options(0);
-    if (helperCpuCounters_ && load::PlatformThreadCpuClock::kSupported) {
+    if (helperCpuCounters_ && load::PlatformThreadCpuClock::kSupported && load::PlatformThreadCpuClock::active()) {
         conv->set_worker_callbacks(&zitaWorkerBegin, &zitaWorkerEnd, helperCpuCounters_);
     }
     const float density = 0.5F;
@@ -377,7 +377,7 @@ bool ZitaInstance::initFir(const std::vector<float>& h, uint32_t quantum, uint32
     std::lock_guard<std::mutex> lk(fftwLock());
     auto* conv = new ArdourZita::Convproc();
     conv->set_options(0);
-    if (helperCpuCounters_ && load::PlatformThreadCpuClock::kSupported) {
+    if (helperCpuCounters_ && load::PlatformThreadCpuClock::kSupported && load::PlatformThreadCpuClock::active()) {
         conv->set_worker_callbacks(&zitaWorkerBegin, &zitaWorkerEnd, helperCpuCounters_);
     }
     const uint32_t size = static_cast<uint32_t>(h.size());

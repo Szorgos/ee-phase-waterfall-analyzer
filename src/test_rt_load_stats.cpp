@@ -391,17 +391,66 @@ void testConcurrentAtomicReadWrite() {
 
 void testPlatformCpuMeterRealThreads() {
     std::printf("[8] Valódi szálon CPU-idő mérő: pörgő vs. alvó szál, két szálas segédszál...\n");
-#if defined(_WIN32)
+#if defined(AQ_THREAD_CPU_CLOCK_WIN)
+    // 1w-1: Windows x64-en a szál-CPU-óra QueryThreadCycleTime + TSC-kalibráció. Kalibráció előtt (ilyen az Equalizer
+    // APO plugin, ami soha nem kalibrál) az óra nem aktív, és a mérő semmit nem könyvel: nincs hamis 0-s hányad.
+    // Ez a teszt az első, ami kalibrál, ezért a negatív esetet itt, a kalibráció előtt kell nézni.
+    check(PlatformThreadCpuClock::kSupported, "Windows x64-en kSupported == true");
+    check(!PlatformThreadCpuClock::active(), "kalibráció előtt az óra nem aktív");
+    {
+        PlatformThreadCpuMeter m;
+        const auto s0 = m.snapshot();
+        const uint64_t t0 = m.beginSpan();
+        m.endSpan(t0, 50'000'000ULL);
+        m.endSpanCpuOnly(m.beginSpan());
+        const auto s1 = m.snapshot();
+        const auto r = computeCpuRatio(s0, s1);
+        check(!r.valid && nearEq(r.reserve(), 0.0) && s1.audioTimeNs == s0.audioTimeNs && s1.cpuTimeNs == s0.cpuTimeNs,
+              "kalibráció előtt a mérő semmit nem könyvel (valid == false, nincs hamis tartalék)");
+    }
+    check(calibrateThreadCpuClock() &&PlatformThreadCpuClock::active(),
+          "a TSC-kalibráció sikerül, utána az óra aktív");
+
+    // Az óra ns-ban mér: egy pörgő szál 60 ms faliórára kb. 60 ms CPU-időt kap. Terhelés mellett a szál kevesebbet
+    // kaphat, ezért a 3 próbából a legnagyobb számít; rossz kalibráció (pl. kétszeres szorzó) a felső határon bukik.
+    {
+        double best = 0.0;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            double ratio = 0.0;
+            std::thread t([&]() {
+                const PlatformThreadCpuClock clk;
+                const auto w0 = std::chrono::steady_clock::now();
+                const uint64_t c0 = clk();
+                volatile double acc = 1.0;
+                while (std::chrono::steady_clock::now() - w0 < std::chrono::milliseconds(60)) {
+                    for (int i = 0; i < 2000; ++i) acc = acc * 1.0000001 + 0.0000003;
+                }
+                const uint64_t c1 = clk();
+                const auto wallNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                        std::chrono::steady_clock::now() - w0).count();
+                ratio = wallNs > 0 ? static_cast<double>(counterDelta(c0, c1)) / static_cast<double>(wallNs) : 0.0;
+            });
+            t.join();
+            best = std::max(best, ratio);
+        }
+        std::printf("  Windows szál-CPU-óra / falióra (pörgés, 3 próbából a legjobb): %.3f\n", best);
+        check(best >= 0.60 && best <= 1.30,"a kalibrált óra a pörgő szálon kb. a faliórát adja (0,60..1,30)");
+    }
+#elif defined(_WIN32)
+    // Windows ARM64 / 32 bit: nincs szál-CPU-óra, a hányad nem érvényes.
     PlatformThreadCpuMeter m;
     const auto s0 = m.snapshot();
     const uint64_t t0 = m.beginSpan();
     m.endSpan(t0, 50'000'000ULL);
     const auto s1 = m.snapshot();
     const auto r = computeCpuRatio(s0, s1);
-    check(!PlatformThreadCpuClock::kSupported, "Windowson kSupported == false (1w lépés)");
-    check(!r.valid && nearEq(r.reserve(), 0.0), "Windowson a hányad valid == false (nincs hamis tartalék)");
+    check(!PlatformThreadCpuClock::kSupported, "Windows nem x64: kSupported == false");
+    check(!r.valid && nearEq(r.reserve(), 0.0), "Windows nem x64: a hányad valid == false (nincs hamis tartalék)");
+    return;
 #else
     check(PlatformThreadCpuClock::kSupported, "POSIX-on PlatformThreadCpuClock támogatott");
+#endif
+#if !defined(_WIN32) || defined(AQ_THREAD_CPU_CLOCK_WIN)
 
     // a) Pörgő szál: CPU-időben 30 ms munkát végez 30 ms hangidőre -> hányad közel 1,0 (terhelésfüggetlen!)
     PlatformThreadCpuMeter busyMeter;
@@ -712,21 +761,22 @@ void testZitaHelperCpuMeasurementK1() {
         }
         const auto c1 = chain.helperCpuSnapshot();
         const auto rc = computeCpuRatio(c0, c1);
-#if defined(_WIN32)
-        check(!rc.valid, "K1 (Windows): nem támogatott óránál helperCpuSnapshot -> valid == false");
-#else
-        bool anyWorkerLevel = false;
-        for (size_t lv = 1; lv < kMaxHelperLevels; ++lv) {
-            if (counterDelta(c0.modules[kHelperConvolver].levelCpuNs[lv], c1.modules[kHelperConvolver].levelCpuNs[lv]) > 0)
-                anyWorkerLevel = true;
+        // Windows x64-en a [8] már kalibrált, ott is a valódi mérés számít; óra nélkül (Windows nem x64) nincs hányad.
+        if (!PlatformThreadCpuClock::active()) {
+            check(!rc.valid, "K1 (óra nélkül): helperCpuSnapshot -> valid == false");
+        } else {
+            bool anyWorkerLevel = false;
+            for (size_t lv = 1; lv < kMaxHelperLevels; ++lv) {
+                if (counterDelta(c0.modules[kHelperConvolver].levelCpuNs[lv], c1.modules[kHelperConvolver].levelCpuNs[lv]) > 0)
+                    anyWorkerLevel = true;
+            }
+            check(rc.valid && rc.audioTimeNs > 0 && anyWorkerLevel && rc.ratioMax > 0.0 && rc.ratioSum >= rc.ratioMax,
+                  "K1: valódi konvolver zita-segédszálai mérnek (legalább egy k>=1 szint > 0, valid, ratioMax > 0)");
+            check(c1.modules[kHelperConvolver].audioTimeNs - c0.modules[kHelperConvolver].audioTimeNs == 128 * framesToNs(256, 48000) &&
+                      c1.modules[kHelperSubFir].audioTimeNs == c0.modules[kHelperSubFir].audioTimeNs &&
+                      c1.modules[kHelperMixFir].audioTimeNs == c0.modules[kHelperMixFir].audioTimeNs,
+                  "U5: csak a konvolver modul könyvel hangidőt (128 blokk), a két FIR modul nem");
         }
-        check(rc.valid && rc.audioTimeNs > 0 && anyWorkerLevel && rc.ratioMax > 0.0 && rc.ratioSum >= rc.ratioMax,
-              "K1: valódi konvolver zita-segédszálai mérnek (legalább egy k>=1 szint > 0, valid, ratioMax > 0)");
-        check(c1.modules[kHelperConvolver].audioTimeNs - c0.modules[kHelperConvolver].audioTimeNs == 128 * framesToNs(256, 48000) &&
-                  c1.modules[kHelperSubFir].audioTimeNs == c0.modules[kHelperSubFir].audioTimeNs &&
-                  c1.modules[kHelperMixFir].audioTimeNs == c0.modules[kHelperMixFir].audioTimeNs,
-              "U5: csak a konvolver modul könyvel hangidőt (128 blokk), a két FIR modul nem");
-#endif
 
         // Keresztúsztatás új IR-rel: két zita példány egyidejűleg futhat azonos szinten adatverseny nélkül
         ir.left[1] = 0.25f;
@@ -736,11 +786,11 @@ void testZitaHelperCpuMeasurementK1() {
             chain.process(L.data(), R.data(), L.size());
         }
         const auto c2 = chain.helperCpuSnapshot();
-#if !defined(_WIN32)
-        check(c2.modules[kHelperConvolver].audioTimeNs > c1.modules[kHelperConvolver].audioTimeNs &&
-                  computeCpuRatio(c1, c2).valid,
-              "K1: keresztúsztatás közben is monoton nőnek a halmozott segédszál-számlálók");
-#endif
+        if (PlatformThreadCpuClock::active()) {
+            check(c2.modules[kHelperConvolver].audioTimeNs > c1.modules[kHelperConvolver].audioTimeNs &&
+                      computeCpuRatio(c1, c2).valid,
+                  "K1: keresztúsztatás közben is monoton nőnek a halmozott segédszál-számlálók");
+        }
 
         // MonoBass FIR segédszál mérése (konvolver kikapcsolva)
         p.set(ee_analyzer::kFlagConvolver, false);
@@ -757,20 +807,20 @@ void testZitaHelperCpuMeasurementK1() {
         }
         const auto f1 = chain.helperCpuSnapshot();
         const auto rf = computeCpuRatio(f0, f1);
-#if defined(_WIN32)
-        check(!rf.valid, "K1 FIR (Windows): valid == false");
-#else
-        bool anyFirWorkerLevel = false;
-        for (size_t lv = 1; lv < kMaxHelperLevels; ++lv) {
-            if (counterDelta(f0.modules[kHelperSubFir].levelCpuNs[lv], f1.modules[kHelperSubFir].levelCpuNs[lv]) > 0)
-                anyFirWorkerLevel = true;
+        if (!PlatformThreadCpuClock::active()) {
+            check(!rf.valid, "K1 FIR (óra nélkül): valid == false");
+        } else {
+            bool anyFirWorkerLevel = false;
+            for (size_t lv = 1; lv < kMaxHelperLevels; ++lv) {
+                if (counterDelta(f0.modules[kHelperSubFir].levelCpuNs[lv], f1.modules[kHelperSubFir].levelCpuNs[lv]) > 0)
+                    anyFirWorkerLevel = true;
+            }
+            check(rf.valid && rf.audioTimeNs > 0 && anyFirWorkerLevel && rf.ratioMax > 0.0,
+                  "K1: valódi MonoBass FIR zita-segédszálai mérnek (legalább egy k>=1 szint > 0, valid, ratioMax > 0)");
+            check(f1.modules[kHelperSubFir].audioTimeNs - f0.modules[kHelperSubFir].audioTimeNs == 128 * framesToNs(256, 48000) &&
+                      f1.modules[kHelperConvolver].audioTimeNs == f0.modules[kHelperConvolver].audioTimeNs,
+                  "U5: a mélyvágás FIR-je a saját modulszámlálójába könyvel, a konvolveré nem nő");
         }
-        check(rf.valid && rf.audioTimeNs > 0 && anyFirWorkerLevel && rf.ratioMax > 0.0,
-              "K1: valódi MonoBass FIR zita-segédszálai mérnek (legalább egy k>=1 szint > 0, valid, ratioMax > 0)");
-        check(f1.modules[kHelperSubFir].audioTimeNs - f0.modules[kHelperSubFir].audioTimeNs == 128 * framesToNs(256, 48000) &&
-                  f1.modules[kHelperConvolver].audioTimeNs == f0.modules[kHelperConvolver].audioTimeNs,
-              "U5: a mélyvágás FIR-je a saját modulszámlálójába könyvel, a konvolveré nem nő");
-#endif
 
         // U5: két modul egyszerre (mélyvágás FIR + konvolver), a valódi láncon
         p.set(ee_analyzer::kFlagConvolver, true);
@@ -785,19 +835,19 @@ void testZitaHelperCpuMeasurementK1() {
         const auto rb = computeCpuRatio(b0, b1);
         const auto rbSub = computeCpuRatio(b0.modules[kHelperSubFir], b1.modules[kHelperSubFir]);
         const auto rbConv = computeCpuRatio(b0.modules[kHelperConvolver], b1.modules[kHelperConvolver]);
-#if defined(_WIN32)
-        check(!rb.valid, "U5 (Windows): valid == false");
-#else
-        check(rbSub.valid && rbConv.valid && rbSub.audioTimeNs == 128 * framesToNs(256, 48000) &&
-                  rbConv.audioTimeNs == rbSub.audioTimeNs &&
-                  b1.modules[kHelperMixFir].audioTimeNs == b0.modules[kHelperMixFir].audioTimeNs,
-              "U5: két aktív modul külön számlálóban, mindkettő 128 blokk hangidővel; a keverés FIR-je nem könyvel");
-        check(rb.valid && nearEq(rb.ratioMax, std::max(rbSub.ratioMax, rbConv.ratioMax), 1e-12) &&
-                  nearEq(rb.ratioSum, rbSub.ratioSum + rbConv.ratioSum, 1e-12),
-              "U5: a lánc hányada a két modul közül a nagyobbik, az összeg csak diagnosztika");
-        std::printf("  U5 valódi lánc: FIR %.4f, konvolver %.4f, lánc (ratioMax) %.4f\n", rbSub.ratioMax, rbConv.ratioMax,
-                    rb.ratioMax);
-#endif
+        if (!PlatformThreadCpuClock::active()) {
+            check(!rb.valid, "U5 (óra nélkül): valid == false");
+        } else {
+            check(rbSub.valid && rbConv.valid && rbSub.audioTimeNs == 128 * framesToNs(256, 48000) &&
+                      rbConv.audioTimeNs == rbSub.audioTimeNs &&
+                      b1.modules[kHelperMixFir].audioTimeNs == b0.modules[kHelperMixFir].audioTimeNs,
+                  "U5: két aktív modul külön számlálóban, mindkettő 128 blokk hangidővel; a keverés FIR-je nem könyvel");
+            check(rb.valid && nearEq(rb.ratioMax, std::max(rbSub.ratioMax, rbConv.ratioMax), 1e-12) &&
+                      nearEq(rb.ratioSum, rbSub.ratioSum + rbConv.ratioSum, 1e-12),
+                  "U5: a lánc hányada a két modul közül a nagyobbik, az összeg csak diagnosztika");
+            std::printf("  U5 valódi lánc: FIR %.4f, konvolver %.4f, lánc (ratioMax) %.4f\n", rbSub.ratioMax, rbConv.ratioMax,
+                        rb.ratioMax);
+        }
         chain.stopWorker();
     }
 
@@ -833,13 +883,13 @@ void testZitaHelperCpuMeasurementK1() {
             dsp.process(lr.data(), 256);
         }
         const auto d1 = dsp.helperCpuSnapshot();
-#if defined(_WIN32)
-        check(!computeCpuRatio(d0, d1).valid, "U1 (Windows): valid == false");
-#else
-        check(d1.modules[kHelperConvolver].audioTimeNs - d0.modules[kHelperConvolver].audioTimeNs == 64 * framesToNs(256, 48000) &&
-                  computeCpuRatio(d0, d1).valid,
-              "U1: ChainPlayerDsp::helperCpuSnapshot() a valódi lánc konvolver-moduljának hangidejét adja (64 blokk)");
-#endif
+        if (!PlatformThreadCpuClock::active()) {
+            check(!computeCpuRatio(d0, d1).valid, "U1 (óra nélkül): valid == false");
+        } else {
+            check(d1.modules[kHelperConvolver].audioTimeNs - d0.modules[kHelperConvolver].audioTimeNs == 64 * framesToNs(256, 48000) &&
+                      computeCpuRatio(d0, d1).valid,
+                  "U1: ChainPlayerDsp::helperCpuSnapshot() a valódi lánc konvolver-moduljának hangidejét adja (64 blokk)");
+        }
         check(dsp.helperStops() == 0 && !dsp.helperFallbackActive(),
               "U1: ép konvolvernél a továbbított helperStops 0, a tartalék-jelző hamis");
     }

@@ -739,8 +739,9 @@ private:
             runConvolver(L, R, m, false);
         }
         if constexpr (load::PlatformThreadCpuClock::kSupported) {
-            // Legfeljebb három relaxed fetch_add (aktív modulonként egy); nincs foglalás, zár, I/O
-            if (helperSub || helperMix || helperConv) {
+            // Legfeljebb három relaxed fetch_add (aktív modulonként egy); nincs foglalás, zár, I/O. Windowson csak a
+            // kalibrált órával (a pluginban, az audiodg-ben soha): óra nélkül a hangidő sem könyvelődik.
+            if ((helperSub || helperMix || helperConv) && load::PlatformThreadCpuClock::active()) {
                 const uint32_t sr = sampleRate_.load(std::memory_order_relaxed);
                 if (helperSub) helperCpuCounters_[load::kHelperSubFir].addAudioFrames(m, sr);
                 if (helperMix) helperCpuCounters_[load::kHelperMixFir].addAudioFrames(m, sr);

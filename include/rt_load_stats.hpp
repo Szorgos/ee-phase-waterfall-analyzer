@@ -300,6 +300,20 @@ template <typename Clock>
 inline constexpr bool kClockSupported = ClockSupportTrait<Clock>::value;
 
 /**
+ * Futásidejű kapcsoló (1w): ha a Clock-nak van statikus active() tagja, az mondja meg, mér-e most az óra (Windowson
+ * a kalibráció után igaz). Ilyen tag hiányában mindig igaz (a POSIX-óra és a tesztek injektált órái).
+ */
+template <typename Clock, typename = void>
+struct ClockActiveTrait {
+    static bool active() noexcept { return true; }
+};
+
+template <typename Clock>
+struct ClockActiveTrait<Clock, std::void_t<decltype(Clock::active())>> {
+    static bool active() noexcept { return static_cast<bool>(Clock::active()); }
+};
+
+/**
  * Sablonparaméteres szál-CPU-idő mérő (terv 2.4, J1, 6.1).
  *
  * A Clock sablonparaméter egy hívható objektum, amely a mért szál aktuális halmozott CPU-idejét adja
@@ -334,6 +348,7 @@ public:
      */
     void prime() noexcept {
         if constexpr (!kSupported) return;
+        if (!clockActive()) return;
         lastCpuNs_ = static_cast<uint64_t>(clock_());
         initialized_ = true;
     }
@@ -349,6 +364,7 @@ public:
             (void)audioNs;
             return 0u;
         }
+        if (!clockActive()) return 0u;
         const uint64_t now = static_cast<uint64_t>(clock_());
         if (!initialized_) {
             lastCpuNs_ = now;
@@ -371,6 +387,7 @@ public:
      */
     uint64_t markStepCpuOnly() noexcept {
         if constexpr (!kSupported) return 0u;
+        if (!clockActive()) return 0u;
         const uint64_t now = static_cast<uint64_t>(clock_());
         if (!initialized_) {
             lastCpuNs_ = now;
@@ -386,6 +403,7 @@ public:
     /** Szakasz-mód kezdete a mért szálon: visszaadja a kezdő CPU-óra értéket (ns). */
     uint64_t beginSpan() noexcept {
         if constexpr (!kSupported) return 0u;
+        if (!clockActive()) return 0u;
         return static_cast<uint64_t>(clock_());
     }
 
@@ -396,6 +414,7 @@ public:
             (void)audioNs;
             return 0u;
         }
+        if (!clockActive()) return 0u;
         const uint64_t now = static_cast<uint64_t>(clock_());
         const uint64_t dCpu = counterDelta(startCpuNs, now);
         lastCpuNs_ = now;
@@ -415,6 +434,7 @@ public:
             (void)startCpuNs;
             return 0u;
         }
+        if (!clockActive()) return 0u;
         const uint64_t now = static_cast<uint64_t>(clock_());
         const uint64_t dCpu = counterDelta(startCpuNs, now);
         lastCpuNs_ = now;
@@ -434,6 +454,9 @@ public:
     const Clock& clock() const noexcept { return clock_; }
 
 private:
+    /** Futásidejű kapcsoló (Windowson a kalibráció előtt hamis): ilyenkor a mérő semmit nem könyvel. */
+    static bool clockActive() noexcept { return ClockActiveTrait<Clock>::active(); }
+
     Clock clock_;                 // csak a mért szál hívja (tesztben a tesztszál lépteti)
     ThreadCpuCounters counters_;  // írja: a mért szál; olvassa: figyelő szál / hibajelentés
     uint64_t lastCpuNs_ = 0;      // kizárólag a mért szál írja és olvassa

@@ -3497,7 +3497,8 @@ static void testRunningSettingsInUseAndLoadStats() {
     const auto cpu1 = p.decoderPairCpuSnapshot();
     const auto decRatio = ee_analyzer::load::computeCpuRatio(cpu0, cpu1);
 #if defined(_WIN32)
-    CHECK(!decRatio.valid, "Windowson a dekódoló szál-CPU-óra még NINCS MEGVALÓSÍTVA -> valid == false");
+    // Ez a teszt nem kalibrálja a Windows szál-CPU-óráját (azt a motor a main()-ben teszi), ezért itt nincs mérés.
+    CHECK(!decRatio.valid, "Windowson kalibráció nélkül a dekódoló szál-CPU-órája nem mér -> valid == false");
 #else
     CHECK(decRatio.valid && decRatio.audioTimeNs > 0 && decRatio.cpuTimeNs > 0,
           "dekódoló szál CPU-mérője valós feldolgozásnál mér (audioNs=%llu, cpuNs=%llu)",
@@ -3544,7 +3545,7 @@ static void testRunningSettingsInUseAndLoadStats() {
         const uint64_t dAudioNs = ee_analyzer::load::counterDelta(d0.audioTimeNs, d1.audioTimeNs);
         const uint64_t fileDurationNs = ee_analyzer::load::framesToNs(dFrames, dSr);
 #if defined(_WIN32)
-        CHECK(dAudioNs == 0, "A1 (Windows): nem támogatott óránál dAudioNs == 0");
+        CHECK(dAudioNs == 0, "A1 (Windows): kalibrálatlan óránál dAudioNs == 0");
 #else
         const uint64_t diffNs = dAudioNs > fileDurationNs ? dAudioNs - fileDurationNs : fileDurationNs - dAudioNs;
         CHECK(p.decodeAtEnd() && diffNs <= 1'000'000ULL,

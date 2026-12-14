@@ -405,6 +405,11 @@ public:
     bool transparent() const { return transparent_.load(); }
     MonoRuntime monoRuntime(const ParamData& wanted) const { return chain_.monoRuntime(wanted); }
     uint64_t lastDataMs() const { return lastData_.load(); }
+    // Túlterhelés-figyelő (1w; a ChainPlayerDsp mintájára): a lánc FIR- és konvolver-segédszálainak T4-e és CPU-ideje.
+    // A lejátszó és a rendszerhang-híd ugyanezt a láncot használja, ezért ez egyetlen forrás (figyelő szál olvassa).
+    uint64_t helperStops() const noexcept { return chain_.helperStops(); }
+    bool helperFallbackActive() const noexcept { return chain_.helperFallbackActive(); }
+    load::HelperModulesCpuSnapshot helperCpuSnapshot() const noexcept { return chain_.helperCpuSnapshot(); }
     std::string magicDiagJson() const {
         magic::MagicDiag d;
         return chain_.magicDiag(d) ? magic::diagToJson(d) : std::string();
@@ -885,6 +890,9 @@ int main(int argc, char** argv) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     // Nyelv (tálcamenü, üzenetek): a felületen választott, különben a Windows nyelve
     aq_i18n::init();
+    // Túlterhelés-figyelő (1w): a szál-CPU-óra kalibrálása (kb. 60 ms alvás), MIELŐTT bármely mért szál (lejátszó,
+    // híd, hangkimenet, FIR / konvolver) elindulna. Kalibráció nélkül a mérők semmit nem könyvelnek (nincs hamis adat).
+    if (!load::calibrateThreadCpuClock()) std::cout << "[Terhelés] A szál-CPU-óra nem kalibrálható; a CPU-idő mérése ki.\n";
 
     // Indításkori visszaállítás (startup_restore.hpp): az utolsó működő lánc és az IR (a Windows-on több kimenet
     // és hangkimenet-beállítás nincs). Mód „ask”: a felület kérdez, addig az alapállapot marad.

@@ -636,7 +636,7 @@ int main() {
         const auto cpu1 = br.bridgePairCpuSnapshot();
         const auto ratio = load::computeCpuRatio(cpu0, cpu1);
 #if defined(_WIN32)
-        CHECK(!ratio.valid, "L10: Windowson a szál-CPU-óra még NINCS MEGVALÓSÍTVA -> valid == false");
+        CHECK(!ratio.valid, "L10: Windowson kalibráció nélkül a szál-CPU-óra nem mér -> valid == false");
 #else
         CHECK(ratio.valid && ratio.audioTimeNs > 0 && ratio.cpuTimeNs > 0 &&
               cpu1.worker.cpuTimeNs > cpu0.worker.cpuTimeNs,

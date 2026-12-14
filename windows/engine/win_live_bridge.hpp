@@ -398,6 +398,23 @@ public:
     /** A híd fut, és a kimenete kizárólagos (WASAPI exclusive vagy ASIO): a DSP-lánc ilyenkor a hídban fut. */
     bool dspInEngine() const { return active_.load(std::memory_order_acquire) && output_.exclusiveActive(); }
     uint32_t actualRate() const { return active_.load(std::memory_order_acquire) ? appliedDstRate_.load(std::memory_order_relaxed) : 0; }
+
+    // ---- Túlterhelés-figyelő (1w): a közös híd és a híd kimenetének halmozott mérőszámai. Bármely szálról (a
+    // hangszálról nem); mind atomi olvasás, a status() a híd meglévő állapotolvasója. A számlálók a híd
+    // újrakonfigurálásakor és a kimenet újranyitásakor sem nullázódnak.
+    /** A közös híd állapota (forrás- és célráta, motor, előtöltés); nem futó hídnál is a legutóbbi beállítás. */
+    livebridge::BridgeStatus bridgeStatus() const { return bridge_.status(); }
+    /** T2: a híd feldolgozási éhezésének és a bemenet érkezésének számlálói. */
+    load::BridgeCountersSnapshot loadCountersSnapshot() const noexcept { return bridge_.loadCountersSnapshot(); }
+    /** A híd munkaszálának és felmintavételező segédszálának CPU- és hangideje. */
+    load::ThreadPairCpuSnapshot bridgePairCpuSnapshot() const noexcept { return bridge_.bridgePairCpuSnapshot(); }
+    /** A híd felmintavételezőjének tényleges szálszáma és pontossága (bit). */
+    int threadsInUse() const noexcept { return bridge_.threadsInUse(); }
+    int precisionInUse() const noexcept { return bridge_.precisionInUse(); }
+    /** T3: a híd kimenetének (kizárólagos WASAPI / ASIO) elkésett periódusai. */
+    uint64_t outputLateAudioPeriods() const noexcept { return output_.lateAudioPeriods(); }
+    /** A híd kimeneti szálának CPU- és hangideje (a DSP-lánc a hídnál itt fut). */
+    load::ThreadCpuSnapshot outputDspCpuSnapshot() const noexcept { return output_.dspCpuSnapshot(); }
     /** A híd valódi kimeneti WASAPI-eszközének azonosítója (üres, ha a híd nem nyitott WASAPI-t vagy ASIO fut). */
     std::wstring currentOutputId() const {
         std::lock_guard<std::mutex> lk(statusMu_);
