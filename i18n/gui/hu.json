@@ -2166,7 +2166,7 @@
   "mono.running": "Futó mód: {mode} · késleltetés: {ms} ms",
   "mono.runningDiffers": "A motor a választottól eltérő módot futtat.",
   "mono.waiting": "Átvételre vár: a motor még nem jelentette a futó módot és a késleltetést. A beállítást hang feldolgozásakor veszi át; egyes hangutakon nem jelenti.",
-  "mono.firFallback": "A FIR nem tudott futni (túlterhelés), helyette IIR dolgozik. Újrapróbálás: válts módot vagy beállítást.",
+  "mono.firFallback": "A FIR-szűrő nem indult el, vagy leállt, ezért helyette IIR dolgozik. Újrapróbálás: válts módot vagy frekvenciát.",
   "mono.rateBypass": "Ezen a mintavételi frekvencián a jel érintetlenül megy át, a szűrő nem dolgozik.",
   "mono.latencyVideoHint": "Videónál ez a késleltetés kép–hang csúszást okozhat.",
   "mono.subHint": "A Mono kapcsolójától függetlenül működik. Zenehallgatáshoz 15 Hz, bakelithez (dübörgés ellen) 25 Hz a javasolt.",

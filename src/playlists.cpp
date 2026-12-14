@@ -170,6 +170,26 @@ void PlaylistStore::seedOnce(const std::vector<std::pair<std::string, std::strin
     changedLocked();
 }
 
+bool PlaylistStore::relocalizeDefaults(const std::vector<std::pair<std::string, std::string>>& target,
+                                       const std::vector<std::pair<std::string, std::string>>& other) {
+    std::lock_guard<std::mutex> lk(m_);
+    bool changed = false;
+    for (auto& l : lists_) {
+        if (!l.smart) continue;
+        for (size_t k = 0; k < target.size() && k < other.size(); ++k) {
+            if (l.name != other[k].first || l.rules != other[k].second) continue;
+            const std::string n = cleanName(target[k].first);
+            if (n != l.name) {
+                l.name = n;
+                changed = true;
+            }
+            break;
+        }
+    }
+    if (changed) changedLocked();
+    return changed;
+}
+
 std::string PlaylistStore::create(const std::string& name, std::vector<QueueItem> items, std::string& id) {
     const std::string n = cleanName(name);
     if (n.empty()) return "name";

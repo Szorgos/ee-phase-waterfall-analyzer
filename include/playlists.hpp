@@ -53,6 +53,14 @@ public:
     std::string setRules(const std::string& id, const std::string& rules);
     /** A beépített alaplisták (név, szabályok) egyszer, az első induláskor; később a felhasználó törölheti őket. */
     void seedOnce(const std::vector<std::pair<std::string, std::string>>& lists);
+    /**
+     * Az alaplisták nevének átállítása a másik nyelvre: target a kívánt, other a másik nyelv (név, szabályok) sora,
+     * azonos sorrendben. Csak az az okos lista változik, amelynek a neve és a szabályai is pontosan egyeznek az other
+     * egyik sorával (a felhasználó által átnevezett vagy átszabott listához nem nyúl). Az "updated" nem változik (nem
+     * felhasználói szerkesztés); mentés és rev-növelés csak akkor, ha volt átnevezés. true: volt átnevezés.
+     */
+    bool relocalizeDefaults(const std::vector<std::pair<std::string, std::string>>& target,
+                            const std::vector<std::pair<std::string, std::string>>& other);
     std::string rename(const std::string& id, const std::string& name);
     std::string remove(const std::string& id);
     /** Hozzáadás a position helyére (a lista végénél nagyobb vagy negatív: a végére). */

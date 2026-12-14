@@ -745,7 +745,8 @@ struct Core {
     c->playQueue.restore(linux_store::loadQueue());
     c->playlists.load(linux_store::loadPlaylists());
     c->playQueue.setPlayedCallback([c](const std::string& id) { c->playStats.record(id); });
-    c->playlists.seedOnce(library::defaultSmartLists(aq_i18n::savedLanguage() == "hu"));
+    c->playlists.seedOnce(library::defaultSmartLists(aq_i18n::code() == "hu"));
+    library::relocalizeDefaultSmartLists(c->playlists, aq_i18n::code() == "hu");   // korábban más nyelven magolt nevek
 
     c->musicLibrary.setCacheStorage([] { return linux_store::loadLibraryCache(); },
                                     [](const std::string& doc) {
@@ -992,8 +993,11 @@ struct Core {
     };
     cb.getLanguage = [] { return aq_i18n::savedLanguage(); };
     __weak AppDelegate* weakSelf = self;
-    cb.setLanguage = [weakSelf](const std::string& l) {
-        if (aq_i18n::set(l) && !aq_i18n::saveLanguage(l)) std::cerr << "[Nyelv] Figyelem: a language.txt nem írható.\n";
+    cb.setLanguage = [weakSelf, c](const std::string& l) {
+        if (aq_i18n::set(l)) {
+            if (!aq_i18n::saveLanguage(l)) std::cerr << "[Nyelv] Figyelem: a language.txt nem írható.\n";
+            library::relocalizeDefaultSmartLists(c->playlists, aq_i18n::code() == "hu");
+        }
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf languageChanged]; });
     };
     // A legújabb kiadás ellenőrzése (6 óránként, a rendszer curl programjával; AQULIFY_NO_UPDATE_CHECK=1: kikapcsolva)
