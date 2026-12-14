@@ -114,7 +114,7 @@
   "lanc-kapcsolo:outputs": {"fajta":"kapcsolo","uzenet":"set_multiout","mezo":"enabled"}
  },
  "Modul – eq": {
-  "input-preamp": {"fajta":"ertek","uzenet":"set_preamp","mezo":"val"},
+  "input-preamp": {"fajta":"ertek","uzenet":"set_preamp","megj":"A küldött érték a beírttól eltérhet: a 4.x túlvezérlés-védelme a preampot a görbecsúcs alá viszi (eq-preamp-skala, b490f66). Az értéket a preampGuard.test.ts ellenőrzi."},
   "btn-auto-preamp": {"fajta":"gomb","uzenet":"set_preamp"},
   "select-eq-band": {"fajta":"lista","uzenet":null},
   "btn-add-band": {"fajta":"gomb","uzenet":"set_eq"},

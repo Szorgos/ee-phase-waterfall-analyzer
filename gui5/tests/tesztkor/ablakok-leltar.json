@@ -210,6 +210,11 @@
    "fajta": "valaszto",
    "uzenet": null
   },
+  "import-tab-opra": {
+   "fajta": "valaszto",
+   "uzenet": null,
+   "megj": "OPRA-forrás (opra-bekotes); a lista kattintásra HTTP-n érkezik, WS-üzenetet nem küld"
+  },
   "autoeq-search-input": {
    "fajta": "ertek",
    "uzenet": null
