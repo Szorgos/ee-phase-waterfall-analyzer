@@ -127,7 +127,7 @@ export function LoadAdvisorCard({ readOnly }: { readOnly: boolean }) {
   const la = lastStatus?.loadAdvisor;
   const isV2 = isLoadAdvisorV2(la);
   const smoothed = computeSmoothedReserve(laReserveHistory, la?.reserve);
-  const overallReserve = minReserve(smoothed);
+  const overallReserve = minReserve(smoothed, laReserveHistory.noData);
 
   const statusInfo = (() => {
     if (isV2) {
@@ -154,16 +154,17 @@ export function LoadAdvisorCard({ readOnly }: { readOnly: boolean }) {
   const helperFallback = Boolean(la?.helperFallback);
   const toggleDisabled = readOnly || caps.player !== true;
 
-  const activeChannels: Array<{ id: "decoder" | "bridge" | "dsp"; label: string; value: number }> = [];
-  if (typeof smoothed.decoder === "number") {
-    activeChannels.push({ id: "decoder", label: t("la2.target.player"), value: smoothed.decoder });
-  }
-  if (typeof smoothed.bridge === "number") {
-    activeChannels.push({ id: "bridge", label: t("la2.target.system"), value: smoothed.bridge });
-  }
-  if (typeof smoothed.dsp === "number") {
-    activeChannels.push({ id: "dsp", label: t("la2.target.dsp"), value: smoothed.dsp });
-  }
+  // `value: null` = „nincs adat”: addig mért szál, amelynek a tartaléka most ismeretlen.
+  const activeChannels = (
+    [
+      ["decoder", "la2.target.player"],
+      ["bridge", "la2.target.system"],
+      ["dsp", "la2.target.dsp"],
+    ] as const
+  ).flatMap(([id, labelKey]) => {
+    const value = smoothed[id] ?? null;
+    return value !== null || laReserveHistory.noData[id] ? [{ id, label: t(labelKey), value }] : [];
+  });
 
   return (
     <Card className="flex flex-col gap-3 text-[12px]" data-testid="card-load-advisor">
@@ -192,11 +193,16 @@ export function LoadAdvisorCard({ readOnly }: { readOnly: boolean }) {
                   key={ch.id}
                   className="flex items-center justify-between gap-3 text-[11px]"
                   data-testid={`la-reserve-${ch.id}`}
+                  data-nodata={ch.value === null ? "1" : undefined}
                 >
                   <span className="text-ink-muted">{ch.label}</span>
-                  <span className="font-mono tabular-nums text-ink font-medium">
-                    {Math.round(ch.value * 100)} %
-                  </span>
+                  {ch.value === null ? (
+                    <span className="text-ink-muted">{t("la2.reserveNoData")}</span>
+                  ) : (
+                    <span className="font-mono tabular-nums text-ink font-medium">
+                      {Math.round(ch.value * 100)} %
+                    </span>
+                  )}
                 </div>
               ))}
             </div>

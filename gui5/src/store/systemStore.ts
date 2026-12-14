@@ -513,7 +513,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
           (phase === "observe" || phase === "resolved" || phase === "snoozed");
         return {
           lastStatus: st,
-          laReserveHistory: pushReserveSample(prev.laReserveHistory, st.loadAdvisor?.reserve),
+          laReserveHistory: pushReserveSample(prev.laReserveHistory, st.loadAdvisor?.reserve, phase),
           ...(isV2 && prev.laUndoSnapshot !== null ? { laUndoSnapshot: null } : {}),
           ...(clearPending ? { laPending: false } : {}),
         };
@@ -537,7 +537,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
             },
             laReserveHistory:
               stMsg.loadAdvisor !== undefined
-                ? pushReserveSample(prev.laReserveHistory, stMsg.loadAdvisor.reserve)
+                ? pushReserveSample(prev.laReserveHistory, stMsg.loadAdvisor.reserve, stMsg.loadAdvisor.phase)
                 : prev.laReserveHistory,
             ...(isV2 && prev.laUndoSnapshot !== null ? { laUndoSnapshot: null } : {}),
           };

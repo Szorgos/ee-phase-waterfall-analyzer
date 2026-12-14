@@ -9,11 +9,17 @@ import { LoadAdvisorOptionsDialog } from "@/components/dialogs/LoadAdvisorOption
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
-import { EMPTY_RESERVE_HISTORY } from "@/utils/loadAdvisor";
+import {
+  computeSmoothedReserve,
+  EMPTY_RESERVE_HISTORY,
+  minReserve,
+  pushReserveSample,
+  type ReserveHistory,
+} from "@/utils/loadAdvisor";
 import { PlayerTab } from "@/views/settings/PlayerTab";
 import { RateTab } from "@/views/settings/RateTab";
 import { SoundQualityCard } from "@/views/sound/SoundQualityCard";
-import type { ClientMessage, QualityState } from "@/ws/protocol";
+import type { ClientMessage, LoadAdvisorPhase, LoadAdvisorReserve, QualityState } from "@/ws/protocol";
 
 const sentMessages: ClientMessage[] = [];
 
@@ -470,6 +476,91 @@ describe("„Más könnyítés…” ablak (LoadAdvisorOptionsDialog)", () => {
     expect(sentMessages).toEqual([
       { type: "load_advisor_apply", id: "tier", to: "balanced" },
     ]);
+  });
+});
+
+describe("Tartalék „nincs adat” állapota, ha egy addig mért szál eltűnik", () => {
+  /** A minták sorban a valódi `pushReserveSample`-ön; a mérő értéke a kártyával azonos úton számolva. */
+  const run = (samples: Array<[LoadAdvisorPhase, LoadAdvisorReserve | undefined]>) => {
+    let hist: ReserveHistory = EMPTY_RESERVE_HISTORY;
+    let raw: LoadAdvisorReserve | undefined;
+    for (const [phase, reserve] of samples) {
+      raw = reserve;
+      hist = pushReserveSample(hist, reserve, phase);
+    }
+    const smoothed = computeSmoothedReserve(hist, raw);
+    return { noData: hist.noData, smoothed, gauge: minReserve(smoothed, hist.noData) };
+  };
+  const both: LoadAdvisorReserve = { bridge: 0.82, dsp: 0.9 };
+
+  it("kiéheztetett híd: bridge + dsp után {dsp: 1.0} watch mellett → nincs adat, a mérő null, és az is marad", () => {
+    for (const phase of ["watch", "overload"] as const) {
+      const r = run([["ok", both], [phase, { dsp: 1.0 }], [phase, { dsp: 1.0 }]]);
+      expect(r.noData).toEqual({ decoder: false, bridge: true, dsp: false });
+      expect(r.smoothed.bridge).toBeUndefined();
+      expect(r.smoothed.dsp).toBe(1);
+      expect(r.gauge).toBeNull();
+    }
+    // Ha a teljes reserve mező kimarad, minden addig mért szál „nincs adat”
+    expect(run([["watch", both], ["watch", undefined]]).noData).toEqual({ decoder: false, bridge: true, dsp: true });
+  });
+
+  it("helyreállás: a bridge újra megjön → a mostani módon számol", () => {
+    const r = run([["ok", both], ["watch", { dsp: 1.0 }], ["watch", { bridge: 0.4, dsp: 1.0 }]]);
+    expect(r.noData.bridge).toBe(false);
+    expect(r.smoothed.bridge).toBe(0.4);
+    expect(r.gauge).toBe(0.4);
+  });
+
+  it("minden más fázisban a „nincs adat” megszűnik, és ok-ból eltűnő szál nem is lesz az", () => {
+    for (const phase of ["ok", "applying", "observe", "resolved", "snoozed"] as const) {
+      const r = run([["ok", both], ["watch", { dsp: 1.0 }], [phase, { dsp: 1.0 }]]);
+      expect(r.noData.bridge).toBe(false);
+      expect(r.smoothed.bridge).toBeUndefined();
+      expect(r.gauge).toBe(1);
+    }
+    expect(run([["ok", both], ["ok", { dsp: 1.0 }]]).gauge).toBeCloseTo(0.95); // medián(0,9; 1,0)
+  });
+
+  it("a sosem mért szál nem jelenik meg", () => {
+    const r = run([["watch", { dsp: 0.9 }], ["overload", { dsp: 0.8 }]]);
+    expect(r.noData).toEqual(EMPTY_RESERVE_HISTORY.noData);
+    expect(r.smoothed).not.toHaveProperty("decoder");
+    expect(r.smoothed).not.toHaveProperty("bridge");
+    expect(r.gauge).toBeCloseTo(0.85);
+  });
+
+  it("kártya: a sor megmarad „nincs adat” felirattal, a mérő „—”; status és state üzenetből is", async () => {
+    pushStatus({ loadAdvisor: { v: 2, phase: "ok", reserve: both } });
+    pushStatus({ loadAdvisor: { v: 2, phase: "watch", where: "system", reserve: { dsp: 1.0 } } });
+    await act(async () => root.render(<RateTab readOnly={false} />));
+
+    const bridge = () => q("la-reserve-bridge", container);
+    const gauge = () => q("la-reserve-gauge", container)!;
+    expect(bridge()!.getAttribute("data-nodata")).toBe("1");
+    expect(bridge()!.textContent).toContain("nincs adat");
+    expect(gauge().getAttribute("data-reserve")).toBe("");
+    expect(gauge().textContent).toContain("—");
+    expect(q("la-reserve-dsp", container)!.textContent).toContain("95 %"); // medián(0,9; 1,0)
+    expect(q("la-reserve-decoder", container)).toBeNull();
+
+    // Helyreállás `state` üzenetből
+    await act(async () => {
+      useSystemStore.getState().ingestServerMessage({
+        type: "state",
+        loadAdvisor: { v: 2, phase: "watch", where: "system", reserve: { bridge: 0.4, dsp: 1.0 } },
+      } as never);
+    });
+    expect(bridge()!.getAttribute("data-nodata")).toBeNull();
+    expect(bridge()!.textContent).toContain("40 %");
+    expect(gauge().getAttribute("data-reserve")).toBe("40");
+
+    // Újra eltűnik, majd ok: a sor eltűnik, a mérő a maradékból számol
+    await act(async () => pushStatus({ loadAdvisor: { v: 2, phase: "overload", reserve: { dsp: 1.0 } } }));
+    expect(gauge().getAttribute("data-reserve")).toBe("");
+    await act(async () => pushStatus({ loadAdvisor: { v: 2, phase: "ok", reserve: { dsp: 1.0 } } }));
+    expect(bridge()).toBeNull();
+    expect(gauge().getAttribute("data-reserve")).toBe("100");
   });
 });
 

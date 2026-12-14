@@ -1,4 +1,5 @@
 import type {
+  LoadAdvisorPhase,
   LoadAdvisorReserve,
   LoadAdvisorState,
   LoadAdvisorStep,
@@ -7,16 +8,21 @@ import type {
 
 export type TranslateFn = (key: string, vars?: Record<string, string | number>) => string;
 
+export type ReserveChannel = "decoder" | "bridge" | "dsp";
+
 export interface ReserveHistory {
   decoder: number[];
   bridge: number[];
   dsp: number[];
+  /** Addig mért szál, amelynek a tartaléka figyelés vagy túlterhelés közben eltűnt („nincs adat”). */
+  noData: Record<ReserveChannel, boolean>;
 }
 
 export const EMPTY_RESERVE_HISTORY: ReserveHistory = {
   decoder: [],
   bridge: [],
   dsp: [],
+  noData: { decoder: false, bridge: false, dsp: false },
 };
 
 /** Az utolsó ennyi mintából számolunk mediánt (A6: a decoder tartalék simítatlan a motorból). */
@@ -33,26 +39,35 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
-/** Frissíti a csatornánkénti görgetett ablakot az új `reserve` pillanatképpel. */
+/**
+ * Frissíti a csatornánkénti görgetett ablakot az új `reserve` pillanatképpel.
+ * `phase`: a v2 tanácsadó fázisa (a v1-nél nincs). `watch` / `overload` alatt az eltűnt, addig mért szál
+ * „nincs adat” lesz, és az is marad, amíg újra nem jön érték vagy a fázis meg nem változik.
+ */
 export function pushReserveSample(
   prev: ReserveHistory,
   raw?: LoadAdvisorReserve | null,
+  phase?: LoadAdvisorPhase,
 ): ReserveHistory {
-  const nextChannel = (
-    oldArr: readonly number[],
-    val: number | undefined,
-  ): number[] => {
+  const troubled = phase === "watch" || phase === "overload";
+  const nextChannel = (ch: ReserveChannel): number[] => {
+    const val = raw?.[ch];
     if (typeof val !== "number" || !Number.isFinite(val)) return [];
-    const merged = [...oldArr, clamp01(val)];
+    const merged = [...prev[ch], clamp01(val)];
     return merged.length > RESERVE_MEDIAN_WINDOW
       ? merged.slice(merged.length - RESERVE_MEDIAN_WINDOW)
       : merged;
   };
-  return {
-    decoder: nextChannel(prev.decoder, raw?.decoder),
-    bridge: nextChannel(prev.bridge, raw?.bridge),
-    dsp: nextChannel(prev.dsp, raw?.dsp),
+  const next: ReserveHistory = {
+    decoder: nextChannel("decoder"),
+    bridge: nextChannel("bridge"),
+    dsp: nextChannel("dsp"),
+    noData: { ...EMPTY_RESERVE_HISTORY.noData },
   };
+  for (const ch of ["decoder", "bridge", "dsp"] as const) {
+    next.noData[ch] = troubled && next[ch].length === 0 && (prev[ch].length > 0 || prev.noData[ch]);
+  }
+  return next;
 }
 
 /** Medián tetszőleges véges számlistából; üres listára `null`. */
@@ -87,8 +102,12 @@ export function computeSmoothedReserve(
   return out;
 }
 
-/** A legszűkebb (legkisebb) tartalék a jelenleg dolgozó szálak közül; ha egyik sem aktív, `null`. */
-export function minReserve(res: LoadAdvisorReserve): number | null {
+/**
+ * A legszűkebb (legkisebb) tartalék a jelenleg dolgozó szálak közül; ha egyik sem aktív, `null`.
+ * Ha bármelyik szál „nincs adat”, a legszűkebb tartalék ismeretlen, ezért szintén `null`.
+ */
+export function minReserve(res: LoadAdvisorReserve, noData?: ReserveHistory["noData"]): number | null {
+  if (noData && (noData.decoder || noData.bridge || noData.dsp)) return null;
   const vals = [res.decoder, res.bridge, res.dsp].filter(
     (v): v is number => typeof v === "number" && Number.isFinite(v),
   );
