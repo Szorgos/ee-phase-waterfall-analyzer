@@ -17,7 +17,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { translate } from "@/i18n";
+import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore, type RoomChannel, type RoomEqMode } from "@/store/toolsStore";
@@ -35,19 +35,34 @@ const STEPS = [
 const ERROR_KEY_MAP: Record<string, string> = {
   NOT_IMPLEMENTED: "rw.notImplemented",
   BUSY: "rw.errBusy",
-  UNAUTHORIZED: "rw.errUnauthorized",
-  NO_INPUT_DEVICE: "rw.errNoDevice",
-  MIC_no_device: "rw.errNoDevice",
-  MIC_busy: "rw.errBusy",
-  MIC_permission: "rw.errPermission",
+  UNAUTHORIZED: "rw.errAuth",
+  NO_INPUT_DEVICE: "rw.errNoMic",
+  MIC_no_device: "rw.errNoMic",
+  MIC_busy: "rw.errMicBusy",
+  MIC_permission: "rw.errMicPermission",
   MIC_format: "rw.errMicFormat",
-  MIC_TOO_QUIET: "rw.errTooQuiet",
-  MIC_CLIPPING: "rw.errClipping",
+  MIC_TOO_QUIET: "rw.levelLow",
+  MIC_CLIPPING: "rw.levelHigh",
   NOISY_ROOM: "rw.errNoisy",
   NO_SIGNAL: "rw.errNoSignal",
   PLAYBACK_FAILED: "rw.errPlayback",
-  INVALID_CAL: "rw.calErrUnparsable",
+  INVALID_CAL: "rw.calErrFormat",
 };
+
+/**
+ * A szobamérés hibakódjának lefordított szövege; ismeretlen vagy hiányzó kulcsnál
+ * általános hibaszöveg a kóddal (`rw.errGeneric`), nem a nyers fordítási kulcs.
+ */
+export function roomMeasureErrorText(lang: LangCode, code: string): string {
+  const key = ERROR_KEY_MAP[code];
+  if (key) {
+    const translated = translate(lang, key);
+    if (translated !== key) return translated;
+  }
+  const genericKey = "rw.errGeneric";
+  const generic = translate(lang, genericKey, { code });
+  return generic !== genericKey ? generic : code;
+}
 
 /**
  * Új mérés: 3 lépéses dialógus (F3; korábban 5 lépés, F-063 – F-067). Mikrofon és kalibráció, hangszint, mérés.
@@ -186,7 +201,7 @@ export function RoomCorrectionDialog() {
     : t("rw.step3CalNone");
 
   const measureErrText = room.measureError
-    ? translate(lang, ERROR_KEY_MAP[room.measureError] ?? "") || room.measureError
+    ? roomMeasureErrorText(lang, room.measureError)
     : null;
 
   // A motor lépésazonosítója belső név: a felület a jelentését írja ki (lejátszás vagy feldolgozás)

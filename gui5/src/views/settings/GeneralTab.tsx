@@ -308,7 +308,7 @@ export function GeneralTab({
       <Card className="flex flex-col gap-3 text-[12px]">
         <div className="flex items-center gap-2">
           <RotateCcw size={15} className="text-accent" aria-hidden="true" />
-          <h3 className="m-0 text-[14px] font-semibold text-ink">{t("restore.setting")}</h3>
+          <h3 className="m-0 text-[14px] font-semibold text-ink">{t("restore.section")}</h3>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

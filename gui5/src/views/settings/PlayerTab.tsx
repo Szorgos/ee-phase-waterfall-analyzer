@@ -2,9 +2,22 @@ import { useState } from "react";
 import { Disc3, FolderCog, ShieldAlert, Volume2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Card } from "@/components/ui/Card";
-import { translate } from "@/i18n";
+import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
+
+/**
+ * Az ASIO-hibakód lefordított oka (`ao.asioErr_<kód>`); ismeretlen kódnál általános
+ * szöveg a kóddal (`ao.asioErr_other`), nem a nyers fordítási kulcs.
+ */
+export function asioErrorReason(lang: LangCode, code: string): string {
+  const key = `ao.asioErr_${code}`;
+  const translated = translate(lang, key, { code });
+  if (translated !== key) return translated;
+  const fallbackKey = "ao.asioErr_other";
+  const fallback = translate(lang, fallbackKey, { code });
+  return fallback !== fallbackKey ? fallback : code;
+}
 
 /**
  * Beállítások → Lejátszó fül (F-076):
@@ -256,7 +269,7 @@ export function PlayerTab({
               {asioPath?.fallback && asioPath.error && (
                 <div className="ps-6 text-[11px] text-warn">
                   {t("ao.asioFallback", {
-                    reason: translate(lang, `ao.asioErr_${asioPath.error}`) || asioPath.error,
+                    reason: asioErrorReason(lang, asioPath.error),
                   })}
                 </div>
               )}
