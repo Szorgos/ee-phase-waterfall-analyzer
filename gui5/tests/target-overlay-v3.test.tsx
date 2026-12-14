@@ -134,7 +134,7 @@ afterEach(() => {
 });
 
 describe("3b-1: Célsáv-popover és WS-szabályok", () => {
-  it("a nézetvezérlők nem küldenek WS-üzenetet, max. 3 cél választható, btn-eq-open-compare nincs jelen", () => {
+  it("a nézetvezérlők nem küldenek WS-üzenetet, max. 3 cél választható, és a btn-eq-open-compare megnyitja az Összevetést", () => {
     renderNode(
       <>
         <EqHeaderControls />
@@ -145,9 +145,9 @@ describe("3b-1: Célsáv-popover és WS-szabályok", () => {
     clickEl(byTestId("btn-eq-target"));
     expect(byTestId("eq-target-popover")).toBeTruthy();
 
-    // A 3b-2-ig az Összevetés megnyitása gomb nem jelenhet meg
-    expect(queryTestId("btn-eq-open-compare")).toBeNull();
-    // Mérés nélkül a szobakorrekció-gomb sem jelenik meg
+    // A 3b-2-ben az Összevetés megnyitása gomb jelen van
+    expect(byTestId("btn-eq-open-compare")).toBeTruthy();
+    // Mérés nélkül a szobakorrekció-gomb nem jelenik meg
     expect(queryTestId("btn-eq-target-use-room")).toBeNull();
 
     // 3 cél kiválasztása

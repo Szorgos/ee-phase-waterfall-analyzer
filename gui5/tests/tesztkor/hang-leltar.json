@@ -77,7 +77,8 @@
   "select-eq-target-tol": {"fajta":"lista","uzenet":null},
   "select-eq-target-norm": {"fajta":"lista","uzenet":null},
   "btn-eq-target-tilt-reset": {"fajta":"gomb","uzenet":null},
-  "input-eq-target-tilt": {"fajta":"ertek","uzenet":null}
+  "input-eq-target-tilt": {"fajta":"ertek","uzenet":null},
+  "btn-eq-open-compare": {"fajta":"gomb","uzenet":null}
  },
  "EQ fejléc – külön bal/jobb": {
   "btn-eq-ch-l": {"fajta":"valaszto","uzenet":null},

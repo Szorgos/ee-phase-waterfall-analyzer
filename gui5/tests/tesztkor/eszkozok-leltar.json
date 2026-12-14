@@ -8,6 +8,10 @@
    "fajta": "gomb",
    "uzenet": null
   },
+  "btn-tool-compare": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
   "btn-tool-remote": {
    "fajta": "gomb",
    "uzenet": "get_remote"
@@ -23,6 +27,85 @@
   "btn-tool-autoprofile": {
    "fajta": "gomb",
    "uzenet": "get_auto_profile_config"
+  }
+ },
+ "Eszközök – Összevetés eszköztár": {
+  "btn-hpc-back": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "select-hpc-norm": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "hpc-smoothing": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "hpc-band-labels": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "select-hpc-tol": {
+   "fajta": "lista",
+   "uzenet": null
+  }
+ },
+ "Eszközök – Összevetés színpad": {
+  "btn-hpc-legend-remove-0": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "hpc-legend-0-raw": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "hpc-legend-0-target": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "hpc-legend-0-eq": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "hpc-legend-0-equalized": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "hpc-legend-0-error": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  }
+ },
+ "Eszközök – Összevetés inspektor": {
+  "input-hpc-upload-file": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "fájlválasztó mező"
+  },
+  "btn-hpc-upload-file": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "btn-hpc-remove-0": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "select-hpc-item-target-0": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "btn-hpc-fit-0": {
+   "fajta": "gomb",
+   "uzenet": null
+  },
+  "select-hpc-brand": {
+   "fajta": "lista",
+   "uzenet": null
+  },
+  "input-hpc-search": {
+   "fajta": "ertek",
+   "uzenet": null
   }
  }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Popover } from "@base-ui/react/popover";
-import { Crosshair, Download, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Crosshair, Download, GitCompareArrows, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
 import {
   BUILTIN_HP_TARGETS,
   BUILTIN_ROOM_TARGETS,
@@ -20,6 +20,7 @@ import {
   useTargetOverlayStore,
 } from "@/store/targetOverlayStore";
 import { useToolsStore } from "@/store/toolsStore";
+import { openCompareView } from "@/views/tools/compare/CompareView";
 
 interface SelectOption {
   value: string;
@@ -434,6 +435,22 @@ export function EqTargetPopover() {
                 </button>
               </div>
             )}
+
+            {/* J5 – Összevetés oldal megnyitása */}
+            <div className="pt-1.5 border-t border-border">
+              <button
+                type="button"
+                className="aq-btn aq-eq-ctl-sm w-full justify-center"
+                onClick={() => {
+                  setOpen(false);
+                  openCompareView();
+                }}
+                data-testid="btn-eq-open-compare"
+              >
+                <GitCompareArrows size={12} aria-hidden="true" />
+                <span>{t("hpc.openCompare")}</span>
+              </button>
+            </div>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

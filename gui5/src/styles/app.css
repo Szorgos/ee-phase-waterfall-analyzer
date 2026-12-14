@@ -1848,6 +1848,197 @@ textarea.aq-text-input {
   flex-shrink: 0;
 }
 
+/* J5: Eszközök › Összevetés oldal (vászon + jelmagyarázat + modell-lista) */
+.aq-hpc-stage-card {
+  container-type: inline-size;
+  container-name: hpc-stage;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.aq-hpc-layout {
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 0%;
+  min-height: 0;
+  min-width: 0;
+}
+
+.aq-hpc-canvas-wrap {
+  position: relative;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 260px;
+  background-color: var(--surface-0);
+  overflow: hidden;
+}
+
+.aq-hpc-cursor-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+.aq-hpc-cursor-pill {
+  position: absolute;
+  top: 4px;
+  right: 14px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: var(--r-pill);
+  border: var(--stroke) solid var(--border-strong);
+  background-color: color-mix(in oklab, var(--surface-1) 92%, transparent);
+  font-size: 11px;
+  color: var(--ink);
+  pointer-events: none;
+}
+
+.aq-hpc-empty {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  pointer-events: none;
+}
+
+.aq-hpc-legend {
+  width: 248px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-inline-start: var(--stroke) solid var(--card-edge, var(--border));
+  background-color: var(--card-bg);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.aq-hpc-legend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.aq-hpc-legend-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px;
+  border-radius: var(--r-ctl);
+  border: var(--stroke) solid var(--border);
+  background-color: var(--surface-2);
+}
+
+/* Keskeny színpadon, keskeny ablakban (<= 1180 px, pl. 1024 px) vagy alsó inspektornál a jelmagyarázat a vászon alá kerül */
+@media (max-width: 1180px) {
+  .aq-hpc-layout {
+    flex-direction: column;
+  }
+
+  .aq-hpc-legend {
+    width: 100%;
+    max-height: 220px;
+    border-inline-start: 0;
+    border-top: var(--stroke) solid var(--card-edge, var(--border));
+  }
+
+  .aq-hpc-legend-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 8px;
+  }
+}
+
+@container hpc-stage (max-width: 780px) {
+  .aq-hpc-layout {
+    flex-direction: column;
+  }
+
+  .aq-hpc-legend {
+    width: 100%;
+    max-height: 210px;
+    border-inline-start: 0;
+    border-top: var(--stroke) solid var(--card-edge, var(--border));
+  }
+
+  .aq-hpc-legend-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 8px;
+  }
+}
+
+:root[data-dock="bottom"] .aq-hpc-layout {
+  flex-direction: column;
+}
+
+:root[data-dock="bottom"] .aq-hpc-legend {
+  width: 100%;
+  max-height: 165px;
+  border-inline-start: 0;
+  border-top: var(--stroke) solid var(--card-edge, var(--border));
+}
+
+:root[data-dock="bottom"] .aq-hpc-legend-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.aq-hpc-search-input {
+  padding-inline-start: 28px;
+}
+
+.aq-hpc-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 360px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-ctl);
+  background-color: var(--surface-0);
+  padding: 4px;
+}
+
+.aq-hpc-model-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 7px;
+  border-radius: var(--r-sm);
+  border: var(--stroke) solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 90ms var(--ease-out), border-color 90ms var(--ease-out);
+}
+
+.aq-hpc-model-row:hover:not(:disabled) {
+  background-color: var(--surface-2);
+  border-color: var(--border);
+}
+
+.aq-hpc-model-row:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
 /* Mozgáscsökkentés (DESIGN.md 2.0, R4 + V3 1d): a fül-pirula azonnal ugrik, animáció nélkül */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

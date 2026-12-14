@@ -3,6 +3,7 @@ import {
   AudioLines,
   Download,
   Gauge,
+  GitCompareArrows,
   Headphones,
   Radio,
   Smartphone,
@@ -10,7 +11,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { translate } from "@/i18n";
-import { useAppStore } from "@/store/appStore";
+import { useAppStore, type ToolsPage } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
@@ -18,6 +19,8 @@ import { tierLabel } from "./sound/SoundQualityCard";
 import type { ViewSlots } from "@/types/layout";
 import { buildMeasureViewSlots } from "@/views/measure/MeasureView";
 import { openMeasureView } from "@/views/measure/navigation";
+import { buildCompareViewSlots, openCompareView } from "@/views/tools/compare/CompareView";
+import { useCompareStore } from "@/views/tools/compare/compareStore";
 
 function Badge({ text, active }: { text: string; active?: boolean }) {
   return (
@@ -48,6 +51,7 @@ function ToolsStage() {
   const autoProfile = useToolsStore((s) => s.autoProfile);
   const burnRunning = useToolsStore((s) => s.burnIn.running);
   const roomPoints = useToolsStore((s) => s.room.points.length);
+  const compareCount = useCompareStore((s) => s.items.length);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -133,6 +137,37 @@ function ToolsStage() {
             >
               <Activity size={13} aria-hidden="true" />
               <span>{t("meas.cardOpen")}</span>
+            </button>
+          </div>
+        </section>
+
+        {/* 2b. Fejhallgatók összevetése (J5) */}
+        <section
+          className="flex flex-col justify-between gap-3 rounded-md border border-border bg-surface-1 p-4"
+          data-testid="tool-card-compare"
+        >
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <GitCompareArrows size={16} className="text-accent shrink-0" aria-hidden="true" />
+              <Badge
+                text={compareCount > 0 ? t("hpc.cardBadgeCount", { n: compareCount }) : t("hpc.cardBadge")}
+                active={compareCount > 0}
+              />
+            </div>
+            <h2 className="m-0 text-[14px] font-semibold text-ink leading-snug break-words">
+              {t("hpc.cardTitle")}
+            </h2>
+            <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("hpc.cardDesc")}</p>
+          </div>
+          <div className="grid gap-2 pt-2 border-t border-border">
+            <button
+              type="button"
+              className="aq-btn aq-btn-primary h-[32px] w-full justify-center text-[12px]"
+              onClick={() => openCompareView()}
+              data-testid="btn-tool-compare"
+            >
+              <GitCompareArrows size={13} aria-hidden="true" />
+              <span>{t("hpc.cardOpen")}</span>
             </button>
           </div>
         </section>
@@ -286,9 +321,11 @@ function ToolsStage() {
 /**
  * Eszközök munkaterület: 5 kártya a teljes színpadon, inspektor nélkül (az eszközök Base UI Dialogban nyílnak).
  */
-export function buildToolsViewSlots(page: "cards" | "measure" = "cards"): ViewSlots {
+export function buildToolsViewSlots(page: ToolsPage = "cards"): ViewSlots {
   // F3: a „measure” oldal az Eszközök › Mérés nézet (eszköztár, színpad, inspektor)
   if (page === "measure") return buildMeasureViewSlots();
+  // J5: a „compare” oldal az Eszközök › Összevetés nézet (eszköztár, színpad, inspektor)
+  if (page === "compare") return buildCompareViewSlots();
   return {
     stage: <ToolsStage />,
   };

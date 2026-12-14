@@ -17,6 +17,7 @@ import { buildNowPlayingViewSlots } from "@/views/NowPlayingView";
 import { buildSettingsViewSlots, type SettingsTabId } from "@/views/SettingsView";
 import { QualityNote } from "@/views/sound/SoundQualityCard";
 import { buildToolsViewSlots } from "@/views/ToolsView";
+import { defaultSeriesVisibility, useCompareStore } from "@/views/tools/compare/compareStore";
 import {
   bejaroElokeszit,
   bejaroLezar,
@@ -153,6 +154,7 @@ function alap(extra: { app?: object; sys?: object; player?: object; dsp?: object
   );
   useToolsStore.setState({ ...INITIAL.tools, ...extra.tools } as never, true);
   useStreamerStore.setState({ ...INITIAL.streamer, ...extra.streamer } as never, true);
+  useCompareStore.getState().resetForTests();
   useTopbarStore.setState({ ...INITIAL.topbar, tier: 0 } as never, true);
 }
 
@@ -252,6 +254,37 @@ const MOSTSZOL: NezetTerulet[] = [
   },
 ];
 
+function setupCompareItem() {
+  const freqs = [20, 50, 100, 250, 500, 1000, 2000, 4000, 8000, 16000, 20000];
+  const dbs = freqs.map((f) => (f === 2000 ? 88 : 80));
+  window.AUTOEQ_GLOBAL_INDEX = [
+    { name: "Alpha Model One", path: "oratory1990/over-ear/Alpha Model One", source: "oratory1990" },
+    { name: "Beta Model Two", path: "oratory1990/in-ear/Beta Model Two", source: "oratory1990" },
+  ];
+  useCompareStore.setState({
+    items: [
+      {
+        id: "autoeq:oratory1990/over-ear/Alpha Model One",
+        name: "Alpha Model One",
+        source: "oratory1990",
+        originKind: "autoeq",
+        indexItem: window.AUTOEQ_GLOBAL_INDEX[0],
+        form: "over-ear",
+        colorIndex: 0,
+        targetId: "builtin:hp_neutral",
+        visible: defaultSeriesVisibility(),
+        useActiveEq: false,
+        rawCurve: { freq: freqs, db: dbs },
+        loading: false,
+        error: null,
+        fittedBands: [{ type: 1, mode: 0, slope: 0, freq: 1000, gain: -2, q: 1.2, width: 4 }],
+        fitting: false,
+        fitError: null,
+      },
+    ],
+  });
+}
+
 const ESZKOZOK: NezetTerulet[] = [
   {
     fajl: "eszkozok",
@@ -260,6 +293,35 @@ const ESZKOZOK: NezetTerulet[] = [
       alap();
       return buildToolsViewSlots().stage;
     },
+  },
+  {
+    fajl: "eszkozok",
+    nev: "Eszközök – Összevetés eszköztár",
+    felallit: () => {
+      alap({ app: { activeView: "tools", toolsPage: "compare" } });
+      setupCompareItem();
+      return buildToolsViewSlots("compare").toolbar;
+    },
+  },
+  {
+    fajl: "eszkozok",
+    nev: "Eszközök – Összevetés színpad",
+    felallit: () => {
+      alap({ app: { activeView: "tools", toolsPage: "compare" } });
+      setupCompareItem();
+      return buildToolsViewSlots("compare").stage;
+    },
+  },
+  {
+    fajl: "eszkozok",
+    nev: "Eszközök – Összevetés inspektor",
+    felallit: () => {
+      alap({ app: { activeView: "tools", toolsPage: "compare" } });
+      setupCompareItem();
+      return buildToolsViewSlots("compare").inspector;
+    },
+    // A modell-sorok kattintásra HTTP letöltést indítanak; külön teszt (compare-view-v3.test.tsx) ellenőrzi mock fetch-csel
+    kiveve: /^btn-hpc-add-model/,
   },
 ];
 

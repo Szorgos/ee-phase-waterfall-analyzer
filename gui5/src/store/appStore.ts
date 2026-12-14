@@ -45,13 +45,14 @@ function readInitialView(): WorkspaceId {
   return "sound";
 }
 
-/** F3: az Eszközök munkaterület oldala: a kártyák vagy a Mérés nézet. */
-export type ToolsPage = "cards" | "measure";
+/** F3 / J5: az Eszközök munkaterület oldala: kártyák, Mérés vagy Összevetés. */
+export type ToolsPage = "cards" | "measure" | "compare";
 const STORAGE_TOOLS_PAGE = "aqulify_tools_page";
 
 function readInitialToolsPage(): ToolsPage {
   try {
-    if (localStorage.getItem(STORAGE_TOOLS_PAGE) === "measure") return "measure";
+    const raw = localStorage.getItem(STORAGE_TOOLS_PAGE);
+    if (raw === "measure" || raw === "compare") return raw;
   } catch {
     // Figyelmen kívül hagyható
   }
