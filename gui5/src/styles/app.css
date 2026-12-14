@@ -744,17 +744,23 @@
   @container np-stage (min-width: 700px) {
     .aq-np-bento {
       grid-template-columns: auto minmax(0, 1fr);
-      grid-template-rows: minmax(0, 1fr);
+      grid-template-rows: minmax(0, auto);
+      align-items: stretch;
       overflow: hidden;
     }
 
     .aq-np-cover-card {
-      --np-cover-max-w: min(calc(54cqw - 2 * var(--np-card-pad)), 540px);
+      --np-cover-max-w: min(calc(46cqw - 2 * var(--np-card-pad)), 480px);
       --np-cover-max-h: max(120px, calc(100cqh - 2 * var(--np-card-pad) - var(--np-meta-chrome)));
       --np-cover-h: min(var(--np-cover-max-h), calc(var(--np-cover-max-w) / var(--np-ar, 1)));
       --np-cover-w: calc(var(--np-cover-h) * var(--np-ar, 1));
       justify-self: start;
-      align-self: start;
+      align-self: stretch;
+      justify-content: center;
+    }
+
+    .aq-np-dsp-card {
+      align-self: stretch;
     }
 
     :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .aq-np-cover-card {
@@ -775,7 +781,6 @@
   flex-direction: column;
   gap: 12px;
   padding: var(--pad-card, 16px);
-  align-self: start;
   max-height: 100%;
   overflow-y: auto;
   scrollbar-gutter: stable;
@@ -881,14 +886,15 @@
   }
 }
 
-/* DSP-kártya kapcsolócsempék: 4×1 csukva / 4×2 nyitva széles kártyán, 2 oszlop keskenyen */
+/* DSP-kártya kapcsolócsempék: 4×1 csukva / 4×2 nyitva széles kártyán (>= 440 px, hogy a „Bass Enhancer” ne vágódjon le), 2 oszlop keskenyen */
 .aq-np-dsp-mods {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+  margin-top: auto;
 }
 
-@container dsp-card (min-width: 380px) {
+@container dsp-card (min-width: 440px) {
   .aq-np-dsp-mods {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -900,10 +906,10 @@
   justify-content: space-between;
   align-items: flex-start;
   gap: 4px;
-  min-height: 54px;
+  min-height: 58px;
   min-width: 0;
   width: 100%;
-  padding: 8px 10px;
+  padding: 8px 9px;
   border-radius: var(--r-ctl, 10px);
   border: var(--stroke) solid var(--border);
   background-color: var(--surface-2);
@@ -923,7 +929,7 @@
 }
 
 .aq-np-tile-name {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.2;
   width: 100%;
@@ -1191,10 +1197,20 @@
   [data-testid^="btn-toggle-"],
   [data-testid="btn-eq-autofit"],
   [data-testid="btn-eq-split"],
+  [data-testid="btn-eq-band-labels"],
+  [data-testid="btn-eq-expand"],
+  [data-testid="btn-eq-compare-diff"],
+  [data-testid^="btn-eq-compare-toggle-"],
   [data-testid^="btn-cf-preset-"],
   [data-testid^="btn-mono-preset-"]
 ) {
   padding-inline-start: 20px;
+}
+
+[data-btn="metal"] [data-testid="btn-eq-expand"]::after,
+[data-btn="metal"] [data-testid="btn-eq-band-labels"]::after,
+[data-btn="metal"] [data-testid="btn-eq-compare-diff"]::after {
+  display: none;
 }
 
 /* Keskenyebb ablakokban a fül-margót a shell.css data-topbar-tier fokozatai szabályozzák */
@@ -1249,6 +1265,10 @@ textarea.aq-text-input {
   min-height: 156px;
   padding: 8px 10px;
   line-height: 1.45;
+}
+
+.aq-popover-positioner {
+  z-index: var(--z-popover);
 }
 
 .aq-popover-panel {
@@ -1438,6 +1458,325 @@ textarea.aq-text-input {
   inset: 0;
   transform-origin: left center;
   transition: transform 60ms linear;
+}
+
+/* ==========================================================================
+ * Hangzás nézet – V3 3. lépés (DESIGN.md 2.0, J1, J2, J3)
+ * ========================================================================== */
+.aq-sound-stage-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  padding: 12px;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.aq-sound-stage-card-eq {
+  padding: 0;
+  gap: 0;
+}
+
+.aq-eq-header {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 10px 6px;
+  border-bottom: var(--stroke) solid var(--card-edge, var(--border));
+  background-color: var(--card-bg);
+  flex-shrink: 0;
+}
+
+.aq-eq-header-row1 {
+  display: flex;
+  align-items: center;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+}
+
+.aq-eq-header-row2 {
+  display: flex;
+  align-items: center;
+  gap: 5px 6px;
+  flex-wrap: wrap;
+  padding-top: 5px;
+  border-top: var(--stroke) solid color-mix(in oklab, var(--border) 65%, transparent);
+}
+
+.aq-eq-header-grp {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.aq-eq-header-grp-end {
+  margin-inline-start: auto;
+}
+
+.aq-eq-ctl-sm {
+  height: 25px;
+  min-height: 25px;
+  padding-inline: 6px;
+  font-size: 11px;
+}
+
+.aq-eq-freq-select {
+  width: 112px;
+  max-width: 116px;
+}
+
+.aq-eq-zoom-slider {
+  width: 60px;
+}
+
+.aq-eq-icon-btn {
+  padding-inline: 6px;
+  min-width: 26px;
+  justify-content: center;
+}
+
+/* V3 kis Equalizer BE/KI kapcsoló a vászon fejlécében (színátmenetes BE, LED + szöveg R15) */
+.aq-eq-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px 0 9px;
+  border-radius: var(--r-pill);
+  border: var(--stroke) solid var(--border-strong);
+  background-color: var(--surface-2);
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 90ms var(--ease-out), border-color 90ms var(--ease-out), color 90ms var(--ease-out);
+}
+
+.aq-eq-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.aq-eq-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.aq-eq-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--ink-subtle);
+  flex-shrink: 0;
+}
+
+.aq-eq-chip[aria-checked="true"] {
+  background: linear-gradient(150deg, var(--grad-on-1), var(--grad-on-2));
+  border-color: transparent;
+  color: var(--grad-on-ink);
+}
+
+.aq-eq-chip[aria-checked="true"] .aq-eq-chip-dot {
+  background-color: var(--grad-on-ink);
+}
+
+/* Kattintható Preamp érték a fejléc 1. sorában (fókusz az inspektor #ui5-preamp mezőjére) */
+.aq-eq-preamp-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--r-ctl);
+  border: var(--stroke) solid var(--border);
+  background-color: var(--surface-2);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 90ms var(--ease-out), background-color 90ms var(--ease-out);
+}
+
+.aq-eq-preamp-readout:hover {
+  border-color: var(--border-strong);
+  background-color: var(--surface-3);
+}
+
+/* J1: „Igazít” gomb kiemelése, ha a görbe kilóg és az „Auto” ki van kapcsolva (4.x `attn`) */
+.aq-eq-fit-btn[data-attn="true"] {
+  border-color: var(--warn);
+  background-color: color-mix(in oklab, var(--warn) 18%, var(--surface-2));
+  color: var(--ink);
+  font-weight: 700;
+  box-shadow: 0 0 0 1px var(--warn);
+}
+
+[data-btn="metal"] .aq-eq-fit-btn[data-attn="true"] {
+  border-color: var(--warn);
+  box-shadow: var(--metal-raised), 0 0 0 1.5px var(--warn);
+}
+
+/* J2: sávcímke-csík (Mély · Közép · Magas) a grafikon rajzterülete fölött */
+.aq-band-strip {
+  width: 100%;
+  height: 20px;
+  background-color: var(--surface-0);
+  border-bottom: var(--stroke) solid color-mix(in oklab, var(--border) 60%, transparent);
+  flex-shrink: 0;
+  user-select: none;
+  pointer-events: none;
+}
+
+.aq-band-strip-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.aq-band-strip-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--ink-subtle);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.aq-band-strip-seg + .aq-band-strip-seg {
+  border-left: var(--stroke) solid color-mix(in oklab, var(--border) 70%, transparent);
+}
+
+/* J2: tartományon kívüli sávok kattintható szélső jelölői */
+.aq-eq-edge-markers {
+  position: absolute;
+  top: 16px;
+  bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 4;
+  pointer-events: none;
+  max-width: 120px;
+}
+
+.aq-eq-edge-left {
+  left: 46px;
+  align-items: flex-start;
+}
+
+.aq-eq-edge-right {
+  right: 48px;
+  align-items: flex-end;
+}
+
+.aq-eq-edge-pill {
+  pointer-events: auto;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r-pill);
+  border: var(--stroke) solid var(--border-strong);
+  background-color: var(--surface-1);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.aq-eq-edge-pill:hover {
+  border-color: var(--accent);
+}
+
+.aq-eq-edge-pill-sel {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* J3: profil-összevetés sáv a grafikon alatt (csak megjelenítés, WS-mentes) */
+.aq-eq-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px 10px;
+  border-top: var(--stroke) solid var(--card-edge, var(--border));
+  background-color: var(--card-bg);
+  flex-shrink: 0;
+}
+
+.aq-eq-compare-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+}
+
+.aq-eq-compare-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.aq-eq-compare-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--r-pill);
+  border: var(--stroke) solid var(--border-strong);
+  background-color: var(--surface-2);
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.aq-eq-compare-pill-diff {
+  border-color: var(--accent);
+}
+
+.aq-eq-compare-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.aq-eq-compare-pill-btn:hover {
+  background-color: var(--surface-3);
+}
+
+.aq-eq-compare-pill-rm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 24px;
+  border: 0;
+  border-inline-start: var(--stroke) solid var(--border);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.aq-eq-compare-pill-rm:hover {
+  color: var(--ink);
+  background-color: var(--surface-3);
 }
 
 /* Mozgáscsökkentés (DESIGN.md 2.0, R4 + V3 1d): a fül-pirula azonnal ugrik, animáció nélkül */

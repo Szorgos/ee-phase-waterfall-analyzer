@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computeAutoPreamp, computePreampGuard } from "@/dsp/eqMath";
-import { eqCurveExtent, fitDbView, visibleLogBounds } from "@/dsp/eqView";
+import { eqCurveExtent, fitDbView, visibleUBounds } from "@/dsp/eqView";
+import { makeFreqAxis } from "@/dsp/freqAxis";
 import type { PresetsDoc } from "@/dsp/presets";
 import type { EqBandPayload } from "@/ws/protocol";
 
@@ -79,7 +80,8 @@ beforeEach(() => {
     eqDbRange: 12,
     eqDbCenter: 0,
     eqZoomX: 1,
-    eqPanCenterLog: 0.5 * (Math.log10(20) + Math.log10(20000)),
+    eqPanCenterU: 0.5,
+    eqFreqRange: "1-24k",
     showEqCurve: true,
   });
 });
@@ -261,13 +263,15 @@ describe("Skála-igazítás (fitDbView / eqCurveExtent, közös az „Auto” é
   });
 
   it("eqCurveExtent az egymásra ható sávok összegét veszi (nem csak a sávpontokat)", () => {
-    const { minLog, maxLog } = visibleLogBounds(1, 0.5 * (Math.log10(20) + Math.log10(20000)));
+    const axis = makeFreqAxis("1-24k");
+    const { uMin, uMax } = visibleUBounds(1, 0.5);
     const ext = eqCurveExtent({
       activeBands: [bell(100, 8, 0.5), bell(120, 8, 0.5)],
       otherBands: null,
       preamp: 0,
-      minLog,
-      maxLog,
+      axis,
+      uMin,
+      uMax,
     });
     expect(ext.hi).toBeGreaterThan(12);
     expect(ext.lo).toBeGreaterThanOrEqual(-0.01);

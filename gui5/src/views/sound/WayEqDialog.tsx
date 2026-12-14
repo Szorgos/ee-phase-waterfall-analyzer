@@ -2,16 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { HelpCircle, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { formatFreqTick, makeFreqAxis } from "@/dsp/freqAxis";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import type { WayEqBand } from "@/ws/protocol";
 
-const LOG_MIN = Math.log10(20);
-const LOG_MAX = Math.log10(20000);
 const DB_MIN = -36;
 const DB_MAX = 12;
-const FREQ_TICKS = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000] as const;
 const DB_TICKS = [-36, -24, -12, 0, 6, 12] as const;
 
 function isBandValid(b: WayEqBand): boolean {
@@ -55,6 +53,7 @@ export function WayEqDialog() {
   const outputIndex = useDspStore((s) => s.wayEqOutputIndex);
   const mo = useDspStore((s) => s.multiout);
   const wayEqError = useDspStore((s) => s.wayEqError);
+  const eqFreqRange = useDspStore((s) => s.eqFreqRange);
   const closeWayEq = useDspStore((s) => s.closeWayEq);
   const sendWayEq = useDspStore((s) => s.sendWayEq);
 
@@ -100,8 +99,8 @@ export function WayEqDialog() {
     const padB = 22;
     const plotW = Math.max(10, w - padL - padR);
     const plotH = Math.max(10, h - padT - padB);
-    const freqToX = (f: number) =>
-      padL + ((Math.log10(Math.max(20, f)) - LOG_MIN) / (LOG_MAX - LOG_MIN)) * plotW;
+    const axis = makeFreqAxis(eqFreqRange);
+    const freqToX = (f: number) => padL + axis.toU(f) * plotW;
     const dbToY = (db: number) => padT + ((DB_MAX - db) / (DB_MAX - DB_MIN)) * plotH;
 
     ctx.fillStyle = bg;
@@ -122,8 +121,25 @@ export function WayEqDialog() {
       ctx.fillText(`${d > 0 ? "+" : ""}${d}`, padL - 5, y + 3);
     }
 
-    for (const f of FREQ_TICKS) {
+    // Mellékrács (évtizedenként 1–9)
+    let lastMinorX = -999;
+    ctx.strokeStyle = grid;
+    ctx.globalAlpha = 0.2;
+    for (const f of axis.minorTicks) {
       const x = Math.round(freqToX(f)) + 0.5;
+      if (x < padL + 1 || x > padL + plotW - 1 || x - lastMinorX < 5) continue;
+      lastMinorX = x;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    const placed: Array<{ l: number; r: number }> = [];
+    for (const f of axis.majorTicks) {
+      const xr = freqToX(f);
+      const x = Math.round(xr) + 0.5;
       ctx.strokeStyle = grid;
       ctx.globalAlpha = 0.45;
       ctx.beginPath();
@@ -131,9 +147,17 @@ export function WayEqDialog() {
       ctx.lineTo(x, padT + plotH);
       ctx.stroke();
       ctx.globalAlpha = 1;
-      ctx.fillStyle = subtle;
-      ctx.textAlign = "center";
-      ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x, h - 6);
+      const label = formatFreqTick(f);
+      const tw = ctx.measureText(label).width;
+      const tx = Math.min(padL + plotW - tw / 2, Math.max(padL + tw / 2, xr));
+      const l = tx - tw / 2 - 4;
+      const r = tx + tw / 2 + 4;
+      if (!placed.some((p) => l < p.r && r > p.l)) {
+        ctx.fillStyle = subtle;
+        ctx.textAlign = "center";
+        ctx.fillText(label, tx, h - 6);
+        placed.push({ l, r });
+      }
     }
 
     const resp = mo?.response;
@@ -176,7 +200,7 @@ export function WayEqDialog() {
 
       ctx.restore();
     }
-  }, [open, outputIndex, mo?.response, theme]);
+  }, [open, outputIndex, mo?.response, theme, eqFreqRange]);
 
   const anyInvalid = draftBands.some((b) => !isBandValid(b));
 

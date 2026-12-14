@@ -1,6 +1,6 @@
 /**
  * Az EQ-grafikon függőleges nézetének (±dB tartomány és közép) illesztése a görbéhez. Grafikontól független,
- * tiszta logika: a mostani `EqSpectrumCanvas` és a V3 Hangzás-grafikonja is ezt használja.
+ * tiszta logika, a közös `freqAxis` tengelyre építve (J1 + J2).
  *
  * A grafikon leképezése (mindkét felületen): `y = midY - (db - center) / range * 0.45 * plotH`, vagyis a teljes
  * rajzmagasság `center ± range / 0.9` dB-t mutat.
@@ -8,14 +8,14 @@
  * Forrás: a 4.x felület `fitEqDbView` függvénye (`gui_integrated_system.html`): a preamppal együtt rajzolt teljes
  * görbe és a látható sávpontok férjenek el, legalább 2 dB magas tartománnyal.
  */
-import { bandHasGain, compileBands, evalCompiledAt } from "@/dsp/eqMath";
-import type { EqBandPayload } from "@/ws/protocol";
+import { bandHasGain, compileBands, evalDisplayPoint } from "@/dsp/eqMath";
+import { makeFreqAxis, type FreqAxis } from "@/dsp/freqAxis";
+import type { EqBandPayload, EqResponseMessage } from "@/ws/protocol";
 
-export const EQ_LOG_MIN = Math.log10(20);
-export const EQ_LOG_MAX = Math.log10(20000);
 export const EQ_DB_RANGE_MIN = 1;
 export const EQ_DB_RANGE_MAX = 48;
 export const EQ_DB_CENTER_LIMIT = 36;
+export const EQ_ZOOM_MAX = 8;
 /** A rajzterület alján és tetején ennyi rész (a teljes magasság arányában) marad szabadon a görbe körül. */
 export const EQ_FIT_MARGIN = 0.05;
 
@@ -24,12 +24,17 @@ export interface EqDbView {
   center: number;
 }
 
-/** A látható frekvenciasáv (log10 Hz) a vízszintes nagyításból és eltolásból, ahogy a grafikon számolja. */
-export function visibleLogBounds(zoomX: number, panCenterLog: number): { minLog: number; maxLog: number } {
-  const span = (EQ_LOG_MAX - EQ_LOG_MIN) / Math.max(1, zoomX);
-  const half = span / 2;
-  const center = Math.min(EQ_LOG_MAX - half, Math.max(EQ_LOG_MIN + half, panCenterLog));
-  return { minLog: center - half, maxLog: center + half };
+/** A látható normalizált tengelytartomány (u ∈ [0, 1]) a vízszintes nagyításból és eltolásból. */
+export function visibleUBounds(
+  zoomX: number,
+  panCenterU: number
+): { uMin: number; uMax: number; visSpan: number; centerU: number } {
+  const z = Math.max(1, Math.min(EQ_ZOOM_MAX, Number.isFinite(zoomX) ? zoomX : 1));
+  const visSpan = 1 / z;
+  const half = visSpan / 2;
+  const rawCenter = Number.isFinite(panCenterU) ? panCenterU : 0.5;
+  const centerU = Math.min(1 - half, Math.max(half, rawCenter));
+  return { uMin: centerU - half, uMax: centerU + half, visSpan, centerU };
 }
 
 export interface EqCurveExtentInput {
@@ -38,40 +43,71 @@ export interface EqCurveExtentInput {
   /** Külön bal/jobb módban a másik csatorna sávjai (szaggatott görbe), különben null. */
   otherBands: readonly EqBandPayload[] | null;
   preamp: number;
-  minLog: number;
-  maxLog: number;
+  /** Frekvenciatengely (J2: 1 Hz–24 kHz log, 20 Hz–20 kHz log vagy 0–24 kHz hajlított). */
+  axis?: FreqAxis;
+  /** Látható normalizált tengelyhatárok u ∈ [0, 1] (`visibleUBounds` kimenete). */
+  uMin: number;
+  uMax: number;
   /** Rajzolják-e a görbét (a „Görbe” kapcsoló); ha nem, csak a sávpontok számítanak. */
   showCurve?: boolean;
   sr?: number;
   points?: number;
+  /** Ha van motor `eq_response` válasz, az élő úton futó módhoz ezt használjuk a helyi IIR helyett. */
+  eqResponse?: EqResponseMessage | null;
+  activeChannel?: "L" | "R";
+  runMode?: number;
 }
 
-/** A látható görbe(k) (preamppal) és a látható sávpontok legkisebb és legnagyobb dB-értéke. */
+/** A látható görbe(k) (preamppal, Nyquist-határig) és a látható sávpontok legkisebb és legnagyobb dB-értéke. */
 export function eqCurveExtent(input: EqCurveExtentInput): { lo: number; hi: number } {
   const sr = input.sr ?? 48000;
+  const nyquist = sr / 2;
+  const axis = input.axis ?? makeFreqAxis();
   const n = Math.max(16, input.points ?? 300);
+  const uMin = Math.max(0, Math.min(1, input.uMin));
+  const uMax = Math.max(uMin, Math.min(1, input.uMax));
+  const activeCh = input.activeChannel ?? "L";
+  const otherCh: "L" | "R" = activeCh === "R" ? "L" : "R";
+  const resp = input.eqResponse ?? null;
+  const runMode = input.runMode ?? 0;
+
   let lo = Infinity;
   let hi = -Infinity;
+
   if (input.showCurve !== false) {
-    const curves = [compileBands(input.activeBands, sr)];
-    if (input.otherBands) curves.push(compileBands(input.otherBands, sr));
-    for (const comp of curves) {
+    const entries: Array<{ comp: ReturnType<typeof compileBands>; ch: "L" | "R" }> = [
+      { comp: compileBands(input.activeBands, sr), ch: activeCh },
+    ];
+    if (input.otherBands) {
+      entries.push({ comp: compileBands(input.otherBands, sr), ch: otherCh });
+    }
+    for (const { comp, ch } of entries) {
       for (let i = 0; i <= n; i++) {
-        const f = Math.pow(10, input.minLog + ((input.maxLog - input.minLog) * i) / n);
-        const v = (comp.length > 0 ? evalCompiledAt(comp, f, sr).magDb : 0) + input.preamp;
-        if (v < lo) lo = v;
-        if (v > hi) hi = v;
+        const u = uMin + ((uMax - uMin) * i) / n;
+        const f = axis.toF(u);
+        if (f > nyquist) continue;
+        // 0 Hz-en a biquad/válasz DC-értékét egy kis pozitív frekvencián közelítjük, hogy ne legyen log(0)
+        const fEval = f <= 0 ? 0.5 : f;
+        const magDb =
+          comp.length > 0 ? evalDisplayPoint(resp, comp, fEval, sr, ch, runMode).magDb : 0;
+        const v = magDb + input.preamp;
+        if (Number.isFinite(v)) {
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
       }
     }
   }
-  const fMin = Math.pow(10, input.minLog);
-  const fMax = Math.pow(10, input.maxLog);
+
+  const fMin = axis.toF(uMin);
+  const fMax = axis.toF(uMax);
   for (const b of input.activeBands) {
     if (b.type === 0 || b.freq < fMin || b.freq > fMax) continue;
     const v = bandHasGain(b.type) ? b.gain : 0;
     if (v < lo) lo = v;
     if (v > hi) hi = v;
   }
+
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) return { lo: 0, hi: 0 };
   return { lo, hi };
 }
@@ -93,4 +129,15 @@ export function fitDbView(lo: number, hi: number, margin = EQ_FIT_MARGIN): EqDbV
   const rawCenter = Math.round(((a + b) / 2) * 100) / 100;
   const center = Math.min(EQ_DB_CENTER_LIMIT, Math.max(-EQ_DB_CENTER_LIMIT, rawCenter));
   return { range, center: Math.abs(center) < 0.005 ? 0 : center };
+}
+
+/**
+ * Kilóg-e a [lo, hi] görbe/sáv tartomány az aktuális nézetből (4.x önjavítás és `data-attn` jelzés).
+ * A nézet teljes látható magassága `dbCenter ± dbRange / 0.9`; enyhe küszöbbel (0,05 dB) elkerüli a kerekítési remegést.
+ */
+export function isCurveOutOfView(lo: number, hi: number, dbRange: number, dbCenter: number): boolean {
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return false;
+  const halfVis = Math.max(EQ_DB_RANGE_MIN, dbRange) / 0.9;
+  const eps = 0.05;
+  return hi > dbCenter + halfVis + eps || lo < dbCenter - halfVis - eps;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { ArrowDown, ArrowUp, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { formatFreqTick, FS_MAX_HZ, makeFreqAxis, type FreqRangeId } from "@/dsp/freqAxis";
 import { loadLocalThree, type ThreeRuntime } from "@/dsp/threeLoader";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -26,18 +27,6 @@ const WF_IDLE_AFTER_MS = 11000;
 const WF_COLLAPSE_MS = 420;
 const WF_REBUILD_MS = 760;
 const WF_STAGGER = 0.5;
-
-const FS_WARP_HZ = 10.0;
-const FS_MAX_HZ = 24000.0;
-const FS_WARP_SPAN = Math.log1p(FS_MAX_HZ / FS_WARP_HZ);
-
-const FS_MAJOR = [0, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 24000] as const;
-const FS_MID = [5, 30, 300, 3000, 15000] as const;
-const FS_MINOR = [
-  1, 2, 3, 4, 6, 7, 8, 9, 15, 30, 40, 60, 70, 80, 90, 300, 400, 600, 700, 800, 900, 3000, 4000,
-  6000, 7000, 8000, 9000, 12000, 14000, 15000, 16000, 18000, 22000,
-] as const;
-const SPEC2D_TICKS = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000] as const;
 
 const HEAT_STOPS: ReadonlyArray<readonly [number, number, number, number]> = [
   [0.0, 0.043, 0.078, 0.149],
@@ -66,32 +55,69 @@ const WF_LEVELS = {
   4: { view: "3d" as const, ms: WF_FRAME_FULL_MS, scale: 2, max: 3 },
 };
 
-function freqToAxis(f: number): number {
-  return Math.log1p(Math.max(0, f) / FS_WARP_HZ) / FS_WARP_SPAN;
+/**
+ * Előre kiszámított spektrum-leképezési tábla a vízesés `FREQ_BINS` oszlopához:
+ * tartományváltáskor vagy bemeneti tengelyváltáskor számolódik ki, képkockánként nulla allokációval.
+ */
+interface WfRemapTable {
+  key: string;
+  i0: Uint16Array;
+  i1: Uint16Array;
+  /** Súly a felső indexre (0..1); negatív érték esetén a cél-bin 0 (pl. 10 Hz alatt régi log motornál). */
+  w1: Float32Array;
 }
 
-function bandFreq(b: number): number {
-  return FS_WARP_HZ * Math.expm1(((b + 0.5) / FREQ_BINS) * FS_WARP_SPAN);
-}
+function buildWfRemapTable(
+  range: FreqRangeId,
+  srcLen: number,
+  srcF0: number | undefined,
+  prev: WfRemapTable | null
+): WfRemapTable {
+  const key = `${range}|${srcLen}|${srcF0 ?? "log"}`;
+  if (prev && prev.key === key) return prev;
+  const i0 = prev?.i0 ?? new Uint16Array(FREQ_BINS);
+  const i1 = prev?.i1 ?? new Uint16Array(FREQ_BINS);
+  const w1 = prev?.w1 ?? new Float32Array(FREQ_BINS);
+  const axis = makeFreqAxis(range);
+  const hasWarp = typeof srcF0 === "number" && srcF0 > 0;
+  const warpSpan = hasWarp ? Math.log1p(FS_MAX_HZ / srcF0!) : 1;
+  const logMin = Math.log10(10);
+  const logSpan = Math.log10(FS_MAX_HZ) - logMin;
 
-function spectrumFromLogAxis(levels: number[]): number[] {
-  const n = levels.length;
-  const out = new Array<number>(FREQ_BINS);
-  const lmin = Math.log10(10);
-  const lspan = Math.log10(FS_MAX_HZ) - lmin;
   for (let b = 0; b < FREQ_BINS; b++) {
-    const f = bandFreq(b);
-    if (f < 10) {
-      out[b] = 0;
+    const f = axis.toF((b + 0.5) / FREQ_BINS);
+    if (!hasWarp && f < 10) {
+      i0[b] = 0;
+      i1[b] = 0;
+      w1[b] = -1;
       continue;
     }
-    const p = Math.max(0, ((Math.log10(f) - lmin) / lspan) * n - 0.5);
-    const i = Math.min(n - 1, Math.floor(p));
-    const j = Math.min(n - 1, i + 1);
-    const tt = Math.min(1, p - i);
-    out[b] = (levels[i] ?? 0) + ((levels[j] ?? 0) - (levels[i] ?? 0)) * tt;
+    const uSrc = hasWarp
+      ? Math.log1p(Math.min(FS_MAX_HZ, Math.max(0, f)) / srcF0!) / warpSpan
+      : (Math.log10(Math.min(FS_MAX_HZ, f)) - logMin) / logSpan;
+    const pos = Math.max(0, uSrc * srcLen - 0.5);
+    const lo = Math.min(srcLen - 1, Math.floor(pos));
+    const hi = Math.min(srcLen - 1, lo + 1);
+    i0[b] = lo;
+    i1[b] = hi;
+    w1[b] = Math.max(0, Math.min(1, pos - lo));
   }
-  return out;
+  return { key, i0, i1, w1 };
+}
+
+function applyWfRemap(levels: readonly number[], table: WfRemapTable, out: Float32Array): void {
+  const { i0, i1, w1 } = table;
+  for (let b = 0; b < FREQ_BINS; b++) {
+    const w = w1[b]!;
+    if (w < 0) {
+      out[b] = 0;
+    } else {
+      const a = levels[i0[b]!] ?? 0;
+      const c = levels[i1[b]!] ?? 0;
+      const v = a + (c - a) * w;
+      out[b] = v < 0 ? 0 : v > 1 ? 1 : v;
+    }
+  }
 }
 
 function wfRowEdgeProfile(normZ: number, flowUp: boolean) {
@@ -169,6 +195,7 @@ export function WaterfallCanvas() {
   const wfCamera = useDspStore((s) => s.wfCamera);
   const wfKeystone = useDspStore((s) => s.wfKeystone);
   const wfFade = useDspStore((s) => s.wfFade);
+  const eqFreqRange = useDspStore((s) => s.eqFreqRange);
   // A ténylegesen futó mód: a „Legjobb minőség” alatt SPM, a késési korlát lelépésekor IIR (akkor nincs előcsengés)
   const eqMode = useDspStore(liveEqMode);
   const eqOn = useDspStore((s) => s.modules.eq);
@@ -197,7 +224,11 @@ export function WaterfallCanvas() {
     lastSignal: number;
     wakeUntil: number;
     flat: boolean;
-    liveLevels: number[] | null;
+    liveLevels: Float32Array | null;
+    lastRawSpec: SpectrumMessage | null;
+    remap: WfRemapTable | null;
+    resampledBuf: Float32Array;
+    sliceBuf: Float32Array;
     liveTime: number;
     flowUpActual: boolean;
     flowTarget: boolean;
@@ -307,7 +338,11 @@ export function WaterfallCanvas() {
       lastSignal: 0,
       wakeUntil: performance.now() + 1800,
       flat: false,
-      liveLevels: null as number[] | null,
+      liveLevels: null as Float32Array | null,
+      lastRawSpec: null as SpectrumMessage | null,
+      remap: null as WfRemapTable | null,
+      resampledBuf: new Float32Array(FREQ_BINS),
+      sliceBuf: new Float32Array(FREQ_BINS),
       liveTime: 0,
       flowUpActual: st0.wfFlowUp,
       flowTarget: st0.wfFlowUp,
@@ -466,6 +501,10 @@ export function WaterfallCanvas() {
       keystoneMesh();
     };
 
+    const currentAxis = () => makeFreqAxis(useDspStore.getState().eqFreqRange);
+    const freqToAxis = (f: number) => currentAxis().toU(f);
+    const bandFreq = (b: number) => currentAxis().toF((b + 0.5) / FREQ_BINS);
+
     const fsVec = THREE ? new THREE.Vector3() : null;
     const freqScreenX = (freq: number, w: number, h: number, edgeY: number): number => {
       if (!fsVec || !eng.camera) return freqToAxis(freq) * w;
@@ -495,11 +534,12 @@ export function WaterfallCanvas() {
       const ctx = sc.getContext("2d");
       if (!ctx) return;
       const st = useDspStore.getState();
+      const axis = makeFreqAxis(st.eqFreqRange);
       const w = wfCanvas.clientWidth;
       const h = wfCanvas.clientHeight;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const th = useAppStore.getState().resolvedTheme;
-      const key = `${w}x${h}|${st.wfCamera}|${dpr}|${st.wfKeystone}|${th}`;
+      const key = `${w}x${h}|${st.wfCamera}|${dpr}|${st.wfKeystone}|${th}|${st.eqFreqRange}`;
       if (!force && key === eng.scaleKey) return;
       eng.scaleKey = key;
 
@@ -516,8 +556,8 @@ export function WaterfallCanvas() {
 
       eng.camera?.updateMatrixWorld();
       const edgeY = h - WF_SCALE_H;
-      const x0 = freqScreenX(0, w, h, edgeY);
-      const x1 = freqScreenX(FS_MAX_HZ, w, h, edgeY);
+      const x0 = freqScreenX(axis.fMin, w, h, edgeY);
+      const x1 = freqScreenX(axis.fMax, w, h, edgeY);
       const baseY = 9.5;
       eng.fsGeom = { w, h, edgeY, x0, x1 };
 
@@ -539,8 +579,11 @@ export function WaterfallCanvas() {
       const isLight = getIsLight();
       ctx.strokeStyle = isLight ? "rgba(100, 116, 139, 0.45)" : "rgba(127, 146, 166, 0.40)";
       ctx.lineWidth = 1;
-      for (const f of FS_MINOR) {
+      let lastMinorX = -999;
+      for (const f of axis.minorTicks) {
         const x = Math.round(freqScreenX(f, w, h, edgeY)) + 0.5;
+        if (x - lastMinorX < 4) continue;
+        lastMinorX = x;
         ctx.beginPath();
         ctx.moveTo(x, baseY - 2);
         ctx.lineTo(x, baseY + 2);
@@ -549,40 +592,24 @@ export function WaterfallCanvas() {
 
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
-      const labels = [
-        ...FS_MAJOR.map((f) => ({ f, major: true })),
-        ...FS_MID.map((f) => ({ f, major: false })),
-      ];
       const placed: Array<{ l: number; r: number }> = [];
-      for (const L of labels) {
-        const xr = freqScreenX(L.f, w, h, edgeY);
+      for (const f of axis.majorTicks) {
+        const xr = freqScreenX(f, w, h, edgeY);
         const x = Math.round(xr) + 0.5;
-        ctx.strokeStyle = L.major
-          ? isLight
-            ? "rgba(51, 65, 85, 0.85)"
-            : "rgba(163, 179, 194, 0.75)"
-          : isLight
-            ? "rgba(100, 116, 139, 0.65)"
-            : "rgba(127, 146, 166, 0.55)";
+        ctx.strokeStyle = isLight ? "rgba(51, 65, 85, 0.85)" : "rgba(163, 179, 194, 0.75)";
         ctx.beginPath();
-        ctx.moveTo(x, baseY - (L.major ? 4 : 3));
+        ctx.moveTo(x, baseY - 4);
         ctx.lineTo(x, baseY + 3);
         ctx.stroke();
-        ctx.font = L.major ? "600 10.5px sans-serif" : "500 9.5px sans-serif";
-        const label = L.f >= 1000 ? `${L.f / 1000}k` : String(L.f);
+        ctx.font = "600 10.5px sans-serif";
+        const label = formatFreqTick(f);
         const tw = ctx.measureText(label).width;
         const tx = Math.min(w - tw / 2 - 2, Math.max(tw / 2 + 2, xr));
         const l = tx - tw / 2 - 5;
         const r = tx + tw / 2 + 5;
         if (placed.some((p) => l < p.r && r > p.l)) continue;
-        ctx.fillStyle = L.major
-          ? isLight
-            ? "#334155"
-            : "#A3B3C2"
-          : isLight
-            ? "#64748B"
-            : "rgba(127, 146, 166, 0.75)";
-        ctx.fillText(label, tx, baseY + (L.major ? 5 : 6));
+        ctx.fillStyle = isLight ? "#334155" : "#A3B3C2";
+        ctx.fillText(label, tx, baseY + 5);
         placed.push({ l, r });
       }
       ctx.fillStyle = isLight ? "#64748B" : "rgba(185, 184, 181, 0.55)";
@@ -591,7 +618,7 @@ export function WaterfallCanvas() {
       if (x0 > 34) ctx.fillText("Hz", Math.max(4, x0 - 28), baseY + 5);
     };
 
-    const updateFreqRangeDom = (levels: number[] | null, now: number, w2d: number) => {
+    const updateFreqRangeDom = (levels: Float32Array | null, now: number, w2d: number) => {
       const dt = eng.fsRange.last ? Math.min(0.2, (now - eng.fsRange.last) / 1000) : 0;
       eng.fsRange.last = now;
       let lo = -1;
@@ -676,7 +703,7 @@ export function WaterfallCanvas() {
       }
     };
 
-    const drawSpec2d = (levels: number[] | null) => {
+    const drawSpec2d = (levels: Float32Array | null) => {
       const c2 = spec2dRef.current;
       if (!c2) return;
       const ctx = c2.getContext("2d");
@@ -699,6 +726,7 @@ export function WaterfallCanvas() {
       const accent = cs.getPropertyValue("--accent-text").trim() || "#60a5fa";
       const inkSubtle = cs.getPropertyValue("--ink-subtle").trim() || "#8b98ab";
       const mono = cs.getPropertyValue("--font-mono").trim() || "monospace";
+      const axis = currentAxis();
 
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
@@ -706,20 +734,44 @@ export function WaterfallCanvas() {
       const top = 12;
       const bottom = h - 24;
       const plotH = Math.max(10, bottom - top);
-      const xOf = (f: number) => freqToAxis(f) * w;
+      const xOf = (f: number) => axis.toU(f) * w;
 
+      // Mellékrács
       ctx.lineWidth = 1;
-      ctx.strokeStyle = "rgba(128, 128, 128, 0.22)";
-      ctx.fillStyle = inkSubtle;
-      ctx.font = `10px ${mono}`;
-      ctx.textAlign = "center";
-      for (const f of SPEC2D_TICKS) {
+      ctx.strokeStyle = "rgba(128, 128, 128, 0.12)";
+      let lastMinorX = -999;
+      for (const f of axis.minorTicks) {
         const x = Math.round(xOf(f)) + 0.5;
+        if (x - lastMinorX < 5) continue;
+        lastMinorX = x;
         ctx.beginPath();
         ctx.moveTo(x, top);
         ctx.lineTo(x, bottom);
         ctx.stroke();
-        ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x, h - 6);
+      }
+
+      // Főrács + ütközésmentes feliratok
+      ctx.strokeStyle = "rgba(128, 128, 128, 0.24)";
+      ctx.fillStyle = inkSubtle;
+      ctx.font = `10px ${mono}`;
+      ctx.textAlign = "center";
+      const placed: Array<{ l: number; r: number }> = [];
+      for (const f of axis.majorTicks) {
+        const xr = xOf(f);
+        const x = Math.round(xr) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, bottom);
+        ctx.stroke();
+        const label = formatFreqTick(f);
+        const tw = ctx.measureText(label).width;
+        const tx = Math.min(w - tw / 2 - 2, Math.max(tw / 2 + 2, xr));
+        const l = tx - tw / 2 - 4;
+        const r = tx + tw / 2 + 4;
+        if (!placed.some((p) => l < p.r && r > p.l)) {
+          ctx.fillText(label, tx, h - 6);
+          placed.push({ l, r });
+        }
       }
       ctx.beginPath();
       ctx.moveTo(0, bottom + 0.5);
@@ -727,11 +779,10 @@ export function WaterfallCanvas() {
       ctx.stroke();
 
       if (!levels || levels.length === 0) return;
-      const n = levels.length;
       ctx.beginPath();
       ctx.moveTo(0, bottom);
       for (let b = 0; b < FREQ_BINS; b++) {
-        const v = Math.max(0, Math.min(1, levels[Math.min(n - 1, Math.floor((b / FREQ_BINS) * n))] ?? 0));
+        const v = Math.max(0, Math.min(1, levels[b] ?? 0));
         ctx.lineTo(xOf(bandFreq(b)), bottom - v * plotH);
       }
       ctx.lineTo(w, bottom);
@@ -840,13 +891,12 @@ export function WaterfallCanvas() {
         eng.lastStep += steps * WF_STEP_MS;
       }
 
-      const slice = new Float32Array(FREQ_BINS);
+      // Képkockánkénti allokáció nélkül: újrahasznált `sliceBuf`
+      const slice = eng.sliceBuf;
       if (fresh && eng.liveLevels) {
-        const n = eng.liveLevels.length;
-        for (let f = 0; f < FREQ_BINS; f++) {
-          const idx = Math.min(n - 1, Math.floor((f / FREQ_BINS) * n));
-          slice[f] = Math.max(0, Math.min(1, eng.liveLevels[idx] ?? 0));
-        }
+        slice.set(eng.liveLevels);
+      } else {
+        slice.fill(0);
       }
 
       const slices = st.wfTimeSteps;
@@ -978,6 +1028,12 @@ export function WaterfallCanvas() {
         eng.flowTarget = st.wfFlowUp;
         if (!eng.flowAnim) eng.flowAnim = { start: performance.now(), swapped: false };
       }
+      // Tartományváltáskor az előre kiszámított leképezési tábla frissül (zéró képkockánkénti allokáció)
+      if (eng.lastRawSpec && Array.isArray(eng.lastRawSpec.levels) && eng.lastRawSpec.levels.length > 0) {
+        eng.remap = buildWfRemapTable(st.eqFreqRange, eng.lastRawSpec.levels.length, eng.lastRawSpec.f0, eng.remap);
+        applyWfRemap(eng.lastRawSpec.levels, eng.remap, eng.resampledBuf);
+        eng.liveLevels = eng.resampledBuf;
+      }
       keystoneMesh();
       buildGrid();
       resizeRenderer();
@@ -992,12 +1048,14 @@ export function WaterfallCanvas() {
     buildGrid();
     resizeRenderer();
 
-    // Feliratkozás az élő spektrumra (ha érkezik jel, ébreszti a vízesést)
+    // Feliratkozás az élő spektrumra (előre számolt táblával, képkockánkénti memóriafoglalás nélkül)
     const ingestSpec = (m: SpectrumMessage) => {
       if (Array.isArray(m.levels) && m.levels.length > 0) {
-        // A mai motor f0-val küldi (warp-tengely, változtatás nélkül használható); csak a régi, f0 nélküli
-        // motor log-tengelyes adatát kell átszámolni (4.0: gui_integrated_system.html L17649).
-        eng.liveLevels = m.f0 === undefined ? spectrumFromLogAxis(m.levels) : m.levels;
+        eng.lastRawSpec = m;
+        const range = useDspStore.getState().eqFreqRange;
+        eng.remap = buildWfRemapTable(range, m.levels.length, m.f0, eng.remap);
+        applyWfRemap(m.levels, eng.remap, eng.resampledBuf);
+        eng.liveLevels = eng.resampledBuf;
         eng.liveTime = performance.now();
         eng.lastSignal = eng.liveTime;
         wake(600);
@@ -1059,10 +1117,10 @@ export function WaterfallCanvas() {
     };
   }, [threeLoaded]);
 
-  // Beállítás- vagy témaváltozáskor szinkronizálás
+  // Beállítás-, tartomány- vagy témaváltozáskor szinkronizálás
   useEffect(() => {
     engineRef.current?.syncConfig();
-  }, [wfOn, wfLevel, wfFlowUp, wfTimeSteps, wfCamera, wfKeystone, wfFade, theme, occluded, wsConnected]);
+  }, [wfOn, wfLevel, wfFlowUp, wfTimeSteps, wfCamera, wfKeystone, wfFade, eqFreqRange, theme, occluded, wsConnected]);
 
   return (
     <div className="flex flex-col gap-2 h-full min-h-0" data-testid="waterfall-stage">
@@ -1127,7 +1185,7 @@ export function WaterfallCanvas() {
                   <span>{t("nav.settings")}</span>
                 </Popover.Trigger>
                 <Popover.Portal>
-                  <Popover.Positioner sideOffset={6} align="start">
+                  <Popover.Positioner className="aq-popover-positioner" sideOffset={6} align="start">
                     <Popover.Popup className="aq-popover-panel p-3 flex flex-col gap-2.5 min-w-[270px]">
                       <label className="flex items-center justify-between gap-2 text-[12px] text-ink-muted">
                         <span>{t("strip.time")}</span>
@@ -1244,7 +1302,7 @@ export function WaterfallCanvas() {
       {/* Vászonkonténer (RTL-ben is balról jobbra frekvenciatengely) */}
       <div
         dir="ltr"
-        className="relative flex-1 min-h-[300px] w-full rounded-md border border-border bg-surface-0 overflow-hidden"
+        className="relative flex-1 min-h-[160px] w-full rounded-md border border-border bg-surface-0 overflow-hidden"
       >
         {!wfOn && (
           <div className="absolute inset-0 flex items-center justify-center text-[13px] text-ink-muted">

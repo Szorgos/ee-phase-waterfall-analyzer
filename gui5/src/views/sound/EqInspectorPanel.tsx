@@ -109,10 +109,10 @@ export function EqInspectorPanel() {
       )}
 
       {/* Preamp (F-032) */}
-      <div className="rounded-sm border border-border bg-surface-2 p-2.5 flex flex-col gap-2 e2-eq-preamp">
+      <div className="rounded-[var(--r-ctl)] border border-border bg-surface-2 p-2.5 flex flex-col gap-2 e2-eq-preamp">
         <div className="flex items-center justify-between gap-2">
           <label htmlFor="ui5-preamp" className="text-[12px] text-ink-muted font-medium">
-            Preamp
+            {t("eq.preamp")}
           </label>
           <div className="flex items-center gap-1.5">
             <input

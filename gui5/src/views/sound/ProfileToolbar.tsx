@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PromptDialog } from "@/components/PromptDialog";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { buildApoExport, triggerTextDownload } from "@/dsp/presets";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -109,7 +110,7 @@ export function ProfileToolbar() {
   };
 
   return (
-    <div className="flex flex-col gap-2 w-full">
+    <div className="flex flex-col gap-2 w-full aq-sound-toolbar">
       <div className="flex items-center gap-2 flex-wrap w-full">
         {/* Profilválasztó (F-026) */}
         <select
@@ -143,7 +144,7 @@ export function ProfileToolbar() {
             <MoreHorizontal size={14} aria-hidden="true" />
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Positioner sideOffset={6} align="start">
+            <Popover.Positioner className="aq-popover-positioner" sideOffset={6} align="start">
               <Popover.Popup className="aq-popover-panel p-1.5 min-w-[210px] flex flex-col gap-0.5">
                 <button
                   type="button"
@@ -235,7 +236,7 @@ export function ProfileToolbar() {
           </Popover.Portal>
         </Popover.Root>
 
-        {/* AutoEq & Import gyorsgomb */}
+        {/* AutoEq & Import gyorsgomb (a dialógus belseje az OPRA-munkáé) */}
         <button
           type="button"
           className="aq-btn"
@@ -246,75 +247,72 @@ export function ProfileToolbar() {
           data-testid="btn-toolbar-import"
         >
           <Search size={13} aria-hidden="true" />
-          <span className="hidden xl:inline">{t("eq.importBtn")}</span>
+          <span className="hidden 2xl:inline">{t("eq.importBtn")}</span>
         </button>
 
-        {/* Színpad nézetváltó: Görbe + élő spektrum | 3D vízesés | Analóg */}
-        <div className="aq-seg ms-auto" role="group" aria-label={t("ui5.stageCurve")}>
-          <button
-            type="button"
-            aria-pressed={stageMode === "curve"}
-            onClick={() => setStageMode("curve")}
-            data-testid="btn-stage-curve"
-          >
-            <Activity size={13} aria-hidden="true" />
-            <span>{t("ui5.stageCurve")}</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={stageMode === "waterfall"}
-            onClick={() => setStageMode("waterfall")}
-            data-testid="btn-stage-waterfall"
-          >
-            <Waves size={13} aria-hidden="true" />
-            <span>{t("ui5.stageWaterfall")}</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={stageMode === "analog"}
-            onClick={() => setStageMode("analog")}
-            data-testid="btn-stage-analog"
-          >
-            <Gauge size={13} aria-hidden="true" />
-            <span>{t("analog.tab")}</span>
-          </button>
-        </div>
+        {/* Színpad nézetváltó (R19 SegmentedControl, 3 szegmens: Görbe / 3D vízesés / Analóg) */}
+        <SegmentedControl
+          className="ms-auto"
+          ariaLabel={t("ui5.stageCurve")}
+          value={stageMode}
+          onChange={setStageMode}
+          options={[
+            {
+              value: "curve",
+              testId: "btn-stage-curve",
+              label: (
+                <>
+                  <Activity size={13} aria-hidden="true" />
+                  <span>{t("ui5.stageCurve")}</span>
+                </>
+              ),
+            },
+            {
+              value: "waterfall",
+              testId: "btn-stage-waterfall",
+              label: (
+                <>
+                  <Waves size={13} aria-hidden="true" />
+                  <span>{t("ui5.stageWaterfall")}</span>
+                </>
+              ),
+            },
+            {
+              value: "analog",
+              testId: "btn-stage-analog",
+              label: (
+                <>
+                  <Gauge size={13} aria-hidden="true" />
+                  <span>{t("analog.tab")}</span>
+                </>
+              ),
+            },
+          ]}
+        />
 
-        {/* EQ A/B összehasonlító (F-026, 4b #3 + #5) */}
+        {/* EQ A/B összehasonlító (F-026, R19 SegmentedControl) */}
         <div
           className={`flex items-center gap-1.5 ${!eqOn ? "opacity-55" : ""}`}
           title={eqOn ? t("mt.abTitle") : t("ab.needModule")}
         >
           <span className="text-[11px] text-ink-subtle hidden lg:inline">{t("ab.hear")}</span>
-          <div className="aq-seg" role="group" aria-label={t("mt.abTitle")}>
-            <button
-              type="button"
-              disabled={offline || !eqOn}
-              aria-disabled={offline || !eqOn || undefined}
-              aria-pressed={eqOn && !eqCompare}
-              onClick={() => setModuleCompare("eq", false)}
-              data-testid="btn-eq-ab-processed"
-            >
-              {t("ab.processed")}
-            </button>
-            <button
-              type="button"
-              disabled={offline || !eqOn}
-              aria-disabled={offline || !eqOn || undefined}
-              aria-pressed={eqOn && eqCompare}
-              onClick={() => setModuleCompare("eq", true)}
-              data-testid="btn-eq-ab-original"
-            >
-              {t("ab.original")}
-            </button>
-          </div>
+          <SegmentedControl
+            ariaLabel={t("mt.abTitle")}
+            value={eqOn && eqCompare ? "original" : "processed"}
+            disabled={offline || !eqOn}
+            onChange={(v) => setModuleCompare("eq", v === "original")}
+            options={[
+              { value: "processed", label: t("ab.processed"), testId: "btn-eq-ab-processed" },
+              { value: "original", label: t("ab.original"), testId: "btn-eq-ab-original" },
+            ]}
+          />
         </div>
       </div>
 
       {/* Zónaválasztó sáv (F-028, csak független zónák módban) */}
       {showZones && multiout && (
         <div
-          className="flex items-center gap-2 flex-wrap px-2.5 py-1.5 rounded-sm border border-border bg-surface-2 text-[12px]"
+          className="flex items-center gap-2 flex-wrap px-2.5 py-1.5 rounded-[var(--r-ctl)] border border-border bg-surface-2 text-[12px]"
           data-testid="zone-bar"
         >
           <span className="text-ink-muted font-medium">{t("mo.editing")}</span>
@@ -341,11 +339,11 @@ export function ProfileToolbar() {
         </div>
       )}
 
-      {/* Profil figyelmeztetés (pl. >32 sávos profilnál) */}
+      {/* Profil figyelmeztetés (pl. >32 sávos profilnál, i18n) */}
       {presetNotice && (
         <div
           role="status"
-          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm border border-warn/50 bg-warn/10 text-[12px] text-warn-text"
+          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--r-ctl)] border border-warn/50 bg-warn/10 text-[12px] text-warn-text"
           data-testid="preset-notice"
         >
           <span>{presetNotice}</span>

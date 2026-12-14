@@ -1,15 +1,21 @@
+import { useState } from "react";
+import { BandLabelStrip } from "@/components/charts/BandLabelStrip";
 import { HideModuleTitleRow } from "@/components/ParamControls";
 import { QueuePanel } from "@/components/QueuePanel";
+import { Card } from "@/components/ui/Card";
+import { visibleUBounds } from "@/dsp/eqView";
+import { makeFreqAxis } from "@/dsp/freqAxis";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import type { ViewSlots } from "@/types/layout";
 import type { ChainModuleId } from "@/ws/protocol";
 import { AnalogStage } from "./sound/AnalogStage";
+import { CompareCurves, type EqCompareCursorReadout } from "./sound/CompareCurves";
 import { DspChainInspector } from "./sound/DspChainInspector";
 import { EqHeaderControls } from "./sound/EqHeaderControls";
 import { EqInspectorPanel } from "./sound/EqInspectorPanel";
-import { EqSpectrumCanvas } from "./sound/EqSpectrumCanvas";
+import { EQ_CANVAS_PAD_L, EQ_CANVAS_PAD_R, EqSpectrumCanvas } from "./sound/EqSpectrumCanvas";
 import {
   BassMetersCanvas,
   ConvolverIrCanvas,
@@ -31,41 +37,89 @@ import { OutstagePanel } from "./sound/modules/OutstagePanel";
 import { StereoPanel } from "./sound/modules/StereoPanel";
 import { WayEqDialog } from "./sound/WayEqDialog";
 
+function EqStageCard() {
+  const eqFreqRange = useDspStore((s) => s.eqFreqRange);
+  const eqZoomX = useDspStore((s) => s.eqZoomX);
+  const eqPanCenterU = useDspStore((s) => s.eqPanCenterU);
+  const showBandLabelsEq = useDspStore((s) => s.showBandLabelsEq);
+  const [cursor, setCursor] = useState<EqCompareCursorReadout | null>(null);
+
+  const axis = makeFreqAxis(eqFreqRange);
+  const { uMin, uMax } = visibleUBounds(eqZoomX, eqPanCenterU);
+
+  return (
+    <Card as="section" className="aq-sound-stage-card aq-sound-stage-card-eq">
+      <EqHeaderControls />
+      {showBandLabelsEq && (
+        <BandLabelStrip
+          axis={axis}
+          uMin={uMin}
+          uMax={uMax}
+          padL={EQ_CANVAS_PAD_L}
+          padR={EQ_CANVAS_PAD_R}
+          testId="eq-band-label-strip"
+        />
+      )}
+      <EqSpectrumCanvas onCursorReadout={setCursor} />
+      <CompareCurves cursor={cursor} />
+    </Card>
+  );
+}
+
 function SoundStage() {
   const selectedModule = useDspStore((s) => s.selectedModule);
   const stageMode = useDspStore((s) => s.stageMode);
 
   // R5: egyszerre kizárólag egy színpadvászon mountolódik és rajzol
   if (stageMode === "waterfall") {
-    return <WaterfallCanvas />;
-  }
-
-  if (stageMode === "analog") {
-    return <AnalogStage />;
-  }
-
-  if (selectedModule === "eq") {
     return (
-      <div className="flex flex-col gap-2.5 h-full min-h-0">
-        <EqHeaderControls />
-        <EqSpectrumCanvas />
-      </div>
+      <Card as="section" className="aq-sound-stage-card">
+        <WaterfallCanvas />
+      </Card>
     );
   }
 
+  if (stageMode === "analog") {
+    return (
+      <Card as="section" className="aq-sound-stage-card">
+        <AnalogStage />
+      </Card>
+    );
+  }
+
+  if (selectedModule === "eq") {
+    return <EqStageCard />;
+  }
+
   if (selectedModule === "convolver") {
-    return <ConvolverIrCanvas />;
+    return (
+      <Card as="section" className="aq-sound-stage-card">
+        <ConvolverIrCanvas />
+      </Card>
+    );
   }
 
   if (selectedModule === "limiter") {
-    return <LimiterMetersCanvas />;
+    return (
+      <Card as="section" className="aq-sound-stage-card">
+        <LimiterMetersCanvas />
+      </Card>
+    );
   }
 
   if (selectedModule === "bass") {
-    return <BassMetersCanvas />;
+    return (
+      <Card as="section" className="aq-sound-stage-card">
+        <BassMetersCanvas />
+      </Card>
+    );
   }
 
-  return <LiveSpectrumCanvas />;
+  return (
+    <Card as="section" className="aq-sound-stage-card">
+      <LiveSpectrumCanvas />
+    </Card>
+  );
 }
 
 function ModulePanel({ selectedModule }: { selectedModule: ChainModuleId }) {

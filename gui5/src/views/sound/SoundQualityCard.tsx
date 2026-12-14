@@ -82,7 +82,7 @@ export function SoundQualityCard() {
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-[12px] font-semibold text-ink">{t("sq.title")}</span>
         <span
-          className="px-2 py-0.5 rounded-sm font-mono text-[11px] border border-accent/60 bg-accent/15 text-ink shrink-0 truncate max-w-[180px]"
+          className="px-2 py-0.5 rounded-full font-mono text-[11px] border border-accent/60 bg-accent/15 text-ink shrink-0 truncate max-w-[180px]"
           title={tierLabel(quality.tier, t)}
           data-testid="sound-quality-badge"
         >

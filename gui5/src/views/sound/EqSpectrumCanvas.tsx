@@ -1,41 +1,69 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   bandHasGain,
   compileBands,
+  evalCompiledAt,
   evalDisplayPoint,
   sampleSpectrumAtFreq,
 } from "@/dsp/eqMath";
+import { EQ_ZOOM_MAX, fitDbView, isCurveOutOfView, visibleUBounds } from "@/dsp/eqView";
+import { formatFreqTick, makeFreqAxis } from "@/dsp/freqAxis";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { EQ_BAND_PALETTE, EQ_BAND_UNDO_TOAST_TAG, liveEqMode, useDspStore } from "@/store/dspStore";
+import {
+  EQ_BAND_PALETTE,
+  EQ_BAND_UNDO_TOAST_TAG,
+  liveEqMode,
+  useDspStore,
+} from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
+import { SERIES_CAP, SERIES_DASH, SERIES_WIDTH, seriesColor } from "@/theme/chartSeries";
 import type { EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 import { getLastEqResponse, getLastSpectrum, subscribeEqResponse, subscribeSpectrum } from "@/ws/session";
-
-const LOG_MIN = Math.log10(20);
-const LOG_MAX = Math.log10(20000);
-const FREQ_TICKS = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000] as const;
+import type { EqCompareCursorReadout } from "./CompareCurves";
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
 
+function fmtEdgeHz(f: number): string {
+  return f >= 1000 ? `${(f / 1000).toFixed(f % 1000 === 0 ? 0 : 1)}k` : `${Math.round(f)}`;
+}
+
+const COMPARE_KINDS = ["minimum", "target"] as const;
+
+export const EQ_CANVAS_PAD_L = 44;
+export const EQ_CANVAS_PAD_R = 46;
+const EQ_CANVAS_PAD_T = 14;
+const EQ_CANVAS_PAD_B = 22;
+
 /**
- * Interaktív 2D EQ-grafikon az élő spektrum fölött, közös log10 frekvenciatengelyen (F-031).
+ * Interaktív 2D EQ-grafikon az élő spektrum fölött, a közös `freqAxis` frekvenciatengelyen (F-031, J1–J3).
  * - RTL-ben is balról jobbra fut a frekvenciatengely (DESIGN.md 8. pont).
- * - R5: nincs végtelen 60 Hz-es üresjárati rAF; kizárólag adat/állapot/átméretezés hatására rajzol.
+ * - R5: nincs végtelen 60 Hz-es üresjárati rAF; kizárólag adat/állapot/átméretezés/egér hatására rajzol.
  */
-export function EqSpectrumCanvas() {
+export function EqSpectrumCanvas({
+  onCursorReadout,
+}: {
+  onCursorReadout?: (r: EqCompareCursorReadout | null) => void;
+} = {}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const focusedRef = useRef(false);
   const dragRef = useRef<
     | { kind: "node"; idx: number }
-    | { kind: "pan"; startX: number; startY: number; origCenterLog: number; origDbCenter: number }
+    | { kind: "pan"; startX: number; startY: number; origCenterU: number; origDbCenter: number }
     | null
   >(null);
   const specRef = useRef<SpectrumMessage | null>(getLastSpectrum());
   const eqRespRef = useRef<EqResponseMessage | null>(getLastEqResponse());
   const rafRef = useRef<number | null>(null);
+  /** J1 önjavítás újrabelépés-védelme: képkockánként legfeljebb egy igazítás ütemezhető. */
+  const autoFitRafRef = useRef<number | null>(null);
+  /** Kurzor X pozíciója a vásznon belül (J3 leolvasó vonalhoz). */
+  const cursorXRef = useRef<number | null>(null);
+  const lastReadoutTsRef = useRef<number>(0);
+  const onCursorReadoutRef = useRef(onCursorReadout);
+  onCursorReadoutRef.current = onCursorReadout;
 
   const lang = useAppStore((s) => s.lang);
   const phase = useAppStore((s) => s.connectionPhase);
@@ -45,6 +73,9 @@ export function EqSpectrumCanvas() {
 
   const hasEngineState = useDspStore((s) => s.hasEngineState);
   const eqOn = useDspStore((s) => s.modules.eq);
+  const eqMode = useDspStore((s) => s.eqMode);
+  const quality = useDspStore((s) => s.quality);
+  const maxQuality = useDspStore((s) => s.maxQuality);
   const bands = useDspStore((s) => s.bands);
   const bandsR = useDspStore((s) => s.bandsR);
   const eqSplit = useDspStore((s) => s.eqSplit);
@@ -56,24 +87,46 @@ export function EqSpectrumCanvas() {
   const showPhase = useDspStore((s) => s.showPhase);
   const eqDbRange = useDspStore((s) => s.eqDbRange);
   const eqDbCenter = useDspStore((s) => s.eqDbCenter);
+  const eqAutoFit = useDspStore((s) => s.eqAutoFit);
   const eqZoomX = useDspStore((s) => s.eqZoomX);
-  const eqPanCenterLog = useDspStore((s) => s.eqPanCenterLog);
+  const eqPanCenterU = useDspStore((s) => s.eqPanCenterU);
+  const eqFreqRange = useDspStore((s) => s.eqFreqRange);
   const eqExpanded = useDspStore((s) => s.eqExpanded);
+  const compareCurves = useDspStore((s) => s.compareCurves);
+  const compareDiffMode = useDspStore((s) => s.compareDiffMode);
+  const compareDiffTargetId = useDspStore((s) => s.compareDiffTargetId);
+  const setSelectedBandIndex = useDspStore((s) => s.setSelectedBandIndex);
 
-  const t = (key: string) => translate(lang, key);
+  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+
+  // Tartományon kívüli sávok szélső jelölői (J2: 20 Hz–20 kHz nézetben vagy nagyítva se tűnjön el sáv)
+  const edgeBands = useMemo(() => {
+    const axis = makeFreqAxis(eqFreqRange);
+    const { uMin, uMax } = visibleUBounds(eqZoomX, eqPanCenterU);
+    const visMinF = axis.toF(uMin);
+    const visMaxF = axis.toF(uMax);
+    const list = eqSplit && eqActiveChannel === "R" ? bandsR : bands;
+    const left: Array<{ idx: number; freq: number }> = [];
+    const right: Array<{ idx: number; freq: number }> = [];
+    list.forEach((b, idx) => {
+      if (b.type === 0) return;
+      if (b.freq < visMinF - 1e-3) left.push({ idx, freq: b.freq });
+      else if (b.freq > visMaxF + 1e-3) right.push({ idx, freq: b.freq });
+    });
+    return { left, right };
+  }, [bands, bandsR, eqSplit, eqActiveChannel, eqFreqRange, eqZoomX, eqPanCenterU]);
 
   // Koordináta-átváltók a mindenkori állapotból
   const getAxisBounds = () => {
     const s = useDspStore.getState();
-    const totalSpan = LOG_MAX - LOG_MIN;
-    const visSpan = totalSpan / Math.max(1, s.eqZoomX);
-    const half = visSpan / 2;
-    const center = clamp(s.eqPanCenterLog, LOG_MIN + half, LOG_MAX - half);
+    const axis = makeFreqAxis(s.eqFreqRange);
+    const { uMin, uMax, visSpan, centerU } = visibleUBounds(s.eqZoomX, s.eqPanCenterU);
     return {
-      minLog: center - half,
-      maxLog: center + half,
+      axis,
+      uMin,
+      uMax,
       visSpan,
-      center,
+      centerU,
       dbRange: s.eqDbRange,
       dbCenter: s.eqDbCenter,
     };
@@ -101,16 +154,17 @@ export function EqSpectrumCanvas() {
 
     const w = rect.width;
     const h = rect.height;
-    const padL = 44;
-    const padR = 46;
-    const padT = 14;
-    const padB = 22;
+    const padL = EQ_CANVAS_PAD_L;
+    const padR = EQ_CANVAS_PAD_R;
+    const padT = EQ_CANVAS_PAD_T;
+    const padB = EQ_CANVAS_PAD_B;
     const plotW = Math.max(10, w - padL - padR);
     const plotH = Math.max(10, h - padT - padB);
     const midY = padT + plotH / 2;
 
     const st = useDspStore.getState();
     const sr = useAppStore.getState().sampleRate ?? 48000;
+    const nyquist = sr / 2;
     const cs = getComputedStyle(document.documentElement);
     const bgColor = cs.getPropertyValue("--surface-0").trim() || "#0c0f13";
     const gridColor = cs.getPropertyValue("--border").trim() || "#2a3340";
@@ -121,11 +175,9 @@ export function EqSpectrumCanvas() {
     const warnColor = cs.getPropertyValue("--warn-text").trim() || "#fbbf24";
     const monoFont = cs.getPropertyValue("--font-mono").trim() || "monospace";
 
-    const { minLog, maxLog, dbRange, dbCenter } = getAxisBounds();
-    const freqToX = (f: number) =>
-      padL + ((Math.log10(Math.max(10, f)) - minLog) / (maxLog - minLog)) * plotW;
-    const xToFreq = (x: number) =>
-      Math.pow(10, minLog + ((x - padL) / plotW) * (maxLog - minLog));
+    const { axis, uMin, uMax, visSpan, dbRange, dbCenter } = getAxisBounds();
+    const freqToX = (f: number) => padL + ((axis.toU(f) - uMin) / visSpan) * plotW;
+    const xToFreq = (x: number) => axis.toF(uMin + ((x - padL) / plotW) * visSpan);
     const dbToY = (db: number) => midY - ((db - dbCenter) / dbRange) * (plotH * 0.45);
 
     // Háttér
@@ -143,14 +195,17 @@ export function EqSpectrumCanvas() {
       const steps = Math.min(260, Math.max(80, Math.floor(plotW / 2)));
       ctx.beginPath();
       ctx.moveTo(padL, padT + plotH);
+      let lastSpecX = padL;
       for (let i = 0; i <= steps; i++) {
         const x = padL + (plotW * i) / steps;
         const f = xToFreq(x);
+        if (f > nyquist) break;
         const lv = clamp(sampleSpectrumAtFreq(f, spec.levels, spec.f0), 0, 1);
         const y = padT + plotH - lv * plotH * 0.88;
         ctx.lineTo(x, y);
+        lastSpecX = x;
       }
-      ctx.lineTo(padL + plotW, padT + plotH);
+      ctx.lineTo(lastSpecX, padT + plotH);
       ctx.closePath();
 
       const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
@@ -166,11 +221,11 @@ export function EqSpectrumCanvas() {
       ctx.restore();
     }
 
-    // 2. Rácsvonalak (dB és Hz)
+    // 2. Rácsvonalak (dB, mellékrács és főrács Hz)
     ctx.font = `10px ${monoFont}`;
     const dbStep = dbRange <= 3 ? 1 : dbRange <= 6 ? 2 : dbRange <= 18 ? 6 : 12;
-    const minDbTick = Math.ceil((dbCenter - dbRange) / dbStep) * dbStep;
-    const maxDbTick = Math.floor((dbCenter + dbRange) / dbStep) * dbStep;
+    const minDbTick = Math.ceil((dbCenter - dbRange / 0.9) / dbStep) * dbStep;
+    const maxDbTick = Math.floor((dbCenter + dbRange / 0.9) / dbStep) * dbStep;
     for (let d = minDbTick; d <= maxDbTick; d += dbStep) {
       const y = Math.round(dbToY(d)) + 0.5;
       if (y < padT - 2 || y > padT + plotH + 2) continue;
@@ -187,19 +242,73 @@ export function EqSpectrumCanvas() {
       ctx.fillText(`${d > 0 ? "+" : ""}${d}`, padL - 6, y + 3.5);
     }
 
-    for (const f of FREQ_TICKS) {
+    // Mellékrács (évtizedenként 1–9, felirat nélkül; 5 px alatti sűrűsödés kiszűrve)
+    let lastMinorX = -999;
+    ctx.strokeStyle = gridColor;
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = plotW < 420 ? 0.14 : 0.22;
+    for (const f of axis.minorTicks) {
       const x = Math.round(freqToX(f)) + 0.5;
+      if (x < padL + 1 || x > padL + plotW - 1) continue;
+      if (x - lastMinorX < 5) continue;
+      lastMinorX = x;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Főrács + ütközésmentes feliratok (pl. 20k és 24k kis vásznon nem csúszik össze)
+    const placedLabels: Array<{ l: number; r: number }> = [];
+    for (const f of axis.majorTicks) {
+      const xr = freqToX(f);
+      const x = Math.round(xr) + 0.5;
       if (x < padL - 1 || x > padL + plotW + 1) continue;
       ctx.strokeStyle = gridColor;
-      ctx.globalAlpha = 0.45;
+      ctx.globalAlpha = 0.48;
       ctx.beginPath();
       ctx.moveTo(x, padT);
       ctx.lineTo(x, padT + plotH);
       ctx.stroke();
       ctx.globalAlpha = 1;
+
+      const label = formatFreqTick(f);
+      const tw = ctx.measureText(label).width;
+      const tx = clamp(xr, padL + tw / 2, padL + plotW - tw / 2);
+      const l = tx - tw / 2 - 4;
+      const r = tx + tw / 2 + 4;
+      if (!placedLabels.some((p) => l < p.r && r > p.l)) {
+        ctx.fillStyle = inkSubtle;
+        ctx.textAlign = "center";
+        ctx.fillText(label, tx, h - 6);
+        placedLabels.push({ l, r });
+      }
+    }
+
+    // Nyquist-határ jelölése (ha a tengely vége túlnyúlik sr / 2-n, pl. 44,1 kHz-en 22,05 kHz-nél)
+    const xNyq = freqToX(nyquist);
+    if (nyquist < axis.fMax - 1 && xNyq > padL && xNyq < padL + plotW) {
+      ctx.save();
+      ctx.fillStyle = gridColor;
+      ctx.globalAlpha = 0.14;
+      ctx.fillRect(xNyq, padT, padL + plotW - xNyq, plotH);
+      ctx.strokeStyle = inkSubtle;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(Math.round(xNyq) + 0.5, padT);
+      ctx.lineTo(Math.round(xNyq) + 0.5, padT + plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 0.78;
       ctx.fillStyle = inkSubtle;
-      ctx.textAlign = "center";
-      ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x, h - 6);
+      ctx.font = `9.5px ${monoFont}`;
+      ctx.textAlign = "right";
+      const nyqLabel = `${(nyquist / 1000).toFixed(nyquist % 1000 === 0 ? 0 : 2)}k`;
+      ctx.fillText(nyqLabel, Math.min(padL + plotW - 2, xNyq - 4), padT + 10);
+      ctx.restore();
     }
 
     // 3. EQ görbe / csoportkésleltetés / fázis
@@ -211,19 +320,34 @@ export function EqSpectrumCanvas() {
     const resp = eqRespRef.current;
 
     const runMode = liveEqMode(st);
-    const samplePoint = (f: number, ch: "L" | "R", comp: ReturnType<typeof compileBands>) =>
-      evalDisplayPoint(resp, comp, f, sr, ch, runMode);
+    const samplePoint = (f: number, ch: "L" | "R", comp: ReturnType<typeof compileBands>) => {
+      const fEval = f <= 0 ? 0.5 : f;
+      return evalDisplayPoint(resp, comp, fEval, sr, ch, runMode);
+    };
 
     const steps = Math.max(120, Math.floor(plotW / 2));
     const ptsMag: Array<[number, number]> = [];
+    const ptsMagDb: number[] = [];
+    const ptsFreq: number[] = [];
     const ptsPhase: Array<[number, number]> = [];
     const rawDelays: number[] = [];
+
+    let drawnLo = Infinity;
+    let drawnHi = -Infinity;
 
     for (let i = 0; i <= steps; i++) {
       const x = padL + (plotW * i) / steps;
       const f = xToFreq(x);
+      if (f > nyquist) break;
       const res = samplePoint(f, st.eqActiveChannel, compiledActive);
-      ptsMag.push([x, dbToY(res.magDb + st.preamp)]);
+      const dbVal = res.magDb + st.preamp;
+      if (st.showEqCurve && Number.isFinite(dbVal)) {
+        if (dbVal < drawnLo) drawnLo = dbVal;
+        if (dbVal > drawnHi) drawnHi = dbVal;
+      }
+      ptsFreq.push(f);
+      ptsMagDb.push(dbVal);
+      ptsMag.push([x, dbToY(dbVal)]);
       ptsPhase.push([x, midY - (res.phaseDeg / 180) * (plotH * 0.45)]);
       rawDelays.push(res.delayMs);
     }
@@ -237,13 +361,24 @@ export function EqSpectrumCanvas() {
     if (st.showEqCurve && st.eqSplit && compiledOther) {
       const otherCh = st.eqActiveChannel === "R" ? "L" : "R";
       ctx.beginPath();
+      let started = false;
       for (let i = 0; i <= steps; i++) {
         const x = padL + (plotW * i) / steps;
         const f = xToFreq(x);
+        if (f > nyquist) break;
         const res = samplePoint(f, otherCh, compiledOther);
-        const y = dbToY(res.magDb + st.preamp);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+        const dbVal = res.magDb + st.preamp;
+        if (Number.isFinite(dbVal)) {
+          if (dbVal < drawnLo) drawnLo = dbVal;
+          if (dbVal > drawnHi) drawnHi = dbVal;
+        }
+        const y = dbToY(dbVal);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
       }
       ctx.strokeStyle = inkSubtle;
       ctx.globalAlpha = 0.45;
@@ -254,8 +389,75 @@ export function EqSpectrumCanvas() {
       ctx.globalAlpha = 1;
     }
 
+    // J3 összevetés görbék (csak megjelenítés, R20 --series-* színek és vonalminták)
+    const compiledCompare = st.compareCurves.map((c, idx) => {
+      const useR = Boolean(c.eqSplit && st.eqActiveChannel === "R" && c.bandsR && c.bandsR.length > 0);
+      const bList = useR ? c.bandsR! : c.bands;
+      return {
+        entry: c,
+        idx,
+        compiled: compileBands(bList, sr),
+      };
+    });
+
+    if (st.showEqCurve && compiledCompare.length > 0 && ptsFreq.length > 1) {
+      for (const item of compiledCompare) {
+        if (!item.entry.visible) continue;
+        const kind = COMPARE_KINDS[item.idx] ?? "minimum";
+        const col = seriesColor(item.idx, accentColor);
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i < ptsFreq.length; i++) {
+          const f = ptsFreq[i]!;
+          const x = ptsMag[i]![0];
+          const fEval = f <= 0 ? 0.5 : f;
+          const m =
+            item.compiled.length > 0 ? evalCompiledAt(item.compiled, fEval, sr).magDb : 0;
+          const y = dbToY(m + item.entry.preamp);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = col;
+        ctx.lineWidth = SERIES_WIDTH[kind];
+        ctx.lineCap = SERIES_CAP[kind];
+        ctx.setLineDash([...SERIES_DASH[kind]]);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Különbség görbe (aktív − kiválasztott összevetett görbe)
+      if (st.compareDiffMode) {
+        const target =
+          compiledCompare.find((c) => c.entry.id === st.compareDiffTargetId && c.entry.visible) ??
+          compiledCompare.find((c) => c.entry.visible);
+        if (target) {
+          const diffCol = seriesColor(2, warnColor);
+          ctx.save();
+          ctx.beginPath();
+          for (let i = 0; i < ptsFreq.length; i++) {
+            const f = ptsFreq[i]!;
+            const x = ptsMag[i]![0];
+            const fEval = f <= 0 ? 0.5 : f;
+            const targetDb =
+              (target.compiled.length > 0 ? evalCompiledAt(target.compiled, fEval, sr).magDb : 0) +
+              target.entry.preamp;
+            const diffDb = ptsMagDb[i]! - targetDb;
+            const y = dbToY(diffDb);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = diffCol;
+          ctx.lineWidth = SERIES_WIDTH.excess;
+          ctx.lineCap = SERIES_CAP.excess;
+          ctx.setLineDash([...SERIES_DASH.excess]);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
     // Fázis görbe
-    if (st.showPhase) {
+    if (st.showPhase && ptsPhase.length > 1) {
       ctx.beginPath();
       for (let i = 0; i < ptsPhase.length; i++) {
         const [x, y] = ptsPhase[i]!;
@@ -270,13 +472,13 @@ export function EqSpectrumCanvas() {
     }
 
     // Csoportkésleltetés görbe
-    if (st.showDelay) {
+    if (st.showDelay && rawDelays.length > 1) {
       const sortedAbs = rawDelays.map((v) => Math.abs(v)).sort((a, b) => a - b);
       const ref98 = sortedAbs[Math.floor(sortedAbs.length * 0.98)] ?? 1;
       const delayScale = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((v) => v >= ref98 * 0.98) ?? 1000;
       ctx.beginPath();
-      for (let i = 0; i <= steps; i++) {
-        const x = padL + (plotW * i) / steps;
+      for (let i = 0; i < rawDelays.length; i++) {
+        const x = ptsMag[i]![0];
         const y = midY - (rawDelays[i]! / delayScale) * (plotH * 0.45);
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
@@ -327,10 +529,33 @@ export function EqSpectrumCanvas() {
       ctx.restore();
     }
 
-    // 4. Interaktív sáv-csomópontok
+    // Kurzor függőleges vonala (J3 összevetésnél)
+    const cx = cursorXRef.current;
+    if (cx !== null && cx >= padL && cx <= padL + plotW && st.compareCurves.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = inkSubtle;
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(Math.round(cx) + 0.5, padT);
+      ctx.lineTo(Math.round(cx) + 0.5, padT + plotH);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4. Interaktív sáv-csomópontok + látható sávpontok min/max bevonása a J1 ellenőrzésbe
+    const visMinF = axis.toF(uMin);
+    const visMaxF = axis.toF(uMax);
     ctx.save();
     if (eqBypassed) ctx.globalAlpha = 0.45;
     activeBands.forEach((b, idx) => {
+      if (b.type === 0) return;
+      if (b.freq >= visMinF && b.freq <= visMaxF) {
+        const bv = bandHasGain(b.type) ? b.gain : 0;
+        if (bv < drawnLo) drawnLo = bv;
+        if (bv > drawnHi) drawnHi = bv;
+      }
       const px = freqToX(b.freq);
       if (px < padL - 12 || px > padL + plotW + 12) return;
       const pyRaw = dbToY(bandHasGain(b.type) ? b.gain : 0);
@@ -354,6 +579,30 @@ export function EqSpectrumCanvas() {
     ctx.restore();
 
     ctx.restore();
+
+    // 5. J1 önjavítás és `data-attn` jelzés (4.x `drawEq` szabálya)
+    if (!st.eqDraggingBand && Number.isFinite(drawnLo) && Number.isFinite(drawnHi)) {
+      const outOfView = isCurveOutOfView(drawnLo, drawnHi, dbRange, dbCenter);
+      if (outOfView && st.eqAutoFit) {
+        // Határon klampolt görbénél (48 dB / ±36 dB) ne indítson végtelen újrarajzolást
+        const target = fitDbView(drawnLo, drawnHi);
+        const wouldChange =
+          Math.abs(target.range - dbRange) > 0.05 || Math.abs(target.center - dbCenter) > 0.05;
+        if (wouldChange && autoFitRafRef.current === null) {
+          autoFitRafRef.current = window.requestAnimationFrame(() => {
+            autoFitRafRef.current = null;
+            const cur = useDspStore.getState();
+            if (cur.eqAutoFit && !cur.eqDraggingBand) {
+              cur.fitEqView();
+            }
+          });
+        }
+      } else if (!st.eqAutoFit) {
+        st.setEqFitAttn(outOfView);
+      } else if (!outOfView && st.eqFitAttn) {
+        st.setEqFitAttn(false);
+      }
+    }
   };
 
   const requestPaint = () => {
@@ -396,6 +645,10 @@ export function EqSpectrumCanvas() {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
+      if (autoFitRafRef.current !== null) {
+        window.cancelAnimationFrame(autoFitRafRef.current);
+        autoFitRafRef.current = null;
+      }
     };
   }, []);
 
@@ -409,6 +662,9 @@ export function EqSpectrumCanvas() {
     bands,
     bandsR,
     eqOn,
+    eqMode,
+    quality,
+    maxQuality,
     eqSplit,
     eqActiveChannel,
     preamp,
@@ -418,9 +674,14 @@ export function EqSpectrumCanvas() {
     showPhase,
     eqDbRange,
     eqDbCenter,
+    eqAutoFit,
     eqZoomX,
-    eqPanCenterLog,
+    eqPanCenterU,
+    eqFreqRange,
     eqExpanded,
+    compareCurves,
+    compareDiffMode,
+    compareDiffTargetId,
   ]);
 
   const toCanvasCoords = (clientX: number, clientY: number) => {
@@ -428,20 +689,54 @@ export function EqSpectrumCanvas() {
     const rect = canvas.getBoundingClientRect();
     const x = clientX - rect.left;
     const y = clientY - rect.top;
-    const padL = 44;
-    const padR = 46;
-    const padT = 14;
-    const padB = 22;
+    const padL = EQ_CANVAS_PAD_L;
+    const padR = EQ_CANVAS_PAD_R;
+    const padT = EQ_CANVAS_PAD_T;
+    const padB = EQ_CANVAS_PAD_B;
     const plotW = Math.max(10, rect.width - padL - padR);
     const plotH = Math.max(10, rect.height - padT - padB);
     const midY = padT + plotH / 2;
-    const { minLog, maxLog, dbRange, dbCenter } = getAxisBounds();
-    const freq = Math.pow(10, minLog + ((x - padL) / plotW) * (maxLog - minLog));
+    const { axis, uMin, visSpan, dbRange, dbCenter } = getAxisBounds();
+    const xFrac = (x - padL) / plotW;
+    const freq = axis.toF(clamp(uMin + xFrac * visSpan, 0, 1));
     const db = dbCenter - ((y - midY) / (plotH * 0.45)) * dbRange;
-    const freqToX = (f: number) =>
-      padL + ((Math.log10(Math.max(10, f)) - minLog) / (maxLog - minLog)) * plotW;
+    const freqToX = (f: number) => padL + ((axis.toU(f) - uMin) / visSpan) * plotW;
     const dbToY = (d: number) => midY - ((d - dbCenter) / dbRange) * (plotH * 0.45);
-    return { x, y, padL, padT, plotW, plotH, freq, db, freqToX, dbToY };
+    return { x, y, padL, padT, plotW, plotH, xFrac, freq, db, freqToX, dbToY };
+  };
+
+  const emitCursorReadout = (x: number, freq: number) => {
+    const cb = onCursorReadoutRef.current;
+    const st = useDspStore.getState();
+    if (!cb || st.compareCurves.length === 0) return;
+    const now = performance.now();
+    if (now - lastReadoutTsRef.current < 80) return;
+    lastReadoutTsRef.current = now;
+    const sr = useAppStore.getState().sampleRate ?? 48000;
+    if (freq > sr / 2) return;
+    const fEval = freq <= 0 ? 0.5 : freq;
+    const activeBands = st.eqSplit && st.eqActiveChannel === "R" ? st.bandsR : st.bands;
+    const activeComp = compileBands(activeBands, sr);
+    const activeDb =
+      evalDisplayPoint(eqRespRef.current, activeComp, fEval, sr, st.eqActiveChannel, liveEqMode(st)).magDb +
+      st.preamp;
+    const compareDb: Record<string, number> = {};
+    for (const c of st.compareCurves) {
+      if (!c.visible) continue;
+      const useR = Boolean(c.eqSplit && st.eqActiveChannel === "R" && c.bandsR && c.bandsR.length > 0);
+      const comp = compileBands(useR ? c.bandsR! : c.bands, sr);
+      compareDb[c.id] = (comp.length > 0 ? evalCompiledAt(comp, fEval, sr).magDb : 0) + c.preamp;
+    }
+    const targetId =
+      (st.compareDiffTargetId && compareDb[st.compareDiffTargetId] !== undefined
+        ? st.compareDiffTargetId
+        : Object.keys(compareDb)[0]) ?? null;
+    const diffDb =
+      st.compareDiffMode && targetId !== null && compareDb[targetId] !== undefined
+        ? activeDb - compareDb[targetId]!
+        : null;
+    cursorXRef.current = x;
+    cb({ freqHz: freq, activeDb, compareDb, diffDb });
   };
 
   const findHitNode = (x: number, y: number, freqToX: (f: number) => number, dbToY: (d: number) => number) => {
@@ -450,6 +745,7 @@ export function EqSpectrumCanvas() {
     let best = -1;
     let bestDist = 16;
     list.forEach((b, idx) => {
+      if (b.type === 0) return;
       const px = freqToX(b.freq);
       const py = dbToY(bandHasGain(b.type) ? b.gain : 0);
       const dist = Math.hypot(x - px, y - py);
@@ -474,19 +770,21 @@ export function EqSpectrumCanvas() {
         kind: "pan",
         startX: e.clientX,
         startY: e.clientY,
-        origCenterLog: st.eqPanCenterLog,
+        origCenterU: st.eqPanCenterU,
         origDbCenter: st.eqDbCenter,
       };
-      canvas.setPointerCapture(e.pointerId);
+      canvas.setPointerCapture?.(e.pointerId);
       return;
     }
 
     const hit = findHitNode(c.x, c.y, c.freqToX, c.dbToY);
     if (hit >= 0) {
-      useDspStore.getState().setSelectedBandIndex(hit);
+      const st = useDspStore.getState();
+      st.setSelectedBandIndex(hit);
       if (useAppStore.getState().connectionPhase === "connected") {
         dragRef.current = { kind: "node", idx: hit };
-        canvas.setPointerCapture(e.pointerId);
+        st.setEqDraggingBand(true);
+        canvas.setPointerCapture?.(e.pointerId);
       }
       return;
     }
@@ -497,17 +795,28 @@ export function EqSpectrumCanvas() {
         kind: "pan",
         startX: e.clientX,
         startY: e.clientY,
-        origCenterLog: st.eqPanCenterLog,
+        origCenterU: st.eqPanCenterU,
         origDbCenter: st.eqDbCenter,
       };
-      canvas.setPointerCapture(e.pointerId);
+      canvas.setPointerCapture?.(e.pointerId);
     }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const drag = dragRef.current;
-    if (!drag) return;
     const c = toCanvasCoords(e.clientX, e.clientY);
+    const drag = dragRef.current;
+    if (!drag) {
+      if (
+        useDspStore.getState().compareCurves.length > 0 &&
+        c.x >= c.padL &&
+        c.x <= c.padL + c.plotW
+      ) {
+        cursorXRef.current = c.x;
+        emitCursorReadout(c.x, c.freq);
+        requestPaint();
+      }
+      return;
+    }
 
     if (drag.kind === "node") {
       const nextFreq = Math.round(clamp(c.freq, 10, 24000));
@@ -525,20 +834,31 @@ export function EqSpectrumCanvas() {
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
     const { visSpan, dbRange } = getAxisBounds();
-    const dLog = -(dx / c.plotW) * visSpan;
+    const dU = -(dx / c.plotW) * visSpan;
     const dDb = (dy / (c.plotH * 0.45)) * dbRange;
     useDspStore.getState().setEqGraphOption({
-      eqPanCenterLog: clamp(drag.origCenterLog + dLog, LOG_MIN + visSpan / 2, LOG_MAX - visSpan / 2),
+      eqPanCenterU: clamp(drag.origCenterU + dU, visSpan / 2, 1 - visSpan / 2),
       eqDbCenter: clamp(drag.origDbCenter + dDb, -36, 36),
       eqAutoFit: false,
     });
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (dragRef.current) {
-      dragRef.current = null;
-      canvasRef.current?.releasePointerCapture?.(e.pointerId);
+  const endDrag = (pointerId: number) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    dragRef.current = null;
+    canvasRef.current?.releasePointerCapture?.(pointerId);
+    if (drag.kind === "node") {
+      useDspStore.getState().setEqDraggingBand(false);
     }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    endDrag(e.pointerId);
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    endDrag(e.pointerId);
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -547,7 +867,11 @@ export function EqSpectrumCanvas() {
     if (c.x < c.padL || c.x > c.padL + c.plotW || c.y < c.padT || c.y > c.padT + c.plotH) return;
     const hit = findHitNode(c.x, c.y, c.freqToX, c.dbToY);
     if (hit < 0) {
-      useDspStore.getState().addEqBand(Math.round(clamp(c.freq, 20, 20000)), Number(clamp(c.db, -24, 24).toFixed(1)));
+      // J2: az új sáv 10 Hz–24 kHz közé kerül (a látható tartományon belül)
+      useDspStore.getState().addEqBand(
+        Math.round(clamp(c.freq, 10, 24000)),
+        Number(clamp(c.db, -24, 24).toFixed(1))
+      );
     }
   };
 
@@ -563,8 +887,18 @@ export function EqSpectrumCanvas() {
     }
     if (e.ctrlKey) {
       e.preventDefault();
+      // J2: nagyítás 1–8× között, a kurzor alatti frekvencia helyben tartásával
+      const c = toCanvasCoords(e.clientX, e.clientY);
+      const { uMin, visSpan } = getAxisBounds();
+      const xFrac = clamp(c.xFrac, 0, 1);
+      const uCursor = uMin + xFrac * visSpan;
+      const nextZoom = clamp(Number((st.eqZoomX * (dir > 0 ? 1 / 1.2 : 1.2)).toFixed(2)), 1, EQ_ZOOM_MAX);
+      const nextSpan = 1 / nextZoom;
+      const nextCenterU = clamp(uCursor - (xFrac - 0.5) * nextSpan, nextSpan / 2, 1 - nextSpan / 2);
       st.setEqGraphOption({
-        eqZoomX: clamp(Number((st.eqZoomX + (dir > 0 ? -0.2 : 0.2)).toFixed(2)), 1, 5),
+        eqZoomX: nextZoom,
+        eqPanCenterU: nextCenterU,
+        eqAutoFit: false,
       });
       return;
     }
@@ -572,11 +906,12 @@ export function EqSpectrumCanvas() {
       e.preventDefault();
       const { visSpan } = getAxisBounds();
       st.setEqGraphOption({
-        eqPanCenterLog: clamp(
-          st.eqPanCenterLog + dir * visSpan * 0.08,
-          LOG_MIN + visSpan / 2,
-          LOG_MAX - visSpan / 2
+        eqPanCenterU: clamp(
+          st.eqPanCenterU + dir * visSpan * 0.08,
+          visSpan / 2,
+          1 - visSpan / 2
         ),
+        eqAutoFit: false,
       });
       return;
     }
@@ -607,13 +942,15 @@ export function EqSpectrumCanvas() {
     const idx = st.selectedBandIndex;
     if (e.key === "Home") {
       e.preventDefault();
+      // J2: Home a választott tartomány teljes nézetére áll vissza, és az „Auto” újra igazít
       st.setEqGraphOption({
         eqZoomX: 1,
-        eqPanCenterLog: 0.5 * (LOG_MIN + LOG_MAX),
+        eqPanCenterU: 0.5,
         eqDbRange: 12,
         eqDbCenter: 0,
         eqAutoFit: true,
       });
+      st.fitEqView();
       return;
     }
     if (idx < 0) return;
@@ -687,8 +1024,8 @@ export function EqSpectrumCanvas() {
   return (
     <div
       dir="ltr"
-      className={`relative w-full rounded-md border border-border bg-surface-0 overflow-hidden ${
-        eqExpanded ? "min-h-[460px] flex-1" : "min-h-[300px] flex-1"
+      className={`relative w-full bg-surface-0 overflow-hidden ${
+        eqExpanded ? "min-h-[460px] flex-1" : "min-h-[160px] flex-1"
       }`}
     >
       <canvas
@@ -701,14 +1038,59 @@ export function EqSpectrumCanvas() {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
         onPointerLeave={() => {
           focusedRef.current = false;
+          if (cursorXRef.current !== null) {
+            cursorXRef.current = null;
+            onCursorReadoutRef.current?.(null);
+            requestPaint();
+          }
         }}
         onDoubleClick={handleDoubleClick}
         onWheel={handleWheel}
         onKeyDown={handleKeyDown}
         onContextMenu={(e) => e.preventDefault()}
       />
+
+      {/* Tartományon kívüli sávok szélső jelölői (J2: bal és jobb szél, kattintásra kijelölhetők) */}
+      {edgeBands.left.length > 0 && (
+        <div className="aq-eq-edge-markers aq-eq-edge-left" data-testid="eq-edge-markers-left">
+          {edgeBands.left.map((item) => (
+            <button
+              key={item.idx}
+              type="button"
+              className={`aq-eq-edge-pill ${selectedBandIndex === item.idx ? "aq-eq-edge-pill-sel" : ""}`}
+              onClick={() => setSelectedBandIndex(item.idx)}
+              title={`${t("band.title", { n: item.idx + 1 })} · ${fmtEdgeHz(item.freq)} Hz`}
+              aria-label={`${t("band.title", { n: item.idx + 1 })} (${fmtEdgeHz(item.freq)} Hz)`}
+              data-testid={`eq-edge-band-${item.idx}`}
+              data-edge-side="left"
+            >
+              ‹ #{item.idx + 1} · {fmtEdgeHz(item.freq)}
+            </button>
+          ))}
+        </div>
+      )}
+      {edgeBands.right.length > 0 && (
+        <div className="aq-eq-edge-markers aq-eq-edge-right" data-testid="eq-edge-markers-right">
+          {edgeBands.right.map((item) => (
+            <button
+              key={item.idx}
+              type="button"
+              className={`aq-eq-edge-pill ${selectedBandIndex === item.idx ? "aq-eq-edge-pill-sel" : ""}`}
+              onClick={() => setSelectedBandIndex(item.idx)}
+              title={`${t("band.title", { n: item.idx + 1 })} · ${fmtEdgeHz(item.freq)} Hz`}
+              aria-label={`${t("band.title", { n: item.idx + 1 })} (${fmtEdgeHz(item.freq)} Hz)`}
+              data-testid={`eq-edge-band-${item.idx}`}
+              data-edge-side="right"
+            >
+              #{item.idx + 1} · {fmtEdgeHz(item.freq)} ›
+            </button>
+          ))}
+        </div>
+      )}
+
       {!hasEngineState && (
         <div
           className="pointer-events-none absolute inset-0 flex items-center justify-center bg-surface-0/45"

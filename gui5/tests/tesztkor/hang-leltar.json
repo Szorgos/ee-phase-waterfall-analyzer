@@ -40,6 +40,8 @@
  "EQ fejléc": {
   "btn-eq-header-toggle": {"fajta":"kapcsolo","uzenet":"set_module_eq","mezo":"val"},
   "select-eq-mode": {"fajta":"lista","uzenet":"set_eq_mode","mezo":"val"},
+  "btn-eq-preamp-focus": {"fajta":"gomb","uzenet":null},
+  "btn-auto-preamp-header": {"fajta":"gomb","uzenet":"set_preamp"},
   "select-decramp": {"fajta":"lista","uzenet":"set_decramp","mezo":"val"},
   "btn-toggle-eq-curve": {"fajta":"kapcsolo","uzenet":null},
   "btn-toggle-delay": {"fajta":"kapcsolo","uzenet":null},
@@ -48,11 +50,19 @@
   "btn-eq-fit-y": {"fajta":"gomb","uzenet":null},
   "btn-eq-autofit": {"fajta":"kapcsolo","uzenet":null},
   "btn-eq-split": {"fajta":"gomb","uzenet":"set_eq","mezo":"split","ertek":1,"megj":"a kikapcsolása megerősítést kér: külön terület"},
-  "button[button]:Kicsinyítés": {"fajta":"gomb","uzenet":null},
-  "input[range]:Frekvencia zoom (1.0x - 5.0x)": {"fajta":"ertek","uzenet":null},
-  "button[button]:Nagyítás": {"fajta":"gomb","uzenet":null},
-  "button[button]:Reset": {"fajta":"gomb","uzenet":null},
-  "button[button]:Grafikon megnövelése (nagy nézet)": {"fajta":"gomb","uzenet":null}
+  "select-eq-freq-range": {"fajta":"lista","uzenet":null},
+  "btn-eq-band-labels": {"fajta":"kapcsolo","uzenet":null},
+  "btn-eq-zoom-out": {"fajta":"gomb","uzenet":null},
+  "slider-eq-zoom": {"fajta":"ertek","uzenet":null},
+  "btn-eq-zoom-in": {"fajta":"gomb","uzenet":null},
+  "btn-eq-zoom-reset": {"fajta":"gomb","uzenet":null},
+  "btn-eq-expand": {"fajta":"kapcsolo","uzenet":null},
+  "select-eq-compare-preset": {"fajta":"lista","uzenet":null},
+  "input-eq-compare-file": {"fajta":"kihagy","uzenet":null,"megj":"fájlválasztó mező"},
+  "btn-eq-compare-file": {"fajta":"gomb","uzenet":null},
+  "btn-eq-compare-diff": {"fajta":"kihagy","uzenet":null,"megj":"görbe nélkül tiltott; külön tesztben ellenőrizve"},
+  "eq-edge-band-4": {"fajta":"gomb","uzenet":null,"megj":"2× nagyításon kívül eső sáv szélső jelölője"},
+  "eq-edge-band-5": {"fajta":"gomb","uzenet":null,"megj":"2× nagyításon kívül eső sáv szélső jelölője"}
  },
  "EQ fejléc – külön bal/jobb": {
   "btn-eq-ch-l": {"fajta":"valaszto","uzenet":null},

@@ -21,6 +21,7 @@ let lastEqResponseMsg: EqResponseMessage | null = null;
 let wsClient: AqulifyWsClient | null = null;
 let cleanupLifecycle: (() => void) | null = null;
 let cleanupMedia: (() => void) | null = null;
+let cleanupEqResponseSub: (() => void) | null = null;
 
 /** Feliratkozás a 60 Hz-es spektrum-üzenetekre React újrarenderelés nélkül */
 export function subscribeSpectrum(listener: SpectrumListener): () => void {
@@ -96,6 +97,11 @@ export function startEngineSession(): () => void {
       useToolsStore.getState().ingestBinary(data);
     },
   });
+  // Az `eq_response` a meglévő feliratkozó úton jut el a dspStore-hoz (J1: EQ mód váltás utáni igazítás)
+  cleanupEqResponseSub = subscribeEqResponse((resp) => {
+    useDspStore.getState().onEqResponse(resp);
+  });
+
   wsClient.start();
 
   cleanupLifecycle = bindNativeLifecycle({
@@ -138,6 +144,10 @@ export function stopEngineSession(): void {
   if (cleanupMedia) {
     cleanupMedia();
     cleanupMedia = null;
+  }
+  if (cleanupEqResponseSub) {
+    cleanupEqResponseSub();
+    cleanupEqResponseSub = null;
   }
 }
 

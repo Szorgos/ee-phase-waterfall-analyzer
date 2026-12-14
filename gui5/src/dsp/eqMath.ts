@@ -3,6 +3,7 @@
  * motor eq_response interpoláció (mag, fázis, csoportkésleltetés), autoPreamp,
  * és a spectrum (f0 warp) visszaképzése a log10 EQ frekvenciatengelyre.
  */
+import { FS_MAX_HZ, FS_WARP_HZ, FS_WARP_SPAN } from "@/dsp/freqAxis";
 import type { EqBandPayload, EqResponseMessage } from "@/ws/protocol";
 
 export const EQ_FILTER_TYPES: ReadonlyArray<{ value: number; label: string }> = [
@@ -404,10 +405,6 @@ export function computePreampGuard(
  * A motor `spectrum` üzenetének (f0 warp tengely, 160 bin, 0..1 = -90..0 dBFS)
  * kiolvasása egy adott f (Hz) frekvencián – így az élő spektrum pontosan az EQ tengelyére illeszkedik.
  */
-const FS_WARP_HZ = 10.0;
-const FS_MAX_HZ = 24000.0;
-const FS_WARP_SPAN = Math.log1p(FS_MAX_HZ / FS_WARP_HZ);
-
 export function sampleSpectrumAtFreq(
   f: number,
   levels: readonly number[],

@@ -28,6 +28,7 @@ import type {
   EngineStateMessage,
   EngineStatusMessage,
   EqBandPayload,
+  EqResponseMessage,
   IrMetadata,
   LimiterParams,
   LoudnessParams,
@@ -45,7 +46,9 @@ import type {
 } from "@/ws/protocol";
 import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
 import { computePreampGuard } from "@/dsp/eqMath";
-import { eqCurveExtent, fitDbView, visibleLogBounds } from "@/dsp/eqView";
+import { eqCurveExtent, fitDbView, visibleUBounds } from "@/dsp/eqView";
+import { loadFreqRange, makeFreqAxis, saveFreqRange, type FreqRangeId } from "@/dsp/freqAxis";
+import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import {
@@ -205,6 +208,23 @@ let eqDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingMultioutEnable: boolean | null = null;
 let presetAutosaveTimer: ReturnType<typeof setTimeout> | null = null;
 let presetDelayTimer: ReturnType<typeof setTimeout> | null = null;
+/** Az utolsó motor `eq_response` válasz a J1 automatikus igazításhoz (a meglévő subscribeEqResponse úton érkezik). */
+let latestEqResponse: EqResponseMessage | null = null;
+let lastEqRespFitKey = "";
+
+export const STORAGE_BAND_LABELS_EQ = "aqulify_band_labels_eq";
+export const MAX_COMPARE_CURVES = 2;
+
+export interface CompareCurveEntry {
+  id: string;
+  name: string;
+  source: "preset" | "file";
+  bands: EqBandPayload[];
+  bandsR?: EqBandPayload[];
+  eqSplit?: boolean;
+  preamp: number;
+  visible: boolean;
+}
 
 export function nextEqSeq(): number {
   return ++eqSeqCounter;
@@ -383,9 +403,22 @@ export interface DspState {
   eqDbRange: number;
   eqDbCenter: number;
   eqAutoFit: boolean;
+  /** Igaz, ha rajzoláskor a görbe kilóg a nézetből és az „Auto” ki van kapcsolva (4.x `attn` jelzés) */
+  eqFitAttn: boolean;
+  /** Igaz sávhúzás közben: ilyenkor a J1 önjavítás szünetel, hogy a nézet ne ugorjon el az egér alól */
+  eqDraggingBand: boolean;
   eqZoomX: number;
-  eqPanCenterLog: number;
+  /** Normalizált vízszintes eltolás-középpont u ∈ [0, 1] az aktív frekvenciatengelyen (J2) */
+  eqPanCenterU: number;
+  /** Választott frekvenciatartomány (közös a 4 vászonra: EQ, modul, Way EQ, vízesés; alap: 1 Hz–24 kHz log) */
+  eqFreqRange: FreqRangeId;
+  /** Mély / Közép / Magas sávcímke-csík az EQ-vászon fölött (alapból be, mentett) */
+  showBandLabelsEq: boolean;
   eqExpanded: boolean;
+  /** J3 összevetés: legfeljebb 2 további görbe csak megjelenítésre (WS-üzenetet nem küld) */
+  compareCurves: CompareCurveEntry[];
+  compareDiffMode: boolean;
+  compareDiffTargetId: string | null;
   // 3D vízesés beállítások (F-023, F-024)
   wfOn: boolean;
   wfLevel: 1 | 2 | 3 | 4;
@@ -421,11 +454,24 @@ export interface DspState {
         | "eqDbCenter"
         | "eqAutoFit"
         | "eqZoomX"
-        | "eqPanCenterLog"
+        | "eqPanCenterU"
         | "eqExpanded"
       >
     >
   ) => void;
+  setEqFreqRange: (range: FreqRangeId) => void;
+  setShowBandLabelsEq: (show: boolean) => void;
+  setEqFitAttn: (attn: boolean) => void;
+  setEqDraggingBand: (dragging: boolean) => void;
+  /** Motor `eq_response` érkezésekor (subscribeEqResponse úton): frissíti a J1 igazítást (pl. EQ mód váltás után). */
+  onEqResponse: (resp: EqResponseMessage) => void;
+  /** J3 összevetés (csak felületi, WS-üzenetet soha nem küld) */
+  addComparePreset: (name: string) => boolean;
+  addCompareFile: (entry: Omit<CompareCurveEntry, "id" | "visible" | "source">) => boolean;
+  removeCompareCurve: (id: string) => void;
+  toggleCompareCurveVisible: (id: string) => void;
+  setCompareDiffMode: (on: boolean, targetId?: string | null) => void;
+  clearCompareCurves: () => void;
   setWfOption: (
     patch: Partial<
       Pick<
@@ -821,9 +867,16 @@ export const useDspStore = create<DspState>((set, get) => ({
   eqDbRange: 12,
   eqDbCenter: 0,
   eqAutoFit: true,
+  eqFitAttn: false,
+  eqDraggingBand: false,
   eqZoomX: 1,
-  eqPanCenterLog: 0.5 * (Math.log10(20) + Math.log10(20000)),
+  eqPanCenterU: 0.5,
+  eqFreqRange: loadFreqRange(),
+  showBandLabelsEq: readBoolStorage(STORAGE_BAND_LABELS_EQ, true),
   eqExpanded: false,
+  compareCurves: [],
+  compareDiffMode: false,
+  compareDiffTargetId: null,
 
   wfOn: readBoolStorage("aqulify_wf_on", true),
   wfLevel: readNumStorage("aqulify_wf_level4", 3, 1, 4) as 1 | 2 | 3 | 4,
@@ -1108,6 +1161,8 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   resetEngineState: () => {
+    latestEqResponse = null;
+    lastEqRespFitKey = "";
     useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
     set((s) => ({ hasEngineState: false, eqUndoEpoch: s.eqUndoEpoch + 1 }));
   },
@@ -1133,31 +1188,155 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
   setEqGraphOption: (patch) => {
     const wasAuto = get().eqAutoFit;
-    set(patch);
+    const nextPatch =
+      patch.eqZoomX !== undefined
+        ? { ...patch, eqZoomX: clamp(patch.eqZoomX, 1, 8) }
+        : patch;
+    set(nextPatch);
     // Az „Auto” bekapcsolásakor azonnal igazít (kivéve, ha ugyanez a hívás kifejezett tartományt is ad, pl. „Reset”)
-    if (patch.eqAutoFit === true && !wasAuto && patch.eqDbRange === undefined) get().fitEqView();
+    if (nextPatch.eqAutoFit === true && !wasAuto && nextPatch.eqDbRange === undefined) get().fitEqView();
   },
+
+  setEqFreqRange: (range) => {
+    saveFreqRange(range);
+    set({ eqFreqRange: range, eqZoomX: 1, eqPanCenterU: 0.5 });
+    get().autoFitEqView();
+  },
+
+  setShowBandLabelsEq: (show) => {
+    writeStorage(STORAGE_BAND_LABELS_EQ, show ? "1" : "0");
+    set({ showBandLabelsEq: show });
+  },
+
+  setEqFitAttn: (attn) => {
+    if (get().eqFitAttn !== attn) set({ eqFitAttn: attn });
+  },
+
+  setEqDraggingBand: (dragging) => {
+    const was = get().eqDraggingBand;
+    if (was === dragging) return;
+    set({ eqDraggingBand: dragging });
+    if (was && !dragging && get().eqAutoFit) {
+      get().autoFitEqView();
+    }
+  },
+
+  onEqResponse: (resp) => {
+    latestEqResponse = resp;
+    const mags = resp.mag ?? [];
+    const magsR = resp.magR ?? [];
+    const mid = mags.length > 0 ? mags[Math.floor(mags.length / 2)] : undefined;
+    const midR = magsR.length > 0 ? magsR[Math.floor(magsR.length / 2)] : undefined;
+    const key = `${resp.mode ?? ""}|${resp.sr ?? ""}|${resp.seq ?? ""}|${mags.length}|${mags[0]?.toFixed(2) ?? ""}|${mid?.toFixed(2) ?? ""}|${mags[mags.length - 1]?.toFixed(2) ?? ""}|${magsR.length}|${midR?.toFixed(2) ?? ""}`;
+    if (key === lastEqRespFitKey) return;
+    lastEqRespFitKey = key;
+    if (!get().eqDraggingBand) get().autoFitEqView();
+  },
+
+  addComparePreset: (name) => {
+    const s = get();
+    if (s.compareCurves.length >= MAX_COMPARE_CURVES) return false;
+    const entry = s.presetsDoc.presets[name];
+    if (!entry) return false;
+    const normL = entry.bands.map((b) => normBand(b)).filter((b): b is EqBandPayload => b !== null);
+    const normR =
+      entry.eqSplit && Array.isArray(entry.bandsR)
+        ? entry.bandsR.map((b) => normBand(b)).filter((b): b is EqBandPayload => b !== null)
+        : [];
+    if (normL.length === 0 && normR.length === 0) return false;
+    const id = `preset:${name}`;
+    if (s.compareCurves.some((c) => c.id === id)) return false;
+    const nextItem: CompareCurveEntry = {
+      id,
+      name,
+      source: "preset",
+      bands: normL,
+      ...(entry.eqSplit && normR.length > 0 ? { eqSplit: true, bandsR: normR } : {}),
+      preamp: typeof entry.preamp === "number" && Number.isFinite(entry.preamp) ? entry.preamp : 0,
+      visible: true,
+    };
+    const nextList = [...s.compareCurves, nextItem];
+    set({
+      compareCurves: nextList,
+      compareDiffTargetId: s.compareDiffTargetId ?? nextItem.id,
+    });
+    return true;
+  },
+
+  addCompareFile: (entry) => {
+    const s = get();
+    if (s.compareCurves.length >= MAX_COMPARE_CURVES) return false;
+    if (entry.bands.length === 0 && (!entry.bandsR || entry.bandsR.length === 0)) return false;
+    const id = `file:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
+    const nextItem: CompareCurveEntry = {
+      ...entry,
+      id,
+      source: "file",
+      visible: true,
+    };
+    const nextList = [...s.compareCurves, nextItem];
+    set({
+      compareCurves: nextList,
+      compareDiffTargetId: s.compareDiffTargetId ?? nextItem.id,
+    });
+    return true;
+  },
+
+  removeCompareCurve: (id) => {
+    set((s) => {
+      const next = s.compareCurves.filter((c) => c.id !== id);
+      const nextTarget =
+        s.compareDiffTargetId === id ? (next[0]?.id ?? null) : s.compareDiffTargetId;
+      return {
+        compareCurves: next,
+        compareDiffTargetId: nextTarget,
+        compareDiffMode: next.length === 0 ? false : s.compareDiffMode,
+      };
+    });
+  },
+
+  toggleCompareCurveVisible: (id) => {
+    set((s) => ({
+      compareCurves: s.compareCurves.map((c) => (c.id === id ? { ...c, visible: !c.visible } : c)),
+    }));
+  },
+
+  setCompareDiffMode: (on, targetId) => {
+    set((s) => ({
+      compareDiffMode: on && s.compareCurves.length > 0,
+      compareDiffTargetId:
+        targetId !== undefined ? targetId : (s.compareDiffTargetId ?? s.compareCurves[0]?.id ?? null),
+    }));
+  },
+
+  clearCompareCurves: () => set({ compareCurves: [], compareDiffMode: false, compareDiffTargetId: null }),
 
   fitEqView: () => {
     const s = get();
-    const { minLog, maxLog } = visibleLogBounds(s.eqZoomX, s.eqPanCenterLog);
+    const axis = makeFreqAxis(s.eqFreqRange);
+    const { uMin, uMax } = visibleUBounds(s.eqZoomX, s.eqPanCenterU);
     const split = s.eqSplit;
     const activeR = split && s.eqActiveChannel === "R";
     const { lo, hi } = eqCurveExtent({
       activeBands: activeR ? s.bandsR : s.bands,
       otherBands: split ? (activeR ? s.bands : s.bandsR) : null,
       preamp: s.preamp,
-      minLog,
-      maxLog,
+      axis,
+      uMin,
+      uMax,
       showCurve: s.showEqCurve,
       sr: engineSampleRate(),
+      eqResponse: latestEqResponse,
+      activeChannel: activeR ? "R" : "L",
+      runMode: liveEqMode(s),
     });
     const v = fitDbView(lo, hi);
-    set({ eqDbRange: v.range, eqDbCenter: v.center });
+    set({ eqDbRange: v.range, eqDbCenter: v.center, eqFitAttn: false });
   },
 
   autoFitEqView: () => {
-    if (get().eqAutoFit) get().fitEqView();
+    const s = get();
+    if (s.eqAutoFit && !s.eqDraggingBand) s.fitEqView();
   },
 
   setWfOption: (patch) => {
@@ -1315,6 +1494,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     set({ lastEqSeq: seq });
     armLimiterAfterGuard(get, prevPreamp);
     schedulePresetAutosave(get, set);
+    get().autoFitEqView();
   },
 
   updateActiveBands: (updater, immediate = false) => {
@@ -1371,7 +1551,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       type: 1,
       mode: 0,
       slope: 0,
-      freq: clamp(Math.round(f), 20, 20000),
+      freq: clamp(Math.round(f), 10, 24000),
       gain: Number(clamp(gain, -24, 24).toFixed(1)),
       q: 1.0,
       width: 4.0,
@@ -1844,7 +2024,10 @@ export const useDspStore = create<DspState>((set, get) => ({
     const maxBandsInPreset = Math.max(normL.length, normR.length);
     const overLimitNotice =
       maxBandsInPreset > MOTOR_MAX_EQ_BANDS
-        ? `A profil ${maxBandsInPreset} EQ-sávot tartalmaz; a motor legfeljebb ${MOTOR_MAX_EQ_BANDS} sávot alkalmaz (a profil többi sávja érintetlen marad).`
+        ? translate(useAppStore.getState().lang, "preset.overLimitNotice", {
+            n: maxBandsInPreset,
+            max: MOTOR_MAX_EQ_BANDS,
+          })
         : null;
 
     const preampVal = typeof p.preamp === "number" && Number.isFinite(p.preamp) ? p.preamp : 0;

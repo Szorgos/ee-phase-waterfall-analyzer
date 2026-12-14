@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { sampleSpectrumAtFreq } from "@/dsp/eqMath";
+import { formatFreqTick, makeFreqAxis } from "@/dsp/freqAxis";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import type { SpectrumMessage } from "@/ws/protocol";
 import { getLastSpectrum, subscribeSpectrum } from "@/ws/session";
-
-const LOG_MIN = Math.log10(20);
-const LOG_MAX = Math.log10(20000);
-const FREQ_TICKS = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000] as const;
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
@@ -26,6 +23,7 @@ export function LiveSpectrumCanvas({ compact = false }: { compact?: boolean }) {
 
   const theme = useAppStore((s) => s.resolvedTheme);
   const occluded = useAppStore((s) => s.occluded);
+  const eqFreqRange = useDspStore((s) => s.eqFreqRange);
 
   const paint = () => {
     rafRef.current = null;
@@ -63,10 +61,9 @@ export function LiveSpectrumCanvas({ compact = false }: { compact?: boolean }) {
     const accentColor = cs.getPropertyValue("--accent-text").trim() || "#60a5fa";
     const monoFont = cs.getPropertyValue("--font-mono").trim() || "monospace";
 
-    const freqToX = (f: number) =>
-      padL + ((Math.log10(Math.max(20, f)) - LOG_MIN) / (LOG_MAX - LOG_MIN)) * plotW;
-    const xToFreq = (x: number) =>
-      Math.pow(10, LOG_MIN + ((x - padL) / plotW) * (LOG_MAX - LOG_MIN));
+    const axis = makeFreqAxis(useDspStore.getState().eqFreqRange);
+    const freqToX = (f: number) => padL + axis.toU(f) * plotW;
+    const xToFreq = (x: number) => axis.toF(clamp((x - padL) / plotW, 0, 1));
 
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, w, h);
@@ -84,11 +81,28 @@ export function LiveSpectrumCanvas({ compact = false }: { compact?: boolean }) {
     }
     ctx.globalAlpha = 1;
 
-    // Frekvenciarács + feliratok
+    // Mellékrács (évtizedenként 1–9)
+    let lastMinorX = -999;
+    ctx.strokeStyle = gridColor;
+    ctx.globalAlpha = 0.2;
+    for (const f of axis.minorTicks) {
+      const x = Math.round(freqToX(f)) + 0.5;
+      if (x < padL + 1 || x > padL + plotW - 1 || x - lastMinorX < 5) continue;
+      lastMinorX = x;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Frekvenciarács + ütközésmentes feliratok
     ctx.font = `10px ${monoFont}`;
     ctx.textAlign = "center";
-    for (const f of FREQ_TICKS) {
-      const x = Math.round(freqToX(f)) + 0.5;
+    const placed: Array<{ l: number; r: number }> = [];
+    for (const f of axis.majorTicks) {
+      const xr = freqToX(f);
+      const x = Math.round(xr) + 0.5;
       ctx.strokeStyle = gridColor;
       ctx.globalAlpha = 0.4;
       ctx.beginPath();
@@ -96,8 +110,16 @@ export function LiveSpectrumCanvas({ compact = false }: { compact?: boolean }) {
       ctx.lineTo(x, padT + plotH);
       ctx.stroke();
       ctx.globalAlpha = 1;
-      ctx.fillStyle = inkSubtle;
-      ctx.fillText(f >= 1000 ? `${f / 1000}k` : String(f), x, h - 6);
+      const label = formatFreqTick(f);
+      const tw = ctx.measureText(label).width;
+      const tx = clamp(xr, padL + tw / 2, padL + plotW - tw / 2);
+      const l = tx - tw / 2 - 4;
+      const r = tx + tw / 2 + 4;
+      if (!placed.some((p) => l < p.r && r > p.l)) {
+        ctx.fillStyle = inkSubtle;
+        ctx.fillText(label, tx, h - 6);
+        placed.push({ l, r });
+      }
     }
 
     // Élő spektrum görbe
@@ -158,7 +180,7 @@ export function LiveSpectrumCanvas({ compact = false }: { compact?: boolean }) {
 
   useEffect(() => {
     requestPaint();
-  }, [theme, occluded]);
+  }, [theme, occluded, eqFreqRange]);
 
   return (
     <div
