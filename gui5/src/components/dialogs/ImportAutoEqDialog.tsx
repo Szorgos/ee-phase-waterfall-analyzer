@@ -3,6 +3,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import {
   AlertTriangle,
   CheckCircle2,
+  Database,
   Download,
   FileText,
   FolderOpen,
@@ -15,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { HeadphoneFitPanel } from "@/components/dialogs/HeadphoneFitPanel";
+import { OpraBrowser } from "@/components/dialogs/OpraBrowser";
 import { TargetCurveEditor, type TargetEditorStart } from "@/components/dialogs/TargetCurveEditor";
 import { rawMeasurementAvailable } from "@/dsp/rigMap";
 import {
@@ -77,7 +79,7 @@ export function ImportAutoEqDialog() {
       ? t("fmt.skipped", { n: p.skipped.length, reason: skippedReasonText(p.skipped[0]!, t) })
       : "";
 
-  const [tab, setTab] = useState<"online" | "manual">("online");
+  const [tab, setTab] = useState<"online" | "opra" | "manual">("online");
   const [parserApi, setParserApi] = useState<AqulifyImportApi | null>(null);
 
   // Online fül állapot
@@ -381,7 +383,8 @@ export function ImportAutoEqDialog() {
 
           {/* 2 fül: Online | Kézi */}
           <div className="flex items-center justify-between gap-2 py-2.5 shrink-0">
-            <div className="aq-seg" role="tablist">
+            {/* Keskeny képernyőn (telefon) a három hosszú fülfelirat nem fér el egy sorban: ott egymás alá kerülnek */}
+            <div className="aq-seg max-sm:grid-flow-row! max-sm:w-full" role="tablist">
               <button
                 type="button"
                 role="tab"
@@ -392,6 +395,17 @@ export function ImportAutoEqDialog() {
               >
                 <Search size={12} aria-hidden="true" />
                 <span>{t("imp.tabOnline")}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "opra"}
+                data-active={tab === "opra" ? "true" : "false"}
+                onClick={() => setTab("opra")}
+                data-testid="import-tab-opra"
+              >
+                <Database size={12} aria-hidden="true" />
+                <span>{t("imp.tabOpra")}</span>
               </button>
               <button
                 type="button"
@@ -409,6 +423,7 @@ export function ImportAutoEqDialog() {
 
           {/* Tartalom (saját görgethető sáv) */}
           <div className="flex-1 min-h-0 overflow-y-auto pe-1 flex flex-col gap-3">
+            {tab === "opra" && <OpraBrowser t={t} lang={lang} />}
             {tab === "online" && editor && (
               <TargetCurveEditor
                 start={editor.start}
@@ -430,7 +445,7 @@ export function ImportAutoEqDialog() {
                   onOpenEditor={(start, onSaved) => setEditor({ start, onSaved })}
                 />
               </div>
-            ) : tab === "online" && editor ? null : tab === "online" ? (
+            ) : tab === "opra" || (tab === "online" && editor) ? null : tab === "online" ? (
               <>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
