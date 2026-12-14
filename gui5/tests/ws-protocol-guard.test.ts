@@ -101,6 +101,11 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "error_report_send",
   "error_report_save",
   "error_report_dismiss_previous",
+  // Túlterhelés-javaslat 3b/4 (elfogadva 2026-12-13, terv 9.2 c)
+  "load_advisor_apply",
+  "load_advisor_undo",
+  "load_advisor_snooze",
+  "live_upsample_retry",
   // 2.5 Szobakorrekció / akusztikai mérés
   "list_audio_devices",
   "start_level_check",

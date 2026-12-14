@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Cpu, Gauge, Waves } from "lucide-react";
 import { Card } from "@/components/ui/Card";
+import { LoadAdvisorCard } from "./LoadAdvisorCard";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -505,6 +506,8 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
           )}
         </div>
       </Card>
+      {/* Terhelés kártya: állapot, mért tartalék ívmérőn, T4, könnyítések, kapcsoló */}
+      <LoadAdvisorCard readOnly={readOnly} />
     </div>
   );
 }

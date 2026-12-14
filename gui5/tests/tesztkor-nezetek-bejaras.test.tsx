@@ -826,12 +826,19 @@ describe.skipIf(JAVASLAT)("Tesztkör 3: a javított hibák és a döntések", ()
   it("F21: lejátszó képesség (caps.player) nélkül a beépített lejátszó beállításai letiltva, magyarázattal", () => {
     mount(egy("F21", beallitas("player", { audioCaps: { ...AUDIO_CAPS, player: false } })));
     try {
-      for (const id of ["ao-rg-select", "ao-rg-preamp", "ao-rg-clip", "ao-preload", "ao-load-advisor"]) {
+      for (const id of ["ao-rg-select", "ao-rg-preamp", "ao-rg-clip", "ao-preload"]) {
         expect((testid(id) as HTMLInputElement).disabled, id).toBe(true);
       }
       expect(testid("ao-player-unavailable")!.textContent).toBe(translateNyelven("ao.noPlayerHint"));
       // A zenei mappák gombja nem a lejátszó képességétől függ
       expect((testid("btn-player-library-roots") as HTMLButtonElement).disabled).toBe(false);
+    } finally {
+      unmount();
+    }
+    // A Terhelés-kártyán lévő ao-load-advisor szintén tiltott caps.player nélkül
+    mount(egy("F21 rate", beallitas("rate", { audioCaps: { ...AUDIO_CAPS, player: false } })));
+    try {
+      expect((testid("ao-load-advisor") as HTMLInputElement).disabled, "ao-load-advisor").toBe(true);
     } finally {
       unmount();
     }

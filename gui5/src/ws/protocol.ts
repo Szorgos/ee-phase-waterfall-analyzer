@@ -390,9 +390,9 @@ export interface EngineStatusMessage {
   update?: { version?: string; phase?: string; got?: number; total?: number; error?: string };
   error_report?: { has_previous?: boolean; configured?: boolean };
   dualInstall?: { reason?: string; running?: string; other?: string; removeCmd?: string };
-  loadAdvisor?: { warn?: boolean; recentUnderruns?: number; cpu?: number; step?: string; dspBypassed?: boolean; affinity?: boolean; cores?: number };
+  loadAdvisor?: LoadAdvisorState;
   upsample?: { active?: boolean; inRate?: number; outRate?: number; engine?: string; detail?: string };
-  liveUpsample?: { active?: boolean; inRate?: number; outRate?: number; dspRate?: number; engine?: string };
+  liveUpsample?: LiveUpsampleState;
   [key: string]: unknown;
 }
 
@@ -442,7 +442,96 @@ export interface EngineStateMessage {
   presets?: string | Record<string, unknown>;
   outputSinks?: SinkInfo[];
   currentSink?: string;
+  loadAdvisor?: LoadAdvisorState;
+  liveUpsample?: LiveUpsampleState;
   [key: string]: unknown;
+}
+
+export type LoadAdvisorPhase =
+  | "ok"
+  | "watch"
+  | "overload"
+  | "applying"
+  | "observe"
+  | "resolved"
+  | "snoozed";
+
+export type LoadAdvisorWhere =
+  | "decoder"
+  | "bridge"
+  | "dsp"
+  | "helper"
+  | "io"
+  | "system"
+  | "mixed";
+
+export type LoadAdvisorStepId =
+  | "two_threads"
+  | "engine"
+  | "precision"
+  | "max_rate"
+  | "live_off"
+  | "tier"
+  | "upsample_off"
+  | "preload";
+
+export interface LoadAdvisorStep {
+  id: LoadAdvisorStepId | string;
+  from?: number | string;
+  to?: number | string;
+}
+
+export interface LoadAdvisorReserve {
+  decoder?: number;
+  bridge?: number;
+  dsp?: number;
+}
+
+/** A motor `loadAdvisor` mezője (`state` és `status`). A v2 mezők régebbi motoron hiányoznak. */
+export interface LoadAdvisorState {
+  warn?: boolean;
+  recentUnderruns?: number;
+  underruns?: number;
+  cpu?: number;
+  sustainedSec?: number;
+  threshold?: number;
+  step?: string;
+  dspBypassed?: boolean;
+  affinity?: boolean;
+  cores?: number;
+  threads?: number;
+  coreApplied?: number;
+  v?: number;
+  phase?: LoadAdvisorPhase;
+  where?: LoadAdvisorWhere;
+  badSec30?: number;
+  reserve?: LoadAdvisorReserve;
+  sustained?: boolean;
+  helperFallback?: boolean;
+  options?: LoadAdvisorStep[];
+  applied?: LoadAdvisorStep[];
+  appliedAt?: number;
+  observeSec?: number;
+}
+
+/** A motor `liveUpsample` mezője (`state` és `status`). A `safetyOff` csak védőháló-lekapcsolásnál szerepel. */
+export interface LiveUpsampleState {
+  active?: boolean;
+  ownEngine?: boolean;
+  inRate?: number;
+  outRate?: number;
+  srcRate?: number;
+  targetRate?: number;
+  actualDacRate?: number;
+  dspRate?: number;
+  engine?: number | string;
+  latencyMs?: number;
+  driftPpm?: number;
+  underruns?: number;
+  reason?: string;
+  dacRatesKnown?: boolean;
+  converter?: string;
+  safetyOff?: boolean;
 }
 
 export interface SpectrumMessage {
@@ -1235,6 +1324,10 @@ export type ClientMessage =
   | { type: "error_report_send"; kind: "manual" | "previous"; symptom: string; note: string }
   | { type: "error_report_save"; kind: "manual" | "previous"; symptom: string; note: string }
   | { type: "error_report_dismiss_previous" }
+  | { type: "load_advisor_apply"; id: string; to?: number | string }
+  | { type: "load_advisor_undo" }
+  | { type: "load_advisor_snooze" }
+  | { type: "live_upsample_retry" }
   | { type: "get_auto_profile_config" }
   | { type: "set_auto_profile_config"; config: AutoProfileConfig }
   | { type: "list_audio_devices" }

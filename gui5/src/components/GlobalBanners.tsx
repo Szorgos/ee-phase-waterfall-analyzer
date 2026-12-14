@@ -15,11 +15,18 @@ import {
 } from "lucide-react";
 import { translate } from "@/i18n";
 import { isOutputBluetooth } from "@/utils/sinkUtils";
+import {
+  BANNER_MIN_DISPLAY_MS,
+  formatStepLabel,
+  isLoadAdvisorV2,
+  isV2SuggestionOrInfo,
+} from "@/utils/loadAdvisor";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { isStreaming, streamerErrorKey, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { openApoConfigurator } from "@/ws/nativeBridge";
+import type { LoadAdvisorState } from "@/ws/protocol";
 import { changeTargetAndReconnect, reconnectEngineNow } from "@/ws/session";
 
 const OFFLINE_BANNER_DELAY_MS = 1500;
@@ -51,14 +58,20 @@ export function GlobalBanners() {
   const errRepPrevDismissed = useSystemStore((s) => s.errRepPrevDismissed);
   const laSnoozed = useSystemStore((s) => s.laSnoozed);
   const laUndoSnapshot = useSystemStore((s) => s.laUndoSnapshot);
+  const laPending = useSystemStore((s) => s.laPending);
+  const laError = useSystemStore((s) => s.laError);
   const sendErrorReportToggle = useSystemStore((s) => s.sendErrorReportToggle);
   const openErrorReport = useSystemStore((s) => s.openErrorReport);
+  const openModal = useSystemStore((s) => s.openModal);
   const dismissPrevErrorBanner = useSystemStore((s) => s.dismissPrevErrorBanner);
   const dismissDualInstall = useSystemStore((s) => s.dismissDualInstall);
   const laOptimize = useSystemStore((s) => s.laOptimize);
+  const laApplyStep = useSystemStore((s) => s.laApplyStep);
   const laUndo = useSystemStore((s) => s.laUndo);
   const laKeep = useSystemStore((s) => s.laKeep);
   const laNever = useSystemStore((s) => s.laNever);
+  const liveUpsampleRetry = useSystemStore((s) => s.liveUpsampleRetry);
+  const clearLaError = useSystemStore((s) => s.clearLaError);
   const showToast = useSystemStore((s) => s.showToast);
 
   const activeView = useAppStore((s) => s.activeView);
@@ -73,6 +86,7 @@ export function GlobalBanners() {
 
   const [copiedDual, setCopiedDual] = useState(false);
   const [showOfflineBanner, setShowOfflineBanner] = useState(false);
+  const [heldV2, setHeldV2] = useState<{ la: LoadAdvisorState; shownAt: number } | null>(null);
 
   // 4b #3: 1,5 s késleltetés, hogy rövid újracsatlakozásnál ne villogjon, de < 3 s alatt biztosan megjelenjen
   useEffect(() => {
@@ -124,15 +138,103 @@ export function GlobalBanners() {
     phase === "connected" &&
     (activeRateHz > 384000 || Boolean(lastStatus?.loadAdvisor?.dspBypassed));
 
-  // F-016: CPU terhelés-tanácsadó / visszavonás
+  // F-016: Terhelés-tanácsadó (régi és v2 kölcsönösen kizárják egymást)
   const la = lastStatus?.loadAdvisor;
-  const showLoadAdvisorUndo = laUndoSnapshot !== null;
+  const isV2 = isLoadAdvisorV2(la);
+  const advisorEnabled = audioOpts.loadAdvisor !== false;
+
+  // Hiszterézis (terv 4.1): a v2 javaslat/tájékoztató sáv legalább 20 s-ig látszik,
+  // kivéve ha a felhasználó elutasítja, elfogadja, kikapcsolja, vagy a motor továbblép.
+  const rawV2Suggest = phase === "connected" && isV2 && advisorEnabled && isV2SuggestionOrInfo(la);
+  useEffect(() => {
+    if (rawV2Suggest && la) {
+      setHeldV2((prev) => (prev && prev.la === la ? prev : { la, shownAt: prev ? prev.shownAt : Date.now() }));
+      return;
+    }
+    if (
+      phase !== "connected" ||
+      !isV2 ||
+      !advisorEnabled ||
+      la?.phase === "applying" ||
+      la?.phase === "observe" ||
+      la?.phase === "resolved" ||
+      la?.phase === "snoozed"
+    ) {
+      setHeldV2((prev) => (prev === null ? prev : null));
+    }
+  }, [rawV2Suggest, la, phase, isV2, advisorEnabled]);
+
+  useEffect(() => {
+    if (rawV2Suggest || !heldV2) return;
+    const remaining = BANNER_MIN_DISPLAY_MS - (Date.now() - heldV2.shownAt);
+    if (remaining <= 0) {
+      setHeldV2(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setHeldV2(null), remaining);
+    return () => window.clearTimeout(timer);
+  }, [rawV2Suggest, heldV2]);
+
+  // Régi sávok csak `v` nélkül (távoli/régebbi motor); v2 mellett soha nem jelennek meg
+  const showLoadAdvisorUndo = !isV2 && laUndoSnapshot !== null;
   const showLoadAdvisorWarn =
+    !isV2 &&
     phase === "connected" &&
     !showLoadAdvisorUndo &&
     !laSnoozed &&
-    audioOpts.loadAdvisor !== false &&
+    advisorEnabled &&
     Boolean(la?.warn);
+
+  // v2 sáv tényleges állapota
+  type V2BannerState =
+    | { kind: "applying"; data: LoadAdvisorState }
+    | { kind: "observe"; data: LoadAdvisorState }
+    | { kind: "resolved"; data: LoadAdvisorState }
+    | { kind: "overload"; data: LoadAdvisorState }
+    | { kind: "system"; data: LoadAdvisorState }
+    | { kind: "io"; data: LoadAdvisorState };
+
+  const v2Banner: V2BannerState | null = (() => {
+    if (phase !== "connected" || !isV2 || !la) return null;
+    // Hibaválasznál nem ragadhat be „folyamatban” állapot
+    if ((la.phase === "applying" && !(laError && !laPending)) || (laPending && isV2SuggestionOrInfo(la))) {
+      return { kind: "applying", data: la };
+    }
+    if (la.phase === "observe") {
+      return { kind: "observe", data: la };
+    }
+    if (la.phase === "resolved") {
+      return { kind: "resolved", data: la };
+    }
+    if (advisorEnabled && isV2SuggestionOrInfo(la)) {
+      const kind = la.phase === "overload" ? "overload" : la.where === "io" ? "io" : "system";
+      return { kind, data: la };
+    }
+    if (advisorEnabled && heldV2) {
+      const kind = heldV2.la.phase === "overload" ? "overload" : heldV2.la.where === "io" ? "io" : "system";
+      return { kind, data: heldV2.la };
+    }
+    return null;
+  })();
+
+  const showLoadAdvisorError = phase === "connected" && laError !== null;
+  // Végső védőháló (terv 4.5): a tanácsadó kapcsolójától független
+  const showLiveSafety = phase === "connected" && Boolean(lastStatus?.liveUpsample?.safetyOff);
+
+  const handleV2Snooze = () => {
+    setHeldV2(null);
+    laKeep();
+  };
+
+  const handleV2Never = () => {
+    setHeldV2(null);
+    laNever();
+  };
+
+  const handleV2Undo = () => {
+    setHeldV2(null);
+    laUndo();
+  };
 
   // F-017: Windows APO DSP figyelmeztetés (a régi updateDspWarn feltételeivel azonos)
   const showWinApoWarn =
@@ -159,6 +261,9 @@ export function GlobalBanners() {
     !showHiRes &&
     !showLoadAdvisorWarn &&
     !showLoadAdvisorUndo &&
+    !v2Banner &&
+    !showLoadAdvisorError &&
+    !showLiveSafety &&
     !showWinApoWarn &&
     !showStreamerError &&
     !showStreamerNote
@@ -421,7 +526,322 @@ export function GlobalBanners() {
         </div>
       )}
 
-      {/* F-016: CPU terhelés-tanácsadó (javaslat vagy visszavonás) */}
+      {/* F-016 v2: Valódi túlterhelés-tanácsadó (csak v >= 2 mellett; régi sávval soha nem jelenik meg együtt) */}
+      {v2Banner && (() => {
+        const d = v2Banner.data;
+        const opts = Array.isArray(d.options) ? d.options : [];
+        const applied = Array.isArray(d.applied) ? d.applied : [];
+        const recommended = opts[0];
+        const appliedText = applied.map((s) => formatStepLabel(s, t)).join(", ");
+        const badSec = typeof d.badSec30 === "number" && d.badSec30 > 0 ? d.badSec30 : 0;
+
+        if (v2Banner.kind === "applying") {
+          return (
+            <div
+              className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 text-[12px]"
+              data-tone="accent"
+              role="status"
+              data-testid="banner-load-advisor-v2"
+              data-phase="applying"
+            >
+              <div className="flex items-center gap-2 text-ink">
+                <Cpu size={14} className="text-accent shrink-0" aria-hidden="true" />
+                <span>{t("la2.applying")}</span>
+              </div>
+            </div>
+          );
+        }
+
+        if (v2Banner.kind === "observe") {
+          const hasApplied = applied.length > 0;
+          const sec = typeof d.observeSec === "number" ? Math.max(0, Math.round(d.observeSec)) : 0;
+          return (
+            <div
+              className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 text-[12px]"
+              data-tone="accent"
+              role="status"
+              data-testid="banner-load-advisor-v2"
+              data-phase="observe"
+            >
+              <div className="flex items-center gap-2 text-ink min-w-0">
+                <Cpu size={14} className="text-accent shrink-0" aria-hidden="true" />
+                <span>
+                  {hasApplied
+                    ? sec > 0
+                      ? t("la2.observeWithSec", { step: appliedText, sec })
+                      : t("la2.observeText", { step: appliedText })
+                    : t("la2.observeGeneric")}
+                </span>
+              </div>
+              {hasApplied && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    className="aq-btn h-[26px] text-[11px]"
+                    disabled={laPending}
+                    onClick={handleV2Undo}
+                    data-testid="btn-la2-undo"
+                  >
+                    {t("la.undo")}
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        }
+
+        if (v2Banner.kind === "resolved") {
+          const hasApplied = applied.length > 0;
+          return (
+            <div
+              className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 text-[12px]"
+              data-tone="ok"
+              role="status"
+              data-testid="banner-load-advisor-v2"
+              data-phase="resolved"
+            >
+              <div className="flex items-center gap-2 text-ink min-w-0">
+                <Check size={14} className="text-ok shrink-0" aria-hidden="true" />
+                <span>
+                  {hasApplied
+                    ? t("la2.resolvedWithStep", { step: appliedText })
+                    : t("la2.resolvedText")}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {hasApplied && (
+                  <button
+                    type="button"
+                    className="aq-btn h-[26px] text-[11px]"
+                    disabled={laPending}
+                    onClick={handleV2Undo}
+                    data-testid="btn-la2-undo"
+                  >
+                    {t("la.undo")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="aq-btn aq-btn-ghost h-[26px] text-[11px]"
+                  onClick={handleV2Snooze}
+                  data-testid="btn-la2-dismiss"
+                >
+                  {t("common.close")}
+                </button>
+              </div>
+            </div>
+          );
+        }
+
+        if (v2Banner.kind === "system") {
+          return (
+            <div
+              className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 text-[12px]"
+              data-tone="warn"
+              role="status"
+              data-testid="banner-load-advisor-v2"
+              data-phase="system"
+            >
+              <div className="flex items-center gap-2 text-ink min-w-0">
+                <Cpu size={14} className="text-warn shrink-0" aria-hidden="true" />
+                <span>{t("la2.systemText")}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  className="aq-btn h-[26px] text-[11px]"
+                  onClick={handleV2Snooze}
+                  data-testid="btn-la2-snooze"
+                >
+                  {t("la2.snooze")}
+                </button>
+                <button
+                  type="button"
+                  className="aq-btn aq-btn-ghost h-[26px] text-[11px]"
+                  onClick={handleV2Never}
+                  data-testid="btn-la2-never"
+                >
+                  {t("la2.never")}
+                </button>
+              </div>
+            </div>
+          );
+        }
+
+        if (v2Banner.kind === "io") {
+          const preloadOpt = opts.find((o) => o.id === "preload");
+          return (
+            <div
+              className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 text-[12px]"
+              data-tone="warn"
+              role="status"
+              data-testid="banner-load-advisor-v2"
+              data-phase="io"
+            >
+              <div className="flex items-center gap-2 text-ink min-w-0">
+                <Cpu size={14} className="text-warn shrink-0" aria-hidden="true" />
+                <span>{t("la2.ioText")}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {preloadOpt && (
+                  <button
+                    type="button"
+                    className="aq-btn aq-btn-primary h-[26px] text-[11px]"
+                    disabled={laPending}
+                    onClick={() => laApplyStep(preloadOpt)}
+                    data-testid="btn-la2-preload"
+                  >
+                    {t("la2.preloadBtn")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="aq-btn h-[26px] text-[11px]"
+                  onClick={handleV2Snooze}
+                  data-testid="btn-la2-snooze"
+                >
+                  {t("la2.snooze")}
+                </button>
+                <button
+                  type="button"
+                  className="aq-btn aq-btn-ghost h-[26px] text-[11px]"
+                  onClick={handleV2Never}
+                  data-testid="btn-la2-never"
+                >
+                  {t("la2.never")}
+                </button>
+              </div>
+            </div>
+          );
+        }
+
+        // overload
+        const recText = recommended ? formatStepLabel(recommended, t) : "";
+        const msgText = (() => {
+          if (!recommended) {
+            return badSec > 0
+              ? t("la2.overloadNoOptionsWithCount", { n: badSec })
+              : t("la2.overloadNoOptions");
+          }
+          if (applied.length > 0) {
+            return badSec > 0
+              ? t("la2.stillStutteringWithCount", { n: badSec, step: recText })
+              : t("la2.stillStuttering", { step: recText });
+          }
+          return badSec > 0
+            ? t("la2.overloadWithCount", { n: badSec, step: recText })
+            : t("la2.overloadText", { step: recText });
+        })();
+
+        return (
+          <div
+            className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 text-[12px]"
+            data-tone="warn"
+            role="alert"
+            data-testid="banner-load-advisor-v2"
+            data-phase="overload"
+          >
+            <div className="flex items-center gap-2 text-ink min-w-0">
+              <Cpu size={14} className="text-warn shrink-0" aria-hidden="true" />
+              <span>{msgText}</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {recommended && (
+                <>
+                  <button
+                    type="button"
+                    className="aq-btn aq-btn-primary h-[26px] text-[11px]"
+                    disabled={laPending}
+                    onClick={() => {
+                      setHeldV2(null);
+                      laApplyStep(recommended);
+                    }}
+                    data-testid="btn-la2-apply"
+                  >
+                    {t("la2.apply")}
+                  </button>
+                  <button
+                    type="button"
+                    className="aq-btn h-[26px] text-[11px]"
+                    disabled={laPending}
+                    onClick={() => openModal("loadAdvisorOptions")}
+                    data-testid="btn-la2-more"
+                  >
+                    {t("la2.moreBtn")}
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="aq-btn h-[26px] text-[11px]"
+                onClick={handleV2Snooze}
+                data-testid="btn-la2-snooze"
+              >
+                {t("la2.snooze")}
+              </button>
+              <button
+                type="button"
+                className="aq-btn aq-btn-ghost h-[26px] text-[11px]"
+                onClick={handleV2Never}
+                data-testid="btn-la2-never"
+              >
+                {t("la2.never")}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* F-016 v2: Hibaüzenet (`error: load_advisor` / `remote`) */}
+      {showLoadAdvisorError && laError && (
+        <div
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 text-[12px]"
+          data-tone="danger"
+          role="alert"
+          data-testid="banner-load-advisor-error"
+        >
+          <div className="flex items-center gap-2 text-ink min-w-0">
+            <AlertTriangle size={14} className="text-danger shrink-0" aria-hidden="true" />
+            <span>{t(`la2.err.${laError.code}`)}</span>
+          </div>
+          <button
+            type="button"
+            className="aq-btn aq-btn-ghost h-[26px] px-1.5 shrink-0"
+            onClick={clearLaError}
+            aria-label={t("common.close")}
+            data-testid="btn-la2-error-close"
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* Terv 4.5: Rendszerhang felmintavételezésének végső védőhálója */}
+      {showLiveSafety && (
+        <div
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 text-[12px]"
+          data-tone="warn"
+          role="alert"
+          data-testid="banner-live-safety"
+        >
+          <div className="flex items-center gap-2 text-ink min-w-0">
+            <AlertTriangle size={14} className="text-warn shrink-0" aria-hidden="true" />
+            <span>{t("la2.safetyText")}</span>
+          </div>
+          <button
+            type="button"
+            className="aq-btn aq-btn-primary h-[26px] text-[11px] shrink-0"
+            disabled={laPending}
+            onClick={liveUpsampleRetry}
+            data-testid="btn-live-upsample-retry"
+          >
+            <RefreshCw size={12} aria-hidden="true" />
+            <span>{t("la2.safetyRetry")}</span>
+          </button>
+        </div>
+      )}
+
+      {/* F-016 régi: CPU terhelés-tanácsadó (csak v nélküli, régebbi motornál) */}
       {showLoadAdvisorUndo && (
         <div
           className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-ok/15 border-b border-border text-[12px]"

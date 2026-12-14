@@ -3,13 +3,21 @@ import type {
   AudioOptsCaps,
   AudioOptsData,
   AudioOptsMessage,
+  EngineStateMessage,
   EngineStatusMessage,
+  LoadAdvisorStep,
   RemoteStateMessage,
   RestoreParts,
   ServerMessage,
   StreamerDevice,
   StreamersMessage,
 } from "@/ws/protocol";
+import {
+  EMPTY_RESERVE_HISTORY,
+  isLoadAdvisorV2,
+  pushReserveSample,
+  type ReserveHistory,
+} from "@/utils/loadAdvisor";
 import { sendEngineMessage } from "@/ws/session";
 
 export type ActiveModalId =
@@ -27,7 +35,8 @@ export type ActiveModalId =
   | "roomCorrection"
   | "burnIn"
   | "autoProfile"
-  | "soundQuality";
+  | "soundQuality"
+  | "loadAdvisorOptions";
 
 export interface ToastAction {
   label: string;
@@ -250,6 +259,12 @@ export interface SystemState {
   errRepPrevDismissed: boolean;
   laSnoozed: boolean;
   laUndoSnapshot: AudioOptsData | null;
+  /** v2 tanácsadó: kérés folyamatban (apply / undo / live_retry); válaszra vagy hibára azonnal törlődik. */
+  laPending: boolean;
+  /** v2 tanácsadó utolsó hibája (`error: load_advisor` / `remote`). */
+  laError: { code: "not_offered" | "busy" | "failed" | "remote"; at: number } | null;
+  /** v2 tartalék görgetett ablaka (A6 mediánhoz). */
+  laReserveHistory: ReserveHistory;
   remoteUpdateHiddenKey: string | null;
 
   // Rendszerállapotok (F-070, F-080 – F-085)
@@ -293,9 +308,12 @@ export interface SystemState {
   dismissDualInstall: () => void;
   dismissPrevErrorBanner: () => void;
   laOptimize: () => void;
+  laApplyStep: (step: LoadAdvisorStep) => void;
   laUndo: () => void;
   laKeep: () => void;
   laNever: () => void;
+  liveUpsampleRetry: () => void;
+  clearLaError: () => void;
   hideRemoteUpdate: (key: string) => void;
 
   // Bezárási & visszaállítási beállítások
@@ -397,6 +415,9 @@ export const useSystemStore = create<SystemState>((set, get) => ({
   errRepPrevDismissed: false,
   laSnoozed: false,
   laUndoSnapshot: null,
+  laPending: false,
+  laError: null,
+  laReserveHistory: EMPTY_RESERVE_HISTORY,
   remoteUpdateHiddenKey: null,
 
   remoteState: null,
@@ -482,7 +503,46 @@ export const useSystemStore = create<SystemState>((set, get) => ({
   ingestServerMessage: (msg) => {
     if (msg.type === "status") {
       const st = msg as EngineStatusMessage;
-      set({ lastStatus: st });
+      set((prev) => {
+        const isV2 = isLoadAdvisorV2(st.loadAdvisor);
+        const phase = st.loadAdvisor?.phase;
+        // Ha a motor már túllépett az alkalmazáson (observe/resolved/snoozed/ok), ne ragadjon be a helyi várakozás
+        const clearPending =
+          isV2 &&
+          prev.laPending &&
+          (phase === "observe" || phase === "resolved" || phase === "snoozed");
+        return {
+          lastStatus: st,
+          laReserveHistory: pushReserveSample(prev.laReserveHistory, st.loadAdvisor?.reserve),
+          ...(isV2 && prev.laUndoSnapshot !== null ? { laUndoSnapshot: null } : {}),
+          ...(clearPending ? { laPending: false } : {}),
+        };
+      });
+      return;
+    }
+
+    if (msg.type === "state") {
+      const stMsg = msg as EngineStateMessage;
+      if (stMsg.loadAdvisor !== undefined || stMsg.liveUpsample !== undefined) {
+        set((prev) => {
+          const base: EngineStatusMessage = prev.lastStatus ?? { type: "status" };
+          const nextLa = stMsg.loadAdvisor ?? base.loadAdvisor;
+          const nextLive = stMsg.liveUpsample ?? base.liveUpsample;
+          const isV2 = isLoadAdvisorV2(nextLa);
+          return {
+            lastStatus: {
+              ...base,
+              ...(nextLa !== undefined ? { loadAdvisor: nextLa } : {}),
+              ...(nextLive !== undefined ? { liveUpsample: nextLive } : {}),
+            },
+            laReserveHistory:
+              stMsg.loadAdvisor !== undefined
+                ? pushReserveSample(prev.laReserveHistory, stMsg.loadAdvisor.reserve)
+                : prev.laReserveHistory,
+            ...(isV2 && prev.laUndoSnapshot !== null ? { laUndoSnapshot: null } : {}),
+          };
+        });
+      }
       return;
     }
 
@@ -493,6 +553,8 @@ export const useSystemStore = create<SystemState>((set, get) => ({
         audioCaps: m.caps ? { ...prev.audioCaps, ...m.caps } : prev.audioCaps,
         netRecvState: m.netRecvState !== undefined ? m.netRecvState : prev.netRecvState,
         upnpState: m.upnpState !== undefined ? m.upnpState : prev.upnpState,
+        // A motor audio_opts üzenettel igazolja vissza a tanácsadó parancsokat: várakozás és hiba törlődik
+        ...(prev.laPending ? { laPending: false, laError: null } : {}),
       }));
       return;
     }
@@ -680,8 +742,19 @@ export const useSystemStore = create<SystemState>((set, get) => ({
     }
 
     if (msg.type === "error") {
-      const m = msg as { error?: string; request?: string; message?: string };
+      const m = msg as { error?: string; reason?: string; request?: string; message?: string };
+      if (m.error === "load_advisor") {
+        const code =
+          m.reason === "not_offered" || m.reason === "busy" || m.reason === "failed"
+            ? m.reason
+            : "failed";
+        set({ laPending: false, laError: { code, at: Date.now() } });
+        return;
+      }
       if (m.error === "remote") {
+        if (get().laPending) {
+          set({ laPending: false, laError: { code: "remote", at: Date.now() } });
+        }
         get().showToast(m.message || "Távoli vezérlésben ez a művelet nem engedélyezett.", "warn", 5000);
       }
     }
@@ -726,9 +799,34 @@ export const useSystemStore = create<SystemState>((set, get) => ({
     sendEngineMessage({ type: "error_report_dismiss_previous" });
   },
 
+  laApplyStep: (step) => {
+    if (!step?.id) return;
+    set((prev) => ({
+      laPending: true,
+      laError: null,
+      activeModal: prev.activeModal === "loadAdvisorOptions" ? null : prev.activeModal,
+    }));
+    const payload: { type: "load_advisor_apply"; id: string; to?: number | string } = {
+      type: "load_advisor_apply",
+      id: step.id,
+    };
+    if (step.to !== undefined) {
+      payload.to = step.to;
+    }
+    sendEngineMessage(payload);
+  },
+
   laOptimize: () => {
     const s = get();
-    const step = s.lastStatus?.loadAdvisor?.step;
+    const la = s.lastStatus?.loadAdvisor;
+    // v2 motor: soha nem küld set_audio_opts-ot (M1), hanem az ajánlott lépést kéri load_advisor_apply-jal
+    if (isLoadAdvisorV2(la)) {
+      const first = la?.options?.[0];
+      if (!first) return;
+      get().laApplyStep(first);
+      return;
+    }
+    const step = la?.step;
     if (!step || step === "none") return;
     const undoSnap = { ...s.audioOpts };
     const patch: Partial<AudioOptsData> = {};
@@ -746,18 +844,45 @@ export const useSystemStore = create<SystemState>((set, get) => ({
   },
 
   laUndo: () => {
-    const snap = get().laUndoSnapshot;
+    const s = get();
+    if (isLoadAdvisorV2(s.lastStatus?.loadAdvisor)) {
+      set({ laPending: true, laError: null });
+      sendEngineMessage({ type: "load_advisor_undo" });
+      return;
+    }
+    const snap = s.laUndoSnapshot;
     if (!snap) return;
     set({ laUndoSnapshot: null });
     get().updateAudioOpts(snap);
   },
 
-  laKeep: () => set({ laSnoozed: true }),
+  laKeep: () => {
+    const s = get();
+    if (isLoadAdvisorV2(s.lastStatus?.loadAdvisor)) {
+      set({ laPending: false, laError: null });
+      sendEngineMessage({ type: "load_advisor_snooze" });
+      return;
+    }
+    set({ laSnoozed: true });
+  },
 
   laNever: () => {
+    const s = get();
+    if (isLoadAdvisorV2(s.lastStatus?.loadAdvisor)) {
+      set({ laPending: false, laError: null });
+      get().updateAudioOpts({ loadAdvisor: false });
+      return;
+    }
     set({ laSnoozed: true });
     get().updateAudioOpts({ loadAdvisor: false });
   },
+
+  liveUpsampleRetry: () => {
+    set({ laPending: true, laError: null });
+    sendEngineMessage({ type: "live_upsample_retry" });
+  },
+
+  clearLaError: () => set({ laError: null }),
 
   hideRemoteUpdate: (key) => set({ remoteUpdateHiddenKey: key }),
 

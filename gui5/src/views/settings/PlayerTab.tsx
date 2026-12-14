@@ -149,21 +149,6 @@ export function PlayerTab({
             <div className="text-[11px] text-ink-muted">{t("ao.preloadHint")}</div>
           </div>
         </label>
-
-        <label className="flex items-start gap-2.5 cursor-pointer">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            disabled={playerDisabled}
-            checked={opts.loadAdvisor !== false}
-            onChange={(e) => updateAudioOpts({ loadAdvisor: e.target.checked })}
-            data-testid="ao-load-advisor"
-          />
-          <div>
-            <div className="font-medium text-ink">{t("la.setting")}</div>
-            <div className="text-[11px] text-ink-muted">{t("la.settingHint")}</div>
-          </div>
-        </label>
       </Card>
 
       {/* Kizárólagos mód, ASIO és Natív DSD / DoP */}

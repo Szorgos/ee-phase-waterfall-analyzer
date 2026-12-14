@@ -123,11 +123,6 @@
    "uzenet": "set_audio_opts",
    "mezo": "opts.preload"
   },
-  "ao-load-advisor": {
-   "fajta": "kapcsolo",
-   "uzenet": "set_audio_opts",
-   "mezo": "opts.loadAdvisor"
-  },
   "ao-exclusive-chk": {
    "fajta": "kapcsolo",
    "uzenet": "set_audio_opts",
@@ -195,6 +190,11 @@
    "fajta": "lista",
    "uzenet": "set_audio_opts",
    "mezo": "opts.upsampleThreads"
+  },
+  "ao-load-advisor": {
+   "fajta": "kapcsolo",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.loadAdvisor"
   }
  },
  "Beállítások – general": {
@@ -369,6 +369,11 @@
    "fajta": "lista",
    "uzenet": "set_audio_opts",
    "mezo": "opts.upsampleThreads"
+  },
+  "ao-load-advisor": {
+   "fajta": "kapcsolo",
+   "uzenet": "set_audio_opts",
+   "mezo": "opts.loadAdvisor"
   }
  },
  "Beállítások – output, hálózati lejátszók": {

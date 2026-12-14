@@ -2,6 +2,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
+import { isLoadAdvisorV2, tierNameLabel } from "@/utils/loadAdvisor";
 import type { QualityState } from "@/ws/protocol";
 
 /** A fokozat megjelenített neve (a translate kulcsai: sq.tierLow / sq.tierBalanced / sq.tierBest) */
@@ -65,13 +66,20 @@ export function SoundQualityCard() {
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const quality = useDspStore((s) => s.quality);
   const openModal = useSystemStore((s) => s.openModal);
-  const isMixer = useSystemStore((s) => s.lastStatus?.path?.mixer === true);
+  const lastStatus = useSystemStore((s) => s.lastStatus);
+  const isMixer = lastStatus?.path?.mixer === true;
+  const la = lastStatus?.loadAdvisor;
+  const tierApplied = isLoadAdvisorV2(la)
+    ? la?.applied?.find((step) => step.id === "tier")
+    : undefined;
 
   if (!quality) return null;
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
   const msText = isMixer ? t("sq.msMixer") : `${Math.round(quality.live.ms)} ms`;
+  const reliefTo = tierApplied?.to ? tierNameLabel(tierApplied.to, t) : "";
+  const reliefFrom = tierApplied?.from ? tierNameLabel(tierApplied.from, t) : "";
 
   return (
     <section
@@ -89,6 +97,16 @@ export function SoundQualityCard() {
           {tierLabel(quality.tier, t)}
         </span>
       </div>
+      {tierApplied && reliefTo && (
+        <div
+          className="inline-flex items-center self-start px-2 py-0.5 rounded-full text-[11px] font-medium border border-warn/50 bg-warn/10 text-warn-text"
+          data-testid="sound-quality-relief-chip"
+        >
+          {reliefFrom
+            ? t("la2.tierChip", { to: reliefTo, from: reliefFrom })
+            : t("la2.tierChipNoFrom", { to: reliefTo })}
+        </div>
+      )}
       <div className="flex items-center justify-between gap-1 text-[11px] text-ink-muted">
         <span className="font-mono tabular-nums">{t("sq.liveMs")}: {msText}</span>
         <button
