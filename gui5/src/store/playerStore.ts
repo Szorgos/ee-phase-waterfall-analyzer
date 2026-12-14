@@ -1,6 +1,23 @@
 import { create } from "zustand";
+import { translate, type LangCode } from "@/i18n";
+import { useAppStore } from "@/store/appStore";
+import { useSystemStore } from "@/store/systemStore";
 import type { EngineStatusMessage, ServerMessage, SmartPlaylistRules } from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
+
+/**
+ * A motor rádióhiba-kódjának szövege (`lib.r_<kód>`); ismeretlen kódnál általános szöveg a kóddal, nem a nyers
+ * fordítási kulcs (a translate a hiányzó kulcsot adja vissza).
+ */
+export function radioErrorText(lang: LangCode, code: string | null | undefined): string {
+  const c = String(code ?? "");
+  const key = `lib.r_${c}`;
+  const s = c ? translate(lang, key) : "";
+  return s && s !== key ? s : translate(lang, "lib.r_other", { e: c || "?" });
+}
+
+/** A zenei mappák mentése után a sikerüzenet: csak a motor válasza (library a mappákkal) után jelenik meg. */
+let rootsSavePending = false;
 
 export type LibrarySubTab = "albums" | "folders" | "lists" | "queue" | "radio";
 
@@ -573,6 +590,14 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
 
     if (msg.type === "library") {
       const m = msg as Partial<LibraryInfo>;
+      // A library_set_roots válasza a mappákkal együtt jön (infoJson(true)): ekkor igazolta a motor a mentést
+      if (rootsSavePending && Array.isArray(m.roots)) {
+        rootsSavePending = false;
+        const lang = useAppStore.getState().lang;
+        useSystemStore
+          .getState()
+          .showToast(translate(lang, "lib.saved", { name: translate(lang, "library.modalTitle") }), "ok");
+      }
       set((prev) => ({
         libraryError: null,
         libraryInfo: {
@@ -663,6 +688,25 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
         set({ browseLoading: false, browseError: m.error || "Hiba" });
       } else {
         set({ libraryError: m.error || "Hiba" });
+        if (rootsSavePending) {
+          rootsSavePending = false;
+          const lang = useAppStore.getState().lang;
+          const text =
+            m.error === "remote"
+              ? translate(lang, "target.remoteForbiddenToast")
+              : translate(lang, "lib.error", { e: m.error || "?" });
+          useSystemStore.getState().showToast(text, "warn", 5000);
+        }
+      }
+      return;
+    }
+
+    if (msg.type === "radio_result") {
+      // A motor csak a sikertelen rádióműveletre küldi (radio_bridge.hpp: fail); a régi felülethez hasonlóan jelezzük
+      const m = msg as { ok?: boolean; error?: string };
+      if (m.ok === false) {
+        const lang = useAppStore.getState().lang;
+        useSystemStore.getState().showToast(translate(lang, "lib.error", { e: radioErrorText(lang, m.error) }), "warn", 5000);
       }
       return;
     }
@@ -916,6 +960,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
   },
 
   saveLibraryRoots: (roots) => {
+    rootsSavePending = true;
     sendEngineMessage({ type: "library_set_roots", roots });
   },
 

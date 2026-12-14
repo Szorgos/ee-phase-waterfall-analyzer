@@ -198,6 +198,8 @@ function writeStorage(key: string, val: string): void {
 
 let eqSeqCounter = 1;
 let eqDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+/** A Kimenetek kapcsoló kért állása, amíg a több kimenet állapota (multiout) még nem érkezett meg (F6). */
+let pendingMultioutEnable: boolean | null = null;
 let presetAutosaveTimer: ReturnType<typeof setTimeout> | null = null;
 let presetDelayTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -284,6 +286,16 @@ export function parseQualityState(v: unknown): QualityState | null {
 /** Az EQ ténylegesen futó módja: bekapcsolt „Legjobb minőség" mellett SPM (3), mint a motor maxq::apply szabálya */
 export function effectiveEqMode(s: Pick<DspState, "eqMode" | "maxQuality">): number {
   return s.maxQuality?.on ? 3 : s.eqMode;
+}
+
+/**
+ * Az EQ az élő úton ténylegesen futó módja: ha a késési korlát lelépteti (state.quality.live.overrides, Linux és macOS
+ * rendszerhang-útja), a lelépett mód (jellemzően IIR), különben a hatásos mód.
+ */
+export function liveEqMode(s: Pick<DspState, "eqMode" | "maxQuality" | "quality">): number {
+  const q = s.quality;
+  if (q && q.live.overrides.includes("eq")) return q.live.modes.eq;
+  return effectiveEqMode(s);
 }
 
 /** Felülírja-e a „Legjobb minőség" az adott modulmódot (a felület „felülírva" jelzéséhez) */
@@ -1038,6 +1050,12 @@ export const useDspStore = create<DspState>((set, get) => ({
           wayEqError: null,
           editZone: resetZone ? 0 : prev.editZone,
         });
+        // A Kimenetek kapcsoló állapot nélkül megnyomva: a kért állás most megy ki (F6)
+        const want = pendingMultioutEnable;
+        pendingMultioutEnable = null;
+        if (want !== null && Boolean(status.enabled) !== want) {
+          get().updateMultiout({ ...status, enabled: want });
+        }
       }
       return;
     }
@@ -1104,9 +1122,13 @@ export const useDspStore = create<DspState>((set, get) => ({
     if (mod === "outputs") {
       const mo = get().multiout;
       if (!mo) {
+        // Még nincs több kimenet állapot: lekérjük, és a kért állást a válasz (multiout) érkezésekor küldjük el,
+        // így az első kattintás sem vész el (F6).
+        pendingMultioutEnable = enabled;
         sendEngineMessage({ type: "get_multiout" });
         return;
       }
+      pendingMultioutEnable = null;
       get().updateMultiout({ ...mo, enabled });
       return;
     }
@@ -1492,6 +1514,9 @@ export const useDspStore = create<DspState>((set, get) => ({
   clearIr: () => {
     set({ ir: null, irMissingId: null });
     sendEngineMessage({ type: "clear_ir" });
+    // A megerősítő ablak ígérete: „A Convolver kikapcsol.” A motor clear_ir-je csak az IR-t üríti, ezért a
+    // kikapcsolást a felület küldi, a modulkapcsolóval azonos (meglévő) set_module_convolver üzenettel.
+    if (get().modules.convolver) get().setModuleEnabled("convolver", false);
   },
 
   setLimiter: (patch) => {

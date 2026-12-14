@@ -176,10 +176,10 @@ export function GlobalBanners() {
   };
 
   const handleOpenApo = () => {
-    const ok = openApoConfigurator();
-    if (!ok) {
-      showToast(t("engine.apoConfiguratorFailed"), "warn");
-    }
+    // Az openApoConfigurator aszinkron (Promise<boolean>): az eredményt meg kell várni
+    void openApoConfigurator().then((ok) => {
+      if (!ok) showToast(t("engine.apoConfiguratorFailed"), "warn");
+    });
   };
 
   return (

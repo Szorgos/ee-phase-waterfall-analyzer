@@ -16,7 +16,7 @@ import {
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { usePlayerStore, type RadioStation } from "@/store/playerStore";
+import { radioErrorText, usePlayerStore, type RadioStation } from "@/store/playerStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 
@@ -75,8 +75,7 @@ export function RadioPane() {
   const statusTextFor = (state?: string, err?: string) => {
     if (!state || state === "idle") return null;
     if (state === "error") {
-      const errMsg = err ? translate(lang, `lib.r_${err}`) : "";
-      return t("lib.rs_error", { e: errMsg || err || "?" });
+      return t("lib.rs_error", { e: radioErrorText(lang, err) });
     }
     return t(`lib.rs_${state}`);
   };
@@ -167,7 +166,7 @@ export function RadioPane() {
 
           {radioSearchError && (
             <div className="text-[12px] text-danger">
-              {t("lib.error", { e: translate(lang, `lib.r_${radioSearchError}`) || radioSearchError })}
+              {t("lib.error", { e: radioErrorText(lang, radioSearchError) })}
             </div>
           )}
 

@@ -38,14 +38,14 @@ function liveModeText(id: string, q: QualityState): string {
 
 /**
  * „Élő korlát" jelzősor egy modulpanel módválasztója alatt: akkor jelenik meg, ha az élő út
- * a 30 ms-os korlát miatt kisebb módban fut, mint ami be van állítva (state.quality.live.overrides).
+ * a késési korlát (a motor quality.liveCapMs értéke) miatt kisebb módban fut, mint ami be van állítva (state.quality.live.overrides).
  */
 export function QualityNote({ id }: { id: string }) {
   const lang = useAppStore((s) => s.lang);
   const quality = useDspStore((s) => s.quality);
   if (!quality || !quality.live.overrides.includes(id)) return null;
   const mode = liveModeText(id, quality);
-  const text = translate(lang, "sq.liveOverride", { mode });
+  const text = translate(lang, "sq.liveOverride", { mode, ms: quality.liveCapMs });
   return (
     <p
       className="m-0 text-[11px] leading-relaxed text-accent-text"

@@ -312,6 +312,35 @@ export function evalEngineResponseAt(
   return { magDb, phaseDeg, delayMs };
 }
 
+/**
+ * Az EQ-grafikon egy pontja (görbe, fázis, csoportkésleltetés), azt mutatva, ami ténylegesen szól.
+ *
+ * A motor eq_response-a az élő úton futó beállításból készül, és a mode mezője is a futó módot adja: ha a késési korlát
+ * (Linux, macOS rendszerhang-útja) az EQ-t IIR-re lépteti, a válasz IIR-fázist és 0 késést ad, akkor is, ha a választó
+ * FIR / FFT / SPM. Ezért a válasz a mérvadó, nem a választott mód. Válasz nélkül helyi számítás `fallbackMode`-dal
+ * (a futó mód; nem IIR-ben a fázis 0, a késés helyben nem ismert).
+ */
+export function evalDisplayPoint(
+  resp: EqResponseMessage | null,
+  compiled: readonly BiquadCoeffs[],
+  freq: number,
+  sr: number,
+  channel: "L" | "R",
+  fallbackMode: number
+): { magDb: number; phaseDeg: number; delayMs: number } {
+  if (compiled.length === 0) return { magDb: 0, phaseDeg: 0, delayMs: 0 };
+  if (resp) {
+    const eng = evalEngineResponseAt(resp, freq, channel);
+    if (eng && Number.isFinite(eng.magDb) && eng.magDb > -90) return eng;
+  }
+  const loc = evalCompiledAt(compiled, freq, sr);
+  return {
+    magDb: loc.magDb,
+    phaseDeg: fallbackMode === 0 ? loc.phaseDeg : 0,
+    delayMs: fallbackMode === 0 ? evalLocalGroupDelayMs(compiled, freq, sr) : 0,
+  };
+}
+
 /** 600 log-ponton számított csúcsból klippelés elleni ajánlott preamp (-36..0 dB, 0.5 dB lépés) */
 export function computeAutoPreamp(
   bands: readonly EqBandPayload[],

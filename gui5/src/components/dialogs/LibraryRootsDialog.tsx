@@ -43,7 +43,6 @@ export function LibraryRootsDialog() {
 
   const activeModal = useSystemStore((s) => s.activeModal);
   const closeModal = useSystemStore((s) => s.closeModal);
-  const showToast = useSystemStore((s) => s.showToast);
 
   const libraryInfo = usePlayerStore((s) => s.libraryInfo);
   const browsePath = usePlayerStore((s) => s.browsePath);
@@ -362,8 +361,8 @@ export function LibraryRootsDialog() {
               className="aq-btn aq-btn-primary"
               disabled={isRemoteNonAdmin}
               onClick={() => {
+                // A „Mentve” üzenet a motor válaszára jelenik meg (playerStore: library / library_error)
                 saveLibraryRoots(draftRoots);
-                showToast(t("lib.saved", { name: t("library.modalTitle") }), "ok");
                 closeModal();
               }}
               data-testid="btn-library-roots-save"

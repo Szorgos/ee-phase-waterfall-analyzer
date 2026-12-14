@@ -51,6 +51,9 @@ import {
 const STORAGE_AUTO_PROFILE = "aq_auto_profile_cfg";
 const STORAGE_MIC_CAL_PREFIX = "aq_mic_cal_";
 
+/** Az automatikus profil ablakából mentve: a „Mentve” üzenet a motor válaszára (auto_profile_config) jelenik meg. */
+let autoProfileSavePending = false;
+
 export interface StoredMicCalibration {
   fileName: string;
   parsed: SharedMicCalResult;
@@ -381,7 +384,8 @@ export interface ToolsState {
   ingestBinary: (data: ArrayBuffer) => void;
 
   // Automatikus profilváltó akciók
-  saveAutoProfileConfig: (cfg: AutoProfileConfig) => void;
+  /** confirm: a „Mentve” üzenet a motor válaszára (auto_profile_config) jelenjen meg */
+  saveAutoProfileConfig: (cfg: AutoProfileConfig, opts?: { confirm?: boolean }) => void;
   syncAutoProfileToEngine: () => void;
   /** „Ehhez az eszközhöz”: a profil a ténylegesen szóló kimenethez (üres profil: a hozzárendelés törlése). */
   assignProfileToDevice: (sink: SinkInfo, profile: string) => void;
@@ -516,7 +520,19 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       const next = normAutoProfileConfig(msg as AutoProfileConfigMessage);
       writeAutoProfileStorage(next);
       set({ autoProfile: next });
+      if (autoProfileSavePending) {
+        autoProfileSavePending = false;
+        const lang = useAppStore.getState().lang;
+        useSystemStore
+          .getState()
+          .showToast(translate(lang, "lib.saved", { name: translate(lang, "profile.autoSwitch") }), "ok");
+      }
       return;
+    }
+
+    // A motor elutasította a mentést (távoli, nem admin kliens): a figyelmeztetést a systemStore mutatja
+    if (msg.type === "error" && (msg as { error?: string }).error === "remote") {
+      autoProfileSavePending = false;
     }
 
     if (msg.type === "auto_profile_switched") {
@@ -817,7 +833,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     }
   },
 
-  saveAutoProfileConfig: (cfg) => {
+  saveAutoProfileConfig: (cfg, opts) => {
+    autoProfileSavePending = Boolean(opts?.confirm);
     writeAutoProfileStorage(cfg);
     set({ autoProfile: cfg });
     sendEngineMessage({ type: "set_auto_profile_config", config: cfg });

@@ -47,6 +47,10 @@ export function PlayerTab({
   const exclDisabled = readOnly || isRemote;
   const asioDrivers = Array.isArray(caps.asioDrivers) ? caps.asioDrivers : [];
   const dopAllowed = Boolean(opts.exclusive || opts.asio);
+  // A beépített lejátszó beállításait a motor csak caps.player mellett fogadja (buildAudioOptsPayload): nélküle
+  // letiltva, magyarázattal (ne legyen halott vezérlő)
+  const noPlayer = caps.player !== true;
+  const playerDisabled = readOnly || noPlayer;
   const asioPath = lastStatus?.path?.asio;
 
   return (
@@ -72,12 +76,18 @@ export function PlayerTab({
           </button>
         </div>
 
+        {noPlayer && (
+          <div className="text-[11px] text-ink-muted" data-testid="ao-player-unavailable">
+            {t("ao.noPlayerHint")}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <label className="flex flex-col gap-1">
             <span className="text-ink-muted">{t("ao.replayGain")}</span>
             <select
               className="aq-select w-full"
-              disabled={readOnly}
+              disabled={playerDisabled}
               value={opts.replayGain ?? "off"}
               onChange={(e) =>
                 updateAudioOpts({
@@ -105,7 +115,7 @@ export function PlayerTab({
               min={-15}
               max={15}
               step={0.5}
-              disabled={readOnly || opts.replayGain === "off"}
+              disabled={playerDisabled || opts.replayGain === "off"}
               value={opts.rgPreamp ?? 0}
               onChange={(e) => updateAudioOpts({ rgPreamp: Number(e.target.value) })}
               data-testid="ao-rg-preamp"
@@ -116,7 +126,7 @@ export function PlayerTab({
         <label className="flex items-center gap-2 cursor-pointer">
           <input
             type="checkbox"
-            disabled={readOnly || opts.replayGain === "off"}
+            disabled={playerDisabled || opts.replayGain === "off"}
             checked={opts.rgClip !== false}
             onChange={(e) => updateAudioOpts({ rgClip: e.target.checked })}
             data-testid="ao-rg-clip"
@@ -128,7 +138,7 @@ export function PlayerTab({
           <input
             type="checkbox"
             className="mt-0.5"
-            disabled={readOnly}
+            disabled={playerDisabled}
             checked={Boolean(opts.preload)}
             onChange={(e) => updateAudioOpts({ preload: e.target.checked })}
             data-testid="ao-preload"
@@ -143,7 +153,7 @@ export function PlayerTab({
           <input
             type="checkbox"
             className="mt-0.5"
-            disabled={readOnly}
+            disabled={playerDisabled}
             checked={opts.loadAdvisor !== false}
             onChange={(e) => updateAudioOpts({ loadAdvisor: e.target.checked })}
             data-testid="ao-load-advisor"
@@ -276,7 +286,9 @@ export function PlayerTab({
                   type="checkbox"
                   className="mt-0.5"
                   disabled={exclDisabled || !dopAllowed}
-                  checked={Boolean(opts.dsdDop)}
+                  // Kizárólagos mód nélkül a DoP nem hat (a motor exclusive && dsdDop szerint kapuz): üresen látszik,
+                  // a mentett érték nem változik, és kizárólagos módban visszajön
+                  checked={dopAllowed && Boolean(opts.dsdDop)}
                   onChange={(e) => {
                     if (e.target.checked) {
                       setDopConfirmOpen(true);
@@ -289,6 +301,11 @@ export function PlayerTab({
                 <div>
                   <div className="font-medium text-ink">{t("ao.dsdDop")}</div>
                   <div className="text-[11px] text-ink-muted">{t("ao.dsdDopHint")}</div>
+                  {!dopAllowed && (
+                    <div className="text-[11px] text-ink-muted" data-testid="ao-dsd-dop-needs-exclusive">
+                      {t("ao.dsdDopNeedsExclusive")}
+                    </div>
+                  )}
                 </div>
               </label>
             </div>
