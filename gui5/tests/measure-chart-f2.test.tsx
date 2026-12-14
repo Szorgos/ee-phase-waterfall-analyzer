@@ -192,7 +192,7 @@ describe("F2: MeasureChart és ChartLegend (valódi komponens)", () => {
     render([slope(0), slope(1)]);
     expect(q("tc")).not.toBeNull();
     expect(q("tc-wrap")?.getAttribute("tabindex")).toBe("0");
-    expect(text("tc-cursor-x")).toBe("Kurzor 1,00 kHz");
+    expect(text("tc-cursor-x")).toBe("Kurzor 1,00 kHz · H5 (+21 cent)");
     expect(text("tc-value-s0")).toBe("0,0 dB");
     expect(text("tc-value-s1")).toBe("0,0 dB");
     expect(q("tc-toggle-s0")).not.toBeNull();
@@ -209,7 +209,7 @@ describe("F2: MeasureChart és ChartLegend (valódi komponens)", () => {
     expect(text("tc-value-s1")).toBe("+4,3 dB"); // 2 × 6 × (1/48 + 1/3) = 4,25
     expect(q("tc-wrap")!.dataset.locked).toBe("true");
     key("Home");
-    expect(text("tc-cursor-x")).toBe("Kurzor 20,0 Hz");
+    expect(text("tc-cursor-x")).toBe("Kurzor 20,0 Hz · D♯0 (+49 cent)");
     key("Escape");
     expect(q("tc-wrap")!.dataset.locked).toBe("false");
   });
@@ -217,12 +217,12 @@ describe("F2: MeasureChart és ChartLegend (valódi komponens)", () => {
   it("egér: követ, kattintásra rögzül, rögzítve nem mozdul", () => {
     render([slope(0)]);
     mouse("pointermove", 2000);
-    expect(text("tc-cursor-x")).toBe("Kurzor 2,00 kHz");
+    expect(text("tc-cursor-x")).toBe("Kurzor 2,00 kHz · H6 (+21 cent)");
     expect(text("tc-value-s0")).toBe("+6,0 dB");
     mouse("click", 2000);
     expect(q("tc-wrap")!.dataset.locked).toBe("true");
     mouse("pointermove", 500);
-    expect(text("tc-cursor-x")).toBe("Kurzor 2,00 kHz");
+    expect(text("tc-cursor-x")).toBe("Kurzor 2,00 kHz · H6 (+21 cent)");
     mouse("click", 500);
     expect(q("tc-wrap")!.dataset.locked).toBe("false");
     expect(text("tc-value-s0")).toBe("−6,0 dB");
@@ -315,7 +315,7 @@ describe("F2 (F3): a rajzolók a Mérés nézetben", () => {
     // a kurzor 1 kHz-en: a mért görbe értéke a fixture-ből, burkolt fázis, fok egységgel
     const i1k = PHASE.f.findIndex((f) => f >= 1000);
     const expected = PHASE.ph[i1k];
-    expect(q("room-phase-canvas-cursor-x")?.textContent).toBe("Kurzor 1,00 kHz");
+    expect(q("room-phase-canvas-cursor-x")?.textContent).toBe("Kurzor 1,00 kHz · H5 (+21 cent)");
     const id = `p${POINT}-measured`;
     const v = q(`room-phase-canvas-value-${id}`)!.textContent!;
     expect(v).toMatch(/°$/);

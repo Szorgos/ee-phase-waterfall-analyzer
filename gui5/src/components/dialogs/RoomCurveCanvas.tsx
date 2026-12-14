@@ -75,6 +75,7 @@ export function RoomCurveCanvas({ result, eqMode, heightClass = "h-[210px]", cla
       heightClass={heightClass}
       className={className}
       exportName="aqulify_room_curves"
+      imageTitle={t("meas.view.response")}
     />
   );
 }
