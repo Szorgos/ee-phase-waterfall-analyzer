@@ -404,7 +404,7 @@ void testApply() {
         const Decision& d1 = s.run(badT1(), 3);
         check(d1.phase == Phase::Applying && d1.where == Where::Decoder, "visszajelzés nélkül marad applying, a hely megmarad");
         check(d1.badSec30 == 0 && d1.event == Event::None, "alkalmazás alatt a régi beállítás tünete nem kerül az ablakba");
-        // Az újranyitás pillanata: épp nem fut adatfolyam. Ez még nem visszajelzés.
+        // Az újranyitás pillanata: épp nem fut adatfolyam, és a beállítás sincs még beírva. Ez még nem visszajelzés.
         s.facts.player.active = false;
         const Decision& d2 = s.step(silent());
         check(d2.phase == Phase::Applying, "amíg nem fut adatfolyam, nincs visszajelzés");
@@ -913,8 +913,47 @@ void testOptionRanking() {
         check(!optionInEffect(e, f), "motor: a régi értékkel futó adatfolyam nem visszaigazolás");
         f.player.engine = 1;
         check(optionInEffect(e, f), "motor: az új értékkel futó adatfolyam visszaigazolás");
+        // Nem fut adatfolyam (megállított lejátszó): a BEÍRT beállítás a visszaigazolás (9.8 K2).
         f.player.active = false;
-        check(!optionInEffect(e, f), "motor: ha nem fut adatfolyam, nincs visszaigazolás");
+        check(!optionInEffect(e, f), "motor: adatfolyam nélkül, ismeretlen beállítással nincs visszaigazolás");
+        f.engineSetting = 2;
+        check(!optionInEffect(e, f), "motor: adatfolyam nélkül a régi beállítás nem visszaigazolás");
+        f.engineSetting = 1;
+        check(optionInEffect(e, f), "motor: adatfolyam nélkül a beírt beállítás a visszaigazolás");
+        f.player.active = true;
+        f.player.engine = 2;
+        check(!optionInEffect(e, f), "motor: futó adatfolyamnál a beírt beállítás kevés, a futó érték dönt");
+
+        Option two;
+        two.id = StepId::TwoThreads;
+        two.paths = kPathPlayer;
+        f = base;
+        check(!optionInEffect(two, f), "két szál: a futó adatfolyam egy szálon megy");
+        f.player.threadsInUse = 2;
+        check(optionInEffect(two, f), "két szál: a futó adatfolyam két szálon megy");
+        f = base;
+        f.player.active = false;
+        check(!optionInEffect(two, f), "két szál: adatfolyam nélkül, automatikus beállítással nincs visszaigazolás");
+        f.upsampleThreadsSetting = 2;
+        check(optionInEffect(two, f), "két szál: adatfolyam nélkül a beírt beállítás a visszaigazolás");
+
+        Option cap;
+        cap.id = StepId::MaxRate;
+        cap.hasValue = true;
+        cap.from = 176400;
+        cap.to = 96000;
+        cap.paths = kPathPlayer;
+        f = base;
+        check(!optionInEffect(cap, f), "korlát: a futó cél még a régi");
+        f.player.targetRate = 88200;
+        check(optionInEffect(cap, f), "korlát: a futó cél a korláton belül (44,1-es család: 88,2 kHz)");
+        f = base;
+        f.player.active = false;
+        check(!optionInEffect(cap, f), "korlát: adatfolyam nélkül, korlát nélküli beállítással nincs visszaigazolás");
+        f.maxRateSetting = 192000;
+        check(!optionInEffect(cap, f), "korlát: adatfolyam nélkül a nagyobb korlát nem visszaigazolás");
+        f.maxRateSetting = 96000;
+        check(optionInEffect(cap, f), "korlát: adatfolyam nélkül a beírt korlát a visszaigazolás");
 
         Option lo;
         lo.id = StepId::LiveOff;
@@ -922,8 +961,12 @@ void testOptionRanking() {
         f = base;
         f.live.active = true;
         check(!optionInEffect(lo, f), "live_off: amíg a híd alakít, nem hat");
+        f.systemAudioOn = true;
+        check(!optionInEffect(lo, f), "live_off: amíg a híd alakít, nem hat");
         f.live.active = false;
-        check(optionInEffect(lo, f), "live_off: a híd leállt");
+        check(!optionInEffect(lo, f), "live_off: a híd áll (pl. szünet), de a beállítás még be van kapcsolva: nem visszaigazolás");
+        f.systemAudioOn = false;
+        check(optionInEffect(lo, f), "live_off: a beállítás ki van kapcsolva és a híd leállt");
 
         Option ti;
         ti.id = StepId::Tier;
@@ -940,7 +983,125 @@ void testOptionRanking() {
         f = base;
         check(!optionInEffect(off, f), "kikapcsolás: még fut az átalakítás");
         f.player.active = false;
-        check(optionInEffect(off, f), "kikapcsolás: már nem fut átalakítás");
+        check(!optionInEffect(off, f), "kikapcsolás: nem fut átalakítás, de a beállítás még be van kapcsolva: nem visszaigazolás");
+        f.upsampleOn = false;
+        check(optionInEffect(off, f), "kikapcsolás: a beállítás ki van kapcsolva és nem fut átalakítás");
+
+        Option pre;
+        pre.id = StepId::Preload;
+        f = base;
+        f.preloadOn = true;
+        check(!optionInEffect(pre, f), "előbetöltés: nincs alkalmazási állapota (nem ezen az úton igazolódik vissza)");
+    }
+}
+
+void testOwnerDecisions98() {
+    std::printf("[12] A 3b döntései (9.8): bezárás a snooze üzenettel, beírt beállítás, előbetöltés a listán...\n");
+    {
+        // K1: `resolved` állapotban a snooze üzenet bezárás (-> ok), 30 perces némítás nélkül.
+        Sim s(baseFacts());
+        reachOverload(s);
+        s.pol.requestApply(StepId::TwoThreads, 0, s.now());
+        s.facts.player.threadsInUse = 2;
+        check(s.run(clean(), 36).phase == Phase::Resolved, "resolved elérve");
+        check(s.pol.snoozeOrDismiss(s.now()), "resolved: a snooze üzenet elfogadva");
+        check(s.pol.last().phase == Phase::Ok, "resolved: bezárás után ok (nem snoozed)");
+        // Nincs némítás: az újabb tartós akadozás azonnal javaslatot hoz.
+        s.facts.player.threadsInUse = 1;
+        check(reachOverload(s).phase == Phase::Overload, "bezárás után a figyelés él (nincs 30 perces némítás)");
+        // Minden más állapotban „Most nem”.
+        check(s.pol.snoozeOrDismiss(s.now()) && s.pol.last().phase == Phase::Snoozed, "overload: a snooze üzenet „Most nem”");
+        Sim a(baseFacts());
+        reachOverload(a);
+        a.pol.requestApply(StepId::TwoThreads, 0, a.now());
+        check(!a.pol.snoozeOrDismiss(a.now()) && a.pol.phase() == Phase::Applying, "alkalmazás közben nem fogadható el");
+    }
+    {
+        // K2: megállított lejátszónál a beírt beállítás a visszaigazolás; a figyelés csak szóló hangnál lép.
+        Sim s(baseFacts());
+        reachOverload(s);
+        check(s.pol.requestApply(StepId::MaxRate, 96000, s.now()) == ApplyResult::Accepted, "a korlát elfogadva");
+        s.facts.player.active = false;     // a felhasználó közben megállította a zenét
+        s.facts.applyBusy = true;          // a motor még ír
+        s.facts.maxRateSetting = 96000;
+        check(s.step(silent()).phase == Phase::Applying, "amíg a motor dolgozik az átállításon, nincs visszaigazolás");
+        s.facts.applyBusy = false;
+        const Decision& d = s.step(silent());
+        check(d.phase == Phase::Observe && d.event == Event::ApplyConfirmed, "zene nélkül a beírt beállítás a visszaigazolás");
+        check(d.observeSecLeft == 35, "a figyelés teljes hossza van hátra");
+        const Decision& dq = s.run(silent(), 300);
+        check(dq.phase == Phase::Observe && dq.observeSecLeft == 35 && dq.event == Event::None,
+              "hang nélkül a figyelés áll (nincs hibaesemény, nincs resolved)");
+        s.facts.player.active = true;
+        s.facts.player.targetRate = 88200;
+        const Decision& dr = s.run(clean(), 35);
+        check(dr.phase == Phase::Resolved, "a következő indítás után, 35 hangot adó másodperccel resolved");
+    }
+    {
+        // K2 ellenpróba: ha a beállítás nincs beírva, zene nélkül is lejár a határidő.
+        Sim s(baseFacts());
+        reachOverload(s);
+        s.pol.requestApply(StepId::MaxRate, 96000, s.now());
+        s.facts.player.active = false;
+        const Decision& d = s.run(silent(), 10);
+        check(d.phase == Phase::Overload && d.event == Event::ApplyFailed, "beírt beállítás nélkül 10 s után hibaesemény");
+    }
+    {
+        // A motor nem tudta beírni a lépést: az állapot azonnal visszaáll, esemény nélkül.
+        Sim s(baseFacts());
+        reachOverload(s);
+        s.pol.requestApply(StepId::MaxRate, 96000, s.now());
+        s.pol.abortApply(s.now());
+        check(s.pol.last().phase == Phase::Overload && s.pol.last().where == Where::Decoder && s.pol.last().event == Event::None,
+              "megszakított alkalmazás: overload, a hely megmarad");
+        const Decision& d = s.step(badT1());
+        check(d.phase == Phase::Overload && d.badSec30 == 4 && d.options.find(StepId::MaxRate) != nullptr,
+              "az ablak visszajött, a javaslat újra látszik");
+        s.pol.abortApply(s.now());
+        check(s.pol.phase() == Phase::Overload, "nem applying állapotban a megszakítás nem hat");
+    }
+    {
+        // K3: tartós `io` akadozás helyi fájlnál: a lista egyetlen eleme az előbetöltés, `watch` mellett.
+        Sim s(baseFacts());
+        s.step(badT1(100));
+        s.run(clean(), 2);
+        s.step(badT1(100));
+        s.run(clean(), 2);
+        const Decision& d = s.step(badT1(100));
+        check(d.phase == Phase::Watch && d.where == Where::Io && d.sustained, "io hely, tartósan: watch");
+        check(d.options.size() == 1 && d.options[0].id == StepId::Preload && !d.options[0].hasValue,
+              "a lista egyetlen eleme az előbetöltés, érték nélkül");
+        check(!d.legacy.warn, "a régi sáv ettől nem jelenik meg");
+        check(s.pol.requestApply(StepId::TwoThreads, 0, s.now()) == ApplyResult::NotOffered, "más lépés itt nem kérhető");
+        check(s.pol.requestApply(StepId::Preload, 0, s.now()) == ApplyResult::Accepted, "az előbetöltés elfogadva");
+        check(s.pol.phase() == Phase::Watch && s.pol.last().options.empty() && !s.pol.last().preloadHint,
+              "nincs applying / observe: az állapot marad, a lépés lekerül a listáról");
+        check(s.pol.requestApply(StepId::Preload, 0, s.now()) == ApplyResult::NotOffered, "másodszor már nem kérhető");
+        s.facts.preloadOn = true; // a motor bekapcsolta
+        const Decision& d2 = s.step(badT1(100));
+        check(d2.phase == Phase::Watch && d2.options.empty() && !d2.preloadHint, "bekapcsolt előbetöltésnél nincs több javaslat");
+    }
+    {
+        // K3 határai: hálózati forrásnál, nem tartós akadozásnál és más helynél nincs előbetöltés-javaslat.
+        Facts f = baseFacts();
+        f.localFile = false;
+        Sim s(f);
+        s.step(badT1(100));
+        s.run(clean(), 2);
+        s.step(badT1(100));
+        s.run(clean(), 2);
+        const Decision& d = s.step(badT1(100));
+        check(d.where == Where::Io && d.sustained && d.options.empty(), "hálózati forrás: nincs javaslat");
+        check(s.pol.requestApply(StepId::Preload, 0, s.now()) == ApplyResult::NotOffered, "hálózati forrás: nem kérhető");
+
+        Sim one(baseFacts());
+        const Decision& d1 = one.step(badT1(100));
+        check(d1.phase == Phase::Watch && d1.where == Where::Io && d1.options.empty(), "egyetlen rossz másodperc: nincs javaslat");
+
+        Sim own(baseFacts());
+        const Decision& d3 = reachOverload(own);
+        check(d3.options.find(StepId::Preload) == nullptr, "saját túlterhelésnél az előbetöltés nincs a listán");
+        check(own.pol.requestApply(StepId::Preload, 0, own.now()) == ApplyResult::NotOffered, "overload alatt nem kérhető");
     }
 }
 
@@ -1226,6 +1387,7 @@ int main() {
     testOptionRanking();
     testLegacyFields();
     testStateMachineDetails();
+    testOwnerDecisions98();
     std::printf("\nEredmény: %d OK, %d HIBA\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

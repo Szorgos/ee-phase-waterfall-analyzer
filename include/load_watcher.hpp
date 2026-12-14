@@ -25,17 +25,22 @@
  *      észlelése utáni Tuning::settleSec másodpercbe (valós idő) belelóg. A híd előtöltése alatt is él, ha a hídba
  *      abban az ütemben érkezett bemenet; a forrásolvasó ezen felül is kérhet kizárást (TickContext).
  *
+ * Parancsok (3b lépés): requestApply(), abortApply(), notifyUndo(), snoozeOrDismiss(), notifyLoadSettingsChanged().
+ *   Az állapotgépet léptetik (rövid zár alatt), és a közzétett állapotot is azonnal igazítják. Az ütemben történt
+ *   átmenetről (pl. sikertelen alkalmazás) az eseménykezelő értesíti a motort.
+ *
  * Mit NEM csinál:
- *   - Nem állít át semmit, és nem fogad parancsot (az a 3b lépés). Emiatt a `phase` itt csak `ok`, `watch` vagy
- *     `overload` lehet.
+ *   - Nem ír a motor beállításaiba: az elfogadott lépést a motor írja be (load_advisor_actions.hpp), és ő nyitja
+ *     újra a szóló számot. A figyelő csak az állapotgépet vezeti és visszaigazol.
  *   - NINCS MEGVALÓSÍTVA: az `outputNotOurs` és a `bridgeSilentIdle` kizárás forrása (Windows, 1w lépés); a
  *     forrásolvasó adja, Linuxon hamis marad.
  *   - NINCS MEGVALÓSÍTVA: macOS-en az alvás alatt álló óra kezelése (1m lépés); Linuxon az ütem ideje a
  *     CLOCK_BOOTTIME, ami alvás alatt is jár, így az ébredés ütemkihagyásnak látszik.
  *
  * Szálhasználat:
- *   - tickOnce(): egyetlen szál hívja (a saját figyelő szál, vagy szál nélkül a teszt). A forrásolvasó is ezen fut.
- *   - json(), reportJson(), published(), ticks(): bármely szálról; csak a közzétett eredményt olvassák.
+ *   - tickOnce(): egyetlen szál hívja (a saját figyelő szál, vagy szál nélkül a teszt). A forrásolvasó és az
+ *     eseménykezelő is ezen fut; az eseménykezelő a figyelő zárjai nélkül.
+ *   - json(), reportJson(), published(), ticks() és a parancsok: bármely szálról (a hangszálról nem).
  *   - start() / stop(): a motor fő szála. A stop() megvárja a futó ütem végét: a visszatérése után a forrásolvasó
  *     többé nem fut, a forrásai lebonthatók. Valós idejű (hang)szálról semmi nem hívható.
  */
@@ -263,7 +268,7 @@ public:
 
     explicit Watcher(Reader reader, double thresholdPct = 30.0, const Tuning& tuning = Tuning{},
                      CpuSampler cpuSampler = nullptr)
-        : reader_(std::move(reader)), cpuSampler_(std::move(cpuSampler)), thresholdPct_(thresholdPct), policy_(tuning) {}
+        : policy_(tuning), reader_(std::move(reader)), cpuSampler_(std::move(cpuSampler)), thresholdPct_(thresholdPct) {}
 
     ~Watcher() { stop(); }
 
@@ -360,23 +365,25 @@ public:
         }
         in.ratios.helper = helper;
 
-        // 3. Döntés.
-        const Decision& d = policy_.tick(in, s.facts);
-
         // A folyamat CPU-százaléka: csak tájékoztató, a `warn` már nem függ tőle.
         if (cpu > thresholdPct_) sustainedSec_ += static_cast<double>(dtMs) / 1000.0;
         else sustainedSec_ = 0.0;
 
-        // 4. Közzététel (rövid zár alatt; a figyelő a saját zárja alatt nem hív ki a motorba).
+        // 3. Döntés és 4. közzététel. A kettő egy zár alatt (policyMu_ -> pubMu_), hogy egy közben érkező parancs
+        //    (requestApply, notifyUndo …) közzétett állapotát ez az ütem ne írhassa felül egy régebbi eredménnyel.
+        //    A figyelő a saját zárjai alatt nem hív ki a motorba: az eseménykezelő a zárak elengedése után fut.
         Published p;
         p.tick = ++tick_;
         p.cpuPct = cpu;
         p.sustainedSec = sustainedSec_;
         p.settling = settling;
-        p.decision = d;
         p.ratios = in.ratios;
         p.symptoms = s.symptoms;
+        Option pendingOpt;
         {
+            std::lock_guard<std::mutex> plk(policyMu_);
+            p.decision = policy_.tick(in, s.facts);
+            pendingOpt = policy_.pendingOption();
             std::lock_guard<std::mutex> lk(pubMu_);
             pub_ = p;
         }
@@ -386,7 +393,81 @@ public:
         prevDsp_ = s.dspCpu;
         prevKey_ = s.settleKey;
         prevPlaying_ = s.ctx.playerPlaying;
+
+        if (p.decision.event != Event::None && onEvent_) onEvent_(p.decision.event, pendingOpt);
     }
+
+    // ---------------------------------------------------------------------------------------------
+    // Parancsok (3b): bármely szálról hívhatók, kivéve a valós idejű hangszálat. Mindegyik rövid zár alatt lép az
+    // állapotgépen, és a közzétett állapotot is azonnal igazítja (a következő json() már az új állapotot adja).
+    // Az idő (nowMs) a figyelő órája: a motor watchClockMs()-t ad, a teszt a saját óráját.
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * Eseménykezelő: a tickOnce() hívja az ütem végén, a figyelő szálán, a figyelő zárjai NÉLKÜL, ha az ütemben
+     * átmenet történt (Event). A második paraméter az alkalmazás alatt álló (vagy legutóbb alkalmazott) lépés. A
+     * motor ebből írja vissza a pillanatképet sikertelen alkalmazásnál. A start() előtt állítandó.
+     */
+    using EventHandler = std::function<void(Event, const Option&)>;
+    void setEventHandler(EventHandler h) { onEvent_ = std::move(h); }
+
+    /**
+     * A `load_advisor_apply` kérés elbírálása (OverloadPolicy::requestApply). Accepted esetén az `accepted` a
+     * listáról elfogadott lépés (a `from`, a hatáscímkék és az érintett utak is kitöltve).
+     */
+    ApplyResult requestApply(StepId id, int64_t to, uint64_t nowMs, Option* accepted = nullptr) {
+        std::lock_guard<std::mutex> plk(policyMu_);
+        const ApplyResult r = policy_.requestApply(id, to, nowMs);
+        if (r == ApplyResult::Accepted && accepted != nullptr) {
+            if (id == StepId::Preload) {
+                Option o;
+                o.id = StepId::Preload;
+                *accepted = o;
+            } else {
+                *accepted = policy_.pendingOption();
+            }
+        }
+        republishLocked();
+        return r;
+    }
+
+    /** Az alkalmazás határideje (ms, valós idő): eddig vár a figyelő a futó adatfolyam visszajelzésére. */
+    uint64_t applyTimeoutMs() const noexcept { return policy_.tuning().applyTimeoutMs; }
+
+    /** A motor nem tudta beírni az elfogadott lépést: az állapot visszaáll (a javaslat újra látszik). */
+    void abortApply(uint64_t nowMs) {
+        std::lock_guard<std::mutex> plk(policyMu_);
+        policy_.abortApply(nowMs);
+        republishLocked();
+    }
+
+    /** Visszavonás történt (`load_advisor_undo`): az állapot `snoozed`. */
+    void notifyUndo(uint64_t nowMs) {
+        std::lock_guard<std::mutex> plk(policyMu_);
+        policy_.notifyUndo(nowMs);
+        republishLocked();
+    }
+
+    /** `load_advisor_snooze`: `resolved` állapotban bezárás (-> `ok`), különben „Most nem”. Alkalmazás közben hamis. */
+    bool snoozeOrDismiss(uint64_t nowMs) {
+        std::lock_guard<std::mutex> plk(policyMu_);
+        const bool ok = policy_.snoozeOrDismiss(nowMs);
+        republishLocked();
+        return ok;
+    }
+
+    /** Kívülről változott egy terhelést érintő beállítás (OverloadPolicy::notifyLoadSettingsChanged). */
+    void notifyLoadSettingsChanged() {
+        std::lock_guard<std::mutex> plk(policyMu_);
+        policy_.notifyLoadSettingsChanged();
+        republishLocked();
+    }
+
+    /**
+     * A `v: 2` képességjelző kiírása (terv 5.1): azt ígéri, hogy a motor az új mezőket ÉS mind a négy új üzenetet
+     * ismeri. A motor akkor kapcsolja be, amikor az üzenetek kezelői be vannak kötve. Alapból ki.
+     */
+    void setAnnounceV2(bool on) noexcept { announceV2_.store(on, std::memory_order_relaxed); }
 
     /** A lefutott ütemek száma (bármely szálról). */
     uint64_t ticks() const noexcept { return ticks_.load(std::memory_order_acquire); }
@@ -402,14 +483,20 @@ public:
      *
      * Az első 12 mező neve, típusa, sorrendje és formátuma a régi load::Tracker::json() kimenetével egyezik (a régi
      * felület, a gui5 és a telefonos app ezt olvassa); az új mezők a `coreApplied` után jönnek:
-     *   - `phase`: mindig (`ok` / `watch` / `overload`);
-     *   - `where`: ha a phase `watch` vagy `overload`, és van megállapított hely;
+     *   - `v`: 2, ha a képességjelző be van kapcsolva (setAnnounceV2);
+     *   - `phase`: mindig (`ok` / `watch` / `overload` / `applying` / `observe` / `resolved` / `snoozed`);
+     *   - `where`: ha a phase `watch`, `overload`, `applying` vagy `observe`, és van megállapított hely;
      *   - `badSec30`: ha a phase nem `ok`;
      *   - `reserve` { decoder?, bridge?, dsp? } (0–1): csak azokkal az almezőkkel, amelyek szála dolgozott;
-     *   - `sustained`: csak ha igaz; `helperFallback`: csak ha igaz.
+     *   - `sustained`: csak ha igaz; `helperFallback`: csak ha igaz;
+     *   - `options` [{id, from?, to?}]: `overload` mellett mindig (üres lista: nincs alkalmazható könnyítés);
+     *     `watch` mellett csak a `preload` lépéssel (tartós `io` akadozás, helyi fájl; 9.8 K3);
+     *   - `applied`, `appliedAt`: a hívótól kapott kész töredék (ActionLog::json()); üres, ha nincs könnyítés;
+     *   - `observeSec`: csak `observe` mellett, a hátralévő beállás + figyelés.
+     * A telefonos app foglalt nevei (`active`, `why`, `stepText`) soha nem mennek ki (terv 5.4).
      * A régi `recentUnderruns`, `warn` és `step` az új szabály szerint számol (overload_policy.hpp, LegacyFields).
      */
-    std::string json(const LegacyLive& live) const {
+    std::string json(const LegacyLive& live, const std::string& appliedJson = std::string()) const {
         const Published p = published();
         const Decision& d = p.decision;
         std::string out;
@@ -423,12 +510,12 @@ public:
                         legacyStepName(d.legacy.step), logicalCores(), live.threadsInUse,
                         live.dspBypassed ? "true" : "false", affinitySupported() ? "true" : "false", live.coreApplied);
 
-        // A 3a-ban nincs átállítás, így más állapot nem fordulhat elő; ha mégis, a kliens `ok`-t lát.
-        const bool watch = d.phase == Phase::Watch;
+        if (announceV2_.load(std::memory_order_relaxed)) out += ",\"v\":2";
         const bool overload = d.phase == Phase::Overload;
-        detail::appendf(out, ",\"phase\":\"%s\"", overload ? "overload" : watch ? "watch" : "ok");
-        if ((watch || overload) && d.where != Where::None) detail::appendf(out, ",\"where\":\"%s\"", whereName(d.where));
-        if (watch || overload) detail::appendf(out, ",\"badSec30\":%u", static_cast<unsigned>(d.badSec30));
+        const bool placed = d.phase == Phase::Watch || overload || d.phase == Phase::Applying || d.phase == Phase::Observe;
+        detail::appendf(out, ",\"phase\":\"%s\"", phaseName(d.phase));
+        if (placed && d.where != Where::None) detail::appendf(out, ",\"where\":\"%s\"", whereName(d.where));
+        if (d.phase != Phase::Ok) detail::appendf(out, ",\"badSec30\":%u", static_cast<unsigned>(d.badSec30));
         if (d.reserveDecoder.valid || d.reserveBridge.valid || d.reserveDsp.valid) {
             out += ",\"reserve\":{";
             bool sep = false;
@@ -444,6 +531,17 @@ public:
         }
         if (d.sustained) out += ",\"sustained\":true";
         if (d.helperFallbackActive) out += ",\"helperFallback\":true";
+        if (overload || (d.phase == Phase::Watch && !d.options.empty())) {
+            out += ",\"options\":[";
+            for (size_t i = 0; i < d.options.size(); ++i) {
+                const Option& o = d.options[i];
+                if (i) out += ',';
+                out += stepJson(o.id, o.hasValue, o.from, o.to);
+            }
+            out += "]";
+        }
+        out += appliedJson;
+        if (d.phase == Phase::Observe) detail::appendf(out, ",\"observeSec\":%u", static_cast<unsigned>(d.observeSecLeft));
         out += "}";
         return out;
     }
@@ -485,6 +583,12 @@ public:
     }
 
 private:
+    /** A parancs utáni állapot közzététele; policyMu_ alatt hívandó (zársorrend: policyMu_ -> pubMu_). */
+    void republishLocked() {
+        std::lock_guard<std::mutex> lk(pubMu_);
+        pub_.decision = policy_.last();
+    }
+
     void run() {
 #if defined(__linux__)
         pthread_setname_np(pthread_self(), "aq-loadwatch");
@@ -504,11 +608,16 @@ private:
         }
     }
 
+    // --- az állapotgép: a tickOnce() szála és a parancsok hívói érik el, policyMu_ alatt ---
+    std::mutex policyMu_;
+    OverloadPolicy policy_;
+    EventHandler onEvent_;              // a start() előtt állítandó; a tickOnce() szála hívja
+    std::atomic<bool> announceV2_{false};
+
     // --- csak a tickOnce() szála írja és olvassa ---
     Reader reader_;
     CpuSampler cpuSampler_;
     double thresholdPct_;
-    OverloadPolicy policy_;
     ProcessLoadMeter meter_;
     bool primed_ = false;
     RtLoadRawSnapshot prevRaw_;

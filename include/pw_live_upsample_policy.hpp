@@ -19,13 +19,19 @@
 #include <string>
 
 #include "pw_reconnect_policy.hpp"
+#include "rt_load_stats.hpp"
 
 namespace ee_analyzer::pw_live_ups {
 
 inline constexpr int kGuardCheckIntervalMs = 200;
 inline constexpr int kSettleGraceMs = 1500;       // indulás utáni türelmi ablak a driver-órajel beállásáig
 inline constexpr int kMismatchConfirmMs = 350;    // stream formátum-eltérés megerősítése (callback-sorrend ellen)
-inline constexpr int kBridgeStarvationWindowMs = 1500; // tartós híd-alul-/túlcsordulás megerősítési ablaka
+// Végső védőháló (túlterhelés-terv 4.5): a híd csak SÚLYOS, tartós akadozásnál lép vissza magától. Egy mérőszelet
+// (kSafetySliceMs) súlyos, ha a hangnak legalább a fele hiányzott belőle, miközben volt bemenet; a visszalépéshez
+// kSafetyHoldMs ideig egymást követő súlyos szeletek kellenek. Közepes túlterhelésre a tanácsadó javaslata jön.
+inline constexpr int kSafetySliceMs = 1000;
+inline constexpr int kSafetyHoldMs = 5000;
+inline constexpr double kSafetyMissingRatio = 0.5;
 // Bemeneti szünet (#118): ennyi ideig nem érkezett bemenet a capture streamen (pl. a forrás szünetel, „corked”).
 // Hosszabb a leghosszabb szokásos capture-kvantumnál (8192 keret 48 kHz-en = 171 ms), így futó forrásnál nem jelez.
 inline constexpr int kInputGapMs = 300;
@@ -121,8 +127,22 @@ enum class GuardVerdict {
     FallbackPlaybackMismatch,  // a playback stream formátum-rátája eltér a híd dstRate-jétől
     FallbackDacRateMismatch,   // a fizikai DAC / driver tényleges órajele nem váltott dstRate-re (pl. 48 kHz-es kártya)
     FallbackMissingDummyDriver,// nincs Dummy-Driver a PipeWire-ben (nem váltható le külön órajel-szigetre a capture)
-    FallbackBridgeStarvation   // a felmintavételező híd tartósan alul- vagy túlcsordul (pl. inkompatibilis órajel / túlterhelés)
+    FallbackBridgeStarvation   // végső védőháló: a híd súlyosan és tartósan akadozik (a hang legalább fele hiányzik 5 s-ig)
 };
+
+/**
+ * Súlyos-e egy mérőszelet (védőháló, terv 4.5): volt bemenet, és a hang legalább kSafetyMissingRatio része hiányzott.
+ * A feltétel a T2 tüneté (rt_load_stats.hpp): csak a feldolgozás miatt hiányzó kimeneti keret (lagUnderrunFrames:
+ * alulcsordulás, miközben a bemeneten várt keret) és a feldolgozás miatt eldobott bemeneti keret (inputOverrunFrames)
+ * számít, a forrás szünete miatt kiürülő híd nem. A kettő ugyanannak a kiesésnek a két oldala (teljes éhezésnél
+ * mindkettő 100 %), ezért a nagyobbik számít, nem az összegük.
+ */
+inline bool safetySliceSevere(int64_t sliceMs, const load::SymptomDelta& d, uint32_t bridgeSrc, uint32_t bridgeDst) {
+    if (sliceMs <= 0 || d.inFrames == 0) return false;
+    const double lagMs = load::framesToMs(d.lagUnderrunFrames, bridgeDst);
+    const double dropMs = load::framesToMs(d.inputOverrunFrames, bridgeSrc);
+    return std::max(lagMs, dropMs) >= kSafetyMissingRatio * static_cast<double>(sliceMs);
+}
 
 /** A felület (gui_integrated_system.html) és a diagnosztika által értelmezett nyelvfüggetlen ok-kód. */
 inline const char* verdictReasonCode(GuardVerdict v) {
@@ -151,7 +171,7 @@ inline const char* verdictDetailHu(GuardVerdict v) {
         case GuardVerdict::FallbackMissingDummyDriver:
             return "nincs Dummy-Driver a PipeWire-ben";
         case GuardVerdict::FallbackBridgeStarvation:
-            return "a felmintavételező híd tartósan alul- vagy túlcsordult";
+            return "végső védőháló: a felmintavételező híd súlyosan és tartósan akadozott";
         default:
             return "";
     }
@@ -168,9 +188,7 @@ public:
         bridgeDst_ = bridgeDst;
         startedMs_ = nowMs;
         mismatchSinceMs_ = 0;
-        xrunStreakStartMs_ = 0;
-        xrunStreakBase_ = 0;
-        lastXrunFrames_ = 0;
+        resetSafetyWindow();
         lastVerdict_ = GuardVerdict::Ok;
     }
 
@@ -180,9 +198,7 @@ public:
         bridgeDst_ = 0;
         startedMs_ = 0;
         mismatchSinceMs_ = 0;
-        xrunStreakStartMs_ = 0;
-        xrunStreakBase_ = 0;
-        lastXrunFrames_ = 0;
+        resetSafetyWindow();
     }
 
     void blockKey(const FallbackKey& key, const std::string& reason, GuardVerdict verdict) {
@@ -222,7 +238,24 @@ public:
      * Visszaadja, hogy feloldott-e tiltást.
      */
     bool onSourceSessionEnded() {
-        if (!hasBlocked_ || blockedVerdict_ != GuardVerdict::FallbackBridgeStarvation) return false;
+        if (!safetyOff()) return false;
+        clearBlocked();
+        return true;
+    }
+
+    /**
+     * A védőháló kapcsolta-e ki a felmintavételezést (és a tiltás még él): a felület ebből tudja, hogy a valódi ok
+     * az akadozás (`liveUpsample.safetyOff`), nem a mintavétel eltérése; a régi `reason` mező értéke marad (M5).
+     */
+    bool safetyOff() const { return hasBlocked_ && blockedVerdict_ == GuardVerdict::FallbackBridgeStarvation; }
+
+    /**
+     * „Újrapróbálás” (live_upsample_retry): a védőháló tiltásának feloldása a futó forrásmunkameneten belül. Csak a
+     * védőháló tiltását oldja fel: a ráta-eltérés és a DAC-korlát miatti tiltás marad (az az eszköz tulajdonsága, az
+     * újrapróbálás csak ping-pongot okozna). Visszaadja, hogy feloldott-e tiltást.
+     */
+    bool retryAfterSafetyOff() {
+        if (!safetyOff()) return false;
         clearBlocked();
         return true;
     }
@@ -254,7 +287,8 @@ public:
      * - driverClockRate: a playback stream pw_stream_get_time_n valódi driver-órajele (0: még nem érkezett)
      * - playbackStreaming: PW_STREAM_STATE_STREAMING állapotban van-e a playback stream
      * - captureDriverClockRate: a capture stream (Dummy-Driver) pw_stream_get_time_n órajele (0: még nem érkezett)
-     * - bridgeXrunFrames: a híd kumulált underrun + overrun keretszáma (tartós akadozás felismeréséhez)
+     * - bridgeLoss: a híd halmozott tünetszámlálói (LiveUpsampleBridge::loadCountersSnapshot()); a védőháló ezekből
+     *   számolja a hiányzó hang arányát (safetySliceSevere)
      * - inputIdle: bemeneti szünet (inputIdle()); ilyenkor a kiürülő híd nem túlterhelés, a sorozat nem számít (#118)
      */
     GuardVerdict evaluate(int64_t nowMs,
@@ -264,7 +298,7 @@ public:
                           bool playbackStreaming,
                           bool hasDummyDriver = true,
                           uint32_t captureDriverClockRate = 0,
-                          uint64_t bridgeXrunFrames = 0,
+                          const load::BridgeCountersSnapshot& bridgeLoss = {},
                           bool inputIdle = false) {
         if (!active_) return GuardVerdict::Ok;
         if (!hasDummyDriver) return GuardVerdict::FallbackMissingDummyDriver;
@@ -275,29 +309,28 @@ public:
 
         if (streamRatesOk && dacClockOk) {
             mismatchSinceMs_ = 0;
-            // Beállás után a híd tartós alul-/túlcsordulását is figyeljük (egyszeri kis hiba nem vált vissza).
-            // Bemeneti szünetben (a forrás szünetel) a kiürülő híd nem akadás: a sorozat ilyenkor alaphelyzetbe áll.
+            // Beállás után a végső védőháló figyel (terv 4.5): a mérés kSafetySliceMs hosszú szeletekben megy, és csak
+            // kSafetyHoldMs ideig egymást követő SÚLYOS szeletek után lépünk vissza. Egy nem súlyos szelet a sorozatot
+            // nullázza, így az egyszeri vagy közepes akadozás nem kapcsol ki (arra a tanácsadó javaslata jön).
+            // Bemeneti szünetben (a forrás szünetel) a kiürülő híd nem akadás: a mérés ilyenkor alaphelyzetbe áll.
             if (playbackStreaming && !inputIdle && nowMs - startedMs_ >= kSettleGraceMs) {
-                if (bridgeXrunFrames > lastXrunFrames_) {
-                    if (xrunStreakStartMs_ == 0) {
-                        xrunStreakStartMs_ = nowMs;
-                        xrunStreakBase_ = lastXrunFrames_;
-                    }
-                    lastXrunFrames_ = bridgeXrunFrames;
-                    const uint64_t delta = bridgeXrunFrames - xrunStreakBase_;
-                    const uint64_t threshold = std::max<uint64_t>(bridgeDst_ / 4, 8192u);
-                    if (nowMs - xrunStreakStartMs_ >= kBridgeStarvationWindowMs && delta >= threshold) {
-                        return GuardVerdict::FallbackBridgeStarvation;
-                    }
-                } else {
-                    xrunStreakStartMs_ = 0;
-                    xrunStreakBase_ = bridgeXrunFrames;
-                    lastXrunFrames_ = bridgeXrunFrames;
+                if (!sliceOpen_) {
+                    sliceOpen_ = true;
+                    sliceStartMs_ = nowMs;
+                    sliceBase_ = bridgeLoss;
+                } else if (nowMs - sliceStartMs_ >= kSafetySliceMs) {
+                    const int64_t sliceMs = nowMs - sliceStartMs_;
+                    load::SymptomDelta d;
+                    d.lagUnderrunFrames = load::counterDelta(sliceBase_.lagUnderrunFrames, bridgeLoss.lagUnderrunFrames);
+                    d.inputOverrunFrames = load::counterDelta(sliceBase_.inputOverrunFrames, bridgeLoss.inputOverrunFrames);
+                    d.inFrames = load::counterDelta(sliceBase_.inFrames, bridgeLoss.inFrames);
+                    severeMs_ = safetySliceSevere(sliceMs, d, bridgeSrc_, bridgeDst_) ? severeMs_ + sliceMs : 0;
+                    sliceStartMs_ = nowMs;
+                    sliceBase_ = bridgeLoss;
+                    if (severeMs_ >= kSafetyHoldMs) return GuardVerdict::FallbackBridgeStarvation;
                 }
             } else {
-                xrunStreakStartMs_ = 0;
-                xrunStreakBase_ = bridgeXrunFrames;
-                lastXrunFrames_ = bridgeXrunFrames;
+                resetSafetyWindow();
             }
             return GuardVerdict::Ok;
         }
@@ -326,14 +359,22 @@ public:
     }
 
 private:
+    void resetSafetyWindow() {
+        sliceOpen_ = false;
+        sliceStartMs_ = 0;
+        sliceBase_ = load::BridgeCountersSnapshot{};
+        severeMs_ = 0;
+    }
+
     bool active_ = false;
     uint32_t bridgeSrc_ = 0;
     uint32_t bridgeDst_ = 0;
     int64_t startedMs_ = 0;
     int64_t mismatchSinceMs_ = 0;
-    int64_t xrunStreakStartMs_ = 0;
-    uint64_t xrunStreakBase_ = 0;
-    uint64_t lastXrunFrames_ = 0;
+    bool sliceOpen_ = false;                    // védőháló: fut-e mérőszelet
+    int64_t sliceStartMs_ = 0;                  // a futó szelet kezdete
+    load::BridgeCountersSnapshot sliceBase_{};  // a híd számlálói a szelet kezdetén
+    int64_t severeMs_ = 0;                      // az egymást követő súlyos szeletek összhossza
     bool hasBlocked_ = false;
     FallbackKey blockedKey_{};
     GuardVerdict blockedVerdict_ = GuardVerdict::Ok;   // a tiltás oka (a lastVerdict_ új munkamenetnél Ok-ra áll)

@@ -200,23 +200,48 @@ bool parseAdvisor(const std::string& fragment, json::Value& advisor) {
     return true;
 }
 
-/** A 3a-ban tilos kulcsok: a 3b mezői és a telefonos app foglalt nevei. */
+/**
+ * Soha ki nem mehető kulcsok: a telefonos app foglalt nevei (terv 5.4) és a belső jelző. A `v` képességjelző csak
+ * bekapcsolva (setAnnounceV2) mehet ki; az `applied` / `appliedAt` csak akkor, ha a hívó átadja a töredéket. A
+ * tesztek, amelyek ezt a segédet hívják, egyiket sem kapcsolják be.
+ */
 void checkNoForbidden(const std::string& j, const char* label) {
-    static const char* const kForbidden[] = { "\"v\"", "\"options\"", "\"applied\"", "\"appliedAt\"", "\"observeSec\"",
-                                              "\"active\"", "\"why\"", "\"stepText\"", "\"preloadHint\"" };
+    static const char* const kForbidden[] = { "\"v\"", "\"applied\"", "\"appliedAt\"", "\"active\"", "\"why\"",
+                                              "\"stepText\"", "\"preloadHint\"", "\"la_action\"" };
     bool clean = true;
     for (const char* k : kForbidden) clean = clean && !has(j, k);
     check(clean, label);
 }
 
-/** Csak az ismert kulcsok szerepelnek-e (a 12 régi és a 6 új), a `reserve` alatt pedig csak a három hely. */
+/**
+ * Csak az ismert kulcsok szerepelnek-e (a 12 régi és az újak), a `reserve` alatt csak a három hely, az `options`
+ * és az `applied` elemeiben csak `id`, `from`, `to`. Az `options` csak `overload` és `watch` mellett, az
+ * `observeSec` csak `observe` mellett szerepelhet.
+ */
 void checkOnlyKnownKeys(const json::Value& la, const char* label) {
     static const std::set<std::string> kKeys{ "cpu", "sustainedSec", "threshold", "underruns", "recentUnderruns", "warn",
                                               "step", "cores", "threads", "dspBypassed", "affinity", "coreApplied",
-                                              "phase", "where", "badSec30", "reserve", "sustained", "helperFallback" };
+                                              "v", "phase", "where", "badSec30", "reserve", "sustained", "helperFallback",
+                                              "options", "applied", "appliedAt", "observeSec" };
     static const std::set<std::string> kReserve{ "decoder", "bridge", "dsp" };
+    static const std::set<std::string> kStepKeys{ "id", "from", "to" };
+    static const std::set<std::string> kStepIds{ "two_threads", "engine", "max_rate", "live_off", "tier", "upsample_off",
+                                                 "preload" };
     bool ok = true;
     for (const auto& kv : la.obj) ok = ok && kKeys.count(kv.first) == 1;
+    const std::string phase = la.get("phase") ? la.get("phase")->str : std::string();
+    for (const char* listName : { "options", "applied" }) {
+        const json::Value* list = la.get(listName);
+        if (!list) continue;
+        ok = ok && list->type == json::Value::Type::Array;
+        for (const json::Value& st : list->arr) {
+            ok = ok && st.type == json::Value::Type::Object && st.get("id") && kStepIds.count(st.get("id")->str) == 1;
+            for (const auto& kv : st.obj) ok = ok && kStepKeys.count(kv.first) == 1;
+            ok = ok && (st.get("from") != nullptr) == (st.get("to") != nullptr);
+        }
+    }
+    if (la.get("options")) ok = ok && (phase == "overload" || phase == "watch");
+    if (la.get("observeSec")) ok = ok && phase == "observe";
     if (const json::Value* r = la.get("reserve")) {
         ok = ok && r->type == json::Value::Type::Object && !r->obj.empty();
         for (const auto& kv : r->obj) {
@@ -914,6 +939,286 @@ void testReportJson() {
     check(has(j, "\"decoder\":0.30,\"decoder_sum\":0.50,"), "a hányad két tizedesre kerekítve megy ki");
 }
 
+/** A `loadAdvisor.options` azonosítói sorrendben, vesszővel (hiányzó lista: "-"). */
+std::string optionIds(const json::Value& la) {
+    const json::Value* list = la.get("options");
+    if (!list || list->type != json::Value::Type::Array) return "-";
+    std::string s;
+    for (const json::Value& st : list->arr) {
+        if (!s.empty()) s += ',';
+        s += st.get("id") ? st.get("id")->str : "?";
+    }
+    return s;
+}
+
+/** Tartós saját túlterhelés a dekódolón (a próbapadon): 8 rossz másodperc. */
+Published reachOverload(Rig& r) {
+    r.warm();
+    return r.run(badT1(), 8);
+}
+
+// 13. A 3b parancsai és új mezői: options, applying, observe, resolved, snoozed; események; v.
+void testCommands() {
+    std::printf("[13] Parancsok és új mezők (3b)\n");
+    struct Events {
+        std::vector<Event> ev;
+        std::vector<StepId> step;
+        int count(Event e) const { return static_cast<int>(std::count(ev.begin(), ev.end(), e)); }
+    };
+    {
+        Rig r;
+        Events got;
+        r.w.setEventHandler([&](Event e, const Option& o) {
+            got.ev.push_back(e);
+            got.step.push_back(o.id);
+        });
+        check(r.w.requestApply(StepId::TwoThreads, 0, r.now) == ApplyResult::NotOffered, "ok állapotban: not_offered");
+        const Published p = reachOverload(r);
+        check(p.decision.phase == Phase::Overload, "túlterhelés elérve");
+        json::Value la;
+        check(parseAdvisor(r.json(), la), "overload: érvényes JSON");
+        checkOnlyKnownKeys(la, "overload: csak ismert kulcsok");
+        checkNoForbidden(r.json(), "overload: nincs tiltott kulcs");
+        check(optionIds(la) == "two_threads,max_rate,upsample_off", "overload: a javaslatok a rangsor sorrendjében");
+        const json::Value& cap = la.get("options")->arr[1];
+        check(cap.get("from") && cap.get("from")->num == 176400.0 && cap.get("to") && cap.get("to")->num == 96000.0,
+              "max_rate: from a futó cél, to az új korlát (számok)");
+        check(!la.get("options")->arr[0].get("to"), "two_threads: érték nélkül");
+        check(got.ev.empty(), "eddig nincs esemény");
+
+        // Elutasított kérések nem váltanak állapotot.
+        check(r.w.requestApply(StepId::Engine, 1, r.now) == ApplyResult::NotOffered, "listán nem szereplő lépés: not_offered");
+        check(r.w.requestApply(StepId::MaxRate, 192000, r.now) == ApplyResult::NotOffered, "más `to` érték: not_offered");
+        check(r.w.requestApply(StepId::Preload, 0, r.now) == ApplyResult::NotOffered, "overload alatt előbetöltés: not_offered");
+        check(r.w.published().decision.phase == Phase::Overload, "elutasítás után marad overload");
+
+        // Elfogadás: a közzétett állapot azonnal applying (nem kell ütemre várni).
+        Option acc;
+        check(r.w.requestApply(StepId::MaxRate, 96000, r.now, &acc) == ApplyResult::Accepted, "a listán szereplő lépés elfogadva");
+        check(acc.id == StepId::MaxRate && acc.to == 96000 && acc.from == 176400 && (acc.paths & kPathPlayer) != 0,
+              "az elfogadott lépés a listáról jön (from, utak)");
+        check(parseAdvisor(r.json(), la) && la.get("phase")->str == "applying", "azonnal: phase = applying");
+        check(la.get("where") && la.get("where")->str == "decoder" && !la.get("options"), "applying: van hely, nincs javaslat");
+        checkOnlyKnownKeys(la, "applying: csak ismert kulcsok");
+        check(r.w.requestApply(StepId::TwoThreads, 0, r.now) == ApplyResult::Busy, "alkalmazás közben: busy");
+        check(!r.w.snoozeOrDismiss(r.now), "alkalmazás közben a snooze nem megy");
+
+        // A futó adatfolyam még a régi: marad applying. Utána az új célráta: observe + esemény.
+        r.step(badT1());
+        check(r.w.published().decision.phase == Phase::Applying && got.ev.empty(), "visszajelzés nélkül marad applying");
+        r.s.facts.player.targetRate = 88200;
+        const Published po = r.step(Step{});
+        check(po.decision.phase == Phase::Observe, "a futó adatfolyam visszajelzése után observe");
+        check(got.count(Event::ApplyConfirmed) == 1 && got.step.back() == StepId::MaxRate, "ApplyConfirmed esemény a lépéssel");
+        check(parseAdvisor(r.json(), la) && la.get("phase")->str == "observe" && la.get("observeSec") &&
+                  la.get("observeSec")->num == 35.0,
+              "observe: observeSec = 35 (5 s beállás + 30 s figyelés)");
+        checkOnlyKnownKeys(la, "observe: csak ismert kulcsok");
+
+        // 35 tiszta, hangot adó másodperc: resolved + esemény.
+        const Published pr = r.run(Step{}, 35);
+        check(pr.decision.phase == Phase::Resolved && got.count(Event::Resolved) == 1, "resolved és Resolved esemény");
+        check(parseAdvisor(r.json(), la) && la.get("phase")->str == "resolved" && !la.get("observeSec") && !la.get("where"),
+              "resolved: nincs observeSec és where");
+        // K1: a snooze üzenet itt bezárás.
+        check(r.w.snoozeOrDismiss(r.now), "resolved: a snooze üzenet elfogadva");
+        check(parseAdvisor(r.json(), la) && la.get("phase")->str == "ok", "bezárás után azonnal: phase = ok");
+    }
+    {
+        // Határidő: visszajelzés nélkül ApplyFailed esemény, az állapot visszaáll.
+        Rig r;
+        Events got;
+        r.w.setEventHandler([&](Event e, const Option& o) {
+            got.ev.push_back(e);
+            got.step.push_back(o.id);
+        });
+        reachOverload(r);
+        check(r.w.requestApply(StepId::TwoThreads, 0, r.now) == ApplyResult::Accepted, "a két szál elfogadva");
+        r.run(Step{}, 9);
+        check(r.w.published().decision.phase == Phase::Applying && got.ev.empty(), "9 s után még applying");
+        const Published p = r.step(Step{});
+        check(p.decision.phase == Phase::Overload && got.count(Event::ApplyFailed) == 1 && got.step.back() == StepId::TwoThreads,
+              "10 s visszajelzés nélkül: ApplyFailed esemény a lépéssel, overload");
+        json::Value la;
+        check(parseAdvisor(r.json(), la) && optionIds(la).find("two_threads") == 0, "a javaslat újra látszik");
+        check(r.w.applyTimeoutMs() == 10'000, "a határidő 10 s");
+    }
+    {
+        // A motor nem tudta beírni: abortApply azonnal visszaállít. Visszavonás: snoozed. Külső váltás: ok.
+        Rig r;
+        reachOverload(r);
+        r.w.requestApply(StepId::TwoThreads, 0, r.now);
+        r.w.abortApply(r.now);
+        json::Value la;
+        check(parseAdvisor(r.json(), la) && la.get("phase")->str == "overload" && la.get("where") &&
+                  la.get("where")->str == "decoder",
+              "megszakítás után azonnal: overload, a hellyel");
+        r.w.notifyUndo(r.now);
+        check(parseAdvisor(r.json(), la) && la.get("phase")->str == "snoozed" && !la.get("options") && !la.get("where"),
+              "visszavonás után azonnal: snoozed, sáv nélkül");
+        r.run(badT1(), 20);
+        check(r.w.published().decision.phase == Phase::Snoozed, "visszavonás után az akadozás nem hoz új javaslatot");
+        check(parseAdvisor(r.json(), la) && la.get("warn") && !la.get("warn")->b, "snoozed: a régi sáv sem jelenik meg");
+        r.w.notifyLoadSettingsChanged();
+        check(parseAdvisor(r.json(), la) && la.get("phase")->str == "ok", "terhelést érintő külső váltás: azonnal ok");
+        r.run(badT1(), 12);
+        check(r.w.published().decision.phase == Phase::Overload, "utána a figyelés újra él");
+        check(r.w.snoozeOrDismiss(r.now), "overload: „Most nem” elfogadva");
+        check(parseAdvisor(r.json(), la) && la.get("phase")->str == "snoozed", "utána snoozed");
+    }
+    {
+        // K2: megállított lejátszónál a beírt beállítás a visszaigazolás; az applyBusy jelző kizárja az írás idejét.
+        Rig r;
+        Events got;
+        r.w.setEventHandler([&](Event e, const Option&) { got.ev.push_back(e); });
+        reachOverload(r);
+        r.w.requestApply(StepId::MaxRate, 96000, r.now);
+        Step idle;
+        idle.playing = false;
+        idle.decoder = -1;
+        idle.dsp0 = -1;
+        r.s.facts.player.active = false;
+        r.s.facts.maxRateSetting = 96000;
+        r.s.facts.applyBusy = true;
+        r.step(idle);
+        check(r.w.published().decision.phase == Phase::Applying, "amíg a motor ír, nincs visszaigazolás");
+        r.s.facts.applyBusy = false;
+        r.step(idle);
+        check(r.w.published().decision.phase == Phase::Observe && got.count(Event::ApplyConfirmed) == 1,
+              "zene nélkül a beírt beállítás visszaigazol");
+        r.run(idle, 60);
+        json::Value la;
+        check(parseAdvisor(r.json(), la) && la.get("phase")->str == "observe" && la.get("observeSec")->num == 35.0,
+              "hang nélkül a figyelés áll (observeSec nem csökken)");
+        check(got.count(Event::ApplyFailed) == 0, "nincs hibaesemény");
+    }
+    {
+        // K3: tartós io akadozás helyi fájlnál: watch + options [preload]; elfogadás után nincs applying.
+        Facts f = baseFacts();
+        f.localFile = true;
+        Rig r(f);
+        r.warm();
+        r.run(badT1(100), 12);
+        json::Value la;
+        check(parseAdvisor(r.json(), la) && la.get("phase")->str == "watch" && la.get("where")->str == "io",
+              "io hely, tartósan: watch");
+        check(optionIds(la) == "preload" && la.get("options")->arr[0].obj.size() == 1, "options = [{\"id\":\"preload\"}]");
+        check(has(r.json(), "\"options\":[{\"id\":\"preload\"}]"), "a kimenet szó szerint a terv szerinti");
+        checkOnlyKnownKeys(la, "io + preload: csak ismert kulcsok");
+        checkNoForbidden(r.json(), "io + preload: nincs tiltott kulcs (preloadHint sem)");
+        check(la.get("warn") && !la.get("warn")->b, "a régi sáv nem jelenik meg");
+        Option acc;
+        check(r.w.requestApply(StepId::Preload, 0, r.now, &acc) == ApplyResult::Accepted && acc.id == StepId::Preload,
+              "az előbetöltés elfogadva");
+        check(parseAdvisor(r.json(), la) && la.get("phase")->str == "watch" && !la.get("options"),
+              "elfogadás után azonnal: marad watch, a lista eltűnt");
+        r.s.facts.preloadOn = true;
+        r.run(badT1(100), 3);
+        check(parseAdvisor(r.json(), la) && !la.get("options"), "bekapcsolt előbetöltésnél nincs javaslat");
+
+        Rig net; // hálózati forrás (a próbapad alapja): nincs javaslat
+        net.warm();
+        net.run(badT1(100), 12);
+        check(parseAdvisor(net.json(), la) && la.get("where")->str == "io" && !la.get("options"), "hálózati forrásnál nincs options");
+    }
+    {
+        // Üres lista overload mellett is kimegy („Nincs alkalmazható könnyítés”): a T4 helye helper, lépés nincs rá.
+        Facts f = baseFacts();
+        f.player.active = false;
+        f.upsampleOn = false;
+        f.tier = Tier::Custom;
+        Rig r(f);
+        r.warm();
+        Step t;
+        t.t4 = 1;
+        const Published p = r.step(t);
+        json::Value la;
+        check(p.decision.phase == Phase::Overload && parseAdvisor(r.json(), la) && la.get("options") &&
+                  la.get("options")->type == json::Value::Type::Array && la.get("options")->arr.empty(),
+              "overload, alkalmazható lépés nélkül: options = []");
+        check(has(r.json(), "\"options\":[]"), "az üres lista szó szerint kimegy");
+    }
+    {
+        // Az `applied` töredék és a `v` képességjelző.
+        Rig r;
+        r.warm();
+        const std::string applied = ",\"applied\":[{\"id\":\"max_rate\",\"from\":176400,\"to\":96000},"
+                                    "{\"id\":\"tier\",\"from\":\"best\",\"to\":\"balanced\"}],\"appliedAt\":1765700000";
+        const std::string j = r.w.json(LegacyLive{}, applied);
+        json::Value la;
+        check(parseAdvisor(j, la), "applied töredékkel: érvényes JSON");
+        checkOnlyKnownKeys(la, "applied töredékkel: csak ismert kulcsok");
+        check(la.get("applied") && la.get("applied")->arr.size() == 2 && la.get("appliedAt") &&
+                  la.get("appliedAt")->num == 1765700000.0,
+              "az applied és az appliedAt a loadAdvisor objektumban van");
+        check(la.get("applied")->arr[1].get("to")->str == "balanced", "a fokozat neve szöveg");
+        check(!has(r.json(), "\"applied\"") && !has(r.json(), "\"v\""), "töredék és jelző nélkül egyik sem megy ki");
+
+        r.w.setAnnounceV2(true);
+        const std::string jv = r.json();
+        check(parseAdvisor(jv, la) && la.get("v") && la.get("v")->num == 2.0, "bekapcsolva: v = 2");
+        check(has(jv, "\"coreApplied\":-1,\"v\":2,\"phase\":\"ok\""), "a v a 12 régi mező után, az új mezők elején áll");
+        const std::string want = legacyPrefix(0.0, 0.0, 30.0, 0, 0, false, "none", 0, false, -1);
+        check(jv.compare(0, want.size(), want) == 0, "a 12 régi mező formátuma a v mellett is változatlan");
+        r.w.setAnnounceV2(false);
+        check(!has(r.json(), "\"v\""), "kikapcsolva nem megy ki");
+    }
+    {
+        // Valódi szál mellett: a parancsok más szálról hívhatók, az esemény a figyelő szálán, zár nélkül érkezik
+        // (a kezelőből a figyelő parancsa és json()-ja is hívható: ha zár alatt futna, itt megakadna).
+        std::mutex m;
+        std::condition_variable cv;
+        bool failed = false;
+        std::string jsonInHandler;
+        WatchSample sample;
+        sample.facts = baseFacts();
+        std::atomic<uint64_t> t1{0};
+        Tuning tun;
+        tun.applyTimeoutMs = 60;   // rövid határidő: a teszt állapotra vár, nem ütemhosszt mér
+        tun.settleSec = 0;
+        Watcher w(
+            [&] {
+                WatchSample s = sample;
+                // minden ütem rossz másodperc a dekódolón (900 ezrelék), halmozott számlálókkal
+                const uint64_t n = t1.fetch_add(1) + 1;
+                s.ctx.playerPlaying = true;
+                s.symptoms.playerUnderruns = 2 * n;
+                s.decoderCpu.primary.audioTimeNs = n * 1'000'000'000ULL;
+                s.decoderCpu.primary.cpuTimeNs = n * 900'000'000ULL;
+                return s;
+            },
+            30.0, tun, [] { return 0.0; });
+        Watcher* wp = &w;
+        w.setEventHandler([&, wp](Event e, const Option&) {
+            if (e != Event::ApplyFailed) return;
+            wp->notifyLoadSettingsChanged();              // parancs a kezelőből: nem akadhat meg
+            const std::string j = wp->json(LegacyLive{});
+            std::lock_guard<std::mutex> lk(m);
+            jsonInHandler = j;
+            failed = true;
+            cv.notify_all();
+        });
+        // Szál nélkül, saját órával eljutunk a túlterhelésig (a hányad a hangidőből jön, nem a faliórából) …
+        // (az óra a valódi óra múltjából indul, hogy a szál valós ideje utána következzen, ne előtte)
+        const uint64_t real = watchClockMs();
+        uint64_t now = real > 30'000 ? real - 30'000 : 0;
+        for (int i = 0; i < 12 && w.published().decision.phase != Phase::Overload; ++i) w.tickOnce(now += 1000);
+        check(w.published().decision.phase == Phase::Overload, "túlterhelés a szál indítása előtt");
+        check(w.requestApply(StepId::TwoThreads, 0, watchClockMs()) == ApplyResult::Accepted, "lépés elfogadva");
+        // … a határidőt már a valódi szál járatja le (valós óra).
+        w.setTickPeriodMs(20);
+        w.start();
+        bool ok = false;
+        {
+            std::unique_lock<std::mutex> lk(m);
+            ok = cv.wait_for(lk, std::chrono::seconds(20), [&] { return failed; });
+        }
+        w.stop();
+        check(ok, "az ApplyFailed esemény megérkezett a figyelő szálától");
+        check(has(jsonInHandler, "\"phase\":\"ok\""), "a kezelőből hívott parancs és json() lefutott (nincs zár alatt)");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -930,6 +1235,7 @@ int main() {
     testAdvisorOff();
     testThread();
     testReportJson();
+    testCommands();
     std::printf("\nEredmény: %d OK, %d HIBA\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

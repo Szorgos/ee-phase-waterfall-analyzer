@@ -46,6 +46,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 #include "rt_load_stats.hpp"
 
@@ -142,6 +143,24 @@ inline constexpr const char* legacyStepName(LegacyStep s) noexcept {
     case LegacyStep::UpsampleOff: return "upsample_off";
     default: return "none";
     }
+}
+
+/**
+ * Egy lépés JSON-ja az 5.1 szerint (`options` / `applied` eleme): {"id":…,"from"?,"to"?}. A `tier` értéke szöveg
+ * (`best` / `balanced` / `low`), a többié szám; az értéket nem hordozó lépésnél csak az `id` megy ki.
+ */
+inline std::string stepJson(StepId id, bool hasValue, int64_t from, int64_t to) {
+    std::string s = std::string("{\"id\":\"") + stepIdName(id) + "\"";
+    if (hasValue) {
+        if (id == StepId::Tier) {
+            s += std::string(",\"from\":\"") + tierName(static_cast<Tier>(from)) + "\",\"to\":\"" +
+                 tierName(static_cast<Tier>(to)) + "\"";
+        } else {
+            s += ",\"from\":" + std::to_string(from) + ",\"to\":" + std::to_string(to);
+        }
+    }
+    s += "}";
+    return s;
 }
 
 /** Saját feldolgozásra mutató hely-e (ilyenkor ajánlható könnyítés). */
@@ -266,6 +285,10 @@ struct Facts {
     int upsampleThreadsSetting = 0;  // upsampleThreads (0 automatikus, 1, 2) – a régi létra a beállítást nézi
     int precisionSetting = 28;       // upsamplePrecision – a régi létra a beállítást nézi
     uint32_t legacyCurrentTarget = 0; // a régi Tracker `currentTarget` értéke (Hz)
+    // A visszaigazoláshoz, ha az érintett úton épp semmi nem fut (9.8 K2): a BEÍRT beállítás.
+    int engineSetting = -1;          // upsampleEngine (0–2); -1: nem ismert (ilyenkor a beállítás nem igazol vissza)
+    uint32_t maxRateSetting = 0;     // upsampleMaxRate (Hz); 0: nincs korlát
+    bool applyBusy = false;          // a motor még dolgozik az átállításon (beállítás írása, a szám újranyitása): addig nincs visszaigazolás
 };
 
 // =================================================================================================
@@ -328,7 +351,7 @@ struct Decision {
     ReserveValue reserveDecoder;   // 5.1 `reserve.decoder`
     ReserveValue reserveBridge;    // 5.1 `reserve.bridge`
     ReserveValue reserveDsp;       // 5.1 `reserve.dsp`
-    OptionList options;            // csak phase == overload mellett töltött
+    OptionList options;            // phase == overload mellett töltött; `watch` mellett csak a `preload` lépés (preloadHint)
     uint32_t observeSecLeft = 0;   // csak phase == observe mellett: hátralévő beállás + figyelés
     Event event = Event::None;     // ebben az ütemben történt átmenet
     LegacyFields legacy;           // a régi mezők
@@ -554,31 +577,35 @@ inline OptionList buildOptions(uint8_t sites, const Facts& f) noexcept {
 
 /**
  * Hat-e már a lépés: a FUTÓ adatfolyam (lejátszó) vagy a híd az új beállítást jelzi-e (terv 4.2 / 3.).
- * Az értéket állító lépéseknél legalább egy érintett útnak futnia kell, és egyik futó érintett út sem
- * mutathatja a régi értéket. Az újranyitás pillanatában (amikor épp semmi nem fut) ezért még hamis.
+ * Az értéket állító lépéseknél egyik futó érintett út sem mutathatja a régi értéket.
+ *
+ * Ha az érintett utak egyikén sem fut átalakítás (megállított lejátszó, nincs forrás a hídon), a BEÍRT beállítás a
+ * visszaigazolás (9.8 K2): a könnyítés a következő indítástól hat, a figyelés pedig csak szóló hangnál lép. Az
+ * újranyitás pillanatát (amikor átmenetileg semmi nem fut) a hívó a Facts::applyBusy jelzővel zárja ki.
  */
 inline bool optionInEffect(const Option& o, const Facts& f) noexcept {
     const bool onPlayer = (o.paths & kPathPlayer) != 0 && f.player.active;
     const bool onLive = (o.paths & kPathLive) != 0 && f.live.active;
-    const auto all = [&](const auto& pred) {
-        if (!onPlayer && !onLive) return false;
+    const auto all = [&](const auto& pred, bool settingWritten) {
+        if (!onPlayer && !onLive) return settingWritten;
         return (!onPlayer || pred(f.player)) && (!onLive || pred(f.live));
     };
     switch (o.id) {
     case StepId::TwoThreads:
-        return all([](const PathFacts& p) { return p.threadsInUse == 2; });
+        return all([](const PathFacts& p) { return p.threadsInUse == 2; }, f.upsampleThreadsSetting == 2);
     case StepId::Engine:
-        return all([&](const PathFacts& p) { return p.engine == o.to; });
+        return all([&](const PathFacts& p) { return p.engine == o.to; }, static_cast<int64_t>(f.engineSetting) == o.to);
     case StepId::MaxRate:
-        return all([&](const PathFacts& p) { return static_cast<int64_t>(rateAs48Family(p.targetRate)) <= o.to; });
+        return all([&](const PathFacts& p) { return static_cast<int64_t>(rateAs48Family(p.targetRate)) <= o.to; },
+                   f.maxRateSetting != 0 && static_cast<int64_t>(rateAs48Family(f.maxRateSetting)) <= o.to);
     case StepId::LiveOff:
-        return !f.live.active;
+        return !f.live.active && !f.systemAudioOn;
     case StepId::Tier:
         return static_cast<int64_t>(f.tier) == o.to;
     case StepId::UpsampleOff:
-        return !f.player.active && !f.live.active;
+        return !f.player.active && !f.live.active && !f.upsampleOn;
     default:
-        return false; // preload: nem ezen az úton alkalmazódik
+        return false; // preload: nincs alkalmazási állapota (requestApply azonnal elfogadja)
     }
 }
 
@@ -650,7 +677,7 @@ public:
 
         // Alkalmazás: visszajelzés vagy határidő (valós idő; hang nélkül is lép).
         if (phase_ == Phase::Applying) {
-            if (optionInEffect(pending_, f)) {
+            if (!f.applyBusy && optionInEffect(pending_, f)) {
                 forgetMeasurements();       // a figyelés csak az új beállítás másodperceit lássa
                 graceLeft_ = t_.observeSettleSec;
                 observeLeft_ = t_.observeSec;
@@ -740,6 +767,13 @@ public:
             break;
         }
         d.preloadHint = phase_ == Phase::Watch && d.where == Where::Io && sustained && f.localFile && !f.preloadOn;
+        // 9.8 K3: tartós `io` akadozásnál (helyi fájl) a javaslatlista egyetlen eleme a „Fájl betöltése memóriába”.
+        // Az `io` hely soha nem lesz `overload`, ezért ez az egy lépés `watch` mellett megy ki.
+        if (d.preloadHint) {
+            Option o;
+            o.id = StepId::Preload;
+            d.options.push(o);
+        }
 
         const RatioValue rd = effectiveRatio(in.ratios.decoder, f.player.threadsShareCore);
         const RatioValue rb = effectiveRatio(in.ratios.bridge, f.live.threadsShareCore);
@@ -765,9 +799,20 @@ public:
      * A `load_advisor_apply` kérés elbírálása (terv 5.2): a lépés MOST is szerepel-e a javaslatok között ugyanezzel
      * a `to` értékkel. Accepted után az állapot `applying`, az ablak törlődik, és indul a 10 s-os határidő.
      * Az értéket nem hordozó lépéseknél (two_threads, live_off, upsample_off) a `to` nem számít.
+     *
+     * A `preload` lépés (9.8 K3) kivétel: `watch` + `io` mellett szerepel a listán, a következő számtól hat, és nincs
+     * `applying` / `observe` állapota. Accepted után az állapot nem változik, a lépés lekerül a listáról (a következő
+     * ütem a bekapcsolt betöltést már a Facts::preloadOn mezőből látja). A hívó a pendingOption() helyett az
+     * azonosítóból tudja, hogy nincs mit visszaigazolni.
      */
     ApplyResult requestApply(StepId id, int64_t to, uint64_t nowMs) noexcept {
         if (phase_ == Phase::Applying) return ApplyResult::Busy;
+        if (id == StepId::Preload) {
+            if (!last_.preloadHint || last_.options.find(StepId::Preload) == nullptr) return ApplyResult::NotOffered;
+            last_.preloadHint = false;
+            last_.options = OptionList{};
+            return ApplyResult::Accepted;
+        }
         if (phase_ != Phase::Overload) return ApplyResult::NotOffered;
         for (size_t i = 0; i < last_.options.size(); ++i) {
             const Option& o = last_.options[i];
@@ -808,6 +853,33 @@ public:
         if (phase_ != Phase::Resolved) return;
         phase_ = Phase::Ok;
         syncLast();
+    }
+
+    /**
+     * A `load_advisor_snooze` üzenet (9.8 K1): `resolved` állapotban a sáv bezárása (-> `ok`, 30 perces némítás
+     * nélkül), minden más állapotban „Most nem”. Alkalmazás közben nem fogadja el (hamis).
+     */
+    bool snoozeOrDismiss(uint64_t nowMs) noexcept {
+        if (phase_ == Phase::Resolved) {
+            dismiss();
+            return true;
+        }
+        return snooze(nowMs);
+    }
+
+    /**
+     * Az alkalmazás megszakítása a motor oldaláról (a beállítás írása nem sikerült): az állapot úgy áll vissza, mint
+     * a határidő lejártakor (a javaslat újra látszik), esemény nélkül. Csak `applying` állapotban hat.
+     */
+    void abortApply(uint64_t nowMs) noexcept {
+        if (phase_ != Phase::Applying) return;
+        win_ = savedWin_;
+        winCount_ = savedCount_;
+        phase_ = Phase::Overload;
+        overloadSinceMs_ = nowMs;
+        syncLast();
+        last_.where = stickyWhere_;
+        last_.sites = stickySites_;
     }
 
     /**

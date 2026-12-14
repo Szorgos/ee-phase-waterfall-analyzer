@@ -293,6 +293,25 @@ public:
         if (loop && liveUpsEvent_) pw_loop_signal_event(pw_main_loop_get_loop(loop), liveUpsEvent_);
     }
 
+    /**
+     * A végső védőháló kapcsolta-e ki a rendszerhang felmintavételezését (súlyos, tartós akadozás), és a tiltás még
+     * él (`liveUpsample.safetyOff`). Bármely szálról olvasható.
+     */
+    bool liveUpsampleSafetyOff() const { return liveUpsSafetyOff_.load(std::memory_order_acquire); }
+
+    /**
+     * „Újrapróbálás” (live_upsample_retry): a védőháló tiltásának feloldása a futó forrásmunkameneten belül (bármely
+     * szálról). A feloldás a fő hurok szálán történik; a híd a következő eseménynél újraindul. A ráta-eltérés és a
+     * DAC-korlát miatti tiltást nem oldja fel.
+     */
+    void retryLiveUpsampleAfterSafetyOff() {
+        {
+            std::lock_guard<std::mutex> lk(liveUpsMu_);
+            liveUpsRetryWanted_ = true;
+        }
+        if (loop && liveUpsEvent_) pw_loop_signal_event(pw_main_loop_get_loop(loop), liveUpsEvent_);
+    }
+
     /** A capture és playback streamek tényleges, PipeWire által kitárgyalt mintavételei (diagnosztika). */
     uint32_t captureRate() const { return captureRate_.load(std::memory_order_relaxed); }
     uint32_t playbackRate() const { return playbackRate_.load(std::memory_order_relaxed); }
@@ -824,6 +843,8 @@ private:
     std::mutex liveUpsMu_;
     LiveUpsRequest liveUpsWanted_;                    // liveUpsMu_ alatt
     bool liveUpsGuardResetWanted_ = false;            // liveUpsMu_ alatt
+    bool liveUpsRetryWanted_ = false;                 // liveUpsMu_ alatt (live_upsample_retry)
+    std::atomic<bool> liveUpsSafetyOff_{false};       // írja: fő hurok szála (az őrző állapotából); olvassa: bármely szál
     LiveUpsRequest liveUpsApplied_;                   // csak a fő hurok szála
     std::string liveUpsAppliedTarget_;                // a szétválasztott playback stream aktuális fizikai célja (fő hurok)
     uint32_t appliedCaptureForceRate_ = 0;            // a capture streamen beállított node.force-rate (csak a fő hurok szála)
@@ -1302,8 +1323,14 @@ private:
     }
 
     void setLiveUpsGuardReason(const std::string& reason) {
+        syncLiveUpsSafetyOff();
         std::lock_guard<std::mutex> lk(liveUpsGuardMu_);
         liveUpsGuardReason_ = reason;
+    }
+
+    /** A fő hurok szálán: a védőháló jelzőjének frissítése az őrző tiltásából (minden tiltás-változás után). */
+    void syncLiveUpsSafetyOff() {
+        liveUpsSafetyOff_.store(liveUpsGuard_.safetyOff(), std::memory_order_release);
     }
 
     void updateLiveBridgeRateGate() {
@@ -1406,7 +1433,6 @@ private:
         // hangra rakódna az új előtöltés, és a késleltetés tartósan megnőne. Az őrző a kiürülést nem számolja akadásnak.
         const bool inputIdle = liveUpsGuard_.inputIdle(monoMs(), liveLastInputMs_.load(std::memory_order_relaxed));
         if (inputIdle && liveBridge_.outAvailableFrames() == 0) liveBridge_.reprime();
-        const auto bst = liveBridge_.status();
         const auto verdict = liveUpsGuard_.evaluate(
             monoMs(),
             captureRate_.load(std::memory_order_relaxed),
@@ -1415,7 +1441,7 @@ private:
             playbackStreaming.load(std::memory_order_acquire),
             dummyDriverAvailable_,
             captureDriverClockRate_.load(std::memory_order_relaxed),
-            bst.underruns + bst.overruns,
+            liveBridge_.loadCountersSnapshot(),   // végső védőháló: a T2 tünet számlálói (terv 4.5)
             inputIdle);
         if (verdict == pw_live_ups::GuardVerdict::FallbackMissingDummyDriver) {
             fallbackLiveUpsToDirect(pw_live_ups::FallbackKey{},
@@ -1463,15 +1489,23 @@ private:
         auto* self = static_cast<AetherSinkNode*>(data);
         LiveUpsRequest want;
         bool resetGuard = false;
+        bool retry = false;
         {
             std::lock_guard<std::mutex> lk(self->liveUpsMu_);
             want = self->liveUpsWanted_;
             resetGuard = self->liveUpsGuardResetWanted_;
             self->liveUpsGuardResetWanted_ = false;
+            retry = self->liveUpsRetryWanted_;
+            self->liveUpsRetryWanted_ = false;
         }
         if (resetGuard) {
             self->liveUpsGuard_.clearBlocked();
             self->setLiveUpsGuardReason("");
+        }
+        // „Újrapróbálás”: csak a védőháló tiltását oldja fel; ha a kérés él, a híd lejjebb újraépül.
+        if (retry && self->liveUpsGuard_.retryAfterSafetyOff()) {
+            self->setLiveUpsGuardReason("");
+            std::cout << "[Felmintavételezés] Saját motor (rendszerhang): újrapróbálás a védőháló után.\n";
         }
 
         const std::string target = self->resolvePhysicalTargetForLiveUps();
@@ -1481,6 +1515,7 @@ private:
         if (want.enable) {
             self->liveUpsGuard_.onRateModeChanged(static_cast<int>(want.opts.rateMode));
         }
+        self->syncLiveUpsSafetyOff();   // a kimenet- vagy módváltás a tiltást (és a jelzőt) is törölheti
 
         if (want.enable) {
             // Visszacsatolás-védelem: érvényes külső fizikai kimenet nélkül nem lépünk szétválasztott módba

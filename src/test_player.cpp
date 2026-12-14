@@ -3305,6 +3305,137 @@ static void testReleaseOutput() {
     fs::remove(path, ec);
 }
 
+static void testReopenForSettings() {
+    std::printf("[23] Újranyitás beállításváltás után (reopenForSettings): hely, eleji csend rátaváltásnál, helyi fájl jelzése\n");
+    // Rámpa: az i. forráskeret értéke i / 2^18, így a folytatás helye a mintából olvasható (felmintavételezve is egyenes).
+    const uint32_t sr = 48000;
+    const size_t n = sr * 3; // 3 s
+    std::vector<float> ramp(n * 2);
+    for (size_t i = 0; i < n; ++i) ramp[2 * i] = ramp[2 * i + 1] = static_cast<float>(i) / 262144.0f;
+    const std::string path = tmpPath("aq_reopen_settings_ramp.wav");
+    writeWavFloat(path, sr, 2, ramp);
+    const auto leadOf = [](uint32_t rate) { return static_cast<uint64_t>(rate) * FilePlayer::kRateSettleMs / 1000; };
+    const auto rampAt = [&](double sec) { return static_cast<float>(sec * sr / 262144.0); };
+
+    auto* out = new FakeOutput;
+    out->settle = true; // kizárólagos mód: a DAC rátaváltáskor az új órajelre áll
+    FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+
+    audioopt::AudioOptions o;
+    o.upsampleRule = audioopt::UpsampleRule::PowerOfTwo;
+    o.upsampleMaxRate = 192000;
+    o.upsampleEngine = 0; // libsoxr
+    o.upsamplePrecision = 32;
+    o.upsampleThreads = 1;
+    p.setUpsampleOptions(o);
+
+    CHECK(!p.audibleIsPlainFile(), "nyitás előtt nincs helyi fájl a lejátszóban");
+    CHECK(!p.reopenForSettings() && out->opens == 0, "üres lejátszónál nincs mit újranyitni (hamis, nem nyit hangfolyamot)");
+
+    std::string err;
+    CHECK(p.open(path, &err) && out->rate == 192000 && p.leadInFrames() == leadOf(192000),
+          "a rámpa megnyílt 192 kHz-en, az indítás eleji csendjével (%llu keret)",
+          static_cast<unsigned long long>(p.leadInFrames()));
+    CHECK(p.audibleIsPlainFile(), "megnyitott helyi fájl: audibleIsPlainFile() igaz");
+    pullFrames(p, *out, static_cast<size_t>(leadOf(192000)) + 96000); // a csend és 0,5 s zene elszól
+    const double pos0 = p.position();
+    CHECK(std::fabs(pos0 - 0.5) < 0.02 && p.leadInFrames() == 0, "0,5 s-nál tart, a csend elfogyott (%.4f s)", pos0);
+
+    // 1. Beállításváltás, ami a kimenet mintavételét is váltja (192 -> 96 kHz): új hangfolyam, a hely megmarad, és
+    //    az eleji csend a tekerés után is megvan (terv 9.4 b).
+    o.upsampleMaxRate = 96000;
+    p.setUpsampleOptions(o);
+    const int opens1 = out->opens.load();
+    CHECK(p.reopenForSettings(), "rátaváltó újranyitás: sikeres");
+    CHECK(out->opens.load() == opens1 + 1 && out->rate == 96000 && p.targetRateInUse() == 96000 && p.isPlaying(),
+          "új hangfolyam 96 kHz-en, tovább játszik (megnyitások: %d)", out->opens.load());
+    CHECK(p.leadInFrames() == leadOf(96000), "rátaváltás után az eleji csend megmarad: %llu keret (várt: %llu)",
+          static_cast<unsigned long long>(p.leadInFrames()), static_cast<unsigned long long>(leadOf(96000)));
+    CHECK(std::fabs(p.position() - pos0) < 0.02, "a hely megmarad (%.4f s -> %.4f s)", pos0, p.position());
+    {
+        const size_t lead = static_cast<size_t>(leadOf(96000));
+        const size_t after = 4000;
+        const std::vector<float> got = pullFrames(p, *out, lead + after);
+        const bool zeros = got.size() == (lead + after) * 2 &&
+                           std::all_of(got.begin(), got.begin() + static_cast<std::ptrdiff_t>(lead * 2), [](float v) { return v == 0.0f; });
+
+        // Referencia: egy második lejátszó ugyanezt a régi reopenOutput() úton teszi meg (csend nélkül). A csend
+        // utáni zenének mintára ugyanannak kell lennie: a csend csak elé kerül, a folytatás helyét nem tolja el.
+        auto* out2 = new FakeOutput;
+        out2->settle = true;
+        FilePlayer p2{ std::unique_ptr<PlayerOutput>(out2) };
+        audioopt::AudioOptions o2 = o;
+        o2.upsampleMaxRate = 192000;
+        p2.setUpsampleOptions(o2);
+        const bool opened2 = p2.open(path, &err);
+        pullFrames(p2, *out2, static_cast<size_t>(leadOf(192000)) + 96000);
+        p2.setUpsampleOptions(o);
+        p2.reopenOutput();
+        const bool refNoLead = opened2 && out2->rate == 96000 && p2.leadInFrames() == 0;
+        const std::vector<float> ref = pullFrames(p2, *out2, after);
+        float maxDiff = 1.0f;
+        if (zeros && ref.size() == after * 2) {
+            maxDiff = 0.0f;
+            for (size_t i = 0; i < ref.size(); ++i) maxDiff = std::max(maxDiff, std::fabs(got[lead * 2 + i] - ref[i]));
+        }
+        // A folytatás tényleg a régi hely környéke (a felmintavételező szűrő késésével), nem a fájl eleje
+        const float last = ref.size() == after * 2 ? ref[(after - 1) * 2] : -1.0f;
+        const bool nearOldPlace = last > rampAt(pos0 - 0.15) && last < rampAt(pos0 + 0.10);
+        CHECK(refNoLead, "referencia (reopenOutput): 96 kHz, eleji csend nélkül");
+        CHECK(zeros && maxDiff < 1e-6f,
+              "a csend %zu kerete néma, utána a zene mintára az, ami csend nélkül szólna (legnagyobb eltérés: %.2e)", lead,
+              static_cast<double>(maxDiff));
+        CHECK(nearOldPlace, "a folytatás a régi hely környékén van (minta: %.5f; 0,5 s-nál a rámpa: %.5f)", last, rampAt(pos0));
+    }
+
+    // 2. A régi reopenOutput() viselkedése változatlan: rátaváltásnál is a tekerés eldobja a csendet.
+    const double pos1 = p.position();
+    o.upsampleMaxRate = 192000;
+    p.setUpsampleOptions(o);
+    p.reopenOutput();
+    CHECK(out->rate == 192000 && p.leadInFrames() == 0 && std::fabs(p.position() - pos1) < 0.02,
+          "reopenOutput(): 192 kHz, eleji csend nélkül (változatlan), a hely megmarad");
+
+    // 3. Azonos mintavételen (csak a motor vált): új hangfolyam, de nincs csend (a DAC órajele nem változik).
+    pullFrames(p, *out, 19200);
+    o.upsampleEngine = 1; // FFT64
+    p.setUpsampleOptions(o);
+    const int opens3 = out->opens.load();
+    CHECK(p.reopenForSettings() && out->opens.load() == opens3 + 1 && out->rate == 192000 && p.engineInUse() == 1,
+          "motorváltás azonos mintavételen: új hangfolyam az új motorral");
+    CHECK(p.leadInFrames() == 0, "azonos mintavételnél nincs eleji csend");
+
+    // 4. Szünetelő számnál: szünetben marad, a rátaváltás csendje megvan (a folytatáskor szól el).
+    p.pause();
+    const double pos3 = p.position();
+    o.upsampleMaxRate = 96000;
+    p.setUpsampleOptions(o);
+    CHECK(p.reopenForSettings() && p.state() == FilePlayer::State::Paused && out->rate == 96000,
+          "szünetelő számnál: újranyitva, szünetben marad");
+    CHECK(p.leadInFrames() == leadOf(96000) && std::fabs(p.position() - pos3) < 0.02,
+          "szünetben is megmarad a hely és a csend");
+
+    // 5. Megosztott módban (a kimenet nem áll át órajelre) rátaváltásnál sincs csend.
+    out->settle = false;
+    p.play();
+    o.upsampleMaxRate = 192000;
+    p.setUpsampleOptions(o);
+    CHECK(p.reopenForSettings() && out->rate == 192000 && p.leadInFrames() == 0, "megosztott mód: rátaváltásnál sincs csend");
+    out->settle = true;
+
+    // 6. Elengedett kimenetnél nem nyit (a play() nyit majd), és hamisat ad.
+    p.pause();
+    p.releaseOutput();
+    const int opensRel = out->opens.load();
+    CHECK(!p.reopenForSettings() && out->opens.load() == opensRel && p.outputReleased(),
+          "elengedett kimenetnél a reopenForSettings() nem nyit, hamisat ad");
+
+    p.stop();
+    CHECK(!p.audibleIsPlainFile() && !p.reopenForSettings(), "leállítás után nincs helyi fájl, nincs mit újranyitni");
+    std::error_code ec;
+    fs::remove(path, ec);
+}
+
 static void testRunningSettingsInUseAndLoadStats() {
     std::printf("[22] Futó adatfolyam beállításai (…InUse) újranyitás előtt/után és dekódoló CPU-mérő (K1)\n");
     const uint32_t sr = 48000;
@@ -3431,6 +3562,200 @@ static void testRunningSettingsInUseAndLoadStats() {
     fs::remove(path, ec);
 }
 
+/**
+ * Lassított forrás a túlterhelt dekódoló utánzásához: rámpát ad (a k. keret értéke k / 2^18, k = 1-től), egy read()
+ * legfeljebb 240 keretet (5 ms hang), és előtte `sleepMs` ideig alszik. 6 ms-os alvással a dekódolás lassabb a valós
+ * időnél. Az `end` a forrás végét jelzi: a teszt őre ezzel akkor is véget vet a töltésnek, ha a lejátszó zárja beragadna.
+ */
+class SlowRampDecoder : public AudioDecoder {
+public:
+    struct Ctl {
+        std::atomic<bool> end{false};
+        std::atomic<int> sleepMs{0};
+        std::atomic<uint64_t> reads{0};
+    };
+    explicit SlowRampDecoder(std::shared_ptr<Ctl> c) : c_(std::move(c)) {}
+    uint32_t sampleRate() const override { return 48000; }
+    uint32_t channels() const override { return 2; }
+    uint64_t totalFrames() const override { return 0; }
+    size_t read(float* il, size_t frames) override {
+        if (c_->end.load()) return 0;
+        if (const int ms = c_->sleepMs.load(); ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        const size_t n = std::min<size_t>(frames, 240);
+        for (size_t i = 0; i < n; ++i) il[2 * i] = il[2 * i + 1] = static_cast<float>(++pos_) / 262144.0f;
+        c_->reads.fetch_add(1, std::memory_order_relaxed);
+        return n;
+    }
+    bool seek(uint64_t) override { return false; }
+
+private:
+    std::shared_ptr<Ctl> c_;
+    uint64_t pos_ = 0;
+};
+
+static void testOverloadedDecoderKeepsControl() {
+    std::printf("[24] Túlterhelt dekódoló (a valós időnél lassabb forrás): az állapot, a vezérlés, a számváltás és a megnyitás nem akad meg\n");
+    using sclock = std::chrono::steady_clock;
+    const auto msSince = [](sclock::time_point t0) {
+        return std::chrono::duration<double, std::milli>(sclock::now() - t0).count();
+    };
+    constexpr double kMaxStallMs = 100.0;   // ennél tovább egy lekérdezés sem várhat a lejátszó zárjára
+
+    constexpr double kMaxPrefillMs = 1000.0; // az előtöltés korlátja 500 ms (kPrefillMaxMs) + tartalék; korlát nélkül
+                                             // a lassú forrásból a megnyitás legalább 1,2 s, a számváltás soha nem ér véget
+
+    auto ctl = std::make_shared<SlowRampDecoder::Ctl>();    // 1. szám: gyorsan nyílik, utána lassú
+    auto ctl2 = std::make_shared<SlowRampDecoder::Ctl>();   // 2. szám: végig lassú, a futó hangfolyamra vált
+    auto ctl3 = std::make_shared<SlowRampDecoder::Ctl>();   // 3. szám: végig lassú, új hangfolyamot nyit
+    ctl2->sleepMs = 6;
+    ctl3->sleepMs = 6;
+    auto* out = new FakeOutput;
+    out->settle = true;   // kizárólagos mód: azonos mintavételű új szám a futó hangfolyamon folytat (replaceTrackLocked)
+    FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+
+    // Őr: ha a zár mégis beragadna (a javítás nélkül ez történik), 20 s után a források véget érnek, a töltés leáll, a
+    // várakozó hívások visszatérnek, és a teszt hibával, de véget ér.
+    std::atomic<bool> finished{false};
+    std::thread guard([&] {
+        for (int i = 0; i < 2000 && !finished.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        ctl->end = true;
+        ctl2->end = true;
+        ctl3->end = true;
+    });
+
+    std::string err;
+    CHECK(p.openStream(std::make_unique<SlowRampDecoder>(ctl), "lassú forrás", &err) && p.isPlaying() && out->rate == 48000,
+          "a lassított forrás megnyílt (az előtöltés még gyors forrással fut)");
+    CHECK(p.bufferedFrames() >= 42000, "gyors forrásnál az előtöltés a puffer megteltéig tart, mint eddig (%zu keret)",
+          p.bufferedFrames());
+    ctl->sleepMs = 6;   // innentől 5 ms hang dekódolása legalább 6 ms: lassabb a valós időnél
+
+    // Gyorsan fogyasztó kimenet: a puffer kiürül és soha nem telik meg, a dekódoló szál folyamatosan tölt.
+    std::atomic<bool> stopPull{false};
+    std::atomic<bool> collect{true};
+    std::vector<float> heard;
+    heard.reserve(1 << 21);
+    std::thread consumer([&] {
+        std::vector<float> blk(512 * 2);
+        while (!stopPull.load()) {
+            if (out->pull(blk.data(), 512) && collect.load())
+                for (size_t i = 0; i < 512; ++i) heard.push_back(blk[2 * i]);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    });
+    {
+        const auto t0 = sclock::now();
+        while (p.bufferedFrames() > 2048 && msSince(t0) < 5000.0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(p.bufferedFrames() <= 2048, "a puffer kiürült: a dekódoló nem tart lépést (pufferben: %zu keret)",
+              p.bufferedFrames());
+    }
+
+    // Mérés: a zárat kérő lekérdezések (hely, feldolgozott keretek, késleltetés) leghosszabb várakozása.
+    const auto measure = [&](double forMs, int& queries, uint64_t& readsDone, size_t& maxBuffered) {
+        double worst = 0.0;
+        queries = 0;
+        maxBuffered = 0;
+        const uint64_t reads0 = ctl->reads.load();
+        const auto t0 = sclock::now();
+        while (msSince(t0) < forMs) {
+            const auto q0 = sclock::now();
+            (void)p.position();
+            (void)p.upsampleProcessedFrames();
+            (void)p.upsampleDelayMs();
+            worst = std::max(worst, msSince(q0));
+            maxBuffered = std::max(maxBuffered, p.bufferedFrames());
+            ++queries;
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        }
+        readsDone = ctl->reads.load() - reads0;
+        return worst;
+    };
+    for (const bool spin : { false, true }) {
+        p.setFillYieldSpin(spin);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));   // a futó szelet még a régi móddal ér véget
+        int queries = 0;
+        uint64_t readsDone = 0;
+        size_t maxBuffered = 0;
+        const double worst = measure(1500.0, queries, readsDone, maxBuffered);
+        const char* mode = spin ? "futási jog átadásával" : "alvással";
+        // Egy lekérdezéskör jellemzően egy időszeletet vár ki (kb. 40 ms), ezért 1,5 s alatt kb. 35 kör fér el; a
+        // javítás nélkül egy sem térne vissza.
+        CHECK(worst < kMaxStallMs && queries >= 10,
+              "zárelengedés %s: a leghosszabb várakozás %.1f ms (határ: %.0f ms), %d lekérdezés 1,5 s alatt",
+              mode, worst, kMaxStallMs, queries);
+        CHECK(readsDone >= 20 && maxBuffered < 24000,
+              "zárelengedés %s: közben a dekódolás megy (%llu adag), és a puffer végig a fele alatt volt (legfeljebb %zu keret)",
+              mode, static_cast<unsigned long long>(readsDone), maxBuffered);
+    }
+    p.setFillYieldSpin(false);
+
+    // Számváltás túlterhelés közben, a futó hangfolyamon (a kimenet közben fogyaszt): az előtöltés a puffer megteltére
+    // várna, ami lassú forrásnál soha nem jön el. Az időkorlát után a hívás visszatér, a dekódoló szál tölt tovább.
+    collect = false;   // innentől a 2. szám rámpája szól, a hézagmentességet az 1. számon nézzük
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    {
+        const int opens0 = out->opens.load();
+        const uint64_t reads0 = ctl2->reads.load();
+        const auto t0 = sclock::now();
+        const bool ok = p.openStream(std::make_unique<SlowRampDecoder>(ctl2), "második lassú forrás", &err);
+        const double took = msSince(t0);
+        CHECK(ok && took < kMaxPrefillMs && p.isPlaying() && out->opens.load() == opens0,
+              "számváltás túlterhelés közben a futó hangfolyamon: %.0f ms alatt visszatér (határ: %.0f ms)", took,
+              kMaxPrefillMs);
+        const auto q0 = sclock::now();
+        (void)p.position();
+        const double stall = msSince(q0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK(stall < kMaxStallMs && ctl2->reads.load() > reads0 + 20,
+              "a számváltás után a lekérdezés %.1f ms-ot vár, és a dekódoló szál tölt tovább (%llu adag)", stall,
+              static_cast<unsigned long long>(ctl2->reads.load() - reads0));
+    }
+
+    // Vezérlés túlterhelés közben: a szünet nem vár a puffer megteltére.
+    {
+        const auto t0 = sclock::now();
+        p.pause();
+        const double took = msSince(t0);
+        CHECK(took < kMaxStallMs && p.state() == FilePlayer::State::Paused,
+              "szünet túlterhelés közben: %.1f ms alatt megáll (határ: %.0f ms)", took, kMaxStallMs);
+    }
+    stopPull = true;
+    consumer.join();
+
+    // A szeletelés nem veszít és nem ismétel mintát: ami megszólalt (a kiesések csendje nélkül), az hézagmentes rámpa.
+    {
+        size_t k = 0, bad = 0;
+        for (const float v : heard) {
+            if (v == 0.0f) continue;   // puffer-kiürülés (a kiéheztetett kimenet csendet kap)
+            ++k;
+            if (v != static_cast<float>(k) / 262144.0f) ++bad;
+        }
+        CHECK(k >= 48000 && bad == 0, "a megszólalt %zu keret hézagmentes rámpa (eltérő minta: %zu)", k, bad);
+    }
+
+    {
+        const auto t0 = sclock::now();
+        p.stop();
+        const double took = msSince(t0);
+        CHECK(took < 1000.0 && p.state() == FilePlayer::State::Idle, "leállítás: %.1f ms", took);
+    }
+
+    // Megnyitás végig lassú forrásból (új hangfolyam, a kimenet még áll): korlát nélkül a teljes puffer megtöltése
+    // legalább 1,2 s lenne a zár alatt; a korláttal a megnyitás visszatér, a puffer részben telt.
+    {
+        const auto t0 = sclock::now();
+        const bool ok = p.openStream(std::make_unique<SlowRampDecoder>(ctl3), "harmadik lassú forrás", &err);
+        const double took = msSince(t0);
+        const size_t buffered = p.bufferedFrames();
+        CHECK(ok && took < kMaxPrefillMs && p.isPlaying() && buffered > 0 && buffered < 40000,
+              "megnyitás lassú forrásból: %.0f ms alatt visszatér (határ: %.0f ms), a pufferben %zu keret", took,
+              kMaxPrefillMs, buffered);
+        p.stop();
+    }
+    finished = true;
+    guard.join();
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -3460,6 +3785,8 @@ int main() {
     testBeforePlayCallback();
     testReleaseOutput();
     testRunningSettingsInUseAndLoadStats();
+    testReopenForSettings();
+    testOverloadedDecoderKeepsControl();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }
