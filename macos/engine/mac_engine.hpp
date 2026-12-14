@@ -25,6 +25,7 @@
 
 #include "aether_chain.hpp"
 #include "audio_options.hpp"
+#include "io_start_guard.hpp"
 #include "live_upsample_bridge.hpp"
 #include "multi_output_config.hpp"
 #include "param_block.hpp"
@@ -122,6 +123,13 @@ public:
     bool processing() const { return processing_.load(); }
     uint32_t sampleRate() const { return sampleRate_.load(); }
 
+    /**
+     * A kimenet diagnosztikája a hibajelentés állapotfájljába (io_start_guard.hpp, OutputDiag): JSON-mezők vezető
+     * vesszővel. Pillanatkép a felépítéskor és az indítás-ellenőrzéskor (nem változik másodpercenként, így az
+     * állapotfájl nem íródik feleslegesen). Bármely szálról hívható.
+     */
+    std::string outputDiagJson(bool playerExclusive) const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> p_;
@@ -131,6 +139,9 @@ private:
     // Őrszem (beépített hibajelentés): a motor IOProc-ja a feldolgozás alatt folyamatosan fut, így csak ekkor várunk
     // jelzést (mint Linuxon a pw-output). A visszahívás csak időbélyeget ír.
     aq::wd::Heartbeat outputHeartbeat_{ "mac-output", &processing_ };
+    // Az IOProc hívásszáma (csak relaxed fetch_add a valós idejű szálon): az indítás-felügyelet ebből látja, hogy a
+    // Core Audio egyáltalán hívja-e a visszahívást (hibajelentés #116)
+    std::atomic<uint64_t> ioCalls_{0};
     std::atomic<uint32_t> sampleRate_{48000};
     std::atomic<uint32_t> wantFrames_{0}, ioFrames_{0};
     std::atomic<float> loadAvg_{0.0f}, loadPeak_{0.0f};
