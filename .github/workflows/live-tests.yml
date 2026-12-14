@@ -131,6 +131,9 @@ jobs:
       - name: Rendszerhangoló teszt (aqulify-tune)
         run: bash tools/pi/test-aqulify-tune.sh
 
+      - name: A felület alapértékei a Pi-csomagban (ui-defaults)
+        run: bash tools/pi/test-ui-defaults.sh
+
       - name: Fordítások ellenőrzése
         run: python3 tools/i18n_build.py --check
 

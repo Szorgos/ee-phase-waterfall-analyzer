@@ -755,6 +755,11 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
     add_executable(test_folder_collect src/test_folder_collect.cpp)
     target_include_directories(test_folder_collect PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
+    # A felület rendszerszintű alapértékei (Pi-telepítő → /etc/aqulify/ui-defaults.conf → a linuxos ablak átadja)
+    add_executable(test_ui_defaults src/test_ui_defaults.cpp)
+    target_include_directories(test_ui_defaults PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_definitions(test_ui_defaults PRIVATE AQ_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
     if(BUILD_LINUX_GUI)
         pkg_check_modules(WEBKITGTK IMPORTED_TARGET webkit2gtk-4.1)
         if(NOT WEBKITGTK_FOUND)

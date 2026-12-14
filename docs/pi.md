@@ -47,6 +47,7 @@ sudo apt install ./aqulify_5.1.2-1~pi1_arm64.deb
 - `/usr/bin/aqulify-play` – parancssori lejátszó
 - `/usr/bin/aqulify-tune` – választható, visszavonható rendszerhangoló szkript (`tools/pi/aqulify-tune.sh`)
 - `/usr/lib/aqulify/aqulify-linger` – bejelentkezés nélküli futás be- és kikapcsolása a csomag szkriptjeiből (`tools/pi/linger.sh`, 2.9.9-től)
+- `/usr/lib/aqulify/aqulify-ui-defaults` – telepítéskor Raspberry Pi-n megírja az `/etc/aqulify/ui-defaults.conf` fájlt (`graphics=low`, az alacsony grafika alapértéke; a gép saját ablaka átadja a felületnek, a felület egy későbbi verzióban használja), ha még nincs ott; a kézi módosítást a frissítés nem írja felül, teljes eltávolításkor (purge) törlődik (`tools/pi/ui-defaults.sh`)
 - `/usr/lib/systemd/user/aqulify.service` – felhasználói systemd-szolgáltatás (`linux/aqulify.service.in`)
 - `/usr/lib/systemd/user-preset/80-aqulify.preset` – systemd előbeállítás (`enable aqulify.service`)
 - `/usr/share/applications/io.github.szorgos.Aqulify.desktop` – asztali menübejegyzés
