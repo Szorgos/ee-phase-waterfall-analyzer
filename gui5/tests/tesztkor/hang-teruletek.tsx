@@ -4,6 +4,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
+import { useTargetOverlayStore } from "@/store/targetOverlayStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { buildSoundViewSlots } from "@/views/SoundView";
 import { mount as mountTerulet, type Terulet } from "./bejaro";
@@ -60,6 +61,7 @@ export function baseline(extra: Record<string, unknown> = {}): void {
   useSystemStore.setState(INITIAL.sys, true);
   usePlayerStore.setState(INITIAL.player, true);
   useToolsStore.setState(INITIAL.tools, true);
+  useTargetOverlayStore.getState().resetForTests();
   useAppStore.setState({ connectionPhase: "connected", lang: NYELV });
   const modes = { eq: 0, loudness: 0, mono: 0, subsonic: 0, limiterOversampling: 0 };
   const d = INITIAL.dsp;
@@ -112,6 +114,8 @@ export function baseline(extra: Record<string, unknown> = {}): void {
 export interface HangTerulet extends Omit<Terulet, "felallit"> {
   mit: "eszkoztar" | "szinpad" | "inspektor" | "hangminoseg";
   allapot?: Record<string, unknown>;
+  /** Opcionális kiegészítő előkészítés a `baseline` után (pl. célsáv-popover aktív sávjai). */
+  elokeszit?: () => void;
 }
 
 const POPUP = ".aq-dialog-popup";
@@ -126,6 +130,20 @@ export const TERULETEK: HangTerulet[] = [
   { nev: "Profil – átnevezés", mit: "eszkoztar", nyit: ["btn-preset-more", "button[button]:Aktív profil átnevezése"], belul: POPUP, elotolt: "Tesztkör profil" },
   { nev: "Profil – törlés", mit: "eszkoztar", nyit: ["btn-preset-more", "button[button]:Aktív profil törlése"], belul: MEGEROSITO },
   { nev: "EQ fejléc", mit: "szinpad", allapot: { selectedModule: "eq", stageMode: "curve", eqZoomX: 2, eqDbRange: 24, eqAutoFit: false } },
+  {
+    nev: "EQ – célsáv",
+    mit: "szinpad",
+    allapot: { selectedModule: "eq", stageMode: "curve" },
+    elokeszit: () => {
+      const ov = useTargetOverlayStore.getState();
+      ov.setSlotTarget(0, "builtin:hp_neutral");
+      ov.setSlotTarget(1, "builtin:hp_neutral_bass");
+      ov.setSlotTarget(2, "builtin:hp_neutral_warm");
+      ov.setTiltDbPerOct(0.5);
+    },
+    nyit: ["btn-eq-target"],
+    belul: '[data-testid="eq-target-popover"]',
+  },
   { nev: "EQ fejléc – külön bal/jobb", mit: "szinpad", allapot: { selectedModule: "eq", stageMode: "curve", eqSplit: true }, csak: /^btn-eq-ch-/ },
   { nev: "EQ – csatornák összevonása", mit: "szinpad", allapot: { selectedModule: "eq", stageMode: "curve", eqSplit: true }, nyit: ["btn-eq-split"], belul: MEGEROSITO },
   { nev: "Színpad – analóg", mit: "szinpad", allapot: { stageMode: "analog" } },
@@ -154,6 +172,7 @@ export function gen(t: HangTerulet): Terulet {
     ...t,
     felallit: () => {
       baseline(t.allapot);
+      t.elokeszit?.();
       if (t.mit === "hangminoseg") useSystemStore.getState().openModal("soundQuality");
       const slots = buildSoundViewSlots();
       const node: ReactNode =

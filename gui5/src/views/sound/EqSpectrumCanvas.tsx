@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
+import { Download } from "lucide-react";
+import { drawExpectedExcursion, drawTargetBands } from "@/components/charts/TargetBandLayer";
 import {
   bandHasGain,
   compileBands,
@@ -6,6 +8,11 @@ import {
   evalDisplayPoint,
   sampleSpectrumAtFreq,
 } from "@/dsp/eqMath";
+import {
+  computeEqTargetOverlay,
+  computeOverlayExtent,
+  type EqTargetOverlayResult,
+} from "@/dsp/eqTargetOverlay";
 import { EQ_ZOOM_MAX, fitDbView, isCurveOutOfView, visibleUBounds } from "@/dsp/eqView";
 import { formatFreqTick, makeFreqAxis } from "@/dsp/freqAxis";
 import { translate } from "@/i18n";
@@ -17,6 +24,9 @@ import {
   useDspStore,
 } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
+import { useTargetLibrary } from "@/store/targetLibraryStore";
+import { useTargetOverlayStore } from "@/store/targetOverlayStore";
+import { useToolsStore } from "@/store/toolsStore";
 import { SERIES_CAP, SERIES_DASH, SERIES_WIDTH, seriesColor } from "@/theme/chartSeries";
 import type { EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 import { getLastEqResponse, getLastSpectrum, subscribeEqResponse, subscribeSpectrum } from "@/ws/session";
@@ -97,7 +107,74 @@ export function EqSpectrumCanvas({
   const compareDiffTargetId = useDspStore((s) => s.compareDiffTargetId);
   const setSelectedBandIndex = useDspStore((s) => s.setSelectedBandIndex);
 
+  // J4 / J4b célsáv állapotok
+  const targetSlots = useTargetOverlayStore((s) => s.slots);
+  const targetActiveSlot = useTargetOverlayStore((s) => s.activeSlot);
+  const targetTolerance = useTargetOverlayStore((s) => s.tolerance);
+  const targetNorm = useTargetOverlayStore((s) => s.norm);
+  const targetTilt = useTargetOverlayStore((s) => s.tiltDbPerOct);
+  const ownHeadphone = useTargetOverlayStore((s) => s.ownHeadphone);
+  const ownHpCurve = useTargetOverlayStore((s) => s.ownHpCurve);
+  const ownHpLoading = useTargetOverlayStore((s) => s.ownHpLoading);
+  const remoteCurves = useTargetOverlayStore((s) => s.remoteCurves);
+  const loadOwnHeadphoneMeasurement = useTargetOverlayStore((s) => s.loadOwnHeadphoneMeasurement);
+  const libItems = useTargetLibrary((s) => s.items);
+  const roomResult = useToolsStore((s) => s.room.result);
+  const roomTarget = useToolsStore((s) => s.room.target);
+  const roomBassDb = useToolsStore((s) => s.room.bassDb);
+  const roomTrebleDb = useToolsStore((s) => s.room.trebleDb);
+  const roomKneeHz = useToolsStore((s) => s.room.kneeHz);
+
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+
+  // J4 / J4b célsáv kiszámítása csak az adatok változásakor (kurzormozgásra nem számol újra, R20)
+  const targetOverlay = useMemo<EqTargetOverlayResult>(() => {
+    const activeEqBands = eqSplit && eqActiveChannel === "R" ? bandsR : bands;
+    return computeEqTargetOverlay({
+      slots: targetSlots,
+      activeSlot: targetActiveSlot,
+      tolerance: targetTolerance,
+      norm: targetNorm,
+      tiltDbPerOct: targetTilt,
+      libraryItems: libItems,
+      remoteCurves,
+      room: {
+        result: roomResult,
+        target: roomTarget,
+        bassDb: roomBassDb,
+        trebleDb: roomTrebleDb,
+        kneeHz: roomKneeHz,
+      },
+      ownHpCurve,
+      activeEqBands,
+      eqSplit,
+      eqActiveChannel,
+      eqEnabled: eqOn,
+      sampleRate,
+    });
+  }, [
+    targetSlots,
+    targetActiveSlot,
+    targetTolerance,
+    targetNorm,
+    targetTilt,
+    libItems,
+    remoteCurves,
+    roomResult,
+    roomTarget,
+    roomBassDb,
+    roomTrebleDb,
+    roomKneeHz,
+    ownHpCurve,
+    bands,
+    bandsR,
+    eqSplit,
+    eqActiveChannel,
+    eqOn,
+    sampleRate,
+  ]);
+  const targetOverlayRef = useRef<EqTargetOverlayResult>(targetOverlay);
+  targetOverlayRef.current = targetOverlay;
 
   // Tartományon kívüli sávok szélső jelölői (J2: 20 Hz–20 kHz nézetben vagy nagyítva se tűnjön el sáv)
   const edgeBands = useMemo(() => {
@@ -169,11 +246,13 @@ export function EqSpectrumCanvas({
     const bgColor = cs.getPropertyValue("--surface-0").trim() || "#0c0f13";
     const gridColor = cs.getPropertyValue("--border").trim() || "#2a3340";
     const gridStrong = cs.getPropertyValue("--border-strong").trim() || "#3e4a5c";
+    const inkMuted = cs.getPropertyValue("--ink-muted").trim() || "#a9b5c6";
     const inkSubtle = cs.getPropertyValue("--ink-subtle").trim() || "#8b98ab";
     const accentColor = cs.getPropertyValue("--accent-text").trim() || "#7cb0ff";
     const okColor = cs.getPropertyValue("--ok-text").trim() || "#4ade80";
     const warnColor = cs.getPropertyValue("--warn-text").trim() || "#fbbf24";
     const monoFont = cs.getPropertyValue("--font-mono").trim() || "monospace";
+    const isDarkTheme = !useAppStore.getState().resolvedTheme.endsWith("-light");
 
     const { axis, uMin, uMax, visSpan, dbRange, dbCenter } = getAxisBounds();
     const freqToX = (f: number) => padL + ((axis.toU(f) - uMin) / visSpan) * plotW;
@@ -309,6 +388,62 @@ export function EqSpectrumCanvas({
       const nyqLabel = `${(nyquist / 1000).toFixed(nyquist % 1000 === 0 ? 0 : 2)}k`;
       ctx.fillText(nyqLabel, Math.min(padL + plotW - 2, xNyq - 4), padT + 10);
       ctx.restore();
+    }
+
+    // 2b. J4 / J4b célsáv-réteg és (a) mód várható görbe + sávból kilépés (R20: nincs zöld és piros)
+    const overlay = targetOverlayRef.current;
+    const plotRect = { x: padL, y: padT, w: plotW, h: plotH };
+    if (overlay.mode !== "none" && overlay.bands.length > 0) {
+      drawTargetBands({
+        ctx,
+        plot: plotRect,
+        freqToX,
+        dbToY,
+        bands: overlay.bands,
+        tokens: { inkMuted, isDark: isDarkTheme },
+        maxFreqHz: nyquist,
+      });
+
+      if (overlay.mode === "expected" && overlay.expected && overlay.activeBand) {
+        const expectedColor = seriesColor(0, accentColor);
+        drawExpectedExcursion({
+          ctx,
+          plot: plotRect,
+          freqToX,
+          dbToY,
+          freq: overlay.expected.freq,
+          expectedDb: overlay.expected.expectedDb,
+          lo: overlay.activeBand.lo,
+          hi: overlay.activeBand.hi,
+          curveColor: expectedColor,
+          maxFreqHz: nyquist,
+        });
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(padL, padT, plotW, plotH);
+        ctx.clip();
+        ctx.beginPath();
+        let startedExp = false;
+        for (let i = 0; i < overlay.expected.freq.length; i++) {
+          const f = overlay.expected.freq[i]!;
+          if (f > nyquist) break;
+          const x = freqToX(f);
+          const y = dbToY(overlay.expected.expectedDb[i]!);
+          if (!startedExp) {
+            ctx.moveTo(x, y);
+            startedExp = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+        ctx.strokeStyle = expectedColor;
+        ctx.lineWidth = SERIES_WIDTH.measured;
+        ctx.lineCap = SERIES_CAP.measured;
+        ctx.setLineDash([...SERIES_DASH.measured]);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     // 3. EQ görbe / csoportkésleltetés / fázis
@@ -580,7 +715,14 @@ export function EqSpectrumCanvas({
 
     ctx.restore();
 
-    // 5. J1 önjavítás és `data-attn` jelzés (4.x `drawEq` szabálya)
+    // 5. J1 önjavítás és `data-attn` jelzés (4.x `drawEq` szabálya, kiterjesztve a látható J4 célsávval)
+    if (overlay.mode !== "none" && overlay.bands.length > 0) {
+      const ovExt = computeOverlayExtent(overlay, visMinF, visMaxF, nyquist);
+      if (ovExt) {
+        if (ovExt.lo < drawnLo) drawnLo = ovExt.lo;
+        if (ovExt.hi > drawnHi) drawnHi = ovExt.hi;
+      }
+    }
     if (!st.eqDraggingBand && Number.isFinite(drawnLo) && Number.isFinite(drawnHi)) {
       const outOfView = isCurveOutOfView(drawnLo, drawnHi, dbRange, dbCenter);
       if (outOfView && st.eqAutoFit) {
@@ -682,6 +824,7 @@ export function EqSpectrumCanvas({
     compareCurves,
     compareDiffMode,
     compareDiffTargetId,
+    targetOverlay,
   ]);
 
   const toCanvasCoords = (clientX: number, clientY: number) => {
@@ -1088,6 +1231,61 @@ export function EqSpectrumCanvas({
               #{item.idx + 1} · {fmtEdgeHz(item.freq)} ›
             </button>
           ))}
+        </div>
+      )}
+
+      {/* Függőleges tengely felirata (J4: mérés mellett a normalizálás vonatkoztatási pontja, egyébként „dB”) */}
+      <div
+        className="aq-eq-yaxis-label"
+        data-testid="eq-yaxis-label"
+        data-norm-mode={targetOverlay.mode === "expected" ? targetOverlay.resolvedNorm : "plain"}
+      >
+        {t(targetOverlay.yAxisLabelKey)}
+      </div>
+
+      {/* J4 státuszjelvény: (a) mérés mellett „Várható: mért + EQ”, (b) mérés nélkül tájékoztató felirat */}
+      {targetOverlay.mode === "expected" && (
+        <div
+          className="aq-eq-target-banner aq-eq-target-banner-expected"
+          role="status"
+          data-testid="eq-target-expected-badge"
+        >
+          <span
+            className="aq-eq-target-swatch"
+            style={{ backgroundColor: "var(--series-1)" }}
+            aria-hidden="true"
+          />
+          <span>{t("eqTarget.expectedBadge")}</span>
+          {targetOverlay.measurementSource === "headphone" && ownHeadphone && (
+            <span className="text-ink-subtle truncate max-w-[180px]" title={ownHeadphone.name}>
+              · {ownHeadphone.name}
+            </span>
+          )}
+          {targetOverlay.measurementSource === "room" && (
+            <span className="text-ink-subtle">· {t("eqTarget.roomMeasTag")}</span>
+          )}
+        </div>
+      )}
+
+      {targetOverlay.mode === "guide" && (
+        <div
+          className="aq-eq-target-banner aq-eq-target-banner-guide"
+          role="status"
+          data-testid="eq-target-no-meas-banner"
+        >
+          <span>{t("eqTarget.noMeasNotice")}</span>
+          {targetOverlay.activeBand?.kind !== "room" && ownHeadphone && !ownHpCurve && (
+            <button
+              type="button"
+              className="aq-btn aq-eq-ctl-sm ms-1.5"
+              disabled={ownHpLoading}
+              onClick={() => void loadOwnHeadphoneMeasurement()}
+              data-testid="btn-eq-target-load-hp-banner"
+            >
+              <Download size={11} aria-hidden="true" />
+              <span>{ownHpLoading ? t("eqTarget.loading") : t("eqTarget.loadHpMeas")}</span>
+            </button>
+          )}
         </div>
       )}
 

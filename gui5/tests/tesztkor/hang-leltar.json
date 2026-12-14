@@ -50,6 +50,7 @@
   "btn-eq-fit-y": {"fajta":"gomb","uzenet":null},
   "btn-eq-autofit": {"fajta":"kapcsolo","uzenet":null},
   "btn-eq-split": {"fajta":"gomb","uzenet":"set_eq","mezo":"split","ertek":1,"megj":"a kikapcsolása megerősítést kér: külön terület"},
+  "btn-eq-target": {"fajta":"lenyito","uzenet":null},
   "select-eq-freq-range": {"fajta":"lista","uzenet":null},
   "btn-eq-band-labels": {"fajta":"kapcsolo","uzenet":null},
   "btn-eq-zoom-out": {"fajta":"gomb","uzenet":null},
@@ -63,6 +64,20 @@
   "btn-eq-compare-diff": {"fajta":"kihagy","uzenet":null,"megj":"görbe nélkül tiltott; külön tesztben ellenőrizve"},
   "eq-edge-band-4": {"fajta":"gomb","uzenet":null,"megj":"2× nagyításon kívül eső sáv szélső jelölője"},
   "eq-edge-band-5": {"fajta":"gomb","uzenet":null,"megj":"2× nagyításon kívül eső sáv szélső jelölője"}
+ },
+ "EQ – célsáv": {
+  "btn-eq-target-clear": {"fajta":"gomb","uzenet":null},
+  "radio-eq-target-active-0": {"fajta":"valaszto","uzenet":null},
+  "select-eq-target-0": {"fajta":"lista","uzenet":null},
+  "radio-eq-target-active-1": {"fajta":"valaszto","uzenet":null},
+  "select-eq-target-1": {"fajta":"lista","uzenet":null},
+  "radio-eq-target-active-2": {"fajta":"valaszto","uzenet":null},
+  "select-eq-target-2": {"fajta":"lista","uzenet":null},
+  "chk-eq-target-all": {"fajta":"kapcsolo","uzenet":null},
+  "select-eq-target-tol": {"fajta":"lista","uzenet":null},
+  "select-eq-target-norm": {"fajta":"lista","uzenet":null},
+  "btn-eq-target-tilt-reset": {"fajta":"gomb","uzenet":null},
+  "input-eq-target-tilt": {"fajta":"ertek","uzenet":null}
  },
  "EQ fejléc – külön bal/jobb": {
   "btn-eq-ch-l": {"fajta":"valaszto","uzenet":null},

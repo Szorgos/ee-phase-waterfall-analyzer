@@ -37,6 +37,7 @@ import {
   TARGET_LIBRARY_MAX_ITEMS,
   targetExportFileName,
   targetGrid,
+  targetKindFromMeta,
   targetToCurve,
   uniqueTargetName,
   validateTargetDoc,
@@ -175,6 +176,42 @@ describe("célgörbe-tár: mentés, beolvasás, korlátok, verziók", () => {
     expect(uniqueTargetName("cél", items)).toBe("cél (3)");
     expect(uniqueTargetName("Más", items)).toBe("Más");
     expect(createTargetDoc({ name: "x" }).meta.license).toBe("");
+  });
+
+  it("kind mező: a régi kind nélküli bejegyzés form alapján töltődik, a room fajta oda-vissza mentődik", () => {
+    const legacyOver = { id: "leg1", meta: { name: "Régi fejhallgató", form: "over-ear" }, base: null };
+    const legacyIem = { id: "leg2", meta: { name: "Régi fülhallgató", form: "in-ear" }, base: null };
+    const legacyBud = { id: "leg3", meta: { name: "Régi earbud", form: "earbud" }, base: null };
+    const legacyUnk = { id: "leg4", meta: { name: "Régi ismeretlen", form: "unknown" }, base: null };
+    const roomDoc = createTargetDoc({ name: "Saját szobacél", kind: "room", form: "unknown" }, null);
+
+    localStorage.setItem(
+      TARGET_LIBRARY_KEY,
+      JSON.stringify({ format: TARGET_LIBRARY_FORMAT, v: 1, items: [legacyOver, legacyIem, legacyBud, legacyUnk] })
+    );
+    useTargetLibrary.getState().reload();
+    const loaded = useTargetLibrary.getState().items;
+    expect(loaded).toHaveLength(4);
+    expect(loaded[0]!.meta.kind).toBeUndefined();
+    expect(targetKindFromMeta(loaded[0]!.meta)).toBe("headphone");
+    expect(targetKindFromMeta(loaded[1]!.meta)).toBe("iem");
+    expect(targetKindFromMeta(loaded[2]!.meta)).toBe("iem");
+    expect(targetKindFromMeta(loaded[3]!.meta)).toBe("headphone");
+
+    // room fajta oda-vissza mentés és JSON export/import
+    expect(useTargetLibrary.getState().upsert(roomDoc).ok).toBe(true);
+    useTargetLibrary.getState().reload();
+    const savedRoom = useTargetLibrary.getState().items.find((d) => d.id === roomDoc.id);
+    expect(savedRoom?.meta.kind).toBe("room");
+    expect(targetKindFromMeta(savedRoom!.meta)).toBe("room");
+
+    const exported = exportTarget(roomDoc, "json");
+    const imported = importTargetText(exported.text, exported.fileName, "1k");
+    expect(imported.ok).toBe(true);
+    if (imported.ok) {
+      expect(imported.doc.meta.kind).toBe("room");
+      expect(targetKindFromMeta(imported.doc.meta)).toBe("room");
+    }
   });
 });
 

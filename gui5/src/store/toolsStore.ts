@@ -37,6 +37,7 @@ import type {
   ServerMessage,
 } from "@/ws/protocol";
 import { setNativeKeepAwake } from "@/ws/nativeBridge";
+import { registerRoomMeasurementReader } from "@/dsp/eqTargetOverlay";
 import { sendEngineMessage } from "@/ws/session";
 import { encodeFloatWav, parseAeirFrame } from "@/dsp/irBinary";
 import { triggerTextDownload } from "@/dsp/presets";
@@ -413,6 +414,13 @@ export interface ToolsState {
   clearMeasurementPoints: () => void;
   setRoomEqMode: (mode: RoomEqMode) => void;
   setRoomTargetPreset: (target: RoomTargetModel) => void;
+  /** Szobacél teljes paraméterkészletének átadása a méréshez egyetlen `measurement_recompute` üzenetben (J4b). */
+  applyRoomTargetParams: (params: {
+    target: RoomTargetModel;
+    bassDb: number;
+    trebleDb: number;
+    kneeHz: number;
+  }) => boolean;
   updateRoomTune: (
     patch: Partial<Pick<RoomCorrectionState, "bassDb" | "trebleDb" | "kneeHz" | "smoothing" | "headroomDb">>,
     recompute?: boolean
@@ -1173,6 +1181,26 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     if (next.result) sendMeasurementRecompute(next);
   },
 
+  applyRoomTargetParams: (params) => {
+    if (recomputeTimer) {
+      clearTimeout(recomputeTimer);
+      recomputeTimer = null;
+    }
+    set((prev) => ({
+      room: {
+        ...prev.room,
+        target: params.target,
+        bassDb: params.bassDb,
+        trebleDb: params.trebleDb,
+        kneeHz: params.kneeHz,
+      },
+    }));
+    const next = get().room;
+    if (!next.result) return false;
+    sendMeasurementRecompute(next);
+    return true;
+  },
+
   updateRoomTune: (patch, recompute = true) => {
     set((prev) => ({ room: { ...prev.room, ...patch } }));
     if (recompute && get().room.result) {
@@ -1456,3 +1484,15 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     }
   },
 }));
+
+// A szobamérés állapotának átadása az EQ-vászon célsáv-rétegének körkörös import nélkül
+registerRoomMeasurementReader(() => {
+  const r = useToolsStore.getState().room;
+  return {
+    result: r.result,
+    target: r.target,
+    bassDb: r.bassDb,
+    trebleDb: r.trebleDb,
+    kneeHz: r.kneeHz,
+  };
+});

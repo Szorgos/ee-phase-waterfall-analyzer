@@ -46,11 +46,21 @@ import type {
 } from "@/ws/protocol";
 import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
 import { computePreampGuard } from "@/dsp/eqMath";
+import {
+  computeEqTargetOverlay,
+  computeOverlayExtent,
+  readRoomMeasurementSnapshot,
+} from "@/dsp/eqTargetOverlay";
 import { eqCurveExtent, fitDbView, visibleUBounds } from "@/dsp/eqView";
 import { loadFreqRange, makeFreqAxis, saveFreqRange, type FreqRangeId } from "@/dsp/freqAxis";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
+import { useTargetLibrary } from "@/store/targetLibraryStore";
+import {
+  registerTargetOverlayChangeHook,
+  useTargetOverlayStore,
+} from "@/store/targetOverlayStore";
 import {
   loadAnalogMachine,
   loadAnalogStyles,
@@ -1317,19 +1327,46 @@ export const useDspStore = create<DspState>((set, get) => ({
     const { uMin, uMax } = visibleUBounds(s.eqZoomX, s.eqPanCenterU);
     const split = s.eqSplit;
     const activeR = split && s.eqActiveChannel === "R";
-    const { lo, hi } = eqCurveExtent({
-      activeBands: activeR ? s.bandsR : s.bands,
+    const sr = engineSampleRate();
+    const activeBands = activeR ? s.bandsR : s.bands;
+    let { lo, hi } = eqCurveExtent({
+      activeBands,
       otherBands: split ? (activeR ? s.bands : s.bandsR) : null,
       preamp: s.preamp,
       axis,
       uMin,
       uMax,
       showCurve: s.showEqCurve,
-      sr: engineSampleRate(),
+      sr,
       eqResponse: latestEqResponse,
       activeChannel: activeR ? "R" : "L",
       runMode: liveEqMode(s),
     });
+    // J4 + J1: a látható célsáv (és várható görbe) terjedelmét is bevonjuk az `eqView.ts` módosítása nélkül
+    const ovState = useTargetOverlayStore.getState();
+    if (ovState.slots.some(Boolean)) {
+      const overlay = computeEqTargetOverlay({
+        slots: ovState.slots,
+        activeSlot: ovState.activeSlot,
+        tolerance: ovState.tolerance,
+        norm: ovState.norm,
+        tiltDbPerOct: ovState.tiltDbPerOct,
+        libraryItems: useTargetLibrary.getState().items,
+        remoteCurves: ovState.remoteCurves,
+        room: readRoomMeasurementSnapshot(),
+        ownHpCurve: ovState.ownHpCurve,
+        activeEqBands: activeBands,
+        eqSplit: split,
+        eqActiveChannel: activeR ? "R" : "L",
+        eqEnabled: s.modules.eq,
+        sampleRate: sr,
+      });
+      const ovExt = computeOverlayExtent(overlay, axis.toF(uMin), axis.toF(uMax), sr / 2);
+      if (ovExt) {
+        if (ovExt.lo < lo) lo = ovExt.lo;
+        if (ovExt.hi > hi) hi = ovExt.hi;
+      }
+    }
     const v = fitDbView(lo, hi);
     set({ eqDbRange: v.range, eqDbCenter: v.center, eqFitAttn: false });
   },
@@ -2113,3 +2150,8 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   clearPresetNotice: () => set({ presetNotice: null }),
 }));
+
+// J4 + J1: ha a célsáv beállításai változnak és az Auto skálaigazítás aktív, a nézet igazodjon
+registerTargetOverlayChangeHook(() => {
+  useDspStore.getState().autoFitEqView();
+});

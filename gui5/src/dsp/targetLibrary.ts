@@ -48,6 +48,17 @@ export const TARGET_EDIT_MAX_DB = 40;
 export const TARGET_RIGS: readonly MeasurementRig[] = ["5128", "gras", "711", "hms", "innerfidelity", "headphonecom", "unknown"];
 export const TARGET_FORMS: readonly FormFactor[] = ["over-ear", "in-ear", "earbud", "unknown"];
 
+/** A célgörbe felhasználási fajtája (J4 / J4b). A régi bejegyzésekben hiányozhat, ilyenkor a `form`-ból jön. */
+export type TargetKind = "headphone" | "iem" | "room";
+export const TARGET_KINDS: readonly TargetKind[] = ["headphone", "iem", "room"];
+
+/** Fajta meghatározása az adatlapból: ha `kind` megadott és érvényes, az nyer, különben a `form` dönt. */
+export function targetKindFromMeta(meta: Pick<TargetMeta, "kind" | "form">): TargetKind {
+  if (meta.kind && TARGET_KINDS.includes(meta.kind)) return meta.kind;
+  if (meta.form === "in-ear" || meta.form === "earbud") return "iem";
+  return "headphone";
+}
+
 // ---------------------------------------------------------------- adatmodell
 
 export interface TargetMeta {
@@ -55,6 +66,8 @@ export interface TargetMeta {
   author: string;
   rig: MeasurementRig;
   form: FormFactor;
+  /** Opcionális fajta (`headphone` | `iem` | `room`); a tár verziója marad 1. */
+  kind?: TargetKind;
   description: string;
   /** Szabad szöveg; alapból üres (nem találjuk ki). */
   license: string;
@@ -330,11 +343,13 @@ function validMeta(v: unknown, now: string): TargetMeta | null {
   const m = v as Record<string, unknown>;
   const name = str(m.name, 120).trim();
   if (!name) return null;
+  const kind = TARGET_KINDS.includes(m.kind as TargetKind) ? (m.kind as TargetKind) : undefined;
   return {
     name,
     author: str(m.author, 120),
     rig: TARGET_RIGS.includes(m.rig as MeasurementRig) ? (m.rig as MeasurementRig) : "unknown",
     form: TARGET_FORMS.includes(m.form as FormFactor) ? (m.form as FormFactor) : "unknown",
+    ...(kind ? { kind } : {}),
     description: str(m.description, 4000),
     license: str(m.license, 400),
     source: str(m.source, 400),

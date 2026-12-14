@@ -8,6 +8,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { QualityNote } from "./SoundQualityCard";
+import { EqTargetPopover } from "./EqTargetPopover";
 
 const DB_RANGES = [1, 3, 6, 12, 18, 24, 36, 48] as const;
 
@@ -322,8 +323,10 @@ export function EqHeaderControls() {
           )}
         </div>
 
-        {/* 2b: J2 tartományválasztó, sávcímke-csík kapcsoló, 1–8× zoom, Reset, Nagy nézet */}
+        {/* 2b: J4 cél, J2 tartományválasztó, sávcímke-csík kapcsoló, 1–8× zoom, Reset, Nagy nézet */}
         <div className="aq-eq-header-grp aq-eq-header-grp-end">
+          <EqTargetPopover />
+
           <select
             className="aq-select aq-eq-ctl-sm aq-eq-freq-select font-mono tabular-nums"
             value={eqFreqRange}

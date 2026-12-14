@@ -1,0 +1,456 @@
+/**
+ * Az EQ-vászon célsáv-rétegének állapota (J4, J4b; kizárólag felületi, WS-üzenetet soha nem küld).
+ * - Beállítások mentése: `localStorage` `aqulify_eq_targets`.
+ * - Saját fejhallgató mentése (7. elem): `localStorage` `aqulify_hp_own` (`{ name, path, source }`),
+ *   a görbét a `hpCurveCache` adja; ha nincs a gyorsítótárban, csak felhasználói kattintásra tölt le.
+ */
+import { create } from "zustand";
+import { MAX_TARGET_BANDS } from "@/dsp/eqTargetOverlay";
+import type { FrCurve } from "@/dsp/headphoneTarget";
+import {
+  classifyLoadError,
+  loadAutoEqMeasurement,
+  loadAutoEqTarget,
+  measurementCacheKey,
+  readCachedCurve,
+  targetCacheKey,
+} from "@/dsp/hpCurveCache";
+import {
+  AUTOEQ_TARGET_NAMES,
+  type AutoEqTargetName,
+  type IndexItemLike,
+} from "@/dsp/rigMap";
+import type { TargetNormOption, TolerancePreset } from "@/dsp/targetBand";
+
+export const EQ_TARGETS_STORAGE_KEY = "aqulify_eq_targets";
+export const OWN_HEADPHONE_STORAGE_KEY = "aqulify_hp_own";
+
+/** Általános AutoEq kutatási célgörbék (kattintásra töltődnek le, „Forrás: AutoEq”). */
+export const RESEARCH_HP_TARGETS: readonly AutoEqTargetName[] = [
+  "Harman over-ear 2018",
+  "Harman over-ear 2018 without bass",
+  "Diffuse field ISO 11904-1",
+  "Diffuse field GRAS KEMAR",
+  "Diffuse field 5128",
+  "Diffuse field 5128 -1dB per octave",
+];
+
+export const RESEARCH_IEM_TARGETS: readonly AutoEqTargetName[] = [
+  "Harman in-ear 2019",
+  "Harman in-ear 2019 without bass",
+  "AutoEq in-ear",
+  "Diffuse field ISO 11904-1",
+  "Diffuse field GRAS KEMAR",
+  "Diffuse field 5128",
+];
+
+export type TargetSlots = [string | null, string | null, string | null];
+
+interface PersistedEqTargets {
+  v: 1;
+  slots: TargetSlots;
+  activeSlot: number;
+  showAllKinds: boolean;
+  tolerance: TolerancePreset;
+  norm: TargetNormOption;
+  tiltDbPerOct: number;
+}
+
+const VALID_TOLERANCES: readonly TolerancePreset[] = ["tight", "normal", "wide"];
+const VALID_NORMS: readonly TargetNormOption[] = ["band", "1k", "500"];
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, v));
+}
+
+function getStorage(): Storage | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeSlots(raw: unknown): TargetSlots {
+  const out: TargetSlots = [null, null, null];
+  if (!Array.isArray(raw)) return out;
+  const seen = new Set<string>();
+  for (let i = 0; i < MAX_TARGET_BANDS && i < raw.length; i++) {
+    const v = raw[i];
+    if (typeof v === "string" && v.length > 0 && !seen.has(v)) {
+      out[i] = v;
+      seen.add(v);
+    }
+  }
+  return out;
+}
+
+function readPersistedTargets(): Omit<PersistedEqTargets, "v"> {
+  const defaults: Omit<PersistedEqTargets, "v"> = {
+    slots: [null, null, null],
+    activeSlot: 0,
+    showAllKinds: false,
+    tolerance: "normal",
+    norm: "band",
+    tiltDbPerOct: 0,
+  };
+  const st = getStorage();
+  if (!st) return defaults;
+  try {
+    const raw = st.getItem(EQ_TARGETS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const obj = JSON.parse(raw) as Partial<PersistedEqTargets> | null;
+    if (!obj || typeof obj !== "object") return defaults;
+    const slots = sanitizeSlots(obj.slots);
+    const activeSlot =
+      typeof obj.activeSlot === "number" && Number.isInteger(obj.activeSlot)
+        ? clamp(obj.activeSlot, 0, MAX_TARGET_BANDS - 1)
+        : 0;
+    const tolerance = VALID_TOLERANCES.includes(obj.tolerance as TolerancePreset)
+      ? (obj.tolerance as TolerancePreset)
+      : "normal";
+    const norm = VALID_NORMS.includes(obj.norm as TargetNormOption)
+      ? (obj.norm as TargetNormOption)
+      : "band";
+    const tiltDbPerOct =
+      typeof obj.tiltDbPerOct === "number" && Number.isFinite(obj.tiltDbPerOct)
+        ? Math.round(clamp(obj.tiltDbPerOct, -3, 3) * 10) / 10
+        : 0;
+    return {
+      slots,
+      activeSlot,
+      showAllKinds: Boolean(obj.showAllKinds),
+      tolerance,
+      norm,
+      tiltDbPerOct,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function writePersistedTargets(data: Omit<PersistedEqTargets, "v">): void {
+  const st = getStorage();
+  if (!st) return;
+  try {
+    const payload: PersistedEqTargets = { v: 1, ...data };
+    st.setItem(EQ_TARGETS_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ha a tár megtelt, a memóriabeli állapot ettől még működik
+  }
+}
+
+function readOwnHeadphone(): IndexItemLike | null {
+  const st = getStorage();
+  if (!st) return null;
+  try {
+    const raw = st.getItem(OWN_HEADPHONE_STORAGE_KEY);
+    if (!raw) return null;
+    const o = JSON.parse(raw) as Partial<IndexItemLike> | null;
+    if (
+      !o ||
+      typeof o.name !== "string" ||
+      typeof o.path !== "string" ||
+      typeof o.source !== "string" ||
+      !o.name ||
+      !o.path
+    ) {
+      return null;
+    }
+    return { name: o.name, path: o.path, source: o.source };
+  } catch {
+    return null;
+  }
+}
+
+function writeOwnHeadphone(item: IndexItemLike | null): void {
+  const st = getStorage();
+  if (!st) return;
+  try {
+    if (!item) st.removeItem(OWN_HEADPHONE_STORAGE_KEY);
+    else st.setItem(OWN_HEADPHONE_STORAGE_KEY, JSON.stringify(item));
+  } catch {
+    // Figyelmen kívül hagyható
+  }
+}
+
+/** A gyorsítótárban már meglévő AutoEq-célok kiolvasása (hálózat nélkül). */
+function readCachedRemoteTargets(slots: readonly (string | null)[]): Record<string, FrCurve> {
+  const out: Record<string, FrCurve> = {};
+  for (const id of slots) {
+    if (!id || !id.startsWith("autoeq:")) continue;
+    const name = id.slice("autoeq:".length) as AutoEqTargetName;
+    if (!AUTOEQ_TARGET_NAMES.includes(name)) continue;
+    const cached = readCachedCurve(targetCacheKey(name));
+    if (cached) out[name] = cached.curve;
+  }
+  return out;
+}
+
+/** Opcionális visszahívás J1 auto-fithez (a `dspStore` regisztrálja, körkörös import nélkül). */
+let onOverlayVisualChange: (() => void) | null = null;
+
+export function registerTargetOverlayChangeHook(fn: () => void): void {
+  onOverlayVisualChange = fn;
+}
+
+function notifyVisualChange(): void {
+  onOverlayVisualChange?.();
+}
+
+export interface TargetOverlayState {
+  slots: TargetSlots;
+  activeSlot: number;
+  showAllKinds: boolean;
+  tolerance: TolerancePreset;
+  norm: TargetNormOption;
+  tiltDbPerOct: number;
+  /** A legutóbb betöltött saját fejhallgató metaadata (`aqulify_hp_own`). */
+  ownHeadphone: IndexItemLike | null;
+  /** A saját fejhallgató mért görbéje (a gyorsítótárból vagy kattintásos letöltésből). */
+  ownHpCurve: FrCurve | null;
+  ownHpLoading: boolean;
+  ownHpError: string | null;
+  /** Betöltött AutoEq kutatási célgörbék (név → görbe). */
+  remoteCurves: Record<string, FrCurve>;
+  remoteLoading: Record<string, boolean>;
+  remoteErrors: Record<string, string | null>;
+
+  setSlotTarget: (slot: 0 | 1 | 2, targetId: string | null) => void;
+  /** Hozzáad egy célt az első szabad helyre; ha mind a 3 tele van vagy már bent van, `false`. */
+  addTarget: (targetId: string) => boolean;
+  setActiveSlot: (slot: number) => void;
+  setShowAllKinds: (v: boolean) => void;
+  setTolerance: (v: TolerancePreset) => void;
+  setNorm: (v: TargetNormOption) => void;
+  setTiltDbPerOct: (v: number) => void;
+  clearTargets: () => void;
+  setOwnHeadphone: (item: IndexItemLike | null, curve?: FrCurve | null) => void;
+  refreshOwnHpFromCache: () => void;
+  /** Csak felhasználói kattintásra hívandó: letölti a saját fejhallgató mérését, ha nincs a gyorsítótárban. */
+  loadOwnHeadphoneMeasurement: () => Promise<boolean>;
+  /** Csak felhasználói kattintásra hívandó: letölti a kiválasztott AutoEq kutatási célgörbét. */
+  loadResearchTarget: (name: AutoEqTargetName) => Promise<boolean>;
+  hydrateFromStorage: () => void;
+  resetForTests: () => void;
+}
+
+function buildInitialState() {
+  const persisted = readPersistedTargets();
+  const ownHeadphone = readOwnHeadphone();
+  const ownCached = ownHeadphone ? readCachedCurve(measurementCacheKey(ownHeadphone)) : null;
+  return {
+    ...persisted,
+    ownHeadphone,
+    ownHpCurve: ownCached ? ownCached.curve : null,
+    ownHpLoading: false,
+    ownHpError: null as string | null,
+    remoteCurves: readCachedRemoteTargets(persisted.slots),
+    remoteLoading: {} as Record<string, boolean>,
+    remoteErrors: {} as Record<string, string | null>,
+  };
+}
+
+export const useTargetOverlayStore = create<TargetOverlayState>((set, get) => {
+  const persist = () => {
+    const s = get();
+    writePersistedTargets({
+      slots: s.slots,
+      activeSlot: s.activeSlot,
+      showAllKinds: s.showAllKinds,
+      tolerance: s.tolerance,
+      norm: s.norm,
+      tiltDbPerOct: s.tiltDbPerOct,
+    });
+  };
+
+  return {
+    ...buildInitialState(),
+
+    setSlotTarget: (slot, targetId) => {
+      if (slot < 0 || slot >= MAX_TARGET_BANDS) return;
+      const clean = targetId && targetId.trim().length > 0 ? targetId.trim() : null;
+      const prev = get();
+      const next: TargetSlots = [...prev.slots] as TargetSlots;
+
+      // Duplikáció elkerülése: ha más slotban már szerepel ugyanez, onnan kivesszük
+      if (clean) {
+        for (let i = 0; i < MAX_TARGET_BANDS; i++) {
+          if (i !== slot && next[i] === clean) next[i] = null;
+        }
+      }
+      next[slot] = clean;
+
+      let nextActive = prev.activeSlot;
+      if (clean && !prev.slots.some(Boolean)) {
+        // Elsőként felvett cél automatikusan aktív
+        nextActive = slot;
+      } else if (!next[nextActive]) {
+        const firstFilled = next.findIndex(Boolean);
+        nextActive = firstFilled >= 0 ? firstFilled : 0;
+      }
+
+      set({ slots: next, activeSlot: nextActive });
+      persist();
+
+      // Ha AutoEq kutatási célt választott a felhasználó, betöltjük gyorsítótárból vagy kattintásra letöltjük
+      if (clean && clean.startsWith("autoeq:")) {
+        const name = clean.slice("autoeq:".length) as AutoEqTargetName;
+        if (AUTOEQ_TARGET_NAMES.includes(name) && !get().remoteCurves[name]) {
+          void get().loadResearchTarget(name);
+        }
+      }
+      notifyVisualChange();
+    },
+
+    addTarget: (targetId) => {
+      const clean = targetId.trim();
+      if (!clean) return false;
+      const s = get();
+      if (s.slots.includes(clean)) return false;
+      const freeIdx = s.slots.findIndex((x) => !x);
+      if (freeIdx < 0) return false;
+      s.setSlotTarget(freeIdx as 0 | 1 | 2, clean);
+      return true;
+    },
+
+    setActiveSlot: (slot) => {
+      const idx = clamp(Math.floor(slot), 0, MAX_TARGET_BANDS - 1);
+      if (!get().slots[idx]) return;
+      set({ activeSlot: idx });
+      persist();
+      notifyVisualChange();
+    },
+
+    setShowAllKinds: (v) => {
+      set({ showAllKinds: Boolean(v) });
+      persist();
+    },
+
+    setTolerance: (v) => {
+      if (!VALID_TOLERANCES.includes(v)) return;
+      set({ tolerance: v });
+      persist();
+      notifyVisualChange();
+    },
+
+    setNorm: (v) => {
+      if (!VALID_NORMS.includes(v)) return;
+      set({ norm: v });
+      persist();
+      notifyVisualChange();
+    },
+
+    setTiltDbPerOct: (v) => {
+      if (!Number.isFinite(v)) return;
+      const rounded = Math.round(clamp(v, -3, 3) * 10) / 10;
+      set({ tiltDbPerOct: rounded });
+      persist();
+      notifyVisualChange();
+    },
+
+    clearTargets: () => {
+      set({ slots: [null, null, null], activeSlot: 0 });
+      persist();
+      notifyVisualChange();
+    },
+
+    setOwnHeadphone: (item, curve) => {
+      writeOwnHeadphone(item);
+      if (!item) {
+        set({ ownHeadphone: null, ownHpCurve: null, ownHpLoading: false, ownHpError: null });
+        notifyVisualChange();
+        return;
+      }
+      let nextCurve = curve ?? null;
+      if (!nextCurve) {
+        const cached = readCachedCurve(measurementCacheKey(item));
+        nextCurve = cached ? cached.curve : null;
+      }
+      set({ ownHeadphone: item, ownHpCurve: nextCurve, ownHpLoading: false, ownHpError: null });
+      notifyVisualChange();
+    },
+
+    refreshOwnHpFromCache: () => {
+      const item = get().ownHeadphone ?? readOwnHeadphone();
+      if (!item) {
+        set({ ownHeadphone: null, ownHpCurve: null });
+        return;
+      }
+      const cached = readCachedCurve(measurementCacheKey(item));
+      set({ ownHeadphone: item, ownHpCurve: cached ? cached.curve : null });
+    },
+
+    loadOwnHeadphoneMeasurement: async () => {
+      const item = get().ownHeadphone;
+      if (!item) return false;
+      set({ ownHpLoading: true, ownHpError: null });
+      try {
+        const res = await loadAutoEqMeasurement(item);
+        set({ ownHpCurve: res.curve, ownHpLoading: false, ownHpError: null });
+        notifyVisualChange();
+        return true;
+      } catch (e: unknown) {
+        const info = classifyLoadError(e);
+        set({ ownHpLoading: false, ownHpError: info.kind });
+        return false;
+      }
+    },
+
+    loadResearchTarget: async (name) => {
+      const cached = readCachedCurve(targetCacheKey(name));
+      if (cached) {
+        set((prev) => ({
+          remoteCurves: { ...prev.remoteCurves, [name]: cached.curve },
+          remoteLoading: { ...prev.remoteLoading, [name]: false },
+          remoteErrors: { ...prev.remoteErrors, [name]: null },
+        }));
+        notifyVisualChange();
+        return true;
+      }
+      set((prev) => ({
+        remoteLoading: { ...prev.remoteLoading, [name]: true },
+        remoteErrors: { ...prev.remoteErrors, [name]: null },
+      }));
+      try {
+        const res = await loadAutoEqTarget(name);
+        set((prev) => ({
+          remoteCurves: { ...prev.remoteCurves, [name]: res.curve },
+          remoteLoading: { ...prev.remoteLoading, [name]: false },
+          remoteErrors: { ...prev.remoteErrors, [name]: null },
+        }));
+        notifyVisualChange();
+        return true;
+      } catch (e: unknown) {
+        const info = classifyLoadError(e);
+        set((prev) => ({
+          remoteLoading: { ...prev.remoteLoading, [name]: false },
+          remoteErrors: { ...prev.remoteErrors, [name]: info.kind },
+        }));
+        return false;
+      }
+    },
+
+    hydrateFromStorage: () => {
+      set(buildInitialState());
+    },
+
+    resetForTests: () => {
+      set({
+        slots: [null, null, null],
+        activeSlot: 0,
+        showAllKinds: false,
+        tolerance: "normal",
+        norm: "band",
+        tiltDbPerOct: 0,
+        ownHeadphone: null,
+        ownHpCurve: null,
+        ownHpLoading: false,
+        ownHpError: null,
+        remoteCurves: {},
+        remoteLoading: {},
+        remoteErrors: {},
+      });
+    },
+  };
+});

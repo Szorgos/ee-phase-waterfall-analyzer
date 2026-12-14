@@ -6,6 +6,7 @@ import { FORM_KEY, RIG_LABEL } from "@/components/dialogs/hpLabels";
 import type { TargetEditorStart } from "@/components/dialogs/TargetCurveEditor";
 import { targetToCurve, type TargetCurveDoc } from "@/dsp/targetLibrary";
 import { useTargetLibrary } from "@/store/targetLibraryStore";
+import { useTargetOverlayStore } from "@/store/targetOverlayStore";
 import {
   CurveFileSlot,
   FileErrorBox,
@@ -265,7 +266,14 @@ export function HeadphoneFitPanel({
     let alive = true;
     setMeas({ status: "loading" });
     loadAutoEqMeasurement(item).then(
-      (r) => alive && setMeas({ status: "ready", curve: r.curve, origin: r.origin, savedAt: r.savedAt }),
+      (r) => {
+        if (!alive) return;
+        setMeas({ status: "ready", curve: r.curve, origin: r.origin, savedAt: r.savedAt });
+        // J4 / 7. elem: a legutóbb betöltött fejhallgató megjegyzése az EQ-vászon célsávjához
+        useTargetOverlayStore
+          .getState()
+          .setOwnHeadphone({ name: item.name, path: item.path, source: item.source }, r.curve);
+      },
       (e: unknown) => alive && setMeas({ status: "error", err: classifyLoadError(e) })
     );
     return () => {

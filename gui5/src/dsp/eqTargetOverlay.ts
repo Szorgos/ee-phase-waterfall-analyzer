@@ -1,0 +1,322 @@
+/**
+ * Az EQ-vászon célsávjának közös kiértékelése (React és körkörös store-import nélkül).
+ * Ezt használja a rajzolás (`EqSpectrumCanvas`) és a J1 skálaigazítás (`dspStore.fitEqView`) is,
+ * hogy a látható sávok és a várható görbe pontosan ugyanazon a képleten számolódjanak.
+ */
+import {
+  evaluateBuiltinTarget,
+  getBuiltinTarget,
+  isBuiltinRoomTarget,
+  roomParamsMatch,
+  type BuiltinRoomTargetDef,
+  type RoomTargetModel,
+} from "@/dsp/builtinTargets";
+import { interpolateLogF, smoothVariableOctave, type FrCurve } from "@/dsp/headphoneTarget";
+import {
+  buildTargetBand,
+  computeExpectedCurve,
+  resolveNormMode,
+  targetOverlayExtent,
+  yAxisLabelKeyForNorm,
+  type ResolvedNormMode,
+  type TargetBandCurve,
+  type TargetNormOption,
+  type TolerancePreset,
+} from "@/dsp/targetBand";
+import {
+  evaluateTarget,
+  targetGrid,
+  targetKindFromMeta,
+  type TargetCurveDoc,
+  type TargetKind,
+} from "@/dsp/targetLibrary";
+import type { EqBandPayload, MeasurementResultMessage } from "@/ws/protocol";
+
+export const MAX_TARGET_BANDS = 3;
+
+export interface RoomMeasurementSnapshot {
+  result: MeasurementResultMessage | null;
+  target: RoomTargetModel;
+  bassDb: number;
+  trebleDb: number;
+  kneeHz: number;
+}
+
+/** A `toolsStore` által regisztrált olvasó (így nincs körkörös import a `dspStore` és a `toolsStore` között). */
+let roomReader: (() => RoomMeasurementSnapshot) | null = null;
+
+export function registerRoomMeasurementReader(reader: () => RoomMeasurementSnapshot): void {
+  roomReader = reader;
+}
+
+export function readRoomMeasurementSnapshot(): RoomMeasurementSnapshot | null {
+  return roomReader ? roomReader() : null;
+}
+
+export interface ResolvedTargetBand extends TargetBandCurve {
+  id: string;
+  slot: 0 | 1 | 2;
+  kind: TargetKind;
+  active: boolean;
+  /** Ha a cél beépített szobacél, itt a definíciója (a „Használat a szobakorrekció céljaként” gombhoz). */
+  builtinRoom: BuiltinRoomTargetDef | null;
+  /** Ha a cél saját egyszerűsített fejhallgató/IEM közelítés. */
+  isApproximation: boolean;
+  /** Ha a cél letöltött AutoEq kutatási görbe. */
+  isAutoEq: boolean;
+}
+
+export interface EqTargetOverlayResult {
+  /** Legfeljebb 3 kirajzolható célsáv. */
+  bands: ResolvedTargetBand[];
+  /** Az aktív sáv (ha van legalább 1). */
+  activeBand: ResolvedTargetBand | null;
+  /** „expected” = (a) mérés mellett (várható görbe + kilépés); „guide” = (b) mérés nélkül; „none” = nincs cél. */
+  mode: "none" | "guide" | "expected";
+  /** Milyen mérés aktív az (a) módban. */
+  measurementSource: "none" | "room" | "headphone";
+  /** A ténylegesen használt normalizálás. */
+  resolvedNorm: ResolvedNormMode;
+  /** A függőleges tengely feliratának i18n-kulcsa. */
+  yAxisLabelKey: string;
+  /** Az (a) mód várható görbéje (`V = M + EQ`, normalizálva). */
+  expected: {
+    freq: number[];
+    measuredNormDb: number[];
+    expectedDb: number[];
+  } | null;
+}
+
+export interface ComputeEqTargetOverlayInput {
+  slots: readonly (string | null)[];
+  activeSlot: number;
+  tolerance: TolerancePreset;
+  norm: TargetNormOption;
+  tiltDbPerOct: number;
+  libraryItems: readonly TargetCurveDoc[];
+  remoteCurves: Readonly<Record<string, FrCurve>>;
+  room: RoomMeasurementSnapshot | null;
+  ownHpCurve: FrCurve | null;
+  activeEqBands: readonly EqBandPayload[];
+  eqSplit: boolean;
+  eqActiveChannel: "L" | "R";
+  eqEnabled: boolean;
+  sampleRate: number;
+}
+
+function targetKindOfId(
+  id: string,
+  libraryItems: readonly TargetCurveDoc[]
+): TargetKind | null {
+  if (id.startsWith("builtin:")) {
+    const def = getBuiltinTarget(id.slice("builtin:".length));
+    return def ? def.kind : null;
+  }
+  if (id.startsWith("lib:")) {
+    const doc = libraryItems.find((d) => d.id === id.slice("lib:".length));
+    return doc ? targetKindFromMeta(doc.meta) : null;
+  }
+  if (id.startsWith("autoeq:")) {
+    const name = id.slice("autoeq:".length).toLowerCase();
+    return name.includes("in-ear") ? "iem" : "headphone";
+  }
+  return null;
+}
+
+function roomMeasuredCurve(
+  result: MeasurementResultMessage,
+  eqSplit: boolean,
+  ch: "L" | "R"
+): FrCurve | null {
+  if (!Array.isArray(result.freqs) || result.freqs.length < 2) return null;
+  let dbs: number[] | undefined;
+  if (eqSplit) {
+    dbs = ch === "R" ? result.measured_right_dbs : result.measured_left_dbs;
+  }
+  if (!Array.isArray(dbs) || dbs.length !== result.freqs.length) {
+    dbs = result.measured_dbs;
+  }
+  if (!Array.isArray(dbs) || dbs.length !== result.freqs.length) return null;
+  return { freq: result.freqs, db: dbs };
+}
+
+/**
+ * Az EQ-vászon célsáv-rétegének teljes kiszámítása a pillanatnyi állapotokból.
+ */
+export function computeEqTargetOverlay(input: ComputeEqTargetOverlayInput): EqTargetOverlayResult {
+  const activeEntries: Array<{ slot: 0 | 1 | 2; id: string; kind: TargetKind }> = [];
+  for (let i = 0; i < MAX_TARGET_BANDS; i++) {
+    const id = input.slots[i];
+    if (!id) continue;
+    const kind = targetKindOfId(id, input.libraryItems);
+    if (!kind) continue;
+    activeEntries.push({ slot: i as 0 | 1 | 2, id, kind });
+  }
+
+  if (activeEntries.length === 0) {
+    return {
+      bands: [],
+      activeBand: null,
+      mode: "none",
+      measurementSource: "none",
+      resolvedNorm: "1k",
+      yAxisLabelKey: yAxisLabelKeyForNorm("1k", false),
+      expected: null,
+    };
+  }
+
+  // Aktív sáv kiválasztása (ha az activeSlot üres, az első érvényes sáv nyer)
+  const chosenEntry =
+    activeEntries.find((e) => e.slot === input.activeSlot) ?? activeEntries[0]!;
+  const primaryKind = chosenEntry.kind;
+
+  // Mérés forrása a fő (aktív) cél fajtája szerint:
+  // szobacélnál a szobamérés, fejhallgató/IEM célnál a saját fejhallgató gyorsítótárazott mérése
+  let measurement: FrCurve | null = null;
+  let measurementSource: "none" | "room" | "headphone" = "none";
+  if (primaryKind === "room" && input.room?.result) {
+    const rm = roomMeasuredCurve(input.room.result, input.eqSplit, input.eqActiveChannel);
+    if (rm) {
+      measurement = rm;
+      measurementSource = "room";
+    }
+  } else if ((primaryKind === "headphone" || primaryKind === "iem") && input.ownHpCurve) {
+    // Fejhallgató mérés: simítva a meglévő változó oktávszélességű simítóval (alterv 4.5)
+    const grid = targetGrid();
+    const interp = interpolateLogF(input.ownHpCurve, grid);
+    const smoothed = smoothVariableOctave(grid, interp);
+    measurement = { freq: grid, db: smoothed };
+    measurementSource = "headphone";
+  }
+
+  const hasMeasurement = measurement !== null;
+  const resolvedNorm = resolveNormMode(input.norm, hasMeasurement, primaryKind);
+  const grid = targetGrid();
+
+  const bands: ResolvedTargetBand[] = [];
+  for (const entry of activeEntries) {
+    let rawCenterDb: number[] | null = null;
+    let builtinRoom: BuiltinRoomTargetDef | null = null;
+    let isApproximation = false;
+    let isAutoEq = false;
+
+    if (entry.id.startsWith("builtin:")) {
+      const def = getBuiltinTarget(entry.id.slice("builtin:".length));
+      if (!def) continue;
+      if (isBuiltinRoomTarget(def)) {
+        builtinRoom = def;
+        // Alterv 4.1: ha van szobamérés és a cél megegyezik a motor célparamétereivel, a motor target_dbs görbéje az igazság
+        const roomRes = input.room?.result;
+        if (
+          roomRes &&
+          input.room &&
+          roomParamsMatch(def.roomParams, input.room) &&
+          Array.isArray(roomRes.target_dbs) &&
+          roomRes.target_dbs.length === roomRes.freqs.length &&
+          roomRes.freqs.length >= 2
+        ) {
+          rawCenterDb = interpolateLogF({ freq: roomRes.freqs, db: roomRes.target_dbs }, grid);
+        } else {
+          rawCenterDb = evaluateBuiltinTarget(def, grid);
+        }
+      } else {
+        isApproximation = true;
+        rawCenterDb = evaluateBuiltinTarget(def, grid);
+      }
+    } else if (entry.id.startsWith("lib:")) {
+      const doc = input.libraryItems.find((d) => d.id === entry.id.slice("lib:".length));
+      if (!doc) continue;
+      rawCenterDb = evaluateTarget(doc, grid);
+    } else if (entry.id.startsWith("autoeq:")) {
+      const name = entry.id.slice("autoeq:".length);
+      const curve = input.remoteCurves[name];
+      if (!curve) continue;
+      isAutoEq = true;
+      rawCenterDb = interpolateLogF(curve, grid);
+    }
+
+    if (!rawCenterDb) continue;
+
+    const bandCurve = buildTargetBand({
+      freq: grid,
+      rawCenterDb,
+      kind: entry.kind,
+      tolerance: input.tolerance,
+      norm: resolvedNorm,
+      tiltDbPerOct: input.tiltDbPerOct,
+    });
+
+    bands.push({
+      ...bandCurve,
+      id: entry.id,
+      slot: entry.slot,
+      kind: entry.kind,
+      active: entry.slot === chosenEntry.slot,
+      builtinRoom,
+      isApproximation,
+      isAutoEq,
+    });
+  }
+
+  if (bands.length === 0) {
+    return {
+      bands: [],
+      activeBand: null,
+      mode: "none",
+      measurementSource: "none",
+      resolvedNorm: "1k",
+      yAxisLabelKey: yAxisLabelKeyForNorm("1k", false),
+      expected: null,
+    };
+  }
+
+  // Ha az eredeti chosenEntry betöltés alatt állt (pl. még letöltődő AutoEq cél), az első kész sáv legyen aktív
+  if (!bands.some((b) => b.active)) {
+    bands[0] = { ...bands[0]!, active: true };
+  }
+  const activeBand = bands.find((b) => b.active) ?? bands[0]!;
+
+  const expected = measurement
+    ? computeExpectedCurve({
+        grid,
+        measurement,
+        bands: input.activeEqBands,
+        sampleRate: input.sampleRate,
+        norm: resolvedNorm,
+        eqEnabled: input.eqEnabled,
+      })
+    : null;
+
+  return {
+    bands,
+    activeBand,
+    mode: expected ? "expected" : "guide",
+    measurementSource,
+    resolvedNorm,
+    yAxisLabelKey: yAxisLabelKeyForNorm(resolvedNorm, Boolean(expected)),
+    expected: expected
+      ? {
+          freq: expected.freq,
+          measuredNormDb: expected.measuredNormDb,
+          expectedDb: expected.expectedDb,
+        }
+      : null,
+  };
+}
+
+/** A célréteg függőleges terjedelme [lo, hi] a megadott frekvenciaablakban (J1 kiterjesztéshez). */
+export function computeOverlayExtent(
+  overlay: EqTargetOverlayResult,
+  fMin: number,
+  fMax: number,
+  nyquist: number
+): { lo: number; hi: number } | null {
+  if (overlay.mode === "none" || overlay.bands.length === 0) return null;
+  return targetOverlayExtent(
+    overlay.bands,
+    overlay.expected ? { freq: overlay.expected.freq, db: overlay.expected.expectedDb } : null,
+    fMin,
+    fMax,
+    nyquist
+  );
+}
