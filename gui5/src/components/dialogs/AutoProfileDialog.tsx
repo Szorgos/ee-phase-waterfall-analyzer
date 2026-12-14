@@ -16,7 +16,6 @@ export function AutoProfileDialog() {
   const lang = useAppStore((s) => s.lang);
   const activeModal = useSystemStore((s) => s.activeModal);
   const closeModal = useSystemStore((s) => s.closeModal);
-  const showToast = useSystemStore((s) => s.showToast);
 
   const presetsDoc = useDspStore((s) => s.presetsDoc);
   const outputSinks = useDspStore((s) => s.outputSinks);
@@ -60,8 +59,8 @@ export function AutoProfileDialog() {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    saveAutoProfileConfig(draft);
-    showToast(t("lib.saved", { name: t("profile.autoSwitch") }), "ok");
+    // A „Mentve” üzenet a motor válaszára (auto_profile_config) jelenik meg: toolsStore
+    saveAutoProfileConfig(draft, { confirm: true });
     closeModal();
   };
 

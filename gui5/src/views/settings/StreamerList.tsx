@@ -90,7 +90,9 @@ export function StreamerList() {
                       type="button"
                       className={`aq-btn h-[28px] text-[12px] ${target.id === d.id ? "aq-btn-active" : ""}`}
                       aria-pressed={target.id === d.id}
-                      onClick={() => select(d.id)}
+                      // Bekapcsolt állapotban a második nyomás visszavált erre a gépre (streamer_select {id:""},
+                      // mint a sáv „Vissza erre a gépre” gombja)
+                      onClick={() => select(target.id === d.id ? "" : d.id)}
                       data-testid="btn-streamer-play-here"
                     >
                       {t("streamer.playHere")}

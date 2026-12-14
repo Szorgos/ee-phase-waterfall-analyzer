@@ -183,4 +183,3 @@ export function hangTeruletek(lang: "hu" | "en"): Terulet[] {
 }
 /** A Hang nézet tesztadatának ékezetes szövegei (az angol futás ezeket nem tekinti fordítatlan szövegnek). */
 export const HANG_TESZTADAT = ["Első", "Második", "A kimenet", "B kimenet", "proba.wav"];
-

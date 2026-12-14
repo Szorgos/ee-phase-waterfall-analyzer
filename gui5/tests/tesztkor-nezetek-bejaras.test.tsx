@@ -1,5 +1,5 @@
 import { act, type ReactNode } from "react";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { GlobalDialogs } from "@/components/dialogs/GlobalDialogs";
 import { GlobalBanners } from "@/components/GlobalBanners";
 import { PlayerBar } from "@/components/PlayerBar";
@@ -515,7 +515,7 @@ describe.skipIf(JAVASLAT)("Tesztkör 3: a többi nézet felület-bejárása", ()
   });
 });
 
-// ------------------------------------------------------------------ jelöltek és ismert hibák
+// ------------------------------------------------------------------ a javított hibák (J2) és a döntések
 
 /** Egy egyszeri terület a külön esetekhez (a bejárás nélkül). */
 function egy(nev: string, felallit: () => ReactNode, extra: Partial<Terulet> = {}): Terulet {
@@ -523,34 +523,29 @@ function egy(nev: string, felallit: () => ReactNode, extra: Partial<Terulet> = {
 }
 const testid = (id: string) => document.querySelector(`[data-testid="${id}"]`);
 const toastok = () => useSystemStore.getState().toasts.map((x) => x.text);
-/**
- * Ismert hiba esete: `it.fails`. Az `AQ_TESZTKOR_HIBAK=1` futás sima `it`-ként futtatja, hogy látsszon: az eset a
- * hibát jelző feltételen bukik meg (és nem egy elromlott előfeltételen, ami az `it.fails`-t hamisan zöldre vinné).
- */
-const hibaEset = process.env.AQ_TESZTKOR_HIBAK ? it : it.fails;
-const STREAMER_CEL ={ id: "d1", name: "Living Room Renderer", status: "playing", error: "", volume: null, muted: null };
+const STREAMER_CEL = { id: "d1", name: "Living Room Renderer", status: "playing", error: "", volume: null, muted: null };
 
 /**
- * A terv jelöltjei (F9, F11, F16, F17, F18, F21, F23) és az S3-ban talált új hibák (F25, F26). Az ismert hiba
- * `it.fails` esetként áll: ha kijavítják, az eset megbukik, és sima esetté kell átírni (a leltár `ismertHiba`
- * jelölésével együtt). A „ma így van” esetek a vitatott viselkedést rögzítik; ezekről a tulajdonos dönt.
+ * Az S3-ban talált hibák (F16, F25, F26, F9, F17, F18, F21) a J2 javítás után sima esetként, és a tulajdonos két
+ * döntése (F11: marad; F23: üresen, magyarázattal). Új ismert hibánál a leltárban `ismertHiba` jelölés, és külön
+ * `it.fails` eset kell; ha kijavítják, az eset megbukik, és sima esetté kell átírni.
  */
-describe.skipIf(JAVASLAT)("Tesztkör 3: jelöltek és ismert hibák", () => {
+describe.skipIf(JAVASLAT)("Tesztkör 3: a javított hibák és a döntések", () => {
   const ismert = (id: string) => [...eredmenyek.values()].flatMap((r) => r.ismert[id] ?? []);
 
+  beforeEach(() => useSystemStore.setState({ toasts: [] }));
   afterAll(() => unmount());
 
-  it("a leltár ismertHiba jelölései: csak az F16, és a bejárás meg is találta", () => {
+  it("a leltárban nincs ismertHiba jelölés, és a bejárás sem gyűjtött ilyet", () => {
     const ids = new Set<string>();
     for (const sorok of Object.values(LELTAR)) {
       for (const s of Object.values(sorok)) if (s.ismertHiba) ids.add(s.ismertHiba.split(":")[0]!.trim());
     }
-    expect([...ids]).toEqual(["F16"]);
-    expect(ismert("F16").length).toBeGreaterThan(0);
+    expect([...ids]).toEqual([]);
+    expect(ismert("F16")).toEqual([]);
   });
 
-  // F16: a hálózati lejátszó „Lejátszás itt” gombja aria-pressed kapcsolóként jelenik meg, de nem kapcsolható ki
-  hibaEset("F16: a kiválasztott lejátszó „Lejátszás itt” gombja másodszorra visszakapcsol erre a gépre", () => {
+  it("F16: a kiválasztott lejátszó „Lejátszás itt” gombja másodszorra visszavált erre a gépre (streamer_select {id:\"\"})", () => {
     mount(
       egy("F16", () => {
         const n = beallitas("output", { streamers: STREAMERS })();
@@ -562,44 +557,50 @@ describe.skipIf(JAVASLAT)("Tesztkör 3: jelöltek és ismert hibák", () => {
       const btn = testid("btn-streamer-play-here")!;
       expect(btn.getAttribute("aria-pressed")).toBe("true");
       click(btn);
-      expect(sent.some((m) => m.type === "streamer_select" && m.id === "")).toBe(true);
+      expect(sent.filter((m) => m.type === "streamer_select")).toEqual([{ type: "streamer_select", id: "", mode: "file" }]);
+      expect(engineProblems("streamer_select", ["id", "mode"])).toEqual([]);
     } finally {
       unmount();
     }
   });
 
-  // F25 (új, S3): az openApoConfigurator aszinkron (Promise<boolean>), a GlobalBanners szinkron igaznak veszi,
-  // ezért a sikertelen megnyitásról szóló figyelmeztetés soha nem jelenik meg (GlobalBanners.tsx handleOpenApo).
-  hibaEset("F25: ha az Equalizer APO beállítója nem nyílik meg, figyelmeztetés jelenik meg", async () => {
+  it("F25: ha az Equalizer APO beállítója nem nyílik meg, figyelmeztetés jelenik meg; ha megnyílik, nem", async () => {
     const t = SAVOK.find((x) => x.nev === "Sávok – Windows APO")!;
-    mount(
-      egy("F25", () => {
-        const n = t.felallit();
-        (window as unknown as { aetherOpenApoConfigurator?: () => boolean }).aetherOpenApoConfigurator = () => false;
-        return n;
-      })
-    );
-    try {
-      click(testid("btn-open-apo-config")!);
-      await act(async () => {
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-      expect(toastok()).toContain(translateNyelven("engine.apoConfiguratorFailed"));
-    } finally {
-      unmount();
+    for (const nyilt of [false, true]) {
+      useSystemStore.setState({ toasts: [] });
+      mount(
+        egy("F25", () => {
+          const n = t.felallit();
+          (window as unknown as { aetherOpenApoConfigurator?: () => boolean }).aetherOpenApoConfigurator = () => nyilt;
+          return n;
+        })
+      );
+      try {
+        click(testid("btn-open-apo-config")!);
+        await act(async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        const vart = translateNyelven("engine.apoConfiguratorFailed");
+        if (nyilt) expect(toastok()).not.toContain(vart);
+        else expect(toastok()).toContain(vart);
+      } finally {
+        unmount();
+      }
     }
   });
 
-  // F26 (új, S3): a motor a sikertelen rádióműveletre `radio_result {ok:false, error}` választ küld
-  // (radio_bridge.hpp), de a gui5 ezt az üzenetet nem kezeli: a hiba (pl. távoli, nem admin kliensnél) néma marad.
-  // A régi felület kezeli (gui_player.js: radio_result -> toast).
-  hibaEset("F26: a sikertelen rádióállomás-törlésről (radio_result ok:false) a felhasználó üzenetet kap", () => {
+  it("F26: a sikertelen rádióműveletről (radio_result ok:false) a felhasználó lefordított üzenetet kap", () => {
     mount(egy("F26", zenetar("radio", RADIO_ALLAPOT)));
     try {
       act(() => usePlayerStore.getState().ingestServerMessage({ type: "radio_result", ok: false, error: "remote" } as never));
       tick();
-      expect(toastok().length).toBeGreaterThan(0);
+      expect(toastok()).toEqual([translateNyelven("lib.error").replace("{e}", translateNyelven("lib.r_remote"))]);
+      // Ismeretlen kódnál általános szöveg a kóddal, nem nyers kulcs (F18)
+      act(() => usePlayerStore.getState().ingestServerMessage({ type: "radio_result", ok: false, error: "proxy" } as never));
+      tick();
+      expect(toastok().at(-1)).toContain("proxy");
+      expect(toastok().join("\n")).not.toContain("lib.r_");
     } finally {
       unmount();
     }
@@ -632,33 +633,44 @@ describe.skipIf(JAVASLAT)("Tesztkör 3: jelöltek és ismert hibák", () => {
     }
   });
 
-  // F11 (ma így van, a tulajdonos dönt): a sima „Lejátszás” kikapcsolja a sor keverését
-  it("F11 (ma így van): a sima Lejátszás a queue_play előtt queue_shuffle {on:false}-t küld, bekapcsolt keverésnél is", () => {
-    mount(egy("F11", zenetar("albums", { albums: ALBUMS, albumsTotal: 2, currentAlbum: ALBUM_DETAIL, queueShuffle: true })));
-    try {
-      click(testid("btn-album-play")!);
-      expect(sent.map((m) => m.type)).toEqual(["queue_shuffle", "queue_play"]);
-      expect(sent[0]).toEqual({ type: "queue_shuffle", on: false });
-    } finally {
-      unmount();
+  // F11 (a tulajdonos döntése: marad): a „Lejátszás” sorrendben játszik, a „Keverve” keverve
+  it("F11: a „Lejátszás” sorrendben indít (queue_shuffle {on:false}), a „Keverve” keverve (on:true), bekapcsolt keverésnél is", () => {
+    for (const [gomb, on] of [["btn-album-play", false], ["btn-album-shuffle", true]] as const) {
+      mount(egy("F11", zenetar("albums", { albums: ALBUMS, albumsTotal: 2, currentAlbum: ALBUM_DETAIL, queueShuffle: true })));
+      try {
+        const el =
+          testid(gomb) ??
+          Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Keverve")!;
+        click(el);
+        expect(sent.map((m) => m.type), gomb).toEqual(["queue_shuffle", "queue_play"]);
+        expect(sent[0], gomb).toEqual({ type: "queue_shuffle", on });
+      } finally {
+        unmount();
+      }
     }
   });
 
-  // F23 (ma így van): a kizárólagos mód kikapcsolása után a DoP jelölője bejelölve, letiltva marad; a motor csak
-  // kizárólagos módban használja (exclusive && dsdDop), tehát hatása nincs, csak a jelölő félrevezető.
-  it("F23 (ma így van): kizárólagos mód nélkül a DoP jelölője bejelölve és letiltva látszik", () => {
+  // F23 (a tulajdonos döntése: üresen, magyarázattal): a mentett érték nem változik, kizárólagos módban visszajön
+  it("F23: kizárólagos mód nélkül a DoP jelölője üres és letiltott, magyarázattal; a mentett érték megmarad", () => {
     mount(egy("F23", beallitas("player", { audioOpts: { ...INITIAL.sys.audioOpts, ...AUDIO_OPTS, exclusive: false, dsdDop: true } })));
     try {
       const chk = testid("ao-dsd-dop-chk") as HTMLInputElement;
-      expect(chk.checked).toBe(true);
+      expect(chk.checked).toBe(false);
       expect(chk.disabled).toBe(true);
+      expect(testid("ao-dsd-dop-needs-exclusive")!.textContent).toBe(translateNyelven("ao.dsdDopNeedsExclusive"));
+      expect(useSystemStore.getState().audioOpts.dsdDop).toBe(true);
+      expect(sent).toEqual([]);
+      // Kizárólagos mód vissza: a DoP újra bejelölve, a magyarázat eltűnik
+      click(testid("ao-exclusive-chk")!);
+      expect(sent.at(-1)).toMatchObject({ type: "set_audio_opts", opts: { exclusive: true, dsdDop: true } });
+      expect((testid("ao-dsd-dop-chk") as HTMLInputElement).checked).toBe(true);
+      expect(testid("ao-dsd-dop-needs-exclusive")).toBeNull();
     } finally {
       unmount();
     }
   });
 
-  // F9: a felirat a fix „30 ms”-ot írja, miközben a motor a valódi korlátot küldi (quality.liveCapMs, 10–60 ms)
-  hibaEset("F9: az élő korlát felirata a motor által küldött korlátot (liveCapMs) írja ki", () => {
+  it("F9: az élő korlát felirata a motor által küldött korlátot (liveCapMs) írja ki", () => {
     mount(
       egy("F9", () => {
         alap({
@@ -678,46 +690,95 @@ describe.skipIf(JAVASLAT)("Tesztkör 3: jelöltek és ismert hibák", () => {
     );
     try {
       const txt = testid("quality-note-eq")!.textContent ?? "";
-      expect(txt).toContain("45");
+      expect(txt).toContain("45 ms");
+      expect(txt).not.toContain("30");
     } finally {
       unmount();
     }
   });
 
-  // F18: ismeretlen rádióhiba-kódnál a nyers fordítási kulcs látszik („lib.r_<kód>”), mert a translate a kulcsot
-  // adja vissza, és a `|| err` tartalék így soha nem fut le (RadioPane.tsx statusTextFor és a keresési hiba).
-  hibaEset("F18: ismeretlen rádióhiba-kódnál nem látszik nyers fordítási kulcs", () => {
+  it("F18: ismeretlen rádióhiba-kódnál általános szöveg látszik a kóddal, nem nyers fordítási kulcs", () => {
     mount(egy("F18", zenetar("radio", { ...RADIO_ALLAPOT, radioStatus: { state: "error", station: "r1", error: "proxy" } })));
     try {
-      expect(testid("radio-row-r1")!.textContent).not.toContain("lib.r_");
+      const txt = testid("radio-row-r1")!.textContent ?? "";
+      expect(txt).not.toContain("lib.r_");
+      expect(txt).toContain(translateNyelven("lib.r_other").replace("{e}", "proxy"));
     } finally {
       unmount();
     }
   });
 
-  // F17: a mentés sikerüzenete a motor visszaigazolása előtt megjelenik (LibraryRootsDialog, AutoProfileDialog)
-  hibaEset("F17: a zenei mappák mentésének sikerüzenete csak a motor visszaigazolása után jelenik meg", () => {
-    mount(egy("F17", ablak("libraryRoots")));
-    try {
+  it("F17: a zenei mappák „Mentve” üzenete csak a motor válasza (library a mappákkal) után jelenik meg; elutasításnál figyelmeztetés", () => {
+    for (const valasz of ["ok", "remote"] as const) {
       useSystemStore.setState({ toasts: [] });
-      click(testid("btn-library-roots-save")!);
-      expect(sent.length).toBeGreaterThan(0);
+      mount(egy("F17", ablak("libraryRoots")));
+      try {
+        click(testid("btn-library-roots-save")!);
+        expect(sent.map((m) => m.type)).toContain("library_set_roots");
+        expect(toastok(), "a motor válasza előtt").toEqual([]);
+        // Más library üzenet (mappák nélkül, pl. a bejárás állapota) nem igazolja a mentést
+        act(() => usePlayerStore.getState().ingestServerMessage({ type: "library", scanning: true } as never));
+        expect(toastok()).toEqual([]);
+        act(() =>
+          usePlayerStore
+            .getState()
+            .ingestServerMessage(
+              (valasz === "ok"
+                ? { type: "library", rev: 3, roots: ["/home/user/Music"], tracks: 2 }
+                : { type: "library_error", error: "remote" }) as never
+            )
+        );
+        const sz = useSystemStore.getState().toasts;
+        expect(sz.length, valasz).toBe(1);
+        expect(sz[0]!.kind, valasz).toBe(valasz === "ok" ? "ok" : "warn");
+        // Egy mentésre egy üzenet: a következő library üzenet már nem ad újat
+        act(() => usePlayerStore.getState().ingestServerMessage({ type: "library", rev: 4, roots: ["/home/user/Music"] } as never));
+        expect(useSystemStore.getState().toasts.length).toBe(1);
+      } finally {
+        unmount();
+      }
+    }
+  });
+
+  it("F17: az automatikus profil „Mentve” üzenete csak a motor válasza (auto_profile_config) után jelenik meg", () => {
+    mount(egy("F17 profil", ablak("autoProfile")));
+    try {
+      const mentes = testid("dialog-autoprofile")!.querySelector('button[type="submit"]')!;
+      click(mentes);
+      expect(sent.map((m) => m.type)).toContain("set_auto_profile_config");
       expect(toastok()).toEqual([]);
+      act(() =>
+        useToolsStore.getState().ingestServerMessage({
+          type: "auto_profile_config",
+          enabled: false,
+          mappings: { headphones: "", speakers: "", usb_dac: "", bluetooth: "" },
+          devices: {},
+        } as never)
+      );
+      expect(useSystemStore.getState().toasts.map((x) => x.kind)).toEqual(["ok"]);
     } finally {
       unmount();
     }
   });
 
-  // F21: a ReplayGain-mezők caps.player nélkül is látszanak, de a választás nem megy ki (buildAudioOptsPayload eldobja)
-  hibaEset("F21: lejátszó képesség (caps.player) nélkül a ReplayGain-választó nem látszik, vagy a választás kimegy", () => {
+  it("F21: lejátszó képesség (caps.player) nélkül a beépített lejátszó beállításai letiltva, magyarázattal", () => {
     mount(egy("F21", beallitas("player", { audioCaps: { ...AUDIO_CAPS, player: false } })));
     try {
-      const sel = testid("ao-rg-select") as HTMLSelectElement | null;
-      if (sel) {
-        setValue(sel, "album");
-        const m = sent.find((x) => x.type === "set_audio_opts") as { opts?: { replayGain?: string } } | undefined;
-        expect(m?.opts?.replayGain).toBe("album");
+      for (const id of ["ao-rg-select", "ao-rg-preamp", "ao-rg-clip", "ao-preload", "ao-load-advisor"]) {
+        expect((testid(id) as HTMLInputElement).disabled, id).toBe(true);
       }
+      expect(testid("ao-player-unavailable")!.textContent).toBe(translateNyelven("ao.noPlayerHint"));
+      // A zenei mappák gombja nem a lejátszó képességétől függ
+      expect((testid("btn-player-library-roots") as HTMLButtonElement).disabled).toBe(false);
+    } finally {
+      unmount();
+    }
+    // Képességgel nincs magyarázat, és a választás kimegy
+    mount(egy("F21 képességgel", beallitas("player")));
+    try {
+      expect(testid("ao-player-unavailable")).toBeNull();
+      setValue(testid("ao-rg-select") as HTMLSelectElement, "album");
+      expect(sent.find((x) => x.type === "set_audio_opts")).toMatchObject({ opts: { replayGain: "album" } });
     } finally {
       unmount();
     }

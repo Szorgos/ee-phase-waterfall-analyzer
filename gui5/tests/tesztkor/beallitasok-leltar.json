@@ -373,10 +373,9 @@
    "uzenet": "discover_streamers"
   },
   "btn-streamer-play-here": {
-   "fajta": "kapcsolo",
+   "fajta": "gomb",
    "uzenet": "streamer_select",
-   "mezo": "id",
-   "ismertHiba": "F16: a „Lejátszás itt” gomb aria-pressed kapcsolóként jelenik meg, de lenyomva nem kapcsolható ki (újranyomásra semmi nem történik)"
+   "megj": "a lenyomott állapotot a motor válasza (streamer_target) állítja; a második nyomás visszaváltását (id \"\") a külön F16 eset nézi"
   }
  },
  "Beállítások – DoP megerősítése": {
