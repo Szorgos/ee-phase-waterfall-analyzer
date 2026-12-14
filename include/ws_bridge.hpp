@@ -232,7 +232,7 @@ struct BridgeCallbacks {
      * Hangminőség M1b (live_source.hpp): a hangforrás szerinti döntés a platformtól (Linux). liveCapActive: fut-e most a
      * korlát; liveCapStatus: JSON-objektum {"active","reason","detection":true,"sources":[{"app","name","kind",
      * "override","active"}]}. Ha nincs megadva (Windows, macOS), a híd a hangopciók üzemmódjából dönt (felismerés
-     * nélkül: Automatikusban a korlát fut).
+     * nélkül csak a Mindig rövid korlátoz; az Automatikus nem, livesrc::capWithoutDetection).
      */
     std::function<bool()> liveCapActive;
     std::function<std::string()> liveCapStatus;
@@ -2409,12 +2409,13 @@ private:
         return true;
     }
 
-    /** Fut-e most az élő út korlátja (M1b): a platform döntése, vagy felismerés nélkül az üzemmód szerint. */
+    /** Fut-e most az élő út korlátja (M1b): a platform döntése, vagy felismerés nélkül az üzemmód szerint (csak a
+     *  Mindig rövid korlátoz, livesrc::capWithoutDetection). */
     bool qualityCapActive() const {
         if (!cb_.liveCap) return false;
         if (cb_.liveCapActive) return cb_.liveCapActive();
         audioopt::AudioOptions o;
-        return !(qualityAudioOptions(o) && o.liveCapMode == static_cast<int>(livesrc::Mode::Long));
+        return qualityAudioOptions(o) && livesrc::capWithoutDetection(o.liveCapMode);
     }
 
     /** state.quality.liveCap: az üzemmód, a döntés és oka, a felismert források (live_source.hpp). */
