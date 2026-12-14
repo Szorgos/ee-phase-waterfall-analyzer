@@ -19,6 +19,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, streamerStatusKey, useStreamerStore } from "@/store/streamerStore";
+import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
 
 export function formatDuration(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return "0:00";
@@ -100,7 +101,6 @@ export function PlayerBar() {
   const applyMute = streaming ? toggleStreamerMute : toggleMute;
 
   const [displayPos, setDisplayPos] = useState(media.position);
-  const [seekingPos, setSeekingPos] = useState<number | null>(null);
   const [dragVolPct, setDragVolPct] = useState<number | null>(null);
   const volThrottleRef = useRef<number>(0);
   const volTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -151,7 +151,10 @@ export function PlayerBar() {
   const fmtBadge = media.live ? "LIVE" : formatMediaFmt(media.fmt);
   // Léptetés közben (amíg az új dal el nem indul) a csúszka és a számláló áll.
   const shownVolPct = dragVolPct !== null ? dragVolPct : muted ? 0 : Math.round(volLevel * 100);
-  const shownPos = seekingPos !== null ? seekingPos : mediaSwitchPos !== null ? mediaSwitchPos : displayPos;
+  // A húzás magától elengedődik letiltáskor, számváltáskor és megszakított húzáskor (#114, utils/useSeekDrag.ts)
+  const seekDrag = useSeekDrag({ trackKey: seekTrackKey(media), enabled: canSeek, commit: seekTo });
+  const rawPos = seekDrag.pos !== null ? seekDrag.pos : mediaSwitchPos !== null ? mediaSwitchPos : displayPos;
+  const shownPos = media.duration > 0 ? Math.min(rawPos, media.duration) : rawPos;
 
   const handleQueueClick = () => {
     if (activeView === "sound") {
@@ -448,22 +451,10 @@ export function PlayerBar() {
               value={Math.min(Math.max(0, shownPos), Math.max(1, media.duration))}
               disabled={!canSeek}
               aria-label={t("np.seek")}
-              onChange={(e) => setSeekingPos(Number(e.target.value))}
-              onMouseUp={(e) => {
-                const v = Number((e.target as HTMLInputElement).value);
-                setSeekingPos(null);
-                seekTo(v);
-              }}
-              onTouchEnd={(e) => {
-                const v = Number((e.target as HTMLInputElement).value);
-                setSeekingPos(null);
-                seekTo(v);
-              }}
-              onKeyUp={(e) => {
-                const v = Number((e.target as HTMLInputElement).value);
-                setSeekingPos(null);
-                seekTo(v);
-              }}
+              onChange={(e) => seekDrag.move(Number(e.target.value))}
+              onMouseUp={(e) => seekDrag.release(Number((e.target as HTMLInputElement).value))}
+              onTouchEnd={(e) => seekDrag.release(Number((e.target as HTMLInputElement).value))}
+              onKeyUp={(e) => seekDrag.release(Number((e.target as HTMLInputElement).value))}
               data-testid="player-seek"
             />
             <span
