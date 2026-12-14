@@ -13,6 +13,8 @@
 import type { PlayerMediaSnapshot } from "@/store/playerStore";
 import type { SpectrumMessage } from "@/ws/protocol";
 import {
+  CLIP_DB,
+  LED_PEAK_DECAY_DB_PER_S,
   LEVEL_FLOOR_DB,
   PEAK_HOLD_MS,
   PEAK_LAMP_DB,
@@ -47,9 +49,18 @@ export interface AnalogLevels {
   /** −1 dBFS fölötti csúcs az utóbbi 1,5 s-ban, csatornánként */
   peakLampL: boolean;
   peakLampR: boolean;
+  /** LED-sáv és kompakt csík: 1,5 s-ig tartott, majd ~28 dB/s-mal lecsengő csúcsérték (dBFS), csatornánként */
+  peakHoldL: number;
+  peakHoldR: number;
+  /** 0 dBFS túlvezérlés (`peak >= 0`) az utóbbi 1,5 s-ban, csatornánként */
+  clipL: boolean;
+  clipR: boolean;
 }
 
-const SILENT_LEVELS: Omit<AnalogLevels, "perChannel" | "perChannelKnown" | "peakLampL" | "peakLampR"> = {
+const SILENT_LEVELS: Omit<
+  AnalogLevels,
+  "perChannel" | "perChannelKnown" | "peakLampL" | "peakLampR" | "peakHoldL" | "peakHoldR" | "clipL" | "clipR"
+> = {
   rmsL: LEVEL_FLOOR_DB,
   rmsR: LEVEL_FLOOR_DB,
   peakL: LEVEL_FLOOR_DB,
@@ -63,7 +74,8 @@ function isNum(v: unknown): v is number {
 }
 
 /**
- * A `spectrum` üzenetek gyűjtője. Csak az utolsó üzenetet és a csúcsfények idejét tartja meg.
+ * A `spectrum` üzenetek gyűjtője. Az utolsó üzenetet, a csúcsfények / CLIP időbélyegeit és a
+ * képkocka-ütemtől független, 1,5 s-os csúcstartást tartja nyilván.
  */
 export class AnalogFeedModel {
   private last: { rmsL: number; rmsR: number; peakL: number; peakR: number; peak: number; perChannel: boolean } | null =
@@ -71,7 +83,21 @@ export class AnalogFeedModel {
   private lastAt = Number.NEGATIVE_INFINITY;
   private peakUntilL = 0;
   private peakUntilR = 0;
+  private clipUntilL = 0;
+  private clipUntilR = 0;
+  private peakHoldVal: [number, number] = [LEVEL_FLOOR_DB, LEVEL_FLOOR_DB];
+  private peakHoldAt: [number, number] = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY];
   private everPerChannel = false;
+
+  /** Az időbélyegből számolt aktuális csúcstartás-érték (1,5 s tartás, majd 28 dB/s lecsengés). */
+  private decayedPeak(ch: 0 | 1, nowMs: number): number {
+    const val = this.peakHoldVal[ch];
+    if (val <= LEVEL_FLOOR_DB) return LEVEL_FLOOR_DB;
+    const holdEnd = this.peakHoldAt[ch] + PEAK_HOLD_MS;
+    if (nowMs <= holdEnd) return val;
+    const elapsedS = (nowMs - holdEnd) / 1000;
+    return Math.max(LEVEL_FLOOR_DB, val - LED_PEAK_DECAY_DB_PER_S * elapsedS);
+  }
 
   ingestSpectrum(msg: SpectrumMessage, nowMs: number): void {
     const perChannel = isNum(msg.rms_l) && isNum(msg.rms_r);
@@ -87,6 +113,18 @@ export class AnalogFeedModel {
     if (perChannel) this.everPerChannel = true;
     if (next.peakL > PEAK_LAMP_DB) this.peakUntilL = nowMs + PEAK_HOLD_MS;
     if (next.peakR > PEAK_LAMP_DB) this.peakUntilR = nowMs + PEAK_HOLD_MS;
+    if (perChannel) {
+      if (next.peakL >= CLIP_DB) this.clipUntilL = nowMs + PEAK_HOLD_MS;
+      if (next.peakR >= CLIP_DB) this.clipUntilR = nowMs + PEAK_HOLD_MS;
+      const peaks: [number, number] = [next.peakL, next.peakR];
+      for (const ch of [0, 1] as const) {
+        const cur = this.decayedPeak(ch, nowMs);
+        if (peaks[ch] > LEVEL_FLOOR_DB && peaks[ch] >= cur) {
+          this.peakHoldVal[ch] = peaks[ch];
+          this.peakHoldAt[ch] = nowMs;
+        }
+      }
+    }
     this.last = next;
     this.lastAt = nowMs;
   }
@@ -96,12 +134,31 @@ export class AnalogFeedModel {
     return this.lastAt;
   }
 
+  /** A csúcstartás, a csúcsfény és a CLIP kézi törlése (pl. LED-sáv „Csúcs törlése” gomb). */
+  clearPeakHold(): void {
+    this.peakUntilL = 0;
+    this.peakUntilR = 0;
+    this.clipUntilL = 0;
+    this.clipUntilR = 0;
+    this.peakHoldVal = [LEVEL_FLOOR_DB, LEVEL_FLOOR_DB];
+    this.peakHoldAt = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY];
+  }
+
   /** A pillanatnyi szintek; 300 ms üzenet nélkül csend. */
   levelsAt(nowMs: number): AnalogLevels {
     const fresh = this.last !== null && nowMs - this.lastAt <= FEED_TIMEOUT_MS;
     const perChannel = this.last ? this.last.perChannel : this.everPerChannel;
     const perChannelKnown = this.last !== null || this.everPerChannel;
-    const lamps = { peakLampL: nowMs < this.peakUntilL, peakLampR: nowMs < this.peakUntilR };
+    const curPeakL = fresh && this.last && perChannel ? this.last.peakL : LEVEL_FLOOR_DB;
+    const curPeakR = fresh && this.last && perChannel ? this.last.peakR : LEVEL_FLOOR_DB;
+    const lamps = {
+      peakLampL: nowMs < this.peakUntilL,
+      peakLampR: nowMs < this.peakUntilR,
+      peakHoldL: Math.max(curPeakL, this.decayedPeak(0, nowMs)),
+      peakHoldR: Math.max(curPeakR, this.decayedPeak(1, nowMs)),
+      clipL: nowMs < this.clipUntilL,
+      clipR: nowMs < this.clipUntilR,
+    };
     if (!fresh || !this.last) return { ...SILENT_LEVELS, perChannel, perChannelKnown, ...lamps };
     return { ...this.last, perChannelKnown, fresh: true, ...lamps };
   }
@@ -121,8 +178,7 @@ export class AnalogFeedModel {
   reset(): void {
     this.last = null;
     this.lastAt = Number.NEGATIVE_INFINITY;
-    this.peakUntilL = 0;
-    this.peakUntilR = 0;
+    this.clearPeakHold();
   }
 }
 

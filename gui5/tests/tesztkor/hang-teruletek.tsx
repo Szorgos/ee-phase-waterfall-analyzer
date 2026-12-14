@@ -147,6 +147,8 @@ export const TERULETEK: HangTerulet[] = [
   { nev: "EQ fejléc – külön bal/jobb", mit: "szinpad", allapot: { selectedModule: "eq", stageMode: "curve", eqSplit: true }, csak: /^btn-eq-ch-/ },
   { nev: "EQ – csatornák összevonása", mit: "szinpad", allapot: { selectedModule: "eq", stageMode: "curve", eqSplit: true }, nyit: ["btn-eq-split"], belul: MEGEROSITO },
   { nev: "Színpad – analóg", mit: "szinpad", allapot: { stageMode: "analog" } },
+  { nev: "Színpad – analóg (VU)", mit: "szinpad", allapot: { stageMode: "analog", analogMachine: "vu" }, csak: /^btn-analog-style-/ },
+  { nev: "Színpad – analóg (LED-sáv)", mit: "szinpad", allapot: { stageMode: "analog", analogMachine: "led" }, csak: /^btn-analog-led-/ },
   { nev: "Színpad – vízesés", mit: "szinpad", allapot: { stageMode: "waterfall" } },
   { nev: "Vízesés – beállítások", mit: "szinpad", allapot: { stageMode: "waterfall" }, nyit: ["btn-wf-settings"], belul: ".aq-popover-panel" },
   { nev: "DSP-lánc", mit: "inspektor", allapot: { moduleParamsOpen: false } },

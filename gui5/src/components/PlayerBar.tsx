@@ -13,6 +13,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { CompactLevelMeter } from "@/components/CompactLevelMeter";
 import { OutputPicker } from "@/components/OutputPicker";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -57,6 +58,7 @@ export function PlayerBar() {
   const setActiveView = useAppStore((s) => s.setActiveView);
   const setInspectorOpen = useAppStore((s) => s.setInspectorOpen);
   const occluded = useAppStore((s) => s.occluded);
+  const playerLevelMeter = useAppStore((s) => s.playerLevelMeter);
 
   const media = usePlayerStore((s) => s.media);
   const mediaArtUrl = usePlayerStore((s) => s.mediaArtUrl);
@@ -474,9 +476,14 @@ export function PlayerBar() {
         )}
       </div>
 
-      {/* Jobb: kimenetválasztó + hangerő (F-047). A választó a görgős hangerő dobozán kívül van, mert a felugró
-          listájának görgetése (portálon át is) a dobozhoz buborékolna. */}
-      <div className="flex items-center justify-end gap-2 flex-1 max-w-[320px] min-w-0">
+      {/* Jobb: opcionális kompakt szintcsík (C, alapból ki, R5) + kimenetválasztó + hangerő (F-047). A választó
+          a görgős hangerő dobozán kívül van, mert a felugró listájának görgetése a dobozhoz buborékolna. */}
+      <div
+        className={`flex items-center justify-end gap-2 flex-1 min-w-0 ${
+          playerLevelMeter ? "max-w-[500px]" : "max-w-[320px]"
+        }`}
+      >
+      {playerLevelMeter && <CompactLevelMeter />}
       <OutputPicker />
       <div
         ref={volBoxRef}

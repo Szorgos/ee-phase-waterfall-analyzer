@@ -29,6 +29,80 @@ export const NEEDLE_ANGLE_MAX = 42;
 export const PEAK_LAMP_DB = -1;
 export const PEAK_HOLD_MS = 1500;
 
+/** LED-sáv és kompakt szintcsík: 0 dBFS túlvezérlés-küszöb és csúcstartás lecsengési sebessége (dB/s). */
+export const CLIP_DB = 0;
+export const LED_PEAK_DECAY_DB_PER_S = 28;
+
+/**
+ * 36 szegmenses nemlineáris stúdióskála (−60…0 dBFS).
+ * Alul 3–4 dB, −18 dBFS körül 2 dB, −12…0 dBFS közt 1…0,2 dB felbontás.
+ * A −18 dBFS (0 VU) pontosan a 12. indexű (13.) szegmensre esik.
+ */
+export const LED_THRESHOLDS: readonly number[] = [
+  -60, -56, -52, -48, -44, -40, -36, -33, -30, -27, -24, -21,
+  -18, -16, -14, -12, -11, -10, -9, -8, -7, -6, -5, -4,
+  -3.5, -3, -2.5, -2, -1.5, -1.2, -1.0, -0.8, -0.6, -0.4, -0.2, 0.0,
+];
+export const LED_COUNT = LED_THRESHOLDS.length;
+export const LED_MIN_DB = LED_THRESHOLDS[0]!;
+
+export interface LedScaleTick {
+  idx: number;
+  label: string;
+  ref?: boolean;
+}
+
+/** A LED-sáv fő skálafeliratai (szegmens-indexhez igazítva). */
+export const LED_SCALE_TICKS: readonly LedScaleTick[] = [
+  { idx: 0, label: "−60" },
+  { idx: 3, label: "−48" },
+  { idx: 6, label: "−36" },
+  { idx: 10, label: "−24" },
+  { idx: 12, label: "−18", ref: true },
+  { idx: 15, label: "−12" },
+  { idx: 21, label: "−6" },
+  { idx: 25, label: "−3" },
+  { idx: 30, label: "−1" },
+  { idx: 35, label: "0" },
+];
+
+export type LedZone = "lo" | "mid" | "hi";
+
+/** A szegmens színzónája: −60…−18 (normál), −18…−3 (meleg/tartalék), −3…0 dBFS (csúcs). */
+export function ledZoneOf(db: number): LedZone {
+  if (db >= -3) return "hi";
+  if (db >= -18) return "mid";
+  return "lo";
+}
+
+/** dBFS → világító szegmensek száma (0…LED_COUNT). */
+export function dbToLedCount(db: number): number {
+  if (!Number.isFinite(db) || db < LED_MIN_DB) return 0;
+  let count = 0;
+  for (let i = 0; i < LED_COUNT; i++) {
+    if (db >= LED_THRESHOLDS[i]!) count = i + 1;
+    else break;
+  }
+  return count;
+}
+
+/** dBFS → csúcsjelző szegmens indexe (−1 ha a tartomány alatt van, különben 0…LED_COUNT−1). */
+export function dbToLedIndex(db: number): number {
+  const c = dbToLedCount(db);
+  return c > 0 ? c - 1 : -1;
+}
+
+/** Kompakt sztereó szintcsík: folytonos arány 0…1 a −60…0 dBFS tartományban (két szakaszos skála). */
+export function dbToCompactFraction(db: number): number {
+  if (!Number.isFinite(db) || db <= -60) return 0;
+  if (db >= 0) return 1;
+  // −60…−18 dB a sáv első 42 %-a, −18…0 dB a felső 58 %-a (jobban olvasható csúcstartomány)
+  if (db <= -18) {
+    return ((db + 60) / 42) * 0.42;
+  }
+  return 0.42 + ((db + 18) / 18) * 0.58;
+}
+
 /** Indulás és megállás simítása (s). Csak a mozgás simítása; a lejátszási állapot valós. */
 export const SPIN_TAU_S = 0.35;
 

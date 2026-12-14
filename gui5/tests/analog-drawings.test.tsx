@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { armTargetAngle, reelRadii, REEL } from "@/analog/analogMath";
-import { ANALOG_MACHINES, ANALOG_STYLES } from "@/analog/analogSettings";
+import { ANALOG_MACHINES, ANALOG_STYLES, stylesForMachine } from "@/analog/analogSettings";
 import { useAppStore } from "@/store/appStore";
 import { VU_LAYOUT } from "@/views/sound/analog/geometry";
 import { useDspStore } from "@/store/dspStore";
@@ -21,6 +21,7 @@ const PARTS: Record<string, string[]> = {
   reel: ["pack0", "pack1", "rot0", "rot1", "hub0", "hub1", "tape", "counter", "speedlamp"],
   tt: ["disc", "strobe", "arm", "runlamp"],
   vu: ["needle0", "needle1", "lamp0", "lamp1"],
+  led: ["ledRms0", "ledRms1", "ledPeak0", "ledPeak1", "ledClip0", "ledClip1", "ledClipText0", "ledClipText1"],
 };
 
 describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférhetőség, R20-állapotok", () => {
@@ -73,11 +74,11 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
         removeEventListener: () => {},
       }),
     });
-    useAppStore.setState({ lang: "hu", connectionPhase: "connected", occluded: false, activeView: "sound" });
+    useAppStore.setState({ lang: "hu", connectionPhase: "connected", occluded: false, activeView: "sound", gfxMode: "full" });
     useDspStore.setState({
       stageMode: "analog",
       analogMachine: "reel",
-      analogStyles: { reel: "metal", tt: "metal", vu: "metal" },
+      analogStyles: { reel: "metal", tt: "metal", vu: "metal", led: "card" },
     });
     setMedia({ available: true, live: false, playing: true, position: 30, duration: 100, fmt: { rate: 48000, bits: 16 } });
     usePlayerStore.setState({ mediaArtUrl: null });
@@ -114,12 +115,14 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
   const rotation = (name: string) => Number(/rotate\(([-\d.]+)/.exec(part(name)?.getAttribute("transform") ?? "")?.[1]);
   const click = (id: string) => act(() => q(`[data-testid="${id}"]`)?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
 
-  it("mind a 9 változat (3 gép × 3 stílus) kirajzolódik a képkockánként változó részekkel; az azonosítók egyediek és feloldhatók", () => {
+  it("minden gép × stílus változat kirajzolódik a képkockánként változó részekkel; az azonosítók egyediek és feloldhatók", () => {
     act(() => root.render(<AnalogStage />));
     for (const m of ANALOG_MACHINES) {
       click(`btn-analog-machine-${m}`);
-      for (const s of ANALOG_STYLES) {
-        click(`btn-analog-style-${s}`);
+      const styleList = stylesForMachine(m);
+      const loops = styleList.length > 0 ? styleList : (["card"] as const);
+      for (const s of loops) {
+        if (styleList.length > 0) click(`btn-analog-style-${s}`);
         runFrames(2);
         const drawing = q('[data-testid="analog-drawing"]')!;
         expect(drawing.getAttribute("data-machine")).toBe(m);
@@ -131,8 +134,8 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
         expect(new Set(ids).size, `${m}/${s}: egyedi id-k`).toBe(ids.length);
         const html = svg.outerHTML;
         const refs = [...html.matchAll(/url\(#([^)"]+)\)/g)].map((x) => x[1]!);
-        // a Fém és a Fa színátmenetekből és mintákból áll; a Vonalas csak a téma felületszíneiből
-        if (s !== "line") expect(refs.length, `${m}/${s}: url(#…) hivatkozások`).toBeGreaterThan(3);
+        // a Fém, Fa és VU Tömör kártya színátmenetekből áll; a Vonalas és a LED-sáv direkt tématokenekből
+        if (s !== "line" && m !== "led") expect(refs.length, `${m}/${s}: url(#…) hivatkozások`).toBeGreaterThan(3);
         for (const r of refs) expect(ids, `${m}/${s}: url(#${r})`).toContain(r);
         // a helyőrző és a régi kulcs eltűnt
         expect(container.textContent).not.toContain("Egyszerűsített előnézet");
@@ -144,8 +147,10 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
     act(() => root.render(<AnalogStage />));
     for (const m of ANALOG_MACHINES) {
       click(`btn-analog-machine-${m}`);
-      for (const s of ANALOG_STYLES) {
-        click(`btn-analog-style-${s}`);
+      const styleList = stylesForMachine(m);
+      const loops = styleList.length > 0 ? styleList : (["card"] as const);
+      for (const s of loops) {
+        if (styleList.length > 0) click(`btn-analog-style-${s}`);
         const svg = q('[data-testid="analog-drawing"] svg')!;
         for (const el of svg.querySelectorAll("*")) {
           for (const attr of ["fill", "stroke", "stop-color", "style"]) {
@@ -154,7 +159,7 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
           }
         }
         // a változók legalább a kitöltésekben megjelennek (a stílus tényleg a tokenekből jön)
-        expect(svg.outerHTML).toMatch(/var\(--(an-|surface-|ink|border-strong|danger|accent-text)/);
+        expect(svg.outerHTML).toMatch(/var\(--(an-|vu-|led-|surface-|ink|border-strong|danger|accent-text)/);
       }
     }
   });

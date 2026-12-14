@@ -48,6 +48,15 @@ function readInitialView(): WorkspaceId {
 /** F3 / J5: az Eszközök munkaterület oldala: kártyák, Mérés vagy Összevetés. */
 export type ToolsPage = "cards" | "measure" | "compare";
 const STORAGE_TOOLS_PAGE = "aqulify_tools_page";
+export const STORAGE_PLAYER_LEVEL_METER = "aqulify_player_level_meter";
+
+function readInitialPlayerLevelMeter(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_PLAYER_LEVEL_METER) === "1";
+  } catch {
+    return false;
+  }
+}
 
 function readInitialToolsPage(): ToolsPage {
   try {
@@ -109,6 +118,8 @@ export interface AppState {
   /** R22: az érvényes grafikai mód és a forrása (felhasználó / telepítő / alapérték) */
   gfxMode: GfxMode;
   gfxSource: GfxSource;
+  /** V3 3c: kompakt sztereó szintcsík a lejátszósávban (alapból ki, R5) */
+  playerLevelMeter: boolean;
   lang: LangCode;
   inspectorOpen: boolean;
 
@@ -121,6 +132,7 @@ export interface AppState {
   refreshSystemTheme: () => void;
   setButtonStyle: (style: ButtonStyle) => void;
   setGfxMode: (mode: GfxMode) => void;
+  setPlayerLevelMeter: (enabled: boolean) => void;
   setLang: (lang: LangCode, persist?: boolean) => void;
   setActiveTargetId: (targetId: string) => void;
   setInspectorOpen: (open: boolean) => void;
@@ -177,6 +189,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   buttonStyle: initialButtonStyle,
   gfxMode: initialGfx.mode,
   gfxSource: initialGfx.source,
+  playerLevelMeter: readInitialPlayerLevelMeter(),
   lang: initialLang,
   inspectorOpen: false,
 
@@ -361,6 +374,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     saveGfx(mode);
     applyGfxToDocument(mode);
     set({ gfxMode: mode, gfxSource: "user" });
+  },
+
+  setPlayerLevelMeter: (enabled) => {
+    try {
+      localStorage.setItem(STORAGE_PLAYER_LEVEL_METER, enabled ? "1" : "0");
+    } catch {
+      // Privát/korlátozott tárhely esetén csak a munkamenet idejére érvényes
+    }
+    set({ playerLevelMeter: enabled });
   },
 
   setLang: (lang, persist = true) => {

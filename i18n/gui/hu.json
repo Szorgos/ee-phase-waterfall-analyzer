@@ -2356,5 +2356,19 @@
   "hpc.allBrands": "Minden gyártó ({n})",
   "hpc.searchPlaceholder": "Modell vagy mérő keresése…",
   "hpc.noResults": "Nincs találat.",
-  "hpc.addedTag": "hozzáadva"
+  "hpc.addedTag": "hozzáadva",
+  "analog.machine.led": "LED-sáv",
+  "analog.style.card": "Tömör kártya",
+  "analog.cap.ledRef": "Bal és jobb csatorna külön; −60…0 dBFS, 1,5 s csúcstartás, túlvezérlés ≥ 0 dBFS.",
+  "analog.labelNoStyle": "{machine}: {state}",
+  "analog.clipCol": "0 dBFS",
+  "analog.clipOk": "RENDBEN",
+  "analog.clipOn": "TÚLVEZ.",
+  "analog.resetPeak": "Csúcs törlése",
+  "analog.clipLitL": "Túlvezérlés a bal csatornán",
+  "analog.clipLitR": "Túlvezérlés a jobb csatornán",
+  "analog.clipLitLR": "Túlvezérlés mindkét csatornán",
+  "pref.playerLevelMeter": "Szintcsík a lejátszósávban",
+  "pref.playerLevelMeterHint": "Kompakt bal/jobb dBFS szintcsík és 0 dBFS túlvezérlés-jelző a lejátszósávban. Kikapcsolva nem fut.",
+  "player.levelMeterAria": "Kompakt sztereó szintmérő (−60…0 dBFS)"
 }

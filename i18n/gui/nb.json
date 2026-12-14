@@ -2356,5 +2356,19 @@
   "hpc.allBrands": "All brands ({n})",
   "hpc.searchPlaceholder": "Search model or source…",
   "hpc.noResults": "No matches.",
-  "hpc.addedTag": "added"
+  "hpc.addedTag": "added",
+  "analog.machine.led": "LED bar",
+  "analog.style.card": "Solid card",
+  "analog.cap.ledRef": "Left and right channels separately; −60…0 dBFS, 1.5 s peak hold, clip ≥ 0 dBFS.",
+  "analog.labelNoStyle": "{machine}: {state}",
+  "analog.clipCol": "0 dBFS",
+  "analog.clipOk": "OK",
+  "analog.clipOn": "CLIP",
+  "analog.resetPeak": "Reset peak",
+  "analog.clipLitL": "Clipping on the left channel",
+  "analog.clipLitR": "Clipping on the right channel",
+  "analog.clipLitLR": "Clipping on both channels",
+  "pref.playerLevelMeter": "Level meter in player bar",
+  "pref.playerLevelMeterHint": "Compact left/right dBFS level meter with 0 dBFS clip indicator in the player bar. Inactive when turned off.",
+  "player.levelMeterAria": "Compact stereo level meter (−60…0 dBFS)"
 }

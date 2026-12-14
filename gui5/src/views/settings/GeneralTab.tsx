@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  Activity,
   ArrowLeft,
   Bug,
   Download,
@@ -63,6 +64,8 @@ export function GeneralTab({
   const gfxMode = useAppStore((s) => s.gfxMode);
   const gfxSource = useAppStore((s) => s.gfxSource);
   const setGfxMode = useAppStore((s) => s.setGfxMode);
+  const playerLevelMeter = useAppStore((s) => s.playerLevelMeter);
+  const setPlayerLevelMeter = useAppStore((s) => s.setPlayerLevelMeter);
   const dock = useInspectorDockStore((s) => s.dock);
   const setDock = useInspectorDockStore((s) => s.setDock);
 
@@ -232,6 +235,24 @@ export function GeneralTab({
               ))}
             </select>
           </div>
+
+          {/* V3 3c: kompakt sztereó szintcsík a lejátszósávban (alapból ki, R5) */}
+          <label className="flex items-start gap-2.5 cursor-pointer pt-1 border-t border-border">
+            <input
+              type="checkbox"
+              className="mt-2.5"
+              checked={playerLevelMeter}
+              onChange={(e) => setPlayerLevelMeter(e.target.checked)}
+              data-testid="settings-player-level-meter"
+            />
+            <div className="pt-2">
+              <div className="flex items-center gap-1.5 font-medium text-ink">
+                <Activity size={14} className="text-ink-muted" aria-hidden="true" />
+                <span>{t("pref.playerLevelMeter")}</span>
+              </div>
+              <div className="text-[11px] text-ink-muted">{t("pref.playerLevelMeterHint")}</div>
+            </div>
+          </label>
 
           {/* Online borítókeresés (alapból KI): csak ez a felület kérdez, a motor nem */}
           <label className="flex items-start gap-2.5 cursor-pointer pt-1 border-t border-border">

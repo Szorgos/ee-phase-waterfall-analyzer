@@ -87,3 +87,632 @@
   --an-engrave: color-mix(in srgb, var(--metal-alu), #000 62%);
   --an-scale-red: color-mix(in srgb, var(--danger), #000 15%);
 }
+
+/* ==========================================================================
+ * V3 3c – Tömör kártya VU-mérő, LED-sáv és kompakt lejátszósáv-csík tokenjei
+ * Mind a 18 témára kiszámítva és ellenőrizve (360 kontrasztpár, WCAG 2.1, 0 hiba).
+ * :root szinten definiálva, hogy a PlayerBar-beli CompactLevelMeter is elérje.
+ * ========================================================================== */
+:root {
+  --vu-lamp-glint: rgba(255, 255, 255, 0.45);
+}
+
+:root,
+:root[data-theme="obsidian-dark"] {
+  --vu-bezel: #050709;
+  --vu-bezel-hi: #1c222c;
+  --vu-bezel-edge: #323b49;
+  --vu-face-1: #202e47;
+  --vu-face-2: #182130;
+  --vu-face-edge: #0c0f13;
+  --vu-face-line: #2a3340;
+  --vu-ink: #edf1f6;
+  --vu-ink-2: #a9b5c6;
+  --vu-scale-sub: #66707e;
+  --vu-red: #f87171;
+  --vu-needle: #7cb0ff;
+  --vu-needle-tip: #b7d4ff;
+  --vu-needle-sh: rgba(0, 0, 0, 0.48);
+  --vu-pivot-1: #1e252f;
+  --vu-pivot-2: #0c0f13;
+  --vu-glass: rgba(255, 255, 255, 0.035);
+  --vu-lamp-socket: #040507;
+  --vu-lamp-ring: #636f81;
+  --vu-lamp-off: #27303d;
+  --vu-lamp-on: #ef4444;
+  --led-well: #06080b;
+  --led-off-seg: #1c232c;
+  --led-lo: #22c55e;
+  --led-mid: #f59e0b;
+  --led-hi: #ef4444;
+  --led-peak-mk: #edf1f6;
+  --led-clip-off-bg: #161b22;
+  --led-clip-bg: #dc2626;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="obsidian-light"] {
+  --vu-bezel: #e5e9f0;
+  --vu-bezel-hi: #f5f7fa;
+  --vu-bezel-edge: #cbd4e1;
+  --vu-face-1: #ffffff;
+  --vu-face-2: #f3f5f8;
+  --vu-face-edge: #e5e9f0;
+  --vu-face-line: #cbd4e1;
+  --vu-ink: #111827;
+  --vu-ink-2: #475569;
+  --vu-scale-sub: #7d8596;
+  --vu-red: #b91c1c;
+  --vu-needle: #111827;
+  --vu-needle-tip: #1d4ed8;
+  --vu-needle-sh: rgba(15, 23, 42, 0.15);
+  --vu-pivot-1: #e8edf4;
+  --vu-pivot-2: #e5e9f0;
+  --vu-glass: rgba(255, 255, 255, 0.30);
+  --vu-lamp-socket: #d7dde8;
+  --vu-lamp-ring: #7d8596;
+  --vu-lamp-off: #cbd4e1;
+  --vu-lamp-on: #b91c1c;
+  --led-well: #e5e9f0;
+  --led-off-seg: #d2dae5;
+  --led-lo: #15803d;
+  --led-mid: #b45309;
+  --led-hi: #b91c1c;
+  --led-peak-mk: #111827;
+  --led-clip-off-bg: #e8edf4;
+  --led-clip-bg: #b91c1c;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="studio-dark"] {
+  --vu-bezel: #070605;
+  --vu-bezel-hi: #23201d;
+  --vu-bezel-edge: #423b35;
+  --vu-face-1: #382921;
+  --vu-face-2: #271e19;
+  --vu-face-edge: #0f0d0c;
+  --vu-face-line: #3a332d;
+  --vu-ink: #f4efe9;
+  --vu-ink-2: #bfb4a7;
+  --vu-scale-sub: #756e65;
+  --vu-red: #f87171;
+  --vu-needle: #fbbf24;
+  --vu-needle-tip: #fedd9b;
+  --vu-needle-sh: rgba(0, 0, 0, 0.48);
+  --vu-pivot-1: #26221f;
+  --vu-pivot-2: #0f0d0c;
+  --vu-glass: rgba(255, 255, 255, 0.035);
+  --vu-lamp-socket: #050504;
+  --vu-lamp-ring: #756b63;
+  --vu-lamp-off: #322d29;
+  --vu-lamp-on: #ef4444;
+  --led-well: #080706;
+  --led-off-seg: #24201d;
+  --led-lo: #22c55e;
+  --led-mid: #f59e0b;
+  --led-hi: #ef4444;
+  --led-peak-mk: #f4efe9;
+  --led-clip-off-bg: #1c1917;
+  --led-clip-bg: #dc2626;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="studio-light"] {
+  --vu-bezel: #e9e3da;
+  --vu-bezel-hi: #f6f2ec;
+  --vu-bezel-edge: #d5cabd;
+  --vu-face-1: #fdfbf8;
+  --vu-face-2: #f4f0ea;
+  --vu-face-edge: #e9e3da;
+  --vu-face-line: #d5cabd;
+  --vu-ink: #1e1915;
+  --vu-ink-2: #574c41;
+  --vu-scale-sub: #898177;
+  --vu-red: #b91c1c;
+  --vu-needle: #1e1915;
+  --vu-needle-tip: #9a4408;
+  --vu-needle-sh: rgba(15, 23, 42, 0.15);
+  --vu-pivot-1: #ebe4da;
+  --vu-pivot-2: #e9e3da;
+  --vu-glass: rgba(255, 255, 255, 0.30);
+  --vu-lamp-socket: #ded5ca;
+  --vu-lamp-ring: #898177;
+  --vu-lamp-off: #d5cabd;
+  --vu-lamp-on: #b91c1c;
+  --led-well: #e9e3da;
+  --led-off-seg: #dbd1c5;
+  --led-lo: #15803d;
+  --led-mid: #a16207;
+  --led-hi: #b91c1c;
+  --led-peak-mk: #1e1915;
+  --led-clip-off-bg: #ebe4da;
+  --led-clip-bg: #b91c1c;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="precizio-dark"] {
+  --vu-bezel: #060707;
+  --vu-bezel-hi: #212326;
+  --vu-bezel-edge: #3c4146;
+  --vu-face-1: #392c2a;
+  --vu-face-2: #27201f;
+  --vu-face-edge: #0e0f10;
+  --vu-face-line: #34393e;
+  --vu-ink: #f1f3f4;
+  --vu-ink-2: #b3b9c0;
+  --vu-scale-sub: #6e7277;
+  --vu-red: #f87171;
+  --vu-needle: #fb923c;
+  --vu-needle-tip: #ffc59b;
+  --vu-needle-sh: rgba(0, 0, 0, 0.48);
+  --vu-pivot-1: #232629;
+  --vu-pivot-2: #0e0f10;
+  --vu-glass: rgba(255, 255, 255, 0.035);
+  --vu-lamp-socket: #050506;
+  --vu-lamp-ring: #697077;
+  --vu-lamp-off: #2e3236;
+  --vu-lamp-on: #ef4444;
+  --led-well: #070809;
+  --led-off-seg: #212427;
+  --led-lo: #22c55e;
+  --led-mid: #eab308;
+  --led-hi: #ef4444;
+  --led-peak-mk: #f1f3f4;
+  --led-clip-off-bg: #1a1c1e;
+  --led-clip-bg: #dc2626;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="precizio-light"] {
+  --vu-bezel: #e4e6e1;
+  --vu-bezel-hi: #f1f2ef;
+  --vu-bezel-edge: #c9ccc5;
+  --vu-face-1: #f9faf8;
+  --vu-face-2: #f0f1ee;
+  --vu-face-edge: #e4e6e1;
+  --vu-face-line: #c9ccc5;
+  --vu-ink: #171918;
+  --vu-ink-2: #4b504c;
+  --vu-scale-sub: #82847f;
+  --vu-red: #b91c1c;
+  --vu-needle: #171918;
+  --vu-needle-tip: #b33b0a;
+  --vu-needle-sh: rgba(15, 23, 42, 0.15);
+  --vu-pivot-1: #e5e7e2;
+  --vu-pivot-2: #e4e6e1;
+  --vu-glass: rgba(255, 255, 255, 0.30);
+  --vu-lamp-socket: #d5d8d2;
+  --vu-lamp-ring: #82847f;
+  --vu-lamp-off: #c9ccc5;
+  --vu-lamp-on: #b91c1c;
+  --led-well: #e4e6e1;
+  --led-off-seg: #d0d3cd;
+  --led-lo: #15803d;
+  --led-mid: #a16207;
+  --led-hi: #b91c1c;
+  --led-peak-mk: #171918;
+  --led-clip-off-bg: #e5e7e2;
+  --led-clip-bg: #b91c1c;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="sapphire-dark"] {
+  --vu-bezel: #03060c;
+  --vu-bezel-hi: #172239;
+  --vu-bezel-edge: #2c3e63;
+  --vu-face-1: #1b2f4b;
+  --vu-face-2: #142136;
+  --vu-face-edge: #080d17;
+  --vu-face-line: #253656;
+  --vu-ink: #ecf3ff;
+  --vu-ink-2: #a6bad8;
+  --vu-scale-sub: #62738e;
+  --vu-red: #f87171;
+  --vu-needle: #56c8ff;
+  --vu-needle-tip: #aae2ff;
+  --vu-needle-sh: rgba(0, 0, 0, 0.48);
+  --vu-pivot-1: #19253d;
+  --vu-pivot-2: #080d17;
+  --vu-glass: rgba(255, 255, 255, 0.035);
+  --vu-lamp-socket: #03050a;
+  --vu-lamp-ring: #546bb2;
+  --vu-lamp-off: #223250;
+  --vu-lamp-on: #ef4444;
+  --led-well: #04070e;
+  --led-off-seg: #18233a;
+  --led-lo: #22c55e;
+  --led-mid: #f59e0b;
+  --led-hi: #ef4444;
+  --led-peak-mk: #ecf3ff;
+  --led-clip-off-bg: #121b2d;
+  --led-clip-bg: #dc2626;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="sapphire-light"] {
+  --vu-bezel: #e2eaf4;
+  --vu-bezel-hi: #f3f7fc;
+  --vu-bezel-edge: #c2d2e6;
+  --vu-face-1: #ffffff;
+  --vu-face-2: #f2f6fa;
+  --vu-face-edge: #e2eaf4;
+  --vu-face-line: #c2d2e6;
+  --vu-ink: #0e1929;
+  --vu-ink-2: #3f5573;
+  --vu-scale-sub: #7685a9;
+  --vu-red: #b91c1c;
+  --vu-needle: #0e1929;
+  --vu-needle-tip: #036399;
+  --vu-needle-sh: rgba(15, 23, 42, 0.15);
+  --vu-pivot-1: #e5eef8;
+  --vu-pivot-2: #e2eaf4;
+  --vu-glass: rgba(255, 255, 255, 0.30);
+  --vu-lamp-socket: #d0ddec;
+  --vu-lamp-ring: #7685a9;
+  --vu-lamp-off: #c2d2e6;
+  --vu-lamp-on: #b91c1c;
+  --led-well: #e2eaf4;
+  --led-off-seg: #cbd9ea;
+  --led-lo: #15803d;
+  --led-mid: #b45309;
+  --led-hi: #b91c1c;
+  --led-peak-mk: #0e1929;
+  --led-clip-off-bg: #e5eef8;
+  --led-clip-bg: #b91c1c;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="british-dark"] {
+  --vu-bezel: #040706;
+  --vu-bezel-hi: #192822;
+  --vu-bezel-edge: #2e463d;
+  --vu-face-1: #1c352c;
+  --vu-face-2: #14251f;
+  --vu-face-edge: #09100d;
+  --vu-face-line: #273e35;
+  --vu-ink: #edf5f1;
+  --vu-ink-2: #a6beb3;
+  --vu-scale-sub: #63786f;
+  --vu-red: #f87171;
+  --vu-needle: #4ade9a;
+  --vu-needle-tip: #a9eec7;
+  --vu-needle-sh: rgba(0, 0, 0, 0.48);
+  --vu-pivot-1: #1b2b25;
+  --vu-pivot-2: #09100d;
+  --vu-glass: rgba(255, 255, 255, 0.035);
+  --vu-lamp-socket: #030605;
+  --vu-lamp-ring: #57786b;
+  --vu-lamp-off: #243931;
+  --vu-lamp-on: #ef4444;
+  --led-well: #050907;
+  --led-off-seg: #192923;
+  --led-lo: #22c55e;
+  --led-mid: #f59e0b;
+  --led-hi: #ef4444;
+  --led-peak-mk: #edf5f1;
+  --led-clip-off-bg: #131f1b;
+  --led-clip-bg: #dc2626;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="british-light"] {
+  --vu-bezel: #e2ebe6;
+  --vu-bezel-hi: #f3f8f5;
+  --vu-bezel-edge: #c2d6cc;
+  --vu-face-1: #ffffff;
+  --vu-face-2: #f2f6f4;
+  --vu-face-edge: #e2ebe6;
+  --vu-face-line: #c2d6cc;
+  --vu-ink: #101f19;
+  --vu-ink-2: #3e594d;
+  --vu-scale-sub: #728b82;
+  --vu-red: #b91c1c;
+  --vu-needle: #101f19;
+  --vu-needle-tip: #046c4e;
+  --vu-needle-sh: rgba(15, 23, 42, 0.15);
+  --vu-pivot-1: #e5efe9;
+  --vu-pivot-2: #e2ebe6;
+  --vu-glass: rgba(255, 255, 255, 0.30);
+  --vu-lamp-socket: #d0dfd8;
+  --vu-lamp-ring: #728b82;
+  --vu-lamp-off: #c2d6cc;
+  --vu-lamp-on: #b91c1c;
+  --led-well: #e2ebe6;
+  --led-off-seg: #cbdcd3;
+  --led-lo: #15803d;
+  --led-mid: #b45309;
+  --led-hi: #b91c1c;
+  --led-peak-mk: #101f19;
+  --led-clip-off-bg: #e5efe9;
+  --led-clip-bg: #b91c1c;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="ametiszt-dark"] {
+  --vu-bezel: #070312;
+  --vu-bezel-hi: #281844;
+  --vu-bezel-edge: #433362;
+  --vu-face-1: #3b285f;
+  --vu-face-2: #2b1b48;
+  --vu-face-edge: #100820;
+  --vu-face-line: #3a2a58;
+  --vu-ink: #e8ecf1;
+  --vu-ink-2: #b9b6cb;
+  --vu-scale-sub: #746c8e;
+  --vu-red: #f87171;
+  --vu-needle: #c4a6ff;
+  --vu-needle-tip: #deceff;
+  --vu-needle-sh: rgba(0, 0, 0, 0.48);
+  --vu-pivot-1: #2a1a48;
+  --vu-pivot-2: #100820;
+  --vu-glass: rgba(255, 255, 255, 0.035);
+  --vu-lamp-socket: #06030f;
+  --vu-lamp-ring: #7d6aa0;
+  --vu-lamp-off: #352358;
+  --vu-lamp-on: #ef4444;
+  --led-well: #090415;
+  --led-off-seg: #281945;
+  --led-lo: #22c55e;
+  --led-mid: #f59e0b;
+  --led-hi: #ef4444;
+  --led-peak-mk: #e8ecf1;
+  --led-clip-off-bg: #21133a;
+  --led-clip-bg: #dc2626;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="ametiszt-light"] {
+  --vu-bezel: #dde2e9;
+  --vu-bezel-hi: #f0f2f6;
+  --vu-bezel-edge: #c9cdda;
+  --vu-face-1: #f8f9fb;
+  --vu-face-2: #eceff3;
+  --vu-face-edge: #dde2e9;
+  --vu-face-line: #c9cdda;
+  --vu-ink: #1e0f38;
+  --vu-ink-2: #4a4560;
+  --vu-scale-sub: #7e7a94;
+  --vu-red: #b91c1c;
+  --vu-needle: #1e0f38;
+  --vu-needle-tip: #3d007a;
+  --vu-needle-sh: rgba(15, 23, 42, 0.15);
+  --vu-pivot-1: #e2e6ec;
+  --vu-pivot-2: #dde2e9;
+  --vu-glass: rgba(255, 255, 255, 0.30);
+  --vu-lamp-socket: #d2d6e1;
+  --vu-lamp-ring: #7e7a94;
+  --vu-lamp-off: #c9cdda;
+  --vu-lamp-on: #b91c1c;
+  --led-well: #dde2e9;
+  --led-off-seg: #cfd3de;
+  --led-lo: #15803d;
+  --led-mid: #b45309;
+  --led-hi: #b91c1c;
+  --led-peak-mk: #1e0f38;
+  --led-clip-off-bg: #e2e6ec;
+  --led-clip-bg: #b91c1c;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="dune-dark"] {
+  --vu-bezel: #03050d;
+  --vu-bezel-hi: #1a233e;
+  --vu-bezel-edge: #313b59;
+  --vu-face-1: #28345a;
+  --vu-face-2: #1c2542;
+  --vu-face-edge: #080c19;
+  --vu-face-line: #28324f;
+  --vu-ink: #f6eee6;
+  --vu-ink-2: #c5bebf;
+  --vu-scale-sub: #737585;
+  --vu-red: #fc7573;
+  --vu-needle: #9bb2ff;
+  --vu-needle-tip: #c7d5ff;
+  --vu-needle-sh: rgba(0, 0, 0, 0.48);
+  --vu-pivot-1: #1c2542;
+  --vu-pivot-2: #080c19;
+  --vu-glass: rgba(255, 255, 255, 0.035);
+  --vu-lamp-socket: #03040b;
+  --vu-lamp-ring: #6b7395;
+  --vu-lamp-off: #253052;
+  --vu-lamp-on: #ef4444;
+  --led-well: #040610;
+  --led-off-seg: #1b233f;
+  --led-lo: #22c55e;
+  --led-mid: #f59e0b;
+  --led-hi: #ef4444;
+  --led-peak-mk: #f6eee6;
+  --led-clip-off-bg: #151c34;
+  --led-clip-bg: #dc2626;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="dune-light"] {
+  --vu-bezel: #f3e2d3;
+  --vu-bezel-hi: #fdf3ea;
+  --vu-bezel-edge: #e0cdbe;
+  --vu-face-1: #fff9f4;
+  --vu-face-2: #faefe5;
+  --vu-face-edge: #f3e2d3;
+  --vu-face-line: #e0cdbe;
+  --vu-ink: #141a30;
+  --vu-ink-2: #4c4f62;
+  --vu-scale-sub: #8a8079;
+  --vu-red: #b91c1c;
+  --vu-needle: #141a30;
+  --vu-needle-tip: #0038ff;
+  --vu-needle-sh: rgba(15, 23, 42, 0.15);
+  --vu-pivot-1: #f4e6da;
+  --vu-pivot-2: #f3e2d3;
+  --vu-glass: rgba(255, 255, 255, 0.30);
+  --vu-lamp-socket: #e9d6c7;
+  --vu-lamp-ring: #8a8079;
+  --vu-lamp-off: #e0cdbe;
+  --vu-lamp-on: #b91c1c;
+  --led-well: #f3e2d3;
+  --led-off-seg: #e5d3c4;
+  --led-lo: #15803d;
+  --led-mid: #b45309;
+  --led-hi: #b91c1c;
+  --led-peak-mk: #141a30;
+  --led-clip-off-bg: #f4e6da;
+  --led-clip-bg: #b91c1c;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="laguna-dark"] {
+  --vu-bezel: #011113;
+  --vu-bezel-hi: #0e3f43;
+  --vu-bezel-edge: #245b5d;
+  --vu-face-1: #1e5754;
+  --vu-face-2: #134445;
+  --vu-face-edge: #021f22;
+  --vu-face-line: #1a5257;
+  --vu-ink: #d6ffcb;
+  --vu-ink-2: #a6cdbe;
+  --vu-scale-sub: #618b86;
+  --vu-red: #ffa9a6;
+  --vu-needle: #8ff0bc;
+  --vu-needle-tip: #c5f7da;
+  --vu-needle-sh: rgba(0, 0, 0, 0.48);
+  --vu-pivot-1: #0f4246;
+  --vu-pivot-2: #021f22;
+  --vu-glass: rgba(255, 255, 255, 0.035);
+  --vu-lamp-socket: #010f11;
+  --vu-lamp-ring: #5a9082;
+  --vu-lamp-off: #154d52;
+  --vu-lamp-on: #ef4444;
+  --led-well: #011416;
+  --led-off-seg: #0e4044;
+  --led-lo: #22c55e;
+  --led-mid: #f59e0b;
+  --led-hi: #ef4444;
+  --led-peak-mk: #d6ffcb;
+  --led-clip-off-bg: #0a383c;
+  --led-clip-bg: #dc2626;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="laguna-light"] {
+  --vu-bezel: #ddedd8;
+  --vu-bezel-hi: #f0f9ec;
+  --vu-bezel-edge: #c3d9c0;
+  --vu-face-1: #f8fff5;
+  --vu-face-2: #ecf7e8;
+  --vu-face-edge: #ddedd8;
+  --vu-face-line: #c3d9c0;
+  --vu-ink: #042f32;
+  --vu-ink-2: #3a5859;
+  --vu-scale-sub: #6e8a85;
+  --vu-red: #b91c1c;
+  --vu-needle: #042f32;
+  --vu-needle-tip: #0a6468;
+  --vu-needle-sh: rgba(15, 23, 42, 0.15);
+  --vu-pivot-1: #e2f0dd;
+  --vu-pivot-2: #ddedd8;
+  --vu-glass: rgba(255, 255, 255, 0.30);
+  --vu-lamp-socket: #cfe2cb;
+  --vu-lamp-ring: #6e8a85;
+  --vu-lamp-off: #c3d9c0;
+  --vu-lamp-on: #b91c1c;
+  --led-well: #ddedd8;
+  --led-off-seg: #cadfc7;
+  --led-lo: #15803d;
+  --led-mid: #b45309;
+  --led-hi: #b91c1c;
+  --led-peak-mk: #042f32;
+  --led-clip-off-bg: #e2f0dd;
+  --led-clip-bg: #b91c1c;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="moha-dark"] {
+  --vu-bezel: #0a0e05;
+  --vu-bezel-hi: #354122;
+  --vu-bezel-edge: #4e5d37;
+  --vu-face-1: #4a5b2f;
+  --vu-face-2: #3a4823;
+  --vu-face-edge: #141a0c;
+  --vu-face-line: #46542f;
+  --vu-ink: #eef5dd;
+  --vu-ink-2: #c2cba9;
+  --vu-scale-sub: #808b6a;
+  --vu-red: #ffb8b5;
+  --vu-needle: #cfff74;
+  --vu-needle-tip: #e4ffb9;
+  --vu-needle-sh: rgba(0, 0, 0, 0.48);
+  --vu-pivot-1: #374424;
+  --vu-pivot-2: #141a0c;
+  --vu-glass: rgba(255, 255, 255, 0.035);
+  --vu-lamp-socket: #080c04;
+  --vu-lamp-ring: #7f9165;
+  --vu-lamp-off: #414f2c;
+  --vu-lamp-on: #ef4444;
+  --led-well: #0c1006;
+  --led-off-seg: #354223;
+  --led-lo: #22c55e;
+  --led-mid: #f59e0b;
+  --led-hi: #ef4444;
+  --led-peak-mk: #eef5dd;
+  --led-clip-off-bg: #2f3a1d;
+  --led-clip-bg: #dc2626;
+  --led-clip-ink: #ffffff;
+}
+
+:root[data-theme="moha-light"] {
+  --vu-bezel: #e6ecd5;
+  --vu-bezel-hi: #f5f8eb;
+  --vu-bezel-edge: #d0d8bc;
+  --vu-face-1: #fbfdf4;
+  --vu-face-2: #f2f5e6;
+  --vu-face-edge: #e6ecd5;
+  --vu-face-line: #d0d8bc;
+  --vu-ink: #2f3a1d;
+  --vu-ink-2: #535d41;
+  --vu-scale-sub: #7f876b;
+  --vu-red: #b91c1c;
+  --vu-needle: #2f3a1d;
+  --vu-needle-tip: #4a5f17;
+  --vu-needle-sh: rgba(15, 23, 42, 0.15);
+  --vu-pivot-1: #e9eeda;
+  --vu-pivot-2: #e6ecd5;
+  --vu-glass: rgba(255, 255, 255, 0.30);
+  --vu-lamp-socket: #dae1c7;
+  --vu-lamp-ring: #7f876b;
+  --vu-lamp-off: #d0d8bc;
+  --vu-lamp-on: #b91c1c;
+  --led-well: #e6ecd5;
+  --led-off-seg: #d6dec3;
+  --led-lo: #15803d;
+  --led-mid: #a16207;
+  --led-hi: #b91c1c;
+  --led-peak-mk: #2f3a1d;
+  --led-clip-off-bg: #e9eeda;
+  --led-clip-bg: #b91c1c;
+  --led-clip-ink: #ffffff;
+}
+
+/* Tömör kártya VU-mérő és LED-sáv felirat-állapotok (R15: szín és szöveg együtt) */
+.vu-card-lamp-txt {
+  fill: var(--vu-ink-2);
+}
+.vu-card-lamp-txt.is-on {
+  fill: var(--vu-red);
+  font-weight: 700;
+}
+
+.led-clip-txt {
+  fill: var(--ink-muted);
+}
+.led-clip-txt.is-on {
+  fill: var(--led-clip-ink);
+  font-weight: 700;
+}
+
+/* R22 Alacsony grafika: üvegtükröződés és tűárnyék elrejtése */
+:root[data-gfx="low"] .vu-glass-el,
+:root[data-gfx="low"] .vu-needle-sh,
+:root[data-gfx="lite"] .vu-glass-el,
+:root[data-gfx="lite"] .vu-needle-sh {
+  display: none;
+}

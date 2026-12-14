@@ -3,6 +3,7 @@ import { useAppStore } from "@/store/appStore";
 import { usePlayerStore, type PlayerMediaSnapshot } from "@/store/playerStore";
 import { subscribeSpectrum } from "@/ws/session";
 import { AnalogFeedModel, deriveAnalogMedia, type AnalogLevels, type AnalogMediaView } from "./analogFeed";
+import { LED_MIN_DB } from "./analogMath";
 import { initialMotion, motionNeedsFrames, stepMotion, type AnalogMotionState } from "./analogMotion";
 
 export interface AnalogSample {
@@ -15,6 +16,8 @@ export interface AnalogFeed {
   sample(nowMs: number): AnalogSample;
   /** értesítés új adatról (spectrum vagy media-változás), hogy az álló rajz újrainduljon */
   onActivity(cb: () => void): () => void;
+  /** a csúcstartás és a CLIP kézi törlése */
+  clearPeakHold(): void;
 }
 
 /**
@@ -26,6 +29,9 @@ export function useAnalogFeed(): AnalogFeed {
   if (ref.current === null) {
     const model = new AnalogFeedModel();
     const listeners = new Set<() => void>();
+    const notify = () => {
+      for (const cb of listeners) cb();
+    };
     const feed: AnalogFeed = {
       sample(nowMs) {
         const levels = model.levelsAt(nowMs);
@@ -39,6 +45,10 @@ export function useAnalogFeed(): AnalogFeed {
         return () => {
           listeners.delete(cb);
         };
+      },
+      clearPeakHold() {
+        model.clearPeakHold();
+        notify();
       },
     };
     ref.current = { model, listeners, feed };
@@ -122,17 +132,28 @@ export function isStageVisible(hidden: boolean, occluded: boolean, intersecting:
  */
 export const ANALOG_MAX_FPS = 30;
 export const ANALOG_MIN_FRAME_MS = 1000 / ANALOG_MAX_FPS - 4;
+/** Alacsony grafika (R22): ~15 kocka/s korlát a festési terhelés csökkentéséhez. */
+export const ANALOG_LOW_GFX_FPS = 15;
+export const ANALOG_LOW_GFX_MIN_FRAME_MS = 1000 / ANALOG_LOW_GFX_FPS - 4;
 
 /** Rajzoljon-e ez a képkocka: az első mindig, utána csak ha az előző rajzolt kocka óta eltelt a minimális idő. */
-export function shouldDrawFrame(lastDrawnMs: number | null, nowMs: number): boolean {
-  return lastDrawnMs === null || nowMs - lastDrawnMs >= ANALOG_MIN_FRAME_MS;
+export function shouldDrawFrame(lastDrawnMs: number | null, nowMs: number, lowGfx = false): boolean {
+  const minMs = lowGfx ? ANALOG_LOW_GFX_MIN_FRAME_MS : ANALOG_MIN_FRAME_MS;
+  return lastDrawnMs === null || nowMs - lastDrawnMs >= minMs;
+}
+
+/** LED-sáv és kompakt csík: kell-e még képkocka (élő jel, aktív CLIP vagy lecsengő csúcstartás). */
+export function ledNeedsFrames(levels: AnalogLevels): boolean {
+  if (levels.fresh) return true;
+  if (levels.clipL || levels.clipR) return true;
+  return levels.peakHoldL >= LED_MIN_DB || levels.peakHoldR >= LED_MIN_DB;
 }
 
 /**
  * A képkocka-hurok: csak akkor kér `requestAnimationFrame`-et, ha a fül látszik ÉS mozog valami
- * (szól, lassul, a kar beáll, a tű még visszatér). Különben egyetlen statikus kép marad.
- * A `onFrame` legfeljebb 30/s kapja meg az új mozgásállapotot és a bemenetet (`ANALOG_MAX_FPS`); a közbülső
- * kockák nem módosítják a DOM-ot, így nincs festés sem.
+ * (szól, lassul, a kar beáll, a tű még visszatér, vagy a LED csúcstartása cseng le). Különben egyetlen statikus kép marad.
+ * A `onFrame` legfeljebb 30/s (alacsony grafikánál ~15/s) kapja meg az új mozgásállapotot és a bemenetet;
+ * a közbülső kockák nem módosítják a DOM-ot, így nincs festés sem.
  */
 export function useAnalogAnimation(
   hostRef: RefObject<Element | null>,
@@ -140,10 +161,14 @@ export function useAnalogAnimation(
   reducedMotion: boolean,
   /** változáskor (pl. gépváltás után új rajz) egy képkocka akkor is, ha semmi nem mozog */
   redrawKey: string,
-  onFrame: (motion: AnalogMotionState, sample: AnalogSample, nowMs: number) => void
+  onFrame: (motion: AnalogMotionState, sample: AnalogSample, nowMs: number) => void,
+  /** opcionális többletfeltétel képkocka-igényhez (pl. LED-sáv csúcstartás lecsengése) */
+  extraNeedsFrames?: (sample: AnalogSample) => boolean
 ): void {
   const frameRef = useRef(onFrame);
   frameRef.current = onFrame;
+  const extraRef = useRef(extraNeedsFrames);
+  extraRef.current = extraNeedsFrames;
   const rmRef = useRef(reducedMotion);
   rmRef.current = reducedMotion;
   const kickRef = useRef<() => void>(() => {});
@@ -164,7 +189,8 @@ export function useAnalogAnimation(
         return;
       }
       const now = performance.now();
-      if (!shouldDrawFrame(lastT, now)) {
+      const lowGfx = useAppStore.getState().gfxMode === "low";
+      if (!shouldDrawFrame(lastT, now, lowGfx)) {
         raf = window.requestAnimationFrame(frame);
         return;
       }
@@ -174,7 +200,7 @@ export function useAnalogAnimation(
       const input = { ...sample, reducedMotion: rmRef.current };
       motion = stepMotion(motion, input, dt);
       frameRef.current(motion, sample, now);
-      if (motionNeedsFrames(motion, input)) {
+      if (motionNeedsFrames(motion, input) || extraRef.current?.(sample) === true) {
         raf = window.requestAnimationFrame(frame);
       } else {
         lastT = null;

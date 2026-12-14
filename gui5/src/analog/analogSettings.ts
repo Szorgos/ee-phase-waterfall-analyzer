@@ -3,11 +3,15 @@
  * a böngésző tárában. A tár hiánya vagy hibás tartalma esetén az alapértéket adja.
  */
 
-export const ANALOG_MACHINES = ["reel", "tt", "vu"] as const;
+export const ANALOG_MACHINES = ["reel", "tt", "vu", "led"] as const;
 export type AnalogMachine = (typeof ANALOG_MACHINES)[number];
 
+/** A klasszikus három stílus (orsós magnó, lemezjátszó és a VU régi stílusai). */
 export const ANALOG_STYLES = ["metal", "wood", "line"] as const;
-export type AnalogStyle = (typeof ANALOG_STYLES)[number];
+/** A VU-mérő stíluskészlete: az új „Tömör kártya” alapértelmezett + a régi három. */
+export const VU_STYLES = ["card", "metal", "wood", "line"] as const;
+export const ALL_ANALOG_STYLES = VU_STYLES;
+export type AnalogStyle = (typeof ALL_ANALOG_STYLES)[number];
 
 export type AnalogStyleMap = Record<AnalogMachine, AnalogStyle>;
 
@@ -15,14 +19,26 @@ export const STORAGE_ANALOG_MACHINE = "aqulify_analog_machine";
 export const STORAGE_ANALOG_STYLES = "aqulify_analog_styles";
 
 export const DEFAULT_ANALOG_MACHINE: AnalogMachine = "reel";
-export const DEFAULT_ANALOG_STYLES: AnalogStyleMap = { reel: "metal", tt: "metal", vu: "metal" };
+export const DEFAULT_ANALOG_STYLES: AnalogStyleMap = { reel: "metal", tt: "metal", vu: "card", led: "card" };
+
+/** Az adott géphez választható megjelenések (a LED-sáv csak a Tömör kártya megjelenésben létezik). */
+export function stylesForMachine(machine: AnalogMachine): readonly AnalogStyle[] {
+  if (machine === "vu") return VU_STYLES;
+  if (machine === "led") return [];
+  return ANALOG_STYLES;
+}
 
 export function isAnalogMachine(v: unknown): v is AnalogMachine {
   return typeof v === "string" && (ANALOG_MACHINES as readonly string[]).includes(v);
 }
 
 export function isAnalogStyle(v: unknown): v is AnalogStyle {
-  return typeof v === "string" && (ANALOG_STYLES as readonly string[]).includes(v);
+  return typeof v === "string" && (ALL_ANALOG_STYLES as readonly string[]).includes(v);
+}
+
+export function isAnalogStyleForMachine(machine: AnalogMachine, v: unknown): v is AnalogStyle {
+  if (machine === "led") return v === "card";
+  return typeof v === "string" && (stylesForMachine(machine) as readonly string[]).includes(v);
 }
 
 export function loadAnalogMachine(): AnalogMachine {
@@ -44,7 +60,7 @@ export function loadAnalogStyles(): AnalogStyleMap {
     if (parsed && typeof parsed === "object") {
       for (const m of ANALOG_MACHINES) {
         const v = (parsed as Record<string, unknown>)[m];
-        if (isAnalogStyle(v)) out[m] = v;
+        if (isAnalogStyleForMachine(m, v)) out[m] = v;
       }
     }
   } catch {

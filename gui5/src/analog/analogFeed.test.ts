@@ -87,6 +87,53 @@ describe("AnalogFeedModel: spectrum → csatornánkénti szint", () => {
     expect(f.levelsAt(1501).peakLampL).toBe(false);
   });
 
+  it("CLIP: csak peak >= 0 dBFS esetén aktiválódik, 1,5 s-ig tart, csatornánként külön", () => {
+    const f = new AnalogFeedModel();
+    f.ingestSpectrum({ ...SPEC_LR, peak_l: -0.01, peak_r: -0.5 }, 1000);
+    expect(f.levelsAt(1010).clipL).toBe(false);
+    expect(f.levelsAt(1010).clipR).toBe(false);
+
+    f.ingestSpectrum({ ...SPEC_LR, peak_l: 0, peak_r: -0.1 }, 2000);
+    expect(f.levelsAt(2010).clipL).toBe(true);
+    expect(f.levelsAt(2010).clipR).toBe(false);
+    expect(f.levelsAt(3499).clipL).toBe(true);
+    expect(f.levelsAt(3501).clipL).toBe(false);
+  });
+
+  it("csúcstartás: 1,5 s-ig megtartja a csúcsot, utána ~28 dB/s-mal lecseng, és kézzel törölhető", () => {
+    const f = new AnalogFeedModel();
+    f.ingestSpectrum({ ...SPEC_LR, peak_l: -2, peak_r: -10 }, 1000);
+    // 1,5 s-ig tartja a −2 és −10 dBFS csúcsot (kisebb csúcs nem írja felül)
+    f.ingestSpectrum({ ...SPEC_LR, peak_l: -20, peak_r: -30 }, 1500);
+    expect(f.levelsAt(2499).peakHoldL).toBeCloseTo(-2, 4);
+    expect(f.levelsAt(2499).peakHoldR).toBeCloseTo(-10, 4);
+
+    // 1,5 s + 1 s = 3500 ms: −2 − 28 = −30 dBFS (friss jel sincs már)
+    expect(f.levelsAt(3500).peakHoldL).toBeCloseTo(-30, 1);
+    expect(f.levelsAt(3500).peakHoldR).toBeCloseTo(-38, 1);
+
+    // kézi törlés mindent nulláz
+    f.ingestSpectrum({ ...SPEC_LR, peak_l: 0, peak_r: 0 }, 4000);
+    expect(f.levelsAt(4010).clipL).toBe(true);
+    f.clearPeakHold();
+    const afterClear = f.levelsAt(4500); // >300 ms csend után
+    expect(afterClear.clipL).toBe(false);
+    expect(afterClear.clipR).toBe(false);
+    expect(afterClear.peakHoldL).toBe(-120);
+    expect(afterClear.peakHoldR).toBe(-120);
+  });
+
+  it("régi motor (perChannel === false): CLIP és csúcstartás nyugalomban marad", () => {
+    const f = new AnalogFeedModel();
+    f.ingestSpectrum({ type: "spectrum", peak: 0 }, 1000);
+    const lv = f.levelsAt(1010);
+    expect(lv.perChannel).toBe(false);
+    expect(lv.clipL).toBe(false);
+    expect(lv.clipR).toBe(false);
+    expect(lv.peakHoldL).toBe(-120);
+    expect(lv.peakHoldR).toBe(-120);
+  });
+
   it("jel: −60 dBFS fölött szól, digitális csendnél (−120) nem", () => {
     const f = new AnalogFeedModel();
     f.ingestSpectrum({ type: "spectrum", peak: -90, rms_l: -120, rms_r: -120, peak_l: -120, peak_r: -120 }, 0);

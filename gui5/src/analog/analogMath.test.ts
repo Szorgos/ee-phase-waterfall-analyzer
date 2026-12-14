@@ -2,8 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   armAngleForRadius,
   armTargetAngle,
+  CLIP_DB,
+  dbToCompactFraction,
+  dbToLedCount,
+  dbToLedIndex,
   formatClock,
   grooveRadius,
+  LED_COUNT,
+  LED_THRESHOLDS,
+  ledZoneOf,
   needleAngleDeg,
   needleResting,
   progressOf,
@@ -204,5 +211,60 @@ describe("forgás és segédfüggvények", () => {
     expect(formatClock(5.9)).toBe("0:05");
     expect(formatClock(125)).toBe("2:05");
     expect(formatClock(3725)).toBe("1:02:05");
+  });
+});
+
+describe("LED-sáv és kompakt csík skála (−60…0 dBFS)", () => {
+  it("36 szegmenses küszöbtábla szigorúan monoton, −18 dBFS a 12. index, CLIP 0 dBFS", () => {
+    expect(LED_COUNT).toBe(36);
+    expect(CLIP_DB).toBe(0);
+    expect(LED_THRESHOLDS[0]).toBe(-60);
+    expect(LED_THRESHOLDS[12]).toBe(-18);
+    expect(LED_THRESHOLDS[LED_COUNT - 1]).toBe(0);
+    for (let i = 1; i < LED_COUNT; i++) {
+      expect(LED_THRESHOLDS[i]!).toBeGreaterThan(LED_THRESHOLDS[i - 1]!);
+    }
+  });
+
+  it("dbToLedCount és dbToLedIndex határértékek", () => {
+    expect(dbToLedCount(-120)).toBe(0);
+    expect(dbToLedCount(-60.01)).toBe(0);
+    expect(dbToLedIndex(-60.01)).toBe(-1);
+    expect(dbToLedCount(Number.NaN)).toBe(0);
+    expect(dbToLedCount(Number.NEGATIVE_INFINITY)).toBe(0);
+    expect(dbToLedCount(-60)).toBe(1);
+    expect(dbToLedIndex(-60)).toBe(0);
+    expect(dbToLedCount(-18)).toBe(13);
+    expect(dbToLedIndex(-18)).toBe(12);
+    expect(dbToLedCount(-3)).toBe(26);
+    expect(dbToLedIndex(-3)).toBe(25);
+    expect(dbToLedCount(-0.2)).toBe(35);
+    expect(dbToLedCount(0)).toBe(36);
+    expect(dbToLedIndex(0)).toBe(35);
+    expect(dbToLedCount(3)).toBe(36);
+  });
+
+  it("ledZoneOf zónahatárok (−18 és −3 dBFS)", () => {
+    expect(ledZoneOf(-60)).toBe("lo");
+    expect(ledZoneOf(-18.1)).toBe("lo");
+    expect(ledZoneOf(-18)).toBe("mid");
+    expect(ledZoneOf(-3.1)).toBe("mid");
+    expect(ledZoneOf(-3)).toBe("hi");
+    expect(ledZoneOf(0)).toBe("hi");
+  });
+
+  it("dbToCompactFraction határértékek és monotonitás", () => {
+    expect(dbToCompactFraction(-120)).toBe(0);
+    expect(dbToCompactFraction(-60)).toBe(0);
+    expect(dbToCompactFraction(Number.NaN)).toBe(0);
+    expect(dbToCompactFraction(-18)).toBeCloseTo(0.42, 6);
+    expect(dbToCompactFraction(0)).toBe(1);
+    expect(dbToCompactFraction(2)).toBe(1);
+    let prev = -1;
+    for (let db = -60; db <= 0; db += 3) {
+      const f = dbToCompactFraction(db);
+      expect(f).toBeGreaterThan(prev);
+      prev = f;
+    }
   });
 });

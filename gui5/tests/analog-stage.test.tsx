@@ -60,7 +60,7 @@ describe("Analóg fül (V1b): nézetváltó, mentett választás, adatfolyam", (
     useDspStore.setState({
       stageMode: "curve",
       analogMachine: "vu",
-      analogStyles: { reel: "metal", tt: "metal", vu: "metal" },
+      analogStyles: { reel: "metal", tt: "metal", vu: "metal", led: "card" },
     });
     usePlayerStore.setState({
       media: {
@@ -121,7 +121,12 @@ describe("Analóg fül (V1b): nézetváltó, mentett választás, adatfolyam", (
     expect(container.querySelector('[data-testid="analog-drawing"]')?.getAttribute("data-machine")).toBe("tt");
 
     click("btn-analog-style-wood");
-    expect(JSON.parse(localStorage.getItem(STORAGE_ANALOG_STYLES)!)).toEqual({ reel: "metal", tt: "wood", vu: "metal" });
+    expect(JSON.parse(localStorage.getItem(STORAGE_ANALOG_STYLES)!)).toEqual({
+      reel: "metal",
+      tt: "wood",
+      vu: "metal",
+      led: "card",
+    });
 
     // a másik gépnek megmarad a saját stílusa
     click("btn-analog-machine-reel");

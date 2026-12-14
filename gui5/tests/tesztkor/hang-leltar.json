@@ -92,10 +92,20 @@
   "btn-analog-machine-reel": {"fajta":"valaszto","uzenet":null},
   "btn-analog-machine-tt": {"fajta":"valaszto","uzenet":null},
   "btn-analog-machine-vu": {"fajta":"valaszto","uzenet":null},
+  "btn-analog-machine-led": {"fajta":"valaszto","uzenet":null},
   "btn-analog-style-metal": {"fajta":"valaszto","uzenet":null},
   "btn-analog-style-wood": {"fajta":"valaszto","uzenet":null},
   "btn-analog-style-line": {"fajta":"valaszto","uzenet":null},
   "btn-analog-open-library": {"fajta":"gomb","uzenet":null}
+ },
+ "Színpad – analóg (VU)": {
+  "btn-analog-style-card": {"fajta":"valaszto","uzenet":null},
+  "btn-analog-style-metal": {"fajta":"valaszto","uzenet":null},
+  "btn-analog-style-wood": {"fajta":"valaszto","uzenet":null},
+  "btn-analog-style-line": {"fajta":"valaszto","uzenet":null}
+ },
+ "Színpad – analóg (LED-sáv)": {
+  "btn-analog-led-reset": {"fajta":"gomb","uzenet":null}
  },
  "Színpad – vízesés": {
   "btn-wf-on": {"fajta":"kapcsolo","uzenet":null},
