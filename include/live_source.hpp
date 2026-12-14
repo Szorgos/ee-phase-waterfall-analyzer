@@ -3,17 +3,22 @@
  * @file live_source.hpp
  * @brief Hangminőség M1b: mikor fusson az élő út (rendszerhang, zónák) 30 ms-os késési korlátja.
  *
- * Az élő korlát (ParamData::liveCapMs, live_quality.hpp) a képhez kötött hangnál kell (videó, hívás, játék): ott a
- * hosszú, lineáris fázisú szűrő késése elcsúsztatja a hangot. Zenénél fölösleges. Ez a fájl a döntést tartalmazza
+ * Az élő korlát (ParamData::liveCapMs, live_quality.hpp) a képhez kötött hangnál kell (videó, hívás): ott a hosszú,
+ * lineáris fázisú szűrő késése elcsúsztatja a hangot a képhez képest. Máskor a választott mód fut: a korlát csak az
+ * ismert videós forrás miatt van (a tulajdonos döntése, 2026-12-14). Ez a fájl a döntést tartalmazza
  * (platformfüggetlen, tesztelhető); a hangforrások felismerése platformonként történik (Linux: PipeWire-regiszter,
- * pipewire_sink_node.hpp). Windowson és macOS-en a felismerés NINCS MEGVALÓSÍTVA: ott az Automatikus mód a biztonságos
- * korlátot tartja (Reason::NoDetection), a kézi kapcsoló működik.
+ * pipewire_sink_node.hpp). macOS-en a felismerés NINCS MEGVALÓSÍTVA: ott az Automatikus mód nem korlátoz
+ * (Reason::NoDetection), csak a Mindig rövid (capWithoutDetection). Windowson élő korlát nincs.
  *
  * Szabály (Automatikus mód):
- *  - ha bármelyik aktív forrás videós vagy ismeretlen: korlát (azonnal);
- *  - korlát nélkül csak akkor, ha minden aktív forrás zenei (a beépített lista vagy a felhasználó jelölése), és ez
- *    legalább kReleaseMs ideje így van (hiszterézis: a váltás le-fel úsztatással és késésugrással jár, ne billegjen);
- *  - ha nincs aktív forrás, a döntés marad (a csendben váltás fölösleges).
+ *  - ha van aktív videós forrás (a beépített lista vagy a felhasználó „video” jelölése szerint): korlát, azonnal;
+ *  - az ismeretlen (pl. a böngésző) és a zenei forrás nem kapcsol korlátot;
+ *  - induláskor nincs korlát;
+ *  - a videó megszűnése után a korlát kReleaseMs múlva old fel (hiszterézis: a váltás le-fel úsztatással és
+ *    késésugrással jár, ne billegjen); az idő csak akkor telik, ha közben más (nem videós) forrás szól;
+ *  - ha nincs aktív forrás, a döntés marad (a csendben váltás fölösleges; a szüneteltetett videó folytatásakor így
+ *    nincs újabb váltás);
+ *  - Mindig rövidről Automatikusra váltva nincs várakozás: a kézi korlát nem videó miatt élt.
  *
  * A beépített zenei lista nevei csak itt, a kódban vannak; a felületre csak a felismert (a felhasználó által látott)
  * forrásnév kerül.
@@ -36,15 +41,15 @@ enum class Kind : int { Unknown = 0, Music = 1, Video = 2 };
 enum class Reason : int {
     ManualShort = 0,   // a felhasználó: mindig rövid
     ManualLong = 1,    // a felhasználó: mindig hosszú (nincs korlát)
-    NoDetection = 2,   // Automatikus, de ezen a platformon nincs forrásfelismerés: a biztonságos korlát
+    NoDetection = 2,   // Automatikus, de ezen a platformon nincs forrásfelismerés: nincs korlát
     Idle = 3,          // nincs aktív forrás: az előző döntés marad
-    Video = 4,         // van aktív videós (képhez kötött) forrás
-    Unknown = 5,       // van aktív ismeretlen forrás
-    Settling = 6,      // csak zene szól, de még nem telt el kReleaseMs: a korlát még marad
-    Music = 7,         // csak zene szól: nincs korlát
+    Video = 4,         // van aktív videós (képhez kötött) forrás: korlát
+    Unknown = 5,       // nincs videó, és van aktív ismeretlen forrás: nincs korlát
+    Settling = 6,      // a videó megszűnt, de még nem telt el kReleaseMs: a korlát még marad
+    Music = 7,         // nincs videó, csak zene szól: nincs korlát
 };
 
-inline constexpr int64_t kReleaseMs = 3000;      // ennyi tiszta zene után old fel a korlát
+inline constexpr int64_t kReleaseMs = 3000;      // a videó után ennyi (nem videós) lejátszás után old fel a korlát
 inline constexpr size_t kMaxAppKeyLen = 128;     // az alkalmazásazonosító legnagyobb hossza (bájt)
 inline constexpr size_t kMaxApps = 64;           // a felülbírálási lista legnagyobb mérete
 
@@ -107,8 +112,8 @@ inline std::string appKey(const std::string& raw) {
 
 /**
  * A beépített lista (csak a kódban): zenei lejátszók és zenei szolgáltatások asztali alkalmazásai, illetve képhez
- * kötött hangot adó programok (videólejátszók, hívások). Ami nincs rajta, ismeretlen (biztonságos: korlát).
- * A böngésző szándékosan ismeretlen: ugyanaz a program ad zenét és videót.
+ * kötött hangot adó programok (videólejátszók, hívások). Ami nincs rajta, ismeretlen (nem kapcsol korlátot).
+ * A böngésző szándékosan ismeretlen: ugyanaz a program ad zenét és videót; a felhasználó „video”-nak jelölheti.
  */
 inline Kind builtinKind(const std::string& key) {
     static const char* const kMusic[] = {
@@ -155,8 +160,14 @@ inline Kind classify(const Source& s, const std::map<std::string, int>& override
     return Kind::Unknown;
 }
 
+/**
+ * Felismerés nélküli platformon (macOS) az üzemmód szerint: korlát csak Mindig rövid módban. Az Automatikus itt nem
+ * korlátoz, mert ismert videós forrást nem lát.
+ */
+inline bool capWithoutDetection(int mode) { return mode == static_cast<int>(Mode::Short); }
+
 struct Decision {
-    bool cap = true;
+    bool cap = false;
     Reason reason = Reason::Idle;
 };
 
@@ -165,10 +176,14 @@ class Decider {
 public:
     Decision update(int64_t nowMs, Mode mode, bool detection, const std::vector<Source>& sources,
                     const std::map<std::string, int>& overrides) {
-        Decision d;
+        const Mode prev = lastMode_;
+        lastMode_ = mode;
         if (mode == Mode::Short) return set(true, Reason::ManualShort);
         if (mode == Mode::Long) return set(false, Reason::ManualLong);
-        if (!detection) return set(true, Reason::NoDetection);
+        if (!detection) return set(false, Reason::NoDetection);
+        // Mindig rövidről Automatikusra: a kézi korlát nem videó miatt élt, ezért nem vár feloldásra (a felhasználó
+        // váltása azonnal hat; ha videó szól, alább rögtön visszakapcsol)
+        if (prev == Mode::Short) { cap_ = false; releaseSince_ = -1; }
         bool any = false, video = false, unknown = false;
         for (const Source& s : sources) {
             if (!s.active) continue;
@@ -177,26 +192,26 @@ public:
             if (k == Kind::Video) video = true;
             else if (k == Kind::Unknown) unknown = true;
         }
-        if (!any) { musicSince_ = -1; d.cap = cap_; d.reason = Reason::Idle; return d; }
+        if (!any) { releaseSince_ = -1; return Decision{ cap_, Reason::Idle }; }
         if (video) return set(true, Reason::Video);
-        if (unknown) return set(true, Reason::Unknown);
-        if (!cap_) return set(false, Reason::Music);
-        if (musicSince_ < 0) musicSince_ = nowMs;
-        if (nowMs - musicSince_ >= kReleaseMs) return set(false, Reason::Music);
-        d.cap = true;
-        d.reason = Reason::Settling;
-        return d;
+        const Reason why = unknown ? Reason::Unknown : Reason::Music;
+        if (!cap_) return set(false, why);
+        // A videó megszűnt, de a korlát még él: kReleaseMs nem videós lejátszás után old fel
+        if (releaseSince_ < 0) releaseSince_ = nowMs;
+        if (nowMs - releaseSince_ >= kReleaseMs) return set(false, why);
+        return Decision{ true, Reason::Settling };
     }
     bool cap() const { return cap_; }
 
 private:
     Decision set(bool cap, Reason r) {
         cap_ = cap;
-        musicSince_ = -1;
+        releaseSince_ = -1;
         return Decision{ cap, r };
     }
-    bool cap_ = true;            // induláskor a biztonságos korlát
-    int64_t musicSince_ = -1;
+    bool cap_ = false;             // induláskor nincs korlát (csak ismert videós forrás kapcsolja be)
+    int64_t releaseSince_ = -1;    // a videó utáni (nem videós) lejátszás kezdete; -1: nem várunk feloldásra
+    Mode lastMode_ = Mode::Auto;   // az előző hívás üzemmódja
 };
 
 } // namespace ee_analyzer::livesrc

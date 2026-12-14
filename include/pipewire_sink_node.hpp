@@ -181,9 +181,11 @@ public:
     explicit AetherSinkNode(uint32_t initialRate = 48000, bool lowPower = false) : liveLowPower_(lowPower) {
         outputHeartbeat.setLabel("pw-output: process");
         sampleRate.store(initialRate);
-        // A rendszerhang és a zónák élő úton futnak: a késési korlát (ParamData::liveCapMs) hat rájuk
-        chain.setLiveCap(true, lowPower);
-        multi_.setLiveCap(true, lowPower);
+        // A rendszerhang és a zónák élő úton futnak. Induláskor nincs késési korlát (ParamData::liveCapMs): a hangforrás
+        // szerinti döntés (decideLiveCapLocked, live_source.hpp) kapcsolja be ismert videós forrásnál vagy Mindig rövid
+        // módban. A lowPower így is beíródik (a későbbi bekapcsolás ezzel léptet).
+        chain.setLiveCap(false, lowPower);
+        multi_.setLiveCap(false, lowPower);
         chain.setSampleRate(initialRate);
         chain.startWorker();
         multi_.setExternalMainChain(&chain);
@@ -755,7 +757,7 @@ private:
     std::vector<livesrc::Source> liveSources_;
     livesrc::Decider liveDecider_;
     std::string liveStatusJson_;
-    std::atomic<bool> liveCapOn_{true};               // induláskor a biztonságos korlát (a konstruktor így állítja)
+    std::atomic<bool> liveCapOn_{false};              // induláskor nincs korlát (a konstruktor és a Decider így indul)
     std::vector<float> inL_, inR_;
     std::vector<float> capInterleaved_, playInterleaved_;
     std::array<std::vector<float>, kExtraZones> zoneL_, zoneR_;

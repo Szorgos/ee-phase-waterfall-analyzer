@@ -1070,9 +1070,10 @@ Engine::Engine() : p_(std::make_unique<Impl>()) {
         p_->zR[k].assign(kMaxFrames, 0.0f);
         p_->zoneActive[k] = false;
     }
-    // A rendszerhang (tap) és a zónák élő úton futnak: a késési korlát (ParamData::liveCapMs) hat rájuk
-    chain.setLiveCap(true);
-    p_->multi.setLiveCap(true);
+    // A rendszerhang (tap) és a zónák élő úton futnak. Induláskor nincs késési korlát (live_source.hpp): az
+    // üzemmód betöltésekor a main.mm (setLiveCapEnabled) kapcsolja be, ha a Mindig rövid van kiválasztva.
+    chain.setLiveCap(false);
+    p_->multi.setLiveCap(false);
     chain.setSampleRate(48000);
     chain.startWorker();
     p_->multi.setExternalMainChain(&chain);

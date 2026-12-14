@@ -222,7 +222,9 @@ def main():
     print("[9b] Mono / mélyvágás FIR: set_mono mode, subMode és state.monoBass, dspMs")
     # A rendszerhang (élő) útján 30 ms-os késési korlát fut (Hangminőség M1, ParamData::liveCapMs): a 77 ms-os mono és
     # a 154 ms-os mélyvágás FIR-ága itt IIR-be lép (a mentett mód FIR marad), és a state.quality.live.overrides jelzi.
-    # A FIR-ág késését a lejátszó saját lánca és a test_dsp méri.
+    # A FIR-ág késését a lejátszó saját lánca és a test_dsp méri. Automatikus módban a korlát csak ismert videós forrásnál
+    # él (a pw-play ismeretlen), ezért ez a rész a Mindig rövid módot kéri, és a végén visszaáll Automatikusra.
+    send({"type": "set_live_cap_mode", "mode": "short"})
     overrides = {}
 
     def mono_state(msg):
@@ -269,6 +271,7 @@ def main():
           f"Mono ki, mélyvágás fut (élő úton IIR-ben): {short(mb)}, dspMs {ms3}, léptetve {overrides['live']}")
     mb, ms4 = mono_state({"type": "set_mono", "subsonic": 0, "mode": 0, "subMode": 0})
     check(mb.get("latencyMs") == 0 and mb.get("subLatencyMs") == 0, f"visszaállítva: {short(mb)}, dspMs {ms4}")
+    send({"type": "set_live_cap_mode", "mode": "auto"})
     all_off()
 
     print("[10] Autogain: halk (−34 dBFS) hang lassú felhúzása (legfeljebb 1 dB/s, pumpálás nélkül)")

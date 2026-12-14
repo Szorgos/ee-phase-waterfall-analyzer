@@ -3572,6 +3572,9 @@ static void testBridgeQualityTier() {
     audioopt::AudioOptions opts;
     opts.upsampleEngine = 0;
     opts.upsamplePreset = 1;
+    // Felismerés nélküli híd: az élő léptetést itt a Mindig rövid mód kapcsolja be (Automatikusban csak ismert videós
+    // forrás korlátoz, live_source.hpp; azt a [24d] / [24e] vizsgálja)
+    opts.liveCapMode = static_cast<int>(livesrc::Mode::Short);
     BridgeCallbacks cb;
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cb.sampleRate = [] { return 48000.0; };
@@ -3792,59 +3795,110 @@ static void testLiveSourceDecision() {
     // Kézi módok és felismerés nélküli platform
     {
         Decider d;
+        CHECK(!d.cap(), "induláskor nincs korlát (Decider)");
         Decision x = d.update(0, Mode::Long, false, {}, none);
         CHECK(!x.cap && x.reason == Reason::ManualLong, "Mindig hosszú: nincs korlát, felismerés nélkül is");
         x = d.update(10, Mode::Short, true, { src("spotify", "Spotify", true) }, none);
         CHECK(x.cap && x.reason == Reason::ManualShort, "Mindig rövid: korlát zene mellett is");
+        x = d.update(15, Mode::Short, false, {}, none);
+        CHECK(x.cap && x.reason == Reason::ManualShort, "Mindig rövid felismerés nélkül is: korlát");
         x = d.update(20, Mode::Auto, false, { src("spotify", "Spotify", true) }, none);
-        CHECK(x.cap && x.reason == Reason::NoDetection, "Automatikus felismerés nélkül (Windows, macOS): a biztonságos korlát");
+        CHECK(!x.cap && x.reason == Reason::NoDetection, "Automatikus felismerés nélkül (macOS): nincs korlát (no_detection)");
+        x = d.update(30, Mode::Auto, false, { src("mpv", "mpv", true) }, none);
+        CHECK(!x.cap && x.reason == Reason::NoDetection, "felismerés nélkül a (nem látott) videó sem kapcsol korlátot");
+        // A felismerés nélküli platform üzemmód szerinti döntése (ws_bridge, macOS main.mm)
+        CHECK(!capWithoutDetection(static_cast<int>(Mode::Auto)) && capWithoutDetection(static_cast<int>(Mode::Short)) &&
+                  !capWithoutDetection(static_cast<int>(Mode::Long)),
+              "capWithoutDetection: csak a Mindig rövid korlátoz");
     }
-    // Automatikus: induláskor korlát; csak zene -> kReleaseMs után old fel; videó azonnal visszakapcsol
+    // Automatikus: induláskor nincs korlát; az ismeretlen és a zenei forrás nem kapcsol; videó azonnal korlát;
+    // a videó után kReleaseMs múlva feloldás
     {
         Decider d;
         const std::vector<Source> music{ src("spotify", "Spotify", true), src("", "Music Player Daemon", true) };
+        std::vector<Source> withBrowser = music;
+        withBrowser.push_back(src("firefox", "Firefox", true));
+        const std::vector<Source> browserOnly{ src("firefox", "Firefox", true) };
+        const std::vector<Source> pwPlay{ src("pw-play", "pw-play", true) };
         Decision x = d.update(1000, Mode::Auto, true, {}, none);
-        CHECK(x.cap && x.reason == Reason::Idle, "nincs forrás: a kiinduló (biztonságos) döntés marad");
+        CHECK(!x.cap && x.reason == Reason::Idle, "indulás, nincs forrás: nincs korlát (idle)");
+        x = d.update(1250, Mode::Auto, true, browserOnly, none);
+        CHECK(!x.cap && x.reason == Reason::Unknown, "ismeretlen forrás (böngésző): nincs korlát (unknown)");
+        x = d.update(1500, Mode::Auto, true, pwPlay, none);
+        CHECK(!x.cap && x.reason == Reason::Unknown, "ismeretlen forrás (pw-play): nincs korlát");
         x = d.update(2000, Mode::Auto, true, music, none);
-        CHECK(x.cap && x.reason == Reason::Settling, "csak zene, de még nem telt el az idő: korlát (settling)");
-        x = d.update(2000 + kReleaseMs - 1, Mode::Auto, true, music, none);
-        CHECK(x.cap && x.reason == Reason::Settling, "kReleaseMs - 1 ms: még korlát");
-        x = d.update(2000 + kReleaseMs, Mode::Auto, true, music, none);
-        CHECK(!x.cap && x.reason == Reason::Music, "kReleaseMs tiszta zene után: nincs korlát");
+        CHECK(!x.cap && x.reason == Reason::Music, "csak zene: nincs korlát, várakozás nélkül");
+        x = d.update(2250, Mode::Auto, true, withBrowser, none);
+        CHECK(!x.cap && x.reason == Reason::Unknown, "zene és ismeretlen forrás: nincs korlát");
         // vegyes: zene + videó -> azonnal korlát
         std::vector<Source> mixed = music;
         mixed.push_back(src("mpv", "mpv", true));
         x = d.update(6000, Mode::Auto, true, mixed, none);
         CHECK(x.cap && x.reason == Reason::Video, "zene és videó egyszerre: azonnal korlát (video)");
-        // a videó szünetel (nem aktív): újra kell a várakozás
+        // a videó szünetel (nem aktív), zene szól: a feloldás kReleaseMs-ig vár
         mixed.back().active = false;
         x = d.update(6250, Mode::Auto, true, mixed, none);
-        CHECK(x.cap && x.reason == Reason::Settling, "a szüneteltetett forrás nem számít; a feloldás újra vár");
-        // ismeretlen forrás (böngésző) a várakozás alatt: a számláló elölről indul
-        std::vector<Source> withBrowser = music;
-        withBrowser.push_back(src("firefox", "Firefox", true));
-        x = d.update(7000, Mode::Auto, true, withBrowser, none);
-        CHECK(x.cap && x.reason == Reason::Unknown, "ismeretlen forrás: korlát (unknown)");
-        x = d.update(7250, Mode::Auto, true, music, none);
-        x = d.update(7250 + kReleaseMs - 250, Mode::Auto, true, music, none);
-        CHECK(x.cap, "az ismeretlen forrás után a várakozás elölről indult");
-        x = d.update(7250 + kReleaseMs, Mode::Auto, true, music, none);
-        CHECK(!x.cap, "a teljes várakozás után nincs korlát");
-        // a forrás elhallgat: a döntés marad (nincs fölösleges váltás csendben)
-        x = d.update(20000, Mode::Auto, true, {}, none);
+        CHECK(x.cap && x.reason == Reason::Settling, "a videó megszűnt: a korlát még marad (settling)");
+        x = d.update(6250 + kReleaseMs - 1, Mode::Auto, true, mixed, none);
+        CHECK(x.cap && x.reason == Reason::Settling, "kReleaseMs - 1 ms: még korlát");
+        x = d.update(6250 + kReleaseMs, Mode::Auto, true, mixed, none);
+        CHECK(!x.cap && x.reason == Reason::Music, "kReleaseMs után feloldás (music)");
+        // videó újra, utána ismeretlen forrás szól: ugyanúgy kReleaseMs után old fel
+        x = d.update(10000, Mode::Auto, true, { src("/usr/bin/mpv", "mpv", true) }, none);
+        CHECK(x.cap && x.reason == Reason::Video, "videó: azonnal korlát");
+        x = d.update(10250, Mode::Auto, true, browserOnly, none);
+        CHECK(x.cap && x.reason == Reason::Settling, "videó után a böngésző: a feloldás vár");
+        // közben a videó egy pillanatra visszajön: a várakozás elölről indul
+        x = d.update(11000, Mode::Auto, true, { src("mpv", "mpv", true) }, none);
+        CHECK(x.cap && x.reason == Reason::Video, "a videó visszajön: korlát");
+        x = d.update(11250, Mode::Auto, true, browserOnly, none);
+        x = d.update(11250 + kReleaseMs - 250, Mode::Auto, true, browserOnly, none);
+        CHECK(x.cap && x.reason == Reason::Settling, "a videó után a várakozás elölről indult");
+        x = d.update(11250 + kReleaseMs, Mode::Auto, true, browserOnly, none);
+        CHECK(!x.cap && x.reason == Reason::Unknown, "a teljes várakozás után nincs korlát (unknown)");
+        // videó, majd csend: a döntés marad (a szüneteltetett videó folytatásakor nincs újabb váltás)
+        x = d.update(16000, Mode::Auto, true, { src("mpv", "mpv", true) }, none);
+        x = d.update(16250, Mode::Auto, true, { src("mpv", "mpv", false) }, none);
+        CHECK(x.cap && x.reason == Reason::Idle, "a videó szünetel, más nem szól: a korlát marad (idle)");
+        x = d.update(16250 + 10 * kReleaseMs, Mode::Auto, true, {}, none);
+        CHECK(x.cap && x.reason == Reason::Idle, "csendben nincs váltás, az idő nem telik");
+        x = d.update(60000, Mode::Auto, true, music, none);
+        CHECK(x.cap && x.reason == Reason::Settling, "csend után zene: a feloldás most kezd várni");
+        x = d.update(60000 + kReleaseMs, Mode::Auto, true, music, none);
+        CHECK(!x.cap && x.reason == Reason::Music, "kReleaseMs zene után feloldás");
+        // korlát nélküli döntés csendben is marad
+        x = d.update(70000, Mode::Auto, true, {}, none);
         CHECK(!x.cap && x.reason == Reason::Idle, "csendben a korlát nélküli döntés marad (idle)");
-        // a felhasználó zenének jelöli a böngészőt: korlát nélkül marad (már feloldott állapotból azonnal)
-        const std::map<std::string, int> browserMusic{ { "firefox", 1 } };
-        x = d.update(21000, Mode::Auto, true, withBrowser, browserMusic);
-        CHECK(!x.cap && x.reason == Reason::Music, "zenének jelölt böngésző: nincs korlát");
-        // ugyanez videónak jelölt zenei programmal: korlát
+        // a felhasználó videónak jelöl egy ismeretlen programot (böngésző, pw-play): azonnal korlát
+        const std::map<std::string, int> browserVideo{ { "firefox", 2 } };
+        x = d.update(71000, Mode::Auto, true, withBrowser, browserVideo);
+        CHECK(x.cap && x.reason == Reason::Video, "videónak jelölt böngésző: korlát");
+        Decider d2;
+        x = d2.update(0, Mode::Auto, true, pwPlay, { { "pw-play", 2 } });
+        CHECK(x.cap && x.reason == Reason::Video, "videónak jelölt ismeretlen program (pw-play): azonnal korlát");
+        // zenének jelölt böngésző mellett nincs korlát
+        Decider d3;
+        x = d3.update(0, Mode::Auto, true, withBrowser, { { "firefox", 1 } });
+        CHECK(!x.cap && x.reason == Reason::Music, "zenének jelölt böngésző: nincs korlát (music)");
+        // videónak jelölt zenei program: korlát
         const std::map<std::string, int> spotifyVideo{ { "spotify", 2 } };
-        x = d.update(21250, Mode::Auto, true, music, spotifyVideo);
+        x = d3.update(250, Mode::Auto, true, music, spotifyVideo);
         CHECK(x.cap && x.reason == Reason::Video, "videónak jelölt zenei program: korlát");
         // Mindig hosszú -> Automatikus zene mellett: nincs újabb várakozás (nem kapcsol vissza fölöslegesen)
-        x = d.update(22000, Mode::Long, true, music, none);
-        x = d.update(22250, Mode::Auto, true, music, none);
+        x = d3.update(1000, Mode::Long, true, music, none);
+        x = d3.update(1250, Mode::Auto, true, music, none);
         CHECK(!x.cap && x.reason == Reason::Music, "Mindig hosszúról Automatikusra zene mellett: marad korlát nélkül");
+        // Mindig rövid -> Automatikus videó nélkül: azonnal nincs korlát (a kézi korlát nem videó miatt élt), csendben is
+        x = d3.update(2000, Mode::Short, true, music, none);
+        x = d3.update(2250, Mode::Auto, true, music, none);
+        CHECK(!x.cap && x.reason == Reason::Music, "Mindig rövidről Automatikusra zene mellett: azonnal korlát nélkül");
+        x = d3.update(3000, Mode::Short, true, {}, none);
+        x = d3.update(3250, Mode::Auto, true, {}, none);
+        CHECK(!x.cap && x.reason == Reason::Idle, "Mindig rövidről Automatikusra csendben: korlát nélkül (idle)");
+        // ... videó mellett viszont marad a korlát
+        x = d3.update(4000, Mode::Short, true, { src("mpv", "mpv", true) }, none);
+        x = d3.update(4250, Mode::Auto, true, { src("mpv", "mpv", true) }, none);
+        CHECK(x.cap && x.reason == Reason::Video, "Mindig rövidről Automatikusra videó mellett: korlát (video)");
     }
 
     // Mentés: az üzemmód és a felülbírálás a hangopciókkal (JSON oda-vissza; érvénytelen elemek kiszűrve)
@@ -3884,7 +3938,7 @@ static void testBridgeLiveCap() {
     audioopt::AudioOptions opts;
     int optSets = 0;
     bool capOn = true;
-    std::string status = R"({"active":true,"reason":"unknown","detection":true,"sources":[{"app":"firefox","name":"Firefox","kind":"unknown","override":"auto","active":true}]})";
+    std::string status = R"({"active":true,"reason":"video","detection":true,"sources":[{"app":"mpv","name":"mpv","kind":"video","override":"auto","active":true}]})";
     BridgeCallbacks cb;
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cb.sampleRate = [] { return 48000.0; };
@@ -3906,14 +3960,14 @@ static void testBridgeLiveCap() {
     if (s == net::kInvalidSocket) { bridge.stop(); return; }
     if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s, "\"type\":\"state\"", 2000);
     std::string q = qualityObj(first);
-    CHECK(q.find("\"liveCap\":{\"mode\":\"auto\",\"active\":true,\"reason\":\"unknown\",\"detection\":true,\"sources\":[{\"app\":\"firefox\"") != std::string::npos &&
+    CHECK(q.find("\"liveCap\":{\"mode\":\"auto\",\"active\":true,\"reason\":\"video\",\"detection\":true,\"sources\":[{\"app\":\"mpv\"") != std::string::npos &&
               q.find("\"live\":{\"ms\":") != std::string::npos &&
               q.find("\"overrides\":[\"eq\"],\"modes\":{\"eq\":0,") != std::string::npos &&
               q.find("\"ownChain\":false,\"modes\":{\"eq\":0,") != std::string::npos &&
               q.find("live_source_detection") == std::string::npos,
           "state.quality.liveCap a platform döntéséből; az élő és a lejátszó futó EQ-módja IIR (%s)", q.c_str());
 
-    // A platform döntése megváltozik (pl. a böngésző leállt, zene szól): mindenki friss state-et kap, a futó mód SPM
+    // A platform döntése megváltozik (pl. a videó leállt, zene szól): mindenki friss state-et kap, a futó mód SPM
     {
         std::lock_guard<std::mutex> lk(mu);
         capOn = false;
@@ -3965,7 +4019,8 @@ static void testBridgeLiveCap() {
     net::closeSocket(s);
     bridge.stop();
 
-    // Felismerés nélküli platform (macOS): a híd az üzemmódból dönt; Mindig hosszú -> nincs korlát, a mentett mód fut
+    // Felismerés nélküli platform (macOS): a híd az üzemmódból dönt; Automatikus -> nincs korlát, Mindig rövid ->
+    // korlát (IIR), Mindig hosszú -> nincs korlát (a mentett mód fut)
     BridgeCallbacks cb2 = cb;
     cb2.liveCapActive = nullptr;
     cb2.liveCapStatus = nullptr;
@@ -3978,10 +4033,17 @@ static void testBridgeLiveCap() {
     net::socket_t s2 = wsConnectLive(47907, "/", &first);
     if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(s2, "\"type\":\"state\"", 2000);
     q = qualityObj(first);
-    CHECK(q.find("\"liveCap\":{\"mode\":\"auto\",\"active\":true,\"reason\":\"no_detection\",\"detection\":false,\"sources\":[]}") !=
+    CHECK(q.find("\"liveCap\":{\"mode\":\"auto\",\"active\":false,\"reason\":\"no_detection\",\"detection\":false,\"sources\":[]}") !=
                   std::string::npos && q.find("\"live_source_detection\"") != std::string::npos &&
-              q.find("\"modes\":{\"eq\":0,") != std::string::npos,
-          "felismerés nélkül Automatikusban korlát (no_detection), a hiánylistában live_source_detection (%s)", q.c_str());
+              q.find("\"overrides\":[],\"modes\":{\"eq\":3,") != std::string::npos,
+          "felismerés nélkül Automatikusban nincs korlát (no_detection), a futó mód SPM, a hiánylistában live_source_detection (%s)",
+          q.c_str());
+    wsSendText(s2, R"({"type":"set_live_cap_mode","mode":"short"})");
+    r = wsWaitForAll(s2, { "\"type\":\"audio_opts\"", "\"reason\":\"sync\"" }, 3000);
+    q = qualityObj(r[1]);
+    CHECK(q.find("\"liveCap\":{\"mode\":\"short\",\"active\":true,\"reason\":\"manual_short\"") != std::string::npos &&
+              q.find("\"overrides\":[\"eq\"],\"modes\":{\"eq\":0,") != std::string::npos,
+          "Mindig rövid felismerés nélkül: korlát, a futó mód IIR (%s)", q.c_str());
     wsSendText(s2, R"({"type":"set_live_cap_mode","mode":"long"})");
     r = wsWaitForAll(s2, { "\"type\":\"audio_opts\"", "\"reason\":\"sync\"" }, 3000);
     q = qualityObj(r[1]);
