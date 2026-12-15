@@ -33,7 +33,7 @@ import { f1, REEL_LAYOUT, reelTapePath, vuPivot } from "./analog/geometry";
 import { LedBarDrawing, ledSegX } from "./analog/LedBarDrawing";
 import { ReelDrawing } from "./analog/ReelDrawing";
 import { TurntableDrawing, type TurntableLabel } from "./analog/TurntableDrawing";
-import { VuDrawing } from "./analog/VuDrawing";
+import { VuDrawing, vuLampColors } from "./analog/VuDrawing";
 
 /**
  * Analóg fül: orsós magnó, lemezjátszó és két VU-mérő, három stílusban (Fém, Fa, Vonalas).
@@ -174,7 +174,6 @@ function setFill(el: SVGElement | null | undefined, value: string): void {
 const r1 = (v: number) => v.toFixed(1);
 const LAMP_ON = "var(--an-lamp)";
 const LAMP_OFF = "var(--an-lamp-off)";
-const PEAK_ON = "var(--danger)";
 const CARD_LAMP_ON = "var(--vu-lamp-on)";
 const CARD_LAMP_OFF = "var(--vu-lamp-off)";
 const LED_CLIP_ON = "var(--led-clip-bg)";
@@ -211,8 +210,10 @@ function applyFrame(
       parts.peaklabel0?.classList.toggle("is-on", s.levels.peakLampL);
       parts.peaklabel1?.classList.toggle("is-on", s.levels.peakLampR);
     } else {
-      setFill(parts.lamp0, s.levels.peakLampL ? PEAK_ON : LAMP_OFF);
-      setFill(parts.lamp1, s.levels.peakLampR ? PEAK_ON : LAMP_OFF);
+      // G3: a Fém és a Fa borostyán műszerén a saját lámpaszín, a Vonalason a témáé
+      const lamp = vuLampColors(look);
+      setFill(parts.lamp0, s.levels.peakLampL ? lamp.on : lamp.off);
+      setFill(parts.lamp1, s.levels.peakLampR ? lamp.on : lamp.off);
     }
     return;
   }

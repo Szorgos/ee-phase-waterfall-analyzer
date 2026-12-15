@@ -98,6 +98,13 @@ const PAIRS: ReadonlyArray<readonly [string, string, string, number]> = [
   ["Borostyán VU csúcslámpa ég / nem ég", "--an-amber-peak-on", "--an-amber-peak-off", MARK],
   ["Lemezcímke felirat", "--an-vinyl-label-ink", "--an-vinyl-label", TEXT],
   ["Stroboszkóp-pötty / alátét", "--an-strobe-dot", "--an-platter-mat", MARK],
+  // G3: a Vonalas VU-mérő csak a téma tokenjeiből színez (számlap: --surface-1, takarósáv: --surface-2)
+  ["Vonalas VU skálaszám", "--ink", "--surface-1", TEXT],
+  ["Vonalas VU felirat (VU, csatorna, Csúcs, %)", "--ink-muted", "--surface-1", TEXT],
+  // a 0…+3 VU íve és jelei --danger (jelzés); a számuk --ink, mert a --danger szövegként nem minden témán ≥ 4,5:1
+  ["Vonalas VU piros ív és jel (0…+3)", "--danger", "--surface-1", MARK],
+  ["Vonalas VU tű", "--accent-text", "--surface-1", MARK],
+  ["Vonalas VU referenciafelirat / takarósáv", "--ink-muted", "--surface-2", TEXT],
 ];
 
 describe("G2 anyagtokenek: kontraszt mind a 18 témán, teljes és alacsony grafikával", () => {

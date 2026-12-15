@@ -961,6 +961,32 @@
   font-weight: 700;
 }
 
+/* G3 VU-mérőpár (Fém / Fa / Vonalas): mérőnként külön SVG egy konténerrácsban. Álló vagy keskeny helyen a két mérő
+ * egymás alatt van, széles helyen egymás mellett. A határ a mérő arányából jön (528 × 312 egység keretestül): a két
+ * elrendezés 1056 : 624 ≈ 1,69-es konténerarány fölött ad nagyobb mérőt egymás mellett, ezért 5/3-nál vált. */
+.aq-vu-host {
+  container-type: size;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.aq-vu-grid {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@container (min-aspect-ratio: 5 / 3) {
+  .aq-vu-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+
 /* R22 Alacsony grafika: üvegtükröződés és tűárnyék elrejtése */
 :root[data-gfx="low"] .vu-glass-el,
 :root[data-gfx="low"] .vu-needle-sh,

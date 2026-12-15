@@ -4,10 +4,11 @@ import vm from "node:vm";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { armTargetAngle, grooveRadius, reelRadii, REEL, TT } from "@/analog/analogMath";
-import { ANALOG_MACHINES, ANALOG_STYLES, stylesForMachine } from "@/analog/analogSettings";
+import { armTargetAngle, grooveRadius, needleAngleDeg, reelRadii, REEL, TT, vuToFraction } from "@/analog/analogMath";
+import { ANALOG_MACHINES, ANALOG_STYLES, stylesForMachine, VU_STYLES } from "@/analog/analogSettings";
 import { useAppStore } from "@/store/appStore";
 import { grooveRadii, TT_LAYOUT, vuLayout } from "@/views/sound/analog/geometry";
+import { VU_FOOT_H, vuMeterViewBox } from "@/views/sound/analog/VuDrawing";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { AnalogStage } from "@/views/sound/AnalogStage";
@@ -79,6 +80,7 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
       stageMode: "analog",
       analogMachine: "reel",
       analogStyles: { reel: "metal", tt: "metal", vu: "metal", led: "card" },
+      vuRef: -14,
     });
     setMedia({ available: true, live: false, playing: true, position: 30, duration: 100, fmt: { rate: 48000, bits: 16 } });
     usePlayerStore.setState({ mediaArtUrl: null });
@@ -127,16 +129,22 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
         const drawing = q('[data-testid="analog-drawing"]')!;
         expect(drawing.getAttribute("data-machine")).toBe(m);
         expect(drawing.getAttribute("data-look")).toBe(s);
-        const svg = drawing.querySelector("svg")!;
-        expect(svg.getAttribute("aria-hidden")).toBe("true");
+        // G3: a VU Fém / Fa / Vonalas mérőpárja két SVG (mérőnként egy), a többi rajz egy
+        const svgs = [...drawing.querySelectorAll("svg")];
+        expect(svgs.length, `${m}/${s}: SVG-k száma`).toBe(m === "vu" && s !== "card" ? 2 : 1);
+        for (const svg of svgs) expect(svg.getAttribute("aria-hidden")).toBe("true");
         for (const p of PARTS[m]!) expect(part(p), `${m}/${s}: ${p}`).not.toBeNull();
-        const ids = [...svg.querySelectorAll("[id]")].map((e) => e.id);
+        // az azonosítók az egész dokumentumban egyediek (a két SVG egy lapon van)
+        const ids = [...drawing.querySelectorAll("[id]")].map((e) => e.id);
         expect(new Set(ids).size, `${m}/${s}: egyedi id-k`).toBe(ids.length);
-        const html = svg.outerHTML;
-        const refs = [...html.matchAll(/url\(#([^)"]+)\)/g)].map((x) => x[1]!);
-        // a Fém, Fa és VU Tömör kártya színátmenetekből áll; a Vonalas és a LED-sáv direkt tématokenekből
-        if (s !== "line" && m !== "led") expect(refs.length, `${m}/${s}: url(#…) hivatkozások`).toBeGreaterThan(3);
-        for (const r of refs) expect(ids, `${m}/${s}: url(#${r})`).toContain(r);
+        for (const svg of svgs) {
+          const refs = [...svg.outerHTML.matchAll(/url\(#([^)"]+)\)/g)].map((x) => x[1]!);
+          // a Fém, Fa és VU Tömör kártya színátmenetekből áll; a Vonalas és a LED-sáv direkt tématokenekből
+          if (s !== "line" && m !== "led") expect(refs.length, `${m}/${s}: url(#…) hivatkozások`).toBeGreaterThan(3);
+          // egy SVG csak a saját defs-ére hivatkozik
+          const own = [...svg.querySelectorAll("[id]")].map((e) => e.id);
+          for (const r of refs) expect(own, `${m}/${s}: url(#${r})`).toContain(r);
+        }
         // a helyőrző és a régi kulcs eltűnt
         expect(container.textContent).not.toContain("Egyszerűsített előnézet");
       }
@@ -151,15 +159,18 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
       const loops = styleList.length > 0 ? styleList : (["card"] as const);
       for (const s of loops) {
         if (styleList.length > 0) click(`btn-analog-style-${s}`);
-        const svg = q('[data-testid="analog-drawing"] svg')!;
-        for (const el of svg.querySelectorAll("*")) {
-          for (const attr of ["fill", "stroke", "stop-color", "style"]) {
-            const val = el.getAttribute(attr) ?? "";
-            expect(val, `${m}/${s} <${el.tagName} ${attr}="${val}">`).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
+        const svgs = [...container.querySelectorAll('[data-testid="analog-drawing"] svg')];
+        expect(svgs.length).toBeGreaterThan(0);
+        for (const svg of svgs) {
+          for (const el of svg.querySelectorAll("*")) {
+            for (const attr of ["fill", "stroke", "stop-color", "style"]) {
+              const val = el.getAttribute(attr) ?? "";
+              expect(val, `${m}/${s} <${el.tagName} ${attr}="${val}">`).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
+            }
           }
+          // a változók legalább a kitöltésekben megjelennek (a stílus tényleg a tokenekből jön)
+          expect(svg.outerHTML).toMatch(/var\(--(an-|vu-|led-|surface-|ink|border-strong|danger|accent-text)/);
         }
-        // a változók legalább a kitöltésekben megjelennek (a stílus tényleg a tokenekből jön)
-        expect(svg.outerHTML).toMatch(/var\(--(an-|vu-|led-|surface-|ink|border-strong|danger|accent-text)/);
       }
     }
   });
@@ -314,11 +325,23 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
     act(() => root.render(<AnalogStage />));
     act(() => spectrumListener?.({ type: "spectrum", peak: -0.5, peak_l: -0.5, peak_r: -12, rms_l: -10, rms_r: -20 }));
     runFrames(3);
-    expect(part("lamp0")?.getAttribute("style")).toContain("--danger");
-    expect(part("lamp1")?.getAttribute("style")).toContain("--an-lamp-off");
+    // G3: a Fém (és a Fa) borostyán műszerén a saját lámpaszín; korábban --danger / --an-lamp-off
+    expect(part("lamp0")?.getAttribute("style")).toContain("--an-amber-peak-on");
+    expect(part("lamp1")?.getAttribute("style")).toContain("--an-amber-peak-off");
     expect(q('[data-testid="analog-readout"]')?.textContent).toBe(
       "Bal −10,0 dBFS RMS · Jobb −20,0 dBFS RMS · Csúcs a bal csatornán"
     );
+    // a Vonalas a téma színeit használja (változatlan)
+    click("btn-analog-style-line");
+    act(() => spectrumListener?.({ type: "spectrum", peak: -12, peak_l: -12, peak_r: -0.5, rms_l: -10, rms_r: -20 }));
+    runFrames(3);
+    expect(part("lamp0")?.getAttribute("style")).toContain("--danger"); // a bal csúcs még tart (1,5 s)
+    expect(part("lamp1")?.getAttribute("style")).toContain("--danger");
+    now += 2000;
+    act(() => spectrumListener?.({ type: "spectrum", peak: -12, peak_l: -12, peak_r: -12, rms_l: -10, rms_r: -20 }));
+    runFrames(3);
+    expect(part("lamp0")?.getAttribute("style")).toContain("--an-lamp-off");
+    expect(part("lamp1")?.getAttribute("style")).toContain("--an-lamp-off");
   });
 
   it("VU: a csúcslámpa és a „Csúcs” felirat mindhárom stílusban a saját mérőablakán belül marad (telefonszélességen sem lóg ki)", () => {
@@ -334,22 +357,127 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
           const x1 = x0 + lay.W;
           const lamp = part(`lamp${i}`)!;
           const label = part(`peaklabel${i}`)!;
+          // a lámpa és a felirat a saját mérője SVG-jében van (a két mérő külön SVG, egymás alatt vagy mellett)
+          const svg = lamp.closest("svg")!;
+          expect(svg.getAttribute("data-meter"), `${s} lámpa ${i}`).toBe(String(i));
+          expect(label.closest("svg")).toBe(svg);
+          const [vx, , vw] = (svg.getAttribute("viewBox") ?? "").split(/\s+/).map(Number) as [number, number, number];
+          expect(svg.getAttribute("viewBox")).toBe(vuMeterViewBox(i, s));
           const txt = label.textContent ?? "";
           expect(txt, `${lang}/${s}`).toBe(lang === "hu" ? "Csúcs" : "Peak");
-          // a lámpa a jobb szélen, a felirat jobbra igazítva tőle balra
+          // a lámpa (foglalatával) a jobb szélen, a felirat jobbra igazítva tőle balra
           const cx = Number(lamp.getAttribute("cx"));
-          const r = Number(lamp.getAttribute("r"));
-          expect(cx + r, `${lang}/${s} lámpa ${i}`).toBeLessThanOrEqual(x1 - 8);
+          expect(cx + 10, `${lang}/${s} lámpa ${i}`).toBeLessThanOrEqual(x1 - 8);
+          expect(cx + 10).toBeLessThan(vx + vw);
           expect(label.getAttribute("text-anchor")).toBe("end");
           const right = Number(label.getAttribute("x"));
-          expect(right).toBeLessThan(cx - r);
-          // a jsdom nem mér szöveget: becslés a betűméretből (Inter, ≤ 0,62 em / karakter)
-          const fontPx = Number(/font-size:\s*([\d.]+)px/.exec(label.parentElement?.getAttribute("style") ?? "")?.[1]);
-          expect(fontPx).toBeGreaterThanOrEqual(36);
-          expect(right - txt.length * 0.62 * fontPx, `${lang}/${s} felirat ${i} bal széle`).toBeGreaterThan(x0 + 8);
+          expect(right).toBeLessThan(cx - 10);
+          // G3: a betű a skálaszámokéval azonos (a terv és a Tömör kártya aránya); a G3 előtt 36 egység volt a közös,
+          // 1060 egységes nézetben, a skálaszámok kétszerese
+          const fontPx = Number(/font-size:\s*([\d.]+)px/.exec(label.getAttribute("style") ?? "")?.[1]);
+          const num = svg.querySelector('line[data-vu="-20"] + text');
+          expect(num?.textContent).toBe("20");
+          const numPx = Number(/font-size:\s*([\d.]+)px/.exec(num?.getAttribute("style") ?? "")?.[1]);
+          expect(numPx, `${s} skálaszám`).toBeGreaterThan(0);
+          expect(fontPx, `${s} „Csúcs” ≤ skálaszám`).toBeLessThanOrEqual(numPx);
+          expect(fontPx, `${s} „Csúcs” ≥ 0,9 × skálaszám`).toBeGreaterThanOrEqual(0.9 * numPx);
+          expect(fontPx / vw, `${s} betűméret / nézetszélesség`).toBeGreaterThanOrEqual(0.035);
+          // a jsdom nem mér szöveget: becslés nagybetűvel és ritkítással (≤ 0,8 em / karakter)
+          expect(right - txt.length * 0.8 * fontPx, `${lang}/${s} felirat ${i} bal széle`).toBeGreaterThan(x0 + 8);
         }
       }
     }
+  });
+
+  it.each([-14, -18] as const)(
+    "VU (G3): 0 VU-nál (RMS = a %s dBFS-es referencia) a tű mind a négy stílusban a „0” skálajelre mutat (DOM-ból mérve)",
+    (ref) => {
+      useDspStore.setState({ analogMachine: "vu", vuRef: ref });
+      act(() => root.render(<AnalogStage />));
+      for (const s of VU_STYLES) {
+        click(`btn-analog-style-${s}`);
+        for (let k = 0; k < 60; k++) {
+          act(() => spectrumListener?.({ type: "spectrum", peak: -9, peak_l: -9, peak_r: -9, rms_l: ref, rms_r: ref }));
+          runFrames(2);
+        }
+        for (const i of [0, 1] as const) {
+          const tr = /rotate\(([-\d.]+) ([-\d.]+) ([-\d.]+)\)/.exec(part(`needle${i}`)?.getAttribute("transform") ?? "");
+          expect(tr, `${s}/${i}`).not.toBeNull();
+          const [deg, px, py] = [Number(tr![1]), Number(tr![2]), Number(tr![3])];
+          // a „0” skálajel a tűvel azonos SVG-ben (a forgáspontból nézve sugárirányú vonal)
+          const svg = part(`needle${i}`)!.closest("svg")!;
+          const ticks = [...svg.querySelectorAll("line")].filter((l) => {
+            if (l.closest('[data-part^="needle"]')) return false; // a tű saját vonalai nem skálajelek
+            const ang = (x: string, y: string) =>
+              (Math.atan2(Number(l.getAttribute(x)) - px, py - Number(l.getAttribute(y))) * 180) / Math.PI;
+            return Math.abs(ang("x1", "y1") - ang("x2", "y2")) < 0.3 && Math.hypot(Number(l.getAttribute("x2")) - px, Number(l.getAttribute("y2")) - py) > 150;
+          });
+          const zero = s === "card" ? null : svg.querySelector('line[data-vu="0"]');
+          const tickAngle = (l: Element) =>
+            (Math.atan2(Number(l.getAttribute("x2")) - px, py - Number(l.getAttribute("y2"))) * 180) / Math.PI;
+          if (zero) {
+            expect(ticks.includes(zero), `${s}/${i}: a „0” jel sugárirányú skálajel`).toBe(true);
+            expect(Math.abs(tickAngle(zero) - deg), `${s}/${i}: tű ${deg}°, „0” jel ${tickAngle(zero).toFixed(2)}°`).toBeLessThanOrEqual(0.5);
+          }
+          // bármelyik stílusban: a tűhöz legközelebbi sugárirányú skálajel a 0 VU-é (vuToFraction(0) → needleAngleDeg)
+          const nearest = Math.min(...ticks.map((l) => Math.abs(tickAngle(l) - deg)));
+          expect(nearest, `${s}/${i}`).toBeLessThanOrEqual(0.5);
+          expect(Math.abs(deg - needleAngleDeg(vuToFraction(0))), `${s}/${i}`).toBeLessThanOrEqual(0.5);
+        }
+      }
+    }
+  );
+
+  it("VU (G3): Fém / Fa / Vonalas mérőnként külön SVG; a „0 VU = …” a forgáspont-takarón, a tű alatt; a díszítés Alacsony grafikán rejthető", () => {
+    useDspStore.setState({ analogMachine: "vu" });
+    act(() => root.render(<AnalogStage />));
+    for (const s of ANALOG_STYLES) {
+      click(`btn-analog-style-${s}`);
+      runFrames(2);
+      const pair = q('[data-testid="analog-vu-pair"]')!;
+      expect(pair, s).not.toBeNull();
+      expect(pair.className).toBe("aq-vu-host");
+      expect(pair.firstElementChild?.className).toBe("aq-vu-grid");
+      const lay = vuLayout(s);
+      for (const i of [0, 1] as const) {
+        const svg = pair.querySelector(`svg[data-meter="${i}"]`)!;
+        expect(svg.getAttribute("viewBox")).toBe(vuMeterViewBox(i, s));
+        expect(svg.getAttribute("preserveAspectRatio")).toBe("xMidYMid meet");
+        // a mérő minden képkockánként változó része a saját SVG-jében
+        for (const p of [`needle${i}`, `lamp${i}`, `peaklabel${i}`, `vuref${i}`, `chlabel${i}`]) {
+          expect(part(p)?.closest("svg"), `${s}: ${p}`).toBe(svg);
+        }
+        // a referenciafelirat a takarósávon van, és a sáv a tű UTÁN rajzolódik (eltakarja a tű tövét)
+        const ref = part(`vuref${i}`)!;
+        const footTop = lay.TOP + lay.H - VU_FOOT_H;
+        expect(Number(ref.getAttribute("y"))).toBeGreaterThan(footTop);
+        expect(Number(ref.getAttribute("y"))).toBeLessThan(lay.TOP + lay.H);
+        const foot = [...svg.querySelectorAll("rect")].find((r) => Number(r.getAttribute("y")) === footTop)!;
+        expect(foot, `${s}: takarósáv`).toBeDefined();
+        const needle = part(`needle${i}`)!;
+        expect(needle.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(ref.textContent).toBe("0 VU = −14 dBFS");
+        // csatornanév a számlapon
+        expect(part(`chlabel${i}`)?.textContent).toBe(i === 0 ? "Bal" : "Jobb");
+        // üvegfény, izzófény, keretárnyék, tűárnyék, csiszolás / erezet: mind .an-fx (Alacsony grafikán display: none)
+        const fx = svg.querySelectorAll(".an-fx");
+        if (s === "line") {
+          expect(fx.length, "a Vonalas lapos: nincs díszítő réteg").toBe(0);
+        } else {
+          expect(fx.length, s).toBeGreaterThanOrEqual(5);
+          for (const id of [`glass${i}`, `recess${i}`, `glow${i}`, `bezelfx${i}`]) {
+            const user = svg.querySelector(`[fill$="${id})"]`)!;
+            expect(user, `${s}: ${id}`).not.toBeNull();
+            expect(user.closest(".an-fx"), `${s}: ${id} .an-fx alatt`).not.toBeNull();
+          }
+          expect(needle.querySelector(".an-fx"), `${s}: tűárnyék`).not.toBeNull();
+        }
+      }
+    }
+    // a Tömör kártya változatlanul egyetlen SVG, a mérőpár-rács nélkül
+    click("btn-analog-style-card");
+    expect(q('[data-testid="analog-vu-pair"]')).toBeNull();
+    expect(container.querySelectorAll('[data-testid="analog-drawing"] svg')).toHaveLength(1);
   });
 
   it("név és bejelentés: a rajz neve a gép, a stílus és az állapot; csak váltáskor jelent be, a pozíció változásakor nem", () => {
