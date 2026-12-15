@@ -123,6 +123,18 @@ const PAIRS: ReadonlyArray<readonly [string, string, string, number]> = [
   ["Lemezjátszó címkeszöveg, Vonalas", "--ink", "--surface-2", TEXT],
   ["Lemezjátszó stroboszkóp-pötty, Vonalas / alátét", "--ink-subtle", "--surface-1", MARK],
   ["Lemezjátszó tű, Vonalas / lemez", "--accent-text", "--surface-3", MARK],
+  // G6: a magnó szalagja az előlapon és a tálcán (Fém: Titán sötét barna, Grafit világosabb barna; Fa: réz előlap)
+  ...[...METAL_PLATES, "--an-metal-trough"].map((p) => [`Magnó szalag, Fém / ${p}`, "--an-metal-ribbon", p, MARK] as const),
+  ...[...CU_PLATES, "--an-cu-trough"].map((p) => [`Magnó szalag, Fa / ${p}`, "--an-cu-ribbon", p, MARK] as const),
+];
+
+/**
+ * G6: a magnó sebességlámpáinak foglalata (sötét kör, világos peremmel). A foglalat akkor látszik, ha a pereme
+ * vagy a kitöltése legalább 3:1-es az előlap minden színátmenet-pontján: sötét előlapon a perem, világoson a kitöltés.
+ */
+const SOCKETS: ReadonlyArray<readonly [string, string, string, readonly string[]]> = [
+  ["Fém", "--an-steel-core", "--an-steel-mark", METAL_PLATES],
+  ["Fa", "--an-steel-core", "--an-cu-screw", CU_PLATES],
 ];
 
 describe("G2 anyagtokenek: kontraszt mind a 18 témán, teljes és alacsony grafikával", () => {
@@ -144,6 +156,19 @@ describe("G2 anyagtokenek: kontraszt mind a 18 témán, teljes és alacsony graf
       }
     }
     expect(checked).toBe(18 * PAIRS.length * 2);
+  });
+
+  it("G6: a magnó sebességlámpáinak foglalata minden témán ≥ 3:1 az előlaphoz képest (perem vagy kitöltés)", () => {
+    for (const theme of THEME_OPTIONS) {
+      const vars = analogVars(theme.id, "full");
+      for (const [label, fill, ring, plates] of SOCKETS) {
+        for (const p of plates) {
+          const bg = resolve(vars, p);
+          const best = Math.max(contrast(resolve(vars, fill), bg), contrast(resolve(vars, ring), bg));
+          expect(best, `${theme.id} ${label} foglalat / ${p} = ${best.toFixed(2)}`).toBeGreaterThanOrEqual(MARK);
+        }
+      }
+    }
   });
 
   it("a Fém világos témán Titán, sötét témán Grafit (minden --an-metal-* token)", () => {

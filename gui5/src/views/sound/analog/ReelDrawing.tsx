@@ -74,6 +74,8 @@ interface ReelSkin {
   hubDot: string;
   pack: PaintProps;
   ribbon: string;
+  /** a szalag fényes széle (csak díszítés, `an-fx`) */
+  ribbonHi: string;
   chrome: PaintProps;
   core: string;
   mark: string;
@@ -113,6 +115,7 @@ function reelSkin(look: AnalogStyle, idp: string): ReelSkin {
       hubDot: v("surface-3"),
       pack: paint(v("an-line-pack"), v("ink-muted"), 1.2),
       ribbon: v("ink-muted"),
+      ribbonHi: v("ink-muted"),
       chrome: flat,
       core: v("surface-1"),
       mark: v("ink-muted"),
@@ -154,7 +157,9 @@ function reelSkin(look: AnalogStyle, idp: string): ReelSkin {
     hubDark: v("an-steel-core"),
     hubDot: v(`an-${reel}-hub-accent`),
     pack: paint(`url(#${idp}tape)`, v("an-tape-edge"), 1.2),
-    ribbon: v("an-tape-ribbon"),
+    // a szalag színe az előlaptól függ: sötét (Grafit, réz) előlapon világosabb barna, hogy ≥ 3:1 legyen
+    ribbon: wood ? v("an-cu-ribbon") : v("an-metal-ribbon"),
+    ribbonHi: wood ? v("an-cu-ribbon-hi") : v("an-metal-ribbon-hi"),
     chrome,
     core: v("an-steel-core"),
     mark: v("an-steel-mark"),
@@ -167,7 +172,8 @@ function reelSkin(look: AnalogStyle, idp: string): ReelSkin {
     counterWin: paint(v("an-counter-digit"), v("an-display-edge"), 1),
     counterInk: v("an-counter-ink"),
     counterLabel: v("an-counter-label"),
-    socket: paint(v("an-steel-core")),
+    // a lámpafoglalat pereme: a sötét előlapon a perem, a világoson a sötét foglalat adja a ≥ 3:1-et
+    socket: paint(v("an-steel-core"), wood ? v("an-cu-screw") : v("an-steel-mark"), 1.2),
   };
 }
 
@@ -195,7 +201,8 @@ function ReelDefs({ look, idp }: { look: AnalogStyle; idp: string }) {
       </pattern>
       {wood && (
         <>
-          <linearGradient id={`${idp}walnut`} x1="0" y1="0" x2="1" y2="0">
+          {/* a teljes szélességre mért átmenet, hogy a két oldalsáv ugyanúgy nézzen ki, mint a teljes lap végei */}
+          <linearGradient id={`${idp}walnut`} gradientUnits="userSpaceOnUse" x1="8" y1="0" x2={REEL_VIEW.W - 8} y2="0">
             {gstop(0, v("an-walnut-3"))}
             {gstop(0.4, v("an-walnut-1"))}
             {gstop(0.75, v("an-walnut-2"))}
@@ -246,6 +253,26 @@ function ReelDefs({ look, idp }: { look: AnalogStyle; idp: string }) {
         {gstop(1, v(`an-${mat}-shield-3`))}
       </linearGradient>
     </defs>
+  );
+}
+
+/**
+ * A diófa oldallapok (G6): csak a két látható sáv, nem a teljes lap az előlap mögött. A teljes méretű
+ * színátmenet és erezet a forgó orsók minden újrarajzolt területébe belelógott, és a Fa stílus a WebKitGTK
+ * szoftveres rajzolásában ettől volt 30 %-kal drágább. A sáv 14 egységgel benyúlik az előlap alá, így a
+ * belső lekerekítése nem látszik.
+ */
+export function WoodSides({ W, H, px, idp }: { W: number; H: number; px: number; idp: string }) {
+  const sw = px - 8 + 14;
+  return (
+    <g>
+      {[8, W - 8 - sw].map((x) => (
+        <g key={x}>
+          <rect x={x} y={8} width={sw} height={H - 16} rx={10} {...paint(`url(#${idp}walnut)`)} />
+          <rect className="an-fx" x={x} y={8} width={sw} height={H - 16} rx={10} fill={`url(#${idp}grain)`} />
+        </g>
+      ))}
+    </g>
   );
 }
 
@@ -356,12 +383,7 @@ function ReelDrawingBody({ look, idp, reg, t, speedLabels }: ReelProps) {
       <ReelDefs look={look} idp={idp} />
 
       {/* előlap (Fa: diófa oldallapok és réz előlap) */}
-      {wood && (
-        <>
-          <rect x={8} y={8} width={W - 16} height={H - 16} rx={10} {...paint(`url(#${idp}walnut)`)} />
-          <rect className="an-fx" x={8} y={8} width={W - 16} height={H - 16} rx={10} fill={`url(#${idp}grain)`} />
-        </>
-      )}
+      {wood && <WoodSides W={W} H={H} px={px} idp={idp} />}
       <rect x={px} y={8} width={pw} height={H - 16} rx={prx} {...s.plate} />
       {s.plateFx && <rect className="an-fx" x={px} y={8} width={pw} height={H - 16} rx={prx} fill={s.plateFx} />}
       {s.plateEdgeHi && (
@@ -444,7 +466,7 @@ function ReelDrawingBody({ look, idp, reg, t, speedLabels }: ReelProps) {
           strokeOpacity={0.62}
           strokeLinejoin="round"
           strokeLinecap="round"
-          {...paint(undefined, v("an-tape-ribbon-hi"), 1)}
+          {...paint(undefined, s.ribbonHi, 1)}
         />
       )}
       <ReelFront i={0} s={s} reg={reg} />

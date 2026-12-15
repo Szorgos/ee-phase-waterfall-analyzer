@@ -9,45 +9,21 @@
   /* betűk (G1): csak az Analóg nézetben; a többi nézet --font-mono-ja nem változik */
   --an-font-mono: "IBM Plex Mono", var(--font-mono);
   --an-font-cond: "Barlow Condensed", "Arial Narrow", var(--font-ui);
-  /* szálcsiszolt fém (Fém stílus) */
-  --an-plate: color-mix(in srgb, var(--metal-alu), var(--accent) 7%);
-  --an-plate-hi: color-mix(in srgb, var(--an-plate), #fff 15%);
-  --an-plate-lo: color-mix(in srgb, var(--an-plate), #000 30%);
-  --an-hair: rgba(255, 255, 255, 0.055);
-  --an-edge-hi: rgba(255, 255, 255, 0.12);
-  --an-chrome-hi: #f3f5f8;
-  --an-chrome-mid: color-mix(in srgb, var(--metal-alu), #fff 48%);
-  --an-chrome-lo: color-mix(in srgb, var(--metal-alu), #000 38%);
+  /* fém (V1c) */
   --an-glint: rgba(255, 255, 255, 0.55);
   --an-glint-dark: rgba(0, 0, 0, 0.25);
   --an-glass: rgba(255, 255, 255, 0.08);
-  --an-shadow: rgba(0, 0, 0, 0.3);
   --an-spoke-edge: rgba(0, 0, 0, 0.35);
 
-  /* sötét eloxált előlap (Fa stílus) */
-  --an-anod: color-mix(in srgb, var(--surface-0), #000 30%);
-  --an-anod-hi: color-mix(in srgb, var(--surface-2), #000 10%);
-
   /* dió */
-  --an-wood-1: color-mix(in srgb, #7a4a28, var(--surface-1) 8%);
-  --an-wood-2: color-mix(in srgb, #4e2c16, var(--surface-1) 8%);
-  --an-wood-3: color-mix(in srgb, #9b6538, var(--surface-1) 8%);
-  --an-grain: rgba(28, 10, 2, 0.3);
-  --an-wood-inset: rgba(0, 0, 0, 0.35);
-  --an-wood-ink: #ece2d0;
   --an-wood-well: #16120e;
 
-  /* szalag, bakelit, gumi */
+  /* szalag, bakelit */
   --an-tape: #3a2416;
   --an-tape-hi: #6a4429;
   --an-vinyl: #0c0c0e;
-  --an-vinyl-hi: #1b1b1e;
-  --an-groove: rgba(255, 255, 255, 0.05);
   --an-band: rgba(0, 0, 0, 0.65);
-  --an-sheen: #fff;
-  --an-rubber: #161616;
   --an-strobe: rgba(0, 0, 0, 0.55);
-  --an-dark-part: #1c1d20;
   --an-stylus: #d5d0c6;
 
   /* kijelző (számláló) */
@@ -68,11 +44,7 @@
   /* a túlvezérlés piros jele a világos (világító vagy papír) skálán: a sötét témák --danger-e ott túl világos */
   --an-scale-red: color-mix(in srgb, var(--danger), #000 42%);
 
-  /* lemezcímke, gravírozás, fény */
-  --an-label: color-mix(in srgb, var(--led-on) 28%, #efe4cc);
-  --an-label-ink: #2b241b;
-  --an-label-sub: rgba(255, 255, 255, 0.28);
-  --an-engrave: color-mix(in srgb, var(--metal-alu), #fff 70%);
+  /* lámpa */
   --an-lamp: var(--led-on);
   --an-lamp-off: var(--led-socket);
 
@@ -82,12 +54,8 @@
 }
 
 :root[data-theme$="-light"] .aq-analog {
-  --an-hair: rgba(0, 0, 0, 0.05);
   --an-face: color-mix(in srgb, var(--surface-1) 86%, var(--led-on) 14%);
   --an-face-edge: color-mix(in srgb, var(--surface-1), #7a6a50 22%);
-  --an-anod: #2a2d33;
-  --an-anod-hi: #3a3e46;
-  --an-engrave: color-mix(in srgb, var(--metal-alu), #000 62%);
   --an-scale-red: color-mix(in srgb, var(--danger), #000 15%);
 }
 
@@ -224,6 +192,14 @@
   --an-tape-ribbon-hi: #6b4b39;
   --an-tape-edge: rgba(166, 118, 86, 0.28);
   --an-tape-ring: rgba(255, 215, 180, 0.06);
+  /* G6: a szalag a magnó tálcáján és előlapján. Titánon a sötét barna; Grafiton és rézen világosabb barna, hogy az
+   * előlaphoz és a tálcához képest ≥ 3:1 legyen (tests/analog-materials.test.ts) */
+  --an-ti-ribbon: var(--an-tape-ribbon);
+  --an-ti-ribbon-hi: var(--an-tape-ribbon-hi);
+  --an-gr-ribbon: #987255;
+  --an-gr-ribbon-hi: #c8a283;
+  --an-cu-ribbon: #987255;
+  --an-cu-ribbon-hi: #c8a283;
 
   /* borostyán VU-számlap (Fém és Fa; izzófényes, mindkét témán ugyanaz) */
   --an-amber-face-1: #fff3d6;
@@ -313,6 +289,8 @@
   --an-metal-seam-lo: var(--an-gr-seam-lo);
   --an-metal-well: var(--an-gr-well);
   --an-metal-well-edge: var(--an-gr-well-edge);
+  --an-metal-ribbon: var(--an-gr-ribbon);
+  --an-metal-ribbon-hi: var(--an-gr-ribbon-hi);
 }
 
 /* Fém = Titán a világos témákon */
@@ -338,6 +316,8 @@
   --an-metal-seam-lo: var(--an-ti-seam-lo);
   --an-metal-well: var(--an-ti-well);
   --an-metal-well-edge: var(--an-ti-well-edge);
+  --an-metal-ribbon: var(--an-ti-ribbon);
+  --an-metal-ribbon-hi: var(--an-ti-ribbon-hi);
 }
 
 /* R22 Alacsony grafika: nincs árnyék, fény, üveg és csiszolt minta; a színek és a kontraszt nem változnak */

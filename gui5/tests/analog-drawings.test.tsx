@@ -9,7 +9,7 @@ import { ANALOG_MACHINES, ANALOG_STYLES, stylesForMachine, VU_STYLES } from "@/a
 import { useAppStore } from "@/store/appStore";
 import { grooveRadii, nabFlangePath, pinchCenter, REEL_LAYOUT, TAPE_Y, TT_LAYOUT, vuLayout } from "@/views/sound/analog/geometry";
 import { REEL_ROTATING_PARTS } from "@/views/sound/analog/ReelDrawing";
-import { TT_ROTATING_PARTS, TT_STATIC_PARTS } from "@/views/sound/analog/TurntableDrawing";
+import { LABEL_ARTIST_MAX, LABEL_TITLE_MAX, TT_ROTATING_PARTS, TT_STATIC_PARTS } from "@/views/sound/analog/TurntableDrawing";
 import { VU_FOOT_H, vuMeterViewBox } from "@/views/sound/analog/VuDrawing";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -264,6 +264,40 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
     runFrames(600);
     expect(rotation("arm")).toBeCloseTo(armTargetAngle("stopped", null), 0);
     expect(part("runlamp")?.getAttribute("style")).toContain("--an-lamp-off)");
+  });
+
+  it("lemezjátszó (G6): a túl széles címkeszöveget a gyűrűn belülre nyomja, a keskenyet a természetes szélességén hagyja", () => {
+    // a jsdom nem mér szöveget: a mért szélességet a szöveg hosszából adjuk (karakterenként 6 egység)
+    const proto = SVGElement.prototype as unknown as { getComputedTextLength?: () => number };
+    const had = Object.prototype.hasOwnProperty.call(proto, "getComputedTextLength");
+    const prev = proto.getComputedTextLength;
+    proto.getComputedTextLength = function (this: SVGElement) {
+      return (this.textContent ?? "").length * 6;
+    };
+    try {
+      useDspStore.setState({ analogMachine: "tt" });
+      // a cím 16 karakterre rövidül (16 × 6 = 96 > LABEL_TITLE_MAX), az előadó rövid (3 × 6 = 18)
+      setMedia({ title: "ŐSZÖMÖLCSÖMŰÁGYÁBAN ÉJJEL", artist: "Ady" });
+      act(() => root.render(<AnalogStage />));
+      runFrames(5);
+      const [title, artist] = Array.from(part("labeltext")?.querySelectorAll("text") ?? []);
+      expect(title?.textContent).toBe("ŐSZÖMÖLCSÖMŰÁGY…");
+      expect(Number(title?.getAttribute("textLength"))).toBe(LABEL_TITLE_MAX);
+      expect(title?.getAttribute("lengthAdjust")).toBe("spacingAndGlyphs");
+      expect(artist?.hasAttribute("textLength")).toBe(false);
+      // a gyűrű (r = 49) húrján belül: a felső betűszélnél (cy − 30) is ráhagyással
+      expect(LABEL_TITLE_MAX).toBeLessThan(2 * Math.sqrt(49 * 49 - 30 * 30));
+      expect(LABEL_ARTIST_MAX).toBeLessThan(2 * Math.sqrt(49 * 49 - 27 * 27));
+      // rövidebb címre váltva a korábbi összenyomás lekerül
+      setMedia({ title: "Ősz", artist: "Ady" });
+      runFrames(5);
+      const t2 = part("labeltext")?.querySelector("text");
+      expect(t2?.textContent).toBe("Ősz");
+      expect(t2?.hasAttribute("textLength")).toBe(false);
+    } finally {
+      if (had) proto.getComputedTextLength = prev;
+      else delete proto.getComputedTextLength;
+    }
   });
 
   it.each([0, 50, 100])("lemezjátszó (G2): %s mp-nél (0 / 0,5 / 1) a kirajzolt tű egy kirajzolt barázdán áll (±1 egység)", (pos) => {

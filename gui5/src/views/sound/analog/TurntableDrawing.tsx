@@ -1,7 +1,8 @@
-import { memo } from "react";
+import { memo, useLayoutEffect, useRef } from "react";
 import { TT } from "@/analog/analogMath";
 import type { AnalogStyle } from "@/analog/analogSettings";
 import { anFont, paint, v, type DrawingProps, type PaintProps } from "./common";
+import { WoodSides } from "./ReelDrawing";
 import { f1, grooveRadii, pt, shortLabel, TT_ARM, TT_LAYOUT, TT_VIEW, ttArmFrame, ttRestPoint } from "./geometry";
 
 /**
@@ -44,6 +45,27 @@ const GROOVES = grooveRadii();
 const LABEL_RING = 49;
 const LABEL_ACCENT = 44.5;
 const ART_R = 47;
+/**
+ * G6: a címkeszöveg legnagyobb szélessége a gyűrűn belül (a húr a betűk felső / alsó szélénél, 2 egység ráhagyással
+ * oldalanként). A karakterszámos rövidítés után a széles betűs (nagybetűs, „W”-s) szöveg még kilógna; ilyenkor a
+ * mért szélesség alapján összenyomjuk (`textLength`). Böngészőben mérve (G6): a vegyes betűs cím ennyibe belefér.
+ */
+const chord = (dy: number) => 2 * Math.sqrt(LABEL_RING * LABEL_RING - dy * dy) - 4;
+export const LABEL_TITLE_MAX = f1(chord(30));
+export const LABEL_ARTIST_MAX = f1(chord(27));
+
+/** Ha a szöveg szélesebb, mint `max`, összenyomja (`textLength`), különben a természetes szélességén hagyja. */
+export function fitLabelText(el: SVGTextContentElement | null, max: number): void {
+  if (!el) return;
+  el.removeAttribute("textLength");
+  el.removeAttribute("lengthAdjust");
+  // a jsdom-ban nincs szövegmérés; ott a szöveg a természetes szélességén marad
+  if (typeof el.getComputedTextLength !== "function") return;
+  if (el.getComputedTextLength() > max) {
+    el.setAttribute("textLength", String(max));
+    el.setAttribute("lengthAdjust", "spacingAndGlyphs");
+  }
+}
 /** a futáslámpa helye (bal alsó sarok) */
 const LAMP: readonly [number, number] = [106, 336];
 
@@ -216,7 +238,7 @@ function TtDefs({ look, idp }: { look: AnalogStyle; idp: string }) {
           </pattern>
           {look === "wood" && (
             <>
-              <linearGradient id={`${idp}walnut`} x1="0" y1="0" x2="1" y2="0">
+              <linearGradient id={`${idp}walnut`} gradientUnits="userSpaceOnUse" x1="8" y1="0" x2={TT_VIEW.W - 8} y2="0">
                 {gstop(0, v("an-walnut-3"))}
                 {gstop(0.4, v("an-walnut-1"))}
                 {gstop(0.75, v("an-walnut-2"))}
@@ -276,6 +298,24 @@ function Label({ s, idp, label, reg }: { s: TtSkin; idp: string; label: Turntabl
   const R = TT_LAYOUT.LABEL;
   const hasText = !label.art && (label.title.trim() !== "" || label.artist.trim() !== "");
   const brand = !label.art && !hasText;
+  const titleText = shortLabel(label.title, 16);
+  const artistText = shortLabel(label.artist, 20);
+  const titleRef = useRef<SVGTextElement>(null);
+  const artistRef = useRef<SVGTextElement>(null);
+  useLayoutEffect(() => {
+    if (!hasText) return;
+    const fit = () => {
+      fitLabelText(titleRef.current, LABEL_TITLE_MAX);
+      fitLabelText(artistRef.current, LABEL_ARTIST_MAX);
+    };
+    fit();
+    // a beágyazott betűk betöltése után újramérünk (más a szélességük, mint a tartalék betűé)
+    let alive = true;
+    document.fonts?.ready.then(() => alive && fit(), () => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [hasText, titleText, artistText]);
   return (
     <g ref={reg("disc")} data-part="disc">
       <circle cx={cx} cy={cy} r={R} {...s.label} />
@@ -300,11 +340,11 @@ function Label({ s, idp, label, reg }: { s: TtSkin; idp: string; label: Turntabl
       )}
       {hasText && (
         <g data-part="labeltext" textAnchor="middle">
-          <text x={cx} y={cy - 20} style={anFont(10, 700, s.labelInk, "cond", { letterSpacing: "0.04em" })}>
-            {shortLabel(label.title, 16)}
+          <text ref={titleRef} x={cx} y={cy - 20} style={anFont(10, 700, s.labelInk, "cond", { letterSpacing: "0.04em" })}>
+            {titleText}
           </text>
-          <text x={cx} y={cy + 25} style={anFont(7.5, 500, s.labelInk, "ui")}>
-            {shortLabel(label.artist, 20)}
+          <text ref={artistRef} x={cx} y={cy + 25} style={anFont(7.5, 500, s.labelInk, "ui")}>
+            {artistText}
           </text>
         </g>
       )}
@@ -377,6 +417,20 @@ function Arm({ s, reg }: { s: TtSkin; reg: DrawingProps["reg"] }) {
   );
 }
 
+/** Kör alakú út két ívből (az `evenodd` lyukakhoz). */
+const circlePath = (x: number, y: number, r: number) => `M${f1(x - r)},${y}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z`;
+
+/** Gyűrű: a belső kör lyuk (`evenodd`). A befoglaló doboza a külső köré, ezért a színátmenet ugyanúgy esik rá. */
+const ringPath = (x: number, y: number, R: number, r: number) => circlePath(x, y, R) + circlePath(x, y, r);
+
+/** Lekerekített téglalap kör alakú lyukkal (`evenodd`). */
+function holedRect(x: number, y: number, w: number, h: number, rr: number, hx: number, hy: number, hr: number): string {
+  const rect =
+    `M${x + rr},${y}H${x + w - rr}A${rr},${rr} 0 0,1 ${x + w},${y + rr}V${y + h - rr}A${rr},${rr} 0 0,1 ${x + w - rr},${y + h}` +
+    `H${x + rr}A${rr},${rr} 0 0,1 ${x},${y + h - rr}V${y + rr}A${rr},${rr} 0 0,1 ${x + rr},${y}Z`;
+  return rect + circlePath(hx, hy, hr);
+}
+
 function TurntableDrawingBody({ look, idp, reg, label, rpmLabel }: TurntableProps) {
   const s = ttSkin(look, idp);
   const wood = look === "wood";
@@ -408,21 +462,18 @@ function TurntableDrawingBody({ look, idp, reg, label, rpmLabel }: TurntableProp
       <TtDefs look={look} idp={idp} />
 
       {/* lábazat (Fa: diófa oldallapok és réz előlap) */}
-      {wood && (
-        <>
-          <rect x={8} y={8} width={W - 16} height={H - 16} rx={10} {...paint(`url(#${idp}walnut)`)} />
-          <rect className="an-fx" x={8} y={8} width={W - 16} height={H - 16} rx={10} fill={`url(#${idp}grain)`} />
-        </>
-      )}
+      {wood && <WoodSides W={W} H={H} px={plx} idp={idp} />}
       <rect x={plx} y={8} width={plw} height={H - 16} rx={prx} {...s.plate} />
-      {s.plateFx && <rect className="an-fx" x={plx} y={8} width={plw} height={H - 16} rx={prx} fill={s.plateFx} />}
+      {s.plateFx && <path className="an-fx" d={holedRect(plx, 8, plw, H - 16, prx, cx, cy, WELL - 2)} fillRule="evenodd" fill={s.plateFx} />}
       {s.plateEdgeHi && (
         <rect x={plx + 1.5} y={9.5} width={plw - 3} height={H - 19} rx={prx} fill="none" {...paint(undefined, s.plateEdgeHi, 1)} />
       )}
 
       {/* a tányér süllyesztett ágya és árnyéka */}
       <circle cx={cx} cy={cy} r={WELL} {...s.well} />
-      {s.fx && <circle className="an-fx" cx={cx} cy={cy + 8} r={WELL + 2} fill={`url(#${idp}pshadow)`} />}
+      {s.fx && (
+        <path className="an-fx" d={ringPath(cx, cy + 8, WELL + 2, PLATTER - 12)} fillRule="evenodd" fill={`url(#${idp}pshadow)`} />
+      )}
 
       {/* tányér (áll), gumialátét, stroboszkóp-pöttyök (forognak) */}
       <circle cx={cx} cy={cy} r={PLATTER} {...s.platter} />
