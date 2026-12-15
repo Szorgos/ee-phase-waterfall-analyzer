@@ -9,8 +9,12 @@ import {
   REEL_VIEW,
   reelTape,
   TAPE_Y,
+  TT_ARM,
   TT_LAYOUT,
   TT_VIEW,
+  ttArmFrame,
+  ttArmLocal,
+  ttRestPoint,
   VU_CLASSIC_LAYOUT,
   VU_LAYOUT,
   vuLayout,
@@ -187,14 +191,39 @@ describe("G2 lemezjátszó: barázdák és a kar tűje", () => {
       expect(y).toBeLessThan(TT_VIEW.H);
     }
     expect(dist(stylusPoint(TT.REST), TT.C)).toBeGreaterThan(TT_LAYOUT.PLATTER);
-    const r = (TT.REST * Math.PI) / 180;
-    const rest = [TT.P[0] + TT.L * TT_LAYOUT.REST_AT * Math.cos(r), TT.P[1] + TT.L * TT_LAYOUT.REST_AT * Math.sin(r)];
+    // G5: a támasz az S-kar csövén van (korábban a karhossz 0,74-szeresén, az egyenes kar tengelyén)
+    const rest = ttRestPoint();
     expect(dist(rest, TT.C)).toBeGreaterThan(TT_LAYOUT.PLATTER);
+    expect(dist(rest, TT.P)).toBeGreaterThan(TT_LAYOUT.ARM_BASE);
+    expect(rest[1]).toBeLessThan(TT_VIEW.H);
+    // a kar alapja a tányéron és a rajzon kívül nem lóg ki
+    expect(dist(TT.P, TT.C) - TT_LAYOUT.ARM_BASE).toBeGreaterThan(TT_LAYOUT.PLATTER);
+    expect(TT.P[1] - TT_LAYOUT.ARM_BASE).toBeGreaterThan(0);
+    expect(TT.C[1] - TT_LAYOUT.WELL).toBeGreaterThan(0);
+    expect(TT.C[1] + TT_LAYOUT.WELL).toBeLessThan(TT_VIEW.H);
     // a kar forgáspontja a tányéron kívül van
     expect(dist(TT.P, TT.C)).toBeGreaterThan(TT_LAYOUT.PLATTER + 40);
     // a tányér a rajzon belül
     expect(TT.C[1] - TT_LAYOUT.PLATTER).toBeGreaterThan(0);
     expect(TT.C[1] + TT_LAYOUT.PLATTER).toBeLessThan(TT_VIEW.H);
+  });
+
+  it("G5: az S-kar átvitele a tű pontját a kar (TT.L, 0) pontjába viszi, és a cső vége a fejrészhez ér", () => {
+    const { rot, scale, headRot } = ttArmFrame();
+    const end = TT_ARM.WAND[TT_ARM.WAND.length - 1]!;
+    const h = (TT_ARM.HEAD_DEG * Math.PI) / 180;
+    const tip = ttArmLocal([end[0] - TT_ARM.TIP_Y * Math.sin(h), end[1] + TT_ARM.TIP_Y * Math.cos(h)]);
+    expect(tip[0]).toBeCloseTo(TT.L, 6);
+    expect(tip[1]).toBeCloseTo(0, 6);
+    // a fejrész a tűtől visszafelé (a fejrész saját −y irányában) TIP_Y·scale távolságra a cső végénél kezdődik
+    const hr = (headRot * Math.PI) / 180;
+    const collar = [TT.L + TT_ARM.TIP_Y * scale * Math.sin(hr), -TT_ARM.TIP_Y * scale * Math.cos(hr)];
+    expect(dist(collar, ttArmLocal(end))).toBeLessThan(1e-6);
+    // a terv arányai: a nagyítás kb. 1 (a terv karja ~253 egység), a cső a tű iránya fölé hajlik
+    expect(scale).toBeGreaterThan(1);
+    expect(scale).toBeLessThan(1.1);
+    expect(rot).toBeLessThan(-90);
+    expect(ttArmLocal([0, 98])[1]).toBeLessThan(0);
   });
 });
 

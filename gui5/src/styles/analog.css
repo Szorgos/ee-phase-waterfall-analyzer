@@ -268,6 +268,21 @@
   --an-arm-yoke: #1d2026;
   --an-cartridge: #c62f25;
   --an-cu-cartridge: #c89b4b;
+  /* G5 lemezjátszó: kifutóbarázda, kar széle és jelei, fejrész széle, tárcsa, a kar alapjának jelei, lámpafoglalat */
+  --an-vinyl-runout: rgba(255, 255, 255, 0.08);
+  --an-arm-edge: #535966;
+  --an-arm-mark: #d8d6cf;
+  --an-headshell-edge: #6b707c;
+  --an-dial: #23262d;
+  --an-base-mark: rgba(255, 255, 255, 0.2);
+  --an-lamp-socket: #0d0e11;
+  /* a tányér süllyesztett ágya: Titán, Grafit, réz előlapon */
+  --an-ti-well: rgba(0, 0, 0, 0.12);
+  --an-ti-well-edge: rgba(255, 255, 255, 0.42);
+  --an-gr-well: rgba(0, 0, 0, 0.5);
+  --an-gr-well-edge: rgba(255, 255, 255, 0.07);
+  --an-cu-well: rgba(0, 0, 0, 0.45);
+  --an-cu-well-edge: rgba(245, 215, 165, 0.08);
 
   /* árnyék, fény, üveg (Alacsony grafikán átlátszó) */
   --an-fx-shadow: rgba(0, 0, 0, 0.44);
@@ -296,6 +311,8 @@
   --an-metal-hair-dark: var(--an-gr-hair-dark);
   --an-metal-seam-hi: var(--an-gr-seam-hi);
   --an-metal-seam-lo: var(--an-gr-seam-lo);
+  --an-metal-well: var(--an-gr-well);
+  --an-metal-well-edge: var(--an-gr-well-edge);
 }
 
 /* Fém = Titán a világos témákon */
@@ -319,6 +336,8 @@
   --an-metal-hair-dark: var(--an-ti-hair-dark);
   --an-metal-seam-hi: var(--an-ti-seam-hi);
   --an-metal-seam-lo: var(--an-ti-seam-lo);
+  --an-metal-well: var(--an-ti-well);
+  --an-metal-well-edge: var(--an-ti-well-edge);
 }
 
 /* R22 Alacsony grafika: nincs árnyék, fény, üveg és csiszolt minta; a színek és a kontraszt nem változnak */

@@ -114,6 +114,15 @@ const PAIRS: ReadonlyArray<readonly [string, string, string, number]> = [
   ["Vonalas számlálójegy", "--ink", "--surface-0", TEXT],
   ["Vonalas számlálófelirat", "--ink-muted", "--surface-2", TEXT],
   ["Vonalas orsó- és sebességfelirat", "--ink-muted", "--surface-1", TEXT],
+  // G5 lemezjátszó: a fordulatszám gravírozása az előlap minden színátmenet-pontján (Fém: --an-metal-ink-2,
+  // Fa: --an-cu-ink-2, Vonalas: --ink-muted), a címke szövege (cím, előadó, „AQULIFY”) a címkén, a futáslámpa
+  ...METAL_PLATES.map((p) => [`Lemezjátszó fordulatszám, Fém / ${p}`, "--an-metal-ink-2", p, TEXT] as const),
+  ...CU_PLATES.map((p) => [`Lemezjátszó fordulatszám, Fa / ${p}`, "--an-cu-ink-2", p, TEXT] as const),
+  ["Lemezjátszó fordulatszám, Vonalas", "--ink-muted", "--surface-1", TEXT],
+  ["Lemezjátszó címkeszöveg, Fém / Fa", "--an-vinyl-label-ink", "--an-vinyl-label", TEXT],
+  ["Lemezjátszó címkeszöveg, Vonalas", "--ink", "--surface-2", TEXT],
+  ["Lemezjátszó stroboszkóp-pötty, Vonalas / alátét", "--ink-subtle", "--surface-1", MARK],
+  ["Lemezjátszó tű, Vonalas / lemez", "--accent-text", "--surface-3", MARK],
 ];
 
 describe("G2 anyagtokenek: kontraszt mind a 18 témán, teljes és alacsony grafikával", () => {
@@ -184,7 +193,7 @@ describe("G2 anyagtokenek: kontraszt mind a 18 témán, teljes és alacsony graf
 
   it("a beégetett színek csak itt, a .aq-analog tokenjeiben vannak (a rajzok változót használnak)", () => {
     const vars = analogVars("obsidian-dark", "full");
-    const prefixes = ["ti", "gr", "cu", "walnut", "nab", "champ", "counter", "amber", "vinyl", "platter", "tape", "steel", "head", "pinch"];
+    const prefixes = ["ti", "gr", "cu", "walnut", "nab", "champ", "counter", "amber", "vinyl", "platter", "tape", "steel", "head", "pinch", "arm", "dial", "base-mark", "lamp-socket"];
     for (const p of prefixes) {
       expect(Object.keys(vars).some((k) => k.startsWith(`--an-${p}`)), `--an-${p}-*`).toBe(true);
     }

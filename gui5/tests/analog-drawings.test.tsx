@@ -9,6 +9,7 @@ import { ANALOG_MACHINES, ANALOG_STYLES, stylesForMachine, VU_STYLES } from "@/a
 import { useAppStore } from "@/store/appStore";
 import { grooveRadii, nabFlangePath, pinchCenter, REEL_LAYOUT, TAPE_Y, TT_LAYOUT, vuLayout } from "@/views/sound/analog/geometry";
 import { REEL_ROTATING_PARTS } from "@/views/sound/analog/ReelDrawing";
+import { TT_ROTATING_PARTS, TT_STATIC_PARTS } from "@/views/sound/analog/TurntableDrawing";
 import { VU_FOOT_H, vuMeterViewBox } from "@/views/sound/analog/VuDrawing";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -408,8 +409,144 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
     act(() => root.render(<AnalogStage />));
     runFrames(30);
     expect(rotation("disc")).toBe(0);
+    // G5: a stroboszkóp-pöttyök sem forognak
+    expect(rotation("strobe")).toBe(0);
+    runFrames(30);
+    expect(rotation("disc")).toBe(0);
+    expect(rotation("strobe")).toBe(0);
     expect(rotation("arm")).toBeCloseTo(armTargetAngle("playing", 0.3), 0);
     expect(q('[data-testid="analog-caption"]')?.textContent).toContain("Kevesebb mozgás");
+  });
+
+  it("lemezjátszó (G5): csak a címke és a pöttyök forognak; a lemez, a barázdák és a fénycsík áll; forgó csoportban nincs mask és filter (mindhárom stílusban)", () => {
+    useDspStore.setState({ analogMachine: "tt" });
+    act(() => root.render(<AnalogStage />));
+    for (const s of ANALOG_STYLES.filter((x) => x !== "card")) {
+      click(`btn-analog-style-${s}`);
+      runFrames(60);
+      const drawing = q('[data-testid="analog-drawing"]')!;
+      const svg = drawing.querySelector("svg")!;
+      expect(drawing.querySelectorAll("mask, filter").length, s).toBe(0);
+      // a forgó csoportok: a tányérszöggel forognak (disc, strobe) vagy a karszöggel (arm)
+      for (const name of TT_ROTATING_PARTS) {
+        const g = part(name)!;
+        expect(g, `${s}: ${name}`).not.toBeNull();
+        expect(g.getAttribute("transform"), `${s}: ${name}`).toMatch(name === "arm" ? /^translate\(.+\) rotate\(/ : /^rotate\(/);
+        for (const el of [g, ...g.querySelectorAll("*")]) {
+          for (const a of ["mask", "filter"]) {
+            expect(el.hasAttribute(a), `${s}: ${name} <${el.tagName} ${a}>`).toBe(false);
+            expect(el.getAttribute("style") ?? "", `${s}: ${name} <${el.tagName}> style`).not.toMatch(new RegExp(`${a}\\s*:`));
+          }
+        }
+      }
+      // az álló részek: sem ők, sem az őseik nem kapnak transzformációt, és nem a forgó csoportban vannak
+      const statics = TT_STATIC_PARTS.filter((n) => s !== "line" || n !== "sheen");
+      for (const name of statics) {
+        const el = part(name)!;
+        expect(el, `${s}: ${name}`).not.toBeNull();
+        for (let a: Element | null = el; a && a !== svg; a = a.parentElement) {
+          expect(a.hasAttribute("transform"), `${s}: ${name} <${a.tagName}> transform`).toBe(false);
+        }
+        for (const r of TT_ROTATING_PARTS) expect(part(r)!.contains(el), `${s}: ${name} ⊄ ${r}`).toBe(false);
+      }
+      // a barázdák mind kirajzolódnak (a lemez elejétől a végéig), és a kirajzolt kör a forgatás után is ugyanott van
+      const grooves = [...part("grooves")!.querySelectorAll("circle")].map((c) => Number(c.getAttribute("r")));
+      for (const r of grooveRadii()) expect(grooves, `${s}: barázda ${r}`).toContain(r);
+      const before = part("grooves")!.outerHTML;
+      const d0 = rotation("disc");
+      runFrames(15);
+      expect(rotation("disc"), s).not.toBe(d0);
+      expect(rotation("strobe")).toBe(rotation("disc"));
+      expect(part("grooves")!.outerHTML).toBe(before);
+      // díszítés (árnyék, fénycsík, csiszolás): .an-fx, Alacsony grafikán rejtett; a Vonalas lapos
+      const fx = drawing.querySelectorAll(".an-fx");
+      if (s === "line") {
+        expect(fx.length, "Vonalas: nincs díszítő réteg").toBe(0);
+        expect(part("sheen")).toBeNull();
+      } else {
+        expect(fx.length, s).toBeGreaterThanOrEqual(8);
+        expect(part("sheen")!.classList.contains("an-fx")).toBe(true);
+        const hair = svg.querySelector(`[fill$="hair)"]`);
+        expect(hair?.classList.contains("an-fx"), `${s}: csiszolás`).toBe(true);
+      }
+    }
+  });
+
+  it("lemezjátszó (G5): a címkén a borító, illetve a cím és az előadó; „AQULIFY” csak adat nélkül", () => {
+    useDspStore.setState({ analogMachine: "tt" });
+    // nincs adat: a címkén a saját név
+    setMedia({ title: "", artist: "" });
+    act(() => root.render(<AnalogStage />));
+    runFrames(3);
+    const disc = () => part("disc")!;
+    for (const s of ["metal", "wood", "line"] as const) {
+      click(`btn-analog-style-${s}`);
+      expect(part("labelbrand")?.textContent, s).toBe("AQULIFY");
+      expect(disc().contains(part("labelbrand")), s).toBe(true);
+      expect(part("labeltext"), s).toBeNull();
+      expect(part("art"), s).toBeNull();
+    }
+    // cím és előadó: a címkén a valódi adat, a név nincs
+    setMedia({ title: "Minta cím", artist: "Minta előadó" });
+    runFrames(3);
+    expect(part("labeltext")?.textContent).toBe("Minta címMinta előadó");
+    expect(disc().contains(part("labeltext"))).toBe(true);
+    expect(part("labelbrand")).toBeNull();
+    expect(q('[data-testid="analog-drawing"] svg')?.textContent).not.toContain("AQULIFY");
+    // csak előadó: akkor is az adat, nem a név
+    setMedia({ title: "", artist: "Csak előadó" });
+    runFrames(3);
+    expect(part("labeltext")?.textContent).toContain("Csak előadó");
+    expect(part("labelbrand")).toBeNull();
+    // hosszú cím: rövidítve
+    setMedia({ title: "Nagyon hosszú cím, ami nem fér el a címkén", artist: "" });
+    runFrames(3);
+    expect(part("labeltext")?.querySelector("text")?.textContent).toBe("Nagyon hosszú c…");
+    // borító: a címkén a borító (körre vágva, a lemezzel forog), a szöveg és a név nincs
+    setMedia({ title: "Minta cím", artist: "Minta előadó" });
+    act(() => usePlayerStore.setState({ mediaArtUrl: "data:image/png;base64,AAAA" }));
+    const art = part("art")!;
+    expect(art.getAttribute("href")).toBe("data:image/png;base64,AAAA");
+    expect(disc().contains(art)).toBe(true);
+    const clip = /url\(#([^)]+)\)/.exec(art.getAttribute("clip-path") ?? "")![1]!;
+    const clipCircle = container.querySelector(`[id="${clip}"] circle`)!;
+    expect(Number(clipCircle.getAttribute("r"))).toBeLessThanOrEqual(TT_LAYOUT.LABEL);
+    expect(Number(clipCircle.getAttribute("cx"))).toBe(TT.C[0]);
+    expect(part("labeltext")).toBeNull();
+    expect(part("labelbrand")).toBeNull();
+    // megállás: nincs adat, újra a név
+    act(() => usePlayerStore.setState({ mediaArtUrl: null }));
+    setMedia({ available: false, playing: false, duration: 0, fmt: null, title: "", artist: "" });
+    runFrames(3);
+    expect(part("labelbrand")?.textContent).toBe("AQULIFY");
+  });
+
+  it("lemezjátszó (G5): nincs valótlan funkciót sugalló felirat (oldal, súly, hajtás, anti-skate, strobe, 45, gomb)", () => {
+    useDspStore.setState({ analogMachine: "tt" });
+    setMedia({ title: "", artist: "" });
+    act(() => root.render(<AnalogStage />));
+    for (const lang of ["hu", "en"] as const) {
+      act(() => useAppStore.setState({ lang }));
+      for (const s of ["metal", "wood", "line"] as const) {
+        click(`btn-analog-style-${s}`);
+        runFrames(2);
+        const svg = q('[data-testid="analog-drawing"] svg')!;
+        const txt = svg.textContent ?? "";
+        expect(txt, `${lang}/${s}`).not.toMatch(
+          /SIDE|180\s*G|DIRECT|DRIVE|ANTI|SKATE|STROBE|STEREO|START|STOP|LÁTVÁNY|BARÁZDA|\b45\b|ANSI|IEC|WCAG|CALIBRATED/i
+        );
+        // a gravírozás csak a fordulatszám (és adat nélkül a címkén a saját név)
+        const texts = [...svg.querySelectorAll("text")].map((t) => t.textContent);
+        expect(texts, `${lang}/${s}`).toEqual(["AQULIFY", lang === "hu" ? "33⅓ ford./perc" : "33⅓ rpm"]);
+        // gomb, link vagy fókuszálható elem nincs a rajzon
+        expect(svg.querySelectorAll("a, button, [tabindex], [role=button]").length).toBe(0);
+      }
+    }
+    // a forrásban sincs más termék neve vagy igazolatlan szabványállítás
+    const src = fs.readFileSync(path.resolve(process.cwd(), "src/views/sound/analog/TurntableDrawing.tsx"), "utf8");
+    // (a STROBE_R állandónév nem felirat, ezért a szóhatár)
+    expect(src).not.toMatch(/Gemini|\bANSI\b|\bIEC\b|WCAG|Calibrated|DIRECT DRIVE|180G|SIDE A|ANTI-SKATE|\bSTROBE\b/);
+    expect(src).toContain("A rajz a tulajdonos 2026-12-15-i grafikai terve alapján.");
   });
 
   it("VU: a csúcsfény a csatornán világít, és a számkijelzés szövegben is kimondja", () => {

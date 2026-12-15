@@ -238,13 +238,74 @@ export const TT_LAYOUT = {
   PLATTER: 175,
   RECORD: 161,
   LABEL: 54,
-  /** a stroboszkóp-pöttyök köre a tányér peremén */
+  /** a tányér süllyesztett ágya és a gumialátét sugara */
+  WELL: 184,
+  MAT: 171.5,
+  /** a stroboszkóp-pöttyök köre a tányér peremén (két sor: STROBE_R − 2 és + 2) */
   STROBE_R: 167.5,
   /** a track-hézagok sugarai (két barázda között) */
   BANDS: [96.8, 123.8] as const,
-  /** a kartámasz helye a karhossz arányában */
-  REST_AT: 0.74,
+  /** a kifutóbarázda a címke körül */
+  RUNOUT: 64,
+  /** a kar alapjának sugara a forgáspont körül */
+  ARM_BASE: 64,
 } as const;
+
+/**
+ * Az S-kar alakja (G5) a grafikai terv saját koordinátáiban: a forgáspont az origó, a kar cső a +y felé indul, és
+ * a WAND_END pontban HEAD_DEG fokkal elforgatott fejrész folytatja; a tű a fejrész (0, TIP_Y) pontja.
+ * A rajz egy forgatással és egyenletes nagyítással viszi át a mi karunk koordinátáiba (a +x a forgáspontból a tű
+ * felé mutat), úgy, hogy a tű pontosan a (TT.L, 0) pontba essen: így a G2 karszög-számítása változatlan.
+ */
+export const TT_ARM = {
+  /** a cső: egyenes szakasz, majd köbös görbe a fejrészig */
+  WAND: [
+    [0, 18],
+    [0, 98],
+    [0, 146],
+    [-18, 174],
+    [-48, 204],
+  ] as const,
+  HEAD_DEG: 36,
+  TIP_Y: 46,
+  /** a kartámasz a cső görbéjén, ennél a görbeparaméternél */
+  REST_T: 0.75,
+} as const;
+
+/** Az S-kar átvitele: forgatás (fok) és nagyítás a terv koordinátáiból, és a fejrész szöge a mi karunkban. */
+export function ttArmFrame(): { rot: number; scale: number; headRot: number } {
+  const end = TT_ARM.WAND[4];
+  const h = rad(TT_ARM.HEAD_DEG);
+  const tip: Pt = [end[0] - TT_ARM.TIP_Y * Math.sin(h), end[1] + TT_ARM.TIP_Y * Math.cos(h)];
+  const rot = (-Math.atan2(tip[1], tip[0]) * 180) / Math.PI;
+  return { rot, scale: TT.L / Math.hypot(tip[0], tip[1]), headRot: TT_ARM.HEAD_DEG + rot };
+}
+
+/** A terv koordinátáiban adott pont a mi karunk koordinátáiban (a forgáspont az origó, a tű a (TT.L, 0)). */
+export function ttArmLocal(p: Pt): [number, number] {
+  const { rot, scale } = ttArmFrame();
+  const c = Math.cos(rad(rot));
+  const s = Math.sin(rad(rot));
+  return [scale * (p[0] * c - p[1] * s), scale * (p[0] * s + p[1] * c)];
+}
+
+/** A kar csövének pontja a görbe t paraméterénél (a terv koordinátáiban). */
+function wandPoint(t: number): Pt {
+  const [, p0, p1, p2, p3] = TT_ARM.WAND;
+  const u = 1 - t;
+  const k = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t] as const;
+  return [
+    k[0] * p0[0] + k[1] * p1[0] + k[2] * p2[0] + k[3] * p3[0],
+    k[0] * p0[1] + k[1] * p1[1] + k[2] * p2[1] + k[3] * p3[1],
+  ];
+}
+
+/** A kartámasz helye a rajzon: ahol a nyugalmi szögben (TT.REST) álló kar csöve átmegy. */
+export function ttRestPoint(): [number, number] {
+  const [lx, ly] = ttArmLocal(wandPoint(TT_ARM.REST_T));
+  const a = rad(TT.REST);
+  return [f1(TT.P[0] + lx * Math.cos(a) - ly * Math.sin(a)), f1(TT.P[1] + lx * Math.sin(a) + ly * Math.cos(a))];
+}
 
 /** A barázdák száma mínusz egy: a lemez eleje (TT.RSTART) és vége (TT.REND) között egyenletes osztás. */
 export const GROOVE_STEPS = 26;
