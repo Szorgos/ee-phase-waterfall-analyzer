@@ -105,6 +105,15 @@ const PAIRS: ReadonlyArray<readonly [string, string, string, number]> = [
   ["Vonalas VU piros ív és jel (0…+3)", "--danger", "--surface-1", MARK],
   ["Vonalas VU tű", "--accent-text", "--surface-1", MARK],
   ["Vonalas VU referenciafelirat / takarósáv", "--ink-muted", "--surface-2", TEXT],
+  // G4 orsós magnó: a fejtakaró gravírozása (Fém: --an-metal-ink, Fa: --an-cu-accent) a takaró színátmenetén
+  ...["1", "2", "3"].flatMap((k) => [
+    [`Fém fejtakaró felirat / --an-metal-shield-${k}`, "--an-metal-ink", `--an-metal-shield-${k}`, TEXT] as const,
+    [`Réz fejtakaró felirat / --an-cu-shield-${k}`, "--an-cu-accent", `--an-cu-shield-${k}`, TEXT] as const,
+  ]),
+  // a Vonalas magnó: számlálójegy az ablakban, számlálófelirat a dobozon, orsó- és sebességfelirat
+  ["Vonalas számlálójegy", "--ink", "--surface-0", TEXT],
+  ["Vonalas számlálófelirat", "--ink-muted", "--surface-2", TEXT],
+  ["Vonalas orsó- és sebességfelirat", "--ink-muted", "--surface-1", TEXT],
 ];
 
 describe("G2 anyagtokenek: kontraszt mind a 18 témán, teljes és alacsony grafikával", () => {

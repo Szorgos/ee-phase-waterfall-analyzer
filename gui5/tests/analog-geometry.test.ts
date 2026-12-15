@@ -3,6 +3,7 @@ import { armAngleForRadius, grooveRadius, REEL, reelRadii, stylusPoint, TT } fro
 import {
   GROOVE_STEPS,
   grooveRadii,
+  nabFlangePath,
   pinchCenter,
   REEL_LAYOUT,
   REEL_VIEW,
@@ -115,6 +116,29 @@ describe("G2 orsós magnó: tekercs, szalag, nyomógörgő", () => {
     expect(pinchCenter(2)).toEqual(on);
     expect(pinchCenter(-1)).toEqual(off);
     expect(PINCH_R).toBe(REEL.PINCH_R);
+  });
+
+  it("G4: a perem útvonala a külső kör és a három kivágás; a kivágások a mag és a perem között, egymást nem fedik", () => {
+    const { C, FLANGE, WINDOW_IN, WINDOW_OUT, WINDOW_AT, WINDOW_HALF_OUT } = REEL_LAYOUT;
+    const d = nabFlangePath(...C[0]);
+    const subs = d.split("M").filter(Boolean);
+    expect(subs).toHaveLength(1 + WINDOW_AT.length);
+    // a kivágások csúcsai a belső és a külső íven (kerekítés 0,05 egység koordinátánként)
+    for (const sub of subs.slice(1)) {
+      const pts = pathPoints(`M${sub}`.replace(/Z/g, ""));
+      expect(pts).toHaveLength(4);
+      const r = pts.map((p) => dist(p, C[0]));
+      for (const x of [r[0]!, r[1]!]) expect(Math.abs(x - WINDOW_IN)).toBeLessThan(0.1);
+      for (const x of [r[2]!, r[3]!]) expect(Math.abs(x - WINDOW_OUT)).toBeLessThan(0.1);
+    }
+    // a tekercs magja a kivágáson át látszik, a perem a kivágáson kívül tömör
+    expect(WINDOW_IN).toBeLessThan(REEL.R0);
+    expect(WINDOW_OUT).toBeLessThan(FLANGE);
+    // három egyforma kivágás 120°-onként, és nem érnek össze
+    expect(WINDOW_AT.map((a, i) => (WINDOW_AT[(i + 1) % 3]! - a + 360) % 360)).toEqual([120, 120, 120]);
+    expect(2 * WINDOW_HALF_OUT).toBeLessThan(120);
+    // a két orsó útvonala csak az eltolásban különbözik
+    expect(nabFlangePath(...C[1]).split("M").filter(Boolean)).toHaveLength(4);
   });
 
   it("az orsók, a görgők és a perem nem fedik egymást, és a rajzon belül vannak", () => {

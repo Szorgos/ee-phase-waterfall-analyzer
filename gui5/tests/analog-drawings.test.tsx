@@ -7,7 +7,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { armTargetAngle, grooveRadius, needleAngleDeg, reelRadii, REEL, TT, vuToFraction } from "@/analog/analogMath";
 import { ANALOG_MACHINES, ANALOG_STYLES, stylesForMachine, VU_STYLES } from "@/analog/analogSettings";
 import { useAppStore } from "@/store/appStore";
-import { grooveRadii, TT_LAYOUT, vuLayout } from "@/views/sound/analog/geometry";
+import { grooveRadii, nabFlangePath, pinchCenter, REEL_LAYOUT, TAPE_Y, TT_LAYOUT, vuLayout } from "@/views/sound/analog/geometry";
+import { REEL_ROTATING_PARTS } from "@/views/sound/analog/ReelDrawing";
 import { VU_FOOT_H, vuMeterViewBox } from "@/views/sound/analog/VuDrawing";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -19,7 +20,8 @@ import * as wsSession from "@/ws/session";
 
 /** A gépenként képkockánként változó részek (a rajz és az AnalogStage közti szerződés). */
 const PARTS: Record<string, string[]> = {
-  reel: ["pack0", "pack1", "rot0", "rot1", "hub0", "hub1", "tape", "counter", "speedlamp"],
+  // G4: + a terelőgörgők forgása, a nyomógörgő helye és forgása
+  reel: ["pack0", "pack1", "rot0", "rot1", "hub0", "hub1", "tape", "counter", "speedlamp", "roller0", "roller1", "pinch", "pinchrot"],
   tt: ["disc", "strobe", "arm", "runlamp"],
   vu: ["needle0", "needle1", "lamp0", "lamp1"],
   led: ["ledRms0", "ledRms1", "ledPeak0", "ledPeak1", "ledClip0", "ledClip1", "ledClipText0", "ledClipText1"],
@@ -308,6 +310,96 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
         expect(Math.abs(Math.hypot(p[0]! - cx, p[1]! - cy) - r), `${pos} mp, tekercs ${i}`).toBeLessThanOrEqual(0.5);
       }
     }
+  });
+
+  it("orsós magnó (G4): a számláló pozíció nélkül „–:––”, órás hossznál „ó:pp:mm” (a formatClock a rajzban)", () => {
+    // élő forrás: nincs pozíció
+    setMedia({ live: true, position: 0, duration: 0 });
+    act(() => root.render(<AnalogStage />));
+    runFrames(5);
+    expect(part("counter")?.textContent).toBe("–:––");
+    // órás felvétel: 1 óra 2 perc 3 mp
+    setMedia({ live: false, position: 3723, duration: 7200 });
+    runFrames(20);
+    expect(part("counter")?.textContent).toBe("1:02:03");
+    expect(q('[data-testid="analog-readout"]')?.textContent).toBe("Pozíció 1:02:03 / 2:00:00");
+    // a számláló minden stílusban ugyanaz az elem, a valódi pozícióval
+    for (const s of ["wood", "line", "metal"] as const) {
+      click(`btn-analog-style-${s}`);
+      runFrames(20);
+      expect(part("counter")?.textContent, s).toBe("1:02:03");
+    }
+  });
+
+  it("orsós magnó (G4): forgó csoportban nincs mask és filter; a perem kivágása evenodd útvonal (mindhárom stílusban)", () => {
+    act(() => root.render(<AnalogStage />));
+    for (const s of ANALOG_STYLES.filter((x) => x !== "card")) {
+      click(`btn-analog-style-${s}`);
+      runFrames(3);
+      const drawing = q('[data-testid="analog-drawing"]')!;
+      // a rajzban egyáltalán nincs maszk és szűrő
+      expect(drawing.querySelectorAll("mask, filter").length, s).toBe(0);
+      for (const name of REEL_ROTATING_PARTS) {
+        const g = part(name)!;
+        expect(g, `${s}: ${name}`).not.toBeNull();
+        expect(g.getAttribute("transform"), `${s}: ${name} forog`).toMatch(/^rotate\(/);
+        for (const el of [g, ...g.querySelectorAll("*")]) {
+          for (const a of ["mask", "filter"]) {
+            expect(el.hasAttribute(a), `${s}: ${name} <${el.tagName} ${a}>`).toBe(false);
+            expect(el.getAttribute("style") ?? "", `${s}: ${name} <${el.tagName}> style`).not.toMatch(new RegExp(`${a}\\s*:`));
+          }
+        }
+      }
+      // a perem: egy útvonal, a külső kör + 3 kivágás, evenodd kitöltéssel
+      for (const i of [0, 1] as const) {
+        const flange = part(`rot${i}`)!.querySelector("path")!;
+        expect(flange.getAttribute("fill-rule"), `${s}: perem ${i}`).toBe("evenodd");
+        expect(flange.getAttribute("d")?.match(/M/g)?.length, `${s}: perem ${i} részútvonalai`).toBe(4);
+        expect(flange.getAttribute("d")).toBe(nabFlangePath(...REEL_LAYOUT.C[i]));
+      }
+      // a díszítés (árnyék, fény, csiszolás) Alacsony grafikán rejthető; a Vonalas lapos
+      const fx = drawing.querySelectorAll(".an-fx");
+      if (s === "line") expect(fx.length, "Vonalas: nincs díszítő réteg").toBe(0);
+      else expect(fx.length, s).toBeGreaterThanOrEqual(10);
+      // a gravírozásban nincs valótlan funkció vagy állítás (a terv 7. pontja)
+      expect(drawing.textContent ?? "", s).not.toMatch(/DIRECT|SUPPLY|TAKE-UP|STEREO|IPS|NAB|START|STOP|COUNTER/i);
+      expect(drawing.textContent ?? "", s).toContain("AQULIFY");
+    }
+  });
+
+  it("orsós magnó (G4): a nyomógörgő lejátszáskor a tengelyhez szorul, szünetben elválik; a görgők csak lejátszáskor forognak (DOM)", () => {
+    const { CAPSTAN, CAPSTAN_R, PINCH_R, PINCH_GAP } = REEL_LAYOUT;
+    const pinchAt = () => {
+      const m = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(part("pinch")?.getAttribute("transform") ?? "");
+      expect(m).not.toBeNull();
+      return [Number(m![1]), Number(m![2])] as const;
+    };
+    const gap = () => Math.hypot(pinchAt()[0] - CAPSTAN[0], pinchAt()[1] - CAPSTAN[1]) - (CAPSTAN_R + PINCH_R);
+    act(() => root.render(<AnalogStage />));
+    runFrames(60);
+    // szól: a görgő a tengelyen (érintik egymást, köztük fut a szalag)
+    expect(pinchAt()).toEqual(pinchCenter(1));
+    expect(Math.abs(gap()), `rés lejátszáskor: ${gap()}`).toBeLessThanOrEqual(0.05);
+    expect(pinchAt()[1] - PINCH_R).toBeCloseTo(TAPE_Y, 1);
+    // a görgők forognak: a terelőgörgő és a nyomógörgő jele elfordul
+    const r0 = rotation("roller0");
+    const p0 = rotation("pinchrot");
+    runFrames(10);
+    expect(rotation("roller0")).not.toBe(r0);
+    expect(rotation("roller1")).toBe(rotation("roller0"));
+    expect(rotation("pinchrot")).not.toBe(p0);
+    // szünet: a görgő elválik a tengelytől, a forgás megáll
+    setMedia({ playing: false });
+    runFrames(200);
+    expect(pinchAt()).toEqual(pinchCenter(0));
+    expect(gap(), `rés szünetben: ${gap()}`).toBeCloseTo(PINCH_GAP, 1);
+    const r1 = rotation("roller0");
+    runFrames(10);
+    expect(rotation("roller0")).toBe(r1);
+    // újra lejátszás: visszaszorul
+    setMedia({ playing: true });
+    runFrames(30);
+    expect(pinchAt()).toEqual(pinchCenter(1));
   });
 
   it("kevesebb mozgás: lejátszás közben sem forog a tányér, a kar azonnal a helyén", () => {

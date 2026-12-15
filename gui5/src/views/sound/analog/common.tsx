@@ -117,6 +117,18 @@ export function Screw({ x, y, a = 30, line }: { x: number; y: number; a?: number
   );
 }
 
+/** Szövegstílus az Analóg nézet saját betűivel (G1): keskeny gravírozás, gépírásos számjegy, vagy a felület betűje. */
+export function anFont(
+  size: number,
+  weight: number,
+  fill: string,
+  fam: "cond" | "mono" | "ui",
+  extra?: CSSProperties
+): CSSProperties {
+  const family = fam === "cond" ? v("an-font-cond") : fam === "mono" ? v("an-font-mono") : v("font-ui");
+  return { fontFamily: family, fontSize: size, fontWeight: weight, fill, ...extra };
+}
+
 /** Szöveg stílusa: betűcsalád, méret, vastagság, szín. */
 export function font(size: number, weight: number, fill: string, mono = false): CSSProperties {
   return {

@@ -108,6 +108,10 @@ export const REEL_LAYOUT = {
   /** a perem három kivágásának belső és külső sugara (a kivágáson át látszik a tekercs) */
   WINDOW_IN: 56,
   WINDOW_OUT: 123,
+  /** a kivágás fél szélessége (fok) a belső és a külső ívén, és a három kivágás közepének iránya (fok, SVG-irány) */
+  WINDOW_HALF_IN: 25,
+  WINDOW_HALF_OUT: 32,
+  WINDOW_AT: [-90, 30, 150] as const,
   /** a két terelőgörgő (a szalag alattuk fut) */
   ROLLER: [
     [130, 326],
@@ -130,6 +134,28 @@ export const REEL_LAYOUT = {
   HEAD_X: [408, 480, 552] as const,
   HEAD_START_X: 354,
 } as const;
+
+/** Egy peremkivágás zárt útvonala (a belső ív, a két oldal és a külső ív) a (cx, cy) középpontú orsón. */
+function nabWindowPath(cx: number, cy: number, at: number): string {
+  const { WINDOW_IN: ri, WINDOW_OUT: ro, WINDOW_HALF_IN: hi, WINDOW_HALF_OUT: ho } = REEL_LAYOUT;
+  const [x1, y1] = pt(cx, cy, ri, at - hi);
+  const [x2, y2] = pt(cx, cy, ri, at + hi);
+  const [x3, y3] = pt(cx, cy, ro, at + ho);
+  const [x4, y4] = pt(cx, cy, ro, at - ho);
+  return `M${x1} ${y1}A${ri} ${ri} 0 0 1 ${x2} ${y2}L${x3} ${y3}A${ro} ${ro} 0 0 0 ${x4} ${y4}Z`;
+}
+
+/**
+ * A NAB-orsó első pereme a három kivágással, egyetlen útvonalként: a külső kör és a három kivágás. `evenodd`
+ * kitöltéssel a kivágások lyukak, így nem kell maszk (a forgó csoportban maszk és szűrő nincs, WebKitGTK).
+ */
+export function nabFlangePath(cx: number, cy: number): string {
+  const R = REEL_LAYOUT.FLANGE;
+  return (
+    `M${cx - R} ${cy}a${R} ${R} 0 1 0 ${2 * R} 0a${R} ${R} 0 1 0 ${-2 * R} 0Z` +
+    REEL_LAYOUT.WINDOW_AT.map((a) => nabWindowPath(cx, cy, a)).join("")
+  );
+}
 
 /** A szalag szintje a fejek alatt: a hajtótengely alja (itt fut át a tengely és a nyomógörgő között). */
 export const TAPE_Y = REEL_LAYOUT.CAPSTAN[1] + REEL_LAYOUT.CAPSTAN_R;
