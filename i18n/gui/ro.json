@@ -1796,6 +1796,7 @@
   "lib.matchedOnPc": "Copie locală pe PC",
   "lib.phoneDisconnected": "Telefon neconectat",
   "ui5.betaLabel": "Interfață 5.0 (beta)",
+  "ui5.interfaceLabel": "5.0 interface",
   "ui5.betaBtn": "Comută la 5.0 beta",
   "ui5.betaHint": "Încearcă noua interfață desktop. Poți reveni oricând la interfața clasică.",
   "ui5.backToClassic": "Înapoi la interfața clasică",

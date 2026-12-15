@@ -1796,6 +1796,7 @@
   "lib.matchedOnPc": "Lokalna kopia na PC",
   "lib.phoneDisconnected": "Telefon nie jest połączony",
   "ui5.betaLabel": "Interfejs 5.0 (beta)",
+  "ui5.interfaceLabel": "5.0 interface",
   "ui5.betaBtn": "Przełącz na betę 5.0",
   "ui5.betaHint": "Wypróbuj nowy interfejs desktopowy. W każdej chwili możesz wrócić do klasycznego interfejsu.",
   "ui5.backToClassic": "Powrót do klasycznego UI",

@@ -749,7 +749,8 @@
     }
 
     .aq-np-cover-card {
-      --np-cover-max-w: min(calc(46cqw - 2 * var(--np-card-pad)), 480px);
+      /* A borító akár a színpad 56%-át is kaphat (legfeljebb 760 px), de a DSP-kártya mellette legalább ~360 px marad */
+      --np-cover-max-w: min(calc(56cqw - 2 * var(--np-card-pad)), calc(100cqw - 372px - 2 * var(--np-card-pad)), 760px);
       --np-cover-max-h: max(120px, calc(100cqh - 2 * var(--np-card-pad) - var(--np-meta-chrome)));
       --np-cover-h: min(var(--np-cover-max-h), calc(var(--np-cover-max-w) / var(--np-ar, 1)));
       --np-cover-w: calc(var(--np-cover-h) * var(--np-ar, 1));
@@ -758,13 +759,14 @@
       justify-content: center;
     }
 
+    /* A DSP-kártya a tartalmához igazodó magasságú (nem nyúlik a teljes színpadmagasságra) */
     .aq-np-dsp-card {
-      align-self: stretch;
+      align-self: start;
     }
 
     :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .aq-np-cover-card {
       --np-card-pad: 12px;
-      --np-cover-max-w: min(calc(46cqw - 2 * var(--np-card-pad)), 500px);
+      --np-cover-max-w: min(calc(56cqw - 2 * var(--np-card-pad)), calc(100cqw - 372px - 2 * var(--np-card-pad)), 760px);
       --np-cover-max-h: max(120px, calc(100cqh - 2 * var(--np-card-pad) - var(--np-meta-chrome)));
       --np-cover-h: min(var(--np-cover-max-h), calc(var(--np-cover-max-w) / var(--np-ar, 1)));
       --np-cover-w: calc(var(--np-cover-h) * var(--np-ar, 1));
@@ -890,7 +892,6 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  margin-top: auto;
 }
 
 @container dsp-card (min-width: 440px) {
@@ -1863,6 +1864,15 @@ textarea.aq-text-input {
   flex: 1 1 0%;
   min-height: 0;
   min-width: 0;
+}
+
+/* A sávcsík és a vászon közös oszlopa: a csík a rajzterület szélességét kapja, a jelmagyarázat mellette van */
+.aq-hpc-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 282px; /* 260 px vászon + 20 px sávcsík + 1 px vonal */
 }
 
 .aq-hpc-canvas-wrap {

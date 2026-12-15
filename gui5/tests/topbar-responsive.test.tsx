@@ -160,7 +160,7 @@ describe("Felső sáv DOM, paritás és akadálymentesség (V3 1d)", () => {
     useTopbarStore.setState({ tier: 0 });
   });
 
-  it("a 2. fokozatban nem vész el információ: a 48 kHz és az 5.0 β a motorjelző title/aria-label szövegében és a „…” menüben is megvan", async () => {
+  it("a 2. fokozatban nem vész el információ: a 48 kHz és a motorverzió a motorjelző title/aria-label szövegében és a „…” menüben is megvan, béta jelzés nélkül", async () => {
     useTopbarStore.setState({ tier: 2 });
     const onSelect = vi.fn();
 
@@ -196,20 +196,20 @@ describe("Felső sáv DOM, paritás és akadálymentesség (V3 1d)", () => {
     });
     expect(onSelect).toHaveBeenCalledWith("settings");
 
-    // Motorjelző: 48 kHz és 5.0 β a title-ben és az aria-label-ben is benne van
+    // Motorjelző: 48 kHz és a valódi motorverzió a title-ben és az aria-label-ben is benne van, „β” nincs
     const status = host.querySelector<HTMLElement>('[data-testid="engine-status"]')!;
     expect(status.getAttribute("title")).toContain("48 kHz");
-    expect(status.getAttribute("title")).toContain("5.0 β");
+    expect(status.getAttribute("title")).toContain("Engine v5.1.2");
     expect(status.getAttribute("aria-label")).toContain("48 kHz");
-    expect(status.getAttribute("aria-label")).toContain("5.0 β");
+    expect(status.getAttribute("aria-label")).toContain("Engine v5.1.2");
 
-    // „…” menü megnyitása: 2. fokozatban benne van a Nyelv almenü és a 5.0 β verziósor
+    // „…” menü megnyitása: 2. fokozatban benne van a Nyelv almenü és a motorverzió-sor
     const moreBtn = host.querySelector<HTMLButtonElement>('[data-testid="btn-top-more"]')!;
     await act(async () => moreBtn.click());
     expect(document.querySelector('[data-testid="menu-language-trigger"]')).not.toBeNull();
     const verRow = document.querySelector('[data-testid="top-more-version"]');
     expect(verRow).not.toBeNull();
-    expect(verRow!.textContent).toContain("5.0 β");
+    expect(verRow!.textContent).toContain("Engine v5.1.2");
     expect(verRow!.textContent).toContain("48 kHz");
   });
 
@@ -241,7 +241,7 @@ describe("Felső sáv DOM, paritás és akadálymentesség (V3 1d)", () => {
     expect(document.querySelector('[data-testid="menu-target-trigger"]')).not.toBeNull();
   });
 
-  it("CSS-szerződés: könnyített grafikán (low/lite) és prefers-reduced-motion mellett a pirula nem animál, az 5.0 β és mintavétel sr-only marad", () => {
+  it("CSS-szerződés: könnyített grafikán (low/lite) és prefers-reduced-motion mellett a pirula nem animál, a mintavétel sr-only marad, és nincs béta jelvény", () => {
     const appCss = fs.readFileSync(path.resolve(process.cwd(), "src/styles/app.css"), "utf8");
     const tokensCss = fs.readFileSync(path.resolve(process.cwd(), "src/styles/tokens.css"), "utf8");
     const shellCss = fs.readFileSync(path.resolve(process.cwd(), "src/shell/inspektor/shell.css"), "utf8");
@@ -256,7 +256,7 @@ describe("Felső sáv DOM, paritás és akadálymentesség (V3 1d)", () => {
     expect(appCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.aq-pill\s*\{\s*transition:\s*none\s*!important;/);
     expect(tokensCss).toMatch(/:root\[data-gfx="low"\],\s*:root\[data-gfx="lite"\][\s\S]*--dur-pill:\s*0ms/);
 
-    // sr-only elrejtés a 5.0 β és mintavétel elemekre (képernyőolvasó elől nem tűnik el)
-    expect(shellCss).toMatch(/\.e2-beta-badge[\s\S]*\.e2-compact-rate[\s\S]*clip-path:\s*inset\(50%\)/);
+    // sr-only elrejtés a mintavétel elemre (képernyőolvasó elől nem tűnik el); béta jelvény stílus már nincs
+    expect(shellCss).toMatch(/\.e2-compact-rate[\s\S]*clip-path:\s*inset\(50%\)/);
   });
 });

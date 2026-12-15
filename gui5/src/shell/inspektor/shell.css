@@ -86,21 +86,6 @@
   letter-spacing: -0.01em;
 }
 
-.e2-beta-badge {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding-inline: 6px;
-  border-radius: var(--r-pill);
-  border: var(--stroke) solid var(--border-strong);
-  background-color: var(--surface-2);
-  color: var(--ink-muted);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
 /* A fülsor maga a PillTabs (.aq-tabs, app.css); V3 1d: nincs láthatatlan görgetés/levágás */
 .e2-nav {
   min-width: 0;
@@ -180,8 +165,8 @@
   max-width: 136px;
 }
 
-/* V3 1d – 2. fokozat: tömör jobb oldal (nyelv, wifi-ikon, 48 kHz utótag, 5.0 β, fiókgomb felirat elrejtve),
- * mind az 5 fül szöveggel látható; a 5.0 β és a mintavétel sr-only/title/aria és „…” menü útján megmarad */
+/* V3 1d – 2. fokozat: tömör jobb oldal (nyelv, wifi-ikon, 48 kHz utótag, fiókgomb felirat elrejtve),
+ * mind az 5 fül szöveggel látható; a mintavétel sr-only/title/aria és „…” menü útján megmarad */
 .e2-topbar[data-topbar-tier="2"],
 .e2-topbar[data-topbar-tier="3"],
 .e2-topbar[data-topbar-tier="4"] {
@@ -236,9 +221,6 @@
 }
 
 /* Képernyőolvasónak elérhető marad, 0 px vizuális szélességgel (sr-only) */
-.e2-topbar[data-topbar-tier="2"] .e2-beta-badge,
-.e2-topbar[data-topbar-tier="3"] .e2-beta-badge,
-.e2-topbar[data-topbar-tier="4"] .e2-beta-badge,
 .e2-topbar[data-topbar-tier="2"] .e2-compact-rate,
 .e2-topbar[data-topbar-tier="3"] .e2-compact-rate,
 .e2-topbar[data-topbar-tier="4"] .e2-compact-rate,

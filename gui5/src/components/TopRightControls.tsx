@@ -16,7 +16,6 @@ import {
   Wifi,
   WifiOff,
 } from "lucide-react";
-import { UI_GEN_BRAND } from "@/constants/uiGen";
 import { LANG_LIST, stripLeadingDecorativeSymbol, translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -146,12 +145,12 @@ export function TopRightControls() {
     phase === "connected" && Boolean(rateLabel) && !isWinIdle && !isWinAnalysisOnly && !isMacProblem;
   const statusSummary = showRateSuffix && rateLabel ? `${statusText} · ${rateLabel}` : statusText;
   const fullStatusTitle = [
-    `${UI_GEN_BRAND} · ${statusSummary}`,
+    `Aqulify · ${statusSummary}`,
     statusTitle,
   ]
     .filter(Boolean)
     .join("\n");
-  const statusAriaLabel = `${statusSummary} (${UI_GEN_BRAND})`;
+  const statusAriaLabel = statusSummary;
   const currentLangName = LANG_LIST.find((item) => item.code === lang)?.nativeName ?? lang;
   const activeTargetName =
     activeTargetId === "local"
@@ -322,7 +321,7 @@ export function TopRightControls() {
                 <>
                   <Menu.Separator className="aq-menu-separator" />
                   <div className="e2-menu-meta" data-testid="top-more-version">
-                    {UI_GEN_BRAND} · {statusSummary}
+                    Aqulify · {statusSummary}
                   </div>
                 </>
               )}
@@ -367,7 +366,7 @@ export function TopRightControls() {
         </button>
       </div>
 
-      {/* F-010 / V3 1d: Részletes élő motorjelvény (mintavétel és 5.0 β a title/aria-label és sr-only szövegben marad) */}
+      {/* F-010 / V3 1d: Részletes élő motorjelvény (a mintavétel a title/aria-label és sr-only szövegben marad) */}
       <div
         className="relative flex items-center gap-1.5 h-[30px] px-2.5 rounded-full border border-border bg-surface-1 text-[12px] tabular-nums e2-engine-badge"
         role="status"

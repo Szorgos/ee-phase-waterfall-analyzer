@@ -481,11 +481,11 @@ export function GeneralTab({
         </div>
       </Card>
 
-      {/* Távirányító, Távoli gép és 5.0 béta */}
+      {/* Távirányító, Távoli gép és az 5.0-s felület */}
       <Card className="flex flex-col gap-3 text-[12px]">
         <div className="flex items-center gap-2">
           <Settings2 size={15} className="text-accent" aria-hidden="true" />
-          <h3 className="m-0 text-[14px] font-semibold text-ink">{t("ui5.betaLabel")}</h3>
+          <h3 className="m-0 text-[14px] font-semibold text-ink">{t("ui5.interfaceLabel")}</h3>
         </div>
         <p className="m-0 text-ink-muted">{t("ui5.backToClassicHint")}</p>
         <div className="aq-eqbtns">

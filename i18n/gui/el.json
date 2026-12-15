@@ -1796,6 +1796,7 @@
   "lib.matchedOnPc": "Τοπικό αντίγραφο στο PC",
   "lib.phoneDisconnected": "Το τηλέφωνο δεν είναι συνδεδεμένο",
   "ui5.betaLabel": "Διεπαφή 5.0 (beta)",
+  "ui5.interfaceLabel": "5.0 interface",
   "ui5.betaBtn": "Μετάβαση σε 5.0 beta",
   "ui5.betaHint": "Δοκιμάστε τη νέα διεπαφή υπολογιστή. Μπορείτε να επιστρέψετε στην κλασική διεπαφή ανά πάσα στιγμή.",
   "ui5.backToClassic": "Επιστροφή στην κλασική διεπαφή",

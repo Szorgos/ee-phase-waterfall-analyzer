@@ -1796,6 +1796,7 @@
   "lib.matchedOnPc": "电脑上的本地副本",
   "lib.phoneDisconnected": "手机未连接",
   "ui5.betaLabel": "5.0 界面（测试版）",
+  "ui5.interfaceLabel": "5.0 interface",
   "ui5.betaBtn": "切换到 5.0 测试版",
   "ui5.betaHint": "体验全新的桌面界面。您可以随时切换回经典界面。",
   "ui5.backToClassic": "返回经典界面",

@@ -479,18 +479,21 @@ export function CompareStage() {
 
   return (
     <Card as="section" className="aq-sound-stage-card aq-hpc-stage-card" data-testid="hpc-stage">
-      {showBandLabels && (
-        <BandLabelStrip
-          axis={axis}
-          uMin={0}
-          uMax={1}
-          padL={PAD_L}
-          padR={PAD_R}
-          testId="hpc-band-label-strip"
-        />
-      )}
-
       <div className="aq-hpc-layout">
+        {/* A sávcsík és a vászon közös oszlopban van, így a csík pontosan a rajzterülethez igazodik
+            (a jelmagyarázat nem szélesíti ki a csíkot) */}
+        <div className="aq-hpc-main" data-testid="hpc-main">
+        {showBandLabels && (
+          <BandLabelStrip
+            axis={axis}
+            uMin={0}
+            uMax={1}
+            padL={PAD_L}
+            padR={PAD_R}
+            testId="hpc-band-label-strip"
+          />
+        )}
+
         {/* Nagy 20 Hz–20 kHz log vászon (mindig LTR, R20) */}
         <div dir="ltr" className="aq-hpc-canvas-wrap">
           <canvas
@@ -540,6 +543,7 @@ export function CompareStage() {
               </p>
             </div>
           )}
+        </div>
         </div>
 
         {/* Jelmagyarázat (jobb oldalt, keskeny ablakban a vászon alá kerül) */}

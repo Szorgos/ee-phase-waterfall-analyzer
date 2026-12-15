@@ -1796,6 +1796,7 @@
   "lib.matchedOnPc": "Paikallinen kopio tietokoneella",
   "lib.phoneDisconnected": "Puhelinta ei ole yhdistetty",
   "ui5.betaLabel": "5.0-käyttöliittymä (beta)",
+  "ui5.interfaceLabel": "5.0 interface",
   "ui5.betaBtn": "Vaihda 5.0-betaan",
   "ui5.betaHint": "Kokeile uutta työpöytäkäyttöliittymää. Voit palata perinteiseen käyttöliittymään milloin tahansa.",
   "ui5.backToClassic": "Palaa vanhaan käyttöliittymään",

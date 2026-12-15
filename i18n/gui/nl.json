@@ -1796,6 +1796,7 @@
   "lib.matchedOnPc": "Lokale kopie op PC",
   "lib.phoneDisconnected": "Telefoon niet verbonden",
   "ui5.betaLabel": "5.0-interface (bèta)",
+  "ui5.interfaceLabel": "5.0 interface",
   "ui5.betaBtn": "Overschakelen naar 5.0 bèta",
   "ui5.betaHint": "Probeer de nieuwe desktopinterface. Je kunt op elk moment terugschakelen naar de klassieke interface.",
   "ui5.backToClassic": "Terug naar klassieke UI",

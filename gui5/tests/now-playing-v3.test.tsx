@@ -8,7 +8,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { PlayerBar } from "@/components/PlayerBar";
 import { SignalPathCard } from "@/components/SignalPathCard";
 import { TopRightControls } from "@/components/TopRightControls";
-import { UI_GEN_BADGE, UI_GEN_BRAND } from "@/constants/uiGen";
 import { InspektorShell } from "@/shell/inspektor/Shell";
 import type { ShellNavItem } from "@/shell/types";
 import { useAppStore } from "@/store/appStore";
@@ -299,16 +298,19 @@ describe("V3 2. lépés – Most szól, DSP-kártya, Lejátszósáv és Sor-insp
     checkSync("offline");
   });
 
-  it("1d két maradéka: közös „5.0 β” állandó és teljes gépnév title-ben németül is", async () => {
+  it("1d két maradéka: nincs „5.0 β” jelvény, a valódi motorverzió a jelvény title-jében van, és a teljes gépnév title-ben németül is", async () => {
     await act(async () => {
-      useAppStore.setState({ lang: "de" });
+      useAppStore.setState({ lang: "de", engineVersion: "5.2.1" });
       useTopbarStore.setState({ tier: 2 });
     });
     await renderNowPlaying();
 
-    expect(host.querySelector(".e2-beta-badge")?.textContent).toBe(UI_GEN_BADGE);
+    expect(host.querySelector(".e2-beta-badge")).toBeNull();
+    expect(host.querySelector(".e2-brand")?.textContent).not.toContain("β");
     const status = host.querySelector<HTMLElement>('[data-testid="engine-status"]')!;
-    expect(status.getAttribute("title")).toContain(UI_GEN_BRAND);
+    expect(status.getAttribute("title")).toContain("Engine v5.2.1");
+    expect(status.getAttribute("title")).not.toContain("β");
+    expect(status.getAttribute("aria-label")).toContain("Engine v5.2.1");
 
     const targetSelect = host.querySelector<HTMLSelectElement>('[data-testid="select-target-machine"]')!;
     expect(targetSelect.getAttribute("title")).toBe("Dieses Gerät");
@@ -334,6 +336,19 @@ describe("V3 2. lépés – Most szól, DSP-kártya, Lejátszósáv és Sor-insp
     expect(afterSupports).toMatch(/container-type:\s*size/);
     expect(afterSupports).toMatch(/grid-template-columns:\s*auto\s+minmax\(0,\s*1fr\)/);
 
+    // 5.2.1: a DSP-kártya a tartalmához igazodik (nem nyúlik a teljes színpadmagasságra, a csempék nem tolódnak le az aljára)
+    const dspCardBlocks = [...cssNoComments.matchAll(/\.aq-np-dsp-card\s*\{[^}]*\}/g)].map((m) => m[0]);
+    expect(dspCardBlocks.length).toBeGreaterThan(0);
+    for (const block of dspCardBlocks) expect(block).not.toMatch(/align-self:\s*stretch/);
+    expect(afterSupports).toMatch(/\.aq-np-dsp-card\s*\{[^}]*align-self:\s*start/);
+    expect(cssNoComments).toMatch(/\.aq-np-dsp-mods\s*\{[^}]*\}/);
+    expect(cssNoComments.match(/\.aq-np-dsp-mods\s*\{[^}]*\}/)![0]).not.toMatch(/margin-top:\s*auto/);
+
+    // 5.2.1: nagyobb borító: a szélességarány 56%, a felső korlát 760 px, a DSP-kártya mellette legalább ~360 px marad
+    expect(afterSupports).not.toMatch(/--np-cover-max-w:[^;]*\b480px/);
+    expect(afterSupports).not.toMatch(/--np-cover-max-w:[^;]*\b500px/);
+    const coverMaxW = [...afterSupports.matchAll(/--np-cover-max-w:\s*min\(([^;]*)\);/g)].map((m) => m[1]!);
+    expect(coverMaxW.some((v) => v.includes("56cqw") && v.includes("760px") && v.includes("372px"))).toBe(true);
     // Alacsony grafikánál a borítóháttér rejtett
     expect(cssNoComments).toMatch(/:root\[data-gfx="low"\]\s+\.aq-np-backdrop[\s\S]*display:\s*none\s*!important/);
   });

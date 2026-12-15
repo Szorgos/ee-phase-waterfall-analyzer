@@ -1796,6 +1796,7 @@
   "lib.matchedOnPc": "PC-s másolat",
   "lib.phoneDisconnected": "A telefon nem kapcsolódik",
   "ui5.betaLabel": "5.0 felület (béta)",
+  "ui5.interfaceLabel": "5.0 felület",
   "ui5.betaBtn": "Átváltás az 5.0 bétára",
   "ui5.betaHint": "Próbáld ki az új asztali felületet. Bármikor visszaválthatsz a régi felületre.",
   "ui5.backToClassic": "Vissza a régi felületre",

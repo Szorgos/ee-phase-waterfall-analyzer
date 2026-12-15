@@ -340,6 +340,13 @@ describe("3b-2: Összevetés oldal (J5) felületi viselkedés", () => {
 
     // Sávcímke-csík alapból BE és kapcsolható (mentődik aqulify_hpc_v1-be)
     expect(byTestId("hpc-band-label-strip")).toBeTruthy();
+    // 5.2.1: a csík a vászonnal közös oszlopban van, a jelmagyarázat nem (különben a csík a jelmagyarázat fölé is kinyúlna)
+    const strip = byTestId("hpc-band-label-strip");
+    const main = byTestId("hpc-main");
+    expect(strip.parentElement).toBe(main);
+    expect(byTestId("hpc-canvas").closest('[data-testid="hpc-main"]')).toBe(main);
+    expect(main.contains(byTestId("hpc-legend"))).toBe(false);
+    expect(strip.contains(byTestId("hpc-legend"))).toBe(false);
     clickEl(byTestId("hpc-band-labels"));
     expect(queryTestId("hpc-band-label-strip")).toBeNull();
     const saved = JSON.parse(localStorage.getItem(COMPARE_STORAGE_KEY) || "{}") as { showBandLabels?: boolean };

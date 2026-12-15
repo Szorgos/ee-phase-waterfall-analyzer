@@ -1796,6 +1796,7 @@
   "lib.matchedOnPc": "Místní kopie v PC",
   "lib.phoneDisconnected": "Telefon není připojen",
   "ui5.betaLabel": "Rozhraní 5.0 (beta)",
+  "ui5.interfaceLabel": "5.0 interface",
   "ui5.betaBtn": "Přepnout na 5.0 beta",
   "ui5.betaHint": "Vyzkoušejte nové desktopové rozhraní. Kdykoli se můžete vrátit ke klasickému rozhraní.",
   "ui5.backToClassic": "Zpět na klasické UI",

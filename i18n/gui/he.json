@@ -1796,6 +1796,7 @@
   "lib.matchedOnPc": "עותק מקומי במחשב",
   "lib.phoneDisconnected": "הטלפון אינו מחובר",
   "ui5.betaLabel": "ממשק 5.0 (בטא)",
+  "ui5.interfaceLabel": "5.0 interface",
   "ui5.betaBtn": "מעבר לבטא 5.0",
   "ui5.betaHint": "נסה את ממשק שולחן העבודה החדש. ניתן לחזור לממשק הקלאסי בכל עת.",
   "ui5.backToClassic": "חזרה לממשק הקלאסי",

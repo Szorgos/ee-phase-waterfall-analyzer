@@ -1796,6 +1796,7 @@
   "lib.matchedOnPc": "PC'de yerel kopya",
   "lib.phoneDisconnected": "Telefon bağlı değil",
   "ui5.betaLabel": "5.0 arayüzü (beta)",
+  "ui5.interfaceLabel": "5.0 interface",
   "ui5.betaBtn": "5.0 betaya geç",
   "ui5.betaHint": "Yeni masaüstü arayüzünü deneyin. İstediğiniz zaman klasik arayüze dönebilirsiniz.",
   "ui5.backToClassic": "Klasik arayüze dön",

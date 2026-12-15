@@ -4,7 +4,7 @@ import { create } from "zustand";
  * A felső sáv (V3 1d) alkalmazkodási fokozatai:
  * 0: teljes (normál fül-padding, minden jobb oldali elem kint)
  * 1: tömörebb fül-padding és sávköz, minden fül szöveges, minden jobb oldali elem kint
- * 2: tömör jobb oldal (nyelv, wifi-ikon, mintavétel-utótag, „5.0 β”, fiókgomb felirat elrejtve;
+ * 2: tömör jobb oldal (nyelv, wifi-ikon, mintavétel-utótag, fiókgomb felirat elrejtve;
  *    elérhetők maradnak a „…” menüből és/vagy aria/title/sr-only úton), mind az 5 fül szöveges
  * 3: ikon-fülek (a felirat aria-label és title marad), márkanév „Aq” ikonra szűkül
  * 4: szélsőségesen keskeny ablak – a gépválasztó és a „+” gomb is a „…” menübe kerül

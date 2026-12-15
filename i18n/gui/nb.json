@@ -1796,6 +1796,7 @@
   "lib.matchedOnPc": "Lokal kopi på PC",
   "lib.phoneDisconnected": "Telefon ikke tilkoblet",
   "ui5.betaLabel": "5.0-grensesnitt (beta)",
+  "ui5.interfaceLabel": "5.0 interface",
   "ui5.betaBtn": "Bytt til 5.0 beta",
   "ui5.betaHint": "Prøv det nye skrivebordsgrensesnittet. Du kan når som helst bytte tilbake til det klassiske grensesnittet.",
   "ui5.backToClassic": "Tilbake til klassisk UI",

@@ -1796,6 +1796,7 @@
   "lib.matchedOnPc": "PCローカルコピーあり",
   "lib.phoneDisconnected": "スマートフォンが接続されていません",
   "ui5.betaLabel": "5.0 インターフェース（ベータ）",
+  "ui5.interfaceLabel": "5.0 interface",
   "ui5.betaBtn": "5.0 ベータへ切替",
   "ui5.betaHint": "新しいデスクトップ画面を試せます。いつでも従来の画面に戻せます。",
   "ui5.backToClassic": "従来の画面に戻る",

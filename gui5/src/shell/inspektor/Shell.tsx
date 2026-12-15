@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PanelRight, X } from "lucide-react";
 import { PillTabs } from "@/components/ui/PillTabs";
-import { UI_GEN_BADGE } from "@/constants/uiGen";
 import { translate } from "@/i18n";
 import type { ShellProps } from "@/shell/types";
 import { useAppStore, type WorkspaceId } from "@/store/appStore";
@@ -354,7 +353,6 @@ export function InspektorShell({
             Aq
           </span>
           <span className="e2-brand-name">Aqulify</span>
-          <span className="e2-beta-badge">{UI_GEN_BADGE}</span>
         </div>
 
         <PillTabs
