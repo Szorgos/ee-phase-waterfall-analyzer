@@ -13,12 +13,14 @@ import {
   ledZoneOf,
   needleAngleDeg,
   needleResting,
+  PINCH_TAU_S,
   progressOf,
   reelOmega,
   reelRadii,
   REEL,
   stepArm,
   stepNeedle,
+  stepPinch,
   stepSpin,
   stylusPoint,
   TT,
@@ -154,10 +156,10 @@ describe("szalagtekercs: sugár a pozícióból (területmegmaradás)", () => {
     expect((r2 * r2 - REEL.R0 * REEL.R0) / (REEL.RMAX * REEL.RMAX - REEL.R0 * REEL.R0)).toBeCloseTo(p, 9);
   });
 
-  it("ismert pozíciókra (makett-egység)", () => {
-    expect(reelRadii(0.5).r1).toBeCloseTo(172.33, 2);
-    expect(reelRadii(0.25).r1).toBeCloseTo(199.84, 2);
-    expect(reelRadii(0.25).r2).toBeCloseTo(139.48, 2);
+  it("ismert pozíciókra (G2: a 960×388-as rajz egységeiben, R0 = 61, RMAX = 132)", () => {
+    expect(reelRadii(0.5).r1).toBeCloseTo(102.82, 2);
+    expect(reelRadii(0.25).r1).toBeCloseTo(118.31, 2);
+    expect(reelRadii(0.25).r2).toBeCloseTo(84.54, 2);
   });
 
   it("pozíció nélkül a két tekercs egyforma", () => {
@@ -165,10 +167,39 @@ describe("szalagtekercs: sugár a pozícióból (területmegmaradás)", () => {
     expect(r1).toBeCloseTo(r2, 9);
   });
 
-  it("ω = v / r: üres agyon kb. 3,6 rad/s, teli tekercsen kb. 1,5 rad/s (19 cm/s)", () => {
-    expect(reelOmega(REEL.R0)).toBeCloseTo(3.5625, 3);
-    expect(reelOmega(REEL.RMAX)).toBeCloseTo(1.5268, 3);
+  it("ω = v / r: üres magon kb. 3,4 rad/s, teli tekercsen kb. 1,6 rad/s (19 cm/s, 1,08 egység/mm)", () => {
+    // a 10,5"-os orsó: a mag kb. 56,5 mm, a teli tekercs kb. 122,2 mm sugarú
+    expect(REEL.R0 / REEL.UNITS_PER_MM).toBeCloseTo(56.48, 2);
+    expect(REEL.RMAX / REEL.UNITS_PER_MM).toBeCloseTo(122.22, 2);
+    expect(reelOmega(REEL.R0)).toBeCloseTo(3.3639, 3);
+    expect(reelOmega(REEL.RMAX)).toBeCloseTo(1.5545, 3);
     expect(reelOmega(REEL.RMAX, 0)).toBe(0);
+  });
+
+  it("a görgők ugyanabból a szalagsebességből forognak: terelőgörgő kb. 588°/s, nyomógörgő kb. 759°/s", () => {
+    const deg = 180 / Math.PI;
+    expect(reelOmega(REEL.ROLLER_R) * deg).toBeCloseTo(587.85, 1);
+    expect(reelOmega(REEL.PINCH_R) * deg).toBeCloseTo(758.52, 1);
+    // a kerület mentén mindegyik ugyanazzal a sebességgel fut (v = ω · r)
+    for (const r of [REEL.R0, REEL.RMAX, REEL.ROLLER_R, REEL.PINCH_R]) {
+      expect((reelOmega(r) * r) / REEL.UNITS_PER_MM).toBeCloseTo(REEL.TAPE_MM_PER_S, 9);
+    }
+  });
+});
+
+describe("nyomógörgő: be- és kiállás", () => {
+  it("50 ms-os időállandóval áll be, és pontosan eléri a célt", () => {
+    expect(PINCH_TAU_S).toBe(0.05);
+    expect(stepPinch(0, 1, 0.05)).toBeCloseTo(1 - Math.exp(-1), 6);
+    let p = 0;
+    for (let i = 0; i < 30; i++) p = stepPinch(p, 1, 1 / 60);
+    expect(p).toBe(1);
+    for (let i = 0; i < 30; i++) p = stepPinch(p, 0, 1 / 60);
+    expect(p).toBe(0);
+  });
+  it("kevesebb mozgásnál azonnal a helyén; dt = 0-nál nem mozdul", () => {
+    expect(stepPinch(0, 1, 1 / 60, true)).toBe(1);
+    expect(stepPinch(0.3, 1, 0)).toBe(0.3);
   });
 });
 
@@ -187,10 +218,25 @@ describe("hangkar: szög ismert pozíciókra", () => {
   });
 
   it("ismert szögek (fok)", () => {
-    // a makett elrendezésében: lemez eleje ~104,8°, közepe ~116,2°, vége ~129,0° (nyugalom: 87°)
-    expect(armAngleForRadius(TT.RSTART)).toBeCloseTo(104.84, 1);
-    expect(armAngleForRadius(TT.RMID)).toBeCloseTo(116.22, 1);
-    expect(armAngleForRadius(TT.REND)).toBeCloseTo(129.01, 1);
+    // G2 elrendezés (760×408): lemez eleje ~124,3°, közepe ~134,7°, vége ~145,0° (nyugalom: 100°)
+    expect(armAngleForRadius(TT.RSTART)).toBeCloseTo(124.29, 1);
+    expect(armAngleForRadius(TT.RMID)).toBeCloseTo(134.7, 1);
+    expect(armAngleForRadius(TT.REND)).toBeCloseTo(145.01, 1);
+    expect(TT.REST).toBe(100);
+  });
+
+  it("a forgáspont 245, a kar 262 egységre: a túlnyúlás 17 egység, a tű minden pozícióban eléri a barázdát", () => {
+    const d = Math.hypot(TT.C[0] - TT.P[0], TT.C[1] - TT.P[1]);
+    expect(d).toBeCloseTo(244.86, 1);
+    expect(TT.L - d).toBeGreaterThan(10);
+    expect(TT.L - d).toBeLessThan(25);
+    // a pozíció nélküli sugár a lemez közepe
+    expect(TT.RMID).toBe((TT.RSTART + TT.REND) / 2);
+  });
+
+  it("nyugalomban a tű a tányéron (175) kívül van", () => {
+    const tip = stylusPoint(TT.REST);
+    expect(dist(tip, TT.C)).toBeGreaterThan(175 + 20);
   });
 
   it("a kar a lemez végéig befelé (növekvő szöggel) halad", () => {

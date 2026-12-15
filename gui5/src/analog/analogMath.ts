@@ -1,8 +1,8 @@
 /**
  * Analóg fül: a tűmozgás, a forgás, a szalagtekercs és a hangkar tiszta számítása (DOM és React nélkül).
  *
- * A számok a V0-makett (`_eszkozok/makett-analog-ful.html`) rajzainak egységeiben vannak, hogy a V1c SVG-rajzai
- * ugyanezeket a függvényeket hívhassák. A „mm” csak a makett méretarányából (egység/mm) adódó becslés.
+ * A számok a rajzok egységeiben vannak (G2 óta a tulajdonos 2026-12-15-i grafikai tervének arányaival), hogy az
+ * SVG-rajzok ugyanezeket a függvényeket hívhassák. A „mm” csak a rajz méretarányából (egység/mm) adódó becslés.
  */
 
 /** Csend / nincs adat: a motor alsó határa a csatornánkénti mezőkre (dBFS). */
@@ -125,23 +125,36 @@ export const SPIN_TAU_S = 0.35;
 export const PLATTER_DEG_PER_S = 200;
 
 /**
- * Orsós magnó (makett-egységek): agy (üres tekercs) R0, teli tekercs RMAX, egység/mm, szalagsebesség mm/s.
- * 19 cm/s; az agy kb. 53 mm, a teli tekercs kb. 124 mm sugarú.
+ * Orsós magnó (G2: a 960×388-as rajz egységeiben): a tekercs magja (üres tekercs) R0, teli tekercs RMAX, egység/mm,
+ * szalagsebesség mm/s. A 10,5"-os orsó pereme 144 egység = 133,35 mm, ebből 1,08 egység/mm. 19 cm/s; a mag kb.
+ * 56 mm, a teli tekercs kb. 122 mm sugarú. A mag a NAB-agy (39) és a perem (144) között van.
  */
-export const REEL = { R0: 96, RMAX: 224, UNITS_PER_MM: 1.8, TAPE_MM_PER_S: 190 } as const;
+export const REEL = {
+  R0: 61,
+  RMAX: 132,
+  UNITS_PER_MM: 1.08,
+  TAPE_MM_PER_S: 190,
+  /** a két terelőgörgő és a nyomógörgő sugara (egység); a szalag ezeket is v / r szögsebességgel forgatja */
+  ROLLER_R: 20,
+  PINCH_R: 15.5,
+} as const;
+
+/** A nyomógörgő be- és kiállásának időállandója (s): gyors, de nem ugrik. */
+export const PINCH_TAU_S = 0.05;
 
 /**
- * Lemezjátszó (makett-egységek): a tányér középpontja C, a kar forgáspontja P, a karhossz L,
- * a tű sugara a lemez elején RSTART, a végén REND, pozíció nélkül RMID, nyugalmi karszög REST (fok).
+ * Lemezjátszó (G2: a 760×408-as rajz egységeiben): a tányér középpontja C, a kar forgáspontja P, a karhossz L
+ * (forgáspont → tű), a tű sugara a lemez elején RSTART, a végén REND, pozíció nélkül RMID, nyugalmi karszög REST
+ * (fok). A lemez sugara 161 egység; a forgáspont 245, a kar 262 egységre van, a túlnyúlás 17 egység (kb. 16 mm).
  */
 export const TT = {
-  C: [372, 392] as const,
-  P: [690, 158] as const,
-  L: 445,
-  RSTART: 283,
-  REND: 118,
-  RMID: 205,
-  REST: 87,
+  C: [296, 204] as const,
+  P: [526, 120] as const,
+  L: 262,
+  RSTART: 156,
+  REND: 68,
+  RMID: 112,
+  REST: 100,
 } as const;
 
 /** A kar beállásának sebessége (1/s). */
@@ -248,7 +261,21 @@ export function reelRadii(progress: number | null): { r1: number; r2: number } {
   };
 }
 
-/** Az orsó szögsebessége (rad/s) a tekercs sugarából: ω = v / r. A `spin` 0…1 a forgás aránya. */
+/**
+ * A nyomógörgő állása (0 = elengedve, 1 = a tengelyhez szorítva) a cél felé. Kevesebb mozgásnál azonnal a helyén:
+ * ez állapot, nem forgás.
+ */
+export function stepPinch(pinch: number, target: number, dt: number, reducedMotion = false): number {
+  if (reducedMotion) return target;
+  if (!(dt > 0)) return pinch;
+  const next = target + (pinch - target) * Math.exp(-dt / PINCH_TAU_S);
+  return Math.abs(next - target) < 0.002 ? target : next;
+}
+
+/**
+ * Egy szalaggal hajtott kerék (orsó, terelőgörgő, nyomógörgő) szögsebessége (rad/s) a sugarából: ω = v / r.
+ * A `spin` 0…1 a forgás aránya.
+ */
 export function reelOmega(radiusUnits: number, spin = 1): number {
   const rMm = radiusUnits / REEL.UNITS_PER_MM;
   return rMm > 0 ? (REEL.TAPE_MM_PER_S * spin) / rMm : 0;

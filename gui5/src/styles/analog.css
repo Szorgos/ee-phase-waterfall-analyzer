@@ -6,45 +6,24 @@
  * A color-mix a gombstílussal azonos módon srgb-ben keveredik (app.css). */
 
 .aq-analog {
-  /* szálcsiszolt fém (Fém stílus) */
-  --an-plate: color-mix(in srgb, var(--metal-alu), var(--accent) 7%);
-  --an-plate-hi: color-mix(in srgb, var(--an-plate), #fff 15%);
-  --an-plate-lo: color-mix(in srgb, var(--an-plate), #000 30%);
-  --an-hair: rgba(255, 255, 255, 0.055);
-  --an-edge-hi: rgba(255, 255, 255, 0.12);
-  --an-chrome-hi: #f3f5f8;
-  --an-chrome-mid: color-mix(in srgb, var(--metal-alu), #fff 48%);
-  --an-chrome-lo: color-mix(in srgb, var(--metal-alu), #000 38%);
+  /* betűk (G1): csak az Analóg nézetben; a többi nézet --font-mono-ja nem változik */
+  --an-font-mono: "IBM Plex Mono", var(--font-mono);
+  --an-font-cond: "Barlow Condensed", "Arial Narrow", var(--font-ui);
+  /* fém (V1c) */
   --an-glint: rgba(255, 255, 255, 0.55);
   --an-glint-dark: rgba(0, 0, 0, 0.25);
   --an-glass: rgba(255, 255, 255, 0.08);
-  --an-shadow: rgba(0, 0, 0, 0.3);
   --an-spoke-edge: rgba(0, 0, 0, 0.35);
 
-  /* sötét eloxált előlap (Fa stílus) */
-  --an-anod: color-mix(in srgb, var(--surface-0), #000 30%);
-  --an-anod-hi: color-mix(in srgb, var(--surface-2), #000 10%);
-
   /* dió */
-  --an-wood-1: color-mix(in srgb, #7a4a28, var(--surface-1) 8%);
-  --an-wood-2: color-mix(in srgb, #4e2c16, var(--surface-1) 8%);
-  --an-wood-3: color-mix(in srgb, #9b6538, var(--surface-1) 8%);
-  --an-grain: rgba(28, 10, 2, 0.3);
-  --an-wood-inset: rgba(0, 0, 0, 0.35);
-  --an-wood-ink: #ece2d0;
   --an-wood-well: #16120e;
 
-  /* szalag, bakelit, gumi */
+  /* szalag, bakelit */
   --an-tape: #3a2416;
   --an-tape-hi: #6a4429;
   --an-vinyl: #0c0c0e;
-  --an-vinyl-hi: #1b1b1e;
-  --an-groove: rgba(255, 255, 255, 0.05);
   --an-band: rgba(0, 0, 0, 0.65);
-  --an-sheen: #fff;
-  --an-rubber: #161616;
   --an-strobe: rgba(0, 0, 0, 0.55);
-  --an-dark-part: #1c1d20;
   --an-stylus: #d5d0c6;
 
   /* kijelző (számláló) */
@@ -65,11 +44,7 @@
   /* a túlvezérlés piros jele a világos (világító vagy papír) skálán: a sötét témák --danger-e ott túl világos */
   --an-scale-red: color-mix(in srgb, var(--danger), #000 42%);
 
-  /* lemezcímke, gravírozás, fény */
-  --an-label: color-mix(in srgb, var(--led-on) 28%, #efe4cc);
-  --an-label-ink: #2b241b;
-  --an-label-sub: rgba(255, 255, 255, 0.28);
-  --an-engrave: color-mix(in srgb, var(--metal-alu), #fff 70%);
+  /* lámpa */
   --an-lamp: var(--led-on);
   --an-lamp-off: var(--led-socket);
 
@@ -79,13 +54,289 @@
 }
 
 :root[data-theme$="-light"] .aq-analog {
-  --an-hair: rgba(0, 0, 0, 0.05);
   --an-face: color-mix(in srgb, var(--surface-1) 86%, var(--led-on) 14%);
   --an-face-edge: color-mix(in srgb, var(--surface-1), #7a6a50 22%);
-  --an-anod: #2a2d33;
-  --an-anod-hi: #3a3e46;
-  --an-engrave: color-mix(in srgb, var(--metal-alu), #000 62%);
   --an-scale-red: color-mix(in srgb, var(--danger), #000 15%);
+}
+
+/* ==========================================================================
+ * G2 – az új anyagok (a tulajdonos 2026-12-15-i grafikai terve alapján).
+ * Rögzített anyagszínek: Titán és Grafit (Fém), Réz és dió (Fa), NAB-ezüst és pezsgőarany orsó, számláló,
+ * borostyán VU-számlap, szalag, bakelit, tányér, kar. A rajz csak var(--…)-t használ, beégetett szín csak itt van.
+ * Szöveg- és jelzéspárok kontrasztját a tests/analog-materials.test.ts méri (mind a 18 témán).
+ * A Fém világos témán Titán, sötéten Grafit (--an-metal-*); a Fa mindkét témán sötét (réz és dió).
+ * Az árnyékok, fények és a csiszolt minta --an-fx-* tokenjei Alacsony grafikán átlátszók; az ilyen díszítő elem
+ * kapja meg az `an-fx` osztályt is, és akkor nem rajzolódik ki.
+ * ========================================================================== */
+.aq-analog {
+  /* Titán (szálcsiszolt, világos) */
+  --an-ti-plate-hi: #e5e2db;
+  --an-ti-plate: #d6d3ca;
+  --an-ti-plate-mid: #c9c6bd;
+  --an-ti-plate-lo: #bab6ac;
+  --an-ti-edge: #969187;
+  --an-ti-ink: #262522;
+  --an-ti-ink-2: #403e38;
+  --an-ti-trough: #b0aca2;
+  --an-ti-screw: #b7b3a9;
+  --an-ti-shield-1: #eceae4;
+  --an-ti-shield-2: #cbc7be;
+  --an-ti-shield-3: #aba79d;
+  --an-ti-shield-edge: #8c887e;
+  --an-ti-frame: #24262b;
+  --an-ti-frame-edge: #8d897f;
+  --an-ti-hair: rgba(255, 255, 255, 0.08);
+  --an-ti-hair-dark: rgba(0, 0, 0, 0.03);
+  --an-ti-seam-hi: rgba(255, 255, 255, 0.45);
+  --an-ti-seam-lo: rgba(0, 0, 0, 0.14);
+
+  /* Grafit (matt, sötét) */
+  --an-gr-plate-hi: #2b2f38;
+  --an-gr-plate: #21242b;
+  --an-gr-plate-mid: #1a1d24;
+  --an-gr-plate-lo: #14171c;
+  --an-gr-edge: #343944;
+  --an-gr-ink: #e6e4de;
+  --an-gr-ink-2: #9da2ad;
+  --an-gr-trough: #0e1014;
+  --an-gr-screw: #353942;
+  --an-gr-shield-1: #3d424c;
+  --an-gr-shield-2: #262a31;
+  --an-gr-shield-3: #181b20;
+  --an-gr-shield-edge: #424752;
+  --an-gr-frame: #0b0d10;
+  --an-gr-frame-edge: #323742;
+  --an-gr-hair: rgba(255, 255, 255, 0.024);
+  --an-gr-hair-dark: rgba(0, 0, 0, 0.13);
+  --an-gr-seam-hi: rgba(255, 255, 255, 0.06);
+  --an-gr-seam-lo: rgba(0, 0, 0, 0.55);
+
+  /* Réz és dió (Fa): sötét előlap, réz gravírozás, diófa oldallap */
+  --an-cu-plate-hi: #332e29;
+  --an-cu-plate: #26221e;
+  --an-cu-plate-mid: #1e1b18;
+  --an-cu-plate-lo: #171412;
+  --an-cu-edge: #42392e;
+  --an-cu-ink: #efe8da;
+  --an-cu-ink-2: #b0a491;
+  --an-cu-accent: #d8b473;
+  --an-cu-trough: #100d0b;
+  --an-cu-screw: #d4b472;
+  --an-cu-shield-1: #463d34;
+  --an-cu-shield-2: #2c2620;
+  --an-cu-shield-3: #1c1814;
+  --an-cu-shield-edge: #4d4337;
+  --an-cu-frame: #0f0c0a;
+  --an-cu-frame-edge: #433a2f;
+  --an-cu-hair: rgba(245, 215, 165, 0.022);
+  --an-cu-hair-dark: rgba(0, 0, 0, 0.15);
+  --an-walnut-1: #593722;
+  --an-walnut-2: #3d2415;
+  --an-walnut-3: #2d190d;
+  --an-walnut-4: #201209;
+  --an-walnut-grain-dark: rgba(16, 8, 4, 0.25);
+  --an-walnut-grain-light: rgba(130, 78, 42, 0.16);
+
+  /* NAB-ezüst orsó (Fém) */
+  --an-nab-flange-1: #eceae4;
+  --an-nab-flange-2: #c6c3ba;
+  --an-nab-flange-3: #9e9b92;
+  --an-nab-rim: #d8d6cf;
+  --an-nab-rim-hi: #ffffff;
+  --an-nab-hub: #2d3036;
+  --an-nab-hub-inner: #d9d7d0;
+  --an-nab-hub-accent: #b8b4aa;
+  --an-nab-ink: #3a3c40;
+
+  /* pezsgőarany orsó (Fa) */
+  --an-champ-flange-1: #e7cf98;
+  --an-champ-flange-2: #be9f62;
+  --an-champ-flange-3: #8b6f3b;
+  --an-champ-rim: #cfb47c;
+  --an-champ-rim-hi: #f7e5bc;
+  --an-champ-hub: #27221d;
+  --an-champ-hub-inner: #dfc388;
+  --an-champ-hub-accent: #9f8248;
+  --an-champ-ink: #362a16;
+
+  /* görgők, csavarok, fejek (króm) */
+  --an-steel-1: #f5f4f0;
+  --an-steel-2: #9d9a92;
+  --an-steel-3: #56544e;
+  --an-steel-core: #23262c;
+  --an-steel-mark: #7d828c;
+  --an-head-1: #6a6d75;
+  --an-head-2: #e5e6ea;
+  --an-head-3: #ffffff;
+  --an-head-4: #898c94;
+  --an-head-5: #4c4f56;
+  --an-head-edge: #22252b;
+  --an-pinch: #17191c;
+  --an-pinch-edge: #2c3037;
+
+  /* mechanikus számláló */
+  --an-counter-bg: #16181c;
+  --an-counter-edge: #343842;
+  --an-counter-digit: #17191d;
+  --an-counter-ink: #f3efe4;
+  --an-counter-label: #b7b3a8;
+  --an-counter-dot: #d99b43;
+
+  /* szalag */
+  --an-tape-1: #140e0b;
+  --an-tape-2: #261913;
+  --an-tape-3: #35241b;
+  --an-tape-4: #1c120d;
+  --an-tape-5: #0f0907;
+  --an-tape-ribbon: #19100c;
+  --an-tape-ribbon-hi: #6b4b39;
+  --an-tape-edge: rgba(166, 118, 86, 0.28);
+  --an-tape-ring: rgba(255, 215, 180, 0.06);
+  /* G6: a szalag a magnó tálcáján és előlapján. Titánon a sötét barna; Grafiton és rézen világosabb barna, hogy az
+   * előlaphoz és a tálcához képest ≥ 3:1 legyen (tests/analog-materials.test.ts) */
+  --an-ti-ribbon: var(--an-tape-ribbon);
+  --an-ti-ribbon-hi: var(--an-tape-ribbon-hi);
+  --an-gr-ribbon: #987255;
+  --an-gr-ribbon-hi: #c8a283;
+  --an-cu-ribbon: #987255;
+  --an-cu-ribbon-hi: #c8a283;
+
+  /* borostyán VU-számlap (Fém és Fa; izzófényes, mindkét témán ugyanaz) */
+  --an-amber-face-1: #fff3d6;
+  --an-amber-face-2: #f4dfb8;
+  --an-amber-edge: #c59d5e;
+  --an-amber-ink: #1e1915;
+  --an-amber-ink-2: #5e4c38;
+  --an-amber-red: #b5281e;
+  --an-amber-needle: #1a1512;
+  --an-amber-needle-tip: #b5281e;
+  --an-amber-pivot: #2b2621;
+  --an-amber-pivot-ink: #e8d3a8;
+  --an-amber-peak-on: #ff3b2b;
+  --an-amber-peak-off: #4a1c15;
+  --an-amber-socket: #0d0e11;
+
+  /* bakelit, címke, tányér, kar */
+  --an-vinyl-outer: #141518;
+  --an-vinyl-mid: #0d0e11;
+  --an-vinyl-inner: #17191d;
+  --an-vinyl-groove: rgba(255, 255, 255, 0.06);
+  --an-vinyl-gap: rgba(255, 255, 255, 0.13);
+  --an-vinyl-edge: #07080a;
+  --an-vinyl-label: #e8d7b2;
+  --an-vinyl-label-ring: #b83227;
+  --an-vinyl-label-accent: #1f1b18;
+  --an-vinyl-label-ink: #1e1915;
+  --an-platter-1: #eceae4;
+  --an-platter-2: #a9a79f;
+  --an-platter-3: #d8d6ce;
+  --an-platter-4: #6c6b66;
+  --an-platter-mat: #1e2025;
+  --an-strobe-dot: #f0ede6;
+  --an-strobe-dot-off: #9c9ea4;
+  --an-strobe-lamp-on: #ff4a2b;
+  --an-strobe-lamp-off: #4a1c15;
+  --an-arm-1: #858890;
+  --an-arm-2: #f4f5f7;
+  --an-arm-3: #ffffff;
+  --an-arm-4: #8b8e96;
+  --an-arm-5: #4c4f56;
+  --an-arm-yoke: #1d2026;
+  --an-cartridge: #c62f25;
+  --an-cu-cartridge: #c89b4b;
+  /* G5 lemezjátszó: kifutóbarázda, kar széle és jelei, fejrész széle, tárcsa, a kar alapjának jelei, lámpafoglalat */
+  --an-vinyl-runout: rgba(255, 255, 255, 0.08);
+  --an-arm-edge: #535966;
+  --an-arm-mark: #d8d6cf;
+  --an-headshell-edge: #6b707c;
+  --an-dial: #23262d;
+  --an-base-mark: rgba(255, 255, 255, 0.2);
+  --an-lamp-socket: #0d0e11;
+  /* a tányér süllyesztett ágya: Titán, Grafit, réz előlapon */
+  --an-ti-well: rgba(0, 0, 0, 0.12);
+  --an-ti-well-edge: rgba(255, 255, 255, 0.42);
+  --an-gr-well: rgba(0, 0, 0, 0.5);
+  --an-gr-well-edge: rgba(255, 255, 255, 0.07);
+  --an-cu-well: rgba(0, 0, 0, 0.45);
+  --an-cu-well-edge: rgba(245, 215, 165, 0.08);
+
+  /* árnyék, fény, üveg (Alacsony grafikán átlátszó) */
+  --an-fx-shadow: rgba(0, 0, 0, 0.44);
+  --an-fx-shadow-soft: rgba(0, 0, 0, 0.18);
+  --an-fx-sheen: rgba(255, 255, 255, 0.65);
+  --an-fx-sheen-dark: rgba(0, 0, 0, 0.26);
+  --an-fx-glass: rgba(255, 255, 255, 0.1);
+
+  /* Fém = Grafit (sötét témán; a világos témákon lent Titán) */
+  --an-metal-plate-hi: var(--an-gr-plate-hi);
+  --an-metal-plate: var(--an-gr-plate);
+  --an-metal-plate-mid: var(--an-gr-plate-mid);
+  --an-metal-plate-lo: var(--an-gr-plate-lo);
+  --an-metal-edge: var(--an-gr-edge);
+  --an-metal-ink: var(--an-gr-ink);
+  --an-metal-ink-2: var(--an-gr-ink-2);
+  --an-metal-trough: var(--an-gr-trough);
+  --an-metal-screw: var(--an-gr-screw);
+  --an-metal-shield-1: var(--an-gr-shield-1);
+  --an-metal-shield-2: var(--an-gr-shield-2);
+  --an-metal-shield-3: var(--an-gr-shield-3);
+  --an-metal-shield-edge: var(--an-gr-shield-edge);
+  --an-metal-frame: var(--an-gr-frame);
+  --an-metal-frame-edge: var(--an-gr-frame-edge);
+  --an-metal-hair: var(--an-gr-hair);
+  --an-metal-hair-dark: var(--an-gr-hair-dark);
+  --an-metal-seam-hi: var(--an-gr-seam-hi);
+  --an-metal-seam-lo: var(--an-gr-seam-lo);
+  --an-metal-well: var(--an-gr-well);
+  --an-metal-well-edge: var(--an-gr-well-edge);
+  --an-metal-ribbon: var(--an-gr-ribbon);
+  --an-metal-ribbon-hi: var(--an-gr-ribbon-hi);
+}
+
+/* Fém = Titán a világos témákon */
+:root[data-theme$="-light"] .aq-analog {
+  --an-metal-plate-hi: var(--an-ti-plate-hi);
+  --an-metal-plate: var(--an-ti-plate);
+  --an-metal-plate-mid: var(--an-ti-plate-mid);
+  --an-metal-plate-lo: var(--an-ti-plate-lo);
+  --an-metal-edge: var(--an-ti-edge);
+  --an-metal-ink: var(--an-ti-ink);
+  --an-metal-ink-2: var(--an-ti-ink-2);
+  --an-metal-trough: var(--an-ti-trough);
+  --an-metal-screw: var(--an-ti-screw);
+  --an-metal-shield-1: var(--an-ti-shield-1);
+  --an-metal-shield-2: var(--an-ti-shield-2);
+  --an-metal-shield-3: var(--an-ti-shield-3);
+  --an-metal-shield-edge: var(--an-ti-shield-edge);
+  --an-metal-frame: var(--an-ti-frame);
+  --an-metal-frame-edge: var(--an-ti-frame-edge);
+  --an-metal-hair: var(--an-ti-hair);
+  --an-metal-hair-dark: var(--an-ti-hair-dark);
+  --an-metal-seam-hi: var(--an-ti-seam-hi);
+  --an-metal-seam-lo: var(--an-ti-seam-lo);
+  --an-metal-well: var(--an-ti-well);
+  --an-metal-well-edge: var(--an-ti-well-edge);
+  --an-metal-ribbon: var(--an-ti-ribbon);
+  --an-metal-ribbon-hi: var(--an-ti-ribbon-hi);
+}
+
+/* R22 Alacsony grafika: nincs árnyék, fény, üveg és csiszolt minta; a színek és a kontraszt nem változnak */
+:root[data-gfx="low"] .aq-analog {
+  --an-fx-shadow: transparent;
+  --an-fx-shadow-soft: transparent;
+  --an-fx-sheen: transparent;
+  --an-fx-sheen-dark: transparent;
+  --an-fx-glass: transparent;
+  --an-metal-hair: transparent;
+  --an-metal-hair-dark: transparent;
+  --an-cu-hair: transparent;
+  --an-cu-hair-dark: transparent;
+  --an-walnut-grain-dark: transparent;
+  --an-walnut-grain-light: transparent;
+}
+
+:root[data-gfx="low"] .aq-analog .an-fx {
+  display: none;
 }
 
 /* ==========================================================================
@@ -707,6 +958,32 @@
 .led-clip-txt.is-on {
   fill: var(--led-clip-ink);
   font-weight: 700;
+}
+
+/* G3 VU-mérőpár (Fém / Fa / Vonalas): mérőnként külön SVG egy konténerrácsban. Álló vagy keskeny helyen a két mérő
+ * egymás alatt van, széles helyen egymás mellett. A határ a mérő arányából jön (528 × 312 egység keretestül): a két
+ * elrendezés 1056 : 624 ≈ 1,69-es konténerarány fölött ad nagyobb mérőt egymás mellett, ezért 5/3-nál vált. */
+.aq-vu-host {
+  container-type: size;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.aq-vu-grid {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@container (min-aspect-ratio: 5 / 3) {
+  .aq-vu-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+    gap: 16px;
+  }
 }
 
 /* R22 Alacsony grafika: üvegtükröződés és tűárnyék elrejtése */

@@ -29,11 +29,11 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import type { PartMap } from "./analog/common";
-import { f1, REEL_LAYOUT, reelTapePath, vuPivot } from "./analog/geometry";
+import { f1, pinchCenter, REEL_LAYOUT, reelTapePath, vuPivot } from "./analog/geometry";
 import { LedBarDrawing, ledSegX } from "./analog/LedBarDrawing";
 import { ReelDrawing } from "./analog/ReelDrawing";
 import { TurntableDrawing, type TurntableLabel } from "./analog/TurntableDrawing";
-import { VuDrawing } from "./analog/VuDrawing";
+import { VuDrawing, vuLampColors } from "./analog/VuDrawing";
 
 /**
  * Analóg fül: orsós magnó, lemezjátszó és két VU-mérő, három stílusban (Fém, Fa, Vonalas).
@@ -174,7 +174,6 @@ function setFill(el: SVGElement | null | undefined, value: string): void {
 const r1 = (v: number) => v.toFixed(1);
 const LAMP_ON = "var(--an-lamp)";
 const LAMP_OFF = "var(--an-lamp-off)";
-const PEAK_ON = "var(--danger)";
 const CARD_LAMP_ON = "var(--vu-lamp-on)";
 const CARD_LAMP_OFF = "var(--vu-lamp-off)";
 const LED_CLIP_ON = "var(--led-clip-bg)";
@@ -202,7 +201,7 @@ function applyFrame(
 ): void {
   if (machine === "vu") {
     [m.needleL, m.needleR].forEach((n, i) => {
-      const [px, py] = vuPivot(i as 0 | 1);
+      const [px, py] = vuPivot(i as 0 | 1, look);
       setAttr(parts[`needle${i}`], "transform", `rotate(${r1(needleAngleDeg(n.x))} ${px} ${py})`);
     });
     if (look === "card") {
@@ -211,8 +210,10 @@ function applyFrame(
       parts.peaklabel0?.classList.toggle("is-on", s.levels.peakLampL);
       parts.peaklabel1?.classList.toggle("is-on", s.levels.peakLampR);
     } else {
-      setFill(parts.lamp0, s.levels.peakLampL ? PEAK_ON : LAMP_OFF);
-      setFill(parts.lamp1, s.levels.peakLampR ? PEAK_ON : LAMP_OFF);
+      // G3: a Fém és a Fa borostyán műszerén a saját lámpaszín, a Vonalason a témáé
+      const lamp = vuLampColors(look);
+      setFill(parts.lamp0, s.levels.peakLampL ? lamp.on : lamp.off);
+      setFill(parts.lamp1, s.levels.peakLampR ? lamp.on : lamp.off);
     }
     return;
   }
@@ -290,7 +291,17 @@ function applyFrame(
       setAttr(parts[`rot${i}`], "transform", tr);
       setAttr(parts[`hub${i}`], "transform", tr);
     });
-    setAttr(parts.tape, "d", reelTapePath(f1(m.reelRadius[0]), f1(m.reelRadius[1])));
+    const tapeD = reelTapePath(f1(m.reelRadius[0]), f1(m.reelRadius[1]));
+    setAttr(parts.tape, "d", tapeD);
+    setAttr(parts.tapehi, "d", tapeD);
+    // G4: a terelőgörgők és a nyomógörgő ugyanabból a szalagsebességből forognak (stepMotion), a nyomógörgő
+    // lejátszáskor a tengelyhez szorul, szünetben és álló gépnél elválik
+    REEL_LAYOUT.ROLLER.forEach(([x, y], i) => {
+      setAttr(parts[`roller${i}`], "transform", `rotate(${r1(m.rollerDeg)} ${x} ${y})`);
+    });
+    const [pcx, pcy] = pinchCenter(m.pinch);
+    setAttr(parts.pinch, "transform", `translate(${pcx} ${pcy})`);
+    setAttr(parts.pinchrot, "transform", `rotate(${r1(m.pinchDeg)})`);
     setFill(parts.speedlamp, running ? LAMP_ON : LAMP_OFF);
     return;
   }

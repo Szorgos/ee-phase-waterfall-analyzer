@@ -9,10 +9,12 @@ import {
   needleResting,
   NEEDLE_REST,
   PLATTER_DEG_PER_S,
+  REEL,
   reelOmega,
   reelRadii,
   stepArm,
   stepNeedle,
+  stepPinch,
   stepSpin,
   TT,
   vuFraction,
@@ -37,6 +39,15 @@ export interface AnalogMotionState {
   /** orsószögek (fok; az óramutatóval ellentétes irány negatív) */
   reelDeg: [number, number];
   reelRadius: [number, number];
+  /**
+   * a két terelőgörgő szöge (fok; a szalag alattuk balról jobbra fut, ezért az óramutatóval ellentétesen, negatív
+   * irányba forognak, mint az orsók)
+   */
+  rollerDeg: number;
+  /** a nyomógörgő szöge (fok; a szalag a tetején fut, ezért az óramutató szerint, pozitív irányba forog) */
+  pinchDeg: number;
+  /** a nyomógörgő állása: 0 = elengedve, 1 = a tengelyhez szorítva (lejátszás közben) */
+  pinch: number;
   /** karszög (fok) */
   armDeg: number;
 }
@@ -50,6 +61,9 @@ export function initialMotion(): AnalogMotionState {
     platterDeg: 0,
     reelDeg: [0, 0],
     reelRadius: [r1, r2],
+    rollerDeg: 0,
+    pinchDeg: 0,
+    pinch: 0,
     armDeg: TT.REST,
   };
 }
@@ -83,20 +97,26 @@ export function stepMotion(prev: AnalogMotionState, input: AnalogFrameInput, dtR
     wrapDeg(prev.reelDeg[0] - reelOmega(r1, spin) * dt * toDeg),
     wrapDeg(prev.reelDeg[1] - reelOmega(r2, spin) * dt * toDeg),
   ];
+  // Görgők: ugyanaz a szalagsebesség, a saját sugarukkal (ω = v / r); kevesebb mozgásnál a spin 0, nem forognak.
+  const rollerDeg = wrapDeg(prev.rollerDeg - reelOmega(REEL.ROLLER_R, spin) * dt * toDeg);
+  const pinchDeg = wrapDeg(prev.pinchDeg + reelOmega(REEL.PINCH_R, spin) * dt * toDeg);
+  // Nyomógörgő: lejátszás közben a tengelyhez szorul, szünetben és álló gépnél elenged.
+  const pinch = stepPinch(prev.pinch, media.state === "playing" ? 1 : 0, dt, reducedMotion);
   const platterDeg = wrapDeg(prev.platterDeg + PLATTER_DEG_PER_S * spin * dt);
   const armDeg = stepArm(prev.armDeg, armTargetAngle(media.state, media.progress), dt, reducedMotion);
 
-  return { needleL, needleR, spin, platterDeg, reelDeg, reelRadius: [r1, r2], armDeg };
+  return { needleL, needleR, spin, platterDeg, reelDeg, reelRadius: [r1, r2], rollerDeg, pinchDeg, pinch, armDeg };
 }
 
 /**
- * Kell-e még képkocka: szól valami, a forgás még lassul, a kar még áll be, vagy a tű még nem nyugodott meg.
- * Ha nem kell, a rajz egyetlen statikus kép marad (nincs requestAnimationFrame).
+ * Kell-e még képkocka: szól valami, a forgás még lassul, a nyomógörgő vagy a kar még áll be, vagy a tű még nem
+ * nyugodott meg. Ha nem kell, a rajz egyetlen statikus kép marad (nincs requestAnimationFrame).
  */
 export function motionNeedsFrames(state: AnalogMotionState, input: AnalogFrameInput): boolean {
   if (input.media.state === "playing") return true;
   if (input.levels.fresh) return true;
   if (state.spin > 0) return true;
+  if (state.pinch > 0) return true;
   const armTarget = armTargetAngle(input.media.state, input.media.progress);
   if (Math.abs(state.armDeg - armTarget) > 0.01) return true;
   return !needleResting(state.needleL) || !needleResting(state.needleR);
