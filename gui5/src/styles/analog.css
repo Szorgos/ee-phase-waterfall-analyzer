@@ -6,6 +6,9 @@
  * A color-mix a gombstílussal azonos módon srgb-ben keveredik (app.css). */
 
 .aq-analog {
+  /* betűk (G1): csak az Analóg nézetben; a többi nézet --font-mono-ja nem változik */
+  --an-font-mono: "IBM Plex Mono", var(--font-mono);
+  --an-font-cond: "Barlow Condensed", "Arial Narrow", var(--font-ui);
   /* szálcsiszolt fém (Fém stílus) */
   --an-plate: color-mix(in srgb, var(--metal-alu), var(--accent) 7%);
   --an-plate-hi: color-mix(in srgb, var(--an-plate), #fff 15%);

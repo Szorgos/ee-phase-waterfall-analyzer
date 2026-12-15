@@ -36,7 +36,8 @@ formában a `gui_integrated_system.html`-be ágyazva, mert a felület hálózat 
 | Betűtípus | Forrás | Verzió | Licenc |
 |---|---|---|---|
 | Inter (változó súly) | https://github.com/rsms/inter, a `@fontsource-variable/inter` 5.1.0 csomagból | 4.001 | OFL-1.1 (`fonts/Inter-OFL.txt`) |
-| IBM Plex Mono (400, 500) | https://github.com/IBM/plex, a `@fontsource/ibm-plex-mono` 5.1.0 csomagból | 2.3 | OFL-1.1 (`fonts/IBMPlexMono-OFL.txt`) |
+| IBM Plex Mono (400, 500) | https://github.com/IBM/plex, a `@fontsource/ibm-plex-mono` 5.1.0 csomagból; a 4.x és az 5.x (`gui5`, Analóg nézet) felület is használja, ugyanazzal a részkészlettel | 2.3 | OFL-1.1 (`fonts/IBMPlexMono-OFL.txt`) |
+| Barlow Condensed (700) | https://github.com/jpt/barlow, a `@fontsource/barlow-condensed` 5.3.1 csomagból; a `gui5` Analóg nézete használja; a felület karakterkészletére szűkítve (`subset-font` 2.10.0, ASCII, magyar ékezetes betűk, gyakori írásjelek, Ő/Ű) | a csomag 5.3.1 | OFL-1.1 (`fonts/BarlowCondensed-OFL.txt`) |
 
 Az 5.0-s felület borító-felskálázója (`gui5/src/utils/coverUpscale.ts`) az AMD FidelityFX Super Resolution 1
 EASU és RCAS algoritmusát követi WebGL-ben, saját átírásban (eredeti: https://github.com/GPUOpen-Effects/FidelityFX-FSR,
