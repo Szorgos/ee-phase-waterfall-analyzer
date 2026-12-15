@@ -121,7 +121,7 @@ describe.skipIf(JAVASLAT)("Tesztkör 1: a javított hibák (F19, F4, F6) a Hang 
     }
   });
 
-  it("F4: az IR törlése a megerősítő ablak ígérete szerint a Convolvert is kikapcsolja (clear_ir, majd set_module_convolver 0)", () => {
+  it("F4: az IR törlése a megerősítő ablak ígérete szerint a Convolvert is kikapcsolja (set_module_convolver 0, majd clear_ir)", () => {
     mount(TERULETEK.find((x) => x.nev === "Konvolver – IR törlése")!);
     try {
       const popup = document.querySelector(MEGEROSITO);
@@ -136,7 +136,8 @@ describe.skipIf(JAVASLAT)("Tesztkör 1: a javított hibák (F19, F4, F6) a Hang 
       expect(types).toContain("clear_ir");
       const off = sent.find((m) => m.type === "set_module_convolver");
       expect(off?.val).toBe(0);
-      expect(types.indexOf("clear_ir")).toBeLessThan(types.indexOf("set_module_convolver"));
+      // A kikapcsolás megelőzi a clear_ir-t: a motor clear_ir utáni állapotszórása már a kikapcsolt modult mutatja
+      expect(types.indexOf("set_module_convolver")).toBeLessThan(types.indexOf("clear_ir"));
       expect(useDspStore.getState().modules.convolver).toBe(false);
       expect(useDspStore.getState().ir).toBeNull();
     } finally {
@@ -144,12 +145,13 @@ describe.skipIf(JAVASLAT)("Tesztkör 1: a javított hibák (F19, F4, F6) a Hang 
     }
   });
 
-  it("F4: kikapcsolt Convolvernél az IR törlése nem küld fölösleges modulüzenetet", () => {
+  it("F4: az IR törlése akkor is kikapcsolja a Convolvert a motorban, ha a felület kapcsolója „KI”-t mutat", () => {
     baseline();
     useDspStore.setState((s) => ({ modules: { ...s.modules, convolver: false } }));
     sent.splice(0);
     act(() => useDspStore.getState().clearIr());
-    expect(sent.map((m) => m.type)).toEqual(["clear_ir"]);
+    expect(sent.map((m) => m.type)).toEqual(["set_module_convolver", "clear_ir"]);
+    expect(sent[0]?.val).toBe(0);
   });
 
   it("F6: a Kimenetek kapcsoló első megnyomása a több kimenet állapota nélkül sem vész el", () => {

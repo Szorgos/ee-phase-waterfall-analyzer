@@ -456,10 +456,12 @@ describe("3c WS-egyezés és biztonság (valódi import_parser.js + régi HTML s
     expect(commonPreamp).toBe(0.0);
     expect(splitPreamp).toBeLessThan(-6.0);
 
-    // apply_measurement (split=true) + negatív preampnál limiter BE!
+    // apply_measurement (split=true) + negatív preampnál limiter BE! A limiter megelőzi az alkalmazást, mert a
+    // motor az apply_measurement után teljes állapotot küld, és annak már a bekapcsolt limitert kell mutatnia.
     sentMessages.length = 0;
     useToolsStore.getState().applyRoomCorrection(splitPreamp);
-    expect(sentMessages[0]).toEqual({
+    expect(sentMessages[0]).toEqual({ type: "set_module_limiter", val: 1 });
+    expect(sentMessages[1]).toEqual({
       type: "apply_measurement",
       channel: "both",
       delay_ms: 0,
@@ -469,7 +471,6 @@ describe("3c WS-egyezés és biztonság (valódi import_parser.js + régi HTML s
       bands: SAMPLE_MEASUREMENT.bands_left,
       bands_r: SAMPLE_MEASUREMENT.bands_right,
     });
-    expect(sentMessages).toContainEqual({ type: "set_module_limiter", val: 1 });
 
     // Mentés profilként (kind: "room")
     sentMessages.length = 0;

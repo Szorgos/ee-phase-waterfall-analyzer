@@ -9,6 +9,8 @@ import {
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { useSystemStore } from "@/store/systemStore";
+import { formatKhzLabel } from "@/utils/loadAdvisor";
 import { QualityNote } from "../SoundQualityCard";
 
 const LIM_MODES = [
@@ -28,6 +30,14 @@ const LIM_OVS = [
   "True Peak/16 bit", "True Peak/24 bit",
 ].map((label, value) => ({ value, label }));
 
+/** A True Peak módok helye a LIM_OVS listában (a motorban OVS_TRUE_PEAK_16BIT / OVS_TRUE_PEAK_24BIT). */
+const LIM_OVS_TRUE_PEAK_FIRST = 21;
+/**
+ * True Peak módban a motor ettől a mintavételtől nem túlmintavételez: `src/ee_dsp_lsp.cpp`, a `true_peak_modes`
+ * tábla utolsó sora (`{ 176400, { OM_NONE, OM_NONE } }`), amelyet a `get_oversampling_mode` a lánc rátája szerint választ.
+ */
+const TRUE_PEAK_NO_OVERSAMPLING_HZ = 176400;
+
 const LIM_DITHER = [
   "None", "7bit", "8bit", "11bit", "12bit", "15bit", "16bit", "23bit", "24bit",
 ].map((label, value) => ({ value, label }));
@@ -41,8 +51,12 @@ export function LimiterPanel() {
   const lim = useDspStore((s) => s.limiter);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
   const setLimiter = useDspStore((s) => s.setLimiter);
+  // A lánc futó rátája (a motor status.sr mezője)
+  const chainRate = useSystemStore((s) => s.lastStatus?.sr ?? 0);
 
-  const t = (key: string) => translate(lang, key);
+  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const truePeakOff =
+    lim.oversampling >= LIM_OVS_TRUE_PEAK_FIRST && chainRate >= TRUE_PEAK_NO_OVERSAMPLING_HZ;
 
   return (
     <section className="flex flex-col gap-3" data-testid="panel-limiter">
@@ -62,6 +76,19 @@ export function LimiterPanel() {
           {LIM_OVS[lim.oversampling]?.label ?? "True Peak/24 bit"}
         </span>
       </div>
+
+      {truePeakOff && (
+        <p
+          className="m-0 text-[11px] leading-relaxed text-accent-text"
+          role="status"
+          data-testid="lim-true-peak-off"
+        >
+          {t("lim.truePeakOff", {
+            rate: formatKhzLabel(chainRate),
+            limit: formatKhzLabel(TRUE_PEAK_NO_OVERSAMPLING_HZ),
+          })}
+        </p>
+      )}
 
       <p className="m-0 text-[11px] leading-relaxed text-ink-muted">
         {stripInlineHtml(t("lim.desc"))}

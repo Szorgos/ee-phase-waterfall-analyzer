@@ -4,6 +4,7 @@ import { ModulePanelHeader } from "@/components/ParamControls";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { multioutBoost } from "@/utils/multioutBoost";
 import type { MultiOutOutput, MultiOutStatus } from "@/ws/protocol";
 
 const DEFAULT_MULTIOUT: MultiOutStatus = {
@@ -70,6 +71,8 @@ export function OutputsPanel() {
   const sinks = mo.sinks && mo.sinks.length > 0 ? mo.sinks : outputSinks;
   const count = Math.max(2, Math.min(4, mo.outputs.length || 2));
   const bandCount = mo.crossovers.length + 1;
+  // A kimenetek erősítése és az út EQ a limiter után hat: az itt beállított emelést a limiter nem fogja meg
+  const boost = multioutBoost(mo);
 
   const commit = (patch: Partial<MultiOutStatus>) => {
     updateMultiout({ ...mo, ...patch });
@@ -192,6 +195,18 @@ export function OutputsPanel() {
           </>
         )}
       </div>
+
+      {/* Emelés a limiter után: a kimenet túlvezérelhet (a hangút nem változik, a felirat a tényt mondja ki) */}
+      {(boost.gain || boost.wayEq) && (
+        <div
+          role="status"
+          className="flex flex-col gap-1 px-2.5 py-1.5 rounded-[var(--r-ctl)] border border-warn/50 bg-warn/10 text-[11px] leading-relaxed text-warn-text"
+          data-testid="mo-boost-warn"
+        >
+          {boost.gain && <span data-testid="mo-boost-warn-gain">{t("mo.boostWarnGain")}</span>}
+          {boost.wayEq && <span data-testid="mo-boost-warn-eq">{t("mo.boostWarnEq")}</span>}
+        </div>
+      )}
 
       {/* Kimenetkártyák */}
       <div className="flex flex-col gap-2">

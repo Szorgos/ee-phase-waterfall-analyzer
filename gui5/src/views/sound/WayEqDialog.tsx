@@ -6,6 +6,7 @@ import { formatFreqTick, makeFreqAxis } from "@/dsp/freqAxis";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { multioutBoost } from "@/utils/multioutBoost";
 import type { WayEqBand } from "@/ws/protocol";
 
 const DB_MIN = -36;
@@ -204,6 +205,19 @@ export function WayEqDialog() {
 
   const anyInvalid = draftBands.some((b) => !isBandValid(b));
 
+  // Ennek az útnak az EQ-emelése a limiter után hat. A szerkesztett (még úton lévő) sávokkal számolunk, hogy a
+  // felirat a beírás pillanatában megjelenjen; érvénytelen sávnál a motorban lévő állapot számít.
+  const eqBoost =
+    outputIndex !== null &&
+    mo != null &&
+    multioutBoost({
+      ...mo,
+      outputs: mo.outputs.map((o, i) => {
+        if (i !== outputIndex) return { ...o, way: undefined };
+        return anyInvalid ? o : { ...o, way: { on: draftOn, bands: draftBands } };
+      }),
+    }).wayEq;
+
   const pushChanges = (nextOn: boolean, nextBands: WayEqBand[]) => {
     setDraftOn(nextOn);
     setDraftBands(nextBands);
@@ -397,6 +411,17 @@ export function WayEqDialog() {
                     })}
                   </tbody>
                 </table>
+              </div>
+            )}
+
+            {/* Emelés a limiter után: a kimenet túlvezérelhet */}
+            {eqBoost && (
+              <div
+                role="status"
+                className="text-[11px] leading-relaxed text-warn-text rounded-[var(--r-ctl)] border border-warn/50 bg-warn/10 px-2.5 py-1.5"
+                data-testid="wayeq-boost-warn"
+              >
+                {t("mo.boostWarnEq")}
               </div>
             )}
 

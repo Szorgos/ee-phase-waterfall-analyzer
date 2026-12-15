@@ -280,7 +280,7 @@ export function ImportAutoEqDialog() {
     const res = await applyImportedConfig(parsed, {
       resetOtherModules: true,
       kind: "import",
-      presetName: manualFileName || "Imported EQ",
+      presetName: manualFileName || t("imp.defaultName"),
       fileCache: fileCacheRef.current,
     });
     if (!res.ok) {

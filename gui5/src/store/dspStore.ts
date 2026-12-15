@@ -1411,6 +1411,8 @@ export const useDspStore = create<DspState>((set, get) => ({
       return;
     }
 
+    const magicCompareWas = mod === "magic" && !enabled && get().magic.compare;
+
     set((s) => {
       const nextModules = { ...s.modules, [mod]: enabled };
       const nextAb = { ...s.ab };
@@ -1439,6 +1441,11 @@ export const useDspStore = create<DspState>((set, get) => ({
       type: `set_module_${mod}`,
       val: enabled ? 1 : 0,
     });
+
+    // A motor a Magic kikapcsolásakor nem törli az A/B állását (a többi modulét igen: `ws_bridge.hpp`, a
+    // `set_module_*` ág „kikapcsolt modulnál az A/B is kikapcsol” sorai). A felület ezért maga küldi ki a meglévő
+    // set_magic üzenettel, a kikapcsolás UTÁN, hogy közben ne szólaljon meg a feldolgozott jel.
+    if (magicCompareWas) get().setMagic({ compare: false });
   },
 
   setModuleCompare: (mod, compare) => {
@@ -1748,6 +1755,10 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   uploadIr: (ir, saveAsProfile = false) => {
+    // A konvolver bekapcsolása megelőzi az IR-t (mint a profilválasztásnál): a motor az IR után a küldőnek is
+    // szétszórja az állapotot (`ws_bridge.hpp`: broadcast(buildStateMessage("ir"))), és ha a bekapcsolás csak utána
+    // érne oda, az a kép még kikapcsolt konvolvert mutatna, a felület kapcsolója pedig „KI” maradna.
+    get().setModuleEnabled("convolver", true);
     const id = computeIrContentId(ir.sr, ir.channels);
     if (saveAsProfile) {
       const aeis = buildAeisFrame(id, ir);
@@ -1777,9 +1788,6 @@ export const useDspStore = create<DspState>((set, get) => ({
       const aeir = buildAeirFrame(ir);
       sendEngineBinary(aeir);
     }
-    if (!get().modules.convolver) {
-      get().setModuleEnabled("convolver", true);
-    }
   },
 
   registerIrProfile: (ir) => {
@@ -1806,10 +1814,13 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   clearIr: () => {
     set({ ir: null, irMissingId: null });
-    sendEngineMessage({ type: "clear_ir" });
     // A megerősítő ablak ígérete: „A Convolver kikapcsol.” A motor clear_ir-je csak az IR-t üríti, ezért a
     // kikapcsolást a felület küldi, a modulkapcsolóval azonos (meglévő) set_module_convolver üzenettel.
-    if (get().modules.convolver) get().setModuleEnabled("convolver", false);
+    // Mindig megy, a felület saját kapcsolóállásától függetlenül, és a clear_ir ELŐTT: a clear_ir-re a motor a
+    // küldőnek is állapotot szór (`ws_bridge.hpp`: broadcast(buildStateMessage("ir"))), annak már a kikapcsolt
+    // konvolvert kell mutatnia.
+    get().setModuleEnabled("convolver", false);
+    sendEngineMessage({ type: "clear_ir" });
   },
 
   setLimiter: (patch) => {

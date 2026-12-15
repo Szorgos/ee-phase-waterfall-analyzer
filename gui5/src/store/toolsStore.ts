@@ -71,6 +71,14 @@ export interface RoomPreApplySnapshot {
   eqSplit: boolean;
   preamp: number;
   eqOn: boolean;
+  /** A limiter az alkalmazás előtt, és hogy az alkalmazás kapcsolta-e be (csak akkor állítjuk vissza). */
+  limiterOn: boolean;
+  limiterAutoOn: boolean;
+  /** Az `apply_measurement` a késleltetést és a polaritást is átírja (`ws_bridge.hpp`, handleApplyMeasurement). */
+  delayL: number;
+  delayR: number;
+  invertL: boolean;
+  invertR: boolean;
 }
 
 export interface RoomCorrectionState {
@@ -1238,14 +1246,29 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     if (!res) return;
     const dsp = useDspStore.getState();
 
+    // Negatív preamp esetén automatikus limiter védelem (gui_integrated_system.html L21124–21126)
+    const limiterAutoOn = preampDb < 0 && !dsp.modules.limiter;
+
     // Visszavonáshoz elmentjük az alkalmazás előtti állapotot (csak első alkalmazáskor)
-    const snapshot: RoomPreApplySnapshot = r.preApplySnapshot ?? {
+    const before: RoomPreApplySnapshot = r.preApplySnapshot ?? {
       bands: dsp.bands.map((b) => ({ ...b })),
       bandsR: dsp.bandsR.map((b) => ({ ...b })),
       eqSplit: dsp.eqSplit,
       preamp: dsp.preamp,
       eqOn: dsp.modules.eq,
+      limiterOn: dsp.modules.limiter,
+      limiterAutoOn: false,
+      delayL: dsp.outstage.delayL,
+      delayR: dsp.outstage.delayR,
+      invertL: dsp.outstage.invertL,
+      invertR: dsp.outstage.invertR,
     };
+    const snapshot: RoomPreApplySnapshot = { ...before, limiterAutoOn: before.limiterAutoOn || limiterAutoOn };
+
+    // A limiter az apply_measurement ELŐTT kapcsol be: a motor az alkalmazás után teljes állapotot küld vissza
+    // (`ws_bridge.hpp`, handleApplyMeasurement vége), és annak már a bekapcsolt limitert kell mutatnia, különben a
+    // felület kapcsolója „KI”-re állna vissza, miközben a motorban a limiter megy.
+    if (limiterAutoOn) dsp.setModuleEnabled("limiter", true);
 
     const ch = res.channel || r.channel;
     const useSplit =
@@ -1286,11 +1309,6 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       });
     }
 
-    // Negatív preamp esetén automatikus limiter védelem (gui_integrated_system.html L21124–21126)
-    if (preampDb < 0 && !dsp.modules.limiter) {
-      dsp.setModuleEnabled("limiter", true);
-    }
-
     set((prev) => ({
       room: {
         ...prev.room,
@@ -1320,7 +1338,21 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       ...(snap.eqSplit ? { bandsR: snap.bandsR } : {}),
     });
     sendEngineMessage({ type: "set_preamp", val: snap.preamp });
-    useDspStore.getState().setModuleEnabled("eq", snap.eqOn);
+    const dsp = useDspStore.getState();
+    // Az A/B „Eredeti” állása a motorban is megszűnik (bekapcsolva maradó EQ-nál a motor magától nem törli)
+    if (get().room.abOriginal) dsp.setModuleCompare("eq", false);
+    dsp.setModuleEnabled("eq", snap.eqOn);
+    // A limitert csak akkor állítjuk vissza, ha az alkalmazás kapcsolta be; akkor viszont a felület saját
+    // kapcsolóállásától függetlenül (a motor a változatlan értéket nem alkalmazza újra)
+    if (snap.limiterAutoOn) dsp.setModuleEnabled("limiter", snap.limiterOn);
+    // Késleltetés és polaritás: az alkalmazás a mérés értékeit írta be. Mindig megy (a motor a változatlan
+    // értéket nem alkalmazza újra), így akkor is helyreáll, ha az alkalmazás utáni állapot még nem ért ide.
+    dsp.setOutstage({
+      delayL: snap.delayL,
+      delayR: snap.delayR,
+      invertL: snap.invertL,
+      invertR: snap.invertR,
+    });
     set((prev) => ({
       room: {
         ...prev.room,

@@ -111,9 +111,10 @@ describe("J1: hang nézet", () => {
     expect(useDspStore.getState().modules.convolver).toBe(false);
   });
 
-  it("F4: kikapcsolt Convolvernél csak clear_ir megy", () => {
+  it("F4: a kikapcsolás a felület kapcsolóállásától függetlenül, a clear_ir előtt megy ki", () => {
     useDspStore.getState().clearIr();
-    expect(sentTypes()).toEqual(["clear_ir"]);
+    expect(sentTypes()).toEqual(["set_module_convolver", "clear_ir"]);
+    expect(sendSpy).toHaveBeenCalledWith({ type: "set_module_convolver", val: 0 });
   });
 
   it("F19: a 2. kimenet kapcsolójának felirata az állapotot mondja (BE / KI)", () => {
