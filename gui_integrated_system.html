@@ -14844,6 +14844,44 @@ function errRepOnSaved(m) {
     errRepSetFeedback("err", t("er.saveFailed"));
   }
 }
+/**
+ * Átalakítja-e valami a jelet a DSP-láncon KÍVÜL: "dsd" (DSD → PCM), "upsample" (felmintavételezés),
+ * "resample" (rátaváltás), vagy "" (nincs átalakítás).
+ * A motor path.transparent mezője csak azt mondja, hogy a lánc nem nyúl a jelhez; ezeket nem veszi figyelembe.
+ * st: a motor "status" üzenete; fmt: a most szóló szám forrásformátuma (media.fmt: { bits, rate, dsd }) vagy null.
+ * DoP / natív DSD mellett a DSD-adat változatlanul megy ki. Hiányzó mező (régebbi motor) nem jelent átalakítást.
+ * Ugyanez a szabály, mint az 5.0-s felületen (gui5/src/utils/signalPathBadge.ts: detectSignalConversion).
+ */
+function sigConversion(st, fmt) {
+  const pos = v => (typeof v === "number" && isFinite(v) && v > 0 ? v : 0);
+  const p = (st && st.path) || {};
+  if (p.dop === true || (p.dop && p.dop.active === true)) return "";
+  if (fmt && pos(fmt.dsd) > 0) return "dsd";
+  const u = (st && st.upsample) || {};
+  if (u.active === true) return "upsample";
+  const playerRate = pos(p.playerRate);
+  const lu = (st && st.liveUpsample) || {};
+  // rendszerhang: csak akkor számít, ha a lejátszó nem szól; a saját motor 1:1 átengedése nem átalakítás
+  if (playerRate === 0 && lu.active === true && !(lu.ownEngine === true && lu.converter === "none")) return "upsample";
+  if (u.resampleWarning === true) return "resample";
+  if (playerRate > 0) {
+    const srcRate = fmt ? pos(fmt.rate) : 0;
+    if (srcRate > 0 && srcRate !== playerRate) return "resample";
+    const dacRate = pos(u.actualDacRate);
+    if (dacRate > 0 && dacRate !== playerRate) return "resample";
+  }
+  return "";
+}
+/**
+ * „Bitpontos” csak akkor írható ki, ha a motor érintetlen láncot jelez (path.transparent === true), ÉS a láncon
+ * kívül sincs átalakítás. A forrásformátum a „most szól” állapotból jön (csak a beépített lejátszó közli).
+ */
+function sigIsBitperfect(st) {
+  const p = st && st.path;
+  if (!p || p.transparent !== true) return false;
+  const snap = aqNowPlaying && typeof aqNowPlaying.getSnapshot === "function" ? aqNowPlaying.getSnapshot() : null;
+  return sigConversion(st, (snap && snap.media && snap.media.fmt) || null) === "";
+}
 /** A jelút és a késleltetés (a motor állapotüzenetének "path" mezője). */
 function aoRenderPath() {
   const el = document.getElementById("aoPath");
@@ -14890,17 +14928,22 @@ function aoRenderPath() {
       lines.push(`<span class="warn">● ${t("ao.dsdDop")}: PCM (${t(why)})</span>`);
     }
   }
+  // Bitpontos csak akkor, ha a lánc érintetlen, és nincs DSD → PCM átalakítás, felmintavételezés vagy rátaváltás
+  const bitperfect = sigIsBitperfect(engineStatus);
   if (p.mixer) lines.push(`<span class="warn">● ${t("ao.mixed")}</span>`);
   else if (ex) {
-    if (p.transparent) lines.push(`<span class="ok">● ${t("ao.bitperfect")}</span>`);
+    if (bitperfect) lines.push(`<span class="ok">● ${t("ao.bitperfect")}</span>`);
     else {
       lines.push(`<span class="warn">● ${t("ao.notBitperfect")}</span>`);
       if (p.dspTransparent === false) lines.push(t("ao.modified"));
       if (ex.exact === false) lines.push(t("ao.truncated"));
       if (p.volTouch) lines.push(t("ao.volDigital"));
     }
+  } else if (bitperfect) {
+    lines.push(`<span class="ok">● ${t("ao.bitperfect")}</span>`);
   } else {
-    lines.push(p.transparent ? `<span class="ok">● ${t("ao.bitperfect")}</span>` : `<span class="warn">● ${t("ao.modified")}</span>`);
+    // érintetlen lánc mellett az átalakítás miatt nem bitpontos: ilyenkor nem a DSP módosít
+    lines.push(`<span class="warn">● ${t(p.transparent ? "ao.notBitperfect" : "ao.modified")}</span>`);
   }
   if (p.playerRate) {
     const same = p.playerRate === sr;
@@ -19437,9 +19480,10 @@ function buildCoverSignalChainHtml(m) {
       if (nm && nm.textContent) activeNames.push(nm.textContent.trim());
     }
   });
-  // Bitpontos felirat kizárólag a motor kifejezett jelzésére (engineStatus.path.transparent === true && !mixer)
+  // Bitpontos felirat kizárólag a motor kifejezett jelzésére (engineStatus.path.transparent === true && !mixer),
+  // és csak akkor, ha a láncon kívül sincs átalakítás (sigIsBitperfect)
   const p = st && st.path;
-  const isMotorBitperfect = !!(p && p.transparent === true && !p.mixer);
+  const isMotorBitperfect = !!(p && !p.mixer && sigIsBitperfect(st));
   let dspMain, dspSub;
   if (activeNames.length) {
     dspMain = t("sig.activeMods", { n: activeNames.length }) || (activeNames.length + " aktív modul");
@@ -19848,7 +19892,7 @@ function updateRailSignalCard() {
 
   const activeMods = document.querySelectorAll(".plugin-tabs .module-dot.active").length;
   const p = st && st.path;
-  const isBitperfect = !!(p && p.transparent === true && !p.mixer);
+  const isBitperfect = !!(p && !p.mixer && sigIsBitperfect(st));
   const dspTxt = activeMods > 0
     ? (t("sig.activeMods", { n: activeMods }) || (activeMods + " aktív modul"))
     : (isBitperfect ? (t("sig.bitperfect") || "Bitpontos") : (t("sig.dspOff") || "DSP kikapcsolva"));
