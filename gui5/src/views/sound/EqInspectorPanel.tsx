@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Plus, Scissors, ShieldAlert, Trash2 } from "lucide-react";
+import { NumberField } from "@/components/NumberField";
 import { useModuleTitleRowHidden } from "@/components/ParamControls";
 import { PromptDialog } from "@/components/PromptDialog";
 import {
@@ -64,6 +65,8 @@ export function EqInspectorPanel() {
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const activeBands = eqSplit && eqActiveChannel === "R" ? bandsR : bands;
   const band = selectedBandIndex >= 0 ? activeBands[selectedBandIndex] ?? null : null;
+  // Sáv- vagy csatornaváltáskor új példány indul, hogy az előző sáv gépelt piszkozata ne maradjon a mezőben
+  const bandFieldKey = `${eqSplit ? eqActiveChannel : "S"}-${selectedBandIndex}`;
 
   const autoInfo = useMemo(
     () => computeAutoPreamp(bands, bandsR, eqSplit, sampleRate),
@@ -338,14 +341,15 @@ export function EqInspectorPanel() {
           <label htmlFor="ui5-band-freq" className="text-ink-muted">
             {t("band.freq")}
           </label>
-          <input
+          <NumberField
+            key={`freq-${bandFieldKey}`}
             id="ui5-band-freq"
-            type="number"
             min={10}
             max={24000}
             step={1}
-            value={Math.round(band.freq)}
-            onChange={(e) => patchBand({ freq: Math.min(24000, Math.max(10, Number(e.target.value) || 20)) })}
+            value={band.freq}
+            format={(v) => String(Math.round(v))}
+            onChange={(freq) => patchBand({ freq })}
             className="aq-num-input w-full"
             data-testid="input-band-freq"
           />
@@ -356,14 +360,14 @@ export function EqInspectorPanel() {
               <label htmlFor="ui5-band-gain" className="text-ink-muted">
                 {t("band.gain")}
               </label>
-              <input
+              <NumberField
+                key={`gain-${bandFieldKey}`}
                 id="ui5-band-gain"
-                type="number"
                 min={-36}
                 max={36}
                 step={0.1}
                 value={band.gain}
-                onChange={(e) => patchBand({ gain: Math.min(36, Math.max(-36, Number(e.target.value) || 0)) })}
+                onChange={(gain) => patchBand({ gain })}
                 className="aq-num-input w-full"
                 data-testid="input-band-gain"
               />
@@ -374,14 +378,14 @@ export function EqInspectorPanel() {
           <label htmlFor="ui5-band-q" className="text-ink-muted">
             Q
           </label>
-          <input
+          <NumberField
+            key={`q-${bandFieldKey}`}
             id="ui5-band-q"
-            type="number"
             min={0.05}
             max={100}
             step={0.01}
             value={band.q}
-            onChange={(e) => patchBand({ q: Math.min(100, Math.max(0.05, Number(e.target.value) || 1)) })}
+            onChange={(q) => patchBand({ q })}
             className="aq-num-input w-full"
             data-testid="input-band-q"
           />
@@ -392,14 +396,14 @@ export function EqInspectorPanel() {
               <label htmlFor="ui5-band-width" className="text-ink-muted">
                 {t("band.width")}
               </label>
-              <input
+              <NumberField
+                key={`width-${bandFieldKey}`}
                 id="ui5-band-width"
-                type="number"
                 min={0.01}
                 max={12}
                 step={0.01}
                 value={band.width}
-                onChange={(e) => patchBand({ width: Math.min(12, Math.max(0.01, Number(e.target.value) || 4)) })}
+                onChange={(width) => patchBand({ width })}
                 className="aq-num-input w-full"
               />
               <span className="font-mono text-[11px] text-ink-subtle">{t("unit.oct")}</span>

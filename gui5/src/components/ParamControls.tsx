@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useContext, useId } from "react";
+import { NumberField } from "@/components/NumberField";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 
@@ -183,18 +184,14 @@ export function ParamSlider({
           className="aq-range flex-1 min-w-0"
           aria-label={label}
         />
-        <input
+        <NumberField
           id={id}
-          type="number"
           min={min}
           max={max}
           step={step}
-          value={Number(value.toFixed(dec))}
-          onChange={(e) => {
-            const v = parseFloat(e.target.value);
-            if (!Number.isFinite(v)) return;
-            onChange(Math.min(max, Math.max(min, v)));
-          }}
+          value={value}
+          format={(v) => String(Number(v.toFixed(dec)))}
+          onChange={onChange}
           className="aq-num-input w-[74px] shrink-0"
           data-testid={testId}
         />
