@@ -520,6 +520,7 @@
   "ao.upnpFailed": "Kunne ikke starte: {detail}",
   "ao.upnpLast": "Seneste fjernbetjening: {peer} ({action})",
   "ao.upnpError": "Fejl: {detail}",
+  "ao.upnpOff": "Off: controllers cannot see Aqulify right now.",
   "ao.streamers": "Network players",
   "ao.streamersSearch": "Search",
   "ao.streamersSearching": "Searching…",

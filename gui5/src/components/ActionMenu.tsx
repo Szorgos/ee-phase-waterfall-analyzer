@@ -45,7 +45,9 @@ export function ActionMenu({
         <MoreHorizontal size={14} aria-hidden="true" />
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Positioner sideOffset={4} align="end">
+        {/* A réteg a pozicionálón van (R1, --z-popover): a felugró z-indexe helyzet nélkül nem hat, a törzs
+            (.e2-body) pedig saját rétegrendet nyit, így osztály nélkül a menü a tartalom alá kerülne (L9). */}
+        <Menu.Positioner className="aq-popover-positioner" sideOffset={4} align="end">
           <Menu.Popup className="aq-menu-popup">
             {entries.map((entry) => (
               <div key={entry.id}>

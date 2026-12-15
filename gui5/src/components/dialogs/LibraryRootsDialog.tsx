@@ -18,6 +18,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
+import { libraryErrorText } from "@/utils/libraryErrors";
 import {
   hasNativeAudioFilePicker,
   hasNativeFolderPicker,
@@ -158,10 +159,10 @@ export function LibraryRootsDialog() {
           {libraryInfo.errors.length > 0 && (
             <div className="mb-3 p-2.5 rounded-sm border border-warn/60 bg-warn/10 text-[12px] flex flex-col gap-1">
               {libraryInfo.errors.map((err, idx) => (
-                <div key={idx} className="flex items-center gap-2 text-ink">
+                <div key={idx} className="flex items-center gap-2 text-ink" data-testid={`library-root-error-${idx}`}>
                   <AlertTriangle size={13} className="text-warn shrink-0" aria-hidden="true" />
                   <span className="font-mono truncate">{err.path}</span>
-                  <span className="text-ink-muted">— {err.error}</span>
+                  <span className="text-ink-muted">— {libraryErrorText(err.error, t)}</span>
                 </div>
               ))}
             </div>
@@ -214,7 +215,7 @@ export function LibraryRootsDialog() {
               </div>
 
               {browseError && (
-                <div className="text-[12px] text-danger">{t("library.errGeneric", { err: browseError })}</div>
+                <div className="text-[12px] text-danger">{libraryErrorText(browseError, t)}</div>
               )}
 
               <div className="max-h-[220px] overflow-y-auto flex flex-col gap-0.5">

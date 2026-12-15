@@ -645,6 +645,7 @@
   "ao.upnpFailed": "Avvio non riuscito: {detail}",
   "ao.upnpLast": "Ultimo controller: {peer} ({action})",
   "ao.upnpError": "Errore: {detail}",
+  "ao.upnpOff": "Off: controllers cannot see Aqulify right now.",
   "ao.streamers": "Network players",
   "ao.streamersSearch": "Search",
   "ao.streamersSearching": "Searching…",

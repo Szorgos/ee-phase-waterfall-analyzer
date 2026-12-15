@@ -5,7 +5,8 @@ import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
-import { computeSignalBadge } from "@/utils/signalPathBadge";
+import { formatDsdName } from "@/utils/dsdName";
+import { computeSignalBadge, detectSignalConversion } from "@/utils/signalPathBadge";
 import { isOutputBluetooth } from "@/utils/sinkUtils";
 import type { DspModuleId } from "@/ws/protocol";
 
@@ -32,7 +33,8 @@ function fmtRate(hz?: number | null): string {
 /**
  * Aktív jelút kártya (F-005, F-050):
  * Forrás → DSP (aktív modulok / motor által igazolt Bitpontos / DSP ki) → Kimenet + aktív profil.
- * Szabály: Bitpontos jelzés CSAK a motor `path.transparent === true` jelentése alapján jelenik meg.
+ * Szabály: Bitpontos jelzés CSAK akkor jelenik meg, ha a motor `path.transparent === true`-t jelent, ÉS a láncon
+ * kívül sincs átalakítás (DSD → PCM, felmintavételezés, rátaváltás; `detectSignalConversion`).
  */
 export function SignalPathCard({
   compact = false,
@@ -70,8 +72,14 @@ export function SignalPathCard({
   const exclInfo = path?.exclusive && typeof path.exclusive === "object" ? path.exclusive : null;
   const exclActive = path?.exclusive === true || Boolean(exclInfo?.active);
 
-  // Közös jelút-jelvény számítás (a DSP-kártya fejléce és a SignalPathCard ugyanazt a függvényt használja)
-  const badge = computeSignalBadge(phase === "connected", streaming, path?.transparent);
+  // Közös jelút-jelvény számítás (a DSP-kártya fejléce és a SignalPathCard ugyanazt a függvényt használja).
+  // Az érintetlen lánc még nem bitpontos kimenet: DSD → PCM, felmintavételezés és rátaváltás mellett nem az (L10).
+  const badge = computeSignalBadge(
+    phase === "connected",
+    streaming,
+    path?.transparent,
+    detectSignalConversion(lastStatus, media.fmt)
+  );
   const isBitperfect = badge.isBitperfect;
 
   // Bluetooth kimenet: "default" elemnél devKind, egyébként kind (isOutputBluetooth segédfüggvény)
@@ -83,8 +91,9 @@ export function SignalPathCard({
   else if (lastStatus?.source) srcParts.push(lastStatus.source);
   else srcParts.push(t("engine.src"));
 
-  if (media.fmt?.dsd) {
-    srcParts.push(`DSD${media.fmt.dsd}`);
+  const dsdName = formatDsdName(media.fmt?.dsd);
+  if (dsdName) {
+    srcParts.push(dsdName);
   } else {
     const srcRate = path?.player?.srcRate ?? media.fmt?.rate ?? sampleRate ?? lastStatus?.sr;
     const rateStr = fmtRate(srcRate);

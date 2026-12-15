@@ -7,7 +7,8 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { isStreaming, useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
-import { computeSignalBadge } from "@/utils/signalPathBadge";
+import { usePlayerStore } from "@/store/playerStore";
+import { computeSignalBadge, detectSignalConversion } from "@/utils/signalPathBadge";
 import type { DspModuleId } from "@/ws/protocol";
 
 export const STORAGE_NP_DSP_OPEN = "aqulify_np_dsp_open";
@@ -56,6 +57,7 @@ export function DspCard() {
   const offline = !connected;
   const streaming = useStreamerStore((s) => isStreaming(s.target));
   const lastStatus = useSystemStore((s) => s.lastStatus);
+  const mediaFmt = usePlayerStore((s) => s.media.fmt);
 
   const modules = useDspStore((s) => s.modules);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
@@ -72,8 +74,14 @@ export function DspCard() {
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
-  // Közös jelvény-számítás a SignalPathCard-dal (soha nem térhetnek el; streamingnél soha nem bitpontos)
-  const badge = computeSignalBadge(connected, streaming, lastStatus?.path?.transparent);
+  // Közös jelvény-számítás a SignalPathCard-dal (soha nem térhetnek el; streamingnél soha nem bitpontos, és
+  // DSD → PCM, felmintavételezés vagy rátaváltás mellett sem az, L10)
+  const badge = computeSignalBadge(
+    connected,
+    streaming,
+    lastStatus?.path?.transparent,
+    detectSignalConversion(lastStatus, mediaFmt)
+  );
   const visibleModules = open ? [...CORE_DSP_MODULES, ...EXTRA_DSP_MODULES] : CORE_DSP_MODULES;
 
   return (

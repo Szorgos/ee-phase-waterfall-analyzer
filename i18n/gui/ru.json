@@ -645,6 +645,7 @@
   "ao.upnpFailed": "Не удалось запустить: {detail}",
   "ao.upnpLast": "Последний пульт: {peer} ({action})",
   "ao.upnpError": "Ошибка: {detail}",
+  "ao.upnpOff": "Off: controllers cannot see Aqulify right now.",
   "ao.streamers": "Network players",
   "ao.streamersSearch": "Search",
   "ao.streamersSearching": "Searching…",

@@ -645,6 +645,7 @@
   "ao.upnpFailed": "Δεν ήταν δυνατή η εκκίνηση: {detail}",
   "ao.upnpLast": "Τελευταίος ελεγκτής: {peer} ({action})",
   "ao.upnpError": "Σφάλμα: {detail}",
+  "ao.upnpOff": "Off: controllers cannot see Aqulify right now.",
   "ao.streamers": "Network players",
   "ao.streamersSearch": "Search",
   "ao.streamersSearching": "Searching…",

@@ -92,7 +92,8 @@ export function OutputPicker() {
         <Cast size={15} aria-hidden="true" />
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Positioner sideOffset={8} align="end" side="top" collisionPadding={8}>
+        {/* A réteg a pozicionálón van (R1, --z-popover), különben a felugró a törzs (.e2-body) alá kerül (L9) */}
+        <Popover.Positioner className="aq-popover-positioner" sideOffset={8} align="end" side="top" collisionPadding={8}>
           <Popover.Popup
             className="aq-popover-panel p-2 w-[min(320px,calc(100vw-16px))] max-h-[var(--available-height)] overflow-y-auto flex flex-col gap-1.5"
             data-testid="output-picker"

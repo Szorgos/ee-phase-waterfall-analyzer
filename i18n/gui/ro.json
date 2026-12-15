@@ -645,6 +645,7 @@
   "ao.upnpFailed": "Nu a putut porni: {detail}",
   "ao.upnpLast": "Ultimul controler: {peer} ({action})",
   "ao.upnpError": "Eroare: {detail}",
+  "ao.upnpOff": "Off: controllers cannot see Aqulify right now.",
   "ao.streamers": "Network players",
   "ao.streamersSearch": "Search",
   "ao.streamersSearching": "Searching…",

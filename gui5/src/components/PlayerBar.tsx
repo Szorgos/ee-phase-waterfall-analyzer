@@ -19,6 +19,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { isStreaming, streamerStatusKey, useStreamerStore } from "@/store/streamerStore";
+import { formatDsdName } from "@/utils/dsdName";
 import { seekTrackKey, useSeekDrag } from "@/utils/useSeekDrag";
 
 export function formatDuration(sec: number): string {
@@ -35,7 +36,8 @@ export function formatDuration(sec: number): string {
 
 export function formatMediaFmt(fmt: { rate?: number; bits?: number; dsd?: number } | null): string | null {
   if (!fmt) return null;
-  if (fmt.dsd && fmt.dsd > 0) return `DSD${fmt.dsd}`;
+  const dsdName = formatDsdName(fmt.dsd);
+  if (dsdName) return dsdName;
   const parts: string[] = [];
   if (fmt.bits && fmt.bits > 0) parts.push(`${fmt.bits} bit`);
   if (fmt.rate && fmt.rate > 0) {

@@ -645,6 +645,7 @@
   "ao.upnpFailed": "Nem indult: {detail}",
   "ao.upnpLast": "Utolsó vezérlő: {peer} ({action})",
   "ao.upnpError": "Hiba: {detail}",
+  "ao.upnpOff": "Kikapcsolva: a vezérlők most nem látják az Aqulify-t.",
   "ao.streamers": "Hálózati lejátszók",
   "ao.streamersSearch": "Keresés",
   "ao.streamersSearching": "Keresés folyamatban…",

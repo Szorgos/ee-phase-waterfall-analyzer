@@ -362,6 +362,8 @@ export interface EngineStatusMessage {
     exclusive?: boolean | { active?: boolean; hwVolume?: boolean; error?: string; rate?: number; bits?: number; truncated?: boolean };
     asio?: { active?: boolean; driver?: string; format?: string; dsd?: string; error?: string; fallback?: boolean };
     player?: { active?: boolean; srcRate?: number; dstRate?: number; resampled?: boolean };
+    /** A beépített lejátszó kimenő rátája (a motor `filePlayer.streamRate()` értéke); 0: a lejátszó nem szól */
+    playerRate?: number;
     rate?: number;
     bits?: number;
     dsd?: number;
@@ -391,9 +393,26 @@ export interface EngineStatusMessage {
   error_report?: { has_previous?: boolean; configured?: boolean };
   dualInstall?: { reason?: string; running?: string; other?: string; removeCmd?: string };
   loadAdvisor?: LoadAdvisorState;
-  upsample?: { active?: boolean; inRate?: number; outRate?: number; engine?: string; detail?: string };
+  upsample?: UpsampleStatus;
   liveUpsample?: LiveUpsampleState;
   [key: string]: unknown;
+}
+
+/**
+ * A beépített lejátszó felmintavételezésének állapota (`status.upsample`). A mezők a motor üzenetéből valók
+ * (`src/pipewire_plugin.cpp`, `windows/engine/aether_engine.cpp`, `macos/app/main.mm`: `"upsample":{…}`).
+ * `reason`: "" | "off" | "filter_only" | "dac_unsupported" | "dsd" | "source_rate" | "bypass".
+ */
+export interface UpsampleStatus {
+  active?: boolean;
+  srcRate?: number;
+  targetRate?: number;
+  actualDacRate?: number;
+  resampleWarning?: boolean;
+  reason?: string;
+  clippedSamples?: number;
+  processedFrames?: number;
+  delayMs?: number;
 }
 
 export interface EngineStateMessage {
@@ -531,6 +550,9 @@ export interface LiveUpsampleState {
   reason?: string;
   dacRatesKnown?: boolean;
   converter?: string;
+  /** Windows (`windows/engine/win_live_bridge.hpp`): honnan jön a rendszerhang ("exclusive" | "capture" | más: kábel) */
+  captureMode?: string;
+  captureDevice?: string;
   safetyOff?: boolean;
 }
 

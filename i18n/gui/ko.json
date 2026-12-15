@@ -520,6 +520,7 @@
   "ao.upnpFailed": "시작할 수 없음: {detail}",
   "ao.upnpLast": "마지막 컨트롤러: {peer} ({action})",
   "ao.upnpError": "오류: {detail}",
+  "ao.upnpOff": "Off: controllers cannot see Aqulify right now.",
   "ao.streamers": "Network players",
   "ao.streamersSearch": "Search",
   "ao.streamersSearching": "Searching…",

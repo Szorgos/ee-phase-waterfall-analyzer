@@ -645,6 +645,7 @@
   "ao.upnpFailed": "无法启动：{detail}",
   "ao.upnpLast": "最近的控制端：{peer}（{action}）",
   "ao.upnpError": "错误：{detail}",
+  "ao.upnpOff": "Off: controllers cannot see Aqulify right now.",
   "ao.streamers": "Network players",
   "ao.streamersSearch": "Search",
   "ao.streamersSearching": "Searching…",

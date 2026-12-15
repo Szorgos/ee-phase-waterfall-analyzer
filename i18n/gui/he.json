@@ -520,6 +520,7 @@
   "ao.upnpFailed": "ההפעלה נכשלה: {detail}",
   "ao.upnpLast": "הבקר האחרון: {peer} ({action})",
   "ao.upnpError": "שגיאה: {detail}",
+  "ao.upnpOff": "Off: controllers cannot see Aqulify right now.",
   "ao.streamers": "Network players",
   "ao.streamersSearch": "Search",
   "ao.streamersSearching": "Searching…",

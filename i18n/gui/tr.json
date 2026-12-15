@@ -645,6 +645,7 @@
   "ao.upnpFailed": "Başlatılamadı: {detail}",
   "ao.upnpLast": "Son kontrol eden: {peer} ({action})",
   "ao.upnpError": "Hata: {detail}",
+  "ao.upnpOff": "Off: controllers cannot see Aqulify right now.",
   "ao.streamers": "Network players",
   "ao.streamersSearch": "Search",
   "ao.streamersSearching": "Searching…",

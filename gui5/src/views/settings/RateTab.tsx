@@ -6,16 +6,12 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
+import { formatKhz as fmtKhz, rateRatioText, upsampleChainLines, upsampleStatusLines } from "@/utils/upsampleStatus";
 
 const CUSTOM_SRC_RATES = [44100, 48000, 88200, 96000, 176400, 192000] as const;
 const CUSTOM_TGT_RATES = [88200, 96000, 176400, 192000, 352800, 384000] as const;
 const MAX_RATES = [0, 88200, 96000, 176400, 192000, 352800, 384000] as const;
 const CABLE_RATES = [44100, 48000, 88200, 96000, 176400, 192000] as const;
-
-function fmtKhz(hz: number): string {
-  const k = hz / 1000;
-  return `${k % 1 === 0 ? k.toFixed(0) : k.toFixed(1)} kHz`;
-}
 
 function isSyncRatio(src: number, dst: number): boolean {
   if (dst <= src) return true;
@@ -90,7 +86,8 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
   const virtualCables = Array.isArray(caps.virtualCables) ? caps.virtualCables : null;
   const affinity = Boolean(lastStatus?.loadAdvisor?.affinity);
   const cores = lastStatus?.loadAdvisor?.cores ?? 0;
-  const upsStatus = lastStatus?.upsample;
+  const statusLines = upsampleStatusLines(lastStatus);
+  const chainLines = upsampleChainLines(lastStatus, decramp);
 
   return (
     <div className="flex flex-col gap-[var(--gap-bento,12px)] max-w-4xl" data-testid="settings-tab-rate">
@@ -102,6 +99,37 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
         </div>
 
         <p className="m-0 text-[11px] text-ink-muted">{t("ups.outHint")}</p>
+
+        {/* A hang útja: forrás → [szűrő] → DSP → DAC, egy sor a lejátszónak és egy a rendszerhangnak (L11) */}
+        <div className="flex flex-col gap-1 p-2.5 rounded-sm border border-border bg-surface-0" data-testid="ups-chain">
+          <span className="text-[11px] text-ink-subtle">{t("ups.chainTitle")}</span>
+          {chainLines.length === 0 ? (
+            <span className="text-[11px] text-ink-muted" data-testid="ups-chain-idle">
+              {t("ups.chainIdle")}
+            </span>
+          ) : (
+            chainLines.map((c) => (
+              <div key={c.kind} className="font-mono text-[11px] text-ink" data-testid={`ups-chain-${c.kind}`}>
+                {c.kind === "player" ? t("dev.tabPlayer") : t("ups.chainLive")}: {t("ups.chainSrc")} {fmtKhz(c.src)}
+                {c.mid > 0 ? ` → ${t("ups.chainFilter")} ${fmtKhz(c.mid)}` : ""}
+                {` → ${t("ups.chainDsp")} ${fmtKhz(c.out)}`}
+                {c.eqFactor > 1 ? ` (${t("ups.chainEq", { n: c.eqFactor })})` : ""}
+                {` → ${t("ups.chainDac")} `}
+                <span className={c.dac !== c.out ? "text-warn" : undefined} data-testid={`ups-chain-${c.kind}-dac`}>
+                  {fmtKhz(c.dac)}
+                </span>
+                {c.relation === "same" && ` · ${t("ups.chainSame")}`}
+                {c.relation === "sync" && ` · ${t("ups.chainSync", { k: rateRatioText(c.src, c.out, lang) })}`}
+                {c.relation === "async" && (
+                  <>
+                    {" · "}
+                    <span className="text-warn">{t("ups.chainAsync", { k: rateRatioText(c.src, c.out, lang) })}</span>
+                  </>
+                )}
+              </div>
+            ))
+          )}
+        </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <label className="flex flex-col gap-1">
@@ -186,16 +214,24 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
           </div>
         )}
 
-        {/* Aktív felmintavételezés státusz */}
-        {upsStatus && (
-          <div className="font-mono text-[11px] text-ink-muted pt-1 border-t border-border">
-            {upsStatus.active && upsStatus.inRate && upsStatus.outRate
-              ? t("ups.statusActive", {
-                  src: fmtKhz(upsStatus.inRate),
-                  dst: fmtKhz(upsStatus.outRate),
-                  actual: fmtKhz(upsStatus.outRate),
-                })
-              : upsStatus.detail || t("ups.statusOff")}
+        {/* Állapotsor: mit csinál most a motor (a motor `upsample` / `liveUpsample` mezőiből, L11) */}
+        {statusLines.length > 0 && (
+          <div
+            className="flex flex-col gap-0.5 font-mono text-[11px] text-ink-muted pt-1 border-t border-border"
+            role="status"
+            data-testid="ups-status"
+          >
+            {statusLines.map((line) => (
+              <div
+                key={line.id}
+                className={line.tone === "warn" ? "text-warn" : line.tone === "ok" ? "text-ink" : undefined}
+                data-testid={`ups-status-${line.id}`}
+                data-tone={line.tone}
+              >
+                {line.tone === "plain" ? "" : "● "}
+                {t(line.key, line.vars)}
+              </div>
+            ))}
           </div>
         )}
       </Card>

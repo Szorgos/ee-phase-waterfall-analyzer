@@ -545,6 +545,7 @@
   "ao.upnpFailed": "Nepodařilo se spustit: {detail}",
   "ao.upnpLast": "Poslední ovladač: {peer} ({action})",
   "ao.upnpError": "Chyba: {detail}",
+  "ao.upnpOff": "Off: controllers cannot see Aqulify right now.",
   "ao.streamers": "Network players",
   "ao.streamersSearch": "Search",
   "ao.streamersSearching": "Searching…",

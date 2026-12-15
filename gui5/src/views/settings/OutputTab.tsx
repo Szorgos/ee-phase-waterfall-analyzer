@@ -346,8 +346,9 @@ export function OutputTab({ readOnly }: { readOnly: boolean }) {
             <span>{t("ao.upnpFixed")}</span>
           </label>
 
-          {upnpState?.state && (
-            <div className="text-[11px] text-ink-muted font-mono">
+          {/* A motor állapotai: "running" | "failed" | "off" (`include/upnp_bridge.hpp`); nyers kód nem kerül ki */}
+          {upnpState?.state && ["running", "failed", "off"].includes(upnpState.state) && (
+            <div className="text-[11px] text-ink-muted font-mono" data-testid="ao-upnp-state">
               {upnpState.state === "running"
                 ? upnpState.addresses && upnpState.addresses.length > 0
                   ? t("ao.upnpRunning", {
@@ -357,7 +358,7 @@ export function OutputTab({ readOnly }: { readOnly: boolean }) {
                   : t("ao.upnpNoAddr")
                 : upnpState.state === "failed"
                   ? t("ao.upnpFailed", { detail: upnpState.error || upnpState.detail || "?" })
-                  : upnpState.state}
+                  : t("ao.upnpOff")}
             </div>
           )}
         </Card>
