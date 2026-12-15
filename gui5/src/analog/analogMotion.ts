@@ -5,6 +5,7 @@
 import type { AnalogLevels, AnalogMediaView } from "./analogFeed";
 import {
   armTargetAngle,
+  DEFAULT_VU_REF_DBFS,
   needleResting,
   NEEDLE_REST,
   PLATTER_DEG_PER_S,
@@ -22,6 +23,8 @@ export interface AnalogFrameInput {
   levels: AnalogLevels;
   media: AnalogMediaView;
   reducedMotion: boolean;
+  /** VU-referencia (0 VU = ennyi dBFS RMS); hiányában az alapérték */
+  vuRefDbfs?: number;
 }
 
 export interface AnalogMotionState {
@@ -64,8 +67,9 @@ export function stepMotion(prev: AnalogMotionState, input: AnalogFrameInput, dtR
   const { levels, media, reducedMotion } = input;
 
   // Tű: csatornánkénti RMS; régebbi motornál (nincs csatornánkénti adat) nyugalomban marad.
-  const tL = levels.perChannel ? vuFraction(levels.rmsL) : 0;
-  const tR = levels.perChannel ? vuFraction(levels.rmsR) : 0;
+  const ref = input.vuRefDbfs ?? DEFAULT_VU_REF_DBFS;
+  const tL = levels.perChannel ? vuFraction(levels.rmsL, ref) : 0;
+  const tR = levels.perChannel ? vuFraction(levels.rmsR, ref) : 0;
   const needleL = stepNeedle(prev.needleL, tL, dt, reducedMotion);
   const needleR = stepNeedle(prev.needleR, tR, dt, reducedMotion);
 

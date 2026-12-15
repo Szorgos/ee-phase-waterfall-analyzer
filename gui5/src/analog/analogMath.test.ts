@@ -22,7 +22,12 @@ import {
   stepSpin,
   stylusPoint,
   TT,
+  DEFAULT_VU_REF_DBFS,
+  formatVuRef,
+  isVuRef,
+  VU_REF_OPTIONS,
   vuFraction,
+  vuToFraction,
   type NeedleState,
 } from "./analogMath";
 
@@ -96,11 +101,31 @@ describe("VU-tű: lépésválasz (99 % 280–330 ms között)", () => {
   });
 });
 
-describe("VU-skála: 0 VU = −18 dBFS RMS", () => {
-  it("−18 dBFS a skála kb. 71 %-ánál, −15 dBFS (+3 VU) a végén", () => {
-    expect(vuFraction(-18)).toBeCloseTo(0.7079, 3);
-    expect(vuFraction(-15)).toBeCloseTo(1, 6);
-    expect(vuFraction(-38)).toBeCloseTo(0.0708, 3); // −20 VU
+describe("VU-skála: választható referencia (0 VU = −18 / −14 / −12 dBFS RMS), alap −14", () => {
+  it("a választható értékek és az alapérték", () => {
+    expect([...VU_REF_OPTIONS]).toEqual([-18, -14, -12]);
+    expect(DEFAULT_VU_REF_DBFS).toBe(-14);
+    expect(isVuRef(-14)).toBe(true);
+    expect(isVuRef(-9)).toBe(false);
+    expect(isVuRef("-14")).toBe(false);
+    expect(formatVuRef(-14)).toBe("−14");
+  });
+  it("−18-as referencia: −18 dBFS a skála kb. 71 %-ánál, −15 dBFS (+3 VU) a végén", () => {
+    expect(vuFraction(-18, -18)).toBeCloseTo(0.7079, 3);
+    expect(vuFraction(-15, -18)).toBeCloseTo(1, 6);
+    expect(vuFraction(-38, -18)).toBeCloseTo(0.0708, 3); // −20 VU
+  });
+  it("−14-es referencia (alap): −14 dBFS = 0 VU, −11 dBFS = +3 VU, −34 dBFS = −20 VU", () => {
+    expect(vuFraction(-14)).toBeCloseTo(0.7079, 3);
+    expect(vuFraction(-14, -14)).toBeCloseTo(0.7079, 3);
+    expect(vuFraction(-11)).toBeCloseTo(1, 6);
+    expect(vuFraction(-34)).toBeCloseTo(0.0708, 3);
+    // a −15 dBFS RMS, ami −18-nál a skála vége volt, −14-nél −1 VU: már nem a piros mezőben
+    expect(vuFraction(-15)).toBeLessThan(vuToFraction(0));
+  });
+  it("−12-es referencia: −12 dBFS = 0 VU, −9 dBFS = +3 VU", () => {
+    expect(vuFraction(-12, -12)).toBeCloseTo(0.7079, 3);
+    expect(vuFraction(-9, -12)).toBeCloseTo(1, 6);
   });
   it("csend (−120) gyakorlatilag 0, túlvezérlés legfeljebb 1,06", () => {
     expect(vuFraction(-120)).toBeLessThan(1e-4);

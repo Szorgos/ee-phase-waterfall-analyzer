@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { needleAngleDeg, VU_REF_DBFS, vuToFraction } from "@/analog/analogMath";
+import { DEFAULT_VU_REF_DBFS, formatVuRef, needleAngleDeg, vuToFraction } from "@/analog/analogMath";
 import { CommonDefs, font, paint, v, type DrawingProps } from "./common";
 import { arcPath, f1, pt, VU_LAYOUT, vuPivot } from "./geometry";
 
@@ -7,9 +7,10 @@ import { arcPath, f1, pt, VU_LAYOUT, vuPivot } from "./geometry";
  * Két VU-mérő (Bal, Jobb):
  * - Tömör kártya (`card`, V3 alapértelmezett): két szimmetrikus műszer egyetlen tömör kártyán, kizárólag a 18 témára
  *   ellenőrzött `--vu-*` tokenekből (sötét/világos nem keveredik), 0–100% belső ívvel, elkeskenyedő tűvel és a
- *   forgáspont alá helyezett `0 VU = −18 dBFS` felirattal (a tű soha nem keresztezi).
+ *   forgáspont alá helyezett `0 VU = … dBFS` felirattal (a tű soha nem keresztezi).
  * - Fém (`metal`), Fa (`wood`), Vonalas (`line`): a meglévő három klasszikus megjelenés változatlanul.
- * Skála: −20…+3 VU, a kitérés a feszültséggel arányos; 0 VU = −18 dBFS RMS.
+ * Skála: −20…+3 VU, a kitérés a feszültséggel arányos; 0 VU = a választott referencia (−18 / −14 / −12 dBFS RMS,
+ * alap −14). A skála és a piros ív VU-ban van, a referencia váltása ezeket nem mozdítja, csak a feliratot.
  * Képkockánként változó részek (`data-part`): needle0/1 (tűszög), lamp0/1 (csúcsfény), peaklabel0/1 (Tömör kártyán).
  */
 
@@ -36,7 +37,15 @@ const VU_PCT = [0, 20, 40, 60, 80, 100] as const;
 /** A skála SVG-szöge (fok) egy kitérésnél: a tű függőlegesből forog el, a skála a +x tengelyhez mér. */
 const scaleAngle = (x: number): number => -90 + needleAngleDeg(x);
 
-export const VU_REF_LABEL = `0 VU = −${Math.abs(VU_REF_DBFS)} dBFS`;
+/** A skálafelirat a választott referenciából: „0 VU = −14 dBFS”. */
+export function vuRefLabel(ref: number): string {
+  return `0 VU = ${formatVuRef(ref)} dBFS`;
+}
+
+export type VuDrawingProps = DrawingProps & {
+  /** 0 VU = ennyi dBFS RMS (a felület beállítása); hiányában az alapérték */
+  vuRef?: number;
+};
 
 /** A csúcslámpa sora a mérőablak tetejétől (a skálaív legfelső pontja kb. 104 egységgel lejjebb van). */
 const PEAK_ROW_Y = 34;
@@ -45,7 +54,7 @@ export const PEAK_LAMP_INSET = 30;
 export const PEAK_LABEL_INSET = 50;
 const PEAK_LAMP_R = 10;
 
-function Meter({ i, look, idp, reg, t }: DrawingProps & { i: 0 | 1 }) {
+function Meter({ i, look, idp, reg, t, refLabel }: DrawingProps & { i: 0 | 1; refLabel: string }) {
   const line = look === "line";
   const wood = look === "wood";
   const { W, H, TOP, R } = VU_LAYOUT;
@@ -102,8 +111,14 @@ function Meter({ i, look, idp, reg, t }: DrawingProps & { i: 0 | 1 }) {
         <text x={cx} y={TOP + H - 92} textAnchor="middle" style={{ ...font(40, 600, ink), letterSpacing: 1 }}>
           VU
         </text>
-        <text x={cx} y={TOP + H - 66} textAnchor="middle" style={font(14, 500, line ? v("ink-muted") : ink)}>
-          {VU_REF_LABEL}
+        <text
+          data-part={`vuref${i}`}
+          x={cx}
+          y={TOP + H - 66}
+          textAnchor="middle"
+          style={font(14, 500, line ? v("ink-muted") : ink)}
+        >
+          {refLabel}
         </text>
         <g ref={reg(`needle${i}`)} data-part={`needle${i}`} transform={`rotate(${needleAngleDeg(0)} ${pvx} ${pvy})`}>
           <line
@@ -159,7 +174,7 @@ function Meter({ i, look, idp, reg, t }: DrawingProps & { i: 0 | 1 }) {
 }
 
 /** V3 „Tömör kártya” VU-mérő csatorna (saját vektoros geometria, kizárólag `--vu-*` tématokenekből). */
-function CardMeter({ i, idp, reg, t }: DrawingProps & { i: 0 | 1 }) {
+function CardMeter({ i, idp, reg, t, refLabel }: DrawingProps & { i: 0 | 1; refLabel: string }) {
   const { W, H, TOP, R } = VU_LAYOUT;
   const cx = VU_LAYOUT.CX[i];
   const x0 = cx - W / 2;
@@ -322,7 +337,7 @@ function CardMeter({ i, idp, reg, t }: DrawingProps & { i: 0 | 1 }) {
         <circle cx={cx} cy={footY - 4} r={8.5} {...paint(v("vu-bezel"), v("vu-bezel-edge"), 1.2)} />
         <line x1={cx - 4.5} y1={footY - 6.5} x2={cx + 4.5} y2={footY - 1.5} {...paint(undefined, v("vu-ink-2"), 1.3)} />
 
-        {/* „0 VU = −18 dBFS” a forgáspont ALATT, a fedélen: a tű soha nem keresztezi */}
+        {/* „0 VU = … dBFS” a forgáspont ALATT, a fedélen: a tű soha nem keresztezi */}
         <text
           data-part={`vuref${i}`}
           x={cx}
@@ -330,7 +345,7 @@ function CardMeter({ i, idp, reg, t }: DrawingProps & { i: 0 | 1 }) {
           textAnchor="middle"
           style={font(13, 600, v("vu-ink-2"), true)}
         >
-          {VU_REF_LABEL}
+          {refLabel}
         </text>
 
         {/* Visszafogott, statikus üvegtükröződés (Alacsony grafikában rejtett) */}
@@ -377,8 +392,9 @@ function CardMeter({ i, idp, reg, t }: DrawingProps & { i: 0 | 1 }) {
   );
 }
 
-function VuDrawingBody(props: DrawingProps) {
+function VuDrawingBody({ vuRef = DEFAULT_VU_REF_DBFS, ...props }: VuDrawingProps) {
   const { look, idp } = props;
+  const refLabel = vuRefLabel(vuRef);
   const wood = look === "wood";
   const card = look === "card";
   return (
@@ -426,13 +442,13 @@ function VuDrawingBody(props: DrawingProps) {
       )}
       {card ? (
         <>
-          <CardMeter i={0} {...props} />
-          <CardMeter i={1} {...props} />
+          <CardMeter i={0} {...props} refLabel={refLabel} />
+          <CardMeter i={1} {...props} refLabel={refLabel} />
         </>
       ) : (
         <>
-          <Meter i={0} {...props} />
-          <Meter i={1} {...props} />
+          <Meter i={0} {...props} refLabel={refLabel} />
+          <Meter i={1} {...props} refLabel={refLabel} />
         </>
       )}
     </svg>

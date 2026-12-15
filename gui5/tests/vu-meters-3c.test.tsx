@@ -4,7 +4,8 @@ import vm from "node:vm";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_ANALOG_STYLES, loadAnalogStyles } from "@/analog/analogSettings";
+import { DEFAULT_VU_REF_DBFS, needleAngleDeg, vuFraction, vuToFraction } from "@/analog/analogMath";
+import { DEFAULT_ANALOG_STYLES, loadAnalogStyles, loadVuRef, STORAGE_VU_REF } from "@/analog/analogSettings";
 import { PlayerBar } from "@/components/PlayerBar";
 import { STORAGE_PLAYER_LEVEL_METER, useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -153,7 +154,9 @@ describe("V3 3c: Tömör kártya VU, LED-sáv, 15 fps Alacsony grafika és kompa
       stageMode: "analog",
       analogMachine: "vu",
       analogStyles: { ...DEFAULT_ANALOG_STYLES },
+      vuRef: DEFAULT_VU_REF_DBFS,
     });
+    localStorage.removeItem(STORAGE_VU_REF);
     usePlayerStore.setState({
       media: {
         ...usePlayerStore.getState().media,
@@ -193,7 +196,7 @@ describe("V3 3c: Tömör kártya VU, LED-sáv, 15 fps Alacsony grafika és kompa
   const q = (sel: string) => container.querySelector(sel);
   const part = (name: string) => q(`[data-part="${name}"]`) as SVGElement | null;
 
-  it("A: VU alapértelmezett megjelenése a Tömör kártya, a „0 VU = −18 dBFS” a forgáspont alatt van, a régi 3 stílus marad", () => {
+  it("A: VU alapértelmezett megjelenése a Tömör kártya, a „0 VU = −14 dBFS” a forgáspont alatt van, a régi 3 stílus marad", () => {
     expect(DEFAULT_ANALOG_STYLES.vu).toBe("card");
     expect(loadAnalogStyles().vu).toBe("card");
     act(() => root.render(<AnalogStage />));
@@ -205,7 +208,7 @@ describe("V3 3c: Tömör kártya VU, LED-sáv, 15 fps Alacsony grafika és kompa
     expect(q('[data-testid="btn-analog-style-wood"]')).not.toBeNull();
     expect(q('[data-testid="btn-analog-style-line"]')).not.toBeNull();
 
-    // A „0 VU = −18 dBFS” a forgáspont-fedélen van (TOP + H - 46 alatt), a tű mögötte fut
+    // A „0 VU = −14 dBFS” (alapérték) a forgáspont-fedélen van (TOP + H - 46 alatt), a tű mögötte fut
     const footTop = VU_LAYOUT.TOP + VU_LAYOUT.H - 46;
     const tickEl = q(".vu-card-tick-txt") as SVGElement | null;
     const tickPx = Number(/font-size:\s*([\d.]+)px/.exec(tickEl?.getAttribute("style") ?? "")?.[1]);
@@ -213,7 +216,7 @@ describe("V3 3c: Tömör kártya VU, LED-sáv, 15 fps Alacsony grafika és kompa
 
     for (const i of [0, 1] as const) {
       const refTxt = part(`vuref${i}`);
-      expect(refTxt?.textContent).toBe("0 VU = −18 dBFS");
+      expect(refTxt?.textContent).toBe("0 VU = −14 dBFS");
       expect(Number(refTxt?.getAttribute("y"))).toBeGreaterThan(footTop);
 
       // A „Csúcs” címke és a csatornanév betűmérete nem nagyobb a skálaszámokénál (makett-arányok)
@@ -238,6 +241,60 @@ describe("V3 3c: Tömör kártya VU, LED-sáv, 15 fps Alacsony grafika és kompa
     expect(part("peaklabel0")?.classList.contains("is-on")).toBe(true);
     expect(part("lamp1")?.style.fill).toContain("--vu-lamp-off");
     expect(part("peaklabel1")?.classList.contains("is-on")).toBe(false);
+  });
+
+  it("A2: VU-referencia választó: −14 az alap; −18 / −12 átállítja a feliratot, a tűt és a magyarázatot, és megmarad", () => {
+    expect(loadVuRef()).toBe(-14);
+    act(() => root.render(<AnalogStage />));
+    runFrames(2);
+
+    const btn = (r: number) => q(`[data-testid="btn-analog-vuref-${r}"]`) as HTMLButtonElement | null;
+    expect(q('[data-testid="analog-vu-ref"]')?.getAttribute("aria-label")).toBe("VU-referencia");
+    expect(btn(14)?.getAttribute("aria-pressed")).toBe("true");
+    expect(btn(18)?.getAttribute("aria-pressed")).toBe("false");
+    expect(btn(12)?.textContent).toBe("−12 dBFS");
+    expect(btn(18)?.title).toBe("0 VU = −18 dBFS RMS: ennél hangosabb átlagszintnél a mutató a piros mezőbe lép.");
+
+    // −15 dBFS RMS: −14-nél −1 VU (a piros alatt), −18-nál +3 VU (a skála vége)
+    const needleDeg = () => Number(/rotate\(([-\d.]+)/.exec(part("needle0")?.getAttribute("transform") ?? "")?.[1]);
+    const settle = () => {
+      for (let k = 0; k < 40; k++) {
+        emitSpectrum({ type: "spectrum", peak: -9, peak_l: -9, peak_r: -9, rms_l: -15, rms_r: -15 });
+        runFrames(2);
+      }
+    };
+    settle();
+    const caption = () => q('[data-testid="analog-caption"]')?.textContent ?? "";
+    expect(caption()).toContain("0 VU = −14 dBFS RMS");
+    expect(caption()).toContain("nem torzítást");
+    expect(needleDeg()).toBeCloseTo(needleAngleDeg(vuFraction(-15, -14)), 0);
+    expect(needleDeg()).toBeLessThan(needleAngleDeg(vuToFraction(0)));
+
+    act(() => btn(18)!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    settle();
+    expect(useDspStore.getState().vuRef).toBe(-18);
+    expect(localStorage.getItem(STORAGE_VU_REF)).toBe("-18");
+    expect(loadVuRef()).toBe(-18);
+    expect(btn(18)?.getAttribute("aria-pressed")).toBe("true");
+    for (const i of [0, 1] as const) expect(part(`vuref${i}`)?.textContent).toBe("0 VU = −18 dBFS");
+    expect(caption()).toContain("0 VU = −18 dBFS RMS");
+    expect(needleDeg()).toBeCloseTo(needleAngleDeg(1), 0);
+
+    act(() => btn(12)!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    settle();
+    for (const i of [0, 1] as const) expect(part(`vuref${i}`)?.textContent).toBe("0 VU = −12 dBFS");
+    expect(needleDeg()).toBeCloseTo(needleAngleDeg(vuFraction(-15, -12)), 0);
+
+    // a régi stílusokon is a választott érték látszik
+    act(() => q('[data-testid="btn-analog-style-metal"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    runFrames(2);
+    expect(part("vuref0")?.textContent).toBe("0 VU = −12 dBFS");
+
+    // hibás tárolt érték: az alapérték
+    localStorage.setItem(STORAGE_VU_REF, "-9");
+    expect(loadVuRef()).toBe(-14);
+    localStorage.setItem(STORAGE_VU_REF, "x");
+    expect(loadVuRef()).toBe(-14);
   });
 
   it("B: LED-sáv 4. gépként működik (szegmensek, csúcstartás, 0 dBFS CLIP, Csúcs törlése, régi motor R20)", () => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore, type PlayerMediaSnapshot } from "@/store/playerStore";
 import { subscribeSpectrum } from "@/ws/session";
 import { AnalogFeedModel, deriveAnalogMedia, type AnalogLevels, type AnalogMediaView } from "./analogFeed";
@@ -197,7 +198,8 @@ export function useAnalogAnimation(
       const dt = lastT === null ? 0 : (now - lastT) / 1000;
       lastT = now;
       const sample = feed.sample(now);
-      const input = { ...sample, reducedMotion: rmRef.current };
+      // a VU-referenciát a tárból olvassuk képkockánként (nem okoz újrarenderelést)
+      const input = { ...sample, reducedMotion: rmRef.current, vuRefDbfs: useDspStore.getState().vuRef };
       motion = stepMotion(motion, input, dt);
       frameRef.current(motion, sample, now);
       if (motionNeedsFrames(motion, input) || extraRef.current?.(sample) === true) {

@@ -64,12 +64,15 @@ import {
 import {
   loadAnalogMachine,
   loadAnalogStyles,
+  loadVuRef,
   saveAnalogMachine,
   saveAnalogStyles,
+  saveVuRef,
   type AnalogMachine,
   type AnalogStyle,
   type AnalogStyleMap,
 } from "@/analog/analogSettings";
+import type { VuRefDbfs } from "@/analog/analogMath";
 
 export const EQ_BAND_UNDO_TOAST_TAG = "eq-band-undo";
 
@@ -440,6 +443,8 @@ export interface DspState {
   // Analóg fül (mentett): a választott gép és gépenként a stílus
   analogMachine: AnalogMachine;
   analogStyles: AnalogStyleMap;
+  /** VU-referencia: 0 VU = ennyi dBFS RMS (csak felületi beállítás, a böngésző tárában) */
+  vuRef: VuRefDbfs;
 
   // Bejövő üzenetek feldolgozása
   ingestServerMessage: (msg: ServerMessage) => void;
@@ -492,6 +497,7 @@ export interface DspState {
   ) => void;
   setAnalogMachine: (machine: AnalogMachine) => void;
   setAnalogStyle: (machine: AnalogMachine, style: AnalogStyle) => void;
+  setVuRef: (ref: VuRefDbfs) => void;
 
   // DSP parancsok (WS küldéssel)
   setModuleEnabled: (mod: ChainModuleId, enabled: boolean) => void;
@@ -903,6 +909,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   wfFade: readNumStorage("aqulify_wf_fade", 100, 0, 100),
   analogMachine: loadAnalogMachine(),
   analogStyles: loadAnalogStyles(),
+  vuRef: loadVuRef(),
 
   ingestServerMessage: (msg) => {
     if (msg.type === "state") {
@@ -1393,6 +1400,10 @@ export const useDspStore = create<DspState>((set, get) => ({
     const next = { ...get().analogStyles, [machine]: style };
     saveAnalogStyles(next);
     set({ analogStyles: next });
+  },
+  setVuRef: (ref) => {
+    saveVuRef(ref);
+    set({ vuRef: ref });
   },
 
   setModuleEnabled: (mod, enabled) => {

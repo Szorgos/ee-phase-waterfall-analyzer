@@ -3,7 +3,7 @@ import type { PlayerMediaSnapshot } from "@/store/playerStore";
 import type { SpectrumMessage } from "@/ws/protocol";
 import { AnalogFeedModel, deriveAnalogMedia, FEED_TIMEOUT_MS, interpolatePosition } from "./analogFeed";
 import { initialMotion, motionNeedsFrames, stepMotion, type AnalogMotionState } from "./analogMotion";
-import { armAngleForRadius, grooveRadius, needleResting, TT, vuFraction } from "./analogMath";
+import { armAngleForRadius, grooveRadius, needleResting, TT, vuFraction, vuToFraction } from "./analogMath";
 
 function media(over: Partial<PlayerMediaSnapshot> = {}): PlayerMediaSnapshot {
   return {
@@ -212,6 +212,26 @@ describe("mozgás: a két tű külön mozog, és csendben visszaesik", () => {
     return state;
   }
 
+  it("a VU-referencia (−18 / −14 / −12) a tű célját állítja: −16 dBFS RMS = +2 / −2 / −4 VU", () => {
+    const f = new AnalogFeedModel();
+    const m = media({ available: true, playing: true, duration: 100, fmt: { rate: 48000 } });
+    const refs = [-18, -14, -12] as const;
+    const st = refs.map(() => initialMotion());
+    for (let t = 0; t < 1000; t += 1000 / 60) {
+      f.ingestSpectrum(SPEC_LR, t);
+      const levels = f.levelsAt(t);
+      const mv = deriveAnalogMedia(m, t, f.signalOn(t));
+      refs.forEach((ref, i) => {
+        st[i] = stepMotion(st[i]!, { levels, media: mv, reducedMotion: false, vuRefDbfs: ref }, 1 / 60);
+      });
+    }
+    refs.forEach((ref, i) => expect(st[i]!.needleL.x).toBeCloseTo(vuFraction(-16.01, ref), 2));
+    // −18-nál a +2 VU a piros mezőben, −14-nél és −12-nél nem
+    expect(st[0]!.needleL.x).toBeGreaterThan(vuToFraction(0));
+    expect(st[1]!.needleL.x).toBeLessThan(vuToFraction(0));
+    expect(st[2]!.needleL.x).toBeLessThan(st[1]!.needleL.x);
+  });
+
   it("bal −16, jobb −28 dBFS RMS: a bal tű feljebb áll; 300 ms után mindkettő leesik", () => {
     const f = new AnalogFeedModel();
     const m = media({ available: true, playing: true, duration: 100, fmt: { rate: 48000 } });
@@ -224,6 +244,8 @@ describe("mozgás: a két tű külön mozog, és csendben visszaesik", () => {
     expect(s.needleL.x).toBeCloseTo(vuFraction(-16.01), 2);
     expect(s.needleR.x).toBeCloseTo(vuFraction(-28.01), 2);
     expect(s.needleL.x).toBeGreaterThan(s.needleR.x * 3);
+    // alapérték: 0 VU = −14 dBFS RMS
+    expect(s.needleL.x).toBeCloseTo(vuFraction(-16.01, -14), 2);
 
     // szünet: nem jön több üzenet
     const paused = media({ available: true, playing: false, position: 1, duration: 100, fmt: { rate: 48000 } });

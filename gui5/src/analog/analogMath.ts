@@ -8,8 +8,23 @@
 /** Csend / nincs adat: a motor alsó határa a csatornánkénti mezőkre (dBFS). */
 export const LEVEL_FLOOR_DB = -120;
 
-/** 0 VU = −18 dBFS RMS (a tulajdonos döntése, rögzítve). */
-export const VU_REF_DBFS = -18;
+/**
+ * A VU-referencia (0 VU = ennyi dBFS RMS) választható értékei. A felület saját beállítása, a motor nem tud róla.
+ * −18: a klasszikus érték (5.2.0-ig rögzített alap); −14 / −12: a mai, hangosabb masteringhez.
+ */
+export const VU_REF_OPTIONS = [-18, -14, -12] as const;
+export type VuRefDbfs = (typeof VU_REF_OPTIONS)[number];
+/** Alapérték: 0 VU = −14 dBFS RMS (a tulajdonos döntése, 2026-12-15). */
+export const DEFAULT_VU_REF_DBFS: VuRefDbfs = -14;
+
+export function isVuRef(v: unknown): v is VuRefDbfs {
+  return typeof v === "number" && (VU_REF_OPTIONS as readonly number[]).includes(v);
+}
+
+/** A skálán és a választón megjelenő szám: „−14” (U+2212 mínuszjellel). */
+export function formatVuRef(ref: number): string {
+  return ref < 0 ? `−${Math.abs(ref)}` : String(ref);
+}
 /** A VU-skála felső vége (+3 VU) a kitérés 100 %-a. */
 export const VU_TOP = 3;
 /** A tű legnagyobb kitérése a skála végén túl (ütköző). */
@@ -144,7 +159,7 @@ export function sanitizeDb(v: unknown): number {
 /**
  * RMS dBFS → a tű célkitérése (0…NEEDLE_MAX). A kitérés a feszültséggel arányos, 0 VU a skála kb. 71 %-ánál.
  */
-export function vuFraction(rmsDbfs: number, refDbfs = VU_REF_DBFS): number {
+export function vuFraction(rmsDbfs: number, refDbfs: number = DEFAULT_VU_REF_DBFS): number {
   const vu = rmsDbfs - refDbfs;
   const u = Math.pow(10, vu / 20) / Math.pow(10, VU_TOP / 20);
   return clamp(u, 0, NEEDLE_MAX);

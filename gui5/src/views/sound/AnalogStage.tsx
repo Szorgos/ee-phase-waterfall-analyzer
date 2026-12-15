@@ -4,6 +4,8 @@ import {
   dbToLedCount,
   dbToLedIndex,
   formatClock,
+  formatVuRef,
+  VU_REF_OPTIONS,
   LEVEL_FLOOR_DB,
   needleAngleDeg,
   TT,
@@ -309,6 +311,8 @@ export function AnalogStage() {
   const styles = useDspStore((s) => s.analogStyles);
   const setMachine = useDspStore((s) => s.setAnalogMachine);
   const setStyle = useDspStore((s) => s.setAnalogStyle);
+  const vuRef = useDspStore((s) => s.vuRef);
+  const setVuRef = useDspStore((s) => s.setVuRef);
   const look = styles[machine];
 
   // a lemezcímke: cím, előadó, borító (a lejátszósávval azonos forrásból)
@@ -370,7 +374,8 @@ export function AnalogStage() {
     hostRef,
     feed,
     reducedMotion,
-    `${machine}|${look}|${lang}`,
+    // a referencia váltása álló rajznál is új tűcélt ad: újrarajzol
+    `${machine}|${look}|${lang}|${vuRef}`,
     (motion, sample, now) => {
       applyFrame(
         machineRef.current,
@@ -445,9 +450,9 @@ export function AnalogStage() {
   const caption = useMemo(
     () =>
       captionKeys(machine, ui, reducedMotion)
-        .map((k) => t(k))
+        .map((k) => t(k, { ref: formatVuRef(vuRef) }))
         .join(" "),
-    [machine, ui, reducedMotion, t]
+    [machine, ui, reducedMotion, t, vuRef]
   );
 
   const panel = analogPanel(machine, offline, ui);
@@ -518,6 +523,22 @@ export function AnalogStage() {
             ))}
           </div>
         )}
+        {machine === "vu" && (
+          <div className="aq-seg" role="group" aria-label={t("analog.vuRef.group")} data-testid="analog-vu-ref">
+            {VU_REF_OPTIONS.map((r) => (
+              <button
+                key={r}
+                type="button"
+                aria-pressed={vuRef === r}
+                onClick={() => setVuRef(r)}
+                title={t("analog.vuRef.title", { ref: formatVuRef(r) })}
+                data-testid={`btn-analog-vuref-${Math.abs(r)}`}
+              >
+                {`${formatVuRef(r)} dBFS`}
+              </button>
+            ))}
+          </div>
+        )}
         {machine === "led" && (
           <button
             type="button"
@@ -556,7 +577,7 @@ export function AnalogStage() {
           data-state={ui.state}
         >
           {machine === "vu" ? (
-            <VuDrawing key={`vu-${look}`} {...drawingProps} />
+            <VuDrawing key={`vu-${look}`} {...drawingProps} vuRef={vuRef} />
           ) : machine === "led" ? (
             <LedBarDrawing key="led-card" {...drawingProps} />
           ) : machine === "reel" ? (

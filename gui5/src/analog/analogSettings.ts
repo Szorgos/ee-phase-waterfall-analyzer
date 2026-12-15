@@ -2,6 +2,7 @@
  * Analóg fül: a gép- és a stílusválasztás mentése (gépenként külön stílus), a vízesés beállításaihoz hasonlóan
  * a böngésző tárában. A tár hiánya vagy hibás tartalma esetén az alapértéket adja.
  */
+import { DEFAULT_VU_REF_DBFS, isVuRef, type VuRefDbfs } from "./analogMath";
 
 export const ANALOG_MACHINES = ["reel", "tt", "vu", "led"] as const;
 export type AnalogMachine = (typeof ANALOG_MACHINES)[number];
@@ -67,6 +68,30 @@ export function loadAnalogStyles(): AnalogStyleMap {
     // hibás tartalom: alapérték
   }
   return out;
+}
+
+/** A VU-referencia (0 VU = … dBFS RMS) tárkulcsa; hiányzó vagy nem támogatott értékre az alapérték. */
+export const STORAGE_VU_REF = "aqulify_vu_ref";
+
+export function loadVuRef(): VuRefDbfs {
+  try {
+    const raw = localStorage.getItem(STORAGE_VU_REF);
+    if (raw !== null && raw.trim() !== "") {
+      const n = Number(raw);
+      if (isVuRef(n)) return n;
+    }
+  } catch {
+    // tár nélkül az alapérték
+  }
+  return DEFAULT_VU_REF_DBFS;
+}
+
+export function saveVuRef(ref: VuRefDbfs): void {
+  try {
+    localStorage.setItem(STORAGE_VU_REF, String(ref));
+  } catch {
+    // tár nélkül csak a munkamenet idejére
+  }
 }
 
 export function saveAnalogMachine(m: AnalogMachine): void {
