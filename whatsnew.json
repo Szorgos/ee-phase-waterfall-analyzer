@@ -1,6 +1,150 @@
 {
   "versions": [
     {
+      "version": "5.2.1",
+      "date": "2026-12-15",
+      "notes": {
+        "hu": [
+          "A VU-mérő referenciaszintje választható (−18, −14 vagy −12 dBFS, alapból −14), és a piros mező magyarázata megmutatja, hogy a hangos átlagszintet jelzi, nem torzítást.",
+          "Az Összevetésben a Mély–Közép–Magas sáv pontosan a grafikonhoz igazodik, így a határok ott vannak, ahol a görbén is.",
+          "A Most szól nézetben nagyobb a borító, a DSP-kártya pedig kompaktabb, összecsukva is.",
+          "A felső sáv letisztult: a béta jelzés megszűnt, a pontos verzió a jobb oldali jelvényben látszik."
+        ],
+        "en": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "es": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "fr": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "zh": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "de": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "it": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "nl": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "pl": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "ru": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "pt": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "ro": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "el": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "tr": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "fi": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "da": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "nb": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "sv": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "he": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "ja": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "ko": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "cs": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ],
+        "uk": [
+          "The VU meter reference level is now selectable (−18, −14 or −12 dBFS, −14 by default), and a short note explains that the red zone signals a high average loudness, not distortion.",
+          "In Compare, the Low–Mid–High band strip now lines up exactly with the graph, so the boundaries sit where they do on the curve.",
+          "Now Playing shows a larger cover and a more compact DSP card, even when collapsed.",
+          "The top bar is cleaner: the beta tag is gone, and the exact version is shown in the badge on the right."
+        ]
+      }
+    },
+    {
       "version": "5.2.0",
       "date": "2026-12-15",
       "notes": {
