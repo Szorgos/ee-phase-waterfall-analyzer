@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { SlidersHorizontal } from "lucide-react";
+import { NumberField } from "@/components/NumberField";
 import { ModulePanelHeader } from "@/components/ParamControls";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -173,15 +174,14 @@ export function OutputsPanel() {
               <span className="text-[11px] text-ink-muted">{t("mo.xover")}</span>
               <div className="flex items-center gap-1.5 flex-wrap">
                 {mo.crossovers.map((hz, i) => (
-                  <input
+                  <NumberField
                     key={i}
-                    type="number"
                     min={20}
                     max={20000}
                     step={1}
-                    value={Math.round(hz)}
-                    onChange={(e) => {
-                      const val = Math.min(20000, Math.max(20, Number(e.target.value) || 80));
+                    value={hz}
+                    format={(v) => String(Math.round(v))}
+                    onChange={(val) => {
                       const next = mo.crossovers.map((x, k) => (k === i ? val : x));
                       commit({ crossovers: next });
                     }}
@@ -318,17 +318,12 @@ export function OutputsPanel() {
               <div className="grid grid-cols-2 gap-2 text-[11px]">
                 <label className="flex flex-col gap-0.5 text-ink-muted">
                   <span>{t("mo.gain")} (dB)</span>
-                  <input
-                    type="number"
+                  <NumberField
                     min={-24}
                     max={6}
                     step={0.1}
                     value={out.gain}
-                    onChange={(e) =>
-                      patchOutput(idx, {
-                        gain: Math.min(6, Math.max(-24, Number(e.target.value) || 0)),
-                      })
-                    }
+                    onChange={(gain) => patchOutput(idx, { gain })}
                     className="aq-num-input w-full"
                   />
                 </label>
@@ -336,17 +331,12 @@ export function OutputsPanel() {
                   <span>
                     {t("mo.delay")} ({t("mo.cm", { cm: distCm })})
                   </span>
-                  <input
-                    type="number"
+                  <NumberField
                     min={0}
                     max={50}
                     step={0.1}
                     value={out.delay}
-                    onChange={(e) =>
-                      patchOutput(idx, {
-                        delay: Math.min(50, Math.max(0, Number(e.target.value) || 0)),
-                      })
-                    }
+                    onChange={(delay) => patchOutput(idx, { delay })}
                     className="aq-num-input w-full"
                   />
                 </label>
