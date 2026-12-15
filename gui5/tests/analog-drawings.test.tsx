@@ -4,10 +4,10 @@ import vm from "node:vm";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { armTargetAngle, reelRadii, REEL } from "@/analog/analogMath";
+import { armTargetAngle, grooveRadius, reelRadii, REEL, TT } from "@/analog/analogMath";
 import { ANALOG_MACHINES, ANALOG_STYLES, stylesForMachine } from "@/analog/analogSettings";
 import { useAppStore } from "@/store/appStore";
-import { VU_LAYOUT } from "@/views/sound/analog/geometry";
+import { grooveRadii, TT_LAYOUT, vuLayout } from "@/views/sound/analog/geometry";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { AnalogStage } from "@/views/sound/AnalogStage";
@@ -252,6 +252,53 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
     expect(part("runlamp")?.getAttribute("style")).toContain("--an-lamp-off)");
   });
 
+  it.each([0, 50, 100])("lemezjátszó (G2): %s mp-nél (0 / 0,5 / 1) a kirajzolt tű egy kirajzolt barázdán áll (±1 egység)", (pos) => {
+    useDspStore.setState({ analogMachine: "tt" });
+    setMedia({ position: pos });
+    act(() => root.render(<AnalogStage />));
+    runFrames(240); // a kar beáll
+    const m = /translate\(([-\d.]+) ([-\d.]+)\) rotate\(([-\d.]+)\)/.exec(part("arm")?.getAttribute("transform") ?? "");
+    expect(m).not.toBeNull();
+    const [px, py, a] = [Number(m![1]), Number(m![2]), (Number(m![3]) * Math.PI) / 180];
+    // a tű a kar koordinátarendszerében: translate(L 0) rotate(−22), majd (cx, cy)
+    const stylus = part("stylus")!;
+    const head = /translate\(([-\d.]+) ([-\d.]+)\) rotate\(([-\d.]+)\)/.exec(stylus.parentElement?.getAttribute("transform") ?? "")!;
+    const hb = (Number(head[3]) * Math.PI) / 180;
+    const sx0 = Number(stylus.getAttribute("cx") ?? 0);
+    const sy0 = Number(stylus.getAttribute("cy") ?? 0);
+    const lx = Number(head[1]) + sx0 * Math.cos(hb) - sy0 * Math.sin(hb);
+    const ly = Number(head[2]) + sx0 * Math.sin(hb) + sy0 * Math.cos(hb);
+    const x = px + lx * Math.cos(a) - ly * Math.sin(a);
+    const y = py + lx * Math.sin(a) + ly * Math.cos(a);
+    const r = Math.hypot(x - TT.C[0], y - TT.C[1]);
+    expect(Math.abs(r - grooveRadius(pos / 100)), `r = ${r}`).toBeLessThanOrEqual(1);
+    expect(Math.min(...grooveRadii().map((g) => Math.abs(g - r)))).toBeLessThanOrEqual(1);
+    expect(r).toBeGreaterThan(TT_LAYOUT.LABEL);
+    expect(r).toBeLessThan(TT_LAYOUT.RECORD);
+  });
+
+  it("orsós magnó (G2): a szalag első és utolsó pontja a két tekercs körén van (érintőpont)", () => {
+    for (const pos of [5, 30, 73, 95]) {
+      setMedia({ position: pos });
+      act(() => root.render(<AnalogStage />));
+      runFrames(3);
+      const d = part("tape")?.getAttribute("d") ?? "";
+      const nums = (s: string) => s.trim().split(/[\s,]+/).map(Number);
+      const first = nums(/^M([^LA]+)/.exec(d)![1]!);
+      const last = nums(/L([^LA]+)$/.exec(d)![1]!);
+      for (const [i, p] of [
+        [0, first],
+        [1, last],
+      ] as const) {
+        const pack = part(`pack${i}`)!;
+        const cx = Number(pack.getAttribute("cx"));
+        const cy = Number(pack.getAttribute("cy"));
+        const r = Number(pack.getAttribute("r"));
+        expect(Math.abs(Math.hypot(p[0]! - cx, p[1]! - cy) - r), `${pos} mp, tekercs ${i}`).toBeLessThanOrEqual(0.5);
+      }
+    }
+  });
+
   it("kevesebb mozgás: lejátszás közben sem forog a tányér, a kar azonnal a helyén", () => {
     reduced = true;
     useDspStore.setState({ analogMachine: "tt" });
@@ -281,9 +328,10 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
       act(() => useAppStore.setState({ lang }));
       for (const s of ANALOG_STYLES) {
         click(`btn-analog-style-${s}`);
+        const lay = vuLayout(s);
         for (const i of [0, 1] as const) {
-          const x0 = VU_LAYOUT.CX[i] - VU_LAYOUT.W / 2;
-          const x1 = x0 + VU_LAYOUT.W;
+          const x0 = lay.CX[i] - lay.W / 2;
+          const x1 = x0 + lay.W;
           const lamp = part(`lamp${i}`)!;
           const label = part(`peaklabel${i}`)!;
           const txt = label.textContent ?? "";

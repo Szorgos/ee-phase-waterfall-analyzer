@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { DEFAULT_VU_REF_DBFS, formatVuRef, needleAngleDeg, vuToFraction } from "@/analog/analogMath";
 import { CommonDefs, font, paint, v, type DrawingProps } from "./common";
-import { arcPath, f1, pt, VU_LAYOUT, vuPivot } from "./geometry";
+import { arcPath, f1, pt, VU_LAYOUT, vuLayout, vuPivot } from "./geometry";
 
 /**
  * Két VU-mérő (Bal, Jobb):
@@ -57,10 +57,11 @@ const PEAK_LAMP_R = 10;
 function Meter({ i, look, idp, reg, t, refLabel }: DrawingProps & { i: 0 | 1; refLabel: string }) {
   const line = look === "line";
   const wood = look === "wood";
-  const { W, H, TOP, R } = VU_LAYOUT;
-  const cx = VU_LAYOUT.CX[i];
+  // G2: a Fém / Fa / Vonalas mérő a grafikai terv arányait kapta (vuLayout); a rajz maga a G3-ban cserélődik.
+  const { W, H, TOP, R, CX } = vuLayout(look);
+  const cx = CX[i];
   const x0 = cx - W / 2;
-  const [pvx, pvy] = vuPivot(i);
+  const [pvx, pvy] = vuPivot(i, look);
   const ink = line ? v("ink") : v("an-face-ink");
   const redFrom = vuToFraction(0);
   const red = line ? v("danger") : v("an-scale-red");
@@ -178,7 +179,7 @@ function CardMeter({ i, idp, reg, t, refLabel }: DrawingProps & { i: 0 | 1; refL
   const { W, H, TOP, R } = VU_LAYOUT;
   const cx = VU_LAYOUT.CX[i];
   const x0 = cx - W / 2;
-  const [pvx, pvy] = vuPivot(i);
+  const [pvx, pvy] = vuPivot(i, "card");
   const redFrom = vuToFraction(0);
   const tipY = pvy - R - 22;
   const baseY = pvy - 40;

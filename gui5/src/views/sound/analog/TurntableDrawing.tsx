@@ -1,16 +1,18 @@
 import { memo } from "react";
 import { TT } from "@/analog/analogMath";
 import { CommonDefs, font, paint, v, type DrawingProps } from "./common";
-import { f1, grooveRadii, pt, shortLabel, TT_LAYOUT } from "./geometry";
+import { f1, grooveRadii, pt, shortLabel, TT_LAYOUT, TT_VIEW } from "./geometry";
 
 /**
- * Lemezjátszó (Fém / Fa / Vonalas), a V0-makett rajza szerint: keskenyebb lábazat, gomb nincs, csak a gravírozott
- * fordulatszám és a forgáskor világító fény (V0-döntések).
+ * Lemezjátszó (Fém / Fa / Vonalas): gomb nincs, csak a gravírozott fordulatszám és a forgáskor világító fény
+ * (V0-döntések). G2: a V0-makett rajza az új geometriára (760 × 408 egység, a tulajdonos 2026-12-15-i grafikai
+ * terve) igazítva; az új anyagú rajz és az S-kar a G5 dolga.
  * Képkockánként változó részek (`data-part`): disc és strobe (tányérszög), arm (karszög), runlamp.
+ * A `stylus` a tű hegye a kar koordinátáiban (a tesztek ebből mérik, hogy a tű a barázdán van).
  * A címke a borítót mutatja (körre vágva, a lemezzel forog); borító nélkül a címet és az előadót.
  */
 
-export const TT_VIEWBOX = "0 0 950 780";
+export const TT_VIEWBOX = `0 0 ${TT_VIEW.W} ${TT_VIEW.H}`;
 
 export interface TurntableLabel {
   title: string;
@@ -31,7 +33,8 @@ function TurntableDrawingBody({ look, idp, reg, label, rpmLabel }: TurntableProp
   const [cx, cy] = TT.C;
   const [px, py] = TT.P;
   const L = TT.L;
-  const { PLATTER: RP, RECORD: RREC, LABEL: RLBL, BANDS } = TT_LAYOUT;
+  const { PLATTER: RP, RECORD: RREC, LABEL: RLBL, BANDS, STROBE_R } = TT_LAYOUT;
+  const { W, H } = TT_VIEW;
   const metal = line ? paint(v("surface-2"), v("border-strong"), 2) : paint(`url(#${idp}chrome)`);
   const plinth = line
     ? paint(v("surface-1"), v("border-strong"))
@@ -40,7 +43,7 @@ function TurntableDrawingBody({ look, idp, reg, label, rpmLabel }: TurntableProp
       : paint(`url(#${idp}plate)`);
   const strobe: Array<{ x: number; y: number; a: number }> = [];
   for (let i = 0; i < 90; i++) {
-    const [x, y] = pt(cx, cy, RP - 7, i * 4);
+    const [x, y] = pt(cx, cy, STROBE_R, i * 4);
     strobe.push({ x, y, a: i * 4 + 90 });
   }
   const [rx, ry] = pt(px, py, L * TT_LAYOUT.REST_AT, TT.REST);
@@ -89,35 +92,35 @@ function TurntableDrawingBody({ look, idp, reg, label, rpmLabel }: TurntableProp
       </defs>
 
       {/* lábazat */}
-      <rect x={24} y={22} width={902} height={736} rx={line ? 14 : 18} {...plinth} />
+      <rect x={8} y={8} width={W - 16} height={H - 16} rx={line ? 12 : 14} {...plinth} />
       {wood && (
         <>
-          <rect x={24} y={22} width={902} height={736} rx={18} {...paint(`url(#${idp}grain)`)} />
-          <rect x={46} y={44} width={858} height={692} rx={8} fill="none" {...paint(undefined, v("an-wood-inset"))} />
+          <rect x={8} y={8} width={W - 16} height={H - 16} rx={14} {...paint(`url(#${idp}grain)`)} />
+          <rect x={22} y={22} width={W - 44} height={H - 44} rx={6} fill="none" {...paint(undefined, v("an-wood-inset"))} />
           {/* porvédő-zsanérok */}
-          <rect x={180} y={18} width={70} height={12} rx={3} {...paint(v("an-chrome-mid"))} />
-          <rect x={700} y={18} width={70} height={12} rx={3} {...paint(v("an-chrome-mid"))} />
+          <rect x={140} y={4} width={56} height={9} rx={2} {...paint(v("an-chrome-mid"))} />
+          <rect x={560} y={4} width={56} height={9} rx={2} {...paint(v("an-chrome-mid"))} />
         </>
       )}
       {!line && !wood && (
         <>
-          <rect x={24} y={22} width={902} height={736} rx={18} {...paint(`url(#${idp}hair)`)} />
-          <rect x={25} y={23} width={900} height={734} rx={17} fill="none" {...paint(undefined, v("an-edge-hi"))} />
+          <rect x={8} y={8} width={W - 16} height={H - 16} rx={14} {...paint(`url(#${idp}hair)`)} />
+          <rect x={9} y={9} width={W - 18} height={H - 18} rx={13} fill="none" {...paint(undefined, v("an-edge-hi"))} />
         </>
       )}
 
       {/* tányér, stroboszkóp-pöttyök, alátét, lemez */}
-      {!line && <circle cx={cx} cy={cy + 6} r={RP + 4} {...paint(v("an-shadow"))} />}
+      {!line && <circle cx={cx} cy={cy + 4} r={RP + 3} {...paint(v("an-shadow"))} />}
       <circle cx={cx} cy={cy} r={RP} {...metal} />
       <g ref={reg("strobe")} data-part="strobe" {...paint(line ? v("ink-subtle") : v("an-strobe"))}>
         {strobe.map((s, i) => (
-          <rect key={i} x={f1(s.x - 1.6)} y={f1(s.y - 3.2)} width={3.2} height={6.4} transform={`rotate(${s.a} ${s.x} ${s.y})`} />
+          <rect key={i} x={f1(s.x - 1.2)} y={f1(s.y - 2.2)} width={2.4} height={4.4} transform={`rotate(${s.a} ${s.x} ${s.y})`} />
         ))}
       </g>
       <circle
         cx={cx}
         cy={cy}
-        r={RP - 15}
+        r={RREC + 2}
         {...paint(line ? v("surface-2") : wood ? v("an-dark-part") : v("an-rubber"))}
       />
       <circle cx={cx} cy={cy} r={RREC} {...paint(line ? v("surface-3") : `url(#${idp}vinyl)`)} />
@@ -153,62 +156,62 @@ function TurntableDrawingBody({ look, idp, reg, label, rpmLabel }: TurntableProp
         )}
         {hasText && (
           <g data-part="labeltext" textAnchor="middle">
-            <text x={cx} y={cy - 34} style={font(15, 600, v("an-label-ink"))}>
+            <text x={cx} y={cy - 19} style={font(9, 600, v("an-label-ink"))}>
               {shortLabel(label.title, 18)}
             </text>
-            <text x={cx} y={cy + 46} style={font(13, 500, v("an-label-ink"))}>
+            <text x={cx} y={cy + 25} style={font(8, 500, v("an-label-ink"))}>
               {shortLabel(label.artist, 22)}
             </text>
           </g>
         )}
       </g>
-      <circle cx={cx} cy={cy} r={7} {...metal} />
+      <circle cx={cx} cy={cy} r={5} {...metal} />
 
       {/* hangkar: alap, kartámasz, kar */}
       <circle
         cx={px}
         cy={py}
-        r={54}
+        r={44}
         {...line ? paint(v("surface-2"), v("border-strong")) : wood ? paint(v("an-dark-part")) : paint(`url(#${idp}anod)`)}
       />
-      <circle cx={px} cy={py} r={30} {...metal} />
+      <circle cx={px} cy={py} r={24} {...metal} />
       <rect
-        x={f1(rx - 9)}
-        y={f1(ry - 14)}
-        width={18}
-        height={28}
-        rx={4}
+        x={f1(rx - 6)}
+        y={f1(ry - 9)}
+        width={12}
+        height={18}
+        rx={3}
         {...line ? paint(v("surface-3"), v("border-strong")) : paint(v("an-rubber"))}
       />
       <g ref={reg("arm")} data-part="arm" transform={`translate(${px} ${py}) rotate(${TT.REST})`}>
-        <rect x={-104} y={-20} width={52} height={40} rx={9} {...metal} />
+        <rect x={-62} y={-12} width={32} height={24} rx={6} {...metal} />
         <rect
-          x={-56}
-          y={-5}
-          width={L - 52}
-          height={10}
-          rx={5}
+          x={-34}
+          y={-3.5}
+          width={L - 32}
+          height={7}
+          rx={3.5}
           {...line ? paint(v("surface-2"), v("border-strong")) : paint(`url(#${idp}tube)`)}
         />
         <g transform={`translate(${L} 0) rotate(-22)`}>
           <rect
-            x={-66}
-            y={-15}
-            width={74}
-            height={30}
-            rx={5}
+            x={-40}
+            y={-10}
+            width={46}
+            height={20}
+            rx={4}
             {...line ? paint(v("surface-3"), v("border-strong")) : wood ? paint(v("an-dark-part")) : paint(`url(#${idp}tube)`)}
           />
-          <path d="M-10 -15l22 -18" strokeWidth={4} strokeLinecap="round" {...paint(undefined, line ? v("border-strong") : v("an-chrome-mid"))} />
-          <circle r={3} {...paint(line ? v("accent-text") : v("an-stylus"))} />
+          <path d="M-6 -10l14 -12" strokeWidth={3} strokeLinecap="round" {...paint(undefined, line ? v("border-strong") : v("an-chrome-mid"))} />
+          <circle data-part="stylus" r={2} {...paint(line ? v("accent-text") : v("an-stylus"))} />
         </g>
-        <circle r={16} {...metal} />
+        <circle r={11} {...metal} />
       </g>
 
       {/* gravírozott fordulatszám és a forgáskor világító fény (gomb nincs) */}
       <g style={font(14, 500, engrave)}>
-        <circle ref={reg("runlamp")} data-part="runlamp" cx={762} cy={721} r={4} {...paint(v("an-lamp-off"))} />
-        <text x={776} y={726}>
+        <circle ref={reg("runlamp")} data-part="runlamp" cx={600} cy={384} r={4} {...paint(v("an-lamp-off"))} />
+        <text x={614} y={389}>
           {rpmLabel}
         </text>
       </g>

@@ -202,7 +202,7 @@ function applyFrame(
 ): void {
   if (machine === "vu") {
     [m.needleL, m.needleR].forEach((n, i) => {
-      const [px, py] = vuPivot(i as 0 | 1);
+      const [px, py] = vuPivot(i as 0 | 1, look);
       setAttr(parts[`needle${i}`], "transform", `rotate(${r1(needleAngleDeg(n.x))} ${px} ${py})`);
     });
     if (look === "card") {
