@@ -3379,7 +3379,14 @@ static void testReopenForSettings() {
     CHECK(p.open(path, &err) && out->rate == 192000 && p.leadInFrames() == leadOf(192000),
           "a rámpa megnyílt 192 kHz-en, az indítás eleji csendjével (%llu keret)",
           static_cast<unsigned long long>(p.leadInFrames()));
-    CHECK(p.audibleIsPlainFile(), "megnyitott helyi fájl: audibleIsPlainFile() igaz");
+    // Az audibleIsPlainFile() szándékosan try_to_lock-kal olvas: foglalt zárnál a legutóbb látott
+    // értéket adja. Ezért állapotra várunk (legfeljebb kb. 1 s), nem egyszeri kérdés.
+    bool plainSeen = p.audibleIsPlainFile();
+    for (int i = 0; !plainSeen && i < 200; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        plainSeen = p.audibleIsPlainFile();
+    }
+    CHECK(plainSeen, "megnyitott helyi fájl: audibleIsPlainFile() igaz");
     pullFrames(p, *out, static_cast<size_t>(leadOf(192000)) + 96000); // a csend és 0,5 s zene elszól
     const double pos0 = p.position();
     CHECK(std::fabs(pos0 - 0.5) < 0.02 && p.leadInFrames() == 0, "0,5 s-nál tart, a csend elfogyott (%.4f s)", pos0);
