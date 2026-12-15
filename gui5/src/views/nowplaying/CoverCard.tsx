@@ -103,6 +103,11 @@ export function CoverCard() {
 
   const fmtBadge = media.live ? "LIVE" : formatMediaFmt(media.fmt);
   const activeDspCount = ALL_DSP_MODULES.filter((id) => modules[id]).length;
+  const stateBadgeText = streaming
+    ? t("streamer.originalFile")
+    : media.playing
+      ? t("cover.playingBadge", { n: activeDspCount })
+      : t("cover.idleBadge", { n: activeDspCount });
 
   return (
     <Card
@@ -141,14 +146,11 @@ export function CoverCard() {
 
       <div className="aq-np-cover-meta">
         <span
-          className="px-2 py-0.5 rounded-sm border border-border bg-surface-2 font-mono text-[11px] text-ink-muted truncate"
+          className="px-2 py-0.5 rounded-sm border border-border bg-surface-2 font-mono text-[11px] text-ink-muted max-w-full whitespace-normal break-words leading-tight"
+          title={stateBadgeText}
           data-testid="cover-state-badge"
         >
-          {streaming
-            ? t("streamer.originalFile")
-            : media.playing
-              ? t("cover.playingBadge", { n: activeDspCount })
-              : t("cover.idleBadge", { n: activeDspCount })}
+          {stateBadgeText}
         </span>
         {fmtBadge && (
           <span
@@ -168,7 +170,8 @@ export function CoverCard() {
         )}
         {media.app && (
           <span
-            className="px-2 py-0.5 rounded-sm border border-border bg-surface-1 font-mono text-[11px] text-ink-subtle truncate"
+            className="px-2 py-0.5 rounded-sm border border-border bg-surface-1 font-mono text-[11px] text-ink-subtle shrink-0 max-w-full whitespace-normal break-words leading-tight"
+            title={media.app}
             data-testid="cover-app-badge"
           >
             {media.app}

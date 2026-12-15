@@ -704,13 +704,12 @@
   z-index: 1;
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 6px;
   width: var(--np-cover-w);
   max-width: 100%;
   min-width: 0;
   min-height: 24px;
-  overflow: hidden;
 }
 
 /* Modern ág: 2D méretkonténer a színpad tényleges szélességére (cqw) és magasságára (cqh) */
@@ -933,9 +932,8 @@
   font-weight: 600;
   line-height: 1.2;
   width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .aq-np-tile-state {

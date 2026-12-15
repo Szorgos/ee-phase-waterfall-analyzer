@@ -95,7 +95,16 @@ export function SignalPathCard({
   if (dsdName) {
     srcParts.push(dsdName);
   } else {
-    const srcRate = path?.player?.srcRate ?? media.fmt?.rate ?? sampleRate ?? lastStatus?.sr;
+    const playerRate = typeof path?.playerRate === "number" && Number.isFinite(path.playerRate) ? path.playerRate : 0;
+    const isPlayerActive = playerRate > 0 || (typeof path?.player?.srcRate === "number" && path.player.srcRate > 0);
+    const liveRate =
+      typeof lastStatus?.liveUpsample?.srcRate === "number" && lastStatus.liveUpsample.srcRate > 0
+        ? lastStatus.liveUpsample.srcRate
+        : undefined;
+    // Élő úton a rendszerhang tényleges bemeneti rátáját mutatjuk (liveUpsample.srcRate), és nem esünk vissza a motor rátájára.
+    const srcRate = isPlayerActive
+      ? (path?.player?.srcRate ?? media.fmt?.rate ?? sampleRate ?? lastStatus?.sr)
+      : (liveRate ?? media.fmt?.rate);
     const rateStr = fmtRate(srcRate);
     if (rateStr) srcParts.push(rateStr);
   }

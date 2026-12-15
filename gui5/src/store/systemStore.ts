@@ -380,6 +380,9 @@ const DEFAULT_ERR_REP: ErrorReportState = {
   feedback: null,
 };
 
+// F1: saját set_audio_opts után az audio_opts visszaigazolásakor kérjük le a friss state-et (quality.tier).
+let pendingAudioOptsSync = false;
+
 export const useSystemStore = create<SystemState>((set, get) => ({
   audioOpts: {
     buffer: 0,
@@ -556,6 +559,10 @@ export const useSystemStore = create<SystemState>((set, get) => ({
         // A motor audio_opts üzenettel igazolja vissza a tanácsadó parancsokat: várakozás és hiba törlődik
         ...(prev.laPending ? { laPending: false, laError: null } : {}),
       }));
+      if (pendingAudioOptsSync) {
+        pendingAudioOptsSync = false;
+        sendEngineMessage({ type: "get_state" });
+      }
       return;
     }
 
@@ -766,6 +773,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
     set({ audioOpts: nextOpts });
     const affinity = Boolean(prev.lastStatus?.loadAdvisor?.affinity);
     const payload = buildAudioOptsPayload(nextOpts, prev.audioCaps, affinity);
+    pendingAudioOptsSync = true;
     sendEngineMessage({ type: "set_audio_opts", opts: payload });
   },
 

@@ -23,7 +23,7 @@ const pos = (v: unknown): number => (typeof v === "number" && Number.isFinite(v)
  * `chainTransparent(p)`, illetve DoP); a DSD → PCM átalakítást, a felmintavételezést és a rátaváltást nem veszi
  * figyelembe. Ezeket a `status` meglévő mezőiből olvassuk ki:
  *   - `media.fmt.dsd` > 0 és nincs DoP / natív DSD (`path.dop.active`): a DSD PCM-re alakul;
- *   - `upsample.active`: a beépített lejátszó felmintavételez (a „szűrő a DAC rátáján” is ide tartozik);
+ *   - `upsample.active`: a beépített lejátszó felmintavételez (a „szűrő a DAC rátáján” is ide tartozik); csak akkor számít, ha a lejátszó szól (`path.playerRate` > 0);
  *   - `liveUpsample.active`: a rendszerhang felmintavételezése, kivéve az 1:1 átengedést (`converter: "none"`);
  *     csak akkor számít, ha a lejátszó nem szól (`path.playerRate` = 0);
  *   - rátaváltás: a forrás rátája (`media.fmt.rate`) ≠ a lejátszó kimenő rátája (`path.playerRate`), vagy az
@@ -39,10 +39,10 @@ export function detectSignalConversion(status: ConversionStatus | null | undefin
 
   if (pos(fmt?.dsd) > 0) return "dsd";
 
-  const ups = status?.upsample;
-  if (ups?.active === true) return "upsample";
-
   const playerRate = pos(path?.playerRate);
+  const ups = status?.upsample;
+  if (playerRate > 0 && ups?.active === true) return "upsample";
+
   const live = status?.liveUpsample;
   if (playerRate === 0 && live?.active === true && !(live.ownEngine === true && live.converter === "none")) {
     return "upsample";

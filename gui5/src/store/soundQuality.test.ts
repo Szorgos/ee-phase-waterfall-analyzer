@@ -11,6 +11,7 @@ vi.mock("@/ws/session", () => ({
 
 import { sendEngineMessage } from "@/ws/session";
 import { useDspStore } from "./dspStore";
+import { useSystemStore } from "./systemStore";
 import type { QualityState } from "@/ws/protocol";
 
 // ----- parseQualityState (az ingestServerMessage-en keresztül) -----
@@ -150,5 +151,30 @@ describe("undoQualityTier", () => {
     useDspStore.setState({ quality: { ...VALID_QUALITY, undo: true } });
     useDspStore.getState().undoQualityTier();
     expect(useDspStore.getState().quality?.undo).toBe(false);
+  });
+});
+
+// ----- F1: updateAudioOpts után get_state lekérdezés, hogy quality.tier frissüljön -----
+
+describe("updateAudioOpts → quality.tier frissítés (F1)", () => {
+  beforeEach(() => {
+    resetStore();
+    vi.clearAllMocks();
+  });
+
+  it("set_audio_opts után az audio_opts visszaigazolásakor elküldi a get_state üzenetet is", () => {
+    useDspStore.setState({ quality: { ...VALID_QUALITY, tier: "low" } });
+    useSystemStore.getState().updateAudioOpts({ liveUpsampleEngine: "fft64" });
+
+    let calls = vi.mocked(sendEngineMessage).mock.calls.map((c) => c[0] as { type: string });
+    expect(calls.at(-1)?.type).toBe("set_audio_opts");
+
+    useSystemStore.getState().ingestServerMessage({
+      type: "audio_opts",
+      opts: { liveUpsampleEngine: "fft64" },
+    } as never);
+
+    calls = vi.mocked(sendEngineMessage).mock.calls.map((c) => c[0] as { type: string });
+    expect(calls.some((c) => c.type === "get_state")).toBe(true);
   });
 });
