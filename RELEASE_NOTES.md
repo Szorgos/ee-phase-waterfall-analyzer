@@ -1,3 +1,21 @@
+### Újdonságok (5.2.2)
+
+**Letöltés (5.2.2):**
+- Windows 11: [Aqulify-Setup-5.2.2.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.2/Aqulify-Setup-5.2.2.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.2/Aqulify-Setup-5.2.2.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.2.2-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.2/Aqulify-5.2.2-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.2/Aqulify-5.2.2-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.2.2.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.2/Aqulify-Linux-5.2.2.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.2/Aqulify-Linux-5.2.2.tar.gz.sha256))
+- Fedora: [aqulify-5.2.2-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.2/aqulify-5.2.2-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.2.2-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.2/aqulify_5.2.2-1_amd64.deb) · Arch: [aqulify-5.2.2-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.2/aqulify-5.2.2-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.2.2-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.2/aqulify_5.2.2-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.2/aqulify_5.2.2-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-alkalmazás 1.8.0 (változatlan, az 5.1.0-s kiadásban): [Aqulify-Remote-1.8.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+Ez a kiadás az Analóg nézet rajzait újítja meg, és kényelmesebbé teszi a számmezők kitöltését. A hangfeldolgozás nem változott, az Android-alkalmazás sem (1.8.0). Az 5.2.0 ismert korlátai továbbra is érvényesek (lásd az alábbi 5.2.0 fejezetet).
+
+- **Élethűbb Analóg nézet:** a VU-mérőpár, az orsós magnó és a lemezjátszó új, részletesebb rajzot kapott a Fém, a Fa és a Vonalas stílusban. A Fém világos témán titán, sötét témán grafit színű. A lemezjátszón a hosszú cím és előadó sem lóg ki a címkéről. A VU-mérő alapértelmezett „Tömör kártya” stílusa és a LED-sáv nem változott.
+- **Kényelmesebb számbevitel** (egy felhasználói észrevétel alapján): az EQ-sávok (frekvencia, erősítés, Q, szélesség), a kimenetek (keresztváltó, erősítés, késleltetés) és a csúszkák melletti számmezők gépelés közben nem ugranak a tartomány szélére. A tartományon kívüli értéket piros keret jelzi, és a mező elhagyásakor a határhoz igazodik; az Esc visszaállítja az előző értéket.
+- **Pontosabb dokumentáció:** a README több állítását a program tényleges működéséhez igazítottuk.
+- **Ismert korlát:** keskeny ablakban (telefonméretben) az új VU-mérőpár kicsi; a keskeny elrendezés egy következő kiadásban javul.
+
 ### Újdonságok (5.2.1)
 
 **Letöltés (5.2.1):**

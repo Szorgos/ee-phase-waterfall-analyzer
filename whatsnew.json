@@ -1,6 +1,104 @@
 {
   "versions": [
     {
+      "version": "5.2.2",
+      "date": "2026-12-15",
+      "notes": {
+        "hu": [
+          "Élethűbb gépek az Analóg nézetben: a VU-mérőpár, az orsós magnó és a lemezjátszó új, részletes rajzot kapott a Fém, a Fa és a Vonalas stílusban, a lemezcímke szövege pedig hosszú címnél sem lóg ki.",
+          "Kényelmesebb számbevitel: az EQ-sávok, a kimenetek és a csúszkák számmezője gépelés közben nem ugrik el, így a 8000 Hz, a −3 dB vagy a 0,7-es Q egyszerűen beírható."
+        ],
+        "en": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "es": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "fr": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "zh": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "de": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "it": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "nl": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "pl": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "ru": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "pt": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "ro": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "el": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "tr": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "fi": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "da": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "nb": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "sv": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "he": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "ja": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "ko": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "cs": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ],
+        "uk": [
+          "More lifelike machines in the Analog view: the VU meter pair, the reel-to-reel deck and the turntable have new, detailed drawings in the Metal, Wood and Line styles, and long titles no longer spill over the record label.",
+          "Easier number entry: the number fields for EQ bands, outputs and sliders no longer jump while you type, so 8000 Hz, −3 dB or a Q of 0.7 can be typed in directly."
+        ]
+      }
+    },
+    {
       "version": "5.2.1",
       "date": "2026-12-15",
       "notes": {
