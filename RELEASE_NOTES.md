@@ -1,3 +1,50 @@
+### Újdonságok (5.2.0)
+
+**Letöltés (5.2.0):**
+- Windows 11: [Aqulify-Setup-5.2.0.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.0/Aqulify-Setup-5.2.0.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.0/Aqulify-Setup-5.2.0.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.2.0-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.0/Aqulify-5.2.0-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.0/Aqulify-5.2.0-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.2.0.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.0/Aqulify-Linux-5.2.0.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.0/Aqulify-Linux-5.2.0.tar.gz.sha256))
+- Fedora: [aqulify-5.2.0-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.0/aqulify-5.2.0-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.2.0-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.0/aqulify_5.2.0-1_amd64.deb) · Arch: [aqulify-5.2.0-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.0/aqulify-5.2.0-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.2.0-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.0/aqulify_5.2.0-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.2.0/aqulify_5.2.0-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-alkalmazás 1.8.0 (változatlan, az 5.1.0-s kiadásban): [Aqulify-Remote-1.8.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+> **Ha 5.0.0–5.0.2-es verzióról frissítesz az új, 5.0-s felületen:** ezekben a verziókban az 5.0-s felület frissítés-keresése nem találja meg az új kiadásokat. Kérünk, ezt az egy frissítést töltsd le a weboldalról (https://aqulify.pages.dev/hu/) vagy a fenti linkekről, és telepítsd a meglévő fölé. Az 5.1.0-tól a frissítés-keresés az 5.0-s felületen is magától működik.
+
+Ez a kiadás az 5.0-s felület megújítását és a túlterhelés-érzékelést hozza. A hangfeldolgozás bitpontossági viselkedése nem változott: ahol a DSP nem módosít a jelen, a jel érintetlenül megy át (Linuxon mérve: a bemenet és a kimenet SHA-256 összevetésével, null kimeneten, FLAC 192/24 és 96/24, illetve 48/16-os rendszerhang mellett). A régi (4.x) felületen csak a verziószám változott. Az Android-alkalmazás nem változott (1.8.0).
+
+- **Megújított 5.0-s felület:**
+  - Új keret: alsó inspektor, egysoros fejléc, a Hangminőség-oszlop helye (jobbra, balra vagy alul) és mérete állítható, a felső menüsor minden szélességen elfér.
+  - Kártyás Beállítások és négy új témacsalád; VU-mérők az Analóg fülön és a lejátszósávban; a Most szól nézet borító- és DSP-kártyával.
+  - Hangzás nézet új EQ-grafikonnal, célsávval az EQ-vásznon, és az EQ fázisgrafikonja a futó mód szerint. Eszközök › Összevetés oldal.
+  - A felületen a feliratok a tényleges állapotot mondják; több levágott vagy nyers felirat javítva.
+
+- **Túlterhelés-javaslat:** a motor másodpercenként méri a szálak CPU-idejét és a kimenet kihagyásait. Ha a gép nem bírja a beállítást, a felület könnyebb beállítást javasol (Átállítás, Más könnyítés…, Most nem, Ne figyelmeztessen), amely egy kattintással visszavonható. Az új Beállítások › Mintavételezés › Terhelés kártya mutatja az állapotot, a simított tartalékot és az alkalmazott könnyítéseket. A lépést a motor csak akkor fogadja el, ha éppen ajánlott, és a könnyítés nem állíthatja le az EQ-t. Linuxon van végső védőháló is: a rendszerhang felmintavételezése csak tartós hangkimaradásnál kapcsol ki magától, és újrapróbálható.
+  - Windowson és macOS-en a figyelő és a vezérlő megvan, de valódi Windows-eszközön, ASIO-n és DAC-on, valamint macOS-en még nem próbáltuk ki; a rendszerhang védőhálója ezeken a rendszereken nincs megvalósítva.
+
+- **EQ:**
+  - Az EQ-adatbázis (OPRA) új forrásként használható a kész EQ betöltésében; az adatot kattintásra tölti le, a forrás megjelölésével.
+  - A betöltött EQ előerősítése követi a görbét, így a jel kevésbé vezérelhet túl; az EQ-skála betöltés után is igazodik.
+
+- **Mérési grafikon:** a kurzorsor a frekvencia mellett a hangjegyet és az eltérést is mutatja (hangolás 400–480 Hz); sávnév-csík a frekvenciatengelyes grafikonokon; „Kép” gomb a grafikon PNG-ként való mentéséhez. macOS-en natív mentőablak jelenik meg; ezt valódi Macen még nem próbáltuk ki.
+
+- **Élő korlát:** Automatikus módban a 30 ms-os korlát csak ismert videós forrásnál kapcsol be; az ismeretlen forrás, a zene és a felismerés nélküli platform (macOS) a választott módot kapja.
+
+- **Javítások:**
+  - A tekerősáv húzott pozíciója nem ragad be Stop vagy számváltás után.
+  - Linux: az élő felmintavételezés nem kapcsol ki tartósan, ha a forrás megáll (#118).
+  - macOS: ha a kimenet IOProc-ja nem indul el, a motor egyszer újrapróbálja, utána őszinte hibakódot ad (#116). Valódi Macen még nem ellenőrzött.
+  - Szobakorrekció visszavonása: a limitert, a késleltetést, a polaritást és az A/B állást is visszaállítja; a Magic és a konvolver kapcsolója a motor állapotát követi.
+
+- **Ismert korlátok:**
+  - Több kimenetnél (Linux, macOS) a pozitív útszint és az út EQ-emelése a limiter után hat, ezért bekapcsolt limiter mellett is túlvezérelhet a kimenet. Ez korábbi verziók óta így van; a felület figyelmeztet, ha emelés van. A hangút nem változott.
+  - A limiter True Peak túlmintavételezése 176,4 kHz-től nem fut; a panel ezt kiírja.
+  - Két zónánál, rendszerhang és saját felmintavételezés mellett a második zóna 48 kHz-en marad: a 192 kHz-es jelet lassabban kapja; ezt a végső teszt találta, javítása nem része ennek a kiadásnak.
+  - DSD256 → 768 kHz átalakítás két zónával a próbagépen kihagyott; a túlterhelés-tanácsadó ezt nem minden futásban jelezte.
+  - Nem ellenőrizve: valódi DAC, Windows-motor és ASIO, macOS, Raspberry Pi, telefon, Bluetooth.
+
+- **Fordítások:** az új feliratok magyarul és angolul készültek; a többi nyelven egyelőre angolul jelennek meg.
+
 ### Újdonságok (5.1.2)
 
 **Letöltés (5.1.2):**

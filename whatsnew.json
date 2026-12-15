@@ -1,6 +1,150 @@
 {
   "versions": [
     {
+      "version": "5.2.0",
+      "date": "2026-12-15",
+      "notes": {
+        "hu": [
+          "Új, rendezettebb felület: kártyás Beállítások, új színtémák, célsáv az EQ-grafikonon, VU-mérők az Analóg fülön és a lejátszósávban, albumborítós Most szól nézet, és új Összevetés oldal az Eszközök között.",
+          "Biztosabb lejátszás gyengébb gépen: ha a hangfeldolgozás túlterheli a gépet, a program könnyebb beállítást javasol, amelyet egy kattintással alkalmazhatsz és visszavonhatsz.",
+          "Több kész EQ: a nyílt EQ-adatbázisból is betölthetsz fejhallgatóprofilt, és az előerősítés a betöltött EQ-hoz igazodik, hogy ne vezéreljen túl.",
+          "Megbízhatóbb működés: a tekerősáv nem ragad be, a Linuxos élő felmintavételezés a forrás szünete után sem kapcsol ki tartósan, a mérési grafikon a kurzornál hangjegyet mutat, és képként is menthető."
+        ],
+        "en": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "es": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "fr": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "zh": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "de": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "it": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "nl": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "pl": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "ru": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "pt": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "ro": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "el": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "tr": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "fi": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "da": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "nb": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "sv": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "he": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "ja": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "ko": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "cs": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ],
+        "uk": [
+          "A tidier interface: card-style Settings, new color themes, a target band on the EQ graph, VU meters on the Analog tab and in the player bar, a Now Playing view with album art, and a new Compare page under Tools.",
+          "More reliable playback on weaker machines: if audio processing overloads the computer, the app suggests a lighter setting that you can apply and undo with one click.",
+          "More ready-made EQs: you can also load a headphone profile from the open EQ database, and the preamp adjusts to the loaded EQ so it does not overdrive.",
+          "More dependable behavior: the seek bar no longer sticks, live upsampling on Linux no longer stays off after the source pauses, and the measurement graph shows the musical note at the cursor and can be saved as an image."
+        ]
+      }
+    },
+    {
       "version": "5.1.2",
       "date": "2026-12-10",
       "notes": {
