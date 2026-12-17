@@ -103,6 +103,10 @@ int main() {
         const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         CHECK(!res.empty(), "%s: eredmény érkezett (%.1f s)", ch, secs);
         if (res.empty()) { lastErrors(); continue; }
+        // K1: a mérőjel bemelegítéssel kezdődik (zaj + csend a sweep előtt), ezért a mérés legalább ennyivel hosszabb
+        const double warmSec = MeasurementSession::kWarmupSec + MeasurementSession::kWarmupGapSec;
+        CHECK(secs > warmSec + MeasurementSession::kLeadSec + cfg.durationSec, "%s: a mérés a bemelegítéssel együtt fut (%.1f s > %.1f s)",
+              ch, secs, warmSec + MeasurementSession::kLeadSec + cfg.durationSec);
         const auto f = jsonArr(res, "freqs"), m = jsonArr(res, "measured_dbs");
         double maxDev = 0.0, atF = 0.0;
         for (size_t i = 0; i < f.size() && i < m.size(); ++i)
@@ -129,7 +133,9 @@ int main() {
         { std::lock_guard<std::mutex> lk(g_mu); g_posts.clear(); }
         std::string err;
         CHECK(s.startLevelCheck("dac_st", -20.0f, "both", err), "a szintpróba elindul");
-        std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+        // K1: a szintüzenetek a rövid bemelegítés után indulnak
+        std::this_thread::sleep_for(std::chrono::milliseconds(2500 + static_cast<int>(1000.0 *
+            (MeasurementSession::kLevelWarmupSec + MeasurementSession::kLevelWarmupGapSec))));
         s.stop();
         for (int i = 0; i < 100 && s.busy(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
         double maxPk = -200.0;

@@ -305,6 +305,10 @@ struct FakeWorld {
     bool enableAgc = false;                      // automatikus erősítés (0,5 s időállandó)
     float noiseGateThresh = 0.0f;                // zajkapu küszöb (0 = ki)
     std::vector<AutoEqBand> micResponse;         // a mikrofon saját frekvenciamenete
+    // K1: a kimenet megnyitásának hatásai (a lejátszás kezdetétől, usbLatencyMs késéssel)
+    float playPop = 0.0f;                        // "pattanás": ekkora csúcsú, 2 ms időállandóval lecsengő lökés
+    float outputHiss = 0.0f;                     // a működő kimenet / erősítő zaja (egyenletes, ± ennyi)
+    float stationaryNoise = 0.0f;                // a szoba állandó zaja a felvétel elejétől (egyenletes, ± ennyi)
 };
 
 static bool readStereoFloatWav(const std::string& path, std::vector<float>& L, std::vector<float>& R) {
@@ -343,6 +347,21 @@ public:
             const size_t lat = static_cast<size_t>(std::round(w_.usbLatencyMs * 48.0));
             const size_t off = static_cast<size_t>(w_.playAtFrames) + lat;
             for (size_t i = 0; i + off < n && i < yl.size(); ++i) out[i + off] += w_.gainL * yl[i] + (i < yr.size() ? w_.gainR * yr[i] : 0.0f);
+            // K1: a kimenet megnyitásakor pattanás, utána a működő kimenet zaja
+            for (size_t i = 0; w_.playPop != 0.0f && i < 960 && i + off < n; ++i)
+                out[i + off] += w_.playPop * std::exp(-static_cast<float>(i) / 96.0f);
+            uint32_t hs = 4242;
+            for (size_t i = off; w_.outputHiss != 0.0f && i < n; ++i) {
+                hs = hs * 1664525u + 1013904223u;
+                out[i] += (static_cast<float>(hs >> 8) / 8388608.0f - 1.0f) * w_.outputHiss;
+            }
+        }
+        if (w_.stationaryNoise != 0.0f) {
+            uint32_t ss = 5151;
+            for (auto& v : out) {
+                ss = ss * 1664525u + 1013904223u;
+                v += (static_cast<float>(ss >> 8) / 8388608.0f - 1.0f) * w_.stationaryNoise;
+            }
         }
         // Ismert mikrofon-frekvenciamenet (ha meg van adva)
         if (!w_.micResponse.empty()) {
@@ -465,6 +484,21 @@ static std::string waitFor(FakeWorld& w, MeasurementSession& s, const char* type
     return std::string();
 }
 
+/** Állapotra vár: amíg legalább n üzenet tartalmazza a needle-t (vagy maxSec lejár); a talált darabszám. */
+static int waitPosts(FakeWorld& w, const char* needle, int n, double maxSec) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(maxSec * 1000));
+    int c = 0;
+    for (;;) {
+        c = 0;
+        {
+            std::lock_guard<std::mutex> lk(w.mu);
+            for (const auto& p : w.posts) if (p.find(needle) != std::string::npos) ++c;
+        }
+        if (c >= n || std::chrono::steady_clock::now() >= until) return c;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+}
+
 static double jsonNum(const std::string& j, const std::string& key) {
     const auto p = j.find("\"" + key + "\":");
     return p == std::string::npos ? NAN : std::atof(j.c_str() + p + key.size() + 3);
@@ -538,7 +572,8 @@ static void testMeasurementSession() {
     CHECK(!res.empty(), "mindkét csatorna: eredmény érkezett");
     {
         std::lock_guard<std::mutex> lk(w.mu);
-        size_t firstL = 0, firstR = 0;
+        // a sweepek a bemelegítő zaj (K1) után: a keresés a zaj vége után kezdődik
+        size_t firstL = MeasurementSession::kWarmupFrames, firstR = MeasurementSession::kWarmupFrames;
         while (firstL < w.playedL.size() && w.playedL[firstL] == 0.0f) ++firstL;
         while (firstR < w.playedR.size() && w.playedR[firstR] == 0.0f) ++firstR;
         CHECK(firstR > firstL + 48000, "a jobb sweep a bal után szól (%zu / %zu minta)", firstL, firstR);
@@ -571,7 +606,7 @@ static void testMeasurementSession() {
 
     // Szintpróba: mic_level üzenetek, leállítható
     CHECK(s.startLevelCheck("mic1", -20.0f, "both", err), "a szintpróba elindul");
-    std::this_thread::sleep_for(std::chrono::milliseconds(800));
+    waitPosts(w, "\"type\":\"mic_level\"", 2, 6.0);   // a bemelegítés (K1) után jön az első
     s.stop();
     while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
     {
@@ -928,7 +963,8 @@ static void testLevelCheckAgcDetection() {
         MeasurementSession s(fakeDeps(w));
         std::string err;
         CHECK(s.startLevelCheck("mic1", -20.0f, "left", err), "szintpróba indul (agc=%d)", agcOn ? 1 : 0);
-        std::this_thread::sleep_for(std::chrono::milliseconds(4800));
+        // a 45. szintüzenet már a lépcső után jön (100 ms-os ütem, az idő a bemelegítés végétől számít): állapotra vár
+        waitPosts(w, "\"type\":\"mic_level\"", 45, 15.0);
         s.stop();
         while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
         std::lock_guard<std::mutex> lk(w.mu);
@@ -1522,7 +1558,7 @@ static void testR0SessionKeepIrAndLimit() {
     CHECK(!res.empty(), "zengés mód: eredmény");
     {
         std::lock_guard<std::mutex> lk(w.mu);
-        size_t endL = w.playedL.size(), firstR = 0;
+        size_t endL = w.playedL.size(), firstR = MeasurementSession::kWarmupFrames;   // a bemelegítő zaj után
         while (endL > 0 && w.playedL[endL - 1] == 0.0f) --endL;
         while (firstR < w.playedR.size() && w.playedR[firstR] == 0.0f) ++firstR;
         CHECK(firstR > endL + static_cast<size_t>(2.4 * 48000), "zengés módban a szünet ≥ 2,5 s (%zu minta)", firstR - endL);
@@ -2652,7 +2688,308 @@ static void testJ2WasapiErrorsAndStartTimeout() {
     }
 }
 
-int main() {
+// ---- K1: bemelegítés a mérőjel és a szintpróba elején ----
+
+struct K1Run {
+    std::string res;                          // measurement_result (üres: nem jött)
+    std::string err;                          // az első measurement_error, ha jött
+    MeasurementSession::StoredIr irL, irR;
+    bool hasL = false, hasR = false;
+    std::string respL;                        // measurement_response a bal (egycsatornás méréskor az egyetlen) IR-ből
+    std::vector<float> playedL, playedR;      // a lejátszott mérőjel-WAV
+    std::vector<std::pair<double, std::string>> timed;   // (idő az indítástól, üzenet)
+};
+
+/** Egy mérés a valódi MeasurementSession-nel, bemelegítéssel vagy anélkül (SessionDeps::warmup). */
+static K1Run k1Measure(FakeWorld& w, const MeasureConfig& cfg, bool warmup, double maxSec = 40.0) {
+    K1Run r;
+    { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+    SessionDeps d = fakeDeps(w);
+    d.warmup = warmup;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto timed = std::make_shared<std::vector<std::pair<double, std::string>>>();
+    d.post = [&w, t0, timed](const std::string& s) {
+        std::lock_guard<std::mutex> lk(w.mu);
+        w.posts.push_back(s);
+        timed->push_back({ std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), s });
+    };
+    MeasurementSession s(d);
+    std::string err;
+    CHECK(s.startMeasurement(cfg, "mic1", err), "K1: a mérés elindul (%s)", err.c_str());
+    r.res = waitFor(w, s, "measurement_result", maxSec);
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    {
+        std::lock_guard<std::mutex> lk(w.mu);
+        for (const auto& p : w.posts)
+            if (r.err.empty() && p.find("measurement_error") != std::string::npos) r.err = p;
+        r.playedL = w.playedL;
+        r.playedR = w.playedR;
+        r.timed = *timed;
+    }
+    if (!r.res.empty()) {
+        const int pid = static_cast<int>(jsonNum(r.res.substr(r.res.find("\"points\":[")), "id"));
+        r.hasL = s.getIr(pid, cfg.channel == "right" ? "right" : "left", r.irL);
+        if (cfg.channel == "both") r.hasR = s.getIr(pid, "right", r.irR);
+        r.respL = s.responseJson(pid, cfg.channel == "right" ? "right" : "left", {});
+    }
+    return r;
+}
+
+/** Két eredmény görbéjének (key) legnagyobb eltérése dB-ben fLo..fHi között; 1e9, ha valamelyik hiányzik. */
+static double k1CurveDiff(const std::string& a, const std::string& b, const char* key, double fLo = 30.0, double fHi = 16000.0,
+                          const char* freqKey = "freqs", double* atHz = nullptr) {
+    const auto fa = jsonArr(a, freqKey), ma = jsonArr(a, key), fb = jsonArr(b, freqKey), mb = jsonArr(b, key);
+    if (fa.size() < 100 || fa.size() != ma.size() || fb.size() != fa.size() || mb.size() != ma.size()) return 1e9;
+    double md = 0.0;
+    for (size_t i = 0; i < fa.size(); ++i)
+        if (fa[i] >= fLo && fa[i] <= fHi && !std::isnan(ma[i]) && !std::isnan(mb[i]) && std::fabs(ma[i] - mb[i]) > md) {
+            md = std::fabs(ma[i] - mb[i]);
+            if (atHz) *atHz = fa[i];
+        }
+    return md;
+}
+
+/** Két hosszú IR eltérése az első len mintán (mindkettő 10 ms-mal a csúcs előtt kezdődik), a csúcshoz viszonyítva, dB. */
+static double k1IrDiffDb(const MeasurementSession::StoredIr& a, const MeasurementSession::StoredIr& b, size_t len) {
+    len = std::min({ len, a.ir.size(), b.ir.size() });
+    const size_t pa = static_cast<size_t>(std::lround(a.peak));
+    if (len == 0 || pa >= a.ir.size()) return 0.0;
+    double ss = 0.0;
+    for (size_t i = 0; i < len; ++i) ss += (static_cast<double>(a.ir[i]) - b.ir[i]) * (static_cast<double>(a.ir[i]) - b.ir[i]);
+    return 20.0 * std::log10(std::max(1e-12, std::sqrt(ss / static_cast<double>(len)) / std::fabs(a.ir[pa])));
+}
+
+static void testK1Warmup() {
+    std::printf("[30] K1 bemelegítés: a mérőjel-WAV szerkezete, összevetés a bemelegítés nélküli méréssel, pattanás\n");
+    using MS = MeasurementSession;
+    const size_t W = MS::kWarmupFrames, G = MS::kWarmupGapFrames, F = MS::kWarmupFadeFrames;
+    const size_t lead = static_cast<size_t>(MS::kLeadSec * MS::kRate);
+
+    FakeWorld w;
+    w.roomL.delayMs = 3.0f;
+    w.roomR.delayMs = 4.0f;            // a jobb 1 ms-mal később
+    w.roomR.invertPolarity = true;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    MeasureConfig cfg;
+    cfg.durationSec = 1.0f;
+    cfg.channel = "left";
+    cfg.targetType = "flat";
+    cfg.smoothingFraction = 12;
+    cfg.keepIr = true;
+
+    // 30.1 A mérőjel-WAV szerkezete: [zaj W][csend G][csend lead][sweep]
+    const K1Run a = k1Measure(w, cfg, true);
+    CHECK(!a.res.empty(), "30.1 bemelegítéssel eredmény jött (%s)", a.err.c_str());
+    const float amp = static_cast<float>(std::pow(10.0, cfg.levelDb / 20.0));   // ahogy a motor számolja
+    const auto sweep = generateLogSweep(cfg.startFreq, cfg.endFreq, cfg.durationSec, MS::kRate, amp);
+    const size_t sw = W + G + lead;
+    CHECK(a.playedL.size() > sw + sweep.size() && a.playedR.size() == a.playedL.size(), "30.1 a WAV elég hosszú (%zu)", a.playedL.size());
+    CHECK(a.playedL[0] == 0.0f && a.playedL[W - 1] == 0.0f, "30.1 a zaj Hann-felfutással kezdődik és lecsengéssel ér véget (0 / 0)");
+    size_t nz = 0;
+    double pk = 0.0, ssMid = 0.0, ssIn = 0.0, ssOut = 0.0, ssSw = 0.0;
+    for (size_t i = 0; i < W; ++i) {
+        const double v = a.playedL[i];
+        nz += v != 0.0 ? 1 : 0;
+        pk = std::max(pk, std::fabs(v));
+        if (i < F) ssIn += v * v;
+        else if (i >= W - F) ssOut += v * v;
+        else ssMid += v * v;
+    }
+    for (float v : sweep) ssSw += static_cast<double>(v) * v;
+    const double rmsMid = std::sqrt(ssMid / static_cast<double>(W - 2 * F));
+    const double sweepRms = std::sqrt(ssSw / static_cast<double>(sweep.size()));
+    const double relDb = 20.0 * std::log10(rmsMid / sweepRms);
+    std::printf("   -> bemelegítés: %zu minta zaj (%.2f s), RMS %+.2f dB a sweephez képest, csúcs %.1f dBFS (mérési szint %.1f dBFS)\n",
+                W, W / 48000.0, relDb, 20.0 * std::log10(pk), cfg.levelDb);
+    CHECK(nz + 4 >= W, "30.1 a zaj végig szól (%zu / %zu nem nulla minta)", nz, W);
+    CHECK(std::fabs(relDb - MS::kWarmupRelDb) < 0.05, "30.1 a zaj RMS-e %.1f dB-lel a sweep alatt (mért: %+.2f)", -MS::kWarmupRelDb, relDb);
+    CHECK(pk < amp * 0.5, "30.1 a zaj csúcsa a mérési szint alatt (%.4f < %.4f)", pk, amp * 0.5);
+    CHECK(std::sqrt(ssIn / F) < 0.8 * rmsMid && std::sqrt(ssOut / F) < 0.8 * rmsMid, "30.1 felfutás és lecsengés látszik az RMS-ben");
+    bool silent = true;
+    for (size_t i = W; i < sw; ++i) silent = silent && a.playedL[i] == 0.0f && a.playedR[i] == 0.0f;
+    CHECK(silent, "30.1 a zaj után %.1f + %.1f s csend", MS::kWarmupGapSec, MS::kLeadSec);
+    bool same = true;
+    for (size_t i = 0; i < sweep.size(); ++i) same = same && a.playedL[sw + i] == sweep[i];
+    CHECK(same, "30.1 a sweep bitre a generateLogSweep kimenete, a %zu. mintától (%.2f s)", sw, sw / 48000.0);
+    float pkR = 0.0f;
+    for (float v : a.playedR) pkR = std::max(pkR, std::fabs(v));
+    CHECK(pkR == 0.0f, "30.1 bal mérésnél a jobb csatorna (a bemelegítés alatt is) néma");
+
+    // 30.2 Ugyanez bemelegítés nélkül: az IR, a késés és a frekvenciamenet egyezik
+    const K1Run a0 = k1Measure(w, cfg, false);
+    CHECK(!a0.res.empty(), "30.2 bemelegítés nélkül eredmény jött (%s)", a0.err.c_str());
+    same = a0.playedL.size() > lead + sweep.size() && a0.playedL[0] == 0.0f;
+    for (size_t i = 0; same && i < sweep.size(); ++i) same = a0.playedL[lead + i] == sweep[i];
+    CHECK(same, "30.2 bemelegítés nélkül a sweep a 0,5 s csend után (a régi felépítés)");
+    const double dCurve = k1CurveDiff(a.res, a0.res, "measured_dbs");
+    CHECK(a.hasL && a0.hasL, "30.2 mindkét mérés IR-je megvan");
+    const double dPeak = std::fabs(a.irL.peak - a0.irL.peak);
+    const double dIr = k1IrDiffDb(a.irL, a0.irL, 4800);
+    const double dDelay = std::fabs(jsonNum(a.respL, "delay_ms") - jsonNum(a0.respL, "delay_ms"));
+    // A komplex menet 20 Hz – 16 kHz között: a 20 kHz-es sávszélen (a sweep 20 ms-os lecsengése) kevés az energia, ott
+    // a két mérés zaja (nem a bemelegítés) dönt
+    double dRespHz = 0.0;
+    const double dResp = k1CurveDiff(a.respL, a0.respL, "db", 20.0, 16000.0, "f", &dRespHz);
+    std::printf("   -> bal, A/B: görbe %.3f dB, IR-csúcs %.4f minta, IR-eltérés (100 ms) %.1f dB, késés %.4f ms, komplex menet %.3f dB"
+                " (%.0f Hz), IR hossza %.3f / %.3f s\n",
+                dCurve, dPeak, dIr, dDelay, dResp, dRespHz, a.irL.ir.size() / 48000.0, a0.irL.ir.size() / 48000.0);
+    CHECK(dCurve < 0.1, "30.2 a frekvenciamenet egyezik (%.3f dB)", dCurve);
+    CHECK(dPeak < 0.02 && dIr < -40.0, "30.2 az IR csúcsa és alakja egyezik (%.4f minta, %.1f dB)", dPeak, dIr);
+    CHECK(dDelay < 0.01 && dResp < 0.1, "30.2 a késés és a komplex menet egyezik (%.4f ms, %.3f dB)", dDelay, dResp);
+    CHECK(std::fabs(jsonNum(a.res, "peak_db") - jsonNum(a0.res, "peak_db")) < 0.3, "30.2 a csúcsszint egyezik");
+    CHECK(jsonNum(a.res, "snr_db") > 40.0 && jsonNum(a0.res, "snr_db") > 40.0, "30.2 jel-zaj viszony > 40 dB (%.1f / %.1f)",
+          jsonNum(a.res, "snr_db"), jsonNum(a0.res, "snr_db"));
+
+    // 30.3 Folyamatjelzés: a lejátszás alatt nő, 0,45 fölé nem megy, és nem áll meg
+    {
+        std::vector<std::pair<double, double>> pp;   // (idő, progress) a sweep_playback lépésben
+        bool inRange = true;
+        for (const auto& t : a.timed) {
+            if (t.second.find("\"type\":\"measurement_progress\"") == std::string::npos) continue;
+            const double p = jsonNum(t.second, "progress");
+            inRange = inRange && p >= 0.0 && p <= 1.0;
+            if (t.second.find("\"step_id\":\"sweep_playback\"") != std::string::npos && t.second.find("level_db") != std::string::npos)
+                pp.push_back({ t.first, p });
+        }
+        bool mono = true;
+        double maxGap = 0.0;
+        for (size_t i = 1; i < pp.size(); ++i) {
+            mono = mono && pp[i].second >= pp[i - 1].second;
+            maxGap = std::max(maxGap, pp[i].first - pp[i - 1].first);
+        }
+        std::printf("   -> folyamatjelzés: %zu lejátszási üzenet, %.3f .. %.3f, legnagyobb szünet %.2f s\n", pp.size(),
+                    pp.empty() ? 0.0 : pp.front().second, pp.empty() ? 0.0 : pp.back().second, maxGap);
+        CHECK(inRange, "30.3 minden measurement_progress 0..1 között");
+        CHECK(pp.size() >= 25 && mono && pp.back().second <= 0.4501 && pp.back().second > 0.44,
+              "30.3 a lejátszás alatt monoton, 0,45-ig ér (%zu üzenet)", pp.size());
+        CHECK(maxGap < 1.0, "30.3 a folyamatjelzés nem áll meg (legnagyobb szünet %.2f s)", maxGap);
+    }
+
+    // 30.4 "both": a bemelegítés mindkét csatornán (rögzített mag: bitre ugyanaz a zaj), a bal–jobb különbség és a
+    // görbék egyeznek a bemelegítés nélküli méréssel
+    cfg.channel = "both";
+    const K1Run c = k1Measure(w, cfg, true);
+    const K1Run c0 = k1Measure(w, cfg, false);
+    CHECK(!c.res.empty() && !c0.res.empty(), "30.4 both: eredmény bemelegítéssel és nélküle (%s %s)", c.err.c_str(), c0.err.c_str());
+    same = c.playedL.size() > W;
+    for (size_t i = 0; same && i < W; ++i) same = c.playedL[i] == a.playedL[i] && c.playedR[i] == a.playedL[i];
+    CHECK(same, "30.4 both: a bemelegítő zaj mindkét csatornán, bitre ugyanaz, mint a bal mérésnél");
+    const double lrW = jsonNum(c.res, "lr_delay_ms"), lr0 = jsonNum(c0.res, "lr_delay_ms");
+    const double dL = k1CurveDiff(c.res, c0.res, "measured_left_dbs"), dR = k1CurveDiff(c.res, c0.res, "measured_right_dbs");
+    std::printf("   -> both, A/B: bal–jobb %.3f / %.3f ms, görbe bal %.3f, jobb %.3f dB\n", lrW, lr0, dL, dR);
+    CHECK(std::fabs(lrW - 1.0) < 0.05 && std::fabs(lrW - lr0) < 0.02, "30.4 both: a bal–jobb különbség helyes és egyezik (%.3f / %.3f ms)", lrW, lr0);
+    CHECK(c.res.find("\"lr_polarity_differs\":true") != std::string::npos, "30.4 both: az eltérő polaritás felismerve");
+    CHECK(dL < 0.1 && dR < 0.1, "30.4 both: a csatornánkénti görbék egyeznek (%.3f / %.3f dB)", dL, dR);
+    CHECK(c.hasL && c.hasR && c0.hasL && c0.hasR && std::fabs(c.irR.peak - c0.irR.peak) < 0.02 &&
+              k1IrDiffDb(c.irR, c0.irR, 4800) < -40.0, "30.4 both: a jobb IR is egyezik");
+
+    // 30.5 "zengés" mód (tailSec 2 s) "both"-tal: a hosszabb szünet és a vágás is a bemelegítéssel együtt tolódik
+    cfg.tailSec = 2.0f;
+    w.roomL.reverbBands = w.roomR.reverbBands = { { 500.0f, 0.8f, -15.0f } };
+    const K1Run z = k1Measure(w, cfg, true);
+    const K1Run z0 = k1Measure(w, cfg, false);
+    CHECK(!z.res.empty() && !z0.res.empty(), "30.5 zengés: eredmény bemelegítéssel és nélküle (%s %s)", z.err.c_str(), z0.err.c_str());
+    const double lzW = jsonNum(z.res, "lr_delay_ms"), lz0 = jsonNum(z0.res, "lr_delay_ms");
+    const double dzL = k1CurveDiff(z.res, z0.res, "measured_left_dbs"), dzR = k1CurveDiff(z.res, z0.res, "measured_right_dbs");
+    const double dzIr = (z.hasL && z0.hasL) ? k1IrDiffDb(z.irL, z0.irL, static_cast<size_t>(0.3 * 48000)) : 0.0;
+    std::printf("   -> zengés, A/B: bal–jobb %.3f / %.3f ms, görbe %.3f / %.3f dB, bal IR %.2f / %.2f s, IR-eltérés (300 ms) %.1f dB\n",
+                lzW, lz0, dzL, dzR, z.irL.ir.size() / 48000.0, z0.irL.ir.size() / 48000.0, dzIr);
+    CHECK(std::fabs(lzW - 1.0) < 0.05 && std::fabs(lzW - lz0) < 0.02, "30.5 zengés: a bal–jobb különbség helyes (%.3f / %.3f ms)", lzW, lz0);
+    CHECK(dzL < 0.15 && dzR < 0.15, "30.5 zengés: a görbék egyeznek (%.3f / %.3f dB)", dzL, dzR);
+    CHECK(z.hasL && z0.hasL && z.irL.ir.size() > static_cast<size_t>(1.9 * 48000) && dzIr < -35.0,
+          "30.5 zengés: a bal IR a teljes lecsengést tartalmazza, és egyezik (%.2f s, %.1f dB)", z.irL.ir.size() / 48000.0, dzIr);
+    w.roomL.reverbBands.clear();
+    w.roomR.reverbBands.clear();
+
+    // 30.6 Pattanás a lejátszás legelején (a kimenet megnyitása), utána a működő kimenet zaja. Összevetés egy olyan
+    // világgal, ahol ugyanekkora zaj a felvétel elejétől szól, pattanás nélkül: bemelegítéssel a jel-zaj viszony, a
+    // csúcsszint és a görbe ugyanaz (a zajmérés a működő kimenet zaját látja, a pattanás nincs a kiértékelésben).
+    {
+        MeasureConfig pc = cfg;
+        pc.channel = "left";
+        pc.tailSec = 1.5f;
+        pc.keepIr = false;
+        FakeWorld wp, wr;
+        for (FakeWorld* x : { &wp, &wr }) {
+            x->roomL.delayMs = 3.0f;
+            x->roomL.noiseLevel = x->roomR.noiseLevel = 0.0f;
+        }
+        wp.playPop = 0.5f;          // −6 dBFS-es lökés a kimenet megnyitásakor
+        // a működő kimenet zaja (a lejátszás előtt nincs): kb. 14 dB-lel az alapzaj fölött, így a rossz helyről mért zaj
+        // jól látszik, a görbét viszont alig zavarja (a két világ zajmintája különböző)
+        wp.outputHiss = 0.0005f;
+        wr.stationaryNoise = 0.0005f;
+        const K1Run p = k1Measure(wp, pc, true);
+        const K1Run r = k1Measure(wr, pc, true);
+        const K1Run p0 = k1Measure(wp, pc, false);
+        CHECK(!p.res.empty() && !r.res.empty() && !p0.res.empty(), "30.6 pattanás: minden mérés lefutott (%s %s %s)",
+              p.err.c_str(), r.err.c_str(), p0.err.c_str());
+        const double snrP = jsonNum(p.res, "snr_db"), snrR = jsonNum(r.res, "snr_db"), snrP0 = jsonNum(p0.res, "snr_db");
+        const double pkP = jsonNum(p.res, "peak_db"), pkRf = jsonNum(r.res, "peak_db"), pkP0 = jsonNum(p0.res, "peak_db");
+        const double dP = k1CurveDiff(p.res, r.res, "measured_dbs");
+        std::printf("   -> pattanás: SNR %.1f dB (állandó zajjal %.1f, bemelegítés nélkül %.1f), csúcs %.1f dBFS (%.1f, %.1f), görbe %.3f dB\n",
+                    snrP, snrR, snrP0, pkP, pkRf, pkP0, dP);
+        CHECK(std::fabs(snrP - snrR) < 1.5, "30.6 a háttérzaj a bemelegítés utáni csendből: SNR %.1f ≈ %.1f dB", snrP, snrR);
+        CHECK(std::fabs(pkP - pkRf) < 0.5, "30.6 a pattanás nincs a kiértékelt szakaszban: csúcs %.1f ≈ %.1f dBFS", pkP, pkRf);
+        CHECK(dP < 0.3, "30.6 a görbe a pattanás mellett is ugyanaz (%.3f dB)", dP);
+        CHECK(pkP0 > pkRf + 6.0, "30.6 bemelegítés nélkül a pattanás a kiértékelésbe kerül (csúcs %.1f dBFS)", pkP0);
+    }
+
+    // 30.7 Szintpróba: rövidebb bemelegítés, utána a szintpróba jele változatlanul; szintüzenet csak utána
+    {
+        const size_t LW = MS::kLevelWarmupFrames, LG = MS::kLevelWarmupGapFrames;
+        FakeWorld wl;
+        MeasurementSession s(fakeDeps(wl));
+        std::string err;
+        const auto t0 = std::chrono::steady_clock::now();
+        CHECK(s.startLevelCheck("mic1", -20.0f, "left", err), "30.7 a szintpróba elindul");
+        waitPosts(wl, "\"type\":\"mic_level\"", 1, 8.0);
+        const double tFirst = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        waitPosts(wl, "\"type\":\"mic_level\"", 3, 8.0);
+        s.stop();
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        std::lock_guard<std::mutex> lk(wl.mu);
+        double remaining = -1.0;
+        for (const auto& p : wl.posts)
+            if (p.find("\"type\":\"mic_level\"") != std::string::npos) { remaining = jsonNum(p, "remaining"); break; }
+        std::printf("   -> szintpróba: első szintüzenet %.2f s után (bemelegítés %.1f s), hátralévő %.2f s\n",
+                    tFirst, (LW + LG) / 48000.0, remaining);
+        CHECK(tFirst >= (LW + LG) / 48000.0 - 0.05, "30.7 a bemelegítés alatt nincs szintüzenet (%.2f s)", tFirst);
+        CHECK(remaining > 14.0 && remaining <= 15.0, "30.7 a hátralévő idő a szintpróba jelétől számít (%.2f s)", remaining);
+        const auto& L = wl.playedL;
+        const float lamp = static_cast<float>(std::pow(10.0, -20.0f / 20.0));   // ahogy a motor számolja
+        const size_t n = static_cast<size_t>(18.0 * 48000);
+        const auto pink = MS::pinkNoise(n, 12345);
+        float ppk = 0.0f;
+        for (float v : pink) ppk = std::max(ppk, std::fabs(v));
+        CHECK(L.size() == LW + LG + n, "30.7 a WAV hossza: bemelegítés + szintpróba (%zu)", L.size());
+        double lss = 0.0, wss = 0.0, wpk = 0.0;
+        const size_t fade = 4800, stepStart = static_cast<size_t>(2.2 * 48000);
+        for (size_t i = fade; i < stepStart; ++i) lss += static_cast<double>(pink[i]) * pink[i];
+        const double levelRms = std::sqrt(lss / static_cast<double>(stepStart - fade)) / ppk * lamp;
+        for (size_t i = F; i + F < LW; ++i) wss += static_cast<double>(L[i]) * L[i];
+        for (size_t i = 0; i < LW; ++i) wpk = std::max(wpk, std::fabs(static_cast<double>(L[i])));
+        const double wRel = 20.0 * std::log10(std::sqrt(wss / static_cast<double>(LW - 2 * F)) / levelRms);
+        std::printf("   -> szintpróba bemelegítése: RMS %+.2f dB a szintpróba jeléhez képest, csúcs %.1f dBFS\n", wRel, 20.0 * std::log10(wpk));
+        CHECK(L[0] == 0.0f && L[LW - 1] == 0.0f && std::fabs(wRel - MS::kWarmupRelDb) < 0.05 && wpk < lamp,
+              "30.7 a szintpróba bemelegítése: Hann-szélek, %.1f dB-lel halkabb, csúcs a mérési szint alatt (%+.2f dB)", -MS::kWarmupRelDb, wRel);
+        bool sil = true, eq = true;
+        for (size_t i = LW; i < LW + LG; ++i) sil = sil && L[i] == 0.0f;
+        for (size_t i = fade; i < stepStart; ++i) eq = eq && L[LW + LG + i] == pink[i] / ppk * lamp * 1.0f;
+        CHECK(sil && eq, "30.7 a bemelegítés után csend, majd a szintpróba jele bitre a régi");
+        float r = 0.0f;
+        for (float v : wl.playedR) r = std::max(r, std::fabs(v));
+        CHECK(r == 0.0f, "30.7 bal szintpróbánál a jobb csatorna néma");
+    }
+}
+
+int main(int argc, char** argv) {
+    // "test_room k1": csak a K1 szakasz (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "k1") {
+        testK1Warmup();
+        std::printf("\nSIKER: a K1 szakasz sikeres\n");
+        return 0;
+    }
     std::printf("==========================================\n");
     std::printf("Aqulify Szobamérő Mag Tesztek (include/room/)\n");
     std::printf("==========================================\n");
@@ -2686,6 +3023,7 @@ int main() {
     testR3aBandEdgeHold();
     testJ4aMeasuredRawCurves();
     testJ2WasapiErrorsAndStartTimeout();
+    testK1Warmup();
 
     std::printf("\n==========================================\n");
     std::printf("SIKER: Minden szobamérő mag teszt sikeres!\n");

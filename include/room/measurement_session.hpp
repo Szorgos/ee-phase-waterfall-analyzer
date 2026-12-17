@@ -5,15 +5,18 @@
  *        mikrofonról, majd kiértékelés (measurement_manager.hpp).
  *
  * Menete (startMeasurement):
- *  1. a gépen szóló zene szünetel; a mikrofon felvétele indul (a lejátszás előtti rövid csendből a háttérzaj mérhető);
+ *  1. a gépen szóló zene szünetel; a mikrofon felvétele indul;
  *  2. a DSP-lánc mérési módba kerül (bypassChain(true): az EQ, a konvolver, a hangszínező modulok és a kimeneti
  *     késleltetés ki; a keresztváltó és a limiter marad – a hangszórók védelme);
- *  3. a mérőjel (log sweep egy ideiglenes WAV fájlból) a meglévő lejátszón szól, a választott csatorná(ko)n;
+ *  3. a mérőjel (log sweep egy ideiglenes WAV fájlból) a meglévő lejátszón szól, a választott csatorná(ko)n. A fájl
+ *     bemelegítéssel kezdődik (K1): halk rózsaszín zaj, utána csend. A kimenet megnyitásának, a DAC
+ *     újraszinkronizálásának és az erősítő ébredésének kattanása így a bemelegítésre esik. A háttérzaj a bemelegítés
+ *     utáni csendből jön, amikor a kimenet már működik, és a kiértékelés is csak ott kezdődik;
  *  4. a lejátszás és a felvétel leáll, a lánc visszaáll (bypassChain(false)) – hiba és leállítás esetén is;
  *  5. a felvétel kiértékelése a háttérszálon; az eredmény JSON-üzenetként a post-on át a felületre megy.
  *
- * Szintellenőrzés (startLevelCheck): rózsaszín zaj a mérés szintjén, közben a mikrofon szintje 100 ms-onként
- * ("mic_level"); legfeljebb 15 s, vagy amíg a felület le nem állítja.
+ * Szintellenőrzés (startLevelCheck): rövidebb bemelegítés után rózsaszín zaj a mérés szintjén, közben a mikrofon
+ * szintje 100 ms-onként ("mic_level", a bemelegítés alatt nem); legfeljebb 15 s, vagy amíg a felület le nem állítja.
  *
  * Minden visszahívás a munkaszálról hívódik: a post-nak szálbiztosnak kell lennie (ws_bridge: postBroadcast).
  * Platformfüggő rész nincs: a mikrofont a makeMic adja (mic_capture.hpp), a lejátszást a playFile.
@@ -23,8 +26,10 @@
 #include "mic_capture.hpp"
 #include "sweep.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -47,6 +52,9 @@ struct SessionDeps {
     std::function<std::unique_ptr<MicCapture>()> makeMic;
     std::function<void(const std::string& json)> post;                         // szálbiztos küldés a felületre
     std::string tempDir;                                                       // üres: a rendszer ideiglenes mappája
+    // Bemelegítés a mérőjel és a szintpróba elején (K1). A motor nem állítja (mindig be); a felületről és a
+    // WS-ről nem kapcsolható. Csak a test_room kapcsolja ki a bemelegítés előtti viselkedéssel való összevetéshez.
+    bool warmup = true;
 };
 
 /** JSON-szöveg idézőjelek közé, a szükséges escape-ekkel. */
@@ -84,10 +92,25 @@ inline bool writeStereoFloatWav(const std::string& path, const std::vector<float
 class MeasurementSession {
 public:
     static constexpr uint32_t kRate = 48000;
-    static constexpr double kLeadSec = 0.5;        // csend a mérőjel előtt (a lejátszás indulásához)
+    static constexpr double kLeadSec = 0.5;        // csend közvetlenül a sweep előtt
     static constexpr double kTailSec = 1.5;        // a mérőjel utáni felvétel (lecsengés + rendszerkésés)
-    static constexpr double kStartTrimSec = 0.20;  // az USB-mikrofon indítási kattanásának eldobása (200 ms)
-    static constexpr double kNoiseWindowSec = 0.20;// a háttérzaj a lejátszás előtti utolsó 200 ms-ból
+    static constexpr double kNoiseWindowSec = 0.20;// a háttérzaj a sweep előtti utolsó 200 ms csendből (a fájl szerint)
+
+    // Bemelegítés (K1). A mérőjel-fájl eleje: [zaj kWarmupSec][csend kWarmupGapSec][csend kLeadSec][sweep]. Egyetlen
+    // fájl, ezért a kimenet a bemelegítés és a sweep között nem nyílik újra. A zaj szintje a mérési szinthez kötött:
+    // RMS-e kWarmupRelDb-lel a sweep RMS-e alatt, a csúcsa legfeljebb a mérési szint (a sweep csúcsa).
+    static constexpr double kWarmupSec = 1.5;      // halk rózsaszín zaj (a felfutással és a lecsengéssel együtt)
+    static constexpr double kWarmupFadeSec = 0.3;  // Hann-felfutás az elején, Hann-lecsengés a végén
+    static constexpr double kWarmupGapSec = 1.0;   // csend a zaj után: a zaj és a terem lecsengése ne lógjon a zajmérésbe
+    static constexpr double kWarmupRelDb = -20.0;  // a zaj RMS-e a mérőjel (sweep / szintpróbazaj) RMS-éhez képest
+    static constexpr double kLevelWarmupSec = 1.0; // szintpróba: rövidebb bemelegítés
+    static constexpr double kLevelWarmupGapSec = 0.3;
+    static constexpr uint32_t kWarmupSeed = 20261217u;   // rögzített mag: a bemelegítő zaj minden mérésnél ugyanaz
+    static constexpr size_t kWarmupFrames = static_cast<size_t>(kWarmupSec * kRate);
+    static constexpr size_t kWarmupGapFrames = static_cast<size_t>(kWarmupGapSec * kRate);
+    static constexpr size_t kWarmupFadeFrames = static_cast<size_t>(kWarmupFadeSec * kRate);
+    static constexpr size_t kLevelWarmupFrames = static_cast<size_t>(kLevelWarmupSec * kRate);
+    static constexpr size_t kLevelWarmupGapFrames = static_cast<size_t>(kLevelWarmupGapSec * kRate);
     static constexpr double kMaxTailSec = 4.0;     // "zengés" mód: a leghosszabb lecsengés (a konvolver-tár 5,46 s-ig fogad)
     static constexpr size_t kMaxIrPoints = 10;     // ennyi pont IR-je marad meg; a régebbieké törlődik (a pont marad)
 
@@ -171,6 +194,54 @@ public:
     size_t pointCount() const {
         std::lock_guard<std::mutex> lk(pointsMu_);
         return points_.size();
+    }
+
+    /** Nyers (nem normált) rózsaszín zaj, Paul Kellet-féle szűrővel, rögzített maggal (determinisztikus). */
+    static std::vector<float> pinkNoise(size_t n, uint32_t seed) {
+        std::mt19937 rng(seed);
+        std::uniform_real_distribution<float> u(-1.0f, 1.0f);
+        std::vector<float> pink(n);
+        float b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const float w = u(rng);
+            b0 = 0.99886f * b0 + w * 0.0555179f; b1 = 0.99332f * b1 + w * 0.0750759f;
+            b2 = 0.96900f * b2 + w * 0.1538520f; b3 = 0.86650f * b3 + w * 0.3104856f;
+            b4 = 0.55000f * b4 + w * 0.5329522f; b5 = -0.7616f * b5 - w * 0.0168980f;
+            pink[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362f;
+            b6 = w * 0.115926f;
+        }
+        return pink;
+    }
+
+    /**
+     * Bemelegítő zaj (K1): n minta rózsaszín zaj, az első és az utolsó fade mintán Hann-felfutással és -lecsengéssel
+     * (az első és az utolsó minta 0). A felfutás és a lecsengés közti rész RMS-e targetRms; ha így a csúcs a
+     * peakCap fölé menne, a zaj halkabb lesz (a csúcs = peakCap). A mérési szálon készül, nem a valós idejű szálon.
+     */
+    static std::vector<float> warmupNoise(size_t n, size_t fade, double targetRms, double peakCap) {
+        std::vector<float> v = pinkNoise(n, kWarmupSeed);
+        if (n == 0) return v;
+        fade = std::min(fade, n / 2);
+        double mean = 0.0;
+        for (float x : v) mean += x;
+        mean /= static_cast<double>(n);
+        // az RMS a felfutás és a lecsengés közti részen (ha az üres, az egészen)
+        const bool mid = n > 2 * fade;
+        const size_t a = mid ? fade : 0, b = mid ? n - fade : n;
+        double ss = 0.0, pk = 0.0;
+        for (size_t i = a; i < b; ++i) ss += (v[i] - mean) * (v[i] - mean);
+        const double rms = std::sqrt(ss / static_cast<double>(b - a));
+        for (float x : v) pk = std::max(pk, std::fabs(x - mean));
+        double g = rms > 0.0 ? targetRms / rms : 0.0;
+        if (pk * g > peakCap) g = pk > 0.0 ? peakCap / pk : 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            double w = 1.0;
+            if (fade > 0 && i < fade) w = 0.5 * (1.0 - std::cos(M_PI * static_cast<double>(i) / static_cast<double>(fade)));
+            else if (fade > 0 && i >= n - fade)
+                w = 0.5 * (1.0 - std::cos(M_PI * static_cast<double>(n - 1 - i) / static_cast<double>(fade)));
+            v[i] = static_cast<float>((v[i] - mean) * g * w);
+        }
+        return v;
     }
 
     /**
@@ -324,7 +395,8 @@ private:
             postError("microphone", "MIC_" + err, micErrorText(err));
             return false;
         }
-        // Indítási stabilizálódás + háttérzaj (mérésnél 450 ms, szintpróbánál 200 ms)
+        // A mikrofon indulásának kivárása (mérésnél 450 ms, szintpróbánál 200 ms). A háttérzajt a mérés már nem
+        // innen, hanem a bemelegítés utáni csendből méri (runMeasurement), mert itt a kimenet még nem működik.
         if (preSilentMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(preSilentMs));
         mic->takePeak();
         if (d_.bypassChain) d_.bypassChain(true);
@@ -368,23 +440,38 @@ private:
         const auto sweep = generateLogSweep(cfg.startFreq, cfg.endFreq, cfg.durationSec, kRate, amp);
         const bool both = cfg.channel != "left" && cfg.channel != "right";
         // "Zengés" mód: hosszabb lecsengés, és "mindkettő" módban a szünet is nő, hogy a bal csatorna lecsengése is a
-        // bal felvételbe essen. Alapértéknél (1,5 s) a szünet, a vágás és a felvétel hossza bitre a régi.
+        // bal felvételbe essen. Alapértéknél (1,5 s) a szünet és a vágás helye a sweephez képest a régi.
         const double tailSec = std::clamp(static_cast<double>(cfg.tailSec), kTailSec, kMaxTailSec);
         const bool longTail = tailSec > kTailSec;
+        // Bemelegítés (K1): a fájl elején a zaj és utána a csend; a sweep és minden további hely ennyivel később jön
+        const size_t warmNoise = d_.warmup ? kWarmupFrames : 0;
+        const size_t warm = d_.warmup ? kWarmupFrames + kWarmupGapFrames : 0;
         const size_t lead = static_cast<size_t>(kLeadSec * kRate);
+        const size_t sweepStart = warm + lead;                         // a (bal) sweep kezdete a fájlban
         const size_t gap = static_cast<size_t>((longTail ? tailSec + 0.5 : kGapSec) * kRate);
         const size_t splitOff = longTail ? static_cast<size_t>(tailSec * kRate) : gap / 2;   // a vágás a bal sweep vége után
-        const size_t secondStart = lead + sweep.size() + gap;          // a jobb sweep kezdete a fájlban ("both")
-        const size_t signalEnd = both ? secondStart + sweep.size() : lead + sweep.size();
+        const size_t secondStart = sweepStart + sweep.size() + gap;    // a jobb sweep kezdete a fájlban ("both")
+        const size_t signalEnd = both ? secondStart + sweep.size() : sweepStart + sweep.size();
         // A fájl hosszabb, mint a felvétel: a lejátszást a felvétel végén mi állítjuk le (nincs fájlvége-esemény)
         const size_t total = signalEnd + static_cast<size_t>((tailSec + 3.0) * kRate);
         std::vector<float> st(total * 2, 0.0f);
+        if (warmNoise > 0) {
+            // A zaj a mért csatorná(ko)n szól; RMS-e kWarmupRelDb-lel a sweep RMS-e alatt, a csúcsa legfeljebb amp
+            double ss = 0.0;
+            for (float v : sweep) ss += static_cast<double>(v) * v;
+            const double sweepRms = sweep.empty() ? 0.0 : std::sqrt(ss / static_cast<double>(sweep.size()));
+            const auto wn = warmupNoise(warmNoise, kWarmupFadeFrames, sweepRms * std::pow(10.0, kWarmupRelDb / 20.0), amp);
+            for (size_t i = 0; i < warmNoise; ++i) {
+                if (wantL(cfg.channel)) st[i * 2] = wn[i];
+                if (wantR(cfg.channel)) st[i * 2 + 1] = wn[i];
+            }
+        }
         for (size_t i = 0; i < sweep.size(); ++i) {
             if (both) {
-                st[(lead + i) * 2] = sweep[i];
+                st[(sweepStart + i) * 2] = sweep[i];
                 st[(secondStart + i) * 2 + 1] = sweep[i];
             } else {
-                st[(lead + i) * 2 + (cfg.channel == "right" ? 1 : 0)] = sweep[i];
+                st[(sweepStart + i) * 2 + (cfg.channel == "right" ? 1 : 0)] = sweep[i];
             }
         }
         const std::string wav = tempPath("aqulify-meresi-jel.wav");
@@ -392,6 +479,7 @@ private:
             postError("preparing", "TEMP_FILE", "Az ideiglenes mérőjel-fájl nem írható.");
             return;
         }
+        // A felvétel hossza a bemelegítéssel nő (a signalEnd már tartalmazza)
         const double recordSec = static_cast<double>(signalEnd) / kRate + tailSec;
         std::vector<float> rec;
         size_t atPlay = 0;
@@ -408,15 +496,13 @@ private:
         std::filesystem::remove(wav, ec);
         if (!ok) return;
 
-        // Induláskori mikrofon-kattanás eldobása (első ~200 ms)
-        const size_t trim = static_cast<size_t>(kStartTrimSec * kRate);
-        if (rec.size() > trim + kRate / 2) {
-            rec.erase(rec.begin(), rec.begin() + static_cast<std::ptrdiff_t>(trim));
-            atPlay = (atPlay > trim) ? (atPlay - trim) : 0;
-        }
-
-        // Háttérzaj a lejátszás előtti utolsó ~200 ms-ból, DC-eltávolítással
-        const size_t nn = std::min(atPlay, rec.size());
+        // A felvétel atPlay. mintája a fájl 0. mintája (a rendszer késése a hangot ehhez képest csak később hozza).
+        // Háttérzaj: a sweep előtti utolsó kNoiseWindowSec csendből (a fájl szerint), DC-eltávolítással. Ekkor a
+        // kimenet és az erősítő már működik (a kimenet megnyitásakor zajosabb lehet, mint előtte), és a bemelegítő zaj
+        // a fájlban kWarmupGapSec + kLeadSec − kNoiseWindowSec = 1,3 s-mal korábban véget ért. A késés csak későbbre
+        // tolja a sweepet, így az ablak csend marad.
+        const size_t noiseEnd = atPlay + sweepStart;
+        const size_t nn = std::min(noiseEnd, rec.size());
         const size_t noiseWin = static_cast<size_t>(kNoiseWindowSec * kRate);
         const size_t nStart = nn > noiseWin ? (nn - noiseWin) : 0;
         const size_t nCount = nn - nStart;
@@ -434,6 +520,15 @@ private:
             cfg.noiseRms = 0.0f;
         }
         cfg.durationSec = static_cast<float>(sweep.size()) / kRate;
+
+        // A kiértékelés a bemelegítő zaj utáni csend felénél kezdődik (a fájl szerint): a sweep előtt így
+        // kWarmupGapSec / 2 + kLeadSec csend marad. Ami előtte van (a mikrofon indulása, a kimenet megnyitásának
+        // kattanása, a bemelegítés), az nem kerül a szint- és zajellenőrzésbe és a dekonvolúcióba. Bemelegítés nélkül
+        // (csak a test_room-ban) a lejátszás kezdetétől. Innentől minden hely ehhez a ponthoz képest számít.
+        const size_t originInFile = d_.warmup ? kWarmupFrames + kWarmupGapFrames / 2 : 0;
+        const size_t origin = std::min(rec.size(), atPlay + originInFile);
+        rec.erase(rec.begin(), rec.begin() + static_cast<std::ptrdiff_t>(origin));
+        const size_t sweepAt = sweepStart - originInFile;              // a (bal) sweep kezdete a kiértékelt felvételben
 
         MeasurementManager mgr;
         auto progress = [&](const std::string& s, float p, const std::string& txt) {
@@ -460,7 +555,7 @@ private:
         } else {
             // "both": a felvétel kettévágása a két sweep közti szünet közepénél (a rendszerkésés < 0,5 s); zengés
             // módban a bal sweep vége után tailSec-nél (a jobb sweep előtt 0,5 s-mal)
-            const size_t split = std::min(rec.size(), atPlay + lead + sweep.size() + splitOff);
+            const size_t split = std::min(rec.size(), sweepAt + sweep.size() + splitOff);
             std::vector<float> recL(rec.begin(), rec.begin() + static_cast<std::ptrdiff_t>(split));
             std::vector<float> recR(rec.begin() + static_cast<std::ptrdiff_t>(split), rec.end());
             MeasureResult rl = mgr.analyzeRecording(cfg, kRate, recL, progress);
@@ -475,9 +570,9 @@ private:
                 postError("analysis", rr.errorCode.empty() ? "ANALYSIS_FAILED" : rr.errorCode, "Jobb csatorna: " + rr.errorMessage);
                 return;
             }
-            // Érkezési különbség: a jobb a fájlban (secondStart − lead) mintával később indult
+            // Érkezési különbség: a jobb a fájlban (secondStart − sweepStart) mintával később indult, mint a bal
             const double arrL = rl.measuredDelayMs;
-            const double arrR = rr.measuredDelayMs + (static_cast<double>(split) - static_cast<double>(secondStart - lead)) * 1000.0 / kRate;
+            const double arrR = rr.measuredDelayMs + (static_cast<double>(split) - static_cast<double>(secondStart - sweepStart)) * 1000.0 / kRate;
             pt.lr = LrCompare{ true, arrR - arrL, rl.invertedPolarity != rr.invertedPolarity };
             // A bal–jobb relatív szintkülönbséget megőrizzük a tárolt pontban, hogy többpontos átlag után
             // pontosan kiszámítható legyen a lr_level_diff_db, és az egyes csatornák külön normalizálhatók legyenek.
@@ -632,27 +727,31 @@ private:
         const double secs = 15.0;
         const float amp = static_cast<float>(std::pow(10.0, std::clamp(levelDb, -60.0f, -6.0f) / 20.0));
         // Rózsaszín zaj (Paul Kellet-féle szűrő), a csúcs a mérés szintjére normálva
-        std::mt19937 rng(12345);
-        std::uniform_real_distribution<float> u(-1.0f, 1.0f);
         const size_t n = static_cast<size_t>((secs + 3.0) * kRate);
-        std::vector<float> pink(n);
-        float b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, pk = 0;
-        for (size_t i = 0; i < n; ++i) {
-            const float w = u(rng);
-            b0 = 0.99886f * b0 + w * 0.0555179f; b1 = 0.99332f * b1 + w * 0.0750759f;
-            b2 = 0.96900f * b2 + w * 0.1538520f; b3 = 0.86650f * b3 + w * 0.3104856f;
-            b4 = 0.55000f * b4 + w * 0.5329522f; b5 = -0.7616f * b5 - w * 0.0168980f;
-            pink[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362f;
-            b6 = w * 0.115926f;
-            pk = std::max(pk, std::fabs(pink[i]));
-        }
+        const std::vector<float> pink = pinkNoise(n, 12345);
+        float pk = 0.0f;
+        for (float v : pink) pk = std::max(pk, std::fabs(v));
         const size_t fade = kRate / 10;
         // 2,2 s .. 4,2 s között −6 dB lépcső (20 ms átmenettel) az automatikus erősítés (AGC) észlelésére
         const size_t stepStart = static_cast<size_t>(2.2 * kRate);
         const size_t stepEnd = static_cast<size_t>(4.2 * kRate);
         const size_t ramp = kRate / 50; // 20 ms
         const float halfGain = 0.5011872f; // -6.0 dB
-        std::vector<float> st(n * 2, 0.0f);
+        // Bemelegítés (K1): rövidebb zaj és csend a fájl elején; a szintpróba jele és az időzítése ennyivel később jön
+        const size_t warmNoise = d_.warmup ? kLevelWarmupFrames : 0;
+        const size_t warm = d_.warmup ? kLevelWarmupFrames + kLevelWarmupGapFrames : 0;
+        const double warmSec = static_cast<double>(warm) / kRate;
+        std::vector<float> st((warm + n) * 2, 0.0f);
+        if (warmNoise > 0) {
+            double ss = 0.0;   // a szintpróbazaj RMS-e (a felfutás után, a lépcső előtt)
+            for (size_t i = fade; i < stepStart; ++i) ss += static_cast<double>(pink[i]) * pink[i];
+            const double rms = std::sqrt(ss / static_cast<double>(stepStart - fade)) / pk * amp;
+            const auto wn = warmupNoise(warmNoise, kWarmupFadeFrames, rms * std::pow(10.0, kWarmupRelDb / 20.0), amp);
+            for (size_t i = 0; i < warmNoise; ++i) {
+                if (wantL(channel)) st[i * 2] = wn[i];
+                if (wantR(channel)) st[i * 2 + 1] = wn[i];
+            }
+        }
         for (size_t i = 0; i < n; ++i) {
             float g = 1.0f;
             if (i >= stepStart && i < stepEnd) {
@@ -668,8 +767,8 @@ private:
             }
             float v = pink[i] / pk * amp * g;
             if (i < fade) v *= static_cast<float>(i) / fade;
-            if (wantL(channel)) st[i * 2] = v;
-            if (wantR(channel)) st[i * 2 + 1] = v;
+            if (wantL(channel)) st[(warm + i) * 2] = v;
+            if (wantR(channel)) st[(warm + i) * 2 + 1] = v;
         }
         const std::string wav = tempPath("aqulify-szintproba.wav");
         if (!writeStereoFloatWav(wav, st, kRate)) {
@@ -688,7 +787,11 @@ private:
             std::sort(v.begin(), v.end());
             return v[v.size() / 2];
         };
-        playAndRecord(device, wav, secs, [&](double el, float peak) {
+        playAndRecord(device, wav, warmSec + secs, [&](double elFile, float peak) {
+            // A bemelegítés alatt nincs szintüzenet: a kimenet megnyitásának kattanása ne kerüljön a szintmérőre
+            // (és a tartott csúcsba). Az idő innentől a szintpróba jelének kezdetétől számít.
+            const double el = elFile - warmSec;
+            if (el < 0.0) return true;
             hold = std::max(peak, hold * 0.7f);
             const float curDb = peakDbfs(peak);
             if (el >= 0.6 && el < 2.0) hiDbs.push_back(curDb);
