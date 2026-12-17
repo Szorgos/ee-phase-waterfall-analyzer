@@ -247,6 +247,21 @@ describe("F2: MeasureChart és ChartLegend (valódi komponens)", () => {
     expect(textDownloads[0]!.content.split("\n")[0]!.split("\t")).toHaveLength(2);
   });
 
+  it("a táblázat a saját keretében görget: a keretén csak `overflow-auto` van, a grafikon és az állapotdoboz vág (2026-12-17, H3)", () => {
+    // A jsdom nem számol kaszkádot; a hiba az volt, hogy a táblázat keretén az `overflow-hidden` és az
+    // `overflow-auto` együtt szerepelt, és a CSS-sorrend miatt a `hidden` nyert (élőben a scrollTop 0 maradt).
+    render([slope(0)]);
+    expect(q("tc-wrap")!.classList.contains("overflow-hidden")).toBe(true);
+    act(() => q("tc-table-toggle")!.click());
+    expect(q("tc-table")).not.toBeNull();
+    const wrap = q("tc-wrap")!;
+    expect(wrap.classList.contains("overflow-auto")).toBe(true);
+    expect(wrap.classList.contains("overflow-hidden")).toBe(false);
+    render([]);
+    expect(q("tc-state")).not.toBeNull();
+    expect(q("tc-wrap")!.classList.contains("overflow-hidden")).toBe(true);
+  });
+
   it("egyetlen görbe: egy sor, jelölőnégyzet nélkül", () => {
     render([slope(0)]);
     expect(q("tc-legend-s0")).not.toBeNull();

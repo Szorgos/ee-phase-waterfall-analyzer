@@ -798,13 +798,15 @@ export function MeasureChart({
     </>
   );
 
-  const frameCls = `relative w-full ${heightClass} rounded-sm border border-border overflow-hidden bg-surface-0`;
+  // A túlcsordulást ágonként adjuk meg: a grafikon és az állapotdoboz vág, a táblázat görget. Ha a közös osztályban
+  // `overflow-hidden` is van, a táblázat `overflow-auto`-ja hatástalan (a CSS-sorrend dönt), és a táblázat nem görget.
+  const frameCls = `relative w-full ${heightClass} rounded-sm border border-border bg-surface-0`;
 
   let body;
   if (stateBox || !hasData) {
     const errorState = state.kind === "error" ? state : null;
     body = (
-      <div className={`${frameCls} flex items-center justify-center p-3`} data-testid={`${testId}-wrap`}>
+      <div className={`${frameCls} overflow-hidden flex items-center justify-center p-3`} data-testid={`${testId}-wrap`}>
         <div
           className="flex flex-col items-center gap-2 text-center text-ink-muted max-w-[44ch]"
           data-testid={`${testId}-state`}
@@ -892,7 +894,7 @@ export function MeasureChart({
     body = (
       <div
         ref={wrapRef}
-        className={`${frameCls} cursor-crosshair touch-pan-y select-none`}
+        className={`${frameCls} overflow-hidden cursor-crosshair touch-pan-y select-none`}
         tabIndex={0}
         role="group"
         aria-label={label}
