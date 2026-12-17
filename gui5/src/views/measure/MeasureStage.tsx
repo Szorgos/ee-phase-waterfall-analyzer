@@ -430,13 +430,17 @@ export function MeasureStage() {
   const result = useToolsStore((s) => s.room.result);
   const resultAt = useToolsStore((s) => s.room.resultAt);
   const eqMode = useToolsStore((s) => s.room.eqMode);
+  const loadedFromFile = useToolsStore((s) => s.room.loadedFromFile);
+  const pointsSyncing = useToolsStore((s) => s.room.pointsSyncing);
   const { view, requests, entries, connected } = model;
 
   if (model.points.length === 0 && !result) return <EmptyStage model={model} t={t} />;
 
   const total = requests.length;
   const okCount = entries.filter((e) => e?.status === "ok").length;
-  const pending = entries.some((e) => e?.status === "pending") || (connected && entries.some((e) => !e));
+  const pending =
+    entries.some((e) => e?.status === "pending") ||
+    (connected && (pointsSyncing || entries.some((e) => !e)));
   const errors = entries.filter((e) => e?.status === "error");
   const anyResult = entries.some((e) => e?.result);
   const lastAt = Math.max(0, ...entries.map((e) => e?.at ?? 0));
@@ -444,7 +448,13 @@ export function MeasureStage() {
   // Mi akadályozza a nézetet? (a szöveg a tényleges okot mondja)
   let blocked: string | null = null;
   if (view !== "response" && total === 0)
-    blocked = !model.anyIr ? "room.an.noIr" : MULTI_POINT[view] ? "meas.noVisible" : "room.an.noIr";
+    blocked = !model.anyIr
+      ? loadedFromFile
+        ? "room.an.noIrLoaded"
+        : "room.an.noIr"
+      : MULTI_POINT[view]
+        ? "meas.noVisible"
+        : "room.an.noIr";
   else if (view !== "response" && !connected && !anyResult) blocked = "room.an.offline";
 
   const retry = () => retryFailed(model);

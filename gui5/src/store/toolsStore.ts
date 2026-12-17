@@ -142,6 +142,10 @@ export interface RoomCorrectionState {
 
   // R1: elemzések a megtartott IR-ből (`<pont>:<csatorna>:<fajta>` → állapot és eredmény)
   analysis: Record<string, RoomAnalysisEntry>;
+  /** J1: igaz, ha az aktuális mérés mentett fájlból lett betöltve (abban nincs impulzusválasz). */
+  loadedFromFile: boolean;
+  /** J1: igaz, amíg a motorral folyó pontlista-szinkron (`measurement_recompute`) válaszra vár. */
+  pointsSyncing: boolean;
 }
 
 /** „Zengés” mód paraméterei: hosszabb sweep a jobb jel-zaj viszonyért, és 4 s lecsengés (a motor felső határa). */
@@ -312,6 +316,8 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   irSaved: {},
   irDroppedPointId: null,
   analysis: {},
+  loadedFromFile: false,
+  pointsSyncing: false,
 };
 
 /** R1: a kérés azonosítója (`req`) → az elemzés kulcsa; a válasz és a hiba ezzel párosul. */
@@ -333,17 +339,49 @@ function dropAllAnalysisReqs(): void {
 }
 
 /**
+ * J1: eltávolítja a gyorsítótárból a listából hiányzó vagy IR nélküli (`has_ir: false`) pontok elemzéseit,
+ * és lezárja a hozzájuk tartozó függő kéréseket is.
+ */
+function pruneAnalysisForPoints(
+  prevAnalysis: Record<string, RoomAnalysisEntry>,
+  points: readonly MeasurementPointSummary[]
+): Record<string, RoomAnalysisEntry> {
+  const irIds = new Set(points.filter((p) => p.has_ir).map((p) => p.id));
+  const next: Record<string, RoomAnalysisEntry> = {};
+  for (const [k, e] of Object.entries(prevAnalysis)) {
+    if (irIds.has(Number(k.split(":")[0]))) next[k] = e;
+    else forgetAnalysisReq(e.req);
+  }
+  return next;
+}
+
+/**
+ * J1: pontonként legfeljebb egyszeri újraszinkron `IR_NOT_FOUND` elemzési hibánál (végtelen ciklus ellen).
+ * Újracsatlakozáskor, új (nem hozzáfűzött) méréskor, törléskor és fájlbetöltéskor ürül.
+ */
+const irResyncedPoints = new Set<number>();
+
+/**
  * F3: függő pontlista-lekérés (mező nélküli `measurement_recompute`). Amíg függ, a motor „analysis” lépésű hibája
  * (`NO_POINTS`, `BUSY`, `NOT_IMPLEMENTED`) nem mérési hiba, hanem azt jelenti, hogy most nincs mit megmutatni.
  */
 let syncPending = false;
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
+let syncSet: RoomSetter | null = null;
 const SYNC_TIMEOUT_MS = 10000;
 
-function endSync(): void {
+function clearSyncTimer(): void {
   syncPending = false;
   if (syncTimer) clearTimeout(syncTimer);
   syncTimer = null;
+}
+
+function endSync(set?: RoomSetter): void {
+  clearSyncTimer();
+  const apply = set ?? syncSet;
+  if (apply) {
+    apply((prev) => (prev.room.pointsSyncing ? { room: { ...prev.room, pointsSyncing: false } } : prev));
+  }
 }
 
 /** Mentés után azonnal a konvolverbe töltendő IR-ek (`<pont>:<csatorna>`) */
@@ -402,11 +440,13 @@ export interface ToolsState {
   // Szobakorrekció akciók
   setRoomStep: (step: 1 | 2 | 3) => void;
   /**
-   * F3: a motor által megőrzött pontok és eredmény lekérése (új ablak, újracsatlakozás). A meglévő, mező nélküli
+   * F3 / J1: a motor által megőrzött pontok és eredmény lekérése (új ablak, újracsatlakozás). A meglévő, mező nélküli
    * `measurement_recompute`: a motor a legutóbbi beállításával számol újra, és a `measurement_result`-ot küldi a
-   * pontlistával; ha nincs pont, `measurement_error` `NO_POINTS` jön, amit a felület csendben elnyel.
+   * pontlistával; ha nincs pont, `measurement_error` `NO_POINTS` jön, mire a felület IR nélkülire állítja a pontokat
+   * és törli az elemzési gyorsítótárat. Alapértelmezés szerint (újracsatlakozáskor) azonnal üríti a gyorsítótárat és a
+   * függő kéréseket; `keepCache: true` csak az `IR_NOT_FOUND` utáni egyszeri újraszinkronnál használatos.
    */
-  syncMeasurementPoints: () => void;
+  syncMeasurementPoints: (opts?: { keepCache?: boolean }) => void;
   selectRoomMic: (micId: string) => void;
   setRoomChannel: (ch: RoomChannel) => void;
   setRoomCal: (cal: StoredMicCalibration | null, error?: string | null) => void;
@@ -640,7 +680,9 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
     if (msg.type === "measurement_result") {
       const m = msg as MeasurementResultMessage;
-      endSync();
+      clearSyncTimer();
+      // Friss (nem újraszámolt) mérésnél az IR-ek újak, így az egyszeri IR_NOT_FOUND őr alaphelyzetbe áll.
+      if (!m.recomputed) irResyncedPoints.clear();
       set((prev) => {
         const calFile = prev.room.cal?.fileName ?? m.cal_file ?? null;
         const enriched: MeasurementResultMessage = { ...m, cal_file: calFile };
@@ -650,6 +692,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           Array.isArray(m.bands_right);
         const points = Array.isArray(m.points) ? m.points : [];
         const last = points[points.length - 1];
+        // J1: a listából eltűnt vagy IR nélküli pontok gyorsítótárazott elemzése kikerül.
+        const analysis = pruneAnalysisForPoints(prev.room.analysis, points);
         return {
           room: {
             ...prev.room,
@@ -657,11 +701,14 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
             sweepProgress: m.recomputed ? prev.room.sweepProgress : 1,
             appendNextPoint: false,
             measureError: null,
+            pointsSyncing: false,
+            loadedFromFile: false,
             pointCount: m.point_count ?? m.points?.length ?? 1,
             points,
             result: enriched,
             resultAt: Date.now(),
             eqMode: hasSplit ? prev.room.eqMode : "common",
+            analysis,
             // F3: a dialógus a 3. lépésen marad, és a „Kész” sor a most felvett pontot mutatja
             measureDone:
               !m.recomputed && last
@@ -681,22 +728,21 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
     if (msg.type === "measurement_points_updated") {
       const m = msg as MeasurementPointsUpdatedMessage;
+      clearSyncTimer();
       set((prev) => {
         const points = Array.isArray(m.points) ? m.points : [];
-        // A törölt pontok elemzései eltűnnek (a megmaradó pontoké érvényes).
-        const ids = new Set(points.map((p) => p.id));
-        const analysis: Record<string, RoomAnalysisEntry> = {};
-        for (const [k, e] of Object.entries(prev.room.analysis)) {
-          if (ids.has(Number(k.split(":")[0]))) analysis[k] = e;
-          else forgetAnalysisReq(e.req);
-        }
+        // A törölt vagy IR nélküli pontok elemzései eltűnnek (a megmaradó, IR-es pontoké érvényes).
+        const analysis = pruneAnalysisForPoints(prev.room.analysis, points);
+        const empty = (m.point_count ?? 0) === 0;
         return {
           room: {
             ...prev.room,
+            pointsSyncing: false,
+            loadedFromFile: empty ? false : prev.room.loadedFromFile,
             pointCount: m.point_count ?? 0,
             points,
-            result: (m.point_count ?? 0) === 0 ? null : prev.room.result,
-            measureDone: (m.point_count ?? 0) === 0 ? null : prev.room.measureDone,
+            result: empty ? null : prev.room.result,
+            measureDone: empty ? null : prev.room.measureDone,
             analysis,
           },
         };
@@ -791,20 +837,37 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
             analysis: { ...prev.room.analysis, [key]: { req: m.req!, status: "error", result: null, error: code } },
           },
         }));
+        if (code === "IR_NOT_FOUND") {
+          // J1: a motor közben újraindulhatott vagy elveszíthette az IR-t; pontonként legfeljebb egyszer újraszinkronizálunk.
+          const pointId = Number(m.point_id) || Number(key.split(":")[0]) || 0;
+          if (pointId > 0 && !irResyncedPoints.has(pointId)) {
+            irResyncedPoints.add(pointId);
+            if (!syncPending) get().syncMeasurementPoints({ keepCache: true });
+          }
+        }
         return;
       }
       // A motor `req` nélkül is küldhet hibát (pl. jogosultság): ilyenkor a pont/csatorna/fajta egyező, függő kérései kapják.
       const prefix = `${Number(m.point_id) || 0}:${m.channel ?? ""}:${m.kind ?? ""}`;
+      let matched = false;
       set((prev) => {
         const next = { ...prev.room.analysis };
         for (const [k, e] of Object.entries(next)) {
           if (e.status === "pending" && k.startsWith(prefix)) {
             forgetAnalysisReq(e.req);
             next[k] = { req: e.req, status: "error", result: null, error: code };
+            matched = true;
           }
         }
         return { room: { ...prev.room, analysis: next } };
       });
+      if (matched && code === "IR_NOT_FOUND") {
+        const pointId = Number(m.point_id) || 0;
+        if (pointId > 0 && !irResyncedPoints.has(pointId)) {
+          irResyncedPoints.add(pointId);
+          if (!syncPending) get().syncMeasurementPoints({ keepCache: true });
+        }
+      }
       return;
     }
 
@@ -827,8 +890,23 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     if (msg.type === "measurement_error") {
       const m = msg as MeasurementErrorMessage;
       if (syncPending && m.step_id === "analysis") {
-        // F3: a csatlakozáskori pontlista-lekérés válasza („nincs pont” / foglalt): nem mérési hiba.
-        endSync();
+        // F3 / J1: a pontlista-szinkron válasza („nincs pont” / foglalt): nem mérési hiba.
+        clearSyncTimer();
+        if (m.error === "NO_POINTS") {
+          // A motorban nincs pont: a meglévő pontok IR nélküliek, a gyorsítótár ürül, a frekvenciamenet megmarad.
+          dropAllAnalysisReqs();
+          set((prev) => ({
+            room: {
+              ...prev.room,
+              pointsSyncing: false,
+              points: prev.room.points.map((p) => (p.has_ir ? { ...p, has_ir: false } : p)),
+              analysis: {},
+              irDroppedPointId: null,
+            },
+          }));
+        } else {
+          set((prev) => (prev.room.pointsSyncing ? { room: { ...prev.room, pointsSyncing: false } } : prev));
+        }
         return;
       }
       set((prev) => ({
@@ -887,11 +965,31 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     }));
   },
 
-  syncMeasurementPoints: () => {
-    endSync();
-    syncPending = true;
-    syncTimer = setTimeout(endSync, SYNC_TIMEOUT_MS);
-    sendEngineMessage({ type: "measurement_recompute" });
+  syncMeasurementPoints: (opts) => {
+    const keepCache = Boolean(opts?.keepCache);
+    syncSet = set;
+    clearSyncTimer();
+    if (!keepCache) {
+      // J1: minden (újra)csatlakozáskor törlődik a gyorsítótár és a függő elemzési kérések (újraindulás utáni hozzáfűzés ellen).
+      dropAllAnalysisReqs();
+      irResyncedPoints.clear();
+    }
+    const sent = sendEngineMessage({ type: "measurement_recompute" });
+    if (sent) {
+      syncPending = true;
+      syncTimer = setTimeout(() => endSync(set), SYNC_TIMEOUT_MS);
+    }
+    set((prev) => {
+      const clearAnalysis = !keepCache && Object.keys(prev.room.analysis).length > 0;
+      if (prev.room.pointsSyncing === sent && !clearAnalysis) return prev;
+      return {
+        room: {
+          ...prev.room,
+          pointsSyncing: sent,
+          ...(clearAnalysis ? { analysis: {} } : {}),
+        },
+      };
+    });
   },
 
   // F-063: Mikrofonváltáskor a kalibrációs fájl NEM veszhet el!
@@ -971,7 +1069,11 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         : {}),
     };
     // Új (nem hozzáfűzött) mérésnél a pontok és az IR-ek újak: a korábbi elemzések már nem igazak.
-    if (!r.appendNextPoint) dropAllAnalysisReqs();
+    clearSyncTimer();
+    if (!r.appendNextPoint) {
+      dropAllAnalysisReqs();
+      irResyncedPoints.clear();
+    }
     set((prev) => ({
       room: {
         ...prev.room,
@@ -979,6 +1081,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         sweepProgress: 0,
         measureError: null,
         measureDone: null,
+        pointsSyncing: false,
         analysis: prev.room.appendNextPoint ? prev.room.analysis : {},
       },
     }));
@@ -1017,7 +1120,9 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
   clearMeasurementPoints: () => {
     sendEngineMessage({ type: "measurement_clear_points" });
+    clearSyncTimer();
     dropAllAnalysisReqs();
+    irResyncedPoints.clear();
     set((prev) => ({
       room: {
         ...prev.room,
@@ -1027,6 +1132,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         resultAt: null,
         measureDone: null,
         appendNextPoint: false,
+        loadedFromFile: false,
+        pointsSyncing: false,
         irSaved: {},
         irError: null,
         irDroppedPointId: null,
@@ -1225,13 +1332,26 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       data.channel === "both" &&
       Array.isArray(data.bands_left) &&
       Array.isArray(data.bands_right);
+    // J1: a mentett fájl nem tartalmaz impulzusválaszt, ezért betöltéskor minden pont `has_ir: false`-t kap.
+    clearSyncTimer();
+    dropAllAnalysisReqs();
+    irResyncedPoints.clear();
+    const points = Array.isArray(data.points)
+      ? data.points.map((p) => ({ ...p, has_ir: false }))
+      : [];
     set((prev) => ({
       room: {
         ...prev.room,
         result: data,
         channel: data.channel || "both",
         pointCount: data.point_count ?? data.points?.length ?? 1,
-        points: Array.isArray(data.points) ? data.points : [],
+        points,
+        loadedFromFile: true,
+        pointsSyncing: false,
+        analysis: {},
+        irError: null,
+        irSaved: {},
+        irDroppedPointId: null,
         eqMode: eqMode ?? (hasSplit ? "split" : "common"),
         resultAt: Date.now(),
         measureDone: null,

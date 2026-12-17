@@ -10,9 +10,11 @@ import { nextMissing, type MeasureModel } from "@/views/measure/useMeasureModel"
  */
 export function useAutoAnalysis(model: MeasureModel): void {
   const analysis = useToolsStore((s) => s.room.analysis);
+  const pointsSyncing = useToolsStore((s) => s.room.pointsSyncing);
   const request = useToolsStore((s) => s.requestRoomAnalysis);
   const { connected, requests, view, params, channel } = model;
-  const next = connected ? nextMissing(requests, analysis) : null;
+  // J1: amíg a pontlista-szinkron fut, nem küldünk elemzést elavult `has_ir` alapján.
+  const next = connected && !pointsSyncing ? nextMissing(requests, analysis) : null;
   const anyPending = Object.values(analysis).some((e) => e.status === "pending");
   const nextKey = next?.key ?? null;
 
