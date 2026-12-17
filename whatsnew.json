@@ -1,6 +1,127 @@
 {
   "versions": [
     {
+      "version": "5.2.3",
+      "date": "2026-12-17",
+      "notes": {
+        "hu": [
+          "Megbízhatóbb szobamérés: a mérés a program újraindítása után is hiba nélkül elemezhető, Windowson pedig a mikrofonhiba pontos okát látod, és a visszadugott mikrofon egy gombnyomással újra kiválasztható.",
+          "Tisztább mérés: minden mérés halk bemelegítéssel indul, így a lejátszás indulásakor hallható pattanás nem torzítja az eredményt.",
+          "Részletesebb grafikonok: a mérési grafikonok egérgörgővel nagyíthatók, a simítás választható, a Táblázat nézet pedig görgethető."
+        ],
+        "en": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "es": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "fr": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "zh": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "de": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "it": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "nl": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "pl": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "ru": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "pt": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "ro": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "el": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "tr": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "fi": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "da": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "nb": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "sv": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "he": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "ja": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "ko": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "cs": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ],
+        "uk": [
+          "More reliable room measurement: measurements can be analysed without errors after a restart, on Windows you see the exact reason for a microphone error, and a re-plugged microphone can be selected again with one click.",
+          "Cleaner measurements: every measurement starts with a quiet warm-up, so the click when playback starts no longer distorts the result.",
+          "More detailed charts: the measurement charts zoom with the mouse wheel, smoothing is selectable, and the Table view scrolls."
+        ]
+      }
+    },
+    {
       "version": "5.2.2",
       "date": "2026-12-15",
       "notes": {
