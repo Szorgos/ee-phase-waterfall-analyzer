@@ -4,7 +4,10 @@
  *  - a `MIC_timeout` és a `MIC_backend` saját, lefordított szöveget kap (nem az általános „Mérési hiba (KÓD)”-ot);
  *  - minden `MIC_*` hiba után kimegy a `list_audio_devices` (a mikrofonlista frissítése), más hibánál nem;
  *  - a mérés elején, az első `measurement_progress` előtt „Mikrofon indítása…” látszik;
- *  - mikrofonhibánál a dialógus a frissített listából választást kér, és magától nem vált másik mikrofonra.
+ *  - mikrofonhibánál a dialógus a frissített listából választást kér, és magától nem vált másik mikrofonra;
+ *  - utókör: „Lista frissítése” gomb (a válaszig vagy 5 s-ig tiltott), és választáskor a régi hibaszöveg eltűnik;
+ *  - utókör 2: a kézi frissítés válaszában visszajött mikrofonnál (csak MIC_no_device) a szöveg eltűnik, az automatikus
+ *    listaválasznál nem; a gombot ref-zár védi a gyors ismételt nyomás ellen.
  */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -25,11 +28,15 @@ vi.mock("@/ws/session", () => ({
   switchToClassicUi: () => {},
 }));
 
-import { RoomCorrectionDialog, roomMeasureErrorText } from "@/components/dialogs/RoomCorrectionDialog";
+import {
+  MIC_REFRESH_TIMEOUT_MS,
+  RoomCorrectionDialog,
+  roomMeasureErrorText,
+} from "@/components/dialogs/RoomCorrectionDialog";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
-import { choose, loadI18nAndRo, q } from "./measureHarness";
+import { choose, click, loadI18nAndRo, q } from "./measureHarness";
 
 function setRoom(patch: Partial<ReturnType<typeof useToolsStore.getState>["room"]>) {
   useToolsStore.setState((prev) => ({ room: { ...prev.room, ...patch } }));
@@ -170,6 +177,194 @@ describe("J2: a mérődialógus", () => {
     expect(q("room-mic-retry")).toBeNull();
     ingest({ type: "measurement_error", step_id: "analysis", error: "MIC_TOO_QUIET", message: "x" });
     expect(q("room-mic-retry")).toBeNull();
+  });
+
+  it("utókör: a „Lista frissítése” gomb list_audio_devices-t küld, a válaszig tiltott, utána újra aktív", () => {
+    renderDialog();
+    ingest(micError("MIC_no_device"));
+    sent.length = 0;
+    const btn = () => q("room-mic-retry-refresh") as HTMLButtonElement;
+    expect(btn().disabled).toBe(false);
+    expect(btn().textContent).toBe("Lista frissítése");
+
+    click(btn());
+    expect(listRequests()).toBe(1);
+    expect(btn().disabled).toBe(true);
+    expect(btn().textContent).toBe("Frissítés…");
+    // tiltott állapotban az ismételt nyomás nem küld újra
+    click(btn());
+    expect(listRequests()).toBe(1);
+
+    // A motor válasza: az újra bedugott mikrofon megjelenik, a gomb újra használható
+    ingest({
+      type: "audio_devices",
+      available: true,
+      inputs: [{ id: "{0.0.1}.{usb}", name: "USB mérőmikrofon", default: true }],
+    });
+    expect(btn().disabled).toBe(false);
+    expect(btn().textContent).toBe("Lista frissítése");
+    const options = [...(q("room-mic-retry-select") as HTMLSelectElement).options].map((o) => o.textContent);
+    expect(options).toContain("USB mérőmikrofon");
+    click(btn());
+    expect(listRequests()).toBe(2);
+  });
+
+  it("utókör: ha a motor nem válaszol, a gomb 5 s után újra használható", () => {
+    vi.useFakeTimers();
+    try {
+      renderDialog();
+      ingest(micError("MIC_timeout"));
+      sent.length = 0;
+      click(q("room-mic-retry-refresh"));
+      const btn = q("room-mic-retry-refresh") as HTMLButtonElement;
+      expect(btn.disabled).toBe(true);
+      act(() => vi.advanceTimersByTime(MIC_REFRESH_TIMEOUT_MS - 100));
+      expect((q("room-mic-retry-refresh") as HTMLButtonElement).disabled).toBe(true);
+      act(() => vi.advanceTimersByTime(200));
+      expect((q("room-mic-retry-refresh") as HTMLButtonElement).disabled).toBe(false);
+      expect(q("room-mic-retry-refresh")!.textContent).toBe("Lista frissítése");
+      expect(listRequests()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("utókör: másik mikrofon választásakor a régi hibaszöveg eltűnik, a választó és az indítás marad; új hibánál újra látszik", () => {
+    renderDialog();
+    ingest(micError("MIC_no_device"));
+    const step = () => q("room-step-3")!;
+    expect(step().querySelector('[role="alert"]')?.textContent).toContain("A kiválasztott mikrofon nem található");
+
+    choose(q("room-mic-retry-select"), "{0.0.1}.{webcam}");
+    expect(useToolsStore.getState().room.selectedMicId).toBe("{0.0.1}.{webcam}");
+    expect(step().querySelector('[role="alert"]')).toBeNull();
+    expect(step().textContent).not.toContain("nem található");
+    expect(q("room-mic-retry")).not.toBeNull();
+    expect(q("room-mic-retry-refresh")).not.toBeNull();
+    expect(q("btn-room-start-sweep")).not.toBeNull();
+
+    // Új próbálkozás, újabb (akár ugyanolyan) hiba: a szöveg ismét látszik
+    ingest({ type: "measurement_started", channel: "left", level_db: -20 });
+    ingest(micError("MIC_no_device"));
+    expect(step().querySelector('[role="alert"]')?.textContent).toContain("A kiválasztott mikrofon nem található");
+  });
+
+  // Minden válasz új objektum, mint élesben (JSON-ból): a tároló a kapott tömböt teszi el, így egy újrahasznált
+  // objektum nem jelezne „új listát”.
+  const usbList = () => ({
+    type: "audio_devices",
+    available: true,
+    inputs: [
+      { id: "{0.0.1}.{webcam}", name: "Webkamera mikrofon", default: false },
+      { id: "{0.0.1}.{usb}", name: "USB mérőmikrofon", default: true },
+    ],
+  });
+  const webcamOnly = () => ({
+    type: "audio_devices",
+    available: true,
+    inputs: [{ id: "{0.0.1}.{webcam}", name: "Webkamera mikrofon", default: false }],
+  });
+  const refreshBtn = () => q("room-mic-retry-refresh") as HTMLButtonElement;
+  const alertText = () => q("room-step-3")!.querySelector('[role="alert"]')?.textContent ?? null;
+
+  it("utókör 2: kézi frissítés után visszajön a kiválasztott MIC_no_device-os mikrofon → a szöveg eltűnik, a választó marad", () => {
+    setRoom({ selectedMicId: "{0.0.1}.{usb}" });
+    renderDialog();
+    ingest(micError("MIC_no_device"));
+    ingest(webcamOnly()); // az automatikus kérés válasza: a mikrofon még nincs ott
+    expect(alertText()).toContain("A kiválasztott mikrofon nem található");
+
+    // kézi frissítés, de a mikrofon még mindig hiányzik: a szöveg marad
+    click(q("room-mic-retry-refresh"));
+    ingest(webcamOnly());
+    expect(alertText()).toContain("A kiválasztott mikrofon nem található");
+
+    // kézi frissítés, a mikrofon visszajött: a régi szöveg eltűnik, a választó és az indítás marad
+    click(refreshBtn());
+    expect(refreshBtn().disabled).toBe(true);
+    ingest(usbList());
+    expect(refreshBtn().disabled).toBe(false);
+    expect(alertText()).toBeNull();
+    expect(q("room-step-3")!.textContent).not.toContain("nem található");
+    expect(q("room-mic-retry")).not.toBeNull();
+    expect((q("room-mic-retry-select") as HTMLSelectElement).value).toBe("{0.0.1}.{usb}");
+    expect(q("btn-room-start-sweep")).not.toBeNull();
+    expect(sent.some((m) => m.type === "start_measurement")).toBe(false);
+  });
+
+  it("utókör 2: az alapértelmezett mikrofonnál bármilyen bemenet elég a kézi frissítés válaszában", () => {
+    setRoom({ inputs: [] });
+    renderDialog();
+    ingest(micError("MIC_no_device"));
+    ingest({ type: "audio_devices", available: true, inputs: [] });
+    click(q("room-mic-retry-refresh"));
+    ingest({ type: "audio_devices", available: true, inputs: [] });
+    expect(alertText()).toContain("A kiválasztott mikrofon nem található");
+    click(q("room-mic-retry-refresh"));
+    ingest(webcamOnly());
+    expect(alertText()).toBeNull();
+    expect(q("room-mic-retry")).not.toBeNull();
+  });
+
+  it("utókör 2: az automatikus listaválasz (a hiba utáni kérésé) nem rejti el a szöveget, akkor sem, ha az eszköz szerepel", () => {
+    setRoom({ selectedMicId: "{0.0.1}.{usb}" });
+    renderDialog();
+    ingest(micError("MIC_no_device"));
+    expect(listRequests()).toBe(1); // ez a hiba utáni automatikus kérés
+    ingest(webcamOnly()); // az előző lista is más, hogy a válasz biztosan új listaként érkezzen
+    ingest(usbList());
+    expect(useToolsStore.getState().room.inputs.some((d) => d.id === "{0.0.1}.{usb}")).toBe(true);
+    expect(alertText()).toContain("A kiválasztott mikrofon nem található");
+    expect(q("room-mic-retry")).not.toBeNull();
+  });
+
+  it("utókör 2: MIC_busy (és a többi nem „nincs eszköz” hiba) + kézi frissítés, az eszköz a listán → a szöveg marad", () => {
+    setRoom({ selectedMicId: "{0.0.1}.{usb}" });
+    renderDialog();
+    for (const code of ["MIC_busy", "MIC_timeout", "MIC_backend", "MIC_permission", "MIC_format"]) {
+      ingest({ type: "measurement_started", channel: "left", level_db: -20 });
+      ingest(micError(code));
+      ingest(usbList()); // automatikus válasz
+      sent.length = 0;
+      click(refreshBtn());
+      expect(listRequests(), code).toBe(1);
+      expect(refreshBtn().disabled, code).toBe(true);
+      ingest(usbList()); // a kézi frissítés válasza, benne a kiválasztott mikrofon
+      expect(refreshBtn().disabled, code).toBe(false); // a válasz feldolgozódott
+      expect(alertText(), code).not.toBeNull();
+      expect(alertText(), code).toBe(roomMeasureErrorText("hu", code));
+    }
+  });
+
+  it("utókör 2: szinkron háromszori click() csak egy kérést küld (ref-zár)", () => {
+    vi.useFakeTimers();
+    try {
+      renderDialog();
+      ingest(micError("MIC_timeout"));
+      sent.length = 0;
+      const btn = q("room-mic-retry-refresh") as HTMLButtonElement;
+      // egyetlen act-on belül: a „tiltott” állapot még nem renderelődött ki, csak a ref véd
+      act(() => {
+        btn.click();
+        btn.click();
+        btn.click();
+      });
+      expect(listRequests()).toBe(1);
+      // az 5 s-os tartalék a zárat is feloldja
+      act(() => vi.advanceTimersByTime(MIC_REFRESH_TIMEOUT_MS + 100));
+      act(() => {
+        (q("room-mic-retry-refresh") as HTMLButtonElement).click();
+      });
+      expect(listRequests()).toBe(2);
+      // a válasz is feloldja
+      ingest(usbList());
+      act(() => {
+        (q("room-mic-retry-refresh") as HTMLButtonElement).click();
+      });
+      expect(listRequests()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a szintpróba (2. lépés) mikrofonhibájánál is van választó", () => {

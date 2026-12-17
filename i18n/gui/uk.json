@@ -1332,6 +1332,8 @@
   "rw.errMicTimeout": "The microphone did not start in time (10 s). Try again; if you have just plugged it in, wait a few seconds.",
   "rw.errMicBackend": "The microphone could not be started (system error). Try again, or choose another microphone.",
   "rw.micChooseAfterError": "Choose the microphone, then try again:",
+  "rw.micRefresh": "Refresh list",
+  "rw.micRefreshing": "Refreshing…",
   "rw.helpBtn": "Довідка щодо вимірювання",
   "rw.helpTitle": "Поради щодо вимірювання (для справжнього мікрофона)",
   "rw.helpMicH": "Мікрофон і калібрування 90°",

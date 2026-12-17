@@ -11,6 +11,7 @@ import {
   Mic,
   Play,
   Plus,
+  RefreshCw,
   Square,
   Trash2,
   Upload,
@@ -24,6 +25,7 @@ import { useToolsStore, type RoomChannel, type RoomEqMode } from "@/store/toolsS
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ensureImportParserLoaded } from "@/utils/sharedScripts";
 import { openMeasureView } from "@/views/measure/navigation";
+import { sendEngineMessage } from "@/ws/session";
 import type { MeasurementResultMessage } from "@/ws/protocol";
 
 const STEPS = [
@@ -74,6 +76,9 @@ export function isMicStartError(code: string | null | undefined): boolean {
   return Boolean(code && code.startsWith("MIC_") && code !== "MIC_TOO_QUIET" && code !== "MIC_CLIPPING");
 }
 
+/** A „Lista frissítése” gomb ennyi idő után akkor is újra használható, ha a motor nem válaszolt. */
+export const MIC_REFRESH_TIMEOUT_MS = 5000;
+
 /**
  * Új mérés: 3 lépéses dialógus (F3; korábban 5 lépés, F-063 – F-067). Mikrofon és kalibráció, hangszint, mérés.
  * Az eredmény, az elemzések és a szobakorrekció az Eszközök › Mérés nézetbe költöztek; a dialógus a mérés végén a
@@ -110,9 +115,53 @@ export function RoomCorrectionDialog() {
   const [visited, setVisited] = useState(1);
   const calInputRef = useRef<HTMLInputElement | null>(null);
   const sessionInputRef = useRef<HTMLInputElement | null>(null);
+  // J2 utókör (helyi felületi állapot, WS-változás nélkül):
+  // - micListRefreshing: a „Lista frissítése” kérés válaszára vár (a következő `audio_devices`, legfeljebb 5 s);
+  // - micErrorSuperseded: a mikrofonhiba után a felhasználó másik mikrofont választott, ezért a régi hibaszöveg
+  //   már félrevezető lenne; a választó és az újraindítás útja megmarad. Új hiba (vagy új indítás) alaphelyzetbe állítja.
+  const [micListRefreshing, setMicListRefreshing] = useState(false);
+  const [micErrorSuperseded, setMicErrorSuperseded] = useState(false);
+  // Szinkron zár a frissítőgombra: az állapot csak a következő renderben látszik, ezért gyors egymás utáni
+  // kattintások (vagy programozott `click()`-ek) mind átjutnának rajta. A zárat a válasz vagy az 5 s-os tartalék oldja.
+  // Ugyanez a zár jelzi azt is, hogy a következő lista a felhasználó által kért frissítés válasza.
+  const micRefreshLockRef = useRef(false);
 
   const open = activeModal === "roomCorrection";
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+
+  // A frissítés véget ér, ha megjön a lista (az `audio_devices` mindig új tömböt ad), vagy 5 s után (nem ragad be).
+  // Csak a kézi frissítés válasza rejtheti el a „nincs ilyen mikrofon” szöveget, ha a kiválasztott mikrofon
+  // visszajött; a hiba után magától küldött listakérés válasza nem (a szöveg akkor még a friss hibáról szól).
+  useEffect(() => {
+    if (micRefreshLockRef.current) {
+      micRefreshLockRef.current = false;
+      const selected = room.selectedMicId;
+      const back =
+        selected === "default" ? room.inputs.length > 0 : room.inputs.some((d) => d.id === selected);
+      if (room.measureError === "MIC_no_device" && back) setMicErrorSuperseded(true);
+    }
+    setMicListRefreshing(false);
+    // A lista megérkezése a kiváltó esemény; a hibakód és a kiválasztás itt csak olvasott érték.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room.inputs]);
+  useEffect(() => {
+    if (!micListRefreshing) return;
+    const timer = window.setTimeout(() => {
+      micRefreshLockRef.current = false;
+      setMicListRefreshing(false);
+    }, MIC_REFRESH_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [micListRefreshing]);
+  useEffect(() => {
+    setMicErrorSuperseded(false);
+  }, [room.measureError]);
+
+  const refreshMicList = () => {
+    if (micRefreshLockRef.current) return;
+    micRefreshLockRef.current = true;
+    setMicListRefreshing(true);
+    sendEngineMessage({ type: "list_audio_devices" });
+  };
 
   // Közös import_parser előtöltése kalibrációs fájlhoz; megnyitáskor a bejárt lépések a jelenlegiig
   useEffect(() => {
@@ -210,9 +259,11 @@ export function RoomCorrectionDialog() {
       : t("rw.step3CalFile", { file: room.cal.fileName })
     : t("rw.step3CalNone");
 
-  const measureErrText = room.measureError
-    ? roomMeasureErrorText(lang, room.measureError)
-    : null;
+  // J2 utókör: másik mikrofon választása után a régi mikrofonhiba szövege eltűnik (a választó marad)
+  const measureErrText =
+    room.measureError && !(micErrorSuperseded && isMicStartError(room.measureError))
+      ? roomMeasureErrorText(lang, room.measureError)
+      : null;
 
   // A motor lépésazonosítója belső név: a felület a jelentését írja ki (lejátszás vagy feldolgozás)
   const progressText = room.sweepRunning
@@ -225,12 +276,16 @@ export function RoomCorrectionDialog() {
 
   // J2: mikrofonhibánál a hibadoboz alatt a (frissített) mikrofonlista, választáskéréssel
   const micRetry = isMicStartError(room.measureError) ? (
-    <label className="flex flex-wrap items-center gap-2 text-ink" data-testid="room-mic-retry">
-      <span>{t("rw.micChooseAfterError")}</span>
+    <div className="flex flex-wrap items-center gap-2 text-ink" data-testid="room-mic-retry">
+      <label htmlFor="room-mic-retry-select">{t("rw.micChooseAfterError")}</label>
       <select
+        id="room-mic-retry-select"
         className="aq-select min-w-[200px] flex-1"
         value={room.selectedMicId}
-        onChange={(e) => selectRoomMic(e.target.value)}
+        onChange={(e) => {
+          selectRoomMic(e.target.value);
+          setMicErrorSuperseded(true);
+        }}
         data-testid="room-mic-retry-select"
       >
         <option value="default">{t("rw.micDefault")}</option>
@@ -245,7 +300,18 @@ export function RoomCorrectionDialog() {
           </option>
         )}
       </select>
-    </label>
+      <button
+        type="button"
+        className="aq-btn h-[28px] text-[11px] shrink-0"
+        onClick={refreshMicList}
+        disabled={micListRefreshing}
+        aria-busy={micListRefreshing}
+        data-testid="room-mic-retry-refresh"
+      >
+        <RefreshCw size={12} aria-hidden="true" className={micListRefreshing ? "motion-safe:animate-spin" : ""} />
+        <span>{micListRefreshing ? t("rw.micRefreshing") : t("rw.micRefresh")}</span>
+      </button>
+    </div>
   ) : null;
 
   const done = room.measureDone && !room.sweepRunning ? room.measureDone : null;

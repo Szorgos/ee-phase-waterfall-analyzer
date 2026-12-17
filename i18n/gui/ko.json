@@ -1332,6 +1332,8 @@
   "rw.errMicTimeout": "The microphone did not start in time (10 s). Try again; if you have just plugged it in, wait a few seconds.",
   "rw.errMicBackend": "The microphone could not be started (system error). Try again, or choose another microphone.",
   "rw.micChooseAfterError": "Choose the microphone, then try again:",
+  "rw.micRefresh": "Refresh list",
+  "rw.micRefreshing": "Refreshing…",
   "rw.helpBtn": "측정 도움말",
   "rw.helpTitle": "측정 요령(실제 마이크용)",
   "rw.helpMicH": "마이크와 90° 캘리브레이션",
