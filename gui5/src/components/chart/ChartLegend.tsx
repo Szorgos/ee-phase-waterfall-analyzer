@@ -78,7 +78,8 @@ export function ChartLegend({
         <span className="font-mono tabular-nums text-ink" data-testid={`${testId}-cursor-x`}>
           {cursorText}
         </span>
-        <span className="min-w-0 truncate" title={hint}>
+        {/* Telefonon a súgó külön sorba kerül és sortörést kap, hogy a nagyítási tipp ne csonkolódjon (J3). */}
+        <span className={phone ? "basis-full order-last whitespace-normal" : "min-w-0 truncate"} title={hint}>
           {hint}
         </span>
         {actions && <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">{actions}</span>}

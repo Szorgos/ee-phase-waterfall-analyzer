@@ -12,6 +12,17 @@ import { SERIES_CAP, SERIES_COUNT, SERIES_DASH, SERIES_WIDTH } from "@/theme/cha
 import { ChartLegend, type LegendItem } from "@/components/chart/ChartLegend";
 import { hiddenKey, resolveNotation, useChartPrefs } from "@/components/chart/chartPrefs";
 import {
+  CHART_PAN_STEP,
+  CHART_ZOOM_FACTOR,
+  freqTicksForView,
+  panXRange,
+  resetChartZoom,
+  resolveChartZoom,
+  zoomXRange,
+  zoomYRange,
+  type ChartZoomState,
+} from "@/components/chart/chartZoom";
+import {
   buildExportText,
   buildTable,
   defaultCursor,
@@ -28,6 +39,9 @@ import {
   type XAxisSpec,
   type YAxisSpec,
 } from "@/components/chart/chartModel";
+
+/** Görgős nagyítási mód: „plain” = sima görgő is nagyít (nem görgethető színpad), „ctrl” = csak Ctrl+görgő. */
+export type ChartWheelZoom = "plain" | "ctrl";
 
 /** A témából (CSS-tokenek) olvasott rajzszínek; témaváltáskor újraolvasva. Beégetett szín nincs (R20). */
 export interface ChartColors {
@@ -105,12 +119,14 @@ export function applyStroke(ctx: CanvasRenderingContext2D, c: ChartColors, s: Ch
   ctx.globalAlpha = s.alpha ?? 1;
 }
 
-/** Az alap XY-rajzoló: rács 1-2-5 (frekvencián 10-20-50), tengelycímek, görbék, jelölők. */
+/** Az alap XY-rajzoló: rács 1-2-5 (frekvencián 10-20-50, nagyítva 1-2-5), tengelycímek, görbék, jelölők. */
 function xyPainter(
   xAxis: XAxisSpec,
   yAxis: YAxisSpec,
   markers: ReadonlyArray<{ x: number; y: number }> | undefined,
-  shadeBelow: number | undefined
+  shadeBelow: number | undefined,
+  xZoomed: boolean,
+  yZoomed: boolean
 ): ChartPainter {
   return (ctx, w, h, c, visible, domain) => {
     const [x0, x1] = domain;
@@ -125,7 +141,10 @@ function xyPainter(
       return Math.max(x0, Math.min(x1, log ? Math.pow(10, u) : u));
     };
     const [lo, hi] = yAxis.range;
-    const yOf = (v: number) => plot.t + ((hi - Math.max(lo, Math.min(hi, v))) / Math.max(1e-12, hi - lo)) * plot.h;
+    const ySpan = Math.max(1e-12, hi - lo);
+    // Nagyítatlan nézetben a korábbi leképezés marad (pixelazonos); Y-nagyításnál a vászon vágja a túllógó görbét.
+    const yOf = (v: number) =>
+      plot.t + ((hi - (yZoomed ? v : Math.max(lo, Math.min(hi, v)))) / ySpan) * plot.h;
 
     if (shadeBelow !== undefined && shadeBelow > x0) {
       ctx.save();
@@ -140,17 +159,23 @@ function xyPainter(
     ctx.setLineDash([]);
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    const xt = log ? freqTicks(x0, x1) : niceTicks(x0, x1, 8);
-    const xTicks = Array.isArray(xt) ? xt : xt.ticks;
-    for (const xv of xTicks) {
-      const x = Math.round(xOf(xv)) + 0.5;
+    const xTicks = log
+      ? xZoomed
+        ? freqTicksForView(x0, x1, true)
+        : freqTicks(x0, x1).map((f) => ({ value: f, label: freqTickLabel(f) }))
+      : (() => {
+          const nt = niceTicks(x0, x1, 8);
+          return nt.ticks.map((xv) => ({ value: xv, label: tickLabel(xv, nt.step) }));
+        })();
+    for (const tk of xTicks) {
+      const x = Math.round(xOf(tk.value)) + 0.5;
       ctx.strokeStyle = c.grid;
       ctx.beginPath();
       ctx.moveTo(x, plot.t);
       ctx.lineTo(x, plot.t + plot.h);
       ctx.stroke();
       ctx.fillStyle = c.text;
-      ctx.fillText(log ? freqTickLabel(xv) : tickLabel(xv, Array.isArray(xt) ? 1 : xt.step), x, plot.t + plot.h + 4);
+      ctx.fillText(tk.label, x, plot.t + plot.h + 4);
     }
     const yt = yAxis.ticks ? { ticks: yAxis.ticks, step: 1 } : niceTicks(lo, hi, 6);
     ctx.textAlign = "right";
@@ -206,7 +231,15 @@ function xyPainter(
       }
     }
     ctx.restore();
-    return { plot, xOf, invX, point: (_s, x, v) => [xOf(x), yOf(v)] };
+    return {
+      plot,
+      xOf,
+      invX,
+      point: (_s, x, v) => {
+        if (yZoomed && (v < lo || v > hi)) return null;
+        return [xOf(x), yOf(v)];
+      },
+    };
   };
 }
 
@@ -236,6 +269,7 @@ export function MeasureChart({
   legend = true,
   exportName,
   imageTitle,
+  wheelZoom = "ctrl",
   className = "",
 }: {
   /** A vászon `data-testid`-je; a többi elem ebből képzett (`-wrap`, `-legend`, `-state` …). */
@@ -259,6 +293,8 @@ export function MeasureChart({
   exportName?: string;
   /** A kép címe, ha a grafikon neve (`label`) ahhoz túl hosszú. */
   imageTitle?: string;
+  /** J3: „plain” = sima görgő is nagyít (nem görgethető asztali színpad), „ctrl” = csak Ctrl+görgő (alap). */
+  wheelZoom?: ChartWheelZoom;
   /** F3: a gyökérelem további osztályai (pl. `flex-1 min-h-0`, hogy a grafikon kitöltse a színpadot). */
   className?: string;
 }) {
@@ -268,10 +304,38 @@ export function MeasureChart({
   const toggleHidden = useChartPrefs((s) => s.toggleHidden);
   const tableOn = useChartPrefs((s) => s.table[testId] ?? false);
   const setTable = useChartPrefs((s) => s.setTable);
+  const savedZoom = useChartPrefs((s) => s.zoom[testId]);
+  const setZoom = useChartPrefs((s) => s.setZoom);
   const isHidden = (id: string) => series.length > 1 && !!hiddenMap[hiddenKey(testId, id)];
   const visible = series.filter((s) => !isHidden(s.id));
 
   const domain = useMemo(() => xDomain(xAxis, series), [xAxis, series]);
+  // Saját rajzolónál (pl. vízesés / CSD) a nagyítás ki van kapcsolva (J3).
+  const canZoom = !painter;
+  const resolvedZoom = useMemo(
+    () =>
+      canZoom
+        ? resolveChartZoom(domain, yAxis.range, savedZoom, xAxis.kind)
+        : { x: null, y: null, isZoomed: false },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [canZoom, domain?.[0], domain?.[1], yAxis.range[0], yAxis.range[1], savedZoom, xAxis.kind]
+  );
+  const viewDomain = resolvedZoom.x ?? domain;
+  const isZoomed = resolvedZoom.isZoomed;
+  const effectiveYAxis: YAxisSpec = useMemo(
+    () => (resolvedZoom.y ? { ...yAxis, range: resolvedZoom.y, ticks: undefined } : yAxis),
+    [yAxis, resolvedZoom.y]
+  );
+  // J3 javítókör: szinkron frissülő nagyítási ref, hogy az egy képkockába eső görgő- és csippentésesemények
+  // ne a legutóbbi render elavult állapotából számoljanak.
+  const zoomRef = useRef<ChartZoomState>({ x: resolvedZoom.x, y: resolvedZoom.y });
+  zoomRef.current = { x: resolvedZoom.x, y: resolvedZoom.y };
+  const commitZoom = (next: ChartZoomState) => {
+    zoomRef.current = next;
+    setZoom(testId, next);
+  };
+  const resetZoom = () => commitZoom(resetChartZoom());
+
   const hasData = domain !== null && series.some((s) => s.y.some((v) => typeof v === "number"));
   const stateBox = state.kind === "empty" || state.kind === "error" || state.kind === "blocked";
   const loading = state.kind === "loading";
@@ -305,17 +369,24 @@ export function MeasureChart({
   const layoutRef = useRef<ChartLayout | null>(null);
   const colorsRef = useRef<ChartColors | null>(null);
   const draggingRef = useRef(false);
+  /** J3: aktív nem-egér mutatók (kétujjas telefonos csippentéshez). */
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  /** Csippentés kezdeti állapota: a nagyítás mindig ehhez képest számolódik (eseményszámtól függetlenül). */
+  const pinchRef = useRef<{ startDist: number; startX: [number, number] | null; startFrac: number } | null>(null);
+  /** Az első ujj érintése előtti kurzor és rögzítés: ha 2. ujj érkezik (csippentés), ide áll vissza. */
+  const preTouchCursorRef = useRef<{ ownCursor: number | null; cursor: number | null; locked: boolean } | null>(null);
   const [layoutGen, setLayoutGen] = useState(0);
 
-  const paint = painter ?? xyPainter(xAxis, yAxis, markers, shadeBelow);
+  const paint =
+    painter ?? xyPainter(xAxis, effectiveYAxis, markers, shadeBelow, resolvedZoom.x !== null, resolvedZoom.y !== null);
   const hiddenSig = series.map((s) => (isHidden(s.id) ? "0" : "1")).join("");
 
-  // Alapréteg: rács, tengelyek, görbék. Adat-, méret- és témaváltáskor rajzol újra.
+  // Alapréteg: rács, tengelyek, görbék. Adat-, nagyítás-, méret- és témaváltáskor rajzol újra.
   useEffect(() => {
     const wrap = wrapRef.current;
     const base = baseRef.current;
     const over = overRef.current;
-    if (!showCanvas || !wrap || !base || !over || !domain) return;
+    if (!showCanvas || !wrap || !base || !over || !viewDomain) return;
     const draw = () => {
       const rect = wrap.getBoundingClientRect();
       const w = Math.floor(rect.width);
@@ -336,7 +407,7 @@ export function MeasureChart({
       ctx.globalAlpha = 1;
       ctx.fillStyle = colors.bg;
       ctx.fillRect(0, 0, w, h);
-      layoutRef.current = paintChart(paint, ctx, w, h, colors, visible, domain, bandLabel);
+      layoutRef.current = paintChart(paint, ctx, w, h, colors, visible, viewDomain, bandLabel);
       setLayoutGen((g) => g + 1);
     };
     draw();
@@ -350,9 +421,96 @@ export function MeasureChart({
       mo.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCanvas, series, hiddenSig, domain?.[0], domain?.[1], yAxis.range[0], yAxis.range[1], yAxis.title, xAxis.title, markers, painter, bandsOn, lang]);
+  }, [
+    showCanvas,
+    series,
+    hiddenSig,
+    viewDomain?.[0],
+    viewDomain?.[1],
+    effectiveYAxis.range[0],
+    effectiveYAxis.range[1],
+    effectiveYAxis.title,
+    xAxis.title,
+    markers,
+    painter,
+    bandsOn,
+    lang,
+    resolvedZoom.x !== null,
+    resolvedZoom.y !== null,
+  ]);
 
-  // Kurzorréteg: függőleges vonal és pont minden látható görbén.
+  // J3: nem passzív görgőfigyelő a vásznon, hogy nagyításkor a `preventDefault` valóban megállítsa az oldal görgetését.
+  const wheelStateRef = useRef({
+    canZoom,
+    wheelZoom,
+    domain,
+    yRange: yAxis.range,
+    axisKind: xAxis.kind,
+    commitZoom,
+  });
+  wheelStateRef.current = {
+    canZoom,
+    wheelZoom,
+    domain,
+    yRange: yAxis.range,
+    axisKind: xAxis.kind,
+    commitZoom,
+  };
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!showCanvas || !wrap) return;
+    const onWheel = (e: WheelEvent) => {
+      const s = wheelStateRef.current;
+      if (!s.canZoom || !s.domain) return;
+      const rawDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (rawDelta === 0) return;
+      const dir = rawDelta > 0 ? 1 : -1;
+      const factor = dir < 0 ? CHART_ZOOM_FACTOR : 1 / CHART_ZOOM_FACTOR;
+      const rect = wrap.getBoundingClientRect();
+      const plot = layoutRef.current?.plot ?? {
+        l: PAD.l,
+        t: PAD.t,
+        w: Math.max(1, rect.width - PAD.l - PAD.r),
+        h: Math.max(1, rect.height - PAD.t - PAD.b),
+      };
+      const xFrac = Math.max(0, Math.min(1, (e.clientX - rect.left - plot.l) / Math.max(1, plot.w)));
+      const yFracFromBottom = 1 - Math.max(0, Math.min(1, (e.clientY - rect.top - plot.t) / Math.max(1, plot.h)));
+      const cur = zoomRef.current;
+
+      if (e.ctrlKey && e.shiftKey) {
+        e.preventDefault();
+        const nextY = zoomYRange(s.yRange, cur.y, yFracFromBottom, factor);
+        s.commitZoom({ x: cur.x, y: nextY });
+        return;
+      }
+      if (e.ctrlKey) {
+        e.preventDefault();
+        const nextX = zoomXRange(s.domain, cur.x, xFrac, factor, s.axisKind);
+        s.commitZoom({ x: nextX, y: cur.y });
+        return;
+      }
+      if (e.shiftKey) {
+        if (cur.x !== null) {
+          e.preventDefault();
+          const nextX = panXRange(s.domain, cur.x, dir * CHART_PAN_STEP, s.axisKind);
+          s.commitZoom({ x: nextX, y: cur.y });
+        } else if (s.wheelZoom === "plain") {
+          e.preventDefault();
+        }
+        return;
+      }
+      if (!e.altKey && !e.metaKey && s.wheelZoom === "plain") {
+        e.preventDefault();
+        const nextX = zoomXRange(s.domain, cur.x, xFrac, factor, s.axisKind);
+        s.commitZoom({ x: nextX, y: cur.y });
+      }
+    };
+    wrap.addEventListener("wheel", onWheel, { passive: false });
+    return () => wrap.removeEventListener("wheel", onWheel);
+  }, [showCanvas]);
+
+  // Kurzorréteg: függőleges vonal és pont minden látható görbén. Ha a kurzor a nagyított sávon kívül van, nem rajzol.
   useEffect(() => {
     const over = overRef.current;
     const L = layoutRef.current;
@@ -363,9 +521,10 @@ export function MeasureChart({
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, over.width, over.height);
-    if (cursor === null) return;
+    if (cursor === null || !viewDomain || cursor < viewDomain[0] || cursor > viewDomain[1]) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const x = Math.round(L.xOf(cursor)) + 0.5;
+    if (x < L.plot.l - 0.5 || x > L.plot.l + L.plot.w + 0.5) return;
     ctx.strokeStyle = c.strong;
     ctx.globalAlpha = locked ? 0.9 : 0.55;
     ctx.lineWidth = 1;
@@ -390,7 +549,7 @@ export function MeasureChart({
       ctx.stroke();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCanvas, cursor, locked, layoutGen]);
+  }, [showCanvas, cursor, locked, layoutGen, viewDomain?.[0], viewDomain?.[1]]);
 
   const note = isFreq && cursorPrefs.noteOn && cursor !== null ? formatNote(cursor, cursorPrefs.tuningHz, notation) : "";
   const cursorText =
@@ -437,20 +596,80 @@ export function MeasureChart({
     return L.invX(e.clientX - rect.left);
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "mouse" ? locked : !draggingRef.current) return;
+    if (e.pointerType === "mouse") {
+      if (locked) return;
+      const x = xFromEvent(e);
+      if (x !== null) setCursor(x);
+      return;
+    }
+    if (!pointersRef.current.has(e.pointerId)) return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (canZoom && domain && pointersRef.current.size >= 2 && pinchRef.current) {
+      const pts = [...pointersRef.current.values()];
+      const p1 = pts[0]!;
+      const p2 = pts[1]!;
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      if (pinchRef.current.startDist > 4 && dist > 4) {
+        // A csippentés mindig a kezdeti távolsághoz és tartományhoz képest számol (egy képkockában több move esetén is pontos).
+        const factor = dist / pinchRef.current.startDist;
+        const nextX = zoomXRange(domain, pinchRef.current.startX, pinchRef.current.startFrac, factor, xAxis.kind);
+        commitZoom({ x: nextX, y: zoomRef.current.y });
+      }
+      return;
+    }
+    if (!draggingRef.current) return;
     const x = xFromEvent(e);
     if (x !== null) setCursor(x);
   };
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse") return;
-    draggingRef.current = true;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    const x = xFromEvent(e);
-    if (x !== null) setCursor(x);
-    setLocked(true);
+    if (canZoom && pointersRef.current.size === 2) {
+      // Kétujjas csippentés: leállítjuk az egyujjas kurzorhúzást, visszaállítjuk az 1. ujj előtti kurzort és rögzítést.
+      draggingRef.current = false;
+      const saved = preTouchCursorRef.current;
+      if (saved) {
+        preTouchCursorRef.current = null;
+        setLocked(saved.locked);
+        if (!controlled) setOwnCursor(saved.ownCursor);
+        else if (saved.cursor !== null) onCursorChange?.(saved.cursor);
+      }
+      const pts = [...pointersRef.current.values()];
+      const p1 = pts[0]!;
+      const p2 = pts[1]!;
+      const startDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const midX = (p1.x + p2.x) / 2;
+      let startFrac = 0.5;
+      const wrap = wrapRef.current;
+      if (wrap) {
+        const rect = wrap.getBoundingClientRect();
+        const plot = layoutRef.current?.plot ?? {
+          l: PAD.l,
+          t: PAD.t,
+          w: Math.max(1, rect.width - PAD.l - PAD.r),
+          h: Math.max(1, rect.height - PAD.t - PAD.b),
+        };
+        startFrac = Math.max(0, Math.min(1, (midX - rect.left - plot.l) / Math.max(1, plot.w)));
+      }
+      pinchRef.current = { startDist, startX: zoomRef.current.x, startFrac };
+      return;
+    }
+    if (pointersRef.current.size === 1) {
+      preTouchCursorRef.current = { ownCursor, cursor, locked };
+      draggingRef.current = true;
+      const x = xFromEvent(e);
+      if (x !== null) setCursor(x);
+      setLocked(true);
+    }
   };
-  const onPointerEnd = () => {
-    draggingRef.current = false;
+  const onPointerEnd = (e: PointerEvent<HTMLDivElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) pinchRef.current = null;
+    if (pointersRef.current.size === 0) {
+      draggingRef.current = false;
+      preTouchCursorRef.current = null;
+    }
   };
   const onClick = (e: ReactMouseEvent<HTMLDivElement>) => {
     const pt = (e.nativeEvent as Partial<globalThis.PointerEvent>).pointerType;
@@ -460,13 +679,24 @@ export function MeasureChart({
     setLocked(!locked);
     if (L && wrap) setCursor(L.invX(e.clientX - wrap.getBoundingClientRect().left));
   };
+  const onDoubleClick = () => {
+    if (canZoom && isZoomed) resetZoom();
+  };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!domain || cursor === null) return;
+    if (!domain || !viewDomain || cursor === null) return;
     let next: number | null = null;
-    if (e.key === "ArrowRight") next = stepCursor(cursor, 1, e.shiftKey, xAxis.kind, domain);
-    else if (e.key === "ArrowLeft") next = stepCursor(cursor, -1, e.shiftKey, xAxis.kind, domain);
-    else if (e.key === "Home") next = domain[0];
-    else if (e.key === "End") next = domain[1];
+    if (e.key === "ArrowRight") {
+      next =
+        xAxis.kind === "logFreq"
+          ? stepCursor(cursor, 1, e.shiftKey, "logFreq", domain)
+          : Math.min(domain[1], cursor + (viewDomain[1] - viewDomain[0]) / (e.shiftKey ? 20 : 200));
+    } else if (e.key === "ArrowLeft") {
+      next =
+        xAxis.kind === "logFreq"
+          ? stepCursor(cursor, -1, e.shiftKey, "logFreq", domain)
+          : Math.max(domain[0], cursor - (viewDomain[1] - viewDomain[0]) / (e.shiftKey ? 20 : 200));
+    } else if (e.key === "Home") next = viewDomain[0];
+    else if (e.key === "End") next = viewDomain[1];
     else if (e.key === "Escape" && locked) {
       setLocked(false);
       e.preventDefault();
@@ -487,20 +717,40 @@ export function MeasureChart({
     triggerTextDownload(`${exportName}.txt`, buildExportText(visibleWithData, xAxis.kind, xAxis.title, yAxis.title));
   };
 
-  const imageSource = (): ChartImageSource => ({
-    painter: paint,
-    series: visibleWithData,
-    domain: domain!,
-    axisKind: xAxis.kind,
-    yRange: yAxis.range,
-    bandLabel,
-    title: imageTitle ?? label,
-    legend: painter ? null : { more: (n) => t("chart.more", { n }) },
-    cursor: locked && cursor !== null ? { x: cursor, text: cursorText, value: (v) => formatValue(v, yAxis, lang) } : null,
-  });
+  const imageSource = (): ChartImageSource => {
+    const d = viewDomain!;
+    const rangeText = !painter
+      ? `${formatX(d[0], xAxis.kind, lang)} – ${formatX(d[1], xAxis.kind, lang)}, ${formatValue(effectiveYAxis.range[0], effectiveYAxis, lang)} – ${formatValue(effectiveYAxis.range[1], effectiveYAxis, lang)}`
+      : null;
+    return {
+      painter: paint,
+      series: visibleWithData,
+      domain: d,
+      axisKind: xAxis.kind,
+      yRange: effectiveYAxis.range,
+      bandLabel,
+      title: imageTitle ?? label,
+      legend: painter ? null : { more: (n) => t("chart.more", { n }) },
+      cursor:
+        locked && cursor !== null && cursor >= d[0] && cursor <= d[1]
+          ? { x: cursor, text: cursorText, value: (v) => formatValue(v, effectiveYAxis, lang) }
+          : null,
+      rangeText,
+    };
+  };
 
   const actions = hasData && !stateBox && (
     <>
+      {canZoom && isZoomed && !tableOn && (
+        <button
+          type="button"
+          className="aq-btn aq-btn-ghost h-[24px] px-2 text-[11px]"
+          onClick={resetZoom}
+          data-testid={`${testId}-zoom-reset`}
+        >
+          {t("zoom.fullView")}
+        </button>
+      )}
       <button
         type="button"
         className="aq-btn aq-btn-ghost h-[24px] px-2 text-[11px]"
@@ -649,10 +899,14 @@ export function MeasureChart({
         onPointerUp={onPointerEnd}
         onPointerCancel={onPointerEnd}
         onClick={onClick}
+        onDoubleClick={onDoubleClick}
         onKeyDown={onKeyDown}
         data-testid={`${testId}-wrap`}
         data-cursor={cursor ?? undefined}
         data-locked={locked ? "true" : "false"}
+        data-zoomed={isZoomed ? "true" : "false"}
+        data-x-domain={viewDomain ? `${viewDomain[0]},${viewDomain[1]}` : undefined}
+        data-y-range={`${effectiveYAxis.range[0]},${effectiveYAxis.range[1]}`}
       >
         <canvas
           ref={baseRef}
@@ -667,6 +921,19 @@ export function MeasureChart({
           aria-hidden="true"
           data-testid={`${testId}-cursor`}
         />
+        {!legend && canZoom && isZoomed && (
+          <button
+            type="button"
+            className="aq-btn aq-btn-ghost absolute top-1.5 right-1.5 h-[24px] px-2 text-[11px] bg-surface-1/90 border border-border"
+            onClick={(e) => {
+              e.stopPropagation();
+              resetZoom();
+            }}
+            data-testid={`${testId}-zoom-reset`}
+          >
+            {t("zoom.fullView")}
+          </button>
+        )}
         {loading && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <span
@@ -698,7 +965,12 @@ export function MeasureChart({
           isHidden={isHidden}
           onToggle={(id) => toggleHidden(testId, id)}
           cursorText={cursorText}
-          hint={t(xAxis.kind === "logFreq" ? "chart.hintFreq" : "chart.hintTime") + " · " + t(locked ? "chart.locked" : "chart.clickToLock")}
+          hint={
+            t(xAxis.kind === "logFreq" ? "chart.hintFreq" : "chart.hintTime") +
+            " · " +
+            t(locked ? "chart.locked" : "chart.clickToLock") +
+            (canZoom ? " · " + t(wheelZoom === "plain" ? "zoom.hintPlain" : "zoom.hintCtrl") : "")
+          }
           actions={actions}
           settings={
             isFreq && settingsOpen ? (

@@ -4,7 +4,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import type { RoomEqMode } from "@/store/toolsStore";
 import type { MeasurementResultMessage } from "@/ws/protocol";
-import { MeasureChart } from "@/components/chart/MeasureChart";
+import { MeasureChart, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries } from "@/components/chart/chartModel";
 
 export interface RoomCurveCanvasProps {
@@ -13,6 +13,8 @@ export interface RoomCurveCanvasProps {
   /** F3: a Mérés nézetben a grafikon kitölti a színpadot */
   heightClass?: string;
   className?: string;
+  /** J3: görgős nagyítási mód (alap: „ctrl”). */
+  wheelZoom?: ChartWheelZoom;
 }
 
 const GRID_DBS = [-24, -12, 0, 12, 24];
@@ -31,7 +33,13 @@ const clean = (s: string) => s.replace(/^\s*[●•]\s*/, "");
  * tömbjeiből rajzol (mért / célgörbe / korrigált, L+R split módban is); a korrigált görbe a motor szűrőiből a
  * meglévő `computeRoomCorrectedCurve`-vel készül, saját korrekció-tervezés nélkül.
  */
-export function RoomCurveCanvas({ result, eqMode, heightClass = "h-[210px]", className }: RoomCurveCanvasProps) {
+export function RoomCurveCanvas({
+  result,
+  eqMode,
+  heightClass = "h-[210px]",
+  className,
+  wheelZoom,
+}: RoomCurveCanvasProps) {
   const lang = useAppStore((s) => s.lang);
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -74,6 +82,7 @@ export function RoomCurveCanvas({ result, eqMode, heightClass = "h-[210px]", cla
       series={series}
       heightClass={heightClass}
       className={className}
+      wheelZoom={wheelZoom}
       exportName="aqulify_room_curves"
       imageTitle={t("meas.view.response")}
     />

@@ -7,7 +7,7 @@ import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
 import type { SeriesKind } from "@/theme/chartSeries";
 import type { AnalysisResultMessage } from "@/ws/protocol";
-import { MeasureChart, type ChartState } from "@/components/chart/MeasureChart";
+import { MeasureChart, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { CsdPlot, FreqPlot, StepPlot } from "@/components/dialogs/RoomAnalysisPlots";
 import { RoomCurveCanvas } from "@/components/dialogs/RoomCurveCanvas";
@@ -113,7 +113,17 @@ function resultSig(model: MeasureModel): string {
 }
 
 /** Az összes kért eredményből a nézet grafikonja (vagy táblázata). */
-function ViewBody({ model, state, t }: { model: MeasureModel; state: ChartState; t: T }) {
+function ViewBody({
+  model,
+  state,
+  wheelZoom,
+  t,
+}: {
+  model: MeasureModel;
+  state: ChartState;
+  wheelZoom: ChartWheelZoom;
+  t: T;
+}) {
   const m = useMeasureStore();
   const [fdwCursor, setFdwCursor] = useState<number | null>(null);
   const { view, requests, entries } = model;
@@ -197,13 +207,14 @@ function ViewBody({ model, state, t }: { model: MeasureModel; state: ChartState;
         imageTitle={t(`meas.view.${view}`)}
         cursor={view === "fdw" ? fdwCursor : undefined}
         onCursorChange={view === "fdw" ? setFdwCursor : undefined}
+        wheelZoom={wheelZoom}
         {...FILL}
         t={t}
       />
     );
   }
 
-  if (view === "etc") return <EtcMulti model={model} results={results} state={state} stem={stem} t={t} />;
+  if (view === "etc") return <EtcMulti model={model} results={results} state={state} stem={stem} wheelZoom={wheelZoom} t={t} />;
 
   const first = results[0];
   const res: AnalysisResultMessage | null = first?.res ?? null;
@@ -219,6 +230,7 @@ function ViewBody({ model, state, t }: { model: MeasureModel; state: ChartState;
         state={state}
         exportName={stem}
         imageTitle={t(`meas.view.${view}`)}
+        wheelZoom={wheelZoom}
         {...FILL}
         t={t}
       />
@@ -262,12 +274,14 @@ function EtcMulti({
   results,
   state,
   stem,
+  wheelZoom,
   t,
 }: {
   model: MeasureModel;
   results: Array<{ r: MeasureModel["requests"][number]; res: AnalysisResultMessage | null }>;
   state: ChartState;
   stem: string;
+  wheelZoom: ChartWheelZoom;
   t: T;
 }) {
   const sig = resultSig(model);
@@ -302,6 +316,7 @@ function EtcMulti({
         state={state}
         exportName={stem}
         imageTitle={t("meas.view.etc")}
+        wheelZoom={wheelZoom}
         {...FILL}
       />
       {single && (
@@ -427,6 +442,8 @@ export function MeasureStage() {
   const model = useMeasureModel();
   useAutoAnalysis(model);
   const phone = useMediaQuery(PHONE_QUERY);
+  // J3: asztali Mérés nézetben (nem görgethető színpad) a sima görgő is nagyít; telefonon csak Ctrl+görgő és csippentés.
+  const wheelZoom: ChartWheelZoom = phone ? "ctrl" : "plain";
   const result = useToolsStore((s) => s.room.result);
   const resultAt = useToolsStore((s) => s.room.resultAt);
   const eqMode = useToolsStore((s) => s.room.eqMode);
@@ -530,7 +547,7 @@ export function MeasureStage() {
         <>
           <ResponseSummary t={t} />
           {result ? (
-            <RoomCurveCanvas result={result} eqMode={eqMode} {...FILL} />
+            <RoomCurveCanvas result={result} eqMode={eqMode} wheelZoom={wheelZoom} {...FILL} />
           ) : (
             <MeasureChart
               testId="room-curve-canvas"
@@ -539,12 +556,13 @@ export function MeasureStage() {
               yAxis={{ title: t("chart.axis.level"), unit: "dB", range: [-24, 24], decimals: 1 }}
               series={[]}
               state={connected ? { kind: "loading" } : { kind: "blocked", text: t("room.an.offline") }}
+              wheelZoom={wheelZoom}
               {...FILL}
             />
           )}
         </>
       ) : (
-        <ViewBody model={model} state={state} t={t} />
+        <ViewBody model={model} state={state} wheelZoom={wheelZoom} t={t} />
       )}
 
       <ViewNote model={model} t={t} />

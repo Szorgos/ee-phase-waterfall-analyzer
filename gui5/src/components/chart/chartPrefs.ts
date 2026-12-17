@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { ChartZoomState } from "@/components/chart/chartZoom";
 import { TUNING_DEFAULT_HZ, TUNING_MAX_HZ, TUNING_MIN_HZ, type NoteNotation } from "@/dsp/musicNote";
 
 const STORAGE_KEY = "aqulify_chart_cursor";
@@ -34,15 +35,18 @@ export function readCursorPrefs(): CursorPrefs {
 }
 
 /**
- * A grafikonok megjelenítési beállításai. A rejtett görbék és a táblázatos nézet grafikononként (`chartId`), csak a
- * munkamenet idejére; a kurzor beállításai (`cursor`) a böngésző tárában is megmaradnak. A motorhoz nem kerül semmi.
+ * A grafikonok megjelenítési beállításai. A rejtett görbék, a táblázatos nézet és a nagyítás grafikononként (`chartId`),
+ * csak a munkamenet idejére; a kurzor beállításai (`cursor`) a böngésző tárában is megmaradnak. A motorhoz nem kerül semmi.
  */
 interface ChartPrefsState {
   hidden: Record<string, true>;
   table: Record<string, boolean>;
+  /** J3: grafikononként megőrzött X/Y nagyítás a munkamenet idejére. */
+  zoom: Record<string, ChartZoomState>;
   cursor: CursorPrefs;
   toggleHidden: (chartId: string, seriesId: string) => void;
   setTable: (chartId: string, on: boolean) => void;
+  setZoom: (chartId: string, next: ChartZoomState | null) => void;
   setCursorPref: <K extends keyof CursorPrefs>(key: K, value: CursorPrefs[K]) => void;
 }
 
@@ -51,6 +55,7 @@ export const hiddenKey = (chartId: string, seriesId: string) => `${chartId}:${se
 export const useChartPrefs = create<ChartPrefsState>((set, get) => ({
   hidden: {},
   table: {},
+  zoom: {},
   cursor: readCursorPrefs(),
   toggleHidden: (chartId, seriesId) =>
     set((prev) => {
@@ -61,6 +66,17 @@ export const useChartPrefs = create<ChartPrefsState>((set, get) => ({
       return { hidden: next };
     }),
   setTable: (chartId, on) => set((prev) => ({ table: { ...prev.table, [chartId]: on } })),
+  setZoom: (chartId, next) =>
+    set((prev) => {
+      const empty = !next || (next.x === null && next.y === null);
+      if (empty) {
+        if (!(chartId in prev.zoom)) return prev;
+        const copy = { ...prev.zoom };
+        delete copy[chartId];
+        return { zoom: copy };
+      }
+      return { zoom: { ...prev.zoom, [chartId]: next } };
+    }),
   setCursorPref: (key, value) => {
     set((prev) => ({ cursor: { ...prev.cursor, [key]: value } }));
     try {

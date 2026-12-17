@@ -7,6 +7,7 @@ import {
   PAD,
   type ChartPainter,
   type ChartState,
+  type ChartWheelZoom,
 } from "@/components/chart/MeasureChart";
 import { freqTickLabel, freqTicks, type ChartSeries, type YAxisSpec } from "@/components/chart/chartModel";
 
@@ -27,6 +28,8 @@ interface PlotBase {
   /** F3: a grafikon magassága és a gyökér osztályai (a Mérés nézetben kitölti a színpadot) */
   heightClass?: string;
   className?: string;
+  /** J3: görgős nagyítási mód (alap: „ctrl”). */
+  wheelZoom?: ChartWheelZoom;
   t: T;
 }
 
@@ -35,7 +38,7 @@ function timeSeries(id: string, label: string, colorIndex: number, t0: number, d
 }
 
 /** Energia-idő görbe (ETC): dB az idő függvényében, a kiemelt csúcsok jelölve. */
-export function EtcPlot({ result, label, seriesLabel, colorIndex, state, exportName, imageTitle, heightClass, className, t }: PlotBase & { result: AnalysisEtcResult | null }) {
+export function EtcPlot({ result, label, seriesLabel, colorIndex, state, exportName, imageTitle, heightClass, className, wheelZoom, t }: PlotBase & { result: AnalysisEtcResult | null }) {
   const series = useMemo<ChartSeries[]>(
     () => (result ? [timeSeries("etc", seriesLabel, colorIndex, result.t0_ms, result.dt_ms, result.db)] : []),
     [result, seriesLabel, colorIndex]
@@ -54,12 +57,13 @@ export function EtcPlot({ result, label, seriesLabel, colorIndex, state, exportN
       imageTitle={imageTitle}
       heightClass={heightClass}
       className={className}
+      wheelZoom={wheelZoom}
     />
   );
 }
 
 /** Lépésválasz: a normált érték (±1) az idő függvényében. */
-export function StepPlot({ result, label, seriesLabel, colorIndex, state, exportName, imageTitle, heightClass, className, t }: PlotBase & { result: AnalysisStepResult | null }) {
+export function StepPlot({ result, label, seriesLabel, colorIndex, state, exportName, imageTitle, heightClass, className, wheelZoom, t }: PlotBase & { result: AnalysisStepResult | null }) {
   const series = useMemo<ChartSeries[]>(
     () => (result ? [timeSeries("step", seriesLabel, colorIndex, result.t0_ms, result.dt_ms, result.v)] : []),
     [result, seriesLabel, colorIndex]
@@ -76,6 +80,7 @@ export function StepPlot({ result, label, seriesLabel, colorIndex, state, export
       imageTitle={imageTitle}
       heightClass={heightClass}
       className={className}
+      wheelZoom={wheelZoom}
     />
   );
 }
@@ -98,6 +103,7 @@ export function FreqPlot({
   onCursorChange,
   heightClass,
   className,
+  wheelZoom,
   t,
 }: {
   series: ChartSeries[];
@@ -112,6 +118,7 @@ export function FreqPlot({
   onCursorChange?: (x: number) => void;
   heightClass?: string;
   className?: string;
+  wheelZoom?: ChartWheelZoom;
   t: T;
 }) {
   return (
@@ -129,6 +136,7 @@ export function FreqPlot({
       onCursorChange={onCursorChange}
       heightClass={heightClass}
       className={className}
+      wheelZoom={wheelZoom}
     />
   );
 }
