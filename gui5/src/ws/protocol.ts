@@ -926,6 +926,10 @@ export interface MeasurementPointsUpdatedMessage {
 export interface MeasurementErrorMessage {
   type: "measurement_error";
   step_id?: string;
+  /**
+   * Mikrofonhibák (`step_id: "microphone"`): `MIC_no_device` | `MIC_busy` | `MIC_permission` | `MIC_format` |
+   * `MIC_backend` | `MIC_timeout` (J2: az eszköz 10 s alatt nem indult el) | `MIC_STOPPED`.
+   */
   error: string;
   message?: string;
   /** R0 IR-műveleteknél (step_id: "ir_save" | "ir_get" | "ir_response"), R1 elemzésnél ("analysis_<fajta>") */

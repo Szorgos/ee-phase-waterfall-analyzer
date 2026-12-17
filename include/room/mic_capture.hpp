@@ -84,7 +84,7 @@ public:
     /**
      * Felvétel indítása a megadott eszközről (üres id: az alapértelmezett), a kért mintavétellel (a rendszer
      * szükség szerint átalakítja), legfeljebb maxSeconds hosszan. false + error: "no_device", "busy", "permission",
-     * "format", "backend".
+     * "format", "backend", vagy "timeout" (az eszköz nem indult el időben; jelenleg a WASAPI-felvevő adja, 10 s után).
      */
     virtual bool start(const std::string& deviceId, uint32_t sampleRate, double maxSeconds, std::string& error) = 0;
 

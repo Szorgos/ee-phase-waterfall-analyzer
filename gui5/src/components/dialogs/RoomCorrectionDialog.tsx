@@ -41,6 +41,8 @@ const ERROR_KEY_MAP: Record<string, string> = {
   MIC_busy: "rw.errMicBusy",
   MIC_permission: "rw.errMicPermission",
   MIC_format: "rw.errMicFormat",
+  MIC_timeout: "rw.errMicTimeout",
+  MIC_backend: "rw.errMicBackend",
   MIC_TOO_QUIET: "rw.levelLow",
   MIC_CLIPPING: "rw.levelHigh",
   NOISY_ROOM: "rw.errNoisy",
@@ -62,6 +64,14 @@ export function roomMeasureErrorText(lang: LangCode, code: string): string {
   const genericKey = "rw.errGeneric";
   const generic = translate(lang, genericKey, { code });
   return generic !== genericKey ? generic : code;
+}
+
+/**
+ * J2: a mikrofon indításának hibája (nem a szintjéé). Ilyenkor a felület a frissített listából választást kér; másik
+ * mikrofonra magától nem vált, mert egy csendben kiválasztott másik bemenettel (pl. webkamera) hamis lenne a mérés.
+ */
+export function isMicStartError(code: string | null | undefined): boolean {
+  return Boolean(code && code.startsWith("MIC_") && code !== "MIC_TOO_QUIET" && code !== "MIC_CLIPPING");
 }
 
 /**
@@ -206,10 +216,37 @@ export function RoomCorrectionDialog() {
 
   // A motor lépésazonosítója belső név: a felület a jelentését írja ki (lejátszás vagy feldolgozás)
   const progressText = room.sweepRunning
-    ? room.sweepStepId === "sweep_playback"
-      ? t("meas.progress.playing")
-      : t("meas.progress.analyzing")
+    ? room.sweepStepId === "mic_start"
+      ? t("meas.progress.micStarting")
+      : room.sweepStepId === "sweep_playback"
+        ? t("meas.progress.playing")
+        : t("meas.progress.analyzing")
     : t("tools.stateStandby");
+
+  // J2: mikrofonhibánál a hibadoboz alatt a (frissített) mikrofonlista, választáskéréssel
+  const micRetry = isMicStartError(room.measureError) ? (
+    <label className="flex flex-wrap items-center gap-2 text-ink" data-testid="room-mic-retry">
+      <span>{t("rw.micChooseAfterError")}</span>
+      <select
+        className="aq-select min-w-[200px] flex-1"
+        value={room.selectedMicId}
+        onChange={(e) => selectRoomMic(e.target.value)}
+        data-testid="room-mic-retry-select"
+      >
+        <option value="default">{t("rw.micDefault")}</option>
+        {room.inputs.map((dev) => (
+          <option key={dev.id} value={dev.id}>
+            {dev.name}
+          </option>
+        ))}
+        {micUnavailable && (
+          <option value={room.selectedMicId}>
+            {room.selectedMicId} ({t("rw.micUnavailableTag")})
+          </option>
+        )}
+      </select>
+    </label>
+  ) : null;
 
   const done = room.measureDone && !room.sweepRunning ? room.measureDone : null;
   const hasPoints = room.points.length > 0;
@@ -520,6 +557,7 @@ export function RoomCorrectionDialog() {
                     <span>{measureErrText}</span>
                   </div>
                 )}
+                {micRetry}
               </div>
             )}
 
@@ -669,6 +707,7 @@ export function RoomCorrectionDialog() {
                     <span>{measureErrText}</span>
                   </div>
                 )}
+                {micRetry}
               </div>
             )}
           </div>

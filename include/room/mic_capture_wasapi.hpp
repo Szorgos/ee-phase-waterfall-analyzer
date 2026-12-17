@@ -9,6 +9,15 @@
  * Ha a Windows adatvédelmi beállítása tiltja a mikrofont, az Activate / Initialize E_ACCESSDENIED-del tér vissza:
  * ilyenkor "permission" hiba, nem néma felvétel.
  *
+ * Indítás (J2, 2026-12-17):
+ *  - a HRESULT → hibakód leképezés a platformfüggetlen `wasapiStartErrorCode` (wasapi_errors.hpp);
+ *  - minden indításról egy sor kerül a motor naplójába (std::cout → engine.log, ezt olvassa a hibajelentő is): az
+ *    eszköz azonosítója és neve („default” feloldva), a lépések HRESULT-ja hexában és az indulási idő;
+ *  - a hívó legfeljebb kStartTimeoutMs-ig vár. Ha addig nincs indulás vagy hiba, "timeout" a kód, és a szál
+ *    leválik (mic_start_handshake.hpp): a beragadt rendszerhívás visszatérése után maga takarít és kilép. A szál csak
+ *    a közös, shared_ptr-ben tartott állapotot (Shared) használja, a felvevő objektumot nem. A következő indítás
+ *    naplózza, hogyan ért véget (vagy hogy még mindig függ).
+ *
  * Forrás: Microsoft Learn – Core Audio APIs: IMMDeviceEnumerator, IAudioClient::Initialize (AUDCLNT_STREAMFLAGS_*),
  * IAudioCaptureClient; Capturing a Stream; Loopback Recording.
  */
@@ -23,15 +32,19 @@
 #include <audioclient.h>
 #include <propsys.h>
 
+#include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstring>
+#include <iostream>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "mic_capture.hpp"
+#include "mic_start_handshake.hpp"
+#include "wasapi_errors.hpp"
 
 #ifndef AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
 #define AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM 0x80000000
@@ -41,6 +54,18 @@
 #endif
 
 namespace aqulify::room {
+
+// A platformfüggetlen állandók egyeznek a Windows-fejlécek értékeivel (E_NOTFOUND = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+// a HRESULT_FROM_WIN32 egyes SDK-kban inline függvény, ezért a MAKE_HRESULT alakkal vetjük össze).
+static_assert(wasapi_hr::kNotFound == static_cast<int32_t>(MAKE_HRESULT(SEVERITY_ERROR, FACILITY_WIN32, ERROR_NOT_FOUND)),
+              "E_NOTFOUND");
+static_assert(wasapi_hr::kAccessDenied == static_cast<int32_t>(E_ACCESSDENIED), "E_ACCESSDENIED");
+static_assert(wasapi_hr::kDeviceInvalidated == static_cast<int32_t>(AUDCLNT_E_DEVICE_INVALIDATED), "AUDCLNT_E_DEVICE_INVALIDATED");
+static_assert(wasapi_hr::kUnsupportedFormat == static_cast<int32_t>(AUDCLNT_E_UNSUPPORTED_FORMAT), "AUDCLNT_E_UNSUPPORTED_FORMAT");
+static_assert(wasapi_hr::kDeviceInUse == static_cast<int32_t>(AUDCLNT_E_DEVICE_IN_USE), "AUDCLNT_E_DEVICE_IN_USE");
+static_assert(wasapi_hr::kExclusiveModeNotAllowed == static_cast<int32_t>(AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED),
+              "AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED");
+static_assert(sizeof(HRESULT) == sizeof(int32_t), "HRESULT 32 bites");
 
 namespace wasapi_detail {
 // GUID-ok közvetlenül (MinGW és MSVC alatt egyformán fordul; ugyanazok, mint a windows/engine/wasapi_loopback.hpp-ban)
@@ -83,6 +108,70 @@ struct ComScope {
     ComScope() { own = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)); }
     ~ComScope() { if (own) CoUninitialize(); }
 };
+
+/** Egy végpont barátságos neve (üres, ha nem olvasható). */
+inline std::string friendlyName(IMMDevice* dev) {
+    std::string name;
+    Com<IPropertyStore> props;
+    if (dev && SUCCEEDED(dev->OpenPropertyStore(STGM_READ, props.put()))) {
+        PROPVARIANT pv;
+        PropVariantInit(&pv);
+        if (SUCCEEDED(props->GetValue(kPKEY_FriendlyName, &pv)) && pv.vt == VT_LPWSTR) name = utf8(pv.pwszVal);
+        PropVariantClear(&pv);
+    }
+    return name;
+}
+
+/** Egy sor a motor naplójába (Windows-motor: std::cout → engine.log; egyetlen írás, hogy a sorok ne keveredjenek). */
+inline void logLine(const std::string& s) {
+    std::cout << (s + "\n") << std::flush;
+}
+
+/**
+ * A felvevőszál és a hívó közös állapota. A szál a saját shared_ptr-jével tartja életben, így időtúllépés és
+ * leválasztás után is csak érvényes memóriához nyúl.
+ */
+struct Shared {
+    MicStartHandshake hs;
+    std::atomic<bool> running{false};
+    CaptureBuffer buffer;
+
+    void setStep(WasapiStep s, HRESULT h) {
+        std::lock_guard<std::mutex> lk(traceMu_);
+        trace_.set(s, static_cast<int32_t>(h));
+    }
+    void setDevice(const std::string& id, const std::string& name, bool loopback) {
+        std::lock_guard<std::mutex> lk(traceMu_);
+        trace_.deviceId = id;
+        trace_.deviceName = name;
+        trace_.loopback = loopback;
+    }
+    void setRequestedDefault(bool d) {
+        std::lock_guard<std::mutex> lk(traceMu_);
+        trace_.requestedDefault = d;
+    }
+    WasapiStartTrace trace() const {
+        std::lock_guard<std::mutex> lk(traceMu_);
+        return trace_;
+    }
+
+private:
+    mutable std::mutex traceMu_;
+    WasapiStartTrace trace_;
+};
+
+/**
+ * Az időtúllépéssel elengedett indítások. A következő indítás naplózza, hogyan értek véget, vagy hogy még függnek.
+ * Szándékosan soha nem szabadul fel (a program végén se fusson a destruktora, amíg egy leválasztott szál él).
+ */
+struct AbandonedStarts {
+    std::mutex m;
+    std::vector<std::shared_ptr<Shared>> list;
+};
+inline AbandonedStarts& abandonedStarts() {
+    static AbandonedStarts* a = new AbandonedStarts();
+    return *a;
+}
 } // namespace wasapi_detail
 
 class WasapiMicCapture final : public MicCapture {
@@ -121,13 +210,7 @@ public:
                 d.isDefault = defId == id;
                 d.isMonitor = monitor;
                 CoTaskMemFree(id);
-                Com<IPropertyStore> props;
-                if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, props.put()))) {
-                    PROPVARIANT pv;
-                    PropVariantInit(&pv);
-                    if (SUCCEEDED(props->GetValue(kPKEY_FriendlyName, &pv)) && pv.vt == VT_LPWSTR) d.name = utf8(pv.pwszVal);
-                    PropVariantClear(&pv);
-                }
+                d.name = friendlyName(dev.p);
                 if (d.name.empty()) d.name = d.id;
                 out.push_back(std::move(d));
             }
@@ -137,64 +220,127 @@ public:
         return out;
     }
 
+    /** Ennyit vár a hívó az eszköz indulására (az USB-mikrofon ébredése, a Windows hangmotorjának indulása). */
+    static constexpr int kStartTimeoutMs = 10000;
+
     bool start(const std::string& deviceId, uint32_t sampleRate, double maxSeconds, std::string& error) override {
+        using namespace wasapi_detail;
         stop();
+        sh_.reset();
         if (sampleRate < 8000 || sampleRate > 384000 || !(maxSeconds > 0.0) || maxSeconds > 600.0) {
             error = "format";
             return false;
         }
-        buffer_.reset(static_cast<size_t>(maxSeconds * sampleRate) + 1);
-        {
-            std::lock_guard<std::mutex> lk(m_);
-            started_ = false;
-            startError_.clear();
+        reportAbandoned();
+        auto sh = std::make_shared<Shared>();
+        sh->buffer.reset(static_cast<size_t>(maxSeconds * sampleRate) + 1);
+        sh->setRequestedDefault(deviceId.empty());
+        sh->running = true;
+        try {
+            thread_ = std::thread(&WasapiMicCapture::threadMain, sh, deviceId, sampleRate);
+        } catch (...) {
+            error = "backend";
+            logLine("[Mérés] Mikrofon indítása: a felvevőszál nem indítható | backend");
+            return false;
         }
-        running_ = true;
-        thread_ = std::thread(&WasapiMicCapture::threadMain, this, deviceId, sampleRate);
-        std::unique_lock<std::mutex> lk(m_);
-        cv_.wait_for(lk, std::chrono::seconds(3), [this] { return started_ || !startError_.empty(); });
-        if (started_) return true;
-        error = startError_.empty() ? "no_device" : startError_;
-        lk.unlock();
+        sh_ = sh;
+        const auto outcome = sh->hs.wait(std::chrono::milliseconds(kStartTimeoutMs), error);
+        const bool timedOut = outcome == MicStartHandshake::Outcome::TimedOut;
+        const long long ms = timedOut ? sh->hs.elapsedMs() : sh->hs.startMs();
+        logLine(formatWasapiStartLog(sh->trace(), outcome == MicStartHandshake::Outcome::Started ? "ok" : error, ms,
+                                     timedOut));
+        if (outcome == MicStartHandshake::Outcome::Started) return true;
+        if (timedOut) {
+            // A beragadt szálat nem várjuk meg: leválik, és a rendszerhívás visszatérése után maga takarít.
+            sh->running = false;
+            thread_.detach();
+            {
+                auto& a = abandonedStarts();
+                std::lock_guard<std::mutex> lk(a.m);
+                a.list.push_back(sh);
+            }
+            sh_.reset();
+            logLine("[Mérés] A mikrofon " + std::to_string(kStartTimeoutMs / 1000) +
+                    " s alatt nem indult el; az indító szál leválasztva, a visszatérése után maga takarít.");
+            return false;
+        }
+        // Hiba: a szál már kilépett vagy épp kilép (csak a COM-objektumait engedi el).
         stop();
+        sh_.reset();
         return false;
     }
 
     std::vector<float> stop() override {
-        running_ = false;
+        if (sh_) sh_->running = false;
         if (thread_.joinable()) thread_.join();
-        return buffer_.take();
+        return sh_ ? sh_->buffer.take() : std::vector<float>();
     }
 
-    bool running() const override { return running_; }
-    float takePeak() override { return buffer_.takePeak(); }
-    size_t recordedFrames() const override { return buffer_.written(); }
+    bool running() const override { return sh_ && sh_->running; }
+    float takePeak() override { return sh_ ? sh_->buffer.takePeak() : 0.0f; }
+    size_t recordedFrames() const override { return sh_ ? sh_->buffer.written() : 0; }
 
 private:
-    void fail(const std::string& e) {
-        std::lock_guard<std::mutex> lk(m_);
-        startError_ = e;
-        cv_.notify_all();
+    /** A korábban elengedett indítások sorsa a naplóba: amelyik azóta véget ért, kikerül a listából. */
+    static void reportAbandoned() {
+        using namespace wasapi_detail;
+        auto& a = abandonedStarts();
+        std::lock_guard<std::mutex> lk(a.m);
+        size_t hanging = 0;
+        for (auto it = a.list.begin(); it != a.list.end();) {
+            const auto& s = *it;
+            if (!s->hs.ended()) {
+                ++hanging;
+                ++it;
+                continue;
+            }
+            const std::string err = s->hs.error();
+            logLine(formatWasapiStartLog(s->trace(),
+                                         "korábban elengedett indítás, vége: " + (err.empty() ? std::string("eldobva") : err),
+                                         s->hs.endMs(), false));
+            it = a.list.erase(it);
+        }
+        if (hanging)
+            logLine("[Mérés] Figyelem: " + std::to_string(hanging) +
+                    " korábbi mikrofonindítás rendszerhívása még nem tért vissza.");
     }
 
-    void threadMain(std::string deviceId, uint32_t sampleRate) {
+    /**
+     * A felvevőszál. Csak a saját `sh` állapotát és a helyi COM-objektumait használja (a felvevő objektumot nem), így
+     * leválasztva is biztonságos. Minden lépés után megnézi, hogy a hívó lemondott-e róla.
+     */
+    static void threadMain(std::shared_ptr<wasapi_detail::Shared> sh, std::string deviceId, uint32_t sampleRate) {
         using namespace wasapi_detail;
+        // Elsőként létrehozva, utolsóként bomlik: a COM-objektumok és a CoUninitialize után jelzi a szál végét.
+        struct EndGuard {
+            Shared& s;
+            ~EndGuard() {
+                s.running = false;
+                s.hs.markEnded();
+            }
+        } endGuard{*sh};
         ComScope com;
+        auto fail = [&](WasapiStep st, HRESULT h) { sh->hs.markFailed(wasapiStartErrorCode(st, static_cast<int32_t>(h))); };
+        auto gone = [&] { return sh->hs.abandoned(); };
+
         Com<IMMDeviceEnumerator> en;
-        if (FAILED(CoCreateInstance(kCLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL, kIID_IMMDeviceEnumerator,
-                                    reinterpret_cast<void**>(en.put())))) {
-            fail("backend");
-            running_ = false;
-            return;
-        }
+        HRESULT hr = CoCreateInstance(kCLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL, kIID_IMMDeviceEnumerator,
+                                      reinterpret_cast<void**>(en.put()));
+        sh->setStep(WasapiStep::Enumerator, hr);
+        if (FAILED(hr)) { fail(WasapiStep::Enumerator, hr); return; }
+        if (gone()) return;
+
         Com<IMMDevice> dev;
         bool loopback = false;
-        HRESULT hr;
         if (deviceId.empty()) {
             hr = en->GetDefaultAudioEndpoint(eCapture, eConsole, dev.put());
         } else {
             hr = en->GetDevice(wide(deviceId).c_str(), dev.put());
-            if (SUCCEEDED(hr)) {
+        }
+        sh->setStep(WasapiStep::GetDevice, hr);
+        if (FAILED(hr) || !dev) { fail(WasapiStep::GetDevice, hr); return; }
+        {
+            if (!deviceId.empty()) {
                 // a kimeneti végpont „monitorja”: loopback-felvétel
                 Com<IMMEndpoint> ep;
                 static const IID kIID_IMMEndpoint = {0x1BE09788, 0x6894, 0x4089, {0x85, 0x86, 0x9A, 0x2A, 0x6C, 0x26, 0x5A, 0xC5}};
@@ -203,12 +349,22 @@ private:
                     ep->GetDataFlow(&flow);
                 loopback = flow == eRender;
             }
+            // a naplóhoz: a feloldott azonosító (a „default” is) és a barátságos név
+            std::string id;
+            LPWSTR w = nullptr;
+            if (SUCCEEDED(dev->GetId(&w)) && w) {
+                id = utf8(w);
+                CoTaskMemFree(w);
+            }
+            sh->setDevice(id, friendlyName(dev.p), loopback);
         }
-        if (FAILED(hr) || !dev) { fail("no_device"); running_ = false; return; }
+        if (gone()) return;
 
         Com<IAudioClient> client;
         hr = dev->Activate(kIID_IAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(client.put()));
-        if (FAILED(hr)) { fail(hr == E_ACCESSDENIED ? "permission" : "busy"); running_ = false; return; }
+        sh->setStep(WasapiStep::Activate, hr);
+        if (FAILED(hr)) { fail(WasapiStep::Activate, hr); return; }
+        if (gone()) return;
 
         WAVEFORMATEX wf{};
         wf.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
@@ -220,25 +376,25 @@ private:
         DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         if (loopback) flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
         hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2000000 /* 200 ms */, 0, &wf, nullptr);
-        if (FAILED(hr)) {
-            fail(hr == E_ACCESSDENIED ? "permission" : hr == AUDCLNT_E_DEVICE_IN_USE ? "busy" : "format");
-            running_ = false;
-            return;
-        }
+        sh->setStep(WasapiStep::Initialize, hr);
+        if (FAILED(hr)) { fail(WasapiStep::Initialize, hr); return; }
+        if (gone()) return;
+
         Com<IAudioCaptureClient> cap;
-        if (FAILED(client->GetService(kIID_IAudioCaptureClient, reinterpret_cast<void**>(cap.put()))) ||
-            FAILED(client->Start())) {
-            fail("backend");
-            running_ = false;
+        hr = client->GetService(kIID_IAudioCaptureClient, reinterpret_cast<void**>(cap.put()));
+        sh->setStep(WasapiStep::GetService, hr);
+        if (FAILED(hr) || !cap) { fail(WasapiStep::GetService, FAILED(hr) ? hr : E_POINTER); return; }
+        hr = client->Start();
+        sh->setStep(WasapiStep::Start, hr);
+        if (FAILED(hr)) { fail(WasapiStep::Start, hr); return; }
+        if (!sh->hs.markStarted()) {
+            // Időtúllépés után indult el: a hívó már nem vár rá, nem veszünk fel.
+            client->Stop();
             return;
         }
-        {
-            std::lock_guard<std::mutex> lk(m_);
-            started_ = true;
-            cv_.notify_all();
-        }
+        CaptureBuffer& buffer = sh->buffer;
         std::vector<float> zeros(48000, 0.0f);
-        while (running_) {
+        while (sh->running) {
             Sleep(5);
             UINT32 packet = 0;
             if (FAILED(cap->GetNextPacketSize(&packet))) break;   // pl. az eszközt kihúzták
@@ -250,27 +406,22 @@ private:
                 if ((fl & AUDCLNT_BUFFERFLAGS_SILENT) || !data) {
                     for (UINT32 left = frames; left > 0;) {
                         const UINT32 k = left < zeros.size() ? left : static_cast<UINT32>(zeros.size());
-                        buffer_.push(zeros.data(), k);
+                        buffer.push(zeros.data(), k);
                         left -= k;
                     }
                 } else {
-                    buffer_.push(reinterpret_cast<const float*>(data), frames);
+                    buffer.push(reinterpret_cast<const float*>(data), frames);
                 }
                 cap->ReleaseBuffer(frames);
                 if (FAILED(cap->GetNextPacketSize(&packet))) { packet = 0; break; }
             }
         }
         client->Stop();
-        running_ = false;
+        // a running = false-t az EndGuard állítja (a COM-takarítás után)
     }
 
     std::thread thread_;
-    std::atomic<bool> running_{false};
-    std::mutex m_;
-    std::condition_variable cv_;
-    bool started_ = false;
-    std::string startError_;
-    CaptureBuffer buffer_;
+    std::shared_ptr<wasapi_detail::Shared> sh_;   // a legutóbbi indítás állapota (nullptr: nincs)
 };
 
 } // namespace aqulify::room

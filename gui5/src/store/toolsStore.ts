@@ -653,12 +653,14 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     }
 
     if (msg.type === "measurement_started") {
+      // J2: a motor a mérés elején előbb a mikrofont indítja (Windowson legfeljebb 10 s); az első
+      // `measurement_progress` („sweep_playback”) csak utána jön. Addig a felület „Mikrofon indítása…”-t ír.
       set((prev) => ({
         room: {
           ...prev.room,
           sweepRunning: true,
           sweepProgress: 0,
-          sweepStepId: "sweep_playback",
+          sweepStepId: "mic_start",
           measureError: null,
         },
       }));
@@ -909,14 +911,18 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         }
         return;
       }
+      const code = m.error || m.message || "ERROR";
       set((prev) => ({
         room: {
           ...prev.room,
           levelCheckRunning: false,
           sweepRunning: false,
-          measureError: m.error || m.message || "ERROR",
+          measureError: code,
         },
       }));
+      // J2: mikrofonhiba után a lista újra lekérve (kihúzott, újracsatlakozott vagy új alapértelmezett eszköz). Másik
+      // mikrofonra a felület nem vált magától: a választást a felhasználóra bízza (RoomCorrectionDialog).
+      if (code.startsWith("MIC_")) sendEngineMessage({ type: "list_audio_devices" });
       return;
     }
 

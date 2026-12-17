@@ -7,17 +7,22 @@
 #include "room/measurement_manager.hpp"
 #include "room/measurement_session.hpp"
 #include "room/room_analysis.hpp"
+#include "room/mic_start_handshake.hpp"
+#include "room/wasapi_errors.hpp"
 #include "ir_data.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -2466,6 +2471,187 @@ static void testJ4aMeasuredRawCurves() {
     }
 }
 
+/**
+ * J2: álmikrofon, amelynek az indítása „beragad” (a rendszerhívás nem tér vissza, amíg a kaput ki nem nyitjuk). Ugyanazt
+ * a kézfogást használja, mint a WASAPI-felvevő (mic_start_handshake.hpp): időtúllépésnél "timeout", a szál leválik.
+ */
+struct HangGate {
+    std::mutex m;
+    std::condition_variable cv;
+    bool open = false;
+    std::atomic<int> alive{0};        // még élő (beragadt vagy takarító) szálak
+    std::atomic<int> lateStarted{0};  // lemondás után mégis „elindult” szálak (nem szabad felvenniük)
+    void release() {
+        { std::lock_guard<std::mutex> lk(m); open = true; }
+        cv.notify_all();
+    }
+};
+
+class HangingMic final : public MicCapture {
+public:
+    HangingMic(std::shared_ptr<HangGate> g, int timeoutMs) : gate_(std::move(g)), timeoutMs_(timeoutMs) {}
+    std::vector<InputDevice> listInputs(bool) override { return {}; }
+    bool start(const std::string&, uint32_t, double, std::string& error) override {
+        auto hs = std::make_shared<MicStartHandshake>();
+        auto g = gate_;
+        g->alive++;
+        std::thread([hs, g] {
+            {
+                std::unique_lock<std::mutex> lk(g->m);
+                g->cv.wait(lk, [&] { return g->open; });
+            }
+            if (hs->markStarted()) g->lateStarted++;
+            hs->markEnded();
+            g->alive--;
+        }).detach();
+        return hs->wait(std::chrono::milliseconds(timeoutMs_), error) == MicStartHandshake::Outcome::Started;
+    }
+    std::vector<float> stop() override { return {}; }
+    bool running() const override { return false; }
+    float takePeak() override { return 0.0f; }
+    size_t recordedFrames() const override { return 0; }
+
+private:
+    std::shared_ptr<HangGate> gate_;
+    int timeoutMs_;
+};
+
+static void testJ2WasapiErrorsAndStartTimeout() {
+    std::printf("[29] J2 mikrofonindítás: HRESULT -> hibakód, naplósor, időtúllépés leválasztott szállal, MIC_timeout\n");
+
+    // 29.1 Leképezés. A HRESULT-ok itt szándékosan literálok (a Windows-fejlécek értékei), nem a fejléc állandói.
+    struct Case { WasapiStep step; uint32_t hr; const char* code; };
+    const Case cases[] = {
+        { WasapiStep::GetDevice, 0x80070490u, "no_device" },    // E_NOTFOUND (nincs aktív felvevő végpont / rossz azonosító)
+        { WasapiStep::Activate, 0x88890004u, "no_device" },     // AUDCLNT_E_DEVICE_INVALIDATED (kihúzva / újracsatlakozik)
+        { WasapiStep::Initialize, 0x88890004u, "no_device" },
+        { WasapiStep::Activate, 0x80070005u, "permission" },    // E_ACCESSDENIED (adatvédelmi tiltás)
+        { WasapiStep::Initialize, 0x80070005u, "permission" },
+        { WasapiStep::Initialize, 0x8889000Au, "busy" },        // AUDCLNT_E_DEVICE_IN_USE
+        { WasapiStep::Activate, 0x8889000Au, "busy" },
+        { WasapiStep::Initialize, 0x8889000Eu, "busy" },        // AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED
+        { WasapiStep::Initialize, 0x88890008u, "format" },      // AUDCLNT_E_UNSUPPORTED_FORMAT
+        { WasapiStep::Enumerator, 0x80040154u, "backend" },     // REGDB_E_CLASSNOTREG
+        { WasapiStep::Activate, 0x80004005u, "backend" },       // E_FAIL (régen: „busy”)
+        { WasapiStep::Initialize, 0x80070057u, "backend" },     // E_INVALIDARG (régen: „format”)
+        { WasapiStep::Initialize, 0x88890010u, "backend" },     // AUDCLNT_E_SERVICE_NOT_RUNNING
+        { WasapiStep::Start, 0x8889000Fu, "backend" },          // AUDCLNT_E_ENDPOINT_CREATE_FAILED
+        { WasapiStep::GetDevice, 0x00000000u, "no_device" },    // S_OK, de nincs eszköz
+        { WasapiStep::Start, 0x00000000u, "backend" },
+    };
+    for (const auto& c : cases) {
+        const std::string got = wasapiStartErrorCode(c.step, static_cast<int32_t>(c.hr));
+        CHECK(got == c.code, "29.1 %s 0x%08X -> %s (várt: %s)", wasapiStepName(c.step), c.hr, got.c_str(), c.code);
+    }
+    CHECK(hrHex(static_cast<int32_t>(0x88890004u)) == "0x88890004", "29.1 hex: %s", hrHex(static_cast<int32_t>(0x88890004u)).c_str());
+    std::printf("   -> 29.1 %zu HRESULT -> kód eset rendben\n", sizeof(cases) / sizeof(cases[0]));
+
+    // 29.2 Naplósor: a feloldott eszköz, a lépések HRESULT-ja hexában, az idő és az eredmény
+    {
+        WasapiStartTrace t;
+        t.requestedDefault = true;
+        t.deviceId = "{0.0.1.00000000}.{abc}";
+        t.deviceName = "Mikrofon (USB Audio)";
+        t.set(WasapiStep::Enumerator, 0);
+        t.set(WasapiStep::GetDevice, 0);
+        const std::string to = formatWasapiStartLog(t, "timeout", 10003, true);
+        std::printf("   -> 29.2 %s\n", to.c_str());
+        CHECK(to.find("\"Mikrofon (USB Audio)\" (alapértelmezett)") != std::string::npos, "29.2 név és alapértelmezett: %s", to.c_str());
+        CHECK(to.find("id={0.0.1.00000000}.{abc}") != std::string::npos, "29.2 feloldott azonosító: %s", to.c_str());
+        CHECK(to.find("GetDevice=0x00000000 Activate=függőben") != std::string::npos, "29.2 függő lépés: %s", to.c_str());
+        CHECK(to.find("| 10003 ms | timeout") != std::string::npos, "29.2 idő és eredmény: %s", to.c_str());
+
+        t.set(WasapiStep::Activate, 0);
+        t.set(WasapiStep::Initialize, static_cast<int32_t>(0x88890008u));
+        const std::string fe = formatWasapiStartLog(t, wasapiStartErrorCode(WasapiStep::Initialize, static_cast<int32_t>(0x88890008u)), 57, false);
+        std::printf("   -> 29.2 %s\n", fe.c_str());
+        CHECK(fe.find("Initialize=0x88890008 |") != std::string::npos && fe.find("GetService") == std::string::npos &&
+              fe.find("függőben") == std::string::npos, "29.2 hibás lépés a végén, a többi nincs kiírva: %s", fe.c_str());
+        CHECK(fe.find("| 57 ms | format") != std::string::npos, "29.2 hibakód: %s", fe.c_str());
+    }
+
+    // 29.3 Kézfogás: indulás és hiba időben
+    {
+        auto hs = std::make_shared<MicStartHandshake>();
+        std::thread th([hs] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); hs->markStarted(); });
+        std::string err;
+        CHECK(hs->wait(std::chrono::milliseconds(5000), err) == MicStartHandshake::Outcome::Started && err.empty(), "29.3 indulás");
+        th.join();
+        auto hf = std::make_shared<MicStartHandshake>();
+        std::thread tf([hf] { hf->markFailed("permission"); hf->markFailed("busy"); });
+        CHECK(hf->wait(std::chrono::milliseconds(5000), err) == MicStartHandshake::Outcome::Failed && err == "permission",
+              "29.3 hiba: az első kód marad (%s)", err.c_str());
+        tf.join();
+        CHECK(!hf->abandoned(), "29.3 hibánál nincs lemondás");
+    }
+
+    // 29.4 Kézfogás: a beragadt szál időtúllépés után leválik; a hívó állapota megszűnhet, a szál később sem indul el,
+    // és a saját példányát maga engedi el (a weak_ptr lejár).
+    {
+        auto gate = std::make_shared<HangGate>();
+        auto hs = std::make_shared<MicStartHandshake>();
+        std::weak_ptr<MicStartHandshake> weak = hs;
+        gate->alive++;
+        std::thread([hs, gate] {
+            {
+                std::unique_lock<std::mutex> lk(gate->m);
+                gate->cv.wait(lk, [&] { return gate->open; });
+            }
+            if (hs->markStarted()) gate->lateStarted++;
+            hs->markEnded();
+            gate->alive--;
+        }).detach();
+        std::string err;
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto out = hs->wait(std::chrono::milliseconds(150), err);
+        const double waited = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(out == MicStartHandshake::Outcome::TimedOut && err == "timeout", "29.4 időtúllépés: %s", err.c_str());
+        CHECK(waited >= 140.0 && waited < 5000.0, "29.4 a hívó a határig vár, nem tovább (%.0f ms)", waited);
+        CHECK(hs->abandoned(), "29.4 lemondott");
+        hs.reset();   // a hívó oldala megszűnik (mint a felvevő objektum), a szál még fut
+        CHECK(!weak.expired(), "29.4 a leválasztott szál életben tartja a saját állapotát");
+        gate->release();
+        for (int i = 0; i < 250 && (gate->alive.load() > 0 || !weak.expired()); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK(gate->alive.load() == 0, "29.4 a leválasztott szál véget ért");
+        CHECK(gate->lateStarted.load() == 0, "29.4 lemondás után a szál nem indult el");
+        CHECK(weak.expired(), "29.4 a szál a végén elengedte az állapotot (nincs szivárgás)");
+    }
+
+    // 29.5 A mérésvezénylőn át: MIC_timeout (step "microphone"), a lánc érintetlen, és utána új mérés nem kap BUSY-t
+    {
+        FakeWorld w;
+        auto gate = std::make_shared<HangGate>();
+        SessionDeps d = fakeDeps(w);
+        d.makeMic = [gate]() -> std::unique_ptr<MicCapture> { return std::make_unique<HangingMic>(gate, 200); };
+        {
+            MeasurementSession s(d);
+            MeasureConfig cfg;
+            cfg.durationSec = 1.0f;
+            cfg.channel = "left";
+            cfg.targetType = "flat";
+            for (int round = 1; round <= 2; ++round) {
+                std::string err;
+                CHECK(s.startMeasurement(cfg, "default", err), "29.5 %d. mérés elindul (nem BUSY: %s)", round, err.c_str());
+                const std::string e = waitFor(w, s, "measurement_error", 5.0);
+                CHECK(e.find("\"error\":\"MIC_timeout\"") != std::string::npos && e.find("\"step_id\":\"microphone\"") != std::string::npos,
+                      "29.5 %d. MIC_timeout: %s", round, e.c_str());
+                CHECK(e.find("nem indult el időben") != std::string::npos, "29.5 magyarázó szöveg: %s", e.c_str());
+                for (int i = 0; i < 250 && s.busy(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                CHECK(!s.busy(), "29.5 %d. a mérés véget ért, a vezénylő szabad", round);
+                std::lock_guard<std::mutex> lk(w.mu);
+                CHECK(w.bypassOn == 0 && w.bypassOff == 0, "29.5 a lánc nem került mérési módba");
+                w.posts.clear();
+            }
+        }
+        CHECK(gate->alive.load() == 2, "29.5 a két beragadt indítás még függ (%d)", gate->alive.load());
+        gate->release();
+        for (int i = 0; i < 250 && gate->alive.load() > 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK(gate->alive.load() == 0 && gate->lateStarted.load() == 0, "29.5 a leválasztott szálak elindulás nélkül kiléptek");
+        std::printf("   -> 29.5 két egymás utáni időtúllépés: MIC_timeout, BUSY nélkül\n");
+    }
+}
+
 int main() {
     std::printf("==========================================\n");
     std::printf("Aqulify Szobamérő Mag Tesztek (include/room/)\n");
@@ -2499,6 +2685,7 @@ int main() {
     testR3aSessionAndJson();
     testR3aBandEdgeHold();
     testJ4aMeasuredRawCurves();
+    testJ2WasapiErrorsAndStartTimeout();
 
     std::printf("\n==========================================\n");
     std::printf("SIKER: Minden szobamérő mag teszt sikeres!\n");

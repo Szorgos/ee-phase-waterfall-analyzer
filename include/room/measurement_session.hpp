@@ -301,6 +301,7 @@ private:
         if (code == "busy") return "A mikrofont egy másik program használja.";
         if (code == "permission") return "A mikrofon használata nincs engedélyezve (rendszerbeállítások / adatvédelem).";
         if (code == "format") return "A mikrofon nem tud 48 kHz-en felvenni.";
+        if (code == "timeout") return "A mikrofon nem indult el időben.";
         return "A mikrofon nem indítható.";
     }
 
