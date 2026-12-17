@@ -535,9 +535,10 @@ private:
             irDroppedPointId_ = 0;
         }
 
-        std::vector<std::vector<FreqPoint>> smoothedAll;
-        std::vector<std::vector<FreqPoint>> smoothedL, smoothedR;
+        std::vector<std::vector<FreqPoint>> smoothedAll, rawAll;
+        std::vector<std::vector<FreqPoint>> smoothedL, smoothedR, rawL, rawR;
         smoothedAll.reserve(pts.size());
+        rawAll.reserve(pts.size());
         float minSnr = pts[0].snrDb;
         float maxPeak = pts[0].peakLevelDbfs;
         bool allHaveLr = true;
@@ -545,8 +546,11 @@ private:
         bool anyPolarityDiff = false;
 
         for (const auto& pt : pts) {
+            rawAll.push_back(pt.rawResponse);
             smoothedAll.push_back(smoothSpectrum(pt.rawResponse, cfg.smoothingFraction));
             if (!pt.rawLeft.empty() && !pt.rawRight.empty()) {
+                rawL.push_back(pt.rawLeft);
+                rawR.push_back(pt.rawRight);
                 smoothedL.push_back(smoothSpectrum(pt.rawLeft, cfg.smoothingFraction));
                 smoothedR.push_back(smoothSpectrum(pt.rawRight, cfg.smoothingFraction));
             }
@@ -562,12 +566,16 @@ private:
 
         MeasureResult avg;
         avg.smoothedResponse = powerAveragePositions(smoothedAll);
+        // A pontok simítatlan görbéinek teljesítményátlaga; ugyanazzal a refDb-vel igazítjuk, mint a simítottat,
+        // ezért cfg.smoothingFraction-nel simítva a measured_dbs görbét adja.
+        avg.rawResponse = powerAveragePositions(rawAll);
         avg.snrDb = minSnr;
         avg.peakLevelDbfs = maxPeak;
 
         // A 300 Hz – 3 kHz középtartomány 0 dB-re igazítása (többpontos átlag után is pontos)
         const float refDb = midbandMeanDb(avg.smoothedResponse);
         for (auto& p : avg.smoothedResponse) p.magDb -= refDb;
+        for (auto& p : avg.rawResponse) p.magDb -= refDb;
 
         MeasureResult avgL, avgR;
         const MeasureResult* pL = nullptr;
@@ -576,6 +584,8 @@ private:
         if (smoothedL.size() == pts.size() && smoothedR.size() == pts.size()) {
             avgL.smoothedResponse = powerAveragePositions(smoothedL);
             avgR.smoothedResponse = powerAveragePositions(smoothedR);
+            avgL.rawResponse = powerAveragePositions(rawL);
+            avgR.rawResponse = powerAveragePositions(rawR);
             avgL.snrDb = minSnr;
             avgL.peakLevelDbfs = maxPeak;
             avgR.snrDb = minSnr;
@@ -586,6 +596,10 @@ private:
             lrLevelDiffDb = refR - refL;
             for (auto& p : avgL.smoothedResponse) p.magDb -= refL;
             for (auto& p : avgR.smoothedResponse) p.magDb -= refR;
+            // Csatornánkénti simítatlan átlag: ugyanaz a refL / refR levonva, így cfg.smoothingFraction-nel simítva
+            // a measured_left_dbs / measured_right_dbs görbéket adja.
+            for (auto& p : avgL.rawResponse) p.magDb -= refL;
+            for (auto& p : avgR.rawResponse) p.magDb -= refR;
             pL = &avgL;
             pR = &avgR;
         }
@@ -755,10 +769,20 @@ private:
         for (size_t i = 0; i < r.smoothedResponse.size(); ++i) o << (i ? "," : "") << r.smoothedResponse[i].freq;
         o << ']';
         appendCurve(o, "measured_dbs", r.smoothedResponse);
+        // J4a: opcionális simítatlan mért görbe ugyanazon a freqs-rácson (cfg.smoothingFraction-nel simítva a
+        // measured_dbs-t adja); csak egyező hossznál megy ki.
+        if (r.rawResponse.size() == r.smoothedResponse.size()) {
+            appendCurve(o, "measured_raw_dbs", r.rawResponse);
+        }
         appendCurve(o, "target_dbs", r.targetCurve);
         if (rl && rr) {
             appendCurve(o, "measured_left_dbs", rl->smoothedResponse);
             appendCurve(o, "measured_right_dbs", rr->smoothedResponse);
+            if (rl->rawResponse.size() == rl->smoothedResponse.size() &&
+                rr->rawResponse.size() == rr->smoothedResponse.size()) {
+                appendCurve(o, "measured_raw_left_dbs", rl->rawResponse);
+                appendCurve(o, "measured_raw_right_dbs", rr->rawResponse);
+            }
             appendBands(o, "bands_left", rl->correctionBands);
             appendBands(o, "bands_right", rr->correctionBands);
             appendFloats(o, "skipped_dips_left", rl->skippedDips);

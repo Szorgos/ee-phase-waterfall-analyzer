@@ -2269,6 +2269,203 @@ static void testR3aBandEdgeHold() {
     CHECK(wDb < 0.1, "a minimálfázisú IR amplitúdója a sávban ±0,1 dB (%.4f dB)", wDb);
 }
 
+static void testJ4aMeasuredRawCurves() {
+    std::printf("[28] J4a simítatlan mért görbe (measured_raw*_dbs) a measurement_result üzenetben\n");
+
+    auto buildCurve = [](const std::vector<double>& freqs, const std::vector<double>& dbs) {
+        std::vector<FreqPoint> out;
+        out.reserve(freqs.size());
+        for (size_t i = 0; i < freqs.size(); ++i)
+            out.push_back({ static_cast<float>(freqs[i]), static_cast<float>(dbs[i]), 0.0f });
+        return out;
+    };
+
+    auto maxDiffAfterSmooth = [&](const std::vector<double>& freqs, const std::vector<double>& raw,
+                                  const std::vector<double>& smoothed, int frac) {
+        CHECK(raw.size() == freqs.size() && smoothed.size() == freqs.size() && !freqs.empty(),
+              "görbehosszak egyeznek (freqs=%zu, raw=%zu, smoothed=%zu)", freqs.size(), raw.size(), smoothed.size());
+        const auto resmoothed = smoothSpectrum(buildCurve(freqs, raw), frac);
+        double maxErr = 0.0;
+        for (size_t i = 0; i < freqs.size(); ++i)
+            maxErr = std::max(maxErr, std::fabs(static_cast<double>(resmoothed[i].magDb) - smoothed[i]));
+        return maxErr;
+    };
+
+    // 1. Egy csatorna, smoothingFraction = 6: measured_raw_dbs megvan, smoothSpectrum(raw, 6) == measured_dbs (±0,02 dB)
+    {
+        FakeWorld w;
+        w.roomL.noiseLevel = 0.0f;
+        w.roomL.acousticFilters = { { 1, 100.0f, +6.0f, 3.0f }, { 1, 1000.0f, -10.0f, 5.0f } };
+        MeasurementSession s(fakeDeps(w));
+        MeasureConfig cfg;
+        cfg.channel = "left";
+        cfg.durationSec = 1.0f;
+        cfg.targetType = "flat";
+        cfg.smoothingFraction = 6;
+        std::string err;
+        CHECK(s.startMeasurement(cfg, "mic1", err), "28.1 mérés indul (%s)", err.c_str());
+        const std::string res = waitFor(w, s, "measurement_result", 15.0);
+        CHECK(!res.empty(), "28.1 eredmény érkezett");
+        const auto f = jsonArr(res, "freqs");
+        const auto sm = jsonArr(res, "measured_dbs");
+        const auto raw = jsonArr(res, "measured_raw_dbs");
+        CHECK(raw.size() == f.size() && !raw.empty(), "28.1 measured_raw_dbs hossza == freqs (%zu vs %zu)", raw.size(), f.size());
+        const double maxErr = maxDiffAfterSmooth(f, raw, sm, 6);
+        std::printf("   -> 28.1 (1 csatorna, 1/6 okt): %zu pont, max eltérés smoothSpectrum(raw, 6) vs measured_dbs = %.4f dB\n",
+                    f.size(), maxErr);
+        CHECK(maxErr <= 0.02, "28.1 smoothSpectrum(nyers, 6) ±0,02 dB-en belül (kapott: %.4f dB)", maxErr);
+    }
+
+    // 2. Tényleg simítatlan: keskeny, mély 1 kHz bemélyedés (−18 dB, Q=8), smoothingFraction = 3
+    {
+        FakeWorld w;
+        w.roomL.noiseLevel = 0.0f;
+        w.roomL.acousticFilters = { { 1, 1000.0f, -18.0f, 8.0f } };
+        MeasurementSession s(fakeDeps(w));
+        MeasureConfig cfg;
+        cfg.channel = "left";
+        cfg.durationSec = 1.0f;
+        cfg.targetType = "flat";
+        cfg.smoothingFraction = 3;
+        std::string err;
+        CHECK(s.startMeasurement(cfg, "mic1", err), "28.2 mérés indul (%s)", err.c_str());
+        const std::string res = waitFor(w, s, "measurement_result", 15.0);
+        CHECK(!res.empty(), "28.2 eredmény érkezett");
+        const auto f = jsonArr(res, "freqs");
+        const auto sm = jsonArr(res, "measured_dbs");
+        const auto raw = jsonArr(res, "measured_raw_dbs");
+        CHECK(raw.size() == f.size(), "28.2 measured_raw_dbs hossza egyezik");
+        double minRaw = 1e9, minSm = 1e9;
+        for (size_t i = 0; i < f.size(); ++i) {
+            if (f[i] >= 800.0 && f[i] <= 1250.0) {
+                minRaw = std::min(minRaw, raw[i]);
+                minSm = std::min(minSm, sm[i]);
+            }
+        }
+        const double diffDepth = minSm - minRaw;
+        const double maxErr = maxDiffAfterSmooth(f, raw, sm, 3);
+        std::printf("   -> 28.2 (keskeny bemélyedés 1 kHz, 1/3 okt): min(raw)=%.2f dB, min(measured)=%.2f dB, különbség=%.2f dB (maxErr=%.4f dB)\n",
+                    minRaw, minSm, diffDepth, maxErr);
+        CHECK(diffDepth >= 3.0, "28.2 nyers minimum legalább 3 dB-lel mélyebb a simítottnál (raw=%.2f, sm=%.2f, diff=%.2f dB)",
+              minRaw, minSm, diffDepth);
+        CHECK(maxErr <= 0.02, "28.2 smoothSpectrum(nyers, 3) ±0,02 dB-en belül (kapott: %.4f dB)", maxErr);
+    }
+
+    // 3. Több pont (3 pont, az egyikben 1 kHz −18 dB Q=8): teljesítményátlag és smoothSpectrum-egyezés
+    {
+        FakeWorld w;
+        w.roomL.noiseLevel = 0.0f;
+        MeasurementSession s(fakeDeps(w));
+        MeasureConfig cfg;
+        cfg.channel = "left";
+        cfg.durationSec = 1.0f;
+        cfg.targetType = "flat";
+        cfg.smoothingFraction = 6;
+        std::string lastRes;
+        for (int pt = 0; pt < 3; ++pt) {
+            w.roomL.acousticFilters.clear();
+            if (pt == 1) w.roomL.acousticFilters = { { 1, 1000.0f, -18.0f, 8.0f } };
+            { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+            std::string err;
+            CHECK(s.startMeasurement(cfg, "mic1", err, /*append=*/pt > 0), "28.3 pont %d indul (%s)", pt + 1, err.c_str());
+            lastRes = waitFor(w, s, "measurement_result", 15.0);
+            CHECK(!lastRes.empty(), "28.3 pont %d eredmény érkezett", pt + 1);
+        }
+        const auto f = jsonArr(lastRes, "freqs");
+        const auto sm = jsonArr(lastRes, "measured_dbs");
+        const auto raw = jsonArr(lastRes, "measured_raw_dbs");
+        const double maxErr = maxDiffAfterSmooth(f, raw, sm, 6);
+        const double raw1k = respAt(buildCurve(f, raw), 1000.0f);
+        std::printf("   -> 28.3 (3 pont, egy bemélyedéssel): 1 kHz nyers átlag=%+.2f dB (várt ~ -1,7 dB, > -3 dB), maxErr=%.4f dB\n",
+                    raw1k, maxErr);
+        CHECK(maxErr <= 0.02, "28.3 3 pontos smoothSpectrum(nyers, 6) ±0,02 dB-en belül (kapott: %.4f dB)", maxErr);
+        CHECK(raw1k > -3.0 && raw1k < -0.5, "28.3 3 pontos teljesítményátlag 1 kHz-en: %+.2f dB (egy mély pont nem viszi −3 dB alá)", raw1k);
+    }
+
+    // 4. „both”: measured_raw_left_dbs és measured_raw_right_dbs csatornánként is ±0,02 dB-en belül
+    {
+        FakeWorld w;
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+        w.roomL.acousticFilters = { { 1, 60.0f, +8.0f, 4.0f }, { 1, 1000.0f, -14.0f, 6.0f } };
+        w.roomR.acousticFilters = { { 1, 90.0f, +7.0f, 4.0f }, { 1, 2000.0f, -12.0f, 6.0f } };
+        MeasurementSession s(fakeDeps(w));
+        MeasureConfig cfg;
+        cfg.channel = "both";
+        cfg.durationSec = 1.0f;
+        cfg.targetType = "flat";
+        cfg.smoothingFraction = 6;
+        std::string err;
+        CHECK(s.startMeasurement(cfg, "mic1", err), "28.4 both mérés indul (%s)", err.c_str());
+        const std::string res = waitFor(w, s, "measurement_result", 20.0);
+        CHECK(!res.empty(), "28.4 both eredmény érkezett");
+        const auto f = jsonArr(res, "freqs");
+        const auto sm = jsonArr(res, "measured_dbs");
+        const auto raw = jsonArr(res, "measured_raw_dbs");
+        const auto smL = jsonArr(res, "measured_left_dbs");
+        const auto smR = jsonArr(res, "measured_right_dbs");
+        const auto rawL = jsonArr(res, "measured_raw_left_dbs");
+        const auto rawR = jsonArr(res, "measured_raw_right_dbs");
+        CHECK(rawL.size() == f.size() && rawR.size() == f.size(),
+              "28.4 measured_raw_left/right_dbs jelen van és egyezik a freqs hosszával (%zu, %zu vs %zu)",
+              rawL.size(), rawR.size(), f.size());
+        const double errAll = maxDiffAfterSmooth(f, raw, sm, 6);
+        const double errL = maxDiffAfterSmooth(f, rawL, smL, 6);
+        const double errR = maxDiffAfterSmooth(f, rawR, smR, 6);
+        std::printf("   -> 28.4 (both, 1/6 okt): maxErr közös=%.4f dB, bal=%.4f dB, jobb=%.4f dB\n", errAll, errL, errR);
+        CHECK(errAll <= 0.02 && errL <= 0.02 && errR <= 0.02,
+              "28.4 both csatornánkénti smoothSpectrum ±0,02 dB (közös=%.4f, L=%.4f, R=%.4f)", errAll, errL, errR);
+    }
+
+    // 5. recompute más simítással (6 -> 12): measured_dbs változik, measured_raw_dbs alakja ±0,02 dB-en belül állandó
+    {
+        FakeWorld w;
+        w.roomL.noiseLevel = 0.0f;
+        w.roomL.acousticFilters = { { 1, 1000.0f, -18.0f, 8.0f }, { 1, 80.0f, +8.0f, 5.0f } };
+        MeasurementSession s(fakeDeps(w));
+        MeasureConfig cfg;
+        cfg.channel = "left";
+        cfg.durationSec = 1.0f;
+        cfg.targetType = "flat";
+        cfg.smoothingFraction = 6;
+        std::string err;
+        CHECK(s.startMeasurement(cfg, "mic1", err), "28.5 mérés indul (%s)", err.c_str());
+        const std::string res6 = waitFor(w, s, "measurement_result", 15.0);
+        CHECK(!res6.empty(), "28.5 kezdő eredmény érkezett");
+
+        { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+        MeasureConfig cfg12 = cfg;
+        cfg12.smoothingFraction = 12;
+        CHECK(s.recompute(cfg12, err), "28.5 recompute 1/12 indul (%s)", err.c_str());
+        const std::string res12 = waitFor(w, s, "measurement_result", 3.0);
+        CHECK(!res12.empty(), "28.5 recompute 1/12 eredmény érkezett");
+
+        const auto f = jsonArr(res12, "freqs");
+        const auto sm6 = jsonArr(res6, "measured_dbs");
+        const auto sm12 = jsonArr(res12, "measured_dbs");
+        const auto raw6 = jsonArr(res6, "measured_raw_dbs");
+        const auto raw12 = jsonArr(res12, "measured_raw_dbs");
+        CHECK(raw6.size() == f.size() && raw12.size() == f.size(), "28.5 nyers görbék hossza egyezik");
+
+        double maxSmChange = 0.0;
+        double sumRawDiff = 0.0;
+        for (size_t i = 0; i < f.size(); ++i) {
+            maxSmChange = std::max(maxSmChange, std::fabs(sm12[i] - sm6[i]));
+            sumRawDiff += (raw12[i] - raw6[i]);
+        }
+        const double meanRawShift = sumRawDiff / static_cast<double>(f.size());
+        double maxShapeDev = 0.0;
+        for (size_t i = 0; i < f.size(); ++i)
+            maxShapeDev = std::max(maxShapeDev, std::fabs((raw12[i] - raw6[i]) - meanRawShift));
+        const double maxErr12 = maxDiffAfterSmooth(f, raw12, sm12, 12);
+        std::printf("   -> 28.5 (recompute 1/6 -> 1/12): max |Δmeasured|=%.2f dB, nyers eltolás=%+.4f dB, alakeltérés=%.4f dB, maxErr12=%.4f dB\n",
+                    maxSmChange, meanRawShift, maxShapeDev, maxErr12);
+        CHECK(maxSmChange > 0.5, "28.5 measured_dbs érdemben megváltozott (max %.2f dB)", maxSmChange);
+        CHECK(std::fabs(meanRawShift) <= 1.0, "28.5 nyers görbe átlagos eltolása <= 1 dB (kapott: %+.4f dB)", meanRawShift);
+        CHECK(maxShapeDev <= 0.02, "28.5 nyers görbe alakja változatlan ±0,02 dB-en belül (kapott: %.4f dB)", maxShapeDev);
+        CHECK(maxErr12 <= 0.02, "28.5 smoothSpectrum(új nyers, 12) == measured_dbs ±0,02 dB (kapott: %.4f dB)", maxErr12);
+    }
+}
+
 int main() {
     std::printf("==========================================\n");
     std::printf("Aqulify Szobamérő Mag Tesztek (include/room/)\n");
@@ -2301,6 +2498,7 @@ int main() {
     testR3aFdwAndWindow();
     testR3aSessionAndJson();
     testR3aBandEdgeHold();
+    testJ4aMeasuredRawCurves();
 
     std::printf("\n==========================================\n");
     std::printf("SIKER: Minden szobamérő mag teszt sikeres!\n");
