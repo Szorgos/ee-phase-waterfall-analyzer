@@ -89,6 +89,8 @@ export interface ChartImageSpec {
   cursor: { x: number; text: string; value: (v: number) => string } | null;
   /** J3: a kép alsó sorába kiírt látható tartomány (pl. „100 Hz – 1,00 kHz, −12,0 dB – +12,0 dB”). */
   rangeText?: string | null;
+  /** J4b: kiegészítő megjegyzés a kép láblécébe a tartománysor mellé (pl. megjelenítési simítás). */
+  exportNote?: string | null;
 }
 
 const seriesColor = (c: ChartColors, s: ChartSeries) => c.series[((s.colorIndex % SERIES_COUNT) + SERIES_COUNT) % SERIES_COUNT]!;
@@ -108,7 +110,7 @@ export function renderChartImage(spec: ChartImageSpec): HTMLCanvasElement {
   const rest = spec.legend ? series.length - listed.length : 0;
   const cols = listed.length > 1 ? 2 : 1;
   const legendH = Math.ceil(listed.length / cols) * 17 + (rest > 0 ? 17 : 0) + 6;
-  const footH = spec.date || spec.watermark || spec.rangeText ? 22 : 6;
+  const footH = spec.date || spec.watermark || spec.rangeText || spec.exportNote ? 22 : 6;
   const stripH = spec.bandLabel ? STRIP_H : 0;
 
   const chartH =
@@ -191,7 +193,7 @@ export function renderChartImage(spec: ChartImageSpec): HTMLCanvasElement {
     ctx.fillText(spec.legend.more(rest), 12, headH + chartH + 12 + Math.ceil(listed.length / cols) * 17);
   }
   const footY = canvas.height / scale - 11;
-  const leftFoot = [spec.date, spec.rangeText].filter(Boolean).join(" · ");
+  const leftFoot = [spec.date, spec.rangeText, spec.exportNote].filter(Boolean).join(" · ");
   if (leftFoot) {
     ctx.textAlign = "left";
     ctx.fillText(leftFoot, 12, footY, LOGICAL_W - 24 - (spec.watermark ? 64 : 0));

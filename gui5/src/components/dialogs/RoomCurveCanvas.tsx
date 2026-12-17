@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { computeRoomCorrectedCurve } from "@/dsp/roomMath";
+import { smoothSpectrum, smoothingToFraction, type DisplaySmoothing } from "@/dsp/roomSmoothing";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import type { RoomEqMode } from "@/store/toolsStore";
@@ -15,6 +16,35 @@ export interface RoomCurveCanvasProps {
   className?: string;
   /** J3: görgős nagyítási mód (alap: „ctrl”). */
   wheelZoom?: ChartWheelZoom;
+  /**
+   * J4b: a megjelenítés simítása a nyers görbéből (ha a hívó átadja és van egyező hosszúságú nyers görbe).
+   * Ha nincs megadva (pl. RoomCorrectionDialog), a mai `measured_dbs` tömbökből rajzol.
+   */
+  displaySmoothing?: DisplaySmoothing;
+  /** J4b: opcionális export-megjegyzés (pl. megjelenítési simítás a szöveges és képexporthoz). */
+  exportNote?: string;
+}
+
+/** Igaz, ha a mérésben az aktuális (közös vagy osztott) módhoz megvan a teljes, `freqs`-szel egyező hosszúságú nyers görbe. */
+export function hasRoomRawCurves(result: MeasurementResultMessage | null | undefined, eqMode: RoomEqMode): boolean {
+  if (!result || !Array.isArray(result.freqs) || result.freqs.length < 2) return false;
+  const n = result.freqs.length;
+  const splitActive =
+    result.channel === "both" &&
+    eqMode === "split" &&
+    Array.isArray(result.measured_left_dbs) &&
+    Array.isArray(result.measured_right_dbs) &&
+    Array.isArray(result.bands_left) &&
+    Array.isArray(result.bands_right);
+  if (splitActive) {
+    return (
+      Array.isArray(result.measured_raw_left_dbs) &&
+      result.measured_raw_left_dbs.length === n &&
+      Array.isArray(result.measured_raw_right_dbs) &&
+      result.measured_raw_right_dbs.length === n
+    );
+  }
+  return Array.isArray(result.measured_raw_dbs) && result.measured_raw_dbs.length === n;
 }
 
 const GRID_DBS = [-24, -12, 0, 12, 24];
@@ -39,6 +69,8 @@ export function RoomCurveCanvas({
   heightClass = "h-[210px]",
   className,
   wheelZoom,
+  displaySmoothing,
+  exportNote,
 }: RoomCurveCanvasProps) {
   const lang = useAppStore((s) => s.lang);
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -58,20 +90,34 @@ export function RoomCurveCanvas({
       Array.isArray(result.measured_right_dbs) &&
       Array.isArray(result.bands_left) &&
       Array.isArray(result.bands_right);
+    const frac = displaySmoothing ? smoothingToFraction(displaySmoothing) : null;
     if (splitActive) {
-      add("measured-l", tr("rw.legendMeasuredL"), COLOR.left, "measured", result.measured_left_dbs);
-      add("measured-r", tr("rw.legendMeasuredR"), COLOR.right, "measured", result.measured_right_dbs);
+      const hasRawLr =
+        frac !== null &&
+        Array.isArray(result.measured_raw_left_dbs) &&
+        result.measured_raw_left_dbs.length === freqs.length &&
+        Array.isArray(result.measured_raw_right_dbs) &&
+        result.measured_raw_right_dbs.length === freqs.length;
+      const dispL = hasRawLr ? smoothSpectrum(freqs, result.measured_raw_left_dbs!, frac) : result.measured_left_dbs!;
+      const dispR = hasRawLr ? smoothSpectrum(freqs, result.measured_raw_right_dbs!, frac) : result.measured_right_dbs!;
+      add("measured-l", tr("rw.legendMeasuredL"), COLOR.left, "measured", dispL);
+      add("measured-r", tr("rw.legendMeasuredR"), COLOR.right, "measured", dispR);
       add("target", tr("rw.legendTarget"), COLOR.target, "target", result.target_dbs);
-      add("corrected-l", tr("rw.legendCorrectedL"), COLOR.left, "corrected", computeRoomCorrectedCurve(result.measured_left_dbs, result.bands_left, freqs));
-      add("corrected-r", tr("rw.legendCorrectedR"), COLOR.right, "corrected", computeRoomCorrectedCurve(result.measured_right_dbs, result.bands_right, freqs));
+      add("corrected-l", tr("rw.legendCorrectedL"), COLOR.left, "corrected", computeRoomCorrectedCurve(dispL, result.bands_left!, freqs));
+      add("corrected-r", tr("rw.legendCorrectedR"), COLOR.right, "corrected", computeRoomCorrectedCurve(dispR, result.bands_right!, freqs));
     } else {
-      add("measured", tr("rw.legendMeasured"), COLOR.left, "measured", result.measured_dbs);
+      const hasRaw =
+        frac !== null &&
+        Array.isArray(result.measured_raw_dbs) &&
+        result.measured_raw_dbs.length === freqs.length;
+      const disp = hasRaw ? smoothSpectrum(freqs, result.measured_raw_dbs!, frac) : result.measured_dbs;
+      add("measured", tr("rw.legendMeasured"), COLOR.left, "measured", disp);
       add("target", tr("rw.legendTarget"), COLOR.target, "target", result.target_dbs);
       if (result.bands && result.bands.length > 0)
-        add("corrected", tr("rw.legendCorrected"), COLOR.left, "corrected", computeRoomCorrectedCurve(result.measured_dbs, result.bands, freqs));
+        add("corrected", tr("rw.legendCorrected"), COLOR.left, "corrected", computeRoomCorrectedCurve(disp, result.bands, freqs));
     }
     return out;
-  }, [result, eqMode, lang]);
+  }, [result, eqMode, lang, displaySmoothing]);
 
   return (
     <MeasureChart
@@ -84,6 +130,7 @@ export function RoomCurveCanvas({
       className={className}
       wheelZoom={wheelZoom}
       exportName="aqulify_room_curves"
+      exportNote={exportNote}
       imageTitle={t("meas.view.response")}
     />
   );

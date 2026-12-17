@@ -2490,5 +2490,20 @@
   "la2.appliedSince": "Könnyítés: {steps}, {time} óta",
   "la2.appliedNoTime": "Könnyítés: {steps}",
   "la2.tierChip": "Könnyítve: {to} (volt: {from})",
-  "la2.tierChipNoFrom": "Könnyítve: {to}"
+  "la2.tierChipNoFrom": "Könnyítve: {to}",
+  "meas.correctionSmoothingLabel": "A korrekció simítása:",
+  "meas.smooth.label": "Simítás",
+  "meas.smooth.none": "Nincs",
+  "meas.smooth.var": "Változó",
+  "meas.smooth.hint": "Csak a megjelenítést simítja; a korrekciót nem változtatja.",
+  "meas.smooth.noneHint": "simítás nélkül: a mért pontok úgy, ahogy vannak",
+  "meas.smooth.phaseDisabled": "A fázist nem simítjuk.",
+  "meas.smooth.noRaw": "Ehhez a méréshez csak a korrekció simítása látszik (régebbi mérés vagy mentés).",
+  "meas.smooth.tooFine": "Ezen a mérésen az 1/{d} érdemben nem változtat a görbén ({n} pont/oktáv).",
+  "meas.smooth.export.none": "Simítás: nincs (rács: {n} pont/oktáv)",
+  "meas.smooth.export.noneBare": "Simítás: nincs",
+  "meas.smooth.export.12": "Simítás: 1/12 okt.",
+  "meas.smooth.export.6": "Simítás: 1/6 okt.",
+  "meas.smooth.export.3": "Simítás: 1/3 okt.",
+  "meas.smooth.export.var": "Simítás: változó (alul 1/24, felül 1/3 okt.)"
 }

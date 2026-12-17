@@ -225,7 +225,7 @@ export function CorrectionPanel({ t }: { t: T }) {
               </select>
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-ink-muted">{t("rw.smoothingLabel")}</span>
+              <span className="text-ink-muted">{t("meas.correctionSmoothingLabel")}</span>
               <select
                 className="aq-select w-full"
                 value={String(room.smoothing)}

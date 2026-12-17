@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { FDW_CYCLES, FDW_DEFAULT_CYCLES, PHASE_WINDOWS_MS } from "@/dsp/roomAnalysis";
+import { DISPLAY_SMOOTHING_VALUES, type DisplaySmoothing } from "@/dsp/roomSmoothing";
 import type { AnalysisBands, MeasurementIrChannel } from "@/ws/protocol";
 import { ALL_VIEWS, type MeasureViewId } from "@/views/measure/measureViews";
 
@@ -24,6 +25,8 @@ export interface MeasurePrefs {
   cycles: number;
   bands: AnalysisBands;
   fdwPart: FdwPart;
+  /** J4b: a megjelenítés simítása a grafikon fölötti választóból (a korrekció simításától független). */
+  displaySmoothing: DisplaySmoothing;
 }
 
 export interface MeasureState extends MeasurePrefs {
@@ -59,6 +62,7 @@ const DEFAULT_PREFS: MeasurePrefs = {
   cycles: FDW_DEFAULT_CYCLES,
   bands: "octave",
   fdwPart: "mag",
+  displaySmoothing: "var",
 };
 
 /** A tárolt beállítások beolvasása; minden mező ellenőrizve, ismeretlen érték helyett az alapérték. */
@@ -79,6 +83,9 @@ export function readMeasurePrefs(): MeasurePrefs {
       cycles: FDW_CYCLES.includes(o.cycles as number) ? (o.cycles as number) : DEFAULT_PREFS.cycles,
       bands: o.bands === "third" ? "third" : "octave",
       fdwPart: o.fdwPart === "phase" ? "phase" : "mag",
+      displaySmoothing: DISPLAY_SMOOTHING_VALUES.includes(o.displaySmoothing as DisplaySmoothing)
+        ? (o.displaySmoothing as DisplaySmoothing)
+        : DEFAULT_PREFS.displaySmoothing,
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -97,6 +104,7 @@ function writePrefs(s: MeasurePrefs): void {
     cycles: s.cycles,
     bands: s.bands,
     fdwPart: s.fdwPart,
+    displaySmoothing: s.displaySmoothing,
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));

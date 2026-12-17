@@ -268,6 +268,7 @@ export function MeasureChart({
   onCursorChange,
   legend = true,
   exportName,
+  exportNote,
   imageTitle,
   wheelZoom = "ctrl",
   className = "",
@@ -291,6 +292,8 @@ export function MeasureChart({
   legend?: boolean;
   /** A szövegexport és a kép fájlneve kiterjesztés nélkül; ha nincs, nincs Export és Kép gomb. */
   exportName?: string;
+  /** J4b: opcionális megjegyzés a szöveges export első `#` sorába és a kép láblécébe (pl. megjelenítési simítás). */
+  exportNote?: string;
   /** A kép címe, ha a grafikon neve (`label`) ahhoz túl hosszú. */
   imageTitle?: string;
   /** J3: „plain” = sima görgő is nagyít (nem görgethető asztali színpad), „ctrl” = csak Ctrl+görgő (alap). */
@@ -714,7 +717,7 @@ export function MeasureChart({
   const description = t("chart.desc", { n: visibleWithData.length });
   const doExport = () => {
     if (!exportName) return;
-    triggerTextDownload(`${exportName}.txt`, buildExportText(visibleWithData, xAxis.kind, xAxis.title, yAxis.title));
+    triggerTextDownload(`${exportName}.txt`, buildExportText(visibleWithData, xAxis.kind, xAxis.title, yAxis.title, exportNote));
   };
 
   const imageSource = (): ChartImageSource => {
@@ -736,6 +739,7 @@ export function MeasureChart({
           ? { x: cursor, text: cursorText, value: (v) => formatValue(v, effectiveYAxis, lang) }
           : null,
       rangeText,
+      exportNote: exportNote ?? null,
     };
   };
 

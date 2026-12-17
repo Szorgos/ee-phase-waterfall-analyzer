@@ -890,10 +890,15 @@ export interface MeasurementResultMessage {
   skipped_dips?: number[];
   freqs: number[];
   measured_dbs: number[];
+  /** J4a: opcionális simítatlan mért görbe ugyanazon a `freqs`-rácson, a `measured_dbs`-szel azonos 0 dB-es igazítással */
+  measured_raw_dbs?: number[];
   target_dbs: number[];
   bands: MeasurementBand[];
   measured_left_dbs?: number[];
   measured_right_dbs?: number[];
+  /** J4a: opcionális csatornánkénti simítatlan mért görbék „both” mérésnél */
+  measured_raw_left_dbs?: number[];
+  measured_raw_right_dbs?: number[];
   bands_left?: MeasurementBand[];
   bands_right?: MeasurementBand[];
   skipped_dips_left?: number[];

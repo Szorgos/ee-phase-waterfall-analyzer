@@ -2,6 +2,14 @@ import { useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Loader2, RotateCcw, WifiOff } from "lucide-react";
 import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 import { curveValues, robustRange } from "@/dsp/roomAnalysis";
+import {
+  effectiveDisplaySmoothing,
+  gridPointsPerOctave,
+  smoothingHasEffect,
+  smoothSpectrum,
+  smoothingToFraction,
+  type DisplaySmoothing,
+} from "@/dsp/roomSmoothing";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
@@ -10,7 +18,7 @@ import type { AnalysisResultMessage } from "@/ws/protocol";
 import { MeasureChart, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { CsdPlot, FreqPlot, StepPlot } from "@/components/dialogs/RoomAnalysisPlots";
-import { RoomCurveCanvas } from "@/components/dialogs/RoomCurveCanvas";
+import { hasRoomRawCurves, RoomCurveCanvas } from "@/components/dialogs/RoomCurveCanvas";
 import { AcousticsTable } from "@/views/measure/AcousticsTable";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
@@ -21,24 +29,43 @@ const CURVE_KIND: Record<string, SeriesKind> = { measured: "measured", min: "min
 const PHASE_TICKS = [-180, -90, 0, 90, 180];
 /** A kiértékelt sáv alsó széle (a mérőjel egy oktávval alatta indul; motor: phase_analysis.hpp kSweepEvalLoHz). */
 const RANGE_MIN_HZ = 20;
-/** A grafikon kitölti a színpadot (terv 7.1: 1366×768-on legalább 900×380 px, görgetés nélkül). */
-const FILL = { heightClass: "flex-1 min-h-[240px]", className: "flex-1 min-h-0" } as const;
+/**
+ * A grafikon kitölti a színpadot (terv 7.1: 1366×768-on legalább 900×380 px, görgetés nélkül).
+ * Telefonon (< 768 px) a grafikon fix magas, és a színpad görget: így a jelmagyarázat és a súgósor nem csúszik rá a
+ * „Frissítve” sorra (J4 élő próba, H2).
+ */
+const FILL = {
+  heightClass: "flex-1 min-h-[240px] max-md:flex-none max-md:h-[260px]",
+  className: "flex-1 min-h-0 max-md:flex-none",
+} as const;
 
 function Seg<V extends string>({
   label,
   value,
   options,
   onChange,
+  disabled = false,
+  title,
 }: {
   label: string;
   value: V;
-  options: ReadonlyArray<{ v: V; text: string; testId: string }>;
+  options: ReadonlyArray<{ v: V; text: string; testId: string; title?: string; disabled?: boolean }>;
   onChange: (v: V) => void;
+  disabled?: boolean;
+  title?: string;
 }) {
   return (
-    <div className="aq-seg" role="group" aria-label={label}>
+    <div className="aq-seg" role="group" aria-label={label} title={title}>
       {options.map((o) => (
-        <button key={o.v} type="button" aria-pressed={value === o.v} onClick={() => onChange(o.v)} data-testid={o.testId}>
+        <button
+          key={o.v}
+          type="button"
+          aria-pressed={value === o.v}
+          disabled={disabled || o.disabled}
+          title={o.title ?? title}
+          onClick={() => onChange(o.v)}
+          data-testid={o.testId}
+        >
           {o.text}
         </button>
       ))}
@@ -46,32 +73,175 @@ function Seg<V extends string>({
   );
 }
 
-/** A nézet gyakori kapcsolói a színpad fejlécében (a ritkák az inspektor „Nézet beállításai” részében). */
-function ViewToggles({ model, t }: { model: MeasureModel; t: T }) {
+/**
+ * A megjelenítési simítás export-megjegyzése (szövegexport `#` sor és kép lábléc). „Nincs” esetén a görbe
+ * tényleges rácssűrűségét írja ki (a Frekvenciamenet 24, az FDW 48 pont/oktáv).
+ */
+function smoothingExportNote(mode: DisplaySmoothing, t: T, freqs: readonly number[]): string {
+  if (mode !== "none") return t(`meas.smooth.export.${mode}`);
+  const n = Math.round(gridPointsPerOctave(freqs));
+  return n > 0 ? t("meas.smooth.export.none", { n }) : t("meas.smooth.export.noneBare");
+}
+
+/** J4b: megjelenítési simítás választója a frekvencia-csoport nézeteiben (a korrekció simítását nem változtatja). */
+function SmoothingControl({
+  model,
+  phone,
+  hasResponseResult,
+  hasResponseRaw,
+  responseFreqs,
+  t,
+}: {
+  model: MeasureModel;
+  phone: boolean;
+  hasResponseResult: boolean;
+  hasResponseRaw: boolean;
+  /** A Frekvenciamenet rácsa: ezen a fokozat, ami nem simít érdemben, tiltott (J4 élő próba, H1). */
+  responseFreqs: readonly number[] | null;
+  t: T;
+}) {
   const m = useMeasureStore();
+  const { view } = model;
+  if (view !== "response" && view !== "fdw" && view !== "phase" && view !== "group_delay") return null;
+
+  const gridFreqs = view === "response" ? responseFreqs : null;
+  const grid = gridFreqs ? Math.round(gridPointsPerOctave(gridFreqs)) : 0;
+  const tooFine = (v: DisplaySmoothing) => gridFreqs !== null && !smoothingHasEffect(gridFreqs, v);
+  const tooFineText = (v: DisplaySmoothing) => t("meas.smooth.tooFine", { d: v, n: grid });
+  const shown = gridFreqs ? effectiveDisplaySmoothing(gridFreqs, m.displaySmoothing) : m.displaySmoothing;
+
+  let disabled = false;
+  let reason: string | null = null;
+  if (view === "phase" || view === "group_delay" || (view === "fdw" && m.fdwPart === "phase")) {
+    disabled = true;
+    reason = t("meas.smooth.phaseDisabled");
+  } else if (view === "response") {
+    if (!hasResponseResult) {
+      disabled = true;
+    } else if (!hasResponseRaw) {
+      disabled = true;
+      reason = t("meas.smooth.noRaw");
+    } else if (tooFine(m.displaySmoothing)) {
+      // A tárolt fokozat ezen a rácson nem hat: a görbe simítás nélkül látszik, és ezt felirat mondja.
+      reason = tooFineText(m.displaySmoothing);
+    }
+  }
+
+  const label = t("meas.smooth.label");
+  const hint = t("meas.smooth.hint");
+  const noneHint = t("meas.smooth.noneHint");
+  const opt = (v: DisplaySmoothing, text: string, testId: string, title?: string) =>
+    tooFine(v) ? { v, text, testId, title: tooFineText(v), disabled: true } : { v, text, testId, title };
+  const options: ReadonlyArray<{ v: DisplaySmoothing; text: string; testId: string; title?: string; disabled?: boolean }> = [
+    opt("none", t("meas.smooth.none"), "meas-smooth-none", noneHint),
+    opt("12", "1/12", "meas-smooth-12"),
+    opt("6", "1/6", "meas-smooth-6"),
+    opt("3", "1/3", "meas-smooth-3"),
+    opt("var", t("meas.smooth.var"), "meas-smooth-var"),
+  ];
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" data-testid="meas-smooth-group">
+      {phone ? (
+        <label className="flex items-center gap-1.5" title={hint}>
+          <span className="text-[11px] text-ink-muted">{label}</span>
+          <select
+            className="aq-select h-[26px] text-[11px]"
+            aria-label={label}
+            value={shown}
+            disabled={disabled}
+            title={hint}
+            onChange={(e) => m.setPref("displaySmoothing", e.target.value as DisplaySmoothing)}
+            data-testid="meas-smooth-select"
+          >
+            {options.map((o) => (
+              <option key={o.v} value={o.v} title={o.title} disabled={o.disabled}>
+                {o.text}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <>
+          <span className="text-[11px] text-ink-muted" title={hint}>
+            {label}
+          </span>
+          <Seg
+            label={label}
+            value={shown}
+            options={options}
+            disabled={disabled}
+            title={hint}
+            onChange={(v) => m.setPref("displaySmoothing", v)}
+          />
+        </>
+      )}
+      {reason && (
+        <span className="text-[11px] text-ink-muted" data-testid="meas-smooth-reason">
+          {reason}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** A nézet gyakori kapcsolói a színpad fejlécében (a ritkák az inspektor „Nézet beállításai” részében). */
+function ViewToggles({
+  model,
+  phone,
+  hasResponseResult,
+  hasResponseRaw,
+  responseFreqs,
+  t,
+}: {
+  model: MeasureModel;
+  phone: boolean;
+  hasResponseResult: boolean;
+  hasResponseRaw: boolean;
+  responseFreqs: readonly number[] | null;
+  t: T;
+}) {
+  const m = useMeasureStore();
+  const smoothing = (
+    <SmoothingControl
+      model={model}
+      phone={phone}
+      hasResponseResult={hasResponseResult}
+      hasResponseRaw={hasResponseRaw}
+      responseFreqs={responseFreqs}
+      t={t}
+    />
+  );
+  if (model.view === "response" || model.view === "group_delay") return smoothing;
   if (model.view === "phase")
     return (
-      <Seg
-        label={t("room.an.phaseMode")}
-        value={m.unwrap ? "u" : "w"}
-        options={[
-          { v: "w", text: t("room.an.wrapped"), testId: "room-an-wrapped" },
-          { v: "u", text: t("room.an.unwrapped"), testId: "room-an-unwrapped" },
-        ]}
-        onChange={(v) => m.setPref("unwrap", v === "u")}
-      />
+      <>
+        <Seg
+          label={t("room.an.phaseMode")}
+          value={m.unwrap ? "u" : "w"}
+          options={[
+            { v: "w", text: t("room.an.wrapped"), testId: "room-an-wrapped" },
+            { v: "u", text: t("room.an.unwrapped"), testId: "room-an-unwrapped" },
+          ]}
+          onChange={(v) => m.setPref("unwrap", v === "u")}
+        />
+        {smoothing}
+      </>
     );
   if (model.view === "fdw")
     return (
-      <Seg
-        label={t("meas.fdwPart")}
-        value={m.fdwPart}
-        options={[
-          { v: "mag", text: t("meas.fdwMag"), testId: "meas-fdw-mag" },
-          { v: "phase", text: t("meas.fdwPhase"), testId: "meas-fdw-phase" },
-        ]}
-        onChange={(v) => m.setPref("fdwPart", v)}
-      />
+      <>
+        <Seg
+          label={t("meas.fdwPart")}
+          value={m.fdwPart}
+          options={[
+            { v: "mag", text: t("meas.fdwMag"), testId: "meas-fdw-mag" },
+            { v: "phase", text: t("meas.fdwPhase"), testId: "meas-fdw-phase" },
+          ]}
+          onChange={(v) => m.setPref("fdwPart", v)}
+        />
+        {smoothing}
+      </>
     );
   if (model.view === "acoustics")
     return (
@@ -131,6 +301,15 @@ function ViewBody({
   const sig = resultSig(model);
   const stem = `aqulify_room_${view}_${model.channel}`;
 
+  const fdwSmooth: DisplaySmoothing | null = view === "fdw" && m.fdwPart === "mag" ? m.displaySmoothing : null;
+  // Az FDW rácsa (1/48 oktáv) a „Nincs” export-megjegyzéséhez.
+  let fdwFreqs: readonly number[] = [];
+  for (const { res } of results)
+    if (res && "f" in res && res.kind === "fdw") {
+      fdwFreqs = res.f;
+      break;
+    }
+
   const freqSeries = useMemo<ChartSeries[]>(() => {
     const out: ChartSeries[] = [];
     for (const { r, res } of results) {
@@ -156,14 +335,14 @@ function ViewBody({
           colorIndex: r.index,
           kind: "measured",
           x: res.f,
-          y: mag ? res.db : res.ph,
+          y: mag ? smoothSpectrum(res.f, res.db, smoothingToFraction(fdwSmooth ?? "var")) : res.ph,
           wrap: !mag,
         });
       }
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sig, view, m.unwrap, m.fdwPart, t]);
+  }, [sig, view, m.unwrap, m.fdwPart, fdwSmooth, t]);
 
   if (view === "phase" || view === "group_delay" || view === "fdw") {
     const inRange = freqSeries.map((s) => s.y.filter((_, i) => (s.x[i] ?? 0) >= RANGE_MIN_HZ));
@@ -204,6 +383,7 @@ function ViewBody({
         testId={testId}
         state={state}
         exportName={stem}
+        exportNote={fdwSmooth ? smoothingExportNote(fdwSmooth, t, fdwFreqs) : undefined}
         imageTitle={t(`meas.view.${view}`)}
         cursor={view === "fdw" ? fdwCursor : undefined}
         onCursorChange={view === "fdw" ? setFdwCursor : undefined}
@@ -449,6 +629,11 @@ export function MeasureStage() {
   const eqMode = useToolsStore((s) => s.room.eqMode);
   const loadedFromFile = useToolsStore((s) => s.room.loadedFromFile);
   const pointsSyncing = useToolsStore((s) => s.room.pointsSyncing);
+  const displaySmoothing = useMeasureStore((s) => s.displaySmoothing);
+  const hasResponseRaw = hasRoomRawCurves(result, eqMode);
+  // H1: ami a Frekvenciamenet rácsán nem simít érdemben (24 pont/oktávon az 1/12), az „Nincs”-ként jelenik meg.
+  const responseFreqs = result && Array.isArray(result.freqs) ? result.freqs : null;
+  const responseSmoothing = responseFreqs ? effectiveDisplaySmoothing(responseFreqs, displaySmoothing) : displaySmoothing;
   const { view, requests, entries, connected } = model;
 
   if (model.points.length === 0 && !result) return <EmptyStage model={model} t={t} />;
@@ -527,8 +712,15 @@ export function MeasureStage() {
         <span className="text-[11px] text-ink-muted tabular-nums" data-testid="meas-meta">
           {metaText(model, t)}
         </span>
-        <div className="ms-auto flex items-center gap-2">
-          <ViewToggles model={model} t={t} />
+        <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
+          <ViewToggles
+            model={model}
+            phone={phone}
+            hasResponseResult={!!result}
+            hasResponseRaw={hasResponseRaw}
+            responseFreqs={responseFreqs}
+            t={t}
+          />
         </div>
       </header>
 
@@ -547,7 +739,14 @@ export function MeasureStage() {
         <>
           <ResponseSummary t={t} />
           {result ? (
-            <RoomCurveCanvas result={result} eqMode={eqMode} wheelZoom={wheelZoom} {...FILL} />
+            <RoomCurveCanvas
+              result={result}
+              eqMode={eqMode}
+              displaySmoothing={responseSmoothing}
+              exportNote={hasResponseRaw ? smoothingExportNote(responseSmoothing, t, result.freqs) : undefined}
+              wheelZoom={wheelZoom}
+              {...FILL}
+            />
           ) : (
             <MeasureChart
               testId="room-curve-canvas"

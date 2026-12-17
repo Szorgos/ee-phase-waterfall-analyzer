@@ -97,6 +97,7 @@ export function FreqPlot({
   testId,
   state,
   exportName,
+  exportNote,
   imageTitle,
   shadeBelow,
   cursor,
@@ -112,6 +113,7 @@ export function FreqPlot({
   testId: string;
   state?: ChartState;
   exportName?: string;
+  exportNote?: string;
   imageTitle?: string;
   shadeBelow?: number;
   cursor?: number | null;
@@ -130,6 +132,7 @@ export function FreqPlot({
       series={series}
       state={state}
       exportName={exportName}
+      exportNote={exportNote}
       imageTitle={imageTitle}
       shadeBelow={shadeBelow}
       cursor={cursor}

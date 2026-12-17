@@ -44,6 +44,12 @@
       "uj": "ui5.interfaceLabel",
       "ok": "A Beállítások → Általános szakasz címéből kikerült a „(béta)”; az új kulcs szövege „5.0 felület”. A régi kulcs a régi felületen megmarad.",
       "dontes": "2026-12-15, a tulajdonos („Jelvény ki, a »béta« is ki”, Munkafelügyelő)"
+    },
+    {
+      "regi": "rw.smoothingLabel",
+      "uj": "meas.correctionSmoothingLabel",
+      "ok": "A J4b simításválasztó mellett a Korrekció panelen pontosabb a felirat („A korrekció simítása:”); a régi kulcs a régi 4.x felületen megmarad.",
+      "dontes": "2026-12-17, a tulajdonos (J4b átadó 3. és 4.2. pont, terv-szobameres-2026-12-17.md)"
     }
   ]
 }

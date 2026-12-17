@@ -2490,5 +2490,20 @@
   "la2.appliedSince": "Relief: {steps}, since {time}",
   "la2.appliedNoTime": "Relief: {steps}",
   "la2.tierChip": "Relieved: {to} (was: {from})",
-  "la2.tierChipNoFrom": "Relieved: {to}"
+  "la2.tierChipNoFrom": "Relieved: {to}",
+  "meas.correctionSmoothingLabel": "Correction smoothing:",
+  "meas.smooth.label": "Smoothing",
+  "meas.smooth.none": "None",
+  "meas.smooth.var": "Variable",
+  "meas.smooth.hint": "Smooths display only; does not change the correction.",
+  "meas.smooth.noneHint": "no smoothing: the measured points as they are",
+  "meas.smooth.phaseDisabled": "Phase is not smoothed.",
+  "meas.smooth.noRaw": "Only correction smoothing is available for this measurement (older measurement or saved file).",
+  "meas.smooth.tooFine": "On this measurement 1/{d} does not noticeably change the curve ({n} points/octave).",
+  "meas.smooth.export.none": "Smoothing: none (grid: {n} points/octave)",
+  "meas.smooth.export.noneBare": "Smoothing: none",
+  "meas.smooth.export.12": "Smoothing: 1/12 oct",
+  "meas.smooth.export.6": "Smoothing: 1/6 oct",
+  "meas.smooth.export.3": "Smoothing: 1/3 oct",
+  "meas.smooth.export.var": "Smoothing: variable (1/24 below, 1/3 oct above)"
 }

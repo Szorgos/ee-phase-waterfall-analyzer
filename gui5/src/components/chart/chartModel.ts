@@ -211,17 +211,20 @@ export function buildTable(
 /**
  * Szövegexport a látható görbékből: tabulátorral tagolt oszlopok, fejléc a tengelycímekkel és a görbék nevével;
  * az érvénytelen érték „nan” (ahogy a meglévő `Hz dB` szövegexportok is géppel olvashatók maradnak).
+ * Ha `note` meg van adva (pl. megjelenítési simítás, J4b), első `# `-sorban megelőzi az oszlopfejlécet.
  */
 export function buildExportText(
   series: ReadonlyArray<ChartSeries>,
   axisKind: XAxisKind,
   xTitle: string,
-  yTitle: string
+  yTitle: string,
+  note?: string
 ): string {
   const { x, cols } = buildTable(series, axisKind);
   const head = [`# ${xTitle}`, ...series.map((s) => `${s.label} – ${yTitle}`)].join("\t");
   const lines = x.map((xv, i) =>
     [xv.toPrecision(6), ...cols.map((c) => (c[i] === null ? "nan" : (c[i] as number).toFixed(4)))].join("\t")
   );
-  return [head, ...lines].join("\n") + "\n";
+  const prefix = note ? [`# ${note}`] : [];
+  return [...prefix, head, ...lines].join("\n") + "\n";
 }
