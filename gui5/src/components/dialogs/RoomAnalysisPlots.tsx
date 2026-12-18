@@ -10,6 +10,7 @@ import {
   type ChartWheelZoom,
 } from "@/components/chart/MeasureChart";
 import { freqTickLabel, freqTicks, type ChartSeries, type YAxisSpec } from "@/components/chart/chartModel";
+import { CSD_TIME_RAMP } from "@/theme/chartSeries";
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -150,10 +151,24 @@ function fmtMs(v: number): string {
   return Math.abs(v) >= 100 ? String(Math.round(v)) : String(Math.round(v * 10) / 10);
 }
 
+/** A vízesés mélysége a rajzterület arányában (B4, 2026-12-18: a szeletek jól szétváljanak). */
+export const CSD_DEPTH_X = 0.28;
+export const CSD_DEPTH_Y = 0.3;
+
 /**
- * Vízesés (CSD): a szeletek hátulról előre, egymás mögött eltolva, a vonal alatt kitöltve (rejtett vonal elhagyása);
- * a függőleges skála `CSD_RANGE_DB` dB. Szeletenként egy görbe a jelmagyarázatban (a kurzor minden szeleten jelöl).
- * A three.js-es élő vízesés külön marad; ez a mért IR statikus képe.
+ * A szelet eltolása a mélységben (0 = elöl, lent, balra; 1 = hátul, fent, jobbra). Az idő a néző felé jön: a 0 ms-os
+ * szelet hátul van, a későbbiek előre és lefelé lépnek, így a halkuló szeletek nem takarják el egymást (B4).
+ */
+export function csdDepth(s: number, slices: number): number {
+  return slices > 1 ? (slices - 1 - s) / (slices - 1) : 0;
+}
+
+/**
+ * Vízesés (CSD): az idő a néző felé jön (`csdDepth`); a rajzolás a 0 ms-os, hátsó szelettel kezdődik, és a
+ * legkésőbbi, első szelettel végződik. Minden szelet alatt háttérszínű kitöltés takarja a mögötte lévőket. A szín
+ * az időt mutatja (`CSD_TIME_RAMP`: sárga → piros → kék, R20-kivétel, 2026-12-18); a függőleges skála
+ * `CSD_RANGE_DB` dB. Szeletenként egy görbe a jelmagyarázatban (a kurzor minden szeleten jelöl). A three.js-es élő
+ * vízesés külön marad; ez a mért IR statikus képe.
  */
 export function CsdPlot({ result, label, seriesLabel, colorIndex, state, exportName, imageTitle, heightClass = "h-[260px]", className, t }: PlotBase & { result: AnalysisCsdResult | null }) {
   const series = useMemo<ChartSeries[]>(() => {
@@ -163,10 +178,10 @@ export function CsdPlot({ result, label, seriesLabel, colorIndex, state, exportN
       id: `s${s}`,
       label: `${seriesLabel} · ${fmtMs(result.t_ms[s] ?? 0)} ms`,
       colorIndex,
+      paint: { ramp: CSD_TIME_RAMP, t: n > 1 ? s / (n - 1) : 0 },
       kind: "measured" as const,
       x: result.f,
       y: row,
-      alpha: s === 0 ? 1 : 0.35 + 0.55 * (1 - s / Math.max(1, n - 1)),
     }));
   }, [result, seriesLabel, colorIndex]);
 
@@ -180,46 +195,48 @@ export function CsdPlot({ result, label, seriesLabel, colorIndex, state, exportN
       if (slices < 1 || nf < 2) return null;
       const fLo = Math.log10(result.f[0]!);
       const fHi = Math.log10(result.f[nf - 1]!);
-      const depthX = Math.min(60, (w - PAD.l - PAD.r) * 0.18);
-      const depthY = Math.min(70, (h - PAD.t - PAD.b) * 0.4);
+      const depthX = (w - PAD.l - PAD.r) * CSD_DEPTH_X;
+      const depthY = (h - PAD.t - PAD.b) * CSD_DEPTH_Y;
       const plotW = w - PAD.l - PAD.r - depthX;
       const baseH = h - PAD.t - PAD.b - depthY;
       const amp = baseH * 0.9;
+      const sFront = slices - 1;
       const xOf = (f: number, s: number) =>
-        PAD.l + ((Math.log10(f) - fLo) / Math.max(1e-9, fHi - fLo)) * plotW + (slices > 1 ? (s / (slices - 1)) * depthX : 0);
-      const baseY = (s: number) => h - PAD.b - (slices > 1 ? (s / (slices - 1)) * depthY : 0);
+        PAD.l + ((Math.log10(f) - fLo) / Math.max(1e-9, fHi - fLo)) * plotW + csdDepth(s, slices) * depthX;
+      const baseY = (s: number) => h - PAD.b - csdDepth(s, slices) * depthY;
       const yOf = (db: number, s: number) =>
         baseY(s) - ((Math.max(-CSD_RANGE_DB, Math.min(0, db)) + CSD_RANGE_DB) / CSD_RANGE_DB) * amp;
       const sliceOf = (id: string) => Number(id.slice(1));
 
-      // frekvencia-rács az első (legközelebbi) szelet alján, ferdén hátra
+      // frekvencia-rács a legelső (legkésőbbi) szelet alján, ferdén hátra a 0 ms-os szeletig
       ctx.font = "10px monospace";
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
       for (const f of freqTicks(result.f[0]!, result.f[nf - 1]!)) {
-        const x = Math.round(xOf(f, 0)) + 0.5;
+        const x = Math.round(xOf(f, sFront)) + 0.5;
         ctx.strokeStyle = c.grid;
         ctx.lineWidth = 1;
         ctx.setLineDash([]);
         ctx.beginPath();
-        ctx.moveTo(x, baseY(0));
-        ctx.lineTo(xOf(f, slices - 1), baseY(slices - 1));
+        ctx.moveTo(x, baseY(sFront));
+        ctx.lineTo(xOf(f, 0), baseY(0));
         ctx.stroke();
         ctx.fillStyle = c.text;
         ctx.fillText(freqTickLabel(f), x, h - PAD.b + 4);
       }
-      // szintskála az első szelethez (0 … −60 dB)
+      // szintskála a legelső szelethez (0 … −60 dB)
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       for (const db of [0, -20, -40, -60]) {
-        const y = Math.round(yOf(db, 0)) + 0.5;
+        const y = Math.round(yOf(db, sFront)) + 0.5;
         ctx.fillStyle = c.text;
         ctx.fillText(String(db), PAD.l - 5, y);
       }
       drawAxisTitles(ctx, c, w, h, xTitle, yTitle);
 
+      // A rajzolás sorrendje az idő: a 0 ms-os (hátsó) szelet először, a legkésőbbi (elülső) utoljára.
       const shown = new Set(visible.map((s) => s.id));
-      for (let s = slices - 1; s >= 0; s--) {
+      for (let s = 0; s < slices; s++) {
         const ser = series[s];
         if (!ser || !shown.has(ser.id)) continue;
         const row = result.db[s]!;
@@ -237,28 +254,27 @@ export function CsdPlot({ result, label, seriesLabel, colorIndex, state, exportN
         ctx.fillStyle = c.bg;
         ctx.fill();
         applyStroke(ctx, c, ser);
-        if (s !== 0) ctx.lineWidth = 1;
+        if (s !== 0) ctx.lineWidth = 1.25;
         ctx.beginPath();
         pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
 
-      // idő-felirat az első és az utolsó szeletnél (jobb szél)
+      // időtengely a mélységi élen (jobb szél): a 0 ms hátul, fent; a vég elöl, lent
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillStyle = c.text;
       ctx.font = "10px monospace";
-      const sLast = slices - 1;
       ctx.fillText(`${fmtMs(result.t_ms[0] ?? 0)} ms`, Math.min(w - 44, xOf(result.f[nf - 1]!, 0) + 3), baseY(0) - 4);
-      if (sLast > 0) {
-        ctx.fillText(`${fmtMs(result.t_ms[sLast] ?? 0)} ms`, Math.min(w - 44, xOf(result.f[nf - 1]!, sLast) + 3), baseY(sLast) - 4);
+      if (sFront > 0) {
+        ctx.fillText(`${fmtMs(result.t_ms[sFront] ?? 0)} ms`, Math.min(w - 44, xOf(result.f[nf - 1]!, sFront) + 3), baseY(sFront) - 4);
       }
 
       const plot = { l: PAD.l, t: PAD.t, w: plotW + depthX, h: h - PAD.t - PAD.b };
       return {
         plot,
-        xOf: (f: number) => xOf(f, 0),
+        xOf: (f: number) => xOf(f, sFront),
         invX: (px: number) => {
           const u = fLo + ((px - PAD.l) / plotW) * (fHi - fLo);
           return Math.max(result.f[0]!, Math.min(result.f[nf - 1]!, Math.pow(10, u)));

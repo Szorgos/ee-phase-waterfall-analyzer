@@ -2,7 +2,7 @@
 // Rajzolás nincs benne: a kurzorérték, a tengelyosztás, a formázás, a táblázat és az export innen számol, így a
 // jelmagyarázat, a táblázat és a vászon ugyanazt az értéket mutatja.
 
-import type { SeriesKind } from "@/theme/chartSeries";
+import type { SeriesKind, SeriesPaint } from "@/theme/chartSeries";
 
 /** Vízszintes tengely: logaritmikus frekvencia (Hz) vagy lineáris idő (ms). */
 export type XAxisKind = "logFreq" | "linTime";
@@ -22,8 +22,10 @@ export interface ChartSeries {
   y: ReadonlyArray<number | null>;
   /** Burkolt fázis: a ±180°-os átugrásnál nincs függőleges vonal és nincs átlagolás. */
   wrap?: boolean;
-  /** Átlátszóság (0–1) a vásznon; pl. a vízesés hátsó szeletei. */
+  /** Átlátszóság (0–1) a vásznon. */
   alpha?: number;
+  /** A szín a sorszám helyett (R20-kivételek): csatornaszín vagy a vízesés időskálája. */
+  paint?: SeriesPaint;
 }
 
 export interface YAxisSpec {

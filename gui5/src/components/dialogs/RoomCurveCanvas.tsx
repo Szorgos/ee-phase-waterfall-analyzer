@@ -7,6 +7,7 @@ import type { RoomEqMode } from "@/store/toolsStore";
 import type { MeasurementResultMessage } from "@/ws/protocol";
 import { MeasureChart, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries } from "@/components/chart/chartModel";
+import { CHANNEL_TOKENS, type SeriesPaint } from "@/theme/chartSeries";
 
 export interface RoomCurveCanvasProps {
   result: MeasurementResultMessage;
@@ -50,10 +51,15 @@ export function hasRoomRawCurves(result: MeasurementResultMessage | null | undef
 const GRID_DBS = [-24, -12, 0, 12, 24];
 
 /**
- * A színindex (R20): a bal / mono csatorna az 1., a jobb a 2. adatszín; a célgörbe a 3. A fajtát a vonalminta
+ * A csatornaszínek (R20-kivétel, 2026-12-18): a bal / mono csatorna kék (`--series-1`), a jobb piros
+ * (`--series-red`, nem a `--danger`), a célgörbe sárga (`--series-6`, világoson okker). A fajtát a vonalminta
  * mutatja (mért = folytonos, cél = pont-vonal, korrigált = sűrű pont).
  */
-const COLOR = { left: 0, right: 1, target: 2 } as const;
+const COLOR: Record<"left" | "right" | "target", { colorIndex: number; paint: SeriesPaint }> = {
+  left: { colorIndex: 0, paint: { token: CHANNEL_TOKENS.left } },
+  right: { colorIndex: 1, paint: { token: CHANNEL_TOKENS.right } },
+  target: { colorIndex: 5, paint: { token: CHANNEL_TOKENS.target } },
+};
 
 /** A régi feliratkulcsok egy része „● ” jellel kezdődik; a jelmagyarázatban a szín- és vonalminta pótolja. */
 const clean = (s: string) => s.replace(/^\s*[●•]\s*/, "");
@@ -80,8 +86,8 @@ export function RoomCurveCanvas({
     if (freqs.length < 2) return [];
     const tr = (key: string) => clean(translate(lang, key));
     const out: ChartSeries[] = [];
-    const add = (id: string, label: string, colorIndex: number, kind: ChartSeries["kind"], vals: readonly number[] | null | undefined) => {
-      if (vals && vals.length === freqs.length) out.push({ id, label, colorIndex, kind, x: freqs, y: vals });
+    const add = (id: string, label: string, color: (typeof COLOR)[keyof typeof COLOR], kind: ChartSeries["kind"], vals: readonly number[] | null | undefined) => {
+      if (vals && vals.length === freqs.length) out.push({ id, label, ...color, kind, x: freqs, y: vals });
     };
     const splitActive =
       result.channel === "both" &&

@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { SERIES_CAP, SERIES_DASH, SERIES_WIDTH, seriesToken, type SeriesKind } from "@/theme/chartSeries";
+import { paintCss, SERIES_CAP, SERIES_DASH, SERIES_WIDTH, type SeriesKind, type SeriesPaint } from "@/theme/chartSeries";
 import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 
 /** Szín- és vonalminta: ugyanaz a token, minta és vastagság, mint a vásznon. */
-export function SeriesSwatch({ colorIndex, kind }: { colorIndex: number; kind: SeriesKind }) {
+export function SeriesSwatch({ colorIndex, kind, paint }: { colorIndex: number; kind: SeriesKind; paint?: SeriesPaint }) {
   const dash = SERIES_DASH[kind];
   return (
     <svg width="26" height="8" aria-hidden="true" className="shrink-0" data-kind={kind}>
@@ -12,7 +12,7 @@ export function SeriesSwatch({ colorIndex, kind }: { colorIndex: number; kind: S
         y1="4"
         x2="24"
         y2="4"
-        stroke={`var(${seriesToken(colorIndex)})`}
+        stroke={paintCss(colorIndex, paint)}
         strokeWidth={SERIES_WIDTH[kind]}
         strokeLinecap={SERIES_CAP[kind]}
         strokeDasharray={dash.length ? dash.join(" ") : undefined}
@@ -25,6 +25,7 @@ export interface LegendItem {
   id: string;
   label: string;
   colorIndex: number;
+  paint?: SeriesPaint;
   kind: SeriesKind;
   /** Az érték a kurzornál, egységgel formázva; `null` = nincs érték ott. */
   value: string | null;
@@ -95,7 +96,7 @@ export function ChartLegend({
               data-testid={`${testId}-legend-${it.id}`}
             >
               {single ? (
-                <SeriesSwatch colorIndex={it.colorIndex} kind={it.kind} />
+                <SeriesSwatch colorIndex={it.colorIndex} kind={it.kind} paint={it.paint} />
               ) : (
                 <label className="flex items-center gap-2 min-w-0 cursor-pointer">
                   <input
@@ -105,7 +106,7 @@ export function ChartLegend({
                     onChange={() => onToggle(it.id)}
                     data-testid={`${testId}-toggle-${it.id}`}
                   />
-                  <SeriesSwatch colorIndex={it.colorIndex} kind={it.kind} />
+                  <SeriesSwatch colorIndex={it.colorIndex} kind={it.kind} paint={it.paint} />
                   <span className={`truncate ${hidden ? "text-ink-subtle" : "text-ink"}`} title={it.label}>
                     {it.label}
                   </span>

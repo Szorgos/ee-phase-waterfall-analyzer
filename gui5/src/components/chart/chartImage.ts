@@ -1,10 +1,9 @@
 // A mérési grafikon képe: ugyanaz a rajzoló egy rejtett vászonra, címmel, megjegyzéssel, jelmagyarázattal, dátummal
 // és vízjellel. A megjegyzés csak `fillText`-tel kerül a képre (sima szöveg). Hálózat nem kell.
 
-import { applyStroke, PAD, readColors, type ChartColors, type ChartPainter } from "@/components/chart/MeasureChart";
+import { applyStroke, PAD, readColors, seriesStroke, type ChartColors, type ChartPainter } from "@/components/chart/MeasureChart";
 import { paintChart, STRIP_H } from "@/components/chart/bandStrip";
 import { valueAt, type ChartSeries, type XAxisKind } from "@/components/chart/chartModel";
-import { SERIES_COUNT } from "@/theme/chartSeries";
 
 export type ImageSize = "wide" | "classic" | "dbdec";
 
@@ -93,7 +92,7 @@ export interface ChartImageSpec {
   exportNote?: string | null;
 }
 
-const seriesColor = (c: ChartColors, s: ChartSeries) => c.series[((s.colorIndex % SERIES_COUNT) + SERIES_COUNT) % SERIES_COUNT]!;
+const seriesColor = seriesStroke;
 
 export function renderChartImage(spec: ChartImageSpec): HTMLCanvasElement {
   const { colors: c, series, domain } = spec;

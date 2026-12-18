@@ -32,7 +32,7 @@ const IR_OPS: ReadonlyArray<{ op: RoomIrOp; icon: typeof Save; key: string }> = 
 
 /**
  * F3 „Mérések” rész: a pontok listája (láthatóság jelölőnégyzettel, szín- és vonalminta, név, SNR), a kijelölt pont
- * a név gombjával; a ritka műveletek (IR mentése, betöltése, exportja, átnevezés, törlés) a ⋯ menüben. A törlés
+ * a név gombjával, alatta (ha van IR) a feliratos „IR letöltése (WAV)” gombbal (B1); a ritka műveletek (IR mentése, betöltése, exportja, átnevezés, törlés) a ⋯ menüben. A törlés
  * megerősítést kér. A csatornaváltó a több csatornás mérésnél jelenik meg.
  */
 export function PointList({ model, t }: { model: MeasureModel; t: T }) {
@@ -145,9 +145,23 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
                     ariaLabel={t("meas.pointMenu", { name })}
                     entries={menuFor(p.id, Boolean(p.has_ir))}
                     testId={`meas-point-menu-${p.id}`}
-                    triggerClassName="aq-btn aq-btn-ghost h-6 w-6 p-0 shrink-0"
+                    triggerClassName="aq-btn aq-btn-icon h-6 w-7 shrink-0"
+                    iconSize={16}
                   />
                 </div>
+                {/* B1 (2026-12-18): a mért IR letöltése feliratos gombbal a kijelölt pontnál; ugyanaz a művelet, mint a ⋯ menüben */}
+                {selected && p.has_ir && (
+                  <button
+                    type="button"
+                    className="aq-btn self-start ms-6 h-7 px-2.5 text-[12px]"
+                    disabled={room.irBusy !== null || !model.connected}
+                    onClick={() => runOp(p.id, ch, "wav", model.pointNo(p.id))}
+                    data-testid={`meas-point-wav-${p.id}-${ch}`}
+                  >
+                    <Download size={14} aria-hidden="true" />
+                    {t("room.ir.downloadWav")}
+                  </button>
+                )}
                 {busy && (
                   <span className="flex items-center gap-1 ps-6 text-[11px] text-ink-muted" role="status">
                     <Loader2 size={11} className="animate-spin" aria-hidden="true" />

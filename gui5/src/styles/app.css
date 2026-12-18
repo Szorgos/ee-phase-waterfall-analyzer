@@ -139,6 +139,12 @@
   justify-content: flex-start;
 }
 
+/* Keskeny ikongomb (B1, 2026-12-18): ugyanezért a `p-0` sem hat, és a 11 px-es belső margó a 24–28 px széles gombban
+ * 0 px-re nyomja az ikont. Ezzel az osztállyal az ikon látszik. */
+.aq-btn.aq-btn-icon {
+  padding: 0;
+}
+
 /* Szelektálható űrlap-mezők (R4: natív dropdown színöröklés) */
 .aq-select {
   height: 30px;
