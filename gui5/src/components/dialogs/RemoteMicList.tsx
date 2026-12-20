@@ -254,7 +254,7 @@ export function RemoteMicList() {
                     {running ? (
                       <button
                         type="button"
-                        className="aq-btn aq-btn-danger-led h-[26px] text-[11px]"
+                        className="aq-btn aq-btn-danger-led"
                         onClick={stopPathTest}
                         data-testid="rmic-cancel"
                       >
@@ -264,7 +264,7 @@ export function RemoteMicList() {
                     ) : (
                       <button
                         type="button"
-                        className={`aq-btn h-[26px] text-[11px] ${showRetry ? "aq-btn-primary" : ""}`}
+                        className={`aq-btn ${showRetry ? "aq-btn-primary" : ""}`}
                         disabled={!canTest}
                         onClick={() => startPathTest(dev.id, room.channel, room.levelDb)}
                         data-testid="rmic-test"
@@ -280,7 +280,7 @@ export function RemoteMicList() {
 
                 {running && (
                   <div className="flex flex-col gap-1" role="status" aria-live="polite" data-testid="rmic-running">
-                    <div className="aq-meter-track h-2">
+                    <div className="aq-meter-track">
                       <div className="aq-meter-fill" style={{ transform: `scaleX(${progress})`, backgroundColor: "var(--accent)" }} />
                     </div>
                     <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted tabular-nums">

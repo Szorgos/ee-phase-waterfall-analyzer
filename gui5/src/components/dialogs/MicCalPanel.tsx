@@ -102,14 +102,14 @@ export function MicCalPanel() {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    className="aq-btn aq-btn-primary h-[26px] text-[11px]"
+                    className="aq-btn aq-btn-primary"
                     disabled={!loaded || busy}
                     onClick={startMigration}
                     data-testid="mcal-mig-start"
                   >
                     {t("mcal.mig.start")}
                   </button>
-                  <button type="button" className="aq-btn aq-btn-ghost h-[26px] text-[11px]" onClick={dismissMigration} data-testid="mcal-mig-later">
+                  <button type="button" className="aq-btn aq-btn-ghost" onClick={dismissMigration} data-testid="mcal-mig-later">
                     {t("mcal.mig.later")}
                   </button>
                 </div>
@@ -183,7 +183,7 @@ export function MicCalPanel() {
         />
         <button
           type="button"
-          className="aq-btn h-[28px] text-[11px]"
+          className="aq-btn"
           disabled={!loaded || busy}
           onClick={() => fileRef.current?.click()}
           data-testid="mcal-upload"
@@ -193,7 +193,7 @@ export function MicCalPanel() {
         </button>
         <button
           type="button"
-          className="aq-btn aq-btn-ghost h-[28px] text-[11px]"
+          className="aq-btn aq-btn-ghost"
           disabled={!bound || busy}
           onClick={() => setConfirmDelete(true)}
           data-testid="mcal-delete"
@@ -214,10 +214,10 @@ export function MicCalPanel() {
               : t("mcal.conflict.bind", { theirs: conflict.theirs ?? t("mcal.conflict.nothing") })}
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
-            <button type="button" className="aq-btn h-[26px] text-[11px]" onClick={() => resolveConflict(false)} data-testid="mcal-keep-theirs">
+            <button type="button" className="aq-btn" onClick={() => resolveConflict(false)} data-testid="mcal-keep-theirs">
               {t("mcal.conflict.keepTheirs", { theirs: conflict.theirs ?? t("mcal.conflict.nothing") })}
             </button>
-            <button type="button" className="aq-btn aq-btn-primary h-[26px] text-[11px]" onClick={() => resolveConflict(true)} data-testid="mcal-keep-mine">
+            <button type="button" className="aq-btn aq-btn-primary" onClick={() => resolveConflict(true)} data-testid="mcal-keep-mine">
               {t("mcal.conflict.keepMine", { mine: conflict.mine ?? t("mcal.conflict.nothing") })}
             </button>
           </div>
@@ -230,7 +230,7 @@ export function MicCalPanel() {
           <span className="shrink-0">{t("mcal.rename")}</span>
           <input
             type="text"
-            className="aq-text-input flex-1 min-w-0"
+            className="aq-text-input flex-1"
             maxLength={60}
             value={draft}
             disabled={!loaded || busy}
@@ -240,7 +240,7 @@ export function MicCalPanel() {
         </label>
         <button
           type="button"
-          className="aq-btn h-[26px] text-[11px]"
+          className="aq-btn"
           disabled={!loaded || busy || draft.trim() === "" || draft.trim() === customName}
           onClick={() => {
             if (renameMic(micKey, draft.trim())) setNameDraft(null);
@@ -252,7 +252,7 @@ export function MicCalPanel() {
         {customName && (
           <button
             type="button"
-            className="aq-btn aq-btn-ghost h-[26px] text-[11px]"
+            className="aq-btn aq-btn-ghost"
             disabled={!loaded || busy}
             onClick={() => {
               if (renameMic(micKey, null)) setNameDraft(null);
@@ -277,7 +277,7 @@ export function MicCalPanel() {
         <div className="flex items-start gap-2 p-2 rounded-sm border border-danger/60 bg-danger/15 text-ink text-[11px]" role="alert" data-testid="mcal-error">
           <AlertTriangle size={13} className="text-danger shrink-0 mt-0.5" aria-hidden="true" />
           <span className="flex-1">{calErrorText(t, error.code, error.detail)}</span>
-          <button type="button" className="aq-btn aq-btn-ghost h-[22px] px-1.5 text-[10px]" onClick={clearError}>
+          <button type="button" className="aq-btn aq-btn-ghost" onClick={clearError}>
             {t("common.close")}
           </button>
         </div>

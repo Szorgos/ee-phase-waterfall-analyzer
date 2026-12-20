@@ -59,7 +59,7 @@ export function ExternalMeasurementLinks({ t }: { t: TFn }) {
           <button
             key={src.id}
             type="button"
-            className="aq-btn h-[26px] text-[11px] inline-flex items-center gap-1"
+            className="aq-btn"
             onClick={() => openExternalUrl(src.url)}
             title={src.url}
             data-testid={`ext-src-${src.id}`}
