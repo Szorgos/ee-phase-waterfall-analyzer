@@ -540,6 +540,32 @@ public:
         return false;
     }
 
+    /** B1: egy korrekció nélküli pont megtartott IR-je és azonosítója (többpontos elemzéshez). */
+    struct PointIrItem {
+        int pointId = 0;
+        StoredIr ir;
+    };
+
+    /**
+     * B1: egy csatorna korrekció nélküli pontjainak megtartott IR-jei egyetlen zár alatt.
+     * Ha filterIds nem üres, csak az abban szereplő azonosítójú pontok kerülnek bele.
+     */
+    std::vector<PointIrItem> getPointIrs(const std::string& channel, const std::vector<int>& filterIds = {}) const {
+        std::vector<PointIrItem> out;
+        std::lock_guard<std::mutex> lk(pointsMu_);
+        for (const auto& p : points_) {
+            if (!filterIds.empty() && std::find(filterIds.begin(), filterIds.end(), p.id) == filterIds.end())
+                continue;
+            for (const auto& s : p.irs) {
+                if (s.channel == channel && !s.ir.empty()) {
+                    out.push_back({ p.id, s });
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
     /**
      * A pont IR-jéből számolt komplex frekvenciamenet JSON-ja ("measurement_response"), vagy üres, ha nincs IR.
      * Késés: a hosszú IR elejétől (10 ms a csúcs előtt) mért csúcshely ms-ban.

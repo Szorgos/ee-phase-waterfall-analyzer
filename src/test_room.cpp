@@ -4510,6 +4510,234 @@ static void testF0VerifyIrAndLeftLength() {
     }
 }
 
+/**
+ * B1: a pontok közös többletfázisa (terv 4.2 szintetikus szoba és az átadó elvárásai).
+ * Szintetikus szoba: két módus (minimálfázis), közös 2. rendű AP 60 Hz-en (Q 0,7), közös 4. rendű AP 2,5 kHz-en,
+ * 95 Hz-es mesterséges völgy, pontonként eltérő kései visszaverődések (rögzített maggal) és egy csak egy ponton
+ * lévő 3 kHz-es AP. Külön alesetek ellenőrzik a leave-one-out szűrést és a 0,9 / 0,95 koherencia-küszöböt.
+ */
+static void testB1ExcessCommon() {
+    std::printf("[B1] Közös többletfázis (szintetikus szoba, völgymaszk, koherencia, leave-one-out)\n");
+    constexpr uint32_t sr = 48000;
+    constexpr size_t irLen = 24000;   // 500 ms
+    constexpr size_t peakAt = 480;    // 10 ms
+
+    auto inAnyBand = [](const std::vector<FreqBand>& bands, double f) {
+        for (const auto& b : bands) {
+            if (f >= b.loHz && f <= b.hiHz) return true;
+        }
+        return false;
+    };
+    auto nearestIdx = [](const std::vector<float>& freq, double target) {
+        size_t best = 0;
+        double bestErr = 1e9;
+        for (size_t i = 0; i < freq.size(); ++i) {
+            const double e = std::fabs(std::log(static_cast<double>(freq[i]) / target));
+            if (e < bestErr) { bestErr = e; best = i; }
+        }
+        return best;
+    };
+    // Egyszerű rögzített magú LCG (determinisztikus visszaverődésekhez)
+    uint32_t rng = 0xB1052026u;
+    auto nextRand = [&rng]() -> double {
+        rng = rng * 1664525u + 1013904223u;
+        return static_cast<double>(rng & 0xFFFFFFu) / static_cast<double>(0x1000000u);
+    };
+    auto addReflections = [&](std::vector<float>& ir, int count, double maxAmp) {
+        for (int k = 0; k < count; ++k) {
+            const double ms = 3.0 + nextRand() * 12.0;   // 3–15 ms
+            const size_t idx = peakAt + static_cast<size_t>(std::llround(ms * 1e-3 * sr));
+            const double sign = nextRand() < 0.5 ? -1.0 : 1.0;
+            const double amp = sign * (0.04 + nextRand() * maxAmp);
+            if (idx < ir.size()) ir[idx] += static_cast<float>(amp);
+        }
+    };
+
+    // 1. Segédfüggvények: komplex FDW és log-rács → FFT interpoláció
+    {
+        std::vector<float> impulse(irLen, 0.0f);
+        impulse[peakAt] = 1.0f;
+        const ComplexFdwResult fdw = computeFdwComplex(impulse, static_cast<double>(peakAt), sr, kExcessDefaultCycles);
+        CHECK(fdw.ok && fdw.freq.size() > 900 && fdw.H.size() == fdw.freq.size(),
+              "B1.1 komplex FDW sűrű rácson (%zu pont)", fdw.freq.size());
+        double maxPhErr = 0.0, maxMagErr = 0.0;
+        const std::vector<float> fFloat(fdw.freq.begin(), fdw.freq.end());
+        const double refMag = std::abs(fdw.H[nearestIdx(fFloat, 1000.0)]);
+        for (size_t i = 0; i < fdw.freq.size(); ++i) {
+            if (fdw.freq[i] < 40.0 || fdw.freq[i] > 15000.0) continue;
+            maxPhErr = std::max(maxPhErr, std::fabs(std::arg(fdw.H[i]) * 180.0 / M_PI));
+            maxMagErr = std::max(maxMagErr, std::fabs(20.0 * std::log10(std::abs(fdw.H[i]) / refMag)));
+        }
+        CHECK(maxPhErr < 0.5 && maxMagErr < 0.2,
+              "B1.1 tiszta impulzus FDW: fázishiba %.3f°, amplitúdóhiba %.3f dB", maxPhErr, maxMagErr);
+        std::vector<double> mags(fdw.freq.size());
+        for (size_t i = 0; i < fdw.freq.size(); ++i) mags[i] = std::abs(fdw.H[i]);
+        const auto X = interpLogMagToFftSpectrum(fdw.freq, mags, 65536, sr);
+        CHECK(X.size() == 65536 && std::abs(X[1000]) > 0.0, "B1.1 log-rács → FFT interpoláció");
+    }
+
+    // 2. Kevesebb mint 3 pont → notEnoughPoints
+    {
+        std::vector<float> impulse(irLen, 0.0f);
+        impulse[peakAt] = 1.0f;
+        std::vector<ExcessPointInput> two = {
+            { 1, impulse, static_cast<double>(peakAt), 0.5 },
+            { 2, impulse, static_cast<double>(peakAt), 0.5 },
+        };
+        const ExcessCommonResult r2 = computeExcessCommon(two, sr);
+        CHECK(!r2.ok && r2.notEnoughPoints, "B1.2 2 pontnál notEnoughPoints");
+    }
+
+    // 3. Fő szintetikus szoba (terv 4.2): N = 4 pont
+    const Biquad ap60 = cookbookAllpass(60.0, 0.7, sr);
+    // 2,5 kHz-en 4. rendű (két kaszkádolt 2. rendű) közös mindentáteresztő: Q = 1,5 (a 2–5 kHz-es átlaglevonás
+    // után is ≥ 0,2 ms maradjon a csúcs; Q = 0,707-nél az analitikus 0,36 ms-ból csak ~0,16 ms maradna).
+    const Biquad ap2500 = cookbookAllpass(2500.0, 1.5, sr);
+    // 3 kHz-en csak az egyik ponton lévő keskeny AP (a 2,5 kHz-es sávnál r ≥ 0,95 maradjon, 3 kHz-en < 0,95).
+    const Biquad ap3000 = cookbookAllpass(3000.0, 10.0, sr);
+    const std::vector<Biquad> commonChain = {
+        cookbookPeaking(55.0, 8.0, 4.0, sr),    // 1. minimálfázisú módus
+        cookbookPeaking(130.0, 5.0, 3.5, sr),   // 2. minimálfázisú módus
+        cookbookPeaking(95.0, -18.0, 4.0, sr),  // 95 Hz-es mesterséges völgy (6 ciklusos FDW-ben is ≥ 6 dB)
+        ap60,                                   // közös 2. rendű mindentáteresztő 60 Hz-en, Q 0,7
+        ap2500, ap2500,                         // közös 4. rendű mindentáteresztő 2,5 kHz-en
+    };
+    std::vector<ExcessPointInput> pts;
+    for (int p = 0; p < 4; ++p) {
+        std::vector<Biquad> chain = commonChain;
+        if (p == 3) {   // csak az egyik ponton lévő 3 kHz-es mindentáteresztő
+            chain.push_back(ap3000);
+        }
+        std::vector<float> ir = chainIr(chain, irLen, peakAt);
+        // Alacsony amplitúdójú kései visszaverődések (a közös fázis magas koherenciájú maradjon)
+        addReflections(ir, 5, 0.04);
+        pts.push_back({ p + 1, std::move(ir), static_cast<double>(peakAt), 0.0 });
+    }
+
+    // 3a. Alapértelmezett felső határ (band_hi = 500 Hz)
+    ExcessCommonParams pDef;
+    const ExcessCommonResult rDef = computeExcessCommon(pts, sr, pDef);
+    CHECK(rDef.ok && !rDef.notEnoughPoints && rDef.pointIds.size() == 4, "B1.3a alap elemzés sikeres (4 pont)");
+    const size_t i60 = nearestIdx(rDef.freq, 60.0);
+    const size_t i95 = nearestIdx(rDef.freq, 95.0);
+    const double expGd60Ms = chainGd({ ap60 }, 60.0, sr) * 1000.0 / sr;
+    const double gotGd60Ms = rDef.excessGdMs[i60];
+    std::printf("   -> 60 Hz: excess_gd = %.2f ms (analitikus AP60 = %.2f ms), r = %.4f, spread = %.2f°\n",
+                gotGd60Ms, expGd60Ms, rDef.coherence[i60], rDef.spreadDeg[i60]);
+    std::printf("   -> 95 Hz: dipMask = %u\n", static_cast<unsigned>(rDef.dipMask[i95]));
+    std::printf("   -> correctable (50..500 Hz):");
+    for (const auto& b : rDef.correctable) std::printf(" [%.1f, %.1f]", b.loHz, b.hiHz);
+    std::printf("\n");
+    CHECK(gotGd60Ms > 0.0 && std::fabs(gotGd60Ms - expGd60Ms) < 3.5,
+          "B1.3a 60 Hz közös többlet-csoportkésleltetés előjele és nagysága: %.2f ms (várt ≈ %.2f ms)",
+          gotGd60Ms, expGd60Ms);
+    CHECK(inAnyBand(rDef.correctable, 60.0), "B1.3a a 60 Hz körüli sáv javítható");
+    CHECK(rDef.dipMask[i95] == 1 && !inAnyBand(rDef.correctable, 95.0),
+          "B1.3a a 95 Hz-es mesterséges völgy kimaszkolva");
+    CHECK(!inAnyBand(rDef.correctable, 2500.0), "B1.3a a 2,5 kHz-es sáv alap band_hi (500 Hz) mellett NEM javítható");
+    CHECK(!inAnyBand(rDef.correctable, 3000.0), "B1.3a a 3 kHz-es (nem közös) sáv NEM javítható");
+    // JSON kimenet ellenőrzése (kötelező kulcsok mind megvannak)
+    const std::string js = excessCommonResultJson(rDef, 0, "left", "b1test", sr);
+    CHECK(js.find("\"kind\":\"excess_common\"") != std::string::npos &&
+              js.find("\"freq\":[") != std::string::npos &&
+              js.find("\"excess_deg\":[") != std::string::npos &&
+              js.find("\"excess_gd_ms\":[") != std::string::npos &&
+              js.find("\"spread_deg\":[") != std::string::npos &&
+              js.find("\"coherence\":[") != std::string::npos &&
+              js.find("\"correctable\":[") != std::string::npos &&
+              js.find("\"point_ids\":[1,2,3,4]") != std::string::npos &&
+              js.find("\"loo_ok\":") != std::string::npos,
+          "B1.3a JSON kimenet tartalmazza az összes előírt mezőt");
+
+    // 3b. Magas felső határ (band_hi = 5000 Hz)
+    ExcessCommonParams pHi;
+    pHi.bandHiHz = 5000.0;
+    const ExcessCommonResult rHi = computeExcessCommon(pts, sr, pHi);
+    CHECK(rHi.ok, "B1.3b magas band_hi elemzés sikeres");
+    const size_t i2500 = nearestIdx(rHi.freq, 2500.0);
+    const size_t i3000 = nearestIdx(rHi.freq, 3000.0);
+    std::printf("   -> 2,5 kHz: gd = %.3f ms, r = %.4f | 3 kHz: gd = %.3f ms, r = %.4f\n",
+                rHi.excessGdMs[i2500], rHi.coherence[i2500], rHi.excessGdMs[i3000], rHi.coherence[i3000]);
+    std::printf("   -> correctable (50..5000 Hz):");
+    for (const auto& b : rHi.correctable) std::printf(" [%.1f, %.1f]", b.loHz, b.hiHz);
+    std::printf("\n");
+    CHECK(inAnyBand(rHi.correctable, 60.0), "B1.3b a 60 Hz körüli sáv továbbra is javítható");
+    CHECK(rHi.dipMask[i95] == 1 && !inAnyBand(rHi.correctable, 95.0), "B1.3b a 95 Hz továbbra is kimaszkolva");
+    CHECK(inAnyBand(rHi.correctable, 2500.0), "B1.3b a 2,5 kHz-es sáv magas band_hi mellett javítható");
+    CHECK(!inAnyBand(rHi.correctable, 3000.0), "B1.3b a 3 kHz-es (nem közös) sáv magas band_hi mellett SEM javítható");
+
+    // 4. Leave-one-out éles teszt (1. mutáns ellen): olyan 1 pontos eltérés 250 Hz körül, amelynél a 4 pontos
+    //    koherencia éppen 0,90 fölött marad, de egy jó pont kihagyásával 0,90 alá esik.
+    {
+        const Biquad ap250 = cookbookAllpass(250.0, 0.7, sr);
+        const Biquad ap250Shift = cookbookAllpass(380.0, 0.7, sr);   // ~58–62° eltérés: 4 ponton r ≥ 0,90, 3 ponton < 0,90
+        std::vector<ExcessPointInput> looPts;
+        for (int p = 0; p < 4; ++p) {
+            std::vector<Biquad> chain = { ap60, (p == 3) ? ap250Shift : ap250 };
+            looPts.push_back({ p + 1, chainIr(chain, irLen, peakAt), static_cast<double>(peakAt), 0.0 });
+        }
+        ExcessCommonParams lp;
+        lp.bandLoHz = 120.0;
+        lp.bandHiHz = 500.0;
+        const ExcessCommonResult lr = computeExcessCommon(looPts, sr, lp);
+        const size_t i250 = nearestIdx(lr.freq, 250.0);
+        std::printf("   -> LOO aleset (120..500 Hz, 250 Hz r=%.4f): raw=%zu, loo=%zu, loo_ok=%d\n",
+                    lr.coherence[i250], lr.rawCorrectable.size(), lr.correctable.size(), lr.looOk ? 1 : 0);
+        for (const auto& b : lr.rawCorrectable) std::printf("      raw: [%.1f, %.1f]\n", b.loHz, b.hiHz);
+        for (const auto& b : lr.correctable) std::printf("      loo: [%.1f, %.1f]\n", b.loHz, b.hiHz);
+        CHECK(lr.ok && !lr.rawCorrectable.empty() && !lr.looOk &&
+                  inAnyBand(lr.rawCorrectable, 220.0) && !inAnyBand(lr.correctable, 220.0),
+              "B1.4 leave-one-out kiveszi a csak egy ponton eltérő részt (220 Hz raw-ban igen, loo-ban nem; loo_ok=%d)",
+              lr.looOk ? 1 : 0);
+    }
+
+    // 5. Koherencia-küszöb éles teszt (3. mutáns ellen: 0,7 helyett 0,9 kötelező)
+    {
+        const Biquad apA = cookbookAllpass(220.0, 0.7, sr);
+        const Biquad apB = cookbookAllpass(340.0, 0.7, sr);   // 2–2 pont közt r ≈ 0,80–0,85 (0,7 < r < 0,9)
+        std::vector<ExcessPointInput> cohPts;
+        for (int p = 0; p < 4; ++p) {
+            std::vector<Biquad> chain = { (p < 2) ? apA : apB };
+            cohPts.push_back({ p + 1, chainIr(chain, irLen, peakAt), static_cast<double>(peakAt), 0.0 });
+        }
+        ExcessCommonParams cp;
+        cp.bandLoHz = 120.0;
+        cp.bandHiHz = 500.0;
+        const ExcessCommonResult cr = computeExcessCommon(cohPts, sr, cp);
+        const size_t i250 = nearestIdx(cr.freq, 250.0);
+        std::printf("   -> Koherencia aleset (250 Hz): r=%.4f, gd=%.2f ms, correctable=%zu\n",
+                    cr.coherence[i250], cr.excessGdMs[i250], cr.correctable.size());
+        CHECK(cr.ok && cr.coherence[i250] > 0.72 && cr.coherence[i250] < 0.89 &&
+                  !inAnyBand(cr.correctable, 250.0),
+              "B1.5 r=%.3f (0,7 és 0,9 között) 250 Hz-en nem kerül be a javítható sávba (sávok: %zu)",
+              cr.coherence[i250], cr.correctable.size());
+    }
+
+    // 6. MeasurementSession::getPointIrs: csak korrekció nélküli pontok és filterIds szűrés
+    {
+        FakeWorld w;
+        MeasurementSession s(fakeDeps(w));
+        MeasureConfig cfg;
+        cfg.channel = "left";
+        cfg.durationSec = 0.5;
+        cfg.keepIr = true;
+        std::string err;
+        for (int i = 0; i < 3; ++i) {
+            CHECK(s.startMeasurement(cfg, "mic1", err, i > 0, false), "B1.6 korrekció nélküli pont %d", i + 1);
+            waitFor(w, s, "measurement_result", 15.0);
+            while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        CHECK(s.startMeasurement(cfg, "mic1", err, false, true), "B1.6 ellenőrző pont IR-rel");
+        waitFor(w, s, "measurement_result", 15.0);
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const auto all = s.getPointIrs("left");
+        CHECK(all.size() == 3, "B1.6 getPointIrs csak a 3 korrekció nélküli pontot adja (%zu)", all.size());
+        const auto two = s.getPointIrs("left", { all[0].pointId, all[2].pointId });
+        CHECK(two.size() == 2 && two[0].pointId == all[0].pointId && two[1].pointId == all[2].pointId,
+              "B1.6 getPointIrs filterIds szűrés működik (%zu)", two.size());
+    }
+}
+
 // ---- K2, 2. lépés: telefonos felvevő (AEMR, hub, igazítás, útvonal-próba, munkamenet ál-telefonnal) ----
 namespace k2remote {
 
@@ -5182,6 +5410,12 @@ static void sessionWithFakePhone() {
 } // namespace k2remote
 
 int main(int argc, char** argv) {
+    // "test_room b1": csak a B1 szakasz (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "b1") {
+        testB1ExcessCommon();
+        std::printf("\nSIKER: a B1 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room f0": csak az F0 szakasz (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "f0") {
         testF0VerifyIrAndLeftLength();
@@ -5278,6 +5512,7 @@ int main(int argc, char** argv) {
     testU1VerifyMeasurement();
     testU2Refine();
     testF0VerifyIrAndLeftLength();
+    testB1ExcessCommon();
     k2remote::codecAndHub();
     k2remote::alignOffline();
     k2remote::pathTestOffline();

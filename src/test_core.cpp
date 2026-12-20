@@ -5031,6 +5031,118 @@ static void testBridgeVerifyIrF0() {
 }
 
 /**
+ * B1: a többpontos közös többletfázis-elemzés ("excess_common") a valódi hídon.
+ * Ellenőrzi: cap ("room_phase_common"), 3-nál kevesebb pontnál NOT_ENOUGH_POINTS, 3 pontnál a teljes
+ * analysis_result mezőkészlet, point_ids szűrés, érvénytelen paraméterek és ismeretlen mező régi viselkedése.
+ */
+static void testBridgeExcessCommonB1() {
+    std::printf("[25d] Híd: közös többletfázis-elemzés (B1): cap, excess_common, hibakódok, ismeretlen mező\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    LoopU1 loop;
+    cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
+    cb.playerOpen = [&](const std::string& path, std::string&) { return loop.play(path); };
+    cb.playerStop = [] {};
+
+    WebSocketBridge bridge(28906);
+    const bool started = bridge.start(cb);
+    CHECK(started, "B1: a híd elindul a 28906-os porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(28906, "/", &first);
+    CHECK(s != net::kInvalidSocket, "B1: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    const std::string st = wsWaitFor(s, "\"modules\"", 2000);
+    CHECK(st.find("\"room_phase_common\"") != std::string::npos, "B1.1 state.caps tartalmazza a room_phase_common-t");
+
+    auto lastId = [](const std::string& res, const char* list) {
+        const auto p = res.find(std::string("\"") + list + "\":[");
+        if (p == std::string::npos) return -1;
+        const auto e = res.find(']', p);
+        const auto q = res.rfind("{\"id\":", e);
+        return q == std::string::npos || q < p ? -1 : std::atoi(res.c_str() + q + 6);
+    };
+
+    // 0 pontnál NOT_ENOUGH_POINTS
+    wsSendText(s, R"({"type":"analysis_request","channel":"left","kind":"excess_common","req":"b1_0"})");
+    const std::string e0 = wsWaitFor(s, "\"measurement_error\"", 3000);
+    CHECK(e0.find("\"NOT_ENOUGH_POINTS\"") != std::string::npos && e0.find("\"req\":\"b1_0\"") != std::string::npos,
+          "B1.2 0 pontnál NOT_ENOUGH_POINTS");
+
+    // 2 pontnál még mindig NOT_ENOUGH_POINTS
+    std::vector<int> ids;
+    for (int i = 0; i < 3; ++i) {
+        const std::string append = i > 0 ? "true" : "false";
+        wsSendText(s, "{\"type\":\"start_measurement\",\"channel\":\"left\",\"duration\":0.5,\"level_db\":-20,\"target\":\"flat\",\"keep_ir\":true,\"append\":" + append + "}");
+        const std::string mr = wsWaitFor(s, "\"measurement_result\"", 20000);
+        const int id = lastId(mr, "points");
+        CHECK(id > 0, "B1.3 mérési pont %d létrehozva (id %d)", i + 1, id);
+        ids.push_back(id);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (i == 1) {
+            wsSendText(s, R"({"type":"analysis_request","channel":"left","kind":"excess_common","req":"b1_2"})");
+            const std::string e2 = wsWaitFor(s, "\"measurement_error\"", 3000);
+            CHECK(e2.find("\"NOT_ENOUGH_POINTS\"") != std::string::npos && e2.find("\"req\":\"b1_2\"") != std::string::npos,
+                  "B1.3 2 pontnál NOT_ENOUGH_POINTS");
+        }
+    }
+
+    // 3 pontnál sikeres elemzés (extra ismeretlen mezővel is a régi viselkedés szerint figyelmen kívül hagyva)
+    wsSendText(s, R"({"type":"analysis_request","channel":"left","kind":"excess_common","cycles":6,"band_lo":50,"band_hi":500,"req":"b1_3","unknown_extra":42})");
+    const std::string ar = wsWaitFor(s, "\"analysis_result\"", 20000);
+    json::Value v;
+    const bool parsed = json::parse(ar, v);
+    CHECK(parsed && v.get("kind") && v.get("kind")->stringOr("") == "excess_common" &&
+              v.get("req") && v.get("req")->stringOr("") == "b1_3" &&
+              v.get("freq") && v.get("freq")->type == json::Value::Type::Array &&
+              v.get("excess_deg") && v.get("excess_deg")->type == json::Value::Type::Array &&
+              v.get("excess_gd_ms") && v.get("excess_gd_ms")->type == json::Value::Type::Array &&
+              v.get("spread_deg") && v.get("spread_deg")->type == json::Value::Type::Array &&
+              v.get("coherence") && v.get("coherence")->type == json::Value::Type::Array &&
+              v.get("correctable") && v.get("correctable")->type == json::Value::Type::Array &&
+              v.get("point_ids") && v.get("point_ids")->type == json::Value::Type::Array &&
+              v.get("point_ids")->arr.size() == 3 &&
+              v.get("loo_ok") && v.get("loo_ok")->type == json::Value::Type::Bool,
+          "B1.4 excess_common analysis_result az összes előírt mezővel (ismeretlen mezővel is)");
+    if (parsed && v.get("freq") && v.get("excess_deg") && v.get("excess_gd_ms") && v.get("spread_deg") &&
+        v.get("coherence")) {
+        const size_t n = v.get("freq")->arr.size();
+        CHECK(n > 500 && v.get("excess_deg")->arr.size() == n && v.get("excess_gd_ms")->arr.size() == n &&
+                  v.get("spread_deg")->arr.size() == n && v.get("coherence")->arr.size() == n,
+              "B1.4 a tömbök hossza egyezik (%zu)", n);
+    }
+
+    // point_ids szűrés 2 pontra → NOT_ENOUGH_POINTS
+    wsSendText(s, "{\"type\":\"analysis_request\",\"channel\":\"left\",\"kind\":\"excess_common\",\"point_ids\":[" +
+                      std::to_string(ids[0]) + "," + std::to_string(ids[1]) + "],\"req\":\"b1_f2\"}");
+    CHECK(wsWaitFor(s, "\"NOT_ENOUGH_POINTS\"", 3000).find("\"req\":\"b1_f2\"") != std::string::npos,
+          "B1.5 point_ids szűrés 2 pontra: NOT_ENOUGH_POINTS");
+
+    // Érvénytelen sáv (band_lo >= band_hi) → INVALID_PARAMS
+    wsSendText(s, R"({"type":"analysis_request","channel":"left","kind":"excess_common","band_lo":600,"band_hi":500,"req":"b1_badb"})");
+    CHECK(wsWaitFor(s, "\"INVALID_PARAMS\"", 3000).find("\"req\":\"b1_badb\"") != std::string::npos,
+          "B1.6 band_lo >= band_hi: INVALID_PARAMS");
+
+    // Érvénytelen point_ids → INVALID_PARAMS
+    wsSendText(s, R"({"type":"analysis_request","channel":"left","kind":"excess_common","point_ids":"bad","req":"b1_badp"})");
+    CHECK(wsWaitFor(s, "\"INVALID_PARAMS\"", 3000).find("\"req\":\"b1_badp\"") != std::string::npos,
+          "B1.6 nem tömb point_ids: INVALID_PARAMS");
+
+    // Ismeretlen kind + ismeretlen mező → továbbra is INVALID_KIND
+    wsSendText(s, R"({"type":"analysis_request","channel":"left","kind":"no_such_kind","unknown_extra":1,"req":"b1_unk"})");
+    CHECK(wsWaitFor(s, "\"INVALID_KIND\"", 3000).find("\"req\":\"b1_unk\"") != std::string::npos,
+          "B1.7 ismeretlen kind + ismeretlen mező: INVALID_KIND");
+
+    net::closeSocket(s);
+    bridge.stop();
+}
+
+/**
  * BT-EQ A2: eszközönkénti profil és automatikus váltás. A valódi híd a set_auto_profile_config után a kimenetváltást
  * maga észleli (currentOutputDevice), és a profilt maga tölti be a presets-ből – nyitott felület nélkül is; a beállítás
  * fájlba kerül, és újraindítás után is él.
@@ -5590,6 +5702,12 @@ int main(int argc, char** argv) {
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az U2 hídteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
+    // "test_core b1": csak a B1 hídteszt (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "b1") {
+        testBridgeExcessCommonB1();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a B1 hídteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core f0": csak az F0a hídteszt (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "f0") {
         testBridgeVerifyIrF0();
@@ -5639,6 +5757,7 @@ int main(int argc, char** argv) {
     testBridgeMeasureVerifyU1();
     testBridgeRefineU2();
     testBridgeVerifyIrF0();
+    testBridgeExcessCommonB1();
     testBridgeSetMonoModes();
     testBridgeQualityTier();
     testBridgeLoadAdvisor();

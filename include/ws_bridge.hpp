@@ -3957,6 +3957,7 @@ public:
             // R3a: fázis, csoportkésleltetés, minimál- és többletfázis, FDW (analysis_request), valamint a
             // measurement_ir_save / measurement_ir_get "variant": "min_phase" mezője
             caps += ",\"room_phase\"";
+            caps += ",\"room_phase_common\"";   // B1: többpontos közös többletfázis (analysis_request excess_common)
             if (micCal_) caps += ",\"mic_cal_store\"";   // K2: kalibrációtár a motorban (mic_cal_*)
             if (remoteMic_) caps += ",\"remote_mic\"";   // K2: telefonos mérőmikrofon (remote_mic_*, AEMR)
             hasCap = true;
@@ -4544,6 +4545,8 @@ private:
         double peak = 0.0;
         double sweepSec = 0.0;   // R3a: a pont mérőjelének hossza (a minimálfázis érvényes sávjához)
         std::vector<aqulify::room::FreqPoint> micCal;
+        // B1: többpontos közös többletfázis-elemzés ("excess_common") bemenetei (a híd szála csak kimásolja)
+        std::vector<aqulify::room::ExcessPointInput> multiIrs;
         // R3a: minimálfázisú IR ("ir_save" / "ir_get"; üres: elemzés). A mentést és a küldést a híd szála végzi.
         std::string irOp;
         std::string irName;
@@ -4909,6 +4912,45 @@ private:
             const double cyc = num(msg, "cycles", aqulify::room::kFdwDefaultCycles);
             job.rq.cycles = std::isfinite(cyc) ? std::clamp(cyc, aqulify::room::kFdwMinCycles, aqulify::room::kFdwMaxCycles)
                                                : aqulify::room::kFdwDefaultCycles;
+        } else if (kind == "excess_common") {
+            // B1: közös többletfázis több korrekció nélküli pontból (cycles, band_lo, band_hi, point_ids opcionális)
+            const double cyc = num(msg, "cycles", aqulify::room::kExcessDefaultCycles);
+            job.rq.cycles = std::isfinite(cyc) ? std::clamp(cyc, aqulify::room::kFdwMinCycles, aqulify::room::kFdwMaxCycles)
+                                               : aqulify::room::kExcessDefaultCycles;
+            const double bLo = num(msg, "band_lo", aqulify::room::kExcessDefaultBandLoHz);
+            const double bHi = num(msg, "band_hi", aqulify::room::kExcessDefaultBandHiHz);
+            if (!std::isfinite(bLo) || !std::isfinite(bHi)) { fail("INVALID_PARAMS"); return; }
+            job.rq.excessBandLoHz =
+                std::clamp(bLo, aqulify::room::kExcessMinBandLoHz, aqulify::room::kExcessMaxBandHiHz);
+            job.rq.excessBandHiHz =
+                std::clamp(bHi, aqulify::room::kExcessMinBandLoHz, aqulify::room::kExcessMaxBandHiHz);
+            if (!(job.rq.excessBandHiHz > job.rq.excessBandLoHz)) { fail("INVALID_PARAMS"); return; }
+            std::vector<int> filterIds;
+            if (const json::Value* pids = msg.get("point_ids")) {
+                if (pids->type != json::Value::Type::Array) { fail("INVALID_PARAMS"); return; }
+                for (const auto& e : pids->arr) {
+                    if (e.type != json::Value::Type::Number || !std::isfinite(e.num) || e.num < 1.0 || e.num > 1e9) {
+                        fail("INVALID_PARAMS");
+                        return;
+                    }
+                    const int id = static_cast<int>(e.num);
+                    if (std::find(filterIds.begin(), filterIds.end(), id) == filterIds.end())
+                        filterIds.push_back(id);
+                }
+            }
+            auto items = measure_->getPointIrs(ch, filterIds);
+            if (items.size() < aqulify::room::kExcessMinPoints) { fail("NOT_ENOUGH_POINTS"); return; }
+            job.sock = cur_->sock;
+            job.pointId = pointId;
+            job.channel = ch;
+            job.req = req;
+            job.step = step;
+            job.multiIrs.reserve(items.size());
+            for (auto& it : items) {
+                job.multiIrs.push_back({ it.pointId, std::move(it.ir.ir), it.ir.peak, it.ir.sweepSec });
+            }
+            if (!enqueueAnalysisJob(std::move(job))) fail("BUSY");
+            return;
         } else {   // csd
             auto& c = job.rq.csd;
             c.startMs = std::clamp(num(msg, "start_ms", 0.0), -20.0, 1000.0);
@@ -4959,6 +5001,25 @@ private:
                                                      aqulify::room::sweepValidBand(job.sweepSec));
                 std::lock_guard<std::mutex> lk(asyncPairMtx_);
                 minPhaseIrDone_.push_back(std::move(d));
+                continue;
+            }
+            if (job.rq.kind == "excess_common") {   // B1: többpontos közös többletfázis a munkaszálon
+                aqulify::room::ExcessCommonParams ep;
+                ep.cycles = job.rq.cycles;
+                ep.bandLoHz = job.rq.excessBandLoHz;
+                ep.bandHiHz = job.rq.excessBandHiHz;
+                const aqulify::room::ExcessCommonResult er =
+                    aqulify::room::computeExcessCommon(job.multiIrs, aqulify::room::MeasurementSession::kRate, ep);
+                std::string res = er.ok
+                                      ? aqulify::room::excessCommonResultJson(
+                                            er, job.pointId, job.channel, job.req, aqulify::room::MeasurementSession::kRate)
+                                      : std::string();
+                if (res.empty()) {
+                    const char* code = er.notEnoughPoints ? "NOT_ENOUGH_POINTS" : "ANALYSIS_FAILED";
+                    res = analysisErrorJson(job.step, code, job.pointId, job.channel, job.rq.kind, job.req);
+                }
+                std::lock_guard<std::mutex> lk(asyncPairMtx_);
+                asyncPairResults_.push_back({ job.sock, std::move(res) });
                 continue;
             }
             std::string res = aqulify::room::analysisResultJson(job.rq, job.pointId, job.channel, job.req, job.ir, job.peak,
