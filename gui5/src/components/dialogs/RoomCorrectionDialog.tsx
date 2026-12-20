@@ -278,12 +278,14 @@ export function RoomCorrectionDialog() {
     try {
       const raw = JSON.parse(await file.text()) as MeasurementResultMessage & {
         eq_mode?: RoomEqMode;
+        /** U3d: a mentéskori korrekciós simítás (felület-szintű mező; régebbi fájlban nincs) */
+        correction_smoothing?: unknown;
       };
       if (!Array.isArray(raw.freqs) || !Array.isArray(raw.measured_dbs)) {
         showToast(t("rw.invalidSession"), "error");
         return;
       }
-      loadSavedMeasurement(raw, raw.eq_mode);
+      loadSavedMeasurement(raw, raw.eq_mode, raw.correction_smoothing);
       // F3: a betöltött mérés a Mérés nézet Frekvenciamenet nézetében látszik (a korrekció ott állítható)
       closeModal();
       openMeasureView("response");

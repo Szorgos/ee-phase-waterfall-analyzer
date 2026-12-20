@@ -105,6 +105,74 @@ export function hasRoomVerifyCap(caps: readonly string[]): boolean {
   return caps.includes(ROOM_VERIFY_CAP);
 }
 
+/**
+ * U3: a finomító kör alkalmazási terve: melyik csatornára, közös vagy külön bal / jobb EQ-val, melyik sávlista, és az
+ * elküldendő előerősítés. Az alkalmazás (`applyRoomRefine`) és az inspektor javaslattáblázata (U3d) is ezt használja,
+ * így a táblázat pontosan azt mutatja, ami kattintásra a láncba kerül.
+ */
+export interface RoomRefinePlan {
+  channel: "both" | "left" | "right";
+  split: boolean;
+  bands: RefineBand[];
+  bandsR?: RefineBand[];
+}
+
+/** A lánc mostani sávjai a finomító sáv alakjában (az előerősítés-számításhoz és az összevetéshez). */
+export function eqPayloadToRefineBand(b: EqBandPayload): RefineBand {
+  return { type: b.type, freq: b.freq, gainDb: b.gain, q: b.q, mode: b.mode, slope: b.slope, width: b.width };
+}
+
+/**
+ * A terv, vagy `null`, ha nincs alkalmazható javaslat: fájlból betöltött mérés (a motor lánca már más lehet),
+ * leállás, hiányzó kör, vagy ismeretlen csatorna külön bal / jobb EQ mellett.
+ */
+export function planRoomRefine(
+  r: Pick<RoomCorrectionState, "result" | "loadedFromFile" | "eqMode" | "verifyChannel" | "headroomDb">,
+  dsp: Pick<ReturnType<typeof useDspStore.getState>, "eqSplit" | "bands" | "bandsR">
+): { round: number; plan: RoomRefinePlan; preampDb: number } | null {
+  const res = r.result;
+  if (!res || r.loadedFromFile || res.refine_stop_reason) return null;
+  const round = res.refine_round;
+  if (typeof round !== "number" || !Number.isFinite(round)) return null;
+
+  const avg = Array.isArray(res.refine_bands) ? res.refine_bands : null;
+  const lrL = Array.isArray(res.refine_bands_left) ? res.refine_bands_left : null;
+  const lrR = Array.isArray(res.refine_bands_right) ? res.refine_bands_right : null;
+
+  // A motor a lánc szerint ad listát (`measurement_session.hpp`, evaluateRefine):
+  // - csak L/R: külön bal / jobb EQ „both” ellenőrző pontokkal → csatornánként;
+  // - átlag és L/R: közös EQ „both” pontokkal → a felhasználó EQ-módja dönt (mint az alapkorrekciónál);
+  // - csak átlag: közös EQ, vagy egy csatornás ellenőrző pontok → a mért csatornára (a másik csatorna marad).
+  let plan: RoomRefinePlan | null = null;
+  if (lrL !== null && lrR !== null && (avg === null || r.eqMode === "split")) {
+    plan = { channel: "both", split: true, bands: lrL, bandsR: lrR };
+  } else if (avg !== null) {
+    const vch = r.verifyChannel;
+    if (vch === "left" || vch === "right") plan = { channel: vch, split: false, bands: avg };
+    // Külön bal / jobb EQ-nál a közös alkalmazás a másik csatorna EQ-ját is felülírná: ismeretlen csatornával nem
+    else if (!dsp.eqSplit) plan = { channel: "both", split: false, bands: avg };
+  }
+  if (!plan) return null;
+
+  // D3 (G7): a motoré és a „Tartalék” képlet kisebbike. A változatlan csatorna mostani sávjai is számítanak, mert
+  // az előerősítés közös.
+  let otherBands: RefineBand[] | undefined;
+  if (plan.channel === "left") otherBands = (dsp.eqSplit ? dsp.bandsR : dsp.bands).map(eqPayloadToRefineBand);
+  else if (plan.channel === "right") otherBands = dsp.bands.map(eqPayloadToRefineBand);
+  const preampDb = computeRefinePreampDb(plan.bands, plan.bandsR ?? otherBands, res.refine_preamp_db, r.headroomDb);
+  return { round, plan, preampDb };
+}
+
+/**
+ * U3d: melyik korrekciós simítással készültek a látható görbék. Élő mérésnél a mostani beállítás (a motor ezzel
+ * számol újra); fájlból betöltöttnél a mentéskori, és ha a fájl nem tartalmazza: `null` (a felirat nem állít simítást).
+ */
+export function roomCurveSmoothing(
+  r: Pick<RoomCorrectionState, "loadedFromFile" | "loadedSmoothing" | "smoothing">
+): RoomSmoothing | null {
+  return r.loadedFromFile ? r.loadedSmoothing : r.smoothing;
+}
+
 /** U3: a `startMeasurement({ verify: true })` hibakódja, ha a motor nem ismeri az ellenőrző mérést. */
 export const VERIFY_UNSUPPORTED = "VERIFY_UNSUPPORTED";
 
@@ -174,6 +242,11 @@ export interface RoomCorrectionState {
   trebleDb: number;
   kneeHz: number;
   smoothing: RoomSmoothing;
+  /**
+   * U3d: fájlból betöltött mérésnél a mentéskor érvényes korrekciós simítás (a mentett fájl `correction_smoothing`
+   * mezője; régebbi fájlban nincs: `null`). A görbék e szerint simítottak, nem a mostani `smoothing` szerint.
+   */
+  loadedSmoothing: RoomSmoothing | null;
   headroomDb: number; // -12..-1, alap -4
 
   // 5. lépés: Alkalmazás (F-067)
@@ -409,6 +482,7 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   trebleDb: -3.0,
   kneeHz: 160,
   smoothing: "var",
+  loadedSmoothing: null,
   headroomDb: -4.0,
 
   applied: false,
@@ -643,7 +717,8 @@ export interface ToolsState {
     patch: Partial<Pick<RoomCorrectionState, "bassDb" | "trebleDb" | "kneeHz" | "smoothing" | "headroomDb">>,
     recompute?: boolean
   ) => void;
-  loadSavedMeasurement: (data: MeasurementResultMessage, eqMode?: RoomEqMode) => void;
+  /** `smoothing`: a mentett fájl `correction_smoothing` mezője (ha érvényes), a felirat ebből mondja a simítást. */
+  loadSavedMeasurement: (data: MeasurementResultMessage, eqMode?: RoomEqMode, smoothing?: unknown) => void;
   applyRoomCorrection: (preampDb: number) => void;
   /**
    * U3: a finomító kör javaslatának alkalmazása (`refine_bands*` változatlanul, a mode / slope / width is). Az
@@ -1635,7 +1710,9 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     }
   },
 
-  loadSavedMeasurement: (data, eqMode) => {
+  loadSavedMeasurement: (data, eqMode, smoothing) => {
+    const loadedSmoothing: RoomSmoothing | null =
+      smoothing === "var" || smoothing === 1 || smoothing === 3 || smoothing === 6 || smoothing === 12 ? smoothing : null;
     const hasSplit =
       data.channel === "both" &&
       Array.isArray(data.bands_left) &&
@@ -1655,6 +1732,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         pointCount: data.point_count ?? data.points?.length ?? 1,
         points,
         loadedFromFile: true,
+        loadedSmoothing,
         pointsSyncing: false,
         analysis: {},
         irError: null,
@@ -1746,54 +1824,13 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
   applyRoomRefine: () => {
     const r = get().room;
     const res = r.result;
-    // Fájlból betöltött mérésnél a motor lánca már más lehet; leállásnál nincs javaslat
-    if (!res || r.loadedFromFile || res.refine_stop_reason) return false;
-    const round = res.refine_round;
-    if (typeof round !== "number" || !Number.isFinite(round)) return false;
-    if (r.refineAppliedRound === round) return false;   // ugyanazt a javaslatot kétszer nem
     const dsp = useDspStore.getState();
+    const prepared = planRoomRefine(r, dsp);
+    if (!res || !prepared) return false;
+    const round = prepared.round;
+    if (r.refineAppliedRound === round) return false;   // ugyanazt a javaslatot kétszer nem
     const os = dsp.outstage;
-
-    const avg = Array.isArray(res.refine_bands) ? res.refine_bands : null;
-    const lrL = Array.isArray(res.refine_bands_left) ? res.refine_bands_left : null;
-    const lrR = Array.isArray(res.refine_bands_right) ? res.refine_bands_right : null;
-
-    // A motor a lánc szerint ad listát (`measurement_session.hpp`, evaluateRefine):
-    // - csak L/R: külön bal / jobb EQ „both” ellenőrző pontokkal → csatornánként;
-    // - átlag és L/R: közös EQ „both” pontokkal → a felhasználó EQ-módja dönt (mint az alapkorrekciónál);
-    // - csak átlag: közös EQ, vagy egy csatornás ellenőrző pontok → a mért csatornára (a másik csatorna marad).
-    type Plan = { channel: "both" | "left" | "right"; split: boolean; bands: RefineBand[]; bandsR?: RefineBand[] };
-    let plan: Plan | null = null;
-    if (lrL !== null && lrR !== null && (avg === null || r.eqMode === "split")) {
-      plan = { channel: "both", split: true, bands: lrL, bandsR: lrR };
-    } else if (avg !== null) {
-      const vch = r.verifyChannel;
-      if (vch === "left" || vch === "right") plan = { channel: vch, split: false, bands: avg };
-      // Külön bal / jobb EQ-nál a közös alkalmazás a másik csatorna EQ-ját is felülírná: ismeretlen csatornával nem
-      else if (!dsp.eqSplit) plan = { channel: "both", split: false, bands: avg };
-    }
-    if (!plan) return false;
-
-    // D3 (G7): a motoré és a „Tartalék” képlet kisebbike. A változatlan csatorna mostani sávjai is számítanak, mert
-    // az előerősítés közös.
-    const toRefine = (b: EqBandPayload): RefineBand => ({
-      type: b.type,
-      freq: b.freq,
-      gainDb: b.gain,
-      q: b.q,
-      mode: b.mode,
-      slope: b.slope,
-      width: b.width,
-    });
-    let otherBands: RefineBand[] | undefined;
-    if (plan.channel === "left") otherBands = (dsp.eqSplit ? dsp.bandsR : dsp.bands).map(toRefine);
-    else if (plan.channel === "right") otherBands = dsp.bands.map(toRefine);
-    const preampDb = computeRefinePreampDb(
-      plan.bands,
-      plan.bandsR ?? otherBands,
-      res.refine_preamp_db,
-      r.headroomDb
-    );
+    const { plan, preampDb } = prepared;
 
     // D4: a kör előtti lánc a visszavonáshoz (a limiter bekapcsolása előtt)
     const limiterAutoOn = preampDb < 0 && !dsp.modules.limiter;

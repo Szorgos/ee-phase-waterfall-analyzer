@@ -12,7 +12,7 @@ import {
 } from "@/dsp/roomSmoothing";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
-import { useToolsStore, type RoomSmoothing } from "@/store/toolsStore";
+import { roomCurveSmoothing, useToolsStore, type RoomSmoothing } from "@/store/toolsStore";
 import type { SeriesKind } from "@/theme/chartSeries";
 import type { AnalysisResultMessage } from "@/ws/protocol";
 import { MeasureChart, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
@@ -89,8 +89,10 @@ function smoothingExportNote(mode: DisplaySmoothing, t: T, freqs: readonly numbe
   return n > 0 ? t("meas.smooth.export.none", { n }) : t("meas.smooth.export.noneBare");
 }
 
-/** U3c: a korrekció simítása rövid szöveggel („Változó”, „1/3 okt.”) a felirathoz és az exporthoz. */
-function correctionSmoothingText(s: RoomSmoothing, t: T): string {
+/** U3c: a görbék korrekciós simítása rövid szöveggel („Változó”, „1/3 okt.”) a felirathoz és az exporthoz. */
+function correctionSmoothingText(s: RoomSmoothing | null, t: T): string {
+  // Fájlból betöltött, simítás nélkül mentett mérésnél nem állítjuk, melyik simítással készült (U3d)
+  if (s === null) return t("verify.smoothUnknown");
   return s === "var" ? t("meas.smooth.var") : t("verify.smoothOct", { d: s });
 }
 
@@ -113,7 +115,7 @@ function SmoothingControl({
 }) {
   const m = useMeasureStore();
   const hasVerify = useToolsStore((s) => hasRoomVerifyCurve(s.room.result));
-  const roomSmoothing = useToolsStore((s) => s.room.smoothing);
+  const roomSmoothing = useToolsStore((s) => roomCurveSmoothing(s.room));
   const { view } = model;
   if (view !== "response" && view !== "fdw" && view !== "phase" && view !== "group_delay") return null;
 
@@ -659,7 +661,7 @@ export function MeasureStage() {
   const loadedFromFile = useToolsStore((s) => s.room.loadedFromFile);
   const pointsSyncing = useToolsStore((s) => s.room.pointsSyncing);
   const displaySmoothing = useMeasureStore((s) => s.displaySmoothing);
-  const roomSmoothing = useToolsStore((s) => s.room.smoothing);
+  const roomSmoothing = useToolsStore((s) => roomCurveSmoothing(s.room));
   const hasResponseRaw = hasRoomRawCurves(result, eqMode);
   // H1: ami a Frekvenciamenet rácsán nem simít érdemben (24 pont/oktávon az 1/12), az „Nincs”-ként jelenik meg.
   const responseFreqs = result && Array.isArray(result.freqs) ? result.freqs : null;

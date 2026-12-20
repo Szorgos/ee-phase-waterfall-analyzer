@@ -45,6 +45,8 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
   const setChannel = useMeasureStore((s) => s.setChannel);
   const [renameId, setRenameId] = useState<number | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
+  const [verifyDelete, setVerifyDelete] = useState<{ id: number; no: number } | null>(null);
+  const verifyPts = (room.result?.verify_point_count ?? 0) > 0 ? (room.result?.verify_points ?? []) : [];
 
   const ch = model.channel;
   const hasPhaseCap = model.caps.includes(ROOM_PHASE_CAP);
@@ -214,6 +216,43 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
         </div>
       )}
 
+      {/* U3d: az ellenőrző pontok csoportja (SNR és törlés; IR-művelet itt nincs, P2) */}
+      {verifyPts.length > 0 && (
+        <div className="flex flex-col gap-0.5 pt-1 border-t border-border" data-testid="meas-verify-points">
+          <span className="text-[11px] text-ink-muted px-1.5">
+            {typeof room.result?.verify_round === "number"
+              ? t("verify.pointsGroup", { round: room.result.verify_round })
+              : t("verify.pointsGroupNoRound")}
+          </span>
+          <ul className="m-0 p-0 list-none flex flex-col gap-0.5" aria-label={t("verify.pointsGroupNoRound")}>
+            {verifyPts.map((p, idx) => (
+              <li
+                key={p.id}
+                className="flex items-center gap-1.5 min-w-0 rounded-sm px-1.5 py-1"
+                data-testid={`meas-verify-point-${p.id}`}
+              >
+                <SeriesSwatch colorIndex={0} kind="verified" />
+                <span className="flex-1 min-w-0 text-[12px] text-ink truncate">{t("verify.pointName", { n: idx + 1 })}</span>
+                <span className="font-mono text-[11px] text-ink-muted tabular-nums shrink-0">
+                  SNR {p.snr_db.toFixed(0)} dB
+                </span>
+                <button
+                  type="button"
+                  className="aq-btn h-6 w-7 p-0 shrink-0"
+                  aria-label={t("verify.deletePointNamed", { n: idx + 1 })}
+                  title={t("verify.deletePoint")}
+                  disabled={!model.connected || room.loadedFromFile || room.sweepRunning}
+                  onClick={() => setVerifyDelete({ id: p.id, no: idx + 1 })}
+                  data-testid={`meas-verify-delete-${p.id}`}
+                >
+                  <Trash2 size={13} aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {droppedNo !== null && (
         <p className="m-0 text-[11px] text-ink-muted" role="status">
           {t("room.ir.droppedNotice", { n: droppedNo })}
@@ -240,6 +279,17 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
         danger
         onConfirm={() => {
           if (deleteId !== null) deletePoint(deleteId);
+        }}
+      />
+      <ConfirmDialog
+        open={verifyDelete !== null}
+        onOpenChange={(o) => !o && setVerifyDelete(null)}
+        title={t("verify.deleteTitle", { n: verifyDelete?.no ?? 0 })}
+        description={t("verify.deleteText")}
+        confirmLabel={t("meas.deleteConfirm")}
+        danger
+        onConfirm={() => {
+          if (verifyDelete !== null) deletePoint(verifyDelete.id);
         }}
       />
     </div>

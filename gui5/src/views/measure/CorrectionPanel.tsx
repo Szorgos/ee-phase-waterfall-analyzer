@@ -6,7 +6,14 @@ import { triggerTextDownload } from "@/dsp/presets";
 import { computeRoomAbMidbandDeltaDb, computeRoomPreampDb } from "@/dsp/roomMath";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
-import { hasRoomVerifyCap, useToolsStore, type RoomSmoothing, type RoomTargetModel } from "@/store/toolsStore";
+import {
+  hasRoomVerifyCap,
+  roomCurveSmoothing,
+  roomUndoTarget,
+  useToolsStore,
+  type RoomSmoothing,
+  type RoomTargetModel,
+} from "@/store/toolsStore";
 import type { T } from "@/views/measure/useMeasureModel";
 
 const signed = (v: number) => (v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1));
@@ -31,6 +38,7 @@ export function CorrectionPanel({ t }: { t: T }) {
   // U3b: ellenőrző mérés csak „room_verify” képességű motorral (a régebbi a nyers pontokat cserélné le)
   const verifyCap = useDspStore((s) => hasRoomVerifyCap(s.caps));
   const eqOn = useDspStore((s) => s.modules.eq);
+  const undoTarget = roomUndoTarget(room);
   const [modeHelpOpen, setModeHelpOpen] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
   const [saveProfileOpen, setSaveProfileOpen] = useState(false);
@@ -47,7 +55,15 @@ export function CorrectionPanel({ t }: { t: T }) {
     `${indent}${i + 1}. ${b.freq.toFixed(1)} Hz  ${b.gainDb >= 0 ? "+" : ""}${b.gainDb.toFixed(1)} dB  Q=${b.q.toFixed(2)}`;
 
   const saveSession = () => {
-    const payload = { ...result, cal_file: room.cal?.fileName ?? result.cal_file ?? null, eq_mode: room.eqMode };
+    // U3d: a korrekciós simítás is a fájlba kerül (felület-szintű mező, mint az `eq_mode`; a motorhoz nem megy),
+    // hogy betöltéskor a felirat igazat mondjon a görbék simításáról. Ismeretlennél (régi fájlból) nincs mező.
+    const curSmoothing = roomCurveSmoothing(room);
+    const payload = {
+      ...result,
+      cal_file: room.cal?.fileName ?? result.cal_file ?? null,
+      eq_mode: room.eqMode,
+      ...(curSmoothing !== null ? { correction_smoothing: curSmoothing } : {}),
+    };
     triggerTextDownload("aqulify_room_measurement.json", JSON.stringify(payload, null, 2));
   };
 
@@ -171,12 +187,15 @@ export function CorrectionPanel({ t }: { t: T }) {
           <button
             type="button"
             className="aq-btn h-[30px] text-[12px]"
-            disabled={!room.preApplySnapshot}
+            disabled={undoTarget === null}
             onClick={undoRoomCorrection}
             data-testid="btn-room-undo"
           >
             <RotateCcw size={13} aria-hidden="true" />
-            <span>{t("room.undoBtn")}</span>
+            {/* D4: körönként lép vissza; a felirat mondja, hová */}
+            <span>
+              {undoTarget?.kind === "round" ? t("verify.undoToRound", { round: undoTarget.round }) : t("room.undoBtn")}
+            </span>
           </button>
           <button
             type="button"
