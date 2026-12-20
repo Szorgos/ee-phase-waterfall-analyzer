@@ -456,6 +456,26 @@ static void testConvolver() {
             CHECK(kx.rate == to && std::abs(dc - 0.5) < 0.01, "48 -> %u Hz: a 0,5-ös impulzus DC-erősítése %.4f (elvárt 0,5)", to, dc);
         }
     }
+    // Késői impulzus (0,5 ms-mal az 50 ms-os IR vége előtt): a vég kiürítése miatt nem veszhet el,
+    // a DC-erősítésnek ±2%-on belül meg kell maradnia, és a kimenet hosszabbnak kell lennie ceil(n * arány)-nál.
+    {
+        struct RatePair { uint32_t from, to; };
+        for (const RatePair rp : { RatePair{44100u, 48000u}, RatePair{48000u, 96000u},
+                                   RatePair{48000u, 192000u}, RatePair{44100u, 384000u} }) {
+            const size_t n = static_cast<size_t>(std::llround(0.050 * rp.from));
+            const size_t lateIdx = static_cast<size_t>(std::llround(0.0495 * rp.from));
+            std::vector<float> imp(n, 0.0f);
+            imp[lateIdx] = 1.0f;
+            const ee::ConvKernel kx = ee::prepareConvKernel(imp, imp, rp.from, rp.to, 100, false);
+            double dc = 0.0;
+            for (float v : kx.left) dc += v;
+            const size_t baseLen = static_cast<size_t>(std::ceil(static_cast<double>(n) * static_cast<double>(rp.to) /
+                                                                 static_cast<double>(rp.from)));
+            CHECK(kx.rate == rp.to && kx.left.size() > baseLen && std::abs(dc - 1.0) <= 0.02,
+                  "%u -> %u Hz: késői impulzus (49,5 ms) DC=%.4f (elvárt 1,0 ±2%%), hossz=%zu (> %zu)",
+                  rp.from, rp.to, dc, kx.left.size(), baseLen);
+        }
+    }
 
     const size_t N = 24000;
     std::vector<float> xl(N), xr(N);
@@ -3837,8 +3857,10 @@ static uint64_t fnvFloatPair(const std::vector<float>& a, const std::vector<floa
     return h;
 }
 
-// J4: a 44,1 -> 48 kHz-re újramintavételezett sztereó tesztkernel referenciája (Linux x86_64, master 0e8891a)
-constexpr size_t kJ4RsLen = 279;
+// J4: a 44,1 -> 48 kHz-re újramintavételezett sztereó tesztkernel referenciája (Linux x86_64).
+// A vég kiürítése (inLat = 40 bemeneti minta Q5-ön -> ceil(40 * 48000 / 44100) = 44 kimeneti minta)
+// 279-ről 323-ra növelte a hosszt; a csúcs és az energia 9 értékes jegyig változatlan maradt.
+constexpr size_t kJ4RsLen = 323;
 constexpr double kJ4RsPeakL = 0.402128726, kJ4RsPeakR = 0.399332792;
 constexpr double kJ4RsEnergyL = 0.363622515, kJ4RsEnergyR = 0.286259105;
 

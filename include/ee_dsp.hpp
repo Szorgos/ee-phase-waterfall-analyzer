@@ -259,8 +259,9 @@ struct ConvKernel {
 };
 
 /**
- * Kernel előkészítése: monó -> sztereó vagy 4 csatornás true stereo, újramintavételezés SpeexDSP-vel (QUALITY_DESKTOP),
- * sztereó szélesség (ir_width) és autogain, ahogy az EasyEffects teszi. Nem valós idejű.
+ * Kernel előkészítése: monó -> sztereó vagy 4 csatornás true stereo, újramintavételezés SpeexDSP-vel
+ * (QUALITY_DESKTOP, skip_zeros nélkül, a végén a bemeneti késleltetésnyi nulla kiürítésével), sztereó
+ * szélesség (ir_width) és autogain. Nem valós idejű.
  */
 ConvKernel prepareConvKernel(const std::vector<float>& left, const std::vector<float>& right, uint32_t irRate,
                              uint32_t targetRate, int irWidth, bool autogain,

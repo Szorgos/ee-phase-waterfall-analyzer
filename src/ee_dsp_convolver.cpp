@@ -3,7 +3,8 @@
  * @brief Convolver: zita-convolver (FFTW3) az EasyEffects kernel-előkészítésével és blokkillesztésével.
  *
  * EasyEffects megfelelők:
- *   - ConvolverKernelManager::resampleKernel  -> SpeexDSP, SPEEX_RESAMPLER_QUALITY_DESKTOP, csatornánként egy hívás
+ *   - ConvolverKernelManager::resampleKernel  -> SpeexDSP, SPEEX_RESAMPLER_QUALITY_DESKTOP, csatornánként;
+ *     eltérés az EasyEffects-től: a végén a bemeneti késleltetésnyi nulla kiürítése (a lecsengés vége megmarad)
  *   - ConvolverZita::set_kernel_stereo_width / apply_kernel_autogain / normalizeKernel
  *   - ConvolverZita::init: Convproc::configure(2, 2, méret, blokk, blokk, MAXPART, 0.5), impdata_create(0,0) és (1,1),
  *     start_process(0, SCHED_FIFO), feldolgozás process() hívással (szinkron mód)
@@ -62,7 +63,9 @@ void zitaWorkerEnd(void* ctx, uint32_t level, uint64_t startCpuNs) noexcept {
 }
 
 std::vector<float> resampleChannel(const std::vector<float>& in, uint32_t inRate, uint32_t outRate) {
-    // EasyEffects Resampler: egyetlen speex_resampler_process_float hívás, a kimenet ceil(n * arány) hosszú
+    // EasyEffects Resampler: SPEEX_RESAMPLER_QUALITY_DESKTOP (skip_zeros nélkül, így a 0. mintán lévő
+    // impulzus bal oldali pre-ringingje és DC-erősítése megmarad). Eltérés: a fő hívás után a bemeneti
+    // késleltetésnyi nulla betáplálásával kiürítjük a végét, és a kimenet ennek kimeneti hosszával nő.
     int err = 0;
     SpeexResamplerState* st = speex_resampler_init(1, inRate, outRate, SPEEX_RESAMPLER_QUALITY_DESKTOP, &err);
     if (!st || err != RESAMPLER_ERR_SUCCESS) {
@@ -70,12 +73,28 @@ std::vector<float> resampleChannel(const std::vector<float>& in, uint32_t inRate
         return in;
     }
     const double ratio = static_cast<double>(outRate) / static_cast<double>(inRate);
-    const size_t expected = static_cast<size_t>(std::ceil(in.size() * ratio));
-    std::vector<float> out(expected);
-    spx_uint32_t inLen = static_cast<spx_uint32_t>(in.size());
-    spx_uint32_t outLen = static_cast<spx_uint32_t>(expected);
-    speex_resampler_process_float(st, 0, in.data(), &inLen, out.data(), &outLen);
-    out.resize(outLen);
+    const int inLat = std::max(0, speex_resampler_get_input_latency(st));
+    const size_t baseExpected = static_cast<size_t>(std::ceil(in.size() * ratio));
+    const size_t tailExpected = static_cast<size_t>(std::ceil(static_cast<double>(inLat) * ratio));
+    const size_t expected = baseExpected + tailExpected;
+    std::vector<float> out(expected, 0.0f);
+    size_t inDone = 0;
+    size_t totalOut = 0;
+    if (inDone < in.size() && totalOut < expected) {
+        spx_uint32_t inLen = static_cast<spx_uint32_t>(in.size() - inDone);
+        spx_uint32_t outLen = static_cast<spx_uint32_t>(expected - totalOut);
+        speex_resampler_process_float(st, 0, in.data() + inDone, &inLen, out.data() + totalOut, &outLen);
+        inDone += inLen;
+        totalOut += outLen;
+    }
+    if (inLat > 0 && totalOut < expected) {
+        std::vector<float> zeros(static_cast<size_t>(inLat), 0.0f);
+        spx_uint32_t padIn = static_cast<spx_uint32_t>(zeros.size());
+        spx_uint32_t remOut = static_cast<spx_uint32_t>(expected - totalOut);
+        speex_resampler_process_float(st, 0, zeros.data(), &padIn, out.data() + totalOut, &remOut);
+        totalOut += remOut;
+    }
+    out.resize(totalOut);
     speex_resampler_destroy(st);
     return out;
 }
