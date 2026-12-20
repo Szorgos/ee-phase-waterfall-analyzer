@@ -335,7 +335,7 @@ export function TopRightControls() {
         <label className="flex items-center gap-1" aria-label={t("ui5.targetLabel")}>
           <Radio size={13} className="text-ink-muted shrink-0 e2-classic-long" aria-hidden="true" />
           <select
-            className="aq-select h-[30px] max-w-[144px] text-[12px] e2-target-select"
+            className="aq-select rounded-full h-[30px] max-w-[144px] text-[12px] e2-target-select"
             value={activeTargetId}
             disabled={offline && activeTargetId === "local"}
             aria-disabled={offline && activeTargetId === "local" ? true : undefined}
@@ -397,7 +397,7 @@ export function TopRightControls() {
 
       {/* 2.0: nyelvválasztó (ugyanaz a set_language, mint a Beállításokban; tömör fokozatban a „…” menüben is elérhető) */}
       <select
-        className="aq-select h-[30px] max-w-[112px] text-[12px] e2-lang-select e2-compact-hide"
+        className="aq-select rounded-full h-[30px] max-w-[112px] text-[12px] e2-lang-select e2-compact-hide"
         value={lang}
         onChange={(e) => changeLanguageAndSync(e.target.value as LangCode)}
         aria-label={t("ui5.language")}

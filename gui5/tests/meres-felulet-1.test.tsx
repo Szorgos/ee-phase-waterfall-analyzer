@@ -141,9 +141,9 @@ describe("B1: IR letöltése (WAV) gomb a kijelölt pontnál", () => {
     expect(btn).not.toBeNull();
     expect(btn!.textContent).toBe("IR letöltése (WAV)");
     expect(q(`meas-point-${P1}`)!.contains(btn)).toBe(true);
-    // a ⋯ gomb keretes, és az ikonja nem nyomódik 0 px-re (aq-btn-icon: belső margó nélkül), 16 px-es
+    // a ⋯ gomb keretes, és az ikonja nem nyomódik 0 px-re (p-0: belső margó nélkül), 16 px-es
     const menu = q(`meas-point-menu-${P1}`)!;
-    expect(menu.className).toContain("aq-btn-icon");
+    expect(menu.className).toMatch(/(^|\s)p-0(\s|$)/);
     expect(menu.className).not.toContain("aq-btn-ghost");
     expect(menu.querySelector("svg")?.getAttribute("width")).toBe("16");
     // a másik pontnak nincs IR-je, és nincs is kijelölve

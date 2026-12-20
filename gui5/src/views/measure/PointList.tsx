@@ -145,7 +145,7 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
                     ariaLabel={t("meas.pointMenu", { name })}
                     entries={menuFor(p.id, Boolean(p.has_ir))}
                     testId={`meas-point-menu-${p.id}`}
-                    triggerClassName="aq-btn aq-btn-icon h-6 w-7 shrink-0"
+                    triggerClassName="aq-btn h-6 w-7 p-0 shrink-0"
                     iconSize={16}
                   />
                 </div>

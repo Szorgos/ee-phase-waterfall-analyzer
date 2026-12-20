@@ -139,9 +139,9 @@
   justify-content: flex-start;
 }
 
-/* Keskeny ikongomb (B1, 2026-12-18): ugyanezért a `p-0` sem hat, és a 11 px-es belső margó a 24–28 px széles gombban
- * 0 px-re nyomja az ikont. Ezzel az osztállyal az ikon látszik. */
-.aq-btn.aq-btn-icon {
+/* Ikongomb (2026-12-18): ugyanezért a `p-0` sem hatna, és a 11 px-es belső margó a 20–28 px széles gombban 0 px-re
+ * nyomná az ikont. A `p-0`-t ezért itt, alkalmazásszinten érvényesítjük, minden .aq-btn ikongombra. */
+.aq-btn.p-0 {
   padding: 0;
 }
 
@@ -161,6 +161,39 @@
 .aq-select optgroup {
   background-color: var(--surface-1);
   color: var(--ink);
+}
+
+/* Pirulaválasztó (2026-12-18): az .aq-select rétegen kívüli 10 px-es sarka mellett a `rounded-full` sem hatna (lásd
+ * `.aq-btn.p-0`). A fejléc gép- és nyelvválasztója így a Motor-jelzővel azonos pirula; a kerek oldal miatt a szöveg is
+ * beljebb kezdődik.
+ * Saját rajzolású nyíl (2026-12-20): a natív legördülő rajzolása (WebView2, WebKitGTK) a magasságot és a sarkot a
+ * rendszertémából veheti, ezért itt `appearance: none`, fix 30 px, és a nyíl két színátmenetből rajzolt „V” a téma
+ * `--ink-muted` színével (külső fájl nélkül). Csak a fejléc két választóján van `rounded-full`. */
+.aq-select.rounded-full {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  height: 30px;
+  min-height: 30px;
+  max-height: 30px;
+  line-height: 28px;
+  padding-block: 0;
+  padding-inline: 12px 26px;
+  border-radius: 9999px;
+  /* két 1,5 px-es átlós vonal: a bal „\”, a jobb „/” – együtt lefelé mutató „V” (mint a többi ChevronDown ikon) */
+  background-image:
+    linear-gradient(45deg, transparent calc(50% - 0.75px), var(--ink-muted) calc(50% - 0.75px),
+      var(--ink-muted) calc(50% + 0.75px), transparent calc(50% + 0.75px)),
+    linear-gradient(135deg, transparent calc(50% - 0.75px), var(--ink-muted) calc(50% - 0.75px),
+      var(--ink-muted) calc(50% + 0.75px), transparent calc(50% + 0.75px));
+  background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+/* Jobbról balra író nyelven (héber) a nyíl a bal oldalon, a szöveg vége felől. */
+:root[dir="rtl"] .aq-select.rounded-full {
+  background-position: 12px 50%, 17px 50%;
 }
 
 /* Számmező – jobbra igazított, tabular-nums, monospace (DESIGN.md 7. pont, R8) */
