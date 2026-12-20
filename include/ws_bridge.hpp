@@ -660,6 +660,8 @@ public:
             aqulify::room::SessionDeps d;
             d.bypassChain = [this](aqulify::room::MeasureBypass mode) { setMeasureBypass(mode); };
             d.chainPreampDb = [this]() -> float { return cb_.getParams().preampDb; };
+            // U2: a finomítás a lánc mostani EQ-jából indul (a felhasználó a javaslatot átállíthatta)
+            d.chainEq = [this]() { return aqulify::room::chainEqFromParams(cb_.getParams()); };
             d.playFile = [this](const std::string& path, std::string& err) {
                 return cb_.playerOpenBypass ? cb_.playerOpenBypass(path, err) : cb_.playerOpen(path, err);
             };
@@ -4992,6 +4994,12 @@ private:
                     bd.freq = static_cast<float>(num(item, "freq", 1000.0));
                     bd.gainDb = static_cast<float>(num(item, "gainDb", 0.0));
                     bd.q = static_cast<float>(num(item, "q", 1.0));
+                    // U2: opcionális mode / slope / width (a finomítás refine_bands listája küldi, hogy a nem állított
+                    // kézi sávok változatlanul térjenek vissza). A régi kliens nem küldi: RLC BT, x1, mint eddig.
+                    if (item.get("mode"))
+                        bd.mode = std::clamp(static_cast<int32_t>(num(item, "mode", 0.0)), 0, kEqFilterModeCount - 1);
+                    if (item.get("slope")) bd.slope = std::clamp(static_cast<int32_t>(num(item, "slope", 0.0)), 0, 3);
+                    if (item.get("width")) bd.width = std::clamp(static_cast<float>(num(item, "width", 4.0)), 0.0f, 12.0f);
                     out.push_back(bd);
                 }
             }
