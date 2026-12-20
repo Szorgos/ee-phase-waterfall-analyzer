@@ -3957,6 +3957,9 @@ public:
             // R3a: fázis, csoportkésleltetés, minimál- és többletfázis, FDW (analysis_request), valamint a
             // measurement_ir_save / measurement_ir_get "variant": "min_phase" mezője
             caps += ",\"room_phase\"";
+            // U3: ellenőrző mérés (start_measurement "verify": true, verify_* / refine_* mezők). A régebbi motor a
+            // "verify" mezőt nem ismeri, és nyers mérésként a nyers pontokat cserélné le; a felület ezért csak ennél kér ilyet.
+            caps += ",\"room_verify\"";
             if (micCal_) caps += ",\"mic_cal_store\"";   // K2: kalibrációtár a motorban (mic_cal_*)
             if (remoteMic_) caps += ",\"remote_mic\"";   // K2: telefonos mérőmikrofon (remote_mic_*, AEMR)
             hasCap = true;
