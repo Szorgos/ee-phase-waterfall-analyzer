@@ -147,11 +147,15 @@ describe("Frissítés-keresés", () => {
 
     const url = openUrl.mock.calls[0]![0] as string;
     expect(url).toBe(UPD_PAGE);
+    const header = repoFile("include/external_url_allow.hpp");
+    const block = header.match(/kAllowedExternalUrlPrefixes\s*=\s*\{([\s\S]*?)\};/)![1]!;
+    const allowed = [...block.matchAll(/^[ \t]*"([^"]+)"/gm)].map((m) => m[1]!);
+    expect(allowed.length).toBeGreaterThan(0);
+    expect(allowed.some((prefix) => url.startsWith(prefix))).toBe(true);
     for (const file of ["src/aether_gui_linux.cpp", "windows/gui/aether_gui.cpp", "macos/app/main.mm"]) {
-      const list = repoFile(file).match(/for \([^)]*ok (?::|in) @?\[?\{?([^\]}]*)[\]}]/)![1]!;
-      const allowed = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
-      expect(allowed.length).toBeGreaterThan(0);
-      expect(allowed.some((prefix) => url.startsWith(prefix)), file).toBe(true);
+      const src = repoFile(file);
+      expect(src, file).toContain('#include "external_url_allow.hpp"');
+      expect(src, file).toContain("aqulify::isAllowedExternalUrl(");
     }
   });
 

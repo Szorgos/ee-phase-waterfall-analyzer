@@ -50,6 +50,24 @@
       "uj": "meas.correctionSmoothingLabel",
       "ok": "A J4b simításválasztó mellett a Korrekció panelen pontosabb a felirat („A korrekció simítása:”); a régi kulcs a régi 4.x felületen megmarad.",
       "dontes": "2026-12-17, a tulajdonos (J4b átadó 3. és 4.2. pont, terv-szobameres-2026-12-17.md)"
+    },
+    {
+      "regi": "hpc.srcFilterA",
+      "uj": "hpc.srcAllOwners",
+      "ok": "A hibás névalapú szűrőcsoport (harman) helyett mérőnkénti szűrő jött az útvonal első tagjából; mind a 23 mérő választható. A régi kulcs a fordításokban megmarad.",
+      "dontes": "2026-12-20, a tulajdonos (ATADO-meresi-forrasok-dc-2026-12-20.md, D lépés)"
+    },
+    {
+      "regi": "hpc.srcFilterB",
+      "uj": "hpc.srcAllOwners",
+      "ok": "A hibás névalapú szűrőcsoport (timmy, hbb) helyett mérőnkénti szűrő jött az útvonal első tagjából; mind a 23 mérő választható. A régi kulcs a fordításokban megmarad.",
+      "dontes": "2026-12-20, a tulajdonos (ATADO-meresi-forrasok-dc-2026-12-20.md, D lépés)"
+    },
+    {
+      "regi": "imp.srcAll",
+      "uj": "hpc.srcAllOwners",
+      "ok": "A mérő-szűrő alapopciója „Minden mérő” lett (a mérőfej-szűrőtől elkülönítve). A régi kulcs a fordításokban és a régi 4.x felületen megmarad.",
+      "dontes": "2026-12-20, a tulajdonos (ATADO-meresi-forrasok-dc-2026-12-20.md, D lépés)"
     }
   ]
 }

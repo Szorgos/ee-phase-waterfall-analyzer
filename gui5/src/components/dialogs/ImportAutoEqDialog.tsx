@@ -15,12 +15,21 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { ExternalMeasurementLinks } from "@/components/dialogs/ExternalMeasurementLinks";
 import { HeadphoneFitPanel } from "@/components/dialogs/HeadphoneFitPanel";
+import { FORM_KEY, RIG_LABEL } from "@/components/dialogs/hpLabels";
 import { OpraBrowser } from "@/components/dialogs/OpraBrowser";
 import { TargetCurveEditor, type TargetEditorStart } from "@/components/dialogs/TargetCurveEditor";
-import { rawMeasurementAvailable } from "@/dsp/rigMap";
+import {
+  classifyIndexItem,
+  ownerFromIndexItem,
+  rawMeasurementAvailable,
+  RIG_FILTER_KEYS,
+  type RigFilterKey,
+} from "@/dsp/rigMap";
 import {
   applyImportedConfig,
+  collectAutoEqOwners,
   downloadAutoEqIndexFallback,
   downloadAutoEqProfileText,
   filterAutoEqItems,
@@ -93,7 +102,8 @@ export function ImportAutoEqDialog() {
   const [indexLoading, setIndexLoading] = useState(false);
   const [indexError, setIndexError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [sourceFilter, setSourceFilter] = useState<"all" | "autoeq" | "squig">("all");
+  const [ownerFilter, setOwnerFilter] = useState("all");
+  const [rigFilter, setRigFilter] = useState<RigFilterKey>("all");
   const [downloadingPath, setDownloadingPath] = useState<string | null>(null);
   const [onlineFeedback, setOnlineFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   // A „saját célhoz igazítás” nézet modellje (null: találatlista)
@@ -159,9 +169,10 @@ export function ImportAutoEqDialog() {
     }
   }, [manualText, parserApi]);
 
+  const owners = useMemo(() => collectAutoEqOwners(indexItems), [indexItems]);
   const filtered = useMemo(
-    () => filterAutoEqItems(indexItems, query, sourceFilter),
-    [indexItems, query, sourceFilter]
+    () => filterAutoEqItems(indexItems, query, ownerFilter, rigFilter),
+    [indexItems, query, ownerFilter, rigFilter]
   );
   const shown = useMemo(() => filtered.slice(0, 60), [filtered]);
 
@@ -456,28 +467,53 @@ export function ImportAutoEqDialog() {
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="text"
-                    className="aq-text-input flex-1 min-w-[220px]"
+                    className="aq-text-input basis-full sm:basis-[220px] sm:flex-1"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder={t("imp.searchPh")}
                     aria-label={t("imp.tabOnline")}
                     data-testid="autoeq-search-input"
                   />
-                  {/* Minden találat az AutoEq-adatbázisból való: ez a szűrő a mérő (a `source` mező) szerint válogat. */}
-                  <select
-                    className="aq-select"
-                    value={sourceFilter}
-                    onChange={(e) =>
-                      setSourceFilter(e.target.value as "all" | "autoeq" | "squig")
-                    }
-                    aria-label={t("hpc.srcFilterLabel")}
-                    title={t("hpc.srcFilterLabel")}
-                    data-testid="autoeq-source-filter"
-                  >
-                    <option value="all">{t("imp.srcAll")}</option>
-                    <option value="autoeq">{t("hpc.srcFilterA")}</option>
-                    <option value="squig">{t("hpc.srcFilterB")}</option>
-                  </select>
+                  {/* Minden találat az AutoEq-adatbázisból való: mérő (útvonal első tagja) és mérőfej szerint válogat. */}
+                  <div className="flex items-center gap-2 basis-full sm:basis-auto min-w-0">
+                    <select
+                      className="aq-select flex-1 min-w-0 sm:flex-initial sm:max-w-[200px]"
+                      value={ownerFilter}
+                      onChange={(e) => setOwnerFilter(e.target.value)}
+                      aria-label={t("hpc.srcFilterLabel")}
+                      title={t("hpc.srcFilterLabel")}
+                      data-testid="autoeq-source-filter"
+                    >
+                      <option value="all">{t("hpc.srcAllOwners")}</option>
+                      {owners.map(({ owner, count }) => (
+                        <option key={owner} value={owner}>
+                          {owner} ({count})
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="aq-select flex-1 min-w-0 sm:flex-initial sm:max-w-[180px]"
+                      value={rigFilter}
+                      onChange={(e) => setRigFilter(e.target.value as RigFilterKey)}
+                      aria-label={t("hpc.rigFilterLabel")}
+                      title={t("hpc.rigFilterLabel")}
+                      data-testid="autoeq-rig-filter"
+                    >
+                      {RIG_FILTER_KEYS.map((key) => {
+                        const label =
+                          key === "all"
+                            ? t("hpc.rigAll")
+                            : key === "other"
+                              ? t("hpc.rigOther")
+                              : RIG_LABEL[key];
+                        return (
+                          <option key={key} value={key}>
+                            {label}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
                   <button
                     type="button"
                     className="aq-btn h-[30px] text-[12px]"
@@ -565,24 +601,44 @@ export function ImportAutoEqDialog() {
                       {indexLoading ? t("lib.loading") : t("imp.noResult", { n: indexItems.length }).replace(/<[^>]+>/g, " ")}
                     </div>
                   ) : (
-                    shown.map((hp) => {
+                    shown.map((hp, rowIdx) => {
                       const busy = downloadingPath === hp.path;
                       const canFit = rawMeasurementAvailable(hp);
+                      const owner = ownerFromIndexItem(hp);
+                      const { rig, form } = classifyIndexItem(hp);
+                      const rigLabel = rig === "unknown" ? t("hpc.unknown") : RIG_LABEL[rig];
+                      const formLabel = t(FORM_KEY[form]);
+                      const noRawId = !canFit ? `autoeq-noraw-${rowIdx}` : undefined;
                       return (
                         <div
                           key={`${hp.path}-${hp.source}`}
-                          className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border last:border-b-0 hover:bg-surface-2 text-[12px]"
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 border-b border-border last:border-b-0 hover:bg-surface-2 text-[12px]"
                           data-testid="autoeq-row"
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="font-medium text-ink truncate" title={hp.name}>
-                              {hp.name}
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-medium text-ink truncate" title={hp.name}>
+                                {hp.name}
+                              </span>
+                              {!canFit && (
+                                <span
+                                  className="shrink-0 px-1.5 py-0.5 rounded-sm border border-warn/50 bg-warn/15 text-[10px] font-medium text-ink leading-none"
+                                  data-testid="autoeq-eqonly-badge"
+                                >
+                                  {t("hpc.eqOnlyBadge")}
+                                </span>
+                              )}
                             </div>
-                            <div className="font-mono text-[10px] text-ink-subtle truncate">
-                              {hp.source} · {hp.path}
+                            <div
+                              className="font-mono text-[10px] text-ink-subtle truncate"
+                              title={`${hp.source} · ${hp.path}`}
+                              data-testid="autoeq-row-meta"
+                            >
+                              {owner} · {rigLabel} · {formLabel}
                             </div>
                             {!canFit && (
                               <div
+                                id={noRawId}
                                 className="text-[10px] text-ink-subtle truncate"
                                 title={t("hpc.noRaw")}
                                 data-testid="autoeq-noraw-note"
@@ -592,25 +648,24 @@ export function ImportAutoEqDialog() {
                             )}
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            {canFit && (
-                              <button
-                                type="button"
-                                className="aq-btn h-[26px] text-[11px] w-[185px] justify-center"
-                                disabled={downloadingPath !== null}
-                                onClick={() => {
-                                  setOnlineFeedback(null);
-                                  setFitItem(hp);
-                                }}
-                                title={t("hpc.fitBtnHint")}
-                                data-testid="btn-autoeq-fit"
-                              >
-                                <SlidersHorizontal size={11} aria-hidden="true" />
-                                <span className="truncate">{t("hpc.fitBtn")}</span>
-                              </button>
-                            )}
                             <button
                               type="button"
-                              className="aq-btn h-[26px] text-[11px] w-[185px] justify-center"
+                              className="aq-btn h-[26px] text-[11px] flex-1 sm:flex-initial sm:w-[185px] justify-center"
+                              disabled={!canFit || downloadingPath !== null}
+                              onClick={() => {
+                                setOnlineFeedback(null);
+                                setFitItem(hp);
+                              }}
+                              title={canFit ? t("hpc.fitBtnHint") : t("hpc.noRaw")}
+                              aria-describedby={noRawId}
+                              data-testid="btn-autoeq-fit"
+                            >
+                              <SlidersHorizontal size={11} aria-hidden="true" />
+                              <span className="truncate">{t("hpc.fitBtn")}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="aq-btn h-[26px] text-[11px] flex-1 sm:flex-initial sm:w-[185px] justify-center"
                               disabled={downloadingPath !== null}
                               onClick={() => handleDownloadAutoEq(hp)}
                               data-testid={`btn-autoeq-load`}
@@ -624,6 +679,9 @@ export function ImportAutoEqDialog() {
                     })
                   )}
                 </div>
+
+                {/* További mérések a forrás oldalán (C lépés): csak külső hivatkozások */}
+                <ExternalMeasurementLinks t={t} />
               </>
             ) : (
               <>

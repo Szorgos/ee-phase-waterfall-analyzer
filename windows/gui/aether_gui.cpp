@@ -27,6 +27,7 @@
 #include <string>
 
 #include "aq_i18n.hpp"
+#include "external_url_allow.hpp"
 #include "../common/eqapo_paths.hpp"
 #include "keep_awake.hpp"
 
@@ -184,9 +185,7 @@ std::string allowedExternalUrl(const std::string& req) {
     const size_t b = a == std::string::npos ? std::string::npos : req.find('"', a + 1);
     if (b == std::string::npos) return {};
     const std::string url = req.substr(a + 1, b - a - 1);
-    for (const char* ok : { "https://revolut.me/", "https://github.com/Szorgos/" })
-        if (url.rfind(ok, 0) == 0 && url.find_first_of("'\\ \"<>`$;&|") == std::string::npos) return url;
-    return {};
+    return aqulify::isAllowedExternalUrl(url) ? url : std::string{};
 }
 
 /** Az ablak látható kerete (árnyék nélkül), képernyő-koordinátában. */

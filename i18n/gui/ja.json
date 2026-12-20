@@ -2651,5 +2651,15 @@
   "mcal.mig.running": "Moving: {done}/{n}…",
   "mcal.mig.done": "Moved: {n} calibration(s).",
   "mcal.mig.failed": "{failed} calibration(s) could not be moved and stay in the browser. Moved: {done}.",
-  "mcal.legacyLocal": "{file} (stored in the browser, not moved yet)"
+  "mcal.legacyLocal": "{file} (stored in the browser, not moved yet)",
+  "hpc.srcAllOwners": "All measurers",
+  "hpc.rigFilterLabel": "Filter by measurement rig",
+  "hpc.rigAll": "All rigs",
+  "hpc.eqOnlyBadge": "EQ only",
+  "hpc.extSourcesTitle": "More measurements on the source site",
+  "hpc.extSourcesNote": "Measurement data belongs to the measurer. These links open the source site in your browser.",
+  "hpc.extSrcCrinacle": "Crinacle graphs",
+  "hpc.extSrcRtings": "Rtings headphone reviews",
+  "hpc.extSrcRaa": "Reference Audio Analyzer",
+  "hpc.extSrcSquig": "squig.link"
 }

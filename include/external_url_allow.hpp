@@ -1,0 +1,61 @@
+#pragma once
+/**
+ * @file external_url_allow.hpp
+ * @brief Külső böngészőben megnyitható URL-ek közös engedélyezőlistája (Linux, Windows, macOS).
+ *
+ * Csak szabványos C++-t használ, hogy a macOS Objective-C++ kódja (`macos/app/main.mm`) is
+ * közvetlenül be tudja húzni. Minden előtag `https://`-sel kezdődik és `/`-re végződik,
+ * hogy az aldomain-trükk (pl. `squig.link.evil.com`) ne menjen át.
+ */
+
+#include <array>
+#include <string_view>
+
+namespace aqulify {
+
+/** Engedélyezett külső URL-előtagok egyetlen közös listában. */
+inline constexpr std::array<std::string_view, 8> kAllowedExternalUrlPrefixes = {
+    // Támogatás és projekt
+    "https://revolut.me/",
+    "https://github.com/Szorgos/",
+    // Külső mérési források (C lépés)
+    "https://graph.hangout.audio/",
+    "https://www.rtings.com/",
+    "https://reference-audio-analyzer.pro/",
+    "https://squig.link/",
+    // OPRA-tároló és -licenc
+    "https://github.com/opra-project/",
+    "https://creativecommons.org/licenses/",
+};
+
+/**
+ * Tiltott karakterek (shell-metakarakterek, idézőjelek, szóköz), mivel Linuxon
+ * végső tartalékként shellen át (`xdg-open`) nyílik meg a cím.
+ */
+inline constexpr std::string_view kForbiddenExternalUrlChars = "'\\ \"<>`$;&|";
+
+/**
+ * Igaz, ha a külső hivatkozás biztonságosan megnyitható a rendszer böngészőjében:
+ * - valamelyik engedélyezett `https://.../` előtaggal kezdődik;
+ * - nem tartalmazza a tiltott karakterek egyikét;
+ * - nem tartalmaz 0x20 alatti vezérlőkaraktert vagy 0x7F-et (DEL).
+ */
+inline constexpr bool isAllowedExternalUrl(std::string_view url) noexcept {
+    bool prefixOk = false;
+    for (std::string_view prefix : kAllowedExternalUrlPrefixes) {
+        if (url.size() >= prefix.size() && url.compare(0, prefix.size(), prefix) == 0) {
+            prefixOk = true;
+            break;
+        }
+    }
+    if (!prefixOk) return false;
+
+    for (char ch : url) {
+        const auto byte = static_cast<unsigned char>(ch);
+        if (byte < 0x20 || byte == 0x7F) return false;
+        if (kForbiddenExternalUrlChars.find(ch) != std::string_view::npos) return false;
+    }
+    return true;
+}
+
+}  // namespace aqulify
