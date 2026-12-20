@@ -52,6 +52,7 @@
 #include "version_check.hpp"
 #include "multi_output_config.hpp"
 #include "room/measurement_session.hpp"
+#include "room/mic_cal_store.hpp"
 #include "room/room_analysis.hpp"
 #include "media_url.hpp"
 #include "bt_link.hpp"
@@ -280,6 +281,12 @@ struct BridgeCallbacks {
      * adja (room/measurement_session.hpp).
      */
     std::function<std::unique_ptr<aqulify::room::MicCapture>()> makeMicCapture;
+    /**
+     * K2: a mikrofon-kalibrációtár könyvtára (UTF-8, room/mic_cal_store.hpp; pl. `<config>/aqulify/mic-cal`). Nélküle
+     * (vagy üres útvonalnál, vagy mérés nélkül) nincs "mic_cal_store" képesség, és a mic_cal_* üzenetekre
+     * "unavailable" hibát kap a kliens.
+     */
+    std::function<std::string()> micCalDir;
     /**
      * Hibajelentés állapota (report_sender.hpp, Service::statusJson): vesszővel kezdődő JSON-rész
      * ("error_report":{"configured":…,"has_previous":…}), üres, ha nincs bekötve.
@@ -670,6 +677,10 @@ public:
             d.makeMic = cb_.makeMicCapture;
             d.post = [this](const std::string& s) { postBroadcast(s); };
             measure_ = std::make_unique<aqulify::room::MeasurementSession>(std::move(d));
+            if (cb_.micCalDir) {   // K2: kalibrációtár (a mérés mellett él)
+                const std::string calDir = cb_.micCalDir();
+                if (!calDir.empty()) micCal_ = std::make_unique<aqulify::room::MicCalStore>(calDir);
+            }
         }
         streamerCancel_ = false;
         running_ = true;
@@ -3151,6 +3162,10 @@ private:
                 return;
             }
         }
+        if (type.compare(0, 8, "mic_cal_") == 0) {   // K2: kalibrációtár (room/mic_cal_store.hpp)
+            handleMicCal(type, msg);
+            return;
+        }
                 if (type == "start_measurement") {
             handleStartMeasurement(msg, remote);
             return;
@@ -3910,6 +3925,7 @@ public:
             // R3a: fázis, csoportkésleltetés, minimál- és többletfázis, FDW (analysis_request), valamint a
             // measurement_ir_save / measurement_ir_get "variant": "min_phase" mezője
             caps += ",\"room_phase\"";
+            if (micCal_) caps += ",\"mic_cal_store\"";   // K2: kalibrációtár a motorban (mic_cal_*)
             hasCap = true;
         }
         caps += "]";
@@ -4524,7 +4540,19 @@ private:
     std::mutex measureParamsMu_;
     ParamData measureSavedParams_{};
     bool measureSaved_ = false;
+    std::unique_ptr<aqulify::room::MicCalStore> micCal_;           // K2: kalibrációtár (cb_.micCalDir; nélküle nincs)
     std::unique_ptr<aqulify::room::MeasurementSession> measure_;   // a tagok közül utolsóként: elsőként szűnik meg
+
+    /** K2: mic_cal_* üzenet. Olvasni bárki párosított kliens olvashat; írni csak helyi vagy admin (curIsAdmin). */
+    void handleMicCal(const std::string& type, const json::Value& msg) {
+        if (!micCal_) {
+            sendText("{\"type\":\"mic_cal_error\",\"error\":\"unavailable\"}");
+            return;
+        }
+        const aqulify::room::MicCalReplies r = micCal_->handle(type, msg, curIsAdmin());
+        for (const auto& s : r.toRequester) sendText(s);
+        for (const auto& s : r.toAll) broadcast(s);
+    }
 
     static bool parseCalPointsIntoConfig(const json::Value* arr, aqulify::room::MeasureConfig& cfg, std::string& errMsg) {
         cfg.micCal.clear();
@@ -4631,6 +4659,19 @@ private:
             sendText("{\"type\":\"measurement_error\",\"step_id\":\"calibration\",\"error\":\"INVALID_CAL\",\"message\":\"" +
                      media::jsonEscape(calErr) + "\"}");
             return;
+        }
+        // K2: kalibrációtár: a cal_points az elsőbb; különben cal_id, különben a bemenet kötése (mic_cal_store.hpp)
+        if (!msg.get("cal_points")) {
+            if (micCal_) {
+                if (!micCal_->applyToMeasureConfig(msg, inputDev, mcfg, calErr)) {
+                    sendText("{\"type\":\"measurement_error\",\"step_id\":\"calibration\",\"error\":\"INVALID_CAL\",\"message\":\"" +
+                             media::jsonEscape(calErr) + "\"}");
+                    return;
+                }
+            } else if (msg.get("cal_id") && msg.get("cal_id")->type != json::Value::Type::Null) {
+                sendText("{\"type\":\"measurement_error\",\"step_id\":\"calibration\",\"error\":\"INVALID_CAL\",\"message\":\"A kalibrációtár ezen a gépen nem érhető el.\"}");
+                return;
+            }
         }
         lastMeasureConfig_ = mcfg;
 

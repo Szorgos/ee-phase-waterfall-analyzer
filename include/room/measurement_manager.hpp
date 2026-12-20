@@ -61,6 +61,10 @@ struct MeasureConfig {
     bool customTargetParams = false;// true: a targetBassDb / targetTrebleDb / targetKneeHz közvetlenül érvényes
     AutoEqLimits eqLimits{};        // Korrekciós biztonsági határok
     std::vector<FreqPoint> micCal;  // Opcionális mikrofon kalibrációs görbe
+    // K2: a kalibrációtárból (mic_cal_store.hpp) alkalmazott kalibráció azonosítója, fájlneve és szöge (-1: ismeretlen);
+    // üres calId: nincs tár-kalibráció (a cal_points útján a három mező üres marad)
+    std::string calId, calFile;
+    int calAngle = -1;
     float noiseRms = 0.0f;          // a háttérzaj RMS-e (a lejátszás előtti csendből); 0: nincs zajellenőrzés
     // Az impulzusválasz megtartása (R0). Alapból ki: a régi kliens nem küldi, és a mérés útja bitre a régi marad.
     bool keepIr = false;            // a hosszú, ablakozatlan IR megtartása pontonként

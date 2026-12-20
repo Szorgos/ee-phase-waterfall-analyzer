@@ -1400,6 +1400,11 @@ private:
         // ismeretlen): a felület 0-t kap. A bal–jobb különbség ("both") külön mezőben, tájékoztatásul.
         o << ",\"delay_ms\":0,\"inverted\":false";
         if (vb) appendVerify(o, *vb);   // U1: csak ha van ellenőrző pont; nélküle az eredmény bitre a régi
+        // K2: a kalibrációtárból alkalmazott kalibráció (a cal_points útján nincs; nélküle az eredmény bitre a régi)
+        if (!cfg.calId.empty()) {
+            o << ",\"cal_id\":" << jsonStr(cfg.calId) << ",\"cal_file\":" << jsonStr(cfg.calFile) << ",\"cal_angle\":";
+            if (cfg.calAngle >= 0) o << cfg.calAngle; else o << "null";
+        }
         std::string hu = r.humanSummaryHu, en = r.humanSummaryEn;
         if (lr && lr->valid) {
             const double diff = lr->delayMs;   // pozitív: a jobb hang később érkezik

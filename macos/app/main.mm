@@ -970,6 +970,7 @@ struct Core {
     // Szobamérés: mikrofonfelvétel Core Audióval (room/mic_capture_coreaudio.hpp; az első használatkor a rendszer
     // engedélyt kér – Info.plist: NSMicrophoneUsageDescription)
     cb.makeMicCapture = [] { return aqulify::room::createMicCapture(); };
+    cb.micCalDir = [] { return linux_store::configDir(true) + "/mic-cal"; };   // K2: kalibrációtár
     // Média-hivatkozás (URL) megnyitása a macOS alapértelmezett böngészőjében
     cb.openUrl = [](const std::string& u) -> bool {
         NSString* s = [NSString stringWithUTF8String:u.c_str()];

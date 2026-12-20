@@ -4584,6 +4584,188 @@ static void testBridgeMeasureVerifyU1() {
 }
 
 /**
+ * K2/1: a kalibrációtár a valódi hídon (mic_cal_*, state.caps, start_measurement cal_id). Jogosultság valódi távoli
+ * kliensekkel (nem admin, hamis "admin" mező, admin), szórás, a cal_points elsőbbsége, kötés a bemenet szerint, és
+ * a measurement_result opcionális cal_* mezői a digitális hurkon (nincs hang, nincs hardver).
+ */
+static void testBridgeMicCalK2() {
+    std::printf("[25a] Híd: kalibrációtár (K2/1): mic_cal_*, jogosultság, szórás, cal_id a start_measurement-ben\n");
+    namespace fsx = std::filesystem;
+    const fsx::path calDir = fsx::temp_directory_path() / ("aq-k2cal-core-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fsx::remove_all(calDir);
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    std::string savedRemote;
+    std::atomic<int> plays{ 0 };
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.saveRemote = [&](const std::string& s) { std::lock_guard<std::mutex> lk(mu); savedRemote = s; return true; };
+    cb.loadRemote = [&] { std::lock_guard<std::mutex> lk(mu); return savedRemote; };
+    LoopU1 loop;
+    cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
+    cb.playerOpen = [&](const std::string& path, std::string&) { ++plays; return loop.play(path); };
+    cb.playerStop = [] {};
+    BridgeCallbacks cbNoCal = cb;   // ugyanez tárkönyvtár nélkül
+    cb.micCalDir = [&] { return calDir.string(); };
+
+    auto filesWith = [&](const char* suffix) {
+        size_t n = 0;
+        std::error_code ec;
+        for (const auto& e : fsx::directory_iterator(calDir, ec)) {
+            const std::string f = e.path().filename().string();
+            const std::string sfx = suffix;
+            if (f.size() >= sfx.size() && f.compare(f.size() - sfx.size(), sfx.size(), sfx) == 0) ++n;
+        }
+        return n;
+    };
+    auto esc = [](const std::string& s) { return aqulify::room::miccal_store_detail::esc(s); };
+
+    WebSocketBridge bridge(28966);
+    const bool started = bridge.start(cb);
+    CHECK(started, "K2: a híd elindul a 28966-os porton");
+    if (!started) return;
+    net::socket_t s = wsConnectLive(28966, "/");
+    CHECK(s != net::kInvalidSocket, "K2: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    const std::string st0 = wsWaitFor(s, "\"modules\"", 2000);
+    CHECK(st0.find("\"mic_cal_store\"") != std::string::npos && st0.find("\"room_analysis\"") != std::string::npos,
+          "K2: state.caps: mic_cal_store (van mérés és tár)");
+
+    // helyi kliens: mentés -> mic_cal_saved + a szórt mic_cal_list
+    const std::string calText = "\"Sens Factor =-.5dB, SERNO: 7001234, 90deg\"\n20 -1.5\n100 -0.2\n1000 0\n10000 1.8\n20000 0.5\n";
+    wsSendText(s, "{\"type\":\"mic_cal_put\",\"file_name\":\"umik1_90deg.txt\",\"text\":\"" + esc(calText) + "\"}");
+    const std::vector<std::string> first2 = wsWaitForAll(s, { "\"mic_cal_saved\"", "\"mic_cal_list\"" }, 3000);   // egymás után érkeznek
+    const std::string saved = first2[0];
+    const std::string calId = jsonField(saved, "id");
+    CHECK(calId.size() == 64 && saved.find("\"dup\":false") != std::string::npos && saved.find("\"rev\":1") != std::string::npos, "K2: mic_cal_saved (%s)", saved.c_str());
+    const std::string lst = first2[1];
+    CHECK(lst.find(calId) != std::string::npos && lst.find("\"angle\":90") != std::string::npos && lst.find("\"serial\":\"7001234\"") != std::string::npos,
+          "K2: a szórt mic_cal_list tartalmazza a rekordot (szög 90, SERNO)");
+    CHECK(filesWith(".json") == 2 && filesWith(".txt") == 1 && fsx::exists(calDir / "index.json"), "K2: a tár a lemezen (rekord, szöveg, index)");
+
+    // távoli kliensek: nem admin, hamis admin mező, admin
+    wsSendText(s, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":28969}");
+    const int remPort = remotePortOf(wsWaitFor(s, "\"enabled\":true", 2000), 28969);
+    wsSendText(s, "{\"type\":\"remote_new_code\"}");
+    std::string code;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
+    while (std::chrono::steady_clock::now() < until) {
+        code = jsonField(wsWaitFor(s, "\"code\":\"", 500), "code");
+        if (code.size() == 6) break;
+    }
+    CHECK(code.size() == 6, "K2: párosító kód (%s)", code.c_str());
+    net::socket_t r = code.size() == 6 ? wsConnectLive(remPort, "/?pair=" + code + "&client=aqulify_desktop&name=K2Guest") : net::kInvalidSocket;
+    CHECK(r != net::kInvalidSocket, "K2: távoli kliens csatlakozik");
+    if (r != net::kInvalidSocket) {
+        const std::string devId = jsonField(wsWaitFor(r, "\"type\":\"paired\"", 2000), "id");
+        wsSendText(r, "{\"type\":\"mic_cal_list\"}");
+        const std::string rl = wsWaitFor(r, "\"mic_cal_list\"", 2000);
+        CHECK(rl.find(calId) != std::string::npos, "K2: nem admin távoli kliens olvashat (mic_cal_list)");
+        wsSendText(r, "{\"type\":\"mic_cal_get\",\"id\":\"" + calId + "\"}");
+        CHECK(wsWaitFor(r, "\"type\":\"mic_cal\"", 2000).find("\"points\"") != std::string::npos, "K2: nem admin távoli kliens olvashat (mic_cal_get)");
+
+        const size_t jsonBefore = filesWith(".json");
+        const std::string idxBefore = [&] { std::ifstream f(calDir / "index.json", std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); }();
+        const std::string other = "20 0.3\n1000 0\n20000 0\n";
+        const std::string writes[] = {
+            "{\"type\":\"mic_cal_put\",\"admin\":true,\"file_name\":\"hamis.txt\",\"text\":\"" + esc(other) + "\"}",   // hamis admin mező
+            "{\"type\":\"mic_cal_bind\",\"mic_key\":\"pc:valami\",\"cal_id\":\"" + calId + "\",\"base_rev\":1}",
+            "{\"type\":\"mic_cal_rename\",\"mic_key\":\"pc:valami\",\"name\":\"X\",\"base_rev\":1}",
+            "{\"type\":\"mic_cal_delete\",\"id\":\"" + calId + "\",\"base_rev\":1}",
+        };
+        for (const std::string& w : writes) {
+            wsSendText(r, w);
+            const std::string e = wsWaitFor(r, "\"mic_cal_error\"", 2000);
+            CHECK(e.find("\"unauthorized\"") != std::string::npos, "K2: nem admin távoli kliens írása elutasítva (unauthorized): %.40s", w.c_str() + 9);
+        }
+        std::string idxAfter;
+        { std::ifstream f(calDir / "index.json", std::ios::binary); idxAfter.assign(std::istreambuf_iterator<char>(f), {}); }
+        CHECK(filesWith(".json") == jsonBefore && idxAfter == idxBefore, "K2: az elutasított írások után a tár bájtra változatlan");
+
+        // admin jog után a távoli kliens is ír, a helyi kliens megkapja a szórást
+        wsSendText(s, "{\"type\":\"remote_set_admin\",\"id\":\"" + devId + "\",\"admin\":true}");
+        (void)wsWaitFor(r, "\"admin\":true", 2000);
+        wsSendText(r, "{\"type\":\"mic_cal_put\",\"file_name\":\"admin.txt\",\"text\":\"" + esc(other) + "\"}");
+        const std::string adSaved = wsWaitFor(r, "\"mic_cal_saved\"", 3000);
+        CHECK(adSaved.find("\"dup\":false") != std::string::npos && adSaved.find("\"rev\":2") != std::string::npos, "K2: admin távoli kliens menthet (%s)", adSaved.c_str());
+        const std::string bc = wsWaitFor(s, "\"rev\":2", 2000);
+        CHECK(bc.find("\"mic_cal_list\"") != std::string::npos && bc.find("admin.txt") != std::string::npos, "K2: a helyi kliens megkapja a szórt listát");
+        // ütközés a távoli kliens régi rev-jével: conflict + friss lista
+        wsSendText(r, "{\"type\":\"mic_cal_bind\",\"mic_key\":\"pc:valami\",\"cal_id\":\"" + calId + "\",\"base_rev\":1}");
+        const std::vector<std::string> cf = wsWaitForAll(r, { "\"mic_cal_error\"", "\"mic_cal_list\"" }, 2000);
+        CHECK(cf[0].find("\"conflict\"") != std::string::npos && cf[1].find("\"rev\":2") != std::string::npos && cf[1].find("admin.txt") != std::string::npos,
+              "K2: régi rev-vel conflict és friss lista (rev 2)");
+        net::closeSocket(r);
+    }
+
+    // start_measurement: cal_id -> measurement_result cal_id / cal_file / cal_angle
+    auto runMeasure = [&](const std::string& extra, std::string& ack) {
+        wsSendText(s, "{\"type\":\"start_measurement\",\"channel\":\"left\",\"duration\":0.5,\"level_db\":-20" + extra + "}");
+        ack = wsWaitFor(s, "\"measurement_started\"", 3000);
+        const std::string res = wsWaitFor(s, "\"measurement_result\"", 25000);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));   // a munkaszál befejeződik
+        return res;
+    };
+    std::string ack;
+    const std::string r1 = runMeasure(",\"cal_id\":\"" + calId + "\"", ack);
+    CHECK(!ack.empty() && r1.find("\"cal_id\":\"" + calId + "\"") != std::string::npos && r1.find("\"cal_file\":\"umik1_90deg.txt\"") != std::string::npos &&
+              r1.find("\"cal_angle\":90") != std::string::npos,
+          "K2: start_measurement cal_id -> measurement_result cal_id / cal_file / cal_angle");
+    // régi kliens: cal_points az elsőbb, a cal_id-t figyelmen kívül hagyja, az eredményben nincs cal_*
+    const std::string r2 = runMeasure(",\"cal_id\":\"" + calId + "\",\"cal_points\":[{\"freq\":20,\"db\":0.1},{\"freq\":1000,\"db\":0},{\"freq\":20000,\"db\":0.2}]", ack);
+    CHECK(!ack.empty() && !r2.empty() && r2.find("\"cal_id\"") == std::string::npos && r2.find("\"cal_file\"") == std::string::npos,
+          "K2: cal_points az elsőbb: a cal_id nem érvényesül, az eredményben nincs cal_*");
+    // cal_points nélkül és cal_id nélkül: nincs kötés -> nincs cal_*
+    const std::string r3 = runMeasure("", ack);
+    CHECK(!ack.empty() && !r3.empty() && r3.find("\"cal_id\"") == std::string::npos, "K2: kötés és cal_id nélkül nincs kalibráció (régi viselkedés)");
+    // kötés a bemenet szerint (input_device)
+    wsSendText(s, "{\"type\":\"mic_cal_list\"}");
+    const std::string curList = wsWaitFor(s, "\"mic_cal_list\"", 2000);
+    const std::string curRev = [&] { const size_t p = curList.find("\"rev\":"); return curList.substr(p + 6, curList.find_first_of(",}", p) - p - 6); }();
+    wsSendText(s, "{\"type\":\"mic_cal_bind\",\"mic_key\":\"pc:hurok-bemenet\",\"cal_id\":\"" + calId + "\",\"base_rev\":" + curRev + "}");
+    CHECK(!wsWaitFor(s, "\"mic_cal_list\"", 2000).empty(), "K2: kötés létrehozva");
+    const std::string r4 = runMeasure(",\"input_device\":\"hurok-bemenet\"", ack);
+    CHECK(!ack.empty() && r4.find("\"cal_id\":\"" + calId + "\"") != std::string::npos, "K2: input_device szerinti kötés alkalmazva");
+    const std::string r5 = runMeasure(",\"input_device\":\"hurok-bemenet\",\"cal_id\":null", ack);
+    CHECK(!ack.empty() && !r5.empty() && r5.find("\"cal_id\"") == std::string::npos, "K2: cal_id: null kifejezetten nincs kalibráció (a kötés sem érvényesül)");
+    // ismeretlen cal_id: hiba, nincs lejátszás
+    const int playsBefore = plays.load();
+    wsSendText(s, "{\"type\":\"start_measurement\",\"channel\":\"left\",\"duration\":0.5,\"level_db\":-20,\"cal_id\":\"" + std::string(64, 'e') + "\"}");
+    const std::string ue = wsWaitFor(s, "\"measurement_error\"", 3000);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(ue.find("\"INVALID_CAL\"") != std::string::npos && plays.load() == playsBefore, "K2: ismeretlen cal_id: INVALID_CAL, nincs lejátszás");
+
+    net::closeSocket(s);
+    bridge.stop();
+
+    // tár nélküli híd: nincs képesség, a mic_cal_* "unavailable", a cal_id hiba
+    WebSocketBridge bridge2(28967);
+    const bool started2 = bridge2.start(cbNoCal);
+    CHECK(started2, "K2: tárkönyvtár nélküli híd elindul");
+    if (started2) {
+        net::socket_t s2 = wsConnectLive(28967, "/");
+        const std::string st2 = wsWaitFor(s2, "\"modules\"", 2000);
+        CHECK(!st2.empty() && st2.find("\"mic_cal_store\"") == std::string::npos && st2.find("\"room_analysis\"") != std::string::npos,
+              "K2: tár nélkül nincs mic_cal_store képesség");
+        wsSendText(s2, "{\"type\":\"mic_cal_list\"}");
+        CHECK(wsWaitFor(s2, "\"mic_cal_error\"", 2000).find("\"unavailable\"") != std::string::npos, "K2: tár nélkül mic_cal_list: unavailable");
+        wsSendText(s2, "{\"type\":\"start_measurement\",\"channel\":\"left\",\"duration\":0.5,\"level_db\":-20,\"cal_id\":\"" + std::string(64, 'a') + "\"}");
+        CHECK(wsWaitFor(s2, "\"INVALID_CAL\"", 3000).find("INVALID_CAL") != std::string::npos, "K2: tár nélkül cal_id: INVALID_CAL (nem mér csendben kalibráció nélkül)");
+        // régi kliens tár nélküli motoron is: a cal_points mellé küldött cal_id nem hiba, a mérés lefut
+        wsSendText(s2, "{\"type\":\"start_measurement\",\"channel\":\"left\",\"duration\":0.5,\"level_db\":-20,\"cal_id\":\"" + std::string(64, 'a') +
+                           "\",\"cal_points\":[{\"freq\":20,\"db\":0.1},{\"freq\":1000,\"db\":0},{\"freq\":20000,\"db\":0.2}]}");
+        const std::string rn = wsWaitFor(s2, "\"measurement_result\"", 20000);
+        CHECK(!rn.empty() && rn.find("\"cal_id\"") == std::string::npos, "K2: tár nélkül a cal_points mellé küldött cal_id nem hiba, a mérés lefut");
+        net::closeSocket(s2);
+        bridge2.stop();
+    }
+    fsx::remove_all(calDir);
+}
+
+/**
  * U2: a finomító kör a valódi hídon. A híd a lánc mostani EQ-ját adja a mérésvezénylőnek (chainEqFromParams): a
  * felhasználó −5 dB-es 63 Hz-es sávja (a hurok lejátssza) a finomításban kisebb vágást kap, a kézi, más módú polc
  * változatlanul tér vissza a refine_bands listában; az apply_measurement opcionális mode / slope / width mezője ezt
@@ -4963,6 +5145,12 @@ static void testTerminateOwnProcesses() {
 #endif
 
 int main(int argc, char** argv) {
+    // "test_core k2cal": csak a K2/1 kalibrációtár hídtesztje (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "k2cal") {
+        testBridgeMicCalK2();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a K2/1 hídteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core u1": csak az U1 hídteszt (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "u1") {
         testBridgeMeasureVerifyU1();
@@ -5012,6 +5200,7 @@ int main(int argc, char** argv) {
     testBridgeEndlessAudio();
     testDefaultDeviceFollow();
     testBridgeApplyMeasurementSplit();
+    testBridgeMicCalK2();
     testBridgeMeasureVerifyU1();
     testBridgeRefineU2();
     testBridgeSetMonoModes();

@@ -8,6 +8,8 @@
 #include "room/measurement_session.hpp"
 #include "room/room_analysis.hpp"
 #include "room/mic_start_handshake.hpp"
+#include "room/mic_cal_parse.hpp"
+#include "room/mic_cal_store.hpp"
 #include "room/wasapi_errors.hpp"
 #include "ir_data.hpp"
 #include <algorithm>
@@ -216,6 +218,552 @@ static void testMicCalibration() {
     std::printf("   -> Motoroldali kalibráció-levonás ellenőrizve (20 Hz: %.2f dB, 16.25 kHz: %+.2f dB)\n",
                 measured[0].magDb, measured[4].magDb);
 }
+
+// ====================================================================================================================
+// K2, 1. lépés: C++ kalibrációolvasó (room/mic_cal_parse.hpp) és kalibrációtár (room/mic_cal_store.hpp)
+// ====================================================================================================================
+namespace k2cal {
+
+namespace tj = ee_analyzer::json;
+namespace fsx = std::filesystem;
+
+static std::string dataPath(const std::string& rel) {
+#ifdef AQ_TEST_DATA_DIR
+    return std::string(AQ_TEST_DATA_DIR) + "/" + rel;
+#else
+    return "tests/data/" + rel;
+#endif
+}
+
+static std::string slurp(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    CHECK(f.is_open(), "megnyitható: %s", path.c_str());
+    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+
+static tj::Value J(const std::string& s) {
+    tj::Value v;
+    tj::Parser p(s);
+    CHECK(p.parse(v), "érvényes JSON: %.200s", s.c_str());
+    return v;
+}
+
+static std::string esc(const std::string& s) { return miccal_store_detail::esc(s); }
+
+static std::string field(const std::string& js, const char* key) {
+    const tj::Value v = J(js);
+    const tj::Value* f = v.get(key);
+    return f ? f->stringOr("") : std::string();
+}
+static double numf(const std::string& js, const char* key, double def = -1.0) {
+    const tj::Value v = J(js);
+    const tj::Value* f = v.get(key);
+    return f ? f->numberOr(def) : def;
+}
+
+/** A válasz első üzenete mic_cal_error: a hibakód; különben üres. */
+static std::string errOf(const MicCalReplies& r) {
+    if (r.toRequester.empty()) return "";
+    return field(r.toRequester[0], "type") == "mic_cal_error" ? field(r.toRequester[0], "error") : std::string();
+}
+
+static std::string putText(const std::string& name, const std::string& text, const std::string& extra = "") {
+    return "{\"type\":\"mic_cal_put\",\"file_name\":\"" + esc(name) + "\",\"text\":\"" + esc(text) + "\"" + extra + "}";
+}
+
+/** Egyedi 3 pontos kalibráció: a 20 Hz-es érték n·0,1 dB (n = 0..99). */
+static std::string calN(int n, const char* header = "") {
+    char b[160];
+    std::snprintf(b, sizeof(b), "%s20 %.1f\n1000 0\n20000 -1.2\n", header, n * 0.1);
+    return b;
+}
+
+static size_t countFiles(const fsx::path& dir, const std::string& suffix) {
+    size_t n = 0;
+    std::error_code ec;
+    for (const auto& e : fsx::directory_iterator(dir, ec))
+        if (e.path().filename().string().size() >= suffix.size() &&
+            e.path().filename().string().compare(e.path().filename().string().size() - suffix.size(), suffix.size(), suffix) == 0)
+            ++n;
+    return n;
+}
+
+static fsx::path tempDir(const char* tag) {
+    static int seq = 0;
+    const auto t = std::chrono::steady_clock::now().time_since_epoch().count();
+    fsx::path p = fsx::temp_directory_path() / ("aq-micprobe-" + std::string(tag) + "-" + std::to_string(t) + "-" + std::to_string(++seq));
+    fsx::remove_all(p);
+    return p;
+}
+
+static void parseVectors() {
+    std::printf("[K2.1a] C++ kalibrációolvasó: a tests/test_import.js kalibrációs eseteivel azonos tesztvektorok\n");
+    auto near = [](double a, double b, double tol) { return std::fabs(a - b) <= tol; };
+
+    // 15. 10-mikrofon-kalibracio.txt
+    const MicCalParsed c10 = parseMicCalibration(slurp(dataPath("import/10-mikrofon-kalibracio.txt")));
+    CHECK(c10.ok && c10.points.size() == 30, "10 Kalibráció: 30 pont (kapott: %zu)", c10.points.size());
+    CHECK(c10.hasSensitivity && near(c10.sensitivity, -38.2, 0.01), "10 Kalibráció: Sens Factor -38,2");
+    CHECK(near(c10.points[0].db, 0.8, 0.01) && near(c10.points[1].db, 0.8, 0.01), "10 Kalibráció: 20 és 25,2 Hz +0,8 dB");
+    CHECK(near(c10.points.back().db, -1.2, 0.01), "10 Kalibráció: utolsó pont -1,2 dB");
+    CHECK(near(c10.maxAbsDb, 1.2, 0.01), "10 Kalibráció: max abs korrekció 1,2 dB");
+
+    // 19. hibás és speciális formák
+    const MicCalParsed e0 = parseMicCalibration("   \n# komment\n* csillag\n");
+    CHECK(!e0.ok && e0.points.empty() && e0.error == "empty", "üres kalibrációs fájl elutasítva (empty; kapott: %s)", e0.error.c_str());
+    const MicCalParsed e1 = parseMicCalibration("20 0.5\n1000 0.0\n");
+    CHECK(!e1.ok && e1.error == "tooFewPoints", "2 pont: tooFewPoints (kapott: %s)", e1.error.c_str());
+    const MicCalParsed e2 = parseMicCalibration("20 0.0\n2000 0.5\n500 -0.2\n");
+    CHECK(e2.ok && e2.points.size() == 3 && e2.wasSorted && near(e2.points[1].freq, 500.0, 0.01) && near(e2.points[2].freq, 2000.0, 0.01),
+          "nem növekvő frekvencia rendezve elfogadva");
+    const MicCalParsed e3 = parseMicCalibration("Ez egy sima szöveges dokumentum\nami nem tartalmaz méréseket.\nSemmi szám.\n");
+    CHECK(!e3.ok && e3.points.empty() && e3.error == "unparsable", "szöveges fájl elutasítva (unparsable; kapott: %s)", e3.error.c_str());
+    const MicCalParsed e4 = parseMicCalibration("20 0.0\n1000 35.0\n10000 0.0\n");
+    CHECK(!e4.ok && e4.error == "outOfGainRange" && e4.errorDetail == "L2: 35 dB", "|dB| > 30: outOfGainRange (%s | %s)", e4.error.c_str(), e4.errorDetail.c_str());
+    const MicCalParsed e5 = parseMicCalibration("5 0.0\n1000 0.0\n10000 0.0\n");
+    CHECK(!e5.ok && e5.error == "outOfFreqRange" && e5.errorDetail == "L1: 5 Hz", "f < 10 Hz: outOfFreqRange (%s | %s)", e5.error.c_str(), e5.errorDetail.c_str());
+    const MicCalParsed e6 = parseMicCalibration("* UMIK-1 90deg\n20.0;+0.80;15.2\n1000,0.00,0.0\n20000\t-1.20\t-10.5\n");
+    CHECK(e6.ok && e6.points.size() == 3 && near(e6.points[2].phase, -10.5, 0.01) && e6.calAngle == 90, "pontosvessző/vessző/tab + fázis + 90° a fejlécből");
+    const MicCalParsed e7 = parseMicCalibration("20;0,8\n1000;0\n20000;-1,2\n");
+    CHECK(e7.ok && near(e7.points[0].db, 0.8, 0.001) && near(e7.points[2].db, -1.2, 0.001), "pontosvessző + tizedesvessző");
+    const MicCalParsed e8 = parseMicCalibration("20\t0,8\t5,5\n1000\t0\t0\n20000\t-1,2\t-3\n");
+    CHECK(e8.ok && near(e8.points[0].db, 0.8, 0.001) && near(e8.points[0].phase, 5.5, 0.001), "tab + tizedesvessző: +0,8 dB, fázis 5,5");
+
+    // 20. mikrofon-kal/ mintafájlok
+    const std::string dir = "import/mikrofon-kal/";
+    auto load = [&](const char* name) { return parseMicCalibration(slurp(dataPath(dir + name)), name); };
+    const MicCalParsed k01 = load("01-sens-nincs-nulla-90deg.txt");
+    CHECK(k01.ok && near(k01.sensitivity, -0.7423, 0.0005) && k01.calAngle == 90, "k01 Sens Factor =-.7423dB és 90°");
+    const MicCalParsed k02 = load("02-bom-utf8.cal");
+    CHECK(k02.ok && near(k02.sensitivity, -0.7423, 0.0005) && k02.points.size() == 3, "k02 UTF-8 BOM");
+    const MicCalParsed k03 = load("03-pontosvesszo-tizedesvesszo.csv");
+    CHECK(k03.ok && near(k03.points[0].db, 0.8, 0.001), "k03 pontosvessző + tizedesvessző");
+    const MicCalParsed k04 = load("04-tabulator-3oszlop.frd");
+    CHECK(k04.ok && k04.points.size() == 4 && near(k04.points[0].phase, 12.5, 0.01), "k04 tabulátor, 3 oszlop");
+    const MicCalParsed k05 = load("05-rendezetlen-dupla.txt");
+    CHECK(k05.ok && k05.points.size() == 4 && near(k05.points[1].freq, 500.0, 0.01) && near(k05.points[2].freq, 1000.0, 0.01) &&
+              near(k05.points[2].db, 0.0, 0.01) && k05.mergedDuplicates == 1,
+          "k05 rendezve és összevonva (1000 Hz átlag)");
+    const MicCalParsed k06 = load("06-keves-pont.txt");
+    CHECK(!k06.ok && k06.error == "tooFewPoints", "k06 tooFewPoints");
+    const MicCalParsed k07 = load("07-fejlec-szamokkal-0deg.txt");
+    CHECK(k07.ok && near(k07.sensitivity, -0.7423, 0.0005) && k07.calAngle == 0 && k07.points.size() == 4, "k07 számos fejléc, 0°");
+    const MicCalParsed k08 = load("08-mikrofon-90deg.cal");
+    CHECK(k08.ok && k08.calAngle == 90, "k08 fájlnévből 90°");
+    const MicCalParsed k09 = load("09-mikrofon-0deg.cal");
+    CHECK(k09.ok && k09.calAngle == 0, "k09 fájlnévből 0°");
+
+    // Szög és SERNO (a JS-hez képest új: SERNO)
+    CHECK(detectMicCalAngle("UMIK-1 90deg") == 90 && detectMicCalAngle("mic 0°") == 0 && detectMicCalAngle("mic 90 °x") == -1 &&
+              detectMicCalAngle("100deg") == -1 && detectMicCalAngle("a 90°") == 90 && detectMicCalAngle("0deg90deg") == 90 &&
+              detectMicCalAngle("") == -1 && detectMicCalAngle("umik_0DEG.txt") == 0 && detectMicCalAngle("90degree") == -1,
+          "detectMicCalAngle: 90 elsőbbséget élvez; 100deg és 90degree nem szög");
+    const MicCalParsed s1 = parseMicCalibration("\"Sens Factor =-.7423dB, SERNO: 7012345\"\n20 0\n1000 0\n20000 0\n");
+    CHECK(s1.ok && s1.serial == "7012345" && s1.hasSensitivity, "SERNO a fejlécből (kapott: '%s')", s1.serial.c_str());
+    const MicCalParsed s2 = parseMicCalibration("20 0\n1000 0\n20000 0\n");
+    CHECK(s2.ok && s2.serial.empty() && !s2.hasSensitivity && s2.calAngle == -1, "fejléc nélkül nincs SERNO, érzékenység és szög");
+    // Végtelen érték és túl hosszú fejléc-előtag
+    CHECK(parseMicCalibration("20 1e999\n1000 0\n20000 0\n").error == "unparsable", "nem véges érték: unparsable");
+    std::string manyHeaders;
+    for (int i = 0; i < 13; ++i) manyHeaders += "fejlec sor\n";
+    CHECK(parseMicCalibration(manyHeaders + "20 0\n1000 0\n20000 0\n").error == "unparsable", "12-nél több fejlécsor: unparsable");
+    CHECK(normalizeProductName("miniDSP UMIK-1 (USB)") == "minidsp-umik-1-usb" && normalizeProductName("  UMIK-1  ") == "umik-1" &&
+              normalizeProductName("Mikrofon ű") == "mikrofon" && normalizeProductName("---") == "",
+          "normalizeProductName");
+}
+
+static void storeBasics() {
+    std::printf("[K2.1b] Kalibrációtár: put, dup, névütközés, kötés, átnevezés, törlés, jogosultság, ütközés, újratöltés\n");
+    const fsx::path dir = tempDir("a");
+    const std::string text1 = slurp(dataPath("import/mikrofon-kal/01-sens-nincs-nulla-90deg.txt"));
+    std::string id1;
+    {
+        MicCalStore st(dir.string());
+        CHECK(st.rev() == 0 && st.recordCount() == 0, "új tár üres, rev 0");
+        CHECK(field(st.handle("mic_cal_list", J("{}"), false).toRequester[0], "type") == "mic_cal_list", "list: bárki olvashat (nem író kliens is)");
+
+        // jogosulatlan kliens: semmi nem íródik
+        MicCalReplies r = st.handle("mic_cal_put", J(putText("01.txt", text1)), false);
+        CHECK(errOf(r) == "unauthorized" && r.toAll.empty() && st.rev() == 0 && st.recordCount() == 0 && countFiles(dir, ".json") == 0,
+              "put író jog nélkül: unauthorized, nincs fájl, rev nem változik");
+
+        // első mentés
+        r = st.handle("mic_cal_put", J(putText("01.txt", text1)), true);
+        CHECK(errOf(r).empty() && r.toRequester.size() == 1 && r.toAll.size() == 1, "put: saved a kérőnek, list mindenkinek");
+        const std::string saved = r.toRequester[0];
+        id1 = field(saved, "id");
+        CHECK(field(saved, "type") == "mic_cal_saved" && id1.size() == 64 && numf(saved, "rev") == 1.0 && J(saved).get("dup")->b == false,
+              "saved: id 64 hex, rev 1, dup nem (%s)", saved.c_str());
+        CHECK(field(r.toAll[0], "type") == "mic_cal_list" && numf(r.toAll[0], "rev") == 1.0, "a szórt lista rev 1");
+        CHECK(fsx::exists(dir / (id1 + ".json")) && fsx::exists(dir / (id1 + ".txt")) && fsx::exists(dir / "index.json") &&
+                  countFiles(dir, ".tmp") == 0,
+              "rekord, eredeti szöveg és index a lemezen, ideiglenes fájl nélkül");
+        CHECK(slurp((dir / (id1 + ".txt")).string()) == text1, "az eredeti szöveg bájtra megmarad");
+        {
+            const tj::Value l = J(r.toAll[0]);
+            const tj::Value& it = l.get("items")->arr[0];
+            CHECK(it.get("file_name")->str == "01.txt" && it.get("angle")->num == 90.0 && it.get("points_n")->num == 5.0 &&
+                      std::fabs(it.get("sensitivity_db")->num - (-0.7423)) < 1e-9 && it.get("serial")->str == "7001234" &&
+                      it.get("min_hz")->num == 20.0 && it.get("max_hz")->num == 20000.0 && it.get("added")->num > 1.6e9,
+                  "lista-elem: fájlnév, szög 90 (a fejlécből), 5 pont, érzékenység, SERNO, tartomány");
+        }
+
+        // azonos tartalom másik névvel és más úton (pontokként): dup, nem változik semmi
+        r = st.handle("mic_cal_put", J(putText("masik-nev.cal", text1)), true);
+        CHECK(errOf(r).empty() && field(r.toRequester[0], "id") == id1 && J(r.toRequester[0]).get("dup")->b && r.toAll.empty() &&
+                  st.rev() == 1 && st.recordCount() == 1,
+              "azonos szöveg: dup, rev és tár változatlan");
+        const MicCalParsed pp = parseMicCalibration(text1, "01.txt");
+        std::string pts = "[";
+        for (size_t i = 0; i < pp.points.size(); ++i) {
+            char b[160];
+            std::snprintf(b, sizeof(b), "%s{\"freq\":%.17g,\"db\":%.17g,\"phase\":%.17g}", i ? "," : "", pp.points[i].freq, pp.points[i].db, pp.points[i].phase);
+            pts += b;
+        }
+        pts += "]";
+        r = st.handle("mic_cal_put", J("{\"type\":\"mic_cal_put\",\"file_name\":\"x.json\",\"source\":\"migrated\",\"points\":" + pts + "}"), true);
+        CHECK(errOf(r).empty() && field(r.toRequester[0], "id") == id1 && J(r.toRequester[0]).get("dup")->b,
+              "ugyanaz pontokként (migrált): ugyanaz az azonosító, dup");
+
+        // azonos név, más tartalom: " (2)", " (3)"; soha nem ír felül
+        r = st.handle("mic_cal_put", J(putText("01.txt", calN(5))), true);
+        CHECK(errOf(r).empty() && field(r.toRequester[0], "file_name") == "01.txt (2)" && st.recordCount() == 2, "azonos név, más tartalom: \"01.txt (2)\"");
+        r = st.handle("mic_cal_put", J(putText("01.txt", calN(6))), true);
+        CHECK(field(r.toRequester[0], "file_name") == "01.txt (3)" && st.recordCount() == 3, "harmadik: \"01.txt (3)\"");
+        CHECK(slurp((dir / (id1 + ".txt")).string()) == text1 && st.rev() == 3, "az eredeti rekord érintetlen, rev 3");
+        const std::string id2 = field(st.handle("mic_cal_put", J(putText("01.txt", calN(5))), true).toRequester[0], "id");
+
+        // get
+        r = st.handle("mic_cal_get", J("{\"id\":\"" + id1 + "\"}"), false);
+        CHECK(field(r.toRequester[0], "type") == "mic_cal" && J(r.toRequester[0]).get("points")->arr.size() == 5 &&
+                  std::fabs(J(r.toRequester[0]).get("points")->arr[0].get("db")->num - (-1.5)) < 1e-6,
+              "get: 5 pont, az első -1,5 dB (nem író kliens is olvashat)");
+        CHECK(errOf(st.handle("mic_cal_get", J("{\"id\":\"" + std::string(64, 'a') + "\"}"), true)) == "unknown", "get: ismeretlen azonosító");
+        CHECK(errOf(st.handle("mic_cal_get", J("{\"id\":\"../../etc/passwd\"}"), true)) == "invalid", "get: érvénytelen azonosító (nem hex)");
+        CHECK(errOf(st.handle("mic_cal_get", J("{}"), true)) == "invalid", "get: hiányzó azonosító");
+
+        // kötés + optimista rev
+        const uint64_t rev = st.rev();
+        r = st.handle("mic_cal_bind", J("{\"mic_key\":\"pc:alsa_input.usb-umik\",\"cal_id\":\"" + id1 + "\",\"base_rev\":" + std::to_string(rev) + "}"), false);
+        CHECK(errOf(r) == "unauthorized" && st.rev() == rev, "bind író jog nélkül: unauthorized");
+        r = st.handle("mic_cal_bind", J("{\"mic_key\":\"pc:alsa_input.usb-umik\",\"cal_id\":\"" + id1 + "\",\"base_rev\":" + std::to_string(rev - 1) + "}"), true);
+        CHECK(errOf(r) == "conflict" && r.toRequester.size() == 2 && field(r.toRequester[1], "type") == "mic_cal_list" && st.rev() == rev &&
+                  numf(r.toRequester[1], "rev") == static_cast<double>(rev),
+              "bind régi rev-vel: conflict + friss lista, a kötés nem jön létre");
+        r = st.handle("mic_cal_bind", J("{\"mic_key\":\"pc:alsa_input.usb-umik\",\"cal_id\":\"" + id1 + "\"}"), true);
+        CHECK(errOf(r) == "invalid" && st.rev() == rev, "bind base_rev nélkül: invalid (nincs néma felülírás)");
+        r = st.handle("mic_cal_bind", J("{\"mic_key\":\"pc:alsa_input.usb-umik\",\"cal_id\":\"" + id1 + "\",\"base_rev\":" + std::to_string(rev) + "}"), true);
+        CHECK(errOf(r).empty() && r.toAll.size() == 1 && st.rev() == rev + 1, "bind: rev + 1, szórás");
+        {
+            const tj::Value l = J(r.toAll[0]);
+            CHECK(l.get("bindings")->arr.size() == 1 && l.get("bindings")->arr[0].get("cal_id")->str == id1 &&
+                      !l.get("bindings")->arr[0].get("inherited")->b,
+                  "a lista a kötést mutatja (inherited: false)");
+        }
+        r = st.handle("mic_cal_bind", J("{\"mic_key\":\"pc:alsa_input.usb-umik\",\"cal_id\":\"" + id1 + "\",\"base_rev\":" + std::to_string(rev + 1) + "}"), true);
+        CHECK(errOf(r).empty() && r.toAll.empty() && r.toRequester.size() == 1 && st.rev() == rev + 1, "ugyanaz a kötés újra: nincs változás, rev marad");
+        CHECK(errOf(st.handle("mic_cal_bind", J("{\"mic_key\":\"pc:x\",\"cal_id\":\"" + std::string(64, 'b') + "\",\"base_rev\":" + std::to_string(rev + 1) + "}"), true)) == "unknown",
+              "bind ismeretlen kalibrációra: unknown");
+        CHECK(errOf(st.handle("mic_cal_bind", J("{\"mic_key\":\"../x\",\"cal_id\":null,\"base_rev\":" + std::to_string(rev + 1) + "}"), true)) == "invalid",
+              "bind érvénytelen mic_key-vel: invalid");
+
+        // put + kötés egyben, ütközéssel (semmi nem íródik)
+        const size_t filesBefore = countFiles(dir, ".json");
+        r = st.handle("mic_cal_put", J(putText("uj.txt", calN(9), ",\"bind_mic_key\":\"pc:b\",\"base_rev\":1")), true);
+        CHECK(errOf(r) == "conflict" && countFiles(dir, ".json") == filesBefore && st.recordCount() == 3, "put + bind régi rev-vel: conflict, nem íródik új rekord");
+        r = st.handle("mic_cal_put", J(putText("uj.txt", calN(9), ",\"bind_mic_key\":\"pc:b\"")), true);
+        CHECK(errOf(r) == "invalid", "put bind_mic_key base_rev nélkül: invalid");
+        r = st.handle("mic_cal_put", J(putText("uj.txt", calN(9), ",\"bind_mic_key\":\"pc:b\",\"base_rev\":" + std::to_string(st.rev()))), true);
+        CHECK(errOf(r).empty() && st.recordCount() == 4, "put + bind helyes rev-vel: rekord és kötés egy lépésben");
+        CHECK(J(st.handle("mic_cal_list", J("{}"), false).toRequester[0]).get("bindings")->arr.size() == 2, "két kötés");
+
+        // átnevezés
+        const uint64_t r2 = st.rev();
+        auto ren = [&](const std::string& body, bool w = true) { return st.handle("mic_cal_rename", J(body), w); };
+        const std::string rv = ",\"base_rev\":" + std::to_string(r2) + "}";
+        CHECK(errOf(ren("{\"mic_key\":\"pc:b\",\"name\":\"Bal mikrofon\"" + rv, false)) == "unauthorized", "rename író jog nélkül: unauthorized");
+        CHECK(errOf(ren("{\"mic_key\":\"pc:b\",\"name\":\"" + std::string(61, 'x') + "\"" + rv)) == "invalid", "rename: 61 karakter: invalid");
+        CHECK(errOf(ren("{\"mic_key\":\"pc:b\",\"name\":\"" + std::string(60, 'x') + "\"" + rv)).empty() && st.rev() == r2 + 1, "rename: 60 karakter még jó");
+        CHECK(errOf(ren("{\"mic_key\":\"pc:b\",\"name\":\"a\\u0001b\",\"base_rev\":" + std::to_string(r2 + 1) + "}")) == "invalid", "rename: vezérlőkarakter: invalid");
+        CHECK(errOf(ren("{\"mic_key\":\"pc:b\",\"name\":\"   \"" + std::string(",\"base_rev\":") + std::to_string(r2 + 1) + "}")) == "invalid", "rename: csak szóköz: invalid");
+        std::string u8name;
+        for (int i = 0; i < 60; ++i) u8name += "ű";
+        CHECK(errOf(ren("{\"mic_key\":\"pc:b\",\"name\":\"" + u8name + "\",\"base_rev\":" + std::to_string(r2 + 1) + "}")).empty(), "rename: 60 ékezetes karakter (120 bájt) jó: a karakterek számítanak");
+        CHECK(errOf(ren("{\"mic_key\":\"pc:b\",\"name\":null,\"base_rev\":" + std::to_string(r2 + 2) + "}")).empty() &&
+                  J(st.handle("mic_cal_list", J("{}"), false).toRequester[0]).get("names")->arr.empty(),
+              "rename null: a név törlődik");
+        CHECK(errOf(ren("{\"mic_key\":\"pc:b\",\"name\":\"Jobb\",\"base_rev\":1}")) == "conflict", "rename régi rev-vel: conflict");
+
+        // törlés
+        const uint64_t r3 = st.rev();
+        CHECK(errOf(st.handle("mic_cal_delete", J("{\"id\":\"" + id1 + "\",\"base_rev\":" + std::to_string(r3) + "}"), false)) == "unauthorized" &&
+                  fsx::exists(dir / (id1 + ".json")),
+              "delete író jog nélkül: unauthorized, a fájl megmarad");
+        CHECK(errOf(st.handle("mic_cal_delete", J("{\"id\":\"" + id1 + "\",\"base_rev\":1}"), true)) == "conflict" && fsx::exists(dir / (id1 + ".json")),
+              "delete régi rev-vel: conflict, a fájl megmarad");
+        CHECK(errOf(st.handle("mic_cal_delete", J("{\"id\":\"" + std::string(64, 'c') + "\",\"base_rev\":" + std::to_string(r3) + "}"), true)) == "unknown", "delete ismeretlen: unknown");
+        r = st.handle("mic_cal_delete", J("{\"id\":\"" + id2 + "\",\"base_rev\":" + std::to_string(r3) + "}"), true);
+        CHECK(errOf(r).empty() && !fsx::exists(dir / (id2 + ".json")) && !fsx::exists(dir / (id2 + ".txt")) && st.recordCount() == 3 && st.rev() == r3 + 1,
+              "delete: a rekordfájlok törlődnek, rev + 1");
+        r = st.handle("mic_cal_delete", J("{\"id\":\"" + id1 + "\",\"base_rev\":" + std::to_string(st.rev()) + "}"), true);
+        CHECK(errOf(r).empty() && J(r.toAll[0]).get("bindings")->arr.size() == 1, "a törölt rekord kötése is megszűnik (a másik megmarad)");
+        CHECK(errOf(st.handle("mic_cal_get", J("{\"id\":\"" + id1 + "\"}"), true)) == "unknown", "törölt rekord: get unknown");
+        CHECK(errOf(st.handle("mic_cal_put", J(putText("01.txt", text1)), true)).empty(), "a törölt rekord újra elmenthető");
+        // ismeretlen típus
+        CHECK(errOf(st.handle("mic_cal_zzz", J("{}"), true)) == "invalid", "ismeretlen mic_cal_* típus: invalid");
+    }
+
+    // újratöltés: ugyanaz az állapot
+    {
+        MicCalStore a(dir.string());
+        const uint64_t rev = a.rev();
+        const size_t n = a.recordCount();
+        const std::string list = a.handle("mic_cal_list", J("{}"), false).toRequester[0];
+        MicCalStore b(dir.string());
+        CHECK(b.rev() == rev && b.recordCount() == n && b.handle("mic_cal_list", J("{}"), false).toRequester[0] == list && n == 3,
+              "újratöltés: ugyanaz a rev, a rekordok és a lista (rev %llu, %zu rekord)", static_cast<unsigned long long>(rev), n);
+        MicCalResolved res;
+        CHECK(b.load(id1, res) == MicCalStore::Lookup::Found && res.points.size() == 5, "újratöltés után a rekord pontjai olvashatók");
+    }
+    fsx::remove_all(dir);
+}
+
+static void storeLimitsAndBadInputs() {
+    std::printf("[K2.1c] Kalibrációtár: túl nagy, túl sok, rossz név, hibás szöveg, vezérlőkarakter\n");
+    const fsx::path dir = tempDir("b");
+    MicCalStore st(dir.string());
+
+    // túl nagy szöveg (256 KB + 1 bájt), még ha egyébként érvényes lenne
+    std::string big = calN(1);
+    big.append(kMicCalMaxTextBytes + 1 - big.size(), '\n');
+    CHECK(big.size() == kMicCalMaxTextBytes + 1, "a próbaszöveg 256 KB + 1 bájt");
+    CHECK(errOf(st.handle("mic_cal_put", J(putText("big.txt", big)), true)) == "too_large" && st.recordCount() == 0 && countFiles(dir, ".json") == 0,
+          "256 KB fölötti szöveg: too_large, nincs fájl");
+    // pontosan 256 KB még elfogadott
+    std::string edge = calN(2);
+    edge.append(kMicCalMaxTextBytes - edge.size(), '\n');
+    CHECK(edge.size() == kMicCalMaxTextBytes && errOf(st.handle("mic_cal_put", J(putText("edge.txt", edge)), true)).empty(), "pontosan 256 KB még elfogadott");
+    // túl sok pont: pontokként (4097) és szövegként (4097 sor)
+    std::string manyPts = "[";
+    for (size_t i = 0; i < kMicCalMaxPoints + 1; ++i) manyPts += std::string(i ? "," : "") + "{\"freq\":" + std::to_string(10 + i * 5) + ",\"db\":0}";
+    manyPts += "]";
+    CHECK(errOf(st.handle("mic_cal_put", J("{\"type\":\"mic_cal_put\",\"file_name\":\"p.json\",\"points\":" + manyPts + "}"), true)) == "too_large",
+          "4097 pont (points): too_large");
+    std::string manyLines;
+    for (size_t i = 0; i < kMicCalMaxPoints + 1; ++i) manyLines += std::to_string(10 + i * 5) + " 0\n";
+    CHECK(errOf(st.handle("mic_cal_put", J(putText("l.txt", manyLines)), true)) == "too_large", "4097 pont (szöveg): too_large");
+    std::string okLines;
+    for (size_t i = 0; i < kMicCalMaxPoints; ++i) okLines += std::to_string(10 + i * 5) + " 0\n";
+    CHECK(errOf(st.handle("mic_cal_put", J(putText("l.txt", okLines)), true)).empty(), "pontosan 4096 pont még elfogadott");
+
+    // hibás szöveg és hibás pontok
+    const char* bad[] = { "Ez nem kalibráció\nSemmi szám.\n", "20 0\n1000 0\n", "5 0\n1000 0\n10000 0\n", "20 0\n1000 99\n10000 0\n", "" };
+    for (const char* t : bad) {
+        const MicCalReplies r = st.handle("mic_cal_put", J(putText("bad.txt", t)), true);
+        CHECK(errOf(r) == "invalid" && !field(r.toRequester[0], "detail").empty(), "hibás szöveg elutasítva (invalid + ok): '%.20s'", t);
+    }
+    CHECK(errOf(st.handle("mic_cal_put", J("{\"type\":\"mic_cal_put\",\"file_name\":\"p.json\",\"points\":[{\"freq\":20,\"db\":0},{\"freq\":1000,\"db\":0}]}"), true)) == "invalid",
+          "két pont: invalid");
+    CHECK(errOf(st.handle("mic_cal_put", J("{\"type\":\"mic_cal_put\",\"file_name\":\"p.json\",\"points\":[1,2,3]}"), true)) == "invalid", "pontok nem objektumok: invalid");
+    CHECK(errOf(st.handle("mic_cal_put", J("{\"type\":\"mic_cal_put\",\"file_name\":\"p.json\"}"), true)) == "invalid", "sem text, sem points: invalid");
+    CHECK(errOf(st.handle("mic_cal_put", J("{\"type\":\"mic_cal_put\",\"file_name\":\"p.json\",\"text\":\"" + esc(calN(3)) + "\",\"points\":[]}"), true)) == "invalid",
+          "text és points együtt: invalid");
+    CHECK(errOf(st.handle("mic_cal_put", J(putText("a.txt", calN(3), ",\"angle\":45")), true)) == "invalid", "angle 45: invalid");
+    {
+        const MicCalReplies r = st.handle("mic_cal_put", J(putText("angle.txt", calN(11), ",\"angle\":0")), true);
+        CHECK(errOf(r).empty() && numf(st.handle("mic_cal_list", J("{}"), false).toRequester[0], "rev") > 0, "angle 0 elfogadott");
+        const tj::Value l = J(st.handle("mic_cal_list", J("{}"), false).toRequester[0]);
+        CHECK(l.get("items")->arr.back().get("angle")->num == 0.0, "a megadott szög felülírja a nem létezőt");
+    }
+
+    // rossz fájlnevek: "..", elválasztó, vezérlőkarakter, üres, túl hosszú, érvénytelen UTF-8
+    const size_t recs = st.recordCount();
+    const std::string badNames[] = { "..", "../x.txt", "a..b.txt", "a/b.txt", "a\\b.txt", "/etc/passwd", "C:\\x.txt", std::string("a\0b.txt", 7),
+                                     "a\nb.txt", "a\tb.txt", "a\x7f" "b", "", std::string(201, 'x'), "\xff\xfe.txt" };
+    for (const std::string& n : badNames) {
+        // a JSON-ba a vezérlőkaraktert escape-eltetjük; az érvénytelen UTF-8-at a mini_json bájtra hagyja
+        const MicCalReplies r = st.handle("mic_cal_put", J(putText(n, calN(40))), true);
+        CHECK(errOf(r) == "invalid" && field(r.toRequester[0], "detail") == "file_name", "rossz fájlnév elutasítva: '%.12s' (%zu bájt)", n.c_str(), n.size());
+    }
+    CHECK(st.recordCount() == recs && countFiles(dir, ".json") == recs + 1, "rossz fájlnévnél nem jön létre rekord (a lemezen csak a rekordok és az index)");
+    // jó, ékezetes név megy
+    CHECK(errOf(st.handle("mic_cal_put", J(putText("Mérőmikrofon árnyék.txt", calN(41))), true)).empty(), "ékezetes fájlnév elfogadott");
+    // ".." a mic_key-ben sem
+    CHECK(errOf(st.handle("mic_cal_rename", J("{\"mic_key\":\"pc:../../x\\u0000\",\"name\":\"n\",\"base_rev\":" + std::to_string(st.rev()) + "}"), true)) == "invalid",
+          "mic_key vezérlőkarakterrel: invalid");
+    CHECK(errOf(st.handle("mic_cal_rename", J("{\"mic_key\":\"valami\",\"name\":\"n\",\"base_rev\":" + std::to_string(st.rev()) + "}"), true)) == "invalid",
+          "mic_key ismeretlen előtaggal: invalid");
+
+    // túl sok rekord: 64-ig megy, a 65. nem
+    for (int n = 100; n < 290 && st.recordCount() < kMicCalMaxRecords; ++n)   // egyedi tartalmak: 20 Hz-en n·0,1 dB
+        CHECK(errOf(st.handle("mic_cal_put", J(putText("r" + std::to_string(n) + ".txt", calN(n))), true)).empty(), "feltöltés (%d)", n);
+    const uint64_t revFull = st.rev();
+    const size_t filesFull = countFiles(dir, ".json");
+    CHECK(st.recordCount() == kMicCalMaxRecords, "a tár megtelt: %zu rekord", st.recordCount());
+    const MicCalReplies over = st.handle("mic_cal_put", J(putText("tul.txt", calN(299))), true);
+    CHECK(errOf(over) == "too_many" && st.rev() == revFull && st.recordCount() == kMicCalMaxRecords && countFiles(dir, ".json") == filesFull,
+          "a 65. rekord: too_many, semmi nem íródik");
+    // a már meglévő tartalom dup-ja a teli tárban is megy
+    CHECK(errOf(st.handle("mic_cal_put", J(putText("edge2.txt", edge)), true)).empty() && st.rev() == revFull, "teli tárban a dup még megy");
+    fsx::remove_all(dir);
+}
+
+static void storeAtomicAndCorruption() {
+    std::printf("[K2.1d] Kalibrációtár: atomi írás (megszakadt átnevezés), sérült index\n");
+    const fsx::path dir = tempDir("c");
+    MicCalStore st(dir.string());
+    CHECK(errOf(st.handle("mic_cal_put", J(putText("a.txt", calN(1))), true)).empty(), "első rekord");
+    const std::string idxBefore = slurp((dir / "index.json").string());
+    const uint64_t revBefore = st.rev();
+    const size_t jsonBefore = countFiles(dir, ".json");
+    const size_t txtBefore = countFiles(dir, ".txt");
+
+    // az index átnevezése megszakad: io hiba, a régi index bájtra marad, nincs árva rekord és ideiglenes fájl, a memória visszaáll
+    st.renameFault = [](const fsx::path& t) { return t.filename() == "index.json"; };
+    MicCalReplies r = st.handle("mic_cal_put", J(putText("b.txt", calN(2))), true);
+    CHECK(errOf(r) == "io" && r.toAll.empty(), "megszakadt index-átnevezés: io hiba, nincs szórás");
+    CHECK(slurp((dir / "index.json").string()) == idxBefore, "a régi index.json bájtra változatlan");
+    CHECK(st.rev() == revBefore && st.recordCount() == 1 && countFiles(dir, ".json") == jsonBefore && countFiles(dir, ".txt") == txtBefore &&
+              countFiles(dir, ".tmp") == 0,
+          "memóriában visszaállt az állapot; nincs árva rekordfájl és ideiglenes fájl");
+    r = st.handle("mic_cal_bind", J("{\"mic_key\":\"pc:z\",\"cal_id\":null,\"base_rev\":" + std::to_string(revBefore) + "}"), true);
+    CHECK(errOf(r).empty() && st.rev() == revBefore, "kötés null-ra nem létező kötésnél: nincs változás, nincs írás (a hiba nem érinti)");
+    r = st.handle("mic_cal_bind", J("{\"mic_key\":\"pc:z\",\"cal_id\":\"" + J(st.handle("mic_cal_list", J("{}"), false).toRequester[0]).get("items")->arr[0].get("id")->str +
+                                    "\",\"base_rev\":" + std::to_string(revBefore) + "}"), true);
+    CHECK(errOf(r) == "io" && st.rev() == revBefore && slurp((dir / "index.json").string()) == idxBefore && countFiles(dir, ".tmp") == 0,
+          "bind megszakadt írással: io hiba, rev és index változatlan");
+    r = st.handle("mic_cal_delete", J("{\"id\":\"" + J(st.handle("mic_cal_list", J("{}"), false).toRequester[0]).get("items")->arr[0].get("id")->str +
+                                      "\",\"base_rev\":" + std::to_string(revBefore) + "}"), true);
+    CHECK(errOf(r) == "io" && st.recordCount() == 1 && countFiles(dir, ".json") == jsonBefore, "delete megszakadt indexírással: io hiba, a rekordfájl megmarad");
+
+    // a rekordfájl írása hibázik: io, semmi nem marad
+    st.renameFault = [](const fsx::path& t) { return t.filename() != "index.json"; };
+    r = st.handle("mic_cal_put", J(putText("c.txt", calN(3))), true);
+    CHECK(errOf(r) == "io" && st.recordCount() == 1 && countFiles(dir, ".json") == jsonBefore && countFiles(dir, ".tmp") == 0 &&
+              slurp((dir / "index.json").string()) == idxBefore,
+          "megszakadt rekordírás: io hiba, nincs maradék");
+    // a hiba elmúltával ugyanaz a mentés sikerül, az állapot következetes
+    st.renameFault = nullptr;
+    r = st.handle("mic_cal_put", J(putText("b.txt", calN(2))), true);
+    CHECK(errOf(r).empty() && st.rev() == revBefore + 1 && st.recordCount() == 2, "a hiba után ugyanaz a put sikerül");
+
+    // ideiglenes maradék és sérült index: a tár nem esik szét, és az adat nem vész el némán
+    const size_t recs = st.recordCount();
+    {
+        std::ofstream(dir / "index.json.tmp", std::ios::binary) << "{ fél";
+        MicCalStore again(dir.string());
+        CHECK(again.recordCount() == recs, "az árva index.json.tmp nem zavar");
+    }
+    {
+        std::ofstream(dir / "index.json", std::ios::binary | std::ios::trunc) << "{ ez nem json";
+        MicCalStore broken(dir.string());
+        CHECK(broken.recordCount() == 0 && broken.rev() == 0 && fsx::exists(dir / "index.json.bad") && !fsx::exists(dir / "index.json") &&
+                  countFiles(dir, ".json") == recs,
+              "sérült index: üres tár, a sérült fájl index.json.bad néven megmarad, a rekordfájlok nem törlődnek");
+        CHECK(errOf(broken.handle("mic_cal_put", J(putText("d.txt", calN(4))), true)).empty() && broken.recordCount() == 1, "a tár a sérülés után is használható");
+    }
+    fsx::remove_all(dir);
+}
+
+static void storeResolveAndMeasureConfig() {
+    std::printf("[K2.1e] Kalibrációtár: feloldás (saját kötés, terméknév-örökség) és a start_measurement kalibrációja (cal_points elsőbb)\n");
+    const fsx::path dir = tempDir("d");
+    MicCalStore st(dir.string());
+    const std::string text90 = slurp(dataPath("import/mikrofon-kal/08-mikrofon-90deg.cal"));
+    const std::string idA = field(st.handle("mic_cal_put", J(putText("umik1_90deg.cal", text90)), true).toRequester[0], "id");
+    const std::string idB = field(st.handle("mic_cal_put", J(putText("masik_0deg.txt", calN(7))), true).toRequester[0], "id");
+    CHECK(idA.size() == 64 && idB.size() == 64 && idA != idB, "két rekord");
+    auto bind = [&](const std::string& key, const std::string& id) {
+        const MicCalReplies r = st.handle("mic_cal_bind", J("{\"mic_key\":\"" + key + "\",\"cal_id\":\"" + id + "\",\"base_rev\":" + std::to_string(st.rev()) + "}"), true);
+        CHECK(errOf(r).empty(), "bind %s", key.c_str());
+    };
+    bind("product:umik-1", idA);
+
+    MicCalResolved res;
+    CHECK(st.resolve("pc:ismeretlen", "", res) == MicCalStore::Lookup::None, "kötés nélküli mikrofon: None");
+    CHECK(st.resolve("phone:dev1:usb:umik-1", "", res) == MicCalStore::Lookup::Found && res.id == idA && res.inherited && res.angle == 90 &&
+              res.fileName == "umik1_90deg.cal" && res.points.size() == 3,
+          "telefonos USB-mikrofon a terméknévből örökli (inherited), a szög 90");
+    CHECK(st.resolve("pc:alsa_input.usb-umik", "product:umik-1", res) == MicCalStore::Lookup::Found && res.inherited && res.id == idA,
+          "PC-bemenet a megadott product_key-ből örököl");
+    CHECK(st.resolve("phone:dev1:usb:mas-mikrofon", "", res) == MicCalStore::Lookup::None, "más terméknév: nincs örökség");
+    bind("phone:dev1:usb:umik-1", idB);
+    CHECK(st.resolve("phone:dev1:usb:umik-1", "", res) == MicCalStore::Lookup::Found && res.id == idB && !res.inherited,
+          "a saját kötés megelőzi a terméknévit");
+
+    // a lista a kért kulcsokra az örökölt kötést is megadja (inherited: true)
+    {
+        const MicCalReplies r = st.handle("mic_cal_list",
+            J("{\"mic_keys\":[{\"mic_key\":\"phone:dev2:usb:umik-1\"},{\"mic_key\":\"pc:x\",\"product_key\":\"product:umik-1\"},{\"mic_key\":\"pc:y\"},{\"mic_key\":\"phone:dev1:usb:umik-1\"}]}"), false);
+        const tj::Value l = J(r.toRequester[0]);
+        int inh = 0, own = 0;
+        for (const auto& b : l.get("bindings")->arr) (b.get("inherited")->b ? inh : own)++;
+        CHECK(inh == 2 && own == 2, "a lista: 2 örökölt (dev2, pc:x), 2 saját (product:umik-1, dev1); kapott %d / %d", inh, own);
+        const MicCalReplies none = st.handle("mic_cal_list", J("{}"), false);
+        CHECK(J(none.toRequester[0]).get("bindings")->arr.size() == 2, "mic_keys nélkül csak a saját kötések");
+    }
+    {   // üres kötéstáblánál az örökölt elem előtt nincs felesleges vessző (érvényes JSON)
+        const fsx::path d2 = tempDir("e");
+        MicCalStore s2(d2.string());
+        const MicCalReplies r = s2.handle("mic_cal_list", J("{\"mic_keys\":[{\"mic_key\":\"pc:q\"}]}"), false);
+        CHECK(J(r.toRequester[0]).get("bindings")->arr.empty(), "üres tár, mic_keys: üres bindings");
+        fsx::remove_all(d2);
+    }
+
+    bind("pc:alsa_input.usb-umik", idA);
+    const std::vector<FreqPoint> prefilled = { { 100.0f, 1.0f }, { 200.0f, 2.0f }, { 300.0f, 3.0f }, { 400.0f, 4.0f } };
+    std::string err;
+
+    // 1. cal_points elsőbb: a híd már feldolgozta (itt a micCal marad), a kötés és a cal_id nem számít
+    {
+        MeasureConfig cfg;
+        cfg.micCal = prefilled;
+        CHECK(st.applyToMeasureConfig(J("{\"cal_points\":[],\"cal_id\":\"" + idB + "\"}"), "alsa_input.usb-umik", cfg, err) &&
+                  cfg.micCal.size() == prefilled.size() && cfg.calId.empty() && cfg.calFile.empty() && cfg.calAngle == -1,
+              "cal_points mellett a cal_id és a kötés nem érvényesül, a micCal marad");
+    }
+    // 2. cal_id elsőbb a kötésnél
+    {
+        MeasureConfig cfg;
+        CHECK(st.applyToMeasureConfig(J("{\"cal_id\":\"" + idB + "\"}"), "alsa_input.usb-umik", cfg, err) && cfg.calId == idB &&
+                  cfg.calFile == "masik_0deg.txt" && cfg.calAngle == 0 && cfg.micCal.size() == 3,
+              "cal_id a kötés előtt (%s)", err.c_str());
+    }
+    // 3. kötés a bemenet szerint
+    {
+        MeasureConfig cfg;
+        CHECK(st.applyToMeasureConfig(J("{}"), "alsa_input.usb-umik", cfg, err) && cfg.calId == idA && cfg.calAngle == 90 && cfg.micCal.size() == 3 &&
+                  std::fabs(cfg.micCal[0].magDb - (-1.0f)) < 0.01f && std::fabs(cfg.micCal[2].magDb - 1.2f) < 0.01f,
+              "kötés az input_device szerint (pc:<id>)");
+        MeasureConfig none;
+        CHECK(st.applyToMeasureConfig(J("{}"), "mas-bemenet", none, err) && none.calId.empty() && none.micCal.empty(), "kötés nélküli bemenet: nincs kalibráció");
+        MeasureConfig deflt;
+        CHECK(st.applyToMeasureConfig(J("{}"), "", deflt, err) && deflt.calId.empty() && deflt.micCal.empty(), "alapértelmezett bemenet (üres id): nincs kalibráció");
+    }
+    // 4. cal_id: null kifejezetten nincs kalibráció (a kötés sem érvényesül)
+    {
+        MeasureConfig cfg;
+        CHECK(st.applyToMeasureConfig(J("{\"cal_id\":null}"), "alsa_input.usb-umik", cfg, err) && cfg.calId.empty() && cfg.micCal.empty(), "cal_id: null: nincs kalibráció");
+    }
+    // 5. ismeretlen vagy hibás cal_id: hiba, nem mérünk csendben kalibráció nélkül
+    {
+        MeasureConfig cfg;
+        err.clear();
+        CHECK(!st.applyToMeasureConfig(J("{\"cal_id\":\"" + std::string(64, 'd') + "\"}"), "", cfg, err) && !err.empty(), "ismeretlen cal_id: hiba");
+        CHECK(!st.applyToMeasureConfig(J("{\"cal_id\":\"../../x\"}"), "", cfg, err), "érvénytelen cal_id: hiba");
+        CHECK(!st.applyToMeasureConfig(J("{\"cal_id\":5}"), "", cfg, err), "nem szöveg cal_id: hiba");
+    }
+    // 6. a kötött rekord fájlja eltűnt: hiba (nem néma kalibráció nélküli mérés)
+    {
+        fsx::remove(dir / (idA + ".json"));
+        MeasureConfig cfg;
+        err.clear();
+        CHECK(!st.applyToMeasureConfig(J("{}"), "alsa_input.usb-umik", cfg, err) && !err.empty() && cfg.micCal.empty(), "eltűnt rekordfájl: hiba, nincs kalibráció nélküli mérés");
+    }
+    fsx::remove_all(dir);
+}
+
+}  // namespace k2cal
 
 /** A simított görbe értéke a legközelebbi ponton. */
 static float respAt(const std::vector<FreqPoint>& r, float f) {
@@ -3771,6 +4319,16 @@ static void testU2Refine() {
 }
 
 int main(int argc, char** argv) {
+    // "test_room k2cal": csak a K2/1 kalibrációolvasó és -tár (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "k2cal") {
+        k2cal::parseVectors();
+        k2cal::storeBasics();
+        k2cal::storeLimitsAndBadInputs();
+        k2cal::storeAtomicAndCorruption();
+        k2cal::storeResolveAndMeasureConfig();
+        std::printf("\nSIKER: a K2/1 kalibrációolvasó és -tár sikeres\n");
+        return 0;
+    }
     // "test_room u1": csak az U1 szakasz (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "u1") {
         testU1VerifyMeasurement();
@@ -3806,6 +4364,11 @@ int main(int argc, char** argv) {
     testSyntheticRoomDeconvolution();
     testSmoothingAndAutoEq();
     testMicCalibration();
+    k2cal::parseVectors();
+    k2cal::storeBasics();
+    k2cal::storeLimitsAndBadInputs();
+    k2cal::storeAtomicAndCorruption();
+    k2cal::storeResolveAndMeasureConfig();
     testProcessMeasurementEndToEnd();
     testMeasurementSession();
     testRealisticMicClickDcAndCal();
