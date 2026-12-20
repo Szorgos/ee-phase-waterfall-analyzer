@@ -801,10 +801,30 @@ export interface AutoProfileSwitchedMessage {
   profile: string;
 }
 
+/** K2: a telefonos mikrofon útvonalának állapota (`audio_devices` telefonos eleme, ws-protokoll.md 8.5). */
+export type RemoteMicPath = "untested" | "verified" | "verified_behavior" | "blocked";
+
+/** K2: a telefon bejelentett mikrofonfajtája (`remote_mic_announce.kind`). */
+export type RemoteMicKind = "builtin" | "jack" | "usb" | "usb_adapter" | "line";
+
 export interface AudioInputDeviceInfo {
   id: string;
   name: string;
   default?: boolean;
+  /** K2: csak a telefonos elemeken (a helyi bemeneteken nincs): `remote: true`, `id` = `remote:<mic_key>` */
+  remote?: boolean;
+  mic_key?: string;
+  name_en?: string;
+  kind?: RemoteMicKind | string;
+  path?: RemoteMicPath | string;
+  path_reason?: string;
+  /** epoch másodperc; csak ha van tárolt próbaeredmény */
+  path_date?: number;
+  /** a választott mintavételi ráta (Hz) */
+  rate?: number;
+  recommended?: boolean;
+  /** a kalibrációtár saját kötése erre a `mic_key`-re */
+  cal_id?: string;
 }
 
 export interface AudioDevicesMessage {
@@ -820,6 +840,62 @@ export interface MicLevelMessage {
   remaining?: number;
   agc_warning?: boolean;
   agc_drop_db?: number;
+  /** K2: a szint a telefon `remote_mic_level` üzeneteiből jön */
+  remote_mic?: boolean;
+}
+
+/** K2: egy útvonal-ellenőrzés eredménye (J1–J8, JG); `ok: null` = nem értékelhető */
+export interface MicPathCheck {
+  value?: number | null;
+  ok: boolean | null;
+}
+
+export interface MicPathResultMessage {
+  type: "mic_path_result";
+  mic_key: string;
+  ok: boolean;
+  checks: Record<string, MicPathCheck>;
+  reason: string;
+  suggest_input: string | null;
+}
+
+/** K2: a kalibrációtár (`mic_cal_*`, ws-protokoll.md 7. fejezet) */
+export interface MicCalItem {
+  id: string;
+  file_name: string;
+  angle: number | null;
+  sensitivity_db: number | null;
+  serial: string | null;
+  points_n: number;
+  min_hz: number;
+  max_hz: number;
+  added: number;
+}
+
+export interface MicCalListMessage {
+  type: "mic_cal_list";
+  rev: number;
+  items: MicCalItem[];
+  bindings: Array<{ mic_key: string; cal_id: string }>;
+  names: Array<{ mic_key: string; name: string }>;
+}
+
+export interface MicCalSavedMessage {
+  type: "mic_cal_saved";
+  id: string;
+  dup: boolean;
+  rev: number;
+  file_name: string;
+  serial: string | null;
+  warnings: string[];
+}
+
+export interface MicCalErrorMessage {
+  type: "mic_cal_error";
+  /** `invalid` | `too_large` | `too_many` | `conflict` | `unknown` | `unauthorized` | `io` | `unavailable` */
+  error: string;
+  op?: string;
+  detail?: string;
 }
 
 export interface MeasurementProgressMessage {
@@ -913,6 +989,13 @@ export interface MeasurementResultMessage {
   human_summary_hu?: string;
   human_summary_en?: string;
   cal_file?: string | null;
+  /** K2: a tárbeli kalibráció azonosítója és szöge (csak ha a mérés a tárat használta; `cal_points`-nál nincs) */
+  cal_id?: string;
+  cal_angle?: number | null;
+  /** K2: telefonos mikrofonnál `true`, az óraeltérés (ppm, a motor korrigálta) és az út állapota a mérés idején */
+  remote_mic?: boolean;
+  remote_mic_drift_ppm?: number;
+  remote_mic_path?: string;
   /** R0: ennél a mérésnél ennek a pontnak az IR-je törlődött (legfeljebb 10 pont IR-je marad) */
   ir_dropped_point_id?: number;
 }
@@ -1175,6 +1258,10 @@ export type ServerMessage =
   | AutoProfileSwitchedMessage
   | AudioDevicesMessage
   | MicLevelMessage
+  | MicPathResultMessage
+  | MicCalListMessage
+  | MicCalSavedMessage
+  | MicCalErrorMessage
   | MeasurementProgressMessage
   | MeasurementResultMessage
   | MeasurementPointsUpdatedMessage
@@ -1370,6 +1457,30 @@ export type ClientMessage =
     }
   | { type: "stop_level_check" }
   | {
+      /** K2: útvonal-próba telefonos mikrofonra (caps „remote_mic”); a válasz `mic_path_result`, közben nincs haladásüzenet */
+      type: "start_mic_path_test";
+      input_device: string;
+      channel: "both" | "left" | "right";
+      level_db: number;
+    }
+  | { type: "mic_cal_list" }
+  | {
+      /** K2 (caps „mic_cal_store”): `text` (a fájl szövege) vagy `points`; kötéssel (`bind_mic_key`) `base_rev` kötelező */
+      type: "mic_cal_put";
+      file_name: string;
+      text?: string;
+      points?: Array<{ freq: number; db: number }>;
+      sensitivity_db?: number;
+      angle?: 0 | 90;
+      bind_mic_key?: string;
+      base_rev?: number;
+      source?: "migrated";
+    }
+  | { type: "mic_cal_get"; id: string }
+  | { type: "mic_cal_bind"; mic_key: string; cal_id: string | null; base_rev: number }
+  | { type: "mic_cal_rename"; mic_key: string; name: string | null; base_rev: number }
+  | { type: "mic_cal_delete"; id: string; base_rev: number }
+  | {
       type: "start_measurement";
       channel: "both" | "left" | "right";
       level_db: number;
@@ -1380,8 +1491,14 @@ export type ClientMessage =
       target_knee_hz: number;
       smoothing: "var" | 1 | 3 | 6 | 12;
       append: boolean;
+      /** helyi bemenet azonosítója, vagy K2: `remote:<mic_key>` (telefonos mikrofon) */
       input_device: string;
+      /** régi út (kalibráció a böngészőből); ha van, a motor ezt használja */
       cal_points?: Array<{ freq: number; db: number }>;
+      /** K2 (caps „mic_cal_store”): a tárbeli kalibráció; `null` = kifejezetten nincs */
+      cal_id?: string | null;
+      /** U1: ellenőrző mérés a korrekcióval (a motor `verify` mezője) */
+      verify?: boolean;
       /** R0: a mérőjel utáni felvétel (1,5–4 s); "zengés" mód: hosszabb */
       tail_sec?: number;
       /** R0: a hosszú IR megtartása pontonként */

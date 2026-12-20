@@ -122,6 +122,14 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   // R3a: új kind-ok (phase, group_delay, min_phase, excess, fdw) és mezők (window_ms, cycles); caps "room_phase"
   "analysis_request",
   "apply_measurement",
+  // K2: telefonos mérőmikrofon (útvonal-próba) és a motoroldali kalibrációtár (caps "remote_mic", "mic_cal_store")
+  "start_mic_path_test",
+  "mic_cal_list",
+  "mic_cal_put",
+  "mic_cal_get",
+  "mic_cal_bind",
+  "mic_cal_rename",
+  "mic_cal_delete",
   // 2.6 Lejátszó, Zenetár, Sor, Listák, Rádió és Telefonos átvitel
   "media",
   "get_media_art",

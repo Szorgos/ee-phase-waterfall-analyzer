@@ -18,6 +18,7 @@ import type { AnalysisResultMessage } from "@/ws/protocol";
 import { MeasureChart, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { CsdPlot, FreqPlot, StepPlot } from "@/components/dialogs/RoomAnalysisPlots";
+import { remoteMicResultText } from "@/components/dialogs/RemoteMicList";
 import { hasRoomRawCurves, RoomCurveCanvas } from "@/components/dialogs/RoomCurveCanvas";
 import { AcousticsTable } from "@/views/measure/AcousticsTable";
 import { useMeasureStore } from "@/views/measure/measureStore";
@@ -554,6 +555,8 @@ function ResponseSummary({ t }: { t: T }) {
   const summary =
     lang === "hu" ? result.human_summary_hu || result.human_summary_en : result.human_summary_en || result.human_summary_hu;
   const lr = typeof result.lr_level_diff_db === "number" && Math.abs(result.lr_level_diff_db) > 1 ? result.lr_level_diff_db : null;
+  // K2: telefonos mikrofonnal készült mérésnél a részletek között látszik az óraeltérés és az út állapota
+  const remoteLine = remoteMicResultText(t, result);
   return (
     <div className="shrink-0 text-[12px] text-ink" data-testid="meas-summary">
       <div className="flex items-start gap-2">
@@ -572,7 +575,14 @@ function ResponseSummary({ t }: { t: T }) {
       {open && (
         <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 font-mono text-[11px] text-ink-muted tabular-nums">
           <span>SNR {result.snr_db.toFixed(1)} dB</span>
-          <span>{result.cal_file ? t("rw.resultCalUsed", { file: result.cal_file }) : t("rw.resultCalNone")}</span>
+          <span>
+            {result.cal_file
+              ? t("rw.resultCalUsed", {
+                  file: result.cal_angle === 0 || result.cal_angle === 90 ? `${result.cal_file} (${result.cal_angle}°)` : result.cal_file,
+                })
+              : t("rw.resultCalNone")}
+          </span>
+          {remoteLine && <span data-testid="meas-remote-mic">{remoteLine}</span>}
           <span>{t("rw.pointCount", { n: pointCount })}</span>
           {lr !== null && (
             <span>
