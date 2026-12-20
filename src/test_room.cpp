@@ -296,6 +296,14 @@ struct FakeWorld {
     bool lastBypass = false;
     std::vector<std::string> posts;
     bool failMic = false;
+    // U1: a lánc mérési módja és egy hamis lánc. A „beállított” korrekció (chainEq, chainPreampDb) Off és Verify
+    // módban szól, Full módban nem; a hangszínező modul (chainTonal) csak Off módban (mérésen kívül).
+    MeasureBypass lastMode = MeasureBypass::Off;
+    std::vector<MeasureBypass> modes;
+    std::vector<AutoEqBand> chainEq;
+    float chainPreampDb = 0.0f;
+    std::vector<AutoEqBand> chainTonal;
+    bool failPlay = false;
 
     // Valósághű álmikrofon hibamódok (kapcsolhatók)
     bool startClick = false;                     // 0 dBFS-es tüske az első 50 ms-ban
@@ -449,11 +457,37 @@ private:
 
 static SessionDeps fakeDeps(FakeWorld& w) {
     SessionDeps d;
-    d.bypassChain = [&w](bool on) { std::lock_guard<std::mutex> lk(w.mu); (on ? w.bypassOn : w.bypassOff)++; w.lastBypass = on; };
+    d.bypassChain = [&w](MeasureBypass m) {
+        std::lock_guard<std::mutex> lk(w.mu);
+        const bool on = m != MeasureBypass::Off;
+        (on ? w.bypassOn : w.bypassOff)++;
+        w.lastBypass = on;
+        w.lastMode = m;
+        w.modes.push_back(m);
+    };
     d.playFile = [&w](const std::string& path, std::string& err) {
         std::vector<float> L, R;
         if (!readStereoFloatWav(path, L, R)) { err = "olvasási hiba"; return false; }
         std::lock_guard<std::mutex> lk(w.mu);
+        if (w.failPlay) { err = "a kimenet nem nyitható"; return false; }
+        // A hamis lánc: a mérőjel a lánc aktuális módja szerint szól
+        if (w.lastMode != MeasureBypass::Full) {
+            auto filt = [](std::vector<float>& x, const std::vector<AutoEqBand>& bs) {
+                if (bs.empty()) return;
+                SyntheticRoom f;   // késés és zaj nélkül: csak a szűrők
+                f.delayMs = 0.0f;
+                f.noiseLevel = 0.0f;
+                f.acousticFilters = bs;
+                const auto y = f.simulateResponse(x, 48000);
+                std::copy(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(x.size()), x.begin());
+            };
+            const float g = std::pow(10.0f, w.chainPreampDb / 20.0f);
+            for (auto* ch : { &L, &R }) {
+                for (auto& v : *ch) v *= g;
+                filt(*ch, w.chainEq);
+                if (w.lastMode == MeasureBypass::Off) filt(*ch, w.chainTonal);
+            }
+        }
         w.playedL = std::move(L);
         w.playedR = std::move(R);
         w.playAtFrames = std::chrono::duration<double>(std::chrono::steady_clock::now() - w.t0).count() * 48000.0;
@@ -463,6 +497,7 @@ static SessionDeps fakeDeps(FakeWorld& w) {
     d.pauseMedia = [] {};
     d.makeMic = [&w]() -> std::unique_ptr<MicCapture> { return std::make_unique<FakeMic>(w); };
     d.post = [&w](const std::string& s) { std::lock_guard<std::mutex> lk(w.mu); w.posts.push_back(s); };
+    d.chainPreampDb = [&w]() -> float { std::lock_guard<std::mutex> lk(w.mu); return w.chainPreampDb; };
     return d;
 }
 
@@ -3137,7 +3172,219 @@ static void testK1Warmup() {
     }
 }
 
+/**
+ * U1: ellenőrző mérés ("verify"). (a) A lánc beállítása a két mérési módban (measureBypassParams, a valódi függvény).
+ * (b) A mérésvezénylő: verify-nál a lánc a Verify módot kapja, a pontok külön listában maradnak, a verify_* mezők egy
+ * ismert hibájú hamis szobán (+8 dB módus 60 Hz-en) helyesek, és a lánc a végén, leállításkor és lejátszási hibánál
+ * is visszaáll. A hamis lánc (fakeDeps) a „beállított” korrekciót csak Off és Verify módban alkalmazza.
+ */
+static void testU1VerifyMeasurement() {
+    std::printf("[U1] Ellenőrző mérés: kétszintű mérési mód, elkülönített pontok, verify_* mezők\n");
+
+    // (a) measureBypassParams: minden kapcsoló be, nem alapértékek
+    {
+        using namespace ee_analyzer;
+        ParamData sv{};
+        sv.flags = kFlagEq | kFlagCrossfeed | kFlagConvolver | kFlagLimiter | kFlagBass | kFlagMagic | kFlagMono |
+                   kFlagAutogain | kFlagOutStage | kFlagLoudness | kFlagStereoTools | kFlagInitialized;
+        sv.preampDb = -6.5f;
+        sv.subsonicHz = 25;
+        sv.numBands = 1;
+        sv.bands[0].freq = 60.0f;
+        sv.bands[0].gainDb = -8.0f;
+        sv.eqCompare = 1;
+        sv.convCompare = 1;
+        sv.monoCompare = 1;
+        sv.chDelayMs[1] = 1.5f;
+        const ParamData full = measureBypassParams(sv, MeasureBypass::Full);
+        const uint32_t oldMask = kFlagEq | kFlagCrossfeed | kFlagConvolver | kFlagBass | kFlagMagic | kFlagMono |
+                                 kFlagAutogain | kFlagOutStage | kFlagLoudness | kFlagStereoTools;
+        CHECK(full.flags == (sv.flags & ~oldMask) && full.preampDb == 0.0f && full.subsonicHz == 0,
+              "U1.1 Full: a régi maszk (csak a limiter és a jelzőbit marad), előerősítés 0, mélyvágás ki (flags %#x)", full.flags);
+        ParamData fullRest = full;   // a többi mező érintetlen
+        fullRest.flags = sv.flags; fullRest.preampDb = sv.preampDb; fullRest.subsonicHz = sv.subsonicHz;
+        CHECK(std::memcmp(&fullRest, &sv, sizeof(ParamData)) == 0, "U1.1 Full: más mező nem változik");
+
+        const ParamData ver = measureBypassParams(sv, MeasureBypass::Verify);
+        const uint32_t verOff = kFlagCrossfeed | kFlagBass | kFlagMagic | kFlagLoudness | kFlagStereoTools | kFlagAutogain |
+                                kFlagMono;
+        CHECK(ver.flags == (sv.flags & ~verOff), "U1.2 Verify: csak a hangszínező modulok és a Mono kapcsolnak ki (flags %#x)", ver.flags);
+        CHECK(!(ver.flags & kFlagMono), "U1.2 Verify: a Mono-keverés ki (a bal mérés mélyén ne szóljon a jobb hangszóró)");
+        CHECK((ver.flags & (kFlagEq | kFlagConvolver | kFlagOutStage | kFlagLimiter)) ==
+                  (kFlagEq | kFlagConvolver | kFlagOutStage | kFlagLimiter),
+              "U1.2 Verify: az EQ, a konvolver, a kimeneti fokozat és a limiter bent marad");
+        CHECK(ver.subsonicHz == 0, "U1.2 Verify: a mélyvágás ki, mint a Full módban (a mérés nyers; %d Hz)", ver.subsonicHz);
+        CHECK(ver.preampDb == -6.5f && ver.numBands == 1 && ver.bands[0].gainDb == -8.0f && ver.chDelayMs[1] == 1.5f,
+              "U1.2 Verify: az előerősítés, a sávok és a kimeneti késleltetés a felhasználóé");
+        // Full és Verify között csak a korrekció a különbség: a Verify-ból a korrekciót kivéve a Full-t kapjuk
+        ParamData verNoCorr = ver;
+        verNoCorr.flags &= ~(kFlagEq | kFlagConvolver | kFlagOutStage);
+        verNoCorr.preampDb = 0.0f;
+        verNoCorr.eqCompare = full.eqCompare; verNoCorr.convCompare = full.convCompare; verNoCorr.monoCompare = full.monoCompare;
+        CHECK(verNoCorr.flags == full.flags && verNoCorr.subsonicHz == full.subsonicHz,
+              "U1.2 Verify: a korrekción kívül ugyanaz kapcsol ki, mint a Full módban (flags %#x / %#x)", verNoCorr.flags,
+              full.flags);
+        CHECK(ver.eqCompare == 0 && ver.convCompare == 0 && ver.monoCompare == 0,
+              "U1.2 Verify: a bent maradó modulok A/B kapcsolója ki (a korrekciót mérjük, nem az eredeti jelet)");
+        const ParamData off = measureBypassParams(sv, MeasureBypass::Off);
+        CHECK(std::memcmp(&off, &sv, sizeof(ParamData)) == 0, "U1.3 Off: a beállítás változatlan");
+    }
+
+    auto atF = [](const std::vector<double>& freqs, const std::vector<double>& vals, double targetF) {
+        double best = 1e9, v = NAN;
+        for (size_t i = 0; i < freqs.size() && i < vals.size(); ++i) {
+            const double d = std::fabs(std::log(freqs[i] / targetF));
+            if (d < best) { best = d; v = vals[i]; }
+        }
+        return v;
+    };
+    auto modesTail = [](FakeWorld& w, size_t n) {
+        std::lock_guard<std::mutex> lk(w.mu);
+        std::vector<MeasureBypass> t;
+        for (size_t i = w.modes.size() > n ? w.modes.size() - n : 0; i < w.modes.size(); ++i) t.push_back(w.modes[i]);
+        return t;
+    };
+    auto clearPosts = [](FakeWorld& w) { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); };
+    using MB = MeasureBypass;
+
+    FakeWorld w;
+    w.roomL.delayMs = 3.0f;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    w.roomL.acousticFilters = { { 1, 60.0f, 8.0f, 4.0f } };   // ismert hiba: +8 dB módus 60 Hz-en
+    w.chainTonal = { { 5, 100.0f, 6.0f, 0.7f } };              // hangszínező modul (mély polc): mérésnél nem szólhat
+    SessionDeps deps = fakeDeps(w);
+    deps.warmup = false;   // gyorsabb; a bemelegítést a K1 szakasz ellenőrzi
+    MeasurementSession s(std::move(deps));
+    MeasureConfig cfg;
+    cfg.durationSec = 0.5f;
+    cfg.channel = "left";
+    cfg.targetType = "flat";
+    cfg.smoothingFraction = 6;
+    std::string err;
+
+    // Korrekció nélküli pont nélkül nincs ellenőrző mérés, és a lánchoz sem nyúl
+    CHECK(!s.startMeasurement(cfg, "mic1", err, false, true) && err == "NO_POINTS", "U1.4 pont nélkül: NO_POINTS (%s)", err.c_str());
+    CHECK(w.modes.empty() && !s.busy(), "U1.4 pont nélkül a lánc érintetlen, nem fut semmi");
+
+    // Korrekció nélküli mérés: Full, utána Off; az eredményben nincs verify_* mező
+    w.chainEq = { { 1, 60.0f, -8.0f, 4.0f } };   // a „beállított” korrekció (a Full mód nem hallja)
+    CHECK(s.startMeasurement(cfg, "mic1", err), "U1.5 korrekció nélküli mérés indul");
+    const std::string base = waitFor(w, s, "measurement_result", 15.0);
+    CHECK(!base.empty(), "U1.5 eredmény érkezett");
+    CHECK((modesTail(w, 2) == std::vector<MB>{ MB::Full, MB::Off }), "U1.5 a lánc: Full, majd Off");
+    CHECK(base.find("verify") == std::string::npos, "U1.5 verify nélkül nincs verify mező (a régi eredmény)");
+    const double base60 = atF(jsonArr(base, "freqs"), jsonArr(base, "measured_dbs"), 60.0);
+    CHECK(base60 > 4.0, "U1.5 a korrekció nélküli görbe a módust mutatja (60 Hz: %+.2f dB)", base60);
+
+    // Ellenőrző mérés: Verify, utána Off; a korrekció hallatszik, a pont külön marad
+    clearPosts(w);
+    w.chainPreampDb = -6.0f;   // a negatív előerősítés is bent van
+    CHECK(s.startMeasurement(cfg, "mic1", err, false, true), "U1.6 ellenőrző mérés indul (%s)", err.c_str());
+    const std::string ver = waitFor(w, s, "measurement_result", 15.0);
+    CHECK(!ver.empty(), "U1.6 eredmény érkezett");
+    CHECK((modesTail(w, 2) == std::vector<MB>{ MB::Verify, MB::Off }) && !w.lastBypass, "U1.6 a lánc: Verify, majd Off");
+    CHECK(s.pointCount() == 1 && s.verifyPointCount() == 1, "U1.7 a pontok külön: %zu korrekció nélküli, %zu ellenőrző",
+          s.pointCount(), s.verifyPointCount());
+    CHECK(static_cast<int>(jsonNum(ver, "point_count")) == 1 && static_cast<int>(jsonNum(ver, "verify_point_count")) == 1,
+          "U1.7 point_count = 1, verify_point_count = 1");
+    CHECK(ver.find("\"points\":[{\"id\":1,") != std::string::npos && ver.find("\"verify_points\":[{\"id\":2,") != std::string::npos,
+          "U1.7 a points a korrekció nélküli (1), a verify_points az ellenőrző pontot (2) sorolja");
+    CHECK(ver.find("\"verify\":true") != std::string::npos && ver.find("\"recomputed\":true") != std::string::npos,
+          "U1.8 verify: true és recomputed: true (a régi kliens a meglévő eredményt frissíti)");
+    const auto vf = jsonArr(ver, "freqs");
+    const double ver60base = atF(vf, jsonArr(ver, "measured_dbs"), 60.0);
+    const double ver60 = atF(vf, jsonArr(ver, "verify_measured_dbs"), 60.0);
+    CHECK(jsonArr(ver, "verify_measured_dbs").size() == vf.size(), "U1.9 verify_measured_dbs a freqs rácsán (%zu)", vf.size());
+    CHECK(std::fabs(ver60base - base60) < 0.01, "U1.9 a measured_dbs a korrekció nélküli marad (%+.2f = %+.2f dB)", ver60base, base60);
+    CHECK(std::fabs(ver60) < 1.0, "U1.9 a verify_measured_dbs a korrekciót mutatja (60 Hz: %+.2f dB)", ver60);
+    const double rAfter = jsonNum(ver, "verify_residual_rms_db"), rBefore = jsonNum(ver, "verify_before_residual_rms_db");
+    std::printf("   -> maradék hiba 30–500 Hz (1/6 okt.): előtte %.2f dB, utána %.2f dB; SNR-romlás %.2f dB, előerősítés %.2f dB\n",
+                rBefore, rAfter, jsonNum(ver, "verify_snr_drop_db"), jsonNum(ver, "verify_preamp_db"));
+    CHECK(rBefore > 1.5 && rAfter < 0.5 && rBefore - rAfter > 1.0, "U1.10 a maradék hiba RMS-e csökkent (%.2f -> %.2f dB)", rBefore, rAfter);
+    CHECK(std::fabs(jsonNum(ver, "verify_preamp_db") + 6.0) < 0.01, "U1.11 verify_preamp_db = -6");
+    CHECK(jsonNum(ver, "verify_snr_drop_db") > 4.0 && ver.find("\"verify_low_snr\":true") != std::string::npos,
+          "U1.11 a negatív előerősítés rontotta a jel-zaj viszonyt: verify_low_snr (%.2f dB)", jsonNum(ver, "verify_snr_drop_db"));
+    CHECK(ver.find("\"verify_residual_band_hz\":[30.00,500.00]") != std::string::npos, "U1.11 verify_residual_band_hz");
+    CHECK(ver.find("verify_measured_left_dbs") == std::string::npos, "U1.11 egy csatornánál nincs bal/jobb ellenőrző görbe");
+
+    // Újraszámolás: a verify_* mezők megmaradnak, de "verify": true nincs (nem ellenőrző mérés váltotta ki)
+    clearPosts(w);
+    CHECK(s.recompute(cfg, err), "U1.12 recompute");
+    const std::string rec = waitFor(w, s, "measurement_result", 3.0);
+    CHECK(rec.find("\"verify_point_count\":1") != std::string::npos && rec.find("\"verify\":true") == std::string::npos,
+          "U1.12 recompute: a verify_* mezők megvannak, verify: true nincs");
+
+    // Leállítás ellenőrző mérés közben: a lánc visszaáll, új pont nem kerül be
+    clearPosts(w);
+    {
+        MeasureConfig lc = cfg;
+        lc.durationSec = 3.0f;
+        CHECK(s.startMeasurement(lc, "mic1", err, true, true), "U1.13 hosszú ellenőrző mérés indul");
+    }
+    CHECK(waitPosts(w, "measurement_progress", 3, 5.0) >= 3, "U1.13 a mérés fut");
+    s.stop();
+    CHECK(!waitFor(w, s, "measurement_stopped", 5.0).empty(), "U1.13 measurement_stopped");
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK((modesTail(w, 2) == std::vector<MB>{ MB::Verify, MB::Off }) && w.bypassOn == w.bypassOff,
+          "U1.13 leállítás után a lánc visszaállt (%d/%d)", w.bypassOn, w.bypassOff);
+    CHECK(s.verifyPointCount() == 1 && s.pointCount() == 1, "U1.13 leállítás után nincs új pont");
+
+    // Lejátszási hiba ellenőrző mérésnél: hibaüzenet, a lánc visszaáll
+    clearPosts(w);
+    w.failPlay = true;
+    CHECK(s.startMeasurement(cfg, "mic1", err, true, true), "U1.14 ellenőrző mérés indul (a lejátszás hibás lesz)");
+    const std::string pe = waitFor(w, s, "measurement_error", 5.0);
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    w.failPlay = false;
+    CHECK(pe.find("PLAYBACK_FAILED") != std::string::npos, "U1.14 hiba: PLAYBACK_FAILED");
+    CHECK((modesTail(w, 2) == std::vector<MB>{ MB::Verify, MB::Off }) && w.bypassOn == w.bypassOff,
+          "U1.14 lejátszási hiba után a lánc visszaállt");
+    CHECK(s.verifyPointCount() == 1, "U1.14 hiba után nincs új ellenőrző pont");
+
+    // Ellenőrző pont törlése azonosítóval: a verify_* mezők eltűnnek, a korrekció nélküli pont marad
+    clearPosts(w);
+    CHECK(s.deletePoint(2, cfg, err), "U1.15 az ellenőrző pont (2) törlése");
+    const std::string del = waitFor(w, s, "measurement_result", 3.0);
+    CHECK(!del.empty() && del.find("verify") == std::string::npos && s.pointCount() == 1 && s.verifyPointCount() == 0,
+          "U1.15 törlés után a régi eredmény, verify mező nélkül");
+
+    // Két csatorna: bal / jobb ellenőrző görbe és maradék; új korrekció nélküli mérés törli az ellenőrző pontokat
+    // A hamis lánc a 60 Hz-es sávot mindkét csatornára teszi; a jobb csatornán egy második, nem korrigált módus is van
+    w.roomR = w.roomL;
+    w.roomR.acousticFilters = { { 1, 60.0f, 8.0f, 4.0f }, { 1, 200.0f, 6.0f, 4.0f } };
+    w.chainPreampDb = 0.0f;
+    MeasureConfig bc = cfg;
+    bc.channel = "both";
+    clearPosts(w);
+    CHECK(s.startMeasurement(bc, "mic1", err), "U1.16 korrekció nélküli mérés, két csatorna");
+    CHECK(!waitFor(w, s, "measurement_result", 15.0).empty(), "U1.16 eredmény");
+    clearPosts(w);
+    CHECK(s.startMeasurement(bc, "mic1", err, false, true), "U1.16 ellenőrző mérés, két csatorna");
+    const std::string vb = waitFor(w, s, "measurement_result", 15.0);
+    CHECK(!vb.empty() && vb.find("\"verify_measured_left_dbs\":[") != std::string::npos &&
+              vb.find("\"verify_measured_right_dbs\":[") != std::string::npos,
+          "U1.16 verify_measured_left_dbs / _right_dbs");
+    const double rl = jsonNum(vb, "verify_residual_rms_left_db"), rr = jsonNum(vb, "verify_residual_rms_right_db");
+    const double bl = jsonNum(vb, "verify_before_residual_rms_left_db"), br = jsonNum(vb, "verify_before_residual_rms_right_db");
+    std::printf("   -> két csatorna: bal %.2f -> %.2f dB, jobb %.2f -> %.2f dB (a jobb 200 Hz-es módusára nincs sáv)\n", bl, rl, br, rr);
+    CHECK(bl > 1.5 && rl < 0.7, "U1.16 bal: a korrekció javított (%.2f -> %.2f dB)", bl, rl);
+    CHECK(br > rr + 0.5 && rr > rl + 0.8, "U1.16 jobb: részben javult, a nem korrigált módus megmaradt (%.2f -> %.2f dB)", br, rr);
+    CHECK(jsonNum(vb, "verify_snr_drop_db") < 3.0 && vb.find("\"verify_low_snr\":false") != std::string::npos,
+          "U1.16 előerősítés nélkül nincs SNR-figyelmeztetés");
+    clearPosts(w);
+    CHECK(s.startMeasurement(cfg, "mic1", err), "U1.17 új korrekció nélküli mérés (append nélkül)");
+    const std::string nb = waitFor(w, s, "measurement_result", 15.0);
+    CHECK(!nb.empty() && nb.find("verify") == std::string::npos && s.verifyPointCount() == 0,
+          "U1.17 az új korrekció nélküli mérés törölte a régi ellenőrzést");
+}
+
 int main(int argc, char** argv) {
+    // "test_room u1": csak az U1 szakasz (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "u1") {
+        testU1VerifyMeasurement();
+        std::printf("\nSIKER: az U1 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room k1": csak a K1 szakasz (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "k1") {
         testK1Warmup();
@@ -3188,6 +3435,7 @@ int main(int argc, char** argv) {
     testJ4aMeasuredRawCurves();
     testJ2WasapiErrorsAndStartTimeout();
     testK1Warmup();
+    testU1VerifyMeasurement();
 
     std::printf("\n==========================================\n");
     std::printf("SIKER: Minden szobamérő mag teszt sikeres!\n");

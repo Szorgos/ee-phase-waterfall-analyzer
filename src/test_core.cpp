@@ -4402,6 +4402,178 @@ static void testBridgeApplyMeasurementSplit() {
 }
 
 /**
+ * U1: digitális hurok a hídteszthez. A playerOpen a mérőjel-fájlt (32 bites float sztereó WAV) ide teszi; az
+ * álmikrofon a felvétel végén a bal + jobb összegét adja vissza a lejátszás pillanatától, 10 ms késéssel és nagyon
+ * halk alapzajjal. A lánc módját a lejátszás pillanatában a playerOpen rögzíti.
+ */
+struct LoopU1 {
+    std::mutex mu;
+    std::chrono::steady_clock::time_point t0{};
+    double playAt = -1.0;
+    std::vector<float> mono;
+    size_t framesNow() const {
+        return static_cast<size_t>(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() * 48000.0);
+    }
+    bool play(const std::string& path) {
+        std::ifstream f(path, std::ios::binary);
+        std::vector<char> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (b.size() < 44) return false;
+        std::lock_guard<std::mutex> lk(mu);
+        const size_t n = (b.size() - 44) / 8;
+        mono.assign(n, 0.0f);
+        for (size_t i = 0; i < n; ++i) {
+            float l, r;
+            std::memcpy(&l, b.data() + 44 + 8 * i, 4);
+            std::memcpy(&r, b.data() + 48 + 8 * i, 4);
+            mono[i] = l + r;
+        }
+        playAt = static_cast<double>(framesNow());
+        return true;
+    }
+};
+
+class LoopMicU1 : public aqulify::room::MicCapture {
+public:
+    explicit LoopMicU1(LoopU1& w) : w_(w) {}
+    std::vector<aqulify::room::InputDevice> listInputs(bool) override { return {}; }
+    bool start(const std::string&, uint32_t, double, std::string&) override {
+        std::lock_guard<std::mutex> lk(w_.mu);
+        w_.t0 = std::chrono::steady_clock::now();
+        w_.playAt = -1.0;
+        run_ = true;
+        return true;
+    }
+    std::vector<float> stop() override {
+        run_ = false;
+        std::lock_guard<std::mutex> lk(w_.mu);
+        std::vector<float> out(w_.framesNow(), 0.0f);
+        uint32_t seed = 777;
+        for (auto& v : out) { seed = seed * 1664525u + 1013904223u; v = (static_cast<float>(seed & 0xFFFF) / 32768.0f - 1.0f) * 1e-5f; }
+        if (w_.playAt >= 0.0) {
+            const size_t off = static_cast<size_t>(w_.playAt) + 480;
+            for (size_t i = 0; i < w_.mono.size() && i + off < out.size(); ++i) out[i + off] += w_.mono[i];
+        }
+        return out;
+    }
+    bool running() const override { return run_; }
+    float takePeak() override { return 0.0f; }
+    size_t recordedFrames() const override { std::lock_guard<std::mutex> lk(w_.mu); return w_.framesNow(); }
+private:
+    LoopU1& w_;
+    std::atomic<bool> run_{ false };
+};
+
+/**
+ * U1: a start_measurement opcionális "verify" mezője a valódi hídon. Hiányzó (vagy false) mezőnél a lánc a régi,
+ * korrekció nélküli módba kerül (bitre a measureBypassParams(Full)), és a mérés után visszaáll; verify: true korrekció
+ * nélküli pont nélkül NO_POINTS hibát ad, és a lánchoz nem nyúl.
+ */
+static void testBridgeMeasureVerifyU1() {
+    std::printf("[25] Híd: start_measurement \"verify\" mező (U1): hiányzó mezőnél a régi mérési mód\n");
+    std::mutex mu;
+    ParamData user = transparentParams();
+    user.flags |= kFlagEq | kFlagCrossfeed | kFlagConvolver | kFlagMono;
+    user.preampDb = -4.0f;
+    user.subsonicHz = 20;
+    user.numBands = 1;
+    user.bands[0].freq = 63.0f;
+    user.bands[0].gainDb = -5.0f;
+    ParamData cur = user;
+    std::vector<ParamData> atPlay;
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    LoopU1 loop;
+    cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
+    cb.playerOpen = [&](const std::string& path, std::string&) {
+        { std::lock_guard<std::mutex> lk(mu); atPlay.push_back(cur); }
+        return loop.play(path);
+    };
+    cb.playerStop = [] {};
+
+    WebSocketBridge bridge(28903);
+    const bool started = bridge.start(cb);
+    CHECK(started, "U1: a híd elindul a 28903-as porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(28903, "/", &first);
+    CHECK(s != net::kInvalidSocket, "U1: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    (void)wsWaitFor(s, "\"modules\"", 2000);
+
+    auto plays = [&] { std::lock_guard<std::mutex> lk(mu); return atPlay.size(); };
+    auto waitUntil = [](const std::function<bool()>& f, int ms) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (!f() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return f();
+    };
+    auto isUser = [&] { std::lock_guard<std::mutex> lk(mu); return std::memcmp(&cur, &user, sizeof(ParamData)) == 0; };
+    const ParamData full = aqulify::room::measureBypassParams(user, aqulify::room::MeasureBypass::Full);
+
+    const char* reqs[] = {
+        R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20})",
+        R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20,"verify":false})",
+    };
+    for (int i = 0; i < 2; ++i) {
+        const size_t before = plays();
+        wsSendText(s, reqs[i]);
+        const std::string ack = wsWaitFor(s, "\"measurement_started\"", 2000);
+        CHECK(!ack.empty() && ack.find("verify") == std::string::npos, "U1.%d: measurement_started, verify nélkül", i + 1);
+        CHECK(waitUntil([&] { return plays() == before + 1; }, 3000), "U1.%d: a mérőjel lejátszása elindult", i + 1);
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            const ParamData& p = atPlay.back();
+            CHECK(std::memcmp(&p, &full, sizeof(ParamData)) == 0 && !(p.flags & kFlagEq) && p.preampDb == 0.0f && p.subsonicHz == 0,
+                  "U1.%d: lejátszáskor a régi, korrekció nélküli mód (EQ ki, előerősítés 0, mélyvágás ki; flags %#x)", i + 1, p.flags);
+        }
+        wsSendText(s, R"({"type":"stop_measurement"})");
+        CHECK(!wsWaitFor(s, "\"measurement_stopped\"", 3000).empty(), "U1.%d: measurement_stopped", i + 1);
+        CHECK(waitUntil(isUser, 2000), "U1.%d: a mérés után a felhasználó beállítása állt vissza", i + 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));   // a munkaszál befejeződik
+    }
+
+    // verify: true korrekció nélküli pont nélkül: NO_POINTS, nincs lejátszás, a lánc érintetlen
+    const size_t before = plays();
+    wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20,"verify":true})");
+    const std::string e = wsWaitFor(s, "\"measurement_error\"", 2000);
+    CHECK(e.find("\"NO_POINTS\"") != std::string::npos, "U1.3: verify pont nélkül -> NO_POINTS (%s)", e.c_str());
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(plays() == before && isUser(), "U1.3: nincs lejátszás, a lánc érintetlen");
+
+    // U1.4–U1.5: korrekció nélküli mérés végig (digitális hurok), utána ellenőrző mérés: lejátszáskor a lánc bitre
+    // measureBypassParams(Verify): a Mono és a mélyvágás ki, az EQ és az előerősítés bent; a végén visszaáll
+    wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20})");
+    const std::string r0 = wsWaitFor(s, "\"measurement_result\"", 20000);
+    CHECK(!r0.empty() && r0.find("verify") == std::string::npos, "U1.4: korrekció nélküli eredmény, verify mező nélkül");
+    CHECK(waitUntil(isUser, 2000), "U1.4: utána a felhasználó beállítása");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    const ParamData ver = aqulify::room::measureBypassParams(user, aqulify::room::MeasureBypass::Verify);
+    const size_t before2 = plays();
+    wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20,"verify":true})");
+    const std::string vack = wsWaitFor(s, "\"measurement_started\"", 2000);
+    CHECK(vack.find("\"verify\":true") != std::string::npos, "U1.5: measurement_started verify: true");
+    CHECK(waitUntil([&] { return plays() == before2 + 1; }, 3000), "U1.5: a mérőjel lejátszása elindult");
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        const ParamData& p = atPlay.back();
+        CHECK(std::memcmp(&p, &ver, sizeof(ParamData)) == 0 && !(p.flags & kFlagMono) && !(p.flags & kFlagCrossfeed) &&
+                  (p.flags & kFlagEq) && (p.flags & kFlagConvolver) && p.preampDb == -4.0f && p.subsonicHz == 0,
+              "U1.5: lejátszáskor a Verify mód (Mono, crossfeed és mélyvágás ki; EQ, konvolver, -4 dB előerősítés bent; flags %#x)",
+              p.flags);
+    }
+    const std::string r1 = wsWaitFor(s, "\"measurement_result\"", 20000);
+    CHECK(r1.find("\"verify\":true") != std::string::npos && r1.find("\"verify_point_count\":1") != std::string::npos &&
+              r1.find("\"verify_preamp_db\":-4.00") != std::string::npos,
+          "U1.5: ellenőrző eredmény (verify: true, 1 ellenőrző pont, verify_preamp_db -4)");
+    CHECK(waitUntil(isUser, 2000), "U1.5: utána a felhasználó beállítása (a Mono is) állt vissza");
+
+    net::closeSocket(s);
+    bridge.stop();
+}
+
+/**
  * BT-EQ A2: eszközönkénti profil és automatikus váltás. A valódi híd a set_auto_profile_config után a kimenetváltást
  * maga észleli (currentOutputDevice), és a profilt maga tölti be a presets-ből – nyitott felület nélkül is; a beállítás
  * fájlba kerül, és újraindítás után is él.
@@ -4667,7 +4839,13 @@ static void testTerminateOwnProcesses() {
 }
 #endif
 
-int main() {
+int main(int argc, char** argv) {
+    // "test_core u1": csak az U1 hídteszt (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "u1") {
+        testBridgeMeasureVerifyU1();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az U1 hídteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     std::printf("========================================================\n");
     std::printf(" Aqulify magteszt (Windows/Linux közös kód)\n");
     std::printf("========================================================\n");
@@ -4705,6 +4883,7 @@ int main() {
     testBridgeEndlessAudio();
     testDefaultDeviceFollow();
     testBridgeApplyMeasurementSplit();
+    testBridgeMeasureVerifyU1();
     testBridgeSetMonoModes();
     testBridgeQualityTier();
     testBridgeLoadAdvisor();
