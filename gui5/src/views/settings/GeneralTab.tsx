@@ -35,6 +35,7 @@ import type { GfxMode } from "@/utils/hostEnv";
 import {
   currentVersion,
   fetchLatestRelease,
+  fetchReleaseNotes,
   isNewer,
   readUpdAuto,
   runAutoUpdateCheck,
@@ -108,10 +109,12 @@ export function GeneralTab({
     if (isRemote || updChecking) return;
     setUpdChecking(true);
     try {
-      const { ver } = await fetchLatestRelease();
+      const release = await fetchLatestRelease();
       const current = currentVersion();
-      if (isNewer(ver, current)) {
-        showToast(t("upd.available", { ver }), "ok");
+      if (isNewer(release.ver, current)) {
+        // Háttérben indul, hogy lassú hálózaton se tartsa fel a frissítési ablak megnyitását
+        void fetchReleaseNotes(release.tag);
+        showToast(t("upd.available", { ver: release.ver }), "ok");
         openModal("update");
       } else {
         showToast(t("upd.upToDate", { ver: current }), "info");

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { Check, Copy, Download, ExternalLink, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -8,6 +8,7 @@ import { useSystemStore } from "@/store/systemStore";
 import {
   UPD_AUTO_DELAY_MS,
   UPD_PAGE,
+  buildReleaseNoteGroups,
   currentVersion,
   isNewer,
   ownReleaseUrl,
@@ -68,11 +69,16 @@ export function UpdateDialog() {
   // A felület saját keresésének eredménye csak a helyi gépre vonatkozik; a motor 6 óránként néz, ezért ez frissebb lehet
   const checked = useUpdateStore((s) => s.latest);
   const popupPending = useUpdateStore((s) => s.popupPending);
+  const rawNotes = useUpdateStore((s) => s.notes);
+  const notesTag = useUpdateStore((s) => s.notesTag);
   const current = currentVersion(engineVersion);
   const own = !isRemote && checked && isNewer(checked.ver, current) ? checked : null;
   const newVer =
     own && (!avail?.ver || isNewer(own.ver, avail.ver)) ? own.ver : avail?.ver || progress?.version || "";
   const releaseUrl = (own?.ver === newVer && own.url) || ownReleaseUrl(avail?.url) || UPD_PAGE;
+  const matchingNotes = !isRemote && own && own.ver === newVer && notesTag === own.tag ? rawNotes : null;
+  const noteGroups = matchingNotes ? buildReleaseNoteGroups(matchingNotes, current, newVer, lang) : [];
+  const hiddenNotes = noteGroups.reduce((sum, g) => sum + g.hidden, 0);
 
   const job = progress && (!progress.version || progress.version === newVer) ? progress : undefined;
   const errorCode = job?.phase === "error" ? job.error || "other" : updateResultError;
@@ -160,7 +166,32 @@ export function UpdateDialog() {
               </div>
             )}
 
-            <p className="m-0 text-ink-muted">{t("upd.noNotes")}</p>
+            {noteGroups.length > 0 ? (
+              <ul
+                className="m-0 pl-5 max-h-[55vh] overflow-y-auto flex flex-col gap-1.5 text-[12px] text-ink leading-[1.45]"
+                data-testid="update-notes"
+              >
+                {noteGroups.map((g) => (
+                  <Fragment key={g.version}>
+                    {noteGroups.length > 1 && (
+                      <li className="list-none -ml-5 mt-1.5 first:mt-0 font-semibold font-mono text-[11px] text-ink-muted">
+                        {g.version}
+                      </li>
+                    )}
+                    {g.notes.map((line, idx) => (
+                      <li key={`${g.version}-${idx}`}>{line}</li>
+                    ))}
+                  </Fragment>
+                ))}
+                {hiddenNotes > 0 && (
+                  <li className="list-none -ml-5 mt-1 text-ink-muted" data-testid="update-notes-more">
+                    {t("upd.more", { n: hiddenNotes })}
+                  </li>
+                )}
+              </ul>
+            ) : (
+              <p className="m-0 text-ink-muted">{t("upd.noNotes")}</p>
+            )}
 
             {/* Letöltési / telepítési állapot */}
             {statusText && (
