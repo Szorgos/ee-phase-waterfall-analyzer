@@ -658,7 +658,10 @@ public:
         );
         if (cb_.makeMicCapture && cb_.playerOpen && cb_.getParams && cb_.setParams) {
             aqulify::room::SessionDeps d;
-            d.bypassChain = [this](bool on) { setMeasureBypass(on); };
+            d.bypassChain = [this](aqulify::room::MeasureBypass mode) { setMeasureBypass(mode); };
+            d.chainPreampDb = [this]() -> float { return cb_.getParams().preampDb; };
+            // U2: a finomítás a lánc mostani EQ-jából indul (a felhasználó a javaslatot átállíthatta)
+            d.chainEq = [this]() { return aqulify::room::chainEqFromParams(cb_.getParams()); };
             d.playFile = [this](const std::string& path, std::string& err) {
                 return cb_.playerOpenBypass ? cb_.playerOpenBypass(path, err) : cb_.playerOpen(path, err);
             };
@@ -4608,6 +4611,8 @@ private:
         const std::string channel = msg.get("channel") ? msg.get("channel")->stringOr("both") : "both";
         const std::string inputDev = msg.get("input_device") ? msg.get("input_device")->stringOr("") : "";
         const bool append = msg.get("append") && msg.get("append")->b;
+        // U1: opcionális "verify": true – ellenőrző mérés a korrekcióval. A régi kliens nem küldi: a mérés a régi.
+        const bool verify = msg.get("verify") && msg.get("verify")->b;
 
         aqulify::room::MeasureConfig mcfg{};
         mcfg.channel = channel;
@@ -4635,11 +4640,16 @@ private:
             return;
         }
         std::string err;
-        if (!measure_->startMeasurement(mcfg, inputDev, err, append)) {
+        if (!measure_->startMeasurement(mcfg, inputDev, err, append, verify)) {
+            if (err == "NO_POINTS") {
+                sendText("{\"type\":\"measurement_error\",\"step_id\":\"measuring\",\"error\":\"NO_POINTS\",\"message\":\"Az ellenőrző méréshez előbb korrekció nélküli mérés kell.\"}");
+                return;
+            }
             sendText("{\"type\":\"measurement_error\",\"step_id\":\"measuring\",\"error\":\"BUSY\",\"message\":\"Már fut egy mérés vagy szintpróba.\"}");
             return;
         }
-        sendText("{\"type\":\"measurement_started\",\"channel\":\"" + media::jsonEscape(channel) + "\",\"level_db\":" + std::to_string(levelDb) + "}");
+        sendText("{\"type\":\"measurement_started\",\"channel\":\"" + media::jsonEscape(channel) + "\",\"level_db\":" + std::to_string(levelDb) +
+                 (verify ? ",\"verify\":true}" : "}"));
     }
 
     /**
@@ -4935,22 +4945,21 @@ private:
     }
 
     /**
-     * Mérési mód: az EQ, a konvolver, a hangszínező modulok, az előerősítés és a kimeneti fokozat (késleltetés,
-     * szint, polaritás) ki; a keresztváltó és a limiter marad. Kilépéskor a mérés előtti beállítás áll vissza.
+     * Mérési mód (room/measure_bypass.hpp). Full (korrekció nélküli mérés): az EQ, a konvolver, a hangszínező
+     * modulok, a Mono, az előerősítés, a mélyvágás és a kimeneti fokozat (késleltetés, szint, polaritás) ki; a
+     * keresztváltó és a limiter marad. Verify (ellenőrző mérés, U1): mint a Full (a hangszínező modulok, a
+     * Mono és a mélyvágás ki), de a korrekció (EQ, konvolver, előerősítés, kimeneti fokozat) bent marad. Off: a mérés előtti beállítás áll vissza. A valós
+     * idejű szál a meglévő úton (setParams → paraméterblokk) kapja meg; Windowson ugyanez a közös paraméterblokk
+     * az Equalizer APO pluginjában.
      */
-    void setMeasureBypass(bool on) {
+    void setMeasureBypass(aqulify::room::MeasureBypass mode) {
         if (!cb_.getParams || !cb_.setParams) return;
         std::lock_guard<std::mutex> lk(measureParamsMu_);
-        if (on) {
+        if (mode != aqulify::room::MeasureBypass::Off) {
             if (measureSaved_) return;
             measureSavedParams_ = cb_.getParams();
             measureSaved_ = true;
-            ParamData p = measureSavedParams_;
-            p.flags &= ~static_cast<uint32_t>(kFlagEq | kFlagCrossfeed | kFlagConvolver | kFlagBass | kFlagMagic | kFlagMono |
-                                              kFlagAutogain | kFlagOutStage | kFlagLoudness | kFlagStereoTools);
-            p.subsonicHz = 0;   // a mélyvágás a Mono kapcsolójától független, ezért külön kell kikapcsolni
-            p.preampDb = 0.0f;
-            cb_.setParams(p);
+            cb_.setParams(aqulify::room::measureBypassParams(measureSavedParams_, mode));
         } else {
             if (!measureSaved_) return;
             cb_.setParams(measureSavedParams_);
@@ -4985,6 +4994,12 @@ private:
                     bd.freq = static_cast<float>(num(item, "freq", 1000.0));
                     bd.gainDb = static_cast<float>(num(item, "gainDb", 0.0));
                     bd.q = static_cast<float>(num(item, "q", 1.0));
+                    // U2: opcionális mode / slope / width (a finomítás refine_bands listája küldi, hogy a nem állított
+                    // kézi sávok változatlanul térjenek vissza). A régi kliens nem küldi: RLC BT, x1, mint eddig.
+                    if (item.get("mode"))
+                        bd.mode = std::clamp(static_cast<int32_t>(num(item, "mode", 0.0)), 0, kEqFilterModeCount - 1);
+                    if (item.get("slope")) bd.slope = std::clamp(static_cast<int32_t>(num(item, "slope", 0.0)), 0, 3);
+                    if (item.get("width")) bd.width = std::clamp(static_cast<float>(num(item, "width", 4.0)), 0.0f, 12.0f);
                     out.push_back(bd);
                 }
             }

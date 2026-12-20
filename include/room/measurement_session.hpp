@@ -6,14 +6,27 @@
  *
  * Menete (startMeasurement):
  *  1. a gépen szóló zene szünetel; a mikrofon felvétele indul;
- *  2. a DSP-lánc mérési módba kerül (bypassChain(true): az EQ, a konvolver, a hangszínező modulok és a kimeneti
- *     késleltetés ki; a keresztváltó és a limiter marad – a hangszórók védelme);
+ *  2. a DSP-lánc mérési módba kerül (bypassChain(Full): az EQ, a konvolver, a hangszínező modulok és a kimeneti
+ *     késleltetés ki; a keresztváltó és a limiter marad – a hangszórók védelme). Ellenőrző mérésnél (U1, verify)
+ *     bypassChain(Verify): ugyanaz kapcsol ki, mint Full-nál (a hangszínező modulok, a Mono-keverés és a
+ *     mélyvágás), de a korrekció (EQ, konvolver, előerősítés, kimeneti fokozat) bent marad (measure_bypass.hpp);
  *  3. a mérőjel (log sweep egy ideiglenes WAV fájlból) a meglévő lejátszón szól, a választott csatorná(ko)n. A fájl
  *     bemelegítéssel kezdődik (K1): halk rózsaszín zaj, utána csend. A kimenet megnyitásának, a DAC
  *     újraszinkronizálásának és az erősítő ébredésének kattanása így a bemelegítésre esik. A háttérzaj a bemelegítés
  *     utáni csendből jön, amikor a kimenet már működik, és a kiértékelés is csak ott kezdődik;
- *  4. a lejátszás és a felvétel leáll, a lánc visszaáll (bypassChain(false)) – hiba és leállítás esetén is;
+ *  4. a lejátszás és a felvétel leáll, a lánc visszaáll (bypassChain(Off)) – hiba és leállítás esetén is;
  *  5. a felvétel kiértékelése a háttérszálon; az eredmény JSON-üzenetként a post-on át a felületre megy.
+ *
+ * Ellenőrző mérés (U1, startMeasurement(..., verify = true)): a pontjai külön listába kerülnek (verifyPoints_), és
+ * soha nem keverednek a korrekció nélküli pontokkal (points_): azokból készül a görbe, a cél és a javaslat, ezekből
+ * csak a verify_* eredménymezők (resultJson). Ellenőrző mérés csak korrekció nélküli pont mellett indul (NO_POINTS).
+ * F0a: keepIr mellett az ellenőrző pont IR-je is megmarad (külön, legfeljebb kMaxIrPoints pontnál); a getIr, a
+ * responseJson és rajtuk át a híd IR- és elemzőüzenetei a közös azonosítóval ezt is megtalálják.
+ *
+ * Finomító kör (U2, refine_eq.hpp): ha a motor ismeri a lánc EQ-ját (SessionDeps::chainEq), az ellenőrző pontokból a
+ * lánc mostani sávjainak finomítása is az eredménybe kerül (refine_*), vagy a leállás oka. Egy ellenőrző pontsor egy
+ * kör: append nélküli új ellenőrző mérés megváltozott lánccal új kört kezd (az előző kör görbéje a verifyHistory_-ba
+ * kerül); ugyanazzal a lánccal megismételve a kör pontjait cseréli.
  *
  * Szintellenőrzés (startLevelCheck): rövidebb bemelegítés után rózsaszín zaj a mérés szintjén, közben a mikrofon
  * szintje 100 ms-onként ("mic_level", a bemelegítés alatt nem); legfeljebb 15 s, vagy amíg a felület le nem állítja.
@@ -22,8 +35,10 @@
  * Platformfüggő rész nincs: a mikrofont a makeMic adja (mic_capture.hpp), a lejátszást a playFile.
  */
 #include "complex_response.hpp"
+#include "measure_bypass.hpp"
 #include "measurement_manager.hpp"
 #include "mic_capture.hpp"
+#include "refine_eq.hpp"
 #include "sweep.hpp"
 
 #include <algorithm>
@@ -45,7 +60,14 @@
 namespace aqulify::room {
 
 struct SessionDeps {
-    std::function<void(bool on)> bypassChain;                                  // mérési mód be / ki
+    std::function<void(MeasureBypass mode)> bypassChain;                       // mérési mód (Full / Verify) be, Off: ki
+    // Opcionális (U1): a lánc mérés alatt érvényes előerősítése (dB). Ellenőrző mérésnél a negatív előerősítés is
+    // bent van; a verify_preamp_db és a verify_low_snr mező ebből számol. Üres: a mezők nem mennek ki.
+    std::function<float()> chainPreampDb;
+    // Opcionális (U2): a lánc EQ-ja (be van-e kapcsolva, külön bal / jobb, a sávok). Ellenőrző mérés indulásakor
+    // pillanatkép készül róla: a finomítás ebből, a mérés alatt ténylegesen szóló sávokból indul. Üres: nincs
+    // finomítás (nincs refine_* és verify_round mező).
+    std::function<ChainEq()> chainEq;
     std::function<bool(const std::string& path, std::string& error)> playFile; // a motor lejátszója
     std::function<void()> stopPlayback;
     std::function<void()> pauseMedia;                                          // a szóló zene szüneteltetése
@@ -113,6 +135,9 @@ public:
     static constexpr size_t kLevelWarmupGapFrames = static_cast<size_t>(kLevelWarmupGapSec * kRate);
     static constexpr double kMaxTailSec = 4.0;     // "zengés" mód: a leghosszabb lecsengés (a konvolver-tár 5,46 s-ig fogad)
     static constexpr size_t kMaxIrPoints = 10;     // ennyi pont IR-je marad meg; a régebbieké törlődik (a pont marad)
+    // F0b: "both" mérésnél a bal szakasz vége ennyivel a jobb sweep lejátszásának kezdete előtt (az óraeltérés és a
+    // nulla késésű hurok tartaléka; a valódi rendszerkésés ennél nagyobb)
+    static constexpr double kSplitGuardSec = 0.010;
 
     /** Egy pont megtartott hosszú IR-je egy csatornán ("left", "right" vagy "mono"). */
     struct StoredIr {
@@ -147,10 +172,20 @@ public:
         return o.str();
     }
 
-    /** Mérés indítása a háttérben; false: már fut egy mérés (error = "BUSY"). append=true: hozzáfűzi a pontokhoz. */
-    bool startMeasurement(const MeasureConfig& cfg, const std::string& device, std::string& error, bool append = false) {
+    /**
+     * Mérés indítása a háttérben; false: már fut egy mérés (error = "BUSY"). append=true: hozzáfűzi a pontokhoz.
+     * verify=true (U1): ellenőrző mérés a korrekcióval (bypassChain(Verify)); a pont az ellenőrző pontok közé kerül
+     * (append=false: azok törlődnek előtte). Korrekció nélküli pont nélkül nem indul (error = "NO_POINTS").
+     */
+    bool startMeasurement(const MeasureConfig& cfg, const std::string& device, std::string& error, bool append = false,
+                          bool verify = false) {
         if (!begin(error)) return false;
-        worker_ = std::thread([this, cfg, device, append] { runMeasurement(cfg, device, append); finish(); });
+        if (verify && pointCount() == 0) {
+            finish();
+            error = "NO_POINTS";
+            return false;
+        }
+        worker_ = std::thread([this, cfg, device, append, verify] { runMeasurement(cfg, device, append, verify); finish(); });
         return true;
     }
 
@@ -168,13 +203,25 @@ public:
         bool emptyAfter = false;
         {
             std::lock_guard<std::mutex> lk(pointsMu_);
-            auto it = std::remove_if(points_.begin(), points_.end(),
-                                     [pointId](const StoredPoint& p) { return p.id == pointId; });
+            auto byId = [pointId](const StoredPoint& p) { return p.id == pointId; };
+            auto it = std::remove_if(points_.begin(), points_.end(), byId);
             if (it != points_.end()) {
                 points_.erase(it, points_.end());
                 found = true;
+            } else {
+                // U1: az azonosítók a két listában közös számlálóból jönnek, így egy ellenőrző pont is törölhető
+                auto vit = std::remove_if(verifyPoints_.begin(), verifyPoints_.end(), byId);
+                if (vit != verifyPoints_.end()) {
+                    verifyPoints_.erase(vit, verifyPoints_.end());
+                    found = true;
+                }
             }
             emptyAfter = points_.empty();
+            // Korrekció nélküli pont nélkül az ellenőrző pontoknak nincs viszonyítási alapja (cél, előtte-RMS)
+            if (emptyAfter) {
+                verifyPoints_.clear();
+                verifyHistory_.clear();   // U2: a körök is
+            }
         }
         if (!found) { error = "NOT_FOUND"; return false; }
         if (emptyAfter) {
@@ -189,11 +236,104 @@ public:
     void clearPoints() {
         std::lock_guard<std::mutex> lk(pointsMu_);
         points_.clear();
+        verifyPoints_.clear();
+        verifyHistory_.clear();
     }
 
+    /** A korrekció nélküli pontok száma (az ellenőrző pontok nélkül). */
     size_t pointCount() const {
         std::lock_guard<std::mutex> lk(pointsMu_);
         return points_.size();
+    }
+
+    /** Az ellenőrző (verify) pontok száma (U1). */
+    size_t verifyPointCount() const {
+        std::lock_guard<std::mutex> lk(pointsMu_);
+        return verifyPoints_.size();
+    }
+
+    // U1: a maradék hiba (verify_residual_rms_db) sávja és simítása; rögzített, a felület simításától független
+    static constexpr double kResidualLowHz = 30.0;
+    static constexpr double kResidualHighHz = 500.0;
+    static constexpr int kResidualSmoothing = 6;          // 1/6 oktáv
+    static_assert(kResidualLowHz == kRefineBandLowHz && kResidualHighHz == kRefineBandHighHz,
+                  "a finomítás (U2) a maradék RMS sávjában dolgozik");
+    // verify_low_snr: negatív előerősítés mellett ennyivel (dB) romlott a jel-zaj viszony a korrekció nélkülihez képest
+    static constexpr double kVerifySnrDropWarnDb = 3.0;
+    static constexpr double kVerifyPreampWarnDb = -0.5;   // ennél negatívabb előerősítés számít
+
+    /**
+     * A maradék hiba RMS-e (dB): a görbe kResidualSmoothing-os simítás és 300 Hz – 3 kHz 0 dB-re igazítás után,
+     * a célgörbe pontjain (log-frekvencián egyenletes rács) kResidualLowHz..kResidualHighHz között. A görbe a cél
+     * rácsára log-frekvenciás lineáris interpolációval kerül. NaN: nincs pont a sávban.
+     */
+    static double residualRmsDb(const std::vector<FreqPoint>& raw, const std::vector<FreqPoint>& target) {
+        if (raw.empty() || target.empty()) return NAN;
+        std::vector<FreqPoint> s = smoothSpectrum(raw, kResidualSmoothing);
+        const float ref = midbandMeanDb(s);
+        double ss = 0.0;
+        int n = 0;
+        for (const auto& t : target) {
+            if (t.freq < kResidualLowHz || t.freq > kResidualHighHz) continue;
+            const double d = static_cast<double>(interpDb(s, t.freq)) - ref - t.magDb;
+            ss += d * d;
+            ++n;
+        }
+        return n > 0 ? std::sqrt(ss / n) : NAN;
+    }
+
+    /**
+     * U2: a maradék hibához használt görbe a cél teljes rácsán: kResidualSmoothing-os simítás, 300 Hz – 3 kHz 0 dB-re
+     * igazítás (mint a residualRmsDb-ben). A cél − görbe különbség a finomítás bemenete. Üres: nincs görbe vagy cél.
+     */
+    static std::vector<FreqPoint> residualGridCurve(const std::vector<FreqPoint>& raw, const std::vector<FreqPoint>& target) {
+        if (raw.empty() || target.empty()) return {};
+        const std::vector<FreqPoint> s = smoothSpectrum(raw, kResidualSmoothing);
+        const float ref = midbandMeanDb(s);
+        std::vector<FreqPoint> out = target;
+        for (auto& p : out) {
+            p.magDb = interpDb(s, p.freq) - ref;
+            p.phaseDeg = 0.0f;
+        }
+        return out;
+    }
+
+    /**
+     * U2: a pontok közti szórás. Pontonként a residualGridCurve görbe, frekvenciánként a pontok szórása (n − 1-es
+     * nevezővel), ennek RMS-e kResidualLowHz..kResidualHighHz között a cél rácsán. NaN: 2-nél kevesebb pont.
+     */
+    static double pointSpreadRmsDb(const std::vector<std::vector<FreqPoint>>& raws, const std::vector<FreqPoint>& target) {
+        if (raws.size() < 2 || target.empty()) return NAN;
+        std::vector<std::vector<FreqPoint>> cs;
+        for (const auto& r : raws) {
+            if (r.empty()) return NAN;
+            cs.push_back(residualGridCurve(r, target));
+        }
+        double ss = 0.0;
+        int n = 0;
+        for (size_t i = 0; i < target.size(); ++i) {
+            if (target[i].freq < kResidualLowHz || target[i].freq > kResidualHighHz) continue;
+            double m = 0.0;
+            for (const auto& c : cs) m += c[i].magDb;
+            m /= static_cast<double>(cs.size());
+            double v = 0.0;
+            for (const auto& c : cs) v += (c[i].magDb - m) * (c[i].magDb - m);
+            ss += v / static_cast<double>(cs.size() - 1);
+            ++n;
+        }
+        return n > 0 ? std::sqrt(ss / n) : NAN;
+    }
+
+    /** A görbe értéke f-nél (log-frekvenciás lineáris interpoláció; a széleken az utolsó érték). */
+    static float interpDb(const std::vector<FreqPoint>& c, float f) {
+        if (c.empty()) return 0.0f;
+        if (f <= c.front().freq) return c.front().magDb;
+        if (f >= c.back().freq) return c.back().magDb;
+        const auto it = std::lower_bound(c.begin(), c.end(), f, [](const FreqPoint& p, float v) { return p.freq < v; });
+        if (it->freq == f) return it->magDb;
+        const auto lo = it - 1;
+        const double t = (std::log(f) - std::log(lo->freq)) / (std::log(it->freq) - std::log(lo->freq));
+        return static_cast<float>(lo->magDb + t * (it->magDb - lo->magDb));
     }
 
     /** Nyers (nem normált) rózsaszín zaj, Paul Kellet-féle szűrővel, rögzített maggal (determinisztikus). */
@@ -264,15 +404,20 @@ public:
         return dropped;
     }
 
-    /** Egy pont megtartott IR-je ("left" / "right" / "mono"); false: nincs ilyen pont, vagy az IR-je nincs meg. */
+    /**
+     * Egy pont megtartott IR-je ("left" / "right" / "mono"); false: nincs ilyen pont, vagy az IR-je nincs meg.
+     * F0a: az ellenőrző pontoké is (az azonosító a két listában közös számlálóból jön, így egyértelmű).
+     */
     bool getIr(int pointId, const std::string& channel, StoredIr& out) const {
         std::lock_guard<std::mutex> lk(pointsMu_);
-        for (const auto& p : points_) {
-            if (p.id != pointId) continue;
-            for (const auto& s : p.irs) {
-                if (s.channel == channel && !s.ir.empty()) { out = s; return true; }
+        for (const auto* list : { &points_, &verifyPoints_ }) {
+            for (const auto& p : *list) {
+                if (p.id != pointId) continue;
+                for (const auto& s : p.irs) {
+                    if (s.channel == channel && !s.ir.empty()) { out = s; return true; }
+                }
+                return false;
             }
-            return false;
         }
         return false;
     }
@@ -328,6 +473,39 @@ private:
         LrCompare lr{};
         std::vector<StoredIr> irs;   // csak keepIr esetén (legfeljebb kMaxIrPoints pontnál)
         bool hasIr = false;          // csak az újraszámoló másolatban (az IR-ek nélkül másolunk)
+        float chainPreampDb = NAN;   // U1, csak ellenőrző pontnál: a lánc előerősítése a mérés alatt (NaN: ismeretlen)
+        ChainEq chain;               // U2, csak ellenőrző pontnál: a lánc EQ-ja a mérés alatt (pillanatkép)
+        bool hasChain = false;       // a chain ismert (SessionDeps::chainEq megvan)
+    };
+
+    /** U2: egy lezárt ellenőrző kör (pontsor) a következő kör javulásának méréséhez. */
+    struct VerifySet {
+        ChainEq chain;
+        bool hasChain = false;
+        std::vector<FreqPoint> raw, rawL, rawR;   // a pontok simítatlan teljesítményátlaga (L/R: ha minden pont "both")
+    };
+
+    /** U1: az ellenőrző pontok kiértékelése a resultJson-nak (csak ha van ellenőrző pont). */
+    struct VerifyBlock {
+        bool fromVerifyMeasurement = false;            // az eredményt ellenőrző mérés váltotta ki ("verify": true)
+        std::vector<StoredPoint> pts;                  // id, snr_db, peak_db
+        std::vector<FreqPoint> measured;               // a korrekció nélküli eredmény freqs-rácsán, cfg-simítással
+        std::vector<FreqPoint> measuredL, measuredR;   // csak ha minden ellenőrző pont "both"
+        double residualRms = NAN, beforeResidualRms = NAN;
+        double residualRmsL = NAN, residualRmsR = NAN, beforeResidualRmsL = NAN, beforeResidualRmsR = NAN;
+        float snrDb = 0.0f, snrDropDb = 0.0f;
+        float preampDb = NAN;                          // a legnegatívabb ismert előerősítés (NaN: nem ismert)
+        bool lowSnr = false;
+        // U2: a finomító kör (csak ha minden ellenőrző pontnál ismert a lánc EQ-ja)
+        bool hasRefine = false;
+        int round = 0;                                 // a mért kör (1: az egy körös javaslat korrekciója)
+        RefineStop stop = RefineStop::None;
+        double refineRms = NAN, refinePrevRms = NAN, refineSpread = NAN, refinePredicted = NAN;
+        bool refineAttempted = false;                  // a finomítás lefutott (nem állt le előtte)
+        bool hasAvgBands = false, hasLrBands = false;
+        std::vector<ee_analyzer::EqBandPod> refineBands, refineBandsL, refineBandsR;
+        float refinePreampDb = 0.0f;
+        std::vector<float> refineSkippedDips;
     };
 
     SessionDeps d_;
@@ -336,7 +514,9 @@ private:
     std::atomic<bool> stopReq_{false};
     mutable std::mutex pointsMu_;
     std::vector<StoredPoint> points_;
-    int nextPointId_ = 1;
+    std::vector<StoredPoint> verifyPoints_;   // U1: ellenőrző pontok, külön lista (soha nem kerülnek a points_ közé)
+    std::vector<VerifySet> verifyHistory_;    // U2: a korábbi ellenőrző körök (a mostani a verifyPoints_)
+    int nextPointId_ = 1;                     // közös számláló: az azonosító a két listában együtt egyedi
     int irDroppedPointId_ = 0;   // a legutóbbi mérésnél IR-jét vesztett pont (0: nem esett ki), a következő eredménybe
 
     bool begin(std::string& error) {
@@ -383,7 +563,7 @@ private:
     bool playAndRecord(const std::string& device, const std::string& wavPath, double recordSec,
                        const std::function<bool(double elapsed, float peak)>& onTick,
                        std::vector<float>& recorded, size_t& framesAtPlay, std::string& step,
-                       int preSilentMs = 450) {
+                       int preSilentMs = 450, MeasureBypass mode = MeasureBypass::Full) {
         if (d_.pauseMedia) d_.pauseMedia();
         auto mic = d_.makeMic ? d_.makeMic() : nullptr;
         if (!mic) {
@@ -399,7 +579,7 @@ private:
         // innen, hanem a bemelegítés utáni csendből méri (runMeasurement), mert itt a kimenet még nem működik.
         if (preSilentMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(preSilentMs));
         mic->takePeak();
-        if (d_.bypassChain) d_.bypassChain(true);
+        if (d_.bypassChain) d_.bypassChain(mode);
         std::this_thread::sleep_for(std::chrono::milliseconds(120));   // a paraméterek érvénybe lépése
         framesAtPlay = mic->recordedFrames();
         std::string perr;
@@ -419,7 +599,7 @@ private:
             if (!onTick(el, mic->takePeak())) break;
         }
         if (d_.stopPlayback) d_.stopPlayback();
-        if (d_.bypassChain) d_.bypassChain(false);
+        if (d_.bypassChain) d_.bypassChain(MeasureBypass::Off);
         recorded = mic->stop();
         step = ok ? "done" : (stopReq_ ? "stopped" : "error");
         if (stopReq_) post("{\"type\":\"measurement_stopped\"}");
@@ -435,7 +615,13 @@ private:
      */
     static constexpr double kGapSec = 1.0;
 
-    void runMeasurement(MeasureConfig cfg, const std::string& device, bool append) {
+    void runMeasurement(MeasureConfig cfg, const std::string& device, bool append, bool verify = false) {
+        // F0a: keepIr mellett az ellenőrző pont IR-je is megmarad (getIr, responseJson, elemzés: a közös azonosítóval)
+        // A negatív előerősítés ellenőrző mérésnél bent van (a Verify mód nem nyúl hozzá): a mérés előtti érték érvényes
+        const float chainPreamp = (verify && d_.chainPreampDb) ? d_.chainPreampDb() : NAN;
+        // U2: a lánc EQ-ja, ahogy az ellenőrző mérés alatt szól (a Verify mód nem nyúl hozzá); a finomítás ebből indul
+        const bool knowChain = verify && static_cast<bool>(d_.chainEq);
+        const ChainEq chainSnap = knowChain ? d_.chainEq() : ChainEq{};
         const float amp = static_cast<float>(std::pow(10.0, std::clamp(cfg.levelDb, -60.0f, -6.0f) / 20.0));
         const auto sweep = generateLogSweep(cfg.startFreq, cfg.endFreq, cfg.durationSec, kRate, amp);
         const bool both = cfg.channel != "left" && cfg.channel != "right";
@@ -491,7 +677,7 @@ private:
               << ",\"level_db\":" << peakDbfs(peak) << ",\"status\":" << jsonStr("Mérőjel lejátszása és felvétele...") << "}";
             post(o.str());
             return el < recordSec;
-        }, rec, atPlay, step);
+        }, rec, atPlay, step, 450, verify ? MeasureBypass::Verify : MeasureBypass::Full);
         std::error_code ec;
         std::filesystem::remove(wav, ec);
         if (!ok) return;
@@ -553,10 +739,18 @@ private:
                 pt.irs.push_back({ cfg.channel == "left" ? "left" : (cfg.channel == "right" ? "right" : "mono"),
                                    std::move(res.longIr), res.longIrPeak, static_cast<double>(cfg.durationSec) });
         } else {
-            // "both": a felvétel kettévágása a két sweep közti szünet közepénél (a rendszerkésés < 0,5 s); zengés
-            // módban a bal sweep vége után tailSec-nél (a jobb sweep előtt 0,5 s-mal)
+            // "both": a jobb szakasz a két sweep közti szünet közepénél kezdődik (a rendszerkésés < 0,5 s); zengés
+            // módban a bal sweep vége után tailSec-nél (a jobb sweep előtt 0,5 s-mal). Ez a vágás a régi.
             const size_t split = std::min(rec.size(), sweepAt + sweep.size() + splitOff);
-            std::vector<float> recL(rec.begin(), rec.begin() + static_cast<std::ptrdiff_t>(split));
+            // F0b: a bal szakasz tovább tart, a jobb sweep lejátszásának kezdete előtt kSplitGuardSec-ig. A jobb
+            // hangszóró hangja ennél korábban nem érkezhet meg (a rendszerkésés nem negatív), így a bal szakaszban
+            // csak a bal lecsengése és csend van. A bal hosszú IR a csúcs után szünet − késés − kSplitGuardSec hosszú
+            // (alapmódban 1 s szünetnél 0,5 s késésig is ≥ 0,49 s; a régi vágásnál 0,5 s − késés volt). A két szakasz
+            // átfedhet: a jobb elemzése (és az érkezési különbség) a régi vágásból számol, változatlanul.
+            const size_t secondAt = sweepAt + sweep.size() + gap;          // a jobb sweep kezdete a kiértékelt felvételben
+            const size_t guard = static_cast<size_t>(kSplitGuardSec * kRate);
+            const size_t splitL = std::min(rec.size(), std::max(split, secondAt > guard ? secondAt - guard : 0));
+            std::vector<float> recL(rec.begin(), rec.begin() + static_cast<std::ptrdiff_t>(splitL));
             std::vector<float> recR(rec.begin() + static_cast<std::ptrdiff_t>(split), rec.end());
             MeasureResult rl = mgr.analyzeRecording(cfg, kRate, recL, progress);
             if (!rl.success) {
@@ -594,9 +788,44 @@ private:
             }
         }
 
+        if (verify) {
+            pt.chainPreampDb = chainPreamp;
+            pt.chain = chainSnap;
+            pt.hasChain = knowChain;
+            {
+                std::lock_guard<std::mutex> lk(pointsMu_);
+                if (!append) {
+                    // U2: megváltozott lánccal új kör kezdődik (az eddigi a körök közé kerül); ugyanazzal a lánccal
+                    // az ismételt mérés a kör pontjait cseréli (törölt pontsornál a legutóbbi lezárt kört)
+                    if (!verifyPoints_.empty()) {
+                        if (!sameRound(verifyPoints_.back(), pt.hasChain, pt.chain))
+                            verifyHistory_.push_back(summarizeVerify(verifyPoints_));
+                    } else if (!verifyHistory_.empty() &&
+                               sameRound(verifyHistory_.back().hasChain, verifyHistory_.back().chain, pt.hasChain, pt.chain)) {
+                        verifyHistory_.pop_back();
+                    }
+                    verifyPoints_.clear();
+                }
+                pt.id = nextPointId_++;
+                verifyPoints_.push_back(std::move(pt));
+                // F0a: az ellenőrző pontoknál is legfeljebb kMaxIrPoints IR marad (külön korlát, hogy az ellenőrzés ne
+                // vegye el a korrekció nélküli pontok IR-jét). Az ir_dropped_point_id csak a korrekció nélküli
+                // pontokról szól (a felület a points listában keresi), ezért ezt nem jelentjük benne.
+                dropOldestIrs(verifyPoints_, kMaxIrPoints);
+            }
+            // Az eredmény a korrekció nélküli pontokból újraszámolt teljes eredmény (recomputed: true) és a verify_*
+            // mezők. Ha közben a korrekció nélküli pontok elfogytak, nincs mihez viszonyítani.
+            if (!recomputeAndPost(cfg, true, progress, true))
+                postError("analysis", "NO_POINTS", "Az ellenőrző méréshez nincs korrekció nélküli mérési pont.");
+            return;
+        }
         {
             std::lock_guard<std::mutex> lk(pointsMu_);
-            if (!append) points_.clear();
+            if (!append) {
+                points_.clear();
+                verifyPoints_.clear();   // U1: új korrekció nélküli mérés: a régi ellenőrzés már nem rá vonatkozik
+                verifyHistory_.clear();  // U2: a körök is újrakezdődnek
+            }
             pt.id = nextPointId_++;
             points_.push_back(std::move(pt));
             irDroppedPointId_ = dropOldestIrs(points_, kMaxIrPoints);
@@ -604,14 +833,61 @@ private:
         recomputeAndPost(cfg, false, progress);
     }
 
+    /** U2: ugyanaz a kör-e (a lánc EQ-ja ugyanaz; ismeretlen láncnál nincs kör-nyilvántartás: mindig ugyanaz). */
+    static bool sameRound(bool hasA, const ChainEq& a, bool hasB, const ChainEq& b) {
+        if (!hasA || !hasB) return hasA == hasB;
+        return sameChainEq(a, b);
+    }
+    static bool sameRound(const StoredPoint& p, bool hasB, const ChainEq& b) { return sameRound(p.hasChain, p.chain, hasB, b); }
+
+    /** U2: egy lezárt ellenőrző pontsor összefoglalója (a lánc és a pontok simítatlan teljesítményátlaga). */
+    static VerifySet summarizeVerify(const std::vector<StoredPoint>& vp) {
+        VerifySet s;
+        if (vp.empty()) return s;
+        s.chain = vp.back().chain;
+        s.hasChain = vp.back().hasChain;
+        std::vector<std::vector<FreqPoint>> raw, rl, rr;
+        for (const auto& p : vp) {
+            raw.push_back(p.rawResponse);
+            if (!p.rawLeft.empty() && !p.rawRight.empty()) {
+                rl.push_back(p.rawLeft);
+                rr.push_back(p.rawRight);
+            }
+        }
+        s.raw = powerAveragePositions(raw);
+        if (rl.size() == vp.size()) {
+            s.rawL = powerAveragePositions(rl);
+            s.rawR = powerAveragePositions(rr);
+        }
+        return s;
+    }
+
     /** A tárolt pontok simítása, teljesítményátlagolása, 0 dB-re igazítása és kiértékelése (finalize). */
     bool recomputeAndPost(const MeasureConfig& cfg, bool isRecompute,
-                          MeasurementManager::ProgressCallback progress) {
+                          MeasurementManager::ProgressCallback progress, bool fromVerify = false) {
         std::vector<StoredPoint> pts;
+        std::vector<StoredPoint> vpts;   // U1: az ellenőrző pontok másolata (üres: nincs verify_* mező)
+        std::vector<VerifySet> hist;     // U2: a korábbi ellenőrző körök
         int irDropped = 0;
         {
             std::lock_guard<std::mutex> lk(pointsMu_);
             if (points_.empty()) return false;
+            hist = verifyHistory_;
+            vpts.reserve(verifyPoints_.size());
+            for (const auto& p : verifyPoints_) {
+                StoredPoint c;
+                c.id = p.id;
+                c.channel = p.channel;
+                c.rawResponse = p.rawResponse;
+                c.rawLeft = p.rawLeft;
+                c.rawRight = p.rawRight;
+                c.snrDb = p.snrDb;
+                c.peakLevelDbfs = p.peakLevelDbfs;
+                c.chainPreampDb = p.chainPreampDb;
+                c.chain = p.chain;
+                c.hasChain = p.hasChain;
+                vpts.push_back(std::move(c));
+            }
             // Másolat az IR-ek nélkül (azok több MB-osak; az újraszámolás a csúszkáknál gyakori)
             pts.reserve(points_.size());
             for (const auto& p : points_) {
@@ -719,8 +995,182 @@ private:
             // Közös előerősítés a két csatornára: a kettő közül a negatívabb, hogy az L/R egyensúly ne tolódjon el
             avg.recommendedPreampDb = std::min(avgL.recommendedPreampDb, avgR.recommendedPreampDb);
         }
-        post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped));
+        VerifyBlock vb;
+        const bool hasVerify = !vpts.empty();
+        if (hasVerify) {
+            vb = evaluateVerify(effCfg, avg, pL, pR, std::move(vpts), hist, pts);
+            vb.fromVerifyMeasurement = fromVerify;
+        }
+        post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped, hasVerify ? &vb : nullptr));
         return true;
+    }
+
+    /** Teljesítményátlag és 300 Hz – 3 kHz 0 dB-re igazítás (mint a korrekció nélküli görbénél). */
+    static std::vector<FreqPoint> averageNormalized(const std::vector<std::vector<FreqPoint>>& curves) {
+        std::vector<FreqPoint> a = powerAveragePositions(curves);
+        const float ref = midbandMeanDb(a);
+        for (auto& p : a) p.magDb -= ref;
+        return a;
+    }
+
+    /** A görbe átvétele a grid frekvenciáira (azonos rácsnál változatlan értékek). */
+    static std::vector<FreqPoint> onGrid(const std::vector<FreqPoint>& c, const std::vector<FreqPoint>& grid) {
+        std::vector<FreqPoint> out = grid;
+        for (auto& p : out) { p.magDb = interpDb(c, p.freq); p.phaseDeg = 0.0f; }
+        return out;
+    }
+
+    /**
+     * U1: az ellenőrző pontok kiértékelése. A görbe ugyanúgy készül, mint a korrekció nélküli (pontonként
+     * cfg-simítás, teljesítményátlag, 0 dB-re igazítás), és annak freqs-rácsára kerül. A maradék hiba a cél
+     * (r.targetCurve) és a 1/6 oktávra simított görbe különbségének RMS-e 30–500 Hz-en (residualRmsDb), előtte
+     * (a korrekció nélküli pontok) és utána (az ellenőrző pontok) ugyanazzal a módszerrel.
+     */
+    static VerifyBlock evaluateVerify(const MeasureConfig& cfg, const MeasureResult& r, const MeasureResult* rl,
+                                      const MeasureResult* rr, std::vector<StoredPoint> vpts,
+                                      const std::vector<VerifySet>& hist = {},
+                                      const std::vector<StoredPoint>& basePts = {}) {
+        VerifyBlock vb;
+        std::vector<std::vector<FreqPoint>> sm, raw, smL, smR, rawL, rawR;
+        float minSnr = vpts.front().snrDb;
+        float preamp = NAN;
+        for (const auto& p : vpts) {
+            sm.push_back(smoothSpectrum(p.rawResponse, cfg.smoothingFraction));
+            raw.push_back(p.rawResponse);
+            if (!p.rawLeft.empty() && !p.rawRight.empty()) {
+                smL.push_back(smoothSpectrum(p.rawLeft, cfg.smoothingFraction));
+                smR.push_back(smoothSpectrum(p.rawRight, cfg.smoothingFraction));
+                rawL.push_back(p.rawLeft);
+                rawR.push_back(p.rawRight);
+            }
+            minSnr = std::min(minSnr, p.snrDb);
+            if (!std::isnan(p.chainPreampDb)) preamp = std::isnan(preamp) ? p.chainPreampDb : std::min(preamp, p.chainPreampDb);
+        }
+        const auto& grid = r.smoothedResponse;
+        vb.measured = onGrid(averageNormalized(sm), grid);
+        vb.residualRms = residualRmsDb(powerAveragePositions(raw), r.targetCurve);
+        vb.beforeResidualRms = residualRmsDb(r.rawResponse, r.targetCurve);
+        if (smL.size() == vpts.size() && smR.size() == vpts.size()) {
+            vb.measuredL = onGrid(averageNormalized(smL), grid);
+            vb.measuredR = onGrid(averageNormalized(smR), grid);
+            vb.residualRmsL = residualRmsDb(powerAveragePositions(rawL), r.targetCurve);
+            vb.residualRmsR = residualRmsDb(powerAveragePositions(rawR), r.targetCurve);
+            if (rl && rr) {
+                vb.beforeResidualRmsL = residualRmsDb(rl->rawResponse, r.targetCurve);
+                vb.beforeResidualRmsR = residualRmsDb(rr->rawResponse, r.targetCurve);
+            }
+        }
+        vb.snrDb = minSnr;
+        vb.snrDropDb = r.snrDb - minSnr;
+        vb.preampDb = preamp;
+        vb.lowSnr = !std::isnan(preamp) && preamp < kVerifyPreampWarnDb && vb.snrDropDb >= kVerifySnrDropWarnDb;
+        bool allChain = true;
+        for (const auto& p : vpts) allChain = allChain && p.hasChain;
+        if (allChain) evaluateRefine(vb, cfg, r, rl, rr, vpts, raw, rawL, rawR, hist, basePts);
+        vb.pts = std::move(vpts);
+        return vb;
+    }
+
+    /**
+     * U2: a finomító kör (refine_eq.hpp). A mért kör a korábbi körök száma + 1. Melyik görbe melyik láncsávokból
+     * indul: közös EQ-nál az átlaggörbe (refine_bands) a közös sávokból, és ha minden pont "both", a bal és a jobb
+     * görbe is (refine_bands_left / _right), mint az egy körös javaslatnál; külön bal / jobb EQ-nál "both" pontokkal a
+     * bal és a jobb görbe a saját sávjaiból, egy csatornás pontokkal az átlaggörbe a mért csatorna sávjaiból. A
+     * leállás mértéke az átlaggörbe maradéka (ha az átlag nem finomítható: a bal és a jobb maradék négyzetes átlaga).
+     */
+    static void evaluateRefine(VerifyBlock& vb, const MeasureConfig& cfg, const MeasureResult& r, const MeasureResult* rl,
+                               const MeasureResult* rr, const std::vector<StoredPoint>& vpts,
+                               const std::vector<std::vector<FreqPoint>>& raw,
+                               const std::vector<std::vector<FreqPoint>>& rawL,
+                               const std::vector<std::vector<FreqPoint>>& rawR, const std::vector<VerifySet>& hist,
+                               const std::vector<StoredPoint>& basePts) {
+        using ee_analyzer::EqBandPod;
+        if (vpts.empty()) return;
+        vb.hasRefine = true;
+        vb.round = static_cast<int>(hist.size()) + 1;
+        const ChainEq& chain = vpts.front().chain;
+        std::string vch = vpts.front().channel;
+        for (const auto& p : vpts) {
+            if (!sameChainEq(p.chain, chain)) { vb.stop = RefineStop::ChainChanged; return; }
+            if (p.channel != vch) vch = "mixed";
+        }
+        const bool lrAvail = rawL.size() == vpts.size() && rawR.size() == vpts.size();
+        const std::vector<EqBandPod> none;
+        const bool split = chain.eqOn && chain.split;
+        const std::vector<EqBandPod>& eqL = chain.eqOn ? chain.bands : none;
+        const std::vector<EqBandPod>& eqR = chain.eqOn ? (split ? chain.bandsR : chain.bands) : none;
+        const std::vector<EqBandPod>* avgStart = nullptr;
+        if (!split || vch == "left") avgStart = &eqL;
+        else if (vch == "right") avgStart = &eqR;
+        const bool doAvg = avgStart != nullptr;
+        const bool doLr = lrAvail;
+        if (!doAvg && !doLr) { vb.stop = RefineStop::ChannelMismatch; return; }
+
+        const auto& tgt = r.targetCurve;
+        auto comb = [](double a, double b) { return std::isfinite(a) && std::isfinite(b) ? std::sqrt(0.5 * (a * a + b * b)) : NAN; };
+        auto spreadOf = [&](const std::vector<std::vector<FreqPoint>>& v, int which) {
+            if (v.size() >= 2) return pointSpreadRmsDb(v, tgt);
+            std::vector<std::vector<FreqPoint>> b;
+            for (const auto& p : basePts) {
+                const auto& c = which == 0 ? p.rawResponse : (which == 1 ? p.rawLeft : p.rawRight);
+                if (c.empty()) return static_cast<double>(NAN);
+                b.push_back(c);
+            }
+            return pointSpreadRmsDb(b, tgt);
+        };
+        if (doAvg) {
+            vb.refineRms = vb.residualRms;
+            vb.refinePrevRms = hist.empty() ? NAN : residualRmsDb(hist.back().raw, tgt);
+            vb.refineSpread = spreadOf(raw, 0);
+        } else {
+            vb.refineRms = comb(vb.residualRmsL, vb.residualRmsR);
+            vb.refinePrevRms = hist.empty() ? NAN
+                                            : comb(residualRmsDb(hist.back().rawL, tgt), residualRmsDb(hist.back().rawR, tgt));
+            vb.refineSpread = comb(spreadOf(rawL, 1), spreadOf(rawR, 2));
+        }
+        vb.stop = refineStopReason(vb.round, vb.refinePrevRms, vb.refineRms, vb.refineSpread);
+        if (vb.stop != RefineStop::None) return;
+
+        vb.refineAttempted = true;
+        auto addDips = [&](const std::vector<float>& d) {
+            for (float f : d) {
+                bool dup = false;
+                for (float e : vb.refineSkippedDips) dup = dup || std::fabs(std::log2(f / std::max(1.0f, e))) < 0.35f;
+                if (!dup) vb.refineSkippedDips.push_back(f);
+            }
+        };
+        auto run = [&](const std::vector<FreqPoint>& curveRaw, const std::vector<EqBandPod>& start, float cutoff) {
+            RefineResult rr0 = refineEq(residualGridCurve(curveRaw, tgt), tgt, start, cutoff, cfg.maxBands, cfg.maxBoostDb,
+                                        cfg.maxCutDb, cfg.eqLimits);
+            addDips(rr0.skippedDips);
+            return rr0;
+        };
+        bool changed = false;
+        RefineResult ra, rlr, rrr;
+        if (doAvg) {
+            ra = run(powerAveragePositions(raw), *avgStart, r.speakerLowCutoffHz);
+            changed = changed || ra.changed;
+        }
+        if (doLr) {
+            rlr = run(powerAveragePositions(rawL), eqL, rl ? rl->speakerLowCutoffHz : r.speakerLowCutoffHz);
+            rrr = run(powerAveragePositions(rawR), eqR, rr ? rr->speakerLowCutoffHz : r.speakerLowCutoffHz);
+            changed = changed || rlr.changed || rrr.changed;
+        }
+        if (!changed) { vb.stop = RefineStop::NothingToRefine; return; }
+        if (doAvg) {
+            vb.hasAvgBands = true;
+            vb.refineBands = std::move(ra.bands);
+            vb.refinePreampDb = ra.preampDb;
+            vb.refinePredicted = ra.predictedRmsDb;
+        }
+        if (doLr) {
+            vb.hasLrBands = true;
+            vb.refineBandsL = std::move(rlr.bands);
+            vb.refineBandsR = std::move(rrr.bands);
+            // Közös előerősítés a két csatornára (mint az egy körös javaslatnál): a kettő közül a negatívabb
+            vb.refinePreampDb = std::min(rlr.preampDb, rrr.preampDb);
+            if (!doAvg) vb.refinePredicted = comb(rlr.predictedRmsDb, rrr.predictedRmsDb);
+        }
     }
 
     void runLevelCheck(const std::string& device, float levelDb, const std::string& channel) {
@@ -842,6 +1292,76 @@ private:
         o << ']';
     }
 
+    /** Szám mező, csak ha véges (JSON-ban nincs NaN). */
+    static void appendNum(std::ostringstream& o, const char* key, double v) {
+        if (std::isfinite(v)) o << ",\"" << key << "\":" << v;
+    }
+
+    /** U1: az ellenőrző mérés mezői (a leírás: a jelentés WS-mezők része). */
+    static void appendVerify(std::ostringstream& o, const VerifyBlock& vb) {
+        if (vb.fromVerifyMeasurement) o << ",\"verify\":true";
+        o << ",\"verify_point_count\":" << vb.pts.size() << ",\"verify_points\":[";
+        for (size_t i = 0; i < vb.pts.size(); ++i) {
+            o << (i ? "," : "") << "{\"id\":" << vb.pts[i].id << ",\"snr_db\":" << vb.pts[i].snrDb
+              << ",\"peak_db\":" << vb.pts[i].peakLevelDbfs << '}';
+        }
+        o << ']';
+        appendCurve(o, "verify_measured_dbs", vb.measured);
+        if (!vb.measuredL.empty() && !vb.measuredR.empty()) {
+            appendCurve(o, "verify_measured_left_dbs", vb.measuredL);
+            appendCurve(o, "verify_measured_right_dbs", vb.measuredR);
+        }
+        appendNum(o, "verify_residual_rms_db", vb.residualRms);
+        appendNum(o, "verify_before_residual_rms_db", vb.beforeResidualRms);
+        appendNum(o, "verify_residual_rms_left_db", vb.residualRmsL);
+        appendNum(o, "verify_residual_rms_right_db", vb.residualRmsR);
+        appendNum(o, "verify_before_residual_rms_left_db", vb.beforeResidualRmsL);
+        appendNum(o, "verify_before_residual_rms_right_db", vb.beforeResidualRmsR);
+        o << ",\"verify_residual_band_hz\":[" << kResidualLowHz << ',' << kResidualHighHz << ']';
+        o << ",\"verify_snr_db\":" << vb.snrDb << ",\"verify_snr_drop_db\":" << vb.snrDropDb;
+        appendNum(o, "verify_preamp_db", vb.preampDb);
+        o << ",\"verify_low_snr\":" << (vb.lowSnr ? "true" : "false");
+        if (vb.hasRefine) appendRefine(o, vb);
+    }
+
+    /**
+     * U2: a teljes, alkalmazható sávlista (apply_measurement "bands" / "bands_r"). A mode, a slope és a width is
+     * benne van, hogy a finomítás által nem állított sávok (pl. kézi polc más módban) változatlanul térjenek vissza.
+     */
+    static void appendChainBands(std::ostringstream& o, const char* key, const std::vector<ee_analyzer::EqBandPod>& bs) {
+        const auto prec = o.precision(4);
+        o << ",\"" << key << "\":[";
+        for (size_t i = 0; i < bs.size(); ++i) {
+            const auto& b = bs[i];
+            o << (i ? "," : "") << "{\"type\":" << b.type << ",\"freq\":" << b.freq << ",\"gainDb\":" << b.gainDb
+              << ",\"q\":" << b.q << ",\"mode\":" << b.mode << ",\"slope\":" << b.slope << ",\"width\":" << b.width << '}';
+        }
+        o << ']';
+        o.precision(prec);
+    }
+
+    /** U2: a finomító kör mezői (a leírás: a jelentés WS-mezők része). */
+    static void appendRefine(std::ostringstream& o, const VerifyBlock& vb) {
+        o << ",\"verify_round\":" << vb.round;
+        appendNum(o, "refine_rms_db", vb.refineRms);
+        appendNum(o, "refine_prev_rms_db", vb.refinePrevRms);
+        appendNum(o, "refine_spread_db", vb.refineSpread);
+        o << ",\"refine_damping\":" << kRefineDamping << ",\"refine_max_rounds\":" << kRefineMaxRounds;
+        if (vb.stop != RefineStop::None) {
+            o << ",\"refine_stop_reason\":" << jsonStr(refineStopName(vb.stop));
+        } else {
+            o << ",\"refine_round\":" << (vb.round + 1);
+            if (vb.hasAvgBands) appendChainBands(o, "refine_bands", vb.refineBands);
+            if (vb.hasLrBands) {
+                appendChainBands(o, "refine_bands_left", vb.refineBandsL);
+                appendChainBands(o, "refine_bands_right", vb.refineBandsR);
+            }
+            o << ",\"refine_preamp_db\":" << vb.refinePreampDb;
+            appendNum(o, "refine_predicted_rms_db", vb.refinePredicted);
+        }
+        if (vb.refineAttempted) appendFloats(o, "refine_skipped_dips", vb.refineSkippedDips);
+    }
+
     /**
      * Az eredmény JSON-ja a felület formátumában (freqs, measured_dbs, target_dbs, bands, ...). "both" mérésnél a
      * két csatorna görbéje és csatornánkénti sávjai is (measured_left_dbs / measured_right_dbs, bands_left / bands_right,
@@ -849,7 +1369,8 @@ private:
      */
     std::string resultJson(const MeasureConfig& cfg, const MeasureResult& r, const LrCompare* lr,
                            const MeasureResult* rl, const MeasureResult* rr, float lrLevelDiffDb,
-                           const std::vector<StoredPoint>& pts, bool isRecompute, int irDroppedPointId = 0) {
+                           const std::vector<StoredPoint>& pts, bool isRecompute, int irDroppedPointId = 0,
+                           const VerifyBlock* vb = nullptr) {
         std::ostringstream o;
         o.setf(std::ios::fixed);
         o.precision(2);
@@ -899,6 +1420,7 @@ private:
         // Egy csatorna mérésének késleltetése / polaritása nem korrekció (a rendszer késése és a mikrofon polaritása
         // ismeretlen): a felület 0-t kap. A bal–jobb különbség ("both") külön mezőben, tájékoztatásul.
         o << ",\"delay_ms\":0,\"inverted\":false";
+        if (vb) appendVerify(o, *vb);   // U1: csak ha van ellenőrző pont; nélküle az eredmény bitre a régi
         std::string hu = r.humanSummaryHu, en = r.humanSummaryEn;
         if (lr && lr->valid) {
             const double diff = lr->delayMs;   // pozitív: a jobb hang később érkezik

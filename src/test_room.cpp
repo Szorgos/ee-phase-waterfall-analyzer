@@ -296,6 +296,14 @@ struct FakeWorld {
     bool lastBypass = false;
     std::vector<std::string> posts;
     bool failMic = false;
+    // U1: a lánc mérési módja és egy hamis lánc. A „beállított” korrekció (chainEq, chainPreampDb) Off és Verify
+    // módban szól, Full módban nem; a hangszínező modul (chainTonal) csak Off módban (mérésen kívül).
+    MeasureBypass lastMode = MeasureBypass::Off;
+    std::vector<MeasureBypass> modes;
+    std::vector<AutoEqBand> chainEq;
+    float chainPreampDb = 0.0f;
+    std::vector<AutoEqBand> chainTonal;
+    bool failPlay = false;
 
     // Valósághű álmikrofon hibamódok (kapcsolhatók)
     bool startClick = false;                     // 0 dBFS-es tüske az első 50 ms-ban
@@ -449,11 +457,37 @@ private:
 
 static SessionDeps fakeDeps(FakeWorld& w) {
     SessionDeps d;
-    d.bypassChain = [&w](bool on) { std::lock_guard<std::mutex> lk(w.mu); (on ? w.bypassOn : w.bypassOff)++; w.lastBypass = on; };
+    d.bypassChain = [&w](MeasureBypass m) {
+        std::lock_guard<std::mutex> lk(w.mu);
+        const bool on = m != MeasureBypass::Off;
+        (on ? w.bypassOn : w.bypassOff)++;
+        w.lastBypass = on;
+        w.lastMode = m;
+        w.modes.push_back(m);
+    };
     d.playFile = [&w](const std::string& path, std::string& err) {
         std::vector<float> L, R;
         if (!readStereoFloatWav(path, L, R)) { err = "olvasási hiba"; return false; }
         std::lock_guard<std::mutex> lk(w.mu);
+        if (w.failPlay) { err = "a kimenet nem nyitható"; return false; }
+        // A hamis lánc: a mérőjel a lánc aktuális módja szerint szól
+        if (w.lastMode != MeasureBypass::Full) {
+            auto filt = [](std::vector<float>& x, const std::vector<AutoEqBand>& bs) {
+                if (bs.empty()) return;
+                SyntheticRoom f;   // késés és zaj nélkül: csak a szűrők
+                f.delayMs = 0.0f;
+                f.noiseLevel = 0.0f;
+                f.acousticFilters = bs;
+                const auto y = f.simulateResponse(x, 48000);
+                std::copy(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(x.size()), x.begin());
+            };
+            const float g = std::pow(10.0f, w.chainPreampDb / 20.0f);
+            for (auto* ch : { &L, &R }) {
+                for (auto& v : *ch) v *= g;
+                filt(*ch, w.chainEq);
+                if (w.lastMode == MeasureBypass::Off) filt(*ch, w.chainTonal);
+            }
+        }
         w.playedL = std::move(L);
         w.playedR = std::move(R);
         w.playAtFrames = std::chrono::duration<double>(std::chrono::steady_clock::now() - w.t0).count() * 48000.0;
@@ -463,6 +497,7 @@ static SessionDeps fakeDeps(FakeWorld& w) {
     d.pauseMedia = [] {};
     d.makeMic = [&w]() -> std::unique_ptr<MicCapture> { return std::make_unique<FakeMic>(w); };
     d.post = [&w](const std::string& s) { std::lock_guard<std::mutex> lk(w.mu); w.posts.push_back(s); };
+    d.chainPreampDb = [&w]() -> float { std::lock_guard<std::mutex> lk(w.mu); return w.chainPreampDb; };
     return d;
 }
 
@@ -877,6 +912,135 @@ static void testTargetCurveAndAutoEqLimitsAndVarSmooth() {
     }
 }
 
+// M1: az automatikus korrekció ne vágjon a simított többletnél mélyebben, és a módustartomány (300 Hz) fölött
+// legfeljebb 4 dB-t. A motor útját követi: nyers görbe -> „Változó” simítás (a felület alapja) -> finalize().
+static void testM1AutoEqCutCap() {
+    std::printf("[8m] M1: vágáskorlát (simított többlet, 300 Hz fölött legfeljebb -4 dB), a valódi módus vágása megmarad\n");
+
+    auto makeRaw = [](auto shape) {
+        std::vector<FreqPoint> pts;
+        for (int i = 0; i < 240; ++i) {
+            const float f = static_cast<float>(20.0 * std::pow(20000.0 / 20.0, static_cast<double>(i) / 239.0));
+            pts.push_back({ f, static_cast<float>(shape(static_cast<double>(f))), 0.0f });
+        }
+        return pts;
+    };
+    // Peaking jellegű csúcs (dB) a log-frekvencián: q a csúcs élessége
+    auto bump = [](double f, double f0, double db, double q) {
+        const double w = f / f0;
+        return db / (1.0 + q * q * (w - 1.0 / w) * (w - 1.0 / w));
+    };
+    auto run = [](const std::vector<FreqPoint>& raw) {
+        MeasurementManager mgr;
+        MeasureConfig cfg;
+        cfg.targetType = "flat";
+        cfg.smoothingFraction = -1;       // „Változó”: 200 Hz alatt 1/24 oktáv
+        MeasureResult res;
+        res.rawResponse = raw;
+        res.smoothedResponse = smoothSpectrum(raw, cfg.smoothingFraction);
+        mgr.finalize(cfg, res);
+        return res;
+    };
+    auto totalAt = [](const std::vector<AutoEqBand>& bands, float f) {
+        float s = 0.0f;
+        for (const auto& b : bands) s += evalFilterDb(b, f);
+        return s;
+    };
+    auto printBands = [](const char* tag, const std::vector<AutoEqBand>& bands) {
+        for (const auto& b : bands) std::printf("   -> %s: %.1f Hz %+.2f dB Q %.2f\n", tag, b.freq, b.gainDb, b.q);
+    };
+
+    // Egy rácspontnyi (1/24 oktávos) tüske a görbén: a nem módusjellegű, gyorsan lecsengő csúcs nyers képe
+    auto spikeAt = [](std::vector<FreqPoint> pts, float f0, float db) {
+        size_t k = 0;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            if (std::fabs(std::log(pts[i].freq / f0)) < std::fabs(std::log(pts[k].freq / f0))) k = i;
+        }
+        pts[k].magDb += db;
+        return pts;
+    };
+    const auto flat = makeRaw([](double) { return 0.0; });
+
+    // 8m-1) Keskeny, nem módusjellegű csúcs 400 Hz-en: nyersen +6,8 dB, 1/6 oktávra simítva ~+4,6 dB.
+    //       Javítás előtt -6,8 dB-es (Q 10) vágást kapott; most az összegzett vágás ott legfeljebb 4 dB.
+    {
+        const auto raw = spikeAt(flat, 400.0f, 6.8f);
+        const float ex6 = respAt(smoothSpectrum(raw, 6), 400.0f);
+        const auto res = run(raw);
+        printBands("8m-1", res.correctionBands);
+        const float t400 = totalAt(res.correctionBands, 400.0f);
+        std::printf("   -> 8m-1: 1/6 okt. többlet 400 Hz-en %+.2f dB, összegzett vágás ott %+.2f dB\n", ex6, t400);
+        CHECK(ex6 > 3.5f && ex6 < 5.0f, "8m-1 a próbacsúcs 1/6 oktávra simítva ~+4 dB (kapott: %+.2f)", ex6);
+        CHECK(t400 >= -4.05f, "8m-1 a keskeny 400 Hz-es csúcs nem kap 4 dB-nél mélyebb vágást (kapott: %+.2f dB)", t400);
+        for (const auto& b : res.correctionBands) {
+            CHECK(b.gainDb >= -4.05f || b.freq < 300.0f,
+                  "8m-1 300 Hz fölött nincs 4 dB-nél mélyebb sáv (%.1f Hz %+.2f dB)", b.freq, b.gainDb);
+        }
+    }
+
+    // 8m-2) Széles (+7 dB, Q 2) csúcs 400 Hz-en: a vágás megvan, de a 300 Hz fölötti sávok összegzett vágása a
+    //       300–500 Hz-es zónában sehol nem mélyebb 4 dB-nél, és a Q <= 3. (A 300 Hz alatti, módustartománybeli sáv
+    //       szoknyája ezen felül beleszámíthat; az összes sáv együtt 400 Hz-en legfeljebb ~5 dB-t vághat.)
+    {
+        const auto raw = makeRaw([&](double f) { return bump(f, 400.0, 7.0, 2.0); });
+        const auto res = run(raw);
+        printBands("8m-2", res.correctionBands);
+        std::vector<AutoEqBand> above;
+        for (const auto& b : res.correctionBands) if (b.freq > 300.0f) above.push_back(b);
+        float zoneMin = 0.0f;
+        for (const auto& p : raw) {
+            if (p.freq > 300.0f && p.freq <= 500.0f) zoneMin = std::min(zoneMin, totalAt(above, p.freq));
+        }
+        const float t400 = totalAt(res.correctionBands, 400.0f);
+        std::printf("   -> 8m-2: 300 Hz fölötti sávok vágása a zónában legfeljebb %+.2f dB; összes sáv 400 Hz-en %+.2f dB\n",
+                    zoneMin, t400);
+        CHECK(zoneMin >= -4.05f, "8m-2 a 300 Hz fölötti sávok összegzett vágása legfeljebb 4 dB (kapott: %+.2f dB)", zoneMin);
+        CHECK(t400 >= -5.0f && t400 <= -3.0f, "8m-2 széles 400 Hz-es csúcs: -3..-5 dB vágás (kapott: %+.2f dB)", t400);
+        for (const auto& b : res.correctionBands) {
+            if (b.freq > 300.0f && b.freq <= 500.0f) {
+                CHECK(b.q <= 3.01f, "8m-2 300 Hz fölött a vágás Q-ja legfeljebb 3 (%.1f Hz Q %.2f)", b.freq, b.q);
+            }
+        }
+    }
+
+    // 8m-3) Valódi módus: +10 dB 120 Hz-en (Q 5). A vágás megmarad (legalább 8,5 dB), de nem mélyebb a többletnél.
+    {
+        const auto raw = makeRaw([&](double f) { return bump(f, 120.0, 10.0, 5.0); });
+        const auto res = run(raw);
+        printBands("8m-3", res.correctionBands);
+        const float t120 = totalAt(res.correctionBands, 120.0f);
+        std::printf("   -> 8m-3: összegzett vágás 120 Hz-en %+.2f dB\n", t120);
+        CHECK(t120 <= -8.5f && t120 >= -10.3f, "8m-3 a 120 Hz-es módus vágása megmarad (-8,5..-10,3 dB, kapott: %+.2f dB)", t120);
+        float qMode = 0.0f;
+        for (const auto& b : res.correctionBands) if (std::fabs(b.freq - 120.0f) < 6.0f) qMode = b.q;
+        CHECK(qMode >= 3.5f && qMode <= 7.0f, "8m-3 a módus vágásának Q-ja a csúcséhoz közeli (kapott: %.2f)", qMode);
+    }
+
+    // 8m-4) Keskeny csúcs a módustartományban (200 Hz, nyersen +9 dB): a „Változó” simítás itt nem simít, a vágás
+    //       mégse legyen mélyebb az 1/6 oktávos többletnél (~+6,5 dB). Javítás előtt -9 dB-t kapott.
+    {
+        const auto raw = spikeAt(flat, 200.0f, 9.0f);
+        const float ex6 = respAt(smoothSpectrum(raw, 6), 200.0f);
+        const auto res = run(raw);
+        printBands("8m-4", res.correctionBands);
+        const float t200 = totalAt(res.correctionBands, 200.0f);
+        std::printf("   -> 8m-4: 1/6 okt. többlet 200 Hz-en %+.2f dB, összegzett vágás ott %+.2f dB\n", ex6, t200);
+        CHECK(ex6 < 7.5f, "8m-4 a próbacsúcs 1/6 oktávra simítva jóval kisebb a nyersnél (kapott: %+.2f)", ex6);
+        CHECK(t200 < -2.0f, "8m-4 a keskeny módustartománybeli csúcs kap vágást (kapott: %+.2f dB)", t200);
+        CHECK(t200 >= -ex6 - 0.3f, "8m-4 a vágás nem mélyebb a simított többletnél (%+.2f dB vs %+.2f dB)", t200, -ex6);
+    }
+
+    // 8m-5) Völgyet továbbra sem emel: keskeny -10 dB-es kioltás 150 Hz-en
+    {
+        const auto raw = makeRaw([&](double f) { return bump(f, 150.0, -10.0, 6.0); });
+        const auto res = run(raw);
+        for (const auto& b : res.correctionBands) {
+            CHECK(!(b.gainDb > 0.1f && b.q > 3.05f), "8m-5 nincs keskeny emelés (%.1f Hz %+.2f dB Q %.2f)", b.freq, b.gainDb, b.q);
+        }
+        CHECK(totalAt(res.correctionBands, 150.0f) <= 3.05f, "8m-5 a kioltásnál legfeljebb +3 dB");
+    }
+}
+
 static void testMultiPointPowerAvgAndRecompute() {
     std::printf("[9] Több mérési pont teljesítményátlaga (5 pont), pont törlése és measurement_recompute\n");
     FakeWorld w;
@@ -1194,9 +1358,9 @@ static bool sameCurve(const std::vector<FreqPoint>& a, const std::vector<FreqPoi
 }
 
 static void testR0Parity() {
-    std::printf("[12] R0 paritás: a mérés görbéi és EQ-sávjai a módosítás előtti kódéval (1d68577) azonosak\n");
+    std::printf("[12] R0 paritás: a görbék az 1d68577-es kódéval, a sávok az M1 aranyértékével azonosak; a keepIr nem változtat\n");
     const uint32_t sr = 48000;
-    // A módosítás előtti kód kimenete (WSL, g++ 15.2, -O2): minden 10. görbepont és az összes sáv. Tűrés 1e-3 dB,
+    // A görbéknél a módosítás előtti (1d68577) kód kimenete (WSL, g++ 15.2, -O2): minden 10. görbepont. Tűrés 1e-3 dB,
     // mert a libm az utolsó jegyekben platformonként eltérhet.
     static const float goldCurve[2][24] = {
         {0.0974012613f,-0.101592302f,0.703848958f,4.11255598f,-0.18439281f,-1.08105326f,-4.63525248f,-1.7588048f,-0.410224557f,
@@ -1207,15 +1371,21 @@ static void testR0Parity() {
          -9.44137573e-05f,-0.064765811f,-0.26065731f,-0.792627573f,-1.75354493f,-2.5904038f,-2.92054319f},
     };
     static const std::vector<AutoEqBand> goldBands[2] = {
-        {{1,44.9256554f,-5.67097092f,4.31523132f},{1,103.875031f,3.0f,1.79830742f},{1,20000.0f,2.5f,1.0f},
-         {1,10900.1299f,1.24381161f,1.0f},{1,89.8979263f,-0.809881747f,3.44786596f},{1,116.605858f,0.496235311f,1.900648f},
-         {1,95.2476501f,-0.355273277f,3.44786644f}},
-        {{1,44.9256554f,-3.2277751f,5.75924683f},{1,30.8542156f,3.0f,1.41311407f},{1,138.686493f,2.73710179f,0.947612166f},
-         {1,44.9256554f,-1.72843802f,4.93426514f},{1,179.889114f,-1.5203619f,1.47694993f},{1,98.0407333f,1.00056303f,0.891986847f},
-         {1,4714.27539f,-1.325001f,0.635237932f},{1,11887.4463f,0.636771858f,1.0f},{1,164.948349f,-0.502119124f,0.947612047f},
-         {1,98.0407333f,0.503233075f,1.90064812f}},
+        {{1,44.9256554f,-5.45329285f,5.30653238f},{1,103.875031f,3.0f,1.79830742f},{1,20000.0f,2.5f,1.0f},
+         {1,10900.1299f,1.24381018f,1.0f},{1,89.8979263f,-0.853480101f,3.49420404f},{1,116.605858f,0.476195931f,1.900648f},
+         {1,46.2430763f,-0.52480334f,3.91388702f}},
+        {{1,44.9256554f,-3.01009703f,8.30448723f},{1,30.8542156f,3.0f,1.47694981f},{1,138.686493f,1.34848583f,0.977790654f},
+         {1,43.6457672f,-1.8286221f,4.80531883f},{1,4714.27539f,-1.32401991f,0.635237932f},{1,54.9997292f,0.301486999f,0.841865659f},
+         {1,47.5991325f,-0.703565836f,10.0f},{1,11887.4463f,0.636568964f,1.0f},{1,201.936157f,-0.503316641f,1.57290041f}},
     };
-    static const float goldPreamp[2] = { -2.9999783f, -2.99998212f };
+    // A sávok aranyértéke 2026-12-18 (M1) óta az M1-es kód kimenete: a vágás Q-ja a rácspontok közt interpolált
+    // félérték-szélességből jön, és a vágás legfeljebb a simított többlet (300 Hz fölött legfeljebb 4 dB). Ezért a sávok
+    // a régi (1d68577) kódéhoz képest szándékosan változtak; pl. a 0/0 eset első sávja 44,9 Hz -5,67 dB Q 4,32 helyett
+    // -5,45 dB Q 5,31, és az 1/1 esetben az előerősítés -3,00 helyett -2,99 dB. A görbék aranyértéke változatlan. Az R0
+    // célja (a keepIr semmit nem változtat) a keep=0 és a keep=1 eredmény bitre azonos voltának ellenőrzésével is megmarad.
+    static const float goldPreamp[2] = { -2.9999783f, -2.98637033f };
+    std::vector<AutoEqBand> gotBands[2][2];
+    float gotPreamp[2][2] = {};
     for (int sc = 0; sc < 2; ++sc) {
         for (int keep = 0; keep < 2; ++keep) {
             MeasureConfig cfg;
@@ -1235,20 +1405,39 @@ static void testR0Parity() {
                 CHECK(std::fabs(r.smoothedResponse[static_cast<size_t>(i) * 10].magDb - goldCurve[sc][i]) < 1e-3f,
                       "paritás %d/%d: a görbe %d. pontja %.6f (régi: %.6f)", sc, keep, i * 10,
                       r.smoothedResponse[static_cast<size_t>(i) * 10].magDb, goldCurve[sc][i]);
-            CHECK(r.correctionBands.size() == goldBands[sc].size(), "paritás %d/%d: sávszám %zu (régi: %zu)", sc, keep,
-                  r.correctionBands.size(), goldBands[sc].size());
-            for (size_t i = 0; i < goldBands[sc].size(); ++i) {
-                const auto& a = r.correctionBands[i];
-                const auto& g = goldBands[sc][i];
-                CHECK(a.type == g.type && std::fabs(a.freq - g.freq) < 1e-3f * g.freq && std::fabs(a.gainDb - g.gainDb) < 1e-3f &&
-                          std::fabs(a.q - g.q) < 1e-3f,
-                      "paritás %d/%d: %zu. sáv %.3f Hz %.4f dB Q %.4f (régi: %.3f Hz %.4f dB Q %.4f)", sc, keep, i, a.freq,
-                      a.gainDb, a.q, g.freq, g.gainDb, g.q);
-            }
-            CHECK(std::fabs(r.recommendedPreampDb - goldPreamp[sc]) < 1e-3f, "paritás: előerősítés %.6f", r.recommendedPreampDb);
+            gotBands[sc][keep] = r.correctionBands;
+            gotPreamp[sc][keep] = r.recommendedPreampDb;
             CHECK(keep == 1 ? !r.longIr.empty() : r.longIr.empty(), "a hosszú IR csak keepIr esetén van meg");
         }
+        // keepIr: a sávok és az előerősítés bitre azonosak
+        const auto& b0 = gotBands[sc][0];
+        const auto& b1 = gotBands[sc][1];
+        bool same = b0.size() == b1.size() && std::memcmp(&gotPreamp[sc][0], &gotPreamp[sc][1], sizeof(float)) == 0;
+        for (size_t i = 0; same && i < b0.size(); ++i) {
+            same = b0[i].type == b1[i].type && std::memcmp(&b0[i].freq, &b1[i].freq, sizeof(float)) == 0 &&
+                   std::memcmp(&b0[i].gainDb, &b1[i].gainDb, sizeof(float)) == 0 && std::memcmp(&b0[i].q, &b1[i].q, sizeof(float)) == 0;
+        }
+        CHECK(same, "paritás %d: a keepIr nélküli és a keepIr-es sávok és előerősítés bitre azonosak", sc);
     }
+    // Aranyérték: eltérésnél a mostani kimenetet C++ formában kiírja (az aranyérték frissítéséhez), utána bukik
+    bool goldOk = true;
+    for (int sc = 0; sc < 2; ++sc) {
+        const auto& a = gotBands[sc][0];
+        goldOk = goldOk && a.size() == goldBands[sc].size() && std::fabs(gotPreamp[sc][0] - goldPreamp[sc]) < 1e-3f;
+        for (size_t i = 0; goldOk && i < a.size(); ++i) {
+            const auto& g = goldBands[sc][i];
+            goldOk = a[i].type == g.type && std::fabs(a[i].freq - g.freq) < 1e-3f * g.freq &&
+                     std::fabs(a[i].gainDb - g.gainDb) < 1e-3f && std::fabs(a[i].q - g.q) < 1e-3f;
+        }
+    }
+    if (!goldOk) {
+        for (int sc = 0; sc < 2; ++sc) {
+            std::printf("   ARANY sc=%d előerősítés %.9gf, sávok:", sc, gotPreamp[sc][0]);
+            for (const auto& b : gotBands[sc][0]) std::printf(" {%d,%.9gf,%.9gf,%.9gf},", b.type, b.freq, b.gainDb, b.q);
+            std::printf("\n");
+        }
+    }
+    CHECK(goldOk, "paritás: a sávok és az előerősítés az aranyértékkel egyeznek (a mostani kimenet fent, ARANY sorok)");
 
     // A 300 ms-os ablakos szelet: régi értékek, és ugyanabban a buildben a hosszú IR kérése bitre nem változtatja
     MeasureConfig cfg;
@@ -2983,11 +3172,798 @@ static void testK1Warmup() {
     }
 }
 
+/**
+ * U1: ellenőrző mérés ("verify"). (a) A lánc beállítása a két mérési módban (measureBypassParams, a valódi függvény).
+ * (b) A mérésvezénylő: verify-nál a lánc a Verify módot kapja, a pontok külön listában maradnak, a verify_* mezők egy
+ * ismert hibájú hamis szobán (+8 dB módus 60 Hz-en) helyesek, és a lánc a végén, leállításkor és lejátszási hibánál
+ * is visszaáll. A hamis lánc (fakeDeps) a „beállított” korrekciót csak Off és Verify módban alkalmazza.
+ */
+static void testU1VerifyMeasurement() {
+    std::printf("[U1] Ellenőrző mérés: kétszintű mérési mód, elkülönített pontok, verify_* mezők\n");
+
+    // (a) measureBypassParams: minden kapcsoló be, nem alapértékek
+    {
+        using namespace ee_analyzer;
+        ParamData sv{};
+        sv.flags = kFlagEq | kFlagCrossfeed | kFlagConvolver | kFlagLimiter | kFlagBass | kFlagMagic | kFlagMono |
+                   kFlagAutogain | kFlagOutStage | kFlagLoudness | kFlagStereoTools | kFlagInitialized;
+        sv.preampDb = -6.5f;
+        sv.subsonicHz = 25;
+        sv.numBands = 1;
+        sv.bands[0].freq = 60.0f;
+        sv.bands[0].gainDb = -8.0f;
+        sv.eqCompare = 1;
+        sv.convCompare = 1;
+        sv.monoCompare = 1;
+        sv.chDelayMs[1] = 1.5f;
+        const ParamData full = measureBypassParams(sv, MeasureBypass::Full);
+        const uint32_t oldMask = kFlagEq | kFlagCrossfeed | kFlagConvolver | kFlagBass | kFlagMagic | kFlagMono |
+                                 kFlagAutogain | kFlagOutStage | kFlagLoudness | kFlagStereoTools;
+        CHECK(full.flags == (sv.flags & ~oldMask) && full.preampDb == 0.0f && full.subsonicHz == 0,
+              "U1.1 Full: a régi maszk (csak a limiter és a jelzőbit marad), előerősítés 0, mélyvágás ki (flags %#x)", full.flags);
+        ParamData fullRest = full;   // a többi mező érintetlen
+        fullRest.flags = sv.flags; fullRest.preampDb = sv.preampDb; fullRest.subsonicHz = sv.subsonicHz;
+        CHECK(std::memcmp(&fullRest, &sv, sizeof(ParamData)) == 0, "U1.1 Full: más mező nem változik");
+
+        const ParamData ver = measureBypassParams(sv, MeasureBypass::Verify);
+        const uint32_t verOff = kFlagCrossfeed | kFlagBass | kFlagMagic | kFlagLoudness | kFlagStereoTools | kFlagAutogain |
+                                kFlagMono;
+        CHECK(ver.flags == (sv.flags & ~verOff), "U1.2 Verify: csak a hangszínező modulok és a Mono kapcsolnak ki (flags %#x)", ver.flags);
+        CHECK(!(ver.flags & kFlagMono), "U1.2 Verify: a Mono-keverés ki (a bal mérés mélyén ne szóljon a jobb hangszóró)");
+        CHECK((ver.flags & (kFlagEq | kFlagConvolver | kFlagOutStage | kFlagLimiter)) ==
+                  (kFlagEq | kFlagConvolver | kFlagOutStage | kFlagLimiter),
+              "U1.2 Verify: az EQ, a konvolver, a kimeneti fokozat és a limiter bent marad");
+        CHECK(ver.subsonicHz == 0, "U1.2 Verify: a mélyvágás ki, mint a Full módban (a mérés nyers; %d Hz)", ver.subsonicHz);
+        CHECK(ver.preampDb == -6.5f && ver.numBands == 1 && ver.bands[0].gainDb == -8.0f && ver.chDelayMs[1] == 1.5f,
+              "U1.2 Verify: az előerősítés, a sávok és a kimeneti késleltetés a felhasználóé");
+        // Full és Verify között csak a korrekció a különbség: a Verify-ból a korrekciót kivéve a Full-t kapjuk
+        ParamData verNoCorr = ver;
+        verNoCorr.flags &= ~(kFlagEq | kFlagConvolver | kFlagOutStage);
+        verNoCorr.preampDb = 0.0f;
+        verNoCorr.eqCompare = full.eqCompare; verNoCorr.convCompare = full.convCompare; verNoCorr.monoCompare = full.monoCompare;
+        CHECK(verNoCorr.flags == full.flags && verNoCorr.subsonicHz == full.subsonicHz,
+              "U1.2 Verify: a korrekción kívül ugyanaz kapcsol ki, mint a Full módban (flags %#x / %#x)", verNoCorr.flags,
+              full.flags);
+        CHECK(ver.eqCompare == 0 && ver.convCompare == 0 && ver.monoCompare == 0,
+              "U1.2 Verify: a bent maradó modulok A/B kapcsolója ki (a korrekciót mérjük, nem az eredeti jelet)");
+        const ParamData off = measureBypassParams(sv, MeasureBypass::Off);
+        CHECK(std::memcmp(&off, &sv, sizeof(ParamData)) == 0, "U1.3 Off: a beállítás változatlan");
+    }
+
+    auto atF = [](const std::vector<double>& freqs, const std::vector<double>& vals, double targetF) {
+        double best = 1e9, v = NAN;
+        for (size_t i = 0; i < freqs.size() && i < vals.size(); ++i) {
+            const double d = std::fabs(std::log(freqs[i] / targetF));
+            if (d < best) { best = d; v = vals[i]; }
+        }
+        return v;
+    };
+    auto modesTail = [](FakeWorld& w, size_t n) {
+        std::lock_guard<std::mutex> lk(w.mu);
+        std::vector<MeasureBypass> t;
+        for (size_t i = w.modes.size() > n ? w.modes.size() - n : 0; i < w.modes.size(); ++i) t.push_back(w.modes[i]);
+        return t;
+    };
+    auto clearPosts = [](FakeWorld& w) { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); };
+    using MB = MeasureBypass;
+
+    FakeWorld w;
+    w.roomL.delayMs = 3.0f;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    w.roomL.acousticFilters = { { 1, 60.0f, 8.0f, 4.0f } };   // ismert hiba: +8 dB módus 60 Hz-en
+    w.chainTonal = { { 5, 100.0f, 6.0f, 0.7f } };              // hangszínező modul (mély polc): mérésnél nem szólhat
+    SessionDeps deps = fakeDeps(w);
+    deps.warmup = false;   // gyorsabb; a bemelegítést a K1 szakasz ellenőrzi
+    MeasurementSession s(std::move(deps));
+    MeasureConfig cfg;
+    cfg.durationSec = 0.5f;
+    cfg.channel = "left";
+    cfg.targetType = "flat";
+    cfg.smoothingFraction = 6;
+    std::string err;
+
+    // Korrekció nélküli pont nélkül nincs ellenőrző mérés, és a lánchoz sem nyúl
+    CHECK(!s.startMeasurement(cfg, "mic1", err, false, true) && err == "NO_POINTS", "U1.4 pont nélkül: NO_POINTS (%s)", err.c_str());
+    CHECK(w.modes.empty() && !s.busy(), "U1.4 pont nélkül a lánc érintetlen, nem fut semmi");
+
+    // Korrekció nélküli mérés: Full, utána Off; az eredményben nincs verify_* mező
+    w.chainEq = { { 1, 60.0f, -8.0f, 4.0f } };   // a „beállított” korrekció (a Full mód nem hallja)
+    CHECK(s.startMeasurement(cfg, "mic1", err), "U1.5 korrekció nélküli mérés indul");
+    const std::string base = waitFor(w, s, "measurement_result", 15.0);
+    CHECK(!base.empty(), "U1.5 eredmény érkezett");
+    CHECK((modesTail(w, 2) == std::vector<MB>{ MB::Full, MB::Off }), "U1.5 a lánc: Full, majd Off");
+    CHECK(base.find("verify") == std::string::npos, "U1.5 verify nélkül nincs verify mező (a régi eredmény)");
+    const double base60 = atF(jsonArr(base, "freqs"), jsonArr(base, "measured_dbs"), 60.0);
+    CHECK(base60 > 4.0, "U1.5 a korrekció nélküli görbe a módust mutatja (60 Hz: %+.2f dB)", base60);
+
+    // Ellenőrző mérés: Verify, utána Off; a korrekció hallatszik, a pont külön marad
+    clearPosts(w);
+    w.chainPreampDb = -6.0f;   // a negatív előerősítés is bent van
+    CHECK(s.startMeasurement(cfg, "mic1", err, false, true), "U1.6 ellenőrző mérés indul (%s)", err.c_str());
+    const std::string ver = waitFor(w, s, "measurement_result", 15.0);
+    CHECK(!ver.empty(), "U1.6 eredmény érkezett");
+    CHECK((modesTail(w, 2) == std::vector<MB>{ MB::Verify, MB::Off }) && !w.lastBypass, "U1.6 a lánc: Verify, majd Off");
+    CHECK(s.pointCount() == 1 && s.verifyPointCount() == 1, "U1.7 a pontok külön: %zu korrekció nélküli, %zu ellenőrző",
+          s.pointCount(), s.verifyPointCount());
+    CHECK(static_cast<int>(jsonNum(ver, "point_count")) == 1 && static_cast<int>(jsonNum(ver, "verify_point_count")) == 1,
+          "U1.7 point_count = 1, verify_point_count = 1");
+    CHECK(ver.find("\"points\":[{\"id\":1,") != std::string::npos && ver.find("\"verify_points\":[{\"id\":2,") != std::string::npos,
+          "U1.7 a points a korrekció nélküli (1), a verify_points az ellenőrző pontot (2) sorolja");
+    CHECK(ver.find("\"verify\":true") != std::string::npos && ver.find("\"recomputed\":true") != std::string::npos,
+          "U1.8 verify: true és recomputed: true (a régi kliens a meglévő eredményt frissíti)");
+    const auto vf = jsonArr(ver, "freqs");
+    const double ver60base = atF(vf, jsonArr(ver, "measured_dbs"), 60.0);
+    const double ver60 = atF(vf, jsonArr(ver, "verify_measured_dbs"), 60.0);
+    CHECK(jsonArr(ver, "verify_measured_dbs").size() == vf.size(), "U1.9 verify_measured_dbs a freqs rácsán (%zu)", vf.size());
+    CHECK(std::fabs(ver60base - base60) < 0.01, "U1.9 a measured_dbs a korrekció nélküli marad (%+.2f = %+.2f dB)", ver60base, base60);
+    CHECK(std::fabs(ver60) < 1.0, "U1.9 a verify_measured_dbs a korrekciót mutatja (60 Hz: %+.2f dB)", ver60);
+    const double rAfter = jsonNum(ver, "verify_residual_rms_db"), rBefore = jsonNum(ver, "verify_before_residual_rms_db");
+    std::printf("   -> maradék hiba 30–500 Hz (1/6 okt.): előtte %.2f dB, utána %.2f dB; SNR-romlás %.2f dB, előerősítés %.2f dB\n",
+                rBefore, rAfter, jsonNum(ver, "verify_snr_drop_db"), jsonNum(ver, "verify_preamp_db"));
+    CHECK(rBefore > 1.5 && rAfter < 0.5 && rBefore - rAfter > 1.0, "U1.10 a maradék hiba RMS-e csökkent (%.2f -> %.2f dB)", rBefore, rAfter);
+    CHECK(std::fabs(jsonNum(ver, "verify_preamp_db") + 6.0) < 0.01, "U1.11 verify_preamp_db = -6");
+    CHECK(jsonNum(ver, "verify_snr_drop_db") > 4.0 && ver.find("\"verify_low_snr\":true") != std::string::npos,
+          "U1.11 a negatív előerősítés rontotta a jel-zaj viszonyt: verify_low_snr (%.2f dB)", jsonNum(ver, "verify_snr_drop_db"));
+    CHECK(ver.find("\"verify_residual_band_hz\":[30.00,500.00]") != std::string::npos, "U1.11 verify_residual_band_hz");
+    CHECK(ver.find("verify_measured_left_dbs") == std::string::npos, "U1.11 egy csatornánál nincs bal/jobb ellenőrző görbe");
+
+    // Újraszámolás: a verify_* mezők megmaradnak, de "verify": true nincs (nem ellenőrző mérés váltotta ki)
+    clearPosts(w);
+    CHECK(s.recompute(cfg, err), "U1.12 recompute");
+    const std::string rec = waitFor(w, s, "measurement_result", 3.0);
+    CHECK(rec.find("\"verify_point_count\":1") != std::string::npos && rec.find("\"verify\":true") == std::string::npos,
+          "U1.12 recompute: a verify_* mezők megvannak, verify: true nincs");
+
+    // Leállítás ellenőrző mérés közben: a lánc visszaáll, új pont nem kerül be
+    clearPosts(w);
+    {
+        MeasureConfig lc = cfg;
+        lc.durationSec = 3.0f;
+        CHECK(s.startMeasurement(lc, "mic1", err, true, true), "U1.13 hosszú ellenőrző mérés indul");
+    }
+    CHECK(waitPosts(w, "measurement_progress", 3, 5.0) >= 3, "U1.13 a mérés fut");
+    s.stop();
+    CHECK(!waitFor(w, s, "measurement_stopped", 5.0).empty(), "U1.13 measurement_stopped");
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK((modesTail(w, 2) == std::vector<MB>{ MB::Verify, MB::Off }) && w.bypassOn == w.bypassOff,
+          "U1.13 leállítás után a lánc visszaállt (%d/%d)", w.bypassOn, w.bypassOff);
+    CHECK(s.verifyPointCount() == 1 && s.pointCount() == 1, "U1.13 leállítás után nincs új pont");
+
+    // Lejátszási hiba ellenőrző mérésnél: hibaüzenet, a lánc visszaáll
+    clearPosts(w);
+    w.failPlay = true;
+    CHECK(s.startMeasurement(cfg, "mic1", err, true, true), "U1.14 ellenőrző mérés indul (a lejátszás hibás lesz)");
+    const std::string pe = waitFor(w, s, "measurement_error", 5.0);
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    w.failPlay = false;
+    CHECK(pe.find("PLAYBACK_FAILED") != std::string::npos, "U1.14 hiba: PLAYBACK_FAILED");
+    CHECK((modesTail(w, 2) == std::vector<MB>{ MB::Verify, MB::Off }) && w.bypassOn == w.bypassOff,
+          "U1.14 lejátszási hiba után a lánc visszaállt");
+    CHECK(s.verifyPointCount() == 1, "U1.14 hiba után nincs új ellenőrző pont");
+
+    // Ellenőrző pont törlése azonosítóval: a verify_* mezők eltűnnek, a korrekció nélküli pont marad
+    clearPosts(w);
+    CHECK(s.deletePoint(2, cfg, err), "U1.15 az ellenőrző pont (2) törlése");
+    const std::string del = waitFor(w, s, "measurement_result", 3.0);
+    CHECK(!del.empty() && del.find("verify") == std::string::npos && s.pointCount() == 1 && s.verifyPointCount() == 0,
+          "U1.15 törlés után a régi eredmény, verify mező nélkül");
+
+    // Két csatorna: bal / jobb ellenőrző görbe és maradék; új korrekció nélküli mérés törli az ellenőrző pontokat
+    // A hamis lánc a 60 Hz-es sávot mindkét csatornára teszi; a jobb csatornán egy második, nem korrigált módus is van
+    w.roomR = w.roomL;
+    w.roomR.acousticFilters = { { 1, 60.0f, 8.0f, 4.0f }, { 1, 200.0f, 6.0f, 4.0f } };
+    w.chainPreampDb = 0.0f;
+    MeasureConfig bc = cfg;
+    bc.channel = "both";
+    clearPosts(w);
+    CHECK(s.startMeasurement(bc, "mic1", err), "U1.16 korrekció nélküli mérés, két csatorna");
+    CHECK(!waitFor(w, s, "measurement_result", 15.0).empty(), "U1.16 eredmény");
+    clearPosts(w);
+    CHECK(s.startMeasurement(bc, "mic1", err, false, true), "U1.16 ellenőrző mérés, két csatorna");
+    const std::string vb = waitFor(w, s, "measurement_result", 15.0);
+    CHECK(!vb.empty() && vb.find("\"verify_measured_left_dbs\":[") != std::string::npos &&
+              vb.find("\"verify_measured_right_dbs\":[") != std::string::npos,
+          "U1.16 verify_measured_left_dbs / _right_dbs");
+    const double rl = jsonNum(vb, "verify_residual_rms_left_db"), rr = jsonNum(vb, "verify_residual_rms_right_db");
+    const double bl = jsonNum(vb, "verify_before_residual_rms_left_db"), br = jsonNum(vb, "verify_before_residual_rms_right_db");
+    std::printf("   -> két csatorna: bal %.2f -> %.2f dB, jobb %.2f -> %.2f dB (a jobb 200 Hz-es módusára nincs sáv)\n", bl, rl, br, rr);
+    CHECK(bl > 1.5 && rl < 0.7, "U1.16 bal: a korrekció javított (%.2f -> %.2f dB)", bl, rl);
+    CHECK(br > rr + 0.5 && rr > rl + 0.8, "U1.16 jobb: részben javult, a nem korrigált módus megmaradt (%.2f -> %.2f dB)", br, rr);
+    CHECK(jsonNum(vb, "verify_snr_drop_db") < 3.0 && vb.find("\"verify_low_snr\":false") != std::string::npos,
+          "U1.16 előerősítés nélkül nincs SNR-figyelmeztetés");
+    clearPosts(w);
+    CHECK(s.startMeasurement(cfg, "mic1", err), "U1.17 új korrekció nélküli mérés (append nélkül)");
+    const std::string nb = waitFor(w, s, "measurement_result", 15.0);
+    CHECK(!nb.empty() && nb.find("verify") == std::string::npos && s.verifyPointCount() == 0,
+          "U1.17 az új korrekció nélküli mérés törölte a régi ellenőrzést");
+}
+
+// ---- U2: a finomító kör (refine_eq.hpp) ----
+
+namespace {
+
+ee_analyzer::EqBandPod u2Bell(float f, float g, float q) {
+    ee_analyzer::EqBandPod b{};
+    b.type = 1;
+    b.mode = 0;
+    b.slope = 0;
+    b.freq = f;
+    b.gainDb = g;
+    b.q = q;
+    return b;
+}
+
+/** A motor rácsa (240 pont, 20 Hz – 20 kHz, log-egyenletes), rajta egy görbe a megadott szűrők összegéből. */
+std::vector<FreqPoint> u2Curve(const std::vector<AutoEqBand>& filters) {
+    std::vector<FreqPoint> c(240);
+    for (int i = 0; i < 240; ++i) {
+        c[i].freq = static_cast<float>(20.0 * std::pow(1000.0, i / 239.0));
+        float v = 0.0f;
+        for (const auto& b : filters) v += evalFilterDb(b, c[i].freq);
+        c[i].magDb = v;
+    }
+    return c;
+}
+
+float u2EqAt(const std::vector<ee_analyzer::EqBandPod>& bs, float f) {
+    float v = 0.0f;
+    for (const auto& b : bs)
+        if (chainBandEvaluable(b)) v += evalFilterDb(toAutoEqBand(b), f);
+    return v;
+}
+
+float u2PeakBoost(const std::vector<ee_analyzer::EqBandPod>& bs) {
+    float pk = 0.0f;
+    for (const auto& p : u2Curve({})) pk = std::max(pk, u2EqAt(bs, p.freq));
+    return pk;
+}
+
+/** Egy sávlista a JSON-ból ("key":[{...},...]); a mode / slope / width, ha van. */
+std::vector<ee_analyzer::EqBandPod> u2JsonBands(const std::string& j, const std::string& key) {
+    std::vector<ee_analyzer::EqBandPod> out;
+    auto p = j.find("\"" + key + "\":[");
+    if (p == std::string::npos) return out;
+    p += key.size() + 4;
+    const auto end = j.find(']', p);
+    while (p < end) {
+        const auto ob = j.find('{', p);
+        if (ob == std::string::npos || ob > end) break;
+        const auto cb = j.find('}', ob);
+        const std::string o = j.substr(ob, cb - ob + 1);
+        auto field = [&](const char* k, double def) {
+            const auto q = o.find(std::string("\"") + k + "\":");
+            return q == std::string::npos ? def : std::atof(o.c_str() + q + std::strlen(k) + 3);
+        };
+        ee_analyzer::EqBandPod b{};
+        b.type = static_cast<int32_t>(field("type", 1));
+        b.freq = static_cast<float>(field("freq", 1000));
+        b.gainDb = static_cast<float>(field("gainDb", 0));
+        b.q = static_cast<float>(field("q", 1));
+        b.mode = static_cast<int32_t>(field("mode", 0));
+        b.slope = static_cast<int32_t>(field("slope", 0));
+        b.width = static_cast<float>(field("width", 4));
+        out.push_back(b);
+        p = cb + 1;
+    }
+    return out;
+}
+
+std::string u2JsonStr(const std::string& j, const std::string& key) {
+    const auto p = j.find("\"" + key + "\":\"");
+    if (p == std::string::npos) return {};
+    const auto s = p + key.size() + 4;
+    return j.substr(s, j.find('"', s) - s);
+}
+
+/** A 60 Hz-hez legközelebbi sáv indexe (-1: nincs sáv). */
+int u2Nearest(const std::vector<ee_analyzer::EqBandPod>& bs, float f) {
+    int best = -1;
+    double d = 1e9;
+    for (size_t i = 0; i < bs.size(); ++i) {
+        const double x = std::fabs(std::log2(bs[i].freq / f));
+        if (x < d) { d = x; best = static_cast<int>(i); }
+    }
+    return best;
+}
+
+}  // namespace
+
+static void testU2Refine() {
+    std::printf("[U2] Finomító kör: csillapítás, kis lépés, korlátok, leállás, a valódi mérésvezénylőn 3 kör\n");
+    using ee_analyzer::EqBandPod;
+    const std::vector<FreqPoint> flat = u2Curve({});
+    const AutoEqLimits lim{};
+
+    // (a) A lánc EQ-ja a paraméterblokkból
+    {
+        ee_analyzer::ParamData p{};
+        p.flags = ee_analyzer::kFlagEq;
+        p.numBands = 2;
+        p.bands[0] = u2Bell(60.0f, -6.0f, 4.0f);
+        p.bands[1].type = 3; p.bands[1].mode = 3; p.bands[1].slope = 1; p.bands[1].freq = 8000.0f;
+        p.eqSplit = 1;
+        p.numBandsR = 1;
+        p.bandsR[0] = u2Bell(90.0f, -3.0f, 2.0f);
+        const ChainEq c = chainEqFromParams(p);
+        CHECK(c.eqOn && c.split && c.bands.size() == 2 && c.bandsR.size() == 1 && c.bands[1].mode == 3 &&
+                  c.bands[1].slope == 1 && c.bandsR[0].freq == 90.0f,
+              "U2.1 chainEqFromParams: EQ be, split, a sávok a módjukkal együtt");
+        p.flags = 0;
+        p.eqSplit = 0;
+        const ChainEq c2 = chainEqFromParams(p);
+        CHECK(!c2.eqOn && !c2.split && c2.bandsR.empty(), "U2.1 kikapcsolt EQ, közös sávok: nincs jobb lista");
+        CHECK(!chainBandRefinable(p.bands[1], lim) && chainBandRefinable(p.bands[0], lim) &&
+                  !chainBandRefinable(u2Bell(1000.0f, -2.0f, 1.0f), lim),
+              "U2.1 állítható: csak a korrekciós sávbeli peaking (RLC BT, x1)");
+    }
+
+    // (b) Leállási feltételek (a sorrend a kiírt ok elsőbbsége)
+    {
+        CHECK(refineStopReason(2, 2.0, 1.75, NAN) == RefineStop::NoImprovement, "U2.2 0,25 dB javulás: no_improvement");
+        CHECK(refineStopReason(2, 2.0, 1.65, NAN) == RefineStop::None, "U2.2 0,35 dB javulás: tovább");
+        CHECK(refineStopReason(2, 1.0, 1.4, NAN) == RefineStop::NoImprovement, "U2.2 romlás: no_improvement");
+        CHECK(refineStopReason(1, 2.0, 1.9, NAN) == RefineStop::None,
+              "U2.2 az 1. körnél (az egy körös javaslat mérése) nincs javulásvizsgálat");
+        CHECK(refineStopReason(2, 3.0, 1.0, 1.2) == RefineStop::BelowSpread, "U2.2 a maradék a szórás alatt: below_spread");
+        CHECK(refineStopReason(2, 3.0, 1.0, 0.8) == RefineStop::None, "U2.2 a maradék a szórás fölött: tovább");
+        CHECK(refineStopReason(3, 3.0, 1.0, NAN) == RefineStop::MaxRounds, "U2.2 a 3. kör mérése: max_rounds");
+        CHECK(refineStopReason(2, NAN, 1.0, NAN) == RefineStop::None, "U2.2 ismeretlen előző RMS: tovább");
+        CHECK(std::string(refineStopName(RefineStop::BelowSpread)) == "below_spread" &&
+                  std::string(refineStopName(RefineStop::NothingToRefine)) == "nothing_to_refine",
+              "U2.2 az okok neve");
+    }
+
+    // (c) Csillapítás: a maradék egy pontos −2,5 dB-es cut-igény a meglévő sáv helyén. Teljes lépés (1,0) mellett a
+    // sáv −2,5 dB-t mozdul; a motor csillapításával ennek 60 %-át. A korrekciós sáv fölötti kézi sávok változatlanok.
+    {
+        const std::vector<EqBandPod> chain = { u2Bell(60.0f, -4.0f, 4.0f), u2Bell(1000.0f, -2.0f, 1.0f),
+                                               [] { EqBandPod b{}; b.type = 3; b.mode = 3; b.slope = 1; b.freq = 8000.0f;
+                                                    b.gainDb = 1.0f; b.q = 0.7f; b.width = 2.0f; return b; }() };
+        const auto verify = u2Curve({ { 1, 60.0f, 2.5f, 4.0f } });   // a cél (0 dB) fölött: −2,5 dB-es igény
+        const RefineResult d = refineEq(verify, flat, chain, 20.0f, 10, 3.0f, -24.0f, lim);
+        const RefineResult full = refineEq(verify, flat, chain, 20.0f, 10, 3.0f, -24.0f, lim, 1.0f);
+        CHECK(d.changed && full.changed && d.bands.size() == 3 && d.added == 0, "U2.3 van finomítás, új sáv nélkül");
+        const float dd = d.bands[0].gainDb - chain[0].gainDb, df = full.bands[0].gainDb - chain[0].gainDb;
+        std::printf("   -> 60 Hz: csillapítva %+.2f dB, teljes lépéssel %+.2f dB (arány %.2f); várható maradék %.2f dB\n", dd,
+                    df, dd / df, d.predictedRmsDb);
+        CHECK(df < -2.0f && df > -3.0f, "U2.3 teljes lépés: a hiba egészét veszi (%.2f dB)", df);
+        CHECK(dd / df > 0.55f && dd / df < 0.65f, "U2.3 a csillapítás 60 %% (%.2f)", dd / df);
+        CHECK(std::fabs(kRefineDamping - 0.6f) < 1e-6f, "U2.3 kRefineDamping = 0,6");
+        CHECK(sameEqBand(d.bands[1], chain[1]) && sameEqBand(d.bands[2], chain[2]),
+              "U2.3 a korrekciós sáv fölötti és a más módú sávok változatlanok");
+        CHECK(d.preampDb == 0.0f, "U2.3 csak vágás: az előerősítés 0 (%.2f)", d.preampDb);
+    }
+
+    // (d) Kis lépés: nagy igény (−10 dB 70 Hz-en) mellett is legfeljebb 3 dB, 1/6 oktáv és 1,5-szeres Q egy körben
+    {
+        const std::vector<EqBandPod> chain = { u2Bell(60.0f, -2.0f, 4.0f) };
+        const RefineResult r = refineEq(u2Curve({ { 1, 70.0f, 10.0f, 4.0f } }), flat, chain, 20.0f, 10, 3.0f, -24.0f, lim, 1.0f);
+        CHECK(r.changed && r.added == 0 && r.bands.size() == 1, "U2.4 a meglévő sáv viszi (70 Hz 1/3 oktávon belül)");
+        const auto& b = r.bands[0];
+        std::printf("   -> nagy igény: %.1f Hz %+.2f dB Q %.2f\n", b.freq, b.gainDb, b.q);
+        CHECK(b.gainDb >= -5.01f && b.gainDb < -4.0f, "U2.4 erősítés legfeljebb 3 dB-t lép (%.2f)", b.gainDb);
+        CHECK(b.freq <= 60.0f * std::pow(2.0f, 1.0f / 6.0f) + 0.01f && b.freq > 61.0f, "U2.4 frekvencia legfeljebb 1/6 oktáv (%.1f)", b.freq);
+        CHECK(b.q >= 4.0f / 1.5f - 0.01f && b.q <= 6.01f, "U2.4 Q legfeljebb 1,5-szeres (%.2f)", b.q);
+    }
+
+    // (e) Emelési korlát: a lánc már +2,5 dB-t emel 200 Hz-en; a maradék még +4 dB-t kérne. A teljes EQ összegzett
+    // emelése sehol sem lépi túl a +3 dB-t (amennyit az egy körös javaslat engedne).
+    {
+        const std::vector<EqBandPod> chain = { u2Bell(200.0f, 2.5f, 1.0f) };
+        const RefineResult r = refineEq(u2Curve({ { 1, 200.0f, -4.0f, 1.0f } }), flat, chain, 20.0f, 10, 3.0f, -24.0f, lim);
+        const float pk = u2PeakBoost(r.bands);
+        std::printf("   -> emelés: %+.2f dB -> összegzett csúcs %+.2f dB, előerősítés %.2f dB\n", chain[0].gainDb, pk, r.preampDb);
+        CHECK(r.changed && pk > 2.6f && pk <= 3.02f, "U2.5 az összegzett emelés legfeljebb +3 dB (%.2f)", pk);
+        CHECK(std::fabs(r.preampDb + pk) < 0.05f, "U2.5 az új előerősítés = −(legnagyobb összegzett emelés) (%.2f)", r.preampDb);
+        // Ahol a felhasználó lánca már most többet emel, ott a finomítás nem emel tovább
+        const std::vector<EqBandPod> over = { u2Bell(200.0f, 4.5f, 1.0f) };
+        const RefineResult r2 = refineEq(u2Curve({ { 1, 200.0f, -3.0f, 1.0f } }), flat, over, 20.0f, 10, 3.0f, -24.0f, lim);
+        CHECK(u2PeakBoost(r2.bands) <= 4.5f + 0.02f, "U2.5 a kézi +4,5 dB fölé sem megy (%.2f)", u2PeakBoost(r2.bands));
+    }
+
+    // (f) Keskeny völgy (+9 dB-es igény, Q 8, 140 Hz): nem emeli, a meglévő 100 Hz-es sáv sem mozdul felé
+    {
+        const std::vector<EqBandPod> chain = { u2Bell(100.0f, -3.0f, 2.0f) };
+        const RefineResult r = refineEq(u2Curve({ { 1, 140.0f, -9.0f, 8.0f } }), flat, chain, 20.0f, 10, 3.0f, -24.0f, lim);
+        const float at = u2EqAt(r.bands, 140.0f) - u2EqAt(chain, 140.0f);
+        std::printf("   -> keskeny völgy: változás 140 Hz-en %+.3f dB, kihagyott völgyek: %zu (%.0f Hz)\n", at,
+                    r.skippedDips.size(), r.skippedDips.empty() ? 0.0f : r.skippedDips[0]);
+        CHECK(!r.changed && std::fabs(at) < 0.05f, "U2.6 a keskeny völgyet nem emeli (%.3f dB)", at);
+        CHECK(r.skippedDips.size() == 1 && std::fabs(std::log2(r.skippedDips[0] / 140.0f)) < 0.2f,
+              "U2.6 a völgy a kihagyottak között");
+    }
+    // (f2) Túl mély kézi vágás (140 Hz, −6 dB, Q 6) sík teremben: a maradékban keskeny „völgy”, de azt a vágás okozza,
+    // ezért a vágás visszavehető (ez nem emelés a terem kioltásába), és nem kerül a kihagyott völgyek közé
+    {
+        const std::vector<EqBandPod> chain = { u2Bell(140.0f, -6.0f, 6.0f) };
+        const RefineResult r = refineEq(u2Curve({ { 1, 140.0f, -6.0f, 6.0f } }), flat, chain, 20.0f, 10, 3.0f, -24.0f, lim);
+        const float g = r.bands.empty() ? 0.0f : r.bands[0].gainDb;
+        std::printf("   -> túl mély vágás: -6,00 -> %+.2f dB, kihagyott völgyek: %zu, összegzett csúcs %+.2f dB\n", g,
+                    r.skippedDips.size(), u2PeakBoost(r.bands));
+        CHECK(r.changed && g > -4.5f && g <= -2.9f, "U2.6b a túl mély vágást visszaveszi (%.2f dB)", g);
+        CHECK(r.skippedDips.empty(), "U2.6b a vágás okozta völgy nem kihagyott völgy");
+        CHECK(u2PeakBoost(r.bands) <= 0.05f, "U2.6b a visszavétel nem emel (%.2f)", u2PeakBoost(r.bands));
+    }
+    // (f3) Széles, túl mély kézi vágás (100 Hz, −6 dB, Q 1) sík teremben: a maradék +6 dB-t kér, ami a +3 dB-es
+    // emelési korlát fölött van, de a meglévő vágás visszavétele, nem emelés. A meglévő sáv lép (a 3 dB-es lépéshatárig),
+    // új emelő sáv nem kell, és a teljes EQ sehol sem emel
+    {
+        const std::vector<EqBandPod> chain = { u2Bell(100.0f, -6.0f, 1.0f) };
+        const RefineResult r = refineEq(u2Curve({ { 1, 100.0f, -6.0f, 1.0f } }), flat, chain, 20.0f, 10, 3.0f, -24.0f, lim);
+        const float g = r.bands.empty() ? 0.0f : r.bands[0].gainDb;
+        std::printf("   -> széles túl mély vágás: -6,00 -> %+.2f dB, új sáv: %d, összegzett csúcs %+.2f dB\n", g, r.added,
+                    u2PeakBoost(r.bands));
+        CHECK(r.changed && g >= -3.3f && g <= -2.9f, "U2.6c a meglévő sáv lép vissza a 0 felé (%.2f dB)", g);
+        CHECK(r.added == 0, "U2.6c nincs új sáv (%d)", r.added);
+        CHECK(u2PeakBoost(r.bands) <= 0.05f, "U2.6c a visszavétel nem emel (%.2f)", u2PeakBoost(r.bands));
+    }
+
+    // (g) A hangfal alsó határa (a korrekció nélküli mérésből, itt 60 Hz) alatt nincs új emelés
+    {
+        const RefineResult r = refineEq(u2Curve({ { 1, 40.0f, -4.0f, 1.0f } }), flat, {}, 60.0f, 10, 3.0f, -24.0f, lim);
+        bool lowBoost = false;
+        for (const auto& b : r.bands) lowBoost = lowBoost || (b.gainDb > 0.0f && b.freq < 60.0f);
+        CHECK(!lowBoost && r.bands.empty(), "U2.7 a hangfal határa alatt nincs emelés (%zu sáv)", r.bands.size());
+        // Ugyanez a határ fölött: új, széles emelő sáv
+        const RefineResult r2 = refineEq(u2Curve({ { 1, 120.0f, -4.0f, 1.0f } }), flat, {}, 60.0f, 10, 3.0f, -24.0f, lim);
+        bool okBoost = r2.changed && r2.added >= 1 && r2.added == static_cast<int>(r2.bands.size());
+        float maxG = 0.0f;
+        for (const auto& b : r2.bands) {
+            okBoost = okBoost && (b.gainDb <= 0.0f || (b.freq >= 60.0f && b.q <= lim.maxBoostQ + 1e-3f));
+            maxG = std::max(maxG, b.gainDb);
+        }
+        for (const auto& b : r2.bands) std::printf("   -> határ fölött: %.1f Hz %+.2f dB Q %.2f\n", b.freq, b.gainDb, b.q);
+        CHECK(okBoost && maxG > 0.5f && u2PeakBoost(r2.bands) <= 3.02f,
+              "U2.7 a határ fölött új emelő sáv(ok), Q <= maxBoostQ, összegzetten <= +3 dB (%zu sáv)", r2.bands.size());
+    }
+
+    // (h) Új sáv: a maradék a meglévő sávtól messze (200 Hz, a 60 Hz-es sáv mellett)
+    {
+        const std::vector<EqBandPod> chain = { u2Bell(60.0f, -6.0f, 4.0f) };
+        const RefineResult r = refineEq(u2Curve({ { 1, 200.0f, 3.0f, 2.0f } }), flat, chain, 20.0f, 10, 3.0f, -24.0f, lim);
+        CHECK(r.changed && r.added == 1 && r.bands.size() == 2, "U2.8 új sáv (%d)", r.added);
+        const auto& nb = r.bands[1];
+        std::printf("   -> új sáv: %.1f Hz %+.2f dB Q %.2f; a 60 Hz-es: %+.2f dB\n", nb.freq, nb.gainDb, nb.q, r.bands[0].gainDb);
+        CHECK(std::fabs(std::log2(nb.freq / 200.0f)) < 0.2f && nb.gainDb < -1.2f && nb.gainDb > -2.5f,
+              "U2.8 az új sáv a maradék helyén, csillapítva (%.2f dB)", nb.gainDb);
+        CHECK(std::fabs(r.bands[0].gainDb + 6.0f) < 0.3f, "U2.8 a 60 Hz-es sáv (nincs ott hiba) alig mozdul");
+    }
+
+    // (i) A valódi mérésvezénylő, hamis szobával: +8 dB-es módus 60 Hz-en. A felhasználó a javaslatot fél erővel
+    // alkalmazta; a finomítás ebből (a lánc mostani sávjaiból) indul. 1. ellenőrzés -> 2. kör javaslata; alkalmazva
+    // a 2. kör javít; a 3. kör leáll.
+    auto atF = [](const std::vector<double>& freqs, const std::vector<double>& vals, double targetF) {
+        double best = 1e9, v = NAN;
+        for (size_t i = 0; i < freqs.size() && i < vals.size(); ++i) {
+            const double d = std::fabs(std::log(freqs[i] / targetF));
+            if (d < best) { best = d; v = vals[i]; }
+        }
+        return v;
+    };
+    (void)atF;
+    auto clearPosts = [](FakeWorld& w) { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); };
+    auto toChain = [](const std::vector<EqBandPod>& bs) {
+        std::vector<AutoEqBand> v;
+        for (const auto& b : bs) v.push_back(toAutoEqBand(b));
+        return v;
+    };
+    FakeWorld w;
+    w.roomL.delayMs = 3.0f;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    w.roomL.acousticFilters = { { 1, 60.0f, 8.0f, 4.0f } };
+    SessionDeps deps = fakeDeps(w);
+    deps.warmup = false;
+    deps.chainEq = [&w]() {
+        std::lock_guard<std::mutex> lk(w.mu);
+        ChainEq c;
+        c.eqOn = true;
+        for (const auto& b : w.chainEq) c.bands.push_back(u2Bell(b.freq, b.gainDb, b.q));
+        return c;
+    };
+    MeasurementSession s(std::move(deps));
+    MeasureConfig cfg;
+    cfg.durationSec = 0.5f;
+    cfg.channel = "left";
+    cfg.targetType = "flat";
+    cfg.smoothingFraction = 6;
+    std::string err;
+    auto measure = [&](bool append, bool verify) {
+        clearPosts(w);
+        CHECK(s.startMeasurement(cfg, "mic1", err, append, verify), "U2 mérés indul (%s)", err.c_str());
+        const std::string r = waitFor(w, s, "measurement_result", 20.0);
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(!r.empty(), "U2 eredmény érkezett");
+        return r;
+    };
+
+    const std::string base = measure(false, false);
+    CHECK(base.find("refine_") == std::string::npos && base.find("verify_round") == std::string::npos,
+          "U2.9 korrekció nélküli eredményben nincs refine_* mező");
+    const auto prop = u2JsonBands(base, "bands");
+    const int pi = u2Nearest(prop, 60.0f);
+    CHECK(pi >= 0 && prop[pi].gainDb < -5.0f, "U2.9 az egy körös javaslat vág 60 Hz-en (%zu sáv)", prop.size());
+    std::vector<EqBandPod> half = prop;
+    for (auto& b : half) b.gainDb *= 0.5f;   // a felhasználó fél erővel alkalmazta
+    w.chainEq = toChain(half);
+
+    const std::string v1 = measure(false, true);
+    const double rms1 = jsonNum(v1, "verify_residual_rms_db");
+    CHECK(static_cast<int>(jsonNum(v1, "verify_round")) == 1 && static_cast<int>(jsonNum(v1, "refine_round")) == 2 &&
+              v1.find("refine_stop_reason") == std::string::npos,
+          "U2.9 1. ellenőrzés: verify_round 1, refine_round 2 (%s)", u2JsonStr(v1, "refine_stop_reason").c_str());
+    const auto ref2 = u2JsonBands(v1, "refine_bands");
+    CHECK(ref2.size() == half.size(), "U2.10 a finomítás a lánc sávjaiból indul (%zu = %zu sáv)", ref2.size(), half.size());
+    const float gHalf = half[pi].gainDb, gProp = prop[pi].gainDb, gRef = ref2[pi].gainDb;
+    const float frac = (gRef - gHalf) / (gProp - gHalf);
+    std::printf("   -> 60 Hz: javaslat %+.2f, alkalmazva %+.2f, a 2. kör javaslata %+.2f dB (a hiány %.0f %%-a); maradék %.2f dB, várható %.2f dB\n",
+                gProp, gHalf, gRef, 100.0 * frac, rms1, jsonNum(v1, "refine_predicted_rms_db"));
+    CHECK(frac > 0.35f && frac < 0.85f, "U2.10 csillapított lépés a lánc értékétől a cél felé (%.2f)", frac);
+    CHECK(std::fabs(jsonNum(v1, "refine_damping") - 0.6) < 1e-6 && static_cast<int>(jsonNum(v1, "refine_max_rounds")) == 3,
+          "U2.10 refine_damping 0,60, refine_max_rounds 3");
+    CHECK(jsonNum(v1, "refine_preamp_db") == 0.0 && v1.find("\"refine_skipped_dips\":[]") != std::string::npos,
+          "U2.10 csak vágás: refine_preamp_db 0; nincs kihagyott völgy");
+
+    // Ugyanazzal a lánccal megismételt ellenőrzés ugyanaz a kör
+    const std::string v1b = measure(false, true);
+    CHECK(static_cast<int>(jsonNum(v1b, "verify_round")) == 1 && std::isnan(jsonNum(v1b, "refine_prev_rms_db")),
+          "U2.11 ismételt ellenőrzés változatlan lánccal: ugyanaz a kör (verify_round %d)", static_cast<int>(jsonNum(v1b, "verify_round")));
+
+    // A 2. kör alkalmazása és mérése: javít
+    w.chainEq = toChain(ref2);
+    const std::string v2 = measure(false, true);
+    const double rms2 = jsonNum(v2, "verify_residual_rms_db");
+    std::printf("   -> 2. kör: maradék %.2f -> %.2f dB (előző a mezőben %.2f); %s\n", rms1, rms2, jsonNum(v2, "refine_prev_rms_db"),
+                v2.find("refine_round") != std::string::npos ? "a 3. kör javaslata kész" : u2JsonStr(v2, "refine_stop_reason").c_str());
+    CHECK(static_cast<int>(jsonNum(v2, "verify_round")) == 2 && std::fabs(jsonNum(v2, "refine_prev_rms_db") - rms1) < 0.02,
+          "U2.12 2. kör: verify_round 2, refine_prev_rms_db = az 1. kör maradéka");
+    CHECK(rms2 < rms1 - 0.3, "U2.12 a 2. kör javít (%.2f -> %.2f dB)", rms1, rms2);
+    CHECK(static_cast<int>(jsonNum(v2, "refine_round")) == 3, "U2.12 a 2. kör után van 3. kör (%s)",
+          u2JsonStr(v2, "refine_stop_reason").c_str());
+
+    // A 3. kör alkalmazása és mérése: leáll (legfeljebb 3 kör)
+    w.chainEq = toChain(u2JsonBands(v2, "refine_bands"));
+    const std::string v3 = measure(false, true);
+    const std::string why = u2JsonStr(v3, "refine_stop_reason");
+    std::printf("   -> 3. kör: maradék %.2f -> %.2f dB; leállás: %s\n", rms2, jsonNum(v3, "verify_residual_rms_db"), why.c_str());
+    CHECK(static_cast<int>(jsonNum(v3, "verify_round")) == 3 && v3.find("refine_bands") == std::string::npos &&
+              v3.find("refine_round") == std::string::npos,
+          "U2.13 a 3. kör leáll: nincs újabb javaslat");
+    // A 3. körben két feltétel is teljesül (a javulás < 0,3 dB, és ez a 3. kör); a kiírt ok az elsőbbség szerinti
+    CHECK(why == "no_improvement" && jsonNum(v3, "refine_prev_rms_db") - jsonNum(v3, "refine_rms_db") < 0.3,
+          "U2.13 a leállás oka az eredményben: no_improvement (%s)", why.c_str());
+
+    // Új, korrekció nélküli mérés: a körök újrakezdődnek
+    measure(false, false);
+    const std::string n1 = measure(false, true);
+    CHECK(static_cast<int>(jsonNum(n1, "verify_round")) == 1, "U2.14 új korrekció nélküli mérés után az 1. kör jön");
+
+    // Két ellenőrző pont (két mikrofonhely): a szórás a pontok közti eltérésből
+    w.roomL.acousticFilters = { { 1, 60.0f, 8.0f, 4.0f }, { 1, 150.0f, 4.0f, 2.0f } };
+    const std::string n2 = measure(true, true);
+    w.roomL.acousticFilters = { { 1, 60.0f, 8.0f, 4.0f } };
+    const double sp = jsonNum(n2, "refine_spread_db");
+    std::printf("   -> két pont: szórás %.2f dB, maradék %.2f dB, %s\n", sp, jsonNum(n2, "refine_rms_db"),
+                n2.find("refine_round") != std::string::npos ? "finomítás" : u2JsonStr(n2, "refine_stop_reason").c_str());
+    CHECK(static_cast<int>(jsonNum(n2, "verify_round")) == 1 && sp > 0.3,
+          "U2.15 két ellenőrző pontnál refine_spread_db (%.2f dB)", sp);
+    CHECK(jsonNum(n2, "refine_rms_db") < sp && u2JsonStr(n2, "refine_stop_reason") == "below_spread" &&
+              n2.find("refine_bands") == std::string::npos,
+          "U2.15 a maradék a pontok közti szórásnál kisebb: below_spread, nincs javaslat");
+
+    // A lánc EQ-ja nélkül (SessionDeps::chainEq üres) nincs finomító mező: az U1 eredménye változatlan
+    {
+        FakeWorld w0;
+        w0.roomL = w.roomL;
+        SessionDeps d0 = fakeDeps(w0);
+        d0.warmup = false;
+        MeasurementSession s0(std::move(d0));
+        CHECK(s0.startMeasurement(cfg, "mic1", err), "U2.16 mérés");
+        CHECK(!waitFor(w0, s0, "measurement_result", 20.0).empty(), "U2.16 eredmény");
+        while (s0.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        { std::lock_guard<std::mutex> lk(w0.mu); w0.posts.clear(); }
+        CHECK(s0.startMeasurement(cfg, "mic1", err, false, true), "U2.16 ellenőrző mérés");
+        const std::string r0 = waitFor(w0, s0, "measurement_result", 20.0);
+        CHECK(r0.find("verify_point_count") != std::string::npos && r0.find("refine_") == std::string::npos &&
+                  r0.find("verify_round") == std::string::npos,
+              "U2.16 a lánc ismerete nélkül nincs refine_* és verify_round mező");
+        while (s0.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
+// ---- F0: az ellenőrző pont IR-je (F0a) és a bal IR teljes hossza két csatornánál (F0b) ----
+
+static void testF0VerifyIrAndLeftLength() {
+    std::printf("[F0] Ellenőrző pont IR-je (F0a), a bal IR hossza két csatornánál (F0b)\n");
+    auto atF = [](const std::vector<double>& freqs, const std::vector<double>& vals, double targetF) {
+        double best = 1e9, v = NAN;
+        for (size_t i = 0; i < freqs.size() && i < vals.size(); ++i) {
+            const double d = std::fabs(std::log(freqs[i] / targetF));
+            if (d < best) { best = d; v = vals[i]; }
+        }
+        return v;
+    };
+    // A komplex válasz (responseJson) szintje f-en, 1 kHz-hez képest
+    auto relDb = [&](const std::string& cr, double f) {
+        const auto fr = jsonArr(cr, "f"), db = jsonArr(cr, "db");
+        return atF(fr, db, f) - atF(fr, db, 1000.0);
+    };
+    auto clearPosts = [](FakeWorld& w) { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); };
+    auto lastPost = [](FakeWorld& w) {   // hibakereséshez: a legutolsó nem-folyamatjelző üzenet
+        std::lock_guard<std::mutex> lk(w.mu);
+        for (auto it = w.posts.rbegin(); it != w.posts.rend(); ++it)
+            if (it->find("measurement_progress") == std::string::npos) return *it;
+        return std::string("(nincs)");
+    };
+    auto lastId = [](const std::string& res, const char* list) {
+        const auto p = res.find(std::string("\"") + list + "\":[");
+        if (p == std::string::npos) return -1;
+        const auto e = res.find(']', p);
+        const auto q = res.rfind("{\"id\":", e);
+        return q == std::string::npos || q < p ? -1 : std::atoi(res.c_str() + q + 6);
+    };
+
+    // (F0a) Egy csatorna: korrekció nélküli pont IR-rel, utána ellenőrző mérés IR-rel. A terem +8 dB-es módusát
+    // (60 Hz) a „beállított” korrekció kivágja: az ellenőrző pont IR-je ezt mutatja, a korrekció nélküli nem.
+    {
+        FakeWorld w;
+        w.roomL.delayMs = 3.0f;
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+        w.roomL.acousticFilters = { { 1, 60.0f, 8.0f, 4.0f } };
+        w.chainEq = { { 1, 60.0f, -8.0f, 4.0f } };
+        SessionDeps deps = fakeDeps(w);
+        deps.warmup = false;
+        MeasurementSession s(std::move(deps));
+        MeasureConfig cfg;
+        cfg.durationSec = 0.5f;
+        cfg.channel = "left";
+        cfg.targetType = "flat";
+        cfg.keepIr = true;
+        std::string err;
+        CHECK(s.startMeasurement(cfg, "mic1", err), "F0a.1 korrekció nélküli mérés keepIr-rel");
+        const std::string base = waitFor(w, s, "measurement_result", 15.0);
+        const int p1 = lastId(base, "points");
+        MeasurementSession::StoredIr ir1, irV, none;
+        CHECK(p1 > 0 && s.getIr(p1, "left", ir1), "F0a.1 a korrekció nélküli pont IR-je megvan (id %d; utolsó üzenet: %.200s)",
+              p1, lastPost(w).c_str());
+
+        clearPosts(w);
+        CHECK(s.startMeasurement(cfg, "mic1", err, false, true), "F0a.2 ellenőrző mérés keepIr-rel (%s)", err.c_str());
+        const std::string ver = waitFor(w, s, "measurement_result", 15.0);
+        const int v1 = lastId(ver, "verify_points");
+        CHECK(!ver.empty() && v1 > p1 && s.verifyPointCount() == 1, "F0a.2 ellenőrző pont (id %d; utolsó üzenet: %.300s)", v1,
+              lastPost(w).c_str());
+        CHECK(s.getIr(v1, "left", irV) && !irV.ir.empty() && !s.getIr(v1, "right", none),
+              "F0a.3 az ellenőrző pont bal IR-je lekérhető (%.2f s), más csatornáé nem", irV.ir.size() / 48000.0);
+        CHECK(std::fabs(irV.sweepSec - 0.5) < 1e-6 && std::fabs(irV.peak - 480.0) < 2.0,
+              "F0a.3 az IR adatai: mérőjel %.2f s, csúcs %.1f minta (10 ms)", irV.sweepSec, irV.peak);
+        CHECK(s.getIr(p1, "left", none) && ver.find("ir_dropped_point_id") == std::string::npos,
+              "F0a.3 a korrekció nélküli pont IR-je megmaradt, nincs ir_dropped_point_id");
+        const std::string cr1 = s.responseJson(p1, "left", {}), crV = s.responseJson(v1, "left", {});
+        CHECK(!crV.empty() && crV.find("\"point_id\":" + std::to_string(v1)) != std::string::npos,
+              "F0a.4 a komplex válasz az ellenőrző pontra is elkészül");
+        const double b60 = relDb(cr1, 60.0), v60 = relDb(crV, 60.0);
+        std::printf("   -> 60 Hz (1 kHz-hez): korrekció nélkül %+.2f dB, az ellenőrző pont IR-jéből %+.2f dB\n", b60, v60);
+        CHECK(b60 > 6.0 && std::fabs(v60) < 1.0,
+              "F0a.4 az ellenőrző pont IR-je a korrekcióval mért terem (60 Hz: %+.2f / %+.2f dB)", b60, v60);
+        AnalysisRequest rq;
+        rq.kind = "etc";
+        CHECK(!analysisResultJson(rq, v1, "left", "", irV.ir, irV.peak, MeasurementSession::kRate).empty(),
+              "F0a.5 az ellenőrző pont IR-jéből elemzés készül (etc)");
+
+        // keepIr nélküli ellenőrző pont: nincs IR (a régi viselkedés)
+        clearPosts(w);
+        MeasureConfig c0 = cfg;
+        c0.keepIr = false;
+        CHECK(s.startMeasurement(c0, "mic1", err, true, true), "F0a.6 ellenőrző mérés keepIr nélkül, hozzáfűzve");
+        const std::string v0 = waitFor(w, s, "measurement_result", 15.0);
+        const int v2 = lastId(v0, "verify_points");
+        CHECK(v2 > v1 && !s.getIr(v2, "left", none) && s.getIr(v1, "left", none),
+              "F0a.6 keepIr nélkül nincs IR (id %d), a korábbi ellenőrző ponté megmarad", v2);
+        CHECK(s.responseJson(v2, "left", {}).empty(), "F0a.6 IR nélküli ellenőrző pontra nincs komplex válasz");
+
+        // Törlés és új kör: az IR a ponttal együtt megy
+        clearPosts(w);
+        CHECK(s.deletePoint(v1, cfg, err), "F0a.7 az ellenőrző pont törlése");
+        waitFor(w, s, "measurement_result", 3.0);
+        CHECK(!s.getIr(v1, "left", none) && s.getIr(p1, "left", none), "F0a.7 törlés után az IR-je sincs meg, a korrekció nélkülié igen");
+        clearPosts(w);
+        CHECK(s.startMeasurement(cfg, "mic1", err, false, true), "F0a.8 új, nem hozzáfűzött ellenőrző mérés");
+        const std::string v3r = waitFor(w, s, "measurement_result", 15.0);
+        const int v3 = lastId(v3r, "verify_points");
+        CHECK(v3 > v2 && !s.getIr(v2, "left", none) && s.getIr(v3, "left", none) && s.verifyPointCount() == 1,
+              "F0a.8 az új kör pontjának IR-je megvan (id %d), a régieké nem", v3);
+        clearPosts(w);
+        CHECK(s.startMeasurement(cfg, "mic1", err, false, false), "F0a.9 új korrekció nélküli mérés (append nélkül)");
+        waitFor(w, s, "measurement_result", 15.0);
+        CHECK(!s.getIr(v3, "left", none) && s.verifyPointCount() == 0, "F0a.9 a korrekció nélküli új mérés az ellenőrző IR-t is törli");
+    }
+
+    // (F0b) Két csatorna nagy (300 ms) rendszerkéséssel: a bal IR a régi vágásnál ~0,2 s volt (0,5 s − késés), most
+    // a szünet − késés − 10 ms. 30 Hz-en 6 periódus 200 ms: ennek legalább háromszorosa kell. A jobb elemzése a régi.
+    for (const bool verify : { false, true }) {
+        FakeWorld w;
+        w.usbLatencyMs = 300.0f;
+        w.roomL.delayMs = 3.0f;
+        w.roomR.delayMs = 4.0f;
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+        w.roomL.reflections = w.roomR.reflections = { { 4.0f, 0.4f } };
+        SessionDeps deps = fakeDeps(w);
+        deps.warmup = false;
+        MeasurementSession s(std::move(deps));
+        MeasureConfig cfg;
+        cfg.durationSec = 0.5f;
+        cfg.channel = "both";
+        cfg.targetType = "flat";
+        cfg.keepIr = true;
+        std::string err;
+        CHECK(s.startMeasurement(cfg, "mic1", err), "F0b.1 két csatornás mérés keepIr-rel");
+        std::string res = waitFor(w, s, "measurement_result", 15.0);
+        int pid = lastId(res, "points");
+        if (verify) {
+            clearPosts(w);
+            CHECK(s.startMeasurement(cfg, "mic1", err, false, true), "F0b.1 két csatornás ellenőrző mérés keepIr-rel");
+            res = waitFor(w, s, "measurement_result", 15.0);
+            pid = lastId(res, "verify_points");
+        }
+        const char* tag = verify ? "ellenőrző" : "korrekció nélküli";
+        MeasurementSession::StoredIr irL, irR;
+        CHECK(pid > 0 && s.getIr(pid, "left", irL) && s.getIr(pid, "right", irR), "F0b.2 %s pont: mindkét IR megvan", tag);
+        const double lenL = irL.ir.size() / 48000.0, lenR = irR.ir.size() / 48000.0;
+        const double postL = (irL.ir.size() - irL.peak) / 48000.0;
+        std::printf("   -> %s pont, 300 ms késés: bal IR %.3f s (a csúcs után %.3f s), jobb IR %.3f s\n", tag, lenL, postL, lenR);
+        // Várt: a csúcs után 1,0 s szünet − 0,303 s késés − 0,010 s tartalék ≈ 0,687 s. Az álvilág lejátszása a
+        // felvétel számlálójához képest néhány ms-mal később indulhat (terhelésnél több), ez csak rövidíthet.
+        const double expPost = 1.0 - 0.303 - MeasurementSession::kSplitGuardSec;
+        CHECK(postL > expPost - 0.06 && postL < expPost + 0.002,
+              "F0b.3 a bal IR a csúcs után a szünet − késés − tartalék hosszú (%.3f s, várt ≈ %.3f s)", postL, expPost);
+        CHECK(postL >= 3.0 * 6.0 / 30.0, "F0b.3 30 Hz-en 6 periódus (0,2 s) legalább háromszor elfér (%.3f s)", postL);
+        CHECK(lenR > 1.1, "F0b.4 a jobb IR a régi, teljes utófutással (%.3f s)", lenR);
+        CHECK(std::fabs(jsonNum(res, "lr_delay_ms") - 1.0) < 0.05, "F0b.4 a bal–jobb különbség változatlan (%.3f ms)",
+              jsonNum(res, "lr_delay_ms"));
+        // A bal IR-ben nincs a jobb sweepből semmi: a csúcs után 50 ms-tól a végéig minden minta a csúcs 1 %-a alatt
+        float pk = 0.0f, tail = 0.0f;
+        const size_t from = static_cast<size_t>(irL.peak) + 2400;
+        for (size_t i = 0; i < irL.ir.size(); ++i) {
+            pk = std::max(pk, std::fabs(irL.ir[i]));
+            if (i >= from) tail = std::max(tail, std::fabs(irL.ir[i]));
+        }
+        CHECK(pk > 0.0f && tail < 0.01f * pk, "F0b.5 a bal IR vége tiszta (a jobb sweep nem került bele): %.2e / %.2e",
+              tail, pk);
+    }
+}
+
 int main(int argc, char** argv) {
+    // "test_room f0": csak az F0 szakasz (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "f0") {
+        testF0VerifyIrAndLeftLength();
+        std::printf("\nSIKER: az F0 szakasz sikeres\n");
+        return 0;
+    }
+    // "test_room u1": csak az U1 szakasz (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "u1") {
+        testU1VerifyMeasurement();
+        std::printf("\nSIKER: az U1 szakasz sikeres\n");
+        return 0;
+    }
+    // "test_room u2": csak az U2 szakasz (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "u2") {
+        testU2Refine();
+        std::printf("\nSIKER: az U2 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room k1": csak a K1 szakasz (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "k1") {
         testK1Warmup();
         std::printf("\nSIKER: a K1 szakasz sikeres\n");
+        return 0;
+    }
+    // "test_room m1": csak az automatikus korrekció szakaszai (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "m1") {
+        testSmoothingAndAutoEq();
+        testTargetCurveAndAutoEqLimitsAndVarSmooth();
+        testM1AutoEqCutCap();
+        testPerChannelAutoEq();
+        std::printf("\nSIKER: az M1 szakasz sikeres\n");
         return 0;
     }
     std::printf("==========================================\n");
@@ -3002,6 +3978,7 @@ int main(int argc, char** argv) {
     testMeasurementSession();
     testRealisticMicClickDcAndCal();
     testTargetCurveAndAutoEqLimitsAndVarSmooth();
+    testM1AutoEqCutCap();
     testMultiPointPowerAvgAndRecompute();
     testLevelCheckAgcDetection();
     testPerChannelAutoEq();
@@ -3024,6 +4001,9 @@ int main(int argc, char** argv) {
     testJ4aMeasuredRawCurves();
     testJ2WasapiErrorsAndStartTimeout();
     testK1Warmup();
+    testU1VerifyMeasurement();
+    testU2Refine();
+    testF0VerifyIrAndLeftLength();
 
     std::printf("\n==========================================\n");
     std::printf("SIKER: Minden szobamérő mag teszt sikeres!\n");

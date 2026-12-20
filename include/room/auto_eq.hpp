@@ -25,6 +25,16 @@ struct AutoEqLimits {
     float highMaxQ = 1.0f;               // felső határ fölött csak széles szűrő (Q <= 1,0)
     float maxBoostQ = 3.0f;              // emelésnél legnagyobb Q (keskeny kioltást nem tölt fel)
     float maxCutQ = 10.0f;               // vágásnál legnagyobb Q
+    // Vágáskorlát (M1): a vágás a teljes erejű sávban se legyen mélyebb a cutCapOctaveFraction oktávra simított
+    // többletnél. Finom (pl. „Változó”, 200 Hz alatt 1/24 oktávos) simításnál a keskeny nyers csúcsra különben mély
+    // vágás jutna. 0: nincs korlát.
+    int cutCapOctaveFraction = 6;
+    // A módustartomány felső határa. Fölötte a csúcsok jellemzően nem szobamódusok (hanem pl. tükröződések), ezért ott
+    // a vágás összegzetten legfeljebb aboveModalMaxCutDb, a Q legfeljebb aboveModalMaxQ lehet, a keskeny
+    // (Q > 1,5 · aboveModalMaxQ) csúcsot pedig nem vágjuk. aboveModalMaxCutDb = 0: nincs ilyen korlát.
+    float modalMaxHz = 300.0f;
+    float aboveModalMaxCutDb = 4.0f;
+    float aboveModalMaxQ = 3.0f;
     float rolloffDropDb = 6.0f;          // hangszóró alsó határ: -6 dB a 300 Hz–3 kHz átlaghoz képest
     bool enforceRolloffGuard = true;     // alsó határ alatt tilos emelni
     bool enforceTotalBoostLimit = true;  // a sávok összegzett emelése se lépje túl a maxBoostDb-t
@@ -100,19 +110,23 @@ inline float evalFilterDb(const AutoEqBand& b, float f) {
  * @param maxBoostDb Legnagyobb megengedett emelés (összegzetten is, alapból +3.0 dB)
  * @param minCutDb Legnagyobb megengedett vágás (pl. -24.0 dB szobamódusokhoz)
  * @param limits Konfigurálható korrekciós határok (felső határ, alsó határ, keskeny emelés, összegzett korlát)
+ * @param rawMeasured A simítatlan mért görbe ugyanazon a rácson (a vágáskorláthoz). Ha üres vagy más a rácsa, a
+ *                    korlátot a measured görbe további simításával számoljuk.
  */
 inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
                                     const std::vector<FreqPoint>& target = {},
                                     uint32_t maxBands = 10,
                                     float maxBoostDb = 3.0f,
                                     float minCutDb = -24.0f,
-                                    const AutoEqLimits& limits = AutoEqLimits{}) {
+                                    const AutoEqLimits& limits = AutoEqLimits{},
+                                    const std::vector<FreqPoint>& rawMeasured = {}) {
     AutoEqResult res;
     if (measured.empty()) return res;
 
     const size_t n = measured.size();
     std::vector<float> errorCurve(n, 0.0f);
     std::vector<float> rawNeeded(n, 0.0f);
+    std::vector<float> targetDbs(n, 0.0f);
     std::vector<float> freqs(n);
 
     // 1. Hangszóró alsó határának becslése: -6 dB pont a 300 Hz – 3 kHz átlaghoz képest
@@ -162,6 +176,7 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
         }
 
         // Korrekciós igény = Target - Measured
+        targetDbs[i] = targetDb;
         float needed = targetDb - measured[i].magDb;
         rawNeeded[i] = needed;
         // A hangszóró saját alsó határa alatt tilos emelni
@@ -172,6 +187,32 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
         needed = std::clamp(needed, minCutDb, maxBoostDb);
         errorCurve[i] = needed;
     }
+
+    // 2b. Vágáskorlát (M1): a cél és a cutCapOctaveFraction oktávra simított mért görbe különbsége. A simítatlan görbéből
+    // számoljuk, ha megvan ugyanazon a rácson; különben a már simított measured görbét simítjuk tovább.
+    std::vector<float> capNeeded;
+    if (limits.cutCapOctaveFraction > 0) {
+        bool rawOk = rawMeasured.size() == n;
+        for (size_t i = 0; rawOk && i < n; ++i) {
+            rawOk = std::fabs(rawMeasured[i].freq - freqs[i]) <= 1e-3f * freqs[i];
+        }
+        const std::vector<FreqPoint> capSm = smoothSpectrum(rawOk ? rawMeasured : measured, limits.cutCapOctaveFraction);
+        capNeeded.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            capNeeded[i] = std::clamp(targetDbs[i] - capSm[i].magDb, minCutDb, maxBoostDb);
+        }
+    }
+
+    // A félérték-metszés frekvenciája a két szomszédos rácspont között log f-ben lineárisan interpolálva. A rács első
+    // félérték alatti pontja a csúcsot oldalanként akár egy rácslépéssel (1/24 oktáv) szélesebbnek mutatná, és a vágás
+    // Q-ja ezzel kisebb, a szűrő szélesebb lenne.
+    auto crossFreq = [&](const std::vector<float>& curve, size_t inIdx, size_t outIdx, float half) -> float {
+        const float a = curve[inIdx], b = curve[outIdx];
+        const float t = (std::fabs(a - b) > 1e-6f) ? std::clamp((a - half) / (a - b), 0.0f, 1.0f) : 1.0f;
+        const double la = std::log2(static_cast<double>(freqs[inIdx]));
+        const double lb = std::log2(static_cast<double>(freqs[outIdx]));
+        return static_cast<float>(std::pow(2.0, la + t * (lb - la)));
+    };
 
     // 3. Iteratív szűrőillesztés a reziduális hibára
     std::vector<float> residual = errorCurve;
@@ -209,11 +250,13 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
         const float halfVal = peakGain * 0.5f;
         size_t leftIdx = 0, rightIdx = n - 1;
         float leftF = freqs.front(), rightF = freqs.back();
+        bool leftFound = false, rightFound = false;
 
         for (int i = static_cast<int>(maxIdx) - 1; i >= 0; --i) {
             if ((peakGain > 0.0f && residual[i] <= halfVal) || (peakGain < 0.0f && residual[i] >= halfVal)) {
                 leftIdx = static_cast<size_t>(i);
                 leftF = freqs[i];
+                leftFound = true;
                 break;
             }
         }
@@ -221,6 +264,7 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
             if ((peakGain > 0.0f && residual[i] <= halfVal) || (peakGain < 0.0f && residual[i] >= halfVal)) {
                 rightIdx = i;
                 rightF = freqs[i];
+                rightFound = true;
                 break;
             }
         }
@@ -300,8 +344,39 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
             bandQ = std::clamp(static_cast<float>(qEst), 0.5f, limits.maxBoostQ);
             bandGain = std::clamp(peakGain, 0.0f, maxBoostDb);
         } else {
-            bandQ = std::clamp(static_cast<float>(qEst), 0.5f, limits.maxCutQ);
+            // Vágás a teljes erejű sávban. Q a rácspontok közt interpolált félérték-szélességből.
+            const float lF = leftFound ? crossFreq(residual, leftIdx + 1, leftIdx, halfVal) : leftF;
+            const float rF = rightFound ? crossFreq(residual, rightIdx - 1, rightIdx, halfVal) : rightF;
+            const double cutBwOct = std::log2(std::max(1.05, static_cast<double>(rF) / std::max(1.0f, lF)));
+            const double cutQ = std::sqrt(std::pow(2.0, cutBwOct)) / std::max(0.01, std::pow(2.0, cutBwOct) - 1.0);
+            bandQ = std::clamp(static_cast<float>(cutQ), 0.5f, limits.maxCutQ);
             bandGain = std::clamp(peakGain, minCutDb, 0.0f);
+
+            // M1: a vágás legfeljebb a simított többlet (a csúcs félérték-szélességén belül a legnagyobb, a már
+            // elhelyezett sávokkal csökkentve), a módustartomány fölött pedig legfeljebb aboveModalMaxCutDb.
+            float floorDb = bandGain;
+            if (!capNeeded.empty()) {
+                const size_t lo = (leftIdx < maxIdx) ? leftIdx : (maxIdx > 0 ? maxIdx - 1 : 0);
+                const size_t hi = (rightIdx > maxIdx) ? rightIdx : std::min(n - 1, maxIdx + 1);
+                float smExcess = 0.0f;
+                for (size_t i = lo; i <= hi; ++i) smExcess = std::min(smExcess, capNeeded[i] - totalEq[i]);
+                floorDb = std::max(floorDb, smExcess);
+            }
+            if (limits.aboveModalMaxCutDb > 0.0f && peakF > limits.modalMaxHz) {
+                // Keskeny csúcs a módustartomány fölött: helyfüggő (tükröződés, fésűszűrő), nem vágjuk.
+                if (bandQ > limits.aboveModalMaxQ * 1.5f) {
+                    maskSpan();
+                    continue;
+                }
+                bandQ = std::min(bandQ, limits.aboveModalMaxQ);
+                // A korlát az összegzett vágásra szól: a már elhelyezett sávok itteni vágását is beszámítjuk.
+                floorDb = std::max(floorDb, -limits.aboveModalMaxCutDb - std::min(0.0f, totalEq[maxIdx]));
+            }
+            if (floorDb > -0.35f) {
+                maskSpan();
+                continue;
+            }
+            bandGain = floorDb;
         }
 
         AutoEqBand band;
@@ -309,6 +384,34 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
         band.freq = peakF;
         band.gainDb = bandGain;
         band.q = bandQ;
+
+        // M1: a módustartomány fölötti sáv (az 500 Hz fölötti széles is) a modalMaxHz..fullCorrectionMaxHz zónában
+        // sehol ne vigye az összegzett vágást aboveModalMaxCutDb alá (a szomszédos sávok szoknyájával együtt).
+        if (band.gainDb < 0.0f && limits.aboveModalMaxCutDb > 0.0f && peakF > limits.modalMaxHz) {
+            auto zoneOk = [&](float gTest) {
+                AutoEqBand tmp = band;
+                tmp.gainDb = gTest;
+                for (size_t i = 0; i < n; ++i) {
+                    if (freqs[i] <= limits.modalMaxHz || freqs[i] > limits.fullCorrectionMaxHz) continue;
+                    const float after = totalEq[i] + evalFilterDb(tmp, freqs[i]);
+                    if (after < std::min(totalEq[i], -limits.aboveModalMaxCutDb) - 0.01f) return false;
+                }
+                return true;
+            };
+            if (!zoneOk(band.gainDb)) {
+                float lo = 0.0f, hi = band.gainDb;   // lo megfelel, hi nem
+                for (int it = 0; it < 14; ++it) {
+                    const float mid = 0.5f * (lo + hi);
+                    if (zoneOk(mid)) lo = mid;
+                    else hi = mid;
+                }
+                band.gainDb = lo;
+                if (band.gainDb > -0.35f) {
+                    maskSpan();
+                    continue;
+                }
+            }
+        }
 
         // Összegzett emelés korlátozása: az egymást átfedő sávok összege se lépje túl a maxBoostDb-t
         if (limits.enforceTotalBoostLimit && band.gainDb > 0.0f) {

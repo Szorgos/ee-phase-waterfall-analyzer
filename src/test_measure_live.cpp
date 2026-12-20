@@ -12,11 +12,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "chain_player_dsp.hpp"
 #include "file_player.hpp"
 #include "player_output_pw.hpp"
 #include "room/measurement_session.hpp"
@@ -73,11 +76,152 @@ static void lastErrors() {
     for (const auto& p : g_posts) if (p.find("measurement_error") != std::string::npos) std::printf("     %s\n", p.c_str());
 }
 
-int main() {
+/**
+ * U1: a lejátszó kimenete a valódi lánccal. A render után a ChainPlayerDsp (AetherChain) dolgozza fel a blokkot a
+ * kimenet szálán – ugyanaz a lánc és ugyanaz a paraméterátadás (seqlock), mint a motor kizárólagos útján.
+ */
+class ChainedOutput : public player::PlayerOutput {
+public:
+    ChainedOutput(std::unique_ptr<player::PlayerOutput> inner, player::ChainPlayerDsp* dsp) : inner_(std::move(inner)), dsp_(dsp) {}
+    bool open(uint32_t sr, RenderFn render, std::string* error) override {
+        dsp_->prepare(sr, 16384, 0);
+        player::ChainPlayerDsp* d = dsp_;
+        return inner_->open(sr, [render, d](float* st, size_t n) { render(st, n); d->process(st, n); }, error);
+    }
+    void close() override { inner_->close(); }
+    void setActive(bool a) override { inner_->setActive(a); }
+    void lock() override { inner_->lock(); }
+    void unlock() override { inner_->unlock(); }
+    void flush() override { inner_->flush(); dsp_->flush(); }
+    uint64_t consumedFrames() const override { return inner_->consumedFrames(); }
+    std::vector<uint32_t> supportedRates() const override { return inner_->supportedRates(); }
+    uint32_t actualRate() const override { return inner_->actualRate(); }
+private:
+    std::unique_ptr<player::PlayerOutput> inner_;
+    player::ChainPlayerDsp* dsp_;
+};
+
+static double atFreq(const std::vector<double>& f, const std::vector<double>& m, double hz) {
+    double best = 1e9, v = NAN;
+    for (size_t i = 0; i < f.size() && i < m.size(); ++i) {
+        const double d = std::fabs(std::log(f[i] / hz));
+        if (d < best) { best = d; v = m[i]; }
+    }
+    return v;
+}
+
+/**
+ * U1: ellenőrző mérés a valódi lánccal. A felhasználó beállítása: EQ (−6 dB, 100 Hz, Q 1), −6 dB előerősítés és
+ * bekapcsolt crossfeed (hangszínező modul). A korrekció nélküli mérés (Full) sík görbét ad; az ellenőrző mérés
+ * (Verify) a beállított szűrőt mutatja, a crossfeed nélkül; a lánc a mérés után a felhasználó beállítására áll vissza.
+ * A mérési mód átadása ugyanaz, mint a hídban (ws_bridge.hpp, setMeasureBypass): measureBypassParams + setParams.
+ */
+static void testU1VerifyLive() {
+    std::printf("[U1] Ellenőrző mérés a valódi lánccal (EQ −6 dB @ 100 Hz, előerősítés −6 dB, crossfeed be)\n");
+    using namespace ee_analyzer;
+    ParamData user{};
+    user.flags = kFlagEq | kFlagCrossfeed | kFlagInitialized;
+    user.preampDb = -6.0f;
+    user.numBands = 1;
+    user.bands[0].type = static_cast<int32_t>(EqBandType::Bell);
+    user.bands[0].mode = static_cast<int32_t>(EqFilterMode::RlcBt);
+    user.bands[0].freq = 100.0f;
+    user.bands[0].gainDb = -6.0f;
+    user.bands[0].q = 1.0f;
+    auto dsp = std::make_unique<player::ChainPlayerDsp>(user);
+    player::FilePlayer fp(std::make_unique<ChainedOutput>(std::make_unique<player::PwPlayerOutput>("dac_st"), dsp.get()));
+
+    std::mutex pmu;
+    ParamData cur = user, saved{};
+    bool isSaved = false;
+    std::vector<MeasureBypass> modes;
+    SessionDeps d;
+    d.bypassChain = [&](MeasureBypass m) {   // a híd setMeasureBypass-ának megfelelője
+        std::lock_guard<std::mutex> lk(pmu);
+        modes.push_back(m);
+        if (m != MeasureBypass::Off) {
+            if (isSaved) return;
+            saved = cur;
+            isSaved = true;
+            cur = measureBypassParams(saved, m);
+        } else {
+            if (!isSaved) return;
+            cur = saved;
+            isSaved = false;
+        }
+        dsp->setParams(cur);
+    };
+    d.chainPreampDb = [&]() -> float { std::lock_guard<std::mutex> lk(pmu); return cur.preampDb; };
+    d.playFile = [&fp](const std::string& path, std::string& err) { return fp.open(path, &err, 0, /*bypassUpsample=*/true); };
+    d.stopPlayback = [&fp] { fp.stop(); };
+    d.pauseMedia = [] {};
+    d.makeMic = [] { return createMicCapture(); };
+    d.post = [](const std::string& s) { std::lock_guard<std::mutex> lk(g_mu); g_posts.push_back(s); };
+    MeasurementSession s(std::move(d));
+
+    MeasureConfig cfg;
+    cfg.channel = "left";
+    cfg.durationSec = 2.0f;
+    cfg.levelDb = -12.0f;
+    cfg.targetType = "flat";
+    cfg.smoothingFraction = 12;
+    std::string res[2];
+    for (int v = 0; v < 2; ++v) {
+        { std::lock_guard<std::mutex> lk(g_mu); g_posts.clear(); }
+        std::string err;
+        CHECK(s.startMeasurement(cfg, "dac_st", err, false, v == 1), "U1.%d: %s mérés indul (%s)", v + 1,
+              v ? "ellenőrző" : "korrekció nélküli", err.c_str());
+        res[v] = waitFor(s, "measurement_result", 30.0);
+        CHECK(!res[v].empty(), "U1.%d: eredmény érkezett", v + 1);
+        if (res[v].empty()) { lastErrors(); return; }
+    }
+    {
+        std::lock_guard<std::mutex> lk(pmu);
+        CHECK((modes == std::vector<MeasureBypass>{ MeasureBypass::Full, MeasureBypass::Off, MeasureBypass::Verify, MeasureBypass::Off }),
+              "U1.3: a lánc módjai: Full, Off, Verify, Off (%zu hívás)", modes.size());
+        CHECK(!isSaved && std::memcmp(&cur, &user, sizeof(ParamData)) == 0, "U1.3: a mérések után a felhasználó beállítása szól");
+    }
+    const auto f = jsonArr(res[0], "freqs"), m = jsonArr(res[0], "measured_dbs");
+    double maxDev = 0.0;
+    for (size_t i = 0; i < f.size() && i < m.size(); ++i)
+        if (f[i] >= 30.0 && f[i] <= 16000.0) maxDev = std::max(maxDev, std::fabs(m[i]));
+    CHECK(f.size() > 100 && maxDev < 1.0, "U1.4: a korrekció nélküli görbe sík (±1 dB): %.2f dB", maxDev);
+    const auto vf = jsonArr(res[1], "freqs"), vm = jsonArr(res[1], "verify_measured_dbs");
+    const double v100 = atFreq(vf, vm, 100.0), v50 = atFreq(vf, vm, 50.0), v30 = atFreq(vf, vm, 30.0);
+    double hiDev = 0.0;
+    for (size_t i = 0; i < vf.size() && i < vm.size(); ++i)
+        if (vf[i] >= 1000.0 && vf[i] <= 16000.0) hiDev = std::max(hiDev, std::fabs(vm[i]));
+    std::printf("     ellenőrző görbe: 30 Hz %+.2f, 50 Hz %+.2f, 100 Hz %+.2f dB, 1–16 kHz legfeljebb %.2f dB; maradék %.2f -> %.2f dB;"
+                " SNR %.1f dB (romlás %.1f dB)\n", v30, v50, v100, hiDev, jsonNum(res[1], "verify_before_residual_rms_db"),
+                jsonNum(res[1], "verify_residual_rms_db"), jsonNum(res[1], "verify_snr_db"), jsonNum(res[1], "verify_snr_drop_db"));
+    CHECK(vm.size() == vf.size() && std::fabs(v100 - (-6.0)) < 1.0, "U1.5: az ellenőrző görbe a beállított szűrőt mutatja (100 Hz: %+.2f dB)", v100);
+    CHECK(hiDev < 1.0, "U1.5: 1–16 kHz-en sík, a crossfeed nem szól (%.2f dB)", hiDev);
+    CHECK(std::fabs(atFreq(f, m, 100.0)) < 1.0, "U1.5: a measured_dbs a korrekció nélküli pont marad (100 Hz: %+.2f dB)", atFreq(f, m, 100.0));
+    // A −6 dB előerősítés bent volt: az ellenőrző pont csúcsszintje ennyivel kisebb. A digitális hurokban a zajpadló a
+    // jellel együtt skálázódik, így a jel-zaj viszony nem romlik, és a verify_low_snr helyesen false (a valódi
+    // teremben a zaj állandó: ott romlana; ezt a test_room U1.11 ellenőrzi).
+    const double basePk = jsonNum(res[0], "peak_db");
+    const auto vp = res[1].find("\"verify_points\":[");
+    const double verPk = vp == std::string::npos ? NAN : jsonNum(res[1].substr(vp), "peak_db");
+    std::printf("     csúcsszint: korrekció nélkül %.2f dBFS, ellenőrzőnél %.2f dBFS\n", basePk, verPk);
+    CHECK(std::fabs(jsonNum(res[1], "verify_preamp_db") + 6.0) < 0.01 && std::fabs(verPk - basePk + 6.0) < 1.0,
+          "U1.6: a −6 dB előerősítés bent volt: verify_preamp_db = −6, a csúcs %.2f dB-lel kisebb", basePk - verPk);
+    CHECK(std::fabs(jsonNum(res[1], "verify_snr_drop_db")) < 3.0 && res[1].find("\"verify_low_snr\":false") != std::string::npos,
+          "U1.6: SNR-romlás nélkül nincs figyelmeztetés (%.1f dB)", jsonNum(res[1], "verify_snr_drop_db"));
+    CHECK(s.pointCount() == 1 && s.verifyPointCount() == 1, "U1.7: a pontok külön listában (%zu / %zu)", s.pointCount(), s.verifyPointCount());
+}
+
+int main(int argc, char** argv) {
+    // "test_measure_live u1": csak az U1 szakasz (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "u1") {
+        testU1VerifyLive();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nMINDEN TESZT SIKERES (0 hiba)\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     std::printf("[1] Élő mérés: a motor lejátszója -> dac_st (sztereó null-kimenet) -> monitor-felvétel -> kiértékelés\n");
     player::FilePlayer fp(std::make_unique<player::PwPlayerOutput>("dac_st"));
     SessionDeps d;
-    d.bypassChain = [](bool on) { (on ? g_bypassOn : g_bypassOff)++; };
+    d.bypassChain = [](MeasureBypass m) { (m != MeasureBypass::Off ? g_bypassOn : g_bypassOff)++; };
     d.playFile = [&fp](const std::string& path, std::string& err) { return fp.open(path, &err, 0, /*bypassUpsample=*/true); };
     d.stopPlayback = [&fp] { fp.stop(); };
     d.pauseMedia = [] {};
@@ -249,6 +393,9 @@ int main() {
         const std::string recRes = waitFor(s, "measurement_result", 5.0);
         CHECK(!recRes.empty() && recRes.find("\"recomputed\":true") != std::string::npos, "4: recompute eredmény érkezett");
     }
+
+    for (int i = 0; i < 100 && s.busy(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    testU1VerifyLive();
 
     std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nMINDEN TESZT SIKERES (0 hiba)\n", g_fail);
     return g_fail ? 1 : 0;
