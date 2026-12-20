@@ -235,10 +235,10 @@ inline RefineResult refineEq(const std::vector<FreqPoint>& verifyCurve, const st
                 if (std::fabs(std::log2(fr[i] / d)) < std::fabs(std::log2(fr[c] / d))) c = i;
             // csak az állítható sávok vágása vehető vissza (a többit a finomítás nem mozgatja)
             auto back = [&](size_t i) { return std::min(std::max(0.0f, e[i] - D[i]), std::max(0.0f, -refOld[i])); };
-            auto near = [&](size_t i) { return std::fabs(std::log2(fr[i] / d)) <= 0.5f && e[i] - D[i] > 0.0f; };
+            auto nearDip = [&](size_t i) { return std::fabs(std::log2(fr[i] / d)) <= 0.5f && e[i] - D[i] > 0.0f; };
             std::vector<float> add(n, 0.0f);
-            for (size_t i = c; i < n && near(i); ++i) add[i] = back(i);
-            for (size_t i = c; i-- > 0 && near(i);) add[i] = back(i);
+            for (size_t i = c; i < n && nearDip(i); ++i) add[i] = back(i);
+            for (size_t i = c; i-- > 0 && nearDip(i);) add[i] = back(i);
             for (size_t i = 0; i < n; ++i) D[i] += add[i];
         }
     }
