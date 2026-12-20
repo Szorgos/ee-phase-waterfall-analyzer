@@ -5144,7 +5144,219 @@ static void testTerminateOwnProcesses() {
 }
 #endif
 
+/** Bináris WebSocket-keret (maszkolva, mint a kliens küldi), tetszőleges hosszal. */
+static void wsSendBinary(net::socket_t s, const std::string& data) {
+    std::string f;
+    f.push_back(static_cast<char>(0x82));
+    const size_t n = data.size();
+    if (n < 126) {
+        f.push_back(static_cast<char>(0x80 | n));
+    } else if (n < 65536) {
+        f.push_back(static_cast<char>(0x80 | 126));
+        f.push_back(static_cast<char>((n >> 8) & 0xFF));
+        f.push_back(static_cast<char>(n & 0xFF));
+    } else {
+        f.push_back(static_cast<char>(0x80 | 127));
+        for (int i = 7; i >= 0; --i) f.push_back(static_cast<char>((static_cast<uint64_t>(n) >> (8 * i)) & 0xFF));
+    }
+    const unsigned char mask[4] = { 0x9a, 0x21, 0x5c, 0x07 };
+    for (unsigned char m : mask) f.push_back(static_cast<char>(m));
+    for (size_t i = 0; i < n; ++i) f.push_back(static_cast<char>(data[i] ^ mask[i % 4]));
+    size_t sent = 0;
+    while (sent < f.size()) {
+        const int r = static_cast<int>(::send(s, f.data() + sent, static_cast<int>(f.size() - sent), 0));
+        if (r <= 0) break;
+        sent += static_cast<size_t>(r);
+    }
+}
+
+/** K2/2: a felvétel AEMR keretekben (64 KiB-os darabok, az utolsó EOF a teljes mintaszámmal). */
+static std::vector<std::string> aemrFramesCore(const std::string& sid, uint32_t sr, const std::vector<float>& x) {
+    namespace rm = aqulify::room::remote_mic;
+    std::vector<std::string> out;
+    const size_t per = rm::kMaxFrameData / 4;
+    size_t off = 0;
+    do {
+        const size_t n = std::min(per, x.size() - off);
+        rm::AemrFrame f;
+        f.ver = 1;
+        f.fmt = rm::kFmtF32;
+        f.sr = sr;
+        f.sessionId = sid;
+        f.offset = off;
+        const bool last = off + n >= x.size();
+        f.flags = last ? rm::kFlagEof : 0;
+        f.total = last ? x.size() : 0;
+        f.data.assign(reinterpret_cast<const char*>(x.data() + off), n * 4);
+        out.push_back(rm::encodeAemr(f));
+        off += n;
+    } while (off < x.size());
+    return out;
+}
+
+/**
+ * K2/2: a telefonos felvevő a valódi hídon. Az ál-telefon párosított WebSocket-kliens: bejelenti a mikrofonját, a
+ * remote_mic_prepare-re ready-t küld, a hurok hangját veszi, a remote_mic_stop-ra +80 ppm-es órával, 44,1 kHz-en
+ * bináris AEMR keretekben feltölti. Ellenőrzi: state.caps, jogosultság (helyi, nem admin), audio_devices szórás,
+ * útvonal-próba, mérés (remote_mic mezők), idegen munkamenet, lecsatlakozás.
+ */
+static void testBridgeRemoteMicK2() {
+    std::printf("[25b] Híd: telefonos felvevő (K2/2): announce, jogosultság, útvonal-próba és mérés AEMR-rel\n");
+    namespace fsx = std::filesystem;
+    const fsx::path calDir = fsx::temp_directory_path() / ("aq-k2r-core-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fsx::remove_all(calDir);
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    std::string savedRemote;
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.saveRemote = [&](const std::string& s) { std::lock_guard<std::mutex> lk(mu); savedRemote = s; return true; };
+    cb.loadRemote = [&] { std::lock_guard<std::mutex> lk(mu); return savedRemote; };
+    LoopU1 loop;
+    cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
+    cb.playerOpen = [&](const std::string& path, std::string&) { return loop.play(path); };
+    cb.playerStop = [] {};
+    cb.micCalDir = [&] { return calDir.string(); };
+
+    WebSocketBridge bridge(28976);
+    const bool started = bridge.start(cb);
+    CHECK(started, "K2/2: a híd elindul a 28976-os porton");
+    if (!started) return;
+    net::socket_t s = wsConnectLive(28976, "/");
+    CHECK(s != net::kInvalidSocket, "K2/2: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    const std::string st0 = wsWaitFor(s, "\"modules\"", 2000);
+    CHECK(st0.find("\"remote_mic\"") != std::string::npos, "K2/2: state.caps: remote_mic");
+
+    const std::string key = "phone:k2core:usb:umik-1";
+    // a product_key-t (régi terv, előtag nélkül is) a motor csendben figyelmen kívül hagyja: a bejelentés érvényes marad
+    const std::string announce = "{\"type\":\"remote_mic_announce\",\"armed\":true,\"sdk\":34,\"unprocessed_prop\":true,\"mics\":[{\"mic_key\":\"" + key +
+                                 "\",\"product_key\":\"umik-1\",\"name_hu\":\"USB-mikrofon\",\"name_en\":\"USB microphone\",\"kind\":\"usb\","
+                                 "\"location\":\"\",\"native_rates\":[44100],\"platform_ok\":true,\"platform_reason\":\"\"}]}";
+    // A helyi kliens nem telefon: a bejelentése elutasítva
+    wsSendText(s, announce);
+    CHECK(wsWaitFor(s, "\"remote_mic_done\"", 2000).find("\"unauthorized\"") != std::string::npos, "K2/2: helyi kliens announce-a: unauthorized");
+
+    // Telefon párosítása (még nem admin)
+    wsSendText(s, "{\"type\":\"set_remote\",\"enabled\":true,\"port\":28979}");
+    const int remPort = remotePortOf(wsWaitFor(s, "\"enabled\":true", 2000), 28979);
+    wsSendText(s, "{\"type\":\"remote_new_code\"}");
+    std::string code;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(3000);
+    while (std::chrono::steady_clock::now() < until) {
+        code = jsonField(wsWaitFor(s, "\"code\":\"", 500), "code");
+        if (code.size() == 6) break;
+    }
+    CHECK(code.size() == 6, "K2/2: párosító kód");
+    net::socket_t p = code.size() == 6 ? wsConnectLive(remPort, "/?pair=" + code + "&client=aqulify_remote&name=K2Phone") : net::kInvalidSocket;
+    CHECK(p != net::kInvalidSocket, "K2/2: a telefon csatlakozik");
+    if (p == net::kInvalidSocket) { net::closeSocket(s); bridge.stop(); return; }
+    const std::string devId = jsonField(wsWaitFor(p, "\"type\":\"paired\"", 2000), "id");
+    wsSendText(p, announce);
+    CHECK(wsWaitFor(p, "\"remote_mic_done\"", 2000).find("\"unauthorized\"") != std::string::npos, "K2/2: nem admin telefon announce-a: unauthorized");
+    wsSendText(p, "{\"type\":\"start_mic_path_test\",\"input_device\":\"remote:" + key + "\"}");
+    CHECK(wsWaitFor(p, "\"mic_path_result\"", 2000).find("\"reason\":\"unauthorized\"") != std::string::npos,
+          "K2/2: nem admin távoli kliens útvonal-próbája: unauthorized");
+    {
+        // AEMR nem admin telefontól: elutasítva, a kapcsolat él
+        wsSendBinary(p, aemrFramesCore(std::string(32, 'a'), 44100, std::vector<float>(10, 0.0f))[0]);
+        CHECK(wsWaitFor(p, "\"remote_mic_done\"", 2000).find("\"unauthorized\"") != std::string::npos, "K2/2: nem admin telefon AEMR-je: unauthorized");
+    }
+
+    // Admin jog → bejelentés → a helyi felület a telefonos bemenetet látja (útvonal: untested)
+    wsSendText(s, "{\"type\":\"remote_set_admin\",\"id\":\"" + devId + "\",\"admin\":true}");
+    (void)wsWaitFor(p, "\"admin\":true", 2000);
+    wsSendText(p, announce);
+    const std::string devs = wsWaitFor(s, "\"remote:" + key + "\"", 3000);
+    CHECK(devs.find("\"audio_devices\"") != std::string::npos && devs.find("\"remote\":true") != std::string::npos &&
+              devs.find("\"path\":\"untested\"") != std::string::npos && devs.find("\"rate\":44100") != std::string::npos,
+          "K2/2: announce után szórt audio_devices a telefonos elemmel: %.300s", devs.c_str());
+
+    // Igazolatlan úton nincs mérés
+    wsSendText(s, "{\"type\":\"start_measurement\",\"channel\":\"left\",\"duration\":0.5,\"level_db\":-20,\"input_device\":\"remote:" + key + "\"}");
+    CHECK(wsWaitFor(s, "\"measurement_error\"", 5000).find("MIC_PATH_UNVERIFIED") != std::string::npos, "K2/2: igazolatlan úton: MIC_PATH_UNVERIFIED");
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+    // Az ál-telefon egy munkamenete: prepare → ready → (hurok) → stop → AEMR → done
+    std::atomic<bool> phoneOk{ false };
+    std::string phoneLog;
+    auto phoneSession = [&](const char* purpose) {
+        const std::string prep = wsWaitFor(p, "\"remote_mic_prepare\"", 8000);
+        const std::string sid = jsonField(prep, "session_id");
+        if (sid.size() != 32 || prep.find(purpose) == std::string::npos || prep.find("\"rate\":44100") == std::string::npos) {
+            phoneLog = "prepare: " + prep;
+            return;
+        }
+        // Idegen munkamenet-azonosító: elutasítva, a futó munkamenet nem sérül
+        wsSendBinary(p, aemrFramesCore(std::string(32, 'f'), 44100, std::vector<float>(10, 0.0f))[0]);
+        if (wsWaitFor(p, "\"invalid_session\"", 2000).empty()) { phoneLog = "invalid_session hiányzik"; return; }
+        LoopMicU1 mic(loop);
+        std::string e;
+        mic.start("", 48000, 0.0, e);
+        wsSendText(p, "{\"type\":\"remote_mic_ready\",\"session_id\":\"" + sid + "\",\"ok\":true,\"actual_rate\":44100}");
+        const std::string stop = wsWaitFor(p, "\"remote_mic_stop\"", 60000);
+        if (stop.find("\"discard\":false") == std::string::npos) { phoneLog = "stop: " + stop; return; }
+        const std::vector<float> w48 = mic.stop();
+        std::vector<float> ph;
+        if (!aqulify::room::remote_align::resampleOnce(w48, 48000.0, 44100.0 * (1.0 + 80e-6), ph)) { phoneLog = "soxr"; return; }
+        for (const auto& fr : aemrFramesCore(sid, 44100, ph)) wsSendBinary(p, fr);
+        const std::string done = wsWaitFor(p, "\"remote_mic_done\"", 20000);
+        if (done.find("\"ok\":true") == std::string::npos) { phoneLog = "done: " + done; return; }
+        phoneOk = true;
+    };
+
+    // Útvonal-próba a hídon át
+    {
+        std::thread ph([&] { phoneSession("\"purpose\":\"path_test\""); });
+        wsSendText(s, "{\"type\":\"start_mic_path_test\",\"input_device\":\"remote:" + key + "\",\"channel\":\"both\",\"level_db\":-20}");
+        const std::string res = wsWaitFor(s, "\"mic_path_result\"", 60000);
+        ph.join();
+        CHECK(phoneOk.load(), "K2/2: az ál-telefon munkamenete rendben (útvonal-próba): %s", phoneLog.c_str());
+        CHECK(res.find("\"ok\":true") != std::string::npos && res.find("\"reason\":\"verified\"") != std::string::npos &&
+                  res.find("\"J8\":{\"value\":") != std::string::npos,
+              "K2/2: mic_path_result igazolt: %.400s", res.c_str());
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    }
+    // Mérés a telefonos mikrofonnal a hídon át
+    {
+        phoneOk = false;
+        std::thread ph([&] { phoneSession("\"purpose\":\"measure\""); });
+        wsSendText(s, "{\"type\":\"start_measurement\",\"channel\":\"left\",\"duration\":0.5,\"level_db\":-20,\"input_device\":\"remote:" + key + "\"}");
+        const std::string res = wsWaitFor(s, "\"measurement_result\"", 60000);
+        ph.join();
+        CHECK(phoneOk.load(), "K2/2: az ál-telefon munkamenete rendben (mérés): %s", phoneLog.c_str());
+        const size_t at = res.find("\"remote_mic_drift_ppm\":");
+        const double drift = at == std::string::npos ? 0.0 : std::atof(res.c_str() + at + 23);
+        CHECK(res.find("\"remote_mic\":true") != std::string::npos && res.find("\"remote_mic_path\":\"verified\"") != std::string::npos &&
+                  std::fabs(drift - 80.0) < 2.0,
+              "K2/2: measurement_result remote_mic mezők (drift %.2f ppm)", drift);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    }
+
+    // Lecsatlakozás: a telefonos elem kikerül a bemenetlistából
+    net::closeSocket(p);
+    const auto t1 = std::chrono::steady_clock::now() + std::chrono::milliseconds(4000);
+    bool gone = false;
+    while (!gone && std::chrono::steady_clock::now() < t1) {
+        const std::string d = wsWaitFor(s, "\"audio_devices\"", 500);
+        gone = !d.empty() && d.find("remote:" + key) == std::string::npos;
+    }
+    CHECK(gone, "K2/2: lecsatlakozás után a telefonos bemenet kikerül (szórt audio_devices)");
+    net::closeSocket(s);
+    bridge.stop();
+    fsx::remove_all(calDir);
+}
+
 int main(int argc, char** argv) {
+    // "test_core k2r": csak a K2/2 telefonos felvevő hídtesztje (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "k2r") {
+        testBridgeRemoteMicK2();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a K2/2 hídteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core k2cal": csak a K2/1 kalibrációtár hídtesztje (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "k2cal") {
         testBridgeMicCalK2();
@@ -5201,6 +5413,7 @@ int main(int argc, char** argv) {
     testDefaultDeviceFollow();
     testBridgeApplyMeasurementSplit();
     testBridgeMicCalK2();
+    testBridgeRemoteMicK2();
     testBridgeMeasureVerifyU1();
     testBridgeRefineU2();
     testBridgeSetMonoModes();

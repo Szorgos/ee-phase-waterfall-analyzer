@@ -36,7 +36,10 @@
 #include "measure_bypass.hpp"
 #include "measurement_manager.hpp"
 #include "mic_capture.hpp"
+#include "mic_path_test.hpp"
 #include "refine_eq.hpp"
+#include "remote_mic_align.hpp"
+#include "remote_mic_capture.hpp"
 #include "sweep.hpp"
 
 #include <algorithm>
@@ -75,6 +78,11 @@ struct SessionDeps {
     // Bemelegítés a mérőjel és a szintpróba elején (K1). A motor nem állítja (mindig be); a felületről és a
     // WS-ről nem kapcsolható. Csak a test_room kapcsolja ki a bemelegítés előtti viselkedéssel való összevetéshez.
     bool warmup = true;
+    // K2: a telefonos mérőmikrofonok (üres: nincs telefonos bemenet). A "remote:<mic_key>" bemenet ezen át vesz fel.
+    std::shared_ptr<RemoteMicHub> remoteHub;
+    // K2: a mikrofon saját kalibrációs kötése (mic_key) → cal_id vagy üres (az audio_devices cal_id-jéhez és az
+    // ajánlási sorrendhez; terméknév szerinti öröklés nincs). Üres függvény: nincs cal_id.
+    std::function<std::string(const std::string&)> calIdOf;
 };
 
 /** JSON-szöveg idézőjelek közé, a szükséges escape-ekkel. */
@@ -163,8 +171,118 @@ public:
                   << ",\"default\":" << (in.isDefault ? "true" : "false") << '}';
             }
         }
-        o << "],\"available\":" << (mic ? "true" : "false") << '}';
+        // K2: a telefonos mikrofonok (a terv 7.3 opcionális mezőivel); telefon nélkül a lista bitre a régi
+        std::string rem = d_.remoteHub ? d_.remoteHub->inputsJson(d_.calIdOf) : std::string();
+        if (!rem.empty() && first) rem.erase(0, 1);   // nincs helyi elem: a vezető vessző nem kell
+        o << rem;
+        o << "],\"available\":" << ((mic || !rem.empty()) ? "true" : "false") << '}';
         return o.str();
+    }
+
+    /**
+     * K2: a telefonos mikrofon útvonal-próbája (start_mic_path_test) a háttérben; az eredmény "mic_path_result".
+     * false: már fut egy mérés (error = "BUSY").
+     */
+    bool startMicPathTest(const std::string& device, const std::string& channel, float levelDb, std::string& error) {
+        if (!begin(error)) return false;
+        worker_ = std::thread([this, device, channel, levelDb] { runPathTest(device, channel, levelDb); finish(); });
+        return true;
+    }
+
+    /** K2: az útvonal-próba jele és a helyek a 48 kHz-es fájlban (fájlmintában). */
+    struct PathPlan {
+        size_t p1 = 0, aStart = 0, bStart = 0, p2 = 0, end = 0;
+        float amp = 0.0f;
+        std::vector<float> stereo;   // váltott bal / jobb minták (a fájl tartalma)
+    };
+
+    /**
+     * K2: az útvonal-próba jele (48 kHz-es fájl):
+     *   [bemelegítés][csend][pilot 1][kPilotGapSec csend][blokk L 9 s][blokk L−10 dB 9 s][pilot 2][kPilotTailSec][3 s]
+     * A lépcsőjel a kért csatorná(ko)n, a pilot a mért (bal, "right"-nál a jobb) csatornán.
+     */
+    static PathPlan buildPathTest(float levelDb, const std::string& channel, bool warmup) {
+        PathPlan p;
+        p.amp = static_cast<float>(std::pow(10.0, std::clamp(levelDb, -60.0f, -6.0f) / 20.0));
+        const float amp2 = static_cast<float>(p.amp * std::pow(10.0, -path_test::kLevel2Db / 20.0));
+        const std::vector<float> blockA = path_test::stepBlock(p.amp, path_test::kSeed);
+        // Ugyanaz a zaj, pontosan −10 dB-lel: a JG így csak az út erősítését méri (a csúcsra normált zaj RMS-e magonként
+        // eltér, két különböző mag ezt az eltérést a JG-be vinné)
+        const std::vector<float> blockB = path_test::stepBlock(amp2, path_test::kSeed);
+        const std::vector<float> pilot = remote_align::pilotSignal(p.amp);
+        const size_t warmNoise = warmup ? kWarmupFrames : 0;
+        p.p1 = warmup ? kWarmupFrames + kWarmupGapFrames : 0;
+        p.aStart = p.p1 + pilot.size() + static_cast<size_t>(remote_align::kPilotGapSec * kRate);
+        p.bStart = p.aStart + blockA.size();
+        p.p2 = p.bStart + blockB.size();
+        p.end = p.p2 + pilot.size() + static_cast<size_t>(remote_align::kPilotTailSec * kRate);
+        const size_t total = p.end + static_cast<size_t>(3.0 * kRate);
+        p.stereo.assign(total * 2, 0.0f);
+        const bool L = wantL(channel), R = wantR(channel);
+        if (warmNoise > 0) {
+            // A zaj RMS-e kWarmupRelDb-lel a lépcsőjel (L szakasz) RMS-e alatt, a csúcsa legfeljebb amp
+            const double lRms = path_test::rms(blockA, path_test::sec(path_test::kPre), path_test::sec(path_test::kPre + path_test::kL1));
+            const auto wn = warmupNoise(warmNoise, kWarmupFadeFrames, lRms * std::pow(10.0, kWarmupRelDb / 20.0), p.amp);
+            for (size_t i = 0; i < warmNoise; ++i) {
+                if (L) p.stereo[i * 2] = wn[i];
+                if (R) p.stereo[i * 2 + 1] = wn[i];
+            }
+        }
+        const size_t pc = channel == "right" ? 1 : 0;
+        for (size_t i = 0; i < pilot.size(); ++i) {
+            p.stereo[(p.p1 + i) * 2 + pc] = pilot[i];
+            p.stereo[(p.p2 + i) * 2 + pc] = pilot[i];
+        }
+        for (size_t i = 0; i < blockA.size(); ++i) {
+            if (L) { p.stereo[(p.aStart + i) * 2] = blockA[i]; p.stereo[(p.bStart + i) * 2] = blockB[i]; }
+            if (R) { p.stereo[(p.aStart + i) * 2 + 1] = blockA[i]; p.stereo[(p.bStart + i) * 2 + 1] = blockB[i]; }
+        }
+        return p;
+    }
+
+    /** K2: az útvonal-próba kiértékelése (a v.checks üres, ha a pilot sem található). */
+    struct PathOutcome {
+        path_test::Verdict v;
+        double driftPpm = NAN;
+        bool aligned = false;
+        std::string alignError;
+    };
+
+    /**
+     * K2: a telefon felvételének (rate: a telefon rátája) kiértékelése: igazítás a pilotokkal (J8), a két blokk
+     * (J1–J4, J6, J7, JG) a 48 kHz-re igazított felvételen, a J5 a telefon eredeti mintáin (a nullák ott pontosak).
+     * Ha a pilot nem található: nem eldönthető ("clipping" vagy "pilot_missing"); ha az óraeltérés túl nagy: tiltás
+     * ("J8").
+     */
+    static PathOutcome evaluatePathTest(const PathPlan& p, const std::vector<float>& rec, uint32_t rate, bool unprocessedProp) {
+        PathOutcome o;
+        float rawPeak = 0.0f;
+        for (float v : rec) rawPeak = std::max(rawPeak, std::fabs(v));
+        const double peakDb = path_test::db(rawPeak);
+        remote_align::AlignResult al = remote_align::alignRecording(rec, rate, p.p1, p.p2, p.amp);
+        o.driftPpm = al.driftPpm;
+        o.aligned = al.ok;
+        o.alignError = al.error;
+        if (!al.ok && al.error != "MIC_CLOCK_DRIFT") {
+            o.v.path = "inconclusive";
+            o.v.reason = peakDb >= path_test::kClipDb ? "clipping" : "pilot_missing";
+            return o;
+        }
+        path_test::BlockEval ea, eb;
+        double zA = 1.0, zB = 1.0;
+        if (al.ok) {
+            const size_t g = path_test::sec(path_test::kGuardSec), pre = path_test::sec(path_test::kPre);
+            zA = remote_align::zeroRunRatio(rec, al.phoneIndexOf(p.aStart + g, p.p1), al.phoneIndexOf(p.aStart + pre - g, p.p1));
+            zB = remote_align::zeroRunRatio(rec, al.phoneIndexOf(p.bStart + g, p.p1), al.phoneIndexOf(p.bStart + pre - g, p.p1));
+            ea = path_test::evalBlock(al.rec48, p.aStart);
+            eb = path_test::evalBlock(al.rec48, p.bStart);
+        }
+        o.v = path_test::judge(ea, eb, zA, zB, al.driftPpm, peakDb, unprocessedProp);
+        if (!al.ok) {   // J8: túl nagy óraeltérés → tiltás (a felvétel nem igazítható)
+            o.v.path = "blocked";
+            o.v.reason = "J8";
+        }
+        return o;
     }
 
     /**
@@ -448,7 +566,11 @@ public:
     }
 
     /** Leállítás (a munkaszál a lánc visszaállítása után ér véget). */
-    void stop() { stopReq_ = true; }
+    void stop() {
+        stopReq_ = true;
+        // K2: a telefonra várakozás (ready, feltöltés) se tartson tovább; csak futó mérésnél (a munkamenet közben él)
+        if (d_.remoteHub && busy()) d_.remoteHub->cancel();
+    }
 
 private:
     struct LrCompare { bool valid = false; double delayMs = 0.0; bool polarityDiffers = false; };
@@ -543,7 +665,27 @@ private:
         if (code == "permission") return "A mikrofon használata nincs engedélyezve (rendszerbeállítások / adatvédelem).";
         if (code == "format") return "A mikrofon nem tud 48 kHz-en felvenni.";
         if (code == "timeout") return "A mikrofon nem indult el időben.";
+        // K2: telefonos mikrofon
+        if (code == "not_armed") return "A telefonon a mérőmikrofon nincs élesítve (nyisd meg a telefonon a mérést).";
+        if (code == "platform") return "A telefon szerint ezen az úton a felvétel nem nyers.";
+        if (code == "gone") return "A telefon kapcsolata megszakadt.";
+        if (code == "overrun") return "A telefonon a felvételből minták vesztek el.";
+        if (code == "too_large") return "A telefonos felvétel túl hosszú.";
+        if (code == "invalid") return "A telefonos felvétel hibásan érkezett.";
         return "A mikrofon nem indítható.";
+    }
+
+    /** K2: telefonos felvétel a playAndRecord-hoz (a mikrofon a hívónál marad: ráta, hiba, lezárás). */
+    struct RemoteRec {
+        std::string purpose = "measure";   // "measure" | "path_test" (remote_mic_prepare purpose)
+        bool discard = false;              // a felvétel nem kell (szintpróba)
+        std::unique_ptr<RemoteMicCapture> mic;
+    };
+
+    void postMicError(const std::string& err, const std::string& platformReason) {
+        std::string text = micErrorText(err);
+        if (err == "platform" && !platformReason.empty()) text += " (" + platformReason + ")";
+        postError("microphone", "MIC_" + err, text);
     }
 
     /**
@@ -553,16 +695,38 @@ private:
     bool playAndRecord(const std::string& device, const std::string& wavPath, double recordSec,
                        const std::function<bool(double elapsed, float peak)>& onTick,
                        std::vector<float>& recorded, size_t& framesAtPlay, std::string& step,
-                       int preSilentMs = 450, MeasureBypass mode = MeasureBypass::Full) {
+                       int preSilentMs = 450, MeasureBypass mode = MeasureBypass::Full, RemoteRec* remote = nullptr) {
         if (d_.pauseMedia) d_.pauseMedia();
-        auto mic = d_.makeMic ? d_.makeMic() : nullptr;
+        // K2: telefonos bemenetnél a RemoteMicCapture vesz fel (a felvétel a végén, AEMR keretekben érkezik)
+        RemoteMicCapture* rmic = nullptr;
+        std::unique_ptr<MicCapture> mic;
+        if (remote) {
+            if (d_.remoteHub) {
+                auto m = std::make_unique<RemoteMicCapture>(d_.remoteHub, remote->purpose, remote->discard);
+                rmic = m.get();
+                mic = std::move(m);
+            }
+        } else {
+            mic = d_.makeMic ? d_.makeMic() : nullptr;
+        }
         if (!mic) {
             postError("microphone", "NO_INPUT_DEVICE", "Ezen a gépen a mikrofonfelvétel nem érhető el.");
             return false;
         }
         std::string err;
         if (!mic->start(device == "default" ? std::string() : device, kRate, recordSec + 3.0, err)) {
-            postError("microphone", "MIC_" + err, micErrorText(err));
+            if (rmic) {
+                if (stopReq_) {   // a várakozás közben leállították
+                    step = "stopped";
+                    post("{\"type\":\"measurement_stopped\"}");
+                } else {
+                    step = "error";
+                    postMicError(err, rmic->platformReason());
+                }
+                remote->mic.reset(static_cast<RemoteMicCapture*>(mic.release()));
+            } else {
+                postError("microphone", "MIC_" + err, micErrorText(err));
+            }
             return false;
         }
         // A mikrofon indulásának kivárása (mérésnél 450 ms, szintpróbánál 200 ms). A háttérzajt a mérés már nem
@@ -582,7 +746,8 @@ private:
             if (stopReq_) { ok = false; break; }
             const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             if (!mic->running()) {
-                postError("microphone", "MIC_STOPPED", "A mikrofon felvétele megszakadt.");
+                // Telefonnál a megszakadás oka (gone, platform …) a stop() után ismert: ott megy ki a hiba
+                if (!rmic) postError("microphone", "MIC_STOPPED", "A mikrofon felvétele megszakadt.");
                 ok = false;
                 break;
             }
@@ -590,7 +755,27 @@ private:
         }
         if (d_.stopPlayback) d_.stopPlayback();
         if (d_.bypassChain) d_.bypassChain(MeasureBypass::Off);
-        recorded = mic->stop();
+        if (rmic) {
+            // K2: a telefon a felvételt most tölti fel (legfeljebb 15 s); hibánál vagy leállításnál nem várunk rá
+            if (ok) {
+                recorded = rmic->stop();
+                if (!remote->discard && recorded.empty()) {
+                    postMicError(rmic->error().empty() ? std::string("invalid") : rmic->error(), rmic->platformReason());
+                    ok = false;
+                }
+            } else {
+                if (!stopReq_ && !rmic->running()) {
+                    // a telefon oldalán szakadt meg (a munkamenet már hibás: a stop() nem vár)
+                    (void)rmic->stop();
+                    postMicError(rmic->error().empty() ? std::string("gone") : rmic->error(), rmic->platformReason());
+                }
+                rmic->abort("cancelled");
+            }
+            framesAtPlay = 0;
+            remote->mic.reset(static_cast<RemoteMicCapture*>(mic.release()));
+        } else {
+            recorded = mic->stop();
+        }
         step = ok ? "done" : (stopReq_ ? "stopped" : "error");
         if (stopReq_) post("{\"type\":\"measurement_stopped\"}");
         return ok;
@@ -624,14 +809,49 @@ private:
         const size_t warmNoise = d_.warmup ? kWarmupFrames : 0;
         const size_t warm = d_.warmup ? kWarmupFrames + kWarmupGapFrames : 0;
         const size_t lead = static_cast<size_t>(kLeadSec * kRate);
-        const size_t sweepStart = warm + lead;                         // a (bal) sweep kezdete a fájlban
+        // K2, csak telefonos bemenetnél: iker-pilot az óraeltéréshez és az időigazításhoz (remote_mic_align.hpp). Az
+        // első a bemelegítés utáni csend végén (P1), utána kPilotGapSec csend; a második a lecsengés végén (P2). Helyi
+        // mikrofonnál nincs pilot: a mérőjel-fájl bitre a régi.
+        const bool remote = RemoteMicHub::isRemoteInput(device);
+        RemotePathRecord remotePath;
+        if (remote) {
+            const std::string key = RemoteMicHub::micKeyOf(device);
+            if (!d_.remoteHub) {
+                postError("microphone", "NO_INPUT_DEVICE", "Ezen a gépen a telefonos mikrofon nem érhető el.");
+                return;
+            }
+            // Csak igazolt nyers úton mér (terv 4.): előbb útvonal-próba kell (start_mic_path_test)
+            remotePath = d_.remoteHub->pathOf(key);
+            if (!RemoteMicHub::pathVerified(remotePath)) {
+                postError("microphone", "MIC_PATH_UNVERIFIED",
+                          "A telefonos mikrofon útja nincs igazolva: előbb futtasd le az útvonal-próbát.");
+                return;
+            }
+        }
+        const std::vector<float> pilot = remote ? remote_align::pilotSignal(amp) : std::vector<float>();
+        const size_t pilotFrames = pilot.size();
+        const size_t pilotGap = static_cast<size_t>(remote_align::kPilotGapSec * kRate);
+        const size_t p1 = warm;                                         // az 1. pilot kezdete a fájlban
+        const size_t pilotBlock = remote ? pilotFrames + pilotGap : 0;
+        const size_t sweepStart = warm + pilotBlock + lead;            // a (bal) sweep kezdete a fájlban
         const size_t gap = static_cast<size_t>((longTail ? tailSec + 0.5 : kGapSec) * kRate);
         const size_t splitOff = longTail ? static_cast<size_t>(tailSec * kRate) : gap / 2;   // a vágás a bal sweep vége után
         const size_t secondStart = sweepStart + sweep.size() + gap;    // a jobb sweep kezdete a fájlban ("both")
         const size_t signalEnd = both ? secondStart + sweep.size() : sweepStart + sweep.size();
+        // K2: a 2. pilot a lecsengés végén; utána kPilotTailSec felvétel (csak telefonnál)
+        const size_t tailFrames = static_cast<size_t>(tailSec * kRate);
+        const size_t p2 = signalEnd + tailFrames;
         // A fájl hosszabb, mint a felvétel: a lejátszást a felvétel végén mi állítjuk le (nincs fájlvége-esemény)
-        const size_t total = signalEnd + static_cast<size_t>((tailSec + 3.0) * kRate);
+        const size_t total = remote ? p2 + pilotFrames + static_cast<size_t>((remote_align::kPilotTailSec + 3.0) * kRate)
+                                    : signalEnd + static_cast<size_t>((tailSec + 3.0) * kRate);
         std::vector<float> st(total * 2, 0.0f);
+        if (remote) {
+            const size_t pc = cfg.channel == "right" ? 1 : 0;   // a pilot a mért (bal, ill. jobb) csatornán
+            for (size_t i = 0; i < pilotFrames; ++i) {
+                st[(p1 + i) * 2 + pc] = pilot[i];
+                st[(p2 + i) * 2 + pc] = pilot[i];
+            }
+        }
         if (warmNoise > 0) {
             // A zaj a mért csatorná(ko)n szól; RMS-e kWarmupRelDb-lel a sweep RMS-e alatt, a csúcsa legfeljebb amp
             double ss = 0.0;
@@ -656,11 +876,14 @@ private:
             postError("preparing", "TEMP_FILE", "Az ideiglenes mérőjel-fájl nem írható.");
             return;
         }
-        // A felvétel hossza a bemelegítéssel nő (a signalEnd már tartalmazza)
-        const double recordSec = static_cast<double>(signalEnd) / kRate + tailSec;
+        // A felvétel hossza a bemelegítéssel nő (a signalEnd már tartalmazza); telefonnál a 2. pilotig és utána
+        const double recordSec = remote ? static_cast<double>(p2 + pilotFrames) / kRate + remote_align::kPilotTailSec
+                                        : static_cast<double>(signalEnd) / kRate + tailSec;
         std::vector<float> rec;
         size_t atPlay = 0;
         std::string step;
+        RemoteRec rr;
+        rr.purpose = "measure";
         const bool ok = playAndRecord(device, wav, recordSec, [&](double el, float peak) {
             const float pr = static_cast<float>(std::min(1.0, el / recordSec));
             std::ostringstream o;
@@ -668,10 +891,49 @@ private:
               << ",\"level_db\":" << peakDbfs(peak) << ",\"status\":" << jsonStr("Mérőjel lejátszása és felvétele...") << "}";
             post(o.str());
             return el < recordSec;
-        }, rec, atPlay, step, 450, verify ? MeasureBypass::Verify : MeasureBypass::Full);
+        }, rec, atPlay, step, 450, verify ? MeasureBypass::Verify : MeasureBypass::Full, remote ? &rr : nullptr);
         std::error_code ec;
         std::filesystem::remove(wav, ec);
         if (!ok) return;
+
+        if (remote) {
+            // K2: óraeltérés (J8) és időigazítás a pilotokkal; utána a felvétel a fájl időskáláján van (atPlay = 0)
+            const uint32_t phoneRate = rr.mic->rate();
+            remote_align::AlignResult al = remote_align::alignRecording(rec, phoneRate, p1, p2, amp);
+            if (!al.ok) {
+                rr.mic->finish(false, al.driftPpm, al.error);
+                if (al.error == "MIC_CLOCK_DRIFT") {
+                    char b[160];
+                    std::snprintf(b, sizeof(b), "A telefon és a hangkártya órája túl nagy mértékben eltér (%.0f ppm).", al.driftPpm);
+                    postError("microphone", al.error, b);
+                } else if (al.error == "RESAMPLE") {
+                    postError("microphone", "MIC_RESAMPLE", "A telefon felvétele nem alakítható át 48 kHz-re.");
+                } else {
+                    postError("microphone", al.error,
+                              "A telefon felvételében nem található az időzítőjel (túl halk, vagy nem ez a mikrofon vette).");
+                }
+                return;
+            }
+            // J5 az előcsendre (terv 4.3): a telefon eredeti mintáin, az 1. pilot utáni csendben (a sweep előtt)
+            const size_t zA = al.phoneIndexOf(p1 + pilotFrames + static_cast<size_t>(0.3 * kRate), p1);
+            const size_t zB = al.phoneIndexOf(sweepStart - static_cast<size_t>(0.05 * kRate), p1);
+            const double zr = remote_align::zeroRunRatio(rec, zA, zB);
+            const double noiseDb = path_test::rmsDb(rec, zA, zB);
+            if (zr >= path_test::kJ5MaxZero || noiseDb <= path_test::kJ5MinNoiseDb) {
+                rr.mic->finish(false, al.driftPpm, "digital_silence");
+                postError("microphone", "MIC_DIGITAL_SILENCE",
+                          "A telefon felvételében digitális csend van (zajkapu, vagy nincs bedugva a mikrofon).");
+                return;
+            }
+            rec = std::move(al.rec48);
+            // A 2. pilot nem kerül a kiértékelésbe: a felvétel ott ér véget, ahol a helyi mérésnél
+            if (rec.size() > p2) rec.resize(p2);
+            atPlay = 0;
+            cfg.remoteMic = true;
+            cfg.remoteMicDriftPpm = static_cast<float>(al.driftPpm);
+            cfg.remoteMicPath = remotePath.path;
+            rr.mic->finish(true, al.driftPpm, std::string());
+        }
 
         // A felvétel atPlay. mintája a fájl 0. mintája (a rendszer késése a hangot ehhez képest csak később hozza).
         // Háttérzaj: a sweep előtti utolsó kNoiseWindowSec csendből (a fájl szerint), DC-eltávolítással. Ekkor a
@@ -702,7 +964,9 @@ private:
         // kWarmupGapSec / 2 + kLeadSec csend marad. Ami előtte van (a mikrofon indulása, a kimenet megnyitásának
         // kattanása, a bemelegítés), az nem kerül a szint- és zajellenőrzésbe és a dekonvolúcióba. Bemelegítés nélkül
         // (csak a test_room-ban) a lejátszás kezdetétől. Innentől minden hely ehhez a ponthoz képest számít.
-        const size_t originInFile = d_.warmup ? kWarmupFrames + kWarmupGapFrames / 2 : 0;
+        // K2, telefonnál: az 1. pilot utáni csend felénél (a pilot és a bemelegítés kimarad)
+        const size_t originInFile = remote ? p1 + pilotFrames + pilotGap / 2
+                                           : (d_.warmup ? kWarmupFrames + kWarmupGapFrames / 2 : 0);
         const size_t origin = std::min(rec.size(), atPlay + originInFile);
         rec.erase(rec.begin(), rec.begin() + static_cast<std::ptrdiff_t>(origin));
         const size_t sweepAt = sweepStart - originInFile;              // a (bal) sweep kezdete a kiértékelt felvételben
@@ -1207,6 +1471,11 @@ private:
         std::vector<float> rec;
         size_t atPlay = 0;
         std::string step;
+        // K2: telefonos bemenetnél a telefon a felvételt eldobja (csak a szintet küldi)
+        const bool remote = RemoteMicHub::isRemoteInput(device);
+        RemoteRec rr;
+        rr.purpose = "measure";
+        rr.discard = true;
         float hold = 0.0f;
         std::vector<float> hiDbs, loDbs;
         bool agcChecked = false;
@@ -1240,13 +1509,87 @@ private:
             o << "{\"type\":\"mic_level\",\"peak_db\":" << curDb << ",\"hold_db\":" << peakDbfs(hold)
               << ",\"remaining\":" << std::max(0.0, secs - el);
             if (agcWarning) o << ",\"agc_warning\":true,\"agc_drop_db\":" << measuredDropDb;
+            if (remote) o << ",\"remote_mic\":true";   // K2: a szint a telefon remote_mic_level üzeneteiből jön
             o << "}";
             post(o.str());
             return el < secs;
-        }, rec, atPlay, step, 200);
+        }, rec, atPlay, step, 200, MeasureBypass::Full, remote ? &rr : nullptr);
         std::error_code ec;
         std::filesystem::remove(wav, ec);
+        // K2: a szintpróba felvétele nem kell (a telefon nem tölti fel); a munkamenet itt zárul
+        if (remote && rr.mic) rr.mic->finish(step == "done", NAN, step == "done" ? std::string() : std::string("cancelled"));
         if (step == "done") post("{\"type\":\"mic_level_done\"}");
+    }
+
+    /** K2: a mic_path_result üzenet (a checks már JSON; suggest_input: a következő igazolt mikrofon, vagy null). */
+    void postPathResult(const std::string& micKey, bool ok, const std::string& checksJson, const std::string& reason) {
+        std::string suggest;
+        if (!ok && d_.remoteHub) suggest = d_.remoteHub->suggestInput(micKey, d_.calIdOf);
+        std::ostringstream o;
+        o << "{\"type\":\"mic_path_result\",\"mic_key\":" << jsonStr(micKey) << ",\"ok\":" << (ok ? "true" : "false")
+          << ",\"checks\":" << (checksJson.empty() ? std::string("{}") : checksJson) << ",\"reason\":" << jsonStr(reason)
+          << ",\"suggest_input\":" << (suggest.empty() ? std::string("null") : jsonStr(suggest)) << '}';
+        post(o.str());
+    }
+
+    /**
+     * K2: útvonal-próba (terv 4.2). A jel (48 kHz-es fájl):
+     *   [bemelegítés][csend][pilot 1][kPilotGapSec csend][blokk L 9 s][blokk L−10 dB 9 s][pilot 2][kPilotTailSec]
+     * A felvételt a pilotokkal igazítjuk (J8), a blokkokat a path_test::evalBlock értékeli, a J5 a telefon eredeti
+     * mintáin (a két előcsendben) számol. Igazolt vagy tiltott ítéletnél az eredmény a mic_key alatt tárolódik; a
+     * nem eldönthető (túl halk, vágás) nem írja felül a korábbit. A végén friss audio_devices megy ki.
+     */
+    void runPathTest(const std::string& device, const std::string& channel, float levelDb) {
+        const std::string key = RemoteMicHub::micKeyOf(device);
+        if (!d_.remoteHub || key.empty()) { postPathResult(key, false, "", "no_device"); return; }
+        const RemoteMicHub::MicRef ref = d_.remoteHub->find(key);
+        if (!ref.found) { postPathResult(key, false, "", "no_device"); return; }
+        if (!ref.armed) { postPathResult(key, false, "", "not_armed"); return; }
+        if (!ref.mic.platformOk) {
+            // A telefon maga jelentette (P-ellenőrzés): tiltás a mért J-próba nélkül
+            const std::string why = ref.mic.platformReason.empty() ? "platform" : "platform: " + ref.mic.platformReason;
+            d_.remoteHub->setPathResult(key, RemotePathRecord{ "blocked", why, 0, 0 });
+            postPathResult(key, false, "", why);
+            post(listInputsJson());
+            return;
+        }
+        PathPlan plan = buildPathTest(levelDb, channel, d_.warmup);
+        const std::string wav = tempPath("aqulify-utvonalproba.wav");
+        if (!writeStereoFloatWav(wav, plan.stereo, kRate)) {
+            postPathResult(key, false, "", "temp_file");
+            return;
+        }
+        plan.stereo = std::vector<float>();
+        const double recordSec = static_cast<double>(plan.end) / kRate;
+        std::vector<float> rec;
+        size_t atPlay = 0;
+        std::string step;
+        RemoteRec rr;
+        rr.purpose = "path_test";
+        const bool ok = playAndRecord(device, wav, recordSec, [&](double el, float) { return el < recordSec; },
+                                      rec, atPlay, step, 450, MeasureBypass::Full, &rr);
+        std::error_code ec;
+        std::filesystem::remove(wav, ec);
+        if (!ok) {
+            std::string why = step == "stopped" ? "stopped" : "recording";
+            if (step != "stopped" && rr.mic && !rr.mic->error().empty()) why = rr.mic->error();
+            if (why == "platform") {
+                const std::string pr = rr.mic ? rr.mic->platformReason() : std::string();
+                why = pr.empty() ? "platform" : "platform: " + pr;
+                d_.remoteHub->setPathResult(key, RemotePathRecord{ "blocked", why, 0, 0 });
+                post(listInputsJson());
+            }
+            postPathResult(key, false, "", why);
+            return;
+        }
+        const uint32_t phoneRate = rr.mic->rate();
+        const PathOutcome out = evaluatePathTest(plan, rec, phoneRate, ref.unprocessedProp);
+        rr.mic->finish(out.aligned, out.driftPpm, out.aligned ? std::string() : out.alignError);
+        const bool verified = out.v.path == "verified" || out.v.path == "verified_behavior";
+        if (verified || out.v.path == "blocked")
+            d_.remoteHub->setPathResult(key, RemotePathRecord{ out.v.path, out.v.reason, 0, phoneRate });
+        postPathResult(key, verified, out.v.checks.empty() ? std::string() : path_test::checksJson(out.v.checks), out.v.reason);
+        post(listInputsJson());
     }
 
     static void appendCurve(std::ostringstream& o, const char* key, const std::vector<FreqPoint>& c) {
@@ -1404,6 +1747,11 @@ private:
         if (!cfg.calId.empty()) {
             o << ",\"cal_id\":" << jsonStr(cfg.calId) << ",\"cal_file\":" << jsonStr(cfg.calFile) << ",\"cal_angle\":";
             if (cfg.calAngle >= 0) o << cfg.calAngle; else o << "null";
+        }
+        // K2: telefonos mikrofonnal mért eredmény (helyi mikrofonnál nincs: az eredmény bitre a régi)
+        if (cfg.remoteMic) {
+            o << ",\"remote_mic\":true,\"remote_mic_drift_ppm\":" << cfg.remoteMicDriftPpm
+              << ",\"remote_mic_path\":" << jsonStr(cfg.remoteMicPath);
         }
         std::string hu = r.humanSummaryHu, en = r.humanSummaryEn;
         if (lr && lr->valid) {

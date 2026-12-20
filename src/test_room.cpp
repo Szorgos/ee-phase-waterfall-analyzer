@@ -367,9 +367,6 @@ static void parseVectors() {
     std::string manyHeaders;
     for (int i = 0; i < 13; ++i) manyHeaders += "fejlec sor\n";
     CHECK(parseMicCalibration(manyHeaders + "20 0\n1000 0\n20000 0\n").error == "unparsable", "12-nél több fejlécsor: unparsable");
-    CHECK(normalizeProductName("miniDSP UMIK-1 (USB)") == "minidsp-umik-1-usb" && normalizeProductName("  UMIK-1  ") == "umik-1" &&
-              normalizeProductName("Mikrofon ű") == "mikrofon" && normalizeProductName("---") == "",
-          "normalizeProductName");
 }
 
 static void storeBasics() {
@@ -457,8 +454,8 @@ static void storeBasics() {
         {
             const tj::Value l = J(r.toAll[0]);
             CHECK(l.get("bindings")->arr.size() == 1 && l.get("bindings")->arr[0].get("cal_id")->str == id1 &&
-                      !l.get("bindings")->arr[0].get("inherited")->b,
-                  "a lista a kötést mutatja (inherited: false)");
+                      !l.get("bindings")->arr[0].get("inherited"),
+                  "a lista a kötést mutatja (inherited mező nélkül: öröklés nincs)");
         }
         r = st.handle("mic_cal_bind", J("{\"mic_key\":\"pc:alsa_input.usb-umik\",\"cal_id\":\"" + id1 + "\",\"base_rev\":" + std::to_string(rev + 1) + "}"), true);
         CHECK(errOf(r).empty() && r.toAll.empty() && r.toRequester.size() == 1 && st.rev() == rev + 1, "ugyanaz a kötés újra: nincs változás, rev marad");
@@ -666,7 +663,7 @@ static void storeAtomicAndCorruption() {
 }
 
 static void storeResolveAndMeasureConfig() {
-    std::printf("[K2.1e] Kalibrációtár: feloldás (saját kötés, terméknév-örökség) és a start_measurement kalibrációja (cal_points elsőbb)\n");
+    std::printf("[K2.1e] Kalibrációtár: feloldás (csak saját kötés, öröklés nincs) és a start_measurement kalibrációja (cal_points elsőbb)\n");
     const fsx::path dir = tempDir("d");
     MicCalStore st(dir.string());
     const std::string text90 = slurp(dataPath("import/mikrofon-kal/08-mikrofon-90deg.cal"));
@@ -677,39 +674,45 @@ static void storeResolveAndMeasureConfig() {
         const MicCalReplies r = st.handle("mic_cal_bind", J("{\"mic_key\":\"" + key + "\",\"cal_id\":\"" + id + "\",\"base_rev\":" + std::to_string(st.rev()) + "}"), true);
         CHECK(errOf(r).empty(), "bind %s", key.c_str());
     };
-    bind("product:umik-1", idA);
-
+    // Terméknév szerinti kulcs és öröklés nincs (a tulajdonos döntése, 2026-12-20): csak a saját, közvetlen kötés számít
+    CHECK(errOf(st.handle("mic_cal_bind", J("{\"mic_key\":\"product:umik-1\",\"cal_id\":\"" + idA + "\",\"base_rev\":" + std::to_string(st.rev()) + "}"), true)) == "invalid",
+          "product: kulcsra nem lehet kötni (invalid)");
     MicCalResolved res;
-    CHECK(st.resolve("pc:ismeretlen", "", res) == MicCalStore::Lookup::None, "kötés nélküli mikrofon: None");
-    CHECK(st.resolve("phone:dev1:usb:umik-1", "", res) == MicCalStore::Lookup::Found && res.id == idA && res.inherited && res.angle == 90 &&
+    CHECK(st.resolve("pc:ismeretlen", res) == MicCalStore::Lookup::None, "kötés nélküli mikrofon: None");
+    bind("phone:dev1:usb:umik-1", idA);
+    CHECK(st.resolve("phone:dev1:usb:umik-1", res) == MicCalStore::Lookup::Found && res.id == idA && res.angle == 90 &&
               res.fileName == "umik1_90deg.cal" && res.points.size() == 3,
-          "telefonos USB-mikrofon a terméknévből örökli (inherited), a szög 90");
-    CHECK(st.resolve("pc:alsa_input.usb-umik", "product:umik-1", res) == MicCalStore::Lookup::Found && res.inherited && res.id == idA,
-          "PC-bemenet a megadott product_key-ből örököl");
-    CHECK(st.resolve("phone:dev1:usb:mas-mikrofon", "", res) == MicCalStore::Lookup::None, "más terméknév: nincs örökség");
-    bind("phone:dev1:usb:umik-1", idB);
-    CHECK(st.resolve("phone:dev1:usb:umik-1", "", res) == MicCalStore::Lookup::Found && res.id == idB && !res.inherited,
-          "a saját kötés megelőzi a terméknévit");
-
-    // a lista a kért kulcsokra az örökölt kötést is megadja (inherited: true)
-    {
+          "telefonos USB-mikrofon: a saját kötése, a szög 90");
+    CHECK(st.resolve("phone:dev2:usb:umik-1", res) == MicCalStore::Lookup::None,
+          "másik telefon ugyanazzal a terméknévvel: nincs kalibráció (nincs öröklés)");
+    CHECK(st.resolve("pc:alsa_input.usb-umik", res) == MicCalStore::Lookup::None, "PC-bemenet ugyanazzal a mikrofonnal: nincs kalibráció");
+    {   // a mic_keys kérésmezőt a tár figyelmen kívül hagyja: a lista csak a saját kötéseket adja, inherited mező nélkül
         const MicCalReplies r = st.handle("mic_cal_list",
-            J("{\"mic_keys\":[{\"mic_key\":\"phone:dev2:usb:umik-1\"},{\"mic_key\":\"pc:x\",\"product_key\":\"product:umik-1\"},{\"mic_key\":\"pc:y\"},{\"mic_key\":\"phone:dev1:usb:umik-1\"}]}"), false);
+            J("{\"mic_keys\":[{\"mic_key\":\"phone:dev2:usb:umik-1\",\"product_key\":\"product:umik-1\"},{\"mic_key\":\"phone:dev1:usb:umik-1\"}]}"), false);
         const tj::Value l = J(r.toRequester[0]);
-        int inh = 0, own = 0;
-        for (const auto& b : l.get("bindings")->arr) (b.get("inherited")->b ? inh : own)++;
-        CHECK(inh == 2 && own == 2, "a lista: 2 örökölt (dev2, pc:x), 2 saját (product:umik-1, dev1); kapott %d / %d", inh, own);
-        const MicCalReplies none = st.handle("mic_cal_list", J("{}"), false);
-        CHECK(J(none.toRequester[0]).get("bindings")->arr.size() == 2, "mic_keys nélkül csak a saját kötések");
+        CHECK(l.get("bindings")->arr.size() == 1 && l.get("bindings")->arr[0].get("mic_key")->str == "phone:dev1:usb:umik-1" &&
+                  !l.get("bindings")->arr[0].get("inherited"),
+              "mic_keys-szel is csak a saját kötés, inherited nélkül");
+        CHECK(r.toRequester[0] == st.handle("mic_cal_list", J("{}"), false).toRequester[0], "a mic_keys nem változtat a listán");
     }
-    {   // üres kötéstáblánál az örökölt elem előtt nincs felesleges vessző (érvényes JSON)
+    {   // egy régi (K2/1-es) index product: kötése betöltéskor kimarad, a tár működik
         const fsx::path d2 = tempDir("e");
-        MicCalStore s2(d2.string());
-        const MicCalReplies r = s2.handle("mic_cal_list", J("{\"mic_keys\":[{\"mic_key\":\"pc:q\"}]}"), false);
-        CHECK(J(r.toRequester[0]).get("bindings")->arr.empty(), "üres tár, mic_keys: üres bindings");
+        std::string idx;
+        {
+            MicCalStore s2(d2.string());
+            const std::string id = field(s2.handle("mic_cal_put", J(putText("x.txt", calN(5))), true).toRequester[0], "id");
+            CHECK(errOf(s2.handle("mic_cal_bind", J("{\"mic_key\":\"pc:q\",\"cal_id\":\"" + id + "\",\"base_rev\":" + std::to_string(s2.rev()) + "}"), true)).empty(), "pc:q kötés");
+            idx = slurp((d2 / "index.json").string());
+            const size_t p = idx.find("\"pc:q\"");
+            CHECK(p != std::string::npos, "a kötés az indexben");
+            idx.replace(p, 6, "\"product:q\"");
+        }
+        std::ofstream((d2 / "index.json").string(), std::ios::binary | std::ios::trunc) << idx;
+        MicCalStore s3(d2.string());
+        CHECK(s3.recordCount() == 1 && J(s3.handle("mic_cal_list", J("{}"), false).toRequester[0]).get("bindings")->arr.empty(),
+              "régi product: kötés betöltéskor kimarad, a rekord megmarad");
         fsx::remove_all(d2);
     }
-
     bind("pc:alsa_input.usb-umik", idA);
     const std::vector<FreqPoint> prefilled = { { 100.0f, 1.0f }, { 200.0f, 2.0f }, { 300.0f, 3.0f }, { 400.0f, 4.0f } };
     std::string err;
@@ -4318,7 +4321,688 @@ static void testU2Refine() {
     }
 }
 
+// ---- K2, 2. lépés: telefonos felvevő (AEMR, hub, igazítás, útvonal-próba, munkamenet ál-telefonnal) ----
+namespace k2remote {
+
+namespace fsx = std::filesystem;
+
+/** Saját ideiglenes mappa (létrehozva). */
+static fsx::path mkTemp(const char* tag) {
+    fsx::path p = k2cal::tempDir(tag);
+    fsx::create_directories(p);
+    return p;
+}
+
+using JV = ee_analyzer::json::Value;
+using Hub = RemoteMicHub;
+
+static JV pj(const std::string& s) {
+    JV v;
+    ee_analyzer::json::parse(s, v);
+    return v;
+}
+
+static std::string announceJson(bool armed, const std::string& key = "phone:abc:usb:umik-1", bool platformOk = true,
+                                bool unprocessed = true, const std::string& rates = "[48000]",
+                                const std::string& kind = "usb") {
+    return std::string("{\"type\":\"remote_mic_announce\",\"armed\":") + (armed ? "true" : "false") +
+           ",\"sdk\":34,\"unprocessed_prop\":" + (unprocessed ? "true" : "false") + ",\"mics\":[{\"mic_key\":\"" + key +
+           "\",\"name_hu\":\"USB-mikrofon\",\"name_en\":\"USB microphone\",\"kind\":\"" +
+           kind + "\",\"location\":\"\",\"native_rates\":" + rates + ",\"platform_ok\":" + (platformOk ? "true" : "false") +
+           ",\"platform_reason\":\"" + (platformOk ? "" : "P4: AGC") + "\"}]}";
+}
+
+/** A felvétel AEMR keretekben (64 KiB-os darabok, az utolsó EOF a teljes mintaszámmal), ahogy a telefon küldi. */
+static std::vector<std::string> aemrFrames(const std::string& sid, uint32_t sr, const std::vector<float>& x, bool i16 = false) {
+    std::vector<std::string> out;
+    const size_t bps = i16 ? 2 : 4, per = remote_mic::kMaxFrameData / bps;
+    size_t off = 0;
+    do {
+        const size_t n = std::min(per, x.size() - off);
+        remote_mic::AemrFrame f;
+        f.ver = 1;
+        f.fmt = i16 ? remote_mic::kFmtI16 : remote_mic::kFmtF32;
+        f.sr = sr;
+        f.sessionId = sid;
+        f.offset = off;
+        const bool last = off + n >= x.size();
+        f.flags = last ? remote_mic::kFlagEof : 0;
+        f.total = last ? x.size() : 0;
+        f.data.resize(n * bps);
+        for (size_t i = 0; i < n; ++i) {
+            if (i16) {
+                const int16_t s = static_cast<int16_t>(std::lrint(std::clamp(x[off + i], -1.0f, 1.0f) * 32767.0f));
+                std::memcpy(&f.data[2 * i], &s, 2);
+            } else {
+                std::memcpy(&f.data[4 * i], &x[off + i], 4);
+            }
+        }
+        out.push_back(remote_mic::encodeAemr(f));
+        off += n;
+    } while (off < x.size());
+    return out;
+}
+
+/** Munkamenet nyitása a hubon egy szálban (prepare → ready); a munkamenet azonosítója. */
+static std::string openSession(Hub& h, uint64_t serial, double maxSec = 5.0, uint32_t rate = 48000) {
+    std::string err;
+    CHECK(h.beginSession("phone:abc:usb:umik-1", maxSec, "measure", err), "munkamenet indul (%s)", err.c_str());
+    std::string sid;
+    for (const auto& m : h.takeOutbound()) {
+        const JV v = pj(m.second);
+        if (v.get("type") && v.get("type")->str == "remote_mic_prepare") sid = v.get("session_id")->str;
+    }
+    CHECK(sid.size() == 32, "a prepare 32 hexás munkamenet-azonosítót visz (%s)", sid.c_str());
+    h.onReady(serial, pj("{\"session_id\":\"" + sid + "\",\"ok\":true,\"actual_rate\":" + std::to_string(rate) + "}"));
+    uint32_t r = 0;
+    CHECK(h.waitReady(100, r, err) && r == rate, "ready megérkezett (%s)", err.c_str());
+    return sid;
+}
+
+static bool outHas(const std::vector<std::pair<uint64_t, std::string>>& o, uint64_t serial, const std::string& needle) {
+    for (const auto& m : o) if (m.first == serial && m.second.find(needle) != std::string::npos) return true;
+    return false;
+}
+
+/** AEMR-kodek és a hub szabályai (terv 7.5): bejelentés, élesítés, munkamenet, méret- és időkorlátok. */
+static void codecAndHub() {
+    std::printf("[K2/2a] AEMR-kodek és a telefonos hub (jogosultság, munkamenet, korlátok)\n");
+    using namespace remote_mic;
+    AemrFrame f;
+    f.ver = 1; f.fmt = kFmtF32; f.sr = 48000; f.sessionId = "abc"; f.offset = 5; f.total = 0;
+    f.data = std::string(8, '\0');
+    std::string b = encodeAemr(f), e;
+    AemrFrame g;
+    CHECK(b.size() == kHeaderBytes + 3 + 8 && parseAemr(b, g, e) && g.sessionId == "abc" && g.offset == 5 && g.data.size() == 8,
+          "AEMR oda-vissza (36 bájtos fejléc)");
+    CHECK(!parseAemr(b.substr(0, 20), g, e) && e == "short", "rövid keret: short");
+    std::string bad = b; bad[0] = 'X';
+    CHECK(!parseAemr(bad, g, e) && e == "magic", "rossz azonosító: magic");
+    bad = b; bad[4] = 2;
+    CHECK(!parseAemr(bad, g, e) && e == "version", "ismeretlen verzió");
+    CHECK(!parseAemr(b + "x", g, e) && e == "length", "a fejléc szerinti hossz nem egyezik");
+    AemrFrame big = f; big.data = std::string(kMaxFrameData + 4, '\0');
+    CHECK(!parseAemr(encodeAemr(big), g, e) && e == "too_large", "64 KiB fölötti keret: too_large");
+    AemrFrame mis = f; mis.data = std::string(6, '\0');
+    CHECK(!parseAemr(encodeAemr(mis), g, e) && e == "misaligned", "nem egész minta: misaligned");
+    AemrFrame fmt = f; fmt.fmt = 3;
+    CHECK(!parseAemr(encodeAemr(fmt), g, e) && e == "format", "ismeretlen mintaformátum");
+    AemrFrame noid = f; noid.sessionId = "";
+    CHECK(!parseAemr(encodeAemr(noid), g, e) && e == "too_large", "üres munkamenet-azonosító elutasítva");
+    AemrFrame why = f; why.flags = kFlagPlatformFail; why.data = std::string(kMaxReasonBytes + 1, 'a');
+    CHECK(!parseAemr(encodeAemr(why), g, e) && e == "too_large", "túl hosszú platformok elutasítva");
+
+    // Bejelentés: csak érvényes, teljes lista
+    auto hub = std::make_shared<Hub>();
+    CHECK(hub->announce(7, "dev", pj(announceJson(true))).empty(), "érvényes bejelentés elfogadva");
+    CHECK(hub->announce(8, "d2", pj(announceJson(true, "pc:abc"))) == "invalid", "nem phone: kulcs elutasítva");
+    CHECK(hub->announce(8, "d2", pj(announceJson(true, "phone:x", true, true, "[48000]", "speaker"))) == "invalid",
+          "ismeretlen kind elutasítva");
+    CHECK(hub->announce(8, "d2", pj(announceJson(true, "phone:x", true, true, "[5000]"))) == "invalid", "8 kHz alatti ráta elutasítva");
+    CHECK(hub->announce(8, "d2", pj(announceJson(true, "phone:x\x01"))) == "invalid", "vezérlőkarakter a kulcsban elutasítva");
+    CHECK(hub->announce(8, "d2", pj("{\"mics\":[]}")) == "invalid", "armed nélkül elutasítva");
+    {
+        std::string many = "{\"armed\":true,\"mics\":[";
+        for (int i = 0; i < 17; ++i)
+            many += std::string(i ? "," : "") + "{\"mic_key\":\"phone:a:" + std::to_string(i) +
+                    "\",\"name_hu\":\"m\",\"kind\":\"usb\",\"platform_ok\":true}";
+        many += "]}";
+        CHECK(hub->announce(8, "d2", pj(many)) == "invalid", "16 fölötti mikrofonszám elutasítva");
+    }
+    CHECK(hub->find("phone:abc:usb:umik-1").found && hub->find("phone:abc:usb:umik-1").serial == 7,
+          "az elutasított bejelentések nem rontották el az érvényeset");
+    {   // Öröklés nincs (2026-12-20): a régi product_key mező – bármilyen formában – csendben figyelmen kívül marad, és két
+        // telefon azonos nevű USB-mikrofonja nem osztozik a kalibrációs kötésen (a cal_id csak a saját mic_key-ből jön)
+        Hub h;
+        std::string two = announceJson(true);
+        two.insert(two.find("\"name_hu\""), "\"product_key\":\"nem-termekkulcs\",");
+        CHECK(h.announce(7, "dev", pj(two)).empty(), "product_key előtag nélkül: figyelmen kívül marad, nem invalid");
+        std::string other = announceJson(true, "phone:d2:usb:umik-1");
+        other.insert(other.find("\"name_hu\""), "\"product_key\":42,");
+        CHECK(h.announce(8, "d2", pj(other)).empty(), "product_key nem szöveg: figyelmen kívül marad, nem invalid");
+        for (const std::string& v : { std::string("\"product:\""), "\"" + std::string(300, 'x') + "\"", std::string("null"),
+                                      std::string("{\"a\":1}") }) {
+            Hub hv;
+            std::string a = announceJson(true);
+            a.insert(a.find("\"name_hu\""), "\"product_key\":" + v + ",");
+            CHECK(hv.announce(7, "dev", pj(a)).empty() && hv.find("phone:abc:usb:umik-1").found,
+                  "product_key = %.12s…: a bejelentés elfogadva, a mikrofon a listában", v.c_str());
+        }
+        const std::string js = h.inputsJson([](const std::string& micKey) {
+            return micKey == "phone:abc:usb:umik-1" ? std::string("calA") : std::string();
+        });
+        const size_t a = js.find("\"id\":\"remote:phone:abc:usb:umik-1\""), b = js.find("\"id\":\"remote:phone:d2:usb:umik-1\"");
+        CHECK(a != std::string::npos && b != std::string::npos, "mindkét telefon mikrofonja a listában: %s", js.c_str());
+        const std::string elemA = js.substr(a, js.find('}', a) - a), elemB = js.substr(b, js.find('}', b) - b);
+        CHECK(elemA.find("\"cal_id\":\"calA\"") != std::string::npos && elemB.find("\"cal_id\"") == std::string::npos,
+              "azonos terméknevű USB-mikrofon a másik telefonon: nincs cal_id (nincs öröklés)");
+    }
+
+    std::string err;
+    // Nem élesített telefon
+    auto h2 = std::make_shared<Hub>();
+    h2->announce(7, "dev", pj(announceJson(false)));
+    CHECK(!h2->beginSession("phone:abc:usb:umik-1", 5.0, "measure", err) && err == "not_armed", "nem élesített telefon: not_armed");
+    h2->announce(7, "dev", pj(announceJson(true, "phone:abc:usb:umik-1", false)));
+    CHECK(!h2->beginSession("phone:abc:usb:umik-1", 5.0, "measure", err) && err == "platform", "platform_ok:false: platform");
+    CHECK(!h2->beginSession("phone:nincs", 5.0, "measure", err) && err == "no_device", "ismeretlen mikrofon: no_device");
+    h2->announce(7, "dev", pj(announceJson(true)));
+    CHECK(!h2->beginSession("phone:abc:usb:umik-1", 200.0, "measure", err) && err == "too_large", "túl hosszú felvétel: too_large");
+
+    // Ready-időtúllépés: a telefon nem válaszol → timeout, és a telefon remote_mic_done-t kap
+    CHECK(h2->beginSession("phone:abc:usb:umik-1", 5.0, "measure", err), "munkamenet indul");
+    CHECK(!h2->beginSession("phone:abc:usb:umik-1", 5.0, "measure", err) && err == "busy", "egyszerre egy munkamenet: busy");
+    uint32_t r = 0;
+    CHECK(!h2->waitReady(100, r, err) && err == "timeout", "ready nélkül: timeout");
+    auto o = h2->takeOutbound();
+    CHECK(outHas(o, 7, "remote_mic_prepare") && outHas(o, 7, "\"error\":\"timeout\"") && !h2->sessionActive(),
+          "timeout után a telefon remote_mic_done-t kap, a munkamenet lezárul");
+
+    // Idegen kliens és rossz munkamenet: válasz a küldőnek, a futó munkamenet érintetlen
+    std::string sid = openSession(*h2, 7);
+    CHECK(h2->onReady(9, pj("{\"session_id\":\"" + sid + "\",\"ok\":true,\"actual_rate\":48000}")).find("invalid_session") != std::string::npos,
+          "idegen kliens ready-je: invalid_session");
+    const std::vector<float> tone(1000, 0.25f);
+    CHECK(h2->onBinary(9, aemrFrames(sid, 48000, tone)[0]).find("invalid_session") != std::string::npos,
+          "idegen kliens AEMR-je: invalid_session");
+    CHECK(h2->onBinary(7, aemrFrames("ffffffffffffffffffffffffffffffff", 48000, tone)[0]).find("invalid_session") != std::string::npos,
+          "rossz munkamenet-azonosító: invalid_session");
+    CHECK(h2->recording(), "a futó munkamenet érintetlen");
+    // Rendes feltöltés, int16-tal
+    h2->requestStop(false);
+    for (const auto& fr : aemrFrames(sid, 48000, tone, true)) h2->onBinary(7, fr);
+    std::vector<float> got;
+    CHECK(h2->waitEof(500, got, r, err) && got.size() == 1000 && std::fabs(got[10] - 0.25f) < 1e-3f && r == 48000,
+          "EOF: a felvétel megérkezett (%zu minta, %s)", got.size(), err.c_str());
+    h2->endSession(true, 12.345, "");
+    o = h2->takeOutbound();
+    CHECK(outHas(o, 7, "remote_mic_stop") && outHas(o, 7, "\"discard\":false") && outHas(o, 7, "\"ok\":true,\"drift_ppm\":12.35") &&
+              !h2->sessionActive(),
+          "stop (discard:false), majd done ok + drift_ppm; a munkamenet lezárult");
+    CHECK(h2->onBinary(7, aemrFrames(sid, 48000, tone)[0]).find("invalid_session") != std::string::npos,
+          "lezárt munkamenetre érkező keret: invalid_session");
+
+    // Hézag a mintákban (offset), overrun, platformhiba (0x04), túl nagy felvétel, eltűnt telefon, EOF-időtúllépés
+    auto expectFail = [&](const char* what, const std::function<void(const std::string&)>& feed, const char* code) {
+        const std::string s = openSession(*h2, 7, 1.0);
+        feed(s);
+        std::vector<float> x;
+        uint32_t rr = 0;
+        std::string e2;
+        CHECK(!h2->waitEof(100, x, rr, e2) && e2 == code && x.empty(), "%s: %s (kapott: %s)", what, code, e2.c_str());
+        h2->endSession(false, NAN, e2);
+        CHECK(outHas(h2->takeOutbound(), 7, std::string("\"error\":\"") + code + "\""), "%s: done hibakóddal", what);
+    };
+    expectFail("hézag", [&](const std::string& s) {
+        auto fr = aemrFrames(s, 48000, std::vector<float>(40000, 0.1f));
+        h2->onBinary(7, fr[1]);
+    }, "invalid");
+    expectFail("overrun", [&](const std::string& s) {
+        AemrFrame q; q.ver = 1; q.fmt = kFmtF32; q.sr = 48000; q.sessionId = s; q.flags = kFlagOverrun; q.data = std::string(8, '\0');
+        h2->onBinary(7, encodeAemr(q));
+    }, "overrun");
+    expectFail("platformhiba", [&](const std::string& s) {
+        AemrFrame q; q.ver = 1; q.fmt = kFmtF32; q.sr = 48000; q.sessionId = s; q.flags = kFlagPlatformFail; q.data = "P4: AGC";
+        h2->onBinary(7, encodeAemr(q));
+    }, "platform");
+    CHECK(h2->platformReason() == "P4: AGC", "a 0x04 keret oka megmarad (%s)", h2->platformReason().c_str());
+    expectFail("túl nagy felvétel", [&](const std::string& s) {
+        for (const auto& fr : aemrFrames(s, 48000, std::vector<float>(48000 * 4, 0.1f))) h2->onBinary(7, fr);
+    }, "too_large");
+    expectFail("más ráta a keretben", [&](const std::string& s) {
+        h2->onBinary(7, aemrFrames(s, 44100, std::vector<float>(100, 0.1f))[0]);
+    }, "invalid");
+    expectFail("eltűnt telefon", [&](const std::string&) { h2->dropClient(7); }, "gone");
+    CHECK(!h2->find("phone:abc:usb:umik-1").found, "a lecsatlakozott telefon mikrofonja kikerült");
+    h2->announce(7, "dev", pj(announceJson(true)));
+    expectFail("EOF-időtúllépés", [&](const std::string&) {}, "timeout");
+
+    // Útvonal-tár: 7 napig érvényes, tartós, sérült fájlnál üres
+    const fsx::path dir = mkTemp("k2r");
+    const std::string store = (dir / "remote-mic-path.json").string();
+    {
+        Hub h;
+        h.setStorageFile(store);
+        CHECK(h.pathOf("phone:abc:usb:umik-1").path == "untested", "próba nélkül: untested");
+        h.setPathResult("phone:abc:usb:umik-1", RemotePathRecord{ "verified_behavior", "verified_behavior", 0, 48000 });
+        CHECK(Hub::pathVerified(h.pathOf("phone:abc:usb:umik-1")), "az igazolt út érvényes");
+        h.setClockOffsetForTest(8LL * 24 * 3600);
+        CHECK(h.pathOf("phone:abc:usb:umik-1").path == "untested", "7 nap után újra untested");
+    }
+    {
+        Hub h;
+        h.setStorageFile(store);
+        CHECK(h.pathOf("phone:abc:usb:umik-1").path == "verified_behavior", "az eredmény újraindítás után is megvan");
+        h.announce(7, "dev", pj(announceJson(true)));
+        const std::string js = h.inputsJson([](const std::string& micKey) {
+            return micKey == "phone:abc:usb:umik-1" ? std::string("cal1") : std::string();
+        });
+        CHECK(js.find("\"id\":\"remote:phone:abc:usb:umik-1\"") != std::string::npos && js.find("\"remote\":true") != std::string::npos &&
+                  js.find("\"path\":\"verified_behavior\"") != std::string::npos && js.find("\"rate\":48000") != std::string::npos &&
+                  js.find("\"recommended\":true") != std::string::npos && js.find("\"cal_id\":\"cal1\"") != std::string::npos &&
+                  js.find("\"kind\":\"usb\"") != std::string::npos && js.find("\"path_date\":") != std::string::npos,
+              "audio_devices telefonos elem a 7.3 mezőivel: %s", js.c_str());
+        CHECK(h.inputsJson(nullptr).find("\"recommended\":false") != std::string::npos, "kalibráció nélkül nem „ajánlott”");
+    }
+    {
+        std::ofstream(store, std::ios::binary | std::ios::trunc) << "{sérült";
+        Hub h;
+        h.setStorageFile(store);
+        CHECK(h.pathOf("phone:abc:usb:umik-1").path == "untested", "sérült tárfájl: untested");
+    }
+    CHECK(chooseRate({}) == 48000 && chooseRate({ 44100, 96000 }) == 44100 && chooseRate({ 96000, 192000 }) == 96000 &&
+              chooseRate({ 8000, 16000 }) == 0,
+          "ráta-választás (48 kHz, 44,1 kHz, a legkisebb ≥ 44,1 kHz)");
+    fsx::remove_all(dir);
+}
+
+/** A telefon felvétele a 48 kHz-es "világból": prepend s előtte, majd átmintavételezés pr·(1 + ε)-ra. */
+static std::vector<float> phoneRecord(const std::vector<float>& world48, uint32_t pr, double ppm, double prependSec = 0.7,
+                                      float noise = 1e-4f) {
+    std::vector<float> w(static_cast<size_t>(prependSec * 48000), 0.0f);
+    w.insert(w.end(), world48.begin(), world48.end());
+    uint32_t s = 99;
+    for (auto& v : w) { s = s * 1664525u + 1013904223u; v += (static_cast<float>(s >> 8) / 8388608.0f - 1.0f) * noise; }
+    std::vector<float> out;
+    CHECK(remote_align::resampleOnce(w, 48000.0, pr * (1.0 + ppm * 1e-6), out), "a telefon szimulációja");
+    return out;
+}
+
+/** A próbajel a szobán át (3 ms késés), mono összegként. */
+static std::vector<float> worldOf(const std::vector<float>& stereo) {
+    const size_t n = stereo.size() / 2, d = 144;
+    std::vector<float> w(n + d, 0.0f);
+    for (size_t i = 0; i < n; ++i) w[i + d] = 0.8f * (stereo[2 * i] + stereo[2 * i + 1]);
+    return w;
+}
+
+/** Igazítás: óraeltérés (előjellel), átmintavételezés, a pilotok a fájlbeli helyükre kerülnek. */
+static void alignOffline() {
+    std::printf("[K2/2b] Óraeltérés és időigazítás a pilotokkal (+50 / +100 / −100 ppm, 48 és 44,1 kHz)\n");
+    const auto plan = MeasurementSession::buildPathTest(-20.0f, "left", true);
+    const std::vector<float> world = worldOf(plan.stereo);
+    const std::vector<float> inv48 = generateInverseFilter(remote_align::kPilotF1, remote_align::kPilotF2, remote_align::kPilotSec, 48000, plan.amp);
+    struct C { uint32_t pr; double ppm; };
+    for (const C c : { C{ 48000, 50.0 }, C{ 48000, 100.0 }, C{ 44100, 100.0 }, C{ 48000, -100.0 } }) {
+        const auto rec = phoneRecord(world, c.pr, c.ppm);
+        const auto al = remote_align::alignRecording(rec, c.pr, plan.p1, plan.p2, plan.amp);
+        CHECK(al.ok, "igazítás (%u Hz, %+.0f ppm): %s", c.pr, c.ppm, al.error.c_str());
+        std::printf("   -> %u Hz, %+.0f ppm: becsült %+.2f ppm\n", c.pr, c.ppm, al.driftPpm);
+        CHECK(std::fabs(al.driftPpm - c.ppm) < 1.0, "a becsült óraeltérés előjelre és értékre helyes (%.3f vs %.1f)", al.driftPpm, c.ppm);
+        // A két pilot a fájlbeli helyén (a hang terjedése a pilothoz mérve kiesik)
+        const auto h1 = remote_align::findPilot(al.rec48, plan.p1 - 2400, plan.p1 + 2400 + 9600, inv48);
+        const auto h2 = remote_align::findPilot(al.rec48, plan.p2 - 2400, plan.p2 + 2400 + 9600, inv48);
+        const double e1 = plan.p1 - 2400 + h1.at - plan.p1, e2 = plan.p2 - 2400 + h2.at - plan.p2;
+        CHECK(h1.ok && h2.ok && std::fabs(e1) <= 1.0 && std::fabs(e2) <= 1.0,
+              "a pilotok a helyükön (1.: %.2f, 2.: %.2f minta eltérés)", e1, e2);
+    }
+    const auto far = remote_align::alignRecording(phoneRecord(world, 48000, 550.0), 48000, plan.p1, plan.p2, plan.amp);
+    CHECK(!far.ok && far.error == "MIC_CLOCK_DRIFT" && far.driftPpm > 500.0, "550 ppm: MIC_CLOCK_DRIFT (%s, %.1f)", far.error.c_str(), far.driftPpm);
+    std::vector<float> silent(48000 * 25, 0.0f);
+    const auto none = remote_align::alignRecording(phoneRecord(silent, 48000, 0.0), 48000, plan.p1, plan.p2, plan.amp);
+    CHECK(!none.ok && none.error == "MIC_PILOT_MISSING", "pilot nélkül: MIC_PILOT_MISSING");
+}
+
+/** Útvonal-próba: tiszta út, AGC, zajkapu, szintfüggő erősítés, túl halk, vágás, nagy óraeltérés. */
+static void pathTestOffline() {
+    std::printf("[K2/2c] Útvonal-próba kiértékelése (J1–J8, JG; AGC-s és kapuzott hamis felvétel)\n");
+    const auto plan = MeasurementSession::buildPathTest(-20.0f, "both", true);
+    CHECK(plan.bStart - plan.aStart == 9 * 48000 && plan.p2 - plan.bStart == 9 * 48000, "két 9 s-os blokk");
+    const std::vector<float> world = worldOf(plan.stereo);
+    auto run = [&](const std::vector<float>& rec, uint32_t pr, bool unproc) {
+        return MeasurementSession::evaluatePathTest(plan, rec, pr, unproc);
+    };
+    auto checkOf = [](const MeasurementSession::PathOutcome& o, const char* id) {
+        for (const auto& c : o.v.checks) if (c.id == id) return c;
+        return path_test::Check{};
+    };
+    // Tiszta út (+100 ppm): igazolt; P2 nélkül "verified_behavior"
+    {
+        const auto o = run(phoneRecord(world, 48000, 100.0), 48000, true);
+        std::printf("   -> tiszta: %s (%s); J1 %.2f, J2 %.2f, J3 %.2f, J4 %.1f, J6 %.1f, J7 %.2f, J8 %.1f, JG %.2f\n", o.v.path.c_str(),
+                    o.v.reason.c_str(), checkOf(o, "J1").value, checkOf(o, "J2").value, checkOf(o, "J3").value,
+                    checkOf(o, "J4").value, checkOf(o, "J6").value, checkOf(o, "J7").value, checkOf(o, "J8").value,
+                    checkOf(o, "JG").value);
+        CHECK(o.v.path == "verified" && o.aligned, "tiszta út: verified (%s, %s)", o.v.path.c_str(), o.v.reason.c_str());
+        CHECK(std::fabs(checkOf(o, "J8").value - 100.0) < 1.0 && checkOf(o, "J8").ok == 1, "J8 = az óraeltérés");
+        const std::string cj = path_test::checksJson(o.v.checks);
+        CHECK(cj.find("\"J1\":{\"value\":") == 1 && cj.find("\"JG\":") != std::string::npos && cj.find("\"ok\":true") != std::string::npos,
+              "a checks JSON alakja: %s", cj.c_str());
+        const auto o2 = run(phoneRecord(world, 44100, -60.0), 44100, false);
+        CHECK(o2.v.path == "verified_behavior", "P2 nélkül, tiszta úton (44,1 kHz): verified_behavior (%s, %s)", o2.v.path.c_str(),
+              o2.v.reason.c_str());
+    }
+    // AGC (0,5 s-os időállandó, mint az álmikrofonban): tiltás
+    {
+        auto rec = phoneRecord(world, 48000, 50.0);
+        double env = 0.05;
+        const double a = 1.0 / (0.5 * 48000.0);
+        for (auto& v : rec) {
+            env += a * (std::fabs(v) - env);
+            v = static_cast<float>(std::clamp(v * std::clamp(0.05 / std::max(0.002, env), 0.2, 6.0), -0.9, 0.9));
+        }
+        const auto o = run(rec, 48000, true);
+        CHECK(o.v.path == "blocked" && (checkOf(o, "J1").ok == 0 || checkOf(o, "J2").ok == 0 || checkOf(o, "J3").ok == 0),
+              "AGC-s felvétel: tiltás J1–J3-mal (%s, %s)", o.v.path.c_str(), o.v.reason.c_str());
+    }
+    // Zajkapu (a csend digitális nulla): tiltás J5-tel
+    {
+        auto rec = phoneRecord(world, 48000, 0.0);
+        for (auto& v : rec) if (std::fabs(v) < 0.002f) v = 0.0f;
+        const auto o = run(rec, 48000, true);
+        CHECK(o.v.path == "blocked" && checkOf(o, "J5").ok == 0, "kapuzott felvétel: tiltás J5-tel (%s, %s)", o.v.path.c_str(),
+              o.v.reason.c_str());
+    }
+    // Szintfüggő erősítés (a halkabb blokkot a kodek felhúzza 4 dB-lel): csak a JG bukik
+    {
+        std::vector<float> wg = world;
+        const float g = std::pow(10.0f, 4.0f / 20.0f);
+        for (size_t i = plan.bStart; i < plan.p2 && i < wg.size(); ++i) wg[i] *= g;
+        const auto o = run(phoneRecord(wg, 48000, 0.0), 48000, true);
+        CHECK(o.v.path == "blocked" && o.v.reason == "JG", "szintfüggő erősítés: tiltás JG-vel (%s, %s)", o.v.path.c_str(),
+              o.v.reason.c_str());
+    }
+    // Túl halk (erős alapzaj): nem eldönthető
+    {
+        const auto o = run(phoneRecord(world, 48000, 0.0, 0.7, 0.03f), 48000, true);
+        CHECK(o.v.path == "inconclusive" && o.v.reason == "too_quiet", "erős alapzaj: too_quiet (%s, %s)", o.v.path.c_str(),
+              o.v.reason.c_str());
+    }
+    // Vágás: nem eldönthető
+    {
+        auto rec = phoneRecord(world, 48000, 0.0);
+        for (auto& v : rec) v = std::clamp(v * 30.0f, -1.0f, 1.0f);
+        const auto o = run(rec, 48000, true);
+        CHECK(o.v.path == "inconclusive" && o.v.reason == "clipping", "vágott felvétel: clipping (%s, %s)", o.v.path.c_str(),
+              o.v.reason.c_str());
+    }
+    // Nagy óraeltérés: tiltás J8-cal
+    {
+        const auto o = run(phoneRecord(world, 48000, 550.0), 48000, true);
+        CHECK(o.v.path == "blocked" && o.v.reason == "J8" && checkOf(o, "J8").ok == 0, "550 ppm: tiltás J8-cal (%s)", o.v.reason.c_str());
+    }
+}
+
+/** FNV-1a 64 a mérőjel-fájl bájtjain (^ a méret), mint a lenyomatok felvételekor. */
+static uint64_t fnvFile(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    std::string b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned char c : b) { h ^= c; h *= 1099511628211ull; }
+    return h ^ b.size();
+}
+
+struct NullMic : MicCapture {
+    std::vector<InputDevice> listInputs(bool) override { return {}; }
+    bool start(const std::string&, uint32_t, double, std::string&) override { run = true; return true; }
+    std::vector<float> stop() override { run = false; return std::vector<float>(48000, 0.0f); }
+    bool running() const override { return run; }
+    float takePeak() override { return 0.0f; }
+    size_t recordedFrames() const override { return 0; }
+    bool run = false;
+};
+
+/** A helyi mérés jele bitre a mai (a K2/2 előtti kódon felvett lenyomatok): pilot csak telefonnál. */
+static void goldenLocalSignal() {
+    std::printf("[K2/2d] A helyi mérés és szintpróba jele bitre változatlan (lenyomat a K2/2 előtti kódról)\n");
+    const fsx::path dir = mkTemp("k2g");
+    uint64_t last = 0;
+    MeasurementSession* sp = nullptr;
+    SessionDeps d;
+    d.makeMic = [] { return std::unique_ptr<MicCapture>(new NullMic()); };
+    d.playFile = [&](const std::string& p, std::string&) { last = fnvFile(p); if (sp) sp->stop(); return true; };
+    d.stopPlayback = [] {};
+    d.tempDir = dir.string();
+    MeasurementSession s(d);
+    sp = &s;
+    struct C { const char* ch; float dur, tail, level; uint64_t want; };
+    const C cs[] = { { "left", 3.0f, 1.5f, -20.0f, 0xdbba22946f212729ull }, { "right", 1.0f, 1.5f, -12.0f, 0xb001c37216a0b63dull },
+                     { "both", 3.0f, 1.5f, -20.0f, 0x22e4d253036e34bfull }, { "both", 2.0f, 3.0f, -30.0f, 0x0e6a782315f56d93ull } };
+    for (const auto& c : cs) {
+        MeasureConfig cfg;
+        cfg.channel = c.ch;
+        cfg.durationSec = c.dur;
+        cfg.tailSec = c.tail;
+        cfg.levelDb = c.level;
+        std::string err;
+        last = 0;
+        CHECK(s.startMeasurement(cfg, "", err), "helyi mérés indul");
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(last == c.want, "helyi mérőjel (%s %.1f s, %.1f s, %.0f dB) bitre a régi: 0x%016llx", c.ch, c.dur, c.tail, c.level,
+              static_cast<unsigned long long>(last));
+    }
+    std::string err;
+    last = 0;
+    s.startLevelCheck("", -20.0f, "both", err);
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(last == 0xc538d8e07433bebfull, "helyi szintpróba jele bitre a régi: 0x%016llx", static_cast<unsigned long long>(last));
+    fsx::remove_all(dir);
+}
+
+/** Ál-telefon: a hub kimenő üzeneteire válaszol, a FakeWorld hangját veszi, a végén AEMR-ben feltölti. */
+struct FakePhone {
+    std::shared_ptr<Hub> hub;
+    FakeWorld* w = nullptr;
+    uint64_t serial = 7;
+    uint32_t rate = 48000;
+    double ppm = 0.0;
+    bool respond = true;
+    std::atomic<bool> quit{ false };
+    std::thread th;
+    std::mutex mu;
+    std::vector<std::string> got;
+
+    void start() { th = std::thread([this] { run(); }); }
+    ~FakePhone() {
+        quit = true;
+        if (th.joinable()) th.join();
+    }
+    /** Vár (legfeljebb sec másodpercig), amíg a telefon olyan üzenetet kap, amelyben needle szerepel. */
+    bool saw(const std::string& needle, double sec = 2.0) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(sec);
+        do {
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                for (const auto& g : got) if (g.find(needle) != std::string::npos) return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        } while (std::chrono::steady_clock::now() < until);
+        return false;
+    }
+    void clear() {
+        std::lock_guard<std::mutex> lk(mu);
+        got.clear();
+    }
+    void run() {
+        std::unique_ptr<FakeMic> mic;
+        std::string sid;
+        auto lastLevel = std::chrono::steady_clock::now();
+        while (!quit) {
+            for (const auto& m : hub->takeOutbound()) {
+                {
+                    std::lock_guard<std::mutex> lk(mu);
+                    got.push_back(m.second);
+                }
+                if (m.first != serial) continue;
+                const JV v = pj(m.second);
+                const std::string type = v.get("type") ? v.get("type")->str : "";
+                if (type == "remote_mic_prepare") {
+                    if (!respond) continue;
+                    sid = v.get("session_id")->str;
+                    mic = std::make_unique<FakeMic>(*w);
+                    std::string e;
+                    mic->start("", 48000, 0.0, e);
+                    hub->onReady(serial, pj("{\"session_id\":\"" + sid + "\",\"ok\":true,\"actual_rate\":" + std::to_string(rate) + "}"));
+                } else if (type == "remote_mic_stop" && mic) {
+                    const std::vector<float> o = mic->stop();
+                    mic.reset();
+                    if (v.get("discard") && v.get("discard")->b) continue;
+                    std::vector<float> ph;
+                    remote_align::resampleOnce(o, 48000.0, rate * (1.0 + ppm * 1e-6), ph);
+                    for (const auto& fr : aemrFrames(sid, rate, ph)) hub->onBinary(serial, fr);
+                }
+            }
+            if (mic && std::chrono::steady_clock::now() - lastLevel > std::chrono::milliseconds(200)) {
+                const float pk = mic->takePeak();
+                hub->onLevel(serial, pj("{\"session_id\":\"" + sid + "\",\"peak_db\":" +
+                                        std::to_string(20.0 * std::log10(std::max(pk, 1e-6f))) + ",\"frames\":1000}"));
+                lastLevel = std::chrono::steady_clock::now();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
+};
+
+static void sessionWithFakePhone() {
+    std::printf("[K2/2e] Munkamenet ál-telefonnal: útvonal-próba, mérés (+50 / +100 ppm), U1, szintpróba, hibák\n");
+    auto setRoom = [](FakeWorld& w) {
+        w.roomL.delayMs = 3.0f;
+        w.roomR.delayMs = 4.0f;
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    };
+    // Helyi viszonyítás ugyanabban a szobában
+    MeasureConfig cfg;
+    cfg.durationSec = 1.0f;
+    cfg.channel = "left";
+    cfg.targetType = "flat";
+    std::string err;
+    std::string localRes;
+    std::vector<float> localPlayed;
+    {
+        FakeWorld wl;
+        setRoom(wl);
+        MeasurementSession s(fakeDeps(wl));
+        CHECK(s.startMeasurement(cfg, "mic1", err), "helyi viszonyító mérés");
+        localRes = waitFor(wl, s, "measurement_result", 20.0);
+        CHECK(!localRes.empty() && localRes.find("remote_mic") == std::string::npos, "helyi eredmény remote_mic mező nélkül");
+        std::lock_guard<std::mutex> lk(wl.mu);
+        localPlayed = wl.playedL;
+    }
+    const size_t p1 = MeasurementSession::kWarmupFrames + MeasurementSession::kWarmupGapFrames;
+    const auto pilot = remote_align::pilotSignal(static_cast<float>(std::pow(10.0, cfg.levelDb / 20.0)));
+    for (size_t i = 0; i < pilot.size(); ++i)
+        CHECK(localPlayed[p1 + i] == 0.0f, "helyi mérésnél nincs pilot (%zu. minta)", i);
+
+    FakeWorld w;
+    setRoom(w);
+    auto hub = std::make_shared<Hub>();
+    SessionDeps d = fakeDeps(w);
+    d.remoteHub = hub;
+    MeasurementSession s(std::move(d));
+    FakePhone phone;
+    phone.hub = hub;
+    phone.w = &w;
+    phone.ppm = 100.0;
+    phone.start();
+    const std::string dev = "remote:phone:abc:usb:umik-1";
+
+    // Igazolatlan út: nem mér
+    hub->announce(7, "dev", pj(announceJson(true)));
+    CHECK(s.startMeasurement(cfg, dev, err), "indítás");
+    std::string e = waitFor(w, s, "measurement_error", 5.0);
+    CHECK(e.find("MIC_PATH_UNVERIFIED") != std::string::npos, "igazolatlan úton nincs mérés: %s", e.c_str());
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+
+    // Nem élesített telefon: az útvonal-próba not_armed
+    hub->announce(7, "dev", pj(announceJson(false)));
+    CHECK(s.startMicPathTest(dev, "both", -20.0f, err), "útvonal-próba indul");
+    e = waitFor(w, s, "mic_path_result", 5.0);
+    CHECK(e.find("\"ok\":false") != std::string::npos && e.find("\"reason\":\"not_armed\"") != std::string::npos, "nem élesített: %s", e.c_str());
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+
+    // Útvonal-próba végig (valós idő, kb. 23 s): igazolt, és a bemenetlista frissül
+    hub->announce(7, "dev", pj(announceJson(true)));
+    CHECK(s.startMicPathTest(dev, "both", -20.0f, err), "útvonal-próba indul");
+    e = waitFor(w, s, "mic_path_result", 60.0);
+    std::printf("   -> %s\n", e.c_str());
+    CHECK(e.find("\"ok\":true") != std::string::npos && e.find("\"reason\":\"verified\"") != std::string::npos &&
+              e.find("\"suggest_input\":null") != std::string::npos,
+          "útvonal-próba: igazolt");
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(hub->pathOf("phone:abc:usb:umik-1").path == "verified", "az eredmény a mic_key alatt");
+    CHECK(waitPosts(w, "\"path\":\"verified\"", 1, 1.0) >= 1, "friss audio_devices az igazolt úttal");
+    CHECK(phone.saw("\"purpose\":\"path_test\"") && phone.saw("\"ok\":true,\"drift_ppm\":"), "prepare path_test és done ok a telefonnak");
+    { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+
+    // Mérés +100 ppm-mel, 48 kHz: a görbe a helyivel egyezik, a pilot a fájlban, remote_mic mezők
+    auto compare = [&](const std::string& res, double ppm) {
+        CHECK(res.find("\"remote_mic\":true") != std::string::npos && res.find("\"remote_mic_path\":\"verified\"") != std::string::npos,
+              "remote_mic mezők: %.300s", res.c_str());
+        const double dr = jsonNum(res, "remote_mic_drift_ppm");
+        CHECK(std::fabs(dr - ppm) < 2.0, "remote_mic_drift_ppm %.2f (várt %.0f)", dr, ppm);
+        const auto f = jsonArr(res, "freqs"), a = jsonArr(res, "measured_dbs"), b = jsonArr(localRes, "measured_dbs");
+        CHECK(!f.empty() && a.size() == f.size() && b.size() == f.size(), "görbék (%zu/%zu/%zu)", f.size(), a.size(), b.size());
+        double worst = 0.0;
+        for (size_t i = 0; i < f.size(); ++i)
+            if (f[i] >= 100.0 && f[i] <= 16000.0) worst = std::max(worst, std::fabs(a[i] - b[i]));
+        std::printf("   -> %+.0f ppm: a görbe legnagyobb eltérése a helyitől 100 Hz – 16 kHz: %.3f dB\n", ppm, worst);
+        CHECK(worst < 1.0, "a telefonos görbe egyezik a helyivel (%.3f dB)", worst);
+    };
+    CHECK(s.startMeasurement(cfg, dev, err), "telefonos mérés indul");
+    std::string res = waitFor(w, s, "measurement_result", 40.0);
+    CHECK(!res.empty(), "telefonos mérés: eredmény (%s)", waitFor(w, s, "measurement_error", 0.1).c_str());
+    compare(res, 100.0);
+    {
+        std::lock_guard<std::mutex> lk(w.mu);
+        for (size_t i = 0; i < pilot.size(); ++i) CHECK(w.playedL[p1 + i] == pilot[i], "a pilot a telefonos mérőjelben (%zu)", i);
+    }
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+
+    // U1 ellenőrző mérés a telefonos mikrofonnal
+    CHECK(s.startMeasurement(cfg, dev, err, false, true), "ellenőrző mérés indul");
+    res = waitFor(w, s, "measurement_result", 40.0);
+    CHECK(res.find("\"verify\":true") != std::string::npos && res.find("\"remote_mic\":true") != std::string::npos,
+          "U1 a telefonos mikrofonnal: %.200s", res.c_str());
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+
+    // +50 ppm, 44,1 kHz-es telefon
+    phone.rate = 44100;
+    phone.ppm = 50.0;
+    hub->announce(7, "dev", pj(announceJson(true, "phone:abc:usb:umik-1", true, true, "[44100]")));
+    CHECK(s.startMeasurement(cfg, dev, err), "44,1 kHz-es telefonos mérés indul");
+    res = waitFor(w, s, "measurement_result", 40.0);
+    CHECK(!res.empty(), "44,1 kHz: eredmény (%s)", waitFor(w, s, "measurement_error", 0.1).c_str());
+    compare(res, 50.0);
+    CHECK(phone.saw("\"rate\":44100"), "a prepare a telefon natív rátáját kéri");
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+
+    // Szintpróba: remote_mic:true a mic_level-ben, a telefon eldobja a felvételt
+    phone.clear();
+    CHECK(s.startLevelCheck(dev, -20.0f, "left", err), "telefonos szintpróba indul");
+    CHECK(waitPosts(w, "\"remote_mic\":true", 1, 10.0) >= 1, "mic_level remote_mic:true");
+    s.stop();
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(phone.saw("\"discard\":true") && phone.saw("remote_mic_done"), "leállítás: stop discard:true és done a telefonnak");
+    { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+
+    // A telefon nem válaszol: 5 s után MIC_timeout, a telefon done-t kap
+    phone.respond = false;
+    phone.clear();
+    CHECK(s.startMeasurement(cfg, dev, err), "indítás válasz nélküli telefonnal");
+    e = waitFor(w, s, "measurement_error", 10.0);
+    CHECK(e.find("MIC_timeout") != std::string::npos, "ready nélkül: MIC_timeout (%s)", e.c_str());
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(phone.saw("\"error\":\"timeout\""), "a telefon remote_mic_done timeout-ot kap");
+}
+
+} // namespace k2remote
+
 int main(int argc, char** argv) {
+    // "test_room k2r": csak a K2/2 telefonos felvevő (a mutánspróbákhoz; "k2r fast": a valós idejű munkamenet nélkül)
+    if (argc > 1 && std::string(argv[1]) == "k2r") {
+        k2remote::codecAndHub();
+        k2remote::alignOffline();
+        k2remote::pathTestOffline();
+        k2remote::goldenLocalSignal();
+        if (!(argc > 2 && std::string(argv[2]) == "fast")) k2remote::sessionWithFakePhone();
+        std::printf("\nSIKER: a K2/2 telefonos felvevő sikeres\n");
+        return 0;
+    }
     // "test_room k2cal": csak a K2/1 kalibrációolvasó és -tár (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "k2cal") {
         k2cal::parseVectors();
@@ -4398,6 +5082,11 @@ int main(int argc, char** argv) {
     testK1Warmup();
     testU1VerifyMeasurement();
     testU2Refine();
+    k2remote::codecAndHub();
+    k2remote::alignOffline();
+    k2remote::pathTestOffline();
+    k2remote::goldenLocalSignal();
+    k2remote::sessionWithFakePhone();
 
     std::printf("\n==========================================\n");
     std::printf("SIKER: Minden szobamérő mag teszt sikeres!\n");

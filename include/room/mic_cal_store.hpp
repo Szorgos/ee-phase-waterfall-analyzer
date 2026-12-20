@@ -19,7 +19,8 @@
  * Olvasni bárki párosított kliens olvashat; írni (put, bind, rename, delete) csak helyi vagy admin kliens
  * (a hívó adja át `canWrite`-ként; a kliens önbevallásából semmi nem következik).
  *
- * Szálak: a híd szála hívja (és a mérés indításakor ugyanaz); az audio-callbackhez nem nyúl. A belső zár védi az
+ * Szálak: a híd szála hívja (és a mérés indításakor ugyanaz; a telefonos bemenetlista cal_id-jéhez a mérés
+ * munkaszála is a resolve()-ot); az audio-callbackhez nem nyúl. A belső zár védi az
  * állapotot, a fájlműveletek a zár alatt futnak (rekordonként legfeljebb 256 KB).
  *
  * Soha nem írunk felül: azonos tartalom `dup`, azonos név más tartalommal " (2)", " (3)"… utótagot kap.
@@ -55,7 +56,6 @@ constexpr size_t kMicCalMaxBindings = 256;    // kötések és nevek darabszáma
 constexpr size_t kMicCalMaxFileName = 200;    // bájt
 constexpr size_t kMicCalMaxMicKey = 200;      // bájt
 constexpr size_t kMicCalMaxDisplayName = 60;  // karakter (Unicode kódpont)
-constexpr size_t kMicCalMaxListKeys = 64;     // a mic_cal_list "mic_keys" mezőjének legfeljebb ennyi eleme
 
 /** Egy üzenetre adott válaszok: a kérőnek, és mindenkinek (a kérőt is beleértve). */
 struct MicCalReplies {
@@ -67,29 +67,8 @@ struct MicCalReplies {
 struct MicCalResolved {
     std::string id, fileName;
     int angle = -1;
-    bool inherited = false;   // terméknév-kulcson át, nem a mikrofon saját kötéséből
     std::vector<FreqPoint> points;
 };
-
-/**
- * Terméknév-kulcs a hordozható kötéshez (PC ↔ telefon): kisbetű, az ASCII-betűk és számok megmaradnak, minden más
- * (szóköz, jel, nem ASCII bájt) egyetlen '-' lesz, a szélek levágva. Pl. "miniDSP UMIK-1 (USB)" → "minidsp-umik-1-usb".
- * A telefon és a gui5 ugyanezt a szabályt követi (ws-protokoll.md).
- */
-inline std::string normalizeProductName(const std::string& name) {
-    std::string out;
-    bool dash = false;
-    for (unsigned char c : name) {
-        char o = 0;
-        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) o = static_cast<char>(c);
-        else if (c >= 'A' && c <= 'Z') o = static_cast<char>(c - 'A' + 'a');
-        if (o == 0) { dash = true; continue; }
-        if (dash && !out.empty()) out.push_back('-');
-        dash = false;
-        out.push_back(o);
-    }
-    return out;
-}
 
 namespace miccal_store_detail {
 
@@ -141,10 +120,13 @@ inline bool validFileName(const std::string& s) {
     return true;
 }
 
-/** Mikrofonkulcs: pc:… | phone:… | product:… (ws-protokoll.md); érvényes UTF-8, vezérlőkarakter nélkül. */
+/**
+ * Mikrofonkulcs: pc:… | phone:… (ws-protokoll.md); érvényes UTF-8, vezérlőkarakter nélkül. Terméknév szerinti kulcs
+ * és öröklés nincs (a tulajdonos döntése, 2026-12-20): csak a mikrofon saját, közvetlen kötése számít.
+ */
 inline bool validMicKey(const std::string& s) {
     if (s.size() > kMicCalMaxMicKey || !validUtf8(s) || hasControl(s)) return false;
-    for (const char* prefix : { "pc:", "phone:", "product:" }) {
+    for (const char* prefix : { "pc:", "phone:" }) {
         const size_t n = std::char_traits<char>::length(prefix);
         if (s.size() > n && s.compare(0, n, prefix) == 0) return true;
     }
@@ -155,16 +137,6 @@ inline bool validId(const std::string& s) {
     if (s.size() != 64) return false;
     for (char c : s) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
     return true;
-}
-
-/** "phone:<deviceId>:usb:<név>" → "product:<név>"; "product:…" önmaga; más: üres. */
-inline std::string productKeyOf(const std::string& micKey) {
-    if (micKey.compare(0, 8, "product:") == 0) return micKey;
-    if (micKey.compare(0, 6, "phone:") == 0) {
-        const size_t p = micKey.find(":usb:");
-        if (p != std::string::npos && p + 5 < micKey.size()) return "product:" + micKey.substr(p + 5);
-    }
-    return {};
 }
 
 inline std::string esc(const std::string& s) {
@@ -241,10 +213,10 @@ public:
 
     enum class Lookup { None, Found, Error };
 
-    /** A mikrofon kalibrációja: saját kötés, utána a terméknév-kulcs (productKey, vagy a micKey-ből származtatott). */
-    Lookup resolve(const std::string& micKey, const std::string& productKey, MicCalResolved& out) {
+    /** A mikrofon kalibrációja: csak a saját, közvetlen kötése (öröklés nincs). */
+    Lookup resolve(const std::string& micKey, MicCalResolved& out) {
         std::lock_guard<std::mutex> lk(mu_);
-        return resolveLocked(micKey, productKey, out);
+        return resolveLocked(micKey, out);
     }
 
     /** Egy rekord pontjai az azonosítója alapján (ismeretlen azonosító: Error). */
@@ -256,8 +228,9 @@ public:
     /**
      * A start_measurement kalibrációja (K2): a `cal_points` az elsőbb (régi kliens, a hívó már feldolgozta, itt nem
      * nyúlunk hozzá); egyébként a `cal_id` (null: kifejezetten nincs kalibráció); ha egyik sincs, a bemenet kötése
-     * (`pc:<input_device>`). Visszatérés: hamis és `err` (kész mondat), ha a kért kalibráció nem tölthető be; mérni
-     * ilyenkor nem szabad (nem mérünk csendben kalibráció nélkül).
+     * (`pc:<input_device>`). Telefonos bemenetnél (`remote:<mic_key>`, K2 2. lépés) a kötés a mic_key szerint megy.
+     * Visszatérés: hamis és `err` (kész mondat), ha a kért kalibráció nem tölthető be; mérni ilyenkor nem szabad (nem
+     * mérünk csendben kalibráció nélkül).
      */
     bool applyToMeasureConfig(const miccal_store_detail::json::Value& msg, const std::string& inputDevice,
                               MeasureConfig& cfg, std::string& err) {
@@ -273,7 +246,8 @@ public:
             if (load(idV->str, r) != Lookup::Found) { err = "Ismeretlen kalibrációs azonosító."; return false; }
         } else {
             if (inputDevice.empty()) return true;
-            const Lookup l = resolve("pc:" + inputDevice, "", r);
+            const bool remoteIn = inputDevice.size() > 7 && inputDevice.compare(0, 7, "remote:") == 0;
+            const Lookup l = resolve(remoteIn ? inputDevice.substr(7) : "pc:" + inputDevice, r);
             if (l == Lookup::None) return true;
             if (l == Lookup::Error) { err = "A bemenethez kötött kalibráció nem olvasható."; return false; }
         }
@@ -345,41 +319,15 @@ private:
         for (size_t i = 0; i < st.items.size(); ++i) s += (i ? "," : "") + itemJson(st.items[i], full);
         s += "],\"bindings\":[";
         for (size_t i = 0; i < st.bindings.size(); ++i)
-            s += std::string(i ? "," : "") + "{\"mic_key\":" + q(st.bindings[i].first) + ",\"cal_id\":" + q(st.bindings[i].second) +
-                 (full ? "}" : ",\"inherited\":false}");
+            s += std::string(i ? "," : "") + "{\"mic_key\":" + q(st.bindings[i].first) + ",\"cal_id\":" + q(st.bindings[i].second) + "}";
         s += "],\"names\":[";
         for (size_t i = 0; i < st.names.size(); ++i)
             s += std::string(i ? "," : "") + "{\"mic_key\":" + q(st.names[i].first) + ",\"name\":" + q(st.names[i].second) + "}";
         return s + "]}";
     }
 
-    /** A mic_cal_list válasza; a `micKeys` (opcionális kérésmező) kulcsaihoz a terméknéven át örökölt kötések is. */
-    std::string listJson(const Value* micKeys) const {
-        using namespace miccal_store_detail;
-        const State& view = st_;
-        std::vector<std::string> extras;
-        if (micKeys && micKeys->type == Value::Type::Array) {
-            size_t n = 0;
-            for (const Value& e : micKeys->arr) {
-                if (++n > kMicCalMaxListKeys) break;
-                const Value* k = e.get("mic_key");
-                if (!k || k->type != Value::Type::String || !validMicKey(k->str) || findPair(view.bindings, k->str)) continue;
-                std::string pk = productKeyOf(k->str);
-                if (const Value* p = e.get("product_key"); p && p->type == Value::Type::String && validMicKey(p->str)) pk = p->str;
-                if (pk.empty() || pk == k->str) continue;
-                if (const std::string* id = findPair(view.bindings, pk))
-                    extras.push_back("{\"mic_key\":" + q(k->str) + ",\"cal_id\":" + q(*id) + ",\"inherited\":true}");
-            }
-        }
-        std::string s = stateJson(view, "mic_cal_list", false);
-        if (!extras.empty()) {
-            std::string joined;
-            for (size_t i = 0; i < extras.size(); ++i) joined += (i || !view.bindings.empty() ? "," : "") + extras[i];
-            const size_t pos = s.find("],\"names\":[");   // a bindings tömb vége (a tartalmi idézőjelek escape-eltek)
-            s.insert(pos, joined);
-        }
-        return s;
-    }
+    /** A mic_cal_list válasza: a teljes tár (rekordok, saját kötések, nevek). */
+    std::string listJson() const { return stateJson(st_, "mic_cal_list", false); }
 
     // ---------------------------------------------------------------- lemezkezelés
 
@@ -522,19 +470,10 @@ private:
         return Lookup::Found;
     }
 
-    Lookup resolveLocked(const std::string& micKey, const std::string& productKey, MicCalResolved& out) const {
-        using namespace miccal_store_detail;
+    Lookup resolveLocked(const std::string& micKey, MicCalResolved& out) const {
         const std::string* id = findPair(st_.bindings, micKey);
-        bool inherited = false;
-        if (!id) {
-            std::string pk = (!productKey.empty() && validMicKey(productKey)) ? productKey : productKeyOf(micKey);
-            if (!pk.empty() && pk != micKey) id = findPair(st_.bindings, pk);
-            inherited = id != nullptr;
-        }
         if (!id) return Lookup::None;
-        const Lookup l = loadLocked(*id, out);
-        out.inherited = inherited;
-        return l;
+        return loadLocked(*id, out);
     }
 
     const Item* findItem(const std::string& id) const {
@@ -554,7 +493,7 @@ private:
     MicCalReplies conflict(const std::string& op) const {
         MicCalReplies r;
         r.toRequester.push_back(errJson(op, "conflict"));
-        r.toRequester.push_back(listJson(nullptr));
+        r.toRequester.push_back(listJson());
         return r;
     }
     static MicCalReplies fail(const std::string& op, const char* code, const std::string& detail = std::string()) {
@@ -591,9 +530,9 @@ private:
         return base + " (" + std::to_string(st_.items.size() + 1) + ")";
     }
 
-    MicCalReplies doList(const Value& msg) const {
+    MicCalReplies doList(const Value&) const {
         MicCalReplies r;
-        r.toRequester.push_back(listJson(msg.get("mic_keys")));
+        r.toRequester.push_back(listJson());
         return r;
     }
 
@@ -758,7 +697,7 @@ private:
         s += "]}";
         MicCalReplies r;
         r.toRequester.push_back(s);
-        if (changed) r.toAll.push_back(listJson(nullptr));
+        if (changed) r.toAll.push_back(listJson());
         return r;
     }
 
@@ -791,7 +730,7 @@ private:
     MicCalReplies finish(bool changed, const State& backup) {
         MicCalReplies r;
         if (!changed) {
-            r.toRequester.push_back(listJson(nullptr));
+            r.toRequester.push_back(listJson());
             return r;
         }
         ++st_.rev;
@@ -799,7 +738,7 @@ private:
             st_ = backup;
             return fail("", "io");
         }
-        r.toAll.push_back(listJson(nullptr));
+        r.toAll.push_back(listJson());
         return r;
     }
 

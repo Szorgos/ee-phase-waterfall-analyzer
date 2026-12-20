@@ -69,6 +69,11 @@ struct MeasureConfig {
     // Az impulzusválasz megtartása (R0). Alapból ki: a régi kliens nem küldi, és a mérés útja bitre a régi marad.
     bool keepIr = false;            // a hosszú, ablakozatlan IR megtartása pontonként
     float tailSec = 1.5f;           // a mérőjel utáni felvétel ("zengés" mód: hosszabb, legfeljebb 4 s)
+    // K2: telefonos mikrofonnal mért eredmény (a measurement_result remote_mic* mezőihez); helyi mikrofonnál false,
+    // és a mezők nem mennek ki
+    bool remoteMic = false;
+    float remoteMicDriftPpm = 0.0f; // a telefon órájának eltérése (ppm)
+    std::string remoteMicPath;      // verified | verified_behavior
 };
 
 struct MeasureResult {
