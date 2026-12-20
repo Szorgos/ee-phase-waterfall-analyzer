@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -29,6 +30,13 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#ifdef _WIN32
+#include <process.h>
+#define AQ_TEST_GETPID _getpid
+#else
+#include <unistd.h>
+#define AQ_TEST_GETPID getpid
+#endif
 
 #define CHECK(cond, ...) \
     do { \
@@ -1006,8 +1014,27 @@ private:
     FakeWorld& w_;
 };
 
+// Saját, egyedi ideiglenes mappa folyamatonként: a MeasurementSession a mérőjelet fix nevű fájlba írja, ezért két
+// egyszerre futó tesztfolyamat (pl. két munkamenet ugyanabban a gépben) a közös /tmp-ben összeakadna.
+// A mappa a folyamat végén törlődik (a statikus objektum destruktora).
+namespace {
+struct TestTempDir {
+    std::filesystem::path path;
+    TestTempDir() {
+        std::error_code ec;
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        path = std::filesystem::temp_directory_path(ec) /
+               ("aq_test_room_" + std::to_string(static_cast<long long>(AQ_TEST_GETPID())) + "_" + std::to_string(static_cast<long long>(stamp)));
+        std::filesystem::create_directories(path, ec);
+    }
+    ~TestTempDir() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+};
+const std::string& testTempDir() { static TestTempDir t; static const std::string s = t.path.string(); return s; }
+}  // namespace
+
 static SessionDeps fakeDeps(FakeWorld& w) {
     SessionDeps d;
+    d.tempDir = testTempDir();
     d.bypassChain = [&w](MeasureBypass m) {
         std::lock_guard<std::mutex> lk(w.mu);
         const bool on = m != MeasureBypass::Off;

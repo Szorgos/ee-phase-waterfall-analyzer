@@ -13,11 +13,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include <unistd.h>
 
 #include "chain_player_dsp.hpp"
 #include "file_player.hpp"
@@ -29,6 +32,23 @@ namespace player = ee_analyzer::player;
 
 static int g_fail = 0;
 #define CHECK(c, ...) do { const bool ok_ = static_cast<bool>(c); std::printf("  [%s] ", ok_ ? "OK" : "HIBA"); std::printf(__VA_ARGS__); std::printf("\n"); if (!ok_) ++g_fail; } while (0)
+
+// Saját, egyedi ideiglenes mappa folyamatonként (a mérőjel fix nevű fájlba kerül, ezért két egyszerre futó
+// tesztfolyamat a közös /tmp-ben összeakadna); a folyamat végén törlődik.
+namespace {
+struct TestTempDir {
+    std::filesystem::path path;
+    TestTempDir() {
+        std::error_code ec;
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        path = std::filesystem::temp_directory_path(ec) /
+               ("aq_test_measure_live_" + std::to_string(static_cast<long long>(::getpid())) + "_" + std::to_string(static_cast<long long>(stamp)));
+        std::filesystem::create_directories(path, ec);
+    }
+    ~TestTempDir() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+};
+const std::string& testTempDir() { static TestTempDir t; static const std::string s = t.path.string(); return s; }
+}  // namespace
 
 static std::mutex g_mu;
 static std::vector<std::string> g_posts;
@@ -136,6 +156,7 @@ static void testU1VerifyLive() {
     bool isSaved = false;
     std::vector<MeasureBypass> modes;
     SessionDeps d;
+    d.tempDir = testTempDir();
     d.bypassChain = [&](MeasureBypass m) {   // a híd setMeasureBypass-ának megfelelője
         std::lock_guard<std::mutex> lk(pmu);
         modes.push_back(m);
@@ -221,6 +242,7 @@ int main(int argc, char** argv) {
     std::printf("[1] Élő mérés: a motor lejátszója -> dac_st (sztereó null-kimenet) -> monitor-felvétel -> kiértékelés\n");
     player::FilePlayer fp(std::make_unique<player::PwPlayerOutput>("dac_st"));
     SessionDeps d;
+    d.tempDir = testTempDir();
     d.bypassChain = [](MeasureBypass m) { (m != MeasureBypass::Off ? g_bypassOn : g_bypassOff)++; };
     d.playFile = [&fp](const std::string& path, std::string& err) { return fp.open(path, &err, 0, /*bypassUpsample=*/true); };
     d.stopPlayback = [&fp] { fp.stop(); };
