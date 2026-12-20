@@ -145,16 +145,57 @@
   padding: 0;
 }
 
-/* Szelektálható űrlap-mezők (R4: natív dropdown színöröklés) */
+/* Legördülő választó (R4: natív dropdown színöröklés).
+ * Saját rajzolású (2026-12-20, kapszula-select): a natív legördülő kirajzolása motoronként más. Egyes motorokban a
+ * szöveg a doboz tetejére ül, a nyíl nem a közepén áll, és a dobozt a rendszertéma magassága is megnyújthatja (a
+ * tulajdonos képernyőképein a ▼ és a szöveg fent ült egy kb. 36 px-es dobozban). Ezért minden `.aq-select`:
+ *  - `appearance: none` (a motor nem rajzol semmit, a doboz a CSS-ünk szerint áll);
+ *  - a doboz magassága `--aq-select-h` (alap 30 px), és a `line-height` ugyanennyi mínusz a két keret: az egyetlen
+ *    szövegsor kitölti a tartalmat, így minden motorban középen áll (ahol a szöveg a doboz tetejéhez simulna, ott is);
+ *  - a nyíl két színátmenetből rajzolt „V” a téma `--ink-muted` színével (külső fájl nélkül), a doboz függőleges
+ *    közepén; `--aq-select-arrow` a nyíl jobb szélének távolsága a doboz szélétől.
+ * A magasságot minden szabály a `--aq-select-h` változón át állítsa (ne közvetlenül a `height`-on), különben a
+ * `line-height` elcsúszik: erre a `tests/kapszula-select.test.ts` őrteszt figyel. */
 .aq-select {
-  height: 30px;
-  padding: 0 26px 0 9px;
+  --aq-select-h: 30px;
+  --aq-select-arrow: 12px;
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  height: var(--aq-select-h);
+  padding-block: 0;
+  padding-inline: 9px 26px;
+  line-height: calc(var(--aq-select-h) - 2 * var(--stroke));
   border-radius: var(--r-ctl);
   border: var(--stroke) solid var(--border-strong);
   background-color: var(--surface-2);
+  /* két 1,5 px-es átlós vonal: a bal „\”, a jobb „/” – együtt lefelé mutató „V” (mint a többi ChevronDown ikon) */
+  background-image:
+    linear-gradient(45deg, transparent calc(50% - 0.75px), var(--ink-muted) calc(50% - 0.75px),
+      var(--ink-muted) calc(50% + 0.75px), transparent calc(50% + 0.75px)),
+    linear-gradient(135deg, transparent calc(50% - 0.75px), var(--ink-muted) calc(50% - 0.75px),
+      var(--ink-muted) calc(50% + 0.75px), transparent calc(50% + 0.75px));
+  background-position: calc(100% - var(--aq-select-arrow) - 5px) 50%, calc(100% - var(--aq-select-arrow)) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
   color: var(--ink);
   font-size: var(--fs-sm);
   cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Jobbról balra író nyelven (héber) a nyíl a bal oldalon, a szöveg vége felől. */
+:root[dir="rtl"] .aq-select {
+  background-position: var(--aq-select-arrow) 50%, calc(var(--aq-select-arrow) + 5px) 50%;
+}
+
+/* Kis (25 px-es) választó az EQ-fejlécben: a magasság és a nyíl helye a változókon át, hogy a sor közepe ne csússzon. */
+.aq-select.aq-eq-ctl-sm {
+  --aq-select-h: 25px;
+  --aq-select-arrow: 8px;
+  padding-inline: 6px 22px;
 }
 
 .aq-select option,
@@ -165,35 +206,11 @@
 
 /* Pirulaválasztó (2026-12-18): az .aq-select rétegen kívüli 10 px-es sarka mellett a `rounded-full` sem hatna (lásd
  * `.aq-btn.p-0`). A fejléc gép- és nyelvválasztója így a Motor-jelzővel azonos pirula; a kerek oldal miatt a szöveg is
- * beljebb kezdődik.
- * Saját rajzolású nyíl (2026-12-20): a natív legördülő rajzolása (WebView2, WebKitGTK) a magasságot és a sarkot a
- * rendszertémából veheti, ezért itt `appearance: none`, fix 30 px, és a nyíl két színátmenetből rajzolt „V” a téma
- * `--ink-muted` színével (külső fájl nélkül). Csak a fejléc két választóján van `rounded-full`. */
+ * beljebb kezdődik. A saját rajzolás (appearance: none, fix magasság, nyíl) az alap `.aq-select`-ből jön
+ * (2026-12-20-tól minden választóra, nem csak erre a kettőre). Csak a fejléc két választóján van `rounded-full`. */
 .aq-select.rounded-full {
-  -webkit-appearance: none;
-  appearance: none;
-  box-sizing: border-box;
-  height: 30px;
-  min-height: 30px;
-  max-height: 30px;
-  line-height: 28px;
-  padding-block: 0;
   padding-inline: 12px 26px;
   border-radius: 9999px;
-  /* két 1,5 px-es átlós vonal: a bal „\”, a jobb „/” – együtt lefelé mutató „V” (mint a többi ChevronDown ikon) */
-  background-image:
-    linear-gradient(45deg, transparent calc(50% - 0.75px), var(--ink-muted) calc(50% - 0.75px),
-      var(--ink-muted) calc(50% + 0.75px), transparent calc(50% + 0.75px)),
-    linear-gradient(135deg, transparent calc(50% - 0.75px), var(--ink-muted) calc(50% - 0.75px),
-      var(--ink-muted) calc(50% + 0.75px), transparent calc(50% + 0.75px));
-  background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%;
-  background-size: 5px 5px;
-  background-repeat: no-repeat;
-}
-
-/* Jobbról balra író nyelven (héber) a nyíl a bal oldalon, a szöveg vége felől. */
-:root[dir="rtl"] .aq-select.rounded-full {
-  background-position: 12px 50%, 17px 50%;
 }
 
 /* Számmező – jobbra igazított, tabular-nums, monospace (DESIGN.md 7. pont, R8) */
