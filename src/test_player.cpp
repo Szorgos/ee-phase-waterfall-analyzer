@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "audio_decoder.hpp"
+#include "chain_player_dsp.hpp"
 #include "file_player.hpp"
 #include "library_bridge.hpp"
 #include "music_library.hpp"
@@ -578,12 +579,19 @@ static void testDspLatencyPosition() {
         out->consumed = 0;                             // a valódi kimenet ürítéskor nullázza a számlálót
         const double after = p.position();
         p.play();
-        const std::vector<float> c = pullFrames(p, *out, 256);
-        bool exact = c.size() == 512;
-        for (size_t i = 0; exact && i < c.size(); ++i) exact = c[i] == src[sr / 2 * 2 + i];
+        const uint32_t fadeIn = FilePlayer::resumeFadeInFrames(sr);
+        const std::vector<float> c = pullFrames(p, *out, fadeIn + 256);
+        bool exact = c.size() == (fadeIn + 256) * 2;
+        for (size_t f = 0; exact && f < fadeIn; ++f) {
+            const float g = static_cast<float>(f + 1) / static_cast<float>(fadeIn);
+            exact = std::abs(c[2 * f] - src[(sr / 2 + f) * 2] * g) < 1e-6f &&
+                    std::abs(c[2 * f + 1] - src[(sr / 2 + f) * 2 + 1] * g) < 1e-6f;
+        }
+        for (size_t i = fadeIn * 2; exact && i < c.size(); ++i) exact = c[i] == src[sr / 2 * 2 + i];
         CHECK(out->flushes == fl0 + 1 && std::abs(before - 0.5) < 1e-9 && std::abs(after - 0.5) < 1e-9 && exact,
               "szünet 0,5 s-os lánccal: a kimenet és a lánc ürül (%d), a pozíció %.3f s marad, folytatáskor a hallott "
-              "helytől szól, bitpontosan (a láncban várakozó rész nem vész el)", out->flushes - fl0, after);
+              "helytől 5 ms alatt felúszik, majd bitpontosan szól (a láncban várakozó rész nem vész el)",
+              out->flushes - fl0, after);
         // a lánc nélkül (késés 0) a szünet nem ürít: a hangfolyam a régi módon áll meg és indul
         out->dspLat = 0;
         const int fl1 = out->flushes;
@@ -3308,11 +3316,17 @@ static void testReleaseOutput() {
     p.play();
     CHECK(p.isPlaying() && out->opened && out->active && !p.outputReleased() && out->opens.load() == opensBefore + 1,
           "a folytatás újranyitja a kimenetet (egyszer)");
+    const uint32_t fadeInRel = FilePlayer::resumeFadeInFrames(sr);
+    const std::vector<float> resumedRel = pullFrames(p, *out, fadeInRel + 1);
+    const float wantFirstRel = (12000.0f / 131072.0f) * (1.0f / static_cast<float>(fadeInRel));
+    const float wantAfterRel = static_cast<float>(12000 + fadeInRel) / 131072.0f;
+    CHECK(resumedRel.size() == (fadeInRel + 1) * 2 &&
+              std::fabs(resumedRel[0] - wantFirstRel) < 1e-7f &&
+              std::fabs(resumedRel[fadeInRel * 2] - wantAfterRel) < 1e-7f,
+          "ugyanonnan szól tovább 5 ms-os felúsztatással (első minta: %.7f, felúsztatás után: %.7f, várt: %.7f)",
+          resumedRel.empty() ? -1.0f : resumedRel[0],
+          resumedRel.size() > fadeInRel * 2 ? resumedRel[fadeInRel * 2] : -1.0f, wantAfterRel);
     std::vector<float> blk(2);
-    waitBuffered(p, 1);
-    const bool pulled = out->pull(blk.data(), 1);
-    CHECK(pulled && std::fabs(blk[0] - 12000.0f / 131072.0f) < 1e-7f,
-          "ugyanonnan szól tovább (az első minta: %.7f, várt: %.7f)", blk[0], 12000.0f / 131072.0f);
 
     // Kizárólagos mód (a DAC órajelre áll): a folytatás rövid csenddel kezd (kattanásmentes)
     out->settle = true;
@@ -3807,6 +3821,470 @@ static void testOverloadedDecoderKeepsControl() {
     guard.join();
 }
 
+/** Valódi ExclusiveDsp-t (ChainPlayerDsp) meghajtó próba-kimenet a késleltetett láncú halkítás ellenőrzéséhez. */
+class DspChainOutput : public FakeOutput {
+public:
+    explicit DspChainOutput(ExclusiveDsp& d, uint32_t blockFrames = 256) : dsp_(d), block_(blockFrames) {
+        consumed = 0;
+    }
+    bool open(uint32_t sr, RenderFn r, std::string* err) override {
+        const bool ok = FakeOutput::open(sr, std::move(r), err);
+        if (ok) {
+            consumed = 0;
+            running_.store(false, std::memory_order_release);
+            dsp_.prepare(sr, block_, 0);
+        }
+        return ok;
+    }
+    void close() override {
+        running_.store(false, std::memory_order_release);
+        FakeOutput::close();
+    }
+    void setActive(bool a) override {
+        FakeOutput::setActive(a);
+        running_.store(a && opened && !dopMode, std::memory_order_release);
+    }
+    void flush() override {
+        FakeOutput::flush();
+        consumed = 0;
+        dsp_.flush();
+    }
+    uint64_t dspLatencyFrames() const override { return !dopMode ? dsp_.latencySamples() : 0; }
+    bool startDspPauseFade(uint32_t sr) override {
+        if (!running_.load(std::memory_order_acquire)) return false;
+        dsp_.startPauseFade(sr);
+        return true;
+    }
+    bool dspPauseFadeDone() const override {
+        return !running_.load(std::memory_order_acquire) || dsp_.pauseFadeDone();
+    }
+    void clearDspPauseFade() override { dsp_.clearPauseFade(); }
+    bool pullDsp(float* s, size_t n) {
+        std::lock_guard<std::mutex> l(m);
+        if (!opened || !active || dopMode || !render) return false;
+        render(s, n);
+        dsp_.process(s, n);
+        consumed.fetch_add(n, std::memory_order_relaxed);
+        return true;
+    }
+
+private:
+    ExclusiveDsp& dsp_;
+    uint32_t block_ = 256;
+    std::atomic<bool> running_{false};
+};
+
+/** Élő (nem tekerhető, internetrádió-szerű) kvadratúra szinuszforrás: bármely pillanatban max(|L|, |R|) >= 0,565. */
+class LiveQuadratureDecoder : public AudioDecoder {
+public:
+    explicit LiveQuadratureDecoder(uint32_t sr = 48000) : sr_(sr) {}
+    uint32_t sampleRate() const override { return sr_; }
+    uint32_t channels() const override { return 2; }
+    uint64_t totalFrames() const override { return 0; }
+    bool isLive() const override { return true; }
+    size_t read(float* il, size_t frames) override {
+        if (stop_.load(std::memory_order_relaxed)) return 0;
+        for (size_t i = 0; i < frames; ++i) {
+            const double ph = 2.0 * kPi * 500.0 * static_cast<double>(pos_++) / static_cast<double>(sr_);
+            il[2 * i] = static_cast<float>(0.80 * std::sin(ph));
+            il[2 * i + 1] = static_cast<float>(0.80 * std::cos(ph));
+        }
+        return frames;
+    }
+    bool seek(uint64_t) override { return false; }
+    void stopSource() { stop_.store(true, std::memory_order_relaxed); }
+
+private:
+    uint32_t sr_ = 48000;
+    uint64_t pos_ = 0;
+    std::atomic<bool> stop_{false};
+};
+
+static float maxStereoStepJump(const std::vector<float>& stereo, size_t fromFrame, size_t toFrame) {
+    if (toFrame <= fromFrame + 1 || stereo.size() < toFrame * 2) return 0.0f;
+    float worst = 0.0f;
+    for (size_t f = fromFrame + 1; f < toFrame; ++f) {
+        worst = std::max(worst, std::fabs(stereo[2 * f] - stereo[2 * (f - 1)]));
+        worst = std::max(worst, std::fabs(stereo[2 * f + 1] - stereo[2 * (f - 1) + 1]));
+    }
+    return worst;
+}
+
+static void testPauseResumeDeclick() {
+    std::printf("[25] Kattanásmentes szünet (10 ms leúsztatás) és folytatás (5 ms felúsztatás), késleltetett DSP-lánc, rádió, DoP\n");
+    const uint32_t sr = 48000;
+    const uint32_t fadeOutLen = FilePlayer::pauseFadeOutFrames(sr);
+    const uint32_t fadeInLen = FilePlayer::resumeFadeInFrames(sr);
+    CHECK(fadeOutLen == 480 && fadeInLen == 240 &&
+              FilePlayer::pauseFadeOutFrames(4000) == 64 && FilePlayer::pauseFadeOutFrames(1536000) == 8192 &&
+              FilePlayer::resumeFadeInFrames(4000) == 32 && FilePlayer::resumeFadeInFrames(1536000) == 4096,
+          "rámpahosszak előre korlátozva: 48 kHz -> %u / %u keret (10 / 5 ms)", fadeOutLen, fadeInLen);
+
+    // Kvadratúra sztereó tesztjel (L = 0,8·sin, R = 0,8·cos): soha nincs közös nullátmenet, halkítás nélkül bármely
+    // fázisban >= 0,565 ugrás keletkezik; halkítással a legnagyobb lépés ~0,056 (< 0,11).
+    const size_t totalFrames = sr * 4;
+    std::vector<float> quadSrc(totalFrames * 2);
+    for (size_t i = 0; i < totalFrames; ++i) {
+        const double ph = 2.0 * kPi * 500.0 * static_cast<double>(i) / static_cast<double>(sr);
+        quadSrc[2 * i] = static_cast<float>(0.80 * std::sin(ph));
+        quadSrc[2 * i + 1] = static_cast<float>(0.80 * std::cos(ph));
+    }
+    const std::string wavPath = tmpPath("aq_pause_declick_quad.wav");
+    writeWavFloat(wavPath, sr, 2, quadSrc);
+
+    // 1. Megosztott / 0 késésű út: szüneti ugrás, folytatási ugrás, bitpontosság, valós idejű foglalásmentesség
+    {
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        std::string err;
+        CHECK(p.open(wavPath, &err) && p.isPlaying(), "1. próba: kvadratúra WAV megnyitva (%s)", err.c_str());
+
+        std::mutex capMu;
+        std::vector<float> streamOut;          // a „hangkártyára” kikerülő folyamatos minták (szünet alatt csenddel)
+        std::vector<float> prePauseActive;     // az aktív pull()-ok mintái a szünetig
+        std::vector<float> postResumeActive;   // az aktív pull()-ok mintái a folytatás után
+        streamOut.reserve(sr * 3 * 2);
+        prePauseActive.reserve(sr * 2);
+        postResumeActive.reserve(sr * 2);
+
+        std::atomic<bool> stopConsumer{false};
+        std::atomic<int> phase{0};   // 0: szünet előtt, 1: szünet csendje, 2: folytatás után
+        std::atomic<size_t> activeFramesPhase0{0}, silentBlocksInPause{0}, activeFramesPhase2{0};
+
+        g_rtAllocCount.store(0, std::memory_order_seq_cst);
+        std::thread consumer([&] {
+            float blk[128 * 2];
+            while (!stopConsumer.load(std::memory_order_acquire)) {
+                g_rtTrackAlloc = true;
+                const bool ok = out->pull(blk, 128);
+                g_rtTrackAlloc = false;
+                {
+                    std::lock_guard<std::mutex> lk(capMu);
+                    if (ok) {
+                        streamOut.insert(streamOut.end(), blk, blk + 128 * 2);
+                        if (phase.load(std::memory_order_acquire) == 0) {
+                            prePauseActive.insert(prePauseActive.end(), blk, blk + 128 * 2);
+                            activeFramesPhase0.fetch_add(128, std::memory_order_release);
+                        } else {
+                            postResumeActive.insert(postResumeActive.end(), blk, blk + 128 * 2);
+                            activeFramesPhase2.fetch_add(128, std::memory_order_release);
+                        }
+                    } else {
+                        // A lekapcsolt folyam után a keverő / hangeszköz 0,0 csendet ad: ha az utolsó aktív minta nem
+                        // csökkent le 0-ra, itt jelenik meg a hallható pattanás (lépcső).
+                        streamOut.insert(streamOut.end(), 128 * 2, 0.0f);
+                        if (phase.load(std::memory_order_acquire) == 1) {
+                            silentBlocksInPause.fetch_add(1, std::memory_order_release);
+                        }
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+
+        CHECK(waitUntil([&] { return activeFramesPhase0.load(std::memory_order_acquire) >= 4800; }, 5000),
+              "lejátszás bemelegedett (>= 100 ms hang)");
+        p.pause();
+        phase.store(1, std::memory_order_release);
+        CHECK(p.state() == FilePlayer::State::Paused && !out->active, "pause() után az állapot Paused, a kimenet inaktív");
+        CHECK(waitUntil([&] { return silentBlocksInPause.load(std::memory_order_acquire) >= 4; }, 3000),
+              "a szünet csendje rögzítve a kimeneten");
+
+        size_t resumeStreamIdx = 0;
+        {
+            std::lock_guard<std::mutex> lk(capMu);
+            resumeStreamIdx = streamOut.size() / 2;
+        }
+        phase.store(2, std::memory_order_release);
+        p.play();
+        CHECK(p.state() == FilePlayer::State::Playing && out->active, "play() után a lejátszás folytatódik");
+        CHECK(waitUntil([&] { return activeFramesPhase2.load(std::memory_order_acquire) >= 4800; }, 5000),
+              "folytatás után >= 100 ms hang rögzítve");
+
+        stopConsumer.store(true, std::memory_order_release);
+        consumer.join();
+        const uint64_t rtAllocs = g_rtAllocCount.load(std::memory_order_seq_cst);
+        p.stop();
+
+        const size_t totalStreamFrames = streamOut.size() / 2;
+        const float maxPauseJump = maxStereoStepJump(streamOut, 0, resumeStreamIdx);
+        const float maxResumeJump = maxStereoStepJump(streamOut, resumeStreamIdx > 2 ? resumeStreamIdx - 2 : 0, totalStreamFrames);
+        const size_t preFrames = prePauseActive.size() / 2;
+        const float endAbs = preFrames > 0
+            ? std::max(std::fabs(prePauseActive[(preFrames - 1) * 2]), std::fabs(prePauseActive[(preFrames - 1) * 2 + 1]))
+            : 1.0f;
+        const float firstResumeAbs = postResumeActive.size() >= 2
+            ? std::max(std::fabs(postResumeActive[0]), std::fabs(postResumeActive[1]))
+            : 1.0f;
+        float postPeak = 0.0f;
+        for (size_t i = fadeInLen * 2; i < postResumeActive.size(); ++i) {
+            postPeak = std::max(postPeak, std::fabs(postResumeActive[i]));
+        }
+
+        CHECK(maxPauseJump < 0.11f && endAbs == 0.0f,
+              "szünet leúsztatás: max szomszédos ugrás %.4f (< 0,11; halkítás nélkül >= 0,56), utolsó minta %.4f",
+              maxPauseJump, endAbs);
+        CHECK(maxResumeJump < 0.11f && firstResumeAbs < 0.01f && postPeak > 0.78f,
+              "folytatás felúsztatás: max ugrás %.4f (< 0,11), első minta %.5f (< 0,01), csúcs utána %.3f",
+              maxResumeJump, firstResumeAbs, postPeak);
+        CHECK(rtAllocs == 0, "valós idejű foglalásmentesség render/halkítás közben: 0 foglalás (mért: %llu)",
+              static_cast<unsigned long long>(rtAllocs));
+
+        // Bitpontosság: a halkítás kezdete előtti (pl. első 2400 keret) és a folytatás 5 ms-os felúsztatása utáni
+        // minták bitre (memcmp) megegyeznek a forrással.
+        const bool preBitExact = preFrames >= 2400 + fadeOutLen &&
+            std::memcmp(prePauseActive.data(), quadSrc.data(), 2400 * 2 * sizeof(float)) == 0;
+        // Meghatározzuk, hány nem-nulla (ténylegesen kiolvasott) keret ment ki a szünet előtt:
+        // a leúsztatás utolsó kereténél g == 0, utána a blokk végéig töltő 0-k nem léptetik az rd_-t.
+        // A folytatás (postResumeActive) pontosan a következő forráskerettől indul!
+        bool postBitExact = false;
+        size_t matchedResumeFrame = 0;
+        if (postResumeActive.size() >= (fadeInLen + 2048) * 2) {
+            for (size_t cand = 2400; cand + fadeInLen + 2048 < totalFrames; ++cand) {
+                if (std::memcmp(postResumeActive.data() + fadeInLen * 2,
+                                quadSrc.data() + (cand + fadeInLen) * 2,
+                                2048 * 2 * sizeof(float)) == 0) {
+                    postBitExact = true;
+                    matchedResumeFrame = cand;
+                    break;
+                }
+            }
+        }
+        CHECK(preBitExact && postBitExact,
+              "bitpontosság: lejátszás közben és az 5 ms-os felúsztatás után bitre azonos a forrással (folytatás: %zu. keret)",
+              matchedResumeFrame);
+    }
+
+    // 2. Időkorlát: ha a kimenet nem fogyaszt (álló hangszál), a pause() korlátos időn belül visszatér, nem akad el
+    {
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        CHECK(p.open(wavPath), "2. próba: megnyitás nem fogyasztó kimeneten");
+        const auto t0 = std::chrono::steady_clock::now();
+        p.pause();
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(p.state() == FilePlayer::State::Paused && !out->active && ms >= 35.0 && ms < 1500.0,
+              "nem fogyasztó kimenetnél a pause() időkorláttal visszatér (%.1f ms, állapot: Paused)", ms);
+        p.stop();
+    }
+
+    // 3. Késleltetett saját DSP-lánc (ChainPlayerDsp, SPM EQ 16-os rang, >= 65536 keret késés): halkítás a lánc végén
+    {
+        ParamData pd = transparentParams();
+        pd.set(kFlagEq, true);
+        pd.numBands = 1;
+        pd.bands[0].type = static_cast<int32_t>(EqBandType::Bell);
+        pd.bands[0].mode = static_cast<int32_t>(EqFilterMode::ApoDr);
+        pd.bands[0].freq = 1000.0f;
+        pd.bands[0].gainDb = 0.5f;
+        pd.bands[0].q = 1.0f;
+        pd.eqMode = static_cast<int32_t>(EqMode::Spm);
+        pd.playerEqRank = 16;
+        sanitizeParams(pd);
+
+        auto chain = std::make_unique<ChainPlayerDsp>(pd);
+        auto* out = new DspChainOutput(*chain, 256);
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        CHECK(p.open(wavPath), "3. próba: megnyitás valódi késleltető ChainPlayerDsp-vel");
+        chain->waitWorkerIdle(5000);
+
+        // Előretekerjük a láncot, amíg a késleltetés beáll és a szűrt hang teljes jelszinttel megérkezik a kimenetre
+        std::vector<float> blk(256 * 2);
+        bool soundEmerged = false;
+        for (int b = 0; b < 600; ++b) {
+            waitBuffered(p, 256);
+            if (!out->pullDsp(blk.data(), 256)) break;
+            if (b == 2) chain->waitWorkerIdle(5000);
+            float pk = 0.0f;
+            for (float v : blk) pk = std::max(pk, std::fabs(v));
+            if (out->dspLatencyFrames() >= 65536 && pk > 0.65f) {
+                soundEmerged = true;
+                break;
+            }
+        }
+        CHECK(soundEmerged && out->dspLatencyFrames() >= 65536,
+              "késleltetett lánc kimenetén megszólalt a jel (dspLatencyFrames=%llu)",
+              static_cast<unsigned long long>(out->dspLatencyFrames()));
+
+        std::mutex capMu;
+        std::vector<float> dspStream;
+        dspStream.reserve(sr * 2);
+        std::atomic<bool> stopDspPull{false};
+        std::atomic<size_t> dspBlocks{0}, silentAfterPause{0};
+        const int flushesBefore = out->flushes;
+
+        std::thread consumer([&] {
+            float cb[256 * 2];
+            while (!stopDspPull.load(std::memory_order_acquire)) {
+                const bool ok = out->pullDsp(cb, 256);
+                {
+                    std::lock_guard<std::mutex> lk(capMu);
+                    if (ok) {
+                        dspStream.insert(dspStream.end(), cb, cb + 256 * 2);
+                        dspBlocks.fetch_add(1, std::memory_order_release);
+                    } else {
+                        dspStream.insert(dspStream.end(), 256 * 2, 0.0f);
+                        silentAfterPause.fetch_add(1, std::memory_order_release);
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+
+        CHECK(waitUntil([&] { return dspBlocks.load(std::memory_order_acquire) >= 12; }, 5000),
+              "késleltetett lánc folyamatosan adja a hangot szünet előtt");
+        p.pause();
+        CHECK(waitUntil([&] { return silentAfterPause.load(std::memory_order_acquire) >= 3; }, 3000),
+              "késleltetett lánc szünet után leállt");
+        stopDspPull.store(true, std::memory_order_release);
+        consumer.join();
+
+        const float maxDspJump = maxStereoStepJump(dspStream, 0, dspStream.size() / 2);
+        CHECK(p.state() == FilePlayer::State::Paused && out->flushes == flushesBefore + 1 && maxDspJump < 0.12f,
+              "késleltetett DSP-lánc szünete: max kimeneti ugrás %.4f (< 0,12; láncvégi halkítás nélkül >= 0,56), ürítések +%d",
+              maxDspJump, out->flushes - flushesBefore);
+        p.stop();
+    }
+
+    // 4. Élő folyam (internetrádió-út, isLive() == true) késleltetett láncon: halkul és ürít
+    {
+        ParamData pd = transparentParams();
+        pd.set(kFlagEq, true);
+        pd.numBands = 1;
+        pd.bands[0].type = static_cast<int32_t>(EqBandType::Bell);
+        pd.bands[0].mode = static_cast<int32_t>(EqFilterMode::ApoDr);
+        pd.bands[0].freq = 1000.0f;
+        pd.bands[0].gainDb = 0.5f;
+        pd.bands[0].q = 1.0f;
+        pd.eqMode = static_cast<int32_t>(EqMode::Spm);
+        pd.playerEqRank = 16;
+        sanitizeParams(pd);
+
+        auto chain = std::make_unique<ChainPlayerDsp>(pd);
+        auto* out = new DspChainOutput(*chain, 256);
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        auto* rawLive = new LiveQuadratureDecoder(sr);
+        CHECK(p.openStream(std::unique_ptr<AudioDecoder>(rawLive), "Teszt Rádió") && p.info().live,
+              "4. próba: élő rádiófolyam megnyitva");
+        chain->waitWorkerIdle(5000);
+
+        std::vector<float> blk(256 * 2);
+        bool liveSound = false;
+        for (int b = 0; b < 600; ++b) {
+            waitBuffered(p, 256);
+            if (!out->pullDsp(blk.data(), 256)) break;
+            if (b == 2) chain->waitWorkerIdle(5000);
+            float pk = 0.0f;
+            for (float v : blk) pk = std::max(pk, std::fabs(v));
+            if (out->dspLatencyFrames() >= 65536 && pk > 0.65f) { liveSound = true; break; }
+        }
+        CHECK(liveSound, "élő rádiófolyam hangja megérkezett a késleltetett DSP-lánc végére");
+
+        std::mutex capMu;
+        std::vector<float> radioStream;
+        std::atomic<bool> stopRadioPull{false};
+        std::atomic<size_t> radioBlocks{0}, radioSilent{0};
+        const int fl0 = out->flushes;
+        std::thread consumer([&] {
+            float cb[256 * 2];
+            while (!stopRadioPull.load(std::memory_order_acquire)) {
+                const bool ok = out->pullDsp(cb, 256);
+                {
+                    std::lock_guard<std::mutex> lk(capMu);
+                    if (ok) {
+                        radioStream.insert(radioStream.end(), cb, cb + 256 * 2);
+                        radioBlocks.fetch_add(1, std::memory_order_release);
+                    } else {
+                        radioStream.insert(radioStream.end(), 256 * 2, 0.0f);
+                        radioSilent.fetch_add(1, std::memory_order_release);
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+        CHECK(waitUntil([&] { return radioBlocks.load(std::memory_order_acquire) >= 10; }, 5000),
+              "rádiófolyam folyamatosan szól a szünet előtt");
+        p.pause();
+        CHECK(waitUntil([&] { return radioSilent.load(std::memory_order_acquire) >= 3; }, 3000),
+              "rádiófolyam szünet után néma");
+        stopRadioPull.store(true, std::memory_order_release);
+        consumer.join();
+
+        const float radioJump = maxStereoStepJump(radioStream, 0, radioStream.size() / 2);
+        CHECK(p.state() == FilePlayer::State::Paused && out->flushes == fl0 + 1 && radioJump < 0.12f,
+              "élő rádiófolyam szünete: max ugrás %.4f (< 0,12), lánc ürítve (+%d)", radioJump, out->flushes - fl0);
+        rawLive->stopSource();
+        p.stop();
+    }
+
+    // 5. DoP-út: szünet és folytatás közben sosincs amplitúdó-szorzás, minden szó érvényes DoP-szó marad
+    {
+        constexpr uint32_t kDsd64 = 2822400;
+        constexpr size_t kDopN = 8192;
+        std::vector<uint8_t> leftDsd(kDopN * 2, 0x69u), rightDsd(kDopN * 2, 0x96u);
+        const std::string dsfPath = tmpPath("aq_pause_dop_intact.dsf");
+        writeDsfTestFile(dsfPath, kDsd64, 2, { leftDsd, rightDsd }, {});
+
+        auto* out = new FakeOutput;
+        out->settle = true;
+        out->allowDop = true;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setDsdDop(true);
+        CHECK(p.open(dsfPath) && p.isDopActive(), "5. próba: DoP fájl megnyitva");
+        const size_t lead = static_cast<size_t>(p.leadInFrames());
+        pullDopFrames(p, *out, lead + 256);   // az indítási csenden túl, az adatkeretekben vagyunk
+
+        std::mutex dopMu;
+        std::vector<int32_t> dopWords;
+        std::atomic<bool> stopDop{false};
+        std::atomic<size_t> dopPulled{0}, dopAfterResume{0};
+        std::atomic<int> dopStage{0};
+        std::thread consumer([&] {
+            int32_t db[64 * 2];
+            while (!stopDop.load(std::memory_order_acquire)) {
+                if (out->pullDop(db, 64)) {
+                    std::lock_guard<std::mutex> lk(dopMu);
+                    dopWords.insert(dopWords.end(), db, db + 64 * 2);
+                    if (dopStage.load(std::memory_order_acquire) == 0) dopPulled.fetch_add(64, std::memory_order_release);
+                    else dopAfterResume.fetch_add(64, std::memory_order_release);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+
+        CHECK(waitUntil([&] { return dopPulled.load(std::memory_order_acquire) >= 256; }, 3000),
+              "DoP keretek folynak a szünet előtt");
+        p.pause();
+        CHECK(p.state() == FilePlayer::State::Paused, "DoP szüneteltetve");
+        dopStage.store(1, std::memory_order_release);
+        p.play();
+        CHECK(waitUntil([&] { return dopAfterResume.load(std::memory_order_acquire) >= 256; }, 3000),
+              "DoP keretek folynak a folytatás után");
+        stopDop.store(true, std::memory_order_release);
+        consumer.join();
+        p.stop();
+
+        bool allValidDop = !dopWords.empty();
+        uint8_t prevM = 0;
+        for (size_t f = 0; allValidDop && f < dopWords.size() / 2; ++f) {
+            uint8_t ml = 0, mr = 0, l0 = 0, l1 = 0, r0 = 0, r1 = 0;
+            dsd::unpackDopSample(dopWords[2 * f], ml, l0, l1);
+            dsd::unpackDopSample(dopWords[2 * f + 1], mr, r0, r1);
+            const bool markerOk = (ml == 0x05u || ml == 0xFAu) && ml == mr && (f == 0 || ml != prevM);
+            const bool dataL = (l0 == 0x69u && l1 == 0x69u) || (l0 == dsd::kDsdSilenceByte && l1 == dsd::kDsdSilenceByte);
+            const bool dataR = (r0 == 0x96u && r1 == 0x96u) || (r0 == dsd::kDsdSilenceByte && r1 == dsd::kDsdSilenceByte);
+            if (!markerOk || !dataL || !dataR) allValidDop = false;
+            prevM = ml;
+        }
+        CHECK(allValidDop, "DoP szünet/folytatás: minden keret érintetlen DoP szó (0x05/0xFA jelölő + eredeti DSD vagy 0xAA)");
+        std::error_code ecDop;
+        fs::remove(dsfPath, ecDop);
+    }
+
+    std::error_code ec;
+    fs::remove(wavPath, ec);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -3838,6 +4316,7 @@ int main() {
     testRunningSettingsInUseAndLoadStats();
     testReopenForSettings();
     testOverloadedDecoderKeepsControl();
+    testPauseResumeDeclick();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

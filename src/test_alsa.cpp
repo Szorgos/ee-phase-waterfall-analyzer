@@ -110,6 +110,9 @@ public:
     size_t latencySamples() const override { return inner_.latencySamples(); }
     /** Az ürítés (tekerés, szünet, kézi váltás) a valódi láncnak is megy; a hívásokat számolja. */
     void flush() override { ++flushes; inner_.flush(); }
+    void startPauseFade(uint32_t sampleRate) override { inner_.startPauseFade(sampleRate); }
+    bool pauseFadeDone() const override { return inner_.pauseFadeDone(); }
+    void clearPauseFade() override { inner_.clearPauseFade(); }
     std::mutex m;
     std::vector<float> got;
     std::atomic<uint32_t> prepared{0};
@@ -149,6 +152,9 @@ public:
     }
     size_t latencySamples() const override { return inner_.latencySamples(); }
     void flush() override { inner_.flush(); }
+    void startPauseFade(uint32_t sampleRate) override { inner_.startPauseFade(sampleRate); }
+    bool pauseFadeDone() const override { return inner_.pauseFadeDone(); }
+    void clearPauseFade() override { inner_.clearPauseFade(); }
 
     /** k további periódus engedélyezése. */
     void grant(uint32_t k) { std::lock_guard<std::mutex> lk(m_); credits_ += k; cv_.notify_all(); }
@@ -338,7 +344,12 @@ static void testLongFilterFlush() {
         p.pause();
         const double after = p.position();
         const bool pauseFlushed = waitUntil([&] { return spy.flushes.load() == f0 + 2; });
-        CHECK(playing && pauseFlushed && std::fabs(after - before) < 0.05 && p.state() == FilePlayer::State::Paused,
+        // A null eszköz valós időnél gyorsabban fogyaszt, ezért a 10 ms-os halkítás alatt a hallott hely előrelép (valódi,
+        // ütemezett eszközön ez ~10 ms). A lényeg: a pozíció nem hátrál, és szünet után megáll.
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        const double later = p.position();
+        CHECK(playing && pauseFlushed && after >= before - 0.001 && std::fabs(later - after) < 0.001 &&
+                  p.state() == FilePlayer::State::Paused,
               "szünet: a lánc ürül (%d), a pozíció %.3f s -> %.3f s (a hallott hely; szünet előtt szólt: %s)",
               spy.flushes.load() - f0, before, after, playing ? "igen" : "nem");
 

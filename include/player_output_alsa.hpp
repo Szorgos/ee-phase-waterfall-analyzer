@@ -390,6 +390,17 @@ public:
     void flush() override { flushReq_ = true; consumed_ = 0; }
     uint64_t consumedFrames() const override { return consumed_.load(); }
     uint64_t dspLatencyFrames() const override { return dsp_ && !dopMode_ ? dsp_->latencySamples() : 0; }
+    bool startDspPauseFade(uint32_t sampleRate) override {
+        if (!open_.load() || !active_.load() || dopMode_.load() || !dsp_) return false;
+        dsp_->startPauseFade(sampleRate);
+        return true;
+    }
+    bool dspPauseFadeDone() const override {
+        return !open_.load() || !active_.load() || dopMode_.load() || !dsp_ || dsp_->pauseFadeDone();
+    }
+    void clearDspPauseFade() override {
+        if (dsp_) dsp_->clearPauseFade();
+    }
     bool settlesOnRateChange() const override { return open_.load(); }
 
     /** A DAC / ALSA eszköz által támogatott mintavételi frekvenciák lekérdezése (K11). */

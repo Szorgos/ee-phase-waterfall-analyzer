@@ -5,10 +5,91 @@
  *        közvetlen ALSA-kimenet hívja a saját szálán, mert ilyenkor a rendszer DSP-útja (Equalizer APO, illetve a
  *        PipeWire „Aqulify” eszköze) kimarad.
  */
+#include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace ee_analyzer::player {
+
+/**
+ * Zár- és foglalásmentes 10 ms-os kimeneti szünet-halkítás a lejátszó saját kizárólagos DSP-láncának végére
+ * (ChainPlayerDsp, Windows PlayerDsp). Amíg nincs aktív halkítás, egyetlen atomi olvasás után érintetlenül hagyja a
+ * mintákat (bitpontos). Csak a lejátszó saját lánca használja; a megosztott rendszerlánc (AetherChain) nem.
+ */
+class PauseFade {
+public:
+    static constexpr uint32_t framesForRate(uint32_t sampleRate) noexcept {
+        return std::clamp<uint32_t>(sampleRate / 100u, 64u, 8192u);
+    }
+
+    /** Halkítás élesítése a vezérlőszálról (a hossz előre kiszámolva, 10 ms). */
+    void start(uint32_t sampleRate) noexcept {
+        len_.store(framesForRate(sampleRate), std::memory_order_relaxed);
+        done_.store(false, std::memory_order_relaxed);
+        reqGen_.fetch_add(1u, std::memory_order_release);
+        active_.store(true, std::memory_order_release);
+    }
+
+    /** Halkítás törlése (szünet beállta, ürítés vagy új hangfolyam előkészítésekor). */
+    void clear() noexcept {
+        active_.store(false, std::memory_order_release);
+        done_.store(true, std::memory_order_release);
+    }
+
+    /** Elérte-e a kimenet a teljes csendet (bármely szálról kérdezhető). */
+    bool isDone() const noexcept {
+        return !active_.load(std::memory_order_acquire) || done_.load(std::memory_order_acquire);
+    }
+
+    /** Valós idejű alkalmazás külön L/R csatornapufferekre, közvetlenül a DSP-lánc kimenetén. */
+    void applyPlanar(float* L, float* R, size_t frames) noexcept {
+        if (!active_.load(std::memory_order_acquire)) {
+            rtRunning_ = false;
+            return;
+        }
+        const uint32_t gen = reqGen_.load(std::memory_order_acquire);
+        if (!rtRunning_ || rtGen_ != gen) {
+            rtGen_ = gen;
+            rtLen_ = std::max<uint32_t>(1u, len_.load(std::memory_order_relaxed));
+            rtRem_ = rtLen_;
+            rtRunning_ = true;
+        }
+        if (rtRem_ == 0) {
+            std::memset(L, 0, frames * sizeof(float));
+            std::memset(R, 0, frames * sizeof(float));
+            done_.store(true, std::memory_order_release);
+            return;
+        }
+        const float inv = 1.0f / static_cast<float>(rtLen_);
+        size_t i = 0;
+        for (; i < frames && rtRem_ > 0; ++i) {
+            --rtRem_;
+            const float g = static_cast<float>(rtRem_) * inv;
+            L[i] *= g;
+            R[i] *= g;
+        }
+        if (rtRem_ == 0) {
+            if (i < frames) {
+                std::memset(L + i, 0, (frames - i) * sizeof(float));
+                std::memset(R + i, 0, (frames - i) * sizeof(float));
+            }
+            done_.store(true, std::memory_order_release);
+        }
+    }
+
+private:
+    std::atomic<bool> active_{false};
+    std::atomic<bool> done_{true};
+    std::atomic<uint32_t> len_{480};
+    std::atomic<uint32_t> reqGen_{0};
+    // Csak a valós idejű kimeneti szál olvassa és írja:
+    bool rtRunning_ = false;
+    uint32_t rtGen_ = 0;
+    uint32_t rtLen_ = 480;
+    uint32_t rtRem_ = 0;
+};
 
 /** A kizárólagos mód DSP-je (a motor adja): a kimenet szála hívja. */
 class ExclusiveDsp {
@@ -32,6 +113,10 @@ public:
      * előtt; macOS: a render zárja alatt), hogy a régi hang ne szóljon.
      */
     virtual void flush() {}
+    /** Késleltetett lánc kimeneti szünet-halkításának indítása / lekérdezése / törlése (bármely szálról). */
+    virtual void startPauseFade(uint32_t sampleRate) { (void)sampleRate; }
+    virtual bool pauseFadeDone() const { return true; }
+    virtual void clearPauseFade() {}
 };
 
 } // namespace ee_analyzer::player
