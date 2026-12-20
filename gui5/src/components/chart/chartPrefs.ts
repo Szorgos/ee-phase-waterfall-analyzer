@@ -39,12 +39,17 @@ export function readCursorPrefs(): CursorPrefs {
  * csak a munkamenet idejére; a kurzor beállításai (`cursor`) a böngésző tárában is megmaradnak. A motorhoz nem kerül semmi.
  */
 interface ChartPrefsState {
-  hidden: Record<string, true>;
+  /**
+   * A felhasználó kapcsolása görbénként: `true` = rejtett, `false` = látható. Ha nincs bejegyzés, a görbe
+   * `defaultHidden` mezője dönt (U3c: a „Korrigált (számolt)” ellenőrző mérés mellett alapból rejtett).
+   */
+  hidden: Record<string, boolean>;
   table: Record<string, boolean>;
   /** J3: grafikononként megőrzött X/Y nagyítás a munkamenet idejére. */
   zoom: Record<string, ChartZoomState>;
   cursor: CursorPrefs;
-  toggleHidden: (chartId: string, seriesId: string) => void;
+  /** `defaultHidden`: a görbe alapállapota (a bejegyzés nélküli állapot ebből jön, a kapcsolás ezt fordítja meg). */
+  toggleHidden: (chartId: string, seriesId: string, defaultHidden?: boolean) => void;
   setTable: (chartId: string, on: boolean) => void;
   setZoom: (chartId: string, next: ChartZoomState | null) => void;
   setCursorPref: <K extends keyof CursorPrefs>(key: K, value: CursorPrefs[K]) => void;
@@ -52,18 +57,27 @@ interface ChartPrefsState {
 
 export const hiddenKey = (chartId: string, seriesId: string) => `${chartId}:${seriesId}`;
 
+/** A görbe rejtett-e: a felhasználó kapcsolása, ennek hiányában az alapállapot. */
+export function isSeriesHidden(
+  hidden: Readonly<Record<string, boolean>>,
+  chartId: string,
+  seriesId: string,
+  defaultHidden = false
+): boolean {
+  const v = hidden[hiddenKey(chartId, seriesId)];
+  return typeof v === "boolean" ? v : defaultHidden;
+}
+
 export const useChartPrefs = create<ChartPrefsState>((set, get) => ({
   hidden: {},
   table: {},
   zoom: {},
   cursor: readCursorPrefs(),
-  toggleHidden: (chartId, seriesId) =>
+  toggleHidden: (chartId, seriesId, defaultHidden = false) =>
     set((prev) => {
       const k = hiddenKey(chartId, seriesId);
-      const next = { ...prev.hidden };
-      if (next[k]) delete next[k];
-      else next[k] = true;
-      return { hidden: next };
+      const now = isSeriesHidden(prev.hidden, chartId, seriesId, defaultHidden);
+      return { hidden: { ...prev.hidden, [k]: !now } };
     }),
   setTable: (chartId, on) => set((prev) => ({ table: { ...prev.table, [chartId]: on } })),
   setZoom: (chartId, next) =>

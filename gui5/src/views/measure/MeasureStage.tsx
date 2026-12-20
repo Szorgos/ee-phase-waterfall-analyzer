@@ -12,14 +12,19 @@ import {
 } from "@/dsp/roomSmoothing";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
-import { useToolsStore } from "@/store/toolsStore";
+import { useToolsStore, type RoomSmoothing } from "@/store/toolsStore";
 import type { SeriesKind } from "@/theme/chartSeries";
 import type { AnalysisResultMessage } from "@/ws/protocol";
 import { MeasureChart, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { CsdPlot, FreqPlot, StepPlot } from "@/components/dialogs/RoomAnalysisPlots";
 import { remoteMicResultText } from "@/components/dialogs/RemoteMicList";
-import { hasRoomRawCurves, ROOM_CURVE_RANGE_DB, RoomCurveCanvas } from "@/components/dialogs/RoomCurveCanvas";
+import {
+  hasRoomRawCurves,
+  hasRoomVerifyCurve,
+  ROOM_CURVE_RANGE_DB,
+  RoomCurveCanvas,
+} from "@/components/dialogs/RoomCurveCanvas";
 import { AcousticsTable } from "@/views/measure/AcousticsTable";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
@@ -84,6 +89,11 @@ function smoothingExportNote(mode: DisplaySmoothing, t: T, freqs: readonly numbe
   return n > 0 ? t("meas.smooth.export.none", { n }) : t("meas.smooth.export.noneBare");
 }
 
+/** U3c: a korrekció simítása rövid szöveggel („Változó”, „1/3 okt.”) a felirathoz és az exporthoz. */
+function correctionSmoothingText(s: RoomSmoothing, t: T): string {
+  return s === "var" ? t("meas.smooth.var") : t("verify.smoothOct", { d: s });
+}
+
 /** J4b: megjelenítési simítás választója a frekvencia-csoport nézeteiben (a korrekció simítását nem változtatja). */
 function SmoothingControl({
   model,
@@ -102,6 +112,8 @@ function SmoothingControl({
   t: T;
 }) {
   const m = useMeasureStore();
+  const hasVerify = useToolsStore((s) => hasRoomVerifyCurve(s.room.result));
+  const roomSmoothing = useToolsStore((s) => s.room.smoothing);
   const { view } = model;
   if (view !== "response" && view !== "fdw" && view !== "phase" && view !== "group_delay") return null;
 
@@ -110,6 +122,7 @@ function SmoothingControl({
   const tooFine = (v: DisplaySmoothing) => gridFreqs !== null && !smoothingHasEffect(gridFreqs, v);
   const tooFineText = (v: DisplaySmoothing) => t("meas.smooth.tooFine", { d: v, n: grid });
   const shown = gridFreqs ? effectiveDisplaySmoothing(gridFreqs, m.displaySmoothing) : m.displaySmoothing;
+  const verifyCorrSmoothing = view === "response" && hasVerify ? correctionSmoothingText(roomSmoothing, t) : null;
 
   let disabled = false;
   let reason: string | null = null;
@@ -119,6 +132,10 @@ function SmoothingControl({
   } else if (view === "response") {
     if (!hasResponseResult) {
       disabled = true;
+    } else if (verifyCorrSmoothing !== null) {
+      // U3c (3.1): ellenőrző görbe mellett minden görbe a korrekció simításával (a motor csak így küldi)
+      disabled = true;
+      reason = t("verify.smoothFixed", { s: verifyCorrSmoothing });
     } else if (!hasResponseRaw) {
       disabled = true;
       reason = t("meas.smooth.noRaw");
@@ -642,6 +659,7 @@ export function MeasureStage() {
   const loadedFromFile = useToolsStore((s) => s.room.loadedFromFile);
   const pointsSyncing = useToolsStore((s) => s.room.pointsSyncing);
   const displaySmoothing = useMeasureStore((s) => s.displaySmoothing);
+  const roomSmoothing = useToolsStore((s) => s.room.smoothing);
   const hasResponseRaw = hasRoomRawCurves(result, eqMode);
   // H1: ami a Frekvenciamenet rácsán nem simít érdemben (24 pont/oktávon az 1/12), az „Nincs”-ként jelenik meg.
   const responseFreqs = result && Array.isArray(result.freqs) ? result.freqs : null;
@@ -755,7 +773,13 @@ export function MeasureStage() {
               result={result}
               eqMode={eqMode}
               displaySmoothing={responseSmoothing}
-              exportNote={hasResponseRaw ? smoothingExportNote(responseSmoothing, t, result.freqs) : undefined}
+              exportNote={
+                hasRoomVerifyCurve(result)
+                  ? t("verify.exportSmoothing", { s: correctionSmoothingText(roomSmoothing, t) })
+                  : hasResponseRaw
+                    ? smoothingExportNote(responseSmoothing, t, result.freqs)
+                    : undefined
+              }
               wheelZoom={wheelZoom}
               {...FILL}
             />

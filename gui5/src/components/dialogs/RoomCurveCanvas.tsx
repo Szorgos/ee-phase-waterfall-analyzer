@@ -49,6 +49,20 @@ export function hasRoomRawCurves(result: MeasurementResultMessage | null | undef
 }
 
 /**
+ * U3c: van-e kirajzolható ellenőrző görbe (korrekcióval mért pont, a `freqs` rácsán). A motor a görbét a korrekció
+ * simításával küldi (`cfg.smoothingFraction`, simítatlan változat nincs), ezért ilyenkor a Frekvenciamenet minden
+ * görbéje a korrekció simításával látszik: a megjelenítési simítás hamis összevetést adna.
+ */
+export function hasRoomVerifyCurve(result: MeasurementResultMessage | null | undefined): boolean {
+  if (!result || !Array.isArray(result.freqs) || result.freqs.length < 2) return false;
+  return (
+    (result.verify_point_count ?? 0) > 0 &&
+    Array.isArray(result.verify_measured_dbs) &&
+    result.verify_measured_dbs.length === result.freqs.length
+  );
+}
+
+/**
  * B2: a Frekvenciamenet alap függőleges tartománya. A mély letörése (−30 dB körül) is belefér, ezért nem
  * „szakad be” a görbe a keret aljára. A rács az R20 1-2-5 szabálya szerint automatikus (10 dB-es felirat, 5 dB-es
  * vonal; nagyítva 5, 2, 1 dB).
@@ -58,7 +72,7 @@ export const ROOM_CURVE_RANGE_DB: [number, number] = [-30, 20];
 /**
  * A csatornaszínek (R20-kivétel, 2026-12-18): a bal / mono csatorna kék (`--series-1`), a jobb piros
  * (`--series-red`, nem a `--danger`), a célgörbe sárga (`--series-6`, világoson okker). A fajtát a vonalminta
- * mutatja (mért = folytonos, cél = pont-vonal, korrigált = sűrű pont).
+ * mutatja (mért = folytonos, cél = pont-vonal, korrigált = sűrű pont, ellenőrző = hosszú szaggatás, U3c).
  */
 const COLOR: Record<"left" | "right" | "target", { colorIndex: number; paint: SeriesPaint }> = {
   left: { colorIndex: 0, paint: { token: CHANNEL_TOKENS.left } },
@@ -89,11 +103,23 @@ export function RoomCurveCanvas({
   const series = useMemo<ChartSeries[]>(() => {
     const freqs = result.freqs ?? [];
     if (freqs.length < 2) return [];
-    const tr = (key: string) => clean(translate(lang, key));
+    const tr = (key: string, vars?: Record<string, string | number>) => clean(translate(lang, key, vars));
     const out: ChartSeries[] = [];
-    const add = (id: string, label: string, color: (typeof COLOR)[keyof typeof COLOR], kind: ChartSeries["kind"], vals: readonly number[] | null | undefined) => {
-      if (vals && vals.length === freqs.length) out.push({ id, label, ...color, kind, x: freqs, y: vals });
+    // U3c: ellenőrző mérés mellett a számolt „Korrigált” görbe alapból rejtett (a jelmagyarázatban bekapcsolható)
+    const verify = hasRoomVerifyCurve(result);
+    const add = (
+      id: string,
+      label: string,
+      color: (typeof COLOR)[keyof typeof COLOR],
+      kind: ChartSeries["kind"],
+      vals: readonly number[] | null | undefined
+    ) => {
+      if (vals && vals.length === freqs.length)
+        out.push({ id, label, ...color, kind, x: freqs, y: vals, ...(kind === "corrected" && verify ? { defaultHidden: true } : {}) });
     };
+    const round = result.verify_round;
+    const vLabel = (key: string) =>
+      typeof round === "number" && round > 0 ? tr(`${key}Round`, { round }) : tr(key);
     const splitActive =
       result.channel === "both" &&
       eqMode === "split" &&
@@ -101,7 +127,8 @@ export function RoomCurveCanvas({
       Array.isArray(result.measured_right_dbs) &&
       Array.isArray(result.bands_left) &&
       Array.isArray(result.bands_right);
-    const frac = displaySmoothing ? smoothingToFraction(displaySmoothing) : null;
+    // U3c (3.1): ellenőrző görbe mellett a megjelenítési simítás nem érvényes (a motor görbéi a korrekció simításával)
+    const frac = displaySmoothing && !verify ? smoothingToFraction(displaySmoothing) : null;
     if (splitActive) {
       const hasRawLr =
         frac !== null &&
@@ -114,6 +141,20 @@ export function RoomCurveCanvas({
       add("measured-l", tr("rw.legendMeasuredL"), COLOR.left, "measured", dispL);
       add("measured-r", tr("rw.legendMeasuredR"), COLOR.right, "measured", dispR);
       add("target", tr("rw.legendTarget"), COLOR.target, "target", result.target_dbs);
+      if (verify) {
+        // Csatornánként csak ha a motor küldi (minden ellenőrző pont „both”); különben az átlag, és a felirat ezt mondja
+        const hasLr =
+          Array.isArray(result.verify_measured_left_dbs) &&
+          result.verify_measured_left_dbs.length === freqs.length &&
+          Array.isArray(result.verify_measured_right_dbs) &&
+          result.verify_measured_right_dbs.length === freqs.length;
+        if (hasLr) {
+          add("verified-l", vLabel("verify.legendL"), COLOR.left, "verified", result.verify_measured_left_dbs);
+          add("verified-r", vLabel("verify.legendR"), COLOR.right, "verified", result.verify_measured_right_dbs);
+        } else {
+          add("verified", vLabel("verify.legendAvg"), COLOR.left, "verified", result.verify_measured_dbs);
+        }
+      }
       add("corrected-l", tr("rw.legendCorrectedL"), COLOR.left, "corrected", computeRoomCorrectedCurve(dispL, result.bands_left!, freqs));
       add("corrected-r", tr("rw.legendCorrectedR"), COLOR.right, "corrected", computeRoomCorrectedCurve(dispR, result.bands_right!, freqs));
     } else {
@@ -124,11 +165,20 @@ export function RoomCurveCanvas({
       const disp = hasRaw ? smoothSpectrum(freqs, result.measured_raw_dbs!, frac) : result.measured_dbs;
       add("measured", tr("rw.legendMeasured"), COLOR.left, "measured", disp);
       add("target", tr("rw.legendTarget"), COLOR.target, "target", result.target_dbs);
+      if (verify) add("verified", vLabel("verify.legend"), COLOR.left, "verified", result.verify_measured_dbs);
       if (result.bands && result.bands.length > 0)
         add("corrected", tr("rw.legendCorrected"), COLOR.left, "corrected", computeRoomCorrectedCurve(disp, result.bands, freqs));
     }
     return out;
   }, [result, eqMode, lang, displaySmoothing]);
+
+  // U3c: az export (szöveg és kép) lábléce ellenőrző mérés mellett a kört és a pontszámot is mondja
+  const verifyNote = hasRoomVerifyCurve(result)
+    ? typeof result.verify_round === "number" && result.verify_round > 0
+      ? t("verify.exportNoteRound", { round: result.verify_round, n: result.verify_point_count ?? 0 })
+      : t("verify.exportNote", { n: result.verify_point_count ?? 0 })
+    : null;
+  const note = [exportNote, verifyNote].filter((s): s is string => !!s).join(" · ") || undefined;
 
   return (
     <MeasureChart
@@ -141,7 +191,7 @@ export function RoomCurveCanvas({
       className={className}
       wheelZoom={wheelZoom}
       exportName="aqulify_room_curves"
-      exportNote={exportNote}
+      exportNote={note}
       imageTitle={t("meas.view.response")}
     />
   );

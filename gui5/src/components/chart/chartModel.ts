@@ -26,6 +26,8 @@ export interface ChartSeries {
   alpha?: number;
   /** A szín a sorszám helyett (R20-kivételek): csatornaszín vagy a vízesés időskálája. */
   paint?: SeriesPaint;
+  /** Alapból rejtett (a jelmagyarázat jelölőnégyzetével bekapcsolható; U3c: „Korrigált (számolt)” ellenőrzés mellett). */
+  defaultHidden?: boolean;
 }
 
 export interface YAxisSpec {
