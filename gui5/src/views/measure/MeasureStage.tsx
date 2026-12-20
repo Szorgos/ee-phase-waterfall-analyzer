@@ -19,7 +19,7 @@ import { MeasureChart, type ChartState, type ChartWheelZoom } from "@/components
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { CsdPlot, FreqPlot, StepPlot } from "@/components/dialogs/RoomAnalysisPlots";
 import { remoteMicResultText } from "@/components/dialogs/RemoteMicList";
-import { hasRoomRawCurves, RoomCurveCanvas } from "@/components/dialogs/RoomCurveCanvas";
+import { hasRoomRawCurves, ROOM_CURVE_RANGE_DB, RoomCurveCanvas } from "@/components/dialogs/RoomCurveCanvas";
 import { AcousticsTable } from "@/views/measure/AcousticsTable";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
@@ -491,7 +491,7 @@ function EtcMulti({
         testId="room-etc-canvas"
         label={t("room.an.plot.etc")}
         xAxis={{ kind: "linTime", title: t("chart.axis.time") }}
-        yAxis={{ title: t("chart.axis.level"), unit: "dB", range: [-80, 0], ticks: [0, -20, -40, -60, -80], decimals: 1 }}
+        yAxis={{ title: t("chart.axis.level"), unit: "dB", range: [-80, 0], decimals: 1 }}
         series={series}
         markers={markers}
         state={state}
@@ -762,7 +762,7 @@ export function MeasureStage() {
               testId="room-curve-canvas"
               label={t("chart.roomCurve")}
               xAxis={{ kind: "logFreq", title: t("chart.axis.freq"), domain: [20, 20000] }}
-              yAxis={{ title: t("chart.axis.level"), unit: "dB", range: [-24, 24], decimals: 1 }}
+              yAxis={{ title: t("chart.axis.level"), unit: "dB", range: ROOM_CURVE_RANGE_DB, decimals: 1 }}
               series={[]}
               state={connected ? { kind: "loading" } : { kind: "blocked", text: t("room.an.offline") }}
               wheelZoom={wheelZoom}

@@ -66,6 +66,67 @@ export function niceTicks(lo: number, hi: number, target: number): { ticks: numb
   return { ticks, step };
 }
 
+/**
+ * A mellékvonalak lépésköze (B2, R20 1-2-5): 10 → 5, 2 → 1, 5 → 1 (a főlépés mantisszája szerint), így a
+ * mellékvonal is az 1-2-5 sorba esik (pl. 10 dB-es felirat, 5 dB-es vonal).
+ */
+export function minorStep(step: number): number {
+  const mag = Math.pow(10, Math.floor(Math.log10(Math.max(step, 1e-12)) + 1e-9));
+  const m = Math.round(step / mag);
+  return m === 5 ? step / 5 : step / 2;
+}
+
+/** Képpont egy feliratos rácsvonalra a függőleges tengelyen (B2): ebből jön a feliratok kívánt száma. */
+export const Y_LABEL_PX = 30;
+
+/**
+ * Függőleges rács (B2, R20): feliratos fővonalak 1-2-5 lépésközzel, a rajzterület magasságához igazítva (kb.
+ * `Y_LABEL_PX` képpontonként egy), és felirat nélküli mellékvonalak (`minorStep`). Rögzített `ticks` esetén azok a
+ * fővonalak, mellékvonal nincs.
+ */
+export function yGrid(
+  lo: number,
+  hi: number,
+  plotH: number,
+  fixed?: ReadonlyArray<number>
+): { ticks: number[]; step: number; minor: number[] } {
+  if (fixed) return { ticks: [...fixed], step: 1, minor: [] };
+  const target = Math.max(4, Math.floor(plotH / Y_LABEL_PX));
+  const { ticks, step } = niceTicks(lo, hi, target);
+  return { ticks, step, minor: minorBetween(lo, hi, step) };
+}
+
+/** A mellékvonalak a [lo, hi] tartományban, a fővonalak kivételével. */
+export function minorBetween(lo: number, hi: number, step: number): number[] {
+  const ms = minorStep(step);
+  const out: number[] = [];
+  for (let v = Math.ceil(lo / ms - 1e-9) * ms; v <= hi + ms * 1e-9; v += ms) {
+    const r = v / step;
+    if (Math.abs(r - Math.round(r)) < 1e-6) continue;
+    out.push(Math.abs(v) < ms * 1e-9 ? 0 : v);
+  }
+  return out;
+}
+
+/**
+ * Felirat nélküli mellékvonalak a frekvenciatengelyen (B2): dekádonként 1…9 × 10^k (pl. 30, 40, 60–90, 300 Hz),
+ * a már feliratozott értékek kivételével.
+ */
+export function freqMinorTicks(lo: number, hi: number, labeled: ReadonlyArray<number>): number[] {
+  if (!(lo > 0) || !(hi > lo)) return [];
+  const out: number[] = [];
+  for (let e = Math.floor(Math.log10(lo)); e <= Math.ceil(Math.log10(hi)); e++) {
+    const mag = Math.pow(10, e);
+    for (let m = 1; m <= 9; m++) {
+      const f = m * mag;
+      if (f < lo * 0.999 || f > hi * 1.001) continue;
+      if (labeled.some((v) => Math.abs(v - f) <= f * 1e-6)) continue;
+      out.push(f);
+    }
+  }
+  return out;
+}
+
 /** A frekvenciarács a tartományban (10-20-50… Hz). */
 export function freqTicks(lo: number, hi: number): number[] {
   return FREQ_TICKS.filter((f) => f >= lo * 0.999 && f <= hi * 1.001);
