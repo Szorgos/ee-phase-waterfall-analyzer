@@ -366,6 +366,7 @@ public:
         chain_.reset();
         rate_ = rate;
         bits_ = ditherBits;
+        chain_.setDeviceDitherBits(ditherBits);
         appliedSeq_ = 0;                 // a beállítás újra, az új bitmélységgel
         L_.assign(blockFrames, 0.0f);
         R_.assign(blockFrames, 0.0f);
@@ -398,6 +399,7 @@ public:
     }
 
     size_t latencySamples() const override { return latency_.load(std::memory_order_relaxed); }
+    void setInputModified(bool modified) noexcept override { chain_.setInputModified(modified); }
 
     // ---- a motornak (bármely szálról)
     const SharedTapRing& tap() const { return *tap_; }
@@ -1016,6 +1018,9 @@ int main(int argc, char** argv) {
     // a gépen futó lejátszót (SMTC).
     // Kizárólagos módban (Hangkimenet, haladó) a lejátszó egyedül használja az eszközt: az APO kimarad, a lánc a motorban fut.
     player::FilePlayer filePlayer(std::move(playerOutOwned));
+    filePlayer.setInputModifiedSink(
+        [](void* ctx, bool m) noexcept { static_cast<player::ExclusiveDsp*>(ctx)->setInputModified(m); },
+        &playerDsp);
     // A felületen választott kimeneti eszköz (Eszköz panel, %APPDATA%\Aqulify\output_device.txt): a beépített lejátszó
     // és a rendszerhang-híd közös kimenete. Üres: a rendszer alapértelmezettje. (A híd előtt: utána szűnik meg.)
     win::OutputSelection outputSel;

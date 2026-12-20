@@ -1060,7 +1060,11 @@ private:
             // A nyitás előtt rögzítjük a valódi céleszközt, hogy a PlayerDsp::prepare() ezen ellenőrizze a hardveres hangerőt
             setCurrentOutId(o.asio ? std::wstring{} : plan.outputId);
             std::string err;
-            if (!output_.open(dstRate, [this](float* dst, size_t n) { bridge_.pullOutput(dst, n); }, &err)) {
+            const bool bridgeResampled = (srcRate != dstRate);
+            if (!output_.open(dstRate, [this, bridgeResampled](float* dst, size_t n) {
+                    bridge_.pullOutput(dst, n);
+                    if (dsp_) dsp_->setInputModified(bridgeResampled);
+                }, &err)) {
                 // A kizárólagos nyitás nem sikerült (a híd nem lép vissza megosztott módba, setExclusiveOnly): az eszközt
                 // más program használja, vagy nem engedi / nem tudja a formátumot. Normál üzem, 10 s múlva újrapróba
                 // (ugyanúgy, mint korábban a megosztott visszalépés után), csak most a DAC-hoz nem nyúltunk.

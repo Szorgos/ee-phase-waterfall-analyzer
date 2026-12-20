@@ -1147,6 +1147,9 @@ int main(int argc, char* argv[]) {
     });
     playerSel = selOut.get();
     player::FilePlayer filePlayer(std::move(selOut));
+    filePlayer.setInputModifiedSink(
+        [](void* ctx, bool m) noexcept { static_cast<player::ChainPlayerDsp*>(ctx)->setInputModified(m); },
+        playerDsp.get());
     playerFilePlayer = &filePlayer;
 #else
     auto pwOut = std::make_unique<player::PwPlayerOutput>("aqulify_sink");

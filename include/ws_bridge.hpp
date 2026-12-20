@@ -2572,7 +2572,7 @@ private:
         return s;
     }
 
-    /** A fokozatmezők átmásolása (visszaállításhoz). A dither csak akkor, ha most is és a mentéskor is be volt kapcsolva. */
+    /** A fokozatmezők átmásolása (visszaállításhoz). A kimeneti fokozat kapcsolóját és a dither módját is visszaállítja. */
     static void copyQualityFields(ParamData& to, const ParamData& from) {
         to.eqMode = from.eqMode;
         to.eqDecramp = from.eqDecramp;
@@ -2581,7 +2581,8 @@ private:
         to.monoMode = from.monoMode;
         to.loudMode = from.loudMode;
         to.limOversampling = from.limOversampling;
-        if (to.ditherMode != 0 && from.ditherMode != 0) to.ditherMode = from.ditherMode;
+        to.set(kFlagOutStage, from.has(kFlagOutStage));
+        to.ditherMode = from.ditherMode;
         to.qualityTier = from.qualityTier;
     }
 

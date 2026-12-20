@@ -99,6 +99,7 @@ public:
         chain_.requestFlush();           // új hangfolyam (pl. más formátumú szám): a konvolver előző utózengése se szóljon
         rate_ = rate;
         bits_ = ditherBits;
+        chain_.setDeviceDitherBits(ditherBits);
         appliedSeq_ = 0;                 // a beállítás újra, az új bitmélységgel
         L_.assign(blockFrames, 0.0f);
         R_.assign(blockFrames, 0.0f);
@@ -140,6 +141,7 @@ public:
     void startPauseFade(uint32_t sampleRate) override { pauseFade_.start(sampleRate); }
     bool pauseFadeDone() const override { return pauseFade_.isDone(); }
     void clearPauseFade() override { pauseFade_.clear(); }
+    void setInputModified(bool modified) noexcept override { chain_.setInputModified(modified); }
     /** A lánc futó EQ-rangja (teszteknek; a kimenet szálán vagy leállított kimenetnél). */
     size_t eqRank() const { return chain_.eqFirRank(); }
     /** Az EQ futó kernele a legutóbb alkalmazott beállításé-e (teszteknek; a kimenet szálán vagy leállított kimenetnél). */

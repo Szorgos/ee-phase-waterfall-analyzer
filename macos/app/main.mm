@@ -275,6 +275,12 @@ struct Core {
         playerSel = selOut.get();
         return selOut;
     }()};
+    bool inputModWired = [this] {
+        filePlayer.setInputModifiedSink(
+            [](void* ctx, bool m) noexcept { static_cast<player::ChainPlayerDsp*>(ctx)->setInputModified(m); },
+            &playerDsp);
+        return true;
+    }();
     library::MusicLibrary musicLibrary;
     player::PlayStats playStats{[](const std::string& doc) {
         if (!linux_store::saveStats(doc)) std::cerr << "[Lejátszó] Figyelem: a stats.json nem írható.\n";

@@ -2511,5 +2511,7 @@
   "meas.smooth.export.12": "Smoothing: 1/12 oct",
   "meas.smooth.export.6": "Smoothing: 1/6 oct",
   "meas.smooth.export.3": "Smoothing: 1/3 oct",
-  "meas.smooth.export.var": "Smoothing: variable (1/24 below, 1/3 oct above)"
+  "meas.smooth.export.var": "Smoothing: variable (1/24 below, 1/3 oct above)",
+  "os.bestBitsNote": "In Best tier, dither targets 24 bits (except on a known 16-bit exclusive output, where it uses 16 bits; your saved value is kept).",
+  "lim.bestDitherNote": "In Best tier, the chain-end noise-shaped dither is active, so the limiter's own dither is temporarily off (your saved value is kept)."
 }

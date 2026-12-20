@@ -57,7 +57,7 @@ struct TierPreset {
     int32_t monoMode;          // 0 IIR, 1 FIR
     int32_t loudMode;          // 0..7
     int32_t limOversampling;   // 0..22
-    int32_t ditherMode;        // csak bekapcsolt dither mellett (ditherMode != 0) íródik
+    int32_t ditherMode;        // Legjobbnál feltétel nélkül bekapcsol (kFlagOutStage-dzsel); más fokozatnál csak bekapcsolva íródik
     int upsampleEngine;        // audioopt: 0 libsoxr
     int upsamplePreset;        // audioopt: 0 lineáris, 1 köztes, 2 minimum, 4 referencia
 };
@@ -84,7 +84,12 @@ inline void applyTier(ParamData& d, int32_t tier) {
     d.monoMode = t.monoMode;
     d.loudMode = t.loudMode;
     d.limOversampling = t.limOversampling;
-    if (d.ditherMode != 0) d.ditherMode = t.ditherMode;
+    if (tier == kTierBest) {
+        d.set(kFlagOutStage, true);
+        d.ditherMode = t.ditherMode;
+    } else if (d.ditherMode != 0) {
+        d.ditherMode = t.ditherMode;
+    }
     d.qualityTier = tier;
 }
 
@@ -100,13 +105,19 @@ inline void applyTierWithUpsample(ParamData& d, int& upsampleEngine, int& upsamp
     upsamplePreset = preset(tier).upsamplePreset;
 }
 
-/** A ParamData fokozatmezői egyeznek-e a fokozattal (a kikapcsolt dither nem számít). */
+/**
+ * A ParamData fokozatmezői egyeznek-e a fokozattal.
+ * A Legjobb fokozat szigorú (kFlagOutStage és ditherMode == 2 is kell hozzá); a Kis gépigény és a
+ * Kiegyensúlyozott tűrő marad (a kikapcsolt dither nem számít).
+ */
 inline bool matchesParams(const ParamData& d, int32_t tier) {
     if (tier < kTierLow || tier > kTierBest) return false;
     const TierPreset& t = preset(tier);
+    const bool ditherOk = tier == kTierBest ? (d.has(kFlagOutStage) && d.ditherMode == t.ditherMode)
+                                            : (d.ditherMode == 0 || d.ditherMode == t.ditherMode);
     return d.eqMode == t.eqMode && d.eqDecramp == t.eqDecramp && d.playerEqRank == t.playerEqRank &&
            d.subsonicMode == t.subsonicMode && d.monoMode == t.monoMode && d.loudMode == t.loudMode &&
-           d.limOversampling == t.limOversampling && (d.ditherMode == 0 || d.ditherMode == t.ditherMode);
+           d.limOversampling == t.limOversampling && ditherOk;
 }
 
 /** Melyik fokozattal egyezik a ParamData (a felmintavételezés nélkül); kTierNone: „Egyéni”. */
@@ -114,6 +125,18 @@ inline int32_t matchTierParams(const ParamData& d) {
     for (int32_t t = kTierLow; t <= kTierBest; ++t)
         if (matchesParams(d, t)) return t;
     return kTierNone;
+}
+
+/**
+ * Tényleges dither-beállítások a Legjobb fokozatnál (H4/a és H4/c; a mentett ParamData-t nem módosítja):
+ *  - H4/a: 16 bites eszköznél 16 bitre, különben (24 bit vagy ismeretlen / lebegőpontos élő út) 24 bitre számol;
+ *  - H4/c: ha a lánc végi dither ténylegesen él (kFlagOutStage && ditherMode != 0), a limiter saját dithere 0.
+ * Feltétel: matchTierParams(saved) == kTierBest.
+ */
+inline void applyEffectiveDither(ParamData& eff, const ParamData& saved, int deviceBits) noexcept {
+    if (matchTierParams(saved) != kTierBest) return;
+    eff.ditherBits = deviceBits == 16 ? 16 : 24;
+    if (eff.has(kFlagOutStage) && eff.ditherMode != 0) eff.limDither = 0;
 }
 
 /** A fokozat felmintavételezési szűrője egyezik-e (motor és előbeállítás). */

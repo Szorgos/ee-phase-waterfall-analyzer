@@ -2633,7 +2633,12 @@ private:
             }
         }
 
+        // H4/b: ha a rendszerhang-felmintavételező híd átalakította a mintavételt, a jel a lánc előtt már módosult
+        const bool bridgeModified = liveUps && self->liveBridgeRateMatched_.load(std::memory_order_acquire) &&
+                                    self->liveBridge_.srcRate() != self->liveBridge_.dstRate();
+        self->chain.setInputModified(bridgeModified);
         if (self->multiOn_ && n <= kScratch) {
+            self->multi_.setInputModified(bridgeModified);
             // Az 1. kimenet a fő lánc (a felület beállításai), a többi a saját láncán / sávján; a további
             // kimenetek jele a gyűrűpufferekbe kerül
             std::memcpy(self->inL_.data(), outL, n * sizeof(float));

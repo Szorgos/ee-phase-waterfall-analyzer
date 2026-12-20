@@ -398,6 +398,9 @@ struct Engine::Impl {
         }
 
         const bool liveUps = liveUpsActive.load(std::memory_order_acquire);
+        const bool bridgeModified = liveUps && (liveBridge.srcRate() != liveBridge.dstRate());
+        owner->chain.setInputModified(bridgeModified);
+        if (multiOn) multi.setInputModified(bridgeModified);
         for (UInt32 off = 0; off < frames; off += kMaxFrames) {
             const UInt32 n = std::min(kMaxFrames, frames - off);
             if (liveUps) {

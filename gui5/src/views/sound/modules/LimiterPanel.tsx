@@ -49,6 +49,9 @@ export function LimiterPanel() {
   const lang = useAppStore((s) => s.lang);
   const enabled = useDspStore((s) => s.modules.limiter);
   const lim = useDspStore((s) => s.limiter);
+  const qualityTier = useDspStore((s) => s.quality?.tier);
+  const osEnabled = useDspStore((s) => s.modules.outstage);
+  const osDither = useDspStore((s) => s.outstage.dither);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
   const setLimiter = useDspStore((s) => s.setLimiter);
   // A lánc futó rátája (a motor status.sr mezője)
@@ -172,6 +175,11 @@ export function LimiterPanel() {
           onChange={(dither) => setLimiter({ dither })}
           testId="select-lim-dither"
         />
+        {qualityTier === "best" && osEnabled && osDither !== 0 && lim.dither !== 0 && (
+          <p className="m-0 text-[11px] leading-relaxed text-accent-text" data-testid="lim-best-dither-note">
+            {t("lim.bestDitherNote")}
+          </p>
+        )}
         <ParamToggle
           label="Gain Boost"
           checked={lim.boost}
