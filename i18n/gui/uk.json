@@ -2511,5 +2511,9 @@
   "meas.smooth.export.12": "Smoothing: 1/12 oct",
   "meas.smooth.export.6": "Smoothing: 1/6 oct",
   "meas.smooth.export.3": "Smoothing: 1/3 oct",
-  "meas.smooth.export.var": "Smoothing: variable (1/24 below, 1/3 oct above)"
+  "meas.smooth.export.var": "Smoothing: variable (1/24 below, 1/3 oct above)",
+  "hpc.srcAllOwners": "All measurers",
+  "hpc.rigFilterLabel": "Filter by measurement rig",
+  "hpc.rigAll": "All rigs",
+  "hpc.eqOnlyBadge": "EQ only"
 }

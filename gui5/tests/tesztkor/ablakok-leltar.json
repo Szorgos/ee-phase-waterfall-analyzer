@@ -220,8 +220,14 @@
    "uzenet": null
   },
   "autoeq-source-filter": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "üres AutoEq-indexnél csak a „Minden mérő” opció létezik; a 23 mérős szűrőt a tests/autoeq-filters-d.test.tsx ellenőrzi valódi autoeq_index.js-en"
+  },
+  "autoeq-rig-filter": {
    "fajta": "lista",
-   "uzenet": null
+   "uzenet": null,
+   "megj": "mérőfej szerinti szűrő (all, 5128, 711, gras, hms, other)"
   },
   "btn-own-measurement": {
    "fajta": "gomb",

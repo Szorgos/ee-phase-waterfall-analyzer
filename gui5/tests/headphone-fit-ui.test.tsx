@@ -154,18 +154,25 @@ describe("fejhallgató-korrekció felülete", { timeout: 60000 }, () => {
     vi.unstubAllGlobals();
   });
 
-  it("crinacle-elemnél nincs igazítás, helyette magyarázat; a kész EQ betöltése marad", async () => {
+  it("crinacle-elemnél tiltott az igazítás, jelvény és magyarázat látszik; a kész EQ betöltése marad", async () => {
     const fetchMock = okFetch();
     vi.stubGlobal("fetch", fetchMock);
     await openDialog();
 
     const crin = rowOf(CRIN.name);
-    expect(crin.querySelector('[data-testid="btn-autoeq-fit"]')).toBeNull();
+    const crinFitBtn = crin.querySelector<HTMLButtonElement>('[data-testid="btn-autoeq-fit"]');
+    expect(crinFitBtn).not.toBeNull();
+    expect(crinFitBtn!.disabled).toBe(true);
+    expect(crinFitBtn!.getAttribute("title")).toContain("nincs nyers adat");
+    expect(crin.querySelector('[data-testid="autoeq-eqonly-badge"]')?.textContent).toBe("csak kész EQ");
     expect(crin.querySelector('[data-testid="autoeq-noraw-note"]')?.textContent).toContain("nincs nyers adat");
     expect(crin.querySelector('[data-testid="btn-autoeq-load"]')).not.toBeNull();
 
     const over = rowOf(OVER.name);
-    expect(over.querySelector('[data-testid="btn-autoeq-fit"]')).not.toBeNull();
+    const overFitBtn = over.querySelector<HTMLButtonElement>('[data-testid="btn-autoeq-fit"]');
+    expect(overFitBtn).not.toBeNull();
+    expect(overFitBtn!.disabled).toBe(false);
+    expect(over.querySelector('[data-testid="autoeq-eqonly-badge"]')).toBeNull();
     expect(over.querySelector('[data-testid="autoeq-noraw-note"]')).toBeNull();
     // A lista megnyitása önmagában nem tölt le semmit.
     expect(fetchMock).not.toHaveBeenCalled();

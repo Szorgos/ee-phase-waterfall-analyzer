@@ -18,6 +18,16 @@ export type MeasurementRig =
   | "headphonecom" // Headphone.com Legacy
   | "unknown";
 
+/** A mérőfej-szűrő választható értékei az AutoEq-listában. */
+export const RIG_FILTER_KEYS = ["all", "5128", "711", "gras", "hms", "other"] as const;
+export type RigFilterKey = (typeof RIG_FILTER_KEYS)[number];
+
+/** A mérőfejet a szűrő kategóriájába sorolja (minden más az „other” csoportba esik). */
+export function rigFilterGroup(rig: MeasurementRig): Exclude<RigFilterKey, "all"> {
+  if (rig === "5128" || rig === "711" || rig === "gras" || rig === "hms") return rig;
+  return "other";
+}
+
 export type FormFactor = "over-ear" | "in-ear" | "earbud" | "unknown";
 
 export interface IndexItemLike {
@@ -39,6 +49,11 @@ function decodeSegment(s: string): string {
   }
 }
 
+/** A mérő neve az AutoEq-útvonal első tagjából (URL-dekódolva). */
+export function ownerFromIndexItem(item: IndexItemLike): string {
+  return decodeSegment(item.path.split("/")[0] ?? "");
+}
+
 /** A forma a mérés útvonalának 2. tagjából (pl. `711 in-ear`, `over-ear`). */
 export function formFromPath(path: string): FormFactor {
   const seg = decodeSegment(path.split("/")[1] ?? "").toLowerCase();
@@ -56,7 +71,7 @@ export function formFromPath(path: string): FormFactor {
 export function rigFromIndexItem(item: IndexItemLike): MeasurementRig {
   const src = item.source.toLowerCase();
   const seg = decodeSegment(item.path.split("/")[1] ?? "").toLowerCase();
-  const owner = decodeSegment(item.path.split("/")[0] ?? "").toLowerCase();
+  const owner = ownerFromIndexItem(item).toLowerCase();
   const rigText = `${src.includes(" on ") ? src.slice(src.indexOf(" on ") + 4) : ""} ${seg}`;
 
   // Összetett mérőfej (pl. „EARS + 711”): nem soroljuk be, a felhasználó választ.
@@ -201,7 +216,7 @@ export function autoEqMeasurementUrl(item: IndexItemLike): string {
  * csoportja 404, minden más csoport 200). Ezeknél a mérés-alapú korrekció nem kínálható.
  */
 export function rawMeasurementAvailable(item: IndexItemLike): boolean {
-  const owner = decodeSegment(item.path.split("/")[0] ?? "").toLowerCase();
+  const owner = ownerFromIndexItem(item).toLowerCase();
   return owner !== "crinacle";
 }
 

@@ -2511,5 +2511,9 @@
   "meas.smooth.export.12": "Simítás: 1/12 okt.",
   "meas.smooth.export.6": "Simítás: 1/6 okt.",
   "meas.smooth.export.3": "Simítás: 1/3 okt.",
-  "meas.smooth.export.var": "Simítás: változó (alul 1/24, felül 1/3 okt.)"
+  "meas.smooth.export.var": "Simítás: változó (alul 1/24, felül 1/3 okt.)",
+  "hpc.srcAllOwners": "Minden mérő",
+  "hpc.rigFilterLabel": "Szűrés mérőfej szerint",
+  "hpc.rigAll": "Minden mérőfej",
+  "hpc.eqOnlyBadge": "csak kész EQ"
 }

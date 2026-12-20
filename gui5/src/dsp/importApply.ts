@@ -16,6 +16,12 @@ import {
   type DecodedIr,
 } from "@/dsp/irBinary";
 import { normBand, type PresetEntry, type PresetKind, type PresetsDoc } from "@/dsp/presets";
+import {
+  ownerFromIndexItem,
+  rigFilterGroup,
+  rigFromIndexItem,
+  type RigFilterKey,
+} from "@/dsp/rigMap";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { waitForIrStored } from "@/store/toolsStore";
@@ -177,31 +183,60 @@ export function parseImportText(
   };
 }
 
-/** AutoEq kereső szűrő logika (gui_integrated_system.html L12887–12912) */
+/** Az AutoEq-indexben szereplő mérők és elemszámaik (elemszám szerint csökkenő, azon belül névsorrendben). */
+export interface AutoEqOwnerCount {
+  owner: string;
+  count: number;
+}
+
+export function collectAutoEqOwners(index: readonly AutoEqIndexItem[]): AutoEqOwnerCount[] {
+  const counts = new Map<string, number>();
+  for (const hp of index) {
+    const owner = ownerFromIndexItem(hp);
+    if (!owner) continue;
+    counts.set(owner, (counts.get(owner) ?? 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .map(([owner, count]) => ({ owner, count }))
+    .sort((a, b) => b.count - a.count || a.owner.localeCompare(b.owner, "en", { sensitivity: "base" }));
+}
+
+/**
+ * AutoEq kereső és szűrő logika:
+ * - név szerinti részszöveg-keresés,
+ * - mérő szerinti szűrés az útvonal első tagja (`ownerFromIndexItem`) alapján,
+ * - mérőfej szerinti szűrés a `rigFromIndexItem` / `rigFilterGroup` alapján.
+ * Azonos modellnevű sorok (ha több mérőnél is megvannak) egymás alatt maradnak, az első előfordulás sorrendjében.
+ */
 export function filterAutoEqItems(
   index: readonly AutoEqIndexItem[],
   query: string,
-  sourceFilter: "all" | "autoeq" | "squig"
+  ownerFilter = "all",
+  rigFilter: RigFilterKey = "all"
 ): AutoEqIndexItem[] {
   const q = query.trim().toLowerCase();
-  return index.filter((hp) => {
+  const ownerNorm = ownerFilter.trim().toLowerCase();
+  const matched = index.filter((hp) => {
     if (q && !hp.name.toLowerCase().includes(q)) return false;
-    if (sourceFilter === "all") return true;
-    const src = (hp.source || "").toLowerCase();
-    if (sourceFilter === "autoeq") {
-      return src.includes("oratory") || src.includes("harman") || src.includes("rtings");
+    if (ownerNorm && ownerNorm !== "all") {
+      if (ownerFromIndexItem(hp).toLowerCase() !== ownerNorm) return false;
     }
-    if (sourceFilter === "squig") {
-      return (
-        src.includes("crinacle") ||
-        src.includes("super review") ||
-        src.includes("timmy") ||
-        src.includes("hbb") ||
-        src.includes("tonedeaf")
-      );
+    if (rigFilter !== "all") {
+      if (rigFilterGroup(rigFromIndexItem(hp)) !== rigFilter) return false;
     }
     return true;
   });
+
+  // Modellnév szerinti stabil csoportosítás: az azonos nevű mérések egymás alatt jelennek meg.
+  const firstPos = new Map<string, number>();
+  for (let i = 0; i < matched.length; i++) {
+    const key = matched[i]!.name.trim().toLowerCase();
+    if (!firstPos.has(key)) firstPos.set(key, i);
+  }
+  return matched
+    .map((item, idx) => ({ item, idx, group: firstPos.get(item.name.trim().toLowerCase())! }))
+    .sort((a, b) => a.group - b.group || a.idx - b.idx)
+    .map((entry) => entry.item);
 }
 
 /**
