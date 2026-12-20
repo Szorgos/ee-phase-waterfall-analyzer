@@ -2515,5 +2515,11 @@
   "hpc.srcAllOwners": "All measurers",
   "hpc.rigFilterLabel": "Filter by measurement rig",
   "hpc.rigAll": "All rigs",
-  "hpc.eqOnlyBadge": "EQ only"
+  "hpc.eqOnlyBadge": "EQ only",
+  "hpc.extSourcesTitle": "More measurements on the source site",
+  "hpc.extSourcesNote": "Measurement data belongs to the measurer. These links open the source site in your browser.",
+  "hpc.extSrcCrinacle": "Crinacle graphs",
+  "hpc.extSrcRtings": "Rtings headphone reviews",
+  "hpc.extSrcRaa": "Reference Audio Analyzer",
+  "hpc.extSrcSquig": "squig.link"
 }

@@ -15,6 +15,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { ExternalMeasurementLinks } from "@/components/dialogs/ExternalMeasurementLinks";
 import { HeadphoneFitPanel } from "@/components/dialogs/HeadphoneFitPanel";
 import { FORM_KEY, RIG_LABEL } from "@/components/dialogs/hpLabels";
 import { OpraBrowser } from "@/components/dialogs/OpraBrowser";
@@ -678,6 +679,9 @@ export function ImportAutoEqDialog() {
                     })
                   )}
                 </div>
+
+                {/* További mérések a forrás oldalán (C lépés): csak külső hivatkozások */}
+                <ExternalMeasurementLinks t={t} />
               </>
             ) : (
               <>

@@ -237,6 +237,26 @@
    "fajta": "gomb",
    "uzenet": null
   },
+  "ext-src-crinacle": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "külső hivatkozás (openExternalUrl), WS-üzenetet nem küld"
+  },
+  "ext-src-rtings": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "külső hivatkozás (openExternalUrl), WS-üzenetet nem küld"
+  },
+  "ext-src-raa": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "külső hivatkozás (openExternalUrl), WS-üzenetet nem küld"
+  },
+  "ext-src-squiglink": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "külső hivatkozás (openExternalUrl), WS-üzenetet nem küld"
+  },
   "button[button]:Bezárás#1": {
    "fajta": "gomb",
    "uzenet": null

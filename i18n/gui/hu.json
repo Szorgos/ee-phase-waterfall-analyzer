@@ -2515,5 +2515,11 @@
   "hpc.srcAllOwners": "Minden mérő",
   "hpc.rigFilterLabel": "Szűrés mérőfej szerint",
   "hpc.rigAll": "Minden mérőfej",
-  "hpc.eqOnlyBadge": "csak kész EQ"
+  "hpc.eqOnlyBadge": "csak kész EQ",
+  "hpc.extSourcesTitle": "További mérések a forrás oldalán",
+  "hpc.extSourcesNote": "A mérési adat a mérőé. Ezek a linkek a forrás oldalát nyitják meg a böngészőben.",
+  "hpc.extSrcCrinacle": "Crinacle-grafikon",
+  "hpc.extSrcRtings": "Rtings fejhallgató-tesztek",
+  "hpc.extSrcRaa": "Reference Audio Analyzer",
+  "hpc.extSrcSquig": "squig.link"
 }
