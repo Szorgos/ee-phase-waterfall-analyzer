@@ -441,6 +441,8 @@ describe("K2: mérés telefonos mikrofonnal", () => {
   });
 
   it("verify: true átmegy a telefonos mikrofonos méréssel is (U1)", () => {
+    // U3: az ellenőrző mérést a felület csak „room_verify” képességű motornak küldi
+    useDspStore.setState({ caps: ["remote_mic", "mic_cal_store", "room_verify"] });
     useMicStore.setState({ loaded: true, rev: 2, bindings: {}, items: [] });
     renderDialog();
     selectRemote(JACK);

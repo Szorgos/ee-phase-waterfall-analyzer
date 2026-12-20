@@ -8,7 +8,7 @@
  */
 import { compileBands, evalCompiledAt } from "@/dsp/eqMath";
 import type { RoomEqMode } from "@/store/toolsStore";
-import type { EqBandPayload, MeasurementBand, MeasurementResultMessage } from "@/ws/protocol";
+import type { EqBandPayload, MeasurementBand, MeasurementResultMessage, RefineBand } from "@/ws/protocol";
 
 export type RoomBandInput = MeasurementBand & { gain?: number };
 
@@ -104,6 +104,55 @@ export function computeRoomPreampDb(
   if (maxPosEq <= 0.05) return 0.0;
   const margin = Number.isFinite(headroomDb) ? Math.abs(Math.min(0, headroomDb)) : 4.0;
   return Math.max(-36.0, Math.round(-(maxPosEq + margin) * 10) / 10);
+}
+
+/** U3: a finomító kör sávja a saját szűrőmódjával (a kézi sáv nem feltétlenül RLC BT, x1). */
+function refineBandToEqPayload(b: RefineBand): EqBandPayload {
+  return {
+    type: b.type || 1,
+    mode: typeof b.mode === "number" ? b.mode : 0,
+    slope: typeof b.slope === "number" ? b.slope : 0,
+    freq: b.freq,
+    gain: typeof b.gainDb === "number" ? b.gainDb : 0,
+    q: b.q || 1.0,
+    width: typeof b.width === "number" ? b.width : 4.0,
+  };
+}
+
+function peakPositiveRefineDb(bands: readonly RefineBand[] | undefined, sr: number): number {
+  if (!bands || bands.length === 0) return 0;
+  const compiled = compileBands(bands.map(refineBandToEqPayload), sr);
+  const lo = Math.log10(20);
+  const hi = Math.log10(20000);
+  const N = 600;
+  let pk = 0;
+  for (let i = 0; i <= N; i++) {
+    const f = Math.pow(10, lo + ((hi - lo) * i) / N);
+    const d = Math.max(-80, evalCompiledAt(compiled, f, sr).magDb);
+    if (d > pk) pk = d;
+  }
+  return pk;
+}
+
+/**
+ * U3 (G7, D3): a finomítás előerősítése. A motor `refine_preamp_db`-je tartalék nélküli (−(a teljes EQ legnagyobb
+ * összegzett emelése)); a felület a „Tartalék” csúszkás képletét (`computeRoomPreampDb`: −(csúcs + |tartalék|),
+ * 0,1 dB-re kerekítve, legalább −36 dB) is kiszámolja a finomított sávokra, és a kettő közül a **kisebbet** (a
+ * biztonságosabbat) adja, hogy a tartalék a finomítás után se fogyjon el. Csatornánkénti listánál a két csatorna
+ * csúcsa közül a nagyobb számít. Ha a motor nem küldött számot, a felület képlete marad.
+ */
+export function computeRefinePreampDb(
+  bandsL: readonly RefineBand[] | undefined,
+  bandsR: readonly RefineBand[] | undefined,
+  enginePreampDb: number | undefined,
+  headroomDb: number,
+  sr = 48000
+): number {
+  const maxPosEq = Math.max(peakPositiveRefineDb(bandsL, sr), peakPositiveRefineDb(bandsR, sr));
+  const margin = Number.isFinite(headroomDb) ? Math.abs(Math.min(0, headroomDb)) : 4.0;
+  const ui = maxPosEq <= 0.05 ? 0.0 : Math.max(-36.0, Math.round(-(maxPosEq + margin) * 10) / 10);
+  const eng = typeof enginePreampDb === "number" && Number.isFinite(enginePreampDb) ? enginePreampDb : ui;
+  return Math.max(-36.0, Math.min(ui, eng));
 }
 
 /**

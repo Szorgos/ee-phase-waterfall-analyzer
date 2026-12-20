@@ -36,8 +36,10 @@ import type {
   MeasurementProgressMessage,
   MeasurementResultMessage,
   MicLevelMessage,
+  RefineBand,
   ServerMessage,
 } from "@/ws/protocol";
+import { computeRefinePreampDb } from "@/dsp/roomMath";
 import { setNativeKeepAwake } from "@/ws/nativeBridge";
 import { registerRoomMeasurementReader } from "@/dsp/eqTargetOverlay";
 import { sendEngineMessage } from "@/ws/session";
@@ -81,6 +83,41 @@ export interface RoomPreApplySnapshot {
   delayR: number;
   invertL: boolean;
   invertR: boolean;
+}
+
+/**
+ * U3 (D4): egy alkalmazott finomító kör visszavonási pontja: a lánc a kör alkalmazása előtt, és hogy az melyik kör
+ * volt (1 = az első korrekció). A „Visszavonás” körönként lép vissza.
+ */
+export interface RoomRefineUndoEntry {
+  snapshot: RoomPreApplySnapshot;
+  round: number;
+}
+
+/** U3: a motor ezt a képességet adja (`state.caps`), ha ismeri az ellenőrző mérést (`start_measurement` `verify`). */
+export const ROOM_VERIFY_CAP = "room_verify";
+
+/**
+ * U3 (G8): régebbi motor a `verify` mezőt nem ismeri, és nyers mérésként hajtaná végre (a nyers pontokat lecserélné),
+ * ezért a felület csak ennél a képességnél kér ellenőrző mérést.
+ */
+export function hasRoomVerifyCap(caps: readonly string[]): boolean {
+  return caps.includes(ROOM_VERIFY_CAP);
+}
+
+/** U3: a `startMeasurement({ verify: true })` hibakódja, ha a motor nem ismeri az ellenőrző mérést. */
+export const VERIFY_UNSUPPORTED = "VERIFY_UNSUPPORTED";
+
+/**
+ * U3 (D4): hová lép vissza a „Visszavonás”: egy korábbi körre (`round`), a korrekció előtti állapotra (`before`),
+ * vagy nincs mit visszavonni (`null`). A felirat ebből készül.
+ */
+export function roomUndoTarget(
+  r: Pick<RoomCorrectionState, "refineUndo" | "preApplySnapshot">
+): { kind: "round"; round: number } | { kind: "before" } | null {
+  const top = r.refineUndo[r.refineUndo.length - 1];
+  if (top) return { kind: "round", round: top.round };
+  return r.preApplySnapshot ? { kind: "before" } : null;
 }
 
 export interface RoomCorrectionState {
@@ -144,6 +181,26 @@ export interface RoomCorrectionState {
   appliedPreampDb: number | null;
   abOriginal: boolean;
   preApplySnapshot: RoomPreApplySnapshot | null;
+
+  // U3: ellenőrző mérés és finomító kör
+  /** A futó (vagy utolsó elindított) mérés ellenőrző mérés. */
+  verifyRunning: boolean;
+  /**
+   * Az ellenőrző pontok csatornája (a finomítás csatornaválasztásához). `null`: nincs ellenőrző pont, vagy a pontok
+   * csatornája vegyes.
+   */
+  verifyChannel: RoomChannel | null;
+  /** G3: az ellenőrző mérés „Kész” sora (a most felvett ellenőrző pont); a nyers `measureDone` mintájára. */
+  verifyDone: { pointId: number; no: number; snr: number } | null;
+  /**
+   * A legutóbbi korrekció nélküli (nyers) mérés mikrofonja és kalibrációja (az ellenőrző mérés figyelmeztetéséhez,
+   * ha a mikrofon azóta más). `calKey`: a tárbeli `cal_id`, különben a böngészőben tárolt kalibráció fájlneve.
+   */
+  rawMeasureMic: { micId: string; calKey: string | null } | null;
+  /** D4: az alkalmazott finomító körök visszavonási pontjai (a legutóbbi a végén). */
+  refineUndo: RoomRefineUndoEntry[];
+  /** Az utoljára alkalmazott finomító kör száma (`refine_round`); a következő ellenőrző eredmény törli. */
+  refineAppliedRound: number | null;
 
   // R0: a mért impulzusválasz (IR) megtartása, mentése, exportja
   /** „Zengés” mód: hosszabb mérőjel (8 s) és lecsengés (4 s) */
@@ -354,6 +411,13 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   abOriginal: false,
   preApplySnapshot: null,
 
+  verifyRunning: false,
+  verifyChannel: null,
+  verifyDone: null,
+  rawMeasureMic: null,
+  refineUndo: [],
+  refineAppliedRound: null,
+
   reverbMode: false,
   irBusy: null,
   irError: null,
@@ -363,6 +427,54 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   loadedFromFile: false,
   pointsSyncing: false,
 };
+
+/**
+ * A lánc mostani állapota a szobakorrekció visszavonásához (EQ, előerősítés, limiter, késleltetés, polaritás).
+ * `limiterAutoOn`: az alkalmazás kapcsolja be a limitert (csak akkor állítjuk vissza).
+ */
+function takeRoomSnapshot(limiterAutoOn: boolean): RoomPreApplySnapshot {
+  const dsp = useDspStore.getState();
+  return {
+    bands: dsp.bands.map((b) => ({ ...b })),
+    bandsR: dsp.bandsR.map((b) => ({ ...b })),
+    eqSplit: dsp.eqSplit,
+    preamp: dsp.preamp,
+    eqOn: dsp.modules.eq,
+    limiterOn: dsp.modules.limiter,
+    limiterAutoOn,
+    delayL: dsp.outstage.delayL,
+    delayR: dsp.outstage.delayR,
+    invertL: dsp.outstage.invertL,
+    invertR: dsp.outstage.invertR,
+  };
+}
+
+/** A pillanatkép visszaírása a motorba (az alapkorrekció és a finomító körök visszavonása is ezt használja). */
+function restoreRoomSnapshot(snap: RoomPreApplySnapshot, abOriginal: boolean): void {
+  sendEngineMessage({
+    type: "set_eq",
+    bands: snap.bands,
+    preamp: snap.preamp,
+    split: snap.eqSplit ? 1 : 0,
+    ...(snap.eqSplit ? { bandsR: snap.bandsR } : {}),
+  });
+  sendEngineMessage({ type: "set_preamp", val: snap.preamp });
+  const dsp = useDspStore.getState();
+  // Az A/B „Eredeti” állása a motorban is megszűnik (bekapcsolva maradó EQ-nál a motor magától nem törli)
+  if (abOriginal) dsp.setModuleCompare("eq", false);
+  dsp.setModuleEnabled("eq", snap.eqOn);
+  // A limitert csak akkor állítjuk vissza, ha az alkalmazás kapcsolta be; akkor viszont a felület saját
+  // kapcsolóállásától függetlenül (a motor a változatlan értéket nem alkalmazza újra)
+  if (snap.limiterAutoOn) dsp.setModuleEnabled("limiter", snap.limiterOn);
+  // Késleltetés és polaritás: az alkalmazás a mérés értékeit írta be. Mindig megy (a motor a változatlan
+  // értéket nem alkalmazza újra), így akkor is helyreáll, ha az alkalmazás utáni állapot még nem ért ide.
+  dsp.setOutstage({
+    delayL: snap.delayL,
+    delayR: snap.delayR,
+    invertL: snap.invertL,
+    invertR: snap.invertR,
+  });
+}
 
 /** R1: a kérés azonosítója (`req`) → az elemzés kulcsa; a válasz és a hiba ezzel párosul. */
 const analysisReqs = new Map<string, string>();
@@ -520,7 +632,14 @@ export interface ToolsState {
   ) => void;
   loadSavedMeasurement: (data: MeasurementResultMessage, eqMode?: RoomEqMode) => void;
   applyRoomCorrection: (preampDb: number) => void;
+  /**
+   * U3: a finomító kör javaslatának alkalmazása (`refine_bands*` változatlanul, a mode / slope / width is). Az
+   * előerősítés a motoré és a „Tartalék” képlet kisebbike (D3); a késleltetés és a polaritás a felhasználó mostani
+   * értéke (G6). `false`: nincs alkalmazható javaslat (nem küld semmit).
+   */
+  applyRoomRefine: () => boolean;
   toggleRoomAbCompare: () => void;
+  /** D4: körönként lép vissza (a legutóbbi finomító kör előtti láncra), utána a korrekció előtti állapotra. */
   undoRoomCorrection: () => void;
   // R0
   setRoomReverbMode: (on: boolean) => void;
@@ -764,12 +883,29 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         const points = Array.isArray(m.points) ? m.points : [];
         const last = points[points.length - 1];
         // J1: a listából eltűnt vagy IR nélküli pontok gyorsítótárazott elemzése kikerül.
+        // U3: az ellenőrző eredmény `points` listája a nyers pontoké (újraszámolva), így az elemzéseik megmaradnak.
         const analysis = pruneAnalysisForPoints(prev.room.analysis, points);
+        // U3: friss ellenőrző mérés (`verify: true`; az újraszámolás a `verify_*` mezőket e nélkül küldi)
+        const isVerify = m.verify === true;
+        const vpts = Array.isArray(m.verify_points) ? m.verify_points : [];
+        const lastV = vpts[vpts.length - 1];
+        const hasVerifyPoints = (m.verify_point_count ?? vpts.length) > 0;
         return {
           room: {
             ...prev.room,
             sweepRunning: false,
-            sweepProgress: m.recomputed ? prev.room.sweepProgress : 1,
+            sweepProgress: m.recomputed && !isVerify ? prev.room.sweepProgress : 1,
+            verifyRunning: false,
+            verifyChannel: hasVerifyPoints ? prev.room.verifyChannel : null,
+            // G3: a „Kész” sor az ellenőrző pontra (a nyers `measureDone` újraszámolt eredménynél nem áll be)
+            verifyDone:
+              isVerify && lastV
+                ? { pointId: lastV.id, no: vpts.length, snr: lastV.snr_db }
+                : hasVerifyPoints
+                  ? prev.room.verifyDone
+                  : null,
+            // Új ellenőrzés: a javaslat új; az előző alkalmazás jelzése már nem erre vonatkozik
+            refineAppliedRound: isVerify ? null : prev.room.refineAppliedRound,
             appendNextPoint: false,
             measureError: null,
             pointsSyncing: false,
@@ -827,6 +963,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           ...prev.room,
           levelCheckRunning: false,
           sweepRunning: false,
+          verifyRunning: false,
         },
       }));
       return;
@@ -986,6 +1123,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           ...prev.room,
           levelCheckRunning: false,
           sweepRunning: false,
+          verifyRunning: false,
           measureError: code,
           measureErrorMessage: typeof m.message === "string" && m.message ? m.message : null,
         },
@@ -1132,6 +1270,13 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
   startMeasurement: (opts) => {
     const r = get().room;
+    const verify = opts?.verify === true;
+    // G8: régebbi motor a `verify`-t nem ismeri, és nyers mérést végezne (a nyers pontokat lecserélné): nem küldjük
+    if (verify && !hasRoomVerifyCap(useDspStore.getState().caps)) {
+      set((prev) => ({ room: { ...prev.room, measureError: VERIFY_UNSUPPORTED, measureErrorMessage: null } }));
+      return;
+    }
+    const calFields = calFieldsForMeasurement(r);
     const msg: Parameters<typeof sendEngineMessage>[0] = {
       type: "start_measurement",
       channel: r.channel,
@@ -1147,12 +1292,14 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       smoothing: r.smoothing,
       append: r.appendNextPoint,
       input_device: r.selectedMicId || "default",
-      ...calFieldsForMeasurement(r),
-      ...(opts?.verify === true ? { verify: true } : {}),
+      ...calFields,
+      ...(verify ? { verify: true } : {}),
     };
-    // Új (nem hozzáfűzött) mérésnél a pontok és az IR-ek újak: a korábbi elemzések már nem igazak.
+    // Új (nem hozzáfűzött) nyers mérésnél a pontok és az IR-ek újak: a korábbi elemzések már nem igazak.
+    // G2: az ellenőrző mérés a nyers pontokat és IR-jeiket megtartja (U1), így az elemzéseik is maradnak.
+    const freshRaw = !r.appendNextPoint && !verify;
     clearSyncTimer();
-    if (!r.appendNextPoint) {
+    if (freshRaw) {
       dropAllAnalysisReqs();
       irResyncedPoints.clear();
     }
@@ -1164,7 +1311,25 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         measureError: null,
         measureDone: null,
         pointsSyncing: false,
-        analysis: prev.room.appendNextPoint ? prev.room.analysis : {},
+        analysis: freshRaw ? {} : prev.room.analysis,
+        verifyRunning: verify,
+        verifyDone: verify ? null : prev.room.verifyDone,
+        // Az ellenőrző pontok csatornája; hozzáfűzött, más csatornás ellenőrző pontnál vegyes (null).
+        // Új nyers sorozatnál a motor az ellenőrző pontokat is törli (`measurement_session.hpp`).
+        verifyChannel: verify
+          ? prev.room.appendNextPoint && prev.room.verifyChannel !== null && prev.room.verifyChannel !== prev.room.channel
+            ? null
+            : prev.room.channel
+          : freshRaw
+            ? null
+            : prev.room.verifyChannel,
+        // A nyers mérés mikrofonja és kalibrációja (az ellenőrző mérés mikrofon-eltérés figyelmeztetéséhez)
+        rawMeasureMic: verify
+          ? prev.room.rawMeasureMic
+          : {
+              micId: prev.room.selectedMicId || "default",
+              calKey: calFields.cal_id ?? prev.room.cal?.fileName ?? null,
+            },
       },
     }));
     sendEngineMessage(msg);
@@ -1216,6 +1381,10 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         appendNextPoint: false,
         loadedFromFile: false,
         pointsSyncing: false,
+        // A motor az ellenőrző pontokat és a köröket is törli
+        verifyDone: null,
+        verifyChannel: null,
+        refineAppliedRound: null,
         irSaved: {},
         irError: null,
         irDroppedPointId: null,
@@ -1438,6 +1607,10 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         resultAt: Date.now(),
         measureDone: null,
         measureError: null,
+        // U3: a mentett ellenőrző adatok látszanak, de nem alkalmazhatók (`loadedFromFile`)
+        verifyDone: null,
+        verifyChannel: null,
+        refineAppliedRound: null,
       },
     }));
   },
@@ -1452,19 +1625,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     const limiterAutoOn = preampDb < 0 && !dsp.modules.limiter;
 
     // Visszavonáshoz elmentjük az alkalmazás előtti állapotot (csak első alkalmazáskor)
-    const before: RoomPreApplySnapshot = r.preApplySnapshot ?? {
-      bands: dsp.bands.map((b) => ({ ...b })),
-      bandsR: dsp.bandsR.map((b) => ({ ...b })),
-      eqSplit: dsp.eqSplit,
-      preamp: dsp.preamp,
-      eqOn: dsp.modules.eq,
-      limiterOn: dsp.modules.limiter,
-      limiterAutoOn: false,
-      delayL: dsp.outstage.delayL,
-      delayR: dsp.outstage.delayR,
-      invertL: dsp.outstage.invertL,
-      invertR: dsp.outstage.invertR,
-    };
+    const before: RoomPreApplySnapshot = r.preApplySnapshot ?? takeRoomSnapshot(false);
     const snapshot: RoomPreApplySnapshot = { ...before, limiterAutoOn: before.limiterAutoOn || limiterAutoOn };
 
     // A limiter az apply_measurement ELŐTT kapcsol be: a motor az alkalmazás után teljes állapotot küld vissza
@@ -1518,8 +1679,98 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         appliedPreampDb: preampDb,
         abOriginal: false,
         preApplySnapshot: snapshot,
+        // Új alapkorrekció: a korábbi finomító körök visszavonási pontjai már nem erre a láncra vonatkoznak
+        refineUndo: [],
+        refineAppliedRound: null,
       },
     }));
+  },
+
+  applyRoomRefine: () => {
+    const r = get().room;
+    const res = r.result;
+    // Fájlból betöltött mérésnél a motor lánca már más lehet; leállásnál nincs javaslat
+    if (!res || r.loadedFromFile || res.refine_stop_reason) return false;
+    const round = res.refine_round;
+    if (typeof round !== "number" || !Number.isFinite(round)) return false;
+    if (r.refineAppliedRound === round) return false;   // ugyanazt a javaslatot kétszer nem
+    const dsp = useDspStore.getState();
+    const os = dsp.outstage;
+
+    const avg = Array.isArray(res.refine_bands) ? res.refine_bands : null;
+    const lrL = Array.isArray(res.refine_bands_left) ? res.refine_bands_left : null;
+    const lrR = Array.isArray(res.refine_bands_right) ? res.refine_bands_right : null;
+
+    // A motor a lánc szerint ad listát (`measurement_session.hpp`, evaluateRefine):
+    // - csak L/R: külön bal / jobb EQ „both” ellenőrző pontokkal → csatornánként;
+    // - átlag és L/R: közös EQ „both” pontokkal → a felhasználó EQ-módja dönt (mint az alapkorrekciónál);
+    // - csak átlag: közös EQ, vagy egy csatornás ellenőrző pontok → a mért csatornára (a másik csatorna marad).
+    type Plan = { channel: "both" | "left" | "right"; split: boolean; bands: RefineBand[]; bandsR?: RefineBand[] };
+    let plan: Plan | null = null;
+    if (lrL !== null && lrR !== null && (avg === null || r.eqMode === "split")) {
+      plan = { channel: "both", split: true, bands: lrL, bandsR: lrR };
+    } else if (avg !== null) {
+      const vch = r.verifyChannel;
+      if (vch === "left" || vch === "right") plan = { channel: vch, split: false, bands: avg };
+      // Külön bal / jobb EQ-nál a közös alkalmazás a másik csatorna EQ-ját is felülírná: ismeretlen csatornával nem
+      else if (!dsp.eqSplit) plan = { channel: "both", split: false, bands: avg };
+    }
+    if (!plan) return false;
+
+    // D3 (G7): a motoré és a „Tartalék” képlet kisebbike. A változatlan csatorna mostani sávjai is számítanak, mert
+    // az előerősítés közös.
+    const toRefine = (b: EqBandPayload): RefineBand => ({
+      type: b.type,
+      freq: b.freq,
+      gainDb: b.gain,
+      q: b.q,
+      mode: b.mode,
+      slope: b.slope,
+      width: b.width,
+    });
+    let otherBands: RefineBand[] | undefined;
+    if (plan.channel === "left") otherBands = (dsp.eqSplit ? dsp.bandsR : dsp.bands).map(toRefine);
+    else if (plan.channel === "right") otherBands = dsp.bands.map(toRefine);
+    const preampDb = computeRefinePreampDb(
+      plan.bands,
+      plan.bandsR ?? otherBands,
+      res.refine_preamp_db,
+      r.headroomDb
+    );
+
+    // D4: a kör előtti lánc a visszavonáshoz (a limiter bekapcsolása előtt)
+    const limiterAutoOn = preampDb < 0 && !dsp.modules.limiter;
+    const entry: RoomRefineUndoEntry = { snapshot: takeRoomSnapshot(limiterAutoOn), round: round - 1 };
+    if (limiterAutoOn) dsp.setModuleEnabled("limiter", true);
+
+    // G6: a késleltetés és a polaritás a felhasználó mostani értéke (az `apply_measurement` mindig átírja)
+    const right = plan.channel === "right";
+    sendEngineMessage({
+      type: "apply_measurement",
+      channel: plan.channel,
+      delay_ms: right ? os.delayR : os.delayL,
+      invert: right ? os.invertR : os.invertL,
+      preamp_db: preampDb,
+      ...(plan.channel === "both" ? { split: plan.split } : {}),
+      bands: plan.bands,
+      ...(plan.bandsR ? { bands_r: plan.bandsR } : {}),
+    });
+    // A „both” alkalmazás a két csatornára egy értéket ír: eltérő bal / jobb értéknél visszaírjuk a felhasználóét
+    if (plan.channel === "both" && (os.delayL !== os.delayR || os.invertL !== os.invertR)) {
+      dsp.setOutstage({ delayL: os.delayL, delayR: os.delayR, invertL: os.invertL, invertR: os.invertR });
+    }
+
+    set((prev) => ({
+      room: {
+        ...prev.room,
+        applied: true,
+        appliedPreampDb: preampDb,
+        abOriginal: false,
+        refineUndo: [...prev.room.refineUndo, entry],
+        refineAppliedRound: round,
+      },
+    }));
+    return true;
   },
 
   toggleRoomAbCompare: () => {
@@ -1530,31 +1781,29 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
   },
 
   undoRoomCorrection: () => {
-    const snap = get().room.preApplySnapshot;
+    const r = get().room;
+    // D4: előbb a legutóbbi finomító kör lép vissza (a kör előtti láncra), utána az alapkorrekció
+    const top = r.refineUndo[r.refineUndo.length - 1];
+    if (top) {
+      restoreRoomSnapshot(top.snapshot, r.abOriginal);
+      set((prev) => {
+        const rest = prev.room.refineUndo.slice(0, -1);
+        return {
+          room: {
+            ...prev.room,
+            refineUndo: rest,
+            refineAppliedRound: null,
+            applied: rest.length > 0 || prev.room.preApplySnapshot !== null,
+            appliedPreampDb: top.snapshot.preamp,
+            abOriginal: false,
+          },
+        };
+      });
+      return;
+    }
+    const snap = r.preApplySnapshot;
     if (!snap) return;
-    sendEngineMessage({
-      type: "set_eq",
-      bands: snap.bands,
-      preamp: snap.preamp,
-      split: snap.eqSplit ? 1 : 0,
-      ...(snap.eqSplit ? { bandsR: snap.bandsR } : {}),
-    });
-    sendEngineMessage({ type: "set_preamp", val: snap.preamp });
-    const dsp = useDspStore.getState();
-    // Az A/B „Eredeti” állása a motorban is megszűnik (bekapcsolva maradó EQ-nál a motor magától nem törli)
-    if (get().room.abOriginal) dsp.setModuleCompare("eq", false);
-    dsp.setModuleEnabled("eq", snap.eqOn);
-    // A limitert csak akkor állítjuk vissza, ha az alkalmazás kapcsolta be; akkor viszont a felület saját
-    // kapcsolóállásától függetlenül (a motor a változatlan értéket nem alkalmazza újra)
-    if (snap.limiterAutoOn) dsp.setModuleEnabled("limiter", snap.limiterOn);
-    // Késleltetés és polaritás: az alkalmazás a mérés értékeit írta be. Mindig megy (a motor a változatlan
-    // értéket nem alkalmazza újra), így akkor is helyreáll, ha az alkalmazás utáni állapot még nem ért ide.
-    dsp.setOutstage({
-      delayL: snap.delayL,
-      delayR: snap.delayR,
-      invertL: snap.invertL,
-      invertR: snap.invertR,
-    });
+    restoreRoomSnapshot(snap, r.abOriginal);
     set((prev) => ({
       room: {
         ...prev.room,
@@ -1562,6 +1811,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         appliedPreampDb: null,
         abOriginal: false,
         preApplySnapshot: null,
+        refineAppliedRound: null,
       },
     }));
   },
