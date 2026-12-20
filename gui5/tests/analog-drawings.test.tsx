@@ -8,6 +8,7 @@ import { armTargetAngle, grooveRadius, needleAngleDeg, reelRadii, REEL, TT, vuTo
 import { ANALOG_MACHINES, DRAWN_ANALOG_STYLES, DRAWN_VU_STYLES, stylesForMachine } from "@/analog/analogSettings";
 import { useAppStore } from "@/store/appStore";
 import { grooveRadii, nabFlangePath, pinchCenter, REEL_LAYOUT, TAPE_Y, TT_LAYOUT, vuLayout } from "@/views/sound/analog/geometry";
+import { PHOTO_REEL_PARTS } from "@/views/sound/analog/PhotoReelDrawing";
 import { REEL_ROTATING_PARTS } from "@/views/sound/analog/ReelDrawing";
 import { LABEL_ARTIST_MAX, LABEL_TITLE_MAX, TT_ROTATING_PARTS, TT_STATIC_PARTS } from "@/views/sound/analog/TurntableDrawing";
 import { VU_FOOT_H, vuMeterViewBox } from "@/views/sound/analog/VuDrawing";
@@ -136,14 +137,17 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
         const svgs = [...drawing.querySelectorAll("svg")];
         expect(svgs.length, `${m}/${s}: SVG-k száma`).toBe(m === "vu" && s !== "card" ? 2 : 1);
         for (const svg of svgs) expect(svg.getAttribute("aria-hidden")).toBe("true");
-        for (const p of PARTS[m]!) expect(part(p), `${m}/${s}: ${p}`).not.toBeNull();
+        // F4: a „Fotó – élő” magnó saját képkocka-részei (3D-síkok, szalag, számláló)
+        const partList: readonly string[] = s === "photo" ? PHOTO_REEL_PARTS : PARTS[m]!;
+        for (const p of partList) expect(part(p), `${m}/${s}: ${p}`).not.toBeNull();
         // az azonosítók az egész dokumentumban egyediek (a két SVG egy lapon van)
         const ids = [...drawing.querySelectorAll("[id]")].map((e) => e.id);
         expect(new Set(ids).size, `${m}/${s}: egyedi id-k`).toBe(ids.length);
         for (const svg of svgs) {
           const refs = [...svg.outerHTML.matchAll(/url\(#([^)"]+)\)/g)].map((x) => x[1]!);
           // a Fém, Fa és VU Tömör kártya színátmenetekből áll; a Vonalas és a LED-sáv direkt tématokenekből
-          if (s !== "line" && m !== "led") expect(refs.length, `${m}/${s}: url(#…) hivatkozások`).toBeGreaterThan(3);
+          // (a „Fotó – élő” rajzát a fotó adja: az SVG-je csak a szalag és a számláló, egy derengéssel)
+          if (s !== "line" && s !== "photo" && m !== "led") expect(refs.length, `${m}/${s}: url(#…) hivatkozások`).toBeGreaterThan(3);
           // egy SVG csak a saját defs-ére hivatkozik
           const own = [...svg.querySelectorAll("[id]")].map((e) => e.id);
           for (const r of refs) expect(own, `${m}/${s}: url(#${r})`).toContain(r);

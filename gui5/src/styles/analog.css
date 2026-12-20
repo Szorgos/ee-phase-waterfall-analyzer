@@ -340,6 +340,107 @@
 }
 
 /* ==========================================================================
+ * „Fotó – élő” orsós magnó (F4): a fotóalaplap 1600×900-as színpadon, rajta CSS matrix3d síkok. A fotó stúdiórender
+ * minden témán ugyanaz; a színek itt csak a ráfestett rétegekhez (szalag, számláló, árnyék, tekercs) kellenek.
+ * A forgó elemeken nincs filter és mask (WebKitGTK, analog-drawings teszt); a will-change-et a képkocka kapcsolja.
+ * ========================================================================== */
+.aq-analog {
+  --an-photo-tape: rgba(18, 11, 8, 0.92);
+  --an-photo-tape-hi: rgba(108, 75, 55, 0.6);
+  --an-photo-counter-ink: #ffca74;
+  --an-photo-counter-glow: rgba(255, 179, 71, 0.34);
+  --an-photo-counter-glow-end: rgba(255, 179, 71, 0);
+  --an-photo-rear-shade: rgba(4, 5, 7, 0.54);
+  --an-photo-cast: rgba(0, 0, 0, 0.68);
+  --an-photo-cast-mid: rgba(0, 0, 0, 0.26);
+  --an-photo-pack-1: #180f0b;
+  --an-photo-pack-2: #251711;
+  --an-photo-pack-3: #1c120d;
+  --an-photo-pack-4: #2c1c15;
+  --an-photo-pack-rim: rgba(176, 128, 92, 0.34);
+  --an-photo-pack-inner: rgba(0, 0, 0, 0.65);
+}
+
+.an-photo-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.an-photo-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+
+.an-photo-plate,
+.an-photo-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+.an-photo-plane {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.an-photo-abs {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+.an-photo-rot {
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 50%;
+}
+
+.an-photo-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+.an-photo-shade {
+  border-radius: 50%;
+  background: var(--an-photo-rear-shade);
+}
+
+.an-photo-cast {
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--an-photo-cast) 62%, var(--an-photo-cast-mid) 82%, transparent 100%);
+}
+
+.an-photo-pack {
+  border-radius: 50%;
+  transform-origin: 50% 50%;
+  background: repeating-radial-gradient(
+    circle at 48% 46%,
+    var(--an-photo-pack-1) 0px,
+    var(--an-photo-pack-2) 5px,
+    var(--an-photo-pack-3) 10px,
+    var(--an-photo-pack-4) 15px
+  );
+  box-shadow:
+    inset 0 0 0 2px var(--an-photo-pack-rim),
+    inset 0 0 36px var(--an-photo-pack-inner);
+}
+
+/* ==========================================================================
  * V3 3c – Tömör kártya VU-mérő, LED-sáv és kompakt lejátszósáv-csík tokenjei
  * Mind a 18 témára kiszámítva és ellenőrizve (360 kontrasztpár, WCAG 2.1, 0 hiba).
  * :root szinten definiálva, hogy a PlayerBar-beli CompactLevelMeter is elérje.

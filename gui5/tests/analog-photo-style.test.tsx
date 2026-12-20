@@ -49,15 +49,16 @@ describe("„Fotó – élő” stílus (F3): normalizálás és kapuzás", () =
     expect(isAnalogStyle("glass")).toBe(false);
   });
 
-  it("ma egyik gép fotókomponense sincs kész: a `photo` sehol nem választható (F4/F6/F5 bővíti a listát)", () => {
-    expect(PHOTO_READY_MACHINES).toEqual([]);
+  it("F4: csak az orsós magnó fotókomponense kész; a lemezjátszónál és a VU-nál a `photo` még nem választható (F6/F5 bővíti)", () => {
+    expect(PHOTO_READY_MACHINES).toEqual(["reel"]);
     for (const m of ANALOG_MACHINES) {
-      expect(isPhotoReady(m), m).toBe(false);
-      expect(stylesForMachine(m), m).not.toContain("photo");
-      expect(isAnalogStyleForMachine(m, "photo"), m).toBe(false);
+      const ready = m === "reel";
+      expect(isPhotoReady(m), m).toBe(ready);
+      expect(stylesForMachine(m).includes("photo"), m).toBe(ready);
+      expect(isAnalogStyleForMachine(m, "photo"), m).toBe(ready);
     }
-    // a meglévő választék bitre ugyanaz
-    expect(stylesForMachine("reel")).toEqual(["metal", "wood", "line"]);
+    // a meglévő választék bitre ugyanaz, a magnónál a végén a „Fotó – élő”
+    expect(stylesForMachine("reel")).toEqual(["metal", "wood", "line", "photo"]);
     expect(stylesForMachine("tt")).toEqual(["metal", "wood", "line"]);
     expect(stylesForMachine("vu")).toEqual(["card", "metal", "wood", "line"]);
     expect(stylesForMachine("led")).toEqual([]);
@@ -67,6 +68,7 @@ describe("„Fotó – élő” stílus (F3): normalizálás és kapuzás", () =
     expect(stylesForMachine("reel", ["reel"])).toEqual(["metal", "wood", "line", "photo"]);
     expect(stylesForMachine("tt", ["reel"])).toEqual(["metal", "wood", "line"]);
     expect(stylesForMachine("vu", ["reel"])).toEqual(["card", "metal", "wood", "line"]);
+    expect(stylesForMachine("reel", [])).toEqual(["metal", "wood", "line"]);
     expect(stylesForMachine("vu", ["vu"])).toEqual(["card", "metal", "wood", "line", "photo"]);
     expect(stylesForMachine("tt", ["tt"])).toEqual(["metal", "wood", "line", "photo"]);
     expect(stylesForMachine("led", ["reel", "tt", "vu"])).toEqual([]);
@@ -77,7 +79,9 @@ describe("„Fotó – élő” stílus (F3): normalizálás és kapuzás", () =
 
   it("a mentett `photo` kész komponens nélkül a gép alapjára esik vissza (`metal`, VU-nál `card`); kész gépnél megmarad", () => {
     localStorage.setItem(STORAGE_ANALOG_STYLES, JSON.stringify({ reel: "photo", tt: "photo", vu: "photo", led: "photo" }));
-    expect(loadAnalogStyles()).toEqual({ reel: "metal", tt: "metal", vu: "card", led: "card" });
+    expect(loadAnalogStyles([])).toEqual({ reel: "metal", tt: "metal", vu: "card", led: "card" });
+    // F4: a magnóé kész, a többi még az alapjára esik
+    expect(loadAnalogStyles()).toEqual({ reel: "photo", tt: "metal", vu: "card", led: "card" });
     expect(loadAnalogStyles(["reel"])).toEqual({ reel: "photo", tt: "metal", vu: "card", led: "card" });
     expect(loadAnalogStyles(["reel", "tt", "vu"])).toEqual({ reel: "photo", tt: "photo", vu: "photo", led: "card" });
   });
@@ -95,7 +99,8 @@ describe("„Fotó – élő” stílus (F3): normalizálás és kapuzás", () =
     expect(resolveAnalogStyle("reel", "line")).toBe("line");
     expect(resolveAnalogStyle("vu", "card")).toBe("card");
     expect(resolveAnalogStyle("reel", "card")).toBe("metal");
-    expect(resolveAnalogStyle("reel", "photo")).toBe("metal");
+    expect(resolveAnalogStyle("reel", "photo")).toBe("photo");
+    expect(resolveAnalogStyle("reel", "photo", [])).toBe("metal");
     expect(resolveAnalogStyle("tt", "photo")).toBe("metal");
     expect(resolveAnalogStyle("vu", "photo")).toBe("card");
     expect(resolveAnalogStyle("vu", "photo", ["vu"])).toBe("photo");
@@ -140,31 +145,35 @@ describe("„Fotó – élő” stílus (F3): store és felület", () => {
 
   const q = (sel: string) => container.querySelector(sel);
 
-  it("a store nem fogad el `photo`-t kész komponens nélküli gépre: az állapot és a tár változatlan", () => {
+  it("a store nem fogad el `photo`-t kész komponens nélküli gépre (tt, vu); a magnónál elfogadja és menti", () => {
     useDspStore.getState().setAnalogStyle("tt", "wood");
     const saved = localStorage.getItem(STORAGE_ANALOG_STYLES);
     expect(JSON.parse(saved!)).toEqual({ reel: "metal", tt: "wood", vu: "card", led: "card" });
-    for (const m of ["reel", "tt", "vu"] as const) {
+    for (const m of ["tt", "vu"] as const) {
       useDspStore.getState().setAnalogStyle(m, "photo");
       expect(useDspStore.getState().analogStyles[m], m).not.toBe("photo");
     }
     expect(localStorage.getItem(STORAGE_ANALOG_STYLES)).toBe(saved);
+    useDspStore.getState().setAnalogStyle("reel", "photo");
+    expect(useDspStore.getState().analogStyles.reel).toBe("photo");
+    expect(JSON.parse(localStorage.getItem(STORAGE_ANALOG_STYLES)!)).toEqual({ reel: "photo", tt: "wood", vu: "card", led: "card" });
   });
 
-  it("a stílusválasztóban gépenként nincs `photo` gomb, a meglévők ott vannak", () => {
+  it("a stílusválasztóban csak a magnónál van `photo` gomb („Fotó – élő”), a meglévők mindenhol ott vannak", () => {
     act(() => root.render(<AnalogStage />));
     for (const m of ["reel", "tt", "vu"] as const) {
       act(() => useDspStore.getState().setAnalogMachine(m));
-      expect(q('[data-testid="btn-analog-style-photo"]'), m).toBeNull();
+      const btn = q('[data-testid="btn-analog-style-photo"]');
+      if (m === "reel") expect(btn?.textContent).toBe("Fotó – élő");
+      else expect(btn, m).toBeNull();
       for (const s of stylesForMachine(m)) expect(q(`[data-testid="btn-analog-style-${s}"]`), `${m}/${s}`).not.toBeNull();
     }
   });
 
-  it("ha a `photo` mégis az állapotba kerül, a gép alaprajza látszik (nincs üres keret)", () => {
+  it("ha a `photo` olyan gépnél kerül az állapotba, amelynek még nincs kész komponense, a gép alaprajza látszik (nincs üres keret)", () => {
     useDspStore.setState({ analogStyles: { reel: "photo", tt: "photo", vu: "photo", led: "card" } });
     act(() => root.render(<AnalogStage />));
     for (const [m, base] of [
-      ["reel", "metal"],
       ["tt", "metal"],
       ["vu", "card"],
     ] as const) {

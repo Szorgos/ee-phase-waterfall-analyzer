@@ -29,9 +29,10 @@ import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
-import type { PartMap } from "./analog/common";
+import type { PartEl, PartMap } from "./analog/common";
 import { f1, pinchCenter, REEL_LAYOUT, reelTapePath, vuPivot } from "./analog/geometry";
 import { LedBarDrawing, ledSegX } from "./analog/LedBarDrawing";
+import { applyPhotoReelFrame, PhotoReelDrawing } from "./analog/PhotoReelDrawing";
 import { ReelDrawing } from "./analog/ReelDrawing";
 import { TurntableDrawing, type TurntableLabel } from "./analog/TurntableDrawing";
 import { VuDrawing, vuLampColors } from "./analog/VuDrawing";
@@ -165,11 +166,11 @@ export function analogPanel(machine: AnalogMachine, offline: boolean, u: UiInfo)
   return null;
 }
 
-function setAttr(el: SVGElement | null | undefined, name: string, value: string): void {
+function setAttr(el: PartEl | null | undefined, name: string, value: string): void {
   if (el && el.getAttribute(name) !== value) el.setAttribute(name, value);
 }
 
-function setFill(el: SVGElement | null | undefined, value: string): void {
+function setFill(el: PartEl | null | undefined, value: string): void {
   if (el && el.style.fill !== value) el.style.fill = value;
 }
 
@@ -185,7 +186,7 @@ const LED_CLIP_BORDER_OFF = "var(--border)";
 const RUN_LAMP_SPIN = 0.02;
 
 interface LedDiffCache {
-  rmsEl: [SVGElement | null, SVGElement | null];
+  rmsEl: [PartEl | null, PartEl | null];
   count: [number, number];
   peakIdx: [number, number];
   clip: [boolean, boolean];
@@ -284,6 +285,11 @@ function applyFrame(
     return;
   }
   const running = m.spin > RUN_LAMP_SPIN;
+  if (machine === "reel" && look === "photo") {
+    // F4: „Fotó – élő” magnó: ugyanaz a mozgásállapot és számláló, a 3D-síkok saját elemein
+    applyPhotoReelFrame(parts, m, s.media.position, running);
+    return;
+  }
   if (machine === "reel") {
     const clock = formatClock(s.media.position);
     if (parts.counter && parts.counter.textContent !== clock) parts.counter.textContent = clock;
@@ -353,7 +359,7 @@ export function AnalogStage() {
   const idp = `aqan${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const partsRef = useRef<PartMap>({});
-  const regCache = useRef(new Map<string, (el: SVGElement | null) => void>());
+  const regCache = useRef(new Map<string, (el: PartEl | null) => void>());
   const reg = useCallback((name: string) => {
     let cb = regCache.current.get(name);
     if (!cb) {
@@ -594,6 +600,8 @@ export function AnalogStage() {
             <VuDrawing key={`vu-${look}`} {...drawingProps} vuRef={vuRef} />
           ) : machine === "led" ? (
             <LedBarDrawing key="led-card" {...drawingProps} />
+          ) : machine === "reel" && look === "photo" ? (
+            <PhotoReelDrawing key="reel-photo" {...drawingProps} />
           ) : machine === "reel" ? (
             <ReelDrawing key={`reel-${look}`} {...drawingProps} speedLabels={speedLabels} />
           ) : (
