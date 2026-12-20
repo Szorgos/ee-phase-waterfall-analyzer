@@ -328,6 +328,25 @@
   box-shadow: var(--pill-shadow);
 }
 
+/* Tördelhető váltó (Szobakorrekció módja, 2026-12-20): a kapcsoló kitölti a sort, a szegmensek egyforma szélesek,
+   és a hosszú felirat (pl. „Csatornánként (ajánlott)”, cseh, görög) a gombon belül törik, nem lóg ki az inspektorból.
+   Csak ez az osztály ad tördelést; a többi .aq-seg változatlan. Fémen is (a :root miatt nem veszít a téma szabályával). */
+:root .aq-seg.aq-seg-wrap {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+:root .aq-seg.aq-seg-wrap > button {
+  height: auto;
+  min-height: 24px;
+  padding-block: 3px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
 /* Tömör kártya: világoson 1 px --card-edge keret, sötéten felső fényél; alacsony grafikánál a --shadow-card 1 px vonal */
 .aq-card {
   position: relative;

@@ -6,6 +6,7 @@ import { useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { AqulifyWsClient } from "@/ws/client";
+import { pushLanguageIfEngineHasNone, resetLanguagePush } from "@/ws/languageSync";
 import { bindNativeLifecycle, closeNativeWindow } from "@/ws/nativeBridge";
 import type { ClientMessage, EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 
@@ -55,11 +56,15 @@ export function startEngineSession(): () => void {
     return () => stopEngineSession();
   }
 
+  resetLanguagePush();
   wsClient = new AqulifyWsClient({
     onPhaseChange: (phase, port) => {
       useAppStore.getState().setConnectionPhase(phase, port);
       // A cél a motoré: kapcsolat nélkül nem tudjuk, ezért nem is mutatjuk.
-      if (phase !== "connected") useStreamerStore.getState().reset();
+      if (phase !== "connected") {
+        useStreamerStore.getState().reset();
+        resetLanguagePush();
+      }
       if (phase === "connected") {
         // Csatlakozáskor alapadatok szinkronizálása a lejátszósávhoz és zenetárhoz
         wsClient?.send({ type: "queue_get" });
@@ -86,6 +91,7 @@ export function startEngineSession(): () => void {
       usePlayerStore.getState().ingestServerMessage(msg);
       useToolsStore.getState().ingestServerMessage(msg);
       useStreamerStore.getState().ingestServerMessage(msg);
+      pushLanguageIfEngineHasNone(msg, (m) => wsClient?.send(m));
     },
     onSpectrum: (spec) => {
       lastSpectrumMsg = spec;
