@@ -139,6 +139,12 @@
   justify-content: flex-start;
 }
 
+/* Ikongomb (2026-12-18): ugyanezért a `p-0` sem hatna, és a 11 px-es belső margó a 20–28 px széles gombban 0 px-re
+ * nyomná az ikont. A `p-0`-t ezért itt, alkalmazásszinten érvényesítjük, minden .aq-btn ikongombra. */
+.aq-btn.p-0 {
+  padding: 0;
+}
+
 /* Szelektálható űrlap-mezők (R4: natív dropdown színöröklés) */
 .aq-select {
   height: 30px;
@@ -155,6 +161,39 @@
 .aq-select optgroup {
   background-color: var(--surface-1);
   color: var(--ink);
+}
+
+/* Pirulaválasztó (2026-12-18): az .aq-select rétegen kívüli 10 px-es sarka mellett a `rounded-full` sem hatna (lásd
+ * `.aq-btn.p-0`). A fejléc gép- és nyelvválasztója így a Motor-jelzővel azonos pirula; a kerek oldal miatt a szöveg is
+ * beljebb kezdődik.
+ * Saját rajzolású nyíl (2026-12-20): a natív legördülő rajzolása (WebView2, WebKitGTK) a magasságot és a sarkot a
+ * rendszertémából veheti, ezért itt `appearance: none`, fix 30 px, és a nyíl két színátmenetből rajzolt „V” a téma
+ * `--ink-muted` színével (külső fájl nélkül). Csak a fejléc két választóján van `rounded-full`. */
+.aq-select.rounded-full {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  height: 30px;
+  min-height: 30px;
+  max-height: 30px;
+  line-height: 28px;
+  padding-block: 0;
+  padding-inline: 12px 26px;
+  border-radius: 9999px;
+  /* két 1,5 px-es átlós vonal: a bal „\”, a jobb „/” – együtt lefelé mutató „V” (mint a többi ChevronDown ikon) */
+  background-image:
+    linear-gradient(45deg, transparent calc(50% - 0.75px), var(--ink-muted) calc(50% - 0.75px),
+      var(--ink-muted) calc(50% + 0.75px), transparent calc(50% + 0.75px)),
+    linear-gradient(135deg, transparent calc(50% - 0.75px), var(--ink-muted) calc(50% - 0.75px),
+      var(--ink-muted) calc(50% + 0.75px), transparent calc(50% + 0.75px));
+  background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+/* Jobbról balra író nyelven (héber) a nyíl a bal oldalon, a szöveg vége felől. */
+:root[dir="rtl"] .aq-select.rounded-full {
+  background-position: 12px 50%, 17px 50%;
 }
 
 /* Számmező – jobbra igazított, tabular-nums, monospace (DESIGN.md 7. pont, R8) */
@@ -287,6 +326,25 @@
   color: var(--pill-ink);
   font-weight: 600;
   box-shadow: var(--pill-shadow);
+}
+
+/* Tördelhető váltó (Szobakorrekció módja, 2026-12-20): a kapcsoló kitölti a sort, a szegmensek egyforma szélesek,
+   és a hosszú felirat (pl. „Csatornánként (ajánlott)”, cseh, görög) a gombon belül törik, nem lóg ki az inspektorból.
+   Csak ez az osztály ad tördelést; a többi .aq-seg változatlan. Fémen is (a :root miatt nem veszít a téma szabályával). */
+:root .aq-seg.aq-seg-wrap {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+:root .aq-seg.aq-seg-wrap > button {
+  height: auto;
+  min-height: 24px;
+  padding-block: 3px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 /* Tömör kártya: világoson 1 px --card-edge keret, sötéten felső fényél; alacsony grafikánál a --shadow-card 1 px vonal */

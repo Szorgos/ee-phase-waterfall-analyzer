@@ -1233,6 +1233,8 @@
   --series-4: #3fd0e0;  /* ciánkék */
   --series-5: #ff7fb5;  /* rózsaszín */
   --series-6: #e8d44d;  /* sárga */
+  /* R20-kivétel (2026-12-18): a jobb csatorna és a vízesés időskálájának pirosa; nem a --danger */
+  --series-red: #ff6b6b;
 }
 
 :root[data-theme$="-light"] {
@@ -1242,6 +1244,7 @@
   --series-4: #00758a;
   --series-5: #c0296b;
   --series-6: #7d6500;
+  --series-red: #d32f2f;
 }
 
 /* ==========================================================================

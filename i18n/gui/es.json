@@ -1485,7 +1485,7 @@
   "room.an.peaks": "Prominent reflections",
   "room.an.plot.etc": "Energy-time curve: level in dB over time, with the prominent reflections marked.",
   "room.an.plot.step": "Step response: the normalised value over time.",
-  "room.an.plot.csd": "Waterfall: the frequency spectrum as time passes, the first slice in front.",
+  "room.an.plot.csd": "Waterfall: the frequency spectrum as time passes. The 0 ms slice is at the back, later slices step towards you. Colour shows time: yellow, then red, then blue.",
   "room.an.csdNote": "{n} slices, {ms} ms window; the vertical scale is 60 dB, the first slice peaks at 0 dB.",
   "room.an.hintPhase": "Phase, group delay, minimum and excess phase, and the magnitude and phase with a frequency-dependent window, also calculated from the kept impulse response.",
   "room.an.kind.phase": "Phase",

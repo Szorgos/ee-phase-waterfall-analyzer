@@ -7,6 +7,7 @@ import { useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { AqulifyWsClient } from "@/ws/client";
+import { pushLanguageIfEngineHasNone, resetLanguagePush } from "@/ws/languageSync";
 import { bindNativeLifecycle, closeNativeWindow } from "@/ws/nativeBridge";
 import type { ClientMessage, EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 
@@ -56,6 +57,7 @@ export function startEngineSession(): () => void {
     return () => stopEngineSession();
   }
 
+  resetLanguagePush();
   wsClient = new AqulifyWsClient({
     onPhaseChange: (phase, port) => {
       useAppStore.getState().setConnectionPhase(phase, port);
@@ -64,6 +66,7 @@ export function startEngineSession(): () => void {
         useStreamerStore.getState().reset();
         // K2: a kalibrációtár állapota a motoré; újracsatlakozáskor friss listát kérünk (a `state.caps` után)
         useMicStore.getState().reset();
+        resetLanguagePush();
       }
       if (phase === "connected") {
         // Csatlakozáskor alapadatok szinkronizálása a lejátszósávhoz és zenetárhoz
@@ -92,6 +95,7 @@ export function startEngineSession(): () => void {
       useToolsStore.getState().ingestServerMessage(msg);
       useMicStore.getState().ingestServerMessage(msg);
       useStreamerStore.getState().ingestServerMessage(msg);
+      pushLanguageIfEngineHasNone(msg, (m) => wsClient?.send(m));
     },
     onSpectrum: (spec) => {
       lastSpectrumMsg = spec;

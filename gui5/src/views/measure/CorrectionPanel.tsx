@@ -49,9 +49,11 @@ export function CorrectionPanel({ t }: { t: T }) {
     <div className="flex flex-col gap-3 text-[12px]" data-testid="meas-eq">
       {hasSplitOption && (
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-1.5">
-            <span className="text-ink-muted">{t("rw.modeLabel")}</span>
-            <div className="aq-seg" role="group" aria-label={t("rw.modeLabel")}>
+          <span className="text-ink-muted" data-testid="room-mode-label">
+            {t("rw.modeLabel")}
+          </span>
+          <div className="flex items-center gap-1.5" data-testid="room-mode-row">
+            <div className="aq-seg aq-seg-wrap flex-1" role="group" aria-label={t("rw.modeLabel")}>
               <button
                 type="button"
                 aria-pressed={room.eqMode === "split"}
@@ -71,7 +73,7 @@ export function CorrectionPanel({ t }: { t: T }) {
             </div>
             <button
               type="button"
-              className="aq-btn aq-btn-ghost h-6 w-6 p-0"
+              className="aq-btn aq-btn-ghost h-6 w-6 shrink-0 p-0"
               onClick={() => setModeHelpOpen((v) => !v)}
               aria-expanded={modeHelpOpen}
               aria-label={t("rw.modeHelpBtn")}

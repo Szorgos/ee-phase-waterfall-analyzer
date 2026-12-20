@@ -8,7 +8,7 @@ import { ChartImageDialog, type ChartImageSource } from "@/components/chart/Char
 import { CursorSettings } from "@/components/chart/CursorSettings";
 import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 import { useAppStore } from "@/store/appStore";
-import { SERIES_CAP, SERIES_COUNT, SERIES_DASH, SERIES_WIDTH } from "@/theme/chartSeries";
+import { resolvePaint, SERIES_CAP, SERIES_COUNT, SERIES_DASH, SERIES_TOKENS, SERIES_WIDTH } from "@/theme/chartSeries";
 import { ChartLegend, type LegendItem } from "@/components/chart/ChartLegend";
 import { hiddenKey, resolveNotation, useChartPrefs } from "@/components/chart/chartPrefs";
 import {
@@ -51,6 +51,8 @@ export interface ChartColors {
   strong: string;
   mark: string;
   series: string[];
+  /** Az adatszín-tokenek (`SERIES_TOKENS`) kiolvasott értéke, a `paint` feloldásához. */
+  tokens: Record<string, string>;
 }
 
 export function readColors(): ChartColors {
@@ -64,7 +66,14 @@ export function readColors(): ChartColors {
     strong: v("--ink", text),
     mark: v("--warn-text", text),
     series: Array.from({ length: SERIES_COUNT }, (_, i) => v(`--series-${i + 1}`, text)),
+    tokens: Object.fromEntries(SERIES_TOKENS.map((tok) => [tok, v(tok, text)])),
   };
+}
+
+/** A görbe színe a vásznon: a `paint` (csatornaszín, időskála), ha van, különben a pont sorszáma. */
+export function seriesStroke(c: ChartColors, s: ChartSeries): string {
+  const byIndex = c.series[((s.colorIndex % SERIES_COUNT) + SERIES_COUNT) % SERIES_COUNT]!;
+  return s.paint ? resolvePaint(c.tokens ?? {}, s.colorIndex, s.paint, byIndex) : byIndex;
 }
 
 /** A rajzolt terület leképezése; a kurzorréteg ebből rajzol, így nem kell az egész grafikont újrarajzolni. */
@@ -112,7 +121,7 @@ export function drawAxisTitles(ctx: CanvasRenderingContext2D, c: ChartColors, w:
 
 /** A görbe vonalstílusa: szín a pontból, minta, vastagság és vonalvég a fajtából. */
 export function applyStroke(ctx: CanvasRenderingContext2D, c: ChartColors, s: ChartSeries) {
-  ctx.strokeStyle = c.series[((s.colorIndex % SERIES_COUNT) + SERIES_COUNT) % SERIES_COUNT]!;
+  ctx.strokeStyle = seriesStroke(c, s);
   ctx.lineWidth = SERIES_WIDTH[s.kind];
   ctx.lineCap = SERIES_CAP[s.kind];
   ctx.setLineDash([...SERIES_DASH[s.kind]]);
@@ -545,7 +554,7 @@ export function MeasureChart({
       if (!p) continue;
       ctx.beginPath();
       ctx.arc(p[0], p[1], 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = c.series[((s.colorIndex % SERIES_COUNT) + SERIES_COUNT) % SERIES_COUNT]!;
+      ctx.fillStyle = seriesStroke(c, s);
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = c.bg;
@@ -563,6 +572,7 @@ export function MeasureChart({
       id: s.id,
       label: s.label,
       colorIndex: s.colorIndex,
+      paint: s.paint,
       kind: s.kind,
       value: v === null ? null : formatValue(v, yAxis, lang),
     };

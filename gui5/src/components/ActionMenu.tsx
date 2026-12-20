@@ -18,6 +18,8 @@ export interface ActionMenuProps {
   ariaLabel: string;
   entries: readonly ActionMenuEntry[];
   triggerClassName?: string;
+  /** A „⋯” ikon mérete (px); alapból 14. */
+  iconSize?: number;
   testId?: string;
 }
 
@@ -29,6 +31,7 @@ export function ActionMenu({
   ariaLabel,
   entries,
   triggerClassName = "aq-btn aq-btn-ghost h-7 w-7 p-0",
+  iconSize = 14,
   testId,
 }: ActionMenuProps) {
   if (entries.length === 0) return null;
@@ -42,7 +45,7 @@ export function ActionMenu({
         data-testid={testId}
         onClick={(e) => e.stopPropagation()}
       >
-        <MoreHorizontal size={14} aria-hidden="true" />
+        <MoreHorizontal size={iconSize} aria-hidden="true" />
       </Menu.Trigger>
       <Menu.Portal>
         {/* A réteg a pozicionálón van (R1, --z-popover): a felugró z-indexe helyzet nélkül nem hat, a törzs

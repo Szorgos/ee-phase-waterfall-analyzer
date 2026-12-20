@@ -1485,7 +1485,7 @@
   "room.an.peaks": "Kiemelt visszaverődések",
   "room.an.plot.etc": "Energia-idő görbe: a szint dB-ben az idő függvényében, a kiemelt visszaverődések jelölve.",
   "room.an.plot.step": "Lépésválasz: a normált érték az idő függvényében.",
-  "room.an.plot.csd": "Vízesés: a frekvenciaspektrum az idő múlásával, az első szelet elöl.",
+  "room.an.plot.csd": "Vízesés: a frekvenciaspektrum az idő múlásával. A 0 ms-os szelet hátul van, a későbbiek a néző felé lépnek. A szín az időt mutatja: sárga, majd piros, majd kék.",
   "room.an.csdNote": "{n} szelet, {ms} ms-os ablak; a függőleges skála 60 dB, a legelső szelet maximuma 0 dB.",
   "room.an.hintPhase": "Fázis, csoportkésleltetés, minimál- és többletfázis, valamint frekvenciafüggő ablakkal számolt amplitúdó és fázis, szintén a megőrzött impulzusválaszból.",
   "room.an.kind.phase": "Fázis",
