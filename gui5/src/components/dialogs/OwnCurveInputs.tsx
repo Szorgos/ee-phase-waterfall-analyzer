@@ -1,10 +1,11 @@
 import { useRef, type DragEvent } from "react";
 import { AlertTriangle, Upload, X } from "lucide-react";
+import { ParamGroup } from "@/components/ParamControls";
 import type { OwnChannel, OwnCurveFile, OwnFileError } from "@/dsp/ownMeasurement";
 import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 
-const ACCEPT = ".txt,.csv";
+const ACCEPT = ".txt,.csv,.xlsx";
 
 /** A fájlhiba igaz, érthető szövege (sorszámmal, ha az elemző adott). */
 export function ownFileErrorText(lang: LangCode, e: OwnFileError): string {
@@ -104,3 +105,28 @@ export function CurveFileSlot({
 }
 
 export type OwnFiles = Record<OwnChannel, OwnCurveFile | null>;
+
+/**
+ * Rövid, összecsukható útmutató a saját mérési fájlok mentéséhez és a mérőfej kiválasztásához.
+ * Nem tartalmaz új külső URL-t: a forrásoldalak linkjeire hivatkozik (C lépés).
+ */
+export function OwnMeasurementGuide() {
+  const lang = useAppStore((s) => s.lang);
+  const t = (key: string) => translate(lang, key);
+  return (
+    <div data-testid="hpc-own-guide">
+      <ParamGroup title={t("hpc.guideTitle")} defaultOpen={false}>
+        <ul className="m-0 ps-4 flex flex-col gap-1.5 text-[11px] leading-snug text-ink-muted list-disc">
+          <li>{t("hpc.guideSquig")}</li>
+          <li>{t("hpc.guideRew")}</li>
+          <li>{t("hpc.guideCsv")}</li>
+          <li>{t("hpc.guideRig")}</li>
+          <li>{t("hpc.guideTargetNote")}</li>
+        </ul>
+        <p className="m-0 text-[11px] leading-snug text-ink-subtle" data-testid="hpc-own-guide-links-note">
+          {t("hpc.guideLinksNote")}
+        </p>
+      </ParamGroup>
+    </div>
+  );
+}

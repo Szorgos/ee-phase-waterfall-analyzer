@@ -4,7 +4,7 @@ import { ParamSlider } from "@/components/ParamControls";
 import { HpFitChart, type HpChartSeries } from "@/components/dialogs/HpFitChart";
 import { FORM_KEY, RIG_LABEL } from "@/components/dialogs/hpLabels";
 import type { TargetEditorStart } from "@/components/dialogs/TargetCurveEditor";
-import { targetToCurve, type TargetCurveDoc } from "@/dsp/targetLibrary";
+import { targetKindFromMeta, targetToCurve, type TargetCurveDoc } from "@/dsp/targetLibrary";
 import { useTargetLibrary } from "@/store/targetLibraryStore";
 import { useTargetOverlayStore } from "@/store/targetOverlayStore";
 import {
@@ -12,6 +12,7 @@ import {
   FileErrorBox,
   fileDropProps,
   ownFileErrorText,
+  OwnMeasurementGuide,
   type OwnFiles,
 } from "@/components/dialogs/OwnCurveInputs";
 import { interpolateLogF, levelAlignOffset, makeLogGrid, type FrCurve } from "@/dsp/headphoneTarget";
@@ -28,6 +29,7 @@ import { applyImportedConfig, type NormalizedImportResult } from "@/dsp/importAp
 import {
   assignChannelFiles,
   readCurveFile,
+  readMeasurementFile,
   splitChannelSuffix,
   type OwnChannel,
   type OwnCurveFile,
@@ -73,16 +75,18 @@ export const LIB_TARGET_PREFIX = "lib:";
 type PanelTarget = TargetChoice | typeof OWN_TARGET_ID | "" | `lib:${string}`;
 
 /**
- * A saját tár görbéi a választóban: a mérés mérőfejével egyezők és a mérőfejhez nem kötöttek („ismeretlen”); ha a
- * mérőfej nem ismert, vagy a felhasználó kéri, mind.
+ * A saját tár görbéi a választóban: kizárólag fejhallgató- és fülhallgató-célok (a szobagörbék soha nem kerülnek ide),
+ * a mérés mérőfejével egyezők és a mérőfejhez nem kötöttek („ismeretlen”); ha a mérőfej nem ismert, vagy a felhasználó
+ * kéri, az összes fejhallgató/IEM cél.
  */
 export function libraryTargetsForRig(
   items: readonly TargetCurveDoc[],
   rig: MeasurementRig,
   showAll: boolean
 ): TargetCurveDoc[] {
-  if (showAll || rig === "unknown") return items.slice();
-  return items.filter((d) => d.meta.rig === rig || d.meta.rig === "unknown");
+  const hpOnly = items.filter((d) => targetKindFromMeta(d.meta) !== "room");
+  if (showAll || rig === "unknown") return hpOnly;
+  return hpOnly.filter((d) => d.meta.rig === rig || d.meta.rig === "unknown");
 }
 
 const OWN_RIGS: readonly MeasurementRig[] = ["5128", "gras", "711", "hms", "unknown"];
@@ -214,6 +218,7 @@ export function HeadphoneFitPanel({
   const [pairError, setPairError] = useState<"too_many" | "no_pair" | null>(null);
   const [ownTarget, setOwnTarget] = useState<OwnCurveFile | null>(null);
   const [ownTargetError, setOwnTargetError] = useState<OwnFileError | null>(null);
+  const [loadedLrSingle, setLoadedLrSingle] = useState(false);
 
   const rigInfo = useMemo(
     () => (item ? classifyIndexItem(item) : { rig: ownRig, form: ownForm }),
@@ -360,6 +365,32 @@ export function HeadphoneFitPanel({
 
   const loadMeasurementFiles = async (list: File[], slot?: OwnChannel) => {
     setFeedback(null);
+    setLoadedLrSingle(false);
+    // Egyetlen fájlnál ellenőrizzük, tartalmaz-e mindkét csatornát (L és R oszlop) a fejléc alapján.
+    if (list.length === 1) {
+      setPairError(null);
+      const f = list[0]!;
+      const res = await readMeasurementFile(f);
+      if (!res.ok) {
+        const ch = slot ?? splitChannelSuffix(f.name).channel ?? "L";
+        setFiles((prev) => ({ ...prev, [ch]: null }));
+        setFileErrors((prev) => ({ ...prev, [ch]: res.error }));
+        return;
+      }
+      if (res.right) {
+        setFiles({ L: res.file, R: res.right });
+        setFileErrors({});
+        setLoadedLrSingle(true);
+        setModelName((prev) => prev || splitChannelSuffix(f.name).stem);
+        return;
+      }
+      const ch = slot ?? splitChannelSuffix(f.name).channel ?? "L";
+      setFiles((prev) => ({ ...prev, [ch]: res.file }));
+      setFileErrors((prev) => ({ ...prev, [ch]: undefined }));
+      setModelName((prev) => prev || splitChannelSuffix(f.name).stem);
+      return;
+    }
+
     const assigned = assignChannelFiles(list, slot);
     if (!assigned.ok) {
       setPairError(assigned.reason);
@@ -369,7 +400,7 @@ export function HeadphoneFitPanel({
     for (const ch of ["L", "R"] as const) {
       const f = assigned.files[ch];
       if (!f) continue;
-      const res = await readCurveFile(f);
+      const res = await readMeasurementFile(f);
       // Hibás fájlnál a mező kiürül: a korábbi görbével nem számolunk tovább észrevétlenül.
       setFiles((prev) => ({ ...prev, [ch]: res.ok ? res.file : null }));
       setFileErrors((prev) => ({ ...prev, [ch]: res.ok ? undefined : res.error }));
@@ -379,9 +410,12 @@ export function HeadphoneFitPanel({
 
   const clearMeasurement = (ch: OwnChannel) => {
     setFeedback(null);
+    setLoadedLrSingle(false);
     setFiles((prev) => ({ ...prev, [ch]: null }));
     setFileErrors((prev) => ({ ...prev, [ch]: undefined }));
   };
+
+  const detectedFormat = files.L?.format ?? files.R?.format ?? null;
 
   const loadTargetFile = async (list: File[]) => {
     setFeedback(null);
@@ -608,11 +642,22 @@ export function HeadphoneFitPanel({
             ))}
           </div>
           <span className="text-[11px] text-ink-subtle">{t("hpc.fileFormat")}</span>
+          {loadedLrSingle && (
+            <span className="text-[11px] text-ok" data-testid="hpc-loaded-lr-single">
+              {t("hpc.loadedLrSingle")}
+            </span>
+          )}
+          {detectedFormat && (
+            <span className="text-[11px] text-ink-muted" data-testid="hpc-detected-format">
+              {t("hpc.formatDetected", { format: t(`hpc.fmt.${detectedFormat}`) })}
+            </span>
+          )}
           {pairError && <FileErrorBox testId="hpc-error-pair" text={t(pairError === "no_pair" ? "hpc.errPair" : "hpc.errTooMany")} />}
           {(["L", "R"] as const).map((ch) => {
             const e = fileErrors[ch];
             return e ? <FileErrorBox key={ch} testId={`hpc-error-file-${ch}`} text={ownFileErrorText(lang, e)} /> : null;
           })}
+          <OwnMeasurementGuide />
         </div>
       )}
 

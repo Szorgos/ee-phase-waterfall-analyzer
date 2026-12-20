@@ -19,6 +19,16 @@ export interface FrCurve {
   db: number[];
 }
 
+/** Felismert fájlformátum (csak tájékoztatásul; a mérőfejet nem találgatjuk belőle). */
+export type FrFormatId = "autoeq_csv" | "rew_text" | "csv" | "generic_text";
+
+/** Részletes elemzési eredmény: formátum-azonosító és egy vagy két csatorna (fejléc/megjegyzés nélkül). */
+export interface ParsedFrResult {
+  format: FrFormatId;
+  left: FrCurve;
+  right?: FrCurve;
+}
+
 export type FrParseErrorCode =
   | "empty" // üres vagy csak megjegyzést tartalmazó szöveg
   | "no_raw_column" // CSV fejléc van, de nincs benne `frequency` vagy `raw` oszlop
@@ -52,6 +62,231 @@ const NUM_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 function isCommentLine(line: string): boolean {
   return /^(?:\*|#|\/\/|;)/.test(line);
+}
+
+/** A komment sorokból csak egy REW-export jelzőt olvasunk ki; maga a szöveg sehol nem marad meg. */
+function isRewCommentLine(line: string): boolean {
+  return isCommentLine(line) && /measurement data measured by rew|measured by rew/i.test(line);
+}
+
+/** Elválasztó felismerése egy szövegsorban. */
+type FrDelimiter = "tab" | "semicolon" | "comma" | "whitespace";
+
+function detectDelimiter(lines: readonly string[]): FrDelimiter {
+  for (const raw of lines) {
+    const t = raw.trim();
+    if (t === "" || isCommentLine(t)) continue;
+    if (t.includes("\t")) return "tab";
+    if (t.includes(";")) return "semicolon";
+    if (t.includes(",")) return "comma";
+    return "whitespace";
+  }
+  return "whitespace";
+}
+
+function splitRow(line: string, delim: FrDelimiter): string[] {
+  if (delim === "tab") {
+    return line
+      .split("\t")
+      .map((s) => s.trim().replace(",", "."))
+      .filter((s) => s !== "");
+  }
+  if (delim === "semicolon") {
+    return line
+      .split(";")
+      .map((s) => s.trim().replace(",", "."))
+      .filter((s) => s !== "");
+  }
+  if (delim === "comma") {
+    return line
+      .split(",")
+      .map((s) => s.trim().replace(/^"|"$/g, "").trim())
+      .filter((s) => s !== "");
+  }
+  return line.split(/\s+/).filter((s) => s !== "");
+}
+
+function normalizeHeaderToken(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/^"|"$/g, "")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isPhaseHeader(tok: string): boolean {
+  return /(?:phase|fázis|fazis|deg|°)/.test(tok);
+}
+
+function isFreqHeader(tok: string): boolean {
+  const clean = tok.replace(/\([^)]*\)/g, "").replace(/[[\]]/g, "").trim();
+  return /^(?:freq(?:uency)?|frekvencia|hz|f)$/.test(clean);
+}
+
+function isLeftHeader(tok: string): boolean {
+  if (isPhaseHeader(tok)) return false;
+  const clean = tok.replace(/[()[\]]/g, " ").replace(/\s+/g, " ").trim();
+  return /\b(?:left|l|bal)\b/.test(clean) && !/\b(?:right|r|jobb)\b/.test(clean);
+}
+
+function isRightHeader(tok: string): boolean {
+  if (isPhaseHeader(tok)) return false;
+  const clean = tok.replace(/[()[\]]/g, " ").replace(/\s+/g, " ").trim();
+  return /\b(?:right|r|jobb)\b/.test(clean) && !/\b(?:left|l|bal)\b/.test(clean);
+}
+
+function isDbHeader(tok: string): boolean {
+  if (isPhaseHeader(tok)) return false;
+  const clean = tok.replace(/\([^)]*\)/g, "").replace(/[[\]]/g, "").trim();
+  return /(?:^|\s)(?:db|spl|level|magnitude|amplitude|raw|response|szint)(?:\s|$)/.test(clean) || /\(db\)|\(dbspl\)/.test(tok);
+}
+
+interface DetectedColumns {
+  freqCol: number;
+  leftCol: number;
+  rightCol: number | null;
+}
+
+function detectColumnsFromHeader(cols: readonly string[]): DetectedColumns | null {
+  if (cols.length < 2) return null;
+  const norm = cols.map(normalizeHeaderToken);
+
+  let freqCol = norm.findIndex(isFreqHeader);
+  const leftCandidates: number[] = [];
+  const rightCandidates: number[] = [];
+  const dbCandidates: number[] = [];
+
+  for (let i = 0; i < norm.length; i++) {
+    const tok = norm[i]!;
+    if (i === freqCol || isPhaseHeader(tok)) continue;
+    if (isLeftHeader(tok)) leftCandidates.push(i);
+    else if (isRightHeader(tok)) rightCandidates.push(i);
+    if (isDbHeader(tok)) dbCandidates.push(i);
+  }
+
+  // Kétcsatornás fejléc: L és R oszlop (fázisoszlop nélkül)
+  if (leftCandidates.length >= 1 && rightCandidates.length >= 1) {
+    const leftCol = leftCandidates[0]!;
+    const rightCol = rightCandidates[0]!;
+    if (freqCol < 0) {
+      // Ha nincs explicit frekvencia-fejléc, az első nem-L/R és nem-fázis oszlop
+      freqCol = norm.findIndex((t, idx) => idx !== leftCol && idx !== rightCol && !isPhaseHeader(t));
+    }
+    if (freqCol >= 0 && freqCol !== leftCol && freqCol !== rightCol) {
+      return { freqCol, leftCol, rightCol };
+    }
+  }
+
+  // Egycsatornás fejléc, ahol a frekvencia vagy a dB oszlop nem az első kettő
+  if (freqCol >= 0 && dbCandidates.length >= 1) {
+    const dbCol = dbCandidates[0]!;
+    if (dbCol !== freqCol) {
+      return { freqCol, leftCol: dbCol, rightCol: null };
+    }
+  }
+
+  return null;
+}
+
+function isStrictAutoEqHeader(firstLine: string): boolean {
+  if (!/^frequency\s*,/i.test(firstLine)) return false;
+  const cols = firstLine.split(",").map((s) => s.trim().toLowerCase());
+  return cols.includes("raw");
+}
+
+function parseTabularFr(text: string): ParsedFrResult {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  const hasRewHeader = lines.some((l) => isRewCommentLine(l.trim()));
+  const delim = detectDelimiter(lines);
+  const firstNonComment = lines.map((l) => l.trim()).find((l) => l !== "" && !isCommentLine(l));
+
+  // AutoEq CSV: ha `frequency` + `raw` fejléc van, a meglévő pontos AutoEq-elemzőt használjuk.
+  if (firstNonComment !== undefined && isStrictAutoEqHeader(firstNonComment)) {
+    return { format: "autoeq_csv", left: parseAutoEqCsv(text) };
+  }
+
+  // Ha `frequency,` fejléc van, de nincs benne `raw`, vizsgáljuk meg, van-e L/R vagy dB/SPL oszlop.
+  // Ha nincs, meghívjuk a `parseAutoEqCsv`-t, hogy továbbra is pontosan `no_raw_column` hibát adjon.
+  if (firstNonComment !== undefined && /^frequency\s*,/i.test(firstNonComment)) {
+    const det = detectColumnsFromHeader(splitRow(firstNonComment, "comma"));
+    if (!det) {
+      return { format: "autoeq_csv", left: parseAutoEqCsv(text) };
+    }
+  }
+
+  const pairsL: Array<[number, number]> = [];
+  const pairsR: Array<[number, number]> = [];
+  let colsSpec: DetectedColumns | null = null;
+  let sawHeaderLine = false;
+  let anyContent = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i]!.trim();
+    // A `*`, `#`, `//`, `;` fejléc- és megjegyzés-sorok itt kimaradnak, semmit nem tartunk meg belőlük.
+    if (t === "" || isCommentLine(t)) continue;
+    anyContent = true;
+
+    const lineDelim: FrDelimiter =
+      t.includes("\t") ? "tab" : t.includes(";") ? "semicolon" : delim === "comma" ? "comma" : delim;
+    const cols =
+      lineDelim === "tab" || lineDelim === "semicolon"
+        ? t
+            .split(/[\t;]+/)
+            .map((s) => s.trim().replace(",", "."))
+            .filter((s) => s !== "")
+        : splitRow(t, lineDelim);
+
+    if (pairsL.length === 0) {
+      const fIdx = colsSpec?.freqCol ?? 0;
+      const lIdx = colsSpec?.leftCol ?? 1;
+      const rIdx = colsSpec?.rightCol ?? null;
+      const needIdx = rIdx !== null ? Math.max(fIdx, lIdx, rIdx) : Math.max(fIdx, lIdx);
+      const looksNumeric =
+        cols.length > needIdx &&
+        NUM_RE.test(cols[fIdx]!) &&
+        NUM_RE.test(cols[lIdx]!) &&
+        (rIdx === null || NUM_RE.test(cols[rIdx]!));
+
+      if (!looksNumeric) {
+        sawHeaderLine = true;
+        const detected = detectColumnsFromHeader(cols);
+        if (detected) colsSpec = detected;
+        continue;
+      }
+    }
+
+    const fIdx = colsSpec?.freqCol ?? 0;
+    const lIdx = colsSpec?.leftCol ?? 1;
+    const rIdx = colsSpec?.rightCol ?? null;
+    const needIdx = rIdx !== null ? Math.max(fIdx, lIdx, rIdx) : Math.max(fIdx, lIdx);
+    if (cols.length <= needIdx || !NUM_RE.test(cols[fIdx]!) || !NUM_RE.test(cols[lIdx]!)) {
+      throw new FrParseError("bad_value", `Hibás adatsor a(z) ${i + 1}. sorban`, i + 1);
+    }
+    pairsL.push(parsePair(cols[fIdx], cols[lIdx], i + 1));
+    if (rIdx !== null) {
+      if (!NUM_RE.test(cols[rIdx]!)) {
+        throw new FrParseError("bad_value", `Hibás adatsor a(z) ${i + 1}. sorban`, i + 1);
+      }
+      pairsR.push(parsePair(cols[fIdx], cols[rIdx], i + 1));
+    }
+  }
+
+  if (!anyContent || pairsL.length === 0) {
+    throw new FrParseError("empty", "A fájlban nincs `Hz dB` adatsor");
+  }
+
+  const format: FrFormatId = hasRewHeader
+    ? "rew_text"
+    : sawHeaderLine && (delim === "comma" || delim === "semicolon")
+      ? "csv"
+      : "generic_text";
+
+  const left = finalizeCurve(pairsL);
+  if (pairsR.length > 0) {
+    return { format, left, right: finalizeCurve(pairsR) };
+  }
+  return { format, left };
 }
 
 /** Pontok rendezése és az azonos frekvenciák összevonása (átlag). */
@@ -137,47 +372,24 @@ export function parseAutoEqCsv(text: string): FrCurve {
  * (fejléc) kimaradnak. Az első adatsor után a nem numerikus sor hiba.
  */
 export function parseTwoColumnFr(text: string): FrCurve {
-  const lines = text.replace(/^﻿/, "").split(/\r?\n/);
-  const pairs: Array<[number, number]> = [];
-  let anyContent = false;
-  for (let i = 0; i < lines.length; i++) {
-    const t = lines[i]!.trim();
-    if (t === "" || isCommentLine(t)) continue;
-    anyContent = true;
-    let cols: string[];
-    if (/[\t;]/.test(t)) {
-      cols = t
-        .split(/[\t;]+/)
-        .map((s) => s.trim().replace(",", "."))
-        .filter((s) => s !== "");
-    } else {
-      cols = t.split(/[\s,]+/).filter((s) => s !== "");
-    }
-    const looksNumeric = cols.length >= 2 && NUM_RE.test(cols[0]!) && NUM_RE.test(cols[1]!);
-    if (!looksNumeric) {
-      if (pairs.length === 0) continue; // fejléc az adatok előtt
-      throw new FrParseError("bad_value", `Hibás adatsor a(z) ${i + 1}. sorban`, i + 1);
-    }
-    pairs.push(parsePair(cols[0], cols[1], i + 1));
-  }
-  if (!anyContent || pairs.length === 0) {
-    throw new FrParseError("empty", "A fájlban nincs `Hz dB` adatsor");
-  }
-  return finalizeCurve(pairs);
+  return parseTabularFr(text).left;
 }
 
 /**
- * Automatikus választás: ha az első nem üres sor `frequency` szóval kezdődő CSV-fejléc, AutoEq CSV, különben
- * általános 2 oszlopos szöveg.
+ * Részletes elemzés: felismeri a formátumot (csak tájékoztatásul), és ha a fejlécben L és R (vagy Left/Right)
+ * oszlop található, egyetlen fájlból mindkét csatornát visszaadja. A megjegyzés- és fejlécsorok tartalma sehol
+ * nem kerül a kimenetbe.
+ */
+export function parseFrequencyResponseDetailed(text: string): ParsedFrResult {
+  return parseTabularFr(text);
+}
+
+/**
+ * Automatikus választás: ha az első nem üres sor `frequency` szóval kezdődő CSV-fejléc, AutoEq CSV (vagy L/R CSV),
+ * különben általános szöveges / táblázatos fájl.
  */
 export function parseFrequencyResponse(text: string): FrCurve {
-  const first = text
-    .replace(/^﻿/, "")
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .find((l) => l !== "" && !isCommentLine(l));
-  if (first !== undefined && /^frequency\s*,/i.test(first)) return parseAutoEqCsv(text);
-  return parseTwoColumnFr(text);
+  return parseFrequencyResponseDetailed(text).left;
 }
 
 // ---------------------------------------------------------------- log-rács, interpoláció, simítás

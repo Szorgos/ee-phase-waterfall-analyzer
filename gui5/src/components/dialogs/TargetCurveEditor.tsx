@@ -43,6 +43,8 @@ import {
   createTargetDoc,
   evaluateTarget,
   exportTarget,
+  HEADPHONE_TARGET_KINDS,
+  headphoneKindFromMeta,
   loadTargetLibrary,
   movePoint,
   nameTaken,
@@ -54,6 +56,7 @@ import {
   TARGET_LIBRARY_MAX_CHARS,
   TARGET_RIGS,
   targetGrid,
+  targetKindFromMeta,
   targetToCurve,
   uniqueTargetName,
   type ImportAlign,
@@ -62,6 +65,7 @@ import {
   type TargetCurveDoc,
   type TargetExportKind,
   type TargetFileError,
+  type TargetKind,
   type TargetMeta,
 } from "@/dsp/targetLibrary";
 import { translate, type LangCode } from "@/i18n";
@@ -129,7 +133,13 @@ export function TargetCurveEditor({
     const lib = loadTargetLibrary().items;
     if (start.kind === "seed") {
       const doc = createTargetDoc(
-        { name: uniqueTargetName(start.name, lib), source: start.source, rig: start.rig, form: start.form },
+        {
+          name: uniqueTargetName(start.name, lib),
+          source: start.source,
+          rig: start.rig,
+          form: start.form,
+          kind: headphoneKindFromMeta({ form: start.form }),
+        },
         start.base
       );
       return { doc, savedId: null as string | null, mustSave: true };
@@ -213,6 +223,8 @@ export function TargetCurveEditor({
     return false;
   };
 
+  const isRoomTarget = targetKindFromMeta(draft.meta) === "room";
+
   const handleSave = () => {
     const name = draft.meta.name.trim();
     if (!name) {
@@ -223,7 +235,9 @@ export function TargetCurveEditor({
       setFeedback({ ok: false, text: t("tgt.nameTaken", { name }) });
       return;
     }
-    const doc: TargetCurveDoc = { ...draft, meta: { ...draft.meta, name, modifiedAt: new Date().toISOString() } };
+    // A már szobagörbeként importált dokumentum fajtája megmarad (`room`); nem írjuk át fejhallgatóra.
+    const kind: TargetKind = isRoomTarget ? "room" : headphoneKindFromMeta(draft.meta);
+    const doc: TargetCurveDoc = { ...draft, meta: { ...draft.meta, name, kind, modifiedAt: new Date().toISOString() } };
     const res = useTargetLibrary.getState().upsert(doc);
     if (!commitFeedback(res, t("tgt.saved", { name }))) return;
     baselineRef.current = { doc, mustSave: false };
@@ -569,7 +583,7 @@ export function TargetCurveEditor({
         <input
           ref={importRef}
           type="file"
-          accept=".csv,.txt,.json"
+          accept=".csv,.txt,.json,.xlsx"
           className="hidden"
           data-testid="tgt-import-input"
           onChange={(e) => {
@@ -781,7 +795,7 @@ export function TargetCurveEditor({
           <input
             ref={baseFileRef}
             type="file"
-            accept=".csv,.txt,.json"
+            accept=".csv,.txt,.json,.xlsx"
             className="hidden"
             data-testid="tgt-base-input"
             onChange={(e) => {
@@ -846,6 +860,40 @@ export function TargetCurveEditor({
           </button>
           <p className="m-0 text-[11px] leading-snug text-ink-subtle">{t("tgt.bakeHint")}</p>
         </div>
+      </div>
+
+      {/* Fajta: fejhallgatós úton csak headphone vagy iem választható (room soha nem ajánlható fel).
+          Meglévő/importált szobacélnál írásvédett felirat jelenik meg, és a fajta room marad. */}
+      <div className="flex flex-wrap items-center gap-2 text-[12px]">
+        {isRoomTarget ? (
+          <div className="flex flex-wrap items-center gap-2" data-testid="tgt-room-readonly">
+            <span className="text-ink-muted">{t("tgt.kindLabel")}:</span>
+            <span className="text-[11px] text-ink" data-testid="tgt-room-warning">
+              {t("tgt.roomWarning")}
+            </span>
+          </div>
+        ) : (
+          <label className="flex items-center gap-2">
+            <span className="text-ink-muted">{t("tgt.kindLabel")}</span>
+            <select
+              className="aq-select"
+              value={headphoneKindFromMeta(draft.meta)}
+              onChange={(e) => {
+                const v = e.target.value as TargetKind;
+                if (HEADPHONE_TARGET_KINDS.includes(v as Exclude<TargetKind, "room">)) {
+                  setMeta({ kind: v }, "m-kind");
+                }
+              }}
+              data-testid="tgt-kind"
+            >
+              {HEADPHONE_TARGET_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {t(k === "iem" ? "tgt.kindIem" : "tgt.kindHeadphone")}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
 
       {/* Adatlap */}
