@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { CheckCircle2, Download, HelpCircle, RotateCcw, Save } from "lucide-react";
+import { CheckCircle2, ClipboardCheck, Download, HelpCircle, RotateCcw, Save } from "lucide-react";
 import { PromptDialog } from "@/components/PromptDialog";
 import { saveCurrentRoomAsProfile } from "@/dsp/importApply";
 import { triggerTextDownload } from "@/dsp/presets";
 import { computeRoomAbMidbandDeltaDb, computeRoomPreampDb } from "@/dsp/roomMath";
+import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
-import { useToolsStore, type RoomSmoothing, type RoomTargetModel } from "@/store/toolsStore";
+import { hasRoomVerifyCap, useToolsStore, type RoomSmoothing, type RoomTargetModel } from "@/store/toolsStore";
 import type { T } from "@/views/measure/useMeasureModel";
 
 const signed = (v: number) => (v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1));
@@ -25,6 +26,11 @@ export function CorrectionPanel({ t }: { t: T }) {
   const toggleRoomAbCompare = useToolsStore((s) => s.toggleRoomAbCompare);
   const undoRoomCorrection = useToolsStore((s) => s.undoRoomCorrection);
   const showToast = useSystemStore((s) => s.showToast);
+  const openModal = useSystemStore((s) => s.openModal);
+  const setRoomVerifyMode = useToolsStore((s) => s.setRoomVerifyMode);
+  // U3b: ellenőrző mérés csak „room_verify” képességű motorral (a régebbi a nyers pontokat cserélné le)
+  const verifyCap = useDspStore((s) => hasRoomVerifyCap(s.caps));
+  const eqOn = useDspStore((s) => s.modules.eq);
   const [modeHelpOpen, setModeHelpOpen] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
   const [saveProfileOpen, setSaveProfileOpen] = useState(false);
@@ -198,6 +204,42 @@ export function CorrectionPanel({ t }: { t: T }) {
               </span>
             )}
           </div>
+        )}
+      </div>
+
+      {/* U3b: ellenőrző mérés a mostani korrekcióval (a párbeszédablak 3. lépése, ellenőrző módban) */}
+      <div className="flex flex-col gap-1.5 border-t border-border pt-2" data-testid="room-verify-entry">
+        {verifyCap ? (
+          <>
+            {!eqOn ? (
+              <p className="m-0 text-[11px] text-ink-muted" data-testid="room-verify-eq-off">
+                {t("verify.eqOff")}
+              </p>
+            ) : (
+              !room.applied && (
+                <p className="m-0 text-[11px] text-ink-muted" data-testid="room-verify-not-applied">
+                  {t("verify.notApplied")}
+                </p>
+              )
+            )}
+            <button
+              type="button"
+              className="aq-btn h-[30px] text-[12px]"
+              disabled={room.sweepRunning}
+              onClick={() => {
+                setRoomVerifyMode(true);
+                openModal("roomCorrection");
+              }}
+              data-testid="btn-room-verify-open"
+            >
+              <ClipboardCheck size={13} aria-hidden="true" />
+              <span>{t("verify.openBtn")}</span>
+            </button>
+          </>
+        ) : (
+          <p className="m-0 text-[11px] text-ink-muted" data-testid="room-verify-unsupported">
+            {t("verify.errUnsupported")}
+          </p>
         )}
       </div>
 

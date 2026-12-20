@@ -78,6 +78,7 @@ export function MeasureToolbar() {
   const openModal = useSystemStore((s) => s.openModal);
   const setRoomStep = useToolsStore((s) => s.setRoomStep);
   const prepareNextPoint = useToolsStore((s) => s.prepareNextPoint);
+  const setRoomVerifyMode = useToolsStore((s) => s.setRoomVerifyMode);
   const sweepRunning = useToolsStore((s) => s.room.sweepRunning);
 
   const group = groupOf(model.view);
@@ -94,8 +95,12 @@ export function MeasureToolbar() {
 
   const newMeasurement = () => {
     // Ha már van pont, a dialógus a mérés lépésén nyílik, hozzáfűzésre készen (a mikrofon és a szint megvan).
+    // U3b: ez a nyers mérés belépése (a prepareNextPoint az ellenőrző módot is kikapcsolja)
     if (model.points.length > 0 && !sweepRunning) prepareNextPoint();
-    else if (!sweepRunning) setRoomStep(1);
+    else if (!sweepRunning) {
+      setRoomVerifyMode(false);
+      setRoomStep(1);
+    }
     openModal("roomCorrection");
   };
 

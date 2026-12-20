@@ -599,6 +599,7 @@ function ResponseSummary({ t }: { t: T }) {
 function EmptyStage({ model, t }: { model: MeasureModel; t: T }) {
   const openModal = useSystemStore((s) => s.openModal);
   const setRoomStep = useToolsStore((s) => s.setRoomStep);
+  const setRoomVerifyMode = useToolsStore((s) => s.setRoomVerifyMode);
   return (
     <div className="flex-1 flex items-center justify-center p-6" data-testid="meas-empty">
       <div className="flex flex-col items-center gap-2 text-center max-w-[52ch]">
@@ -609,6 +610,7 @@ function EmptyStage({ model, t }: { model: MeasureModel; t: T }) {
             type="button"
             className="aq-btn h-[30px] px-3 text-[12px]"
             onClick={() => {
+              setRoomVerifyMode(false);
               setRoomStep(1);
               openModal("roomCorrection");
             }}

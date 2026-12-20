@@ -183,6 +183,11 @@ export interface RoomCorrectionState {
   preApplySnapshot: RoomPreApplySnapshot | null;
 
   // U3: ellenőrző mérés és finomító kör
+  /**
+   * U3b: a párbeszédablak 3. lépése ellenőrző módban van (a mérőgomb `verify: true`-t küld, a csatorna a nyers
+   * mérésé). Az „Új mérés…” (nyers) belépés kikapcsolja.
+   */
+  verifyMode: boolean;
   /** A futó (vagy utolsó elindított) mérés ellenőrző mérés. */
   verifyRunning: boolean;
   /**
@@ -411,6 +416,7 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   abOriginal: false,
   preApplySnapshot: null,
 
+  verifyMode: false,
   verifyRunning: false,
   verifyChannel: null,
   verifyDone: null,
@@ -615,6 +621,13 @@ export interface ToolsState {
   prepareNextPoint: () => void;
   /** F3: a következő mérés a meglévő pontokhoz adódik (`true`) vagy új sorozatot kezd (`false`). */
   setRoomAppend: (append: boolean) => void;
+  /**
+   * U3b: ellenőrző mód be / ki. Bekapcsoláskor a 3. lépés az első ellenőrző pontra áll (`append: false`: új kör), és
+   * a csatorna a nyers mérésé (különben a motor `channel_mismatch`-et adna).
+   */
+  setRoomVerifyMode: (on: boolean) => void;
+  /** U3b: a következő ellenőrző hely (a pont a mostani körhöz adódik, `append: true`). */
+  prepareNextVerifyPoint: () => void;
   deleteMeasurementPoint: (pointId: number) => void;
   clearMeasurementPoints: () => void;
   setRoomEqMode: (mode: RoomEqMode) => void;
@@ -906,7 +919,9 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
                   : null,
             // Új ellenőrzés: a javaslat új; az előző alkalmazás jelzése már nem erre vonatkozik
             refineAppliedRound: isVerify ? null : prev.room.refineAppliedRound,
-            appendNextPoint: false,
+            // U3b: ellenőrző módban a pont törlése utáni újraszámolás nem állítja vissza a hozzáfűzést (a következő
+            // ellenőrző pont a mostani körhöz adódik; `false`-nál a motor a kör pontjait cserélné)
+            appendNextPoint: m.recomputed && !isVerify && prev.room.verifyMode ? prev.room.appendNextPoint : false,
             measureError: null,
             pointsSyncing: false,
             loadedFromFile: false,
@@ -1344,12 +1359,54 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
   prepareNextPoint: () => {
     set((prev) => ({
-      room: { ...prev.room, appendNextPoint: true, step: 3, measureError: null, measureDone: null, sweepProgress: 0 },
+      room: {
+        ...prev.room,
+        appendNextPoint: true,
+        step: 3,
+        measureError: null,
+        measureDone: null,
+        sweepProgress: 0,
+        verifyMode: false,
+      },
     }));
   },
 
   setRoomAppend: (append) => {
     set((prev) => ({ room: { ...prev.room, appendNextPoint: append } }));
+  },
+
+  setRoomVerifyMode: (on) => {
+    set((prev) => {
+      if (!on) return { room: { ...prev.room, verifyMode: false } };
+      const rawCh = prev.room.result?.channel;
+      return {
+        room: {
+          ...prev.room,
+          verifyMode: true,
+          step: 3,
+          appendNextPoint: false,
+          channel: rawCh === "both" || rawCh === "left" || rawCh === "right" ? rawCh : prev.room.channel,
+          measureError: null,
+          measureDone: null,
+          verifyDone: null,
+          sweepProgress: 0,
+        },
+      };
+    });
+  },
+
+  prepareNextVerifyPoint: () => {
+    set((prev) => ({
+      room: {
+        ...prev.room,
+        verifyMode: true,
+        appendNextPoint: true,
+        step: 3,
+        measureError: null,
+        verifyDone: null,
+        sweepProgress: 0,
+      },
+    }));
   },
 
   deleteMeasurementPoint: (pointId) => {
