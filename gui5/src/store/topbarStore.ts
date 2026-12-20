@@ -8,8 +8,10 @@ import { create } from "zustand";
  *    elérhetők maradnak a „…” menüből és/vagy aria/title/sr-only úton), mind az 5 fül szöveges
  * 3: ikon-fülek (a felirat aria-label és title marad), márkanév „Aq” ikonra szűkül
  * 4: szélsőségesen keskeny ablak – a gépválasztó és a „+” gomb is a „…” menübe kerül
+ * 5: telefon – a 4. fokozat sem fér el egy sorban, ezért a fülsor saját, második sorba törik
+ *    (a 4. fokozat tömörítései megmaradnak; egysoros szélességet erre nem mérünk)
  */
-export type TopbarTier = 0 | 1 | 2 | 3 | 4;
+export type TopbarTier = 0 | 1 | 2 | 3 | 4 | 5;
 
 export type TopbarTierWidths = readonly [number, number, number, number, number];
 
@@ -48,11 +50,12 @@ export function pickTopbarTier(
 ): TopbarTier {
   if (!Number.isFinite(availableWidth) || availableWidth <= 0) return currentTier;
   const req = normalizeTierWidths(rawWidths);
-  for (let t = 0 as TopbarTier; t <= 4; t = (t + 1) as TopbarTier) {
+  for (let t = 0 as 0 | 1 | 2 | 3 | 4; t <= 4; t = (t + 1) as 0 | 1 | 2 | 3 | 4) {
     const need = t < currentTier ? req[t] + marginPx + hysteresisPx : req[t] + marginPx;
     if (availableWidth >= need) return t;
   }
-  return 4;
+  // Egy sorban a legtömörebb (4.) fokozat sem fér el: kétsoros sáv, hogy semmi ne lógjon ki
+  return 5;
 }
 
 interface TopbarState {

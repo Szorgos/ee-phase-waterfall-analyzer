@@ -109,6 +109,25 @@ describe("Felső sáv fokozatválasztás (V3 1d): max-content + hiszterézis", (
     expect(pickTopbarTier(1100 + TOPBAR_FIT_MARGIN_PX + TOPBAR_HYSTERESIS_PX, reqs, tier)).toBe(1);
   });
 
+  it("telefonon (360–414 px) kétsoros 5. fokozat, 768 px-en és fölötte egysoros; az 5. fokozatból hiszterézissel lép vissza", () => {
+    for (const lang of testLangs) {
+      const phone = estimateLangTierWidths(lang, true);
+      for (const w of [360, 375, 390, 414]) {
+        expect(pickTopbarTier(w, phone, 0), `${lang} @ ${w}px`).toBe(5);
+      }
+      for (const w of [768, 1024]) {
+        expect(pickTopbarTier(w, phone, 0), `${lang} @ ${w}px`).toBeLessThanOrEqual(4);
+      }
+    }
+    const reqs: TopbarTierWidths = [1200, 1100, 920, 620, 440];
+    expect(pickTopbarTier(443, reqs, 4)).toBe(5);
+    // 444..451 között az 5. marad (hiszterézis), 452-nél visszalép a 4.-be
+    for (let w = 444; w < 440 + TOPBAR_FIT_MARGIN_PX + TOPBAR_HYSTERESIS_PX; w++) {
+      expect(pickTopbarTier(w, reqs, 5)).toBe(5);
+    }
+    expect(pickTopbarTier(440 + TOPBAR_FIT_MARGIN_PX + TOPBAR_HYSTERESIS_PX, reqs, 5)).toBe(4);
+  });
+
   it("900 és 1440 px között (és 660 px-en is) a leghosszabb nyelveken sem lóg ki egyetlen fül sem", () => {
     const widthsToCheck = [1440, 1280, 1180, 1024, 900, 660];
     for (const lang of testLangs) {
@@ -239,6 +258,65 @@ describe("Felső sáv DOM, paritás és akadálymentesség (V3 1d)", () => {
     await act(async () => moreBtn.click());
     expect(document.querySelector('[data-testid="menu-language-trigger"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="menu-target-trigger"]')).not.toBeNull();
+  });
+
+  it("telefonméretben (375 px) a valódi Shell mérése az 5. (kétsoros) fokozatot választja, és minden gomb a DOM-ban marad", async () => {
+    // A jsdom nem számol elrendezést, ezért a szélességeket a 2026-12-21-i böngészős mérésből adjuk meg
+    // (375 px-es nézet, 4. fokozat: márka 24, fülsor 211, jobb oldal 276 px); a fokozatválasztás a valódi kódé.
+    const widths: Record<string, number> = { "e2-topbar": 375, "e2-brand": 24, "e2-nav": 211, "e2-topright": 276 };
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const key = Object.keys(widths).find((k) => this.classList.contains(k));
+      const w = key ? widths[key]! : 0;
+      return { x: 0, y: 0, top: 0, left: 0, bottom: 48, right: w, width: w, height: 48, toJSON: () => ({}) } as DOMRect;
+    });
+    try {
+      await act(async () => {
+        root.render(
+          <InspektorShell
+            navItems={buildNav("hu")}
+            activeView="sound"
+            onSelectView={() => {}}
+            slots={{ stage: <div />, inspector: <div /> }}
+            topRight={<TopRightControls />}
+            playerBar={null}
+            inspectorOpen={false}
+            onToggleInspector={() => {}}
+            onCloseInspector={() => {}}
+            inspectorToggleLabel="Inspektor"
+            mainNavAriaLabel="Fő navigáció"
+            closeLabel="Bezárás"
+          />
+        );
+      });
+
+      const header = host.querySelector<HTMLElement>(".e2-topbar")!;
+      expect(header.getAttribute("data-topbar-tier")).toBe("5");
+      expect(useTopbarStore.getState().tier).toBe(5);
+
+      // Témagomb, Támogatás, „…” és mind az 5 fül megvan; a gépválasztó a „…” menüből érhető el
+      for (const id of ["btn-theme-toggle", "btn-open-support", "btn-top-more", "engine-status"]) {
+        expect(header.querySelector(`[data-testid="${id}"]`), id).not.toBeNull();
+      }
+      expect(header.querySelectorAll(".e2-tab")).toHaveLength(5);
+      const moreBtn = header.querySelector<HTMLButtonElement>('[data-testid="btn-top-more"]')!;
+      await act(async () => moreBtn.click());
+      expect(document.querySelector('[data-testid="menu-target-trigger"]')).not.toBeNull();
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("CSS-szerződés (telefon): az 5. fokozat kétsoros, a vezérlők saját sorba törnek, és örökli a 4. fokozat minden tömörítését", () => {
+    const shellCss = fs.readFileSync(path.resolve(process.cwd(), "src/shell/inspektor/shell.css"), "utf8");
+    expect(shellCss).toMatch(/\.e2-topbar\[data-topbar-tier="5"\]\s*\{[^}]*flex-wrap:\s*wrap[^}]*height:\s*auto/s);
+    expect(shellCss).toMatch(/\.e2-topbar\[data-topbar-tier="5"\]\s+\.e2-topright\s*\{[^}]*flex:\s*1 0 100%/s);
+    // Minden 4. fokozatú szabálynak van 5. fokozatú párja (különben a telefonon visszajönne a gépválasztó stb.)
+    const t4 = (shellCss.match(/\[data-topbar-tier="4"\][^,{]*/g) ?? []).map((s) => s.trim());
+    const t5 = new Set((shellCss.match(/\[data-topbar-tier="5"\][^,{]*/g) ?? []).map((s) => s.trim()));
+    expect(t4.length).toBeGreaterThan(10);
+    for (const sel of t4) {
+      expect(t5.has(sel.replace('"4"', '"5"')), sel).toBe(true);
+    }
   });
 
   it("CSS-szerződés: könnyített grafikán (low/lite) és prefers-reduced-motion mellett a pirula nem animál, a mintavétel sr-only marad, és nincs béta jelvény", () => {
