@@ -33,6 +33,7 @@
 
 #include "aq_i18n.hpp"
 #include "audio_options.hpp"
+#include "external_url_allow.hpp"
 #include "live_quality.hpp"
 #include "load_advisor.hpp"
 #include "load_advisor_engine.hpp"
@@ -88,11 +89,13 @@ std::string jsonEscape(const std::string& in) {
     return out;
 }
 
-/** Csak ezek nyílnak meg a rendszer böngészőjében (a felület támogatás és projekt linkjei). */
+/** Csak ezek nyílnak meg a rendszer böngészőjében (közös lista és karaktertilalom: external_url_allow.hpp). */
 bool allowedExternalUrl(NSString* url) {
-    for (NSString* ok in @[ @"https://revolut.me/", @"https://github.com/Szorgos/" ])
-        if ([url hasPrefix:ok]) return true;
-    return false;
+    if (!url) return false;
+    NSData* data = [url dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data || data.length == 0) return false;
+    return aqulify::isAllowedExternalUrl(
+        std::string_view(static_cast<const char*>(data.bytes), data.length));
 }
 
 /** A felület (JavaScript) hibái a naplóba; csak az első 20, hogy egy képkockánként ismétlődő hiba ne töltse tele. */

@@ -28,6 +28,7 @@
 #include "sha256.hpp"
 #include "update_logic.hpp"
 #include "media_url.hpp"
+#include "external_url_allow.hpp"
 #include "multi_output_config.hpp"
 #include "audio_options.hpp"
 #include "device_follow.hpp"
@@ -4667,6 +4668,69 @@ static void testTerminateOwnProcesses() {
 }
 #endif
 
+static void testExternalUrlAllow() {
+    std::printf("[Külső URL engedélylista] Közös előtaglista és karaktertilalom\n");
+    CHECK(aqulify::kAllowedExternalUrlPrefixes.size() == 8, "pontosan 8 előtag van a listában");
+    for (std::string_view prefix : aqulify::kAllowedExternalUrlPrefixes) {
+        CHECK(prefix.rfind("https://", 0) == 0 && !prefix.empty() && prefix.back() == '/',
+              "előtag https://...-tal kezdődik és /-re végződik: %.*s",
+              static_cast<int>(prefix.size()), prefix.data());
+        CHECK(aqulify::isAllowedExternalUrl(prefix), "maga az előtag engedélyezett: %.*s",
+              static_cast<int>(prefix.size()), prefix.data());
+    }
+
+    // gui5 valódi külső címei
+    for (std::string_view ok : {
+             std::string_view("https://revolut.me/gergoqhg6"),
+             std::string_view("https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest"),
+             std::string_view("https://graph.hangout.audio/"),
+             std::string_view("https://www.rtings.com/headphones"),
+             std::string_view("https://reference-audio-analyzer.pro/en/"),
+             std::string_view("https://squig.link/"),
+             std::string_view("https://github.com/opra-project/OPRA"),
+             std::string_view("https://creativecommons.org/licenses/by-sa/4.0/"),
+             std::string_view("https://www.rtings.com/teszt-\xc3\xa1\xc3\xa9"),
+         }) {
+        CHECK(aqulify::isAllowedExternalUrl(ok), "valódi cím elfogadva: %.*s",
+              static_cast<int>(ok.size()), ok.data());
+    }
+
+    // Hamis séma, aldomain-trükk, előtag-trükk, üres szöveg
+    CHECK(!aqulify::isAllowedExternalUrl(""), "üres szöveg elutasítva");
+    CHECK(!aqulify::isAllowedExternalUrl("http://squig.link/"), "http séma elutasítva");
+    CHECK(!aqulify::isAllowedExternalUrl("https://squig.link.evil.com/"), "squig.link.evil.com elutasítva");
+    CHECK(!aqulify::isAllowedExternalUrl("https://evil.com/?u=https://squig.link/"), "beágyazott előtag elutasítva");
+    CHECK(!aqulify::isAllowedExternalUrl("https://revolut.me.evil.com/"), "revolut.me.evil.com elutasítva");
+    CHECK(!aqulify::isAllowedExternalUrl("https://www.rtings.com.evil.com/"), "rtings.com.evil.com elutasítva");
+    CHECK(!aqulify::isAllowedExternalUrl("https://squig.link"), "záró perjel nélküli gyökér elutasítva");
+
+    // Tiltott shell-/idéző-/szóköz karakterek
+    for (std::string_view bad : {
+             std::string_view("https://www.rtings.com/a;b"),
+             std::string_view("https://squig.link/a b"),
+             std::string_view("https://squig.link/a'b"),
+             std::string_view("https://squig.link/a\\b"),
+             std::string_view("https://squig.link/a\"b"),
+             std::string_view("https://squig.link/a<b"),
+             std::string_view("https://squig.link/a>b"),
+             std::string_view("https://squig.link/a`b"),
+             std::string_view("https://squig.link/a$b"),
+             std::string_view("https://squig.link/a&b"),
+             std::string_view("https://squig.link/a|b"),
+         }) {
+        CHECK(!aqulify::isAllowedExternalUrl(bad), "tiltott karakter elutasítva: %.*s",
+              static_cast<int>(bad.size()), bad.data());
+    }
+
+    // Vezérlőkarakterek (0x20 alatt és 0x7F), beleértve a beágyazott NUL-t
+    CHECK(!aqulify::isAllowedExternalUrl("https://squig.link/a\nb"), "sortörés (\\n) elutasítva");
+    CHECK(!aqulify::isAllowedExternalUrl("https://squig.link/a\rb"), "kocsivissza (\\r) elutasítva");
+    CHECK(!aqulify::isAllowedExternalUrl("https://squig.link/a\tb"), "tabulátor (\\t) elutasítva");
+    CHECK(!aqulify::isAllowedExternalUrl(std::string_view("https://squig.link/a\0b", 22)), "NUL bájt elutasítva");
+    CHECK(!aqulify::isAllowedExternalUrl("https://squig.link/a\x1f" "b"), "0x1F vezérlőkarakter elutasítva");
+    CHECK(!aqulify::isAllowedExternalUrl("https://squig.link/a\x7f" "b"), "0x7F (DEL) elutasítva");
+}
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify magteszt (Windows/Linux közös kód)\n");
@@ -4687,6 +4751,7 @@ int main() {
     testRepairReplacesDevice();
     testUpdate();
     testOpenUrl();
+    testExternalUrlAllow();
     testBluetoothLine();
     testPairCli();
     testBridgeLoudnessStereo();

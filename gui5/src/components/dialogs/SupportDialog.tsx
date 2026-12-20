@@ -6,7 +6,7 @@ import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { openExternalUrl } from "@/ws/nativeBridge";
 
-const SUPPORT_URL = "https://revolut.me/gergoqhg6";
+export const SUPPORT_URL = "https://revolut.me/gergoqhg6";
 
 /**
  * Önkéntes támogatás dialógus (F-004).
