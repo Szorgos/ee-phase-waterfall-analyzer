@@ -1249,6 +1249,7 @@ int main(int argc, char* argv[]) {
     };
     // Szobamérés: mikrofonfelvétel PipeWire-rel (room/mic_capture_pipewire.hpp)
     cb.makeMicCapture = [] { return aqulify::room::createMicCapture(); };
+    cb.micCalDir = [] { return linux_store::configDir(true) + "/mic-cal"; };   // K2: kalibrációtár
     // Média-hivatkozás (URL) megnyitása: csak grafikus munkamenetben (DISPLAY / WAYLAND_DISPLAY)
     const char* disp = std::getenv("DISPLAY");
     const char* wayland = std::getenv("WAYLAND_DISPLAY");

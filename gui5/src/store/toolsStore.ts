@@ -7,7 +7,9 @@ import {
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { hasMicCalStore, useMicStore } from "@/store/micStore";
 import { useSystemStore } from "@/store/systemStore";
+import { findInput, isSelectable, micKeyForInput, recommendedRemote } from "@/utils/remoteMic";
 import type { SharedMicCalResult } from "@/utils/sharedScripts";
 import { analysisKey, isPhaseKind, type AnalysisOptions, type RoomAnalysisEntry } from "@/dsp/roomAnalysis";
 import { deviceProfileKeys } from "@/utils/sinkUtils";
@@ -87,7 +89,18 @@ export interface RoomCorrectionState {
   devicesAvailable: boolean;
   inputs: AudioInputDeviceInfo[];
   selectedMicId: string;
+  /**
+   * K2: a felhasználó maga választott mikrofont (ekkor a felület nem vált át magától az ajánlott telefonos
+   * mikrofonra); `micAutoSelected`: a jelenlegi választás az ajánlás alapján, magától történt (a mikrofon
+   * eltűnésekor ezért vissza is áll az alapértelmezettre).
+   */
+  micUserChose: boolean;
+  micAutoSelected: boolean;
   channel: RoomChannel;
+  /**
+   * A böngészőben tárolt (régi) kalibráció. Ha a motornak van kalibrációtára (caps „mic_cal_store”), ez csak az
+   * át nem költöztetett tartalék; a tárbeli kötés elsőbbséget élvez (`micStore`).
+   */
   cal: StoredMicCalibration | null;
   calError: string | null;
 
@@ -106,6 +119,10 @@ export interface RoomCorrectionState {
   pointCount: number;
   points: MeasurementPointSummary[];
   measureError: string | null;
+  /** K2: a motor hibaszövege (csak a `MIC_platform` kijelzéséhez: a telefon saját oka); a hibakóddal együtt állítódik */
+  measureErrorMessage: string | null;
+  /** K2: a legutóbbi szintpróba / mérés telefonos mikrofonról jött */
+  remoteLevel: boolean;
 
   /** F3: a 3. lépés végén a felvett pont (a „Kész” sorhoz); új mérésnél, lépésváltáskor törlődik */
   measureDone: { pointId: number; no: number; snr: number } | null;
@@ -229,6 +246,29 @@ function writeMicCalStorage(micId: string, cal: StoredMicCalibration | null): vo
   }
 }
 
+/**
+ * A mérés kalibrációs mezői (`start_measurement`).
+ * - Van kalibrációtár (caps „mic_cal_store”): a mikrofon saját kötése `cal_id`-ként. Ha a felület nem lát kötést,
+ *   nem küld semmit (a motor a saját kötését használja; a `cal_id: null` kifejezett „nincs kalibráció” lenne).
+ *   Ha a mikrofonhoz még át nem költöztetett, böngészőben tárolt kalibráció tartozik, az a régi úton (`cal_points`)
+ *   megy, hogy a mérés ne fusson csendben kalibráció nélkül.
+ * - Régi motor: a böngészőben tárolt kalibráció pontjai, mint eddig.
+ */
+export function calFieldsForMeasurement(r: RoomCorrectionState): {
+  cal_id?: string;
+  cal_points?: Array<{ freq: number; db: number }>;
+} {
+  const legacyPoints = () => {
+    const pts = r.cal?.parsed.points;
+    return pts && pts.length >= 3 ? { cal_points: pts.map((p) => ({ freq: p.freq, db: p.db })) } : {};
+  };
+  if (!hasMicCalStore(useDspStore.getState().caps)) return legacyPoints();
+  const bound = useMicStore.getState().bindings[micKeyForInput(r.selectedMicId || "default")];
+  if (bound) return { cal_id: bound };
+  // Csak akkor tartalék, ha a böngészőben tényleg még ott van (az átköltöztetés törli)
+  return readMicCalStorage(r.selectedMicId || "default") ? legacyPoints() : {};
+}
+
 // Globális runtime referenciák a Burn-in AudioContexthez és IR feltöltési ígéretekhez
 let burnCtx: AudioContext | null = null;
 let burnNode: AudioWorkletNode | null = null;
@@ -276,6 +316,8 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   devicesAvailable: true,
   inputs: [],
   selectedMicId: "default",
+  micUserChose: false,
+  micAutoSelected: false,
   channel: "both",
   cal: readMicCalStorage("default"),
   calError: null,
@@ -293,6 +335,8 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   pointCount: 0,
   points: [],
   measureError: null,
+  measureErrorMessage: null,
+  remoteLevel: false,
   measureDone: null,
 
   result: null,
@@ -453,7 +497,8 @@ export interface ToolsState {
   setRoomLevelDb: (db: number) => void;
   startLevelCheck: () => void;
   stopLevelCheck: () => void;
-  startMeasurement: () => void;
+  /** `verify: true`: U1 ellenőrző mérés a korrekcióval (a telefonos mikrofonnal is megy, új mező nem kell) */
+  startMeasurement: (opts?: { verify?: boolean }) => void;
   stopMeasurement: () => void;
   prepareNextPoint: () => void;
   /** F3: a következő mérés a meglévő pontokhoz adódik (`true`) vagy új sorozatot kezd (`false`). */
@@ -610,13 +655,35 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     if (msg.type === "audio_devices") {
       const m = msg as AudioDevicesMessage;
       const inputs = Array.isArray(m.inputs) ? m.inputs : [];
-      set((prev) => ({
-        room: {
-          ...prev.room,
-          devicesAvailable: m.available !== false,
-          inputs,
-        },
-      }));
+      set((prev) => {
+        const r = prev.room;
+        let selectedMicId = r.selectedMicId;
+        let micAutoSelected = r.micAutoSelected;
+        const busy = r.levelCheckRunning || r.sweepRunning;
+        if (!busy) {
+          const rec = recommendedRemote(inputs);
+          if (!r.micUserChose && selectedMicId === "default" && rec) {
+            // K2: az ajánlott telefonos mikrofon előre kiválasztva – csak amíg a felhasználó maga nem választott
+            selectedMicId = rec.id;
+            micAutoSelected = true;
+          } else if (micAutoSelected && !findInput(inputs, selectedMicId)) {
+            // A magától kiválasztott telefonos mikrofon eltűnt (a telefon lecsatlakozott): vissza az alapértelmezettre
+            selectedMicId = "default";
+            micAutoSelected = false;
+          }
+        }
+        const changed = selectedMicId !== r.selectedMicId;
+        return {
+          room: {
+            ...r,
+            devicesAvailable: m.available !== false,
+            inputs,
+            selectedMicId,
+            micAutoSelected,
+            ...(changed ? { cal: readMicCalStorage(selectedMicId), calError: null } : {}),
+          },
+        };
+      });
       return;
     }
 
@@ -640,6 +707,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           micPeakDb: typeof m.peak_db === "number" ? m.peak_db : prev.room.micPeakDb,
           micHoldDb: typeof m.hold_db === "number" ? m.hold_db : m.peak_db,
           micAgcWarning: prev.room.micAgcWarning || Boolean(m.agc_warning),
+          remoteLevel: m.remote_mic === true,
         },
       }));
       return;
@@ -686,7 +754,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       // Friss (nem újraszámolt) mérésnél az IR-ek újak, így az egyszeri IR_NOT_FOUND őr alaphelyzetbe áll.
       if (!m.recomputed) irResyncedPoints.clear();
       set((prev) => {
-        const calFile = prev.room.cal?.fileName ?? m.cal_file ?? null;
+        // K2: a tárbeli kalibráció fájlneve (a motor adja) elsőbbséget élvez a böngészőben tárolt tartalékkal szemben
+        const calFile = m.cal_file ?? prev.room.cal?.fileName ?? null;
         const enriched: MeasurementResultMessage = { ...m, cal_file: calFile };
         const hasSplit =
           m.channel === "both" &&
@@ -918,6 +987,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           levelCheckRunning: false,
           sweepRunning: false,
           measureError: code,
+          measureErrorMessage: typeof m.message === "string" && m.message ? m.message : null,
         },
       }));
       // J2: mikrofonhiba után a lista újra lekérve (kihúzott, újracsatlakozott vagy új alapértelmezett eszköz). Másik
@@ -1001,9 +1071,14 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
   // F-063: Mikrofonváltáskor a kalibrációs fájl NEM veszhet el!
   selectRoomMic: (micId) => {
     const id = micId || "default";
+    // K2: tiltott útvonalú telefonos mikrofon nem választható (a felület is letiltja; ez a tárban is áll)
+    const picked = findInput(get().room.inputs, id);
+    if (picked && !isSelectable(picked)) return;
     const prevCal = get().room.cal;
     let nextCal = readMicCalStorage(id);
-    if (!nextCal && prevCal) {
+    // K2: ha a motornak van kalibrációtára, a kalibráció mikrofononként külön kötődik (öröklés és átmásolás nincs);
+    // a régi út csak a tárral nem rendelkező motornál marad meg.
+    if (!nextCal && prevCal && !hasMicCalStore(useDspStore.getState().caps)) {
       // Megtartjuk az érvényes kalibrációt és mentjük az új mikrofon alá is
       nextCal = prevCal;
       writeMicCalStorage(id, nextCal);
@@ -1012,6 +1087,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       room: {
         ...prev.room,
         selectedMicId: id,
+        micUserChose: true,
+        micAutoSelected: false,
         cal: nextCal,
         calError: null,
       },
@@ -1053,7 +1130,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     set((prev) => ({ room: { ...prev.room, levelCheckRunning: false } }));
   },
 
-  startMeasurement: () => {
+  startMeasurement: (opts) => {
     const r = get().room;
     const msg: Parameters<typeof sendEngineMessage>[0] = {
       type: "start_measurement",
@@ -1070,9 +1147,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       smoothing: r.smoothing,
       append: r.appendNextPoint,
       input_device: r.selectedMicId || "default",
-      ...(r.cal?.parsed.points && r.cal.parsed.points.length >= 3
-        ? { cal_points: r.cal.parsed.points.map((p) => ({ freq: p.freq, db: p.db })) }
-        : {}),
+      ...calFieldsForMeasurement(r),
+      ...(opts?.verify === true ? { verify: true } : {}),
     };
     // Új (nem hozzáfűzött) mérésnél a pontok és az IR-ek újak: a korábbi elemzések már nem igazak.
     clearSyncTimer();

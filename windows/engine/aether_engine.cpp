@@ -1246,6 +1246,8 @@ int main(int argc, char** argv) {
     };
     // Szobamérés: mikrofonfelvétel WASAPI-val (room/mic_capture_wasapi.hpp)
     cb.makeMicCapture = [] { return aqulify::room::createMicCapture(); };
+    // K2: kalibrációtár (%APPDATA%\Aqulify\mic-cal)
+    cb.micCalDir = [] { return player::toUtf8Path(std::filesystem::path(userFilePath(L"mic-cal", true))); };
     // Egykattintásos frissítés (a felület „Új verzió érhető el” ablakából): letöltés, ellenőrzés, a telepítő indítása
     win::Updater updater;
     cb.updateInstall = [&](const std::string& version, std::string& error) { return updater.start(version, error); };

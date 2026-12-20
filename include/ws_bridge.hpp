@@ -52,6 +52,7 @@
 #include "version_check.hpp"
 #include "multi_output_config.hpp"
 #include "room/measurement_session.hpp"
+#include "room/mic_cal_store.hpp"
 #include "room/room_analysis.hpp"
 #include "media_url.hpp"
 #include "bt_link.hpp"
@@ -280,6 +281,12 @@ struct BridgeCallbacks {
      * adja (room/measurement_session.hpp).
      */
     std::function<std::unique_ptr<aqulify::room::MicCapture>()> makeMicCapture;
+    /**
+     * K2: a mikrofon-kalibrációtár könyvtára (UTF-8, room/mic_cal_store.hpp; pl. `<config>/aqulify/mic-cal`). Nélküle
+     * (vagy üres útvonalnál, vagy mérés nélkül) nincs "mic_cal_store" képesség, és a mic_cal_* üzenetekre
+     * "unavailable" hibát kap a kliens.
+     */
+    std::function<std::string()> micCalDir;
     /**
      * Hibajelentés állapota (report_sender.hpp, Service::statusJson): vesszővel kezdődő JSON-rész
      * ("error_report":{"configured":…,"has_previous":…}), üres, ha nincs bekötve.
@@ -669,7 +676,18 @@ public:
             d.pauseMedia = [this] { if (cb_.mediaCommand) cb_.mediaCommand("pause", 0.0); };
             d.makeMic = cb_.makeMicCapture;
             d.post = [this](const std::string& s) { postBroadcast(s); };
+            const std::string calDir = cb_.micCalDir ? cb_.micCalDir() : std::string();
+            // K2 (2. lépés): telefonos mérőmikrofon. Az útvonal-próbák eredménye a kalibrációtár mellett tartós.
+            remoteMic_ = std::make_shared<aqulify::room::RemoteMicHub>();
+            if (!calDir.empty()) remoteMic_->setStorageFile(calDir + "/remote-mic-path.json");
+            d.remoteHub = remoteMic_;
+            d.calIdOf = [this](const std::string& micKey) {
+                if (!micCal_) return std::string();
+                aqulify::room::MicCalResolved r;
+                return micCal_->resolve(micKey, r) == aqulify::room::MicCalStore::Lookup::Found ? r.id : std::string();
+            };
             measure_ = std::make_unique<aqulify::room::MeasurementSession>(std::move(d));
+            if (!calDir.empty()) micCal_ = std::make_unique<aqulify::room::MicCalStore>(calDir);   // K2: kalibrációtár
         }
         streamerCancel_ = false;
         running_ = true;
@@ -954,6 +972,7 @@ private:
             progressAsyncRelayConnect();
             reapAsync();
             drainOutbox();
+            drainRemoteMic();
             hb.beat("bridge: autoProfile");
             pollAutoProfile();
 
@@ -1654,10 +1673,13 @@ private:
 
     void removeDead() {
         bool remoteGone = false;
+        bool remoteMicGone = false;
         for (auto it = clients_.begin(); it != clients_.end();) {
             Client& c = **it;
             if (!c.dead) { ++it; continue; }
             net::closeSocket(c.sock);
+            // K2: a telefon mikrofonjai kikerülnek; a futó felvétele "gone" hibával áll le
+            if (remoteMic_ && remoteMic_->dropClient(c.serial)) remoteMicGone = true;
             if (c.remote) {
                 std::cout << "[WS Bridge] Távoli eszköz lecsatlakozott: " << c.deviceName << " (" << c.why << ").\n";
                 remoteGone = true;
@@ -1668,6 +1690,7 @@ private:
         }
         updateClientCountsLocked();
         if (remoteGone) broadcastRemoteState();
+        if (remoteMicGone && measure_) broadcast(measure_->listInputsJson());
     }
 
     /** Kiküldés a sorból, amennyi most blokkolás nélkül elfér (a többit a következő körben). */
@@ -2326,6 +2349,17 @@ private:
 
     // ------------------------------------------------------------------ protokoll
     void handleBinary(const std::string& data) {
+        if (data.size() >= 4 && std::memcmp(data.data(), "AEMR", 4) == 0) {
+            // K2: a telefonos mérőmikrofon felvétele. Csak Wi-Fi-s, párosított, admin telefontól, és a hub csak a
+            // felkért kliens futó munkamenetére fogadja el (más: remote_mic_done invalid_session a küldőnek).
+            if (!remoteMic_ || !cur_ || !remoteMicClientOk(*cur_)) {
+                sendText("{\"type\":\"remote_mic_done\",\"ok\":false,\"error\":\"unauthorized\"}");
+                return;
+            }
+            const std::string reply = remoteMic_->onBinary(cur_->serial, data);
+            if (!reply.empty()) sendText(reply);
+            return;
+        }
         if (data.size() >= 4 && std::memcmp(data.data(), "AEPF", 4) == 0) {
             // Telefonos zeneátvitel (4b)
             if (cb_.phoneTrackBinary) {
@@ -2983,7 +3017,8 @@ private:
         }
 
         // A távoli elérés vezérlése: helyi felület teljes joggal, távoli tulajdonos eszközlistával / admin / revoke
-        if (type == "get_remote" || type == "set_remote" || type.rfind("remote_", 0) == 0) {
+        // (a remote_mic_* a telefonos mérőmikrofoné, lent: handleRemoteMic)
+        if (type == "get_remote" || type == "set_remote" || (type.rfind("remote_", 0) == 0 && type.rfind("remote_mic_", 0) != 0)) {
             if (!remote) handleRemoteControl(type, msg, false);
             else if (curIsOwner() && (type == "get_remote" || type == "remote_set_admin" || type == "remote_revoke"))
                 handleRemoteControl(type, msg, true);
@@ -3150,6 +3185,18 @@ private:
                 sendText("{\"type\":\"error_report_dismissed\",\"ok\":true}");
                 return;
             }
+        }
+        if (type.compare(0, 8, "mic_cal_") == 0) {   // K2: kalibrációtár (room/mic_cal_store.hpp)
+            handleMicCal(type, msg);
+            return;
+        }
+        if (type.compare(0, 11, "remote_mic_") == 0) {   // K2: telefonos mérőmikrofon (room/remote_mic_capture.hpp)
+            handleRemoteMic(type, msg);
+            return;
+        }
+        if (type == "start_mic_path_test") {
+            handleStartMicPathTest(msg, remote);
+            return;
         }
                 if (type == "start_measurement") {
             handleStartMeasurement(msg, remote);
@@ -3910,6 +3957,8 @@ public:
             // R3a: fázis, csoportkésleltetés, minimál- és többletfázis, FDW (analysis_request), valamint a
             // measurement_ir_save / measurement_ir_get "variant": "min_phase" mezője
             caps += ",\"room_phase\"";
+            if (micCal_) caps += ",\"mic_cal_store\"";   // K2: kalibrációtár a motorban (mic_cal_*)
+            if (remoteMic_) caps += ",\"remote_mic\"";   // K2: telefonos mérőmikrofon (remote_mic_*, AEMR)
             hasCap = true;
         }
         caps += "]";
@@ -4524,7 +4573,20 @@ private:
     std::mutex measureParamsMu_;
     ParamData measureSavedParams_{};
     bool measureSaved_ = false;
+    std::unique_ptr<aqulify::room::MicCalStore> micCal_;           // K2: kalibrációtár (cb_.micCalDir; nélküle nincs)
+    std::shared_ptr<aqulify::room::RemoteMicHub> remoteMic_;       // K2: telefonos mérőmikrofonok (a méréssel együtt él)
     std::unique_ptr<aqulify::room::MeasurementSession> measure_;   // a tagok közül utolsóként: elsőként szűnik meg
+
+    /** K2: mic_cal_* üzenet. Olvasni bárki párosított kliens olvashat; írni csak helyi vagy admin (curIsAdmin). */
+    void handleMicCal(const std::string& type, const json::Value& msg) {
+        if (!micCal_) {
+            sendText("{\"type\":\"mic_cal_error\",\"error\":\"unavailable\"}");
+            return;
+        }
+        const aqulify::room::MicCalReplies r = micCal_->handle(type, msg, curIsAdmin());
+        for (const auto& s : r.toRequester) sendText(s);
+        for (const auto& s : r.toAll) broadcast(s);
+    }
 
     static bool parseCalPointsIntoConfig(const json::Value* arr, aqulify::room::MeasureConfig& cfg, std::string& errMsg) {
         cfg.micCal.clear();
@@ -4631,6 +4693,19 @@ private:
             sendText("{\"type\":\"measurement_error\",\"step_id\":\"calibration\",\"error\":\"INVALID_CAL\",\"message\":\"" +
                      media::jsonEscape(calErr) + "\"}");
             return;
+        }
+        // K2: kalibrációtár: a cal_points az elsőbb; különben cal_id, különben a bemenet kötése (mic_cal_store.hpp)
+        if (!msg.get("cal_points")) {
+            if (micCal_) {
+                if (!micCal_->applyToMeasureConfig(msg, inputDev, mcfg, calErr)) {
+                    sendText("{\"type\":\"measurement_error\",\"step_id\":\"calibration\",\"error\":\"INVALID_CAL\",\"message\":\"" +
+                             media::jsonEscape(calErr) + "\"}");
+                    return;
+                }
+            } else if (msg.get("cal_id") && msg.get("cal_id")->type != json::Value::Type::Null) {
+                sendText("{\"type\":\"measurement_error\",\"step_id\":\"calibration\",\"error\":\"INVALID_CAL\",\"message\":\"A kalibrációtár ezen a gépen nem érhető el.\"}");
+                return;
+            }
         }
         lastMeasureConfig_ = mcfg;
 
@@ -4942,6 +5017,64 @@ private:
             return;
         }
         sendText("{\"type\":\"level_check_started\"}");
+    }
+
+    /**
+     * K2: telefonos mérőmikrofon küldhet-e (terv 7.5): csak Wi-Fi-s (nem soros / Bluetooth), párosított (nem a
+     * helyi gép, nem első beállítás alatt) és admin vagy tulajdonos jogú telefon. Az élesítést a hub nézi.
+     */
+    bool remoteMicClientOk(const Client& c) const {
+        return c.remote && !c.line && !c.claimPending && !c.deviceId.empty() && isClientAdmin(c);
+    }
+
+    /** K2: remote_mic_announce / remote_mic_ready / remote_mic_level a telefontól. */
+    void handleRemoteMic(const std::string& type, const json::Value& msg) {
+        if (!remoteMic_ || !cur_) return;
+        if (!remoteMicClientOk(*cur_)) {
+            sendText("{\"type\":\"remote_mic_done\",\"ok\":false,\"error\":\"unauthorized\"}");
+            return;
+        }
+        if (type == "remote_mic_announce") {
+            const std::string err = remoteMic_->announce(cur_->serial, cur_->deviceId, msg);
+            if (!err.empty()) {
+                sendText("{\"type\":\"remote_mic_done\",\"ok\":false,\"error\":\"" + err + "\"}");
+                return;
+            }
+            // A felületek a frissített bemenetlistát kapják (a telefonos elemekkel)
+            if (measure_) broadcast(measure_->listInputsJson());
+            return;
+        }
+        std::string reply;
+        if (type == "remote_mic_ready") reply = remoteMic_->onReady(cur_->serial, msg);
+        else if (type == "remote_mic_level") reply = remoteMic_->onLevel(cur_->serial, msg);
+        if (!reply.empty()) sendText(reply);
+    }
+
+    /** K2: start_mic_path_test (input_device, channel, level_db) → háttérben, az eredmény mic_path_result. */
+    void handleStartMicPathTest(const json::Value& msg, bool remote) {
+        const std::string inputDev = msg.get("input_device") ? msg.get("input_device")->stringOr("") : "";
+        const std::string key = aqulify::room::RemoteMicHub::micKeyOf(inputDev);
+        auto fail = [&](const char* reason) {
+            sendText("{\"type\":\"mic_path_result\",\"mic_key\":\"" + media::jsonEscape(key) +
+                     "\",\"ok\":false,\"checks\":{},\"reason\":\"" + reason + "\",\"suggest_input\":null}");
+        };
+        if (remote && !curIsAdmin()) { fail("unauthorized"); return; }
+        if (!measure_ || !remoteMic_) { fail("not_supported"); return; }
+        if (key.empty()) { fail("no_device"); return; }
+        const float levelDb = std::clamp(static_cast<float>(num(msg, "level_db", -20.0)), -60.0f, -6.0f);
+        const std::string channel = msg.get("channel") ? msg.get("channel")->stringOr("both") : "both";
+        std::string err;
+        if (!measure_->startMicPathTest(inputDev, channel, levelDb, err)) fail("busy");
+    }
+
+    /** K2: a hub telefonnak szóló üzenetei (remote_mic_prepare / stop / done) a címzett kliensnek, sorszám szerint. */
+    void drainRemoteMic() {
+        if (!remoteMic_) return;
+        for (const auto& m : remoteMic_->takeOutbound()) {
+            for (auto& c : clients_) {
+                if (c->serial == m.first) { queueText(*c, m.second); break; }
+            }
+        }
     }
 
     /**

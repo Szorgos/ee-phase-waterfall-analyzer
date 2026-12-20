@@ -20,9 +20,14 @@ import {
 } from "lucide-react";
 import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
+import { hasMicCalStore, useMicStore } from "@/store/micStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore, type RoomChannel, type RoomEqMode } from "@/store/toolsStore";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { MicCalPanel } from "@/components/dialogs/MicCalPanel";
+import { RemoteMicList, micDisplayName, remoteMicResultText } from "@/components/dialogs/RemoteMicList";
+import { isRemoteInput, isVerifiedPath, localInputs, micKeyForInput, pathOf } from "@/utils/remoteMic";
 import { ensureImportParserLoaded } from "@/utils/sharedScripts";
 import { openMeasureView } from "@/views/measure/navigation";
 import { sendEngineMessage } from "@/ws/session";
@@ -50,18 +55,37 @@ const ERROR_KEY_MAP: Record<string, string> = {
   NOISY_ROOM: "rw.errNoisy",
   NO_SIGNAL: "rw.errNoSignal",
   PLAYBACK_FAILED: "rw.errPlayback",
-  INVALID_CAL: "rw.calErrFormat",
+  INVALID_CAL: "mcal.errInvalidCal",
+  // K2: telefonos mikrofon (ws-protokoll.md 8.6)
+  MIC_PATH_UNVERIFIED: "rmic.err.MIC_PATH_UNVERIFIED",
+  MIC_CLOCK_DRIFT: "rmic.err.MIC_CLOCK_DRIFT",
+  MIC_PILOT_MISSING: "rmic.err.MIC_PILOT_MISSING",
+  MIC_RESAMPLE: "rmic.err.MIC_RESAMPLE",
+  MIC_DIGITAL_SILENCE: "rmic.err.MIC_DIGITAL_SILENCE",
+  MIC_not_armed: "rmic.err.MIC_not_armed",
+  MIC_platform: "rmic.err.MIC_platform",
+  MIC_gone: "rmic.err.MIC_gone",
+  MIC_overrun: "rmic.err.MIC_overrun",
+  MIC_too_large: "rmic.err.MIC_too_large",
+  MIC_invalid: "rmic.err.MIC_invalid",
+  MIC_cancelled: "rmic.err.MIC_cancelled",
+  MIC_STOPPED: "rmic.err.MIC_STOPPED",
 };
 
 /**
  * A szobamérés hibakódjának lefordított szövege; ismeretlen vagy hiányzó kulcsnál
  * általános hibaszöveg a kóddal (`rw.errGeneric`), nem a nyers fordítási kulcs.
  */
-export function roomMeasureErrorText(lang: LangCode, code: string): string {
+export function roomMeasureErrorText(lang: LangCode, code: string, detail?: string | null): string {
   const key = ERROR_KEY_MAP[code];
   if (key) {
     const translated = translate(lang, key);
-    if (translated !== key) return translated;
+    // K2: a telefon saját oka (a motor hibaszövegében) szó szerint, a telefon nyelvén kerül a mondat végére
+    if (translated !== key) {
+      return code === "MIC_platform" && detail
+        ? `${translated} ${translate(lang, "rmic.err.platformDetail", { detail })}`
+        : translated;
+    }
   }
   const genericKey = "rw.errGeneric";
   const generic = translate(lang, genericKey, { code });
@@ -94,6 +118,13 @@ export function RoomCorrectionDialog() {
   const activeModal = useSystemStore((s) => s.activeModal);
   const closeModal = useSystemStore((s) => s.closeModal);
   const showToast = useSystemStore((s) => s.showToast);
+
+  // K2: kalibrációtár és telefonos mikrofon (a motor képességei szerint)
+  const calStore = useDspStore((s) => hasMicCalStore(s.caps));
+  const micNames = useMicStore((s) => s.names);
+  const micBindings = useMicStore((s) => s.bindings);
+  const micItems = useMicStore((s) => s.items);
+  const pathTestRunning = useMicStore((s) => s.pathTest !== null);
 
   const room = useToolsStore((s) => s.room);
   const setRoomStep = useToolsStore((s) => s.setRoomStep);
@@ -247,22 +278,34 @@ export function RoomCorrectionDialog() {
     room.inputs.length > 0 &&
     !room.inputs.some((d) => d.id === room.selectedMicId);
 
+  // K2: telefonos mikrofon – mérni csak igazolt úton lehet; a szintpróba igazolás nélkül is fut
+  const selectedDev = room.inputs.find((d) => d.id === room.selectedMicId) ?? null;
+  const selectedRemote = room.selectedMicId.startsWith("remote:");
+  const remoteNeedsTest = selectedRemote && !(selectedDev && isVerifiedPath(selectedDev));
+
   const levelValDb = room.micHoldDb ?? room.micPeakDb;
   const levelNorm = levelValDb !== null ? Math.max(0, Math.min(1, (levelValDb + 60) / 60)) : 0;
   const levelZone: "idle" | "low" | "ok" | "high" =
     levelValDb === null ? "idle" : levelValDb < -40 ? "low" : levelValDb <= -6 ? "ok" : "high";
 
-  const calAngle = room.cal?.parsed.calAngle ?? room.cal?.parsed.angle ?? null;
-  const calSummary = room.cal
+  // A kalibráció összegzése: tárbeli kötés (K2), ennek híján a böngészőben tárolt (régi) kalibráció
+  const boundCal = calStore ? (micItems.find((i) => i.id === micBindings[micKeyForInput(room.selectedMicId || "default")]) ?? null) : null;
+  const calAngle = boundCal
+    ? boundCal.angle === 0 || boundCal.angle === 90
+      ? boundCal.angle
+      : null
+    : (room.cal?.parsed.calAngle ?? room.cal?.parsed.angle ?? null);
+  const calFileName = boundCal?.file_name ?? room.cal?.fileName ?? null;
+  const calSummary = calFileName
     ? calAngle !== null
-      ? t("rw.step3CalFileAngle", { file: room.cal.fileName, angle: calAngle })
-      : t("rw.step3CalFile", { file: room.cal.fileName })
+      ? t("rw.step3CalFileAngle", { file: calFileName, angle: calAngle })
+      : t("rw.step3CalFile", { file: calFileName })
     : t("rw.step3CalNone");
 
   // J2 utókör: másik mikrofon választása után a régi mikrofonhiba szövege eltűnik (a választó marad)
   const measureErrText =
     room.measureError && !(micErrorSuperseded && isMicStartError(room.measureError))
-      ? roomMeasureErrorText(lang, room.measureError)
+      ? roomMeasureErrorText(lang, room.measureError, room.measureErrorMessage)
       : null;
 
   // A motor lépésazonosítója belső név: a felület a jelentését írja ki (lejátszás vagy feldolgozás)
@@ -290,8 +333,12 @@ export function RoomCorrectionDialog() {
       >
         <option value="default">{t("rw.micDefault")}</option>
         {room.inputs.map((dev) => (
-          <option key={dev.id} value={dev.id}>
-            {dev.name}
+          <option
+            key={dev.id}
+            value={dev.id}
+            disabled={isRemoteInput(dev) && pathOf(dev) === "blocked"}
+          >
+            {micDisplayName(dev, micNames, lang)}
           </option>
         ))}
         {micUnavailable && (
@@ -315,6 +362,7 @@ export function RoomCorrectionDialog() {
   ) : null;
 
   const done = room.measureDone && !room.sweepRunning ? room.measureDone : null;
+  const remoteInfo = done && room.result ? remoteMicResultText(t, room.result) : null;
   const hasPoints = room.points.length > 0;
 
   return (
@@ -429,11 +477,14 @@ export function RoomCorrectionDialog() {
                       data-testid="room-mic-select"
                     >
                       <option value="default">{t("rw.micDefault")}</option>
-                      {room.inputs.map((dev) => (
+                      {localInputs(room.inputs).map((dev) => (
                         <option key={dev.id} value={dev.id}>
-                          {dev.name}
+                          {micDisplayName(dev, micNames, lang)}
                         </option>
                       ))}
+                      {selectedRemote && selectedDev && (
+                        <option value={room.selectedMicId}>{t("rmic.pcSelectRemote")}</option>
+                      )}
                       {micUnavailable && (
                         <option value={room.selectedMicId}>
                           {room.selectedMicId} ({t("rw.micUnavailableTag")})
@@ -464,7 +515,14 @@ export function RoomCorrectionDialog() {
                   </div>
                 )}
 
-                {/* Kalibrációs fájl (.cal/.txt/.frd/.csv) */}
+                {/* K2: telefonos mérőmikrofonok (caps „remote_mic” vagy telefonos bemenet az eszközlistában) */}
+                <RemoteMicList />
+
+                {/* K2: kalibráció a motor tárában (caps „mic_cal_store”), mikrofononként; régi motornál a mostani út */}
+                {calStore && <MicCalPanel />}
+
+                {/* Kalibrációs fájl (.cal/.txt/.frd/.csv): régi motor, a kalibráció a böngészőben */}
+                {!calStore && (
                 <div className="rounded-sm border border-border bg-surface-0 p-3 flex flex-col gap-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium text-ink">{calSummary}</span>
@@ -504,6 +562,7 @@ export function RoomCorrectionDialog() {
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Korábbi mérés betöltése (.json): a Mérés nézetben nyílik meg */}
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-border">
@@ -542,7 +601,7 @@ export function RoomCorrectionDialog() {
                     <button
                       type="button"
                       className={`aq-btn h-[30px] text-[12px] ${room.levelCheckRunning ? "aq-btn-danger-led" : ""}`}
-                      disabled={!connected}
+                      disabled={!connected || (pathTestRunning && !room.levelCheckRunning)}
                       onClick={() => (room.levelCheckRunning ? stopLevelCheck() : startLevelCheck())}
                       data-testid="btn-room-level-check"
                     >
@@ -609,6 +668,12 @@ export function RoomCorrectionDialog() {
                     </div>
                   </div>
 
+                  {selectedRemote && room.remoteLevel && (
+                    <div className="text-[11px] text-ink-muted" data-testid="room-level-remote">
+                      {t("rmic.levelRemote")}
+                    </div>
+                  )}
+
                   {room.micAgcWarning && (
                     <div className="flex items-center gap-2 p-2.5 rounded-sm border border-warn/60 bg-warn/15 text-ink" role="alert">
                       <AlertTriangle size={14} className="text-warn shrink-0" aria-hidden="true" />
@@ -645,6 +710,11 @@ export function RoomCorrectionDialog() {
                       <CheckCircle2 size={15} className="text-ok shrink-0" aria-hidden="true" />
                       <span>{t("meas.doneLine", { no: done.no, snr: done.snr.toFixed(1) })}</span>
                     </span>
+                    {remoteInfo && (
+                      <span className="text-[11px] text-ink-muted" data-testid="room-done-remote">
+                        {remoteInfo}
+                      </span>
+                    )}
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
@@ -706,12 +776,18 @@ export function RoomCorrectionDialog() {
                     )}
 
                     <div className="rounded-sm border border-border bg-surface-0 p-3.5 flex flex-col gap-3">
+                      {(remoteNeedsTest || pathTestRunning) && (
+                        <div className="flex items-center gap-2 p-2.5 rounded-sm border border-warn/60 bg-warn/15 text-ink text-[11px]" role="status" data-testid="room-remote-needtest">
+                          <AlertTriangle size={14} className="text-warn shrink-0" aria-hidden="true" />
+                          <span>{pathTestRunning ? t("rmic.testBusy") : t("rmic.needTest")}</span>
+                        </div>
+                      )}
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           className="aq-btn aq-btn-primary h-[32px] text-[12px]"
-                          disabled={!connected || room.sweepRunning}
-                          onClick={startMeasurement}
+                          disabled={!connected || room.sweepRunning || remoteNeedsTest || pathTestRunning}
+                          onClick={() => startMeasurement()}
                           data-testid="btn-room-start-sweep"
                         >
                           <Play size={13} aria-hidden="true" />
