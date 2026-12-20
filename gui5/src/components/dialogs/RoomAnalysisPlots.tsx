@@ -50,7 +50,7 @@ export function EtcPlot({ result, label, seriesLabel, colorIndex, state, exportN
       testId="room-etc-canvas"
       label={label}
       xAxis={{ kind: "linTime", title: t("chart.axis.time") }}
-      yAxis={{ title: t("chart.axis.level"), unit: "dB", range: [-80, 0], ticks: [0, -20, -40, -60, -80], decimals: 1 }}
+      yAxis={{ title: t("chart.axis.level"), unit: "dB", range: [-80, 0], decimals: 1 }}
       series={series}
       markers={markers}
       state={state}

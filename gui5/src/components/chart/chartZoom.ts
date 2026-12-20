@@ -136,7 +136,28 @@ export function panXRange(
   deltaFrac: number,
   axisKind: XAxisKind
 ): [number, number] | null {
-  const log = axisKind === "logFreq";
+  return panRange(full, current, deltaFrac, axisKind === "logFreq");
+}
+
+/**
+ * Függőleges (Y) eltolás a látható sáv arányában (`deltaFrac > 0`: a nézet felfelé, nagyobb értékek felé lép).
+ * Csak nagyított Y-nál hat; a teljes tartományon belül marad.
+ */
+export function panYRange(
+  full: [number, number],
+  current: [number, number] | null | undefined,
+  deltaFrac: number
+): [number, number] | null {
+  return panRange(full, current, deltaFrac, false);
+}
+
+/** Közös eltolás egy tengelyen (B3): a sáv szélessége nem változik, a teljes tartományon belül marad. */
+function panRange(
+  full: [number, number],
+  current: [number, number] | null | undefined,
+  deltaFrac: number,
+  log: boolean
+): [number, number] | null {
   const clamped = clampRangeToBounds(full, current, log);
   if (!clamped || !Number.isFinite(deltaFrac) || deltaFrac === 0) return clamped;
   const f0 = toSpace(full[0], log);

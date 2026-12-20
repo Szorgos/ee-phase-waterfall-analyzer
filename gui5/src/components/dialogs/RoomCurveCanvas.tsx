@@ -48,7 +48,12 @@ export function hasRoomRawCurves(result: MeasurementResultMessage | null | undef
   return Array.isArray(result.measured_raw_dbs) && result.measured_raw_dbs.length === n;
 }
 
-const GRID_DBS = [-24, -12, 0, 12, 24];
+/**
+ * B2: a Frekvenciamenet alap függőleges tartománya. A mély letörése (−30 dB körül) is belefér, ezért nem
+ * „szakad be” a görbe a keret aljára. A rács az R20 1-2-5 szabálya szerint automatikus (10 dB-es felirat, 5 dB-es
+ * vonal; nagyítva 5, 2, 1 dB).
+ */
+export const ROOM_CURVE_RANGE_DB: [number, number] = [-30, 20];
 
 /**
  * A csatornaszínek (R20-kivétel, 2026-12-18): a bal / mono csatorna kék (`--series-1`), a jobb piros
@@ -130,7 +135,7 @@ export function RoomCurveCanvas({
       testId="room-curve-canvas"
       label={t("chart.roomCurve")}
       xAxis={{ kind: "logFreq", title: t("chart.axis.freq"), domain: [20, 20000] }}
-      yAxis={{ title: t("chart.axis.level"), unit: "dB", range: [-24, 24], ticks: GRID_DBS, decimals: 1, signed: true }}
+      yAxis={{ title: t("chart.axis.level"), unit: "dB", range: ROOM_CURVE_RANGE_DB, decimals: 1, signed: true }}
       series={series}
       heightClass={heightClass}
       className={className}

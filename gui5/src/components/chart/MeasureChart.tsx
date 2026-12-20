@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode } from "react";
 import { AlertTriangle, Loader2, RotateCcw } from "lucide-react";
 import { translate } from "@/i18n";
 import { triggerTextDownload } from "@/dsp/presets";
@@ -8,14 +8,15 @@ import { ChartImageDialog, type ChartImageSource } from "@/components/chart/Char
 import { CursorSettings } from "@/components/chart/CursorSettings";
 import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 import { useAppStore } from "@/store/appStore";
-import { resolvePaint, SERIES_CAP, SERIES_COUNT, SERIES_DASH, SERIES_TOKENS, SERIES_WIDTH } from "@/theme/chartSeries";
-import { ChartLegend, type LegendItem } from "@/components/chart/ChartLegend";
+import { paintCss, resolvePaint, SERIES_CAP, SERIES_COUNT, SERIES_DASH, SERIES_TOKENS, SERIES_WIDTH } from "@/theme/chartSeries";
+import { ChartLegend, SeriesSwatch, type LegendItem } from "@/components/chart/ChartLegend";
 import { hiddenKey, resolveNotation, useChartPrefs } from "@/components/chart/chartPrefs";
 import {
   CHART_PAN_STEP,
   CHART_ZOOM_FACTOR,
   freqTicksForView,
   panXRange,
+  panYRange,
   resetChartZoom,
   resolveChartZoom,
   zoomXRange,
@@ -28,17 +29,30 @@ import {
   defaultCursor,
   formatValue,
   formatX,
+  freqMinorTicks,
   freqTickLabel,
   freqTicks,
+  minorBetween,
   niceTicks,
   stepCursor,
   tickLabel,
   valueAt,
   xDomain,
+  yGrid,
   type ChartSeries,
   type XAxisSpec,
   type YAxisSpec,
 } from "@/components/chart/chartModel";
+
+/** A mellékvonalak átlátszósága a fővonalakhoz képest (B2). */
+const MINOR_ALPHA = 0.45;
+/** B3: ennél kisebb egérmozgás (képpont) kattintás (rögzítés), nagyobb húzás (eltolás). */
+export const DRAG_THRESHOLD_PX = 4;
+/** B2: az értékbuborékban legfeljebb ennyi görbe sora látszik, a többi „+N”. */
+export const BUBBLE_MAX_ROWS = 4;
+/** B2: a buborék becsült szélessége; ha a kurzor jobb oldalán nem fér el, a bal oldalra ugrik. */
+const BUBBLE_EST_W = 120;
+const BUBBLE_GAP = 10;
 
 /** Görgős nagyítási mód: „plain” = sima görgő is nagyít (nem görgethető színpad), „ctrl” = csak Ctrl+görgő. */
 export type ChartWheelZoom = "plain" | "ctrl";
@@ -168,14 +182,33 @@ function xyPainter(
     ctx.setLineDash([]);
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
+    const linX = log ? null : niceTicks(x0, x1, 8);
     const xTicks = log
       ? xZoomed
         ? freqTicksForView(x0, x1, true)
         : freqTicks(x0, x1).map((f) => ({ value: f, label: freqTickLabel(f) }))
-      : (() => {
-          const nt = niceTicks(x0, x1, 8);
-          return nt.ticks.map((xv) => ({ value: xv, label: tickLabel(xv, nt.step) }));
-        })();
+      : linX!.ticks.map((xv) => ({ value: xv, label: tickLabel(xv, linX!.step) }));
+    const yt = yGrid(lo, hi, plot.h, yAxis.ticks);
+    // B2: felirat nélküli, halvány mellékvonalak (frekvencián 30, 40, 60–90 Hz…; egyébként az 1-2-5 fél- vagy ötödlépés)
+    const xMinor = log
+      ? freqMinorTicks(x0, x1, xTicks.map((tk) => tk.value))
+      : minorBetween(x0, x1, linX!.step);
+    ctx.save();
+    ctx.globalAlpha = MINOR_ALPHA;
+    ctx.strokeStyle = c.grid;
+    ctx.beginPath();
+    for (const xv of xMinor) {
+      const x = Math.round(xOf(xv)) + 0.5;
+      ctx.moveTo(x, plot.t);
+      ctx.lineTo(x, plot.t + plot.h);
+    }
+    for (const v of yt.minor) {
+      const y = Math.round(yOf(v)) + 0.5;
+      ctx.moveTo(plot.l, y);
+      ctx.lineTo(plot.l + plot.w, y);
+    }
+    ctx.stroke();
+    ctx.restore();
     for (const tk of xTicks) {
       const x = Math.round(xOf(tk.value)) + 0.5;
       ctx.strokeStyle = c.grid;
@@ -186,7 +219,6 @@ function xyPainter(
       ctx.fillStyle = c.text;
       ctx.fillText(tk.label, x, plot.t + plot.h + 4);
     }
-    const yt = yAxis.ticks ? { ticks: yAxis.ticks, step: 1 } : niceTicks(lo, hi, 6);
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     for (const v of yt.ticks) {
@@ -324,13 +356,20 @@ export function MeasureChart({
   const domain = useMemo(() => xDomain(xAxis, series), [xAxis, series]);
   // Saját rajzolónál (pl. vízesés / CSD) a nagyítás ki van kapcsolva (J3).
   const canZoom = !painter;
+  // B3: a csomagolt (±180°-os) fázison a függőleges tengely értelme rögzített, ott csak X nagyít.
+  const yZoomable = canZoom && !series.some((s) => s.wrap);
   const resolvedZoom = useMemo(
     () =>
       canZoom
-        ? resolveChartZoom(domain, yAxis.range, savedZoom, xAxis.kind)
+        ? resolveChartZoom(
+            domain,
+            yAxis.range,
+            yZoomable || !savedZoom ? savedZoom : { x: savedZoom.x, y: null },
+            xAxis.kind
+          )
         : { x: null, y: null, isZoomed: false },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [canZoom, domain?.[0], domain?.[1], yAxis.range[0], yAxis.range[1], savedZoom, xAxis.kind]
+    [canZoom, yZoomable, domain?.[0], domain?.[1], yAxis.range[0], yAxis.range[1], savedZoom, xAxis.kind]
   );
   const viewDomain = resolvedZoom.x ?? domain;
   const isZoomed = resolvedZoom.isZoomed;
@@ -384,9 +423,29 @@ export function MeasureChart({
   /** J3: aktív nem-egér mutatók (kétujjas telefonos csippentéshez). */
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   /** Csippentés kezdeti állapota: a nagyítás mindig ehhez képest számolódik (eseményszámtól függetlenül). */
-  const pinchRef = useRef<{ startDist: number; startX: [number, number] | null; startFrac: number } | null>(null);
+  const pinchRef = useRef<{
+    startDist: number;
+    startX: [number, number] | null;
+    startFrac: number;
+    startY: [number, number] | null;
+    startFracY: number;
+  } | null>(null);
   /** Az első ujj érintése előtti kurzor és rögzítés: ha 2. ujj érkezik (csippentés), ide áll vissza. */
   const preTouchCursorRef = useRef<{ ownCursor: number | null; cursor: number | null; locked: boolean } | null>(null);
+  /** B3: egeres húzás (nagyítva eltolás); a kezdő nagyításhoz képest számol, így nem gyűlik a kerekítési hiba. */
+  const mouseDragRef = useRef<{ id: number; x0: number; y0: number; start: ChartZoomState; moved: boolean } | null>(null);
+  /** Húzás után a böngésző még küld egy `click`-et: az nem válthatja a rögzítést. */
+  const suppressClickRef = useRef(false);
+  /** B2: a rögzítés magassága (képpont a kereten belül): a vízszintes szálkereszt az ehhez legközelebbi görbén áll. */
+  const lockYRef = useRef<number | null>(null);
+  /** A rögzítéskor kiválasztott (kiemelt) görbe: nagyítás és eltolás után is ugyanaz marad. */
+  const lockSeriesRef = useRef<string | null>(null);
+  const [panning, setPanning] = useState(false);
+  const [hover, setHover] = useState(false);
+  /** Az egér magassága a kereten belül (a buborék ehhez igazodik); rögzítéskor a rögzítés magassága. */
+  const [pointerY, setPointerY] = useState<number | null>(null);
+  /** Görgős nagyítás után a buborék rejtve marad a következő egérmozgásig. */
+  const [wheelHide, setWheelHide] = useState(false);
   const [layoutGen, setLayoutGen] = useState(0);
 
   const paint =
@@ -454,19 +513,23 @@ export function MeasureChart({
   // J3: nem passzív görgőfigyelő a vásznon, hogy nagyításkor a `preventDefault` valóban megállítsa az oldal görgetését.
   const wheelStateRef = useRef({
     canZoom,
+    yZoomable,
     wheelZoom,
     domain,
     yRange: yAxis.range,
     axisKind: xAxis.kind,
     commitZoom,
+    hideBubble: () => {},
   });
   wheelStateRef.current = {
     canZoom,
+    yZoomable,
     wheelZoom,
     domain,
     yRange: yAxis.range,
     axisKind: xAxis.kind,
     commitZoom,
+    hideBubble: () => setWheelHide(true),
   };
 
   useEffect(() => {
@@ -489,17 +552,28 @@ export function MeasureChart({
       const xFrac = Math.max(0, Math.min(1, (e.clientX - rect.left - plot.l) / Math.max(1, plot.w)));
       const yFracFromBottom = 1 - Math.max(0, Math.min(1, (e.clientY - rect.top - plot.t) / Math.max(1, plot.h)));
       const cur = zoomRef.current;
+      // B3: a nagyító mozdulat mindkét tengelyt nagyítja a kurzor körül (X log-térben, Y lineárisan); a csomagolt
+      // fázison csak X-et. Nagyítás közben az értékbuborék eltűnik, a következő egérmozgásra visszajön.
+      const zoomBoth = () => {
+        e.preventDefault();
+        const nextX = zoomXRange(s.domain!, cur.x, xFrac, factor, s.axisKind);
+        const nextY = s.yZoomable ? zoomYRange(s.yRange, cur.y, yFracFromBottom, factor) : cur.y;
+        s.commitZoom({ x: nextX, y: nextY });
+        s.hideBubble();
+      };
 
       if (e.ctrlKey && e.shiftKey) {
         e.preventDefault();
+        if (!s.yZoomable) return;
         const nextY = zoomYRange(s.yRange, cur.y, yFracFromBottom, factor);
         s.commitZoom({ x: cur.x, y: nextY });
+        s.hideBubble();
         return;
       }
       if (e.ctrlKey) {
-        e.preventDefault();
-        const nextX = zoomXRange(s.domain, cur.x, xFrac, factor, s.axisKind);
-        s.commitZoom({ x: nextX, y: cur.y });
+        // A Ctrl+görgő (az érintőpados csippentés is ilyen eseményként érkezik) mindkét módban mindkét tengelyt
+        // nagyítja, mint a sima görgő (a tulajdonos döntése, 2026-12-20). Külön csak-X görgős mozdulat nincs.
+        zoomBoth();
         return;
       }
       if (e.shiftKey) {
@@ -512,11 +586,7 @@ export function MeasureChart({
         }
         return;
       }
-      if (!e.altKey && !e.metaKey && s.wheelZoom === "plain") {
-        e.preventDefault();
-        const nextX = zoomXRange(s.domain, cur.x, xFrac, factor, s.axisKind);
-        s.commitZoom({ x: nextX, y: cur.y });
-      }
+      if (!e.altKey && !e.metaKey && s.wheelZoom === "plain") zoomBoth();
     };
     wrap.addEventListener("wheel", onWheel, { passive: false });
     return () => wrap.removeEventListener("wheel", onWheel);
@@ -547,11 +617,13 @@ export function MeasureChart({
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
+    const pts: Array<{ id: string; v: number; y: number }> = [];
     for (const s of visible) {
       const v = valueAt(s, cursor, xAxis.kind);
       if (v === null) continue;
       const p = L.point(s, cursor, v);
       if (!p) continue;
+      pts.push({ id: s.id, v, y: p[1] });
       ctx.beginPath();
       ctx.arc(p[0], p[1], 3.5, 0, Math.PI * 2);
       ctx.fillStyle = seriesStroke(c, s);
@@ -560,8 +632,36 @@ export function MeasureChart({
       ctx.strokeStyle = c.bg;
       ctx.stroke();
     }
+    // B2: rögzített kurzornál vízszintes szálkereszt a kiemelt (a rögzítés magasságához legközelebbi) görbe
+    // értékénél, és kis értékcímke az Y-tengelyen. A saját rajzolójú grafikonon (vízesés) a magasság nem érték.
+    if (!locked) lockSeriesRef.current = null;
+    if (locked && !painter && pts.length > 0) {
+      const ly = lockYRef.current;
+      // A kiemelt görbét a rögzítés pillanatában választjuk ki, utána megtartjuk (nagyítás és eltolás után is).
+      const kept = lockSeriesRef.current === null ? undefined : pts.find((p) => p.id === lockSeriesRef.current);
+      const hl =
+        kept ?? (ly === null ? pts[0]! : pts.reduce((a, b) => (Math.abs(b.y - ly) < Math.abs(a.y - ly) ? b : a)));
+      lockSeriesRef.current = hl.id;
+      const y = Math.round(hl.y) + 0.5;
+      ctx.strokeStyle = c.strong;
+      ctx.globalAlpha = 0.9;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(L.plot.l, y);
+      ctx.lineTo(L.plot.l + L.plot.w, y);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      const tag = formatValue(hl.v, { ...effectiveYAxis, unit: "" }, lang);
+      ctx.font = "10px monospace";
+      ctx.fillStyle = c.strong;
+      ctx.fillRect(1, y - 7, L.plot.l - 2, 14);
+      ctx.fillStyle = c.bg;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tag, L.plot.l - 4, y);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCanvas, cursor, locked, layoutGen, viewDomain?.[0], viewDomain?.[1]]);
+  }, [showCanvas, cursor, locked, layoutGen, viewDomain?.[0], viewDomain?.[1], lang]);
 
   const note = isFreq && cursorPrefs.noteOn && cursor !== null ? formatNote(cursor, cursorPrefs.tuningHz, notation) : "";
   const cursorText =
@@ -608,9 +708,41 @@ export function MeasureChart({
     const rect = wrap.getBoundingClientRect();
     return L.invX(e.clientX - rect.left);
   };
+  const plotRect = () => {
+    const wrap = wrapRef.current;
+    const rect = wrap?.getBoundingClientRect();
+    const plot = layoutRef.current?.plot ?? {
+      l: PAD.l,
+      t: PAD.t,
+      w: Math.max(1, (rect?.width ?? 0) - PAD.l - PAD.r),
+      h: Math.max(1, (rect?.height ?? 0) - PAD.t - PAD.b),
+    };
+    return { rect, plot };
+  };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse") {
+      const d = mouseDragRef.current;
+      if (d && d.id === e.pointerId && canZoom && domain) {
+        const dx = e.clientX - d.x0;
+        const dy = e.clientY - d.y0;
+        // B3: nagyítva a 4 px-nél nagyobb húzás eltolja a képet (mindkét irányba); kisebb mozgás kattintás marad.
+        if (!d.moved && isZoomed && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
+          d.moved = true;
+          setPanning(true);
+        }
+        if (d.moved) {
+          const { plot } = plotRect();
+          const nextX = panXRange(domain, d.start.x, -dx / Math.max(1, plot.w), xAxis.kind);
+          const nextY = yZoomable ? panYRange(yAxis.range, d.start.y, dy / Math.max(1, plot.h)) : zoomRef.current.y;
+          commitZoom({ x: nextX, y: nextY });
+          return;
+        }
+      }
+      setHover(true);
+      if (wheelHide) setWheelHide(false);
       if (locked) return;
+      const wrap = wrapRef.current;
+      if (wrap) setPointerY(e.clientY - wrap.getBoundingClientRect().top);
       const x = xFromEvent(e);
       if (x !== null) setCursor(x);
       return;
@@ -624,9 +756,12 @@ export function MeasureChart({
       const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
       if (pinchRef.current.startDist > 4 && dist > 4) {
         // A csippentés mindig a kezdeti távolsághoz és tartományhoz képest számol (egy képkockában több move esetén is pontos).
-        const factor = dist / pinchRef.current.startDist;
-        const nextX = zoomXRange(domain, pinchRef.current.startX, pinchRef.current.startFrac, factor, xAxis.kind);
-        commitZoom({ x: nextX, y: zoomRef.current.y });
+        // B3: mindkét tengelyt nagyítja a két ujj közepe körül (a csomagolt fázison csak X-et).
+        const pr = pinchRef.current;
+        const factor = dist / pr.startDist;
+        const nextX = zoomXRange(domain, pr.startX, pr.startFrac, factor, xAxis.kind);
+        const nextY = yZoomable ? zoomYRange(yAxis.range, pr.startY, pr.startFracY, factor) : zoomRef.current.y;
+        commitZoom({ x: nextX, y: nextY });
       }
       return;
     }
@@ -635,7 +770,13 @@ export function MeasureChart({
     if (x !== null) setCursor(x);
   };
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "mouse") return;
+    if (e.pointerType === "mouse") {
+      suppressClickRef.current = false;
+      if (e.button !== 0) return;
+      mouseDragRef.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, start: zoomRef.current, moved: false };
+      if (isZoomed) e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     e.currentTarget.setPointerCapture?.(e.pointerId);
     if (canZoom && pointersRef.current.size === 2) {
@@ -653,19 +794,15 @@ export function MeasureChart({
       const p2 = pts[1]!;
       const startDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
       const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
       let startFrac = 0.5;
-      const wrap = wrapRef.current;
-      if (wrap) {
-        const rect = wrap.getBoundingClientRect();
-        const plot = layoutRef.current?.plot ?? {
-          l: PAD.l,
-          t: PAD.t,
-          w: Math.max(1, rect.width - PAD.l - PAD.r),
-          h: Math.max(1, rect.height - PAD.t - PAD.b),
-        };
+      let startFracY = 0.5;
+      const { rect, plot } = plotRect();
+      if (rect) {
         startFrac = Math.max(0, Math.min(1, (midX - rect.left - plot.l) / Math.max(1, plot.w)));
+        startFracY = 1 - Math.max(0, Math.min(1, (midY - rect.top - plot.t) / Math.max(1, plot.h)));
       }
-      pinchRef.current = { startDist, startX: zoomRef.current.x, startFrac };
+      pinchRef.current = { startDist, startX: zoomRef.current.x, startFrac, startY: zoomRef.current.y, startFracY };
       return;
     }
     if (pointersRef.current.size === 1) {
@@ -673,10 +810,24 @@ export function MeasureChart({
       draggingRef.current = true;
       const x = xFromEvent(e);
       if (x !== null) setCursor(x);
+      const wrap = wrapRef.current;
+      if (wrap) lockYRef.current = e.clientY - wrap.getBoundingClientRect().top;
+      lockSeriesRef.current = null;
       setLocked(true);
     }
   };
   const onPointerEnd = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "mouse") {
+      const d = mouseDragRef.current;
+      if (d && d.id === e.pointerId) {
+        if (d.moved) {
+          suppressClickRef.current = true;
+          setPanning(false);
+        }
+        mouseDragRef.current = null;
+      }
+      return;
+    }
     pointersRef.current.delete(e.pointerId);
     if (pointersRef.current.size < 2) pinchRef.current = null;
     if (pointersRef.current.size === 0) {
@@ -687,10 +838,24 @@ export function MeasureChart({
   const onClick = (e: ReactMouseEvent<HTMLDivElement>) => {
     const pt = (e.nativeEvent as Partial<globalThis.PointerEvent>).pointerType;
     if (pt && pt !== "mouse") return;
+    // B3: a húzás (eltolás) végén érkező kattintás nem vált rögzítést.
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
     const L = layoutRef.current;
     const wrap = wrapRef.current;
+    if (wrap) {
+      const y = e.clientY - wrap.getBoundingClientRect().top;
+      lockYRef.current = y;
+      setPointerY(y);
+    }
+    lockSeriesRef.current = null;
     setLocked(!locked);
     if (L && wrap) setCursor(L.invX(e.clientX - wrap.getBoundingClientRect().left));
+  };
+  const onPointerLeave = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "mouse") setHover(false);
   };
   const onDoubleClick = () => {
     if (canZoom && isZoomed) resetZoom();
@@ -808,6 +973,67 @@ export function MeasureChart({
     </>
   );
 
+  // B2: értékbuborék a kurzornál (csak vizuális, `aria-hidden`: a felolvasó a `role="status"` sort kapja). Az X
+  // érték és minden látható görbe értéke a görbe színével, legfeljebb `BUBBLE_MAX_ROWS` sor, utána „+N”. Egér
+  // fölötte vagy rögzített kurzornál látszik; húzás, görgős nagyítás közben és telefonon nem. A saját rajzolójú
+  // grafikonon (vízesés) nincs: ott a függőleges hely nem érték, és a szeletek száma nem fér el.
+  const L = layoutRef.current;
+  let bubble: ReactNode = null;
+  if (
+    L &&
+    showCanvas &&
+    !painter &&
+    !phone &&
+    !loading &&
+    !panning &&
+    !wheelHide &&
+    (hover || locked) &&
+    cursor !== null &&
+    viewDomain &&
+    cursor >= viewDomain[0] &&
+    cursor <= viewDomain[1] &&
+    visible.length > 0
+  ) {
+    void layoutGen; // a layout a legutóbbi alaprajzból jön; a `layoutGen` frissíti
+    const px = L.xOf(cursor);
+    const right = L.plot.l + L.plot.w;
+    const flip = px + BUBBLE_GAP + BUBBLE_EST_W > right;
+    const rows = visible.slice(0, BUBBLE_MAX_ROWS);
+    const rest = visible.length - rows.length;
+    const estH = 22 + (rows.length + (rest > 0 ? 1 : 0)) * 16;
+    const y0 = pointerY ?? L.plot.t;
+    const top = Math.max(L.plot.t + 2, Math.min(y0 + 12, L.plot.t + L.plot.h - estH));
+    bubble = (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute z-10 flex flex-col gap-0.5 rounded-sm border border-border bg-surface-1 px-2 py-1 text-[11px] font-mono tabular-nums whitespace-nowrap shadow-sm"
+        style={flip ? { right: right + PAD.r - px + BUBBLE_GAP, top } : { left: px + BUBBLE_GAP, top }}
+        data-testid={`${testId}-bubble`}
+        data-side={flip ? "left" : "right"}
+      >
+        <span className="text-ink" data-testid={`${testId}-bubble-x`}>
+          {formatX(cursor, xAxis.kind, lang)}
+        </span>
+        {rows.map((s) => {
+          const v = valueAt(s, cursor, xAxis.kind);
+          return (
+            <span key={s.id} className="flex items-center gap-1.5" data-testid={`${testId}-bubble-${s.id}`}>
+              <SeriesSwatch colorIndex={s.colorIndex} kind={s.kind} paint={s.paint} />
+              <span className="font-semibold" style={{ color: paintCss(s.colorIndex, s.paint) }}>
+                {v === null ? "–" : formatValue(v, effectiveYAxis, lang)}
+              </span>
+            </span>
+          );
+        })}
+        {rest > 0 && (
+          <span className="text-ink-muted" data-testid={`${testId}-bubble-more`}>
+            +{rest}
+          </span>
+        )}
+      </div>
+    );
+  }
+
   // A túlcsordulást ágonként adjuk meg: a grafikon és az állapotdoboz vág, a táblázat görget. Ha a közös osztályban
   // `overflow-hidden` is van, a táblázat `overflow-auto`-ja hatástalan (a CSS-sorrend dönt), és a táblázat nem görget.
   const frameCls = `relative w-full ${heightClass} rounded-sm border border-border bg-surface-0`;
@@ -904,7 +1130,7 @@ export function MeasureChart({
     body = (
       <div
         ref={wrapRef}
-        className={`${frameCls} overflow-hidden cursor-crosshair touch-pan-y select-none`}
+        className={`${frameCls} overflow-hidden ${panning ? "cursor-grabbing" : "cursor-crosshair"} touch-pan-y select-none`}
         tabIndex={0}
         role="group"
         aria-label={label}
@@ -914,6 +1140,7 @@ export function MeasureChart({
         onPointerDown={onPointerDown}
         onPointerUp={onPointerEnd}
         onPointerCancel={onPointerEnd}
+        onPointerLeave={onPointerLeave}
         onClick={onClick}
         onDoubleClick={onDoubleClick}
         onKeyDown={onKeyDown}
@@ -937,6 +1164,7 @@ export function MeasureChart({
           aria-hidden="true"
           data-testid={`${testId}-cursor`}
         />
+        {bubble}
         {!legend && canZoom && isZoomed && (
           <button
             type="button"
