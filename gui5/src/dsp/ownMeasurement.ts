@@ -2,7 +2,13 @@
  * A felhasználó saját mérés- és célgörbe-fájljai: melyik fájl melyik csatorna, és a beolvasás hibái.
  * A fájlok csak a memóriába kerülnek (nincs mentés, nincs feltöltés).
  */
-import { FrParseError, parseFrequencyResponse, type FrCurve, type FrParseErrorCode } from "@/dsp/headphoneTarget";
+import {
+  FrParseError,
+  parseFrequencyResponseDetailed,
+  type FrCurve,
+  type FrFormatId,
+  type FrParseErrorCode,
+} from "@/dsp/headphoneTarget";
 
 /** Egy frekvenciamenet-fájl néhány tíz KB; ennél nagyobbat nem olvasunk be. */
 export const OWN_FILE_MAX_BYTES = 2 * 1024 * 1024;
@@ -12,9 +18,10 @@ export type OwnChannel = "L" | "R";
 export interface OwnCurveFile {
   fileName: string;
   curve: FrCurve;
+  format?: FrFormatId;
 }
 
-export type OwnFileErrorCode = FrParseErrorCode | "too_big" | "unreadable";
+export type OwnFileErrorCode = FrParseErrorCode | "too_big" | "unreadable" | "xlsx_unsupported";
 
 export interface OwnFileError {
   fileName: string;
@@ -24,15 +31,45 @@ export interface OwnFileError {
 
 export type OwnFileResult = { ok: true; file: OwnCurveFile } | { ok: false; error: OwnFileError };
 
-export async function readCurveFile(file: File): Promise<OwnFileResult> {
+export type OwnMeasurementFileResult =
+  | { ok: true; file: OwnCurveFile; right?: OwnCurveFile; format: FrFormatId }
+  | { ok: false; error: OwnFileError };
+
+/** Excel `.xlsx` kiterjesztés ellenőrzése (közvetlen `.xlsx`-elemző nincs, CSV-re kell menteni). */
+export function isXlsxFile(fileName: string): boolean {
+  return /\.xlsx$/i.test(fileName.trim());
+}
+
+/**
+ * Mérési fájl beolvasása: felismeri a formátumot és a többoszlopos (L/R) fájlokból mindkét csatornát visszaadja.
+ * A megjegyzés- és fejlécsorok tartalma nem marad meg.
+ */
+export async function readMeasurementFile(file: File): Promise<OwnMeasurementFileResult> {
   const fileName = file.name;
+  if (isXlsxFile(fileName)) return { ok: false, error: { fileName, code: "xlsx_unsupported" } };
   if (file.size > OWN_FILE_MAX_BYTES) return { ok: false, error: { fileName, code: "too_big" } };
   try {
-    return { ok: true, file: { fileName, curve: parseFrequencyResponse(await file.text()) } };
+    const parsed = parseFrequencyResponseDetailed(await file.text());
+    const leftFile: OwnCurveFile = { fileName, curve: parsed.left, format: parsed.format };
+    if (parsed.right) {
+      return {
+        ok: true,
+        file: leftFile,
+        right: { fileName, curve: parsed.right, format: parsed.format },
+        format: parsed.format,
+      };
+    }
+    return { ok: true, file: leftFile, format: parsed.format };
   } catch (e) {
     if (e instanceof FrParseError) return { ok: false, error: { fileName, code: e.code, line: e.line } };
     return { ok: false, error: { fileName, code: "unreadable" } };
   }
+}
+
+export async function readCurveFile(file: File): Promise<OwnFileResult> {
+  const res = await readMeasurementFile(file);
+  if (!res.ok) return res;
+  return { ok: true, file: res.file };
 }
 
 /** Fájlnév kiterjesztés nélkül, a végi ` L` / ` R` csatornajelöléssel külön (`_` és `-` elválasztó is jó). */

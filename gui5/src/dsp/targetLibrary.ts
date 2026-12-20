@@ -21,7 +21,7 @@ import {
   type FrParseErrorCode,
   type ShelfSpec,
 } from "@/dsp/headphoneTarget";
-import { OWN_FILE_MAX_BYTES } from "@/dsp/ownMeasurement";
+import { isXlsxFile, OWN_FILE_MAX_BYTES } from "@/dsp/ownMeasurement";
 import type { FormFactor, MeasurementRig } from "@/dsp/rigMap";
 
 // ---------------------------------------------------------------- formátumok és korlátok
@@ -51,12 +51,21 @@ export const TARGET_FORMS: readonly FormFactor[] = ["over-ear", "in-ear", "earbu
 /** A célgörbe felhasználási fajtája (J4 / J4b). A régi bejegyzésekben hiányozhat, ilyenkor a `form`-ból jön. */
 export type TargetKind = "headphone" | "iem" | "room";
 export const TARGET_KINDS: readonly TargetKind[] = ["headphone", "iem", "room"];
+/** Fejhallgatós úton csak ez a két fajta választható/menthető; szobagörbe (`room`) itt nem ajánlható fel. */
+export const HEADPHONE_TARGET_KINDS: readonly Exclude<TargetKind, "room">[] = ["headphone", "iem"];
 
 /** Fajta meghatározása az adatlapból: ha `kind` megadott és érvényes, az nyer, különben a `form` dönt. */
 export function targetKindFromMeta(meta: Pick<TargetMeta, "kind" | "form">): TargetKind {
   if (meta.kind && TARGET_KINDS.includes(meta.kind)) return meta.kind;
   if (meta.form === "in-ear" || meta.form === "earbud") return "iem";
   return "headphone";
+}
+
+/** Fejhallgatós úton használt alapértelmezett fajta (`room` sosem jöhet ki). */
+export function headphoneKindFromMeta(meta: Pick<TargetMeta, "kind" | "form">): Exclude<TargetKind, "room"> {
+  if (meta.kind === "iem") return "iem";
+  if (meta.kind === "headphone") return "headphone";
+  return meta.form === "in-ear" || meta.form === "earbud" ? "iem" : "headphone";
 }
 
 // ---------------------------------------------------------------- adatmodell
@@ -445,6 +454,7 @@ export type TargetFileErrorCode =
   | FrParseErrorCode
   | "too_big"
   | "unreadable"
+  | "xlsx_unsupported"
   | "bad_json"
   | "wrong_format"
   | "newer_version"
@@ -517,6 +527,7 @@ export function importTargetText(
 
 export async function readTargetFile(file: File, align: ImportAlign): Promise<TargetImportResult> {
   const fileName = file.name;
+  if (isXlsxFile(fileName)) return { ok: false, error: { fileName, code: "xlsx_unsupported" } };
   if (file.size > OWN_FILE_MAX_BYTES) return { ok: false, error: { fileName, code: "too_big" } };
   let text: string;
   try {
