@@ -389,7 +389,8 @@ public:
             cfg.maxBands,
             cfg.maxBoostDb, // <= +3.0 dB (összegzetten is)
             cfg.maxCutDb,   // pl. -24.0 dB
-            cfg.eqLimits
+            cfg.eqLimits,
+            res.rawResponse // a vágáskorlát (M1) a simítatlan görbéből számol, ha ugyanazon a rácson van
         );
         res.correctionBands = eqRes.bands;
         res.recommendedPreampDb = eqRes.targetPreampDb;

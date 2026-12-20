@@ -877,6 +877,135 @@ static void testTargetCurveAndAutoEqLimitsAndVarSmooth() {
     }
 }
 
+// M1: az automatikus korrekció ne vágjon a simított többletnél mélyebben, és a módustartomány (300 Hz) fölött
+// legfeljebb 4 dB-t. A motor útját követi: nyers görbe -> „Változó” simítás (a felület alapja) -> finalize().
+static void testM1AutoEqCutCap() {
+    std::printf("[8m] M1: vágáskorlát (simított többlet, 300 Hz fölött legfeljebb -4 dB), a valódi módus vágása megmarad\n");
+
+    auto makeRaw = [](auto shape) {
+        std::vector<FreqPoint> pts;
+        for (int i = 0; i < 240; ++i) {
+            const float f = static_cast<float>(20.0 * std::pow(20000.0 / 20.0, static_cast<double>(i) / 239.0));
+            pts.push_back({ f, static_cast<float>(shape(static_cast<double>(f))), 0.0f });
+        }
+        return pts;
+    };
+    // Peaking jellegű csúcs (dB) a log-frekvencián: q a csúcs élessége
+    auto bump = [](double f, double f0, double db, double q) {
+        const double w = f / f0;
+        return db / (1.0 + q * q * (w - 1.0 / w) * (w - 1.0 / w));
+    };
+    auto run = [](const std::vector<FreqPoint>& raw) {
+        MeasurementManager mgr;
+        MeasureConfig cfg;
+        cfg.targetType = "flat";
+        cfg.smoothingFraction = -1;       // „Változó”: 200 Hz alatt 1/24 oktáv
+        MeasureResult res;
+        res.rawResponse = raw;
+        res.smoothedResponse = smoothSpectrum(raw, cfg.smoothingFraction);
+        mgr.finalize(cfg, res);
+        return res;
+    };
+    auto totalAt = [](const std::vector<AutoEqBand>& bands, float f) {
+        float s = 0.0f;
+        for (const auto& b : bands) s += evalFilterDb(b, f);
+        return s;
+    };
+    auto printBands = [](const char* tag, const std::vector<AutoEqBand>& bands) {
+        for (const auto& b : bands) std::printf("   -> %s: %.1f Hz %+.2f dB Q %.2f\n", tag, b.freq, b.gainDb, b.q);
+    };
+
+    // Egy rácspontnyi (1/24 oktávos) tüske a görbén: a nem módusjellegű, gyorsan lecsengő csúcs nyers képe
+    auto spikeAt = [](std::vector<FreqPoint> pts, float f0, float db) {
+        size_t k = 0;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            if (std::fabs(std::log(pts[i].freq / f0)) < std::fabs(std::log(pts[k].freq / f0))) k = i;
+        }
+        pts[k].magDb += db;
+        return pts;
+    };
+    const auto flat = makeRaw([](double) { return 0.0; });
+
+    // 8m-1) Keskeny, nem módusjellegű csúcs 400 Hz-en: nyersen +6,8 dB, 1/6 oktávra simítva ~+4,6 dB.
+    //       Javítás előtt -6,8 dB-es (Q 10) vágást kapott; most az összegzett vágás ott legfeljebb 4 dB.
+    {
+        const auto raw = spikeAt(flat, 400.0f, 6.8f);
+        const float ex6 = respAt(smoothSpectrum(raw, 6), 400.0f);
+        const auto res = run(raw);
+        printBands("8m-1", res.correctionBands);
+        const float t400 = totalAt(res.correctionBands, 400.0f);
+        std::printf("   -> 8m-1: 1/6 okt. többlet 400 Hz-en %+.2f dB, összegzett vágás ott %+.2f dB\n", ex6, t400);
+        CHECK(ex6 > 3.5f && ex6 < 5.0f, "8m-1 a próbacsúcs 1/6 oktávra simítva ~+4 dB (kapott: %+.2f)", ex6);
+        CHECK(t400 >= -4.05f, "8m-1 a keskeny 400 Hz-es csúcs nem kap 4 dB-nél mélyebb vágást (kapott: %+.2f dB)", t400);
+        for (const auto& b : res.correctionBands) {
+            CHECK(b.gainDb >= -4.05f || b.freq < 300.0f,
+                  "8m-1 300 Hz fölött nincs 4 dB-nél mélyebb sáv (%.1f Hz %+.2f dB)", b.freq, b.gainDb);
+        }
+    }
+
+    // 8m-2) Széles (+7 dB, Q 2) csúcs 400 Hz-en: a vágás megvan, de a 300 Hz fölötti sávok összegzett vágása a
+    //       300–500 Hz-es zónában sehol nem mélyebb 4 dB-nél, és a Q <= 3. (A 300 Hz alatti, módustartománybeli sáv
+    //       szoknyája ezen felül beleszámíthat; az összes sáv együtt 400 Hz-en legfeljebb ~5 dB-t vághat.)
+    {
+        const auto raw = makeRaw([&](double f) { return bump(f, 400.0, 7.0, 2.0); });
+        const auto res = run(raw);
+        printBands("8m-2", res.correctionBands);
+        std::vector<AutoEqBand> above;
+        for (const auto& b : res.correctionBands) if (b.freq > 300.0f) above.push_back(b);
+        float zoneMin = 0.0f;
+        for (const auto& p : raw) {
+            if (p.freq > 300.0f && p.freq <= 500.0f) zoneMin = std::min(zoneMin, totalAt(above, p.freq));
+        }
+        const float t400 = totalAt(res.correctionBands, 400.0f);
+        std::printf("   -> 8m-2: 300 Hz fölötti sávok vágása a zónában legfeljebb %+.2f dB; összes sáv 400 Hz-en %+.2f dB\n",
+                    zoneMin, t400);
+        CHECK(zoneMin >= -4.05f, "8m-2 a 300 Hz fölötti sávok összegzett vágása legfeljebb 4 dB (kapott: %+.2f dB)", zoneMin);
+        CHECK(t400 >= -5.0f && t400 <= -3.0f, "8m-2 széles 400 Hz-es csúcs: -3..-5 dB vágás (kapott: %+.2f dB)", t400);
+        for (const auto& b : res.correctionBands) {
+            if (b.freq > 300.0f && b.freq <= 500.0f) {
+                CHECK(b.q <= 3.01f, "8m-2 300 Hz fölött a vágás Q-ja legfeljebb 3 (%.1f Hz Q %.2f)", b.freq, b.q);
+            }
+        }
+    }
+
+    // 8m-3) Valódi módus: +10 dB 120 Hz-en (Q 5). A vágás megmarad (legalább 8,5 dB), de nem mélyebb a többletnél.
+    {
+        const auto raw = makeRaw([&](double f) { return bump(f, 120.0, 10.0, 5.0); });
+        const auto res = run(raw);
+        printBands("8m-3", res.correctionBands);
+        const float t120 = totalAt(res.correctionBands, 120.0f);
+        std::printf("   -> 8m-3: összegzett vágás 120 Hz-en %+.2f dB\n", t120);
+        CHECK(t120 <= -8.5f && t120 >= -10.3f, "8m-3 a 120 Hz-es módus vágása megmarad (-8,5..-10,3 dB, kapott: %+.2f dB)", t120);
+        float qMode = 0.0f;
+        for (const auto& b : res.correctionBands) if (std::fabs(b.freq - 120.0f) < 6.0f) qMode = b.q;
+        CHECK(qMode >= 3.5f && qMode <= 7.0f, "8m-3 a módus vágásának Q-ja a csúcséhoz közeli (kapott: %.2f)", qMode);
+    }
+
+    // 8m-4) Keskeny csúcs a módustartományban (200 Hz, nyersen +9 dB): a „Változó” simítás itt nem simít, a vágás
+    //       mégse legyen mélyebb az 1/6 oktávos többletnél (~+6,5 dB). Javítás előtt -9 dB-t kapott.
+    {
+        const auto raw = spikeAt(flat, 200.0f, 9.0f);
+        const float ex6 = respAt(smoothSpectrum(raw, 6), 200.0f);
+        const auto res = run(raw);
+        printBands("8m-4", res.correctionBands);
+        const float t200 = totalAt(res.correctionBands, 200.0f);
+        std::printf("   -> 8m-4: 1/6 okt. többlet 200 Hz-en %+.2f dB, összegzett vágás ott %+.2f dB\n", ex6, t200);
+        CHECK(ex6 < 7.5f, "8m-4 a próbacsúcs 1/6 oktávra simítva jóval kisebb a nyersnél (kapott: %+.2f)", ex6);
+        CHECK(t200 < -2.0f, "8m-4 a keskeny módustartománybeli csúcs kap vágást (kapott: %+.2f dB)", t200);
+        CHECK(t200 >= -ex6 - 0.3f, "8m-4 a vágás nem mélyebb a simított többletnél (%+.2f dB vs %+.2f dB)", t200, -ex6);
+    }
+
+    // 8m-5) Völgyet továbbra sem emel: keskeny -10 dB-es kioltás 150 Hz-en
+    {
+        const auto raw = makeRaw([&](double f) { return bump(f, 150.0, -10.0, 6.0); });
+        const auto res = run(raw);
+        for (const auto& b : res.correctionBands) {
+            CHECK(!(b.gainDb > 0.1f && b.q > 3.05f), "8m-5 nincs keskeny emelés (%.1f Hz %+.2f dB Q %.2f)", b.freq, b.gainDb, b.q);
+        }
+        CHECK(totalAt(res.correctionBands, 150.0f) <= 3.05f, "8m-5 a kioltásnál legfeljebb +3 dB");
+    }
+}
+
 static void testMultiPointPowerAvgAndRecompute() {
     std::printf("[9] Több mérési pont teljesítményátlaga (5 pont), pont törlése és measurement_recompute\n");
     FakeWorld w;
@@ -1194,9 +1323,9 @@ static bool sameCurve(const std::vector<FreqPoint>& a, const std::vector<FreqPoi
 }
 
 static void testR0Parity() {
-    std::printf("[12] R0 paritás: a mérés görbéi és EQ-sávjai a módosítás előtti kódéval (1d68577) azonosak\n");
+    std::printf("[12] R0 paritás: a görbék az 1d68577-es kódéval, a sávok az M1 aranyértékével azonosak; a keepIr nem változtat\n");
     const uint32_t sr = 48000;
-    // A módosítás előtti kód kimenete (WSL, g++ 15.2, -O2): minden 10. görbepont és az összes sáv. Tűrés 1e-3 dB,
+    // A görbéknél a módosítás előtti (1d68577) kód kimenete (WSL, g++ 15.2, -O2): minden 10. görbepont. Tűrés 1e-3 dB,
     // mert a libm az utolsó jegyekben platformonként eltérhet.
     static const float goldCurve[2][24] = {
         {0.0974012613f,-0.101592302f,0.703848958f,4.11255598f,-0.18439281f,-1.08105326f,-4.63525248f,-1.7588048f,-0.410224557f,
@@ -1207,15 +1336,21 @@ static void testR0Parity() {
          -9.44137573e-05f,-0.064765811f,-0.26065731f,-0.792627573f,-1.75354493f,-2.5904038f,-2.92054319f},
     };
     static const std::vector<AutoEqBand> goldBands[2] = {
-        {{1,44.9256554f,-5.67097092f,4.31523132f},{1,103.875031f,3.0f,1.79830742f},{1,20000.0f,2.5f,1.0f},
-         {1,10900.1299f,1.24381161f,1.0f},{1,89.8979263f,-0.809881747f,3.44786596f},{1,116.605858f,0.496235311f,1.900648f},
-         {1,95.2476501f,-0.355273277f,3.44786644f}},
-        {{1,44.9256554f,-3.2277751f,5.75924683f},{1,30.8542156f,3.0f,1.41311407f},{1,138.686493f,2.73710179f,0.947612166f},
-         {1,44.9256554f,-1.72843802f,4.93426514f},{1,179.889114f,-1.5203619f,1.47694993f},{1,98.0407333f,1.00056303f,0.891986847f},
-         {1,4714.27539f,-1.325001f,0.635237932f},{1,11887.4463f,0.636771858f,1.0f},{1,164.948349f,-0.502119124f,0.947612047f},
-         {1,98.0407333f,0.503233075f,1.90064812f}},
+        {{1,44.9256554f,-5.45329285f,5.30653238f},{1,103.875031f,3.0f,1.79830742f},{1,20000.0f,2.5f,1.0f},
+         {1,10900.1299f,1.24381018f,1.0f},{1,89.8979263f,-0.853480101f,3.49420404f},{1,116.605858f,0.476195931f,1.900648f},
+         {1,46.2430763f,-0.52480334f,3.91388702f}},
+        {{1,44.9256554f,-3.01009703f,8.30448723f},{1,30.8542156f,3.0f,1.47694981f},{1,138.686493f,1.34848583f,0.977790654f},
+         {1,43.6457672f,-1.8286221f,4.80531883f},{1,4714.27539f,-1.32401991f,0.635237932f},{1,54.9997292f,0.301486999f,0.841865659f},
+         {1,47.5991325f,-0.703565836f,10.0f},{1,11887.4463f,0.636568964f,1.0f},{1,201.936157f,-0.503316641f,1.57290041f}},
     };
-    static const float goldPreamp[2] = { -2.9999783f, -2.99998212f };
+    // A sávok aranyértéke 2026-12-18 (M1) óta az M1-es kód kimenete: a vágás Q-ja a rácspontok közt interpolált
+    // félérték-szélességből jön, és a vágás legfeljebb a simított többlet (300 Hz fölött legfeljebb 4 dB). Ezért a sávok
+    // a régi (1d68577) kódéhoz képest szándékosan változtak; pl. a 0/0 eset első sávja 44,9 Hz -5,67 dB Q 4,32 helyett
+    // -5,45 dB Q 5,31, és az 1/1 esetben az előerősítés -3,00 helyett -2,99 dB. A görbék aranyértéke változatlan. Az R0
+    // célja (a keepIr semmit nem változtat) a keep=0 és a keep=1 eredmény bitre azonos voltának ellenőrzésével is megmarad.
+    static const float goldPreamp[2] = { -2.9999783f, -2.98637033f };
+    std::vector<AutoEqBand> gotBands[2][2];
+    float gotPreamp[2][2] = {};
     for (int sc = 0; sc < 2; ++sc) {
         for (int keep = 0; keep < 2; ++keep) {
             MeasureConfig cfg;
@@ -1235,20 +1370,39 @@ static void testR0Parity() {
                 CHECK(std::fabs(r.smoothedResponse[static_cast<size_t>(i) * 10].magDb - goldCurve[sc][i]) < 1e-3f,
                       "paritás %d/%d: a görbe %d. pontja %.6f (régi: %.6f)", sc, keep, i * 10,
                       r.smoothedResponse[static_cast<size_t>(i) * 10].magDb, goldCurve[sc][i]);
-            CHECK(r.correctionBands.size() == goldBands[sc].size(), "paritás %d/%d: sávszám %zu (régi: %zu)", sc, keep,
-                  r.correctionBands.size(), goldBands[sc].size());
-            for (size_t i = 0; i < goldBands[sc].size(); ++i) {
-                const auto& a = r.correctionBands[i];
-                const auto& g = goldBands[sc][i];
-                CHECK(a.type == g.type && std::fabs(a.freq - g.freq) < 1e-3f * g.freq && std::fabs(a.gainDb - g.gainDb) < 1e-3f &&
-                          std::fabs(a.q - g.q) < 1e-3f,
-                      "paritás %d/%d: %zu. sáv %.3f Hz %.4f dB Q %.4f (régi: %.3f Hz %.4f dB Q %.4f)", sc, keep, i, a.freq,
-                      a.gainDb, a.q, g.freq, g.gainDb, g.q);
-            }
-            CHECK(std::fabs(r.recommendedPreampDb - goldPreamp[sc]) < 1e-3f, "paritás: előerősítés %.6f", r.recommendedPreampDb);
+            gotBands[sc][keep] = r.correctionBands;
+            gotPreamp[sc][keep] = r.recommendedPreampDb;
             CHECK(keep == 1 ? !r.longIr.empty() : r.longIr.empty(), "a hosszú IR csak keepIr esetén van meg");
         }
+        // keepIr: a sávok és az előerősítés bitre azonosak
+        const auto& b0 = gotBands[sc][0];
+        const auto& b1 = gotBands[sc][1];
+        bool same = b0.size() == b1.size() && std::memcmp(&gotPreamp[sc][0], &gotPreamp[sc][1], sizeof(float)) == 0;
+        for (size_t i = 0; same && i < b0.size(); ++i) {
+            same = b0[i].type == b1[i].type && std::memcmp(&b0[i].freq, &b1[i].freq, sizeof(float)) == 0 &&
+                   std::memcmp(&b0[i].gainDb, &b1[i].gainDb, sizeof(float)) == 0 && std::memcmp(&b0[i].q, &b1[i].q, sizeof(float)) == 0;
+        }
+        CHECK(same, "paritás %d: a keepIr nélküli és a keepIr-es sávok és előerősítés bitre azonosak", sc);
     }
+    // Aranyérték: eltérésnél a mostani kimenetet C++ formában kiírja (az aranyérték frissítéséhez), utána bukik
+    bool goldOk = true;
+    for (int sc = 0; sc < 2; ++sc) {
+        const auto& a = gotBands[sc][0];
+        goldOk = goldOk && a.size() == goldBands[sc].size() && std::fabs(gotPreamp[sc][0] - goldPreamp[sc]) < 1e-3f;
+        for (size_t i = 0; goldOk && i < a.size(); ++i) {
+            const auto& g = goldBands[sc][i];
+            goldOk = a[i].type == g.type && std::fabs(a[i].freq - g.freq) < 1e-3f * g.freq &&
+                     std::fabs(a[i].gainDb - g.gainDb) < 1e-3f && std::fabs(a[i].q - g.q) < 1e-3f;
+        }
+    }
+    if (!goldOk) {
+        for (int sc = 0; sc < 2; ++sc) {
+            std::printf("   ARANY sc=%d előerősítés %.9gf, sávok:", sc, gotPreamp[sc][0]);
+            for (const auto& b : gotBands[sc][0]) std::printf(" {%d,%.9gf,%.9gf,%.9gf},", b.type, b.freq, b.gainDb, b.q);
+            std::printf("\n");
+        }
+    }
+    CHECK(goldOk, "paritás: a sávok és az előerősítés az aranyértékkel egyeznek (a mostani kimenet fent, ARANY sorok)");
 
     // A 300 ms-os ablakos szelet: régi értékek, és ugyanabban a buildben a hosszú IR kérése bitre nem változtatja
     MeasureConfig cfg;
@@ -2990,6 +3144,15 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: a K1 szakasz sikeres\n");
         return 0;
     }
+    // "test_room m1": csak az automatikus korrekció szakaszai (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "m1") {
+        testSmoothingAndAutoEq();
+        testTargetCurveAndAutoEqLimitsAndVarSmooth();
+        testM1AutoEqCutCap();
+        testPerChannelAutoEq();
+        std::printf("\nSIKER: az M1 szakasz sikeres\n");
+        return 0;
+    }
     std::printf("==========================================\n");
     std::printf("Aqulify Szobamérő Mag Tesztek (include/room/)\n");
     std::printf("==========================================\n");
@@ -3002,6 +3165,7 @@ int main(int argc, char** argv) {
     testMeasurementSession();
     testRealisticMicClickDcAndCal();
     testTargetCurveAndAutoEqLimitsAndVarSmooth();
+    testM1AutoEqCutCap();
     testMultiPointPowerAvgAndRecompute();
     testLevelCheckAgcDetection();
     testPerChannelAutoEq();
