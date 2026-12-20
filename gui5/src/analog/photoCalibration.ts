@@ -1,0 +1,413 @@
+/**
+ * „Fotó – élő” (2.5D) analóg grafika: kalibráció és tiszta perspektíva-/érintőszámítás (DOM és React nélkül).
+ *
+ * A koordináták az F1-ben 1:1 felbontással (1600×900, skálázás 1,0) megőrzött alaplapokhoz szólnak.
+ * - Orsós magnó: a `rear` és `front` CSS `matrix3d` homográfia tiszta függvényből készül a 4-4 sarokból;
+ *   a régi, nem használt `leftReelEllipse` / `rightReelEllipse` mezők kimaradtak; a szalag ki- és belépő
+ *   pontjai valódi külső érintők a görgők körül (`outerTangent2D`).
+ * - VU-mérő: mindkét ablak a saját kanonikus téglalapjából `matrix3d` homográfiával vetítődik a 4
+ *   `windowQuad` sarokra, így a skála alja és a tű forgáspontja követi a 0°-os alsó peremet (a 12-16-i
+ *   jobb oldali szöghiba javítása).
+ * - Lemezjátszó: itt csak az alaplapra mért ellipszisek és az orsócsap szerepelnek; a hangkar
+ *   kalibrációja az új 3D-s render-körrel együtt az F5-ben kerül be.
+ */
+import { needleAngleDeg, vuToFraction } from "./analogMath";
+
+export interface Point2D {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** Négyszög sarkai kötött sorrendben: bal felső, jobb felső, jobb alsó, bal alsó. */
+export type Quad2D = readonly [Point2D, Point2D, Point2D, Point2D];
+
+/** Oszlopfolytonos 4×4-es CSS `matrix3d` mátrix (16 szám). */
+export type Matrix4x4 = readonly [
+  number, number, number, number,
+  number, number, number, number,
+  number, number, number, number,
+  number, number, number, number,
+];
+
+export interface PlateEllipse {
+  readonly cx: number;
+  readonly cy: number;
+  readonly rx: number;
+  readonly ry: number;
+}
+
+export interface PlateRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** A három alaplap közös natív felbontása (F1: 1:1 skálázás). */
+export const PHOTO_PLATE_RESOLUTION = { width: 1600, height: 900 } as const;
+
+/* ---------- Homográfia és külső érintő (tiszta segédfüggvények) ---------- */
+
+/** 8×8-as lineáris egyenletrendszer megoldása Gaussian-eliminációval és részleges főelemkiválasztással. */
+function solveLinear8(a: number[][], b: number[]): number[] {
+  const n = 8;
+  const m = a.map((row, i) => [...row, b[i]!]);
+
+  for (let col = 0; col < n; col++) {
+    let pivotRow = col;
+    let pivotAbs = Math.abs(m[col]![col]!);
+    for (let r = col + 1; r < n; r++) {
+      const v = Math.abs(m[r]![col]!);
+      if (v > pivotAbs) {
+        pivotAbs = v;
+        pivotRow = r;
+      }
+    }
+    if (pivotAbs < 1e-12) {
+      throw new Error("A homográfia-rendszer szinguláris (elfajult négyszög).");
+    }
+    if (pivotRow !== col) {
+      const tmp = m[col]!;
+      m[col] = m[pivotRow]!;
+      m[pivotRow] = tmp;
+    }
+    const diag = m[col]![col]!;
+    for (let j = col; j <= n; j++) {
+      m[col]![j]! /= diag;
+    }
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const factor = m[r]![col]!;
+      for (let j = col; j <= n; j++) {
+        m[r]![j]! -= factor * m[col]![j]!;
+      }
+    }
+  }
+  return m.map((row) => row[n]!);
+}
+
+/**
+ * Projektív homográfia számítása a `(0, 0)–(srcW, srcH)` téglalapból a `dstQuad` 4 sarkára.
+ * Visszaadott forma: oszlopfolytonos CSS `matrix3d` (16 elem).
+ */
+export function solveHomography(srcW: number, srcH: number, dstQuad: Quad2D): Matrix4x4 {
+  const src: readonly Point2D[] = [
+    { x: 0, y: 0 },
+    { x: srcW, y: 0 },
+    { x: srcW, y: srcH },
+    { x: 0, y: srcH },
+  ];
+  const a: number[][] = [];
+  const b: number[] = [];
+
+  for (let i = 0; i < 4; i++) {
+    const u = src[i]!.x;
+    const v = src[i]!.y;
+    const x = dstQuad[i]!.x;
+    const y = dstQuad[i]!.y;
+    a.push([u, v, 1, 0, 0, 0, -u * x, -v * x]);
+    b.push(x);
+    a.push([0, 0, 0, u, v, 1, -u * y, -v * y]);
+    b.push(y);
+  }
+
+  const [h00, h01, h02, h10, h11, h12, h20, h21] = solveLinear8(a, b) as [
+    number, number, number, number, number, number, number, number,
+  ];
+  return [
+    h00, h10, 0, h20,
+    h01, h11, 0, h21,
+    0, 0, 1, 0,
+    h02, h12, 0, 1,
+  ];
+}
+
+/** CSS `matrix3d(...)` sztring előállítása. */
+export function homographyToCssMatrix3d(m: Matrix4x4): string {
+  return `matrix3d(${m.join(",")})`;
+}
+
+/** Pont előrevetítése oszlopfolytonos CSS `matrix3d` homográfián keresztül. */
+export function projectPoint(m: Matrix4x4, u: number, v: number): Point2D {
+  const x = m[0] * u + m[4] * v + m[12];
+  const y = m[1] * u + m[5] * v + m[13];
+  const w = m[3] * u + m[7] * v + m[15];
+  if (Math.abs(w) < 1e-12) {
+    throw new Error("A vetített pont a végtelenbe esik (w ≈ 0).");
+  }
+  return { x: x / w, y: y / w };
+}
+
+/** A 2D projektív 3×3 al-mátrix inverze oszlopfolytonos `Matrix4x4` alakban (képernyő → kanonikus sík). */
+export function invertHomography(m: Matrix4x4): Matrix4x4 {
+  const a = m[0], b = m[4], c = m[12];
+  const d = m[1], e = m[5], f = m[13];
+  const g = m[3], h = m[7], i = m[15];
+  const det =
+    a * (e * i - f * h) -
+    b * (d * i - f * g) +
+    c * (d * h - e * g);
+  if (Math.abs(det) < 1e-15) {
+    throw new Error("A homográfia nem invertálható.");
+  }
+  const s = 1 / det;
+  const i00 = (e * i - f * h) * s;
+  const i01 = (c * h - b * i) * s;
+  const i02 = (b * f - c * e) * s;
+  const i10 = (f * g - d * i) * s;
+  const i11 = (a * i - c * g) * s;
+  const i12 = (c * d - a * f) * s;
+  const i20 = (d * h - e * g) * s;
+  const i21 = (b * g - a * h) * s;
+  const i22 = (a * e - b * d) * s;
+  return [
+    i00, i10, 0, i20,
+    i01, i11, 0, i21,
+    0, 0, 1, 0,
+    i02, i12, 0, i22,
+  ];
+}
+
+export interface OuterTangentResult {
+  readonly normalRad: number;
+  readonly ta: Point2D;
+  readonly tb: Point2D;
+}
+
+/**
+ * Két kör közös külső érintője (mindkét kör az egyenes ugyanazon oldalán van).
+ * A `side` (±1) választja ki a bal vagy jobb oldali külső érintőt az `a → b` iránytól mérve.
+ */
+export function outerTangent2D(
+  a: Point2D,
+  ra: number,
+  b: Point2D,
+  rb: number,
+  side: 1 | -1
+): OuterTangentResult {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1e-9) {
+    throw new Error("A két kör középpontja egybeesik.");
+  }
+  const cosTheta = Math.max(-1, Math.min(1, (ra - rb) / dist));
+  const normalRad = Math.atan2(dy, dx) + side * Math.acos(cosTheta);
+  const ux = Math.cos(normalRad);
+  const uy = Math.sin(normalRad);
+  return {
+    normalRad,
+    ta: { x: a.x + ra * ux, y: a.y + ra * uy },
+    tb: { x: b.x + rb * ux, y: b.y + rb * uy },
+  };
+}
+
+/* ---------- Orsós magnó kalibráció ---------- */
+
+export const PHOTO_REEL_CALIBRATION = {
+  canonicalPlane: {
+    width: 1000,
+    height: 880,
+    reelRadius: 280,
+    tapeMinRadius: 122,
+    tapeMaxRadius: 258,
+    leftHub: { x: 223.2, y: 181.2 } satisfies Point2D,
+    rightHub: { x: 816.1, y: 179.7 } satisfies Point2D,
+  },
+  /** A hátsó orsó-/tekercssík 4 sarka (1600×900 képernyőtér). */
+  rearFaceplateQuad: [
+    { x: 448, y: 102 },
+    { x: 1162, y: 166 },
+    { x: 1216, y: 788 },
+    { x: 452, y: 804 },
+  ] satisfies Quad2D,
+  /** Az első orsóperem-sík 4 sarka: a hátsótól előre eltolva az előlap-normális mentén. */
+  frontFaceplateQuad: [
+    { x: 459, y: 97 },
+    { x: 1171, y: 161 },
+    { x: 1225, y: 783 },
+    { x: 463, y: 799 },
+  ] satisfies Quad2D,
+  hubCaps: {
+    left: { x: 568, y: 176, width: 136, height: 140 } satisfies PlateRect,
+    right: { x: 1000, y: 211, width: 122, height: 126 } satisfies PlateRect,
+  },
+  tapeWaypoints: {
+    leftOuterRoller: { x: 544, y: 535 } satisfies Point2D,
+    leftInnerRoller: { x: 624, y: 514 } satisfies Point2D,
+    headLeft: { x: 714, y: 540 } satisfies Point2D,
+    headCenter: { x: 844, y: 562 } satisfies Point2D,
+    capstanPinch: { x: 986, y: 566 } satisfies Point2D,
+    rightInnerRoller: { x: 1076, y: 532 } satisfies Point2D,
+    rightOuterRoller: { x: 1154, y: 556 } satisfies Point2D,
+    /** A két külső feszítőgörgő sugara kanonikus előlap-egységben (kb. 16 px a képen). */
+    rollerCanonicalRadius: 22,
+  },
+  counterDisplayRect: { x: 1054, y: 602, width: 94, height: 46 } satisfies PlateRect,
+} as const;
+
+export const REEL_REAR_MATRIX3D: Matrix4x4 = solveHomography(
+  PHOTO_REEL_CALIBRATION.canonicalPlane.width,
+  PHOTO_REEL_CALIBRATION.canonicalPlane.height,
+  PHOTO_REEL_CALIBRATION.rearFaceplateQuad
+);
+
+export const REEL_FRONT_MATRIX3D: Matrix4x4 = solveHomography(
+  PHOTO_REEL_CALIBRATION.canonicalPlane.width,
+  PHOTO_REEL_CALIBRATION.canonicalPlane.height,
+  PHOTO_REEL_CALIBRATION.frontFaceplateQuad
+);
+
+const REEL_REAR_INV_MATRIX3D: Matrix4x4 = invertHomography(REEL_REAR_MATRIX3D);
+
+export interface ReelSideTapeTangent {
+  /** Érintőpont a tekercsen (kanonikus előlap-síkban). */
+  readonly packCanonical: Point2D;
+  /** Érintőpont a külső görgőn (kanonikus előlap-síkban). */
+  readonly rollerCanonical: Point2D;
+  /** A görgő középpontja kanonikus előlap-síkban. */
+  readonly rollerCenterCanonical: Point2D;
+  /** Érintőpont a tekercsen (1600×900 képernyőtér). */
+  readonly packScreen: Point2D;
+  /** Érintőpont a külső görgőn (1600×900 képernyőtér). */
+  readonly rollerScreen: Point2D;
+}
+
+/**
+ * A bal és jobb szalagtekercs valódi külső érintője a külső feszítőgörgőkhöz.
+ * A görgők középpontjait visszavetítjük a kanonikus síkba, ott számoljuk a külső érintőt
+ * (`outerTangent2D`), majd előrevetítjük a `1600×900`-as képernyőtérbe.
+ */
+export function reelTapeTangents(
+  leftPackR: number,
+  rightPackR: number
+): { left: ReelSideTapeTangent; right: ReelSideTapeTangent } {
+  const { leftHub, rightHub } = PHOTO_REEL_CALIBRATION.canonicalPlane;
+  const { leftOuterRoller, rightOuterRoller, rollerCanonicalRadius } = PHOTO_REEL_CALIBRATION.tapeWaypoints;
+
+  const leftRollerCan = projectPoint(REEL_REAR_INV_MATRIX3D, leftOuterRoller.x, leftOuterRoller.y);
+  const rightRollerCan = projectPoint(REEL_REAR_INV_MATRIX3D, rightOuterRoller.x, rightOuterRoller.y);
+
+  // A bal tekercsről lefelé a bal oldalon (+1), a jobb tekercsre alulról a jobb oldalon (-1) fut a szalag.
+  const tL = outerTangent2D(leftHub, leftPackR, leftRollerCan, rollerCanonicalRadius, 1);
+  const tR = outerTangent2D(rightHub, rightPackR, rightRollerCan, rollerCanonicalRadius, -1);
+
+  return {
+    left: {
+      packCanonical: tL.ta,
+      rollerCanonical: tL.tb,
+      rollerCenterCanonical: leftRollerCan,
+      packScreen: projectPoint(REEL_REAR_MATRIX3D, tL.ta.x, tL.ta.y),
+      rollerScreen: projectPoint(REEL_REAR_MATRIX3D, tL.tb.x, tL.tb.y),
+    },
+    right: {
+      packCanonical: tR.ta,
+      rollerCanonical: tR.tb,
+      rollerCenterCanonical: rightRollerCan,
+      packScreen: projectPoint(REEL_REAR_MATRIX3D, tR.ta.x, tR.ta.y),
+      rollerScreen: projectPoint(REEL_REAR_MATRIX3D, tR.tb.x, tR.tb.y),
+    },
+  };
+}
+
+/* ---------- VU-mérő kalibráció (homográfia mindkét ablakra) ---------- */
+
+export interface PhotoVuPeakLamp {
+  readonly cx: number;
+  readonly cy: number;
+  readonly rx: number;
+  readonly ry: number;
+}
+
+export interface PhotoVuSideCalibration {
+  readonly windowQuad: Quad2D;
+  readonly peakLamp: PhotoVuPeakLamp;
+  readonly matrix3d: Matrix4x4;
+}
+
+/** Kanonikus (síkbeli) VU-ablak, amelyet a 4 `windowQuad` sarokra vetítünk. */
+export const PHOTO_VU_CANONICAL = {
+  width: 400,
+  height: 260,
+  /** A tű forgáspontja az ablak alsó éle alatt (a valódi ablak alsó, 0°-os peremével párhuzamos síkban). */
+  pivot: { x: 200, y: 312 } satisfies Point2D,
+  arcRadius: 216,
+  subArcRadius: 186,
+  tickOuterRadius: 234,
+} as const;
+
+const VU_LEFT_QUAD: Quad2D = [
+  { x: 376, y: 250 },
+  { x: 806, y: 276 },
+  { x: 806, y: 542 },
+  { x: 376, y: 542 },
+];
+
+const VU_RIGHT_QUAD: Quad2D = [
+  { x: 954, y: 286 },
+  { x: 1308, y: 308 },
+  { x: 1308, y: 542 },
+  { x: 954, y: 542 },
+];
+
+export const PHOTO_VU_CALIBRATION: { left: PhotoVuSideCalibration; right: PhotoVuSideCalibration } = {
+  left: {
+    windowQuad: VU_LEFT_QUAD,
+    peakLamp: { cx: 274, cy: 424, rx: 26, ry: 31 },
+    matrix3d: solveHomography(PHOTO_VU_CANONICAL.width, PHOTO_VU_CANONICAL.height, VU_LEFT_QUAD),
+  },
+  right: {
+    windowQuad: VU_RIGHT_QUAD,
+    peakLamp: { cx: 1414, cy: 456, rx: 21, ry: 26 },
+    matrix3d: solveHomography(PHOTO_VU_CANONICAL.width, PHOTO_VU_CANONICAL.height, VU_RIGHT_QUAD),
+  },
+};
+
+/** Polár → kanonikus VU-ablak pont (`angleDeg`: 0° függőlegesen felfelé, + jobbra). */
+export function vuCanonicalPolarPoint(radius: number, angleDeg: number): Point2D {
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  return {
+    x: PHOTO_VU_CANONICAL.pivot.x + radius * Math.cos(rad),
+    y: PHOTO_VU_CANONICAL.pivot.y + radius * Math.sin(rad),
+  };
+}
+
+/** VU-érték (−20…+3) vetített képernyőpontja (`1600×900`) az `analogMath` feszültségarányos skálájából. */
+export function vuScalePointScreen(side: "left" | "right", vu: number, radius = PHOTO_VU_CANONICAL.arcRadius): Point2D {
+  const angleDeg = needleAngleDeg(vuToFraction(vu));
+  const p = vuCanonicalPolarPoint(radius, angleDeg);
+  return projectPoint(PHOTO_VU_CALIBRATION[side].matrix3d, p.x, p.y);
+}
+
+/** Pont ellenőrzése a konvex/trapéz `windowQuad` belsejében. */
+export function isPointInVuWindow(side: "left" | "right", p: Point2D, marginPx = 0): boolean {
+  const [tl, tr, br, bl] = PHOTO_VU_CALIBRATION[side].windowQuad;
+  const xMin = Math.max(tl.x, bl.x) + marginPx;
+  const xMax = Math.min(tr.x, br.x) - marginPx;
+  if (p.x < xMin || p.x > xMax) return false;
+  const tx = (p.x - tl.x) / (tr.x - tl.x);
+  const bx = (p.x - bl.x) / (br.x - bl.x);
+  const yTop = tl.y + tx * (tr.y - tl.y) + marginPx;
+  const yBot = bl.y + bx * (br.y - bl.y) - marginPx;
+  return p.y >= yTop && p.y <= yBot;
+}
+
+/* ---------- Lemezjátszó alaplap kalibráció (hangkar nélkül: F5) ---------- */
+
+/**
+ * A `turntable_plate.webp` (`1600×900`) képen közvetlenül mért ellipszisek és orsócsap.
+ * A hangkar kalibrációja az új 3D-s render-körrel együtt az F5 lépésben kerül be.
+ */
+export const PHOTO_TURNTABLE_PLATE_CALIBRATION = {
+  platterVinylEllipse: { cx: 711, cy: 338, rx: 400, ry: 111 } satisfies PlateEllipse,
+  centerLabelEllipse: { cx: 711, cy: 328, rx: 132, ry: 38 } satisfies PlateEllipse,
+  spindlePin: { x: 711, baseY: 326, topY: 299 },
+  strobeRingEllipse: {
+    cx: 712,
+    cy: 379,
+    rx: 423,
+    ry: 118,
+    dotCount: 48,
+    rowOffsetY: 8,
+  },
+} as const;

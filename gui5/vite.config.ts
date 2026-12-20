@@ -45,6 +45,12 @@ function aqulifyIifeHtmlPlugin(version: string): Plugin {
   };
 }
 
+// Csak a gui5/src/assets/plates/*.webp képek ágyazódnak be data-URL-ként (3 fix dist fájl, file:// kompatibilis)
+export function isInlinePhotoPlate(filePath: string): boolean {
+  const norm = filePath.replace(/\\/g, "/");
+  return /(?:^|\/)src\/assets\/plates\/[^/]+\.webp$/i.test(norm);
+}
+
 const appVersion = readAppVersion();
 
 export default defineConfig({
@@ -71,6 +77,8 @@ export default defineConfig({
     emptyOutDir: true,
     cssCodeSplit: false,
     sourcemap: false,
+    // Célzott beágyazás: csak a src/assets/plates/*.webp képek; más fájlokra marad a Vite alapértelmezett határa
+    assetsInlineLimit: (filePath) => (isInlinePhotoPlate(filePath) ? true : undefined),
     commonjsOptions: {
       include: [/third_party[/\\]qrcode-generator/, /node_modules/],
     },
