@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { armTargetAngle, grooveRadius, needleAngleDeg, reelRadii, REEL, TT, vuToFraction } from "@/analog/analogMath";
-import { ANALOG_MACHINES, ANALOG_STYLES, stylesForMachine, VU_STYLES } from "@/analog/analogSettings";
+import { ANALOG_MACHINES, DRAWN_ANALOG_STYLES, DRAWN_VU_STYLES, stylesForMachine } from "@/analog/analogSettings";
 import { useAppStore } from "@/store/appStore";
 import { grooveRadii, nabFlangePath, pinchCenter, REEL_LAYOUT, TAPE_Y, TT_LAYOUT, vuLayout } from "@/views/sound/analog/geometry";
 import { REEL_ROTATING_PARTS } from "@/views/sound/analog/ReelDrawing";
@@ -368,7 +368,7 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
 
   it("orsós magnó (G4): forgó csoportban nincs mask és filter; a perem kivágása evenodd útvonal (mindhárom stílusban)", () => {
     act(() => root.render(<AnalogStage />));
-    for (const s of ANALOG_STYLES.filter((x) => x !== "card")) {
+    for (const s of DRAWN_ANALOG_STYLES) {
       click(`btn-analog-style-${s}`);
       runFrames(3);
       const drawing = q('[data-testid="analog-drawing"]')!;
@@ -455,7 +455,7 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
   it("lemezjátszó (G5): csak a címke és a pöttyök forognak; a lemez, a barázdák és a fénycsík áll; forgó csoportban nincs mask és filter (mindhárom stílusban)", () => {
     useDspStore.setState({ analogMachine: "tt" });
     act(() => root.render(<AnalogStage />));
-    for (const s of ANALOG_STYLES.filter((x) => x !== "card")) {
+    for (const s of DRAWN_ANALOG_STYLES) {
       click(`btn-analog-style-${s}`);
       runFrames(60);
       const drawing = q('[data-testid="analog-drawing"]')!;
@@ -612,7 +612,7 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
     act(() => root.render(<AnalogStage />));
     for (const lang of ["hu", "en"] as const) {
       act(() => useAppStore.setState({ lang }));
-      for (const s of ANALOG_STYLES) {
+      for (const s of DRAWN_ANALOG_STYLES) {
         click(`btn-analog-style-${s}`);
         const lay = vuLayout(s);
         for (const i of [0, 1] as const) {
@@ -657,7 +657,7 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
     (ref) => {
       useDspStore.setState({ analogMachine: "vu", vuRef: ref });
       act(() => root.render(<AnalogStage />));
-      for (const s of VU_STYLES) {
+      for (const s of DRAWN_VU_STYLES) {
         click(`btn-analog-style-${s}`);
         for (let k = 0; k < 60; k++) {
           act(() => spectrumListener?.({ type: "spectrum", peak: -9, peak_l: -9, peak_r: -9, rms_l: ref, rms_r: ref }));
@@ -694,7 +694,7 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
   it("VU (G3): Fém / Fa / Vonalas mérőnként külön SVG; a „0 VU = …” a forgáspont-takarón, a tű alatt; a díszítés Alacsony grafikán rejthető", () => {
     useDspStore.setState({ analogMachine: "vu" });
     act(() => root.render(<AnalogStage />));
-    for (const s of ANALOG_STYLES) {
+    for (const s of DRAWN_ANALOG_STYLES) {
       click(`btn-analog-style-${s}`);
       runFrames(2);
       const pair = q('[data-testid="analog-vu-pair"]')!;

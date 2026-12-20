@@ -13,6 +13,7 @@ import {
 import type { AnalogMotionState } from "@/analog/analogMotion";
 import {
   ANALOG_MACHINES,
+  resolveAnalogStyle,
   stylesForMachine,
   type AnalogMachine,
   type AnalogStyle,
@@ -36,7 +37,8 @@ import { TurntableDrawing, type TurntableLabel } from "./analog/TurntableDrawing
 import { VuDrawing, vuLampColors } from "./analog/VuDrawing";
 
 /**
- * Analóg fül: orsós magnó, lemezjátszó és két VU-mérő, három stílusban (Fém, Fa, Vonalas).
+ * Analóg fül: orsós magnó, lemezjátszó és két VU-mérő, három stílusban (Fém, Fa, Vonalas). A „Fotó – élő” stílus
+ *   gépenként csak akkor választható, ha a gép fotókomponense kész (`PHOTO_READY_MACHINES`).
  * - Az adatfolyam, a mozgás és a geometria a V1b moduljaiból jön (`@/analog/*`); a rajzok (V1c) csak a képkockánként
  *   változó attribútumokat kapják meg, React-újrarenderelés nélkül.
  * - R5: csak akkor van mountolva, ha a színpad az Analóg nézetben áll; képkockát csak látható fülön és mozgáskor kér.
@@ -324,7 +326,8 @@ export function AnalogStage() {
   const setStyle = useDspStore((s) => s.setAnalogStyle);
   const vuRef = useDspStore((s) => s.vuRef);
   const setVuRef = useDspStore((s) => s.setVuRef);
-  const look = styles[machine];
+  // a ténylegesen kirajzolható stílus: a még nem kész „Fotó – élő” helyett a gép alapstílusa (nincs üres keret)
+  const look = resolveAnalogStyle(machine, styles[machine]);
 
   // a lemezcímke: cím, előadó, borító (a lejátszósávval azonos forrásból)
   const mediaOn = usePlayerStore((s) => s.media.available);

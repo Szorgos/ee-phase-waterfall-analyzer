@@ -62,6 +62,7 @@ import {
   useTargetOverlayStore,
 } from "@/store/targetOverlayStore";
 import {
+  isAnalogStyleForMachine,
   loadAnalogMachine,
   loadAnalogStyles,
   loadVuRef,
@@ -1397,6 +1398,8 @@ export const useDspStore = create<DspState>((set, get) => ({
     set({ analogMachine: machine });
   },
   setAnalogStyle: (machine, style) => {
+    // csak a géphez választható stílus (a még nem kész „Fotó – élő” nem kerülhet be: nem lehet üres keret)
+    if (!isAnalogStyleForMachine(machine, style)) return;
     const next = { ...get().analogStyles, [machine]: style };
     saveAnalogStyles(next);
     set({ analogStyles: next });
