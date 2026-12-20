@@ -217,7 +217,7 @@ bool FilePlayer::reopenAudible(bool dsdOnly, bool keepLeadOnRateChange) {
         }
         seekInternal(reopenPos, settle);
     }
-    if (prevState == State::Paused) pause();
+    if (prevState == State::Paused) pauseInternal(/*fadeOut=*/false);
     return true;
 }
 
@@ -332,8 +332,12 @@ bool FilePlayer::openSegment(std::unique_ptr<Segment> seg, std::string* error) {
 }
 
 void FilePlayer::replaceTrackLocked(std::unique_ptr<Segment> seg, bool streamStopped) {
+    ++pauseWaitEpoch_;
+    pausePending_.store(false, std::memory_order_release);
     settleEpoch_.fetch_add(1, std::memory_order_relaxed);   // kézi számváltás: a puffer ürül és újratölt
     out_->lock();                       // a render most nem fut: a puffer biztonságosan üríthető
+    out_->clearDspPauseFade();
+    resetFadeRtLocked();
     const bool dop = dopActive_.load() && seg->dopRaw != nullptr;
     if (dop) {
         seg->total = seg->dopTotal;
@@ -371,6 +375,10 @@ void FilePlayer::replaceTrackLocked(std::unique_ptr<Segment> seg, bool streamSto
 }
 
 bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* error, bool modeChanged) {
+    ++pauseWaitEpoch_;
+    pausePending_.store(false, std::memory_order_release);
+    if (out_) out_->clearDspPauseFade();
+    resetFadeRtLocked();
     settleEpoch_.fetch_add(1, std::memory_order_relaxed);   // új hangfolyam: indulás, új mintavétel, újranyitás
     if (seg->dopRaw) {
         std::string dopErr;
@@ -523,6 +531,10 @@ void FilePlayer::dropPrefetched() {
 }
 
 void FilePlayer::stopLocked() {
+    ++pauseWaitEpoch_;
+    pausePending_.store(false, std::memory_order_release);
+    if (out_) out_->clearDspPauseFade();
+    armFadeLocked(FadeCmd::None);
     pending_.reset();
     dopActive_ = false;
     dopDsdRate_ = 0;
@@ -534,6 +546,7 @@ void FilePlayer::stopLocked() {
     if (state_.load() == State::Idle) return;
     state_ = State::Idle;
     out_->close();
+    resetFadeRtLocked();
     segs_.clear();
 }
 
@@ -573,6 +586,8 @@ bool FilePlayer::reopenReleasedLocked() {
     }
     // Kattanásmentes folytatás: a DAC (kizárólagos módban) újra órajelre áll, a hangfolyam rövid csenddel kezd
     out_->lock();
+    out_->clearDspPauseFade();
+    resetFadeRtLocked();
     if (out_->settlesOnRateChange()) {
         const uint64_t lead = static_cast<uint64_t>(rate_) * kRateSettleMs / 1000;
         leadTotal_ = dop ? (lead & ~uint64_t(1)) : lead;
@@ -589,31 +604,114 @@ void FilePlayer::stop() {
     stopLocked();
 }
 
+void FilePlayer::armFadeLocked(FadeCmd cmd) noexcept {
+    const uint32_t sr = rate_ > 0 ? rate_ : 48000u;
+    fadeInLen_.store(resumeFadeInFrames(sr), std::memory_order_relaxed);
+    fadeOutLen_.store(pauseFadeOutFrames(sr), std::memory_order_relaxed);
+    fadeOutDone_.store(cmd != FadeCmd::FadeOut, std::memory_order_relaxed);
+    fadeCmd_.store(cmd, std::memory_order_relaxed);
+    fadeCmdGen_.fetch_add(1u, std::memory_order_release);
+}
+
+void FilePlayer::resetFadeRtLocked() noexcept {
+    const uint32_t sr = rate_ > 0 ? rate_ : 48000u;
+    fadeInLen_.store(resumeFadeInFrames(sr), std::memory_order_relaxed);
+    fadeOutLen_.store(pauseFadeOutFrames(sr), std::memory_order_relaxed);
+    fadeOutDone_.store(true, std::memory_order_relaxed);
+    fadeCmd_.store(FadeCmd::None, std::memory_order_relaxed);
+    const uint32_t g = fadeCmdGen_.fetch_add(1u, std::memory_order_release) + 1u;
+    rtFadeGen_ = g;
+    rtFadeMode_ = FadeCmd::None;
+    rtFadeLen_ = 1u;
+    rtFadeRem_ = 0u;
+    rtGain_ = 1.0f;
+}
+
 void FilePlayer::play() {
-    const State pre = state_.load();
-    if (pre == State::Idle || pre == State::Playing) return;
+    const State pre = state_.load(std::memory_order_acquire);
+    if (pre == State::Idle || (pre == State::Playing && !pausePending_.load(std::memory_order_acquire))) return;
     // A m_ zár nélkül állítjuk meg a külső lejátszókat szünet / végéről újraindításkor
     invokeBeforePlay();
     std::lock_guard<std::mutex> lk(m_);
-    const State s = state_.load();
-    if (s == State::Idle || s == State::Playing) return;
-    if (s == State::Ended) seekLocked(0);   // a vége után elölről
+    const State s = state_.load(std::memory_order_acquire);
+    const bool interruptingPause = (s == State::Playing && pausePending_.load(std::memory_order_acquire));
+    if (s == State::Idle || (s == State::Playing && !interruptingPause)) return;
+    ++pauseWaitEpoch_;
+    pausePending_.store(false, std::memory_order_release);
+    if (out_) out_->clearDspPauseFade();
+    const bool resumeFromPause = (s == State::Paused || interruptingPause);
+    if (s == State::Ended) seekLocked(0);   // a vége után elölről (bitpontosan az első mintától)
     if (outputReleased_.load() && !reopenReleasedLocked()) return;   // a kimenetet közben más használta: újranyitás
-    state_ = State::Playing;
+    if (resumeFromPause && !dopActive_.load() && rate_ > 0) {
+        armFadeLocked(FadeCmd::FadeIn);     // szünetből folytatáskor 5 ms felúsztatás
+    } else {
+        armFadeLocked(FadeCmd::None);
+    }
+    state_.store(State::Playing, std::memory_order_release);
     out_->setActive(true);
     cv_.notify_all();
 }
 
 void FilePlayer::pause() {
-    std::lock_guard<std::mutex> lk(m_);
-    if (state_.load() != State::Playing) return;
-    state_ = State::Paused;
+    pauseInternal(/*fadeOut=*/true);
+}
+
+void FilePlayer::pauseInternal(bool fadeOut) {
+    std::unique_lock<std::mutex> lk(m_);
+    if (state_.load(std::memory_order_acquire) != State::Playing) return;
+
+    const bool dop = dopActive_.load();
+    const uint64_t dspLat = (!dop && out_) ? out_->dspLatencyFrames() : 0;
+    bool waitDspFade = false;
+    bool waitRenderFade = false;
+
+    if (fadeOut && !dop && rate_ > 0) {
+        if (dspLat > 0 && out_) {
+            // Késleltetett saját DSP-lánc (pl. hosszú FIR/SPM EQ vagy konvolver, akár 2 s):
+            // a halkításnak a lánc végén is meg kell történnie a lekapcsolás és az ürítés előtt.
+            waitDspFade = out_->startDspPauseFade(rate_);
+        }
+        if (leadIn_.load() == 0) {
+            armFadeLocked(FadeCmd::FadeOut);
+            waitRenderFade = true;
+        }
+    }
+
+    if (waitDspFade || waitRenderFade) {
+        const uint64_t myEpoch = ++pauseWaitEpoch_;
+        pausePending_.store(true, std::memory_order_release);
+        lk.unlock();
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kPauseFadeTimeoutMs);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (state_.load(std::memory_order_acquire) != State::Playing) break;
+            const bool done = waitDspFade ? out_->dspPauseFadeDone()
+                                          : fadeOutDone_.load(std::memory_order_acquire);
+            if (done) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+
+        lk.lock();
+        pausePending_.store(false, std::memory_order_release);
+        // Ha a várakozás alatt más vezérlőhívás (play / stop / open / seek) futott, nem írjuk felül az új állapotot.
+        if (pauseWaitEpoch_ != myEpoch || state_.load(std::memory_order_acquire) != State::Playing) {
+            cv_.notify_all();
+            return;
+        }
+    } else {
+        ++pauseWaitEpoch_;
+        pausePending_.store(false, std::memory_order_release);
+    }
+
+    state_.store(State::Paused, std::memory_order_release);
     out_->setActive(false);
+    if (out_) out_->clearDspPauseFade();
+
     // Késleltető DSP-lánc a kimeneten (a lejátszó hosszú szűrője, akár 2 s): a lánc szünetkor kiürül, hogy folytatáskor
     // ne a szünet előtt beolvasott, a láncban várakozó hang szóljon. A dekóder a hallott helyre áll vissza (a láncban
     // várakozó rész újra dekódolódik), így semmi nem vész el. Élő folyamnál (internetrádió) nincs tekerés: ott csak a
     // kimenet és a lánc ürül, a lejátszó pufferében várakozó rész folytatáskor szól.
-    if (out_->dspLatencyFrames() > 0) {
+    if (fadeOut && out_->dspLatencyFrames() > 0) {
         const Segment* a = audibleLocked();
         if (a && a->total > 0) {
             const uint64_t t = audibleFrame();
@@ -625,10 +723,12 @@ void FilePlayer::pause() {
             out_->unlock();
         }
     }
+    armFadeLocked(FadeCmd::Silence);
+    cv_.notify_all();
 }
 
 void FilePlayer::toggle() {
-    if (state_.load() == State::Playing) pause();
+    if (state_.load(std::memory_order_acquire) == State::Playing && !pausePending_.load(std::memory_order_acquire)) pause();
     else play();
 }
 
@@ -649,8 +749,12 @@ void FilePlayer::seekInternal(double seconds, bool settleLead) {
 }
 
 void FilePlayer::seekLocked(uint64_t frame, bool settleLead) {
+    ++pauseWaitEpoch_;
+    pausePending_.store(false, std::memory_order_release);
     settleEpoch_.fetch_add(1, std::memory_order_relaxed);   // tekerés: a puffer ürül és újratölt
     out_->lock();                       // a render most nem fut: a puffer biztonságosan üríthető
+    out_->clearDspPauseFade();
+    resetFadeRtLocked();
     // A hallott szám marad egyedül az idővonalon (a már előre dekódolt következő szám kiesik, a sor újra megadja)
     const size_t k = audibleIndexLocked();
     if (k > 0) segs_.erase(segs_.begin(), segs_.begin() + static_cast<std::ptrdiff_t>(k));
@@ -1018,8 +1122,56 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
     return false;
 }
 void FilePlayer::render(float* stereo, size_t frames) {
-    if (state_.load() != State::Playing) {
+    if (state_.load(std::memory_order_acquire) != State::Playing) {
         std::memset(stereo, 0, frames * 2 * sizeof(float));
+        return;
+    }
+    const uint32_t gen = fadeCmdGen_.load(std::memory_order_acquire);
+    if (gen != rtFadeGen_) {
+        rtFadeGen_ = gen;
+        const FadeCmd cmd = fadeCmd_.load(std::memory_order_relaxed);
+        if (cmd == FadeCmd::None) {
+            rtFadeMode_ = FadeCmd::None;
+            rtFadeLen_ = 1u;
+            rtFadeRem_ = 0u;
+            rtGain_ = 1.0f;
+        } else if (cmd == FadeCmd::Silence) {
+            rtFadeMode_ = FadeCmd::Silence;
+            rtFadeLen_ = 1u;
+            rtFadeRem_ = 0u;
+            rtGain_ = 0.0f;
+        } else if (cmd == FadeCmd::FadeIn) {
+            const uint32_t len = std::max<uint32_t>(1u, fadeInLen_.load(std::memory_order_relaxed));
+            const float startGain = (rtFadeMode_ == FadeCmd::FadeOut) ? rtGain_ : 0.0f;
+            rtGain_ = startGain;
+            rtFadeLen_ = len;
+            rtFadeRem_ = static_cast<uint32_t>(
+                std::clamp((1.0f - startGain) * static_cast<float>(len) + 0.5f, 0.0f, static_cast<float>(len)));
+            if (rtFadeRem_ == 0u) {
+                rtGain_ = 1.0f;
+                rtFadeMode_ = FadeCmd::None;
+            } else {
+                rtFadeMode_ = FadeCmd::FadeIn;
+            }
+        } else if (cmd == FadeCmd::FadeOut) {
+            const uint32_t len = std::max<uint32_t>(1u, fadeOutLen_.load(std::memory_order_relaxed));
+            const float startGain = (leadIn_.load(std::memory_order_relaxed) > 0 || rtFadeMode_ == FadeCmd::Silence)
+                                        ? 0.0f
+                                        : ((rtFadeMode_ == FadeCmd::None) ? 1.0f : rtGain_);
+            rtGain_ = startGain;
+            rtFadeLen_ = len;
+            rtFadeRem_ = static_cast<uint32_t>(
+                std::clamp(startGain * static_cast<float>(len) + 0.5f, 0.0f, static_cast<float>(len)));
+            rtFadeMode_ = FadeCmd::FadeOut;
+            if (rtFadeRem_ == 0u) {
+                rtGain_ = 0.0f;
+                fadeOutDone_.store(true, std::memory_order_release);
+            }
+        }
+    }
+    if (rtFadeMode_ == FadeCmd::Silence || (rtFadeMode_ == FadeCmd::FadeOut && rtFadeRem_ == 0u)) {
+        std::memset(stereo, 0, frames * 2 * sizeof(float));
+        if (rtFadeMode_ == FadeCmd::FadeOut) fadeOutDone_.store(true, std::memory_order_release);
         return;
     }
     // A hangfolyam eleji csend (kattanásmentes váltás): a DAC ez alatt áll az új órajelre; a pozíciót nem lépteti
@@ -1032,20 +1184,61 @@ void FilePlayer::render(float* stereo, size_t frames) {
         frames -= z;
     }
     const uint64_t r = rd_.load(), w = wr_.load(std::memory_order_acquire);
-    const size_t n = std::min<size_t>(frames, static_cast<size_t>(w - r));
-    for (size_t i = 0; i < n; ++i) {
-        const size_t idx = static_cast<size_t>((r + i) % ringFrames_) * 2;
-        stereo[2 * i] = ring_[idx];
-        stereo[2 * i + 1] = ring_[idx + 1];
+    const size_t avail = static_cast<size_t>(w - r);
+    const size_t wantFrames = (rtFadeMode_ == FadeCmd::FadeOut)
+                                  ? std::min<size_t>(frames, static_cast<size_t>(rtFadeRem_))
+                                  : frames;
+    const size_t n = std::min<size_t>(wantFrames, avail);
+    if (rtFadeMode_ == FadeCmd::None) {
+        // Normál lejátszás: szorzás nélküli, bitpontos másolás
+        for (size_t i = 0; i < n; ++i) {
+            const size_t idx = static_cast<size_t>((r + i) % ringFrames_) * 2;
+            stereo[2 * i] = ring_[idx];
+            stereo[2 * i + 1] = ring_[idx + 1];
+        }
+    } else if (rtFadeMode_ == FadeCmd::FadeIn) {
+        const float inv = 1.0f / static_cast<float>(rtFadeLen_);
+        for (size_t i = 0; i < n; ++i) {
+            const size_t idx = static_cast<size_t>((r + i) % ringFrames_) * 2;
+            stereo[2 * i] = ring_[idx];
+            stereo[2 * i + 1] = ring_[idx + 1];
+            if (rtFadeMode_ == FadeCmd::FadeIn) {
+                --rtFadeRem_;
+                if (rtFadeRem_ == 0u) {
+                    rtGain_ = 1.0f;
+                    rtFadeMode_ = FadeCmd::None;
+                } else {
+                    rtGain_ = 1.0f - static_cast<float>(rtFadeRem_) * inv;
+                    stereo[2 * i] *= rtGain_;
+                    stereo[2 * i + 1] *= rtGain_;
+                }
+            }
+        }
+    } else { // FadeCmd::FadeOut
+        const float inv = 1.0f / static_cast<float>(rtFadeLen_);
+        for (size_t i = 0; i < n; ++i) {
+            --rtFadeRem_;
+            rtGain_ = static_cast<float>(rtFadeRem_) * inv;
+            const size_t idx = static_cast<size_t>((r + i) % ringFrames_) * 2;
+            stereo[2 * i] = ring_[idx] * rtGain_;
+            stereo[2 * i + 1] = ring_[idx + 1] * rtGain_;
+        }
+        if (n < wantFrames) {
+            rtFadeRem_ = 0u;
+            rtGain_ = 0.0f;
+        }
+        if (rtFadeRem_ == 0u) {
+            fadeOutDone_.store(true, std::memory_order_release);
+        }
     }
     if (n < frames) std::memset(stereo + 2 * n, 0, (frames - n) * 2 * sizeof(float));
     rd_.store(r + n, std::memory_order_release);
     played_.fetch_add(n);
-    if (n < frames && eof_.load()) {
+    if (n < wantFrames && eof_.load()) {
         finished_ = true;
         cv_.notify_all();
     } else if (!eof_.load() && (w - r - n) < ringFrames_ / 2) {
-        if (n < frames) underruns_.fetch_add(1, std::memory_order_relaxed);   // hangkimaradás (a terhelés-tanácsadónak)
+        if (n < wantFrames) underruns_.fetch_add(1, std::memory_order_relaxed);   // hangkimaradás (a terhelés-tanácsadónak)
         cv_.notify_all();   // a puffer félig kiürült: a dekódoló szál ne a következő 20 ms-os ébredésre várjon
     }
 }
@@ -1120,7 +1313,7 @@ void FilePlayer::decodeLoop() {
         if (segs_.empty()) continue;
         // a már elhangzott számok kiesnek (a hallott és a később következők maradnak)
         while (segs_.size() > 1 && audibleFrame() >= segs_.front().end) segs_.pop_front();
-        if (finished_.load() && state_.load() == State::Playing) {
+        if (finished_.load() && state_.load() == State::Playing && !pausePending_.load(std::memory_order_relaxed)) {
             // a szám vége: megvárjuk, amíg a kimenet pufferéből az utolsó minta is elszól (különben a vége, pl.
             // WASAPI-nál kb. 100 ms, levágódna); utána a kimenet leáll, a pozíció a végén marad
             if (audibleFrame() < played_.load()) continue;
@@ -1138,7 +1331,8 @@ void FilePlayer::decodeLoop() {
             out_->setActive(false);
             continue;
         }
-        if (state_.load() == State::Playing || state_.load() == State::Paused) {
+        if (!pausePending_.load(std::memory_order_relaxed) &&
+            (state_.load() == State::Playing || state_.load() == State::Paused)) {
             hb.beat("player: decode");
             fillLocked(std::chrono::steady_clock::now() + std::chrono::milliseconds(kFillSliceMs), &more);
         }

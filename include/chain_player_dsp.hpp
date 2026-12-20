@@ -93,6 +93,7 @@ public:
 
     // ---- ExclusiveDsp (a kimenet szálán)
     void prepare(uint32_t rate, uint32_t blockFrames, int ditherBits) override {
+        pauseFade_.clear();
         chain_.setSampleRate(rate);
         chain_.reset();
         chain_.requestFlush();           // új hangfolyam (pl. más formátumú szám): a konvolver előző utózengése se szóljon
@@ -119,6 +120,7 @@ public:
         if (L_.size() < n) { L_.resize(n); R_.resize(n); }
         for (size_t i = 0; i < n; ++i) { L_[i] = lr[2 * i]; R_[i] = lr[2 * i + 1]; }
         chain_.process(L_.data(), R_.data(), n);
+        pauseFade_.applyPlanar(L_.data(), R_.data(), n);
         for (size_t i = 0; i < n; ++i) { lr[2 * i] = L_[i]; lr[2 * i + 1] = R_[i]; }
         tap_.write(L_.data(), R_.data(), static_cast<uint32_t>(n));
         gr_.store(static_cast<float>(chain_.gainReductionDb()), std::memory_order_relaxed);
@@ -131,7 +133,13 @@ public:
 
     size_t latencySamples() const override { return latency_.load(std::memory_order_relaxed); }
     /** Tekerés, szünet, kézi számváltás: a lánc a következő blokk előtt üres (AetherChain::requestFlush). */
-    void flush() override { chain_.requestFlush(); }
+    void flush() override {
+        pauseFade_.clear();
+        chain_.requestFlush();
+    }
+    void startPauseFade(uint32_t sampleRate) override { pauseFade_.start(sampleRate); }
+    bool pauseFadeDone() const override { return pauseFade_.isDone(); }
+    void clearPauseFade() override { pauseFade_.clear(); }
     /** A lánc futó EQ-rangja (teszteknek; a kimenet szálán vagy leállított kimenetnél). */
     size_t eqRank() const { return chain_.eqFirRank(); }
     /** Az EQ futó kernele a legutóbb alkalmazott beállításé-e (teszteknek; a kimenet szálán vagy leállított kimenetnél). */
@@ -177,6 +185,7 @@ private:
     std::atomic<uint64_t> lastData_{0};
     std::atomic<float> level_{1.0f};
     std::atomic<bool> muted_{false};
+    PauseFade pauseFade_;
 };
 
 } // namespace ee_analyzer::player

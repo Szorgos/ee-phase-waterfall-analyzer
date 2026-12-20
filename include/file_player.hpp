@@ -24,6 +24,7 @@
  * (setPreload): a fájl lejátszás előtt a memóriába (Linuxon a RAM-ban lévő futásidejű mappába) másolódik, így a
  * lejátszás alatt nincs lemez- vagy hálózati olvasás (pl. elalvó külső lemez, NAS).
  */
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -82,6 +83,13 @@ public:
      * kisebb, és a szám vége csak ennyi keret után szól el. 0: nincs ilyen lánc. Bármely szálról.
      */
     virtual uint64_t dspLatencyFrames() const { return 0; }
+    /**
+     * Késleltetett saját DSP-lánc (dspLatencyFrames() > 0) kimeneti szünet-halkításának indítása (10 ms).
+     * Igaz, ha a kimenet elindította a lánc végi halkítást, és a pause() megvárhatja a dspPauseFadeDone()-t.
+     */
+    virtual bool startDspPauseFade(uint32_t sampleRate) { (void)sampleRate; return false; }
+    virtual bool dspPauseFadeDone() const { return true; }
+    virtual void clearDspPauseFade() {}
     /**
      * Kizárólagos (bitpontos) hangfolyam szól-e: ilyenkor a DAC a mintavétel váltásakor új órajelre áll (relék, PLL),
      * és ez alatt a szám eleje csattanhat vagy levágódhat. Ha igaz, a lejátszó az új hangfolyamot rövid csenddel
@@ -287,6 +295,16 @@ public:
      * DoP/DSD csend, hogy a két független 1-bites sigma-delta bitfolyam határán ne legyen hallható pattanás.
      */
     static constexpr uint32_t kDsdSwitchSilenceMs = 60;
+    /** Szünetkor 10 ms leúsztatás: clamp(sr / 100, 64, 8192) keret. */
+    static constexpr uint32_t pauseFadeOutFrames(uint32_t sr) noexcept {
+        return std::clamp<uint32_t>(sr / 100u, 64u, 8192u);
+    }
+    /** Folytatáskor (play() szünet után) 5 ms felúsztatás: clamp(sr / 200, 32, 4096) keret. */
+    static constexpr uint32_t resumeFadeInFrames(uint32_t sr) noexcept {
+        return std::clamp<uint32_t>(sr / 200u, 32u, 4096u);
+    }
+    /** A pause() legfeljebb ennyi ideig vár (zár nélkül) a halkítás lefutására, mielőtt lekapcsolja a kimenetet. */
+    static constexpr uint32_t kPauseFadeTimeoutMs = 60;
     /**
      * A dekódoló szál időszeletelt töltése: egy körben legfeljebb ennyi ideig tölt a lejátszó zárja alatt (az éppen
      * futó adag még befejeződik), utána kFillYieldMs időre elengedi a zárat. Enélkül a valós időnél lassabb dekódolás
@@ -331,6 +349,13 @@ private:
     bool reopenAudible(bool dsdOnly, bool keepLeadOnRateChange = false);
     /** A seek() törzse; settleLead: a tekerés után a hangfolyam eleji csend újraindul (kizárólagos módban). */
     void seekInternal(double seconds, bool settleLead);
+    /** A pause() törzse; fadeOut=false szünetelő szám kimenet-újranyitása után azonnal visszaállítja a szünetet. */
+    void pauseInternal(bool fadeOut);
+    enum class FadeCmd : uint8_t { None = 0, FadeIn = 1, FadeOut = 2, Silence = 3 };
+    /** Halkítási parancs élesítése az m_ zár alatt (a render() atomikusan, zár nélkül veszi át). */
+    void armFadeLocked(FadeCmd cmd) noexcept;
+    /** Az RT halkítási állapot teljes alaphelyzetbe állítása (új hangfolyam / out_->lock() alatt). */
+    void resetFadeRtLocked() noexcept;
     /** Az audibleIsPlainFile() legutóbb látott értéke (ha a zár foglalt). */
     mutable std::atomic<bool> plainFileSeen_{false};
     /** A következő open() új hangfolyamot nyit (nem csak a számot cseréli) – a reopenOutput() kéri. */
@@ -451,6 +476,20 @@ private:
     std::string dopFallback_;
     // kattanásmentes váltás (lásd kRateSettleMs): a hátralévő és az összes csend a hangfolyam elején
     std::atomic<uint64_t> leadIn_{0}, leadTotal_{0};
+    // Szünetkori 10 ms halkítás és folytatáskori 5 ms felúsztatás (zár- és foglalásmentes RT átadás)
+    std::atomic<FadeCmd> fadeCmd_{FadeCmd::None};
+    std::atomic<uint32_t> fadeCmdGen_{0};
+    std::atomic<uint32_t> fadeInLen_{240};
+    std::atomic<uint32_t> fadeOutLen_{480};
+    std::atomic<bool> fadeOutDone_{true};
+    std::atomic<bool> pausePending_{false};
+    uint64_t pauseWaitEpoch_ = 0;   // az m_ zár alatt nő minden vezérlőműveletnél
+    // Csak a render() (vagy zárt kimenet / out_->lock()) olvassa és írja:
+    uint32_t rtFadeGen_ = 0;
+    FadeCmd rtFadeMode_ = FadeCmd::None;
+    uint32_t rtFadeLen_ = 1;
+    uint32_t rtFadeRem_ = 0;
+    float rtGain_ = 1.0f;
 
     // Felmintavételezés belső állapota és átalakító motorja
     audioopt::AudioOptions upsampleOpts_;
