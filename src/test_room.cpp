@@ -3770,7 +3770,175 @@ static void testU2Refine() {
     }
 }
 
+// ---- F0: az ellenőrző pont IR-je (F0a) és a bal IR teljes hossza két csatornánál (F0b) ----
+
+static void testF0VerifyIrAndLeftLength() {
+    std::printf("[F0] Ellenőrző pont IR-je (F0a), a bal IR hossza két csatornánál (F0b)\n");
+    auto atF = [](const std::vector<double>& freqs, const std::vector<double>& vals, double targetF) {
+        double best = 1e9, v = NAN;
+        for (size_t i = 0; i < freqs.size() && i < vals.size(); ++i) {
+            const double d = std::fabs(std::log(freqs[i] / targetF));
+            if (d < best) { best = d; v = vals[i]; }
+        }
+        return v;
+    };
+    // A komplex válasz (responseJson) szintje f-en, 1 kHz-hez képest
+    auto relDb = [&](const std::string& cr, double f) {
+        const auto fr = jsonArr(cr, "f"), db = jsonArr(cr, "db");
+        return atF(fr, db, f) - atF(fr, db, 1000.0);
+    };
+    auto clearPosts = [](FakeWorld& w) { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); };
+    auto lastPost = [](FakeWorld& w) {   // hibakereséshez: a legutolsó nem-folyamatjelző üzenet
+        std::lock_guard<std::mutex> lk(w.mu);
+        for (auto it = w.posts.rbegin(); it != w.posts.rend(); ++it)
+            if (it->find("measurement_progress") == std::string::npos) return *it;
+        return std::string("(nincs)");
+    };
+    auto lastId = [](const std::string& res, const char* list) {
+        const auto p = res.find(std::string("\"") + list + "\":[");
+        if (p == std::string::npos) return -1;
+        const auto e = res.find(']', p);
+        const auto q = res.rfind("{\"id\":", e);
+        return q == std::string::npos || q < p ? -1 : std::atoi(res.c_str() + q + 6);
+    };
+
+    // (F0a) Egy csatorna: korrekció nélküli pont IR-rel, utána ellenőrző mérés IR-rel. A terem +8 dB-es módusát
+    // (60 Hz) a „beállított” korrekció kivágja: az ellenőrző pont IR-je ezt mutatja, a korrekció nélküli nem.
+    {
+        FakeWorld w;
+        w.roomL.delayMs = 3.0f;
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+        w.roomL.acousticFilters = { { 1, 60.0f, 8.0f, 4.0f } };
+        w.chainEq = { { 1, 60.0f, -8.0f, 4.0f } };
+        SessionDeps deps = fakeDeps(w);
+        deps.warmup = false;
+        MeasurementSession s(std::move(deps));
+        MeasureConfig cfg;
+        cfg.durationSec = 0.5f;
+        cfg.channel = "left";
+        cfg.targetType = "flat";
+        cfg.keepIr = true;
+        std::string err;
+        CHECK(s.startMeasurement(cfg, "mic1", err), "F0a.1 korrekció nélküli mérés keepIr-rel");
+        const std::string base = waitFor(w, s, "measurement_result", 15.0);
+        const int p1 = lastId(base, "points");
+        MeasurementSession::StoredIr ir1, irV, none;
+        CHECK(p1 > 0 && s.getIr(p1, "left", ir1), "F0a.1 a korrekció nélküli pont IR-je megvan (id %d; utolsó üzenet: %.200s)",
+              p1, lastPost(w).c_str());
+
+        clearPosts(w);
+        CHECK(s.startMeasurement(cfg, "mic1", err, false, true), "F0a.2 ellenőrző mérés keepIr-rel (%s)", err.c_str());
+        const std::string ver = waitFor(w, s, "measurement_result", 15.0);
+        const int v1 = lastId(ver, "verify_points");
+        CHECK(!ver.empty() && v1 > p1 && s.verifyPointCount() == 1, "F0a.2 ellenőrző pont (id %d; utolsó üzenet: %.300s)", v1,
+              lastPost(w).c_str());
+        CHECK(s.getIr(v1, "left", irV) && !irV.ir.empty() && !s.getIr(v1, "right", none),
+              "F0a.3 az ellenőrző pont bal IR-je lekérhető (%.2f s), más csatornáé nem", irV.ir.size() / 48000.0);
+        CHECK(std::fabs(irV.sweepSec - 0.5) < 1e-6 && std::fabs(irV.peak - 480.0) < 2.0,
+              "F0a.3 az IR adatai: mérőjel %.2f s, csúcs %.1f minta (10 ms)", irV.sweepSec, irV.peak);
+        CHECK(s.getIr(p1, "left", none) && ver.find("ir_dropped_point_id") == std::string::npos,
+              "F0a.3 a korrekció nélküli pont IR-je megmaradt, nincs ir_dropped_point_id");
+        const std::string cr1 = s.responseJson(p1, "left", {}), crV = s.responseJson(v1, "left", {});
+        CHECK(!crV.empty() && crV.find("\"point_id\":" + std::to_string(v1)) != std::string::npos,
+              "F0a.4 a komplex válasz az ellenőrző pontra is elkészül");
+        const double b60 = relDb(cr1, 60.0), v60 = relDb(crV, 60.0);
+        std::printf("   -> 60 Hz (1 kHz-hez): korrekció nélkül %+.2f dB, az ellenőrző pont IR-jéből %+.2f dB\n", b60, v60);
+        CHECK(b60 > 6.0 && std::fabs(v60) < 1.0,
+              "F0a.4 az ellenőrző pont IR-je a korrekcióval mért terem (60 Hz: %+.2f / %+.2f dB)", b60, v60);
+        AnalysisRequest rq;
+        rq.kind = "etc";
+        CHECK(!analysisResultJson(rq, v1, "left", "", irV.ir, irV.peak, MeasurementSession::kRate).empty(),
+              "F0a.5 az ellenőrző pont IR-jéből elemzés készül (etc)");
+
+        // keepIr nélküli ellenőrző pont: nincs IR (a régi viselkedés)
+        clearPosts(w);
+        MeasureConfig c0 = cfg;
+        c0.keepIr = false;
+        CHECK(s.startMeasurement(c0, "mic1", err, true, true), "F0a.6 ellenőrző mérés keepIr nélkül, hozzáfűzve");
+        const std::string v0 = waitFor(w, s, "measurement_result", 15.0);
+        const int v2 = lastId(v0, "verify_points");
+        CHECK(v2 > v1 && !s.getIr(v2, "left", none) && s.getIr(v1, "left", none),
+              "F0a.6 keepIr nélkül nincs IR (id %d), a korábbi ellenőrző ponté megmarad", v2);
+        CHECK(s.responseJson(v2, "left", {}).empty(), "F0a.6 IR nélküli ellenőrző pontra nincs komplex válasz");
+
+        // Törlés és új kör: az IR a ponttal együtt megy
+        clearPosts(w);
+        CHECK(s.deletePoint(v1, cfg, err), "F0a.7 az ellenőrző pont törlése");
+        waitFor(w, s, "measurement_result", 3.0);
+        CHECK(!s.getIr(v1, "left", none) && s.getIr(p1, "left", none), "F0a.7 törlés után az IR-je sincs meg, a korrekció nélkülié igen");
+        clearPosts(w);
+        CHECK(s.startMeasurement(cfg, "mic1", err, false, true), "F0a.8 új, nem hozzáfűzött ellenőrző mérés");
+        const std::string v3r = waitFor(w, s, "measurement_result", 15.0);
+        const int v3 = lastId(v3r, "verify_points");
+        CHECK(v3 > v2 && !s.getIr(v2, "left", none) && s.getIr(v3, "left", none) && s.verifyPointCount() == 1,
+              "F0a.8 az új kör pontjának IR-je megvan (id %d), a régieké nem", v3);
+        clearPosts(w);
+        CHECK(s.startMeasurement(cfg, "mic1", err, false, false), "F0a.9 új korrekció nélküli mérés (append nélkül)");
+        waitFor(w, s, "measurement_result", 15.0);
+        CHECK(!s.getIr(v3, "left", none) && s.verifyPointCount() == 0, "F0a.9 a korrekció nélküli új mérés az ellenőrző IR-t is törli");
+    }
+
+    // (F0b) Két csatorna nagy (300 ms) rendszerkéséssel: a bal IR a régi vágásnál ~0,2 s volt (0,5 s − késés), most
+    // a szünet − késés − 10 ms. 30 Hz-en 6 periódus 200 ms: ennek legalább háromszorosa kell. A jobb elemzése a régi.
+    for (const bool verify : { false, true }) {
+        FakeWorld w;
+        w.usbLatencyMs = 300.0f;
+        w.roomL.delayMs = 3.0f;
+        w.roomR.delayMs = 4.0f;
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+        w.roomL.reflections = w.roomR.reflections = { { 4.0f, 0.4f } };
+        SessionDeps deps = fakeDeps(w);
+        deps.warmup = false;
+        MeasurementSession s(std::move(deps));
+        MeasureConfig cfg;
+        cfg.durationSec = 0.5f;
+        cfg.channel = "both";
+        cfg.targetType = "flat";
+        cfg.keepIr = true;
+        std::string err;
+        CHECK(s.startMeasurement(cfg, "mic1", err), "F0b.1 két csatornás mérés keepIr-rel");
+        std::string res = waitFor(w, s, "measurement_result", 15.0);
+        int pid = lastId(res, "points");
+        if (verify) {
+            clearPosts(w);
+            CHECK(s.startMeasurement(cfg, "mic1", err, false, true), "F0b.1 két csatornás ellenőrző mérés keepIr-rel");
+            res = waitFor(w, s, "measurement_result", 15.0);
+            pid = lastId(res, "verify_points");
+        }
+        const char* tag = verify ? "ellenőrző" : "korrekció nélküli";
+        MeasurementSession::StoredIr irL, irR;
+        CHECK(pid > 0 && s.getIr(pid, "left", irL) && s.getIr(pid, "right", irR), "F0b.2 %s pont: mindkét IR megvan", tag);
+        const double lenL = irL.ir.size() / 48000.0, lenR = irR.ir.size() / 48000.0;
+        const double postL = (irL.ir.size() - irL.peak) / 48000.0;
+        std::printf("   -> %s pont, 300 ms késés: bal IR %.3f s (a csúcs után %.3f s), jobb IR %.3f s\n", tag, lenL, postL, lenR);
+        // Várt: a csúcs után 1,0 s szünet − 0,303 s késés − 0,010 s tartalék ≈ 0,687 s. Az álvilág lejátszása a
+        // felvétel számlálójához képest néhány ms-mal később indulhat (terhelésnél több), ez csak rövidíthet.
+        const double expPost = 1.0 - 0.303 - MeasurementSession::kSplitGuardSec;
+        CHECK(postL > expPost - 0.06 && postL < expPost + 0.002,
+              "F0b.3 a bal IR a csúcs után a szünet − késés − tartalék hosszú (%.3f s, várt ≈ %.3f s)", postL, expPost);
+        CHECK(postL >= 3.0 * 6.0 / 30.0, "F0b.3 30 Hz-en 6 periódus (0,2 s) legalább háromszor elfér (%.3f s)", postL);
+        CHECK(lenR > 1.1, "F0b.4 a jobb IR a régi, teljes utófutással (%.3f s)", lenR);
+        CHECK(std::fabs(jsonNum(res, "lr_delay_ms") - 1.0) < 0.05, "F0b.4 a bal–jobb különbség változatlan (%.3f ms)",
+              jsonNum(res, "lr_delay_ms"));
+        // A bal IR-ben nincs a jobb sweepből semmi: a csúcs után 50 ms-tól a végéig minden minta a csúcs 1 %-a alatt
+        float pk = 0.0f, tail = 0.0f;
+        const size_t from = static_cast<size_t>(irL.peak) + 2400;
+        for (size_t i = 0; i < irL.ir.size(); ++i) {
+            pk = std::max(pk, std::fabs(irL.ir[i]));
+            if (i >= from) tail = std::max(tail, std::fabs(irL.ir[i]));
+        }
+        CHECK(pk > 0.0f && tail < 0.01f * pk, "F0b.5 a bal IR vége tiszta (a jobb sweep nem került bele): %.2e / %.2e",
+              tail, pk);
+    }
+}
+
 int main(int argc, char** argv) {
+    // "test_room f0": csak az F0 szakasz (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "f0") {
+        testF0VerifyIrAndLeftLength();
+        std::printf("\nSIKER: az F0 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room u1": csak az U1 szakasz (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "u1") {
         testU1VerifyMeasurement();
@@ -3835,6 +4003,7 @@ int main(int argc, char** argv) {
     testK1Warmup();
     testU1VerifyMeasurement();
     testU2Refine();
+    testF0VerifyIrAndLeftLength();
 
     std::printf("\n==========================================\n");
     std::printf("SIKER: Minden szobamérő mag teszt sikeres!\n");

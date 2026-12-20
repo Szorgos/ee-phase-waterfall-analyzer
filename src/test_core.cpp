@@ -4697,6 +4697,157 @@ static void testBridgeRefineU2() {
 }
 
 /**
+ * F0a: az ellenőrző pont IR-je a valódi hídon. start_measurement "verify": true + "keep_ir": true után a
+ * measurement_response_get, a measurement_ir_get és az analysis_request a közös számlálójú azonosítóval az ellenőrző
+ * pontot is megtalálja. A hurok a lánc EQ-ját (−6 dB, 100 Hz) Verify módban lejátssza: az ellenőrző pont válasza ezt
+ * mutatja, a korrekció nélkülié nem – így az IR valóban az ellenőrző mérésé.
+ */
+static void testBridgeVerifyIrF0() {
+    std::printf("[25c] Híd: az ellenőrző pont IR-je (F0a): measurement_response_get, measurement_ir_get, analysis_request\n");
+    std::mutex mu;
+    ParamData user = transparentParams();
+    user.flags |= kFlagEq;
+    user.numBands = 1;
+    user.bands[0] = EqBandPod{};
+    user.bands[0].type = 1;
+    user.bands[0].freq = 100.0f;
+    user.bands[0].gainDb = -6.0f;
+    user.bands[0].q = 1.0f;
+    ParamData cur = user;
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    LoopU1 loop;
+    cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
+    cb.playerOpen = [&](const std::string& path, std::string&) {
+        ParamData p;
+        { std::lock_guard<std::mutex> lk(mu); p = cur; }
+        loop.eq.clear();   // a hurok a lánc peaking sávjait játssza le, ha az EQ bent van (Verify mód)
+        if (p.flags & kFlagEq)
+            for (uint32_t i = 0; i < p.numBands; ++i)
+                if (p.bands[i].type == 1) loop.eq.push_back({ 1, p.bands[i].freq, p.bands[i].gainDb, p.bands[i].q });
+        return loop.play(path);
+    };
+    cb.playerStop = [] {};
+
+    WebSocketBridge bridge(28905);
+    const bool started = bridge.start(cb);
+    CHECK(started, "F0a: a híd elindul a 28905-ös porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(28905, "/", &first);
+    CHECK(s != net::kInvalidSocket, "F0a: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    (void)wsWaitFor(s, "\"modules\"", 2000);
+    auto lastId = [](const std::string& res, const char* list) {
+        const auto p = res.find(std::string("\"") + list + "\":[");
+        if (p == std::string::npos) return -1;
+        const auto e = res.find(']', p);
+        const auto q = res.rfind("{\"id\":", e);
+        return q == std::string::npos || q < p ? -1 : std::atoi(res.c_str() + q + 6);
+    };
+    // A válasz "db" görbéje f-en, 1 kHz-hez képest
+    auto relDb = [](const std::string& j, double f) -> double {
+        json::Value v;
+        if (!json::parse(j, v) || !v.get("f") || !v.get("db")) return NAN;
+        const auto& fa = v.get("f")->arr;
+        const auto& da = v.get("db")->arr;
+        auto at = [&](double t) -> double {
+            double best = 1e9, val = NAN;
+            for (size_t i = 0; i < fa.size() && i < da.size(); ++i) {
+                const double d = std::fabs(std::log(fa[i].numberOr(1.0) / t));
+                if (d < best) { best = d; val = da[i].numberOr(NAN); }
+            }
+            return val;
+        };
+        return at(f) - at(1000.0);
+    };
+    // A következő bináris keret (legfeljebb ms ideig)
+    auto waitBinary = [](net::socket_t sk, int ms) {
+#ifdef _WIN32
+        DWORD tv = 100;
+#else
+        timeval tv{ 0, 100000 };
+#endif
+        setsockopt(sk, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+        std::string buf;
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (std::chrono::steady_clock::now() < end) {
+            char tmp[65536];
+            const int r = static_cast<int>(::recv(sk, tmp, sizeof(tmp), 0));
+            if (r > 0) buf.append(tmp, static_cast<size_t>(r));
+            while (buf.size() >= 2) {
+                const int op = static_cast<unsigned char>(buf[0]) & 0x0F;
+                size_t len = static_cast<unsigned char>(buf[1]) & 0x7F, off = 2;
+                if (len == 126) {
+                    if (buf.size() < 4) break;
+                    len = (static_cast<unsigned char>(buf[2]) << 8) | static_cast<unsigned char>(buf[3]);
+                    off = 4;
+                } else if (len == 127) {
+                    if (buf.size() < 10) break;
+                    len = 0;
+                    for (int i = 2; i < 10; ++i) len = (len << 8) | static_cast<unsigned char>(buf[i]);
+                    off = 10;
+                }
+                if (buf.size() < off + len) break;
+                std::string payload = buf.substr(off, len);
+                buf.erase(0, off + len);
+                if (op == 2) return payload;
+            }
+        }
+        return std::string();
+    };
+
+    wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20,"target":"flat","keep_ir":true})");
+    const std::string r0 = wsWaitFor(s, "\"measurement_result\"", 20000);
+    const int p1 = lastId(r0, "points");
+    CHECK(p1 > 0 && r0.find("\"has_ir\":true") != std::string::npos, "F0a.1: korrekció nélküli pont IR-rel (id %d)", p1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20,"target":"flat","keep_ir":true,"verify":true})");
+    const std::string r1 = wsWaitFor(s, "\"verify_point_count\"", 20000);
+    const int v1 = lastId(r1, "verify_points");
+    CHECK(v1 > p1, "F0a.2: ellenőrző pont (id %d)", v1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+
+    // measurement_response_get az ellenőrző pontra és a korrekció nélkülire
+    wsSendText(s, "{\"type\":\"measurement_response_get\",\"point_id\":" + std::to_string(v1) + ",\"channel\":\"left\"}");
+    const std::string crV = wsWaitFor(s, "\"measurement_response\"", 5000);
+    wsSendText(s, "{\"type\":\"measurement_response_get\",\"point_id\":" + std::to_string(p1) + ",\"channel\":\"left\"}");
+    const std::string cr1 = wsWaitFor(s, "\"measurement_response\"", 5000);
+    const double v100 = relDb(crV, 100.0), b100 = relDb(cr1, 100.0);
+    std::printf("   -> 100 Hz (1 kHz-hez): korrekció nélkül %+.2f dB, az ellenőrző pont IR-jéből %+.2f dB\n", b100, v100);
+    CHECK(crV.find("\"point_id\":" + std::to_string(v1)) != std::string::npos && cr1.find("\"point_id\":" + std::to_string(p1)) != std::string::npos,
+          "F0a.3: measurement_response mindkét pontra");
+    CHECK(std::fabs(b100) < 0.5 && std::fabs(v100 + 6.0) < 0.5,
+          "F0a.3: az ellenőrző pont válasza a lánc EQ-ját mutatja (100 Hz: %+.2f / %+.2f dB)", b100, v100);
+
+    // measurement_ir_get: bináris "AEIR" keret az ellenőrző pont nevével
+    wsSendText(s, "{\"type\":\"measurement_ir_get\",\"point_id\":" + std::to_string(v1) + ",\"channel\":\"left\"}");
+    const std::string bin = waitBinary(s, 5000);
+    const std::string nm = "aqmeas:" + std::to_string(v1) + ":left";
+    uint32_t hdr[6] = {};
+    if (bin.size() >= sizeof(hdr)) std::memcpy(hdr, bin.data(), sizeof(hdr));
+    CHECK(bin.size() > sizeof(hdr) && bin.compare(0, 4, "AEIR") == 0 && hdr[2] == 48000 && hdr[3] == 1 && hdr[4] > 24000 &&
+              bin.compare(sizeof(hdr), nm.size(), nm) == 0,
+          "F0a.4: measurement_ir_get: AEIR, 48 kHz, mono, %u minta, név %s", hdr[4], nm.c_str());
+
+    // analysis_request az ellenőrző pontra
+    wsSendText(s, "{\"type\":\"analysis_request\",\"point_id\":" + std::to_string(v1) + R"(,"channel":"left","kind":"etc","req":"f0"})");
+    const std::string ar = wsWaitFor(s, "\"analysis_result\"", 10000);
+    CHECK(ar.find("\"kind\":\"etc\"") != std::string::npos && ar.find("\"point_id\":" + std::to_string(v1)) != std::string::npos &&
+              ar.find("\"req\":\"f0\"") != std::string::npos,
+          "F0a.5: analysis_request (etc) az ellenőrző pontra: analysis_result");
+
+    // Nem létező azonosító: a régi IR_NOT_FOUND
+    wsSendText(s, R"({"type":"measurement_response_get","point_id":999,"channel":"left"})");
+    CHECK(wsWaitFor(s, "\"IR_NOT_FOUND\"", 3000).find("\"point_id\":999") != std::string::npos, "F0a.6: ismeretlen pont: IR_NOT_FOUND");
+    net::closeSocket(s);
+    bridge.stop();
+}
+
+/**
  * BT-EQ A2: eszközönkénti profil és automatikus váltás. A valódi híd a set_auto_profile_config után a kimenetváltást
  * maga észleli (currentOutputDevice), és a profilt maga tölti be a presets-ből – nyitott felület nélkül is; a beállítás
  * fájlba kerül, és újraindítás után is él.
@@ -4975,6 +5126,12 @@ int main(int argc, char** argv) {
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az U2 hídteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
+    // "test_core f0": csak az F0a hídteszt (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "f0") {
+        testBridgeVerifyIrF0();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az F0 hídteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     std::printf("========================================================\n");
     std::printf(" Aqulify magteszt (Windows/Linux közös kód)\n");
     std::printf("========================================================\n");
@@ -5014,6 +5171,7 @@ int main(int argc, char** argv) {
     testBridgeApplyMeasurementSplit();
     testBridgeMeasureVerifyU1();
     testBridgeRefineU2();
+    testBridgeVerifyIrF0();
     testBridgeSetMonoModes();
     testBridgeQualityTier();
     testBridgeLoadAdvisor();

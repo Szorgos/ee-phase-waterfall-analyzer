@@ -20,6 +20,8 @@
  * Ellenőrző mérés (U1, startMeasurement(..., verify = true)): a pontjai külön listába kerülnek (verifyPoints_), és
  * soha nem keverednek a korrekció nélküli pontokkal (points_): azokból készül a görbe, a cél és a javaslat, ezekből
  * csak a verify_* eredménymezők (resultJson). Ellenőrző mérés csak korrekció nélküli pont mellett indul (NO_POINTS).
+ * F0a: keepIr mellett az ellenőrző pont IR-je is megmarad (külön, legfeljebb kMaxIrPoints pontnál); a getIr, a
+ * responseJson és rajtuk át a híd IR- és elemzőüzenetei a közös azonosítóval ezt is megtalálják.
  *
  * Finomító kör (U2, refine_eq.hpp): ha a motor ismeri a lánc EQ-ját (SessionDeps::chainEq), az ellenőrző pontokból a
  * lánc mostani sávjainak finomítása is az eredménybe kerül (refine_*), vagy a leállás oka. Egy ellenőrző pontsor egy
@@ -133,6 +135,9 @@ public:
     static constexpr size_t kLevelWarmupGapFrames = static_cast<size_t>(kLevelWarmupGapSec * kRate);
     static constexpr double kMaxTailSec = 4.0;     // "zengés" mód: a leghosszabb lecsengés (a konvolver-tár 5,46 s-ig fogad)
     static constexpr size_t kMaxIrPoints = 10;     // ennyi pont IR-je marad meg; a régebbieké törlődik (a pont marad)
+    // F0b: "both" mérésnél a bal szakasz vége ennyivel a jobb sweep lejátszásának kezdete előtt (az óraeltérés és a
+    // nulla késésű hurok tartaléka; a valódi rendszerkésés ennél nagyobb)
+    static constexpr double kSplitGuardSec = 0.010;
 
     /** Egy pont megtartott hosszú IR-je egy csatornán ("left", "right" vagy "mono"). */
     struct StoredIr {
@@ -399,15 +404,20 @@ public:
         return dropped;
     }
 
-    /** Egy pont megtartott IR-je ("left" / "right" / "mono"); false: nincs ilyen pont, vagy az IR-je nincs meg. */
+    /**
+     * Egy pont megtartott IR-je ("left" / "right" / "mono"); false: nincs ilyen pont, vagy az IR-je nincs meg.
+     * F0a: az ellenőrző pontoké is (az azonosító a két listában közös számlálóból jön, így egyértelmű).
+     */
     bool getIr(int pointId, const std::string& channel, StoredIr& out) const {
         std::lock_guard<std::mutex> lk(pointsMu_);
-        for (const auto& p : points_) {
-            if (p.id != pointId) continue;
-            for (const auto& s : p.irs) {
-                if (s.channel == channel && !s.ir.empty()) { out = s; return true; }
+        for (const auto* list : { &points_, &verifyPoints_ }) {
+            for (const auto& p : *list) {
+                if (p.id != pointId) continue;
+                for (const auto& s : p.irs) {
+                    if (s.channel == channel && !s.ir.empty()) { out = s; return true; }
+                }
+                return false;
             }
-            return false;
         }
         return false;
     }
@@ -606,8 +616,7 @@ private:
     static constexpr double kGapSec = 1.0;
 
     void runMeasurement(MeasureConfig cfg, const std::string& device, bool append, bool verify = false) {
-        // U1: az ellenőrző pont IR-je nem marad meg (az IR-tár, a getIr és a responseJson a korrekció nélküli pontoké)
-        if (verify) cfg.keepIr = false;
+        // F0a: keepIr mellett az ellenőrző pont IR-je is megmarad (getIr, responseJson, elemzés: a közös azonosítóval)
         // A negatív előerősítés ellenőrző mérésnél bent van (a Verify mód nem nyúl hozzá): a mérés előtti érték érvényes
         const float chainPreamp = (verify && d_.chainPreampDb) ? d_.chainPreampDb() : NAN;
         // U2: a lánc EQ-ja, ahogy az ellenőrző mérés alatt szól (a Verify mód nem nyúl hozzá); a finomítás ebből indul
@@ -730,10 +739,18 @@ private:
                 pt.irs.push_back({ cfg.channel == "left" ? "left" : (cfg.channel == "right" ? "right" : "mono"),
                                    std::move(res.longIr), res.longIrPeak, static_cast<double>(cfg.durationSec) });
         } else {
-            // "both": a felvétel kettévágása a két sweep közti szünet közepénél (a rendszerkésés < 0,5 s); zengés
-            // módban a bal sweep vége után tailSec-nél (a jobb sweep előtt 0,5 s-mal)
+            // "both": a jobb szakasz a két sweep közti szünet közepénél kezdődik (a rendszerkésés < 0,5 s); zengés
+            // módban a bal sweep vége után tailSec-nél (a jobb sweep előtt 0,5 s-mal). Ez a vágás a régi.
             const size_t split = std::min(rec.size(), sweepAt + sweep.size() + splitOff);
-            std::vector<float> recL(rec.begin(), rec.begin() + static_cast<std::ptrdiff_t>(split));
+            // F0b: a bal szakasz tovább tart, a jobb sweep lejátszásának kezdete előtt kSplitGuardSec-ig. A jobb
+            // hangszóró hangja ennél korábban nem érkezhet meg (a rendszerkésés nem negatív), így a bal szakaszban
+            // csak a bal lecsengése és csend van. A bal hosszú IR a csúcs után szünet − késés − kSplitGuardSec hosszú
+            // (alapmódban 1 s szünetnél 0,5 s késésig is ≥ 0,49 s; a régi vágásnál 0,5 s − késés volt). A két szakasz
+            // átfedhet: a jobb elemzése (és az érkezési különbség) a régi vágásból számol, változatlanul.
+            const size_t secondAt = sweepAt + sweep.size() + gap;          // a jobb sweep kezdete a kiértékelt felvételben
+            const size_t guard = static_cast<size_t>(kSplitGuardSec * kRate);
+            const size_t splitL = std::min(rec.size(), std::max(split, secondAt > guard ? secondAt - guard : 0));
+            std::vector<float> recL(rec.begin(), rec.begin() + static_cast<std::ptrdiff_t>(splitL));
             std::vector<float> recR(rec.begin() + static_cast<std::ptrdiff_t>(split), rec.end());
             MeasureResult rl = mgr.analyzeRecording(cfg, kRate, recL, progress);
             if (!rl.success) {
@@ -791,6 +808,10 @@ private:
                 }
                 pt.id = nextPointId_++;
                 verifyPoints_.push_back(std::move(pt));
+                // F0a: az ellenőrző pontoknál is legfeljebb kMaxIrPoints IR marad (külön korlát, hogy az ellenőrzés ne
+                // vegye el a korrekció nélküli pontok IR-jét). Az ir_dropped_point_id csak a korrekció nélküli
+                // pontokról szól (a felület a points listában keresi), ezért ezt nem jelentjük benne.
+                dropOldestIrs(verifyPoints_, kMaxIrPoints);
             }
             // Az eredmény a korrekció nélküli pontokból újraszámolt teljes eredmény (recomputed: true) és a verify_*
             // mezők. Ha közben a korrekció nélküli pontok elfogytak, nincs mihez viszonyítani.
