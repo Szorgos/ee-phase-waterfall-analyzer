@@ -204,6 +204,15 @@ export function VerifyPanel({ t }: { t: T }) {
   const eqChangedSince = tables.some((tb) => tb.curCount > tb.rows.length);
   const unverified = Math.max(0, room.pointCount - (res.verify_point_count ?? 0));
   const applied = prepared !== null && appliedSnap !== null;
+  // Újratöltés vagy másik eszköz után a felület nem tudja, hogy ő alkalmazta-e, de a motor láncából látszik, ha a
+  // javaslat már benne van (minden sáv és az előerősítés egyezik): ilyenkor nem kínálja fel újra
+  const inChainAlready =
+    !applied &&
+    !fromFile &&
+    prepared !== null &&
+    tables.length > 0 &&
+    tables.every((tb) => tb.curCount === tb.rows.length && tb.rows.every((r) => !r.changed)) &&
+    Math.abs(prepared.preampDb - dsp.preamp) < 0.05;
   const skipped = res.refine_skipped_dips ?? [];
   const hasProposal = typeof res.refine_round === "number" && !stop;
 
@@ -330,11 +339,11 @@ export function VerifyPanel({ t }: { t: T }) {
             <p className="m-0 text-[11px] text-ink-muted" data-testid="verify-no-plan">
               {t("verify.noPlan")}
             </p>
-          ) : applied ? (
-            <div className="flex flex-col gap-1.5" role="status" data-testid="verify-applied">
+          ) : applied || inChainAlready ? (
+            <div className="flex flex-col gap-1.5" role="status" data-testid={applied ? "verify-applied" : "verify-in-chain"}>
               <span className="flex items-center gap-1.5 text-ink">
                 <CheckCircle2 size={13} className="text-ok shrink-0" aria-hidden="true" />
-                {t("verify.applied")}
+                {applied ? t("verify.applied") : t("verify.inChainAlready", { round: prepared.round })}
               </span>
               {verifyCap && (
                 <button

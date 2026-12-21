@@ -2,6 +2,8 @@ import { useId, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { SeriesSwatch } from "@/components/chart/ChartLegend";
 import { FDW_CYCLES, PHASE_WINDOWS_MS, ROOM_PHASE_CAP } from "@/dsp/roomAnalysis";
+import { useDspStore } from "@/store/dspStore";
+import { engineEqActive } from "@/store/roomAppliedPersist";
 import { useToolsStore } from "@/store/toolsStore";
 import { CorrectionPanel } from "@/views/measure/CorrectionPanel";
 import { useMeasureStore } from "@/views/measure/measureStore";
@@ -185,6 +187,8 @@ export function MeasureInspector() {
   const model = useMeasureModel();
   const m = useMeasureStore();
   const applied = useToolsStore((s) => s.room.applied);
+  // Újratöltés vagy másik eszköz után a felület nem tudja, melyik korrekció él, de azt igen, hogy a motorban él EQ
+  const engineEq = useDspStore(engineEqActive);
   const hasResult = useToolsStore((s) => s.room.result !== null);
   const hasVerify = useToolsStore((s) => hasVerifyData(s.room.result));
   const verifyRound = useToolsStore((s) => s.room.result?.verify_round);
@@ -226,7 +230,9 @@ export function MeasureInspector() {
       <Section
         id="eq"
         title={t("meas.eqTitle")}
-        summary={!hasResult ? undefined : applied ? t("meas.eqApplied") : t("meas.eqNotApplied")}
+        summary={
+          !hasResult ? undefined : applied ? t("meas.eqApplied") : engineEq ? t("meas.eqEngineActive") : t("meas.eqNotApplied")
+        }
         open={eqOpen}
         onToggle={() => m.setEqOpen(!eqOpen)}
       >

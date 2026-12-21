@@ -2771,5 +2771,8 @@
   "verify.deleteText": "Az ellenőrzés és a javaslat a megmaradt pontokból számolódik újra.",
   "verify.undoToRound": "Visszavonás (vissza a(z) {round}. körre)",
   "verify.preampApplied": "Előerősítés: {v} dB (előtte {cur} dB)",
-  "verify.rowChangedFreq": "{f0} → {f1} Hz: {g0} → {g1} dB, Q {q0} → {q1}"
+  "verify.rowChangedFreq": "{f0} → {f1} Hz: {g0} → {g1} dB, Q {q0} → {q1}",
+  "meas.eqEngineActive": "a motorban EQ él",
+  "verify.engineEqUnknown": "A motorban EQ él, de ebben a munkamenetben nem innen alkalmaztad (például a lap újratöltése vagy másik eszköz miatt), ezért nem ismert, melyik korrekció vagy kör ez. Az ellenőrző mérés a mostani beállítást méri.",
+  "verify.inChainAlready": "A javaslat ({round}. kör) már a motor láncában van. A hatását egy újabb ellenőrző mérés mutatja meg."
 }

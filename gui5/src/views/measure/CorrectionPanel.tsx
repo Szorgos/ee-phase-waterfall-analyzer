@@ -5,6 +5,7 @@ import { saveCurrentRoomAsProfile } from "@/dsp/importApply";
 import { triggerTextDownload } from "@/dsp/presets";
 import { computeRoomAbMidbandDeltaDb, computeRoomPreampDb } from "@/dsp/roomMath";
 import { useDspStore } from "@/store/dspStore";
+import { engineEqActive } from "@/store/roomAppliedPersist";
 import { useSystemStore } from "@/store/systemStore";
 import {
   hasRoomVerifyCap,
@@ -38,6 +39,7 @@ export function CorrectionPanel({ t }: { t: T }) {
   // U3b: ellenőrző mérés csak „room_verify” képességű motorral (a régebbi a nyers pontokat cserélné le)
   const verifyCap = useDspStore((s) => hasRoomVerifyCap(s.caps));
   const eqOn = useDspStore((s) => s.modules.eq);
+  const engineEq = useDspStore(engineEqActive);
   const undoTarget = roomUndoTarget(room);
   const [modeHelpOpen, setModeHelpOpen] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
@@ -237,7 +239,7 @@ export function CorrectionPanel({ t }: { t: T }) {
             ) : (
               !room.applied && (
                 <p className="m-0 text-[11px] text-ink-muted" data-testid="room-verify-not-applied">
-                  {t("verify.notApplied")}
+                  {engineEq ? t("verify.engineEqUnknown") : t("verify.notApplied")}
                 </p>
               )
             )}

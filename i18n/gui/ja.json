@@ -2771,5 +2771,8 @@
   "verify.deleteText": "The verification and the proposal are recalculated from the remaining points.",
   "verify.undoToRound": "Undo (back to round {round})",
   "verify.preampApplied": "Preamp: {v} dB (before {cur} dB)",
-  "verify.rowChangedFreq": "{f0} → {f1} Hz: {g0} → {g1} dB, Q {q0} → {q1}"
+  "verify.rowChangedFreq": "{f0} → {f1} Hz: {g0} → {g1} dB, Q {q0} → {q1}",
+  "meas.eqEngineActive": "EQ active in the engine",
+  "verify.engineEqUnknown": "EQ is active in the engine, but it was not applied from here in this session (for example after reloading the page or from another device), so it is not known which correction or round it is. The verification measurement measures the current settings.",
+  "verify.inChainAlready": "The proposal (round {round}) is already in the engine chain. Another verification measurement shows its effect."
 }
