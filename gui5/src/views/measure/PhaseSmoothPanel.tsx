@@ -237,6 +237,8 @@ export function phaseSmoothHelpLines(t: T): string[] {
     t("phase.smooth.help.bottomRise"),
     t("phase.smooth.help.loo"),
     t("phase.smooth.help.helper"),
+    // A simítás sávja (30–300 Hz) és a közös fázis elemzése (20 Hz-től) eltér; ez a mondat mondja ki
+    t("phase.smooth.help.band"),
     t("phase.smooth.help.release"),
     // S10-M3b: a sávozás magyarázata, csak ha a kiemelés be van kapcsolva
     ...(PHASE_SMOOTH_HIGHLIGHT ? [t("phase.smooth.help.hatch")] : []),

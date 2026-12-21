@@ -4810,6 +4810,50 @@ static void testB1ExcessCommon() {
     CHECK(inAnyBand(rHi.correctable, 2500.0), "B1.3b a 2,5 kHz-es sáv magas band_hi mellett javítható");
     CHECK(!inAnyBand(rHi.correctable, 3000.0), "B1.3b a 3 kHz-es (nem közös) sáv magas band_hi mellett SEM javítható");
 
+    // 3c. 20 Hz-es alsó határ (a gui5 kérése, 2026-12-21) és a rövid sweep védelme (3 s alatt legalább 30 Hz)
+    {
+        ExcessCommonParams p20;
+        p20.bandLoHz = 20.0;
+        const ExcessCommonResult r20 = computeExcessCommon(pts, sr, p20);
+        std::printf("   -> B1.3c20 correctable (20..500 Hz):");
+        for (const auto& b : r20.correctable) std::printf(" [%.1f, %.1f]", b.loHz, b.hiHz);
+        std::printf("\n");
+        CHECK(r20.ok && r20.usedBandLoHz == 20.0, "B1.3c20 a 20 Hz-es kérés: használt alsó határ %.1f Hz",
+              r20.usedBandLoHz);
+        CHECK(inAnyBand(r20.correctable, 40.0) && !inAnyBand(rDef.correctable, 40.0),
+              "B1.3c20 a közös 60 Hz-es AP 40 Hz-es része csak 20 Hz-es határral javítható");
+        CHECK(inAnyBand(r20.correctable, 60.0) && r20.dipMask[i95] == 1 && !inAnyBand(r20.correctable, 95.0),
+              "B1.3c20 a 60 Hz javítható, a 95 Hz-es völgy továbbra is kimaszkolva");
+        const std::string js20 = excessCommonResultJson(r20, 0, "left", "b1c20", sr);
+        CHECK(js20.find("\"params\":{\"band_lo\":20.00,") != std::string::npos, "B1.3c20 JSON params.band_lo = 20");
+
+        auto withSweep = [&](double s0, double sRest) {
+            std::vector<ExcessPointInput> v = pts;
+            for (size_t k = 0; k < v.size(); ++k) v[k].sweepSec = (k == 0) ? s0 : sRest;
+            return v;
+        };
+        // Egy 2 s-os pont elég ahhoz, hogy a határ 30 Hz legyen, és ez a params-ban vissza is menjen
+        const ExcessCommonResult rShort = computeExcessCommon(withSweep(2.0, 3.0), sr, p20);
+        const std::string jsShort = excessCommonResultJson(rShort, 0, "left", "b1short", sr);
+        CHECK(rShort.ok && rShort.usedBandLoHz == kExcessShortSweepBandLoHz &&
+                  jsShort.find("\"params\":{\"band_lo\":30.00,") != std::string::npos,
+              "B1.3d rövid (2 s) sweep: az alsó határ 30 Hz, és a params.band_lo is ezt mondja (%.1f)",
+              rShort.usedBandLoHz);
+        bool below30 = false;
+        for (const auto& b : rShort.correctable) below30 = below30 || b.loHz < kExcessShortSweepBandLoHz - 1e-9;
+        CHECK(!below30, "B1.3d rövid sweepnél nincs 30 Hz alatti javítható sáv");
+        // 3 s-os (a gui5 kérése), 8 s-os (zengés mód) és ismeretlen (0) hossz: marad 20 Hz
+        const ExcessCommonResult r3 = computeExcessCommon(withSweep(3.0, 8.0), sr, p20);
+        const ExcessCommonResult rUnk = computeExcessCommon(withSweep(0.0, 0.0), sr, p20);
+        const ExcessCommonResult r3f = computeExcessCommon(withSweep(static_cast<double>(2.999f), 3.0), sr, p20);
+        CHECK(r3.usedBandLoHz == 20.0 && rUnk.usedBandLoHz == 20.0 && r3f.usedBandLoHz == 20.0,
+              "B1.3d 3 s, 8 s, float-kerekített 3 s és ismeretlen hossz: marad 20 Hz (%.1f, %.1f, %.1f)",
+              r3.usedBandLoHz, rUnk.usedBandLoHz, r3f.usedBandLoHz);
+        // A rövid sweep csak emel: az 50 Hz-es kérés 50 marad
+        const ExcessCommonResult r50 = computeExcessCommon(withSweep(2.0, 2.0), sr, pDef);
+        CHECK(r50.usedBandLoHz == 50.0, "B1.3d rövid sweep 50 Hz-es kérésnél: marad 50 Hz (%.1f)", r50.usedBandLoHz);
+    }
+
     // 4. Leave-one-out: olyan 1 pontos eltérés 250 Hz körül, amelynél a 4 pontos koherencia éppen 0,90 fölött marad,
     //    egy jó pont kihagyásával pedig 0,90 alá, de a kihagyott részhalmaz lazább (0,85-ös) küszöbe fölött marad.
     //    B1-ben ez kiesett (loo_ok: false, [1, 2, 3]); a B1c hiszterézise mellett a sáv megáll (a 4 pontos r ≥ 0,90

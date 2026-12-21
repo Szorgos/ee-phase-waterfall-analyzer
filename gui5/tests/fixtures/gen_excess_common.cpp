@@ -1,11 +1,14 @@
 // Referenciaadat a felület (gui5) közös többletfázis-levezetéséhez (B2a): a motor valódi computeExcessCommon és
 // excessCommonResultJson kimenete a B1 szintetikus szobáin (src/test_room.cpp, testB1ExcessCommon: B1.3a, B1.3b, B1.4,
-// B1.5; a b13c a B1.3 szobája 50–200 Hz-en; a b15hi a B1.5 mintája 500 Hz fölött). A gui5 tesztje (tests/fazis-b2a.test.ts) így a motor tényleges válaszán vezeti le a feliratokat, nem kézzel
+// B1.5; a b13c a B1.3 szobája 50–200 Hz-en, a b13c20 20–500 Hz-en; a b15hi a B1.5 mintája 500 Hz fölött). A gui5 tesztje (tests/fazis-b2a.test.ts) így a motor tényleges válaszán vezeti le a feliratokat, nem kézzel
 // összerakott adaton.
 //
 // Fordítás és futtatás (WSL, a tároló gyökeréből):
 //   g++ -std=c++20 -O2 -I include gui5/tests/fixtures/gen_excess_common.cpp -o /tmp/gen_excess_common
 //   /tmp/gen_excess_common > gui5/tests/fixtures/excess-common-b1.json
+//
+// Megjegyzés (2026-12-21): a b13a–b15hi kulcsok a B1c (kihagyásos tűrés) előtti motorral készültek, és a B2-tesztek
+// ezekre épülnek; a mai motor a b13a/b13b/b14 loo-mezőit másként adná. A b13c20-at ezért csak hozzáfűztük a fájlhoz.
 //
 // A szobák a test_room.cpp-vel azonosak (ugyanazok a cookbook-szűrők, ugyanaz a rögzített magú LCG és ugyanaz a
 // hívási sorrend). Ha ott változnak, itt is át kell vezetni, és a fixtúrát újra kell generálni.
@@ -145,7 +148,10 @@ int main() {
     std::printf("  \"b13c\": %s,\n", run(room, 50.0, 200.0, "b13c").c_str());
     std::printf("  \"b14\": %s,\n", run(loo, 120.0, 500.0, "b14").c_str());
     std::printf("  \"b15\": %s,\n", run(coh, 120.0, 500.0, "b15").c_str());
-    std::printf("  \"b15hi\": %s\n", run(cohHi, 500.0, 5000.0, "b15hi").c_str());
+    std::printf("  \"b15hi\": %s,\n", run(cohHi, 500.0, 5000.0, "b15hi").c_str());
+    // A B1.3 szobája a gui5 20 Hz-es alsó határával (2026-12-21, test_room B1.3c20): a közös 60 Hz-es AP 50 Hz alatti
+    // része is javítható.
+    std::printf("  \"b13c20\": %s\n", run(room, 20.0, 500.0, "b13c20").c_str());
     std::printf("}\n");
     return 0;
 }

@@ -35,10 +35,14 @@ export const EXCESS_CONST = {
   defaultCycles: 6,
   minCycles: 1,
   maxCycles: 200,
+  // A motor alapértéke (kérés band_lo nélkül). A felület ennél lejjebb kér: EXCESS_REQUEST_BAND_LO_HZ.
   defaultBandLoHz: 50,
   defaultBandHiHz: 500,
   minBandLoHz: 20,
   maxBandHiHz: 5000,
+  // 3 s-nál rövidebb mérőjelnél a motor az alsó határt legalább 30 Hz-re emeli (és a params.band_lo-ban visszaküldi)
+  shortSweepSec: 3,
+  shortSweepBandLoHz: 30,
   cohSplitHz: 500,
   cohLo: 0.9,
   cohHi: 0.95,
@@ -58,6 +62,14 @@ export const EXCESS_CONST = {
   looMaxEdgeOct: 1 / 6,
 } as const;
 
+/**
+ * A felület kérésének alsó határa (Hz). Tulajdonosi döntés 2026-12-21, álszobás próbával
+ * (`_eszkozok/terv-kozos-fazis-30hz-2026-12-21.md`): 3 s-os és hosszabb sweepnél 20–30 Hz-en is kb. 1 ms-on belül.
+ * A motor alapértéke (`defaultBandLoHz`, 50) ettől szándékosan eltér; a ténylegesen használt határ a válasz
+ * `params.band_lo`-jában jön vissza (rövid sweepnél 30).
+ */
+export const EXCESS_REQUEST_BAND_LO_HZ = 20;
+
 /** A választható felső határok (Hz); az 500 Hz fölöttiek kísérletiek (terv 6. pont). */
 export const EXCESS_BAND_HI_CHOICES: readonly number[] = [500, 1000, 2000, 5000];
 
@@ -71,7 +83,7 @@ export interface ExcessCommonRequest {
   cycles: number;
 }
 
-/** A kérés a felület alapértékeivel (alsó határ 50 Hz, 6 ciklus; a felső határ a választott). */
+/** A kérés a felület alapértékeivel (alsó határ 20 Hz, 6 ciklus; a felső határ a választott). */
 export function excessCommonRequest(
   channel: MeasurementIrChannel,
   pointIds: readonly number[],
@@ -80,7 +92,7 @@ export function excessCommonRequest(
   return {
     channel,
     pointIds: normPointIds(pointIds),
-    bandLoHz: EXCESS_CONST.defaultBandLoHz,
+    bandLoHz: EXCESS_REQUEST_BAND_LO_HZ,
     bandHiHz,
     cycles: EXCESS_CONST.defaultCycles,
   };

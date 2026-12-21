@@ -227,7 +227,7 @@ describe("B2c: a vizsgált sáv felső határa", () => {
     });
     const req = sent.filter((m) => m.type === "analysis_request");
     expect(req.length).toBe(2);
-    expect(req[1]).toMatchObject({ kind: "excess_common", point_ids: [1, 2, 3, 4], band_lo: 50, band_hi: 2000 });
+    expect(req[1]).toMatchObject({ kind: "excess_common", point_ids: [1, 2, 3, 4], band_lo: 20, band_hi: 2000 });
     expect(useMeasureStore.getState().commonBandHi).toBe(2000);
     expect(JSON.parse(localStorage.getItem("aqulify_measure_view")!).commonBandHi).toBe(2000);
   });
