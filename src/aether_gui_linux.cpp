@@ -2,9 +2,11 @@
  * @file aether_gui_linux.cpp
  * @brief Aqulify felület saját ablakban Linuxon (WebKitGTK, a webview/webview 0.12.0 könyvtárral).
  *
- * A gui_integrated_system.html-t keresi (sorrendben): $AQULIFY_GUI_DIR, <bináris>/../share/aqulify/gui,
- * ~/.local/share/aqulify/gui, <bináris> mappája. Ha a WebKitGTK ablak nem indul, Chromium alapú
- * böngésző alkalmazásablakában (--app), végső esetben az alapértelmezett böngészőben nyitja meg (xdg-open).
+ * A felület mappáját (benne gui5/index.html) keresi (sorrendben): $AQULIFY_GUI_DIR, <bináris>/../share/aqulify/gui,
+ * ~/.local/share/aqulify/gui, <bináris> mappája. A régi (4.x) felület megszűnt (2026-12-21): a gui5-öt közvetlenül
+ * nyitja meg; a gui5 a közös fájlokat (gui_i18n.js stb.) a szülő mappából olvassa. Ha a WebKitGTK ablak nem
+ * indul, Chromium alapú böngésző alkalmazásablakában (--app), végső esetben az alapértelmezett böngészőben nyitja
+ * meg (xdg-open).
  */
 #include "webview/webview.h"
 
@@ -112,7 +114,7 @@ std::string findGuiFolder() {
     candidates[k++] = dir;
     candidates[k++] = dir + "/..";
     for (int i = 0; i < k; ++i)
-        if (fileExists(candidates[i] + "/gui_integrated_system.html")) return candidates[i];
+        if (fileExists(candidates[i] + "/gui5/index.html")) return candidates[i];
     return {};
 }
 
@@ -372,7 +374,7 @@ int main() {
     }
     char real[PATH_MAX];
     const std::string abs = realpath(folder.c_str(), real) ? std::string(real) : folder;
-    const std::string url = "file://" + abs + "/gui_integrated_system.html";
+    const std::string url = "file://" + abs + "/gui5/index.html";
 
     ensureEngineRunning();
 

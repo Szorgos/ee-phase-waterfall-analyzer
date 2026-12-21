@@ -1336,7 +1336,7 @@ else
 #!/usr/bin/env bash
 # Aqulify felület WebKitGTK nélkül (a beépített saját ablakhoz telepítsd a webkit2gtk fejlesztői csomagot,
 # és futtasd újra az install.sh-t). Chromium alapú böngésző alkalmazásablaka (--app), végső esetben xdg-open.
-URL="file://${GUI_DIR}/gui_integrated_system.html"
+URL="file://${GUI_DIR}/gui5/index.html"
 for b in chromium chromium-browser google-chrome google-chrome-stable brave-browser microsoft-edge vivaldi; do
     if command -v "\$b" >/dev/null 2>&1; then
         exec "\$b" --app="\$URL" --class=Aqulify --window-size=1480,940

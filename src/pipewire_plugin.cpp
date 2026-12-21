@@ -70,7 +70,7 @@ using namespace ee_analyzer;
 
 namespace {
 
-// A GUI (gui_integrated_system.html: ENGINE_PORTS) ugyanezt a listát próbálja végig
+// A GUI (gui5/src/ws/client.ts: DEFAULT_WS_PORTS) ugyanezt a listát próbálja végig
 const int kEnginePorts[] = { 47810, 47811, 47812, 47813, 47814, 8080 };
 
 AetherSinkNode* g_node = nullptr;

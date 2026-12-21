@@ -7,7 +7,7 @@
  *      és a GUI-ról állított DSP (preamp, EQ, crossfeed, limiter) a plugin-ban, élőben hat a hangra.
  *   2. WASAPI loopback – az alapértelmezett lejátszóeszköz kimenete (csak analízis, plugin nélkül).
  *
- * A GUI (gui_integrated_system.html) a ws://127.0.0.1:47810 (foglaltság esetén 47811-47814, végül 8080) hídon csatlakozik.
+ * A GUI (gui5) a ws://127.0.0.1:47810 (foglaltság esetén 47811-47814, végül 8080) hídon csatlakozik.
  *
  * Konzolablak nélküli háttéralkalmazás tálcaikonnal (dupla katt: felület, jobb klikk: menü).
  * Kapcsolók: --background (indításkor nem nyitja meg a felületet), --console (naplózás konzolba), --port N
@@ -173,9 +173,10 @@ void openGui() {
     } else {
         std::cout << "[GUI] Az AqulifyGui.exe hiányzik a motor mellől (telepítsd újra; a vírusirtó karanténba tehette).\n";
     }
-    for (const std::wstring& candidate : { dir + L"\\gui\\gui_integrated_system.html",
-                                           dir + L"\\gui_integrated_system.html",
-                                           dir + L"\\..\\gui_integrated_system.html" }) {
+    // A régi (4.x) felület megszűnt (2026-12-21): az 5.0-t közvetlenül nyitjuk meg (gui\gui5\index.html)
+    for (const std::wstring& candidate : { dir + L"\\gui\\gui5\\index.html",
+                                           dir + L"\\gui5\\index.html",
+                                           dir + L"\\..\\gui5\\index.html" }) {
         if (fileExists(candidate)) {
             // Saját alkalmazásablak az Edge-dzsel (--app: fülek és címsor nélkül); végső tartalék a böngésző
             std::wstring url = L"file:///" + candidate;
@@ -190,11 +191,11 @@ void openGui() {
             return;
         }
     }
-    std::cout << "[GUI] A gui_integrated_system.html nem található az exe mellett (gui\\ mappa).\n";
+    std::cout << "[GUI] A gui\\gui5\\index.html nem található az exe mellett.\n";
 }
 
 
-// A GUI ugyanezt a listát próbálja végig (gui_integrated_system.html: ENGINE_PORTS).
+// A GUI ugyanezt a listát próbálja végig (gui5/src/ws/client.ts: DEFAULT_WS_PORTS).
 // A 8080 csak tartalék: gyakran foglalja más program (fejlesztői szerverek, proxyk).
 const int kEnginePorts[] = { 47810, 47811, 47812, 47813, 47814, 8080 };
 
