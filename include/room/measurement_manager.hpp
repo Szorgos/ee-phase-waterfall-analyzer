@@ -99,6 +99,7 @@ struct MeasureResult {
     std::string humanSummaryEn = "";
     std::vector<float> longIr;      // csak cfg.keepIr esetén: a hosszú, ablakozatlan IR (deconv.hpp)
     double longIrPeak = 0.0;        // a csúcs helye benne (tört mintával)
+    size_t longIrPre = 0;           // a kezdete és az egész mintás csúcs távolsága (mintában; az exporthoz)
 };
 
 /**
@@ -310,10 +311,15 @@ public:
         state_ = MeasureState::Deconvolving;
         if (onProgress) onProgress("deconvolution", 0.5f, "Impulzusválasz számítása...");
 
-        FarinaResult dRes = farinaDeconvolve(cleanSamples, invFilter, sampleRate, 5.0, 300.0, cfg.keepIr);
+        // A csúcs előtti rész a sweephez igazítva (3 s-os 10 Hz – 20 kHz sweepnél 100 ms, deconvPreMs): a rövidebb
+        // elő-rész a basszusban kb. 0,5 dB-es hibát okozott (L0b). A szelet utáni része változatlanul 300 ms.
+        const double slicePreMs = deconvPreMs(cfg.durationSec, cfg.startFreq, cfg.endFreq, 5.0);
+        const double longPreMs = deconvPreMs(cfg.durationSec, cfg.startFreq, cfg.endFreq, kLongIrPreMs);
+        FarinaResult dRes = farinaDeconvolve(cleanSamples, invFilter, sampleRate, slicePreMs, 300.0, cfg.keepIr, longPreMs);
         if (dRes.ok && cfg.keepIr) {
             res.longIr = std::move(dRes.longIr);
             res.longIrPeak = dRes.longPeak;
+            res.longIrPre = dRes.longPre;
         }
         if (!dRes.ok) {
             res.success = false;

@@ -258,7 +258,7 @@ int main(int argc, char** argv) {
         { std::lock_guard<std::mutex> lk(g_mu); g_posts.clear(); }
         MeasureConfig cfg;
         cfg.channel = ch;
-        cfg.durationSec = 2.0f;
+        cfg.durationSec = 3.0f;   // a felület mérőjele (toolsStore: 3,0 s); 2026-12-21 előtt 2 s
         cfg.levelDb = -12.0f;
         cfg.targetType = "flat";
         cfg.smoothingFraction = 12;
@@ -280,6 +280,13 @@ int main(int argc, char** argv) {
         std::printf("     görbe: %zu pont, legnagyobb eltérés 30 Hz – 16 kHz: %.2f dB (%.0f Hz); SNR %.1f dB\n",
                     f.size(), maxDev, atF, jsonNum(res, "snr_db"));
         CHECK(f.size() > 100 && maxDev < 1.0, "%s: a digitális hurok görbéje sík (±1 dB): %.2f dB", ch, maxDev);
+        // Elő-rész (2026-12-21): a basszus a valódi úton is sík (25–250 Hz, ±0,1 dB; a régi 5 ms-os elő-résszel
+        // kb. −0,4 dB volt). 3 s-os sweepnél az elő-rész 100 ms (deconvPreMs); 2 s-nál 26 Hz körül 0,18 dB maradt.
+        double bassDev = 0.0, bassF = 0.0;
+        for (size_t i = 0; i < f.size() && i < m.size(); ++i)
+            if (f[i] >= 25.0 && f[i] <= 250.0 && std::fabs(m[i]) > bassDev) { bassDev = std::fabs(m[i]); bassF = f[i]; }
+        std::printf("     basszus 25–250 Hz: legnagyobb eltérés %.3f dB (%.1f Hz)\n", bassDev, bassF);
+        CHECK(bassDev <= 0.1, "%s: a basszus a digitális hurokban ±0,1 dB-en belül (%.3f dB)", ch, bassDev);
         CHECK(jsonNum(res, "snr_db") > 40.0, "%s: jel-zaj viszony > 40 dB", ch);
         if (std::string(ch) == "both") {
             const double lr = jsonNum(res, "lr_delay_ms");

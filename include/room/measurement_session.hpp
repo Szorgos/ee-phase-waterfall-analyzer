@@ -153,7 +153,17 @@ public:
         std::vector<float> ir;
         double peak = 0.0;
         double sweepSec = 0.0;   // R3a: a mérőjel hossza (a minimálfázis érvényes sávjához, sweepValidBand)
+        size_t pre = 0;          // az IR kezdete és az egész mintás csúcs távolsága (mintában, deconvPreMs szerint)
     };
+
+    /**
+     * Az exportált IR (measurement_ir_get / _save, és a measurement_response késése) kezdete a tárolt IR-ben: a régi,
+     * rögzített elő-rész (kLongIrPreMs) szerint, így az export a hosszabb elő-rész mellett is a régi mintákat adja.
+     */
+    static size_t irExportStart(const StoredIr& s) {
+        const size_t legacy = static_cast<size_t>(std::round(kLongIrPreMs * 0.001 * kRate));
+        return (std::min)(s.ir.size(), s.pre > legacy ? s.pre - legacy : size_t{0});
+    }
 
     explicit MeasurementSession(SessionDeps d) : d_(std::move(d)) {}
     ~MeasurementSession() { stop(); join(); }
@@ -568,18 +578,20 @@ public:
 
     /**
      * A pont IR-jéből számolt komplex frekvenciamenet JSON-ja ("measurement_response"), vagy üres, ha nincs IR.
-     * Késés: a hosszú IR elejétől (10 ms a csúcs előtt) mért csúcshely ms-ban.
+     * Késés: az exportált IR elejétől (10 ms a csúcs előtt, irExportStart) mért csúcshely ms-ban, mint eddig. A
+     * menet a teljes tárolt IR-ből számol (a hosszabb elő-részből pontosabb a basszus); a fázis a csúcshoz viszonyított.
      */
     std::string responseJson(int pointId, const std::string& channel, const std::vector<FreqPoint>& micCal) const {
         StoredIr s;
         if (!getIr(pointId, channel, s)) return {};
         const ComplexResponse cr = computeComplexResponse(s.ir, s.peak, kRate, micCal);
         if (!cr.ok) return {};
+        const double delaySamples = cr.delaySamples - static_cast<double>(irExportStart(s));
         std::ostringstream o;
         o.setf(std::ios::fixed);
         o << "{\"type\":\"measurement_response\",\"point_id\":" << pointId << ",\"channel\":" << jsonStr(channel);
         o.precision(4);
-        o << ",\"sr\":" << kRate << ",\"delay_ms\":" << (cr.delaySamples * 1000.0 / kRate);
+        o << ",\"sr\":" << kRate << ",\"delay_ms\":" << (delaySamples * 1000.0 / kRate);
         auto arr = [&](const char* key, const std::vector<float>& v, int prec) {
             o.precision(prec);
             o << ",\"" << key << "\":[";
@@ -1027,7 +1039,8 @@ private:
             pt.peakLevelDbfs = res.peakLevelDbfs;
             if (cfg.keepIr && !res.longIr.empty())
                 pt.irs.push_back({ cfg.channel == "left" ? "left" : (cfg.channel == "right" ? "right" : "mono"),
-                                   std::move(res.longIr), res.longIrPeak, static_cast<double>(cfg.durationSec) });
+                                   std::move(res.longIr), res.longIrPeak, static_cast<double>(cfg.durationSec),
+                                   res.longIrPre });
         } else {
             // "both": a jobb szakasz a két sweep közti szünet közepénél kezdődik (a rendszerkésés < 0,5 s); zengés
             // módban a bal sweep vége után tailSec-nél (a jobb sweep előtt 0,5 s-mal). Ez a vágás a régi.
@@ -1073,8 +1086,8 @@ private:
             pt.peakLevelDbfs = std::max(rl.peakLevelDbfs, rr.peakLevelDbfs);
             if (cfg.keepIr) {
                 const double sec = static_cast<double>(cfg.durationSec);
-                if (!rl.longIr.empty()) pt.irs.push_back({ "left", std::move(rl.longIr), rl.longIrPeak, sec });
-                if (!rr.longIr.empty()) pt.irs.push_back({ "right", std::move(rr.longIr), rr.longIrPeak, sec });
+                if (!rl.longIr.empty()) pt.irs.push_back({ "left", std::move(rl.longIr), rl.longIrPeak, sec, rl.longIrPre });
+                if (!rr.longIr.empty()) pt.irs.push_back({ "right", std::move(rr.longIr), rr.longIrPeak, sec, rr.longIrPre });
             }
         }
 

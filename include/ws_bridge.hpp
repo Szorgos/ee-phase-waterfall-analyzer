@@ -4760,7 +4760,10 @@ private:
         }
         aqulify::room::MeasurementSession::StoredIr s;
         if (!measure_->getIr(pointId, ch, s)) { fail("IR_NOT_FOUND"); return; }
-        if (s.ir.size() > kBridgeMaxIrFrames) s.ir.resize(kBridgeMaxIrFrames);
+        // A sima export a régi kezdettől indul (irExportStart); a hosszkorlát ehhez a kezdethez mér, mint régen.
+        // A minimálfázisú változat a teljes tárolt IR-ből számol (a hosszabb elő-részből pontosabb a basszus).
+        const size_t exportFrom = minPhase ? size_t{0} : aqulify::room::MeasurementSession::irExportStart(s);
+        if (s.ir.size() > kBridgeMaxIrFrames + exportFrom) s.ir.resize(kBridgeMaxIrFrames + exportFrom);
         // A soros (Bluetooth) kliens csak szöveget kaphat
         if (type == "measurement_ir_get" && cur_ && cur_->line) { fail("IR_BINARY_UNSUPPORTED"); return; }
         if (type == "measurement_ir_save" && (!cb_.loadLibraryIr || !cb_.saveLibraryIr)) { fail("NOT_IMPLEMENTED"); return; }
@@ -4794,6 +4797,10 @@ private:
 
         IrData ir;
         ir.sampleRate = aqulify::room::MeasurementSession::kRate;
+        // Az export a régi kezdettel (10 ms a csúcs előtt): a hosszabb tárolt elő-rész csak az elemzésé, így a
+        // mentett vagy letöltött IR (pl. konvolverbe töltve) nem kap új előkésleltetést.
+        // (A hosszkorlát fent a vágás előtt fut; a vágás utáni hossz így legfeljebb annyi, mint régen.)
+        if (exportFrom > 0) s.ir.erase(s.ir.begin(), s.ir.begin() + static_cast<std::ptrdiff_t>(exportFrom));
         ir.left = std::move(s.ir);
         if (type == "measurement_ir_get") {
             ir.name = "aqmeas:" + std::to_string(pointId) + ":" + ch;
