@@ -5,9 +5,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { armTargetAngle, grooveRadius, needleAngleDeg, reelRadii, REEL, TT, vuToFraction } from "@/analog/analogMath";
-import { ANALOG_MACHINES, ANALOG_STYLES, stylesForMachine, VU_STYLES } from "@/analog/analogSettings";
+import { ANALOG_MACHINES, DRAWN_ANALOG_STYLES, DRAWN_VU_STYLES, stylesForMachine } from "@/analog/analogSettings";
 import { useAppStore } from "@/store/appStore";
 import { grooveRadii, nabFlangePath, pinchCenter, REEL_LAYOUT, TAPE_Y, TT_LAYOUT, vuLayout } from "@/views/sound/analog/geometry";
+import { PHOTO_REEL_PARTS } from "@/views/sound/analog/PhotoReelDrawing";
+import { PHOTO_TT_PARTS } from "@/views/sound/analog/PhotoTurntableDrawing";
+import { PHOTO_VU_PARTS } from "@/views/sound/analog/PhotoVuDrawing";
 import { REEL_ROTATING_PARTS } from "@/views/sound/analog/ReelDrawing";
 import { LABEL_ARTIST_MAX, LABEL_TITLE_MAX, TT_ROTATING_PARTS, TT_STATIC_PARTS } from "@/views/sound/analog/TurntableDrawing";
 import { VU_FOOT_H, vuMeterViewBox } from "@/views/sound/analog/VuDrawing";
@@ -132,18 +135,23 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
         const drawing = q('[data-testid="analog-drawing"]')!;
         expect(drawing.getAttribute("data-machine")).toBe(m);
         expect(drawing.getAttribute("data-look")).toBe(s);
-        // G3: a VU Fém / Fa / Vonalas mérőpárja két SVG (mérőnként egy), a többi rajz egy
+        // G3: a VU Fém / Fa / Vonalas mérőpárja két SVG (mérőnként egy), a többi rajz egy;
+        // F6: a „Fotó – élő” VU ablakonként egy vetített SVG és egy közös a lámpáknak és a feliratoknak
         const svgs = [...drawing.querySelectorAll("svg")];
-        expect(svgs.length, `${m}/${s}: SVG-k száma`).toBe(m === "vu" && s !== "card" ? 2 : 1);
+        expect(svgs.length, `${m}/${s}: SVG-k száma`).toBe(m === "vu" && s === "photo" ? 3 : m === "vu" && s !== "card" ? 2 : 1);
         for (const svg of svgs) expect(svg.getAttribute("aria-hidden")).toBe("true");
-        for (const p of PARTS[m]!) expect(part(p), `${m}/${s}: ${p}`).not.toBeNull();
+        // F4/F5/F6: a „Fotó – élő” rajzok saját képkocka-részei (3D-síkok, szalag, számláló; címke, kar; tűk, lámpák)
+        const partList: readonly string[] =
+          s === "photo" ? (m === "vu" ? PHOTO_VU_PARTS : m === "tt" ? PHOTO_TT_PARTS : PHOTO_REEL_PARTS) : PARTS[m]!;
+        for (const p of partList) expect(part(p), `${m}/${s}: ${p}`).not.toBeNull();
         // az azonosítók az egész dokumentumban egyediek (a két SVG egy lapon van)
         const ids = [...drawing.querySelectorAll("[id]")].map((e) => e.id);
         expect(new Set(ids).size, `${m}/${s}: egyedi id-k`).toBe(ids.length);
         for (const svg of svgs) {
           const refs = [...svg.outerHTML.matchAll(/url\(#([^)"]+)\)/g)].map((x) => x[1]!);
           // a Fém, Fa és VU Tömör kártya színátmenetekből áll; a Vonalas és a LED-sáv direkt tématokenekből
-          if (s !== "line" && m !== "led") expect(refs.length, `${m}/${s}: url(#…) hivatkozások`).toBeGreaterThan(3);
+          // (a „Fotó – élő” rajzát a fotó adja: az SVG-je csak a szalag és a számláló, egy derengéssel)
+          if (s !== "line" && s !== "photo" && m !== "led") expect(refs.length, `${m}/${s}: url(#…) hivatkozások`).toBeGreaterThan(3);
           // egy SVG csak a saját defs-ére hivatkozik
           const own = [...svg.querySelectorAll("[id]")].map((e) => e.id);
           for (const r of refs) expect(own, `${m}/${s}: url(#${r})`).toContain(r);
@@ -368,7 +376,7 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
 
   it("orsós magnó (G4): forgó csoportban nincs mask és filter; a perem kivágása evenodd útvonal (mindhárom stílusban)", () => {
     act(() => root.render(<AnalogStage />));
-    for (const s of ANALOG_STYLES.filter((x) => x !== "card")) {
+    for (const s of DRAWN_ANALOG_STYLES) {
       click(`btn-analog-style-${s}`);
       runFrames(3);
       const drawing = q('[data-testid="analog-drawing"]')!;
@@ -455,7 +463,7 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
   it("lemezjátszó (G5): csak a címke és a pöttyök forognak; a lemez, a barázdák és a fénycsík áll; forgó csoportban nincs mask és filter (mindhárom stílusban)", () => {
     useDspStore.setState({ analogMachine: "tt" });
     act(() => root.render(<AnalogStage />));
-    for (const s of ANALOG_STYLES.filter((x) => x !== "card")) {
+    for (const s of DRAWN_ANALOG_STYLES) {
       click(`btn-analog-style-${s}`);
       runFrames(60);
       const drawing = q('[data-testid="analog-drawing"]')!;
@@ -612,7 +620,7 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
     act(() => root.render(<AnalogStage />));
     for (const lang of ["hu", "en"] as const) {
       act(() => useAppStore.setState({ lang }));
-      for (const s of ANALOG_STYLES) {
+      for (const s of DRAWN_ANALOG_STYLES) {
         click(`btn-analog-style-${s}`);
         const lay = vuLayout(s);
         for (const i of [0, 1] as const) {
@@ -657,7 +665,7 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
     (ref) => {
       useDspStore.setState({ analogMachine: "vu", vuRef: ref });
       act(() => root.render(<AnalogStage />));
-      for (const s of VU_STYLES) {
+      for (const s of DRAWN_VU_STYLES) {
         click(`btn-analog-style-${s}`);
         for (let k = 0; k < 60; k++) {
           act(() => spectrumListener?.({ type: "spectrum", peak: -9, peak_l: -9, peak_r: -9, rms_l: ref, rms_r: ref }));
@@ -694,7 +702,7 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
   it("VU (G3): Fém / Fa / Vonalas mérőnként külön SVG; a „0 VU = …” a forgáspont-takarón, a tű alatt; a díszítés Alacsony grafikán rejthető", () => {
     useDspStore.setState({ analogMachine: "vu" });
     act(() => root.render(<AnalogStage />));
-    for (const s of ANALOG_STYLES) {
+    for (const s of DRAWN_ANALOG_STYLES) {
       click(`btn-analog-style-${s}`);
       runFrames(2);
       const pair = q('[data-testid="analog-vu-pair"]')!;

@@ -13,6 +13,7 @@ import {
 import type { AnalogMotionState } from "@/analog/analogMotion";
 import {
   ANALOG_MACHINES,
+  resolveAnalogStyle,
   stylesForMachine,
   type AnalogMachine,
   type AnalogStyle,
@@ -28,15 +29,19 @@ import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
-import type { PartMap } from "./analog/common";
+import type { PartEl, PartMap } from "./analog/common";
 import { f1, pinchCenter, REEL_LAYOUT, reelTapePath, vuPivot } from "./analog/geometry";
 import { LedBarDrawing, ledSegX } from "./analog/LedBarDrawing";
+import { applyPhotoReelFrame, PhotoReelDrawing } from "./analog/PhotoReelDrawing";
+import { applyPhotoTtFrame, PhotoTurntableDrawing } from "./analog/PhotoTurntableDrawing";
+import { applyPhotoVuFrame, PhotoVuDrawing } from "./analog/PhotoVuDrawing";
 import { ReelDrawing } from "./analog/ReelDrawing";
 import { TurntableDrawing, type TurntableLabel } from "./analog/TurntableDrawing";
 import { VuDrawing, vuLampColors } from "./analog/VuDrawing";
 
 /**
- * Analóg fül: orsós magnó, lemezjátszó és két VU-mérő, három stílusban (Fém, Fa, Vonalas).
+ * Analóg fül: orsós magnó, lemezjátszó és két VU-mérő, három stílusban (Fém, Fa, Vonalas). A „Fotó – élő” stílus
+ *   gépenként csak akkor választható, ha a gép fotókomponense kész (`PHOTO_READY_MACHINES`).
  * - Az adatfolyam, a mozgás és a geometria a V1b moduljaiból jön (`@/analog/*`); a rajzok (V1c) csak a képkockánként
  *   változó attribútumokat kapják meg, React-újrarenderelés nélkül.
  * - R5: csak akkor van mountolva, ha a színpad az Analóg nézetben áll; képkockát csak látható fülön és mozgáskor kér.
@@ -163,11 +168,11 @@ export function analogPanel(machine: AnalogMachine, offline: boolean, u: UiInfo)
   return null;
 }
 
-function setAttr(el: SVGElement | null | undefined, name: string, value: string): void {
+function setAttr(el: PartEl | null | undefined, name: string, value: string): void {
   if (el && el.getAttribute(name) !== value) el.setAttribute(name, value);
 }
 
-function setFill(el: SVGElement | null | undefined, value: string): void {
+function setFill(el: PartEl | null | undefined, value: string): void {
   if (el && el.style.fill !== value) el.style.fill = value;
 }
 
@@ -183,7 +188,7 @@ const LED_CLIP_BORDER_OFF = "var(--border)";
 const RUN_LAMP_SPIN = 0.02;
 
 interface LedDiffCache {
-  rmsEl: [SVGElement | null, SVGElement | null];
+  rmsEl: [PartEl | null, PartEl | null];
   count: [number, number];
   peakIdx: [number, number];
   clip: [boolean, boolean];
@@ -199,6 +204,11 @@ function applyFrame(
   ledCache: LedDiffCache,
   clipLabels: { ok: string; on: string }
 ): void {
+  if (machine === "vu" && look === "photo") {
+    // F6: „Fotó – élő” VU: ugyanaz a tűballisztika és csúcsjel, a fotó ablakaira vetített saját elemein
+    applyPhotoVuFrame(parts, [m.needleL.x, m.needleR.x], [s.levels.peakLampL, s.levels.peakLampR]);
+    return;
+  }
   if (machine === "vu") {
     [m.needleL, m.needleR].forEach((n, i) => {
       const [px, py] = vuPivot(i as 0 | 1, look);
@@ -282,6 +292,11 @@ function applyFrame(
     return;
   }
   const running = m.spin > RUN_LAMP_SPIN;
+  if (machine === "reel" && look === "photo") {
+    // F4: „Fotó – élő” magnó: ugyanaz a mozgásállapot és számláló, a 3D-síkok saját elemein
+    applyPhotoReelFrame(parts, m, s.media.position, running);
+    return;
+  }
   if (machine === "reel") {
     const clock = formatClock(s.media.position);
     if (parts.counter && parts.counter.textContent !== clock) parts.counter.textContent = clock;
@@ -305,6 +320,11 @@ function applyFrame(
     setFill(parts.speedlamp, running ? LAMP_ON : LAMP_OFF);
     return;
   }
+  if (look === "photo") {
+    // F5: „Fotó – élő” lemezjátszó: ugyanaz a tányérszög és karállás, a fotó címkéjén és a kar képkockáin
+    applyPhotoTtFrame(parts, m, running);
+    return;
+  }
   const [cx, cy] = TT.C;
   const [px, py] = TT.P;
   const tr = `rotate(${r1(m.platterDeg)} ${cx} ${cy})`;
@@ -324,7 +344,8 @@ export function AnalogStage() {
   const setStyle = useDspStore((s) => s.setAnalogStyle);
   const vuRef = useDspStore((s) => s.vuRef);
   const setVuRef = useDspStore((s) => s.setVuRef);
-  const look = styles[machine];
+  // a ténylegesen kirajzolható stílus: a még nem kész „Fotó – élő” helyett a gép alapstílusa (nincs üres keret)
+  const look = resolveAnalogStyle(machine, styles[machine]);
 
   // a lemezcímke: cím, előadó, borító (a lejátszósávval azonos forrásból)
   const mediaOn = usePlayerStore((s) => s.media.available);
@@ -350,7 +371,7 @@ export function AnalogStage() {
   const idp = `aqan${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const partsRef = useRef<PartMap>({});
-  const regCache = useRef(new Map<string, (el: SVGElement | null) => void>());
+  const regCache = useRef(new Map<string, (el: PartEl | null) => void>());
   const reg = useCallback((name: string) => {
     let cb = regCache.current.get(name);
     if (!cb) {
@@ -587,12 +608,18 @@ export function AnalogStage() {
           data-look={look}
           data-state={ui.state}
         >
-          {machine === "vu" ? (
+          {machine === "vu" && look === "photo" ? (
+            <PhotoVuDrawing key="vu-photo" {...drawingProps} vuRef={vuRef} />
+          ) : machine === "vu" ? (
             <VuDrawing key={`vu-${look}`} {...drawingProps} vuRef={vuRef} />
           ) : machine === "led" ? (
             <LedBarDrawing key="led-card" {...drawingProps} />
+          ) : machine === "reel" && look === "photo" ? (
+            <PhotoReelDrawing key="reel-photo" {...drawingProps} />
           ) : machine === "reel" ? (
             <ReelDrawing key={`reel-${look}`} {...drawingProps} speedLabels={speedLabels} />
+          ) : look === "photo" ? (
+            <PhotoTurntableDrawing key="tt-photo" {...drawingProps} label={label} />
           ) : (
             <TurntableDrawing key={`tt-${look}`} {...drawingProps} label={label} rpmLabel={t("analog.rpm")} />
           )}

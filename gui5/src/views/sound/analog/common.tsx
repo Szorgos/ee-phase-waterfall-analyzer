@@ -6,9 +6,11 @@ import type { AnalogStyle } from "@/analog/analogSettings";
  * `style`-ban megadva (a WebKit a megjelenítési attribútumban nem minden helyen fogad `var()`-t).
  */
 
+/** Képkockánként változó elem: SVG-elem a rajzokon, HTML-elem a „Fotó – élő” 3D-síkjain. */
+export type PartEl = SVGElement | HTMLElement;
 /** A képkockánként változó elemek nyilvántartása (név → elem). */
-export type PartMap = Record<string, SVGElement | null>;
-export type PartRegister = (name: string) => (el: SVGElement | null) => void;
+export type PartMap = Record<string, PartEl | null>;
+export type PartRegister = (name: string) => (el: PartEl | null) => void;
 
 export interface DrawingProps {
   look: AnalogStyle;

@@ -2411,6 +2411,7 @@
   "hpc.addedTag": "added",
   "analog.machine.led": "LED bar",
   "analog.style.card": "Solid card",
+  "analog.style.photo": "Photo – live",
   "analog.cap.ledRef": "Left and right channels separately; −60…0 dBFS, 1.5 s peak hold, clip ≥ 0 dBFS.",
   "analog.labelNoStyle": "{machine}: {state}",
   "analog.clipCol": "0 dBFS",

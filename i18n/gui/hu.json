@@ -2411,6 +2411,7 @@
   "hpc.addedTag": "hozzáadva",
   "analog.machine.led": "LED-sáv",
   "analog.style.card": "Tömör kártya",
+  "analog.style.photo": "Fotó – élő",
   "analog.cap.ledRef": "Bal és jobb csatorna külön; −60…0 dBFS, 1,5 s csúcstartás, túlvezérlés ≥ 0 dBFS.",
   "analog.labelNoStyle": "{machine}: {state}",
   "analog.clipCol": "0 dBFS",
