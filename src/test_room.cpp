@@ -13,6 +13,7 @@
 #include "room/wasapi_errors.hpp"
 #include "ir_data.hpp"
 #include "room/bass_joint.hpp"
+#include "room/alignment_analysis.hpp"
 #include "ee_dsp.hpp"
 #include <algorithm>
 #include <array>
@@ -6343,7 +6344,227 @@ static void testL1BassJoint() {
     }
 }
 
+// ---- S5-1: polaritás- és késésellenőrzés (alignment_analysis.hpp) ----
+
+/** Független RBJ-aluláteresztő biquad (kettős pontosság, DF1) a teszthez; a vizsgált kódtól külön. */
+static void s5LowpassInPlace(std::vector<double>& x, double fc, double q, double sr) {
+    const double w0 = 2.0 * M_PI * fc / sr, al = std::sin(w0) / (2.0 * q), c = std::cos(w0);
+    const double a0 = 1.0 + al;
+    const double b0 = (1.0 - c) / 2.0 / a0, b1 = (1.0 - c) / a0, b2 = b0, a1 = -2.0 * c / a0, a2 = (1.0 - al) / a0;
+    double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
+    for (auto& v : x) {
+        const double y = b0 * v + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = v; y2 = y1; y1 = y;
+        v = y;
+    }
+}
+
+/** Ugyanannak a biquadnak az analitikus átvitele az f frekvencián (z = e^{jω}). */
+static std::complex<double> s5LowpassH(double f, double fc, double q, double sr) {
+    const double w0 = 2.0 * M_PI * fc / sr, al = std::sin(w0) / (2.0 * q), c = std::cos(w0);
+    const double a0 = 1.0 + al;
+    const double b0 = (1.0 - c) / 2.0 / a0, b1 = (1.0 - c) / a0, b2 = b0, a1 = -2.0 * c / a0, a2 = (1.0 - al) / a0;
+    const std::complex<double> z1 = std::polar(1.0, -2.0 * M_PI * f / sr), z2 = z1 * z1;
+    return (b0 + b1 * z1 + b2 * z2) / (1.0 + a1 * z1 + a2 * z2);
+}
+
+static void testS5Alignment() {
+    std::printf("[S5-1] Polaritás- és késésellenőrzés (alignment_analysis.hpp)\n");
+    // 1/24 oktávos rács 10–250 Hz (mint a computeBassPair-é)
+    std::vector<double> fr;
+    for (int i = 0; i < 112; ++i) fr.push_back(10.0 * std::pow(2.0, i / 24.0));
+    const size_t n = fr.size();
+    using C = std::complex<double>;
+
+    // 1. Sáv-konstruktivitás analitikus esetekben
+    {
+        std::vector<C> a(n), b(n);
+        for (size_t i = 0; i < n; ++i) { a[i] = std::polar(1.0 + 0.3 * std::sin(0.2 * i), 0.05 * i); b[i] = a[i] * 0.6; }
+        const auto jp = bandConstructivity(fr, a, b, 40.0, 160.0, 1);
+        const auto jm = bandConstructivity(fr, a, b, 40.0, 160.0, -1);
+        // Fázisban: |A+B| = |A|+|B| → J = 1; ellenfázisban (|A|−|B|)²/(|A|+|B|)² = (0,4/1,6)² = 0,0625
+        CHECK(jp.ok && std::fabs(jp.j - 1.0) < 1e-12 && jp.points == 49, "1.1 fázisban J = 1 (%.6f, %d pont)", jp.j, jp.points);
+        CHECK(jm.ok && std::fabs(jm.j - 0.0625) < 1e-12, "1.2 ellenfázisban J = 0,0625 (%.6f)", jm.j);
+        // A B ág 2 ms-mal korábban érkezik (B = A·e^{+jω·2 ms}): δ = 2 ms késleltetéssel újra fázisban
+        std::vector<C> bl(n);
+        for (size_t i = 0; i < n; ++i) bl[i] = a[i] * std::polar(0.6, 2.0 * M_PI * fr[i] * 0.002);
+        const auto j0 = bandConstructivity(fr, a, bl, 40.0, 160.0, 1, 0.0);
+        const auto j2 = bandConstructivity(fr, a, bl, 40.0, 160.0, 1, 2.0);
+        CHECK(j0.ok && j2.ok && std::fabs(j2.j - 1.0) < 1e-9 && j0.j < 0.9, "1.3 késés: J(δ=0) = %.4f, J(δ=2 ms) = %.9f", j0.j, j2.j);
+        // Korlátok tetszőleges (determinisztikus, álvéletlen) bemenetre
+        uint32_t seed = 12345u;
+        auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return static_cast<double>(seed >> 8) / 16777216.0; };
+        for (int t = 0; t < 50; ++t) {
+            std::vector<C> x(n), y(n);
+            for (size_t i = 0; i < n; ++i) { x[i] = C(rnd() - 0.5, rnd() - 0.5); y[i] = C(rnd() - 0.5, rnd() - 0.5) * 3.0; }
+            const auto r1 = bandConstructivity(fr, x, y, 20.0, 250.0, 1, rnd() * 10.0);
+            const auto r2 = bandConstructivity(fr, x, y, 20.0, 250.0, -1);
+            CHECK(r1.ok && r2.ok && r1.j >= 0.0 && r1.j <= 1.0 && r2.j >= 0.0 && r2.j <= 1.0, "1.4 J ∈ [0, 1] (%d. eset)", t);
+        }
+        // Rossz bemenetek: megnevezett hiba
+        std::vector<C> shortB(n - 1, C(1.0, 0.0));
+        CHECK(bandConstructivity(fr, a, shortB, 40.0, 160.0).error == "BAD_PARAMS", "1.5 eltérő hossz: BAD_PARAMS");
+        CHECK(bandConstructivity(fr, a, b, 40.0, 160.0, 0).error == "BAD_PARAMS", "1.6 p = 0: BAD_PARAMS");
+        CHECK(bandConstructivity(fr, a, b, 160.0, 40.0).error == "BAD_PARAMS", "1.7 fordított sáv: BAD_PARAMS");
+        CHECK(bandConstructivity(fr, a, b, 40.0, 160.0, 1, NAN).error == "BAD_PARAMS", "1.8 NaN késés: BAD_PARAMS");
+        std::vector<C> nanA = a;
+        nanA[60] = C(NAN, 0.0);
+        CHECK(bandConstructivity(fr, nanA, b, 40.0, 160.0).error == "BAD_PARAMS", "1.9 NaN a bemenetben: BAD_PARAMS");
+        CHECK(bandConstructivity(fr, a, b, 100.0, 105.0).error == "BAND_TOO_NARROW", "1.10 túl keskeny sáv: BAND_TOO_NARROW");
+        std::vector<C> zero(n, C(0.0, 0.0));
+        CHECK(bandConstructivity(fr, zero, zero, 40.0, 160.0).error == "NO_SIGNAL", "1.11 csupa nulla: NO_SIGNAL");
+    }
+
+    // 2. Bal–jobb polaritás-ellenőrzés (40–160 Hz, +0,25)
+    {
+        std::vector<C> hl(n), hr(n);
+        for (size_t i = 0; i < n; ++i) hl[i] = std::polar(1.0, -2.0 * M_PI * fr[i] * 0.004);
+        // 2.1 Fordított bekötés: H_R = −0,8·H_L, és a szélessávú csúcs-előjel is eltér → mindkét tanú
+        for (size_t i = 0; i < n; ++i) hr[i] = -0.8 * hl[i];
+        auto c = checkLrPolarity(fr, hl, hr, true);
+        CHECK(c.ok && c.bassWitness && c.broadbandWitness && c.level == LrPolarityLevel::Both &&
+                  std::string(lrPolarityLevelName(c.level)) == "both" && c.jInverted - c.jNormal > 0.9,
+              "2.1 fordított bekötés: both (J+ %.3f, J− %.3f)", c.jNormal, c.jInverted);
+        // 2.2 „Szobahatás”: helyes bekötés, de a jobb 5 ms-mal később érkezik → 100 Hz-en ellenfázis; a csúcs-előjel egyezik
+        for (size_t i = 0; i < n; ++i) hr[i] = hl[i] * std::polar(1.0, -2.0 * M_PI * fr[i] * 0.005);
+        c = checkLrPolarity(fr, hl, hr, false);
+        std::printf("   -> 5 ms-os eltolás 40–160 Hz-en: J(+1) = %.3f, J(−1) = %.3f\n", c.jNormal, c.jInverted);
+        CHECK(c.ok && c.bassWitness && !c.broadbandWitness && c.level == LrPolarityLevel::BassOnly &&
+                  std::string(lrPolarityLevelName(c.level)) == "bass_only",
+              "2.2 csak a basszus-tanú: bass_only (J+ %.3f, J− %.3f)", c.jNormal, c.jInverted);
+        // 2.3 Ugyanez a küszöb alatt: 0,5 ms-os eltolás → nincs basszus-tanú
+        for (size_t i = 0; i < n; ++i) hr[i] = 0.9 * hl[i] * std::polar(1.0, -2.0 * M_PI * fr[i] * 0.0005);
+        c = checkLrPolarity(fr, hl, hr, false);
+        CHECK(c.ok && !c.bassWitness && c.level == LrPolarityLevel::None && std::string(lrPolarityLevelName(c.level)) == "none",
+              "2.3 kis eltolás: none (J+ %.3f, J− %.3f)", c.jNormal, c.jInverted);
+        c = checkLrPolarity(fr, hl, hr, true);
+        CHECK(c.ok && c.level == LrPolarityLevel::BroadbandOnly && std::string(lrPolarityLevelName(c.level)) == "broadband_only",
+              "2.4 csak a szélessávú tanú: broadband_only");
+        // 2.5 A küszöb éle: a különbség pontosan a küszöb körül (a margó paraméterrel)
+        for (size_t i = 0; i < n; ++i) hr[i] = hl[i] * std::polar(1.0, -2.0 * M_PI * fr[i] * 0.005);
+        const auto base = checkLrPolarity(fr, hl, hr, false);
+        const double d = base.jInverted - base.jNormal;
+        CHECK(checkLrPolarity(fr, hl, hr, false, 40.0, 160.0, d - 1e-6).bassWitness &&
+                  !checkLrPolarity(fr, hl, hr, false, 40.0, 160.0, d + 1e-6).bassWitness,
+              "2.5 a küszöb éle (különbség %.4f)", d);
+        // 2.6 Rossz bemenet: hiba, a szélessávú tanú megmarad, a szint none
+        c = checkLrPolarity(fr, hl, hr, true, 40.0, 160.0, -0.1);
+        CHECK(!c.ok && c.error == "BAD_PARAMS" && c.broadbandWitness && c.level == LrPolarityLevel::None, "2.6 rossz margó");
+        c = checkLrPolarity(fr, hl, hr, true, 100.0, 102.0);
+        CHECK(!c.ok && c.error == "BAND_TOO_NARROW" && c.broadbandWitness, "2.7 túl keskeny sáv");
+    }
+
+    // 3. Sávos késésbecslés
+    {
+        // 3.1 Tiszta késés, változó amplitúdóval: pontos
+        std::vector<C> h(n);
+        for (size_t i = 0; i < n; ++i) h[i] = std::polar(0.2 + std::fabs(std::sin(0.3 * i)), -2.0 * M_PI * fr[i] * 0.0124);
+        auto d = estimateBandDelayMs(fr, h, 30.0, 100.0);
+        CHECK(d.ok && std::fabs(d.delayMs - 12.4) < 1e-6, "3.1 tiszta 12,4 ms: %.9f ms", d.delayMs);
+        // 3.2 Sávkorlátos út: impulzus a 595. mintán (12,396 ms, 48 kHz), két 80 Hz-es Butterworth-biquaddal (LR4
+        //     aluláteresztő). A becslés a késés + a szűrő sávbeli csoportkésése. Az elvárt érték független: a szűrő
+        //     képletéből (s5LowpassH) számolt csoportkésés |H|²-tel súlyozott átlaga a sávban (a fázis a képleten,
+        //     kis lépésű különbséggel deriválva). A becslő lineáris illesztés, nem átlag, ezért a tűrés 0,1 ms
+        //     (mért eltérés: 0,013 ms; a súlyozatlan illesztés 0,19 ms-ot tévedne, azt a teszt így kiszűri).
+        const double sr = 48000.0;
+        std::vector<double> x(48000, 0.0);
+        x[595] = 1.0;
+        s5LowpassInPlace(x, 80.0, M_SQRT1_2, sr);
+        s5LowpassInPlace(x, 80.0, M_SQRT1_2, sr);
+        std::vector<float> xf(x.begin(), x.end());
+        std::vector<C> hm(n);
+        for (size_t i = 0; i < n; ++i) hm[i] = plainDft(xf, fr[i], sr);
+        d = estimateBandDelayMs(fr, hm, 30.0, 100.0);
+        // Független elvárt érték: a |H|²-tel súlyozott lineáris illesztés a szűrő analitikus (kibontott) fázisára
+        std::vector<C> ha(n);
+        for (size_t i = 0; i < n; ++i) {
+            const C hf = s5LowpassH(fr[i], 80.0, M_SQRT1_2, sr);
+            ha[i] = hf * hf * std::polar(1.0, -2.0 * M_PI * fr[i] * 595.0 / sr);
+        }
+        double maxDiff = 0.0;
+        for (size_t i = 0; i < n; ++i)
+            if (fr[i] >= 30.0 && fr[i] <= 100.0) maxDiff = std::max(maxDiff, std::abs(hm[i] - ha[i]) / std::abs(ha[i]));
+        // A csoportkésés a szűrő képletéből (dφ/dω analitikusan, kis lépésű központi különbséggel a képleten)
+        double sw = 0.0, sgd = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            if (fr[i] < 30.0 || fr[i] > 100.0) continue;
+            const double df = 1e-3;
+            const double p1 = std::arg(ha[i] * std::conj(s5LowpassH(fr[i] + df, 80.0, M_SQRT1_2, sr) *
+                                                         s5LowpassH(fr[i] + df, 80.0, M_SQRT1_2, sr) *
+                                                         std::polar(1.0, -2.0 * M_PI * (fr[i] + df) * 595.0 / sr)));
+            const double gd = p1 / (2.0 * M_PI * df) * 1000.0;   // ms
+            sw += std::norm(ha[i]);
+            sgd += std::norm(ha[i]) * gd;
+        }
+        const double gdMean = sgd / sw;
+        int pk = 0;
+        for (int i = 1; i < static_cast<int>(x.size()); ++i) if (std::fabs(x[i]) > std::fabs(x[pk])) pk = i;
+        const double peakMs = pk * 1000.0 / sr;
+        std::printf("   -> 80 Hz-es LR4 után 30–100 Hz-en: becslés %.3f ms, elvárt (késés + a szűrő átlagos csoportkésése) %.3f ms, "
+                    "a fő csúcs %.3f ms, a DFT és a képlet eltérése %.1e\n", d.delayMs, gdMean, peakMs, maxDiff);
+        CHECK(maxDiff < 1e-3, "3.2a a szintetikus út átvitele egyezik a képlettel (%.1e)", maxDiff);
+        CHECK(d.ok && std::fabs(d.delayMs - gdMean) < 0.1, "3.2b a becslés a sáv átlagos csoportkésése: %.3f ms (elvárt %.3f ms ± 0,1)",
+              d.delayMs, gdMean);
+        CHECK(d.delayMs > 12.4 + 1.0, "3.2c a szűrő saját késése benne van (%.3f ms > 13,4 ms)", d.delayMs);
+        // 3.3 Rossz bemenetek
+        CHECK(estimateBandDelayMs(fr, h, 100.0, 102.0).error == "BAND_TOO_NARROW", "3.3 túl keskeny sáv");
+        std::vector<C> zero(n, C(0.0, 0.0));
+        CHECK(estimateBandDelayMs(fr, zero, 30.0, 100.0).error == "NO_SIGNAL", "3.4 csupa nulla: NO_SIGNAL");
+        std::vector<double> badF = fr;
+        badF[50] = badF[49];
+        CHECK(estimateBandDelayMs(badF, h, 30.0, 100.0).error == "BAD_PARAMS", "3.5 nem növekvő rács: BAD_PARAMS");
+    }
+
+    // 4. A valódi „both” mérésen át (MeasurementSession, álmikrofon, szintetikus szoba): a computeBassPair párosából
+    //    és a mérés szélessávú csúcs-előjeléből. A két hangfal 0,3 ms-mal tér el (kis távolságkülönbség).
+    auto runBothS5 = [](bool invertR, LrPolarityCheck& out, bool& broadband) {
+        FakeWorld w;
+        w.roomL.delayMs = 3.0f;
+        w.roomR.delayMs = 3.3f;
+        w.roomR.invertPolarity = invertR;
+        w.gainR = 0.8f;
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+        w.roomL.acousticFilters.clear();
+        w.roomR.acousticFilters.clear();
+        MeasurementSession s(fakeDeps(w));
+        MeasureConfig cfg;
+        cfg.durationSec = 1.0f;
+        cfg.channel = "both";
+        cfg.targetType = "flat";
+        cfg.keepIr = true;
+        std::string err;
+        CHECK(s.startMeasurement(cfg, "mic1", err), "4.1 both mérés keepIr-rel (%s)", err.c_str());
+        const std::string res = waitFor(w, s, "measurement_result", 20.0);
+        CHECK(!res.empty(), "4.2 both eredmény érkezett");
+        const bool hasTrue = res.find("\"lr_polarity_differs\":true") != std::string::npos;
+        const bool hasFalse = res.find("\"lr_polarity_differs\":false") != std::string::npos;
+        CHECK(hasTrue != hasFalse, "4.3 a mérés kiírja a szélessávú előjel-összevetést");
+        broadband = hasTrue;
+        const auto pairs = s.bassPairs({}, {});
+        CHECK(pairs.size() == 1 && pairs[0].pair.ok, "4.4 a pont párosa elkészült");
+        out = checkLrPolarity(pairs[0].pair.freq, pairs[0].pair.hL, pairs[0].pair.hR, broadband);
+    };
+    {
+        LrPolarityCheck c;
+        bool bb = false;
+        runBothS5(true, c, bb);
+        std::printf("   -> mért, fordított jobb: J(+1) = %.3f, J(−1) = %.3f, szélessávú: %s, szint: %s\n", c.jNormal,
+                    c.jInverted, bb ? "igen" : "nem", lrPolarityLevelName(c.level));
+        CHECK(c.ok && bb && c.level == LrPolarityLevel::Both, "4.5 mért fordított bekötés: both (%s)", lrPolarityLevelName(c.level));
+        runBothS5(false, c, bb);
+        std::printf("   -> mért, helyes bekötés: J(+1) = %.3f, J(−1) = %.3f, szélessávú: %s, szint: %s\n", c.jNormal,
+                    c.jInverted, bb ? "igen" : "nem", lrPolarityLevelName(c.level));
+        CHECK(c.ok && !bb && c.level == LrPolarityLevel::None, "4.6 mért helyes bekötés: none (%s)", lrPolarityLevelName(c.level));
+    }
+}
+
 int main(int argc, char** argv) {
+    // "test_room s5": csak az S5-1 szakasz (a mutánspróbához)
+    if (argc > 1 && std::string(argv[1]) == "s5") {
+        testS5Alignment();
+        std::printf("\nSIKER: az S5-1 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room l4": csak a basszus-összhang L4 szakasza (a mutánspróbához)
     if (argc > 1 && std::string(argv[1]) == "l4") {
         testL4SumMeasure();
@@ -6476,6 +6697,7 @@ int main(int argc, char** argv) {
     testL0BassPair();
     testL1BassJoint();
     testL4SumMeasure();
+    testS5Alignment();
     k2remote::codecAndHub();
     k2remote::alignOffline();
     k2remote::pathTestOffline();
