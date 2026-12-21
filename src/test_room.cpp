@@ -12,6 +12,7 @@
 #include "room/mic_cal_store.hpp"
 #include "room/wasapi_errors.hpp"
 #include "room/mic_raw_state.hpp"
+#include "room/hum_remove.hpp"
 #include "ir_data.hpp"
 #include "room/bass_joint.hpp"
 #include "ee_dsp.hpp"
@@ -3715,6 +3716,291 @@ static void testS3MicRawState() {
     std::printf("   -> S3 rendben\n");
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// S3 L2: brummbecslés és -kivonás (room/hum_remove.hpp). Szintetikus felvétel a mérés fájlelrendezésével: 1,5 s
+// csend, 3 s-os 10 Hz – 20 kHz sweep −20 dBFS-en (both: 1 s szünet és a második sweep), 1,5 s farok; 100 ms
+// rendszerkésés; +8 dB-es, 50 Hz-es szobamódus (Q = 4); fehér zaj −60 dBFS (RMS). A brumm külön harmonikusonként
+// készül, így a kivonás utáni maradék harmonikusonként mérhető.
+namespace s3hum {
+
+constexpr uint32_t kSr = 48000;
+
+struct HumSpec {
+    double f0 = 50.0;                         // Hz a felvétel elején
+    double driftHzPerSec = 0.0;               // lineáris vándorlás
+    double ampDbfs[3] = {-35.0, -35.0, -35.0};// csúcsamplitúdó harmonikusonként (≤ −200: nincs)
+    double phase[3] = {0.0, 0.0, 0.0};
+    double amDepth = 0.0, amHz = 0.2;         // szinuszos amplitúdó-ingadozás
+    double stepAtSec = -1.0;                  // ugrás (a kapu próbája): ettől kezdve
+    double stepGain = 1.0, stepPhaseRad = 0.0;
+};
+
+struct Rec {
+    std::vector<float> clean;                 // sweep a szobán át + zaj (brumm nélkül)
+    std::vector<float> total;                 // clean + brumm
+    std::vector<double> hk[3];                // a brumm harmonikusonként
+    aqulify::room::hum::Window E, K, F;
+};
+
+inline Rec build(bool both, const HumSpec* hum, uint32_t seed) {
+    namespace hr = aqulify::room::hum;
+    const auto sweep = generateLogSweep(10.0f, 20000.0f, 3.0f, kSr, 0.1f);
+    const size_t lead = static_cast<size_t>(1.5 * kSr), gap = static_cast<size_t>(1.0 * kSr);
+    const size_t tail = static_cast<size_t>(1.5 * kSr), lat = static_cast<size_t>(0.1 * kSr);
+    const size_t total = lead + sweep.size() + (both ? gap + sweep.size() : 0) + tail;
+    std::vector<double> file(total, 0.0);
+    for (size_t i = 0; i < sweep.size(); ++i) {
+        file[lead + i] += sweep[i];
+        if (both) file[lead + sweep.size() + gap + i] += sweep[i];
+    }
+    // Szobamódus: RBJ csúcsszűrő, a késleltetett jelen
+    const double A = std::pow(10.0, 8.0 / 40.0), w0 = 2.0 * M_PI * 50.0 / kSr, al = std::sin(w0) / (2.0 * 4.0);
+    const double a0 = 1.0 + al / A;
+    const double b0 = (1.0 + al * A) / a0, b1 = -2.0 * std::cos(w0) / a0, b2 = (1.0 - al * A) / a0;
+    const double a1 = -2.0 * std::cos(w0) / a0, a2 = (1.0 - al / A) / a0;
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    Rec r;
+    r.clean.resize(total);
+    uint64_t st = 0x9E3779B97F4A7C15ull ^ seed;
+    auto uni = [&]() {
+        st ^= st << 13; st ^= st >> 7; st ^= st << 17;
+        return (static_cast<double>(st >> 11) + 0.5) / 9007199254740992.0;
+    };
+    for (size_t i = 0; i < total; ++i) {
+        const double x = i >= lat ? file[i - lat] : 0.0;
+        const double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = x; y2 = y1; y1 = y;
+        const double g = std::sqrt(-2.0 * std::log(uni())) * std::cos(2.0 * M_PI * uni());
+        r.clean[i] = static_cast<float>(y + 0.001 * g);
+    }
+    r.total = r.clean;
+    for (int k = 0; k < 3; ++k) r.hk[k].assign(total, 0.0);
+    if (hum) {
+        for (size_t i = 0; i < total; ++i) {
+            const double t = static_cast<double>(i) / kSr;
+            const bool after = hum->stepAtSec >= 0.0 && t >= hum->stepAtSec;
+            const double ph = 2.0 * M_PI * (hum->f0 * t + 0.5 * hum->driftHzPerSec * t * t) +
+                              (after ? hum->stepPhaseRad : 0.0);
+            const double g = (1.0 + hum->amDepth * std::sin(2.0 * M_PI * hum->amHz * t)) * (after ? hum->stepGain : 1.0);
+            double s = 0.0;
+            for (int k = 0; k < 3; ++k) {
+                if (hum->ampDbfs[k] <= -200.0) continue;
+                r.hk[k][i] = g * std::pow(10.0, hum->ampDbfs[k] / 20.0) * std::cos((k + 1) * ph + hum->phase[k]);
+                s += r.hk[k][i];
+            }
+            r.total[i] = static_cast<float>(static_cast<double>(r.clean[i]) + s);
+        }
+    }
+    const size_t w08 = static_cast<size_t>(0.8 * kSr);
+    r.E = hr::Window{static_cast<size_t>(0.4 * kSr), w08};
+    r.F = hr::Window{total - w08, w08};
+    // K: a két sweep közti szünet (a késéssel): a bal sweep érkezésének vége után 0,4 s-tól a jobb sweep érkezése
+    // előtt 0,1 s-ig (0,5 s)
+    r.K = both ? hr::Window{lead + sweep.size() + lat + static_cast<size_t>(0.4 * kSr), gap - static_cast<size_t>(0.5 * kSr)}
+               : hr::Window{};
+    return r;
+}
+
+/** Csillapítás (dB) a k. harmonikuson a [from, to) tartományban: a valódi brumm és a modell különbségéből. */
+inline double attenuationDb(const Rec& r, const aqulify::room::hum::Fit& f, int k, size_t from, size_t to) {
+    const auto m = aqulify::room::hum::render(f, from, to - from, k + 1);
+    double e = 0.0, d = 0.0;
+    for (size_t i = from; i < to; ++i) {
+        e += r.hk[k][i] * r.hk[k][i];
+        const double q = r.hk[k][i] - m[i - from];
+        d += q * q;
+    }
+    return 10.0 * std::log10(e / std::max(1e-300, d));
+}
+
+/** A mérés dekonvolúciós útja (analyzeRecording: DC-eltávolítás, inverz szűrő, csúcs előtti rész, 300 ms). */
+inline FarinaResult deconv(const std::vector<float>& x) {
+    std::vector<float> y(x.size());
+    double mean = 0.0;
+    for (float v : x) mean += v;
+    mean /= static_cast<double>(x.size());
+    for (size_t i = 0; i < x.size(); ++i) y[i] = static_cast<float>(x[i] - mean);
+    const auto inv = generateInverseFilter(10.0f, 20000.0f, 3.0f, kSr, 0.1f);
+    return farinaDeconvolve(y, inv, kSr, deconvPreMs(3.0, 10.0, 20000.0, 5.0), 300.0);
+}
+
+inline std::complex<double> responseAt(const FarinaResult& r, double f) {
+    std::complex<double> acc(0.0, 0.0);
+    for (size_t k = 0; k < r.ir.size(); ++k) acc += static_cast<double>(r.ir[k]) * std::polar(1.0, -2.0 * M_PI * f * k / kSr);
+    return acc;
+}
+
+/** A két felvétel simított görbéjének legnagyobb eltérése (dB) a kiértékelt sávban (20 Hz – 20 kHz). */
+inline double curveDiffDb(const std::vector<float>& a, const std::vector<float>& b) {
+    const auto ra = deconv(a), rb = deconv(b);
+    const auto sa = smoothSpectrum(calculateFrequencyResponse(ra.ir, kSr, 240), 6);
+    const auto sb = smoothSpectrum(calculateFrequencyResponse(rb.ir, kSr, 240), 6);
+    double m = 0.0;
+    for (size_t i = 0; i < sa.size() && i < sb.size(); ++i)
+        if (sa[i].freq >= 20.0f && sa[i].freq <= 20000.0f) m = std::max(m, std::abs(static_cast<double>(sa[i].magDb) - sb[i].magDb));
+    return m;
+}
+
+}  // namespace s3hum
+
+static void testS3HumRemove() {
+    namespace hr = aqulify::room::hum;
+    using namespace s3hum;
+    std::printf("[S3 L2] Brumm: észlelés, illesztés, kapu, hatásbecslés, kivonás\n");
+
+    // H1: 50 Hz + 100 + 150 Hz, állandó, három különböző fázissorral; a +8 dB-es 50 Hz-es szobamódus nem sérülhet
+    const double phases[3][3] = {{0.0, 0.0, 0.0}, {1.3, -2.1, 0.7}, {2.9, 0.4, -1.6}};
+    for (int pi = 0; pi < 3; ++pi) {
+        HumSpec h;
+        h.f0 = 50.03;
+        for (int k = 0; k < 3; ++k) h.phase[k] = phases[pi][k];
+        const Rec r = build(false, &h, 11u + static_cast<uint32_t>(pi));
+        const auto det = hr::detect(r.total, r.E, kSr);
+        CHECK(det.mainsHz == 50, "H1 észlelés: %d Hz (%.1f dB)\n", det.mainsHz, det.lineDb);
+        CHECK(std::abs(det.coarseHz - 50.03) < 0.1, "H1 durva frekvencia: %.4f\n", det.coarseHz);
+        const auto f = hr::fit(r.total, kSr, {r.E, r.F}, det);
+        CHECK(f.ok && !f.rejected, "H1 illesztés: ok=%d elvetve=%d (fázis %.3f, ampl. %.3f)\n", f.ok, f.rejected,
+              f.maxPhaseDevRad, f.maxAmpDevRel);
+        CHECK(std::abs(f.f0 - 50.03) < 0.001 && std::abs(f.driftHzPerSec) < 0.001, "H1 f0 = %.5f, vándorlás %.5f\n",
+              f.f0, f.driftHzPerSec);
+        const size_t from = r.E.start, to = r.F.start + r.F.count;
+        const double a1 = attenuationDb(r, f, 0, from, to), a2 = attenuationDb(r, f, 1, from, to),
+                     a3 = attenuationDb(r, f, 2, from, to);
+        std::printf("   H1/%d: %.1f dB vonal, csillapítás %.1f / %.1f / %.1f dB (k = 1/2/3)\n", pi, det.lineDb, a1, a2, a3);
+        CHECK(a1 >= 25.0 && a2 >= 15.0 && a3 >= 15.0, "H1 csillapítás: %.1f / %.1f / %.1f dB\n", a1, a2, a3);
+        std::vector<float> sub = r.total;
+        CHECK(hr::subtract(sub, 0, f), "H1: a kivonás nem futott le\n");
+        const auto rc = deconv(r.clean), rs = deconv(sub);
+        CHECK(rc.ok && rs.ok && std::abs(rc.arrivalSamples - rs.arrivalSamples) < 0.01, "H1: a csúcs elmozdult\n");
+        const auto hc = responseAt(rc, 50.0), hs = responseAt(rs, 50.0);
+        const double dDb = 20.0 * std::log10(std::abs(hs) / std::abs(hc));
+        const double dDeg = std::arg(hs / hc) * 180.0 / M_PI;
+        std::printf("   H1/%d: szobamódus 50 Hz-en: %.3f dB, %.3f fok eltérés a brumm nélkülihez képest\n", pi, dDb, dDeg);
+        CHECK(std::abs(dDb) < 0.2 && std::abs(dDeg) < 2.0, "H1 szobamódus: %.3f dB, %.3f fok\n", dDb, dDeg);
+    }
+
+    // H2: 60 Hz-es hálózat (60 / 120 / 180 Hz)
+    {
+        HumSpec h;
+        h.f0 = 59.97;
+        h.phase[0] = 0.5; h.phase[1] = 1.0; h.phase[2] = 1.5;
+        const Rec r = build(false, &h, 21u);
+        const auto det = hr::detect(r.total, r.E, kSr);
+        CHECK(det.mainsHz == 60, "H2 észlelés: %d Hz\n", det.mainsHz);
+        const auto f = hr::fit(r.total, kSr, {r.E, r.F}, det);
+        CHECK(f.ok && !f.rejected, "H2 illesztés\n");
+        const double a1 = attenuationDb(r, f, 0, r.E.start, r.F.start + r.F.count);
+        std::printf("   H2: 60 Hz, f0 = %.4f Hz, csillapítás %.1f dB (k = 1)\n", f.f0, a1);
+        CHECK(a1 >= 25.0, "H2 csillapítás: %.1f dB\n", a1);
+    }
+
+    // H3: brumm nélkül nincs észlelés, és a felvétel bitre változatlan marad
+    {
+        const Rec r = build(false, nullptr, 31u);
+        const auto det = hr::detect(r.total, r.E, kSr);
+        CHECK(det.mainsHz == 0, "H3 téves észlelés: %d Hz (%.1f dB)\n", det.mainsHz, det.lineDb);
+        const auto f = hr::fit(r.total, kSr, {r.E, r.F}, det);
+        CHECK(!f.ok, "H3: brumm nélkül nem lehet modell\n");
+        std::vector<float> sub = r.total;
+        CHECK(!hr::subtract(sub, 0, f), "H3: a kivonás nem futhat\n");
+        CHECK(std::memcmp(sub.data(), r.total.data(), sub.size() * sizeof(float)) == 0, "H3: a felvétel megváltozott\n");
+        CHECK(!hr::effect(r.total, 0, f, kSr, hr::EffectParams{}).ok, "H3: modell nélkül nincs hatásbecslés\n");
+        // A durva észlelő a mérőjel nélküli zajos ablakon sem jelez (az F ablak is)
+        CHECK(hr::detect(r.total, r.F, kSr).mainsHz == 0, "H3 téves észlelés az F ablakban\n");
+    }
+
+    // H4: lineáris vándorlás (5 mHz/s) és 3 %-os amplitúdó-ingadozás: a modell követi, a kapu átengedi
+    {
+        HumSpec h;
+        h.f0 = 49.98;
+        h.driftHzPerSec = 0.005;
+        const Rec r = build(false, &h, 41u);
+        const auto f = hr::fit(r.total, kSr, {r.E, r.F}, hr::detect(r.total, r.E, kSr));
+        CHECK(f.ok && !f.rejected, "H4 vándorlás: elvetve (fázis %.3f)\n", f.maxPhaseDevRad);
+        const double a1 = attenuationDb(r, f, 0, r.E.start, r.F.start + r.F.count);
+        std::printf("   H4: vándorlás %.2f mHz/s (valódi 5), csillapítás %.1f dB (k = 1)\n", 1000.0 * f.driftHzPerSec, a1);
+        CHECK(std::abs(f.driftHzPerSec - 0.005) < 0.0005 && a1 >= 20.0, "H4 vándorlás: %.5f Hz/s, %.1f dB\n",
+              f.driftHzPerSec, a1);
+    }
+    {
+        HumSpec h;
+        h.amDepth = 0.03;
+        const Rec r = build(false, &h, 42u);
+        const auto f = hr::fit(r.total, kSr, {r.E, r.F}, hr::detect(r.total, r.E, kSr));
+        CHECK(f.ok && !f.rejected, "H4 ingadozás: elvetve (ampl. %.3f)\n", f.maxAmpDevRel);
+        const double a1 = attenuationDb(r, f, 0, r.E.start, r.F.start + r.F.count);
+        std::printf("   H4: 3 %%-os ingadozás, csillapítás %.1f dB (k = 1)\n", a1);
+        CHECK(a1 >= 20.0, "H4 ingadozás: %.1f dB\n", a1);
+    }
+
+    // H5: nem állandó brumm (fázisugrás 1 rad, ill. amplitúdó-ugrás ×2 a sweep közben): a kapu elveti, nincs kivonás
+    {
+        HumSpec hp;
+        hp.stepAtSec = 3.0; hp.stepPhaseRad = 1.0;
+        HumSpec ha;
+        ha.stepAtSec = 3.0; ha.stepGain = 2.0;
+        for (const HumSpec* h : {&hp, &ha}) {
+            const Rec r = build(false, h, 51u);
+            const auto f = hr::fit(r.total, kSr, {r.E, r.F}, hr::detect(r.total, r.E, kSr));
+            std::printf("   H5: %s: fázis %.3f rad, ampl. %.3f -> %s\n", h == &hp ? "fázisugrás" : "amplitúdó-ugrás",
+                        f.maxPhaseDevRad, f.maxAmpDevRel, f.rejected ? "elvetve" : "ÁTENGEDVE");
+            CHECK(f.ok && f.rejected, "H5: a kapu nem vetette el a nem állandó brummot\n");
+            std::vector<float> sub = r.total;
+            CHECK(!hr::subtract(sub, 0, f) &&
+                  std::memcmp(sub.data(), r.total.data(), sub.size() * sizeof(float)) == 0, "H5: elvetett modell kivonva\n");
+        }
+        // Egy ablakból az állandóság nem ellenőrizhető
+        HumSpec h;
+        const Rec r = build(false, &h, 52u);
+        const auto f = hr::fit(r.total, kSr, {r.E}, hr::detect(r.total, r.E, kSr));
+        CHECK(f.ok && f.rejected, "H5: egy ablakkal nem lehet kivonás\n");
+    }
+
+    // H6: „both” mód, szakaszonként (E+K a bal, K+F a jobb szakaszhoz). Állandó brummnál mindkettő ok; ha a
+    // fázis a jobb sweep közben ugrik, csak a jobb szakasz modelljét veti el a kapu.
+    {
+        HumSpec h;
+        h.f0 = 50.01;
+        h.phase[1] = 0.8;
+        const Rec r = build(true, &h, 61u);
+        const auto det = hr::detect(r.total, r.E, kSr);
+        const auto fl = hr::fit(r.total, kSr, {r.E, r.K}, det), fr = hr::fit(r.total, kSr, {r.K, r.F}, det);
+        CHECK(fl.ok && !fl.rejected && fr.ok && !fr.rejected, "H6: both, állandó brumm elvetve\n");
+        const double al = attenuationDb(r, fl, 0, r.E.start, r.K.start + r.K.count);
+        const double ar = attenuationDb(r, fr, 0, r.K.start, r.F.start + r.F.count);
+        std::printf("   H6: both, csillapítás bal %.1f dB, jobb %.1f dB (k = 1)\n", al, ar);
+        CHECK(al >= 25.0 && ar >= 25.0, "H6 csillapítás: %.1f / %.1f dB\n", al, ar);
+        HumSpec hj = h;
+        hj.stepAtSec = 7.0; hj.stepPhaseRad = 1.0;
+        const Rec rj = build(true, &hj, 62u);
+        const auto dj = hr::detect(rj.total, rj.E, kSr);
+        const auto gl = hr::fit(rj.total, kSr, {rj.E, rj.K}, dj), gr = hr::fit(rj.total, kSr, {rj.K, rj.F}, dj);
+        CHECK(gl.ok && !gl.rejected && gr.ok && gr.rejected, "H6: fázisugrás a jobb szakaszban: bal %d, jobb %d\n",
+              gl.rejected, gr.rejected);
+    }
+
+    // H7: a hatásbecslés (a modellből, a mérés útján) a valódi hatással (brummos és brumm nélküli felvétel görbéje)
+    // ±0,3 dB-en belül egyezik; erős és gyenge brummnál
+    {
+        const double levels[2] = {-35.0, -55.0};
+        for (double lv : levels) {
+            HumSpec h;
+            h.ampDbfs[0] = lv; h.ampDbfs[1] = lv - 6.0; h.ampDbfs[2] = lv - 10.0;
+            h.phase[0] = 0.3;
+            const Rec r = build(false, &h, 71u);
+            const auto f = hr::fit(r.total, kSr, {r.E, r.F}, hr::detect(r.total, r.E, kSr));
+            CHECK(f.ok, "H7 (%.0f dBFS): nincs modell\n", lv);
+            const auto e = hr::effect(r.total, 0, f, kSr, hr::EffectParams{});
+            const double truth = curveDiffDb(r.total, r.clean);
+            std::printf("   H7: brumm %.0f dBFS: becsült hatás %.3f dB (%.0f Hz), valódi %.3f dB, ajánlat: %s\n", lv,
+                        e.maxDb, e.atHz, truth, hr::shouldOffer(e) ? "igen" : "nem");
+            CHECK(e.ok && std::abs(e.maxDb - truth) <= 0.3, "H7: becsült %.3f, valódi %.3f dB\n", e.maxDb, truth);
+            CHECK(hr::shouldOffer(e) == (e.maxDb >= hr::kOfferDb), "H7: ajánlat\n");
+        }
+    }
+    std::printf("   -> S3 L2 rendben\n");
+}
+
 static void testK1Warmup() {
     std::printf("[30] K1 bemelegítés: a mérőjel-WAV szerkezete, összevetés a bemelegítés nélküli méréssel, pattanás\n");
     using MS = MeasurementSession;
@@ -6578,6 +6864,7 @@ int main(int argc, char** argv) {
     testJ4aMeasuredRawCurves();
     testJ2WasapiErrorsAndStartTimeout();
     testS3MicRawState();
+    testS3HumRemove();
     testK1Warmup();
     testU1VerifyMeasurement();
     testU2Refine();
