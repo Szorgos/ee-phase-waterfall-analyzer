@@ -2679,5 +2679,15 @@
   "tgt.kindLabel": "Target curve kind",
   "tgt.kindHeadphone": "Headphone",
   "tgt.kindIem": "In-ear (IEM)",
-  "tgt.roomWarning": "Room target – shown only in room measurement and in the EQ target selector."
+  "tgt.roomWarning": "Room target – shown only in room measurement and in the EQ target selector.",
+  "ao.rateHint": "Choose 'Follow source' for upsampling and mixed sample rates, otherwise the system may resample the audio.",
+  "ups.taps": "Filter length (taps)",
+  "ups.tapsAuto": "Automatic",
+  "ups.tapsErrRange": "Filter length must be an integer between 100 and 30,000.",
+  "ups.tapsSoxrHint": "libsoxr derives filter length from passband, stopband, and precision.",
+  "ups.tapsFftHint": "100–30,000 taps. Shorter filters reduce latency and CPU load; in manual mode, Precision controls rolloff.",
+  "ups.stopbandFftHint": "Aqulify FFT engines always use a 100% stopband.",
+  "ups.precisionFftAutoHint": "With automatic length, FFT engines use fixed maximum precision; active with manual filter length.",
+  "ups.followRateWarn": "Sample rate is set to 'System default': the system may resample upsampled audio back to its base rate. Switch to 'Follow source' or exclusive mode.",
+  "ups.switchFollowBtn": "Switch to: Follow source"
 }

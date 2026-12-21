@@ -5,7 +5,7 @@ import { LoadAdvisorCard } from "./LoadAdvisorCard";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
-import { useSystemStore } from "@/store/systemStore";
+import { UPSAMPLE_TAPS_MAX, UPSAMPLE_TAPS_MIN, useSystemStore } from "@/store/systemStore";
 import { formatKhz as fmtKhz, rateRatioText, upsampleChainLines, upsampleStatusLines } from "@/utils/upsampleStatus";
 
 const CUSTOM_SRC_RATES = [44100, 48000, 88200, 96000, 176400, 192000] as const;
@@ -38,9 +38,14 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
   const applyUpsamplePreset = useSystemStore((s) => s.applyUpsamplePreset);
 
   const [advOpen, setAdvOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [pbStr, setPbStr] = useState(String(Number(((opts.upsamplePassbandEnd ?? 0.95) * 100).toFixed(1))));
   const [sbStr, setSbStr] = useState(String(Number(((opts.upsampleStopbandBegin ?? 1.0) * 100).toFixed(1))));
   const [filterErr, setFilterErr] = useState<string | null>(null);
+  const tapsVal = opts.upsampleTaps ?? 0;
+  const [tapsAuto, setTapsAuto] = useState(tapsVal === 0);
+  const [tapsStr, setTapsStr] = useState(tapsVal > 0 ? String(tapsVal) : "4096");
+  const [tapsErr, setTapsErr] = useState<string | null>(null);
 
   useEffect(() => {
     setPbStr(String(Number(((opts.upsamplePassbandEnd ?? 0.95) * 100).toFixed(1))));
@@ -49,6 +54,13 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
   useEffect(() => {
     setSbStr(String(Number(((opts.upsampleStopbandBegin ?? 1.0) * 100).toFixed(1))));
   }, [opts.upsampleStopbandBegin]);
+
+  useEffect(() => {
+    const cur = opts.upsampleTaps ?? 0;
+    setTapsAuto(cur === 0);
+    if (cur > 0) setTapsStr(String(cur));
+    setTapsErr(null);
+  }, [opts.upsampleTaps]);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -78,7 +90,30 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
     });
   };
 
+  const commitTaps = (raw: string) => {
+    const trimmed = raw.trim();
+    const n = Number(trimmed);
+    if (!trimmed || !Number.isFinite(n) || !Number.isInteger(n) || n < UPSAMPLE_TAPS_MIN || n > UPSAMPLE_TAPS_MAX) {
+      setTapsErr(t("ups.tapsErrRange"));
+      return;
+    }
+    setTapsErr(null);
+    updateAudioOpts({
+      upsamplePreset: 3, // kézi szűrőhossznál Egyéni szűrő
+      upsampleTaps: n,
+    });
+  };
+
   const rule = opts.upsampleRule ?? 0;
+  const engine = opts.upsampleEngine ?? 0;
+  const isFftEngine = engine === 1 || engine === 2;
+  const isManualTaps = tapsVal > 0;
+  // Csak olyan motoron jelenik meg, ahol a rateMode létezik és aktív (Linux/PipeWire: caps.rate === true)
+  const showFollowRateWarn =
+    caps.rate === true &&
+    rule !== 0 &&
+    (opts.rateMode ?? "system") === "system" &&
+    !opts.exclusive;
   const customMap = opts.upsampleCustom ?? {};
   const hasAsyncCustom = Object.entries(customMap).some(
     ([s, d]) => d > Number(s) && !isSyncRatio(Number(s), d)
@@ -168,6 +203,29 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
         </div>
 
         {rule === 3 && <div className="text-[11px] text-warn">{t("ups.syncWarnRule")}</div>}
+
+        {/* Álló lejátszónál is: figyelmeztetés, ha a rendszer visszaalakíthatja a felmintavételezett hangot */}
+        {showFollowRateWarn && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-sm border border-warn/40 bg-surface-0 text-[11px] text-warn"
+            role="status"
+            data-testid="ups-follow-rate-warn"
+          >
+            <div className="flex items-start gap-1.5">
+              <AlertTriangle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{t("ups.followRateWarn")}</span>
+            </div>
+            <button
+              type="button"
+              className="aq-btn"
+              disabled={readOnly}
+              onClick={() => updateAudioOpts({ rateMode: "follow" })}
+              data-testid="btn-ups-switch-follow"
+            >
+              {t("ups.switchFollowBtn")}
+            </button>
+          </div>
+        )}
 
         {/* Egyéni táblázat (rule === 4) */}
         {rule === 4 && (
@@ -285,6 +343,7 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
                 const v = Number(e.target.value);
                 if (v === 0 || v === 1 || v === 2 || v === 4) {
                   setFilterErr(null);
+                  setTapsErr(null);
                   applyUpsamplePreset(v);
                 }
               }}
@@ -317,16 +376,46 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
 
         {/* Haladó szűrőbeállítások */}
         <div className="pt-1 border-t border-border">
-          <button
-            type="button"
-            className="aq-btn aq-btn-ghost h-[28px] text-[12px] px-1"
-            onClick={() => setAdvOpen((v) => !v)}
-            aria-expanded={advOpen}
-            data-testid="btn-ups-advanced-toggle"
-          >
-            <span>{advOpen ? "▾" : "▸"}</span>
-            <span>{t("ups.advanced")}</span>
-          </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              className="aq-btn aq-btn-ghost h-[28px] text-[12px] px-1"
+              onClick={() => setAdvOpen((v) => !v)}
+              aria-expanded={advOpen}
+              data-testid="btn-ups-advanced-toggle"
+            >
+              <span>{advOpen ? "▾" : "▸"}</span>
+              <span>{t("ups.advanced")}</span>
+            </button>
+
+            <button
+              type="button"
+              className="aq-btn aq-btn-ghost"
+              onClick={() => setHelpOpen((v) => !v)}
+              aria-expanded={helpOpen}
+              data-testid="btn-ups-help-toggle"
+            >
+              <span>{helpOpen ? "▾" : "▸"}</span>
+              <span>{t("ups.helpBtn")}</span>
+            </button>
+          </div>
+
+          {helpOpen && (
+            <div
+              className="flex flex-col gap-2 mt-2 p-3 rounded-sm border border-border bg-surface-0 text-[11px] text-ink-muted"
+              data-testid="ups-help-panel"
+            >
+              <p className="m-0">{t("ups.helpText")}</p>
+              <div>
+                <div className="font-medium text-ink">{t("ups.infoEngH")}</div>
+                <p className="m-0">{t("ups.infoEngP")}</p>
+              </div>
+              <div>
+                <div className="font-medium text-ink">{t("ups.infoPhaseH")}</div>
+                <p className="m-0">{t("ups.infoPhaseP")}</p>
+              </div>
+            </div>
+          )}
 
           {advOpen && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2.5 p-3 rounded-sm border border-border bg-surface-0">
@@ -355,20 +444,25 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
                   min={100}
                   max={150}
                   className="aq-num-input w-full"
-                  disabled={readOnly}
+                  disabled={readOnly || isFftEngine}
                   aria-invalid={Boolean(filterErr)}
-                  value={sbStr}
+                  value={isFftEngine ? "100" : sbStr}
                   onChange={(e) => setSbStr(e.target.value)}
                   onBlur={() => commitPassbandStopband(pbStr, sbStr)}
                   data-testid="ups-stopband-input"
                 />
+                {isFftEngine && (
+                  <span className="text-[10px] text-ink-subtle" data-testid="ups-stopband-fft-hint">
+                    {t("ups.stopbandFftHint")}
+                  </span>
+                )}
               </label>
 
               <label className="flex flex-col gap-1">
                 <span className="text-ink-muted">{t("ups.precision")}</span>
                 <select
                   className="aq-select w-full"
-                  disabled={readOnly}
+                  disabled={readOnly || (isFftEngine && !isManualTaps)}
                   value={opts.upsamplePrecision ?? 28}
                   onChange={(e) =>
                     updateAudioOpts({ upsamplePreset: 3, upsamplePrecision: Number(e.target.value) })
@@ -380,6 +474,11 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
                   <option value={28}>28 bit</option>
                   <option value={32}>32 bit</option>
                 </select>
+                {isFftEngine && !isManualTaps && (
+                  <span className="text-[10px] text-ink-subtle" data-testid="ups-precision-fft-hint">
+                    {t("ups.precisionFftAutoHint")}
+                  </span>
+                )}
               </label>
 
               <label className="flex flex-col gap-1">
@@ -403,6 +502,81 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
                 <span className="text-[10px] text-ink-subtle">{t("ups.phaseScale")}</span>
               </label>
 
+              {/* Szűrőhossz (taps): csak FFT64 / FFT-DD motoron aktív, libsoxr-nél tiltva magyarázattal */}
+              <div className="sm:col-span-2 flex flex-col gap-1.5 pt-2 border-t border-border">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-ink-muted">{t("ups.taps")}</span>
+                  <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-ink">
+                    <input
+                      type="checkbox"
+                      disabled={readOnly || !isFftEngine}
+                      checked={!isFftEngine || tapsAuto}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setTapsAuto(checked);
+                        setTapsErr(null);
+                        if (checked) {
+                          updateAudioOpts({ upsampleTaps: 0 });
+                        } else {
+                          const next = Number(tapsStr);
+                          const valid =
+                            Number.isInteger(next) && next >= UPSAMPLE_TAPS_MIN && next <= UPSAMPLE_TAPS_MAX
+                              ? next
+                              : 4096;
+                          setTapsStr(String(valid));
+                          updateAudioOpts({ upsamplePreset: 3, upsampleTaps: valid });
+                        }
+                      }}
+                      data-testid="ups-taps-auto-chk"
+                    />
+                    <span>{t("ups.tapsAuto")}</span>
+                  </label>
+                </div>
+
+                <input
+                  type="number"
+                  step={1}
+                  min={UPSAMPLE_TAPS_MIN}
+                  max={UPSAMPLE_TAPS_MAX}
+                  className="aq-num-input w-full"
+                  disabled={readOnly || !isFftEngine || tapsAuto}
+                  aria-invalid={Boolean(tapsErr)}
+                  value={!isFftEngine || tapsAuto ? "" : tapsStr}
+                  placeholder={!isFftEngine || tapsAuto ? t("ups.tapsAuto") : "4096"}
+                  onChange={(e) => {
+                    setTapsStr(e.target.value);
+                    if (tapsErr) setTapsErr(null);
+                  }}
+                  onBlur={() => {
+                    if (isFftEngine && !tapsAuto) commitTaps(tapsStr);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && isFftEngine && !tapsAuto) {
+                      commitTaps(tapsStr);
+                    }
+                  }}
+                  data-testid="ups-taps-input"
+                />
+
+                {tapsErr && (
+                  <div
+                    className="flex items-center gap-1.5 text-[12px] text-danger"
+                    role="alert"
+                    data-testid="ups-taps-error"
+                  >
+                    <AlertTriangle size={13} aria-hidden="true" />
+                    <span>{tapsErr}</span>
+                  </div>
+                )}
+
+                <span
+                  className="text-[10px] text-ink-subtle"
+                  data-testid={isFftEngine ? "ups-taps-fft-hint" : "ups-taps-soxr-hint"}
+                >
+                  {isFftEngine ? t("ups.tapsFftHint") : t("ups.tapsSoxrHint")}
+                </span>
+              </div>
+
               {/* R16: inline validációs hiba és stopband figyelmeztetés */}
               {filterErr && (
                 <div
@@ -414,7 +588,7 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
                   <span>{filterErr}</span>
                 </div>
               )}
-              {!filterErr && Number.isFinite(sbNum) && sbNum > 100 && Number.isFinite(pbNum) && (
+              {!filterErr && !isFftEngine && Number.isFinite(sbNum) && sbNum > 100 && Number.isFinite(pbNum) && (
                 <div className="sm:col-span-2 text-[11px] text-warn">{t("ups.stopbandWarn")}</div>
               )}
             </div>

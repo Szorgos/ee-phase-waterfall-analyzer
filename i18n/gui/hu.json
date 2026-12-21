@@ -2679,5 +2679,15 @@
   "tgt.kindLabel": "Célgörbe fajtája",
   "tgt.kindHeadphone": "Fejhallgató",
   "tgt.kindIem": "Fülhallgató (IEM)",
-  "tgt.roomWarning": "Szobacél – csak a szobamérésnél és az EQ célgörbe-választójában jelenik meg."
+  "tgt.roomWarning": "Szobacél – csak a szobamérésnél és az EQ célgörbe-választójában jelenik meg.",
+  "ao.rateHint": "Felmintavételezéshez és eltérő rátájú fájlokhoz válaszd „A forrást követi” módot, különben a rendszer visszaalakíthatja a hangot.",
+  "ups.taps": "Szűrőhossz (taps)",
+  "ups.tapsAuto": "Automatikus",
+  "ups.tapsErrRange": "A szűrőhossz 100 és 30 000 közötti egész szám lehet.",
+  "ups.tapsSoxrHint": "A libsoxr a szűrőhosszt a sávszélességből, a záró sávból és a pontosságból számolja.",
+  "ups.tapsFftHint": "100–30 000 tap. Rövidebb szűrő kisebb késést és terhelést ad; kézi értéknél a Pontosság állítja a lefutást.",
+  "ups.stopbandFftHint": "Az Aqulify FFT motoroknál a záró sáv mindig 100%.",
+  "ups.precisionFftAutoHint": "Automatikus hossznál az FFT motor rögzített maximális pontossággal számol; kézi szűrőhossznál aktív.",
+  "ups.followRateWarn": "A mintavétel „A rendszer beállítása” módban van: a rendszer visszaalakíthatja a felmintavételezett hangot az alaprátára. Válts „A forrást követi” vagy kizárólagos módra.",
+  "ups.switchFollowBtn": "Váltás: A forrást követi"
 }

@@ -176,6 +176,10 @@
    "fajta": "lenyito",
    "uzenet": null
   },
+  "btn-ups-help-toggle": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
   "ups-system-audio-chk": {
    "fajta": "kapcsolo",
    "uzenet": "set_audio_opts",
@@ -335,6 +339,10 @@
    "fajta": "lenyito",
    "uzenet": null
   },
+  "btn-ups-help-toggle": {
+   "fajta": "lenyito",
+   "uzenet": null
+  },
   "ups-passband-input": {
    "fajta": "ertek",
    "uzenet": "set_audio_opts",
@@ -354,6 +362,16 @@
    "fajta": "ertek",
    "uzenet": "set_audio_opts",
    "mezo": "opts.upsamplePhase"
+  },
+  "ups-taps-auto-chk": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "alapértelmezett libsoxr motornál tiltva; FFT64/FFT-DD módban a szurohossz-3.test.tsx ellenőrzi"
+  },
+  "ups-taps-input": {
+   "fajta": "kihagy",
+   "uzenet": null,
+   "megj": "libsoxr motornál és automatikus módban tiltva; FFT64/FFT-DD kézi módban a szurohossz-3.test.tsx ellenőrzi"
   },
   "ups-system-audio-chk": {
    "fajta": "kapcsolo",

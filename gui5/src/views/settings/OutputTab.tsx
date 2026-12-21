@@ -94,6 +94,9 @@ export function OutputTab({ readOnly }: { readOnly: boolean }) {
                 {t("ao.rateFixed", { rate: `${((opts.fixedRate ?? 48000) / 1000).toFixed(1)} kHz` })}
               </option>
             </select>
+            <span className="text-[11px] text-ink-subtle" data-testid="ao-rate-hint">
+              {t("ao.rateHint")}
+            </span>
           </label>
 
           {opts.rateMode === "fixed" && (
