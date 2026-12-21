@@ -193,6 +193,8 @@ public:
         ParamData d = in;
         sanitizeParams(d);
         saved_ = d;
+        // S10 zár (zóna mód): a közös fázissimítás ilyenkor a fő láncban sem fut (setPhaseSmoothBlockedRT)
+        if (phaseSmoothBlocked_.load(std::memory_order_relaxed)) d.set(kFlagPhaseSmooth, false);
         // Élő út (setLiveCap): a modulok (és a háttérszál FIR-építése) a korlát alá léptetett hatásos másolatot kapják;
         // a hívó ParamData-ja (a mentett beállítás) nem változik. Csak mezőírás és számolás, foglalás nélkül.
         const uint32_t ov = liveCap_.load(std::memory_order_relaxed)
@@ -213,6 +215,20 @@ public:
         activeOv_.store(ov, std::memory_order_relaxed);
         applyParamsInternal(d);
     }
+
+    /**
+     * S10 zár (terv 4.3, US11800309 (iii)): kimenetenként eltérő all-pass nem lehet. Független zóna módban a fő lánc
+     * csak az 1. kimeneten szól, ezért ott a közös fázissimítás a fő láncban sem fut (a zónák láncából a
+     * multiout::sanitize törli). A MultiOutputEngine::applyConfigRT hívja a hangszálon; változáskor a mentett
+     * beállítás újra életbe lép (a be/ki váltás a szokásos úsztatással). Blokkolva a blokk nem módosít, így a lánc
+     * átlátszó marad, és a dither sem indul el miatta.
+     */
+    void setPhaseSmoothBlockedRT(bool blocked) {
+        if (phaseSmoothBlocked_.exchange(blocked, std::memory_order_relaxed) == blocked) return;
+        applyParamsRT(saved_);
+    }
+    /** Le van-e tiltva a fázissimítás zóna mód miatt (bármely szálról; az M2 állapotjelzéséhez). */
+    bool phaseSmoothBlocked() const noexcept { return phaseSmoothBlocked_.load(std::memory_order_relaxed); }
 
     /** A ténylegesen futó (hatásos) beállítás: élő úton a korlát alá léptetett módokkal. */
     const ParamData& params() const { return current_; }
@@ -244,6 +260,7 @@ public:
     ParamData effectiveFor(const ParamData& wanted, uint32_t* overrides = nullptr) const {
         ParamData w = wanted;
         sanitizeParams(w);
+        if (phaseSmoothBlocked_.load(std::memory_order_relaxed)) w.set(kFlagPhaseSmooth, false);
         const uint32_t ov = liveCap_.load(std::memory_order_relaxed)
                                 ? liveq::applyLive(w, sampleRate_.load(std::memory_order_relaxed),
                                                    lowPower_.load(std::memory_order_relaxed), firLatency())
@@ -1007,6 +1024,7 @@ private:
     // megosztott
     std::atomic<float> outGainTarget_{1.0f};
     std::atomic<uint32_t> activeOv_{0};         // a futó beállítás lefelé léptetett moduljai (activeLiveOverrides)
+    std::atomic<bool> phaseSmoothBlocked_{false};   // S10 zár: zóna módban a fázissimítás a fő láncban sem fut
     std::atomic<bool> liveCap_{false};          // élő úti lánc: a ParamData::liveCapMs korlátja hat (setLiveCap)
     std::atomic<bool> lowPower_{false};         // Raspberry Pi (setLiveCap)
     std::atomic<uint32_t> liveCapGen_{0};       // setLiveCap változásainak számlálója (a process() ebből látja)

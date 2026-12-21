@@ -1187,6 +1187,7 @@ static void testPhaseSmoothLock() {
     // (3) Keresztváltó külső fő lánccal (ahogy a motorok futnak): a fő láncban hat, és minden utat ér
     {
         MultiConfig x;
+        x.enabled = true;
         x.mode = Mode::Crossover;
         x.numOutputs = 2;
         x.numCrossovers = 1;
@@ -1209,6 +1210,51 @@ static void testPhaseSmoothLock() {
         const Outs oa = run(a, L, R, 480), ob = run(b, L, R, 480);
         CHECK(oa.L[0] != ob.L[0] && oa.L[1] != ob.L[1] && oa.R[0] != ob.R[0] && oa.R[1] != ob.R[1],
               "keresztváltó: a fő lánc fázissimítása a vágás előtt mindkét utat éri");
+        CHECK(!extOn.phaseSmoothBlocked() && extOn.params().has(kFlagPhaseSmooth), "keresztváltó: a fő lánc blokkja nincs tiltva");
+    }
+    // (4) Független zónák külső fő lánccal (ahogy a motorok futnak): a fő lánc csak az 1. kimeneten szól, ezért a
+    // fázissimítás ott sem fut. Bekapcsolt TPDF-dither mellett is: a fő lánc kimenete bitre azonos a bemenettel és a
+    // fázissimítás nélkül futóval (a dither nem indul el). Kikapcsolt több kimenetnél és keresztváltóban újra hat.
+    {
+        MultiConfig z;
+        z.enabled = true;
+        z.numOutputs = 2;
+        ParamData on = transparentParams(), off = transparentParams();
+        on.set(kFlagOutStage, true);
+        on.ditherMode = 1;
+        off = on;
+        setPhase(on);
+        AetherChain extOn, extOff;
+        extOn.applyParamsRT(on);
+        extOff.applyParamsRT(off);
+        MultiOutputEngine a, b;
+        a.setExternalMainChain(&extOn);
+        b.setExternalMainChain(&extOff);
+        a.applyConfigRT(z);
+        b.applyConfigRT(z);
+        warmup(a, 480);
+        warmup(b, 480);
+        const Outs oa = run(a, L, R, 480), ob = run(b, L, R, 480);
+        CHECK(oa.L[0] == ob.L[0] && oa.R[0] == ob.R[0] && oa.L[0] == L && oa.R[0] == R && extOn.phaseSmoothBlocked() &&
+                  !extOn.params().has(kFlagPhaseSmooth) && !AetherChain::modifiesSignal(extOn.params()),
+              "zónák: a fő lánc fázissimítása tiltva, az 1. kimenet bitre azonos a bemenettel és a nélküle futóval "
+              "(dither mellett is)");
+        // Ugyanaz a ParamData marad: kikapcsolt több kimenetnél és keresztváltóban a blokk újra él
+        MultiConfig zOff = z;
+        zOff.enabled = false;
+        a.applyConfigRT(zOff);
+        warmup(a, 480);   // a be/ki váltás úsztatva lép életbe
+        const bool liveWhenOff = !extOn.phaseSmoothBlocked() && extOn.params().has(kFlagPhaseSmooth);
+        MultiConfig xo = z;
+        xo.mode = Mode::Crossover;
+        a.applyConfigRT(xo);
+        warmup(a, 480);
+        const bool liveInXover = !extOn.phaseSmoothBlocked() && extOn.params().has(kFlagPhaseSmooth);
+        a.applyConfigRT(z);
+        warmup(a, 480);
+        const bool blockedAgain = extOn.phaseSmoothBlocked() && !extOn.params().has(kFlagPhaseSmooth);
+        CHECK(liveWhenOff && liveInXover && blockedAgain,
+              "a tiltás követi a módot: kikapcsolt több kimenet és keresztváltó mellett hat, zónákban újra tiltva");
     }
 }
 
