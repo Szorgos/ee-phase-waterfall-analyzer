@@ -1,6 +1,7 @@
 // DSP modulteszt: az EasyEffects-szel egyező modulok (LSP EQ és limiter, Calf Bass Enhancer, bs2b crossfeed,
 // zita-convolver) és a teljes lánc a háttérszállal.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -1374,30 +1375,43 @@ static void testSubsonicBeforeBass() {
 }
 
 static void testMonoBass() {
-    std::printf("[9] Mélyvágás (10 / 15 / 20 / 25 / 30 / 35 Hz, 24 dB/oktáves) és a kikapcsolt modul\n");
+    std::printf("[9] Mélyvágás (10–60 Hz, 1 Hz-es lépés, 4. rendű Butterworth, 24 dB/oktáv) és a kikapcsolt modul\n");
     const double sr = 48000.0;
-    for (int32_t hz : { 10, 15, 20, 25, 30, 35 }) {
-        const double gc = subsonicGainDb(hz, hz, sr), g2c = subsonicGainDb(2.0 * hz, hz, sr);
-        const double g4c = subsonicGainDb(4.0 * hz, hz, sr);
-        CHECK(std::abs(gc + 6.0) < 0.3 && g2c > -0.7 && g2c < 0.0 && std::abs(g4c) < 0.1,
-              "%d Hz: fc-n %.2f dB (LR4: −6 dB), 2·fc-n %.2f dB, 4·fc-n %.2f dB", hz, gc, g2c, g4c);
+    // A lánc valódi útján mért szint, a 4. rendű Butterworth elvárt értékeivel: fc-n −3,01 dB, fc/2-n −24,1 dB,
+    // 2·fc-n −0,017 dB. (A 2026-12-21 előtti LR4-nél fc-n −6 dB volt: a Q-pár elrontását az fc-s pont jelzi.)
+    for (int32_t hz : { 10, 13, 20, 25, 33, 47, 60 }) {
+        const double gc = subsonicGainDb(hz, hz, sr), gh = subsonicGainDb(0.5 * hz, hz, sr);
+        const double g2c = subsonicGainDb(2.0 * hz, hz, sr), g4c = subsonicGainDb(4.0 * hz, hz, sr);
+        CHECK(std::abs(gc + 3.01) < 0.1 && std::abs(gh + 24.1) < 0.3 && g2c > -0.1 && g2c <= 0.01 && std::abs(g4c) < 0.05,
+              "%d Hz: fc-n %.2f dB (Butterworth-4: −3,01), fc/2-n %.2f dB (−24,1), 2·fc-n %.3f dB, 4·fc-n %.3f dB",
+              hz, gc, gh, g2c, g4c);
     }
     const double g = subsonicGainDb(100.0, 30, sr);
     CHECK(std::abs(g) < 0.1, "30 Hz-es vágás mellett 100 Hz szintje %.3f dB (a hangzás érintetlen)", g);
     const double g35 = subsonicGainDb(140.0, 35, sr);
     CHECK(std::abs(g35) < 0.1, "35 Hz-es vágás mellett 140 Hz szintje %.3f dB (a hangzás érintetlen)", g35);
 
-    for (int32_t v : { 15, 25, 35 }) {
+    // A javaslati szabály (≤ 0,3 dB veszteség a hangfal −6 dB-es pontján, terv 3. pont) példái a lánc valódi szűrőjével:
+    // a javasolt vágás még belefér, az 1 Hz-cel magasabb már nem (55 Hz -> 39, 40 Hz -> 28, 30 Hz -> 21 Hz)
+    for (const auto& ex : { std::array<int32_t, 2>{ 55, 39 }, std::array<int32_t, 2>{ 40, 28 }, std::array<int32_t, 2>{ 30, 21 } }) {
+        const double at = subsonicGainDb(ex[0], ex[1], sr), above = subsonicGainDb(ex[0], ex[1] + 1, sr);
+        CHECK(at >= -0.3 && at < -0.15 && above < -0.3,
+              "0,3 dB-es szabály: %d Hz-es hangfal, %d Hz-es vágás: a hangfal pontján %.3f dB (≥ −0,3), %d Hz-cel %.3f dB (< −0,3)",
+              ex[0], ex[1], at, ex[1] + 1, above);
+    }
+
+    for (int32_t v : { 10, 15, 25, 33, 35, 47, 60 }) {
         ParamData ok = transparentParams();
         ok.subsonicHz = v;
         sanitizeParams(ok);
-        CHECK(ok.subsonicHz == v, "a köztes %d Hz-es vágás érvényes (megmarad)", v);
+        CHECK(ok.subsonicHz == v, "a %d Hz-es vágás érvényes (megmarad)", v);
     }
-    for (int32_t v : { 5, 12, 40, -10 }) {
+    // S2: a tartományon kívüli pozitív érték a szélre áll, csak a 0 és a 0 alatti kapcsol ki
+    for (const auto& c : { std::array<int32_t, 2>{ 5, 10 }, { 9, 10 }, { 61, 60 }, { 100, 60 }, { 0, 0 }, { -10, 0 } }) {
         ParamData bad = transparentParams();
-        bad.subsonicHz = v;
+        bad.subsonicHz = c[0];
         sanitizeParams(bad);
-        CHECK(bad.subsonicHz == 0, "érvénytelen vágási frekvencia (%d Hz) kikapcsolva", v);
+        CHECK(bad.subsonicHz == c[1], "tartományon kívüli vágás: %d Hz -> %d (%d)", c[0], c[1], bad.subsonicHz);
     }
 
     ParamData on0 = transparentParams();
@@ -1407,7 +1421,7 @@ static void testMonoBass() {
     ParamData offHz = transparentParams();
     offHz.subsonicHz = 20;
     const double gOff = subsonicGainDb(20.0, 20, sr, false), gOff4 = subsonicGainDb(80.0, 20, sr, false);
-    CHECK(std::abs(gOff + 6.0) < 0.3 && std::abs(gOff4) < 0.1 && AetherChain::modifiesSignal(offHz) && !passesUnchanged(offHz),
+    CHECK(std::abs(gOff + 3.01) < 0.1 && std::abs(gOff4) < 0.1 && AetherChain::modifiesSignal(offHz) && !passesUnchanged(offHz),
           "Mono kikapcsolva, vágás 20 Hz: a mélyvágás fut (20 Hz %.2f dB, 80 Hz %.3f dB), a lánc jelzi, hogy módosít", gOff, gOff4);
     CHECK(!AetherChain::modifiesSignal(transparentParams()) && passesUnchanged(transparentParams()),
           "Mono kikapcsolva, vágás ki: bit-pontosan átlátszó");
@@ -4224,11 +4238,12 @@ struct RespErr {
     double db = 0.0, abs = 0.0, imag = 0.0;
 };
 static void compareResp(const std::vector<float>& h, size_t lat, double sr, double fc, mono::Biquad::Kind kind, double scale,
-                        RespErr& e) {
+                        RespErr& e, bool subsonic = false) {
     const double fs[] = { 0.25 * fc, 0.5 * fc, 0.7071 * fc, fc, 1.4142 * fc, 2.0 * fc, 4.0 * fc, 1000.0, 10000.0, 0.45 * sr };
     for (double f : fs) {
         const std::complex<double> hf = scale * dft(h, f, sr, lat);
-        const double hi = std::abs(lr4(kind, fc, sr, f));
+        // A mélyvágás IIR-ága 4. rendű Butterworth (a modul saját átviteli függvénye), a keverésé LR4
+        const double hi = subsonic ? std::abs(mono::subsonicResponse(fc, sr, f)) : std::abs(lr4(kind, fc, sr, f));
         if (20.0 * std::log10(hi) >= -60.0) e.db = std::max(e.db, std::fabs(20.0 * std::log10(std::abs(hf) / hi)));
         else e.abs = std::max(e.abs, std::fabs(std::abs(hf) - hi));
         e.imag = std::max(e.imag, std::fabs(hf.imag()));   // lineáris fázis: a késleltetés levonása után valós
@@ -4257,11 +4272,14 @@ static void testMonoFirResponse() {
     using K = mono::Biquad::Kind;
     std::printf("[9c] Mono / Mélyvágás FIR: lineáris fázis, az IIR-rel azonos amplitúdó, a jelentett késleltetés = a mért\n");
     // A késleltetések mintában (és ms-ben) a jelentéshez
+    // A mélyvágásból a széleket és néhány köztes (1 Hz-es lépésű) értéket mérünk; a késleltetési képletet minden értékre
+    // a [9c2] ellenőrzi
+    static constexpr int32_t kSubHz[] = { 10, 13, 20, 33, 47, 60 };
     for (uint32_t sr : kRates) {
         mono::MonoBass mb;
         mb.setSampleRate(sr);
         std::printf("         %6.1f kHz: mélyvágás", sr / 1000.0);
-        for (int32_t hz : mono::kSubsonicChoices)
+        for (int32_t hz : kSubHz)
             std::printf(" %d Hz %zu (%.1f ms)", hz, mb.subFirLatency(hz), 1000.0 * mb.subFirLatency(hz) / sr);
         std::printf("; mono %zu (%.1f ms); blokk %u\n", mb.mixFirLatency(), 1000.0 * mb.mixFirLatency() / sr,
                     mono::firBlock(sr));
@@ -4271,7 +4289,7 @@ static void testMonoFirResponse() {
     bool latOk = true, primeOk = true, mOk = true, modeOk = true;
     int units = 0;
     for (uint32_t sr : kRates) {
-        for (int32_t hz : mono::kSubsonicChoices) {
+        for (int32_t hz : kSubHz) {
             mono::MonoBass mb;
             mb.setSampleRate(sr);
             ParamData d = transparentParams();
@@ -4286,7 +4304,7 @@ static void testMonoFirResponse() {
             const size_t peak = argmaxAbs(L);
             latOk = latOk && lat == mb.subFirLatency(hz) && peak == lat && argmaxAbs(R) == lat;
             modeOk = modeOk && mb.subModeActive() == 1;
-            compareResp(L, lat, sr, hz, K::HighPass, 1.0, subE);
+            compareResp(L, lat, sr, hz, K::HighPass, 1.0, subE, true);
             subAsym = std::max(subAsym, asym(L, lat, lat - mono::firBlock(sr)));
         }
         for (double fc : { 40.0, 100.0, 250.0 }) {
@@ -4368,6 +4386,61 @@ static void testMonoFirResponse() {
 }
 
 /**
+ * [9c2] A mélyvágás FIR-félhosszának képlete (D = ceil(5,25 · sr / fc)) minden 1 Hz-es értékre: a modul valódi
+ * kerneltervezőjének (subsonicZeroPhaseLp) nullfázisú válaszából, a kernelnél bővebb FFT-vel számolva, a D-n túli
+ * kétoldali L1-farok < 1e-6 (−120 dB). A tartalék se legyen pazarló: a valóban szükséges félhossz a D legalább 95 %-a.
+ * 48 kHz-en mind az 51 érték; 44,1 / 96 / 192 / 384 kHz-en a 10, 33 és 60 Hz.
+ */
+static void testSubsonicFirFormula() {
+    std::printf("[9c2] Mélyvágás FIR: a késleltetési képlet (D = ceil(5,25·sr/fc)) farka minden értékre < 1e-6\n");
+    double worstTail = 0.0, minUse = 1.0, maxUse = 0.0;
+    int cases = 0;
+    auto one = [&](double fc, double sr) {
+        const size_t D = mono::subFirHalfLength(fc, sr);
+        size_t N = 4096;
+        while (N < 8 * D) N <<= 1;
+        const std::vector<double> lp = mono::subsonicZeroPhaseLp(fc, sr, N);
+        double tail = 0.0;   // a D-n túli kétoldali L1-farok
+        for (size_t k = D + 1; k < lp.size(); ++k) tail += 2.0 * std::fabs(lp[k]);
+        size_t need = lp.size() - 1;   // a legkisebb félhossz, amelyen túl a farok még < 1e-6
+        double acc = 0.0;
+        for (size_t k = lp.size() - 1; k > 0; --k) {
+            acc += 2.0 * std::fabs(lp[k]);
+            if (acc >= mono::kFirTailL1) { need = k; break; }
+        }
+        worstTail = std::max(worstTail, tail);
+        const double use = static_cast<double>(need) / static_cast<double>(D);
+        minUse = std::min(minUse, use);
+        maxUse = std::max(maxUse, use);
+        ++cases;
+    };
+    for (int32_t hz = kSubsonicMinHz; hz <= kSubsonicMaxHz; ++hz) one(hz, 48000.0);
+    for (double sr : { 44100.0, 96000.0, 192000.0, 384000.0 })
+        for (double fc : { 10.0, 33.0, 60.0 }) one(fc, sr);
+    std::printf("         %d eset: a D-n túli farok legfeljebb %.2e; a szükséges félhossz a D %.1f–%.1f %%-a\n", cases, worstTail,
+                100.0 * minUse, 100.0 * maxUse);
+    CHECK(cases == 51 + 12 && worstTail < mono::kFirTailL1 && maxUse <= 1.0 && minUse >= 0.95,
+          "a képlet minden értékre elég hosszú (farok %.2e < 1e-6) és nem pazarló (szükséges/D ≥ 95 %%: %.1f %%)", worstTail,
+          100.0 * minUse);
+    // A DC-n a mélyvágás nulla: a nullfázisú LP összege 1 (a kerneltervező FFT-skálázásának ellenőrzése)
+    {
+        const size_t D = mono::subFirHalfLength(20.0, 48000.0);
+        const std::vector<float> k = mono::subsonicKernel(20.0, 48000.0, D);
+        double sum = 0.0;
+        for (float v : k) sum += v;
+        CHECK(k.size() == 2 * D + 1 && std::fabs(sum) < 1e-5 && std::fabs(k[D] - (1.0f - static_cast<float>(
+                  mono::subsonicZeroPhaseLp(20.0, 48000.0, 1u << 17)[0]))) < 1e-6f,
+              "20 Hz-es kernel: 2D+1 = %zu együttható, DC-erősítés %.2e (≈ 0)", k.size(), sum);
+    }
+    {   // A legnagyobb késleltetés (10 Hz, 384 kHz) a 2^18-as A/B-gyűrűbe fér a 8192-es blokkal (az AetherChain
+        // static_assert-je a 512-es FIR-blokk-korlátot feltételezi: ezt itt a valódi firBlock ellenőrzi)
+        const size_t worst = mono::subsonicFirLatency(kSubsonicMinHz, audioopt::kMaxDspRate);
+        CHECK(mono::firBlock(audioopt::kMaxDspRate) <= 512 && worst == 201600 + 512 && worst + 8192 <= (size_t{1} << 18),
+              "legnagyobb mélyvágás-késleltetés: %zu minta + 8192-es blokk <= 2^18 (A/B-gyűrű)", worst);
+    }
+}
+
+/**
  * FIR mód a teljes láncon (háttérszállal): a lánc jelentett késleltetése (dspLatencySamples) = a mért
  * (keresztkorreláció); 0 %-on a kimenet bitre a késleltetett bemenet (mutánssal); csak bal oldali basszusnál nincs
  * polaritásfordulás; az A/B eredeti ága időben illeszkedik; a mono határ változása csend és ugrás nélkül.
@@ -4405,7 +4478,7 @@ static void testMonoFirChain() {
         for (size_t i = 0; i < R.size(); ++i) R[i] = 0.5f * x[(i + 1234) % x.size()];
         runBlocks([&](float* a, float* b, size_t m) { chain.process(a, b, m); }, L, R, 333);
         const long lag = bestLag(x, L, 0, static_cast<long>(rep) + 2000);
-        CHECK(ok && lag == static_cast<long>(rep) && rep == parts && rep == 7388 + 64 + 3694 + 64,
+        CHECK(ok && lag == static_cast<long>(rep) && rep == parts && rep == 12600 + 64 + 3694 + 64,   // S2: BW4 20 Hz: ceil(5,25·48000/20) = 12600
               "lánc: jelentett késleltetés %zu minta (mélyvágás %zu + mono %zu), mért (keresztkorreláció) %ld minta",
               rep, chain.monoBass().subLatency(), chain.monoBass().mixLatency(), lag);
         CHECK(chain.monoBass().subModeActive() == 1 && chain.monoBass().mixModeActive() == 1, "a futó mód mindkét részen FIR");
@@ -4822,7 +4895,7 @@ static void testLiveQuality() {
                              monoR = chain.monoLatencySamples();
                 const ParamData& p = chain.params();
                 const size_t eqE = liveq::eqLatency(p, rate), loudE = liveq::loudnessLatency(p.has(kFlagLoudness) ? p.loudMode : 0, rate),
-                             limE = liveq::limiterLatency(p, rate), subE = liveq::subsonicLatency(p, fir),
+                             limE = liveq::limiterLatency(p, rate), subE = liveq::subsonicLatency(p, rate),
                              monoE = liveq::monoLatency(p, fir);
                 const bool ok = eqE >= eqR && eqE - eqR <= liveq::kOversamplerMaxLatency && loudE == loudR &&
                                 limE >= limR && limE - limR <= 2 * liveq::kOversamplerMaxLatency + 2 && subE == subR && monoE == monoR;
@@ -6235,6 +6308,7 @@ int main() {
     testConvolverToggle();
     testAbCompare();
     testMonoFirResponse();
+    testSubsonicFirFormula();
     testMonoFirChain();
     testMonoFirBench();
     testLiveQuality();

@@ -3520,6 +3520,21 @@ static void testBridgeSetMonoModes() {
     CHECK(p.monoMode == 1 && p.subsonicMode == 0, "mode 2 -> 1, subMode -3 -> 0 (%d / %d)", p.monoMode, p.subsonicMode);
     p = setMono(R"({"type":"set_mono","mode":1e30})");
     CHECK(p.monoMode == 1, "óriási érték: 1 (%d)", p.monoMode);
+    // S2: a mélyvágás 10..60 Hz között 1 Hz-es lépésben állítható; a híd egészre kerekít, a tartományon kívüli pozitív
+    // érték a szélre áll, csak a 0 és a 0 alatti kapcsol ki
+    {
+        const struct { const char* json; int32_t want; } cases[] = {
+            { R"({"type":"set_mono","subsonic":33})", 33 },   { R"({"type":"set_mono","subsonic":33.6})", 34 },
+            { R"({"type":"set_mono","subsonic":0})", 0 },     { R"({"type":"set_mono","subsonic":9.4})", 10 },
+            { R"({"type":"set_mono","subsonic":9.5})", 10 },  { R"({"type":"set_mono","subsonic":60.5})", 60 },
+            { R"({"type":"set_mono","subsonic":61})", 60 },   { R"({"type":"set_mono","subsonic":-5})", 0 },
+            { R"({"type":"set_mono","subsonic":1e30})", 60 }, { R"({"type":"set_mono","subsonic":25})", 25 },
+        };
+        for (const auto& c : cases) {
+            p = setMono(c.json);
+            CHECK(p.subsonicHz == c.want, "%s -> %d (%d)", c.json, c.want, p.subsonicHz);
+        }
+    }
 
     auto state = [&] {
         std::string msg;
@@ -3529,6 +3544,15 @@ static void testBridgeSetMonoModes() {
         const size_t a = msg.find("\"monoBass\":{");
         return a == std::string::npos ? std::string() : msg.substr(a, msg.find('}', a) - a + 1);
     };
+    {   // S2: a state.caps mindig jelzi az 1 Hz-es mélyvágást (a felület ehhez köti a köztes értékeket)
+        std::string full;
+        net::socket_t c = wsConnectLive(47903, "/", &full);
+        if (full.find("\"caps\"") == std::string::npos) full = wsWaitFor(c, "\"caps\"", 2000);
+        net::closeSocket(c);
+        const size_t ca = full.find("\"caps\":[");
+        const std::string capsArr = ca == std::string::npos ? std::string() : full.substr(ca, full.find(']', ca) - ca + 1);
+        CHECK(capsArr.find("\"subsonic_1hz\"") != std::string::npos, "state.caps: subsonic_1hz (%s)", capsArr.c_str());
+    }
     std::string m = state();
     CHECK(m.find("\"mode\":1") != std::string::npos && m.find("\"subMode\":0") != std::string::npos &&
           m.find("modeActive") == std::string::npos && m.find("atencyMs") == std::string::npos,

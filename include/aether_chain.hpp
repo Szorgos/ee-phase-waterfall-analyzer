@@ -231,11 +231,10 @@ public:
     }
     bool liveCapEnabled() const { return liveCap_.load(std::memory_order_relaxed); }
 
-    /** A Mono és a Mélyvágás FIR-ágának késleltetése a mostani rátán (bármely szálról). */
+    /** A Mono FIR-ágának késleltetése a mostani rátán (bármely szálról); a mélyvágásé képlet (mono::subsonicFirLatency). */
     liveq::FirLatency firLatency() const {
         liveq::FirLatency f;
-        for (size_t i = 0; i < 6; ++i) f.sub[i] = firLat_[i].load(std::memory_order_relaxed);
-        f.mix = firLat_[6].load(std::memory_order_relaxed);
+        f.mix = firLatMix_.load(std::memory_order_relaxed);
         return f;
     }
 
@@ -436,9 +435,7 @@ private:
         bass_.setSampleRate(sr);
         stereoTools_.setSampleRate(sr);
         monoBass_.setSampleRate(sr);
-        for (size_t i = 0; i < 6; ++i)
-            firLat_[i].store(monoBass_.subFirLatency(mono::kSubsonicChoices[i]), std::memory_order_relaxed);
-        firLat_[6].store(monoBass_.mixFirLatency(), std::memory_order_relaxed);
+        firLatMix_.store(monoBass_.mixFirLatency(), std::memory_order_relaxed);
         autogain_.setSampleRate(sr);
         abEq_.setSampleRate(sr, kChunk);
         abLoud_.setSampleRate(sr, kChunk);
@@ -969,7 +966,13 @@ private:
     abcmp::AbCompare abLoud_{ size_t{1} << 18 };   // a Loudness FFT-késleltetése (legfeljebb 65 536 minta) + blokk
     abcmp::AbCompare abConv_, abBass_, abStereoTools_;
     abcmp::AbCompare abMono_{ size_t{1} << 16 };   // a mono FIR-késleltetése (384 kHz-en kb. 30 000 minta) + blokk
-    abcmp::AbCompare abSub_{ size_t{1} << 18 };    // a mélyvágás FIR-késleltetése (384 kHz-en 10 Hz: kb. 118 700 minta) + blokk
+    // A mélyvágás FIR-késleltetése (S2, BW4: 384 kHz-en 10 Hz: 201 600 + 512 = 202 112 minta) + a 8192-es blokk
+    static constexpr size_t kAbSubRing = size_t{1} << 18;
+    static constexpr size_t kMaxSubFirLatency =
+        static_cast<size_t>(mono::kSubFirHalfPerHz * audioopt::kMaxDspRate / kSubsonicMinHz) + 1 + 512;   // ceil-re felfelé + a legnagyobb FIR-blokk (mono::firBlock felső korlátja)
+    static_assert(kMaxSubFirLatency + kChunk <= kAbSubRing,
+                  "a mélyvágás legnagyobb FIR-késleltetése és a blokk nem fér az A/B-gyűrűbe (abSub_)");
+    abcmp::AbCompare abSub_{ kAbSubRing };
     ee::Crossfeed crossfeed_;
     ee::Limiter limiter_;
     outstage::OutStage outStage_;
@@ -1005,7 +1008,7 @@ private:
     std::atomic<bool> playerRank_{false};       // lejátszó lánca: az EQ-rang a setPlayerEqRank szerint
     std::atomic<bool> flushReq_{false};         // requestFlush: a következő process() üríti a láncot
     std::atomic<uint32_t> convRebuild_{0};      // ürítéskor nő: a háttérszál üres konvolver-példányt épít
-    std::atomic<size_t> firLat_[7]{};        // FIR-késleltetés: 0..5 mélyvágás (kSubsonicChoices), 6 mono-keverés
+    std::atomic<size_t> firLatMix_{0};       // a mono-keverés FIR-késleltetése (a mélyvágásé képlet: mono::subsonicFirLatency)
     std::atomic<uint32_t> sampleRate_{48000};
     bool dspBypass_ = false;                    // csak a valós idejű szál olvassa (a mintavétel leállított láncnál változik)
     std::atomic<bool> dspBypassFlag_{false};

@@ -17,7 +17,7 @@
  *   csatornakésleltetése (a hangszórók távolságának kiegyenlítése) és a Stereo Tools késleltetése (csatornák közötti).
  *
  * Minden függvény valós idejű szálról is hívható (csak mezőírás és számolás, foglalás nélkül), kivéve a
- * firLatencyFor-t (FIR-kernel tervezése: nem valós idejű).
+ * firLatencyFor-t (a mono-keverés FIR-kernelének tervezése: nem valós idejű).
  */
 #include <algorithm>
 #include <cmath>
@@ -147,20 +147,20 @@ inline bool matchesUpsample(int engine, int upsamplePreset, int32_t tier) {
 
 // ------------------------------------------------------------------ késésbecslés (mintában, a lánc rátáján)
 
-/** A Mono és a Mélyvágás FIR-ágának késleltetése (mono_bass.hpp: félhossz + blokk), mintában; 0: ismeretlen. */
+/**
+ * A Mono FIR-ágának késleltetése (mono_bass.hpp: félhossz + blokk), mintában; 0: ismeretlen. A mélyvágásé (S2 óta)
+ * képletből jön (mono::subsonicFirLatency), ezért itt nincs táblázata.
+ */
 struct FirLatency {
-    size_t sub[6] = {};   // mono::kSubsonicChoices sorrendjében (10..35 Hz)
     size_t mix = 0;
 };
 
-/** Nem valós idejű (a FIR-kernelt megtervezi): ugyanaz a számítás, mint a MonoBass::setSampleRate-é. */
+/** Nem valós idejű (a keverés kernelét megtervezi): ugyanaz a számítás, mint a MonoBass::setSampleRate-é. */
 inline FirLatency firLatencyFor(uint32_t sr) {
     FirLatency f;
     if (sr == 0) return f;
     const double s = static_cast<double>(sr);
-    const size_t block = mono::firBlock(s);
-    f.mix = mono::firHalfLength(mono::kFirMonoDesignHz, s) + block;
-    for (size_t i = 0; i < 6; ++i) f.sub[i] = mono::firHalfLength(mono::kSubsonicChoices[i], s) + block;
+    f.mix = mono::firHalfLength(mono::kFirMonoDesignHz, s) + mono::firBlock(s);
     return f;
 }
 
@@ -202,12 +202,10 @@ inline size_t limiterLatency(const ParamData& d, uint32_t sr) {
     return look + (d.limOversampling > 0 ? 2 * kOversamplerMaxLatency : 0) + 2;
 }
 
-/** A mélyvágás FIR-késleltetése (IIR-ben és kikapcsolva 0). */
-inline size_t subsonicLatency(const ParamData& d, const FirLatency& fir) {
-    if (d.subsonicHz <= 0 || d.subsonicMode == 0) return 0;
-    for (size_t i = 0; i < 6; ++i)
-        if (mono::kSubsonicChoices[i] == d.subsonicHz) return fir.sub[i];
-    return 0;
+/** A mélyvágás FIR-késleltetése (IIR-ben és kikapcsolva 0): a MonoBass-szal azonos képlet, foglalás nélkül. */
+inline size_t subsonicLatency(const ParamData& d, uint32_t sr) {
+    if (d.subsonicHz <= 0 || d.subsonicMode == 0 || sr == 0) return 0;
+    return mono::subsonicFirLatency(static_cast<double>(d.subsonicHz), static_cast<double>(sr));
 }
 
 /** A mono-keverés FIR-késleltetése (IIR-ben és kikapcsolva 0). */
@@ -221,7 +219,7 @@ inline size_t monoLatency(const ParamData& d, const FirLatency& fir) {
  */
 inline size_t chainLatency(const ParamData& d, uint32_t sr, const FirLatency& fir, bool playerRank = false) {
     if (sr == 0 || sr > audioopt::kMaxDspRate) return 0;
-    return eqLatency(d, sr, playerRank) + loudnessLatency(d.has(kFlagLoudness) ? d.loudMode : 0, sr) + subsonicLatency(d, fir) +
+    return eqLatency(d, sr, playerRank) + loudnessLatency(d.has(kFlagLoudness) ? d.loudMode : 0, sr) + subsonicLatency(d, sr) +
            monoLatency(d, fir) + limiterLatency(d, sr);
 }
 

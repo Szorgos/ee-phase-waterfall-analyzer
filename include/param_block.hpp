@@ -31,6 +31,10 @@ constexpr int32_t kLiveCapDefaultMs = 30;
 /** Az élő út késési korlátjának felső határa (ms): EBU R37-2007, végpontok között a hang legfeljebb ennyit késhet. */
 constexpr int32_t kLiveCapMaxMs = 60;
 
+/** A mélyvágás (subsonicHz) állítható tartománya, 1 Hz-es lépésben; 0 = ki (S2, 2026-12-21; előtte 10/15/…/35 Hz). */
+constexpr int32_t kSubsonicMinHz = 10;
+constexpr int32_t kSubsonicMaxHz = 60;
+
 enum ParamFlags : uint32_t {
     kFlagEq        = 1u << 0,
     kFlagCrossfeed = 1u << 1,
@@ -134,7 +138,8 @@ struct ParamData {
     int32_t magicContent = 0;      // Tartalom: 0 Automatikus, 1 Zene, 2 Beszéd, 3 Archív felvétel
 
     // --- Mono és mélyvágás (mono_bass.hpp, a v7-ben került a végére) ---
-    int32_t subsonicHz = 0;        // 0 = ki, 10 / 15 / 20 / 25 / 30 / 35 Hz: 24 dB/oktáves felüláteresztő a teljes jelen
+    int32_t subsonicHz = 0;        // 0 = ki, 10..60 Hz (1 Hz-es lépés): 24 dB/oktáves (4. rendű Butterworth) felüláteresztő
+                                   // a teljes jelen; a 2026-12-21 (S2) előtti 10/15/…/35 érték változatlanul érvényes
     float monoAmount = 0.0f;       // % (0 .. 100): az oldalsó jel monoFreqHz alatti részének mono-keverése (0 = ki)
 
     // --- A/B összehasonlítás (ab_compare.hpp): az eredeti jel szól, a feldolgozottal azonos hangerőn (0 / 1) ---
@@ -321,10 +326,10 @@ inline void sanitizeParams(ParamData& d) {
     ci(d.magicCompare, 0, 1);
     ci(d.magicCharacter, 0, 3);
     ci(d.magicContent, 0, 3);
-    switch (d.subsonicHz) {
-        case 10: case 15: case 20: case 25: case 30: case 35: break;
-        default: d.subsonicHz = 0;
-    }
+    // Csak a 0 (és a 0 alatti) érték kapcsolja ki a vágást; a tartományon kívüli érték a szélre áll (S2, a tulajdonos
+    // döntése: a védőszűrő ne tűnjön el egy túlfutó értéktől). A kerekítést a híd végzi.
+    if (d.subsonicHz <= 0) d.subsonicHz = 0;
+    else d.subsonicHz = std::clamp(d.subsonicHz, kSubsonicMinHz, kSubsonicMaxHz);
     cl(d.monoAmount, 0.0f, 100.0f, 0.0f);
     ci(d.eqCompare, 0, 1);
     ci(d.convCompare, 0, 1);
