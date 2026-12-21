@@ -68,6 +68,43 @@ describe("Támogatás gomb a felső sávban; a „…” menüben nincs régi fe
     expect(document.querySelector('[data-testid="dialog-support"]')).not.toBeNull();
   });
 
+  it("C lépés (2026-12-21): nyugalomban nincs animáció, csak rámutatáskor/fókusznál mozdul; csökkentett mozgásnál akkor sem", () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), "src/styles/support.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    // végtelen (vagy bármilyen kulcskockás) animáció nincs a fájlban
+    expect(css).not.toMatch(/infinite/);
+    expect(css).not.toMatch(/@keyframes/);
+    expect(css).not.toMatch(/animation\s*:/);
+    // a mozdulás csak :hover / :focus-visible szabályban van
+    const rules = [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1]!.trim(), body: m[2]! }));
+    const moving = rules.filter((r) => /transform\s*:\s*scale/.test(r.body));
+    expect(moving.length).toBeGreaterThan(0);
+    for (const r of moving) for (const s of r.sel.split(",")) expect(s).toMatch(/:hover|:focus-visible/);
+    // csökkentett mozgásnál a rámutatás sem nagyít, és átmenet sincs
+    const rm = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+    expect(rm).toMatch(/\.aq-support:hover,\s*\.aq-support:focus-visible\s*\{\s*transform:\s*none;/);
+    expect(rm).toMatch(/transition:\s*none/);
+
+    // a valódi gomb nyugalmi számított stílusa: nincs animáció és nincs nagyítás
+    const style = document.createElement("style");
+    style.textContent = css;
+    document.head.appendChild(style);
+    try {
+      act(() => {
+        root.render(<TopRightControls />);
+      });
+      const btn = container.querySelector('[data-testid="btn-open-support"]') as HTMLElement;
+      const cs = getComputedStyle(btn);
+      expect(cs.animationName === "" || cs.animationName === "none").toBe(true);
+      expect(cs.transform === "" || cs.transform === "none").toBe(true);
+      for (const face of btn.querySelectorAll(".aq-support-face")) {
+        const fs2 = getComputedStyle(face);
+        expect(fs2.animationName === "" || fs2.animationName === "none").toBe(true);
+      }
+    } finally {
+      style.remove();
+    }
+  });
+
   it("a „…” menüben nincs visszaút a megszűnt régi felületre", async () => {
     act(() => {
       root.render(<TopRightControls />);

@@ -1,9 +1,11 @@
 /* ==========================================================================
- * TÁMOGATÁS GOMB a felső sávban – a 4.x „donateSubtlePulse” mintájára.
- * A rózsaszín felvillanás kivétel a „nézetenként egy kiemelőszín” szabály alól
+ * TÁMOGATÁS GOMB a felső sávban.
+ * A rózsaszín kiemelés kivétel a „nézetenként egy kiemelőszín” szabály alól
  * (DESIGN.md 4.1): a tulajdonos kifejezett kérése.
- * R2: csak opacity és transform animálódik; a keret és a fényudvar egy ::after
- * rétegen van, a rózsaszín felirat egy második, egymásra tett példányon.
+ * A tulajdonos döntése (2026-12-21): nyugalmi állapotban a gomb áll, végtelen
+ * animáció nincs; csak rámutatáskor és billentyűzet-fókusznál mozdul (rövid
+ * átmenettel). R2: csak opacity és transform változik; a keret és a fényudvar
+ * egy ::after rétegen van, a rózsaszín felirat egy második, egymásra tett példányon.
  * ========================================================================== */
 
 /* Témánként állítható szín; világos témán sötétebb rózsaszín kell a 3:1 kontraszthoz. */
@@ -17,7 +19,7 @@
 
 .aq-support {
   position: relative;
-  animation: aq-support-scale 20s ease-in-out infinite;
+  transition: transform 200ms ease-out;
 }
 
 .aq-support::after {
@@ -29,7 +31,7 @@
   box-shadow: 0 0 10px color-mix(in srgb, var(--support-pink) 28%, transparent);
   pointer-events: none;
   opacity: 0;
-  animation: aq-support-glow 20s ease-in-out infinite;
+  transition: opacity 200ms ease-out;
 }
 
 /* A nyugalmi és a rózsaszín tartalom ugyanabban a rácscellában ül */
@@ -46,34 +48,18 @@
 }
 
 .aq-support-base {
-  animation: aq-support-base 20s ease-in-out infinite;
+  transition: opacity 200ms ease-out;
 }
 
 .aq-support-pink {
   color: var(--support-pink);
   opacity: 0;
-  animation: aq-support-glow 20s ease-in-out infinite;
+  transition: opacity 200ms ease-out;
 }
 
-@keyframes aq-support-scale {
-  0%, 25%, 100% { transform: scale(1); }
-  12% { transform: scale(1.04); }
-}
-
-@keyframes aq-support-glow {
-  0%, 25%, 100% { opacity: 0; }
-  12% { opacity: 1; }
-}
-
-@keyframes aq-support-base {
-  0%, 25%, 100% { opacity: 1; }
-  12% { opacity: 0; }
-}
-
-/* Rámutatáskor (és billentyűzet-fókusznál) a pulzálás megáll, a fény világít */
+/* Rámutatáskor (és billentyűzet-fókusznál) kissé nagyobb lesz, és a rózsaszín kiemelés világít */
 .aq-support:hover,
 .aq-support:focus-visible {
-  animation: none;
   transform: scale(1.04);
 }
 
@@ -81,23 +67,26 @@
 .aq-support:focus-visible::after,
 .aq-support:hover .aq-support-pink,
 .aq-support:focus-visible .aq-support-pink {
-  animation: none;
   opacity: 1;
 }
 
 .aq-support:hover .aq-support-base,
 .aq-support:focus-visible .aq-support-base {
-  animation: none;
   opacity: 0;
 }
 
-/* R4: csökkentett mozgásnál nincs pulzálás, helyette állandó, jól látható kiemelés */
+/* R4: csökkentett mozgásnál semmi nem mozdul (rámutatáskor sem); állandó, jól látható kiemelés */
 @media (prefers-reduced-motion: reduce) {
   .aq-support,
   .aq-support::after,
   .aq-support-base,
   .aq-support-pink {
-    animation: none;
+    transition: none;
+  }
+
+  .aq-support:hover,
+  .aq-support:focus-visible {
+    transform: none;
   }
 
   .aq-support::after,
@@ -114,12 +103,12 @@
   }
 }
 
-/* R22 (2.0): alacsony grafikánál ugyanígy, pulzálás nélkül, állandó kiemeléssel */
+/* R22 (2.0): alacsony grafikánál átmenet nélkül, állandó kiemeléssel */
 :root[data-gfx="low"] .aq-support,
 :root[data-gfx="low"] .aq-support::after,
 :root[data-gfx="low"] .aq-support-base,
 :root[data-gfx="low"] .aq-support-pink {
-  animation: none;
+  transition: none;
 }
 
 :root[data-gfx="low"] .aq-support::after,

@@ -421,7 +421,7 @@ export function TopRightControls() {
         )}
       </button>
 
-      {/* Támogatás: a sáv szélén, ritka rózsaszín felvillanással (styles/support.css) */}
+      {/* Támogatás: a sáv szélén; rózsaszín kiemelés csak rámutatáskor és fókusznál (styles/support.css) */}
       <button
         type="button"
         className="aq-btn aq-btn-ghost aq-support h-[30px] px-2"
