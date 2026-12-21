@@ -1759,8 +1759,7 @@ export type ClientMessage =
       band_hi?: number;
       cycles?: number;
     }
-  
- {
+  | {
       /**
        * Basszus-összhang (`state.caps` „bass_joint”): a két hangfal basszusszűrőinek együttes számítása a „both”
        * pontokból. A mono-keverést, a mélyvágást és a mintavételt a motor a saját állapotából veszi.
