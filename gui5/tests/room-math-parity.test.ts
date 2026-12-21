@@ -12,7 +12,8 @@ import type { MeasurementResultMessage } from "@/ws/protocol";
 
 /**
  * Kiemel egy névvel ellátott JS függvényt (`function <name>(...) { ... }`) zárójelezés-számlálással
- * a valódi `gui_integrated_system.html` forrásból, hogy a teszt a RÉGI 4.0-s kódot futtassa.
+ * a régi `gui_integrated_system.html` befagyasztott, szó szerinti részletéből (`fixtures/legacy-4x/legacy-4x.js`),
+ * hogy a teszt a RÉGI 4.0-s kódot futtassa.
  */
 function extractJsFunction(source: string, fnName: string): string {
   const sig = `function ${fnName}(`;
@@ -104,7 +105,8 @@ interface LegacyRoomRuntime {
 }
 
 function loadLegacyRoomRuntime(): LegacyRoomRuntime {
-  const htmlPath = path.resolve(__dirname, "../../gui_integrated_system.html");
+  // A 4.x felület megszűnt: a régi forrás befagyasztott, szó szerinti részlete (3dc4864)
+  const htmlPath = path.resolve(__dirname, "fixtures/legacy-4x/legacy-4x.js");
   const html = fs.readFileSync(htmlPath, "utf8");
 
   const normBandSrc = extractJsFunction(html, "normBand");

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
   Activity,
-  ArrowLeft,
   Bug,
   Download,
   FileText,
@@ -41,7 +40,7 @@ import {
   runAutoUpdateCheck,
   writeUpdAuto,
 } from "@/utils/updateCheck";
-import { changeLanguageAndSync, switchToClassicUi } from "@/ws/session";
+import { changeLanguageAndSync } from "@/ws/session";
 
 /**
  * Beállítások → Általános fül (F-078, F-079 + Megjelenés/Nyelv/Béta):
@@ -490,7 +489,6 @@ export function GeneralTab({
           <Settings2 size={15} className="text-accent" aria-hidden="true" />
           <h3 className="m-0 text-[14px] font-semibold text-ink">{t("ui5.interfaceLabel")}</h3>
         </div>
-        <p className="m-0 text-ink-muted">{t("ui5.backToClassicHint")}</p>
         <div className="aq-eqbtns">
           <button
             type="button"
@@ -511,14 +509,6 @@ export function GeneralTab({
           >
             <Radio size={13} aria-hidden="true" />
             <span>{t("target.modalTitle")}</span>
-          </button>
-          <button
-            type="button"
-            className="aq-btn aq-btn-primary h-[30px] text-[12px]"
-            onClick={switchToClassicUi}
-          >
-            <ArrowLeft size={13} aria-hidden="true" />
-            <span>{t("ui5.backToClassic")}</span>
           </button>
         </div>
       </Card>

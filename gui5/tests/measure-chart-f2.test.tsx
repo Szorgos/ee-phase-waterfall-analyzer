@@ -26,7 +26,6 @@ vi.mock("@/ws/session", () => ({
   sendEngineBinary: () => true,
   changeLanguageAndSync: () => {},
   changeTargetAndReconnect: () => {},
-  switchToClassicUi: () => {},
 }));
 const textDownloads: { name: string; content: string }[] = [];
 vi.mock("@/dsp/presets", async (orig) => {

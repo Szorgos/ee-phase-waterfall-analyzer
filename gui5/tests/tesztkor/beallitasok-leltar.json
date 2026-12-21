@@ -294,10 +294,6 @@
   "button[button]:Távoli gép vezérlése": {
    "fajta": "gomb",
    "uzenet": "discover"
-  },
-  "button[button]:Vissza a régi felületre": {
-   "fajta": "gomb",
-   "uzenet": null
   }
  },
  "Beállítások – rate, haladó": {

@@ -7,10 +7,6 @@
   "btn-open-error-report": {
    "fajta": "gomb",
    "uzenet": "error_report_preview"
-  },
-  "btn-back-to-classic": {
-   "fajta": "gomb",
-   "uzenet": null
   }
  },
  "Felső sáv – „…” menü, legkeskenyebb fokozat": {
@@ -28,10 +24,6 @@
   },
   "menu-target-trigger": {
    "fajta": "lenyito",
-   "uzenet": null
-  },
-  "btn-back-to-classic": {
-   "fajta": "gomb",
    "uzenet": null
   }
  },

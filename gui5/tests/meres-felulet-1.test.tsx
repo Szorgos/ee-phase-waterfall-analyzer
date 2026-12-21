@@ -24,7 +24,6 @@ vi.mock("@/ws/session", () => ({
   sendEngineBinary: () => true,
   changeLanguageAndSync: () => {},
   changeTargetAndReconnect: () => {},
-  switchToClassicUi: () => {},
 }));
 const downloads: { name: string; bytes: Uint8Array }[] = [];
 vi.mock("@/dsp/roomIrExport", async (orig) => {

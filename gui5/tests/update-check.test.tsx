@@ -122,9 +122,8 @@ describe("Frissítés-keresés", () => {
     Array.from(scope.querySelectorAll("button")).find((b) => b.textContent?.trim() === text);
   const toasts = () => useSystemStore.getState().toasts.map((x) => x.text);
 
-  it("a tároló neve egyezik a motoréval és a régi felületével", () => {
+  it("a tároló neve egyezik a motoréval", () => {
     expect(repoFile("include/update_logic.hpp")).toContain(`kRepo = "${UPD_REPO}"`);
-    expect(repoFile("gui_integrated_system.html")).toContain(`const UPD_REPO = "${UPD_REPO}"`);
     expect(UPD_API).toBe(`https://api.github.com/repos/${UPD_REPO}/releases/latest`);
   });
 

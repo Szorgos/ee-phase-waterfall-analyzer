@@ -24,6 +24,12 @@
       "uj": null,
       "ok": "Szándékos megszüntetés: a konzol maga a Hangzás nézet.",
       "dontes": "2026-12-11, a tulajdonos (terv-v3-megvalositas.md 3.2)"
+    },
+    {
+      "regi": "btn-back-to-classic",
+      "uj": null,
+      "ok": "Szándékos megszüntetés: a régi (4.x) felület megszűnt, nincs hova visszaváltani (L1).",
+      "dontes": "2026-12-21, a tulajdonos („Eltávolítás az appból”, terv-4x-felulet-eltavolitas-2026-12-21.md)"
     }
   ],
   "i18n": [
@@ -68,6 +74,18 @@
       "uj": "hpc.srcAllOwners",
       "ok": "A mérő-szűrő alapopciója „Minden mérő” lett (a mérőfej-szűrőtől elkülönítve). A régi kulcs a fordításokban és a régi 4.x felületen megmarad.",
       "dontes": "2026-12-20, a tulajdonos (ATADO-meresi-forrasok-dc-2026-12-20.md, D lépés)"
+    },
+    {
+      "regi": "ui5.backToClassic",
+      "uj": null,
+      "ok": "Szándékos megszüntetés: a „Vissza a régi felületre” gomb és menüpont megszűnt, a kulcs a fordításokból is kikerült (L1).",
+      "dontes": "2026-12-21, a tulajdonos („Eltávolítás az appból”, terv-4x-felulet-eltavolitas-2026-12-21.md)"
+    },
+    {
+      "regi": "ui5.backToClassicHint",
+      "uj": null,
+      "ok": "Szándékos megszüntetés: a régi felületre utaló magyarázat megszűnt, a kulcs a fordításokból is kikerült (L1).",
+      "dontes": "2026-12-21, a tulajdonos („Eltávolítás az appból”, terv-4x-felulet-eltavolitas-2026-12-21.md)"
     }
   ]
 }

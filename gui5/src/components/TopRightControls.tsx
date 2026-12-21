@@ -1,6 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
 import {
-  ArrowLeft,
   Bug,
   Check,
   ChevronRight,
@@ -21,7 +20,7 @@ import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { useTopbarStore } from "@/store/topbarStore";
 import { nextToggleTheme, switchThemeWithTransition, toggleStateOf } from "@/theme/themes";
-import { changeLanguageAndSync, changeTargetAndReconnect, switchToClassicUi } from "@/ws/session";
+import { changeLanguageAndSync, changeTargetAndReconnect } from "@/ws/session";
 
 /**
  * A felső sáv jobb oldali vezérlői (F-004, F-007, F-010):
@@ -305,17 +304,6 @@ export function TopRightControls() {
                   </Menu.Portal>
                 </Menu.SubmenuRoot>
               )}
-
-              <Menu.Separator className="aq-menu-separator" />
-              <Menu.Item
-                className="aq-menu-item"
-                onClick={switchToClassicUi}
-                title={t("ui5.backToClassicHint")}
-                data-testid="btn-back-to-classic"
-              >
-                <ArrowLeft size={14} aria-hidden="true" />
-                <span>{t("ui5.backToClassic")}</span>
-              </Menu.Item>
 
               {topbarTier >= 2 && (
                 <>

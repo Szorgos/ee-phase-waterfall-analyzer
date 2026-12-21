@@ -17,7 +17,6 @@ vi.mock("@/ws/session", () => ({
   },
   changeLanguageAndSync: () => {},
   changeTargetAndReconnect: () => {},
-  switchToClassicUi: () => {},
 }));
 
 import { BURN_IN_MODULES, BURN_IN_SAVED_KEY } from "@/dsp/burnInEngine";

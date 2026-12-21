@@ -4,34 +4,70 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Aqulify 5.0</title>
-  <!-- Béta-biztonsági őr + villanásmentes indulás (kompatibilis a 4.0 localStorage kulcsaival) -->
+  <!-- Indulási őr + villanásmentes indulás (kompatibilis a 4.0 localStorage kulcsaival) -->
   <script>
     (function () {
       window.__aqUi5Mounted = false;
-      var fallbackTriggered = false;
 
-      function fallbackToClassic() {
-        if (fallbackTriggered || window.__aqUi5Mounted) return;
-        fallbackTriggered = true;
+      // A régi (4.x) felület megszűnt (2026-12-21), nincs hova visszaesni. Ha a felület nem indul el, a lapon
+      // statikus hibaüzenet jelenik meg Újratöltés gombbal, átirányítás nélkül. Ha később mégis felcsatolódik, eltűnik.
+      var FAIL_ID = "aqStartFail";
+      var FAIL_FALLBACK = {
+        hu: ["A felület nem indult el.", "Töltsd újra az oldalt. Ha a hiba megmarad, telepítsd újra az Aqulify-t.", "Újratöltés"],
+        en: ["The interface did not start.", "Reload the page. If the problem persists, reinstall Aqulify.", "Reload"]
+      };
+
+      function failText(lang, idx, key) {
         try {
-          localStorage.setItem("aqulify_ui_version", "4");
+          var all = window.AQ_I18N;
+          var d = all && (all[lang] || all.en);
+          if (d && typeof d[key] === "string") return d[key];
         } catch (_e) {}
-        var sp = new URLSearchParams(window.location.search || "");
-        sp.set("ui", "4");
-        sp.set("ui5fail", "1");
-        window.location.replace("../gui_integrated_system.html?" + sp.toString());
+        return (FAIL_FALLBACK[lang] || FAIL_FALLBACK.en)[idx];
+      }
+
+      function showStartFailure() {
+        if (window.__aqUi5Mounted || document.getElementById(FAIL_ID)) return;
+        if (!document.body) {
+          document.addEventListener("DOMContentLoaded", showStartFailure);
+          return;
+        }
+        var lang = document.documentElement.getAttribute("lang") || "en";
+        var box = document.createElement("div");
+        box.id = FAIL_ID;
+        box.setAttribute("role", "alert");
+        box.setAttribute("data-testid", "start-failure");
+        box.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;background:#1c1917;color:#f4efe9;font:14px/1.5 system-ui,sans-serif;";
+        var title = document.createElement("strong");
+        title.style.fontSize = "16px";
+        title.textContent = failText(lang, 0, "ui5.startFailTitle");
+        var body = document.createElement("span");
+        body.style.maxWidth = "460px";
+        body.textContent = failText(lang, 1, "ui5.startFailBody");
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.setAttribute("data-testid", "btn-start-failure-reload");
+        btn.style.cssText = "margin-top:6px;padding:6px 16px;border-radius:6px;border:1px solid #57534e;background:#292524;color:inherit;font:inherit;cursor:pointer;";
+        btn.textContent = failText(lang, 2, "ui5.startFailReload");
+        btn.onclick = function () { window.location.reload(); };
+        box.appendChild(title);
+        box.appendChild(body);
+        box.appendChild(btn);
+        document.body.appendChild(box);
       }
 
       var watchdog = window.setTimeout(function () {
-        if (!window.__aqUi5Mounted) fallbackToClassic();
+        if (!window.__aqUi5Mounted) showStartFailure();
       }, 8000);
 
       window.__aqMarkUi5Mounted = function () {
         window.__aqUi5Mounted = true;
         window.clearTimeout(watchdog);
+        var box = document.getElementById(FAIL_ID);
+        if (box && box.parentNode) box.parentNode.removeChild(box);
       };
 
-      // Csatolás előtti hiba (JS runtime, szintaxis vagy script-betöltési hiba) -> azonnali visszaállás a 4.0-ra
+      // Csatolás előtti hiba (JS runtime, szintaxis vagy script-betöltési hiba) -> hibaüzenet
       window.addEventListener(
         "error",
         function (ev) {
@@ -42,13 +78,13 @@
             var src = tgt.getAttribute("src") || "";
             if (src.indexOf("gui_i18n.js") !== -1 || src.indexOf("import_parser.js") !== -1) return;
           }
-          fallbackToClassic();
+          showStartFailure();
         },
         true
       );
 
       window.addEventListener("unhandledrejection", function () {
-        if (!window.__aqUi5Mounted) fallbackToClassic();
+        if (!window.__aqUi5Mounted) showStartFailure();
       });
 
       var VALID_THEMES = {

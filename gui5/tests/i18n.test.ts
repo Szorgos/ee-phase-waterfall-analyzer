@@ -35,13 +35,16 @@ describe("i18n és RTL támogatás (gui_i18n.js közös forrásból)", () => {
       expect(ver).toContain("4.0.2");
       expect(ver).not.toBe("ui5.engineVersion");
 
-      const back = translate(lang, "ui5.backToClassic");
-      expect(back.length).toBeGreaterThan(2);
-      expect(back).not.toBe("ui5.backToClassic");
+      const retired = translate(lang, "ui5.classicRetired");
+      expect(retired.length).toBeGreaterThan(5);
+      expect(retired).not.toBe("ui5.classicRetired");
 
-      const fallbackNotice = translate(lang, "ui5.fallbackNotice");
-      expect(fallbackNotice.length).toBeGreaterThan(5);
-      expect(fallbackNotice).not.toBe("ui5.fallbackNotice");
+      // Az index.html indulási őre ezeket a gui_i18n.js-ből olvassa (translate nélkül)
+      for (const k of ["ui5.startFailTitle", "ui5.startFailBody", "ui5.startFailReload"]) {
+        expect(translate(lang, k)).not.toBe(k);
+      }
+      // A megszűnt régi felület kulcsai nincsenek többé
+      expect(translate(lang, "ui5.backToClassic")).toBe("ui5.backToClassic");
 
       const precizio = translate(lang, "theme.precizioDark");
       expect(precizio).not.toBe("theme.precizioDark");

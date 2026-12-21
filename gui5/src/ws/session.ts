@@ -202,15 +202,3 @@ export function changeTargetAndReconnect(targetId: string): void {
   useStreamerStore.getState().reset();
   wsClient?.setTarget(targetId);
 }
-
-/** Visszaút a 4.0-s klasszikus felületre (file:// alatt is egyértelmű ?ui=4 paraméterrel) */
-export function switchToClassicUi(): void {
-  try {
-    localStorage.setItem("aqulify_ui_version", "4");
-  } catch {
-    // Figyelmen kívül hagyható
-  }
-  if (typeof window !== "undefined") {
-    window.location.replace("../gui_integrated_system.html?ui=4");
-  }
-}
