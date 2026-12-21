@@ -111,6 +111,24 @@ public:
     uint64_t eqWorkerKernelBuilds() const { return eq_.workerKernelBuilds(); }
     /** Az EQ biztonsági őre ennyiszer nullázott (ee::Equalizer::guardTrips; bármely szálról). */
     uint64_t eqGuardTrips() const { return eq_.guardTrips(); }
+    /** A lánc bemenetén eddig ennyi NaN / végtelen minta helyére került 0 (bármely szálról). */
+    uint64_t inputNonFiniteSamples() const { return inputNonFinite_.load(std::memory_order_relaxed); }
+    /**
+     * A NaN és a végtelen minták helyére 0 (valós idejű: foglalás, zár nélkül). Bitvizsgálat (a kitevő csupa 1), így
+     * fordítói kapcsolótól (fast-math) függetlenül működik; a véges minták bitjei nem változnak. A cseréltek száma.
+     */
+    static uint32_t zeroNonFinite(float* x, size_t n) {
+        uint32_t bad = 0;
+        for (size_t i = 0; i < n; ++i) {
+            uint32_t u;
+            std::memcpy(&u, &x[i], sizeof u);
+            if ((u & 0x7f800000u) == 0x7f800000u) {
+                x[i] = 0.0f;
+                ++bad;
+            }
+        }
+        return bad;
+    }
 
     /**
      * A lejátszó saját láncának EQ-alaprangja (ParamData::playerEqRank; 0 = automatikus, különben 12..16 48 kHz-en, a
@@ -752,6 +770,15 @@ private:
         quantum_.store(static_cast<uint32_t>(m), std::memory_order_relaxed);
         const ParamData& d = current_;
 
+        // Sérült bemeneti minta (NaN / végtelen) helyére 0, mielőtt bármelyik rekurzív modul (fázissimítás, mélyvágás,
+        // mono, A/B-szintmérő, EQ …) állapotába kerülne, és ott a lánc ürítéséig bent ragadna. Csak az adott minta
+        // változik; a véges minták (a nagyon nagyok is) bitre érintetlenek. Kikapcsolt DSP mellett (modifiesSignal
+        // hamis) nem fut: ott nincs rekurzív állapot, és a jel útjához nem nyúlunk.
+        if (modifiesSignal(d)) {
+            const uint32_t bad = zeroNonFinite(L, m) + zeroNonFinite(R, m);
+            if (bad != 0) inputNonFinite_.fetch_add(bad, std::memory_order_relaxed);
+        }
+
         if (magicActive(d)) magic_.process(L, R, m);
 
         if (preampCur_ != preampTarget_) {
@@ -937,6 +964,20 @@ private:
                     eqGuardLogged_ = true;
                 }
             }
+            // A bemeneti szűrő ugyanígy: legfeljebb 10 másodpercenként egy sor
+            if (const uint64_t bad = inputNonFinite_.load(std::memory_order_relaxed); bad != loggedInputNonFinite_) {
+                const auto now = std::chrono::steady_clock::now();
+                if (!inputNonFiniteLogged_ || now - lastInputNonFiniteLog_ >= std::chrono::seconds(10)) {
+                    std::fprintf(stderr,
+                                 "[aqulify] a feldolgozás bemenetén NaN vagy végtelen minta jött, a helyére csend került: "
+                                 "%llu minta az előző sor óta (összesen %llu)\n",
+                                 static_cast<unsigned long long>(bad - loggedInputNonFinite_),
+                                 static_cast<unsigned long long>(bad));
+                    loggedInputNonFinite_ = bad;
+                    lastInputNonFiniteLog_ = now;
+                    inputNonFiniteLogged_ = true;
+                }
+            }
 
             IrKey want;
             IrData ir;
@@ -1086,6 +1127,10 @@ private:
     uint64_t loggedEqGuardTrips_ = 0;   // csak a háttérszál: az EQ-őr eddig naplózott eseteinek száma
     std::chrono::steady_clock::time_point lastEqGuardLog_{};   // csak a háttérszál: az utolsó EQ-őr naplósor ideje
     bool eqGuardLogged_ = false;        // csak a háttérszál: volt-e már EQ-őr naplósor
+    std::atomic<uint64_t> inputNonFinite_{0};   // a bemeneten nullára cserélt NaN / végtelen minták (valós idejű szál írja)
+    uint64_t loggedInputNonFinite_ = 0;  // csak a háttérszál: ebből eddig naplózva
+    std::chrono::steady_clock::time_point lastInputNonFiniteLog_{};   // csak a háttérszál
+    bool inputNonFiniteLogged_ = false;  // csak a háttérszál
     std::atomic<uint32_t> workerSeenSeq_{0};
     std::atomic<uint64_t> workerSeenIr_{0};
     std::atomic<uint32_t> workerSeenQuantum_{0};

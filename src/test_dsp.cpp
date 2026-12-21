@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <random>
 #include <vector>
@@ -6533,7 +6534,113 @@ static void testPhaseSmooth() {
     }
 }
 
+/**
+ * A lánc bemeneti szűrője (AetherChain::zeroNonFinite, processChunk eleje): a NaN / végtelen minta helyére 0 kerül,
+ * mielőtt a rekurzív modulok (fázissimítás, IIR mélyvágás és mono, A/B-szintmérő, EQ) állapotába jutna.
+ */
+static void testInputSanitize() {
+    std::printf("[NaN-szűrő] Sérült bemeneti minták kiszűrése a lánc elején\n");
+
+    // (1) A szűrőfüggvény mind a 2^32 bitmintán: a véges minta bitre érintetlen, a NaN és a végtelen helyére +0 kerül
+    {
+        std::vector<float> buf(1u << 16);
+        uint64_t finiteChanged = 0, nonFiniteWrong = 0, replaced = 0, nonFinite = 0;
+        for (uint64_t base = 0; base < (uint64_t{1} << 32); base += buf.size()) {
+            for (size_t i = 0; i < buf.size(); ++i) {
+                const uint32_t u = static_cast<uint32_t>(base + i);
+                std::memcpy(&buf[i], &u, sizeof u);
+            }
+            replaced += AetherChain::zeroNonFinite(buf.data(), buf.size());
+            for (size_t i = 0; i < buf.size(); ++i) {
+                const uint32_t u = static_cast<uint32_t>(base + i);
+                uint32_t v;
+                std::memcpy(&v, &buf[i], sizeof v);
+                if ((u & 0x7f800000u) == 0x7f800000u) { ++nonFinite; nonFiniteWrong += (v != 0u); }
+                else finiteChanged += (v != u);
+            }
+        }
+        CHECK(finiteChanged == 0 && nonFiniteWrong == 0 && replaced == nonFinite && nonFinite == (uint64_t{1} << 24),
+              "mind a 2^32 bitminta: véges és bitre változott %llu, nem véges %llu (ebből nem +0 lett %llu), cserélve %llu",
+              static_cast<unsigned long long>(finiteChanged), static_cast<unsigned long long>(nonFinite),
+              static_cast<unsigned long long>(nonFiniteWrong), static_cast<unsigned long long>(replaced));
+    }
+
+    // (2) A valódi láncon: fázissimítás, IIR mélyvágás, IIR mono A/B-vel (nyers ág), EQ A/B-vel; zenei jel (rózsazaj),
+    // 1,0 s-nál NaN a bal, 1,5 s-nál +végtelen a jobb csatornán
+    const uint32_t sr = 48000;
+    ParamData d = transparentParams();
+    d.set(kFlagPhaseSmooth, true);
+    d.psCount = 2;
+    d.psF0Hz[0] = 45.0f; d.psQ[0] = 1.0f;
+    d.psF0Hz[1] = 120.0f; d.psQ[1] = 2.0f;
+    d.subsonicHz = 20; d.subsonicMode = 0;
+    d.set(kFlagMono, true); d.monoMode = 0; d.monoAmount = 100.0f; d.monoFreqHz = 100.0f; d.monoCompare = 1;
+    d.set(kFlagEq, true); d.numBands = 1;
+    d.bands[0].type = static_cast<int32_t>(EqBandType::Bell);
+    d.bands[0].freq = 1000.0f; d.bands[0].gainDb = 3.0f; d.bands[0].q = 1.0f;
+    d.eqCompare = 1;
+    auto run = [&](std::vector<float>& L, std::vector<float>& R, uint64_t* replaced) {
+        AetherChain chain;
+        chain.setSampleRate(sr);
+        chain.applyParamsRT(d);
+        std::vector<float> zl(4800, 0.0f), zr(4800, 0.0f);
+        for (int k = 0; k < 3; ++k) chain.process(zl.data(), zr.data(), zl.size());   // a bekapcsolás úsztatása lezajlik
+        runBlocks([&](float* a, float* b, size_t m) { chain.process(a, b, m); }, L, R, 480);
+        if (replaced) *replaced = chain.inputNonFiniteSamples();
+    };
+    const size_t n = 5 * sr;
+    std::vector<float> cleanL = pinkNoise(n, 21, 0.2), cleanR = pinkNoise(n, 22, 0.2);
+    std::vector<float> refL = cleanL, refR = cleanR, refL2 = cleanL, refR2 = cleanR;
+    uint64_t refReplaced = 1;
+    run(refL, refR, &refReplaced);
+    run(refL2, refR2, nullptr);
+    CHECK(refReplaced == 0 && refL == refL2 && refR == refR2,
+          "ép jel: a szűrő semmit nem cserélt (%llu), és a kimenet két futásban bitre azonos",
+          static_cast<unsigned long long>(refReplaced));
+    std::vector<float> L = cleanL, R = cleanR;
+    L[sr] = std::numeric_limits<float>::quiet_NaN();
+    R[sr + sr / 2] = std::numeric_limits<float>::infinity();
+    uint64_t replaced = 0;
+    run(L, R, &replaced);
+    bool finite = true;
+    for (size_t i = 0; i < n; ++i) finite = finite && std::isfinite(L[i]) && std::isfinite(R[i]);
+    // Eltérés; a NaN / végtelen végtelennek számít (az std::max a NaN-t elnyelné)
+    auto dev = [](float a, float b) {
+        const double e = std::fabs(double(a) - double(b));
+        return e <= 1e30 ? e : std::numeric_limits<double>::infinity();
+    };
+    double peak = 0.0, diffTail = 0.0, diffAt = 0.0;
+    for (size_t i = 0; i < n; ++i) peak = std::max(peak, double(std::fabs(refL[i])));
+    for (size_t i = 3 * sr; i < n; ++i) diffTail = std::max(diffTail, std::max(dev(L[i], refL[i]), dev(R[i], refR[i])));
+    for (size_t i = sr; i < sr + sr / 10; ++i) diffAt = std::max(diffAt, dev(L[i], refL[i]));
+    CHECK(finite && replaced == 2, "NaN és végtelen a bemeneten: a kimenet végig véges, a szűrő %llu mintát cserélt",
+          static_cast<unsigned long long>(replaced));
+    CHECK(diffTail <= 1e-5 * peak && diffAt > 0.0,
+          "a 3. másodperctől az ép jel kimenetével egyezik: legnagyobb eltérés %.2e (a csúcs %.2e-szerese; határ 1e-5); "
+          "a hibás minta után még eltér (%.2e)", diffTail, diffTail / peak, diffAt);
+
+    // (3) Kikapcsolt DSP mellett (bitpontos átmenet) a szűrő nem fut: a jel, a NaN is, érintetlen
+    {
+        AetherChain chain;
+        chain.setSampleRate(sr);
+        chain.applyParamsRT(transparentParams());
+        std::vector<float> a = cleanL, b = cleanR;
+        a[100] = std::numeric_limits<float>::quiet_NaN();
+        const std::vector<float> a0 = a, b0 = b;
+        runBlocks([&](float* x, float* y, size_t m) { chain.process(x, y, m); }, a, b, 480);
+        bool same = std::isnan(a[100]) && chain.inputNonFiniteSamples() == 0;
+        for (size_t i = 0; i < n; ++i) if (i != 100) same = same && std::memcmp(&a[i], &a0[i], 4) == 0;
+        same = same && std::memcmp(b.data(), b0.data(), n * sizeof(float)) == 0;
+        CHECK(same, "kikapcsolt DSP: a szűrő nem fut, a jel bitre érintetlen (a NaN is átmegy, mint eddig)");
+    }
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "nan") == 0) {   // csak a bemeneti NaN-szűrő tesztje (célzott futtatás)
+        testInputSanitize();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "s10") == 0) {   // csak a közös fázissimítás tesztje (célzott futtatás)
         testPhaseSmooth();
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
@@ -6576,6 +6683,7 @@ int main(int argc, char** argv) {
     testStereoTools();
     testImportTrueStereoAndJ4();
     testPhaseSmooth();
+    testInputSanitize();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }
