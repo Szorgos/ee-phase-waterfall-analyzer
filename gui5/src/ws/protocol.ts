@@ -1016,6 +1016,8 @@ export interface MeasurementResultMessage {
   skipped_dips_right?: number[];
   speaker_low_cutoff_left_hz?: number;
   speaker_low_cutoff_right_hz?: number;
+  /** S2b: javasolt védő mélyvágás (Hz; 0 = nincs javaslat); régebbi motornál hiányzik */
+  recommended_subsonic_hz?: number;
   lr_level_diff_db?: number;
   delay_ms?: number;
   inverted?: boolean;

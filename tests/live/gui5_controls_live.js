@@ -127,7 +127,15 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // 6. Mono: mélyvágás (30 Hz)
   await page.click('[data-dsp-row="mono"] button:first-child');
   await wait(250);
-  await page.selectOption('[data-testid="select-mono-subsonic"]', "30");
+  // S2c: „subsonic_1hz” képességű motornál kapcsoló + 1 Hz-es számmező (Enterre küld), régebbinél a választó
+  if (await page.$('[data-testid="toggle-mono-subsonic"]')) {
+    if (!(await page.$('[data-testid="input-mono-subsonic"]'))) await page.click('[data-testid="toggle-mono-subsonic"]');
+    await wait(250);
+    await page.fill('[data-testid="input-mono-subsonic"]', "30");
+    await page.press('[data-testid="input-mono-subsonic"]', "Enter");
+  } else {
+    await page.selectOption('[data-testid="select-mono-subsonic"]', "30");
+  }
   await wait(450);
   st = engine();
   check(

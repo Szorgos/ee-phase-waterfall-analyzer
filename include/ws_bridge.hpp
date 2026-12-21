@@ -3516,7 +3516,14 @@ private:
         } else if (type == "set_stereo_compare") {
             p.stCompare = num(msg, "compare", p.stCompare) != 0.0 ? 1 : 0;
         } else if (type == "set_mono") {
-            p.subsonicHz = static_cast<int32_t>(num(msg, "subsonic", p.subsonicHz));
+            // S2: 10–60 Hz, 1 Hz-es lépés. A tört érték a legközelebbi egészre kerekedik (régen csonkolódott). Csak a 0 és
+            // a 0 alatti érték (és a NaN) kapcsol ki; a tartományon kívüli pozitív érték a szélre áll (9,4 -> 10, 61 -> 60).
+            {
+                const double hz = num(msg, "subsonic", p.subsonicHz);
+                p.subsonicHz = !(hz > 0.0) ? 0
+                             : static_cast<int32_t>(std::clamp(std::round(hz), static_cast<double>(kSubsonicMinHz),
+                                                               static_cast<double>(kSubsonicMaxHz)));
+            }
             p.monoAmount = static_cast<float>(num(msg, "amount", p.monoAmount));
             p.monoFreqHz = static_cast<float>(num(msg, "freq", p.monoFreqHz));
             // Elhagyható mezők: 0 IIR, 1 FIR (a 2 = FFT fenntartva, a sanitizeParams szabálya szerint FIR lesz). Hiányzó
@@ -3967,6 +3974,11 @@ public:
             if (remoteMic_) caps += ",\"remote_mic\"";   // K2: telefonos mérőmikrofon (remote_mic_*, AEMR)
             hasCap = true;
         }
+        // S2: a mélyvágás (set_mono "subsonic") 10–60 Hz között 1 Hz-es lépésben állítható. A régebbi motor csak a
+        // 10/15/…/35 értéket fogadja, a többit kikapcsolásnak veszi, ezért a felület csak ennél kínál köztes értéket.
+        if (hasCap) caps += ",";
+        caps += "\"subsonic_1hz\"";
+        hasCap = true;
         caps += "]";
         if (hasCap) {
             s += ",\"caps\":" + caps;

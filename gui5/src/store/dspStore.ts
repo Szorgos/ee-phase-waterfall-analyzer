@@ -46,6 +46,7 @@ import type {
 } from "@/ws/protocol";
 import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
 import { computePreampGuard } from "@/dsp/eqMath";
+import { clampSubsonicHz, readSubsonicUndo, writeSubsonicUndo, type SubsonicSnapshot } from "@/dsp/subsonic";
 import {
   computeEqTargetOverlay,
   computeOverlayExtent,
@@ -391,6 +392,16 @@ export interface DspState {
    * null: nincs ilyen (nem javasolt beállításból indult, vagy azóta kézzel állítottak).
    */
   monoPresetPrev: Pick<MonoParams, "amount" | "freqHz" | "mode"> | null;
+  /**
+   * S2c: a mérés utáni mélyvágás-javaslat alkalmazása előtti beállítás (a böngésző tárolójában is megmarad).
+   * null: nincs mit visszavonni.
+   */
+  subsonicUndo: SubsonicSnapshot | null;
+  /**
+   * S2c: a mélyvágás értéke a motor legutóbbi `state` üzenete szerint (a `monoBass.subsonicHz` a felület saját,
+   * azonnal frissülő értéke). A „Beállítva” felirat ebből dől el. null: még nem jött állapot.
+   */
+  subsonicEngineHz: number | null;
   autogain: AutogainParams;
   outstage: OutstageParams;
   magic: MagicParams;
@@ -541,6 +552,13 @@ export interface DspState {
   setBass: (patch: Partial<BassParams>) => void;
   setStereo: (patch: Partial<StereoParams>) => void;
   setMono: (patch: Partial<MonoParams>) => void;
+  /**
+   * S2c: a mérés javasolta mélyvágás beállítása egy kattintással. A mostani mélyvágás (Hz és mód) pillanatképe a
+   * visszavonáshoz kerül (ha már van korábbi, az marad: a visszavonás az első alkalmazás előtti állapotra visz).
+   */
+  applySubsonicRecommendation: (hz: number) => void;
+  /** S2c: pontosan a pillanatkép visszaállítása (mélyvágás Hz és mód); a többi mono-mező a mostani marad. */
+  undoSubsonicRecommendation: () => void;
   /**
    * Mono javasolt beállítás. `captureCurrent`: a mostani állapot nem egy javasolt beállítás, így ez lesz a
    * „gomb megnyomása előtti” állapot. Ha már van mentett előző (A → B váltás), az marad.
@@ -863,6 +881,8 @@ export const useDspStore = create<DspState>((set, get) => ({
   monoBass: { ...DEFAULT_MONO },
   monoRuntime: null,
   monoPresetPrev: null,
+  subsonicUndo: readSubsonicUndo(),
+  subsonicEngineHz: null,
   autogain: { ...DEFAULT_AUTOGAIN },
   outstage: { ...DEFAULT_OUTSTAGE },
   magic: { ...DEFAULT_MAGIC },
@@ -1091,6 +1111,8 @@ export const useDspStore = create<DspState>((set, get) => ({
             }
           : prev.monoBass,
         monoRuntime: m.monoBass ? toMonoRuntime(m.monoBass) : prev.monoRuntime,
+        subsonicEngineHz:
+          m.monoBass && typeof m.monoBass.subsonicHz === "number" ? m.monoBass.subsonicHz : prev.subsonicEngineHz,
         autogain: m.autogain
           ? {
               target: toNum(m.autogain.target, prev.autogain.target),
@@ -1963,6 +1985,30 @@ export const useDspStore = create<DspState>((set, get) => ({
       ...(next.mode === undefined ? {} : { mode: next.mode }),
       ...(next.subMode === undefined ? {} : { subMode: next.subMode }),
     });
+  },
+
+  applySubsonicRecommendation: (hz) => {
+    const cur = get().monoBass;
+    if (get().subsonicUndo === null) {
+      const snap: SubsonicSnapshot = {
+        subsonicHz: cur.subsonicHz,
+        ...(cur.subMode === undefined ? {} : { subMode: cur.subMode }),
+      };
+      set({ subsonicUndo: snap });
+      writeSubsonicUndo(snap);
+    }
+    get().setMono({ subsonicHz: clampSubsonicHz(hz) });
+    // A motor a set_mono után nem küld állapotot; a „Beállítva” felirat a motor válaszából jön
+    sendEngineMessage({ type: "get_state" });
+  },
+
+  undoSubsonicRecommendation: () => {
+    const snap = get().subsonicUndo;
+    if (!snap) return;
+    set({ subsonicUndo: null });
+    writeSubsonicUndo(null);
+    get().setMono({ subsonicHz: snap.subsonicHz, ...(snap.subMode === undefined ? {} : { subMode: snap.subMode }) });
+    sendEngineMessage({ type: "get_state" });
   },
 
   setAutogain: (patch) => {

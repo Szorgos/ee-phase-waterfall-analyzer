@@ -288,6 +288,9 @@ int main(int argc, char** argv) {
         std::printf("     basszus 25–250 Hz: legnagyobb eltérés %.3f dB (%.1f Hz)\n", bassDev, bassF);
         CHECK(bassDev <= 0.1, "%s: a basszus a digitális hurokban ±0,1 dB-en belül (%.3f dB)", ch, bassDev);
         CHECK(jsonNum(res, "snr_db") > 40.0, "%s: jel-zaj viszony > 40 dB", ch);
+        // S2b: sík hurok -> az alsó pont a rács alja, nincs mélyvágás-javaslat (a mező jelen van, értéke 0)
+        CHECK(jsonNum(res, "recommended_subsonic_hz") == 0.0, "%s: sík hurok: recommended_subsonic_hz 0 (alsó pont %.1f Hz)",
+              ch, jsonNum(res, "speaker_low_cutoff_hz"));
         if (std::string(ch) == "both") {
             const double lr = jsonNum(res, "lr_delay_ms");
             std::printf("     bal–jobb különbség: %.3f ms\n", lr);

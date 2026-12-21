@@ -13,6 +13,7 @@
 #include "room/wasapi_errors.hpp"
 #include "ir_data.hpp"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -5552,6 +5553,96 @@ static void sessionWithFakePhone() {
 
 } // namespace k2remote
 
+/** S2b: a javasolt védő mélyvágás (recommendSubsonicHz) és a measurement_result recommended_subsonic_hz mezője. */
+static void testSubsonicRecommend() {
+    std::printf("[S2b] Javasolt mélyvágás: ≤ 0,3 dB veszteség a hangfal alsó pontján (Butterworth-4), kizárások, JSON\n");
+    namespace mono = ee_analyzer::mono;
+    auto lossAt = [](int fc, double f, double sr) { return -20.0 * std::log10(std::abs(mono::subsonicResponse(fc, sr, f))); };
+
+    // 1. A terv táblázata (f6 -> javaslat); a rács alja itt 10 Hz, az SNR 30 dB
+    const std::array<std::array<double, 2>, 7> table{ { { 20, 0 }, { 30, 21 }, { 40, 28 }, { 55, 39 }, { 80, 57 }, { 90, 60 }, { 24, 0 } } };
+    for (const auto& t : table) {
+        const int got = recommendSubsonicHz(t[0], 30.0, 10.0);
+        CHECK(got == static_cast<int>(t[1]), "f6 %.0f Hz -> javaslat %d Hz (várt %.0f)", t[0], got, t[1]);
+    }
+    // 2. Maximalitás a valódi szűrővel, minden rátán: a javasolt fc-n ≤ 0,3 dB, fc+1-en > 0,3 dB (vagy fc = 60)
+    int bad = 0, cases = 0;
+    for (double f6 = 24.5; f6 < 120.0; f6 += 0.37) {
+        const int fc = recommendSubsonicHz(f6, 30.0, 10.0);
+        for (double sr : { 44100.0, 48000.0, 96000.0, 192000.0, 384000.0 }) {
+            ++cases;
+            const bool okHere = fc >= 10 && lossAt(fc, f6, sr) <= 0.3 + 1e-4;
+            const bool maximal = fc == 60 || lossAt(fc + 1, f6, sr) > 0.3 - 1e-4;
+            if (!okHere || !maximal) ++bad;
+        }
+    }
+    CHECK(bad == 0, "maximalitás: %d / %d esetben a javasolt fc-n ≤ 0,3 dB és fc+1-en > 0,3 dB (vagy 60 Hz), 44,1–384 kHz",
+          cases - bad, cases);
+    // 3. Kizárások: rács alja, alacsony SNR, nincs alsó pont (300 Hz), nem véges bemenet
+    CHECK(recommendSubsonicHz(55.0, 30.0, 55.0) == 0, "f6 a rács alján: nincs javaslat");
+    CHECK(recommendSubsonicHz(55.0, 11.9, 10.0) == 0 && recommendSubsonicHz(55.0, 12.0, 10.0) == 39,
+          "SNR 11,9 dB: nincs javaslat; 12 dB: 39 Hz");
+    CHECK(recommendSubsonicHz(300.0, 30.0, 10.0) == 0 && recommendSubsonicHz(NAN, 30.0, 10.0) == 0 &&
+          recommendSubsonicHz(55.0, NAN, 10.0) == 0, "300 Hz (nincs alsó pont) és NaN: nincs javaslat");
+
+    // 4. A mérési eredmény mezője: alsó vágású hangfal és sík hangfal. A szintetikus szoba csak csúcs- és magas polcszűrőt
+    //    ismer, ezért a mély esést +12 dB-es magas polc adja (a középsávhoz mérve a mély 12 dB-lel lejjebb van)
+    auto measure = [](FakeWorld& w, const char* channel) {
+        MeasurementSession s(fakeDeps(w));
+        MeasureConfig cfg;
+        cfg.durationSec = 1.0f;
+        cfg.channel = channel;
+        cfg.targetType = "flat";
+        cfg.smoothingFraction = 12;
+        std::string err;
+        const bool started = s.startMeasurement(cfg, "mic1", err);
+        CHECK(started, "S2b mérés elindul (%s, %s)", channel, err.c_str());
+        return started ? waitFor(w, s, "measurement_result", 20.0) : std::string();
+    };
+    {
+        FakeWorld w;
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+        w.roomL.acousticFilters = { { 3, 70.0f, +12.0f, 0.71f } };
+        const std::string res = measure(w, "left");
+        const double f6 = jsonNum(res, "speaker_low_cutoff_hz"), snr = jsonNum(res, "snr_db");
+        const std::vector<double> fr = jsonArr(res, "freqs");
+        const double rec = jsonNum(res, "recommended_subsonic_hz");
+        const int want = fr.empty() ? -1 : recommendSubsonicHz(f6, snr, fr.front());
+        std::printf("   -> alsó vágású hangfal: f6 %.1f Hz, SNR %.1f dB, javaslat %.0f Hz\n", f6, snr, rec);
+        CHECK(!res.empty() && f6 > 24.0 && rec > 0 && static_cast<int>(rec) == want,
+              "alsó vágású hangfal: f6 %.1f Hz, SNR %.1f dB -> recommended_subsonic_hz %.0f (a függvényé: %d)", f6, snr, rec, want);
+    }
+    {
+        FakeWorld w;
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+        w.roomL.acousticFilters.clear();
+        w.roomR.acousticFilters.clear();
+        const std::string res = measure(w, "left");
+        const std::vector<double> fr = jsonArr(res, "freqs");
+        CHECK(!res.empty() && jsonNum(res, "recommended_subsonic_hz") == 0.0 && !fr.empty() &&
+              jsonNum(res, "speaker_low_cutoff_hz") <= fr.front() + 1e-3,
+              "sík hangfal (az alsó pont a rács alja, %.1f Hz): recommended_subsonic_hz 0", fr.empty() ? 0.0 : fr.front());
+    }
+    {   // „both”: a kisebbik alsó pont számít
+        FakeWorld w;
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+        w.roomL.acousticFilters = { { 3, 110.0f, +12.0f, 0.71f } };
+        w.roomR.acousticFilters = { { 3, 50.0f, +12.0f, 0.71f } };
+        const std::string res = measure(w, "both");
+        const double fl = jsonNum(res, "speaker_low_cutoff_left_hz"), fr6 = jsonNum(res, "speaker_low_cutoff_right_hz");
+        const double favg = jsonNum(res, "speaker_low_cutoff_hz"), snr = jsonNum(res, "snr_db");
+        const std::vector<double> fr = jsonArr(res, "freqs");
+        const double rec = jsonNum(res, "recommended_subsonic_hz");
+        const int want = fr.empty() ? -1 : recommendSubsonicHz(std::min({ fl, fr6, favg }), snr, fr.front());
+        const int wantLeft = fr.empty() ? -1 : recommendSubsonicHz(fl, snr, fr.front());
+        std::printf("   -> both: bal f6 %.1f, jobb %.1f, átlag %.1f Hz -> javaslat %.0f Hz (a balból %d lenne)\n",
+                    fl, fr6, favg, rec, wantLeft);
+        CHECK(!res.empty() && fl > fr6 && rec > 0 && static_cast<int>(rec) == want && want < wantLeft,
+              "both: bal f6 %.1f, jobb %.1f, átlag %.1f Hz -> javaslat %.0f (a kisebbikből: %d; a balból %d lenne)",
+              fl, fr6, favg, rec, want, wantLeft);
+    }
+}
+
 int main(int argc, char** argv) {
     // "test_room b1": csak a B1 szakasz (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "b1") {
@@ -5639,6 +5730,7 @@ int main(int argc, char** argv) {
     testMultiPointPowerAvgAndRecompute();
     testLevelCheckAgcDetection();
     testPerChannelAutoEq();
+    testSubsonicRecommend();
     testR0Parity();
     testPreRollFlatLoop();
     testR0LongIrAndReverbRoom();

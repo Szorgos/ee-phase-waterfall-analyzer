@@ -6,13 +6,17 @@
  *        ha subsonicHz > 0. A mono-keverés a Stereo Tools után, a Crossfeed előtt (processMix), csak bekapcsolt Mono
  *        modullal.
  *
- * Mindkét rész 24 dB/oktáves Linkwitz–Riley 4. rendű (két egymás utáni Butterworth 2. rendű szakasz):
- *   - Mélyvágás (10–35 Hz): a bal és a jobb csatornán, a teljes jelen.
- *   - Mono-keverés (0–100 %, a határfrekvencia alatt; 40–250 Hz, alapérték 100 Hz): az oldalsó jel (S = (L−R)/2) mély
- *     részét veszi el, fáziskoherens (komplementer) módon.
+ * Mindkét rész 24 dB/oktáves:
+ *   - Mélyvágás (10–60 Hz, 1 Hz-es lépés; S2, 2026-12-21): 4. rendű Butterworth felüláteresztő (két RBJ-szakasz,
+ *     Q = 0,5412 és 1,3066) a bal és a jobb csatornán, a teljes jelen. A beállított frekvencián −3 dB, egy oktávval
+ *     alatta kb. −24 dB. A 2026-12-21 előtt LR4 volt (fc-n −6 dB): ugyanakkora védelemhez (fc/2 alatt) a hasznos sávban
+ *     kevesebbet vesz el (terv: _eszkozok/terv-s2-melyvagas-2026-12-21.md, 1. pont).
+ *   - Mono-keverés (0–100 %, a határfrekvencia alatt; 40–250 Hz, alapérték 100 Hz): Linkwitz–Riley 4. rendű (két
+ *     azonos Butterworth 2. rendű szakasz). Az oldalsó jel (S = (L−R)/2) mély részét veszi el, fáziskoherens
+ *     (komplementer) módon; a komplementer összegzés (HP + LP = mindenáteresztő) csak LR4-gyel teljesül, ezért ez LR4 marad.
  *
  * IIR mód (késleltetés nélkül):
- *   - mélyvágás: LR4 felüláteresztő;
+ *   - mélyvágás: Butterworth-4 felüláteresztő;
  *   - keverés:  M_out = AP(M),   S_out = AP(S) − a·LP(S)
  *     ahol LP az LR4 aluláteresztő, AP pedig az LR4 felül- és aluláteresztő összege (HP + LP), ami pontosan egy
  *     másodrendű, Q = 1/√2 mindenáteresztő. A középső és az oldalsó jel így ugyanazt a fázisforgatást kapja, a szintjük
@@ -21,7 +25,14 @@
  *     4,5 ms).
  *
  * FIR mód (lineáris fázis, minden frekvencia azonos késleltetést kap):
- *   - a kernel a digitális IIR amplitúdómenetéből készül: a Butterworth-szakasz impulzusválaszának autokorrelációja
+ *   - mélyvágás: a kernel nullfázisú, amplitúdója a digitális Butterworth-4 |H(e^jω)|-ja. Frekvenciamintavételes
+ *     tervezés a háttérszálon (src_fft64 valós FFT, N ≥ 4·D kettőhatvány): LP = 1 − |H| inverz FFT-je, a kernel
+ *     késl − LP. A |H| nem racionális négyzet (|H| = x⁴/√(1+x⁸)), ezért az alábbi autokorrelációs út itt nem járható.
+ *     A félhossz képlet: D = ceil(kSubFirHalfPerHz · sr / fc). A mért −120 dB-es farok (kétoldali L1 < 1e-6) 10–60 Hz
+ *     között és 44,1–384 kHz-en D·fc/sr ≈ 5,172; az 5,25 kb. 1,5 % tartalék (a teszt minden fc-re ellenőrzi). A
+ *     képlet tiszta számítás, így a jelentett késleltetés (subLatency) szerkezetileg egyezik a kernelével, és bármely
+ *     szálról (a valós idejűről is) foglalás nélkül számolható.
+ *   - mono-keverés: a kernel a digitális IIR amplitúdómenetéből készül: a Butterworth-szakasz impulzusválaszának autokorrelációja
  *     pontosan az |LR4 LP(e^jω)| = |BW(e^jω)|² nullfázisú megfelelője (LP_lin). A Butterworth felül- és aluláteresztő
  *     teljesítmény-komplementer (|BW_LP|² + |BW_HP|² = 1, a bilineáris transzformáció ezt megtartja), ezért
  *     késl − LP_lin amplitúdója pontosan |LR4 HP|. Az IIR/FIR váltás így csak a fázist változtatja.
@@ -29,7 +40,8 @@
  *     kisebb, mint 1e-6 (−120 dB). D ∝ 1/fc (48 kHz-en 20 Hz: 7388, 40 Hz: 3694 minta; a teszt kiírja).
  *   - a konvolúciót zita-convolver végzi rögzített, kettőhatvány B blokkal (kb. 1,3–1,5 ms: 44,1/48 kHz 64 … 384 kHz
  *     512), saját FIFO-val, így a késleltetés a hoszt blokkméretétől független és állandó: D + B minta.
- *   - mélyvágás: HP_lin = késl − LP_lin, egy kétcsatornás zita-példányban; a késleltetés fc-függő, ezért a vágás
+ *   - mélyvágás: HP_lin = késl − LP_lin (LP_lin a fenti FFT-s, Butterworth-4 szerinti), egy kétcsatornás
+ *     zita-példányban; a késleltetés fc-függő, ezért a vágás
  *     váltása (a frekvenciáé és a módé is) a láncban le-fel úsztatással megy.
  *   - keverés:  M_out = késl(M),   S_out = késl(S) − a·LP_lin(S); a késleltetés a 40 Hz-es legrosszabb esetre
  *     méretezett, a határfrekvenciától független. A határ változásakor az új kernel párhuzamosan bemelegszik (a teljes
@@ -49,6 +61,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -58,6 +71,7 @@
 #include "ee_dsp.hpp"
 #include "param_block.hpp"
 #include "rt_load_stats.hpp"
+#include "src_fft64.hpp"
 
 namespace ee_analyzer {
 namespace mono {
@@ -71,18 +85,21 @@ constexpr int32_t kModeIir = 0;
 constexpr int32_t kModeFir = 1;                            // 2 (FFT): fenntartva, nincs megvalósítva
 constexpr double kFirMonoDesignHz = 40.0;                  // a keverés FIR-késleltetése erre (a legrosszabb esetre) méretezve
 constexpr double kFirTailL1 = 1e-6;                        // a nullfázisú válasz levágott farka (kétoldali L1): −120 dB
-constexpr int32_t kSubsonicChoices[6] = { 10, 15, 20, 25, 30, 35 };
+/** A 4. rendű Butterworth két szakaszának jósági tényezője: 1 / (2·cos(π/8)) és 1 / (2·cos(3π/8)). */
+constexpr double kButterworth4Q[2] = { 0.54119610014619698440, 1.30656296487637652786 };
+/** A mélyvágás FIR-félhosszának képlete: D = ceil(kSubFirHalfPerHz · sr / fc) (mért 5,172, lásd a fájl elejét). */
+constexpr double kSubFirHalfPerHz = 5.25;
 
-/** Másodrendű Butterworth-szakasz (RBJ-kialakítás, transzponált II. direkt alak), kétszeres pontosságú állapottal. */
+/** Másodrendű szakasz (RBJ-kialakítás, transzponált II. direkt alak), kétszeres pontosságú állapottal. */
 class Biquad {
 public:
     enum class Kind { HighPass, LowPass, AllPass };
 
-    /** Az együtthatók: c = { b0, b1, b2, a1, a2 } (a0 = 1). */
-    static void coefficients(Kind kind, double fc, double sr, double c[5]) {
+    /** Az együtthatók: c = { b0, b1, b2, a1, a2 } (a0 = 1). q: a jósági tényező (alapból Butterworth, 1/√2). */
+    static void coefficients(Kind kind, double fc, double sr, double c[5], double q = kButterworthQ) {
         const double w0 = 2.0 * kPi * fc / sr;
         const double cw = std::cos(w0);
-        const double alpha = std::sin(w0) / (2.0 * kButterworthQ);
+        const double alpha = std::sin(w0) / (2.0 * q);
         const double a0 = 1.0 + alpha;
         switch (kind) {
         case Kind::HighPass:
@@ -99,9 +116,9 @@ public:
         c[4] = (1.0 - alpha) / a0;
     }
 
-    void design(Kind kind, double fc, double sr) {
+    void design(Kind kind, double fc, double sr, double q = kButterworthQ) {
         double c[5];
-        coefficients(kind, fc, sr, c);
+        coefficients(kind, fc, sr, c, q);
         b0_ = c[0]; b1_ = c[1]; b2_ = c[2]; a1_ = c[3]; a2_ = c[4];
     }
 
@@ -129,6 +146,38 @@ public:
 private:
     Biquad a_, b_;
 };
+
+/**
+ * 24 dB/oktáves 4. rendű Butterworth felüláteresztő (a mélyvágás): két RBJ-szakasz azonos fc-vel, Q = 0,5412 és 1,3066.
+ * A kisebb Q-jú szakasz fut elöl (a nagyobb Q-jú belső kiemelése így a már csillapított jelre jut).
+ */
+class Butterworth4Hp {
+public:
+    void design(double fc, double sr) {
+        a_.design(Biquad::Kind::HighPass, fc, sr, kButterworth4Q[0]);
+        b_.design(Biquad::Kind::HighPass, fc, sr, kButterworth4Q[1]);
+    }
+    double process(double x) { return b_.process(a_.process(x)); }
+    void reset() { a_.reset(); b_.reset(); }
+
+private:
+    Biquad a_, b_;
+};
+
+/**
+ * A mélyvágás (Butterworth4Hp) komplex átvitele f-en, ugyanazokkal az együtthatókkal, mint a modul IIR-ága. A FIR-kernel
+ * tervezése, a tesztek és a mélyvágás-javaslat (S2b) ezt használja. Bármely szálról hívható (foglalás nélkül).
+ */
+inline std::complex<double> subsonicResponse(double fc, double sr, double f) {
+    const std::complex<double> z1 = std::polar(1.0, -2.0 * kPi * f / sr), z2 = z1 * z1;
+    std::complex<double> h(1.0, 0.0);
+    for (double q : kButterworth4Q) {
+        double c[5];
+        Biquad::coefficients(Biquad::Kind::HighPass, fc, sr, c, q);
+        h *= (c[0] + c[1] * z1 + c[2] * z2) / (1.0 + c[3] * z1 + c[4] * z2);
+    }
+    return h;
+}
 
 // ============================================================ FIR-kernel (háttérszálon)
 
@@ -192,9 +241,10 @@ inline size_t firHalfLength(double fc, double sr) { return zeroPhaseLr4Lp(fc, sr
 
 /**
  * Lineáris fázisú LR4 aluláteresztő: 2D+1 együttható, a középpont D, szimmetrikus (h[D+k] = h[D−k]). A széleken
- * D/32 hosszú koszinuszos lecsengés (az ott lévő együtthatók 1e-6 alatt vannak). highPass: késl − LP (|H| = |LR4 HP|).
+ * D/32 hosszú koszinuszos lecsengés (az ott lévő együtthatók 1e-6 alatt vannak). Csak a mono keverés használja; a
+ * mélyvágás (S2 óta Butterworth-4) kernele a subsonicKernel.
  */
-inline std::vector<float> linearPhaseKernel(double fc, double sr, size_t D, bool highPass) {
+inline std::vector<float> linearPhaseKernel(double fc, double sr, size_t D) {
     const ZeroPhaseLp z = zeroPhaseLr4Lp(fc, sr);
     const size_t T = std::max<size_t>(1, D / 32);
     std::vector<double> lp(2 * D + 1, 0.0);
@@ -205,9 +255,68 @@ inline std::vector<float> linearPhaseKernel(double fc, double sr, size_t D, bool
         lp[D - k] = v;
     }
     std::vector<float> out(2 * D + 1);
-    for (size_t i = 0; i < out.size(); ++i) {
-        const double v = highPass ? (i == D ? 1.0 : 0.0) - lp[i] : lp[i];
-        out[i] = static_cast<float>(v);
+    for (size_t i = 0; i < out.size(); ++i) out[i] = static_cast<float>(lp[i]);
+    return out;
+}
+
+/**
+ * A mélyvágás FIR-ágának félhossza (a kernel középpontja, a B blokk nélkül): D = ceil(kSubFirHalfPerHz · sr / fc).
+ * Tiszta számítás (foglalás, zár, I/O nélkül), bármely szálról, a valós idejűről is. 0: érvénytelen fc vagy sr.
+ */
+inline size_t subFirHalfLength(double fc, double sr) {
+    if (!(fc > 0.0) || !(sr > 0.0)) return 0;
+    return static_cast<size_t>(std::ceil(kSubFirHalfPerHz * sr / fc));
+}
+
+/** A mélyvágás FIR-ágának teljes késleltetése mintában (félhossz + blokk); 0: érvénytelen fc vagy sr. Bármely szálról. */
+inline size_t subsonicFirLatency(double fc, double sr) {
+    const size_t D = subFirHalfLength(fc, sr);
+    return D == 0 ? 0 : D + firBlock(sr);
+}
+
+/**
+ * A mélyvágás aluláteresztő kiegészítőjének nullfázisú impulzusválasza (lp[n], n = 0 … N/2; lp[−n] = lp[n]):
+ * frekvenciamintavétel N pontban, LP(ω) = 1 − |H_BW4(e^jω)| (valós, 0 és 1 közötti), majd valós inverz FFT. N páros
+ * (a kernelhez kettőhatvány, N ≥ 4·D: a periodikus átlapolódás a 3D-n túli farokból jön, ami −120 dB-nél jóval kisebb).
+ * Nem valós idejű (a háttérszál és a tesztek hívják).
+ */
+inline std::vector<double> subsonicZeroPhaseLp(double fc, double sr, size_t N) {
+    using srcconv::fft64::ComplexT;
+    double c[2][5];
+    for (int s = 0; s < 2; ++s) Biquad::coefficients(Biquad::Kind::HighPass, fc, sr, c[s], kButterworth4Q[s]);
+    const size_t half = N / 2;
+    std::vector<ComplexT<double>> spec(half + 1);
+    for (size_t k = 0; k <= half; ++k) {
+        const std::complex<double> z1 = std::polar(1.0, -2.0 * kPi * static_cast<double>(k) / static_cast<double>(N));
+        const std::complex<double> z2 = z1 * z1;
+        std::complex<double> h(1.0, 0.0);
+        for (int s = 0; s < 2; ++s) h *= (c[s][0] + c[s][1] * z1 + c[s][2] * z2) / (1.0 + c[s][3] * z1 + c[s][4] * z2);
+        spec[k] = { 1.0 - std::abs(h), 0.0 };
+    }
+    std::vector<double> lp(N);
+    srcconv::fft64::RealFft fft(N);
+    fft.inverse(spec.data(), lp.data());
+    lp.resize(half + 1);
+    return lp;
+}
+
+/**
+ * Lineáris fázisú mélyvágás-kernel (Butterworth-4 amplitúdó): 2D+1 együttható, a középpont D, szimmetrikus. A széleken
+ * D/32 hosszú koszinuszos lecsengés, mint a linearPhaseKernel-ben. |kernel(e^jω)| = |H_BW4(e^jω)| (a −120 dB-es
+ * farkon belül), így az IIR/FIR váltás csak a fázist változtatja. Nem valós idejű.
+ */
+inline std::vector<float> subsonicKernel(double fc, double sr, size_t D) {
+    size_t N = 4096;
+    while (N < 4 * D + 4) N <<= 1;
+    const std::vector<double> lp = subsonicZeroPhaseLp(fc, sr, N);
+    const size_t T = std::max<size_t>(1, D / 32);
+    std::vector<float> out(2 * D + 1);
+    for (size_t k = 0; k <= D; ++k) {
+        double v = lp[k];
+        if (k + T > D) v *= 0.5 * (1.0 + std::cos(kPi * static_cast<double>(k + T - D) / static_cast<double>(T)));
+        const float h = static_cast<float>((k == 0 ? 1.0 : 0.0) - v);
+        out[D + k] = h;
+        out[D - k] = h;
     }
     return out;
 }
@@ -321,10 +430,10 @@ public:
         subHz_ = -1;   // a jelenlegi fc-t új mintavételi frekvencián tervezzük újra
         setSubsonic(hz);
 
-        // FIR: a késleltetések (a háttérszál ugyanezzel a számítással tervezi a kernelt) és a késleltető vonalak
+        // FIR: a keverés késleltetése (a háttérszál ugyanezzel a számítással tervezi a kernelt) és a késleltető vonalak.
+        // A mélyvágásé képletből jön (subsonicFirLatency), táblázat nem kell.
         block_ = firBlock(sr_);
         mixD_ = firHalfLength(kFirMonoDesignHz, sr_);
-        for (size_t i = 0; i < 6; ++i) subD_[i] = firHalfLength(kSubsonicChoices[i], sr_);
         size_t ring = 1;
         while (ring < mixD_ + block_ + 1) ring <<= 1;
         dlL_.assign(ring, 0.0f);
@@ -494,8 +603,11 @@ public:
     bool helperFallbackActive() const noexcept {
         return subFailed_.load(std::memory_order_relaxed) || mixFailed_.load(std::memory_order_relaxed);
     }
-    /** A FIR késleltetése egy mélyvágás-értékre és a mono-keverésre a mostani mintavételen (a tesztnek és a felületnek). */
-    size_t subFirLatency(int32_t hz) const { const int i = subIndex(hz); return i < 0 ? 0 : subD_[i] + block_; }
+    /**
+     * A FIR késleltetése egy mélyvágás-értékre és a mono-keverésre a mostani mintavételen (a tesztnek és a felületnek).
+     * A mélyvágásé képlet (subsonicFirLatency): foglalás nélkül, bármely értékre; hz ≤ 0: 0.
+     */
+    size_t subFirLatency(int32_t hz) const { return hz > 0 ? subsonicFirLatency(static_cast<double>(hz), sr_) : 0; }
     size_t mixFirLatency() const { return mixD_ + block_; }
 
     // ------------------------------------------------------------ teszt (a valós idejű szál állapota)
@@ -523,11 +635,6 @@ private:
     static constexpr size_t kTakeFree = 8;      // ennyi szabad hely kell az új példány átvételéhez
 
     static double mixHzOf(const ParamData& d) { return std::clamp(static_cast<double>(d.monoFreqHz), 40.0, 250.0); }
-    static int subIndex(int32_t hz) {
-        for (int i = 0; i < 6; ++i)
-            if (kSubsonicChoices[i] == hz) return i;
-        return -1;
-    }
     static uint64_t key(uint32_t sr, double fc) {
         const float f = static_cast<float>(fc);
         uint32_t bits = 0;
@@ -542,8 +649,8 @@ private:
         if (hz == subHz_) return;
         subHz_ = hz;
         if (subHz_ > 0) {
-            subL_.design(Biquad::Kind::HighPass, static_cast<double>(subHz_), sr_);
-            subR_.design(Biquad::Kind::HighPass, static_cast<double>(subHz_), sr_);
+            subL_.design(static_cast<double>(subHz_), sr_);
+            subR_.design(static_cast<double>(subHz_), sr_);
         }
         subL_.reset();
         subR_.reset();
@@ -558,9 +665,8 @@ private:
 
     /** A késleltetések és a futó mód közzététele (más szálaknak). */
     void refreshStatus() {
-        const int i = subIndex(subHz_);
         const bool subFir = subHz_ > 0 && subMode_ == kModeFir && !subFailed_.load(std::memory_order_relaxed);
-        subLat_.store(subFir && i >= 0 ? subD_[i] + block_ : 0, std::memory_order_relaxed);
+        subLat_.store(subFir ? subsonicFirLatency(static_cast<double>(subHz_), sr_) : 0, std::memory_order_relaxed);
         subModeActive_.store(subFir ? kModeFir : kModeIir, std::memory_order_relaxed);
         const bool mixFir = mixMode_ == kModeFir && !mixFailed_.load(std::memory_order_relaxed);
         mixLat_.store(mixFir ? mixD_ + block_ : 0, std::memory_order_relaxed);
@@ -750,8 +856,9 @@ private:
         if (p && key(p->sampleRate(), p->fc()) == k) return;     // már vár az átvételre
         if (activeKey == k || warmKey == k) { if (p) drop(); return; }   // a valós idejű szálnál már fut
         const double sr_d = static_cast<double>(sr);
-        const size_t D = highPass ? firHalfLength(fc, sr_d) : firHalfLength(kFirMonoDesignHz, sr_d);
-        const std::vector<float> h = linearPhaseKernel(fc, sr_d, D, highPass);
+        // Mélyvágás: Butterworth-4 (FFT-s tervezés, képletes félhossz); keverés: LR4 (autokorreláció, a 40 Hz-es esetre)
+        const size_t D = highPass ? subFirHalfLength(fc, sr_d) : firHalfLength(kFirMonoDesignHz, sr_d);
+        const std::vector<float> h = highPass ? subsonicKernel(fc, sr_d, D) : linearPhaseKernel(fc, sr_d, D);
         auto* u = new FirUnit();
         if (!u->build(h, D, fc, sr, highPass ? 2u : 1u, highPass ? subHelperCpu_ : mixHelperCpu_)) {
             delete u;
@@ -787,8 +894,8 @@ private:
     int32_t subHz_ = 0;
     int32_t subMode_ = kModeIir, mixMode_ = kModeIir;
     bool mixOn_ = false;
-    LinkwitzRiley4 subL_, subR_;
-    Biquad apM_, apS_;          // LR4 felül- + aluláteresztő összege = másodrendű mindenáteresztő (M és S azonosan)
+    Butterworth4Hp subL_, subR_;    // a mélyvágás (S2 óta Butterworth-4; a keverés LR4 marad)
+    Biquad apM_, apS_;         // LR4 felül- + aluláteresztő összege = másodrendű mindenáteresztő (M és S azonosan)
     LinkwitzRiley4 lpS_;        // az oldalsó jel mély része, ezt vesszük el a keveréssel
     double aTarget_ = 0.0, aCur_ = 0.0, aStep_ = 0.0;
     double gCur_ = 0.0;
@@ -797,7 +904,6 @@ private:
     // FIR (valós idejű szál)
     uint32_t block_ = 64;
     size_t mixD_ = 0;
-    size_t subD_[6] = {};
     FirUnit* subActive_ = nullptr;
     FirUnit* mixActive_ = nullptr;
     FirUnit* mixWarm_ = nullptr;    // a határfrekvencia változásakor bemelegedő új példány

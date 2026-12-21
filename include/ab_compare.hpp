@@ -24,7 +24,8 @@ class AbCompare {
 public:
     /**
      * @param ring a késleltető vonal hossza (2 hatványa): legalább a modul legnagyobb késleltetése + a legnagyobb blokk.
-     *             A mélyvágás FIR-jéhez 2^18 (384 kHz-en 10 Hz: kb. 118 000 minta), a mono FIR-hez 2^16 kell. Az EQ
+     *             A mélyvágás FIR-jéhez 2^18 (Butterworth-4, 384 kHz-en 10 Hz: 202 112 minta;
+     *             az AetherChain static_assert-tel őrzi), a mono FIR-hez 2^16 kell. Az EQ
      *             FIR/FFT-késleltetése a lejátszó 16-os rangján 98 304 minta: a 8192-es blokkal együtt ehhez 2^17 kell.
      *             A Loudness FFT-je legfeljebb 65 536 minta: ehhez 2^18.
      */

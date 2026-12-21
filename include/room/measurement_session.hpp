@@ -1802,6 +1802,14 @@ private:
         // Egy csatorna mérésének késleltetése / polaritása nem korrekció (a rendszer késése és a mikrofon polaritása
         // ismeretlen): a felület 0-t kap. A bal–jobb különbség ("both") külön mezőben, tájékoztatásul.
         o << ",\"delay_ms\":0,\"inverted\":false";
+        // S2b: javasolt védő mélyvágás (Hz, 0 = nincs javaslat) a hangfal alsó pontjából; kétcsatornás mérésnél a
+        // kisebbik alsó pont számít, hogy a tűrés mindkét hangfalra teljesüljön
+        {
+            double f6 = r.speakerLowCutoffHz;
+            if (rl && rr) f6 = std::min({ f6, static_cast<double>(rl->speakerLowCutoffHz), static_cast<double>(rr->speakerLowCutoffHz) });
+            const double gridLo = r.smoothedResponse.empty() ? 0.0 : static_cast<double>(r.smoothedResponse.front().freq);
+            o << ",\"recommended_subsonic_hz\":" << recommendSubsonicHz(f6, r.snrDb, gridLo);
+        }
         if (vb) appendVerify(o, *vb);   // U1: csak ha van ellenőrző pont; nélküle az eredmény bitre a régi
         // K2: a kalibrációtárból alkalmazott kalibráció (a cal_points útján nincs; nélküle az eredmény bitre a régi)
         if (!cfg.calId.empty()) {
