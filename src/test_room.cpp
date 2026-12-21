@@ -1936,32 +1936,37 @@ static bool sameCurve(const std::vector<FreqPoint>& a, const std::vector<FreqPoi
 }
 
 static void testR0Parity() {
-    std::printf("[12] R0 paritás: a görbék az 1d68577-es kódéval, a sávok az M1 aranyértékével azonosak; a keepIr nem változtat\n");
+    std::printf("[12] R0 paritás: a görbék és a sávok az aranyértékkel (2026-12-21, elő-rész) azonosak; a keepIr nem változtat\n");
     const uint32_t sr = 48000;
     // A görbéknél a módosítás előtti (1d68577) kód kimenete (WSL, g++ 15.2, -O2): minden 10. görbepont. Tűrés 1e-3 dB,
     // mert a libm az utolsó jegyekben platformonként eltérhet.
+    // 2026-12-21 (elő-rész, deconvPreMs): a csúcs előtti rész 5 ms helyett 100 ms, ezért a basszus (az első 8 pont,
+    // 20–~200 Hz) szándékosan kb. +0,36…+0,4 dB-lel feljebb került: a régi érték a levágás okozta hiba volt (a sík
+    // hurok ezt méri, [13a]). A 200 Hz feletti pontok 0,007 dB-en belül a régiek. A sávok és az előerősítés emiatt
+    // változtak (a 0/0 eset első sávja 44,9 Hz −5,45 dB Q 5,31 helyett −5,67 dB Q 5,01).
     static const float goldCurve[2][24] = {
-        {0.0974012613f,-0.101592302f,0.703848958f,4.11255598f,-0.18439281f,-1.08105326f,-4.63525248f,-1.7588048f,-0.410224557f,
-         -0.132783294f,-0.0530651808f,-0.0118904114f,0.00661110878f,0.0174803734f,0.0204724073f,0.0186954737f,0.0133277178f,
-         0.00412225723f,-0.0656341314f,-0.257845402f,-0.78846395f,-1.75513589f,-2.59473491f,-2.92510486f},
-        {0.0974857807f,-0.101507783f,0.703933477f,4.11264038f,-0.18430829f,-1.08096874f,-4.63516808f,-1.75872028f,-0.410140038f,
-         -0.132698774f,-0.0529806614f,-0.0117777586f,0.00674033165f,0.0169619322f,0.0196931362f,0.0208182335f,0.0167869329f,
-         -9.44137573e-05f,-0.064765811f,-0.26065731f,-0.792627573f,-1.75354493f,-2.5904038f,-2.92054319f},
+        {0.45977366f,0.180684209f,0.935110688f,4.42614412f,0.207064271f,-0.769833207f,-4.36149597f,-1.65327668f,-0.406160355f,
+         -0.139489174f,-0.0495772362f,-0.0131826401f,0.00632512569f,0.0167651176f,0.0206532478f,0.0189409256f,0.0139795542f,
+         0.0040166378f,-0.0673947334f,-0.258136749f,-0.787605762f,-1.75538063f,-2.59438801f,-2.91884398f},
+        {0.459852934f,0.180763483f,0.935189962f,4.42622328f,0.207143545f,-0.769753933f,-4.36141682f,-1.65319741f,-0.40608108f,
+         -0.1394099f,-0.049497962f,-0.0129648447f,0.00611329079f,0.0165630579f,0.0195994377f,0.0204926729f,0.0167571306f,
+         0.000184893608f,-0.065128684f,-0.2600317f,-0.793186903f,-1.75358117f,-2.58955479f,-2.91792846f},
     };
     static const std::vector<AutoEqBand> goldBands[2] = {
-        {{1,44.9256554f,-5.45329285f,5.30653238f},{1,103.875031f,3.0f,1.79830742f},{1,20000.0f,2.5f,1.0f},
-         {1,10900.1299f,1.24381018f,1.0f},{1,89.8979263f,-0.853480101f,3.49420404f},{1,116.605858f,0.476195931f,1.900648f},
-         {1,46.2430763f,-0.52480334f,3.91388702f}},
-        {{1,44.9256554f,-3.01009703f,8.30448723f},{1,30.8542156f,3.0f,1.47694981f},{1,138.686493f,1.34848583f,0.977790654f},
-         {1,43.6457672f,-1.8286221f,4.80531883f},{1,4714.27539f,-1.32401991f,0.635237932f},{1,54.9997292f,0.301486999f,0.841865659f},
-         {1,47.5991325f,-0.703565836f,10.0f},{1,11887.4463f,0.636568964f,1.0f},{1,201.936157f,-0.503316641f,1.57290041f}},
+        {{1,44.9256554f,-5.6710515f,5.01035976f},{1,106.921112f,3.0f,1.90064788f},{1,20000.0f,2.5f,1.0f},
+         {1,10900.1299f,1.24383485f,1.0f},{1,92.5341339f,-0.865065575f,2.67130423f},{1,116.605858f,0.58399421f,1.900648f},
+         {1,46.2430763f,-0.484959632f,1.09816957f},{1,155.683792f,0.327625453f,2.45456243f}},
+        {{1,44.9256554f,-3.22784996f,7.83079052f},{1,28.2916069f,3.0f,1.47694981f},{1,138.686493f,1.88151228f,1.20258451f},
+         {1,46.2430763f,-1.41354442f,5.0168395f},{1,4714.27539f,-1.32443929f,0.635237932f},{1,179.889114f,-0.691832066f,1.84722245f},
+         {1,11887.4463f,0.635593832f,1.0f},{1,42.4023399f,-0.534461498f,10.0f},{1,151.248505f,0.41215238f,0.775293529f},
+         {1,226.685272f,-0.394865483f,1.09432411f}},
     };
     // A sávok aranyértéke 2026-12-18 (M1) óta az M1-es kód kimenete: a vágás Q-ja a rácspontok közt interpolált
     // félérték-szélességből jön, és a vágás legfeljebb a simított többlet (300 Hz fölött legfeljebb 4 dB). Ezért a sávok
     // a régi (1d68577) kódéhoz képest szándékosan változtak; pl. a 0/0 eset első sávja 44,9 Hz -5,67 dB Q 4,32 helyett
-    // -5,45 dB Q 5,31, és az 1/1 esetben az előerősítés -3,00 helyett -2,99 dB. A görbék aranyértéke változatlan. Az R0
+    // -5,45 dB Q 5,31, és az 1/1 esetben az előerősítés -3,00 helyett -2,99 dB. A görbék aranyértéke 2026-12-21-ig változatlan volt (lásd fent: elő-rész). Az R0
     // célja (a keepIr semmit nem változtat) a keep=0 és a keep=1 eredmény bitre azonos voltának ellenőrzésével is megmarad.
-    static const float goldPreamp[2] = { -2.9999783f, -2.98637033f };
+    static const float goldPreamp[2] = { -2.99999523f, -2.95410728f };
     std::vector<AutoEqBand> gotBands[2][2];
     float gotPreamp[2][2] = {};
     for (int sc = 0; sc < 2; ++sc) {
@@ -2056,6 +2061,76 @@ static void testR0Parity() {
                 goldBands[0].size(), goldBands[1].size());
 }
 
+/**
+ * Elő-rész (L0b, 2026-12-21): sík hurokban a mért basszus 25–250 Hz-en ±0,1 dB-en belül van (a régi 5 / 10 ms-os
+ * elő-résszel 3 s-os sweepnél 20–260 Hz-en −0,49 dB-ig ment). A módusos szobán az analitikus menethez mért hibát
+ * csak kiírja. Rövid sweepnél (1 s) az elő-rész a 2. harmonikus miatt rövidebb (deconvPreMs).
+ */
+static void testPreRollFlatLoop() {
+    std::printf("[13a] Elő-rész: sík hurokban a basszus ±0,1 dB-en belül (25–250 Hz), az elő-rész a sweephez igazodik\n");
+    const uint32_t sr = 48000;
+    // A csúcs előtti rész: 3 s-os sweepnél 100 ms, 1 s-osnál 45,6 ms, 0,5 s-osnál 22,8 ms; legalább a régi érték
+    CHECK(std::fabs(deconvPreMs(3.0, 10.0, 20000.0, 5.0) - 100.0) < 1e-9, "3 s: 100 ms");
+    CHECK(std::fabs(deconvPreMs(1.0, 10.0, 20000.0, 5.0) - 500.0 * std::log(2.0) / std::log(2000.0)) < 1e-9, "1 s: 45,6 ms");
+    CHECK(std::fabs(deconvPreMs(0.1, 10.0, 20000.0, kLongIrPreMs) - kLongIrPreMs) < 1e-12, "rövid sweep: legalább a régi");
+    CHECK(deconvPreMs(0.0, 10.0, 20000.0, 5.0) == 5.0 && deconvPreMs(3.0, 0.0, 20000.0, 5.0) == 5.0 &&
+              deconvPreMs(3.0, 100.0, 50.0, 5.0) == 5.0,
+          "rossz bemenetnél a legkisebb érték");
+
+    auto flatRun = [&](float sec, double& maxDev, double& at) {
+        MeasureConfig cfg;
+        cfg.levelDb = -20.0f;
+        cfg.durationSec = sec;
+        cfg.keepIr = true;
+        cfg.noiseRms = 0.0001f / std::sqrt(3.0f);
+        SyntheticRoom room;
+        room.acousticFilters.clear();
+        room.noiseLevel = 0.0001f;
+        MeasurementManager mgr;
+        const MeasureResult r = mgr.analyzeRecording(cfg, sr, r0Recording(cfg, sr, room));
+        CHECK(r.success && !r.rawResponse.empty(), "sík hurok %.1f s: sikeres", sec);
+        maxDev = 0.0;
+        at = 0.0;
+        for (const auto& p : r.rawResponse) {
+            if (p.freq < 25.0f || p.freq > 250.0f) continue;
+            if (std::fabs(p.magDb) > maxDev) { maxDev = std::fabs(p.magDb); at = p.freq; }
+        }
+        const double preMs = deconvPreMs(sec, cfg.startFreq, cfg.endFreq, kLongIrPreMs);
+        CHECK(std::fabs(r.longIrPeak - preMs * 0.001 * sr) <= 1.0, "%.1f s: a csúcs a hosszú IR-ben %.1f ms-nál (%.2f)",
+              sec, preMs, r.longIrPeak);
+        CHECK(r.longIrPre == static_cast<size_t>(std::lround(preMs * 0.001 * sr)), "%.1f s: a tárolt elő-rész %zu minta",
+              sec, r.longIrPre);
+    };
+    double d3 = 0.0, f3 = 0.0, d1 = 0.0, f1 = 0.0;
+    flatRun(3.0f, d3, f3);
+    flatRun(1.0f, d1, f1);
+    std::printf("   -> sík hurok, 25–250 Hz legnagyobb eltérés: 3 s: %.3f dB (%.1f Hz), 1 s: %.3f dB (%.1f Hz)\n", d3, f3, d1, f1);
+    CHECK(d3 <= 0.1, "3 s-os sweep: a basszus ±0,1 dB-en belül (%.3f dB, %.1f Hz)", d3, f3);
+    // 1 s-nál a maradék (kb. 0,5 dB 25 Hz-en) a rövid sweep sávszél-hullámzása és a rövidebb elő-rész; a régi kód
+    // ugyanitt 20–40 Hz-en −0,92 dB-ig ment (L0b mérés)
+    CHECK(d1 <= 0.6, "1 s-os sweep: a basszus ±0,6 dB-en belül (%.3f dB, %.1f Hz)", d1, f1);
+
+    // Módusos szoba (45 Hz +6 dB Q5, 120 Hz −5 dB Q3): eltérés az analitikus menettől (csak kiírás; a rács a
+    // calculateFrequencyResponse sávátlaga, ezért a keskeny módusnál a pontos érték nem összevethető)
+    MeasureConfig cfg;
+    cfg.levelDb = -20.0f;
+    cfg.durationSec = 3.0f;
+    cfg.noiseRms = 0.0001f / std::sqrt(3.0f);
+    SyntheticRoom room;
+    room.noiseLevel = 0.0001f;
+    MeasurementManager mgr;
+    const MeasureResult r = mgr.analyzeRecording(cfg, sr, r0Recording(cfg, sr, room));
+    CHECK(r.success, "módusos szoba: sikeres");
+    double worst = 0.0, worstF = 0.0;
+    for (const auto& p : r.rawResponse) {
+        if (p.freq < 25.0f || p.freq > 250.0f) continue;
+        float ref = 0.0f;
+        for (const auto& b : room.acousticFilters) ref += evalFilterDb(b, p.freq);
+        if (std::fabs(p.magDb - ref) > worst) { worst = std::fabs(p.magDb - ref); worstF = p.freq; }
+    }
+    std::printf("   -> módusos szoba, 25–250 Hz: legnagyobb eltérés az analitikus menettől %.3f dB (%.1f Hz)\n", worst, worstF);
+}
+
 static double energyBetween(const std::vector<float>& ir, size_t a, size_t b) {
     double e = 0.0;
     for (size_t i = a; i < b && i < ir.size(); ++i) e += static_cast<double>(ir[i]) * ir[i];
@@ -2084,7 +2159,8 @@ static void testR0LongIrAndReverbRoom() {
     const double arrival = r.measuredDelayMs * sr / 1000.0;
     CHECK(std::fabs(arrival - 29520.0) <= 1.0, "az érkezés ±1 mintán belül: %.3f (várt: 29520)", arrival);
     const size_t pk = static_cast<size_t>(std::lround(r.longIrPeak));
-    CHECK(std::fabs(r.longIrPeak - 480.0) <= 1.0, "a csúcs a hosszú IR-ben 10 ms-nál (±1 minta): %.3f", r.longIrPeak);
+    // 3 s-os sweepnél az elő-rész 100 ms (deconvPreMs; 2026-12-21 előtt 10 ms)
+    CHECK(std::fabs(r.longIrPeak - 4800.0) <= 1.0, "a csúcs a hosszú IR-ben 100 ms-nál (±1 minta): %.3f", r.longIrPeak);
     float mx = 0.0f;
     size_t mi = 0;
     for (size_t i = 0; i < r.longIr.size(); ++i) if (std::fabs(r.longIr[i]) > mx) { mx = std::fabs(r.longIr[i]); mi = i; }
@@ -4412,8 +4488,13 @@ static void testF0VerifyIrAndLeftLength() {
               lastPost(w).c_str());
         CHECK(s.getIr(v1, "left", irV) && !irV.ir.empty() && !s.getIr(v1, "right", none),
               "F0a.3 az ellenőrző pont bal IR-je lekérhető (%.2f s), más csatornáé nem", irV.ir.size() / 48000.0);
-        CHECK(std::fabs(irV.sweepSec - 0.5) < 1e-6 && std::fabs(irV.peak - 480.0) < 2.0,
-              "F0a.3 az IR adatai: mérőjel %.2f s, csúcs %.1f minta (10 ms)", irV.sweepSec, irV.peak);
+        // A csúcs előtti rész 0,5 s-os sweepnél 22,8 ms (deconvPreMs; 2026-12-21 előtt 10 ms); az export a régi 10 ms-tól
+        const double preV = deconvPreMs(0.5, cfg.startFreq, cfg.endFreq, kLongIrPreMs) * 48.0;
+        CHECK(std::fabs(irV.sweepSec - 0.5) < 1e-6 && std::fabs(irV.peak - preV) < 2.0 &&
+                  irV.pre == static_cast<size_t>(std::lround(preV)) &&
+                  MeasurementSession::irExportStart(irV) == irV.pre - 480,
+              "F0a.3 az IR adatai: mérőjel %.2f s, csúcs %.1f minta (%.1f ms), export %zu mintától", irV.sweepSec, irV.peak,
+              preV / 48.0, MeasurementSession::irExportStart(irV));
         CHECK(s.getIr(p1, "left", none) && ver.find("ir_dropped_point_id") == std::string::npos,
               "F0a.3 a korrekció nélküli pont IR-je megmaradt, nincs ir_dropped_point_id");
         const std::string cr1 = s.responseJson(p1, "left", {}), crV = s.responseJson(v1, "left", {});
@@ -5504,6 +5585,12 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: a K2/1 kalibrációolvasó és -tár sikeres\n");
         return 0;
     }
+    // "test_room elo": csak az elő-rész szakasza (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "elo") {
+        testPreRollFlatLoop();
+        std::printf("\nSIKER: az elő-rész szakasza sikeres\n");
+        return 0;
+    }
     // "test_room u1": csak az U1 szakasz (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "u1") {
         testU1VerifyMeasurement();
@@ -5553,6 +5640,7 @@ int main(int argc, char** argv) {
     testLevelCheckAgcDetection();
     testPerChannelAutoEq();
     testR0Parity();
+    testPreRollFlatLoop();
     testR0LongIrAndReverbRoom();
     testR0ComplexResponse();
     testR0IrStoreAndFrames();
