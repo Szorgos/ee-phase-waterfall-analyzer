@@ -324,7 +324,7 @@ export function GlobalBanners() {
       {/* Egyszeri tájékoztató: a régi (4.x) felület megszűnt (2026-12-21) */}
       {showClassicRetired && (
         <div
-          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-accent/15 border-b border-border text-[12px]"
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 text-[12px]"
           data-tone="accent"
           role="status"
           data-testid="banner-classic-retired"
@@ -335,7 +335,7 @@ export function GlobalBanners() {
           </div>
           <button
             type="button"
-            className="aq-btn aq-btn-ghost h-[26px] px-1.5 shrink-0"
+            className="aq-btn aq-btn-ghost shrink-0"
             onClick={() => setShowClassicRetired(false)}
             aria-label={t("common.close")}
             data-testid="btn-classic-retired-dismiss"

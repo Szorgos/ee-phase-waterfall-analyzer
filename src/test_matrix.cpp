@@ -8,7 +8,7 @@
  *   2. Blokkméret-függetlenség: a bekapcsolt modulok (EQ, Bass, Crossfeed, Limiter, Mono) kimenete bit-azonos,
  *      függetlenül attól, hány mintás blokkokban kapja a bemenetet (kettőhatvány blokkok; a konvolver külön tesztelt).
  *   3. Harang-erősítés: +6 dB 1 kHz-en (±0,3 dB).
- *   4. Mélyvágás: 20 Hz-en −6 dB (LR4, ±0,3 dB).
+ *   4. Mélyvágás: 20 Hz-en −3,01 dB (Butterworth-4, ±0,3 dB; S2, 2026-12-21: előtte LR4, −6 dB).
  *   5. Mono-keverés 100 %: az oldalsó 50 Hz-es szint −24,6 dB (±0,5 dB), a középső érintetlen.
  */
 #include <algorithm>
@@ -164,7 +164,7 @@ int main() {
             CHECK(std::fabs(g6 - 6.0) < 0.3, "%5.0f Hz, blokk %4zu: +6 dB harang 1 kHz-en %.2f dB", sr, b, g6);
 
             const double s20 = gainDb(subsonic(20), 20.0, sr, b);
-            CHECK(std::fabs(s20 + 6.0) < 0.3, "%5.0f Hz, blokk %4zu: 20 Hz-es vágás 20 Hz-en %.2f dB (LR4: −6 dB)", sr, b, s20);
+            CHECK(std::fabs(s20 + 3.01) < 0.3, "%5.0f Hz, blokk %4zu: 20 Hz-es vágás 20 Hz-en %.2f dB (Butterworth-4: −3,01 dB)", sr, b, s20);
 
             double mDb = 0, sDb = 0;
             monoLevels(mono100(), 50.0, sr, b, mDb, sDb);

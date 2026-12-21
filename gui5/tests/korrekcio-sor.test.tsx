@@ -96,7 +96,7 @@ describe("Korrekció módja sor (inspektor)", () => {
     // az alap szabály nem változott
     expect(css).toMatch(/\.aq-seg > button\s*\{[^}]*white-space:\s*nowrap/);
     expect(css).not.toMatch(/(^|\n)\.aq-seg > button\s*\{[^}]*white-space:\s*normal/);
-    // a közös váltók közül más nem kapta meg az osztályt
+    // a közös váltók közül más nem kapta meg az osztályt (a kis kijelzős elrendezésválasztó szándékosan törhet)
     const used: string[] = [];
     const walk = (d: string) => {
       for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -106,6 +106,6 @@ describe("Korrekció módja sor (inspektor)", () => {
       }
     };
     walk(path.resolve(process.cwd(), "src"));
-    expect(used).toEqual(["CorrectionPanel.tsx"]);
+    expect(used.sort()).toEqual(["CorrectionPanel.tsx", "PiLayoutSettings.tsx"]);
   });
 });
