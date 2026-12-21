@@ -440,6 +440,18 @@
     inset 0 0 36px var(--an-photo-pack-inner);
 }
 
+/* „Fotó – élő” lemezjátszó (F5): a címke festéke a fotó szürke címkéjén, a fejkagyló árnyéka és a
+ * stroboszkóp-lámpa fénye. A fotó minden témán ugyanaz, ezért a színek itt fixek. */
+.aq-analog {
+  --an-photo-tt-ink: rgba(236, 229, 214, 0.9);
+  --an-photo-tt-ring: rgba(200, 157, 78, 0.78);
+  --an-photo-tt-shadow: rgba(0, 0, 0, 0.6);
+  --an-photo-tt-shadow-mid: rgba(0, 0, 0, 0.3);
+  --an-photo-tt-shadow-end: rgba(0, 0, 0, 0);
+  --an-photo-tt-glow: rgba(255, 154, 60, 0.42);
+  --an-photo-tt-glow-end: rgba(255, 90, 28, 0);
+}
+
 /* „Fotó – élő” VU-mérőpár (F6): a skála és a tű a fotó borostyán ablakán (nyomtatott festék), a csúcslámpa a fotó
  * rubin lámpáján. A fotó minden témán ugyanaz, ezért a színek itt fixek. Keskeny helyen két kivágás egymás alatt. */
 .aq-analog {

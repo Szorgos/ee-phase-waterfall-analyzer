@@ -33,6 +33,7 @@ import type { PartEl, PartMap } from "./analog/common";
 import { f1, pinchCenter, REEL_LAYOUT, reelTapePath, vuPivot } from "./analog/geometry";
 import { LedBarDrawing, ledSegX } from "./analog/LedBarDrawing";
 import { applyPhotoReelFrame, PhotoReelDrawing } from "./analog/PhotoReelDrawing";
+import { applyPhotoTtFrame, PhotoTurntableDrawing } from "./analog/PhotoTurntableDrawing";
 import { applyPhotoVuFrame, PhotoVuDrawing } from "./analog/PhotoVuDrawing";
 import { ReelDrawing } from "./analog/ReelDrawing";
 import { TurntableDrawing, type TurntableLabel } from "./analog/TurntableDrawing";
@@ -317,6 +318,11 @@ function applyFrame(
     setAttr(parts.pinch, "transform", `translate(${pcx} ${pcy})`);
     setAttr(parts.pinchrot, "transform", `rotate(${r1(m.pinchDeg)})`);
     setFill(parts.speedlamp, running ? LAMP_ON : LAMP_OFF);
+    return;
+  }
+  if (look === "photo") {
+    // F5: „Fotó – élő” lemezjátszó: ugyanaz a tányérszög és karállás, a fotó címkéjén és a kar képkockáin
+    applyPhotoTtFrame(parts, m, running);
     return;
   }
   const [cx, cy] = TT.C;
@@ -612,6 +618,8 @@ export function AnalogStage() {
             <PhotoReelDrawing key="reel-photo" {...drawingProps} />
           ) : machine === "reel" ? (
             <ReelDrawing key={`reel-${look}`} {...drawingProps} speedLabels={speedLabels} />
+          ) : look === "photo" ? (
+            <PhotoTurntableDrawing key="tt-photo" {...drawingProps} label={label} />
           ) : (
             <TurntableDrawing key={`tt-${look}`} {...drawingProps} label={label} rpmLabel={t("analog.rpm")} />
           )}

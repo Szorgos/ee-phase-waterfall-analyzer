@@ -8,8 +8,8 @@
  * - VU-mérő: mindkét ablak a saját kanonikus téglalapjából `matrix3d` homográfiával vetítődik a 4
  *   `windowQuad` sarokra, így a skála alja és a tű forgáspontja követi a 0°-os alsó peremet (a 12-16-i
  *   jobb oldali szöghiba javítása).
- * - Lemezjátszó: itt csak az alaplapra mért ellipszisek és az orsócsap szerepelnek; a hangkar
- *   kalibrációja az új 3D-s render-körrel együtt az F5-ben kerül be.
+ * - Lemezjátszó: az alaplapra mért ellipszisek és az orsócsap (F2), valamint a hangkar 8 képkockájának közös
+ *   forgáspontja, helye és tűhegyei (F1b/F5, `PHOTO_TURNTABLE_ARM_CALIBRATION`).
  */
 import { needleAngleDeg, vuToFraction } from "./analogMath";
 
@@ -392,12 +392,9 @@ export function isPointInVuWindow(side: "left" | "right", p: Point2D, marginPx =
   return p.y >= yTop && p.y <= yBot;
 }
 
-/* ---------- Lemezjátszó alaplap kalibráció (hangkar nélkül: F5) ---------- */
+/* ---------- Lemezjátszó kalibráció ---------- */
 
-/**
- * A `turntable_plate.webp` (`1600×900`) képen közvetlenül mért ellipszisek és orsócsap.
- * A hangkar kalibrációja az új 3D-s render-körrel együtt az F5 lépésben kerül be.
- */
+/** A `turntable_plate.webp` (`1600×900`) képen közvetlenül mért ellipszisek és orsócsap. */
 export const PHOTO_TURNTABLE_PLATE_CALIBRATION = {
   platterVinylEllipse: { cx: 711, cy: 338, rx: 400, ry: 111 } satisfies PlateEllipse,
   centerLabelEllipse: { cx: 711, cy: 328, rx: 132, ry: 38 } satisfies PlateEllipse,
@@ -410,4 +407,30 @@ export const PHOTO_TURNTABLE_PLATE_CALIBRATION = {
     dotCount: 48,
     rowOffsetY: 8,
   },
+} as const;
+
+/**
+ * Lemezjátszó hangkar (F1b/F5): az új 3D-s render-kör 8 képkockája (0 = parkoló, 1 = külső barázda … 7 = belső
+ * kifutás) közös forgásponttal. Az F1b a képkockákat az alfa-befoglalóik uniójára vágta (+2 px); a téglalapok és a
+ * tűhegyek a `1600×900`-as képtérben vannak (a forráskalibráció `stylusTip` értékei, ellenőrizve: a fejkagyló alsó
+ * elülső sarka).
+ */
+export const PHOTO_TURNTABLE_ARM_CALIBRATION = {
+  pivot: { x: 1292.6, y: 287.5 } satisfies Point2D,
+  /** a 8 képkocka közös helye (a forrás `frameCanvasRect` = 760, 184, 720×328 kivágva) */
+  frameRect: { x: 822, y: 225, width: 604, height: 230 } satisfies PlateRect,
+  /** az álló kardántalp a kartámasszal (a forrás `gimbalBaseRect` = 1120, 286, 300×158 kivágva) */
+  baseRect: { x: 1212, y: 296, width: 190, height: 102 } satisfies PlateRect,
+  stylusTips: [
+    { x: 1131.1, y: 451.8 },
+    { x: 947.1, y: 435.4 },
+    { x: 920.8, y: 425.5 },
+    { x: 897.4, y: 415.4 },
+    { x: 876.7, y: 405.1 },
+    { x: 858.8, y: 394.6 },
+    { x: 843.9, y: 384.1 },
+    { x: 831.8, y: 373.5 },
+  ] satisfies readonly Point2D[],
+  /** az orsócsap körvonala a fotón: a forgó címke fölé ugyanebből a fotóból újra kirajzolódik */
+  spindlePin: { x: 703.5, y: 296, width: 18, height: 35, capRadius: 7 },
 } as const;
