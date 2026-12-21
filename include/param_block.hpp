@@ -15,6 +15,7 @@
  */
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -24,7 +25,16 @@ namespace ee_analyzer {
 constexpr uint32_t kMaxEqBands = 32;
 
 /** A params.bin fájl és a közös memória paraméter-formátumának verziója. */
-constexpr uint32_t kParamLayoutVersion = 17;
+constexpr uint32_t kParamLayoutVersion = 18;
+
+/** Közös fázissimítás (phase_smooth.hpp): a szakaszok száma és a beállítási tartomány (terv S10, 6.1: 30–300 Hz). */
+constexpr int32_t kPhaseSmoothMaxSections = 4;
+constexpr float kPhaseSmoothMinHz = 30.0f;
+constexpr float kPhaseSmoothMaxHz = 300.0f;
+constexpr float kPhaseSmoothMinQ = 0.3f;
+constexpr float kPhaseSmoothMaxQ = 3.0f;
+constexpr float kPhaseSmoothDefaultHz = 80.0f;
+constexpr float kPhaseSmoothDefaultQ = 0.7f;
 
 /** Az élő út alapértelmezett késési korlátja (ms): ITU-R BT.1359-1, a hang megengedett késése a képhez képest. */
 constexpr int32_t kLiveCapDefaultMs = 30;
@@ -43,6 +53,7 @@ enum ParamFlags : uint32_t {
     kFlagOutStage  = 1u << 8,   // Kimeneti fokozat: csatornánkénti késleltetés / szint / polaritás és dither (out_stage.hpp)
     kFlagLoudness  = 1u << 9,   // Loudness (ISO 226, LSP loud_comp)
     kFlagStereoTools = 1u << 10, // Stereo Tools (Calf Stereo Tools)
+    kFlagPhaseSmooth = 1u << 11, // Közös fázissimítás (phase_smooth.hpp, params v18): csak psCount > 0 mellett hat
     kFlagInitialized = 1u << 31, // a GUI legalább egyszer beállította
 };
 
@@ -208,6 +219,16 @@ struct ParamData {
                                            // NINCS MEGVALÓSÍTVA a láncban: az M2 lépés használja.
     int32_t qualityTier = 0;               // a legutóbb alkalmazott fokozat (0 nincs, 1 Kis gépigény, 2 Kiegyensúlyozott,
                                            // 3 Legjobb minőség); csak tájékoztató, a lánc nem olvassa
+
+    // --- Közös fázissimítás (a v18-ban kerültek a végére; phase_smooth.hpp) ---
+    // Legfeljebb 4 másodrendű mindentáteresztő (all-pass) szakasz, a bal és a jobb csatornán azonos értékkel. A
+    // felhasználó állítja be kézzel; a program értéket nem számol és nem javasol (terv S10, 6.1). Bekapcsolva is csak
+    // psCount > 0 mellett hat (kFlagPhaseSmooth).
+    int32_t psCount = 0;                                        // 0 .. kPhaseSmoothMaxSections
+    float psF0Hz[kPhaseSmoothMaxSections] = { kPhaseSmoothDefaultHz, kPhaseSmoothDefaultHz, kPhaseSmoothDefaultHz,
+                                              kPhaseSmoothDefaultHz };   // 30 .. 300 Hz
+    float psQ[kPhaseSmoothMaxSections] = { kPhaseSmoothDefaultQ, kPhaseSmoothDefaultQ, kPhaseSmoothDefaultQ,
+                                           kPhaseSmoothDefaultQ };       // 0,3 .. 3
 
     bool has(uint32_t f) const { return (flags & f) != 0; }
     void set(uint32_t f, bool on) { flags = on ? (flags | f) : (flags & ~f); }
@@ -380,6 +401,13 @@ inline void sanitizeParams(ParamData& d) {
     if (d.playerEqRank <= 0) d.playerEqRank = 0;
     else ci(d.playerEqRank, 12, 16);
     ci(d.qualityTier, 0, 3);
+    // Közös fázissimítás: 30–300 Hz, Q 0,3–3; nem véges értéknél az alapérték
+    ci(d.psCount, 0, kPhaseSmoothMaxSections);
+    for (int32_t k = 0; k < kPhaseSmoothMaxSections; ++k) {
+        d.psF0Hz[k] = std::isfinite(d.psF0Hz[k]) ? std::clamp(d.psF0Hz[k], kPhaseSmoothMinHz, kPhaseSmoothMaxHz)
+                                                 : kPhaseSmoothDefaultHz;
+        d.psQ[k] = std::isfinite(d.psQ[k]) ? std::clamp(d.psQ[k], kPhaseSmoothMinQ, kPhaseSmoothMaxQ) : kPhaseSmoothDefaultQ;
+    }
 }
 
 /** A params.bin v4 mérete: a Magic Touch mezői előtti rész (v5-ben ezek a végére kerültek). */
@@ -412,7 +440,11 @@ constexpr size_t kParamSizeV16 = offsetof(ParamData, liveCapMs);
  * helyben átdolgozta (terv-hangminoseg-ablak 4.3, K1-A); az ilyen fejlesztői fájl v16-ként töltődik be.
  */
 constexpr size_t kParamSizeV17Pre = kParamSizeV16 + sizeof(int32_t);
-static_assert(sizeof(ParamData) == kParamSizeV16 + 3 * sizeof(int32_t), "a v17 a három hangminőség-mezővel bővült");
+/** A params.bin v17 mérete: a közös fázissimítás mezői (v18-ban) előtti rész. */
+constexpr size_t kParamSizeV17 = offsetof(ParamData, psCount);
+static_assert(kParamSizeV17 == kParamSizeV16 + 3 * sizeof(int32_t), "a v17 a három hangminőség-mezővel bővült");
+static_assert(sizeof(ParamData) == kParamSizeV17 + sizeof(int32_t) + 2 * kPhaseSmoothMaxSections * sizeof(float),
+              "a v18 a közös fázissimítás mezőivel bővült");
 
 /** A mono-keverés és a mélyvágás futásidejű állapota a futó láncból (state.monoBass). known = false: nem olvasható ki. */
 struct MonoRuntime {
@@ -436,7 +468,8 @@ struct ParamDataV3 {
 
 /**
  * Paraméterfájl tartalmának betöltése (a 12 bájtos fejléc után).
- * v17: közvetlen másolat; a kiadatlan, rövidebb v17 (kParamSizeV17Pre, „Legjobb minőség” jelzővel) v16-ként. v16: a
+ * v18: közvetlen másolat. v17: a közös fázissimítás nélkül (alap: ki, 0 szakasz; a kFlagPhaseSmooth bit a v17-ben
+ * nem volt használva, ezért 0). A kiadatlan, rövidebb v17 (kParamSizeV17Pre, „Legjobb minőség” jelzővel) v16-ként. v16: a
  * hangminőség mezői nélkül (alap: 30 ms-os élő korlát, automatikus EQ-rang, nincs fokozat). v15 és korábbi: a Mono és a Mélyvágás szűrőmódja nélkül (alap: IIR, mint addig); a mélyvágás
  * a v15-ig csak bekapcsolt Mono modullal hatott, ezért kikapcsolt Mono mellett a mentett vágás kikapcsolódik (különben
  * magától bekapcsolna). v11: a kimeneti fokozat nélkül (alap: ki). v10: a mono határfrekvencia (alap: 100 Hz, mint addig) és a Bass / Mono A/B nélkül, v9: az
@@ -448,13 +481,13 @@ struct ParamDataV3 {
 inline bool loadParamBytes(const char* bytes, size_t len, uint32_t version, uint32_t size, ParamData& out) {
     if (size > len) return false;
     // A kiadatlan v17 (v16 + „Legjobb minőség” jelző): a jelző megszűnt, a többi bájt a v16-é
-    if (version == kParamLayoutVersion && size == kParamSizeV17Pre) {
+    if (version == 17 && size == kParamSizeV17Pre) {
         version = 16;
         size = static_cast<uint32_t>(kParamSizeV16);
     }
-    if (version == kParamLayoutVersion || version == 16 || version == 15 || version == 14 || version == 13 || version == 12 || version == 11 || version == 10 || version == 9 || version == 8 || version == 7 || version == 6 ||
+    if (version == kParamLayoutVersion || version == 17 || version == 16 || version == 15 || version == 14 || version == 13 || version == 12 || version == 11 || version == 10 || version == 9 || version == 8 || version == 7 || version == 6 ||
         version == 5 || version == 4) {
-        const size_t want = version == kParamLayoutVersion ? sizeof(ParamData) : version == 16 ? kParamSizeV16 : version == 15 ? kParamSizeV15 : version == 14 ? kParamSizeV14 : version == 13 ? kParamSizeV13 : version == 12 ? kParamSizeV12
+        const size_t want = version == kParamLayoutVersion ? sizeof(ParamData) : version == 17 ? kParamSizeV17 : version == 16 ? kParamSizeV16 : version == 15 ? kParamSizeV15 : version == 14 ? kParamSizeV14 : version == 13 ? kParamSizeV13 : version == 12 ? kParamSizeV12
                           : version == 11 ? kParamSizeV11
                           : version == 10 ? kParamSizeV10
                           : version == 9 ? kParamSizeV9 : version == 8 ? kParamSizeV8
@@ -466,6 +499,7 @@ inline bool loadParamBytes(const char* bytes, size_t len, uint32_t version, uint
         d.loudCompare = 0;
         d.stCompare = 0;
         if (version < 16 && !d.has(kFlagMono)) d.subsonicHz = 0;   // v15-ig a vágás csak bekapcsolt Monóval hatott
+        if (version < 18) d.flags &= ~kFlagPhaseSmooth;             // a 11. bit a v18 előtt nem volt használva
         sanitizeParams(d);
         out = d;
         return true;

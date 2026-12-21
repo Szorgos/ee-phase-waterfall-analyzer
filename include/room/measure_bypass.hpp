@@ -33,11 +33,15 @@ enum class MeasureBypass {
     Verify,  // ellenőrző mérés: mint a Full, de a korrekció (EQ, konvolver, előerősítés, kimeneti fokozat) bent marad
 };
 
-/** A Full módban kikapcsolt modulok (bitre a 2026-12-20 előtti setMeasureBypass(true) maszkja). */
+/**
+ * A Full módban kikapcsolt modulok (a 2026-12-20 előtti setMeasureBypass(true) maszkja, kiegészítve a közös
+ * fázissimítással: az is korrekció, és a nyers mérés a közös fázist méri, amit simítani akarunk). Verify módban a
+ * fázissimítás a korrekció részeként bent marad.
+ */
 constexpr uint32_t kMeasureFullOffFlags =
     ee_analyzer::kFlagEq | ee_analyzer::kFlagCrossfeed | ee_analyzer::kFlagConvolver | ee_analyzer::kFlagBass |
     ee_analyzer::kFlagMagic | ee_analyzer::kFlagMono | ee_analyzer::kFlagAutogain | ee_analyzer::kFlagOutStage |
-    ee_analyzer::kFlagLoudness | ee_analyzer::kFlagStereoTools;
+    ee_analyzer::kFlagLoudness | ee_analyzer::kFlagStereoTools | ee_analyzer::kFlagPhaseSmooth;
 
 /** A Verify módban kikapcsolt modulok: a hangszínezők és a Mono-keverés (a mélyvágást a subsonicHz = 0 veszi ki). */
 constexpr uint32_t kMeasureVerifyOffFlags =

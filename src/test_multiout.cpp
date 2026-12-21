@@ -1136,6 +1136,82 @@ static void testWayEqSeed50Impl() {
     }
 }
 
+// S10 zár (terv 4.3, US11800309 (iii)): kimenetenként eltérő all-pass nem lehet. A zónák saját láncában beállított
+// közös fázissimítás nem hat (a kimenet bitre azonos a nélküle futóval); a fő láncban, a keresztváltó előtt hat.
+static void setPhase(ParamData& d) {
+    d.set(kFlagPhaseSmooth, true);
+    d.psCount = 2;
+    d.psF0Hz[0] = 50.0f; d.psQ[0] = 1.0f;
+    d.psF0Hz[1] = 120.0f; d.psQ[1] = 2.0f;
+}
+
+static void testPhaseSmoothLock() {
+    std::printf("\n-- S10 zár: közös fázissimítás csak a fő láncban --\n");
+    const auto L = noise(48000, 21), R = noise(48000, 22);
+    // (1) Független zónák belső láncokkal: mind a 3 zóna láncában beállítva → egyik kimeneten sem hat
+    {
+        MultiConfig with, without;
+        with.numOutputs = without.numOutputs = 3;
+        for (int k = 0; k < 3; ++k) setPhase(with.outputs[k].chain);
+        MultiOutputEngine a, b;
+        a.applyConfigRT(with);
+        b.applyConfigRT(without);
+        warmup(a, 480);
+        warmup(b, 480);
+        const Outs oa = run(a, L, R, 480), ob = run(b, L, R, 480);
+        bool same = true;
+        for (int k = 0; k < 3; ++k) same = same && oa.L[k] == ob.L[k] && oa.R[k] == ob.R[k] && oa.L[k] == L;
+        bool cleared = true;
+        for (int k = 0; k < kMaxOutputs; ++k) {
+            cleared = cleared && !a.config().outputs[k].chain.has(kFlagPhaseSmooth) && a.config().outputs[k].chain.psCount == 0;
+        }
+        CHECK(same && cleared, "zónák: a zónaláncokban beállított fázissimítás törlődik, és a 3 kimenet bitre azonos a "
+                               "nélküle futóval (és a bemenettel)");
+    }
+    // (2) A sanitize a fájlból / WS-ről érkező beállításon is töröl (zónák és keresztváltó 2–4. kimenete)
+    {
+        MultiConfig z;
+        for (auto& o : z.outputs) setPhase(o.chain);
+        sanitize(z);
+        MultiConfig x = z;
+        for (auto& o : x.outputs) setPhase(o.chain);
+        x.mode = Mode::Crossover;
+        sanitize(x);
+        bool zOff = true, xOff = true;
+        for (int k = 0; k < kMaxOutputs; ++k) zOff = zOff && !z.outputs[k].chain.has(kFlagPhaseSmooth) && z.outputs[k].chain.psCount == 0;
+        for (int k = 1; k < kMaxOutputs; ++k) xOff = xOff && !x.outputs[k].chain.has(kFlagPhaseSmooth) && x.outputs[k].chain.psCount == 0;
+        CHECK(zOff && xOff && x.outputs[0].chain.has(kFlagPhaseSmooth) && x.outputs[0].chain.psCount == 2,
+              "sanitize: zónákban minden kimenet láncából, keresztváltóban a 2–4. kimenetéből törlődik; a keresztváltó "
+              "közös lánca (a vágás előtt) megtartja");
+    }
+    // (3) Keresztváltó külső fő lánccal (ahogy a motorok futnak): a fő láncban hat, és minden utat ér
+    {
+        MultiConfig x;
+        x.mode = Mode::Crossover;
+        x.numOutputs = 2;
+        x.numCrossovers = 1;
+        x.crossoverHz[0] = 80.0f;
+        x.outputs[0].band = 0;
+        x.outputs[1].band = 1;
+        setPhase(x.outputs[1].chain);   // a 2. kimenet láncának beállítása: keresztváltóban sem hathat
+        ParamData mainOn = transparentParams(), mainOff = transparentParams();
+        setPhase(mainOn);
+        AetherChain extOn, extOff;
+        extOn.applyParamsRT(mainOn);
+        extOff.applyParamsRT(mainOff);
+        MultiOutputEngine a, b;
+        a.setExternalMainChain(&extOn);
+        b.setExternalMainChain(&extOff);
+        a.applyConfigRT(x);
+        b.applyConfigRT(x);
+        warmup(a, 480);
+        warmup(b, 480);
+        const Outs oa = run(a, L, R, 480), ob = run(b, L, R, 480);
+        CHECK(oa.L[0] != ob.L[0] && oa.L[1] != ob.L[1] && oa.R[0] != ob.R[0] && oa.R[1] != ob.R[1],
+              "keresztváltó: a fő lánc fázissimítása a vágás előtt mindkét utat éri");
+    }
+}
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify több kimenet: független zónák és aktív keresztváltó\n");
@@ -1161,6 +1237,7 @@ int main() {
     testWayEqK6K7Impl();
     testWayEqK8K9K10K12Impl();
     testWayEqSeed50Impl();
+    testPhaseSmoothLock();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

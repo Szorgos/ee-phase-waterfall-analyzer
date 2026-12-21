@@ -147,7 +147,7 @@ inline bool loadIr(IrData& out) { return loadIrFile("ir.bin", out); }
 
 /**
  * Több kimenet: a beállítás és a 2–4. kimenet lánca (multiout.bin). A fejléc a változatot és a méretet is tartalmazza;
- * a felsorolt régi elrendezések (params v11, v15, v16) átvétellel töltődnek be, más régi fájl nem. A céleszközök nevei a végén.
+ * a felsorolt régi elrendezések (params v11, v15, v16, v17) átvétellel töltődnek be, más régi fájl nem. A céleszközök nevei a végén.
  */
 constexpr uint32_t kMultiMagic = 0x4F4D5141;   // "AQMO"
 namespace legacy {
@@ -204,7 +204,23 @@ struct MultiConfigV16 {
     std::array<float, multiout::kMaxCrossovers> crossoverHz; int32_t slopeDbPerOct;
     std::array<OutputConfigV16, multiout::kMaxOutputs> outputs;
 };
+/** A v2 multiout.bin a params v17-tel: azonos a mostanival, csak a zónák lánca a v18 fázissimító mezői nélkül. */
+struct OutputConfigV17 {
+    bool enabled; int32_t band; float gainDb; float delayMs; bool invert;
+    alignas(alignof(ParamData)) unsigned char chain[kParamSizeV17];
+    multiout::WayEq way;
+};
+struct MultiConfigV17 {
+    bool enabled; multiout::Mode mode; int32_t numOutputs; int32_t numCrossovers;
+    std::array<float, multiout::kMaxCrossovers> crossoverHz; int32_t slopeDbPerOct;
+    std::array<OutputConfigV17, multiout::kMaxOutputs> outputs;
+};
 } // namespace legacy
+static_assert(sizeof(legacy::MultiConfigV17) ==
+                  sizeof(multiout::MultiConfig) - multiout::kMaxOutputs * (sizeof(ParamData) - kParamSizeV17),
+              "a params v17-es (v2) multiout.bin elrendezése nem egyezik");
+static_assert(sizeof(legacy::MultiConfigV17) != sizeof(legacy::MultiConfigV17Pre),
+              "a v17-es és a kiadatlan v17-es multiout.bin a méretéből különböztethető meg");
 static_assert(sizeof(legacy::MultiConfigV11) ==
                   sizeof(legacy::MultiConfigV1) - multiout::kMaxOutputs * (kParamSizeV15 - kParamSizeV11),
               "a v11-es multiout.bin elrendezése nem egyezik");
@@ -248,8 +264,23 @@ inline bool loadMultiOut(multiout::MultiConfig& c, std::array<std::string, 3>& t
         if (b.size() < pos + sizeof(multiout::MultiConfig)) return false;
         std::memcpy(static_cast<void*>(&tmp), b.data() + pos, sizeof(multiout::MultiConfig));
         pos += sizeof(multiout::MultiConfig);
-    } else if (hdr[1] == 2u && hdr[2] == kParamLayoutVersion && hdr[3] == sizeof(legacy::MultiConfigV17Pre) &&
-               sizeof(legacy::MultiConfigV17Pre) != sizeof(multiout::MultiConfig)) {
+    } else if (hdr[1] == 2u && hdr[2] == 17 && hdr[3] == sizeof(legacy::MultiConfigV17)) {
+        // a params v17-es v2 fájl: a zónák lánca a közös fázissimítás mezői nélkül (átvétel a loadParamBytes-szal)
+        if (b.size() < pos + sizeof(legacy::MultiConfigV17)) return false;
+        legacy::MultiConfigV17 o;
+        std::memcpy(static_cast<void*>(&o), b.data() + pos, sizeof(o));
+        pos += sizeof(o);
+        tmp.enabled = o.enabled; tmp.mode = o.mode; tmp.numOutputs = o.numOutputs; tmp.numCrossovers = o.numCrossovers;
+        tmp.crossoverHz = o.crossoverHz; tmp.slopeDbPerOct = o.slopeDbPerOct;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k) {
+            auto& n = tmp.outputs[k];
+            const auto& v = o.outputs[k];
+            n.enabled = v.enabled; n.band = v.band; n.gainDb = v.gainDb; n.delayMs = v.delayMs; n.invert = v.invert;
+            if (!loadParamBytes(reinterpret_cast<const char*>(v.chain), sizeof(v.chain), 17, sizeof(v.chain), n.chain))
+                n.chain = transparentParams();
+            n.way = v.way;
+        }
+    } else if (hdr[1] == 2u && hdr[2] == 17 && hdr[3] == sizeof(legacy::MultiConfigV17Pre)) {
         // a kiadatlan (rövidebb) params v17-es v2 fájl: a zónák lánca v16-ként (a loadParamBytes a jelzőt elhagyja)
         if (b.size() < pos + sizeof(legacy::MultiConfigV17Pre)) return false;
         legacy::MultiConfigV17Pre o;
@@ -261,7 +292,7 @@ inline bool loadMultiOut(multiout::MultiConfig& c, std::array<std::string, 3>& t
             auto& n = tmp.outputs[k];
             const auto& v = o.outputs[k];
             n.enabled = v.enabled; n.band = v.band; n.gainDb = v.gainDb; n.delayMs = v.delayMs; n.invert = v.invert;
-            if (!loadParamBytes(reinterpret_cast<const char*>(v.chain), sizeof(v.chain), kParamLayoutVersion,
+            if (!loadParamBytes(reinterpret_cast<const char*>(v.chain), sizeof(v.chain), 17,
                                 static_cast<uint32_t>(sizeof(v.chain)), n.chain))
                 n.chain = transparentParams();
             n.way = v.way;

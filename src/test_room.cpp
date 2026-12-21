@@ -3792,6 +3792,15 @@ static void testU1VerifyMeasurement() {
                   (kFlagEq | kFlagConvolver | kFlagOutStage | kFlagLimiter),
               "U1.2 Verify: az EQ, a konvolver, a kimeneti fokozat és a limiter bent marad");
         CHECK(ver.subsonicHz == 0, "U1.2 Verify: a mélyvágás ki, mint a Full módban (a mérés nyers; %d Hz)", ver.subsonicHz);
+        {   // S10-M1: a közös fázissimítás korrekció: a nyers (Full) mérésnél ki, az ellenőrzőnél bent marad
+            ParamData ps = sv;
+            ps.set(kFlagPhaseSmooth, true);
+            ps.psCount = 2;
+            const ParamData psFull = measureBypassParams(ps, MeasureBypass::Full);
+            const ParamData psVer = measureBypassParams(ps, MeasureBypass::Verify);
+            CHECK(!psFull.has(kFlagPhaseSmooth) && psVer.has(kFlagPhaseSmooth) && psVer.psCount == 2,
+                  "U1.S10 a fázissimítás a Full mérésnél ki, a Verify mérésnél bent marad");
+        }
         CHECK(ver.preampDb == -6.5f && ver.numBands == 1 && ver.bands[0].gainDb == -8.0f && ver.chDelayMs[1] == 1.5f,
               "U1.2 Verify: az előerősítés, a sávok és a kimeneti késleltetés a felhasználóé");
         // Full és Verify között csak a korrekció a különbség: a Verify-ból a korrekciót kivéve a Full-t kapjuk

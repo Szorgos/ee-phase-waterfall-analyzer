@@ -6216,7 +6216,256 @@ static void testBestTierDither() {
     }
 }
 
-int main() {
+// ------------------------------------------------------------------ S10-M1: közös fázissimítás
+
+/** Egy polinom (p0 + p1·z⁻¹ + p2·z⁻²) csoportkésése mintában az ω körfrekvencián: Re(Σ k·p_k·e^{−jωk} / Σ p_k·e^{−jωk}). */
+static double polyGdSamples(const double p[3], double w) {
+    std::complex<double> s(0, 0), sk(0, 0);
+    for (int k = 0; k < 3; ++k) {
+        const std::complex<double> e = std::polar(1.0, -w * k);
+        s += p[k] * e;
+        sk += static_cast<double>(k) * p[k] * e;
+    }
+    return (sk / s).real();
+}
+
+/** A szakaszok együtthatóiból (a feldolgozástól függetlenül) számolt csoportkésés ms-ban. */
+static double analyticGdMs(const double* f0, const double* q, int n, double f, double sr) {
+    const double w = 2.0 * kPi * f / sr;
+    double gd = 0.0;
+    for (int k = 0; k < n; ++k) {
+        double c[5];
+        phase::allpassCoefficients(f0[k], q[k], sr, c);
+        const double num[3] = { c[0], c[1], c[2] }, den[3] = { 1.0, c[3], c[4] };
+        gd += polyGdSamples(num, w) - polyGdSamples(den, w);
+    }
+    return gd / sr * 1e3;
+}
+
+/** Impulzusválaszból (DFT) az átvitel amplitúdója dB-ben és a csoportkésés ms-ban az f frekvencián. */
+static void irResponse(const std::vector<float>& h, double f, double sr, double& magDb, double& gdMs) {
+    const double w = 2.0 * kPi * f / sr;
+    std::complex<double> s(0, 0), sn(0, 0);
+    for (size_t n = 0; n < h.size(); ++n) {
+        const std::complex<double> e = std::polar(1.0, -w * static_cast<double>(n));
+        s += static_cast<double>(h[n]) * e;
+        sn += static_cast<double>(n) * static_cast<double>(h[n]) * e;
+    }
+    magDb = 20.0 * std::log10(std::abs(s));
+    gdMs = (sn / s).real() / sr * 1e3;
+}
+
+/** A hívó szál CPU-ideje másodpercben (Linuxon; máshol 0, és a mérés kimarad). */
+static double threadCpuSec() {
+#if defined(__linux__)
+    timespec ts{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return static_cast<double>(ts.tv_sec) + 1e-9 * static_cast<double>(ts.tv_nsec);
+#else
+    return 0.0;
+#endif
+}
+
+static void testPhaseSmooth() {
+    std::printf("[S10-M1] Közös fázissimítás: all-pass blokk (menet, csoportkésés, bitpontos kikapcsolás, csúszás, CPU)\n");
+    const double sr = 48000.0;
+
+    // (1) A modul impulzusválasza a valódi kódon (blokkos feldolgozás): az amplitúdó minden frekvencián 0 dB, a
+    // csoportkésés a szakaszok együtthatóiból számolt értékkel egyezik
+    {
+        ParamData d = transparentParams();
+        d.set(kFlagPhaseSmooth, true);
+        d.psCount = 3;
+        d.psF0Hz[0] = 45.0f; d.psQ[0] = 1.0f;
+        d.psF0Hz[1] = 120.0f; d.psQ[1] = 2.0f;
+        d.psF0Hz[2] = 300.0f; d.psQ[2] = 0.3f;
+        phase::PhaseSmooth ps;
+        ps.setSampleRate(48000);
+        ps.update(d);
+        std::vector<float> L(96000, 0.0f), R(96000, 0.0f);
+        L[0] = 1.0f; R[0] = 1.0f;
+        runBlocks([&](float* l, float* r, size_t m) { ps.process(l, r, m); }, L, R, 480);
+        const double f0[3] = { 45.0, 120.0, 300.0 }, q[3] = { 1.0, 2.0, 0.3 };
+        double worstMag = 0.0, worstGd = 0.0;
+        for (double f : { 10.0, 20.0, 30.0, 45.0, 60.0, 90.0, 120.0, 160.0, 220.0, 300.0, 500.0, 1000.0, 5000.0, 15000.0 }) {
+            double mag = 0.0, gd = 0.0;
+            irResponse(L, f, sr, mag, gd);
+            const double ref = analyticGdMs(f0, q, 3, f, sr);
+            worstMag = std::max(worstMag, std::fabs(mag));
+            worstGd = std::max(worstGd, std::fabs(gd - ref) / std::max(0.05, std::fabs(ref)));
+        }
+        CHECK(worstMag < 0.001 && worstGd < 0.002,
+              "3 szakasz (45 Hz Q1, 120 Hz Q2, 300 Hz Q0,3): az amplitúdó legfeljebb %.1e dB-lel tér el 0-tól (10 Hz–15 kHz), "
+              "a csoportkésés relatív eltérése a képlettől legfeljebb %.1e", worstMag, worstGd);
+        CHECK(std::equal(L.begin(), L.end(), R.begin()), "a bal és a jobb csatorna ugyanazt a szűrőt kapja (bitre azonos IR)");
+        // Az analóg közelítés f0-n: τ ≈ 2Q / (π·f0); egyetlen szakasszal
+        ParamData d1 = d;
+        d1.psCount = 1; d1.psF0Hz[0] = 50.0f; d1.psQ[0] = 1.0f;
+        phase::PhaseSmooth p1;
+        p1.setSampleRate(48000);
+        p1.update(d1);
+        std::vector<float> h(96000, 0.0f), hr(96000, 0.0f);
+        h[0] = 1.0f;
+        runBlocks([&](float* l, float* r, size_t m) { p1.process(l, r, m); }, h, hr, 256);
+        double mag = 0.0, gd = 0.0;
+        irResponse(h, 50.0, sr, mag, gd);
+        const double analog = 2.0 * 1.0 / (kPi * 50.0) * 1e3;
+        CHECK(std::fabs(gd - analog) / analog < 0.01, "50 Hz, Q 1: a csoportkésés f0-n %.3f ms (analóg közelítés: %.3f ms)",
+              gd, analog);
+    }
+
+    // (2) Kikapcsolva a lánc bitre azonosan enged át (az elejétől), és a dither sem indul el miatta; a bekapcsolt jelző
+    // 0 szakasszal és a beállított szakaszok jelző nélkül is átlátszó
+    {
+        auto fullyUnchanged = [&](const ParamData& d) {
+            AetherChain chain;
+            chain.setSampleRate(sr);
+            chain.applyParamsRT(d);
+            std::mt19937 rng(11);
+            std::uniform_real_distribution<float> u(-0.9f, 0.9f);
+            std::vector<float> L(48000), R(48000);
+            for (auto& v : L) v = u(rng);
+            for (auto& v : R) v = u(rng);
+            const std::vector<float> L0 = L, R0 = R;
+            runBlocks([&](float* l, float* r, size_t m) { chain.process(l, r, m); }, L, R, 480);
+            return std::memcmp(L.data(), L0.data(), L.size() * sizeof(float)) == 0 &&
+                   std::memcmp(R.data(), R0.data(), R.size() * sizeof(float)) == 0;
+        };
+        ParamData dither = transparentParams();
+        dither.set(kFlagOutStage, true);
+        dither.ditherMode = 1;   // TPDF: csak akkor fut, ha a lánc módosít
+        ParamData flagNoCount = dither;
+        flagNoCount.set(kFlagPhaseSmooth, true);
+        flagNoCount.psCount = 0;
+        ParamData countNoFlag = dither;
+        countNoFlag.psCount = 2;
+        CHECK(fullyUnchanged(dither) && fullyUnchanged(flagNoCount) && fullyUnchanged(countNoFlag) &&
+                  !AetherChain::modifiesSignal(flagNoCount) && !AetherChain::modifiesSignal(countNoFlag),
+              "kikapcsolt fázissimítás (jelző 0 szakasszal, illetve szakaszok jelző nélkül): bitre azonos kimenet, "
+              "bekapcsolt dither mellett is (nem indul el)");
+        ParamData on = flagNoCount;
+        on.psCount = 1;
+        CHECK(AetherChain::modifiesSignal(on) && !fullyUnchanged(on), "bekapcsolva (1 szakasz) a lánc jelzi, hogy módosít");
+    }
+
+    // (3) Átvétel: futó szinusz mellett az f0 és a Q változik (azonos szakaszszám). Nincs kattanás (a minták közti
+    // lépés nem nagyobb a szinusz legnagyobb lépésének 1,5-szeresénél), nincs csend (az 5 ms-os RMS nem esik az
+    // elvárt 90 %-a alá), és a csúszás véget ér a célértéken
+    {
+        AetherChain chain;
+        chain.setSampleRate(sr);
+        ParamData d = transparentParams();
+        d.set(kFlagPhaseSmooth, true);
+        d.psCount = 2;
+        d.psF0Hz[0] = 50.0f; d.psQ[0] = 1.0f;
+        d.psF0Hz[1] = 90.0f; d.psQ[1] = 0.5f;
+        chain.applyParamsRT(d);
+        const double f = 60.0, amp = 0.5;
+        const size_t total = 96000, change = 48000, block = 480;
+        std::vector<float> L(total), R(total);
+        for (size_t i = 0; i < total; ++i) L[i] = R[i] = static_cast<float>(amp * std::sin(2.0 * kPi * f * i / sr));
+        for (size_t off = 0; off < total; off += block) {
+            if (off == change) {
+                ParamData d2 = d;
+                d2.psF0Hz[0] = 200.0f; d2.psQ[0] = 2.5f;
+                d2.psF0Hz[1] = 35.0f; d2.psQ[1] = 3.0f;
+                chain.applyParamsRT(d2);
+            }
+            chain.process(L.data() + off, R.data() + off, block);
+        }
+        const double maxStep = amp * 2.0 * kPi * f / sr;
+        double worstStep = 0.0, minRms = 1e9;
+        const size_t win = 240;
+        for (size_t i = change - 4800; i + 1 < total; ++i) worstStep = std::max(worstStep, std::fabs(double(L[i + 1]) - L[i]));
+        for (size_t i = change - 4800; i + win <= total; i += win / 2) {
+            double s = 0.0;
+            for (size_t j = i; j < i + win; ++j) s += double(L[j]) * L[j];
+            minRms = std::max(0.0, std::min(minRms, std::sqrt(s / win)));
+        }
+        // 5 ms-os ablakban a 60 Hz-es szinusz RMS-e a fázistól függ (a periódus 16,7 ms): az elvárt alsó korlát a
+        // csúszás nélküli jel legkisebb 5 ms-os RMS-e
+        double refMin = 1e9;
+        for (size_t i = 0; i + win <= 4800; i += 1) {
+            double s = 0.0;
+            for (size_t j = i; j < i + win; ++j) {
+                const double v = amp * std::sin(2.0 * kPi * f * j / sr);
+                s += v * v;
+            }
+            refMin = std::min(refMin, std::sqrt(s / win));
+        }
+        CHECK(worstStep <= 1.5 * maxStep && minRms >= 0.9 * refMin,
+              "f0/Q váltás futó jel mellett: a legnagyobb mintalépés %.5f (a szinuszé %.5f), a legkisebb 5 ms-os RMS %.4f "
+              "(elvárt ≥ %.4f): nincs kattanás és csend", worstStep, maxStep, minRms, 0.9 * refMin);
+    }
+    {
+        phase::PhaseSmooth ps;
+        ps.setSampleRate(48000);
+        ParamData d = transparentParams();
+        d.set(kFlagPhaseSmooth, true);
+        d.psCount = 1; d.psF0Hz[0] = 40.0f; d.psQ[0] = 0.7f;
+        ps.update(d);
+        d.psF0Hz[0] = 250.0f; d.psQ[0] = 2.0f;
+        ps.update(d);
+        std::vector<float> L(48000, 0.0f), R(48000, 0.0f);
+        bool midway = false;
+        for (size_t off = 0; off < L.size(); off += 480) {
+            ps.process(L.data() + off, R.data() + off, 480);
+            if (off == 960 && ps.currentF0(0) > 41.0 && ps.currentF0(0) < 249.0) midway = true;
+        }
+        CHECK(midway && !ps.gliding() && ps.currentF0(0) == 250.0 && ps.currentQ(0) == 2.0,
+              "a csúszás fokozatos (30 ms-nál köztes f0), és 1 s alatt pontosan a célértéken áll meg (%.3f Hz, Q %.3f)",
+              ps.currentF0(0), ps.currentQ(0));
+    }
+
+    // (4) CPU-idő (a szál CPU-ideje, Linuxon): 4 szakasz, 10 s zaj, majd 10 s csend (denormál-ellenőrzés), 48 kHz,
+    // 480-as blokkok, a valódi láncon
+    {
+        AetherChain chain;
+        chain.setSampleRate(sr);
+        ParamData d = transparentParams();
+        d.set(kFlagPhaseSmooth, true);
+        d.psCount = 4;
+        for (int k = 0; k < 4; ++k) { d.psF0Hz[k] = 30.0f + 60.0f * k; d.psQ[k] = 3.0f; }
+        chain.applyParamsRT(d);
+        AetherChain bare;
+        bare.setSampleRate(sr);
+        bare.applyParamsRT(transparentParams());
+        const size_t n = 480000, block = 480;
+        std::mt19937 rng(5);
+        std::uniform_real_distribution<float> u(-0.5f, 0.5f);
+        std::vector<float> nL(n), nR(n), zL(n, 0.0f), zR(n, 0.0f), bL(n), bR(n);
+        for (size_t i = 0; i < n; ++i) { nL[i] = u(rng); nR[i] = u(rng); }
+        bL = nL; bR = nR;
+        const double t0 = threadCpuSec();
+        runBlocks([&](float* l, float* r, size_t m) { chain.process(l, r, m); }, nL, nR, block);
+        const double t1 = threadCpuSec();
+        runBlocks([&](float* l, float* r, size_t m) { chain.process(l, r, m); }, zL, zR, block);
+        const double t2 = threadCpuSec();
+        runBlocks([&](float* l, float* r, size_t m) { bare.process(l, r, m); }, bL, bR, block);
+        const double t3 = threadCpuSec();
+        const double audioSec = static_cast<double>(n) / sr;
+        const double noise = t1 - t0, silence = t2 - t1, base = t3 - t2;
+        // Az első 1 s-ban a zaj utózengése még szól (30 Hz, Q 3: időállandó 2Q/ω0 ≈ 32 ms); utána a kimenet csend
+        const bool silent = std::all_of(zL.begin() + 48000, zL.end(), [](float v) { return std::fabs(v) < 1e-6f; });
+        if (t0 > 0.0) {
+            std::printf("    CPU-idő 10 s hangra: zaj %.1f ms, csend %.1f ms, üres lánc %.1f ms (a hangidő %.3f %%-a, "
+                        "a blokk nélkül %.3f %%)\n", noise * 1e3, silence * 1e3, base * 1e3, 100.0 * noise / audioSec,
+                        100.0 * base / audioSec);
+            CHECK(silence <= 1.5 * noise + 0.005 && noise < 0.05 * audioSec && silent,
+                  "4 szakasz: a csend nem lassabb a zajnál (denormál nincs), a CPU-idő a hangidő %.3f %%-a (< 5 %%)",
+                  100.0 * noise / audioSec);
+        } else {
+            CHECK(silent, "csend után a kimenet csend (a CPU-idő mérése ezen a platformon kimarad)");
+        }
+    }
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "s10") == 0) {   // csak a közös fázissimítás tesztje (célzott futtatás)
+        testPhaseSmooth();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     std::printf("========================================================\n");
     std::printf(" Aqulify DSP modulteszt (EasyEffects könyvtárak)\n");
     std::printf("========================================================\n");
@@ -6252,6 +6501,7 @@ int main() {
     testLoudness();
     testStereoTools();
     testImportTrueStereoAndJ4();
+    testPhaseSmooth();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

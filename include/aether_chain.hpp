@@ -32,6 +32,7 @@
 #include "ee_dsp.hpp"
 #include "magic_touch.hpp"
 #include "mono_bass.hpp"
+#include "phase_smooth.hpp"
 #include "autogain.hpp"
 #include "ab_compare.hpp"
 #include "out_stage.hpp"
@@ -385,7 +386,8 @@ public:
     /** Módosítja-e a lánc a jelet (ha nem, a kimenet bitpontos, és a dither sem fut). A mélyvágás a Mono nélkül is. */
     static bool modifiesSignal(const ParamData& d) {
         const uint32_t mods = kFlagEq | kFlagLoudness | kFlagBass | kFlagStereoTools | kFlagMono | kFlagCrossfeed | kFlagConvolver | kFlagLimiter | kFlagAutogain;
-        return (d.flags & mods) != 0 || d.subsonicHz > 0 || magicActive(d) || (d.has(kFlagOutStage) && !outstage::OutStage::neutral(d));
+        return (d.flags & mods) != 0 || d.subsonicHz > 0 || magicActive(d) || phase::active(d) ||
+               (d.has(kFlagOutStage) && !outstage::OutStage::neutral(d));
     }
 
     void reset() {
@@ -395,6 +397,7 @@ public:
         bass_.reset();
         stereoTools_.reset();
         monoBass_.reset();
+        phaseSmooth_.reset();
         autogain_.reset();
         abEq_.reset();
         abLoud_.reset();
@@ -439,6 +442,7 @@ private:
         for (size_t i = 0; i < 6; ++i)
             firLat_[i].store(monoBass_.subFirLatency(mono::kSubsonicChoices[i]), std::memory_order_relaxed);
         firLat_[6].store(monoBass_.mixFirLatency(), std::memory_order_relaxed);
+        phaseSmooth_.setSampleRate(sr);
         autogain_.setSampleRate(sr);
         abEq_.setSampleRate(sr, kChunk);
         abLoud_.setSampleRate(sr, kChunk);
@@ -526,6 +530,8 @@ private:
         // A mélyvágás a Mono modultól független; FIR-ben a késleltetése fc-függő, ezért a frekvencia és a mód váltása is úsztat
         if (a.subsonicHz != b.subsonicHz || (b.subsonicHz > 0 && a.subsonicMode != b.subsonicMode)) return true;
         if (b.has(kFlagMono) && a.monoMode != b.monoMode) return true;
+        // Közös fázissimítás: be/ki és a szakaszszám váltása úsztat (az f0 / Q változása a modulban csúszik)
+        if (phase::active(a) != phase::active(b) || (phase::active(b) && a.psCount != b.psCount)) return true;
         if (b.has(kFlagEq) && (a.eqMode != b.eqMode || a.eqDecramp != b.eqDecramp)) return true;
         if (b.has(kFlagLoudness) && (a.loudMode != b.loudMode || a.loudStd != b.loudStd || a.loudApprox != b.loudApprox)) return true;
         if (b.has(kFlagLimiter) && (a.limOversampling != b.limOversampling || a.limLookaheadMs != b.limLookaheadMs))
@@ -554,6 +560,7 @@ private:
         if (current_.has(kFlagStereoTools) && !old.has(kFlagStereoTools)) stereoTools_.reset();
         if (current_.has(kFlagMono) && !old.has(kFlagMono)) monoBass_.resetMix();
         if (current_.subsonicHz > 0 && old.subsonicHz <= 0) monoBass_.resetSub();
+        if (phase::active(current_) && (!phase::active(old) || old.psCount != current_.psCount)) phaseSmooth_.reset();
         if (current_.has(kFlagAutogain) && !old.has(kFlagAutogain)) autogain_.reset();
         if (current_.has(kFlagCrossfeed) && !old.has(kFlagCrossfeed)) crossfeed_.reset();
         if (current_.has(kFlagOutStage) &&
@@ -622,6 +629,7 @@ private:
         bass_.update(d);
         stereoTools_.update(d);
         monoBass_.update(d);
+        phaseSmooth_.update(d);
         autogain_.update(d);
         ParamData eff = d;
         liveq::applyEffectiveDither(eff, saved_, deviceDitherBits_.load(std::memory_order_relaxed));
@@ -742,6 +750,10 @@ private:
                            [this](float* a, float* b, size_t n) { monoBass_.processSubsonic(a, b, n); });
             helperSub = monoBass_.hasActiveSubFir();
         }
+
+        // Közös fázissimítás: az EQ módjától független all-pass blokk, mindkét csatornán azonos szűrővel. A keresztváltó
+        // (több kimenet) a lánc után jön, így minden utat egyformán ér. Kikapcsolva nem fut (a jel érintetlen).
+        if (phase::active(d)) phaseSmooth_.process(L, R, m);
 
         if (d.has(kFlagEq)) abEq_.process(L, R, m, eq_.latency(), d.eqCompare != 0,
                                           [this](float* a, float* b, size_t n) { eq_.process(a, b, n); });
@@ -963,6 +975,7 @@ private:
     ee::BassEnhancer bass_;
     ee::StereoTools stereoTools_;
     mono::MonoBass monoBass_;
+    phase::PhaseSmooth phaseSmooth_;   // közös fázissimítás (S10-M1): a mélyvágás után, az EQ előtt
     agc::Autogain autogain_;
     // Az EQ FIR/FFT-késleltetése + blokk: a lejátszó 16-os rangján 98 304 minta (+ a decramp túlmintavételezője) + 8192
     abcmp::AbCompare abEq_{ size_t{1} << 17 };

@@ -298,9 +298,47 @@ static void testParamFile() {
         ParamData r16bad{}, r17{};
         CHECK(!loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), 16, sizeof(v16), r16bad),
               "v16-os fejléc hibás (v17-es) mérettel elutasítva");
-        CHECK(loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), 17, sizeof(v16), r17) && r17.liveCapMs == 55 &&
-                  r17.playerEqRank == 14 && r17.qualityTier == 3 && r17.monoMode == 1 && r17.eqMode == v16.eqMode,
+        CHECK(loadParamBytes(reinterpret_cast<const char*>(&v16), kParamSizeV17, 17, static_cast<uint32_t>(kParamSizeV17), r17) &&
+                  r17.liveCapMs == 55 && r17.playerEqRank == 14 && r17.qualityTier == 3 && r17.monoMode == 1 &&
+                  r17.eqMode == v16.eqMode,
               "v17 paraméterfájl: az élő korlát, a lejátszó-rang, a fokozat és a módok megmaradnak");
+        // S10-M1 (params v18): a v17-es fájl fázissimítás nélkül töltődik be (ki, 0 szakasz), akkor is, ha a 11. bit
+        // véletlenül be volt állítva; v17-es fejléc v18-as hosszal elutasítva; a v18 a mezőkkel együtt megmarad
+        {
+            ParamData v17 = v16;
+            v17.flags |= kFlagPhaseSmooth;
+            ParamData r17ps{}, r17bad{}, r18{};
+            CHECK(loadParamBytes(reinterpret_cast<const char*>(&v17), kParamSizeV17, 17, static_cast<uint32_t>(kParamSizeV17), r17ps) &&
+                      !r17ps.has(kFlagPhaseSmooth) && r17ps.psCount == 0 && r17ps.psF0Hz[0] == kPhaseSmoothDefaultHz &&
+                      std::memcmp(&r17ps.liveCapMs, &v17.liveCapMs, 3 * sizeof(int32_t)) == 0,
+                  "v17 paraméterfájl: a közös fázissimítás ki, 0 szakasz, alapértékek");
+            CHECK(!loadParamBytes(reinterpret_cast<const char*>(&v17), sizeof(v17), 17, sizeof(v17), r17bad),
+                  "v17-es fejléc hibás (v18-as) mérettel elutasítva");
+            ParamData v18 = v16;
+            v18.set(kFlagPhaseSmooth, true);
+            v18.psCount = 3;
+            v18.psF0Hz[0] = 45.0f; v18.psF0Hz[1] = 120.0f; v18.psF0Hz[2] = 280.0f;
+            v18.psQ[0] = 0.5f; v18.psQ[1] = 1.2f; v18.psQ[2] = 2.9f;
+            CHECK(loadParamBytes(reinterpret_cast<const char*>(&v18), sizeof(v18), kParamLayoutVersion, sizeof(v18), r18) &&
+                      std::memcmp(&r18, &v18, sizeof(v18)) == 0,
+                  "v18 paraméterfájl: a fázissimítás (3 szakasz) bájtra azonosan visszaolvasva");
+        }
+        // S10-M1 sanitize: szakaszszám 0..4, f0 30..300 Hz, Q 0,3..3, nem véges érték -> alapérték
+        {
+            ParamData q = v16;
+            q.psCount = 9;
+            q.psF0Hz[0] = 10.0f; q.psF0Hz[1] = 1000.0f; q.psF0Hz[2] = std::nanf(""); q.psF0Hz[3] = INFINITY;
+            q.psQ[0] = 0.01f; q.psQ[1] = 50.0f; q.psQ[2] = -INFINITY; q.psQ[3] = 1.5f;
+            sanitizeParams(q);
+            ParamData q2 = v16;
+            q2.psCount = -3;
+            sanitizeParams(q2);
+            CHECK(q.psCount == 4 && q.psF0Hz[0] == 30.0f && q.psF0Hz[1] == 300.0f && q.psF0Hz[2] == kPhaseSmoothDefaultHz &&
+                      q.psF0Hz[3] == kPhaseSmoothDefaultHz && q.psQ[0] == 0.3f && q.psQ[1] == 3.0f &&
+                      q.psQ[2] == kPhaseSmoothDefaultQ && q.psQ[3] == 1.5f && q2.psCount == 0,
+                  "sanitizeParams: psCount 9 -> 4, -3 -> 0; f0 10 -> 30, 1000 -> 300, NaN/inf -> 80; Q 0,01 -> 0,3, "
+                  "50 -> 3, -inf -> 0,7");
+        }
         // A ki nem adott (fejlesztői) v17: a v16 után egyetlen int32 (a „Legjobb minőség” jelző). v16-ként töltődik be,
         // a jelző bájtja nem lesz élő korlát
         {
@@ -2858,8 +2896,56 @@ static void testMultiOutStorageImpl() {
         (void)chainBytes;
     };
     legacyV16Like.template operator()<linux_store::legacy::MultiConfigV16>(16u, kParamSizeV16, "params v16-os");
-    legacyV16Like.template operator()<linux_store::legacy::MultiConfigV17Pre>(
-        static_cast<uint32_t>(kParamLayoutVersion), kParamSizeV17Pre, "a kiadatlan params v17-es");
+    legacyV16Like.template operator()<linux_store::legacy::MultiConfigV17Pre>(17u, kParamSizeV17Pre,
+                                                                               "a kiadatlan params v17-es");
+
+    // 2d. S10-M1: a params v17-es v2 fájl átvétele: a zónák lánca v18-ra (fázissimítás ki, 0 szakasz), a v17-es
+    // bájtok (az élő korláttal együtt) bitre azonosak
+    {
+        CfgT cur{};
+        cur.enabled = true;
+        cur.mode = multiout::Mode::Zones;
+        cur.numOutputs = 2;
+        cur.outputs[1].gainDb = -5.0f;
+        cur.outputs[0].chain.set(kFlagEq, true);
+        cur.outputs[1].chain.liveCapMs = 45;
+        cur.outputs[1].chain.qualityTier = 2;
+        if constexpr (HasCoreWayCfg<CfgT>) { cur.outputs[1].way.on = true; cur.outputs[1].way.numBands = 1; }
+        linux_store::legacy::MultiConfigV17 o{};
+        o.enabled = cur.enabled; o.mode = cur.mode; o.numOutputs = cur.numOutputs; o.numCrossovers = cur.numCrossovers;
+        o.crossoverHz = cur.crossoverHz; o.slopeDbPerOct = cur.slopeDbPerOct;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k) {
+            auto& v = o.outputs[k];
+            const auto& n = cur.outputs[k];
+            v.enabled = n.enabled; v.band = n.band; v.gainDb = n.gainDb; v.delayMs = n.delayMs; v.invert = n.invert;
+            std::memcpy(v.chain, &n.chain, kParamSizeV17);
+            if constexpr (HasCoreWayCfg<CfgT>) v.way = n.way;
+        }
+        const uint32_t hdr[4] = { linux_store::kMultiMagic, 2u, 17u, static_cast<uint32_t>(sizeof(o)) };
+        std::vector<char> bytes(sizeof(hdr) + sizeof(o));
+        std::memcpy(bytes.data(), hdr, sizeof(hdr));
+        std::memcpy(bytes.data() + sizeof(hdr), &o, sizeof(o));
+        for (int i = 0; i < 3; ++i) {
+            const uint32_t n = 0;
+            bytes.insert(bytes.end(), reinterpret_cast<const char*>(&n), reinterpret_cast<const char*>(&n) + 4);
+        }
+        {
+            std::ofstream f(binPath, std::ios::binary | std::ios::trunc);
+            f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        CfgT loaded{};
+        std::array<std::string, 3> gotTgts{};
+        const bool ok17 = linux_store::loadMultiOut(loaded, gotTgts);
+        bool wayKept = true;
+        if constexpr (HasCoreWayCfg<CfgT>) wayKept = loaded.outputs[1].way.on && loaded.outputs[1].way.numBands == 1;
+        bool chainsSame = true;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k)
+            chainsSame = chainsSame && std::memcmp(&loaded.outputs[k].chain, &cur.outputs[k].chain, kParamSizeV17) == 0 &&
+                         !loaded.outputs[k].chain.has(kFlagPhaseSmooth) && loaded.outputs[k].chain.psCount == 0;
+        CHECK(ok17 && wayKept && chainsSame && loaded.numOutputs == 2 && std::fabs(loaded.outputs[1].gainDb + 5.0f) < 1e-4f &&
+                  loaded.outputs[1].chain.liveCapMs == 45 && loaded.outputs[0].chain.has(kFlagEq),
+              "S10-M1: params v17-es v2 multiout.bin átvéve (zónák lánca v18-ra, fázissimítás ki, a többi bájtra azonos)");
+    }
 
     // 3. 2.0.7-es (v11) fajl visszafele kompatibilis betoltese
     {
@@ -5832,6 +5918,13 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "b1") {
         testBridgeExcessCommonB1();
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a B1 hídteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
+    // "test_core params": csak a paraméterfájl és a multiout.bin tárolóteszt (params v18, S10-M1; a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "params") {
+        testParamFile();
+        testMultiOutStorageImpl();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a paraméter-tárolóteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
     // "test_core f0": csak az F0a hídteszt (a mutánspróbákhoz)
