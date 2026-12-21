@@ -5,6 +5,8 @@
  */
 
 #include "smoothing.hpp"
+#include "mono_bass.hpp"
+#include "param_block.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -48,6 +50,37 @@ struct AutoEqResult {
     float speakerLowCutoffHz = 20.0f;
     std::vector<float> skippedDips;      // kihagyott mély, keskeny kioltások frekvenciái (Hz)
 };
+
+/** A javasolt mélyvágás legnagyobb vesztesége a hangfal −6 dB-es alsó pontján (S2, a tulajdonos döntése: 0,3 dB). */
+constexpr double kSubsonicRecommendMaxLossDb = 0.3;
+/** Ez alatti alsó ponttal (teljes sávú rendszer vagy mélynyomó) nincs javaslat. */
+constexpr double kSubsonicRecommendMinF6Hz = 24.0;
+/** A mérés figyelmeztetési küszöbe (measurement_manager): ennél kisebb jel-zaj viszonynál nincs javaslat. */
+constexpr double kSubsonicRecommendMinSnrDb = 12.0;
+/** A calculateAutoEq ezt adja, ha 300 Hz alatt nem talált alsó pontot: ilyenkor az alsó pont ismeretlen. */
+constexpr double kSubsonicRecommendNoF6Hz = 300.0;
+
+/**
+ * S2b: a mért hangfal-esésből javasolt védő mélyvágás (Hz; 0 = nincs javaslat).
+ * A legnagyobb egész fc 10–60 Hz között, amelynél a motor valódi mélyvágó szűrőjének (Butterworth-4, ugyanazok az
+ * együtthatók, 48 kHz-en) vesztesége f6-on legfeljebb kSubsonicRecommendMaxLossDb. Nincs javaslat, ha f6 ≤ 24 Hz, ha f6
+ * a mérési rács alja (a valódi alsó pont nem ismert), ha nincs alsó pont (300 Hz), vagy ha a jel-zaj viszony 12 dB alatti.
+ * Nem valós idejű (a mérés eredményének összeállításakor fut).
+ * @param f6Hz a hangfal −6 dB-es alsó pontja (speakerLowCutoffHz; kétcsatornás mérésnél a kisebbik)
+ * @param snrDb a mérés jel-zaj viszonya
+ * @param gridLoHz a mérési rács legalsó frekvenciája
+ */
+inline int recommendSubsonicHz(double f6Hz, double snrDb, double gridLoHz) {
+    if (!std::isfinite(f6Hz) || !std::isfinite(snrDb) || f6Hz <= kSubsonicRecommendMinF6Hz) return 0;
+    if (snrDb < kSubsonicRecommendMinSnrDb) return 0;
+    if (f6Hz <= gridLoHz * (1.0 + 1e-6) || f6Hz >= kSubsonicRecommendNoF6Hz) return 0;
+    constexpr double sr = 48000.0;
+    for (int fc = ee_analyzer::kSubsonicMaxHz; fc >= ee_analyzer::kSubsonicMinHz; --fc) {
+        const double lossDb = -20.0 * std::log10(std::abs(ee_analyzer::mono::subsonicResponse(fc, sr, f6Hz)));
+        if (lossDb <= kSubsonicRecommendMaxLossDb) return fc;
+    }
+    return 0;   // 24 Hz fölötti f6-nál nem fordul elő (10 Hz-nél a veszteség 24 Hz-en is < 0,01 dB)
+}
 
 /**
  * Több mérési pozíció energiaspektrumának átlagolása (Power Averaging).

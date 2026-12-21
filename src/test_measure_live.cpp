@@ -281,6 +281,9 @@ int main(int argc, char** argv) {
                     f.size(), maxDev, atF, jsonNum(res, "snr_db"));
         CHECK(f.size() > 100 && maxDev < 1.0, "%s: a digitális hurok görbéje sík (±1 dB): %.2f dB", ch, maxDev);
         CHECK(jsonNum(res, "snr_db") > 40.0, "%s: jel-zaj viszony > 40 dB", ch);
+        // S2b: sík hurok -> az alsó pont a rács alja, nincs mélyvágás-javaslat (a mező jelen van, értéke 0)
+        CHECK(jsonNum(res, "recommended_subsonic_hz") == 0.0, "%s: sík hurok: recommended_subsonic_hz 0 (alsó pont %.1f Hz)",
+              ch, jsonNum(res, "speaker_low_cutoff_hz"));
         if (std::string(ch) == "both") {
             const double lr = jsonNum(res, "lr_delay_ms");
             std::printf("     bal–jobb különbség: %.3f ms\n", lr);
