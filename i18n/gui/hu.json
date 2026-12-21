@@ -2264,6 +2264,7 @@
   "phase.smooth.help.loo": "Ha a kihagyásos próba nem tart, a beállítás csak az egyik ponton segíthet.",
   "phase.smooth.help.helper": "A segédvonal mérési jelölés (a sáv mért csúcsa), nem célgörbe; a program a beállítást nem pontozza.",
   "phase.smooth.help.release": "A beírt érték a mező elhagyásakor vagy Enterre kerül a motorba; addig csak az előnézet változik.",
+  "phase.smooth.help.hatch": "Sávozott terület: ahol a beállítás utáni görbe a segédvonal fölé lóg, vagy ahol a szűrő völgy nélkül késleltet.",
   "phase.common.help.noCap": "A közös fázist ez a motor még nem tudja.",
   "meas.view.etc": "Energia–idő",
   "meas.view.step": "Lépésválasz",

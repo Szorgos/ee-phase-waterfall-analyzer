@@ -4,6 +4,7 @@ import { correctableUnder } from "@/components/chart/correctableLayer";
 import { composeUnder, drawHelperLine } from "@/components/chart/phaseSmoothLayer";
 import { helperLineMs, PHASE_SMOOTH_CAP, previewGdMs, psBand } from "@/dsp/phaseSmooth";
 import { useDspStore } from "@/store/dspStore";
+import { highlightSpans, phaseSmoothHighlightLayer } from "@/views/measure/phaseSmoothHighlight";
 import { MeasureChart, type ChartLayers, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { HALF_STEP, statusStrip, type StripSegment } from "@/components/chart/statusStrip";
@@ -637,8 +638,11 @@ export function CommonPhaseBody({ model, wheelZoom, t }: { model: MeasureModel; 
         ? (ctx: CanvasRenderingContext2D, g: Parameters<typeof drawHelperLine>[1]) =>
             drawHelperLine(ctx, g, { ms: ps.helper!, loHz: ps.band![0], hiHz: ps.band![1], label: t("phase.smooth.helper") })
         : null;
+    // S10-M3b (vállalt kockázat): a hibás terület sávozása; kivétele: PHASE_SMOOTH_HIGHLIGHT = false
+    const hatch =
+      ps && ps.preview ? phaseSmoothHighlightLayer(highlightSpans(res, psSections, ps.band, ps.helper)) : null;
     return {
-      under: composeUnder(base, helper),
+      under: composeUnder(base, hatch, helper),
       strip: statusStrip(stripSegments(derived.list, domain, t)),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

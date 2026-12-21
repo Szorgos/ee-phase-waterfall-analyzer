@@ -15,6 +15,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useCommonPhaseState } from "@/views/measure/CommonPhaseView";
 import { fmtHz, fmtNum } from "@/views/measure/excessCommonText";
+import { PHASE_SMOOTH_HIGHLIGHT } from "@/views/measure/phaseSmoothHighlight";
 import type { MeasureModel, T } from "@/views/measure/useMeasureModel";
 
 /**
@@ -235,5 +236,7 @@ export function phaseSmoothHelpLines(t: T): string[] {
     t("phase.smooth.help.loo"),
     t("phase.smooth.help.helper"),
     t("phase.smooth.help.release"),
+    // S10-M3b: a sávozás magyarázata, csak ha a kiemelés be van kapcsolva
+    ...(PHASE_SMOOTH_HIGHLIGHT ? [t("phase.smooth.help.hatch")] : []),
   ];
 }
