@@ -2769,5 +2769,7 @@
   "verify.deletePointNamed": "Delete verification point {n}",
   "verify.deleteTitle": "Delete verification point {n}?",
   "verify.deleteText": "The verification and the proposal are recalculated from the remaining points.",
-  "verify.undoToRound": "Undo (back to round {round})"
+  "verify.undoToRound": "Undo (back to round {round})",
+  "verify.preampApplied": "Preamp: {v} dB (before {cur} dB)",
+  "verify.rowChangedFreq": "{f0} → {f1} Hz: {g0} → {g1} dB, Q {q0} → {q1}"
 }

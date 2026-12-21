@@ -2769,5 +2769,7 @@
   "verify.deletePointNamed": "A(z) {n}. ellenőrző pont törlése",
   "verify.deleteTitle": "Törlöd a(z) {n}. ellenőrző pontot?",
   "verify.deleteText": "Az ellenőrzés és a javaslat a megmaradt pontokból számolódik újra.",
-  "verify.undoToRound": "Visszavonás (vissza a {round}. körre)"
+  "verify.undoToRound": "Visszavonás (vissza a(z) {round}. körre)",
+  "verify.preampApplied": "Előerősítés: {v} dB (előtte {cur} dB)",
+  "verify.rowChangedFreq": "{f0} → {f1} Hz: {g0} → {g1} dB, Q {q0} → {q1}"
 }

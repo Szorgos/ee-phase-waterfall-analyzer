@@ -125,6 +125,16 @@ function SmoothingControl({
   const tooFineText = (v: DisplaySmoothing) => t("meas.smooth.tooFine", { d: v, n: grid });
   const shown = gridFreqs ? effectiveDisplaySmoothing(gridFreqs, m.displaySmoothing) : m.displaySmoothing;
   const verifyCorrSmoothing = view === "response" && hasVerify ? correctionSmoothingText(roomSmoothing, t) : null;
+  // Zárolt állapotban a kiválasztott gomb a görbék tényleges (korrekciós) simítása, nem a megjelenítési beállítás;
+  // ismeretlennél (régi mentett fájl) vagy gomb nélküli fokozatnál (1/1) egyik sincs kiválasztva (U4 élő próba)
+  const selected: DisplaySmoothing | "" =
+    verifyCorrSmoothing === null
+      ? shown
+      : roomSmoothing === "var"
+        ? "var"
+        : roomSmoothing === 3 || roomSmoothing === 6 || roomSmoothing === 12
+          ? (String(roomSmoothing) as DisplaySmoothing)
+          : "";
 
   let disabled = false;
   let reason: string | null = null;
@@ -168,12 +178,13 @@ function SmoothingControl({
           <select
             className="aq-select h-[26px] text-[11px]"
             aria-label={label}
-            value={shown}
+            value={selected}
             disabled={disabled}
             title={hint}
             onChange={(e) => m.setPref("displaySmoothing", e.target.value as DisplaySmoothing)}
             data-testid="meas-smooth-select"
           >
+            {selected === "" && <option value="">–</option>}
             {options.map((o) => (
               <option key={o.v} value={o.v} title={o.title} disabled={o.disabled}>
                 {o.text}
@@ -186,13 +197,13 @@ function SmoothingControl({
           <span className="text-[11px] text-ink-muted" title={hint}>
             {label}
           </span>
-          <Seg
+          <Seg<DisplaySmoothing | "">
             label={label}
-            value={shown}
+            value={selected}
             options={options}
             disabled={disabled}
             title={hint}
-            onChange={(v) => m.setPref("displaySmoothing", v)}
+            onChange={(v) => v !== "" && m.setPref("displaySmoothing", v)}
           />
         </>
       )}

@@ -36,6 +36,8 @@ import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { planRoomRefine, ROOM_VERIFY_CAP, roomCurveSmoothing, useToolsStore } from "@/store/toolsStore";
 import { MeasureInspector } from "@/views/measure/MeasureInspector";
+import { MeasureStage } from "@/views/measure/MeasureStage";
+import { useMeasureStore } from "@/views/measure/measureStore";
 import { formatDb1 } from "@/views/measure/VerifyPanel";
 import { clickAsync, loadI18nAndRo, q, resetMeasure } from "./measureHarness";
 
@@ -291,6 +293,13 @@ describe("U3d: javaslattáblázat és alkalmazás", () => {
     expect(q("verify-proposal-row-2")).not.toBeNull();
   });
 
+  it("ha a javaslat a sáv frekvenciáját is elmozdítja, a sor a régi frekvenciát is kiírja", () => {
+    const moved: RefineBand[] = [{ ...REFINE[0]!, freq: 66.2, gainDb: -5 }, ...REFINE.slice(1)];
+    setResult(verifyResult({ refine_bands: moved }));
+    render();
+    expect(text("verify-proposal-row-0")).toBe("63,0 → 66,2 Hz: −5,0 → −5,0 dB, Q 4,4 → 4,4");
+  });
+
   it("előerősítés (amit a gomb küld) és a mostani; az EQ-val nem javítható völgyek; „még N hely”", () => {
     setResult(verifyResult());
     render();
@@ -315,12 +324,51 @@ describe("U3d: javaslattáblázat és alkalmazás", () => {
     expect(useSystemStore.getState().activeModal).toBe("roomCorrection");
   });
 
+  it("alkalmazás után (a lánc már a javaslat) a táblázat a kör előtti láncot veti össze, nem „minden változatlan”", async () => {
+    setResult(verifyResult());
+    render();
+    await clickAsync(q("btn-verify-apply"));
+    // A motor visszaküldi az új láncot (élőben a `state`): a dsp tároló sávjai már a javasoltak
+    act(() =>
+      useDspStore.setState({
+        bands: REFINE.map((b) => ({ type: b.type, mode: b.mode, slope: b.slope, freq: b.freq, gain: b.gainDb, q: b.q, width: b.width })),
+        preamp: -3,
+      })
+    );
+    expect(text("verify-proposal-row-0")).toBe("63,0 Hz: −5,0 → −2,0 dB, Q 4,4 → 4,4");
+    expect(text("verify-proposal-new-3")).toBe("új");
+    expect(text("verify-proposal-unchanged")).toBe("+2 változatlan sáv");
+    expect(text("verify-preamp")).toMatch(/\(előtte −4,0 dB\)$/);
+    expect(q("verify-applied")).not.toBeNull();
+  });
+
+  it("a visszavonás a felület EQ-ját is a kör előtti láncra állítja (a motor a `set_eq`-et nem tükrözi vissza)", async () => {
+    setResult(verifyResult());
+    render();
+    await clickAsync(q("btn-verify-apply"));
+    act(() =>
+      useDspStore.setState({
+        bands: REFINE.map((b) => ({ type: b.type, mode: b.mode, slope: b.slope, freq: b.freq, gain: b.gainDb, q: b.q, width: b.width })),
+        preamp: -3,
+      })
+    );
+    expect(text("btn-room-undo")).toBe("Visszavonás (vissza a(z) 1. körre)");
+    await clickAsync(q("btn-room-undo"));
+    const setEq = sent.filter((m) => m.type === "set_eq");
+    expect(setEq.at(-1)).toMatchObject({ type: "set_eq", bands: CUR, preamp: -4 });
+    expect(useDspStore.getState().bands).toEqual(CUR);
+    expect(useDspStore.getState().preamp).toBe(-4);
+    // A táblázat újra a mostani (visszavont) láncot veti össze: a 63 Hz-es sor ismét változik
+    expect(text("verify-proposal-row-0")).toBe("63,0 Hz: −5,0 → −2,0 dB, Q 4,4 → 4,4");
+    expect(q("btn-verify-apply")).not.toBeNull();
+  });
+
   it("a visszavonás felirata a kört mondja", () => {
     setResult(verifyResult(), {
       refineUndo: [{ snapshot: useToolsStore.getState().room.preApplySnapshot as never, round: 2 }],
     });
     render();
-    expect(text("btn-room-undo")).toBe("Visszavonás (vissza a 2. körre)");
+    expect(text("btn-room-undo")).toBe("Visszavonás (vissza a(z) 2. körre)");
   });
 });
 
@@ -342,6 +390,25 @@ describe("U3d: fájlból betöltött mérés", () => {
     expect(roomCurveSmoothing(useToolsStore.getState().room)).toBeNull();
     expect(text("verify-bands-title")).toContain(tt("verify.smoothUnknown"));
     expect(text("verify-bands-title")).not.toContain(tt("verify.smoothOct", { d: 12 }));
+  });
+});
+
+describe("U4: a zárolt simításválasztó a görbék tényleges simítását mutatja", () => {
+  const pressed = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-testid^="meas-smooth-"][aria-pressed="true"]')].map((b) => b.dataset.testid);
+  it("fájlból 1/6 simítással: az 1/6 gomb kiválasztva (a megjelenítési beállítás „Változó”)", () => {
+    useMeasureStore.setState({ displaySmoothing: "var" });
+    useToolsStore.getState().loadSavedMeasurement(verifyResult(), "both", 6);
+    act(() => root.render(<MeasureStage />));
+    expect(pressed()).toEqual(["meas-smooth-6"]);
+    expect(q("meas-smooth-reason")?.textContent).toBe(tt("verify.smoothFixed", { s: tt("verify.smoothOct", { d: 6 }) }));
+  });
+  it("régi fájl (simítás nélkül): egyik gomb sincs kiválasztva", () => {
+    useMeasureStore.setState({ displaySmoothing: "var" });
+    useToolsStore.getState().loadSavedMeasurement(verifyResult(), "both");
+    act(() => root.render(<MeasureStage />));
+    expect(pressed()).toEqual([]);
+    expect(q("meas-smooth-reason")?.textContent).toContain(tt("verify.smoothUnknown"));
   });
 });
 

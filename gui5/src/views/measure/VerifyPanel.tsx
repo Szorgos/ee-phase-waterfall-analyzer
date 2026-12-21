@@ -83,7 +83,17 @@ function ProposalTable({
             data-changed={r.changed ? "true" : "false"}
           >
             <span className="min-w-0">
-              {r.cur
+              {r.cur && Math.abs(r.cur.freq - r.next.freq) > 0.05
+                ? // A frekvencia is mozdult: a régit is kiírjuk (különben a sor változatlannak látszhat; U4 élő próba)
+                  t("verify.rowChangedFreq", {
+                    f0: hz(r.cur),
+                    f1: hz(r.next),
+                    g0: g(r.cur),
+                    g1: g(r.next),
+                    q0: q(r.cur),
+                    q1: q(r.next),
+                  })
+                : r.cur
                 ? t("verify.rowChanged", { f: hz(r.next), g0: g(r.cur), g1: g(r.next), q0: q(r.cur), q1: q(r.next) })
                 : t("verify.rowNew", { f: hz(r.next), g1: g(r.next), q1: q(r.next) })}
             </span>
@@ -165,9 +175,15 @@ export function VerifyPanel({ t }: { t: T }) {
 
   // 4–6. Javaslat vagy leállás
   const stop = res.refine_stop_reason;
-  const prepared = planRoomRefine(room, dsp);
+  // Alkalmazás után a lánc már a javaslat: az összevetés alapja ekkor a kör előtti lánc (a visszavonás pillanatképe),
+  // különben a táblázat minden sort „változatlan”-nak mutatna (U4 élő próba)
+  const lastUndo = room.refineUndo[room.refineUndo.length - 1];
+  const appliedSnap =
+    lastUndo && room.refineAppliedRound !== null && room.refineAppliedRound === res.refine_round ? lastUndo.snapshot : null;
+  const base = appliedSnap ?? dsp;
+  const prepared = planRoomRefine(room, base);
   const curFor = (side: "L" | "R" | "common"): MeasurementBand[] => {
-    const bands = side === "R" && dsp.eqSplit ? dsp.bandsR : dsp.bands;
+    const bands = side === "R" && base.eqSplit ? base.bandsR : base.bands;
     return bands.map(eqPayloadToRefineBand);
   };
   let tables: Array<{ rows: RefineRow[]; title?: string; id: string; curCount: number }> = [];
@@ -187,7 +203,7 @@ export function VerifyPanel({ t }: { t: T }) {
   // A motor a lánc sávjait megtartja és újakat fűz hozzá; ha a mostani EQ-ban több sáv van, a lánc a mérés óta változott
   const eqChangedSince = tables.some((tb) => tb.curCount > tb.rows.length);
   const unverified = Math.max(0, room.pointCount - (res.verify_point_count ?? 0));
-  const applied = prepared !== null && room.refineAppliedRound === prepared.round;
+  const applied = prepared !== null && appliedSnap !== null;
   const skipped = res.refine_skipped_dips ?? [];
   const hasProposal = typeof res.refine_round === "number" && !stop;
 
@@ -296,7 +312,9 @@ export function VerifyPanel({ t }: { t: T }) {
           )}
           {prepared && (
             <span className="text-ink tabular-nums" data-testid="verify-preamp">
-              {t("verify.preamp", { v: f1(prepared.preampDb), cur: f1(dsp.preamp) })}
+              {appliedSnap
+                ? t("verify.preampApplied", { v: f1(prepared.preampDb), cur: f1(appliedSnap.preamp) })
+                : t("verify.preamp", { v: f1(prepared.preampDb), cur: f1(dsp.preamp) })}
             </span>
           )}
           {skipped.length > 0 && (

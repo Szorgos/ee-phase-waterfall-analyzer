@@ -531,6 +531,14 @@ function takeRoomSnapshot(limiterAutoOn: boolean): RoomPreApplySnapshot {
 
 /** A pillanatkép visszaírása a motorba (az alapkorrekció és a finomító körök visszavonása is ezt használja). */
 function restoreRoomSnapshot(snap: RoomPreApplySnapshot, abOriginal: boolean): void {
+  // A felület saját EQ-állapota is a pillanatképre áll (mint az importálásnál): a motor a `set_eq`-et a küldőnek
+  // nem tükrözi vissza, így különben az EQ-nézet és az „Ellenőrzés” táblázata a visszavont sávokat mutatná (U4)
+  useDspStore.setState({
+    bands: snap.bands.map((b) => ({ ...b })),
+    bandsR: snap.eqSplit ? snap.bandsR.map((b) => ({ ...b })) : [],
+    eqSplit: snap.eqSplit,
+    preamp: snap.preamp,
+  });
   sendEngineMessage({
     type: "set_eq",
     bands: snap.bands,
