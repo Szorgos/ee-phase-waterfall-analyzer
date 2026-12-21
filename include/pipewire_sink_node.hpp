@@ -1482,6 +1482,7 @@ private:
                std::abs(a.opts.upsamplePassbandEnd - b.opts.upsamplePassbandEnd) < 1e-4 &&
                std::abs(a.opts.upsampleStopbandBegin - b.opts.upsampleStopbandBegin) < 1e-4 &&
                std::abs(a.opts.upsampleHeadroomDb - b.opts.upsampleHeadroomDb) < 1e-3f &&
+               a.opts.upsampleTaps == b.opts.upsampleTaps &&
                a.opts.upsampleThreads == b.opts.upsampleThreads &&
                a.opts.dedicatedCore == b.opts.dedicatedCore;
     }

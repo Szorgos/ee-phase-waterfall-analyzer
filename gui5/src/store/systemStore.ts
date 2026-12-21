@@ -187,6 +187,7 @@ export function buildAudioOptsPayload(
     out.upsamplePhase = Number.isFinite(ph) ? Math.max(0, Math.min(50, ph)) : 25;
     const hr = Number(opts.upsampleHeadroomDb ?? -1);
     out.upsampleHeadroomDb = [0, -1, -3, -6].includes(hr) ? hr : -1;
+    out.upsampleTaps = sanitizeUpsampleTaps(opts.upsampleTaps);
 
     const custom: Record<string, number> = {};
     if (opts.upsampleCustom && typeof opts.upsampleCustom === "object") {
@@ -235,13 +236,25 @@ export function buildAudioOptsPayload(
   return out;
 }
 
+export const UPSAMPLE_TAPS_MIN = 100;
+export const UPSAMPLE_TAPS_MAX = 30000;
+
+/** Szűrőhossz (taps) ellenőrzése küldés előtt: csak 0 (automatikus) vagy 100–30 000 közötti egész engedett. */
+export function sanitizeUpsampleTaps(v: unknown): number {
+  const n = Number(v);
+  if (!Number.isFinite(n) || !Number.isInteger(n)) return 0;
+  if (n === 0) return 0;
+  if (n < UPSAMPLE_TAPS_MIN || n > UPSAMPLE_TAPS_MAX) return 0;
+  return n;
+}
+
 export const UPSAMPLE_PRESETS: Readonly<
-  Record<number, { passbandEnd: number; stopbandBegin: number; precision: number; phase: number }>
+  Record<number, { passbandEnd: number; stopbandBegin: number; precision: number; phase: number; taps: number }>
 > = {
-  0: { passbandEnd: 0.95, stopbandBegin: 1.0, precision: 28, phase: 50 }, // Lineáris
-  1: { passbandEnd: 0.95, stopbandBegin: 1.0, precision: 28, phase: 25 }, // Köztes
-  2: { passbandEnd: 0.95, stopbandBegin: 1.0, precision: 28, phase: 0 }, // Minimum
-  4: { passbandEnd: 0.997, stopbandBegin: 1.0, precision: 32, phase: 50 }, // Referencia
+  0: { passbandEnd: 0.95, stopbandBegin: 1.0, precision: 28, phase: 50, taps: 0 }, // Lineáris
+  1: { passbandEnd: 0.95, stopbandBegin: 1.0, precision: 28, phase: 25, taps: 0 }, // Köztes
+  2: { passbandEnd: 0.95, stopbandBegin: 1.0, precision: 28, phase: 0, taps: 0 }, // Minimum
+  4: { passbandEnd: 0.997, stopbandBegin: 1.0, precision: 32, phase: 50, taps: 0 }, // Referencia
 };
 
 let toastSeq = 1;
@@ -786,6 +799,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
       upsampleStopbandBegin: p.stopbandBegin,
       upsamplePrecision: p.precision,
       upsamplePhase: p.phase,
+      upsampleTaps: p.taps,
     });
   },
 

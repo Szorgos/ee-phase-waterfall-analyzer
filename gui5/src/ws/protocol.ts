@@ -661,6 +661,7 @@ export interface AudioOptsData {
   upsamplePrecision?: number;
   upsamplePhase?: number;
   upsampleHeadroomDb?: number;
+  upsampleTaps?: number;
   upsampleCustom?: Record<string, number>;
   upsampleThreads?: number;
   upsampleMaxRate?: number;

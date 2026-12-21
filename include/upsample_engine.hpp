@@ -160,7 +160,7 @@ public:
     bool init(uint32_t srcRate, uint32_t dstRate, uint32_t channels = 2,
               int precision = 28, double phase = 25.0,
               double passbandEnd = 0.95, double stopbandBegin = 1.00,
-              float headroomDb = -1.0f, int engineType = 0) {
+              float headroomDb = -1.0f, int engineType = 0, int taps = 0) {
         reset();
         srcRate_ = srcRate;
         dstRate_ = dstRate;
@@ -176,8 +176,11 @@ public:
         if (engineType == static_cast<int>(audioopt::UpsampleEngineType::Fft64) ||
             engineType == static_cast<int>(audioopt::UpsampleEngineType::FftDD)) {
             const bool isDD = (engineType == static_cast<int>(audioopt::UpsampleEngineType::FftDD));
-            const double beta = isDD ? 35.2 : 34.5;
-            if (fftStream_.init(srcRate, dstRate, channels, passbandEnd, beta, phase, isDD)) {
+            const int effTaps = (taps <= 0) ? 0 : std::clamp(taps, audioopt::kUpsampleTapsMin, audioopt::kUpsampleTapsMax);
+            const double beta = (effTaps > 0)
+                                    ? srcconv::fft64::kaiserBetaForPrecision(precision)
+                                    : (isDD ? 35.2 : 34.5);
+            if (fftStream_.init(srcRate, dstRate, channels, passbandEnd, beta, phase, isDD, effTaps)) {
                 useFft64_ = true;
                 active_ = true;
                 return true;
@@ -249,7 +252,8 @@ public:
                     opts.upsamplePassbandEnd,
                     opts.upsampleStopbandBegin,
                     opts.upsampleHeadroomDb,
-                    opts.upsampleEngine);
+                    opts.upsampleEngine,
+                    opts.upsampleTaps);
     }
 
     /**
@@ -400,6 +404,10 @@ public:
     bool isFilterOnly() const { return down_ != nullptr; }
     /** A ténylegesen futó motor: 0 = libsoxr, 1 = Aqulify FFT64, 2 = Aqulify FFT-DD (audioopt::UpsampleEngineType). */
     int engineType() const { return useFft64_ ? (fftStream_.isDD() ? 2 : 1) : 0; }
+    /** Az aktív FFT64/FFT-DD kimeneti blokkmérete (keretben; libsoxr-nél 0). */
+    size_t fftBlockOutSize() const { return (active_ && useFft64_) ? fftStream_.blockOutSize() : 0; }
+    /** Az aktív FFT64/FFT-DD szűrő tényleges hossza (tap; libsoxr-nél 0). */
+    size_t fftTapsInUse() const { return (active_ && useFft64_) ? fftStream_.tapsInUse() : 0; }
     uint32_t srcRate() const { return srcRate_; }
     /** A felhasználói szűrő kimeneti mintavétele (szűrő a DAC rátáján: a köztes 2·srcRate). */
     uint32_t dstRate() const { return dstRate_; }

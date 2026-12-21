@@ -18,6 +18,7 @@
 
 #include "upsample_engine.hpp"
 #include "live_upsample.hpp"
+#include "live_upsample_bridge.hpp"
 
 static int g_fail = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { ++g_fail; std::printf("  [HIBA] " __VA_ARGS__); } else { std::printf("  [OK]   " __VA_ARGS__); } std::printf("\n"); } while (0)
@@ -1085,6 +1086,215 @@ static void testFixedRateTarget() {
           "RF10: ha a rögzített ráta nincs a tudott ráták között, nincs átalakítás");
 }
 
+// =========================================================================
+// Szűrőhossz (upsampleTaps) tesztek: T2 bitazonosság, T3 valódi hatás, T4 flush, T5 élő híd
+// =========================================================================
+static void testUpsampleTaps() {
+    using namespace ee_analyzer;
+    namespace ao = ee_analyzer::audioopt;
+    std::printf("\n[TAPS] Szűrőhossz (upsampleTaps): valódi hatás, 1/10 kHz, libsoxr változatlan, flush, élő híd\n");
+
+    // 1. Valódi hatás és impulzusválasz: 256 vs 4096 vs 30000 tap (FFT64 és FFT-DD)
+    for (int engType : { 1, 2 }) {
+        const char* engName = (engType == 1) ? "FFT64" : "FFT-DD";
+        const int tapsList[3] = { 256, 4096, 30000 };
+        size_t blockOut[3] = {};
+        size_t usedTaps[3] = {};
+        double midDelay[3] = {};
+        size_t ringSpan[3] = {};
+
+        const uint32_t srcRate = 44100, dstRate = 88200;
+        const size_t inFrames = 65536;
+        std::vector<float> imp(inFrames * 2, 0.0f);
+        imp[2 * (inFrames / 2)] = 0.8f;
+        imp[2 * (inFrames / 2) + 1] = 0.8f;
+
+        for (int ti = 0; ti < 3; ++ti) {
+            ao::AudioOptions o;
+            o.upsampleEngine = engType;
+            o.upsamplePrecision = 28;
+            o.upsamplePhase = 50.0;
+            o.upsamplePassbandEnd = 0.95;
+            o.upsampleHeadroomDb = 0.0f;
+            o.upsampleTaps = tapsList[ti];
+
+            UpsampleEngine e;
+            CHECK(e.initWithOptions(srcRate, dstRate, 2, o) && e.isActive() && e.engineType() == engType,
+                  "T3 (%s, taps=%d): initWithOptions sikeres", engName, tapsList[ti]);
+            blockOut[ti] = e.fftBlockOutSize();
+            usedTaps[ti] = e.fftTapsInUse();
+
+            // Késleltetés mérése 1 bemeneti blokk + egy kis adag után
+            double dMid = 0.0;
+            const std::vector<float> y = runEngineAll(e, imp, 2.0, &dMid);
+            midDelay[ti] = dMid;
+
+            // Tényleges impulzus-csengés hossza a kimenetben (csúcs körüli > 1e-5 tartomány)
+            const size_t outF = y.size() / 2;
+            size_t pk = 0;
+            for (size_t i = 0; i < outF; ++i)
+                if (std::abs(y[2 * i]) > std::abs(y[2 * pk])) pk = i;
+            size_t firstNz = pk, lastNz = pk;
+            for (size_t i = 0; i < outF; ++i) {
+                if (std::abs(y[2 * i]) > 1e-5f) {
+                    if (i < firstNz) firstNz = i;
+                    if (i > lastNz) lastNz = i;
+                }
+            }
+            ringSpan[ti] = (lastNz >= firstNz) ? (lastNz - firstNz) : 0;
+        }
+        CHECK(usedTaps[0] < usedTaps[1] && usedTaps[1] < usedTaps[2],
+              "T3 (%s): tapsInUse növekvő (%zu < %zu < %zu)", engName, usedTaps[0], usedTaps[1], usedTaps[2]);
+        CHECK(blockOut[0] < blockOut[1] && blockOut[1] < blockOut[2],
+              "T3 (%s): blokkméret növekvő (%zu < %zu < %zu)", engName, blockOut[0], blockOut[1], blockOut[2]);
+        CHECK(ringSpan[0] < ringSpan[1] && ringSpan[1] < ringSpan[2],
+              "T3 (%s): impulzusválasz csengéshossza növekvő (%zu < %zu < %zu)", engName, ringSpan[0], ringSpan[1], ringSpan[2]);
+        CHECK(midDelay[0] < midDelay[1] && midDelay[1] < midDelay[2],
+              "T3 (%s): delayFrames() eltér és nő (%.0f < %.0f < %.0f)", engName, midDelay[0], midDelay[1], midDelay[2]);
+
+        // 100 és 512 tapnál az 1 kHz-es és 10 kHz-es szinusz 0,1 dB-en belül megmarad (beta a precision-ből)
+        for (int shortTaps : { 100, 512 }) {
+            ao::AudioOptions o;
+            o.upsampleEngine = engType;
+            o.upsamplePrecision = 28;
+            o.upsamplePhase = 25.0;
+            o.upsamplePassbandEnd = 0.95;
+            o.upsampleHeadroomDb = 0.0f;
+            o.upsampleTaps = shortTaps;
+
+            const size_t nIn = 44100;
+            std::vector<float> sig(nIn * 2);
+            for (size_t i = 0; i < nIn; ++i) {
+                sig[2 * i]     = static_cast<float>(0.5 * std::sin(2.0 * kPi * 1000.0 * i / srcRate));
+                sig[2 * i + 1] = static_cast<float>(0.5 * std::sin(2.0 * kPi * 10000.0 * i / srcRate));
+            }
+            UpsampleEngine e;
+            e.initWithOptions(srcRate, dstRate, 2, o);
+            const std::vector<float> y = runEngineAll(e, sig, 2.0);
+            const double a1k = toneAmp(y, 0, dstRate / 4, dstRate / 2, 1000.0, dstRate);
+            const double a10k = toneAmp(y, 1, dstRate / 4, dstRate / 2, 10000.0, dstRate);
+            const double d1k = 20.0 * std::log10(a1k / 0.5);
+            const double d10k = 20.0 * std::log10(a10k / 0.5);
+            CHECK(std::abs(d1k) <= 0.1 && std::abs(d10k) <= 0.1,
+                  "T3 (%s, taps=%d): 1 kHz (%.4f dB) és 10 kHz (%.4f dB) 0,1 dB-en belül megmarad",
+                  engName, shortTaps, d1k, d10k);
+        }
+    }
+
+    // 2. libsoxr kimenete változatlan marad bármely upsampleTaps értékre (bitre azonos)
+    {
+        const uint32_t srcRate = 44100, dstRate = 88200;
+        const size_t nIn = 22050;
+        std::vector<float> sig(nIn * 2);
+        for (size_t i = 0; i < nIn; ++i) {
+            sig[2 * i]     = static_cast<float>(0.4 * std::sin(2.0 * kPi * 1000.0 * i / srcRate));
+            sig[2 * i + 1] = static_cast<float>(0.4 * std::sin(2.0 * kPi * 7000.0 * i / srcRate));
+        }
+        auto runSoxr = [&](int taps) {
+            ao::AudioOptions o;
+            o.upsampleEngine = 0;
+            o.upsamplePrecision = 28;
+            o.upsamplePhase = 25.0;
+            o.upsamplePassbandEnd = 0.95;
+            o.upsampleHeadroomDb = -1.0f;
+            o.upsampleTaps = taps;
+            UpsampleEngine e;
+            e.initWithOptions(srcRate, dstRate, 2, o);
+            return runEngineAll(e, sig, 2.0);
+        };
+        const auto y0 = runSoxr(0);
+        const auto y256 = runSoxr(256);
+        const auto y30k = runSoxr(30000);
+        CHECK(y0.size() == y256.size() && y0.size() == y30k.size() &&
+              std::memcmp(y0.data(), y256.data(), y0.size() * sizeof(float)) == 0 &&
+              std::memcmp(y0.data(), y30k.data(), y0.size() * sizeof(float)) == 0,
+              "T3 (libsoxr): upsampleTaps=0/256/30000 bitre azonos kimenetet ad (%zu minta)", y0.size());
+    }
+
+    // 3. T4: UpsampleEngine::flush() – a szám vége nem vész el (30000 és 256 tap; 44,1->88,2 / 352,8 / 96 kHz)
+    {
+        const uint32_t dstRates[3] = { 88200, 352800, 96000 };
+        for (uint32_t dst : dstRates) {
+            for (int taps : { 256, 30000 }) {
+                const uint32_t src = 44100;
+                const size_t nIn = 44100 + 12345; // nem kerek blokkméret
+                std::vector<float> sig(nIn * 2);
+                for (size_t i = 0; i < nIn; ++i) {
+                    const float v = static_cast<float>(0.5 * std::sin(2.0 * kPi * 1000.0 * i / src));
+                    sig[2 * i] = sig[2 * i + 1] = v;
+                }
+                ao::AudioOptions o;
+                o.upsampleEngine = 1;
+                o.upsamplePrecision = 28;
+                o.upsamplePhase = 25.0;
+                o.upsamplePassbandEnd = 0.95;
+                o.upsampleHeadroomDb = 0.0f;
+                o.upsampleTaps = taps;
+                UpsampleEngine e;
+                e.initWithOptions(src, dst, 2, o);
+                const double ratio = static_cast<double>(dst) / static_cast<double>(src);
+                const std::vector<float> y = runEngineAll(e, sig, ratio);
+                const size_t outFrames = y.size() / 2;
+                const size_t expFrames = static_cast<size_t>(std::llround(static_cast<double>(nIn) * ratio));
+                // Utolsó 50 ms RMS energiája
+                const size_t tailFrames = dst / 20;
+                double rms = 0.0;
+                if (outFrames >= tailFrames) {
+                    const size_t st = outFrames - tailFrames;
+                    for (size_t i = st; i < outFrames; ++i)
+                        rms += static_cast<double>(y[2 * i]) * y[2 * i];
+                    rms = std::sqrt(rms / static_cast<double>(tailFrames));
+                }
+                CHECK(outFrames == expFrames && rms > 0.25,
+                      "T4 flush (FFT64, 44,1->%u, taps=%d): keretek %zu==%zu, utolsó 50 ms RMS=%.3f (>0,25)",
+                      dst, taps, outFrames, expFrames, rms);
+            }
+        }
+    }
+
+    // 4. T5: Élő híd (LiveUpsampleBridge): 512 és 30000 tapnál 0 alulcsordulás, stabil prefilled
+    {
+        size_t target512 = 0, target30k = 0;
+        for (int taps : { 512, 30000 }) {
+            livebridge::LiveUpsampleBridge bridge;
+            ao::AudioOptions o;
+            o.upsampleEngine = 1;
+            o.upsamplePrecision = 28;
+            o.upsamplePhase = 25.0;
+            o.upsamplePassbandEnd = 0.95;
+            o.upsampleHeadroomDb = -1.0f;
+            o.upsampleTaps = taps;
+
+            const uint32_t src = 44100, dst = 88200;
+            CHECK(bridge.configure(src, dst, o, nullptr, false),
+                  "T5 élő híd (FFT64, taps=%d): configure sikeres", taps);
+            if (taps == 512) target512 = bridge.targetFillFrames();
+            else target30k = bridge.targetFillFrames();
+
+            // Determinisztikus szinkron szimuláció: 2,5 s hang, 512 keretes bemenet / 1024 keretes kimenet
+            std::vector<float> inBlk(512 * 2), outBlk(1024 * 2);
+            size_t phaseIdx = 0;
+            bool becamePrefilled = false;
+            for (int iter = 0; iter < 220; ++iter) {
+                for (size_t i = 0; i < 512; ++i) {
+                    const float v = static_cast<float>(0.3 * std::sin(2.0 * kPi * 1000.0 * (phaseIdx++) / src));
+                    inBlk[2 * i] = inBlk[2 * i + 1] = v;
+                }
+                bridge.pushInput(inBlk.data(), 512);
+                while (bridge.stepOnce()) {}
+                bridge.pullOutput(outBlk.data(), 1024);
+                if (bridge.status().prefilled) becamePrefilled = true;
+            }
+            const auto st = bridge.status();
+            CHECK(becamePrefilled && st.prefilled && st.underruns == 0,
+                  "T5 élő híd (FFT64, taps=%d): prefilled=%d, underruns=%llu (target=%zu)",
+                  taps, st.prefilled ? 1 : 0, (unsigned long long)st.underruns, bridge.targetFillFrames());
+        }
+        CHECK(target512 < target30k,
+              "T5 élő híd: 512 tapnál kisebb az előtöltés, mint 30000 tapnál (%zu < %zu)", target512, target30k);
+    }
+}
+
 template <class EngT = ee_analyzer::UpsampleEngine>
 static void testUpsampleDspSuite() {
     testK2RulesMatrix();
@@ -1117,6 +1327,7 @@ int main() {
     testFilterOnlyEngine();
     testSyncDefaults();
     testFixedRateTarget();
+    testUpsampleTaps();
 
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;

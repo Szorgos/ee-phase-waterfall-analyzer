@@ -2776,5 +2776,15 @@
   "verify.rowChangedFreq": "{f0} → {f1} Hz: {g0} → {g1} dB, Q {q0} → {q1}",
   "meas.eqEngineActive": "EQ active in the engine",
   "verify.engineEqUnknown": "EQ is active in the engine, but it was not applied from here in this session (for example after reloading the page or from another device), so it is not known which correction or round it is. The verification measurement measures the current settings.",
-  "verify.inChainAlready": "The proposal (round {round}) is already in the engine chain. Another verification measurement shows its effect."
+  "verify.inChainAlready": "The proposal (round {round}) is already in the engine chain. Another verification measurement shows its effect.",
+  "ao.rateHint": "Choose 'Follow source' for upsampling and mixed sample rates, otherwise the system may resample the audio.",
+  "ups.taps": "Filter length (taps)",
+  "ups.tapsAuto": "Automatic",
+  "ups.tapsErrRange": "Filter length must be an integer between 100 and 30,000.",
+  "ups.tapsSoxrHint": "libsoxr derives filter length from passband, stopband, and precision.",
+  "ups.tapsFftHint": "100–30,000 taps. Shorter filters reduce latency and CPU load; in manual mode, Precision controls rolloff.",
+  "ups.stopbandFftHint": "Aqulify FFT engines always use a 100% stopband.",
+  "ups.precisionFftAutoHint": "With automatic length, FFT engines use fixed maximum precision; active with manual filter length.",
+  "ups.followRateWarn": "Sample rate is set to 'System default': the system may resample upsampled audio back to its base rate. Switch to 'Follow source' or exclusive mode.",
+  "ups.switchFollowBtn": "Switch to: Follow source"
 }

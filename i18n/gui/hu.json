@@ -2776,5 +2776,15 @@
   "verify.rowChangedFreq": "{f0} → {f1} Hz: {g0} → {g1} dB, Q {q0} → {q1}",
   "meas.eqEngineActive": "a motorban EQ él",
   "verify.engineEqUnknown": "A motorban EQ él, de ebben a munkamenetben nem innen alkalmaztad (például a lap újratöltése vagy másik eszköz miatt), ezért nem ismert, melyik korrekció vagy kör ez. Az ellenőrző mérés a mostani beállítást méri.",
-  "verify.inChainAlready": "A javaslat ({round}. kör) már a motor láncában van. A hatását egy újabb ellenőrző mérés mutatja meg."
+  "verify.inChainAlready": "A javaslat ({round}. kör) már a motor láncában van. A hatását egy újabb ellenőrző mérés mutatja meg.",
+  "ao.rateHint": "Felmintavételezéshez és eltérő rátájú fájlokhoz válaszd „A forrást követi” módot, különben a rendszer visszaalakíthatja a hangot.",
+  "ups.taps": "Szűrőhossz (taps)",
+  "ups.tapsAuto": "Automatikus",
+  "ups.tapsErrRange": "A szűrőhossz 100 és 30 000 közötti egész szám lehet.",
+  "ups.tapsSoxrHint": "A libsoxr a szűrőhosszt a sávszélességből, a záró sávból és a pontosságból számolja.",
+  "ups.tapsFftHint": "100–30 000 tap. Rövidebb szűrő kisebb késést és terhelést ad; kézi értéknél a Pontosság állítja a lefutást.",
+  "ups.stopbandFftHint": "Az Aqulify FFT motoroknál a záró sáv mindig 100%.",
+  "ups.precisionFftAutoHint": "Automatikus hossznál az FFT motor rögzített maximális pontossággal számol; kézi szűrőhossznál aktív.",
+  "ups.followRateWarn": "A mintavétel „A rendszer beállítása” módban van: a rendszer visszaalakíthatja a felmintavételezett hangot az alaprátára. Válts „A forrást követi” vagy kizárólagos módra.",
+  "ups.switchFollowBtn": "Váltás: A forrást követi"
 }

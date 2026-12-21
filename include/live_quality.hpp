@@ -105,6 +105,13 @@ inline void applyTierWithUpsample(ParamData& d, int& upsampleEngine, int& upsamp
     upsamplePreset = preset(tier).upsamplePreset;
 }
 
+/** A fokozat teljes beírása a szűrőhossz (upsampleTaps = 0, automatikus) visszaállításával együtt. */
+inline void applyTierWithUpsample(ParamData& d, int& upsampleEngine, int& upsamplePreset, int& upsampleTaps, int32_t tier) {
+    if (tier < kTierLow || tier > kTierBest) return;
+    applyTierWithUpsample(d, upsampleEngine, upsamplePreset, tier);
+    upsampleTaps = 0;
+}
+
 /**
  * A ParamData fokozatmezői egyeznek-e a fokozattal.
  * A Legjobb fokozat szigorú (kFlagOutStage és ditherMode == 2 is kell hozzá); a Kis gépigény és a
@@ -139,10 +146,16 @@ inline void applyEffectiveDither(ParamData& eff, const ParamData& saved, int dev
     if (eff.has(kFlagOutStage) && eff.ditherMode != 0) eff.limDither = 0;
 }
 
-/** A fokozat felmintavételezési szűrője egyezik-e (motor és előbeállítás). */
-inline bool matchesUpsample(int engine, int upsamplePreset, int32_t tier) {
+/** A fokozat felmintavételezési szűrője egyezik-e (motor, előbeállítás és automatikus szűrőhossz). */
+inline bool matchesUpsample(int engine, int upsamplePreset, int32_t tier, int upsampleTaps = 0) {
     if (tier < kTierLow || tier > kTierBest) return false;
+    if (upsampleTaps != 0) return false;
     return engine == preset(tier).upsampleEngine && upsamplePreset == preset(tier).upsamplePreset;
+}
+
+/** A fokozat felmintavételezési szűrője egyezik-e az AudioOptions alapján. */
+inline bool matchesUpsample(const audioopt::AudioOptions& o, int32_t tier) {
+    return matchesUpsample(o.upsampleEngine, o.upsamplePreset, tier, o.upsampleTaps);
 }
 
 // ------------------------------------------------------------------ késésbecslés (mintában, a lánc rátáján)

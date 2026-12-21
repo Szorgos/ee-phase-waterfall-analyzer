@@ -3472,6 +3472,61 @@ static void testUpsampleOptionsK17() {
         json::parse(j, vGood);
         OptT oRestored = audioopt::fromJson(vGood);
         CHECK(oGood == oRestored, "AudioOptions felmintavételezés oda-vissza mentés azonos");
+
+        // 4. Szűrőhossz (upsampleTaps): tartomány, JSON kerek út, előbeállítás és fokozat-egyezés
+        CHECK(oLegacy.upsampleTaps == 0, "Régi JSON: upsampleTaps alapértelmezett 0 (automatikus)");
+        {
+            const int inVals[]  = { 0, -5, 1, 99, 100, 4096, 30000, 30001, 1000000 };
+            const int expVals[] = { 0, 100, 100, 100, 100, 4096, 30000, 30000, 30000 };
+            bool rangeOk = true;
+            for (size_t i = 0; i < sizeof(inVals) / sizeof(inVals[0]); ++i) {
+                OptT t;
+                t.upsamplePreset = 4;
+                t.upsampleTaps = inVals[i];
+                audioopt::sanitize(t);
+                if (t.upsampleTaps != expVals[i]) rangeOk = false;
+                if (expVals[i] > 0 && t.upsamplePreset != 3) rangeOk = false;
+                if (expVals[i] == 0 && t.upsamplePreset != 4) rangeOk = false;
+            }
+            CHECK(rangeOk, "upsampleTaps sanitize: 0->0, (-5,1,99)->100, (30001,1000000)->30000, kézi->Egyéni (3)");
+
+            // Gyári előbeállítás visszaállítja automatikusra (0), az Egyéni (3) nem
+            OptT p;
+            p.upsampleTaps = 4096;
+            audioopt::sanitize(p);
+            audioopt::applyUpsamplePreset(p, 3);
+            CHECK(p.upsampleTaps == 4096, "applyUpsamplePreset(3/Egyéni) megőrzi a kézi szűrőhosszt");
+            audioopt::applyUpsamplePreset(p, 4);
+            CHECK(p.upsampleTaps == 0 && p.upsamplePreset == 4, "applyUpsamplePreset(4/Referencia) visszaállítja upsampleTaps=0-ra");
+
+            // JSON kerek út kézi értékkel és szélsőértékkel
+            OptT jt;
+            jt.upsampleEngine = 1;
+            jt.upsampleTaps = 4096;
+            audioopt::sanitize(jt);
+            json::Value vJt;
+            CHECK(json::parse(audioopt::toJson(jt), vJt) && audioopt::fromJson(vJt) == jt &&
+                  audioopt::fromJson(vJt).upsampleTaps == 4096,
+                  "upsampleTaps JSON kerek út (4096)");
+            json::Value vClamp;
+            CHECK(json::parse("{\"upsampleTaps\":1000000}", vClamp) &&
+                  audioopt::fromJson(vClamp).upsampleTaps == 30000 &&
+                  audioopt::fromJson(vClamp).upsamplePreset == 3,
+                  "upsampleTaps JSON felső korlát (1000000 -> 30000, Egyéni)");
+            json::Value vNeg;
+            CHECK(json::parse("{\"upsampleTaps\":-5}", vNeg) &&
+                  audioopt::fromJson(vNeg).upsampleTaps == 100,
+                  "upsampleTaps JSON alsó korlát (-5 -> 100)");
+
+            // Hangminőség-fokozat (live_quality.hpp): kézi taps mellett soha nem gyári fokozat
+            CHECK(liveq::matchesUpsample(0, 4, liveq::kTierBest, 0), "matchesUpsample: taps=0 -> Legjobb egyezik");
+            CHECK(!liveq::matchesUpsample(0, 4, liveq::kTierBest, 512), "matchesUpsample: kézi taps!=0 -> nem Legjobb");
+            CHECK(!liveq::matchesUpsample(0, 1, liveq::kTierBalanced, 256), "matchesUpsample: kézi taps!=0 -> nem Kiegyensúlyozott");
+            ParamData pd = transparentParams();
+            int eng = 1, pre = 3, taps = 4096;
+            liveq::applyTierWithUpsample(pd, eng, pre, taps, liveq::kTierBest);
+            CHECK(eng == 0 && pre == 4 && taps == 0, "applyTierWithUpsample visszaállítja upsampleTaps=0-ra");
+        }
     } else {
         CHECK(false, "K17: audioopt::AudioOptions felmintavételezés mezők nincsenek megvalósítva");
     }
@@ -3704,6 +3759,67 @@ static void testBridgeQualityTier() {
         std::lock_guard<std::mutex> lk(mu);
         CHECK(!r[0].empty() && std::memcmp(&cur, &orig, sizeof(ParamData)) == 0 && optSets == 2,
               "ismeretlen fokozat: error quality_tier, nincs változás");
+    }
+
+    // Szűrőhossz (upsampleTaps): kézi taps -> „Egyéni”; set_quality_tier -> 0; undo_quality_tier -> régi érték vissza
+    {
+        wsSendText(s, R"({"type":"set_audio_opts","opts":{"upsampleEngine":1,"upsampleTaps":4096}})");
+        auto rSet = wsWaitForAll(s, { "\"type\":\"audio_opts\"" }, 3000);
+        CHECK(rSet[0].find("\"upsampleTaps\":4096") != std::string::npos &&
+                  rSet[0].find("\"upsamplePreset\":3") != std::string::npos,
+              "set_audio_opts kézi upsampleTaps=4096 -> audio_opts visszaadja és Egyéni szűrő");
+
+        // Kézi taps mellett a state.quality fokozata „Egyéni” akkor is, ha a ParamData a Legjobb mezőin áll
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            liveq::applyTier(cur, liveq::kTierBest);
+            opts.upsampleEngine = 0;
+            opts.upsamplePreset = 4; // direkt teszt: akkor is custom, ha engine/preset egyezne, de taps != 0
+            opts.upsampleTaps = 4096;
+        }
+        std::string msgCustom;
+        net::socket_t cCustom = wsConnectLive(47904, "/", &msgCustom);
+        if (msgCustom.find("\"type\":\"state\"") == std::string::npos) msgCustom = wsWaitFor(cCustom, "\"type\":\"state\"", 2000);
+        net::closeSocket(cCustom);
+        q = qualityObj(msgCustom);
+        CHECK(q.find("\"tier\":\"custom\"") != std::string::npos,
+              "kézi upsampleTaps=4096 mellett a state.quality fokozata „Egyéni” (%s)", q.c_str());
+
+        // Vissza FFT64 + 4096 tapra, majd set_quality_tier("best") -> upsampleTaps = 0
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            opts.upsampleEngine = 1;
+            opts.upsamplePreset = 3;
+            opts.upsampleTaps = 4096;
+        }
+        wsSendText(s, R"({"type":"set_quality_tier","tier":"best"})");
+        auto rTier = wsWaitForAll(s, { "\"type\":\"audio_opts\"", "\"reason\":\"sync\"" }, 3000);
+        CHECK(rTier[0].find("\"upsampleTaps\":0") != std::string::npos &&
+                  rTier[0].find("\"upsamplePreset\":4") != std::string::npos,
+              "set_quality_tier kézi taps mellett: audio_opts upsampleTaps=0");
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            CHECK(opts.upsampleTaps == 0 && opts.upsampleEngine == 0 && opts.upsamplePreset == 4,
+                  "set_quality_tier után a tárolt upsampleTaps=0 (%d)", opts.upsampleTaps);
+        }
+        q = qualityObj(rTier[1]);
+        CHECK(q.find("\"tier\":\"best\"") != std::string::npos && q.find("\"undo\":true") != std::string::npos,
+              "set_quality_tier után state.quality best + undo (%s)", q.c_str());
+
+        // undo_quality_tier -> a régi upsampleTaps (4096) visszajön
+        wsSendText(s, R"({"type":"undo_quality_tier"})");
+        auto rUndo = wsWaitForAll(s, { "\"type\":\"audio_opts\"", "\"reason\":\"sync\"" }, 3000);
+        CHECK(rUndo[0].find("\"upsampleTaps\":4096") != std::string::npos,
+              "undo_quality_tier: audio_opts visszaadja a régi upsampleTaps=4096 értéket");
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            CHECK(opts.upsampleTaps == 4096 && opts.upsampleEngine == 1 && opts.upsamplePreset == 3,
+                  "undo_quality_tier után a tárolt upsampleTaps=4096, engine=1, preset=3 (%d/%d/%d)",
+                  opts.upsampleTaps, opts.upsampleEngine, opts.upsamplePreset);
+        }
+        q = qualityObj(rUndo[1]);
+        CHECK(q.find("\"tier\":\"custom\"") != std::string::npos && q.find("\"undo\":false") != std::string::npos,
+              "undo_quality_tier után ismét „Egyéni” és undo=false (%s)", q.c_str());
     }
     net::closeSocket(s);
     bridge.stop();
