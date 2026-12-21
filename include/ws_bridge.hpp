@@ -1574,7 +1574,16 @@ private:
 
             startAsync([this, localSock, targetCopy]() {
                 std::string leftover, err;
-                net::socket_t remSock = relayManager_.connectTarget(targetCopy, leftover, err);
+                net::socket_t remSock = net::kInvalidSocket;
+                try {
+                    remSock = relayManager_.connectTarget(targetCopy, leftover, err);
+                } catch (const std::exception& e) {   // a kérő a meglévő relay_error "failed" választ kapja
+                    logWorkerException("relay-kapcsolódás", e.what());
+                    err = "failed";
+                } catch (...) {
+                    logWorkerException("relay-kapcsolódás", nullptr);
+                    err = "failed";
+                }
                 if (remSock == net::kInvalidSocket) {
                     std::string reason = (err == "unauthorized") ? "unauthorized" : "failed";
                     relay_detail::sendWsTextFrame(localSock, "{\"type\":\"relay_error\",\"reason\":\"" + reason + "\"}");
@@ -4220,8 +4229,11 @@ private:
         if (!discoveryRunning_.exchange(true)) {
             if (discoveryWorker_.joinable()) discoveryWorker_.join();
             discoveryWorker_ = std::thread([this, timeoutMs]() {
+                // Kivételnél üres találati lista (a meglévő "discovered" alak), és a keresés jelzője visszaáll
+                std::string j;
+                try {
                 auto res = MdnsBrowser::browse(std::chrono::milliseconds(timeoutMs), machineId(), port_);
-                std::string j = "{\"type\":\"discovered\",\"engines\":[";
+                j = "{\"type\":\"discovered\",\"engines\":[";
                 for (size_t i = 0; i < res.engines.size(); ++i) {
                     if (i) j += ",";
                     const auto& e = res.engines[i];
@@ -4264,6 +4276,13 @@ private:
                     j += "}}";
                 }
                 j += "]}";
+                } catch (const std::exception& e) {
+                    logWorkerException("hálózati felderítés", e.what());
+                    j = "{\"type\":\"discovered\",\"engines\":[],\"shares\":[]}";
+                } catch (...) {
+                    logWorkerException("hálózati felderítés", nullptr);
+                    j = "{\"type\":\"discovered\",\"engines\":[],\"shares\":[]}";
+                }
 
                 {
                     std::lock_guard<std::mutex> lk2(discoveryMtx_);
@@ -4360,7 +4379,16 @@ private:
         startAsync([this, clientSock, host, port, code, name, myMachine, myComputer]() {
             RemoteTarget outTarget;
             std::string outError;
-            bool ok = relayManager_.pairTarget(host, port, code, name, myMachine, outTarget, outError, myComputer);
+            bool ok = false;
+            try {
+                ok = relayManager_.pairTarget(host, port, code, name, myMachine, outTarget, outError, myComputer);
+            } catch (const std::exception& e) {   // a kérő a meglévő „nem sikerült” választ kapja
+                logWorkerException("párosítás", e.what());
+                outError = "failed";
+            } catch (...) {
+                logWorkerException("párosítás", nullptr);
+                outError = "failed";
+            }
             std::string res;
             if (ok) {
                 res = "{\"type\":\"target_pair_result\",\"ok\":true,\"target\":{\"id\":\"" +
@@ -4468,11 +4496,27 @@ private:
     };
     std::vector<AsyncWorker> asyncWorkers_;
 
+    /** Háttérszál kivételének naplózása (nem valós idejű szál); maga a naplózás sem dobhat tovább. */
+    static void logWorkerException(const char* where, const char* what) noexcept {
+        try {
+            std::cerr << "[WS Bridge] " << where << ": kivétel: " << (what ? what : "ismeretlen") << "\n";
+        } catch (...) {
+        }
+    }
+
     template <class F>
     void startAsync(F&& fn) {
         auto done = std::make_shared<std::atomic<bool>>(false);
         asyncWorkers_.push_back({ std::thread([f = std::forward<F>(fn), done]() mutable {
-                                      f();
+                                      // Kifutó kivétel a szálon std::terminate lenne; a `done` mindig beáll, így a
+                                      // híd szála lezárja a szálat (reapAsync)
+                                      try {
+                                          f();
+                                      } catch (const std::exception& e) {
+                                          logWorkerException("háttérmunka", e.what());
+                                      } catch (...) {
+                                          logWorkerException("háttérmunka", nullptr);
+                                      }
                                       done->store(true);
                                   }),
                                   done });
@@ -5090,6 +5134,111 @@ private:
         if (!enqueueAnalysisJob(std::move(aj))) fail("BUSY");
     }
 
+public:
+    /**
+     * Csak a tesztekhez (test_core): ha > 0, az elemző munkaszál a következő feladat számítása előtt kivételt dob (és
+     * eggyel csökkenti). Alapértéke 0, a kiadott kód soha nem állítja, így ott hatástalan (egy atomi olvasás
+     * feladatonként, nem valós idejű szálon).
+     */
+    static inline std::atomic<int> testAnalysisThrows{0};
+    /** Csak a tesztekhez: ha > 0, minden elemző feladat ennyi ms-ot vár a számítás előtt (alapérték 0, hatástalan). */
+    static inline std::atomic<int> testAnalysisDelayMs{0};
+
+private:
+    /** A „bass_joint” foglaltsági jelzőjét a feladat végén mindig visszaállítja, kivétel esetén is (RAII). */
+    struct BassBusyReset {
+        WebSocketBridge* self;
+        bool active;
+        ~BassBusyReset() {
+            if (!active) return;
+            std::lock_guard<std::mutex> lk(self->analysisMu_);
+            self->bassJointBusy_ = false;
+        }
+    };
+
+    /**
+     * Egy elemző feladat kiszámítása. Visszaadja a kérőnek szóló választ; üres, ha az eredmény más úton megy (a
+     * minimálfázisú IR-t a híd szála menti vagy küldi). Dobhat kivételt; a hívó (`runAnalysisWorker`) kezeli.
+     */
+    std::string computeAnalysisJob(AnalysisJob& job) {
+        if (const int ms = testAnalysisDelayMs.load(std::memory_order_relaxed); ms > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        if (testAnalysisThrows.load(std::memory_order_relaxed) > 0 && testAnalysisThrows.fetch_sub(1) > 0)
+            throw std::runtime_error("teszt: szándékos kivétel az elemző munkaszálon");
+        if (job.bass) {   // L2: Basszus-összhang (L0 páros + L1 optimalizáló) a munkaszálon
+            std::string code;
+            int badId = 0;
+            std::string res = aqulify::room::runBassJointJob(*job.bass, job.pointId, job.channel, job.req, code, badId);
+            if (res.empty())
+                res = analysisErrorJson(job.step, code.empty() ? "ANALYSIS_FAILED" : code.c_str(),
+                                        badId ? badId : job.pointId, job.channel, job.rq.kind, job.req);
+            return res;
+        }
+        if (!job.irOp.empty()) {   // R3a: minimálfázisú IR; a mentés / küldés a híd szálán
+            MinPhaseIrDone d;
+            d.sock = job.sock;
+            d.pointId = job.pointId;
+            d.channel = job.channel;
+            d.op = job.irOp;
+            d.name = job.irName;
+            d.ir = aqulify::room::minimumPhaseIr(job.ir, aqulify::room::MeasurementSession::kRate,
+                                                 aqulify::room::sweepValidBand(job.sweepSec));
+            std::lock_guard<std::mutex> lk(asyncPairMtx_);
+            minPhaseIrDone_.push_back(std::move(d));
+            return std::string();
+        }
+        if (job.rq.kind == "excess_common") {   // B1: többpontos közös többletfázis a munkaszálon
+            aqulify::room::ExcessCommonParams ep;
+            ep.cycles = job.rq.cycles;
+            ep.bandLoHz = job.rq.excessBandLoHz;
+            ep.bandHiHz = job.rq.excessBandHiHz;
+            const aqulify::room::ExcessCommonResult er =
+                aqulify::room::computeExcessCommon(job.multiIrs, aqulify::room::MeasurementSession::kRate, ep);
+            std::string res = er.ok
+                                  ? aqulify::room::excessCommonResultJson(
+                                        er, job.pointId, job.channel, job.req, aqulify::room::MeasurementSession::kRate)
+                                  : std::string();
+            if (res.empty()) {
+                const char* code = er.notEnoughPoints ? "NOT_ENOUGH_POINTS" : "ANALYSIS_FAILED";
+                res = analysisErrorJson(job.step, code, job.pointId, job.channel, job.rq.kind, job.req);
+            }
+            return res;
+        }
+        std::string res = aqulify::room::analysisResultJson(job.rq, job.pointId, job.channel, job.req, job.ir, job.peak,
+                                                            aqulify::room::MeasurementSession::kRate, job.micCal,
+                                                            job.sweepSec);
+        if (res.empty())
+            res = analysisErrorJson(job.step, "ANALYSIS_FAILED", job.pointId, job.channel, job.rq.kind, job.req);
+        return res;
+    }
+
+    /**
+     * Kivétel után a kérő a meglévő hibaválaszt kapja: elemzésnél `measurement_error` "ANALYSIS_FAILED", a
+     * minimálfázisú IR-nél az üres IR (a híd szála a meglévő „nem sikerült” választ küldi). A hiba a naplóba kerül.
+     */
+    void failAnalysisJob(const AnalysisJob& job, const char* what) {
+        try {
+            std::cerr << "[WS Bridge] Elemző munkaszál: kivétel (" << (job.bass ? "bass_joint" : job.rq.kind) << ", pont "
+                      << job.pointId << "): " << (what ? what : "ismeretlen") << "\n";
+            if (!job.irOp.empty()) {
+                MinPhaseIrDone d;
+                d.sock = job.sock;
+                d.pointId = job.pointId;
+                d.channel = job.channel;
+                d.op = job.irOp;
+                d.name = job.irName;
+                std::lock_guard<std::mutex> lk(asyncPairMtx_);
+                minPhaseIrDone_.push_back(std::move(d));
+                return;
+            }
+            std::string res = analysisErrorJson(job.step, "ANALYSIS_FAILED", job.pointId, job.channel, job.rq.kind, job.req);
+            std::lock_guard<std::mutex> lk(asyncPairMtx_);
+            asyncPairResults_.push_back({ job.sock, std::move(res) });
+        } catch (...) {
+            // Már a hibaválasz sem készült el (pl. elfogyott a memória): a szál ettől még nem állhat le
+        }
+    }
+
     /** Az elemző munkaszál: a sor kiürüléséig dolgozik; az eredmény a kérő socketjére megy (a híd szála küldi). */
     void runAnalysisWorker() {
         for (;;) {
@@ -5105,58 +5254,21 @@ private:
                 job = std::move(analysisQueue_.front());
                 analysisQueue_.erase(analysisQueue_.begin());
             }
-            if (job.bass) {   // L2: Basszus-összhang (L0 páros + L1 optimalizáló) a munkaszálon
-                std::string code;
-                int badId = 0;
-                std::string res = aqulify::room::runBassJointJob(*job.bass, job.pointId, job.channel, job.req, code, badId);
-                if (res.empty())
-                    res = analysisErrorJson(job.step, code.empty() ? "ANALYSIS_FAILED" : code.c_str(),
-                                            badId ? badId : job.pointId, job.channel, job.rq.kind, job.req);
-                {
-                    std::lock_guard<std::mutex> lk(analysisMu_);
-                    bassJointBusy_ = false;
+            std::string res;
+            bool ok = false;
+            {
+                // A jelző a válasz sorba állítása előtt áll vissza (mint eddig): a válasz után jövő kérés már futhat
+                BassBusyReset busy{ this, static_cast<bool>(job.bass) };
+                try {
+                    res = computeAnalysisJob(job);
+                    ok = true;
+                } catch (const std::exception& e) {
+                    failAnalysisJob(job, e.what());
+                } catch (...) {
+                    failAnalysisJob(job, nullptr);
                 }
-                std::lock_guard<std::mutex> lk(asyncPairMtx_);
-                asyncPairResults_.push_back({ job.sock, std::move(res) });
-                continue;
             }
-            if (!job.irOp.empty()) {   // R3a: minimálfázisú IR; a mentés / küldés a híd szálán
-                MinPhaseIrDone d;
-                d.sock = job.sock;
-                d.pointId = job.pointId;
-                d.channel = job.channel;
-                d.op = job.irOp;
-                d.name = job.irName;
-                d.ir = aqulify::room::minimumPhaseIr(job.ir, aqulify::room::MeasurementSession::kRate,
-                                                     aqulify::room::sweepValidBand(job.sweepSec));
-                std::lock_guard<std::mutex> lk(asyncPairMtx_);
-                minPhaseIrDone_.push_back(std::move(d));
-                continue;
-            }
-            if (job.rq.kind == "excess_common") {   // B1: többpontos közös többletfázis a munkaszálon
-                aqulify::room::ExcessCommonParams ep;
-                ep.cycles = job.rq.cycles;
-                ep.bandLoHz = job.rq.excessBandLoHz;
-                ep.bandHiHz = job.rq.excessBandHiHz;
-                const aqulify::room::ExcessCommonResult er =
-                    aqulify::room::computeExcessCommon(job.multiIrs, aqulify::room::MeasurementSession::kRate, ep);
-                std::string res = er.ok
-                                      ? aqulify::room::excessCommonResultJson(
-                                            er, job.pointId, job.channel, job.req, aqulify::room::MeasurementSession::kRate)
-                                      : std::string();
-                if (res.empty()) {
-                    const char* code = er.notEnoughPoints ? "NOT_ENOUGH_POINTS" : "ANALYSIS_FAILED";
-                    res = analysisErrorJson(job.step, code, job.pointId, job.channel, job.rq.kind, job.req);
-                }
-                std::lock_guard<std::mutex> lk(asyncPairMtx_);
-                asyncPairResults_.push_back({ job.sock, std::move(res) });
-                continue;
-            }
-            std::string res = aqulify::room::analysisResultJson(job.rq, job.pointId, job.channel, job.req, job.ir, job.peak,
-                                                                aqulify::room::MeasurementSession::kRate, job.micCal,
-                                                                job.sweepSec);
-            if (res.empty())
-                res = analysisErrorJson(job.step, "ANALYSIS_FAILED", job.pointId, job.channel, job.rq.kind, job.req);
+            if (!ok || res.empty()) continue;
             std::lock_guard<std::mutex> lk(asyncPairMtx_);
             asyncPairResults_.push_back({ job.sock, std::move(res) });
         }

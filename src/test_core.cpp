@@ -5530,6 +5530,30 @@ static void testBridgeBassJointL2() {
               v2.get("linear_phase") && v2.get("linear_phase")->type == json::Value::Type::Null && nm(v2, "max_bands") == 4.0,
           "L2.17 min_phase kérés: csak az fut, a lineáris null, a jelző törlődött: %.200s", a2.c_str());
 
+    // Kivétel a munkaszálon (csak tesztben aktív horog): a kérő a meglévő hibaválaszt kapja, a motor fut tovább, a
+    // foglaltsági jelző visszaáll, és a következő bass_joint kérés lefut. A kivételes feladat mögött egy lassú
+    // (késleltetett) elemzés áll, így a szál még fut, amikor az új bass_joint kérés jön: a jelzőt ilyenkor csak a
+    // feladatonkénti visszaállítás törli (a szál kilépéskori törlése még nem)
+    WebSocketBridge::testAnalysisThrows.store(1);
+    WebSocketBridge::testAnalysisDelayMs.store(1500);
+    wsSendText(s, R"({"type":"analysis_request","kind":"bass_joint","mode":"min_phase","max_bands":4,"req":"thr"})");
+    wsSendText(s, R"({"type":"analysis_request","channel":"left","kind":"excess_common","req":"slow"})");
+    const std::string et = errOf("thr");
+    CHECK(et.find("\"measurement_error\"") != std::string::npos && et.find("\"ANALYSIS_FAILED\"") != std::string::npos &&
+              et.find("\"step_id\":\"analysis_bass_joint\"") != std::string::npos,
+          "L2.18 kivétel a számításban: measurement_error ANALYSIS_FAILED a kérőnek: %s", et.c_str());
+    CHECK(WebSocketBridge::testAnalysisThrows.load() == 0, "L2.18 a horog egyszer sült el");
+    wsSendText(s, R"({"type":"analysis_request","kind":"bass_joint","mode":"min_phase","max_bands":4,"req":"ok3"})");
+    const std::string as = wsWaitFor(s, "\"req\":\"slow\"", 60000);
+    CHECK(as.find("\"analysis_result\"") != std::string::npos,
+          "L2.19 a kivételes feladat mögötti elemzés is lefut (a szál nem állt le): %.160s", as.c_str());
+    const std::string a3 = wsWaitFor(s, "\"req\":\"ok3\"", 60000);
+    json::Value v3;
+    CHECK(json::parse(a3, v3) && str(v3, "type") == "analysis_result" && str(v3, "kind") == "bass_joint",
+          "L2.19 a kivétel után a következő bass_joint kérés lefut (a jelző visszaállt, nem BUSY): %.200s", a3.c_str());
+    WebSocketBridge::testAnalysisDelayMs.store(0);
+    WebSocketBridge::testAnalysisThrows.store(0);
+
     net::closeSocket(s);
     bridge.stop();
 }
