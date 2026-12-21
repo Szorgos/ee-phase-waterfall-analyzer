@@ -1,6 +1,7 @@
 /**
  * S10-M4 javítás (a tulajdonos döntése: „Vissza a 30–300 Hz-hez (Javasolt)”): a fázissimítás sávja a felületen
- * mindig 30 Hz-től indul, az `excess_common` kérés 50 Hz-es alsó határától (B2c) függetlenül. A motor VALÓDI kimenete
+ * mindig 30 Hz-től indul, az `excess_common` sáv alsó határától (itt 50 Hz; a felület 2026-12-21 óta 20 Hz-et kér)
+ * függetlenül. A motor VALÓDI kimenete
  * az élő álszoba-mérésből (`fixtures/excess-common-alszoba-m4.json`: 5 pont, közös mindentáteresztő tagok 45 és
  * 150 Hz-en, javítható völgy 50–196 Hz).
  *  - a valódi nézet (`MeasureStage`) a segédvonalat 30 Hz-től húzza, a 30–50 Hz közti mért csúcs magasságában;
@@ -92,8 +93,10 @@ let root: Root;
 function putResult() {
   const ids = RES.point_ids;
   const request = excessCommonRequest("left", ids, 500);
-  // A felület valódi kérése: az alsó határ 50 Hz (B2c), ezért a javítás előtt a sáv is ott kezdődött
-  expect(request.bandLoHz).toBe(50);
+  // A felület valódi kérése ma 20 Hz (2026-12-21). Ez a fixtúra még az 50 Hz-es kéréssel készült: a sávot a válasz
+  // params.band_lo-ja (50) adja, a simítás sávja ettől függetlenül 30 Hz-től indul.
+  expect(request.bandLoHz).toBe(20);
+  expect(RES.params?.band_lo).toBe(50);
   const entry: ExcessCommonEntry = { req: "x", request, status: "ok", result: { ...RES, channel: "left" }, error: null, at: Date.now() };
   act(() =>
     useToolsStore.setState((s) => ({

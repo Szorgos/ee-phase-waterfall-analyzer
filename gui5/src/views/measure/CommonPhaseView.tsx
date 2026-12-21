@@ -12,6 +12,7 @@ import { robustRange } from "@/dsp/roomAnalysis";
 import {
   classifyExcessCommon,
   EXCESS_CONST,
+  EXCESS_REQUEST_BAND_LO_HZ,
   excessBandList,
   excessCommonKey,
   excessCommonPointIds,
@@ -138,7 +139,7 @@ export function commonMetaText(model: MeasureModel, st: CommonPhaseState, t: T):
   const thr = st.shown ? classifyExcessCommon(st.shown.result, st.shown.entry.request).thresholds : null;
   parts.push(
     t("phase.common.bands.range", {
-      lo: thr?.bandLoHz ?? EXCESS_CONST.defaultBandLoHz,
+      lo: thr?.bandLoHz ?? EXCESS_REQUEST_BAND_LO_HZ,
       hi: thr?.bandHiHz ?? st.bandHi,
     })
   );
@@ -573,7 +574,7 @@ export function CommonPhaseBody({ model, wheelZoom, t }: { model: MeasureModel; 
   const blockedByPoints = st.ids.length < MIN_POINTS;
 
   const thr = derived?.cls.thresholds ?? null;
-  const bandLo = thr?.bandLoHz ?? EXCESS_CONST.defaultBandLoHz;
+  const bandLo = thr?.bandLoHz ?? EXCESS_REQUEST_BAND_LO_HZ;
   const bandHi = thr?.bandHiHz ?? st.bandHi;
   // S10-M3: fázissimítás (csak késleltetés módban): előnézet a beírt szakaszokkal + segédvonal a sáv mért csúcsánál
   const psCap = model.caps.includes(PHASE_SMOOTH_CAP);

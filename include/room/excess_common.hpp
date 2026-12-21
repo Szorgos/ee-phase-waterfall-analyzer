@@ -32,10 +32,17 @@ constexpr double kExcessFMaxHz = 20000.0;
 constexpr double kExcessDefaultCycles = 6.0;        // tervezési FDW: 6 ciklus (a 15 a megjelenítésé)
 constexpr double kExcessMinCycles = 1.0;
 constexpr double kExcessMaxCycles = 200.0;
+// A motor alapértéke (ha a kérés nem küld band_lo-t) 50 Hz marad; a gui5 20 Hz-et kér (tulajdonosi döntés 2026-12-21,
+// terv-kozos-fazis-30hz). Így a régi kliensek és a B1-aranyértékek nem változnak.
 constexpr double kExcessDefaultBandLoHz = 50.0;     // Közepes profil f_lo (terv 3.6; profilról még nincs döntés)
 constexpr double kExcessDefaultBandHiHz = 500.0;    // alapértelmezett felső határ (terv 3.3)
 constexpr double kExcessMinBandLoHz = 20.0;         // a mérőjel érvényes sávjának alsó széle
 constexpr double kExcessMaxBandHiHz = 5000.0;       // felhasználói felső korlát (kísérleti)
+// Rövid sweep védelme: ha bármelyik pont mérőjele ennél rövidebb, az alsó határ legalább kExcessShortSweepBandLoHz.
+// Az álszobás próba (2026-12-21, lf_probe3) szerint a 2 s-os sweep 20–22 Hz-en 5 ms-ot is téved, a 3 s-os és a
+// hosszabb kb. 1 ms-on belül marad. A ténylegesen használt határ a params.band_lo-ban megy vissza.
+constexpr double kExcessShortSweepSec = 3.0;
+constexpr double kExcessShortSweepBandLoHz = 30.0;
 constexpr double kExcessCoherenceSplitHz = 500.0;   // efölött szigorúbb koherencia-küszöb kell
 constexpr double kExcessCoherenceLo = 0.90;         // ≤ 500 Hz (tulajdonosi döntés: szigorú)
 constexpr double kExcessCoherenceHi = 0.95;         // > 500 Hz
@@ -415,9 +422,17 @@ inline ExcessCommonResult computeExcessCommon(const std::vector<ExcessPointInput
     const double cycles = std::isfinite(params.cycles)
                               ? std::clamp(params.cycles, kExcessMinCycles, kExcessMaxCycles)
                               : kExcessDefaultCycles;
-    const double bandLo = std::isfinite(params.bandLoHz)
-                              ? std::clamp(params.bandLoHz, kExcessMinBandLoHz, kExcessMaxBandHiHz)
-                              : kExcessDefaultBandLoHz;
+    double bandLo = std::isfinite(params.bandLoHz)
+                        ? std::clamp(params.bandLoHz, kExcessMinBandLoHz, kExcessMaxBandHiHz)
+                        : kExcessDefaultBandLoHz;
+    // Rövid sweep: a sweep 10 Hz-es széle 30 Hz alatt elrontja a csoportkésést. Az ismeretlen hosszt (0) nem emeljük.
+    // A 0,01 s-os tűrés a tárolt float hossz kerekítése miatt kell (a gui5 pontosan 3 s-ot küld).
+    for (const ExcessPointInput* pt : validPts) {
+        if (pt->sweepSec > 0.0 && pt->sweepSec < kExcessShortSweepSec - 0.01) {
+            bandLo = (std::max)(bandLo, kExcessShortSweepBandLoHz);
+            break;
+        }
+    }
     const double bandHi = std::isfinite(params.bandHiHz)
                               ? std::clamp(params.bandHiHz, kExcessMinBandLoHz, kExcessMaxBandHiHz)
                               : kExcessDefaultBandHiHz;

@@ -493,7 +493,7 @@ describe("B2b: a nézet útja (fül, állapotok, kérés, export)", () => {
     render();
     const req = sent.filter((m) => m.type === "analysis_request");
     expect(req.length).toBe(1);
-    expect(req[0]).toMatchObject({ kind: "excess_common", channel: "left", point_ids: [1, 2, 3], band_lo: 50, band_hi: 500, cycles: 6 });
+    expect(req[0]).toMatchObject({ kind: "excess_common", channel: "left", point_ids: [1, 2, 3], band_lo: 20, band_hi: 500, cycles: 6 });
     expect(byTestId("common-main-canvas-state")?.dataset.state).toBe("loading");
     expect(byTestId("meas-status")?.textContent).toContain(tt("phase.common.counting", { n: 3 }));
     const r = req[0] as { req: string };

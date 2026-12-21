@@ -52,7 +52,7 @@ import { useToolsStore } from "@/store/toolsStore";
 // ---------------------------------------------------------------------------------------------------------------
 // Fixtúrák: a motor valódi válaszai
 
-type Case = "b13a" | "b13b" | "b13c" | "b14" | "b15" | "b15hi";
+type Case = "b13a" | "b13b" | "b13c" | "b14" | "b15" | "b15hi" | "b13c20";
 const FX = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, "fixtures/excess-common-b1.json"), "utf8")
 ) as Record<Case, AnalysisExcessCommonResult>;
@@ -64,6 +64,8 @@ const REQ: Record<Case, Pick<ExcessCommonRequest, "bandLoHz" | "bandHiHz" | "cyc
   b14: { bandLoHz: 120, bandHiHz: 500, cycles: 6 },
   b15: { bandLoHz: 120, bandHiHz: 500, cycles: 6 },
   b15hi: { bandLoHz: 500, bandHiHz: 5000, cycles: 6 },
+  // A felület 20 Hz-es kérése (2026-12-21)
+  b13c20: { bandLoHz: 20, bandHiHz: 500, cycles: 6 },
 };
 const CASES = Object.keys(REQ) as Case[];
 
@@ -101,6 +103,8 @@ describe("B2a: a motor állandóinak tükre", () => {
       kExcessDefaultBandHiHz: "defaultBandHiHz",
       kExcessMinBandLoHz: "minBandLoHz",
       kExcessMaxBandHiHz: "maxBandHiHz",
+      kExcessShortSweepSec: "shortSweepSec",
+      kExcessShortSweepBandLoHz: "shortSweepBandLoHz",
       kExcessCoherenceSplitHz: "cohSplitHz",
       kExcessCoherenceLo: "cohLo",
       kExcessCoherenceHi: "cohHi",
@@ -463,7 +467,7 @@ describe("B2a: a tároló (requestExcessCommon, válasz, hiba, érvénytelenít�
       channel: "left",
       req: m.req,
       point_ids: [1, 2, 4],
-      band_lo: 50,
+      band_lo: 20,
       band_hi: 500,
       cycles: 6,
     });
@@ -510,7 +514,7 @@ describe("B2a: a tároló (requestExcessCommon, válasz, hiba, érvénytelenít�
     const e = room().excessCommon[keyOf([1, 2, 3, 4])]!;
     expect(e.status).toBe("ok");
     expect(e.result).toEqual({ ...FX.b13a, req });
-    expect(e.request).toEqual({ channel: "left", pointIds: [1, 2, 3, 4], bandLoHz: 50, bandHiHz: 500, cycles: 6 });
+    expect(e.request).toEqual({ channel: "left", pointIds: [1, 2, 3, 4], bandLoHz: 20, bandHiHz: 500, cycles: 6 });
     // A ponthoz kötött elemzések és a mérés állapota érintetlen
     expect(room().analysis).toEqual({});
     expect(room().measureError).toBeNull();
