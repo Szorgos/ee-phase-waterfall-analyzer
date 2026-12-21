@@ -50,6 +50,12 @@ export const EXCESS_CONST = {
   delayFitLoHz: 2000,
   delayFitHiHz: 5000,
   minPoints: 3,
+  // B1c: a kihagyásos próba lazább koherenciája, zajküszöbe és sávtűrése (a felület csak megjeleníti)
+  looCohLo: 0.85,
+  looCohHi: 0.92,
+  looMinGdMs: 0.2,
+  looMinKeep: 0.8,
+  looMaxEdgeOct: 1 / 6,
 } as const;
 
 /** A választható felső határok (Hz); az 500 Hz fölöttiek kísérletiek (terv 6. pont). */

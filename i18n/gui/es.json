@@ -2227,7 +2227,7 @@
   "phase.common.help.o3": "A section narrower than 1/3 octave is not correctable.",
   "phase.common.help.o4": "Only the examined band counts (from 50 Hz up to the upper limit); outside it the view does not examine.",
   "phase.common.help.o5": "In a dip (level at least 6 dB below the average) the phase is not reliable, so it is not correctable there.",
-  "phase.common.help.o6": "Leave-one-out: the engine leaves out each point once; what disappears then does not hold, so it is not correctable.",
+  "phase.common.help.o6": "Leave-one-out: the engine leaves out each point once and checks the rest with slightly looser thresholds. What disappears then is not correctable. A band holds if at least 80% of it remains each time and its edges move by at most 1/6 octave.",
   "phase.common.help.minphase": "This view deliberately does not show the minimum-phase part (e.g. a bass port or a low cut); that is visible in the Phase view.",
   "phase.common.help.display": "Display only for now; the audio path does not change.",
   "phase.common.help.noCap": "This engine cannot show the common phase yet.",

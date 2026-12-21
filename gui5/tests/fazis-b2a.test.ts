@@ -112,6 +112,11 @@ describe("B2a: a motor állandóinak tükre", () => {
       kExcessDelayFitLoHz: "delayFitLoHz",
       kExcessDelayFitHiHz: "delayFitHiHz",
       kExcessMinPoints: "minPoints",
+      kExcessLooCoherenceLo: "looCohLo",
+      kExcessLooCoherenceHi: "looCohHi",
+      kExcessLooMinGdMs: "looMinGdMs",
+      kExcessLooMinKeep: "looMinKeep",
+      kExcessLooMaxEdgeOct: "looMaxEdgeOct",
     };
     const found: string[] = [];
     for (const m of hpp.matchAll(/constexpr\s+\w+\s+(kExcess\w+)\s*=\s*([^;]+);/g)) {

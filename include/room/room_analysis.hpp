@@ -263,6 +263,11 @@ inline std::string analysisResultJson(const AnalysisRequest& rq, int pointId, co
  * Mezők (terv 7. fejezet): freq, excess_deg, excess_gd_ms, spread_deg, coherence, correctable, point_ids, loo_ok.
  * B1b (opcionális bővítés): dip_bands, raw_correctable, loo_fail_ids, params {band_lo, band_hi, cycles, coh_lo,
  * coh_hi, coh_split_hz, min_gd_ms, min_span_oct} – a ténylegesen használt (vágott) értékek és a motor küszöbei.
+ * B1c: a loo_ok jelentése: minden egyes pont kihagyásakor minden raw_correctable sáv stabil (legalább 80%-a megmarad,
+ * a szélei legfeljebb 1/6 oktávot mozdulnak; a kihagyott részhalmaz lazább koherencia-küszöbbel dönt, a |τ| ≥ 0,2 ms
+ * zajküszöb ott is ugyanaz). A loo_fail_ids azok a
+ * pontok, amelyek kihagyásakor ez nem teljesül; üres ⇔ loo_ok. A correctable a teljes halmaz és minden kihagyás
+ * metszete. A params továbbra is a teljes halmaz (szigorú) küszöbeit adja.
  * Üres, ha az elemzés nem sikerült.
  */
 inline std::string excessCommonResultJson(const ExcessCommonResult& r, int pointId, const std::string& channel,

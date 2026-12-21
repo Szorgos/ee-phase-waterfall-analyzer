@@ -2229,7 +2229,7 @@
   "phase.common.help.o3": "Az 1/3 oktávnál keskenyebb szakasz nem javítható.",
   "phase.common.help.o4": "Csak a vizsgált sáv számít (50 Hz-től a felső határig); azon kívül a nézet nem vizsgál.",
   "phase.common.help.o5": "Völgyben (a szint legalább 6 dB-lel az átlag alatt) a fázis nem megbízható, ezért ott nem javítható.",
-  "phase.common.help.o6": "Egyenkénti kihagyás: a motor minden pontot egyszer kihagy; ami ekkor eltűnik, az nem áll meg, ezért nem javítható.",
+  "phase.common.help.o6": "Egyenkénti kihagyás: a motor minden pontot egyszer kihagy, és a maradékot kissé lazább küszöbbel nézi. Ami ekkor eltűnik, az nem javítható. A sáv akkor áll meg, ha minden kihagyásnál legalább 80%-a megmarad, és a szélei legfeljebb 1/6 oktávot mozdulnak.",
   "phase.common.help.minphase": "A minimálfázisú részt (pl. reflexláda, mélyvágás) ez a nézet szándékosan nem mutatja; az a Fázis nézetben látszik.",
   "phase.common.help.display": "Most csak kijelzés; a hangút nem változik.",
   "phase.common.help.noCap": "A közös fázist ez a motor még nem tudja.",

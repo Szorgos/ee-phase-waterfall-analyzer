@@ -47,6 +47,18 @@ constexpr double kExcessMinSpanOct = 1.0 / 3.0;     // minimális összefüggő 
 constexpr double kExcessDelayFitLoHz = 2000.0;      // tiszta késés illesztési sávja (átlagos τ_ex = 0)
 constexpr double kExcessDelayFitHiHz = 5000.0;
 constexpr size_t kExcessMinPoints = 3;              // minimum megtartott IR-es pontszám
+// B1c: a kihagyásos próba hiszterézise és tűrése. A teljes ponthalmaz a fenti szigorú küszöbökkel dönt. A kihagyott
+// részhalmazon a koherencia-küszöb lazább (egy pont kihagyása a fázorátlagot a pontonkénti eltéréssel arányosan
+// eltolja); a |τ| ≥ 0,2 ms zajküszöb viszont ugyanaz marad: a zajküszöböt nem lazítjuk. A lankás sávszél így is
+// mozoghat néhány rácspontot (B3 álszoba: 200,1 → 190,3 Hz), ezt a tűrés kezeli: a sáv akkor stabil, ha minden
+// kihagyásnál legalább 80%-a (oktávban) megmarad, és egyik széle sem mozdul 1/6 oktávnál többet. A javasolt értékek;
+// a valódi szobás mérés után hangolandók.
+constexpr double kExcessLooCoherenceLo = 0.85;      // ≤ 500 Hz, kihagyott részhalmazon
+constexpr double kExcessLooCoherenceHi = 0.92;      // > 500 Hz, kihagyott részhalmazon
+constexpr double kExcessLooMinGdMs = 0.2;           // |τ| zajküszöb kihagyott részhalmazon (ms), = kExcessMinGdMs
+static_assert(kExcessLooMinGdMs == kExcessMinGdMs, "B1c: a zajküszöb a kihagyásos próbán sem lazul");
+constexpr double kExcessLooMinKeep = 0.80;          // a nyers sáv legalább ennyi része (oktávban) maradjon meg
+constexpr double kExcessLooMaxEdgeOct = 1.0 / 6.0;  // a sáv széle legfeljebb ennyit mozdulhat (oktáv)
 
 /** Egy bemeneti mérési pont hosszú IR-je a közös többletfázis-elemzéshez. */
 struct ExcessPointInput {
@@ -84,11 +96,14 @@ struct ExcessCommonResult {
     std::vector<float> coherence;          // r = |m(f)| ∈ [0, 1]
     std::vector<uint8_t> dipMask;          // 1: völgymaszk aktív
     std::vector<FreqBand> rawCorrectable;  // leave-one-out előtti javítható sávok (≥ 1/3 oktáv)
-    std::vector<FreqBand> correctable;     // leave-one-out után megmaradt javítható sávok (≥ 1/3 oktáv)
-    bool looOk = true;                     // true: a leave-one-out nem vett ki egyetlen javítható sávrészt sem
+    std::vector<FreqBand> correctable;     // a teljes halmaz sávjainak és minden kihagyásnak a metszete (≥ 1/3 oktáv)
+    // B1c: true, ha minden egyes pont kihagyásakor minden nyers sáv stabil marad: legalább 80%-a (oktávban)
+    // megmarad, és a szélei legfeljebb 1/6 oktávot mozdulnak (a kihagyott részhalmaz lazább koherencia-küszöbbel dönt).
+    // Üres nyers sávlistánál true. (B1-ben: pontos sávszél-egyezés kellett.)
+    bool looOk = true;
     // B1b (csak bővítés): a felület pontos ok-megjelöléséhez
     std::vector<FreqBand> dipBands;        // a völgymaszk összefüggő szakaszai (szélességi alsó határ nélkül)
-    std::vector<int> looFailIds;           // azok a pontok, amelyek kihagyásakor egy rawCorrectable-rész kiesett
+    std::vector<int> looFailIds;           // B1c: azok a pontok, amelyek kihagyásakor egy nyers sáv nem stabil
     double usedCycles = 0.0;               // a ténylegesen használt FDW-ciklusszám (vágás után)
     double usedBandLoHz = 0.0;             // a ténylegesen vizsgált sáv alsó széle (vágás után)
     double usedBandHiHz = 0.0;             // a ténylegesen vizsgált sáv felső széle (vágás után)
@@ -296,7 +311,9 @@ struct PhasorStats {
 inline PhasorStats evalSubset(const std::vector<double>& grid,
                               const std::vector<std::vector<std::complex<double>>>& unitEx,
                               const std::vector<uint8_t>& dipMask, int skipIdx,
-                              double bandLoHz, double bandHiHz) {
+                              double bandLoHz, double bandHiHz,
+                              double rLo = kExcessCoherenceLo, double rHi = kExcessCoherenceHi,
+                              double minGdMs = kExcessMinGdMs) {
     const size_t cnt = grid.size();
     const size_t nPts = unitEx.size();
     PhasorStats st;
@@ -327,12 +344,41 @@ inline PhasorStats evalSubset(const std::vector<double>& grid,
         const double r = st.coherence[j];
         const double gd = st.gdMs[j];
         if (!std::isfinite(r) || !std::isfinite(gd)) continue;
-        const double rThr = f > kExcessCoherenceSplitHz ? kExcessCoherenceHi : kExcessCoherenceLo;
+        const double rThr = f > kExcessCoherenceSplitHz ? rHi : rLo;
         if (r < rThr) continue;
-        if (std::fabs(gd) < kExcessMinGdMs) continue;
+        if (std::fabs(gd) < minGdMs) continue;
         st.localOk[j] = 1;
     }
     return st;
+}
+
+/**
+ * B1c: a nyers sávok stabilak-e egy kisebb sávlistához képest. Egy nyers sáv stabil, ha a vele átfedő sávok együtt
+ * legalább kExcessLooMinKeep részét (oktávban) lefedik, és a legalsó / legfelső átfedő sáv széle legfeljebb
+ * kExcessLooMaxEdgeOct oktávval van beljebb a nyers sáv szélénél.
+ */
+inline bool bandsStable(const std::vector<FreqBand>& raw, const std::vector<FreqBand>& got) {
+    constexpr double kEps = 1e-9;
+    for (const auto& r : raw) {
+        const double width = std::log2(r.hiHz / r.loHz);
+        if (!(width > 0.0)) continue;
+        double covered = 0.0;
+        double lo = std::numeric_limits<double>::infinity();
+        double hi = 0.0;
+        for (const auto& g : got) {
+            const double a = (std::max)(g.loHz, r.loHz);
+            const double b = (std::min)(g.hiHz, r.hiHz);
+            if (!(b > a)) continue;
+            covered += std::log2(b / a);
+            lo = (std::min)(lo, a);
+            hi = (std::max)(hi, b);
+        }
+        if (!(covered > 0.0)) return false;
+        if (covered / width < kExcessLooMinKeep - kEps) return false;
+        if (std::log2(lo / r.loHz) > kExcessLooMaxEdgeOct + kEps) return false;
+        if (std::log2(r.hiHz / hi) > kExcessLooMaxEdgeOct + kEps) return false;
+    }
+    return true;
 }
 
 }  // namespace excess_detail
@@ -510,42 +556,27 @@ inline ExcessCommonResult computeExcessCommon(const std::vector<ExcessPointInput
     }
     res.excessDeg = phase_detail::unwrapGridDeg(wrappedDeg);
 
-    // 4. Leave-one-out: a javítható sáv csak az, amely minden pont kihagyásakor is megmarad
+    // 4. Leave-one-out (B1c): a teljes halmaz szigorú küszöbökkel dönt (nyers sávok); minden pont egyszeri
+    //    kihagyásakor a maradék lazább küszöbökkel (hiszterézis). A correctable a teljes halmaz és minden kihagyás
+    //    metszete; a loo_ok azt mondja, hogy minden kihagyásnál minden nyers sáv tűrésen belül megmaradt.
     res.rawCorrectable = excess_detail::extractBands(grid, full.localOk, kExcessMinSpanOct);
-    // B1b: a rawCorrectable sávjaiba eső rácspontok (a kihagyáskor kieső pont azonosításához)
-    std::vector<uint8_t> inRaw(cnt, 0);
-    for (const auto& b : res.rawCorrectable) {
-        for (size_t j = 0; j < cnt; ++j) {
-            if (grid[j] >= b.loHz && grid[j] <= b.hiHz) inRaw[j] = 1;
-        }
-    }
     std::vector<uint8_t> looMask = full.localOk;
+    std::vector<uint8_t> subMask(cnt, 0);
     for (size_t skip = 0; skip < nPts; ++skip) {
         const excess_detail::PhasorStats sub =
-            excess_detail::evalSubset(grid, unitEx, res.dipMask, static_cast<int>(skip), bandLo, bandHi);
-        bool removedRaw = false;
+            excess_detail::evalSubset(grid, unitEx, res.dipMask, static_cast<int>(skip), bandLo, bandHi,
+                                      kExcessLooCoherenceLo, kExcessLooCoherenceHi, kExcessLooMinGdMs);
         for (size_t j = 0; j < cnt; ++j) {
-            if (!sub.localOk[j]) {
-                looMask[j] = 0;
-                if (inRaw[j]) removedRaw = true;
-            }
+            subMask[j] = (full.localOk[j] && sub.localOk[j]) ? 1 : 0;
+            if (!sub.localOk[j]) looMask[j] = 0;
         }
-        if (removedRaw) res.looFailIds.push_back(validPts[skip]->pointId);
+        const std::vector<FreqBand> subBands = excess_detail::extractBands(grid, subMask, kExcessMinSpanOct);
+        if (!excess_detail::bandsStable(res.rawCorrectable, subBands))
+            res.looFailIds.push_back(validPts[skip]->pointId);
     }
     res.dipBands = excess_detail::maskRuns(grid, res.dipMask);
     res.correctable = excess_detail::extractBands(grid, looMask, kExcessMinSpanOct);
-
-    // loo_ok: true, ha a leave-one-out nem ejtett ki egyetlen javítható sávrészt sem
-    res.looOk = (res.correctable.size() == res.rawCorrectable.size());
-    if (res.looOk) {
-        for (size_t i = 0; i < res.correctable.size(); ++i) {
-            if (std::fabs(res.correctable[i].loHz - res.rawCorrectable[i].loHz) > 1e-6 ||
-                std::fabs(res.correctable[i].hiHz - res.rawCorrectable[i].hiHz) > 1e-6) {
-                res.looOk = false;
-                break;
-            }
-        }
-    }
+    res.looOk = res.looFailIds.empty();
 
     res.ok = true;
     return res;
