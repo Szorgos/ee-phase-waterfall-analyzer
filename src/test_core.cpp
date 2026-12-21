@@ -5101,6 +5101,22 @@ static void testBridgeVerifyIrF0() {
     CHECK(bin.size() > sizeof(hdr) && bin.compare(0, 4, "AEIR") == 0 && hdr[2] == 48000 && hdr[3] == 1 && hdr[4] > 24000 &&
               bin.compare(sizeof(hdr), nm.size(), nm) == 0,
           "F0a.4: measurement_ir_get: AEIR, 48 kHz, mono, %u minta, név %s", hdr[4], nm.c_str());
+    // Elő-rész (2026-12-21): a tárolt IR a csúcs előtt hosszabb (0,5 s-os sweepnél 22,8 ms), de az export a régi
+    // kezdettel megy: a legnagyobb minta 10 ms-nál (480), és a measurement_response késése is 10 ms, mint eddig
+    {
+        size_t at = 0;
+        float mx = 0.0f;
+        const size_t base = sizeof(hdr) + nm.size();
+        for (uint32_t i = 0; bin.size() >= base + 4u * hdr[4] && i < hdr[4]; ++i) {
+            float v;
+            std::memcpy(&v, bin.data() + base + 4u * i, 4);
+            if (std::fabs(v) > mx) { mx = std::fabs(v); at = i; }
+        }
+        json::Value cv;
+        const double dly = json::parse(crV, cv) && cv.get("delay_ms") ? cv.get("delay_ms")->num : NAN;
+        CHECK(mx > 0.0f && at == 480 && std::fabs(dly - 10.0) < 0.03,
+              "F0a.4: az export a régi kezdettől: csúcs a %zu. mintán (várt 480), delay_ms %.4f (várt ≈ 10)", at, dly);
+    }
 
     // analysis_request az ellenőrző pontra
     wsSendText(s, "{\"type\":\"analysis_request\",\"point_id\":" + std::to_string(v1) + R"(,"channel":"left","kind":"etc","req":"f0"})");

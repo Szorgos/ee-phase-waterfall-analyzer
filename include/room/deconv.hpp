@@ -53,18 +53,42 @@ struct FarinaResult {
     float peakValue = 0.0f;       // a csúcs előjeles értéke
     float snrDb = 0.0f;           // a csúcs és a csúcs előtti zajszakasz aránya
     bool ok = false;
-    // Hosszú, ablakozatlan IR (csak wantLong = true esetén): a csúcs előtt kLongPreMs-tól a felvétel végéig, vagyis
+    // Hosszú, ablakozatlan IR (csak wantLong = true esetén): a csúcs előtt longPreMs-tól a felvétel végéig, vagyis
     // a lineáris konvolúció teljes átfedésű részének végéig (utána a kimenet csak a sweep egy részéből számolódna).
     std::vector<float> longIr;
     double longPeak = 0.0;        // a csúcs helye a hosszú IR-ben, tört mintával (parabolaillesztés)
+    size_t longPre = 0;           // a hosszú IR kezdete és az egész mintás csúcs távolsága (mintában)
 };
 
-/** A hosszú IR ennyivel a fő csúcs előtt kezdődik (ms). */
+/**
+ * A hosszú IR legalább ennyivel a fő csúcs előtt kezdődik (ms). Ez a régi, rögzített érték; az IR-export ehhez
+ * igazodik (measurementIrExportStart), hogy az exportált IR változatlan maradjon.
+ */
 constexpr double kLongIrPreMs = 10.0;
+/** A csúcs előtti rész felső határa (ms): 20 Hz-en is lefedi a dekonvolvált impulzus csúcs előtti szétterülését. */
+constexpr double kDeconvPreMaxMs = 100.0;
 
+/**
+ * A csúcs előtti rész hossza (ms) a sweephez igazítva, minMs és kDeconvPreMaxMs között.
+ * Ok (L0b mérés, 2026-12-21): a log-sweep dekonvolúciójának eredménye a sáv alján a csúcs előtt is szétterül (néhány
+ * periódusnyi hosszon a stacionárius fázisú közelítés nem pontos). Ha a csúcs előtt csak 5–10 ms marad, 20–250 Hz-en
+ * sík úton is kb. 0,5 dB-es, sima hiba jön (3 s-os sweepnél); 100 ms-nál ±0,1 dB.
+ * Felső korlát: a 2. harmonikus torzítási terméke T·ln2 / ln(f2/f1) idővel a fő csúcs előtt érkezik (1 s-os 10 Hz –
+ * 20 kHz sweepnél kb. 91 ms), ezért a csúcs előtti rész ennek legfeljebb a fele.
+ */
+inline double deconvPreMs(double sweepSec, double f1, double f2, double minMs) {
+    if (!(sweepSec > 0.0) || !(f1 > 0.0) || !(f2 > f1)) return minMs;
+    const double h2Ms = 1000.0 * sweepSec * std::log(2.0) / std::log(f2 / f1);
+    return std::clamp(0.5 * h2Ms, minMs, std::max(minMs, kDeconvPreMaxMs));
+}
+
+/**
+ * @param preMs       a szelet csúcs előtti része (ms); a szelet ezen a szakaszon Hann-felfutással kezdődik
+ * @param longPreMs   a hosszú IR csúcs előtti része (ms), csak wantLong = true esetén
+ */
 inline FarinaResult farinaDeconvolve(const std::vector<float>& recorded, const std::vector<float>& inverse,
                                      uint32_t sampleRate, double preMs = 5.0, double postMs = 300.0,
-                                     bool wantLong = false) {
+                                     bool wantLong = false, double longPreMs = kLongIrPreMs) {
     FarinaResult r;
     if (recorded.empty() || inverse.empty() || sampleRate == 0) return r;
     const size_t total = recorded.size() + inverse.size() - 1;
@@ -107,13 +131,14 @@ inline FarinaResult farinaDeconvolve(const std::vector<float>& recorded, const s
 
     // Hosszú IR: a fenti szelettől független másolat, ablak nélkül (a 300 ms-os szelet és az auto-EQ útja változatlan)
     if (wantLong) {
-        const size_t lpre = static_cast<size_t>(std::round(kLongIrPreMs * 0.001 * sampleRate));
+        const size_t lpre = static_cast<size_t>(std::round(longPreMs * 0.001 * sampleRate));
         const size_t lbegin = peak > lpre ? peak - lpre : 0;
         const size_t lend = std::min(total, recorded.size());
         if (lend > lbegin) {
             r.longIr.resize(lend - lbegin);
             for (size_t i = lbegin; i < lend; ++i) r.longIr[i - lbegin] = static_cast<float>(A[i].real());
             r.longPeak = static_cast<double>(peak - lbegin) + frac;
+            r.longPre = peak - lbegin;
         }
     }
 
