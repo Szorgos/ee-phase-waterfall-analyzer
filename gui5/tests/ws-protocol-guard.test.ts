@@ -77,6 +77,7 @@ const PROTOCOL_CLIENT_TYPES_MIRROR = new Set<string>([
   "set_bass",
   "set_stereo",
   "set_mono",
+  "set_phase_smooth",
   "set_autogain",
   "set_outstage",
   "set_magic",

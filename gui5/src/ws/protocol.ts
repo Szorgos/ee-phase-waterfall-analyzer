@@ -1600,7 +1600,7 @@ export type ClientMessage =
       wet: number;
     }
   | { type: "set_mono"; subsonic: number; amount: number; freq: number; mode?: number; subMode?: number }
-  /** S10-M2 (caps „phase_smooth”): sikeres válasz nincs; hibánál `{type:"error", error:"phase_smooth", reason}` */
+  /** S10-M2 (caps „phase_smooth”): sikeres válasz nincs; hibánál „error” típusú válasz jön (`error: "phase_smooth"`, `reason`) */
   | { type: "set_phase_smooth"; enabled: boolean; sections: Array<{ f0: number; q: number }> }
   | { type: "set_autogain"; target: number; maxGain: number }
   | {

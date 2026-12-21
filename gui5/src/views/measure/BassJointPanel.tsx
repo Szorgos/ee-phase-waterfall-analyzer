@@ -278,7 +278,7 @@ export function BassJointPanel({ t }: { t: T }) {
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
-              className="aq-btn h-[30px] text-[12px]"
+              className="aq-btn h-[30px]"
               disabled={empty || plan.overLimit || editZone !== 0 || running}
               onClick={() => bj.apply()}
               data-testid="bj-apply"
@@ -288,7 +288,7 @@ export function BassJointPanel({ t }: { t: T }) {
             </button>
             <button
               type="button"
-              className="aq-btn h-[30px] text-[12px]"
+              className="aq-btn h-[30px]"
               disabled={!bj.undo || editZone !== 0}
               onClick={() => bj.revert()}
               data-testid="bj-undo"
@@ -341,7 +341,7 @@ function SumCheckView({ r, m, t }: { r: AnalysisBassJointResult; m: BassJointMod
       <p className="m-0 text-[11px] text-ink-muted">{t("bj.sum.hint", { point })}</p>
       <button
         type="button"
-        className="aq-btn h-[30px] text-[12px]"
+        className="aq-btn h-[30px]"
         disabled={running || busy}
         onClick={() => startSumCheck()}
         data-testid="bj-sum-run"
