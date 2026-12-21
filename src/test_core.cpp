@@ -5441,6 +5441,87 @@ static void testBridgeExcessCommonB1() {
  * maga észleli (currentOutputDevice), és a profilt maga tölti be a presets-ből – nyitott felület nélkül is; a beállítás
  * fájlba kerül, és újraindítás után is él.
  */
+/**
+ * S10-M2b: a profil (presets.json bejegyzés) "phase_smooth" mezője a valódi autoprofile::applyPreset-tel, ahogy a motor
+ * automatikus profilváltása használja (applyPreset, majd sanitizeParams). Hiányzó mezőnél a fázissimítás kikapcsol.
+ */
+static void testAutoProfilePhaseSmoothM2b() {
+    std::printf("[S10-M2b] Profil: phase_smooth mező (applyPreset), hiányzó és hibás mező, withActive, zóna-tiltás\n");
+    // A motor útja: applyPreset, majd sanitizeParams (WebSocketBridge::applyAutoProfile)
+    auto apply = [](const char* js, ParamData start) {
+        json::Value v;
+        std::string irId;
+        if (!json::parse(js, v) || !autoprofile::applyPreset(v, start, irId)) start.psCount = -99;   // jelölés: nem futott
+        sanitizeParams(start);
+        return start;
+    };
+    ParamData on = transparentParams();   // induló állapot: bekapcsolt fázissimítás (pl. a hangfal-szoba profilból)
+    on.set(kFlagPhaseSmooth, true);
+    on.psCount = 2;
+    on.psF0Hz[0] = 55.0f; on.psQ[0] = 1.2f;
+    on.psF0Hz[1] = 140.0f; on.psQ[1] = 2.0f;
+
+    // 1. A mezővel: be, a szakaszok átvéve, a vágást a sanitizeParams végzi
+    const ParamData a = apply(R"({"kind":"manual","bands":[],"phase_smooth":{"enabled":true,"sections":[{"f0":10,"q":0.1},{"f0":120,"q":2},{"f0":900,"q":50}]}})",
+                              transparentParams());
+    CHECK(a.has(kFlagPhaseSmooth) && a.psCount == 3 && a.psF0Hz[0] == 30.0f && a.psQ[0] == 0.3f && a.psF0Hz[1] == 120.0f &&
+              a.psQ[1] == 2.0f && a.psF0Hz[2] == 300.0f && a.psQ[2] == 3.0f,
+          "mezővel: be, 3 szakasz; 10 Hz -> 30, Q 0,1 -> 0,3, 900 Hz -> 300, Q 50 -> 3");
+
+    // 2. Mező nélkül (régi profil, fejhallgató-profil) és IR-profilnál: a korábbi simítás nem öröklődik, kikapcsol
+    const ParamData b = apply(R"({"kind":"autoeq","bands":[{"type":1,"freq":1000,"gain":-2,"q":1}],"preamp":-2})", on);
+    const ParamData bIr = apply(R"({"kind":"ir","ir":{"id":"room1"}})", on);
+    CHECK(!b.has(kFlagPhaseSmooth) && b.psCount == 0 && !bIr.has(kFlagPhaseSmooth) && bIr.psCount == 0 && b.has(kFlagEq),
+          "mező nélkül (EQ- és IR-profilnál is): a fázissimítás kikapcsol, 0 szakasz; a profil többi része érvényesül");
+
+    // 3. Hibás mező: nem objektum -> ki; hibás szakaszok kimaradnak; több mint 4 -> az első 4 érvényes; nem tömb -> 0
+    const ParamData c1 = apply(R"({"bands":[],"phase_smooth":true})", on);
+    const ParamData c2 = apply(R"({"bands":[],"phase_smooth":{"enabled":true,"sections":[{"f0":"x","q":1},7,{"f0":60},{"f0":70,"q":1.5}]}})", on);
+    const ParamData c3 = apply(R"({"bands":[],"phase_smooth":{"enabled":true,"sections":[{"f0":40,"q":1},{"f0":50,"q":1},{"f0":60,"q":1},{"f0":70,"q":1},{"f0":80,"q":1}]}})", on);
+    const ParamData c4 = apply(R"({"bands":[],"phase_smooth":{"enabled":true,"sections":{"f0":40}}})", on);
+    const ParamData c5 = apply(R"({"bands":[],"phase_smooth":{"sections":[{"f0":40,"q":1}]}})", on);
+    CHECK(!c1.has(kFlagPhaseSmooth) && c1.psCount == 0 && c2.has(kFlagPhaseSmooth) && c2.psCount == 1 && c2.psF0Hz[0] == 70.0f &&
+              c2.psQ[0] == 1.5f && c3.psCount == 4 && c3.psF0Hz[3] == 70.0f && c4.psCount == 0 && !c5.has(kFlagPhaseSmooth) &&
+              c5.psCount == 1,
+          "hibás mező: nem objektum -> ki; hibás szakaszok kimaradnak; 5 szakaszból az első 4; nem tömb -> 0 szakasz; "
+          "hiányzó enabled -> ki");
+
+    // 4. Kikapcsolt simítás a profilban: ki, a szakaszok megmaradnak (a felület újra bekapcsolhatja)
+    const ParamData d = apply(R"({"bands":[],"phase_smooth":{"enabled":false,"sections":[{"f0":90,"q":0.8}]}})", on);
+    CHECK(!d.has(kFlagPhaseSmooth) && d.psCount == 1 && d.psF0Hz[0] == 90.0f, "enabled false: ki, a szakasz megmarad");
+
+    // 5. A motor a profil-dokumentumot csak a withActive-val írja: a phase_smooth mező változatlanul megmarad
+    const std::string doc = autoprofile::withActive(
+        R"({"version":1,"active":"A","presets":{"B":{"bands":[],"phase_smooth":{"enabled":true,"sections":[{"f0":55,"q":1.2}]}}}})", "B");
+    json::Value dv;
+    const ParamData e = (json::parse(doc, dv) && dv.get("presets") && dv.get("presets")->get("B"))
+                            ? [&] { ParamData t = transparentParams(); std::string id;
+                                    autoprofile::applyPreset(*dv.get("presets")->get("B"), t, id); sanitizeParams(t); return t; }()
+                            : ParamData{};
+    CHECK(e.has(kFlagPhaseSmooth) && e.psCount == 1 && e.psF0Hz[0] == 55.0f && std::fabs(e.psQ[0] - 1.2f) < 1e-6f,
+          "withActive (aktív név átírása) után a profil phase_smooth mezője változatlan, és visszaolvasható");
+
+    // 6. Zóna-tiltás mellett: a profil beállítása megmarad (be), a state jelzi, hogy zóna módban nem hat
+    std::mutex mu;
+    ParamData cur = a;
+    multiout::MultiConfig multi;
+    multi.enabled = true;
+    multi.mode = multiout::Mode::Zones;
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.getMultiOut = [&] { std::lock_guard<std::mutex> lk(mu); return multi; };
+    WebSocketBridge bridge(28987);
+    const bool started = bridge.start(cb);
+    const std::string st = started ? bridge.buildStateMessage("full") : std::string();
+    if (started) bridge.stop();
+    CHECK(started && st.find("\"phase_smooth\":{\"enabled\":true,\"sections\":[{\"f0\":30.00,") != std::string::npos &&
+              st.find("\"blocked\":\"zones\"") != std::string::npos,
+          "zóna mód: a profilból betöltött simítás a beállításban marad (be), a state blocked = \"zones\"");
+}
+
 static void testBridgeAutoProfile() {
     std::printf("[27] Híd: automatikus profilváltás kimenetenként (BT-EQ A2), felület nélkül, újraindítás után is\n");
     using autoprofile::OutputDevice;
@@ -6019,6 +6100,7 @@ int main(int argc, char** argv) {
     // "test_core s10": csak a közös fázissimítás hídtesztje (S10-M2; a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "s10") {
         testBridgePhaseSmoothM2();
+        testAutoProfilePhaseSmoothM2b();
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az S10-M2 hídteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
@@ -6079,6 +6161,7 @@ int main(int argc, char** argv) {
     testLiveSourceDecision();
     testBridgeLiveCap();
     testBridgeAutoProfile();
+    testAutoProfilePhaseSmoothM2b();
 #ifdef __linux__
     testTerminateOwnProcesses();
 #endif
