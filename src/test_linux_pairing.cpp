@@ -15,6 +15,7 @@
 #include "bt_link.hpp"
 #include "linux_headless.hpp"
 #include "ws_bridge.hpp"
+#include "test_tmpdir.hpp"
 
 namespace {
 
@@ -112,7 +113,7 @@ void testHeadlessEvaluation() {
 
     // 1i. DRM könyvtár-olvasás valós ideiglenes mappában
     {
-        const auto tmp = std::filesystem::temp_directory_path() / "aq_test_drm_check";
+        const auto tmp = aq_test::tempRoot("aq_linux_pairing") / "aq_test_drm_check";
         std::error_code ec;
         std::filesystem::remove_all(tmp, ec);
         std::filesystem::create_directories(tmp / "card0-HDMI-A-1", ec);
@@ -178,7 +179,7 @@ void testLingerWarning() {
     std::cout << "[4] Bejelentkezés nélküli futás (lingering) figyelmeztetés...\n";
     using namespace aq::linux_headless;
     namespace fs = std::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "aq_linger_test";
+    const fs::path dir = aq_test::tempRoot("aq_linux_pairing") / "aq_linger_test";
     fs::remove_all(dir);
     fs::create_directories(dir);
 

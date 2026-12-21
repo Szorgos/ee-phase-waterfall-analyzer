@@ -22,6 +22,7 @@
 
 #include "audio_decoder.hpp"
 #include "dsd.hpp"
+#include "test_tmpdir.hpp"
 #if defined(AQ_TEST_ALSA)
 #include "player_output_alsa.hpp"
 #endif
@@ -179,7 +180,7 @@ static void testFiles() {
             std::vector<std::vector<uint8_t>> msb(2, std::vector<uint8_t>(perCh));
             for (auto& c : msb) for (auto& b : c) b = static_cast<uint8_t>(rng());
             for (const char* kind : { "dsf", "dff" }) {
-                const std::string path = (fs::temp_directory_path() / ("aq_b_" + std::to_string(rate) + "." + kind)).string();
+                const std::string path = (aq_test::tempRoot("aq_hires_b") / ("aq_b_" + std::to_string(rate) + "." + kind)).string();
                 if (std::string(kind) == "dsf") writeDsf(path, rate, msb); else writeDff(path, rate, msb);
                 std::string err;
                 auto raw = dsd::openDsdRawFile(path, &err);
@@ -254,7 +255,7 @@ static void testSeek() {
     for (uint32_t mult : { 8u, 16u }) {
         const uint32_t rate = 2822400u * mult;
         std::vector<std::vector<uint8_t>> msb = { sdm(rate, 0.3, 1000.0, 0.3), sdm(rate, 0.3, 3000.0, 0.3) };
-        const std::string path = (fs::temp_directory_path() / ("aq_b_seek_" + std::to_string(rate) + ".dsf")).string();
+        const std::string path = (aq_test::tempRoot("aq_hires_b") / ("aq_b_seek_" + std::to_string(rate) + ".dsf")).string();
         writeDsf(path, rate, msb);
         std::string err;
         auto d = player::openDecoder(path, &err);
@@ -357,7 +358,7 @@ static void testAlsaEndToEnd() {
     const size_t perCh = rate / 8 / 5;   // 0,2 s
     std::vector<std::vector<uint8_t>> msb(2, std::vector<uint8_t>(perCh));
     for (auto& c : msb) for (auto& b : c) b = static_cast<uint8_t>(rng());
-    const std::string path = (fs::temp_directory_path() / "aq_b_e2e_512.dsf").string();
+    const std::string path = (aq_test::tempRoot("aq_hires_b") / "aq_b_e2e_512.dsf").string();
     writeDsf(path, rate, msb);
     for (bool native : { true, false }) {
         auto out = std::make_unique<player::AlsaPlayerOutput>("null");

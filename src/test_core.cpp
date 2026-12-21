@@ -4475,6 +4475,28 @@ private:
 };
 
 /**
+ * Megvárja, hogy a MeasurementSession munkaszála befejeződjön (busy() == false), fix alvás helyett.
+ * A motor meglévő measurement_delete_point üzenetét küldi nem létező azonosítóval (point_id: -1):
+ * amíg a munkaszál fut, a motor BUSY hibát ad vissza; amint a finish() lefutott (busy_ == false),
+ * mellékhatás nélkül NOT_FOUND érkezik (a pontazonosítók 1-től indulnak, és target/smoothing nélkül
+ * a lastMeasureConfig_ sem változik). Egy kérésre a teljes hátralévő időig vár, így nem marad
+ * feldolgozatlan válasz a socketen.
+ */
+static bool waitMeasureIdle(net::socket_t s, int timeoutMs = 15000) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    for (;;) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= end) return false;
+        const int remMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(end - now).count());
+        wsSendText(s, R"({"type":"measurement_delete_point","point_id":-1})");
+        const std::string r = wsWaitFor(s, "\"measurement_error\"", std::max(remMs, 100));
+        if (r.find("\"NOT_FOUND\"") != std::string::npos) return true;
+        if (r.empty()) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+}
+
+/**
  * U1: a start_measurement opcionális "verify" mezője a valódi hídon. Hiányzó (vagy false) mezőnél a lánc a régi,
  * korrekció nélküli módba kerül (bitre a measureBypassParams(Full)), és a mérés után visszaáll; verify: true korrekció
  * nélküli pont nélkül NO_POINTS hibát ad, és a lánchoz nem nyúl.
@@ -4542,7 +4564,7 @@ static void testBridgeMeasureVerifyU1() {
         wsSendText(s, R"({"type":"stop_measurement"})");
         CHECK(!wsWaitFor(s, "\"measurement_stopped\"", 3000).empty(), "U1.%d: measurement_stopped", i + 1);
         CHECK(waitUntil(isUser, 2000), "U1.%d: a mérés után a felhasználó beállítása állt vissza", i + 1);
-        std::this_thread::sleep_for(std::chrono::milliseconds(150));   // a munkaszál befejeződik
+        CHECK(waitMeasureIdle(s), "U1.%d: a mérés munkaszála befejeződött", i + 1);
     }
 
     // verify: true korrekció nélküli pont nélkül: NO_POINTS, nincs lejátszás, a lánc érintetlen
@@ -4559,7 +4581,7 @@ static void testBridgeMeasureVerifyU1() {
     const std::string r0 = wsWaitFor(s, "\"measurement_result\"", 20000);
     CHECK(!r0.empty() && r0.find("verify") == std::string::npos, "U1.4: korrekció nélküli eredmény, verify mező nélkül");
     CHECK(waitUntil(isUser, 2000), "U1.4: utána a felhasználó beállítása");
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    CHECK(waitMeasureIdle(s), "U1.4: a mérés munkaszála befejeződött");
     const ParamData ver = aqulify::room::measureBypassParams(user, aqulify::room::MeasureBypass::Verify);
     const size_t before2 = plays();
     wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20,"verify":true})");
@@ -4705,9 +4727,9 @@ static void testBridgeMicCalK2() {
     // start_measurement: cal_id -> measurement_result cal_id / cal_file / cal_angle
     auto runMeasure = [&](const std::string& extra, std::string& ack) {
         wsSendText(s, "{\"type\":\"start_measurement\",\"channel\":\"left\",\"duration\":0.5,\"level_db\":-20" + extra + "}");
-        ack = wsWaitFor(s, "\"measurement_started\"", 3000);
-        const std::string res = wsWaitFor(s, "\"measurement_result\"", 25000);
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));   // a munkaszál befejeződik
+        ack = wsWaitFor(s, "\"measurement_started\"", 10000);
+        const std::string res = wsWaitFor(s, "\"measurement_result\"", 40000);
+        CHECK(waitMeasureIdle(s), "K2: a mérés munkaszála befejeződött");
         return res;
     };
     std::string ack;
@@ -4748,17 +4770,17 @@ static void testBridgeMicCalK2() {
     CHECK(started2, "K2: tárkönyvtár nélküli híd elindul");
     if (started2) {
         net::socket_t s2 = wsConnectLive(28967, "/");
-        const std::string st2 = wsWaitFor(s2, "\"modules\"", 2000);
+        const std::string st2 = wsWaitFor(s2, "\"modules\"", 5000);
         CHECK(!st2.empty() && st2.find("\"mic_cal_store\"") == std::string::npos && st2.find("\"room_analysis\"") != std::string::npos,
               "K2: tár nélkül nincs mic_cal_store képesség");
         wsSendText(s2, "{\"type\":\"mic_cal_list\"}");
-        CHECK(wsWaitFor(s2, "\"mic_cal_error\"", 2000).find("\"unavailable\"") != std::string::npos, "K2: tár nélkül mic_cal_list: unavailable");
+        CHECK(wsWaitFor(s2, "\"mic_cal_error\"", 5000).find("\"unavailable\"") != std::string::npos, "K2: tár nélkül mic_cal_list: unavailable");
         wsSendText(s2, "{\"type\":\"start_measurement\",\"channel\":\"left\",\"duration\":0.5,\"level_db\":-20,\"cal_id\":\"" + std::string(64, 'a') + "\"}");
-        CHECK(wsWaitFor(s2, "\"INVALID_CAL\"", 3000).find("INVALID_CAL") != std::string::npos, "K2: tár nélkül cal_id: INVALID_CAL (nem mér csendben kalibráció nélkül)");
+        CHECK(wsWaitFor(s2, "\"INVALID_CAL\"", 5000).find("INVALID_CAL") != std::string::npos, "K2: tár nélkül cal_id: INVALID_CAL (nem mér csendben kalibráció nélkül)");
         // régi kliens tár nélküli motoron is: a cal_points mellé küldött cal_id nem hiba, a mérés lefut
         wsSendText(s2, "{\"type\":\"start_measurement\",\"channel\":\"left\",\"duration\":0.5,\"level_db\":-20,\"cal_id\":\"" + std::string(64, 'a') +
                            "\",\"cal_points\":[{\"freq\":20,\"db\":0.1},{\"freq\":1000,\"db\":0},{\"freq\":20000,\"db\":0.2}]}");
-        const std::string rn = wsWaitFor(s2, "\"measurement_result\"", 20000);
+        const std::string rn = wsWaitFor(s2, "\"measurement_result\"", 40000);
         CHECK(!rn.empty() && rn.find("\"cal_id\"") == std::string::npos, "K2: tár nélkül a cal_points mellé küldött cal_id nem hiba, a mérés lefut");
         net::closeSocket(s2);
         bridge2.stop();
@@ -4830,7 +4852,7 @@ static void testBridgeRefineU2() {
     const std::string r0 = wsWaitFor(s, "\"measurement_result\"", 20000);
     CHECK(!r0.empty() && r0.find("refine_") == std::string::npos, "U2.1: korrekció nélküli eredmény, refine_* nélkül");
     CHECK(waitUntil(isUser, 2000), "U2.1: utána a felhasználó beállítása");
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    CHECK(waitMeasureIdle(s), "U2.1: a mérés munkaszála befejeződött");
     wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20,"target":"flat","verify":true})");
     const std::string r1 = wsWaitFor(s, "\"verify_point_count\"", 20000);
     {
@@ -4987,12 +5009,12 @@ static void testBridgeVerifyIrF0() {
     const std::string r0 = wsWaitFor(s, "\"measurement_result\"", 20000);
     const int p1 = lastId(r0, "points");
     CHECK(p1 > 0 && r0.find("\"has_ir\":true") != std::string::npos, "F0a.1: korrekció nélküli pont IR-rel (id %d)", p1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    CHECK(waitMeasureIdle(s), "F0a.1: a mérés munkaszála befejeződött");
     wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20,"target":"flat","keep_ir":true,"verify":true})");
     const std::string r1 = wsWaitFor(s, "\"verify_point_count\"", 20000);
     const int v1 = lastId(r1, "verify_points");
     CHECK(v1 > p1, "F0a.2: ellenőrző pont (id %d)", v1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    CHECK(waitMeasureIdle(s), "F0a.2: a mérés munkaszála befejeződött");
 
     // measurement_response_get az ellenőrző pontra és a korrekció nélkülire
     wsSendText(s, "{\"type\":\"measurement_response_get\",\"point_id\":" + std::to_string(v1) + ",\"channel\":\"left\"}");
@@ -5493,7 +5515,7 @@ static void testBridgeRemoteMicK2() {
     // Igazolatlan úton nincs mérés
     wsSendText(s, "{\"type\":\"start_measurement\",\"channel\":\"left\",\"duration\":0.5,\"level_db\":-20,\"input_device\":\"remote:" + key + "\"}");
     CHECK(wsWaitFor(s, "\"measurement_error\"", 5000).find("MIC_PATH_UNVERIFIED") != std::string::npos, "K2/2: igazolatlan úton: MIC_PATH_UNVERIFIED");
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK(waitMeasureIdle(s), "K2/2: a sikertelen mérés munkaszála befejeződött");
 
     // Az ál-telefon egy munkamenete: prepare → ready → (hurok) → stop → AEMR → done
     std::atomic<bool> phoneOk{ false };
@@ -5533,7 +5555,7 @@ static void testBridgeRemoteMicK2() {
         CHECK(res.find("\"ok\":true") != std::string::npos && res.find("\"reason\":\"verified\"") != std::string::npos &&
                   res.find("\"J8\":{\"value\":") != std::string::npos,
               "K2/2: mic_path_result igazolt: %.400s", res.c_str());
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK(waitMeasureIdle(s), "K2/2: az útvonal-próba munkaszála befejeződött");
     }
     // Mérés a telefonos mikrofonnal a hídon át
     {
@@ -5548,7 +5570,7 @@ static void testBridgeRemoteMicK2() {
         CHECK(res.find("\"remote_mic\":true") != std::string::npos && res.find("\"remote_mic_path\":\"verified\"") != std::string::npos &&
                   std::fabs(drift - 80.0) < 2.0,
               "K2/2: measurement_result remote_mic mezők (drift %.2f ppm)", drift);
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK(waitMeasureIdle(s), "K2/2: a mérés munkaszála befejeződött");
     }
 
     // Lecsatlakozás: a telefonos elem kikerül a bemenetlistából
@@ -5566,6 +5588,13 @@ static void testBridgeRemoteMicK2() {
 }
 
 int main(int argc, char** argv) {
+    // "test_core k2": a K2/1 (kalibrációtár) és K2/2 (telefonos felvevő) hídtesztje együtt
+    if (argc > 1 && std::string(argv[1]) == "k2") {
+        testBridgeMicCalK2();
+        testBridgeRemoteMicK2();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a K2 hídtesztek sikeresek\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core k2r": csak a K2/2 telefonos felvevő hídtesztje (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "k2r") {
         testBridgeRemoteMicK2();

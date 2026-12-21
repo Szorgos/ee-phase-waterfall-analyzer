@@ -9,6 +9,7 @@
 #include "file_player.hpp"
 #include "music_library.hpp"
 #include "sacd_iso.hpp"
+#include "test_tmpdir.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -937,7 +938,7 @@ int main() {
     dsdChannels[0] = generateSdmDsd(1000.0, ampMinus6Db, kDsdRate, kDsdBytesPerCh);
     dsdChannels[1] = generateSdmDsd(2000.0, ampMinus6Db, kDsdRate, kDsdBytesPerCh);
 
-    const fs::path tmpDir = fs::temp_directory_path() / "aqulify_dsd_test";
+    const fs::path tmpDir = aq_test::tempRoot("aq_dsd") / "aqulify_dsd_test";
     fs::create_directories(tmpDir);
     const fs::path dsfPath = tmpDir / "sinus_1k_2k.dsf";
     const fs::path dffPath = tmpDir / "sinus_1k_2k.dff";

@@ -26,6 +26,7 @@
 #include "play_stats.hpp"
 #include "playlists.hpp"
 #include "smart_lists.hpp"
+#include "test_tmpdir.hpp"
 #ifdef _WIN32
 #include "../windows/engine/player_output_wasapi.hpp"
 #else
@@ -96,7 +97,7 @@ static std::vector<uint8_t> readFile(const std::string& p) {
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
-static std::string tmpPath(const char* name) { return (fs::temp_directory_path() / name).string(); }
+static std::string tmpPath(const char* name) { return (aq_test::tempRoot("aq_player") / name).string(); }
 
 /** Próba-kimenet: a render csak a pull() hívására fut, a zár alatt (mint a PipeWire hurok szálán). */
 class FakeOutput : public PlayerOutput {
@@ -641,7 +642,7 @@ static void testDspLatencyPosition() {
 
 static void testLibrary() {
     std::printf("[8] Zenetár: mappák és almappák, albumok, borító, azonosítók, a híd üzenetei\n");
-    const fs::path root = fs::temp_directory_path() / "aq_library_test";
+    const fs::path root = aq_test::tempRoot("aq_player") / "aq_library_test";
     std::error_code ec;
     fs::remove_all(root, ec);
     // root/Szinuszok/{01 sztereó.flac, cover.jpg}, root/Szinuszok/CD2/{a.ogg, b.mp3}, root/Más/Mélyebb/monó.flac,
@@ -829,7 +830,7 @@ static void testLibrary() {
 
 static void testLibraryBrowse() {
     std::printf("[8b] Zenetár tallózás (library_browse): mappák, fájlok és szimlinkek szűrése, path traversal védelem\n");
-    const fs::path root = fs::temp_directory_path() / "aq_browse_test";
+    const fs::path root = aq_test::tempRoot("aq_player") / "aq_browse_test";
     std::error_code ec;
     fs::remove_all(root, ec);
     fs::create_directories(root / "Mappa1" / "Almappa1");
@@ -1112,7 +1113,7 @@ static void testQueue() {
     }
 
     {   // borító nélküli fájl: a „most szól” a mappa képét mutatja (cover.png); kép nélküli mappában nincs borító
-        const fs::path dir = fs::temp_directory_path() / "aq_cover_test";
+        const fs::path dir = aq_test::tempRoot("aq_player") / "aq_cover_test";
         std::error_code ec;
         fs::remove_all(dir, ec);
         fs::create_directories(dir / "kep");
@@ -1466,7 +1467,7 @@ static void testSmart() {
 
 static void testLibraryCache() {
     std::printf("[12] Zenetár gyorsítótár és változásfigyelés (5.2)\n");
-    const fs::path root = fs::temp_directory_path() / "aq_library_cache_test";
+    const fs::path root = aq_test::tempRoot("aq_player") / "aq_library_cache_test";
     std::error_code ec;
     fs::remove_all(root, ec);
     fs::create_directories(root / u8"Mappa1");
@@ -1899,6 +1900,31 @@ static void testReplayGain() {
     const std::string wav = tmpPath("aq_rg_plain.wav");
     writeWavFloat(wav, sr, 2, src);
     {
+        // A termékkód XDG_RUNTIME_DIR/aqulify-preload mappáját vizsgáljuk: párhuzamos futásnál saját
+        // XDG_RUNTIME_DIR alá szigeteljük, hogy két példány ne írja felül / törölje egymás p0.wav másolatát.
+        struct ScopedXdgRuntime {
+            bool hadOrig = false;
+            std::string orig;
+            explicit ScopedXdgRuntime(const fs::path& dir) {
+                std::error_code ec;
+                fs::create_directories(dir, ec);
+                if (const char* cur = std::getenv("XDG_RUNTIME_DIR")) { hadOrig = true; orig = cur; }
+#ifdef _WIN32
+                _putenv_s("XDG_RUNTIME_DIR", dir.string().c_str());
+#else
+                setenv("XDG_RUNTIME_DIR", dir.string().c_str(), 1);
+#endif
+            }
+            ~ScopedXdgRuntime() {
+#ifdef _WIN32
+                _putenv_s("XDG_RUNTIME_DIR", hadOrig ? orig.c_str() : "");
+#else
+                if (hadOrig) setenv("XDG_RUNTIME_DIR", orig.c_str(), 1);
+                else unsetenv("XDG_RUNTIME_DIR");
+#endif
+            }
+        } xdgGuard(aq_test::tempRoot("aq_player") / "xdg_runtime");
+
         auto* out = new FakeOutput;
         FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
         p.setReplayGain(2, 6.0f, true);
@@ -2887,7 +2913,7 @@ static bool writeAacM4aFromAdts(const std::string& adtsPath, const std::string& 
 static void testAacLocalDecoders() {
     std::printf("[1b] Helyi AAC (.aac ADTS és .m4a MP4-AAC) dekódolás, tekerés, címkék, több-sávos MP4, indexelés\n");
     const std::string adtsFile = kData + "/player_stereo44.aac";
-    const fs::path tmpDir = fs::temp_directory_path() / "aq_aac_local_test";
+    const fs::path tmpDir = aq_test::tempRoot("aq_player") / "aq_aac_local_test";
     std::error_code ec;
     fs::remove_all(tmpDir, ec);
     fs::create_directories(tmpDir, ec);
@@ -3006,7 +3032,7 @@ static void testAacLocalDecoders() {
 static void testLibraryHardening() {
     std::printf("[8c] Zenetár hibatűrés: ~ kibontás, escapelt útvonal, hibaállapotok, szimlinkek, hurokvédelem, jogosultság\n");
     const auto u8s = [](const fs::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); };
-    const fs::path base = fs::temp_directory_path() / "aq_lib_harden_test";
+    const fs::path base = aq_test::tempRoot("aq_player") / "aq_lib_harden_test";
     std::error_code ec;
     fs::remove_all(base, ec);
     fs::create_directories(base, ec);

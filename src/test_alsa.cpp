@@ -20,6 +20,7 @@
 #include "file_player.hpp"
 #include "player_output_alsa.hpp"
 #include "player_output_select.hpp"
+#include "test_tmpdir.hpp"
 
 using namespace ee_analyzer;
 using namespace ee_analyzer::player;
@@ -291,7 +292,7 @@ static void testBusyDevice() {
  */
 static void testLongFilterFlush() {
     std::printf("\n[8] Hosszú szűrő a közvetlen kimeneten: késés, ürítés tekeréskor / szünetkor / kézi váltáskor, szünetmentes váltáskor nem\n");
-    const fs::path a = fs::temp_directory_path() / "aq_alsa_m2_a.wav", b = fs::temp_directory_path() / "aq_alsa_m2_b.wav";
+    const fs::path a = aq_test::tempRoot("aq_alsa") / "aq_alsa_m2_a.wav", b = aq_test::tempRoot("aq_alsa") / "aq_alsa_m2_b.wav";
     writeWav(a, 44100, 22050);   // 0,5 s
     writeWav(b, 44100, 441000);  // 10 s: a lánc 1,49 s-os késése mellett is bőven szól még, amikor a teszt szünetet kér
     ParamData d = transparentParams();
@@ -375,7 +376,7 @@ int main() {
                 defaultAlsaDevice().c_str());
 
     std::printf("[2] Lejátszás kizárólagos módban az ALSA null eszközére, a DSP-láncon át\n");
-    const fs::path wav = fs::temp_directory_path() / "aq_alsa_test.wav";
+    const fs::path wav = aq_test::tempRoot("aq_alsa") / "aq_alsa_test.wav";
     const size_t frames = 22050;
     const std::vector<float> src = writeWav(wav, 44100, frames);
     ChainPlayerDsp chain(transparentParams());
@@ -451,7 +452,7 @@ int main() {
     fs::remove(wav);
 
     std::printf("[5] Natív DSD (DoP 1.1) közvetlen ALSA-kimeneten (null eszköz)\n");
-    const fs::path dsfPath = fs::temp_directory_path() / "aq_alsa_dop_test.dsf";
+    const fs::path dsfPath = aq_test::tempRoot("aq_alsa") / "aq_alsa_dop_test.dsf";
     constexpr uint32_t kDsdRate = 2822400;
     constexpr size_t kDopFrames = 4096;
     constexpr size_t kBytesPerCh = kDopFrames * 2;
@@ -631,7 +632,7 @@ int main() {
 
     std::printf("\n[H1] ALSA kimeneti szál CPU-idő mérése (PlayerOutput / FilePlayer)\n");
     {
-        const fs::path wavH1 = fs::temp_directory_path() / "aq_test_alsa_h1.wav";
+        const fs::path wavH1 = aq_test::tempRoot("aq_alsa") / "aq_test_alsa_h1.wav";
         writeWav(wavH1, 48000, 48000 * 2);
         ChainPlayerDsp dsp(transparentParams());
         GateDsp gate(dsp);
