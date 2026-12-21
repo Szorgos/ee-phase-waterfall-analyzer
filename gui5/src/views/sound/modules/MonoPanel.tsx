@@ -1,9 +1,17 @@
-import { useEffect } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { NumberField } from "@/components/NumberField";
 import {
   ModulePanelHeader,
   ParamSelect,
   ParamSlider,
+  ParamToggle,
 } from "@/components/ParamControls";
+import {
+  hasSubsonic1HzCap,
+  SUBSONIC_DEFAULT_HZ,
+  SUBSONIC_MAX_HZ,
+  SUBSONIC_MIN_HZ,
+} from "@/dsp/subsonic";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -87,6 +95,77 @@ function ModeSelect({ t, value, onChange, testId }: { t: T; value: number; onCha
   );
 }
 
+/**
+ * S2c: mélyvágás 1 Hz-es lépésben („subsonic_1hz” képességű motornál). Kapcsoló, bekapcsolva 10–60 Hz-es csúszka
+ * számmezővel. A csúszka húzás közben csak a kijelzett értéket mozgatja; a motornak elengedéskor (egér, érintés,
+ * billentyű felengedése vagy a fókusz elhagyása) megy ki, mert minden értékváltás a FIR-ágon rövid elhalkítással jár.
+ * A számmező csak tartományon belüli, kész számot küld (Enter / elhagyás, vagy érvényes gépelés).
+ */
+function SubsonicControl({ t, value, onCommit }: { t: T; value: number; onCommit: (hz: number) => void }) {
+  const id = useId();
+  const on = value > 0;
+  const [draft, setDraft] = useState<number | null>(null);
+  // Kikapcsolás után a legutóbb beállított érték tér vissza bekapcsoláskor
+  const lastOn = useRef(on ? value : SUBSONIC_DEFAULT_HZ);
+  if (on) lastOn.current = value;
+  const shown = draft ?? (on ? value : lastOn.current);
+  const commit = () => {
+    if (draft === null) return;
+    setDraft(null);
+    if (draft !== value) onCommit(draft);
+  };
+  return (
+    <div className="flex flex-col gap-1.5" data-testid="subsonic-1hz">
+      <ParamToggle
+        label={t("ctl.monoSubsonic")}
+        checked={on}
+        onChange={(next) => onCommit(next ? lastOn.current : 0)}
+        testId="toggle-mono-subsonic"
+      />
+      {on && (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2 text-[12px]">
+            <label htmlFor={id} className="text-ink-muted leading-tight">
+              {t("mono.subFreq")}
+            </label>
+            <span className="font-mono text-[11px] font-semibold text-accent-text tabular-nums" data-testid="subsonic-shown">
+              {shown} Hz
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="range"
+              min={SUBSONIC_MIN_HZ}
+              max={SUBSONIC_MAX_HZ}
+              step={1}
+              value={shown}
+              onChange={(e) => setDraft(Number(e.target.value))}
+              onPointerUp={commit}
+              onKeyUp={commit}
+              onBlur={commit}
+              className="aq-range flex-1 min-w-0"
+              aria-label={t("mono.subFreq")}
+              data-testid="range-mono-subsonic"
+            />
+            <NumberField
+              id={id}
+              min={SUBSONIC_MIN_HZ}
+              max={SUBSONIC_MAX_HZ}
+              step={1}
+              value={value}
+              format={(v) => String(Math.round(v))}
+              onChange={(v) => onCommit(Math.round(v))}
+              className="aq-num-input w-[74px] shrink-0"
+              data-testid="input-mono-subsonic"
+            />
+          </div>
+        </div>
+      )}
+      <p className="m-0 text-[11px] leading-snug text-ink-subtle">{t("mono.subHint1hz")}</p>
+    </div>
+  );
+}
+
 /** A ténylegesen futó mód és késleltetés. `active` / `latencyMs` hiányzik: a motor még nem jelentette. */
 function RunningStatus({
   t,
@@ -129,7 +208,8 @@ function RunningStatus({
 
 /**
  * Mono & Mélyvágás paraméterpanel (F-040): külön mélyvágás- és mono-rész, mindkettő saját IIR/FIR móddal.
- * A subsonic mező közvetlenül Hz-értéket (0, 10..35) küld. A javasolt beállítás akkor aktív, ha a mód, a határ és a
+ * A subsonic mező közvetlenül Hz-értéket küld: „subsonic_1hz” képességű motornál 0 vagy 10..60 (1 Hz-es lépés),
+ * régebbinél a 0, 10..35 választóból. A javasolt beállítás akkor aktív, ha a mód, a határ és a
  * keverés is egyezik. Ha a motor nem küld módot (régebbi motor), a módválasztó nem jelenik meg.
  */
 export function MonoPanel() {
@@ -141,6 +221,8 @@ export function MonoPanel() {
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
   const setModuleCompare = useDspStore((s) => s.setModuleCompare);
   const setMono = useDspStore((s) => s.setMono);
+  // S2c: 1 Hz-es mélyvágás csak az ezt ismerő motorral (a régebbi a köztes értéket kikapcsolásnak venné)
+  const sub1Hz = useDspStore((s) => hasSubsonic1HzCap(s.caps));
   const bypassed = useSystemStore(
     (s) => (s.lastStatus?.sr ?? 0) > 384000 || Boolean(s.lastStatus?.loadAdvisor?.dspBypassed)
   );
@@ -181,14 +263,18 @@ export function MonoPanel() {
       <QualityNote id="mono" />
 
       <div className="flex flex-col gap-2.5 border-t border-border pt-2.5">
-        <ParamSelect
-          label={t("ctl.monoSubsonic")}
-          value={mono.subsonicHz}
-          options={MONO_SUB_OPTS.map((o) => ({ value: o.value, label: t(o.key) }))}
-          hint={t("mono.subHint")}
-          onChange={(subsonicHz) => setMono({ subsonicHz })}
-          testId="select-mono-subsonic"
-        />
+        {sub1Hz ? (
+          <SubsonicControl t={t} value={mono.subsonicHz} onCommit={(subsonicHz) => setMono({ subsonicHz })} />
+        ) : (
+          <ParamSelect
+            label={t("ctl.monoSubsonic")}
+            value={mono.subsonicHz}
+            options={MONO_SUB_OPTS.map((o) => ({ value: o.value, label: t(o.key) }))}
+            hint={t("mono.subHint")}
+            onChange={(subsonicHz) => setMono({ subsonicHz })}
+            testId="select-mono-subsonic"
+          />
+        )}
         {supported && (
           <>
             <ModeSelect t={t} value={subMode} onChange={(m) => setMono({ subMode: m })} testId="seg-sub-mode" />

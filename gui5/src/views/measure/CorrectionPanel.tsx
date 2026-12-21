@@ -4,6 +4,8 @@ import { PromptDialog } from "@/components/PromptDialog";
 import { saveCurrentRoomAsProfile } from "@/dsp/importApply";
 import { triggerTextDownload } from "@/dsp/presets";
 import { computeRoomAbMidbandDeltaDb, computeRoomPreampDb } from "@/dsp/roomMath";
+import { hasSubsonic1HzCap, subsonicRecommendation, subsonicRecState } from "@/dsp/subsonic";
+import type { MeasurementResultMessage } from "@/ws/protocol";
 import { useDspStore } from "@/store/dspStore";
 import { engineEqActive } from "@/store/roomAppliedPersist";
 import { useSystemStore } from "@/store/systemStore";
@@ -18,6 +20,69 @@ import {
 import type { T } from "@/views/measure/useMeasureModel";
 
 const signed = (v: number) => (v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1));
+
+/**
+ * S2c: „Védő mélyvágás” – a motor javaslata a hangfal mért alsó pontjából (`recommended_subsonic_hz`). Csak
+ * „subsonic_1hz” képességű motornál és nem nulla javaslatnál látszik. Magától soha nem állít be semmit: az
+ * „Alkalmaz” gomb egy kattintással beállítja (a mostani Hz és mód visszavonható), a felirat pedig a motor jelentett
+ * értékét mondja (nem a felület saját, még meg nem erősített értékét).
+ */
+function SubsonicRecommendationRow({ t, result }: { t: T; result: MeasurementResultMessage }) {
+  const cap = useDspStore((s) => hasSubsonic1HzCap(s.caps));
+  const engineHz = useDspStore((s) => s.subsonicEngineHz);
+  const undo = useDspStore((s) => s.subsonicUndo);
+  const apply = useDspStore((s) => s.applySubsonicRecommendation);
+  const revert = useDspStore((s) => s.undoSubsonicRecommendation);
+  const rec = subsonicRecommendation(result);
+  if (!cap || !rec) return null;
+  const state = engineHz === null ? null : subsonicRecState(engineHz, rec.hz);
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-border pt-2" data-testid="subsonic-rec">
+      <span className="font-medium text-ink">{t("subrec.title")}</span>
+      <p className="m-0 text-[11px] text-ink-muted" data-testid="subsonic-rec-text">
+        {rec.lowHz > 0
+          ? t("subrec.text", { hz: rec.hz, low: Math.round(rec.lowHz) })
+          : t("subrec.textNoLow", { hz: rec.hz })}
+      </p>
+      {state !== null && (
+        <p className="m-0 text-[11px] text-ink" role="status" data-testid="subsonic-rec-state">
+          {state === "set"
+            ? t("subrec.stateSet")
+            : state === "off"
+              ? t("subrec.stateOff")
+              : t(state === "higher" ? "subrec.stateHigher" : "subrec.stateLower", { cur: engineHz! })}
+        </p>
+      )}
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          className="aq-btn h-[30px]"
+          disabled={state === "set"}
+          onClick={() => apply(rec.hz)}
+          data-testid="btn-subsonic-rec-apply"
+        >
+          <CheckCircle2 size={13} aria-hidden="true" />
+          <span className="truncate">{t("subrec.apply", { hz: rec.hz })}</span>
+        </button>
+        <button
+          type="button"
+          className="aq-btn h-[30px]"
+          disabled={undo === null}
+          onClick={revert}
+          data-testid="btn-subsonic-rec-undo"
+        >
+          <RotateCcw size={13} aria-hidden="true" />
+          <span className="truncate">
+            {undo === null
+              ? t("subrec.undo")
+              : t("subrec.undoTo", { prev: undo.subsonicHz > 0 ? `${undo.subsonicHz} Hz` : t("subrec.off") })}
+          </span>
+        </button>
+      </div>
+      <p className="m-0 text-[11px] text-ink-subtle">{t("subrec.hint")}</p>
+    </div>
+  );
+}
 
 /**
  * F3 „Szobakorrekció (EQ)” rész (korábban a dialógus 4–5. lépése): mód (csatornánként / közös), a három fő csúszka,
@@ -227,6 +292,8 @@ export function CorrectionPanel({ t }: { t: T }) {
           </div>
         )}
       </div>
+
+      <SubsonicRecommendationRow t={t} result={result} />
 
       {/* U3b: ellenőrző mérés a mostani korrekcióval (a párbeszédablak 3. lépése, ellenőrző módban) */}
       <div className="flex flex-col gap-1.5 border-t border-border pt-2" data-testid="room-verify-entry">
