@@ -1238,6 +1238,61 @@ export type AnalysisResultMessage =
   | AnalysisMinExcessResult
   | AnalysisFdwResult;
 
+/** B1b: a motor ténylegesen használt (vágott) sávja és ciklusszáma, valamint a küszöbei (`params`). */
+export interface ExcessCommonParamsMsg {
+  band_lo: number;
+  band_hi: number;
+  cycles: number;
+  coh_lo: number;
+  coh_hi: number;
+  coh_split_hz: number;
+  min_gd_ms: number;
+  min_span_oct: number;
+}
+
+/** B1: egy frekvenciasáv `[alsó, felső]` Hz-ben (két tizedesre kerekítve, rácspontok). */
+export type ExcessCommonBand = [number, number];
+
+/**
+ * B1: több korrekció nélküli pont közös többletfázisa (`kind: "excess_common"`, `state.caps` „room_phase_common”;
+ * `include/room/room_analysis.hpp`, excessCommonResultJson). A rács 96 pont/oktáv, 10 Hz – 20 kHz; az érvénytelen
+ * rácspont `null`. A `correctable` a kihagyásos (leave-one-out) próba után megmaradt javítható sávok.
+ * A B1b-mezők (`dip_bands`, `raw_correctable`, `loo_fail_ids`, `params`) opcionálisak: a régebbi motor nem küldi őket.
+ * Ez az eredmény nem tartozik egy ponthoz, ezért nincs az `AnalysisResultMessage` uniójában (a `room.analysis`
+ * ponthoz kötött kulcsai helyett a `room.excessCommon` tárolja).
+ */
+export interface AnalysisExcessCommonResult {
+  type: "analysis_result";
+  kind: "excess_common";
+  point_id: number;
+  channel: MeasurementIrChannel;
+  req?: string;
+  sr: number;
+  freq: number[];
+  /** Közös többletfázis (fok, kibontva) */
+  excess_deg: Array<number | null>;
+  /** Közös többlet-csoportkésleltetés (ms) */
+  excess_gd_ms: Array<number | null>;
+  /** Körszórás a pontok között (fok) */
+  spread_deg: Array<number | null>;
+  /** A pontok egyezése: r = |a fázorok átlaga|, 0..1 */
+  coherence: Array<number | null>;
+  correctable: ExcessCommonBand[];
+  point_ids: number[];
+  /** true: a kihagyásos próba egyetlen javítható sávrészt sem vett el */
+  loo_ok: boolean;
+  /** B1b: a völgymaszk összes szakasza a teljes rácson (10 Hz – 20 kHz; a felület a vizsgált sávra vágja) */
+  dip_bands?: ExcessCommonBand[];
+  /** B1b: a javítható sávok a kihagyásos próba előtt (⊇ `correctable`) */
+  raw_correctable?: ExcessCommonBand[];
+  /**
+   * B1b: azok a pontok, amelyek KIHAGYÁSAKOR egy javítható sávrész eltűnt. Nem „a rossz pont”: ha egy pont eltér,
+   * a jó pontok kihagyásakor tűnik el a sáv (a felirat ezért „a N. pont nélkül nem áll meg”, soha nem „hibás”).
+   */
+  loo_fail_ids?: number[];
+  params?: ExcessCommonParamsMsg;
+}
+
 export interface PlayerStatusMessage {
   type: "player" | "player_status" | "now_playing";
   playing?: boolean;
@@ -1348,6 +1403,7 @@ export type ServerMessage =
   | MeasurementIrSavedMessage
   | MeasurementResponseMessage
   | AnalysisResultMessage
+  | AnalysisExcessCommonResult
   | PlayerStatusMessage
   | StreamersMessage
   | StreamerTargetMessage
@@ -1606,6 +1662,21 @@ export type ClientMessage =
       /** R3a fázisfajták: 0 / hiányzik = a teljes IR, különben 5..2000 ms-os ablak a fő csúcs után */
       window_ms?: number;
       /** R3a fdw: az ablak hossza ciklusban (1..200, alap 15) */
+      cycles?: number;
+    }
+  | {
+      /**
+       * B1 (caps „room_phase_common”): közös többletfázis a csatorna korrekció nélküli, megtartott IR-es pontjaiból.
+       * A motor a `band_lo` / `band_hi` értéket 20–5000 Hz közé, a `cycles`-t 1–200 közé vágja; `point_ids` nélkül az
+       * összes pontból számol. Távoli kliensnél csak admin kérheti.
+       */
+      type: "analysis_request";
+      kind: "excess_common";
+      channel: MeasurementIrChannel;
+      req?: string;
+      point_ids?: number[];
+      band_lo?: number;
+      band_hi?: number;
       cycles?: number;
     }
   | {

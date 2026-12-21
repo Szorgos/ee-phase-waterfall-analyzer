@@ -12,9 +12,19 @@ import { useSystemStore } from "@/store/systemStore";
 import { findInput, isSelectable, micKeyForInput, recommendedRemote } from "@/utils/remoteMic";
 import type { SharedMicCalResult } from "@/utils/sharedScripts";
 import { analysisKey, isPhaseKind, type AnalysisOptions, type RoomAnalysisEntry } from "@/dsp/roomAnalysis";
+import {
+  EXCESS_COMMON_CAP,
+  EXCESS_CONST,
+  excessCommonKey,
+  excessCommonRequest,
+  normPointIds,
+  type ExcessCommonEntry,
+  type ExcessCommonRequestOutcome,
+} from "@/dsp/excessCommon";
 import { deviceProfileKeys } from "@/utils/sinkUtils";
 import type {
   AnalysisBands,
+  AnalysisExcessCommonResult,
   AnalysisKind,
   MeasurementIrVariant,
   AnalysisResultMessage,
@@ -294,6 +304,12 @@ export interface RoomCorrectionState {
 
   // R1: elemzések a megtartott IR-ből (`<pont>:<csatorna>:<fajta>` → állapot és eredmény)
   analysis: Record<string, RoomAnalysisEntry>;
+  /**
+   * B2a: a közös többletfázis (`excess_common`) eredményei; kulcs: `excess:<csatorna>:<id-k>:lo<…>:hi<…>:c<…>`.
+   * Külön hely, mert a `room.analysis` kulcsai ponthoz kötöttek (a `pruneAnalysisForPoints` az első tagot pontnak veszi).
+   * Az eredmény eldobódik, ha a kérés valamelyik pontja már nincs meg IR-rel (törlés, új sorozat, betöltés, elveszett IR).
+   */
+  excessCommon: Record<string, ExcessCommonEntry>;
   /** J1: igaz, ha az aktuális mérés mentett fájlból lett betöltve (abban nincs impulzusválasz). */
   loadedFromFile: boolean;
   /** J1: igaz, amíg a motorral folyó pontlista-szinkron (`measurement_recompute`) válaszra vár. */
@@ -504,6 +520,7 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   irSaved: {},
   irDroppedPointId: null,
   analysis: {},
+  excessCommon: {},
   loadedFromFile: false,
   pointsSyncing: false,
 };
@@ -578,8 +595,42 @@ function forgetAnalysisReq(req: string): void {
   analysisTimers.delete(req);
 }
 
+/** B2a: a közös többletfázis függő kérései (`req` → a `room.excessCommon` kulcsa), külön a ponthoz kötött elemzésektől. */
+const excessReqs = new Map<string, string>();
+const excessTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function forgetExcessReq(req: string): void {
+  excessReqs.delete(req);
+  const t = excessTimers.get(req);
+  if (t) clearTimeout(t);
+  excessTimers.delete(req);
+}
+
+/** Minden függő elemzési kérés lezárása (a közös többletfázisé is: ugyanazok az események teszik elavulttá). */
 function dropAllAnalysisReqs(): void {
   for (const req of [...analysisReqs.keys()]) forgetAnalysisReq(req);
+  for (const req of [...excessReqs.keys()]) forgetExcessReq(req);
+}
+
+/**
+ * B2a: a közös többletfázis eredménye csak addig érvényes, amíg a kérés minden pontja megvan IR-rel. A többi bejegyzés
+ * (és függő kérése) kikerül; ha semmi nem változott, ugyanazt az objektumot adja vissza.
+ */
+function pruneExcessForPoints(
+  prev: Record<string, ExcessCommonEntry>,
+  points: readonly MeasurementPointSummary[]
+): Record<string, ExcessCommonEntry> {
+  const irIds = new Set(points.filter((p) => p.has_ir).map((p) => p.id));
+  const next: Record<string, ExcessCommonEntry> = {};
+  let changed = false;
+  for (const [k, e] of Object.entries(prev)) {
+    if (e.request.pointIds.every((id) => irIds.has(id))) next[k] = e;
+    else {
+      forgetExcessReq(e.req);
+      changed = true;
+    }
+  }
+  return changed ? next : prev;
 }
 
 /**
@@ -764,6 +815,17 @@ export interface ToolsState {
    * Függő vagy kész bejegyzéshez nem nyúl.
    */
   forgetFailedAnalyses: (keys: readonly string[]) => void;
+  /**
+   * B2a: a közös többletfázis kérése (`analysis_request`, `kind: "excess_common"`) a megadott pontokból, 50 Hz-től
+   * `bandHiHz`-ig, 6 ciklussal. Csak a pontlista IR-es pontjai számítanak (az ellenőrző pontok nem); 3 alatt nincs kérés,
+   * és a motor képessége nélkül sem. Függő vagy kész bejegyzésnél nem küld újra; hibás bejegyzésnél újrapróbál („Újra”),
+   * ezért a nézet csak akkor kérjen magától, ha még nincs bejegyzés.
+   */
+  requestExcessCommon: (
+    channel: MeasurementIrChannel,
+    pointIds: readonly number[],
+    bandHiHz?: number
+  ) => ExcessCommonRequestOutcome;
 
   // Burn-in akciók
   setBurnInDuration: (min: number) => void;
@@ -981,6 +1043,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         // J1: a listából eltűnt vagy IR nélküli pontok gyorsítótárazott elemzése kikerül.
         // U3: az ellenőrző eredmény `points` listája a nyers pontoké (újraszámolva), így az elemzéseik megmaradnak.
         const analysis = pruneAnalysisForPoints(prev.room.analysis, points);
+        // B2a: a közös többletfázis is, ha a kérés valamelyik pontja eltűnt vagy IR nélküli lett
+        const excessCommon = pruneExcessForPoints(prev.room.excessCommon, points);
         // U3: friss ellenőrző mérés (`verify: true`; az újraszámolás a `verify_*` mezőket e nélkül küldi)
         const isVerify = m.verify === true;
         const vpts = Array.isArray(m.verify_points) ? m.verify_points : [];
@@ -1014,6 +1078,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
             resultAt: Date.now(),
             eqMode: hasSplit ? prev.room.eqMode : "common",
             analysis,
+            excessCommon,
             // F3: a dialógus a 3. lépésen marad, és a „Kész” sor a most felvett pontot mutatja
             measureDone:
               !m.recomputed && last
@@ -1038,6 +1103,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         const points = Array.isArray(m.points) ? m.points : [];
         // A törölt vagy IR nélküli pontok elemzései eltűnnek (a megmaradó, IR-es pontoké érvényes).
         const analysis = pruneAnalysisForPoints(prev.room.analysis, points);
+        const excessCommon = pruneExcessForPoints(prev.room.excessCommon, points);
         const empty = (m.point_count ?? 0) === 0;
         return {
           room: {
@@ -1049,6 +1115,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
             result: empty ? null : prev.room.result,
             measureDone: empty ? null : prev.room.measureDone,
             analysis,
+            excessCommon,
           },
         };
       });
@@ -1106,6 +1173,53 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         "Freq(Hz) SPL(dB) Phase(degrees)",
       ];
       triggerTextDownload(`${measExportStem(m.point_id, m.channel)}.txt`, buildResponseText(m, header));
+      return;
+    }
+
+    // B2a: a közös többletfázis válasza és hibája (nem ponthoz kötött, saját tárolóhely)
+    if (msg.type === "analysis_result" && (msg as { kind?: string }).kind === "excess_common") {
+      const m = msg as AnalysisExcessCommonResult;
+      const key = m.req ? excessReqs.get(m.req) : undefined;
+      if (!key) return; // nem ennek a felületnek a kérése, vagy már elavult (pl. közben törölt pont)
+      forgetExcessReq(m.req!);
+      set((prev) => {
+        const e = prev.room.excessCommon[key];
+        if (!e || e.req !== m.req) return prev;
+        return {
+          room: {
+            ...prev.room,
+            excessCommon: {
+              ...prev.room.excessCommon,
+              [key]: { ...e, status: "ok", result: m, error: null, at: Date.now() },
+            },
+          },
+        };
+      });
+      return;
+    }
+
+    if (
+      msg.type === "measurement_error" &&
+      ((msg as MeasurementErrorMessage).step_id === "analysis_excess_common" ||
+        (msg as MeasurementErrorMessage).kind === "excess_common")
+    ) {
+      const m = msg as MeasurementErrorMessage;
+      const code = m.error || "ERROR";
+      set((prev) => {
+        const next = { ...prev.room.excessCommon };
+        let changed = false;
+        for (const [k, e] of Object.entries(next)) {
+          // `req`-rel a párja; `req` nélkül a csatorna függő kérései kapják (pl. jogosultság)
+          const match = m.req
+            ? e.req === m.req && excessReqs.get(m.req) === k
+            : e.status === "pending" && (!m.channel || e.request.channel === m.channel);
+          if (!match) continue;
+          forgetExcessReq(e.req);
+          next[k] = { ...e, status: "error", error: code };
+          changed = true;
+        }
+        return changed ? { room: { ...prev.room, excessCommon: next } } : prev;
+      });
       return;
     }
 
@@ -1207,6 +1321,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
               pointsSyncing: false,
               points: prev.room.points.map((p) => (p.has_ir ? { ...p, has_ir: false } : p)),
               analysis: {},
+              excessCommon: {},
               irDroppedPointId: null,
             },
           }));
@@ -1292,13 +1407,15 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       syncTimer = setTimeout(() => endSync(set), SYNC_TIMEOUT_MS);
     }
     set((prev) => {
-      const clearAnalysis = !keepCache && Object.keys(prev.room.analysis).length > 0;
+      const clearAnalysis =
+        !keepCache &&
+        (Object.keys(prev.room.analysis).length > 0 || Object.keys(prev.room.excessCommon).length > 0);
       if (prev.room.pointsSyncing === sent && !clearAnalysis) return prev;
       return {
         room: {
           ...prev.room,
           pointsSyncing: sent,
-          ...(clearAnalysis ? { analysis: {} } : {}),
+          ...(clearAnalysis ? { analysis: {}, excessCommon: {} } : {}),
         },
       };
     });
@@ -1410,6 +1527,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         measureDone: null,
         pointsSyncing: false,
         analysis: freshRaw ? {} : prev.room.analysis,
+        excessCommon: freshRaw ? {} : prev.room.excessCommon,
         verifyRunning: verify,
         verifyDone: verify ? null : prev.room.verifyDone,
         // Az ellenőrző pontok csatornája; hozzáfűzött, más csatornás ellenőrző pontnál vegyes (null).
@@ -1529,6 +1647,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         irError: null,
         irDroppedPointId: null,
         analysis: {},
+        excessCommon: {},
       },
     }));
   },
@@ -1595,6 +1714,71 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         },
       },
     }));
+  },
+
+  requestExcessCommon: (channel, pointIds, bandHiHz = EXCESS_CONST.defaultBandHiHz) => {
+    if (!useDspStore.getState().caps.includes(EXCESS_COMMON_CAP)) return "no_cap";
+    const room = get().room;
+    // Csak a korrekció nélküli pontlista IR-es pontjai (a motor getPointIrs-e is csak ezeket veszi)
+    const irIds = new Set(room.points.filter((p) => p.has_ir).map((p) => p.id));
+    const ids = normPointIds(pointIds).filter((id) => irIds.has(id));
+    if (ids.length < EXCESS_CONST.minPoints) return "too_few";
+    const request = excessCommonRequest(channel, ids, bandHiHz);
+    const key = excessCommonKey(request);
+    const cur = room.excessCommon[key];
+    if (cur?.status === "pending" || cur?.status === "ok") return "cached";
+    const req = `x${++analysisSeq}`;
+    const sent = sendEngineMessage({
+      type: "analysis_request",
+      kind: "excess_common",
+      channel,
+      req,
+      point_ids: request.pointIds,
+      band_lo: request.bandLoHz,
+      band_hi: request.bandHiHz,
+      cycles: request.cycles,
+    });
+    if (!sent) {
+      set((prev) => ({
+        room: {
+          ...prev.room,
+          excessCommon: {
+            ...prev.room.excessCommon,
+            [key]: { req, request, status: "error", result: cur?.result ?? null, error: "NOT_SENT", at: cur?.at },
+          },
+        },
+      }));
+      return "not_sent";
+    }
+    excessReqs.set(req, key);
+    excessTimers.set(
+      req,
+      setTimeout(() => {
+        if (!excessReqs.has(req)) return;
+        forgetExcessReq(req);
+        set((prev) => {
+          const e = prev.room.excessCommon[key];
+          if (!e || e.req !== req) return prev;
+          return {
+            room: {
+              ...prev.room,
+              excessCommon: { ...prev.room.excessCommon, [key]: { ...e, status: "error", error: "TIMEOUT" } },
+            },
+          };
+        });
+      }, ANALYSIS_TIMEOUT_MS)
+    );
+    // A korábbi eredmény (újrapróbálásnál) a számolás alatt megmarad
+    set((prev) => ({
+      room: {
+        ...prev.room,
+        excessCommon: {
+          ...prev.room.excessCommon,
+          [key]: { req, request, status: "pending", result: cur?.result ?? null, error: null, at: cur?.at },
+        },
+      },
+    }));
+    return "sent";
   },
 
   setRoomReverbMode: (on) => {
@@ -1743,6 +1927,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         loadedSmoothing,
         pointsSyncing: false,
         analysis: {},
+        excessCommon: {},
         irError: null,
         irSaved: {},
         irDroppedPointId: null,
