@@ -36,6 +36,7 @@
 #include "param_block.hpp"
 #include "spectrum.hpp"
 #include "upsample_engine.hpp"
+#include "test_tmpdir.hpp"
 
 using namespace ee_analyzer;
 using namespace ee_analyzer::player;
@@ -371,7 +372,7 @@ static void testPlayerHighRate() {
         std::uniform_real_distribution<float> u(-0.9f, 0.9f);
         std::vector<float> x(sr / 2 * 2);
         for (auto& v : x) v = u(rng);
-        const std::string path = (fs::temp_directory_path() / ("aq_hires_" + std::to_string(sr) + ".wav")).string();
+        const std::string path = (aq_test::tempRoot("aq_hires") / ("aq_hires_" + std::to_string(sr) + ".wav")).string();
         writeWavFloat(path, sr, x);
         auto outp = std::make_unique<PullOutput>();
         PullOutput* o = outp.get();
@@ -396,7 +397,7 @@ static void testPlayerHighRate() {
     {
         const uint32_t sr = 768000;
         std::vector<float> x(sr * 3 * 2, 0.25f);
-        const std::string path = (fs::temp_directory_path() / "aq_hires_under.wav").string();
+        const std::string path = (aq_test::tempRoot("aq_hires") / "aq_hires_under.wav").string();
         writeWavFloat(path, sr, x);
         auto outp = std::make_unique<PullOutput>();
         PullOutput* o = outp.get();
@@ -499,7 +500,7 @@ static void testHiresDecoders() {
         std::vector<int32_t> lr(static_cast<size_t>(frames) * 2);
         for (auto& v : lr) v = u(rng);
         for (const char* kind : { "flac", "aiff" }) {
-            const std::string path = (fs::temp_directory_path() / ("aq_hires_dec_" + std::to_string(sr) + "." + kind)).string();
+            const std::string path = (aq_test::tempRoot("aq_hires") / ("aq_hires_dec_" + std::to_string(sr) + "." + kind)).string();
             if (std::string(kind) == "flac") writeFlac24(path, sr, lr); else writeAiff24(path, sr, lr);
             std::string err;
             auto d = openDecoder(path, &err);
