@@ -9,6 +9,7 @@
  * Háttérszálon hívandó (ws_bridge: az elemző munkaszál); a valós idejű szálhoz nem nyúl.
  */
 
+#include "excess_common.hpp"
 #include "ir_views.hpp"
 #include "phase_analysis.hpp"
 #include "room_acoustics.hpp"
@@ -30,7 +31,9 @@ struct AnalysisRequest {
     double lenMs = 0.0;        // etc / step: az ablak hossza a fő csúcs után (0: alapérték)
     CsdParams csd;
     double windowMs = 0.0;     // R3a fázisfajták: 0 = a teljes IR, különben kPhaseWindowMinMs..kPhaseWindowMaxMs
-    double cycles = 15.0;      // fdw: az ablak hossza ciklusban (kFdwMinCycles..kFdwMaxCycles)
+    double cycles = 15.0;      // fdw: az ablak hossza ciklusban (kFdwMinCycles..kFdwMaxCycles); excess_common: alap 6
+    double excessBandLoHz = kExcessDefaultBandLoHz;   // excess_common: alsó sávhatár
+    double excessBandHiHz = kExcessDefaultBandHiHz;   // excess_common: felső sávhatár
 };
 
 /** Az R3a határai (a híd ezekre vág). */
@@ -56,7 +59,8 @@ constexpr int kCsdMaxSlices = 30;
 constexpr int kCsdMaxPoints = 200;
 
 inline bool isAnalysisKind(const std::string& k) {
-    return k == "acoustics" || k == "etc" || k == "step" || k == "csd" || isPhaseKind(k) || k == "fdw";
+    return k == "acoustics" || k == "etc" || k == "step" || k == "csd" || isPhaseKind(k) || k == "fdw" ||
+           k == "excess_common";
 }
 
 namespace detail {
@@ -251,6 +255,86 @@ inline std::string analysisResultJson(const AnalysisRequest& rq, int pointId, co
         detail::floats(o, c.db[s], 2);
     }
     o << "]}";
+    return o.str();
+}
+
+/**
+ * B1: a többpontos közös többletfázis-elemzés ("excess_common") "analysis_result" JSON-válasza.
+ * Mezők (terv 7. fejezet): freq, excess_deg, excess_gd_ms, spread_deg, coherence, correctable, point_ids, loo_ok.
+ * B1b (opcionális bővítés): dip_bands, raw_correctable, loo_fail_ids, params {band_lo, band_hi, cycles, coh_lo,
+ * coh_hi, coh_split_hz, min_gd_ms, min_span_oct} – a ténylegesen használt (vágott) értékek és a motor küszöbei.
+ * Üres, ha az elemzés nem sikerült.
+ */
+inline std::string excessCommonResultJson(const ExcessCommonResult& r, int pointId, const std::string& channel,
+                                          const std::string& req, uint32_t sr) {
+    if (!r.ok || sr == 0) return {};
+    std::ostringstream o;
+    o << "{\"type\":\"analysis_result\",\"kind\":\"excess_common\",\"point_id\":" << pointId << ",\"channel\":\""
+      << channel << '"';
+    if (!req.empty()) o << ",\"req\":\"" << req << '"';
+    o << ",\"sr\":" << sr;
+    o << ",\"freq\":";
+    detail::floats(o, r.freq, 3);
+    o << ",\"excess_deg\":";
+    detail::floats(o, r.excessDeg, 2);
+    o << ",\"excess_gd_ms\":";
+    detail::floats(o, r.excessGdMs, 4);
+    o << ",\"spread_deg\":";
+    detail::floats(o, r.spreadDeg, 2);
+    o << ",\"coherence\":";
+    detail::floats(o, r.coherence, 4);
+    o << ",\"correctable\":[";
+    for (size_t i = 0; i < r.correctable.size(); ++i) {
+        if (i) o << ',';
+        o << '[';
+        detail::num(o, r.correctable[i].loHz, 2);
+        o << ',';
+        detail::num(o, r.correctable[i].hiHz, 2);
+        o << ']';
+    }
+    o << "],\"point_ids\":[";
+    for (size_t i = 0; i < r.pointIds.size(); ++i) {
+        if (i) o << ',';
+        o << r.pointIds[i];
+    }
+    o << "],\"loo_ok\":" << (r.looOk ? "true" : "false");
+    // B1b: opcionális, csak bővítő mezők (a régi kliens figyelmen kívül hagyja őket)
+    auto bands = [&o](const char* key, const std::vector<FreqBand>& v) {
+        o << ",\"" << key << "\":[";
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (i) o << ',';
+            o << '[';
+            detail::num(o, v[i].loHz, 2);
+            o << ',';
+            detail::num(o, v[i].hiHz, 2);
+            o << ']';
+        }
+        o << ']';
+    };
+    bands("dip_bands", r.dipBands);
+    bands("raw_correctable", r.rawCorrectable);
+    o << ",\"loo_fail_ids\":[";
+    for (size_t i = 0; i < r.looFailIds.size(); ++i) {
+        if (i) o << ',';
+        o << r.looFailIds[i];
+    }
+    o << "],\"params\":{\"band_lo\":";
+    detail::num(o, r.usedBandLoHz, 2);
+    o << ",\"band_hi\":";
+    detail::num(o, r.usedBandHiHz, 2);
+    o << ",\"cycles\":";
+    detail::num(o, r.usedCycles, 2);
+    o << ",\"coh_lo\":";
+    detail::num(o, kExcessCoherenceLo, 4);
+    o << ",\"coh_hi\":";
+    detail::num(o, kExcessCoherenceHi, 4);
+    o << ",\"coh_split_hz\":";
+    detail::num(o, kExcessCoherenceSplitHz, 2);
+    o << ",\"min_gd_ms\":";
+    detail::num(o, kExcessMinGdMs, 4);
+    o << ",\"min_span_oct\":";
+    detail::num(o, kExcessMinSpanOct, 6);
+    o << "}}";
     return o.str();
 }
 
