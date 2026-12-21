@@ -4798,8 +4798,10 @@ static void testB1ExcessCommon() {
     CHECK(inAnyBand(rHi.correctable, 2500.0), "B1.3b a 2,5 kHz-es sáv magas band_hi mellett javítható");
     CHECK(!inAnyBand(rHi.correctable, 3000.0), "B1.3b a 3 kHz-es (nem közös) sáv magas band_hi mellett SEM javítható");
 
-    // 4. Leave-one-out éles teszt (1. mutáns ellen): olyan 1 pontos eltérés 250 Hz körül, amelynél a 4 pontos
-    //    koherencia éppen 0,90 fölött marad, de egy jó pont kihagyásával 0,90 alá esik.
+    // 4. Leave-one-out: olyan 1 pontos eltérés 250 Hz körül, amelynél a 4 pontos koherencia éppen 0,90 fölött marad,
+    //    egy jó pont kihagyásával pedig 0,90 alá, de a kihagyott részhalmaz lazább (0,85-ös) küszöbe fölött marad.
+    //    B1-ben ez kiesett (loo_ok: false, [1, 2, 3]); a B1c hiszterézise mellett a sáv megáll (a 4 pontos r ≥ 0,90
+    //    legfeljebb ~60° eltérést enged, a 3 pontos r ≥ 0,85 ~68°-ot).
     {
         const Biquad ap250 = cookbookAllpass(250.0, 0.7, sr);
         const Biquad ap250Shift = cookbookAllpass(380.0, 0.7, sr);   // ~58–62° eltérés: 4 ponton r ≥ 0,90, 3 ponton < 0,90
@@ -4817,22 +4819,100 @@ static void testB1ExcessCommon() {
                     lr.coherence[i250], lr.rawCorrectable.size(), lr.correctable.size(), lr.looOk ? 1 : 0);
         for (const auto& b : lr.rawCorrectable) std::printf("      raw: [%.1f, %.1f]\n", b.loHz, b.hiHz);
         for (const auto& b : lr.correctable) std::printf("      loo: [%.1f, %.1f]\n", b.loHz, b.hiHz);
-        CHECK(lr.ok && !lr.rawCorrectable.empty() && !lr.looOk &&
-                  inAnyBand(lr.rawCorrectable, 220.0) && !inAnyBand(lr.correctable, 220.0),
-              "B1.4 leave-one-out kiveszi a csak egy ponton eltérő részt (220 Hz raw-ban igen, loo-ban nem; loo_ok=%d)",
+        CHECK(lr.ok && inAnyBand(lr.rawCorrectable, 220.0) && inAnyBand(lr.correctable, 220.0) && lr.looOk &&
+                  lr.looFailIds.empty(),
+              "B1.4 (B1c) a 4 pontból 3-mal egyező, tűrésen belüli rész megáll (220 Hz raw-ban és loo-ban is; loo_ok=%d)",
               lr.looOk ? 1 : 0);
-        // B1b: a 220 Hz-et az egyik jó pont (1–3) kihagyása veszi el; a 4. (eltérő) pont kihagyása nem
-        std::printf("   -> B1b loo_fail_ids:");
-        for (int id : lr.looFailIds) std::printf(" %d", id);
-        std::printf("\n");
-        CHECK(lr.looFailIds == std::vector<int>({ 1, 2, 3 }),
-              "B1b.6 loo_fail_ids = [1, 2, 3]: a jó pontok kihagyásakor tűnik el a 220 Hz (%zu azonosító)",
-              lr.looFailIds.size());
         CHECK(lr.looFailIds.empty() == lr.looOk, "B1b.3 loo_fail_ids üres ⇔ loo_ok (LOO aleset)");
         const std::string ljs = excessCommonResultJson(lr, 0, "left", "b1b", sr);
-        CHECK(ljs.find("\"loo_fail_ids\":[1,2,3]") != std::string::npos &&
+        CHECK(ljs.find("\"loo_fail_ids\":[]") != std::string::npos &&
                   ljs.find("\"params\":{\"band_lo\":120.00,\"band_hi\":500.00,") != std::string::npos,
               "B1b.6 JSON loo_fail_ids és params a LOO alesetben");
+    }
+
+    // 4b. B1c: a B3 álszobája (terv-s10 1.2) és egy csak egy ponton létező sáv
+    {
+        // A B3 élő próbájának jelútja: közös 100 Hz-es AP (Q 0,7), utána pontonként eltérő AP (Q 2,0).
+        const Biquad c100 = cookbookAllpass(100.0, 0.7, sr);
+        const double perPt[5] = { 250.0, 330.0, 420.0, 560.0, 700.0 };
+        for (const int n : { 3, 5 }) {
+            std::vector<ExcessPointInput> b3;
+            for (int p = 0; p < n; ++p) {
+                const std::vector<Biquad> chain = { c100, cookbookAllpass(perPt[p], 2.0, sr) };
+                b3.push_back({ p + 1, chainIr(chain, irLen, peakAt), static_cast<double>(peakAt), 0.0 });
+            }
+            const ExcessCommonResult r = computeExcessCommon(b3, sr);
+            std::printf("   -> B1c B3 álszoba, %d pont: loo_ok=%d, fail=%zu, raw:", n, r.looOk ? 1 : 0,
+                        r.looFailIds.size());
+            for (const auto& b : r.rawCorrectable) std::printf(" [%.1f, %.1f]", b.loHz, b.hiHz);
+            std::printf(" corr:");
+            for (const auto& b : r.correctable) std::printf(" [%.1f, %.1f]", b.loHz, b.hiHz);
+            std::printf("\n");
+            // A B1-kód itt 3 pontnál 200,1 → 190,3 Hz-et és [2]-t, 5 pontnál 195,8 → 188,9 Hz-et és [2, 3, 4]-et adott
+            // (ugyanaz, mint a B3 élő próbája).
+            const bool oneBand = r.correctable.size() == 1 && r.rawCorrectable.size() == 1;
+            CHECK(r.ok && r.looOk && r.looFailIds.empty() && oneBand,
+                  "B1c.1 B3 álszoba %d ponttal: a kihagyásos próba megáll (loo_ok=%d)", n, r.looOk ? 1 : 0);
+            // A felső szél a 0,2 ms-os zajküszöbön lankásan metsz, ezért a kihagyáskor néhány rácspontot mozdulhat;
+            // a tűrés (≤ 1/6 okt.) miatt a próba így is megáll.
+            CHECK(oneBand && r.correctable[0].loHz < 55.0 && r.correctable[0].hiHz > 180.0 &&
+                      r.correctable[0].hiHz < 230.0 &&
+                      std::log2(r.rawCorrectable[0].hiHz / r.correctable[0].hiHz) <= kExcessLooMaxEdgeOct,
+                  "B1c.2 B3 álszoba %d ponttal: a javítható sáv kb. 50–200 Hz, a felső széle legfeljebb 1/6 oktávot "
+                  "szűkül", n);
+        }
+        // 5 kHz-es felső határral: a kihagyásos próba csak szűkíthet, új sávot nem hoz be.
+        // Megjegyzés: a 2–5 kHz-es késéslevonás álsávjai (kb. 620–925 Hz és 3,6–5 kHz, B1-jelentés 3.2)
+        // a B1c előtti kódban is a javíthatók között voltak (régi kód, ugyanez a bemenet: azonos sávok);
+        // ezt nem a B1c okozza, és nem is a B1c javítja.
+        {
+            ExcessCommonParams pHi5;
+            pHi5.bandHiHz = 5000.0;
+            const ExcessCommonResult rh = computeExcessCommon(pts, sr, pHi5);
+            bool subset = true;
+            for (const auto& c : rh.correctable) {
+                bool in = false;
+                for (const auto& w : rh.rawCorrectable)
+                    if (c.loHz >= w.loHz - 1e-6 && c.hiHz <= w.hiHz + 1e-6) in = true;
+                subset = subset && in;
+            }
+            CHECK(rh.ok && subset && inAnyBand(rh.correctable, 2500.0),
+                  "B1c.5 5 kHz-ig: minden javítható sáv a nyers sávokon belül van, a 2,5 kHz-es valódi sáv javítható");
+        }
+
+        // Csak az 1. ponton van széles, kis fázisú többletkésés (600 Hz-es AP alsó része, Q 0,5); a 2. és 3. pont tiszta.
+        // A teljes halmaz átlaga ≥ 0,2 ms és r ≥ 0,90, de az 1. pont nélkül nem marad semmi: nem áll meg.
+        std::vector<ExcessPointInput> one;
+        for (int p = 0; p < 3; ++p) {
+            std::vector<Biquad> chain;
+            if (p == 0) chain.push_back(cookbookAllpass(600.0, 0.5, sr));
+            one.push_back({ p + 1, chainIr(chain, irLen, peakAt), static_cast<double>(peakAt), 0.0 });
+        }
+        const ExcessCommonResult ro = computeExcessCommon(one, sr);
+        std::printf("   -> B1c egy ponton létező sáv: loo_ok=%d, fail:", ro.looOk ? 1 : 0);
+        for (int id : ro.looFailIds) std::printf(" %d", id);
+        std::printf(", raw:");
+        for (const auto& b : ro.rawCorrectable) std::printf(" [%.1f, %.1f]", b.loHz, b.hiHz);
+        std::printf(", corr: %zu\n", ro.correctable.size());
+        CHECK(ro.ok && !ro.rawCorrectable.empty() && ro.correctable.empty() && !ro.looOk &&
+                  ro.looFailIds == std::vector<int>({ 1 }),
+              "B1c.3 a csak az 1. ponton létező sáv nem áll meg: loo_ok=0, loo_fail_ids = [1], nincs javítható sáv");
+        const std::string ojs = excessCommonResultJson(ro, 0, "left", "b1c", sr);
+        CHECK(ojs.find("\"loo_ok\":false") != std::string::npos && ojs.find("\"loo_fail_ids\":[1]") != std::string::npos,
+              "B1c.3 JSON: loo_ok false, loo_fail_ids [1]");
+
+        // A tűrés közvetlenül (a valódi bandsStable): ≥ 80% megmarad, a szél ≤ 1/6 oktáv
+        using excess_detail::bandsStable;
+        const std::vector<FreqBand> raw = { { 50.0, 200.0 } };
+        CHECK(bandsStable(raw, { { 50.0, 190.3 } }), "B1c.4 a B3 3 pontos szélmozgása (0,07 okt.) tűrésen belül");
+        CHECK(!bandsStable(raw, { { 50.0, 170.0 } }), "B1c.4 0,23 oktávos felső szélmozgás: nem stabil");
+        CHECK(!bandsStable(raw, { { 60.0, 200.0 } }), "B1c.4 0,26 oktávos alsó szélmozgás: nem stabil");
+        CHECK(!bandsStable(raw, { { 50.0, 85.0 }, { 115.0, 200.0 } }),
+              "B1c.4 a sáv közepéből 0,44 oktáv hiányzik (a 2 okt. 78%%-a marad): nem stabil");
+        CHECK(bandsStable(raw, { { 50.0, 95.0 }, { 105.0, 200.0 } }),
+              "B1c.4 a sáv közepéből 0,14 oktáv hiányzik (93%% marad): stabil");
+        CHECK(!bandsStable(raw, {}), "B1c.4 a sáv teljesen eltűnik: nem stabil");
+        CHECK(bandsStable({}, {}), "B1c.4 üres nyers sávlista: stabil");
     }
 
     // 5. Koherencia-küszöb éles teszt (3. mutáns ellen: 0,7 helyett 0,9 kötelező)

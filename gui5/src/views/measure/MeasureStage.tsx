@@ -26,6 +26,7 @@ import {
   RoomCurveCanvas,
 } from "@/components/dialogs/RoomCurveCanvas";
 import { AcousticsTable } from "@/views/measure/AcousticsTable";
+import { CommonModeToggle, CommonPhaseBody, commonMetaText, useCommonPhaseState } from "@/views/measure/CommonPhaseView";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
 import { retryFailed, useAutoAnalysis } from "@/views/measure/useAutoAnalysis";
@@ -244,6 +245,7 @@ function ViewToggles({
     />
   );
   if (model.view === "response" || model.view === "group_delay") return smoothing;
+  if (model.view === "excess_common") return <CommonModeToggle t={t} />;
   if (model.view === "phase")
     return (
       <>
@@ -678,6 +680,9 @@ export function MeasureStage() {
   const responseFreqs = result && Array.isArray(result.freqs) ? result.freqs : null;
   const responseSmoothing = responseFreqs ? effectiveDisplaySmoothing(responseFreqs, displaySmoothing) : displaySmoothing;
   const { view, requests, entries, connected } = model;
+  const common = view === "excess_common";
+  // B2b: a Közös fázis nézet állapota (az adatsorhoz; a törzs ugyanezt használja)
+  const commonState = useCommonPhaseState(model);
 
   if (model.points.length === 0 && !result) return <EmptyStage model={model} t={t} />;
 
@@ -753,7 +758,7 @@ export function MeasureStage() {
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 shrink-0">
         <h2 className="m-0 text-[14px] font-semibold text-ink">{t(`meas.view.${view}`)}</h2>
         <span className="text-[11px] text-ink-muted tabular-nums" data-testid="meas-meta">
-          {metaText(model, t)}
+          {common ? commonMetaText(model, commonState, t) : metaText(model, t)}
         </span>
         <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
           <ViewToggles
@@ -767,7 +772,7 @@ export function MeasureStage() {
         </div>
       </header>
 
-      {!connected && (anyResult || (view === "response" && result)) && (
+      {!connected && !common && (anyResult || (view === "response" && result)) && (
         <div
           className="flex items-center gap-2 px-2.5 py-1.5 rounded-sm border border-border bg-surface-1 text-[11px] text-ink-muted shrink-0"
           role="status"
@@ -809,15 +814,19 @@ export function MeasureStage() {
             />
           )}
         </>
+      ) : common ? (
+        <CommonPhaseBody model={model} wheelZoom={wheelZoom} t={t} />
       ) : (
         <ViewBody model={model} state={state} wheelZoom={wheelZoom} t={t} />
       )}
 
-      <ViewNote model={model} t={t} />
+      {!common && <ViewNote model={model} t={t} />}
 
-      <div className="min-h-[20px] text-[11px] shrink-0" role="status" aria-live="polite" data-testid="meas-status">
-        {status}
-      </div>
+      {!common && (
+        <div className="min-h-[20px] text-[11px] shrink-0" role="status" aria-live="polite" data-testid="meas-status">
+          {status}
+        </div>
+      )}
 
       {phone && <SheetButton model={model} t={t} />}
     </div>

@@ -1,7 +1,7 @@
 // A mérési grafikon képe: ugyanaz a rajzoló egy rejtett vászonra, címmel, megjegyzéssel, jelmagyarázattal, dátummal
 // és vízjellel. A megjegyzés csak `fillText`-tel kerül a képre (sima szöveg). Hálózat nem kell.
 
-import { applyStroke, PAD, readColors, seriesStroke, type ChartColors, type ChartPainter } from "@/components/chart/MeasureChart";
+import { applyStroke, PAD, readColors, seriesStroke, type ChartColors, type ChartLayers, type ChartPainter } from "@/components/chart/MeasureChart";
 import { paintChart, STRIP_H } from "@/components/chart/bandStrip";
 import { valueAt, type ChartSeries, type XAxisKind } from "@/components/chart/chartModel";
 
@@ -78,6 +78,8 @@ export interface ChartImageSpec {
   axisKind: XAxisKind;
   yRange: [number, number];
   bandLabel: ((id: string) => string) | null;
+  /** B2b: saját csík a rajz fölött (pl. a javíthatóság állapota), ahogy a grafikonon. */
+  topStrip?: ChartLayers["strip"] | null;
   title: string;
   /** Jelmagyarázat a kép alján; `null` = nincs (a vízesés szeleteit a rajz maga feliratozza). */
   legend: { more: (n: number) => string } | null;
@@ -110,7 +112,7 @@ export function renderChartImage(spec: ChartImageSpec): HTMLCanvasElement {
   const cols = listed.length > 1 ? 2 : 1;
   const legendH = Math.ceil(listed.length / cols) * 17 + (rest > 0 ? 17 : 0) + 6;
   const footH = spec.date || spec.watermark || spec.rangeText || spec.exportNote ? 22 : 6;
-  const stripH = spec.bandLabel ? STRIP_H : 0;
+  const stripH = (spec.bandLabel ? STRIP_H : 0) + (spec.topStrip ? spec.topStrip.height : 0);
 
   const chartH =
     dims.h === null
@@ -139,7 +141,7 @@ export function renderChartImage(spec: ChartImageSpec): HTMLCanvasElement {
 
   ctx.save();
   ctx.translate(0, headH);
-  const layout = paintChart(spec.painter, ctx, LOGICAL_W, chartH, c, series, domain, spec.bandLabel);
+  const layout = paintChart(spec.painter, ctx, LOGICAL_W, chartH, c, series, domain, spec.bandLabel, spec.topStrip ?? null);
   ctx.globalAlpha = 1;
   ctx.setLineDash([]);
   if (layout && spec.cursor) {
