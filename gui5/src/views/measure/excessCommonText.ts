@@ -183,11 +183,14 @@ export function cursorStatusText(
 
 /** A sávlista egy sorának tartománya: „50–84 Hz (0,75 okt.)”. */
 export function rangeText(row: Pick<ExcessBandRow, "loHz" | "hiHz" | "spanOct">, t: T, lang: string): string {
-  const range =
-    row.hiHz >= 1000
-      ? `${fmtHz(row.loHz, lang)} – ${fmtHz(row.hiHz, lang)}`
-      : t("phase.common.bands.range", { lo: Math.round(row.loHz), hi: Math.round(row.hiHz) });
-  return `${range} (${t("phase.common.bands.width", { oct: fmtNum(row.spanOct, 2, lang) })})`;
+  return `${hzRange(row.loHz, row.hiHz, t, lang)} (${t("phase.common.bands.width", { oct: fmtNum(row.spanOct, 2, lang) })})`;
+}
+
+/** Tartomány: „50–84 Hz”; ha a felső vége 1 kHz fölött van: „800 Hz – 1,25 kHz”. */
+export function hzRange(lo: number, hi: number, t: T, lang: string): string {
+  return hi >= 1000
+    ? `${fmtHz(lo, lang)} – ${fmtHz(hi, lang)}`
+    : t("phase.common.bands.range", { lo: Math.round(lo), hi: Math.round(hi) });
 }
 
 /** A küszöb felirata: „küszöb 0,90 / 0,95” (500 Hz-ig, illetve fölötte). */

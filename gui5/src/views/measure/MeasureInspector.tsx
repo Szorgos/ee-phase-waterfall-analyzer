@@ -1,10 +1,19 @@
 import { useId, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { SeriesSwatch } from "@/components/chart/ChartLegend";
+import { EXCESS_COMMON_CAP } from "@/dsp/excessCommon";
 import { FDW_CYCLES, PHASE_WINDOWS_MS, ROOM_PHASE_CAP } from "@/dsp/roomAnalysis";
+import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { engineEqActive } from "@/store/roomAppliedPersist";
 import { useToolsStore } from "@/store/toolsStore";
+import {
+  CommonBandHiSelect,
+  commonBandHiSummary,
+  commonHelpLines,
+  CommonSummary,
+  SpreadRequest,
+} from "@/views/measure/CommonPhaseInspector";
 import { CorrectionPanel } from "@/views/measure/CorrectionPanel";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { PointList } from "@/views/measure/PointList";
@@ -100,8 +109,15 @@ function Curves({ model, t }: { model: MeasureModel; t: T }) {
 }
 
 /** A ritkán állított nézetbeállítások; `null`, ha a nézetnek nincs ilyenje. */
-function viewSettings(model: MeasureModel, t: T): { summary: string; body: ReactNode } | null {
+function viewSettings(
+  model: MeasureModel,
+  t: T,
+  common: { bandHi: number; lang: string }
+): { summary: string; body: ReactNode } | null {
   const { view, params } = model;
+  // B2c: a Közös fázis vizsgált sávjának felső határa (terv 6.)
+  if (view === "excess_common")
+    return { summary: commonBandHiSummary(common.bandHi, t, common.lang), body: <CommonBandHiSelect t={t} /> };
   if (view === "phase" || view === "group_delay")
     return {
       summary: params.windowMs === 0 ? t("room.an.window.full") : t("meas.windowMs", { ms: params.windowMs }),
@@ -160,6 +176,9 @@ function CyclesSelect({ t }: { t: T }) {
 function MeasureHelp({ model, t }: { model: MeasureModel; t: T }) {
   const hasPhaseCap = model.caps.includes(ROOM_PHASE_CAP);
   const lines: string[] = [t(`meas.help.${model.view}`)];
+  if (model.view === "excess_common") lines.push(...commonHelpLines(t));
+  // B2c (terv 2.3): régi motornál a Fázis nézet súgója kimondja, hogy a közös fázis itt nincs
+  if (model.view === "phase" && !model.caps.includes(EXCESS_COMMON_CAP)) lines.push(t("phase.common.help.noCap"));
   if (model.view === "phase" || model.view === "group_delay") lines.push(t("room.an.phaseNote"));
   if (model.view === "group_delay") lines.push(t("room.an.gdNote"));
   if (model.view === "acoustics" || model.view === "etc" || model.view === "step" || model.view === "csd")
@@ -194,7 +213,8 @@ export function MeasureInspector() {
   const verifyRound = useToolsStore((s) => s.room.result?.verify_round);
   // Alapból nyitva (az ellenőrzés eredménye miatt nyitják meg az inspektort); a munkamenetben összecsukható
   const [verifyOpen, setVerifyOpen] = useState(true);
-  const settings = viewSettings(model, t);
+  const lang = useAppStore((s) => s.lang);
+  const settings = viewSettings(model, t, { bandHi: m.commonBandHi, lang });
   const eqOpen = m.eqOpen ?? model.view === "response";
   // Az elemezhető pontok száma: a motor pontlistájának `has_ir` jelzése (pontos adat, nem becslés). A csatornánkénti
   // IR-szám a motor pontlistájából nem derül ki, ezért nem írjuk ki (F4: vegyes csatornás sorozatnál a régi „K IR” csak becslés volt).
@@ -209,9 +229,17 @@ export function MeasureInspector() {
         open
       >
         <PointList model={model} t={t} />
+        {model.view === "excess_common" && model.caps.includes(EXCESS_COMMON_CAP) && <SpreadRequest model={model} t={t} />}
       </Section>
 
-      {/* B2b: a Közös fázis görbéje nem pontonkénti „mért” görbe; a grafikon jelmagyarázata mutatja (a rész a B2c-ben jön) */}
+      {/* B2c: a Közös fázis összegzése (terv B2c) */}
+      {model.view === "excess_common" && model.caps.includes(EXCESS_COMMON_CAP) && (
+        <Section id="common" title={t("phase.common.insp.title")} open>
+          <CommonSummary model={model} t={t} />
+        </Section>
+      )}
+
+      {/* B2b: a Közös fázis görbéje nem pontonkénti „mért” görbe; a grafikon jelmagyarázata mutatja, a fenti rész összegzi */}
       {model.view !== "excess_common" && (
         <Section id="curves" title={t("meas.curvesTitle")} open>
           <Curves model={model} t={t} />

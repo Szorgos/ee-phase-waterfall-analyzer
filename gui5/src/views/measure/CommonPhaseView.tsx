@@ -58,6 +58,8 @@ const MIN_POINTS = EXCESS_CONST.minPoints;
 export interface CommonPhaseState {
   /** A közös fázisba számító pontok (látható, IR-es), növekvő azonosító szerint. */
   ids: number[];
+  /** B2c: a vizsgált sáv választott felső határa (Hz). */
+  bandHi: number;
   /** Az összes IR-es pont (a láthatóságtól függetlenül). */
   irCount: number;
   key: string | null;
@@ -83,9 +85,10 @@ function latestForChannel(all: Record<string, ExcessCommonEntry>, ch: Measuremen
 export function useCommonPhaseState(model: MeasureModel): CommonPhaseState {
   const hidden = useMeasureStore((s) => s.hiddenPoints);
   const all = useToolsStore((s) => s.room.excessCommon);
+  const bandHi = useMeasureStore((s) => s.commonBandHi);
   const ids = excessCommonPointIds(model.points, hidden);
   const irCount = excessCommonPointIds(model.points).length;
-  const req = ids.length >= MIN_POINTS ? excessCommonRequest(model.channel, ids, EXCESS_CONST.defaultBandHiHz) : null;
+  const req = ids.length >= MIN_POINTS ? excessCommonRequest(model.channel, ids, bandHi) : null;
   const key = req ? excessCommonKey(req) : null;
   const entry = key ? all[key] : undefined;
   let shown: CommonPhaseState["shown"] = null;
@@ -94,7 +97,7 @@ export function useCommonPhaseState(model: MeasureModel): CommonPhaseState {
     const prev = latestForChannel(all, model.channel);
     if (prev?.result) shown = { result: prev.result, entry: prev };
   }
-  return { ids, irCount, key, entry, shown, stale: !!shown && shown.entry !== entry };
+  return { ids, bandHi, irCount, key, entry, shown, stale: !!shown && shown.entry !== entry };
 }
 
 /**
@@ -108,7 +111,7 @@ function useAutoExcessCommon(model: MeasureModel, st: CommonPhaseState): void {
   const want = model.connected && !pointsSyncing && st.key !== null && !st.entry;
   useEffect(() => {
     if (!want) return;
-    request(model.channel, st.ids, EXCESS_CONST.defaultBandHiHz);
+    request(model.channel, st.ids, st.bandHi);
     // A kulcs tartalmazza a csatornát, a pontokat és a sávot
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [want, st.key]);
@@ -132,7 +135,7 @@ export function commonMetaText(model: MeasureModel, st: CommonPhaseState, t: T):
   parts.push(
     t("phase.common.bands.range", {
       lo: thr?.bandLoHz ?? EXCESS_CONST.defaultBandLoHz,
-      hi: thr?.bandHiHz ?? EXCESS_CONST.defaultBandHiHz,
+      hi: thr?.bandHiHz ?? st.bandHi,
     })
   );
   return parts.join(" · ");
@@ -326,7 +329,7 @@ export function commonExportNote(
 }
 
 /** Új mérés (0 IR-es pont) vagy a meglévőkhöz hozzáadás (1–2 pont) a mérés párbeszédablakában. */
-function useOpenMeasurement(): (add: boolean) => void {
+export function useOpenMeasurement(): (add: boolean) => void {
   const openModal = useSystemStore((s) => s.openModal);
   const setRoomStep = useToolsStore((s) => s.setRoomStep);
   const prepareNextPoint = useToolsStore((s) => s.prepareNextPoint);
@@ -486,7 +489,7 @@ export function CommonPhaseBody({ model, wheelZoom, t }: { model: MeasureModel; 
     // Az eredmény objektuma új válasznál cserélődik
   }, [res, st.shown]);
 
-  const retry = () => request(model.channel, st.ids, EXCESS_CONST.defaultBandHiHz);
+  const retry = () => request(model.channel, st.ids, st.bandHi);
   const e = st.entry;
   const pending = e?.status === "pending" || (connected && st.key !== null && !e);
 
@@ -528,7 +531,7 @@ export function CommonPhaseBody({ model, wheelZoom, t }: { model: MeasureModel; 
 
   const thr = derived?.cls.thresholds ?? null;
   const bandLo = thr?.bandLoHz ?? EXCESS_CONST.defaultBandLoHz;
-  const bandHi = thr?.bandHiHz ?? EXCESS_CONST.defaultBandHiHz;
+  const bandHi = thr?.bandHiHz ?? st.bandHi;
   // A kirajzolt (nagyítatlan) Y-tartomány: a tengely ÉS a görbék megszakítása ugyanebből számol
   const yRange = useMemo<[number, number]>(
     () => (res ? commonYRange(res, mode, bandLo, bandHi) : mode === "gd" ? [-1, 1] : [-180, 180]),

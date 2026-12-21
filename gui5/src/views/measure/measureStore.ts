@@ -12,6 +12,10 @@ export type FdwPart = "mag" | "phase";
 /** B2b: a Közös fázis nézet fő grafikonja: közös többlet-késleltetés (ms) vagy közös többletfázis (°). */
 export type CommonMode = "gd" | "phase";
 
+/** B2c: a Közös fázis vizsgált sávjának felső határa (terv 6., 2a döntés); az 500 Hz fölöttiek kísérletiek. */
+export const COMMON_BAND_HI = [500, 1000, 2000, 5000] as const;
+export type CommonBandHi = (typeof COMMON_BAND_HI)[number];
+
 /**
  * A Mérés nézet saját beállításai (F3). A nézet és a megjelenítési beállítások a böngésző tárában is megmaradnak
  * (mint a `layout`); a pontokhoz kötött adatok (láthatóság, kijelölés, átnevezés) csak a munkamenet idejére, mert a
@@ -32,6 +36,8 @@ export interface MeasurePrefs {
   displaySmoothing: DisplaySmoothing;
   /** B2b: a Közös fázis nézet váltója (alap: késleltetés). */
   commonMode: CommonMode;
+  /** B2c: a vizsgált sáv felső határa (Hz; alap 500). Az alsó határ (50 Hz) nem állítható. */
+  commonBandHi: CommonBandHi;
 }
 
 export interface MeasureState extends MeasurePrefs {
@@ -69,6 +75,7 @@ const DEFAULT_PREFS: MeasurePrefs = {
   fdwPart: "mag",
   displaySmoothing: "var",
   commonMode: "gd",
+  commonBandHi: 500,
 };
 
 /** A tárolt beállítások beolvasása; minden mező ellenőrizve, ismeretlen érték helyett az alapérték. */
@@ -93,6 +100,7 @@ export function readMeasurePrefs(): MeasurePrefs {
         ? (o.displaySmoothing as DisplaySmoothing)
         : DEFAULT_PREFS.displaySmoothing,
       commonMode: o.commonMode === "phase" ? "phase" : "gd",
+      commonBandHi: COMMON_BAND_HI.includes(o.commonBandHi as CommonBandHi) ? (o.commonBandHi as CommonBandHi) : 500,
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -113,6 +121,7 @@ function writePrefs(s: MeasurePrefs): void {
     fdwPart: s.fdwPart,
     displaySmoothing: s.displaySmoothing,
     commonMode: s.commonMode,
+    commonBandHi: s.commonBandHi,
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
