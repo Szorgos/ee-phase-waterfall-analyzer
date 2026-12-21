@@ -4285,6 +4285,107 @@ static void testPauseResumeDeclick() {
     fs::remove(wavPath, ec);
 }
 
+// T4 (lejátszó): a szám vége nem vész el 30000 és 256 tapnál, 44,1 -> 88,2 / 352,8 / 96 kHz, seek() után is
+static void testUpsampleTapsDraining() {
+    std::printf("\n[T4-PLAYER] Szűrőhossz (upsampleTaps) lejátszó draining + seek teszt\n");
+    const uint32_t srcRate = 44100;
+    const size_t totalInFrames = srcRate * 2; // 2,0 s folyamatos 1 kHz szinusz
+    std::vector<int16_t> pcm16(totalInFrames * 2);
+    for (size_t i = 0; i < totalInFrames; ++i) {
+        const float v = static_cast<float>(0.5 * std::sin(2.0 * kPi * 1000.0 * i / srcRate));
+        const int16_t s = static_cast<int16_t>(std::clamp(std::round(v * 32767.0f), -32768.0f, 32767.0f));
+        pcm16[2 * i] = pcm16[2 * i + 1] = s;
+    }
+    const std::string wavPath = tmpPath("aq_taps_drain_44k.wav");
+    writeWavPcm16(wavPath, srcRate, 2, pcm16);
+
+    auto measureTailRms = [](const std::vector<float>& audio, uint32_t dstRate) {
+        const size_t frames = audio.size() / 2;
+        // Az utolsó nem-nulla minta megkeresése (a lejátszó vége utáni csendes olvasások figyelmen kívül hagyása)
+        size_t endFrame = frames;
+        while (endFrame > 0 && std::abs(audio[2 * (endFrame - 1)]) < 1e-4f) --endFrame;
+        const size_t tail = dstRate / 20; // 50 ms
+        if (endFrame < tail) return std::pair<size_t, double>{ endFrame, 0.0 };
+        double acc = 0.0;
+        for (size_t i = endFrame - tail; i < endFrame; ++i) {
+            acc += static_cast<double>(audio[2 * i]) * audio[2 * i];
+        }
+        return std::pair<size_t, double>{ endFrame, std::sqrt(acc / static_cast<double>(tail)) };
+    };
+
+    struct HiRateFakeOutput : FakeOutput {
+        std::vector<uint32_t> supportedRates() const override {
+            return { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
+        }
+    };
+
+    const uint32_t dstRates[3] = { 88200, 352800, 96000 };
+    for (uint32_t dstRate : dstRates) {
+        for (int taps : { 256, 30000 }) {
+            for (bool doSeek : { false, true }) {
+                auto* out = new HiRateFakeOutput;
+                FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+
+                audioopt::AudioOptions opts;
+                opts.upsampleRule = audioopt::UpsampleRule::Custom;
+                opts.upsampleCustom[srcRate] = dstRate;
+                opts.upsampleEngine = 1; // FFT64
+                opts.upsamplePrecision = 28;
+                opts.upsamplePhase = 25.0;
+                opts.upsamplePassbandEnd = 0.95;
+                opts.upsampleHeadroomDb = 0.0f;
+                opts.upsampleTaps = taps;
+                audioopt::sanitize(opts);
+                p.setUpsampleOptions(opts);
+                p.setUpsample(true);
+
+                std::string err;
+                const bool opened = p.open(wavPath, &err);
+                CHECK(opened && out->rate == dstRate,
+                      "T4-P (44,1->%u, taps=%d, seek=%d): megnyitva %u Hz-en",
+                      dstRate, taps, doSeek ? 1 : 0, out->rate);
+                if (!opened) continue;
+
+                if (doSeek) {
+                    p.seek(1.0); // ugrás a felére (1,0 s marad)
+                }
+
+                // Kiolvasás a lejátszás végéig (waitBuffered + pull 512-es blokkokban)
+                std::vector<float> all;
+                const double expectedSec = doSeek ? 1.0 : 2.0;
+                const size_t maxPullFrames = static_cast<size_t>(dstRate * (expectedSec + 1.0));
+                std::vector<float> blk(512 * 2);
+                auto t0 = std::chrono::steady_clock::now();
+                while (all.size() / 2 < maxPullFrames) {
+                    waitBuffered(p, 512);
+                    if (!out->pull(blk.data(), 512)) break;
+                    all.insert(all.end(), blk.begin(), blk.end());
+                    if (p.decodeAtEnd() && p.bufferedFrames() == 0) {
+                        // Még néhány blokk a csatorna-ürítéshez / EOF észleléshez
+                        for (int k = 0; k < 4; ++k) {
+                            if (!out->pull(blk.data(), 512)) break;
+                            all.insert(all.end(), blk.begin(), blk.end());
+                        }
+                        break;
+                    }
+                    if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(10)) break;
+                }
+                p.stop();
+
+                const auto [endFrame, tailRms] = measureTailRms(all, dstRate);
+                const size_t expFrames = static_cast<size_t>(std::llround(expectedSec * dstRate));
+                const bool lenOk = endFrame + dstRate / 10 >= expFrames && endFrame <= expFrames + dstRate / 10;
+                CHECK(lenOk && tailRms > 0.20,
+                      "T4-P (44,1->%u, taps=%d, seek=%d): hang vége=%zu (~%zu), utolsó 50 ms RMS=%.3f (>0,20)",
+                      dstRate, taps, doSeek ? 1 : 0, endFrame, expFrames, tailRms);
+            }
+        }
+    }
+
+    std::error_code ec;
+    fs::remove(wavPath, ec);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -4317,6 +4418,7 @@ int main() {
     testReopenForSettings();
     testOverloadedDecoderKeepsControl();
     testPauseResumeDeclick();
+    testUpsampleTapsDraining();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

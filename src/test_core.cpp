@@ -3472,6 +3472,61 @@ static void testUpsampleOptionsK17() {
         json::parse(j, vGood);
         OptT oRestored = audioopt::fromJson(vGood);
         CHECK(oGood == oRestored, "AudioOptions felmintavételezés oda-vissza mentés azonos");
+
+        // 4. Szűrőhossz (upsampleTaps): tartomány, JSON kerek út, előbeállítás és fokozat-egyezés
+        CHECK(oLegacy.upsampleTaps == 0, "Régi JSON: upsampleTaps alapértelmezett 0 (automatikus)");
+        {
+            const int inVals[]  = { 0, -5, 1, 99, 100, 4096, 30000, 30001, 1000000 };
+            const int expVals[] = { 0, 100, 100, 100, 100, 4096, 30000, 30000, 30000 };
+            bool rangeOk = true;
+            for (size_t i = 0; i < sizeof(inVals) / sizeof(inVals[0]); ++i) {
+                OptT t;
+                t.upsamplePreset = 4;
+                t.upsampleTaps = inVals[i];
+                audioopt::sanitize(t);
+                if (t.upsampleTaps != expVals[i]) rangeOk = false;
+                if (expVals[i] > 0 && t.upsamplePreset != 3) rangeOk = false;
+                if (expVals[i] == 0 && t.upsamplePreset != 4) rangeOk = false;
+            }
+            CHECK(rangeOk, "upsampleTaps sanitize: 0->0, (-5,1,99)->100, (30001,1000000)->30000, kézi->Egyéni (3)");
+
+            // Gyári előbeállítás visszaállítja automatikusra (0), az Egyéni (3) nem
+            OptT p;
+            p.upsampleTaps = 4096;
+            audioopt::sanitize(p);
+            audioopt::applyUpsamplePreset(p, 3);
+            CHECK(p.upsampleTaps == 4096, "applyUpsamplePreset(3/Egyéni) megőrzi a kézi szűrőhosszt");
+            audioopt::applyUpsamplePreset(p, 4);
+            CHECK(p.upsampleTaps == 0 && p.upsamplePreset == 4, "applyUpsamplePreset(4/Referencia) visszaállítja upsampleTaps=0-ra");
+
+            // JSON kerek út kézi értékkel és szélsőértékkel
+            OptT jt;
+            jt.upsampleEngine = 1;
+            jt.upsampleTaps = 4096;
+            audioopt::sanitize(jt);
+            json::Value vJt;
+            CHECK(json::parse(audioopt::toJson(jt), vJt) && audioopt::fromJson(vJt) == jt &&
+                  audioopt::fromJson(vJt).upsampleTaps == 4096,
+                  "upsampleTaps JSON kerek út (4096)");
+            json::Value vClamp;
+            CHECK(json::parse("{\"upsampleTaps\":1000000}", vClamp) &&
+                  audioopt::fromJson(vClamp).upsampleTaps == 30000 &&
+                  audioopt::fromJson(vClamp).upsamplePreset == 3,
+                  "upsampleTaps JSON felső korlát (1000000 -> 30000, Egyéni)");
+            json::Value vNeg;
+            CHECK(json::parse("{\"upsampleTaps\":-5}", vNeg) &&
+                  audioopt::fromJson(vNeg).upsampleTaps == 100,
+                  "upsampleTaps JSON alsó korlát (-5 -> 100)");
+
+            // Hangminőség-fokozat (live_quality.hpp): kézi taps mellett soha nem gyári fokozat
+            CHECK(liveq::matchesUpsample(0, 4, liveq::kTierBest, 0), "matchesUpsample: taps=0 -> Legjobb egyezik");
+            CHECK(!liveq::matchesUpsample(0, 4, liveq::kTierBest, 512), "matchesUpsample: kézi taps!=0 -> nem Legjobb");
+            CHECK(!liveq::matchesUpsample(0, 1, liveq::kTierBalanced, 256), "matchesUpsample: kézi taps!=0 -> nem Kiegyensúlyozott");
+            ParamData pd = transparentParams();
+            int eng = 1, pre = 3, taps = 4096;
+            liveq::applyTierWithUpsample(pd, eng, pre, taps, liveq::kTierBest);
+            CHECK(eng == 0 && pre == 4 && taps == 0, "applyTierWithUpsample visszaállítja upsampleTaps=0-ra");
+        }
     } else {
         CHECK(false, "K17: audioopt::AudioOptions felmintavételezés mezők nincsenek megvalósítva");
     }

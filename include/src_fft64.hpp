@@ -651,11 +651,24 @@ inline long double besselI0L(long double x) {
 }
 
 /**
- * Zéró-késleltetésű, egzakt lineáris fázisú Kaiser-sinc szűrő spektruma (double, H = nIn / 4).
+ * Kaiser-ablak beta paraméterének számítása a választott szűrőpontosságból (bit, 20..32).
+ * Kézi szűrőhossznál (taps > 0) használjuk, hogy rövid szűrőknél (100..2000 tap) a fix beta = 34,5/35,2
+ * ne vágja le a magas hangokat. Képlet: att = (precision + 1) * 6,0206 dB; beta = 0,1102 * (att - 8,7).
+ */
+inline double kaiserBetaForPrecision(int precision) {
+    const int p = std::clamp(precision, 16, 32);
+    const double att = static_cast<double>(p + 1) * 6.020599913279624;
+    return std::clamp(0.1102 * (att - 8.7), 4.0, 35.2);
+}
+
+/**
+ * Zéró-késleltetésű, egzakt lineáris fázisú Kaiser-sinc szűrő spektruma (double, H <= nIn / 4).
  */
 inline std::vector<double> designKaiserSincSpectrum(size_t nIn, uint32_t srcRate, uint32_t dstRate,
-                                                    double passbandFrac, double beta, const RealFft& fftIn) {
-    const size_t H = nIn / 4;
+                                                    double passbandFrac, double beta, const RealFft& fftIn,
+                                                    size_t hTaps = 0) {
+    const size_t maxH = nIn / 4;
+    const size_t H = (hTaps > 0 && hTaps < maxH) ? hTaps : maxH;
     const long double nyq = static_cast<long double>(std::min(srcRate, dstRate)) * 0.5L;
     const long double pb = std::clamp(static_cast<long double>(passbandFrac), 0.5L, 0.9990L);
     const long double fc = nyq * 0.5L * (pb + 1.0L);
@@ -779,13 +792,44 @@ inline bool computeBlockSizesDD(uint32_t srcRate, uint32_t dstRate, size_t& nIn,
 }
 
 /**
+ * Overlap-Save blokkméretek választott szűrőhosszhoz (taps):
+ * - taps <= 0 (automatikus): pontosan a meglévő computeBlockSizes / computeBlockSizesDD út fut;
+ * - taps > 0 (kézi, 100..30000): a legkisebb 2-hatvány B >= 8 racionális többszörös, amelyben
+ *   max(nIn, nOut) >= 4 * H (H = taps / 2). A B >= 8 biztosítja, hogy lineáris (B/4), köztes (3B/8)
+ *   és minimum (B/2) fázisnál is pontos egész a leadBlocks.
+ */
+inline bool computeBlockSizesForTaps(uint32_t srcRate, uint32_t dstRate, int taps, bool isDD,
+                                     size_t& nIn, size_t& nOut) {
+    if (taps <= 0) {
+        return isDD ? computeBlockSizesDD(srcRate, dstRate, nIn, nOut)
+                    : computeBlockSizes(srcRate, dstRate, nIn, nOut);
+    }
+    nIn = 0;
+    nOut = 0;
+    if (srcRate == 0 || dstRate == 0 || srcRate == dstRate) return false;
+    const uint32_t g = std::gcd(srcRate, dstRate);
+    const size_t M = srcRate / g;
+    const size_t L = dstRate / g;
+    const size_t mx = std::max(M, L);
+    if (mx == 0 || mx > 65536) return false;
+    const size_t H = static_cast<size_t>(std::clamp(taps, 100, 30000) / 2);
+    const size_t minN = 4 * H;
+    size_t B = 8;
+    while (mx * B < minN) B <<= 1;
+    nIn = M * B;
+    nOut = L * B;
+    return true;
+}
+
+/**
  * Választható fázisú (0=minimum, 25=köztes, 50=lineáris) Kaiser-sinc spektrum tervezése
  * valós cepstrumos Hilbert-transzformációval és egzakt zéró-késleltetésű Overlap-Save ablakolással.
  */
 inline std::vector<C64> designPhasedKaiserSincSpectrum(size_t nIn, uint32_t srcRate, uint32_t dstRate,
                                                        double passbandFrac, double beta, double phase,
-                                                       size_t leadIn, const RealFft& fftIn) {
-    const std::vector<double> hLin = designKaiserSincSpectrum(nIn, srcRate, dstRate, passbandFrac, beta, fftIn);
+                                                       size_t leadIn, const RealFft& fftIn,
+                                                       size_t hTaps = 0) {
+    const std::vector<double> hLin = designKaiserSincSpectrum(nIn, srcRate, dstRate, passbandFrac, beta, fftIn, hTaps);
     const size_t nBins = hLin.size();
     std::vector<C64> out(nBins);
 
@@ -828,8 +872,15 @@ inline std::vector<C64> designPhasedKaiserSincSpectrum(size_t nIn, uint32_t srcR
     // Szigorú [-lPre .. +lPost] időtartományú ablakolás (külső 20%-on sima Hann-lecsengéssel),
     // így garantált a 0 cirkuláris áthallás Overlap-Save-ben.
     const size_t totalSpan = nIn / 2;  // 2 * H_in
-    const size_t lPost = std::min(leadIn, totalSpan);
-    const size_t lPre = totalSpan - lPost;
+    const size_t maxPost = std::min(leadIn, totalSpan);
+    const size_t maxPre = totalSpan - maxPost;
+    size_t lPost = maxPost;
+    size_t lPre = maxPre;
+    if (hTaps > 0 && 2 * hTaps < totalSpan) {
+        const size_t targetSpan = 2 * hTaps;
+        lPost = std::min(static_cast<size_t>(std::llround(static_cast<double>(targetSpan) * (0.5 + 0.5 * alpha))), maxPost);
+        lPre = std::min(targetSpan - lPost, maxPre);
+    }
 
     std::vector<double> hWin(nIn, 0.0);
     for (size_t i = 0; i <= lPost; ++i) hWin[i] = hPh[i];
@@ -868,9 +919,10 @@ inline std::vector<C64> designPhasedKaiserSincSpectrum(size_t nIn, uint32_t srcR
  */
 inline std::vector<CDD> designPhasedKaiserSincSpectrumDD(size_t nIn, uint32_t srcRate, uint32_t dstRate,
                                                          double passbandFrac, double beta, double phase,
-                                                         size_t leadIn, const RealFftDD& fftIn) {
-    const size_t hTaps = (nIn * 15) / 64;
-    const std::vector<DD> hLin = designKaiserSincSpectrumDD(nIn, srcRate, dstRate, passbandFrac, beta, fftIn, hTaps);
+                                                         size_t leadIn, const RealFftDD& fftIn,
+                                                         size_t hTaps = 0) {
+    const size_t effH = (hTaps > 0) ? std::min(hTaps, nIn / 4) : ((nIn * 15) / 64);
+    const std::vector<DD> hLin = designKaiserSincSpectrumDD(nIn, srcRate, dstRate, passbandFrac, beta, fftIn, effH);
     const size_t nBins = hLin.size();
     std::vector<CDD> out(nBins);
 
@@ -912,8 +964,15 @@ inline std::vector<CDD> designPhasedKaiserSincSpectrumDD(size_t nIn, uint32_t sr
     fftIn.inverse(hPhSpec.data(), hPh.data());
 
     const size_t totalSpan = nIn / 2;
-    const size_t lPost = std::min(leadIn, totalSpan);
-    const size_t lPre = totalSpan - lPost;
+    const size_t maxPost = std::min(leadIn, totalSpan);
+    const size_t maxPre = totalSpan - maxPost;
+    size_t lPost = maxPost;
+    size_t lPre = maxPre;
+    if (hTaps > 0 && 2 * effH < totalSpan) {
+        const size_t targetSpan = 2 * effH;
+        lPost = std::min(static_cast<size_t>(std::llround(static_cast<double>(targetSpan) * (0.5 + 0.5 * alpha.toDouble()))), maxPost);
+        lPre = std::min(targetSpan - lPost, maxPre);
+    }
 
     std::vector<DD> hWin(nIn, DD(0.0));
     for (size_t i = 0; i <= lPost; ++i) hWin[i] = hPh[i];
@@ -963,11 +1022,12 @@ public:
     StreamResampler() = default;
 
     bool init(uint32_t srcRate, uint32_t dstRate, uint32_t channels, double passbandFrac = 0.9970,
-              double beta = 34.5, double phase = 50.0, bool useDD = false) {
+              double beta = 34.5, double phase = 50.0, bool useDD = false, int taps = 0) {
         reset();
         if (srcRate == 0 || dstRate == 0 || srcRate == dstRate || channels == 0 || channels > 8) return false;
-        const bool okSizes = useDD ? computeBlockSizesDD(srcRate, dstRate, nIn_, nOut_)
-                                   : computeBlockSizes(srcRate, dstRate, nIn_, nOut_);
+        const int effTaps = (taps <= 0) ? 0 : std::clamp(taps, 100, 30000);
+        const size_t hTaps = (effTaps > 0) ? static_cast<size_t>(effTaps / 2) : 0;
+        const bool okSizes = computeBlockSizesForTaps(srcRate, dstRate, effTaps, useDD, nIn_, nOut_);
         if (!okSizes) return false;
 
         useDD_ = useDD;
@@ -1002,8 +1062,8 @@ public:
             fftInDD_.init(nIn_);
             fftOutDD_.init(nOut_);
             const auto hSpecDD = (dstRate_ > srcRate_)
-                                     ? designPhasedKaiserSincSpectrumDD(nOut_, dstRate_, srcRate_, pb, bClamped, ph, leadOut_, fftOutDD_)
-                                     : designPhasedKaiserSincSpectrumDD(nIn_, srcRate_, dstRate_, pb, bClamped, ph, leadIn_, fftInDD_);
+                                     ? designPhasedKaiserSincSpectrumDD(nOut_, dstRate_, srcRate_, pb, bClamped, ph, leadOut_, fftOutDD_, hTaps)
+                                     : designPhasedKaiserSincSpectrumDD(nIn_, srcRate_, dstRate_, pb, bClamped, ph, leadIn_, fftInDD_, hTaps);
             const DD scaleDD = DD(static_cast<double>(nOut_)) / DD(static_cast<double>(nIn_));
             hScaledDD_.resize(nBinsCopy_);
             for (size_t k = 0; k < nBinsCopy_; ++k) hScaledDD_[k] = {hSpecDD[k].r * scaleDD, hSpecDD[k].i * scaleDD};
@@ -1017,8 +1077,8 @@ public:
             // Felfelé mintavételezésnél (dstRate > srcRate) a nagyobb (kimeneti) rácson tervezzük a fázis-szűrőt,
             // így a minimum- és köztes fázis a kimeneti mintavételen is szigorúan kauzális és tükörkép-mentes!
             const auto hSpec = (dstRate_ > srcRate_)
-                                   ? designPhasedKaiserSincSpectrum(nOut_, dstRate_, srcRate_, pb, bClamped, ph, leadOut_, fftOut_)
-                                   : designPhasedKaiserSincSpectrum(nIn_, srcRate_, dstRate_, pb, bClamped, ph, leadIn_, fftIn_);
+                                   ? designPhasedKaiserSincSpectrum(nOut_, dstRate_, srcRate_, pb, bClamped, ph, leadOut_, fftOut_, hTaps)
+                                   : designPhasedKaiserSincSpectrum(nIn_, srcRate_, dstRate_, pb, bClamped, ph, leadIn_, fftIn_, hTaps);
             const double scale = static_cast<double>(nOut_) / static_cast<double>(nIn_);
             hScaled_.resize(nBinsCopy_);
             for (size_t k = 0; k < nBinsCopy_; ++k) hScaled_[k] = {hSpec[k].r * scale, hSpec[k].i * scale};
@@ -1032,6 +1092,9 @@ public:
             h.reserve(nIn_ + 8192);
             h.assign(leadIn_, 0.0);
         }
+        const size_t maxN = std::max(nIn_, nOut_);
+        const size_t actualH = (hTaps > 0) ? std::min(hTaps, maxN / 4) : (useDD_ ? ((maxN * 15) / 64) : (maxN / 4));
+        tapsInUse_ = 2 * actualH + 1;
         outQ_.clear();
         outReadPos_ = 0;
         totalInFrames_ = 0;
@@ -1047,6 +1110,7 @@ public:
         flushed_ = false;
         srcRate_ = dstRate_ = ch_ = 0;
         nIn_ = nOut_ = hIn_ = stepIn_ = hOut_ = stepOut_ = leadIn_ = leadOut_ = 0;
+        tapsInUse_ = 0;
         inHist_.clear();
         outQ_.clear();
         outReadPos_ = 0;
@@ -1067,6 +1131,9 @@ public:
     }
 
     bool isActive() const { return active_; }
+    size_t blockInSize() const { return nIn_; }
+    size_t blockOutSize() const { return nOut_; }
+    size_t tapsInUse() const { return active_ ? tapsInUse_ : 0; }
 
     bool process(const float* in, size_t inFrames, float* out, size_t outCap, size_t& outFrames) {
         outFrames = 0;
@@ -1187,6 +1254,7 @@ private:
     size_t nIn_ = 0, nOut_ = 0, hIn_ = 0, stepIn_ = 0, hOut_ = 0, stepOut_ = 0;
     size_t leadIn_ = 0, leadOut_ = 0;
     size_t nBinsOut_ = 0, nBinsCopy_ = 0;
+    size_t tapsInUse_ = 0;
 
     RealFft fftIn_, fftOut_;
     std::vector<C64> hScaled_;

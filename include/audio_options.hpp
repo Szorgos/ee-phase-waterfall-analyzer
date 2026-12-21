@@ -81,6 +81,9 @@ inline constexpr uint32_t kDefaultSystemCableRate = 44100;
 inline constexpr std::array<int, 4> kPrecisionChoices{ 20, 24, 28, 32 };
 /** A választható fejtér értékek (dB). */
 inline constexpr std::array<float, 4> kHeadroomChoices{ 0.0f, -1.0f, -3.0f, -6.0f };
+/** Kézi szűrőhossz (taps) tartománya az Aqulify FFT64 / FFT-DD motoron (0 = automatikus). */
+inline constexpr int kUpsampleTapsMin = 100;
+inline constexpr int kUpsampleTapsMax = 30000;
 
 struct AudioOptions {
     int bufferFrames = 0;        // 0: automatikus
@@ -111,6 +114,7 @@ struct AudioOptions {
     int upsamplePrecision = 28;                 // 20, 24, 28, 32 bit
     double upsamplePhase = 25.0;                // 0.0 .. 50.0 (25: köztes)
     float upsampleHeadroomDb = -1.0f;           // 0, -1, -3, -6 dB
+    int upsampleTaps = 0;                       // 0: automatikus; 100..30000: kézi szűrőhossz (csak FFT64 / FFT-DD)
     std::map<uint32_t, uint32_t> upsampleCustom; // Egyéni táblázat: forrás -> cél
     int upsampleThreads = 0;                    // 0: automatikus (ajánlott), 1: egy szál, 2: két szál (bal / jobb)
     uint32_t upsampleMaxRate = 0;               // a célmintavétel felső korlátja (0: nincs; a terhelés-tanácsadó állítja)
@@ -154,6 +158,7 @@ struct AudioOptions {
                upsamplePrecision == o.upsamplePrecision &&
                std::abs(upsamplePhase - o.upsamplePhase) < 1e-4 &&
                std::abs(upsampleHeadroomDb - o.upsampleHeadroomDb) < 1e-3f &&
+               upsampleTaps == o.upsampleTaps &&
                upsampleCustom == o.upsampleCustom && upsampleThreads == o.upsampleThreads &&
                upsampleMaxRate == o.upsampleMaxRate && dedicatedCore == o.dedicatedCore && loadAdvisor == o.loadAdvisor &&
                asio == o.asio && asioDriver == o.asioDriver && errorReports == o.errorReports &&
@@ -171,6 +176,7 @@ struct AudioOptions {
 inline void applyUpsamplePreset(AudioOptions& o, int preset) {
     if (preset < 0 || preset > kUpsamplePresetReference || preset == 3) return;
     o.upsamplePreset = preset;
+    o.upsampleTaps = 0;   // gyári előbeállítás visszaállítja az automatikus szűrőhosszt
     o.upsampleStopbandBegin = 1.00;
     if (preset == kUpsamplePresetReference) {
         o.upsamplePassbandEnd = kUpsamplePassbandMax;
@@ -242,6 +248,10 @@ inline void sanitize(AudioOptions& o) {
     o.upsamplePhase = std::clamp(o.upsamplePhase, 0.0, 50.0);
     o.upsamplePrecision = nearestInt(o.upsamplePrecision, kPrecisionChoices);
     o.upsampleHeadroomDb = nearestFloat(o.upsampleHeadroomDb, kHeadroomChoices);
+    if (o.upsampleTaps != 0) {
+        o.upsampleTaps = std::clamp(o.upsampleTaps, kUpsampleTapsMin, kUpsampleTapsMax);
+        o.upsamplePreset = 3;   // kézi szűrőhossznál Egyéni szűrő
+    }
 
     o.upsamplePassbandEnd = std::clamp(o.upsamplePassbandEnd, 0.80, kUpsamplePassbandMax);
     o.upsampleStopbandBegin = std::clamp(o.upsampleStopbandBegin, 1.00, 1.50);
@@ -335,6 +345,7 @@ inline std::string toJson(const AudioOptions& o) {
            ",\"upsamplePrecision\":" + std::to_string(o.upsamplePrecision) +
            ",\"upsamplePhase\":" + std::to_string(o.upsamplePhase) +
            ",\"upsampleHeadroomDb\":" + std::to_string(o.upsampleHeadroomDb) +
+           ",\"upsampleTaps\":" + std::to_string(o.upsampleTaps) +
            ",\"upsampleCustom\":{";
     bool first = true;
     for (const auto& kv : o.upsampleCustom) {
@@ -408,6 +419,11 @@ inline AudioOptions fromJson(const json::Value& v, AudioOptions base = {}) {
         base.upsamplePhase = x->num;
     if (const json::Value* x = v.get("upsampleHeadroomDb"); x && x->type == T::Number)
         base.upsampleHeadroomDb = static_cast<float>(x->num);
+    if (const json::Value* x = v.get("upsampleTaps"); x && x->type == T::Number && std::isfinite(x->num)) {
+        base.upsampleTaps = (x->num > 1e8) ? kUpsampleTapsMax
+                          : (x->num < -1e8) ? kUpsampleTapsMin
+                          : static_cast<int>(std::llround(x->num));
+    }
     if (const json::Value* x = v.get("upsampleCustom"); x && x->type == T::Object) {
         base.upsampleCustom.clear();
         for (const auto& kv : x->obj) {

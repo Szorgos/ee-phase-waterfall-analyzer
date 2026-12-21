@@ -329,17 +329,15 @@ public:
         // - libsoxr: alapesetben ~90 ms, meredek átmenetnél vagy 32 bites pontosságnál (pl. Referencia 99,7%)
         //   arányosan megnövelt előtöltés és átmeneti puffer, hogy a nagy FFT-blokklökések között ne ürüljön ki.
         const bool isFft = upsampler_.isFft64();
-        const bool isDD = (upsampler_.engineType() == 2);
         const double trans = std::max(0.002, opts.upsampleStopbandBegin - opts.upsamplePassbandEnd);
         const bool sharpSoxr = !isFft && (srcRate != dstRate) && (opts.upsamplePrecision >= 32 || trans < 0.03);
         size_t target = 0;
         if (isFft) {
-            target = static_cast<size_t>(dstRate) * 240 / 1000;
-            size_t nIn = 0, nOut = 0;
-            const bool okBlock = isDD ? srcconv::fft64::computeBlockSizesDD(srcRate, dstRate, nIn, nOut)
-                                      : srcconv::fft64::computeBlockSizes(srcRate, dstRate, nIn, nOut);
-            if (okBlock) {
-                target = std::max(target, nOut / 2 + 8192);
+            const size_t nOut = upsampler_.fftBlockOutSize();
+            const size_t baseMs = (opts.upsampleTaps > 0 && nOut > 0 && nOut < 32768u) ? 120u : 240u;
+            target = static_cast<size_t>(dstRate) * baseMs / 1000u;
+            if (nOut > 0) {
+                target = std::max(target, nOut / 2 + 8192u);
             }
         } else {
             double targetMs = 90.0;
