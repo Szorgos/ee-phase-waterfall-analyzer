@@ -9,6 +9,7 @@ import { TopRightControls } from "@/components/TopRightControls";
 import { translate } from "@/i18n";
 import { InspektorShell } from "@/shell/inspektor/Shell";
 import { PiShell } from "@/shell/pi/PiShell";
+import { useNativeFullscreenSync } from "@/shell/pi/useNativeFullscreenSync";
 import type { ShellNavItem } from "@/shell/types";
 import { useAppStore, type ToolsPage, type WorkspaceId } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -47,6 +48,8 @@ export function App() {
   useEffect(() => {
     return startEngineSession();
   }, []);
+
+  useNativeFullscreenSync();
 
   const navItems: readonly ShellNavItem[] = useMemo(
     () => [

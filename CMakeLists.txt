@@ -760,6 +760,10 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
     target_include_directories(test_ui_defaults PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_compile_definitions(test_ui_defaults PRIVATE AQ_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
+    # A linuxos ablak kis kijelzős döntései (--kiosk / --fullscreen / --windowed, ?mode=pi, legkisebb méret)
+    add_executable(test_pi_window src/test_pi_window.cpp)
+    target_include_directories(test_pi_window PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
     if(BUILD_LINUX_GUI)
         pkg_check_modules(WEBKITGTK IMPORTED_TARGET webkit2gtk-4.1)
         if(NOT WEBKITGTK_FOUND)

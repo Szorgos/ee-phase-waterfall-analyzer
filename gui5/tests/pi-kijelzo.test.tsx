@@ -10,6 +10,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PiShell, PI_REVEAL_MS } from "@/shell/pi/PiShell";
+import { useNativeFullscreenSync } from "@/shell/pi/useNativeFullscreenSync";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePiStore } from "@/store/piStore";
@@ -29,6 +30,7 @@ import {
   STORAGE_PI_LAYOUT,
 } from "@/utils/piLayout";
 import type { ClientMessage } from "@/ws/protocol";
+import { setNativeFullscreen } from "@/ws/nativeBridge";
 import * as wsSession from "@/ws/session";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -288,5 +290,55 @@ describe("PiShell (valódi keret, valódi tárak)", () => {
     expect(css).toMatch(/\.aq-btn\.aq-pi-ctl\s*\{[^}]*min-height:\s*48px/);
     // a fém stílus a kiválasztott szegmenst scale(0.981)-re kicsinyíti: 50 px × 0,981 ≈ 49 px ≥ 48 px
     expect(css).toMatch(/\.aq-seg\.aq-pi-seg > button\s*\{[^}]*height:\s*50px/);
+  });
+});
+
+describe("Pi-ablak (2. lépés): a linuxos ablak teljes képernyője követi a nézetet", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  let calls: boolean[];
+
+  function Probe() {
+    useNativeFullscreenSync();
+    return null;
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    calls = [];
+    window.aetherSetFullscreen = (on: boolean) => {
+      calls.push(on);
+    };
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    delete window.aetherSetFullscreen;
+    localStorage.clear();
+  });
+
+  it("induláskor és minden nézetváltáskor szól a natív hídnak: Asztali → ki, Pi → be", () => {
+    act(() => useAppStore.getState().setDisplayModePref("pi"));
+    act(() => root.render(<Probe />));
+    expect(calls).toEqual([true]);
+    act(() => useAppStore.getState().setDisplayModePref("desktop"));
+    expect(calls).toEqual([true, false]);
+    act(() => useAppStore.getState().setDisplayModePref("pi"));
+    expect(calls).toEqual([true, false, true]);
+  });
+
+  it("híd nélkül (Windows, macOS, böngésző) nem dob hibát", () => {
+    delete window.aetherSetFullscreen;
+    expect(() => setNativeFullscreen(false)).not.toThrow();
+    act(() => root.render(<Probe />));
+  });
+
+  it("a natív oldal valóban köti az aetherSetFullscreen hidat (src/aether_gui_linux.cpp)", () => {
+    const src = fs.readFileSync(path.resolve(process.cwd(), "../src/aether_gui_linux.cpp"), "utf8");
+    expect(src).toMatch(/w\.bind\("aetherSetFullscreen"/);
   });
 });
