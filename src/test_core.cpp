@@ -3760,6 +3760,67 @@ static void testBridgeQualityTier() {
         CHECK(!r[0].empty() && std::memcmp(&cur, &orig, sizeof(ParamData)) == 0 && optSets == 2,
               "ismeretlen fokozat: error quality_tier, nincs változás");
     }
+
+    // Szűrőhossz (upsampleTaps): kézi taps -> „Egyéni”; set_quality_tier -> 0; undo_quality_tier -> régi érték vissza
+    {
+        wsSendText(s, R"({"type":"set_audio_opts","opts":{"upsampleEngine":1,"upsampleTaps":4096}})");
+        auto rSet = wsWaitForAll(s, { "\"type\":\"audio_opts\"" }, 3000);
+        CHECK(rSet[0].find("\"upsampleTaps\":4096") != std::string::npos &&
+                  rSet[0].find("\"upsamplePreset\":3") != std::string::npos,
+              "set_audio_opts kézi upsampleTaps=4096 -> audio_opts visszaadja és Egyéni szűrő");
+
+        // Kézi taps mellett a state.quality fokozata „Egyéni” akkor is, ha a ParamData a Legjobb mezőin áll
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            liveq::applyTier(cur, liveq::kTierBest);
+            opts.upsampleEngine = 0;
+            opts.upsamplePreset = 4; // direkt teszt: akkor is custom, ha engine/preset egyezne, de taps != 0
+            opts.upsampleTaps = 4096;
+        }
+        std::string msgCustom;
+        net::socket_t cCustom = wsConnectLive(47904, "/", &msgCustom);
+        if (msgCustom.find("\"type\":\"state\"") == std::string::npos) msgCustom = wsWaitFor(cCustom, "\"type\":\"state\"", 2000);
+        net::closeSocket(cCustom);
+        q = qualityObj(msgCustom);
+        CHECK(q.find("\"tier\":\"custom\"") != std::string::npos,
+              "kézi upsampleTaps=4096 mellett a state.quality fokozata „Egyéni” (%s)", q.c_str());
+
+        // Vissza FFT64 + 4096 tapra, majd set_quality_tier("best") -> upsampleTaps = 0
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            opts.upsampleEngine = 1;
+            opts.upsamplePreset = 3;
+            opts.upsampleTaps = 4096;
+        }
+        wsSendText(s, R"({"type":"set_quality_tier","tier":"best"})");
+        auto rTier = wsWaitForAll(s, { "\"type\":\"audio_opts\"", "\"reason\":\"sync\"" }, 3000);
+        CHECK(rTier[0].find("\"upsampleTaps\":0") != std::string::npos &&
+                  rTier[0].find("\"upsamplePreset\":4") != std::string::npos,
+              "set_quality_tier kézi taps mellett: audio_opts upsampleTaps=0");
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            CHECK(opts.upsampleTaps == 0 && opts.upsampleEngine == 0 && opts.upsamplePreset == 4,
+                  "set_quality_tier után a tárolt upsampleTaps=0 (%d)", opts.upsampleTaps);
+        }
+        q = qualityObj(rTier[1]);
+        CHECK(q.find("\"tier\":\"best\"") != std::string::npos && q.find("\"undo\":true") != std::string::npos,
+              "set_quality_tier után state.quality best + undo (%s)", q.c_str());
+
+        // undo_quality_tier -> a régi upsampleTaps (4096) visszajön
+        wsSendText(s, R"({"type":"undo_quality_tier"})");
+        auto rUndo = wsWaitForAll(s, { "\"type\":\"audio_opts\"", "\"reason\":\"sync\"" }, 3000);
+        CHECK(rUndo[0].find("\"upsampleTaps\":4096") != std::string::npos,
+              "undo_quality_tier: audio_opts visszaadja a régi upsampleTaps=4096 értéket");
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            CHECK(opts.upsampleTaps == 4096 && opts.upsampleEngine == 1 && opts.upsamplePreset == 3,
+                  "undo_quality_tier után a tárolt upsampleTaps=4096, engine=1, preset=3 (%d/%d/%d)",
+                  opts.upsampleTaps, opts.upsampleEngine, opts.upsamplePreset);
+        }
+        q = qualityObj(rUndo[1]);
+        CHECK(q.find("\"tier\":\"custom\"") != std::string::npos && q.find("\"undo\":false") != std::string::npos,
+              "undo_quality_tier után ismét „Egyéni” és undo=false (%s)", q.c_str());
+    }
     net::closeSocket(s);
     bridge.stop();
 

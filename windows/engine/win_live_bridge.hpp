@@ -813,6 +813,7 @@ private:
                std::abs(a.upsamplePassbandEnd - b.upsamplePassbandEnd) < 1e-4 &&
                std::abs(a.upsampleStopbandBegin - b.upsampleStopbandBegin) < 1e-4 &&
                std::abs(a.upsampleHeadroomDb - b.upsampleHeadroomDb) < 1e-3f &&
+               a.upsampleTaps == b.upsampleTaps &&
                a.upsampleThreads == b.upsampleThreads &&
                a.dedicatedCore == b.dedicatedCore &&
                a.asio == b.asio &&

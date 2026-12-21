@@ -2060,7 +2060,7 @@ int main(int argc, char* argv[]) {
         f.outputRate = chainRate;
         // A fokozat ugyanúgy, ahogy a state.quality adja: a mentett mezők ÉS a felmintavételezési szűrő egyezése
         int32_t tier = liveq::matchTierParams(p);
-        if (!liveq::matchesUpsample(o.upsampleEngine, o.upsamplePreset, tier)) tier = liveq::kTierNone;
+        if (!liveq::matchesUpsample(o, tier)) tier = liveq::kTierNone;
         f.tier = static_cast<ov::Tier>(tier);
         f.localFile = filePlayer.audibleIsPlainFile();
         f.engineSetting = o.upsampleEngine;

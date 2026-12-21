@@ -218,6 +218,39 @@ void testTier() {
     check(applyStep(log2, opt(StepId::Tier, true, 3, 2), o2, q) && q.ditherMode == 0, "kikapcsolt dither kikapcsolva marad");
     const AppliedEntry* e2 = findEntry(log2, StepId::Tier);
     check(e2 != nullptr && findChange(*e2, Field::DitherMode) == nullptr, "kikapcsolt dithernél nincs dither-mező a pillanatképben");
+
+    // Kézi szűrőhossz (upsampleTaps): a tier lépés 0-ra állítja, elmenti a pillanatképbe, és visszavonáskor visszaírja.
+    {
+        audioopt::AudioOptions oT = oBefore;
+        oT.upsampleEngine = 1;
+        oT.upsamplePreset = 3;
+        oT.upsampleTaps = 4096;
+        ParamData pT = bestParams();
+        const audioopt::AudioOptions oTBefore = oT;
+        ActionLog logT;
+        check(applyStep(logT, opt(StepId::Tier, true, 3, 2), oT, pT), "tier kézi taps=4096 mellett: alkalmazva");
+        check(oT.upsampleTaps == 0 && liveq::matchesUpsample(oT, liveq::kTierBalanced),
+              "tier alkalmazása után upsampleTaps=0 és a szűrő a fokozaté");
+        const AppliedEntry* eT = findEntry(logT, StepId::Tier);
+        const FieldChange* fcTaps = eT ? findChange(*eT, Field::UpsampleTaps) : nullptr;
+        check(fcTaps != nullptr && fcTaps->before == 4096 && fcTaps->after == 0,
+              "a pillanatkép rögzíti az upsampleTaps változását (4096 -> 0)");
+
+        // Pillanatkép mentés és visszatöltés (fieldName / fieldFromName kerek út)
+        const std::string snapPath = (std::filesystem::temp_directory_path() / "aq_laa_taps_snap.json").string();
+        check(logT.saveToFile(snapPath), "upsampleTaps pillanatkép menthető");
+        ActionLog loaded;
+        check(loaded.loadFromFile(snapPath), "upsampleTaps pillanatkép visszatölthető");
+        std::error_code ec;
+        std::filesystem::remove(snapPath, ec);
+        const ActionLog::Change chT = loaded.undoAll(oT, pT);
+        check(chT.opts && oT.upsampleTaps == 4096 && oT == oTBefore,
+              "visszavonás után a kézi upsampleTaps (4096) és az AudioOptions is visszaáll");
+
+        audioopt::AudioOptions dA = oBefore, dB = oBefore;
+        dB.upsampleTaps = 512;
+        check(loadSettingsDiffer(dA, dB), "loadSettingsDiffer észleli az upsampleTaps változását");
+    }
 }
 
 // 3. Mezőnkénti visszavonás: a kézzel átállított mezőt nem írja felül.

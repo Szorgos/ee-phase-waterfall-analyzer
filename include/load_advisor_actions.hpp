@@ -46,6 +46,7 @@ enum class Field : uint8_t {
     UpsampleThreads,
     UpsampleEngine,
     UpsamplePreset,
+    UpsampleTaps,
     UpsampleMaxRate,
     UpsampleSystemAudio,
     UpsampleRule,
@@ -61,7 +62,7 @@ enum class Field : uint8_t {
     QualityTier,
 };
 
-inline constexpr size_t kFieldCount = 16;
+inline constexpr size_t kFieldCount = 17;
 
 /** A mező neve a pillanatkép-fájlban (a hangopcióknál az audio.json kulcsa). */
 inline constexpr const char* fieldName(Field f) noexcept {
@@ -69,6 +70,7 @@ inline constexpr const char* fieldName(Field f) noexcept {
     case Field::UpsampleThreads: return "upsampleThreads";
     case Field::UpsampleEngine: return "upsampleEngine";
     case Field::UpsamplePreset: return "upsamplePreset";
+    case Field::UpsampleTaps: return "upsampleTaps";
     case Field::UpsampleMaxRate: return "upsampleMaxRate";
     case Field::UpsampleSystemAudio: return "upsampleSystemAudio";
     case Field::UpsampleRule: return "upsampleRule";
@@ -163,7 +165,7 @@ inline bool loadSettingsDiffer(const audioopt::AudioOptions& a, const audioopt::
            a.downsampleEngine != b.downsampleEngine || a.upsampleSystemAudio != b.upsampleSystemAudio ||
            a.upsamplePreset != b.upsamplePreset || a.upsamplePassbandEnd != b.upsamplePassbandEnd ||
            a.upsampleStopbandBegin != b.upsampleStopbandBegin || a.upsamplePrecision != b.upsamplePrecision ||
-           a.upsamplePhase != b.upsamplePhase || a.upsampleThreads != b.upsampleThreads ||
+           a.upsamplePhase != b.upsamplePhase || a.upsampleTaps != b.upsampleTaps || a.upsampleThreads != b.upsampleThreads ||
            a.upsampleMaxRate != b.upsampleMaxRate || a.dedicatedCore != b.dedicatedCore || a.rateMode != b.rateMode ||
            a.fixedRate != b.fixedRate || a.exclusive != b.exclusive;
 }
@@ -181,6 +183,7 @@ inline int64_t readField(Field f, const audioopt::AudioOptions& o, const ParamDa
     case Field::UpsampleThreads: return o.upsampleThreads;
     case Field::UpsampleEngine: return o.upsampleEngine;
     case Field::UpsamplePreset: return o.upsamplePreset;
+    case Field::UpsampleTaps: return o.upsampleTaps;
     case Field::UpsampleMaxRate: return static_cast<int64_t>(o.upsampleMaxRate);
     case Field::UpsampleSystemAudio: return o.upsampleSystemAudio ? 1 : 0;
     case Field::UpsampleRule: return static_cast<int64_t>(o.upsampleRule);
@@ -202,6 +205,7 @@ inline void writeField(Field f, int64_t v, audioopt::AudioOptions& o, ParamData&
     case Field::UpsampleThreads: o.upsampleThreads = static_cast<int>(v); break;
     case Field::UpsampleEngine: o.upsampleEngine = static_cast<int>(v); break;
     case Field::UpsamplePreset: o.upsamplePreset = static_cast<int>(v); break;
+    case Field::UpsampleTaps: o.upsampleTaps = static_cast<int>(v); break;
     case Field::UpsampleMaxRate: o.upsampleMaxRate = static_cast<uint32_t>(v); break;
     case Field::UpsampleSystemAudio: o.upsampleSystemAudio = v != 0; break;
     case Field::UpsampleRule: o.upsampleRule = static_cast<audioopt::UpsampleRule>(static_cast<int>(v)); break;
@@ -264,7 +268,7 @@ inline bool applyStepTo(const Option& opt, audioopt::AudioOptions& o, ParamData&
         return true;
     case StepId::Tier:
         if (opt.to < liveq::kTierLow || opt.to > liveq::kTierBest) return false;
-        liveq::applyTierWithUpsample(p, o.upsampleEngine, o.upsamplePreset, static_cast<int32_t>(opt.to));
+        liveq::applyTierWithUpsample(p, o.upsampleEngine, o.upsamplePreset, o.upsampleTaps, static_cast<int32_t>(opt.to));
         return true;
     case StepId::UpsampleOff:
         o.upsampleRule = audioopt::UpsampleRule::Off;

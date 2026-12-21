@@ -2553,7 +2553,7 @@ private:
         audioopt::AudioOptions opts;
         const bool haveOpts = zone == 0 && qualityAudioOptions(opts);
         int32_t tier = liveq::matchTierParams(saved);
-        if (haveOpts && !liveq::matchesUpsample(opts.upsampleEngine, opts.upsamplePreset, tier)) tier = liveq::kTierNone;
+        if (haveOpts && !liveq::matchesUpsample(opts, tier)) tier = liveq::kTierNone;
         bool undo = false;
         {
             std::lock_guard<std::mutex> lk(qualityMu_);
@@ -2639,7 +2639,7 @@ private:
         const ParamData before = p;
         audioopt::AudioOptions opts;
         const bool haveOpts = zone == 0 && cb_.setAudioOptions && qualityAudioOptions(opts);
-        int engine = opts.upsampleEngine, upPreset = opts.upsamplePreset;
+        int engine = opts.upsampleEngine, upPreset = opts.upsamplePreset, upTaps = opts.upsampleTaps;
         auto& slot = qualityUndo_[static_cast<size_t>(zone)];
         if (type == "set_quality_tier") {
             const json::Value* t = msg.get("tier");
@@ -2657,8 +2657,9 @@ private:
                 slot.hasOpts = haveOpts;
                 slot.upsampleEngine = engine;
                 slot.upsamplePreset = upPreset;
+                slot.upsampleTaps = upTaps;
             }
-            liveq::applyTierWithUpsample(p, engine, upPreset, tier);
+            liveq::applyTierWithUpsample(p, engine, upPreset, upTaps, tier);
         } else {
             QualityUndo u;
             {
@@ -2671,7 +2672,7 @@ private:
                 return;
             }
             copyQualityFields(p, u.fields);
-            if (u.hasOpts) { engine = u.upsampleEngine; upPreset = u.upsamplePreset; }
+            if (u.hasOpts) { engine = u.upsampleEngine; upPreset = u.upsamplePreset; upTaps = u.upsampleTaps; }
         }
         p.set(kFlagInitialized, true);
         sanitizeParams(p);
@@ -2683,10 +2684,10 @@ private:
                 markSync();
             }
         }
-        if (haveOpts && (engine != opts.upsampleEngine || upPreset != opts.upsamplePreset)) {
+        if (haveOpts && (engine != opts.upsampleEngine || upPreset != opts.upsamplePreset || upTaps != opts.upsampleTaps)) {
             json::Value o;
             if (json::parse("{\"upsampleEngine\":" + std::to_string(engine) + ",\"upsamplePreset\":" +
-                                std::to_string(upPreset) + "}", o)) {
+                                std::to_string(upPreset) + ",\"upsampleTaps\":" + std::to_string(upTaps) + "}", o)) {
                 cb_.setAudioOptions(o);
                 const std::string reply = "{\"type\":\"audio_opts\"," + cb_.audioOptionsJson().substr(1);
                 sendText(reply);
@@ -4174,6 +4175,7 @@ private:
         bool hasOpts = false;
         int upsampleEngine = 0;
         int upsamplePreset = 1;
+        int upsampleTaps = 0;
     };
     mutable std::mutex qualityMu_;
     std::array<QualityUndo, multiout::kMaxOutputs> qualityUndo_{};

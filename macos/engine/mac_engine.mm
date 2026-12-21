@@ -738,6 +738,7 @@ struct Engine::Impl {
                std::abs(a.upsamplePassbandEnd - b.upsamplePassbandEnd) < 1e-4 &&
                std::abs(a.upsampleStopbandBegin - b.upsampleStopbandBegin) < 1e-4 &&
                std::abs(a.upsampleHeadroomDb - b.upsampleHeadroomDb) < 1e-3f &&
+               a.upsampleTaps == b.upsampleTaps &&
                a.upsampleCustom == b.upsampleCustom &&
                a.upsampleThreads == b.upsampleThreads &&
                a.upsampleMaxRate == b.upsampleMaxRate;
