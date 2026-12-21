@@ -9,6 +9,7 @@ import { ANALOG_MACHINES, DRAWN_ANALOG_STYLES, DRAWN_VU_STYLES, stylesForMachine
 import { useAppStore } from "@/store/appStore";
 import { grooveRadii, nabFlangePath, pinchCenter, REEL_LAYOUT, TAPE_Y, TT_LAYOUT, vuLayout } from "@/views/sound/analog/geometry";
 import { PHOTO_REEL_PARTS } from "@/views/sound/analog/PhotoReelDrawing";
+import { PHOTO_VU_PARTS } from "@/views/sound/analog/PhotoVuDrawing";
 import { REEL_ROTATING_PARTS } from "@/views/sound/analog/ReelDrawing";
 import { LABEL_ARTIST_MAX, LABEL_TITLE_MAX, TT_ROTATING_PARTS, TT_STATIC_PARTS } from "@/views/sound/analog/TurntableDrawing";
 import { VU_FOOT_H, vuMeterViewBox } from "@/views/sound/analog/VuDrawing";
@@ -133,12 +134,14 @@ describe("Analóg fül (V1c): a három gép rajza három stílusban, hozzáférh
         const drawing = q('[data-testid="analog-drawing"]')!;
         expect(drawing.getAttribute("data-machine")).toBe(m);
         expect(drawing.getAttribute("data-look")).toBe(s);
-        // G3: a VU Fém / Fa / Vonalas mérőpárja két SVG (mérőnként egy), a többi rajz egy
+        // G3: a VU Fém / Fa / Vonalas mérőpárja két SVG (mérőnként egy), a többi rajz egy;
+        // F6: a „Fotó – élő” VU ablakonként egy vetített SVG és egy közös a lámpáknak és a feliratoknak
         const svgs = [...drawing.querySelectorAll("svg")];
-        expect(svgs.length, `${m}/${s}: SVG-k száma`).toBe(m === "vu" && s !== "card" ? 2 : 1);
+        expect(svgs.length, `${m}/${s}: SVG-k száma`).toBe(m === "vu" && s === "photo" ? 3 : m === "vu" && s !== "card" ? 2 : 1);
         for (const svg of svgs) expect(svg.getAttribute("aria-hidden")).toBe("true");
-        // F4: a „Fotó – élő” magnó saját képkocka-részei (3D-síkok, szalag, számláló)
-        const partList: readonly string[] = s === "photo" ? PHOTO_REEL_PARTS : PARTS[m]!;
+        // F4/F6: a „Fotó – élő” rajzok saját képkocka-részei (3D-síkok, szalag, számláló; tűk, lámpák)
+        const partList: readonly string[] =
+          s === "photo" ? (m === "vu" ? PHOTO_VU_PARTS : PHOTO_REEL_PARTS) : PARTS[m]!;
         for (const p of partList) expect(part(p), `${m}/${s}: ${p}`).not.toBeNull();
         // az azonosítók az egész dokumentumban egyediek (a két SVG egy lapon van)
         const ids = [...drawing.querySelectorAll("[id]")].map((e) => e.id);

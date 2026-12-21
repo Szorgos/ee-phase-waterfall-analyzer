@@ -103,7 +103,8 @@
   "btn-analog-style-card": {"fajta":"valaszto","uzenet":null},
   "btn-analog-style-metal": {"fajta":"valaszto","uzenet":null},
   "btn-analog-style-wood": {"fajta":"valaszto","uzenet":null},
-  "btn-analog-style-line": {"fajta":"valaszto","uzenet":null}
+  "btn-analog-style-line": {"fajta":"valaszto","uzenet":null},
+  "btn-analog-style-photo": {"fajta":"valaszto","uzenet":null}
  },
  "Színpad – analóg (LED-sáv)": {
   "btn-analog-led-reset": {"fajta":"gomb","uzenet":null}

@@ -36,7 +36,7 @@ export type PhotoMachine = Exclude<AnalogMachine, "led">;
  * alapstílusra esik vissza (nincs üres keret). A lista lépésenként bővül: F4 orsós magnó (`reel`), F6 VU (`vu`),
  * F5 lemezjátszó (`tt`).
  */
-export const PHOTO_READY_MACHINES: readonly PhotoMachine[] = ["reel"];
+export const PHOTO_READY_MACHINES: readonly PhotoMachine[] = ["reel", "vu"];
 
 export const STORAGE_ANALOG_MACHINE = "aqulify_analog_machine";
 export const STORAGE_ANALOG_STYLES = "aqulify_analog_styles";

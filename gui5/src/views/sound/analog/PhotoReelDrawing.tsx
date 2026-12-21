@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, type RefObject } from "react";
+import { memo, useRef } from "react";
 import { formatClock, reelRadii } from "@/analog/analogMath";
 import type { AnalogMotionState } from "@/analog/analogMotion";
 import {
@@ -14,6 +14,7 @@ import hubRightUrl from "@/assets/plates/reel_hub_right.webp";
 import plateUrl from "@/assets/plates/reel_plate.webp";
 import spriteUrl from "@/assets/plates/reel_sprite.webp";
 import { anFont, paint, v, type DrawingProps, type PartEl, type PartMap } from "./common";
+import { useFitStage } from "./photoStage";
 
 /**
  * „Fotó – élő” orsós magnó (F4). Fotóalaplap, rajta két projektív sík (CSS `matrix3d`, F2 kalibráció):
@@ -69,29 +70,6 @@ export function applyPhotoReelFrame(
   const clock = formatClock(position);
   const counter = parts.counter;
   if (counter && counter.textContent !== clock) counter.textContent = clock;
-}
-
-/** A 1600×900-as színpad beillesztése a rendelkezésre álló helyre (arányosan, középre); csak méretváltáskor fut. */
-function useFitStage(hostRef: RefObject<HTMLDivElement | null>, stageRef: RefObject<HTMLDivElement | null>) {
-  useEffect(() => {
-    const host = hostRef.current;
-    const stage = stageRef.current;
-    if (!host || !stage) return;
-    const fit = () => {
-      const w = host.clientWidth;
-      const h = host.clientHeight;
-      if (!(w > 0 && h > 0)) return;
-      const s = Math.min(w / W, h / H);
-      const tx = (w - W * s) / 2;
-      const ty = (h - H * s) / 2;
-      stage.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${s.toFixed(5)})`;
-    };
-    fit();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(fit);
-    ro.observe(host);
-    return () => ro.disconnect();
-  }, [hostRef, stageRef]);
 }
 
 function Flange({ i, name, reg, initial }: { i: 0 | 1; name: string; reg: DrawingProps["reg"]; initial: string }) {

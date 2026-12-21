@@ -33,6 +33,7 @@ import type { PartEl, PartMap } from "./analog/common";
 import { f1, pinchCenter, REEL_LAYOUT, reelTapePath, vuPivot } from "./analog/geometry";
 import { LedBarDrawing, ledSegX } from "./analog/LedBarDrawing";
 import { applyPhotoReelFrame, PhotoReelDrawing } from "./analog/PhotoReelDrawing";
+import { applyPhotoVuFrame, PhotoVuDrawing } from "./analog/PhotoVuDrawing";
 import { ReelDrawing } from "./analog/ReelDrawing";
 import { TurntableDrawing, type TurntableLabel } from "./analog/TurntableDrawing";
 import { VuDrawing, vuLampColors } from "./analog/VuDrawing";
@@ -202,6 +203,11 @@ function applyFrame(
   ledCache: LedDiffCache,
   clipLabels: { ok: string; on: string }
 ): void {
+  if (machine === "vu" && look === "photo") {
+    // F6: „Fotó – élő” VU: ugyanaz a tűballisztika és csúcsjel, a fotó ablakaira vetített saját elemein
+    applyPhotoVuFrame(parts, [m.needleL.x, m.needleR.x], [s.levels.peakLampL, s.levels.peakLampR]);
+    return;
+  }
   if (machine === "vu") {
     [m.needleL, m.needleR].forEach((n, i) => {
       const [px, py] = vuPivot(i as 0 | 1, look);
@@ -596,7 +602,9 @@ export function AnalogStage() {
           data-look={look}
           data-state={ui.state}
         >
-          {machine === "vu" ? (
+          {machine === "vu" && look === "photo" ? (
+            <PhotoVuDrawing key="vu-photo" {...drawingProps} vuRef={vuRef} />
+          ) : machine === "vu" ? (
             <VuDrawing key={`vu-${look}`} {...drawingProps} vuRef={vuRef} />
           ) : machine === "led" ? (
             <LedBarDrawing key="led-card" {...drawingProps} />
