@@ -1238,6 +1238,73 @@ export type AnalysisResultMessage =
   | AnalysisMinExcessResult
   | AnalysisFdwResult;
 
+/** Basszus-összhang (L2, `state.caps` „bass_joint”): a lejátszási mód a kérésben és a válaszban. */
+export type BassJointMode = "auto" | "min_phase" | "linear_phase";
+
+/** Basszus-összhang: egy csatorna javaslata. A sávok a meglévő EQ-sáv alakjában (width nélkül). */
+export interface BassJointChannel {
+  level_db: number;
+  max_boost_db: number;
+  above_band_max_db: number;
+  bands: Array<{ type: number; mode: number; slope: number; freq: number; gain: number; q: number }>;
+}
+
+/** Basszus-összhang: egy modell (minimálfázisú vagy lineáris fázisú) eredménye. */
+export interface BassJointModel {
+  rms_before_db: number;
+  rms_after_db: number;
+  rms_together_before_db: number;
+  rms_together_after_db: number;
+  preamp_db: number;
+  q_max_used: number;
+  left: BassJointChannel;
+  right: BassJointChannel;
+  /** Pontonként az „együtt” szól görbe szűrő nélkül és szűrővel (a `freq` rácson, simítva, dB) */
+  points: Array<{ point_id: number; before_db: number[]; after_db: number[] }>;
+  /** Kihagyásos ellenőrzés: a kihagyott pont RMS-e szűrő nélkül és a többin tanított szűrővel */
+  loo: {
+    before_db: number[];
+    after_db: number[];
+    mean_change_db: number;
+    worst_change_db: number;
+    passed: boolean;
+    restarts: number;
+  };
+}
+
+/** Basszus-összhang: `analysis_result` `kind: "bass_joint"` (ws_bridge.hpp, room/bass_joint_json.hpp). */
+export interface AnalysisBassJointResult {
+  type: "analysis_result";
+  kind: "bass_joint";
+  point_id: number;
+  channel: string;
+  req?: string;
+  mode: BassJointMode;
+  chosen: "min_phase" | "linear_phase";
+  sr: number;
+  f_lo: number;
+  f_hi: number;
+  max_bands: number;
+  max_boost_db: number;
+  subsonic_hz: number;
+  mono_amount: number;
+  mono_freq_hz: number;
+  decramp: number;
+  current_eq_mode: number;
+  /** A lineáris fázis az FFT EQ-módot jelenti (2); a FIR / SPM mód saját modellje nincs (`fir_spm_modelled: false`) */
+  linear_eq_mode: number;
+  fir_spm_modelled: boolean;
+  linear_kernel_rank: number;
+  linear_latency_samples: number;
+  linear_latency_ms: number;
+  point_ids: number[];
+  freq: number[];
+  target_db: number[];
+  min_phase: BassJointModel | null;
+  linear_phase: BassJointModel | null;
+  preamp_db: number;
+}
+
 export interface PlayerStatusMessage {
   type: "player" | "player_status" | "now_playing";
   playing?: boolean;
@@ -1348,6 +1415,7 @@ export type ServerMessage =
   | MeasurementIrSavedMessage
   | MeasurementResponseMessage
   | AnalysisResultMessage
+  | AnalysisBassJointResult
   | PlayerStatusMessage
   | StreamersMessage
   | StreamerTargetMessage
@@ -1607,6 +1675,21 @@ export type ClientMessage =
       window_ms?: number;
       /** R3a fdw: az ablak hossza ciklusban (1..200, alap 15) */
       cycles?: number;
+    }
+  | {
+      /**
+       * Basszus-összhang (`state.caps` „bass_joint”): a két hangfal basszusszűrőinek együttes számítása a „both”
+       * pontokból. A mono-keverést, a mélyvágást és a mintavételt a motor a saját állapotából veszi.
+       */
+      type: "analysis_request";
+      kind: "bass_joint";
+      req: string;
+      point_ids?: number[];
+      f_lo?: number;
+      f_hi?: number;
+      max_bands?: number;
+      max_boost_db?: number;
+      mode?: BassJointMode;
     }
   | {
       /**

@@ -1,5 +1,6 @@
 import type { LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+import { useBassJointStore } from "@/store/bassJointStore";
 import { useDspStore } from "@/store/dspStore";
 import { useMicStore } from "@/store/micStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -96,6 +97,7 @@ export function startEngineSession(): () => void {
       useSystemStore.getState().ingestServerMessage(msg);
       usePlayerStore.getState().ingestServerMessage(msg);
       useToolsStore.getState().ingestServerMessage(msg);
+      useBassJointStore.getState().ingestServerMessage(msg);
       useMicStore.getState().ingestServerMessage(msg);
       useStreamerStore.getState().ingestServerMessage(msg);
       // Utómérés, újratöltés: a fő zóna első állapota után (a dspStore már a motor láncát tartja) a tárolt

@@ -39,6 +39,8 @@ export interface MeasureState extends MeasurePrefs {
   settingsOpen: boolean;
   eqOpen: boolean | null;
   helpOpen: boolean;
+  /** L3: a Basszus-összhang rész nyitva (a munkamenetben; alapból összecsukva) */
+  bassJointOpen: boolean;
 
   setView: (view: MeasureViewId) => void;
   setPref: <K extends keyof MeasurePrefs>(key: K, value: MeasurePrefs[K]) => void;
@@ -49,6 +51,7 @@ export interface MeasureState extends MeasurePrefs {
   setSettingsOpen: (open: boolean) => void;
   setEqOpen: (open: boolean) => void;
   setHelpOpen: (open: boolean) => void;
+  setBassJointOpen: (open: boolean) => void;
 }
 
 const DEFAULT_PREFS: MeasurePrefs = {
@@ -122,6 +125,7 @@ export const useMeasureStore = create<MeasureState>((set, get) => ({
   settingsOpen: false,
   eqOpen: null,
   helpOpen: false,
+  bassJointOpen: false,
 
   setView: (view) => {
     set({ view });
@@ -151,4 +155,5 @@ export const useMeasureStore = create<MeasureState>((set, get) => ({
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setEqOpen: (eqOpen) => set({ eqOpen }),
   setHelpOpen: (helpOpen) => set({ helpOpen }),
+  setBassJointOpen: (bassJointOpen) => set({ bassJointOpen }),
 }));

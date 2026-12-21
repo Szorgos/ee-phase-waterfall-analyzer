@@ -5,6 +5,7 @@ import { FDW_CYCLES, PHASE_WINDOWS_MS, ROOM_PHASE_CAP } from "@/dsp/roomAnalysis
 import { useDspStore } from "@/store/dspStore";
 import { engineEqActive } from "@/store/roomAppliedPersist";
 import { useToolsStore } from "@/store/toolsStore";
+import { BassJointPanel, useBassJointAvailable } from "@/views/measure/BassJointPanel";
 import { CorrectionPanel } from "@/views/measure/CorrectionPanel";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { PointList } from "@/views/measure/PointList";
@@ -194,6 +195,7 @@ export function MeasureInspector() {
   const verifyRound = useToolsStore((s) => s.room.result?.verify_round);
   // Alapból nyitva (az ellenőrzés eredménye miatt nyitják meg az inspektort); a munkamenetben összecsukható
   const [verifyOpen, setVerifyOpen] = useState(true);
+  const bassJoint = useBassJointAvailable();
   const settings = viewSettings(model, t);
   const eqOpen = m.eqOpen ?? model.view === "response";
   // Az elemezhető pontok száma: a motor pontlistájának `has_ir` jelzése (pontos adat, nem becslés). A csatornánkénti
@@ -238,6 +240,18 @@ export function MeasureInspector() {
       >
         <CorrectionPanel t={t} />
       </Section>
+
+      {/* L3: „Basszus-összhang” (csak `state.caps` „bass_joint” mellett; a feltételeket a panel írja ki) */}
+      {bassJoint && (
+        <Section
+          id="bassjoint"
+          title={t("bj.title")}
+          open={m.bassJointOpen}
+          onToggle={() => m.setBassJointOpen(!m.bassJointOpen)}
+        >
+          <BassJointPanel t={t} />
+        </Section>
+      )}
 
       {/* U3d: „Ellenőrzés” (a Szobakorrekció alatt; ellenőrző pont nélkül rejtve) */}
       {hasVerify && (
