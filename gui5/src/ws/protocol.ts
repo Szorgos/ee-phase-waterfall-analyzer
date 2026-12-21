@@ -874,7 +874,15 @@ export interface MicLevelMessage {
   agc_drop_db?: number;
   /** K2: a szint a telefon `remote_mic_level` üzeneteiből jön */
   remote_mic?: boolean;
+  /** S3: a helyi mikrofon nyers (RAW) felvételi módja; csak Windowson, helyi mikrofonnál */
+  mic_raw?: MicRawState;
+  /** S3: a mikrofon hangjavításai; csak ha `mic_raw` nem „active” */
+  mic_fx?: MicFxState;
 }
+
+/** S3: a nyers felvételi mód állapota (`mic_raw`) és a hangjavítások állapota (`mic_fx`) */
+export type MicRawState = "active" | "unsupported" | "failed";
+export type MicFxState = "on" | "off" | "unknown";
 
 /** K2: egy útvonal-ellenőrzés eredménye (J1–J8, JG); `ok: null` = nem értékelhető */
 export interface MicPathCheck {
@@ -1065,6 +1073,17 @@ export interface MeasurementResultMessage {
   remote_mic?: boolean;
   remote_mic_drift_ppm?: number;
   remote_mic_path?: string;
+  /** S3: a legutóbbi mérés mikrofonjának nyers módja és hangjavításai (mint a `mic_level`-ben) */
+  mic_raw?: MicRawState;
+  mic_fx?: MicFxState;
+  /** S3: hálózati brumm a legutóbbi mérésben; csak ha volt (50 vagy 60), különben a `hum_*` mezők hiányoznak */
+  hum_hz?: number;
+  /** S3: a brumm legnagyobb hatása a mért görbén (dB), a mérés útján becsülve */
+  hum_effect_db?: number;
+  /** S3: a brummot a motor kivonta (`remove_hum` és átment a kapun) */
+  hum_removed?: boolean;
+  /** S3: a brumm nem állandó (a szintje vagy a fázisa változott): nem vonható ki */
+  hum_rejected?: boolean;
   /** R0: ennél a mérésnél ennek a pontnak az IR-je törlődött (legfeljebb 10 pont IR-je marad) */
   ir_dropped_point_id?: number;
 
@@ -1746,6 +1765,8 @@ export type ClientMessage =
       tail_sec?: number;
       /** R0: a hosszú IR megtartása pontonként */
       keep_ir?: boolean;
+      /** S3: a hálózati brumm kivonása (csak ha a kapu átengedi); a régi motor figyelmen kívül hagyja */
+      remove_hum?: boolean;
     }
   | { type: "stop_measurement" }
   | {

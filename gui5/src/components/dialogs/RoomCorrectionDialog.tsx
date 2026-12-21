@@ -33,6 +33,7 @@ import {
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MicCalPanel } from "@/components/dialogs/MicCalPanel";
 import { RemoteMicList, micDisplayName, remoteMicResultText } from "@/components/dialogs/RemoteMicList";
+import { HumResultInfo, micRawText } from "@/components/dialogs/MicHumInfo";
 import { isRemoteInput, isVerifiedPath, localInputs, micKeyForInput, pathOf } from "@/utils/remoteMic";
 import { ensureImportParserLoaded } from "@/utils/sharedScripts";
 import { openMeasureView } from "@/views/measure/navigation";
@@ -152,6 +153,7 @@ export function RoomCorrectionDialog() {
   const setRoomLevelDb = useToolsStore((s) => s.setRoomLevelDb);
   const startLevelCheck = useToolsStore((s) => s.startLevelCheck);
   const stopLevelCheck = useToolsStore((s) => s.stopLevelCheck);
+  const setRemoveHum = useToolsStore((s) => s.setRemoveHum);
   const startMeasurement = useToolsStore((s) => s.startMeasurement);
   const stopMeasurement = useToolsStore((s) => s.stopMeasurement);
   const prepareNextPoint = useToolsStore((s) => s.prepareNextPoint);
@@ -233,6 +235,7 @@ export function RoomCorrectionDialog() {
   const closeNow = () => {
     if (room.levelCheckRunning) stopLevelCheck();
     if (room.sweepRunning) stopMeasurement();
+    setRemoveHum(false);   // S3 (D6 = A): a brummkivonás kapcsolója csak a mérési ablak bezárásáig él
     setConfirmClose(false);
     closeModal();
   };
@@ -443,6 +446,19 @@ export function RoomCorrectionDialog() {
 
   const done = !verifyMode && room.measureDone && !room.sweepRunning ? room.measureDone : null;
   const remoteInfo = (done || vdone) && room.result ? remoteMicResultText(t, room.result) : null;
+  // S3: a szintpróba mikrofonjának nyers módja; az eredménynél a legutóbbi mérésé (ha a motor küldte)
+  const micRawLine = micRawText(t, room.micRaw, room.micFx);
+  const resultRawLine = (done || vdone) && room.result ? micRawText(t, room.result.mic_raw, room.result.mic_fx) : null;
+  const humInfo =
+    (done || vdone) && room.result ? (
+      <HumResultInfo
+        t={t}
+        result={room.result}
+        removeHum={room.removeHum}
+        disabled={room.sweepRunning}
+        onToggle={setRemoveHum}
+      />
+    ) : null;
   const hasPoints = room.points.length > 0;
 
   return (
@@ -766,6 +782,15 @@ export function RoomCorrectionDialog() {
                     </div>
                   )}
 
+                  {micRawLine && (
+                    <div
+                      className={`text-[11px] ${room.micFx === "on" ? "text-ink" : "text-ink-muted"}`}
+                      data-testid="room-level-mic-raw"
+                    >
+                      {micRawLine}
+                    </div>
+                  )}
+
                   {room.micAgcWarning && (
                     <div className="flex items-center gap-2 p-2.5 rounded-sm border border-warn/60 bg-warn/15 text-ink" role="alert">
                       <AlertTriangle size={14} className="text-warn shrink-0" aria-hidden="true" />
@@ -829,6 +854,12 @@ export function RoomCorrectionDialog() {
                         {remoteInfo}
                       </span>
                     )}
+                    {resultRawLine && (
+                      <span className="text-[11px] text-ink-muted" data-testid="room-done-mic-raw">
+                        {resultRawLine}
+                      </span>
+                    )}
+                    {humInfo}
                     {lowSnr && (
                       <div
                         className="flex flex-col gap-2 p-2.5 rounded-sm border border-warn/60 bg-warn/15 text-ink text-[11px]"
@@ -892,6 +923,12 @@ export function RoomCorrectionDialog() {
                         {remoteInfo}
                       </span>
                     )}
+                    {resultRawLine && (
+                      <span className="text-[11px] text-ink-muted" data-testid="room-done-mic-raw">
+                        {resultRawLine}
+                      </span>
+                    )}
+                    {humInfo}
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"

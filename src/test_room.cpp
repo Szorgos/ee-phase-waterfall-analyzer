@@ -11,6 +11,8 @@
 #include "room/mic_cal_parse.hpp"
 #include "room/mic_cal_store.hpp"
 #include "room/wasapi_errors.hpp"
+#include "room/mic_raw_state.hpp"
+#include "room/hum_remove.hpp"
 #include "ir_data.hpp"
 #include "room/bass_joint.hpp"
 #include "ee_dsp.hpp"
@@ -880,6 +882,9 @@ struct FakeWorld {
     float playPop = 0.0f;                        // "pattanás": ekkora csúcsú, 2 ms időállandóval lecsengő lökés
     float outputHiss = 0.0f;                     // a működő kimenet / erősítő zaja (egyenletes, ± ennyi)
     float stationaryNoise = 0.0f;                // a szoba állandó zaja a felvétel elejétől (egyenletes, ± ennyi)
+    // S3 L3: hálózati brumm a felvétel elejétől (alap + 2. harmonikus fele akkora), és a felvevő RAW-állapota
+    double humAmp = 0.0, humHz = 50.0;
+    MicRawInfo raw;
 };
 
 static bool readStereoFloatWav(const std::string& path, std::vector<float>& L, std::vector<float>& R) {
@@ -933,6 +938,10 @@ public:
                 ss = ss * 1664525u + 1013904223u;
                 v += (static_cast<float>(ss >> 8) / 8388608.0f - 1.0f) * w_.stationaryNoise;
             }
+        }
+        for (size_t i = 0; w_.humAmp != 0.0 && i < out.size(); ++i) {
+            const double ph = 2.0 * M_PI * w_.humHz * static_cast<double>(i) / 48000.0 + 0.4;
+            out[i] += static_cast<float>(w_.humAmp * (std::cos(ph) + 0.5 * std::cos(2.0 * ph + 1.1)));
         }
         // Ismert mikrofon-frekvenciamenet (ha meg van adva)
         if (!w_.micResponse.empty()) {
@@ -990,6 +999,7 @@ public:
         return out;
     }
     bool running() const override { return w_.recording; }
+    MicRawInfo rawInfo() const override { return w_.raw; }
     float takePeak() override {
         std::lock_guard<std::mutex> lk(w_.mu);
         if (w_.playAtFrames < 0.0 || w_.playedL.empty()) return 0.001f;
@@ -3604,6 +3614,485 @@ static double k1IrDiffDb(const MeasurementSession::StoredIr& a, const Measuremen
     double ss = 0.0;
     for (size_t i = 0; i < len; ++i) ss += (static_cast<double>(a.ir[i]) - b.ir[i]) * (static_cast<double>(a.ir[i]) - b.ir[i]);
     return 20.0 * std::log10(std::max(1e-12, std::sqrt(ss / static_cast<double>(len)) / std::fabs(a.ir[pa])));
+}
+
+// S3 / L1: a Windows-mikrofon nyers (RAW) módjának döntései – platformfüggetlen rész (mic_raw_state.hpp, apo_names.hpp)
+static void testS3MicRawState() {
+    std::printf("[S3] Nyers mikrofonmód: hangjavítás-besorolás, RAW-visszalépés, naplósor\n");
+
+    // S3.1 Hangjavítások a Registry szerint. Az első eset a tulajdonos gépén mért valódi lánc (L0, 2026-12-21).
+    {
+        CaptureFxRegistry r;
+        r.keyReadable = true;   // Disable_SysFx nincs: a Windows alapja, bekapcsolva
+        r.apoClasses = {"EqualizerAPO Pre-Mix Class", "RtkRecSFX2 Class", "RtkRecVolMFX2 Class", "RtkRecMFX2 Class",
+                        "RtkRecInvVolMFX2 Class", "RtkRecEFX2 Class"};
+        const MicFxResult f = classifyCaptureFx(r);
+        CHECK(f.fx == MicFx::On && f.eqApo && f.vendorApos == 5, "S3.1 valódi lánc: fx=%s eqapo=%d gyártói=%d\n",
+              micFxName(f.fx), f.eqApo, f.vendorApos);
+        r.disableSysFx = 1;
+        const MicFxResult off = classifyCaptureFx(r);
+        CHECK(off.fx == MicFx::Off && !off.eqApo && off.vendorApos == 0, "S3.1 kikapcsolt hangjavítás: fx=%s eqapo=%d\n",
+              micFxName(off.fx), off.eqApo);
+        r.disableSysFx = 0;
+        CHECK(classifyCaptureFx(r).fx == MicFx::On, "S3.1 Disable_SysFx = 0: bekapcsolva\n");
+    }
+    {
+        CaptureFxRegistry r;
+        r.keyMissing = true;
+        CHECK(classifyCaptureFx(r).fx == MicFx::Off, "S3.1 nincs FxProperties kulcs: off\n");
+        CaptureFxRegistry u;   // a kulcs nem olvasható
+        CHECK(classifyCaptureFx(u).fx == MicFx::Unknown, "S3.1 olvashatatlan kulcs: unknown\n");
+        CaptureFxRegistry e;
+        e.keyReadable = true;
+        CHECK(classifyCaptureFx(e).fx == MicFx::Off, "S3.1 üres lánc: off\n");
+        e.apoClasses = {"WM LFX APO", "Microsoft Audio Engine"};
+        CHECK(classifyCaptureFx(e).fx == MicFx::Unknown, "S3.1 csak rendszerszintű APO: unknown\n");
+        e.apoClasses = {"EqualizerAPO Post-Mix Class"};
+        const MicFxResult q = classifyCaptureFx(e);
+        CHECK(q.fx == MicFx::On && q.eqApo && q.vendorApos == 0, "S3.1 csak Equalizer APO: on, eqapo\n");
+    }
+    // A közös osztálynév-szűrő keskeny és széles szövegre egyformán dönt (a lejátszóoldal a szélest használja)
+    CHECK(aqulify::apo::isVendorApoClassName(std::string("RtkRecSFX2 Class")) && aqulify::apo::isVendorApoClassName(std::wstring(L"RtkRecSFX2 Class")) &&
+              !aqulify::apo::isVendorApoClassName(std::string("EqualizerAPO Pre-Mix Class")) &&
+              !aqulify::apo::isVendorApoClassName(std::wstring(L"WM GFX APO")) && !aqulify::apo::isVendorApoClassName(std::string()) &&
+              aqulify::apo::isEqApoClassName(std::wstring(L"EqualizerAPO Pre-Mix Class")) && !aqulify::apo::isEqApoClassName(std::string("Equalizer")),
+          "S3.1 osztálynév-szűrő\n");
+
+    // S3.2 Visszalépés RAW nélkül: csak formátum- vagy illesztőhibánál
+    struct Fb { uint32_t hr; bool retry; };
+    const Fb fbs[] = {
+        {0x88890027u, true},    // AUDCLNT_E_RAW_MODE_UNSUPPORTED
+        {0x80070057u, true},    // E_INVALIDARG
+        {0x88890008u, true},    // AUDCLNT_E_UNSUPPORTED_FORMAT
+        {0x80004005u, true},    // E_FAIL
+        {0x80070005u, false},   // E_ACCESSDENIED: RAW nélkül is tiltott
+        {0x88890004u, false},   // AUDCLNT_E_DEVICE_INVALIDATED
+        {0x8889000Au, false},   // AUDCLNT_E_DEVICE_IN_USE
+        {0x80070490u, false},   // E_NOTFOUND
+        {0x00000000u, false},   // S_OK
+    };
+    for (const auto& c : fbs)
+        CHECK(rawFallbackNeeded(static_cast<int32_t>(c.hr)) == c.retry, "S3.2 0x%08X -> újrapróba %d (várt %d)\n", c.hr,
+              rawFallbackNeeded(static_cast<int32_t>(c.hr)), c.retry);
+    CHECK(wasapi_hr::kRawModeUnsupported == static_cast<int32_t>(0x88890027u), "S3.2 RAW-hibakód állandója\n");
+
+    // S3.3 Naplósor: RAW-rész a lépések után, az idő előtt; NotApplicable-nél a sor bitre a régi
+    {
+        WasapiStartTrace t;
+        t.deviceId = "{0.0.1.00000000}.{abc}";
+        t.deviceName = "Mikrofon tömb";
+        for (int i = 0; i < kWasapiStepCount; ++i) t.set(static_cast<WasapiStep>(i), 0);
+        CHECK(formatWasapiStartLog(t, "ok", 41, false) == formatWasapiStartLog(t, "ok", 41, false, formatMicRawLog(MicRawInfo{})),
+              "S3.3 NotApplicable: a naplósor változatlan\n");
+        MicRawInfo a;
+        a.state = MicRawState::Active;
+        a.reported = RawReported::Yes;
+        a.fx.fx = MicFx::On;
+        a.fx.eqApo = true;
+        a.fx.vendorApos = 5;
+        const std::string la = formatWasapiStartLog(t, "ok", 41, false, formatMicRawLog(a));
+        std::printf("   -> S3.3 %s\n", la.c_str());
+        CHECK(la.find("Start=0x00000000 | raw=active bejelentve=igen fx=on eqapo=igen gyartoi_apo=5 | 41 ms | ok") !=
+                  std::string::npos, "S3.3 aktív RAW: %s\n", la.c_str());
+        MicRawInfo u;
+        u.state = MicRawState::Unsupported;
+        u.hrRequest = static_cast<int32_t>(0x88890027u);
+        u.fx.fx = MicFx::Unknown;
+        CHECK(formatMicRawLog(u) == "raw=unsupported(0x88890027) bejelentve=? fx=unknown", "S3.3 elutasítva: %s\n",
+              formatMicRawLog(u).c_str());
+        MicRawInfo f;
+        f.state = MicRawState::Failed;
+        f.hrRawInit = static_cast<int32_t>(0x80070057u);
+        f.reported = RawReported::No;
+        f.fx.fx = MicFx::Off;
+        CHECK(formatMicRawLog(f) == "raw=failed(0x80070057) bejelentve=nem fx=off", "S3.3 RAW-val bukott: %s\n",
+              formatMicRawLog(f).c_str());
+    }
+
+    // S3.4 A felvevő alapértéke: nem Windows-felvevő (és telefonos mikrofon) NotApplicable
+    {
+        struct Dummy final : MicCapture {
+            std::vector<InputDevice> listInputs(bool) override { return {}; }
+            bool start(const std::string&, uint32_t, double, std::string&) override { return false; }
+            std::vector<float> stop() override { return {}; }
+            bool running() const override { return false; }
+            float takePeak() override { return 0.0f; }
+            size_t recordedFrames() const override { return 0; }
+        } d;
+        CHECK(d.rawInfo().state == MicRawState::NotApplicable, "S3.4 alapérték: NotApplicable\n");
+    }
+    std::printf("   -> S3 rendben\n");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// S3 L2: brummbecslés és -kivonás (room/hum_remove.hpp). Szintetikus felvétel a mérés fájlelrendezésével: 1,5 s
+// csend, 3 s-os 10 Hz – 20 kHz sweep −20 dBFS-en (both: 1 s szünet és a második sweep), 1,5 s farok; 100 ms
+// rendszerkésés; +8 dB-es, 50 Hz-es szobamódus (Q = 4); fehér zaj −60 dBFS (RMS). A brumm külön harmonikusonként
+// készül, így a kivonás utáni maradék harmonikusonként mérhető.
+namespace s3hum {
+
+constexpr uint32_t kSr = 48000;
+
+struct HumSpec {
+    double f0 = 50.0;                         // Hz a felvétel elején
+    double driftHzPerSec = 0.0;               // lineáris vándorlás
+    double ampDbfs[3] = {-35.0, -35.0, -35.0};// csúcsamplitúdó harmonikusonként (≤ −200: nincs)
+    double phase[3] = {0.0, 0.0, 0.0};
+    double amDepth = 0.0, amHz = 0.2;         // szinuszos amplitúdó-ingadozás
+    double stepAtSec = -1.0;                  // ugrás (a kapu próbája): ettől kezdve
+    double stepGain = 1.0, stepPhaseRad = 0.0;
+};
+
+struct Rec {
+    std::vector<float> clean;                 // sweep a szobán át + zaj (brumm nélkül)
+    std::vector<float> total;                 // clean + brumm
+    std::vector<double> hk[3];                // a brumm harmonikusonként
+    aqulify::room::hum::Window E, K, F;
+};
+
+inline Rec build(bool both, const HumSpec* hum, uint32_t seed) {
+    namespace hr = aqulify::room::hum;
+    const auto sweep = generateLogSweep(10.0f, 20000.0f, 3.0f, kSr, 0.1f);
+    const size_t lead = static_cast<size_t>(1.5 * kSr), gap = static_cast<size_t>(1.0 * kSr);
+    const size_t tail = static_cast<size_t>(1.5 * kSr), lat = static_cast<size_t>(0.1 * kSr);
+    const size_t total = lead + sweep.size() + (both ? gap + sweep.size() : 0) + tail;
+    std::vector<double> file(total, 0.0);
+    for (size_t i = 0; i < sweep.size(); ++i) {
+        file[lead + i] += sweep[i];
+        if (both) file[lead + sweep.size() + gap + i] += sweep[i];
+    }
+    // Szobamódus: RBJ csúcsszűrő, a késleltetett jelen
+    const double A = std::pow(10.0, 8.0 / 40.0), w0 = 2.0 * M_PI * 50.0 / kSr, al = std::sin(w0) / (2.0 * 4.0);
+    const double a0 = 1.0 + al / A;
+    const double b0 = (1.0 + al * A) / a0, b1 = -2.0 * std::cos(w0) / a0, b2 = (1.0 - al * A) / a0;
+    const double a1 = -2.0 * std::cos(w0) / a0, a2 = (1.0 - al / A) / a0;
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    Rec r;
+    r.clean.resize(total);
+    uint64_t st = 0x9E3779B97F4A7C15ull ^ seed;
+    auto uni = [&]() {
+        st ^= st << 13; st ^= st >> 7; st ^= st << 17;
+        return (static_cast<double>(st >> 11) + 0.5) / 9007199254740992.0;
+    };
+    for (size_t i = 0; i < total; ++i) {
+        const double x = i >= lat ? file[i - lat] : 0.0;
+        const double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = x; y2 = y1; y1 = y;
+        const double g = std::sqrt(-2.0 * std::log(uni())) * std::cos(2.0 * M_PI * uni());
+        r.clean[i] = static_cast<float>(y + 0.001 * g);
+    }
+    r.total = r.clean;
+    for (int k = 0; k < 3; ++k) r.hk[k].assign(total, 0.0);
+    if (hum) {
+        for (size_t i = 0; i < total; ++i) {
+            const double t = static_cast<double>(i) / kSr;
+            const bool after = hum->stepAtSec >= 0.0 && t >= hum->stepAtSec;
+            const double ph = 2.0 * M_PI * (hum->f0 * t + 0.5 * hum->driftHzPerSec * t * t) +
+                              (after ? hum->stepPhaseRad : 0.0);
+            const double g = (1.0 + hum->amDepth * std::sin(2.0 * M_PI * hum->amHz * t)) * (after ? hum->stepGain : 1.0);
+            double s = 0.0;
+            for (int k = 0; k < 3; ++k) {
+                if (hum->ampDbfs[k] <= -200.0) continue;
+                r.hk[k][i] = g * std::pow(10.0, hum->ampDbfs[k] / 20.0) * std::cos((k + 1) * ph + hum->phase[k]);
+                s += r.hk[k][i];
+            }
+            r.total[i] = static_cast<float>(static_cast<double>(r.clean[i]) + s);
+        }
+    }
+    const size_t w08 = static_cast<size_t>(0.8 * kSr);
+    r.E = hr::Window{static_cast<size_t>(0.4 * kSr), w08};
+    r.F = hr::Window{total - w08, w08};
+    // K: a két sweep közti szünet (a késéssel): a bal sweep érkezésének vége után 0,4 s-tól a jobb sweep érkezése
+    // előtt 0,1 s-ig (0,5 s)
+    r.K = both ? hr::Window{lead + sweep.size() + lat + static_cast<size_t>(0.4 * kSr), gap - static_cast<size_t>(0.5 * kSr)}
+               : hr::Window{};
+    return r;
+}
+
+/** Csillapítás (dB) a k. harmonikuson a [from, to) tartományban: a valódi brumm és a modell különbségéből. */
+inline double attenuationDb(const Rec& r, const aqulify::room::hum::Fit& f, int k, size_t from, size_t to) {
+    const auto m = aqulify::room::hum::render(f, from, to - from, k + 1);
+    double e = 0.0, d = 0.0;
+    for (size_t i = from; i < to; ++i) {
+        e += r.hk[k][i] * r.hk[k][i];
+        const double q = r.hk[k][i] - m[i - from];
+        d += q * q;
+    }
+    return 10.0 * std::log10(e / std::max(1e-300, d));
+}
+
+/** A mérés dekonvolúciós útja (analyzeRecording: DC-eltávolítás, inverz szűrő, csúcs előtti rész, 300 ms). */
+inline FarinaResult deconv(const std::vector<float>& x) {
+    std::vector<float> y(x.size());
+    double mean = 0.0;
+    for (float v : x) mean += v;
+    mean /= static_cast<double>(x.size());
+    for (size_t i = 0; i < x.size(); ++i) y[i] = static_cast<float>(x[i] - mean);
+    const auto inv = generateInverseFilter(10.0f, 20000.0f, 3.0f, kSr, 0.1f);
+    return farinaDeconvolve(y, inv, kSr, deconvPreMs(3.0, 10.0, 20000.0, 5.0), 300.0);
+}
+
+inline std::complex<double> responseAt(const FarinaResult& r, double f) {
+    std::complex<double> acc(0.0, 0.0);
+    for (size_t k = 0; k < r.ir.size(); ++k) acc += static_cast<double>(r.ir[k]) * std::polar(1.0, -2.0 * M_PI * f * k / kSr);
+    return acc;
+}
+
+/** A két felvétel simított görbéjének legnagyobb eltérése (dB) a kiértékelt sávban (20 Hz – 20 kHz). */
+inline double curveDiffDb(const std::vector<float>& a, const std::vector<float>& b) {
+    const auto ra = deconv(a), rb = deconv(b);
+    const auto sa = smoothSpectrum(calculateFrequencyResponse(ra.ir, kSr, 240), 6);
+    const auto sb = smoothSpectrum(calculateFrequencyResponse(rb.ir, kSr, 240), 6);
+    double m = 0.0;
+    for (size_t i = 0; i < sa.size() && i < sb.size(); ++i)
+        if (sa[i].freq >= 20.0f && sa[i].freq <= 20000.0f) m = std::max(m, std::abs(static_cast<double>(sa[i].magDb) - sb[i].magDb));
+    return m;
+}
+
+}  // namespace s3hum
+
+static void testS3HumRemove() {
+    namespace hr = aqulify::room::hum;
+    using namespace s3hum;
+    std::printf("[S3 L2] Brumm: észlelés, illesztés, kapu, hatásbecslés, kivonás\n");
+
+    // H1: 50 Hz + 100 + 150 Hz, állandó, három különböző fázissorral; a +8 dB-es 50 Hz-es szobamódus nem sérülhet
+    const double phases[3][3] = {{0.0, 0.0, 0.0}, {1.3, -2.1, 0.7}, {2.9, 0.4, -1.6}};
+    for (int pi = 0; pi < 3; ++pi) {
+        HumSpec h;
+        h.f0 = 50.03;
+        for (int k = 0; k < 3; ++k) h.phase[k] = phases[pi][k];
+        const Rec r = build(false, &h, 11u + static_cast<uint32_t>(pi));
+        const auto det = hr::detect(r.total, r.E, kSr);
+        CHECK(det.mainsHz == 50, "H1 észlelés: %d Hz (%.1f dB)\n", det.mainsHz, det.lineDb);
+        CHECK(std::abs(det.coarseHz - 50.03) < 0.1, "H1 durva frekvencia: %.4f\n", det.coarseHz);
+        const auto f = hr::fit(r.total, kSr, {r.E, r.F}, det);
+        CHECK(f.ok && !f.rejected, "H1 illesztés: ok=%d elvetve=%d (fázis %.3f, ampl. %.3f)\n", f.ok, f.rejected,
+              f.maxPhaseDevRad, f.maxAmpDevRel);
+        CHECK(std::abs(f.f0 - 50.03) < 0.001 && std::abs(f.driftHzPerSec) < 0.001, "H1 f0 = %.5f, vándorlás %.5f\n",
+              f.f0, f.driftHzPerSec);
+        const size_t from = r.E.start, to = r.F.start + r.F.count;
+        const double a1 = attenuationDb(r, f, 0, from, to), a2 = attenuationDb(r, f, 1, from, to),
+                     a3 = attenuationDb(r, f, 2, from, to);
+        std::printf("   H1/%d: %.1f dB vonal, csillapítás %.1f / %.1f / %.1f dB (k = 1/2/3)\n", pi, det.lineDb, a1, a2, a3);
+        CHECK(a1 >= 25.0 && a2 >= 15.0 && a3 >= 15.0, "H1 csillapítás: %.1f / %.1f / %.1f dB\n", a1, a2, a3);
+        std::vector<float> sub = r.total;
+        CHECK(hr::subtract(sub, 0, f), "H1: a kivonás nem futott le\n");
+        const auto rc = deconv(r.clean), rs = deconv(sub);
+        CHECK(rc.ok && rs.ok && std::abs(rc.arrivalSamples - rs.arrivalSamples) < 0.01, "H1: a csúcs elmozdult\n");
+        const auto hc = responseAt(rc, 50.0), hs = responseAt(rs, 50.0);
+        const double dDb = 20.0 * std::log10(std::abs(hs) / std::abs(hc));
+        const double dDeg = std::arg(hs / hc) * 180.0 / M_PI;
+        std::printf("   H1/%d: szobamódus 50 Hz-en: %.3f dB, %.3f fok eltérés a brumm nélkülihez képest\n", pi, dDb, dDeg);
+        CHECK(std::abs(dDb) < 0.2 && std::abs(dDeg) < 2.0, "H1 szobamódus: %.3f dB, %.3f fok\n", dDb, dDeg);
+    }
+
+    // H2: 60 Hz-es hálózat (60 / 120 / 180 Hz)
+    {
+        HumSpec h;
+        h.f0 = 59.97;
+        h.phase[0] = 0.5; h.phase[1] = 1.0; h.phase[2] = 1.5;
+        const Rec r = build(false, &h, 21u);
+        const auto det = hr::detect(r.total, r.E, kSr);
+        CHECK(det.mainsHz == 60, "H2 észlelés: %d Hz\n", det.mainsHz);
+        const auto f = hr::fit(r.total, kSr, {r.E, r.F}, det);
+        CHECK(f.ok && !f.rejected, "H2 illesztés\n");
+        const double a1 = attenuationDb(r, f, 0, r.E.start, r.F.start + r.F.count);
+        std::printf("   H2: 60 Hz, f0 = %.4f Hz, csillapítás %.1f dB (k = 1)\n", f.f0, a1);
+        CHECK(a1 >= 25.0, "H2 csillapítás: %.1f dB\n", a1);
+    }
+
+    // H3: brumm nélkül nincs észlelés, és a felvétel bitre változatlan marad
+    {
+        const Rec r = build(false, nullptr, 31u);
+        const auto det = hr::detect(r.total, r.E, kSr);
+        CHECK(det.mainsHz == 0, "H3 téves észlelés: %d Hz (%.1f dB)\n", det.mainsHz, det.lineDb);
+        const auto f = hr::fit(r.total, kSr, {r.E, r.F}, det);
+        CHECK(!f.ok, "H3: brumm nélkül nem lehet modell\n");
+        std::vector<float> sub = r.total;
+        CHECK(!hr::subtract(sub, 0, f), "H3: a kivonás nem futhat\n");
+        CHECK(std::memcmp(sub.data(), r.total.data(), sub.size() * sizeof(float)) == 0, "H3: a felvétel megváltozott\n");
+        CHECK(!hr::effect(r.total, 0, f, kSr, hr::EffectParams{}).ok, "H3: modell nélkül nincs hatásbecslés\n");
+        // A durva észlelő a mérőjel nélküli zajos ablakon sem jelez (az F ablak is)
+        CHECK(hr::detect(r.total, r.F, kSr).mainsHz == 0, "H3 téves észlelés az F ablakban\n");
+    }
+
+    // H4: lineáris vándorlás (5 mHz/s) és 3 %-os amplitúdó-ingadozás: a modell követi, a kapu átengedi
+    {
+        HumSpec h;
+        h.f0 = 49.98;
+        h.driftHzPerSec = 0.005;
+        const Rec r = build(false, &h, 41u);
+        const auto f = hr::fit(r.total, kSr, {r.E, r.F}, hr::detect(r.total, r.E, kSr));
+        CHECK(f.ok && !f.rejected, "H4 vándorlás: elvetve (fázis %.3f)\n", f.maxPhaseDevRad);
+        const double a1 = attenuationDb(r, f, 0, r.E.start, r.F.start + r.F.count);
+        std::printf("   H4: vándorlás %.2f mHz/s (valódi 5), csillapítás %.1f dB (k = 1)\n", 1000.0 * f.driftHzPerSec, a1);
+        CHECK(std::abs(f.driftHzPerSec - 0.005) < 0.0005 && a1 >= 20.0, "H4 vándorlás: %.5f Hz/s, %.1f dB\n",
+              f.driftHzPerSec, a1);
+    }
+    {
+        HumSpec h;
+        h.amDepth = 0.03;
+        const Rec r = build(false, &h, 42u);
+        const auto f = hr::fit(r.total, kSr, {r.E, r.F}, hr::detect(r.total, r.E, kSr));
+        CHECK(f.ok && !f.rejected, "H4 ingadozás: elvetve (ampl. %.3f)\n", f.maxAmpDevRel);
+        const double a1 = attenuationDb(r, f, 0, r.E.start, r.F.start + r.F.count);
+        std::printf("   H4: 3 %%-os ingadozás, csillapítás %.1f dB (k = 1)\n", a1);
+        CHECK(a1 >= 20.0, "H4 ingadozás: %.1f dB\n", a1);
+    }
+
+    // H5: nem állandó brumm (fázisugrás 1 rad, ill. amplitúdó-ugrás ×2 a sweep közben): a kapu elveti, nincs kivonás
+    {
+        HumSpec hp;
+        hp.stepAtSec = 3.0; hp.stepPhaseRad = 1.0;
+        HumSpec ha;
+        ha.stepAtSec = 3.0; ha.stepGain = 2.0;
+        for (const HumSpec* h : {&hp, &ha}) {
+            const Rec r = build(false, h, 51u);
+            const auto f = hr::fit(r.total, kSr, {r.E, r.F}, hr::detect(r.total, r.E, kSr));
+            std::printf("   H5: %s: fázis %.3f rad, ampl. %.3f -> %s\n", h == &hp ? "fázisugrás" : "amplitúdó-ugrás",
+                        f.maxPhaseDevRad, f.maxAmpDevRel, f.rejected ? "elvetve" : "ÁTENGEDVE");
+            CHECK(f.ok && f.rejected, "H5: a kapu nem vetette el a nem állandó brummot\n");
+            std::vector<float> sub = r.total;
+            CHECK(!hr::subtract(sub, 0, f) &&
+                  std::memcmp(sub.data(), r.total.data(), sub.size() * sizeof(float)) == 0, "H5: elvetett modell kivonva\n");
+        }
+        // Egy ablakból az állandóság nem ellenőrizhető
+        HumSpec h;
+        const Rec r = build(false, &h, 52u);
+        const auto f = hr::fit(r.total, kSr, {r.E}, hr::detect(r.total, r.E, kSr));
+        CHECK(f.ok && f.rejected, "H5: egy ablakkal nem lehet kivonás\n");
+    }
+
+    // H6: „both” mód, szakaszonként (E+K a bal, K+F a jobb szakaszhoz). Állandó brummnál mindkettő ok; ha a
+    // fázis a jobb sweep közben ugrik, csak a jobb szakasz modelljét veti el a kapu.
+    {
+        HumSpec h;
+        h.f0 = 50.01;
+        h.phase[1] = 0.8;
+        const Rec r = build(true, &h, 61u);
+        const auto det = hr::detect(r.total, r.E, kSr);
+        const auto fl = hr::fit(r.total, kSr, {r.E, r.K}, det), fr = hr::fit(r.total, kSr, {r.K, r.F}, det);
+        CHECK(fl.ok && !fl.rejected && fr.ok && !fr.rejected, "H6: both, állandó brumm elvetve\n");
+        const double al = attenuationDb(r, fl, 0, r.E.start, r.K.start + r.K.count);
+        const double ar = attenuationDb(r, fr, 0, r.K.start, r.F.start + r.F.count);
+        std::printf("   H6: both, csillapítás bal %.1f dB, jobb %.1f dB (k = 1)\n", al, ar);
+        CHECK(al >= 25.0 && ar >= 25.0, "H6 csillapítás: %.1f / %.1f dB\n", al, ar);
+        HumSpec hj = h;
+        hj.stepAtSec = 7.0; hj.stepPhaseRad = 1.0;
+        const Rec rj = build(true, &hj, 62u);
+        const auto dj = hr::detect(rj.total, rj.E, kSr);
+        const auto gl = hr::fit(rj.total, kSr, {rj.E, rj.K}, dj), gr = hr::fit(rj.total, kSr, {rj.K, rj.F}, dj);
+        CHECK(gl.ok && !gl.rejected && gr.ok && gr.rejected, "H6: fázisugrás a jobb szakaszban: bal %d, jobb %d\n",
+              gl.rejected, gr.rejected);
+    }
+
+    // H7: a hatásbecslés (a modellből, a mérés útján) a valódi hatással (brummos és brumm nélküli felvétel görbéje)
+    // ±0,3 dB-en belül egyezik; erős és gyenge brummnál
+    {
+        const double levels[2] = {-35.0, -55.0};
+        for (double lv : levels) {
+            HumSpec h;
+            h.ampDbfs[0] = lv; h.ampDbfs[1] = lv - 6.0; h.ampDbfs[2] = lv - 10.0;
+            h.phase[0] = 0.3;
+            const Rec r = build(false, &h, 71u);
+            const auto f = hr::fit(r.total, kSr, {r.E, r.F}, hr::detect(r.total, r.E, kSr));
+            CHECK(f.ok, "H7 (%.0f dBFS): nincs modell\n", lv);
+            const auto e = hr::effect(r.total, 0, f, kSr, hr::EffectParams{});
+            const double truth = curveDiffDb(r.total, r.clean);
+            std::printf("   H7: brumm %.0f dBFS: becsült hatás %.3f dB (%.0f Hz), valódi %.3f dB, ajánlat: %s\n", lv,
+                        e.maxDb, e.atHz, truth, hr::shouldOffer(e) ? "igen" : "nem");
+            CHECK(e.ok && std::abs(e.maxDb - truth) <= 0.3, "H7: becsült %.3f, valódi %.3f dB\n", e.maxDb, truth);
+            CHECK(hr::shouldOffer(e) == (e.maxDb >= hr::kOfferDb), "H7: ajánlat\n");
+        }
+    }
+    std::printf("   -> S3 L2 rendben\n");
+}
+
+// S3 L3: a brummkivonás és a RAW-állapot a mérésvezénylőben (álmikrofonnal, a valódi runMeasurement úton)
+static void testS3SessionHumAndRaw() {
+    std::printf("[S3 L3] Mérés: remove_hum, hum_* és mic_raw / mic_fx mezők\n");
+    {
+        // A mezők alakja (mic_level és measurement_result közös építője)
+        MicRawInfo i;
+        CHECK(micRawJsonFields(i).empty(), "L3.1: NotApplicable-nél nincs mező\n");
+        i.state = MicRawState::Active;
+        i.fx.fx = MicFx::On;
+        CHECK(micRawJsonFields(i) == ",\"mic_raw\":\"active\"", "L3.1 active: %s\n", micRawJsonFields(i).c_str());
+        i.state = MicRawState::Failed;
+        CHECK(micRawJsonFields(i) == ",\"mic_raw\":\"failed\",\"mic_fx\":\"on\"", "L3.1 failed: %s\n", micRawJsonFields(i).c_str());
+    }
+    auto has = [](const std::string& j, const char* k) { return j.find(k) != std::string::npos; };
+    auto lowDiff = [](const std::string& a, const std::string& b) {
+        // A két görbe legnagyobb eltérése 30–300 Hz között (a brumm ide hat)
+        const auto fa = jsonArr(a, "freqs"), ma = jsonArr(a, "measured_dbs"), mb = jsonArr(b, "measured_dbs");
+        double m = 0.0;
+        for (size_t i = 0; i < fa.size() && i < ma.size() && i < mb.size(); ++i)
+            if (fa[i] >= 30.0 && fa[i] <= 300.0) m = std::max(m, std::fabs(ma[i] - mb[i]));
+        return m;
+    };
+    FakeWorld w;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    MeasurementSession s(fakeDeps(w));
+    MeasureConfig cfg;
+    cfg.durationSec = 1.0f;
+    cfg.channel = "left";
+    cfg.targetType = "flat";
+    std::string err;
+    auto measure = [&](bool removeHum, const char* what) {
+        { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+        MeasureConfig c = cfg;
+        c.removeHum = removeHum;
+        CHECK(s.startMeasurement(c, "mic1", err), "%s: indul (%s)\n", what, err.c_str());
+        const std::string r = waitFor(w, s, "measurement_result", 25.0);
+        CHECK(!r.empty(), "%s: nincs eredmény\n", what);
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return r;
+    };
+
+    // L3.2: brumm nélkül nincs hum_* és mic_raw mező (Linuxos / NotApplicable mikrofon), remove_hum mellett sem
+    const std::string clean = measure(false, "L3.2 brumm nélkül");
+    const std::string cleanRm = measure(true, "L3.2 brumm nélkül, remove_hum");
+    CHECK(!has(clean, "hum_") && !has(clean, "mic_raw") && !has(cleanRm, "hum_") && !has(cleanRm, "mic_raw"),
+          "L3.2: brumm nélkül nem lehet új mező\n");
+
+    // L3.3: brumm (−40 dBFS, 50 + 100 Hz): kivonás nélkül csak jelzés; remove_hum-mal kivonva, a görbe a brumm nélkülihez közelít
+    w.humAmp = 0.01;
+    const std::string with = measure(false, "L3.3 brumm, kivonás nélkül");
+    CHECK(has(with, "\"hum_hz\":50") && has(with, "\"hum_removed\":false") && has(with, "\"hum_rejected\":false") &&
+          has(with, "\"hum_effect_db\":"), "L3.3 mezők: %s\n", with.substr(0, 200).c_str());
+    const double eff = jsonNum(with, "hum_effect_db");
+    const std::string removed = measure(true, "L3.3 brumm, remove_hum");
+    CHECK(has(removed, "\"hum_removed\":true"), "L3.3: a kivonás nem történt meg\n");
+    const double dWith = lowDiff(with, clean), dRem = lowDiff(removed, clean);
+    std::printf("   L3.3: hatás %.2f dB; a görbe eltérése a brumm nélkülitől 30–300 Hz-en: %.2f dB kivonás nélkül, %.2f dB kivonással\n",
+                eff, dWith, dRem);
+    CHECK(eff >= 0.5 && dWith >= 0.5 && dRem < 0.5 * dWith && dRem < 0.3, "L3.3: hatás %.2f, eltérés %.2f / %.2f dB\n", eff, dWith, dRem);
+
+    // L3.4: "both" mód, szakaszonkénti modell
+    cfg.channel = "both";
+    const std::string bothRm = measure(true, "L3.4 both, remove_hum");
+    CHECK(has(bothRm, "\"hum_hz\":50") && has(bothRm, "\"hum_removed\":true"), "L3.4 both: %s\n", bothRm.substr(0, 200).c_str());
+    cfg.channel = "left";
+
+    // L3.5: RAW-állapot (Windows-felvevő helyett az álmikrofon adja): a mérés eredményében és a szintpróbában is
+    w.humAmp = 0.0;
+    w.raw.state = MicRawState::Unsupported;
+    w.raw.fx.fx = MicFx::On;
+    const std::string rawRes = measure(false, "L3.5 RAW nélkül");
+    CHECK(has(rawRes, "\"mic_raw\":\"unsupported\",\"mic_fx\":\"on\"") && !has(rawRes, "hum_"), "L3.5 eredmény\n");
+    { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+    CHECK(s.startLevelCheck("mic1", -20.0f, "left", err), "L3.5: a szintpróba indul\n");
+    CHECK(waitPosts(w, "\"type\":\"mic_level\"", 1, 6.0) >= 1, "L3.5: nincs mic_level\n");
+    s.stop();
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::string lvl;
+    {
+        std::lock_guard<std::mutex> lk(w.mu);
+        for (const auto& p : w.posts) if (p.find("\"type\":\"mic_level\"") != std::string::npos) { lvl = p; break; }
+    }
+    CHECK(has(lvl, "\"mic_raw\":\"unsupported\",\"mic_fx\":\"on\""), "L3.5 mic_level: %s\n", lvl.c_str());
+    std::printf("   -> S3 L3 rendben\n");
 }
 
 static void testK1Warmup() {
@@ -6512,6 +7001,9 @@ int main(int argc, char** argv) {
     testR3aBandEdgeHold();
     testJ4aMeasuredRawCurves();
     testJ2WasapiErrorsAndStartTimeout();
+    testS3MicRawState();
+    testS3HumRemove();
+    testS3SessionHumAndRaw();
     testK1Warmup();
     testU1VerifyMeasurement();
     testU2Refine();

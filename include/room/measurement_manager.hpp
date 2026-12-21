@@ -74,6 +74,9 @@ struct MeasureConfig {
     bool remoteMic = false;
     float remoteMicDriftPpm = 0.0f; // a telefon órájának eltérése (ppm)
     std::string remoteMicPath;      // verified | verified_behavior
+    // S3 L3: start_measurement "remove_hum": a becsült hálózati brumm kivonása a felvételből (hum_remove.hpp), ha
+    // a kapu átengedi. Alapból ki: a régi kliens nem küldi, és a mérés útja bitre a régi.
+    bool removeHum = false;
 };
 
 struct MeasureResult {

@@ -47,6 +47,15 @@ int main() {
             std::this_thread::sleep_for(std::chrono::milliseconds(400));
             const auto rec = cap->stop();
             CHECK(!rec.empty(), "rövid felvétel az alapértelmezett bemenetről: %zu minta", rec.size());
+            // S3: a nyers (RAW) mód állapota. Windowson a valódi bemenetnél mindig ki van töltve (aktív, elutasítva vagy
+            // RAW-val bukott); máshol NotApplicable.
+            const MicRawInfo ri = cap->rawInfo();
+            std::printf("     RAW-állapot: %s\n", ri.state == MicRawState::NotApplicable ? "nem értelmezett" : formatMicRawLog(ri).c_str());
+#ifdef _WIN32
+            CHECK(ri.state != MicRawState::NotApplicable, "Windows: a RAW-állapot ki van töltve (%s)", micRawStateName(ri.state));
+#else
+            CHECK(ri.state == MicRawState::NotApplicable, "nem Windows: a RAW-állapot nem értelmezett");
+#endif
         } else {
             std::printf("     (a bemenet nem indult: %s – pl. tiltott mikrofon-hozzáférés; nem hiba)\n", err.c_str());
         }
