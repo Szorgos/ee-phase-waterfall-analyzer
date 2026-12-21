@@ -163,6 +163,16 @@ export function psBand(bandLoHz: number, bandHiHz: number): [number, number] | n
 }
 
 /**
+ * S10-M4 javítás (a tulajdonos döntése: „Vissza a 30–300 Hz-hez (Javasolt)”): a felület (nézet és panel) a
+ * fázissimítás sávját ebből az EGY függvényből veszi. Az alsó határ mindig 30 Hz (terv 4. döntés), az elemzés
+ * kérésének 50 Hz-es alsó határától (B2c) függetlenül; a felső határ a kérés felső határára vágott 300 Hz. A 30–50 Hz
+ * közti mért adat így a segédvonalba és a csúcsba is beleszámít.
+ */
+export function psViewBand(requestBandHiHz: number): [number, number] | null {
+  return psBand(PS_BAND[0], requestBandHiHz);
+}
+
+/**
  * A segédvonal: a mért közös csoportkésés legnagyobb értéke a javítás sávjában. Csak a mérésből jön (a beírt
  * értékektől független), és a program eltérést nem számol hozzá (terv 4.2).
  */

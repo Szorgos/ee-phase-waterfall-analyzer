@@ -5,7 +5,7 @@ import {
   evaluatePhaseSmooth,
   helperLineMs,
   phaseValleys,
-  psBand,
+  psViewBand,
   PS_LIMITS,
   type PhaseSmoothConfig,
   type PhaseSmoothSection,
@@ -70,7 +70,7 @@ export function PhaseSmoothPanel({ model, t }: { model: MeasureModel; t: T }) {
 
   const res = st.shown?.result ?? null;
   const thr = res && st.shown ? classifyExcessCommon(res, st.shown.entry.request).thresholds : null;
-  const band = thr ? psBand(thr.bandLoHz, thr.bandHiHz) : null;
+  const band = thr ? psViewBand(thr.bandHiHz) : null;
   const helper = res ? helperLineMs(res, band) : null;
   const valleys = res ? phaseValleys(res, band, helper) : [];
   const ev = res ? evaluatePhaseSmooth(res, cfg.sections, band) : null;

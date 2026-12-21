@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Loader2, RotateCcw, WifiOff } from "lucide-react";
 import { correctableUnder } from "@/components/chart/correctableLayer";
 import { composeUnder, drawHelperLine } from "@/components/chart/phaseSmoothLayer";
-import { helperLineMs, PHASE_SMOOTH_CAP, previewGdMs, psBand } from "@/dsp/phaseSmooth";
+import { helperLineMs, PHASE_SMOOTH_CAP, previewGdMs, psViewBand } from "@/dsp/phaseSmooth";
 import { useDspStore } from "@/store/dspStore";
 import { highlightSpans, phaseSmoothHighlightLayer } from "@/views/measure/phaseSmoothHighlight";
 import { MeasureChart, type ChartLayers, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
@@ -582,11 +582,11 @@ export function CommonPhaseBody({ model, wheelZoom, t }: { model: MeasureModel; 
   const psSections = (psDraft ?? psCommitted).sections;
   const ps = useMemo(() => {
     if (!psCap || mode !== "gd" || !res || !derived) return null;
-    const band = psBand(bandLo, bandHi);
+    const band = psViewBand(bandHi);
     const helper = helperLineMs(res, band);
     const preview = psSections.length > 0 ? previewGdMs(res, psSections) : null;
     return { band, helper, preview };
-  }, [psCap, mode, res, derived, bandLo, bandHi, psSections]);
+  }, [psCap, mode, res, derived, bandHi, psSections]);
 
   // A kirajzolt (nagyítatlan) Y-tartomány: a tengely ÉS a görbék megszakítása ugyanebből számol
   const yRange = useMemo<[number, number]>(() => {
