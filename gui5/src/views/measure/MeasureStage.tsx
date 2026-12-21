@@ -12,14 +12,19 @@ import {
 } from "@/dsp/roomSmoothing";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
-import { useToolsStore } from "@/store/toolsStore";
+import { roomCurveSmoothing, useToolsStore, type RoomSmoothing } from "@/store/toolsStore";
 import type { SeriesKind } from "@/theme/chartSeries";
 import type { AnalysisResultMessage } from "@/ws/protocol";
 import { MeasureChart, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { CsdPlot, FreqPlot, StepPlot } from "@/components/dialogs/RoomAnalysisPlots";
 import { remoteMicResultText } from "@/components/dialogs/RemoteMicList";
-import { hasRoomRawCurves, ROOM_CURVE_RANGE_DB, RoomCurveCanvas } from "@/components/dialogs/RoomCurveCanvas";
+import {
+  hasRoomRawCurves,
+  hasRoomVerifyCurve,
+  ROOM_CURVE_RANGE_DB,
+  RoomCurveCanvas,
+} from "@/components/dialogs/RoomCurveCanvas";
 import { AcousticsTable } from "@/views/measure/AcousticsTable";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
@@ -84,6 +89,13 @@ function smoothingExportNote(mode: DisplaySmoothing, t: T, freqs: readonly numbe
   return n > 0 ? t("meas.smooth.export.none", { n }) : t("meas.smooth.export.noneBare");
 }
 
+/** U3c: a görbék korrekciós simítása rövid szöveggel („Változó”, „1/3 okt.”) a felirathoz és az exporthoz. */
+function correctionSmoothingText(s: RoomSmoothing | null, t: T): string {
+  // Fájlból betöltött, simítás nélkül mentett mérésnél nem állítjuk, melyik simítással készült (U3d)
+  if (s === null) return t("verify.smoothUnknown");
+  return s === "var" ? t("meas.smooth.var") : t("verify.smoothOct", { d: s });
+}
+
 /** J4b: megjelenítési simítás választója a frekvencia-csoport nézeteiben (a korrekció simítását nem változtatja). */
 function SmoothingControl({
   model,
@@ -102,6 +114,8 @@ function SmoothingControl({
   t: T;
 }) {
   const m = useMeasureStore();
+  const hasVerify = useToolsStore((s) => hasRoomVerifyCurve(s.room.result));
+  const roomSmoothing = useToolsStore((s) => roomCurveSmoothing(s.room));
   const { view } = model;
   if (view !== "response" && view !== "fdw" && view !== "phase" && view !== "group_delay") return null;
 
@@ -110,6 +124,17 @@ function SmoothingControl({
   const tooFine = (v: DisplaySmoothing) => gridFreqs !== null && !smoothingHasEffect(gridFreqs, v);
   const tooFineText = (v: DisplaySmoothing) => t("meas.smooth.tooFine", { d: v, n: grid });
   const shown = gridFreqs ? effectiveDisplaySmoothing(gridFreqs, m.displaySmoothing) : m.displaySmoothing;
+  const verifyCorrSmoothing = view === "response" && hasVerify ? correctionSmoothingText(roomSmoothing, t) : null;
+  // Zárolt állapotban a kiválasztott gomb a görbék tényleges (korrekciós) simítása, nem a megjelenítési beállítás;
+  // ismeretlennél (régi mentett fájl) vagy gomb nélküli fokozatnál (1/1) egyik sincs kiválasztva (U4 élő próba)
+  const selected: DisplaySmoothing | "" =
+    verifyCorrSmoothing === null
+      ? shown
+      : roomSmoothing === "var"
+        ? "var"
+        : roomSmoothing === 3 || roomSmoothing === 6 || roomSmoothing === 12
+          ? (String(roomSmoothing) as DisplaySmoothing)
+          : "";
 
   let disabled = false;
   let reason: string | null = null;
@@ -119,6 +144,10 @@ function SmoothingControl({
   } else if (view === "response") {
     if (!hasResponseResult) {
       disabled = true;
+    } else if (verifyCorrSmoothing !== null) {
+      // U3c (3.1): ellenőrző görbe mellett minden görbe a korrekció simításával (a motor csak így küldi)
+      disabled = true;
+      reason = t("verify.smoothFixed", { s: verifyCorrSmoothing });
     } else if (!hasResponseRaw) {
       disabled = true;
       reason = t("meas.smooth.noRaw");
@@ -149,12 +178,13 @@ function SmoothingControl({
           <select
             className="aq-select h-[26px] text-[11px]"
             aria-label={label}
-            value={shown}
+            value={selected}
             disabled={disabled}
             title={hint}
             onChange={(e) => m.setPref("displaySmoothing", e.target.value as DisplaySmoothing)}
             data-testid="meas-smooth-select"
           >
+            {selected === "" && <option value="">–</option>}
             {options.map((o) => (
               <option key={o.v} value={o.v} title={o.title} disabled={o.disabled}>
                 {o.text}
@@ -167,13 +197,13 @@ function SmoothingControl({
           <span className="text-[11px] text-ink-muted" title={hint}>
             {label}
           </span>
-          <Seg
+          <Seg<DisplaySmoothing | "">
             label={label}
-            value={shown}
+            value={selected}
             options={options}
             disabled={disabled}
             title={hint}
-            onChange={(v) => m.setPref("displaySmoothing", v)}
+            onChange={(v) => v !== "" && m.setPref("displaySmoothing", v)}
           />
         </>
       )}
@@ -599,6 +629,7 @@ function ResponseSummary({ t }: { t: T }) {
 function EmptyStage({ model, t }: { model: MeasureModel; t: T }) {
   const openModal = useSystemStore((s) => s.openModal);
   const setRoomStep = useToolsStore((s) => s.setRoomStep);
+  const setRoomVerifyMode = useToolsStore((s) => s.setRoomVerifyMode);
   return (
     <div className="flex-1 flex items-center justify-center p-6" data-testid="meas-empty">
       <div className="flex flex-col items-center gap-2 text-center max-w-[52ch]">
@@ -609,6 +640,7 @@ function EmptyStage({ model, t }: { model: MeasureModel; t: T }) {
             type="button"
             className="aq-btn h-[30px] px-3 text-[12px]"
             onClick={() => {
+              setRoomVerifyMode(false);
               setRoomStep(1);
               openModal("roomCorrection");
             }}
@@ -640,6 +672,7 @@ export function MeasureStage() {
   const loadedFromFile = useToolsStore((s) => s.room.loadedFromFile);
   const pointsSyncing = useToolsStore((s) => s.room.pointsSyncing);
   const displaySmoothing = useMeasureStore((s) => s.displaySmoothing);
+  const roomSmoothing = useToolsStore((s) => roomCurveSmoothing(s.room));
   const hasResponseRaw = hasRoomRawCurves(result, eqMode);
   // H1: ami a Frekvenciamenet rácsán nem simít érdemben (24 pont/oktávon az 1/12), az „Nincs”-ként jelenik meg.
   const responseFreqs = result && Array.isArray(result.freqs) ? result.freqs : null;
@@ -753,7 +786,13 @@ export function MeasureStage() {
               result={result}
               eqMode={eqMode}
               displaySmoothing={responseSmoothing}
-              exportNote={hasResponseRaw ? smoothingExportNote(responseSmoothing, t, result.freqs) : undefined}
+              exportNote={
+                hasRoomVerifyCurve(result)
+                  ? t("verify.exportSmoothing", { s: correctionSmoothingText(roomSmoothing, t) })
+                  : hasResponseRaw
+                    ? smoothingExportNote(responseSmoothing, t, result.freqs)
+                    : undefined
+              }
               wheelZoom={wheelZoom}
               {...FILL}
             />

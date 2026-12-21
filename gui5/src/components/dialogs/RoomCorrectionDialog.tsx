@@ -23,7 +23,13 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { hasMicCalStore, useMicStore } from "@/store/micStore";
 import { useSystemStore } from "@/store/systemStore";
-import { useToolsStore, type RoomChannel, type RoomEqMode } from "@/store/toolsStore";
+import {
+  calFieldsForMeasurement,
+  hasRoomVerifyCap,
+  useToolsStore,
+  type RoomChannel,
+  type RoomEqMode,
+} from "@/store/toolsStore";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MicCalPanel } from "@/components/dialogs/MicCalPanel";
 import { RemoteMicList, micDisplayName, remoteMicResultText } from "@/components/dialogs/RemoteMicList";
@@ -70,7 +76,19 @@ const ERROR_KEY_MAP: Record<string, string> = {
   MIC_invalid: "rmic.err.MIC_invalid",
   MIC_cancelled: "rmic.err.MIC_cancelled",
   MIC_STOPPED: "rmic.err.MIC_STOPPED",
+  // U3b: ellenőrző mérés
+  NO_POINTS: "verify.errNoPoints",
+  VERIFY_UNSUPPORTED: "verify.errUnsupported",
 };
+
+/**
+ * U3 (D5): gyenge jelnél javasolt mérési szint: a mostani szint + a lánc negatív előerősítésének nagysága, legfeljebb
+ * −6 dBFS (a szintcsúszka felső határa), egész dB-re.
+ */
+export function verifyRaisedLevelDb(levelDb: number, preampDb: number | undefined): number {
+  const pre = typeof preampDb === "number" && Number.isFinite(preampDb) ? preampDb : 0;
+  return Math.min(-6, Math.round(levelDb + Math.abs(Math.min(0, pre))));
+}
 
 /**
  * A szobamérés hibakódjának lefordított szövege; ismeretlen vagy hiányzó kulcsnál
@@ -140,6 +158,13 @@ export function RoomCorrectionDialog() {
   const setRoomAppend = useToolsStore((s) => s.setRoomAppend);
   const loadSavedMeasurement = useToolsStore((s) => s.loadSavedMeasurement);
   const setRoomReverbMode = useToolsStore((s) => s.setRoomReverbMode);
+  // U3b: ellenőrző mód
+  const verifyCap = useDspStore((s) => hasRoomVerifyCap(s.caps));
+  const setRoomVerifyMode = useToolsStore((s) => s.setRoomVerifyMode);
+  const prepareNextVerifyPoint = useToolsStore((s) => s.prepareNextVerifyPoint);
+  const deleteMeasurementPoint = useToolsStore((s) => s.deleteMeasurementPoint);
+  // Vészleállítás ellenőrző mérés közben: a „nem került be új pont” sor (új indításig)
+  const [verifyStopped, setVerifyStopped] = useState(false);
 
   const [helpOpen, setHelpOpen] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
@@ -253,12 +278,14 @@ export function RoomCorrectionDialog() {
     try {
       const raw = JSON.parse(await file.text()) as MeasurementResultMessage & {
         eq_mode?: RoomEqMode;
+        /** U3d: a mentéskori korrekciós simítás (felület-szintű mező; régebbi fájlban nincs) */
+        correction_smoothing?: unknown;
       };
       if (!Array.isArray(raw.freqs) || !Array.isArray(raw.measured_dbs)) {
         showToast(t("rw.invalidSession"), "error");
         return;
       }
-      loadSavedMeasurement(raw, raw.eq_mode);
+      loadSavedMeasurement(raw, raw.eq_mode, raw.correction_smoothing);
       // F3: a betöltött mérés a Mérés nézet Frekvenciamenet nézetében látszik (a korrekció ott állítható)
       closeModal();
       openMeasureView("response");
@@ -361,8 +388,61 @@ export function RoomCorrectionDialog() {
     </div>
   ) : null;
 
-  const done = room.measureDone && !room.sweepRunning ? room.measureDone : null;
-  const remoteInfo = done && room.result ? remoteMicResultText(t, room.result) : null;
+  // U3b: ellenőrző mód (a 3. lépésben; a mérőgomb `verify: true`-t küld)
+  const verifyMode = room.verifyMode;
+  const res = room.result;
+  const rawCount = room.pointCount;
+  const verifyCount = res?.verify_point_count ?? 0;
+  // A következő ellenőrző hely sorszáma: az első pont új kört kezd, a továbbiak a körhöz adódnak
+  const nextVerifyNo = room.appendNextPoint ? verifyCount + 1 : 1;
+  // Más mikrofon vagy kalibráció, mint a nyers mérésnél (a tároló a nyers mérés indításakor jegyzi meg)
+  const curCalKey = calFieldsForMeasurement(room).cal_id ?? room.cal?.fileName ?? null;
+  const rawMic = room.rawMeasureMic;
+  const micMismatch =
+    verifyMode && rawMic !== null && (rawMic.micId !== (room.selectedMicId || "default") || rawMic.calKey !== curCalKey);
+  const vdone = verifyMode && room.verifyDone && !room.sweepRunning ? room.verifyDone : null;
+  const lowSnr = vdone !== null && res?.verify_low_snr === true;
+  const raisedLevel = verifyRaisedLevelDb(room.levelDb, res?.verify_preamp_db);
+  const micName = selectedDev
+    ? micDisplayName(selectedDev, micNames, lang)
+    : room.selectedMicId === "default"
+      ? t("rw.micDefault")
+      : room.selectedMicId;
+
+  const startSweep = () => {
+    setVerifyStopped(false);
+    startMeasurement(verifyMode ? { verify: true } : undefined);
+  };
+  const emergencyStop = () => {
+    if (room.verifyRunning) setVerifyStopped(true);
+    stopMeasurement();
+  };
+  // D5: újramérés magasabb szinttel, kézi indítással. Az első helynél az új kör a pontot cseréli; a későbbi helynél
+  // a gyenge pont törlődik, és az új pont a körhöz adódik.
+  const retryVerifyLouder = () => {
+    if (!vdone) return;
+    setRoomLevelDb(raisedLevel);
+    if (vdone.no > 1) {
+      deleteMeasurementPoint(vdone.pointId);
+      prepareNextVerifyPoint();
+    } else {
+      setRoomVerifyMode(true);
+    }
+  };
+  // NO_POINTS: nincs nyers pont a motorban → nyers mérés (új sorozat)
+  const startRawInstead = () => {
+    setRoomVerifyMode(false);
+    setRoomAppend(false);
+    setVerifyStopped(false);
+    startMeasurement();
+  };
+  const viewVerifyResult = () => {
+    closeModal();
+    openMeasureView("response");
+  };
+
+  const done = !verifyMode && room.measureDone && !room.sweepRunning ? room.measureDone : null;
+  const remoteInfo = (done || vdone) && room.result ? remoteMicResultText(t, room.result) : null;
   const hasPoints = room.points.length > 0;
 
   return (
@@ -378,8 +458,8 @@ export function RoomCorrectionDialog() {
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-border shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <Activity size={16} className="text-accent shrink-0" aria-hidden="true" />
-              <Dialog.Title className="m-0 text-[15px] font-semibold text-ink truncate">
-                {t("meas.dialogTitle")}
+              <Dialog.Title className="m-0 text-[15px] font-semibold text-ink truncate" data-testid="room-dialog-title">
+                {verifyMode ? t("verify.dialogTitle") : t("meas.dialogTitle")}
               </Dialog.Title>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -493,6 +573,17 @@ export function RoomCorrectionDialog() {
                     </select>
                   </label>
 
+                  {verifyMode ? (
+                    // U3b: ellenőrző módban a csatorna a nyers mérésé (különben a motor channel_mismatch-et adna)
+                    <div className="flex flex-col gap-1" data-testid="room-channel-fixed">
+                      <span className="text-ink-muted">{t("rw.channelLabel")}</span>
+                      <span className="text-ink">
+                        {t("verify.channelFixed", {
+                          ch: t(room.channel === "left" ? "rw.chLeft" : room.channel === "right" ? "rw.chRight" : "rw.chBoth"),
+                        })}
+                      </span>
+                    </div>
+                  ) : (
                   <label className="flex flex-col gap-1">
                     <span className="text-ink-muted">{t("rw.channelLabel")}</span>
                     <select
@@ -506,6 +597,7 @@ export function RoomCorrectionDialog() {
                       <option value="right">{t("rw.chRight")}</option>
                     </select>
                   </label>
+                  )}
                 </div>
 
                 {micUnavailable && (
@@ -695,12 +787,97 @@ export function RoomCorrectionDialog() {
             {/* === 3. LÉPÉS: Mérés (F-065); a végén „Kész” és „Eredmény megnézése” === */}
             {room.step === 3 && (
               <div className="flex flex-col gap-3" data-testid="room-step-3">
+                {verifyMode && (
+                  <p className="m-0 text-[11px] text-ink-muted" data-testid="room-verify-intro">
+                    {t("verify.intro")}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-sm border border-border bg-surface-0 text-[11px]">
-                  <span className="text-ink-muted">{calSummary}</span>
+                  <span className="text-ink-muted" data-testid="room-step3-summary">
+                    {verifyMode
+                      ? t("verify.summary", { mic: micName, cal: calSummary, level: room.levelDb })
+                      : calSummary}
+                  </span>
                   <span className="font-mono text-ink tabular-nums">{t("rw.pointCount", { n: room.pointCount })}</span>
                 </div>
 
-                {done ? (
+                {micMismatch && (
+                  <div
+                    className="flex items-center gap-2 p-2.5 rounded-sm border border-warn/60 bg-warn/15 text-ink text-[11px]"
+                    role="status"
+                    data-testid="room-verify-mic-mismatch"
+                  >
+                    <AlertTriangle size={14} className="text-warn shrink-0" aria-hidden="true" />
+                    <span>{t("verify.micMismatch")}</span>
+                  </div>
+                )}
+
+                {vdone ? (
+                  <div
+                    className="rounded-sm border border-ok/60 bg-ok/15 p-3.5 flex flex-col gap-3"
+                    role="status"
+                    data-testid="room-verify-done"
+                  >
+                    <span className="flex items-center gap-2 text-ink">
+                      <CheckCircle2 size={15} className="text-ok shrink-0" aria-hidden="true" />
+                      <span>
+                        {t("verify.doneLine", { no: vdone.no, n: rawCount, snr: vdone.snr.toFixed(1) })}
+                      </span>
+                    </span>
+                    {remoteInfo && (
+                      <span className="text-[11px] text-ink-muted" data-testid="room-done-remote">
+                        {remoteInfo}
+                      </span>
+                    )}
+                    {lowSnr && (
+                      <div
+                        className="flex flex-col gap-2 p-2.5 rounded-sm border border-warn/60 bg-warn/15 text-ink text-[11px]"
+                        data-testid="room-verify-low-snr"
+                      >
+                        <span className="flex items-center gap-2">
+                          <AlertTriangle size={14} className="text-warn shrink-0" aria-hidden="true" />
+                          <span>
+                            {t("verify.lowSnr", {
+                              pre: (res?.verify_preamp_db ?? 0).toFixed(1),
+                              drop: (res?.verify_snr_drop_db ?? 0).toFixed(1),
+                            })}
+                          </span>
+                        </span>
+                        {raisedLevel > room.levelDb && (
+                          <button
+                            type="button"
+                            className="aq-btn h-[28px] text-[11px] self-start"
+                            onClick={retryVerifyLouder}
+                            data-testid="btn-room-verify-louder"
+                          >
+                            <RefreshCw size={12} aria-hidden="true" />
+                            <span>{t("verify.retryLouder", { level: raisedLevel })}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className="aq-btn h-[32px] text-[12px]"
+                        onClick={prepareNextVerifyPoint}
+                        data-testid="btn-room-verify-next"
+                      >
+                        <Plus size={13} aria-hidden="true" />
+                        <span>{t("verify.nextPlace")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="aq-btn aq-btn-primary h-[32px] text-[12px]"
+                        onClick={viewVerifyResult}
+                        data-testid="btn-room-verify-view"
+                      >
+                        <BarChart3 size={13} aria-hidden="true" />
+                        <span>{t("verify.viewResult")}</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : done ? (
                   <div
                     className="rounded-sm border border-ok/60 bg-ok/15 p-3.5 flex flex-col gap-3"
                     role="status"
@@ -738,7 +915,7 @@ export function RoomCorrectionDialog() {
                   </div>
                 ) : (
                   <>
-                    {hasPoints && !room.sweepRunning && (
+                    {hasPoints && !room.sweepRunning && !(verifyMode && room.appendNextPoint) && (
                       <fieldset className="m-0 p-0 border-0 flex flex-col gap-1.5" data-testid="room-append-choice">
                         <legend className="p-0 mb-1 text-ink-muted">{t("meas.appendLegend")}</legend>
                         <label className="flex items-start gap-2 cursor-pointer">
@@ -746,8 +923,11 @@ export function RoomCorrectionDialog() {
                             type="radio"
                             name="room-append"
                             className="mt-0.5"
-                            checked={room.appendNextPoint}
-                            onChange={() => setRoomAppend(true)}
+                            checked={!verifyMode && room.appendNextPoint}
+                            onChange={() => {
+                              setRoomVerifyMode(false);
+                              setRoomAppend(true);
+                            }}
                             data-testid="room-append-yes"
                           />
                           <span className="text-ink">{t("meas.appendYes", { n: room.pointCount })}</span>
@@ -757,22 +937,56 @@ export function RoomCorrectionDialog() {
                             type="radio"
                             name="room-append"
                             className="mt-0.5"
-                            checked={!room.appendNextPoint}
-                            onChange={() => setRoomAppend(false)}
+                            checked={!verifyMode && !room.appendNextPoint}
+                            onChange={() => {
+                              setRoomVerifyMode(false);
+                              setRoomAppend(false);
+                            }}
                             data-testid="room-append-no"
                           />
                           <span>
                             <span className="text-ink">{t("meas.appendNo")}</span>
-                            <span className="block text-[11px] text-ink-muted">{t("meas.appendNoHint")}</span>
+                            <span className="block text-[11px] text-ink-muted" data-testid="room-append-no-hint">
+                              {t("meas.appendNoHint")}
+                              {verifyCount > 0 && ` ${t("verify.newSeriesHint")}`}
+                            </span>
                           </span>
                         </label>
+                        {/* U3b: harmadik lehetőség, csak ha a motor ismeri az ellenőrző mérést (room_verify) */}
+                        {verifyCap && (
+                          <label className="flex items-start gap-2 cursor-pointer">
+                            <input
+                              type="radio"
+                              name="room-append"
+                              className="mt-0.5"
+                              checked={verifyMode}
+                              onChange={() => setRoomVerifyMode(true)}
+                              data-testid="room-append-verify"
+                            />
+                            <span>
+                              <span className="text-ink">{t("verify.choice")}</span>
+                              <span className="block text-[11px] text-ink-muted">{t("verify.choiceHint")}</span>
+                            </span>
+                          </label>
+                        )}
                       </fieldset>
                     )}
 
-                    {room.appendNextPoint && (
-                      <div className="px-3 py-2 rounded-sm border border-accent/50 bg-accent/12 text-ink">
-                        {t("rw.moveMicPrompt", { n: room.pointCount + 1 })}
+                    {verifyMode ? (
+                      <div
+                        className="px-3 py-2 rounded-sm border border-accent/50 bg-accent/12 text-ink"
+                        data-testid="room-verify-place"
+                      >
+                        {nextVerifyNo <= rawCount
+                          ? t("verify.placePrompt", { no: nextVerifyNo, n: rawCount })
+                          : t("verify.placePromptExtra", { no: nextVerifyNo, n: rawCount })}
                       </div>
+                    ) : (
+                      room.appendNextPoint && (
+                        <div className="px-3 py-2 rounded-sm border border-accent/50 bg-accent/12 text-ink">
+                          {t("rw.moveMicPrompt", { n: room.pointCount + 1 })}
+                        </div>
+                      )
                     )}
 
                     <div className="rounded-sm border border-border bg-surface-0 p-3.5 flex flex-col gap-3">
@@ -786,18 +1000,24 @@ export function RoomCorrectionDialog() {
                         <button
                           type="button"
                           className="aq-btn aq-btn-primary h-[32px] text-[12px]"
-                          disabled={!connected || room.sweepRunning || remoteNeedsTest || pathTestRunning}
-                          onClick={() => startMeasurement()}
+                          disabled={
+                            !connected ||
+                            room.sweepRunning ||
+                            remoteNeedsTest ||
+                            pathTestRunning ||
+                            (verifyMode && !verifyCap)
+                          }
+                          onClick={startSweep}
                           data-testid="btn-room-start-sweep"
                         >
                           <Play size={13} aria-hidden="true" />
-                          <span>{t("rw.startSweep")}</span>
+                          <span>{verifyMode ? t("verify.startSweep") : t("rw.startSweep")}</span>
                         </button>
                         <button
                           type="button"
                           className="aq-btn aq-btn-danger-led h-[32px] text-[12px]"
                           disabled={!room.sweepRunning}
-                          onClick={stopMeasurement}
+                          onClick={emergencyStop}
                           data-testid="btn-room-emergency-stop"
                         >
                           <Square size={12} aria-hidden="true" />
@@ -843,11 +1063,29 @@ export function RoomCorrectionDialog() {
                   </>
                 )}
 
+                {verifyStopped && !room.sweepRunning && !room.measureError && (
+                  <div className="text-[11px] text-ink-muted" role="status" data-testid="room-verify-stopped">
+                    {t("verify.stopped")}
+                  </div>
+                )}
                 {measureErrText && (
                   <div className="flex items-center gap-2 p-2.5 rounded-sm border border-danger/60 bg-danger/15 text-ink" role="alert">
                     <AlertTriangle size={14} className="text-danger shrink-0" aria-hidden="true" />
-                    <span>{measureErrText}</span>
+                    <span data-testid="room-measure-error">{measureErrText}</span>
                   </div>
+                )}
+                {/* U3b: nincs nyers pont a motorban → nyers mérés indítása (új sorozat) */}
+                {verifyMode && room.measureError === "NO_POINTS" && !room.sweepRunning && (
+                  <button
+                    type="button"
+                    className="aq-btn h-[30px] text-[12px] self-start"
+                    disabled={!connected || remoteNeedsTest || pathTestRunning}
+                    onClick={startRawInstead}
+                    data-testid="btn-room-verify-start-raw"
+                  >
+                    <Play size={13} aria-hidden="true" />
+                    <span>{t("verify.startRaw")}</span>
+                  </button>
                 )}
                 {micRetry}
               </div>

@@ -10,7 +10,7 @@ import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 import { useAppStore } from "@/store/appStore";
 import { paintCss, resolvePaint, SERIES_CAP, SERIES_COUNT, SERIES_DASH, SERIES_TOKENS, SERIES_WIDTH } from "@/theme/chartSeries";
 import { ChartLegend, SeriesSwatch, type LegendItem } from "@/components/chart/ChartLegend";
-import { hiddenKey, resolveNotation, useChartPrefs } from "@/components/chart/chartPrefs";
+import { isSeriesHidden, resolveNotation, useChartPrefs } from "@/components/chart/chartPrefs";
 import {
   CHART_PAN_STEP,
   CHART_ZOOM_FACTOR,
@@ -350,7 +350,8 @@ export function MeasureChart({
   const setTable = useChartPrefs((s) => s.setTable);
   const savedZoom = useChartPrefs((s) => s.zoom[testId]);
   const setZoom = useChartPrefs((s) => s.setZoom);
-  const isHidden = (id: string) => series.length > 1 && !!hiddenMap[hiddenKey(testId, id)];
+  const isHidden = (id: string) =>
+    series.length > 1 && isSeriesHidden(hiddenMap, testId, id, series.find((s) => s.id === id)?.defaultHidden);
   const visible = series.filter((s) => !isHidden(s.id));
 
   const domain = useMemo(() => xDomain(xAxis, series), [xAxis, series]);
@@ -1207,7 +1208,7 @@ export function MeasureChart({
         <ChartLegend
           items={items}
           isHidden={isHidden}
-          onToggle={(id) => toggleHidden(testId, id)}
+          onToggle={(id) => toggleHidden(testId, id, series.find((s) => s.id === id)?.defaultHidden)}
           cursorText={cursorText}
           hint={
             t(xAxis.kind === "logFreq" ? "chart.hintFreq" : "chart.hintTime") +

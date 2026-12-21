@@ -4534,7 +4534,9 @@ static void testBridgeMeasureVerifyU1() {
     net::socket_t s = wsConnectLive(28903, "/", &first);
     CHECK(s != net::kInvalidSocket, "U1: helyi kliens csatlakozik");
     if (s == net::kInvalidSocket) { bridge.stop(); return; }
-    (void)wsWaitFor(s, "\"modules\"", 2000);
+    const std::string st0 = first + wsWaitFor(s, "\"modules\"", 2000);
+    CHECK(st0.find("\"modules\"") != std::string::npos && st0.find("\"room_verify\"") != std::string::npos,
+          "U3-0: state.caps: room_verify (van mérő)");
 
     auto plays = [&] { std::lock_guard<std::mutex> lk(mu); return atPlay.size(); };
     auto waitUntil = [](const std::function<bool()>& f, int ms) {
@@ -4604,6 +4606,29 @@ static void testBridgeMeasureVerifyU1() {
 
     net::closeSocket(s);
     bridge.stop();
+
+    // U3-0: mérő nélküli híd (nincs makeMicCapture): a state-ben nincs room_verify (és room_analysis sem)
+    BridgeCallbacks cbNoMic;
+    cbNoMic.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cbNoMic.sampleRate = [] { return 48000.0; };
+    cbNoMic.getParams = [] { return transparentParams(); };
+    cbNoMic.setParams = [](const ParamData&) {};
+    WebSocketBridge bridge2(28906);
+    const bool started2 = bridge2.start(cbNoMic);
+    CHECK(started2, "U3-0: mérő nélküli híd elindul a 28906-os porton");
+    if (started2) {
+        std::string first2;
+        net::socket_t s2 = wsConnectLive(28906, "/", &first2);
+        CHECK(s2 != net::kInvalidSocket, "U3-0: helyi kliens csatlakozik a mérő nélküli hídhoz");
+        if (s2 != net::kInvalidSocket) {
+            const std::string st2 = first2 + wsWaitFor(s2, "\"modules\"", 2000);
+            CHECK(st2.find("\"modules\"") != std::string::npos && st2.find("\"room_verify\"") == std::string::npos &&
+                      st2.find("\"room_analysis\"") == std::string::npos,
+                  "U3-0: mérő nélkül a state.caps nem tartalmaz room_verify-t");
+            net::closeSocket(s2);
+        }
+        bridge2.stop();
+    }
 }
 
 /**

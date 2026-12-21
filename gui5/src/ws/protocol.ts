@@ -910,7 +910,41 @@ export interface MeasurementBand {
   freq: number;
   gainDb: number;
   q: number;
+  /**
+   * U2: opcionális szűrőmód, meredekség és szélesség az `apply_measurement` sávjában (`ws_bridge.hpp`,
+   * handleApplyMeasurement). Hiányukban a motor RLC BT, x1, mint eddig.
+   */
+  mode?: number;
+  slope?: number;
+  width?: number;
 }
+
+/**
+ * U2: a finomító kör teljes, alkalmazható sávlistája (`refine_bands*`): a motor a mode, a slope és a width mezőt is
+ * küldi, hogy a finomítás által nem állított (pl. kézi) sávok változatlanul térjenek vissza. Változatlanul kell
+ * továbbküldeni.
+ */
+export interface RefineBand extends MeasurementBand {
+  mode: number;
+  slope: number;
+  width: number;
+}
+
+/** U1: egy ellenőrző pont (`verify_points` elem). Az ellenőrző pontnál nincs `has_ir` (F0, P2: a B lépésnél). */
+export interface VerifyPointSummary {
+  id: number;
+  snr_db: number;
+  peak_db: number;
+}
+
+/** U2: a finomító kör leállási oka (`refine_eq.hpp`, refineStopName). */
+export type RefineStopReason =
+  | "no_improvement"
+  | "below_spread"
+  | "max_rounds"
+  | "nothing_to_refine"
+  | "chain_changed"
+  | "channel_mismatch";
 
 export interface MeasurementPointSummary {
   id: number;
@@ -998,6 +1032,51 @@ export interface MeasurementResultMessage {
   remote_mic_path?: string;
   /** R0: ennél a mérésnél ennek a pontnak az IR-je törlődött (legfeljebb 10 pont IR-je marad) */
   ir_dropped_point_id?: number;
+
+  // U1: ellenőrző mérés (`measurement_session.hpp`, appendVerify). Csak ha van ellenőrző pont.
+  /** `true`: ezt az eredményt egy friss ellenőrző mérés adta (újraszámolásnál a `verify_*` mezők e nélkül jönnek). */
+  verify?: boolean;
+  verify_point_count?: number;
+  verify_points?: VerifyPointSummary[];
+  /** Az ellenőrző pontok (korrekcióval mért) görbéje, a korrekció simításával; nyers változat nincs (P3). */
+  verify_measured_dbs?: number[];
+  /** Csak ha minden ellenőrző pont „both”. */
+  verify_measured_left_dbs?: number[];
+  verify_measured_right_dbs?: number[];
+  verify_residual_rms_db?: number;
+  verify_before_residual_rms_db?: number;
+  verify_residual_rms_left_db?: number;
+  verify_residual_rms_right_db?: number;
+  verify_before_residual_rms_left_db?: number;
+  verify_before_residual_rms_right_db?: number;
+  /** Az RMS sávja [alsó, felső] Hz-ben. */
+  verify_residual_band_hz?: [number, number];
+  verify_snr_db?: number;
+  verify_snr_drop_db?: number;
+  /** A lánc előerősítése az ellenőrző mérés idején. */
+  verify_preamp_db?: number;
+  verify_low_snr?: boolean;
+
+  // U2: a finomító kör (`measurement_session.hpp`, appendRefine)
+  /** A mostani (ellenőrzött) kör száma: 1 = az első korrekció. */
+  verify_round?: number;
+  refine_rms_db?: number;
+  refine_prev_rms_db?: number;
+  refine_spread_db?: number;
+  refine_damping?: number;
+  refine_max_rounds?: number;
+  /** Ha van, nincs javaslat (`refine_round` és a sávlisták hiányoznak). */
+  refine_stop_reason?: RefineStopReason;
+  /** A javasolt kör száma (`verify_round` + 1). */
+  refine_round?: number;
+  refine_bands?: RefineBand[];
+  refine_bands_left?: RefineBand[];
+  refine_bands_right?: RefineBand[];
+  /** −(a teljes EQ legnagyobb összegzett emelése), tartalék nélkül (G7: a felület a kisebbiket küldi). */
+  refine_preamp_db?: number;
+  refine_predicted_rms_db?: number;
+  /** A finomítás által nem javított völgyek (Hz). */
+  refine_skipped_dips?: number[];
 }
 
 export interface MeasurementPointsUpdatedMessage {

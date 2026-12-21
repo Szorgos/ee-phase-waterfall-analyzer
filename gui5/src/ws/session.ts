@@ -5,6 +5,7 @@ import { useMicStore } from "@/store/micStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
+import { restoreRoomAppliedIfChainMatches, startRoomAppliedPersistence } from "@/store/roomAppliedPersist";
 import { useToolsStore } from "@/store/toolsStore";
 import { AqulifyWsClient } from "@/ws/client";
 import { pushLanguageIfEngineHasNone, resetLanguagePush } from "@/ws/languageSync";
@@ -52,6 +53,8 @@ export function getLastEqResponse(): EqResponseMessage | null {
   return lastEqResponseMsg;
 }
 
+let cleanupRoomPersist: (() => void) | null = null;
+
 export function startEngineSession(): () => void {
   if (wsClient) {
     return () => stopEngineSession();
@@ -95,6 +98,9 @@ export function startEngineSession(): () => void {
       useToolsStore.getState().ingestServerMessage(msg);
       useMicStore.getState().ingestServerMessage(msg);
       useStreamerStore.getState().ingestServerMessage(msg);
+      // Utómérés, újratöltés: a fő zóna első állapota után (a dspStore már a motor láncát tartja) a tárolt
+      // alkalmazott állapot visszaáll, ha a lánc ugyanaz (egy lapbetöltés alatt egyszer)
+      if (msg.type === "state" && !isZoneState(msg)) restoreRoomAppliedIfChainMatches();
       pushLanguageIfEngineHasNone(msg, (m) => wsClient?.send(m));
     },
     onSpectrum: (spec) => {
@@ -112,6 +118,7 @@ export function startEngineSession(): () => void {
     useDspStore.getState().onEqResponse(resp);
   });
 
+  cleanupRoomPersist = startRoomAppliedPersistence();
   wsClient.start();
 
   cleanupLifecycle = bindNativeLifecycle({
@@ -159,6 +166,16 @@ export function stopEngineSession(): void {
     cleanupEqResponseSub();
     cleanupEqResponseSub = null;
   }
+  if (cleanupRoomPersist) {
+    cleanupRoomPersist();
+    cleanupRoomPersist = null;
+  }
+}
+
+/** A zóna-szerkesztés állapota (más lánc sávjai) nem a fő lánc: a visszaállítás nem ebből dönt. */
+function isZoneState(msg: { type: string }): boolean {
+  const z = (msg as { zone?: unknown }).zone;
+  return typeof z === "number" && z !== 0;
 }
 
 /** Azonnali WS újracsatlakozás (új üzenettípus nélkül, a meglévő kliens újraindításával) */

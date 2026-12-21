@@ -1,11 +1,14 @@
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { SeriesSwatch } from "@/components/chart/ChartLegend";
 import { FDW_CYCLES, PHASE_WINDOWS_MS, ROOM_PHASE_CAP } from "@/dsp/roomAnalysis";
+import { useDspStore } from "@/store/dspStore";
+import { engineEqActive } from "@/store/roomAppliedPersist";
 import { useToolsStore } from "@/store/toolsStore";
 import { CorrectionPanel } from "@/views/measure/CorrectionPanel";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { PointList } from "@/views/measure/PointList";
+import { hasVerifyData, VerifyPanel } from "@/views/measure/VerifyPanel";
 import { useMeasureModel, useT, type MeasureModel, type T } from "@/views/measure/useMeasureModel";
 
 /** Összecsukható inspektor-rész: a fejléc a jelenlegi értéket is mutatja (terv 3.4). */
@@ -176,14 +179,21 @@ function MeasureHelp({ model, t }: { model: MeasureModel; t: T }) {
 
 /**
  * F3 inspektor (terv 3.4): Mérések (pontlista, csatorna), Görbék, Nézet beállításai (összecsukva, a fejléc mutatja
- * az értéket), Szobakorrekció (összecsukva, de a Frekvenciamenet nézetben magától nyitva) és Súgó.
+ * az értéket), Szobakorrekció (összecsukva, de a Frekvenciamenet nézetben magától nyitva), Ellenőrzés (U3d, csak
+ * ellenőrző pont mellett) és Súgó.
  */
 export function MeasureInspector() {
   const t = useT();
   const model = useMeasureModel();
   const m = useMeasureStore();
   const applied = useToolsStore((s) => s.room.applied);
+  // Újratöltés vagy másik eszköz után a felület nem tudja, melyik korrekció él, de azt igen, hogy a motorban él EQ
+  const engineEq = useDspStore(engineEqActive);
   const hasResult = useToolsStore((s) => s.room.result !== null);
+  const hasVerify = useToolsStore((s) => hasVerifyData(s.room.result));
+  const verifyRound = useToolsStore((s) => s.room.result?.verify_round);
+  // Alapból nyitva (az ellenőrzés eredménye miatt nyitják meg az inspektort); a munkamenetben összecsukható
+  const [verifyOpen, setVerifyOpen] = useState(true);
   const settings = viewSettings(model, t);
   const eqOpen = m.eqOpen ?? model.view === "response";
   // Az elemezhető pontok száma: a motor pontlistájának `has_ir` jelzése (pontos adat, nem becslés). A csatornánkénti
@@ -220,12 +230,27 @@ export function MeasureInspector() {
       <Section
         id="eq"
         title={t("meas.eqTitle")}
-        summary={!hasResult ? undefined : applied ? t("meas.eqApplied") : t("meas.eqNotApplied")}
+        summary={
+          !hasResult ? undefined : applied ? t("meas.eqApplied") : engineEq ? t("meas.eqEngineActive") : t("meas.eqNotApplied")
+        }
         open={eqOpen}
         onToggle={() => m.setEqOpen(!eqOpen)}
       >
         <CorrectionPanel t={t} />
       </Section>
+
+      {/* U3d: „Ellenőrzés” (a Szobakorrekció alatt; ellenőrző pont nélkül rejtve) */}
+      {hasVerify && (
+        <Section
+          id="verify"
+          title={t("verify.sectionTitle")}
+          summary={typeof verifyRound === "number" ? t("verify.roundOnly", { round: verifyRound }) : undefined}
+          open={verifyOpen}
+          onToggle={() => setVerifyOpen(!verifyOpen)}
+        >
+          <VerifyPanel t={t} />
+        </Section>
+      )}
 
       <Section id="help" title={t("meas.helpTitle")} open={m.helpOpen} onToggle={() => m.setHelpOpen(!m.helpOpen)}>
         <MeasureHelp model={model} t={t} />
