@@ -233,6 +233,8 @@ export function PhaseSmoothPanel({ model, t }: { model: MeasureModel; t: T }) {
 export function phaseSmoothHelpLines(t: T): string[] {
   return [
     t("phase.smooth.help.onlyDelay"),
+    // M3c: a sáv alji emelkedés a módszer velejárója, nem túllógás
+    t("phase.smooth.help.bottomRise"),
     t("phase.smooth.help.loo"),
     t("phase.smooth.help.helper"),
     t("phase.smooth.help.release"),

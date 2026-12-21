@@ -1,11 +1,12 @@
 /**
  * S10-M3b (vállalt kockázat): a hibás terület sávozása.
- *  - a túllógás ott van, ahol a beállítás utáni görbe a segédvonal fölé megy, a segédvonal és a görbe között;
+ *  - a túllógás (M3c) ott van, ahol a beállítás egy mért völgyet a megemelt csúcs fölé tölt, a görbe és a megemelt
+ *    csúcsszint között;
  *  - a völgy nélküli késés ott, ahol a szűrő völgyön kívül jelentősen késleltet, a mért és a beállított görbe között;
  *  - helyes beállításnál nincs sávozás; egy kapcsolóval kivehető; számot vagy feliratot nem rajzol.
  */
 import { describe, expect, it } from "vitest";
-import { addedGdMs, helperLineMs, psBand, PS_WARN, type PhaseSmoothSection } from "@/dsp/phaseSmooth";
+import { addedGdMs, psBand, PS_WARN, type PhaseSmoothSection } from "@/dsp/phaseSmooth";
 import { highlightSpans, PHASE_SMOOTH_HIGHLIGHT, phaseSmoothHighlightLayer } from "@/views/measure/phaseSmoothHighlight";
 import type { AnalysisExcessCommonResult } from "@/ws/protocol";
 
@@ -48,29 +49,43 @@ const BAND = psBand(30, 500)!;
 describe("S10-M3b: sávozás helye", () => {
   it("helyes beállításnál nincs sávozás", () => {
     const res = fixture();
-    expect(highlightSpans(res, [GOOD], BAND, helperLineMs(res, BAND))).toEqual([]);
-    expect(highlightSpans(res, [], BAND, helperLineMs(res, BAND))).toEqual([]);
+    expect(highlightSpans(res, [GOOD], BAND)).toEqual([]);
+    expect(highlightSpans(res, [], BAND)).toEqual([]);
   });
 
-  it("túllógás: a segédvonal fölötti rész, a segédvonal és a görbe között; völgy nélküli késés a völgyön kívül", () => {
+  it("túllógás (M3c): a púppá töltött völgyben, a beállítás utáni görbe és a megemelt csúcsszint között", () => {
     const res = fixture();
-    const helper = helperLineMs(res, BAND)!;
-    // Keskeny (Q = 2,5) szakasz: a fő hatása a 150 Hz körüli, völgyön kívüli rész (egy Q = 1-esé 30 Hz-ig ér)
-    const secs = [GOOD, { f0: 150, q: 2.5 }];
-    const spans = highlightSpans(res, secs, BAND, helper);
+    // A völgy (40 Hz) kétszeres feltöltése: a völgyből púp lesz
+    const secs = [GOOD, GOOD];
+    const spans = highlightSpans(res, secs, BAND);
     const add = addedGdMs(res.freq, secs, SR);
+    // A mért csúcs a 30–300 Hz-es sávban (független számolás), és a beállítás utáni szintje
+    let pk = -1;
+    res.freq.forEach((f, i) => {
+      if (f >= 30 && f <= 300 && (pk < 0 || res.excess_gd_ms[i]! > res.excess_gd_ms[pk]!)) pk = i;
+    });
+    const level = res.excess_gd_ms[pk]! + add[pk]!;
     const over = spans.filter((s) => s.kind === "over");
-    const noV = spans.filter((s) => s.kind === "no_valley");
     expect(over.length).toBeGreaterThan(0);
-    expect(noV.length).toBeGreaterThan(0);
     for (const s of over) {
       s.x.forEach((f, k) => {
-        expect(f).toBeGreaterThanOrEqual(30);
-        expect(f).toBeLessThanOrEqual(300);
-        expect(s.bottom[k]).toBe(helper);
-        expect(s.top[k]!).toBeGreaterThan(helper + PS_WARN.overMs);
+        // Csak a mért völgyben (correctable: 30–60 Hz)
+        expect(f >= 30 && f <= 60).toBe(true);
+        expect(s.bottom[k]).toBeCloseTo(level, 12);
+        expect(s.top[k]!).toBeGreaterThan(level + PS_WARN.overMs);
       });
     }
+    expect(over.some((s) => s.x[0]! <= 40 && s.x[s.x.length - 1]! >= 40)).toBe(true);
+  });
+
+  it("völgy nélküli késés a völgyön kívül, a mért és a beállított görbe között", () => {
+    const res = fixture();
+    // Keskeny (Q = 2,5) szakasz: a fő hatása a 150 Hz körüli, völgyön kívüli rész (egy Q = 1-esé 30 Hz-ig ér)
+    const secs = [GOOD, { f0: 150, q: 2.5 }];
+    const spans = highlightSpans(res, secs, BAND);
+    const add = addedGdMs(res.freq, secs, SR);
+    const noV = spans.filter((s) => s.kind === "no_valley");
+    expect(noV.length).toBeGreaterThan(0);
     for (const s of noV) {
       s.x.forEach((f, k) => {
         // A völgyön (30–60 Hz) kívül, a sávon belül; a sáv a mért és a beállított görbe között
@@ -87,7 +102,7 @@ describe("S10-M3b: sávozás helye", () => {
 
   it("egy kapcsolóval kivehető, és nem rajzol szöveget", () => {
     const res = fixture();
-    const spans = highlightSpans(res, [{ f0: 150, q: 1 }], BAND, helperLineMs(res, BAND));
+    const spans = highlightSpans(res, [{ f0: 150, q: 1 }], BAND);
     expect(PHASE_SMOOTH_HIGHLIGHT).toBe(true);
     expect(phaseSmoothHighlightLayer(spans, false)).toBeNull();
     expect(phaseSmoothHighlightLayer([], true)).toBeNull();

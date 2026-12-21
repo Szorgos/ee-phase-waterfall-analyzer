@@ -237,9 +237,46 @@ export function psMasks(
 }
 
 /**
+ * S10-M3c – „völgyből púp” (a tulajdonos döntései: „Túlnyomás csak a völgyeknél (Javasolt)”, majd „Völgyből púp
+ * legyen a jel (Javasolt)”). Egy mért völgy (a motor `correctable` sávja a javítás sávján belül) akkor túltöltött, ha
+ * a beállítás utáni görbe ott magasabb, mint a beállítás utáni görbe a mért csúcs frekvenciáján (`PS_WARN.overMs`
+ * tűréssel). A mindentáteresztő szűrő a frekvenciája alatt is késleltet, ezért a csúcs maga is megemelkedik: a
+ * segédvonalhoz (a MÉRT csúcshoz) mérve a sáv alja és a csúcs melletti völgyszél szinte mindig „túllógna” (a valódi
+ * B1-mérésen az első völgy 50 Hz-en csak 0,5 ms-mal van a csúcs alatt). A segédvonal helye nem változik.
+ * `level`: a megemelt csúcsszint (csak a sávozás alja; nem rajzolódik ki, és szám sem jelenik meg).
+ * A figyelmeztetés és az M3b sávozása is ezt használja.
+ */
+export function overfillMask(
+  res: Pick<AnalysisExcessCommonResult, "freq" | "excess_gd_ms" | "correctable">,
+  band: readonly [number, number] | null,
+  add: readonly number[]
+): { mask: boolean[]; level: number | null } {
+  // A mért csúcs helye a javítás sávjában (ugyanaz, mint a segédvonalé)
+  let peak = -1;
+  if (band)
+    res.freq.forEach((f, i) => {
+      const v = res.excess_gd_ms[i];
+      if (f >= band[0] && f <= band[1] && finite(v) && (peak < 0 || v > (res.excess_gd_ms[peak] as number))) peak = i;
+    });
+  if (!band || peak < 0) return { mask: res.freq.map(() => false), level: null };
+  const level = (res.excess_gd_ms[peak] as number) + add[peak]!;
+  const mask = res.freq.map((f, i) => {
+    const v = res.excess_gd_ms[i];
+    return (
+      f >= band[0] &&
+      f <= band[1] &&
+      inBands(f, res.correctable) &&
+      finite(v) &&
+      v + add[i]! > level + PS_WARN.overMs
+    );
+  });
+  return { mask, level };
+}
+
+/**
  * A figyelmeztetések fajtái (6.1/1c, 1e). A szöveg a kódból jön, szám, irány és lépés nélkül.
  * - `center_no_valley` (szakaszonként): a szakasz közepén nincs mért völgy;
- * - `over_helper`: az előnézet a sávon belül a segédvonal fölé megy;
+ * - `over_helper`: a beállítás egy mért völgyet a megemelt csúcs fölé tölt, a völgyből púp lesz (M3c);
  * - `spread_up`: a sávon belüli szórás a beállítással nő;
  * - `out_high`: jelentős hozzáadott késés a javítás sávja fölött;
  * - `out_low`: a hozzáadott késés főként a javítás sávja alatti, nem vizsgált részre esik;
@@ -272,11 +309,10 @@ export function evaluatePhaseSmooth(
   if (sections.length === 0 || !band) return { warnings, sectionNoValley };
 
   const add = addedGdMs(res.freq, sections, res.sr);
-  const helper = helperLineMs(res, band);
   const { inBand, uncertain } = psMasks(res, band);
+  const over = overfillMask(res, band, add).mask.some(Boolean);
   const meas: number[] = [];
   const prev: number[] = [];
-  let over = false;
   let unc = false;
   let maxHigh = 0;
   let maxIn = 0;
@@ -291,7 +327,6 @@ export function evaluatePhaseSmooth(
     if (!finite(v)) return;
     meas.push(v);
     prev.push(v + a);
-    if (helper !== null && v + a > helper + PS_WARN.overMs) over = true;
     if (uncertain[i] && a > PS_WARN.sigMs) unc = true;
   });
   if (res.correctable.every(([lo, hi]) => hi < band[0] || lo > band[1])) warnings.push("no_valleys");

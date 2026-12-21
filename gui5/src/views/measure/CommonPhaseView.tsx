@@ -640,7 +640,7 @@ export function CommonPhaseBody({ model, wheelZoom, t }: { model: MeasureModel; 
         : null;
     // S10-M3b (vállalt kockázat): a hibás terület sávozása; kivétele: PHASE_SMOOTH_HIGHLIGHT = false
     const hatch =
-      ps && ps.preview ? phaseSmoothHighlightLayer(highlightSpans(res, psSections, ps.band, ps.helper)) : null;
+      ps && ps.preview ? phaseSmoothHighlightLayer(highlightSpans(res, psSections, ps.band)) : null;
     return {
       under: composeUnder(base, hatch, helper),
       strip: statusStrip(stripSegments(derived.list, domain, t)),

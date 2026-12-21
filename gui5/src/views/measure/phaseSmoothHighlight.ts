@@ -5,12 +5,13 @@
 // fájlnak és a `CommonPhaseView` egyetlen hívásának törlése), ha egy szabadalmi ügyvédi vélemény így kívánja.
 //
 // Mit jelöl (csak sávozással; szám, pontszám, „jó” jelzés és irány nélkül):
-//  - `over`: ahol a beállítás utáni görbe a sávon belül a segédvonal fölé lóg (a görbe és a segédvonal között);
+//  - `over`: ahol a beállítás egy mért völgyet a megemelt csúcs fölé tölt, és a völgyből púp lesz (M3c; a
+//    beállítás utáni görbe és a megemelt csúcsszint között; a szint nem rajzolódik ki);
 //  - `no_valley`: annak a szakasznak a fő hatása, amelynek a közepén nincs mért völgy (a mért és a beállítás utáni
 //    görbe között).
 
 import { uiColor, type ChartLayers, type LayerGeom } from "@/components/chart/MeasureChart";
-import { addedGdMs, psMasks, PS_WARN, type PhaseSmoothSection } from "@/dsp/phaseSmooth";
+import { addedGdMs, overfillMask, psMasks, PS_WARN, type PhaseSmoothSection } from "@/dsp/phaseSmooth";
 import type { AnalysisExcessCommonResult } from "@/ws/protocol";
 
 /** AZ EGYETLEN KAPCSOLÓ: `false` → nincs kiemelés (a figyelmeztetések, az előnézet és a segédvonal maradnak). */
@@ -27,8 +28,7 @@ export interface HighlightSpan {
 export function highlightSpans(
   res: Pick<AnalysisExcessCommonResult, "freq" | "excess_gd_ms" | "sr" | "correctable" | "dip_bands" | "raw_correctable">,
   sections: readonly PhaseSmoothSection[],
-  band: readonly [number, number] | null,
-  helper: number | null
+  band: readonly [number, number] | null
 ): HighlightSpan[] {
   if (!band || sections.length === 0) return [];
   const add = addedGdMs(res.freq, sections, res.sr);
@@ -62,8 +62,13 @@ export function highlightSpans(
       } else cur = null;
     });
   };
-  if (helper !== null)
-    collect("over", (i, v) => (v + add[i]! > helper + PS_WARN.overMs ? [v + add[i]!, helper] : null));
+  // M3c: túllógás csak a mért völgyekben (a figyelmeztetéssel azonos maszk); a sáv alji emelkedés nem túllógás.
+  // A sávozás a beállítás utáni görbe és a megemelt csúcsszint között; a szint maga nem rajzolódik ki
+  const of = overfillMask(res, band, add);
+  if (of.level !== null) {
+    const level = of.level;
+    collect("over", (i, v) => (of.mask[i] ? [v + add[i]!, level] : null));
+  }
   collect("no_valley", (i, v) => (lobe[i] && add[i]! > PS_WARN.sigMs ? [v + add[i]!, v] : null));
   return out;
 }
