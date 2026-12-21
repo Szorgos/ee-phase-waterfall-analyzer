@@ -284,6 +284,8 @@ void testFieldLevelUndo() {
     }
     {
         // Dither: a kikapcsolása nem fokozatváltás; a bejegyzés marad, a dither kikapcsolva marad.
+        // A tulajdonos 2. döntése szerint a Legjobb felismerése szigorú: ditherMode=0-val „Egyéni”,
+        // de a többi fokozatmező visszaállt a Legjobb értékeire.
         audioopt::AudioOptions o = baseOpts();
         o.upsampleEngine = 0;
         ParamData p = bestParams();
@@ -292,7 +294,9 @@ void testFieldLevelUndo() {
         p.ditherMode = 0;
         check(!log.prune(o, p) && findEntry(log, StepId::Tier), "a dither kikapcsolása után a tier bejegyzés marad");
         log.undoAll(o, p);
-        check(liveq::matchTierParams(p) == liveq::kTierBest, "a fokozat visszaáll");
+        check(liveq::matchTierParams(p) == liveq::kTierNone, "szigorú Legjobb: kikapcsolt ditherrel visszavonás után „Egyéni”");
+        check(p.eqMode == 3 && p.playerEqRank == 16 && p.loudMode == 7 && p.limOversampling == 22,
+              "a többi fokozatmező visszaáll a Legjobb értékeire");
         check(p.ditherMode == 0, "a kikapcsolt dithert a visszavonás nem kapcsolja vissza");
     }
     {

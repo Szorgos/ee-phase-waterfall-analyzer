@@ -331,6 +331,11 @@ public:
      *  külső fő láncot a hívó állítja. A feldolgozás indítása előtt hívd. */
     void setLiveCap(bool on, bool lowPower = false) { for (auto& c : chains_) c->setLiveCap(on, lowPower); }
 
+    /** Jelzi a zónák (saját) láncainak, hogy a jel a lánc előtt már módosult (valós idejű, csak atomi írás). */
+    void setInputModified(bool modified) noexcept {
+        for (int k = external_ ? 1 : 0; k < kMaxOutputs; ++k) chains_[k]->setInputModified(modified);
+    }
+
     /** A zónák láncának háttérszálai (FIR-módok, konvolver); a motor indítja és állítja le. */
     void startWorkers() { for (auto& c : chains_) c->startWorker(); }
     void stopWorkers() { for (auto& c : chains_) c->stopWorker(); }

@@ -475,6 +475,8 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
     pending_.reset();
     ringFrames_ = std::max<size_t>(rate_, kChunkFrames * 2);   // kb. 1 s
     ring_.assign(ringFrames_ * 2, 0.0f);
+    modRing_.assign(ringFrames_, 0u);
+    preDspModified_.store(false, std::memory_order_relaxed);
     wr_ = rd_ = played_ = base_ = 0;
     eof_ = finished_ = draining_ = false;
     std::string err;
@@ -1037,9 +1039,11 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
             size_t flFrames = 0;
             upsampler_.flush(upsampleOutBuf_.data(), cap, flFrames);
             for (size_t i = 0; i < flFrames; ++i) {
-                const size_t idx = static_cast<size_t>((w + i) % ringFrames_) * 2;
+                const size_t pos = static_cast<size_t>((w + i) % ringFrames_);
+                const size_t idx = pos * 2;
                 ring_[idx] = upsampleOutBuf_[2 * i];
                 ring_[idx + 1] = upsampleOutBuf_[2 * i + 1];
+                modRing_[pos] = 1u;   // felmintavételező szűrő kiürítése: a jel már módosult
             }
             wr_.store(w + flFrames, std::memory_order_release);
             // A1: a szűrő kiürítésekor (drain) a bemeneti keretek hangideje már el lett könyvelve,
@@ -1104,16 +1108,21 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
             size_t outFrames = 0;
             upsampler_.process(stereoMixBuf_.data(), got, upsampleOutBuf_.data(), cap, outFrames);
             for (size_t i = 0; i < outFrames; ++i) {
-                const size_t idx = static_cast<size_t>((w + i) % ringFrames_) * 2;
+                const size_t pos = static_cast<size_t>((w + i) % ringFrames_);
+                const size_t idx = pos * 2;
                 ring_[idx] = upsampleOutBuf_[2 * i];
                 ring_[idx + 1] = upsampleOutBuf_[2 * i + 1];
+                modRing_[pos] = 1u;   // fel-/le-mintavételezés vagy szűrő a DAC rátáján
             }
             wr_.store(w + outFrames, std::memory_order_release);
         } else {
+            const uint8_t segMod = (gain != 1.0f || srcCh != 2 || s.dsdRate > 0) ? 1u : 0u;
             for (size_t i = 0; i < got; ++i) {
-                const size_t idx = static_cast<size_t>((w + i) % ringFrames_) * 2;
+                const size_t pos = static_cast<size_t>((w + i) % ringFrames_);
+                const size_t idx = pos * 2;
                 ring_[idx] = stereoMixBuf_[2 * i];
                 ring_[idx + 1] = stereoMixBuf_[2 * i + 1];
+                modRing_[pos] = segMod;
             }
             wr_.store(w + got, std::memory_order_release);
         }
@@ -1124,6 +1133,7 @@ bool FilePlayer::fillLocked(std::chrono::steady_clock::time_point sliceEnd, bool
 void FilePlayer::render(float* stereo, size_t frames) {
     if (state_.load(std::memory_order_acquire) != State::Playing) {
         std::memset(stereo, 0, frames * 2 * sizeof(float));
+        reportInputModified(false);
         return;
     }
     const uint32_t gen = fadeCmdGen_.load(std::memory_order_acquire);
@@ -1172,6 +1182,7 @@ void FilePlayer::render(float* stereo, size_t frames) {
     if (rtFadeMode_ == FadeCmd::Silence || (rtFadeMode_ == FadeCmd::FadeOut && rtFadeRem_ == 0u)) {
         std::memset(stereo, 0, frames * 2 * sizeof(float));
         if (rtFadeMode_ == FadeCmd::FadeOut) fadeOutDone_.store(true, std::memory_order_release);
+        reportInputModified(false);
         return;
     }
     // A hangfolyam eleji csend (kattanásmentes váltás): a DAC ez alatt áll az új órajelre; a pozíciót nem lépteti
@@ -1179,7 +1190,10 @@ void FilePlayer::render(float* stereo, size_t frames) {
         const size_t z = static_cast<size_t>(std::min<uint64_t>(frames, lead));
         std::memset(stereo, 0, z * 2 * sizeof(float));
         leadIn_.store(lead - z);
-        if (z == frames) return;
+        if (z == frames) {
+            reportInputModified(false);
+            return;
+        }
         stereo += 2 * z;
         frames -= z;
     }
@@ -1189,19 +1203,24 @@ void FilePlayer::render(float* stereo, size_t frames) {
                                   ? std::min<size_t>(frames, static_cast<size_t>(rtFadeRem_))
                                   : frames;
     const size_t n = std::min<size_t>(wantFrames, avail);
+    uint8_t blkMod = 0u;
     if (rtFadeMode_ == FadeCmd::None) {
         // Normál lejátszás: szorzás nélküli, bitpontos másolás
         for (size_t i = 0; i < n; ++i) {
-            const size_t idx = static_cast<size_t>((r + i) % ringFrames_) * 2;
+            const size_t pos = static_cast<size_t>((r + i) % ringFrames_);
+            const size_t idx = pos * 2;
             stereo[2 * i] = ring_[idx];
             stereo[2 * i + 1] = ring_[idx + 1];
+            blkMod |= modRing_[pos];
         }
     } else if (rtFadeMode_ == FadeCmd::FadeIn) {
         const float inv = 1.0f / static_cast<float>(rtFadeLen_);
         for (size_t i = 0; i < n; ++i) {
-            const size_t idx = static_cast<size_t>((r + i) % ringFrames_) * 2;
+            const size_t pos = static_cast<size_t>((r + i) % ringFrames_);
+            const size_t idx = pos * 2;
             stereo[2 * i] = ring_[idx];
             stereo[2 * i + 1] = ring_[idx + 1];
+            blkMod |= modRing_[pos];
             if (rtFadeMode_ == FadeCmd::FadeIn) {
                 --rtFadeRem_;
                 if (rtFadeRem_ == 0u) {
@@ -1211,6 +1230,7 @@ void FilePlayer::render(float* stereo, size_t frames) {
                     rtGain_ = 1.0f - static_cast<float>(rtFadeRem_) * inv;
                     stereo[2 * i] *= rtGain_;
                     stereo[2 * i + 1] *= rtGain_;
+                    blkMod = 1u;
                 }
             }
         }
@@ -1219,9 +1239,11 @@ void FilePlayer::render(float* stereo, size_t frames) {
         for (size_t i = 0; i < n; ++i) {
             --rtFadeRem_;
             rtGain_ = static_cast<float>(rtFadeRem_) * inv;
-            const size_t idx = static_cast<size_t>((r + i) % ringFrames_) * 2;
+            const size_t pos = static_cast<size_t>((r + i) % ringFrames_);
+            const size_t idx = pos * 2;
             stereo[2 * i] = ring_[idx] * rtGain_;
             stereo[2 * i + 1] = ring_[idx + 1] * rtGain_;
+            blkMod = 1u;
         }
         if (n < wantFrames) {
             rtFadeRem_ = 0u;
@@ -1232,6 +1254,7 @@ void FilePlayer::render(float* stereo, size_t frames) {
         }
     }
     if (n < frames) std::memset(stereo + 2 * n, 0, (frames - n) * 2 * sizeof(float));
+    reportInputModified(blkMod != 0u);
     rd_.store(r + n, std::memory_order_release);
     played_.fetch_add(n);
     if (n < wantFrames && eof_.load()) {

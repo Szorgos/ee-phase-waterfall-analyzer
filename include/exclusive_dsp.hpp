@@ -117,6 +117,11 @@ public:
     virtual void startPauseFade(uint32_t sampleRate) { (void)sampleRate; }
     virtual bool pauseFadeDone() const { return true; }
     virtual void clearPauseFade() {}
+    /**
+     * Jelzi a láncnak, hogy a bemeneti jel a DSP-lánc előtt már módosult (felmintavételezés, ReplayGain,
+     * csatorna-keverés, DSD->PCM). Valós idejű szálról is hívható (csak atomi írás).
+     */
+    virtual void setInputModified(bool modified) noexcept { (void)modified; }
 };
 
 } // namespace ee_analyzer::player

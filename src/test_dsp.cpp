@@ -5326,8 +5326,11 @@ static void testPlayerLongFilter() {
         const auto [mxFlushC, lagFC, repFC, normFC] = tailAfter(convOnly, true, &latC);
         const auto [mxKeepC, lagKC, repKC, normKC] = tailAfter(convOnly, false, nullptr);
         (void)lagK; (void)repK; (void)normK; (void)lagKC; (void)repKC; (void)normKC;
-        CHECK(convOk && mxFlush == 0.0f && mxKeep > 0.1f,
-              "Legjobb fokozat + 0,5 s-os IR (lánckésés %.0f ms): ürítés után a csend kimenete bitre csend (max %.3g; "
+        // A Legjobb fokozat (H3) aktív módosító láncnál (konvolver) 24 bites zajformált dithert is futtat:
+        // ürítés után nincs utózengés, legfeljebb a dither zajszintje (<= 4 LSB₂₄ ≈ 4,8e-7) maradhat.
+        const float maxDither24 = 4.0f / 8388608.0f;
+        CHECK(convOk && mxFlush <= maxDither24 && mxKeep > 0.1f,
+              "Legjobb fokozat + 0,5 s-os IR (lánckésés %.0f ms): ürítés után nincs utózengés, csak legfeljebb 24 bites dither (max %.3g; "
               "ürítés nélkül %.3f)", 1000.0 * lat / sr, mxFlush, mxKeep);
         CHECK(convOk && mxFlushC == 0.0f && mxKeepC > 0.1f,
               "csak konvolver (0,45 s-os visszhang, lánckésés %zu minta): ürítés után nincs utózengés (max %.3g; ürítés "
@@ -5935,6 +5938,284 @@ static void testEqKernelBlockTime() {
     }
 }
 
+/**
+ * Legjobb fokozat – dither (H3, H4/a, H4/b, H4/c, szigorú Legjobb-felismerés).
+ */
+static void testBestTierDither() {
+    std::printf("[9g] Legjobb fokozat: dither (H3, H4/a, H4/b, H4/c) és szigorú felismerés\n");
+    constexpr uint32_t kSr = 48000;
+    constexpr size_t kBlk = 512;
+
+    auto rmsOf = [](const std::vector<float>& v, size_t start = 0) {
+        if (start >= v.size()) return 0.0;
+        double sum = 0.0;
+        const size_t n = v.size() - start;
+        for (size_t i = start; i < v.size(); ++i) sum += static_cast<double>(v[i]) * static_cast<double>(v[i]);
+        return std::sqrt(sum / static_cast<double>(n));
+    };
+
+    // 1. Legjobb, DSP nélkül: bitre azonos (AetherChain és ChainPlayerDsp 16 és 24 bites prepare()-rel)
+    {
+        ParamData d = transparentParams();
+        liveq::applyTier(d, liveq::kTierBest);
+        sanitizeParams(d);
+        CHECK(d.has(kFlagOutStage) && d.ditherMode == 2,
+              "H3: Legjobb bekapcsolja a kFlagOutStage-et és a 2-es dithert");
+        CHECK(!AetherChain::modifiesSignal(d),
+              "H3: önmagában a kFlagOutStage (semleges csatornákkal) nem számít módosításnak");
+
+        std::vector<float> srcL(kBlk * 4), srcR(kBlk * 4);
+        for (size_t i = 0; i < srcL.size(); ++i) {
+            // Szub-LSB minták (1e-7f) is: ha dither vagy kerekítés futna, ezek megváltoznának
+            const float base = (i % 7 == 0) ? 1e-7f : static_cast<float>(std::sin(2.0 * 3.14159265358979323846 * 997.0 * i / kSr) * 0.25);
+            srcL[i] = base;
+            srcR[i] = -base;
+        }
+
+        // AetherChain
+        {
+            AetherChain ch;
+            ch.setSampleRate(kSr);
+            ch.setOutputGain(1.0f);
+            ch.setInputModified(false);
+            ch.applyParamsRT(d);
+            std::vector<float> L = srcL, R = srcR;
+            for (size_t off = 0; off < L.size(); off += kBlk) ch.process(L.data() + off, R.data() + off, kBlk);
+            CHECK(std::memcmp(L.data(), srcL.data(), L.size() * sizeof(float)) == 0 &&
+                      std::memcmp(R.data(), srcR.data(), R.size() * sizeof(float)) == 0,
+                  "H3 bitpontosság (AetherChain): Legjobb, DSP nélkül bitre azonos (szub-LSB is)");
+        }
+
+        // ChainPlayerDsp 16 és 24 bites prepare()-rel (a prepare() flushRT 5 ms-os felúsztatása után minden blokk bitre azonos)
+        for (const int devBits : { 16, 24 }) {
+            player::ChainPlayerDsp dsp(d);
+            dsp.prepare(kSr, kBlk, devBits);
+            dsp.setInputModified(false);
+            std::vector<float> warm(kBlk * 2, 0.0f);
+            dsp.process(warm.data(), kBlk);
+            std::vector<float> interleaved(srcL.size() * 2), orig;
+            for (size_t i = 0; i < srcL.size(); ++i) {
+                interleaved[2 * i] = srcL[i];
+                interleaved[2 * i + 1] = srcR[i];
+            }
+            orig = interleaved;
+            for (size_t off = 0; off < srcL.size(); off += kBlk) dsp.process(interleaved.data() + off * 2, kBlk);
+            CHECK(std::memcmp(interleaved.data(), orig.data(), orig.size() * sizeof(float)) == 0,
+                  "H3 bitpontosság (ChainPlayerDsp, %d bit): Legjobb, DSP nélkül bitre azonos", devBits);
+        }
+    }
+
+    // 2. Legjobb + EQ: 2-es mód (zajformált) spektruma vs 1-es mód (TPDF)
+    {
+        auto captureSilence = [&](int32_t ditherMode, int devBits, size_t nFrames) {
+            ParamData d = transparentParams();
+            d.set(kFlagEq, true);
+            d.numBands = 1;
+            d.bands[0].type = static_cast<int32_t>(EqBandType::Bell);
+            d.bands[0].freq = 1000.0f;
+            d.bands[0].gainDb = 0.0f;
+            d.bands[0].q = 1.0f;
+            d.eqMode = static_cast<int32_t>(EqMode::Iir);
+            d.set(kFlagOutStage, true);
+            d.ditherMode = ditherMode;
+            d.ditherBits = devBits;
+            sanitizeParams(d);
+            AetherChain ch;
+            ch.setSampleRate(kSr);
+            ch.setDeviceDitherBits(devBits);
+            ch.applyParamsRT(d);
+            std::vector<float> L(nFrames, 0.0f), R(nFrames, 0.0f);
+            for (size_t off = 0; off < nFrames; off += kBlk) {
+                const size_t m = std::min(kBlk, nFrames - off);
+                ch.process(L.data() + off, R.data() + off, m);
+            }
+            return L;
+        };
+
+        // 16 bites rács és spektrum (DFT: kis fix mintaszám, gyors és külső FFT nélkül pontos)
+        constexpr size_t kN = 1024;
+        constexpr size_t kSkip = 512;
+        const std::vector<float> tpdf = captureSilence(1, 16, kSkip + kN);
+        const std::vector<float> shaped = captureSilence(2, 16, kSkip + kN);
+
+        bool onGrid16 = true;
+        for (size_t i = kSkip; i < kSkip + kN; ++i) {
+            const double q = static_cast<double>(shaped[i]) * 32768.0;
+            if (std::fabs(q - std::round(q)) > 1e-3) { onGrid16 = false; break; }
+        }
+        CHECK(onGrid16, "H3 zajformált dither: 16 bites rácson kvantál");
+
+        auto bandPower = [&](const std::vector<float>& x, double fLo, double fHi) {
+            double p = 0.0;
+            const size_t kLo = std::max<size_t>(1, static_cast<size_t>(std::ceil(fLo * kN / kSr)));
+            const size_t kHi = std::min<size_t>(kN / 2 - 1, static_cast<size_t>(std::floor(fHi * kN / kSr)));
+            const double twoPiOverN = 2.0 * 3.14159265358979323846 / static_cast<double>(kN);
+            for (size_t k = kLo; k <= kHi; ++k) {
+                double re = 0.0, im = 0.0;
+                for (size_t n = 0; n < kN; ++n) {
+                    const double s = static_cast<double>(x[kSkip + n]);
+                    const double a = twoPiOverN * static_cast<double>(k) * static_cast<double>(n);
+                    re += s * std::cos(a);
+                    im -= s * std::sin(a);
+                }
+                p += (re * re + im * im);
+            }
+            return p;
+        };
+
+        const double lowT = bandPower(tpdf, 100.0, 2000.0);
+        const double lowS = bandPower(shaped, 100.0, 2000.0);
+        const double hiT = bandPower(tpdf, 18000.0, 23000.0);
+        const double hiS = bandPower(shaped, 18000.0, 23000.0);
+        const double lowDiffDb = 10.0 * std::log10((lowS + 1e-30) / (lowT + 1e-30));
+        const double hiDiffDb = 10.0 * std::log10((hiS + 1e-30) / (hiT + 1e-30));
+        const double totT = rmsOf(tpdf, kSkip);
+        const double totS = rmsOf(shaped, kSkip);
+        const double ratioPow = (totS * totS) / std::max(totT * totT, 1e-30);
+        CHECK(lowDiffDb <= -10.0 && hiDiffDb >= 3.5 && hiDiffDb <= 8.0 && ratioPow >= 1.5 && ratioPow <= 2.6,
+              "H3 zajformálás spektruma: 100 Hz-2 kHz %.1f dB (<= -10), 18-23 kHz %+.1f dB (~+5..6), összteljesítmény %.2fx (~2.0x)",
+              lowDiffDb, hiDiffDb, ratioPow);
+    }
+
+    // 3. H4/a: élő úton (deviceBits == 0) Legjobbnál 24 bit, 16 bites eszköznél 16 bit; a mentett érték változatlan
+    {
+        ParamData d = transparentParams();
+        d.set(kFlagEq, true);
+        d.ditherBits = 16;   // mentett érték: 16 bit
+        liveq::applyTier(d, liveq::kTierBest);
+        sanitizeParams(d);
+
+        AetherChain ch;
+        ch.setSampleRate(kSr);
+        ch.setDeviceDitherBits(0);   // ismeretlen / lebegőpontos élő út
+        ch.applyParamsRT(d);
+        std::vector<float> L(kBlk * 4, 0.0f), R(kBlk * 4, 0.0f);
+        for (size_t off = 0; off < L.size(); off += kBlk) ch.process(L.data() + off, R.data() + off, kBlk);
+        const double rmsLive = rmsOf(L, kBlk * 2);
+        CHECK(rmsLive > 1e-8 && rmsLive < 2e-6 && ch.params().ditherBits == 16,
+              "H4/a élő út (deviceBits=0): mentett 16 bit mellett ténylegesen 24 bitre számol (RMS=%.2e, mentett=%d)",
+              rmsLive, ch.params().ditherBits);
+
+        ch.setDeviceDitherBits(16);  // 16 bites kizárólagos eszköz
+        std::fill(L.begin(), L.end(), 0.0f);
+        std::fill(R.begin(), R.end(), 0.0f);
+        for (size_t off = 0; off < L.size(); off += kBlk) ch.process(L.data() + off, R.data() + off, kBlk);
+        const double rms16 = rmsOf(L, kBlk * 2);
+        CHECK(rms16 > 1e-5,
+              "H4/a 16 bites eszköz (deviceBits=16): Legjobbnál 16 bitre számol (RMS=%.2e)", rms16);
+
+        // Más fokozatra váltva (Kiegyensúlyozott) a mentett 16 bit tér vissza ismeretlen eszköznél is
+        ParamData bal = d;
+        liveq::applyTier(bal, liveq::kTierBalanced);
+        sanitizeParams(bal);
+        ch.setDeviceDitherBits(0);
+        ch.applyParamsRT(bal);
+        std::fill(L.begin(), L.end(), 0.0f);
+        std::fill(R.begin(), R.end(), 0.0f);
+        for (size_t off = 0; off < L.size(); off += kBlk) ch.process(L.data() + off, R.data() + off, kBlk);
+        const double rmsBal = rmsOf(L, kBlk * 2);
+        CHECK(rmsBal > 1e-5,
+              "H4/a Kiegyensúlyozott (deviceBits=0): a mentett 16 bit megmaradt és érvényesül (RMS=%.2e)", rmsBal);
+    }
+
+    // 4. H4/b: setInputModified(true) átlátszó lánccal futtatja a dithert; false mellett bitpontos
+    {
+        ParamData d = transparentParams();
+        liveq::applyTier(d, liveq::kTierBest);
+        d.ditherBits = 16;
+        sanitizeParams(d);
+
+        AetherChain ch;
+        ch.setSampleRate(kSr);
+        ch.setDeviceDitherBits(16);
+        ch.applyParamsRT(d);
+
+        std::vector<float> L(kBlk * 2, 1e-7f), R(kBlk * 2, -1e-7f);
+        ch.setInputModified(false);
+        ch.process(L.data(), R.data(), kBlk);
+        bool exactOff = true;
+        for (size_t i = 0; i < kBlk; ++i)
+            if (L[i] != 1e-7f || R[i] != -1e-7f) { exactOff = false; break; }
+        CHECK(exactOff, "H4/b: inputModified=false mellett átlátszó lánc bitre azonos");
+
+        std::fill(L.begin(), L.end(), 0.0f);
+        std::fill(R.begin(), R.end(), 0.0f);
+        ch.setInputModified(true);
+        ch.process(L.data(), R.data(), kBlk);
+        ch.process(L.data() + kBlk, R.data() + kBlk, kBlk);
+        const double rmsMod = rmsOf(L, kBlk);
+        CHECK(rmsMod > 0.2 / 32768.0,
+              "H4/b: inputModified=true mellett átlátszó lánccal is fut a dither (RMS=%.2e)", rmsMod);
+    }
+
+    // 5. H4/c: Legjobb + limiter (16 bites limDither=6) + lánc végi 24 bites dither -> limDither ténylegesen 0
+    {
+        ParamData d = transparentParams();
+        d.set(kFlagLimiter, true);
+        d.limThresholdDb = 0.0f;
+        d.limDither = 6;   // 16 bit
+        d.ditherBits = 24;
+        liveq::applyTier(d, liveq::kTierBest);
+        sanitizeParams(d);
+
+        AetherChain ch;
+        ch.setSampleRate(kSr);
+        ch.setDeviceDitherBits(0);   // élő út -> 24 bites lánc végi dither
+        ch.applyParamsRT(d);
+        ch.waitIdle(2000);
+        std::vector<float> L(kBlk * 8, 0.0f), R(kBlk * 8, 0.0f);
+        for (size_t off = 0; off < L.size(); off += kBlk) ch.process(L.data() + off, R.data() + off, kBlk);
+        const double rmsBest = rmsOf(L, kBlk * 4);
+        CHECK(rmsBest > 1e-8 && rmsBest < 2e-6 && ch.params().limDither == 6,
+              "H4/c: Legjobbnál a limiter 16 bites dithere ténylegesen 0, a kimenet 24 bites zajú (RMS=%.2e, mentett limDither=%d)",
+              rmsBest, ch.params().limDither);
+
+        // Ha a lánc végi dither ki van kapcsolva (ditherMode=0), a mentett limDither=6 újra él
+        ParamData offD = d;
+        offD.ditherMode = 0;
+        sanitizeParams(offD);
+        ch.applyParamsRT(offD);
+        std::fill(L.begin(), L.end(), 0.0f);
+        std::fill(R.begin(), R.end(), 0.0f);
+        for (size_t off = 0; off < L.size(); off += kBlk) ch.process(L.data() + off, R.data() + off, kBlk);
+        const double rmsNoEndDither = rmsOf(L, kBlk * 4);
+        CHECK(rmsNoEndDither > 1e-5,
+              "H4/c: kikapcsolt lánc végi dither mellett a mentett 16 bites limiter-dither él (RMS=%.2e)",
+              rmsNoEndDither);
+    }
+
+    // 6. Szigorú Legjobb-felismerés és mellékhatások (live_quality.hpp:234 bestTier)
+    {
+        ParamData best = mqtest::tierParams(liveq::kTierBest);
+        CHECK(liveq::matchTierParams(best) == liveq::kTierBest, "szigorú Legjobb: teljes beállítás -> Best");
+        ParamData noDither = best;
+        noDither.ditherMode = 0;
+        CHECK(liveq::matchTierParams(noDither) == liveq::kTierNone, "szigorú Legjobb: ditherMode=0 -> Egyéni");
+        ParamData noOutStage = best;
+        noOutStage.set(kFlagOutStage, false);
+        CHECK(liveq::matchTierParams(noOutStage) == liveq::kTierNone, "szigorú Legjobb: kFlagOutStage=false -> Egyéni");
+
+        // Kis gépigény és Kiegyensúlyozott marad tűrő
+        ParamData lowNoD = mqtest::tierParams(liveq::kTierLow);
+        lowNoD.ditherMode = 0;
+        ParamData balNoD = mqtest::tierParams(liveq::kTierBalanced);
+        balNoD.ditherMode = 0;
+        CHECK(liveq::matchTierParams(lowNoD) == liveq::kTierLow &&
+                  liveq::matchTierParams(balNoD) == liveq::kTierBalanced,
+              "Kis gépigény és Kiegyensúlyozott dither nélkül is felismerhető marad");
+
+        // A live_quality.hpp bestTier szabálya: dither nélküli régi Legjobb 48 kHz-en NEM kapja a Legjobb-specifikus IIR Loudness ugrást
+        AetherChain ch;
+        ch.setLiveCap(true, false);
+        ch.setSampleRate(48000.0);
+        const ParamData effBest = ch.effectiveFor(best);
+        const ParamData effOld = ch.effectiveFor(noDither);
+        CHECK(effBest.loudMode == 0 && effOld.loudMode == 2,
+              "bestTier élő korlát: valódi Legjobb -> Loudness 0, dither nélküli Egyéni -> Loudness 2 (%d / %d)",
+              effBest.loudMode, effOld.loudMode);
+    }
+}
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify DSP modulteszt (EasyEffects könyvtárak)\n");
@@ -5957,6 +6238,7 @@ int main() {
     testMonoFirChain();
     testMonoFirBench();
     testLiveQuality();
+    testBestTierDither();
     testPlayerLongFilter();
     testEqKernelWorker();
     testAutogain();

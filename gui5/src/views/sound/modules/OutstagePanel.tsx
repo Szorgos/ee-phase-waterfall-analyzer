@@ -20,6 +20,7 @@ export function OutstagePanel() {
   const lang = useAppStore((s) => s.lang);
   const enabled = useDspStore((s) => s.modules.outstage);
   const os = useDspStore((s) => s.outstage);
+  const qualityTier = useDspStore((s) => s.quality?.tier);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
   const setOutstage = useDspStore((s) => s.setOutstage);
 
@@ -116,6 +117,11 @@ export function OutstagePanel() {
           onChange={(bits) => setOutstage({ bits: bits === 16 ? 16 : 24 })}
           testId="select-os-bits"
         />
+        {qualityTier === "best" && (
+          <p className="m-0 text-[11px] leading-relaxed text-accent-text" data-testid="os-best-bits-note">
+            {t("os.bestBitsNote")}
+          </p>
+        )}
 
         <div className="flex flex-col gap-1 text-[11px] leading-snug text-ink-subtle pt-1 border-t border-border">
           <p className="m-0">{t("os.ditherDesc")}</p>

@@ -340,6 +340,17 @@ public:
     bool isUpsampleFilterOnly() const {
         return !dopActive_.load() && upsampleActive_.load() && upsampleFilterOnly_.load();
     }
+    /**
+     * Célfüggvény a lánc előtti módosítás jelzéséhez (H4/b). A render() minden blokk végén meghívja (zár és foglalás
+     * nélkül, közvetlenül a DSP-lánc process() hívása előtt).
+     */
+    using InputModifiedFn = void (*)(void* ctx, bool modified) noexcept;
+    void setInputModifiedSink(InputModifiedFn fn, void* ctx) noexcept {
+        inputModCtx_.store(ctx, std::memory_order_relaxed);
+        inputModFn_.store(fn, std::memory_order_release);
+    }
+    /** Igaz, ha a legutóbb render()-rel kiadott blokkban a jel a DSP-lánc előtt már módosult (zármentes). */
+    bool isInputModifiedBeforeDsp() const noexcept { return preDspModified_.load(std::memory_order_relaxed); }
 
 private:
     /**
@@ -451,6 +462,15 @@ private:
 
     // gyűrűpuffer (sztereó keretek); írás: dekódoló szál, olvasás: kimenet szála
     std::vector<float> ring_;
+    std::vector<uint8_t> modRing_;          // keretenkénti H4/b jelző (1: a jel a DSP-lánc előtt már módosult)
+    std::atomic<bool> preDspModified_{false};
+    std::atomic<InputModifiedFn> inputModFn_{nullptr};
+    std::atomic<void*> inputModCtx_{nullptr};
+    void reportInputModified(bool modified) noexcept {
+        preDspModified_.store(modified, std::memory_order_relaxed);
+        if (const InputModifiedFn fn = inputModFn_.load(std::memory_order_acquire))
+            fn(inputModCtx_.load(std::memory_order_relaxed), modified);
+    }
     std::vector<int32_t> dopRing_;          // DoP módban: sztereó 24 bites DoP szavak (32 bites egészben)
     std::vector<uint8_t> dopRawBuf_;        // nyers DSD bájtok (interleaved)
     std::vector<uint8_t> dopPackBuf_;       // csatornánként 2 egymást követő DSD bájt a packDopFrames számára

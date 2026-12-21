@@ -4311,6 +4311,172 @@ static void testPauseResumeDeclick() {
     fs::remove(wavPath, ec);
 }
 
+/**
+ * H4/b: a lánc előtti módosítás jelzője (felmintavételezés, ReplayGain, mono, és gapless szegmensváltás)
+ * valódi FilePlayer + ChainPlayerDsp úton.
+ */
+static void testPreDspInputModified() {
+    std::printf("[H4/b] Lejátszó: lánc előtti módosítás jelzője és gapless szegmenskövetés\n");
+    constexpr uint32_t kSr = 44100;
+    constexpr size_t kFrames = 2048;   // szegmensenként több mint 4 blokk (512 keretes blokkoknál)
+    constexpr size_t kBlk = 512;
+
+    std::vector<float> stereoSrc(kFrames * 2, 0.0f), monoSrc(kFrames, 0.0f);
+    for (size_t i = 0; i < kFrames; ++i) {
+        const float v = (i % 9 == 0) ? 1e-7f : static_cast<float>(0.25 * std::sin(2.0 * 3.14159265358979323846 * 440.0 * i / kSr));
+        stereoSrc[2 * i] = v;
+        stereoSrc[2 * i + 1] = -v;
+        monoSrc[i] = v;
+    }
+    const std::string wavStereoA = tmpPath("aq_h4b_stereo_a.wav");
+    const std::string wavStereoB = tmpPath("aq_h4b_stereo_b.wav");
+    const std::string wavMono = tmpPath("aq_h4b_mono.wav");
+    const std::string mp3Rg = tmpPath("aq_h4b_rg.mp3");
+    writeWavFloat(wavStereoA, kSr, 2, stereoSrc);
+    writeWavFloat(wavStereoB, kSr, 2, stereoSrc);
+    writeWavFloat(wavMono, kSr, 1, monoSrc);
+    {
+        const std::vector<uint8_t> tag = id3Tag23({ id3Frame23("TXXX", txxx("REPLAYGAIN_TRACK_GAIN", "-6.00 dB")),
+                                                    id3Frame23("TXXX", txxx("REPLAYGAIN_TRACK_PEAK", "0.500000")) });
+        std::vector<uint8_t> mp3 = readFile(kData + "/player_stereo44.mp3");
+        std::vector<uint8_t> tagged = tag;
+        tagged.insert(tagged.end(), mp3.begin(), mp3.end());
+        std::ofstream f(mp3Rg, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(tagged.data()), static_cast<std::streamsize>(tagged.size()));
+    }
+
+    auto makeBestTransparent = []() {
+        ParamData pd = transparentParams();
+        liveq::applyTier(pd, liveq::kTierBest);
+        pd.ditherBits = 16;
+        sanitizeParams(pd);
+        return pd;
+    };
+
+    // 1. Érintetlen 44,1 kHz sztereó WAV + átlátszó Legjobb lánc -> inputModified=false, bitpontos
+    {
+        const ParamData pd = makeBestTransparent();
+        auto dsp = std::make_unique<ChainPlayerDsp>(pd);
+        auto* out = new DspChainOutput(*dsp, kBlk);
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setInputModifiedSink(
+            [](void* ctx, bool m) noexcept { static_cast<ChainPlayerDsp*>(ctx)->setInputModified(m); },
+            dsp.get());
+        std::string err;
+        CHECK(p.open(wavStereoA, &err), "H4/b érintetlen WAV megnyitva");
+        waitBuffered(p, kBlk * 2);
+        std::vector<float> buf(kBlk * 2);
+        // Az 1. blokkban lefut a ChainPlayerDsp::prepare() 5 ms-os (221 mintás) flushRT felúsztatása;
+        // a 2. blokktól az érintetlen sztereó WAV bitre azonos (szub-LSB mintákkal együtt).
+        CHECK(out->pullDsp(buf.data(), kBlk), "H4/b érintetlen bemelegítő blokk kiolvasva");
+        CHECK(out->pullDsp(buf.data(), kBlk), "H4/b érintetlen blokk kiolvasva");
+        CHECK(!p.isInputModifiedBeforeDsp(), "H4/b érintetlen sztereó WAV: isInputModifiedBeforeDsp == false");
+        CHECK(std::memcmp(buf.data(), stereoSrc.data() + kBlk * 2, kBlk * 2 * sizeof(float)) == 0,
+              "H4/b érintetlen sztereó WAV + Legjobb átlátszó lánc: bitre azonos (szub-LSB is)");
+        p.stop();
+    }
+
+    // 2. Felmintavételezés (44,1 -> 88,2 kHz) + átlátszó Legjobb lánc (16 bites dither) -> true és dither fut
+    {
+        const std::string wavSil = tmpPath("aq_h4b_sil.wav");
+        writeWavFloat(wavSil, kSr, 2, std::vector<float>(kFrames * 2, 0.0f));
+        const ParamData pd = makeBestTransparent();
+        auto dsp = std::make_unique<ChainPlayerDsp>(pd);
+        auto* out = new DspChainOutput(*dsp, kBlk);
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setInputModifiedSink(
+            [](void* ctx, bool m) noexcept { static_cast<ChainPlayerDsp*>(ctx)->setInputModified(m); },
+            dsp.get());
+        audioopt::AudioOptions opts;
+        opts.upsampleRule = audioopt::UpsampleRule::Double;
+        p.setUpsampleOptions(opts);
+        // 16 bites eszköz a kimeneten, hogy a dither RMS-e tisztán látszódjon
+        std::string err;
+        CHECK(p.open(wavSil, &err) && p.isUpsampleActive() && out->rate == 88200,
+              "H4/b felmintavételezés aktív (44,1 -> 88,2 kHz)");
+        dsp->prepare(88200, kBlk, 16);
+        std::vector<float> buf(kBlk * 2);
+        bool sawMod = false;
+        double maxRms = 0.0;
+        for (int b = 0; b < 6; ++b) {
+            waitBuffered(p, kBlk);
+            if (!out->pullDsp(buf.data(), kBlk)) break;
+            if (p.isInputModifiedBeforeDsp()) sawMod = true;
+            double e = 0.0;
+            for (float v : buf) e += double(v) * v;
+            maxRms = std::max(maxRms, std::sqrt(e / buf.size()));
+        }
+        CHECK(sawMod && maxRms > 0.2 / 32768.0,
+              "H4/b felmintavételezés + átlátszó lánc: jelző true és dither fut (maxRMS=%.2e)", maxRms);
+        p.stop();
+        std::error_code ec;
+        fs::remove(wavSil, ec);
+    }
+
+    // 3. ReplayGain != 0 dB -> true
+    {
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setReplayGain(1, 0.0f, true);
+        std::string err;
+        CHECK(p.open(mp3Rg, &err), "H4/b ReplayGain MP3 megnyitva");
+        waitBuffered(p, kBlk);
+        std::vector<float> buf(kBlk * 2);
+        out->pull(buf.data(), kBlk);
+        CHECK(p.isInputModifiedBeforeDsp(), "H4/b ReplayGain != 0 dB: isInputModifiedBeforeDsp == true");
+        p.stop();
+    }
+
+    // 4. Mono WAV -> true
+    {
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        std::string err;
+        CHECK(p.open(wavMono, &err), "H4/b mono WAV megnyitva");
+        waitBuffered(p, kBlk);
+        std::vector<float> buf(kBlk * 2);
+        out->pull(buf.data(), kBlk);
+        CHECK(p.isInputModifiedBeforeDsp(), "H4/b mono WAV: isInputModifiedBeforeDsp == true");
+        p.stop();
+    }
+
+    // 5. Gapless: átlátszó sztereó (A) -> mono -> átlátszó sztereó (B) ugyanazon a hangfolyamon
+    {
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setNextProvider([&](uint64_t afterToken, std::string& path, uint64_t& token) -> bool {
+            if (afterToken == 1) { path = wavMono; token = 2; return true; }
+            if (afterToken == 2) { path = wavStereoB; token = 3; return true; }
+            return false;
+        });
+        std::string err;
+        CHECK(p.open(wavStereoA, &err, 1), "H4/b gapless indítva (A -> mono -> B)");
+        std::vector<bool> flags;
+        std::vector<float> buf(kBlk * 2);
+        for (int b = 0; b < 14; ++b) {
+            waitBuffered(p, kBlk);
+            out->pull(buf.data(), kBlk);
+            if (b < 12) flags.push_back(p.isInputModifiedBeforeDsp());
+        }
+        // A: 0..2047 keret (blokk 0..3 -> false); mono: 2048..4095 (blokk 4..7 -> true); B: 4096..6143 (blokk 8..11 -> false)
+        const bool segA = flags.size() >= 12 && !flags[0] && !flags[1] && !flags[2] && !flags[3];
+        const bool segM = flags.size() >= 12 && flags[4] && flags[5] && flags[6] && flags[7];
+        const bool segB = flags.size() >= 12 && !flags[8] && !flags[9] && !flags[10] && !flags[11];
+        CHECK(segA && segM && segB,
+              "H4/b gapless szegmenskövetés: A=%d%d%d%d mono=%d%d%d%d B=%d%d%d%d",
+              (int)flags[0], (int)flags[1], (int)flags[2], (int)flags[3],
+              (int)flags[4], (int)flags[5], (int)flags[6], (int)flags[7],
+              (int)flags[8], (int)flags[9], (int)flags[10], (int)flags[11]);
+        p.stop();
+    }
+
+    std::error_code ec;
+    fs::remove(wavStereoA, ec);
+    fs::remove(wavStereoB, ec);
+    fs::remove(wavMono, ec);
+    fs::remove(mp3Rg, ec);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -4343,6 +4509,7 @@ int main() {
     testReopenForSettings();
     testOverloadedDecoderKeepsControl();
     testPauseResumeDeclick();
+    testPreDspInputModified();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

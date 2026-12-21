@@ -3708,6 +3708,45 @@ static void testBridgeQualityTier() {
     net::closeSocket(s);
     bridge.stop();
 
+    // H3 visszaállítás: kFlagOutStage = false és ditherMode = 0 -> best (be) -> undo (vissza false/0)
+    {
+        ParamData noD = orig;
+        noD.set(kFlagOutStage, false);
+        noD.ditherMode = 0;
+        noD.ditherBits = 16;
+        sanitizeParams(noD);
+        const ParamData noDOrig = noD;
+        audioopt::AudioOptions optsNoD = opts;
+        BridgeCallbacks cbNoD;
+        cbNoD.pullAudio = [](float*, size_t) -> size_t { return 0; };
+        cbNoD.sampleRate = [] { return 48000.0; };
+        cbNoD.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return noD; };
+        cbNoD.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); noD = p; };
+        cbNoD.audioOptionsJson = [&] { std::lock_guard<std::mutex> lk(mu); return "{\"opts\":" + audioopt::toJson(optsNoD) + ",\"caps\":{}}"; };
+        cbNoD.setAudioOptions = [&](const json::Value& v) { std::lock_guard<std::mutex> lk(mu); optsNoD = audioopt::fromJson(v, optsNoD); };
+        cbNoD.liveCap = true;
+        WebSocketBridge bridgeNoD(47909);
+        if (!bridgeNoD.start(cbNoD)) { CHECK(false, "quality H3: a híd elindul a 47909-es porton"); return; }
+        net::socket_t sN = wsConnectLive(47909, "/", &first);
+        if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(sN, "\"type\":\"state\"", 2000);
+        wsSendText(sN, R"({"type":"set_quality_tier","tier":"best"})");
+        (void)wsWaitForAll(sN, { "\"reason\":\"sync\"" }, 3000);
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            CHECK(noD.has(kFlagOutStage) && noD.ditherMode == 2 && noD.ditherBits == 16,
+                  "H3 híd: Legjobb bekapcsolja a kFlagOutStage-et és a 2-es dithert (mentett bit=%d marad)", noD.ditherBits);
+        }
+        wsSendText(sN, R"({"type":"undo_quality_tier"})");
+        (void)wsWaitForAll(sN, { "\"reason\":\"sync\"" }, 3000);
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            CHECK(std::memcmp(&noD, &noDOrig, sizeof(ParamData)) == 0,
+                  "H3 híd undo: kFlagOutStage=false és ditherMode=0 bájtra visszaáll");
+        }
+        net::closeSocket(sN);
+        bridgeNoD.stop();
+    }
+
     // Élő korlát nélküli platform (Windows, M4): a görbe a mentett módból, a lista jelzi a hiányt
     BridgeCallbacks cb2;
     cb2.pullAudio = [](float*, size_t) -> size_t { return 0; };

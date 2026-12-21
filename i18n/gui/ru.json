@@ -2774,5 +2774,7 @@
   "verify.rowChangedFreq": "{f0} → {f1} Hz: {g0} → {g1} dB, Q {q0} → {q1}",
   "meas.eqEngineActive": "EQ active in the engine",
   "verify.engineEqUnknown": "EQ is active in the engine, but it was not applied from here in this session (for example after reloading the page or from another device), so it is not known which correction or round it is. The verification measurement measures the current settings.",
-  "verify.inChainAlready": "The proposal (round {round}) is already in the engine chain. Another verification measurement shows its effect."
+  "verify.inChainAlready": "The proposal (round {round}) is already in the engine chain. Another verification measurement shows its effect.",
+  "os.bestBitsNote": "In Best tier, dither targets 24 bits (except on a known 16-bit exclusive output, where it uses 16 bits; your saved value is kept).",
+  "lim.bestDitherNote": "In Best tier, the chain-end noise-shaped dither is active, so the limiter's own dither is temporarily off (your saved value is kept)."
 }

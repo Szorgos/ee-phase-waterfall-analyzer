@@ -247,6 +247,7 @@ public:
                                 ? liveq::applyLive(w, sampleRate_.load(std::memory_order_relaxed),
                                                    lowPower_.load(std::memory_order_relaxed), firLatency())
                                 : 0u;
+        liveq::applyEffectiveDither(w, wanted, deviceDitherBits_.load(std::memory_order_relaxed));
         if (overrides) *overrides = ov;
         return w;
     }
@@ -254,6 +255,24 @@ public:
     /** A ténylegesen futó beállításban lefelé léptetett modulok (liveq::Override bitjei; a le-fel úsztatott váltás
      *  végén frissül; bármely szálról). */
     uint32_t activeLiveOverrides() const { return activeOv_.load(std::memory_order_relaxed); }
+
+    /**
+     * A kimeneti eszköz bitmélysége a ditherhez (0 = ismeretlen / lebegőpontos, 16 = 16 bit, 24 = 24 bit).
+     * Bármely szálról hívható: változáskor a következő process() újraszámolja a tényleges dither- és limiter-beállítást.
+     */
+    void setDeviceDitherBits(int bits) noexcept {
+        const int norm = (bits == 16 || bits == 24) ? bits : 0;
+        if (deviceDitherBits_.exchange(norm, std::memory_order_relaxed) != norm)
+            deviceBitsGen_.fetch_add(1, std::memory_order_release);
+    }
+    int deviceDitherBits() const noexcept { return deviceDitherBits_.load(std::memory_order_relaxed); }
+
+    /**
+     * Jelzi a láncnak, hogy a bemeneti jel a lánc előtt már módosult (felmintavételezés, ReplayGain, csatorna-keverés,
+     * DSD->PCM). Valós idejű szálról is hívható (csak atomi írás).
+     */
+    void setInputModified(bool modified) noexcept { inputModified_.store(modified, std::memory_order_relaxed); }
+    bool inputModified() const noexcept { return inputModified_.load(std::memory_order_relaxed); }
 
     /**
      * Kimeneti hangerő (lineáris, 0..1) a limiter után, a dither előtt: a Windows-lejátszó kizárólagos módjában
@@ -273,6 +292,10 @@ public:
         if (const uint32_t g = liveCapGen_.load(std::memory_order_acquire); g != appliedCapGen_) {
             appliedCapGen_ = g;
             applyParamsRT(saved_);
+        }
+        if (const uint32_t dg = deviceBitsGen_.load(std::memory_order_acquire); dg != appliedDeviceBitsGen_) {
+            appliedDeviceBitsGen_ = dg;
+            applyParamsInternal(current_);
         }
         size_t off = 0;
         while (off < n) {
@@ -492,10 +515,13 @@ private:
 
     /** Kell-e kattanásmentes (le-fel úsztatott) váltás a két beállítás között. */
     static bool needsDeclick(const ParamData& a, const ParamData& b) {
-        const uint32_t mods = kFlagEq | kFlagLoudness | kFlagBass | kFlagStereoTools | kFlagMono | kFlagCrossfeed | kFlagConvolver | kFlagLimiter | kFlagAutogain |
-                              kFlagOutStage;
+        const uint32_t mods = kFlagEq | kFlagLoudness | kFlagBass | kFlagStereoTools | kFlagMono | kFlagCrossfeed | kFlagConvolver | kFlagLimiter | kFlagAutogain;
         if ((a.flags & mods) != (b.flags & mods)) return true;
-        if (b.has(kFlagOutStage) && (a.chDelayMs[0] != b.chDelayMs[0] || a.chDelayMs[1] != b.chDelayMs[1])) return true;
+        // A kFlagOutStage önmagában (semleges csatornákkal, csak ditherhez) nem változtat késést vagy szintet
+        const bool osActiveA = a.has(kFlagOutStage) && !outstage::OutStage::neutral(a);
+        const bool osActiveB = b.has(kFlagOutStage) && !outstage::OutStage::neutral(b);
+        if (osActiveA != osActiveB) return true;
+        if (osActiveB && (a.chDelayMs[0] != b.chDelayMs[0] || a.chDelayMs[1] != b.chDelayMs[1])) return true;
         if (magicActive(a) != magicActive(b)) return true;
         // A mélyvágás a Mono modultól független; FIR-ben a késleltetése fc-függő, ezért a frekvencia és a mód váltása is úsztat
         if (a.subsonicHz != b.subsonicHz || (b.subsonicHz > 0 && a.subsonicMode != b.subsonicMode)) return true;
@@ -597,9 +623,11 @@ private:
         stereoTools_.update(d);
         monoBass_.update(d);
         autogain_.update(d);
+        ParamData eff = d;
+        liveq::applyEffectiveDither(eff, saved_, deviceDitherBits_.load(std::memory_order_relaxed));
         crossfeed_.update(d);
-        limiter_.update(d);
-        outStage_.update(d);
+        limiter_.update(eff);
+        outStage_.update(eff);
         convIn_ = ee::dbToGain(d.convInputGainDb);
         convOut_ = ee::dbToGain(d.convOutputGainDb);
         convDry_ = d.convDryDb <= -100.0f ? 0.0f : ee::dbToGain(d.convDryDb);
@@ -766,8 +794,9 @@ private:
         if (fade_ != Fade::None) applyFade(L, R, m);
         const float og = outGainTarget_.load(std::memory_order_relaxed);
         if (og != 1.0f || outGainCur_ != 1.0f) applyOutputGain(L, R, m, og);
-        // Dither a legvégén, csak ha a lánc módosítja a jelet (érintetlen jelnél bitpontos marad)
-        if (d.has(kFlagOutStage) && d.ditherMode != 0 && (modifiesSignal(d) || outGainCur_ != 1.0f))
+        // Dither a legvégén, csak ha a lánc vagy az előtte lévő feldolgozás módosítja a jelet (érintetlen jelnél bitpontos marad)
+        if (d.has(kFlagOutStage) && d.ditherMode != 0 &&
+            (modifiesSignal(d) || outGainCur_ != 1.0f || inputModified_.load(std::memory_order_relaxed)))
             outStage_.processDither(L, R, m);
     }
 
@@ -969,6 +998,10 @@ private:
     std::atomic<bool> lowPower_{false};         // Raspberry Pi (setLiveCap)
     std::atomic<uint32_t> liveCapGen_{0};       // setLiveCap változásainak számlálója (a process() ebből látja)
     uint32_t appliedCapGen_ = 0;                // csak a valós idejű szál
+    std::atomic<int> deviceDitherBits_{0};      // 0 = ismeretlen / lebegőpontos, 16 vagy 24 (H4/a)
+    std::atomic<uint32_t> deviceBitsGen_{0};    // setDeviceDitherBits változásainak számlálója
+    uint32_t appliedDeviceBitsGen_ = 0;         // csak a valós idejű szál
+    std::atomic<bool> inputModified_{false};    // a jel a lánc előtt már módosult (H4/b)
     std::atomic<bool> playerRank_{false};       // lejátszó lánca: az EQ-rang a setPlayerEqRank szerint
     std::atomic<bool> flushReq_{false};         // requestFlush: a következő process() üríti a láncot
     std::atomic<uint32_t> convRebuild_{0};      // ürítéskor nő: a háttérszál üres konvolver-példányt épít
