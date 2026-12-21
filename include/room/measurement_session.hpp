@@ -34,6 +34,7 @@
  * Minden visszahívás a munkaszálról hívódik: a post-nak szálbiztosnak kell lennie (ws_bridge: postBroadcast).
  * Platformfüggő rész nincs: a mikrofont a makeMic adja (mic_capture.hpp), a lejátszást a playFile.
  */
+#include "bass_pair.hpp"
 #include "complex_response.hpp"
 #include "measure_bypass.hpp"
 #include "measurement_manager.hpp"
@@ -562,6 +563,57 @@ public:
                     break;
                 }
             }
+        }
+        return out;
+    }
+
+    /** Basszus-összhang (L0): egy korrekció nélküli pont bal–jobb párosa közös időalapon (bass_pair.hpp). */
+    struct BassPairItem {
+        int pointId = 0;
+        BassPair pair;   // ok = false: error = "NOT_BOTH" (nem „both” mérés) | "NO_IR" (nincs meg mindkét IR) | …
+    };
+
+    /**
+     * A korrekció nélküli pontok bal–jobb párosa (ha filterIds nem üres, csak azoké). A párost csak a „both” mérés
+     * adhatja: a két csatorna egy felvételben szólt, így az érkezési különbségük (LrCompare) ismert. Külön mért bal és
+     * jobb pont között ez nem ismert, ezért az ilyen pont "NOT_BOTH" hibát kap. Az IR-ek a zár alatt másolódnak, a
+     * számítás a zár után fut.
+     */
+    std::vector<BassPairItem> bassPairs(const std::vector<int>& filterIds, const std::vector<FreqPoint>& micCal) const {
+        struct Raw {
+            int id = 0;
+            bool both = false;
+            double delayMs = 0.0;
+            StoredIr l, r;
+            bool hasL = false, hasR = false;
+        };
+        std::vector<Raw> raws;
+        {
+            std::lock_guard<std::mutex> lk(pointsMu_);
+            for (const auto& p : points_) {
+                if (!filterIds.empty() && std::find(filterIds.begin(), filterIds.end(), p.id) == filterIds.end())
+                    continue;
+                Raw w;
+                w.id = p.id;
+                w.both = p.lr.valid;
+                w.delayMs = p.lr.delayMs;
+                for (const auto& s : p.irs) {
+                    if (s.ir.empty()) continue;
+                    if (s.channel == "left" && !w.hasL) { w.l = s; w.hasL = true; }
+                    else if (s.channel == "right" && !w.hasR) { w.r = s; w.hasR = true; }
+                }
+                raws.push_back(std::move(w));
+            }
+        }
+        std::vector<BassPairItem> out;
+        out.reserve(raws.size());
+        for (const auto& w : raws) {
+            BassPairItem it;
+            it.pointId = w.id;
+            if (!w.both) it.pair.error = "NOT_BOTH";
+            else if (!w.hasL || !w.hasR) it.pair.error = "NO_IR";
+            else it.pair = computeBassPair(w.l.ir, w.l.peak, w.r.ir, w.r.peak, w.delayMs, kRate, micCal);
+            out.push_back(std::move(it));
         }
         return out;
     }

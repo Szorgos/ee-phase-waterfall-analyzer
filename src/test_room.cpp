@@ -5471,7 +5471,157 @@ static void sessionWithFakePhone() {
 
 } // namespace k2remote
 
+// ---- Basszus-összhang L0: bal–jobb páros közös időalapon (bass_pair.hpp, MeasurementSession::bassPairs) ----
+
+/** Független, egyszerű DFT (a vizsgált kódtól külön): Σ x[n]·e^{−j2πfn/sr}, a 0. mintára vonatkoztatva. */
+static std::complex<double> plainDft(const std::vector<float>& x, double f, double sr) {
+    std::complex<double> acc(0.0, 0.0);
+    for (size_t n = 0; n < x.size(); ++n) {
+        const double a = -2.0 * M_PI * f * static_cast<double>(n) / sr;
+        acc += static_cast<double>(x[n]) * std::complex<double>(std::cos(a), std::sin(a));
+    }
+    return acc;
+}
+
+static void testL0BassPair() {
+    std::printf("[L0] Basszus-összhang: bal–jobb páros közös időalapon\n");
+
+    // 1. A függvény önmagában, analitikus esettel: bal = δ a 480. mintán, jobb = −0,5·δ a 300. mintán (a saját csúcsa),
+    //    a jobb 2 ms-mal később érkezik → H_R / H_L = −0,5 · e^{−jω·96} minden frekvencián.
+    {
+        std::vector<float> l(4800, 0.0f), r(4800, 0.0f);
+        l[480] = 1.0f;
+        r[300] = -0.5f;
+        const BassPair p = computeBassPair(l, 480.0, r, 300.0, 2.0, 48000);
+        CHECK(p.ok && p.freq.size() == 112 && p.hL.size() == 112 && p.hR.size() == 112,
+              "1.1 a rács 10–250 Hz, 1/24 oktáv: 112 pont (%zu)", p.freq.size());
+        double maxMag = 0.0, maxPh = 0.0;
+        for (size_t i = 0; i < p.freq.size(); ++i) {
+            const double w = 2.0 * M_PI * p.freq[i] / 48000.0;
+            const std::complex<double> want = -0.5 * std::polar(1.0, -w * 96.0);
+            const std::complex<double> got = p.hR[i] / p.hL[i];
+            maxMag = std::max(maxMag, std::fabs(20.0 * std::log10(std::abs(got) / std::abs(want))));
+            maxPh = std::max(maxPh, std::fabs(wrapDeg(std::arg(got / want) * 180.0 / M_PI)));
+            maxMag = std::max(maxMag, std::fabs(20.0 * std::log10(std::abs(p.hL[i]))));   // |H_L| = 1 (0 dB)
+        }
+        CHECK(maxMag < 1e-6 && maxPh < 1e-6, "1.2 analitikus arány: %.2e dB, %.2e fok", maxMag, maxPh);
+
+        // Rossz bemenetek: megnevezett hiba, nincs csendes siker
+        CHECK(computeBassPair({}, 0.0, r, 300.0, 2.0, 48000).error == "NO_IR", "1.3 üres bal IR: NO_IR");
+        CHECK(computeBassPair(l, 5000.0, r, 300.0, 2.0, 48000).error == "NO_IR", "1.4 a csúcs az IR-en kívül: NO_IR");
+        CHECK(computeBassPair(l, 480.0, r, 300.0, NAN, 48000).error == "BAD_PARAMS", "1.5 NaN késés: BAD_PARAMS");
+        CHECK(computeBassPair(l, 480.0, r, 300.0, 2.0, 0).error == "BAD_PARAMS", "1.6 0 Hz mintavétel: BAD_PARAMS");
+        CHECK(computeBassPair(l, 480.0, r, 300.0, 2.0, 400).error == "BAD_PARAMS", "1.7 fMax a Nyquist fölött: BAD_PARAMS");
+
+        // Mikrofon-kalibráció: mindkét csatornán ugyanannyi (az arány nem változik), az amplitúdó a kalibrációval csökken
+        const std::vector<FreqPoint> cal = { { 10.0f, 3.0f, 0.0f }, { 1000.0f, 3.0f, 0.0f } };
+        const BassPair pc = computeBassPair(l, 480.0, r, 300.0, 2.0, 48000, cal);
+        CHECK(pc.ok && std::fabs(20.0 * std::log10(std::abs(pc.hL[50])) + 3.0) < 1e-4 &&
+                  std::abs(pc.hR[50] / pc.hL[50] - p.hR[50] / p.hL[50]) < 1e-9,
+              "1.8 kalibráció: −3 dB mindkét csatornán, az arány változatlan");
+    }
+
+    // 2. A valódi „both” mérésen át (MeasurementSession, álmikrofon, szintetikus szoba). A bal és a jobb hangszóró
+    //    különböző késéssel (3,0 / 6,7 ms), fordított jobb polaritással és eltérő szinttel szól. A mért páros H_R/H_L
+    //    aránya egyezzen a szoba valódi arányával: a közös rendszerkésés és a mérőút saját átvitele (G) mindkét
+    //    csatornán azonos, ezért az arányból kiesik. Ugyanígy a bal+jobb összeg is a valódi összeg × G.
+    //    Megjegyzés (L0, mért): a szintetikus mérőút G-je 20–250 Hz-en nem sík (sík szobán kb. 2 dB-es sima hullámzás,
+    //    1 s-os és 4 s-os sweepnél is); az oka nincs kiderítve. Az arányt és az összeg G-hez mért alakját nem érinti.
+    auto runBoth = [](bool modes, double& maxMag, double& maxPh, double& sumErr, int& pidOut,
+                      std::unique_ptr<MeasurementSession>& keep, std::unique_ptr<FakeWorld>& keepW) {
+        keepW = std::make_unique<FakeWorld>();
+        FakeWorld& w = *keepW;
+        w.roomL.delayMs = 3.0f;
+        w.roomR.delayMs = 6.7f;             // 321,6 → 322 minta: a különbség 178 minta (3,708 ms)
+        w.roomR.invertPolarity = true;
+        w.gainR = 0.7f;                     // −3,1 dB
+        w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+        w.roomL.acousticFilters.clear();
+        w.roomR.acousticFilters.clear();
+        if (modes) {
+            w.roomL.acousticFilters = { { 1, 45.0f, 6.0f, 5.0f }, { 1, 120.0f, -5.0f, 3.0f } };
+            w.roomR.acousticFilters = { { 1, 63.0f, 8.0f, 4.0f }, { 1, 95.0f, -8.0f, 4.0f } };
+        }
+        keep = std::make_unique<MeasurementSession>(fakeDeps(w));
+        MeasurementSession& s = *keep;
+        MeasureConfig cfg;
+        cfg.durationSec = 1.0f;
+        cfg.channel = "both";
+        cfg.targetType = "flat";
+        cfg.keepIr = true;
+        std::string err;
+        CHECK(s.startMeasurement(cfg, "mic1", err), "2.1 both mérés keepIr-rel (%s)", err.c_str());
+        const std::string res = waitFor(w, s, "measurement_result", 20.0);
+        CHECK(!res.empty(), "2.2 both eredmény érkezett");
+        pidOut = static_cast<int>(jsonNum(res.substr(res.find("\"points\":[")), "id"));
+        const auto pairs = s.bassPairs({}, {});
+        CHECK(pairs.size() == 1 && pairs[0].pointId == pidOut && pairs[0].pair.ok, "2.3 a pont párosa elkészült (%s)",
+              pairs.empty() ? "nincs" : pairs[0].pair.error.c_str());
+        const BassPair& p = pairs[0].pair;
+        // A szoba valódi átvitele csatornánként: egységimpulzus a szimulátoron át, a gain-nel, független DFT-vel
+        std::vector<float> imp(48000, 0.0f);
+        imp[0] = 1.0f;
+        std::vector<float> tL = w.roomL.simulateResponse(imp, 48000), tR = w.roomR.simulateResponse(imp, 48000);
+        for (auto& v : tL) v *= w.gainL;
+        for (auto& v : tR) v *= w.gainR;
+        maxMag = maxPh = sumErr = 0.0;
+        for (size_t i = 0; i < p.freq.size(); ++i) {
+            const double f = p.freq[i];
+            if (f < 20.0) continue;   // a mérés kiértékelt sávja 20 Hz-től
+            const std::complex<double> TL = plainDft(tL, f, 48000.0), TR = plainDft(tR, f, 48000.0);
+            const std::complex<double> ratio = (p.hR[i] / p.hL[i]) / (TR / TL);
+            maxMag = std::max(maxMag, std::fabs(20.0 * std::log10(std::abs(ratio))));
+            maxPh = std::max(maxPh, std::fabs(wrapDeg(std::arg(ratio) * 180.0 / M_PI)));
+            // Az összeg a G-hez (= H_L/T_L) mérve; a mély kioltásnál (az összeg ≥ 10 dB-lel a nagyobbik csatorna
+            // alatt) a kis arányhiba felnagyítódik, ott nem vizsgáljuk
+            const double big = std::max(std::abs(TL), std::abs(TR));
+            if (std::abs(TL + TR) < big * 0.316) continue;
+            const std::complex<double> G = p.hL[i] / TL;
+            sumErr = std::max(sumErr, std::fabs(20.0 * std::log10(std::abs((p.hL[i] + p.hR[i]) / ((TL + TR) * G)))));
+        }
+    };
+
+    double mm = 0.0, mp = 0.0, se = 0.0;
+    int pid = 0;
+    std::unique_ptr<MeasurementSession> sp;
+    std::unique_ptr<FakeWorld> wp;
+    // 2a. Módus nélküli szoba: a páros időalapja és polaritása pontos (a hiba a számábrázolás nagyságrendje)
+    runBoth(false, mm, mp, se, pid, sp, wp);
+    std::printf("   -> sík szoba, 20–250 Hz: H_R/H_L eltérés max %.4f dB, %.3f fok; az összeg G-hez mérve %.4f dB\n", mm, mp, se);
+    CHECK(mm < 0.02 && mp < 0.2 && se < 0.02, "2.4 sík szoba: a bal–jobb arány és az összeg pontos (%.4f dB, %.3f fok, %.4f dB)",
+          mm, mp, se);
+    // 2b. Eltérő módusok a két csatornán: a mérőút a módusos válaszon kis maradékot hagy (L0-ban mérve 0,27 dB,
+    //     2,2 fok; az ablakhossztól 500 ms fölött független, sík szobán nincs). A tűrés ennek kb. kétszerese.
+    runBoth(true, mm, mp, se, pid, sp, wp);
+    std::printf("   -> módusos szoba, 20–250 Hz: H_R/H_L eltérés max %.3f dB, %.2f fok; az összeg G-hez mérve %.3f dB\n", mm, mp, se);
+    CHECK(mm < 0.5 && mp < 4.0 && se < 0.5, "2.5 módusos szoba: a bal–jobb arány és az összeg (%.3f dB, %.2f fok, %.3f dB)",
+          mm, mp, se);
+    MeasurementSession& s = *sp;
+    FakeWorld& w = *wp;
+    std::string err;
+    MeasureConfig cfg;
+    cfg.durationSec = 1.0f;
+    cfg.targetType = "flat";
+    cfg.keepIr = true;
+
+    // 3. Külön mért bal pont (nem „both”): nincs ismert érkezési különbség → megnevezett hiba
+    MeasureConfig cl = cfg;
+    cl.channel = "left";
+    CHECK(s.startMeasurement(cl, "mic1", err, true), "3.1 bal mérés hozzáfűzve (%s)", err.c_str());
+    CHECK(waitPosts(w, "\"type\":\"measurement_result\"", 2, 20.0) >= 2, "3.2 bal eredmény érkezett");
+    const auto pairs2 = s.bassPairs({}, {});
+    CHECK(pairs2.size() == 2 && pairs2[0].pair.ok && !pairs2[1].pair.ok && pairs2[1].pair.error == "NOT_BOTH",
+          "3.3 a csak bal pont: NOT_BOTH");
+    CHECK(s.bassPairs({ pid }, {}).size() == 1, "3.4 azonosító szerinti szűrés");
+}
+
 int main(int argc, char** argv) {
+    // "test_room l0": csak a basszus-összhang L0 szakasza (a mutánspróbához)
+    if (argc > 1 && std::string(argv[1]) == "l0") {
+        testL0BassPair();
+        std::printf("\nSIKER: az L0 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room b1": csak a B1 szakasz (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "b1") {
         testB1ExcessCommon();
@@ -5575,6 +5725,7 @@ int main(int argc, char** argv) {
     testU2Refine();
     testF0VerifyIrAndLeftLength();
     testB1ExcessCommon();
+    testL0BassPair();
     k2remote::codecAndHub();
     k2remote::alignOffline();
     k2remote::pathTestOffline();
