@@ -18,6 +18,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -108,6 +109,8 @@ public:
     /** A feldolgozó szálon, illetve a háttérszálon épült EQ-kernelek száma (ee::Equalizer; bármely szálról). */
     uint64_t eqRtKernelBuilds() const { return eq_.rtKernelBuilds(); }
     uint64_t eqWorkerKernelBuilds() const { return eq_.workerKernelBuilds(); }
+    /** Az EQ biztonsági őre ennyiszer nullázott (ee::Equalizer::guardTrips; bármely szálról). */
+    uint64_t eqGuardTrips() const { return eq_.guardTrips(); }
 
     /**
      * A lejátszó saját láncának EQ-alaprangja (ParamData::playerEqRank; 0 = automatikus, különben 12..16 48 kHz-en, a
@@ -918,6 +921,22 @@ private:
             // EQ: a feldolgozó szál által kért FIR / FFT / SPM kernel (a legutolsó beállításé)
             hb.beat("dsp: eq kernel");
             eq_.serviceWorker();
+            // Az EQ biztonsági őre a feldolgozó szálon csak számol; a napló innen, a háttérszálról íródik, legfeljebb
+            // 10 másodpercenként egy sor (az azóta gyűlt esetek számával), hogy egy tartós hiba ne árassza el a naplót
+            if (const uint64_t trips = eq_.guardTrips(); trips != loggedEqGuardTrips_) {
+                const auto now = std::chrono::steady_clock::now();
+                if (!eqGuardLogged_ || now - lastEqGuardLog_ >= std::chrono::seconds(10)) {
+                    std::fprintf(stderr,
+                                 "[aqulify] EQ-őr: NaN vagy végtelen minta az EQ kimenetén (az EQ-ból vagy a lánc korábbi "
+                                 "részéből): a blokk csend, az EQ állapota nullázva; %llu eset az előző sor óta "
+                                 "(összesen %llu)\n",
+                                 static_cast<unsigned long long>(trips - loggedEqGuardTrips_),
+                                 static_cast<unsigned long long>(trips));
+                    loggedEqGuardTrips_ = trips;
+                    lastEqGuardLog_ = now;
+                    eqGuardLogged_ = true;
+                }
+            }
 
             IrKey want;
             IrData ir;
@@ -1064,6 +1083,9 @@ private:
 
     std::atomic<bool> workerRunning_{false};
     std::atomic<bool> workerIdle_{true};
+    uint64_t loggedEqGuardTrips_ = 0;   // csak a háttérszál: az EQ-őr eddig naplózott eseteinek száma
+    std::chrono::steady_clock::time_point lastEqGuardLog_{};   // csak a háttérszál: az utolsó EQ-őr naplósor ideje
+    bool eqGuardLogged_ = false;        // csak a háttérszál: volt-e már EQ-őr naplósor
     std::atomic<uint32_t> workerSeenSeq_{0};
     std::atomic<uint64_t> workerSeenIr_{0};
     std::atomic<uint32_t> workerSeenQuantum_{0};

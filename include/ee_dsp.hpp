@@ -140,8 +140,18 @@ public:
     uint64_t rtKernelBuilds() const;
     /** A serviceWorker() által épített kernelek száma (sztereó páronként egy). */
     uint64_t workerKernelBuilds() const;
-    /** Helyben végzett sztereó feldolgozás. */
+    /**
+     * Helyben végzett sztereó feldolgozás. Biztonsági őrrel: ha a kimeneti blokkban NaN vagy végtelen minta van, a
+     * blokk csend lesz, és az EQ állapota nullázódik (guardTrips()). A véges, akár nagyon nagy kimenet érintetlenül
+     * megy tovább a limiterre: ép beállítással is jóval +60 dB fölé mehet (két +36 dB-es sáv, magas Q-jú szűrő, ±36 dB
+     * előerősítés).
+     */
     void process(float* L, float* R, size_t n);
+    /**
+     * A biztonsági őr ennyiszer nullázott (bármely szálról; a naplózás nem valós idejű szálon olvassa). A NaN nem
+     * feltétlenül az EQ-ból jön: a lánc korábbi moduljából vagy a bemenetből is érkezhet.
+     */
+    uint64_t guardTrips() const;
     /** Késleltetés mintában (FIR/FFT/SPM mód és decramp túlmintavételezés). */
     size_t latency() const;
     void reset();

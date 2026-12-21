@@ -510,6 +510,7 @@ struct Equalizer::Impl {
     std::atomic<uint32_t> needGen{0};             // nő, amikor a futó példány kernel nélkül marad (szerkezetváltás)
     std::atomic<uint64_t> rtBuilds{0};
     std::atomic<uint64_t> workerBuilds{0};
+    std::atomic<uint64_t> guardTrips{0};          // a biztonsági őr (guard) ennyiszer nullázott
     // csak a feldolgozó szál
     EqSpec want;               // a legutóbbi update() leírása
     EqSpec run;                // a futó kernel leírása (ha haveKernel)
@@ -954,6 +955,33 @@ struct Equalizer::Impl {
                 for (size_t j = 0; j < EQ_FILTERS; ++j) c.pEq->set_params(j, &c.vFilters[j].sFP);
             bSmoothMode = false;
         }
+        guard(L, R, samples);
+    }
+
+    /**
+     * Biztonsági őr (valós idejű: foglalás, zár, naplózás nélkül). Ha a blokkban NaN vagy végtelen minta van (sérült
+     * bemenet, float-túlcsordulás), a blokk mindkét csatornája csend lesz, és az EQ állapota (a szűrők memóriája, a
+     * FIR / FFT / SPM pufferek) nullázódik, hogy a hiba ne maradjon benne. A véges, akár nagyon nagy minta érintetlenül
+     * megy tovább: a sávok (±36 dB, Q 100-ig) és az előerősítés (±36 dB) együtt ép jellel is +60 dB fölé vihetik a
+     * kimenetet, azt a lánc limitere kezeli. A guardTrips() számolja; a naplózás a hívó dolga, nem valós idejű szálon.
+     */
+    void guard(float* L, float* R, size_t samples) {
+        if (allFinite(L, samples) && allFinite(R, samples)) return;
+        std::memset(L, 0, samples * sizeof(float));
+        std::memset(R, 0, samples * sizeof(float));
+        for (Channel& c : ch) c.pEq->reset();
+        guardTrips.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    static bool allFinite(const float* x, size_t n) {
+        // Bitvizsgálat (a kitevő csupa 1: végtelen vagy NaN); fordítói kapcsolótól (fast-math) függetlenül működik
+        uint32_t bad = 0;
+        for (size_t i = 0; i < n; ++i) {
+            uint32_t u;
+            std::memcpy(&u, &x[i], sizeof u);
+            bad |= static_cast<uint32_t>((u & 0x7f800000u) == 0x7f800000u);
+        }
+        return bad == 0;
     }
 };
 
@@ -1001,6 +1029,7 @@ void Equalizer::pollKernel() { p_->tryAdopt(); }
 bool Equalizer::kernelCurrent() const { return !p_->asyncRegime || (p_->haveKernel && p_->run == p_->want); }
 uint64_t Equalizer::rtKernelBuilds() const { return p_->rtBuilds.load(); }
 uint64_t Equalizer::workerKernelBuilds() const { return p_->workerBuilds.load(); }
+uint64_t Equalizer::guardTrips() const { return p_->guardTrips.load(std::memory_order_relaxed); }
 
 void Equalizer::process(float* L, float* R, size_t n) {
     p_->process(L, R, n);
