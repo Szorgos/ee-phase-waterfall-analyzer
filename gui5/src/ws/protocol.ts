@@ -453,6 +453,11 @@ export interface EngineStateMessage {
   bass?: Partial<Record<string, number | boolean>>;
   stereo?: Partial<Record<string, number | boolean>>;
   monoBass?: Partial<MonoParams> & Partial<MonoRuntime>;
+  /**
+   * S10-M2 (caps „phase_smooth”, `include/ws_bridge.hpp` buildPhaseSmoothJson): csak a fő lánc state-jében.
+   * `blocked: "zones"`: zónás módban a blokk nem hat.
+   */
+  phase_smooth?: { enabled?: boolean; sections?: Array<{ f0?: number; q?: number }>; blocked?: "zones" | null };
   autogain?: Partial<AutogainParams>;
   outstage?: Partial<Record<string, number | boolean>>;
   magic?: Partial<Record<string, number | boolean>>;
@@ -1523,6 +1528,8 @@ export type ClientMessage =
       wet: number;
     }
   | { type: "set_mono"; subsonic: number; amount: number; freq: number; mode?: number; subMode?: number }
+  /** S10-M2 (caps „phase_smooth”): sikeres válasz nincs; hibánál `{type:"error", error:"phase_smooth", reason}` */
+  | { type: "set_phase_smooth"; enabled: boolean; sections: Array<{ f0: number; q: number }> }
   | { type: "set_autogain"; target: number; maxGain: number }
   | {
       type: "set_outstage";

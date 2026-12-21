@@ -17,6 +17,17 @@ import {
   type PresetEntry,
   type PresetsDoc,
 } from "@/dsp/presets";
+import {
+  PHASE_SMOOTH_CAP,
+  PHASE_SMOOTH_OFF,
+  clampSection,
+  parsePhaseSmoothState,
+  phaseSmoothForProfile,
+  phaseSmoothSignature,
+  profilePhaseSmooth,
+  type PhaseSmoothConfig,
+  type PhaseSmoothState,
+} from "@/dsp/phaseSmooth";
 import type {
   AbState,
   AutogainParams,
@@ -385,6 +396,13 @@ export interface DspState {
   monoBass: MonoParams;
   /** null: a motor (még) nem jelentette a futó módot és a késleltetést. */
   monoRuntime: MonoRuntime | null;
+  /** S10-M3: a motor `state.phase_smooth` (a legutóbb elküldött vagy kapott, elkötelezett érték). */
+  phaseSmooth: PhaseSmoothState;
+  /**
+   * S10-M3: gépelés közbeni piszkozat (az előnézet és a figyelmeztetések ebből számolnak). `null`: nincs
+   * szerkesztés, a felület a `phaseSmooth`-ot mutatja. Csak elengedéskor (blur / Enter) megy a motorba.
+   */
+  phaseSmoothDraft: PhaseSmoothConfig | null;
   /**
    * A Mono javasolt beállítás bekapcsolása előtti keverés, határ és mód (csak a futó felületen él, nincs mentve).
    * null: nincs ilyen (nem javasolt beállításból indult, vagy azóta kézzel állítottak).
@@ -540,6 +558,10 @@ export interface DspState {
   setBass: (patch: Partial<BassParams>) => void;
   setStereo: (patch: Partial<StereoParams>) => void;
   setMono: (patch: Partial<MonoParams>) => void;
+  /** S10-M3: piszkozat gépelés közben (csak előnézet; a motorba nem megy). */
+  editPhaseSmooth: (cfg: PhaseSmoothConfig) => void;
+  /** S10-M3: elengedéskor a piszkozat (vagy a megadott beállítás) elküldése `set_phase_smooth`-ként. */
+  commitPhaseSmooth: (cfg?: PhaseSmoothConfig) => void;
   /**
    * Mono javasolt beállítás. `captureCurrent`: a mostani állapot nem egy javasolt beállítás, így ez lesz a
    * „gomb megnyomása előtti” állapot. Ha már van mentett előző (A → B váltás), az marad.
@@ -678,6 +700,8 @@ function buildEqSnapshot(s: DspState): Partial<PresetEntry> & {
     snap.delayLMs = +dL.toFixed(3);
     snap.delayRMs = +dR.toFixed(3);
   }
+  // S10-M3 (M2b): a fázissimítás a profil része; a `blocked` nem kerül bele. Régi motornál nincs mező.
+  if (s.caps.includes(PHASE_SMOOTH_CAP)) snap.phase_smooth = phaseSmoothForProfile(s.phaseSmooth);
   return snap;
 }
 
@@ -720,7 +744,11 @@ function savePresetFromState(get: () => DspState, set: (p: Partial<DspState>) =>
   const sigSavedR = cur.eqSplit && cur.bandsR ? bandsSignature(cur.bandsR) : sigSaved;
   const bandsChanged = sigNow !== sigSaved || sigNowR !== sigSavedR;
   const preampChanged = Math.abs(s.preamp - curPreamp) > 0.005;
-  if (!bandsChanged && !preampChanged && Boolean(cur.eqSplit) === s.eqSplit) return;
+  // S10-M3: a fázissimítás változása is mentendő (hiányzó mező = ki, 0 szakasz)
+  const psChanged =
+    s.caps.includes(PHASE_SMOOTH_CAP) &&
+    phaseSmoothSignature(s.phaseSmooth) !== phaseSmoothSignature(profilePhaseSmooth(cur.phase_smooth));
+  if (!bandsChanged && !preampChanged && !psChanged && Boolean(cur.eqSplit) === s.eqSplit) return;
 
   const nowIso = new Date().toISOString();
   const snap = buildEqSnapshot(s);
@@ -860,6 +888,8 @@ export const useDspStore = create<DspState>((set, get) => ({
   bass: { ...DEFAULT_BASS },
   stereo: { ...DEFAULT_STEREO },
   monoBass: { ...DEFAULT_MONO },
+  phaseSmooth: PHASE_SMOOTH_OFF,
+  phaseSmoothDraft: null,
   monoRuntime: null,
   monoPresetPrev: null,
   autogain: { ...DEFAULT_AUTOGAIN },
@@ -1090,6 +1120,8 @@ export const useDspStore = create<DspState>((set, get) => ({
             }
           : prev.monoBass,
         monoRuntime: m.monoBass ? toMonoRuntime(m.monoBass) : prev.monoRuntime,
+        // S10-M3: csak a fő lánc state-jében jön; a zóna-state-ben hiányzik, ilyenkor marad az előző
+        phaseSmooth: parsePhaseSmoothState(m.phase_smooth) ?? prev.phaseSmooth,
         autogain: m.autogain
           ? {
               target: toNum(m.autogain.target, prev.autogain.target),
@@ -1962,6 +1994,25 @@ export const useDspStore = create<DspState>((set, get) => ({
     });
   },
 
+  editPhaseSmooth: (cfg) => {
+    set({ phaseSmoothDraft: { enabled: cfg.enabled, sections: cfg.sections.map((s) => ({ ...s })) } });
+  },
+
+  commitPhaseSmooth: (cfg) => {
+    const s = get();
+    const src = cfg ?? s.phaseSmoothDraft;
+    if (!src) return;
+    // Zónás módban a motor elutasítja (`reason: "zone"`), régi motor nem ismeri: ilyenkor a piszkozat elvész
+    if (s.phaseSmooth.blocked === "zones" || !s.caps.includes(PHASE_SMOOTH_CAP)) {
+      set({ phaseSmoothDraft: null });
+      return;
+    }
+    const next: PhaseSmoothConfig = { enabled: src.enabled, sections: src.sections.slice(0, 4).map(clampSection) };
+    set({ phaseSmooth: { ...next, blocked: null }, phaseSmoothDraft: null });
+    sendEngineMessage({ type: "set_phase_smooth", enabled: next.enabled, sections: next.sections });
+    schedulePresetAutosave(get, set);
+  },
+
   setAutogain: (patch) => {
     const next = { ...get().autogain, ...patch };
     set({ autogain: next });
@@ -2055,6 +2106,14 @@ export const useDspStore = create<DspState>((set, get) => ({
     const nextDoc: PresetsDoc = { ...s.presetsDoc, active: name };
     set({ presetsDoc: nextDoc, presetNotice: null, eqUndoEpoch: s.eqUndoEpoch + 1 });
     persistPresetsToEngine(nextDoc);
+
+    // S10-M3 (M2b): a profil fázissimítása; hiányzó mezőnél kikapcsolt, 0 szakasz. IR-profilnál is (a motor
+    // `autoprofile::applyPreset`-je is az IR-ág előtt alkalmazza). Zónás módban a motor nem fogadja.
+    if (s.caps.includes(PHASE_SMOOTH_CAP) && s.phaseSmooth.blocked !== "zones") {
+      const ps = profilePhaseSmooth(p.phase_smooth);
+      set({ phaseSmooth: { ...ps, blocked: null }, phaseSmoothDraft: null });
+      sendEngineMessage({ type: "set_phase_smooth", enabled: ps.enabled, sections: ps.sections });
+    }
 
     // Csatornánkénti késleltetés (delayLMs / delayRMs) alkalmazása a 4.0 applyPresetData szerint
     if (p.delayLMs !== undefined || p.delayRMs !== undefined) {
