@@ -86,6 +86,12 @@ struct ExcessCommonResult {
     std::vector<FreqBand> rawCorrectable;  // leave-one-out előtti javítható sávok (≥ 1/3 oktáv)
     std::vector<FreqBand> correctable;     // leave-one-out után megmaradt javítható sávok (≥ 1/3 oktáv)
     bool looOk = true;                     // true: a leave-one-out nem vett ki egyetlen javítható sávrészt sem
+    // B1b (csak bővítés): a felület pontos ok-megjelöléséhez
+    std::vector<FreqBand> dipBands;        // a völgymaszk összefüggő szakaszai (szélességi alsó határ nélkül)
+    std::vector<int> looFailIds;           // azok a pontok, amelyek kihagyásakor egy rawCorrectable-rész kiesett
+    double usedCycles = 0.0;               // a ténylegesen használt FDW-ciklusszám (vágás után)
+    double usedBandLoHz = 0.0;             // a ténylegesen vizsgált sáv alsó széle (vágás után)
+    double usedBandHiHz = 0.0;             // a ténylegesen vizsgált sáv felső széle (vágás után)
 };
 
 /** Komplex FDW eredmény sűrű log-frekvenciás rácson (a fő csúcshoz igazított fázissal). */
@@ -196,6 +202,22 @@ inline std::vector<FreqBand> extractBands(const std::vector<double>& grid, const
         while (j + 1 < n && mask[j + 1]) ++j;
         if (j > i && std::log2(grid[j] / grid[i]) >= minSpanOct)
             out.push_back({ grid[i], grid[j] });
+        i = j + 1;
+    }
+    return out;
+}
+
+/** B1b: a maszk összes összefüggő igaz szakasza szélességi alsó határ nélkül (egyetlen rácspont is [f, f]). */
+inline std::vector<FreqBand> maskRuns(const std::vector<double>& grid, const std::vector<uint8_t>& mask) {
+    std::vector<FreqBand> out;
+    const size_t n = grid.size();
+    if (n == 0 || mask.size() != n) return out;
+    size_t i = 0;
+    while (i < n) {
+        if (!mask[i]) { ++i; continue; }
+        size_t j = i;
+        while (j + 1 < n && mask[j + 1]) ++j;
+        out.push_back({ grid[i], grid[j] });
         i = j + 1;
     }
     return out;
@@ -354,6 +376,9 @@ inline ExcessCommonResult computeExcessCommon(const std::vector<ExcessPointInput
                               ? std::clamp(params.bandHiHz, kExcessMinBandLoHz, kExcessMaxBandHiHz)
                               : kExcessDefaultBandHiHz;
     if (!(bandHi > bandLo)) return res;
+    res.usedCycles = cycles;
+    res.usedBandLoHz = bandLo;
+    res.usedBandHiHz = bandHi;
 
     const std::vector<double> grid = phase_detail::logGrid(params.fMinHz, params.fMaxHz, params.ppo, sr);
     if (grid.size() < 4) return res;
@@ -487,14 +512,27 @@ inline ExcessCommonResult computeExcessCommon(const std::vector<ExcessPointInput
 
     // 4. Leave-one-out: a javítható sáv csak az, amely minden pont kihagyásakor is megmarad
     res.rawCorrectable = excess_detail::extractBands(grid, full.localOk, kExcessMinSpanOct);
+    // B1b: a rawCorrectable sávjaiba eső rácspontok (a kihagyáskor kieső pont azonosításához)
+    std::vector<uint8_t> inRaw(cnt, 0);
+    for (const auto& b : res.rawCorrectable) {
+        for (size_t j = 0; j < cnt; ++j) {
+            if (grid[j] >= b.loHz && grid[j] <= b.hiHz) inRaw[j] = 1;
+        }
+    }
     std::vector<uint8_t> looMask = full.localOk;
     for (size_t skip = 0; skip < nPts; ++skip) {
         const excess_detail::PhasorStats sub =
             excess_detail::evalSubset(grid, unitEx, res.dipMask, static_cast<int>(skip), bandLo, bandHi);
+        bool removedRaw = false;
         for (size_t j = 0; j < cnt; ++j) {
-            if (!sub.localOk[j]) looMask[j] = 0;
+            if (!sub.localOk[j]) {
+                looMask[j] = 0;
+                if (inRaw[j]) removedRaw = true;
+            }
         }
+        if (removedRaw) res.looFailIds.push_back(validPts[skip]->pointId);
     }
+    res.dipBands = excess_detail::maskRuns(grid, res.dipMask);
     res.correctable = excess_detail::extractBands(grid, looMask, kExcessMinSpanOct);
 
     // loo_ok: true, ha a leave-one-out nem ejtett ki egyetlen javítható sávrészt sem

@@ -4649,6 +4649,56 @@ static void testB1ExcessCommon() {
               js.find("\"loo_ok\":") != std::string::npos,
           "B1.3a JSON kimenet tartalmazza az összes előírt mezőt");
 
+    // B1b: dip_bands, raw_correctable, loo_fail_ids, params (csak bővítés)
+    {
+        std::printf("   -> B1b dip_bands:");
+        for (const auto& b : rDef.dipBands) std::printf(" [%.1f, %.1f]", b.loHz, b.hiHz);
+        std::printf("\n");
+        CHECK(inAnyBand(rDef.dipBands, 95.0), "B1b.1 a 95 Hz-es völgy benne van a dip_bands-ben");
+        bool maskMatch = true;
+        for (size_t j = 0; j < rDef.freq.size(); ++j) {
+            // a freq float, a sávszélek double: relatív 1e-6 tűrés (a rácslépés ~0,7 %)
+            const double f = rDef.freq[j];
+            bool inBand = false;
+            for (const auto& b : rDef.dipBands)
+                if (f >= b.loHz * (1.0 - 1e-6) && f <= b.hiHz * (1.0 + 1e-6)) inBand = true;
+            if (inBand != (rDef.dipMask[j] != 0)) { maskMatch = false; break; }
+        }
+        CHECK(maskMatch, "B1b.1 a dip_bands pontosan a völgymaszk szakaszai");
+        bool superset = true;
+        for (const auto& c : rDef.correctable) {
+            bool found = false;
+            for (const auto& r : rDef.rawCorrectable)
+                if (c.loHz >= r.loHz - 1e-6 && c.hiHz <= r.hiHz + 1e-6) found = true;
+            if (!found) superset = false;
+        }
+        CHECK(superset && rDef.rawCorrectable.size() >= rDef.correctable.size() && !rDef.rawCorrectable.empty(),
+              "B1b.2 raw_correctable ⊇ correctable");
+        CHECK(rDef.looFailIds.empty() == rDef.looOk, "B1b.3 loo_fail_ids üres ⇔ loo_ok (%zu, loo_ok=%d)",
+              rDef.looFailIds.size(), rDef.looOk ? 1 : 0);
+        CHECK(rDef.usedBandLoHz == 50.0 && rDef.usedBandHiHz == 500.0 && rDef.usedCycles == 6.0,
+              "B1b.4 params: a használt sáv és ciklus (%.1f..%.1f Hz, %.1f)", rDef.usedBandLoHz, rDef.usedBandHiHz,
+              rDef.usedCycles);
+        CHECK(js.find("\"dip_bands\":[[") != std::string::npos &&
+                  js.find("\"raw_correctable\":[[") != std::string::npos &&
+                  js.find("\"loo_fail_ids\":[") != std::string::npos &&
+                  js.find("\"params\":{\"band_lo\":50.00,\"band_hi\":500.00,\"cycles\":6.00,\"coh_lo\":0.9000,"
+                          "\"coh_hi\":0.9500,\"coh_split_hz\":500.00,\"min_gd_ms\":0.2000,\"min_span_oct\":0.333333}")
+                      != std::string::npos &&
+                  js.find("\"loo_ok\":") < js.find("\"dip_bands\":"),
+              "B1b.5 JSON: a négy új mező a régiek után");
+        // A vágott értékek kerülnek a params-ba (band_lo 5 -> 20, band_hi 9000 -> 5000, cycles 0,5 -> 1)
+        ExcessCommonParams pClamp;
+        pClamp.bandLoHz = 5.0;
+        pClamp.bandHiHz = 9000.0;
+        pClamp.cycles = 0.5;
+        const ExcessCommonResult rClamp = computeExcessCommon(pts, sr, pClamp);
+        CHECK(rClamp.ok && rClamp.usedBandLoHz == kExcessMinBandLoHz && rClamp.usedBandHiHz == kExcessMaxBandHiHz &&
+                  rClamp.usedCycles == kExcessMinCycles,
+              "B1b.4 params a vágás utáni értékek (%.1f..%.1f Hz, %.2f ciklus)", rClamp.usedBandLoHz,
+              rClamp.usedBandHiHz, rClamp.usedCycles);
+    }
+
     // 3b. Magas felső határ (band_hi = 5000 Hz)
     ExcessCommonParams pHi;
     pHi.bandHiHz = 5000.0;
@@ -4689,6 +4739,18 @@ static void testB1ExcessCommon() {
                   inAnyBand(lr.rawCorrectable, 220.0) && !inAnyBand(lr.correctable, 220.0),
               "B1.4 leave-one-out kiveszi a csak egy ponton eltérő részt (220 Hz raw-ban igen, loo-ban nem; loo_ok=%d)",
               lr.looOk ? 1 : 0);
+        // B1b: a 220 Hz-et az egyik jó pont (1–3) kihagyása veszi el; a 4. (eltérő) pont kihagyása nem
+        std::printf("   -> B1b loo_fail_ids:");
+        for (int id : lr.looFailIds) std::printf(" %d", id);
+        std::printf("\n");
+        CHECK(lr.looFailIds == std::vector<int>({ 1, 2, 3 }),
+              "B1b.6 loo_fail_ids = [1, 2, 3]: a jó pontok kihagyásakor tűnik el a 220 Hz (%zu azonosító)",
+              lr.looFailIds.size());
+        CHECK(lr.looFailIds.empty() == lr.looOk, "B1b.3 loo_fail_ids üres ⇔ loo_ok (LOO aleset)");
+        const std::string ljs = excessCommonResultJson(lr, 0, "left", "b1b", sr);
+        CHECK(ljs.find("\"loo_fail_ids\":[1,2,3]") != std::string::npos &&
+                  ljs.find("\"params\":{\"band_lo\":120.00,\"band_hi\":500.00,") != std::string::npos,
+              "B1b.6 JSON loo_fail_ids és params a LOO alesetben");
     }
 
     // 5. Koherencia-küszöb éles teszt (3. mutáns ellen: 0,7 helyett 0,9 kötelező)

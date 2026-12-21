@@ -5116,6 +5116,39 @@ static void testBridgeExcessCommonB1() {
                   v.get("spread_deg")->arr.size() == n && v.get("coherence")->arr.size() == n,
               "B1.4 a tömbök hossza egyezik (%zu)", n);
     }
+    // B1b: a négy opcionális mező, a params a kéréssel egyezik
+    {
+        const json::Value* pr = parsed ? v.get("params") : nullptr;
+        auto numOf = [](const json::Value* o, const char* k) {
+            const json::Value* e = o ? o->get(k) : nullptr;
+            return e && e->type == json::Value::Type::Number ? e->num : -1.0;
+        };
+        CHECK(parsed && v.get("dip_bands") && v.get("dip_bands")->type == json::Value::Type::Array &&
+                  v.get("raw_correctable") && v.get("raw_correctable")->type == json::Value::Type::Array &&
+                  v.get("loo_fail_ids") && v.get("loo_fail_ids")->type == json::Value::Type::Array &&
+                  pr && pr->type == json::Value::Type::Object,
+              "B1b.1 a válaszban ott a dip_bands, raw_correctable, loo_fail_ids és params");
+        CHECK(numOf(pr, "band_lo") == 50.0 && numOf(pr, "band_hi") == 500.0 && numOf(pr, "cycles") == 6.0 &&
+                  numOf(pr, "coh_lo") == 0.9 && numOf(pr, "coh_hi") == 0.95 && numOf(pr, "coh_split_hz") == 500.0 &&
+                  numOf(pr, "min_gd_ms") == 0.2 && std::fabs(numOf(pr, "min_span_oct") - 1.0 / 3.0) < 1e-5,
+              "B1b.2 a params egyezik a kéréssel és a motor küszöbeivel");
+        if (parsed && v.get("loo_fail_ids") && v.get("loo_ok")) {
+            CHECK(v.get("loo_fail_ids")->arr.empty() == v.get("loo_ok")->b,
+                  "B1b.3 loo_fail_ids üres ⇔ loo_ok");
+        }
+    }
+    // B1b: a vágás utáni érték kerül a params-ba (band_hi 9000 -> 5000)
+    wsSendText(s, R"({"type":"analysis_request","channel":"left","kind":"excess_common","band_lo":50,"band_hi":9000,"req":"b1b_clamp"})");
+    {
+        const std::string cr = wsWaitFor(s, "\"b1b_clamp\"", 20000);
+        json::Value cv;
+        const bool cp = json::parse(cr, cv);
+        const json::Value* pr = cp ? cv.get("params") : nullptr;
+        const json::Value* bh = pr ? pr->get("band_hi") : nullptr;
+        CHECK(cp && cv.get("type") && cv.get("type")->stringOr("") == "analysis_result" && bh &&
+                  bh->type == json::Value::Type::Number && bh->num == aqulify::room::kExcessMaxBandHiHz,
+              "B1b.4 band_hi 9000 kérésnél a params.band_hi = 5000 (a vágott érték)");
+    }
 
     // point_ids szűrés 2 pontra → NOT_ENOUGH_POINTS
     wsSendText(s, "{\"type\":\"analysis_request\",\"channel\":\"left\",\"kind\":\"excess_common\",\"point_ids\":[" +
