@@ -1850,6 +1850,7 @@
   "analog.cap.liveTt": "A live stream has no length, so the tonearm stays in the middle; only the rotation and the level are real.",
   "analog.cap.signalSpin": "No playback data: the machine turns while there is signal.",
   "analog.cap.vuRef": "Left and right channels separately: RMS level of the signal after DSP, without system or DAC volume; 0 VU = {ref} dBFS RMS. The red zone means a loud average level, not distortion; peaks above −1 dBFS light the Peak lamp.",
+  "analog.cap.vuPeak": "The Peak lamp watches the signal sent to the DAC: after the DSP chain, before the system and DAC volume. With upsampling on, the headroom (−1 dB by default) also applies before it, so even a recording mastered to full scale rarely lights it: it warns of clipping risk, not the recording's level.",
   "analog.cap.noChannel": "The engine does not send per-channel levels (older engine), so the needles stay at rest.",
   "analog.cap.rm": "Reduced motion: rotation is off.",
   "analog.readout": "Left {l} dBFS RMS · Right {r} dBFS RMS",
