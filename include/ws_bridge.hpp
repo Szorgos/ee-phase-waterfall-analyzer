@@ -3628,6 +3628,35 @@ private:
             p.convWetDb = static_cast<float>(num(msg, "wet", p.convWetDb));
             p.convInputGainDb = static_cast<float>(num(msg, "inputGain", p.convInputGainDb));
             p.convOutputGainDb = static_cast<float>(num(msg, "outputGain", p.convOutputGainDb));
+        } else if (type == "set_phase_smooth") {
+            // S10-M2: {"enabled": bool, "sections": [{"f0": Hz, "q": szám}, …]} (legfeljebb 4). A tartományt a
+            // sanitizeParams vágja (30–300 Hz, Q 0,3–3). Hibás vagy hiányzó mezőnél nincs változás, a küldő
+            // {"type":"error","error":"phase_smooth","reason":"…"} választ kap. Csak a fő lánc kaphatja (S10 zár).
+            const auto fail = [this](const char* reason) {
+                sendText(std::string("{\"type\":\"error\",\"error\":\"phase_smooth\",\"reason\":\"") + reason + "\"}");
+            };
+            if (zone > 0) { fail("zone"); return; }
+            const json::Value* en = msg.get("enabled");
+            const json::Value* secs = msg.get("sections");
+            if (!en || en->type != json::Value::Type::Bool) { fail("enabled"); return; }
+            if (!secs || secs->type != json::Value::Type::Array) { fail("sections"); return; }
+            if (secs->arr.size() > static_cast<size_t>(kPhaseSmoothMaxSections)) { fail("too_many_sections"); return; }
+            float f0[kPhaseSmoothMaxSections] = {}, q[kPhaseSmoothMaxSections] = {};
+            int n = 0;
+            for (const auto& sec : secs->arr) {
+                const json::Value* fv = sec.get("f0");
+                const json::Value* qv = sec.get("q");
+                if (!fv || fv->type != json::Value::Type::Number || !qv || qv->type != json::Value::Type::Number) {
+                    fail("section");
+                    return;
+                }
+                f0[n] = static_cast<float>(fv->num);
+                q[n] = static_cast<float>(qv->num);
+                ++n;
+            }
+            p.set(kFlagPhaseSmooth, en->b);
+            p.psCount = n;
+            for (int k = 0; k < n; ++k) { p.psF0Hz[k] = f0[k]; p.psQ[k] = q[k]; }
         } else if (type == "clear_ir") {
             if (zone > 0) {
                 activeIrIds_[zone].clear();
@@ -3910,6 +3939,34 @@ private:
         return s;
     }
 
+    /** Zóna mód miatt nem hat-e a fő lánc fázissimítása (S10 zár; a motor ugyanígy dönt: MultiOutputEngine). */
+    bool phaseSmoothBlockedByZones() const {
+        if (!cb_.getMultiOut) return false;
+        const multiout::MultiConfig m = cb_.getMultiOut();
+        return m.enabled && m.mode == multiout::Mode::Zones;
+    }
+
+    /**
+     * S10-M2: state.phase_smooth = {"enabled": bool, "sections": [{"f0": Hz, "q": szám}, …], "blocked": "zones" | null}.
+     * A sections a beállított szakaszok (psCount darab); a blocked "zones", ha független zóna módban a fő láncban sem fut.
+     */
+    std::string buildPhaseSmoothJson(const ParamData& p) const {
+        std::string s = "{\"enabled\":";
+        s += p.has(kFlagPhaseSmooth) ? "true" : "false";
+        s += ",\"sections\":[";
+        const int n = std::clamp(p.psCount, 0, kPhaseSmoothMaxSections);
+        for (int k = 0; k < n; ++k) {
+            if (k) s += ',';
+            s += "{\"f0\":"; appendFloat(s, p.psF0Hz[k], 2);
+            s += ",\"q\":"; appendFloat(s, p.psQ[k], 3);
+            s += '}';
+        }
+        s += "],\"blocked\":";
+        s += phaseSmoothBlockedByZones() ? "\"zones\"" : "null";
+        s += '}';
+        return s;
+    }
+
 public:
     /**
      * @param reason "full" = teljes állapot (csatlakozáskor), "ir" = csak az IR változott,
@@ -3979,6 +4036,11 @@ public:
         if (hasCap) caps += ",";
         caps += "\"subsonic_1hz\"";
         hasCap = true;
+        if (cb_.getParams && cb_.setParams) {   // S10-M2: közös fázissimítás (set_phase_smooth, state.phase_smooth)
+            if (hasCap) caps += ",";
+            caps += "\"phase_smooth\"";
+            hasCap = true;
+        }
         caps += "]";
         if (hasCap) {
             s += ",\"caps\":" + caps;
@@ -4088,6 +4150,7 @@ public:
             }
         }
         s += '}';
+        if (!zoned) s += ",\"phase_smooth\":" + buildPhaseSmoothJson(p);   // csak a fő lánc kaphatja (S10 zár)
         s += ",\"autogain\":{\"target\":"; appendFloat(s, p.agcTargetLufs, 1);
         s += ",\"maxGain\":"; appendFloat(s, p.agcMaxGainDb, 1); s += '}';
         s += ",\"outstage\":{\"delayL\":"; appendFloat(s, p.chDelayMs[0], 2);

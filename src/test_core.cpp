@@ -298,9 +298,47 @@ static void testParamFile() {
         ParamData r16bad{}, r17{};
         CHECK(!loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), 16, sizeof(v16), r16bad),
               "v16-os fejléc hibás (v17-es) mérettel elutasítva");
-        CHECK(loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), 17, sizeof(v16), r17) && r17.liveCapMs == 55 &&
-                  r17.playerEqRank == 14 && r17.qualityTier == 3 && r17.monoMode == 1 && r17.eqMode == v16.eqMode,
+        CHECK(loadParamBytes(reinterpret_cast<const char*>(&v16), kParamSizeV17, 17, static_cast<uint32_t>(kParamSizeV17), r17) &&
+                  r17.liveCapMs == 55 && r17.playerEqRank == 14 && r17.qualityTier == 3 && r17.monoMode == 1 &&
+                  r17.eqMode == v16.eqMode,
               "v17 paraméterfájl: az élő korlát, a lejátszó-rang, a fokozat és a módok megmaradnak");
+        // S10-M1 (params v18): a v17-es fájl fázissimítás nélkül töltődik be (ki, 0 szakasz), akkor is, ha a 11. bit
+        // véletlenül be volt állítva; v17-es fejléc v18-as hosszal elutasítva; a v18 a mezőkkel együtt megmarad
+        {
+            ParamData v17 = v16;
+            v17.flags |= kFlagPhaseSmooth;
+            ParamData r17ps{}, r17bad{}, r18{};
+            CHECK(loadParamBytes(reinterpret_cast<const char*>(&v17), kParamSizeV17, 17, static_cast<uint32_t>(kParamSizeV17), r17ps) &&
+                      !r17ps.has(kFlagPhaseSmooth) && r17ps.psCount == 0 && r17ps.psF0Hz[0] == kPhaseSmoothDefaultHz &&
+                      std::memcmp(&r17ps.liveCapMs, &v17.liveCapMs, 3 * sizeof(int32_t)) == 0,
+                  "v17 paraméterfájl: a közös fázissimítás ki, 0 szakasz, alapértékek");
+            CHECK(!loadParamBytes(reinterpret_cast<const char*>(&v17), sizeof(v17), 17, sizeof(v17), r17bad),
+                  "v17-es fejléc hibás (v18-as) mérettel elutasítva");
+            ParamData v18 = v16;
+            v18.set(kFlagPhaseSmooth, true);
+            v18.psCount = 3;
+            v18.psF0Hz[0] = 45.0f; v18.psF0Hz[1] = 120.0f; v18.psF0Hz[2] = 280.0f;
+            v18.psQ[0] = 0.5f; v18.psQ[1] = 1.2f; v18.psQ[2] = 2.9f;
+            CHECK(loadParamBytes(reinterpret_cast<const char*>(&v18), sizeof(v18), kParamLayoutVersion, sizeof(v18), r18) &&
+                      std::memcmp(&r18, &v18, sizeof(v18)) == 0,
+                  "v18 paraméterfájl: a fázissimítás (3 szakasz) bájtra azonosan visszaolvasva");
+        }
+        // S10-M1 sanitize: szakaszszám 0..4, f0 30..300 Hz, Q 0,3..3, nem véges érték -> alapérték
+        {
+            ParamData q = v16;
+            q.psCount = 9;
+            q.psF0Hz[0] = 10.0f; q.psF0Hz[1] = 1000.0f; q.psF0Hz[2] = std::nanf(""); q.psF0Hz[3] = INFINITY;
+            q.psQ[0] = 0.01f; q.psQ[1] = 50.0f; q.psQ[2] = -INFINITY; q.psQ[3] = 1.5f;
+            sanitizeParams(q);
+            ParamData q2 = v16;
+            q2.psCount = -3;
+            sanitizeParams(q2);
+            CHECK(q.psCount == 4 && q.psF0Hz[0] == 30.0f && q.psF0Hz[1] == 300.0f && q.psF0Hz[2] == kPhaseSmoothDefaultHz &&
+                      q.psF0Hz[3] == kPhaseSmoothDefaultHz && q.psQ[0] == 0.3f && q.psQ[1] == 3.0f &&
+                      q.psQ[2] == kPhaseSmoothDefaultQ && q.psQ[3] == 1.5f && q2.psCount == 0,
+                  "sanitizeParams: psCount 9 -> 4, -3 -> 0; f0 10 -> 30, 1000 -> 300, NaN/inf -> 80; Q 0,01 -> 0,3, "
+                  "50 -> 3, -inf -> 0,7");
+        }
         // A ki nem adott (fejlesztői) v17: a v16 után egyetlen int32 (a „Legjobb minőség” jelző). v16-ként töltődik be,
         // a jelző bájtja nem lesz élő korlát
         {
@@ -2457,6 +2495,95 @@ static void testVersionCheck() {
           "--pair: hibás verziót nem ír ki");
 }
 
+/** S10-M2: set_phase_smooth, state.phase_smooth (zóna-tiltással), caps, hibás üzenetek a valódi hídon. */
+static void testBridgePhaseSmoothM2() {
+    std::printf("[S10-M2] Híd: set_phase_smooth, state.phase_smooth, caps, hibajelzés, zóna-tiltás\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    ParamData zoneCur = transparentParams();
+    multiout::MultiConfig multi;   // alapból kikapcsolt több kimenet
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.getZoneParams = [&](int) { std::lock_guard<std::mutex> lk(mu); return zoneCur; };
+    cb.setZoneParams = [&](int, const ParamData& p) { std::lock_guard<std::mutex> lk(mu); zoneCur = p; };
+    cb.getMultiOut = [&] { std::lock_guard<std::mutex> lk(mu); return multi; };
+
+    WebSocketBridge bridge(28986);
+    const bool started = bridge.start(cb);
+    CHECK(started, "S10-M2: a híd elindul a 28986-os porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(28986, "/", &first);
+    CHECK(s != net::kInvalidSocket, "S10-M2: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    const std::string st0 = wsWaitFor(s, "\"modules\"", 2000);
+    CHECK(st0.find("\"phase_smooth\"]") != std::string::npos || st0.find("\"phase_smooth\",") != std::string::npos,
+          "S10-M2: a caps tartalmazza a phase_smooth képességet");
+    CHECK(st0.find("\"phase_smooth\":{\"enabled\":false,\"sections\":[],\"blocked\":null}") != std::string::npos,
+          "S10-M2: alapállapot: state.phase_smooth ki, 0 szakasz, blocked null");
+
+    auto getCur = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    // Érvényes üzenet, a tartományon kívüli értékeket a motor vágja
+    wsSendText(s, "{\"type\":\"set_phase_smooth\",\"enabled\":true,\"sections\":[{\"f0\":10,\"q\":0.1},{\"f0\":120,\"q\":2},"
+                  "{\"f0\":900,\"q\":50}]}");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    ParamData p = getCur();
+    CHECK(p.has(kFlagPhaseSmooth) && p.psCount == 3 && p.psF0Hz[0] == 30.0f && p.psQ[0] == 0.3f && p.psF0Hz[1] == 120.0f &&
+              p.psQ[1] == 2.0f && p.psF0Hz[2] == 300.0f && p.psQ[2] == 3.0f && p.has(kFlagInitialized),
+          "S10-M2: set_phase_smooth: be, 3 szakasz; 10 Hz -> 30, Q 0,1 -> 0,3, 900 Hz -> 300, Q 50 -> 3");
+    const std::string st1 = bridge.buildStateMessage("full");
+    CHECK(st1.find("\"phase_smooth\":{\"enabled\":true,\"sections\":[{\"f0\":30.00,\"q\":0.300},{\"f0\":120.00,\"q\":2.000},"
+                   "{\"f0\":300.00,\"q\":3.000}],\"blocked\":null}") != std::string::npos,
+          "S10-M2: state.phase_smooth a beállított (vágott) szakaszokkal");
+
+    // Hibás vagy hiányzó mezők: nincs változás, a küldő hibaüzenetet kap
+    struct Bad { const char* msg; const char* reason; };
+    const Bad bads[] = {
+        { "{\"type\":\"set_phase_smooth\",\"sections\":[]}", "enabled" },
+        { "{\"type\":\"set_phase_smooth\",\"enabled\":1,\"sections\":[]}", "enabled" },
+        { "{\"type\":\"set_phase_smooth\",\"enabled\":false}", "sections" },
+        { "{\"type\":\"set_phase_smooth\",\"enabled\":false,\"sections\":[{\"f0\":50,\"q\":1},{\"f0\":50,\"q\":1},"
+          "{\"f0\":50,\"q\":1},{\"f0\":50,\"q\":1},{\"f0\":50,\"q\":1}]}", "too_many_sections" },
+        { "{\"type\":\"set_phase_smooth\",\"enabled\":false,\"sections\":[{\"f0\":\"50\",\"q\":1}]}", "section" },
+        { "{\"type\":\"set_phase_smooth\",\"enabled\":false,\"sections\":[{\"f0\":50}]}", "section" },
+        { "{\"type\":\"set_phase_smooth\",\"zone\":1,\"enabled\":true,\"sections\":[{\"f0\":50,\"q\":1}]}", "zone" },
+    };
+    bool allErr = true, unchanged = true;
+    for (const auto& b : bads) {
+        wsSendText(s, b.msg);
+        const std::string want = std::string("\"error\":\"phase_smooth\",\"reason\":\"") + b.reason + "\"";
+        const std::string r = wsWaitFor(s, want.c_str(), 2000);
+        allErr = allErr && r.find(want) != std::string::npos;
+        const ParamData q = getCur();
+        unchanged = unchanged && std::memcmp(&q, &p, sizeof(ParamData)) == 0;
+    }
+    ParamData z;
+    { std::lock_guard<std::mutex> lk(mu); z = zoneCur; }
+    CHECK(allErr && unchanged && !z.has(kFlagPhaseSmooth) && z.psCount == 0,
+          "S10-M2: hiányzó/hibás enabled, sections, >4 szakasz, hibás szakasz és zóna: hibaüzenet, a beállítás változatlan");
+
+    // Zóna mód: a state jelzi, hogy a fő láncban sem hat; keresztváltóban nem
+    { std::lock_guard<std::mutex> lk(mu); multi.enabled = true; multi.mode = multiout::Mode::Zones; }
+    const bool blockedZones = bridge.buildStateMessage("full").find("\"blocked\":\"zones\"") != std::string::npos;
+    { std::lock_guard<std::mutex> lk(mu); multi.mode = multiout::Mode::Crossover; }
+    const bool freeXover = bridge.buildStateMessage("full").find("\"blocked\":null") != std::string::npos;
+    { std::lock_guard<std::mutex> lk(mu); multi.enabled = false; multi.mode = multiout::Mode::Zones; }
+    const bool freeOff = bridge.buildStateMessage("full").find("\"blocked\":null") != std::string::npos;
+    CHECK(blockedZones && freeXover && freeOff,
+          "S10-M2: state.phase_smooth.blocked: zónákban \"zones\", keresztváltóban és kikapcsolt több kimenetnél null");
+
+    // Kikapcsolás üres szakaszlistával
+    wsSendText(s, "{\"type\":\"set_phase_smooth\",\"enabled\":false,\"sections\":[]}");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    p = getCur();
+    CHECK(!p.has(kFlagPhaseSmooth) && p.psCount == 0, "S10-M2: kikapcsolás üres szakaszlistával");
+    net::closeSocket(s);
+    bridge.stop();
+}
+
 static void testBridgeLoudnessStereo() {
     std::printf("[16] Híd: Loudness és Stereo Tools üzenetek, állapot, A/B és érvényesítés\n");
     std::mutex mu;
@@ -2858,8 +2985,56 @@ static void testMultiOutStorageImpl() {
         (void)chainBytes;
     };
     legacyV16Like.template operator()<linux_store::legacy::MultiConfigV16>(16u, kParamSizeV16, "params v16-os");
-    legacyV16Like.template operator()<linux_store::legacy::MultiConfigV17Pre>(
-        static_cast<uint32_t>(kParamLayoutVersion), kParamSizeV17Pre, "a kiadatlan params v17-es");
+    legacyV16Like.template operator()<linux_store::legacy::MultiConfigV17Pre>(17u, kParamSizeV17Pre,
+                                                                               "a kiadatlan params v17-es");
+
+    // 2d. S10-M1: a params v17-es v2 fájl átvétele: a zónák lánca v18-ra (fázissimítás ki, 0 szakasz), a v17-es
+    // bájtok (az élő korláttal együtt) bitre azonosak
+    {
+        CfgT cur{};
+        cur.enabled = true;
+        cur.mode = multiout::Mode::Zones;
+        cur.numOutputs = 2;
+        cur.outputs[1].gainDb = -5.0f;
+        cur.outputs[0].chain.set(kFlagEq, true);
+        cur.outputs[1].chain.liveCapMs = 45;
+        cur.outputs[1].chain.qualityTier = 2;
+        if constexpr (HasCoreWayCfg<CfgT>) { cur.outputs[1].way.on = true; cur.outputs[1].way.numBands = 1; }
+        linux_store::legacy::MultiConfigV17 o{};
+        o.enabled = cur.enabled; o.mode = cur.mode; o.numOutputs = cur.numOutputs; o.numCrossovers = cur.numCrossovers;
+        o.crossoverHz = cur.crossoverHz; o.slopeDbPerOct = cur.slopeDbPerOct;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k) {
+            auto& v = o.outputs[k];
+            const auto& n = cur.outputs[k];
+            v.enabled = n.enabled; v.band = n.band; v.gainDb = n.gainDb; v.delayMs = n.delayMs; v.invert = n.invert;
+            std::memcpy(v.chain, &n.chain, kParamSizeV17);
+            if constexpr (HasCoreWayCfg<CfgT>) v.way = n.way;
+        }
+        const uint32_t hdr[4] = { linux_store::kMultiMagic, 2u, 17u, static_cast<uint32_t>(sizeof(o)) };
+        std::vector<char> bytes(sizeof(hdr) + sizeof(o));
+        std::memcpy(bytes.data(), hdr, sizeof(hdr));
+        std::memcpy(bytes.data() + sizeof(hdr), &o, sizeof(o));
+        for (int i = 0; i < 3; ++i) {
+            const uint32_t n = 0;
+            bytes.insert(bytes.end(), reinterpret_cast<const char*>(&n), reinterpret_cast<const char*>(&n) + 4);
+        }
+        {
+            std::ofstream f(binPath, std::ios::binary | std::ios::trunc);
+            f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        CfgT loaded{};
+        std::array<std::string, 3> gotTgts{};
+        const bool ok17 = linux_store::loadMultiOut(loaded, gotTgts);
+        bool wayKept = true;
+        if constexpr (HasCoreWayCfg<CfgT>) wayKept = loaded.outputs[1].way.on && loaded.outputs[1].way.numBands == 1;
+        bool chainsSame = true;
+        for (int k = 0; k < multiout::kMaxOutputs; ++k)
+            chainsSame = chainsSame && std::memcmp(&loaded.outputs[k].chain, &cur.outputs[k].chain, kParamSizeV17) == 0 &&
+                         !loaded.outputs[k].chain.has(kFlagPhaseSmooth) && loaded.outputs[k].chain.psCount == 0;
+        CHECK(ok17 && wayKept && chainsSame && loaded.numOutputs == 2 && std::fabs(loaded.outputs[1].gainDb + 5.0f) < 1e-4f &&
+                  loaded.outputs[1].chain.liveCapMs == 45 && loaded.outputs[0].chain.has(kFlagEq),
+              "S10-M1: params v17-es v2 multiout.bin átvéve (zónák lánca v18-ra, fázissimítás ki, a többi bájtra azonos)");
+    }
 
     // 3. 2.0.7-es (v11) fajl visszafele kompatibilis betoltese
     {
@@ -5422,6 +5597,87 @@ static void testBridgeExcessCommonB1() {
  * maga észleli (currentOutputDevice), és a profilt maga tölti be a presets-ből – nyitott felület nélkül is; a beállítás
  * fájlba kerül, és újraindítás után is él.
  */
+/**
+ * S10-M2b: a profil (presets.json bejegyzés) "phase_smooth" mezője a valódi autoprofile::applyPreset-tel, ahogy a motor
+ * automatikus profilváltása használja (applyPreset, majd sanitizeParams). Hiányzó mezőnél a fázissimítás kikapcsol.
+ */
+static void testAutoProfilePhaseSmoothM2b() {
+    std::printf("[S10-M2b] Profil: phase_smooth mező (applyPreset), hiányzó és hibás mező, withActive, zóna-tiltás\n");
+    // A motor útja: applyPreset, majd sanitizeParams (WebSocketBridge::applyAutoProfile)
+    auto apply = [](const char* js, ParamData start) {
+        json::Value v;
+        std::string irId;
+        if (!json::parse(js, v) || !autoprofile::applyPreset(v, start, irId)) start.psCount = -99;   // jelölés: nem futott
+        sanitizeParams(start);
+        return start;
+    };
+    ParamData on = transparentParams();   // induló állapot: bekapcsolt fázissimítás (pl. a hangfal-szoba profilból)
+    on.set(kFlagPhaseSmooth, true);
+    on.psCount = 2;
+    on.psF0Hz[0] = 55.0f; on.psQ[0] = 1.2f;
+    on.psF0Hz[1] = 140.0f; on.psQ[1] = 2.0f;
+
+    // 1. A mezővel: be, a szakaszok átvéve, a vágást a sanitizeParams végzi
+    const ParamData a = apply(R"({"kind":"manual","bands":[],"phase_smooth":{"enabled":true,"sections":[{"f0":10,"q":0.1},{"f0":120,"q":2},{"f0":900,"q":50}]}})",
+                              transparentParams());
+    CHECK(a.has(kFlagPhaseSmooth) && a.psCount == 3 && a.psF0Hz[0] == 30.0f && a.psQ[0] == 0.3f && a.psF0Hz[1] == 120.0f &&
+              a.psQ[1] == 2.0f && a.psF0Hz[2] == 300.0f && a.psQ[2] == 3.0f,
+          "mezővel: be, 3 szakasz; 10 Hz -> 30, Q 0,1 -> 0,3, 900 Hz -> 300, Q 50 -> 3");
+
+    // 2. Mező nélkül (régi profil, fejhallgató-profil) és IR-profilnál: a korábbi simítás nem öröklődik, kikapcsol
+    const ParamData b = apply(R"({"kind":"autoeq","bands":[{"type":1,"freq":1000,"gain":-2,"q":1}],"preamp":-2})", on);
+    const ParamData bIr = apply(R"({"kind":"ir","ir":{"id":"room1"}})", on);
+    CHECK(!b.has(kFlagPhaseSmooth) && b.psCount == 0 && !bIr.has(kFlagPhaseSmooth) && bIr.psCount == 0 && b.has(kFlagEq),
+          "mező nélkül (EQ- és IR-profilnál is): a fázissimítás kikapcsol, 0 szakasz; a profil többi része érvényesül");
+
+    // 3. Hibás mező: nem objektum -> ki; hibás szakaszok kimaradnak; több mint 4 -> az első 4 érvényes; nem tömb -> 0
+    const ParamData c1 = apply(R"({"bands":[],"phase_smooth":true})", on);
+    const ParamData c2 = apply(R"({"bands":[],"phase_smooth":{"enabled":true,"sections":[{"f0":"x","q":1},7,{"f0":60},{"f0":70,"q":1.5}]}})", on);
+    const ParamData c3 = apply(R"({"bands":[],"phase_smooth":{"enabled":true,"sections":[{"f0":40,"q":1},{"f0":50,"q":1},{"f0":60,"q":1},{"f0":70,"q":1},{"f0":80,"q":1}]}})", on);
+    const ParamData c4 = apply(R"({"bands":[],"phase_smooth":{"enabled":true,"sections":{"f0":40}}})", on);
+    const ParamData c5 = apply(R"({"bands":[],"phase_smooth":{"sections":[{"f0":40,"q":1}]}})", on);
+    CHECK(!c1.has(kFlagPhaseSmooth) && c1.psCount == 0 && c2.has(kFlagPhaseSmooth) && c2.psCount == 1 && c2.psF0Hz[0] == 70.0f &&
+              c2.psQ[0] == 1.5f && c3.psCount == 4 && c3.psF0Hz[3] == 70.0f && c4.psCount == 0 && !c5.has(kFlagPhaseSmooth) &&
+              c5.psCount == 1,
+          "hibás mező: nem objektum -> ki; hibás szakaszok kimaradnak; 5 szakaszból az első 4; nem tömb -> 0 szakasz; "
+          "hiányzó enabled -> ki");
+
+    // 4. Kikapcsolt simítás a profilban: ki, a szakaszok megmaradnak (a felület újra bekapcsolhatja)
+    const ParamData d = apply(R"({"bands":[],"phase_smooth":{"enabled":false,"sections":[{"f0":90,"q":0.8}]}})", on);
+    CHECK(!d.has(kFlagPhaseSmooth) && d.psCount == 1 && d.psF0Hz[0] == 90.0f, "enabled false: ki, a szakasz megmarad");
+
+    // 5. A motor a profil-dokumentumot csak a withActive-val írja: a phase_smooth mező változatlanul megmarad
+    const std::string doc = autoprofile::withActive(
+        R"({"version":1,"active":"A","presets":{"B":{"bands":[],"phase_smooth":{"enabled":true,"sections":[{"f0":55,"q":1.2}]}}}})", "B");
+    json::Value dv;
+    const ParamData e = (json::parse(doc, dv) && dv.get("presets") && dv.get("presets")->get("B"))
+                            ? [&] { ParamData t = transparentParams(); std::string id;
+                                    autoprofile::applyPreset(*dv.get("presets")->get("B"), t, id); sanitizeParams(t); return t; }()
+                            : ParamData{};
+    CHECK(e.has(kFlagPhaseSmooth) && e.psCount == 1 && e.psF0Hz[0] == 55.0f && std::fabs(e.psQ[0] - 1.2f) < 1e-6f,
+          "withActive (aktív név átírása) után a profil phase_smooth mezője változatlan, és visszaolvasható");
+
+    // 6. Zóna-tiltás mellett: a profil beállítása megmarad (be), a state jelzi, hogy zóna módban nem hat
+    std::mutex mu;
+    ParamData cur = a;
+    multiout::MultiConfig multi;
+    multi.enabled = true;
+    multi.mode = multiout::Mode::Zones;
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.getMultiOut = [&] { std::lock_guard<std::mutex> lk(mu); return multi; };
+    WebSocketBridge bridge(28987);
+    const bool started = bridge.start(cb);
+    const std::string st = started ? bridge.buildStateMessage("full") : std::string();
+    if (started) bridge.stop();
+    CHECK(started && st.find("\"phase_smooth\":{\"enabled\":true,\"sections\":[{\"f0\":30.00,") != std::string::npos &&
+              st.find("\"blocked\":\"zones\"") != std::string::npos,
+          "zóna mód: a profilból betöltött simítás a beállításban marad (be), a state blocked = \"zones\"");
+}
+
 static void testBridgeAutoProfile() {
     std::printf("[27] Híd: automatikus profilváltás kimenetenként (BT-EQ A2), felület nélkül, újraindítás után is\n");
     using autoprofile::OutputDevice;
@@ -5990,6 +6246,20 @@ int main(int argc, char** argv) {
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a B1 hídteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
+    // "test_core params": csak a paraméterfájl és a multiout.bin tárolóteszt (params v18, S10-M1; a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "params") {
+        testParamFile();
+        testMultiOutStorageImpl();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a paraméter-tárolóteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
+    // "test_core s10": csak a közös fázissimítás hídtesztje (S10-M2; a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "s10") {
+        testBridgePhaseSmoothM2();
+        testAutoProfilePhaseSmoothM2b();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az S10-M2 hídteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core f0": csak az F0a hídteszt (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "f0") {
         testBridgeVerifyIrF0();
@@ -6019,6 +6289,7 @@ int main(int argc, char** argv) {
     testBluetoothLine();
     testPairCli();
     testBridgeLoudnessStereo();
+    testBridgePhaseSmoothM2();
     testMdnsBrowser();
     testBridgeStreamers();
     testRemoteRelay();
@@ -6046,6 +6317,7 @@ int main(int argc, char** argv) {
     testLiveSourceDecision();
     testBridgeLiveCap();
     testBridgeAutoProfile();
+    testAutoProfilePhaseSmoothM2b();
 #ifdef __linux__
     testTerminateOwnProcesses();
 #endif

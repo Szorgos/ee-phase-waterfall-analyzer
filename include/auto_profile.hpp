@@ -341,17 +341,50 @@ inline bool truthy(const json::Value* v) {
 }
 
 /**
+ * S10-M2b: a profil közös fázissimítása ("phase_smooth": {"enabled": bool, "sections": [{"f0": Hz, "q": szám}, …]},
+ * a set_phase_smooth alakjában). A tartományt a hívó sanitizeParams-a vágja (30–300 Hz, Q 0,3–3).
+ *  - Ha a mező hiányzik (régi profil, fejhallgató-profil) vagy nem objektum, a fázissimítás KIKAPCSOL: a hangfal-szoba
+ *    simítása így nem viszi át magát egy másik profilra.
+ *  - "enabled": logikai (a profilmezők szokásos laza olvasásával, truthy); "sections": tömb, legfeljebb az első 4
+ *    érvényes szakasz (objektum, véges f0 és q); a hibás szakasz kimarad. Nem tömb "sections": 0 szakasz (nem hat).
+ */
+inline void applyPhaseSmooth(const json::Value* ps, ParamData& p) {
+    p.set(kFlagPhaseSmooth, false);
+    p.psCount = 0;
+    if (!ps || ps->type != json::Value::Type::Object) return;
+    const json::Value* secs = ps->get("sections");
+    int n = 0;
+    if (secs && secs->type == json::Value::Type::Array) {
+        for (const auto& s : secs->arr) {
+            if (n >= kPhaseSmoothMaxSections) break;
+            if (s.type != json::Value::Type::Object) continue;
+            const double f0 = jsNumber(s.get("f0")), q = jsNumber(s.get("q"));
+            if (!std::isfinite(f0) || !std::isfinite(q)) continue;
+            p.psF0Hz[n] = static_cast<float>(f0);
+            p.psQ[n] = static_cast<float>(q);
+            ++n;
+        }
+    }
+    p.psCount = n;
+    p.set(kFlagPhaseSmooth, truthy(ps->get("enabled")));
+}
+
+/**
  * A profil alkalmazása a paraméterekre (a fő láncon), ugyanúgy, mint a gui5 selectPreset():
  *  - delayLMs / delayRMs (ha valamelyik szerepel): csatornánkénti késleltetés 0–50 ms, és ha bármelyik > 0, a kimeneti
  *    fokozat bekapcsol;
  *  - IR-profil (kind "ir", ir.id): irId-ba kerül az azonosító (a hívó tölti be), a Konvolver BE, az EQ KI;
  *  - különben: sávok (legfeljebb 32 csatornánként), eqSplit csak bandsR tömbbel, preamp, EQ-mód; az EQ BE, ha van sáv
- *    (ilyenkor a Konvolver KI), különben KI.
+ *    (ilyenkor a Konvolver KI), különben KI;
+ *  - mindig: a közös fázissimítás a "phase_smooth" mezőből, hiányzó mezőnél KI (applyPhaseSmooth).
  * false: a bejegyzés nem objektum (semmi nem változik).
  */
 inline bool applyPreset(const json::Value& preset, ParamData& p, std::string& irId) {
     irId.clear();
     if (preset.type != json::Value::Type::Object) return false;
+
+    // Minden profilnál (IR-profilnál is): a fázissimítás a profilé, hiányzó mezőnél kikapcsol (applyPhaseSmooth)
+    applyPhaseSmooth(preset.get("phase_smooth"), p);
 
     const json::Value* dLv = preset.get("delayLMs");
     const json::Value* dRv = preset.get("delayRMs");

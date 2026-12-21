@@ -353,6 +353,9 @@ public:
         const bool xoverChanged = modeChanged || c.numCrossovers != prev.numCrossovers ||
                                   c.slopeDbPerOct != cfg_.slopeDbPerOct || c.crossoverHz != cfg_.crossoverHz || !designed_;
         cfg_ = c;
+        // S10 zár: független zónákban a fő (külső) lánc csak az 1. kimeneten szól, ezért ott sem fut a fázissimítás;
+        // keresztváltóban a vágás előtt minden utat egyformán ér, ott marad
+        if (external_) external_->setPhaseSmoothBlockedRT(cfg_.enabled && cfg_.mode == Mode::Zones);
         const int chainsUsed = cfg_.mode == Mode::Zones ? cfg_.numOutputs : 1;
         for (int k = external_ ? 1 : 0; k < chainsUsed; ++k) chains_[k]->applyParamsRT(cfg_.outputs[k].chain);
         for (int k = 0; k < kMaxOutputs; ++k) {

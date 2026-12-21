@@ -187,7 +187,7 @@ export function CommonBandHiSelect({ t }: { t: T }) {
 }
 
 /** Súgó a Közös fázis nézethez: a három állapot, az okok (Ó1–Ó6), és hogy most csak kijelzés. */
-export function commonHelpLines(t: T): string[] {
+export function commonHelpLines(t: T, phaseSmooth = false): string[] {
   return [
     t("phase.common.help.correctable"),
     t("phase.common.help.nothing"),
@@ -199,6 +199,7 @@ export function commonHelpLines(t: T): string[] {
     t("phase.common.help.o5"),
     t("phase.common.help.o6"),
     t("phase.common.help.minphase"),
-    t("phase.common.help.display"),
+    // S10-M3: a fázissimítást ismerő motornál a nézet már nem „csak kijelzés”
+    t(phaseSmooth ? "phase.smooth.help.display" : "phase.common.help.display"),
   ];
 }

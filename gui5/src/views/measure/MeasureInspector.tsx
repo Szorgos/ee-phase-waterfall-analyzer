@@ -15,6 +15,13 @@ import {
   SpreadRequest,
 } from "@/views/measure/CommonPhaseInspector";
 import { CorrectionPanel } from "@/views/measure/CorrectionPanel";
+import { PHASE_SMOOTH_CAP } from "@/dsp/phaseSmooth";
+import {
+  PhaseSmoothPanel,
+  phaseSmoothHelpLines,
+  phaseSmoothSummary,
+  usePhaseSmoothShown,
+} from "@/views/measure/PhaseSmoothPanel";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { PointList } from "@/views/measure/PointList";
 import { hasVerifyData, VerifyPanel } from "@/views/measure/VerifyPanel";
@@ -172,11 +179,25 @@ function CyclesSelect({ t }: { t: T }) {
   );
 }
 
+/** S10-M3: a „Fázissimítás” rész; a fejléc a jelenlegi állapotot mutatja. */
+function PhaseSmoothSection({ model, t }: { model: MeasureModel; t: T }) {
+  const cfg = usePhaseSmoothShown();
+  return (
+    <Section id="phase-smooth" title={t("phase.smooth.title")} summary={phaseSmoothSummary(cfg, t)} open>
+      <PhaseSmoothPanel model={model} t={t} />
+    </Section>
+  );
+}
+
 /** Súgó: hogyan olvasd a nézetet (a szabványos nevek csak itt szerepelnek). */
 function MeasureHelp({ model, t }: { model: MeasureModel; t: T }) {
   const hasPhaseCap = model.caps.includes(ROOM_PHASE_CAP);
   const lines: string[] = [t(`meas.help.${model.view}`)];
-  if (model.view === "excess_common") lines.push(...commonHelpLines(t));
+  if (model.view === "excess_common") {
+    const ps = model.caps.includes(PHASE_SMOOTH_CAP);
+    lines.push(...commonHelpLines(t, ps));
+    if (ps) lines.push(...phaseSmoothHelpLines(t));
+  }
   // B2c (terv 2.3): régi motornál a Fázis nézet súgója kimondja, hogy a közös fázis itt nincs
   if (model.view === "phase" && !model.caps.includes(EXCESS_COMMON_CAP)) lines.push(t("phase.common.help.noCap"));
   if (model.view === "phase" || model.view === "group_delay") lines.push(t("room.an.phaseNote"));
@@ -238,6 +259,11 @@ export function MeasureInspector() {
           <CommonSummary model={model} t={t} />
         </Section>
       )}
+
+      {/* S10-M3: kézi fázissimítás (csak ha a motor ismeri a blokkot) */}
+      {model.view === "excess_common" &&
+        model.caps.includes(EXCESS_COMMON_CAP) &&
+        model.caps.includes(PHASE_SMOOTH_CAP) && <PhaseSmoothSection model={model} t={t} />}
 
       {/* B2b: a Közös fázis görbéje nem pontonkénti „mért” görbe; a grafikon jelmagyarázata mutatja, a fenti rész összegzi */}
       {model.view !== "excess_common" && (

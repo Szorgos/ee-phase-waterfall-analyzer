@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Loader2, RotateCcw, WifiOff } from "lucide-react";
 import { correctableUnder } from "@/components/chart/correctableLayer";
+import { composeUnder, drawHelperLine } from "@/components/chart/phaseSmoothLayer";
+import { helperLineMs, PHASE_SMOOTH_CAP, previewGdMs, psViewBand } from "@/dsp/phaseSmooth";
+import { useDspStore } from "@/store/dspStore";
+import { highlightSpans, phaseSmoothHighlightLayer } from "@/views/measure/phaseSmoothHighlight";
 import { MeasureChart, type ChartLayers, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { HALF_STEP, statusStrip, type StripSegment } from "@/components/chart/statusStrip";
@@ -228,6 +232,45 @@ export function commonSeries(
       band: { center: res.excess_deg },
     },
   ];
+}
+
+/**
+ * S10-M3: az előnézet görbéje (a mért közös csoportkésés + a beírt szakaszok, RBJ-képlettel). Szaggatott-pontozott
+ * („corrected”) vonal a csatorna színével; a tartományon kívül megszakad, mint a mért görbe.
+ */
+export function previewSeries(
+  res: AnalysisExcessCommonResult,
+  preview: ReadonlyArray<number | null>,
+  t: T,
+  range: readonly [number, number]
+): ChartSeries {
+  return {
+    id: "ps-preview",
+    label: t("phase.smooth.legend.preview"),
+    colorIndex: 0,
+    kind: "corrected",
+    paint: channelPaint(res.channel),
+    x: res.freq,
+    y: preview.map((v) => (inside(v, range) ? v : null)),
+  };
+}
+
+/** A tengely kitágítása az előnézet sávbeli értékeire (a túllógás így látszik, nem vágódik le). */
+export function widenForPreview(
+  r: [number, number],
+  freq: readonly number[],
+  preview: ReadonlyArray<number | null>,
+  bandLo: number,
+  bandHi: number
+): [number, number] {
+  let [lo, hi] = r;
+  preview.forEach((v, i) => {
+    const f = freq[i]!;
+    if (typeof v !== "number" || !Number.isFinite(v) || f < bandLo / 2 || f > bandHi * 2) return;
+    if (v > hi) hi = v + 0.1 * (r[1] - r[0]);
+    if (v < lo) lo = v - 0.1 * (r[1] - r[0]);
+  });
+  return [lo, hi];
 }
 
 /** A tengelytartomány a vizsgált sávra illesztve ([sáv alja / 2, 2 · sáv teteje]), hogy a sávon kívüli nagy értékek ne nyomják össze. */
@@ -532,17 +575,32 @@ export function CommonPhaseBody({ model, wheelZoom, t }: { model: MeasureModel; 
   const thr = derived?.cls.thresholds ?? null;
   const bandLo = thr?.bandLoHz ?? EXCESS_CONST.defaultBandLoHz;
   const bandHi = thr?.bandHiHz ?? st.bandHi;
+  // S10-M3: fázissimítás (csak késleltetés módban): előnézet a beírt szakaszokkal + segédvonal a sáv mért csúcsánál
+  const psCap = model.caps.includes(PHASE_SMOOTH_CAP);
+  const psCommitted = useDspStore((s) => s.phaseSmooth);
+  const psDraft = useDspStore((s) => s.phaseSmoothDraft);
+  const psSections = (psDraft ?? psCommitted).sections;
+  const ps = useMemo(() => {
+    if (!psCap || mode !== "gd" || !res || !derived) return null;
+    const band = psViewBand(bandHi);
+    const helper = helperLineMs(res, band);
+    const preview = psSections.length > 0 ? previewGdMs(res, psSections) : null;
+    return { band, helper, preview };
+  }, [psCap, mode, res, derived, bandHi, psSections]);
+
   // A kirajzolt (nagyítatlan) Y-tartomány: a tengely ÉS a görbék megszakítása ugyanebből számol
-  const yRange = useMemo<[number, number]>(
-    () => (res ? commonYRange(res, mode, bandLo, bandHi) : mode === "gd" ? [-1, 1] : [-180, 180]),
-    [res, mode, bandLo, bandHi]
-  );
-  const series = useMemo(
-    () =>
-      res && !blockedByPoints ? commonSeries(res, mode, st.shown!.entry.request.pointIds.length, t, yRange) : [],
+  const yRange = useMemo<[number, number]>(() => {
+    if (!res) return mode === "gd" ? [-1, 1] : [-180, 180];
+    const r = commonYRange(res, mode, bandLo, bandHi);
+    return ps?.preview ? widenForPreview(r, res.freq, ps.preview, bandLo, bandHi) : r;
+  }, [res, mode, bandLo, bandHi, ps]);
+  const series = useMemo(() => {
+    if (!res || blockedByPoints) return [];
+    const out = commonSeries(res, mode, st.shown!.entry.request.pointIds.length, t, yRange);
+    if (ps?.preview) out.push(previewSeries(res, ps.preview, t, yRange));
+    return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [res, mode, t, blockedByPoints, yRange]
-  );
+  }, [res, mode, t, blockedByPoints, yRange, ps]);
   const rSeries = useMemo<ChartSeries[]>(
     () =>
       res && !blockedByPoints
@@ -566,20 +624,29 @@ export function CommonPhaseBody({ model, wheelZoom, t }: { model: MeasureModel; 
 
   const mainLayers = useMemo<ChartLayers | undefined>(() => {
     if (!res || !derived) return undefined;
+    const base = correctableUnder({
+      correctable: res.correctable,
+      bandLoHz: bandLo,
+      bandHiHz: bandHi,
+      noise:
+        mode === "gd"
+          ? { ms: derived.cls.thresholds.minGdMs, label: t("phase.common.noise", { ms: fmtNum(derived.cls.thresholds.minGdMs, 1, lang) }) }
+          : null,
+    });
+    const helper =
+      ps && ps.band && ps.helper !== null
+        ? (ctx: CanvasRenderingContext2D, g: Parameters<typeof drawHelperLine>[1]) =>
+            drawHelperLine(ctx, g, { ms: ps.helper!, loHz: ps.band![0], hiHz: ps.band![1], label: t("phase.smooth.helper") })
+        : null;
+    // S10-M3b (vállalt kockázat): a hibás terület sávozása; kivétele: PHASE_SMOOTH_HIGHLIGHT = false
+    const hatch =
+      ps && ps.preview ? phaseSmoothHighlightLayer(highlightSpans(res, psSections, ps.band)) : null;
     return {
-      under: correctableUnder({
-        correctable: res.correctable,
-        bandLoHz: bandLo,
-        bandHiHz: bandHi,
-        noise:
-          mode === "gd"
-            ? { ms: derived.cls.thresholds.minGdMs, label: t("phase.common.noise", { ms: fmtNum(derived.cls.thresholds.minGdMs, 1, lang) }) }
-            : null,
-      }),
+      under: composeUnder(base, hatch, helper),
       strip: statusStrip(stripSegments(derived.list, domain, t)),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [res, derived, mode, t, lang]);
+  }, [res, derived, mode, t, lang, ps]);
   const rLayers = useMemo<ChartLayers | undefined>(() => {
     if (!res || !derived) return undefined;
     const th = derived.cls.thresholds;

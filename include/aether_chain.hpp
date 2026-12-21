@@ -32,6 +32,7 @@
 #include "ee_dsp.hpp"
 #include "magic_touch.hpp"
 #include "mono_bass.hpp"
+#include "phase_smooth.hpp"
 #include "autogain.hpp"
 #include "ab_compare.hpp"
 #include "out_stage.hpp"
@@ -192,6 +193,8 @@ public:
         ParamData d = in;
         sanitizeParams(d);
         saved_ = d;
+        // S10 zár (zóna mód): a közös fázissimítás ilyenkor a fő láncban sem fut (setPhaseSmoothBlockedRT)
+        if (phaseSmoothBlocked_.load(std::memory_order_relaxed)) d.set(kFlagPhaseSmooth, false);
         // Élő út (setLiveCap): a modulok (és a háttérszál FIR-építése) a korlát alá léptetett hatásos másolatot kapják;
         // a hívó ParamData-ja (a mentett beállítás) nem változik. Csak mezőírás és számolás, foglalás nélkül.
         const uint32_t ov = liveCap_.load(std::memory_order_relaxed)
@@ -211,6 +214,32 @@ public:
         current_ = d;
         activeOv_.store(ov, std::memory_order_relaxed);
         applyParamsInternal(d);
+    }
+
+    /**
+     * S10 zár (terv 4.3, US11800309 (iii)): kimenetenként eltérő all-pass nem lehet. Független zóna módban a fő lánc
+     * csak az 1. kimeneten szól, ezért ott a közös fázissimítás a fő láncban sem fut (a zónák láncából a
+     * multiout::sanitize törli). A MultiOutputEngine::applyConfigRT hívja a hangszálon; változáskor a mentett
+     * beállítás újra életbe lép (a be/ki váltás a szokásos úsztatással). Blokkolva a blokk nem módosít, így a lánc
+     * átlátszó marad, és a dither sem indul el miatta.
+     */
+    void setPhaseSmoothBlockedRT(bool blocked) {
+        if (phaseSmoothBlocked_.exchange(blocked, std::memory_order_relaxed) == blocked) return;
+        applyParamsRT(saved_);
+    }
+    /** Le van-e tiltva a fázissimítás zóna mód miatt (bármely szálról; az M2 állapotjelzéséhez). */
+    bool phaseSmoothBlocked() const noexcept { return phaseSmoothBlocked_.load(std::memory_order_relaxed); }
+
+    /**
+     * Módosít-e ezen a láncon a mentett beállítás (bármely szálról): mint a modifiesSignal, de a zóna mód miatti
+     * fázissimítás-tiltást (setPhaseSmoothBlockedRT) is figyelembe veszi. A motor állapotjelzései (path.transparent,
+     * dspTransparent, dspModulesActive) ebből számolnak, így zóna módban nem áll tévesen „DSP aktív”.
+     */
+    bool modifiesSignalHere(const ParamData& wanted) const {
+        if (!phaseSmoothBlocked()) return modifiesSignal(wanted);
+        ParamData d = wanted;
+        d.set(kFlagPhaseSmooth, false);
+        return modifiesSignal(d);
     }
 
     /** A ténylegesen futó (hatásos) beállítás: élő úton a korlát alá léptetett módokkal. */
@@ -242,6 +271,7 @@ public:
     ParamData effectiveFor(const ParamData& wanted, uint32_t* overrides = nullptr) const {
         ParamData w = wanted;
         sanitizeParams(w);
+        if (phaseSmoothBlocked_.load(std::memory_order_relaxed)) w.set(kFlagPhaseSmooth, false);
         const uint32_t ov = liveCap_.load(std::memory_order_relaxed)
                                 ? liveq::applyLive(w, sampleRate_.load(std::memory_order_relaxed),
                                                    lowPower_.load(std::memory_order_relaxed), firLatency())
@@ -384,7 +414,8 @@ public:
     /** Módosítja-e a lánc a jelet (ha nem, a kimenet bitpontos, és a dither sem fut). A mélyvágás a Mono nélkül is. */
     static bool modifiesSignal(const ParamData& d) {
         const uint32_t mods = kFlagEq | kFlagLoudness | kFlagBass | kFlagStereoTools | kFlagMono | kFlagCrossfeed | kFlagConvolver | kFlagLimiter | kFlagAutogain;
-        return (d.flags & mods) != 0 || d.subsonicHz > 0 || magicActive(d) || (d.has(kFlagOutStage) && !outstage::OutStage::neutral(d));
+        return (d.flags & mods) != 0 || d.subsonicHz > 0 || magicActive(d) || phase::active(d) ||
+               (d.has(kFlagOutStage) && !outstage::OutStage::neutral(d));
     }
 
     void reset() {
@@ -394,6 +425,7 @@ public:
         bass_.reset();
         stereoTools_.reset();
         monoBass_.reset();
+        phaseSmooth_.reset();
         autogain_.reset();
         abEq_.reset();
         abLoud_.reset();
@@ -436,6 +468,7 @@ private:
         stereoTools_.setSampleRate(sr);
         monoBass_.setSampleRate(sr);
         firLatMix_.store(monoBass_.mixFirLatency(), std::memory_order_relaxed);
+        phaseSmooth_.setSampleRate(sr);
         autogain_.setSampleRate(sr);
         abEq_.setSampleRate(sr, kChunk);
         abLoud_.setSampleRate(sr, kChunk);
@@ -523,6 +556,8 @@ private:
         // A mélyvágás a Mono modultól független; FIR-ben a késleltetése fc-függő, ezért a frekvencia és a mód váltása is úsztat
         if (a.subsonicHz != b.subsonicHz || (b.subsonicHz > 0 && a.subsonicMode != b.subsonicMode)) return true;
         if (b.has(kFlagMono) && a.monoMode != b.monoMode) return true;
+        // Közös fázissimítás: be/ki és a szakaszszám váltása úsztat (az f0 / Q változása a modulban csúszik)
+        if (phase::active(a) != phase::active(b) || (phase::active(b) && a.psCount != b.psCount)) return true;
         if (b.has(kFlagEq) && (a.eqMode != b.eqMode || a.eqDecramp != b.eqDecramp)) return true;
         if (b.has(kFlagLoudness) && (a.loudMode != b.loudMode || a.loudStd != b.loudStd || a.loudApprox != b.loudApprox)) return true;
         if (b.has(kFlagLimiter) && (a.limOversampling != b.limOversampling || a.limLookaheadMs != b.limLookaheadMs))
@@ -551,6 +586,7 @@ private:
         if (current_.has(kFlagStereoTools) && !old.has(kFlagStereoTools)) stereoTools_.reset();
         if (current_.has(kFlagMono) && !old.has(kFlagMono)) monoBass_.resetMix();
         if (current_.subsonicHz > 0 && old.subsonicHz <= 0) monoBass_.resetSub();
+        if (phase::active(current_) && (!phase::active(old) || old.psCount != current_.psCount)) phaseSmooth_.reset();
         if (current_.has(kFlagAutogain) && !old.has(kFlagAutogain)) autogain_.reset();
         if (current_.has(kFlagCrossfeed) && !old.has(kFlagCrossfeed)) crossfeed_.reset();
         if (current_.has(kFlagOutStage) &&
@@ -619,6 +655,7 @@ private:
         bass_.update(d);
         stereoTools_.update(d);
         monoBass_.update(d);
+        phaseSmooth_.update(d);
         autogain_.update(d);
         ParamData eff = d;
         liveq::applyEffectiveDither(eff, saved_, deviceDitherBits_.load(std::memory_order_relaxed));
@@ -739,6 +776,10 @@ private:
                            [this](float* a, float* b, size_t n) { monoBass_.processSubsonic(a, b, n); });
             helperSub = monoBass_.hasActiveSubFir();
         }
+
+        // Közös fázissimítás: az EQ módjától független all-pass blokk, mindkét csatornán azonos szűrővel. A keresztváltó
+        // (több kimenet) a lánc után jön, így minden utat egyformán ér. Kikapcsolva nem fut (a jel érintetlen).
+        if (phase::active(d)) phaseSmooth_.process(L, R, m);
 
         if (d.has(kFlagEq)) abEq_.process(L, R, m, eq_.latency(), d.eqCompare != 0,
                                           [this](float* a, float* b, size_t n) { eq_.process(a, b, n); });
@@ -960,6 +1001,7 @@ private:
     ee::BassEnhancer bass_;
     ee::StereoTools stereoTools_;
     mono::MonoBass monoBass_;
+    phase::PhaseSmooth phaseSmooth_;   // közös fázissimítás (S10-M1): a mélyvágás után, az EQ előtt
     agc::Autogain autogain_;
     // Az EQ FIR/FFT-késleltetése + blokk: a lejátszó 16-os rangján 98 304 minta (+ a decramp túlmintavételezője) + 8192
     abcmp::AbCompare abEq_{ size_t{1} << 17 };
@@ -997,6 +1039,7 @@ private:
     // megosztott
     std::atomic<float> outGainTarget_{1.0f};
     std::atomic<uint32_t> activeOv_{0};         // a futó beállítás lefelé léptetett moduljai (activeLiveOverrides)
+    std::atomic<bool> phaseSmoothBlocked_{false};   // S10 zár: zóna módban a fázissimítás a fő láncban sem fut
     std::atomic<bool> liveCap_{false};          // élő úti lánc: a ParamData::liveCapMs korlátja hat (setLiveCap)
     std::atomic<bool> lowPower_{false};         // Raspberry Pi (setLiveCap)
     std::atomic<uint32_t> liveCapGen_{0};       // setLiveCap változásainak számlálója (a process() ebből látja)

@@ -76,13 +76,22 @@ inline void sanitize(MultiConfig& c) {
     for (auto& f : c.crossoverHz) if (!std::isfinite(f)) f = 1000.0f;
     for (auto& f : c.crossoverHz) f = std::clamp(f, 20.0f, 20000.0f);
     std::sort(c.crossoverHz.begin(), c.crossoverHz.begin() + c.numCrossovers);
-    for (auto& o : c.outputs) {
+    for (int k = 0; k < kMaxOutputs; ++k) {
+        auto& o = c.outputs[k];
         if (!std::isfinite(o.gainDb)) o.gainDb = 0.0f;
         if (!std::isfinite(o.delayMs)) o.delayMs = 0.0f;
         o.gainDb = std::clamp(o.gainDb, -24.0f, 12.0f);
         o.delayMs = std::clamp(o.delayMs, 0.0f, static_cast<float>(kMaxDelayMs));
         o.band = std::clamp(o.band, -1, c.numCrossovers);
         sanitizeParams(o.chain);
+        // Zár (S10, terv 4.3, US11800309 (iii)): kimenetenként eltérő all-pass szűrő nem lehet. A közös fázissimítás
+        // csak a fő láncban él; keresztváltóban az a vágás előtt minden utat egyformán ér. A zónák saját lánca ezért
+        // mindig kikapcsolt blokkot kap, bárhonnan jön a beállítás (WS, fájl, motor). Kivétel csak a keresztváltó
+        // közös lánca (az 1. kimeneté), amikor nincs külső fő lánc: az is a vágás előtt fut.
+        if (k > 0 || c.mode == Mode::Zones) {
+            o.chain.set(kFlagPhaseSmooth, false);
+            o.chain.psCount = 0;
+        }
         sanitizeWayEq(o.way);
     }
 }
