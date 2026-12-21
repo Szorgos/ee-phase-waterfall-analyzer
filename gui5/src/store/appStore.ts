@@ -18,6 +18,13 @@ import {
   type ThemeFamily,
   type ThemePreference,
 } from "@/theme/themes";
+import {
+  readDisplayModePref,
+  resolveInitialDisplayMode,
+  saveDisplayModePref,
+  type DisplayMode,
+  type DisplayModePref,
+} from "@/utils/displayMode";
 import { applyGfxToDocument, resolveGfx, saveGfx, type GfxMode, type GfxSource } from "@/utils/hostEnv";
 import type {
   AudioOptsMessage,
@@ -122,6 +129,9 @@ export interface AppState {
   playerLevelMeter: boolean;
   lang: LangCode;
   inspectorOpen: boolean;
+  /** Kis kijelző (Pi) nézet: a kézi választás és az érvényes nézet (utils/displayMode.ts) */
+  displayModePref: DisplayModePref;
+  displayMode: DisplayMode;
 
   // Műveletek
   setConnectionPhase: (phase: ConnectionPhase, port: number | null) => void;
@@ -138,6 +148,8 @@ export interface AppState {
   setInspectorOpen: (open: boolean) => void;
   toggleInspector: () => void;
   setOccluded: (hidden: boolean) => void;
+  /** a választás mentve; az érvényes nézet azonnal, újratöltés nélkül vált */
+  setDisplayModePref: (pref: DisplayModePref) => void;
 }
 
 const initialThemePref = readStoredTheme();
@@ -145,6 +157,7 @@ const initialResolvedTheme = resolveConcreteTheme(initialThemePref);
 const initialButtonStyle = readStoredButtonStyle();
 const initialGfx = resolveGfx();
 const initialLang = detectInitialLang();
+const initialDisplayModePref = readDisplayModePref();
 
 export const useAppStore = create<AppState>((set, get) => ({
   connectionPhase: "connecting",
@@ -192,6 +205,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   playerLevelMeter: readInitialPlayerLevelMeter(),
   lang: initialLang,
   inspectorOpen: false,
+  displayModePref: initialDisplayModePref,
+  displayMode: resolveInitialDisplayMode(initialDisplayModePref),
 
   setConnectionPhase: (phase, port) => {
     set((prev) => ({
@@ -397,6 +412,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   setInspectorOpen: (open) => set({ inspectorOpen: open }),
   toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
   setOccluded: (hidden) => set({ occluded: hidden }),
+  setDisplayModePref: (pref) => {
+    saveDisplayModePref(pref);
+    set({ displayModePref: pref, displayMode: resolveInitialDisplayMode(pref), inspectorOpen: false });
+  },
 }));
 
 // Induláskor az elrendezés és a grafikai mód attribútumának biztosítása (az index.html már beállította)

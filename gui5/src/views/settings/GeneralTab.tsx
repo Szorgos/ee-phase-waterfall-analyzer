@@ -16,8 +16,10 @@ import {
   RotateCcw,
   Settings2,
   Smartphone,
+  Tablet,
 } from "lucide-react";
 import { useReducedMotion } from "@/analog/useAnalogFeed";
+import { DisplayModeSettings, PiLayoutSettings } from "@/components/PiLayoutSettings";
 import { Card } from "@/components/ui/Card";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { LANG_LIST, stripLeadingDecorativeSymbol, translate, type LangCode } from "@/i18n";
@@ -304,6 +306,18 @@ export function GeneralTab({
               <div className="text-[11px] text-ink-muted">{t("covsrch.hint")}</div>
             </div>
           </label>
+        </Card>
+
+        {/* Kis kijelző (Pi) nézet: a nézet választása és az elrendezése (terv-pi-kis-kijelzo-2026-12-21) */}
+        <Card className="flex flex-col gap-3 text-[12px] md:col-span-2" data-testid="settings-pi">
+          <div className="flex items-center gap-2">
+            <Tablet size={15} className="text-accent" aria-hidden="true" />
+            <h3 className="m-0 text-[14px] font-semibold text-ink">{t("pi.mode.title")}</h3>
+          </div>
+          <DisplayModeSettings />
+          <div className="pt-2.5 border-t border-border">
+            <PiLayoutSettings />
+          </div>
         </Card>
       </div>
 
