@@ -36,6 +36,7 @@
  */
 #include "bass_pair.hpp"
 #include "complex_response.hpp"
+#include "hum_remove.hpp"
 #include "measure_bypass.hpp"
 #include "measurement_manager.hpp"
 #include "mic_capture.hpp"
@@ -372,6 +373,7 @@ public:
         points_.clear();
         verifyPoints_.clear();
         verifyHistory_.clear();
+        lastAux_ = MeasAux{};
     }
 
     /** A korrekció nélküli pontok száma (az ellenőrző pontok nélkül). */
@@ -749,6 +751,21 @@ private:
     int nextPointId_ = 1;                     // közös számláló: az azonosító a két listában együtt egyedi
     int irDroppedPointId_ = 0;   // a legutóbbi mérésnél IR-jét vesztett pont (0: nem esett ki), a következő eredménybe
 
+    /** S3 L3: a legutóbbi sikeres mérés brummja (hum_remove.hpp) a measurement_result hum_* mezőihez. */
+    struct HumReport {
+        int hz = 0;                   // 0: nem volt brumm (a hum_* mezők nem mennek ki: az eredmény bitre a régi)
+        double effectDb = NAN;        // a hatásbecslés legnagyobb értéke (both: a két szakaszé közül a nagyobb)
+        bool removed = false;         // a kivonás megtörtént
+        bool rejected = false;        // a kapu elvetette (nem állandó a brumm): nincs kivonás
+    };
+    /** S3 L3: a legutóbbi sikeres mérés mikrofonállapota és brummja (az újraszámolt eredményben is ez megy ki). */
+    struct MeasAux {
+        MicRawInfo raw;               // NotApplicable: nincs mic_raw / mic_fx mező
+        HumReport hum;
+    };
+    MeasAux lastAux_;                 // pointsMu_ védi
+    MicRawInfo lastRawMic_;           // a legutóbbi playAndRecord helyi mikrofonja (csak a munkaszálon)
+
     bool begin(std::string& error) {
         bool expected = false;
         if (!busy_.compare_exchange_strong(expected, true)) { error = "BUSY"; return false; }
@@ -832,6 +849,7 @@ private:
             return false;
         }
         std::string err;
+        lastRawMic_ = MicRawInfo{};
         if (!mic->start(device == "default" ? std::string() : device, kRate, recordSec + 3.0, err)) {
             if (rmic) {
                 if (stopReq_) {   // a várakozás közben leállították
@@ -849,6 +867,8 @@ private:
         }
         // A mikrofon indulásának kivárása (mérésnél 450 ms, szintpróbánál 200 ms). A háttérzajt a mérés már nem
         // innen, hanem a bemelegítés utáni csendből méri (runMeasurement), mert itt a kimenet még nem működik.
+        // S3 L3: a helyi mikrofon RAW-állapota (Windows; máshol NotApplicable) a mic_level / measurement_result mezőihez
+        if (!rmic) lastRawMic_ = mic->rawInfo();
         if (preSilentMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(preSilentMs));
         mic->takePeak();
         if (d_.bypassChain) d_.bypassChain(mode);
@@ -1088,6 +1108,50 @@ private:
         }
         cfg.durationSec = static_cast<float>(sweep.size()) / kRate;
 
+        // S3 L3: hálózati brumm (hum_remove.hpp, terv 4. pont) a mérőjel nélküli ablakokból, a felvétel időskáláján
+        // (a vágás előtt). E: a sweep előtti csend utolsó 0,8 s-a (az előző jel – bemelegítő zaj vagy 1. pilot – vége
+        // után legalább 0,3 s-mal); F: a felvétel utolsó 0,8 s-a (a mérőjel vége után legalább 0,5 s-mal); K ("both"):
+        // a két sweep közti szünet második fele. A noiseRms a kivonás előtti felvételből számolt (fent), így a jel-zaj
+        // viszony nem szépül. A modell kivonása csak remove_hum mellett, és ha a kapu átengedi.
+        MeasAux aux;
+        aux.raw = remote ? MicRawInfo{} : lastRawMic_;
+        hum::Fit humA, humB;   // egycsatornás: humA (E + F); "both": humA a bal (E + K), humB a jobb (K + F) szakaszhoz
+        {
+            const size_t w08 = static_cast<size_t>(0.8 * kRate);
+            const size_t prevEnd = remote ? p1 + pilotFrames : warmNoise;
+            const size_t eMin = prevEnd > 0 ? atPlay + prevEnd + static_cast<size_t>(0.3 * kRate) : atPlay;
+            auto win = [&](size_t s, size_t e) {
+                e = std::min(e, rec.size());
+                return e > s ? hum::Window{ s, e - s } : hum::Window{};
+            };
+            const size_t eEnd = atPlay + sweepStart;
+            const hum::Window wE = win(std::max(eMin, eEnd > w08 ? eEnd - w08 : 0), eEnd);
+            const size_t fMin = atPlay + signalEnd + static_cast<size_t>(0.5 * kRate);
+            const hum::Window wF = win(std::max(fMin, rec.size() > w08 ? rec.size() - w08 : 0), rec.size());
+            const hum::Detection det = hum::detect(rec, wE, kRate);
+            if (det.mainsHz != 0) {
+                if (both) {
+                    const size_t kEnd = atPlay + secondStart;
+                    const hum::Window wK = win(kEnd - gap / 2, kEnd);
+                    humA = hum::fit(rec, kRate, { wE, wK }, det);
+                    humB = hum::fit(rec, kRate, { wK, wF }, det);
+                } else {
+                    humA = hum::fit(rec, kRate, { wE, wF }, det);
+                }
+                aux.hum.hz = det.mainsHz;
+                aux.hum.rejected = humA.rejected || (both && humB.rejected);
+            }
+        }
+        const hum::EffectParams humParams{ cfg.startFreq, cfg.endFreq, cfg.durationSec, cfg.levelDb, cfg.smoothingFraction };
+        // Hatásbecslés és (kérésre, a kapu engedélyével) kivonás egy kiértékelendő szeleten; a szelet 0. mintája a
+        // felvétel off. mintája. "both" módban csak akkor von ki, ha mindkét szakasz modellje átment a kapun.
+        auto humStep = [&](std::vector<float>& seg, size_t off, const hum::Fit& f) {
+            if (aux.hum.hz == 0 || !f.ok) return;
+            const hum::Effect e = hum::effect(seg, off, f, kRate, humParams);
+            if (e.ok) aux.hum.effectDb = std::isfinite(aux.hum.effectDb) ? std::max(aux.hum.effectDb, e.maxDb) : e.maxDb;
+            if (cfg.removeHum && !aux.hum.rejected && hum::subtract(seg, off, f)) aux.hum.removed = true;
+        };
+
         // A kiértékelés a bemelegítő zaj utáni csend felénél kezdődik (a fájl szerint): a sweep előtt így
         // kWarmupGapSec / 2 + kLeadSec csend marad. Ami előtte van (a mikrofon indulása, a kimenet megnyitásának
         // kattanása, a bemelegítés), az nem kerül a szint- és zajellenőrzésbe és a dekonvolúcióba. Bemelegítés nélkül
@@ -1110,6 +1174,7 @@ private:
         StoredPoint pt;
         pt.channel = cfg.channel;
         if (!both) {
+            humStep(rec, origin, humA);
             MeasureResult res = mgr.analyzeRecording(cfg, kRate, rec, progress);
             if (!res.success) {
                 postError("analysis", res.errorCode.empty() ? "ANALYSIS_FAILED" : res.errorCode, res.errorMessage);
@@ -1136,6 +1201,8 @@ private:
             const size_t splitL = std::min(rec.size(), std::max(split, secondAt > guard ? secondAt - guard : 0));
             std::vector<float> recL(rec.begin(), rec.begin() + static_cast<std::ptrdiff_t>(splitL));
             std::vector<float> recR(rec.begin() + static_cast<std::ptrdiff_t>(split), rec.end());
+            humStep(recL, origin, humA);
+            humStep(recR, origin + split, humB);
             MeasureResult rl = mgr.analyzeRecording(cfg, kRate, recL, progress);
             if (!rl.success) {
                 postError("analysis", rl.errorCode.empty() ? "ANALYSIS_FAILED" : rl.errorCode, "Bal csatorna: " + rl.errorMessage);
@@ -1192,6 +1259,7 @@ private:
                 }
                 pt.id = nextPointId_++;
                 verifyPoints_.push_back(std::move(pt));
+                lastAux_ = aux;
                 // F0a: az ellenőrző pontoknál is legfeljebb kMaxIrPoints IR marad (külön korlát, hogy az ellenőrzés ne
                 // vegye el a korrekció nélküli pontok IR-jét). Az ir_dropped_point_id csak a korrekció nélküli
                 // pontokról szól (a felület a points listában keresi), ezért ezt nem jelentjük benne.
@@ -1213,6 +1281,7 @@ private:
             pt.id = nextPointId_++;
             points_.push_back(std::move(pt));
             irDroppedPointId_ = dropOldestIrs(points_, kMaxIrPoints);
+            lastAux_ = aux;
         }
         recomputeAndPost(cfg, false, progress);
     }
@@ -1253,6 +1322,7 @@ private:
         std::vector<StoredPoint> vpts;   // U1: az ellenőrző pontok másolata (üres: nincs verify_* mező)
         std::vector<VerifySet> hist;     // U2: a korábbi ellenőrző körök
         int irDropped = 0;
+        MeasAux aux;                     // S3 L3: a legutóbbi mérés mikrofonállapota és brummja
         {
             std::lock_guard<std::mutex> lk(pointsMu_);
             if (points_.empty()) return false;
@@ -1289,6 +1359,7 @@ private:
             }
             irDropped = irDroppedPointId_;
             irDroppedPointId_ = 0;
+            aux = lastAux_;
         }
 
         std::vector<std::vector<FreqPoint>> smoothedAll, rawAll;
@@ -1385,7 +1456,7 @@ private:
             vb = evaluateVerify(effCfg, avg, pL, pR, std::move(vpts), hist, pts);
             vb.fromVerifyMeasurement = fromVerify;
         }
-        post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped, hasVerify ? &vb : nullptr));
+        post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped, hasVerify ? &vb : nullptr, &aux));
         return true;
     }
 
@@ -1655,6 +1726,7 @@ private:
               << ",\"remaining\":" << std::max(0.0, secs - el);
             if (agcWarning) o << ",\"agc_warning\":true,\"agc_drop_db\":" << measuredDropDb;
             if (remote) o << ",\"remote_mic\":true";   // K2: a szint a telefon remote_mic_level üzeneteiből jön
+            o << micRawJsonFields(lastRawMic_);       // S3 L3: csak Windowson, helyi mikrofonnál
             o << "}";
             post(o.str());
             return el < secs;
@@ -1764,6 +1836,19 @@ private:
         if (std::isfinite(v)) o << ",\"" << key << "\":" << v;
     }
 
+    /**
+     * S3 L3: a measurement_result mic_raw / mic_fx és hum_* mezői (terv 6. pont). A hum_* csak észlelt brummnál megy
+     * ki (hum_hz 50 vagy 60); a hum_effect_db csak ha a hatásbecslés lefutott.
+     */
+    static void appendMeasAux(std::ostringstream& o, const MeasAux& a) {
+        o << micRawJsonFields(a.raw);
+        if (a.hum.hz == 0) return;
+        o << ",\"hum_hz\":" << a.hum.hz;
+        appendNum(o, "hum_effect_db", a.hum.effectDb);
+        o << ",\"hum_removed\":" << (a.hum.removed ? "true" : "false")
+          << ",\"hum_rejected\":" << (a.hum.rejected ? "true" : "false");
+    }
+
     /** U1: az ellenőrző mérés mezői (a leírás: a jelentés WS-mezők része). */
     static void appendVerify(std::ostringstream& o, const VerifyBlock& vb) {
         if (vb.fromVerifyMeasurement) o << ",\"verify\":true";
@@ -1837,7 +1922,7 @@ private:
     std::string resultJson(const MeasureConfig& cfg, const MeasureResult& r, const LrCompare* lr,
                            const MeasureResult* rl, const MeasureResult* rr, float lrLevelDiffDb,
                            const std::vector<StoredPoint>& pts, bool isRecompute, int irDroppedPointId = 0,
-                           const VerifyBlock* vb = nullptr) {
+                           const VerifyBlock* vb = nullptr, const MeasAux* aux = nullptr) {
         std::ostringstream o;
         o.setf(std::ios::fixed);
         o.precision(2);
@@ -1906,6 +1991,7 @@ private:
             o << ",\"remote_mic\":true,\"remote_mic_drift_ppm\":" << cfg.remoteMicDriftPpm
               << ",\"remote_mic_path\":" << jsonStr(cfg.remoteMicPath);
         }
+        if (aux) appendMeasAux(o, *aux);   // S3 L3: csak Windows-mikrofonnál, ill. észlelt brummnál (különben bitre a régi)
         std::string hu = r.humanSummaryHu, en = r.humanSummaryEn;
         if (lr && lr->valid) {
             const double diff = lr->delayMs;   // pozitív: a jobb hang később érkezik

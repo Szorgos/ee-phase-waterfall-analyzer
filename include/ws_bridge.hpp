@@ -4829,6 +4829,8 @@ private:
                                       static_cast<float>(aqulify::room::MeasurementSession::kMaxTailSec));
         }
         mcfg.keepIr = msg.get("keep_ir") && msg.get("keep_ir")->b;
+        // S3 L3: opcionális "remove_hum": true – a hálózati brumm kivonása (a régi kliens nem küldi)
+        mcfg.removeHum = msg.get("remove_hum") && msg.get("remove_hum")->b;
         parseTargetAndSmoothingIntoConfig(msg, mcfg);
         std::string calErr;
         if (!parseCalPointsIntoConfig(msg.get("cal_points"), mcfg, calErr)) {

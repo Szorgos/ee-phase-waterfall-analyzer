@@ -882,6 +882,9 @@ struct FakeWorld {
     float playPop = 0.0f;                        // "pattanás": ekkora csúcsú, 2 ms időállandóval lecsengő lökés
     float outputHiss = 0.0f;                     // a működő kimenet / erősítő zaja (egyenletes, ± ennyi)
     float stationaryNoise = 0.0f;                // a szoba állandó zaja a felvétel elejétől (egyenletes, ± ennyi)
+    // S3 L3: hálózati brumm a felvétel elejétől (alap + 2. harmonikus fele akkora), és a felvevő RAW-állapota
+    double humAmp = 0.0, humHz = 50.0;
+    MicRawInfo raw;
 };
 
 static bool readStereoFloatWav(const std::string& path, std::vector<float>& L, std::vector<float>& R) {
@@ -935,6 +938,10 @@ public:
                 ss = ss * 1664525u + 1013904223u;
                 v += (static_cast<float>(ss >> 8) / 8388608.0f - 1.0f) * w_.stationaryNoise;
             }
+        }
+        for (size_t i = 0; w_.humAmp != 0.0 && i < out.size(); ++i) {
+            const double ph = 2.0 * M_PI * w_.humHz * static_cast<double>(i) / 48000.0 + 0.4;
+            out[i] += static_cast<float>(w_.humAmp * (std::cos(ph) + 0.5 * std::cos(2.0 * ph + 1.1)));
         }
         // Ismert mikrofon-frekvenciamenet (ha meg van adva)
         if (!w_.micResponse.empty()) {
@@ -992,6 +999,7 @@ public:
         return out;
     }
     bool running() const override { return w_.recording; }
+    MicRawInfo rawInfo() const override { return w_.raw; }
     float takePeak() override {
         std::lock_guard<std::mutex> lk(w_.mu);
         if (w_.playAtFrames < 0.0 || w_.playedL.empty()) return 0.001f;
@@ -4001,6 +4009,92 @@ static void testS3HumRemove() {
     std::printf("   -> S3 L2 rendben\n");
 }
 
+// S3 L3: a brummkivonás és a RAW-állapot a mérésvezénylőben (álmikrofonnal, a valódi runMeasurement úton)
+static void testS3SessionHumAndRaw() {
+    std::printf("[S3 L3] Mérés: remove_hum, hum_* és mic_raw / mic_fx mezők\n");
+    {
+        // A mezők alakja (mic_level és measurement_result közös építője)
+        MicRawInfo i;
+        CHECK(micRawJsonFields(i).empty(), "L3.1: NotApplicable-nél nincs mező\n");
+        i.state = MicRawState::Active;
+        i.fx.fx = MicFx::On;
+        CHECK(micRawJsonFields(i) == ",\"mic_raw\":\"active\"", "L3.1 active: %s\n", micRawJsonFields(i).c_str());
+        i.state = MicRawState::Failed;
+        CHECK(micRawJsonFields(i) == ",\"mic_raw\":\"failed\",\"mic_fx\":\"on\"", "L3.1 failed: %s\n", micRawJsonFields(i).c_str());
+    }
+    auto has = [](const std::string& j, const char* k) { return j.find(k) != std::string::npos; };
+    auto lowDiff = [](const std::string& a, const std::string& b) {
+        // A két görbe legnagyobb eltérése 30–300 Hz között (a brumm ide hat)
+        const auto fa = jsonArr(a, "freqs"), ma = jsonArr(a, "measured_dbs"), mb = jsonArr(b, "measured_dbs");
+        double m = 0.0;
+        for (size_t i = 0; i < fa.size() && i < ma.size() && i < mb.size(); ++i)
+            if (fa[i] >= 30.0 && fa[i] <= 300.0) m = std::max(m, std::fabs(ma[i] - mb[i]));
+        return m;
+    };
+    FakeWorld w;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    MeasurementSession s(fakeDeps(w));
+    MeasureConfig cfg;
+    cfg.durationSec = 1.0f;
+    cfg.channel = "left";
+    cfg.targetType = "flat";
+    std::string err;
+    auto measure = [&](bool removeHum, const char* what) {
+        { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+        MeasureConfig c = cfg;
+        c.removeHum = removeHum;
+        CHECK(s.startMeasurement(c, "mic1", err), "%s: indul (%s)\n", what, err.c_str());
+        const std::string r = waitFor(w, s, "measurement_result", 25.0);
+        CHECK(!r.empty(), "%s: nincs eredmény\n", what);
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return r;
+    };
+
+    // L3.2: brumm nélkül nincs hum_* és mic_raw mező (Linuxos / NotApplicable mikrofon), remove_hum mellett sem
+    const std::string clean = measure(false, "L3.2 brumm nélkül");
+    const std::string cleanRm = measure(true, "L3.2 brumm nélkül, remove_hum");
+    CHECK(!has(clean, "hum_") && !has(clean, "mic_raw") && !has(cleanRm, "hum_") && !has(cleanRm, "mic_raw"),
+          "L3.2: brumm nélkül nem lehet új mező\n");
+
+    // L3.3: brumm (−40 dBFS, 50 + 100 Hz): kivonás nélkül csak jelzés; remove_hum-mal kivonva, a görbe a brumm nélkülihez közelít
+    w.humAmp = 0.01;
+    const std::string with = measure(false, "L3.3 brumm, kivonás nélkül");
+    CHECK(has(with, "\"hum_hz\":50") && has(with, "\"hum_removed\":false") && has(with, "\"hum_rejected\":false") &&
+          has(with, "\"hum_effect_db\":"), "L3.3 mezők: %s\n", with.substr(0, 200).c_str());
+    const double eff = jsonNum(with, "hum_effect_db");
+    const std::string removed = measure(true, "L3.3 brumm, remove_hum");
+    CHECK(has(removed, "\"hum_removed\":true"), "L3.3: a kivonás nem történt meg\n");
+    const double dWith = lowDiff(with, clean), dRem = lowDiff(removed, clean);
+    std::printf("   L3.3: hatás %.2f dB; a görbe eltérése a brumm nélkülitől 30–300 Hz-en: %.2f dB kivonás nélkül, %.2f dB kivonással\n",
+                eff, dWith, dRem);
+    CHECK(eff >= 0.5 && dWith >= 0.5 && dRem < 0.5 * dWith && dRem < 0.3, "L3.3: hatás %.2f, eltérés %.2f / %.2f dB\n", eff, dWith, dRem);
+
+    // L3.4: "both" mód, szakaszonkénti modell
+    cfg.channel = "both";
+    const std::string bothRm = measure(true, "L3.4 both, remove_hum");
+    CHECK(has(bothRm, "\"hum_hz\":50") && has(bothRm, "\"hum_removed\":true"), "L3.4 both: %s\n", bothRm.substr(0, 200).c_str());
+    cfg.channel = "left";
+
+    // L3.5: RAW-állapot (Windows-felvevő helyett az álmikrofon adja): a mérés eredményében és a szintpróbában is
+    w.humAmp = 0.0;
+    w.raw.state = MicRawState::Unsupported;
+    w.raw.fx.fx = MicFx::On;
+    const std::string rawRes = measure(false, "L3.5 RAW nélkül");
+    CHECK(has(rawRes, "\"mic_raw\":\"unsupported\",\"mic_fx\":\"on\"") && !has(rawRes, "hum_"), "L3.5 eredmény\n");
+    { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+    CHECK(s.startLevelCheck("mic1", -20.0f, "left", err), "L3.5: a szintpróba indul\n");
+    CHECK(waitPosts(w, "\"type\":\"mic_level\"", 1, 6.0) >= 1, "L3.5: nincs mic_level\n");
+    s.stop();
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::string lvl;
+    {
+        std::lock_guard<std::mutex> lk(w.mu);
+        for (const auto& p : w.posts) if (p.find("\"type\":\"mic_level\"") != std::string::npos) { lvl = p; break; }
+    }
+    CHECK(has(lvl, "\"mic_raw\":\"unsupported\",\"mic_fx\":\"on\""), "L3.5 mic_level: %s\n", lvl.c_str());
+    std::printf("   -> S3 L3 rendben\n");
+}
+
 static void testK1Warmup() {
     std::printf("[30] K1 bemelegítés: a mérőjel-WAV szerkezete, összevetés a bemelegítés nélküli méréssel, pattanás\n");
     using MS = MeasurementSession;
@@ -6865,6 +6959,7 @@ int main(int argc, char** argv) {
     testJ2WasapiErrorsAndStartTimeout();
     testS3MicRawState();
     testS3HumRemove();
+    testS3SessionHumAndRaw();
     testK1Warmup();
     testU1VerifyMeasurement();
     testU2Refine();

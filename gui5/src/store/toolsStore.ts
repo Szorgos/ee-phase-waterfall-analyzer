@@ -45,7 +45,9 @@ import type {
   MeasurementPointsUpdatedMessage,
   MeasurementProgressMessage,
   MeasurementResultMessage,
+  MicFxState,
   MicLevelMessage,
+  MicRawState,
   RefineBand,
   ServerMessage,
 } from "@/ws/protocol";
@@ -261,6 +263,11 @@ export interface RoomCorrectionState {
   micPeakDb: number | null;
   micHoldDb: number | null;
   micAgcWarning: boolean;
+  /** S3: a szintpróba mikrofonjának nyers módja és hangjavításai (`mic_level`; csak Windowson, helyi mikrofonnál) */
+  micRaw: MicRawState | null;
+  micFx: MicFxState | null;
+  /** S3 (D6 = A): „Brumm kivonása a következő méréseknél”; csak a mérési ablak bezárásáig él */
+  removeHum: boolean;
 
   // 3. lépés: Mérés (F-065)
   sweepRunning: boolean;
@@ -520,6 +527,9 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   micPeakDb: null,
   micHoldDb: null,
   micAgcWarning: false,
+  micRaw: null,
+  micFx: null,
+  removeHum: false,
 
   sweepRunning: false,
   sweepProgress: 0,
@@ -791,6 +801,8 @@ export interface ToolsState {
   setRoomLevelDb: (db: number) => void;
   startLevelCheck: () => void;
   stopLevelCheck: () => void;
+  /** S3: a „Brumm kivonása a következő méréseknél” kapcsoló (a `start_measurement` `remove_hum` mezője) */
+  setRemoveHum: (on: boolean) => void;
   /** `verify: true`: U1 ellenőrző mérés a korrekcióval (a telefonos mikrofonnal is megy, új mező nem kell) */
   /**
    * `sum: true` (L4, caps „measure_sum”): a két hangszóró együtt, ellenőrző mérésként (`channel: "sum"`, a mostani
@@ -1017,6 +1029,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           ...prev.room,
           levelCheckRunning: true,
           micAgcWarning: false,
+          micRaw: null,
+          micFx: null,
           measureError: null,
         },
       }));
@@ -1032,6 +1046,9 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           micHoldDb: typeof m.hold_db === "number" ? m.hold_db : m.peak_db,
           micAgcWarning: prev.room.micAgcWarning || Boolean(m.agc_warning),
           remoteLevel: m.remote_mic === true,
+          // S3: a tényleges állapot (hiányzó mezőnél – nem Windows, telefon, régi motor – nincs kijelzés)
+          micRaw: m.mic_raw ?? null,
+          micFx: m.mic_raw && m.mic_raw !== "active" ? (m.mic_fx ?? "unknown") : null,
         },
       }));
       return;
@@ -1546,6 +1563,10 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     set((prev) => ({ room: { ...prev.room, levelCheckRunning: false } }));
   },
 
+  setRemoveHum: (on) => {
+    set((prev) => ({ room: { ...prev.room, removeHum: on } }));
+  },
+
   startMeasurement: (opts) => {
     const r = get().room;
     const sum = opts?.sum === true;
@@ -1576,6 +1597,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       input_device: r.selectedMicId || "default",
       ...calFields,
       ...(verify ? { verify: true } : {}),
+      // S3: csak bekapcsolt kapcsolónál megy ki (nélküle az üzenet a régi)
+      ...(r.removeHum ? { remove_hum: true } : {}),
     };
     // Új (nem hozzáfűzött) nyers mérésnél a pontok és az IR-ek újak: a korábbi elemzések már nem igazak.
     // G2: az ellenőrző mérés a nyers pontokat és IR-jeiket megtartja (U1), így az elemzéseik is maradnak.

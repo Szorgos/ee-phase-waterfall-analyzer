@@ -133,4 +133,16 @@ inline std::string formatMicRawLog(const MicRawInfo& i) {
     return s;
 }
 
+/**
+ * S3 L3: a mic_level és a measurement_result opcionális mezői (WS-protokoll, terv 6. pont), vezető vesszővel:
+ * `,"mic_raw":"active"`, vagy nem aktív nyers módnál `,"mic_raw":"unsupported","mic_fx":"on"`. NotApplicable-nél
+ * (Linux, macOS, telefonos mikrofon) üres: az üzenet bitre a régi.
+ */
+inline std::string micRawJsonFields(const MicRawInfo& i) {
+    if (i.state == MicRawState::NotApplicable) return {};
+    std::string s = std::string(",\"mic_raw\":\"") + micRawStateName(i.state) + "\"";
+    if (i.state != MicRawState::Active) s += std::string(",\"mic_fx\":\"") + micFxName(i.fx.fx) + "\"";
+    return s;
+}
+
 } // namespace aqulify::room
