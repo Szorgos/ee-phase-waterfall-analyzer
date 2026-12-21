@@ -11,6 +11,7 @@
 #include "room/mic_cal_parse.hpp"
 #include "room/mic_cal_store.hpp"
 #include "room/wasapi_errors.hpp"
+#include "room/mic_raw_state.hpp"
 #include "ir_data.hpp"
 #include "room/bass_joint.hpp"
 #include "ee_dsp.hpp"
@@ -3606,6 +3607,114 @@ static double k1IrDiffDb(const MeasurementSession::StoredIr& a, const Measuremen
     return 20.0 * std::log10(std::max(1e-12, std::sqrt(ss / static_cast<double>(len)) / std::fabs(a.ir[pa])));
 }
 
+// S3 / L1: a Windows-mikrofon nyers (RAW) módjának döntései – platformfüggetlen rész (mic_raw_state.hpp, apo_names.hpp)
+static void testS3MicRawState() {
+    std::printf("[S3] Nyers mikrofonmód: hangjavítás-besorolás, RAW-visszalépés, naplósor\n");
+
+    // S3.1 Hangjavítások a Registry szerint. Az első eset a tulajdonos gépén mért valódi lánc (L0, 2026-12-21).
+    {
+        CaptureFxRegistry r;
+        r.keyReadable = true;   // Disable_SysFx nincs: a Windows alapja, bekapcsolva
+        r.apoClasses = {"EqualizerAPO Pre-Mix Class", "RtkRecSFX2 Class", "RtkRecVolMFX2 Class", "RtkRecMFX2 Class",
+                        "RtkRecInvVolMFX2 Class", "RtkRecEFX2 Class"};
+        const MicFxResult f = classifyCaptureFx(r);
+        CHECK(f.fx == MicFx::On && f.eqApo && f.vendorApos == 5, "S3.1 valódi lánc: fx=%s eqapo=%d gyártói=%d\n",
+              micFxName(f.fx), f.eqApo, f.vendorApos);
+        r.disableSysFx = 1;
+        const MicFxResult off = classifyCaptureFx(r);
+        CHECK(off.fx == MicFx::Off && !off.eqApo && off.vendorApos == 0, "S3.1 kikapcsolt hangjavítás: fx=%s eqapo=%d\n",
+              micFxName(off.fx), off.eqApo);
+        r.disableSysFx = 0;
+        CHECK(classifyCaptureFx(r).fx == MicFx::On, "S3.1 Disable_SysFx = 0: bekapcsolva\n");
+    }
+    {
+        CaptureFxRegistry r;
+        r.keyMissing = true;
+        CHECK(classifyCaptureFx(r).fx == MicFx::Off, "S3.1 nincs FxProperties kulcs: off\n");
+        CaptureFxRegistry u;   // a kulcs nem olvasható
+        CHECK(classifyCaptureFx(u).fx == MicFx::Unknown, "S3.1 olvashatatlan kulcs: unknown\n");
+        CaptureFxRegistry e;
+        e.keyReadable = true;
+        CHECK(classifyCaptureFx(e).fx == MicFx::Off, "S3.1 üres lánc: off\n");
+        e.apoClasses = {"WM LFX APO", "Microsoft Audio Engine"};
+        CHECK(classifyCaptureFx(e).fx == MicFx::Unknown, "S3.1 csak rendszerszintű APO: unknown\n");
+        e.apoClasses = {"EqualizerAPO Post-Mix Class"};
+        const MicFxResult q = classifyCaptureFx(e);
+        CHECK(q.fx == MicFx::On && q.eqApo && q.vendorApos == 0, "S3.1 csak Equalizer APO: on, eqapo\n");
+    }
+    // A közös osztálynév-szűrő keskeny és széles szövegre egyformán dönt (a lejátszóoldal a szélest használja)
+    CHECK(aqulify::apo::isVendorApoClassName(std::string("RtkRecSFX2 Class")) && aqulify::apo::isVendorApoClassName(std::wstring(L"RtkRecSFX2 Class")) &&
+              !aqulify::apo::isVendorApoClassName(std::string("EqualizerAPO Pre-Mix Class")) &&
+              !aqulify::apo::isVendorApoClassName(std::wstring(L"WM GFX APO")) && !aqulify::apo::isVendorApoClassName(std::string()) &&
+              aqulify::apo::isEqApoClassName(std::wstring(L"EqualizerAPO Pre-Mix Class")) && !aqulify::apo::isEqApoClassName(std::string("Equalizer")),
+          "S3.1 osztálynév-szűrő\n");
+
+    // S3.2 Visszalépés RAW nélkül: csak formátum- vagy illesztőhibánál
+    struct Fb { uint32_t hr; bool retry; };
+    const Fb fbs[] = {
+        {0x88890027u, true},    // AUDCLNT_E_RAW_MODE_UNSUPPORTED
+        {0x80070057u, true},    // E_INVALIDARG
+        {0x88890008u, true},    // AUDCLNT_E_UNSUPPORTED_FORMAT
+        {0x80004005u, true},    // E_FAIL
+        {0x80070005u, false},   // E_ACCESSDENIED: RAW nélkül is tiltott
+        {0x88890004u, false},   // AUDCLNT_E_DEVICE_INVALIDATED
+        {0x8889000Au, false},   // AUDCLNT_E_DEVICE_IN_USE
+        {0x80070490u, false},   // E_NOTFOUND
+        {0x00000000u, false},   // S_OK
+    };
+    for (const auto& c : fbs)
+        CHECK(rawFallbackNeeded(static_cast<int32_t>(c.hr)) == c.retry, "S3.2 0x%08X -> újrapróba %d (várt %d)\n", c.hr,
+              rawFallbackNeeded(static_cast<int32_t>(c.hr)), c.retry);
+    CHECK(wasapi_hr::kRawModeUnsupported == static_cast<int32_t>(0x88890027u), "S3.2 RAW-hibakód állandója\n");
+
+    // S3.3 Naplósor: RAW-rész a lépések után, az idő előtt; NotApplicable-nél a sor bitre a régi
+    {
+        WasapiStartTrace t;
+        t.deviceId = "{0.0.1.00000000}.{abc}";
+        t.deviceName = "Mikrofon tömb";
+        for (int i = 0; i < kWasapiStepCount; ++i) t.set(static_cast<WasapiStep>(i), 0);
+        CHECK(formatWasapiStartLog(t, "ok", 41, false) == formatWasapiStartLog(t, "ok", 41, false, formatMicRawLog(MicRawInfo{})),
+              "S3.3 NotApplicable: a naplósor változatlan\n");
+        MicRawInfo a;
+        a.state = MicRawState::Active;
+        a.reported = RawReported::Yes;
+        a.fx.fx = MicFx::On;
+        a.fx.eqApo = true;
+        a.fx.vendorApos = 5;
+        const std::string la = formatWasapiStartLog(t, "ok", 41, false, formatMicRawLog(a));
+        std::printf("   -> S3.3 %s\n", la.c_str());
+        CHECK(la.find("Start=0x00000000 | raw=active bejelentve=igen fx=on eqapo=igen gyartoi_apo=5 | 41 ms | ok") !=
+                  std::string::npos, "S3.3 aktív RAW: %s\n", la.c_str());
+        MicRawInfo u;
+        u.state = MicRawState::Unsupported;
+        u.hrRequest = static_cast<int32_t>(0x88890027u);
+        u.fx.fx = MicFx::Unknown;
+        CHECK(formatMicRawLog(u) == "raw=unsupported(0x88890027) bejelentve=? fx=unknown", "S3.3 elutasítva: %s\n",
+              formatMicRawLog(u).c_str());
+        MicRawInfo f;
+        f.state = MicRawState::Failed;
+        f.hrRawInit = static_cast<int32_t>(0x80070057u);
+        f.reported = RawReported::No;
+        f.fx.fx = MicFx::Off;
+        CHECK(formatMicRawLog(f) == "raw=failed(0x80070057) bejelentve=nem fx=off", "S3.3 RAW-val bukott: %s\n",
+              formatMicRawLog(f).c_str());
+    }
+
+    // S3.4 A felvevő alapértéke: nem Windows-felvevő (és telefonos mikrofon) NotApplicable
+    {
+        struct Dummy final : MicCapture {
+            std::vector<InputDevice> listInputs(bool) override { return {}; }
+            bool start(const std::string&, uint32_t, double, std::string&) override { return false; }
+            std::vector<float> stop() override { return {}; }
+            bool running() const override { return false; }
+            float takePeak() override { return 0.0f; }
+            size_t recordedFrames() const override { return 0; }
+        } d;
+        CHECK(d.rawInfo().state == MicRawState::NotApplicable, "S3.4 alapérték: NotApplicable\n");
+    }
+    std::printf("   -> S3 rendben\n");
+}
+
 static void testK1Warmup() {
     std::printf("[30] K1 bemelegítés: a mérőjel-WAV szerkezete, összevetés a bemelegítés nélküli méréssel, pattanás\n");
     using MS = MeasurementSession;
@@ -6468,6 +6577,7 @@ int main(int argc, char** argv) {
     testR3aBandEdgeHold();
     testJ4aMeasuredRawCurves();
     testJ2WasapiErrorsAndStartTimeout();
+    testS3MicRawState();
     testK1Warmup();
     testU1VerifyMeasurement();
     testU2Refine();

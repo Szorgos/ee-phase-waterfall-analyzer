@@ -107,9 +107,11 @@ struct WasapiStartTrace {
  * `[Mérés] Mikrofon indítása: "Mikrofon (USB Audio)" (alapértelmezett) id={0.0.1.00000000}.{…} | Enumerator=0x00000000
  * GetDevice=0x00000000 Activate=0x00000000 Initialize=0x00000000 GetService=0x00000000 Start=0x00000000 | 41 ms | ok`.
  * Időtúllépésnél a függőben lévő lépés „Activate=függőben”. `result`: "ok", vagy a hibakód.
+ * `extra`: ha nem üres, a lépések után külön mezőként kerül be (S3: a RAW-állapot, `formatMicRawLog`); üresen a sor a
+ * régi.
  */
 inline std::string formatWasapiStartLog(const WasapiStartTrace& t, const std::string& result, long long elapsedMs,
-                                        bool timedOut) {
+                                        bool timedOut, const std::string& extra = std::string()) {
     std::string s = "[Mérés] Mikrofon indítása: ";
     if (!t.deviceName.empty()) s += "\"" + t.deviceName + "\" ";
     s += t.requestedDefault ? "(alapértelmezett)" : "(kiválasztott)";
@@ -126,6 +128,7 @@ inline std::string formatWasapiStartLog(const WasapiStartTrace& t, const std::st
             break;
         }
     }
+    if (!extra.empty()) s += " | " + extra;
     s += " | " + std::to_string(elapsedMs) + " ms | " + result;
     return s;
 }

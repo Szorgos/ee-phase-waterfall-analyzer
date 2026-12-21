@@ -9,7 +9,9 @@
  *  2. A kiválasztott eszközön (alapból az alapértelmezett) `--seconds` ideig felvesz kétszer:
  *     a) a motor mai módján (megosztott mód, mono float32 48 kHz, AUTOCONVERTPCM);
  *     b) ugyanígy, RAW kéréssel (IAudioClient2::SetClientProperties, az Initialize előtt);
- *     c) ha b) az Initialize-nál bukik: RAW a Windows keverési formátumában (átalakítás nélkül), az első csatornán.
+ *     c) ha b) az Initialize-nál bukik: RAW a Windows keverési formátumában (átalakítás nélkül), az első csatornán;
+ *     d) a mérés valódi felvevőjével (WasapiMicCapture, L1: RAW-kérés + visszalépés), a rawInfo() és a naplósor.
+ *  Minden felvételnél: hol vannak a pontosan nulla minták (az eszköz indulása vagy a folyam közepe).
  *  3. Mindhárom felvételről: RMS, csúcs, DC, 1/3 oktávos sávszintek, és az 50/60/100/120/150/180 Hz-es vonal szintje a
  *     ±2 Hz-es környezethez képest.
  *
@@ -284,6 +286,22 @@ void analyze(const std::vector<float>& x, uint32_t rate) {
     }
 }
 
+/**
+ * Honnan jönnek a pontosan nulla minták (L0: RAW-ban 7,9 %)? Az első nem nulla minta helye, és utána a nullák száma
+ * és a leghosszabb nullasorozat. Ha mind az elején van, az eszköz indulása adja (a mérésben a bemelegítés alatt marad).
+ */
+void zeroReport(const std::vector<float>& x, uint32_t rate) {
+    size_t first = 0;
+    while (first < x.size() && x[first] == 0.0f) ++first;
+    size_t after = 0, run = 0, longest = 0;
+    for (size_t i = first; i < x.size(); ++i) {
+        if (x[i] == 0.0f) { ++after; longest = std::max(longest, ++run); }
+        else run = 0;
+    }
+    std::printf("     nullák: az első nem nulla minta %.1f ms-nál (%zu minta); utána %zu nulla, a leghosszabb sorozat %zu minta\n",
+                1000.0 * static_cast<double>(first) / rate, first, after, longest);
+}
+
 void report(const CaptureResult& r, Mode m) {
     std::printf("\n   %s\n", modeName(m));
     printHr("Activate", r.hrActivate);
@@ -301,6 +319,7 @@ void report(const CaptureResult& r, Mode m) {
     }
     std::printf("     felvétel: %.2f s, csendjelzős csomag %zu minta, folytonossági hiba %zu\n",
                 static_cast<double>(r.samples.size()) / r.rate, r.silentFrames, r.discontinuities);
+    zeroReport(r.samples, r.rate);
     analyze(r.samples, r.rate);
 }
 
@@ -319,7 +338,7 @@ int main(int argc, char** argv) {
     }
     seconds = std::clamp(seconds, 1.0, 10.0);
 
-    std::printf("[1] S3 / L0 – néma mikrofonpróba (csak felvevőeszköz; hangot nem ad ki, fájlt nem ment)\n");
+    std::printf("[1] S3 / L0–L1 – néma mikrofonpróba (csak felvevőeszköz; hangot nem ad ki, fájlt nem ment)\n");
     ComScope com;
     Com<IMMDeviceEnumerator> en;
     const HRESULT hr = CoCreateInstance(kCLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL, kIID_IMMDeviceEnumerator,
@@ -345,6 +364,9 @@ int main(int argc, char** argv) {
             for (const auto& c : fx.apoClasses) std::printf("       APO: %s\n", c.c_str());
             if (fx.apoClasses.empty()) std::printf("       (nincs APO a láncban)\n");
         }
+        const MicFxResult cl = classifyCaptureFx(fx);
+        std::printf("     besorolás: fx=%s%s, gyártói APO: %d\n", micFxName(cl.fx), cl.eqApo ? ", Equalizer APO a láncban" : "",
+                    cl.vendorApos);
     }
 
     {
@@ -372,6 +394,35 @@ int main(int argc, char** argv) {
         const CaptureResult c = capture(en.p, devs[pick].id, Mode::RawMixFormat, seconds);
         report(c, Mode::RawMixFormat);
     }
+
+    // d) A mérés valódi felvevője (L1): RAW-kérés, visszalépés, állapot és naplósor – ahogy a motor használja
+    std::printf("\n   d) a mérés felvevője (WasapiMicCapture, L1)\n");
+    std::vector<float> dRec;
+    MicRawInfo dInfo;
+    bool dOk = false;
+    {
+        WasapiMicCapture mc;
+        std::string err;
+        std::fflush(stdout);
+        if (mc.start(utf8(devs[pick].id.c_str()), kRate, seconds + 1.0, err)) {
+            Sleep(static_cast<DWORD>(seconds * 1000.0));
+            dRec = mc.stop();
+            dOk = !dRec.empty();
+        } else {
+            std::printf("     indítás: nem sikerült (%s)\n", err.c_str());
+        }
+        dInfo = mc.rawInfo();
+    }
+    std::printf("     rawInfo: %s\n", formatMicRawLog(dInfo).c_str());
+    if (dOk) {
+        std::printf("     felvétel: %.2f s\n", static_cast<double>(dRec.size()) / kRate);
+        zeroReport(dRec, kRate);
+        analyze(dRec, kRate);
+    }
+    CHECK(dInfo.state != MicRawState::NotApplicable || !dOk, "a mérés felvevője kitölti a RAW-állapotot (%s)",
+          micRawStateName(dInfo.state));
+    CHECK(!dOk || dInfo.state != MicRawState::Active || b.ok, "RAW-állapot egyezik a közvetlen próbával (d: %s, b: %s)",
+          micRawStateName(dInfo.state), b.ok ? "működik" : "nem");
 
     std::printf("\n[4] Összegzés\n");
     const bool rawOk = b.ok;

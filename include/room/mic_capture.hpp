@@ -19,6 +19,8 @@
 #include <string>
 #include <vector>
 
+#include "mic_raw_state.hpp"
+
 namespace aqulify::room {
 
 /** Egy bemeneti eszköz (mikrofon vagy hangkártya-bemenet). */
@@ -99,6 +101,12 @@ public:
 
     /** Eddig felvett minták száma. */
     virtual size_t recordedFrames() const = 0;
+
+    /**
+     * S3: a legutóbbi indítás nyers (RAW) módjának és a mikrofon hangjavításainak állapota (mic_raw_state.hpp).
+     * Csak a Windows-felvevő tölti ki; máshol (Linux, macOS, telefonos mikrofon) NotApplicable.
+     */
+    virtual MicRawInfo rawInfo() const { return {}; }
 };
 
 /** A platform felvevője (nullptr, ha ezen a platformon nincs). */

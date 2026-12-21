@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "apo_names.hpp"
 #include "dsp_state.hpp"
 
 #ifdef _WIN32
@@ -33,30 +34,14 @@ inline std::wstring endpointKeyFromId(const std::wstring& id) {
 }
 
 /** Az osztálynév az Equalizer APO egyik APO-osztálya-e ("EqualizerAPO Pre-Mix Class", "EqualizerAPO Post-Mix Class" …). */
-inline bool isEqApoClassName(const std::wstring& name) {
-    static const std::wstring kPrefix = L"EqualizerAPO";
-    return name.size() >= kPrefix.size() && name.compare(0, kPrefix.size(), kPrefix) == 0;
-}
+inline bool isEqApoClassName(const std::wstring& name) { return aqulify::apo::isEqApoClassName(name); }
 
 /**
- * Gyártói hangfeldolgozó APO-osztálynév-e (pl. Waves MaxxAudio, Realtek, Dolby, Nahimic, DTS), amely a Windows
- * megosztott módjában módosítja a hangszínt, de WASAPI kizárólagos módban kimarad. Az Equalizer APO és a Windows
- * beépített alap APO-i nem számítanak gyártóinak.
+ * Gyártói hangfeldolgozó APO-osztálynév-e, amely a Windows megosztott módjában módosítja a hangszínt, de WASAPI
+ * kizárólagos módban kimarad. Az Equalizer APO és a Windows beépített alap APO-i nem számítanak gyártóinak. A
+ * besorolás a mikrofonoldallal közös (`apo_names.hpp`).
  */
-inline bool isVendorApoClassName(const std::wstring& name) {
-    if (name.empty() || isEqApoClassName(name)) return false;
-    // Kisbetűs ASCII-összehasonlítás a Windows beépített rendszerszintű APO-inak kizárásához
-    std::wstring low = name;
-    for (wchar_t& c : low)
-        if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
-    static const wchar_t* kSystemHints[] = {
-        L"microsoft", L"windows audio", L"audio engine", L"audioendpoint", L"wmalfxgfxdsp", L"sysfx",
-        L"wm lfx", L"wm gfx", L"cplpage"
-    };
-    for (const wchar_t* h : kSystemHints)
-        if (low.find(h) != std::wstring::npos) return false;
-    return true;
-}
+inline bool isVendorApoClassName(const std::wstring& name) { return aqulify::apo::isVendorApoClassName(name); }
 
 #ifdef _WIN32
 namespace apo_detail {

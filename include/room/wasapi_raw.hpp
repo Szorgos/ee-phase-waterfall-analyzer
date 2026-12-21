@@ -31,6 +31,8 @@
 #include <string>
 #include <vector>
 
+#include "mic_raw_state.hpp"
+
 namespace aqulify::room::wasapi_raw {
 
 // GUID-ok és kulcsok közvetlenül (MinGW és MSVC alatt egyformán fordul; a többi a mic_capture_wasapi.hpp-ban van)
@@ -44,7 +46,7 @@ static_assert(static_cast<int>(AUDCLNT_STREAMOPTIONS_RAW) == 1, "AUDCLNT_STREAMO
 static_assert(static_cast<int32_t>(AUDCLNT_E_RAW_MODE_UNSUPPORTED) == static_cast<int32_t>(0x88890027),
               "AUDCLNT_E_RAW_MODE_UNSUPPORTED");
 
-enum class Reported { Yes, No, Unknown };
+using Reported = RawReported;   // mic_raw_state.hpp
 
 inline const char* reportedName(Reported r) {
     return r == Reported::Yes ? "igen" : r == Reported::No ? "nem" : "ismeretlen";
@@ -85,13 +87,8 @@ inline HRESULT requestRawMode(IAudioClient* client) {
     return hr;
 }
 
-/** A felvevőeszköz hangjavításainak állapota a Registry szerint. */
-struct CaptureFx {
-    bool keyReadable = false;     // olvasható-e az FxProperties kulcs
-    bool keyMissing = false;      // nincs FxProperties kulcs (nincs effektus-beállítás)
-    int disableSysFx = -1;        // -1: nincs érték; 0: a hangjavítások engedélyezve; más: kikapcsolva
-    std::vector<std::string> apoClasses;   // a láncban lévő APO-osztályok nevei (UTF-8), ha olvashatók
-};
+/** A felvevőeszköz hangjavításainak nyers adatai a Registryből (a besorolás: classifyCaptureFx). */
+using CaptureFx = CaptureFxRegistry;
 
 inline std::string utf8Of(const std::wstring& w) {
     if (w.empty()) return {};
@@ -143,7 +140,7 @@ inline CaptureFx captureFxInfo(const std::wstring& deviceId) {
     };
     for (const wchar_t* k : kFxKeys) {
         DWORD type = 0, size = 0;
-        if (RegQueryValueExW(fx, k, nullptr, &type, nullptr, &size) != ERROR_SUCCESS || size == 0) continue;
+        if (RegQueryValueExW(fx, k, nullptr, &type, nullptr, &size) != ERROR_SUCCESS || size == 0 || size > 16384) continue;
         std::vector<wchar_t> data(size / sizeof(wchar_t) + 2, L'\0');
         if (RegQueryValueExW(fx, k, nullptr, &type, reinterpret_cast<BYTE*>(data.data()), &size) != ERROR_SUCCESS)
             continue;

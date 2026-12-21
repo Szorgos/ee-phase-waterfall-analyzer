@@ -18,8 +18,14 @@
  *    a közös, shared_ptr-ben tartott állapotot (Shared) használja, a felvevő objektumot nem. A következő indítás
  *    naplózza, hogyan ért véget (vagy hogy még mindig függ).
  *
+ * Nyers mód (S3, 2026-12-21): valódi bemenetnél az Initialize előtt RAW-t kér (wasapi_raw.hpp), így a Windows és a
+ * gyártó hangfeldolgozó lánca (zajkapu, AGC, zajcsökkentés, a mikrofonon lévő Equalizer APO) kimarad. Ha az eszköz
+ * elutasítja, a mai módon nyit; ha RAW-val az Initialize formátum- vagy illesztőhibával bukik, új klienssel RAW nélkül
+ * újra. Az állapot (`rawInfo()`, mic_raw_state.hpp) a naplósorba is bekerül.
+ *
  * Forrás: Microsoft Learn – Core Audio APIs: IMMDeviceEnumerator, IAudioClient::Initialize (AUDCLNT_STREAMFLAGS_*),
- * IAudioCaptureClient; Capturing a Stream; Loopback Recording.
+ * IAudioClient2::SetClientProperties (AUDCLNT_STREAMOPTIONS_RAW), IAudioCaptureClient; Capturing a Stream; Loopback
+ * Recording.
  */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -43,8 +49,10 @@
 #include <vector>
 
 #include "mic_capture.hpp"
+#include "mic_raw_state.hpp"
 #include "mic_start_handshake.hpp"
 #include "wasapi_errors.hpp"
+#include "wasapi_raw.hpp"
 
 #ifndef AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
 #define AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM 0x80000000
@@ -66,6 +74,10 @@ static_assert(wasapi_hr::kDeviceInUse == static_cast<int32_t>(AUDCLNT_E_DEVICE_I
 static_assert(wasapi_hr::kExclusiveModeNotAllowed == static_cast<int32_t>(AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED),
               "AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED");
 static_assert(sizeof(HRESULT) == sizeof(int32_t), "HRESULT 32 bites");
+static_assert(wasapi_hr::kRawModeUnsupported == static_cast<int32_t>(AUDCLNT_E_RAW_MODE_UNSUPPORTED),
+              "AUDCLNT_E_RAW_MODE_UNSUPPORTED");
+static_assert(wasapi_hr::kInvalidArg == static_cast<int32_t>(E_INVALIDARG), "E_INVALIDARG");
+static_assert(wasapi_hr::kNoInterface == static_cast<int32_t>(E_NOINTERFACE), "E_NOINTERFACE");
 
 namespace wasapi_detail {
 // GUID-ok közvetlenül (MinGW és MSVC alatt egyformán fordul; ugyanazok, mint a windows/engine/wasapi_loopback.hpp-ban)
@@ -154,10 +166,19 @@ struct Shared {
         std::lock_guard<std::mutex> lk(traceMu_);
         return trace_;
     }
+    void setRaw(const MicRawInfo& r) {
+        std::lock_guard<std::mutex> lk(traceMu_);
+        raw_ = r;
+    }
+    MicRawInfo raw() const {
+        std::lock_guard<std::mutex> lk(traceMu_);
+        return raw_;
+    }
 
 private:
     mutable std::mutex traceMu_;
     WasapiStartTrace trace_;
+    MicRawInfo raw_;   // S3: a RAW mód állapota (az indítás előtt NotApplicable)
 };
 
 /**
@@ -248,7 +269,7 @@ public:
         const bool timedOut = outcome == MicStartHandshake::Outcome::TimedOut;
         const long long ms = timedOut ? sh->hs.elapsedMs() : sh->hs.startMs();
         logLine(formatWasapiStartLog(sh->trace(), outcome == MicStartHandshake::Outcome::Started ? "ok" : error, ms,
-                                     timedOut));
+                                     timedOut, formatMicRawLog(sh->raw())));
         if (outcome == MicStartHandshake::Outcome::Started) return true;
         if (timedOut) {
             // A beragadt szálat nem várjuk meg: leválik, és a rendszerhívás visszatérése után maga takarít.
@@ -279,6 +300,7 @@ public:
     bool running() const override { return sh_ && sh_->running; }
     float takePeak() override { return sh_ ? sh_->buffer.takePeak() : 0.0f; }
     size_t recordedFrames() const override { return sh_ ? sh_->buffer.written() : 0; }
+    MicRawInfo rawInfo() const override { return sh_ ? sh_->raw() : MicRawInfo{}; }
 
 private:
     /** A korábban elengedett indítások sorsa a naplóba: amelyik azóta véget ért, kikerül a listából. */
@@ -297,7 +319,7 @@ private:
             const std::string err = s->hs.error();
             logLine(formatWasapiStartLog(s->trace(),
                                          "korábban elengedett indítás, vége: " + (err.empty() ? std::string("eldobva") : err),
-                                         s->hs.endMs(), false));
+                                         s->hs.endMs(), false, formatMicRawLog(s->raw())));
             it = a.list.erase(it);
         }
         if (hanging)
@@ -332,6 +354,7 @@ private:
 
         Com<IMMDevice> dev;
         bool loopback = false;
+        std::wstring resolvedId;   // a feloldott végpont-azonosító (a „default” is): a Registry-kulcshoz
         if (deviceId.empty()) {
             hr = en->GetDefaultAudioEndpoint(eCapture, eConsole, dev.put());
         } else {
@@ -354,6 +377,7 @@ private:
             LPWSTR w = nullptr;
             if (SUCCEEDED(dev->GetId(&w)) && w) {
                 id = utf8(w);
+                resolvedId = w;
                 CoTaskMemFree(w);
             }
             sh->setDevice(id, friendlyName(dev.p), loopback);
@@ -366,6 +390,18 @@ private:
         if (FAILED(hr)) { fail(WasapiStep::Activate, hr); return; }
         if (gone()) return;
 
+        // S3: nyers (RAW) mód kérése az Initialize ELŐTT (IAudioClient2::SetClientProperties). Csak valódi bemenetnél;
+        // a kimenet monitorjánál (loopback) nem. Ha az eszköz elutasítja, a felvétel a mai módon megy (Unsupported).
+        MicRawInfo raw;
+        if (!loopback) {
+            raw.reported = wasapi_raw::rawSupportReported(dev.p);
+            raw.fx = classifyCaptureFx(wasapi_raw::captureFxInfo(resolvedId));
+            raw.hrRequest = static_cast<int32_t>(wasapi_raw::requestRawMode(client.p));
+            raw.state = raw.hrRequest >= 0 ? MicRawState::Active : MicRawState::Unsupported;
+        }
+        sh->setRaw(raw);
+        if (gone()) return;
+
         WAVEFORMATEX wf{};
         wf.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
         wf.nChannels = 1;
@@ -376,6 +412,22 @@ private:
         DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         if (loopback) flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
         hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2000000 /* 200 ms */, 0, &wf, nullptr);
+        if (FAILED(hr) && raw.state == MicRawState::Active) {
+            // RAW-val bukott. Ha a hiba a formátumra vagy az illesztőprogramra utal, új klienssel RAW nélkül újra
+            // (egy sikertelen Initialize után ugyanazt a klienst nem használjuk); ha az eszköz hiányzik, foglalt vagy
+            // tiltott, RAW nélkül is ugyanígy bukna: a mai hibaút fut.
+            raw.state = MicRawState::Failed;
+            raw.hrRawInit = static_cast<int32_t>(hr);
+            sh->setRaw(raw);
+            if (rawFallbackNeeded(static_cast<int32_t>(hr))) {
+                client.reset();
+                hr = dev->Activate(kIID_IAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(client.put()));
+                sh->setStep(WasapiStep::Activate, hr);
+                if (FAILED(hr)) { fail(WasapiStep::Activate, hr); return; }
+                if (gone()) return;
+                hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2000000 /* 200 ms */, 0, &wf, nullptr);
+            }
+        }
         sh->setStep(WasapiStep::Initialize, hr);
         if (FAILED(hr)) { fail(WasapiStep::Initialize, hr); return; }
         if (gone()) return;
