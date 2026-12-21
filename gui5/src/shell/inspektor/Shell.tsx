@@ -76,7 +76,8 @@ export function InspektorShell({
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const liveSeq = useRef(0);
 
-  // V3 1d: a felső sáv alkalmazkodási fokozata (0..4) a fokozatonként mért max-content szélességek + hiszterézis alapján
+  // V3 1d: a felső sáv alkalmazkodási fokozata (0..4) a fokozatonként mért max-content szélességek + hiszterézis alapján;
+  // ha a 4. sem fér el egy sorban, 5. fokozat: kétsoros sáv (telefon)
   const [topbarTier, setTopbarTier] = useState<TopbarTier>(0);
   const tierRef = useRef<TopbarTier>(0);
   const tierWidthsRef = useRef<TopbarTierWidths | null>(null);

@@ -506,7 +506,7 @@ export function AnalogStage() {
   return (
     <div className="aq-analog flex flex-col gap-2.5 h-full min-h-0" data-testid="analog-stage" data-style={look}>
       <div className="flex items-center gap-3 flex-wrap">
-        <div className="aq-seg" role="group" aria-label={t("analog.machineGroup")}>
+        <div className="aq-seg aq-seg-phone-wrap" role="group" aria-label={t("analog.machineGroup")}>
           {ANALOG_MACHINES.map((m) => (
             <button
               key={m}

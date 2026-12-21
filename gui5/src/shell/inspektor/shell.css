@@ -169,7 +169,8 @@
  * mind az 5 fül szöveggel látható; a mintavétel sr-only/title/aria és „…” menü útján megmarad */
 .e2-topbar[data-topbar-tier="2"],
 .e2-topbar[data-topbar-tier="3"],
-.e2-topbar[data-topbar-tier="4"] {
+.e2-topbar[data-topbar-tier="4"],
+.e2-topbar[data-topbar-tier="5"] {
   gap: 6px;
   padding-inline: 10px;
 }
@@ -185,13 +186,15 @@
 
 [data-btn="metal"] .e2-topbar[data-topbar-tier="2"] .e2-tab[aria-selected="true"]::after,
 [data-btn="metal"] .e2-topbar[data-topbar-tier="3"] .e2-tab[aria-selected="true"]::after,
-[data-btn="metal"] .e2-topbar[data-topbar-tier="4"] .e2-tab[aria-selected="true"]::after {
+[data-btn="metal"] .e2-topbar[data-topbar-tier="4"] .e2-tab[aria-selected="true"]::after,
+[data-btn="metal"] .e2-topbar[data-topbar-tier="5"] .e2-tab[aria-selected="true"]::after {
   inset-inline-start: 6px;
 }
 
 .e2-topbar[data-topbar-tier="2"] .e2-topright,
 .e2-topbar[data-topbar-tier="3"] .e2-topright,
-.e2-topbar[data-topbar-tier="4"] .e2-topright {
+.e2-topbar[data-topbar-tier="4"] .e2-topright,
+.e2-topbar[data-topbar-tier="5"] .e2-topright {
   gap: 5px;
 }
 
@@ -203,18 +206,22 @@
 .e2-topbar[data-topbar-tier="2"] .e2-compact-icon,
 .e2-topbar[data-topbar-tier="3"] .e2-compact-icon,
 .e2-topbar[data-topbar-tier="4"] .e2-compact-icon,
+.e2-topbar[data-topbar-tier="5"] .e2-compact-icon,
 .e2-topbar[data-topbar-tier="2"] .e2-lang-select,
 .e2-topbar[data-topbar-tier="3"] .e2-lang-select,
 .e2-topbar[data-topbar-tier="4"] .e2-lang-select,
+.e2-topbar[data-topbar-tier="5"] .e2-lang-select,
 .e2-topbar[data-topbar-tier="2"] .e2-inspector-mobile-label,
 .e2-topbar[data-topbar-tier="3"] .e2-inspector-mobile-label,
-.e2-topbar[data-topbar-tier="4"] .e2-inspector-mobile-label {
+.e2-topbar[data-topbar-tier="4"] .e2-inspector-mobile-label,
+.e2-topbar[data-topbar-tier="5"] .e2-inspector-mobile-label {
   display: none;
 }
 
 .e2-topbar[data-topbar-tier="2"] .e2-inspector-mobile-btn,
 .e2-topbar[data-topbar-tier="3"] .e2-inspector-mobile-btn,
-.e2-topbar[data-topbar-tier="4"] .e2-inspector-mobile-btn {
+.e2-topbar[data-topbar-tier="4"] .e2-inspector-mobile-btn,
+.e2-topbar[data-topbar-tier="5"] .e2-inspector-mobile-btn {
   padding-inline: 7px;
   min-width: 30px;
   justify-content: center;
@@ -224,8 +231,10 @@
 .e2-topbar[data-topbar-tier="2"] .e2-compact-rate,
 .e2-topbar[data-topbar-tier="3"] .e2-compact-rate,
 .e2-topbar[data-topbar-tier="4"] .e2-compact-rate,
+.e2-topbar[data-topbar-tier="5"] .e2-compact-rate,
 .e2-topbar[data-topbar-tier="3"] .e2-brand-name,
-.e2-topbar[data-topbar-tier="4"] .e2-brand-name {
+.e2-topbar[data-topbar-tier="4"] .e2-brand-name,
+.e2-topbar[data-topbar-tier="5"] .e2-brand-name {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -239,7 +248,8 @@
 
 /* V3 1d – 3. fokozat: ikon-fülek (a felirat aria-label és title marad), márka „Aq” ikonra szűkül */
 .e2-topbar[data-topbar-tier="3"],
-.e2-topbar[data-topbar-tier="4"] {
+.e2-topbar[data-topbar-tier="4"],
+.e2-topbar[data-topbar-tier="5"] {
   padding-inline: 8px;
 }
 
@@ -257,30 +267,61 @@
 
 .e2-topbar[data-topbar-tier="3"] .e2-tab-label,
 .e2-topbar[data-topbar-tier="4"] .e2-tab-label,
+.e2-topbar[data-topbar-tier="5"] .e2-tab-label,
 .e2-topbar[data-topbar-tier="3"] .e2-tab-kbd,
-.e2-topbar[data-topbar-tier="4"] .e2-tab-kbd {
+.e2-topbar[data-topbar-tier="4"] .e2-tab-kbd,
+.e2-topbar[data-topbar-tier="5"] .e2-tab-kbd {
   display: none;
 }
 
 /* V3 1d – 4. fokozat: szélsőségesen keskeny ablak – a gépválasztó és „+” is a „…” menüben */
-.e2-topbar[data-topbar-tier="4"] .e2-target-wrap {
+.e2-topbar[data-topbar-tier="4"] .e2-target-wrap,
+.e2-topbar[data-topbar-tier="5"] .e2-target-wrap {
   display: none;
 }
 
-.e2-topbar[data-topbar-tier="4"] .e2-tab {
+.e2-topbar[data-topbar-tier="4"] .e2-tab,
+.e2-topbar[data-topbar-tier="5"] .e2-tab {
   padding-inline: 7px;
   min-width: 30px;
   gap: 0;
   justify-content: center;
 }
 
-[data-btn="metal"] .e2-topbar[data-topbar-tier="4"] .e2-tab {
+[data-btn="metal"] .e2-topbar[data-topbar-tier="4"] .e2-tab,
+[data-btn="metal"] .e2-topbar[data-topbar-tier="5"] .e2-tab {
   padding-inline: 16px 7px;
   min-width: 34px;
 }
 
-.e2-topbar[data-topbar-tier="4"] .e2-engine-badge {
+.e2-topbar[data-topbar-tier="4"] .e2-engine-badge,
+.e2-topbar[data-topbar-tier="5"] .e2-engine-badge {
   padding-inline: 8px;
+}
+
+/* 5. fokozat (telefon, kb. 560 px alatt): a 4. fokozat egy sorban sem fér el, ezért a sáv két sorba törik:
+ * fent a márka és a kitöltő fülsor, alatta jobbra igazítva a vezérlők. A sorrend a DOM-é marad (nincs order, a
+ * fókuszsorrend egyezik a látottal). Így minden gomb látható és kattintható, és a sáv nem lóg ki a képernyőből
+ * (különben a fókusz, például a témagomb, oldalra görgette az .e2-shell-t). */
+.e2-topbar[data-topbar-tier="5"] {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  height: auto;
+  min-height: var(--topbar-h);
+  padding-block: 6px;
+}
+
+.e2-topbar[data-topbar-tier="5"] .e2-nav {
+  flex: 1 0 auto;
+}
+
+.e2-topbar[data-topbar-tier="5"] .e2-tab {
+  flex: 1 1 0;
+}
+
+.e2-topbar[data-topbar-tier="5"] .e2-topright {
+  flex: 1 0 100%;
+  justify-content: flex-end;
 }
 
 /* Törzsterület: CSS Grid, hogy a színpad szélessége mindhárom elrendezésben a minmax(0,1fr) rácssávból jöjjön,

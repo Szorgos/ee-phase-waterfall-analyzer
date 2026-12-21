@@ -94,7 +94,7 @@ function SettingsWorkspace() {
       {/* 5 fül sáv */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
-          className="aq-seg aq-seg-full"
+          className="aq-seg aq-seg-full aq-seg-phone-icons"
           role="tablist"
           aria-label={t("nav.settings")}
           data-testid="settings-tablist"
@@ -116,6 +116,7 @@ function SettingsWorkspace() {
                 data-active={selected ? "true" : "false"}
                 onClick={() => selectTab(tab.id)}
                 onKeyDown={(e) => onTabKeyDown(e, idx)}
+                title={t(tab.labelKey)}
                 data-testid={`settings-subtab-${tab.id}`}
               >
                 <Icon size={13} aria-hidden="true" />

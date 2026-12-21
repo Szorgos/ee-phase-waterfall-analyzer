@@ -250,9 +250,9 @@ export function ProfileToolbar() {
           <span className="hidden 2xl:inline">{t("eq.importBtn")}</span>
         </button>
 
-        {/* Színpad nézetváltó (R19 SegmentedControl, 3 szegmens: Görbe / 3D vízesés / Analóg) */}
+        {/* Színpad nézetváltó (R19 SegmentedControl, 3 szegmens: Görbe / 3D vízesés / Analóg); telefonon ikonos */}
         <SegmentedControl
-          className="ms-auto"
+          className="ms-auto aq-seg-phone-icons"
           ariaLabel={t("ui5.stageCurve")}
           value={stageMode}
           onChange={setStageMode}
@@ -260,6 +260,7 @@ export function ProfileToolbar() {
             {
               value: "curve",
               testId: "btn-stage-curve",
+              title: t("ui5.stageCurve"),
               label: (
                 <>
                   <Activity size={13} aria-hidden="true" />
@@ -270,6 +271,7 @@ export function ProfileToolbar() {
             {
               value: "waterfall",
               testId: "btn-stage-waterfall",
+              title: t("ui5.stageWaterfall"),
               label: (
                 <>
                   <Waves size={13} aria-hidden="true" />
@@ -280,6 +282,7 @@ export function ProfileToolbar() {
             {
               value: "analog",
               testId: "btn-stage-analog",
+              title: t("analog.tab"),
               label: (
                 <>
                   <Gauge size={13} aria-hidden="true" />

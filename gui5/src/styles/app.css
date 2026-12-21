@@ -345,6 +345,52 @@
   box-shadow: var(--pill-shadow);
 }
 
+/* Telefonon ikonos váltó (2026-12-21): a nézet- és alnézetváltók (Hang színpad, Zenetár, Beállítások) ikonnal és
+   felirattal 375–414 px-en szélesebbek voltak a képernyőnél (levágott „Analóg”/„Rádió”/„Általános”, és a fókusz
+   oldalra görgetett). 640 px alatt csak az ikon látszik, a felirat képernyőolvasónak megmarad (sr-only), és a gomb
+   title-je mutatja; a szegmensek továbbra is egyforma szélesek (R19), mint a felső sáv ikonfülei. Csak ez az
+   osztály kapcsolja be, és csak olyan váltóra kerülhet, amelynek minden szegmensében van ikon (:has() nélkül, a
+   régebbi WebKitGTK miatt). */
+@media (max-width: 640px) {
+  :root .aq-seg.aq-seg-phone-icons > button {
+    gap: 0;
+    min-width: 34px;
+  }
+
+  :root .aq-seg.aq-seg-phone-icons > button > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Ikon nélküli, négyszegmenses váltó telefonon (Analóg gépválasztó): 640 px alatt két egyforma széles oszlopban,
+     két sorban áll (R19: a szegmensek egyforma szélesek maradnak), így a felirat nem törik szó közben, és a sor nem
+     lóg ki. Végső esetben (nagyon hosszú szó más nyelven) a gombon belül törik. Asztalon változatlan. */
+  :root .aq-seg.aq-seg-phone-wrap {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  :root .aq-seg.aq-seg-phone-wrap > button {
+    height: auto;
+    min-height: 24px;
+    padding-block: 3px;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+    overflow-wrap: break-word;
+  }
+}
+
 /* Tördelhető váltó (Szobakorrekció módja, 2026-12-20): a kapcsoló kitölti a sort, a szegmensek egyforma szélesek,
    és a hosszú felirat (pl. „Csatornánként (ajánlott)”, cseh, görög) a gombon belül törik, nem lóg ki az inspektorból.
    Csak ez az osztály ad tördelést; a többi .aq-seg változatlan. Fémen is (a :root miatt nem veszít a téma szabályával). */

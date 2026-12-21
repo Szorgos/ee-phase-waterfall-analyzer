@@ -40,7 +40,7 @@ function LibraryToolbar() {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 w-full">
       {/* 5 alnézet fül az eszközsorban */}
-      <div className="aq-seg" role="tablist" aria-label={t("view.library")}>
+      <div className="aq-seg aq-seg-phone-icons" role="tablist" aria-label={t("view.library")}>
         {SUBTABS.map((tab) => {
           const Icon = tab.icon;
           const active = libTab === tab.id;
@@ -52,6 +52,7 @@ function LibraryToolbar() {
               aria-selected={active}
               data-active={active ? "true" : "false"}
               onClick={() => setLibTab(tab.id)}
+              title={t(tab.labelKey)}
               data-testid={`lib-subtab-${tab.id}`}
             >
               <Icon size={13} aria-hidden="true" />
