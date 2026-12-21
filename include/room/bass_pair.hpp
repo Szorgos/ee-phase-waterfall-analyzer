@@ -4,8 +4,8 @@
  * @brief Basszus-összhang, L0: egy pont bal és jobb hangszórójának komplex átvitele közös időalapon, a basszusban.
  *
  * A „both” mérés (measurement_session.hpp) a bal és a jobb sweepet egyetlen felvételben játssza le. Mindkét
- * csatornának megmarad a hosszú IR-je (StoredIr: az IR a saját fő csúcsa előtt kLongIrPreMs-mal kezdődik, a csúcs
- * tört mintás helye `peak`), és a kettő érkezési különbsége (LrCompare::delayMs = a jobb érkezése − a bal érkezése,
+ * csatornának megmarad a hosszú IR-je (StoredIr: az IR a saját fő csúcsa előtt deconvPreMs szerint – 3 s-os sweepnél
+ * 100 ms-mal – kezdődik, a csúcs tört mintás helye `peak`), és a kettő érkezési különbsége (LrCompare::delayMs = a jobb érkezése − a bal érkezése,
  * mindkettő a saját sweepje kezdetéhez mérve). A két IR szintje összevethető: ugyanazzal az inverz szűrővel készül,
  * normalizálás nélkül (measurement_manager.hpp, analyzeRecording).
  *
@@ -20,7 +20,8 @@
  * még egyszer alkalmazásra: az csak kijelzés.
  *
  * Ablak: csatornánként a saját csúcsától windowMs-ig (alapból 500 ms) tart, az utolsó 25 %-a fél-Hann lecsengés; a
- * csúcs előtti rész (kLongIrPreMs) ablak nélkül marad. A DFT közvetlenül a log-rács frekvenciáin számol (nincs
+ * csúcs előtti rész ablak nélkül, teljes hosszában bekerül: a dekonvolvált impulzus a sáv alján a csúcs előtt is
+ * szétterül, ezért 10 ms-os elő-résznél 20–250 Hz-en kb. 0,5 dB-es hiba volt (L0b; azóta deconvPreMs). A DFT közvetlenül a log-rács frekvenciáin számol (nincs
  * FFT-felbontási korlát és simítás). A mikrofon-kalibráció (ha van) mindkét csatorna amplitúdóját ugyanúgy
  * módosítja, a fázist nem (mint a complex_response.hpp-ban).
  *

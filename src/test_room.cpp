@@ -12,6 +12,8 @@
 #include "room/mic_cal_store.hpp"
 #include "room/wasapi_errors.hpp"
 #include "ir_data.hpp"
+#include "room/bass_joint.hpp"
+#include "ee_dsp.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -21,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -5606,10 +5609,12 @@ static void testL0BassPair() {
     //    különböző késéssel (3,0 / 6,7 ms), fordított jobb polaritással és eltérő szinttel szól. A mért páros H_R/H_L
     //    aránya egyezzen a szoba valódi arányával: a közös rendszerkésés és a mérőút saját átvitele (G) mindkét
     //    csatornán azonos, ezért az arányból kiesik. Ugyanígy a bal+jobb összeg is a valódi összeg × G.
-    //    Megjegyzés (L0, mért): a szintetikus mérőút G-je 20–250 Hz-en nem sík (sík szobán kb. 2 dB-es sima hullámzás,
-    //    1 s-os és 4 s-os sweepnél is); az oka nincs kiderítve. Az arányt és az összeg G-hez mért alakját nem érinti.
+    //    A mérőút G-je (L0b): az L0-ban sík szobán is kb. 2 dB-es hullámzás volt 20–250 Hz-en; oka a dekonvolvált IR
+    //    csúcs előtti részének levágása (10 ms) és a rövid sweep sávszéle. A hosszabb elő-résszel (deconvPreMs) 40 Hz
+    //    fölött ±0,07 dB; a maradék 28–32 Hz-en van (2.4a ellenőrzi).
     auto runBoth = [](bool modes, double& maxMag, double& maxPh, double& sumErr, int& pidOut,
-                      std::unique_ptr<MeasurementSession>& keep, std::unique_ptr<FakeWorld>& keepW) {
+                      std::unique_ptr<MeasurementSession>& keep, std::unique_ptr<FakeWorld>& keepW, double& gRipple,
+                      float sweepSec) {
         keepW = std::make_unique<FakeWorld>();
         FakeWorld& w = *keepW;
         w.roomL.delayMs = 3.0f;
@@ -5626,7 +5631,7 @@ static void testL0BassPair() {
         keep = std::make_unique<MeasurementSession>(fakeDeps(w));
         MeasurementSession& s = *keep;
         MeasureConfig cfg;
-        cfg.durationSec = 1.0f;
+        cfg.durationSec = sweepSec;
         cfg.channel = "both";
         cfg.targetType = "flat";
         cfg.keepIr = true;
@@ -5646,10 +5651,16 @@ static void testL0BassPair() {
         for (auto& v : tL) v *= w.gainL;
         for (auto& v : tR) v *= w.gainR;
         maxMag = maxPh = sumErr = 0.0;
+        double gLo = 1e9, gHi = -1e9;
         for (size_t i = 0; i < p.freq.size(); ++i) {
             const double f = p.freq[i];
             if (f < 20.0) continue;   // a mérés kiértékelt sávja 20 Hz-től
             const std::complex<double> TL = plainDft(tL, f, 48000.0), TR = plainDft(tR, f, 48000.0);
+            if (f >= 25.0) {   // a mérőút saját átvitele (G = H_L / T_L) 25–250 Hz-en
+                const double gDb = 20.0 * std::log10(std::abs(p.hL[i] / TL));
+                gLo = std::min(gLo, gDb);
+                gHi = std::max(gHi, gDb);
+            }
             const std::complex<double> ratio = (p.hR[i] / p.hL[i]) / (TR / TL);
             maxMag = std::max(maxMag, std::fabs(20.0 * std::log10(std::abs(ratio))));
             maxPh = std::max(maxPh, std::fabs(wrapDeg(std::arg(ratio) * 180.0 / M_PI)));
@@ -5660,22 +5671,37 @@ static void testL0BassPair() {
             const std::complex<double> G = p.hL[i] / TL;
             sumErr = std::max(sumErr, std::fabs(20.0 * std::log10(std::abs((p.hL[i] + p.hR[i]) / ((TL + TR) * G)))));
         }
+        gRipple = gHi - gLo;
     };
 
-    double mm = 0.0, mp = 0.0, se = 0.0;
+    double mm = 0.0, mp = 0.0, se = 0.0, gr = 0.0;
     int pid = 0;
     std::unique_ptr<MeasurementSession> sp;
     std::unique_ptr<FakeWorld> wp;
     // 2a. Módus nélküli szoba: a páros időalapja és polaritása pontos (a hiba a számábrázolás nagyságrendje)
-    runBoth(false, mm, mp, se, pid, sp, wp);
-    std::printf("   -> sík szoba, 20–250 Hz: H_R/H_L eltérés max %.4f dB, %.3f fok; az összeg G-hez mérve %.4f dB\n", mm, mp, se);
+    runBoth(false, mm, mp, se, pid, sp, wp, gr, 1.0f);
+    std::printf("   -> sík szoba, 20–250 Hz: H_R/H_L eltérés max %.4f dB, %.3f fok; az összeg G-hez mérve %.4f dB; "
+                "G hullámzása 25–250 Hz-en (csúcstól csúcsig) %.3f dB\n", mm, mp, se, gr);
     CHECK(mm < 0.02 && mp < 0.2 && se < 0.02, "2.4 sík szoba: a bal–jobb arány és az összeg pontos (%.4f dB, %.3f fok, %.4f dB)",
           mm, mp, se);
-    // 2b. Eltérő módusok a két csatornán: a mérőút a módusos válaszon kis maradékot hagy (L0-ban mérve 0,27 dB,
-    //     2,2 fok; az ablakhossztól 500 ms fölött független, sík szobán nincs). A tűrés ennek kb. kétszerese.
-    runBoth(true, mm, mp, se, pid, sp, wp);
+    // 2.4a A mérőút G-je 25–250 Hz-en. Mérve (2026-12-21): 40 Hz fölött ±0,07 dB-en belül; a maradék egy keskeny
+    //      eltérés 28–32 Hz-en (a szintetikus mérőút sávszéle), csúcstól csúcsig 3 s-nál 0,57 dB, 1 s-nál 0,91 dB.
+    //      L0-ban (10 ms-os elő-rész) 1 s-nál kb. 2 dB volt. A bal és a jobb csatornát ugyanaz a G terheli, így a
+    //      H_R/H_L arányt nem torzítja (2.4).
+    {
+        double m3 = 0.0, p3 = 0.0, s3 = 0.0, g3 = 0.0;
+        int pid3 = 0;
+        std::unique_ptr<MeasurementSession> sp3;
+        std::unique_ptr<FakeWorld> wp3;
+        runBoth(false, m3, p3, s3, pid3, sp3, wp3, g3, 3.0f);
+        std::printf("   -> sík szoba, 3 s-os sweep: G hullámzása 25–250 Hz-en (csúcstól csúcsig) %.3f dB\n", g3);
+        CHECK(g3 < 0.8 && gr < 1.2, "2.4a a mérőút G-je 25–250 Hz-en: 3 s-nál %.3f dB (< 0,8), 1 s-nál %.3f dB (< 1,2)", g3, gr);
+    }
+    // 2b. Eltérő módusok a két csatornán: a mérőút a módusos válaszon kis maradékot hagy. L0-ban 0,27 dB és 2,2 fok
+    //     volt (10 ms-os elő-rész); a hosszabb elő-résszel (L0b) 0,06 dB és 0,4 fok. A tűrés ennek kb. 2,5-szerese.
+    runBoth(true, mm, mp, se, pid, sp, wp, gr, 1.0f);
     std::printf("   -> módusos szoba, 20–250 Hz: H_R/H_L eltérés max %.3f dB, %.2f fok; az összeg G-hez mérve %.3f dB\n", mm, mp, se);
-    CHECK(mm < 0.5 && mp < 4.0 && se < 0.5, "2.5 módusos szoba: a bal–jobb arány és az összeg (%.3f dB, %.2f fok, %.3f dB)",
+    CHECK(mm < 0.15 && mp < 1.0 && se < 0.15, "2.5 módusos szoba: a bal–jobb arány és az összeg (%.3f dB, %.2f fok, %.3f dB)",
           mm, mp, se);
     MeasurementSession& s = *sp;
     FakeWorld& w = *wp;
@@ -5696,7 +5722,384 @@ static void testL0BassPair() {
     CHECK(s.bassPairs({ pid }, {}).size() == 1, "3.4 azonosító szerinti szűrés");
 }
 
+// ============================================================ L1: basszus-összhang optimalizáló
+namespace l1 {
+
+// Szintetikus módusos szoba: 2 hangszóró, 5 pont a hallgatóhely körül, módusok 40 / 63 / 95 / 140 Hz-en.
+// H_c,m(f) = [közvetlen hang + Σ_n A·φ_n(forrás)·φ_n(pont)·rezonancia_n(f)] · a hangszóró 35 Hz-es felüláteresztője.
+// φ_n(p) = cos(2π f_n p_tengely / 343): a módus alakja a tengelye mentén. A 63 és a 140 Hz-es (y irányú) módusnál a két
+// hangszóró ellentétes fázisban gerjeszt, így az „együtt” összegben ott kioltás / erősítés a pontok szerint változik.
+struct Mode { double f, q; int axis; };
+static const Mode kModes[4] = { { 40.0, 6.0, 0 }, { 63.0, 7.0, 1 }, { 95.0, 8.0, 0 }, { 140.0, 9.0, 1 } };
+static const double kSpk[2][2] = { { 0.5, 0.8 }, { 0.5, 2.8 } };
+static const double kPts[5][2] = { { 3.2, 1.8 }, { 3.5, 1.8 }, { 2.9, 1.8 }, { 3.2, 2.1 }, { 3.2, 1.5 } };
+
+static std::complex<double> roomH(int c, int m, double f) {
+    using C = std::complex<double>;
+    const double w = 2.0 * M_PI * f;
+    auto dist = [](const double* a, const double* b) {
+        const double dx = a[0] - b[0], dy = a[1] - b[1];
+        return std::sqrt(dx * dx + dy * dy + 0.25);
+    };
+    const double dc = dist(kSpk[c], kPts[m]), dl = dist(kSpk[0], kPts[m]);
+    C h = std::polar(1.0 / dc, -w * (dc - dl) / 343.0);
+    for (const Mode& md : kModes) {
+        const double phs = std::cos(2.0 * M_PI * md.f * kSpk[c][md.axis] / 343.0);
+        const double phr = std::cos(2.0 * M_PI * md.f * kPts[m][md.axis] / 343.0);
+        const double x = f / md.f;
+        const C res = C(0.0, x / md.q) / C(1.0 - x * x, x / md.q);
+        h += 1.2 * phs * phr * res;
+    }
+    const double x = f / 35.0;
+    const C hp = C(-x * x, 0.0) / C(1.0 - x * x, x / 0.7071);
+    return h * hp;
+}
+
+static std::vector<BassPair> roomPairs() {
+    std::vector<BassPair> v;
+    const int count = static_cast<int>(std::floor(std::log2(kBassPairFMaxHz / kBassPairFMinHz) * kBassPairPpo + 1e-9)) + 1;
+    for (int m = 0; m < 5; ++m) {
+        BassPair p;
+        p.ok = true;
+        for (int i = 0; i < count; ++i) {
+            const double f = kBassPairFMinHz * std::pow(2.0, static_cast<double>(i) / kBassPairPpo);
+            p.freq.push_back(f);
+            p.hL.push_back(roomH(0, m, f));
+            p.hR.push_back(roomH(1, m, f));
+        }
+        v.push_back(p);
+    }
+    return v;
+}
+
+/** Egy szinuszos jel amplitúdója DFT-vel a [from, to) szakaszon (egész számú periódusra vágva). */
+static double toneAmplitude(const std::vector<float>& x, double f, double sr, size_t from, size_t to) {
+    const double per = sr / f;
+    const size_t n = static_cast<size_t>(std::floor((to - from) / per) * per);
+    std::complex<double> acc(0.0, 0.0);
+    for (size_t i = 0; i < n; ++i) acc += static_cast<double>(x[from + i]) * std::polar(1.0, -2.0 * M_PI * f * (from + i) / sr);
+    return 2.0 * std::abs(acc) / static_cast<double>(n);
+}
+
+static ee_analyzer::ParamData eqParams(const std::vector<AutoEqBand>& l, const std::vector<AutoEqBand>& r, int eqMode,
+                                       int decramp = 0) {
+    using namespace ee_analyzer;
+    ParamData d = transparentParams();
+    d.set(kFlagEq, true);
+    d.eqMode = eqMode;
+    d.eqDecramp = decramp;
+    auto put = [](EqBandPod* arr, uint32_t& n, const std::vector<AutoEqBand>& bs) {
+        n = static_cast<uint32_t>(bs.size());
+        for (size_t i = 0; i < bs.size(); ++i) {
+            arr[i] = EqBandPod{};
+            arr[i].type = bs[i].type;
+            arr[i].mode = static_cast<int32_t>(EqFilterMode::RlcBt);
+            arr[i].slope = 0;
+            arr[i].freq = bs[i].freq;
+            arr[i].gainDb = bs[i].gainDb;
+            arr[i].q = bs[i].q;
+        }
+    };
+    put(d.bands, d.numBands, l);
+    if (!r.empty()) {
+        d.eqSplit = 1;
+        put(d.bandsR, d.numBandsR, r);
+    }
+    return d;
+}
+
+/** A motor EQ-jának impulzusválasza (mindkét csatornán impulzus), n mintára. */
+static void engineImpulse(const ee_analyzer::ParamData& d, uint32_t sr, size_t n, std::vector<float>& L, std::vector<float>& R,
+                          size_t& latency) {
+    ee_analyzer::ee::Equalizer eq;
+    eq.prepare(sr);
+    eq.setSampleRate(sr);
+    eq.update(d);
+    L.assign(n, 0.0f);
+    R.assign(n, 0.0f);
+    L[0] = R[0] = 1.0f;
+    for (size_t off = 0; off < n; off += 512) eq.process(L.data() + off, R.data() + off, std::min<size_t>(512, n - off));
+    latency = eq.latency();
+}
+
+static std::complex<double> dftAtDelay(const std::vector<float>& y, double f, double sr, double delay) {
+    std::complex<double> acc(0.0, 0.0);
+    for (size_t i = 0; i < y.size(); ++i) acc += static_cast<double>(y[i]) * std::polar(1.0, -2.0 * M_PI * f * (i - delay) / sr);
+    return acc;
+}
+
+} // namespace l1
+
+static void testL1BassJoint() {
+    std::printf("[L1] Basszus-összhang: együttes optimalizáló (bass_joint.hpp)\n");
+    using namespace l1;
+    namespace eea = ee_analyzer;
+
+    // 1. A minimálfázisú modell a motor szűrőivel számol: harang és alsó polc (RLC BT, x1), decramp nélkül és x4-gyel
+    {
+        const std::vector<AutoEqBand> bs = { { 1, 40.0f, 5.0f, 6.0f }, { 5, 60.0f, -4.0f, 0.7f }, { 1, 120.0f, -8.0f, 2.5f } };
+        for (int dec : { 0, 3 }) {
+            const eea::ParamData d = eqParams(bs, {}, 0, dec);
+            const double fs = 48000.0 * eea::ee::Equalizer::decrampFactor(dec, 48000);
+            std::vector<float> f, mag(64), ph(64);
+            for (int i = 0; i < 64; ++i) f.push_back(static_cast<float>(12.0 * std::pow(2.0, i / 12.0)));
+            eea::ee::Equalizer::response(d, 48000, f.data(), f.size(), mag.data(), ph.data());
+            double dm = 0.0, dp = 0.0;
+            for (size_t i = 0; i < f.size(); ++i) {
+                std::complex<double> h(1.0, 0.0);
+                for (const auto& b : bs) h *= bassBandResponse(b, fs, f[i]);
+                dm = std::max(dm, std::fabs(20.0 * std::log10(std::abs(h)) - mag[i]));
+                double e = std::arg(h) * 180.0 / M_PI - ph[i];
+                while (e > 180.0) e -= 360.0;
+                while (e < -180.0) e += 360.0;
+                dp = std::max(dp, std::fabs(e));
+            }
+            std::printf("   -> minimálfázisú modell a motor görbéjéhez (decramp %d): max %.4f dB, %.3f fok\n", dec, dm, dp);
+            CHECK(dm < 0.02 && dp < 0.2, "1.1 a szakaszok komplex átvitele = a motoré (decramp %d: %.4f dB, %.3f fok)", dec, dm, dp);
+        }
+        // Tájékoztató: az auto_eq.hpp evalFilterDb a harangot a szokásos (RBJ) Q-val számolja; a motor RLC BT harangja
+        // más sávszélességű (lásd a jelentést)
+        const AutoEqBand b{ 1, 40.0f, 6.0f, 4.0f };
+        const double eng = 20.0 * std::log10(std::abs(bassBandResponse(b, 48000.0, 46.0)));
+        std::printf("   -> tájékoztató: 40 Hz, +6 dB, Q 4 harang 46 Hz-en: motor %.2f dB, evalFilterDb %.2f dB\n", eng,
+                    evalFilterDb(b, 46.0f));
+    }
+
+    // 2. Mély biquad nagy mintavételen (a terv kérése: 384 kHz, 15 Hz): a modell és a motor görbéje pontos.
+    //    A motor IIR-je (float) mély frekvencián, nagy mintavételen pontatlan: a pontos tartományt (bassIirPrecise) itt
+    //    mérjük. A tartományon belül a mért kimenet ±0,3 dB-en belül a várt; kívül legalább egy pont láthatóan eltér
+    //    (különben a korlát fölösleges volna).
+    {
+        double worstIn = 0.0, worstOut = 0.0;
+        int nIn = 0, nOut = 0;
+        for (uint32_t srr : { 48000u, 96000u, 192000u, 384000u })
+            for (double ff : { 15.0, 20.0, 30.0, 40.0, 60.0 })
+                for (double qq : { 1.0, 4.0, 10.0 }) {
+                    const std::vector<AutoEqBand> bs = { { 1, static_cast<float>(ff), 6.0f, static_cast<float>(qq) } };
+                    const eea::ParamData d = eqParams(bs, {}, 0);
+                    float fq = static_cast<float>(ff), mag = 0.0f, ph = 0.0f;
+                    eea::ee::Equalizer::response(d, srr, &fq, 1, &mag, &ph);
+                    const double model = 20.0 * std::log10(std::abs(bassBandResponse(bs[0], srr, ff)));
+                    CHECK(std::fabs(model - 6.0) < 0.01 && std::fabs(mag - 6.0) < 0.05,
+                          "2.1 a modell és a motor görbéje a középfrekvencián +6 dB (%u Hz, %.0f Hz, Q %.0f: %.3f / %.3f)", srr, ff,
+                          qq, model, mag);
+                    eea::ee::Equalizer eq;
+                    eq.prepare(srr);
+                    eq.setSampleRate(srr);
+                    eq.update(d);
+                    const size_t n = srr * 3;
+                    std::vector<float> L(n), R(n);
+                    for (size_t i = 0; i < n; ++i) L[i] = R[i] = static_cast<float>(0.1 * std::sin(2.0 * M_PI * ff * i / srr));
+                    for (size_t off = 0; off < n; off += 1024) eq.process(L.data() + off, R.data() + off, std::min<size_t>(1024, n - off));
+                    const double err = std::fabs(20.0 * std::log10(toneAmplitude(L, ff, srr, n / 2, n) / 0.1) - 6.0);
+                    if (bassIirPrecise(ff, qq, srr)) { worstIn = std::max(worstIn, err); ++nIn; }
+                    else { worstOut = std::max(worstOut, err); ++nOut; }
+                }
+        std::printf("   -> motor IIR, +6 dB harang 15–60 Hz, Q 1/4/10, 48–384 kHz: a pontos tartományban (%d pont) max %.3f dB "
+                    "eltérés; azon kívül (%d pont) max %.2f dB\n", nIn, worstIn, nOut, worstOut);
+        CHECK(worstIn < 0.3 && nIn >= 35,"2.2 a pontos tartományban a motor kimenete a várt (%.3f dB, %d pont)", worstIn, nIn);
+        CHECK(worstOut > 3.0, "2.3 a tartományon kívül a motor láthatóan eltér (%.2f dB): a korlát valós", worstOut);
+        CHECK(bassIirPrecise(15.0, 10.0, 48000.0) && !bassIirPrecise(15.0, 4.0, 384000.0),
+              "2.4 48 kHz-en 15 Hz Q 10 pontos, 384 kHz-en 15 Hz Q 4 nem");
+    }
+
+    // 3. A lineáris fázisú modell a motor valódi FFT-kernelének nagyságmenete (48 kHz, 4096 minta)
+    {
+        CHECK(bassFirRankFor(44100) == static_cast<int>(eea::ee::Equalizer::firRankFor(44100)) &&
+                  bassFirRankFor(48000) == static_cast<int>(eea::ee::Equalizer::firRankFor(48000)) &&
+                  bassFirRankFor(96000) == static_cast<int>(eea::ee::Equalizer::firRankFor(96000)) &&
+                  bassFirRankFor(192000) == static_cast<int>(eea::ee::Equalizer::firRankFor(192000)) &&
+                  bassFirRankFor(384000) == static_cast<int>(eea::ee::Equalizer::firRankFor(384000)),
+              "3.0 a kernel rangja = Equalizer::firRankFor");
+        const std::vector<AutoEqBand> bL = { { 1, 40.0f, 6.0f, 10.0f }, { 1, 80.0f, -6.0f, 3.0f } };
+        const std::vector<AutoEqBand> bR = { { 1, 63.0f, 4.0f, 5.0f }, { 5, 50.0f, -3.0f, 0.7f } };
+        std::vector<float> L, R;
+        size_t lat = 0;
+        engineImpulse(eqParams(bL, bR, static_cast<int>(eea::EqMode::Fft)), 48000, 4 * 4096, L, R, lat);
+        BassLinearKernel kern;
+        kern.build(48000.0, 12, 300.0);
+        double dModel = 0.0, dIdeal = 0.0, fWorst = 0.0;
+        for (double f = 20.0; f <= 250.0; f *= std::pow(2.0, 1.0 / 48.0)) {
+            for (int c = 0; c < 2; ++c) {
+                const auto& bs = c == 0 ? bL : bR;
+                const double eng = 20.0 * std::log10(std::abs(dftAtDelay(c == 0 ? L : R, f, 48000.0, static_cast<double>(lat))));
+                const double mdl = 20.0 * std::log10(std::abs(kern.response(bs, f)));
+                double ideal = 0.0;
+                for (const auto& b : bs) ideal += 20.0 * std::log10(std::abs(bassBandResponse(b, 48000.0, f)));
+                dModel = std::max(dModel, std::fabs(eng - mdl));
+                if (std::fabs(eng - ideal) > dIdeal) { dIdeal = std::fabs(eng - ideal); fWorst = f; }
+            }
+        }
+        std::printf("   -> FFT-kernel (késés %zu minta): a modell eltérése max %.4f dB; az ideális |F|-é max %.2f dB (%.1f Hz)\n",
+                    lat, dModel, dIdeal, fWorst);
+        CHECK(lat == 6144, "3.1 az FFT-mód késése 1,5·N = 6144 minta (%zu)", lat);
+        CHECK(dModel < 0.05, "3.2 a lineáris modell a motor kernelének valódi nagyságmenete (%.4f dB)", dModel);
+        CHECK(dIdeal > 1.0, "3.3 a nagy Q-jú 40 Hz-es szakasznál a kernel láthatóan eltér az ideálistól (%.2f dB)", dIdeal);
+        // A két csatorna késése azonos (külön sávokkal is): a kernel közepe mindkettőnél ugyanott van
+        auto centroid = [](const std::vector<float>& y) {
+            double s = 0.0, w = 0.0;
+            for (size_t i = 0; i < y.size(); ++i) { s += static_cast<double>(y[i]) * y[i] * i; w += static_cast<double>(y[i]) * y[i]; }
+            return s / w;
+        };
+        const double cL = centroid(L), cR = centroid(R);
+        std::printf("   -> a kernel közepe: bal %.2f, jobb %.2f minta\n", cL, cR);
+        CHECK(std::fabs(cL - cR) < 0.5 && std::fabs(cL - static_cast<double>(lat)) < 1.0,
+              "3.4 lineáris fázisnál a két csatorna késése azonos (%.2f / %.2f, késés %zu)", cL, cR, lat);
+        // Tájékoztató: az SPM és a FIR mód eltérése az FFT-modelltől (ezekre nincs saját modell)
+        for (int mode : { static_cast<int>(eea::EqMode::Spm), static_cast<int>(eea::EqMode::Fir) }) {
+            std::vector<float> L2, R2;
+            size_t lat2 = 0;
+            engineImpulse(eqParams(bL, {}, mode), 48000, 6 * 4096, L2, R2, lat2);
+            double dd = 0.0;
+            for (double f = 20.0; f <= 250.0; f *= std::pow(2.0, 1.0 / 48.0)) {
+                const double eng = 20.0 * std::log10(std::abs(dftAtDelay(L2, f, 48000.0, static_cast<double>(lat2))));
+                dd = std::max(dd, std::fabs(eng - 20.0 * std::log10(std::abs(kern.response(bL, f)))));
+            }
+            std::printf("   -> tájékoztató: %s mód eltérése az FFT-modelltől 20–250 Hz-en max %.2f dB\n",
+                        mode == static_cast<int>(eea::EqMode::Spm) ? "SPM" : "FIR", dd);
+        }
+    }
+
+    // 4. Hibás bemenet: megnevezett hiba, nem csendes siker
+    const std::vector<BassPair> pts = roomPairs();
+    {
+        BassJointConfig cfg;
+        CHECK(optimizeBassJoint({}, {}, cfg).error == "NO_POINTS", "4.1 üres bemenet: NO_POINTS");
+        CHECK(optimizeBassJoint({ pts[0] }, {}, cfg).error == "TOO_FEW_POINTS", "4.2 egy pont: TOO_FEW_POINTS");
+        std::vector<BassPair> bad = pts;
+        bad[1].hR[5] = std::complex<double>(NAN, 0.0);
+        CHECK(optimizeBassJoint(bad, {}, cfg).error == "BAD_POINT", "4.3 NaN: BAD_POINT");
+        BassJointConfig c2 = cfg;
+        c2.maxSections = 31;
+        CHECK(optimizeBassJoint(pts, {}, c2).error == "BAD_PARAMS", "4.4 31 szakasz: BAD_PARAMS");
+        c2 = cfg;
+        c2.maxBoostDb = 9.5;
+        CHECK(optimizeBassJoint(pts, {}, c2).error == "BAD_PARAMS", "4.5 +9,5 dB emelés: BAD_PARAMS");
+        CHECK(optimizeBassJoint(pts, std::vector<double>(3, 0.0), cfg).error == "BAD_TARGET", "4.6 rossz célgörbe: BAD_TARGET");
+    }
+
+    // 5. A szintetikus szoba, Automatikus mód
+    BassJointConfig cfg;
+    cfg.subsonicHz = 25.0;
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::clock_t c0 = std::clock();
+    const BassJointResult r = optimizeBassJoint(pts, {}, cfg);
+    const double cpu = static_cast<double>(std::clock() - c0) / CLOCKS_PER_SEC;
+    const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(r.ok && r.minPhase.ok && r.linearPhase.ok, "5.1 az optimalizálás lefutott (%s)", r.error.c_str());
+    for (const BassModelResult* mr : { &r.minPhase, &r.linearPhase }) {
+        std::printf("   -> %s: együtt RMS %.2f -> %.2f dB (-%.0f %%), mind a 3 helyzet %.2f -> %.2f dB; sávok %zu + %zu; "
+                    "emelés %.2f / %.2f dB; preamp %.2f dB; LOO átlag %+.2f, legrosszabb %+.2f dB (újraindítás %d, Q-határ %.1f); "
+                    "LM-lépés %d\n",
+                    bassPlayModeName(mr->mode), mr->rmsTogetherBeforeDb, mr->rmsTogetherAfterDb,
+                    100.0 * (1.0 - mr->rmsTogetherAfterDb / mr->rmsTogetherBeforeDb), mr->rmsBeforeDb, mr->rmsDb,
+                    mr->ch[0].bands.size(), mr->ch[1].bands.size(), mr->ch[0].maxBoostDb, mr->ch[1].maxBoostDb, mr->preampDb,
+                    mr->looMeanChangeDb, mr->looWorstChangeDb, mr->looRestarts, mr->qMaxUsed, mr->lmIterations);
+        for (int c = 0; c < 2; ++c) {
+            std::printf("      %s:", c == 0 ? "bal " : "jobb");
+            for (const auto& b : mr->ch[c].bands) std::printf(" [%s %.1f Hz %+.1f dB Q %.2f]", b.type == 5 ? "polc" : "harang", b.freq, b.gainDb, b.q);
+            std::printf("\n");
+        }
+        // korlátok
+        for (int c = 0; c < 2; ++c) {
+            const auto& bs = mr->ch[c].bands;
+            CHECK(bs.size() <= 30, "5.2 legfeljebb 30 sáv csatornánként (%zu)", bs.size());
+            for (const auto& b : bs) {
+                CHECK(b.q <= 10.0f + 1e-4f && b.q >= 0.5f - 1e-4f, "5.3 Q 0,5..10 (%.3f)", b.q);
+                CHECK(b.gainDb <= 6.0f + 1e-4f && b.gainDb >= -15.0f - 1e-4f, "5.4 szakaszerősítés -15..+6 dB (%.2f)", b.gainDb);
+            }
+            double mx = -1e9, mxSub = -1e9;
+            for (double f = 10.0; f <= 500.0; f *= std::pow(2.0, 1.0 / 96.0)) {
+                double db = 0.0;
+                for (const auto& b : bs) db += 20.0 * std::log10(std::abs(bassBandResponse(b, 48000.0, f)));
+                mx = std::max(mx, db);
+                if (f < cfg.subsonicHz) mxSub = std::max(mxSub, db);
+            }
+            CHECK(mx <= 6.0 + 0.02, "5.5 az eredő emelés legfeljebb +6 dB (%.3f dB, 1/96 oktávos rácson)", mx);
+            CHECK(mxSub <= kBassSubsonicTolDb + 0.02, "5.6 a mélyvágás (25 Hz) alatt nincs emelés (%.3f dB)", mxSub);
+        }
+        CHECK(mr->rmsTogetherAfterDb <= 0.7 * mr->rmsTogetherBeforeDb, "5.7 az „együtt” RMS legalább 30 %%-kal csökken (%.2f -> %.2f dB)",
+              mr->rmsTogetherBeforeDb, mr->rmsTogetherAfterDb);
+        CHECK(mr->looPassed && mr->looWorstChangeDb <= kBassLooMaxWorseDb && mr->looBeforeDb.size() == 5,
+              "5.8 a kihagyott pont legfeljebb 1,5 dB-t romlik (legrosszabb %+.2f dB)", mr->looWorstChangeDb);
+        CHECK(mr->preampDb <= 0.0 && std::fabs(mr->preampDb + std::max(0.0, std::max(mr->ch[0].maxBoostDb, mr->ch[1].maxBoostDb))) < 1e-9,
+              "5.9 az előerősítés a legnagyobb emelés ellentettje");
+    }
+    const BassPlayMode want = r.linearPhase.rmsDb < r.minPhase.rmsDb ? BassPlayMode::LinearPhase : BassPlayMode::MinPhase;
+    CHECK(r.chosen == want, "5.10 az Automatikus mód a kisebb J-t adót választja (min %.3f, lin %.3f dB -> %s)", r.minPhase.rmsDb,
+          r.linearPhase.rmsDb, bassPlayModeName(r.chosen));
+    std::printf("   -> Automatikus: minimálfázis %.2f dB, lineáris fázis %.2f dB, választva: %s; futásidő %.1f s (CPU %.1f s)\n",
+                r.minPhase.rmsDb, r.linearPhase.rmsDb, bassPlayModeName(r.chosen), wall, cpu);
+
+    // 6. Azonos maggal bitre azonos eredmény
+    {
+        const BassJointResult r2 = optimizeBassJoint(pts, {}, cfg);
+        bool same = r2.ok && r2.chosen == r.chosen;
+        const BassModelResult* a[2] = { &r.minPhase, &r.linearPhase };
+        const BassModelResult* b[2] = { &r2.minPhase, &r2.linearPhase };
+        for (int i = 0; i < 2 && same; ++i) {
+            same = std::memcmp(&a[i]->rmsDb, &b[i]->rmsDb, sizeof(double)) == 0;
+            for (int c = 0; c < 2 && same; ++c) {
+                same = a[i]->ch[c].bands.size() == b[i]->ch[c].bands.size();
+                for (size_t k = 0; same && k < a[i]->ch[c].bands.size(); ++k)
+                    same = std::memcmp(&a[i]->ch[c].bands[k], &b[i]->ch[c].bands[k], sizeof(AutoEqBand)) == 0;
+            }
+        }
+        CHECK(same, "6.1 azonos maggal bitre azonos eredmény");
+    }
+
+    // 7. 384 kHz, minimálfázis: csak a motor IIR-jének pontos tartományába eső szakasz jöhet ki, és a sáv fölött
+    //    (250–500 Hz) a szűrő gyakorlatilag 0 dB (ott a szobakorrekció másik része dolgozik)
+    {
+        BassJointConfig c3 = cfg;
+        c3.sampleRate = 384000.0;
+        c3.mode = BassPlayMode::MinPhase;
+        const BassJointResult r3 = optimizeBassJoint(pts, {}, c3);
+        CHECK(r3.ok && r3.minPhase.ok && r3.chosen == BassPlayMode::MinPhase && !r3.linearPhase.ok,
+              "7.1 csak minimálfázis kérve: csak az fut le");
+        int n = 0;
+        for (int c = 0; c < 2; ++c)
+            for (const auto& b : r3.minPhase.ch[c].bands) {
+                CHECK(bassIirPrecise(b.freq, b.q, 384000.0), "7.2 384 kHz-en a szakasz a motor pontos tartományában (%.1f Hz, Q %.2f)",
+                      b.freq, b.q);
+                ++n;
+            }
+        std::printf("   -> 384 kHz, minimálfázis: együtt %.2f -> %.2f dB, %d sáv; a sáv fölött legfeljebb %.2f / %.2f dB\n",
+                    r3.minPhase.rmsTogetherBeforeDb, r3.minPhase.rmsTogetherAfterDb, n, r3.minPhase.ch[0].aboveBandMaxDb,
+                    r3.minPhase.ch[1].aboveBandMaxDb);
+        CHECK(r3.minPhase.rmsTogetherAfterDb <= 0.7 * r3.minPhase.rmsTogetherBeforeDb, "7.3 384 kHz-en is legalább 30 %% javulás");
+        for (const BassModelResult* mr : { &r.minPhase, &r.linearPhase, &r3.minPhase })
+            CHECK(mr->ch[0].aboveBandMaxDb < 1.0 && mr->ch[1].aboveBandMaxDb < 1.0,
+                  "7.4 a sáv fölött (250–500 Hz) legfeljebb 1 dB eltérés (%.2f / %.2f dB)", mr->ch[0].aboveBandMaxDb,
+                  mr->ch[1].aboveBandMaxDb);
+    }
+
+    // 8. Teljes mono-keverés 100 Hz-ig: a „csak bal / csak jobb” helyzet a határ alatt nem számít, a korlátok tartanak
+    {
+        BassJointConfig c4 = cfg;
+        c4.mono.on = true;
+        c4.mono.amount = 1.0;
+        c4.mono.freqHz = 100.0;
+        c4.mode = BassPlayMode::MinPhase;
+        const BassJointResult r4 = optimizeBassJoint(pts, {}, c4);
+        CHECK(r4.ok && r4.minPhase.ok, "8.1 mono-keveréssel is lefut (%s)", r4.error.c_str());
+        CHECK(r4.minPhase.singleWeightBelowMix == 0.0 && r4.minPhase.scenarioWeight[1] > 0.0,
+              "8.2 a határ alatt a „csak bal / csak jobb” súlya 0, fölötte nem (%.3g / %.3g)", r4.minPhase.singleWeightBelowMix,
+              r4.minPhase.scenarioWeight[1]);
+        for (int c = 0; c < 2; ++c)
+            CHECK(r4.minPhase.ch[c].maxBoostDb <= 6.02 && r4.minPhase.ch[c].bands.size() <= 30, "8.4 korlátok mono-keveréssel");
+        std::printf("   -> mono-keverés 100 Hz-ig: együtt %.2f -> %.2f dB, sávok %zu + %zu\n", r4.minPhase.rmsTogetherBeforeDb,
+                    r4.minPhase.rmsTogetherAfterDb, r4.minPhase.ch[0].bands.size(), r4.minPhase.ch[1].bands.size());
+    }
+}
+
 int main(int argc, char** argv) {
+    // "test_room l1": csak a basszus-összhang L1 szakasza (a mutánspróbához)
+    if (argc > 1 && std::string(argv[1]) == "l1") {
+        testL1BassJoint();
+        std::printf("\nSIKER: az L1 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room l0": csak a basszus-összhang L0 szakasza (a mutánspróbához)
     if (argc > 1 && std::string(argv[1]) == "l0") {
         testL0BassPair();
@@ -5814,6 +6217,7 @@ int main(int argc, char** argv) {
     testF0VerifyIrAndLeftLength();
     testB1ExcessCommon();
     testL0BassPair();
+    testL1BassJoint();
     k2remote::codecAndHub();
     k2remote::alignOffline();
     k2remote::pathTestOffline();
