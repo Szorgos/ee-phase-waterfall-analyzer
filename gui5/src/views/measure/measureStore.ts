@@ -9,6 +9,9 @@ const STORAGE_KEY = "aqulify_measure_view";
 /** Az FDW nézet két grafikonja közül melyik látszik (a fejlécváltó). */
 export type FdwPart = "mag" | "phase";
 
+/** B2b: a Közös fázis nézet fő grafikonja: közös többlet-késleltetés (ms) vagy közös többletfázis (°). */
+export type CommonMode = "gd" | "phase";
+
 /**
  * A Mérés nézet saját beállításai (F3). A nézet és a megjelenítési beállítások a böngésző tárában is megmaradnak
  * (mint a `layout`); a pontokhoz kötött adatok (láthatóság, kijelölés, átnevezés) csak a munkamenet idejére, mert a
@@ -27,6 +30,8 @@ export interface MeasurePrefs {
   fdwPart: FdwPart;
   /** J4b: a megjelenítés simítása a grafikon fölötti választóból (a korrekció simításától független). */
   displaySmoothing: DisplaySmoothing;
+  /** B2b: a Közös fázis nézet váltója (alap: késleltetés). */
+  commonMode: CommonMode;
 }
 
 export interface MeasureState extends MeasurePrefs {
@@ -63,6 +68,7 @@ const DEFAULT_PREFS: MeasurePrefs = {
   bands: "octave",
   fdwPart: "mag",
   displaySmoothing: "var",
+  commonMode: "gd",
 };
 
 /** A tárolt beállítások beolvasása; minden mező ellenőrizve, ismeretlen érték helyett az alapérték. */
@@ -86,6 +92,7 @@ export function readMeasurePrefs(): MeasurePrefs {
       displaySmoothing: DISPLAY_SMOOTHING_VALUES.includes(o.displaySmoothing as DisplaySmoothing)
         ? (o.displaySmoothing as DisplaySmoothing)
         : DEFAULT_PREFS.displaySmoothing,
+      commonMode: o.commonMode === "phase" ? "phase" : "gd",
     };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -105,6 +112,7 @@ function writePrefs(s: MeasurePrefs): void {
     bands: s.bands,
     fdwPart: s.fdwPart,
     displaySmoothing: s.displaySmoothing,
+    commonMode: s.commonMode,
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));

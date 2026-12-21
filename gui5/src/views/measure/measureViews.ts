@@ -6,18 +6,30 @@ import {
   type AnalysisOptions,
   type PhaseCurve,
 } from "@/dsp/roomAnalysis";
+import { EXCESS_COMMON_CAP } from "@/dsp/excessCommon";
 import type { AnalysisBands, AnalysisKind, MeasurementIrChannel, MeasurementPointSummary } from "@/ws/protocol";
 
 /**
  * F3: az Eszközök › Mérés nézet szerkezete (terv 3.2): nézetcsoport (1. szint) → nézet (2. szint).
  * A nézet csak akkor jelenik meg, ha a motor tudja (`state.caps`); ha egy csoport minden nézete kiesik, a csoport sem
  * látszik. A Frekvenciamenet a `measurement_result`-ból rajzol, ehhez nem kell képesség.
+ * B2b: a „Közös fázis” (`excess_common`) a több pont közös többletfázisa; a kérését nem a ponthoz kötött elemzés
+ * (`viewRequests`), hanem a saját tárolóhelye (`room.excessCommon`) intézi.
  */
-export type MeasureViewId = "response" | "phase" | "group_delay" | "fdw" | "etc" | "step" | "csd" | "acoustics";
+export type MeasureViewId =
+  | "response"
+  | "phase"
+  | "group_delay"
+  | "fdw"
+  | "excess_common"
+  | "etc"
+  | "step"
+  | "csd"
+  | "acoustics";
 export type MeasureGroupId = "freq" | "time" | "decay" | "reverb";
 
 export const MEASURE_GROUPS: ReadonlyArray<{ id: MeasureGroupId; views: readonly MeasureViewId[] }> = [
-  { id: "freq", views: ["response", "phase", "group_delay", "fdw"] },
+  { id: "freq", views: ["response", "phase", "group_delay", "fdw", "excess_common"] },
   { id: "time", views: ["etc", "step"] },
   { id: "decay", views: ["csd"] },
   { id: "reverb", views: ["acoustics"] },
@@ -31,6 +43,7 @@ export const VIEW_CAP: Readonly<Record<MeasureViewId, string | null>> = {
   phase: ROOM_PHASE_CAP,
   group_delay: ROOM_PHASE_CAP,
   fdw: ROOM_PHASE_CAP,
+  excess_common: EXCESS_COMMON_CAP,
   etc: ROOM_ANALYSIS_CAP,
   step: ROOM_ANALYSIS_CAP,
   csd: ROOM_ANALYSIS_CAP,
@@ -43,6 +56,8 @@ export const MULTI_POINT: Readonly<Record<MeasureViewId, boolean>> = {
   phase: true,
   group_delay: true,
   fdw: true,
+  // A pontokból egy közös görbe lesz; a pontok listáját a láthatóság adja (`excessCommonPointIds`)
+  excess_common: false,
   etc: true,
   step: false,
   csd: false,
@@ -117,7 +132,7 @@ export function viewRequests(
   selectedId: number | null,
   p: ViewParams
 ): ViewRequest[] {
-  if (view === "response") return [];
+  if (view === "response" || view === "excess_common") return [];
   const withIr = points.map((pt, index) => ({ pt, index })).filter((x) => x.pt.has_ir);
   const targets = MULTI_POINT[view]
     ? withIr.filter((x) => visibleIds.has(x.pt.id))

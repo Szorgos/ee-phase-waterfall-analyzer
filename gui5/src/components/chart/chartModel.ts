@@ -28,6 +28,11 @@ export interface ChartSeries {
   paint?: SeriesPaint;
   /** Alapból rejtett (a jelmagyarázat jelölőnégyzetével bekapcsolható; U3c: „Korrigált (számolt)” ellenőrzés mellett). */
   defaultHidden?: boolean;
+  /**
+   * B2b: sáv alakú görbe (pl. a pontok közti szórás): a `y` a sáv fél szélessége (±), a sáv `center ± y` között,
+   * a görbe színével halványan kitöltve, vonal nélkül. A jelmagyarázat és a kurzor a szélességet mutatja („±12,3°”).
+   */
+  band?: { center: ReadonlyArray<number | null> };
 }
 
 export interface YAxisSpec {

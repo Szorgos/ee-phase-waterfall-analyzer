@@ -67,7 +67,12 @@ export interface ChartColors {
   series: string[];
   /** Az adatszín-tokenek (`SERIES_TOKENS`) kiolvasott értéke, a `paint` feloldásához. */
   tokens: Record<string, string>;
+  /** B2b: a rétegek felületi tokenjei (`UI_TOKENS`: kiemelőszín, figyelmeztetés, halvány szöveg). */
+  ui?: Record<string, string>;
 }
+
+/** B2b: a rajzolt rétegek (javítható sáv, sávcsík, küszöb) felületi tokenjei; beégetett szín nincs (R20). */
+export const UI_TOKENS = ["--accent", "--accent-soft", "--warn", "--warn-text", "--ink-muted"] as const;
 
 export function readColors(): ChartColors {
   const s = getComputedStyle(document.documentElement);
@@ -81,8 +86,46 @@ export function readColors(): ChartColors {
     mark: v("--warn-text", text),
     series: Array.from({ length: SERIES_COUNT }, (_, i) => v(`--series-${i + 1}`, text)),
     tokens: Object.fromEntries(SERIES_TOKENS.map((tok) => [tok, v(tok, text)])),
+    ui: Object.fromEntries(UI_TOKENS.map((tok) => [tok, v(tok, text)])),
   };
 }
+
+/** A felületi token értéke a rajzhoz (ha a téma nem adja meg: a halvány szöveg színe). */
+export function uiColor(c: ChartColors, token: (typeof UI_TOKENS)[number]): string {
+  return c.ui?.[token] || c.text;
+}
+
+/** B2b: a rétegrajzolók leképezése (a kirajzolt terület, X és Y), a görbék alatt. */
+export interface LayerGeom {
+  plot: { l: number; t: number; w: number; h: number };
+  xOf: (x: number) => number;
+  yOf: (v: number) => number;
+  domain: [number, number];
+  yRange: [number, number];
+  colors: ChartColors;
+}
+
+/**
+ * B2b: kiegészítő rétegek az alap XY-rajzolóhoz. Az `under` a rács után, a görbék alatt rajzol (a keretre vágva);
+ * a `strip` saját sor a rajz fölött (a görbéket nem takarja), és ugyanazt az X-leképezést kapja (nagyítva is).
+ */
+export interface ChartLayers {
+  under?: (ctx: CanvasRenderingContext2D, g: LayerGeom) => void;
+  strip?: { height: number; draw: (ctx: CanvasRenderingContext2D, g: StripGeom) => void };
+}
+
+export interface StripGeom {
+  /** A csík vízszintes kiterjedése (a rajz kerete szerint) és magassága. */
+  l: number;
+  w: number;
+  h: number;
+  xOf: (x: number) => number;
+  domain: [number, number];
+  colors: ChartColors;
+}
+
+/** B2b: a sáv alakú görbe (pl. szórássáv) kitöltésének átlátszósága. */
+export const BAND_FILL_ALPHA = 0.14;
 
 /** A görbe színe a vásznon: a `paint` (csatornaszín, időskála), ha van, különben a pont sorszáma. */
 export function seriesStroke(c: ChartColors, s: ChartSeries): string {
@@ -149,7 +192,8 @@ function xyPainter(
   markers: ReadonlyArray<{ x: number; y: number }> | undefined,
   shadeBelow: number | undefined,
   xZoomed: boolean,
-  yZoomed: boolean
+  yZoomed: boolean,
+  under?: ChartLayers["under"]
 ): ChartPainter {
   return (ctx, w, h, c, visible, domain) => {
     const [x0, x1] = domain;
@@ -237,7 +281,20 @@ function xyPainter(
     ctx.beginPath();
     ctx.rect(plot.l, plot.t, plot.w, plot.h);
     ctx.clip();
+    if (under) {
+      ctx.save();
+      under(ctx, { plot, xOf, yOf, domain: [x0, x1], yRange: [lo, hi], colors: c });
+      ctx.restore();
+      ctx.globalAlpha = 1;
+      ctx.setLineDash([]);
+    }
+    // B2b: a sáv alakú görbék (közép ± érték) kitöltése a vonalak alatt; határvonal nélkül
     for (const s of visible) {
+      if (!s.band) continue;
+      fillBand(ctx, s, xOf, yOf, log, seriesStroke(c, s));
+    }
+    for (const s of visible) {
+      if (s.band) continue;
       applyStroke(ctx, c, s);
       ctx.beginPath();
       let pen = false;
@@ -276,12 +333,61 @@ function xyPainter(
       plot,
       xOf,
       invX,
-      point: (_s, x, v) => {
+      point: (s, x, v) => {
+        // A sáv alakú görbe értéke a szélesség (±), nem hely a tengelyen: nincs kurzorpontja
+        if (s.band) return null;
         if (yZoomed && (v < lo || v > hi)) return null;
         return [xOf(x), yOf(v)];
       },
     };
   };
+}
+
+/**
+ * B2b: a `center ± y` sáv kitöltése a görbe színével (`BAND_FILL_ALPHA`). Ahol a közép vagy a szélesség hiányzik,
+ * a sáv megszakad (a `null` pontoknál a görbe is megszakad).
+ */
+function fillBand(
+  ctx: CanvasRenderingContext2D,
+  s: ChartSeries,
+  xOf: (x: number) => number,
+  yOf: (v: number) => number,
+  log: boolean,
+  color: string
+) {
+  const center = s.band!.center;
+  const n = Math.min(s.x.length, s.y.length, center.length);
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.globalAlpha = BAND_FILL_ALPHA;
+  let run: number[] = [];
+  const flush = () => {
+    if (run.length >= 2) {
+      ctx.beginPath();
+      run.forEach((i, k) => {
+        const x = xOf(s.x[i]!);
+        const y = yOf((center[i] as number) + (s.y[i] as number));
+        if (k === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      for (let k = run.length - 1; k >= 0; k--) {
+        const i = run[k]!;
+        ctx.lineTo(xOf(s.x[i]!), yOf((center[i] as number) - (s.y[i] as number)));
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+    run = [];
+  };
+  for (let i = 0; i < n; i++) {
+    const cv = center[i];
+    const w = s.y[i];
+    const ok = typeof cv === "number" && Number.isFinite(cv) && typeof w === "number" && Number.isFinite(w);
+    if (!ok || (log && !(s.x[i]! > 0))) flush();
+    else run.push(i);
+  }
+  flush();
+  ctx.restore();
 }
 
 /** A kurzorérték képernyőolvasónak legfeljebb ennyi ms-onként frissül (R20: legfeljebb 4/s). */
@@ -313,6 +419,9 @@ export function MeasureChart({
   imageTitle,
   wheelZoom = "ctrl",
   className = "",
+  layers,
+  cursorStatus,
+  exportText,
 }: {
   /** A vászon `data-testid`-je; a többi elem ebből képzett (`-wrap`, `-legend`, `-state` …). */
   testId: string;
@@ -341,6 +450,12 @@ export function MeasureChart({
   wheelZoom?: ChartWheelZoom;
   /** F3: a gyökérelem további osztályai (pl. `flex-1 min-h-0`, hogy a grafikon kitöltse a színpadot). */
   className?: string;
+  /** B2b: kiegészítő rétegek a görbék alatt és sávcsík a rajz fölött (csak az alap XY-rajzolóval). */
+  layers?: ChartLayers;
+  /** B2b: a kurzor helyének állapota (pl. a sáv állapota az okkal); a buborék utolsó sora és a kurzorsor vége. */
+  cursorStatus?: (x: number) => string | null;
+  /** B2b: saját szövegexport (ha a görbék oszlopain túl más is kell, pl. állapot és ok soronként). */
+  exportText?: () => string;
 }) {
   const lang = useAppStore((s) => s.lang);
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -450,7 +565,9 @@ export function MeasureChart({
   const [layoutGen, setLayoutGen] = useState(0);
 
   const paint =
-    painter ?? xyPainter(xAxis, effectiveYAxis, markers, shadeBelow, resolvedZoom.x !== null, resolvedZoom.y !== null);
+    painter ??
+    xyPainter(xAxis, effectiveYAxis, markers, shadeBelow, resolvedZoom.x !== null, resolvedZoom.y !== null, layers?.under);
+  const topStrip = !painter ? (layers?.strip ?? null) : null;
   const hiddenSig = series.map((s) => (isHidden(s.id) ? "0" : "1")).join("");
 
   // Alapréteg: rács, tengelyek, görbék. Adat-, nagyítás-, méret- és témaváltáskor rajzol újra.
@@ -479,7 +596,7 @@ export function MeasureChart({
       ctx.globalAlpha = 1;
       ctx.fillStyle = colors.bg;
       ctx.fillRect(0, 0, w, h);
-      layoutRef.current = paintChart(paint, ctx, w, h, colors, visible, viewDomain, bandLabel);
+      layoutRef.current = paintChart(paint, ctx, w, h, colors, visible, viewDomain, bandLabel, topStrip);
       setLayoutGen((g) => g + 1);
     };
     draw();
@@ -509,6 +626,7 @@ export function MeasureChart({
     lang,
     resolvedZoom.x !== null,
     resolvedZoom.y !== null,
+    layers,
   ]);
 
   // J3: nem passzív görgőfigyelő a vásznon, hogy nagyításkor a `preventDefault` valóban megállítsa az oldal görgetését.
@@ -665,8 +783,16 @@ export function MeasureChart({
   }, [showCanvas, cursor, locked, layoutGen, viewDomain?.[0], viewDomain?.[1], lang]);
 
   const note = isFreq && cursorPrefs.noteOn && cursor !== null ? formatNote(cursor, cursorPrefs.tuningHz, notation) : "";
+  const statusAtCursor = cursor !== null && cursorStatus && hasData ? cursorStatus(cursor) : null;
   const cursorText =
-    cursor === null ? "" : t("chart.cursor", { x: formatX(cursor, xAxis.kind, lang) }) + (note ? ` · ${note}` : "");
+    cursor === null
+      ? ""
+      : t("chart.cursor", { x: formatX(cursor, xAxis.kind, lang) }) +
+        (note ? ` · ${note}` : "") +
+        (statusAtCursor ? ` · ${statusAtCursor}` : "");
+  // A sáv alakú görbe értéke a fél szélesség: „±12,3°” (előjel nélkül)
+  const fmtSeries = (s: ChartSeries, v: number, axis: YAxisSpec) =>
+    s.band ? `±${formatValue(Math.abs(v), { ...axis, signed: false }, lang)}` : formatValue(v, axis, lang);
   const items: LegendItem[] = series.map((s) => {
     const v = cursor === null ? null : valueAt(s, cursor, xAxis.kind);
     return {
@@ -675,7 +801,8 @@ export function MeasureChart({
       colorIndex: s.colorIndex,
       paint: s.paint,
       kind: s.kind,
-      value: v === null ? null : formatValue(v, yAxis, lang),
+      area: !!s.band,
+      value: v === null ? null : fmtSeries(s, v, yAxis),
     };
   });
 
@@ -893,7 +1020,10 @@ export function MeasureChart({
   const description = t("chart.desc", { n: visibleWithData.length });
   const doExport = () => {
     if (!exportName) return;
-    triggerTextDownload(`${exportName}.txt`, buildExportText(visibleWithData, xAxis.kind, xAxis.title, yAxis.title, exportNote));
+    triggerTextDownload(
+      `${exportName}.txt`,
+      exportText ? exportText() : buildExportText(visibleWithData, xAxis.kind, xAxis.title, yAxis.title, exportNote)
+    );
   };
 
   const imageSource = (): ChartImageSource => {
@@ -908,6 +1038,7 @@ export function MeasureChart({
       axisKind: xAxis.kind,
       yRange: effectiveYAxis.range,
       bandLabel,
+      topStrip,
       title: imageTitle ?? label,
       legend: painter ? null : { more: (n) => t("chart.more", { n }) },
       cursor:
@@ -998,10 +1129,12 @@ export function MeasureChart({
     void layoutGen; // a layout a legutóbbi alaprajzból jön; a `layoutGen` frissíti
     const px = L.xOf(cursor);
     const right = L.plot.l + L.plot.w;
-    const flip = px + BUBBLE_GAP + BUBBLE_EST_W > right;
-    const rows = visible.slice(0, BUBBLE_MAX_ROWS);
+    const estW = statusAtCursor ? Math.max(BUBBLE_EST_W, statusAtCursor.length * 6.5) : BUBBLE_EST_W;
+    const flip = px + BUBBLE_GAP + estW > right;
+    // B2b: az állapotsor a buborék utolsó sora, és beleszámít a legfeljebb 4 sorba (R20)
+    const rows = visible.slice(0, BUBBLE_MAX_ROWS - (statusAtCursor ? 1 : 0));
     const rest = visible.length - rows.length;
-    const estH = 22 + (rows.length + (rest > 0 ? 1 : 0)) * 16;
+    const estH = 22 + (rows.length + (rest > 0 ? 1 : 0) + (statusAtCursor ? 1 : 0)) * 16;
     const y0 = pointerY ?? L.plot.t;
     const top = Math.max(L.plot.t + 2, Math.min(y0 + 12, L.plot.t + L.plot.h - estH));
     bubble = (
@@ -1019,9 +1152,9 @@ export function MeasureChart({
           const v = valueAt(s, cursor, xAxis.kind);
           return (
             <span key={s.id} className="flex items-center gap-1.5" data-testid={`${testId}-bubble-${s.id}`}>
-              <SeriesSwatch colorIndex={s.colorIndex} kind={s.kind} paint={s.paint} />
+              <SeriesSwatch colorIndex={s.colorIndex} kind={s.kind} paint={s.paint} area={!!s.band} />
               <span className="font-semibold" style={{ color: paintCss(s.colorIndex, s.paint) }}>
-                {v === null ? "–" : formatValue(v, effectiveYAxis, lang)}
+                {v === null ? "–" : fmtSeries(s, v, effectiveYAxis)}
               </span>
             </span>
           );
@@ -1029,6 +1162,11 @@ export function MeasureChart({
         {rest > 0 && (
           <span className="text-ink-muted" data-testid={`${testId}-bubble-more`}>
             +{rest}
+          </span>
+        )}
+        {statusAtCursor && (
+          <span className="text-ink font-sans" data-testid={`${testId}-bubble-status`}>
+            {statusAtCursor}
           </span>
         )}
       </div>

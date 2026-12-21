@@ -211,9 +211,12 @@ export function MeasureInspector() {
         <PointList model={model} t={t} />
       </Section>
 
-      <Section id="curves" title={t("meas.curvesTitle")} open>
-        <Curves model={model} t={t} />
-      </Section>
+      {/* B2b: a Közös fázis görbéje nem pontonkénti „mért” görbe; a grafikon jelmagyarázata mutatja (a rész a B2c-ben jön) */}
+      {model.view !== "excess_common" && (
+        <Section id="curves" title={t("meas.curvesTitle")} open>
+          <Curves model={model} t={t} />
+        </Section>
+      )}
 
       {settings && (
         <Section

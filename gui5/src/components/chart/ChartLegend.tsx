@@ -2,9 +2,29 @@ import { useState, type ReactNode } from "react";
 import { paintCss, SERIES_CAP, SERIES_DASH, SERIES_WIDTH, type SeriesKind, type SeriesPaint } from "@/theme/chartSeries";
 import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 
+/** B2b: a sáv alakú görbe mintája erősebb a vásznon kitöltött 14 %-nál, hogy a kis négyzet látsszon. */
+const BAND_SWATCH_OPACITY = 0.3;
+
 /** Szín- és vonalminta: ugyanaz a token, minta és vastagság, mint a vásznon. */
-export function SeriesSwatch({ colorIndex, kind, paint }: { colorIndex: number; kind: SeriesKind; paint?: SeriesPaint }) {
+export function SeriesSwatch({
+  colorIndex,
+  kind,
+  paint,
+  area = false,
+}: {
+  colorIndex: number;
+  kind: SeriesKind;
+  paint?: SeriesPaint;
+  /** B2b: sáv alakú görbe (szórássáv): halvány kitöltött téglalap, vonal nélkül. */
+  area?: boolean;
+}) {
   const dash = SERIES_DASH[kind];
+  if (area)
+    return (
+      <svg width="26" height="8" aria-hidden="true" className="shrink-0" data-kind="area">
+        <rect x="2" y="0.5" width="22" height="7" rx="1" fill={paintCss(colorIndex, paint)} fillOpacity={BAND_SWATCH_OPACITY} />
+      </svg>
+    );
   return (
     <svg width="26" height="8" aria-hidden="true" className="shrink-0" data-kind={kind}>
       <line
@@ -27,6 +47,8 @@ export interface LegendItem {
   colorIndex: number;
   paint?: SeriesPaint;
   kind: SeriesKind;
+  /** B2b: sáv alakú görbe (a minta kitöltött). */
+  area?: boolean;
   /** Az érték a kurzornál, egységgel formázva; `null` = nincs érték ott. */
   value: string | null;
 }
@@ -96,7 +118,7 @@ export function ChartLegend({
               data-testid={`${testId}-legend-${it.id}`}
             >
               {single ? (
-                <SeriesSwatch colorIndex={it.colorIndex} kind={it.kind} paint={it.paint} />
+                <SeriesSwatch colorIndex={it.colorIndex} kind={it.kind} paint={it.paint} area={it.area} />
               ) : (
                 <label className="flex items-center gap-2 min-w-0 cursor-pointer">
                   <input
@@ -106,7 +128,7 @@ export function ChartLegend({
                     onChange={() => onToggle(it.id)}
                     data-testid={`${testId}-toggle-${it.id}`}
                   />
-                  <SeriesSwatch colorIndex={it.colorIndex} kind={it.kind} paint={it.paint} />
+                  <SeriesSwatch colorIndex={it.colorIndex} kind={it.kind} paint={it.paint} area={it.area} />
                   <span className={`truncate ${hidden ? "text-ink-subtle" : "text-ink"}`} title={it.label}>
                     {it.label}
                   </span>

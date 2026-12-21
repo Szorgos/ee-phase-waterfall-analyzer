@@ -1,7 +1,7 @@
 // A frekvenciagrafikonok sávnév-csíkja. A felosztás saját, semleges (nem szabvány); a határok az ISO 266 preferált
 // frekvenciáin vannak. A csík külön sor a rajz fölött: a görbéket nem takarja, a rajzoló kap alacsonyabb területet.
 
-import type { ChartColors, ChartLayout, ChartPainter } from "@/components/chart/MeasureChart";
+import type { ChartColors, ChartLayers, ChartLayout, ChartPainter } from "@/components/chart/MeasureChart";
 import type { ChartSeries } from "@/components/chart/chartModel";
 
 export const STRIP_H = 14;
@@ -64,6 +64,7 @@ function drawStrip(
 /**
  * A rajzoló futtatása, sávcsíkkal vagy anélkül. `label === null`: nincs csík. Csíkkal a rajzoló `h − STRIP_H`
  * magas területet kap, a visszaadott leképezés pedig már az eltolt koordinátákat adja.
+ * B2b: a `top` saját csík (pl. a javíthatóság állapota) a sávnév-csík fölött; ugyanígy eltolja a rajzot.
  */
 export function paintChart(
   painter: ChartPainter,
@@ -73,22 +74,35 @@ export function paintChart(
   colors: ChartColors,
   visible: ChartSeries[],
   domain: [number, number],
-  label: ((id: string) => string) | null
+  label: ((id: string) => string) | null,
+  top: ChartLayers["strip"] | null = null
 ): ChartLayout | null {
-  if (!label) return painter(ctx, w, h, colors, visible, domain);
+  const topH = top ? top.height : 0;
+  const off = topH + (label ? STRIP_H : 0);
+  if (off === 0) return painter(ctx, w, h, colors, visible, domain);
   ctx.save();
-  ctx.translate(0, STRIP_H);
-  const inner = painter(ctx, w, h - STRIP_H, colors, visible, domain);
+  ctx.translate(0, off);
+  const inner = painter(ctx, w, h - off, colors, visible, domain);
   ctx.restore();
   if (!inner) return null;
-  drawStrip(ctx, colors, inner, domain, label);
+  if (top) {
+    ctx.save();
+    top.draw(ctx, { l: inner.plot.l, w: inner.plot.w, h: topH, xOf: inner.xOf, domain, colors });
+    ctx.restore();
+  }
+  if (label) {
+    ctx.save();
+    ctx.translate(0, topH);
+    drawStrip(ctx, colors, inner, domain, label);
+    ctx.restore();
+  }
   return {
-    plot: { ...inner.plot, t: inner.plot.t + STRIP_H },
+    plot: { ...inner.plot, t: inner.plot.t + off },
     xOf: inner.xOf,
     invX: inner.invX,
     point: (s, x, v) => {
       const p = inner.point(s, x, v);
-      return p ? [p[0], p[1] + STRIP_H] : null;
+      return p ? [p[0], p[1] + off] : null;
     },
   };
 }
