@@ -60,7 +60,7 @@ constexpr int kCsdMaxPoints = 200;
 
 inline bool isAnalysisKind(const std::string& k) {
     return k == "acoustics" || k == "etc" || k == "step" || k == "csd" || isPhaseKind(k) || k == "fdw" ||
-           k == "excess_common";
+           k == "excess_common" || k == "bass_joint";   // bass_joint: Basszus-összhang L2 (bass_joint_json.hpp)
 }
 
 namespace detail {

@@ -590,13 +590,21 @@ public:
      * számítás a zár után fut.
      */
     std::vector<BassPairItem> bassPairs(const std::vector<int>& filterIds, const std::vector<FreqPoint>& micCal) const {
-        struct Raw {
-            int id = 0;
-            bool both = false;
-            double delayMs = 0.0;
-            StoredIr l, r;
-            bool hasL = false, hasR = false;
-        };
+        return computeBassPairs(bassPairInputs(filterIds), micCal);
+    }
+
+    /** A bal–jobb páros nyers bemenete egy pontra (a zár alatt kimásolva; a számítás bárhol futhat, a mérőhöz nem nyúl). */
+    struct BassPairRaw {
+        int id = 0;
+        bool both = false;
+        double delayMs = 0.0;
+        StoredIr l, r;
+        bool hasL = false, hasR = false;
+    };
+
+    /** L2: a korrekció nélküli pontok nyers IR-párosa (csak másolás, a zár alatt); a számítást a computeBassPairs végzi. */
+    std::vector<BassPairRaw> bassPairInputs(const std::vector<int>& filterIds) const {
+        using Raw = BassPairRaw;
         std::vector<Raw> raws;
         {
             std::lock_guard<std::mutex> lk(pointsMu_);
@@ -615,6 +623,11 @@ public:
                 raws.push_back(std::move(w));
             }
         }
+        return raws;
+    }
+
+    /** A nyers páros bemenetekből a BassPair-ek (állapot nélküli, bármely szálon hívható). */
+    static std::vector<BassPairItem> computeBassPairs(const std::vector<BassPairRaw>& raws, const std::vector<FreqPoint>& micCal) {
         std::vector<BassPairItem> out;
         out.reserve(raws.size());
         for (const auto& w : raws) {

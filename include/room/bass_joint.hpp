@@ -185,6 +185,31 @@ inline int bassFirRankFor(double sampleRate) {
     return 15;
 }
 
+/**
+ * Az EQ túlmintavételezési tényezője (decramp, ParamData.eqDecramp 0..3) a mintavételhez (= ee::Equalizer::decrampFactor;
+ * a teszt összeveti). A híd az ee_dsp nélkül fordul, ezért itt van egy másolata.
+ */
+inline int bassDecrampFactor(int decramp, double sampleRate) {
+    if (!(sampleRate > 0.0)) return 1;
+    const float kf = 44100.0f / static_cast<float>(sampleRate);
+    int e = 1;
+    switch (decramp) {
+        case 1: e = 2; break;
+        case 2: e = 3; break;
+        case 3: e = 4; break;
+        case 4: e = 6; break;
+        case 5: e = 8; break;
+        default: e = 1; break;
+    }
+    e = static_cast<int>(std::ceil(static_cast<float>(e) * kf));
+    switch (e) {
+        case 0: case 1: return 1;
+        case 2: case 3: case 4: case 6: case 8: return e;
+        case 5: case 7: return e + 1;
+        default: return 8;
+    }
+}
+
 namespace bass_joint_detail {
 
 constexpr double kPi = 3.14159265358979323846;

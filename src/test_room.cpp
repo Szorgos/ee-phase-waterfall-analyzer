@@ -5911,6 +5911,10 @@ static void testL1BassJoint() {
                   bassFirRankFor(192000) == static_cast<int>(eea::ee::Equalizer::firRankFor(192000)) &&
                   bassFirRankFor(384000) == static_cast<int>(eea::ee::Equalizer::firRankFor(384000)),
               "3.0 a kernel rangja = Equalizer::firRankFor");
+        for (uint32_t srr : { 44100u, 48000u, 88200u, 96000u, 176400u, 192000u, 384000u })
+            for (int dec = 0; dec <= 5; ++dec)
+                CHECK(bassDecrampFactor(dec, srr) == static_cast<int>(eea::ee::Equalizer::decrampFactor(dec, srr)),
+                      "3.0 bassDecrampFactor = Equalizer::decrampFactor (%u Hz, %d)", srr, dec);
         const std::vector<AutoEqBand> bL = { { 1, 40.0f, 6.0f, 10.0f }, { 1, 80.0f, -6.0f, 3.0f } };
         const std::vector<AutoEqBand> bR = { { 1, 63.0f, 4.0f, 5.0f }, { 5, 50.0f, -3.0f, 0.7f } };
         std::vector<float> L, R;
