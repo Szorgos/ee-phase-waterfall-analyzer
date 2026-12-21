@@ -54,8 +54,9 @@ describe("ikongombok: az .aq-btn + p-0 belső margó nélkül", () => {
     expect(pill!.depth).toBe(0);
     expect(pill!.at).toBeGreaterThan(base!.at);
     expect(pill!.body).toMatch(/border-radius:\s*9999px/);
-    // a magasság: az .aq-select is 30 px, így a h-[30px] és a jelző 30 px-e egyezik
-    expect(base!.body).toMatch(/(^|\s)height:\s*30px/);
+    // a magasság: az .aq-select is 30 px (a --aq-select-h változóból), így a h-[30px] és a jelző 30 px-e egyezik
+    expect(base!.body).toMatch(/--aq-select-h:\s*30px/);
+    expect(base!.body).toMatch(/(^|\s)height:\s*var\(--aq-select-h\)/);
 
     const tsx = fs.readFileSync(path.resolve(process.cwd(), "src/components/TopRightControls.tsx"), "utf8");
     const cls = (marker: string) => {
@@ -70,19 +71,18 @@ describe("ikongombok: az .aq-btn + p-0 belső margó nélkül", () => {
     expect(cls("e2-engine-badge")).toEqual(expect.arrayContaining(["rounded-full", "h-[30px]"]));
   });
 
-  it("a fejléc két választója saját rajzolású: appearance:none, fix 30 px, témaszínű nyíl; más .aq-select natív marad", () => {
+  it("minden .aq-select saját rajzolású (2026-12-20-tól az alapszabályban); a pirula csak a sarkot és a belső margót adja", () => {
     const base = findRule(".aq-select")!;
     const pill = findRule(".aq-select.rounded-full")!;
-    expect(pill.body).toMatch(/(^|[;\s])appearance:\s*none/);
-    expect(pill.body).toMatch(/-webkit-appearance:\s*none/);
-    for (const p of ["height", "min-height", "max-height"]) expect(pill.body).toMatch(new RegExp(`(^|[;\\s])${p}:\\s*30px`));
-    // a nyíl a téma színéből, külső fájl nélkül
-    expect(pill.body).toMatch(/background-image:\s*linear-gradient\([\s\S]*var\(--ink-muted\)/);
-    expect(pill.body).not.toMatch(/url\(/);
-    // az alap .aq-select natív marad
-    expect(base.body).not.toMatch(/appearance/);
+    // az appearance:none, a fix magasság és a témaszínű nyíl az alapban van (részletek: kapszula-select.test.ts)
+    expect(base.body).toMatch(/(^|[;\s])appearance:\s*none/);
+    expect(base.body).toMatch(/-webkit-appearance:\s*none/);
+    expect(base.body).toMatch(/background-image:\s*linear-gradient\([\s\S]*var\(--ink-muted\)/);
+    expect(base.body).not.toMatch(/url\(/);
+    // a pirula nem ír felül magasságot vagy rajzolást: egyetlen forrás van
+    expect(pill.body).not.toMatch(/height|appearance|background/);
     // héberül a nyíl a másik oldalon
-    expect(src).toMatch(/:root\[dir="rtl"\] \.aq-select\.rounded-full\s*\{[^}]*background-position/);
+    expect(src).toMatch(/:root\[dir="rtl"\] \.aq-select\s*\{[^}]*background-position/);
     // a pirulaváltozat csak a fejléc két választóján van
     let n = 0;
     for (const f of walk(path.resolve(process.cwd(), "src"))) {

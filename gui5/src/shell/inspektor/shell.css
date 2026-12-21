@@ -772,8 +772,9 @@
     padding-block: 0;
   }
 
+  /* a magasság a --aq-select-h változón át (a line-height is ebből számolódik, lásd app.css .aq-select) */
   :root[data-dock="bottom"] .e2-shell[data-drawer="false"] .e2-chain-detail-scroll .aq-select {
-    height: 26px;
+    --aq-select-h: 26px;
     padding-block: 0;
   }
 
