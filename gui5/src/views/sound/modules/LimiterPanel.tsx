@@ -12,6 +12,7 @@ import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { formatKhzLabel } from "@/utils/loadAdvisor";
 import { QualityNote } from "../SoundQualityCard";
+import { LIM_OVS_LABELS } from "./moduleModeLabels";
 
 const LIM_MODES = [
   "Herm Thin", "Herm Wide", "Herm Tail", "Herm Duck",
@@ -19,16 +20,7 @@ const LIM_MODES = [
   "Line Thin", "Line Wide", "Line Tail", "Line Duck",
 ].map((label, value) => ({ value, label }));
 
-const LIM_OVS = [
-  "None",
-  "Half x2/16 bit", "Half x2/24 bit", "Half x3/16 bit", "Half x3/24 bit",
-  "Half x4/16 bit", "Half x4/24 bit", "Half x6/16 bit", "Half x6/24 bit",
-  "Half x8/16 bit", "Half x8/24 bit",
-  "Full x2/16 bit", "Full x2/24 bit", "Full x3/16 bit", "Full x3/24 bit",
-  "Full x4/16 bit", "Full x4/24 bit", "Full x6/16 bit", "Full x6/24 bit",
-  "Full x8/16 bit", "Full x8/24 bit",
-  "True Peak/16 bit", "True Peak/24 bit",
-].map((label, value) => ({ value, label }));
+const LIM_OVS = LIM_OVS_LABELS.map((label, value) => ({ value, label }));
 
 /** A True Peak módok helye a LIM_OVS listában (a motorban OVS_TRUE_PEAK_16BIT / OVS_TRUE_PEAK_24BIT). */
 const LIM_OVS_TRUE_PEAK_FIRST = 21;

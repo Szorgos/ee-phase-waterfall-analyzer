@@ -5,10 +5,26 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { tierLabel } from "@/views/sound/SoundQualityCard";
-import type { QualityState } from "@/ws/protocol";
+import type { LiveCapMode, LiveCapState, QualityState } from "@/ws/protocol";
 
 type Tier = "low" | "balanced" | "best";
 const TIERS: Tier[] = ["low", "balanced", "best"];
+const CAP_MODES: LiveCapMode[] = ["auto", "short", "long"];
+
+/**
+ * A videós figyelmeztetés kulcsa az élő korlát szerint; null: nincs figyelmeztetés.
+ * - nincs liveCap (régebbi motor) vagy "unavailable" (Windows): az általános figyelmeztetés;
+ * - Mindig rövid: nincs (a korlát hat, videónál nem késik);
+ * - Automatikus felismeréssel: a motor magától vált;
+ * - Mindig hosszú, vagy Automatikus felismerés nélkül (macOS): a Mindig rövid módot ajánlja
+ *   (macOS-en ez az egyetlen tipp: az állapotsor már kiírja, hogy nincs felismerés).
+ */
+export function videoWarnKeyFor(cap: LiveCapState | undefined): string | null {
+  if (!cap || cap.reason === "unavailable") return "sq.videoWarn";
+  if (cap.mode === "short") return null;
+  if (cap.mode === "auto" && cap.detection) return "sq.videoWarnAuto";
+  return "sq.videoWarnShort";
+}
 
 /**
  * Hangminőség fokozatválasztó dialógus (M6).
@@ -21,6 +37,9 @@ export function SoundQualityDialog() {
   const quality = useDspStore((s) => s.quality);
   const setQualityTier = useDspStore((s) => s.setQualityTier);
   const undoQualityTier = useDspStore((s) => s.undoQualityTier);
+  const setLiveCapMode = useDspStore((s) => s.setLiveCapMode);
+  const capPending = useDspStore((s) => s.liveCapPending);
+  const capError = useDspStore((s) => s.liveCapError);
   const activeModal = useSystemStore((s) => s.activeModal);
   const closeModal = useSystemStore((s) => s.closeModal);
   const lastStatus = useSystemStore((s) => s.lastStatus);
@@ -31,6 +50,8 @@ export function SoundQualityDialog() {
   if (!quality) return null;
 
   const isMixer = lastStatus?.path?.mixer === true;
+  const cap = quality.liveCap;
+  const videoWarnKey = videoWarnKeyFor(cap);
   const isCustom = quality.tier === "custom";
   const activeTier = isCustom ? null : (quality.tier as Tier);
 
@@ -119,11 +140,58 @@ export function SoundQualityDialog() {
               </button>
             )}
 
-            {/* Videós figyelmeztetés (R15) */}
-            <div className="flex gap-2 rounded-md bg-warn-bg/60 border border-warn-border/50 p-3 text-warn-text">
-              <AlertTriangle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
-              <p className="m-0 text-[11px] leading-relaxed">{t("sq.videoWarn")}</p>
-            </div>
+            {/* Élő korlát (state.quality.liveCap): a kijelölés csak a motor visszaküldött állapotából jön;
+                ahol a motor „unavailable”-t küld (Windows), a szakasz nem jelenik meg */}
+            {cap && cap.reason !== "unavailable" && (
+              <div className="flex flex-col gap-1.5" data-testid="sound-quality-live-cap">
+                <span className="font-medium text-ink">{t("sq.cap.title")}</span>
+                <div
+                  className="flex gap-0 rounded-md border border-border overflow-hidden"
+                  role="group"
+                  aria-label={t("sq.cap.title")}
+                >
+                  {CAP_MODES.map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={cap.mode === mode}
+                      title={t(`sq.cap.tip.${mode}`)}
+                      className={`flex-1 h-[32px] text-[12px] font-medium border-0 cursor-pointer transition-colors px-1 ${
+                        cap.mode === mode
+                          ? "bg-accent text-accent-fg"
+                          : "bg-surface-1 text-ink hover:bg-surface-2"
+                      }`}
+                      disabled={offline || capPending !== null}
+                      aria-disabled={offline || capPending !== null || undefined}
+                      onClick={() => setLiveCapMode(mode)}
+                      data-testid={`btn-live-cap-${mode}`}
+                    >
+                      {t(`sq.cap.mode.${mode}`)}
+                    </button>
+                  ))}
+                </div>
+                <p className="m-0 text-[11px] text-ink-muted" data-testid="sound-quality-live-cap-state">
+                  {cap.active ? t("sq.cap.active", { ms: quality.liveCapMs }) : t("sq.cap.inactive")}
+                  {" – "}
+                  {t(`sq.cap.reason.${cap.reason}`)}
+                </p>
+                {capError && (
+                  <p className="m-0 text-[11px] text-danger" role="alert" data-testid="sound-quality-live-cap-error">
+                    {t("sq.cap.error")}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Videós figyelmeztetés (R15), az élő korlát módja szerint (videoWarnKey) */}
+            {videoWarnKey && (
+              <div className="flex gap-2 rounded-md bg-warn-bg/60 border border-warn-border/50 p-3 text-warn-text">
+                <AlertTriangle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+                <p className="m-0 text-[11px] leading-relaxed" data-testid="sound-quality-video-warn">
+                  {t(videoWarnKey)}
+                </p>
+              </div>
+            )}
 
             {/* Késés és terhelés */}
             <div className="flex flex-col gap-1.5">

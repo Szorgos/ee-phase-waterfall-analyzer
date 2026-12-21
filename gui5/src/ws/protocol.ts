@@ -224,11 +224,37 @@ export interface QualityModes {
   limiterOversampling: number;
 }
 
+/** Az élő korlát üzemmódja (AudioOptions::liveCapMode; set_live_cap_mode). */
+export type LiveCapMode = "auto" | "short" | "long";
+
+/** Miért ez a döntés (live_source.hpp Reason; Windowson "unavailable"). */
+export type LiveCapReason =
+  | "manual_short"
+  | "manual_long"
+  | "no_detection"
+  | "idle"
+  | "video"
+  | "unknown"
+  | "settling"
+  | "music"
+  | "unavailable";
+
+/** state.quality.liveCap (ws_bridge.hpp buildLiveCapJson): az élő korlát üzemmódja, a döntés és oka. */
+export interface LiveCapState {
+  mode: LiveCapMode;
+  active: boolean;
+  reason: LiveCapReason;
+  /** Van-e hangforrás-felismerés (Linux: igen; macOS: nem). */
+  detection: boolean;
+}
+
 /** state.quality: fokozat, visszaállíthatóság, élő út és lejátszó késleltetése (Hangminőség M1). */
 export interface QualityState {
   tier: "low" | "balanced" | "best" | "custom";
   undo: boolean;
   liveCapMs: number;
+  /** Régebbi motor (vagy hibás mező) esetén hiányzik. */
+  liveCap?: LiveCapState;
   live: {
     ms: number;
     overrides: string[];
@@ -1514,6 +1540,8 @@ export type ClientMessage =
   | { type: "set_eq_mode"; val: number; seq?: number }
   | { type: "set_decramp"; val: number; seq?: number }
   | { type: "set_quality_tier"; tier: "low" | "balanced" | "best"; zone?: number }
+  // Az élő korlát üzemmódja (ws_bridge.hpp handleLiveCap); hibánál error: "live_cap" / "live_cap_mode" / "remote"
+  | { type: "set_live_cap_mode"; mode: LiveCapMode }
   | { type: "undo_quality_tier"; zone?: number }
   | { type: "set_eq_compare"; compare: 0 | 1 }
   | { type: "set_conv_compare"; compare: 0 | 1 }

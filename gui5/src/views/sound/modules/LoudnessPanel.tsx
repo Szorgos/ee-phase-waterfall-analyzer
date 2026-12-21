@@ -8,6 +8,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { QualityNote } from "../SoundQualityCard";
+import { LOUD_MODE_KEYS } from "./moduleModeLabels";
 
 const LOUD_STD_KEYS = [
   "loud.stdFlat",
@@ -17,16 +18,6 @@ const LOUD_STD_KEYS = [
   "loud.stdIso2023",
 ] as const;
 
-const LOUD_MODE_KEYS = [
-  "loud.modeIir",
-  "loud.modeFft256",
-  "loud.modeFft512",
-  "loud.modeFft1024",
-  "loud.modeFft2048",
-  "loud.modeFft4096",
-  "loud.modeFft8192",
-  "loud.modeFft16384",
-] as const;
 
 const LOUD_APPROX_KEYS = [
   "loud.approx16",
