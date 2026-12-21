@@ -58,8 +58,6 @@ const FALLBACK_EN: Record<string, string> = {
   "pref.btnMetal": "Brushed metal",
   "pref.btnFlat": "Flat modern",
   "ui5.interfaceLabel": "5.0 interface",
-  "ui5.backToClassic": "Back to classic UI",
-  "ui5.backToClassicHint": "Return to the 4.0 desktop interface.",
   "ui5.inspectorToggle": "Inspector",
   "ui5.engineVersion": "Engine v{ver}",
   "ui5.connecting": "Connecting…",

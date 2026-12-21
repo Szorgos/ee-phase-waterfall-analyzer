@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Cpu,
+  Info,
   Radio,
   RefreshCw,
   ShieldAlert,
@@ -14,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { translate } from "@/i18n";
+import { takeClassicUiRetiredNotice } from "@/utils/classicUiRetired";
 import { isOutputBluetooth } from "@/utils/sinkUtils";
 import {
   BANNER_MIN_DISPLAY_MS,
@@ -87,6 +89,8 @@ export function GlobalBanners() {
   const [copiedDual, setCopiedDual] = useState(false);
   const [showOfflineBanner, setShowOfflineBanner] = useState(false);
   const [heldV2, setHeldV2] = useState<{ la: LoadAdvisorState; shownAt: number } | null>(null);
+  // Egyszeri tájékoztató: a régi (4.x) felület megszűnt, és a felhasználó eddig azt választotta
+  const [showClassicRetired, setShowClassicRetired] = useState(takeClassicUiRetiredNotice);
 
   // 4b #3: 1,5 s késleltetés, hogy rövid újracsatlakozásnál ne villogjon, de < 3 s alatt biztosan megjelenjen
   useEffect(() => {
@@ -266,7 +270,8 @@ export function GlobalBanners() {
     !showLiveSafety &&
     !showWinApoWarn &&
     !showStreamerError &&
-    !showStreamerNote
+    !showStreamerNote &&
+    !showClassicRetired
   ) {
     return null;
   }
@@ -312,6 +317,30 @@ export function GlobalBanners() {
           >
             <RefreshCw size={12} aria-hidden="true" />
             <span>{t("ui5.retry")}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Egyszeri tájékoztató: a régi (4.x) felület megszűnt (2026-12-21) */}
+      {showClassicRetired && (
+        <div
+          className="aq-banner flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-accent/15 border-b border-border text-[12px]"
+          data-tone="accent"
+          role="status"
+          data-testid="banner-classic-retired"
+        >
+          <div className="flex items-center gap-2 text-ink min-w-0 flex-1">
+            <Info size={14} className="text-accent shrink-0" aria-hidden="true" />
+            <span className="min-w-0">{t("ui5.classicRetired")}</span>
+          </div>
+          <button
+            type="button"
+            className="aq-btn aq-btn-ghost h-[26px] px-1.5 shrink-0"
+            onClick={() => setShowClassicRetired(false)}
+            aria-label={t("common.close")}
+            data-testid="btn-classic-retired-dismiss"
+          >
+            <X size={13} aria-hidden="true" />
           </button>
         </div>
       )}

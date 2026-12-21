@@ -110,6 +110,12 @@ public:
             log(L"  " + f.relPath);
             progress(5 + 35 * (++done) / static_cast<int>(files.size()));
         }
+        // Frissítés: a régi (4.x) felület már nem szállított fájljai. Csak a saját, név szerint ismert fájljainkat
+        // töröljük a telepítési mappából; ha nincs ott, a DeleteFileW egyszerűen hibával tér vissza.
+        static const wchar_t* const kObsoleteFiles[] = {L"gui\\gui_player.js"};
+        for (const wchar_t* rel : kObsoleteFiles) {
+            if (DeleteFileW(joinPath(opt.installDir, rel).c_str())) log(L"  - " + std::wstring(rel));
+        }
         // Eltávolító = a telepítő másolata
         wchar_t self[MAX_PATH];
         GetModuleFileNameW(nullptr, self, MAX_PATH);

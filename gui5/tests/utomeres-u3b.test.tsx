@@ -19,7 +19,6 @@ vi.mock("@/ws/session", () => ({
   sendEngineBinary: () => true,
   changeLanguageAndSync: () => {},
   changeTargetAndReconnect: () => {},
-  switchToClassicUi: () => {},
 }));
 
 import { RoomCorrectionDialog, verifyRaisedLevelDb } from "@/components/dialogs/RoomCorrectionDialog";

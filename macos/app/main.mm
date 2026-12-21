@@ -3,8 +3,8 @@
  * @brief Aqulify macOS-re: menüsor-ikon, saját ablak (WKWebView) és a motor egy alkalmazásban.
  *
  * A motor (Core Audio, AetherChain) az alkalmazás indulásától a kilépésig fut; az ablak bezárásakor csak a
- * felület áll le, a hang feldolgozása folytatódik. A felület ugyanaz a gui_integrated_system.html, mint
- * Linuxon és Windowson, és ugyanazon a WebSocket hídon (127.0.0.1:47810–47814, végső tartalék: 8080) csatlakozik.
+ * felület áll le, a hang feldolgozása folytatódik. A felület ugyanaz az 5.0-s gui5 (Resources/gui/gui5/index.html),
+ * mint Linuxon és Windowson, és ugyanazon a WebSocket hídon (127.0.0.1:47810–47814, végső tartalék: 8080) csatlakozik.
  * A beállítások helye: ~/Library/Application Support/Aqulify, a napló: ~/Library/Logs/Aqulify/aqulify.log.
  */
 #import <Cocoa/Cocoa.h>
@@ -69,7 +69,7 @@ namespace {
 
 namespace ov = load::overload;
 
-// A GUI (gui_integrated_system.html: ENGINE_PORTS) ugyanezt a listát próbálja végig
+// A GUI (gui5/src/ws/client.ts: DEFAULT_WS_PORTS) ugyanezt a listát próbálja végig
 const int kEnginePorts[] = { 47810, 47811, 47812, 47813, 47814, 8080 };
 
 NSString* NS(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }
@@ -1456,7 +1456,8 @@ struct Core {
 
 - (NSURL*)guiDirectory {
     NSURL* dir = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"gui" isDirectory:YES];
-    if ([NSFileManager.defaultManager fileExistsAtPath:[dir URLByAppendingPathComponent:@"gui_integrated_system.html"].path]) return dir;
+    // A régi (4.x) felület megszűnt (2026-12-21): a gui5-öt nyitjuk meg közvetlenül
+    if ([NSFileManager.defaultManager fileExistsAtPath:[dir URLByAppendingPathComponent:@"gui5/index.html"].path]) return dir;
     return nil;
 }
 
@@ -1550,7 +1551,8 @@ struct Core {
     }
     if (@available(macOS 12.0, *)) web_.underPageBackgroundColor = bg;
     window_.contentView = web_;
-    [web_ loadFileURL:[dir URLByAppendingPathComponent:@"gui_integrated_system.html"] allowingReadAccessToURL:dir];
+    // Az olvasási jog a teljes gui mappára szól: a gui5 a közös fájlokat (../gui_i18n.js stb.) onnan tölti be
+    [web_ loadFileURL:[dir URLByAppendingPathComponent:@"gui5/index.html"] allowingReadAccessToURL:dir];
     return YES;
 }
 

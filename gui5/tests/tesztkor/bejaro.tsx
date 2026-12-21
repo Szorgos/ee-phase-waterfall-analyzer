@@ -522,10 +522,6 @@ export function bejaroElokeszit(): void {
     sent.push(JSON.parse(JSON.stringify(m)) as Msg);
     return true;
   });
-  // Visszaváltás a régi felületre: oldalcsere volna (a jsdom nem tudja), mellékhatásként számoljuk
-  vi.spyOn(wsSession, "switchToClassicUi").mockImplementation(() => {
-    rogzito.sideEffects++;
-  });
   vi.spyOn(wsSession, "sendEngineBinary").mockImplementation(() => {
     sent.push({ type: "(binaris)" });
     return true;

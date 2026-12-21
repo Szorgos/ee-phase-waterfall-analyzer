@@ -86,7 +86,7 @@ inline Plan decide(const Options& o, int monitorW, int monitorH) {
     return p;
 }
 
-/** Az indító URL a terv szerinti query-vel (a gui_integrated_system.html átirányítása a query-t továbbadja). */
+/** Az indító URL a terv szerinti query-vel (a betöltő közvetlenül a gui5/index.html-t nyitja meg vele). */
 inline std::string startUrl(const std::string& base, const Plan& p) {
     std::string q;
     if (p.piMode) q += "mode=pi";

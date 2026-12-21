@@ -12,7 +12,7 @@ import * as wsSession from "@/ws/session";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe("Támogatás gomb a felső sávban, klasszikus felület a „…” menüben", () => {
+describe("Támogatás gomb a felső sávban; a „…” menüben nincs régi felület", () => {
   let container: HTMLDivElement;
   let root: Root;
 
@@ -68,20 +68,15 @@ describe("Támogatás gomb a felső sávban, klasszikus felület a „…” men
     expect(document.querySelector('[data-testid="dialog-support"]')).not.toBeNull();
   });
 
-  it("a régi felületre váltás a „…” menüből érhető el, és a váltást hívja", async () => {
-    const spy = vi.spyOn(wsSession, "switchToClassicUi").mockImplementation(() => {});
+  it("a „…” menüben nincs visszaút a megszűnt régi felületre", async () => {
     act(() => {
       root.render(<TopRightControls />);
     });
-    expect(document.querySelector('[data-testid="btn-back-to-classic"]')).toBeNull();
-
     await click(container.querySelector('[data-testid="btn-top-more"]')!);
-    const item = document.querySelector('[data-testid="btn-back-to-classic"]')!;
-    expect(item).not.toBeNull();
-    expect(item.getAttribute("role")).toBe("menuitem");
-    expect(item.textContent).toContain("Vissza a régi felületre");
-
-    await click(item);
-    expect(spy).toHaveBeenCalledTimes(1);
+    const menu = document.querySelector('[data-testid="top-more-menu"]');
+    expect(menu).not.toBeNull();
+    expect(document.querySelector('[data-testid="btn-back-to-classic"]')).toBeNull();
+    expect(menu!.textContent).not.toContain("régi felület");
+    expect("switchToClassicUi" in wsSession).toBe(false);
   });
 });

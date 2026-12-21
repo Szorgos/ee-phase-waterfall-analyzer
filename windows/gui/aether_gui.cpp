@@ -2,8 +2,10 @@
  * @file aether_gui.cpp
  * @brief Aqulify grafikus felület saját ablakban (WebView2).
  *
- * A gui_integrated_system.html-t egy beágyazott WebView2 (Chromium) vezérlőben jeleníti meg,
- * böngészőfülek és címsor nélkül. A felület ugyanúgy a motor WebSocket-hídján (127.0.0.1) kommunikál.
+ * Az 5.0 felületet (gui\gui5\index.html) egy beágyazott WebView2 (Chromium) vezérlőben jeleníti meg,
+ * böngészőfülek és címsor nélkül. A régi (4.x) felület megszűnt (2026-12-21); a gui5 a közös fájlokat
+ * (gui_i18n.js stb.) a szülő gui\ mappából olvassa, ezért a virtuális cím a gui\ mappára mutat.
+ * A felület ugyanúgy a motor WebSocket-hídján (127.0.0.1) kommunikál.
  * A fájlokat a "https://aqulify.local/" virtuális címről szolgálja ki (biztonságos eredet,
  * a localStorage és a fájlválasztó rendesen működik).
  *
@@ -54,7 +56,8 @@ void guiLog(const std::string& msg) {
 constexpr const wchar_t* kTitle = L"Aqulify";
 constexpr const char* kTitleUtf8 = "Aqulify " AQULIFY_VERSION;   // az ablak címsora a verziószámmal
 constexpr const wchar_t* kVirtualHost = L"aqulify.local";
-constexpr const char* kStartUrl = "https://aqulify.local/gui_integrated_system.html";
+constexpr const char* kStartUrl = "https://aqulify.local/gui5/index.html";
+constexpr const wchar_t* kStartFile = L"\\gui5\\index.html";   // a gui\ mappához képest
 
 std::wstring exeDirectory() {
     wchar_t buf[MAX_PATH];
@@ -69,11 +72,11 @@ bool fileExists(const std::wstring& p) {
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
-/** A gui_integrated_system.html-t tartalmazó mappa (telepítve: <exe>\gui). */
+/** A felület mappája, amelyben a gui5\index.html van (telepítve: <exe>\gui). */
 std::wstring findGuiFolder() {
     const std::wstring dir = exeDirectory();
     for (const std::wstring& d : { dir + L"\\gui", dir, dir + L"\\.." }) {
-        if (fileExists(d + L"\\gui_integrated_system.html")) return d;
+        if (fileExists(d + kStartFile)) return d;
     }
     return {};
 }
@@ -96,7 +99,7 @@ int openInBrowser(const std::wstring& guiFolder) {
         MessageBoxW(nullptr, aq_i18n::trw(aq_i18n::Msg::gui_filesMissing).c_str(), kTitle, MB_ICONERROR | MB_OK);
         return 1;
     }
-    const std::wstring html = guiFolder + L"\\gui_integrated_system.html";
+    const std::wstring html = guiFolder + kStartFile;
     std::wstring url = L"file:///" + html;
     for (auto& c : url) if (c == L'\\') c = L'/';
     const std::wstring args = L"--app=\"" + url + L"\" --start-maximized --window-size=1480,940";
@@ -409,7 +412,7 @@ void runWindow(const std::wstring& guiFolder) {
         w.navigate(kStartUrl);
     } else {
         // Régi WebView2 futtatókörnyezet: helyi fájlként töltjük be
-        std::wstring url = L"file:///" + guiFolder + L"/gui_integrated_system.html";
+        std::wstring url = L"file:///" + guiFolder + kStartFile;
         for (auto& c : url) if (c == L'\\') c = L'/';
         w.navigate(toUtf8(url));
     }

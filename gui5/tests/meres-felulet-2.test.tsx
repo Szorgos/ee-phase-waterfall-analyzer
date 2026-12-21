@@ -20,7 +20,6 @@ vi.mock("@/ws/session", () => ({
   sendEngineBinary: () => true,
   changeLanguageAndSync: () => {},
   changeTargetAndReconnect: () => {},
-  switchToClassicUi: () => {},
 }));
 
 import { freqMinorTicks, minorStep, yGrid, type ChartSeries } from "@/components/chart/chartModel";

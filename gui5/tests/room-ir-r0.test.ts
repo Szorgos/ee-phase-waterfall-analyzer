@@ -11,7 +11,6 @@ vi.mock("@/ws/session", () => ({
   sendEngineBinary: () => true,
   changeLanguageAndSync: () => {},
   changeTargetAndReconnect: () => {},
-  switchToClassicUi: () => {},
 }));
 
 const downloads: { name: string; kind: "text" | "binary"; text?: string; bytes?: Uint8Array }[] = [];

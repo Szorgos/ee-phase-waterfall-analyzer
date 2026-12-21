@@ -26,7 +26,6 @@ vi.mock("@/ws/session", () => ({
   sendEngineBinary: () => true,
   changeLanguageAndSync: () => {},
   changeTargetAndReconnect: () => {},
-  switchToClassicUi: () => {},
 }));
 
 import { bandResidualRmsDb, octaveBandEdges, refineRows, verifyTrend } from "@/dsp/verifyMath";

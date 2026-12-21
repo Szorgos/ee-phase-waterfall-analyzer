@@ -52,7 +52,8 @@ function instantiateWorkletFromSource(
 }
 
 function extractLegacyBurnInWorklet(): string | null {
-  const htmlPath = path.resolve(__dirname, "../../gui_integrated_system.html");
+  // A 4.x felület megszűnt: a régi forrás befagyasztott, szó szerinti részlete (3dc4864)
+  const htmlPath = path.resolve(__dirname, "fixtures/legacy-4x/legacy-4x.js");
   if (!fs.existsSync(htmlPath)) return null;
   const html = fs.readFileSync(htmlPath, "utf8");
   const start = html.indexOf("const BURN_IN_WORKLET = `");
@@ -146,7 +147,7 @@ describe("Burn-in AudioWorklet bitpontos egyezés a 4.0-s felülettel (F-068)", 
     "teljes ciklus (sr=44100, cycle=60s, fade=1s, duration=70s: rózsaszín/barna/fehér/csend/végső fade) bitre azonos",
     () => {
       const legacySource = extractLegacyBurnInWorklet();
-      expect(legacySource, "A régi gui_integrated_system.html BURN_IN_WORKLET forrása olvasható").not.toBeNull();
+      expect(legacySource, "A régi 4.x BURN_IN_WORKLET forrása (befagyasztott referencia) olvasható").not.toBeNull();
 
       const res = runFullWorkletParity({
         legacySource: legacySource!,

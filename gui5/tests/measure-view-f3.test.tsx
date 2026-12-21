@@ -21,7 +21,6 @@ vi.mock("@/ws/session", () => ({
   sendEngineBinary: () => true,
   changeLanguageAndSync: () => {},
   changeTargetAndReconnect: () => {},
-  switchToClassicUi: () => {},
 }));
 
 import { RoomCorrectionDialog } from "@/components/dialogs/RoomCorrectionDialog";

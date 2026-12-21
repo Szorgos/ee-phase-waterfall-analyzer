@@ -24,7 +24,6 @@ vi.mock("@/ws/session", async (importOriginal) => {
     sendEngineMessage: vi.fn(),
     changeTargetAndReconnect: vi.fn(),
     reconnectEngineNow: vi.fn(),
-    switchToClassicUi: vi.fn(),
   };
 });
 

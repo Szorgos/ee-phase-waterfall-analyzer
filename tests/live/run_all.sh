@@ -38,15 +38,6 @@ bash "$HERE/reconnect_live.sh" "$BUILD" || fail=1
 echo; echo "=================== Motor: pactl nélküli PipeWire, wpctl és 48 kHz-es DAC (#56)"
 bash "$HERE/nopactl_56_live.sh" "$BUILD" || fail=1
 if command -v node >/dev/null 2>&1 && node -e "require('playwright')" 2>/dev/null; then
-    run "Felület: több kimenet" node "$HERE/gui_multiout_live.js"
-    run "Felület: útonkénti EQ" node "$HERE/gui_way_eq_live.js"
-    run "Felület: kezelőszervek" node "$HERE/gui_controls_live.js"
-    run "Felület: profilmentés külön bal/jobb módban" node "$HERE/gui_preset_split_live.js"
-    run "Felület: hangkimenet és csatornák" node "$HERE/gui_audio_live.js"
-    run "Felület: felmintavételezés" node "$HERE/gui_upsample_live.js"
-    run "Felület: hangerő" node "$HERE/gui_volume_live.js"
-    run "Felület: import és 4 csatornás true-stereo IR" node "$HERE/gui_import_live.js"
-    run "Felület: hálózati lejátszók (ál-streamer)" node "$HERE/gui_streamers_live.js"
     run "5.0 felület: kezelőszervek" node "$HERE/gui5_controls_live.js"
     run "5.0 felület: hangkimenet, felmintavételezés és csatornák" node "$HERE/gui5_audio_live.js"
     run "5.0 felület: hangerő" node "$HERE/gui5_volume_live.js"

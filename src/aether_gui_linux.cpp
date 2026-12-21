@@ -2,9 +2,11 @@
  * @file aether_gui_linux.cpp
  * @brief Aqulify felület saját ablakban Linuxon (WebKitGTK, a webview/webview 0.12.0 könyvtárral).
  *
- * A gui_integrated_system.html-t keresi (sorrendben): $AQULIFY_GUI_DIR, <bináris>/../share/aqulify/gui,
- * ~/.local/share/aqulify/gui, <bináris> mappája. Ha a WebKitGTK ablak nem indul, Chromium alapú
- * böngésző alkalmazásablakában (--app), végső esetben az alapértelmezett böngészőben nyitja meg (xdg-open).
+ * A felület mappáját (benne gui5/index.html) keresi (sorrendben): $AQULIFY_GUI_DIR, <bináris>/../share/aqulify/gui,
+ * ~/.local/share/aqulify/gui, <bináris> mappája. A régi (4.x) felület megszűnt (2026-12-21): a gui5-öt közvetlenül
+ * nyitja meg; a gui5 a közös fájlokat (gui_i18n.js stb.) a szülő mappából olvassa. Ha a WebKitGTK ablak nem
+ * indul, Chromium alapú böngésző alkalmazásablakában (--app), végső esetben az alapértelmezett böngészőben nyitja
+ * meg (xdg-open).
  */
 #include "webview/webview.h"
 
@@ -113,7 +115,7 @@ std::string findGuiFolder() {
     candidates[k++] = dir;
     candidates[k++] = dir + "/..";
     for (int i = 0; i < k; ++i)
-        if (fileExists(candidates[i] + "/gui_integrated_system.html")) return candidates[i];
+        if (fileExists(candidates[i] + "/gui5/index.html")) return candidates[i];
     return {};
 }
 
@@ -416,10 +418,10 @@ int main(int argc, char** argv) {
     }
     char real[PATH_MAX];
     const std::string abs = realpath(folder.c_str(), real) ? std::string(real) : folder;
-    // Kis kijelzőn (vagy --kiosk-kal) a felület a Pi-nézettel indul: a gui_integrated_system.html a query-t
-    // továbbadja a gui5-nek. A monitor méretét csak a GTK indulása után tudjuk; addig az asztali terv él.
+    // Kis kijelzőn (vagy --kiosk-kal) a felület a Pi-nézettel indul: a query-t közvetlenül a gui5/index.html kapja
+    // (a régi felület kivezetése, L2). A monitor méretét csak a GTK indulása után tudjuk; addig az asztali terv él.
     aq_pi_window::Plan plan = aq_pi_window::decide(winOpts, 0, 0);
-    std::string url = aq_pi_window::startUrl("file://" + abs + "/gui_integrated_system.html", plan);
+    std::string url = aq_pi_window::startUrl("file://" + abs + "/gui5/index.html", plan);
 
     ensureEngineRunning();
 
@@ -432,7 +434,7 @@ int main(int argc, char** argv) {
             int monW = 0, monH = 0;
             primaryMonitorSize(monW, monH);
             plan = aq_pi_window::decide(winOpts, monW, monH);
-            url = aq_pi_window::startUrl("file://" + abs + "/gui_integrated_system.html", plan);
+            url = aq_pi_window::startUrl("file://" + abs + "/gui5/index.html", plan);
         }
         w.set_title("Aqulify " AQULIFY_VERSION);   // az ablak címsora a verziószámmal
         w.set_size(plan.defaultW, plan.defaultH, WEBVIEW_HINT_NONE);
