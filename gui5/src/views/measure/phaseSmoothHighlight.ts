@@ -74,11 +74,15 @@ export function highlightSpans(
 }
 
 const HATCH_STEP = 6;
+/** A sávozás színtokene. Nem a `--warn`: az sötét témán a javítható sáv narancs (`--accent`) kitöltésével összemosódik. */
+export const HATCH_TOKEN = "--danger" as const;
+/** A sávozás átlátszósága; a két irány (kereszt-sávozás) a színen túl mintában is elválasztja a javítható sávtól. */
+export const HATCH_ALPHA = 0.7;
 
-/** Sávozás a szakaszok sokszögében (a rajz keretére vágva), a görbék alatt. */
+/** Kereszt-sávozás a szakaszok sokszögében (a rajz keretére vágva), a görbék alatt. */
 function drawHatch(ctx: CanvasRenderingContext2D, g: LayerGeom, spans: readonly HighlightSpan[]): void {
   const { plot, colors: c } = g;
-  const color = uiColor(c, "--warn");
+  const color = uiColor(c, HATCH_TOKEN);
   ctx.save();
   ctx.beginPath();
   ctx.rect(plot.l, plot.t, plot.w, plot.h);
@@ -92,7 +96,7 @@ function drawHatch(ctx: CanvasRenderingContext2D, g: LayerGeom, spans: readonly 
     ctx.closePath();
     // Egypontos szakasz is látsszon: legalább egy függőleges vonal
     ctx.strokeStyle = color;
-    ctx.globalAlpha = 0.55;
+    ctx.globalAlpha = HATCH_ALPHA;
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.clip();
@@ -102,6 +106,8 @@ function drawHatch(ctx: CanvasRenderingContext2D, g: LayerGeom, spans: readonly 
     for (let x = x0; x <= x1; x += HATCH_STEP) {
       ctx.moveTo(x, plot.t + plot.h);
       ctx.lineTo(x + plot.h, plot.t);
+      ctx.moveTo(x, plot.t);
+      ctx.lineTo(x + plot.h, plot.t + plot.h);
     }
     ctx.stroke();
     ctx.restore();

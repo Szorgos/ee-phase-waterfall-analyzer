@@ -72,7 +72,27 @@ export interface ChartColors {
 }
 
 /** B2b: a rajzolt rétegek (javítható sáv, sávcsík, küszöb) felületi tokenjei; beégetett szín nincs (R20). */
-export const UI_TOKENS = ["--accent", "--accent-soft", "--warn", "--warn-text", "--ink-muted"] as const;
+export const UI_TOKENS = ["--accent", "--accent-soft", "--warn", "--warn-text", "--ink-muted", "--danger"] as const;
+
+/**
+ * A rajzfelület a keret szegélyén BELÜLI terület: a vásznak `absolute inset-0`-val ezt töltik ki. A
+ * `getBoundingClientRect()` a szegélyt is tartalmazza (2 × 1 px), ezért abból méretezve a kép 2 px-szel összenyomódna,
+ * és a mutató 1 px-szel elcsúszna. Bal felső sarok (kliens-koordinátában) és méret CSS-pixelben.
+ */
+export function chartInnerBox(wrap: HTMLElement): { left: number; top: number; width: number; height: number } {
+  const rect = wrap.getBoundingClientRect();
+  // Elrendezés nélküli környezet (jsdom): a kliensméret mindig 0, csak a külső méret létezik. Valódi böngészőben a
+  // látható keretnek van kliensmérete; a rejtett keretnél mindkettő 0, és a rajz amúgy is kimarad (R5).
+  if (wrap.clientWidth === 0 && wrap.clientHeight === 0) {
+    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  }
+  return {
+    left: rect.left + wrap.clientLeft,
+    top: rect.top + wrap.clientTop,
+    width: wrap.clientWidth,
+    height: wrap.clientHeight,
+  };
+}
 
 export function readColors(): ChartColors {
   const s = getComputedStyle(document.documentElement);
@@ -577,9 +597,9 @@ export function MeasureChart({
     const over = overRef.current;
     if (!showCanvas || !wrap || !base || !over || !viewDomain) return;
     const draw = () => {
-      const rect = wrap.getBoundingClientRect();
-      const w = Math.floor(rect.width);
-      const h = Math.floor(rect.height);
+      const box = chartInnerBox(wrap);
+      const w = Math.floor(box.width);
+      const h = Math.floor(box.height);
       if (w < 40 || h < 40) return; // rejtett vagy összecsukott: nem rajzol (R5)
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       for (const cv of [base, over]) {
@@ -661,7 +681,7 @@ export function MeasureChart({
       if (rawDelta === 0) return;
       const dir = rawDelta > 0 ? 1 : -1;
       const factor = dir < 0 ? CHART_ZOOM_FACTOR : 1 / CHART_ZOOM_FACTOR;
-      const rect = wrap.getBoundingClientRect();
+      const rect = chartInnerBox(wrap);
       const plot = layoutRef.current?.plot ?? {
         l: PAD.l,
         t: PAD.t,
@@ -833,12 +853,11 @@ export function MeasureChart({
     const L = layoutRef.current;
     const wrap = wrapRef.current;
     if (!L || !wrap) return null;
-    const rect = wrap.getBoundingClientRect();
-    return L.invX(e.clientX - rect.left);
+    return L.invX(e.clientX - chartInnerBox(wrap).left);
   };
   const plotRect = () => {
     const wrap = wrapRef.current;
-    const rect = wrap?.getBoundingClientRect();
+    const rect = wrap ? chartInnerBox(wrap) : undefined;
     const plot = layoutRef.current?.plot ?? {
       l: PAD.l,
       t: PAD.t,
@@ -870,7 +889,7 @@ export function MeasureChart({
       if (wheelHide) setWheelHide(false);
       if (locked) return;
       const wrap = wrapRef.current;
-      if (wrap) setPointerY(e.clientY - wrap.getBoundingClientRect().top);
+      if (wrap) setPointerY(e.clientY - chartInnerBox(wrap).top);
       const x = xFromEvent(e);
       if (x !== null) setCursor(x);
       return;
@@ -939,7 +958,7 @@ export function MeasureChart({
       const x = xFromEvent(e);
       if (x !== null) setCursor(x);
       const wrap = wrapRef.current;
-      if (wrap) lockYRef.current = e.clientY - wrap.getBoundingClientRect().top;
+      if (wrap) lockYRef.current = e.clientY - chartInnerBox(wrap).top;
       lockSeriesRef.current = null;
       setLocked(true);
     }
@@ -974,13 +993,13 @@ export function MeasureChart({
     const L = layoutRef.current;
     const wrap = wrapRef.current;
     if (wrap) {
-      const y = e.clientY - wrap.getBoundingClientRect().top;
+      const y = e.clientY - chartInnerBox(wrap).top;
       lockYRef.current = y;
       setPointerY(y);
     }
     lockSeriesRef.current = null;
     setLocked(!locked);
-    if (L && wrap) setCursor(L.invX(e.clientX - wrap.getBoundingClientRect().left));
+    if (L && wrap) setCursor(L.invX(e.clientX - chartInnerBox(wrap).left));
   };
   const onPointerLeave = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "mouse") setHover(false);
