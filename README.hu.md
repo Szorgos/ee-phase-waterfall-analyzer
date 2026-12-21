@@ -58,7 +58,7 @@ Az **Aqulify** ezt egyesíti a modern digitális jelfeldolgozással:
    * **Convolver (zita-convolver):** IR (WAV/IRS) betöltés és előnézet, IR szélesség, autogain, dry / wet, bemeneti és kimeneti erősítés; az IR a lejátszás mintavételére konvertálódik (SpeexDSP). A feldolgozási késleltetés nem nő az IR hosszával; kettőhatvány blokkméretnél (pl. 256, 512, 1024) nincs többletkésleltetés, más blokkméretnél legfeljebb egy blokknyi (az IR saját késleltetése megmarad). Szobakorrekcióhoz mérésből tervezett korrekciós szűrőt tölts be (pl. egy szobamérő programból exportáltat), ne a szoba nyers impulzusválaszát.
    * **Limiter (LSP Limiter):** 12 mód, túlmintavételezés (True Peak is), dither, lookahead / attack / release, stereo link, gain boost, ALR, bemeneti és kimeneti erősítés; alapértelmezés: -1,0 dB küszöb, True Peak / 24 bit. Kikapcsolt limiternél csak a 0 dBFS feletti minták vágódnak le. A túlvezérlés ellen elsősorban a teljes EQ-görbéhez igazított előerősítés véd; a limiter biztonsági háló (negatív preampú profil importjakor vagy betöltésekor automatikusan bekapcsol), nem hallásvédelem.
    * **Bass Enhancer (Calf):** pszichoakusztikai hiányzó alaphang szintézis (amount, harmonics, scope, floor, blend, listen, bemeneti és kimeneti erősítés).
-   * **Mono és mélyvágás:** mélyvágás 10, 15, 20, 25, 30 vagy 35 Hz alatt (24 dB/oktáv, Linkwitz–Riley), és a mély hangok mono keverése egy állítható határfrekvencia (40–250 Hz) alatt.
+   * **Mono és mélyvágás:** mélyvágás 10 és 60 Hz között, 1 Hz-es lépésben (24 dB/oktáv, Butterworth; a beállított frekvencián −3 dB), és a mély hangok mono keverése egy állítható határfrekvencia (40–250 Hz) alatt.
    * **Csatornák és dither:** a bal és a jobb csatorna külön késleltetése (0–50 ms, 1 ms ≈ 34,3 cm), szintje (−24…+6 dB) és polaritása, ha a hallgató nem középen ül. Dither a hangkártya bitmélységére (16 / 24 bit): TPDF vagy zajformált. Csak akkor fut, ha a lánc módosítja a jelet; érintetlen jelnél a kimenet bitpontos. Több kimenetnél kimenetenként külön állítható.
 
 5. **Magic Touch – automatikus, visszafogott hangszépítő:**
@@ -235,7 +235,8 @@ cmake --build build -j$(nproc)
 ├── CMakeLists.txt              # C++20 szabványos építőrendszer (Linux & Windows)
 ├── install.sh                  # Univerzális Linux disztró-felismerő és telepítő szkript
 ├── uninstall.sh                # Linux eltávolító
-├── gui_integrated_system.html  # Grafikus felület és 3D WebGL vízesés (beágyazott Inter és IBM Plex Mono betűkkel)
+├── gui5/                       # Grafikus felület (React + TypeScript; a dist/ a tárolóban), 3D WebGL vízeséssel
+├── gui_integrated_system.html  # Átirányító a gui5-re (a régi 4.x felület megszűnt; egy kiadásig marad)
 ├── autoeq_index.js             # 8 850+ modellt tartalmazó AutoEq fülhallgató adatbázis
 ├── gui_i18n.js                 # A felület szövegei öt nyelven (előállítva: tools/i18n_build.py)
 ├── i18n/                       # Fordítások forrásai: gui/ (felület), native/ (tálca, telepítő), scripts/ (install.sh)
