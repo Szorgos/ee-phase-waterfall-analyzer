@@ -6,6 +6,7 @@ import { useSystemStore } from "@/store/systemStore";
 import {
   eqPayloadToRefineBand,
   hasRoomVerifyCap,
+  isSumVerifyRound,
   planRoomRefine,
   roomCurveSmoothing,
   useToolsStore,
@@ -147,6 +148,8 @@ export function VerifyPanel({ t }: { t: T }) {
   const maxRounds = res.refine_max_rounds;
   const band = res.verify_residual_band_hz;
   const fromFile = room.loadedFromFile;
+  // L4: a mostani kör összeg-mérés (a két hangfal együtt): nincs bal / jobb sor, és a leállás oka a saját szövege
+  const sum = isSumVerifyRound(res, room.verifySumIds);
 
   // 2. Eltérés a céltól: a motor számai
   const rmsLine = (before: number | undefined, now: number | undefined, key: string, id: string) => {
@@ -161,7 +164,7 @@ export function VerifyPanel({ t }: { t: T }) {
       </div>
     );
   };
-  const hasLrRms = finite(res.verify_residual_rms_left_db) && finite(res.verify_residual_rms_right_db);
+  const hasLrRms = !sum && finite(res.verify_residual_rms_left_db) && finite(res.verify_residual_rms_right_db);
 
   // 3. Sávonként: a felület számolja a megjelenített görbékből (a korrekció simításával)
   const freqs = res.freqs ?? [];
@@ -214,7 +217,8 @@ export function VerifyPanel({ t }: { t: T }) {
     tables.every((tb) => tb.curCount === tb.rows.length && tb.rows.every((r) => !r.changed)) &&
     Math.abs(prepared.preampDb - dsp.preamp) < 0.05;
   const skipped = res.refine_skipped_dips ?? [];
-  const hasProposal = typeof res.refine_round === "number" && !stop;
+  // L4: összeg-mérésből nincs finomítás (a motor channel_mismatch-csel áll le; a felület sem kínál fel ilyet)
+  const hasProposal = !sum && typeof res.refine_round === "number" && !stop;
 
   return (
     <div className="flex flex-col gap-2.5 text-[12px]" data-testid="verify-panel">
@@ -231,6 +235,11 @@ export function VerifyPanel({ t }: { t: T }) {
           </span>
         )}
       </div>
+      {sum && (
+        <p className="m-0 text-ink" data-testid="verify-sum">
+          {t("verify.sumNote")}
+        </p>
+      )}
 
       {/* 2. Eltérés a céltól */}
       <div className="flex flex-col gap-1" data-testid="verify-rms">
@@ -297,7 +306,7 @@ export function VerifyPanel({ t }: { t: T }) {
       {/* 4–6. Javaslat, alkalmazás vagy leállás */}
       {stop ? (
         <p className="m-0 text-ink" role="status" data-testid="verify-stop" data-reason={stop}>
-          {t(VERIFY_STOP_KEYS[stop] ?? "verify.stop.unknown", { max: finite(maxRounds) ? maxRounds : finite(round) ? round : 3 })}
+          {t(sum && stop === "channel_mismatch" ? "verify.stop.sum" : (VERIFY_STOP_KEYS[stop] ?? "verify.stop.unknown"), { max: finite(maxRounds) ? maxRounds : finite(round) ? round : 3 })}
         </p>
       ) : !finite(round) ? (
         <p className="m-0 text-[11px] text-ink-muted" data-testid="verify-no-refine">

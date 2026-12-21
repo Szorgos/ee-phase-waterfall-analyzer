@@ -115,6 +115,42 @@ export function hasRoomVerifyCap(caps: readonly string[]): boolean {
   return caps.includes(ROOM_VERIFY_CAP);
 }
 
+/** L4: az összeg-mérés ellenőrző pontjainak tárolókulcsa (újratöltés után is igaz felirathoz). */
+export const VERIFY_SUM_STORAGE_KEY = "aq5.verifySumIds";
+
+function readVerifySumIds(): number[] | null {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(VERIFY_SUM_STORAGE_KEY) : null;
+    if (!raw) return null;
+    const v: unknown = JSON.parse(raw);
+    return Array.isArray(v) && v.length > 0 && v.every((x) => Number.isInteger(x)) ? (v as number[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeVerifySumIds(ids: number[] | null): void {
+  try {
+    if (ids && ids.length > 0) localStorage.setItem(VERIFY_SUM_STORAGE_KEY, JSON.stringify(ids));
+    else localStorage.removeItem(VERIFY_SUM_STORAGE_KEY);
+  } catch {
+    /* a tároló nem elérhető: a felirat ebben a munkamenetben akkor is igaz */
+  }
+}
+
+/**
+ * L4: a mostani ellenőrző kör összeg-mérés-e (a két hangfal együtt): az eredmény ellenőrző pontjai pontosan az
+ * összeg-mérés pontjai. Más (bal / jobb / mindkét csatorna) ellenőrzés után az id-k már nem egyeznek.
+ */
+export function isSumVerifyRound(
+  res: Pick<MeasurementResultMessage, "verify_points"> | null | undefined,
+  ids: readonly number[] | null
+): boolean {
+  const v = res?.verify_points;
+  if (!ids || !Array.isArray(v) || v.length === 0 || v.length !== ids.length) return false;
+  return v.every((p, i) => p.id === ids[i]);
+}
+
 /**
  * U3: a finomító kör alkalmazási terve: melyik csatornára, közös vagy külön bal / jobb EQ-val, melyik sávlista, és az
  * elküldendő előerősítés. Az alkalmazás (`applyRoomRefine`) és az inspektor javaslattáblázata (U3d) is ezt használja,
@@ -278,6 +314,12 @@ export interface RoomCorrectionState {
    * csatornája vegyes.
    */
   verifyChannel: RoomChannel | null;
+  /**
+   * L4: ha a mostani ellenőrző kör összeg-mérés (a két hangfal együtt), annak ellenőrző pontjai (`verify_points` id-k).
+   * A motor a pontok csatornáját nem küldi, ezért a felület jegyzi meg (a böngésző tárolójában is, újratöltés után is);
+   * a felirat csak akkor mondja „összeg-mérés”-nek, ha a mostani ellenőrző pontok pontosan ezek (`isSumVerifyRound`).
+   */
+  verifySumIds: number[] | null;
   /** G3: az ellenőrző mérés „Kész” sora (a most felvett ellenőrző pont); a nyers `measureDone` mintájára. */
   verifyDone: { pointId: number; no: number; snr: number } | null;
   /**
@@ -509,6 +551,7 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   verifyMode: false,
   verifyRunning: false,
   verifyChannel: null,
+  verifySumIds: readVerifySumIds(),
   verifyDone: null,
   rawMeasureMic: null,
   refineUndo: [],
@@ -749,7 +792,11 @@ export interface ToolsState {
   startLevelCheck: () => void;
   stopLevelCheck: () => void;
   /** `verify: true`: U1 ellenőrző mérés a korrekcióval (a telefonos mikrofonnal is megy, új mező nem kell) */
-  startMeasurement: (opts?: { verify?: boolean }) => void;
+  /**
+   * `sum: true` (L4, caps „measure_sum”): a két hangszóró együtt, ellenőrző mérésként (`channel: "sum"`, a mostani
+   * ellenőrző pontok helyére, 1/6 oktávos simítással; utána a felhasználó simítása visszaáll).
+   */
+  startMeasurement: (opts?: { verify?: boolean; sum?: boolean }) => void;
   stopMeasurement: () => void;
   prepareNextPoint: () => void;
   /** F3: a következő mérés a meglévő pontokhoz adódik (`true`) vagy új sorozatot kezd (`false`). */
@@ -1030,12 +1077,17 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       clearSyncTimer();
       // Friss (nem újraszámolt) mérésnél az IR-ek újak, így az egyszeri IR_NOT_FOUND őr alaphelyzetbe áll.
       if (!m.recomputed) irResyncedPoints.clear();
+      // L4: az összeg-mérés eredménye a nyers pontoké is (újraszámolva): a tárolt eredmény a nyers pontok csatornáját
+      // őrzi (a bal / jobb görbék és a külön EQ ettől függ); az összeg-görbét a Basszus-összhang tárolója veszi át
+      const sumResult = m.channel === "sum";
+      const prevSmoothing = get().room.smoothing;
       set((prev) => {
         // K2: a tárbeli kalibráció fájlneve (a motor adja) elsőbbséget élvez a böngészőben tárolt tartalékkal szemben
         const calFile = m.cal_file ?? prev.room.cal?.fileName ?? null;
-        const enriched: MeasurementResultMessage = { ...m, cal_file: calFile };
+        const channel = sumResult ? (prev.room.result?.channel ?? "both") : m.channel;
+        const enriched: MeasurementResultMessage = { ...m, channel, cal_file: calFile };
         const hasSplit =
-          m.channel === "both" &&
+          channel === "both" &&
           Array.isArray(m.bands_left) &&
           Array.isArray(m.bands_right);
         const points = Array.isArray(m.points) ? m.points : [];
@@ -1057,6 +1109,14 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
             sweepProgress: m.recomputed && !isVerify ? prev.room.sweepProgress : 1,
             verifyRunning: false,
             verifyChannel: hasVerifyPoints ? prev.room.verifyChannel : null,
+            // L4: friss ellenőrzésnél az összeg-mérés pontjai (más ellenőrzésnél null); újraszámolásnál marad
+            verifySumIds: isVerify
+              ? sumResult
+                ? vpts.map((p) => p.id)
+                : null
+              : hasVerifyPoints
+                ? prev.room.verifySumIds
+                : null,
             // G3: a „Kész” sor az ellenőrző pontra (a nyers `measureDone` újraszámolt eredménynél nem áll be)
             verifyDone:
               isVerify && lastV
@@ -1093,6 +1153,9 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           },
         };
       });
+      writeVerifySumIds(get().room.verifySumIds);
+      // L4: az összeg-mérés 1/6 oktávos simítással ment; a felhasználó simítása újraszámolással áll vissza
+      if (sumResult && prevSmoothing !== 6) sendMeasurementRecompute(get().room);
       return;
     }
 
@@ -1485,16 +1548,19 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
   startMeasurement: (opts) => {
     const r = get().room;
-    const verify = opts?.verify === true;
-    // G8: régebbi motor a `verify`-t nem ismeri, és nyers mérést végezne (a nyers pontokat lecserélné): nem küldjük
-    if (verify && !hasRoomVerifyCap(useDspStore.getState().caps)) {
+    const sum = opts?.sum === true;
+    const verify = opts?.verify === true || sum;
+    // G8: régebbi motor a `verify`-t nem ismeri, és nyers mérést végezne (a nyers pontokat lecserélné): nem küldjük.
+    // L4: a „measure_sum” nélküli motor a "sum"-ot "both"-ként mérné: azt sem küldjük.
+    const caps = useDspStore.getState().caps;
+    if ((verify && !hasRoomVerifyCap(caps)) || (sum && !caps.includes("measure_sum"))) {
       set((prev) => ({ room: { ...prev.room, measureError: VERIFY_UNSUPPORTED, measureErrorMessage: null } }));
       return;
     }
     const calFields = calFieldsForMeasurement(r);
     const msg: Parameters<typeof sendEngineMessage>[0] = {
       type: "start_measurement",
-      channel: r.channel,
+      channel: sum ? "sum" : r.channel,
       level_db: r.levelDb,
       duration: r.reverbMode ? ROOM_REVERB_SWEEP_SEC : 3.0,
       // R0: az IR megtartása mindig (a motor legfeljebb 10 pontét őrzi); a lecsengés csak „zengés” módban hosszabb
@@ -1504,8 +1570,9 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       target_bass_db: r.bassDb,
       target_treble_db: r.trebleDb,
       target_knee_hz: r.kneeHz,
-      smoothing: r.smoothing,
-      append: r.appendNextPoint,
+      // L4: az összeg-mérés az előrejelzéssel azonos (1/6 oktávos) simítással; egy hallgatóhely: a kör pontjait cseréli
+      smoothing: sum ? 6 : r.smoothing,
+      append: sum ? false : r.appendNextPoint,
       input_device: r.selectedMicId || "default",
       ...calFields,
       ...(verify ? { verify: true } : {}),
@@ -1532,7 +1599,9 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         verifyDone: verify ? null : prev.room.verifyDone,
         // Az ellenőrző pontok csatornája; hozzáfűzött, más csatornás ellenőrző pontnál vegyes (null).
         // Új nyers sorozatnál a motor az ellenőrző pontokat is törli (`measurement_session.hpp`).
-        verifyChannel: verify
+        verifyChannel: sum
+          ? null
+          : verify
           ? prev.room.appendNextPoint && prev.room.verifyChannel !== null && prev.room.verifyChannel !== prev.room.channel
             ? null
             : prev.room.channel
@@ -1642,6 +1711,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         // A motor az ellenőrző pontokat és a köröket is törli
         verifyDone: null,
         verifyChannel: null,
+        verifySumIds: null,
         refineAppliedRound: null,
         irSaved: {},
         irError: null,
@@ -1650,6 +1720,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         excessCommon: {},
       },
     }));
+    writeVerifySumIds(null);
   },
 
   forgetFailedAnalyses: (keys) => {
@@ -1920,7 +1991,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       room: {
         ...prev.room,
         result: data,
-        channel: data.channel || "both",
+        // L4: az összeg-mérés ("sum") nem nyers csatorna; a tároló ilyet nem ír ki, régi fájlnál "both"
+        channel: data.channel && data.channel !== "sum" ? data.channel : "both",
         pointCount: data.point_count ?? data.points?.length ?? 1,
         points,
         loadedFromFile: true,

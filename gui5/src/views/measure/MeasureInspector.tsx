@@ -14,6 +14,7 @@ import {
   CommonSummary,
   SpreadRequest,
 } from "@/views/measure/CommonPhaseInspector";
+import { BassJointPanel, useBassJointAvailable } from "@/views/measure/BassJointPanel";
 import { CorrectionPanel } from "@/views/measure/CorrectionPanel";
 import { PHASE_SMOOTH_CAP } from "@/dsp/phaseSmooth";
 import {
@@ -236,6 +237,7 @@ export function MeasureInspector() {
   const [verifyOpen, setVerifyOpen] = useState(true);
   const lang = useAppStore((s) => s.lang);
   const settings = viewSettings(model, t, { bandHi: m.commonBandHi, lang });
+  const bassJoint = useBassJointAvailable();
   const eqOpen = m.eqOpen ?? model.view === "response";
   // Az elemezhető pontok száma: a motor pontlistájának `has_ir` jelzése (pontos adat, nem becslés). A csatornánkénti
   // IR-szám a motor pontlistájából nem derül ki, ezért nem írjuk ki (F4: vegyes csatornás sorozatnál a régi „K IR” csak becslés volt).
@@ -295,6 +297,18 @@ export function MeasureInspector() {
       >
         <CorrectionPanel t={t} />
       </Section>
+
+      {/* L3: „Basszus-összhang” (csak `state.caps` „bass_joint” mellett; a feltételeket a panel írja ki) */}
+      {bassJoint && (
+        <Section
+          id="bassjoint"
+          title={t("bj.title")}
+          open={m.bassJointOpen}
+          onToggle={() => m.setBassJointOpen(!m.bassJointOpen)}
+        >
+          <BassJointPanel t={t} />
+        </Section>
+      )}
 
       {/* U3d: „Ellenőrzés” (a Szobakorrekció alatt; ellenőrző pont nélkül rejtve) */}
       {hasVerify && (

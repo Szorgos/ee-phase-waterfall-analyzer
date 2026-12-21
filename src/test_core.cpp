@@ -5593,6 +5593,287 @@ static void testBridgeExcessCommonB1() {
 }
 
 /**
+ * Basszus-összhang L4: start_measurement "channel": "sum" a valódi hídon. Képességjelző (measure_sum); "verify" nélkül
+ * BAD_PARAMS, és nincs lejátszás; "verify": true mellett ellenőrző pont (a nyers pontok száma marad), az eredmény
+ * channel "sum", a finomító kör channel_mismatch okkal kimarad, és a későbbi újraszámolás a nyers pontok csatornájával
+ * megy. A hurok a két csatornát összeadja (mint a szobában két koherens hangszóró): a −6 dB-es csatornánkénti szint
+ * miatt az összeg csúcsa sem nagyobb az egycsatornás mérésénél.
+ */
+static void testBridgeMeasureSumL4() {
+    std::printf("[25f] Híd: Basszus-összhang L4 (összeg-mérés): cap, verify-kapu, ellenőrző pont, finomítás nélkül\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    LoopU1 loop;
+    int plays = 0;
+    float monoPeak = 0.0f;   // a legutóbbi lejátszás összegének csúcsa (a hurok L + R-t vesz fel)
+    cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
+    cb.playerOpen = [&](const std::string& path, std::string&) {
+        const bool ok = loop.play(path);
+        std::lock_guard<std::mutex> lk(loop.mu);
+        ++plays;
+        monoPeak = 0.0f;
+        for (float v : loop.mono) monoPeak = std::max(monoPeak, std::fabs(v));
+        return ok;
+    };
+    cb.playerStop = [] {};
+
+    WebSocketBridge bridge(28908);
+    const bool started = bridge.start(cb);
+    CHECK(started, "L4: a híd elindul a 28908-as porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(28908, "/", &first);
+    CHECK(s != net::kInvalidSocket, "L4: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    const std::string st = wsWaitFor(s, "\"modules\"", 2000);
+    CHECK(st.find("\"measure_sum\"") != std::string::npos, "L4.1 state.caps tartalmazza a measure_sum-ot");
+    auto playsNow = [&] { std::lock_guard<std::mutex> lk(loop.mu); return plays; };
+    auto peakNow = [&] { std::lock_guard<std::mutex> lk(loop.mu); return monoPeak; };
+
+    // verify nélkül: hibaüzenet, mérés nincs (pont nélkül és ponttal sem)
+    wsSendText(s, R"({"type":"start_measurement","channel":"sum","duration":0.5,"level_db":-20,"target":"flat"})");
+    const std::string e0 = wsWaitFor(s, "\"measurement_error\"", 3000);
+    CHECK(e0.find("\"BAD_PARAMS\"") != std::string::npos && e0.find("\"step_id\":\"measuring\"") != std::string::npos,
+          "L4.2 \"sum\" verify nélkül: BAD_PARAMS (%s)", e0.c_str());
+    CHECK(playsNow() == 0, "L4.2 nincs lejátszás");
+
+    wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20,"target":"flat"})");
+    const std::string r0 = wsWaitFor(s, "\"measurement_result\"", 20000);
+    CHECK(!r0.empty() && r0.find("\"point_count\":1") != std::string::npos, "L4.3 korrekció nélküli bal pont");
+    CHECK(waitMeasureIdle(s), "L4.3 a mérés munkaszála befejeződött");
+    const float singlePeak = peakNow();
+
+    wsSendText(s, R"({"type":"start_measurement","channel":"sum","duration":0.5,"level_db":-20,"target":"flat","verify":false})");
+    const std::string e1 = wsWaitFor(s, "\"measurement_error\"", 3000);
+    CHECK(e1.find("\"BAD_PARAMS\"") != std::string::npos && playsNow() == 1,
+          "L4.4 \"sum\" \"verify\": false mellett is BAD_PARAMS, nincs lejátszás");
+
+    wsSendText(s, R"({"type":"start_measurement","channel":"sum","duration":0.5,"level_db":-20,"target":"flat","verify":true,"keep_ir":true})");
+    const std::string started1 = wsWaitFor(s, "\"measurement_started\"", 3000);
+    CHECK(started1.find("\"channel\":\"sum\"") != std::string::npos && started1.find("\"verify\":true") != std::string::npos,
+          "L4.5 measurement_started: channel sum, verify");
+    const std::string r1 = wsWaitFor(s, "\"verify_point_count\"", 20000);
+    CHECK(waitMeasureIdle(s), "L4.5 a mérés munkaszála befejeződött");
+    const float sumPeak = peakNow();
+    std::printf("   -> a hurok csúcsa: egycsatornás %.4f, összeg (L + R) %.4f (%+.2f dB)\n", singlePeak, sumPeak,
+                20.0 * std::log10(std::max(1e-9f, sumPeak) / std::max(1e-9f, singlePeak)));
+    CHECK(r1.find("\"channel\":\"sum\"") != std::string::npos && r1.find("\"verify\":true") != std::string::npos &&
+              r1.find("\"verify_point_count\":1") != std::string::npos && r1.find("\"point_count\":1") != std::string::npos,
+          "L4.5 ellenőrző eredmény: channel sum, 1 ellenőrző pont, a nyers pontok száma 1 maradt");
+    CHECK(r1.find("\"verify_measured_dbs\"") != std::string::npos, "L4.5 verify_measured_dbs megvan");
+    CHECK(r1.find("\"refine_stop_reason\":\"channel_mismatch\"") != std::string::npos &&
+              r1.find("\"refine_bands\"") == std::string::npos,
+          "L4.6 a finomító kör kimarad: channel_mismatch, nincs refine_bands");
+    CHECK(singlePeak > 0.0f && sumPeak <= singlePeak * 1.02f && sumPeak >= singlePeak * 0.9f,
+          "L4.7 a két csatorna összege nem hangosabb az egycsatornás mérésnél (%.4f <= %.4f)", sumPeak, singlePeak);
+
+    // A csúszkás újraszámolás a nyers pontok csatornájával (a "sum" csak a fenti eredményben)
+    wsSendText(s, R"({"type":"measurement_recompute","smoothing":3})");
+    const std::string rc = wsWaitFor(s, "\"measurement_result\"", 5000);
+    CHECK(rc.find("\"channel\":\"left\"") != std::string::npos && rc.find("\"verify_point_count\":1") != std::string::npos,
+          "L4.8 újraszámolás: channel left, az ellenőrző pont megmaradt");
+    net::closeSocket(s);
+    bridge.stop();
+}
+
+/**
+ * Basszus-összhang L2: "analysis_request" kind "bass_joint" a valódi hídon, a digitális hurokkal mért „both” pontokból:
+ * képességjelző, hibakódok (NO_POINTS, BAD_PARAMS, BAD_POINT, BUSY), a válasz mezői, és hogy a mono-keverés és a
+ * mélyvágás a futó beállításból jön.
+ */
+static void testBridgeBassJointL2() {
+    std::printf("[25e] Híd: Basszus-összhang (bass_joint): cap, hibakódok, egyszerre egy kérés, a válasz mezői\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    cur.subsonicHz = 20;
+    cur.set(kFlagMono, true);
+    cur.monoAmount = 100.0f;
+    cur.monoFreqHz = 90.0f;
+    cur.eqDecramp = 1;
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    LoopU1 loop;
+    cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
+    cb.playerOpen = [&](const std::string& path, std::string&) { return loop.play(path); };
+    cb.playerStop = [] {};
+
+    WebSocketBridge bridge(28907);
+    const bool started = bridge.start(cb);
+    CHECK(started, "L2: a híd elindul a 28907-es porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(28907, "/", &first);
+    CHECK(s != net::kInvalidSocket, "L2: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    const std::string st = wsWaitFor(s, "\"modules\"", 2000);
+    CHECK(st.find("\"bass_joint\"") != std::string::npos, "L2.1 state.caps tartalmazza a bass_joint-ot");
+
+    auto lastId = [](const std::string& res, const char* list) {
+        const auto p = res.find(std::string("\"") + list + "\":[");
+        if (p == std::string::npos) return -1;
+        const auto e = res.find(']', p);
+        const auto q = res.rfind("{\"id\":", e);
+        return q == std::string::npos || q < p ? -1 : std::atoi(res.c_str() + q + 6);
+    };
+    auto errOf = [&](const char* reqId) {
+        return wsWaitFor(s, (std::string("\"req\":\"") + reqId + "\"").c_str(), 5000);
+    };
+
+    // Pont nélkül: NO_POINTS
+    wsSendText(s, R"({"type":"analysis_request","kind":"bass_joint","req":"bj0"})");
+    const std::string e0 = errOf("bj0");
+    CHECK(e0.find("\"measurement_error\"") != std::string::npos && e0.find("\"NO_POINTS\"") != std::string::npos &&
+              e0.find("\"step_id\":\"analysis_bass_joint\"") != std::string::npos,
+          "L2.2 pont nélkül NO_POINTS (step_id analysis_bass_joint): %s", e0.c_str());
+
+    // Rossz mezők: BAD_PARAMS
+    const char* bad[][2] = {
+        { R"({"type":"analysis_request","kind":"bass_joint","mode":"fir","req":"bp1"})", "bp1" },
+        { R"({"type":"analysis_request","kind":"bass_joint","max_bands":31,"req":"bp2"})", "bp2" },
+        { R"({"type":"analysis_request","kind":"bass_joint","f_hi":400,"req":"bp3"})", "bp3" },
+        { R"({"type":"analysis_request","kind":"bass_joint","point_ids":"x","req":"bp4"})", "bp4" },
+        { R"({"type":"analysis_request","kind":"bass_joint","max_boost_db":"6","req":"bp5"})", "bp5" },
+        { R"({"type":"analysis_request","kind":"bass_joint","max_bands":2.5,"req":"bp6"})", "bp6" },
+    };
+    for (const auto& b : bad) {
+        wsSendText(s, b[0]);
+        const std::string e = errOf(b[1]);
+        CHECK(e.find("\"BAD_PARAMS\"") != std::string::npos, "L2.3 rossz mező: BAD_PARAMS (%s)", b[1]);
+    }
+
+    // Három „both” és egy csak bal mérés a hurkon át
+    std::vector<int> ids;
+    for (int i = 0; i < 4; ++i) {
+        const std::string ch = i < 3 ? "both" : "left";
+        const std::string append = i > 0 ? "true" : "false";
+        wsSendText(s, "{\"type\":\"start_measurement\",\"channel\":\"" + ch +
+                          "\",\"duration\":0.5,\"level_db\":-20,\"target\":\"flat\",\"keep_ir\":true,\"append\":" + append + "}");
+        const std::string mr = wsWaitFor(s, "\"measurement_result\"", 30000);
+        const int id = lastId(mr, "points");
+        CHECK(id > 0, "L2.4 mérési pont %d létrehozva (id %d)", i + 1, id);
+        ids.push_back(id);
+        CHECK(waitMeasureIdle(s), "L2.4 a mérés munkaszála befejeződött (%d)", i + 1);
+    }
+
+    // A csak bal pont kifejezetten kérve: BAD_POINT, a hibás pont azonosítójával; nem létező pont is BAD_POINT
+    wsSendText(s, "{\"type\":\"analysis_request\",\"kind\":\"bass_joint\",\"point_ids\":[" + std::to_string(ids[0]) + "," +
+                      std::to_string(ids[3]) + "],\"req\":\"bpt\"}");
+    const std::string ebp = errOf("bpt");
+    CHECK(ebp.find("\"BAD_POINT\"") != std::string::npos &&
+              ebp.find("\"point_id\":" + std::to_string(ids[3])) != std::string::npos,
+          "L2.5 nem „both” pont kérve: BAD_POINT a pont azonosítójával: %s", ebp.c_str());
+    wsSendText(s, R"({"type":"analysis_request","kind":"bass_joint","point_ids":[999999],"req":"bpn"})");
+    CHECK(errOf("bpn").find("\"BAD_POINT\"") != std::string::npos, "L2.5 nem létező pont: BAD_POINT");
+    // Egy pont: TOO_FEW_POINTS
+    wsSendText(s, "{\"type\":\"analysis_request\",\"kind\":\"bass_joint\",\"point_ids\":[" + std::to_string(ids[1]) +
+                      "],\"req\":\"b1p\"}");
+    CHECK(errOf("b1p").find("\"TOO_FEW_POINTS\"") != std::string::npos, "L2.6 egy pont: TOO_FEW_POINTS");
+
+    // Két kérés közvetlenül egymás után: a második BUSY, az első eredményt ad (a csak bal pont kimarad)
+    wsSendText(s, R"({"type":"analysis_request","kind":"bass_joint","mode":"auto","max_boost_db":4,"req":"ok1","unknown_extra":1})");
+    wsSendText(s, R"({"type":"analysis_request","kind":"bass_joint","req":"busy2"})");
+    const std::string eb = errOf("busy2");
+    CHECK(eb.find("\"BUSY\"") != std::string::npos, "L2.7 a második, egyidejű bass_joint kérés: BUSY: %s", eb.c_str());
+    const std::string ar = wsWaitFor(s, "\"req\":\"ok1\"", 60000);
+    json::Value v;
+    const bool parsed = json::parse(ar, v);
+    auto str = [&](const json::Value& o, const char* k) { return o.get(k) ? o.get(k)->stringOr("") : std::string(); };
+    auto nm = [&](const json::Value& o, const char* k) {
+        const json::Value* e = o.get(k);
+        return e && e->type == json::Value::Type::Number ? e->num : -1e9;
+    };
+    CHECK(parsed && str(v, "type") == "analysis_result" && str(v, "kind") == "bass_joint" && str(v, "mode") == "auto",
+          "L2.8 analysis_result kind bass_joint: %.300s", ar.c_str());
+    if (!parsed) { net::closeSocket(s); bridge.stop(); return; }
+    const json::Value* pids = v.get("point_ids");
+    CHECK(pids && pids->type == json::Value::Type::Array && pids->arr.size() == 3,
+          "L2.8 a három „both” pont számít, a csak bal kimarad");
+    CHECK(nm(v, "subsonic_hz") == 20.0 && nm(v, "mono_amount") == 100.0 && nm(v, "mono_freq_hz") == 90.0 &&
+              nm(v, "decramp") == 2.0 && nm(v, "sr") == 48000.0 && nm(v, "max_boost_db") == 4.0,
+          "L2.9 a mélyvágás, a mono-keverés és a decramp a futó beállításból jön, a max_boost_db a kérésből");
+    CHECK(nm(v, "linear_eq_mode") == 2.0 && v.get("fir_spm_modelled") && v.get("fir_spm_modelled")->type == json::Value::Type::Bool &&
+              !v.get("fir_spm_modelled")->b && nm(v, "linear_latency_samples") == 6144.0 && nm(v, "linear_latency_ms") == 128.0,
+          "L2.10 lineáris fázis: FFT-mód (2), FIR/SPM modell nincs, késés 6144 minta / 128 ms");
+    const std::string chosen = str(v, "chosen");
+    CHECK(chosen == "min_phase" || chosen == "linear_phase", "L2.11 választott mód: %s", chosen.c_str());
+    const json::Value* freq = v.get("freq");
+    const size_t K = freq && freq->type == json::Value::Type::Array ? freq->arr.size() : 0;
+    CHECK(K > 50 && v.get("target_db") && v.get("target_db")->arr.size() == K && nm(v, "preamp_db") <= 0.0,
+          "L2.12 sávrács (%zu pont), célgörbe, preamp_db ≤ 0", K);
+    for (const char* mk : { "min_phase", "linear_phase" }) {
+        const json::Value* m = v.get(mk);
+        CHECK(m && m->type == json::Value::Type::Object, "L2.13 a %s modell eredménye megvan", mk);
+        if (!m || m->type != json::Value::Type::Object) continue;
+        CHECK(nm(*m, "rms_before_db") >= 0.0 && nm(*m, "rms_after_db") >= 0.0 && nm(*m, "rms_together_before_db") >= 0.0 &&
+                  nm(*m, "rms_together_after_db") >= 0.0 && nm(*m, "preamp_db") <= 0.0,
+              "L2.13 %s: előtte/utána RMS és preamp_db", mk);
+        for (const char* chn : { "left", "right" }) {
+            const json::Value* c = m->get(chn);
+            const json::Value* bs = c ? c->get("bands") : nullptr;
+            CHECK(bs && bs->type == json::Value::Type::Array && bs->arr.size() <= 30 && nm(*c, "max_boost_db") <= 4.02,
+                  "L2.14 %s %s: sávlista (≤ 30), az emelés ≤ +4 dB", mk, chn);
+            if (!bs) continue;
+            for (const auto& b : bs->arr) {
+                const double t = nm(b, "type");
+                CHECK((t == 1.0 || t == 5.0) && nm(b, "mode") == 0.0 && nm(b, "slope") == 0.0 && nm(b, "freq") > 0.0 &&
+                          nm(b, "q") >= 0.5 && nm(b, "gain") > -15.01 && nm(b, "gain") < 6.01,
+                      "L2.14 a sáv a meglévő EQ-sáv alakjában (type/mode/slope/freq/gain/q)");
+            }
+        }
+        const json::Value* pts = m->get("points");
+        CHECK(pts && pts->type == json::Value::Type::Array && pts->arr.size() == 3 && pts->arr[0].get("after_db") &&
+                  pts->arr[0].get("after_db")->arr.size() == K,
+              "L2.15 %s: pontonkénti előrejelzés (3 pont × %zu)", mk, K);
+        const json::Value* loo = m->get("loo");
+        CHECK(loo && loo->get("before_db") && loo->get("before_db")->arr.size() == 3 && loo->get("passed") &&
+                  loo->get("passed")->type == json::Value::Type::Bool,
+              "L2.16 %s: kihagyásos értékek", mk);
+    }
+    // Csak minimálfázis kérve: a lineáris null; utána újra fogad (a BUSY-jelző törlődött)
+    wsSendText(s, R"({"type":"analysis_request","kind":"bass_joint","mode":"min_phase","max_bands":4,"req":"ok2"})");
+    const std::string a2 = wsWaitFor(s, "\"req\":\"ok2\"", 60000);
+    json::Value v2;
+    CHECK(json::parse(a2, v2) && str(v2, "type") == "analysis_result" && str(v2, "chosen") == "min_phase" &&
+              v2.get("linear_phase") && v2.get("linear_phase")->type == json::Value::Type::Null && nm(v2, "max_bands") == 4.0,
+          "L2.17 min_phase kérés: csak az fut, a lineáris null, a jelző törlődött: %.200s", a2.c_str());
+
+    // Kivétel a munkaszálon (csak tesztben aktív horog): a kérő a meglévő hibaválaszt kapja, a motor fut tovább, a
+    // foglaltsági jelző visszaáll, és a következő bass_joint kérés lefut. A kivételes feladat mögött egy lassú
+    // (késleltetett) elemzés áll, így a szál még fut, amikor az új bass_joint kérés jön: a jelzőt ilyenkor csak a
+    // feladatonkénti visszaállítás törli (a szál kilépéskori törlése még nem)
+    WebSocketBridge::testAnalysisThrows.store(1);
+    WebSocketBridge::testAnalysisDelayMs.store(1500);
+    wsSendText(s, R"({"type":"analysis_request","kind":"bass_joint","mode":"min_phase","max_bands":4,"req":"thr"})");
+    wsSendText(s, R"({"type":"analysis_request","channel":"left","kind":"excess_common","req":"slow"})");
+    const std::string et = errOf("thr");
+    CHECK(et.find("\"measurement_error\"") != std::string::npos && et.find("\"ANALYSIS_FAILED\"") != std::string::npos &&
+              et.find("\"step_id\":\"analysis_bass_joint\"") != std::string::npos,
+          "L2.18 kivétel a számításban: measurement_error ANALYSIS_FAILED a kérőnek: %s", et.c_str());
+    CHECK(WebSocketBridge::testAnalysisThrows.load() == 0, "L2.18 a horog egyszer sült el");
+    wsSendText(s, R"({"type":"analysis_request","kind":"bass_joint","mode":"min_phase","max_bands":4,"req":"ok3"})");
+    const std::string as = wsWaitFor(s, "\"req\":\"slow\"", 60000);
+    CHECK(as.find("\"analysis_result\"") != std::string::npos,
+          "L2.19 a kivételes feladat mögötti elemzés is lefut (a szál nem állt le): %.160s", as.c_str());
+    const std::string a3 = wsWaitFor(s, "\"req\":\"ok3\"", 60000);
+    json::Value v3;
+    CHECK(json::parse(a3, v3) && str(v3, "type") == "analysis_result" && str(v3, "kind") == "bass_joint",
+          "L2.19 a kivétel után a következő bass_joint kérés lefut (a jelző visszaállt, nem BUSY): %.200s", a3.c_str());
+    WebSocketBridge::testAnalysisDelayMs.store(0);
+    WebSocketBridge::testAnalysisThrows.store(0);
+
+    net::closeSocket(s);
+    bridge.stop();
+}
+
+/**
  * BT-EQ A2: eszközönkénti profil és automatikus váltás. A valódi híd a set_auto_profile_config után a kimenetváltást
  * maga észleli (currentOutputDevice), és a profilt maga tölti be a presets-ből – nyitott felület nélkül is; a beállítás
  * fájlba kerül, és újraindítás után is él.
@@ -6260,6 +6541,18 @@ int main(int argc, char** argv) {
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az S10-M2 hídteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
+    // "test_core l4": csak a Basszus-összhang L4 hídtesztje (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "l4") {
+        testBridgeMeasureSumL4();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az L4 hídteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
+    // "test_core l2": csak a Basszus-összhang L2 hídtesztje (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "l2") {
+        testBridgeBassJointL2();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az L2 hídteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core f0": csak az F0a hídteszt (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "f0") {
         testBridgeVerifyIrF0();
@@ -6311,6 +6604,8 @@ int main(int argc, char** argv) {
     testBridgeRefineU2();
     testBridgeVerifyIrF0();
     testBridgeExcessCommonB1();
+    testBridgeBassJointL2();
+    testBridgeMeasureSumL4();
     testBridgeSetMonoModes();
     testBridgeQualityTier();
     testBridgeLoadAdvisor();

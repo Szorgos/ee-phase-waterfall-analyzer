@@ -3,7 +3,7 @@ import { computeRoomCorrectedCurve } from "@/dsp/roomMath";
 import { smoothSpectrum, smoothingToFraction, type DisplaySmoothing } from "@/dsp/roomSmoothing";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import type { RoomEqMode } from "@/store/toolsStore";
+import { isSumVerifyRound, useToolsStore, type RoomEqMode } from "@/store/toolsStore";
 import type { MeasurementResultMessage } from "@/ws/protocol";
 import { MeasureChart, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries } from "@/components/chart/chartModel";
@@ -99,6 +99,9 @@ export function RoomCurveCanvas({
 }: RoomCurveCanvasProps) {
   const lang = useAppStore((s) => s.lang);
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  // L4: az ellenőrző görbe az összeg-mérésé (a két hangfal együtt): nincs bal / jobb vagy átlag felirat
+  const sumIds = useToolsStore((s) => s.room.verifySumIds);
+  const sumVerify = isSumVerifyRound(result, sumIds);
 
   const series = useMemo<ChartSeries[]>(() => {
     const freqs = result.freqs ?? [];
@@ -141,7 +144,9 @@ export function RoomCurveCanvas({
       add("measured-l", tr("rw.legendMeasuredL"), COLOR.left, "measured", dispL);
       add("measured-r", tr("rw.legendMeasuredR"), COLOR.right, "measured", dispR);
       add("target", tr("rw.legendTarget"), COLOR.target, "target", result.target_dbs);
-      if (verify) {
+      if (verify && sumVerify) {
+        add("verified", vLabel("verify.legendSum"), COLOR.left, "verified", result.verify_measured_dbs);
+      } else if (verify) {
         // Csatornánként csak ha a motor küldi (minden ellenőrző pont „both”); különben az átlag, és a felirat ezt mondja
         const hasLr =
           Array.isArray(result.verify_measured_left_dbs) &&
@@ -165,16 +170,19 @@ export function RoomCurveCanvas({
       const disp = hasRaw ? smoothSpectrum(freqs, result.measured_raw_dbs!, frac) : result.measured_dbs;
       add("measured", tr("rw.legendMeasured"), COLOR.left, "measured", disp);
       add("target", tr("rw.legendTarget"), COLOR.target, "target", result.target_dbs);
-      if (verify) add("verified", vLabel("verify.legend"), COLOR.left, "verified", result.verify_measured_dbs);
+      if (verify)
+        add("verified", vLabel(sumVerify ? "verify.legendSum" : "verify.legend"), COLOR.left, "verified", result.verify_measured_dbs);
       if (result.bands && result.bands.length > 0)
         add("corrected", tr("rw.legendCorrected"), COLOR.left, "corrected", computeRoomCorrectedCurve(disp, result.bands, freqs));
     }
     return out;
-  }, [result, eqMode, lang, displaySmoothing]);
+  }, [result, eqMode, lang, displaySmoothing, sumVerify]);
 
   // U3c: az export (szöveg és kép) lábléce ellenőrző mérés mellett a kört és a pontszámot is mondja
   const verifyNote = hasRoomVerifyCurve(result)
-    ? typeof result.verify_round === "number" && result.verify_round > 0
+    ? sumVerify
+      ? t("verify.exportNoteSum")
+      : typeof result.verify_round === "number" && result.verify_round > 0
       ? t("verify.exportNoteRound", { round: result.verify_round, n: result.verify_point_count ?? 0 })
       : t("verify.exportNote", { n: result.verify_point_count ?? 0 })
     : null;
