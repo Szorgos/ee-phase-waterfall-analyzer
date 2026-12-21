@@ -5,9 +5,14 @@
  * - Őr: NaN-os bemenet és float-túlcsordulás (végtelen kimenet) esetén a blokk csend, az EQ állapota nullázódik, és
  *   utána a szűrő újra helyesen szól; elszálló szűrőnél (384 kHz, 10 Hz, Q 2, −6 dB) a kimenet véges. Ép, nagyon hangos
  *   (+60 dB fölötti) kimenetnél az őr nem lép közbe.
+ * - Pontosság (double kaszkád, IIR): RLC BT harang 6 rátán (44,1 … 384 kHz), 10 Hz – 1 kHz, Q 0,5–8, ±6/±12 dB; a mért
+ *   impulzusválasz DFT-je és az RLC-modell (room::bassBandResponse) eltérése legfeljebb 0,05 dB, és a szűrő lecseng.
+ * - Minden sávtípus × szűrőmód × meredekség 48 kHz-en a double úton fut, és egyezik az LSP float útjával (ott az pontos).
+ * - FIR mód: a kernel a pontos impulzusválaszból készül (előjelhelyes, rátafüggetlen).
  */
 #include "ee_dsp.hpp"
 #include "param_block.hpp"
+#include "room/bass_joint.hpp"
 
 #include <cmath>
 #include <complex>
@@ -89,8 +94,8 @@ static void testGuardRunaway() {
     noise(R, 0.1f, 54321);
     L[0] = R[0] = 1.0f;
     processBlocks(eq, L, R);
-    // Az őr szabálya: NaN és végtelen nem jut tovább (az elszálló float szűrő is végtelenig nőne). A float úton a szűrő
-    // itt elszáll, és az őr nulláz.
+    // Az őr szabálya: NaN és végtelen nem jut tovább (az elszálló float szűrő is végtelenig nőne). A double úton itt
+    // nincs is elszállás (őr-esetek: 0); a float úton (csak az őr, a double kaszkád nélkül) az őr nulláz.
     CHECK(allFinite(L) && allFinite(R), "a kimenet minden mintája véges (őr-esetek: %llu)",
           static_cast<unsigned long long>(eq.guardTrips()));
 }
@@ -172,6 +177,221 @@ static void testGuardNaN() {
           "utána a szűrő újra helyesen szól: 1 kHz-en %.3f dB (előtte %.3f dB)", after, before);
 }
 
+// ============================================================ pontosság (double kaszkád)
+
+/** A DFT egy frekvencián (fázisvektor, 4096 mintánként pontosan újraszámolva), dB. */
+static double dftDb(const std::vector<float>& y, double f, double fs) {
+    const double w = 2.0 * kPi * f / fs;
+    std::complex<double> acc = 0.0;
+    const std::complex<double> step = std::polar(1.0, -w);
+    for (size_t n0 = 0; n0 < y.size(); n0 += 4096) {
+        std::complex<double> ph = std::polar(1.0, -w * double(n0));
+        const size_t n1 = std::min(y.size(), n0 + 4096);
+        for (size_t n = n0; n < n1; ++n) { acc += double(y[n]) * ph; ph *= step; }
+    }
+    return 20.0 * std::log10(std::abs(acc));
+}
+
+/** Az EQ impulzusválasza (bal csatorna). */
+static std::vector<float> impulseResponse(uint32_t fs, const ParamData& d, size_t n, bool* doublePath = nullptr) {
+    ee::Equalizer eq;
+    setup(eq, fs, d);
+    std::vector<float> L(n, 0.0f), R(n, 0.0f);
+    L[0] = 1.0f;
+    processBlocks(eq, L, R);
+    if (doublePath) *doublePath = eq.doublePathActive();
+    return L;
+}
+
+static void testAccuracyGrid() {
+    std::printf("[3] IIR pontosság: RLC BT harang, a mért válasz és az RLC-modell (bassBandResponse) eltérése, f0 ± 1 okt.\n");
+    const uint32_t rates[] = { 44100, 48000, 96000, 192000, 352800, 384000 };
+    const float freqs[] = { 10, 15, 20, 30, 46, 60, 200, 1000 };
+    const float qs[] = { 0.5f, 1, 2, 4, 8 };
+    const float gains[] = { -12, -6, 6, 12 };
+    for (uint32_t fs : rates) {
+        double worst = 0.0, worstTail = -400.0;
+        bool allDouble = true;
+        for (float f0 : freqs)
+            for (float q : qs)
+                for (float g : gains) {
+                    // a leglassabb pólus időállandója kb. 2·(q+1)/ω0; 14 időállandó ≈ −120 dB
+                    const double tau = 2.0 * (q + 1.0) / (2.0 * kPi * f0);
+                    const size_t n = size_t(std::min(5.0, std::max(0.25, 14.0 * tau)) * fs);
+                    bool dbl = false;
+                    const std::vector<float> ir = impulseResponse(fs, oneBand(1, 0, 0, f0, g, q), n, &dbl);
+                    allDouble = allDouble && dbl;
+                    aqulify::room::AutoEqBand ab;
+                    ab.type = 1; ab.freq = f0; ab.gainDb = g; ab.q = q;
+                    for (int k = -2; k <= 2; ++k) {
+                        const double f = f0 * std::pow(2.0, k * 0.5);
+                        const double model = 20.0 * std::log10(std::abs(aqulify::room::bassBandResponse(ab, fs, f)));
+                        worst = std::max(worst, std::abs(dftDb(ir, f, fs) - model));
+                    }
+                    // stabilitás: az utolsó 10% csúcsa a teljes csúcshoz képest
+                    double pk = 0.0, tail = 0.0;
+                    for (size_t i = 0; i < n; ++i) {
+                        pk = std::max(pk, double(std::fabs(ir[i])));
+                        if (i >= n - n / 10) tail = std::max(tail, double(std::fabs(ir[i])));
+                    }
+                    worstTail = std::max(worstTail, 20.0 * std::log10(std::max(tail, 1e-30) / pk));
+                }
+        CHECK(allDouble && worst <= 0.05 && worstTail < -80.0,
+              "%6u Hz: legnagyobb eltérés %.4f dB (határ 0,05), lecsengés: az utolsó 10%% csúcsa %.0f dB (határ −80)%s", fs, worst,
+              worstTail, allDouble ? "" : ", NEM a double úton");
+    }
+}
+
+/**
+ * Minden sávtípus × szűrőmód × meredekség, 48 kHz, 4 kHz: a double út egyezik az eredeti LSP float úttal. A sáv 4 kHz-en
+ * van, mert ott a float út is pontos (mérve, LRX MT x4 létra-vágó: 250 Hz-en 0,05 dB, 1 kHz-en 0,02 dB, 4 kHz-en
+ * 0,001 dB az eltérés, vagyis a float út kerekítése f0 csökkenésével nő).
+ */
+static void testAllTypesMatchLsp() {
+    std::printf("[4] Minden típus × mód × meredekség (48 kHz, 4 kHz, +6 dB, Q 1): double út = LSP float út\n");
+    const uint32_t fs = 48000;
+    const size_t n = 1 << 16;
+    double worst = 0.0, worstStop = 0.0, wF = 0.0, wRef = 0.0;
+    int combos = 0, notDouble = 0, wType = 0, wMode = 0, wSlope = 0;
+    for (int type = 1; type <= 11; ++type)
+        for (int mode = 0; mode <= 6; ++mode)
+            for (int slope = 0; slope <= 3; ++slope) {
+                ParamData d = oneBand(type, mode, slope, 4000.0f, 6.0f, 1.0f);
+                bool dbl = false;
+                const std::vector<float> a = impulseResponse(fs, d, n, &dbl);
+                std::vector<float> b(n, 0.0f);
+                b[0] = 1.0f;
+                ee::Equalizer::lspReferenceIir(d, fs, b.data(), n);
+                ++combos;
+                if (!dbl) ++notDouble;
+                for (int i = 0; i <= 30; ++i) {
+                    const double f = 20.0 * std::pow(1000.0, i / 30.0);
+                    const double rb = dftDb(b, f, fs);
+                    if (rb < -60.0) continue;   // a mély vágás alja nem összevethető (float zaj)
+                    const double e = std::abs(dftDb(a, f, fs) - rb);
+                    if (rb < -30.0) {           // zárótartomány: ott a float út kerekítése nagyobb
+                        worstStop = std::max(worstStop, e);
+                        continue;
+                    }
+                    if (e > worst) {
+                        worst = e;
+                        wType = type; wMode = mode; wSlope = slope; wF = f; wRef = rb;
+                    }
+                }
+            }
+    CHECK(notDouble == 0 && worst < 0.005 && worstStop < 0.2,
+          "%d eset, mind a double úton (%d nem); −30 dB fölött a legnagyobb eltérés %.4f dB (határ 0,005; típus %d, mód %d, "
+          "meredekség %d, %.0f Hz, ott %.2f dB), −60…−30 dB között %.4f dB (határ 0,2)", combos, notDouble, worst, wType, wMode,
+          wSlope, wF, wRef, worstStop);
+
+    // A legtöbb szakaszból álló sávból 32 darab is elfér a double kaszkádban
+    ParamData d = oneBand(11, 4, 3, 1000.0f, 6.0f, 1.0f);   // létra-vágó, LRX (BT), x4
+    d.numBands = kMaxEqBands;
+    for (uint32_t j = 1; j < kMaxEqBands; ++j) d.bands[j] = d.bands[0];
+    bool dbl = false;
+    impulseResponse(fs, d, 4096, &dbl);
+    CHECK(dbl, "32 sáv a legtöbb szakaszú típusból (LRX létra-vágó, x4): a double úton");
+}
+
+/** A FIR mód kimenetének erősítése f0-n (dB). A kernel a double kaszkád impulzusválaszából készül. */
+static double firGainDb(uint32_t fs, float f0, float q, float g) {
+    const uint32_t n = 1u << (ee::Equalizer::firRankFor(fs) + 2);   // a kernel és a késleltetés is belefér
+    const std::vector<float> ir = impulseResponse(fs, oneBand(1, 0, 0, f0, g, q, 1), n);
+    return dftDb(ir, f0, fs);
+}
+
+/**
+ * FIR mód. A kernel hossza minden rátán ~85 ms (firRankFor), ezért a mély, keskeny sávot a FIR mód eleve csak csonkítva
+ * adja vissza (ez a FIR mód korlátja, nem a kerekítésé). Az ellenőrzés: a kernel a pontos impulzusválaszból készül, így
+ * az eredmény előjelhelyes, és az azonos hosszú (ms) kernel miatt rátafüggetlen. A float úton (régen) 384 kHz-en 10 Hz-en
+ * a −6 dB-es vágásból +10,7 dB kiemelés lett, és a 15 Hz-es sáv 192 és 384 kHz-en 6 dB-lel eltért.
+ */
+static void testFirKernel() {
+    std::printf("[5] FIR mód: a kernel a pontos impulzusválaszból (előjel, rátafüggetlenség)\n");
+    const double cut = firGainDb(384000, 10.0f, 2.0f, -6.0f);
+    CHECK(cut < -0.5 && cut > -6.1, "384 kHz, 10 Hz, Q 2, −6 dB: f0-n %.3f dB (vágás marad: −6,1 … −0,5 dB)", cut);
+    const double a = firGainDb(192000, 15.0f, 4.0f, 6.0f), b = firGainDb(384000, 15.0f, 4.0f, 6.0f);
+    CHECK(std::abs(a - b) < 0.05 && a > 0.0, "15 Hz, Q 4, +6 dB: 192 kHz-en %.3f dB, 384 kHz-en %.3f dB (eltérés < 0,05 dB)", a, b);
+    const double m = firGainDb(48000, 200.0f, 2.0f, 6.0f);
+    CHECK(std::abs(m - 6.0) < 0.35, "48 kHz, 200 Hz, Q 2, +6 dB: f0-n %.3f dB (a kernelhossz miatt legfeljebb 0,35 dB-lel kevesebb)", m);
+}
+
+/**
+ * A csővezetékes double kaszkád (a valódi feldolgozás) és a soros double kaszkád (doubleSequentialIir) összevetése:
+ * 1–9 harang (minden csővezeték-maradék), 32 sáv sok szakasszal, 48 és 384 kHz, zaj + impulzus, többféle blokkméret
+ * (az 1–3 mintás blokk a csővezeték nélküli tartalék ágat is futtatja). A két út ugyanazokat a műveleteket végzi, x86-on
+ * bitre egyezik; a határ a kerekítési szint: mintánként a csúcs 1e-6-szorosa (−120 dB, a float kimenet néhány
+ * egysége), hogy egy FMA-összevonás (ARM) se bukjon, de egy rossz szakaszsorrend vagy késleltetés igen.
+ */
+static void testPipelineMatchesSequential() {
+    std::printf("[6] Csővezetékes double kaszkád = soros double kaszkád (mintánként, határ a csúcs 1e-6-szorosa)\n");
+    const double kRel = 1e-6;
+    const uint32_t rates[] = { 48000, 384000 };
+    const size_t blocks[] = { 1024, 1, 2, 3, 5, 333 };
+    double worst = 0.0, worstPeak = 0.0;
+    size_t differing = 0, total = 0;
+    int cases = 0;
+    char firstBad[160] = "";
+    for (uint32_t fs : rates)
+        for (int nb = 1; nb <= 10; ++nb) {
+            ParamData d = transparentParams();
+            d.set(kFlagEq, true);
+            if (nb <= 9) {
+                d.numBands = static_cast<uint32_t>(nb);
+                for (int j = 0; j < nb; ++j) {
+                    d.bands[j] = EqBandPod{};
+                    d.bands[j].type = 1;
+                    d.bands[j].freq = 12.0f * std::pow(1.9f, static_cast<float>(j));
+                    d.bands[j].gainDb = (j & 1) ? -7.0f : 5.0f;
+                    d.bands[j].q = 0.7f + 0.9f * static_cast<float>(j % 4);
+                }
+            } else {
+                d = oneBand(11, 4, 3, 1000.0f, 6.0f, 1.0f);   // 32 × LRX létra-vágó x4: sok szakasz
+                d.numBands = kMaxEqBands;
+                // A létra-vágó egy sávja −6 dB-nél is +2 dB DC-erősítést ad (+6 dB-nél +14 dB-t): 32 sáv ±6 dB-lel a
+                // kimenet 7e9-ig nőtt (ép, csak óriási erősítés). Itt −6 dB és 1e-4-es szintű bemenet, hogy a jel a
+                // szokásos tartományban maradjon.
+                for (uint32_t j = 0; j < kMaxEqBands; ++j) {
+                    d.bands[j] = d.bands[0];
+                    d.bands[j].freq = 20.0f * std::pow(1.2f, static_cast<float>(j));
+                    d.bands[j].gainDb = -6.0f;
+                }
+            }
+            const float amp = nb <= 9 ? 1.0f : 1e-4f;
+            for (size_t block : blocks) {
+                const size_t n = block < 16 ? 6000 : 48000;
+                std::vector<float> L(n), R(n), ref(n);
+                noise(L, 0.1f * amp, 777u + static_cast<uint32_t>(nb));
+                L[0] = amp;
+                R = L;
+                ref = L;
+                ee::Equalizer eq;
+                setup(eq, fs, d);
+                processBlocks(eq, L, R, block);
+                ee::Equalizer::doubleSequentialIir(d, fs, ref.data(), n);
+                double cw = 0.0, peak = 0.0;
+                for (size_t i = 0; i < n; ++i) peak = std::max(peak, std::fabs(double(ref[i])));
+                size_t first = n;
+                for (size_t i = 0; i < n; ++i) {
+                    const double e = std::fabs(double(L[i]) - double(ref[i])) / peak;
+                    if (e > kRel && first == n) first = i;
+                    cw = std::max(cw, e);
+                    differing += L[i] != ref[i];
+                }
+                worst = std::max(worst, cw);
+                worstPeak = std::max(worstPeak, peak / amp);
+                if (cw > kRel && firstBad[0] == '\0')
+                    std::snprintf(firstBad, sizeof firstBad, "; az első eltérő eset: %u Hz, %d sáv, %zu-s blokk, %zu. minta",
+                                  fs, nb, block, first);
+                total += n;
+                ++cases;
+            }
+        }
+    CHECK(worst <= kRel, "%d eset, %zu minta: legnagyobb eltérés a csúcs %.3g-szorosa, bitre eltérő minta %zu%s", cases,
+          total, worst, differing, firstBad);
+    CHECK(worstPeak < 1e4, "a referencia véges és korlátos (legnagyobb erősítés a bemenethez képest %.1f)", worstPeak);
+}
+
 int main() {
     ee::initDsp();
     ee::DspScope scope;
@@ -179,6 +399,10 @@ int main() {
     testGuardNaN();
     testGuardLoudValid();
     testGuardOverflow();
+    testAccuracyGrid();
+    testAllTypesMatchLsp();
+    testFirKernel();
+    testPipelineMatchesSequential();
     std::printf("\n%s (%d hiba)\n", g_fail ? "HIBÁS" : "MINDEN RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }

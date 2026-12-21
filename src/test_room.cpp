@@ -6646,9 +6646,9 @@ static void testL1BassJoint() {
     }
 
     // 2. Mély biquad nagy mintavételen (a terv kérése: 384 kHz, 15 Hz): a modell és a motor görbéje pontos.
-    //    A motor IIR-je (float) mély frekvencián, nagy mintavételen pontatlan: a pontos tartományt (bassIirPrecise) itt
-    //    mérjük. A tartományon belül a mért kimenet ±0,3 dB-en belül a várt; kívül legalább egy pont láthatóan eltér
-    //    (különben a korlát fölösleges volna).
+    //    A motor IIR-je a float együtthatók miatt mély frekvencián, nagy mintavételen pontatlan volt (a régi kódon a
+    //    bassIirPrecise tartományán kívül 12,3 dB-ig). A double kaszkád (ee_dsp_lsp.cpp, DoubleIir) óta a tartományon
+    //    kívül is pontos: a 2.3 ennek az őre. A bassIirPrecise korlátja (szobakorrekció) egyelőre változatlan.
     {
         double worstIn = 0.0, worstOut = 0.0;
         int nIn = 0, nOut = 0;
@@ -6676,9 +6676,11 @@ static void testL1BassJoint() {
                     else { worstOut = std::max(worstOut, err); ++nOut; }
                 }
         std::printf("   -> motor IIR, +6 dB harang 15–60 Hz, Q 1/4/10, 48–384 kHz: a pontos tartományban (%d pont) max %.3f dB "
-                    "eltérés; azon kívül (%d pont) max %.2f dB\n", nIn, worstIn, nOut, worstOut);
+                    "eltérés; azon kívül (%d pont) max %.3f dB\n", nIn, worstIn, nOut, worstOut);
         CHECK(worstIn < 0.3 && nIn >= 35,"2.2 a pontos tartományban a motor kimenete a várt (%.3f dB, %d pont)", worstIn, nIn);
-        CHECK(worstOut > 3.0, "2.3 a tartományon kívül a motor láthatóan eltér (%.2f dB): a korlát valós", worstOut);
+        CHECK(worstOut < 0.3 && nOut >= 15,
+              "2.3 a tartományon kívül is pontos (%.3f dB, %d pont): a double IIR-kaszkád (V2) őre; a float úton itt "
+              "12 dB-ig tért el", worstOut, nOut);
         CHECK(bassIirPrecise(15.0, 10.0, 48000.0) && !bassIirPrecise(15.0, 4.0, 384000.0),
               "2.4 48 kHz-en 15 Hz Q 10 pontos, 384 kHz-en 15 Hz Q 4 nem");
     }

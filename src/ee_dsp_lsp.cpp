@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -24,6 +25,7 @@
 #include <lsp-plug.in/dsp/dsp.h>
 #include <lsp-plug.in/dsp-units/units.h>
 #include <lsp-plug.in/dsp-units/filters/Equalizer.h>
+#include <lsp-plug.in/dsp-units/misc/windows.h>
 #include <lsp-plug.in/dsp-units/util/Oversampler.h>
 #include <lsp-plug.in/dsp-units/util/Delay.h>
 #include <lsp-plug.in/dsp-units/util/Dither.h>
@@ -281,9 +283,371 @@ size_t kernelLatency(dspu::equalizer_mode_t m, size_t rank) {
     return m == dspu::EQM_SPM ? n : n + n / 2;
 }
 
+// ============================================================ double pontosságú IIR-kaszkád
+//
+// Az LSP a biquad-együtthatókat float-ban tárolja (dsp::biquad_x1_t), és float állapottal dolgozik. Kis f/fs aránynál
+// (mély sáv, magas mintavétel) a pólusok az egységkörhöz tapadnak, és a float kerekítés elviszi őket. Mérve
+// (_eszkozok/jelentes-eq-pontossag-2026-12-21.md: impulzusválasz + DFT a valódi feldolgozáson, RLC BT harang,
+// Q 0,5–8, ±6/±12 dB, f0 ± 1 oktáv): 44,1/48 kHz-en legfeljebb 0,4 dB, 192 kHz-en 15 Hz-en 6 dB eltérés, 352,8 / 384 kHz-en
+// 15 Hz alatt le nem csengő vagy instabil szűrő. Ezért az IIR mód (és a FIR mód kernele, ami az IIR-szűrők
+// impulzusválaszából készül) a sávokat itt számolja: az LSP analóg prototípusából (Filter::vItems) double-ban végzett
+// bilineáris / illesztett transzformációval, illetve az APO-képletekkel double-ban, és double állapotú, transzponált
+// II. direkt alakú biquadokkal. A képletek az LSP Filter.cpp-jéből (bilinear_transform, matched_transform,
+// calc_apo_filter; LGPL-3.0+, third_party/README.md) valók, csak double-ban. Az FFT és az SPM mód nem változik (azok
+// a sávok analóg görbéjéből építenek).
+
+constexpr size_t kDblMaxSections = EQ_FILTERS * 32;   // a teljes kaszkád legfeljebb ennyi szakasz (a test_eq_precision ellenőrzi)
+
+/** A dspu::Filter védett állapotának olvasása tagmutatóval (az LSP forrása változatlan). */
+struct FilterPeek : dspu::Filter {
+    enum Kind { kBypass, kBilinear, kMatched, kApo, kOther };
+    static Kind kind(const dspu::Filter& f) {
+        switch (f.*(&FilterPeek::nMode)) {
+            case FM_BYPASS: return kBypass;
+            case FM_BILINEAR: return kBilinear;
+            case FM_MATCHED: return kMatched;
+            case FM_APO: return kApo;
+        }
+        return kOther;
+    }
+    static size_t items(const dspu::Filter& f) { return f.*(&FilterPeek::nItems); }
+    static const dsp::f_cascade_t* cascades(const dspu::Filter& f) { return f.*(&FilterPeek::vItems); }
+    static const dspu::filter_params_t& params(const dspu::Filter& f) { return f.*(&FilterPeek::sParams); }
+    static size_t sampleRate(const dspu::Filter& f) { return f.*(&FilterPeek::nSampleRate); }
+};
+
+/** Egy biquad-szakasz az LSP előjelével: y = b0·x + d0; d0 ← b1·x + a1·y + d1; d1 ← b2·x + a2·y. */
+struct DblSection {
+    double b0, b1, b2, a1, a2;
+};
+
+/** Filter::calc_apo_filter double-ban (az LSP a számolás után float-ba kerekít). */
+bool apoSection(size_t type, double freq, double gain, double quality, double sr, DblSection& s) {
+    constexpr double kPi = 3.14159265358979323846;
+    const double omega = 2.0 * kPi * freq / sr;
+    const double sn = std::sin(omega), cc = std::cos(omega);
+    const double Q = quality > 0.1 ? quality : 0.1;   // MIN_APO_Q
+    const double alpha = 0.5 * sn / Q;
+    double a0, a1, a2, b0, b1, b2;   // LSP-elnevezés: a = számláló, b = nevező
+    switch (type) {
+        case dspu::FLT_DR_APO_LOPASS:
+            a0 = gain * 0.5 * (1.0 - cc); a1 = gain * (1.0 - cc); a2 = a0;
+            b0 = 1.0 + alpha; b1 = -2.0 * cc; b2 = 1.0 - alpha;
+            break;
+        case dspu::FLT_DR_APO_HIPASS:
+            a0 = gain * 0.5 * (1.0 + cc); a1 = gain * (-1.0 - cc); a2 = a0;
+            b0 = 1.0 + alpha; b1 = -2.0 * cc; b2 = 1.0 - alpha;
+            break;
+        case dspu::FLT_DR_APO_BANDPASS:
+            a0 = gain * alpha; a1 = 0.0; a2 = gain * -alpha;
+            b0 = 1.0 + alpha; b1 = -2.0 * cc; b2 = 1.0 - alpha;
+            break;
+        case dspu::FLT_DR_APO_NOTCH:
+            a0 = gain; a1 = gain * -2.0 * cc; a2 = a0;
+            b0 = 1.0 + alpha; b1 = -2.0 * cc; b2 = 1.0 - alpha;
+            break;
+        case dspu::FLT_DR_APO_ALLPASS:
+            a0 = gain * (1.0 - alpha); a1 = gain * -2.0 * cc; a2 = gain * (1.0 + alpha);
+            b0 = a2; b1 = a1; b2 = a0;
+            break;
+        case dspu::FLT_DR_APO_PEAKING: {
+            const double A = std::sqrt(gain);
+            a0 = 1.0 + alpha * A; a1 = -2.0 * cc; a2 = 1.0 - alpha * A;
+            b0 = 1.0 + alpha / A; b1 = a1; b2 = 1.0 - alpha / A;
+            break;
+        }
+        case dspu::FLT_DR_APO_LOSHELF: {
+            const double A = std::sqrt(gain), beta = 2.0 * alpha * std::sqrt(A);
+            a0 = A * ((A + 1.0) - (A - 1.0) * cc + beta);
+            a1 = 2.0 * A * ((A - 1.0) - (A + 1.0) * cc);
+            a2 = A * ((A + 1.0) - (A - 1.0) * cc - beta);
+            b0 = (A + 1.0) + (A - 1.0) * cc + beta;
+            b1 = -2.0 * ((A - 1.0) + (A + 1.0) * cc);
+            b2 = (A + 1.0) + (A - 1.0) * cc - beta;
+            break;
+        }
+        case dspu::FLT_DR_APO_HISHELF: {
+            const double A = std::sqrt(gain), beta = 2.0 * alpha * std::sqrt(A);
+            a0 = A * ((A + 1.0) + (A - 1.0) * cc + beta);
+            a1 = -2.0 * A * ((A - 1.0) + (A + 1.0) * cc);
+            a2 = A * ((A + 1.0) + (A - 1.0) * cc - beta);
+            b0 = (A + 1.0) - (A - 1.0) * cc + beta;
+            b1 = 2.0 * ((A - 1.0) - (A + 1.0) * cc);
+            b2 = (A + 1.0) - (A - 1.0) * cc - beta;
+            break;
+        }
+        default:
+            return false;
+    }
+    const double rb0 = 1.0 / b0;
+    s = DblSection{ a0 * rb0, a1 * rb0, a2 * rb0, -b1 * rb0, -b2 * rb0 };
+    return true;
+}
+
+/**
+ * Egy LSP-szűrő szakaszai double-ban. @return a szakaszok száma, vagy SIZE_MAX, ha a szűrőt nem tudja leképezni (más
+ * módú szűrő, vagy nem fér el): ilyenkor a hívó az LSP float bankjával dolgozik (az eddigi út).
+ */
+size_t filterSections(const dspu::Filter& f, DblSection* out, size_t room) {
+    constexpr double kPi = 3.14159265358979323846;
+    const dspu::filter_params_t& p = FilterPeek::params(f);
+    const double sr = static_cast<double>(FilterPeek::sampleRate(f));
+    const FilterPeek::Kind kind = FilterPeek::kind(f);
+    if (kind == FilterPeek::kBypass) return 0;
+    if (!(sr > 0.0)) return SIZE_MAX;
+
+    if (kind == FilterPeek::kApo) {
+        // Filter::rebuild: egy szakasz, kivéve a két szakaszból álló APO-típusokat
+        const double f1 = p.fFreq, f2 = p.fFreq2, g = p.fGain, q = p.fQuality;
+        size_t n = 0;
+        auto add = [&](size_t type, double fr, double gain) {
+            if (n >= room || !apoSection(type, fr, gain, q, sr, out[n])) return false;
+            ++n;
+            return true;
+        };
+        bool ok;
+        switch (p.nType) {
+            case dspu::FLT_DR_APO_ALLPASS2:
+                ok = add(dspu::FLT_DR_APO_ALLPASS, f1, g) && add(dspu::FLT_DR_APO_ALLPASS, f2, 1.0);
+                break;
+            case dspu::FLT_DR_APO_LADDERPASS:
+                ok = add(dspu::FLT_DR_APO_HISHELF, f1, g) && add(dspu::FLT_DR_APO_HISHELF, f2, 1.0 / g);
+                break;
+            case dspu::FLT_DR_APO_LADDERREJ:
+                ok = add(dspu::FLT_DR_APO_LOSHELF, f1, g) && add(dspu::FLT_DR_APO_HISHELF, f2, g);
+                break;
+            default:
+                ok = add(p.nType, f1, g);
+                break;
+        }
+        return ok && n == FilterPeek::items(f) ? n : SIZE_MAX;
+    }
+
+    const size_t items = std::min<size_t>(FilterPeek::items(f), FILTER_CHAINS_MAX);
+    if (items > room || !(p.fFreq > 0.0f)) return SIZE_MAX;
+    const dsp::f_cascade_t* c = FilterPeek::cascades(f);
+
+    if (kind == FilterPeek::kBilinear) {
+        // Filter::bilinear_transform, double kf-fel
+        const double kf = 1.0 / std::tan(kPi * double(p.fFreq) / sr), kf2 = kf * kf;
+        for (size_t i = 0; i < items; ++i) {
+            const double T0 = c[i].t[0], T1 = c[i].t[1] * kf, T2 = c[i].t[2] * kf2;
+            const double B0 = c[i].b[0], B1 = c[i].b[1] * kf, B2 = c[i].b[2] * kf2;
+            const double N = 1.0 / (B0 + B1 + B2);
+            out[i] = DblSection{ (T0 + T1 + T2) * N, 2.0 * (T0 - T2) * N, (T0 - T1 + T2) * N, 2.0 * (B2 - B0) * N,
+                                 (B1 - B2 - B0) * N };
+        }
+        return items;
+    }
+
+    if (kind == FilterPeek::kMatched) {
+        // Filter::matched_transform double-ban
+        const double fr = p.fFreq, TD = 2.0 * kPi / sr;
+        for (size_t i = 0; i < items; ++i) {
+            double T[3], B[3], A[2], I[2];
+            for (size_t k = 0; k < 2; ++k) {
+                const float* q = k ? c[i].b : c[i].t;
+                double* P = k ? B : T;
+                const double p0 = q[0], p1 = q[1], p2 = q[2];
+                if (q[2] == 0.0f) {
+                    P[2] = 0.0;
+                    if (q[1] == 0.0f) {
+                        P[0] = p0;
+                        P[1] = 0.0;
+                    } else {
+                        const double kk = p1 / fr, R = -p0 / kk;
+                        P[0] = kk;
+                        P[1] = -kk * std::exp(R * TD);
+                    }
+                } else {
+                    const double kk = p2, a = 1.0 / (fr * fr), b = p1 / (fr * p2), cc = p0 / p2;
+                    double D = b * b - 4.0 * a * cc;
+                    if (D >= 0.0) {
+                        D = std::sqrt(D);
+                        const double R0 = (-b - D) / (2.0 * a), R1 = (-b + D) / (2.0 * a);
+                        P[0] = kk;
+                        P[1] = -kk * (std::exp(R0 * TD) + std::exp(R1 * TD));
+                        P[2] = kk * std::exp((R0 + R1) * TD);
+                    } else {
+                        D = std::sqrt(-D);
+                        const double R = -b / (2.0 * a), K = D / (2.0 * a);
+                        P[0] = kk;
+                        P[1] = -2.0 * kk * std::exp(R * TD) * std::cos(K * TD);
+                        P[2] = kk * std::exp(2.0 * R * TD);
+                    }
+                }
+                // Normálás az f/10 frekvencián (a digitális és az analóg átvitel aránya)
+                double w = kPi * 0.2 * fr / sr;
+                double re = P[0] * std::cos(2.0 * w) + P[1] * std::cos(w) + P[2];
+                double im = P[0] * std::sin(2.0 * w) + P[1] * std::sin(w);
+                A[k] = std::sqrt(re * re + im * im);
+                w = 0.1;
+                re = p0 - p2 * w * w;
+                im = p1 * w;
+                I[k] = std::sqrt(re * re + im * im);
+            }
+            const double AN = (A[1] * I[0]) / (A[0] * I[1]), N = 1.0 / B[0];
+            out[i] = DblSection{ T[0] * N * AN, T[1] * N * AN, T[2] * N * AN, -B[1] * N, -B[2] * N };
+        }
+        return items;
+    }
+    return SIZE_MAX;   // súlyozó szűrő és más: az EQ nem használja
+}
+
+/** Egy biquad-szakasz egy mintára (DF-II-T, az LSP előjelével). */
+inline double dblBiquad(const DblSection& c, double x, double& d0, double& d1) {
+    const double y = c.b0 * x + d0;
+    d0 = c.b1 * x + c.a1 * y + d1;
+    d1 = c.b2 * x + c.a2 * y;
+    return y;
+}
+
+/**
+ * K egymást követő szakasz csővezetékesen (mint az LSP x4/x8 bankja): a t-edik lépésben a j-edik szakasz a t − j-edik
+ * mintát számolja, a bemenete az előző szakasz előző lépésbeli kimenete. Egy lépésen belül a K szakasz egymástól
+ * független, így a processzor párhuzamosan számolja őket (a soros változatban minden minta az előző eredményére vár).
+ * Minden szakasz ugyanazt a mintasort ugyanazokkal a műveletekkel kapja, mint a soros változatban, ezért a kimenet
+ * bitre azonos vele (test_eq_precision [6]). Helyben dolgozik a `buf` első m mintáján; m >= K − 1 kell.
+ */
+template <size_t K>
+inline void dblCascadeK(const DblSection* sec, double* D0, double* D1, double* buf, size_t m) {
+    static_assert(K >= 2, "K >= 2");
+    DblSection c[K];
+    double s0[K], s1[K], y[K];   // y[j]: a j-edik szakasz legutóbbi kimenete
+    for (size_t j = 0; j < K; ++j) {
+        c[j] = sec[j];
+        s0[j] = D0[j];
+        s1[j] = D1[j];
+        y[j] = 0.0;
+    }
+    // Felfutás: t = 0 … K − 2, a t-edik lépésben a 0 … t szakasz dolgozik
+    for (size_t t = 0; t + 1 < K; ++t) {
+        for (size_t j = t; j >= 1; --j) y[j] = dblBiquad(c[j], y[j - 1], s0[j], s1[j]);
+        y[0] = dblBiquad(c[0], buf[t], s0[0], s1[0]);
+    }
+    // Teljes lépések: t = K − 1 … m − 1; az utolsó szakasz a t − (K − 1)-edik mintát írja vissza
+    for (size_t t = K - 1; t < m; ++t) {
+        buf[t - (K - 1)] = dblBiquad(c[K - 1], y[K - 2], s0[K - 1], s1[K - 1]);
+        for (size_t j = K - 2; j >= 1; --j) y[j] = dblBiquad(c[j], y[j - 1], s0[j], s1[j]);
+        y[0] = dblBiquad(c[0], buf[t], s0[0], s1[0]);
+    }
+    // Lefutás: t = m … m + K − 2, a 0 … e − 1 szakasz már végzett
+    for (size_t e = 1; e < K; ++e) {
+        buf[m - K + e] = dblBiquad(c[K - 1], y[K - 2], s0[K - 1], s1[K - 1]);
+        for (size_t j = K - 2; j >= e; --j) y[j] = dblBiquad(c[j], y[j - 1], s0[j], s1[j]);
+    }
+    for (size_t j = 0; j < K; ++j) {
+        D0[j] = s0[j];
+        D1[j] = s1[j];
+    }
+}
+
+/** Egy szakasz soros feldolgozása (a csővezeték maradékára és a soros referenciára). */
+inline void dblSection1(const DblSection& c, double& D0, double& D1, double* buf, size_t m) {
+    double d0 = D0, d1 = D1;
+    for (size_t i = 0; i < m; ++i) buf[i] = dblBiquad(c, buf[i], d0, d1);
+    D0 = d0;
+    D1 = d1;
+}
+
+constexpr size_t kDblLanes = 4;   // a csővezeték szélessége (szakasz), mérés: _eszkozok/jelentes-eq-pontossag-javitas
+
+/**
+ * Double állapotú biquad-kaszkád az EQ összes sávjával. Foglalás nélküli (a tömbök a példányban vannak), a
+ * feldolgozás valós idejű.
+ */
+class DoubleIir {
+public:
+    /**
+     * A szakaszok újraszámolása a szűrőkből (nem foglal). A szakaszok memóriája megmarad, ha a sávonkénti szakaszszám
+     * nem változott, és clear == false (mint az LSP FilterBank-je). @return false, ha valamelyik szűrő nem képezhető le.
+     */
+    bool build(const dspu::Filter* filters, size_t count, bool clear) {
+        size_t n = 0;
+        bool sameLayout = count == nFilters_;
+        for (size_t i = 0; i < count; ++i) {
+            const size_t k = filterSections(filters[i], &sec_[n], kDblMaxSections - n);
+            if (k == SIZE_MAX) {
+                ok_ = false;
+                return false;
+            }
+            if (i < EQ_FILTERS) {
+                sameLayout = sameLayout && layout_[i] == k;
+                layout_[i] = static_cast<uint16_t>(k);
+            }
+            n += k;
+        }
+        nFilters_ = count;
+        n_ = n;
+        ok_ = true;
+        if (clear || !sameLayout) reset();
+        return true;
+    }
+
+    /** Valós idejű feldolgozás, csővezetékesen (out == in megengedett). */
+    void process(float* out, const float* in, size_t samples) { run(out, in, samples, true); }
+
+    /** Ugyanez szakaszonként sorosan (a csővezeték nélküli referencia; teszthez). */
+    void processSequential(float* out, const float* in, size_t samples) { run(out, in, samples, false); }
+
+    /** A kaszkád impulzusválasza (a memória nullázásával, mint az LSP FilterBank::impulse_response). */
+    void impulse(float* out, size_t samples) {
+        reset();
+        std::fill(out, out + samples, 0.0f);
+        if (samples > 0) out[0] = 1.0f;
+        process(out, out, samples);
+        reset();
+    }
+
+    void reset() {
+        std::fill(d0_, d0_ + kDblMaxSections, 0.0);
+        std::fill(d1_, d1_ + kDblMaxSections, 0.0);
+    }
+
+    bool ok() const { return ok_; }
+    size_t sections() const { return n_; }
+
+private:
+    void run(float* out, const float* in, size_t samples, bool pipelined) {
+        while (samples > 0) {
+            const size_t m = std::min(samples, EQ_BUFFER_SIZE);
+            for (size_t i = 0; i < m; ++i) buf_[i] = in[i];
+            size_t s = 0;
+            if (pipelined && m + 1 >= kDblLanes) {
+                for (; s + kDblLanes <= n_; s += kDblLanes) dblCascadeK<kDblLanes>(&sec_[s], &d0_[s], &d1_[s], buf_, m);
+                const size_t rest = n_ - s;   // a maradék 0 … kDblLanes − 1 szakasz
+                if (rest == 3) dblCascadeK<3>(&sec_[s], &d0_[s], &d1_[s], buf_, m);
+                if (rest == 2) dblCascadeK<2>(&sec_[s], &d0_[s], &d1_[s], buf_, m);
+                if (rest >= 2) s = n_;
+            }
+            for (; s < n_; ++s) dblSection1(sec_[s], d0_[s], d1_[s], buf_, m);
+            // Denormalok: a lecsengő memória 1e-30 alatt nulla (az FTZ/DAZ mellett is, platformtól függetlenül)
+            for (size_t k = 0; k < n_; ++k) {
+                if (std::fabs(d0_[k]) < 1e-30) d0_[k] = 0.0;
+                if (std::fabs(d1_[k]) < 1e-30) d1_[k] = 0.0;
+            }
+            for (size_t i = 0; i < m; ++i) out[i] = static_cast<float>(buf_[i]);
+            out += m;
+            in += m;
+            samples -= m;
+        }
+    }
+
+    DblSection sec_[kDblMaxSections] = {};
+    double d0_[kDblMaxSections] = {};
+    double d1_[kDblMaxSections] = {};
+    double buf_[EQ_BUFFER_SIZE] = {};
+    uint16_t layout_[EQ_FILTERS] = {};
+    size_t nFilters_ = 0;
+    size_t n_ = 0;
+    bool ok_ = false;
+};
+
 /**
  * A dspu::Equalizer leszármazottja a kernel háttérszálas építéséhez (M2b): a kész kernelt két azonos rangú példány
- * között mutatócserével adja át, a kernel újraszámolása nélkül.
+ * között mutatócserével adja át, a kernel újraszámolása nélkül. Az IIR módot és a FIR kernelt a DoubleIir-rel
+ * számolja (lásd fent): a set_params / set_mode / set_sample_rate / get_latency / process / reset itt el van fedve, így
+ * minden hívás (a ChainPlayerDsp, a háttérszál, az LSP-úton építő tartalék) ugyanezt az utat járja.
  *
  * FIGYELEM: az LSP védett tagjaira támaszkodik (vConv, vNewConv, vFft, vInBuffer, vOutBuffer, nFlags, nMode, nLatency,
  * nBufSize, nFirSize, reconfigure), a lsp-dsp-units 1.0.38 (third_party/lsp) Equalizer.cpp-je szerint:
@@ -328,9 +692,73 @@ public:
     void buildNow() {
         const size_t smooth = nFlags & EF_SMOOTH;
         nFlags = (nFlags & ~static_cast<size_t>(EF_SMOOTH | EF_CLEAR | EF_XFADE)) | EF_REBUILD;
-        reconfigure();
+        aqReconfigure();
         nFlags |= smooth;
     }
+
+    // ---- A dspu::Equalizer hívásainak elfedése (double pontosságú IIR és FIR kernel)
+
+    bool set_params(size_t id, const dspu::filter_params_t* params) {
+        dblStale_ = true;
+        return dspu::Equalizer::set_params(id, params);
+    }
+    void set_mode(dspu::equalizer_mode_t mode) {
+        dblStale_ = true;
+        dspu::Equalizer::set_mode(mode);
+    }
+    void set_sample_rate(size_t sr) {
+        dblStale_ = true;
+        dspu::Equalizer::set_sample_rate(sr);
+    }
+    size_t get_latency() {
+        aqReconfigure();
+        return dspu::Equalizer::get_latency();
+    }
+    void reset() {
+        dspu::Equalizer::reset();
+        dbl_.reset();
+    }
+    /** Valós idejű. IIR: a double kaszkád (ha valamelyik sáv nem képezhető le: az LSP float bankja). */
+    void process(float* out, const float* in, size_t samples) {
+        aqReconfigure();
+        if (nMode == dspu::EQM_IIR && dbl_.ok()) {
+            dbl_.process(out, in, samples);
+            return;
+        }
+        dspu::Equalizer::process(out, in, samples);
+    }
+
+    /**
+     * Az LSP reconfigure() helyett. IIR: a sávok újraépítése (az LSP-nél: analóg prototípus és float bank), majd a
+     * double együtthatók. FIR: a kernel a double kaszkád impulzusválaszából (buildFirKernel). FFT / SPM: az LSP útja.
+     * Valós idejű (nem foglal), ahogy az LSP reconfigure() is.
+     */
+    void aqReconfigure() {
+        const bool dirty = (nFlags & (EF_REBUILD | EF_CLEAR)) != 0;
+        if (nMode == dspu::EQM_IIR) {
+            if (!dirty && !dblStale_) return;
+            const bool clear = (nFlags & EF_CLEAR) != 0;
+            dspu::Equalizer::reconfigure();
+            dbl_.build(vFilters, nFilters, clear);
+            dblStale_ = false;
+            return;
+        }
+        if (nMode == dspu::EQM_FIR && dirty) {
+            buildFirKernel();
+            return;
+        }
+        dspu::Equalizer::reconfigure();
+    }
+
+    /** Teszthez, nem valós idejű: IIR módban a double kaszkád csővezeték nélkül (szakaszonként sorosan). */
+    void processDoubleSequential(float* out, const float* in, size_t samples) {
+        aqReconfigure();
+        dbl_.processSequential(out, in, samples);
+    }
+
+    /** A sávok double kaszkádja leképezhető-e (IIR módban a legutóbbi aqReconfigure() után). */
+    bool doubleOk() const { return dbl_.ok(); }
+    size_t doubleSections() const { return dbl_.sections(); }
 
     /** Valós idejű: az első kernel átvétele a `b` építőből (azonos mód, ráta, rang); a késleltető vonal marad. */
     void adoptFirst(AqEq& b) {
@@ -356,6 +784,55 @@ public:
             nFlags |= EF_XFADE;
         }
     }
+
+private:
+    /**
+     * Az LSP Equalizer::reconfigure() FIR ága (lsp-dsp-units 1.0.38), egy különbséggel: az impulzusválasz a double
+     * kaszkádból jön (az LSP-nél: sBank.impulse_response, float). Ha a sávok nem képezhetők le, marad az LSP
+     * impulzusválasza.
+     */
+    void buildFirKernel() {
+        sBank.begin();
+        for (size_t i = 0; i < nFilters; ++i) vFilters[i].rebuild();
+        sBank.end(nFlags & EF_CLEAR);
+
+        const size_t fft_size = size_t{nFirSize} << 1;
+        const size_t half_size = nFirSize >> 1;
+        if (nFlags & EF_CLEAR) {
+            dsp::fill_zero(vInBuffer, fft_size);
+            dsp::fill_zero(vOutBuffer, fft_size);
+            nBufSize = 0;
+        }
+
+        dspu::windows::blackman_nuttall(vNewConv, fft_size);
+        if (dbl_.build(vFilters, nFilters, true))
+            dbl_.impulse(vTemp, nFirSize);
+        else
+            sBank.impulse_response(vTemp, nFirSize);
+        dblStale_ = true;   // a kaszkád memóriáját az impulzusválasz használta: IIR-re váltáskor újra kell építeni
+        dsp::mul2(vTemp, &vNewConv[nFirSize], nFirSize);
+        dsp::pcomplex_r2c(vFft, vTemp, nFirSize);
+        dsp::packed_direct_fft(vFft, vFft, nFirRank);
+        dsp::pcomplex_mod(vTemp, vFft, nFirSize);
+
+        dsp::pcomplex_r2c(vFft, vTemp, nFirSize);
+        dsp::packed_reverse_fft(vFft, vFft, nFirRank);
+        dsp::pcomplex_c2r(&vTemp[half_size], vFft, nFirSize);
+        dsp::copy(vTemp, &vTemp[nFirSize], half_size);
+        dspu::windows::blackman_nuttall(vNewConv, nFirSize);
+        dsp::mul2(vTemp, vNewConv, nFirSize);
+        if (nFlags & EF_SMOOTH) {
+            nFlags |= EF_XFADE;
+            dsp::fastconv_parse(vNewConv, vTemp, nFirRank + 1);
+        } else {
+            dsp::fastconv_parse(vConv, vTemp, nFirRank + 1);
+        }
+        nLatency = nFirSize + half_size;
+        nFlags &= ~static_cast<size_t>(EF_REBUILD | EF_CLEAR);
+    }
+
+    DoubleIir dbl_;
+    bool dblStale_ = true;   // a double kaszkád együtthatói nem a mostani beállításé
 };
 inline bool bitEq(float a, float b) { return std::memcmp(&a, &b, sizeof(float)) == 0; }
 
@@ -1030,6 +1507,45 @@ bool Equalizer::kernelCurrent() const { return !p_->asyncRegime || (p_->haveKern
 uint64_t Equalizer::rtKernelBuilds() const { return p_->rtBuilds.load(); }
 uint64_t Equalizer::workerKernelBuilds() const { return p_->workerBuilds.load(); }
 uint64_t Equalizer::guardTrips() const { return p_->guardTrips.load(std::memory_order_relaxed); }
+bool Equalizer::doublePathActive() const {
+    for (const auto& c : p_->ch)
+        if (c.pEq->mode() != dspu::EQM_IIR || !c.pEq->doubleOk()) return false;
+    return true;
+}
+
+void Equalizer::lspReferenceIir(const ParamData& d, uint32_t sampleRate, float* buf, size_t n, int channel) {
+    initDsp();
+    DspScope scope;
+    dspu::Equalizer eq;
+    eq.init(EQ_FILTERS, 0);
+    eq.set_mode(dspu::EQM_IIR);
+    eq.set_sample_rate(sampleRate);
+    eq.set_actual_sample_rate(sampleRate);
+    for (size_t j = 0; j < EQ_FILTERS; ++j) {
+        dspu::filter_params_t fp{};
+        band_params_channel(d, channel, j, &fp);
+        eq.limit_params(j, &fp);
+        eq.set_params(j, &fp);
+    }
+    for (size_t o = 0; o < n; o += EQ_BUFFER_SIZE) eq.process(buf + o, buf + o, std::min(n - o, EQ_BUFFER_SIZE));
+}
+
+void Equalizer::doubleSequentialIir(const ParamData& d, uint32_t sampleRate, float* buf, size_t n, int channel) {
+    initDsp();
+    DspScope scope;
+    std::unique_ptr<AqEq> eq(new AqEq());
+    eq->init(EQ_FILTERS, 0);
+    eq->set_mode(dspu::EQM_IIR);
+    eq->set_sample_rate(sampleRate);
+    eq->set_actual_sample_rate(sampleRate);
+    for (size_t j = 0; j < EQ_FILTERS; ++j) {
+        dspu::filter_params_t fp{};
+        band_params_channel(d, channel, j, &fp);
+        eq->limit_params(j, &fp);
+        eq->set_params(j, &fp);
+    }
+    for (size_t o = 0; o < n; o += EQ_BUFFER_SIZE) eq->processDoubleSequential(buf + o, buf + o, std::min(n - o, EQ_BUFFER_SIZE));
+}
 
 void Equalizer::process(float* L, float* R, size_t n) {
     p_->process(L, R, n);

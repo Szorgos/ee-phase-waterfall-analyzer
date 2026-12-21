@@ -141,10 +141,11 @@ public:
     /** A serviceWorker() által épített kernelek száma (sztereó páronként egy). */
     uint64_t workerKernelBuilds() const;
     /**
-     * Helyben végzett sztereó feldolgozás. Biztonsági őrrel: ha a kimeneti blokkban NaN vagy végtelen minta van, a
-     * blokk csend lesz, és az EQ állapota nullázódik (guardTrips()). A véges, akár nagyon nagy kimenet érintetlenül
-     * megy tovább a limiterre: ép beállítással is jóval +60 dB fölé mehet (két +36 dB-es sáv, magas Q-jú szűrő, ±36 dB
-     * előerősítés).
+     * Helyben végzett sztereó feldolgozás. Az IIR mód (és a FIR mód kernele) double együtthatós, double állapotú
+     * biquad-kaszkáddal számol (az LSP float bankja helyett; mérés és teszt: test_eq_precision). Biztonsági őrrel: ha
+     * a kimeneti blokkban NaN vagy végtelen minta van, a blokk csend lesz, és az EQ állapota nullázódik
+     * (guardTrips()). A véges, akár nagyon nagy kimenet érintetlenül megy tovább a limiterre: ép beállítással is
+     * jóval +60 dB fölé mehet (két +36 dB-es sáv, magas Q-jú szűrő, ±36 dB előerősítés).
      */
     void process(float* L, float* R, size_t n);
     /**
@@ -162,6 +163,22 @@ public:
      */
     static void response(const ParamData& d, uint32_t sampleRate, const float* freqs, size_t count,
                          float* magDb, float* phaseDeg, size_t* latencySamples = nullptr, int channel = 0);
+    /**
+     * Összevetéshez (tesztek): az EQ IIR-ága az eredeti LSP-úton (float együtthatók, float állapot, decramp nélkül),
+     * helyben a `buf` csatornán. Nem valós idejű (foglal).
+     */
+    static void lspReferenceIir(const ParamData& d, uint32_t sampleRate, float* buf, size_t n, int channel = 0);
+    /**
+     * Összevetéshez (tesztek): az EQ IIR-ága a double kaszkáddal, de csővezeték nélkül, szakaszonként sorosan (decramp
+     * nélkül), helyben a `buf` csatornán. A valódi feldolgozás (csővezetékes) kimenete ezzel bitre egyezik. Nem valós
+     * idejű (foglal).
+     */
+    static void doubleSequentialIir(const ParamData& d, uint32_t sampleRate, float* buf, size_t n, int channel = 0);
+    /**
+     * IIR módban mindkét csatorna a double pontosságú kaszkáddal szól-e (false: valamelyik sáv nem képezhető le, és az
+     * LSP float bankja dolgozik). A feldolgozó szálról vagy leállított láncnál, a process() után olvasd.
+     */
+    bool doublePathActive() const;
     /** A decramp beállításból adódó túlmintavételezés (para_equalizer::calc_decramping). */
     static uint32_t decrampFactor(int32_t decramp, uint32_t sampleRate);
 
