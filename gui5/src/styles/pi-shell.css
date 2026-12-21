@@ -1,0 +1,383 @@
+/* ==========================================================================
+ * Kis kijelző (Pi, 800×480) nézet – shell/pi/PiShell.tsx (terv-pi-kis-kijelzo-2026-12-21, 1. lépés)
+ * Csak a meglévő szemantikus tokenek (mind a 18 témán és mindkét gombstílusban). Érintés: minden célpont legalább
+ * 48 px, semmi nem függ a rámutatástól. Mozgás nincs (R2/R22): nincs animáció, nincs elmosás.
+ * ========================================================================== */
+
+.aq-pi {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: var(--gap-bento, 12px);
+  padding: 12px;
+  background-color: var(--bg);
+  color: var(--ink);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.aq-pi[data-chrome="off"] {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.aq-pi-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap-bento, 12px);
+  min-height: 0;
+}
+
+.aq-pi[data-cover="on"] .aq-pi-main {
+  grid-template-columns: 276px minmax(0, 1fr);
+}
+
+/* --- Borító kártya ------------------------------------------------------- */
+.aq-pi .aq-pi-cover-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  min-height: 0;
+}
+
+.aq-pi-cover {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  border-radius: var(--r-cover);
+  overflow: hidden;
+  background-color: var(--surface-2);
+  color: var(--ink-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aq-pi-cover > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.aq-pi-titles {
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.aq-pi-head .aq-pi-titles {
+  flex: 1 1 auto;
+}
+
+.aq-pi-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.aq-pi-sub {
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink-muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* --- Gép kártya ---------------------------------------------------------- */
+.aq-pi .aq-pi-machine-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  min-height: 0;
+  /* az elhúzást a kártya kezeli (nincs görgethető tartalom) */
+  touch-action: none;
+}
+
+/* a fejléc nem zsugorodhat a tartalma alá (különben a 48 px-es gépgombok összenyomódnak) */
+.aq-pi-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+:root .aq-pi .aq-seg.aq-pi-seg {
+  flex: 0 0 auto;
+}
+
+/* 50 px: a fém gombstílus a kiválasztott szegmenst „félig benyomva” scale(0.981)-re kicsinyíti; így is ≥ 48 px marad */
+:root .aq-pi .aq-seg.aq-pi-seg > button {
+  height: 50px;
+  min-height: 50px;
+  min-width: 88px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.aq-pi-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* --- Vezérlősáv ---------------------------------------------------------- */
+.aq-pi .aq-pi-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 14px 10px;
+}
+
+.aq-pi-seekrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.aq-pi-time {
+  flex: 0 0 auto;
+  min-width: 40px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.aq-pi-seekwrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+}
+
+/* érintéshez: a látható sáv 8 px, a fogópont 18 px, az érintési terület 40 px magas */
+.aq-pi .aq-seek-range.aq-pi-seek {
+  width: 100%;
+  height: 40px;
+  cursor: pointer;
+}
+
+.aq-pi .aq-seek-range.aq-pi-seek::-webkit-slider-runnable-track {
+  height: 8px;
+}
+
+.aq-pi .aq-seek-range.aq-pi-seek::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+  margin-top: -5px;
+}
+
+.aq-pi .aq-seek-range.aq-pi-seek:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.aq-pi-ctlrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.aq-pi-ctl-side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.aq-pi-ctl-end {
+  justify-content: flex-end;
+}
+
+.aq-pi-transport {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+:root .aq-pi .aq-btn.aq-pi-ctl {
+  min-width: 52px;
+  min-height: 48px;
+  height: 48px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+:root .aq-pi .aq-btn.aq-pi-ctl.aq-pi-play {
+  min-width: 76px;
+  height: 52px;
+}
+
+.aq-pi-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.aq-pi-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--danger);
+}
+
+.aq-pi-status[data-conn="connected"] .aq-pi-dot {
+  background-color: var(--ok);
+}
+
+.aq-pi-status[data-conn="connecting"] .aq-pi-dot {
+  background-color: var(--warn);
+}
+
+.aq-pi-head .aq-pi-status {
+  margin-inline-start: auto;
+}
+
+/* --- Beállítások panel ----------------------------------------------------- */
+.aq-pi-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: 12px;
+  background-color: var(--bg);
+}
+
+.aq-pi .aq-pi-sheet-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 820px;
+  min-height: 0;
+  padding: 14px 16px;
+}
+
+.aq-pi-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.aq-pi-sheet-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.aq-pi-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+
+/* a beállítások (a Pi-panelen és az asztali Beállításokban is) */
+.aq-pi-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.aq-pi-settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.aq-pi-settings-label {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.aq-pi-settings-hint {
+  display: block;
+  margin: 0;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.aq-pi-settings-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 4px 16px;
+}
+
+.aq-pi-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.aq-pi-check-name {
+  display: block;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.aq-pi-settings-touch,
+.aq-pi .aq-pi-sheet-body > .aq-pi-settings-row {
+  font-size: 14px;
+}
+
+.aq-pi-settings-touch .aq-pi-check {
+  min-height: 48px;
+}
+
+.aq-pi-settings-touch .aq-pi-check > input {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+}
+
+.aq-pi-settings-touch .aq-pi-settings-hint {
+  font-size: 12px;
+}
+
+:root .aq-pi .aq-seg.aq-pi-preset-seg > button {
+  height: 50px;
+  min-height: 50px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+/* --- Kurzor: kioszkban (?cursor=none) és érintő eszközön rejtett; egérrel használt ablakban látszik --- */
+:root[data-display="pi"][data-cursor="none"],
+:root[data-display="pi"][data-cursor="none"] * {
+  cursor: none !important;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  :root[data-display="pi"],
+  :root[data-display="pi"] * {
+    cursor: none !important;
+  }
+}

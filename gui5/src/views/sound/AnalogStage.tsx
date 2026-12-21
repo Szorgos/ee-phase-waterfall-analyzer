@@ -334,11 +334,25 @@ function applyFrame(
   setFill(parts.runlamp, running ? LAMP_ON : LAMP_OFF);
 }
 
-export function AnalogStage() {
+export interface AnalogStageProps {
+  /**
+   * `pi`: a kis kijelző (Pi) nézet beágyazott változata. Nincs saját eszközsor (gép, stílus, referencia), felirat és
+   * forráscímke; a gépet a hívó adja (`machine`), a stílus a közös analóg beállításból jön. A rajz, a mozgás, a
+   * képkocka-korlát (alacsony grafikánál ~15/s) és az R20 állapotpanel ugyanaz, mint az asztali Analóg nézetben.
+   */
+  variant?: "full" | "pi";
+  machine?: AnalogMachine;
+  /** `pi` változatban: a csatornánkénti dBFS-érték a mérő alatt (csak VU-nál és LED-sávnál van ilyen) */
+  showReadout?: boolean;
+}
+
+export function AnalogStage({ variant = "full", machine: machineProp, showReadout = true }: AnalogStageProps = {}) {
+  const isPi = variant === "pi";
   const lang = useAppStore((s) => s.lang);
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
   const setActiveView = useAppStore((s) => s.setActiveView);
-  const machine = useDspStore((s) => s.analogMachine);
+  const storeMachine = useDspStore((s) => s.analogMachine);
+  const machine = machineProp ?? storeMachine;
   const styles = useDspStore((s) => s.analogStyles);
   const setMachine = useDspStore((s) => s.setAnalogMachine);
   const setStyle = useDspStore((s) => s.setAnalogStyle);
@@ -523,9 +537,17 @@ export function AnalogStage() {
   }
 
   const drawingProps = { look, idp, reg, t };
+  // Pi: a szám csak a mérőknél és csak bekapcsolva (a pozíciót ott a vezérlősáv mutatja)
+  const showReadoutRow = !isPi || (showReadout && isMeter);
 
   return (
-    <div className="aq-analog flex flex-col gap-2.5 h-full min-h-0" data-testid="analog-stage" data-style={look}>
+    <div
+      className="aq-analog flex flex-col gap-2.5 h-full min-h-0"
+      data-testid="analog-stage"
+      data-style={look}
+      data-variant={variant}
+    >
+      {!isPi && (
       <div className="flex items-center gap-3 flex-wrap">
         <div className="aq-seg aq-seg-phone-wrap" role="group" aria-label={t("analog.machineGroup")}>
           {ANALOG_MACHINES.map((m) => (
@@ -593,10 +615,11 @@ export function AnalogStage() {
           {t(SOURCE_KEY[ui.source])}
         </span>
       </div>
+      )}
 
       <div
         ref={hostRef}
-        className="relative flex-1 min-h-[240px] rounded-md border border-border bg-surface-0 overflow-hidden flex flex-col"
+        className={`relative flex-1 ${isPi ? "min-h-0" : "min-h-[240px]"} rounded-md border border-border bg-surface-0 overflow-hidden flex flex-col`}
         dir="ltr"
       >
         <div
@@ -624,12 +647,14 @@ export function AnalogStage() {
             <TurntableDrawing key={`tt-${look}`} {...drawingProps} label={label} rpmLabel={t("analog.rpm")} />
           )}
         </div>
-        <div
-          className="min-h-[26px] px-3 pb-2 text-center font-mono text-[12px] text-ink-muted"
-          data-testid="analog-readout"
-        >
-          {readout}
-        </div>
+        {showReadoutRow && (
+          <div
+            className="min-h-[26px] px-3 pb-2 text-center font-mono text-[12px] text-ink-muted"
+            data-testid="analog-readout"
+          >
+            {readout}
+          </div>
+        )}
         {panel !== null && (
           <div
             className="absolute left-1/2 top-3 -translate-x-1/2 w-max max-w-[calc(100%-24px)] flex items-center gap-3 flex-wrap justify-center rounded-md border border-border bg-surface-1 px-3 py-2 text-[12px] text-ink shadow-[var(--shadow-panel)]"
@@ -639,7 +664,7 @@ export function AnalogStage() {
             <span>
               {panel === "offline" ? t("analog.offline") : panel === "nocap" ? t("analog.cap.noChannel") : t("analog.empty")}
             </span>
-            {panel === "empty" && (
+            {panel === "empty" && !isPi && (
               <button
                 type="button"
                 className="aq-btn h-[28px] text-[12px]"
@@ -653,9 +678,11 @@ export function AnalogStage() {
         )}
       </div>
 
-      <p className="text-[12px] text-ink-muted m-0 min-h-[18px]" data-testid="analog-caption">
-        {caption}
-      </p>
+      {!isPi && (
+        <p className="text-[12px] text-ink-muted m-0 min-h-[18px]" data-testid="analog-caption">
+          {caption}
+        </p>
+      )}
       <p className="sr-only" role="status" aria-live="polite" data-testid="analog-announce">
         {announce}
       </p>

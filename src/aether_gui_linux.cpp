@@ -31,6 +31,7 @@
 
 #include "aq_folder_collect.hpp"
 #include "aq_i18n.hpp"
+#include "aq_pi_window.hpp"
 #include "aq_ui_defaults.hpp"
 #include "external_url_allow.hpp"
 
@@ -269,6 +270,48 @@ gboolean onQuitSignal(gpointer window) {
     return G_SOURCE_REMOVE;
 }
 
+/**
+ * Teljes képernyő (kis kijelző / --kiosk / --fullscreen, lásd aq_pi_window.hpp). A tényleges állapotot a
+ * window-state-event tartja számon; az F11 ki-be kapcsol, a felület (aetherSetFullscreen) ki tud léptetni.
+ */
+bool g_isFullscreen = false;
+bool g_piFullscreen = false;   // a teljes képernyőt a Pi-terv kapcsolta be (kis kijelző / kioszk), nem a --fullscreen
+
+void setWindowFullscreen(GtkWindow* win, bool on) {
+    if (!win) return;
+    if (on) gtk_window_fullscreen(win);
+    else gtk_window_unfullscreen(win);
+}
+
+gboolean onWindowState(GtkWidget*, GdkEventWindowState* ev, gpointer) {
+    if (ev->changed_mask & GDK_WINDOW_STATE_FULLSCREEN)
+        g_isFullscreen = (ev->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+    return FALSE;
+}
+
+/** F11: teljes képernyő ki/be (a WebKit nézet előtt kapja meg, így a felület nem nyeli el). */
+gboolean onWindowKey(GtkWidget* win, GdkEventKey* ev, gpointer) {
+    if (ev->keyval == GDK_KEY_F11) {
+        setWindowFullscreen(GTK_WINDOW(win), !g_isFullscreen);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/** A monitor logikai mérete (pixel, méretezés nélkül), amelyen az ablak nyílik; ismeretlen: 0×0. */
+void primaryMonitorSize(int& w, int& h) {
+    w = h = 0;
+    GdkDisplay* dpy = gdk_display_get_default();
+    if (!dpy) return;
+    GdkMonitor* mon = gdk_display_get_primary_monitor(dpy);
+    if (!mon && gdk_display_get_n_monitors(dpy) > 0) mon = gdk_display_get_monitor(dpy, 0);
+    if (!mon) return;
+    GdkRectangle r{};
+    gdk_monitor_get_geometry(mon, &r);
+    w = r.width;
+    h = r.height;
+}
+
 } // namespace
 
 std::string jsonQuoteLinux(const std::string& s) {
@@ -359,7 +402,8 @@ static gboolean onRunFileChooser(WebKitWebView*, WebKitFileChooserRequest* reque
     return TRUE;
 }
 
-int main() {
+int main(int argc, char** argv) {
+    const aq_pi_window::Options winOpts = aq_pi_window::parseOptions(argc, argv, std::getenv("AQULIFY_KIOSK"));
     // Örökölt leírók bezárása: ha egy régebbi motor a saját socketjeivel (47810-es WebSocket-port, mDNS) együtt
     // indította a felületet, a motor újraindítása után a felület tartaná foglalva a portot.
     for (int fd = STDERR_FILENO + 1, maxFd = static_cast<int>(sysconf(_SC_OPEN_MAX)); fd < maxFd && fd < 65536; ++fd)
@@ -372,7 +416,10 @@ int main() {
     }
     char real[PATH_MAX];
     const std::string abs = realpath(folder.c_str(), real) ? std::string(real) : folder;
-    const std::string url = "file://" + abs + "/gui_integrated_system.html";
+    // Kis kijelzőn (vagy --kiosk-kal) a felület a Pi-nézettel indul: a gui_integrated_system.html a query-t
+    // továbbadja a gui5-nek. A monitor méretét csak a GTK indulása után tudjuk; addig az asztali terv él.
+    aq_pi_window::Plan plan = aq_pi_window::decide(winOpts, 0, 0);
+    std::string url = aq_pi_window::startUrl("file://" + abs + "/gui_integrated_system.html", plan);
 
     ensureEngineRunning();
 
@@ -381,9 +428,15 @@ int main() {
 
     try {
         webview::webview w(false, nullptr);
+        {
+            int monW = 0, monH = 0;
+            primaryMonitorSize(monW, monH);
+            plan = aq_pi_window::decide(winOpts, monW, monH);
+            url = aq_pi_window::startUrl("file://" + abs + "/gui_integrated_system.html", plan);
+        }
         w.set_title("Aqulify " AQULIFY_VERSION);   // az ablak címsora a verziószámmal
-        w.set_size(1480, 940, WEBVIEW_HINT_NONE);
-        w.set_size(1000, 640, WEBVIEW_HINT_MIN);
+        w.set_size(plan.defaultW, plan.defaultH, WEBVIEW_HINT_NONE);
+        w.set_size(plan.minW, plan.minH, WEBVIEW_HINT_MIN);   // kis kijelzőn 480×320, máshol 1000×640
         if (auto win = w.window(); win.ok()) {
             GtkSettings* settings = gtk_settings_get_default();
             if (settings) {
@@ -396,7 +449,14 @@ int main() {
                 applyWaylandAppId(wdg);
             }), nullptr);
             gtk_window_set_icon_name(GTK_WINDOW(win.value()), "aqulify");
-            gtk_window_maximize(GTK_WINDOW(win.value()));
+            g_signal_connect(G_OBJECT(win.value()), "window-state-event", G_CALLBACK(onWindowState), nullptr);
+            g_signal_connect(G_OBJECT(win.value()), "key-press-event", G_CALLBACK(onWindowKey), nullptr);
+            if (plan.fullscreen) {
+                g_piFullscreen = plan.piFullscreen;
+                setWindowFullscreen(GTK_WINDOW(win.value()), true);
+            } else {
+                gtk_window_maximize(GTK_WINDOW(win.value()));
+            }
             std::string iconFile = folder + "/../../icons/hicolor/256x256/apps/aqulify.png";
             if (fileExists(iconFile)) {
                 gtk_window_set_icon_from_file(GTK_WINDOW(win.value()), iconFile.c_str(), nullptr);
@@ -457,6 +517,14 @@ int main() {
         // Nem systemd-s rendszeren a hívás nem tesz semmit (az exec sikertelen).
         w.bind("aetherKeepAwake", [](const std::string& req) -> std::string {
             setKeepAwakeLinux(req.find("true") != std::string::npos);
+            return "null";
+        });
+        // Teljes képernyő a felület kérésére (req: [true] / [false]): csak a Pi-terv teljes képernyőjét kapcsolja
+        // (kis kijelző / kioszk): az „Asztali” nézet kiléptet, a Pi-nézet visszatesz. A puszta --fullscreen ablakot és
+        // az ablakban indultat nem érinti (aq_pi_window::fullscreenRequest). Az F11 mindig működik.
+        w.bind("aetherSetFullscreen", [gtkWin](const std::string& req) -> std::string {
+            const int act = aq_pi_window::fullscreenRequest(req, g_piFullscreen);
+            if (act >= 0) setWindowFullscreen(gtkWin, act == 1);
             return "null";
         });
         // Ablak bezárása (lásd onWindowDelete): a felület jelzi, hogy kérdez; a válasza "tray", "quit" vagy "cancel"

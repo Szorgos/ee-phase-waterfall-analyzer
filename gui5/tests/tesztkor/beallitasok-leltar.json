@@ -242,6 +242,50 @@
    "fajta": "kapcsolo",
    "uzenet": null
   },
+  "settings-display-auto": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "settings-display-pi": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "settings-display-desktop": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "pi-preset-full": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "pi-preset-machineControls": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "pi-preset-machine": {
+   "fajta": "valaszto",
+   "uzenet": null
+  },
+  "pi-el-cover": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "pi-el-titles": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "pi-el-status": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "pi-el-dbfs": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
+  "pi-el-controls": {
+   "fajta": "kapcsolo",
+   "uzenet": null
+  },
   "settings-restore-mode": {
    "fajta": "lista",
    "uzenet": "restore_mode",

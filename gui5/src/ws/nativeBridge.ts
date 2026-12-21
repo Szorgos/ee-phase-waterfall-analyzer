@@ -65,6 +65,17 @@ export function setNativeKeepAwake(enable: boolean): void {
   } catch {}
 }
 
+/**
+ * A linuxos ablak teljes képernyője (`aetherSetFullscreen`, src/aether_gui_linux.cpp). Csak ott van ilyen híd;
+ * Windowson, macOS-en és böngészőben nem tesz semmit.
+ */
+export function setNativeFullscreen(on: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (typeof window.aetherSetFullscreen === "function") window.aetherSetFullscreen(on);
+  } catch {}
+}
+
 export function openExternalUrl(url: string): void {
   if (typeof window === "undefined") return;
   try {

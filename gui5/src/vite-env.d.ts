@@ -25,6 +25,7 @@ declare global {
     aetherCloseAck?: (action?: "ask" | "tray" | "quit") => void;
     aetherCloseWindow?: (action?: "tray" | "quit" | "cancel") => void;
     aetherKeepAwake?: (enable: boolean) => void;
+    aetherSetFullscreen?: (on: boolean) => void; // csak a linuxos ablak (kis kijelző / --kiosk)
     aetherOpenUrl?: (url: string) => void;
     aetherOpenApoConfigurator?: () => boolean | Promise<boolean>;
     aetherPickFolder?: () => string | null | Promise<string | null>;
