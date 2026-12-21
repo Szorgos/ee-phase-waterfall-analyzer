@@ -3,7 +3,7 @@
 Aqulify fordítások összeállítása.
 
 Források (a magyar a mérvadó, minden más nyelvnek ugyanazok a kulcsai vannak):
-  i18n/gui/<nyelv>.json      – a felület (gui_integrated_system.html) szövegei
+  i18n/gui/<nyelv>.json      – a felület (gui5) szövegei
   i18n/native/<nyelv>.json   – Windows tálcamenü, üzenetablakok, telepítő; Linux ablak üzenetei
   i18n/scripts/<nyelv>.json  – install.sh / uninstall.sh üzenetei
   whatsnew.json              – rövid változásnapló verziónként, minden nyelven (a legfrissebb elöl; a legfrissebb
@@ -25,7 +25,8 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# Új nyelv: kód ide, a három JSON fájl mellé, és a felület AQ_LANGS listájába (gui_integrated_system.html)
+# Új nyelv: kód ide, a három JSON fájl mellé, és a felület nyelvlistáiba: gui5/index.html (VALID_LANGS) és
+# gui5/src/i18n/index.ts (LANG_CODES, LANG_LIST)
 LANGS = ["hu", "en", "es", "fr", "zh", "de", "it", "nl", "pl", "ru", "pt", "ro", "el", "tr", "fi", "da", "nb", "sv", "he", "ja", "ko", "cs", "uk"]
 SOURCE = "hu"
 

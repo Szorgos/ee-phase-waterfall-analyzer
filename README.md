@@ -32,7 +32,7 @@ Everything runs locally on your machine. No account, no subscription, no telemet
 - **Convolver (`zita-convolver` + `SpeexDSP`):** loads WAV and IRS impulse responses with preview, stereo width, autogain, dry/wet, and true-stereo (4-channel matrix) support. IRs are stored per profile.
 - **Crossfeed (`libbs2b`):** Bauer bs2b (700 Hz / 4.5 dB), Jan Meier (650 Hz / 9.5 dB), Near-field studio (600 Hz / 3.5 dB), or custom cutoff (300–2000 Hz) and feed level (1–15 dB).
 - **True Peak Limiter (LSP):** 12 modes, oversampling (True Peak), lookahead/attack/release, ALR; defaults to `-1.0 dB` threshold, True Peak, 24-bit.
-- **Bass Enhancer (Calf), Loudness (ISO 226:2003/2023, Fletcher–Munson, Robinson–Dadson), Stereo Tools, Subsonic Cut & Mono Bass:** each module can be toggled independently with click-free crossfades.
+- **Bass Enhancer (Calf), Loudness (ISO 226:2003/2023, Fletcher–Munson, Robinson–Dadson), Stereo Tools, Subsonic Cut (10–60 Hz in 1 Hz steps, 24 dB/oct Butterworth) & Mono Bass:** each module can be toggled independently with click-free crossfades.
 - **Channels & Dither:** per-channel delay (`0–50 ms`), gain (`-24…+6 dB`), polarity inversion, and TPDF or noise-shaped dither (`16` / `24` bit). Dither only runs when DSP modifies the signal; untouched paths remain bit-perfect.
 - **Magic Touch:** restrained automatic enhancer (*Natural*, *Warm*, *Bright*, *Spacious*) with optional restoration (50/60 Hz hum removal, click repair, `RNNoise` noise reduction) and loudness-matched A/B comparison.
 

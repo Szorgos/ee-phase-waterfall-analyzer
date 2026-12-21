@@ -42,6 +42,9 @@ import type {
   EqResponseMessage,
   IrMetadata,
   LimiterParams,
+  LiveCapMode,
+  LiveCapReason,
+  LiveCapState,
   LoudnessParams,
   MagicDiagStatus,
   MagicParams,
@@ -290,6 +293,21 @@ export function parseMaxQuality(v: unknown): MaxQualityState | null {
   };
 }
 
+const LIVE_CAP_MODES: readonly LiveCapMode[] = ["auto", "short", "long"];
+const LIVE_CAP_REASONS: readonly LiveCapReason[] = [
+  "manual_short", "manual_long", "no_detection", "idle", "video", "unknown", "settling", "music", "unavailable",
+];
+
+/** state.quality.liveCap beolvasása; undefined, ha hiányzik, vagy a mód / az ok ismeretlen (nem találunk ki értéket). */
+export function parseLiveCap(v: unknown): LiveCapState | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  const mode = o.mode as LiveCapMode;
+  const reason = o.reason as LiveCapReason;
+  if (!LIVE_CAP_MODES.includes(mode) || !LIVE_CAP_REASONS.includes(reason)) return undefined;
+  return { mode, active: o.active === true, reason, detection: o.detection === true };
+}
+
 /** state.quality beolvasása; null, ha hiányzik vagy hibás (régebbi motor, zóna-state) */
 export function parseQualityState(v: unknown): QualityState | null {
   if (!v || typeof v !== "object") return null;
@@ -310,10 +328,12 @@ export function parseQualityState(v: unknown): QualityState | null {
     subsonic: typeof m?.subsonic === "number" ? m.subsonic : 0,
     limiterOversampling: typeof m?.limiterOversampling === "number" ? m.limiterOversampling : 0,
   });
+  const liveCap = parseLiveCap(o.liveCap);
   return {
     tier,
     undo: Boolean(o.undo),
     liveCapMs: typeof o.liveCapMs === "number" ? o.liveCapMs : 0,
+    ...(liveCap ? { liveCap } : {}),
     live: {
       ms: typeof live.ms === "number" ? live.ms : 0,
       overrides: Array.isArray(live.overrides)
@@ -373,6 +393,10 @@ export interface DspState {
   maxQuality: MaxQualityState | null;
   /** Hangminőség fokozat és élő út késés (M1+); null: régebbi motor vagy zóna-state */
   quality: QualityState | null;
+  /** Elküldött, még válasz nélküli set_live_cap_mode (a kijelölés ettől nem változik, csak a gombok tiltottak). */
+  liveCapPending: LiveCapMode | null;
+  /** A motor hibát adott a legutóbbi set_live_cap_mode-ra (error: live_cap / live_cap_mode). */
+  liveCapError: boolean;
   preamp: number;
   preampOrigin: "clean" | "manual" | "auto" | "profile";
   eqSplit: boolean;
@@ -536,6 +560,8 @@ export interface DspState {
   setEqMode: (mode: number) => void;
   setDecramp: (val: number) => void;
   setQualityTier: (tier: "low" | "balanced" | "best") => void;
+  /** Az élő korlát üzemmódja (set_live_cap_mode); a kijelölés csak a motor visszaküldött state-jéből jön. */
+  setLiveCapMode: (mode: LiveCapMode) => void;
   undoQualityTier: () => void;
   setPreamp: (val: number, origin?: DspState["preampOrigin"]) => void;
   setEqSplit: (split: boolean) => void;
@@ -886,6 +912,8 @@ export const useDspStore = create<DspState>((set, get) => ({
   decramp: 0,
   maxQuality: null,
   quality: null,
+  liveCapPending: null,
+  liveCapError: false,
   preamp: 0,
   preampOrigin: "clean",
   eqSplit: false,
@@ -1036,6 +1064,8 @@ export const useDspStore = create<DspState>((set, get) => ({
         // A zóna-state-ben nincs maxQuality és quality (csak a fő láncra jönnek): ilyenkor marad az előző
         maxQuality: parseMaxQuality(m.maxQuality) ?? prev.maxQuality,
         quality: parseQualityState(m.quality) ?? prev.quality,
+        // Megjött a motor quality-állapota: a választó innen veszi a kijelölést, a várakozás véget ér
+        ...(parseQualityState(m.quality) ? { liveCapPending: null } : {}),
         preamp: nextPreamp,
         preampOrigin: nextPreampOrigin,
         eqSplit,
@@ -1220,6 +1250,15 @@ export const useDspStore = create<DspState>((set, get) => ({
     if (msg.type === "way_eq_error") {
       const errMsg = (msg as { message?: string; error?: string }).message || (msg as { error?: string }).error || "Hiba";
       set({ wayEqError: errMsg });
+      return;
+    }
+
+    // Az élő korlát üzemmódjának hibája: a választó nem mutat átállást (a kijelölés a state-ből jön), csak hibasort.
+    // A távoli (nem admin) tiltásról a rendszer-store ad üzenetet; itt csak a várakozás ér véget.
+    if (msg.type === "error" && get().liveCapPending) {
+      const err = (msg as { error?: string }).error;
+      if (err === "live_cap" || err === "live_cap_mode") set({ liveCapPending: null, liveCapError: true });
+      else if (err === "remote") set({ liveCapPending: null });
       return;
     }
 
@@ -1563,6 +1602,14 @@ export const useDspStore = create<DspState>((set, get) => ({
       quality: prev.quality ? { ...prev.quality, tier, undo: true } : prev.quality,
     }));
     sendEngineMessage({ type: "set_quality_tier", tier });
+  },
+
+  setLiveCapMode: (mode) => {
+    const cap = get().quality?.liveCap;
+    // régebbi motor, vagy ezen a platformon nincs élő korlát (Windows): nem küld
+    if (!cap || cap.reason === "unavailable" || !LIVE_CAP_MODES.includes(mode)) return;
+    set({ liveCapPending: mode, liveCapError: false });
+    sendEngineMessage({ type: "set_live_cap_mode", mode });
   },
 
   undoQualityTier: () => {

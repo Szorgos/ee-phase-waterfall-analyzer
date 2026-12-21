@@ -4,7 +4,7 @@ import vm from "node:vm";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_VU_REF_DBFS, needleAngleDeg, vuFraction, vuToFraction } from "@/analog/analogMath";
+import { DEFAULT_VU_REF_DBFS, needleAngleDeg, PEAK_LAMP_DB, vuFraction, vuToFraction } from "@/analog/analogMath";
 import { DEFAULT_ANALOG_STYLES, loadAnalogStyles, loadVuRef, STORAGE_VU_REF } from "@/analog/analogSettings";
 import { PlayerBar } from "@/components/PlayerBar";
 import { STORAGE_PLAYER_LEVEL_METER, useAppStore } from "@/store/appStore";
@@ -267,6 +267,11 @@ describe("V3 3c: Tömör kártya VU, LED-sáv, 15 fps Alacsony grafika és kompa
     const caption = () => q('[data-testid="analog-caption"]')?.textContent ?? "";
     expect(caption()).toContain("0 VU = −14 dBFS RMS");
     expect(caption()).toContain("nem torzítást");
+    // D lépés (2026-12-21): a súgó megmondja, hol mér a Csúcs jelző; a küszöb nem változott
+    expect(caption()).toContain("A Csúcs jelző a DAC felé küldött jelet nézi");
+    expect(caption()).toContain("a rendszer- és a DAC-hangerő előtt");
+    expect(caption()).toContain("a fejtér (alapból −1 dB)");
+    expect(PEAK_LAMP_DB).toBe(-1);
     expect(needleDeg()).toBeCloseTo(needleAngleDeg(vuFraction(-15, -14)), 0);
     expect(needleDeg()).toBeLessThan(needleAngleDeg(vuToFraction(0)));
 

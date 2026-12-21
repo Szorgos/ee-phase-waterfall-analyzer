@@ -152,7 +152,7 @@ export function captionKeys(machine: AnalogMachine, u: UiInfo, reducedMotion: bo
   }
   if (u.spinFromSignal && !isMeter) keys.push("analog.cap.signalSpin");
   // régebbi motornál az ok a rajz helyén áll (R20), itt nem ismételjük
-  if (machine === "vu" && u.perChannel) keys.push("analog.cap.vuRef");
+  if (machine === "vu" && u.perChannel) keys.push("analog.cap.vuRef", "analog.cap.vuPeak");
   if (machine === "led" && u.perChannel) keys.push("analog.cap.ledRef");
   if (reducedMotion && !isMeter) keys.push("analog.cap.rm");
   return keys;

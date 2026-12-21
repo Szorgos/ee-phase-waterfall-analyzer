@@ -503,7 +503,9 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
               </label>
 
               {/* Szűrőhossz (taps): csak FFT64 / FFT-DD motoron aktív, libsoxr-nél tiltva magyarázattal */}
-              <div className="sm:col-span-2 flex flex-col gap-1.5 pt-2 border-t border-border">
+              {/* A mező a felette lévő számmezőkkel azonos, fél szélességű oszlopban; a hiba és a magyarázat teljes szélességű */}
+              <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1.5 pt-2 border-t border-border">
+                <div className="flex flex-col gap-1.5" data-testid="ups-taps-field">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-ink-muted">{t("ups.taps")}</span>
                   <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-ink">
@@ -557,10 +559,11 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
                   }}
                   data-testid="ups-taps-input"
                 />
+                </div>
 
                 {tapsErr && (
                   <div
-                    className="flex items-center gap-1.5 text-[12px] text-danger"
+                    className="sm:col-span-2 flex items-center gap-1.5 text-[12px] text-danger"
                     role="alert"
                     data-testid="ups-taps-error"
                   >
@@ -570,7 +573,7 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
                 )}
 
                 <span
-                  className="text-[10px] text-ink-subtle"
+                  className="sm:col-span-2 text-[10px] text-ink-subtle"
                   data-testid={isFftEngine ? "ups-taps-fft-hint" : "ups-taps-soxr-hint"}
                 >
                   {isFftEngine ? t("ups.tapsFftHint") : t("ups.tapsSoxrHint")}

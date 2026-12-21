@@ -4,6 +4,7 @@ import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { isLoadAdvisorV2, tierNameLabel } from "@/utils/loadAdvisor";
 import type { QualityState } from "@/ws/protocol";
+import { LIM_OVS_LABELS, LOUD_MODE_KEYS } from "./modules/moduleModeLabels";
 
 /** A fokozat megjelenített neve (a translate kulcsai: sq.tierLow / sq.tierBalanced / sq.tierBest) */
 export function tierLabel(tier: QualityState["tier"], t: (key: string) => string): string {
@@ -15,8 +16,11 @@ export function tierLabel(tier: QualityState["tier"], t: (key: string) => string
   }
 }
 
-/** Az élő korlát miatt leváltott modul módnevének rövid szövege (IIR, FIR, FFT, SPM stb.) */
-function liveModeText(id: string, q: QualityState): string {
+/**
+ * Az élő korlát miatt leváltott modul ténylegesen futó módjának neve. A loudness és a limiter a panel
+ * választójának feliratát kapja (fordítva), így a jelzősor ugyanazt írja, mint a választó.
+ */
+export function liveModeText(id: string, q: QualityState, t: (key: string) => string): string {
   const m = q.live.modes;
   switch (id) {
     case "eq": {
@@ -27,11 +31,12 @@ function liveModeText(id: string, q: QualityState): string {
       return m.subsonic === 0 ? "IIR" : "FIR";
     case "mono":
       return m.mono === 0 ? "IIR" : "FIR";
-    case "loudness":
-      // 0 = IIR-szerű, 2/4 = FFT hossz; a legfontosabb eset a 0
-      return m.loudness === 0 ? "IIR" : String(m.loudness);
+    case "loudness": {
+      const key = LOUD_MODE_KEYS[m.loudness];
+      return key ? t(key) : String(m.loudness);
+    }
     case "limiter":
-      return m.limiterOversampling === 0 ? "ki" : String(m.limiterOversampling);
+      return LIM_OVS_LABELS[m.limiterOversampling] ?? String(m.limiterOversampling);
     default:
       return "";
   }
@@ -45,7 +50,7 @@ export function QualityNote({ id }: { id: string }) {
   const lang = useAppStore((s) => s.lang);
   const quality = useDspStore((s) => s.quality);
   if (!quality || !quality.live.overrides.includes(id)) return null;
-  const mode = liveModeText(id, quality);
+  const mode = liveModeText(id, quality, (key) => translate(lang, key));
   const text = translate(lang, "sq.liveOverride", { mode, ms: quality.liveCapMs });
   return (
     <p
@@ -108,7 +113,15 @@ export function SoundQualityCard() {
         </div>
       )}
       <div className="flex items-center justify-between gap-1 text-[11px] text-ink-muted">
-        <span className="font-mono tabular-nums">{t("sq.liveMs")}: {msText}</span>
+        <span className="font-mono tabular-nums">
+          {t("sq.liveMs")}: {msText}
+          {quality.liveCap?.active && quality.liveCap.reason !== "unavailable" && (
+            <span className="font-sans text-accent-text" data-testid="sound-quality-cap-badge">
+              {" · "}
+              {t("sq.cap.badge")}
+            </span>
+          )}
+        </span>
         <button
           type="button"
           className="text-accent hover:underline bg-transparent border-0 p-0 cursor-pointer text-[11px] shrink-0"

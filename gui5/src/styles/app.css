@@ -719,6 +719,17 @@
 .aq-eqbtns > * {
   min-width: 0;
 }
+/* Keskeny kártyán az egyenlő oszlopok a legszélesebb felirat alá szűkülhetnek. Ilyenkor a felirat a gombon belül
+ * tördelődik, és a gomb magasabb lesz (a fix h-[…] magasság helyett legalább a gombmagasság), ahelyett hogy a
+ * szöveg kilógna a gombból. Ha elfér, minden marad egysoros. */
+.aq-eqbtns > .aq-btn {
+  height: auto;
+  padding-block: 4px;
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: center;
+  line-height: 1.2;
+}
 
 /* R19: párbeszédablakok alsó gombsora – egységes minimális szélesség (a hosszú feliratú gomb nőhet) */
 .aq-actions > .aq-btn {
