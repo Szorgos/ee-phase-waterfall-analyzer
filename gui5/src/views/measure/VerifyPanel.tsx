@@ -108,7 +108,7 @@ function ProposalTable({
       {same > 0 && (
         <button
           type="button"
-          className="aq-btn aq-btn-ghost self-start h-[24px] px-2 text-[11px]"
+          className="aq-btn aq-btn-ghost self-start"
           aria-expanded={showAll}
           onClick={() => setShowAll((v) => !v)}
           data-testid={`${testId}-unchanged`}
@@ -348,7 +348,7 @@ export function VerifyPanel({ t }: { t: T }) {
               {verifyCap && (
                 <button
                   type="button"
-                  className="aq-btn self-start h-[28px] text-[12px]"
+                  className="aq-btn self-start"
                   disabled={room.sweepRunning}
                   onClick={() => {
                     setRoomVerifyMode(true);
@@ -364,7 +364,7 @@ export function VerifyPanel({ t }: { t: T }) {
           ) : (
             <button
               type="button"
-              className="aq-btn aq-btn-primary self-start h-[30px] text-[12px]"
+              className="aq-btn aq-btn-primary self-start h-[30px]"
               disabled={room.sweepRunning}
               onClick={() => applyRoomRefine()}
               data-testid="btn-verify-apply"

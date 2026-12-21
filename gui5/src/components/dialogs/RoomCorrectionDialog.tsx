@@ -846,7 +846,7 @@ export function RoomCorrectionDialog() {
                         {raisedLevel > room.levelDb && (
                           <button
                             type="button"
-                            className="aq-btn h-[28px] text-[11px] self-start"
+                            className="aq-btn self-start"
                             onClick={retryVerifyLouder}
                             data-testid="btn-room-verify-louder"
                           >
@@ -859,7 +859,7 @@ export function RoomCorrectionDialog() {
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        className="aq-btn h-[32px] text-[12px]"
+                        className="aq-btn h-[32px]"
                         onClick={prepareNextVerifyPoint}
                         data-testid="btn-room-verify-next"
                       >
@@ -868,7 +868,7 @@ export function RoomCorrectionDialog() {
                       </button>
                       <button
                         type="button"
-                        className="aq-btn aq-btn-primary h-[32px] text-[12px]"
+                        className="aq-btn aq-btn-primary h-[32px]"
                         onClick={viewVerifyResult}
                         data-testid="btn-room-verify-view"
                       >
@@ -1078,7 +1078,7 @@ export function RoomCorrectionDialog() {
                 {verifyMode && room.measureError === "NO_POINTS" && !room.sweepRunning && (
                   <button
                     type="button"
-                    className="aq-btn h-[30px] text-[12px] self-start"
+                    className="aq-btn h-[30px] self-start"
                     disabled={!connected || remoteNeedsTest || pathTestRunning}
                     onClick={startRawInstead}
                     data-testid="btn-room-verify-start-raw"

@@ -245,7 +245,7 @@ export function CorrectionPanel({ t }: { t: T }) {
             )}
             <button
               type="button"
-              className="aq-btn h-[30px] text-[12px]"
+              className="aq-btn h-[30px]"
               disabled={room.sweepRunning}
               onClick={() => {
                 setRoomVerifyMode(true);

@@ -238,7 +238,7 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
                 </span>
                 <button
                   type="button"
-                  className="aq-btn h-6 w-7 p-0 shrink-0"
+                  className="aq-btn w-7 p-0 shrink-0"
                   aria-label={t("verify.deletePointNamed", { n: idx + 1 })}
                   title={t("verify.deletePoint")}
                   disabled={!model.connected || room.loadedFromFile || room.sweepRunning}
