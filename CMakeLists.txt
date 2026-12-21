@@ -494,7 +494,6 @@ if(WIN32)
             ${CMAKE_CURRENT_SOURCE_DIR}/gui5/dist/app.css
             ${CMAKE_CURRENT_SOURCE_DIR}/autoeq_index.js
             ${CMAKE_CURRENT_SOURCE_DIR}/gui_i18n.js
-            ${CMAKE_CURRENT_SOURCE_DIR}/gui_player.js
             ${CMAKE_CURRENT_SOURCE_DIR}/import_parser.js
             ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party/three/three.min.js
             ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party/three/LICENSE
@@ -515,7 +514,6 @@ if(WIN32)
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/gui5/dist/app.css ${EE_PAYLOAD_DIR}/gui5_css.bin
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/autoeq_index.js ${EE_PAYLOAD_DIR}/autoeq.bin
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/gui_i18n.js ${EE_PAYLOAD_DIR}/i18n.bin
-            COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/gui_player.js ${EE_PAYLOAD_DIR}/player.bin
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/import_parser.js ${EE_PAYLOAD_DIR}/importparser.bin
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party/three/three.min.js ${EE_PAYLOAD_DIR}/three.bin
             COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party/three/LICENSE ${EE_PAYLOAD_DIR}/threelic.bin
@@ -537,7 +535,6 @@ if(WIN32)
             "FILE_GUI5_CSS|gui\\gui5\\app.css\n"
             "FILE_AUTOEQ|gui\\autoeq_index.js\n"
             "FILE_I18N|gui\\gui_i18n.js\n"
-            "FILE_PLAYERJS|gui\\gui_player.js\n"
             "FILE_IMPORTJS|gui\\import_parser.js\n"
             "FILE_THREE|gui\\three.min.js\n"
             "FILE_THREELIC|gui\\three.js-LICENSE.txt\n"
@@ -557,7 +554,6 @@ if(WIN32)
             "FILE_GUI5_CSS RCDATA \"${EE_PAYLOAD_DIR}/gui5_css.bin\"\n"
             "FILE_AUTOEQ RCDATA \"${EE_PAYLOAD_DIR}/autoeq.bin\"\n"
             "FILE_I18N RCDATA \"${EE_PAYLOAD_DIR}/i18n.bin\"\n"
-            "FILE_PLAYERJS RCDATA \"${EE_PAYLOAD_DIR}/player.bin\"\n"
             "FILE_IMPORTJS RCDATA \"${EE_PAYLOAD_DIR}/importparser.bin\"\n"
             "FILE_THREE RCDATA \"${EE_PAYLOAD_DIR}/three.bin\"\n"
             "FILE_THREELIC RCDATA \"${EE_PAYLOAD_DIR}/threelic.bin\"\n"
@@ -602,7 +598,6 @@ if(APPLE)
         ${CMAKE_CURRENT_SOURCE_DIR}/gui_integrated_system.html
         ${CMAKE_CURRENT_SOURCE_DIR}/autoeq_index.js
         ${CMAKE_CURRENT_SOURCE_DIR}/gui_i18n.js
-        ${CMAKE_CURRENT_SOURCE_DIR}/gui_player.js
         ${CMAKE_CURRENT_SOURCE_DIR}/import_parser.js
         ${CMAKE_CURRENT_SOURCE_DIR}/windows/third_party/three/three.min.js)
     # Mikrofonfelvétel (Core Audio) alaptesztje – hangeszköz nélküli CI-gépen is fut
@@ -795,7 +790,7 @@ if(BUILD_PIPEWIRE_PLUGIN AND NOT WIN32 AND NOT APPLE)
     if(TARGET aqulify-gui)
         install(TARGETS aqulify-gui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     endif()
-    install(FILES gui_integrated_system.html autoeq_index.js gui_i18n.js gui_player.js import_parser.js windows/third_party/three/three.min.js
+    install(FILES gui_integrated_system.html autoeq_index.js gui_i18n.js import_parser.js windows/third_party/three/three.min.js
             DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui)
     install(FILES gui5/dist/index.html gui5/dist/app.js gui5/dist/app.css
             DESTINATION ${CMAKE_INSTALL_DATADIR}/aqulify/gui/gui5)

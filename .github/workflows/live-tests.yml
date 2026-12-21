@@ -8,7 +8,6 @@ on:
     paths:
       - "include/**"
       - "src/**"
-      - "gui_integrated_system.html"
       - "gui_i18n.js"
       - "gui5/**"
       - "tests/live/**"

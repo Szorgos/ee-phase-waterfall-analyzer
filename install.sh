@@ -1319,7 +1319,9 @@ mkdir -p "$BIN_DIR" "$GUI_DIR" "$APP_DIR" "$ICON_DIR" "$UNIT_DIR" "$PIXMAP_DIR"
 install -m 755 build/aqulify-engine "$BIN_DIR/aqulify-engine"
 # 2.x: a beépített lejátszó parancssori indítója (aqulify-play <fájl>)
 if [ -x build/aqulify-play ]; then install -m 755 build/aqulify-play "$BIN_DIR/aqulify-play"; fi
-install -m 644 gui_integrated_system.html autoeq_index.js gui_i18n.js gui_player.js import_parser.js "$GUI_DIR/"
+install -m 644 gui_integrated_system.html autoeq_index.js gui_i18n.js import_parser.js "$GUI_DIR/"
+# A régi (4.x) felület már nem szállított fájlja: frissítéskor ne maradjon ott
+rm -f "$GUI_DIR/gui_player.js"
 mkdir -p "$GUI_DIR/gui5"
 install -m 644 gui5/dist/index.html gui5/dist/app.js gui5/dist/app.css "$GUI_DIR/gui5/"
 install -m 644 windows/third_party/three/three.min.js "$GUI_DIR/three.min.js"
