@@ -3964,6 +3964,9 @@ public:
             // U3: ellenőrző mérés (start_measurement "verify": true, verify_* / refine_* mezők). A régebbi motor a
             // "verify" mezőt nem ismeri, és nyers mérésként a nyers pontokat cserélné le; a felület ezért csak ennél kér ilyet.
             caps += ",\"room_verify\"";
+            // Basszus-összhang L4: start_measurement "channel": "sum" (csak "verify": true mellett). A régebbi motor
+            // a "sum"-ot "both"-ként mérné, ezért a felület csak ennél küldi.
+            caps += ",\"measure_sum\"";
             if (micCal_) caps += ",\"mic_cal_store\"";   // K2: kalibrációtár a motorban (mic_cal_*)
             if (remoteMic_) caps += ",\"remote_mic\"";   // K2: telefonos mérőmikrofon (remote_mic_*, AEMR)
             hasCap = true;
@@ -4687,6 +4690,12 @@ private:
         const bool append = msg.get("append") && msg.get("append")->b;
         // U1: opcionális "verify": true – ellenőrző mérés a korrekcióval. A régi kliens nem küldi: a mérés a régi.
         const bool verify = msg.get("verify") && msg.get("verify")->b;
+        // Basszus-összhang L4 (caps "measure_sum"): "sum" = a két hangszóró együtt, csak ellenőrző mérésként
+        const bool sum = channel == "sum";
+        if (sum && !verify) {
+            sendText("{\"type\":\"measurement_error\",\"step_id\":\"measuring\",\"error\":\"BAD_PARAMS\",\"message\":\"Az összeg-mérés csak ellenőrző mérésként indítható.\"}");
+            return;
+        }
 
         aqulify::room::MeasureConfig mcfg{};
         mcfg.channel = channel;
@@ -4719,7 +4728,13 @@ private:
                 return;
             }
         }
-        lastMeasureConfig_ = mcfg;
+        {
+            // L4: az összeg-mérés után a csúszkás újraszámolás a nyers pontok csatornájával megy tovább (a "sum" csak
+            // ennek az ellenőrző mérésnek az eredményében szerepel)
+            const std::string baseChannel = lastMeasureConfig_.channel;
+            lastMeasureConfig_ = mcfg;
+            if (sum) lastMeasureConfig_.channel = baseChannel;
+        }
 
         if (!measure_) {
             // Szigorú szabály: a termékkódban NEM lehet hamis szimuláció!

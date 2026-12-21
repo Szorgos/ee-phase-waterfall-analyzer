@@ -308,6 +308,11 @@ public:
      */
     bool startMeasurement(const MeasureConfig& cfg, const std::string& device, std::string& error, bool append = false,
                           bool verify = false) {
+        // Basszus-összhang L4: az összeg-mérés ("sum") csak ellenőrző mérésként indul (a nyers pontok nem változnak)
+        if (cfg.channel == "sum" && !verify) {
+            error = "BAD_PARAMS";
+            return false;
+        }
         if (!begin(error)) return false;
         if (verify && pointCount() == 0) {
             finish();
@@ -899,9 +904,12 @@ private:
      * a jobb csatorna sweepje – a két sweep távolsága a fájlban mintapontos, így a bal–jobb érkezési különbség és
      * polaritás összevethető (két külön mérésnél a lejátszás indulásának ütemezése ezt elrontaná). Pontosság: a
      * mikrofon és a hangkártya órájának eltérése (tipikusan 20–100 ppm) a két sweep kezdete közti ~(T + 1) s alatt
-     * legfeljebb néhány tized ms.
+     * legfeljebb néhány tized ms. "sum" (L4, csak ellenőrző mérés): ugyanaz a sweep egyszerre mindkét csatornán,
+     * csatornánként kSumAttenuation-nel halkabban; egy felvétel, egy válasz ("mono" IR) – a két hangszóró összege.
      */
     static constexpr double kGapSec = 1.0;
+    /** L4: az összeg-mérés ("sum") csatornánkénti szintje az egycsatornáshoz képest (0,5 = −6,02 dB). */
+    static constexpr float kSumAttenuation = 0.5f;
 
     void runMeasurement(MeasureConfig cfg, const std::string& device, bool append, bool verify = false) {
         // F0a: keepIr mellett az ellenőrző pont IR-je is megmarad (getIr, responseJson, elemzés: a közös azonosítóval)
@@ -910,9 +918,14 @@ private:
         // U2: a lánc EQ-ja, ahogy az ellenőrző mérés alatt szól (a Verify mód nem nyúl hozzá); a finomítás ebből indul
         const bool knowChain = verify && static_cast<bool>(d_.chainEq);
         const ChainEq chainSnap = knowChain ? d_.chainEq() : ChainEq{};
-        const float amp = static_cast<float>(std::pow(10.0, std::clamp(cfg.levelDb, -60.0f, -6.0f) / 20.0));
+        // Basszus-összhang L4, "sum": ugyanaz a sweep egyszerre mindkét csatornán, csatornánként kSumAttenuation-nel
+        // (−6,02 dB) halkabban, így két koherensen összeadódó hangszóró együtt sem hangosabb az egycsatornás mérésnél.
+        // A bemelegítő zaj és a (telefonos) pilot is ebből a szintből számol.
+        const bool sum = cfg.channel == "sum";
+        const float amp = static_cast<float>(std::pow(10.0, std::clamp(cfg.levelDb, -60.0f, -6.0f) / 20.0)) *
+                          (sum ? kSumAttenuation : 1.0f);
         const auto sweep = generateLogSweep(cfg.startFreq, cfg.endFreq, cfg.durationSec, kRate, amp);
-        const bool both = cfg.channel != "left" && cfg.channel != "right";
+        const bool both = cfg.channel != "left" && cfg.channel != "right" && !sum;
         // "Zengés" mód: hosszabb lecsengés, és "mindkettő" módban a szünet is nő, hogy a bal csatorna lecsengése is a
         // bal felvételbe essen. Alapértéknél (1,5 s) a szünet és a vágás helye a sweephez képest a régi.
         const double tailSec = std::clamp(static_cast<double>(cfg.tailSec), kTailSec, kMaxTailSec);
@@ -979,6 +992,9 @@ private:
             if (both) {
                 st[(sweepStart + i) * 2] = sweep[i];
                 st[(secondStart + i) * 2 + 1] = sweep[i];
+            } else if (sum) {
+                st[(sweepStart + i) * 2] = sweep[i];
+                st[(sweepStart + i) * 2 + 1] = sweep[i];
             } else {
                 st[(sweepStart + i) * 2 + (cfg.channel == "right" ? 1 : 0)] = sweep[i];
             }
@@ -1461,6 +1477,10 @@ private:
         for (const auto& p : vpts) {
             if (!sameChainEq(p.chain, chain)) { vb.stop = RefineStop::ChainChanged; return; }
             if (p.channel != vch) vch = "mixed";
+        }
+        // L4: az összeg-mérés (a két hangszóró együtt) egyik EQ-görbének sem a mérése: nincs finomítás
+        for (const auto& p : vpts) {
+            if (p.channel == "sum") { vb.stop = RefineStop::ChannelMismatch; return; }
         }
         const bool lrAvail = rawL.size() == vpts.size() && rawR.size() == vpts.size();
         const std::vector<EqBandPod> none;

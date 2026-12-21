@@ -5278,6 +5278,95 @@ static void testBridgeExcessCommonB1() {
 }
 
 /**
+ * Basszus-összhang L4: start_measurement "channel": "sum" a valódi hídon. Képességjelző (measure_sum); "verify" nélkül
+ * BAD_PARAMS, és nincs lejátszás; "verify": true mellett ellenőrző pont (a nyers pontok száma marad), az eredmény
+ * channel "sum", a finomító kör channel_mismatch okkal kimarad, és a későbbi újraszámolás a nyers pontok csatornájával
+ * megy. A hurok a két csatornát összeadja (mint a szobában két koherens hangszóró): a −6 dB-es csatornánkénti szint
+ * miatt az összeg csúcsa sem nagyobb az egycsatornás mérésénél.
+ */
+static void testBridgeMeasureSumL4() {
+    std::printf("[25f] Híd: Basszus-összhang L4 (összeg-mérés): cap, verify-kapu, ellenőrző pont, finomítás nélkül\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    LoopU1 loop;
+    int plays = 0;
+    float monoPeak = 0.0f;   // a legutóbbi lejátszás összegének csúcsa (a hurok L + R-t vesz fel)
+    cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
+    cb.playerOpen = [&](const std::string& path, std::string&) {
+        const bool ok = loop.play(path);
+        std::lock_guard<std::mutex> lk(loop.mu);
+        ++plays;
+        monoPeak = 0.0f;
+        for (float v : loop.mono) monoPeak = std::max(monoPeak, std::fabs(v));
+        return ok;
+    };
+    cb.playerStop = [] {};
+
+    WebSocketBridge bridge(28908);
+    const bool started = bridge.start(cb);
+    CHECK(started, "L4: a híd elindul a 28908-as porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(28908, "/", &first);
+    CHECK(s != net::kInvalidSocket, "L4: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    const std::string st = wsWaitFor(s, "\"modules\"", 2000);
+    CHECK(st.find("\"measure_sum\"") != std::string::npos, "L4.1 state.caps tartalmazza a measure_sum-ot");
+    auto playsNow = [&] { std::lock_guard<std::mutex> lk(loop.mu); return plays; };
+    auto peakNow = [&] { std::lock_guard<std::mutex> lk(loop.mu); return monoPeak; };
+
+    // verify nélkül: hibaüzenet, mérés nincs (pont nélkül és ponttal sem)
+    wsSendText(s, R"({"type":"start_measurement","channel":"sum","duration":0.5,"level_db":-20,"target":"flat"})");
+    const std::string e0 = wsWaitFor(s, "\"measurement_error\"", 3000);
+    CHECK(e0.find("\"BAD_PARAMS\"") != std::string::npos && e0.find("\"step_id\":\"measuring\"") != std::string::npos,
+          "L4.2 \"sum\" verify nélkül: BAD_PARAMS (%s)", e0.c_str());
+    CHECK(playsNow() == 0, "L4.2 nincs lejátszás");
+
+    wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20,"target":"flat"})");
+    const std::string r0 = wsWaitFor(s, "\"measurement_result\"", 20000);
+    CHECK(!r0.empty() && r0.find("\"point_count\":1") != std::string::npos, "L4.3 korrekció nélküli bal pont");
+    CHECK(waitMeasureIdle(s), "L4.3 a mérés munkaszála befejeződött");
+    const float singlePeak = peakNow();
+
+    wsSendText(s, R"({"type":"start_measurement","channel":"sum","duration":0.5,"level_db":-20,"target":"flat","verify":false})");
+    const std::string e1 = wsWaitFor(s, "\"measurement_error\"", 3000);
+    CHECK(e1.find("\"BAD_PARAMS\"") != std::string::npos && playsNow() == 1,
+          "L4.4 \"sum\" \"verify\": false mellett is BAD_PARAMS, nincs lejátszás");
+
+    wsSendText(s, R"({"type":"start_measurement","channel":"sum","duration":0.5,"level_db":-20,"target":"flat","verify":true,"keep_ir":true})");
+    const std::string started1 = wsWaitFor(s, "\"measurement_started\"", 3000);
+    CHECK(started1.find("\"channel\":\"sum\"") != std::string::npos && started1.find("\"verify\":true") != std::string::npos,
+          "L4.5 measurement_started: channel sum, verify");
+    const std::string r1 = wsWaitFor(s, "\"verify_point_count\"", 20000);
+    CHECK(waitMeasureIdle(s), "L4.5 a mérés munkaszála befejeződött");
+    const float sumPeak = peakNow();
+    std::printf("   -> a hurok csúcsa: egycsatornás %.4f, összeg (L + R) %.4f (%+.2f dB)\n", singlePeak, sumPeak,
+                20.0 * std::log10(std::max(1e-9f, sumPeak) / std::max(1e-9f, singlePeak)));
+    CHECK(r1.find("\"channel\":\"sum\"") != std::string::npos && r1.find("\"verify\":true") != std::string::npos &&
+              r1.find("\"verify_point_count\":1") != std::string::npos && r1.find("\"point_count\":1") != std::string::npos,
+          "L4.5 ellenőrző eredmény: channel sum, 1 ellenőrző pont, a nyers pontok száma 1 maradt");
+    CHECK(r1.find("\"verify_measured_dbs\"") != std::string::npos, "L4.5 verify_measured_dbs megvan");
+    CHECK(r1.find("\"refine_stop_reason\":\"channel_mismatch\"") != std::string::npos &&
+              r1.find("\"refine_bands\"") == std::string::npos,
+          "L4.6 a finomító kör kimarad: channel_mismatch, nincs refine_bands");
+    CHECK(singlePeak > 0.0f && sumPeak <= singlePeak * 1.02f && sumPeak >= singlePeak * 0.9f,
+          "L4.7 a két csatorna összege nem hangosabb az egycsatornás mérésnél (%.4f <= %.4f)", sumPeak, singlePeak);
+
+    // A csúszkás újraszámolás a nyers pontok csatornájával (a "sum" csak a fenti eredményben)
+    wsSendText(s, R"({"type":"measurement_recompute","smoothing":3})");
+    const std::string rc = wsWaitFor(s, "\"measurement_result\"", 5000);
+    CHECK(rc.find("\"channel\":\"left\"") != std::string::npos && rc.find("\"verify_point_count\":1") != std::string::npos,
+          "L4.8 újraszámolás: channel left, az ellenőrző pont megmaradt");
+    net::closeSocket(s);
+    bridge.stop();
+}
+
+/**
  * Basszus-összhang L2: "analysis_request" kind "bass_joint" a valódi hídon, a digitális hurokkal mért „both” pontokból:
  * képességjelző, hibakódok (NO_POINTS, BAD_PARAMS, BAD_POINT, BUSY), a válasz mezői, és hogy a mono-keverés és a
  * mélyvágás a futó beállításból jön.
@@ -6018,6 +6107,12 @@ int main(int argc, char** argv) {
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a B1 hídteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
+    // "test_core l4": csak a Basszus-összhang L4 hídtesztje (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "l4") {
+        testBridgeMeasureSumL4();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az L4 hídteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core l2": csak a Basszus-összhang L2 hídtesztje (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "l2") {
         testBridgeBassJointL2();
@@ -6075,6 +6170,7 @@ int main(int argc, char** argv) {
     testBridgeVerifyIrF0();
     testBridgeExcessCommonB1();
     testBridgeBassJointL2();
+    testBridgeMeasureSumL4();
     testBridgeSetMonoModes();
     testBridgeQualityTier();
     testBridgeLoadAdvisor();

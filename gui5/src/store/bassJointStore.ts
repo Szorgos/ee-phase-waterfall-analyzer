@@ -8,6 +8,8 @@ import { create } from "zustand";
 import {
   BASS_JOINT_DEFAULTS,
   BASS_JOINT_TIMEOUT_MS,
+  SUM_CHECK_TIMEOUT_MS,
+  hasMeasureSumCap,
   bassJointRequest,
   planBassJointApply,
   planIsEmpty,
@@ -18,10 +20,31 @@ import {
   type EqState,
 } from "@/dsp/bassJoint";
 import { useDspStore } from "@/store/dspStore";
-import type { AnalysisBassJointResult, MeasurementErrorMessage, ServerMessage } from "@/ws/protocol";
+import { useToolsStore } from "@/store/toolsStore";
+import type {
+  AnalysisBassJointResult,
+  MeasurementErrorMessage,
+  MeasurementResultMessage,
+  ServerMessage,
+} from "@/ws/protocol";
 import { sendEngineMessage } from "@/ws/session";
 
 export type BassJointStatus = "idle" | "running" | "ok" | "error";
+
+/**
+ * L4: az összeg-mérés (a két hangszóró együtt, ellenőrző mérésként). `forReq`: annak az elemzésnek a `req`-je, amelynek
+ * az alkalmazott javaslatát a mérés ellenőrzi (új elemzés, alkalmazás vagy visszavonás után a mérés már nem rá vonatkozik).
+ */
+export interface SumCheckState {
+  status: BassJointStatus;
+  forReq: string | null;
+  freqs: number[];
+  measuredDb: number[];
+  /** A motor hibakódja (vagy „TIMEOUT”, „NOT_SENT”). */
+  error: string | null;
+}
+
+const SUM_IDLE: SumCheckState = { status: "idle", forReq: null, freqs: [], measuredDb: [], error: null };
 
 interface BassJointState {
   settings: BassJointSettings;
@@ -34,19 +57,28 @@ interface BassJointState {
   /** A hibás pont (BAD_POINT). */
   errorPointId: number | null;
   undo: BassJointUndo | null;
+  sum: SumCheckState;
   setSettings: (patch: Partial<BassJointSettings>) => void;
   request: () => boolean;
   apply: () => boolean;
   revert: () => boolean;
+  /** L4: összeg-mérés indítása (caps „measure_sum” és egy elemzés eredménye kell hozzá). */
+  startSumCheck: () => boolean;
   ingestServerMessage: (msg: ServerMessage) => void;
 }
 
 let seq = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
+let sumTimer: ReturnType<typeof setTimeout> | null = null;
 
 function clearTimer() {
   if (timer) clearTimeout(timer);
   timer = null;
+}
+
+function clearSumTimer() {
+  if (sumTimer) clearTimeout(sumTimer);
+  sumTimer = null;
 }
 
 /** A mostani EQ-állapot (a motor tükre a felületen). */
@@ -105,6 +137,7 @@ export const useBassJointStore = create<BassJointState>((set, get) => ({
   error: null,
   errorPointId: null,
   undo: readBassJointUndo(),
+  sum: SUM_IDLE,
 
   setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
 
@@ -148,7 +181,8 @@ export const useBassJointStore = create<BassJointState>((set, get) => ({
       eqOn: true,
       convOn: false,
     });
-    set({ undo });
+    clearSumTimer();
+    set({ undo, sum: SUM_IDLE });
     return true;
   },
 
@@ -167,11 +201,58 @@ export const useBassJointStore = create<BassJointState>((set, get) => ({
       convOn: b.convOn,
     });
     writeBassJointUndo(null);
-    set({ undo: null });
+    clearSumTimer();
+    set({ undo: null, sum: SUM_IDLE });
+    return true;
+  },
+
+  startSumCheck: () => {
+    const r = get().result;
+    if (!r || get().sum.status === "running") return false;
+    if (!hasMeasureSumCap(useDspStore.getState().caps)) return false;
+    const tools = useToolsStore.getState();
+    if (tools.room.sweepRunning || tools.room.levelCheckRunning) return false;
+    tools.startMeasurement({ verify: true, sum: true });
+    // A toolsStore a képességek hiányában nem áll mérésre (az el nem küldött üzenetet az időkorlát zárja le)
+    if (!useToolsStore.getState().room.sweepRunning) {
+      set({ sum: { ...SUM_IDLE, status: "error", forReq: r.req ?? null, error: "NOT_SENT" } });
+      return false;
+    }
+    clearSumTimer();
+    sumTimer = setTimeout(() => {
+      const s = get().sum;
+      if (s.status === "running") set({ sum: { ...s, status: "error", error: "TIMEOUT" } });
+    }, SUM_CHECK_TIMEOUT_MS);
+    set({ sum: { ...SUM_IDLE, status: "running", forReq: r.req ?? null } });
     return true;
   },
 
   ingestServerMessage: (msg) => {
+    // L4: az összeg-mérés eredménye (verify: true, channel: "sum") és hibája
+    const sum = get().sum;
+    if (sum.status === "running") {
+      if (msg.type === "measurement_result") {
+        const m = msg as MeasurementResultMessage;
+        if (m.verify === true && m.channel === "sum") {
+          clearSumTimer();
+          const measured = Array.isArray(m.verify_measured_dbs) ? m.verify_measured_dbs : [];
+          const freqs = Array.isArray(m.freqs) ? m.freqs : [];
+          set({
+            sum:
+              measured.length > 0 && measured.length === freqs.length
+                ? { ...sum, status: "ok", freqs, measuredDb: measured, error: null }
+                : { ...sum, status: "error", error: "NO_DATA" },
+          });
+        }
+      } else if (msg.type === "measurement_error") {
+        const m = msg as MeasurementErrorMessage;
+        // A mérés hibái (nem az elemzési kéréseké, amelyeknek `req`-jük van)
+        if (!m.req) {
+          clearSumTimer();
+          set({ sum: { ...sum, status: "error", error: m.error || "ERROR" } });
+        }
+      }
+    }
     const req = get().req;
     if (!req) return;
     if (msg.type === "analysis_result" && (msg as { kind?: string }).kind === "bass_joint") {

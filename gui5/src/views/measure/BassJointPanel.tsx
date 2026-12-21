@@ -11,7 +11,9 @@ import {
   bassJointGate,
   bassJointYRange,
   chosenModel,
+  compareSumCheck,
   hasBassJointCap,
+  hasMeasureSumCap,
   appliedState,
   looVerdict,
   planBassJointApply,
@@ -96,6 +98,7 @@ export function BassJointPanel({ t }: { t: T }) {
   const resultChannel = useToolsStore((s) => s.room.result?.channel ?? null);
   const pointsWithIr = useToolsStore((s) => s.room.points.filter((p) => p.has_ir).length);
   const editZone = useDspStore((s) => s.editZone);
+  const sumCap = useDspStore((s) => hasMeasureSumCap(s.caps));
   // A terv és az „él-e még” felirat a motor tükréből (bands, eqMode, modulok) számol
   const bands = useDspStore((s) => s.bands);
   const bandsR = useDspStore((s) => s.bandsR);
@@ -310,6 +313,70 @@ export function BassJointPanel({ t }: { t: T }) {
         >
           {t(applied === "active" ? "bj.appliedActive" : applied === "none" ? "bj.appliedNone" : "bj.appliedChanged")}
         </p>
+      )}
+
+      {r && m && applied === "active" && sumCap && <SumCheckView r={r} m={m} t={t} />}
+    </div>
+  );
+}
+
+/**
+ * L4: ellenőrzés méréssel. Az alkalmazott szűrőkkel a két hangfal együtt szól (összeg-mérés, ellenőrző pontként); a
+ * felület a mért görbét a hallgatóhely előrejelzésével veti össze, szintre igazítva. Csak mért számokat ír ki.
+ */
+function SumCheckView({ r, m, t }: { r: AnalysisBassJointResult; m: BassJointModel; t: T }) {
+  const sum = useBassJointStore((s) => s.sum);
+  const startSumCheck = useBassJointStore((s) => s.startSumCheck);
+  const busy = useToolsStore((s) => s.room.sweepRunning || s.room.levelCheckRunning);
+  const mine = sum.status !== "idle" && sum.forReq === (r.req ?? null);
+  const running = mine && sum.status === "running";
+  const cmp = useMemo(
+    () => (mine && sum.status === "ok" ? compareSumCheck(r, m, sum.freqs, sum.measuredDb) : null),
+    [mine, sum, r, m]
+  );
+  const point = r.point_ids[0] ?? 1;
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-border pt-2" data-testid="bj-sum">
+      <p className="m-0 text-ink">{t("bj.sum.title")}</p>
+      <p className="m-0 text-[11px] text-ink-muted">{t("bj.sum.hint", { point })}</p>
+      <button
+        type="button"
+        className="aq-btn h-[30px] text-[12px]"
+        disabled={running || busy}
+        onClick={() => startSumCheck()}
+        data-testid="bj-sum-run"
+      >
+        {running ? t("bj.sum.running") : t("bj.sum.run")}
+      </button>
+      {mine && sum.status === "error" && (
+        <p className="m-0 text-ink" role="alert" data-testid="bj-sum-error">
+          {t("bj.sum.err", { code: sum.error ?? "–" })}
+        </p>
+      )}
+      {mine && sum.status === "ok" && !cmp && (
+        <p className="m-0 text-ink" role="status" data-testid="bj-sum-nodata">
+          {t("bj.sum.noData")}
+        </p>
+      )}
+      {cmp && (
+        <div className="flex flex-col gap-1" data-testid="bj-sum-result">
+          <p className="m-0 text-ink tabular-nums" data-testid="bj-sum-dev">
+            {t("bj.sum.deviation", { db: fmt(cmp.deviationRmsDb), lo: cmp.fLo, hi: cmp.fHi })}
+          </p>
+          <p className="m-0 text-[11px] text-ink-muted tabular-nums" data-testid="bj-sum-residual">
+            {t("bj.sum.residual", { meas: fmt(cmp.measuredResidualDb), pred: fmt(cmp.predictedResidualDb) })}
+          </p>
+          {cmp.spreadDb !== null && (
+            <p className="m-0 text-[11px] text-ink-muted tabular-nums" data-testid="bj-sum-spread">
+              {t("bj.sum.spread", { db: fmt(cmp.spreadDb) })}
+            </p>
+          )}
+          {cmp.worse && (
+            <p className="m-0 rounded-sm border border-warn/60 bg-warn/15 p-2 text-ink" role="note" data-testid="bj-sum-worse">
+              {t("bj.sum.worse", { diff: fmt(cmp.measuredResidualDb - cmp.predictedResidualDb) })}
+            </p>
+          )}
+        </div>
       )}
     </div>
   );

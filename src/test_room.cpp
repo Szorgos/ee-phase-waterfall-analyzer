@@ -5830,6 +5830,72 @@ static std::complex<double> dftAtDelay(const std::vector<float>& y, double f, do
 
 } // namespace l1
 
+/**
+ * Basszus-összhang L4: összeg-mérés ("sum") a valódi MeasurementSession-nel. Verify nélkül nem indul (BAD_PARAMS); verify
+ * mellett ugyanaz a sweep egyszerre szól a két csatornán, csatornánként az egycsatornás mérés szintje −6 dB-lel
+ * (a két koherens hangszóró összege így nem hangosabb); a pont ellenőrző pont ("mono" IR-rel), a finomítás kimarad.
+ */
+static void testL4SumMeasure() {
+    std::printf("\n[L4] Összeg-mérés: verify-kapu, egyszerre szóló, −6 dB-es csatornák, finomítás nélkül\n");
+    FakeWorld w;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    SessionDeps deps = fakeDeps(w);
+    deps.warmup = false;
+    deps.chainEq = [] { ChainEq c; c.eqOn = true; return c; };
+    MeasurementSession s(std::move(deps));
+    MeasureConfig cfg;
+    cfg.durationSec = 0.5f;
+    cfg.targetType = "flat";
+    cfg.keepIr = true;
+    std::string err;
+    auto clearPosts = [&w] { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); };
+    auto peakOf = [](const std::vector<float>& x) { float p = 0.0f; for (float v : x) p = std::max(p, std::fabs(v)); return p; };
+    auto firstNonZero = [](const std::vector<float>& x) { size_t i = 0; while (i < x.size() && x[i] == 0.0f) ++i; return i; };
+
+    cfg.channel = "sum";
+    CHECK(!s.startMeasurement(cfg, "mic1", err, false, true) && err == "NO_POINTS",
+          "L4.1 korrekció nélküli pont nélkül az összeg-mérés sem indul (%s)", err.c_str());
+    err.clear();
+    CHECK(!s.startMeasurement(cfg, "mic1", err, false, false) && err == "BAD_PARAMS" && !s.busy(),
+          "L4.2 verify nélkül BAD_PARAMS, nincs mérés (%s)", err.c_str());
+
+    cfg.channel = "left";
+    clearPosts();
+    CHECK(s.startMeasurement(cfg, "mic1", err, false, false), "L4.3 bal mérés indul (%s)", err.c_str());
+    CHECK(!waitFor(w, s, "measurement_result", 20.0).empty(), "L4.3 bal eredmény");
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    float pkSingle = 0.0f;
+    { std::lock_guard<std::mutex> lk(w.mu); pkSingle = peakOf(w.playedL); }
+
+    cfg.channel = "sum";
+    clearPosts();
+    CHECK(s.startMeasurement(cfg, "mic1", err, false, true), "L4.4 összeg-mérés indul (%s)", err.c_str());
+    const std::string r = waitFor(w, s, "measurement_result", 20.0);
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    float pkL = 0.0f, pkR = 0.0f;
+    size_t f0L = 0, f0R = 0;
+    {
+        std::lock_guard<std::mutex> lk(w.mu);
+        pkL = peakOf(w.playedL);
+        pkR = peakOf(w.playedR);
+        f0L = firstNonZero(w.playedL);
+        f0R = firstNonZero(w.playedR);
+    }
+    const double relL = 20.0 * std::log10(std::max(1e-9f, pkL) / pkSingle);
+    const double relR = 20.0 * std::log10(std::max(1e-9f, pkR) / pkSingle);
+    std::printf("   -> csúcs: egycsatornás %.4f; összeg-mérés bal %.4f (%+.2f dB), jobb %.4f (%+.2f dB); kezdet %zu / %zu\n",
+                pkSingle, pkL, relL, pkR, relR, f0L, f0R);
+    CHECK(pkSingle > 0.0f && relL <= -6.0 + 0.05 && relR <= -6.0 + 0.05 && relL >= -6.5 && relR >= -6.5,
+          "L4.5 csatornánkénti csúcs <= az egycsatornás - 6 dB (bal %+.2f, jobb %+.2f dB)", relL, relR);
+    CHECK(f0L == f0R && f0L < w.playedL.size(), "L4.6 a két csatorna egyszerre indul (%zu = %zu)", f0L, f0R);
+    CHECK(r.find("\"channel\":\"sum\"") != std::string::npos && r.find("\"verify_point_count\":1") != std::string::npos &&
+              r.find("\"point_count\":1") != std::string::npos,
+          "L4.7 ellenőrző pont (a nyers pontok száma 1 maradt)");
+    CHECK(r.find("\"refine_stop_reason\":\"channel_mismatch\"") != std::string::npos && r.find("\"refine_bands\"") == std::string::npos,
+          "L4.8 a finomító kör kimarad: channel_mismatch");
+    CHECK(s.verifyPointCount() == 1 && s.pointCount() == 1, "L4.9 1 ellenőrző és 1 nyers pont");
+}
+
 static void testL1BassJoint() {
     std::printf("[L1] Basszus-összhang: együttes optimalizáló (bass_joint.hpp)\n");
     using namespace l1;
@@ -6098,6 +6164,12 @@ static void testL1BassJoint() {
 }
 
 int main(int argc, char** argv) {
+    // "test_room l4": csak a basszus-összhang L4 szakasza (a mutánspróbához)
+    if (argc > 1 && std::string(argv[1]) == "l4") {
+        testL4SumMeasure();
+        std::printf("\nSIKER: az L4 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room l1": csak a basszus-összhang L1 szakasza (a mutánspróbához)
     if (argc > 1 && std::string(argv[1]) == "l1") {
         testL1BassJoint();
@@ -6222,6 +6294,7 @@ int main(int argc, char** argv) {
     testB1ExcessCommon();
     testL0BassPair();
     testL1BassJoint();
+    testL4SumMeasure();
     k2remote::codecAndHub();
     k2remote::alignOffline();
     k2remote::pathTestOffline();

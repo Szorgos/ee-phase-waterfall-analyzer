@@ -2837,5 +2837,20 @@
   "bj.appliedChanged": "Az EQ az alkalmazás óta megváltozott. A „Vissza” az alkalmazás előtti EQ-t állítja vissza.",
   "bj.looNeutral": "Kihagyásos ellenőrzés: a kimaradt pontokon nem változik (átlag {mean} dB).",
   "bj.plan.nothing": "Nincs mit javítani: a mért basszus a célgörbén belül van, a javaslatban nincs sáv.",
-  "bj.appliedNone": "A motor EQ-jában most nincs basszus-összhang sáv. A „Vissza” az alkalmazás előtti EQ-t állítja vissza."
+  "bj.appliedNone": "A motor EQ-jában most nincs basszus-összhang sáv. A „Vissza” az alkalmazás előtti EQ-t állítja vissza.",
+  "bj.sum.title": "Ellenőrzés méréssel",
+  "bj.sum.hint": "Az alkalmazott szűrőkkel a két hangfal egyszerre szól, csatornánként 6 dB-lel halkabban a mérési szintnél. A mikrofon a hallgatóhelyen ({point}. pont) legyen.",
+  "bj.sum.run": "Ellenőrző mérés (együtt)",
+  "bj.sum.running": "Mérés folyamatban…",
+  "bj.sum.deviation": "Mért eltérés az előrejelzéstől: {db} dB (RMS, {lo}⁠–⁠{hi} Hz, szintre igazítva)",
+  "bj.sum.residual": "Eltérés a céltól (RMS, szintre igazítva): mért {meas} dB, előrejelzett {pred} dB.",
+  "bj.sum.spread": "A pontok közti szórás az előrejelzésben: {db} dB (tájékoztatás).",
+  "bj.sum.worse": "A mért eltérés a céltól {diff} dB-lel nagyobb az előrejelzettnél.",
+  "bj.sum.noData": "A mérésből nem számolható összevetés: kevés a közös frekvenciapont.",
+  "bj.sum.err": "Az ellenőrző mérés nem sikerült ({code}).",
+  "verify.sumNote": "Ez az ellenőrzés a két hangfal együtt (összeg-mérés), egy hallgatóhelyen.",
+  "verify.legendSum": "Ellenőrző: a két hangfal együtt (összeg-mérés)",
+  "verify.legendSumRound": "Ellenőrző: a két hangfal együtt (összeg-mérés, {round}. kör)",
+  "verify.exportNoteSum": "Ellenőrző mérés: a két hangfal együtt (összeg-mérés)",
+  "verify.stop.sum": "Az összeg-mérésből nincs finomítás: a két hangfal együtt szólt, így egyik csatorna EQ-ját sem mérte külön. Finomításhoz mérj ellenőrzést a szokásos módon (bal, jobb vagy mindkét csatorna)."
 }

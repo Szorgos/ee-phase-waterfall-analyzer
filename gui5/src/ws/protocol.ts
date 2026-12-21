@@ -989,7 +989,8 @@ export interface MeasurementResponseMessage {
 
 export interface MeasurementResultMessage {
   type: "measurement_result";
-  channel: "both" | "left" | "right";
+  /** L4 (caps „measure_sum”): "sum" csak az összeg-mérés ellenőrző eredményében (a tároló a nyers csatornát őrzi) */
+  channel: "both" | "left" | "right" | "sum";
   snr_db: number;
   peak_db: number;
   recommended_preamp_db: number;
@@ -1629,7 +1630,8 @@ export type ClientMessage =
   | { type: "mic_cal_delete"; id: string; base_rev: number }
   | {
       type: "start_measurement";
-      channel: "both" | "left" | "right";
+      /** "sum" (L4, caps „measure_sum”): a két hangszóró együtt, csak `verify: true` mellett */
+      channel: "both" | "left" | "right" | "sum";
       level_db: number;
       duration: number;
       target: "room_balanced" | "room_warm" | "flat";

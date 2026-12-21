@@ -2837,5 +2837,20 @@
   "bj.appliedChanged": "The EQ has changed since applying. “Undo” restores the EQ from before applying.",
   "bj.looNeutral": "Leave-one-out check: no change on the left-out points (mean {mean} dB).",
   "bj.plan.nothing": "Nothing to correct: the measured bass is within the target curve, the proposal has no bands.",
-  "bj.appliedNone": "The engine EQ has no bass harmony band now. “Undo” restores the EQ from before applying."
+  "bj.appliedNone": "The engine EQ has no bass harmony band now. “Undo” restores the EQ from before applying.",
+  "bj.sum.title": "Check by measurement",
+  "bj.sum.hint": "With the applied filters both speakers play at once, each channel 6 dB below the measurement level. Place the microphone at the listening position (point {point}).",
+  "bj.sum.run": "Check measurement (together)",
+  "bj.sum.running": "Measuring…",
+  "bj.sum.deviation": "Measured deviation from the prediction: {db} dB (RMS, {lo}⁠–⁠{hi} Hz, level-aligned)",
+  "bj.sum.residual": "Deviation from the target (RMS, level-aligned): measured {meas} dB, predicted {pred} dB.",
+  "bj.sum.spread": "Spread between the points in the prediction: {db} dB (for information).",
+  "bj.sum.worse": "The measured deviation from the target is {diff} dB larger than predicted.",
+  "bj.sum.noData": "No comparison can be computed from the measurement: too few common frequency points.",
+  "bj.sum.err": "The check measurement failed ({code}).",
+  "verify.sumNote": "This check is both speakers together (combined measurement), at one listening position.",
+  "verify.legendSum": "Check: both speakers together (combined measurement)",
+  "verify.legendSumRound": "Check: both speakers together (combined measurement, round {round})",
+  "verify.exportNoteSum": "Check measurement: both speakers together (combined measurement)",
+  "verify.stop.sum": "No refinement from the combined measurement: both speakers played together, so neither channel's EQ was measured on its own. To refine, run a regular check (left, right or both channels)."
 }

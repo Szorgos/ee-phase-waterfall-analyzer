@@ -258,6 +258,144 @@ export function alignedTarget(r: AnalysisBassJointResult, m: BassJointModel): nu
   return r.target_db.map((v) => v + off);
 }
 
+/**
+ * L4: összeg-mérés (caps „measure_sum”): `start_measurement` `channel: "sum"`, `verify: true` – a két hangszóró
+ * együtt, csatornánként a mérési szint −6 dB-jével (a motor halkítja). Az összevetés szintre igazít, így ez a −6 dB és
+ * a mikrofon abszolút szintje nem számít bele.
+ */
+export const MEASURE_SUM_CAP = "measure_sum";
+/** Az összevetés sávja (Hz); a motor kérésének sávjával metszve. */
+export const SUM_CHECK_F_LO = 20;
+export const SUM_CHECK_F_HI = 250;
+/** Ennyivel (dB) rosszabb mért maradék hibánál jön a figyelmeztetés. */
+export const SUM_CHECK_WARN_DB = 1.5;
+/** Ennyi rácspont kell legalább az összevetéshez. */
+export const SUM_CHECK_MIN_POINTS = 5;
+/** Az összeg-mérés legfeljebb ennyi ideig várhat (a sweep, a lecsengés és a kiértékelés). */
+export const SUM_CHECK_TIMEOUT_MS = 90000;
+
+export function hasMeasureSumCap(caps: readonly string[]): boolean {
+  return caps.includes(MEASURE_SUM_CAP);
+}
+
+/** dB-görbe értéke f-nél, lineáris interpolációval log f-ben; a görbén kívül NaN. */
+export function interpLogDb(freqs: readonly number[], dbs: readonly number[], f: number): number {
+  const n = Math.min(freqs.length, dbs.length);
+  if (n === 0 || !(f > 0)) return NaN;
+  const f0 = freqs[0] ?? NaN;
+  const fn = freqs[n - 1] ?? NaN;
+  if (!(f >= f0 && f <= fn)) return NaN;
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if ((freqs[mid] ?? NaN) <= f) lo = mid;
+    else hi = mid;
+  }
+  const fa = freqs[lo] ?? NaN;
+  const fb = freqs[hi] ?? NaN;
+  const a = dbs[lo] ?? NaN;
+  const b = dbs[hi] ?? NaN;
+  if (!(fb > fa)) return a;
+  const t = (Math.log(f) - Math.log(fa)) / (Math.log(fb) - Math.log(fa));
+  return a + (b - a) * t;
+}
+
+export interface SumCheckComparison {
+  /** A hallgatóhely (az elemzés első pontja). */
+  pointId: number;
+  fLo: number;
+  fHi: number;
+  /** A felhasznált rácspontok száma. */
+  n: number;
+  /** A mért és az előrejelzett görbe eltérése, szintre igazítva (RMS, dB). */
+  deviationRmsDb: number;
+  /** A mért görbe eltérése a céltól, szintre igazítva (RMS, dB). */
+  measuredResidualDb: number;
+  /** Az előrejelzett görbe eltérése a céltól, szintre igazítva (RMS, dB). */
+  predictedResidualDb: number;
+  /** A pontok közti szórás az előrejelzésben (tájékoztatás; RMS a frekvenciák fölött; 1 pontnál null). */
+  spreadDb: number | null;
+  /** A mért maradék több mint SUM_CHECK_WARN_DB-lel rosszabb az előrejelzettnél. */
+  worse: boolean;
+}
+
+/** Szintre igazított eltérés RMS-e (az átlagos különbséget levonva). */
+function alignedRms(a: readonly number[], b: readonly number[]): number {
+  const n = a.length;
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += (a[i] ?? 0) - (b[i] ?? 0);
+  mean /= n;
+  let ss = 0;
+  for (let i = 0; i < n; i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0) - mean;
+    ss += d * d;
+  }
+  return Math.sqrt(ss / n);
+}
+
+/**
+ * L4: az összeg-mérés összevetése az előrejelzéssel. Az előrejelzés a választott modell első pontjának (a
+ * hallgatóhelynek) `after_db` görbéje, a mérés a `verify_measured_dbs` (a mérés `freqs` rácsán, a motor rácsára
+ * interpolálva). Mindkettő szintre igazítva; null, ha nincs elég közös rácspont.
+ */
+export function compareSumCheck(
+  r: AnalysisBassJointResult,
+  m: BassJointModel,
+  freqs: readonly number[],
+  measuredDb: readonly number[],
+): SumCheckComparison | null {
+  const pid = r.point_ids[0];
+  const pt = m.points.find((p) => p.point_id === pid) ?? m.points[0];
+  if (!pt) return null;
+  const fLo = Math.max(SUM_CHECK_F_LO, r.f_lo);
+  const fHi = Math.min(SUM_CHECK_F_HI, r.f_hi);
+  const meas: number[] = [];
+  const pred: number[] = [];
+  const tgt: number[] = [];
+  const idx: number[] = [];
+  for (let k = 0; k < r.freq.length; k++) {
+    const f = r.freq[k] ?? NaN;
+    if (!(f >= fLo && f <= fHi)) continue;
+    const p = pt.after_db[k] ?? NaN;
+    const t = r.target_db[k] ?? NaN;
+    const x = interpLogDb(freqs, measuredDb, f);
+    if (!Number.isFinite(p) || !Number.isFinite(t) || !Number.isFinite(x)) continue;
+    meas.push(x);
+    pred.push(p);
+    tgt.push(t);
+    idx.push(k);
+  }
+  if (meas.length < SUM_CHECK_MIN_POINTS) return null;
+  const deviationRmsDb = alignedRms(meas, pred);
+  const measuredResidualDb = alignedRms(meas, tgt);
+  const predictedResidualDb = alignedRms(pred, tgt);
+  let spreadDb: number | null = null;
+  if (m.points.length >= 2) {
+    let ss = 0;
+    let nk = 0;
+    for (const k of idx) {
+      const vals = m.points.map((p) => p.after_db[k] ?? NaN).filter((v) => Number.isFinite(v));
+      if (vals.length < 2) continue;
+      const mu = vals.reduce((s, v) => s + v, 0) / vals.length;
+      ss += vals.reduce((s, v) => s + (v - mu) * (v - mu), 0) / vals.length;
+      nk++;
+    }
+    if (nk > 0) spreadDb = Math.sqrt(ss / nk);
+  }
+  return {
+    pointId: pt.point_id,
+    fLo,
+    fHi,
+    n: meas.length,
+    deviationRmsDb,
+    measuredResidualDb,
+    predictedResidualDb,
+    spreadDb,
+    worse: measuredResidualDb > predictedResidualDb + SUM_CHECK_WARN_DB,
+  };
+}
+
 /** Az „Alkalmaz” előtti EQ-állapot (pillanatkép) a „Vissza” gombhoz, a böngésző tárolójában. */
 export const BASS_JOINT_UNDO_STORAGE_KEY = "aq5.bassJointUndo";
 
