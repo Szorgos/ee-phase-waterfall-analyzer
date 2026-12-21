@@ -1255,6 +1255,12 @@ static void testPhaseSmoothLock() {
         const bool blockedAgain = extOn.phaseSmoothBlocked() && !extOn.params().has(kFlagPhaseSmooth);
         CHECK(liveWhenOff && liveInXover && blockedAgain,
               "a tiltás követi a módot: kikapcsolt több kimenet és keresztváltó mellett hat, zónákban újra tiltva");
+        // S10-M2: a motor állapotjelzése (path.transparent, dspModulesActive) a tiltást is figyelembe veszi
+        const bool zonesTransparent = !extOn.modifiesSignalHere(on);
+        a.applyConfigRT(xo);
+        const bool xoverActive = extOn.modifiesSignalHere(on);
+        CHECK(zonesTransparent && xoverActive && AetherChain::modifiesSignal(on),
+              "állapotjelzés: zónákban csak fázissimítással a lánc átlátszónak számít, keresztváltóban módosít");
     }
 }
 

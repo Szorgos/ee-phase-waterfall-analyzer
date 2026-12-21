@@ -461,8 +461,6 @@ void setSinkVolume(const std::string& sink, double level, int mute) {
     }
 }
 
-/** A lánc érintetlenül engedi-e át a jelet (bitpontos): nincs bekapcsolt modul, a Magic Touch sem fut. */
-bool chainTransparent(const ParamData& d) { return !AetherChain::modifiesSignal(d); }
 
 // ---------------------------------------------------------------- beépített hibajelentés (helyi állapot)
 
@@ -2059,7 +2057,7 @@ int main(int argc, char* argv[]) {
                                 (p.subsonicHz > 0 && p.subsonicMode >= mono::kModeFir);
         // A zónák segédszálainak CPU-idejét nem mérjük: bekapcsolt zónáknál a „futhat segédszál” óvatos feltevés marad
         f.helpersRunning = zonesOn || p.has(kFlagConvolver) || firHelpers;
-        f.dspModulesActive = !chainTransparent(p);
+        f.dspModulesActive = node.chain.modifiesSignalHere(p);
         f.outputRate = chainRate;
         // A fokozat ugyanúgy, ahogy a state.quality adja: a mentett mezők ÉS a felmintavételezési szűrő egyezése
         int32_t tier = liveq::matchTierParams(p);
@@ -2380,8 +2378,8 @@ int main(int argc, char* argv[]) {
 #endif
             // Bluetooth-kimeneten nincs bitpontos átvitel (tömörített codec: SBC/AAC/aptX stb.)
             const bool isBtOutput = sinkKind(cachedCurrentSink) == "bluetooth";
-            const bool transparent = !isBtOutput && (dopActive || (chainTransparent(p) && !crossover));
-            const bool dspTransparent = dopActive || chainTransparent(p);
+            const bool transparent = !isBtOutput && (dopActive || (!node.chain.modifiesSignalHere(p) && !crossover));
+            const bool dspTransparent = dopActive || !node.chain.modifiesSignalHere(p);
             char buf[720];
             std::snprintf(buf, sizeof(buf),
                           ",\"path\":{\"quantum\":%u,\"bufReq\":%d,\"bufMs\":%.2f,\"eqLat\":%zu,\"limLat\":%zu,\"convLat\":%zu,"

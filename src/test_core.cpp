@@ -2495,6 +2495,95 @@ static void testVersionCheck() {
           "--pair: hibás verziót nem ír ki");
 }
 
+/** S10-M2: set_phase_smooth, state.phase_smooth (zóna-tiltással), caps, hibás üzenetek a valódi hídon. */
+static void testBridgePhaseSmoothM2() {
+    std::printf("[S10-M2] Híd: set_phase_smooth, state.phase_smooth, caps, hibajelzés, zóna-tiltás\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    ParamData zoneCur = transparentParams();
+    multiout::MultiConfig multi;   // alapból kikapcsolt több kimenet
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.getZoneParams = [&](int) { std::lock_guard<std::mutex> lk(mu); return zoneCur; };
+    cb.setZoneParams = [&](int, const ParamData& p) { std::lock_guard<std::mutex> lk(mu); zoneCur = p; };
+    cb.getMultiOut = [&] { std::lock_guard<std::mutex> lk(mu); return multi; };
+
+    WebSocketBridge bridge(28986);
+    const bool started = bridge.start(cb);
+    CHECK(started, "S10-M2: a híd elindul a 28986-os porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(28986, "/", &first);
+    CHECK(s != net::kInvalidSocket, "S10-M2: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    const std::string st0 = wsWaitFor(s, "\"modules\"", 2000);
+    CHECK(st0.find("\"phase_smooth\"]") != std::string::npos || st0.find("\"phase_smooth\",") != std::string::npos,
+          "S10-M2: a caps tartalmazza a phase_smooth képességet");
+    CHECK(st0.find("\"phase_smooth\":{\"enabled\":false,\"sections\":[],\"blocked\":null}") != std::string::npos,
+          "S10-M2: alapállapot: state.phase_smooth ki, 0 szakasz, blocked null");
+
+    auto getCur = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    // Érvényes üzenet, a tartományon kívüli értékeket a motor vágja
+    wsSendText(s, "{\"type\":\"set_phase_smooth\",\"enabled\":true,\"sections\":[{\"f0\":10,\"q\":0.1},{\"f0\":120,\"q\":2},"
+                  "{\"f0\":900,\"q\":50}]}");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    ParamData p = getCur();
+    CHECK(p.has(kFlagPhaseSmooth) && p.psCount == 3 && p.psF0Hz[0] == 30.0f && p.psQ[0] == 0.3f && p.psF0Hz[1] == 120.0f &&
+              p.psQ[1] == 2.0f && p.psF0Hz[2] == 300.0f && p.psQ[2] == 3.0f && p.has(kFlagInitialized),
+          "S10-M2: set_phase_smooth: be, 3 szakasz; 10 Hz -> 30, Q 0,1 -> 0,3, 900 Hz -> 300, Q 50 -> 3");
+    const std::string st1 = bridge.buildStateMessage("full");
+    CHECK(st1.find("\"phase_smooth\":{\"enabled\":true,\"sections\":[{\"f0\":30.00,\"q\":0.300},{\"f0\":120.00,\"q\":2.000},"
+                   "{\"f0\":300.00,\"q\":3.000}],\"blocked\":null}") != std::string::npos,
+          "S10-M2: state.phase_smooth a beállított (vágott) szakaszokkal");
+
+    // Hibás vagy hiányzó mezők: nincs változás, a küldő hibaüzenetet kap
+    struct Bad { const char* msg; const char* reason; };
+    const Bad bads[] = {
+        { "{\"type\":\"set_phase_smooth\",\"sections\":[]}", "enabled" },
+        { "{\"type\":\"set_phase_smooth\",\"enabled\":1,\"sections\":[]}", "enabled" },
+        { "{\"type\":\"set_phase_smooth\",\"enabled\":false}", "sections" },
+        { "{\"type\":\"set_phase_smooth\",\"enabled\":false,\"sections\":[{\"f0\":50,\"q\":1},{\"f0\":50,\"q\":1},"
+          "{\"f0\":50,\"q\":1},{\"f0\":50,\"q\":1},{\"f0\":50,\"q\":1}]}", "too_many_sections" },
+        { "{\"type\":\"set_phase_smooth\",\"enabled\":false,\"sections\":[{\"f0\":\"50\",\"q\":1}]}", "section" },
+        { "{\"type\":\"set_phase_smooth\",\"enabled\":false,\"sections\":[{\"f0\":50}]}", "section" },
+        { "{\"type\":\"set_phase_smooth\",\"zone\":1,\"enabled\":true,\"sections\":[{\"f0\":50,\"q\":1}]}", "zone" },
+    };
+    bool allErr = true, unchanged = true;
+    for (const auto& b : bads) {
+        wsSendText(s, b.msg);
+        const std::string want = std::string("\"error\":\"phase_smooth\",\"reason\":\"") + b.reason + "\"";
+        const std::string r = wsWaitFor(s, want.c_str(), 2000);
+        allErr = allErr && r.find(want) != std::string::npos;
+        const ParamData q = getCur();
+        unchanged = unchanged && std::memcmp(&q, &p, sizeof(ParamData)) == 0;
+    }
+    ParamData z;
+    { std::lock_guard<std::mutex> lk(mu); z = zoneCur; }
+    CHECK(allErr && unchanged && !z.has(kFlagPhaseSmooth) && z.psCount == 0,
+          "S10-M2: hiányzó/hibás enabled, sections, >4 szakasz, hibás szakasz és zóna: hibaüzenet, a beállítás változatlan");
+
+    // Zóna mód: a state jelzi, hogy a fő láncban sem hat; keresztváltóban nem
+    { std::lock_guard<std::mutex> lk(mu); multi.enabled = true; multi.mode = multiout::Mode::Zones; }
+    const bool blockedZones = bridge.buildStateMessage("full").find("\"blocked\":\"zones\"") != std::string::npos;
+    { std::lock_guard<std::mutex> lk(mu); multi.mode = multiout::Mode::Crossover; }
+    const bool freeXover = bridge.buildStateMessage("full").find("\"blocked\":null") != std::string::npos;
+    { std::lock_guard<std::mutex> lk(mu); multi.enabled = false; multi.mode = multiout::Mode::Zones; }
+    const bool freeOff = bridge.buildStateMessage("full").find("\"blocked\":null") != std::string::npos;
+    CHECK(blockedZones && freeXover && freeOff,
+          "S10-M2: state.phase_smooth.blocked: zónákban \"zones\", keresztváltóban és kikapcsolt több kimenetnél null");
+
+    // Kikapcsolás üres szakaszlistával
+    wsSendText(s, "{\"type\":\"set_phase_smooth\",\"enabled\":false,\"sections\":[]}");
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    p = getCur();
+    CHECK(!p.has(kFlagPhaseSmooth) && p.psCount == 0, "S10-M2: kikapcsolás üres szakaszlistával");
+    net::closeSocket(s);
+    bridge.stop();
+}
+
 static void testBridgeLoudnessStereo() {
     std::printf("[16] Híd: Loudness és Stereo Tools üzenetek, állapot, A/B és érvényesítés\n");
     std::mutex mu;
@@ -5927,6 +6016,12 @@ int main(int argc, char** argv) {
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a paraméter-tárolóteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
+    // "test_core s10": csak a közös fázissimítás hídtesztje (S10-M2; a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "s10") {
+        testBridgePhaseSmoothM2();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az S10-M2 hídteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core f0": csak az F0a hídteszt (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "f0") {
         testBridgeVerifyIrF0();
@@ -5956,6 +6051,7 @@ int main(int argc, char** argv) {
     testBluetoothLine();
     testPairCli();
     testBridgeLoudnessStereo();
+    testBridgePhaseSmoothM2();
     testMdnsBrowser();
     testBridgeStreamers();
     testRemoteRelay();

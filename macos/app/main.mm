@@ -454,7 +454,7 @@ struct Core {
                       q, reqBuf, bufMs, eqLat, limLat, convLat, dspMs, 2.0 * bufMs + dspMs, 100.0 * engine.dspLoad(),
                       100.0 * engine.takeDspPeak(), engine.overruns(),
                       // Bluetooth-kimeneten nem bitpontos (tömörített codec), ezért isBtOutput esetén false
-                      !isBtOutput && !AetherChain::modifiesSignal(p) && !crossover ? "true" : "false",
+                      !isBtOutput && !engine.chain.modifiesSignalHere(p) && !crossover ? "true" : "false",
                       filePlayer.streamRate(), filePlayer.hasTrack() ? filePlayer.currentGainDb() : 0.0f);
         const bool uActive = filePlayer.isUpsampleActive();
         const uint32_t uSrc = filePlayer.upsampleSrcRate();
@@ -576,7 +576,7 @@ struct Core {
                                 (p.subsonicHz > 0 && p.subsonicMode >= mono::kModeFir);
         // A zónák segédszálainak CPU-idejét nem mérjük: bekapcsolt zónáknál a „futhat segédszál” óvatos feltevés marad
         f.helpersRunning = zonesOn || p.has(kFlagConvolver) || firHelpers;
-        f.dspModulesActive = AetherChain::modifiesSignal(p);
+        f.dspModulesActive = engine.chain.modifiesSignalHere(p);   // zóna módban a tiltott fázissimítás nem számít
         f.outputRate = chainRate;
         // A fokozat ugyanúgy, ahogy a state.quality adja: a mentett mezők ÉS a felmintavételezési szűrő egyezése
         int32_t tier = liveq::matchTierParams(p);

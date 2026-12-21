@@ -230,6 +230,18 @@ public:
     /** Le van-e tiltva a fázissimítás zóna mód miatt (bármely szálról; az M2 állapotjelzéséhez). */
     bool phaseSmoothBlocked() const noexcept { return phaseSmoothBlocked_.load(std::memory_order_relaxed); }
 
+    /**
+     * Módosít-e ezen a láncon a mentett beállítás (bármely szálról): mint a modifiesSignal, de a zóna mód miatti
+     * fázissimítás-tiltást (setPhaseSmoothBlockedRT) is figyelembe veszi. A motor állapotjelzései (path.transparent,
+     * dspTransparent, dspModulesActive) ebből számolnak, így zóna módban nem áll tévesen „DSP aktív”.
+     */
+    bool modifiesSignalHere(const ParamData& wanted) const {
+        if (!phaseSmoothBlocked()) return modifiesSignal(wanted);
+        ParamData d = wanted;
+        d.set(kFlagPhaseSmooth, false);
+        return modifiesSignal(d);
+    }
+
     /** A ténylegesen futó (hatásos) beállítás: élő úton a korlát alá léptetett módokkal. */
     const ParamData& params() const { return current_; }
 
