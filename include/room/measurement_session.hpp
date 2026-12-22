@@ -34,6 +34,7 @@
  * Minden visszahívás a munkaszálról hívódik: a post-nak szálbiztosnak kell lennie (ws_bridge: postBroadcast).
  * Platformfüggő rész nincs: a mikrofont a makeMic adja (mic_capture.hpp), a lejátszást a playFile.
  */
+#include "alignment_analysis.hpp"
 #include "bass_pair.hpp"
 #include "complex_response.hpp"
 #include "hum_remove.hpp"
@@ -694,6 +695,12 @@ public:
 
 private:
     struct LrCompare { bool valid = false; double delayMs = 0.0; bool polarityDiffers = false; };
+    /** S5-2: egy „both” pont polaritás-ellenőrzése (checkLrPolarity), a méréskor számolva; IR nélkül valid = false. */
+    struct LrBassCheck {
+        bool valid = false;
+        double jNormal = 0.0, jInverted = 0.0;
+        LrPolarityLevel level = LrPolarityLevel::None;
+    };
     struct StoredPoint {
         int id = 0;
         std::string channel;
@@ -703,6 +710,7 @@ private:
         float snrDb = 0.0f;
         float peakLevelDbfs = -100.0f;
         LrCompare lr{};
+        LrBassCheck lrBass{};        // S5-2: csak "both" + keepIr mérésnél; az IR későbbi eldobása után is megmarad
         std::vector<StoredIr> irs;   // csak keepIr esetén (legfeljebb kMaxIrPoints pontnál)
         bool hasIr = false;          // csak az újraszámoló másolatban (az IR-ek nélkül másolunk)
         float chainPreampDb = NAN;   // U1, csak ellenőrző pontnál: a lánc előerősítése a mérés alatt (NaN: ismeretlen)
@@ -1236,6 +1244,8 @@ private:
                 const double sec = static_cast<double>(cfg.durationSec);
                 if (!rl.longIr.empty()) pt.irs.push_back({ "left", std::move(rl.longIr), rl.longIrPeak, sec, rl.longIrPre });
                 if (!rr.longIr.empty()) pt.irs.push_back({ "right", std::move(rr.longIr), rr.longIrPeak, sec, rr.longIrPre });
+                // S5-2: polaritás-ellenőrzés a pont saját párosából (a mérés munkaszálán, egyszer; az újraszámolás másolja)
+                if (pt.irs.size() == 2) pt.lrBass = lrBassCheck(pt.irs[0], pt.irs[1], pt.lr, cfg.micCal);
             }
         }
 
@@ -1284,6 +1294,21 @@ private:
             lastAux_ = aux;
         }
         recomputeAndPost(cfg, false, progress);
+    }
+
+    /** S5-2: a bal és a jobb IR közös időalapú párosának polaritás-ellenőrzése; hibánál valid = false (nincs mező). */
+    static LrBassCheck lrBassCheck(const StoredIr& l, const StoredIr& r, const LrCompare& lr,
+                                   const std::vector<FreqPoint>& micCal) {
+        LrBassCheck out;
+        const BassPair p = computeBassPair(l.ir, l.peak, r.ir, r.peak, lr.delayMs, kRate, micCal);
+        if (!p.ok) return out;
+        const LrPolarityCheck c = checkLrPolarity(p.freq, p.hL, p.hR, lr.polarityDiffers);
+        if (!c.ok) return out;
+        out.valid = true;
+        out.jNormal = c.jNormal;
+        out.jInverted = c.jInverted;
+        out.level = c.level;
+        return out;
     }
 
     /** U2: ugyanaz a kör-e (a lánc EQ-ja ugyanaz; ismeretlen láncnál nincs kör-nyilvántartás: mindig ugyanaz). */
@@ -1340,6 +1365,7 @@ private:
                 c.chainPreampDb = p.chainPreampDb;
                 c.chain = p.chain;
                 c.hasChain = p.hasChain;
+                c.lrBass = p.lrBass;
                 vpts.push_back(std::move(c));
             }
             // Másolat az IR-ek nélkül (azok több MB-osak; az újraszámolás a csúszkáknál gyakori)
@@ -1354,6 +1380,7 @@ private:
                 c.snrDb = p.snrDb;
                 c.peakLevelDbfs = p.peakLevelDbfs;
                 c.lr = p.lr;
+                c.lrBass = p.lrBass;
                 c.hasIr = !p.irs.empty();
                 pts.push_back(std::move(c));
             }
@@ -1450,13 +1477,20 @@ private:
             // Közös előerősítés a két csatornára: a kettő közül a negatívabb, hogy az L/R egyensúly ne tolódjon el
             avg.recommendedPreampDb = std::min(avgL.recommendedPreampDb, avgR.recommendedPreampDb);
         }
+        // S5-2: a polaritás-ellenőrzés egyetlen helyről (a pontsor első pontjáról) szól, több pontot nem von össze.
+        // Ellenőrző mérés eredményében az első ellenőrző ponté: az szólt a bekapcsolt lánccal (a szoftveres fordítással).
+        LrBassCheck lrBass;
+        if (!fromVerify) lrBass = pts.front().lrBass;
+        else if (!vpts.empty()) lrBass = vpts.front().lrBass;
+
         VerifyBlock vb;
         const bool hasVerify = !vpts.empty();
         if (hasVerify) {
             vb = evaluateVerify(effCfg, avg, pL, pR, std::move(vpts), hist, pts);
             vb.fromVerifyMeasurement = fromVerify;
         }
-        post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped, hasVerify ? &vb : nullptr, &aux));
+        post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped, hasVerify ? &vb : nullptr, &aux,
+                        lrBass.valid ? &lrBass : nullptr));
         return true;
     }
 
@@ -1922,7 +1956,8 @@ private:
     std::string resultJson(const MeasureConfig& cfg, const MeasureResult& r, const LrCompare* lr,
                            const MeasureResult* rl, const MeasureResult* rr, float lrLevelDiffDb,
                            const std::vector<StoredPoint>& pts, bool isRecompute, int irDroppedPointId = 0,
-                           const VerifyBlock* vb = nullptr, const MeasAux* aux = nullptr) {
+                           const VerifyBlock* vb = nullptr, const MeasAux* aux = nullptr,
+                           const LrBassCheck* lrBass = nullptr) {
         std::ostringstream o;
         o.setf(std::ios::fixed);
         o.precision(2);
@@ -2014,6 +2049,14 @@ private:
             }
             hu += h.str();
             en += e.str();
+        }
+        // S5-2: csak megtartott IR-es "both" pontnál (nélküle az eredmény bitre a régi)
+        if (lrBass) {
+            o.precision(3);
+            o << ",\"lr_bass_j_normal\":" << lrBass->jNormal << ",\"lr_bass_j_inverted\":" << lrBass->jInverted;
+            o.precision(2);
+            o << ",\"lr_polarity_level\":" << jsonStr(lrPolarityLevelName(lrBass->level)) << ",\"lr_bass_band_hz\":["
+              << static_cast<int>(kLrPolarityFLoHz) << ',' << static_cast<int>(kLrPolarityFHiHz) << ']';
         }
         o << ",\"human_summary_hu\":" << jsonStr(hu) << ",\"human_summary_en\":" << jsonStr(en) << '}';
         return o.str();

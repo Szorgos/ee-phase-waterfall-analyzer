@@ -12,7 +12,7 @@ import {
 } from "@/dsp/roomSmoothing";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
-import { roomCurveSmoothing, useToolsStore, type RoomSmoothing } from "@/store/toolsStore";
+import { lrBassFields, roomCurveSmoothing, useToolsStore, type RoomSmoothing } from "@/store/toolsStore";
 import type { SeriesKind } from "@/theme/chartSeries";
 import type { AnalysisResultMessage } from "@/ws/protocol";
 import { MeasureChart, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
@@ -586,7 +586,8 @@ function ResponseSummary({ t }: { t: T }) {
   if (!result) return null;
   const summary =
     lang === "hu" ? result.human_summary_hu || result.human_summary_en : result.human_summary_en || result.human_summary_hu;
-  const lr = typeof result.lr_level_diff_db === "number" && Math.abs(result.lr_level_diff_db) > 1 ? result.lr_level_diff_db : null;
+  // S5-2: ha van bal–jobb kártya az inspektorban, a szinteltérés ott látszik
+  const lr = lrBassFields(result) === null && typeof result.lr_level_diff_db === "number" && Math.abs(result.lr_level_diff_db) > 1 ? result.lr_level_diff_db : null;
   // K2: telefonos mikrofonnal készült mérésnél a részletek között látszik az óraeltérés és az út állapota
   const remoteLine = remoteMicResultText(t, result);
   return (

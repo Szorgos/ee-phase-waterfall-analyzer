@@ -16,6 +16,7 @@ import {
 } from "@/views/measure/CommonPhaseInspector";
 import { BassJointPanel, useBassJointAvailable } from "@/views/measure/BassJointPanel";
 import { CorrectionPanel } from "@/views/measure/CorrectionPanel";
+import { LrPolarityCard, useHasLrPolarity } from "@/views/measure/LrPolarityCard";
 import { PHASE_SMOOTH_CAP } from "@/dsp/phaseSmooth";
 import {
   PhaseSmoothPanel,
@@ -238,6 +239,7 @@ export function MeasureInspector() {
   const lang = useAppStore((s) => s.lang);
   const settings = viewSettings(model, t, { bandHi: m.commonBandHi, lang });
   const bassJoint = useBassJointAvailable();
+  const lrPolarity = useHasLrPolarity();
   const eqOpen = m.eqOpen ?? model.view === "response";
   // Az elemezhető pontok száma: a motor pontlistájának `has_ir` jelzése (pontos adat, nem becslés). A csatornánkénti
   // IR-szám a motor pontlistájából nem derül ki, ezért nem írjuk ki (F4: vegyes csatornás sorozatnál a régi „K IR” csak becslés volt).
@@ -254,6 +256,13 @@ export function MeasureInspector() {
         <PointList model={model} t={t} />
         {model.view === "excess_common" && model.caps.includes(EXCESS_COMMON_CAP) && <SpreadRequest model={model} t={t} />}
       </Section>
+
+      {/* S5-2: bal–jobb ellenőrzés (csak ha a motor küldi a mezőket; régebbi motornál a színpad „Részletek” sora marad) */}
+      {lrPolarity && (
+        <Section id="lrpol" title={t("lrpol.title")} open>
+          <LrPolarityCard t={t} />
+        </Section>
+      )}
 
       {/* B2c: a Közös fázis összegzése (terv B2c) */}
       {model.view === "excess_common" && model.caps.includes(EXCESS_COMMON_CAP) && (

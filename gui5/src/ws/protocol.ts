@@ -1027,6 +1027,9 @@ export interface MeasurementResponseMessage {
   ph_unwrap: number[];
 }
 
+/** S5-2: a polaritás-ellenőrzés szintje: egyik, csak a mélyhang-, csak a szélessávú, vagy mindkét jel eltérést mutat. */
+export type LrPolarityLevel = "none" | "bass_only" | "broadband_only" | "both";
+
 export interface MeasurementResultMessage {
   type: "measurement_result";
   /** L4 (caps „measure_sum”): "sum" csak az összeg-mérés ellenőrző eredményében (a tároló a nyers csatornát őrzi) */
@@ -1063,6 +1066,15 @@ export interface MeasurementResultMessage {
   inverted?: boolean;
   lr_delay_ms?: number;
   lr_polarity_differs?: boolean;
+  /**
+   * S5-2: a bal–jobb polaritás-ellenőrzés egy pontból (a sor első pontja; `verify: true` eredményben az első ellenőrző
+   * pont). Csak megtartott impulzusválaszú „both” mérésnél; régebbi motornál mind a négy hiányzik. A két J érték 0–1:
+   * mennyire adódik össze a két hangfal hangja a sávban most, illetve megfordított polaritással.
+   */
+  lr_bass_j_normal?: number;
+  lr_bass_j_inverted?: number;
+  lr_polarity_level?: LrPolarityLevel;
+  lr_bass_band_hz?: [number, number];
   human_summary_hu?: string;
   human_summary_en?: string;
   cal_file?: string | null;
