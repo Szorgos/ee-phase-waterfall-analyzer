@@ -742,7 +742,7 @@
   "ao.exclusive": "Tryb wyłączny (WASAPI exclusive)",
   "ao.exclusiveHint": "Odtwarzacz używa karty dźwiękowej na wyłączność: mikser Windows i Equalizer APO są pomijane, plik gra z własną częstotliwością, a tor DSP działa wewnątrz programu. Inne programy nie mogą w tym czasie odtwarzać dźwięku przez to urządzenie.",
   "ao.exclusiveAlsa": "Tryb wyłączny (bezpośrednie ALSA)",
-  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
+  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track; immediately for a DSD track when native DSD is on. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
   "ao.exclusiveHog": "Tryb wyłączny (hog mode)",
   "ao.exclusiveHogHint": "Odtwarzacz używa przetwornika DAC na wyłączność: system dźwięku macOS go udostępnia, plik gra z własną częstotliwością próbkowania bez konwersji, tor DSP działa w programie, a głośność jest cyfrowa. W tym czasie inne programy nie mogą odtwarzać przez to urządzenie. Obowiązuje od następnego utworu.",
   "ao.exclVol": "Głośność w trybie wyłącznym",

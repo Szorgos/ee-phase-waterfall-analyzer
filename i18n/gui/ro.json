@@ -742,7 +742,7 @@
   "ao.exclusive": "Mod exclusiv (WASAPI exclusive)",
   "ao.exclusiveHint": "Playerul utilizează placa de sunet în mod exclusiv: mixerul Windows și Equalizer APO sunt ocolite, fișierul redă la propria rată de eșantionare, iar lanțul DSP rulează în program. Alte aplicații nu pot reda sunet pe acest dispozitiv. Comutarea în timpul redării întrerupe scurt sunetul.",
   "ao.exclusiveAlsa": "Mod exclusiv (ALSA direct)",
-  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
+  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track; immediately for a DSD track when native DSD is on. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
   "ao.exclusiveHog": "Mod exclusiv (hog mode)",
   "ao.exclusiveHogHint": "Playerul folosește DAC-ul în mod exclusiv: sistemul audio macOS îl cedează, fișierul redă la propria rată de eșantionare fără conversie, lanțul DSP rulează în program, iar volumul este digital. Între timp, alte programe nu pot reda pe acest dispozitiv. Se aplică de la piesa următoare.",
   "ao.exclVol": "Volum în mod exclusiv",

@@ -742,7 +742,7 @@
   "ao.exclusive": "Modo exclusivo (WASAPI exclusive)",
   "ao.exclusiveHint": "O reprodutor usa a placa de som com exclusividade: o mixer do Windows e o Equalizer APO são contornados, o arquivo toca na sua taxa de amostragem nativa e a cadeia DSP roda no programa. Outros aplicativos não tocarão áudio neste dispositivo. A alternância durante a reprodução causa uma breve interrupção no som.",
   "ao.exclusiveAlsa": "Modo exclusivo (ALSA direto)",
-  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
+  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track; immediately for a DSD track when native DSD is on. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
   "ao.exclusiveHog": "Modo exclusivo (hog mode)",
   "ao.exclusiveHogHint": "O reprodutor usa o DAC com exclusividade: o sistema de áudio do macOS o cede, o arquivo toca na sua taxa de amostragem nativa sem conversão, a cadeia DSP roda no programa e o volume é digital. Enquanto isso, outros programas não tocam neste dispositivo. Vale a partir da próxima faixa.",
   "ao.exclVol": "Volume no modo exclusivo",

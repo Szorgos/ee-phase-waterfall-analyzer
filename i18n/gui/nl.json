@@ -742,7 +742,7 @@
   "ao.exclusive": "Exclusieve modus (WASAPI exclusive)",
   "ao.exclusiveHint": "De speler gebruikt de geluidskaart zelfstandig: de Windows-mixer en Equalizer APO worden omzeild, het bestand speelt op zijn eigen samplefrequentie en de DSP-keten draait intern. Andere programma's kunnen het apparaat niet tegelijk gebruiken.",
   "ao.exclusiveAlsa": "Exclusieve modus (direct ALSA)",
-  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
+  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track; immediately for a DSD track when native DSD is on. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
   "ao.exclusiveHog": "Exclusieve modus (hog mode)",
   "ao.exclusiveHogHint": "De speler gebruikt de DAC exclusief: het macOS-audiosysteem staat hem af, het bestand speelt op zijn eigen samplefrequentie zonder conversie, de DSP-keten draait in het programma en het volume is digitaal. Andere programma's kunnen intussen niet via dit apparaat afspelen. Geldt vanaf het volgende nummer.",
   "ao.exclVol": "Volume in exclusieve modus",

@@ -501,7 +501,7 @@
   "ao.exclusive": "Eksklusiv modus (WASAPI exclusive)",
   "ao.exclusiveHint": "Avspilleren bruker lydkortet alene: Windows-mikseren og Equalizer APO forbigås, filen spilles av ved sin egen samplingsfrekvens, og DSP-kjeden kjører inne i programmet. Andre programmer kan ikke spille på denne enheten i mellomtiden. Bytte under avspilling avbryter lyden kort.",
   "ao.exclusiveAlsa": "Eksklusiv modus (direkte ALSA)",
-  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
+  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track; immediately for a DSD track when native DSD is on. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
   "ao.exclusiveHog": "Eksklusiv modus (hog mode)",
   "ao.exclusiveHogHint": "Avspilleren bruker DAC-en alene: macOS-lydsystemet gir den fra seg, filen spilles av ved sin egen samplingsfrekvens uten konvertering, DSP-kjeden kjører i programmet, og volumet er digitalt. I mellomtiden kan andre programmer ikke spille på denne enheten. Gjelder fra neste spor.",
   "ao.frames": "{n} samplinger ({ms} ms)",

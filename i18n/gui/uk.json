@@ -646,7 +646,7 @@
   "ao.exclusive": "Ексклюзивний режим (WASAPI exclusive)",
   "ao.exclusiveHint": "Плеєр використовує звукову карту монопольно: мікшер Windows і Equalizer APO обходяться, файл грає зі своєю частотою, а ланцюг DSP працює всередині програми. Інші програми не можуть виводити звук на цей пристрій. Перемикання під час відтворення короткочасно перериває звук.",
   "ao.exclusiveAlsa": "Монопольний режим (прямий ALSA)",
-  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
+  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track; immediately for a DSD track when native DSD is on. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
   "ao.exclusiveHog": "Монопольний режим (hog mode)",
   "ao.exclusiveHogHint": "Плеєр використовує ЦАП монопольно: аудіосистема macOS поступається ним, файл звучить зі своєю частотою дискретизації без перетворення, ланцюг DSP працює в програмі, гучність цифрова. Тим часом інші програми не можуть виводити звук на цей пристрій. Діє з наступного треку.",
   "ao.exclVol": "Гучність в ексклюзивному режимі",

@@ -501,7 +501,7 @@
   "ao.exclusive": "排他モード (WASAPI 排他)",
   "ao.exclusiveHint": "プレーヤーが排他的にサウンドカードを使用します: WindowsミキサーとEqualizer APOはバイパスされ、ファイルは独自のサンプリングレートで再生され、DSPチェーンはプログラム内で実行されます。その間他のプログラムはこのデバイスで再生できません。再生中の切り替えは一時的に音が途切れます。",
   "ao.exclusiveAlsa": "排他モード（ALSA直接）",
-  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
+  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track; immediately for a DSD track when native DSD is on. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
   "ao.exclusiveHog": "排他モード（hog mode）",
   "ao.exclusiveHogHint": "プレーヤーがDACを排他的に使用します: macOSのオーディオシステムがDACを明け渡し、ファイルは変換なしで独自のサンプリングレートで再生され、DSPチェーンはプログラム内で動作し、音量はデジタルです。その間、他のプログラムはこのデバイスで再生できません。次の曲から有効になります。",
   "ao.frames": "{n} サンプル ({ms} ms)",

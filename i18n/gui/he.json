@@ -501,7 +501,7 @@
   "ao.exclusive": "מצב בלעדי (WASAPI exclusive)",
   "ao.exclusiveHint": "הנגן משתמש בכרטיס הקול לבדו: מערבל Windows ו-Equalizer APO נעקפים, הקובץ מתנגן בקצב הדגימה המקורי שלו, ושרשרת ה-DSP רצה בתוך התוכנה. תוכנות אחרות אינן יכולות לנגן בהתקן זה במקביל. מעבר במהלך השמעה יקטע את הצליל לזמן קצר.",
   "ao.exclusiveAlsa": "מצב בלעדי (ALSA ישיר)",
-  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
+  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track; immediately for a DSD track when native DSD is on. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
   "ao.exclusiveHog": "מצב בלעדי (hog mode)",
   "ao.exclusiveHogHint": "הנגן משתמש ב-DAC לבדו: מערכת השמע של macOS מפנה אותו, הקובץ מתנגן בקצב הדגימה המקורי שלו ללא המרה, שרשרת ה-DSP רצה בתוכנה ועוצמת הקול דיגיטלית. בינתיים תוכנות אחרות אינן יכולות לנגן בהתקן זה. חל מהרצועה הבאה.",
   "ao.frames": "{n} דגימות ({ms} מ\"ש)",

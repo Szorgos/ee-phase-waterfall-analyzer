@@ -1575,7 +1575,6 @@ int main(int argc, char* argv[]) {
         upnpService.apply(o.upnp, o.upnpName, o.upnpFixedVolume, o.upnpAllow);
         filePlayer.setReplayGain(o.replayGain, o.rgPreampDb, o.rgPreventClip);
         filePlayer.setPreload(o.preload);
-        filePlayer.setUpsampleOptions(o);
 #if defined(AQ_HAVE_ALSA)
         // A DoP-ot a syncDsdDop állítja, az audioMutex elengedése után (a szóló DSD-számot újranyitja)
         if (playerSel && playerSel->wantExclusive() != o.exclusive) {
@@ -1592,10 +1591,10 @@ int main(int argc, char* argv[]) {
             }
             lastAppliedBufFrames = o.bufferFrames;
         }
-        const bool pauseForPlayer = o.rateMode == audioopt::RateMode::Follow && playerStreamOpen();
+        const auto pauseForPlayer = [&] { return o.rateMode == audioopt::RateMode::Follow && playerStreamOpen(); };
         node.setAudioOptions(o.bufferFrames, o.keepAwake, cachedAutoQuantum);
         node.setLiveCapPolicy(o.liveCapMode, o.liveCapApps);   // élő korlát: üzemmód és felülbírálás (M1b)
-        node.setKeepAliveSuppressedForPlayer(pauseForPlayer);
+        node.setKeepAliveSuppressedForPlayer(pauseForPlayer());
         node.setRateFollow(o.rateMode == audioopt::RateMode::Follow);
         {
             // Az alábbi ágak a force-rate-et felülírják (forrás-követés, fix, vagy visszaállítás): az élő út kényszere
@@ -1620,6 +1619,12 @@ int main(int argc, char* argv[]) {
             else runCapture("pw-metadata -n settings 0 -d clock.allowed-rates");
             ratesTouched = false;
         }
+        // Utoljára, mert a megnyitási horgok ettől látják az új beállítást (openOptions): a PipeWire addigra már ezen áll.
+        // Egy közben futó megnyitás a horgában még a régi szerint állíthatta az ébren tartást: utána az új az érvényes.
+        filePlayer.setUpsampleOptions(o);
+        bool pause = false;
+        do node.setKeepAliveSuppressedForPlayer(pause = pauseForPlayer());
+        while (pause != pauseForPlayer());
     };
     applyAudio(audioOpts);
     // A syncDsdDop és a syncExclusiveGuard közös, legkülső zárja (alatta jöhet a lejátszó zárja, az alatt az audioMutex)
@@ -1839,12 +1844,12 @@ int main(int argc, char* argv[]) {
             stream0Out = readSingleUsbStream0Rates();
         }
     };
+    // A megnyitási horgok és a kizárólagos mód jelzése a lejátszó zárja alatt futnak, az audioMutex-et tilos kérniük: a
+    // beállítás élesítése az audioMutex alatt várja a lejátszó zárját. A beállítást a filePlayer.openOptions() adja.
     player::pwAllowedRatesHook() = [&, detectTargetDacCapabilities]() -> std::vector<uint32_t> {
-        audioopt::RateMode rm = audioopt::RateMode::System;
-        uint32_t fixedRate = 0;
-        { std::lock_guard<std::mutex> lk(audioMutex); rm = audioOpts.rateMode; fixedRate = static_cast<uint32_t>(std::max(0, audioOpts.fixedRate)); }
+        const auto opt = filePlayer.openOptions();
         // Rögzített mintavétel: a gráf csak ezen szól, a lejátszó ide alakít (fel- vagy lefelé) a választott motorral
-        if (rm == audioopt::RateMode::Fixed && fixedRate > 0) return { fixedRate };
+        if (opt.mode() == audioopt::RateMode::Fixed && opt.fixedRate > 0) return { opt.fixedRate };
         // Rendszer és „forrást követi”: a PipeWire csomópont (audio.allowed-rates), az USB DAC (/proc/asound/cardN/stream0),
         // a nem-USB SPA_PARAM_EnumFormat és a PipeWire clock.allowed-rates közös rátái — pactl nélkül is
         const auto pwRates = liveups::parseRatesList(pwSetting("clock.allowed-rates"));
@@ -1860,26 +1865,20 @@ int main(int argc, char* argv[]) {
     player::pwBeforeOpenHook() = [&](uint32_t) {
         s_playerTicket.fetch_add(1);
         s_playerOpen = true;
+        const auto opt = filePlayer.openOptions();
         {
             // A beépített lejátszó a saját (libsoxr / FFT64) útján dönt a mintavételről: az élő út kényszere megszűnik
-            audioopt::RateMode rm = audioopt::RateMode::System;
-            { std::lock_guard<std::mutex> lk(audioMutex); rm = audioOpts.rateMode; }
             std::lock_guard<std::mutex> lk(liveMu);
-            liveReleaseLocked(rm);
+            liveReleaseLocked(opt.mode());
             if (liveOwnTarget != 0) {
                 node.setLiveUpsample(false, 0, 0, audioopt::AudioOptions{});
                 liveOwnTarget = 0;
             }
         }
-        bool paused = false;
-        {
-            std::lock_guard<std::mutex> lk(audioMutex);
-            if (audioOpts.rateMode == audioopt::RateMode::Follow && audioOpts.keepAwake) {
-                node.setKeepAliveSuppressedForPlayer(true);
-                paused = true;
-            }
+        if (opt.mode() == audioopt::RateMode::Follow && opt.keepAwake) {
+            node.setKeepAliveSuppressedForPlayer(true);
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));   // az ébren tartó hangfolyam megszűnik
         }
-        if (paused) std::this_thread::sleep_for(std::chrono::milliseconds(300));   // az ébren tartó hangfolyam megszűnik
     };
     player::pwAfterCloseHook() = [&]() {
         const uint64_t ticket = s_playerTicket.fetch_add(1) + 1;
@@ -1904,11 +1903,9 @@ int main(int argc, char* argv[]) {
             if (active) {
                 s_playerTicket.fetch_add(1);
                 s_playerOpen = true;
-                audioopt::RateMode rm = audioopt::RateMode::System;
-                { std::lock_guard<std::mutex> lk(audioMutex); rm = audioOpts.rateMode; }
                 {
                     std::lock_guard<std::mutex> lk(liveMu);
-                    liveReleaseLocked(rm);
+                    liveReleaseLocked(filePlayer.openOptions().mode());
                     if (liveOwnTarget != 0) {
                         node.setLiveUpsample(false, 0, 0, audioopt::AudioOptions{});
                         liveOwnTarget = 0;

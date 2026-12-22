@@ -742,7 +742,7 @@
   "ao.exclusive": "Yksinoikeustila (WASAPI exclusive)",
   "ao.exclusiveHint": "Soitin käyttää äänikorttia yksinään: Windowsin mikseri ja Equalizer APO ohitetaan, tiedosto soi omalla näytetaajuudellaan ja DSP-ketju pyörii ohjelmassa. Muut sovellukset eivät voi soittaa tällä laitteella. Vaihtaminen toiston aikana katkaisee äänen hetkeksi.",
   "ao.exclusiveAlsa": "Yksinoikeustila (suora ALSA)",
-  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
+  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track; immediately for a DSD track when native DSD is on. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
   "ao.exclusiveHog": "Yksinoikeustila (hog mode)",
   "ao.exclusiveHogHint": "Soitin käyttää DAC:ia yksinään: macOS:n äänijärjestelmä luovuttaa sen, tiedosto soi omalla näytetaajuudellaan ilman muunnosta, DSP-ketju toimii ohjelmassa ja äänenvoimakkuus on digitaalinen. Sillä välin muut ohjelmat eivät voi soittaa tällä laitteella. Tulee voimaan seuraavasta kappaleesta.",
   "ao.exclVol": "Äänenvoimakkuus yksinoikeustilassa",
