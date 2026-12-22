@@ -24,6 +24,29 @@ export function measurementBandToEqPayload(b: RoomBandInput): EqBandPayload {
   };
 }
 
+/**
+ * A lánc saját (nem a szobakorrekcióból való) sávjai: amelyeknek nincs párja az alkalmazott sávok között. A motor
+ * float32-ben tárol, ezért az egyezés tűréssel értendő. `applied` null: nem ismert, minden sáv sajátnak számít.
+ */
+export function ownEqBands(
+  chain: readonly EqBandPayload[],
+  applied: readonly EqBandPayload[] | null
+): EqBandPayload[] {
+  const near = (a: number, b: number, rel: number, abs: number) => Math.abs(a - b) <= Math.max(abs, Math.abs(b) * rel);
+  return chain.filter(
+    (c) =>
+      c.type !== 0 &&
+      !(applied ?? []).some(
+        (a) =>
+          a.type === c.type &&
+          a.mode === c.mode &&
+          near(c.freq, a.freq, 0.001, 0.02) &&
+          near(c.gain, a.gain, 0, 0.02) &&
+          near(c.q, a.q, 0.005, 0.01)
+      )
+  );
+}
+
 export function evalMeasurementBandsDb(
   bands: readonly RoomBandInput[] | undefined,
   freqs: readonly number[],
@@ -107,7 +130,7 @@ export function computeRoomPreampDb(
 }
 
 /** U3: a finomító kör sávja a saját szűrőmódjával (a kézi sáv nem feltétlenül RLC BT, x1). */
-function refineBandToEqPayload(b: RefineBand): EqBandPayload {
+export function refineBandToEqPayload(b: RefineBand): EqBandPayload {
   return {
     type: b.type || 1,
     mode: typeof b.mode === "number" ? b.mode : 0,

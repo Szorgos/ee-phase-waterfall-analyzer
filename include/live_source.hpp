@@ -124,7 +124,8 @@ inline Kind builtinKind(const std::string& key) {
         "sublime-music", "shortwave", "goodvibes",
     };
     static const char* const kVideo[] = {
-        "mpv", "totem", "celluloid", "kodi", "smplayer", "haruna", "dragon", "parole", "showtime", "plex", "jellyfin",
+        "mpv", "vlc", "totem", "celluloid", "kodi", "smplayer", "haruna", "dragon", "parole", "showtime", "plex",
+        "jellyfin",
         "zoom", "teams", "teams-for-linux", "discord", "skype", "slack", "obs", "steam", "webcord", "vesktop",
     };
     for (const char* m : kMusic) if (key == m) return Kind::Music;

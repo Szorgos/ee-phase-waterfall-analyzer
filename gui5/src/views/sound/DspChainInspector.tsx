@@ -102,6 +102,7 @@ export function DspChainInspector({
   const modules = useDspStore((s) => s.modules);
   const caps = useDspStore((s) => s.caps);
   const multiout = useDspStore((s) => s.multiout);
+  const subsonicHz = useDspStore((s) => s.monoBass.subsonicHz);
   const selectedModule = useDspStore((s) => s.selectedModule);
   const paramsOpen = useDspStore((s) => s.moduleParamsOpen);
   const toggleModuleParams = useDspStore((s) => s.toggleModuleParams);
@@ -205,6 +206,15 @@ export function DspChainInspector({
                         />
                       )}
                       <span className="min-w-0 truncate">{label}</span>
+                      {/* A mélyvágás a Mono kapcsolójától függetlenül szól: „KI” mellett is látszania kell */}
+                      {mod.id === "mono" && hasEngineState && subsonicHz > 0 && (
+                        <span
+                          className="min-w-0 truncate text-[11px] font-normal text-ink-muted tabular-nums"
+                          data-testid="dsp-subsonic-badge"
+                        >
+                          {t("mono.subBadge", { hz: subsonicHz })}
+                        </span>
+                      )}
                     </button>
                     <button
                       type="button"

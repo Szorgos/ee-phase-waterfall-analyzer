@@ -847,6 +847,9 @@ static void testProcessMeasurementEndToEnd() {
     for (const auto& b : r.correctionBands) if (std::fabs(b.freq - 45.0f) < 10.0f && b.gainDb < -3.0f) cut45 = true;
     CHECK(cut45, "a javaslat a 45 Hz-es módust vágja");
     CHECK(r.humanSummaryHu.find("Javaslat") != std::string::npos, "az összefoglaló javaslatként fogalmaz");
+    CHECK(r.humanSummaryHu.find("„Korrekció alkalmazása” gombbal") != std::string::npos &&
+              r.humanSummaryEn.find("“Apply Correction” button") != std::string::npos,
+          "az összefoglaló a felület valódi gombjára hivatkozik (room.applyBtn)");
     CHECK(r.humanSummaryHu.find("ms") == std::string::npos, "az összefoglaló nem állít késleltetés-korrekciót");
 
     // Fordított polaritás és zajos szoba

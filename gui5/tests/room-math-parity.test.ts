@@ -8,6 +8,7 @@ import {
   computeRoomPreampDb,
   measurementBandToEqPayload,
 } from "@/dsp/roomMath";
+import { engineBellQToRbj } from "@/dsp/eqMath";
 import type { MeasurementResultMessage } from "@/ws/protocol";
 
 /**
@@ -170,6 +171,18 @@ function loadLegacyRoomRuntime(): LegacyRoomRuntime {
   return vm.runInNewContext(script, sandbox) as LegacyRoomRuntime;
 }
 
+/**
+ * A régi felület a motor RLC (BT) harangjának Q-ját RBJ-Q-ként rajzolta. Az 5.3.0 óta az új felület a motor képletét
+ * használja (`eq-harang-motor.test.ts`), ezért a régi kód itt az átszámított Q-t kapja; minden más egyezik.
+ */
+function withEngineQ<T extends { type?: number; gainDb?: number; gain?: number; q?: number }>(
+  arr: ReadonlyArray<T> | undefined
+): T[] {
+  return (arr ?? []).map((b) =>
+    (b.type || 1) === 1 ? { ...b, q: engineBellQToRbj(b.q || 1.0, b.gainDb ?? b.gain ?? 0) } : b
+  );
+}
+
 function makeLogFreqs(count = 80): number[] {
   const lo = Math.log10(20);
   const hi = Math.log10(20000);
@@ -192,7 +205,7 @@ describe("Szobakorrekció kliensoldali matematika egyezése a régi 4.0 felület
   function toLegacyNormBands(
     arr: ReadonlyArray<{ type?: number; freq: number; gainDb?: number; gain?: number; q?: number }> | undefined
   ) {
-    return (arr ?? []).map((b, i) =>
+    return withEngineQ(arr).map((b, i) =>
       legacy.normBand(
         {
           freq: b.freq,
@@ -265,7 +278,7 @@ describe("Szobakorrekció kliensoldali matematika egyezése a régi 4.0 felület
       expect(Math.abs(newAb - oldAb)).toBeLessThanOrEqual(0.01);
     }
 
-    const oldCorr = legacy.computeCorrectedFromLegacy(freqs, baseMeasuredL, res.bands)!;
+    const oldCorr = legacy.computeCorrectedFromLegacy(freqs, baseMeasuredL, withEngineQ(res.bands))!;
     const newCorr = computeRoomCorrectedCurve(baseMeasuredL, res.bands, freqs)!;
     expect(newCorr.length).toBe(oldCorr.length);
     let maxCurveDiff = 0;
@@ -320,9 +333,9 @@ describe("Szobakorrekció kliensoldali matematika egyezése a régi 4.0 felület
       expect(Math.abs(newAb - oldAb)).toBeLessThanOrEqual(0.01);
     }
 
-    const oldCorrL = legacy.computeCorrectedFromLegacy(freqs, baseMeasuredL, res.bands_left!)!;
+    const oldCorrL = legacy.computeCorrectedFromLegacy(freqs, baseMeasuredL, withEngineQ(res.bands_left))!;
     const newCorrL = computeRoomCorrectedCurve(baseMeasuredL, res.bands_left, freqs)!;
-    const oldCorrR = legacy.computeCorrectedFromLegacy(freqs, baseMeasuredR, res.bands_right!)!;
+    const oldCorrR = legacy.computeCorrectedFromLegacy(freqs, baseMeasuredR, withEngineQ(res.bands_right))!;
     const newCorrR = computeRoomCorrectedCurve(baseMeasuredR, res.bands_right, freqs)!;
 
     let maxDiff = 0;
@@ -368,7 +381,7 @@ describe("Szobakorrekció kliensoldali matematika egyezése a régi 4.0 felület
     const newAb = computeRoomAbMidbandDeltaDb(res, "common", newPreamp);
     expect(Math.abs(newAb - oldAb)).toBeLessThanOrEqual(0.01);
 
-    const oldCorr = legacy.computeCorrectedFromLegacy(freqs, baseMeasuredL, res.bands)!;
+    const oldCorr = legacy.computeCorrectedFromLegacy(freqs, baseMeasuredL, withEngineQ(res.bands))!;
     const newCorr = computeRoomCorrectedCurve(baseMeasuredL, res.bands, freqs)!;
     let maxDiff = 0;
     for (let i = 0; i < freqs.length; i++) {

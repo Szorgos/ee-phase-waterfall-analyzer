@@ -410,7 +410,9 @@ export function RoomCorrectionDialog() {
     ? micDisplayName(selectedDev, micNames, lang)
     : room.selectedMicId === "default"
       ? t("rw.micDefault")
-      : room.selectedMicId;
+      : micUnavailable
+        ? `${room.selectedMicId} (${t("rw.micUnavailableTag")})`
+        : room.selectedMicId;
 
   const startSweep = () => {
     setVerifyStopped(false);
@@ -817,13 +819,23 @@ export function RoomCorrectionDialog() {
                     {t("verify.intro")}
                   </p>
                 )}
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-sm border border-border bg-surface-0 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-sm border border-border bg-surface-0 text-[11px]">
                   <span className="text-ink-muted" data-testid="room-step3-summary">
                     {verifyMode
                       ? t("verify.summary", { mic: micName, cal: calSummary, level: room.levelDb })
-                      : calSummary}
+                      : t("meas.step3Summary", { mic: micName, cal: calSummary })}
                   </span>
-                  <span className="font-mono text-ink tabular-nums">{t("rw.pointCount", { n: room.pointCount })}</span>
+                  <button
+                    type="button"
+                    className="aq-btn"
+                    disabled={room.sweepRunning}
+                    onClick={() => setRoomStep(1)}
+                    aria-label={t("meas.changeMicAria")}
+                    data-testid="btn-room-change-mic"
+                  >
+                    {t("meas.changeMic")}
+                  </button>
+                  <span className="font-mono text-ink tabular-nums ms-auto">{t("rw.pointCount", { n: room.pointCount })}</span>
                 </div>
 
                 {micMismatch && (

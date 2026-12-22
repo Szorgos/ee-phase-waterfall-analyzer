@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ClipboardCheck, Info, Undo2 } from "lucide-react";
+import { outstageRestNeutral, writeOutstageAutoOn } from "@/dsp/outstageNeutral";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -40,7 +41,8 @@ function LevelText({ f, t }: { f: LrBassFields; t: T }) {
 /**
  * S5-2: a bal–jobb polaritás-ellenőrzés kártyája. A szintet és a két összegzési értéket a motor számolja; a gomb a
  * jobb csatorna polaritását fordítja meg a „Csatornák és dither” modulban (`set_outstage` `invertR`), és mást nem
- * állít át: kikapcsolt modulnál nem kapcsolja be, csak odavezet. A motor a `set_outstage`-re nem válaszol a küldőnek,
+ * állít át. Kikapcsolt modult csak akkor kapcsol be, ha a motor állapota szerint minden más értéke alapállásban van
+ * (különben a tárolt késleltetés, szint vagy dither is megszólalna); egyébként csak odavezet. A motor a `set_outstage`-re nem válaszol a küldőnek,
  * ezért a felület `get_state`-et kér, és „megfordítva” csak a motor állapotából látszik.
  */
 export function LrPolarityCard({ t }: { t: T }) {
@@ -57,17 +59,21 @@ export function LrPolarityCard({ t }: { t: T }) {
   const zoneEdit = useDspStore((s) => s.editZone !== 0);
   const localOn = useDspStore((s) => s.modules.outstage);
   const localL = useDspStore((s) => s.outstage.invertL);
+  const localNeutral = useDspStore((s) => outstageRestNeutral(s.outstage));
+  const autoOn = useDspStore((s) => s.outstageAutoOn === "on");
   const localR = useDspStore((s) => s.outstage.invertR);
   const setOutstage = useDspStore((s) => s.setOutstage);
+  const invertWithModule = useDspStore((s) => s.invertRightWithModule);
+  const undoWithModule = useDspStore((s) => s.undoInvertRightWithModule);
   const setSelectedModule = useDspStore((s) => s.setSelectedModule);
 
   // A kért állás, amíg a motor vissza nem igazolja; `failed`: nem igazolta vissza
-  const [want, setWant] = useState<boolean | null>(null);
+  const [want, setWant] = useState<{ on: boolean; invertR: boolean; module: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (want === null) return;
-    if (engine?.invertR === want) {
+    if (engine?.invertR === want.invertR && engine.on === want.on) {
       setWant(null);
       setFailed(false);
       return;
@@ -83,8 +89,19 @@ export function LrPolarityCard({ t }: { t: T }) {
     const id = window.setTimeout(() => {
       // A felület saját értéke is visszaáll a motor legutóbb ismert állására, hogy a gomb újra nyomható legyen
       useDspStore.setState((s) =>
-        s.engineOutstage ? { outstage: { ...s.outstage, invertR: s.engineOutstage.invertR } } : {}
+        s.engineOutstage
+          ? {
+              outstage: { ...s.outstage, invertR: s.engineOutstage.invertR },
+              modules: { ...s.modules, outstage: s.engineOutstage.on },
+              ...(s.outstageAutoOn === "pending" ? { outstageAutoOn: null } : {}),
+            }
+          : {}
       );
+      // Sikertelen visszavonás: a modult továbbra is ez a gomb kapcsolta be, az újabb próba is kikapcsolhassa
+      if (want.module && !want.invertR && useDspStore.getState().engineOutstage?.on) {
+        useDspStore.setState({ outstageAutoOn: "on" });
+        writeOutstageAutoOn("on");
+      }
       setWant(null);
       setFailed(true);
     }, INVERT_CONFIRM_MS);
@@ -93,7 +110,12 @@ export function LrPolarityCard({ t }: { t: T }) {
 
   // A modul panelén végzett helyi módosítást a motor nem küldi vissza: ilyenkor a kártya is rákérdez
   const outOfSync =
-    engine !== null && !zoneEdit && (engine.on !== localOn || engine.invertL !== localL || engine.invertR !== localR);
+    engine !== null &&
+    !zoneEdit &&
+    (engine.on !== localOn ||
+      engine.invertL !== localL ||
+      engine.invertR !== localR ||
+      (engine.restNeutral !== null && engine.restNeutral !== localNeutral));
   useEffect(() => {
     if (!outOfSync || !connected || want !== null) return;
     const id = window.setTimeout(() => sendEngineMessage({ type: "get_state" }), 300);
@@ -112,15 +134,23 @@ export function LrPolarityCard({ t }: { t: T }) {
     typeof result?.lr_level_diff_db === "number" && Math.abs(result.lr_level_diff_db) > 1 ? result.lr_level_diff_db : null;
 
   const request = (invertR: boolean) => {
+    if (!engine) return;
+    const withModule = invertR ? !engine.on : undoModule;
     setFailed(false);
-    setWant(invertR);
-    setOutstage({ invertR });
+    setWant({ invertR, on: withModule ? invertR : engine.on, module: withModule });
+    if (!withModule) setOutstage({ invertR });
+    else if (invertR) invertWithModule();
+    else undoWithModule();
     sendEngineMessage({ type: "get_state" });
   };
   const canChange = known && !zoneEdit && !fromFile && !sweepRunning;
   // Felajánlás: csak ha mindkét jel fordított bekötésre utal, és még egyik csatorna sincs megfordítva
   const offer = f.level === "both" && !fromFile && engine !== null && !engine.invertL && !engine.invertR;
   const undo = !fromFile && engine !== null && engine.invertR;
+  const restNeutral = engine !== null && engine.restNeutral === true && localNeutral === true;
+  // Kikapcsolt modulnál a gomb csak semleges modult kapcsolhat be, és a visszavonás csak azt kapcsolja ki, amit ő kapcsolt be
+  const offerModule = offer && !engine.on && restNeutral;
+  const undoModule = undo && engine.on && autoOn && restNeutral;
 
   return (
     <div className="flex flex-col gap-2 text-[12px]" data-testid="lrpol-card">
@@ -173,7 +203,7 @@ export function LrPolarityCard({ t }: { t: T }) {
         </p>
       )}
 
-      {offer && engine.on && !swapped && (
+      {offer && !swapped && (engine.on || offerModule) && (
         <>
           <button
             type="button"
@@ -184,10 +214,13 @@ export function LrPolarityCard({ t }: { t: T }) {
           >
             <span>{t("lrpol.invertBtn")}</span>
           </button>
-          <span className="text-[11px] text-ink-muted">{t("lrpol.invertHint")}</span>
+          <span className="text-[11px] text-ink-muted" data-testid="lrpol-invert-hint">
+            {offerModule && `${t("lrpol.invertModuleHint", { module: t("os.title") })} `}
+            {t("lrpol.invertHint")}
+          </span>
         </>
       )}
-      {offer && !engine.on && (
+      {offer && !engine.on && !offerModule && (
         <div className="flex flex-col gap-1.5" data-testid="lrpol-module-off">
           <p className="m-0 text-ink-muted">{t("lrpol.moduleOff", { module: t("os.title") })}</p>
           <button
@@ -214,6 +247,11 @@ export function LrPolarityCard({ t }: { t: T }) {
           <Undo2 size={13} aria-hidden="true" />
           <span>{t("lrpol.undoBtn")}</span>
         </button>
+      )}
+      {undoModule && !pending && (
+        <span className="text-[11px] text-ink-muted" data-testid="lrpol-undo-module">
+          {t("lrpol.undoModuleHint", { module: t("os.title") })}
+        </span>
       )}
       {(offer || undo) && zoneEdit && (
         <p className="m-0 text-[11px] text-ink-muted" data-testid="lrpol-zone">

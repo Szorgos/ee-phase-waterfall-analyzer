@@ -107,7 +107,7 @@ export function SoundQualityDialog() {
                     aria-pressed={activeTier === tier}
                     className={`flex-1 h-[32px] text-[12px] font-medium border-0 cursor-pointer transition-colors px-1 ${
                       activeTier === tier
-                        ? "bg-accent text-accent-fg"
+                        ? "bg-accent text-accent-ink"
                         : "bg-surface-1 text-ink hover:bg-surface-2"
                     }`}
                     disabled={offline}
@@ -158,7 +158,7 @@ export function SoundQualityDialog() {
                       title={t(`sq.cap.tip.${mode}`)}
                       className={`flex-1 h-[32px] text-[12px] font-medium border-0 cursor-pointer transition-colors px-1 ${
                         cap.mode === mode
-                          ? "bg-accent text-accent-fg"
+                          ? "bg-accent text-accent-ink"
                           : "bg-surface-1 text-ink hover:bg-surface-2"
                       }`}
                       disabled={offline || capPending !== null}

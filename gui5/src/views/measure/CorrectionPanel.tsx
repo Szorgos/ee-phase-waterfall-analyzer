@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { CheckCircle2, ClipboardCheck, Download, HelpCircle, RotateCcw, Save } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ClipboardCheck, Download, HelpCircle, RotateCcw, Save } from "lucide-react";
 import { PromptDialog } from "@/components/PromptDialog";
 import { saveCurrentRoomAsProfile } from "@/dsp/importApply";
 import { triggerTextDownload } from "@/dsp/presets";
-import { computeRoomAbMidbandDeltaDb, computeRoomPreampDb } from "@/dsp/roomMath";
+import { computeRoomAbMidbandDeltaDb, computeRoomPreampDb, ownEqBands } from "@/dsp/roomMath";
 import { hasSubsonic1HzCap, subsonicRecommendation, subsonicRecState } from "@/dsp/subsonic";
 import type { MeasurementResultMessage } from "@/ws/protocol";
 import { useDspStore } from "@/store/dspStore";
@@ -105,6 +105,9 @@ export function CorrectionPanel({ t }: { t: T }) {
   const verifyCap = useDspStore((s) => hasRoomVerifyCap(s.caps));
   const eqOn = useDspStore((s) => s.modules.eq);
   const engineEq = useDspStore(engineEqActive);
+  const eqBands = useDspStore((s) => s.bands);
+  const eqBandsR = useDspStore((s) => s.bandsR);
+  const eqSplit = useDspStore((s) => s.eqSplit);
   const undoTarget = roomUndoTarget(room);
   const [modeHelpOpen, setModeHelpOpen] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
@@ -116,6 +119,10 @@ export function CorrectionPanel({ t }: { t: T }) {
   const hasSplitOption =
     result.channel === "both" && Array.isArray(result.bands_left) && Array.isArray(result.bands_right);
   const split = hasSplitOption && room.eqMode === "split";
+  // Az alkalmazás a mért csatorna minden sávját lecseréli: a felhasználó saját sávjai is elvesznének
+  const replaced =
+    result.channel === "left" || !eqSplit ? eqBands : result.channel === "right" ? eqBandsR : [...eqBands, ...eqBandsR];
+  const losesOwnBands = ownEqBands(replaced, room.appliedBands).length > 0;
   const computedPreampDb = computeRoomPreampDb(result, room.eqMode, room.headroomDb);
   const abMidbandDelta = computeRoomAbMidbandDeltaDb(result, room.eqMode, room.appliedPreampDb ?? computedPreampDb);
   const bandLine = (b: { freq: number; gainDb: number; q: number }, i: number, indent = "") =>
@@ -228,6 +235,16 @@ export function CorrectionPanel({ t }: { t: T }) {
 
       <div className="flex flex-col gap-1.5">
         <p className="m-0 text-[11px] text-ink-muted">{t("rw.applyHelp")}</p>
+        {losesOwnBands && (
+          <div
+            className="flex items-center gap-2 p-2 rounded-sm border border-warn/60 bg-warn/15 text-ink text-[11px]"
+            role="status"
+            data-testid="room-apply-own-bands"
+          >
+            <AlertTriangle size={14} className="text-warn shrink-0" aria-hidden="true" />
+            <span>{t("rw.applyReplacesBands")}</span>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"

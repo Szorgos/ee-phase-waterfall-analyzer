@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import { classifyExcessCommon, EXCESS_CONST, excessSummary, pointNumbers } from "@/dsp/excessCommon";
 import { useAppStore } from "@/store/appStore";
+import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { useCommonPhaseState, useOpenMeasurement } from "@/views/measure/CommonPhaseView";
 import { fmtHz, hzRange, numberList, withoutText } from "@/views/measure/excessCommonText";
@@ -23,6 +24,10 @@ const MIN_POINTS = EXCESS_CONST.minPoints;
 export function CommonSummary({ model, t }: { model: MeasureModel; t: T }) {
   const lang = useAppStore((s) => s.lang);
   const st = useCommonPhaseState(model);
+  // A „csak kijelzés” mondat csak akkor igaz, ha a fázissimítás most nem dolgozik a hangúton
+  const smoothing = useDspStore(
+    (s) => s.phaseSmooth.enabled && s.phaseSmooth.sections.length > 0 && s.phaseSmooth.blocked === null
+  );
   if (!st.shown) {
     return (
       <p className="m-0 text-[12px] text-ink-muted" data-testid="common-insp-empty">
@@ -50,7 +55,10 @@ export function CommonSummary({ model, t }: { model: MeasureModel; t: T }) {
           ? t("phase.common.insp.corr", { n: sum.correctable.length, list: ranges.join(", ") })
           : t("phase.common.insp.none")}
       </p>
-      <p className="m-0 text-[11px] text-ink-muted">{t("phase.common.insp.note")}</p>
+      <p className="m-0 text-[11px] text-ink-muted" data-testid="common-insp-note">
+        {t("phase.common.insp.note")}
+        {!smoothing && ` ${t("phase.common.insp.noteOff")}`}
+      </p>
       <p className="m-0 text-ink" data-testid="common-insp-loo">
         {t("phase.common.insp.loo", { text: loo })}
       </p>

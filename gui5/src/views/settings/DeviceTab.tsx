@@ -4,6 +4,7 @@ import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { useSystemStore } from "@/store/systemStore";
 import { sendEngineMessage } from "@/ws/session";
 
 /**
@@ -21,6 +22,7 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
   const setSelectedModule = useDspStore((s) => s.setSelectedModule);
   const presetsDoc = useDspStore((s) => s.presetsDoc);
   const selectPreset = useDspStore((s) => s.selectPreset);
+  const windows = useSystemStore((s) => s.lastStatus?.platform === "windows");
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const presetNames = Object.keys(presetsDoc.presets);
@@ -73,7 +75,9 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
           </button>
         </div>
 
-        <p className="m-0 text-[11px] text-ink-muted">{t("sink.systemHint")}</p>
+        <p className="m-0 text-[11px] text-ink-muted" data-testid="settings-sink-hint">
+          {t(windows ? "sink.systemHint" : "sink.systemHintPlain")}
+        </p>
       </Card>
 
       {/* Fejhallgató-profil és gyors műveletek */}

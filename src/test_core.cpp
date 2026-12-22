@@ -4282,6 +4282,7 @@ static void testLiveSourceDecision() {
     CHECK(classify(src("spotify", "Spotify", true), none) == Kind::Music &&
               classify(src("", "Music Player Daemon", true), none) == Kind::Music &&
               classify(src("/usr/bin/mpv", "mpv", true), none) == Kind::Video &&
+              classify(src("/usr/bin/vlc", "VLC media player (LibVLC 3.0.20)", true), none) == Kind::Video &&
               classify(src("firefox", "Firefox", true), none) == Kind::Unknown &&
               classify(src("electron", "Chromium", true), none) == Kind::Unknown,
           "beépített besorolás: zene, videó, a böngésző ismeretlen");
