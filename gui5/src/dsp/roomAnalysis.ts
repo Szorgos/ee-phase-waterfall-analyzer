@@ -148,3 +148,24 @@ export function analysisChannels(channel: string | undefined): MeasurementIrChan
   if (channel === "right") return ["right"];
   return ["left", "right"];
 }
+
+/** A hang sebessége (m/s, kb. 20 °C-os levegőben) az ETC-csúcsok többletútjához. */
+export const SPEED_OF_SOUND_M_S = 343;
+
+/**
+ * Egy ETC-csúcs többletútja (m) a fő csúcshoz, azaz rendesen a közvetlen hanghoz képest. Ez nem a fal távolsága: a
+ * visszavert hang ennyivel hosszabb utat tett meg. null: a fő csúcs maga, a nála korábbi csúcsok, és ami 0,1 m-re
+ * kerekítve nulla.
+ */
+export function extraPathMeters(tMs: number): number | null {
+  if (!Number.isFinite(tMs)) return null;
+  const m = Math.round(((tMs * SPEED_OF_SOUND_M_S) / 1000) * 10) / 10;
+  return m > 0 ? m : null;
+}
+
+/** Egy ETC-csúcs felirata: idő, a fő csúcs utániaknál a többletút, és a szint. */
+export function etcPeakText(p: { t_ms: number; db: number }): string {
+  const m = extraPathMeters(p.t_ms);
+  const time = `${(Math.round(p.t_ms * 10) / 10).toFixed(1)} ms`;
+  return `${time}${m === null ? "" : ` (+${m.toFixed(1)} m)`} ${p.db.toFixed(1)} dB`;
+}
