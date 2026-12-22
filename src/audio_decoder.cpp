@@ -649,8 +649,11 @@ private:
         if (idx >= packets_.size() || !file_) return false;
         const auto& pkt = packets_[idx];
         if (!fileSeek64(file_, pkt.fileOffset, SEEK_SET)) return false;
-        inBuf_.resize(pkt.byteSize);
+        // Az ALAC-dekóder négybájtos olvasása a csomag vége után is olvas néhány bájtot: nullázott ráhagyás kell
+        constexpr size_t kReadAhead = 16;
+        inBuf_.resize(static_cast<size_t>(pkt.byteSize) + kReadAhead);
         if (std::fread(inBuf_.data(), 1, pkt.byteSize, file_) != pkt.byteSize) return false;
+        std::fill(inBuf_.end() - kReadAhead, inBuf_.end(), static_cast<uint8_t>(0));
         BitBuffer bits;
         BitBufferInit(&bits, inBuf_.data(), pkt.byteSize);
         uint32_t outFrames = 0;
