@@ -6247,6 +6247,34 @@ static void testBridgeBassJointL2() {
  * fájlba kerül, és újraindítás után is él.
  */
 /**
+ * Eszközönkénti profilváltás IR-profil után (autoprofile::applyPreset, majd sanitizeParams, mint applyAutoProfile):
+ * EQ-profilnál a Konvolver akkor is kikapcsol, ha a profilban nincs sáv.
+ */
+static void testAutoProfileConvolverOff() {
+    std::printf("[profil] IR-profil után: a Konvolver sáv nélküli profilnál is kikapcsol (applyPreset)\n");
+    auto apply = [](const char* js, ParamData start, std::string& irId) {
+        json::Value v;
+        const bool ok = json::parse(js, v) && autoprofile::applyPreset(v, start, irId);
+        sanitizeParams(start);
+        if (!ok) start.set(kFlagConvolver, true);   // jelölés: nem futott
+        return start;
+    };
+    std::string id;
+    ParamData start = transparentParams();
+    start.convCompare = 1;
+    const ParamData ir = apply(R"({"kind":"ir","ir":{"id":"room1"}})", start, id);
+    CHECK(ir.has(kFlagConvolver) && !ir.has(kFlagEq) && id == "room1", "IR-profil: Konvolver be, EQ ki, az IR azonosítója megvan");
+
+    const ParamData empty = apply(R"({"kind":"manual","bands":[],"preamp":0})", ir, id);
+    CHECK(!empty.has(kFlagConvolver) && !empty.has(kFlagEq) && empty.convCompare == 0 && id.empty(),
+          "sáv nélküli profil IR után: a Konvolver és az EQ is ki, az A/B is");
+    const ParamData splitEmpty = apply(R"({"kind":"manual","bands":[],"eqSplit":true,"bandsR":[]})", ir, id);
+    CHECK(!splitEmpty.has(kFlagConvolver) && !splitEmpty.has(kFlagEq), "külön bal/jobb, egyik oldalon sincs sáv: Konvolver ki");
+    const ParamData eq = apply(R"({"kind":"manual","bands":[{"type":1,"freq":1000,"gain":-2,"q":1}]})", ir, id);
+    CHECK(!eq.has(kFlagConvolver) && eq.has(kFlagEq), "sávos profil IR után: Konvolver ki, EQ be (mint eddig)");
+}
+
+/**
  * S10-M2b: a profil (presets.json bejegyzés) "phase_smooth" mezője a valódi autoprofile::applyPreset-tel, ahogy a motor
  * automatikus profilváltása használja (applyPreset, majd sanitizeParams). Hiányzó mezőnél a fázissimítás kikapcsol.
  */
@@ -7060,6 +7088,7 @@ int main(int argc, char** argv) {
     // "test_core s10": csak a közös fázissimítás hídtesztje (S10-M2; a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "s10") {
         testBridgePhaseSmoothM2();
+        testAutoProfileConvolverOff();
         testAutoProfilePhaseSmoothM2b();
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az S10-M2 hídteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
@@ -7144,6 +7173,7 @@ int main(int argc, char** argv) {
     testLiveSourceDecision();
     testBridgeLiveCap();
     testBridgeAutoProfile();
+    testAutoProfileConvolverOff();
     testAutoProfilePhaseSmoothM2b();
 #ifdef __linux__
     testTerminateOwnProcesses();
