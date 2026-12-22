@@ -25,6 +25,8 @@
   "setup.logApoInstalled": "Equalizer APO가 설치되었습니다.",
   "setup.logApoFailed": "Equalizer APO 설치가 취소되었거나 실패했습니다.",
   "setup.logApoDlFailed": "Equalizer APO 자동 다운로드에 실패했습니다. 나중에 수동으로 설치할 수 있습니다: {url}",
+  "setup.logApoPrepareFailed": "Setup could not create a protected working folder, so it did not download the Equalizer APO installer. You can install it by hand later: {url}",
+  "setup.logApoRejected": "The downloaded Equalizer APO installer does not match the verified version, so it was not started. You can install it manually from: {url}",
   "setup.phaseIntegrate": "Equalizer APO 체인에 추가 중...",
   "setup.logAnalyzerOnly": "Equalizer APO가 없으면 Aqulify는 분석만 수행합니다 (WASAPI 루프백). EQ APO를 설치한 후 설치 프로그램을 다시 실행하십시오.",
   "setup.phaseShortcuts": "바로가기 및 설정...",

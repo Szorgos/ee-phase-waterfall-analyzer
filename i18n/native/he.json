@@ -25,6 +25,8 @@
   "setup.logApoInstalled": "Equalizer APO הותקן.",
   "setup.logApoFailed": "התקנת Equalizer APO בוטלה או נכשלה.",
   "setup.logApoDlFailed": "הורדה אוטומטית של Equalizer APO נכשלה. תוכל להתקין אותו ידנית מאוחר יותר: {url}",
+  "setup.logApoPrepareFailed": "Setup could not create a protected working folder, so it did not download the Equalizer APO installer. You can install it by hand later: {url}",
+  "setup.logApoRejected": "The downloaded Equalizer APO installer does not match the verified version, so it was not started. You can install it manually from: {url}",
   "setup.phaseIntegrate": "מוסיף לשרשרת Equalizer APO...",
   "setup.logAnalyzerOnly": "ללא Equalizer APO, Aqulify מבצע ניתוח בלבד (WASAPI loopback). הפעל שוב את תוכנית ההתקנה לאחר התקנת EQ APO.",
   "setup.phaseShortcuts": "קיצורי דרך והגדרות...",

@@ -25,6 +25,8 @@
   "setup.logApoInstalled": "Equalizer APO telepítve.",
   "setup.logApoFailed": "Az Equalizer APO telepítése megszakadt vagy sikertelen.",
   "setup.logApoDlFailed": "Az Equalizer APO automatikus letöltése nem sikerült. Később kézzel telepítheted: {url}",
+  "setup.logApoPrepareFailed": "A telepítő nem tudott védett munkamappát létrehozni, ezért az Equalizer APO telepítőjét nem töltötte le. Később kézzel telepítheted: {url}",
+  "setup.logApoRejected": "A letöltött Equalizer APO telepítő nem egyezik az ellenőrzött változattal, ezért nem indult el. Kézzel telepítheted innen: {url}",
   "setup.phaseIntegrate": "Beillesztés az Equalizer APO láncba...",
   "setup.logAnalyzerOnly": "Equalizer APO nélkül az Aqulify csak analizál (WASAPI loopback). Az EQ APO telepítése után futtasd újra a telepítőt.",
   "setup.phaseShortcuts": "Parancsikonok és beállítások...",

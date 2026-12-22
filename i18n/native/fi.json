@@ -25,6 +25,8 @@
   "setup.logApoInstalled": "Equalizer APO on asennettu.",
   "setup.logApoFailed": "Equalizer APOn asennus peruutettiin tai se epäonnistui.",
   "setup.logApoDlFailed": "Equalizer APOn automaattinen lataus epäonnistui. Voit asentaa sen myöhemmin manuaalisesti: {url}",
+  "setup.logApoPrepareFailed": "Setup could not create a protected working folder, so it did not download the Equalizer APO installer. You can install it by hand later: {url}",
+  "setup.logApoRejected": "The downloaded Equalizer APO installer does not match the verified version, so it was not started. You can install it manually from: {url}",
   "setup.phaseIntegrate": "Lisätään Equalizer APO -ketjuun...",
   "setup.logAnalyzerOnly": "Ilman Equalizer APOa Aqulify suorittaa vain analyysin (WASAPI loopback). Suorita asennusohjelma uudelleen EQ APOn asentamisen jälkeen.",
   "setup.phaseShortcuts": "Pikakuvakkeet ja asetukset...",

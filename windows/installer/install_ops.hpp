@@ -25,6 +25,8 @@
 #include <winhttp.h>
 #include <tlhelp32.h>
 #include "../common/win_download.hpp"
+#include "verified_fetch.hpp"
+#include "eqapo_source.hpp"
 #include <cwctype>
 
 #include "aq_i18n.hpp"
@@ -53,11 +55,7 @@ constexpr const wchar_t* kEngineWindowClass = L"AqulifyEngineWnd";
 constexpr const wchar_t* kEqApoKey = L"SOFTWARE\\EqualizerAPO";
 constexpr const wchar_t* kIncludeLine = L"Include: Aqulify.txt";
 constexpr const wchar_t* kIncludeComment = L"# Aqulify (a telepítő adta hozzá, eltávolításkor törlődik)";
-constexpr const wchar_t* kEqApoDownloadUrls[] = {
-    L"https://sourceforge.net/projects/equalizerapo/files/latest/download",
-    L"https://sourceforge.net/projects/equalizerapo/files/1.4.2/EqualizerAPO-x64-1.4.2.exe/download",
-};
-constexpr const wchar_t* kEqApoPage = L"https://sourceforge.net/projects/equalizerapo/";
+// Az Equalizer APO telepítőjének letöltési címei, rögzített kivonata és a kézi telepítés hivatkozása: eqapo_source.hpp
 
 using Logger = std::function<void(const std::wstring&)>;
 
@@ -297,25 +295,7 @@ inline EqApoInfo detectEqApo() {
     return info;
 }
 
-// A letöltés és a futtatható fájl ellenőrzése közös a motorral (egykattintásos frissítés): windows/common/win_download.hpp
-using ee_analyzer::win::downloadFile;
-using ee_analyzer::win::looksLikeExe;
-
-/** Program futtatása és megvárása. */
-inline bool runAndWait(const std::wstring& exe, const std::wstring& args, DWORD* exitCode = nullptr) {
-    SHELLEXECUTEINFOW sei{};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-    sei.lpVerb = L"open";
-    sei.lpFile = exe.c_str();
-    sei.lpParameters = args.empty() ? nullptr : args.c_str();
-    sei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei) || !sei.hProcess) return false;
-    WaitForSingleObject(sei.hProcess, INFINITE);
-    if (exitCode) GetExitCodeProcess(sei.hProcess, exitCode);
-    CloseHandle(sei.hProcess);
-    return true;
-}
+// A külső telepítő letöltése, ellenőrzése és indítása: verified_fetch.hpp (védett mappa, rögzített SHA-256, zárolt indítás)
 
 /** config.txt kódolás-megtartó olvasása (UTF-8 BOM-mal/nélkül, UTF-16LE). */
 struct TextFile {

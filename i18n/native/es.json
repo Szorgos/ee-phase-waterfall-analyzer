@@ -25,6 +25,8 @@
   "setup.logApoInstalled": "Equalizer APO instalado.",
   "setup.logApoFailed": "La instalación de Equalizer APO se canceló o falló.",
   "setup.logApoDlFailed": "La descarga automática de Equalizer APO falló. Puedes instalarlo manualmente más tarde: {url}",
+  "setup.logApoPrepareFailed": "Setup could not create a protected working folder, so it did not download the Equalizer APO installer. You can install it by hand later: {url}",
+  "setup.logApoRejected": "The downloaded Equalizer APO installer does not match the verified version, so it was not started. You can install it manually from: {url}",
   "setup.phaseIntegrate": "Añadiendo a la cadena de Equalizer APO...",
   "setup.logAnalyzerOnly": "Sin Equalizer APO, Aqulify solo analiza (WASAPI loopback). Ejecuta el instalador de nuevo tras instalar EQ APO.",
   "setup.phaseShortcuts": "Accesos directos y ajustes...",

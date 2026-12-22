@@ -133,28 +133,49 @@ public:
         EqApoInfo apo = detectEqApo();
         if (opt.integrateApo && !apo.installed && opt.downloadApo) {
             phase(T(Msg::setup_phaseDlApo));
-            const std::wstring tmp = joinPath(knownFolder(FOLDERID_ProgramData), L"Aqulify\\EqualizerAPO-setup.exe");
-            bool got = false;
-            for (const wchar_t* url : kEqApoDownloadUrls) {
-                log(T(Msg::setup_logDownload, "url", url));
-                if (downloadFile(url, tmp, [&](uint64_t a, uint64_t t) { if (t) progress(45 + static_cast<int>(20 * a / t)); }, &cancel) &&
-                    looksLikeExe(tmp)) {
-                    got = true;
-                    break;
+            // A telepítő rendszergazdai jogon indítja el, amit letölt. Ezért a fájl csak rendszergazdának írható, új
+            // mappába kerül (nem a felhasználóknak is írható ProgramData\Aqulify alá), csak akkor indul el, ha
+            // pontosan a rögzített fájl, és az ellenőrzéstől a kilépéséig zárolva marad (verified_fetch.hpp).
+            fetch::WorkDir work;
+            fetch::LockedFile setupFile;
+            bool got = false, rejected = false;
+            // Az elindított telepítő ideiglenes mappája is a védett mappán belül van; ha ez sincs meg, semmi nem indul el
+            const std::wstring childTemp = work.create() ? work.makeTemp() : std::wstring();
+            const bool prepared = !childTemp.empty();
+            if (prepared) {
+                const std::wstring tmp = work.file(L"EqualizerAPO-setup.exe");
+                for (const wchar_t* url : kEqApoDownloadUrls) {
+                    log(T(Msg::setup_logDownload, "url", url));
+                    const fetch::Error e = fetch::fetchPinned(
+                        url, tmp, kEqApoPin, setupFile,
+                        [&](uint64_t a, uint64_t t) { if (t) progress(45 + static_cast<int>(20 * a / t)); }, &cancel);
+                    if (e == fetch::Error::None) {
+                        got = true;
+                        break;
+                    }
+                    // Megjött egy fájl, de nem az, amit ellenőriztünk: ezt a felhasználónak külön megmondjuk
+                    if (e == fetch::Error::TooLarge || e == fetch::Error::Size || e == fetch::Error::Hash) rejected = true;
+                    log(T(Msg::setup_logDlFailed));
                 }
-                log(T(Msg::setup_logDlFailed));
             }
             if (got) {
                 phase(T(Msg::setup_phaseApoInstall));
                 log(T(Msg::setup_logApoStarted));
-                runAndWait(tmp, L"");
-                DeleteFileW(tmp.c_str());
+                // Itt nincs időkorlát: ez a telepítő látható ablakban fut, a felhasználó kezeli és bármikor bezárhatja
+                // (közben hangeszközt választ). Hogy sikerült-e, azt nem a kilépési kódja, hanem az utána végzett
+                // felderítés dönti el; ha el sem indult, az is ott derül ki.
+                fetch::runLocked(setupFile, L"", work.path(), INFINITE, nullptr, childTemp);
+                setupFile.close();
                 apo = detectEqApo();
                 res.apoInstalledNow = apo.installed;
                 log(apo.installed ? T(Msg::setup_logApoInstalled) : T(Msg::setup_logApoFailed));
+            } else if (!prepared) {
+                // Nem a letöltés bukott: el sem kezdődött, mert nincs hová biztonságosan letölteni
+                log(T(Msg::setup_logApoPrepareFailed, "url", kEqApoPage));
             } else {
-                log(T(Msg::setup_logApoDlFailed, "url", kEqApoPage));
+                log(T(rejected ? Msg::setup_logApoRejected : Msg::setup_logApoDlFailed, "url", kEqApoPage));
             }
+            work.remove();
         }
         progress(70);
 
