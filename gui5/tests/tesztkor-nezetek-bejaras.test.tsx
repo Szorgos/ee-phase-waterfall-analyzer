@@ -1,5 +1,5 @@
 import { act, type ReactNode } from "react";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GlobalDialogs } from "@/components/dialogs/GlobalDialogs";
 import { GlobalBanners } from "@/components/GlobalBanners";
 import { PlayerBar } from "@/components/PlayerBar";
@@ -530,6 +530,10 @@ const MIND = Object.values(NEZETEK).flat();
 const LELTAR: Leltar = Object.assign({}, ...Object.keys(NEZETEK).map((n) => leltarBetolt(`${n}-leltar.json`)));
 
 // ------------------------------------------------------------------ a tesztek
+
+// Egy terület bejárása gyors gépen is 2–4 s, terhelt vagy lassú (CI-) gépen az alapértelmezett 5 s fölé megy. A korlát csak
+// az elakadást fogja meg.
+vi.setConfig({ testTimeout: 30_000 });
 
 const eredmenyek = new Map<string, Eredmeny>();
 let walkMs = 0;

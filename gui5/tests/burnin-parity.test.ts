@@ -142,6 +142,10 @@ function runFullWorkletParity(opts: {
   return { renderedSamples, postedCount: newW.posted.length };
 }
 
+// Az időkorlát csak az elakadást fogja meg, nem teljesítménymérés: a hosszú futás gyors gépen is kb. 40 s, terhelt vagy
+// lassú (CI-) gépen ennek többszöröse.
+const LASSU_GEP_MS = 240_000;
+
 describe("Burn-in AudioWorklet bitpontos egyezés a 4.0-s felülettel (F-068)", () => {
   it(
     "teljes ciklus (sr=44100, cycle=60s, fade=1s, duration=70s: rózsaszín/barna/fehér/csend/végső fade) bitre azonos",
@@ -159,7 +163,7 @@ describe("Burn-in AudioWorklet bitpontos egyezés a 4.0-s felülettel (F-068)", 
       expect(res.renderedSamples).toBeGreaterThanOrEqual(70 * 44100);
       expect(res.postedCount).toBe(71); // 70 progress + 1 done
     },
-    60000
+    LASSU_GEP_MS
   );
 
   it(
@@ -181,7 +185,7 @@ describe("Burn-in AudioWorklet bitpontos egyezés a 4.0-s felülettel (F-068)", 
       expect(res.renderedSamples).toBeLessThanOrEqual(210 * 48000 + 256);
       expect(res.postedCount).toBe(211); // 210 progress + 1 done
     },
-    60000
+    LASSU_GEP_MS
   );
 
   it("stabil állapotban az RMS -30 dBFS (±0.3 dB) és a csúcs soha nem lépi túl a -18 dBFS soft-limitet (rózsaszín/barna/fehér)", () => {
