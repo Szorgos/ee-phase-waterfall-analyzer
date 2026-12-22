@@ -5548,6 +5548,12 @@ private:
                     bd.type != static_cast<int32_t>(EqBandType::HiShelf)) {
                     bd.type = static_cast<int32_t>(EqBandType::Bell);
                 }
+                // Az utak EQ-ja RBJ harangot szólaltat meg (multi_output.hpp, eqBand), a javaslat Q-ja viszont a motor
+                // fő EQ-jának (RLC BT) Q-ja: az azonos görbéhez átszámítjuk.
+                if (bd.type == static_cast<int32_t>(EqBandType::Bell) &&
+                    bd.mode == static_cast<int32_t>(EqFilterMode::RlcBt)) {
+                    bd.q = static_cast<float>(aqulify::room::bellQEngineToRbj(std::max(0.0f, bd.q), bd.gainDb));
+                }
                 w.bands[i] = bd;
             }
             multiout::sanitizeWayEq(w);
@@ -5566,12 +5572,18 @@ private:
                     float pk = 0.0f;
                     for (int i = 0; i <= 200; ++i) {
                         const float f = static_cast<float>(20.0 * std::pow(1000.0, static_cast<double>(i) / 200.0));
-                        float sum = 0.0f;
+                        float sum = 0.0f, sumHi = 0.0f;   // 48 kHz-en és a legnagyobb mintavételen
                         for (const auto& bd : bs) {
-                            aqulify::room::AutoEqBand ab{ bd.type, bd.freq, bd.gainDb, bd.q };
-                            sum += aqulify::room::evalFilterDb(ab, f);
+                            // A javaslat harangja RLC BT: a motor képletével. A más módú kézi harang (a refine_bands
+                            // hozhatja) Q-ja nem a motor RLC-Q-ja, arra marad a szokásos (RBJ) képlet.
+                            const aqulify::room::AutoEqBand ab{ bd.type, bd.freq, bd.gainDb, bd.q };
+                            const bool rbj = bd.type == static_cast<int32_t>(EqBandType::Bell) &&
+                                             bd.mode != static_cast<int32_t>(EqFilterMode::RlcBt);
+                            sum += rbj ? aqulify::room::evalRbjBellDb(ab, f) : aqulify::room::evalFilterDb(ab, f);
+                            sumHi += rbj ? aqulify::room::evalRbjBellDb(ab, f)
+                                         : aqulify::room::evalFilterDb(ab, f, aqulify::room::kAutoEqHighSampleRate);
                         }
-                        if (sum > pk) pk = sum;
+                        pk = std::max({ pk, sum, sumHi });
                     }
                     return pk;
                 };

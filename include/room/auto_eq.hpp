@@ -4,6 +4,7 @@
  * @brief Automatikus szobakorrekció (Auto-EQ), célgörbe illesztés, gain limitek, többpontos átlagolás.
  */
 
+#include "engine_filter.hpp"
 #include "smoothing.hpp"
 #include "mono_bass.hpp"
 #include "param_block.hpp"
@@ -18,7 +19,7 @@ struct AutoEqBand {
     int type = 1;         // 1 = Peaking (Bell), 3 = Highshelf, 5 = Lowshelf
     float freq = 1000.0f;
     float gainDb = 0.0f;
-    float q = 1.0f;
+    float q = 1.0f;       // a motor saját Q-ja (RLC BT); a harangnál nem az RBJ szerinti Q, lásd engine_filter.hpp
 };
 
 struct AutoEqLimits {
@@ -110,29 +111,63 @@ inline std::vector<FreqPoint> powerAveragePositions(const std::vector<std::vecto
     return avg;
 }
 
+/** A szobakorrekció számításainak mintavétele (Hz): ezen számol a felület előnézete is (gui5 roomMath.ts). */
+constexpr double kAutoEqSampleRate = 48000.0;
 /**
- * Egy másodfokú peaking vagy shelf szűrő átvitele analóg prototípus szerint (dB).
+ * Az emelési korlát és az előerősítés második ellenőrző mintavétele (Hz). A motor harangja a Nyquist-frekvencia közelében
+ * a mintavételtől függ: 48 kHz-en 10 kHz fölött keskenyebb, mint 96 kHz-en vagy fölötte. Ezért az egymást átfedő magas
+ * sávok összege nagyobb mintavételen (vagy decramp mellett) több lehet, mint 48 kHz-en. A legnagyobb mintavételen a harang
+ * gyakorlatilag az analóg alakja; a két szélső eset együtt a köztes mintavételeket is lefedi.
  */
-inline float evalFilterDb(const AutoEqBand& b, float f) {
-    if (b.type == 0) return 0.0f;
+constexpr double kAutoEqHighSampleRate = 384000.0;
+
+/**
+ * Harang a szokásos (RBJ, analóg prototípus) képlettel (dB). NEM a motor RLC BT harangja: ott a Q mást jelent (lásd
+ * engine_filter.hpp). Csak oda való, ahol valóban RBJ szerinti szűrő szól (pl. APO módú sáv, szintetikus szoba).
+ */
+inline float evalRbjBellDb(const AutoEqBand& b, float f) {
     const double w = static_cast<double>(f) / std::max(1.0f, b.freq);
     const double q = std::max(0.1f, b.q);
-    const double g = b.gainDb;
+    const double A = std::pow(10.0, b.gainDb / 40.0);
+    const double re = 1.0 - w * w;
+    const double num_im = w * (A / q);
+    const double den_im = w / (A * q);
+    const double mag2 = (re * re + num_im * num_im) / std::max(1e-12, (re * re + den_im * den_im));
+    return static_cast<float>(10.0 * std::log10(std::max(1e-12, mag2)));
+}
 
-    if (b.type == 1) { // Peaking
-        const double A = std::pow(10.0, g / 40.0);
-        const double num_re = 1.0 - w * w;
-        const double num_im = w * (A / q);
-        const double den_re = 1.0 - w * w;
-        const double den_im = w / (A * q);
-        const double mag2 = (num_re * num_re + num_im * num_im) / std::max(1e-12, (den_re * den_re + den_im * den_im));
-        return static_cast<float>(10.0 * std::log10(std::max(1e-12, mag2)));
-    } else if (b.type == 3) { // Highshelf
-        return static_cast<float>(g * (w * w) / (1.0 + w * w));
-    } else if (b.type == 5) { // Lowshelf
-        return static_cast<float>(g / (1.0 + w * w));
+/**
+ * Egy EQ-sáv (RLC BT, x1) átvitele (dB).
+ *
+ * Harang (1): pontosan az, amit a motor megszólaltat (engine_filter.hpp, sectionLnH); a b.q a motor saját Q-ja.
+ * Polcok (3 felső, 5 alsó): közelítés, a Q-tól független, és NEM egyezik a motor polcával (a motoré a sarok körül
+ * meredekebb, és a Q-tól is függ). Az egy körös javaslat nem ad polcot; a képletet a finomító kör (a felhasználó meglévő
+ * polcai) és a tartalék előerősítés használja. Az eltérést a test_room „w1” szakasza kiírja.
+ * @param fs a szűrő mintavétele
+ */
+inline float evalFilterDb(const AutoEqBand& b, float f, double fs = kAutoEqSampleRate) {
+    if (b.type == 1) {
+        engine_filter::Sec s;
+        s.type = 1;
+        s.f = std::max(1.0f, b.freq);
+        s.db = b.gainDb;
+        s.q = std::max(0.0f, b.q);
+        return static_cast<float>(engine_filter::kDbPerNeper * engine_filter::sectionLnH(s, fs, f).real());
     }
+    const double w = static_cast<double>(f) / std::max(1.0f, b.freq);
+    const double g = b.gainDb;
+    if (b.type == 3) return static_cast<float>(g * (w * w) / (1.0 + w * w));   // Highshelf
+    if (b.type == 5) return static_cast<float>(g / (1.0 + w * w));             // Lowshelf
     return 0.0f;
+}
+
+/**
+ * A javasolt harang motor-Q-ja: a kívánt alak-Q (félérték-szélességből, RBJ szerint) átszámítva a motor Q-jára ennél az
+ * erősítésnél, legfeljebb maxQ. A korlát így a motornak kiadott Q-ra szól: a javaslat nem lehet keskenyebb, mint amit a
+ * motor ezzel a Q-határral eddig is megszólaltatott.
+ */
+inline float autoEqEngineQ(double shapeQ, float gainDb, float maxQ) {
+    return static_cast<float>(std::clamp(bellQRbjToEngine(shapeQ, gainDb), 0.0, static_cast<double>(maxQ)));
 }
 
 /**
@@ -250,6 +285,7 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
     // 3. Iteratív szűrőillesztés a reziduális hibára
     std::vector<float> residual = errorCurve;
     std::vector<float> totalEq(n, 0.0f);
+    std::vector<float> totalEqHi(n, 0.0f);   // ugyanez kAutoEqHighSampleRate-en, csak az emelési korláthoz és a preamphoz
     std::vector<bool> masked(n, false);
 
     auto recordSkippedDip = [&](float freq) {
@@ -351,7 +387,8 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
         }
 
         float bandGain = peakGain;
-        float bandQ = static_cast<float>(qEst);
+        float bandQ = static_cast<float>(qEst);   // alak-Q (a görbe félérték-szélességéből)
+        float maxEngineQ = limits.maxCutQ;        // a sávtípus Q-határa, a motornak kiadott Q-ra
 
         if (peakF > limits.fullCorrectionMaxHz) {
             // Felső határ fölött keskeny (fésűszűrő) eltéréseket nem korrigálunk; csak széles, kis sáv engedett
@@ -360,6 +397,7 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
                 continue;
             }
             bandQ = std::clamp(static_cast<float>(qEst), 0.5f, limits.highMaxQ);
+            maxEngineQ = limits.highMaxQ;
             const float hiMaxBoost = std::min(maxBoostDb, limits.highMaxGainDb);
             const float hiMinCut = std::max(minCutDb, -limits.highMaxGainDb);
             bandGain = std::clamp(peakGain, hiMinCut, hiMaxBoost);
@@ -375,6 +413,7 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
                 continue;
             }
             bandQ = std::clamp(static_cast<float>(qEst), 0.5f, limits.maxBoostQ);
+            maxEngineQ = limits.maxBoostQ;
             bandGain = std::clamp(peakGain, 0.0f, maxBoostDb);
         } else {
             // Vágás a teljes erejű sávban. Q a rácspontok közt interpolált félérték-szélességből.
@@ -402,6 +441,7 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
                     continue;
                 }
                 bandQ = std::min(bandQ, limits.aboveModalMaxQ);
+                maxEngineQ = std::min(maxEngineQ, limits.aboveModalMaxQ);
                 // A korlát az összegzett vágásra szól: a már elhelyezett sávok itteni vágását is beszámítjuk.
                 floorDb = std::max(floorDb, -limits.aboveModalMaxCutDb - std::min(0.0f, totalEq[maxIdx]));
             }
@@ -412,18 +452,23 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
             bandGain = floorDb;
         }
 
-        AutoEqBand band;
-        band.type = 1; // Peaking
-        band.freq = peakF;
-        band.gainDb = bandGain;
-        band.q = bandQ;
+        // A motor harangjának szélessége az erősítéstől is függ, ezért a kiadott Q mindig az adott erősítéshez tartozik
+        // (a lenti két felezésben is): a sáv alakja így a kívánt marad.
+        auto bandWithGain = [&](float g) {
+            AutoEqBand b;
+            b.type = 1; // Peaking
+            b.freq = peakF;
+            b.gainDb = g;
+            b.q = autoEqEngineQ(bandQ, g, maxEngineQ);
+            return b;
+        };
+        AutoEqBand band = bandWithGain(bandGain);
 
         // M1: a módustartomány fölötti sáv (az 500 Hz fölötti széles is) a modalMaxHz..fullCorrectionMaxHz zónában
         // sehol ne vigye az összegzett vágást aboveModalMaxCutDb alá (a szomszédos sávok szoknyájával együtt).
         if (band.gainDb < 0.0f && limits.aboveModalMaxCutDb > 0.0f && peakF > limits.modalMaxHz) {
             auto zoneOk = [&](float gTest) {
-                AutoEqBand tmp = band;
-                tmp.gainDb = gTest;
+                const AutoEqBand tmp = bandWithGain(gTest);
                 for (size_t i = 0; i < n; ++i) {
                     if (freqs[i] <= limits.modalMaxHz || freqs[i] > limits.fullCorrectionMaxHz) continue;
                     const float after = totalEq[i] + evalFilterDb(tmp, freqs[i]);
@@ -438,7 +483,7 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
                     if (zoneOk(mid)) lo = mid;
                     else hi = mid;
                 }
-                band.gainDb = lo;
+                band = bandWithGain(lo);
                 if (band.gainDb > -0.35f) {
                     maskSpan();
                     continue;
@@ -446,15 +491,15 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
             }
         }
 
-        // Összegzett emelés korlátozása: az egymást átfedő sávok összege se lépje túl a maxBoostDb-t
+        // Összegzett emelés korlátozása: az egymást átfedő sávok összege se lépje túl a maxBoostDb-t, a motor egyik
+        // mintavételén sem
         if (limits.enforceTotalBoostLimit && band.gainDb > 0.0f) {
             auto maxTotalWith = [&](float gTest) {
-                AutoEqBand tmp = band;
-                tmp.gainDb = gTest;
+                const AutoEqBand tmp = bandWithGain(gTest);
                 float pk = 0.0f;
                 for (size_t i = 0; i < n; ++i) {
-                    const float v = totalEq[i] + evalFilterDb(tmp, freqs[i]);
-                    if (v > pk) pk = v;
+                    pk = std::max({ pk, totalEq[i] + evalFilterDb(tmp, freqs[i]),
+                                    totalEqHi[i] + evalFilterDb(tmp, freqs[i], kAutoEqHighSampleRate) });
                 }
                 return pk;
             };
@@ -462,10 +507,12 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
                 float lo = 0.0f, hi = band.gainDb;
                 for (int it = 0; it < 14; ++it) {
                     const float mid = 0.5f * (lo + hi);
-                    if (maxTotalWith(mid) <= maxBoostDb) lo = mid;
+                    // Kis tartalék: a korlátig kitöltött helyen különben egy távoli sáv 0,001 dB-es szoknyája is túllépés
+                    // volna, és a további emelések (máshol is) kimaradnának.
+                    if (maxTotalWith(mid) <= maxBoostDb - 0.01f) lo = mid;
                     else hi = mid;
                 }
-                band.gainDb = lo;
+                band = bandWithGain(lo);
                 if (band.gainDb < 0.25f) {
                     maskSpan();
                     continue;
@@ -479,6 +526,7 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
         for (size_t i = 0; i < n; ++i) {
             const float fDb = evalFilterDb(band, freqs[i]);
             totalEq[i] += fDb;
+            totalEqHi[i] += evalFilterDb(band, freqs[i], kAutoEqHighSampleRate);
             residual[i] -= fDb;
         }
     }
@@ -491,7 +539,7 @@ inline AutoEqResult calculateAutoEq(const std::vector<FreqPoint>& measured,
         const float e = std::abs(residual[i]);
         peakErr = std::max(peakErr, e);
         sumSq += static_cast<double>(e) * e;
-        if (totalEq[i] > maxPositiveEq) maxPositiveEq = totalEq[i];
+        maxPositiveEq = std::max({ maxPositiveEq, totalEq[i], totalEqHi[i] });
     }
     res.peakErrorDb = peakErr;
     res.rmsErrorDb = static_cast<float>(std::sqrt(sumSq / std::max<size_t>(1, n)));

@@ -97,7 +97,10 @@ inline ChainEq chainEqFromParams(const ee_analyzer::ParamData& p) {
     return c;
 }
 
-/** A sáv görbéje számolható-e az auto_eq modelljével (peaking és polc, RLC BT mód, x1 meredekség). */
+/**
+ * A sáv görbéje számolható-e az auto_eq modelljével (peaking és polc, RLC BT mód, x1 meredekség). A peaking a motor
+ * képletével pontos; a polc közelítés (evalFilterDb).
+ */
 inline bool chainBandEvaluable(const ee_analyzer::EqBandPod& b) {
     using ee_analyzer::EqBandType;
     return b.mode == static_cast<int32_t>(ee_analyzer::EqFilterMode::RlcBt) && b.slope == 0 &&
@@ -261,7 +264,7 @@ inline RefineResult refineEq(const std::vector<FreqPoint>& verifyCurve, const st
         nb.slope = 0;
         nb.freq = p.freq;
         nb.gainDb = g;
-        nb.q = p.q;
+        nb.q = p.q;   // kiindulás; a csillapított erősítéshez illő Q-t a mintakeresés állítja be
         res.bands.push_back(nb);
         ++res.added;
         fb.push_back({ res.bands.size() - 1, g, p.freq, p.q, 0.0f, g, p.freq, p.q, {} });
@@ -421,7 +424,10 @@ inline RefineResult refineEq(const std::vector<FreqPoint>& verifyCurve, const st
     double ss = 0.0;
     int cnt = 0;
     for (size_t i = 0; i < n; ++i) {
-        maxPos = std::max(maxPos, fixedE[i] + cur[i]);
+        float hi = 0.0f;   // ugyanez a legnagyobb mintavételen (kAutoEqHighSampleRate): a magas sávok ott szélesebbek
+        for (const auto& b : res.bands)
+            if (chainBandEvaluable(b)) hi += evalFilterDb(toAutoEqBand(b), fr[i], kAutoEqHighSampleRate);
+        maxPos = std::max({ maxPos, fixedE[i] + cur[i], hi });
         if (fr[i] >= kRefineBandLowHz && fr[i] <= kRefineBandHighHz) {
             const double d = static_cast<double>(e[i]) - (cur[i] - refOld[i]);
             ss += d * d;
