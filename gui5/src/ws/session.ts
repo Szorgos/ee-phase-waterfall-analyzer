@@ -11,6 +11,7 @@ import { useToolsStore } from "@/store/toolsStore";
 import { AqulifyWsClient } from "@/ws/client";
 import { pushLanguageIfEngineHasNone, resetLanguagePush } from "@/ws/languageSync";
 import { bindNativeLifecycle, closeNativeWindow } from "@/ws/nativeBridge";
+import { createSpectrumGate, silentSpectrum, type SpectrumGate } from "@/ws/spectrumGate";
 import type { ClientMessage, EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 
 type SpectrumListener = (msg: SpectrumMessage) => void;
@@ -26,6 +27,37 @@ let wsClient: AqulifyWsClient | null = null;
 let cleanupLifecycle: (() => void) | null = null;
 let cleanupMedia: (() => void) | null = null;
 let cleanupEqResponseSub: (() => void) | null = null;
+
+let cleanupSpectrumGate: (() => void) | null = null;
+
+function publishSpectrum(msg: SpectrumMessage): void {
+  lastSpectrumMsg = msg;
+  for (const listener of spectrumListeners) {
+    listener(msg);
+  }
+}
+
+/** Egyetlen helyen dől el, mikor „nem látszik” az ablak: rejtett lap vagy a natív héj takarás-jelzése. */
+function startSpectrumGate(): SpectrumGate {
+  const gate = createSpectrumGate({
+    send: sendEngineMessage,
+    isHidden: () => (typeof document !== "undefined" && document.hidden) || useAppStore.getState().occluded,
+    onPaused: () => {
+      if (lastSpectrumMsg) publishSpectrum(silentSpectrum(lastSpectrumMsg));
+    },
+  });
+  const onVisibility = () => gate.update();
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+  const unsubApp = useAppStore.subscribe((s, prev) => {
+    if (s.occluded !== prev.occluded) gate.update();
+  });
+  cleanupSpectrumGate = () => {
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    unsubApp();
+    gate.dispose();
+  };
+  return gate;
+}
 
 /** Feliratkozás a 60 Hz-es spektrum-üzenetekre React újrarenderelés nélkül */
 export function subscribeSpectrum(listener: SpectrumListener): () => void {
@@ -62,9 +94,12 @@ export function startEngineSession(): () => void {
   }
 
   resetLanguagePush();
+  const spectrumGate = startSpectrumGate();
   wsClient = new AqulifyWsClient({
     onPhaseChange: (phase, port) => {
       useAppStore.getState().setConnectionPhase(phase, port);
+      if (phase === "connected") spectrumGate.connected();
+      else spectrumGate.disconnected();
       // A cél a motoré: kapcsolat nélkül nem tudjuk, ezért nem is mutatjuk.
       if (phase !== "connected") {
         useStreamerStore.getState().reset();
@@ -105,12 +140,7 @@ export function startEngineSession(): () => void {
       if (msg.type === "state" && !isZoneState(msg)) restoreRoomAppliedIfChainMatches();
       pushLanguageIfEngineHasNone(msg, (m) => wsClient?.send(m));
     },
-    onSpectrum: (spec) => {
-      lastSpectrumMsg = spec;
-      for (const listener of spectrumListeners) {
-        listener(spec);
-      }
-    },
+    onSpectrum: publishSpectrum,
     onBinary: (data) => {
       useToolsStore.getState().ingestBinary(data);
     },
@@ -151,6 +181,10 @@ export function startEngineSession(): () => void {
 }
 
 export function stopEngineSession(): void {
+  if (cleanupSpectrumGate) {
+    cleanupSpectrumGate();
+    cleanupSpectrumGate = null;
+  }
   if (wsClient) {
     wsClient.stop();
     wsClient = null;

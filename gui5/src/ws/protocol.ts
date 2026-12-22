@@ -1589,6 +1589,7 @@ export type ClientMessage =
   | { type: "targets" }
   | { type: "get_multiout" }
   | { type: "get_state" }
+  | { type: "subscribe"; spectrum: 0 | 1; fps?: number }
   | { type: "get_audio_opts" }
   | { type: "set_language"; val: string }
   | { type: "set_edit_zone"; zone: number }
