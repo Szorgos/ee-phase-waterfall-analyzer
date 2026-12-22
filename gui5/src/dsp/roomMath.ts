@@ -69,6 +69,105 @@ export function computeRoomCorrectedCurve(
 }
 
 /**
+ * A javasolt szűrők kikapcsolt elemei listánként (a `bands` / `bands_left` / `bands_right` sorszámai). Csak a
+ * felület tudja: a motor a `measurement_result`-ban mindig a teljes javaslatot küldi, az `apply_measurement` pedig a
+ * felület sávlistáját alkalmazza.
+ */
+export interface RoomBandOff {
+  common: readonly number[];
+  left: readonly number[];
+  right: readonly number[];
+}
+
+export const ROOM_BANDS_ALL_ON: RoomBandOff = { common: [], left: [], right: [] };
+
+const BAND_FIELD = { common: "bands", left: "bands_left", right: "bands_right" } as const;
+
+/** Az érvényes módban alkalmazandó javaslatlisták (külön bal / jobb, vagy egy közös). */
+export function roomBandLists(
+  res: MeasurementResultMessage,
+  eqMode: RoomEqMode
+): { key: keyof RoomBandOff; bands: readonly RoomBandInput[] }[] {
+  const split =
+    res.channel === "both" && eqMode === "split" && Array.isArray(res.bands_left) && Array.isArray(res.bands_right);
+  return split
+    ? [
+        { key: "left", bands: res.bands_left! },
+        { key: "right", bands: res.bands_right! },
+      ]
+    : [{ key: "common", bands: res.bands ?? [] }];
+}
+
+export function roomFilterCounts(
+  res: MeasurementResultMessage,
+  eqMode: RoomEqMode,
+  off: RoomBandOff
+): { on: number; total: number } {
+  let on = 0;
+  let total = 0;
+  for (const { key, bands } of roomBandLists(res, eqMode)) {
+    total += bands.length;
+    on += bands.filter((_, i) => !off[key].includes(i)).length;
+  }
+  return { on, total };
+}
+
+/**
+ * Az eredmény csak a bekapcsolt szűrőkkel: ebből számol a görbe-előnézet, az előerősítés, az A/B-becslés és az
+ * alkalmazás is. Ha minden be van kapcsolva, ugyanazt az objektumot adja vissza (a viselkedés változatlan). A motor
+ * `recommended_preamp_db`-je a teljes listára vonatkozik, ezért szűrt listánál nem lehet tartalék.
+ */
+export function activeRoomResult(res: MeasurementResultMessage, off: RoomBandOff): MeasurementResultMessage {
+  if (off.common.length + off.left.length + off.right.length === 0) return res;
+  const out: MeasurementResultMessage = { ...res, recommended_preamp_db: 0 };
+  for (const key of ["common", "left", "right"] as const) {
+    const list = res[BAND_FIELD[key]];
+    if (Array.isArray(list)) out[BAND_FIELD[key]] = list.filter((_, i) => !off[key].includes(i));
+  }
+  return out;
+}
+
+/**
+ * Újraszámolás (célgörbe, simítás, pont törlése) után a motor új listát küld, más sorszámokkal. A kikapcsolt szűrő
+ * kikapcsolva marad, ha az új listában megvan a párja: azonos típus és előjel, 1/12 oktávon belüli frekvencia, és a
+ * kettő kölcsönösen egymáshoz van a legközelebb. Aminek nincs párja, az új javaslat, tehát be van kapcsolva.
+ */
+export function carryRoomBandOff(
+  prev: MeasurementResultMessage | null,
+  next: MeasurementResultMessage,
+  off: RoomBandOff
+): RoomBandOff {
+  if (!prev || off.common.length + off.left.length + off.right.length === 0) return ROOM_BANDS_ALL_ON;
+  const nearest = (b: RoomBandInput, list: readonly RoomBandInput[]): number => {
+    let best = -1;
+    let bestD = 1 / 12;
+    list.forEach((c, i) => {
+      if (c.type !== b.type || Math.sign(c.gainDb) !== Math.sign(b.gainDb)) return;
+      const d = Math.abs(Math.log2(c.freq / b.freq));
+      if (d <= bestD && (best < 0 || d < bestD)) {
+        best = i;
+        bestD = d;
+      }
+    });
+    return best;
+  };
+  const carry = (key: keyof RoomBandOff): number[] => {
+    const a = prev[BAND_FIELD[key]] ?? [];
+    const b = next[BAND_FIELD[key]] ?? [];
+    return off[key].flatMap((i) => {
+      const j = a[i] ? nearest(a[i], b) : -1;
+      return j >= 0 && nearest(b[j]!, a) === i ? [j] : [];
+    });
+  };
+  return { common: carry("common"), left: carry("left"), right: carry("right") };
+}
+
+/** Az alkalmazandó szűrők összegzett emelésének csúcsa (dB, ≥ 0); csatornánkénti módban a nagyobb csatornáé. */
+export function roomSummedBoostDb(res: MeasurementResultMessage, eqMode: RoomEqMode, sr = 48000): number {
+  return Math.max(0, ...roomBandLists(res, eqMode).map(({ bands }) => peakPositiveDb(bands, sr)));
+}
+
+/**
  * Összegzett EQ-görbe pozitív csúcsa 20 Hz – 20 kHz között, N = 600 log-rácson
  * (gui_integrated_system.html L11985–12001 `curvePeakDbFor`).
  */

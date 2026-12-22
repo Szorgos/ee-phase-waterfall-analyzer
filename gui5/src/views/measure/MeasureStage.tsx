@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Loader2, RotateCcw, WifiOff } from "lucide-react";
 import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
 import { curveValues, robustRange } from "@/dsp/roomAnalysis";
+import { activeRoomResult } from "@/dsp/roomMath";
 import {
   effectiveDisplaySmoothing,
   gridPointsPerOctave,
@@ -670,6 +671,9 @@ export function MeasureStage() {
   // J3: asztali Mérés nézetben (nem görgethető színpad) a sima görgő is nagyít; telefonon csak Ctrl+görgő és csippentés.
   const wheelZoom: ChartWheelZoom = phone ? "ctrl" : "plain";
   const result = useToolsStore((s) => s.room.result);
+  // A „Korrigált” görbe csak a bekapcsolt javasolt szűrőkkel számol
+  const bandOff = useToolsStore((s) => s.room.bandOff);
+  const activeResult = useMemo(() => (result ? activeRoomResult(result, bandOff) : null), [result, bandOff]);
   const resultAt = useToolsStore((s) => s.room.resultAt);
   const eqMode = useToolsStore((s) => s.room.eqMode);
   const loadedFromFile = useToolsStore((s) => s.room.loadedFromFile);
@@ -787,9 +791,9 @@ export function MeasureStage() {
       {view === "response" ? (
         <>
           <ResponseSummary t={t} />
-          {result ? (
+          {result && activeResult ? (
             <RoomCurveCanvas
-              result={result}
+              result={activeResult}
               eqMode={eqMode}
               displaySmoothing={responseSmoothing}
               exportNote={

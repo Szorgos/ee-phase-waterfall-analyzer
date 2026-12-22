@@ -52,7 +52,17 @@ import type {
   RefineBand,
   ServerMessage,
 } from "@/ws/protocol";
-import { computeRefinePreampDb, measurementBandToEqPayload, ownEqBands, refineBandToEqPayload } from "@/dsp/roomMath";
+import {
+  activeRoomResult,
+  carryRoomBandOff,
+  computeRefinePreampDb,
+  measurementBandToEqPayload,
+  ownEqBands,
+  refineBandToEqPayload,
+  ROOM_BANDS_ALL_ON,
+  roomFilterCounts,
+  type RoomBandOff,
+} from "@/dsp/roomMath";
 import { setNativeKeepAwake } from "@/ws/nativeBridge";
 import { registerRoomMeasurementReader } from "@/dsp/eqTargetOverlay";
 import { sendEngineMessage } from "@/ws/session";
@@ -334,6 +344,10 @@ export interface RoomCorrectionState {
    */
   loadedSmoothing: RoomSmoothing | null;
   headroomDb: number; // -12..-1, alap -4
+  /** A javaslat felhasználó által kikapcsolt szűrői (alapból egy sem); csak az alkalmazáskor számít, a motor nem tud róla. */
+  bandOff: RoomBandOff;
+  /** A `bandOff` az utolsó alkalmazáskor (az alkalmazott korrekció A/B-becsléséhez). */
+  appliedBandOff: RoomBandOff;
 
   // 5. lépés: Alkalmazás (F-067)
   applied: boolean;
@@ -614,6 +628,8 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   smoothing: "var",
   loadedSmoothing: null,
   headroomDb: -4.0,
+  bandOff: ROOM_BANDS_ALL_ON,
+  appliedBandOff: ROOM_BANDS_ALL_ON,
 
   applied: false,
   appliedPreampDb: null,
@@ -886,6 +902,9 @@ export interface ToolsState {
   deleteMeasurementPoint: (pointId: number) => void;
   clearMeasurementPoints: () => void;
   setRoomEqMode: (mode: RoomEqMode) => void;
+  /** A javaslat egy szűrőjének ki-be kapcsolása; `setAllRoomBandsOn`: mind be. A motornak nem küld semmit. */
+  toggleRoomBand: (list: keyof RoomBandOff, index: number) => void;
+  setAllRoomBandsOn: () => void;
   setRoomTargetPreset: (target: RoomTargetModel) => void;
   /** Szobacél teljes paraméterkészletének átadása a méréshez egyetlen `measurement_recompute` üzenetben (J4b). */
   applyRoomTargetParams: (params: {
@@ -1181,6 +1200,10 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           channel === "both" &&
           Array.isArray(m.bands_left) &&
           Array.isArray(m.bands_right);
+        // Kikapcsolt szűrők: új mérésnél minden be; újraszámolásnál és ellenőrzésnél (a nyers javaslat ugyanaz) marad
+        const keepOff = m.recomputed === true || m.verify === true;
+        const carry = (off: RoomBandOff) =>
+          keepOff ? carryRoomBandOff(prev.room.result, enriched, off) : ROOM_BANDS_ALL_ON;
         const points = Array.isArray(m.points) ? m.points : [];
         const last = points[points.length - 1];
         // J1: a listából eltűnt vagy IR nélküli pontok gyorsítótárazott elemzése kikerül.
@@ -1226,6 +1249,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
             pointCount: m.point_count ?? m.points?.length ?? 1,
             points,
             result: enriched,
+            bandOff: carry(prev.room.bandOff),
+            appliedBandOff: carry(prev.room.appliedBandOff),
             resultAt: Date.now(),
             lrPolarityCheck: verifyLr
               ? { ...verifyLr, swapped }
@@ -2026,6 +2051,18 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     set((prev) => ({ room: { ...prev.room, eqMode } }));
   },
 
+  toggleRoomBand: (list, index) => {
+    set((prev) => {
+      const cur = prev.room.bandOff[list];
+      const next = cur.includes(index) ? cur.filter((i) => i !== index) : [...cur, index];
+      return { room: { ...prev.room, bandOff: { ...prev.room.bandOff, [list]: next } } };
+    });
+  },
+
+  setAllRoomBandsOn: () => {
+    set((prev) => ({ room: { ...prev.room, bandOff: ROOM_BANDS_ALL_ON } }));
+  },
+
   setRoomTargetPreset: (target) => {
     const defaults: Record<RoomTargetModel, { bassDb: number; trebleDb: number; kneeHz: number }> = {
       room_balanced: { bassDb: 4.0, trebleDb: -3.0, kneeHz: 160 },
@@ -2095,6 +2132,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       room: {
         ...prev.room,
         result: data,
+        bandOff: ROOM_BANDS_ALL_ON,
+        appliedBandOff: ROOM_BANDS_ALL_ON,
         lrPolarityCheck: null,
         // L4: az összeg-mérés ("sum") nem nyers csatorna; a tároló ilyet nem ír ki, régi fájlnál "both"
         channel: data.channel && data.channel !== "sum" ? data.channel : "both",
@@ -2122,8 +2161,12 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
   applyRoomCorrection: (preampDb) => {
     const r = get().room;
-    const res = r.result;
-    if (!res) return;
+    if (!r.result) return;
+    // Minden javasolt szűrő kikapcsolva: nincs mit alkalmazni (a javaslat nélküli eredmény útja változatlan)
+    const counts = roomFilterCounts(r.result, r.eqMode, r.bandOff);
+    if (counts.total > 0 && counts.on === 0) return;
+    // Csak a bekapcsolt szűrők mennek a motornak
+    const res = activeRoomResult(r.result, r.bandOff);
     const dsp = useDspStore.getState();
 
     // Negatív preamp esetén automatikus limiter védelem (gui_integrated_system.html L21124–21126)
@@ -2187,6 +2230,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         appliedPreampDb: preampDb,
         // Egy csatornás alkalmazásnál a másik csatorna korábbi korrekciója is a láncban marad
         appliedBands: ch === "both" ? sentBands : [...(prev.room.appliedBands ?? []), ...sentBands],
+        appliedBandOff: r.bandOff,
         abOriginal: false,
         preApplySnapshot: snapshot,
         // Új alapkorrekció: a korábbi finomító körök visszavonási pontjai már nem erre a láncra vonatkoznak

@@ -3,9 +3,17 @@ import { AlertTriangle, CheckCircle2, ClipboardCheck, Download, HelpCircle, Rota
 import { PromptDialog } from "@/components/PromptDialog";
 import { saveCurrentRoomAsProfile } from "@/dsp/importApply";
 import { triggerTextDownload } from "@/dsp/presets";
-import { computeRoomAbMidbandDeltaDb, computeRoomPreampDb, ownEqBands } from "@/dsp/roomMath";
+import {
+  activeRoomResult,
+  computeRoomAbMidbandDeltaDb,
+  computeRoomPreampDb,
+  ownEqBands,
+  roomFilterCounts,
+  roomSummedBoostDb,
+} from "@/dsp/roomMath";
 import { hasSubsonic1HzCap, subsonicRecommendation, subsonicRecState } from "@/dsp/subsonic";
 import type { MeasurementResultMessage } from "@/ws/protocol";
+import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { engineEqActive } from "@/store/roomAppliedPersist";
 import { useSystemStore } from "@/store/systemStore";
@@ -17,6 +25,7 @@ import {
   type RoomSmoothing,
   type RoomTargetModel,
 } from "@/store/toolsStore";
+import { SuggestedFilters } from "@/views/measure/SuggestedFilters";
 import type { T } from "@/views/measure/useMeasureModel";
 
 const signed = (v: number) => (v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1));
@@ -86,12 +95,15 @@ function SubsonicRecommendationRow({ t, result }: { t: T; result: MeasurementRes
 
 /**
  * F3 „Szobakorrekció (EQ)” rész (korábban a dialógus 4–5. lépése): mód (csatornánként / közös), a három fő csúszka,
- * a haladó beállítások (célgörbe, simítás, töréspont, szűrőlista, mérés mentése), valamint alkalmazás, A/B,
- * visszavonás és mentés profilként. Ugyanazokat a tárolóműveleteket hívja, mint a dialógus, így a motornak küldött
+ * a javasolt szűrők kapcsolós listája, a haladó beállítások (célgörbe, simítás, töréspont, mérés mentése), valamint
+ * alkalmazás, A/B, visszavonás és mentés profilként. Ugyanazokat a tárolóműveleteket hívja, mint a dialógus, így a motornak küldött
  * üzenetek sem változnak.
  */
 export function CorrectionPanel({ t }: { t: T }) {
+  const lang = useAppStore((s) => s.lang);
   const room = useToolsStore((s) => s.room);
+  const toggleRoomBand = useToolsStore((s) => s.toggleRoomBand);
+  const setAllRoomBandsOn = useToolsStore((s) => s.setAllRoomBandsOn);
   const setRoomEqMode = useToolsStore((s) => s.setRoomEqMode);
   const setRoomTargetPreset = useToolsStore((s) => s.setRoomTargetPreset);
   const updateRoomTune = useToolsStore((s) => s.updateRoomTune);
@@ -118,15 +130,20 @@ export function CorrectionPanel({ t }: { t: T }) {
 
   const hasSplitOption =
     result.channel === "both" && Array.isArray(result.bands_left) && Array.isArray(result.bands_right);
-  const split = hasSplitOption && room.eqMode === "split";
   // Az alkalmazás a mért csatorna minden sávját lecseréli: a felhasználó saját sávjai is elvesznének
   const replaced =
     result.channel === "left" || !eqSplit ? eqBands : result.channel === "right" ? eqBandsR : [...eqBands, ...eqBandsR];
   const losesOwnBands = ownEqBands(replaced, room.appliedBands).length > 0;
-  const computedPreampDb = computeRoomPreampDb(result, room.eqMode, room.headroomDb);
-  const abMidbandDelta = computeRoomAbMidbandDeltaDb(result, room.eqMode, room.appliedPreampDb ?? computedPreampDb);
-  const bandLine = (b: { freq: number; gainDb: number; q: number }, i: number, indent = "") =>
-    `${indent}${i + 1}. ${b.freq.toFixed(1)} Hz  ${b.gainDb >= 0 ? "+" : ""}${b.gainDb.toFixed(1)} dB  Q=${b.q.toFixed(2)}`;
+  // Minden számítás a bekapcsolt szűrőkkel; az A/B-becslés az alkalmazáskor bekapcsoltakkal
+  const active = activeRoomResult(result, room.bandOff);
+  const filters = roomFilterCounts(result, room.eqMode, room.bandOff);
+  const allOff = filters.total > 0 && filters.on === 0;
+  const computedPreampDb = computeRoomPreampDb(active, room.eqMode, room.headroomDb);
+  const abMidbandDelta = computeRoomAbMidbandDeltaDb(
+    activeRoomResult(result, room.appliedBandOff),
+    room.eqMode,
+    room.appliedPreampDb ?? computedPreampDb
+  );
 
   const saveSession = () => {
     // U3d: a korrekciós simítás is a fájlba kerül (felület-szintű mező, mint az `eq_mode`; a motorhoz nem megy),
@@ -233,9 +250,23 @@ export function CorrectionPanel({ t }: { t: T }) {
         </label>
       </div>
 
+      <SuggestedFilters
+        t={t}
+        lang={lang}
+        result={result}
+        eqMode={room.eqMode}
+        off={room.bandOff}
+        boostDb={roomSummedBoostDb(active, room.eqMode)}
+        preampDb={computedPreampDb}
+        onToggle={toggleRoomBand}
+        onAllOn={setAllRoomBandsOn}
+      />
+
       <div className="flex flex-col gap-1.5">
-        <p className="m-0 text-[11px] text-ink-muted">{t("rw.applyHelp")}</p>
-        {losesOwnBands && (
+        <p className="m-0 text-[11px] text-ink-muted" role={allOff ? "status" : undefined} data-testid="room-apply-help">
+          {t(allOff ? "rw.filtersAllOff" : "rw.applyHelp")}
+        </p>
+        {losesOwnBands && !allOff && (
           <div
             className="flex items-center gap-2 p-2 rounded-sm border border-warn/60 bg-warn/15 text-ink text-[11px]"
             role="status"
@@ -249,7 +280,7 @@ export function CorrectionPanel({ t }: { t: T }) {
           <button
             type="button"
             className="aq-btn h-[30px] text-[12px]"
-            disabled={!room.result}
+            disabled={allOff}
             onClick={() => applyRoomCorrection(computedPreampDb)}
             data-testid="btn-room-apply"
           >
@@ -408,32 +439,15 @@ export function CorrectionPanel({ t }: { t: T }) {
                 data-testid="room-knee-slider"
               />
             </label>
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] text-ink-subtle">
-                {t("imp.bands", {
-                  n: split ? (result.bands_left?.length ?? 0) + (result.bands_right?.length ?? 0) : result.bands.length,
-                })}
-              </span>
-              <button
-                type="button"
-                className="aq-btn h-[26px] text-[11px]"
-                onClick={saveSession}
-                data-testid="btn-room-save-session"
-              >
-                <Download size={12} aria-hidden="true" />
-                <span>{t("rw.saveSession")}</span>
-              </button>
-            </div>
-            <pre className="m-0 p-2 rounded-sm border border-border bg-surface-0 font-mono text-[10px] max-h-[140px] overflow-auto">
-              {split
-                ? [
-                    t("rw.filterListLeft"),
-                    ...(result.bands_left ?? []).map((b, i) => bandLine(b, i, "  ")),
-                    t("rw.filterListRight"),
-                    ...(result.bands_right ?? []).map((b, i) => bandLine(b, i, "  ")),
-                  ].join("\n")
-                : (result.bands ?? []).map((b, i) => bandLine(b, i)).join("\n") || t("rw.filterListNone")}
-            </pre>
+            <button
+              type="button"
+              className="aq-btn h-[26px] w-full text-[11px]"
+              onClick={saveSession}
+              data-testid="btn-room-save-session"
+            >
+              <Download size={12} aria-hidden="true" />
+              <span>{t("rw.saveSession")}</span>
+            </button>
           </div>
         )}
       </div>
