@@ -279,6 +279,9 @@ bool applyOutputSink(const std::string& targetSink, bool remember, bool pin = fa
         if (kw && resolved.empty()) { resolved = s.name; resolvedId = s.id; }
     }
     if (resolved.empty() || !isSafeSinkName(resolved)) return false;
+    // A választást a váltás ELŐTT mentjük: a stream újraépítése alatt a kimenetfigyelő szál (defaultThread) rögzítetlennek
+    // láthatja a kimenetet, és a mentett célra köti vissza. Utólagos mentésnél ez még a régi eszköz volt, és ott is maradt.
+    if (remember) linux_store::saveOutputSink(resolved);
 
     // Szétválasztott rendszerhang-felmintavételezésnél a playback stream node.dont-reconnect=true tulajdonsággal fut
     // (visszacsatolás-védelem). Kimenetváltáskor ezért nem pactl move-sink-input-tal mozgatjuk, hanem a fő hurokban
@@ -290,7 +293,6 @@ bool applyOutputSink(const std::string& targetSink, bool remember, bool pin = fa
             std::this_thread::sleep_for(std::chrono::milliseconds(25));
         }
         std::cout << "[PipeWire] Kimeneti eszköz (szétválasztott mód): " << resolved << "\n";
-        if (remember) linux_store::saveOutputSink(resolved);
         return true;
     }
 
@@ -309,7 +311,6 @@ bool applyOutputSink(const std::string& targetSink, bool remember, bool pin = fa
                 g_node->setPreferredOutput(resolved);
             }
         }
-        if (remember) linux_store::saveOutputSink(resolved);
         return true;
     }
 
@@ -324,7 +325,6 @@ bool applyOutputSink(const std::string& targetSink, bool remember, bool pin = fa
             g_node->noteCurrentOutputTarget(resolved);
             g_node->setPreferredOutput(resolved);
         }
-        if (remember) linux_store::saveOutputSink(resolved);
         return true;
     }
     const std::string cmd = "LC_ALL=C pactl move-sink-input " + sinkInputId + " '" + resolved + "' >/dev/null 2>&1";
@@ -355,7 +355,6 @@ bool applyOutputSink(const std::string& targetSink, bool remember, bool pin = fa
             g_node->setPreferredOutput(resolved);
         }
     }
-    if (remember) linux_store::saveOutputSink(resolved);
     return true;
 }
 
@@ -803,7 +802,10 @@ int main(int argc, char* argv[]) {
                     const bool streamBroken = (st == PW_STREAM_STATE_ERROR || st == PW_STREAM_STATE_UNCONNECTED);
                     const bool onDummyOrUnbound = !streamBroken && actualPhysName.empty() && !phys.empty();
                     if (streamBroken || onDummyOrUnbound) {
-                        const std::string stored = linux_store::loadOutputSink();
+                        std::string stored = linux_store::loadOutputSink();
+                        // Ha a felhasználó még nem választott, a stream saját célja marad (nem a legnagyobb prioritású kártya)
+                        if (stored.empty() && std::any_of(phys.begin(), phys.end(), [&](const SinkInfo& s) { return s.name == curTarget; }))
+                            stored = curTarget;
                         std::string best = node.bestPhysicalSink(stored);
                         if (best.empty()) {
                             std::unordered_set<std::string> physSet;
