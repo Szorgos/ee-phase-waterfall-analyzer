@@ -30,7 +30,9 @@
 #ifdef _WIN32
 #include "../windows/engine/player_output_wasapi.hpp"
 #else
+#include <csignal>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -1857,7 +1859,7 @@ static std::vector<uint8_t> txxx(const std::string& desc, const std::string& val
 }
 
 static void testReplayGain() {
-    std::printf("[RG] ReplayGain: címkék (Vorbis, Opus R128, ID3 TXXX), erősítés a lejátszóban, előbetöltés\n");
+    std::printf("[RG] ReplayGain: címkék (Vorbis, Opus R128, ID3 TXXX), erősítés a lejátszóban\n");
     TrackTags t;
     const std::string c1 = "REPLAYGAIN_TRACK_GAIN=-6.50 dB", c2 = "replaygain_album_peak=0.988", c3 = "R128_ALBUM_GAIN=-2560";
     detail::applyVorbisComment(c1.data(), c1.size(), t);
@@ -1893,56 +1895,21 @@ static void testReplayGain() {
     CHECK(std::abs(dB + 6.02) < 0.05, "szám szerinti ReplayGain: %.2f dB (várt -6,02)", dB);
     CHECK(std::abs(dBpre + 3.02) < 0.05, "+3 dB előerősítéssel: %.2f dB (várt -3,02)", dBpre);
 
-    // címke nélküli fájl ReplayGainnel: érintetlen; előbetöltéssel is bitpontos, és a másolat a végén törlődik
+    // címke nélküli fájl ReplayGainnel: érintetlen
     const uint32_t sr = 48000;
     std::vector<float> src(sr * 2);
     for (size_t i = 0; i < sr; ++i) { src[2 * i] = static_cast<float>(0.3 * std::sin(0.01 * i)); src[2 * i + 1] = -src[2 * i]; }
     const std::string wav = tmpPath("aq_rg_plain.wav");
     writeWavFloat(wav, sr, 2, src);
     {
-        // A termékkód XDG_RUNTIME_DIR/aqulify-preload mappáját vizsgáljuk: párhuzamos futásnál saját
-        // XDG_RUNTIME_DIR alá szigeteljük, hogy két példány ne írja felül / törölje egymás p0.wav másolatát.
-        struct ScopedXdgRuntime {
-            bool hadOrig = false;
-            std::string orig;
-            explicit ScopedXdgRuntime(const fs::path& dir) {
-                std::error_code ec;
-                fs::create_directories(dir, ec);
-                if (const char* cur = std::getenv("XDG_RUNTIME_DIR")) { hadOrig = true; orig = cur; }
-#ifdef _WIN32
-                _putenv_s("XDG_RUNTIME_DIR", dir.string().c_str());
-#else
-                setenv("XDG_RUNTIME_DIR", dir.string().c_str(), 1);
-#endif
-            }
-            ~ScopedXdgRuntime() {
-#ifdef _WIN32
-                _putenv_s("XDG_RUNTIME_DIR", hadOrig ? orig.c_str() : "");
-#else
-                if (hadOrig) setenv("XDG_RUNTIME_DIR", orig.c_str(), 1);
-                else unsetenv("XDG_RUNTIME_DIR");
-#endif
-            }
-        } xdgGuard(aq_test::tempRoot("aq_player") / "xdg_runtime");
-
         auto* out = new FakeOutput;
         FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
         p.setReplayGain(2, 6.0f, true);
-        p.setPreload(true);
         std::string err;
-        CHECK(p.open(wav, &err), "előbetöltéssel megnyitva");
-        size_t copies = 0;
-        std::error_code ec;
-        const char* x = std::getenv("XDG_RUNTIME_DIR");
-        const fs::path dir = (x && *x && fs::is_directory(x, ec)) ? fs::path(x) / "aqulify-preload" : fs::temp_directory_path() / "aqulify-preload";
-        for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); ++it) ++copies;
+        CHECK(p.open(wav, &err), "címke nélküli fájl megnyitva");
         const std::vector<float> a = pullFrames(p, *out, sr / 2);
-        CHECK(a.size() == sr && std::equal(a.begin(), a.end(), src.begin()), "címke nélkül, előbetöltve: bitpontos (%zu másolat a memóriában)", copies);
-        CHECK(copies >= 1, "a fájl másolata a memóriában (%s)", dir.string().c_str());
+        CHECK(a.size() == sr && std::equal(a.begin(), a.end(), src.begin()), "címke nélkül: bitpontos");
         p.stop();
-        size_t left = 0;
-        for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); ++it) ++left;
-        CHECK(left == 0, "leállítás után a másolat törlődött (%zu maradt)", left);
     }
     std::error_code ec;
     fs::remove(path, ec);
@@ -4578,11 +4545,562 @@ static void testUpsampleTapsDraining() {
     fs::remove(wavPath, ec);
 }
 
-int main() {
+// ---------------------------------------------------------------- a következő szám átmásolása előre
+
+/** Saját XDG_RUNTIME_DIR a tesztnek: a másolatok ne a gép valódi mappájába kerüljenek (párhuzamos futások, élő motor). */
+struct ScopedXdgRuntime {
+    bool hadOrig = false;
+    std::string orig;
+    static void set(const std::string& v, bool on) {
+#ifdef _WIN32
+        _putenv_s("XDG_RUNTIME_DIR", on ? v.c_str() : "");
+#else
+        if (on) setenv("XDG_RUNTIME_DIR", v.c_str(), 1);
+        else unsetenv("XDG_RUNTIME_DIR");
+#endif
+    }
+    explicit ScopedXdgRuntime(const fs::path& dir) {
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        if (const char* cur = std::getenv("XDG_RUNTIME_DIR")) { hadOrig = true; orig = cur; }
+        set(dir.string(), true);
+    }
+    ~ScopedXdgRuntime() { set(orig, hadOrig); }
+};
+
+/** Állapotra vár (nem fix ideig). */
+template <class F>
+static bool waitFor(F cond, int maxMs = 10000) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(maxMs);
+    while (!cond()) {
+        if (std::chrono::steady_clock::now() > until) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
+/** Valós idejű kimenet: 10 ms-onként 10 ms hang, saját szálon (mint egy hangkártya). */
+class RealtimePull {
+public:
+    RealtimePull(FakeOutput& o, uint32_t sr) : th_([this, &o, sr] {
+        std::vector<float> blk(sr / 100 * 2);
+        auto next = std::chrono::steady_clock::now();
+        while (!quit_.load()) {
+            next += std::chrono::milliseconds(10);
+            std::this_thread::sleep_until(next);
+            if (o.pull(blk.data(), blk.size() / 2)) audio.insert(audio.end(), blk.begin(), blk.end());
+        }
+    }) {}
+    ~RealtimePull() { join(); }
+    void join() { quit_ = true; if (th_.joinable()) th_.join(); }
+    std::vector<float> audio;   // join() után olvasható
+
+private:
+    std::atomic<bool> quit_{false};
+    std::thread th_;
+};
+
+static std::vector<float> noiseTrack(uint32_t sr, double sec, uint32_t seed) {
+    std::vector<float> x(static_cast<size_t>(sr * sec) * 2);
+    uint32_t s = seed * 2654435761u + 1u;
+    for (float& v : x) { s = s * 1664525u + 1013904223u; v = static_cast<float>(static_cast<int32_t>(s)) / 4294967296.0f; }
+    return x;
+}
+
+/** Lassú forrás: az adott méretű fájl másolása kb. ms ideig tart. */
+static std::function<void(uint64_t, uint64_t)> slowCopy(uint64_t onlySize, int ms) {
+    auto t0 = std::make_shared<std::chrono::steady_clock::time_point>();
+    return [=](uint64_t done, uint64_t total) {
+        if (total != onlySize) return;
+        if (done == 0) *t0 = std::chrono::steady_clock::now();
+        const double part = std::min(1.0, static_cast<double>(done + (256u << 10)) / static_cast<double>(total));
+        std::this_thread::sleep_until(*t0 + std::chrono::microseconds(static_cast<int64_t>(part * ms * 1000.0)));
+    };
+}
+
+static double msSince(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+}
+
+static void testPreloadSlowSource() {
+    std::printf("[PL1] A következő szám másolása lassú (3 s-os) forrásról: kihagyás, vezérlés, indulás\n");
+    ScopedXdgRuntime xdg(aq_test::tempRoot("aq_player") / "xdg_pl1");
+    const uint32_t sr = 48000;
+    const std::vector<float> a = noiseTrack(sr, 2.5, 1), b = noiseTrack(sr, 2.0, 2);
+    const std::string pa = tmpPath("aq_pl_a.wav"), pb = tmpPath("aq_pl_b.wav");
+    writeWavFloat(pa, sr, 2, a);
+    writeWavFloat(pb, sr, 2, b);
+    const uint64_t sizeA = fs::file_size(pa), sizeB = fs::file_size(pb);
+    for (int run = 0; run < 2; ++run) {   // 0: végighallgatva; 1: szünet a másolás közben
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        preload::Options opt;
+        opt.onChunk = slowCopy(sizeB, 3000);
+        p.setPreloadOptions(opt);
+        p.setPreload(true);
+        p.setNextProvider([&](uint64_t after, std::string& path, uint64_t& token) {
+            if (after != 1) return false;
+            path = pb; token = 2;
+            return true;
+        });
+        p.setPreloadProvider([&](uint64_t after, std::string& path) { path = pb; return after == 1; });
+        CHECK(p.open(pa, nullptr, 1), "az első szám megnyílt");
+        double worstPoll = 0.0, pauseMs = 0.0;
+        RealtimePull rt(*out, sr);
+        const auto t0 = std::chrono::steady_clock::now();
+        bool paused = false;
+        const bool ended = waitFor([&] {
+            if (run == 0 || paused) {   // a szünet előtt nincs lekérdezés: az maga is elakadhatna, és elfedné a szünet várakozását
+                const auto t = std::chrono::steady_clock::now();
+                (void)p.position();                    // az állapotüzenet is ezt a zárat veszi
+                worstPoll = std::max(worstPoll, msSince(t));
+            }
+            if (run == 1 && !paused && msSince(t0) >= 2000.0) {
+                const auto tp = std::chrono::steady_clock::now();
+                p.pause();
+                pauseMs = msSince(tp);
+                paused = true;
+                p.play();
+            }
+            return p.state() == FilePlayer::State::Ended;
+        }, 20000);
+        rt.join();
+        const uint64_t und = p.underruns();
+        std::printf("  [mérés] %s: kihagyott blokk %llu (10 ms-os), leghosszabb állapotlekérdezés %.0f ms", run ? "szünettel" : "végig",
+                    static_cast<unsigned long long>(und), worstPoll);
+        if (run) std::printf(", a szünet válaszideje %.0f ms", pauseMs);
+        std::printf("\n");
+        CHECK(ended && und == 0, "a számváltás alatt nincs kihagyás (%llu)", static_cast<unsigned long long>(und));
+        if (run == 0) {
+            std::vector<float> want = a;
+            want.insert(want.end(), b.begin(), b.end());
+            CHECK(rt.audio.size() >= want.size() && std::equal(want.begin(), want.end(), rt.audio.begin()),
+                  "a két szám bitre pontosan, hézag nélkül szólt egymás után");
+        } else {
+            CHECK(paused && pauseMs < 700.0 && worstPoll < 700.0, "a másolás közben a szünet és az állapot is válaszol");
+        }
+    }
+    {
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        preload::Options opt;
+        opt.onChunk = slowCopy(sizeA, 3000);
+        p.setPreloadOptions(opt);
+        p.setPreload(true);
+        const auto t = std::chrono::steady_clock::now();
+        const bool ok = p.open(pa, nullptr, 1);
+        const double ms = msSince(t);
+        std::printf("  [mérés] a felhasználó által indított szám %.0f ms alatt indult\n", ms);
+        CHECK(ok && ms < 1500.0, "az első szám nem vár a másolásra");
+    }
+}
+
+/** Előtöltés és felmintavételezés közben az állapotüzenet összeállítása a lejátszó zárjára várt (több másodperces megállás). */
+static void testPreloadUpsampleStatus() {
+    std::printf("[PL6] Előre másolás és felmintavételezés (44,1 -> 352,8 kHz, Referencia), hosszú következő szám: az állapot válaszideje\n");
+    ScopedXdgRuntime xdg(aq_test::tempRoot("aq_player") / "xdg_pl6");
+    const uint32_t sr = 44100;
+    const std::string pa = tmpPath("aq_pl6_a.wav"), pb = tmpPath("aq_pl6_b.wav");
+    writeWavFloat(pa, sr, 2, noiseTrack(sr, 5.0, 61));
+    writeWavFloat(pb, sr, 2, noiseTrack(sr, 60.0, 62));
+    struct Out352 : FakeOutput {
+        std::vector<uint32_t> supportedRates() const override { return { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 }; }
+    };
+    auto* out = new Out352;
+    FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+    audioopt::AudioOptions o;
+    o.upsampleRule = audioopt::UpsampleRule::PowerOfTwo;
+    o.upsamplePreset = audioopt::kUpsamplePresetReference;
+    p.setUpsampleOptions(o);
+    preload::Options opt;
+    opt.onChunk = slowCopy(fs::file_size(pb), 3000);
+    p.setPreloadOptions(opt);
+    p.setPreload(true);
+    p.setNextProvider([&](uint64_t after, std::string& path, uint64_t& token) {
+        if (after != 1) return false;
+        path = pb; token = 2;
+        return true;
+    });
+    p.setPreloadProvider([&](uint64_t after, std::string& path) { path = pb; return after == 1; });
+    CHECK(p.open(pa, nullptr, 1) && out->rate == 352800, "az első szám felmintavételezve szól (%u Hz)", out->rate);
+    RealtimePull rt(*out, out->rate);
+    double worst = 0.0;
+    const bool inB = waitFor([&] {   // a status ugyanezeket kérdezi: mindegyik a lejátszó zárját veszi
+        const auto t = std::chrono::steady_clock::now();
+        const double pos = p.position();
+        (void)p.info(); (void)p.streamRate(); (void)p.upsampleReason(); (void)p.upsampleDelayMs();
+        worst = std::max(worst, msSince(t));
+        return p.currentToken() == 2 && pos > 3.0;
+    }, 30000);
+    rt.join();
+    std::printf("  [mérés] a leghosszabb állapotlekérdezés %.0f ms, kihagyott blokk %llu\n", worst, static_cast<unsigned long long>(p.underruns()));
+    CHECK(inB, "a hosszú második szám szól");
+    CHECK(worst < 1000.0, "az állapot a másolás és a számváltás alatt is válaszol (%.0f ms)", worst);
+    p.stop();
+}
+
+#ifndef AQ_PRELOAD_OLD
+/** A másolatok (zárfájl nélkül) és a zárfájlok száma a teszt mappájában. */
+static size_t countCopies(bool locks = false) {
+    std::error_code ec;
+    size_t n = 0;
+    for (fs::directory_iterator it(preload::directory(), ec), end; !ec && it != end; it.increment(ec))
+        n += (it->path().extension() == ".lock") == locks;
+    return n;
+}
+
+static bool plHas(const FilePlayer& p, const char* state, const char* reason) {
+    const std::string j = p.preloadJson();
+    return j.find(std::string("\"state\":\"") + state + "\"") != std::string::npos &&
+           j.find(std::string("\"reason\":\"") + reason + "\"") != std::string::npos;
+}
+
+/** Egymás utáni fájlok a lejátszónak (jel: 1, 2, …); a sor futás közben átírható. */
+struct Chain {
+    std::mutex m;
+    std::vector<std::string> files;
+    bool next(uint64_t after, std::string& path) {
+        std::lock_guard<std::mutex> l(m);
+        if (after == 0 || after >= files.size()) return false;
+        path = files[after];
+        return true;
+    }
+    void set(size_t i, const std::string& f) { std::lock_guard<std::mutex> l(m); files[i] = f; }
+    void attach(FilePlayer& p) {
+        p.setNextProvider([this](uint64_t after, std::string& path, uint64_t& token) { token = after + 1; return next(after, path); });
+        p.setPreloadProvider([this](uint64_t after, std::string& path) { return next(after, path); });
+    }
+};
+
+/** Az adagok közt megállítható másolás. */
+struct CopyGate {
+    std::atomic<bool> open{false};
+    std::atomic<int> starts{0}, chunks{0};
+    preload::Options options() {
+        preload::Options o;
+        o.onChunk = [this](uint64_t done, uint64_t) {
+            if (done == 0) ++starts;
+            ++chunks;
+            while (!open.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        };
+        return o;
+    }
+};
+
+static void testPreloadBitExact() {
+    std::printf("[PL2] Előre másolva és anélkül bitre azonos kimenet (PCM hézagmentesen, DoP, tekerés)\n");
+    ScopedXdgRuntime xdg(aq_test::tempRoot("aq_player") / "xdg_pl2");
+    const uint32_t sr = 48000;
+    std::vector<std::string> files;
+    std::vector<float> want;
+    for (uint32_t k = 0; k < 3; ++k) {
+        const std::vector<float> x = noiseTrack(sr, 1.5, 10 + k);
+        files.push_back(tmpPath(("aq_pl_seq" + std::to_string(k) + ".wav").c_str()));
+        writeWavFloat(files.back(), sr, 2, x);
+        want.insert(want.end(), x.begin(), x.end());
+    }
+    std::vector<float> got[2];
+    for (int on = 0; on < 2; ++on) {
+        Chain c;
+        c.files = files;
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setPreload(on == 1);
+        c.attach(p);
+        p.open(files[0], nullptr, 1);
+        CHECK(plHas(p, on ? "skipped" : "off", on ? "direct" : ""), "%s: az első szám állapota %s", on ? "be" : "ki", p.preloadJson().c_str());
+        size_t copied = 0;
+        for (size_t k = 0; k < 3; ++k) {
+            // a váltás előtt megvárjuk a másolatot; utána a szám középső részén nézzük az állapotot
+            const bool ready = on && k < 2 ? waitFor([&] { return p.preloadReady(files[k + 1]); }) : true;
+            CHECK(ready, "%s: a %zu. szám alatt a következő másolata elkészült", on ? "be" : "ki", k + 1);
+            for (int half = 0; half < 2; ++half) {
+                const std::vector<float> x = pullFrames(p, *out, static_cast<size_t>(sr * 0.75));
+                got[on].insert(got[on].end(), x.begin(), x.end());
+                if (half == 0 && plHas(p, "copied", "")) ++copied;
+            }
+        }
+        CHECK(copied == (on ? 2u : 0u) && out->opens.load() == 1, "%s: %zu szám szólt a másolatából, egyetlen hangfolyamon",
+              on ? "be" : "ki", copied);
+        if (on) {
+            p.seek(0.25);   // tekerés a másolatból szóló számban
+            const std::vector<float> x = pullFrames(p, *out, 4096);
+            const size_t at = (static_cast<size_t>(sr * 1.5) * 2 + sr / 4) * 2;
+            CHECK(x.size() == 8192 && std::equal(x.begin(), x.end(), want.begin() + static_cast<std::ptrdiff_t>(at)),
+                  "tekerés a másolatból szóló számban: bitre pontos");
+        }
+        p.stop();
+        CHECK(waitFor([] { return countCopies() == 0; }), "%s: leállítás után nem marad másolat", on ? "be" : "ki");
+    }
+    CHECK(got[0] == want && got[1] == want, "PCM: a kimenet be- és kikapcsolva is bitre a három fájl, hézag nélkül");
+    CHECK(countCopies(true) == 0, "a lejátszó megszűnése után a zárfájl is törlődött");
+
+    // DoP: két DSF egymás után
+    constexpr uint32_t kDsd64 = 2822400;
+    std::vector<std::string> dsf;
+    for (uint32_t k = 0; k < 2; ++k) {
+        std::vector<std::vector<uint8_t>> ch(2, std::vector<uint8_t>(4096 * 172));
+        for (size_t i = 0; i < ch[0].size(); ++i) {
+            ch[0][i] = static_cast<uint8_t>(i * (37u + k) + 11u);
+            ch[1][i] = static_cast<uint8_t>(i * (73u + k) + 5u);
+        }
+        dsf.push_back(tmpPath(("aq_pl_dop" + std::to_string(k) + ".dsf").c_str()));
+        writeDsfTestFile(dsf.back(), kDsd64, 2, ch, {});
+    }
+    std::vector<int32_t> dop[2];
+    for (int on = 0; on < 2; ++on) {
+        Chain c;
+        c.files = dsf;
+        auto* out = new FakeOutput;
+        out->allowDop = true;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setDsdDop(true);
+        p.setPreload(on == 1);
+        c.attach(p);
+        p.open(dsf[0], nullptr, 1);
+        const size_t per = 4096 * 86;   // DoP-keret számonként (2 s, a gyűrű 1 s)
+        if (on) CHECK(waitFor([&] { return p.preloadReady(dsf[1]); }), "DoP: a következő szám másolata elkészült");
+        dop[on] = pullDopFrames(p, *out, per + per / 2);
+        CHECK(p.isDopActive() && plHas(p, on ? "copied" : "off", ""), "DoP %s: a második szám állapota %s",
+              on ? "be" : "ki", p.preloadJson().c_str());
+        const std::vector<int32_t> rest = pullDopFrames(p, *out, per / 2);
+        dop[on].insert(dop[on].end(), rest.begin(), rest.end());
+    }
+    CHECK(dop[0].size() == 4096u * 86 * 2 * 2 && dop[0] == dop[1], "DoP: a kimenet be- és kikapcsolva bitre azonos (%zu szó)", dop[0].size());
+}
+
+static void testPreloadInterrupt() {
+    std::printf("[PL3] Sormódosítás, tekerés, leállítás és kilépés másolás közben\n");
+    ScopedXdgRuntime xdg(aq_test::tempRoot("aq_player") / "xdg_pl3");
+    const uint32_t sr = 48000;
+    const std::vector<float> a = noiseTrack(sr, 3.0, 21), b = noiseTrack(sr, 2.0, 22), c = noiseTrack(sr, 2.0, 23);
+    const std::string pa = tmpPath("aq_pl_i_a.wav"), pb = tmpPath("aq_pl_i_b.wav"), pc = tmpPath("aq_pl_i_c.wav");
+    writeWavFloat(pa, sr, 2, a);
+    writeWavFloat(pb, sr, 2, b);
+    writeWavFloat(pc, sr, 2, c);
+    {
+        CopyGate g;
+        Chain q;
+        q.files = { pa, pb };
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setPreloadOptions(g.options());
+        p.setPreload(true);
+        q.attach(p);
+        p.open(pa, nullptr, 1);
+        CHECK(waitFor([&] { return g.starts.load() == 1; }) && countCopies() == 1, "a következő szám másolása elindult, félkész fájl van");
+        p.seek(1.0);
+        const std::vector<float> x = pullFrames(p, *out, 4096);
+        CHECK(x.size() == 8192 && std::equal(x.begin(), x.end(), a.begin() + static_cast<std::ptrdiff_t>(sr * 2)),
+              "tekerés másolás közben: azonnal hat, bitre pontos");
+        q.set(1, pc);
+        p.dropPrefetched();          // a sor változott: más szám következik
+        g.open = true;
+        CHECK(waitFor([&] { return p.preloadReady(pc); }) && !p.preloadReady(pb), "a régi másolás megszakadt, az új szám elkészült");
+        CHECK(countCopies() == 1 && g.starts.load() == 2, "a félkész fájl törlődött (1 másolat, %d indított másolás)", g.starts.load());
+        const int before = g.starts.load();
+        p.dropPrefetched();          // a sor úgy változott, hogy ugyanaz a szám következik
+        p.seek(1.5);
+        const std::vector<float> y = pullFrames(p, *out, static_cast<size_t>(sr * 2.5));
+        CHECK(y.size() == static_cast<size_t>(sr * 5) && std::equal(y.begin(), y.begin() + sr * 3, a.begin() + sr * 3) &&
+                  std::equal(y.begin() + sr * 3, y.end(), c.begin()) && plHas(p, "copied", ""),
+              "a módosított sor száma szól, a másolatából, hézag nélkül");
+        CHECK(g.starts.load() == before, "változatlan következő számnál nincs új másolás");
+    }
+    {
+        CopyGate g;
+        Chain q;
+        q.files = { pa, pb };
+        auto* out = new FakeOutput;
+        auto p = std::make_unique<FilePlayer>(std::unique_ptr<PlayerOutput>(out));
+        p->setPreloadOptions(g.options());
+        p->setPreload(true);
+        q.attach(*p);
+        p->open(pa, nullptr, 1);
+        waitFor([&] { return g.starts.load() == 1; });
+        const auto t = std::chrono::steady_clock::now();
+        p->stop();
+        const double ms = msSince(t);
+        g.open = true;
+        CHECK(ms < 700.0 && waitFor([] { return countCopies() == 0; }), "leállítás másolás közben: %.0f ms, a félkész fájl törlődik", ms);
+        CHECK(g.chunks.load() == 1, "a leállítás után nem másol tovább (%d adag)", g.chunks.load());
+        g.open = false;
+        p->open(pa, nullptr, 1);
+        CHECK(waitFor([&] { return g.starts.load() == 2; }), "újraindítás után újra másol");
+        std::thread opener([&] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); g.open = true; });
+        p.reset();
+        opener.join();
+        CHECK(countCopies() == 0 && countCopies(true) == 0, "kilépés másolás közben: sem másolat, sem zárfájl nem marad");
+    }
+    {   // a sorral: ismétlés, telefonos szám
+        std::map<std::string, std::string> paths = { { "a", pa }, { "b", pb } };
+        std::atomic<int> phoneAsks{0};
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setPreload(true);
+        PlayQueue q(p, [&](const std::string& id, std::string& path) {
+            if (id.rfind("p_", 0) == 0) { ++phoneAsks; return false; }
+            const auto it = paths.find(id);
+            if (it == paths.end()) return false;
+            path = it->second;
+            return true;
+        }, nullptr);
+        auto item = [](const char* id) { QueueItem it; it.id = id; it.title = id; return it; };
+        q.play({ item("a"), item("b"), item("p_x") }, 0);
+        CHECK(waitFor([&] { return p.preloadReady(pb); }), "sor: a következő tétel másolata elkészült");
+        CHECK(q.next() && plHas(p, "copied", ""), "sor: kézi továbblépés a kész másolatra (%s)", p.preloadJson().c_str());
+        q.setRepeat(PlayQueue::Repeat::All);
+        q.move(2, 0);                // a, b sorrend: p_x, a, b -> b után a telefonos szám jön
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));   // nemleges állítás: ennyi idő alatt kérdezné
+        CHECK(phoneAsks.load() == 0, "a telefonos számot az előre másolás nem kéri el (%d kérés)", phoneAsks.load());
+        q.setRepeat(PlayQueue::Repeat::One);
+        CHECK(waitFor([&] { return p.preloadReady(pb); }), "egy szám ismétlése: a szám saját másolata kész");
+    }
+}
+
+static void testPreloadSkipReasons() {
+    std::printf("[PL4] A kimaradás oka; a szám ilyenkor az eredetiről szól, bitre pontosan\n");
+    ScopedXdgRuntime xdg(aq_test::tempRoot("aq_player") / "xdg_pl4");
+    const uint32_t sr = 48000;
+    const std::vector<float> a = noiseTrack(sr, 1.5, 31), b = noiseTrack(sr, 1.5, 32);
+    const std::string pa = tmpPath("aq_pl_s_a.wav"), pb = tmpPath("aq_pl_s_b.wav");
+    writeWavFloat(pa, sr, 2, a);
+    writeWavFloat(pb, sr, 2, b);
+    const std::vector<uint8_t> rawB = readFile(pb);
+    enum Case { Big, Space, Read, Lost };
+    const char* reasons[] = { "too_big", "no_space", "read_error", "write_error" };
+    for (int k = Big; k <= Lost; ++k) {
+        preload::Options opt;
+        if (k == Big) opt.maxBytes = rawB.size() - 1;
+        if (k == Space) opt.reserveBytes = UINT64_MAX / 2;
+        if (k == Read) opt.onChunk = [&](uint64_t done, uint64_t) {
+            if (done == 0) fs::resize_file(pb, rawB.size() / 2);   // a forrás másolás közben megrövidül
+        };
+        Chain q;
+        q.files = { pa, pb };
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setPreloadOptions(opt);
+        p.setPreload(true);
+        q.attach(p);
+        p.open(pa, nullptr, 1);
+        CHECK(waitFor([&] { return p.preloadReady(pb, /*failed=*/k != Lost); }), "%s: a másolás eldőlt", reasons[k]);
+        if (k == Read) {
+            std::ofstream f(pb, std::ios::binary);
+            f.write(reinterpret_cast<const char*>(rawB.data()), static_cast<std::streamsize>(rawB.size()));
+        }
+        if (k == Lost) {   // a kész másolatot valami letörli a váltás előtt
+            for (const auto& e : fs::directory_iterator(preload::directory()))
+                if (e.path().extension() == ".wav") { fs::remove(e.path()); break; }
+        } else {
+            CHECK(countCopies() == 0, "%s: nem marad félkész fájl", reasons[k]);
+        }
+        pullFrames(p, *out, a.size() / 2);
+        const std::vector<float> x = pullFrames(p, *out, sr);
+        CHECK(plHas(p, "skipped", reasons[k]) && p.preloadJson().find("\"mb\":0.5") != std::string::npos,
+              "%s: %s", reasons[k], p.preloadJson().c_str());
+        CHECK(x.size() == sr * 2 && std::equal(x.begin(), x.end(), b.begin()), "%s: a szám az eredetiről bitre pontos", reasons[k]);
+    }
+    {   // élő folyam; kikapcsolás a másolatból szóló szám alatt
+        Chain q;
+        q.files = { pa, pb };
+        auto* out = new FakeOutput;
+        FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+        p.setPreload(true);
+        CHECK(p.openStream(openDecoder(pa), "Adó") && plHas(p, "skipped", "live"), "folyam: %s", p.preloadJson().c_str());
+        q.attach(p);
+        p.open(pa, nullptr, 1);
+        waitFor([&] { return p.preloadReady(pb); });
+        p.open(pb, nullptr, 2);
+        p.setPreload(false);
+        CHECK(plHas(p, "copied", ""), "a kapcsoló kikapcsolása után a szóló szám állapota igaz marad: %s", p.preloadJson().c_str());
+        p.stop();
+        CHECK(plHas(p, "off", ""), "leállítva: %s", p.preloadJson().c_str());
+    }
+}
+
+static void testPreloadStaleCleanup() {
+    std::printf("[PL5] Ott maradt másolatok törlése induláskor\n");
+    ScopedXdgRuntime xdg(aq_test::tempRoot("aq_player") / "xdg_pl5");
+    const fs::path dir = preload::directory();
+    CHECK(preload::removeStale() == 0, "nem létező mappa: nincs teendő");
+    auto put = [&](const fs::path& f) { std::ofstream o(f, std::ios::binary); o << "x"; };
+    auto live = preload::Owner::create(dir);
+    CHECK(live != nullptr, "a gazda zárfájlja elkészült");
+    if (!live) return;
+    const fs::path liveCopy = live->nextPath(".flac");
+    put(liveCopy);
+    const std::string dead = "0123456789abcdef";
+    put(dir / ("aq-" + dead + ".lock"));                 // egy összeomlott futás zárfájlja: senki nem tartja
+    put(dir / ("aq-" + dead + "-0.flac"));
+    put(dir / ("aq-" + dead + "-1.wav"));
+    put(dir / "aq-fedcba9876543210-0.flac");             // zárfájl nélküli: a gazdája nem ismert
+    put(dir / "p0.flac");                                // régi verzió másolata
+    put(dir / "idegen.txt");
+    const fs::path outside = aq_test::tempRoot("aq_player") / "kulso.flac";
+    put(outside);
+#ifndef _WIN32
+    fs::create_symlink(outside, dir / ("aq-" + dead + "-2.flac"));
+    fs::create_symlink(outside, dir / "aq-00000000000000aa.lock");
+#endif
+    const size_t n = preload::removeStale();
+    CHECK(n == 2 && !fs::exists(dir / ("aq-" + dead + "-0.flac")) && !fs::exists(dir / ("aq-" + dead + "-1.wav")) &&
+              !fs::exists(dir / ("aq-" + dead + ".lock")), "az összeomlott futás másolatai és zárfájlja törlődtek (%zu)", n);
+    CHECK(fs::exists(liveCopy), "az élő gazda másolata megmaradt");
+    CHECK(fs::exists(dir / "aq-fedcba9876543210-0.flac") && fs::exists(dir / "p0.flac") && fs::exists(dir / "idegen.txt"),
+          "ismeretlen gazdájú és idegen fájl megmaradt");
+    CHECK(fs::exists(outside), "a hivatkozás célja érintetlen");
+#ifndef _WIN32
+    // Másik folyamat: amíg fut, a másolata marad; ha megölik (összeomlás), a takarítás törli
+    int fds[2];
+    if (::pipe(fds) != 0) { CHECK(false, "pipe"); return; }
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        auto o = preload::Owner::create(dir);
+        const fs::path f = o ? o->nextPath(".flac") : fs::path();
+        if (o) { std::ofstream c(f); c << "y"; }
+        const std::string s = f.string();
+        if (::write(fds[1], s.data(), s.size()) < 0) ::_exit(1);
+        ::close(fds[1]);
+        for (;;) ::pause();
+    }
+    ::close(fds[1]);
+    std::string child;
+    char buf[512];
+    for (ssize_t r; (r = ::read(fds[0], buf, sizeof(buf))) > 0;) child.append(buf, static_cast<size_t>(r));
+    ::close(fds[0]);
+    CHECK(!child.empty() && preload::removeStale() == 0 && fs::exists(child), "futó másik folyamat másolata megmarad");
+    ::kill(pid, SIGKILL);
+    ::waitpid(pid, nullptr, 0);
+    CHECK(preload::removeStale() == 1 && !fs::exists(child), "a megölt folyamat másolata törlődik");
+    const fs::path link = aq_test::tempRoot("aq_player") / "link";
+    fs::create_directory_symlink(dir, link);
+    put(dir / ("aq-" + dead + ".lock"));
+    CHECK(preload::removeStale(link) == 0 && fs::exists(dir / ("aq-" + dead + ".lock")), "hivatkozásként megadott mappát nem takarít");
+#endif
+}
+#endif
+
+int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
     std::printf(" Aqulify 2.x – beépített lejátszó\n");
     std::printf("========================================================\n");
+    const auto preloadTests = [] {
+        testPreloadSlowSource();
+        testPreloadUpsampleStatus();
+#ifndef AQ_PRELOAD_OLD
+        testPreloadBitExact();
+        testPreloadInterrupt();
+        testPreloadSkipReasons();
+        testPreloadStaleCleanup();
+#endif
+    };
+    if (argc > 1 && std::strcmp(argv[1], "preload") == 0) {   // csak az előre másolás (ismétléshez)
+        preloadTests();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     testDecoders();
     testAacLocalDecoders();
     testSeek();
@@ -4612,6 +5130,7 @@ int main() {
     testPauseResumeDeclick();
     testPreDspInputModified();
     testUpsampleTapsDraining();
+    preloadTests();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

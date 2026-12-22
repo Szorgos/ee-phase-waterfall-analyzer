@@ -8,8 +8,10 @@
  * Szálak és zárak:
  *  - a vezérlés (open / play / pause / seek / stop, info) bármely szálról jöhet, a m_ zár alatt fut;
  *  - a dekódoló szál a gyűrűpuffert tölti (1 s), szintén a m_ alatt dekódol;
- *  - a kimenet szála a render()-t hívja, a kimenet saját zárja alatt (pl. pw_thread_loop), a m_-t soha nem veszi el.
- *  A zárak sorrendje mindig: m_, utána a kimenet zárja; így nincs holtpont.
+ *  - a kimenet szála a render()-t hívja, a kimenet saját zárja alatt (pl. pw_thread_loop), a m_-t soha nem veszi el;
+ *  - a másoló szál (setPreload) a következő számot másolja; a m_-t soha nem veszi el, másolás közben egyetlen zárat sem
+ *    tart. A dekódoló szál a preMu_ zárral üzen neki, és a kész másolatot ott veszi át, várakozás nélkül.
+ *  A zárak sorrendje mindig: m_, utána a kimenet zárja, illetve m_, utána a preMu_; így nincs holtpont.
  * A kimenet mindig sztereó: monó fájlnál a két csatorna azonos, kettőnél több csatornánál a bal / jobb az elülső,
  * a középső (-3 dB) és a hátsó csatornák (-3 dB) összege (ITU-szerű lekeverés).
  *
@@ -20,9 +22,13 @@
  * szám a mostani vége után új hangfolyamon indul (rövid szünettel).
  *
  * ReplayGain (setReplayGain): a szám vagy az album hangosságcímkéje szerinti erősítés, előerősítéssel; a csúcs-címke
- * alapján a túlvezérlés elleni korláttal. Kikapcsolva a minták érintetlenek (bitpontos lejátszás). Előbetöltés
- * (setPreload): a fájl lejátszás előtt a memóriába (Linuxon a RAM-ban lévő futásidejű mappába) másolódik, így a
- * lejátszás alatt nincs lemez- vagy hálózati olvasás (pl. elalvó külső lemez, NAS).
+ * alapján a túlvezérlés elleni korláttal. Kikapcsolva a minták érintetlenek (bitpontos lejátszás).
+ *
+ * Következő szám átmásolása előre (setPreload): a sor következő fájlját háttérszál másolja a mostani szám alatt a
+ * futásidejű mappába (Linuxon a RAM-ban), Windowson és macOS-en a rendszer ideiglenes mappájába, vagyis lemezre
+ * (preload_copy.hpp). Ha a másolat a váltásig elkészül, a szám abból szól, így nem kell a külső lemez vagy a NAS; ha
+ * nem, a lejátszó várakozás nélkül az eredetit nyitja meg. A felhasználó által indított szám mindig azonnal, az
+ * eredetiről indul (kivéve, ha a másolata már kész). Az állapotot és a kimaradás okát a preloadJson() adja.
  */
 #include <algorithm>
 #include <atomic>
@@ -40,6 +46,7 @@
 #include "audio_decoder.hpp"
 #include "dsd.hpp"
 #include "media_session.hpp"
+#include "preload_copy.hpp"
 #include "thread_cpu_clock.hpp"
 #include "upsample_engine.hpp"
 
@@ -177,8 +184,27 @@ public:
     /** ReplayGain: mode 0 = ki, 1 = szám, 2 = album (ha nincs albumérték, a számé); az új beállítás a még nem
      *  dekódolt részre hat. */
     void setReplayGain(int mode, float preampDb, bool preventClip);
-    /** Előbetöltés a memóriába (a következő megnyitott számtól; legfeljebb kPreloadMaxBytes méretű fájlnál). */
-    void setPreload(bool on) { preload_ = on; }
+    /** A sor következő számának átmásolása előre, a mostani szám alatt (legfeljebb preload::Options::maxBytes méretig). */
+    void setPreload(bool on);
+    /**
+     * Az afterToken jelű szám után következő fájl az előre másoláshoz (false: nincs mit másolni). A másoló szál hívja,
+     * a lejátszó zárja nélkül; nem hívhatja vissza a lejátszót. A setPreloadProvider(nullptr) megvárja a futó hívást.
+     */
+    using PreloadProvider = std::function<bool(uint64_t afterToken, std::string& path)>;
+    void setPreloadProvider(PreloadProvider next);
+    /** Tesztekhez: méretkorlát, tartalék hely, adagonkénti visszahívás. A setPreload(true) előtt hívandó. */
+    void setPreloadOptions(preload::Options opt);
+    /**
+     * A hallott szám másolatának állapota (status.preload): {"state", "reason", "pct", "mb"}.
+     * state: "off" (kikapcsolva vagy nincs szám), "copied" (a másolatból szól), "skipped" (az eredetiről szól, az ok a
+     * reason-ben: preload::skipName). mb: a hallott fájl mérete MB-ban (2^20 bájt; 0: nem ismert).
+     */
+    std::string preloadJson() const;
+    /** Tesztekhez: kész-e a path előre készített másolata (failed: ehelyett meghiúsult-e a másolása). */
+    bool preloadReady(const std::string& path, bool failed = false) {
+        std::lock_guard<std::mutex> lk(preMu_);
+        return preState_ == (failed ? PreState::Failed : PreState::Done) && prePath_ == path;
+    }
     /** Felmintavételezés bekapcsolása (vagy kikapcsolása). */
     void setUpsample(bool on);
     /** Felmintavételezés beállításainak átadása az AudioOptions alapján. */
@@ -234,7 +260,6 @@ public:
      * növeli. A vezérlő és a dekódoló szál írja az m_ zár alatt, a figyelő szál olvassa; a hangszál nem nyúl hozzá.
      */
     uint64_t settleEpoch() const noexcept { return settleEpoch_.load(std::memory_order_relaxed); }
-    static constexpr uint64_t kPreloadMaxBytes = 400ull << 20;
     /** Natív DSD (DoP 1.1) kérése (csak kizárólagos kimeneten; elutasításkor a lejátszó PCM-re lép vissza). */
     void setDsdDop(bool on);
     bool dsdDop() const { return dsdDop_.load(); }
@@ -253,7 +278,8 @@ public:
      */
     bool reopenForSettings();
     /**
-     * A hallott szám tekerhető fájl-e (nem élő folyam, és nem SACD ISO sávja): erre hat a „Fájl betöltése memóriába”.
+     * A hallott szám tekerhető fájl-e (nem élő folyam, és nem SACD ISO sávja): a „Következő szám átmásolása előre”
+     * csak ilyen fájloknál segít.
      * Nem várakozik: ha a lejátszó zárja épp foglalt (megnyitás, dekódolás), a legutóbb látott értéket adja. A
      * túlterhelés-figyelő másodpercenként hívja.
      */
@@ -376,19 +402,12 @@ private:
     /** Az elengedett kimenet újranyitása a mostani mintavétellel; false: nem nyílt meg (a lejátszó leáll). */
     bool reopenReleasedLocked();
     /** Egy szám az idővonalon (az idővonal a tekerés / megnyitás óta folyamatos, az első szám kereteiben indul). */
-    /** Az előbetöltött fájl ideiglenes másolata (megszűnéskor törlődik). */
-    struct TempCopy {
-        std::string path;
-        TempCopy() = default;
-        explicit TempCopy(std::string p) : path(std::move(p)) {}
-        TempCopy(const TempCopy&) = delete;
-        TempCopy& operator=(const TempCopy&) = delete;
-        ~TempCopy();
-    };
     struct Segment {
         // A sorrend számít: a tagok fordított sorrendben szűnnek meg, így előbb a dekóder zárja be a fájlt, és csak
-        // utána törlődik az előbetöltött másolat (Windowson nyitott fájl nem törölhető)
-        std::unique_ptr<TempCopy> temp;     // előbetöltésnél a memóriába másolt fájl
+        // utána törlődik az előre készült másolat (Windowson nyitott fájl nem törölhető)
+        std::shared_ptr<preload::TempCopy> temp;   // az előre készült másolat, ha a szám abból szól
+        preload::Skip skip = preload::Skip::Direct;   // különben: miért az eredetiről
+        uint64_t bytes = 0;                 // a fájl mérete (csak bekapcsolt előre másolásnál; 0: nem ismert)
         std::unique_ptr<AudioDecoder> dec;
         std::unique_ptr<dsd::DsdRawSource> dopRaw; // natív DSD (DoP) módban a nyers MSB-first DSD bájtforrás
         uint32_t dopRate = 0;               // DoP keret-mintavétel (pl. 176400 DSD64-nél)
@@ -406,7 +425,14 @@ private:
         bool bypassUpsample = false;
     };
 
-    std::unique_ptr<Segment> makeSegment(const std::string& path, std::string* error, uint64_t token, bool bypassUpsample = false);
+    /**
+     * fromQueue: a sor léptette ide a lejátszót (a dekódoló szál, a m_ alatt). have: a szám már meglévő másolata (pl.
+     * újranyitáskor). Másolásra soha nem vár: kész másolat híján az eredeti fájlt nyitja meg.
+     */
+    std::unique_ptr<Segment> makeSegment(const std::string& path, std::string* error, uint64_t token, bool bypassUpsample,
+                                         bool fromQueue, std::shared_ptr<preload::TempCopy> have);
+    /** Az idővonalon lévő szám másolata, ha a path épp abból szól (a m_ alatt). */
+    std::shared_ptr<preload::TempCopy> copyInUseLocked(const std::string& path) const;
     /** A felhasználói indítás előtti visszahívás futtatása a m_ zár nélkül. */
     void invokeBeforePlay();
     /** Belső megnyitás: runBeforePlay=false, ha szüneteltetett szám kimenetét nyitjuk újra. */
@@ -415,6 +441,17 @@ private:
     bool openSegment(std::unique_ptr<Segment> seg, std::string* error);
     float gainFor(const TrackTags& t) const;
     void decodeLoop();
+    // ---- a következő szám átmásolása előre (lásd a fájl elejét)
+    void preloadLoop();
+    /** A dekódoló szál, a m_ alatt: kérés a következő szám másolására, illetve a kérés visszavonása. */
+    void updatePreloadLocked();
+    void postPreload(bool active, uint64_t afterToken);
+    /** Az elkészült másolat átvétele várakozás nélkül; nullptr: nincs (why: az ok). A path félkész másolása leáll. */
+    std::shared_ptr<preload::TempCopy> takePreload(const std::string& path, preload::Skip& why);
+    std::string preloadTarget(uint64_t afterToken);
+    /** A másoló szál az adagok között: igaz, ha a path másolása abbamarad. Vár, amíg a lejátszó puffere félig üres. */
+    bool preloadAborted(const std::string& path, uint64_t& seen);
+    void dropPreloadLocked();   // a preMu_ alatt
     void stopLocked();
     void seekLocked(uint64_t frame, bool settleLead = false);
     /** Új hangfolyam az első szakasszal (megnyitás, illetve eltérő mintavételű / módú következő szám). */
@@ -489,7 +526,26 @@ private:
     std::atomic<int> rgMode_{0};
     std::atomic<float> rgPreampDb_{0.0f};
     std::atomic<bool> rgPreventClip_{true};
+    // Előre másolás. preMu_ védi a kérést és az eredményt; a preProviderMu_ alatt fut a sor lekérdezése.
     std::atomic<bool> preload_{false};
+    std::atomic<bool> preAsked_{false};      // a mostani szám utáni fájl másolása már kérve (a sor változása törli)
+    bool prePosted_ = false;                 // van élő kérés a másoló szálnál (csak a dekódoló szál használja)
+    std::atomic<size_t> ringCap_{0};         // a gyűrű mérete a másoló szálnak
+    std::mutex preProviderMu_;
+    PreloadProvider preProvider_;
+    std::mutex preMu_;
+    std::condition_variable preCv_;
+    std::thread preThread_;                  // az első setPreload(true) indítja
+    bool preQuit_ = false;
+    bool preActive_ = false;                 // kell-e másolni
+    uint64_t preAfter_ = 0;                  // e jelű szám után következőt
+    uint64_t preGen_ = 0;                    // a kérés sorszáma: a változása ébreszti és szakítja meg a másolást
+    enum class PreState : uint8_t { None, Copying, Done, Failed };
+    PreState preState_ = PreState::None;
+    std::string prePath_;
+    std::shared_ptr<preload::TempCopy> preCopy_;
+    preload::Skip preWhy_ = preload::Skip::None;
+    preload::Options preOpt_;
     std::atomic<bool> dsdDop_{false};
     std::atomic<bool> dopActive_{false};
     std::atomic<uint32_t> dopDsdRate_{0};

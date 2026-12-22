@@ -1021,6 +1021,7 @@ int main(int argc, char** argv) {
     // futó Aqulify DSP-láncon át szól. Amíg van betöltött szám, a „most szól” és a vezérlés ezt mutatja; utána ismét
     // a gépen futó lejátszót (SMTC).
     // Kizárólagos módban (Hangkimenet, haladó) a lejátszó egyedül használja az eszközt: az APO kimarad, a lánc a motorban fut.
+    player::preload::removeStale();   // egy korábbi, összeomlott futás ott maradt másolatai (élő motoréhoz nem nyúl)
     player::FilePlayer filePlayer(std::move(playerOutOwned));
     filePlayer.setInputModifiedSink(
         [](void* ctx, bool m) noexcept { static_cast<player::ExclusiveDsp*>(ctx)->setInputModified(m); },
@@ -1301,6 +1302,7 @@ int main(int argc, char** argv) {
     };
     cb.statusFields = [&]() {
         std::string s = sources.statusFields() + updater.statusJson() + outputSinkFields();
+        s += ",\"preload\":" + filePlayer.preloadJson();   // a következő szám átmásolása előre: állapot, a kimaradás oka
         const bool bridgeExcl = !filePlayer.isPlaying() && winLiveBridge.dspInEngine();
         const bool excl = playerOut.exclusiveActive();
         const bool dop = playerOut.dopActive() || filePlayer.isDopActive();

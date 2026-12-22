@@ -185,6 +185,8 @@ private:
         uint64_t uid = 0;
     };
 
+    /** Az i. tétel után következő indexe (ismétlés szerint); -1: nincs. */
+    int nextIndexLocked(size_t i) const;
     int indexOfLocked(uint64_t uid) const;
     int currentIndexLocked(uint64_t token, bool hasTrack) const;
     /** A tétel megnyitása; nem nyitható tételnél dir irányban a következő (legfeljebb néhányat ugrik át). */

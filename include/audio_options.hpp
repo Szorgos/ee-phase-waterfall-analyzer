@@ -95,7 +95,7 @@ struct AudioOptions {
     int replayGain = 0;          // 0: ki (bitpontos), 1: szám, 2: album
     float rgPreampDb = 0.0f;     // -15 .. +15 dB
     bool rgPreventClip = true;   // a csúcs-címke szerint nem vezérel túl
-    bool preload = false;        // a fájl lejátszás előtt a memóriába kerül
+    bool preload = false;        // a sor következő száma a mostani alatt átmásolódik erre a gépre (preload_copy.hpp)
     bool exclusive = false;      // kizárólagos mód (Windows: WASAPI exclusive; Linux: közvetlen ALSA); a DSP a motorban fut
     bool exclHwVolume = false;   // Windows, kizárólagos módban: a DAC hardveres hangereje (false: digitális, a lánc végén)
 

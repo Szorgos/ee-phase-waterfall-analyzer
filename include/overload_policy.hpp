@@ -277,7 +277,7 @@ struct Facts {
     uint32_t outputRate = 0;         // a hangzás-lánc tényleges mintavétele (Hz); 0: nem ismert
     Tier tier = Tier::Custom;        // a mostani fokozat; Custom: névvel nem azonosítható
     bool localFile = false;          // a szóló szám helyi fájl (nem rádió, UPnP, hálózati vevő)
-    bool preloadOn = false;          // a „Fájl betöltése memóriába” már be van kapcsolva
+    bool preloadOn = false;          // a „Következő szám átmásolása előre” már be van kapcsolva
     // Beállítások (nem futó értékek): a régi mezőkhöz és az alkalmazhatósághoz.
     bool advisorEnabled = true;      // `loadAdvisor` („Szóljon, ha akadozik”)
     bool upsampleOn = false;         // upsampleRule != Off
@@ -352,7 +352,7 @@ struct Decision {
     bool sustained = false;        // a tartós akadozás feltétele teljesül (io / system helynél is: ott tájékoztató sáv jár)
     bool prewarn = false;          // előjelzés tünet nélkül („Kevés a tartalék”)
     bool helperFallbackActive = false; // T4 reteszelt állapot (J4): a kártya tartósan jelzi
-    bool preloadHint = false;      // io hely, helyi fájl, a betöltés nincs bekapcsolva: a „Fájl betöltése memóriába” felajánlható
+    bool preloadHint = false;      // io hely, helyi fájl, a betöltés nincs bekapcsolva: a „Következő szám átmásolása előre” felajánlható
     ReserveValue reserveDecoder;   // 5.1 `reserve.decoder`
     ReserveValue reserveBridge;    // 5.1 `reserve.bridge`
     ReserveValue reserveDsp;       // 5.1 `reserve.dsp`
@@ -772,7 +772,7 @@ public:
             break;
         }
         d.preloadHint = phase_ == Phase::Watch && d.where == Where::Io && sustained && f.localFile && !f.preloadOn;
-        // 9.8 K3: tartós `io` akadozásnál (helyi fájl) a javaslatlista egyetlen eleme a „Fájl betöltése memóriába”.
+        // 9.8 K3: tartós `io` akadozásnál (helyi fájl) a javaslatlista egyetlen eleme a „Következő szám átmásolása előre”.
         // Az `io` hely soha nem lesz `overload`, ezért ez az egy lépés `watch` mellett megy ki.
         if (d.preloadHint) {
             Option o;
