@@ -758,6 +758,10 @@ int main(int argc, char* argv[]) {
     std::thread defaultThread([&, hasStoredChoice = !initialSink.empty()] {
         bool startup = true, warned = false;
         int volTick = 0;
+        // Telepítéskor „N” (keep_default): amíg a felhasználó maga nem választja az Aqulify-t, nem vesszük át
+        const std::string keepFile = linux_store::configDir(false) + "/keep_default";
+        std::string seen;   // a legutóbb látott idegen alapértelmezett, amíg a keep_default él
+        bool skipped = false;   // élő keresztváltó miatt kihagyott követés
         for (;;) {
             {
                 std::unique_lock<std::mutex> lk(defMu);
@@ -796,6 +800,12 @@ int main(int argc, char* argv[]) {
                 continue;
             }
             if (cur == "aqulify_sink") {
+                // Ha az előző kártya még megvan, a felhasználó választotta; ha eltűnt, a rendszer esett ide magától
+                if (!seen.empty()) {
+                    for (const auto& s : listPhysicalSinks())
+                        if (s.name == seen) { std::remove(keepFile.c_str()); break; }
+                    seen.clear();
+                }
                 startup = false;
                 warned = false;
                 // Ha az aqulify_sink maradt az alapértelmezett (pl. crash után), ellenőrizzük, hogy a kimeneti
@@ -856,6 +866,19 @@ int main(int argc, char* argv[]) {
             }
             std::vector<std::string> others;
             for (const auto& s : listPhysicalSinks()) others.push_back(s.name);
+            if (access(keepFile.c_str(), F_OK) == 0) {   // csak a DSP kimenete követi az alapértelmezett hangkártyát
+                // Élő keresztváltónál nem (a sáv rossz hangszóróra jutna); a kihagyott váltást a kikapcsolása után pótoljuk
+                if (node.mainOutputLocked()) {
+                    skipped = skipped || cur != seen;
+                } else if ((cur != seen || skipped) && std::find(others.begin(), others.end(), cur) != others.end()) {
+                    node.setPreferredOutput(cur);
+                    if (!applyOutputSink(cur, false, true)) continue;
+                    skipped = false;
+                }
+                seen = cur;
+                startup = false;
+                continue;
+            }
             defsink::Action a = defsink::decide(cur, others, startup, hasStoredChoice);
             // Induláskor az élő keresztváltó fő kimenetét nem a rendszer alapértelmezett eszköze jelöli ki
             if (startup && node.mainOutputLocked()) a.dspTarget.clear();
