@@ -63,6 +63,22 @@ def wait_for(pred, seconds):
     return pred()
 
 
+def drift_settles(limit, seconds):
+    """A drift-szabályzó a megadott időn belül a korlát alá tér-e vissza (aktív híd mellett). Egyetlen minta nem dönt:
+    a kitöltés mérése egy kimeneti ütemnyit (2048 minta, 21,3 ms) ugrik aszerint, hogy a kimeneti ütem a mérés elé
+    vagy mögé esik, és egy kimaradt ütem után a szabályzó 0 ppm valós eltérésnél is kb. 37 s-ig a korlátján állhat."""
+    seen = []
+
+    def ok():
+        x = live()
+        if not (x.get("active") and x.get("ownEngine")):
+            return None
+        seen.append(float(x.get("driftPpm", 999.0)))
+        return abs(seen[-1]) < limit
+
+    return bool(wait_for(ok, seconds)), seen
+
+
 def play(path):
     return subprocess.Popen(["pw-play", "--target", "aqulify_sink", path],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -187,8 +203,9 @@ def k14j_pause_resume():
             lat1 = max(sample_latency(2.0, drifts))
             check(lat0 > 0 and lat1 <= lat0 * 1.3 + 30.0,
                   f"K14j ({name}): a késleltetés a szünet után sem nőtt meg (max {lat0:.1f} ms -> max {lat1:.1f} ms)")
-            check(drifts and max(abs(d) for d in drifts) < 450.0,
-                  f"K14j ({name}): a drift-szabályzó a folytatás után nem ütközik ±500 ppm-re ({drifts})")
+            settled, seen = drift_settles(450.0, 45.0)
+            check(settled, f"K14j ({name}): a drift-szabályzó a folytatás után nem ragad ±500 ppm-en "
+                           f"(45 s-on belül < 450 ppm; minták={drifts + seen})")
 
             # Hosszú szünet (5 s): szabályos elengedés (nem tartós akadás miatti visszalépés), folytatáskor újraindul
             p.send_signal(signal.SIGUSR1)
@@ -218,7 +235,7 @@ def main():
     print(" Felmintavételezés az élő úton (K14)")
     print("========================================================")
     wav = os.path.join(work, "live_44k.wav")
-    ul.make_sine_wav(wav, sr=44100, freq=1000.0, seconds=30.0, amp=0.3)
+    ul.make_sine_wav(wav, sr=44100, freq=1000.0, seconds=90.0, amp=0.3)   # a K14i drift-várakozása (45 s) is beleférjen
 
     print("[K14a] Forrást követő mód + ×2, külső 44,1 kHz-es hangfolyam az Aqulify eszközre")
     ul.set_opts(rateMode="follow", keepAwake=False, upsampleRule=1)
@@ -467,10 +484,8 @@ def main():
             lu_ref2.get("underruns", 999) == 0,
             f"K14i: Referencia 44,1 -> 96 kHz 0 alulcsordulással fut (underruns={lu_ref2.get('underruns')})",
         )
-        check(
-            abs(lu_ref2.get("driftPpm", 999.0)) < 200.0,
-            f"K14i: 44,1 -> 96 kHz drift nem ütközik ±500 ppm-re (driftPpm={lu_ref2.get('driftPpm')})",
-        )
+        settled, seen = drift_settles(450.0, 45.0)
+        check(settled, f"K14i: 44,1 -> 96 kHz drift nem ragad ±500 ppm-en (45 s-on belül < 450 ppm; minták={seen})")
         if rec_ref:
             check(rec_ref["db1000"] > -20.0 and rec_ref["db500"] < rec_ref["db1000"] - 40.0,
                   f"K14i: tiszta 1 kHz kimenet Referencia előbeállítással (1k={rec_ref['db1000']:.1f} dB, 500Hz={rec_ref['db500']:.1f} dB)")
