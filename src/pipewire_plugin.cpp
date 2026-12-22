@@ -745,6 +745,9 @@ int main(int argc, char* argv[]) {
     std::thread defaultThread([&, hasStoredChoice = !initialSink.empty()] {
         bool startup = true, warned = false;
         int volTick = 0;
+        // Telepítéskor „N” (keep_default): amíg a felhasználó maga nem választja az Aqulify-t, nem vesszük át
+        const std::string keepFile = linux_store::configDir(false) + "/keep_default";
+        std::string seen;   // a legutóbb látott idegen alapértelmezett, amíg a keep_default él
         for (;;) {
             {
                 std::unique_lock<std::mutex> lk(defMu);
@@ -781,6 +784,12 @@ int main(int argc, char* argv[]) {
                 continue;
             }
             if (cur == "aqulify_sink") {
+                // Ha az előző kártya még megvan, a felhasználó választotta; ha eltűnt, a rendszer esett ide magától
+                if (!seen.empty()) {
+                    for (const auto& s : listPhysicalSinks())
+                        if (s.name == seen) { std::remove(keepFile.c_str()); break; }
+                    seen.clear();
+                }
                 startup = false;
                 warned = false;
                 // Ha az aqulify_sink maradt az alapértelmezett (pl. crash után), ellenőrizzük, hogy a kimeneti
@@ -838,6 +847,15 @@ int main(int argc, char* argv[]) {
             }
             std::vector<std::string> others;
             for (const auto& s : listPhysicalSinks()) others.push_back(s.name);
+            if (access(keepFile.c_str(), F_OK) == 0) {   // csak a DSP kimenete követi az alapértelmezett hangkártyát
+                if (cur != seen && std::find(others.begin(), others.end(), cur) != others.end()) {
+                    node.setPreferredOutput(cur);
+                    if (!applyOutputSink(cur, false, true)) continue;
+                }
+                seen = cur;
+                startup = false;
+                continue;
+            }
             const defsink::Action a = defsink::decide(cur, others, startup, hasStoredChoice);
             // A DSP kimenete rögzített célt kap (a választott vagy a megjegyzett hangkártya). Előbb az alapértelmezett
             // áll át: a WirePlumber ekkor a „követő” streameket újrakötné, a saját kimenetünket máshová is

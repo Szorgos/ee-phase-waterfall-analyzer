@@ -160,11 +160,16 @@ systemctl --user daemon-reload >/dev/null 2>&1 || true
 rm -f "$PREFIX/bin/aqulify-engine" "$PREFIX/bin/aqulify-gui" "$PREFIX/bin/aqulify-play"
 rm -rf "$PREFIX/share/aqulify"
 rm -f "$PREFIX/share/applications/io.github.szorgos.Aqulify.desktop" "$PREFIX/share/applications/aqulify.desktop"
-rm -f "$PREFIX/share/icons/hicolor/256x256/apps/aqulify.png"
+rm -f "$PREFIX/share/icons/hicolor/256x256/apps/aqulify.png" "$PREFIX/share/pixmaps/aqulify.png"
+# Az asztali ikon: csak a sajátunkat (ami a mi programunkra mutat)
+for d in "$HOME/Asztal" "$HOME/Desktop"; do
+    grep -qsxF "Exec=$PREFIX/bin/aqulify-gui" "$d/aqulify.desktop" && rm -f "$d/aqulify.desktop"
+done
 update-desktop-database "$PREFIX/share/applications" >/dev/null 2>&1 || true
 
 if [ "${1:-}" = "--purge" ]; then
     rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/aqulify"
+    rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/aqulify-gui" "${XDG_CACHE_HOME:-$HOME/.cache}/aqulify-gui"
     msg uninst.purged; echo
 else
     msg uninst.removed; echo

@@ -1315,6 +1315,21 @@ if [ -e "$UNIT_DIR/${OLD}.service" ] || [ -e "$BIN_DIR/${OLD}-engine" ]; then
     systemctl --user daemon-reload >/dev/null 2>&1 || true
 fi
 PIXMAP_DIR="${PREFIX}/share/pixmaps"
+# Új telepítés: a motor addig nem veszi át az alapértelmezett kimenetet, amíg a 6. lépés vagy a felhasználó
+# nem kéri (keep_default). Frissítéskor nem nyúlunk hozzá.
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/aqulify"
+if [ -z "${WAS_DEFAULT:-}" ] && [ ! -e "$UNIT_DIR/aqulify.service" ] && [ ! -e "$BIN_DIR/aqulify-engine" ]; then
+    mkdir -p "$CONF_DIR" && : > "$CONF_DIR/keep_default"
+    # Korábbi telepítésből a WirePlumber emlékezhet az Aqulify-ra: maradjon a mostani kimenet
+    if pw-metadata 0 default.configured.audio.sink 2>/dev/null | grep -q '"aqulify_sink"'; then
+        CUR_SINK="$(pactl get-default-sink 2>/dev/null || true)"
+        if [ -n "$CUR_SINK" ] && [ "$CUR_SINK" != aqulify_sink ]; then
+            pw-metadata 0 default.configured.audio.sink "{ \"name\": \"$CUR_SINK\" }" Spa:String:JSON >/dev/null 2>&1 || true
+        else
+            pw-metadata -d 0 default.configured.audio.sink >/dev/null 2>&1 || true
+        fi
+    fi
+fi
 mkdir -p "$BIN_DIR" "$GUI_DIR" "$APP_DIR" "$ICON_DIR" "$UNIT_DIR" "$PIXMAP_DIR"
 install -m 755 build/aqulify-engine "$BIN_DIR/aqulify-engine"
 # 2.x: a beépített lejátszó parancssori indítója (aqulify-play <fájl>)
@@ -1424,6 +1439,7 @@ case "$ans" in
     *) ans="" ;;
 esac
 if [ "$ans" = "y" ]; then
+    rm -f "$CONF_DIR/keep_default"
     sleep 1
     if pw-metadata 0 default.configured.audio.sink '{ "name": "aqulify_sink" }' Spa:String:JSON >/dev/null 2>&1; then
         ok "$(msg inst.defaultOk)"
