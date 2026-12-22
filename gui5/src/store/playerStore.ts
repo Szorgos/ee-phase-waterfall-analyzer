@@ -19,6 +19,13 @@ export function radioErrorText(lang: LangCode, code: string | null | undefined):
 /** A zenei mappák mentése után a sikerüzenet: csak a motor válasza (library a mappákkal) után jelenik meg. */
 let rootsSavePending = false;
 
+/** Egy albumlap mérete, és a motor válaszonkénti felső korlátja (music_library.cpp: albumsJson). */
+const ALBUMS_PAGE = 60;
+const ALBUMS_MAX_LIMIT = 500;
+
+/** Futó rácsfrissítés: a már betöltött albumszámot kéri újra, és csak a teljes válasz után cserél (nincs villanás). */
+let albumsRefresh: { want: number; items: AlbumSummary[] } | null = null;
+
 export type LibrarySubTab = "albums" | "folders" | "lists" | "queue" | "radio";
 
 /** Külső lejátszó léptetése után legfeljebb ennyi ideig tartjuk meg az előző dalt, amíg az új el nem indul. */
@@ -258,6 +265,8 @@ export interface PlayerLibraryState {
   albumsTotal: number;
   albums: AlbumSummary[];
   albumsLoading: boolean;
+  /** A zenetár azon változata (library.rev), amelyhez az albumokat utoljára kértük; -1: elavult. */
+  albumsRev: number;
   currentAlbum: AlbumDetail | null;
   currentFolder: FolderDetail | null;
   folderTrail: Array<{ id: string; name: string }>;
@@ -311,6 +320,10 @@ export interface PlayerLibraryState {
   setLibTab: (tab: LibrarySubTab) => void;
   requestLibraryInfo: () => void;
   loadAlbums: (offset?: number, append?: boolean) => void;
+  /** A rács frissítése, ha a zenetár az utolsó kérés óta változott; egyébként nem kér semmit. */
+  refreshAlbums: () => void;
+  /** Megszakadt kapcsolat: a függő albumkérésre nem jön válasz, újracsatlakozáskor frissíteni kell. */
+  markAlbumsStale: () => void;
   openAlbum: (id: string) => void;
   closeAlbum: () => void;
   openFolder: (id: string, name?: string) => void;
@@ -398,6 +411,7 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
   albumsTotal: 0,
   albums: [],
   albumsLoading: false,
+  albumsRev: -1,
   currentAlbum: null,
   currentFolder: null,
   folderTrail: [],
@@ -620,10 +634,24 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
       const m = msg as { offset?: number; total?: number; items?: AlbumSummary[] };
       const items = Array.isArray(m.items) ? m.items : [];
       const offset = typeof m.offset === "number" ? m.offset : 0;
+      const total = typeof m.total === "number" ? m.total : items.length;
+      if (albumsRefresh && offset === albumsRefresh.items.length) {
+        const all = [...albumsRefresh.items, ...items];
+        const missing = Math.min(albumsRefresh.want, total) - all.length;
+        if (missing > 0 && items.length > 0) {
+          albumsRefresh.items = all;
+          sendEngineMessage({ type: "library_albums", offset: all.length, limit: Math.min(ALBUMS_MAX_LIMIT, missing) });
+          return;
+        }
+        albumsRefresh = null;
+        set({ albumsLoading: false, albumsTotal: total, albums: all });
+        return;
+      }
       set((prev) => ({
         albumsLoading: false,
-        albumsTotal: typeof m.total === "number" ? m.total : items.length,
-        albums: offset === 0 ? items : [...prev.albums.slice(0, offset), ...items],
+        albumsTotal: total,
+        // A lista végén túli lap (egy közben félbehagyott kérésé) lyukat hagyna: kimarad
+        albums: offset === 0 ? items : offset > prev.albums.length ? prev.albums : [...prev.albums.slice(0, offset), ...items],
       }));
       return;
     }
@@ -919,8 +947,24 @@ export const usePlayerStore = create<PlayerLibraryState>((set, get) => ({
   },
 
   loadAlbums: (offset = 0, append = false) => {
-    set({ albumsLoading: true, ...(append ? {} : { currentAlbum: null }) });
-    sendEngineMessage({ type: "library_albums", offset, limit: 60 });
+    albumsRefresh = null;
+    set({ albumsLoading: true, ...(append ? {} : { currentAlbum: null, albumsRev: get().libraryInfo.rev }) });
+    sendEngineMessage({ type: "library_albums", offset, limit: ALBUMS_PAGE });
+  },
+
+  refreshAlbums: () => {
+    const { albums, albumsLoading, albumsRev, libraryInfo } = get();
+    // A bejárás alatt a motor listája még hiányos lehet; a végén úgyis új rev jön
+    if (albumsLoading || libraryInfo.scanning || albumsRev === libraryInfo.rev) return;
+    const want = Math.max(1, Math.ceil(albums.length / ALBUMS_PAGE)) * ALBUMS_PAGE;
+    albumsRefresh = { want, items: [] };
+    set({ albumsLoading: true, albumsRev: libraryInfo.rev });
+    sendEngineMessage({ type: "library_albums", offset: 0, limit: Math.min(ALBUMS_MAX_LIMIT, want) });
+  },
+
+  markAlbumsStale: () => {
+    albumsRefresh = null;
+    set({ albumsLoading: false, albumsRev: -1 });
   },
 
   openAlbum: (id) => {

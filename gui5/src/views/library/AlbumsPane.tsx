@@ -38,7 +38,12 @@ export function AlbumsPane() {
   const artCache = usePlayerStore((s) => s.artCache);
   const playlists = usePlayerStore((s) => s.playlists);
 
+  const albumsRev = usePlayerStore((s) => s.albumsRev);
+  const libraryRev = usePlayerStore((s) => s.libraryInfo.rev);
+  const scanning = usePlayerStore((s) => s.libraryInfo.scanning);
+
   const loadAlbums = usePlayerStore((s) => s.loadAlbums);
+  const refreshAlbums = usePlayerStore((s) => s.refreshAlbums);
   const openAlbum = usePlayerStore((s) => s.openAlbum);
   const closeAlbum = usePlayerStore((s) => s.closeAlbum);
   const requestArt = usePlayerStore((s) => s.requestArt);
@@ -63,6 +68,12 @@ export function AlbumsPane() {
       loadAlbums(0, false);
     }
   }, [connected, albums.length, albumsLoading, loadAlbums]);
+
+  // Mappa hozzáadása, törlése vagy újraolvasás után a motor új `rev`-et küld: változásonként egy frissítés, a
+  // megnyitott album, a betöltött oldalak és a görgetés megtartásával
+  useEffect(() => {
+    if (connected) refreshAlbums();
+  }, [connected, albumsLoading, albumsRev, libraryRev, scanning, refreshAlbums]);
 
   // Borítóképek lusta lekérése a megjelenített albumokhoz (store korlátozza max 4 párhuzamosra)
   useEffect(() => {

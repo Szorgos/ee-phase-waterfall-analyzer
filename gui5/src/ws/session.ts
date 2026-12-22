@@ -105,6 +105,7 @@ export function startEngineSession(): () => void {
       // A cél a motoré: kapcsolat nélkül nem tudjuk, ezért nem is mutatjuk.
       if (phase !== "connected") {
         useStreamerStore.getState().reset();
+        usePlayerStore.getState().markAlbumsStale();
         // K2: a kalibrációtár állapota a motoré; újracsatlakozáskor friss listát kérünk (a `state.caps` után)
         useMicStore.getState().reset();
         resetLanguagePush();

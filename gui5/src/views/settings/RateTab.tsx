@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, Cpu, Gauge, Waves } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { LoadAdvisorCard } from "./LoadAdvisorCard";
+import { EQ_DECRAMP_MODES } from "@/dsp/eqMath";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -678,10 +679,11 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
               onChange={(e) => setDecramp(Number(e.target.value))}
               data-testid="ups-decramp-select"
             >
-              <option value={0}>×1 ({t("mod.btnOff")})</option>
-              <option value={1}>×2</option>
-              <option value={2}>×4</option>
-              <option value={3}>×8</option>
+              {EQ_DECRAMP_MODES.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
             </select>
           </label>
 
