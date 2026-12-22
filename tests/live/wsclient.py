@@ -21,7 +21,9 @@ class WS:
                         f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
         buf = b""
         while b"\r\n\r\n" not in buf:
-            buf += self.s.recv(4096)
+            c = self.s.recv(4096)
+            if not c: raise EOFError('a motor nem válaszol')
+            buf += c
         assert buf.startswith(b"HTTP/1.1 101"), buf[:80]
         self.buf = buf.split(b"\r\n\r\n", 1)[1]
 
