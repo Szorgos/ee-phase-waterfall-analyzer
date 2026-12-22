@@ -432,6 +432,7 @@
   "mo.statusIdle": "inaktiv",
   "mo.statusUnder": "avbrott: {n}",
   "mo.note": "Flera utgångar startar inaktiverade (ljudet förändras inte); inställningarna och utgångarnas profiler behålls. Om du kopplar ur ett ljudkort tystas dess utgång och spelas inte någon annanstans.",
+  "mo.macPlayerNote": "On macOS this does not affect the built-in player (library, radio, UPnP) right now: the player uses the system default output at full range. It does affect the sound of other programs.",
   "mo.boostWarnGain": "Positive gain: if the output gets too loud, its limiter holds it back. With the limiter off the output can clip: instead of boosting, lower the other outputs or reduce the preamp.",
   "mo.boostWarnEq": "EQ boost: if the output gets too loud, its limiter holds it back. With the limiter off the output can clip: instead of boosting, cut the other frequencies or reduce the preamp.",
   "mo.xoverHint": "Aktivt delningsfilter: efter den gemensamma kedjan (utgång 1-inställningar) delas signalen upp i frekvensband (Linkwitz–Riley), och varje utgång får ett band (t.ex. subwoofer och satelliter).",

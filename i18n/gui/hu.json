@@ -593,6 +593,7 @@
   "mo.statusIdle": "nem szól",
   "mo.statusUnder": "{n} kihagyás",
   "mo.note": "A több kimenet induláskor kikapcsolva indul (a hangzás nem változik); a beállítás és a kimenetek profiljai megmaradnak. Ha egy hangkártyát kihúzol, a hozzá tartozó kimenet elnémul, és nem szól máshol.",
+  "mo.macPlayerNote": "macOS-en ez a beépített lejátszóra (zenetár, rádió, UPnP) most nem hat: a lejátszó a rendszer alapértelmezett kimenetén, teljes sávval szól. A többi program hangjára hat.",
   "mo.boostWarnGain": "Pozitív erősítés: ha a kimenet túl hangos lenne, a limitere visszafogja. Kikapcsolt limiternél a kimenet vághat: ilyenkor emelés helyett halkítsd a többi kimenetet, vagy csökkentsd az előerősítést.",
   "mo.boostWarnEq": "EQ-emelés: ha a kimenet túl hangos lenne, a limitere visszafogja. Kikapcsolt limiternél a kimenet vághat: ilyenkor emelés helyett vágj a többi frekvencián, vagy csökkentsd az előerősítést.",
   "mo.slope12": "12 dB/okt (LR2)",

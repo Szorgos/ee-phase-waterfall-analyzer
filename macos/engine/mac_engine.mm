@@ -764,8 +764,22 @@ struct Engine::Impl {
         ioGuard.disarm();
         owner->problem_ = p;
         owner->source_ = Source::None;
+        publishPlayerChain();
         setInfo("", "", "");
         updateDiag();
+    }
+
+    /**
+     * A lejátszó láncának kapcsolója a mostani forrás szerint (a sorban). Csak eldőlt állapotban hívandó (nem felépítés
+     * közben), és mielőtt a motor a lejátszó hangját feldolgozni kezdené: kikapcsoláskor megvárja, hogy a lánc elhallgasson.
+     */
+    void publishPlayerChain() {
+        const Source s = owner->source_.load();
+        const player::EngineFeed feed = s == Source::ProcessTap ? player::EngineFeed::Tap
+                                        : s == Source::BlackHole ? player::EngineFeed::BlackHole
+                                                                 : player::EngineFeed::None;
+        if (owner->playerChain_.publish(feed, tapOwnExcluded))
+            std::cout << "[Lejátszó] A megosztott kimenet saját DSP-lánca: " << (owner->playerChain_.wanted() ? "be" : "ki") << "\n";
     }
 
     // ------------------------------------------------------------ indítás-felügyelet és diagnosztika (a sorban)
@@ -875,6 +889,7 @@ struct Engine::Impl {
         }
         owner->source_ = tapOk ? Source::ProcessTap : Source::BlackHole;
         if (tapOk) restoreSystemDefault();
+        else publishPlayerChain();   // BlackHole: a lejátszó lánca álljon le, mielőtt a hangja a motorhoz kerül
 
         const AudioObjectID output = chooseOutput();
         if (output == kAudioObjectUnknown) { fail(Problem::Device); return; }
@@ -890,6 +905,7 @@ struct Engine::Impl {
 
         std::string tapUid;
         if (tapOk && !createTap(tapUid)) { fail(Problem::Device); return; }
+        if (tapOk) publishPlayerChain();   // most derült ki, hogy a saját hang ki van-e zárva
         const auto zones = zoneDevices(output);
 
         // Saját motoros (libsoxr / Aqulify FFT64) élő rendszerhang-felmintavételezés:
@@ -1164,7 +1180,10 @@ struct Engine::Impl {
                         impl->rebuild();
                     });
                 });
-                if (asked) return;
+                if (asked) {
+                    publishPlayerChain();   // a válaszig nincs forrás: a lejátszó hangját addig a saját lánca dolgozza fel
+                    return;
+                }
                 waitingForPermission = false;   // nincs TCC: a rendszer az első olvasáskor kérdez
             }
         }

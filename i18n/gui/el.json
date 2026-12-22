@@ -593,6 +593,7 @@
   "mo.statusIdle": "Αναμονή ήχου",
   "mo.statusUnder": "{n} διακοπές",
   "mo.note": "Ρυθμίστε την ένταση και την καθυστέρηση για συγχρονισμό πολλαπλών ηχείων ή ακουστικών.",
+  "mo.macPlayerNote": "On macOS this does not affect the built-in player (library, radio, UPnP) right now: the player uses the system default output at full range. It does affect the sound of other programs.",
   "mo.boostWarnGain": "Positive gain: if the output gets too loud, its limiter holds it back. With the limiter off the output can clip: instead of boosting, lower the other outputs or reduce the preamp.",
   "mo.boostWarnEq": "EQ boost: if the output gets too loud, its limiter holds it back. With the limiter off the output can clip: instead of boosting, cut the other frequencies or reduce the preamp.",
   "mo.slope12": "12 dB/oct (2ης τάξης)",

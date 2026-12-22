@@ -4,19 +4,24 @@
  * @brief A beépített lejátszó hangkimenete macOS-en: Core Audio Output AudioUnit (kAudioUnitSubType_DefaultOutput
  *        vagy kAudioUnitSubType_HALOutput), 32-bites lebegőpontos sztereó PCM folyam.
  *
- * A hang az alapértelmezett kimeneti eszközre (BlackHole módban maga a BlackHole, ahonnan az Aqulify motor olvas
- * és feldolgoz, így a hang a teljes DSP-láncon átmegy) vagy a megadott AudioObjectID eszközre megy.
+ * A hang az alapértelmezett kimeneti eszközre vagy a megadott AudioObjectID eszközre megy. A DSP-lánc két helyen futhat:
+ *  - BlackHole módban az alapértelmezett eszköz maga a BlackHole: a motor onnan olvas és dolgoz fel, itt nincs lánc;
+ *  - rendszerhang-tapnél a saját folyamat ki van zárva a tapből, a motor ezt a hangot nem látja, és forrás nélkül sem
+ *    dolgozza fel senki. Ilyenkor a lejátszó saját lánca (setDsp) fut itt, a render-visszahívásban, mint a kizárólagos módban (shared_player_dsp.hpp).
  */
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <mutex>
 #include <string>
 #include <vector>
 
+#include "coreaudio_render_meter.hpp"
 #include "file_player.hpp"
+#include "shared_player_dsp.hpp"
 #include "watchdog.hpp"
 
 namespace ee_analyzer::player {
@@ -29,6 +34,14 @@ public:
     ~CoreAudioPlayerOutput() override {
         close();
     }
+
+    /**
+     * A lejátszó saját lánca és a motorral közös kapcsolója (Engine::playerChain). Nem birtokolt, a
+     * kimenet élettartama alatt élnek; a kimenet első megnyitása előtt hívandó.
+     */
+    void setDsp(ExclusiveDsp* dsp, PlayerChainGate* gate) { shared_.attach(dsp, gate); }
+    /** Fut-e most itt a lejátszó lánca (nyitott kimenet, és a motor kéri). Bármely szálról. */
+    bool dspRunning() const noexcept { return shared_.running(); }
 
     bool open(uint32_t sampleRate, RenderFn render, std::string* error) override {
         close();
@@ -113,8 +126,17 @@ public:
             return false;
         }
 
+        // A legnagyobb blokk: a lánc és az átmeneti puffer előre lefoglalva (a hangszálon nincs foglalás)
+        UInt32 maxSlice = 0, sliceSize = sizeof(maxSlice);
+        AudioUnitGetProperty(unit_, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxSlice, &sliceSize);
+        const uint32_t maxFrames = std::max<uint32_t>(4096u, maxSlice);
+        interleaved_.assign(static_cast<size_t>(maxFrames) * 2, 0.0f);
+        meter_.setRate(sampleRate);
+        shared_.open(sampleRate, maxFrames);
+
         st = AudioOutputUnitStart(unit_);
         if (st != noErr) {
+            shared_.close();
             AudioUnitUninitialize(unit_);
             AudioComponentInstanceDispose(unit_);
             unit_ = nullptr;
@@ -157,6 +179,7 @@ public:
             AudioComponentInstanceDispose(unit_);
             unit_ = nullptr;
         }
+        shared_.close();   // a hangszál már áll
         std::lock_guard<std::mutex> lk(renderMutex_);
         render_ = nullptr;
     }
@@ -173,9 +196,17 @@ public:
         if (unit_) {
             AudioUnitReset(unit_, kAudioUnitScope_Global, 0);
         }
+        shared_.flush();   // a lánc késleltető vonala is (a lejátszó a render zárja alatt hív ide)
     }
 
     uint64_t consumedFrames() const override { return consumed_.load(); }
+    uint64_t dspLatencyFrames() const override { return shared_.latencyFrames(); }
+    bool startDspPauseFade(uint32_t sampleRate) override { return active_.load() && shared_.startPauseFade(sampleRate); }
+    bool dspPauseFadeDone() const override { return !active_.load() || shared_.pauseFadeDone(); }
+    void clearDspPauseFade() override { shared_.clearPauseFade(); }
+    /** Túlterhelés-figyelő (1m): csak azok a hívások számítanak, amelyekben a lejátszó lánca itt futott. */
+    uint64_t lateAudioPeriods() const noexcept override { return meter_.latePeriods(); }
+    load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept override { return meter_.cpu(); }
 
 private:
     static OSStatus onRender(void* inRefCon, AudioUnitRenderActionFlags* /*ioActionFlags*/,
@@ -187,13 +218,17 @@ private:
 
         float* outData = static_cast<float*>(ioData->mBuffers[0].mData);
         const UInt32 channels = ioData->mBuffers[0].mNumberChannels;
+        const RenderMeter::Start t0 = RenderMeter::now();
+        bool chainRan = false;
 
         if (channels == 2 && outData) {
             // Normál eset: 1 sztereó interleaved puffer
             std::unique_lock<std::mutex> lk(self->renderMutex_, std::try_to_lock);
             if (lk.owns_lock() && self->active_.load() && self->render_) {
-                self->render_(outData, inNumberFrames);
+                chainRan = self->shared_.render(outData, inNumberFrames, self->render_);
                 self->consumed_ += inNumberFrames;
+            } else if (lk.owns_lock()) {
+                self->consumed_ += self->shared_.renderIdle(outData, inNumberFrames);
             } else {
                 std::memset(outData, 0, inNumberFrames * 2 * sizeof(float));
             }
@@ -201,17 +236,24 @@ private:
             // Non-interleaved eset: külön L és R puffer
             float* outR = static_cast<float*>(ioData->mBuffers[1].mData);
             std::unique_lock<std::mutex> lk(self->renderMutex_, std::try_to_lock);
-            if (lk.owns_lock() && self->active_.load() && self->render_ && outR) {
-                if (self->interleaved_.size() < inNumberFrames * 2) {
-                    self->interleaved_.resize(inNumberFrames * 2);
-                }
+            if (lk.owns_lock() && outR && !self->interleaved_.empty()) {
+                const bool play = self->active_.load() && self->render_;
                 float* buf = self->interleaved_.data();
-                self->render_(buf, inNumberFrames);
-                for (UInt32 i = 0; i < inNumberFrames; ++i) {
-                    outData[i] = buf[2 * i];
-                    outR[i] = buf[2 * i + 1];
+                const UInt32 room = static_cast<UInt32>(self->interleaved_.size() / 2);
+                for (UInt32 done = 0; done < inNumberFrames;) {
+                    const UInt32 m = std::min(room, inNumberFrames - done);
+                    if (play) {
+                        chainRan = self->shared_.render(buf, m, self->render_);
+                        self->consumed_ += m;
+                    } else {
+                        self->consumed_ += self->shared_.renderIdle(buf, m);
+                    }
+                    for (UInt32 i = 0; i < m; ++i) {
+                        outData[done + i] = buf[2 * i];
+                        outR[done + i] = buf[2 * i + 1];
+                    }
+                    done += m;
                 }
-                self->consumed_ += inNumberFrames;
             } else {
                 std::memset(outData, 0, inNumberFrames * sizeof(float));
                 if (outR) std::memset(outR, 0, inNumberFrames * sizeof(float));
@@ -224,6 +266,7 @@ private:
                 }
             }
         }
+        if (chainRan) self->meter_.note(t0, inNumberFrames);
         return noErr;
     }
 
@@ -234,7 +277,9 @@ private:
     std::atomic<uint64_t> consumed_{0};
     std::mutex renderMutex_;
     RenderFn render_;
-    std::vector<float> interleaved_;
+    std::vector<float> interleaved_;   // a megnyitáskor foglalva
+    SharedPlayerDsp shared_;           // a lejátszó saját lánca, ha a motor kéri
+    RenderMeter meter_;
     // Őrszem (beépített hibajelentés): a Core Audio a render-visszahívást a kimenet futása alatt folyamatosan hívja
     // (szünetben csendet ad), így csak a megnyitott, elindított kimenettől várunk jelzést
     std::atomic<bool> hbRunning_{false};

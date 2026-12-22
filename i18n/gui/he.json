@@ -432,6 +432,7 @@
   "mo.statusIdle": "ממתין",
   "mo.statusUnder": "השמטות: {n}",
   "mo.note": "יציאות מרובות מופעלות במצב כבוי (הצליל אינו משתנה); ההגדרות ופרופילי היציאות נשמרים. אם תנתק כרטיס קול, היציאה שלו תושתק ולא תתנגן במקום אחר.",
+  "mo.macPlayerNote": "On macOS this does not affect the built-in player (library, radio, UPnP) right now: the player uses the system default output at full range. It does affect the sound of other programs.",
   "mo.boostWarnGain": "Positive gain: if the output gets too loud, its limiter holds it back. With the limiter off the output can clip: instead of boosting, lower the other outputs or reduce the preamp.",
   "mo.boostWarnEq": "EQ boost: if the output gets too loud, its limiter holds it back. With the limiter off the output can clip: instead of boosting, cut the other frequencies or reduce the preamp.",
   "mo.xoverHint": "קרוסאובר אקטיבי: לאחר השרשרת המשותפת (הגדרות יציאה 1) האות מפוצל לתחומי תדרים (Linkwitz–Riley), וכל יציאה מקבלת תחום אחד (למשל סאבוופר ולוויינים).",

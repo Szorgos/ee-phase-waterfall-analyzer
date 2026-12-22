@@ -241,6 +241,10 @@ if(WIN32)
 endif()
 target_compile_definitions(test_player PRIVATE AQ_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 
+# 9b2. Tesztalkalmazás: a lejátszó saját lánca a megosztott kimenetben (macOS; a logika minden rendszeren tesztelhető)
+add_executable(test_shared_player_dsp src/test_shared_player_dsp.cpp)
+target_link_libraries(test_shared_player_dsp PRIVATE aq_player ee_dsp_core Threads::Threads)
+
 # 9c. Tesztalkalmazás: felmintavételezés (libsoxr)
 add_executable(test_upsample src/test_upsample.cpp)
 target_link_libraries(test_upsample PRIVATE aq_player ee_dsp_core soxr Threads::Threads)

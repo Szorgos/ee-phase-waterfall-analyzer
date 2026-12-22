@@ -30,7 +30,6 @@
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
 #include <CoreFoundation/CoreFoundation.h>
-#include <pthread.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -39,17 +38,15 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <ctime>
 #include <iostream>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "coreaudio_render_meter.hpp"
 #include "exclusive_dsp.hpp"
 #include "file_player.hpp"
-#include "rt_load_stats.hpp"
-#include "thread_cpu_clock.hpp"
 #include "watchdog.hpp"
 
 namespace ee_analyzer::player {
@@ -94,7 +91,7 @@ public:
         const std::string devName = deviceName(dev);
         devId_ = dev;
         rate_ = sampleRate;
-        meterRate_.store(sampleRate, std::memory_order_relaxed);
+        meter_.setRate(sampleRate);
         consumed_ = 0;
         active_ = true;
 
@@ -302,30 +299,11 @@ public:
      * Túlterhelés-figyelő (1m), T3: elkésett hangperiódusok (a render-visszahívás tovább tartott a periódus idejénél,
      * faliórával, mint a motor IOProc-jánál). Halmozott, az olvasás nem nulláz; olvassa a figyelő szál.
      */
-    uint64_t lateAudioPeriods() const noexcept override { return lateAudioPeriods_.load(); }
+    uint64_t lateAudioPeriods() const noexcept override { return meter_.latePeriods(); }
     /** A hangszál (render-visszahívás: a dekódolt minták átvétele és a kizárólagos DSP-lánc) CPU-ideje és hangideje. */
-    load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept override { return rtCpuMeter_.snapshot(); }
+    load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept override { return meter_.cpu(); }
 
 private:
-    /** A render-visszahívás végén (valós idejű szál: csak óra és relaxed atomi művelet, foglalás és zár nélkül). */
-    void noteLoad(const struct timespec& t0, UInt32 frames) noexcept {
-        const uint32_t sr = meterRate_.load(std::memory_order_relaxed);
-        if (frames == 0 || sr == 0) return;
-        struct timespec t1;
-        clock_gettime(CLOCK_MONOTONIC, &t1);
-        const double dt = static_cast<double>(t1.tv_sec - t0.tv_sec) + 1e-9 * static_cast<double>(t1.tv_nsec - t0.tv_nsec);
-        if (dt * static_cast<double>(sr) > static_cast<double>(frames)) lateAudioPeriods_.add(1);
-        // Egyetlen szál-CPU-óra olvasás (J1); új render-szálnál (új megnyitás) új alap, a számlálók megmaradnak
-        const pthread_t cur = pthread_self();
-        if (!rtCpuThreadSet_ || !pthread_equal(cur, rtCpuThread_)) {
-            rtCpuThread_ = cur;
-            rtCpuThreadSet_ = true;
-            rtCpuMeter_.prime();
-        } else {
-            rtCpuMeter_.markStepFrames(frames, sr);
-        }
-    }
-
     static AudioObjectPropertyAddress addr(AudioObjectPropertySelector sel,
                                            AudioObjectPropertyScope scope = kAudioObjectPropertyScopeGlobal) {
         return AudioObjectPropertyAddress{ sel, scope, kAudioObjectPropertyElementMain };
@@ -439,8 +417,7 @@ private:
         auto* self = static_cast<CoreAudioExclusiveOutput*>(inRefCon);
         self->hb_.beat();   // őrszem: csak atomikus időbélyeg
         if (!ioData || ioData->mNumberBuffers == 0) return noErr;
-        struct timespec t0;
-        clock_gettime(CLOCK_MONOTONIC, &t0);   // túlterhelés-figyelő (1m): a periódus feldolgozási ideje
+        const RenderMeter::Start t0 = RenderMeter::now();   // túlterhelés-figyelő (1m): a periódus feldolgozási ideje
 
         float* outData = static_cast<float*>(ioData->mBuffers[0].mData);
         const UInt32 channels = ioData->mBuffers[0].mNumberChannels;
@@ -480,7 +457,7 @@ private:
                 }
             }
         }
-        self->noteLoad(t0, inNumberFrames);
+        self->meter_.note(t0, inNumberFrames);
         return noErr;
     }
 
@@ -498,11 +475,7 @@ private:
     RenderFn render_;
     std::vector<float> interleaved_;
     // Túlterhelés-figyelő (1m): írja a render-visszahívás; olvassa a figyelő szál (a szál-azonosítót csak a visszahívás)
-    std::atomic<uint32_t> meterRate_{0};
-    load::AtomicCounter lateAudioPeriods_;
-    load::PlatformThreadCpuMeter rtCpuMeter_;
-    pthread_t rtCpuThread_{};
-    bool rtCpuThreadSet_ = false;
+    RenderMeter meter_;
     // Őrszem (beépített hibajelentés): a render-visszahívás a megnyitott kimenet futása alatt folyamatosan jön
     // (szünetben csendet ad), így csak a megnyitott kimenettől (open_) várunk jelzést
     aq::wd::Heartbeat hb_{ "player-coreaudio-hog", &open_ };
