@@ -2559,7 +2559,8 @@ static void testR1AcousticsKnownRt() {
         std::vector<double> tailOnly(rir.begin(), rir.end());
         tailOnly[480] = 0.0;   // a közvetlen hang nélkül: a farok saját lecsengése
         const BandAcoustics truth = analyzeDecay(tailOnly, 480, sr);
-        const BandAcoustics* o = bandAt(computeAcoustics(rir, 480.0, sr, false), w.fc);
+        const AcousticsResult own = computeAcoustics(rir, 480.0, sr, false);
+        const BandAcoustics* o = bandAt(own, w.fc);
         CHECK(truth.t20.status == "ok" && truth.t30.status == "ok" && o && o->t20.status == "ok" && o->t30.status == "ok",
               "zajos farok %.0f Hz: érvényes", w.fc);
         std::printf("   -> zajos farok %5.0f Hz: sávszűrve T20 %.3f, T30 %.3f; a realizáció saját lecsengése T20 %.3f, "
