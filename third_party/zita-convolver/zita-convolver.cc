@@ -6,6 +6,10 @@
 //  (Convproc::set_worker_callbacks) around process() in Convlevel::main().
 //  The callbacks are supplied by the host; zita itself reads no clock.
 //
+//  Modified 2026-12-22 for Aqulify: the worker's last access to a Convlevel is
+//  storing ST_IDLE (was: _pthr afterwards), and _stat is atomic instead of
+//  volatile, so the owner may delete the object once check_stop() is true.
+//
 //  This program is free software; you can redistribute it and/or modify
 //  it under the terms of the GNU General Public License as published by
 //  the Free Software Foundation; either version 3 of the License, or
@@ -773,10 +777,10 @@ Convlevel::main (void)
 	while (true) {
 		_trig.wait ();
 		if (_stat == ST_TERM) {
-			_stat = ST_IDLE;
 #ifndef __PTW32_VERSION
 			_pthr = 0;
 #endif
+			_stat = ST_IDLE; // last access: the owner may delete this object from here on
 			return;
 		}
 		uint64_t tok = _cb_begin ? _cb_begin (_cb_ctx, _level) : 0;

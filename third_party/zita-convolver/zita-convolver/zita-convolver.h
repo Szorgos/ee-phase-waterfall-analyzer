@@ -6,6 +6,10 @@
 //  (Convproc::set_worker_callbacks) around process() in Convlevel::main().
 //  The callbacks are supplied by the host; zita itself reads no clock.
 //
+//  Modified 2026-12-22 for Aqulify: the worker's last access to a Convlevel is
+//  storing ST_IDLE (was: _pthr afterwards), and _stat is atomic instead of
+//  volatile, so the owner may delete the object once check_stop() is true.
+//
 //  This program is free software; you can redistribute it and/or modify
 //  it under the terms of the GNU General Public License as published by
 //  the Free Software Foundation; either version 3 of the License, or
@@ -25,6 +29,7 @@
 #define ARDOUR_ZITA_CONVOLVER_H
 
 
+#include <atomic>
 #include <fftw3.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -305,7 +310,7 @@ private:
 
 	Macnode* findmacnode (uint32_t inp, uint32_t out, bool create);
 
-	volatile uint32_t _stat;      // current processing state
+	std::atomic<uint32_t> _stat;  // current processing state
 	int               _prio;      // relative priority
 	uint32_t          _offs;      // offset from start of impulse response
 	uint32_t          _npar;      // number of partitions
