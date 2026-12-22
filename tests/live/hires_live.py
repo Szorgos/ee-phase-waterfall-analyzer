@@ -125,6 +125,96 @@ def bit_compare(src, rec, need=100_000):
     return 0, -1, -1, j
 
 
+def rec_segments(src, rec, start, limit=24):
+    """A felvétel szakaszai `start`-tól: ("forrás", felvételkeret, hossz, forráskeret), ("csend" / "idegen", keret, hossz, -1)."""
+    def at(p, i):
+        return 0 <= i and i + 3 <= len(src) and p + 3 <= len(rec) and all(src[i + k] == rec[p + k] for k in range(3))
+
+    def find(p, near):
+        if at(p, near):
+            return near
+        for lo, hi in ((max(near, 0), len(src)), (0, max(near, 0))):   # előbb előre: a kiesés a gyakoribb
+            try:
+                while True:
+                    lo = src.index(rec[p], lo, hi)
+                    if at(p, lo):
+                        return lo
+                    lo += 1
+            except ValueError:
+                pass
+        return -1
+
+    segs, p, shift, tries = [], start, 0, 0
+    while p + 3 <= len(rec) and len(segs) < limit:
+        q = p
+        while q < len(rec) and rec[q] == (0, 0):
+            q += 1
+        if q - p >= 3:
+            segs.append(("csend", p, q - p, -1))
+            p = q
+            continue
+        i, q = -1, p
+        while q + 3 <= len(rec) and tries < 150:   # idegen adatnál 256 keretenként próbál, aztán visszalép a határig
+            tries += 1
+            i = find(q, q + shift)
+            if i >= 0 or rec[q:q + 3] == [(0, 0)] * 3:
+                break
+            q += 256
+        q = min(q, len(rec))
+        while q > p and ((i > 0 and rec[q - 1] == src[i - 1]) if i >= 0 else rec[q - 1] == (0, 0)):
+            q -= 1
+            i -= i >= 0
+        if q > p:
+            segs.append(("idegen", p, q - p, -1))
+        if i < 0:
+            if tries >= 150:
+                break
+            p = q if q > p else p + 1
+            continue
+        n = 0
+        while q + n < len(rec) and i + n < len(src) and rec[q + n] == src[i + n]:
+            n += 1
+        segs.append(("forrás", q, n, i))
+        p, shift = q + n, i - q
+        if i + n >= len(src):
+            break
+    return segs
+
+
+def save_h1_summary(src, rec, n, diff, i, j, load):
+    """Bukott bitpontossági ellenőrzés összegzése a kimenetre és az AQ_WORK mappába. A felvételt (hires_rec_768000.wav),
+    a generált referenciát (hires_768k.wav) és ezt a .log fájlt hibánál a multiout_live.sh menti (AQ_LIVE_KEEP)."""
+    out = ["ráta: 768000 Hz, 24 bit, 2 csatorna (generált zaj, zene nincs benne)",
+           f"terhelés a felvétel végén (1, 5, 15 perc): {' '.join(f'{x:.2f}' for x in load)}; magok: {os.cpu_count()}",
+           f"felvett keret: {len(rec)}, összevetve: {n}, "
+           f"eltérő: {diff if diff >= 0 else 'nem mérhető (a horgony nincs a forrásban)'}"]
+    if n > 0:
+        k = next((k for k in range(n) if src[i + k] != rec[j + k]), -1)
+        if k >= 0:
+            out.append(f"első eltérő keret: az összevetés {k}. kerete (felvétel@{j + k}, forrás@{i + k})")
+    start = next((k for k in range(len(rec)) if rec[k] != (0, 0)), -1)
+    if start < 0:
+        out.append("a felvétel üres vagy végig néma")
+    else:
+        out.append("szakaszok az első nem néma kerettől:")
+        prev, gap, quiet = None, 0, 0
+        for kind, p, m, s in rec_segments(src, rec, start):
+            note = ""
+            if kind != "forrás":
+                gap += m
+                quiet += m if kind == "csend" else 0
+            else:
+                if prev is not None:
+                    skipped = s - prev
+                    note = (f" | a forrásból kimaradt {skipped} keret, a helyén {gap} keret áll ({quiet} néma), "
+                            f"eltolódás: {skipped - gap:+d} keret")
+                prev, gap, quiet = s + m, 0, 0
+            out.append(f"  felvétel@{p} +{m} {kind}" + (f" forrás@{s}" if s >= 0 else "") + note)
+    print("--- H1 összegzés ---\n" + "\n".join(out))
+    with open(os.path.join(WORK, "hires_768k_osszegzes.log"), "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+
+
 def open_file(path):
     ws = WS(PORT)
     ws.send({"type": "hello", "client": "hires_live"})
@@ -163,11 +253,17 @@ def main():
     check(st.get("sr") == 768000, f"H1: motor sr = {st.get('sr')}")
     check(la.get("dspBypassed") is True, f"H1: loadAdvisor.dspBypassed = {la.get('dspBypassed')}")
     rec = record(768000, 1.5)
+    load = os.getloadavg()
     n, diff, i, j = bit_compare(src, rec)
     check(n >= 100_000 and diff == 0,
           f"H1: bitpontos: {n} keret összevetve, {diff} eltérés (forrás@{i}, felvétel@{j}, felvett keret: {len(rec)})")
     print(f'K_METRIC: {{"test":"H1_768k","pwRate":{pw},"compared":{n},"diff":{diff}}}')
     stop(ws)
+    if n < 100_000 or diff != 0:
+        try:
+            save_h1_summary(src, rec, n, diff, i, j, load)
+        except Exception as e:   # az összegzés hibája nem takarhatja el a bukást, és a többi mérés is lefut
+            print(f"  (a H1 összegzése nem készült el: {e!r})")
 
     # ---- H2: 352,8 kHz, a DSP működik
     print("[H2] 352,8 kHz-es WAV: a DSP-lánc nincs megkerülve")
