@@ -205,7 +205,7 @@ export function WayEqDialog() {
 
   const anyInvalid = draftBands.some((b) => !isBandValid(b));
 
-  // Ennek az útnak az EQ-emelése a limiter után hat. A szerkesztett (még úton lévő) sávokkal számolunk, hogy a
+  // Ennek az útnak az EQ-emelése kikapcsolt limiternél vághat. A szerkesztett (még úton lévő) sávokkal számolunk, hogy a
   // felirat a beírás pillanatában megjelenjen; érvénytelen sávnál a motorban lévő állapot számít.
   const eqBoost =
     outputIndex !== null &&
@@ -414,7 +414,7 @@ export function WayEqDialog() {
               </div>
             )}
 
-            {/* Emelés a limiter után: a kimenet túlvezérelhet */}
+            {/* Emelés: a kimenet limitere visszafogja, kikapcsolt limiternél vághat */}
             {eqBoost && (
               <div
                 role="status"

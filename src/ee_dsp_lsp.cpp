@@ -1840,5 +1840,25 @@ size_t Limiter::latency() const { return p_->latency; }
 void Limiter::reset() {
     for (auto& c : p_->ch) c.sDataDelay.clear();
 }
+void Limiter::clearState() {
+    if (p_->fSampleRate == 0) return;
+    for (auto& c : p_->ch) {
+        // Az LSP-nek nincs ürítő hívása: a mintavétel oda-vissza állítása törli a túlmintavételező pufferét, illetve
+        // egységre tölti a limiter erősítését (UP_SAMPLE_RATE, UP_SR); az ALR burkolóját a kikapcsolása nullázza
+        for (dspu::Oversampler* o : { &c.sOver, &c.sScOver }) {
+            o->set_sample_rate(p_->fSampleRate + 1);
+            o->set_sample_rate(p_->fSampleRate);
+            o->update_settings();
+        }
+        const size_t sr = c.sLimit.sample_rate();
+        c.sLimit.set_sample_rate(sr + 1);
+        c.sLimit.set_sample_rate(sr);
+        const bool alr = c.sLimit.set_alr(false);
+        c.sLimit.set_alr(alr);
+        c.sLimit.update_settings();
+        c.sDataDelay.clear();
+    }
+    grDb_.store(0.0f, std::memory_order_relaxed);
+}
 
 } // namespace ee_analyzer::ee

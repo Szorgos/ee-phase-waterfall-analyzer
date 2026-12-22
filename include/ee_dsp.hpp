@@ -201,7 +201,10 @@ public:
     size_t latency() const;
     /** A legutóbbi blokk legnagyobb erősítéscsökkentése dB-ben (pozitív szám). */
     float gainReductionDb() const { return grDb_.load(std::memory_order_relaxed); }
+    /** Csak az adatkésleltető ürítése; a futó erősítéscsökkentés megmarad (teljes ürítés: clearState). */
     void reset();
+    /** Teljes ürítés a feldolgozó szálon, foglalás nélkül: a késleltetők üresek, a csatornák erősítése 1. */
+    void clearState();
 
 private:
     struct Impl;

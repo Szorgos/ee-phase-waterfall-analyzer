@@ -72,7 +72,7 @@ export function OutputsPanel() {
   const sinks = mo.sinks && mo.sinks.length > 0 ? mo.sinks : outputSinks;
   const count = Math.max(2, Math.min(4, mo.outputs.length || 2));
   const bandCount = mo.crossovers.length + 1;
-  // A kimenetek erősítése és az út EQ a limiter után hat: az itt beállított emelést a limiter nem fogja meg
+  // A kimenetek erősítése és az út EQ a kimenet limitere előtt hat; kikapcsolt limiternél az emelés vághat
   const boost = multioutBoost(mo);
 
   const commit = (patch: Partial<MultiOutStatus>) => {
@@ -196,7 +196,7 @@ export function OutputsPanel() {
         )}
       </div>
 
-      {/* Emelés a limiter után: a kimenet túlvezérelhet (a hangút nem változik, a felirat a tényt mondja ki) */}
+      {/* Emelés: a kimenet limitere visszafogja, kikapcsolt limiternél vághat */}
       {(boost.gain || boost.wayEq) && (
         <div
           role="status"

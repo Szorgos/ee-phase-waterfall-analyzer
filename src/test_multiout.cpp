@@ -12,6 +12,8 @@
  *   6. Rátaváltás a hangszálon (44,1 … 384 kHz, minden pár mindkét irányban): a beállított késleltetés mintapontos, a
  *      kimeneten csak a bemenet van, és a késleltetés nem foglal memóriát.
  *   7. Sávcsere: a kimenetek az új sávjukat adják, a váltás kattanásmentes, a többi kimenet jele bitre változatlan.
+ *   8. Utankénti limiter (M7): emelésnél sincs túlvezérlés, az utak nem hatnak egymásra, váltás után is egyszerre
+ *      szólnak, és a bal/jobb egyensúly sem a küszöb alatt, sem limitálás vagy váltás közben nem változik.
  */
 #include <algorithm>
 #include <cmath>
@@ -79,6 +81,18 @@ static Outs run(MultiOutputEngine& e, const std::vector<float>& inL, const std::
         for (int k = 0; k < nOut; ++k) { pl[k] = o.L[k].data() + off; pr[k] = o.R[k].data() + off; }
         e.process(inL.data() + off, inR.data() + off, pl.data(), pr.data(), m);
     }
+    return o;
+}
+
+/**
+ * Impulzusválasz emelő út-EQ-hoz: 2^-10 magasságú impulzus, a kimenet 1024-szeresre visszaszorozva (kettőhatvány, ezért
+ * a szorzás pontos). Az 1,0-s impulzus emelésnél már nem a szűrőt mérné: az út vége ±1,0-nál vág (M7).
+ */
+static Outs runImpulse(MultiOutputEngine& e, size_t len, size_t block) {
+    std::vector<float> imp(len, 0.0f);
+    imp[0] = 1.0f / 1024.0f;
+    Outs o = run(e, imp, imp, block);
+    for (auto* side : { &o.L, &o.R }) for (auto& v : *side) for (auto& x : v) x *= 1024.0f;
     return o;
 }
 
@@ -493,13 +507,11 @@ static void testWayEqK1K4K5Impl() {
             base.outputs[1].band = 1;
 
             const size_t len = static_cast<size_t>(sr * 1.0);
-            std::vector<float> imp(len, 0.0f);
-            imp[0] = 1.0f;
 
             EngT eBase;
             eBase.setSampleRate(sr);
             eBase.applyConfigRT(base);
-            const Outs oBase = run(eBase, imp, imp, 1024);
+            const Outs oBase = runImpulse(eBase, len, 1024);
 
             {
                 CfgT cOff = base;
@@ -512,7 +524,7 @@ static void testWayEqK1K4K5Impl() {
                 EngT eOff;
                 eOff.setSampleRate(sr);
                 eOff.applyConfigRT(cOff);
-                const Outs oOff = run(eOff, imp, imp, 1024);
+                const Outs oOff = runImpulse(eOff, len, 1024);
                 CHECK(oOff.L[0] == oBase.L[0] && oOff.L[1] == oBase.L[1] && oOff.R[1] == oBase.R[1],
                       "%6.0f Hz K4: kikapcsolt way EQ mintára azonos a 2.5.0 alapállapottal", sr);
             }
@@ -528,7 +540,7 @@ static void testWayEqK1K4K5Impl() {
             EngT eEq;
             eEq.setSampleRate(sr);
             eEq.applyConfigRT(cEq);
-            const Outs oEq = run(eEq, imp, imp, 1024);
+            const Outs oEq = runImpulse(eEq, len, 1024);
 
             const double gWay2 = db(resp(oEq.L[1], 4000.0, sr)) - db(resp(oBase.L[1], 4000.0, sr));
             const double gWay2R = db(resp(oEq.R[1], 4000.0, sr)) - db(resp(oBase.R[1], 4000.0, sr));
@@ -557,7 +569,7 @@ static void testWayEqK1K4K5Impl() {
                 EngT eQ3;
                 eQ3.setSampleRate(sr);
                 eQ3.applyConfigRT(cQ3);
-                const Outs oQ3 = run(eQ3, imp, imp, 1024);
+                const Outs oQ3 = runImpulse(eQ3, len, 1024);
                 const double exp2k5 = db(evalAnalyticXoverBand(cQ3, 1, 2500.0, sr) *
                                          makeAnalyticEq(EqBandType::Bell, 4000.0, 6.0, 3.0, sr).eval(2500.0, sr));
                 const double got2k5 = db(resp(oQ3.L[1], 2500.0, sr));
@@ -601,8 +613,6 @@ static void testWayEqK2ShelvesImpl() {
     if constexpr (HasWayCfg<CfgT>) {
         const double sr = 96000.0;
         const size_t len = static_cast<size_t>(sr * 1.0);
-        std::vector<float> imp(len, 0.0f);
-        imp[0] = 1.0f;
 
         CfgT base{};
         base.mode = Mode::Crossover;
@@ -616,7 +626,7 @@ static void testWayEqK2ShelvesImpl() {
         EngT eBase;
         eBase.setSampleRate(sr);
         eBase.applyConfigRT(base);
-        const Outs oBase = run(eBase, imp, imp, 1024);
+        const Outs oBase = runImpulse(eBase, len, 1024);
 
         CfgT c = base;
         c.outputs[0].way.on = true;
@@ -636,7 +646,7 @@ static void testWayEqK2ShelvesImpl() {
         EngT e;
         e.setSampleRate(sr);
         e.applyConfigRT(c);
-        const Outs o = run(e, imp, imp, 1024);
+        const Outs o = runImpulse(e, len, 1024);
 
         const double ls60 = db(resp(o.L[0], 60.0, sr)) - db(resp(oBase.L[0], 60.0, sr));
         const double ls15 = db(resp(o.L[0], 15.0, sr)) - db(resp(oBase.L[0], 15.0, sr));
@@ -712,8 +722,6 @@ static void testWayEqK6K7Impl() {
     if constexpr (HasWayCfg<CfgT> && HasWayResp<EngT>) {
         const double sr = 48000.0;
         const size_t len = static_cast<size_t>(sr * 1.0);
-        std::vector<float> imp(len, 0.0f);
-        imp[0] = 1.0f;
 
         {
             CfgT c{};
@@ -728,7 +736,7 @@ static void testWayEqK6K7Impl() {
             EngT eNoEq;
             eNoEq.setSampleRate(sr);
             eNoEq.applyConfigRT(c);
-            const Outs oNo = run(eNoEq, imp, imp, 1024);
+            const Outs oNo = runImpulse(eNoEq, len, 1024);
 
             std::vector<float> sum(len, 0.0f);
             for (size_t i = 0; i < len; ++i) sum[i] = oNo.L[0][i] + oNo.L[1][i];
@@ -740,7 +748,7 @@ static void testWayEqK6K7Impl() {
             EngT eWideNo;
             eWideNo.setSampleRate(sr);
             eWideNo.applyConfigRT(cWide);
-            const Outs oWideNo = run(eWideNo, imp, imp, 1024);
+            const Outs oWideNo = runImpulse(eWideNo, len, 1024);
 
             cWide.outputs[0].way.on = true;
             cWide.outputs[0].way.numBands = 2;
@@ -755,7 +763,7 @@ static void testWayEqK6K7Impl() {
             EngT eWideEq;
             eWideEq.setSampleRate(sr);
             eWideEq.applyConfigRT(cWide);
-            const Outs oWideEq = run(eWideEq, imp, imp, 1024);
+            const Outs oWideEq = runImpulse(eWideEq, len, 1024);
 
             auto peakIdx = [](const std::vector<float>& v) {
                 return static_cast<size_t>(std::max_element(v.begin(), v.begin() + 2048,
@@ -802,7 +810,7 @@ static void testWayEqK6K7Impl() {
             EngT e;
             e.setSampleRate(sr);
             e.applyConfigRT(c);
-            const Outs o = run(e, imp, imp, 1024);
+            const Outs o = runImpulse(e, len, 1024);
 
             std::vector<double> freqs;
             for (int m = 0;; ++m) {
@@ -1087,14 +1095,12 @@ static void testWayEqSeed50Impl() {
             // ne maradjon IR-csonkolási szivárgás (a 0,05 dB tűréshatár változatlanul szigorú marad).
             const double irSec = std::clamp(std::max(1.5, 16.5 * maxTau), 1.5, 8.0);
             const size_t len = static_cast<size_t>(sr * irSec);
-            std::vector<float> imp(len, 0.0f);
-            imp[0] = 1.0f;
 
             EngT eBase, eEq;
             eBase.setSampleRate(sr); eEq.setSampleRate(sr);
             eBase.applyConfigRT(base); eEq.applyConfigRT(cEq);
-            const Outs oBase = run(eBase, imp, imp, 1024);
-            const Outs oEq = run(eEq, imp, imp, 1024);
+            const Outs oBase = runImpulse(eBase, len, 1024);
+            const Outs oEq = runImpulse(eEq, len, 1024);
 
             bool caseOk = true;
             for (double f : logFreqs(30.0, 16000.0, 24)) {
@@ -1407,6 +1413,707 @@ static void testBandSwap(double sr, int slope) {
     CHECK(std::equal(f.L[0].begin() + from, f.L[0].end(), x.begin() + from), "%5.0f Hz, %d dB/okt: „teljes jel” az átúsztatás után bitre a bemenet", sr, slope);
 }
 
+// =========================================================================
+// M7: utankénti limiter (kimeneti fokozat az utak, illetve a zónák végén)
+// =========================================================================
+namespace {
+
+std::vector<float> sineWave(size_t n, double f, double sr, double amp) {
+    std::vector<float> v(n);
+    for (size_t i = 0; i < n; ++i) v[i] = static_cast<float>(amp * std::sin(2.0 * kPi * f * static_cast<double>(i) / sr));
+    return v;
+}
+double peakAbs(const std::vector<float>& x, size_t a, size_t b) {
+    double p = 0.0;
+    for (size_t i = a; i < std::min(b, x.size()); ++i) p = std::max(p, std::fabs(static_cast<double>(x[i])));
+    return p;
+}
+double maxStep(const std::vector<float>& x, size_t a, size_t b) {
+    double p = 0.0;
+    for (size_t i = std::max<size_t>(1, a); i < std::min(b, x.size()); ++i)
+        p = std::max(p, std::fabs(static_cast<double>(x[i]) - x[i - 1]));
+    return p;
+}
+/** Egy frekvencia amplitúdója (Hann-ablakkal, a [a, b) szakaszon). */
+double toneAmp(const std::vector<float>& x, size_t a, size_t b, double f, double sr) {
+    std::complex<double> acc(0, 0);
+    double w = 0.0;
+    const double n = static_cast<double>(b - a);
+    for (size_t i = a; i < b; ++i) {
+        const double h = 0.5 - 0.5 * std::cos(2.0 * kPi * static_cast<double>(i - a) / n);
+        acc += h * static_cast<double>(x[i]) * std::polar(1.0, -2.0 * kPi * f * static_cast<double>(i) / sr);
+        w += h;
+    }
+    return 2.0 * std::abs(acc) / w;
+}
+double dbA(double a) { return 20.0 * std::log10(std::max(1e-12, a)); }
+
+/** Zenei jellegű jel: lüktető részhangok 45 Hz – 9 kHz között, negyedenként zajos ütéssel; a csúcsa pontosan `amp`. */
+std::vector<float> music(size_t n, double sr, unsigned seed, double amp) {
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<double> u(0.0, 1.0);
+    const double base[] = { 45, 90, 180, 330, 700, 1400, 2800, 5200, 9000 };
+    std::vector<double> y(n, 0.0);
+    for (double f0 : base) {
+        const double f = f0 * (0.9 + 0.2 * u(rng)), p = 2.0 * kPi * u(rng), q = 2.0 * kPi * u(rng), am = 0.5 + 3.0 * u(rng);
+        const double g = std::pow(f0 / 45.0, -0.35);
+        for (size_t i = 0; i < n; ++i) {
+            const double t = static_cast<double>(i) / sr;
+            y[i] += g * (0.55 + 0.45 * std::sin(2.0 * kPi * am * t + q)) * std::sin(2.0 * kPi * f * t + p);
+        }
+    }
+    for (size_t i = 0; i < n; ++i) y[i] += 1.5 * (u(rng) - 0.5) * std::exp(-std::fmod(static_cast<double>(i) / sr, 0.25) * 40.0);
+    double pk = 0.0;
+    for (double v : y) pk = std::max(pk, std::fabs(v));
+    std::vector<float> o(n);
+    for (size_t i = 0; i < n; ++i) o[i] = static_cast<float>(y[i] * amp / pk);
+    return o;
+}
+
+/** Keresztváltó `ways` úttal; a közös lánc limitere be vagy ki. */
+MultiConfig m7Xover(bool limiter, int ways = 2) {
+    MultiConfig c;
+    c.enabled = true;
+    c.mode = Mode::Crossover;
+    c.numOutputs = ways;
+    c.numCrossovers = ways - 1;
+    c.crossoverHz = ways == 2 ? std::array<float, kMaxCrossovers>{ 1000.0f, 2000.0f, 8000.0f }
+                              : std::array<float, kMaxCrossovers>{ 120.0f, 800.0f, 4000.0f };
+    for (int k = 0; k < ways; ++k) c.outputs[k].band = k;
+    for (auto& o : c.outputs) o.chain.set(kFlagLimiter, limiter);
+    return c;
+}
+void m7Bell(WayEq& w, float freq, float gainDb, float q) {
+    w.on = true;
+    w.numBands = 1;
+    w.bands[0].type = static_cast<int32_t>(EqBandType::Bell);
+    w.bands[0].freq = freq;
+    w.bands[0].gainDb = gainDb;
+    w.bands[0].q = q;
+}
+
+/** A lánc egymagában, a jelet `gain`-nel szorozva: a kimenet (bal) és a végén a limitermérő állása. */
+std::vector<float> chainAlone(const ParamData& p, std::vector<float> l, double sr, float gain, double* gr = nullptr) {
+    AetherChain ch;
+    ch.setSampleRate(sr);
+    ch.applyParamsRT(p);
+    std::vector<float> z(static_cast<size_t>(sr * 0.5), 0.0f), y = z;
+    ch.process(z.data(), y.data(), z.size());
+    for (float& x : l) x *= gain;
+    std::vector<float> r = l;
+    for (size_t off = 0; off < l.size(); off += 512) ch.process(l.data() + off, r.data() + off, std::min<size_t>(512, l.size() - off));
+    if (gr) *gr = ch.gainReductionDb();
+    return l;
+}
+size_t peakAt(const std::vector<float>& x) {
+    return static_cast<size_t>(std::max_element(x.begin(), x.end(), [](float a, float b) { return std::fabs(a) < std::fabs(b); }) - x.begin());
+}
+
+/** A motorok felállása: külső fő lánc, a hangszál sorrendjében (előbb a lánc beállítása, aztán a több kimeneté). */
+struct Rig {
+    AetherChain ext;
+    MultiOutputEngine e;
+    bool on = false;
+    explicit Rig(const MultiConfig& c, double sr = 48000.0) {
+        ext.setSampleRate(sr);
+        e.setExternalMainChain(&ext);
+        e.setSampleRate(sr);
+        apply(c);
+    }
+    void apply(const MultiConfig& c) {
+        ext.applyParamsRT(c.outputs[0].chain);
+        e.applyConfigRT(c);
+        on = c.enabled;
+    }
+    void rate(double sr) {
+        ext.setSampleRateRT(sr);
+        e.setSampleRateRT(sr);
+    }
+    /** Futtatás; a b-edik blokk előtt `at(b)`. Kikapcsolt több kimenetnél csak a fő lánc szól, a többi kimenet néma. */
+    template <class Fn>
+    Outs run(const std::vector<float>& l, const std::vector<float>& r, size_t blk, Fn&& at) {
+        Outs o;
+        o.L.assign(kMaxOutputs, std::vector<float>(l.size(), 0.0f));
+        o.R = o.L;
+        for (size_t off = 0, b = 0; off < l.size(); off += blk, ++b) {
+            at(b);
+            const size_t m = std::min(blk, l.size() - off);
+            float *pl[kMaxOutputs], *pr[kMaxOutputs];
+            for (int k = 0; k < kMaxOutputs; ++k) { pl[k] = o.L[k].data() + off; pr[k] = o.R[k].data() + off; }
+            if (on) {
+                e.process(l.data() + off, r.data() + off, pl, pr, m);
+            } else {
+                std::copy_n(l.data() + off, m, pl[0]);
+                std::copy_n(r.data() + off, m, pr[0]);
+                ext.process(pl[0], pr[0], m);
+            }
+        }
+        return o;
+    }
+    Outs run(const std::vector<float>& l, const std::vector<float>& r, size_t blk) { return run(l, r, blk, [](size_t) {}); }
+};
+
+} // namespace
+
+/** Teljes kivezérlésű szinusz emelt úton: a csúcs a határ alatt, limiterrel torzítatlanul. */
+static void testM7Overshoot() {
+    std::printf("\n-- M7: emelés, teljes kivezérlésű 4 kHz --\n");
+    struct Case { const char* name; MultiConfig c; bool limiter; };
+    std::vector<Case> cases;
+    for (bool lim : { true, false }) {
+        MultiConfig x = m7Xover(lim);
+        x.outputs[1].gainDb = 6.0f;
+        cases.push_back({ "keresztváltó, felső út +6 dB", x, lim });
+        MultiConfig q = m7Xover(lim);
+        m7Bell(q.outputs[1].way, 4000.0f, 6.0f, 1.0f);
+        cases.push_back({ "keresztváltó, felső út EQ +6 dB @ 4 kHz", q, lim });
+        MultiConfig b = m7Xover(lim);
+        b.outputs[1].gainDb = 12.0f;
+        m7Bell(b.outputs[1].way, 4000.0f, 6.0f, 1.0f);
+        cases.push_back({ "keresztváltó, felső út +12 dB és EQ +6 dB", b, lim });
+        MultiConfig z = m7Xover(lim);
+        z.mode = Mode::Zones;
+        z.outputs[1].gainDb = 12.0f;
+        cases.push_back({ "független zóna, +12 dB", z, lim });
+    }
+    for (double sr : { 48000.0, 192000.0 }) {
+        const size_t n = static_cast<size_t>(sr);
+        const auto s = sineWave(n, 4000.0, sr, 1.0);
+        for (const Case& k : cases) {
+            Rig g(k.c, sr);
+            const Outs o = g.run(s, s, 512);
+            const double pk = std::max(peakAbs(o.L[1], 0, n), peakAbs(o.R[1], 0, n)), tail = peakAbs(o.L[1], n / 2, n);
+            const double h1 = toneAmp(o.L[1], n / 2, n, 4000.0, sr), h3 = toneAmp(o.L[1], n / 2, n, 12000.0, sr);
+            CHECK(pk <= 1.0, "%6.0f Hz, limiter %s, %s: csúcs %+.2f dBFS (<= 0)", sr, k.limiter ? "be" : "ki", k.name, dbA(pk));
+            if (k.limiter)
+                CHECK(dbA(tail) < -0.9 && dbA(h3 / h1) < -80.0, "%6.0f Hz, %s: nem vágott, tartós csúcs %.2f dBFS, 3. harmonikus %.1f dB",
+                      sr, k.name, dbA(tail), dbA(h3 / h1));
+        }
+    }
+}
+
+/** Az egyik út emelése és limitálása (vagy vágása) a többi út jelét bitre nem érinti; a mérő az utak legnagyobbját adja. */
+static void testM7Independent() {
+    std::printf("\n-- M7: az utak nem hatnak egymásra --\n");
+    const auto L = music(96000, 48000.0, 5, 0.99), R = music(96000, 48000.0, 6, 0.8);
+    for (int ways : { 2, 4 })
+        for (bool lim : { true, false }) {
+            MultiConfig c = m7Xover(lim, ways), up = c;
+            up.outputs[ways - 1].gainDb = 12.0f;
+            Rig a(c), b(up);
+            const Outs oa = a.run(L, R, 480), ob = b.run(L, R, 480);
+            bool same = true;
+            for (int k = 0; k + 1 < ways; ++k) same = same && oa.L[k] == ob.L[k] && oa.R[k] == ob.R[k];
+            CHECK(same && oa.L[ways - 1] != ob.L[ways - 1] && peakAbs(ob.L[ways - 1], 0, 96000) <= 1.0,
+                  "%d út, limiter %s: a legfelső út +12 dB-e mellett a többi út bitre ugyanaz", ways, lim ? "be" : "ki");
+        }
+    // A tervet kiváltó eset: 50 Hz (0,7) + 4 kHz (0,2), felső út +6 dB: egyik út sem éri el a küszöböt
+    std::vector<float> s = sineWave(96000, 50.0, 48000.0, 0.7);
+    const auto hi = sineWave(96000, 4000.0, 48000.0, 0.2);
+    for (size_t i = 0; i < s.size(); ++i) s[i] += hi[i];
+    MultiConfig c = m7Xover(true);
+    c.crossoverHz[0] = 500.0f;
+    c.outputs[1].gainDb = 6.0f;
+    Rig g(c);
+    const Outs o = g.run(s, s, 480);
+    const double f = toneAmp(o.L[0], 48000, 96000, 50.0, 48000.0), h3 = toneAmp(o.L[0], 48000, 96000, 150.0, 48000.0);
+    const double t = toneAmp(o.L[1], 48000, 96000, 4000.0, 48000.0) / 0.2;
+    CHECK(std::fabs(dbA(f / 0.7)) < 0.01 && dbA(h3 / f) < -90.0 && std::fabs(dbA(t) - 6.0) < 0.01,
+          "50 Hz + 4 kHz, felső út +6 dB: a mély út %.3f dB, 3. harmonikusa %.0f dB, a felső út emelése %.3f dB", dbA(f / 0.7), dbA(h3 / f), dbA(t));
+    // Limitermérő: a fő lánc az utak közül a legnagyobb csökkentést adja
+    MultiConfig m = m7Xover(true);
+    m.outputs[1].gainDb = 12.0f;
+    Rig gm(m);
+    const auto loud = sineWave(48000, 4000.0, 48000.0, 1.0);
+    gm.run(loud, loud, 512);
+    const double gr = gm.ext.gainReductionDb();
+    m.outputs[1].gainDb = -12.0f;
+    Rig gq(m);
+    gq.run(loud, loud, 512);
+    double want = 0.0;
+    chainAlone(m.outputs[0].chain, loud, 48000.0, std::pow(10.0f, 0.6f), &want);
+    CHECK(std::fabs(gr - want) < 1.5 && gr < -12.0 && gq.ext.gainReductionDb() == 0.0,
+          "limitermérő: +12 dB-es felső útnál %.1f dB (a lánc egymagában %.1f), -12 dB-esnél %.1f dB", gr, want, gq.ext.gainReductionDb());
+}
+
+/** Bitre a régi: 0 dB-es zónák, limiter nélküli keresztváltó; bekapcsolt limiternél a küszöb alatt csak kerekítés. */
+static void testM7BitExact() {
+    std::printf("\n-- M7: ami bitre a régi --\n");
+    const size_t n = 48000;
+    const auto L = music(n, 48000.0, 71, 0.6), R = music(n, 48000.0, 72, 0.4);
+    for (bool lim : { false, true }) {
+        MultiConfig c = m7Xover(lim);
+        c.outputs[1].gainDb = -3.0f;
+        m7Bell(c.outputs[0].way, 300.0f, -4.0f, 1.0f);
+        MultiOutputEngine e;
+        e.applyConfigRT(c);
+        const Outs o = run(e, L, R, 512);
+        // A régi jelút külön összerakva: a teljes lánc (benne a limiter), utána váltó, EQ és szint
+        AetherChain ch;
+        ch.setSampleRate(48000.0);
+        ch.applyParamsRT(c.outputs[0].chain);
+        std::vector<float> l = L, r = R;
+        for (size_t off = 0; off < n; off += 512) ch.process(l.data() + off, r.data() + off, std::min<size_t>(512, n - off));
+        LinkwitzRiley lp[2], hp[2];
+        Biquad eq[2];
+        for (int k = 0; k < 2; ++k) {
+            lp[k].design(false, 1000.0, 48000.0, 24);
+            hp[k].design(true, 1000.0, 48000.0, 24);
+            eq[k].eqBand(static_cast<int32_t>(EqBandType::Bell), 300.0, -4.0, 1.0, 48000.0);
+        }
+        const float g = static_cast<float>(std::pow(10.0, -3.0f / 20.0));
+        double worst = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            const float w[4] = { static_cast<float>(eq[0].process(lp[0].process(l[i]))), static_cast<float>(eq[1].process(lp[1].process(r[i]))),
+                                 static_cast<float>(hp[0].process(l[i])) * g, static_cast<float>(hp[1].process(r[i])) * g };
+            const float got[4] = { o.L[0][i], o.R[0][i], o.L[1][i], o.R[1][i] };
+            // A régi lánc a limiter bekapcsolásakor maga úszott fel: ott az összevetés az első 100 ms után indul
+            if (!lim || i >= 4800) for (int j = 0; j < 4; ++j) worst = std::max(worst, std::fabs(double(w[j]) - got[j]));
+        }
+        if (lim) CHECK(worst < 3.2e-6, "keresztváltó, limiter be, küszöb alatt: a régi jelúttól %.1f dBFS az eltérés (< -110)", dbA(worst));
+        else CHECK(worst == 0.0, "keresztváltó, limiter ki: bitre a régi jelút (eltérés %.3g)", worst);
+    }
+    // 0 dB-es zónák limitálás közben is bitre a saját láncuk; egy másik zóna emelése nem számít
+    MultiConfig z = m7Xover(true, 4);
+    z.mode = Mode::Zones;
+    z.outputs[2].gainDb = 9.0f;
+    for (auto& p : z.outputs) p.chain.limThresholdDb = -12.0f;
+    MultiOutputEngine e;
+    e.applyConfigRT(z);
+    const Outs o = run(e, L, R, 480);
+    AetherChain ch;
+    ch.setSampleRate(48000.0);
+    ch.applyParamsRT(z.outputs[1].chain);
+    std::vector<float> l = L, r = R;
+    for (size_t off = 0; off < n; off += 480) ch.process(l.data() + off, r.data() + off, 480);
+    CHECK(o.L[0] == l && o.R[0] == r && o.L[1] == l && o.R[3] == r && ch.gainReductionDb() < 0.0,
+          "zónák 0 dB-lel, limitálás közben: bitre a saját lánc, a 3. zóna +9 dB-e mellett is");
+}
+
+/**
+ * Időbeli egyezés: négy út azonos (teljes sávú) jellel. A kimeneteik minden váltás alatt és után mintáról mintára
+ * azonosak, és a késleltetés annyi, amennyit a fő lánc jelent.
+ */
+static void testM7Timing() {
+    std::printf("\n-- M7: az utak váltás után is egyszerre szólnak --\n");
+    MultiConfig base = m7Xover(true, 4);
+    for (auto& o : base.outputs) o.band = -1;
+    for (int k = 1; k < 4; ++k) base.outputs[k].chain.limLookaheadMs = 1.0f + k;   // a zónáké; keresztváltóban nem számít
+    for (double sr : { 44100.0, 48000.0, 96000.0, 192000.0, 384000.0 }) {
+        for (int ovs : { 0, 5, 20, 22 }) {
+            if (sr > 200000.0 && ovs == 20) continue;
+            MultiConfig c = base;
+            c.outputs[0].chain.limOversampling = ovs;
+            Rig g(c, sr == 48000.0 ? 96000.0 : 48000.0);
+            const auto pre = music(24000, 48000.0, 3, 0.9);
+            g.run(pre, pre, 480);
+            g.rate(sr);
+            const size_t n = static_cast<size_t>(sr * 0.25), blk = 480;
+            const auto s = music(n, sr, 9, 0.95);
+            bool same = true;
+            auto equalWays = [&](const Outs& o) {
+                for (int k = 1; k < 4; ++k) same = same && o.L[k] == o.L[0] && o.R[k] == o.R[0];
+            };
+            const Outs first = g.run(s, s, blk);
+            equalWays(first);
+            // Rátaváltás után azonnal a közös lánc limitere fut az utakon: mint egy eleve ezen a rátán induló motorban
+            Rig fresh(c, sr);
+            const Outs ref = fresh.run(s, s, blk);
+            double off = 0.0;
+            for (size_t i = n / 2; i < n; ++i) off = std::max(off, std::fabs(static_cast<double>(first.L[1][i]) - ref.L[1][i]));
+            same = same && off < 1e-5;
+            const size_t mid = n / blk / 3;
+            equalWays(g.run(s, s, blk, [&](size_t b) { if (b == mid) { c.outputs[0].chain.set(kFlagLimiter, false); g.apply(c); } }));
+            equalWays(g.run(s, s, blk, [&](size_t b) { if (b == mid) { c.outputs[0].chain.set(kFlagLimiter, true); g.apply(c); } }));
+            equalWays(g.run(s, s, blk, [&](size_t b) {
+                if (b == mid) { c.outputs[0].chain.limLookaheadMs = 2.3f; c.outputs[0].chain.limThresholdDb = -9.0f; g.apply(c); }
+                if (b == mid + 1) { c.outputs[0].chain.limLookaheadMs = 7.1f; g.apply(c); }   // újabb váltás a leúsztatás alatt
+            }));
+            // Módváltás zónákra és vissza; a zónák limitere közben más beállítású
+            for (int k = 1; k < 4; ++k) { c.outputs[k].chain.limLookaheadMs = 1.0f + k; c.outputs[k].chain.limThresholdDb = -20.0f; }
+            c.mode = Mode::Zones;
+            g.apply(c);
+            g.run(s, s, blk);
+            c.mode = Mode::Crossover;
+            g.apply(c);
+            Outs o = g.run(s, s, blk);
+            const size_t tail = n / 2;   // a leúsztatás alatt még a zónák szólnak
+            for (int k = 1; k < 4; ++k) same = same && std::equal(o.L[k].begin() + tail, o.L[k].end(), o.L[0].begin() + tail);
+            // Kikapcsolt, majd visszakapcsolt kimenet; kimenetszám 2-re és vissza
+            c.outputs[2].enabled = false;
+            g.apply(c);
+            g.run(s, s, blk);
+            c.outputs[2].enabled = true;
+            g.apply(c);
+            o = g.run(s, s, blk);
+            for (int k = 1; k < 4; ++k) same = same && std::equal(o.L[k].begin() + tail, o.L[k].end(), o.L[0].begin() + tail);
+            c.numOutputs = 2;
+            c.outputs[0].chain.limLookaheadMs = 4.0f;   // közben más késleltetés: a visszatérő utaknak is ez kell
+            g.apply(c);
+            g.run(s, s, blk);
+            c.numOutputs = 4;
+            g.apply(c);
+            o = g.run(s, s, blk);
+            for (int k = 1; k < 4; ++k) same = same && std::equal(o.L[k].begin() + tail, o.L[k].end(), o.L[0].begin() + tail);
+            // Impulzus: a jelentett késleltetésnél szól
+            std::vector<float> z(n, 0.0f);
+            g.run(z, z, blk);
+            z[0] = 0.25f;
+            o = g.run(z, z, blk);
+            // A túlmintavételezés a csúcsot pár mintával odébb teszi, a lánc végén futva is: a mérce a lánc egymagában
+            const size_t want = g.ext.limiterLatencySamples();
+            const auto alone = chainAlone(c.outputs[0].chain, z, sr, 1.0f);
+            bool at = want > 0 && peakAt(alone) >= want;
+            for (int k = 0; k < 4; ++k) at = at && peakAt(o.L[k]) == peakAt(alone) && std::fabs(o.L[k][peakAt(alone)] - alone[peakAt(alone)]) < 1e-6f;
+            CHECK(same && at, "%6.0f Hz, túlmintavétel %2d: a négy út minden váltásnál mintáról mintára együtt, és a láncéval egy időben (jelentett késleltetés: %zu minta)",
+                  sr, ovs, want);
+        }
+    }
+    // Az utak összege limiterrel is egyenes
+    for (int ways : { 2, 4 }) {
+        MultiConfig c = m7Xover(true, ways);
+        Rig g(c);
+        std::vector<float> imp(48000, 0.0f);
+        g.run(imp, imp, 512);
+        imp[0] = 0.25f;
+        const Outs o = g.run(imp, imp, 512);
+        std::vector<float> sum(48000, 0.0f);
+        for (int k = 0; k < ways; ++k) for (size_t i = 0; i < sum.size(); ++i) sum[i] += 4.0f * o.L[k][i];
+        double worst = 0.0;
+        for (double f : logFreqs(20.0, 20000.0, 100)) worst = std::max(worst, std::fabs(db(resp(sum, f, 48000.0))));
+        CHECK(worst < 0.05, "%d út, limiter be: a sávok összege egyenes (legnagyobb eltérés %.4f dB)", ways, worst);
+    }
+}
+
+/** (a) Aszimmetrikus zenei jel a küszöb alatt: a limiter egyik oldal szintjét és a különbségüket sem változtatja. */
+static void testM7BalanceBelow() {
+    std::printf("\n-- M7: bal/jobb egyensúly a küszöb alatt --\n");
+    const double sr = 48000.0;
+    const size_t n = 96000;
+    for (int ways : { 2, 4 })
+        for (int ovs : { 0, 22 }) {
+            const auto L = music(n, sr, 31, 0.85), R = music(n, sr, 32, 0.22);
+            MultiConfig on = m7Xover(true, ways), off = m7Xover(false, ways);
+            on.outputs[0].chain.limOversampling = ovs;
+            for (int k = 0; k < ways; ++k) on.outputs[k].gainDb = off.outputs[k].gainDb = k % 2 ? -1.5f : 0.0f;
+            Rig a(on), b(off);
+            const Outs oa = a.run(L, R, 512), ob = b.run(L, R, 512);
+            const size_t lat = a.ext.limiterLatencySamples(), from = 9600, to = n - 4800;
+            double worst = 0.0, diff = 0.0;
+            bool idle = true;
+            for (int k = 0; k < ways; ++k) {
+                auto level = [&](const std::vector<float>& x, size_t shift) {
+                    double p = 0.0;
+                    for (size_t i = from; i < to; ++i) p += static_cast<double>(x[i + shift]) * x[i + shift];
+                    return 10.0 * std::log10(p);
+                };
+                const double dl = level(oa.L[k], lat) - level(ob.L[k], 0), dr = level(oa.R[k], lat) - level(ob.R[k], 0);
+                worst = std::max({ worst, std::fabs(dl), std::fabs(dr) });
+                diff = std::max(diff, std::fabs(dl - dr));
+                idle = idle && a.e.chain(k).gainReductionDb() == 0.0;
+            }
+            std::printf("K_METRIC: {\"test\":\"M7-egyensuly-kuszob-alatt\",\"ways\":%d,\"ovs\":%d,\"level_db\":%.7f,\"lr_db\":%.7f}\n", ways, ovs, worst, diff);
+            CHECK(idle && worst < 0.001 && diff < 0.001,
+                  "%d út, túlmintavétel %2d: a limiter után a szint %.6f dB-en, a bal/jobb különbség %.6f dB-en belül ugyanaz", ways, ovs, worst, diff);
+        }
+}
+
+/**
+ * (b), (c) Csak az egyik oldal hangos: a másik ugyanannak a jelnek pontosan a 64-ed része. A lánc, a váltó, a rámpák és
+ * az úsztatás lineáris, ezért ha a két oldal erősítése mintáról mintára azonos, a halk oldal 64-szerese a hangos.
+ */
+static void testM7BalanceLinked() {
+    std::printf("\n-- M7: bal/jobb egyensúly limitálás és váltás közben --\n");
+    const double sr = 48000.0;
+    const size_t blk = 256, n = blk * 400;
+    enum Ev { kNone, kRamp, kSwap, kMode, kLimiter, kLook, kOff };
+    const struct { Ev ev; const char* name; } events[] = {
+        { kNone, "állandó limitálás" }, { kRamp, "szintrámpa és polaritás" }, { kSwap, "sávcsere" },
+        { kMode, "módváltás" }, { kLimiter, "limiter ki/be" }, { kLook, "előretekintés" }, { kOff, "több kimenet ki/be" },
+    };
+    for (int ways : { 2, 4 })
+        for (const auto& ev : events)
+            for (bool leftLoud : { true, false }) {
+                const auto loud = music(n, sr, 41, 0.98);
+                std::vector<float> quiet(n);
+                for (size_t i = 0; i < n; ++i) quiet[i] = loud[i] / 64.0f;
+                MultiConfig c = m7Xover(true, ways);
+                for (auto& o : c.outputs) o.chain.limThresholdDb = -18.0f;   // limitál, de a limiter nélkül sincs vágás
+                Rig g(c);
+                double deepest = 0.0;
+                auto at = [&](size_t b) {
+                    if (g.on) deepest = std::min(deepest, g.ext.gainReductionDb());
+                    const size_t p = b % 100;
+                    const bool first = p == 37, back = p == 71;
+                    if (!first && !back) return;
+                    switch (ev.ev) {
+                        case kNone: return;
+                        case kRamp:
+                            for (int k = 0; k < ways; ++k) c.outputs[k].gainDb = first ? -3.0f * (k + 1) : 0.0f;
+                            c.outputs[1].invert = first;
+                            break;
+                        case kSwap: std::swap(c.outputs[0].band, c.outputs[1].band); break;
+                        case kMode: c.mode = first ? Mode::Zones : Mode::Crossover; break;
+                        case kLimiter: for (auto& o : c.outputs) o.chain.set(kFlagLimiter, !first); break;
+                        case kLook: c.outputs[0].chain.limLookaheadMs = first ? 9.0f : 5.0f; break;
+                        case kOff: c.enabled = !first; break;
+                    }
+                    g.apply(c);
+                };
+                const Outs o = leftLoud ? g.run(loud, quiet, blk, at) : g.run(quiet, loud, blk, at);
+                double worst = 0.0, peak = 0.0;
+                for (int k = 0; k < ways; ++k) {
+                    const auto& a = leftLoud ? o.L[k] : o.R[k];
+                    const auto& q = leftLoud ? o.R[k] : o.L[k];
+                    for (size_t i = 0; i < n; ++i) {
+                        worst = std::max(worst, std::fabs(static_cast<double>(a[i]) - 64.0 * q[i]));
+                        peak = std::max(peak, std::fabs(static_cast<double>(a[i])));
+                    }
+                }
+                std::printf("K_METRIC: {\"test\":\"M7-egyensuly\",\"ways\":%d,\"event\":\"%s\",\"loud\":\"%s\",\"worst\":%.3g,\"gr_db\":%.1f}\n",
+                            ways, ev.name, leftLoud ? "bal" : "jobb", worst, deepest);
+                CHECK(worst < 4e-6 && deepest < -3.0 && peak < 1.0,
+                      "%d út, %s, %s oldal hangos: a két oldal erősítése azonos (eltérés %.1f dBFS, limitálás %.1f dB)", ways, ev.name,
+                      leftLoud ? "bal" : "jobb", dbA(worst), deepest);
+            }
+    // 100 % alatti összekapcsolás a felhasználó döntése: minden úthoz eljut, és ott hat
+    MultiConfig c = m7Xover(true, 4);
+    for (auto& o : c.outputs) o.band = -1;
+    c.outputs[0].chain.limThresholdDb = -18.0f;
+    c.outputs[0].chain.limStereoLink = 40.0f;
+    Rig g(c);
+    const auto loud = music(n, sr, 41, 0.98);
+    std::vector<float> quiet(n);
+    for (size_t i = 0; i < n; ++i) quiet[i] = loud[i] / 64.0f;
+    const Outs o = g.run(loud, quiet, blk);
+    double worst = 0.0;
+    for (size_t i = 0; i < n; ++i) worst = std::max(worst, std::fabs(static_cast<double>(o.L[0][i]) - 64.0 * o.R[0][i]));
+    bool same = true;
+    for (int k = 1; k < 4; ++k) same = same && o.L[k] == o.L[0] && o.R[k] == o.R[0];
+    CHECK(same && worst > 0.05, "40 %%-os sztereó összekapcsolás: mind a négy úton ugyanúgy hat");
+}
+
+/** Szint-, EQ- és módváltás zene közben: nincs ugrás, az utolsó érték él, a többi út bitre változatlan. */
+static void testM7Ramp() {
+    std::printf("\n-- M7: állítás zene közben --\n");
+    const double sr = 48000.0;
+    const size_t blk = 256, n = blk * 300;
+    for (Mode mode : { Mode::Crossover, Mode::Zones })
+        for (bool lim : { true, false }) {
+            const char* mn = mode == Mode::Zones ? "zónák" : "keresztváltó";
+            MultiConfig c = m7Xover(lim);
+            c.mode = mode;
+            const auto s = sineWave(n, 4000.0, sr, 0.2);
+            Rig ref(c), g(c);
+            const Outs a = ref.run(s, s, blk);
+            const Outs b = g.run(s, s, blk, [&](size_t i) {
+                if (i == 60) c.outputs[1].gainDb = 12.0f;
+                else if (i == 120) c.outputs[1].gainDb = -9.0f;
+                else if (i == 160) { c.outputs[1].gainDb = 0.0f; m7Bell(c.outputs[1].way, 4000.0f, 6.0f, 1.0f); }
+                else if (i == 200) { c.outputs[1].enabled = false; }
+                else if (i == 240) { c.outputs[1].enabled = true; c.outputs[1].gainDb = 3.0f; c.outputs[1].way.on = false; }
+                else return;
+                g.apply(c);
+            });
+            const double limit = maxStep(a.L[1], n / 2, n) * std::pow(10.0, 12.0 / 20.0) * 1.03, got = maxStep(b.L[1], 40 * blk, n);
+            auto lv = [&](size_t x) { return dbA(toneAmp(b.L[1], x * blk, (x + 25) * blk, 4000.0, sr) / 0.2); };
+            const double up = lv(90), down = lv(132), end = lv(270);
+            CHECK(got <= limit && std::fabs(up - 12.0) < 0.05 && std::fabs(down + 9.0) < 0.05 && std::fabs(end - 3.0) < 0.05 &&
+                      peakAbs(b.L[1], 210 * blk, 239 * blk) == 0.0,
+                  "%s, limiter %s: +12 / -9 / 0 / ki / +3 dB: %.2f, %.2f, %.2f dB, legnagyobb lépés %.4f (<= %.4f)", mn, lim ? "be" : "ki",
+                  up, down, end, got, limit);
+            CHECK(a.L[0] == b.L[0] && a.R[0] == b.R[0], "%s, limiter %s: a másik kimenet közben bitre változatlan", mn, lim ? "be" : "ki");
+            const auto loud = sineWave(n, 4000.0, sr, 1.0);
+            MultiConfig d = m7Xover(lim);
+            d.mode = mode;
+            d.outputs[1].delayMs = 20.0f;
+            Rig h(d);
+            const Outs p = h.run(loud, loud, blk, [&](size_t i) {
+                if (i < 20 || i > 150) return;
+                d.outputs[1].gainDb = static_cast<float>((i * 7) % 13);   // csúszka: minden blokkban új érték
+                h.apply(d);
+            });
+            const double pk = peakAbs(p.L[1], 20 * blk, n);   // előtte a zóna lánca a limiter első bekapcsolásával úszik át
+            CHECK(lim ? pk < 0.95 : pk <= 1.0, "%s, limiter %s, teljes kivezérlés, csúszka-húzás: csúcs %+.2f dBFS", mn, lim ? "be" : "ki", dbA(pk));
+            const double want = d.outputs[1].gainDb;
+            const auto q = sineWave(n, 4000.0, sr, 0.1);
+            CHECK(std::fabs(dbA(toneAmp(h.run(q, q, blk).L[1], n / 2, n, 4000.0, sr) / 0.1) - want) < 0.05, "%s, limiter %s: a csúszka utolsó értéke él (%.0f dB)", mn, lim ? "be" : "ki", want);
+        }
+}
+
+/** Mód- és limiterváltás, több kimenet ki/be halk hangnál: a legnagyobb minta-lépés az állandó jelé, vagyis nincs kattanás. */
+static void testM7Clicks() {
+    std::printf("\n-- M7: kattanásmentes váltások --\n");
+    const double sr = 48000.0;
+    const size_t blk = 256, n = blk * 400;
+    const auto s = sineWave(n, 1000.0, sr, 0.3);
+    const char* names[] = { "módváltás", "limiter ki/be", "előretekintés", "módváltás és vissza 1 blokkon belül, limiterváltással",
+                            "módváltás, közben más zónabeállítás" };
+    for (int ev = 0; ev < 5; ++ev) {
+        MultiConfig c = m7Xover(true);
+        for (auto& o : c.outputs) o.chain.limOversampling = 0;
+        Rig g(c);
+        const size_t part = ev == 4 ? 8 : 1;   // 32 mintás blokkal is: ott a zóna régi beállítása még nem úszott le
+        const Outs o = g.run(s, s, blk / part, [&](size_t b) {
+            if (b % part) return;
+            b /= part;
+            if (b < 40) return;
+            const size_t p = b % 40;
+            const bool first = p == 7, back = p == (ev == 3 ? 8 : 23);
+            if (!first && !back) return;
+            if (ev == 0 || ev >= 3) c.mode = first ? Mode::Zones : Mode::Crossover;
+            if (ev == 1) for (auto& x : c.outputs) x.chain.set(kFlagLimiter, !first);
+            if (ev == 2 || (ev == 3 && first)) c.outputs[0].chain.limLookaheadMs = c.outputs[0].chain.limLookaheadMs == 5.0f ? 9.0f : 5.0f;
+            if (ev == 4 && first) for (auto& x : c.outputs) x.chain.set(kFlagLimiter, !x.chain.has(kFlagLimiter));
+            g.apply(c);
+        });
+        // A vágási ponton az utak szintje a zónáké fele; plusz az 5 ms-os úsztatás meredeksége
+        const double amp = ev == 0 || ev == 4 ? 0.3 : 0.15, limit = amp * (2.0 * std::sin(kPi * 1000.0 / sr) + 1.5 / 240.0);
+        const double got = std::max(maxStep(o.L[0], 20 * blk, n), maxStep(o.L[1], 20 * blk, n));
+        CHECK(got <= limit && peakAbs(o.L[1], n - 10 * blk, n) > 0.1, "%s: legnagyobb minta-lépés %.4f (<= %.4f)", names[ev], got, limit);
+    }
+    // Több kimenet ki, ugyanabban a blokkban a fő lánc más beállítása: a fő lánc csendből, már az új beállítással úszik fel
+    // (limiter nélkül: a késleltetése elfedné a régi beállítás megszólalását)
+    MultiConfig c = m7Xover(false);
+    Rig g(c);
+    g.run(s, s, blk);
+    c.enabled = false;
+    c.outputs[0].chain.set(kFlagMono, true);
+    g.apply(c);
+    const Outs o = g.run(s, s, blk);
+    const double got = maxStep(o.L[0], 0, n), limit = 0.3 * (2.0 * std::sin(kPi * 1000.0 / sr) + 1.5 / 240.0);
+    CHECK(peakAbs(o.L[0], 0, 48) < 0.08 && got <= limit && peakAbs(o.L[0], n - 10 * blk, n) > 0.2,
+          "több kimenet ki, közben a fő lánc is vált: az első 1 ms csúcsa %.3f (< 0,08), legnagyobb minta-lépés %.4f (<= %.4f)",
+          peakAbs(o.L[0], 0, 48), got, limit);
+}
+
+/** Ürítés és visszaváltás: nem marad régi halkítás; a kölcsönadott limiter visszakapja a zóna beállítását; 0 foglalás. */
+static void testM7State() {
+    std::printf("\n-- M7: ürítés, visszaváltás, hangszál --\n");
+    const double sr = 48000.0;
+    const size_t n = 48000, blk = 480;
+    const auto loud = sineWave(n, 1500.0, sr, 1.0), soft = sineWave(n, 1500.0, sr, 0.05);
+    MultiConfig c = m7Xover(true);
+    for (auto& o : c.outputs) {
+        o.band = -1;
+        o.chain.limThresholdDb = -20.0f;
+        o.chain.limAlr = 1;               // a lassú szintszabályzó 1 s alatt engedne el
+        o.chain.limAlrReleaseMs = 1000.0f;
+    }
+    auto softLevel = [&](const std::vector<float>& x) { return dbA(toneAmp(x, 4800, 9600, 1500.0, sr) / 0.05); };
+    {
+        Rig g(c), f(c);
+        const std::vector<float> quiet(n, 0.0f);
+        f.run(quiet, quiet, blk);
+        const double fresh = softLevel(f.run(soft, soft, blk).L[1]);   // az ALR ezen a szinten magától is halkít
+        const double held = [&] { Rig h(c); h.run(loud, loud, blk); return softLevel(h.run(soft, soft, blk).L[1]); }();
+        g.run(loud, loud, blk);
+        g.ext.requestFlush();
+        const Outs o = g.run(soft, soft, blk);
+        auto clean = [&](const std::vector<float>& x) { return std::fabs(softLevel(x) - fresh) < 0.1; };
+        CHECK(held < fresh - 10.0 && clean(o.L[0]) && clean(o.L[1]), "ürítés után nincs régi halkítás: %.3f / %.3f dB (friss motor %.3f, ürítés nélkül %.1f dB)",
+              softLevel(o.L[0]), softLevel(o.L[1]), fresh, held);
+        // Módváltás oda és vissza hangos jel után
+        MultiConfig z = c;
+        z.mode = Mode::Zones;
+        g.run(loud, loud, blk);
+        g.apply(z);
+        const Outs a = g.run(soft, soft, blk);
+        g.run(loud, loud, blk);
+        g.apply(c);
+        const Outs b = g.run(soft, soft, blk);
+        CHECK(clean(a.L[1]) && clean(b.L[1]) && clean(b.L[0]),
+              "módváltás után nincs régi halkítás: zónákra %.3f dB, keresztváltóra %.3f / %.3f dB", softLevel(a.L[1]), softLevel(b.L[0]), softLevel(b.L[1]));
+    }
+    {
+        MultiConfig x = m7Xover(true), z = x;
+        x.outputs[1].band = -1;
+        z.mode = Mode::Zones;
+        z.outputs[1].chain.limThresholdDb = -20.0f;
+        z.outputs[1].band = -1;
+        Rig g(z);
+        const double z0 = dbA(peakAbs(g.run(loud, loud, blk).L[1], n / 2, n));
+        g.apply(x);
+        const double x0 = dbA(peakAbs(g.run(loud, loud, blk).L[1], n / 2, n));
+        g.apply(z);
+        const double z1 = dbA(peakAbs(g.run(loud, loud, blk).L[1], n / 2, n));
+        MultiConfig off = z;
+        g.apply(x);
+        g.run(loud, loud, blk);
+        off.enabled = false;
+        g.apply(off);
+        g.run(loud, loud, blk);
+        const double m0 = dbA(peakAbs(g.run(loud, loud, blk).L[0], n / 2, n));
+        off.outputs[0].gainDb = 12.0f;   // kikapcsolt több kimenetnél az útszint rátaváltás után sem kerülhet a fő láncra
+        g.apply(off);
+        g.rate(44100.0);
+        const double q0 = dbA(peakAbs(g.run(soft, soft, blk).L[0], n / 2, n) / peakAbs(chainAlone(off.outputs[0].chain, soft, 44100.0, 1.0f), n / 2, n));
+        CHECK(std::fabs(q0) < 0.001, "kikapcsolt több kimenet, rátaváltás: a fő lánc szintje a magában futó láncé (%.4f dB)", q0);
+        // Csak a küszöb változik, szólás közben, úsztatás nélkül: minden út limiteréhez eljut
+        MultiConfig th = x;
+        th.outputs[0].band = -1;
+        g.apply(th);
+        g.run(loud, loud, blk);
+        th.outputs[0].chain.limThresholdDb = -20.0f;
+        g.apply(th);
+        const Outs ot = g.run(loud, loud, blk);
+        const double t0 = dbA(peakAbs(ot.L[0], n / 2, n)), t1 = dbA(peakAbs(ot.L[1], n / 2, n));
+        CHECK(std::fabs(t0 + 20.0) < 1.0 && std::fabs(t1 + 20.0) < 1.0, "a küszöb -20 dB-re állítva szólás közben: az utak csúcsa %.2f és %.2f dBFS", t0, t1);
+        CHECK(std::fabs(z0 - z1) < 0.01 && std::fabs(z0 + 20.0) < 1.0 && std::fabs(x0 + 1.0) < 0.3 && std::fabs(m0 + 1.0) < 0.3,
+              "a 2. zóna -20 dB-es küszöbe: előtte %.2f, keresztváltóban %.2f (a közös -1), visszatérve %.2f; kikapcsolva a fő lánc %.2f dBFS", z0, x0, z1, m0);
+    }
+    {
+        MultiConfig x = m7Xover(true, 4);
+        Rig g(x);
+        const auto s = music(n, sr, 51, 1.0);
+        g.run(s, s, 512);
+        std::vector<float> l[4], r[4];
+        float *pl[4], *pr[4];
+        for (int k = 0; k < 4; ++k) { l[k].assign(512, 0.0f); r[k].assign(512, 0.0f); pl[k] = l[k].data(); pr[k] = r[k].data(); }
+        double peak = 0.0;
+        g_allocCount = 0;
+        g_trackAlloc = true;
+        for (size_t b = 0; b < 90; ++b) {
+            if (b % 10 == 0) {
+                switch (b / 10) {
+                    case 0: x.outputs[3].gainDb = 9.0f; m7Bell(x.outputs[3].way, 6000.0f, 6.0f, 2.0f); break;
+                    case 1: x.outputs[0].chain.set(kFlagLimiter, false); break;
+                    case 2: x.outputs[0].chain.set(kFlagLimiter, true); break;
+                    case 3: x.outputs[0].chain.limOversampling = 5; break;
+                    case 4: x.mode = Mode::Zones; break;
+                    case 5: x.mode = Mode::Crossover; x.numOutputs = 3; break;
+                    case 6: x.numOutputs = 4; std::swap(x.outputs[1].band, x.outputs[2].band); break;
+                    case 7: g.ext.requestFlush(); break;
+                    default: x.outputs[2].enabled = false; break;
+                }
+                g.apply(x);
+            }
+            g.e.process(s.data() + 512 * b, s.data() + 512 * b, pl, pr, 512);
+            for (int k = 0; k < 4; ++k) peak = std::max({ peak, peakAbs(l[k], 0, 512), peakAbs(r[k], 0, 512) });
+        }
+        g_trackAlloc = false;
+        CHECK(g_allocCount.load() == 0, "szint-, limiter-, mód-, kimenetszám- és sávváltás, ürítés a hangszálon: 0 foglalás (mért %zu)", g_allocCount.load());
+        CHECK(peak <= 1.0, "közben a legnagyobb csúcs %+.2f dBFS (<= 0)", dbA(peak));
+    }
+    // 384 kHz fölött a lánc átenged: ott csak a szorzó és a háló él; a határ alatti minta érintetlen
+    for (Mode mode : { Mode::Zones, Mode::Crossover }) {
+        MultiConfig z;
+        z.mode = mode;
+        z.numOutputs = 2;
+        z.outputs[0].band = z.outputs[1].band = -1;
+        z.outputs[1].gainDb = 6.0f;
+        MultiOutputEngine h;
+        h.setSampleRate(705600.0);
+        h.applyConfigRT(z);
+        const std::vector<float> x = { 0.1f, -0.3f, 0.45f, 0.9f, -0.9f, 0.5f, 1.0f, -1.0f };
+        const Outs o = run(h, x, x, 8);
+        const float g = static_cast<float>(std::pow(10.0, 6.0f / 20.0));
+        bool ok = o.L[0] == x;
+        for (size_t i = 0; i < x.size(); ++i) ok = ok && o.L[1][i] == std::clamp(x[i] * g, -1.0f, 1.0f);
+        CHECK(ok, "705,6 kHz, %s: ±1,0 fölött vág, alatta bitre a szintezett minta", mode == Mode::Zones ? "zónák" : "keresztváltó");
+    }
+}
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify több kimenet: független zónák és aktív keresztváltó\n");
@@ -1438,6 +2145,15 @@ int main() {
     testWayEqK8K9K10K12Impl();
     testWayEqSeed50Impl();
     testPhaseSmoothLock();
+    testM7Overshoot();
+    testM7Independent();
+    testM7BitExact();
+    testM7Timing();
+    testM7BalanceBelow();
+    testM7BalanceLinked();
+    testM7Ramp();
+    testM7Clicks();
+    testM7State();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

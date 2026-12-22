@@ -1,7 +1,7 @@
 /**
- * M7 (végső teszt V2, S4-P10), E lehetőség: csak felirat. Több kimenetnél a kimenetek erősítése és az út EQ a
- * limiter UTÁN hat (`include/multi_output.hpp`, `MultiOutputEngine::processBlock`), ezért az emelést a limiter nem
- * fogja meg. A hangút nem változik; a felület a meglévő `multiout` állapotból kiírja a tényt.
+ * M7 (végső teszt V2, S4-P10): a kimenetek erősítését és az út EQ emelését a kimenet saját limitere fogja vissza
+ * (`include/multi_output.hpp`), kikapcsolt limiternél viszont a kimenet vághat. A felület ezt a meglévő `multiout`
+ * állapotból írja ki.
  * A valódi panel, a valódi ablak és a valódi tároló fut; a WebSocket küldése van csak elfogva.
  */
 import fs from "node:fs";
@@ -85,7 +85,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("M7: a Kimenetek panel kiírja, ha a limiter után emelés van", () => {
+describe("M7: a Kimenetek panel kiírja, ha a kimeneteken emelés van", () => {
   it("emelés nélkül nincs figyelmeztetés (0 dB és halkítás, vágó és 0 dB-es út EQ sáv)", () => {
     useDspStore.setState({
       multiout: status({
@@ -105,7 +105,7 @@ describe("M7: a Kimenetek panel kiírja, ha a limiter után emelés van", () => 
     typeInto(gainInput(1), "3");
     expect(sentOfType("set_multiout").at(-1)?.outputs).toMatchObject([{ gain: 0 }, { gain: 3 }]);
     const warn = byId("mo-boost-warn-gain");
-    expect(warn?.textContent).toContain("limiter után");
+    expect(warn?.textContent).toContain("limitere visszafogja");
     expect(warn?.textContent).toContain("vághat");
     expect(warn?.textContent).toContain("előerősítést");
     expect(byId("mo-boost-warn")?.getAttribute("role")).toBe("status");
@@ -119,7 +119,7 @@ describe("M7: a Kimenetek panel kiírja, ha a limiter után emelés van", () => 
     expect(byId("mo-boost-warn")).toBeNull();
   });
 
-  it("független zónáknál is megjelenik a pozitív erősítésre (ott is a limiter után hat)", () => {
+  it("független zónáknál is megjelenik a pozitív erősítésre (a zónának is saját limitere van)", () => {
     useDspStore.setState({ multiout: status({ mode: "zones", outputs: [out({ gain: 1.5 }), out()] }) });
     render(<OutputsPanel />);
     expect(byId("mo-boost-warn-gain")).not.toBeNull();
@@ -131,7 +131,7 @@ describe("M7: a Kimenetek panel kiírja, ha a limiter után emelés van", () => 
     useDspStore.setState({ multiout: status({ outputs: [out({ band: 0, way }), out({ band: 1 })] }) });
     render(<OutputsPanel />);
     const warn = byId("mo-boost-warn-eq");
-    expect(warn?.textContent).toContain("út EQ a limiter után hat");
+    expect(warn?.textContent).toContain("EQ-emelés");
     expect(warn?.textContent).toContain("vághat");
     expect(byId("mo-boost-warn-gain")).toBeNull();
 
@@ -171,7 +171,7 @@ describe("M7: a Kimenetek panel kiírja, ha a limiter után emelés van", () => 
     useDspStore.setState({ multiout: status({ outputs: [out({ gain: 2 }), out()] }) });
     useAppStore.setState({ lang: "en" });
     render(<OutputsPanel />);
-    expect(byId("mo-boost-warn-gain")?.textContent).toContain("after the limiter");
+    expect(byId("mo-boost-warn-gain")?.textContent).toContain("its limiter holds it back");
     for (const key of ["mo.boostWarnGain", "mo.boostWarnEq"]) {
       expect(window.AQ_I18N!.hu![key]).not.toBe(window.AQ_I18N!.en![key]);
       expect(window.AQ_I18N!.de![key]).toBe(window.AQ_I18N!.en![key]);
@@ -191,7 +191,7 @@ describe("M7: az út EQ ablak is kiírja az emelést", () => {
 
     typeInto(byId("wayeq-gain-0") as HTMLInputElement, "3");
     expect(sentOfType("set_way_eq").at(-1)).toMatchObject({ output: 0, on: true, bands: [{ gain: 3 }] });
-    expect(byId("wayeq-boost-warn")?.textContent).toContain("út EQ a limiter után hat");
+    expect(byId("wayeq-boost-warn")?.textContent).toContain("EQ-emelés");
 
     // Az út EQ kikapcsolva (A/B): az emelés nem hat, a felirat eltűnik
     act(() => byId("toggle-wayeq-enable")!.click());
@@ -215,14 +215,24 @@ describe("M7: a számítás a motor szabályait követi", () => {
     expect(multioutBoost(status())).toEqual({ gain: false, wayEq: false });
   });
 
-  it("a motor forrásában a kimenet erősítése és az út EQ a több kimenet blokkjában, a közös lánc után fut", () => {
-    // Ha ez a sorrend a motorban megváltozik (M7 valódi javítása), a feliratot is felül kell vizsgálni.
-    const src = fs.readFileSync(path.resolve(process.cwd(), "../include/multi_output.hpp"), "utf8");
+  it("a motor forrásában az út EQ és a kimenet erősítése a kimenet saját limitere előtt hat", () => {
+    // Ha ez a sorrend a motorban megváltozik, a feliratot is felül kell vizsgálni. A hatását a test_multiout méri.
+    const read = (name: string) => fs.readFileSync(path.resolve(process.cwd(), "../include", name), "utf8");
+    const src = read("multi_output.hpp");
     const block = src.slice(src.indexOf("void processBlock("), src.indexOf("static bool wayEqChanged("));
-    // A kimenet erősítése a blokk végén szoroz, a kikapcsolt kimenet némítva megy
-    expect(block).toMatch(/on\s*\?\s*o\.gain\s*:\s*0\.0f/);
-    // A blokkban nincs limiter: ami itt emel, azt már semmi nem fogja meg
-    expect(block).not.toMatch(/limiter/i);
+    // Keresztváltó: előbb az út EQ, utána az út kimeneti fokozata (erősítés és limiter)
+    const wayEq = block.lastIndexOf("processWaySample(");
+    expect(wayEq).toBeGreaterThan(-1);
+    expect(block.indexOf("processStageRT(")).toBeGreaterThan(wayEq);
+    // A kimenet erősítése a fokozat szorzója (nem a blokk végén szoroz); a kikapcsolt kimenet némítva megy
+    expect(src).toMatch(/enabled\s*\?\s*outs_\[k\]\.gain\s*:\s*0\.0f/);
+    expect(src).toMatch(/setPostGainRT\(outputGain\(k\)/);
+    expect(block).not.toMatch(/\.gain\b/);
+    // A fokozatban a szorzó a limiter előtt áll, kikapcsolt limiternél pedig a ±1,0-s vágás előtt
+    const chain = read("aether_chain.hpp");
+    const from = chain.indexOf("void runOutputStage(");
+    const stage = chain.slice(from, chain.indexOf("\n    }\n", from));
+    expect(stage.replace(/\/\/.*/g, "")).toMatch(/applyPostGain\([\s\S]*if \(limiterOn\)[\s\S]*limiter_\.process\([\s\S]*else[\s\S]*> 1\.0f/);
     // Az út EQ csak keresztváltó módban és bekapcsolva él
     expect(src).toMatch(/cfg_\.mode == Mode::Crossover\) && w\.on/);
   });

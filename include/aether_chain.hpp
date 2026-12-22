@@ -5,7 +5,9 @@
  *
  *   Magic Touch -> Preamp -> Mélyvágás -> Equalizer (LSP) -> Loudness (LSP loudcomp) -> Bass Enhancer (Calf) -> Stereo Tools -> Mono-keverés
  *   -> Crossfeed (bs2b) -> Convolver (zita) -> Autogain (libebur128)
- *   -> csatornák (késleltetés / szint / polaritás) -> Limiter (LSP) -> dither
+ *   -> csatornák (késleltetés / szint / polaritás) -> kimeneti fokozat: szorzó (több kimenetnél az útszint) és
+ *   Limiter (LSP) -> dither
+ *   Keresztváltóban a kimeneti fokozat az utak végén fut (multi_output.hpp, setStageOutsideRT).
  *
  * A Magic Touch (magic_touch.hpp) a felvételt javítja, ezért a lánc elején van; az elemzése a háttérszálon fut.
  * A modulok az EasyEffects-szel azonos könyvtárakat és beállítás-leképezést használnak (ee_dsp.hpp).
@@ -224,7 +226,7 @@ public:
                                 : 0u;
         workerParams_.write(d);
         if (fade_ == Fade::Out) { pending_ = d; pendingOv_ = ov; return; }   // a leúsztatás végén ez lép életbe
-        if (needsDeclick(current_, d)) {
+        if (needsDeclick(current_, d, !stageOutside_.load(std::memory_order_relaxed))) {
             pending_ = d;
             pendingOv_ = ov;
             // Felúsztatás közben a pillanatnyi szintről indul a leúsztatás (néma várakozásnál azonnal vált)
@@ -248,6 +250,71 @@ public:
         if (phaseSmoothBlocked_.exchange(blocked, std::memory_order_relaxed) == blocked) return;
         applyParamsRT(saved_);
     }
+
+    // ------------------------------------------------------------ kimeneti fokozat (több kimenet, M7)
+    // Szorzó -> limiter, kikapcsolt limiternél kemény vágás ±1,0-nál. Független zónában a lánc végén fut. Keresztváltóban
+    // a közös lánc kihagyja, és minden út végén egy zónalánc (ott különben álló) fokozata fut, a közös lánc
+    // limiter-beállításával. Mind a hangszálról hívandó, foglalás nélkül. Alapállapotban (szorzó 1) a lánc útja a régi.
+
+    /** A limiter előtti szorzó (útszint, előjellel); 15 ms alatt úszik, a két csatornán azonosan. snap: azonnal. */
+    void setPostGainRT(float g, bool snap) {
+        if (snap) {
+            postCur_ = postTo_ = g;
+            postLeft_ = 0;
+        } else if (g != postTo_) {
+            postTo_ = g;
+            postLeft_ = static_cast<uint32_t>(std::max(1L, std::lround(0.015 * sampleRate())));
+            postStep_ = (g - postCur_) / static_cast<float>(postLeft_);
+        }
+    }
+
+    /**
+     * Keresztváltó: a lánc a kimeneti fokozatát kihagyja (outside = true), a limiter beállításait a stageParams adja
+     * tovább. Visszaváltáskor a saját limiter üresen indul; fadeIn: a kimenet a késleltetése kiteltéig néma, majd
+     * 5 ms alatt úszik fel.
+     */
+    void setStageOutsideRT(bool outside, bool fadeIn) {
+        if (stageOutside_.exchange(outside, std::memory_order_relaxed) == outside) return;
+        if (outside) publishStage(effectiveParams(current_));
+        else restoreStageRT(fadeIn);
+    }
+    /** A kölcsönadott limiter visszaállítása a lánc saját beállítására, üres állapottal. */
+    void restoreStageRT(bool fadeIn) {
+        // A függő váltás most lép életbe: a kimenet itt néma, a régi beállítás már nem szólalhat meg
+        if (fadeIn && fade_ == Fade::Out) switchToPending();
+        limiter_.update(effectiveParams(current_));
+        limiter_.clearState();
+        if (!fadeIn) return;
+        if (fade_ == Fade::None) eqWasReset_ = loudnessWasReset_ = false;
+        fade_ = Fade::In;
+        fadePos_ = 0;
+        sinceSwitch_ = 0;
+    }
+    /** A limiter hatásos beállítása az utaknak; a stageEpoch nő, ha ez változott, a stageFlushes a lánc ürítésekor. */
+    const ParamData& stageParams() const { return stageParams_; }
+    uint32_t stageEpoch() const { return stageEpoch_; }
+    uint32_t stageFlushes() const { return stageFlushes_; }
+    /** Változik-e a késleltetés vagy a be/ki állapot (ilyenkor az utak együtt, úsztatva váltanak). */
+    static bool stageNeedsDeclick(const ParamData& a, const ParamData& b) {
+        return a.has(kFlagLimiter) != b.has(kFlagLimiter) ||
+               (b.has(kFlagLimiter) && (a.limOversampling != b.limOversampling || a.limLookaheadMs != b.limLookaheadMs));
+    }
+    /** Egy út limiterének beállítása a közös lánc értékeire; clear: üres állapotból indul. */
+    void setStageLimiterRT(const ParamData& p, bool clear) {
+        limiter_.update(p);
+        if (clear) limiter_.clearState();
+    }
+    /** Az út jele a kimeneti fokozaton, helyben. */
+    void processStageRT(float* L, float* R, size_t n, bool limiterOn) {
+        ee::DspScope scope;
+        runOutputStage(L, R, n, limiterOn);
+    }
+    /** Az út limiterének késleltetése (mintában) és erősítéscsökkentése (pozitív dB). */
+    size_t stageLatency() const { return dspBypass_ ? 0 : limiter_.latency(); }
+    float stageGainReductionDb() const { return limiter_.gainReductionDb(); }
+    /** Keresztváltóban az utak legnagyobb erősítéscsökkentése: a gainReductionDb ezt adja a mérőnek. */
+    void setStageGainReduction(float db) { stageGr_.store(db, std::memory_order_relaxed); }
+
     /** Le van-e tiltva a fázissimítás zóna mód miatt (bármely szálról; az M2 állapotjelzéséhez). */
     bool phaseSmoothBlocked() const noexcept { return phaseSmoothBlocked_.load(std::memory_order_relaxed); }
 
@@ -356,7 +423,10 @@ public:
     }
 
     /** Limiter erősítéscsökkentés dB-ben (negatív szám, 0 = nincs csillapítás). */
-    double gainReductionDb() const { return current_.has(kFlagLimiter) ? -limiter_.gainReductionDb() : 0.0; }
+    double gainReductionDb() const {
+        if (!current_.has(kFlagLimiter)) return 0.0;
+        return stageOutside_.load(std::memory_order_relaxed) ? -stageGr_.load(std::memory_order_relaxed) : -limiter_.gainReductionDb();
+    }
     /** A Bass Enhancer által keltett felharmonikusok szintje dB-ben (a Calf "meter_drive"; kikapcsolva -100). */
     double bassHarmonicsDb() const { return current_.has(kFlagBass) ? bass_.harmonicsDb() : -100.0; }
     float stereoToolsPhaseCorrelation() const { return current_.has(kFlagStereoTools) ? stereoTools_.phaseCorrelation() : 0.0f; }
@@ -533,6 +603,7 @@ private:
      */
     void flushRT() {
         reset();
+        ++stageFlushes_;
         if (irStage_.active) {
             convHold_ = true;
             convRebuild_.fetch_add(1, std::memory_order_release);
@@ -565,8 +636,9 @@ private:
     }
 
     /** Kell-e kattanásmentes (le-fel úsztatott) váltás a két beállítás között. */
-    static bool needsDeclick(const ParamData& a, const ParamData& b) {
-        const uint32_t mods = kFlagEq | kFlagLoudness | kFlagBass | kFlagStereoTools | kFlagMono | kFlagCrossfeed | kFlagConvolver | kFlagLimiter | kFlagAutogain;
+    static bool needsDeclick(const ParamData& a, const ParamData& b, bool limiterHere) {
+        const uint32_t mods = kFlagEq | kFlagLoudness | kFlagBass | kFlagStereoTools | kFlagMono | kFlagCrossfeed | kFlagConvolver |
+                              (limiterHere ? kFlagLimiter : 0u) | kFlagAutogain;
         if ((a.flags & mods) != (b.flags & mods)) return true;
         // A kFlagOutStage önmagában (semleges csatornákkal, csak ditherhez) nem változtat késést vagy szintet
         const bool osActiveA = a.has(kFlagOutStage) && !outstage::OutStage::neutral(a);
@@ -581,9 +653,7 @@ private:
         if (phase::active(a) != phase::active(b) || (phase::active(b) && a.psCount != b.psCount)) return true;
         if (b.has(kFlagEq) && (a.eqMode != b.eqMode || a.eqDecramp != b.eqDecramp)) return true;
         if (b.has(kFlagLoudness) && (a.loudMode != b.loudMode || a.loudStd != b.loudStd || a.loudApprox != b.loudApprox)) return true;
-        if (b.has(kFlagLimiter) && (a.limOversampling != b.limOversampling || a.limLookaheadMs != b.limLookaheadMs))
-            return true;
-        return false;
+        return limiterHere && stageNeedsDeclick(a, b);
     }
 
     /** Váltás a függő beállításra (néma pillanatban, a leúsztatás végén). */
@@ -602,7 +672,7 @@ private:
         loudnessWasReset_ = current_.has(kFlagLoudness) &&
                             (!old.has(kFlagLoudness) || old.loudMode != current_.loudMode || old.loudStd != current_.loudStd || old.loudApprox != current_.loudApprox);
         if (loudnessWasReset_) loudness_.reset();
-        if (current_.has(kFlagLimiter)) limiter_.reset();
+        if (current_.has(kFlagLimiter) && !stageOutside_.load(std::memory_order_relaxed)) limiter_.reset();
         if (current_.has(kFlagBass) && !old.has(kFlagBass)) bass_.reset();
         if (current_.has(kFlagStereoTools) && !old.has(kFlagStereoTools)) stereoTools_.reset();
         if (current_.has(kFlagMono) && !old.has(kFlagMono)) monoBass_.resetMix();
@@ -626,7 +696,7 @@ private:
     size_t chainLatency() const {
         return (eqWasReset_ && current_.has(kFlagEq) ? eq_.latency() : 0) +
                (loudnessWasReset_ && current_.has(kFlagLoudness) ? loudness_.latency() : 0) +
-               (current_.has(kFlagLimiter) ? limiter_.latency() : 0);
+               (current_.has(kFlagLimiter) && !stageOutside_.load(std::memory_order_relaxed) ? limiter_.latency() : 0);
     }
 
     /**
@@ -678,15 +748,66 @@ private:
         monoBass_.update(d);
         phaseSmooth_.update(d);
         autogain_.update(d);
-        ParamData eff = d;
-        liveq::applyEffectiveDither(eff, saved_, deviceDitherBits_.load(std::memory_order_relaxed));
+        const ParamData eff = effectiveParams(d);
         crossfeed_.update(d);
-        limiter_.update(eff);
+        if (stageOutside_.load(std::memory_order_relaxed)) publishStage(eff);
+        else limiter_.update(eff);
         outStage_.update(eff);
         convIn_ = ee::dbToGain(d.convInputGainDb);
         convOut_ = ee::dbToGain(d.convOutputGainDb);
         convDry_ = d.convDryDb <= -100.0f ? 0.0f : ee::dbToGain(d.convDryDb);
         convWet_ = d.convWetDb <= -100.0f ? 0.0f : ee::dbToGain(d.convWetDb);
+    }
+
+    /** A beállítás a hatásos ditherrel (a limiter és a kimeneti dither ezt kapja). */
+    ParamData effectiveParams(const ParamData& d) const {
+        ParamData eff = d;
+        liveq::applyEffectiveDither(eff, saved_, deviceDitherBits_.load(std::memory_order_relaxed));
+        return eff;
+    }
+
+    /** Keresztváltó: a limiter beállítása az utaknak; csak a limitert érintő változás új (stageEpoch). */
+    void publishStage(const ParamData& p) {
+        const ParamData& o = stageParams_;
+        const bool same = stageEpoch_ != 0 && o.has(kFlagLimiter) == p.has(kFlagLimiter) && o.limMode == p.limMode &&
+                          o.limOversampling == p.limOversampling && o.limDither == p.limDither &&
+                          o.limThresholdDb == p.limThresholdDb && o.limLookaheadMs == p.limLookaheadMs &&
+                          o.limAttackMs == p.limAttackMs && o.limReleaseMs == p.limReleaseMs &&
+                          o.limGainBoost == p.limGainBoost && o.limStereoLink == p.limStereoLink && o.limAlr == p.limAlr &&
+                          o.limAlrAttackMs == p.limAlrAttackMs && o.limAlrReleaseMs == p.limAlrReleaseMs &&
+                          o.limAlrKneeDb == p.limAlrKneeDb && o.limAlrKneeSmoothDb == p.limAlrKneeSmoothDb &&
+                          o.limInputGainDb == p.limInputGainDb && o.limOutputGainDb == p.limOutputGainDb;
+        if (same) return;
+        stageParams_ = p;
+        ++stageEpoch_;
+    }
+
+    /** A limiter előtti szorzó; a rámpa mintáról mintára ugyanaz a két csatornán. */
+    void applyPostGain(float* L, float* R, size_t m) {
+        size_t i = 0;
+        for (; i < m && postLeft_ > 0; ++i) {
+            postCur_ = --postLeft_ == 0 ? postTo_ : postCur_ + postStep_;
+            L[i] *= postCur_;
+            R[i] *= postCur_;
+        }
+        if (postCur_ == 1.0f) return;
+        for (; i < m; ++i) { L[i] *= postCur_; R[i] *= postCur_; }
+    }
+
+    /** Kimeneti fokozat: szorzó, majd limiter vagy kemény vágás (384 kHz fölött csak a szorzó). */
+    void runOutputStage(float* L, float* R, size_t m, bool limiterOn) {
+        applyPostGain(L, R, m);
+        if (dspBypass_) return;
+        if (limiterOn) {
+            limiter_.process(L, R, m);
+        } else {
+            // Bit-pontosan érintetlen [-1.0, 1.0] között; csak a túlcsorduló csúcsokat vágjuk,
+            // megelőzve az ALSA integer túlcsordulást / négyszögesítést
+            for (size_t i = 0; i < m; ++i) {
+                if (L[i] > 1.0f) L[i] = 1.0f; else if (L[i] < -1.0f) L[i] = -1.0f;
+                if (R[i] > 1.0f) R[i] = 1.0f; else if (R[i] < -1.0f) R[i] = -1.0f;
+            }
+        }
     }
 
     /** EasyEffects Convolver::process egy példányra (ready ág). */
@@ -765,8 +886,12 @@ private:
     }
 
     void processChunk(float* L, float* R, size_t m) {
+        const bool stageHere = !stageOutside_.load(std::memory_order_relaxed);
         // 384 kHz fölött a modulok (LSP) nem futhatnak: a jel bitpontosan, érintetlenül megy tovább
-        if (dspBypass_) return;
+        if (dspBypass_) {
+            if (stageHere) applyPostGain(L, R, m);
+            return;
+        }
         quantum_.store(static_cast<uint32_t>(m), std::memory_order_relaxed);
         const ParamData& d = current_;
 
@@ -848,23 +973,14 @@ private:
         if (d.has(kFlagAutogain)) autogain_.process(L, R, m);
         if (d.has(kFlagOutStage)) outStage_.processChannels(L, R, m);
 
-        if (d.has(kFlagLimiter)) {
-            limiter_.process(L, R, m);
-        } else {
-            // Bit-pontosan érintetlen [-1.0, 1.0] között; csak a túlcsorduló csúcsokat vágjuk,
-            // megelőzve az ALSA integer túlcsordulást / négyszögesítést
-            for (size_t i = 0; i < m; ++i) {
-                if (L[i] > 1.0f) L[i] = 1.0f; else if (L[i] < -1.0f) L[i] = -1.0f;
-                if (R[i] > 1.0f) R[i] = 1.0f; else if (R[i] < -1.0f) R[i] = -1.0f;
-            }
-        }
+        if (stageHere) runOutputStage(L, R, m, d.has(kFlagLimiter));
 
         if (fade_ != Fade::None) applyFade(L, R, m);
         const float og = outGainTarget_.load(std::memory_order_relaxed);
         if (og != 1.0f || outGainCur_ != 1.0f) applyOutputGain(L, R, m, og);
         // Dither a legvégén, csak ha a lánc vagy az előtte lévő feldolgozás módosítja a jelet (érintetlen jelnél bitpontos marad)
         if (d.has(kFlagOutStage) && d.ditherMode != 0 &&
-            (modifiesSignal(d) || outGainCur_ != 1.0f || inputModified_.load(std::memory_order_relaxed)))
+            (modifiesSignal(d) || outGainCur_ != 1.0f || (stageHere && postCur_ != 1.0f) || inputModified_.load(std::memory_order_relaxed)))
             outStage_.processDither(L, R, m);
     }
 
@@ -1092,6 +1208,13 @@ private:
     float preampCur_ = 1.0f, preampTarget_ = 1.0f, preampStep_ = 0.0f;
     float convIn_ = 1.0f, convOut_ = 1.0f, convDry_ = 0.0f, convWet_ = 1.0f;
     float outGainCur_ = 1.0f;           // a kimeneti hangerő pillanatnyi értéke (setOutputGain)
+    // Kimeneti fokozat (több kimenet): a limiter előtti szorzó, és keresztváltóban az utaknak átadott beállítás
+    float postCur_ = 1.0f, postTo_ = 1.0f, postStep_ = 0.0f;
+    uint32_t postLeft_ = 0;
+    std::atomic<bool> stageOutside_{false};   // írja: a hangszál; a mérő más szálról olvassa
+    std::atomic<float> stageGr_{0.0f};
+    ParamData stageParams_{};
+    uint32_t stageEpoch_ = 0, stageFlushes_ = 0;
     bool convHold_ = false;             // ürítés után a konvolver régi példánya nem szól (csak a valós idejű szál)
     std::vector<float> aL_, aR_, bL_, bR_, dryL_, dryR_;
     Stage irStage_;
