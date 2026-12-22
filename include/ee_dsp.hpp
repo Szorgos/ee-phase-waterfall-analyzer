@@ -357,8 +357,16 @@ public:
     void update(const ParamData& d);
     /** Helyben végzett sztereó feldolgozás. */
     void process(float* L, float* R, size_t n);
-    /** Késleltetés mintában (IIR: 0, FFT: FFT méret). */
+    /**
+     * A ténylegesen futó mód: ettől a mintavételtől az IIR (0) helyett az FFT 512 (2) fut, kb. 11 ms késleltetéssel. A
+     * többi mód változatlan. A késésbecslés (live_quality.hpp) és az állapotsor is ezt használja.
+     */
+    static constexpr uint32_t kIirRateLimit = 176400;
+    static int32_t effectiveMode(int32_t mode, uint32_t sampleRate);
+    /** Késleltetés mintában (IIR: 0, FFT: FFT méret; a ténylegesen futó módé). */
     size_t latency() const;
+    /** A biztonsági őr ennyiszer nullázott (NaN vagy végtelen a kimeneten; bármely szálról). */
+    uint64_t guardTrips() const;
     void reset();
     /** A görbe számított kimeneti maximális erősítése lineárisan (EasyEffects outGain). */
     float outputGain() const;

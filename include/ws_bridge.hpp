@@ -2490,8 +2490,9 @@ private:
     }
 
     /** A ténylegesen futó modulmódok (a felület ezt mutatja a mentett mód mellett). */
-    static void appendModes(std::string& s, const ParamData& d) {
-        s += ",\"modes\":{\"eq\":" + std::to_string(d.eqMode) + ",\"loudness\":" + std::to_string(d.loudMode) +
+    static void appendModes(std::string& s, const ParamData& d, uint32_t sr) {
+        s += ",\"modes\":{\"eq\":" + std::to_string(d.eqMode) +
+             ",\"loudness\":" + std::to_string(ee::Loudness::effectiveMode(d.loudMode, sr)) +
              ",\"mono\":" + std::to_string(d.monoMode) + ",\"subsonic\":" + std::to_string(d.subsonicMode) +
              ",\"limiterOversampling\":" + std::to_string(d.limOversampling) + "}";
     }
@@ -2598,12 +2599,12 @@ private:
             first = false;
         }
         s += "]";
-        appendModes(s, live);
+        appendModes(s, live, sr);
         s += "},\"player\":{\"ms\":";
         appendFloat(s, playerMs, 1);
         s += ",\"ownChain\":";
         s += ownChain ? "true" : "false";
-        appendModes(s, ownChain ? full : live);
+        appendModes(s, ownChain ? full : live, sr);
         // NINCS MEGVALÓSÍTVA (a terv későbbi lépései): a lejátszó hosszú szűrője Windowson (M4), a lejátszó saját lánca
         // osztott módban (M3, M5), az élő úti felmintavételezés korlátja, és Windowson az élő korlát (M4)
         s += "},\"notImplemented\":[";

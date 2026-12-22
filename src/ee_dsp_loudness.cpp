@@ -6,7 +6,9 @@
  *   - Motor: Linux Studio Plugins (lsp-plugins-loud-comp 1.0.36, loud_comp)
  *   - Szabványok: ISO 226:2003, ISO 226:2023, Fletcher-Munson, Robinson-Dadson
  *   - Üzemmódok:
- *       0: IIR mód (Zero Latency) - Linkwitz-Riley sávok (Fastest: 16, Low: 24, Normal: 32, High: 48, Best: 64 szűrő), 0 minta késleltetés
+ *       0: IIR mód (Zero Latency) - Linkwitz-Riley sávok (Fastest: 16, Low: 24, Normal: 32, High: 48, Best: 64 szűrő), 0 minta késleltetés.
+ *          Saját, double pontosságú szűrősorral (loudness_iir.hpp) az LSP float bankja helyett. 176,4 kHz-től helyette a
+ *          2-es (FFT 512) mód fut, kb. 11 ms késleltetéssel (Loudness::effectiveMode): ott a sok szakasz CPU-igénye túl nagy.
  *       1..7: FFT mód (Linear Phase) - SpectralProcessor (256, 512, 1024, 2048, 4096, 8192, 16384 méret 48 kHz-en).
  *             A méret a mintavétellel kettőhatványokban skálázódik (rank + round(log2(sr / 48000)), 8..16 között),
  *             így a frekvenciafelbontás és a ms-ban mért késleltetés mintavételtől független. Eltérés az LSP-től és az
@@ -22,6 +24,7 @@
  * Az LSP kód LGPL-3.0-or-later (third_party/lsp/lsp-plugins-loud-comp), az Aqulify GPL-3.0.
  */
 #include "ee_dsp.hpp"
+#include "loudness_iir.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -32,7 +35,6 @@
 
 #include <lsp-plug.in/dsp/dsp.h>
 #include <lsp-plug.in/dsp-units/units.h>
-#include <lsp-plug.in/dsp-units/filters/Equalizer.h>
 #include <lsp-plug.in/dsp-units/util/SpectralProcessor.h>
 #include <lsp-plug.in/stdlib/math.h>
 
@@ -66,10 +68,10 @@ namespace meta {
     static constexpr int APPROX_SLOPE[5]       = { 1, 2, 3, 4, 5 };
 }
 
-constexpr size_t EQ_SMOOTH_STEP = 32;
 constexpr size_t NUM_CURVES = 4;
 constexpr float CURVE_APPROX = 0.0005f * M_LN10;
 constexpr size_t LOUD_FILTER_BANDS = meta::FILTER_BANDS; // 64 sáv
+static_assert(loudiir::LoudnessIir::kMaxBands == LOUD_FILTER_BANDS);
 // A legnagyobb tényleges méret: rank 16, 65536 minta (352,8-384 kHz-en a mód 6 és 7 is ennyi). A 17-es rank
 // (131072) NEM használható: az LSP x86 AVX/SSE packed FFT-jének helyben futó bitfordító keverése (packed_scramble_self_*)
 // uint16_t indexet használ, ezért 2^16 fölött hibás; a SpectralProcessor helyben futtatja az FFT-t. Mérés (test_dsp,
@@ -120,7 +122,7 @@ inline size_t effectiveRank(int32_t mode, int shift) {
 
 struct Loudness::Impl {
     uint32_t sampleRate_ = 48000;
-    dspu::Equalizer equalizer_[2];
+    loudiir::LoudnessIir iir_;
     dspu::SpectralProcessor proc_[2];
 
     // Előre lefoglalt pufferek (valós idejű szálban nincs allokáció)
@@ -138,16 +140,15 @@ struct Loudness::Impl {
     float fftMaxGain_ = 1.0f;
 
     float vGains_[LOUD_FILTER_BANDS];
-    float vOldGains_[LOUD_FILTER_BANDS];
     float freqs_[LOUD_FILTER_BANDS];
 
     size_t nFilters_ = meta::APPROX_FILTERS[2]; // Alapértelmezett: 32 szűrő (Normal)
-    int32_t currentMode_ = 5;  // 0: IIR, 1..7: FFT (alapérték: 5 = FFT 4096)
+    int32_t wantedMode_ = 5;   // a beállított mód: 0: IIR, 1..7: FFT (alapérték: 5 = FFT 4096)
+    int32_t currentMode_ = 5;  // a futó mód (effectiveMode: nagy mintavételen az IIR helyett FFT 512)
     size_t currentRank_ = 12;  // FFT rank
     int32_t currentStd_ = 1;   // Görbeszabvány (alapérték: 1 = ISO 226:2003)
     int32_t currentApprox_ = 2; // IIR fokozat (alapérték: 2 = Normal, 32 szűrő)
     float currentVolume_ = -999.0f; // Hangerőszint
-    bool smooth_ = false;
 
     float inGain_ = 1.0f;
     float outGain_ = 1.0f;
@@ -155,7 +156,9 @@ struct Loudness::Impl {
     bool hclip_ = false;
     float hclipRangeDb_ = 6.0f;
     float hclipLvl_ = 1.0f;
+    float hclipRampLvl_ = 0.0f;   // IIR módban, szintváltás közben: a régi és az új küszöb közül a nagyobb
     std::atomic<bool> clipping_{false};
+    std::atomic<uint64_t> guardTrips_{0};
     size_t latency_ = 0;
 
     Impl() {
@@ -170,27 +173,21 @@ struct Loudness::Impl {
         buildBinTables();
 
         dsp::fill(vGains_, 1.0f, LOUD_FILTER_BANDS);
-        dsp::fill(vOldGains_, 1.0f, LOUD_FILTER_BANDS);
         dsp::fill(freqs_, 1000.0f, LOUD_FILTER_BANDS);
 
         for (int ch = 0; ch < 2; ++ch) {
-            equalizer_[ch].init(LOUD_FILTER_BANDS, 0);
-            equalizer_[ch].set_mode(dspu::EQM_IIR);
-            equalizer_[ch].set_sample_rate(sampleRate_);
-
             proc_[ch].init(MAX_FFT_RANK);
             proc_[ch].bind(processSpectrumCb, this, &proc_[ch]);
             proc_[ch].set_phase(0.5f * ch);
         }
 
-        updateCurves(0.0f, currentStd_, currentMode_, currentApprox_, true);
+        updateCurves(0.0f, currentStd_, wantedMode_, currentApprox_, true);
     }
 
     ~Impl() {
         for (int ch = 0; ch < 2; ++ch) {
             proc_[ch].unbind();
             proc_[ch].destroy();
-            equalizer_[ch].destroy();
         }
     }
 
@@ -198,14 +195,11 @@ struct Loudness::Impl {
         sr = sr > 0 ? sr : 48000;
         if (sampleRate_ == sr) return;
         sampleRate_ = sr;
-        for (int ch = 0; ch < 2; ++ch) {
-            equalizer_[ch].set_sample_rate(sampleRate_);
-        }
         rankShift_ = rankShiftFor(sampleRate_);
         buildBinTables();
         const float vol = (currentVolume_ < -500.0f) ? 0.0f : currentVolume_;
         currentVolume_ = -999.0f;
-        updateCurves(vol, currentStd_, currentMode_, currentApprox_, true);
+        updateCurves(vol, currentStd_, wantedMode_, currentApprox_, true);
     }
 
     /**
@@ -241,7 +235,9 @@ struct Loudness::Impl {
         dsp::mul2(buf, vFreqApply_, count);
     }
 
-    void updateCurves(float volume, int32_t stdIdx, int32_t mode, int32_t approx, bool force) {
+    void updateCurves(float volume, int32_t stdIdx, int32_t wantedMode, int32_t approx, bool force) {
+        wantedMode_ = wantedMode;
+        const int32_t mode = Loudness::effectiveMode(wantedMode, sampleRate_);
         const size_t rank = effectiveRank(mode, rankShift_);
         const bool modeChanged = (mode != currentMode_);
         const bool stdChanged = (stdIdx != currentStd_);
@@ -255,7 +251,6 @@ struct Loudness::Impl {
         if (modeChanged || rankChanged) {
             for (int ch = 0; ch < 2; ++ch) {
                 proc_[ch].reset();
-                equalizer_[ch].reset();
             }
         }
 
@@ -263,17 +258,16 @@ struct Loudness::Impl {
 
         if (mode == 0) {
             // IIR mód
-            smooth_ = !force && !modeChanged && !stdChanged && !approxChanged;
+            const bool smooth = !force && !modeChanged && !stdChanged && !approxChanged;
             currentMode_ = mode;
             currentStd_ = stdIdx;
             currentApprox_ = approx;
             currentVolume_ = volume;
             latency_ = 0;
 
-            updateIirCurve(c, volume, approx);
+            updateIirCurve(c, volume, approx, smooth);
         } else {
             // FFT mód
-            smooth_ = false;
             currentMode_ = mode;
             currentRank_ = rank;
             currentStd_ = stdIdx;
@@ -289,7 +283,8 @@ struct Loudness::Impl {
         }
     }
 
-    void updateIirCurve(const freq_curve_t* c, float volume, int32_t approx) {
+    /** smooth: csak a hangerő változott, a szűrősor átcsúszik az új erősítésekre; különben üres memóriával indul. */
+    void updateIirCurve(const freq_curve_t* c, float volume, int32_t approx, bool smooth) {
         approx = std::clamp(approx, 0, 4);
         nFilters_ = meta::APPROX_FILTERS[approx];
         const int slope = meta::APPROX_SLOPE[approx];
@@ -334,42 +329,9 @@ struct Loudness::Impl {
             dsp::fill(vGains_, vol, nFilters_);
         }
 
-        if (!smooth_) {
-            dsp::copy(vOldGains_, vGains_, nFilters_);
-        }
-
         curveMaxGain_ = dsp::max(vGains_, nFilters_);
 
-        // Equalizer szűrők beállítása (Slope = meta::APPROX_SLOPE[approx])
-        dspu::filter_params_t fp;
-        fp.nType = dspu::FLT_NONE;
-        fp.nSlope = slope;
-        fp.fFreq = 0.0f;
-        fp.fFreq2 = 0.0f;
-        fp.fGain = GAIN_AMP_0_DB;
-        fp.fQuality = 0.0f;
-
-        for (size_t i = 0; i < LOUD_FILTER_BANDS; ++i) {
-            if (i >= nFilters_) {
-                fp.nType = dspu::FLT_NONE;
-            } else if (i == 0) {
-                fp.nType = dspu::FLT_BT_LRX_LOSHELF;
-                fp.fFreq = freqs_[0];
-                fp.fFreq2 = freqs_[i];
-            } else if (i < nFilters_ - 1) {
-                fp.nType = dspu::FLT_BT_LRX_LADDERPASS;
-                fp.fFreq = freqs_[i - 1];
-                fp.fFreq2 = freqs_[i];
-            } else {
-                fp.nType = dspu::FLT_BT_LRX_HISHELF;
-                fp.fFreq = freqs_[i - 1];
-                fp.fFreq2 = fp.fFreq;
-            }
-            fp.fGain = vGains_[i];
-
-            equalizer_[0].set_params(i, &fp);
-            equalizer_[1].set_params(i, &fp);
-        }
+        iir_.set(freqs_, vGains_, nFilters_, slope, sampleRate_, smooth);
     }
 
     /**
@@ -429,7 +391,9 @@ struct Loudness::Impl {
         hclip_ = (d.loudHclip != 0);
         hclipRangeDb_ = d.loudHclipRangeDb;
 
+        const float oldLvl = iir_.ramping() ? std::max(hclipLvl_, hclipRampLvl_) : hclipLvl_;
         updateCurves(d.loudVolumeDb, d.loudStd, d.loudMode, d.loudApprox, false);
+        hclipRampLvl_ = oldLvl;
 
         if (hclip_) {
             const float range = dbToGain(hclipRangeDb_);
@@ -444,33 +408,30 @@ struct Loudness::Impl {
         }
     }
 
-    void processIirSmooth(float* L, float* R, size_t samples) {
-        dspu::filter_params_t fp;
-        const float den = 1.0f / static_cast<float>(samples);
+    /**
+     * Biztonsági őr (valós idejű: foglalás, zár, naplózás nélkül), az EQ-éval azonos szabállyal: ha a blokkban NaN vagy
+     * végtelen minta van, a blokk csend lesz, és a szűrők, illetve az FFT-pufferek állapota nullázódik, hogy a hiba ne
+     * maradjon bennük. A véges minta érintetlen. @return true: ép a blokk
+     */
+    bool guard(float* L, float* R, size_t n) {
+        if (allFinite(L, n) && allFinite(R, n)) return true;
+        std::memset(L, 0, n * sizeof(float));
+        std::memset(R, 0, n * sizeof(float));
+        iir_.clearState();
+        for (int ch = 0; ch < 2; ++ch) proc_[ch].reset();
+        guardTrips_.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
 
-        for (size_t offset = 0; offset < samples; ) {
-            const size_t count = std::min(samples - offset, EQ_SMOOTH_STEP);
-            const float k = static_cast<float>(offset) * den;
-
-            for (size_t j = 0; j < nFilters_; ++j) {
-                equalizer_[0].get_params(j, &fp);
-                fp.fGain = vOldGains_[j] * std::exp(std::log(vGains_[j] / vOldGains_[j]) * k);
-                equalizer_[0].set_params(j, &fp);
-                equalizer_[1].set_params(j, &fp);
-            }
-
-            equalizer_[0].process(L + offset, L + offset, count);
-            equalizer_[1].process(R + offset, R + offset, count);
-            offset += count;
+    static bool allFinite(const float* x, size_t n) {
+        // Bitvizsgálat (a kitevő csupa 1: végtelen vagy NaN); fordítói kapcsolótól (fast-math) függetlenül működik
+        uint32_t bad = 0;
+        for (size_t i = 0; i < n; ++i) {
+            uint32_t u;
+            std::memcpy(&u, &x[i], sizeof u);
+            bad |= static_cast<uint32_t>((u & 0x7f800000u) == 0x7f800000u);
         }
-
-        dsp::copy(vOldGains_, vGains_, nFilters_);
-        for (size_t j = 0; j < nFilters_; ++j) {
-            equalizer_[0].get_params(j, &fp);
-            fp.fGain = vGains_[j];
-            equalizer_[0].set_params(j, &fp);
-            equalizer_[1].set_params(j, &fp);
-        }
+        return bad == 0;
     }
 
     void process(float* L, float* R, size_t n) {
@@ -484,22 +445,21 @@ struct Loudness::Impl {
         }
 
         // 2. Loudness kompenzáció (IIR vagy FFT)
+        float lvl = hclipLvl_;
         if (currentMode_ == 0) {
-            if (smooth_) {
-                processIirSmooth(L, R, n);
-                smooth_ = false;
-            } else {
-                equalizer_[0].process(L, L, n);
-                equalizer_[1].process(R, R, n);
-            }
+            // Szintváltás közben a jel még a régi szinten is lehet: a védelem addig ne az új, kisebb küszöbre vágjon
+            if (iir_.ramping()) lvl = std::max(lvl, hclipRampLvl_);
+            iir_.process(L, R, n);
         } else {
             proc_[0].process(L, L, n);
             proc_[1].process(R, R, n);
         }
 
-        // 3. Hard-clipping védelem (az EasyEffects szerint a plugin kimenetén, a kimeneti erősítés ELŐTT)
+        // 3. Biztonsági őr: a vágás ELŐTT, mert a vágás a NaN-t véges értékre cserélhetné, és a hiba az állapotban maradna
+        if (!guard(L, R, n)) return;
+
+        // 4. Hard-clipping védelem (az EasyEffects szerint a plugin kimenetén, a kimeneti erősítés ELŐTT)
         if (hclip_) {
-            const float lvl = hclipLvl_;
             const float maxL = dsp::abs_max(L, n);
             const float maxR = dsp::abs_max(R, n);
             if (maxL > lvl || maxR > lvl) {
@@ -509,10 +469,11 @@ struct Loudness::Impl {
             }
         }
 
-        // 4. Kimeneti erősítés
+        // 5. Kimeneti erősítés (float-túlcsordulás itt is lehet)
         if (outGain_ != 1.0f) {
             dsp::mul_k2(L, outGain_, n);
             dsp::mul_k2(R, outGain_, n);
+            guard(L, R, n);
         }
     }
 
@@ -521,10 +482,8 @@ struct Loudness::Impl {
     }
 
     void reset() {
-        for (int ch = 0; ch < 2; ++ch) {
-            equalizer_[ch].reset();
-            proc_[ch].reset();
-        }
+        iir_.reset();
+        for (int ch = 0; ch < 2; ++ch) proc_[ch].reset();
         clipping_.store(false, std::memory_order_relaxed);
     }
 };
@@ -542,6 +501,14 @@ void Loudness::update(const ParamData& d) {
 
 void Loudness::process(float* L, float* R, size_t n) {
     p_->process(L, R, n);
+}
+
+int32_t Loudness::effectiveMode(int32_t mode, uint32_t sampleRate) {
+    return mode == 0 && sampleRate >= kIirRateLimit ? 2 : mode;
+}
+
+uint64_t Loudness::guardTrips() const {
+    return p_->guardTrips_.load(std::memory_order_relaxed);
 }
 
 size_t Loudness::latency() const {

@@ -802,6 +802,7 @@
   "loud.stdRobinson": "Robinson–Dadson",
   "loud.stdIso2023": "ISO 226:2023",
   "loud.modeIir": "IIR (μηδενική καθυστέρηση)",
+  "loud.iirHighRate": "From 176.4 kHz, FFT 512 runs instead (about 11 ms latency).",
   "loud.modeFft256": "FFT 256",
   "loud.modeFft512": "FFT 512",
   "loud.modeFft1024": "FFT 1024",

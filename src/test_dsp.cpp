@@ -2462,6 +2462,8 @@ static void testLoudnessSampleRateScaling() {
             { 48000, 5, 4096 },    { 48000, 7, 16384 },   { 88200, 5, 8192 },    { 96000, 5, 8192 },
             { 96000, 7, 32768 },   { 176400, 5, 16384 },  { 192000, 5, 16384 },  { 192000, 7, 65536 },
             { 352800, 7, 65536 },  { 384000, 1, 2048 },   { 384000, 5, 32768 },  { 384000, 6, 65536 },
+            { 48000, 0, 0 },       { 96000, 0, 0 },       { 176400, 0, 2048 },   { 192000, 0, 2048 },
+            { 352800, 0, 4096 },   { 384000, 0, 4096 },   // az IIR (0) helyett 176,4 kHz-től FFT 512 fut
             { 384000, 7, 65536 },  // felső határ: rank 16 (a 131072-es méret az LSP helyben futó FFT-jével hibás)
         };
         bool allOk = true;
@@ -4845,6 +4847,24 @@ static void testLiveQuality() {
                   e48.eqMode == 0 && e192.eqMode == 0,
               "Legjobb élő: 48 kHz-en Loudness IIR, 192 kHz-en és Pi-n 2-es mód (%d / %d / %d)", e48.loudMode, e192.loudMode,
               ePi.loudMode);
+        // 176,4 kHz-től nincs késleltetés nélküli Loudness: a 0-s mód nem lépés lefelé, a léptetés jelzése is csak akkor
+        // van, ha a mód tényleg változott
+        {
+            ParamData q = transparentParams();
+            q.set(kFlagLoudness, true); q.loudMode = 0;
+            q.set(kFlagLimiter, true); q.limOversampling = 22; q.limLookaheadMs = 8.0f; q.liveCapMs = 10;
+            sanitizeParams(q);
+            uint32_t o0 = 0, o1 = 0, o5 = 0;
+            const ParamData r0 = eff(q, 192000.0, true, false, &o0);
+            q.loudMode = 1;
+            const ParamData r1 = eff(q, 192000.0, true, false, &o1);
+            q.loudMode = 5;
+            const ParamData r5 = eff(q, 192000.0, true, false, &o5);
+            CHECK(r0.loudMode == 0 && o0 == liveq::kOvLimiter && r1.loudMode == 1 && o1 == liveq::kOvLimiter &&
+                      r5.loudMode == 2 && o5 == (liveq::kOvLoud | liveq::kOvLimiter),
+                  "192 kHz, 10 ms korlát: Loudness 0 -> %d (0x%02X), 1 -> %d (0x%02X), 5 -> %d (0x%02X)", r0.loudMode, o0,
+                  r1.loudMode, o1, r5.loudMode, o5);
+        }
         // Korlát nélkül (lejátszó lánca, vagy liveCapMs = 0): bájtra a felhasználóé
         ParamData noCap = best;
         noCap.liveCapMs = 0;
@@ -4879,13 +4899,14 @@ static void testLiveQuality() {
             std::vector<Cfg> cfgs;
             for (int32_t eq = 0; eq <= 3; ++eq)
                 for (int32_t dec = 0; dec <= 3; dec += 3) cfgs.push_back({ eq, dec, 0, 0, false });
-            for (int32_t loud = 1; loud <= 7; ++loud) cfgs.push_back({ 0, 0, loud, 0, false });
+            // loud: 0 = kikapcsolva, 1–7 = FFT, 8 = bekapcsolva IIR (0-s) módban (192 kHz-en helyette FFT 512 fut)
+            for (int32_t loud = 1; loud <= 8; ++loud) cfgs.push_back({ 0, 0, loud, 0, false });
             cfgs.push_back({ 0, 0, 0, 22, false });
             if (sr == 48000.0 || sr == 192000.0) cfgs.push_back({ 0, 0, 0, 0, true });
             for (const Cfg& c : cfgs) {
                 ParamData d = delayingParams();
                 d.eqMode = c.eq; d.eqDecramp = c.dec;
-                d.set(kFlagLoudness, c.loud != 0); d.loudMode = c.loud;
+                d.set(kFlagLoudness, c.loud != 0); d.loudMode = c.loud == 8 ? 0 : c.loud;
                 d.limOversampling = c.lim;
                 d.subsonicMode = c.fir ? 1 : 0; d.monoMode = c.fir ? 1 : 0;
                 sanitizeParams(d);
@@ -4895,10 +4916,11 @@ static void testLiveQuality() {
                              limR = chain.limiterLatencySamples(), subR = chain.subsonicLatencySamples(),
                              monoR = chain.monoLatencySamples();
                 const ParamData& p = chain.params();
-                const size_t eqE = liveq::eqLatency(p, rate), loudE = liveq::loudnessLatency(p.has(kFlagLoudness) ? p.loudMode : 0, rate),
+                const size_t eqE = liveq::eqLatency(p, rate), loudE = p.has(kFlagLoudness) ? liveq::loudnessLatency(p.loudMode, rate) : 0,
                              limE = liveq::limiterLatency(p, rate), subE = liveq::subsonicLatency(p, rate),
                              monoE = liveq::monoLatency(p, fir);
                 const bool ok = eqE >= eqR && eqE - eqR <= liveq::kOversamplerMaxLatency && loudE == loudR &&
+                                (c.loud != 8 || loudR == (rate >= 176400 ? size_t{2048} : size_t{0})) &&
                                 limE >= limR && limE - limR <= 2 * liveq::kOversamplerMaxLatency + 2 && subE == subR && monoE == monoR;
                 ++cases;
                 if (!ok) {
@@ -4910,7 +4932,7 @@ static void testLiveQuality() {
                 }
             }
         }
-        CHECK(estOk, "becslő: %d eset (44,1–192 kHz, EQ-mód × decramp, Loudness 1–7, limiter-túlmintavételezés, FIR-ágak): "
+        CHECK(estOk, "becslő: %d eset (44,1–192 kHz, EQ-mód × decramp, Loudness 0–7, limiter-túlmintavételezés, FIR-ágak): "
                      "becsült >= jelentett, a különbség legfeljebb a túlmintavételező", cases);
     }
 

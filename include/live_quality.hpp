@@ -180,8 +180,12 @@ inline FirLatency firLatencyFor(uint32_t sr) {
 /** Az LSP Oversampler legnagyobb késleltetése (Lanczos 24 bit, lsp-dsp-units Oversampler::latency). */
 constexpr size_t kOversamplerMaxLatency = 62;
 
-/** A Loudness késleltetése: 1 << rang, a rang a mód 48 kHz-es mérete a rátához igazítva, 8..16 (ee_dsp_loudness.cpp). */
+/**
+ * A Loudness késleltetése: 1 << rang, a rang a mód 48 kHz-es mérete a rátához igazítva, 8..16 (ee_dsp_loudness.cpp). Az
+ * IIR módé 0, kivéve 176,4 kHz-től, ahol helyette az FFT 512 fut (ee::Loudness::effectiveMode).
+ */
 inline size_t loudnessLatency(int32_t mode, uint32_t sr) {
+    mode = ee::Loudness::effectiveMode(mode, sr);
     if (mode <= 0 || sr == 0) return 0;
     static constexpr int kRank[8] = { 0, 8, 9, 10, 11, 12, 13, 14 };
     const int shift = static_cast<int>(std::lround(std::log2(static_cast<double>(sr) / 48000.0)));
@@ -232,7 +236,7 @@ inline size_t monoLatency(const ParamData& d, const FirLatency& fir) {
  */
 inline size_t chainLatency(const ParamData& d, uint32_t sr, const FirLatency& fir, bool playerRank = false) {
     if (sr == 0 || sr > audioopt::kMaxDspRate) return 0;
-    return eqLatency(d, sr, playerRank) + loudnessLatency(d.has(kFlagLoudness) ? d.loudMode : 0, sr) + subsonicLatency(d, sr) +
+    return eqLatency(d, sr, playerRank) + (d.has(kFlagLoudness) ? loudnessLatency(d.loudMode, sr) : 0) + subsonicLatency(d, sr) +
            monoLatency(d, fir) + limiterLatency(d, sr);
 }
 
@@ -255,7 +259,8 @@ inline constexpr OverrideName kOverrideNames[] = {
  * Az élő út hatásos beállítása helyben. Ha a becsült késés (chainLatency) a d.liveCapMs fölött van, sorban lefelé lép:
  * 1. EQ -> IIR; 2. mélyvágás -> IIR; 3. mono -> IIR; 4. Loudness -> a Legjobb fokozatban IIR (176,4 kHz alatt, nem
  * Raspberry Pi-n; a 8. döntés), különben a 4-es, a 2-es, végül a 0-s (IIR) mód közül az első, amelyik a korlát alá
- * visz (a 3-as nem pontosabb a 2-esnél, az 1-es pontatlanabb, terv 1.2); 5. a limiter túlmintavételezése -> ki.
+ * visz (a 3-as nem pontosabb a 2-esnél, az 1-es pontatlanabb, terv 1.2; 176,4 kHz-től a 2-es az utolsó, mert ott a 0-s
+ * helyett is az fut); 5. a limiter túlmintavételezése -> ki.
  * Minden lépés után újraszámol, és megáll, amint a korlát alá ért. liveCapMs = 0: nincs korlát, d érintetlen.
  * lowPower: Raspberry Pi (a Legjobb fokozat élő Loudness-e ott a 2-es mód). A szintek, a görbék, a be/ki állapot és a
  * hangerő nem változnak. @return a lefelé léptetett modulok (Override bitjei).
@@ -283,17 +288,19 @@ inline uint32_t applyLive(ParamData& d, uint32_t sr, bool lowPower, const FirLat
         if (!over()) return ov;
     }
     if (d.has(kFlagLoudness) && d.loudMode != 0) {
-        ov |= kOvLoud;
-        if (bestTier && sr < 176400 && !lowPower) {
+        const int32_t before = d.loudMode;
+        if (bestTier && ee::Loudness::effectiveMode(0, sr) == 0 && !lowPower) {
             d.loudMode = 0;
         } else {
             static constexpr int32_t kSteps[] = { 4, 2, 0 };
             for (const int32_t m : kSteps) {
                 if (m != 0 && m >= d.loudMode) continue;
+                if (ee::Loudness::effectiveMode(m, sr) != m) break;   // ezen a rátán nincs késleltetés nélküli mód
                 d.loudMode = m;
                 if (!over()) break;
             }
         }
+        if (d.loudMode != before) ov |= kOvLoud;
         if (!over()) return ov;
     }
     if (d.has(kFlagLimiter) && d.limOversampling != 0) {
