@@ -18,6 +18,7 @@
 #endif
 #include "install_ops.hpp"
 #include "cable_ops.hpp"
+#include "default_devices.hpp"
 #include "wizard_layout.hpp"
 #include "firewall.hpp"
 #include "aq_i18n.hpp"
@@ -61,6 +62,7 @@ struct Result {
     bool apoOldPluginLeft = false;   // ilyenkor egy korábbi telepítés pluginja az Equalizer APO mappájában maradt
     bool apoInstalledNow = false;
     cable::Result cable;   // a hangkábel lépésének eredménye (NotRequested, ha nem kérték)
+    bool defaultsLost = false;   // a Windows a kábelre váltott, és a korábbi hangeszközt nem sikerült visszaállítani
     std::wstring message;
 };
 
@@ -287,7 +289,7 @@ public:
         regWriteDword(HKEY_LOCAL_MACHINE, kUninstallKey, L"EstimatedSize", 12 * 1024);
 
         // 5. VB-CABLE, csak kérésre. Az Aqulify ekkor már teljesen települt: a hangkábel hibája ezen nem változtat.
-        if (opt.installCable) res.cable = installCable(opt);
+        if (opt.installCable) res.cable = installCable(opt, res.defaultsLost);
         progress(100);
         phase(T(Msg::setup_phaseDone));
         res.ok = true;
@@ -297,7 +299,7 @@ public:
 
 private:
     /** A gyártó csomagjának letöltése, ellenőrzése és a telepítőjének futtatása (cable_ops.hpp). */
-    cable::Result installCable(const Options& opt) {
+    cable::Result installCable(const Options& opt, bool& defaultsLost) {
         progress(92);
         cable::Hooks hooks;
         hooks.cancel = &cancel;
@@ -309,11 +311,16 @@ private:
         // Bejegyzett, de hangeszköz nélküli kábelnél a varázslóban a felhasználó kifejezetten az újratelepítést jelölte
         // be; csendes módban ilyenkor nem telepítünk rá (valószínűleg csak az újraindítás hiányzik)
         hooks.reinstall = !silent;
-        hooks.step = [this, silent](cable::Step s) {
+        // A kábel megjelenésekor a Windows magától arra vált: a gyártó telepítőjének indítása előtt megjegyezzük a
+        // felhasználó hangeszközeit, utána visszaállítjuk (default_devices.hpp)
+        const defaultdev::Ops devOps = defaultdev::systemOps();
+        defaultdev::Defaults devBefore;
+        hooks.step = [this, silent, &devOps, &devBefore](cable::Step s) {
             if (s == cable::Step::Download) {
                 phase(T(Msg::setup_phaseCable));
                 log(T(Msg::setup_logDownload, "url", cable::kVbCablePack46.url));
             } else if (s == cable::Step::Setup) {
+                devBefore = devOps.read();
                 phase(T(Msg::setup_phaseCableInstall));
                 log(T(Msg::setup_logCableStarted));
                 log(T(Msg::setup_logCableWait, "minutes", std::to_wstring(cableSetupTimeoutMs(silent) / 60000)));
@@ -327,6 +334,13 @@ private:
         else if (r.outcome == cable::Outcome::AlreadyInstalled) log(T(Msg::setup_cablePresent));
         else if (r.outcome == cable::Outcome::NoDevice) log(T(Msg::setup_logCableNoDevice, "url", cable::kVbCablePage));
         else if (cable::failed(r.outcome)) log(cableFailureText(r, silent));
+        // Hibás vagy félbemaradt kábeltelepítés után is: a kábel eszköze akkor is megjelenhetett
+        if (defaultdev::setupMayHaveRun(r.outcome)) {
+            const defaultdev::KeepResult k = defaultdev::keepDefaults(devBefore, devOps);
+            defaultsLost = k == defaultdev::KeepResult::Failed;
+            if (k == defaultdev::KeepResult::Restored) log(T(Msg::setup_logDefaultsRestored));
+            else if (defaultsLost) log(T(Msg::setup_defaultsNotRestored));
+        }
         return r;
     }
 };
@@ -860,6 +874,7 @@ private:
                     if (result_.cable.outcome == cable::Outcome::Installed) cableLine = T(Msg::setup_cableInstalled);
                     else if (result_.cable.outcome == cable::Outcome::InstalledUnclean) cableLine = cableUncleanText(result_.cable, false);
                     else if (cable::failed(result_.cable.outcome)) cableLine = cableFailureText(result_.cable, false);
+                    if (result_.defaultsLost) cableLine += L"\n" + T(Msg::setup_defaultsNotRestored);
                     if (result_.apoInstalledNow) t += T(Msg::setup_doneReboot) + L"\n";
                     if (!cableLine.empty()) t += cableLine + L"\n";
                     if (result_.apoInstalledNow || !cableLine.empty()) t += L"\n";

@@ -22,10 +22,12 @@
 #define _UNICODE
 #endif
 #include "../windows/installer/cable_ops.hpp"
+#include "../windows/installer/default_devices.hpp"
 #include "../windows/installer/wizard_layout.hpp"
 
 #include <shellapi.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -331,6 +333,18 @@ int main() {
         endpoint(L"{00000000-0000-0000-0000-000000000004}", 2, L"VB-Audio Virtual Cable");
         CHECK(cable::cableEndpointPresent(HKEY_CURRENT_USER, render.c_str(), 0), "letiltott kábelvégpont: a kábel telepítve van");
         CHECK(!cable::cableEndpointPresent(HKEY_CURRENT_USER, (root + L"\\NincsIlyen").c_str(), 0), "hiányzó végpontlista: nincs kábel");
+
+        // Egy végpont a teljes azonosítója alapján (a hangeszközök visszaállításához, 7b.)
+        auto info = [&](const wchar_t* id) { return defaultdev::endpointInfoIn(HKEY_CURRENT_USER, render.c_str(), id, 0); };
+        endpoint(L"{00000000-0000-0000-0000-000000000004}", 1, L"VB-Audio Virtual Cable");
+        const defaultdev::EndpointInfo cab = info(L"{0.0.0.00000000}.{00000000-0000-0000-0000-000000000004}");
+        const defaultdev::EndpointInfo dac = info(L"{0.0.0.00000000}.{00000000-0000-0000-0000-000000000002}");
+        const defaultdev::EndpointInfo gone = info(L"{0.0.0.00000000}.{00000000-0000-0000-0000-000000000003}");
+        const defaultdev::EndpointInfo none = info(L"{0.0.0.00000000}.{00000000-0000-0000-0000-00000000000f}");
+        CHECK(cab.cable && cab.active, "végpont azonosítóval: a kábel, használható");
+        CHECK(!dac.cable && dac.active, "végpont azonosítóval: valódi eszköz, használható");
+        CHECK(gone.cable && !gone.active, "végpont azonosítóval: eltávolított kábel, nem használható");
+        CHECK(!none.cable && !none.active && !info(L"").active && !info(L"nem azonosító").active, "ismeretlen vagy hibás azonosító: semmi");
 
         // A kettő együtt: a bejegyzés hangeszköz nélkül NEM „nincs teendő”, hanem külön állapot
         using cable::Presence;
@@ -669,6 +683,113 @@ int main() {
         calls = 0;
         got = cable::waitForPresence([&] { ++calls; return Presence::Absent; }, 0, 10);
         CHECK(got == Presence::Absent && calls == 1, "0 várakozási idővel egyetlen felderítés");
+    }
+
+    // ---------------------------------------------------------------- 7b. a Windows hangeszközei a kábel után is a régiek
+    std::printf("\n[7b] A Windows alapértelmezett hangeszközei (szimulált gépen; a valódi beállításhoz nem nyúl)\n");
+    {
+        using namespace defaultdev;
+        const std::wstring spk = L"hangszoro", mic = L"mikrofon", tel = L"fejhallgato", cabOut = L"kabel-be", cabIn = L"kabel-ki";
+        // A szimulált gép: a Windows a megadott lépésben (alvásnál) vált a kábelre
+        struct Pc {
+            Defaults now;
+            bool spkActive = true;
+            bool stuck = false;            // az átállítás „sikerül”, de nem marad meg
+            std::vector<DWORD> switchAt;   // ennyi eltelt idő után vált (ismét) a kábelre
+            DWORD t = 0;
+            int sets = 0;
+        };
+        auto ops = [&](Pc& pc) {
+            Ops o;
+            o.read = [&pc] { return pc.now; };
+            o.set = [&pc](size_t s, const std::wstring& id) {
+                ++pc.sets;
+                if (!pc.stuck) pc.now[s] = id;
+                return true;
+            };
+            o.info = [&](EDataFlow, const std::wstring& id) {
+                return EndpointInfo{ id == cabOut || id == cabIn, id != spk || pc.spkActive };
+            };
+            o.sleep = [&](DWORD ms) {
+                pc.t += ms;
+                for (const DWORD at : pc.switchAt)
+                    if (pc.t - ms < at && at <= pc.t) pc.now = { cabOut, cabOut, pc.now[2], cabIn, cabIn, cabIn };
+            };
+            return o;
+        };
+        const Defaults before = { spk, spk, tel, mic, mic, tel };
+        const Defaults measured = { cabOut, cabOut, tel, cabIn, cabIn, cabIn };   // ahogy a valódi gépen mértük
+        CHECK(slot(eRender, eConsole) == 0 && slot(eCapture, eCommunications) == 5 && slotFlow(3) == eCapture && slotRole(4) == eMultimedia,
+              "a hat érték sorrendje: lejátszó, majd felvevő, szerepenként");
+        {
+            Pc pc;
+            pc.now = measured;
+            CHECK(keepDefaults(before, ops(pc)) == KeepResult::Restored && pc.now == before && pc.sets == 5,
+                  "már átváltott: szerepenként az eredeti áll vissza, a nem váltott szerephez nem nyúl (%d átállítás)", pc.sets);
+            CHECK(pc.t >= kQuietMs, "a visszaállítás után még figyel (%lu ms)", pc.t);
+        }
+        {
+            Pc pc;
+            pc.now = before;
+            pc.switchAt = { 2000, 6000 };
+            CHECK(keepDefaults(before, ops(pc)) == KeepResult::Restored && pc.now == before && pc.sets == 10,
+                  "késve, majd ismét vált: mindkétszer visszaáll");
+        }
+        {
+            Pc pc;
+            pc.now = before;
+            CHECK(keepDefaults(before, ops(pc)) == KeepResult::Untouched && pc.sets == 0 && pc.t == kQuietMs, "nem váltott: semmit nem állít át");
+        }
+        {
+            Pc pc;
+            pc.now = measured;
+            const Defaults own = { cabOut, cabOut, tel, cabIn, cabIn, cabIn };
+            CHECK(keepDefaults(own, ops(pc)) == KeepResult::Untouched && pc.sets == 0, "előtte is a kábelt használta: úgy marad");
+            const Defaults other = { L"regi-kabel", spk, tel, mic, mic, tel };
+            Ops o = ops(pc);
+            const Lookup base = o.info;
+            o.info = [&base](EDataFlow f, const std::wstring& id) { return id == L"regi-kabel" ? EndpointInfo{ true, true } : base(f, id); };
+            CHECK(keepDefaults(other, o) == KeepResult::Restored && pc.now[0] == cabOut && pc.now[1] == spk,
+                  "a kábel korábbi végpontja volt az egyik szerepben: ahhoz nem nyúl, a többi visszaáll");
+        }
+        {
+            Pc pc;
+            pc.now = { tel, tel, tel, tel, tel, tel };
+            CHECK(keepDefaults(before, ops(pc)) == KeepResult::Untouched && pc.sets == 0, "közben más, valódi eszközt választott: az marad");
+        }
+        {
+            Pc pc;
+            pc.now = measured;
+            pc.spkActive = false;
+            CHECK(keepDefaults(before, ops(pc)) == KeepResult::Restored && pc.now[0] == cabOut && pc.now[3] == mic,
+                  "a korábbi hangszóró már nincs jelen: arra nem állít vissza, a felvevőt igen");
+            Pc none;
+            none.now = measured;
+            CHECK(keepDefaults(Defaults{}, ops(none)) == KeepResult::Untouched && none.sets == 0, "előtte nem volt ismert eszköz: nem nyúl semmihez");
+        }
+        {
+            Pc pc;
+            pc.now = measured;
+            pc.stuck = true;
+            CHECK(keepDefaults(before, ops(pc)) == KeepResult::Failed && pc.t == kMaxMs,
+                  "az átállítás nem marad meg: véges idő után hibát jelez, nem sikert");
+        }
+        CHECK(setupMayHaveRun(Outcome::Installed) && setupMayHaveRun(Outcome::InstalledUnclean) && setupMayHaveRun(Outcome::NotDetected) &&
+                  setupMayHaveRun(Outcome::SetupFailed) && setupMayHaveRun(Outcome::TimedOut),
+              "a gyártó telepítőjének elindulása után mindig ellenőriz, hiba után is");
+        CHECK(!setupMayHaveRun(Outcome::NotRequested) && !setupMayHaveRun(Outcome::Unsupported) && !setupMayHaveRun(Outcome::AlreadyInstalled) &&
+                  !setupMayHaveRun(Outcome::NoDevice) && !setupMayHaveRun(Outcome::DownloadFailed) && !setupMayHaveRun(Outcome::VerifyFailed),
+              "ha a gyártó telepítője nem indult el, nem ellenőriz");
+
+        // A valódi gép: csak olvasás
+        const Defaults real = readDefaults();
+        const Ops sys = systemOps();
+        bool known = true;
+        for (size_t s = 0; s < kSlots; ++s) known = known && (real[s].empty() || sys.info(slotFlow(s), real[s]).active);
+        CHECK(known, "a gép valódi alapértelmezett eszközei a rendszerleíró adatbázisban is megvannak, és használhatók");
+        CHECK(readDefaults() == real && planRestore(real, real, sys.info).empty(), "a kiolvasás ismételhető, és önmagához képest nincs teendő");
+        std::printf("  [ADAT] ezen a gépen ismert alapértelmezett eszköz: %d a 6 szerepből\n",
+                    static_cast<int>(kSlots - static_cast<size_t>(std::count(real.begin(), real.end(), std::wstring()))));
     }
 
     // ---------------------------------------------------------------- 8. az ablak elfér a munkaterületen

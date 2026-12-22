@@ -36,6 +36,8 @@
   "setup.cablePresent": "A VB-CABLE már telepítve van ezen a gépen. Nincs teendő.",
   "setup.cableNoDevice": "A VB-CABLE telepítve van ezen a gépen, de a hangeszköze nem látszik. Indítsd újra a gépet: a hangkábel általában csak újraindítás után jelenik meg.\n\nHa újraindítás után sem látszik, itt újratelepítheted. A VB-CABLE a VB-Audio Software szoftvere ({url}), nem az Aqulify része.",
   "setup.logCableNoDevice": "A VB-CABLE telepítve van, de a hangeszköze nem látszik: indítsd újra a gépet. Ha utána sem jelenik meg, telepítsd újra innen: {url}",
+  "setup.logDefaultsRestored": "A Windows a hangkábelre váltott; a telepítő visszaállította a korábbi alapértelmezett hangeszközöket.",
+  "setup.defaultsNotRestored": "A Windows a hangkábelre váltott, és nem sikerült visszaállítani. Válaszd ki újra a hangszóródat és a mikrofonodat a Windows hangbeállításaiban, különben néma maradhat a gép.",
   "setup.cableFailed": "A VB-CABLE nem települt: {reason}. Kézzel innen telepítheted: {url}",
   "setup.cableUnclean": "A VB-CABLE megjelent a gépen, de a telepítése nem zárult le rendben: {reason}. Indítsd újra a gépet; ha a hangkábel ezután sem jelenik meg, telepítsd kézzel innen: {url}",
   "setup.cableErrPrepare": "nem sikerült védett munkamappát létrehozni",

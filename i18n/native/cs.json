@@ -36,6 +36,8 @@
   "setup.cablePresent": "VB-CABLE is already installed on this computer. Nothing to do.",
   "setup.cableNoDevice": "VB-CABLE is installed on this computer, but its audio device is not visible. Restart the computer: the audio cable usually appears only after a restart.\n\nIf it is still missing after a restart, you can reinstall it here. VB-CABLE is software by VB-Audio Software ({url}), not part of Aqulify.",
   "setup.logCableNoDevice": "VB-CABLE is installed, but its audio device is not visible: restart the computer. If it still does not appear, reinstall it from: {url}",
+  "setup.logDefaultsRestored": "Windows switched to the audio cable; the installer has restored the previous default sound devices.",
+  "setup.defaultsNotRestored": "Windows switched to the audio cable and could not be switched back. Select your speakers and microphone again in the Windows sound settings, or the computer may stay silent.",
   "setup.cableFailed": "VB-CABLE was not installed: {reason}. You can install it manually from: {url}",
   "setup.cableUnclean": "VB-CABLE is now present on this computer, but its installation did not finish cleanly: {reason}. Restart the computer; if the audio cable still does not appear, install it manually from: {url}",
   "setup.cableErrPrepare": "a protected working folder could not be created",
