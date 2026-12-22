@@ -413,6 +413,16 @@ public:
         savePoints(MeasureConfig{});
     }
 
+    /** S1: a "room_preserve" cél alapgörbéje a mostani korrekció nélküli pontokból; pont nélkül üres. */
+    std::vector<FreqPoint> preserveReference() const {
+        std::vector<StoredPoint> pts;
+        {
+            std::lock_guard<std::mutex> lk(pointsMu_);
+            for (const auto& p : points_) pts.push_back(withoutIrs(p));
+        }
+        return preserveReference(pts);
+    }
+
     /** A korrekció nélküli pontok száma (az ellenőrző pontok nélkül). */
     size_t pointCount() const {
         std::lock_guard<std::mutex> lk(pointsMu_);
@@ -1571,10 +1581,14 @@ private:
         MeasurementManager mgr;
         MeasureConfig effCfg = cfg;
         if (effCfg.channel.empty()) effCfg.channel = pts.back().channel;
-        mgr.finalize(effCfg, avg, progress);
+        // S1: a "room_preserve" cél a korrekció nélküli pontokból jön (pts), soha nem az ellenőrző mérésből, ezért a
+        // finomító kör és az újraszámolás ugyanazt a célt látja. A két csatorna és az átlag célja közös.
+        std::vector<FreqPoint> preserveRef;
+        if (isPreserveTarget(effCfg)) preserveRef = preserveReference(pts);
+        mgr.finalize(effCfg, avg, progress, &preserveRef);
         if (pL && pR) {
-            mgr.finalize(effCfg, avgL, nullptr);
-            mgr.finalize(effCfg, avgR, nullptr);
+            mgr.finalize(effCfg, avgL, nullptr, &preserveRef);
+            mgr.finalize(effCfg, avgR, nullptr, &preserveRef);
             // Közös előerősítés a két csatornára: a kettő közül a negatívabb, hogy az L/R egyensúly ne tolódjon el
             avg.recommendedPreampDb = std::min(avgL.recommendedPreampDb, avgR.recommendedPreampDb);
         }
@@ -1593,6 +1607,29 @@ private:
         post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped, hasVerify ? &vb : nullptr, &aux,
                         lrBass.valid ? &lrBass : nullptr));
         return true;
+    }
+
+    /**
+     * S1: a "room_preserve" cél alapgörbéje a korrekció nélküli pontokból: a pontok simítatlan teljesítményátlaga; ha
+     * minden pontnak megvan a bal és a jobb görbéje, a két csatorna külön 0 dB-re igazított (300 Hz – 3 kHz) átlagának
+     * közös energiaátlaga. A felület simításától független.
+     */
+    static std::vector<FreqPoint> preserveReference(const std::vector<StoredPoint>& pts) {
+        std::vector<std::vector<FreqPoint>> all, l, r;
+        for (const auto& p : pts) {
+            all.push_back(p.rawResponse);
+            if (p.rawLeft.empty() || p.rawRight.empty()) continue;
+            l.push_back(p.rawLeft);
+            r.push_back(p.rawRight);
+        }
+        auto normalized = [](const std::vector<std::vector<FreqPoint>>& c) {
+            std::vector<FreqPoint> a = powerAveragePositions(c);
+            const float ref = midbandMeanDb(smoothSpectrum(a, 6));
+            for (auto& p : a) p.magDb -= ref;
+            return a;
+        };
+        if (pts.empty() || l.size() != pts.size()) return normalized(all);
+        return powerAveragePositions({ normalized(l), normalized(r) });
     }
 
     /** Teljesítményátlag és 300 Hz – 3 kHz 0 dB-re igazítás (mint a korrekció nélküli görbénél). */

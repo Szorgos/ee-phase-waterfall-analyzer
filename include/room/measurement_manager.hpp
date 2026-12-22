@@ -15,6 +15,7 @@
 #include "deconv.hpp"
 #include "smoothing.hpp"
 #include "auto_eq.hpp"
+#include "preserve_target.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -54,7 +55,7 @@ struct MeasureConfig {
     float maxBoostDb = 3.0f;        // Legnagyobb megengedett kiemelés (összegzetten is, alapból +3 dB)
     float maxCutDb = -24.0f;        // Legnagyobb megengedett vágás
     int maxBands = 10;              // Parametrikus sávok száma
-    std::string targetType = "room_balanced"; // "flat", "room_balanced"/"balanced", "room_warm"/"bass_boost"
+    std::string targetType = "room_balanced"; // "flat", "room_balanced"/"balanced", "room_warm"/"bass_boost", "room_preserve"
     float targetBassDb = 4.0f;      // 20 Hz-es mély cél (dB, -6..+10)
     float targetTrebleDb = -3.0f;   // 20 kHz-es magas cél (dB, -6..+3)
     float targetKneeHz = 160.0f;    // Mély töréspont (Hz, 60..250)
@@ -105,7 +106,10 @@ struct MeasureResult {
     size_t longIrPre = 0;           // a kezdete és az egész mintás csúcs távolsága (mintában; az exporthoz)
 };
 
-/** A célgörbe ténylegesen használt paraméterei ("flat"-nál nem számítanak). */
+/** S1: a cél a mérés saját széles burkolója (preserve_target.hpp), nem rögzített görbe. */
+inline bool isPreserveTarget(const MeasureConfig& cfg) { return cfg.targetType == "room_preserve"; }
+
+/** A célgörbe ténylegesen használt paraméterei ("flat"-nál és "room_preserve"-nél nem számítanak). */
 struct TargetShape { float bassDb = 4.0f, trebleDb = -3.0f, kneeHz = 160.0f; };
 
 inline TargetShape targetShape(const MeasureConfig& cfg) {
@@ -123,6 +127,8 @@ inline TargetShape targetShape(const MeasureConfig& cfg) {
 /**
  * Egységes szobai célgörbe generálása a motorban (log-frekvencián szakaszonként egyenes):
  *  - "flat": 0 dB mindenhol;
+ *  - "room_preserve": a referenceCurve széles burkolója (preserve_target.hpp); a referencia itt a korrekció nélküli mérés
+ *    simítatlan görbéje, a többi típusnál csak a rácsa számít;
  *  - egyébként: 20 Hz -> targetBassDb, lineárisan (log f) 0 dB-ig a targetKneeHz töréspontig,
  *    targetKneeHz .. 1000 Hz között 0 dB, 1000 Hz .. 20 kHz között lineárisan (log f) targetTrebleDb-ig.
  */
@@ -133,6 +139,7 @@ inline std::vector<FreqPoint> buildTargetCurve(const std::vector<FreqPoint>& ref
         for (auto& pt : out) pt.magDb = 0.0f;
         return out;
     }
+    if (isPreserveTarget(cfg)) return buildPreserveTarget(referenceCurve);
 
     const auto [bassDb, trebleDb, kneeHz] = targetShape(cfg);
 
@@ -402,12 +409,20 @@ public:
     /**
      * A célgörbe, a korrekciós javaslat és az összefoglaló a (simított, 0 dB-re igazított) görbéből. Több mérés
      * (pl. bal és jobb) átlagára is hívható: ilyenkor a res.smoothedResponse az átlag.
+     * preserveRef: a "room_preserve" cél közös alapgörbéje (a két csatorna energiaátlaga, a res rácsán); nélküle a res
+     * saját simítatlan görbéje. Más célnál nincs szerepe.
      */
-    void finalize(const MeasureConfig& cfg, MeasureResult& res, ProgressCallback onProgress = nullptr) {
+    void finalize(const MeasureConfig& cfg, MeasureResult& res, ProgressCallback onProgress = nullptr,
+                  const std::vector<FreqPoint>* preserveRef = nullptr) {
         // 6. Célgörbe és korrekciós EQ szűrők számítása
         if (onProgress) onProgress("auto_eq", 0.85f, "Optimális akusztikai szűrők számítása...");
 
-        res.targetCurve = buildTargetCurve(res.smoothedResponse, cfg);
+        const std::vector<FreqPoint>* ref = &res.smoothedResponse;
+        if (isPreserveTarget(cfg)) {
+            if (preserveRef && !preserveRef->empty()) ref = preserveRef;
+            else if (res.rawResponse.size() == res.smoothedResponse.size()) ref = &res.rawResponse;
+        }
+        res.targetCurve = buildTargetCurve(*ref, cfg);
 
         // Biztonsági korlátokkal szűrők számítása
         auto eqRes = calculateAutoEq(

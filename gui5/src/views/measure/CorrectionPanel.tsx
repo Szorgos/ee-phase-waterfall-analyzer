@@ -146,6 +146,12 @@ export function CorrectionPanel({ t }: { t: T }) {
     room.appliedPreampDb ?? computedPreampDb
   );
 
+  // Hangzást megőrző cél: a motor a mért görbéből készíti, ezért a mély/magas/töréspont csúszkának nincs hatása.
+  // Kalibráció nélküli mérésnél ajánljuk, de magától soha nem kapcsol be. Visszatöltött mérésnél a hiányzó fájlnév nem
+  // jelenti, hogy nem volt kalibráció; fájlból betöltött mérést a motor nem számol újra.
+  const preserve = room.target === "room_preserve";
+  const uncalibrated = !result.cal_file && !result.cal_id && !result.restored;
+
   const saveSession = () => {
     // U3d: a korrekciós simítás is a fájlba kerül (felület-szintű mező, mint az `eq_mode`; a motorhoz nem megy),
     // hogy betöltéskor a felirat igazat mondjon a görbék simításáról. Ismeretlennél (régi fájlból) nincs mező.
@@ -205,6 +211,29 @@ export function CorrectionPanel({ t }: { t: T }) {
         </div>
       )}
 
+      {preserve ? (
+        <p className="m-0 text-[11px] text-ink-muted" data-testid="room-preserve-help">
+          <span className="font-medium text-ink">{t("rw.targetPreserve")}</span>
+          <br />
+          {t("rw.preserveHelp")}
+        </p>
+      ) : (
+        uncalibrated &&
+        !room.loadedFromFile && (
+          <div className="flex flex-col gap-1.5" data-testid="room-preserve-rec">
+            <p className="m-0 text-[11px] text-ink-muted">{t("rw.preserveRecText")}</p>
+            <button
+              type="button"
+              className="aq-btn h-[30px]"
+              onClick={() => setRoomTargetPreset("room_preserve")}
+              data-testid="btn-room-preserve"
+            >
+              <span className="truncate">{t("rw.preserveRecBtn")}</span>
+            </button>
+          </div>
+        )
+      )}
+
       <div className="flex flex-col gap-2">
         <label className="flex flex-col gap-1">
           <span className="flex justify-between">
@@ -218,6 +247,7 @@ export function CorrectionPanel({ t }: { t: T }) {
             max={10}
             step={0.5}
             value={room.bassDb}
+            disabled={preserve}
             onChange={(e) => updateRoomTune({ bassDb: Number(e.target.value) }, true)}
             data-testid="room-bass-slider"
           />
@@ -234,6 +264,7 @@ export function CorrectionPanel({ t }: { t: T }) {
             max={3}
             step={0.5}
             value={room.trebleDb}
+            disabled={preserve}
             onChange={(e) => updateRoomTune({ trebleDb: Number(e.target.value) }, true)}
             data-testid="room-treble-slider"
           />
@@ -408,6 +439,7 @@ export function CorrectionPanel({ t }: { t: T }) {
                 <option value="room_balanced">{t("rw.targetBalanced")}</option>
                 <option value="room_warm">{t("rw.targetWarm")}</option>
                 <option value="flat">{t("rw.targetFlat")}</option>
+                <option value="room_preserve">{t(uncalibrated ? "rw.targetPreserveRec" : "rw.targetPreserve")}</option>
               </select>
             </label>
             <label className="flex flex-col gap-1">
@@ -441,6 +473,7 @@ export function CorrectionPanel({ t }: { t: T }) {
                 max={250}
                 step={10}
                 value={room.kneeHz}
+                disabled={preserve}
                 onChange={(e) => updateRoomTune({ kneeHz: Number(e.target.value) }, true)}
                 data-testid="room-knee-slider"
               />

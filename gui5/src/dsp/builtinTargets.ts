@@ -253,7 +253,7 @@ export function evaluateBuiltinTarget(
 /** Megvizsgálja, hogy a megadott motor-szobacél paraméterek egyeznek-e egy beépített szobacéllal. */
 export function roomParamsMatch(
   a: RoomTargetParams,
-  b: { target: RoomTargetModel; bassDb: number; trebleDb: number; kneeHz: number }
+  b: { target: RoomTargetModel | "room_preserve"; bassDb: number; trebleDb: number; kneeHz: number }
 ): boolean {
   if (a.model === "flat" && b.target === "flat") return true;
   if (a.model !== b.target) return false;

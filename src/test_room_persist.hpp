@@ -716,6 +716,45 @@ static void sessionRestart() {
     checkLogClean(log.text.str());
 }
 
+/** A „room_preserve” cél: a mentés csak a nevét viszi, újraindítás után a pontokból ugyanaz a görbe áll elő. */
+static void sessionPreserve() {
+    std::printf("[P5b] Megőrzés: hangzást megőrző cél az újraindítás és az ellenőrző mérés után\n");
+    const fs::path dir = newDir("hangzas");
+    FakeWorld w;
+    auto deps = [&] {
+        SessionDeps d = fakeDeps(w);
+        d.storeDir = u8(dir);
+        d.storeOptions.tuneDelayMs = 20;
+        return d;
+    };
+    auto target = [](const std::string& r) {
+        const size_t a = r.find("\"target_dbs\":[");
+        return a == std::string::npos ? std::string() : r.substr(a, r.find("]", a) - a);
+    };
+    MeasureConfig cfg;
+    cfg.durationSec = 0.5f;
+    cfg.targetType = "room_preserve";
+    std::string before, err;
+    {
+        MeasurementSession s(deps());
+        before = target(measure(w, s, cfg, false));
+        CHECK(before.size() > 200 && before.find_first_of("123456789", 14) != std::string::npos, "a cél nem üres és nem csupa nulla");
+        CHECK(target(measure(w, s, cfg, false, true)) == before, "az ellenőrző mérés után a cél ugyanaz");
+        CHECK(s.waitSaved(5000), "mentve");
+    }
+    MeasurementSession s(deps());
+    MeasureConfig rc;
+    CHECK(s.restoredConfig(rc) && rc.targetType == "room_preserve", "a cél neve visszajön");
+    CHECK(s.waitSaved(5000), "betöltve");
+    clearPosts(w);
+    CHECK(s.recompute(rc, err), "újraszámolás");
+    const std::string after = lastPost(w, "measurement_result");
+    CHECK(target(after) == before && after.find("\"tune\":{\"target\":\"room_preserve\"") != std::string::npos, "újraindítás után betűre ugyanaz a cél");
+    MeasureConfig warm = rc;
+    warm.targetType = "room_warm";
+    CHECK(s.recompute(warm, err) && target(lastPost(w, "measurement_result")) != before, "ellenpróba: más célnál más a görbe");
+}
+
 /** Sikertelen és be nem férő mentés: a mérés eredménye kimegy, utána egy második jelzi a hibát. */
 static void sessionFailures() {
     std::printf("[P6] Megőrzés: sikertelen mentés, betelt tár, lassú lemez, hibás lista a mérésvezénylőben\n");
@@ -966,6 +1005,7 @@ static void all(bool realTime) {
     if (!realTime) return;
     sessionFailures();
     sessionRestart();
+    sessionPreserve();
 }
 
 }  // namespace persist
