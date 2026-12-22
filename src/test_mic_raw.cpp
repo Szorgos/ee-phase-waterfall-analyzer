@@ -403,24 +403,19 @@ double windowRmsDb(const std::vector<float>& x, const hum::Window& w) {
     return dbOf(std::sqrt(s / static_cast<double>(w.count)));
 }
 
-/** A kapu döntése szavakkal (a hum::fit korai kilépéseinek sorrendjében). */
-const char* gateText(const hum::Fit& f) {
+/** A kapu döntése szavakkal (a hum::fit által megadott okkal). */
+std::string gateText(const hum::Fit& f) {
     if (!f.ok) return "nincs modell";
-    if (!f.rejected) return "ÁTENGEDI: állandó brumm, a mérésnél kivonható";
-    if (f.windows.size() < 2) return "ELVETI: kevés használható ablak";
-    if (std::fabs(f.driftHzPerSec) > hum::kMaxDriftHzPerSec) return "ELVETI: túl gyorsan vándorol";
-    if (!f.h[0].used) return "ELVETI: az alap nem emelkedik ki a zajból";
-    if (f.maxPhaseDevRad > hum::kGatePhaseRad) return "ELVETI: a fázisa ablakonként eltér";
-    if (f.maxAmpDevRel > hum::kGateAmpRel) return "ELVETI: a szintje ablakonként eltér";
-    return "ELVETI";
+    if (!f.rejected) return "ÁTENGEDI: állandó hálózati brumm, a mérésnél kivonható";
+    return std::string("ELVETI: ") + hum::rejectReasonText(f.reason);
 }
 
 void printFit(const char* label, const hum::Fit& f) {
     if (!f.ok) { std::printf("     %s: nincs modell\n", label); return; }
-    std::printf("     %s: %.3f Hz, vándorlás %+.2f mHz/s; szint (csúcs) 1.: %.1f, 2.: %.1f, 3.: %.1f dBFS\n", label, f.f0,
-                1000.0 * f.driftHzPerSec, dbOf(f.h[0].amp), dbOf(f.h[1].amp), dbOf(f.h[2].amp));
-    std::printf("        kapu: fázis %.2f rad (határ %.1f), szint %.0f %% (határ %.0f %%) -> %s\n", f.maxPhaseDevRad,
-                hum::kGatePhaseRad, 100.0 * f.maxAmpDevRel, 100.0 * hum::kGateAmpRel, gateText(f));
+    std::printf("     %s: %.3f Hz (±%.3f), vándorlás %+.2f mHz/s; szint (csúcs) 1.: %.1f, 2.: %.1f, 3.: %.1f dBFS\n", label,
+                f.f0, f.freqSigmaHz, 1000.0 * f.driftRawHzPerSec, dbOf(f.h[0].amp), dbOf(f.h[1].amp), dbOf(f.h[2].amp));
+    std::printf("        kapu: fázis %.2f rad (határ %.2f), szint %.0f %% (határ %.0f %%) -> %s\n", f.maxPhaseDevRad,
+                f.gatePhaseRad, 100.0 * f.maxAmpDevRel, 100.0 * f.gateAmpRel, gateText(f).c_str());
 }
 
 /**
@@ -579,9 +574,10 @@ int measurePath(IMMDeviceEnumerator* en, const std::vector<Dev>& devs, const std
     const hum::Detection det = hum::detect(rec, wE, kR);
     const hum::Detection dK = hum::detect(rec, wK, kR), dF = hum::detect(rec, wF, kR);
     auto detTxt = [](const hum::Detection& x) {
-        char b[48];
-        if (x.mainsHz == 0) std::snprintf(b, sizeof(b), "nincs");
-        else std::snprintf(b, sizeof(b), "%d Hz (+%.0f dB)", x.mainsHz, x.lineDb);
+        char b[64];
+        if (x.mainsHz != 0) std::snprintf(b, sizeof(b), "%d Hz (+%.0f dB)", x.mainsHz, x.lineDb);
+        else if (x.offMainsHz != 0) std::snprintf(b, sizeof(b), "nem igazolhatóan hálózati: %.2f Hz (+%.0f dB)", x.localHz, x.lineDb);
+        else std::snprintf(b, sizeof(b), "nincs");
         return std::string(b);
     };
     std::printf("     brumm észlelés (vonal >= %.0f dB a környezete fölött): E %s, K %s, F %s\n", hum::kDetectMinDb,

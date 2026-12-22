@@ -17,9 +17,20 @@
  *  4. subtract(): a modell kivonása egy felvételszeletből (csak ha a kapu átengedte).
  *
  * Eltérés a tervtől (indoklással, L2-jelentés):
- *  - A frekvencia nem közös rácskereséssel jön a fázisok összhangjára, hanem az ablakonkénti helyi frekvenciákból.
- *    Két ablaknál a közös rácskeresés a két ablak fáziseltérését mindig eltüntetné, és a kapu vak maradna.
  *  - A lineáris vándorlás (Hz/s) a modell része: ha a helyi frekvenciák eltérnek, a fázis négyzetes tagot kap.
+ *
+ * L4-javítás (az első valódi felvételek után: egy laptopventilátor 49,76 Hz-es zúgását a régi kapu átengedte):
+ *  - Csak hálózati frekvencia (50 / 60 Hz ± kMainsTolHz) lehet brumm, már az észlelésnél (a felület így nem jelez
+ *    brummot), és az illesztés után is.
+ *  - Az ablakonkénti helyi frekvencia bizonytalanságát (σ) a vonal kiemelkedéséből becsüljük. A közös frekvencia és
+ *    a vándorlás ezzel súlyozott; a vándorlás csak akkor kerül a modellbe, ha a bizonytalanságánál nagyobb, és
+ *    kMaxDriftHzPerSec fölött (a bizonytalanságon túl) elvetés.
+ *  - Utána összefüggő (a fázisokat is egyeztető) frekvenciakeresés az összes ablakon, de csak a helyi becslés
+ *    ±max(kCoherentSigmas · σ, kCoherentMinHz) környezetében. Ha a fázisok csak ezen kívül egyeznének (a legjobb
+ *    pont a tartomány szélén van), a brumm nem állandó: elvetés. Ez a régi fáziskapu helyett dolgozik: két ablaknál
+ *    a közös keresés a fáziseltérést a tartományon belül eltüntetné, ezért a tartomány szélessége maga a kapu.
+ *    Gyenge vonalnál (nagy σ) a tartomány széles, és a kapu kevésbé szigorú; ott a hatás is kicsi.
+ *  - Két ablaknál az amplitúdó-kapu szigorúbb (a becslés bizonytalanságától függően kGateAmpRel2Min..kGateAmpRel).
  *  - A durva frekvencia a Grandke-féle Hann-becslővel számol (a Hann-ablakra pontos), és a vonal környezete a
  *    vonaltól 3–8 binre van (0,8 s-os Hann-ablaknál a főnyaláb ±2,5 Hz, a ±2 Hz-es környezet a vonal része lenne).
  */
@@ -52,8 +63,26 @@ constexpr double kFineStepHz = 0.0005;
 /** Kapu: az ablakonként illesztett alapharmonikus fázisa / amplitúdója ennyinél jobban nem térhet el a közöstől. */
 constexpr double kGatePhaseRad = 0.3;
 constexpr double kGateAmpRel = 0.20;
-/** A vándorlás felső határa (Hz/s): efölött a becslés nem hihető (a hálózat ennél jóval lassabban vándorol). */
-constexpr double kMaxDriftHzPerSec = 0.05;
+/** A vándorlás felső határa (Hz/s): efölött nem hálózati (a hálózat egy mérés néhány másodperce alatt ennél jóval
+ *  lassabban vándorol). L4: 0,05-ről 0,005-re. */
+constexpr double kMaxDriftHzPerSec = 0.005;
+/** L4: hálózati brumm csak 50 / 60 Hz ± ennyi lehet (az európai és az amerikai hálózat tartósan ezen belül marad). */
+constexpr double kMainsTolHz = 0.2;
+/** L4: a helyi frekvencia szórása σ = kFreqSigmaScale / (π · T · √L) (L: a vonal és a környezete teljesítményaránya).
+ *  Az 1 / (π · T · √L) a Cramér–Rao-korlát; a Hann-ablakos rácskereső tényleges hibája ennek kb. 2–2,5-szerese
+ *  (test_room H11: −70 dBFS-es brumm −65 dBFS-es zajban, 80 szakasz), ezért 2,5. */
+constexpr double kFreqSigmaScale = 2.5;
+/** L4: az összefüggő frekvenciakeresés tartománya a helyi becslés körül: ±max(kCoherentSigmas · σ, kCoherentMinHz). */
+constexpr double kCoherentSigmas = 3.0;
+constexpr double kCoherentMinHz = 0.002;
+/** L4: az észlelésnél a helyi frekvencia ennyi szórással együtt is a hálózati sávban kell legyen. A gyenge vonal
+ *  (≈ 22 dB alatti kiemelkedés 0,8 s-os ablakban) így nem brumm: a frekvenciája nem igazolható, és a hatása is kicsi. */
+constexpr double kDetectSigmas = 2.0;
+/** L4: a vándorlás csak ennyi szórásnyi eltérés fölött számít valódinak (alatta a modell vándorlása 0). */
+constexpr double kDriftSigmas = 2.0;
+/** L4: két ablaknál az amplitúdó-kapu: kAmpSigmas · σ, kGateAmpRel2Min és kGateAmpRel közé szorítva. */
+constexpr double kGateAmpRel2Min = 0.05;
+constexpr double kAmpSigmas = 4.0;
 /** Felharmonikus csak akkor kerül a modellbe, ha az amplitúdója a becslés szórásának legalább ennyiszerese. */
 constexpr double kHarmonicMinSigma = 6.0;
 /** D4: a felület ekkora hatás fölött kínálja fel a kivonást (dB). */
@@ -69,7 +98,12 @@ struct Detection {
     int mainsHz = 0;          // 0: nincs brumm; 50 vagy 60
     double coarseHz = 0.0;    // a durva alapfrekvencia
     double lineDb = 0.0;      // a (győztes) vonal a környezete mediánja fölött (dB)
+    double localHz = 0.0;     // L4: a helyi (finom) frekvencia, ha volt kiemelkedő vonal
+    int offMainsHz = 0;       // L4: 50 / 60 Hz közelében kiemelkedő vonal volt, de a frekvenciája nem hálózati
 };
+
+/** L4: miért vetette el a kapu a modellt (a próbaprogram és a jelentések kiírásához). */
+enum class RejectReason { None, FewWindows, NoFrequency, OffMains, Drift, Incoherent, Weak, Phase, Amplitude };
 
 struct Harmonic {
     double a = 0.0, b = 0.0;  // y = a·cos(kΦ) + b·sin(kΦ)
@@ -82,6 +116,8 @@ struct WindowCheck {
     double centerSec = 0.0;   // az ablak közepe a felvételben (s)
     double phaseDevRad = 0.0; // az alapharmonikus fázisa a közös modellhez képest
     double ampDevRel = 0.0;   // az alapharmonikus amplitúdója a közöshöz képest (relatív)
+    double freqSigmaHz = 0.0; // L4: a helyi frekvencia becsült szórása
+    double lineRatio = 0.0;   // L4: a vonal és a környezete teljesítményaránya (lineáris)
 };
 
 struct Fit {
@@ -96,7 +132,27 @@ struct Fit {
     double maxPhaseDevRad = 0.0;
     double maxAmpDevRel = 0.0;
     std::vector<WindowCheck> windows;
+    RejectReason reason = RejectReason::None;   // L4
+    double freqSigmaHz = 0.0;   // L4: a helyi becslésekből számolt közös frekvencia szórása
+    double driftRawHzPerSec = 0.0;   // L4: a helyi frekvenciákból becsült vándorlás (a modellbe csak szignifikánsan)
+    double gateAmpRel = 0.0;    // L4: az alkalmazott amplitúdó-kapu
+    double gatePhaseRad = 0.0;  // L4: az alkalmazott fáziskapu
 };
+
+inline const char* rejectReasonText(RejectReason r) {
+    switch (r) {
+        case RejectReason::None: return "átengedi";
+        case RejectReason::FewWindows: return "kevés használható ablak";
+        case RejectReason::NoFrequency: return "a frekvencia nem becsülhető";
+        case RejectReason::OffMains: return "a frekvenciája nem hálózati";
+        case RejectReason::Drift: return "túl gyorsan vándorol";
+        case RejectReason::Incoherent: return "a fázisa nem folytonos (nem állandó)";
+        case RejectReason::Weak: return "az alap nem emelkedik ki a zajból";
+        case RejectReason::Phase: return "a fázisa ablakonként eltér";
+        case RejectReason::Amplitude: return "a szintje ablakonként eltér";
+    }
+    return "";
+}
 
 struct EffectParams {
     float startFreq = 10.0f;
@@ -169,6 +225,48 @@ inline double localFreqHz(const std::vector<float>& x, const Window& w, uint32_t
     const double den = y0 - 2.0 * y1 + y2;
     const double frac = std::abs(den) > 1e-300 ? std::clamp(0.5 * (y0 - y2) / den, -0.5, 0.5) : 0.0;
     return fc + (best + frac) * kFineStepHz;
+}
+
+/**
+ * L4: a vonal (f) és a környezete teljesítményaránya egy Hann-súlyozott ablakban. A környezet a vonaltól 5–12 binre
+ * (a medián), hogy a Hann-ablak oldalnyalábja (3 binnél −31 dB) ne számítson zajnak.
+ */
+inline double lineRatioAt(const std::vector<double>& hx, double f, uint32_t sr) {
+    const double df = static_cast<double>(sr) / static_cast<double>(hx.size());
+    std::vector<double> nb;
+    for (int dist = 5; dist <= 12; ++dist) {
+        if (f - dist * df > 0.0) nb.push_back(powerAt(hx, f - dist * df, sr));
+        nb.push_back(powerAt(hx, f + dist * df, sr));
+    }
+    std::nth_element(nb.begin(), nb.begin() + static_cast<std::ptrdiff_t>(nb.size() / 2), nb.end());
+    return powerAt(hx, f, sr) / std::max(1e-300, nb[nb.size() / 2]);
+}
+
+/**
+ * L4: összefüggő teljesítmény az ablakokon együtt: |Σ_ablak Σ_i hann·x[i]·e^(−jΦ(i))|², Φ(i) = 2π(f·τ + d·τ²/2),
+ * τ = i/sr − tc. A fázis forgatással (csipogó jelre: a forgató is forog), ablakonként egy cos/sin.
+ */
+inline double coherentPower(const std::vector<std::vector<double>>& hx, const std::vector<Window>& ws, uint32_t sr,
+                            double f, double d, double tc) {
+    std::complex<double> acc(0.0, 0.0);
+    const double dt = 1.0 / static_cast<double>(sr);
+    for (size_t w = 0; w < ws.size(); ++w) {
+        const double tau0 = static_cast<double>(ws[w].start) * dt - tc;
+        const double ph0 = 2.0 * kPi * (f * tau0 + 0.5 * d * tau0 * tau0);
+        // Φ(i+1) − Φ(i) = 2π(f·dt + d·τ_i·dt + d·dt²/2); a lépés lépésenként 2π·d·dt²-tel nő
+        const double st0 = 2.0 * kPi * (f * dt + d * tau0 * dt + 0.5 * d * dt * dt);
+        const double inc = 2.0 * kPi * d * dt * dt;
+        std::complex<double> z = std::polar(1.0, -ph0), r = std::polar(1.0, -st0);
+        const std::complex<double> q = std::polar(1.0, -inc);
+        std::complex<double> a(0.0, 0.0);
+        for (double v : hx[w]) {
+            a += v * z;
+            z *= r;
+            r *= q;
+        }
+        acc += a;
+    }
+    return std::norm(acc);
 }
 
 /** A modell alapfázisa a felvétel i. mintájánál. */
@@ -252,11 +350,26 @@ inline Detection detect(const std::vector<float>& x, const Window& w, uint32_t s
             const double lo = mag(k - 1), hi = mag(k + 1);
             const double alpha = std::max(lo, hi) / std::max(1e-300, best);
             const double delta = std::clamp((2.0 * alpha - 1.0) / (alpha + 1.0), 0.0, 0.5) * (hi >= lo ? 1.0 : -1.0);
+            const double coarse = (static_cast<double>(k) + delta) * df;
+            // L4: csak igazolhatóan hálózati frekvencián brumm: a finom helyi becslés a bizonytalanságával (kDetectSigmas ·
+            // σ) együtt is a ±kMainsTolHz sávon belül van. A nem hálózati vagy bizonytalan frekvenciájú vonal (ventilátor,
+            // motor, gyenge zúgás) nem brumm: a felület sem jelzi. Ha a finom becslés nem sikerül, nem brumm.
+            const double lf = detail::localFreqHz(x, w, sr, coarse);
+            const double fHz = std::isfinite(lf) ? lf : coarse;
+            const double ratio = std::isfinite(lf) ? std::max(1.0, detail::lineRatioAt(hx, lf, sr)) : 1.0;
+            const double sigma = kFreqSigmaScale / (kPi * (static_cast<double>(w.count) / sr) * std::sqrt(ratio));
+            if (!std::isfinite(lf) || std::abs(fHz - mains) + kDetectSigmas * sigma > kMainsTolHz) {
+                if (d.mainsHz == 0 && lineDb > d.lineDb) { d.offMainsHz = mains; d.localHz = fHz; d.lineDb = lineDb; d.coarseHz = coarse; }
+                continue;
+            }
             d.mainsHz = mains;
-            d.coarseHz = (static_cast<double>(k) + delta) * df;
+            d.coarseHz = coarse;
+            d.localHz = fHz;
             d.lineDb = lineDb;
+            d.offMainsHz = 0;
         }
     }
+    if (d.mainsHz == 0 && d.offMainsHz == 0) d.lineDb = 0.0;
     return d;
 }
 
@@ -273,30 +386,70 @@ inline Fit fit(const std::vector<float>& x, uint32_t sr, const std::vector<Windo
     for (const auto& w : windows)
         if (detail::windowValid(x, w, sr)) ws.push_back(w);
     f.ok = true;
-    if (ws.size() < 2) { f.rejected = true; return f; }
+    auto reject = [&f](RejectReason r) { f.rejected = true; f.reason = r; return f; };
+    if (ws.size() < 2) return reject(RejectReason::FewWindows);
+    const double mains = static_cast<double>(det.mainsHz);
 
-    // 1. Helyi frekvenciák, és belőlük közös frekvencia + lineáris vándorlás (súlyozott regresszió)
+    // 1. Helyi frekvenciák és a szórásuk (a vonal kiemelkedéséből); ezekből a σ⁻²-tel súlyozott közös frekvencia és
+    //    lineáris vándorlás
+    std::vector<std::vector<double>> hxs;
     double sw = 0.0, st = 0.0;
     for (const auto& w : ws) {
         WindowCheck wc;
         wc.freqHz = detail::localFreqHz(x, w, sr, det.coarseHz);
         wc.centerSec = (static_cast<double>(w.start) + 0.5 * static_cast<double>(w.count - 1)) / sr;
-        if (!std::isfinite(wc.freqHz)) { f.rejected = true; return f; }
+        if (!std::isfinite(wc.freqHz)) return reject(RejectReason::NoFrequency);
+        hxs.push_back(detail::hannWeighted(x, w));
+        wc.lineRatio = std::max(1.0, detail::lineRatioAt(hxs.back(), wc.freqHz, sr));
+        const double tw = static_cast<double>(w.count) / sr;
+        wc.freqSigmaHz = kFreqSigmaScale / (kPi * tw * std::sqrt(wc.lineRatio));
         f.windows.push_back(wc);
-        sw += static_cast<double>(w.count);
-        st += static_cast<double>(w.count) * wc.centerSec;
+        const double wgt = 1.0 / (wc.freqSigmaHz * wc.freqSigmaHz);
+        sw += wgt;
+        st += wgt * wc.centerSec;
     }
     f.tcSec = st / sw;
     double sf = 0.0, stt = 0.0, stf = 0.0;
-    for (size_t i = 0; i < ws.size(); ++i) {
-        const double wgt = static_cast<double>(ws[i].count), dt = f.windows[i].centerSec - f.tcSec;
-        sf += wgt * f.windows[i].freqHz;
+    for (const auto& wc : f.windows) {
+        const double wgt = 1.0 / (wc.freqSigmaHz * wc.freqSigmaHz), dt = wc.centerSec - f.tcSec;
+        sf += wgt * wc.freqHz;
         stt += wgt * dt * dt;
-        stf += wgt * dt * f.windows[i].freqHz;
+        stf += wgt * dt * wc.freqHz;
     }
-    f.f0 = sf / sw;
-    f.driftHzPerSec = stt > 0.0 ? stf / stt : 0.0;
-    if (std::abs(f.driftHzPerSec) > kMaxDriftHzPerSec) { f.rejected = true; return f; }
+    const double fLocal = sf / sw;
+    f.f0 = fLocal;
+    f.freqSigmaHz = 1.0 / std::sqrt(sw);
+    f.driftRawHzPerSec = stt > 0.0 ? stf / stt : 0.0;
+    const double driftSigma = stt > 0.0 ? 1.0 / std::sqrt(stt) : 0.0;
+    f.driftHzPerSec = f.driftRawHzPerSec;
+    if (std::abs(fLocal - mains) > kMainsTolHz) return reject(RejectReason::OffMains);
+    if (std::abs(f.driftRawHzPerSec) > kMaxDriftHzPerSec + kDriftSigmas * driftSigma) return reject(RejectReason::Drift);
+    // A vándorlás csak akkor a modell része, ha a bizonytalanságánál nagyobb (különben a zajt illesztenénk)
+    f.driftHzPerSec = std::abs(f.driftRawHzPerSec) <= kDriftSigmas * driftSigma
+                          ? 0.0
+                          : std::clamp(f.driftRawHzPerSec, -kMaxDriftHzPerSec, kMaxDriftHzPerSec);
+
+    // 1b. Összefüggő frekvenciakeresés az összes ablakon, a helyi becslés ±R környezetében. Ha a fázisok csak ezen
+    //     kívül egyeznének (a legjobb pont a tartomány szélén van), a brumm nem állandó.
+    {
+        const double R = std::max(kCoherentSigmas * f.freqSigmaHz, kCoherentMinHz);
+        constexpr int kN = 20;
+        std::vector<double> p(2 * kN + 1);
+        int best = 0;
+        for (int j = -kN; j <= kN; ++j) {
+            p[static_cast<size_t>(j + kN)] =
+                detail::coherentPower(hxs, ws, sr, fLocal + R * j / kN, f.driftHzPerSec, f.tcSec);
+            if (p[static_cast<size_t>(j + kN)] > p[static_cast<size_t>(best + kN)]) best = j;
+        }
+        if (best == -kN || best == kN) return reject(RejectReason::Incoherent);
+        const double y0 = std::log(std::max(1e-300, p[static_cast<size_t>(best + kN - 1)]));
+        const double y1 = std::log(std::max(1e-300, p[static_cast<size_t>(best + kN)]));
+        const double y2 = std::log(std::max(1e-300, p[static_cast<size_t>(best + kN + 1)]));
+        const double den = y0 - 2.0 * y1 + y2;
+        const double frac = std::abs(den) > 1e-300 ? std::clamp(0.5 * (y0 - y2) / den, -0.5, 0.5) : 0.0;
+        f.f0 = fLocal + R * (best + frac) / kN;
+        if (std::abs(f.f0 - mains) > kMainsTolHz) return reject(RejectReason::OffMains);
+    }
 
     // 2. Harmonikusonként közös amplitúdó és fázis (legkisebb négyzetek), ablakonként külön is (a kapuhoz)
     std::vector<detail::Sums> per(ws.size() * kHarmonics);
@@ -320,7 +473,7 @@ inline Fit fit(const std::vector<float>& x, uint32_t sr, const std::vector<Windo
     for (int k = 0; k < kHarmonics; ++k) {
         detail::Sums all;
         for (size_t wi = 0; wi < ws.size(); ++wi) all.add(per[wi * kHarmonics + static_cast<size_t>(k)]);
-        if (!all.solve(f.h[k].a, f.h[k].b)) { f.rejected = true; return f; }
+        if (!all.solve(f.h[k].a, f.h[k].b)) return reject(RejectReason::Weak);
         f.h[k].amp = std::hypot(f.h[k].a, f.h[k].b);
         f.h[k].used = true;
     }
@@ -333,13 +486,22 @@ inline Fit fit(const std::vector<float>& x, uint32_t sr, const std::vector<Windo
         }
     const double sigmaAmp = std::sqrt(rr / static_cast<double>(nTotal)) * std::sqrt(2.0 / static_cast<double>(nTotal));
     for (int k = 0; k < kHarmonics; ++k) f.h[k].used = f.h[k].amp >= kHarmonicMinSigma * sigmaAmp;
-    if (!f.h[0].used) { f.rejected = true; return f; }
+    if (!f.h[0].used) return reject(RejectReason::Weak);
 
-    // 3. Kapu az alapharmonikuson: a fázismutató a = Re, −b = Im (y = Re{(a − jb)·e^(jΦ)})
+    // 3. Kapu az alapharmonikuson: a fázismutató a = Re, −b = Im (y = Re{(a − jb)·e^(jΦ)}). Két ablaknál az
+    //    amplitúdó-kapu a becslés bizonytalanságához igazodik (kGateAmpRel2Min..kGateAmpRel): az ablakonkénti
+    //    amplitúdó relatív szórása ≈ 1 / √(3·L), a közöshöz mért eltérésé két ablaknál ennek √2 / 2-szerese.
+    f.gatePhaseRad = kGatePhaseRad;
+    f.gateAmpRel = kGateAmpRel;
+    if (ws.size() == 2) {
+        double v = 0.0;
+        for (const auto& wc : f.windows) v += 1.0 / (3.0 * wc.lineRatio);
+        f.gateAmpRel = std::clamp(kAmpSigmas * 0.5 * std::sqrt(v), kGateAmpRel2Min, kGateAmpRel);
+    }
     const std::complex<double> pj(f.h[0].a, -f.h[0].b);
     for (size_t wi = 0; wi < ws.size(); ++wi) {
         double a = 0.0, b = 0.0;
-        if (!per[wi * kHarmonics].solve(a, b)) { f.rejected = true; return f; }
+        if (!per[wi * kHarmonics].solve(a, b)) return reject(RejectReason::Weak);
         const std::complex<double> pw(a, -b);
         auto& wc = f.windows[wi];
         wc.phaseDevRad = std::abs(std::arg(pw * std::conj(pj)));
@@ -347,7 +509,8 @@ inline Fit fit(const std::vector<float>& x, uint32_t sr, const std::vector<Windo
         f.maxPhaseDevRad = std::max(f.maxPhaseDevRad, wc.phaseDevRad);
         f.maxAmpDevRel = std::max(f.maxAmpDevRel, wc.ampDevRel);
     }
-    if (f.maxPhaseDevRad > kGatePhaseRad || f.maxAmpDevRel > kGateAmpRel) f.rejected = true;
+    if (f.maxPhaseDevRad > f.gatePhaseRad) return reject(RejectReason::Phase);
+    if (f.maxAmpDevRel > f.gateAmpRel) return reject(RejectReason::Amplitude);
     return f;
 }
 
