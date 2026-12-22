@@ -4,7 +4,7 @@
  * rövid ideig látszik, utána újra a motoré.
  */
 import { create } from "zustand";
-import { translate } from "@/i18n";
+import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -25,6 +25,8 @@ export interface StreamerTarget {
   /** null: ismeretlen (nincs némítás gomb) */
   muted: boolean | null;
   fixedVolume: boolean;
+  /** Az utolsó átugrott szám sorszáma (0: nem volt); ha nő, szólunk */
+  skipSeq: number;
 }
 
 export interface StreamerState {
@@ -99,7 +101,18 @@ function fromMessage(m: StreamerTargetMessage): StreamerTarget {
     volume: typeof m.volume === "number" && Number.isFinite(m.volume) ? Math.max(0, Math.min(1, m.volume)) : null,
     muted: typeof m.muted === "boolean" ? m.muted : null,
     fixedVolume: Boolean(m.fixedVolume),
+    skipSeq: typeof m.skipped?.seq === "number" && Number.isFinite(m.skipped.seq) ? m.skipped.seq : 0,
   };
+}
+
+/** Az átugrott szám értesítése: melyik maradt ki, és miért. Több egymás utáninál az utolsót nevezi meg. */
+function skippedText(lang: LangCode, s: NonNullable<StreamerTargetMessage["skipped"]>): string {
+  const reason = translate(lang, streamerErrorKey(typeof s.reason === "string" ? s.reason : ""));
+  const title = typeof s.title === "string" ? s.title : "";
+  if (!title) return reason;
+  const n = typeof s.count === "number" ? s.count : 1;
+  // a "$" a replaceAll cserében különleges jel: a címben szó szerint kell
+  return translate(lang, n > 1 ? "streamer.skippedMany" : "streamer.skipped", { n, reason, title: title.replaceAll("$", "$$$$") });
 }
 
 export const useStreamerStore = create<StreamerState>((set, get) => ({
@@ -112,7 +125,13 @@ export const useStreamerStore = create<StreamerState>((set, get) => ({
     const prev = get().target;
     const next = fromMessage(msg as StreamerTargetMessage);
     set({ target: next });
-    // Amit a lejátszó nem fogad, azt a motor átugorja: a hiba csak egy pillanatig látszik a sávon, ezért szólunk is.
+    // Az átugrott számot megnevezzük. Az első üzenet régi átugrást is hozhat (pl. az oldal újratöltése után): arról nem.
+    const skipped = (msg as StreamerTargetMessage).skipped;
+    if (prev && next.id && skipped && next.skipSeq > prev.skipSeq) {
+      const lang = useAppStore.getState().lang;
+      useSystemStore.getState().showToast(skippedText(lang, skipped), "warn", 6000, undefined, "streamer-skipped");
+    }
+    // Ha nincs mire továbblépni, a formátumhiba a sávon marad; erről is szólunk.
     if (next.id && next.status === "error" && next.error === "format" && !(prev?.status === "error" && prev.error === "format")) {
       const lang = useAppStore.getState().lang;
       useSystemStore.getState().showToast(translate(lang, "streamer.err.format"), "info", 4000);

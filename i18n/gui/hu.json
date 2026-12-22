@@ -681,6 +681,8 @@
   "streamer.stPaused": "Szünet",
   "streamer.stStopped": "Leállítva",
   "streamer.stTaken": "Másik alkalmazás vezérli. A Lejátszás gomb visszaveszi.",
+  "streamer.skipped": "Kihagyva: „{title}”. {reason}",
+  "streamer.skippedMany": "{n} szám kihagyva, az utolsó: „{title}”. {reason}",
   "streamer.err.format": "A lejátszó ezt a formátumot nem fogadja.",
   "streamer.err.resource": "A lejátszó nem éri el a fájlt.",
   "streamer.err.transition": "A lejátszó ezt most nem tudja végrehajtani.",

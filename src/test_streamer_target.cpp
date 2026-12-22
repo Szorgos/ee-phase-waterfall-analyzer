@@ -554,6 +554,147 @@ static void testNoFetch(const Iface& ifc) {
     decoy.stop();
 }
 
+// ------------------------------------------------------------------------------------------------ újraválasztás, átugrás
+
+/** A streamer_target "skipped" mezőjének egy száma (seq, count); -1: nincs ilyen mező. */
+static int skippedNum(const std::string& tj, const char* key) {
+    const size_t s = tj.find("\"skipped\":{");
+    if (s == std::string::npos) return -1;
+    const std::string k = std::string("\"") + key + "\":";
+    const size_t p = tj.find(k, s);
+    return p == std::string::npos ? -1 : std::atoi(tj.c_str() + p + k.size());
+}
+
+/**
+ * Két korábbi hiba:
+ *  - hiba után ugyanannak a streamernek az újraválasztása "connecting"-ben ragadt (a betöltött tétel nem indult újra);
+ *  - a nem fogadott tételt a motor jelzés nélkül ugrotta át: most a "skipped" mező nevezi meg.
+ */
+static void testRetryAndSkip(const Iface& ifc) {
+    std::printf("Újraválasztás hiba után; az átugrott tétel jelzése (\"skipped\")\n");
+    const std::string src = kData + "/player_stereo44.flac";
+    const std::string flac = readFile(src);
+    if (flac.empty()) { CHECK(false, "a tesztfájl hiányzik"); return; }
+    const fs::path dir = fs::temp_directory_path() / ("aq-streamer-skip-" + std::to_string(Clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    Rig rig;
+    rig.paths["a"] = rig.paths["b"] = src;
+    for (const char* n : { "x", "y" }) {   // a renderer Sink-listájában nincs audio/x-ape
+        const std::string p = (dir / (std::string(n) + ".ape")).string();
+        writeFile(p, flac);
+        rig.paths[n] = p;
+    }
+
+    ms::MediaServer decoy;   // ide irányítjuk a renderer letöltését, hogy "no_fetch" legyen (mint fent)
+    ms::MediaServer::Config dc;
+    dc.bindIp = ifc.ip;
+    dc.peer = ifc.ip;
+    dc.port = 0;
+    std::string err;
+    if (!decoy.start(dc, err)) { CHECK(false, "a másik kiszolgáló nem indul (%s)", err.c_str()); return; }
+    ms::MediaServer::Item item;
+    item.path = src;
+    const int decoyId = decoy.publish(item, &err);
+    std::atomic<bool> redirect{ true };
+    FakePlayer fp;
+    Renderer rend(fp, [&](const HttpTrack::Config& c) {
+        HttpTrack::Config x = c;
+        if (redirect.load()) x.url = decoy.mediaUrl(decoyId);
+        return HttpTrack::start(x);
+    });
+    UpnpServer server(rend);
+    UpnpServer::Config sc;
+    sc.name = "Újra és átugrás";
+    sc.uuid = stableUuid("streamer-skip-teszt");
+    sc.port = 28700;
+    if (!server.start(sc, err)) { CHECK(false, "a renderer nem indul (%s)", err.c_str()); return; }
+    if (!selfReachable(ifc.ip, server.port())) {
+        std::printf("  (a teszt nem tud kapcsolódni a saját címére, ez a teszt kimarad)\n");
+        return;
+    }
+    streamer::Device dev;
+    dev.udn = "uuid:" + sc.uuid;
+    dev.ip = ifc.ip;
+    dev.id = tg::deviceIdFor(dev.udn, ifc.ip);
+    dev.name = sc.name;
+    dev.rendererLocation = "http://" + v4Text(ifc.ip) + ":" + std::to_string(server.port()) + "/description.xml";
+    dev.addrs = { v4Text(ifc.ip) };
+    dev.protocols = { { "upnp-renderer", server.port(), true } };
+
+    tg::StreamerService::Config cfg = fastConfig({ ifc });
+    cfg.mediaPort = 28800;
+    cfg.fetchTimeoutMs = 2000;
+    tg::StreamerService svc(rig.queue, rig.local, cfg);
+    svc.devicesFound({ dev });
+    CHECK(svc.select(dev.id, "", false) && waitFor([&] { return svc.status() == "idle" && svc.capsReady(); }, 10000),
+          "kiválasztva: idle (%s)", svc.status().c_str());
+
+    // 1. hiba után ugyanaz a streamer újra
+    CHECK(rig.queue.play(rig.items({ "a", "b" }), 0) && waitFor([&] { return svc.error() == "no_fetch"; }, 15000),
+          "hiba betöltött tétellel: no_fetch (%s %s)", svc.status().c_str(), svc.error().c_str());
+    redirect = false;   // most már kérné a fájlt
+    const size_t opened0 = fp.openedCount();
+    CHECK(svc.select(dev.id, "file", false), "ugyanaz a streamer újra kiválasztva");
+    CHECK(waitFor([&] { return svc.status() == "playing" && svc.error().empty(); }, 15000),
+          "nem ragad \"connecting\"-ben: a betöltött tétel újraindul (%s %s)", svc.status().c_str(), svc.error().c_str());
+    CHECK(waitFor([&] { return svc.mediaServer().stats().audio > 0 && fp.openedCount() > opened0; }, 10000) && rig.queue.currentIndex() == 0,
+          "a renderer a mi címünkről töltötte le, a sor indexe 0");
+    CHECK(skippedNum(svc.targetJson(), "seq") == -1, "átugrás nélkül nincs \"skipped\" mező");
+
+    // 2. a sorból indított, nem fogadott tételek (x, y): a következő (a) szól
+    CHECK(rig.queue.play(rig.items({ "x", "y", "a", "x", "b", "nincs", "y" }), 0) &&
+              waitFor([&] { return svc.status() == "playing" && rig.queue.currentIndex() == 2; }, 15000),
+          "a nem fogadott x és y után az a szól (%s)", svc.status().c_str());
+    std::string tj = svc.targetJson();
+    CHECK(skippedNum(tj, "seq") == 2 && skippedNum(tj, "count") == 2 && contains(tj, "\"reason\":\"format\"") &&
+              contains(tj, "\"title\":\"Szám y\""),
+          "skipped: 2 tétel, az utolsó címe y (%s)", tj.c_str());
+
+    // 3. a szám végén a következő (x) nem fogadott: b szól
+    const auto endTrack = [&] {
+        // a Play utáni 4 s-ban a STOPPED még nem a szám vége (streamer_bridge.hpp, quietUntil)
+        std::this_thread::sleep_for(std::chrono::milliseconds(4200));
+        { std::lock_guard<std::mutex> lk(fp.m); fp.pos = 599.0; }
+        waitFor([&] { return svc.position() > 598.0; }, 5000);
+        std::lock_guard<std::mutex> lk(fp.m);
+        fp.st = PlayerPort::St::Idle;
+        fp.token = 0;
+    };
+    endTrack();
+    CHECK(waitFor([&] { return svc.status() == "playing" && rig.queue.currentIndex() == 4; }, 15000), "a vége után x kimarad, b szól (%d)",
+          rig.queue.currentIndex());
+    tj = svc.targetJson();
+    CHECK(skippedNum(tj, "seq") == 3 && skippedNum(tj, "count") == 1 && contains(tj, "\"title\":\"Szám x\""), "skipped: x, új sorozat (%s)",
+          tj.c_str());
+
+    // 4. a sor végén csak nem indítható tétel maradt: leáll, és ezt is jelzi
+    endTrack();
+    CHECK(waitFor([&] { return svc.status() == "stopped"; }, 10000) && !svc.hasTrack(), "nincs több lejátszható: stopped (%s)",
+          svc.status().c_str());
+    tj = svc.targetJson();
+    CHECK(skippedNum(tj, "seq") == 5 && skippedNum(tj, "count") == 2 && contains(tj, "\"title\":\"Szám y\""), "skipped: az utolsó kettő (%s)",
+          tj.c_str());
+
+    // 5. nem található fájl: "file"; a cím idézőjellel is érvényes JSON
+    auto its = rig.items({ "nincs", "a" });
+    its[0].title = "Egy \"idézett\" cím";
+    CHECK(rig.queue.play(its, 0) && waitFor([&] { return svc.status() == "playing"; }, 15000), "a nem található után az a szól");
+    tj = svc.targetJson();
+    CHECK(skippedNum(tj, "seq") == 6 && contains(tj, "\"reason\":\"file\"") && contains(tj, "\"title\":\"Egy \\\"idézett\\\" cím\""),
+          "skipped: file (%s)", tj.c_str());
+
+    // 6. két gyors indítás egymás után: a count az utolsó indításé, akkor is, ha az első meg sem szólalt
+    CHECK(rig.queue.play(rig.items({ "x", "y", "a" }), 0) && rig.queue.play(rig.items({ "x", "a" }), 0), "két gyors indítás");
+    tj = svc.targetJson();
+    CHECK(skippedNum(tj, "seq") == 9 && skippedNum(tj, "count") == 1, "skipped: a második indítás egy tétele (%s)", tj.c_str());
+
+    CHECK(svc.select("", "", false) && skippedNum(svc.targetJson(), "seq") == -1, "ezen a gépen nincs \"skipped\" mező");
+    server.stop();
+    decoy.stop();
+    fs::remove_all(dir, ec);
+}
+
 int main() {
     net::startup();
     const bool require = std::getenv("AQ_CP_REQUIRE_SELF") && std::string(std::getenv("AQ_CP_REQUIRE_SELF")) == "1";
@@ -566,6 +707,7 @@ int main() {
     } else {
         testSelfControl(ifs.front(), require);
         testNoFetch(ifs.front());
+        testRetryAndSkip(ifs.front());
     }
     net::cleanup();
     std::printf(g_fail ? "\n%d HIBA\n" : "\nMINDEN TESZT SIKERES\n", g_fail);

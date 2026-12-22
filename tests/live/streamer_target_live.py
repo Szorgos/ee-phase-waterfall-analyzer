@@ -6,8 +6,8 @@ Hang nem szól: a motor a saját, elszigetelt PipeWire-környezetében null sink
 ál-renderer pedig csak letölti a fájlt (SHA-256-ot számol) és időben eljátssza a lejátszást.
 
 Hibamódok, mindegyik külön ál-rendererrel: alap (SetNext, események), --no-next, --no-mute, --no-events (SUBSCRIBE 501),
---reject-wav (714), --slow (lassú letöltés), --no-fetch, --error500, --vanish-after (eltűnik, új porton tér vissza
-ugyanazzal az UDN-nel), --takeover-after (másik vezérlő átveszi).
+--reject-wav (714), --slow (lassú letöltés), --no-fetch, --error500, --lose-playing (elveszett „PLAYING” esemény),
+--vanish-after (eltűnik, új porton tér vissza ugyanazzal az UDN-nel), --takeover-after (másik vezérlő átveszi).
 
 Futtatás: AQ_ENGINE_PORT=<port> tests/live/multiout_live.sh <build> python3 -I tests/live/streamer_target_live.py <build>
 (az AQ_PORT és az AQ_WORK változót a multiout_live.sh adja).
@@ -399,6 +399,19 @@ def mode_reject_wav(eng, ids, files):
                 break
             time.sleep(0.3)
         check(ok, "a sor indexe: 1")
+        sk = eng.wait_target(lambda t: t.get("skipped"), 5)
+        s = (sk or {}).get("skipped", {})
+        check(s.get("seq", 0) >= 1 and s.get("count") == 1 and s.get("reason") == "format" and s.get("title") == "a",
+              f"skipped: az átugrott szám címe és oka ({s})")
+        # egyedül a nem fogadott szám: nincs mire ugrani, ezért hiba, nem átugrás
+        eng.request({"type": "queue_play", "source": "tracks", "ids": [ids["b.wav"]]}, "queue")
+        e = eng.wait_target(lambda t: t.get("status") == "error", 10) or {}
+        check(e.get("error") == "format" and e.get("skipped", {}).get("seq") == s.get("seq"),
+              f"egyetlen nem fogadott szám: error / format, új átugrás nélkül ({e.get('error')} {e.get('skipped')})")
+        # az előző szám (x.flac) még szólhatott a streameren: ez nem írhatja felül a hibát
+        eng.drain(2.5)
+        check(eng.target.get("status") == "error" and eng.target.get("error") == "format",
+              f"2,5 s múlva is error / format ({eng.target.get('status')} {eng.target.get('error', '')})")
         deselect(eng)
     finally:
         fake.stop()
@@ -411,13 +424,13 @@ def mode_slow(eng, ids, files, music):
     try:
         if not setup_mode(eng, f"lassú letöltés ({bps} B/s, ~6 s)", fake):
             return
-        t0 = time.time()
+        t0, n = time.time(), len(eng.targets)   # csak az innentől érkező állapotok számítanak (az előző próba hibái nem)
         eng.request({"type": "queue_play", "source": "tracks", "ids": [ids["x.flac"]]}, "queue")
         check(eng.wait_target(lambda t: t.get("status") == "playing", 10) is not None, "playing")
         fa = fetched(fake, files["x.flac"], 40, t0)
         check(fa is not None and fa.get("ms", 0) >= 3000, f"a lassú letöltés is teljes, SHA-256 egyezik ({(fa or {}).get('ms')} ms)")
         eng.drain(1.0)
-        check(not any(t.get("error") for _, t in eng.targets[-20:] if t.get("id")) and eng.target.get("status") == "playing",
+        check(not any(t.get("error") for _, t in eng.targets[n:] if t.get("id")) and eng.target.get("status") == "playing",
               f"közben nincs hiba ({eng.target.get('status')})")
         deselect(eng)
     finally:
@@ -445,12 +458,36 @@ def mode_no_fetch(eng, ids):
 def mode_error500(eng, ids):
     fake = Fake("error500", "--error500", track_sec=3.0)
     try:
-        if not setup_mode(eng, "HTTP 500 a SetAVTransportURI-ra", fake):
+        dev = setup_mode(eng, "HTTP 500 a SetAVTransportURI-ra", fake)
+        if not dev:
             return
         eng.request({"type": "queue_play", "source": "tracks", "ids": [ids["x.flac"]]}, "queue")
         e = eng.wait_target(lambda t: t.get("status") == "error", 10)
         check(e is not None and e.get("error") == "renderer", f"hiba: renderer ({(e or {}).get('error')})")
         check(not fake.events("action", "Play"), "Play nem ment ki")
+        # ugyanaz a streamer újra: új próba a betöltött számmal; nem ragad "connecting"-ben
+        n = len(fake.events("action", "SetAVTransportURI"))
+        eng.send({"type": "streamer_select", "id": dev["id"], "mode": "file"})
+        ok, end = False, time.monotonic() + 15
+        while not ok and time.monotonic() < end:
+            eng.drain(0.3)
+            ok = len(fake.events("action", "SetAVTransportURI")) > n and eng.target.get("status") == "error"
+        check(ok and eng.target.get("error") == "renderer",
+              f"újraválasztva: újra elküldi a számot, és ismét a hibát jelzi ({eng.target.get('status')} {eng.target.get('error', '')})")
+        deselect(eng)
+    finally:
+        fake.stop()
+
+
+def mode_lose_playing(eng, ids):
+    fake = Fake("lose-playing", "--lose-playing", track_sec=60.0)
+    try:
+        if not setup_mode(eng, "a „PLAYING” esemény elvész", fake):
+            return
+        eng.request({"type": "queue_play", "source": "tracks", "ids": [ids["x.flac"]]}, "queue")
+        check(fake.wait_event(lambda e: e.get("ev") == "silent_playing", 10) is not None, "a renderer esemény nélkül kezd szólni")
+        check(eng.wait_target(lambda t: t.get("status") == "playing", 10) is not None,
+              f"a motor lekérdezéssel észreveszi: playing ({eng.target.get('status')})")
         deselect(eng)
     finally:
         fake.stop()
@@ -523,6 +560,7 @@ def main():
         ("slow", lambda: mode_slow(eng, ids, files, music)),
         ("no-fetch", lambda: mode_no_fetch(eng, ids)),
         ("error500", lambda: mode_error500(eng, ids)),
+        ("lose-playing", lambda: mode_lose_playing(eng, ids)),
         ("vanish", lambda: mode_vanish(eng, ids, files)),
         ("takeover", lambda: mode_takeover(eng, ids)),
     ]
