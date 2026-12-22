@@ -476,6 +476,10 @@ __attribute__((noinline)) static int overflowStack(volatile char* prev) {
     return r + frame[0];
 }
 
+__attribute__((noinline)) static void writeBadAddress() {
+    *reinterpret_cast<volatile int*>(static_cast<uintptr_t>(8)) = 1;
+}
+
 /** Idegen kezelő utánzata: betelt veremnél 12 KB vermet használ el, mielőtt a miénk sorra kerül. */
 static LONG WINAPI stackHungryHandler(EXCEPTION_POINTERS* ep) {
     if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
@@ -500,7 +504,10 @@ static void logModuleRange(const std::string& log, const wchar_t* name) {
 static void crashNow(const std::string& mode, const std::string& log) {
     logModuleRange(log, mode == "crash-heap" ? L"ntdll.dll" : nullptr);
     if (mode == "crash-av") {
-        *reinterpret_cast<volatile int*>(static_cast<uintptr_t>(8)) = 1;
+        writeBadAddress();
+    } else if (mode == "crash-wild") {
+        void (*volatile nowhere)() = reinterpret_cast<void (*)()>(static_cast<uintptr_t>(0x10));
+        nowhere();
     } else if (mode == "crash-stack-main") {
         overflowStack<0>(nullptr);
     } else if (mode == "crash-stack-thread" || mode == "crash-stack-tight") {
@@ -1579,18 +1586,37 @@ static void testStallEndKinds() {
 
 #ifdef _WIN32
 // ------------------------------------------------------------------------------------------------ [15]
+/** A tools/crash_symbol.py kimenete egy bejegyzésre, a teszt saját térképfájljával. */
+static std::string lookUpSymbol(const std::string& self, const std::string& line) {
+    const char* env = std::getenv("AQ_CRASH_SYMBOL_PY");
+    const std::string script = env && *env ? env : AQ_CRASH_SYMBOL_PY;
+    const std::string map = fs::path(self).replace_extension(".map").string();
+    std::FILE* p = _popen(("\"python \"" + script + "\" \"" + map + "\" \"" + line + "\"\"").c_str(), "r");
+    if (!p) return {};
+    std::string out;
+    char b[256];
+    while (std::fgets(b, sizeof(b), p)) out += b;
+    _pclose(p);
+    return out;
+}
+
 static void testWindowsCrashKinds(const std::string& self) {
     std::printf("[15] Windows: hozzáférési hiba, betelt verem, sérült memória a crash.txt-ben és a jelentésben\n");
-    struct Case { const char* mode; const char* what; DWORD code; bool recorded; };
+    // place: a bejegyzés modulja; function: amit a visszakeresésnek adnia kell (üres: a főprogramon kívül van)
+    struct Case { const char* mode; const char* what; DWORD code; bool recorded; const char* place; const char* function; };
     const Case cases[] = {
-        { "crash-av", "hozzáférési hiba", 0xC0000005, true },
-        { "crash-stack-main", "betelt verem, fő szál", 0xC00000FD, true },
-        { "crash-stack-thread", "betelt verem, másik szál", 0xC00000FD, true },
-        { "crash-stack-tight", "betelt verem, idegen kezelő 12 KB vermet használ", 0xC00000FD, true },
-        { "crash-heap", "sérült memória", 0xC0000374, true },
+        { "crash-av", "hozzáférési hiba", 0xC0000005, true, "exe+0x", "writeBadAddress" },
+        { "crash-wild", "ugrás érvénytelen címre", 0xC0000005, true, "?", "" },
+        { "crash-stack-main", "betelt verem, fő szál", 0xC00000FD, true, "exe+0x", "overflowStack" },
+        { "crash-stack-thread", "betelt verem, másik szál", 0xC00000FD, true, "exe+0x", "overflowStack" },
+        { "crash-stack-tight", "betelt verem, idegen kezelő 12 KB vermet használ", 0xC00000FD, true, "exe+0x", "overflowStack" },
+        { "crash-heap", "sérült memória", 0xC0000374, true, "ntdll.dll+0x", "" },
         // A fail-fast folyamaton belül nem rögzíthető: csak a rendellenes vég látszik
-        { "crash-failfast", "fail-fast", 0xC0000409, false },
+        { "crash-failfast", "fail-fast", 0xC0000409, false, "", "" },
     };
+    // A CI-ben kötelező; máshol Python nélkül a visszakeresés kimarad
+    const bool haveLookup = std::getenv("GITHUB_ACTIONS") || std::system("python --version >nul 2>&1") == 0;
+    if (!haveLookup) std::printf("  [KIHAGYVA] nincs Python: a függvénynév visszakeresése nem futott\n");
     for (const Case& c : cases) {
         const fs::path dir = makeTempDir(c.mode);
         const fs::path log = dir / "engine.log";
@@ -1608,7 +1634,24 @@ static void testWindowsCrashKinds(const std::string& self) {
             unsigned long long lo = 0, hi = 0;
             const size_t m = logText.find("[Gyermek] modul ");
             if (m != std::string::npos) std::sscanf(logText.c_str() + m, "[Gyermek] modul %llx %llx", &lo, &hi);
-            CHECK(lo < hi && addr >= lo && addr < hi, "%s: a cím a hibázó modulban van", c.what);
+            const std::string line = crash.substr(0, crash.find("\n"));
+            char tail[96];
+            if (std::strcmp(c.place, "?") == 0) {
+                std::snprintf(tail, sizeof(tail), " module=? base=0x");
+                CHECK(addr == 0x10 && contains(line, tail), "%s: modulon kívüli cím", c.what);
+            } else {
+                std::snprintf(tail, sizeof(tail), " module=%s%llx base=0x", c.place, addr - lo);
+                CHECK(lo < hi && addr >= lo && addr < hi, "%s: a cím a hibázó modulban van", c.what);
+                CHECK(contains(line, tail), "%s: a modul és az eltolás (%s)", c.what, tail);
+            }
+            const size_t bp = line.rfind(" base=0x");
+            const unsigned long long base = bp == std::string::npos ? 0 : std::strtoull(line.c_str() + bp + 8, nullptr, 16);
+            CHECK(base != 0 && (base & 0xFFFF) == 0 && (*c.function == 0 || base == lo), "%s: a főprogram betöltési címe", c.what);
+            if (haveLookup) {
+                const std::string found = lookUpSymbol(self, line);
+                CHECK(*c.function ? contains(found, c.function) : (contains(found, "nem a főprogram") || contains(found, "nem esik betöltött")),
+                      "%s: visszakeresés → %s", c.what, found.substr(0, found.find_first_of("\r\n")).c_str());
+            }
             CHECK(contains(crash, "thread=never-beat"), "%s: a szálak listája is kiíródott", c.what);
         } else {
             CHECK(crash.empty(), "%s: nincs bejegyzés (a rendszer nem hív kezelőt)", c.what);

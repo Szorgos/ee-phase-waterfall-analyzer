@@ -297,6 +297,11 @@ target_link_libraries(test_watchdog PRIVATE ee_dsp_core soxr Threads::Threads)
 target_include_directories(test_watchdog PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 if(WIN32)
     target_link_libraries(test_watchdog PRIVATE ws2_32 iphlpapi shell32 ole32 advapi32)
+    # A [15] csoport a saját térképfájljából keresi vissza a hibázó függvényt
+    target_compile_definitions(test_watchdog PRIVATE AQ_CRASH_SYMBOL_PY="${CMAKE_CURRENT_SOURCE_DIR}/tools/crash_symbol.py")
+    if(MINGW)
+        target_link_options(test_watchdog PRIVATE "-Wl,-Map=$<TARGET_FILE_DIR:test_watchdog>/test_watchdog.map")
+    endif()
 endif()
 
 # Valódi túlterhelés-érzékelés, 1a lépés: közös mérőszám-szerkezet, halmozott számlálók, CPU-idő hányad
@@ -458,6 +463,10 @@ if(WIN32)
         # A főszál verme 1 MB: 192 KB-nál nagyobb keretnél (a main is) a fordítás hibával megáll, lásd test_dsp
         if(NOT MSVC)
             target_compile_options(Aqulify PRIVATE -Wframe-larger-than=196608 -Werror=frame-larger-than)
+        endif()
+        if(MINGW)
+            # Térképfájl a hibajelentések címeihez (tools/crash_symbol.py); az exe tartalmát nem változtatja meg
+            target_link_options(Aqulify PRIVATE "-Wl,-Map=$<TARGET_FILE_DIR:Aqulify>/Aqulify.map")
         endif()
         if(MSVC)
             target_link_options(Aqulify PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO)
