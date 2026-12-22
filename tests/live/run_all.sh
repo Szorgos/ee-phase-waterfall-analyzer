@@ -21,6 +21,7 @@ run "Motor: DSP-modulok" python3 -I "$HERE/modules_live.py"
 run "Motor: haladó hangkimenet" python3 -I "$HERE/audio_opts_live.py"
 run "Motor: felmintavételezés" python3 -I "$HERE/upsample_live.py"
 run "Motor: felmintavételezés az élő úton" python3 -I "$HERE/live_upsample_live.py"
+run "Motor: kimenetváltás felmintavételezés közben" python3 -I "$HERE/output_switch_live.py"
 run "Motor: külső lejátszók automatikus szüneteltetése (MPRIS)" python3 -I "$HERE/mpris_autopause_live.py"
 run "Motor: nagy felbontás (352,8–768 kHz)" python3 -I "$HERE/hires_live.py"
 NR_DIR=$(mktemp -d)
