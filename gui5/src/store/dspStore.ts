@@ -2385,7 +2385,11 @@ export const useDspStore = create<DspState>((set, get) => ({
     const seq = sendEqNow(get());
     set({ lastEqSeq: seq });
     sendEngineMessage({ type: "set_eq_mode", val: eqModeVal, seq });
-    get().setModuleEnabled("eq", normL.length > 0 || (eqSplit && normR.length > 0));
+    const eqOn = normL.length > 0 || (eqSplit && normR.length > 0);
+    get().setModuleEnabled("eq", eqOn);
+    // A bekapcsolt EQ kizárja a Konvolvert; sáv nélküli profilnál külön kell kikapcsolni, különben az előző (IR-)profil
+    // impulzusválasza szólna tovább az új profil neve alatt
+    if (!eqOn) get().setModuleEnabled("convolver", false);
     // Negatív preampnál a limiter bekapcsol (4.x: armLimiterForProfile)
     if (get().preamp < 0 && !get().modules.limiter) get().setModuleEnabled("limiter", true);
     get().autoFitEqView();

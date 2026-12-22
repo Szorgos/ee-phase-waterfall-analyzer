@@ -374,8 +374,8 @@ inline void applyPhaseSmooth(const json::Value* ps, ParamData& p) {
  *  - delayLMs / delayRMs (ha valamelyik szerepel): csatornánkénti késleltetés 0–50 ms, és ha bármelyik > 0, a kimeneti
  *    fokozat bekapcsol;
  *  - IR-profil (kind "ir", ir.id): irId-ba kerül az azonosító (a hívó tölti be), a Konvolver BE, az EQ KI;
- *  - különben: sávok (legfeljebb 32 csatornánként), eqSplit csak bandsR tömbbel, preamp, EQ-mód; az EQ BE, ha van sáv
- *    (ilyenkor a Konvolver KI), különben KI;
+ *  - különben: sávok (legfeljebb 32 csatornánként), eqSplit csak bandsR tömbbel, preamp, EQ-mód; az EQ BE, ha van sáv,
+ *    különben KI; a Konvolver mindkét esetben KI;
  *  - mindig: a közös fázissimítás a "phase_smooth" mezőből, hiányzó mezőnél KI (applyPhaseSmooth).
  * false: a bejegyzés nem objektum (semmi nem változik).
  */
@@ -431,8 +431,10 @@ inline bool applyPreset(const json::Value& preset, ParamData& p, std::string& ir
 
     const bool eqOn = p.numBands > 0 || (split && p.numBandsR > 0);
     p.set(kFlagEq, eqOn);
-    if (eqOn) p.set(kFlagConvolver, false);
-    else p.eqCompare = 0;
+    // Sáv nélkül is KI: különben az előző (IR-)profil impulzusválasza szólna tovább az új profil neve alatt
+    p.set(kFlagConvolver, false);
+    p.convCompare = 0;
+    if (!eqOn) p.eqCompare = 0;
     return true;
 }
 
