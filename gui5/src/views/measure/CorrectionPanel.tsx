@@ -8,6 +8,7 @@ import {
   computeRoomAbMidbandDeltaDb,
   computeRoomPreampDb,
   ownEqBands,
+  roomAnyOff,
   roomFilterCounts,
   roomSummedBoostDb,
 } from "@/dsp/roomMath";
@@ -157,6 +158,8 @@ export function CorrectionPanel({ t }: { t: T }) {
       cal_file: room.cal?.fileName ?? result.cal_file ?? null,
       eq_mode: room.eqMode,
       ...(curSmoothing !== null ? { correction_smoothing: curSmoothing } : {}),
+      // A kikapcsolt szűrők sorszámai (felület-szintű mező); ha minden be van kapcsolva, a mező kimarad
+      filters_off: roomAnyOff(room.bandOff) ? room.bandOff : undefined,
     };
     triggerTextDownload("aqulify_room_measurement.json", JSON.stringify(payload, null, 2));
   };

@@ -289,12 +289,14 @@ export function RoomCorrectionDialog() {
         eq_mode?: RoomEqMode;
         /** U3d: a mentéskori korrekciós simítás (felület-szintű mező; régebbi fájlban nincs) */
         correction_smoothing?: unknown;
+        /** A mentéskor kikapcsolt szűrők (felület-szintű mező; régebbi fájlban nincs) */
+        filters_off?: unknown;
       };
       if (!Array.isArray(raw.freqs) || !Array.isArray(raw.measured_dbs)) {
         showToast(t("rw.invalidSession"), "error");
         return;
       }
-      loadSavedMeasurement(raw, raw.eq_mode, raw.correction_smoothing);
+      loadSavedMeasurement(raw, raw.eq_mode, raw.correction_smoothing, raw.filters_off);
       // F3: a betöltött mérés a Mérés nézet Frekvenciamenet nézetében látszik (a korrekció ott állítható)
       closeModal();
       openMeasureView("response");

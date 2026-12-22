@@ -59,12 +59,15 @@ import {
   computeRefinePreampDb,
   measurementBandToEqPayload,
   ownEqBands,
+  parseRoomBandOff,
   refineBandToEqPayload,
   ROOM_BANDS_ALL_ON,
+  roomAnyOff,
   roomFilterCounts,
   type RoomBandOff,
 } from "@/dsp/roomMath";
 import { newSeriesAdvised, resultMeasuredAt } from "@/dsp/storedMeasurement";
+import { clearRoomFilters, loadRoomFilters, pointsFromMeasurement, saveRoomFilters } from "@/store/roomFiltersPersist";
 import { setNativeKeepAwake } from "@/ws/nativeBridge";
 import { registerRoomMeasurementReader } from "@/dsp/eqTargetOverlay";
 import { sendEngineMessage } from "@/ws/session";
@@ -944,7 +947,12 @@ export interface ToolsState {
     recompute?: boolean
   ) => void;
   /** `smoothing`: a mentett fájl `correction_smoothing` mezője (ha érvényes), a felirat ebből mondja a simítást. */
-  loadSavedMeasurement: (data: MeasurementResultMessage, eqMode?: RoomEqMode, smoothing?: unknown) => void;
+  loadSavedMeasurement: (
+    data: MeasurementResultMessage,
+    eqMode?: RoomEqMode,
+    smoothing?: unknown,
+    filtersOff?: unknown
+  ) => void;
   applyRoomCorrection: (preampDb: number) => void;
   /**
    * U3: a finomító kör javaslatának alkalmazása (`refine_bands*` változatlanul, a mode / slope / width is). Az
@@ -1043,6 +1051,8 @@ const NO_MEASUREMENT = {
   pointCount: 0,
   points: [],
   result: null,
+  bandOff: ROOM_BANDS_ALL_ON,
+  appliedBandOff: ROOM_BANDS_ALL_ON,
   resultAt: null,
   lrPolarityCheck: null,
   measureDone: null,
@@ -1064,6 +1074,20 @@ const NO_MEASUREMENT = {
 /** N8: ugyanazok a pontok-e (az ismeretlen idejű eredménynél ettől függ, hogy a korábbi idő érvényes-e még). */
 function samePoints(a: readonly MeasurementPointSummary[], b: readonly MeasurementPointSummary[]): boolean {
   return a.length === b.length && a.every((p, i) => p.id === b[i]!.id && p.snr_db === b[i]!.snr_db);
+}
+
+/**
+ * A tárolóban lévő eredmény a motor mostani mérése-e: az új eredmény minden pontja az eddigi mérésé. Csatlakozáskor a
+ * motor egy másik mérést is visszaadhat. A fájlból betöltött mérés nem a motoré, akkor sem, ha a pontjai véletlenül
+ * egyeznek; annak a kiválasztása a motor javaslatára nem vihető át.
+ */
+function isEngineMeasurement(r: RoomCorrectionState, points: readonly MeasurementPointSummary[]): boolean {
+  return r.result !== null && !r.loadedFromFile && pointsFromMeasurement(points, r.points);
+}
+
+/** A kikapcsolt szűrők megőrzése a motor méréséhez; a fájlból betöltött mérésé a fájlban van. */
+function persistRoomFilters(r: RoomCorrectionState): void {
+  if (r.result && !r.loadedFromFile) saveRoomFilters(r.result, r);
 }
 
 function sendMeasurementRecompute(r: RoomCorrectionState): void {
@@ -1276,6 +1300,16 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       const tune = sumResult ? {} : tunePatch(m.tune);
       if (tuneInFlight && m.tune && tuneMatches(get().room, tune)) tuneInFlight = false;
       const adoptTune = tuneInFlight || recomputeTimer !== null ? {} : tune;
+      // Kikapcsolt szűrők: új mérésnél minden be; újraszámolásnál és ellenőrzésnél (a nyers javaslat ugyanaz) marad.
+      // Ha a tárolóban nem a motor mérése van (indulás, fájlból betöltött mérés), a megőrzött kiválasztás dönt.
+      const freshRaw = !m.recomputed && m.verify !== true;
+      const before = get().room;
+      const known = !freshRaw && isEngineMeasurement(before, Array.isArray(m.points) ? m.points : []);
+      const kept = freshRaw || known ? null : loadRoomFilters(m);
+      const carry = (off: RoomBandOff) => carryRoomBandOff(before.result, m, off);
+      const filters = known
+        ? { bandOff: carry(before.bandOff), appliedBandOff: carry(before.appliedBandOff) }
+        : { bandOff: kept?.bandOff ?? ROOM_BANDS_ALL_ON, appliedBandOff: kept?.appliedBandOff ?? ROOM_BANDS_ALL_ON };
       set((prev) => {
         // K2: a tárbeli kalibráció fájlneve (a motor adja) elsőbbséget élvez a böngészőben tárolt tartalékkal szemben
         // N8: lemezről visszatöltött mérésnél a böngésző mostani kalibrációja nem a mérésé, ezért az nem tartalék
@@ -1297,10 +1331,6 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           channel === "both" &&
           Array.isArray(m.bands_left) &&
           Array.isArray(m.bands_right);
-        // Kikapcsolt szűrők: új mérésnél minden be; újraszámolásnál és ellenőrzésnél (a nyers javaslat ugyanaz) marad
-        const keepOff = m.recomputed === true || m.verify === true;
-        const carry = (off: RoomBandOff) =>
-          keepOff ? carryRoomBandOff(prev.room.result, enriched, off) : ROOM_BANDS_ALL_ON;
         const points = Array.isArray(m.points) ? m.points : [];
         const last = points[points.length - 1];
         // J1: a listából eltűnt vagy IR nélküli pontok gyorsítótárazott elemzése kikerül.
@@ -1354,8 +1384,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
             pointCount: m.point_count ?? m.points?.length ?? 1,
             points,
             result: enriched,
-            bandOff: carry(prev.room.bandOff),
-            appliedBandOff: carry(prev.room.appliedBandOff),
+            ...filters,
             resultAt,
             lrPolarityCheck: verifyLr
               ? { ...verifyLr, swapped }
@@ -1380,6 +1409,9 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         };
       });
       writeVerifySumIds(get().room.verifySumIds);
+      // Ahol eddig is minden be volt kapcsolva, az újraszámolás nem ír: egy másik ablak kiválasztása így megmarad
+      if (freshRaw || kept || (known && (roomAnyOff(before.bandOff) || roomAnyOff(before.appliedBandOff))))
+        persistRoomFilters(get().room);
       // L4: az összeg-mérés 1/6 oktávos simítással ment; a felhasználó simítása újraszámolással áll vissza
       if (sumResult && prevSmoothing !== 6) sendMeasurementRecompute(get().room);
       return;
@@ -1390,6 +1422,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       clearSyncTimer();
       deletePending = false;
       if ((m.point_count ?? 0) === 0) {
+        clearRoomFilters();
         // N8: a motor minden ablaknak elküldi, ha elfogyott a pont (akár másik ablakból törölték). A fájlból betöltött
         // mérés nem a motoré, az marad.
         if (get().room.loadedFromFile) {
@@ -2172,10 +2205,12 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       const next = cur.includes(index) ? cur.filter((i) => i !== index) : [...cur, index];
       return { room: { ...prev.room, bandOff: { ...prev.room.bandOff, [list]: next } } };
     });
+    persistRoomFilters(get().room);
   },
 
   setAllRoomBandsOn: () => {
     set((prev) => ({ room: { ...prev.room, bandOff: ROOM_BANDS_ALL_ON } }));
+    persistRoomFilters(get().room);
   },
 
   setRoomTargetPreset: (target) => {
@@ -2230,7 +2265,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     }
   },
 
-  loadSavedMeasurement: (data, eqMode, smoothing) => {
+  loadSavedMeasurement: (data, eqMode, smoothing, filtersOff) => {
     const loadedSmoothing: RoomSmoothing | null =
       smoothing === "var" || smoothing === 1 || smoothing === 3 || smoothing === 6 || smoothing === 12 ? smoothing : null;
     const hasSplit =
@@ -2248,7 +2283,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       room: {
         ...prev.room,
         result: data,
-        bandOff: ROOM_BANDS_ALL_ON,
+        bandOff: parseRoomBandOff(filtersOff, data),
         appliedBandOff: ROOM_BANDS_ALL_ON,
         lrPolarityCheck: null,
         // L4: az összeg-mérés ("sum") nem nyers csatorna; a tároló ilyet nem ír ki, régi fájlnál "both"
@@ -2356,6 +2391,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         refineAppliedRound: null,
       },
     }));
+    persistRoomFilters(get().room);
   },
 
   applyRoomRefine: () => {

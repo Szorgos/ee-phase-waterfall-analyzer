@@ -83,6 +83,25 @@ export const ROOM_BANDS_ALL_ON: RoomBandOff = { common: [], left: [], right: [] 
 
 const BAND_FIELD = { common: "bands", left: "bands_left", right: "bands_right" } as const;
 
+/** Egy javaslat szűrőlistái (a motor eredményéből vagy egy megőrzött kiválasztásból). */
+export type RoomBandLists = Partial<Pick<MeasurementResultMessage, "bands" | "bands_left" | "bands_right">>;
+
+export function roomAnyOff(off: RoomBandOff): boolean {
+  return off.common.length + off.left.length + off.right.length > 0;
+}
+
+/** Fájlból vagy tárból olvasott kiválasztás: csak a listákban létező sorszám marad, minden más „bekapcsolva”. */
+export function parseRoomBandOff(raw: unknown, lists: RoomBandLists): RoomBandOff {
+  if (!raw || typeof raw !== "object") return ROOM_BANDS_ALL_ON;
+  const pick = (key: keyof RoomBandOff): number[] => {
+    const idx = (raw as Record<string, unknown>)[key];
+    const bands = lists[BAND_FIELD[key]];
+    if (!Array.isArray(idx) || !Array.isArray(bands)) return [];
+    return [...new Set(idx)].filter((i): i is number => Number.isInteger(i) && i >= 0 && i < bands.length);
+  };
+  return { common: pick("common"), left: pick("left"), right: pick("right") };
+}
+
 /** Az érvényes módban alkalmazandó javaslatlisták (külön bal / jobb, vagy egy közös). */
 export function roomBandLists(
   res: MeasurementResultMessage,
@@ -118,7 +137,7 @@ export function roomFilterCounts(
  * `recommended_preamp_db`-je a teljes listára vonatkozik, ezért szűrt listánál nem lehet tartalék.
  */
 export function activeRoomResult(res: MeasurementResultMessage, off: RoomBandOff): MeasurementResultMessage {
-  if (off.common.length + off.left.length + off.right.length === 0) return res;
+  if (!roomAnyOff(off)) return res;
   const out: MeasurementResultMessage = { ...res, recommended_preamp_db: 0 };
   for (const key of ["common", "left", "right"] as const) {
     const list = res[BAND_FIELD[key]];
@@ -131,13 +150,19 @@ export function activeRoomResult(res: MeasurementResultMessage, off: RoomBandOff
  * Újraszámolás (célgörbe, simítás, pont törlése) után a motor új listát küld, más sorszámokkal. A kikapcsolt szűrő
  * kikapcsolva marad, ha az új listában megvan a párja: azonos típus és előjel, 1/12 oktávon belüli frekvencia, és a
  * kettő kölcsönösen egymáshoz van a legközelebb. Aminek nincs párja, az új javaslat, tehát be van kapcsolva.
+ * Változatlan listánál a sorszámok maradnak (két azonos frekvenciájú szűrő sem cserélődik fel).
  */
 export function carryRoomBandOff(
-  prev: MeasurementResultMessage | null,
-  next: MeasurementResultMessage,
+  prev: RoomBandLists | null,
+  next: RoomBandLists,
   off: RoomBandOff
 ): RoomBandOff {
-  if (!prev || off.common.length + off.left.length + off.right.length === 0) return ROOM_BANDS_ALL_ON;
+  if (!prev || !roomAnyOff(off)) return ROOM_BANDS_ALL_ON;
+  const same = (x: RoomBandInput, y: RoomBandInput): boolean =>
+    x.type === y.type &&
+    Math.abs(x.freq - y.freq) <= y.freq * 1e-3 &&
+    Math.abs(x.gainDb - y.gainDb) <= 0.02 &&
+    Math.abs((x.q ?? 0) - (y.q ?? 0)) <= 0.01;
   const nearest = (b: RoomBandInput, list: readonly RoomBandInput[]): number => {
     let best = -1;
     let bestD = 1 / 12;
@@ -154,6 +179,7 @@ export function carryRoomBandOff(
   const carry = (key: keyof RoomBandOff): number[] => {
     const a = prev[BAND_FIELD[key]] ?? [];
     const b = next[BAND_FIELD[key]] ?? [];
+    if (a.length === b.length && a.every((x, i) => same(x, b[i]!))) return off[key].filter((i) => i < b.length);
     return off[key].flatMap((i) => {
       const j = a[i] ? nearest(a[i], b) : -1;
       return j >= 0 && nearest(b[j]!, a) === i ? [j] : [];
