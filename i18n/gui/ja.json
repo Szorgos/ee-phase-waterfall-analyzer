@@ -1332,7 +1332,7 @@
   "hum.effect": "It changes the measured curve by up to {db} dB.",
   "hum.small": "It does not noticeably affect the measured curve.",
   "hum.removed": "The engine removed the hum from the recording.",
-  "hum.rejected": "Cannot be removed: the hum's level or phase changed during the measurement, so the estimate is not reliable.",
+  "hum.rejected": "Can't be removed: the level or phase of the hum changed during the measurement. It may not be mains hum but, for example, a fan.",
   "hum.toggle": "Remove hum in the next measurements",
   "hum.toggleHint": "Removed only if the hum stays constant during the measurement.",
   "rw.sweepHelp": "測定中は対数サインスイープ音が再生されます。静かにお待ちください。",

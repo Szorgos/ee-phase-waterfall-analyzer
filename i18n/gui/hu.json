@@ -1334,7 +1334,7 @@
   "hum.effect": "A mért görbét legfeljebb {db} dB-lel módosítja.",
   "hum.small": "A mért görbét nem befolyásolja érdemben.",
   "hum.removed": "A brummot a motor kivonta a felvételből.",
-  "hum.rejected": "Nem vonható ki: a brumm szintje vagy fázisa a mérés közben változott, így a becslés nem megbízható.",
+  "hum.rejected": "Nem vonható ki: a zúgás szintje vagy fázisa a mérés közben változott. Lehet, hogy nem hálózati brumm, hanem például egy ventilátor.",
   "hum.toggle": "Brumm kivonása a következő méréseknél",
   "hum.toggleHint": "Csak akkor vonja ki, ha a brumm a mérés alatt állandó.",
   "rw.sweepHelp": "A mérés alatt logaritmikus szinusz sweep hangot játszunk le. Kérjük maradj csendben.",
