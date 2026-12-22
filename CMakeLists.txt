@@ -64,6 +64,11 @@ endif()
 # 6. Tesztalkalmazás: DSP modulok (partícionált konvolver, FIR EQ, Bass Enhancer, teljes lánc)
 add_executable(test_dsp src/test_dsp.cpp)
 target_link_libraries(test_dsp PRIVATE ee_dsp_core soxr Threads::Threads)
+# A Windows főszál-verme 1 MB: 64 KB-nál nagyobb keretnél a fordítás hibával megáll (a nagy példányok a kupacra valók).
+# Csak Windowson, mert a memóriaellenőrző (ASan) fordítás keretei jóval nagyobbak.
+if(WIN32 AND NOT MSVC)
+    target_compile_options(test_dsp PRIVATE -Wframe-larger-than=65536 -Werror=frame-larger-than)
+endif()
 # 6b. Tesztalkalmazás: az EQ biztonsági őre és pontossága a valódi feldolgozáson (impulzusválasz, DFT)
 add_executable(test_eq_precision src/test_eq_precision.cpp)
 target_link_libraries(test_eq_precision PRIVATE ee_dsp_core Threads::Threads)

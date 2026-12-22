@@ -35,6 +35,11 @@ static int g_fail = 0;
 
 static constexpr double kPi = 3.14159265358979323846;
 
+/**
+ * A lánc a kupacon. Az AetherChain ~84 KB, a ChainPlayerDsp ~610 KB, és a fordító több tesztfüggvényt a main keretébe
+ * épít be: a vermen a Windows 1 MB-os főszál-verme elfogyott (0xC00000FD). A keretek méretét a CMakeLists.txt korlátja őrzi.
+ */
+static std::unique_ptr<AetherChain> makeChain() { return std::make_unique<AetherChain>(); }
 /** Goertzel: adott frekvencia amplitúdója a jelben (Hann ablakkal). */
 static double toneAmp(const std::vector<float>& x, size_t from, double f, double sr) {
     const size_t n = x.size() - from;
@@ -550,7 +555,8 @@ static void testConvolver() {
 static void testChain() {
     std::printf("[6] Teljes lánc (háttérszál, konvolver csere)\n");
     const double sr = 48000.0;
-    AetherChain chain;
+    const auto chainOwner = makeChain();
+    AetherChain& chain = *chainOwner;
     chain.setSampleRate(sr);
     chain.startWorker();
 
@@ -637,7 +643,8 @@ static double maxJump(const std::vector<float>& x, size_t from, size_t to) {
 static void testDeclick(size_t kBlk) {
     std::printf("[7] Kattanásmentes váltások (%zu mintás blokkok), preamp csak bekapcsolt EQ-val\n", kBlk);
     const double sr = 48000.0;
-    AetherChain chain;
+    const auto chainOwner = makeChain();
+    AetherChain& chain = *chainOwner;
     chain.setSampleRate(sr);
     // 1 kHz, 0,5 amplitúdó: a szinusz második differenciája ~0,0086; egy ugrás ennél nagyságrenddel nagyobb
     const size_t seg = 12000;
@@ -677,7 +684,8 @@ static void testDeclick(size_t kBlk) {
     // FIR módú, változatlanul futó EQ mellett egy másik modul kapcsolása: nem kell kivárni az EQ
     // ~128 ms-os késleltetését, csak a le-fel úsztatás (és a blokk maradéka) néma
     {
-        AetherChain c2;
+        const auto c2Owner = makeChain();
+        AetherChain& c2 = *c2Owner;
         c2.setSampleRate(sr);
         ParamData f = bellParams(0, 1, 3);
         f.preampDb = -6.0f;   // +6 dB harang: ne érje el a ±1,0 vágást
@@ -1281,7 +1289,8 @@ static void testMagicTouch() {
     }
     // 7. A láncban: 0 %-on ki van kerülve (bitre érintetlen), és a ki-be kapcsolás kattanásmentes
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         ParamData d = transparentParams();
         d.set(kFlagMagic, true);
@@ -1309,7 +1318,8 @@ static void testMagicTouch() {
 
 /** A tiszta szinusz szintje a mélyvágás után (a lánc teljes útján, a belépő átúsztatás után). */
 static double subsonicGainDb(double f, int32_t subHz, double sr, bool monoOn = true) {
-    AetherChain chain;
+    const auto chainOwner = makeChain();
+    AetherChain& chain = *chainOwner;
     chain.setSampleRate(sr);
     ParamData d = transparentParams();
     d.set(kFlagMono, monoOn);
@@ -1323,7 +1333,8 @@ static double subsonicGainDb(double f, int32_t subHz, double sr, bool monoOn = t
 
 /** Véletlen jel a lánc után, a kapcsolás átúsztatása utáni része megegyezik-e a bemenettel (bit-pontosan). */
 static bool passesUnchanged(const ParamData& d) {
-    AetherChain chain;
+    const auto chainOwner = makeChain();
+    AetherChain& chain = *chainOwner;
     chain.setSampleRate(48000.0);
     chain.applyParamsRT(d);
     std::mt19937 rng(7);
@@ -1346,7 +1357,8 @@ static void testSubsonicBeforeBass() {
     std::printf("[9b] Mélyvágás a Bass Enhancer előtt: 15 Hz-es zörejből nem keletkezik hallható felharmonikus\n");
     const double sr = 48000.0;
     auto harmonicsDb = [&](int32_t subHz, double& h45, double& h60, double& h90) {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         ParamData d = transparentParams();
         d.set(kFlagBass, true);
@@ -1430,7 +1442,8 @@ static void testMonoBass() {
     // Mono-keverés: a bal csatornán csak szinusz szól, így M = S = a jel fele. A középső csatorna (M) nem változhat,
     // az oldalsó (S) 100 Hz alatt a HP4 szerint csökken (50 Hz: −24,6 dB, 100 Hz: −6 dB), 1 kHz-en nem.
     auto monoLevels = [&](double f, double amount, double& mDb, double& sDb) {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         ParamData d = transparentParams();
         d.set(kFlagMono, true);
@@ -1476,7 +1489,8 @@ static void testMonoBass() {
     CHECK(std::abs(s100t - 20.0 * std::log10(2.0 / 3.0)) < 0.2 && std::abs(m100t) < 0.05,
           "mono 67%%, 100 Hz (a határon): oldalsó szint %.2f dB (várt −3,52 dB, nincs bevágás), középső %.3f dB", s100t, m100t);
     auto lrLevels = [&](double f, double amount, double& lAmp, double& rAmp) {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         ParamData d = transparentParams();
         d.set(kFlagMono, true);
@@ -1503,7 +1517,8 @@ static void testMonoBass() {
 
     // Keverés vissza 0 %-ra: az áttűnés (20 + 20 ms) után a kimenet ismét bit-pontosan a bemenet
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         ParamData d = transparentParams();
         d.set(kFlagMono, true);
@@ -1528,7 +1543,8 @@ static void testMonoBass() {
     // Állítható határfrekvencia: 200 Hz-nél a 200 Hz-es oldalsó jel −6 dB (LR4 fc), a 100 Hz-es kb. −24,6 dB,
     // 50 Hz-nél a 100 Hz-es már csak kb. −0,5 dB (egy oktávval a határ fölött); a középső csatorna érintetlen
     auto monoAt = [&](double f, double fc, double& mDb, double& sDb) {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         ParamData d = transparentParams();
         d.set(kFlagMono, true);
@@ -1569,7 +1585,8 @@ static void testMonoBass() {
 static void testConvolverToggle() {
     std::printf("[10] Konvolver ki-bekapcsolása: átúsztatás, azonnali bypass\n");
     const double sr = 48000.0;
-    AetherChain chain;
+    const auto chainOwner = makeChain();
+    AetherChain& chain = *chainOwner;
     chain.setSampleRate(sr);
     chain.startWorker();
     IrData ir;
@@ -1604,7 +1621,8 @@ static void testConvolverToggle() {
 
 /** Konvolver futtatása egy jelen (A/B-vel vagy anélkül); a háttérszál a blokkok előtt betölti az IR-t. */
 static std::vector<float> convRunAb(bool compare, const std::vector<float>& x, size_t block) {
-    AetherChain chain;
+    const auto chainOwner = makeChain();
+    AetherChain& chain = *chainOwner;
     chain.setSampleRate(48000.0);
     chain.startWorker();
     IrData ir;
@@ -1669,7 +1687,8 @@ static void testAbCompare() {
     // EQ (IIR, nincs késleltetés): a kimenet a bemenet skálázott másolata, a feldolgozott hangerőn
     ParamData d = bellParams(0);
     d.eqCompare = 1;
-    AetherChain chain;
+    const auto chainOwner = makeChain();
+    AetherChain& chain = *chainOwner;
     chain.setSampleRate(sr);
     chain.applyParamsRT(d);
     std::vector<float> L = x, R = x;
@@ -1683,7 +1702,8 @@ static void testAbCompare() {
 
     // A feldolgozott EQ-szint (A/B nélkül) és az A/B-ben szóló szint egyezik
     ParamData d0 = bellParams(0);
-    AetherChain chain0;
+    const auto chain0Owner = makeChain();
+    AetherChain& chain0 = *chain0Owner;
     chain0.setSampleRate(sr);
     chain0.applyParamsRT(d0);
     std::vector<float> P = x, P2 = x;
@@ -1699,7 +1719,8 @@ static void testAbCompare() {
         p.set(flag, true);
         if (flag == kFlagBass) { p.bassAmountDb = 12.0f; p.bassCompare = compare ? 1 : 0; }
         else { p.monoAmount = 100.0f; p.monoFreqHz = 150.0f; p.monoCompare = compare ? 1 : 0; }
-        AetherChain ch;
+        const auto chOwner = makeChain();
+        AetherChain& ch = *chOwner;
         ch.setSampleRate(sr);
         ch.applyParamsRT(p);
         std::vector<float> A = x, B(x.size());
@@ -1768,7 +1789,8 @@ static void testEqLatency() {
     auto run = [&](bool compare) {
         ParamData d = bellParams(apo, 1, 3);
         d.eqCompare = compare ? 1 : 0;
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         chain.applyParamsRT(d);
         std::vector<float> L = x, R = x;
@@ -1835,7 +1857,8 @@ static void testEqRateRank() {
     }
     // Ugyanez a lánc útján (AetherChain::setSampleRate = előkészítés + váltás), FIR módban
     for (const RateLat& r : rl) {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(r.sr);
         chain.applyParamsRT(bellParams(apo, 1, 0));
         std::vector<float> l(4096, 0.0f), rr(4096, 0.0f);
@@ -1913,7 +1936,8 @@ static void testEqRateRank() {
             ParamData d = bellParams(apo, 1, 0);
             d.bands[0].gainDb = 0.0f;
             d.eqCompare = compare ? 1 : 0;
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setSampleRate(fs);
             chain.applyParamsRT(d);
             std::vector<float> L = x, R = x;
@@ -1935,7 +1959,8 @@ static void testEqRateRank() {
 
     // 4. Valós idejű váltás: előkészítés nélkül a régi rang marad (és fut tovább), prepareSampleRate után átvált
     {
-        AetherChain chain;   // 48 kHz
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;   // 48 kHz
         chain.applyParamsRT(bellParams(apo, 1, 0));
         std::vector<float> l(4096, 0.01f), r(4096, 0.01f);
         for (int i = 0; i < 4; ++i) chain.process(l.data(), r.data(), l.size());
@@ -1988,7 +2013,8 @@ static double shortTermLufs(const std::vector<float>& L, const std::vector<float
 /** Az Autogain-lánc futtatása; a gain nyomvonala blokkonként (480 minta). */
 static void runAutogain(const std::vector<float>& in, double target, double maxDb, std::vector<float>& L,
                         std::vector<float>& R, std::vector<double>* trace) {
-    AetherChain chain;
+    const auto chainOwner = makeChain();
+    AetherChain& chain = *chainOwner;
     chain.setSampleRate(48000.0);
     ParamData d = transparentParams();
     d.set(kFlagAutogain, true);
@@ -2136,7 +2162,8 @@ static void testOutStage() {
     std::printf("\n[Kimeneti fokozat]\n");
     const size_t n = 48000;
     auto run = [&](const ParamData& d, std::vector<float>& L, std::vector<float>& R) {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(48000);
         chain.applyParamsRT(d);
         std::vector<float> zl(4800, 0.0f), zr(4800, 0.0f);
@@ -2203,7 +2230,8 @@ static void testOutStage() {
 /** Csatornánkénti (bal / jobb) EQ, késleltetés, szint és polaritás a láncon át (A feladat). */
 static void testSplitChannelChain() {
     std::printf("\n--- Csatornánkénti EQ, késleltetés, szint és polaritás (A feladat) ---\n");
-    AetherChain chain;
+    const auto chainOwner = makeChain();
+    AetherChain& chain = *chainOwner;
     chain.setSampleRate(48000.0);
     const size_t n = 9600;
 
@@ -2271,7 +2299,8 @@ static void testOutputGain() {
         for (auto& v : L) v = u(rng);
         for (auto& v : R) v = u(rng);
     };
-    AetherChain chain;
+    const auto chainOwner = makeChain();
+    AetherChain& chain = *chainOwner;
     chain.setSampleRate(48000.0);
     chain.applyParamsRT(transparentParams());
     std::vector<float> L(9600), R(9600);
@@ -2491,7 +2520,8 @@ static void testLoudnessSampleRateScaling() {
     // 2. A láncon keresztkorrelációval mért késleltetés = latency() (96 / 192 / 384 kHz, mód 5 és 7)
     for (uint32_t sr : { 96000u, 192000u, 384000u }) {
         for (int mode : { 5, 7 }) {
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setSampleRate(sr);
             ParamData d = transparentParams();
             d.set(kFlagLoudness, true);
@@ -2550,7 +2580,8 @@ static void testLoudnessSampleRateScaling() {
     // 4. A/B (loudCompare) 384 kHz-en, FFT 16384 (tényleges 65 536): az eredeti ág időben illeszkedik
     {
         const uint32_t sr = 384000;
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         ParamData d = transparentParams();
         d.set(kFlagLoudness, true);
@@ -2743,7 +2774,8 @@ static void testLoudness() {
     // 3. Kattanásmentesség és késleltetésváltás időbeli illeszkedése
     {
         for (size_t blk : { 256, 480, 1024 }) {
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setSampleRate(sr);
             const size_t seg = 12000;
             std::vector<float> L = sine(1000.0, 0.5, seg * 24, sr), R = L;
@@ -2788,7 +2820,8 @@ static void testLoudness() {
 
         // Késleltetésváltás időbeli illeszkedése (IIR [0] -> FFT 4096 [4096]):
         {
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setSampleRate(sr);
             ParamData d = transparentParams();
             d.set(kFlagLoudness, true);
@@ -3099,7 +3132,8 @@ static void testLoudness() {
 
     // 8. Teljes lánc integráció: kikapcsolva bitpontos regresszió
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(48000);
         ParamData d = transparentParams();
         chain.applyParamsRT(d);
@@ -3112,7 +3146,8 @@ static void testLoudness() {
 
     // 9. Teljes lánc A/B teszt késleltetés-illesztéssel
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(48000);
         ParamData d = transparentParams();
         d.set(kFlagLoudness, true);
@@ -3742,7 +3777,8 @@ static void testStereoTools() {
 
     // 14. Kikapcsolva bitpontos átlátszóság és néma bemenetre csend
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.applyParamsRT(transparentParams());
         std::vector<float> L = sine(1000.0, 0.5, 4800, sr), R = L;
         std::vector<float> L0 = L, R0 = R;
@@ -3780,7 +3816,8 @@ static void testStereoTools() {
     // 16. Kattanásmentesség (256, 480 és 1024 blokkméretekkel)
     {
         for (size_t blk : { 256, 480, 1024 }) {
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setSampleRate(sr);
             const size_t seg = 12000;
             std::vector<float> L = sine(1000.0, 0.5, seg * 12, sr), R = L;
@@ -3815,7 +3852,8 @@ static void testStereoTools() {
 
     // 17. A/B összehasonlítás (stCompare)
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         ParamData d = transparentParams();
         d.set(kFlagStereoTools, true);
         d.stMutel = 1; // Némítás beállítva
@@ -3974,7 +4012,8 @@ static void testImportTrueStereoAndJ4() {
 
         // Teszt D: teljes AetherChain true-stereo IR-rel (fo + kulon zona lanc)
         {
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setSampleRate(48000.0);
             chain.startWorker();
             chain.submitIr(ir);
@@ -4457,7 +4496,8 @@ static void testMonoFirChain() {
 
     // 1. A lánc jelentett késleltetése = a mért (mélyvágás 20 Hz FIR + mono 100 Hz FIR, 100 %), 333-as blokkokkal
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         chain.startWorker();
         ParamData d = transparentParams();
@@ -4490,7 +4530,8 @@ static void testMonoFirChain() {
     // 2. 0 % keverés FIR-ben: a kimenet a bemenet pontosan D + B mintával késleltetve, bitre azonosan (memcmp), 333-as
     //    blokkokkal; mutánsok: egy minta eltolás (±1) és egy megfordított legkisebb bit -> a vizsgálatnak buknia kell
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         chain.startWorker();
         ParamData d = transparentParams();
@@ -4524,7 +4565,8 @@ static void testMonoFirChain() {
     {
         bool allOk = true;
         for (double f : { 40.0, 100.0 }) {
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setSampleRate(sr);
             chain.startWorker();
             ParamData d = transparentParams();
@@ -4552,7 +4594,8 @@ static void testMonoFirChain() {
     // 4. A/B FIR-ben (mélyvágás 20 Hz + mono 150 Hz, 100 %): az eredeti ág a két rész késleltetésével illeszkedik
     {
         auto run = [&](bool compare, size_t& lat) {
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setSampleRate(sr);
             chain.startWorker();
             ParamData d = transparentParams();
@@ -4592,7 +4635,8 @@ static void testMonoFirChain() {
     // 5. A mono határ változása FIR-ben (100 -> 150 Hz, 150 Hz-es csak bal oldali jel): az új példány a háttérben
     //    bemelegszik, utána 20 ms-os áttűnés; nincs csend, nincs ugrás, a késleltetés nem változik, és a végén az új határ hat
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         chain.startWorker();
         ParamData d = transparentParams();
@@ -4630,7 +4674,8 @@ static void testMonoFirChain() {
 
     // 6. Mélyvágás frekvenciaváltása FIR-ben (20 -> 30 Hz): le-fel úsztatás (a késleltetés változik), ugrás nélkül
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         chain.startWorker();
         ParamData d = transparentParams();
@@ -4684,7 +4729,8 @@ static void testMonoFirBench() {
     for (uint32_t sr : kRates) {
         std::printf("         %6.1f kHz:", sr / 1000.0);
         for (int cfg = 0; cfg < 3; ++cfg) {
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setSampleRate(sr);
             chain.startWorker();
             ParamData d = transparentParams();
@@ -4828,7 +4874,8 @@ static void testLiveQuality() {
         CHECK(liveq::matchTierParams(custom) == liveq::kTierNone, "eltérő mező: „Egyéni”");
 
         auto eff = [](const ParamData& d, double sr, bool live, bool lowPower, uint32_t* ov) {
-            AetherChain c;
+            const auto cOwner = makeChain();
+            AetherChain& c = *cOwner;
             c.setLiveCap(live, lowPower);
             c.setSampleRate(sr);
             return c.effectiveFor(d, ov);
@@ -4887,7 +4934,8 @@ static void testLiveQuality() {
         bool estOk = true;
         int cases = 0;
         for (double sr : { 44100.0, 48000.0, 96000.0, 192000.0 }) {
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setSampleRate(sr);
             chain.startWorker();
             const uint32_t rate = static_cast<uint32_t>(sr);
@@ -4942,7 +4990,8 @@ static void testLiveQuality() {
         for (double sr : { 48000.0, 96000.0, 192000.0 }) {
             for (int32_t tier = liveq::kTierLow; tier <= liveq::kTierBest; ++tier) {
                 for (int live = 1; live >= 0; --live) {
-                    AetherChain chain;
+                    const auto chainOwner = makeChain();
+                    AetherChain& chain = *chainOwner;
                     chain.setLiveCap(live != 0);
                     chain.setSampleRate(sr);
                     chain.startWorker();
@@ -4973,7 +5022,8 @@ static void testLiveQuality() {
         d.set(kFlagLimiter, true); d.limOversampling = 22; d.limLookaheadMs = 8.0f;
         d.liveCapMs = 10;   // 8 ms + 126 minta: 48 kHz-en 10,6 ms (léptet), 192 kHz-en 8,7 ms (nem)
         sanitizeParams(d);
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setLiveCap(true);
         chain.setSampleRate(48000.0);
         chain.applyParamsRT(d);
@@ -4990,7 +5040,8 @@ static void testLiveQuality() {
     // 4b. Futás közbeni átkapcsolás (M1b, a hangforrás szerinti döntés): setLiveCap egy másik szálról, a következő
     //     process() a mentett beállítást az új korláttal alkalmazza; a mért késés követi
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setLiveCap(true);
         chain.setSampleRate(48000.0);
         chain.startWorker();
@@ -5019,7 +5070,8 @@ static void testLiveQuality() {
     //    (b) a Kis gépigény élő és lejátszó lánca bitre azonos (az élő út nem léptet)
     {
         auto run = [&](const ParamData& d, bool live) {
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setLiveCap(live);
             chain.setSampleRate(48000.0);
             chain.startWorker();
@@ -5057,7 +5109,8 @@ static void testLiveQuality() {
     for (double sr : { 48000.0, 192000.0 }) {
         std::printf("         %6.1f kHz:", sr / 1000.0);
         for (int live = 1; live >= 0; --live) {
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setLiveCap(live != 0);
             chain.setSampleRate(sr);
             chain.startWorker();
@@ -5268,7 +5321,8 @@ static void testPlayerLongFilter() {
         for (int32_t base = 12; base <= 16; ++base) {
             std::printf("            %2d    ", base);
             for (double sr : rates) {
-                AetherChain chain;
+                const auto chainOwner = makeChain();
+                AetherChain& chain = *chainOwner;
                 chain.setSampleRate(sr);
                 chain.setPlayerEqRank(base);
                 chain.setSampleRate(sr);
@@ -5306,7 +5360,8 @@ static void testPlayerLongFilter() {
     {
         bool ok = true;
         for (double sr : { 48000.0, 192000.0 }) {
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setLiveCap(false);   // korlát nélkül is: a rang csak a lejátszó láncán nő
             chain.setSampleRate(sr);
             chain.applyParamsRT(eqOnly(static_cast<int32_t>(EqMode::Spm), 16));
@@ -5555,7 +5610,10 @@ struct ScenarioResult {
 static ScenarioResult kernelScenario(int32_t mode, double sr, int32_t base, bool paced) {
     ScenarioResult r;
     const size_t blk = 1024;
-    AetherChain a, s;
+    const auto aOwner = makeChain();
+    AetherChain& a = *aOwner;
+    const auto sOwner = makeChain();
+    AetherChain& s = *sOwner;
     for (AetherChain* c : { &a, &s }) {
         c->setSampleRate(sr);
         c->setPlayerEqRank(base);
@@ -5719,7 +5777,8 @@ struct SinePair {
     }
     std::unique_ptr<ChainPlayerDsp> owner;
     ChainPlayerDsp& dsp;
-    AetherChain ref;
+    const std::unique_ptr<AetherChain> refOwner = makeChain();
+    AetherChain& ref = *refOwner;
     ParamData refParams;
     bool refPending = false;
     double sr;
@@ -5799,7 +5858,10 @@ static void testEqKernelWorker() {
     {
         const double sr = 48000.0;
         const size_t blk = 1024;
-        AetherChain a, s;
+        const auto aOwner = makeChain();
+        AetherChain& a = *aOwner;
+        const auto sOwner = makeChain();
+        AetherChain& s = *sOwner;
         for (AetherChain* c : { &a, &s }) c->setSampleRate(sr);
         a.startWorker();
         std::mt19937 g(5);
@@ -6070,7 +6132,8 @@ static void testBestTierDither() {
 
         // AetherChain
         {
-            AetherChain ch;
+            const auto chOwner = makeChain();
+            AetherChain& ch = *chOwner;
             ch.setSampleRate(kSr);
             ch.setOutputGain(1.0f);
             ch.setInputModified(false);
@@ -6084,7 +6147,8 @@ static void testBestTierDither() {
 
         // ChainPlayerDsp 16 és 24 bites prepare()-rel (a prepare() flushRT 5 ms-os felúsztatása után minden blokk bitre azonos)
         for (const int devBits : { 16, 24 }) {
-            player::ChainPlayerDsp dsp(d);
+            const auto dspOwner = std::make_unique<player::ChainPlayerDsp>(d);
+            player::ChainPlayerDsp& dsp = *dspOwner;
             dsp.prepare(kSr, kBlk, devBits);
             dsp.setInputModified(false);
             std::vector<float> warm(kBlk * 2, 0.0f);
@@ -6116,7 +6180,8 @@ static void testBestTierDither() {
             d.ditherMode = ditherMode;
             d.ditherBits = devBits;
             sanitizeParams(d);
-            AetherChain ch;
+            const auto chOwner = makeChain();
+            AetherChain& ch = *chOwner;
             ch.setSampleRate(kSr);
             ch.setDeviceDitherBits(devBits);
             ch.applyParamsRT(d);
@@ -6181,7 +6246,8 @@ static void testBestTierDither() {
         liveq::applyTier(d, liveq::kTierBest);
         sanitizeParams(d);
 
-        AetherChain ch;
+        const auto chOwner = makeChain();
+        AetherChain& ch = *chOwner;
         ch.setSampleRate(kSr);
         ch.setDeviceDitherBits(0);   // ismeretlen / lebegőpontos élő út
         ch.applyParamsRT(d);
@@ -6221,7 +6287,8 @@ static void testBestTierDither() {
         d.ditherBits = 16;
         sanitizeParams(d);
 
-        AetherChain ch;
+        const auto chOwner = makeChain();
+        AetherChain& ch = *chOwner;
         ch.setSampleRate(kSr);
         ch.setDeviceDitherBits(16);
         ch.applyParamsRT(d);
@@ -6254,7 +6321,8 @@ static void testBestTierDither() {
         liveq::applyTier(d, liveq::kTierBest);
         sanitizeParams(d);
 
-        AetherChain ch;
+        const auto chOwner = makeChain();
+        AetherChain& ch = *chOwner;
         ch.setSampleRate(kSr);
         ch.setDeviceDitherBits(0);   // élő út -> 24 bites lánc végi dither
         ch.applyParamsRT(d);
@@ -6301,7 +6369,8 @@ static void testBestTierDither() {
               "Kis gépigény és Kiegyensúlyozott dither nélkül is felismerhető marad");
 
         // A live_quality.hpp bestTier szabálya: dither nélküli régi Legjobb 48 kHz-en NEM kapja a Legjobb-specifikus IIR Loudness ugrást
-        AetherChain ch;
+        const auto chOwner = makeChain();
+        AetherChain& ch = *chOwner;
         ch.setLiveCap(true, false);
         ch.setSampleRate(48000.0);
         const ParamData effBest = ch.effectiveFor(best);
@@ -6414,7 +6483,8 @@ static void testPhaseSmooth() {
     // 0 szakasszal és a beállított szakaszok jelző nélkül is átlátszó
     {
         auto fullyUnchanged = [&](const ParamData& d) {
-            AetherChain chain;
+            const auto chainOwner = makeChain();
+            AetherChain& chain = *chainOwner;
             chain.setSampleRate(sr);
             chain.applyParamsRT(d);
             std::mt19937 rng(11);
@@ -6448,7 +6518,8 @@ static void testPhaseSmooth() {
     // lépés nem nagyobb a szinusz legnagyobb lépésének 1,5-szeresénél), nincs csend (az 5 ms-os RMS nem esik az
     // elvárt 90 %-a alá), és a csúszás véget ér a célértéken
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         ParamData d = transparentParams();
         d.set(kFlagPhaseSmooth, true);
@@ -6516,14 +6587,16 @@ static void testPhaseSmooth() {
     // (4) CPU-idő (a szál CPU-ideje, Linuxon): 4 szakasz, 10 s zaj, majd 10 s csend (denormál-ellenőrzés), 48 kHz,
     // 480-as blokkok, a valódi láncon
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         ParamData d = transparentParams();
         d.set(kFlagPhaseSmooth, true);
         d.psCount = 4;
         for (int k = 0; k < 4; ++k) { d.psF0Hz[k] = 30.0f + 60.0f * k; d.psQ[k] = 3.0f; }
         chain.applyParamsRT(d);
-        AetherChain bare;
+        const auto bareOwner = makeChain();
+        AetherChain& bare = *bareOwner;
         bare.setSampleRate(sr);
         bare.applyParamsRT(transparentParams());
         const size_t n = 480000, block = 480;
@@ -6602,7 +6675,8 @@ static void testInputSanitize() {
     d.bands[0].freq = 1000.0f; d.bands[0].gainDb = 3.0f; d.bands[0].q = 1.0f;
     d.eqCompare = 1;
     auto run = [&](std::vector<float>& L, std::vector<float>& R, uint64_t* replaced) {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         chain.applyParamsRT(d);
         std::vector<float> zl(4800, 0.0f), zr(4800, 0.0f);
@@ -6643,7 +6717,8 @@ static void testInputSanitize() {
 
     // (3) Kikapcsolt DSP mellett (bitpontos átmenet) a szűrő nem fut: a jel, a NaN is, érintetlen
     {
-        AetherChain chain;
+        const auto chainOwner = makeChain();
+        AetherChain& chain = *chainOwner;
         chain.setSampleRate(sr);
         chain.applyParamsRT(transparentParams());
         std::vector<float> a = cleanL, b = cleanR;
