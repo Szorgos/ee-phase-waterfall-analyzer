@@ -502,6 +502,7 @@ private:
     }
 
     void workerLoop() {
+        aq::crash::reserveHandlerStack();   // a hb_ tag, nem ezen a szálon jön létre (crash_stack.hpp)
         const HRESULT hrCom = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         DWORD mmcssIdx = 0;
         HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &mmcssIdx);

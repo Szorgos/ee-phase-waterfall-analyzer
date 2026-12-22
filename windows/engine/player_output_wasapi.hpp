@@ -721,6 +721,7 @@ private:
     }
 
     void run() {
+        aq::crash::reserveHandlerStack();   // a hb_ tag, nem ezen a szálon jön létre (crash_stack.hpp)
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         DWORD taskIndex = 0;
         HANDLE mmcss = AvSetMmThreadCharacteristicsW(wantExclusive_ ? L"Pro Audio" : L"Audio", &taskIndex);

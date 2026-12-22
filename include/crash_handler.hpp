@@ -4,7 +4,10 @@
  * @brief Összeomláskor egy rövid, helyi jel (crash.txt) a következő indítás jelentéséhez (beépített hibajelentés, R2).
  *
  * - Linux / macOS: jelzéskezelő (SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT) és std::terminate.
- * - Windows: SetUnhandledExceptionFilter, a CRT SIGABRT-jelzése és std::terminate.
+ * - Windows: SetUnhandledExceptionFilter, a CRT SIGABRT-jelzése és std::terminate. A sérült memóriát
+ *   (0xC0000374) a Windows a kezeletlen kivétel kezelője nélkül zárja le, ezért azt egy vektoros kezelő jegyzi fel.
+ *   Betelt veremhez (0xC00000FD) a szálak tartalék vermet kapnak (crash_stack.hpp).
+ *   NINCS MEGVALÓSÍTVA: fail-fast (0xC0000409) – a Windows folyamaton belüli kezelőt ilyenkor nem hív.
  * - A kezelőben CSAK aszinkron-jelzésbiztos művelet van: előre megnyitott fájlleíró, write / WriteFile, kézi
  *   számkiírás; nincs foglalás, printf, iostream, zár. (A tools/check_signal_safe.py ezt a jelölt részt ellenőrzi.)
  * - Memóriakép nincs. A kezelő után a folyamat a rendszer alapértelmezése szerint áll le.
@@ -39,6 +42,8 @@ namespace detail {
 
 #ifdef _WIN32
 inline std::atomic<HANDLE>& fileHandle() { static std::atomic<HANDLE> h{ INVALID_HANDLE_VALUE }; return h; }
+constexpr DWORD kHeapCorruption = 0xC0000374;     // STATUS_HEAP_CORRUPTION
+inline std::atomic<bool> g_heapRecorded{ false };   // a sérült memória bejegyzése egyszer készül
 #else
 inline std::atomic<int>& fileFd() { static std::atomic<int> fd{ -1 }; return fd; }
 alignas(16) inline char g_altStack[64 * 1024];
@@ -155,13 +160,28 @@ inline void onTerminate() noexcept {
 }
 
 #ifdef _WIN32
-inline LONG WINAPI onException(EXCEPTION_POINTERS* ep) noexcept {
+inline void recordException(const EXCEPTION_POINTERS* ep) noexcept {
     putStr("AQ_CRASH exception=");
     putHex(ep && ep->ExceptionRecord ? static_cast<unsigned long long>(ep->ExceptionRecord->ExceptionCode) : 0ULL);
     putStr(" address=");
     putHex(ep && ep->ExceptionRecord ? reinterpret_cast<unsigned long long>(ep->ExceptionRecord->ExceptionAddress) : 0ULL);
     putStr("\n");
     dumpThreads();
+}
+
+inline DWORD exceptionCode(const EXCEPTION_POINTERS* ep) noexcept {
+    return ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionCode : 0;
+}
+
+inline LONG WINAPI onException(EXCEPTION_POINTERS* ep) noexcept {
+    // Ha egy Windows-változat a sérült memóriánál ezt a kezelőt is hívja, ne legyen két bejegyzés
+    if (exceptionCode(ep) != kHeapCorruption || !g_heapRecorded.exchange(true)) recordException(ep);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/** Minden kivételnél lefut (a lekezelteknél is), ezért csak a sérült memóriát jegyzi fel: az mindig végzetes. */
+inline LONG WINAPI onVectored(EXCEPTION_POINTERS* ep) noexcept {
+    if (exceptionCode(ep) == kHeapCorruption && !g_heapRecorded.exchange(true)) recordException(ep);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 #endif
@@ -182,6 +202,9 @@ inline bool install(const std::filesystem::path& crashFile, aq::wd::Registry* re
     const HANDLE old = detail::fileHandle().exchange(h);
     if (old != INVALID_HANDLE_VALUE) CloseHandle(old);
     SetUnhandledExceptionFilter(&detail::onException);
+    static void* const vectored = AddVectoredExceptionHandler(0, &detail::onVectored);   // egyszer, a sor végére
+    (void)vectored;
+    reserveHandlerStack();   // a hívó (a motorban a fő) szál
     std::signal(SIGABRT, [](int sig) { detail::onSignal(sig); });
 #else
     const int fd = ::open(crashFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
