@@ -1794,7 +1794,7 @@ export type ClientMessage =
       channel: "both" | "left" | "right" | "sum";
       level_db: number;
       duration: number;
-      target: "room_balanced" | "room_warm" | "flat";
+      target: "room_balanced" | "room_warm" | "flat" | "room_preserve";
       target_bass_db: number;
       target_treble_db: number;
       target_knee_hz: number;
@@ -1876,7 +1876,7 @@ export type ClientMessage =
        * `measurement_result`-ot (pontlistával) újra elküldi; pont nélkül `measurement_error` `NO_POINTS` jön.
        */
       type: "measurement_recompute";
-      target?: "room_balanced" | "room_warm" | "flat";
+      target?: "room_balanced" | "room_warm" | "flat" | "room_preserve";
       target_bass_db?: number;
       target_treble_db?: number;
       target_knee_hz?: number;
@@ -1885,7 +1885,7 @@ export type ClientMessage =
   | {
       type: "measurement_delete_point";
       point_id: number;
-      target: "room_balanced" | "room_warm" | "flat";
+      target: "room_balanced" | "room_warm" | "flat" | "room_preserve";
       target_bass_db: number;
       target_treble_db: number;
       target_knee_hz: number;

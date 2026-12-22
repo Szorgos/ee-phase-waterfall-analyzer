@@ -36,7 +36,8 @@ export const MAX_TARGET_BANDS = 3;
 
 export interface RoomMeasurementSnapshot {
   result: MeasurementResultMessage | null;
-  target: RoomTargetModel;
+  /** A „room_preserve” a mérésből készül, ezért nincs beépített, képlettel leírt párja. */
+  target: RoomTargetModel | "room_preserve";
   bassDb: number;
   trebleDb: number;
   kneeHz: number;

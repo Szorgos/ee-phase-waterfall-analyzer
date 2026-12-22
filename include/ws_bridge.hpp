@@ -5248,6 +5248,7 @@ private:
         job->micCal = lastMeasureConfig_.micCal;
         job->targetCfg = lastMeasureConfig_;
         job->targetCfg.micCal.clear();
+        if (rm::isPreserveTarget(job->targetCfg)) job->preserveRef = measure_->preserveReference();
         job->raws = measure_->bassPairInputs(job->requestedIds);   // csak másolás a zár alatt
 
         AnalysisJob aj;

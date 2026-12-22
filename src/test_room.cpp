@@ -15,6 +15,7 @@
 #include "room/hum_remove.hpp"
 #include "ir_data.hpp"
 #include "room/bass_joint.hpp"
+#include "room/bass_joint_json.hpp"
 #include "room/alignment_analysis.hpp"
 #include "ee_dsp.hpp"
 #include "multi_output.hpp"
@@ -7390,6 +7391,251 @@ static void testS5Alignment() {
     }
 }
 
+// S1: a „hangzást megőrző” cél ("room_preserve"): a mérés saját széles burkolója (preserve_target.hpp)
+static void testS1PreserveTarget() {
+    std::printf("[S1] Hangzást megőrző cél (room_preserve): csúcs, hangszín-trend, rossz mikrofon, bal–jobb, finomító kör\n");
+    auto rawOf = [](auto shape) {
+        std::vector<FreqPoint> pts;
+        for (int i = 0; i < 240; ++i) {
+            const double f = 20.0 * std::pow(1000.0, i / 239.0);
+            pts.push_back({ static_cast<float>(f), static_cast<float>(shape(f)), 0.0f });
+        }
+        return pts;
+    };
+    // A motor útja: simítatlan görbe -> „Változó” simítás -> 0 dB-re igazítás -> finalize()
+    auto propose = [](std::vector<FreqPoint> raw, const char* target) {
+        MeasurementManager mgr;
+        MeasureConfig cfg;
+        cfg.targetType = target;
+        MeasureResult r;
+        r.smoothedResponse = smoothSpectrum(raw, -1);
+        const float ref = midbandMeanDb(r.smoothedResponse);
+        for (auto& p : r.smoothedResponse) p.magDb -= ref;
+        for (auto& p : raw) p.magDb -= ref;
+        r.rawResponse = std::move(raw);
+        mgr.finalize(cfg, r);
+        return r;
+    };
+    // A korrekció által okozott meredekség-változás 100 Hz és 10 kHz között (illesztett egyenes, dB a két dekádra)
+    auto tiltDb = [](const MeasureResult& r) {
+        double sx = 0, sy = 0, sxx = 0, sxy = 0, n = 0;
+        for (const auto& p : r.smoothedResponse) {
+            if (p.freq < 100.0f || p.freq > 10000.0f) continue;
+            const double x = std::log10(p.freq), y = evalBandsAt(r.correctionBands, p.freq);
+            sx += x; sy += y; sxx += x * x; sxy += x * y; n += 1.0;
+        }
+        return 2.0 * (n * sxy - sx * sy) / (n * sxx - sx * sx);
+    };
+    auto mode = [](double f) { return static_cast<double>(evalRbjBellDb({ 1, 45.0f, 8.0f, 5.0f }, static_cast<float>(f))); };
+    // Erősen hibás, de lassú mikrofon: −10 dB 20 Hz-en, +6 dB 10 kHz-en
+    auto badMic = [](double f) {
+        double y = 0.0;
+        if (f < 200.0) y -= 10.0 * std::pow(std::log10(200.0 / f), 1.5);
+        if (f > 1000.0) y += 6.0 * std::sin(1.5708 * std::min(1.0, std::log10(f / 1000.0)));
+        return y;
+    };
+
+    // (a) +8 dB-es módus 45 Hz-en és −4 dB/dekádos mikrofonhiba: a csúcs legalább 5 dB-t csökken, a trend marad
+    {
+        const auto r = propose(rawOf([&](double f) { return mode(f) - 4.0 * std::log10(f / 1000.0); }), "room_preserve");
+        const float cut = evalBandsAt(r.correctionBands, 45.0f);
+        const double tilt = tiltDb(r);
+        std::printf("   -> 45 Hz: %+.2f dB, a 100 Hz – 10 kHz meredekség változása %+.3f dB; cél 100 Hz: %+.2f, 10 kHz: %+.2f dB\n",
+                    cut, tilt, respAt(r.targetCurve, 100.0f), respAt(r.targetCurve, 10000.0f));
+        CHECK(cut <= -5.0f && cut >= -8.5f, "S1a a szobacsúcs legalább 5 dB-t csökken (%.2f dB)", cut);
+        CHECK(std::fabs(tilt) < 0.5, "S1a a széles meredekség 0,5 dB-nél kevesebbet változik (%.3f dB)", tilt);
+        CHECK(std::fabs(respAt(r.targetCurve, 100.0f) - respAt(r.targetCurve, 10000.0f) - 8.0f) < 1.0f,
+              "S1a a cél követi a mért lejtést");
+        // Csak lejtés, csúcs nélkül: nincs mit korrigálni (a rács szélein sem)
+        const auto s0 = propose(rawOf([](double f) { return -4.0 * std::log10(f / 1000.0); }), "room_preserve");
+        CHECK(s0.correctionBands.empty(), "S1a egyenletes lejtésre nincs javaslat (%zu sáv)", s0.correctionBands.size());
+    }
+    // A sáv széleinek meredek esése (hangfal alul, a mérőjel vége fölül) nem húzza le a célt: ott nincs széles vágás
+    {
+        const auto r = propose(rawOf([](double f) {
+            return -10.0 * std::log10(1.0 + std::pow(45.0 / f, 8.0)) - 10.0 * std::log10(1.0 + std::pow(f / 17000.0, 40.0)) -
+                   2.0 * std::log10(f / 1000.0);
+        }), "room_preserve");
+        float worst = 0.0f, at = 0.0f;
+        for (const auto& p : r.smoothedResponse) {
+            const float g = std::fabs(evalBandsAt(r.correctionBands, p.freq));
+            if (g > worst) { worst = g; at = p.freq; }
+        }
+        std::printf("   -> meredek sávszélek: a legnagyobb javaslat %.2f dB (%.0f Hz), %zu sáv\n", worst, at, r.correctionBands.size());
+        CHECK(worst < 1.5f, "S1a a sávszélek esése nem okoz széles korrekciót (%.2f dB, %.0f Hz)", worst, at);
+    }
+    // (b) Ugyanaz a szoba lapos és erősen hibás mikrofonnal: közel azonos javaslat; a rögzített célnál nem az
+    {
+        auto maxDiff = [&](const char* target) {
+            const auto a = propose(rawOf(mode), target);
+            const auto b = propose(rawOf([&](double f) { return mode(f) + badMic(f); }), target);
+            float d = 0.0f;
+            for (const auto& p : a.smoothedResponse)
+                d = std::max(d, std::fabs(evalBandsAt(a.correctionBands, p.freq) - evalBandsAt(b.correctionBands, p.freq)));
+            return d;
+        };
+        const float dp = maxDiff("room_preserve"), db = maxDiff("room_balanced");
+        std::printf("   -> lapos / hibás mikrofon javaslatának legnagyobb eltérése: %.2f dB (room_balanced: %.2f dB)\n", dp, db);
+        CHECK(dp < 1.0f, "S1b a mikrofon lassú hibája alig változtat a javaslaton (%.2f dB)", dp);
+        CHECK(db > 2.0f, "S1b ellenpróba: a rögzített célnál a mikrofon hibája beleszól (%.2f dB)", db);
+    }
+    // A korlátok: a hangfal alsó határa alatt nincs emelés, összegzetten legfeljebb +3 dB; keskeny kioltás nem töltődik
+    {
+        const auto r = propose(rawOf([](double f) {
+            return -10.0 * std::log10(1.0 + std::pow(50.0 / f, 8.0)) + evalRbjBellDb({ 1, 65.0f, 8.0f, 5.0f }, static_cast<float>(f)) +
+                   evalRbjBellDb({ 1, 140.0f, -14.0f, 8.0f }, static_cast<float>(f)) + evalRbjBellDb({ 1, 250.0f, -5.0f, 0.9f }, static_cast<float>(f));
+        }), "room_preserve");
+        float peak = 0.0f;
+        for (const auto& p : r.smoothedResponse) peak = std::max(peak, evalBandsAt(r.correctionBands, p.freq));
+        std::printf("   -> hangfal határa %.0f Hz, 65 Hz: %+.2f dB, legnagyobb emelés %+.2f dB\n", r.speakerLowCutoffHz,
+                    evalBandsAt(r.correctionBands, 65.0f), peak);
+        for (const auto& b : r.correctionBands)
+            CHECK(b.gainDb <= 0.0f || b.freq >= r.speakerLowCutoffHz, "S1 nincs emelés a hangfal határa alatt (%.1f Hz)", b.freq);
+        CHECK(peak <= 3.02f && evalBandsAt(r.correctionBands, 65.0f) < -5.0f, "S1 az emelési korlát érvényes (%.2f dB)", peak);
+        CHECK(evalBandsAt(r.correctionBands, 140.0f) < 1.0f, "S1 a keskeny kioltást nem tölti fel");
+    }
+    // (e) A többi célnál a közös alapgörbe nem szól bele: bitre azonos eredmény
+    for (const char* target : { "flat", "room_balanced", "room_warm", "bass_boost", "ismeretlen" }) {
+        MeasureConfig cfg;
+        cfg.targetType = target;
+        MeasurementManager mgr;
+        MeasureResult a;
+        a.smoothedResponse = a.rawResponse = rawOf([&](double f) { return mode(f) + badMic(f); });
+        MeasureResult b = a;
+        const auto other = rawOf([](double f) { return 0.01 * f; });
+        mgr.finalize(cfg, a);
+        mgr.finalize(cfg, b, nullptr, &other);
+        bool same = a.correctionBands.size() == b.correctionBands.size() && a.recommendedPreampDb == b.recommendedPreampDb;
+        for (size_t i = 0; same && i < a.correctionBands.size(); ++i)
+            same = a.correctionBands[i].freq == b.correctionBands[i].freq && a.correctionBands[i].gainDb == b.correctionBands[i].gainDb &&
+                   a.correctionBands[i].q == b.correctionBands[i].q;
+        for (size_t i = 0; same && i < a.targetCurve.size(); ++i) same = a.targetCurve[i].magDb == b.targetCurve[i].magDb;
+        CHECK(same, "S1e %s: az alapgörbe nem változtat rajta", target);
+    }
+
+    // (c), (d) A valódi mérésvezénylő: eltérő bal és jobb hangfal, lejtő mikrofon, IR megtartva, 3 pont
+    FakeWorld w;
+    w.roomL.delayMs = w.roomR.delayMs = 3.0f;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    w.roomL.acousticFilters = { { 1, 60.0f, 8.0f, 4.0f }, { 1, 180.0f, 3.0f, 1.0f } };
+    w.roomR.acousticFilters = { { 1, 90.0f, 7.0f, 4.0f } };
+    w.micResponse = { { 3, 3000.0f, 5.0f, 0.71f } };
+    SessionDeps deps = fakeDeps(w);
+    deps.warmup = false;
+    deps.chainEq = [&w]() {
+        std::lock_guard<std::mutex> lk(w.mu);
+        ChainEq c;
+        c.eqOn = true;
+        for (const auto& b : w.chainEq) c.bands.push_back(u2Bell(b.freq, b.gainDb, b.q));
+        return c;
+    };
+    MeasurementSession s(std::move(deps));
+    MeasureConfig cfg;
+    cfg.durationSec = 0.5f;
+    cfg.keepIr = true;
+    cfg.channel = "both";
+    cfg.targetType = "room_preserve";
+    cfg.smoothingFraction = -1;
+    std::string err;
+    auto clearPosts = [&] { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); };
+    auto measure = [&](bool append, bool verify) {
+        clearPosts();
+        CHECK(s.startMeasurement(cfg, "mic1", err, append, verify), "S1 mérés indul (%s)", err.c_str());
+        const std::string r = waitFor(w, s, "measurement_result", 20.0);
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(!r.empty(), "S1 eredmény érkezett");
+        return r;
+    };
+    measure(false, false);
+    measure(true, false);
+    const std::string base = measure(true, false);
+    const auto freqs = jsonArr(base, "freqs"), target = jsonArr(base, "target_dbs");
+    const auto mL = jsonArr(base, "measured_left_dbs"), mR = jsonArr(base, "measured_right_dbs");
+    const auto bL = jsonBandArr(base, "bands_left"), bR = jsonBandArr(base, "bands_right");
+    CHECK(freqs.size() > 100 && target.size() == freqs.size() && mL.size() == freqs.size() && mR.size() == freqs.size(), "S1c görbék");
+    double d0 = 0.0, d1 = 0.0;
+    int n = 0;
+    for (size_t i = 0; i < freqs.size(); ++i) {
+        if (freqs[i] < 30.0 || freqs[i] > 300.0) continue;
+        const float f = static_cast<float>(freqs[i]);
+        const double a = mL[i] - mR[i], b = a + evalBandsAt(bL, f) - evalBandsAt(bR, f);
+        d0 += a * a; d1 += b * b; ++n;
+    }
+    d0 = std::sqrt(d0 / n);
+    d1 = std::sqrt(d1 / n);
+    std::printf("   -> bal–jobb eltérés 30–300 Hz között (RMS): %.2f -> %.2f dB\n", d0, d1);
+    CHECK(d1 < 0.6 * d0, "S1c a bal–jobb eltérés csökken (%.2f -> %.2f dB)", d0, d1);
+
+    // A mikrofon polca (+5 dB 3 kHz fölött) és a mérőjel vége: a magas sáv hangszíne marad
+    float hiEq = 0.0f;
+    for (double f : freqs)
+        if (f > 1000.0) hiEq = std::max({ hiEq, std::fabs(evalBandsAt(bL, static_cast<float>(f))), std::fabs(evalBandsAt(bR, static_cast<float>(f))) });
+    std::printf("   -> legnagyobb korrekció 1 kHz fölött: %.2f dB\n", hiEq);
+    CHECK(hiEq < 1.5f, "S1c a magas sáv hangszíne marad (%.2f dB)", hiEq);
+
+    // Az újraszámolás más simítással is ugyanazt a célt használja
+    auto recompute = [&](const MeasureConfig& c) {
+        clearPosts();
+        CHECK(s.recompute(c, err), "S1 újraszámolás (%s)", err.c_str());
+        return waitFor(w, s, "measurement_result", 5.0);
+    };
+    MeasureConfig sm3 = cfg;
+    sm3.smoothingFraction = 3;
+    CHECK(jsonArr(recompute(sm3), "target_dbs") == target, "S1d a cél független a választott simítástól");
+
+    // (d) Finomító kör: a javaslat 60 %-a szól; az ellenőrző mérések után a cél betűre ugyanaz, a maradék csökken
+    auto toChain = [](const std::vector<ee_analyzer::EqBandPod>& bs) {
+        std::vector<AutoEqBand> v;
+        for (const auto& b : bs) v.push_back(toAutoEqBand(b));
+        return v;
+    };
+    std::vector<AutoEqBand> part = jsonBandArr(base, "bands");
+    for (auto& b : part) b.gainDb *= 0.5f;
+    { std::lock_guard<std::mutex> lk(w.mu); w.chainEq = part; }
+    const std::string v1 = measure(false, true);
+    CHECK(jsonArr(v1, "target_dbs") == target, "S1d az ellenőrző mérés nem csúsztatja el a célt");
+    CHECK(v1.find("\"refine_bands\":[") != std::string::npos, "S1d van 2. kör");
+    { std::lock_guard<std::mutex> lk(w.mu); w.chainEq = toChain(u2JsonBands(v1, "refine_bands")); }
+    const std::string v2 = measure(false, true);
+    CHECK(jsonArr(v2, "target_dbs") == target, "S1d a 2. kör sem csúsztatja el a célt");
+    const double r1 = jsonNum(v1, "verify_residual_rms_db"), r2 = jsonNum(v2, "verify_residual_rms_db");
+    std::printf("   -> finomító kör: maradék %.2f -> %.2f -> %.2f dB\n", jsonNum(v1, "verify_before_residual_rms_db"), r1, r2);
+    CHECK(r1 < jsonNum(v1, "verify_before_residual_rms_db") && r2 < r1, "S1d a finomító kör a rögzített célhoz közelít");
+    // Ellenpróba: a már korrigált görbéből számolt cél más volna
+    {
+        const auto vm = jsonArr(v2, "verify_measured_dbs");
+        std::vector<FreqPoint> c;
+        for (size_t i = 0; i < freqs.size(); ++i) c.push_back({ static_cast<float>(freqs[i]), static_cast<float>(vm[i]), 0.0f });
+        const auto moved = buildPreserveTarget(c);
+        double d = 0.0;
+        for (size_t i = 0; i < freqs.size(); ++i) d = std::max(d, std::fabs(moved[i].magDb - target[i]));
+        std::printf("   -> a korrigált görbéből számolt cél %.2f dB-lel térne el\n", d);
+        CHECK(d > 0.4, "S1d ellenpróba: az újraszámolt cél elcsúszna (%.2f dB)", d);
+    }
+
+    // Basszus-összhang: a célja ugyanez a görbe a saját sávrácsán (nem 0 dB)
+    {
+        BassJointJob job;
+        job.raws = s.bassPairInputs({});
+        job.targetCfg = cfg;
+        job.preserveRef = s.preserveReference();
+        job.cfg.maxSections = 4;
+        job.cfg.mode = BassPlayMode::MinPhase;
+        std::string code;
+        int bad = 0;
+        const std::string j = runBassJointJob(job, 0, "both", "", code, bad);
+        CHECK(!j.empty(), "S1 bass_joint fut (%s)", code.c_str());
+        const auto bf = jsonArr(j, "freq"), bt = jsonArr(j, "target_db");
+        std::vector<FreqPoint> full;
+        for (size_t i = 0; i < freqs.size(); ++i) full.push_back({ static_cast<float>(freqs[i]), static_cast<float>(target[i]), 0.0f });
+        double worst = bf.empty() || bt.size() != bf.size() ? 99.0 : 0.0, biggest = 0.0;
+        for (size_t i = 0; i < bt.size() && i < bf.size(); ++i) {
+            worst = std::max(worst, std::fabs(bt[i] - MeasurementSession::interpDb(full, static_cast<float>(bf[i]))));
+            biggest = std::max(biggest, std::fabs(bt[i]));
+        }
+        CHECK(worst < 0.03 && biggest > 0.5, "S1 bass_joint: a szobakorrekció célja (eltérés %.3f, legnagyobb érték %.2f dB)", worst, biggest);
+    }
+}
 #include "test_room_persist.hpp"   // N8: a mérések megőrzése
 
 int main(int argc, char** argv) {
@@ -7491,6 +7737,12 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: a K1 szakasz sikeres\n");
         return 0;
     }
+    // "test_room s1": csak a hangzást megőrző cél (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "s1") {
+        testS1PreserveTarget();
+        std::printf("\nSIKER: az S1 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room m1": csak az automatikus korrekció szakaszai (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "m1") {
         testSmoothingAndAutoEq();
@@ -7555,6 +7807,7 @@ int main(int argc, char** argv) {
     testW1EngineFormula();
     testL4SumMeasure();
     testS5Alignment();
+    testS1PreserveTarget();
     k2remote::codecAndHub();
     k2remote::alignOffline();
     k2remote::pathTestOffline();

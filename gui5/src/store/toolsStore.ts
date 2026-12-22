@@ -92,7 +92,8 @@ export interface StoredMicCalibration {
   parsed: SharedMicCalResult;
 }
 
-export type RoomTargetModel = "room_balanced" | "room_warm" | "flat";
+/** `room_preserve`: a motor a célt a mért görbe széles menetéből készíti (`include/room/preserve_target.hpp`). */
+export type RoomTargetModel = "room_balanced" | "room_warm" | "flat" | "room_preserve";
 export type RoomSmoothing = "var" | 1 | 3 | 6 | 12;
 export type RoomChannel = "both" | "left" | "right";
 export type RoomEqMode = "split" | "common";
@@ -1025,7 +1026,9 @@ function tunePatch(
   const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
   const s = tune.smoothing;
   return {
-    ...(tune.target === "room_balanced" || tune.target === "room_warm" || tune.target === "flat" ? { target: tune.target } : {}),
+    ...(tune.target === "room_balanced" || tune.target === "room_warm" || tune.target === "flat" || tune.target === "room_preserve"
+      ? { target: tune.target }
+      : {}),
     ...(num(tune.target_bass_db) ? { bassDb: tune.target_bass_db } : {}),
     ...(num(tune.target_treble_db) ? { trebleDb: tune.target_treble_db } : {}),
     ...(num(tune.target_knee_hz) ? { kneeHz: tune.target_knee_hz } : {}),
@@ -2218,6 +2221,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       room_balanced: { bassDb: 4.0, trebleDb: -3.0, kneeHz: 160 },
       room_warm: { bassDb: 6.0, trebleDb: -3.0, kneeHz: 160 },
       flat: { bassDb: 0.0, trebleDb: 0.0, kneeHz: 160 },
+      room_preserve: { bassDb: 0.0, trebleDb: 0.0, kneeHz: 160 },
     };
     const d = defaults[target];
     set((prev) => ({
@@ -2272,6 +2276,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       data.channel === "both" &&
       Array.isArray(data.bands_left) &&
       Array.isArray(data.bands_right);
+    // A fájl célgörbéje, hogy a felirat a kirajzolt célról szóljon (régebbi fájlban nincs `tune`: a beállítás marad)
+    const { smoothing: _tuneSmoothing, ...loadedTarget } = tunePatch(data.tune);
     // J1: a mentett fájl nem tartalmaz impulzusválaszt, ezért betöltéskor minden pont `has_ir: false`-t kap.
     clearSyncTimer();
     dropAllAnalysisReqs();
@@ -2282,6 +2288,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     set((prev) => ({
       room: {
         ...prev.room,
+        ...loadedTarget,
         result: data,
         bandOff: parseRoomBandOff(filtersOff, data),
         appliedBandOff: ROOM_BANDS_ALL_ON,

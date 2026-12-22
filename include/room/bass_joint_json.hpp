@@ -33,6 +33,7 @@ struct BassJointJob {
     std::vector<int> requestedIds;                      // a kérés point_ids mezője (üres: minden „both” pont)
     std::vector<FreqPoint> micCal;
     MeasureConfig targetCfg;                            // a célgörbe beállítása (a legutóbbi mérésé)
+    std::vector<FreqPoint> preserveRef;                 // S1: a "room_preserve" cél alapgörbéje (más célnál üres)
     BassJointConfig cfg;                                // sáv, sávszám, emelés, mód + a futó beállításból vett értékek
     int currentEqMode = 0;                              // a futó EQ-mód (tájékoztatásul visszamegy)
 };
@@ -143,9 +144,15 @@ inline std::string runBassJointJob(const BassJointJob& job, int pointId, const s
     // A célgörbe a szobakorrekcióé, a sávrácson
     std::vector<double> target;
     if (!pts.empty()) {
-        std::vector<FreqPoint> ref;
-        for (double f : pts[0].freq) ref.push_back({ static_cast<float>(f), 0.0f, 0.0f });
-        for (const auto& fp : buildTargetCurve(ref, job.targetCfg)) target.push_back(fp.magDb);
+        if (isPreserveTarget(job.targetCfg) && !job.preserveRef.empty()) {
+            // S1: a cél a mérés teljes sávú görbéjéből készül, onnan kerül a sávrácsra
+            const std::vector<FreqPoint> full = buildTargetCurve(job.preserveRef, job.targetCfg);
+            for (double f : pts[0].freq) target.push_back(MeasurementSession::interpDb(full, static_cast<float>(f)));
+        } else {
+            std::vector<FreqPoint> ref;
+            for (double f : pts[0].freq) ref.push_back({ static_cast<float>(f), 0.0f, 0.0f });
+            for (const auto& fp : buildTargetCurve(ref, job.targetCfg)) target.push_back(fp.magDb);
+        }
     }
     const BassJointResult r = optimizeBassJoint(pts, target, job.cfg);
     if (!r.ok) { errCode = r.error.empty() ? "BAD_PARAMS" : r.error; return {}; }
