@@ -854,6 +854,10 @@ if(WIN32)
     )
     target_link_libraries(test_asio PRIVATE aq_player ee_dsp_core ole32 uuid advapi32 avrt)
     # A motor Windowsos kimenet-váltója (WASAPI / ASIO): hamis WASAPI-kimenettel és saját hamis ASIO-meghajtóval
+    # A telepítő műveletei: mappatörlés hivatkozások mellett, az Equalizer APO felderítése (windows/installer/install_ops.hpp)
+    add_executable(test_install_ops src/test_install_ops.cpp)
+    target_include_directories(test_install_ops PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(test_install_ops PRIVATE ole32 oleaut32 shell32 shlwapi winhttp advapi32 user32 uuid wintrust crypt32 bcrypt)
     add_executable(test_winout src/test_winout.cpp)
     target_include_directories(test_winout PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include

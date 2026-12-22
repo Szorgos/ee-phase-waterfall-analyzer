@@ -48,6 +48,8 @@ struct Options {
 struct Result {
     bool ok = false;
     bool apoIntegrated = false;
+    bool apoIncomplete = false;   // van Equalizer APO a gépen, de hiányos: nem épültünk be
+    std::wstring apoConfigLink;   // nem üres: az Equalizer APO config mappája vagy config.txt-je hivatkozás, ezért nem épültünk be
     bool apoInstalledNow = false;
     std::wstring message;
 };
@@ -181,11 +183,18 @@ public:
 
         if (opt.integrateApo && apo.installed) {
             phase(T(Msg::setup_phaseIntegrate));
-            bool pluginInUse = false;
-            if (dllData) res.apoIntegrated = integrateEqApo(apo, dllData, dllSize, log, &pluginInUse);
+            bool pluginInUse = false, configUnsafe = false;
+            if (dllData) res.apoIntegrated = integrateEqApo(apo, dllData, dllSize, log, &pluginInUse, &configUnsafe);
+            if (configUnsafe) res.apoConfigLink = apo.configPath;   // a záró oldal is megmondja, miért nem épültünk be
             regWriteDword(HKEY_LOCAL_MACHINE, kAppKey, L"EqApoIntegrated", res.apoIntegrated ? 1 : 0);
             // Frissítés: a régi plugin a hangszolgáltatás újraindításáig betöltve maradna (lásd restartAudioService)
             if (res.apoIntegrated && pluginInUse) restartAudioService(log);
+        } else if (opt.integrateApo && apo.incomplete) {
+            // Hiányos Equalizer APO: a plugin bemásolva sem szólna, ezért nem épülünk be, és ezt meg is mondjuk
+            res.apoIncomplete = true;
+            regWriteDword(HKEY_LOCAL_MACHINE, kAppKey, L"EqApoIntegrated", 0);
+            log(aq_i18n::fmtw(Msg::setup_logApoIncomplete,
+                              { { "path", aq_i18n::narrow(apo.installPath) }, { "url", aq_i18n::narrow(kEqApoPage) } }));
         } else if (opt.integrateApo) {
             log(T(Msg::setup_logAnalyzerOnly));
         }
@@ -269,23 +278,37 @@ int runUninstall(bool silent) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     Logger log = [](const std::wstring&) {};
     closeRunningEngine(joinPath(installDir, L"Aqulify.exe"));
-    removeEqApoIntegration(log);
+    // Ami nem törölhető, és újraindításkori törlésre sem ütemezhető (a mappatörlő a Program Files ágain kívül nem
+    // ütemez), vagy nem a várt helyén van, az a helyén marad: a záró üzenet felsorolja. Ide kerül az is, ami az
+    // Equalizer APO mappáiban maradt (például a config.txt-ben a beillesztő sor).
+    std::wstring leftBehind;
+    std::vector<std::wstring> apoLeft;
+    removeEqApoIntegration(log, &apoLeft);
+    for (const auto& line : apoLeft) leftBehind += L"\n" + line;
     removeRemoteFirewallRules();
 
+    auto removeDir = [&leftBehind](const std::wstring& d) {
+        bool misplaced = false;
+        if (!deleteTree(d, &misplaced)) leftBehind += L"\n" + leftBehindText(d, misplaced);
+    };
     DeleteFileW(joinPath(knownFolder(FOLDERID_PublicDesktop), L"Aqulify.lnk").c_str());
-    deleteTree(joinPath(knownFolder(FOLDERID_CommonPrograms), L"Aqulify"));
+    removeDir(joinPath(knownFolder(FOLDERID_CommonPrograms), L"Aqulify"));
     regDeleteValue(HKEY_CURRENT_USER, kRunKey, L"Aqulify");
     regDeleteValue(HKEY_LOCAL_MACHINE, kRunKey, L"Aqulify");
     regDeleteValue(HKEY_CURRENT_USER, L"Software\\Aqulify", L"ApoDevice");   // a motor jegyzi meg (az eszköz neve)
     regDeleteTree(HKEY_LOCAL_MACHINE, kUninstallKey);
     regDeleteTree(HKEY_LOCAL_MACHINE, kAppKey);
-    if (dirExists(installDir) && fileExists(joinPath(installDir, L"Aqulify.exe"))) deleteTree(installDir);
+    if (dirExists(installDir) && fileExists(joinPath(installDir, L"Aqulify.exe"))) removeDir(installDir);
     if (removeData) {
-        deleteTree(joinPath(knownFolder(FOLDERID_ProgramData), L"Aqulify"));
-        deleteTree(joinPath(knownFolder(FOLDERID_LocalAppData), L"Aqulify"));
+        removeDir(joinPath(knownFolder(FOLDERID_ProgramData), L"Aqulify"));
+        removeDir(joinPath(knownFolder(FOLDERID_LocalAppData), L"Aqulify"));
     }
     CoUninitialize();
-    if (!silent) MessageBoxW(nullptr, T(Msg::uninst_done).c_str(), L"Aqulify", MB_ICONINFORMATION | MB_OK);
+    if (!silent) {
+        std::wstring done = T(Msg::uninst_done);
+        if (!leftBehind.empty()) done += L"\n" + leftBehind;
+        MessageBoxW(nullptr, done.c_str(), L"Aqulify", MB_ICONINFORMATION | MB_OK);
+    }
     return 0;
 }
 
@@ -421,10 +444,14 @@ private:
         std::wstring st;
         if (apo_.installed) {
             st = T(Msg::setup_apoInstalled, "path", apo_.installPath);
+        } else if (apo_.incomplete) {
+            st = T(Msg::setup_apoIncomplete, "path", apo_.installPath);
         } else {
             st = T(Msg::setup_apoMissing);
         }
         SetWindowTextW(lblApoStatus_, st.c_str());
+        // Hiányos telepítésnél ugyanaz a védett letöltés az újratelepítést kínálja
+        SetWindowTextW(chkDlApo_, T(apo_.incomplete ? Msg::setup_chkReinstallApo : Msg::setup_chkDlApo).c_str());
         ShowWindow(chkDlApo_, (!apo_.installed && page_ == kOptions) ? SW_SHOW : SW_HIDE);
         std::wstring note = apo_.installed ? T(Msg::setup_noteInstalled) : T(Msg::setup_noteMissing);
         SetWindowTextW(lblOptNote_, note.c_str());
@@ -616,7 +643,12 @@ private:
                 if (worker_.joinable()) worker_.join();
                 if (result_.ok) {
                     SetWindowTextW(lblFinTitle_, T(Msg::setup_doneTitle).c_str());
-                    std::wstring t = T(result_.apoIntegrated ? Msg::setup_doneIntegrated : Msg::setup_doneAnalyzer) + L"\n\n";
+                    std::wstring t = !result_.apoConfigLink.empty()
+                                         ? T(Msg::setup_doneApoConfigLink, "path", result_.apoConfigLink)
+                                         : T(result_.apoIntegrated ? Msg::setup_doneIntegrated
+                                             : result_.apoIncomplete ? Msg::setup_doneApoIncomplete
+                                             : Msg::setup_doneAnalyzer);
+                    t += L"\n\n";
                     if (result_.apoInstalledNow) t += T(Msg::setup_doneReboot) + L"\n\n";
                     t += T(Msg::setup_doneTray);
                     SetWindowTextW(lblFinText_, t.c_str());
