@@ -2357,6 +2357,12 @@ static void testOutputSync() {
     }
 }
 
+/**
+ * Minden próba saját veremkerettel fut. A main()-be egybeépítve a keretük 680 kB lenne, és a hívott próbákéval együtt
+ * túlcsordulna a Windows 1 MB-os vermén.
+ */
+static void alone(void (*volatile test)()) { test(); }
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify több kimenet: független zónák és aktív keresztváltó\n");
@@ -2373,31 +2379,31 @@ int main() {
         testDelayGainPolarity(sr);
         testBlockIndependence(sr);
     }
-    testPlumbing();
+    alone(testPlumbing);
     std::printf("\n-- rátaváltás és sávcsere --\n");
-    testRateChangeDelay();
-    testRateChangeAlloc();
+    alone(testRateChangeDelay);
+    alone(testRateChangeAlloc);
     for (int slope : { 12, 24, 48 }) testBandSwap(48000.0, slope);
     testBandSwap(192000.0, 24);
     std::printf("\n-- beállítások ellenőrzése --\n");
-    testSanitize();
-    testWayEqK1K4K5Impl();
-    testWayEqK2ShelvesImpl();
-    testWayEqK3LeakRegression();
-    testWayEqK6K7Impl();
-    testWayEqK8K9K10K12Impl();
-    testWayEqSeed50Impl();
-    testPhaseSmoothLock();
-    testM7Overshoot();
-    testM7Independent();
-    testM7BitExact();
-    testM7Timing();
-    testM7BalanceBelow();
-    testM7BalanceLinked();
-    testM7Ramp();
-    testM7Clicks();
-    testM7State();
-    testOutputSync();
+    alone(testSanitize);
+    alone(testWayEqK1K4K5Impl);
+    alone(testWayEqK2ShelvesImpl);
+    alone(testWayEqK3LeakRegression);
+    alone(testWayEqK6K7Impl);
+    alone(testWayEqK8K9K10K12Impl);
+    alone(testWayEqSeed50Impl);
+    alone(testPhaseSmoothLock);
+    alone(testM7Overshoot);
+    alone(testM7Independent);
+    alone(testM7BitExact);
+    alone(testM7Timing);
+    alone(testM7BalanceBelow);
+    alone(testM7BalanceLinked);
+    alone(testM7Ramp);
+    alone(testM7Clicks);
+    alone(testM7State);
+    alone(testOutputSync);
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }
