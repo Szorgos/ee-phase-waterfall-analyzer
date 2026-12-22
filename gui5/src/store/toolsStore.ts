@@ -394,6 +394,8 @@ export interface RoomCorrectionState {
   // R0: a mért impulzusválasz (IR) megtartása, mentése, exportja
   /** „Zengés” mód: hosszabb mérőjel (8 s) és lecsengés (4 s) */
   reverbMode: boolean;
+  /** A mérőjel választott hossza (s); „Zengés” módban legalább ROOM_REVERB_SWEEP_SEC megy ki (roomSweepSec) */
+  sweepSec: RoomSweepSec;
   /** Folyamatban lévő IR-művelet: `<pont>:<csatorna>:<save|load|txt|wav>` */
   irBusy: string | null;
   /** Az utolsó IR-művelet hibája (a motor kódja) */
@@ -420,6 +422,24 @@ export interface RoomCorrectionState {
 /** „Zengés” mód paraméterei: hosszabb sweep a jobb jel-zaj viszonyért, és 4 s lecsengés (a motor felső határa). */
 export const ROOM_REVERB_SWEEP_SEC = 8;
 export const ROOM_REVERB_TAIL_SEC = 4;
+
+/** A választható mérőjel-hosszak (s). Az első az alap; a motor 0,5–15 s-ot fogad (`ws_bridge.hpp`, „duration”). */
+export const ROOM_SWEEP_SECS = [3, 6, 12] as const;
+export type RoomSweepSec = (typeof ROOM_SWEEP_SECS)[number];
+
+/** A motornak küldött mérőjel-hossz: a „Zengés” mód a választott hosszat nem rövidíti, csak 8 s-ra emeli. */
+export function roomSweepSec(r: { sweepSec: RoomSweepSec; reverbMode: boolean }): number {
+  return r.reverbMode ? Math.max(ROOM_REVERB_SWEEP_SEC, r.sweepSec) : r.sweepSec;
+}
+
+/**
+ * Ennyivel tart tovább egy mérés, mint az alaphosszal ugyanebben a módban (s). Két csatornánál a motor a mérőjelet
+ * kétszer játssza le (előbb a bal, aztán a jobb), ezért a többlet is kétszeres.
+ */
+export function roomSweepExtraSec(r: { sweepSec: RoomSweepSec; reverbMode: boolean; channel: RoomChannel }): number {
+  const base = roomSweepSec({ sweepSec: ROOM_SWEEP_SECS[0], reverbMode: r.reverbMode });
+  return (roomSweepSec(r) - base) * (r.channel === "both" ? 2 : 1);
+}
 
 export type RoomIrOp = "save" | "load" | "txt" | "wav";
 
@@ -647,6 +667,7 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   refineAppliedRound: null,
 
   reverbMode: false,
+  sweepSec: ROOM_SWEEP_SECS[0],
   irBusy: null,
   irError: null,
   irSaved: {},
@@ -931,6 +952,7 @@ export interface ToolsState {
   undoRoomCorrection: () => void;
   // R0
   setRoomReverbMode: (on: boolean) => void;
+  setRoomSweepSec: (sec: RoomSweepSec) => void;
   /** IR-művelet egy pont egy csatornáján: mentés a konvolver-tárba, betöltés a konvolverbe, szöveg- vagy WAV-export */
   /** R3a: `variant: "min_phase"` – a minimálfázisú változat (csak mentés, betöltés, WAV; caps „room_phase”) */
   runMeasurementIrOp: (
@@ -1688,7 +1710,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       type: "start_measurement",
       channel: sum ? "sum" : r.channel,
       level_db: r.levelDb,
-      duration: r.reverbMode ? ROOM_REVERB_SWEEP_SEC : 3.0,
+      duration: roomSweepSec(r),
       // R0: az IR megtartása mindig (a motor legfeljebb 10 pontét őrzi); a lecsengés csak „zengés” módban hosszabb
       keep_ir: true,
       ...(r.reverbMode ? { tail_sec: ROOM_REVERB_TAIL_SEC } : {}),
@@ -1983,6 +2005,10 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
   setRoomReverbMode: (on) => {
     set((prev) => ({ room: { ...prev.room, reverbMode: on } }));
+  },
+
+  setRoomSweepSec: (sec) => {
+    set((prev) => ({ room: { ...prev.room, sweepSec: sec } }));
   },
 
   runMeasurementIrOp: (pointId, channel, op, pointNo, variant) => {

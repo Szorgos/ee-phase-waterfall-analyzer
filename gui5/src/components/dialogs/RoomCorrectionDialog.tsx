@@ -26,11 +26,15 @@ import { useSystemStore } from "@/store/systemStore";
 import {
   calFieldsForMeasurement,
   hasRoomVerifyCap,
+  ROOM_SWEEP_SECS,
+  roomSweepExtraSec,
+  roomSweepSec,
   useToolsStore,
   type RoomChannel,
   type RoomEqMode,
 } from "@/store/toolsStore";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { MicCalPanel } from "@/components/dialogs/MicCalPanel";
 import { RemoteMicList, micDisplayName, remoteMicResultText } from "@/components/dialogs/RemoteMicList";
 import { HumResultInfo, micRawText } from "@/components/dialogs/MicHumInfo";
@@ -160,6 +164,7 @@ export function RoomCorrectionDialog() {
   const setRoomAppend = useToolsStore((s) => s.setRoomAppend);
   const loadSavedMeasurement = useToolsStore((s) => s.loadSavedMeasurement);
   const setRoomReverbMode = useToolsStore((s) => s.setRoomReverbMode);
+  const setRoomSweepSec = useToolsStore((s) => s.setRoomSweepSec);
   // U3b: ellenőrző mód
   const verifyCap = useDspStore((s) => hasRoomVerifyCap(s.caps));
   const setRoomVerifyMode = useToolsStore((s) => s.setRoomVerifyMode);
@@ -1072,6 +1077,39 @@ export function RoomCorrectionDialog() {
                           <Square size={12} aria-hidden="true" />
                           <span>{t("rw.emergencyStop")}</span>
                         </button>
+                      </div>
+
+                      {/* A mérőjel hossza. A feliratok számai a motor kiértékelésével, szintetikus szobán mért értékek */}
+                      <div className="flex flex-col gap-1.5 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                          <span className="text-ink">{t("room.sweepLen")}</span>
+                          <SegmentedControl
+                            testId="room-sweep-len"
+                            ariaLabel={t("room.sweepLen")}
+                            options={ROOM_SWEEP_SECS.map((sec) => ({
+                              value: String(sec),
+                              label: t("room.sweepLen.opt", { sec }),
+                              testId: `room-sweep-len-${sec}`,
+                            }))}
+                            value={String(room.sweepSec)}
+                            disabled={room.sweepRunning}
+                            onChange={(v) => {
+                              const sec = ROOM_SWEEP_SECS.find((s) => String(s) === v);
+                              if (sec) setRoomSweepSec(sec);
+                            }}
+                          />
+                        </div>
+                        <span className="text-ink-muted" data-testid="room-sweep-len-hint">
+                          {roomSweepSec(room) !== room.sweepSec
+                            ? t("room.sweepLen.reverb", { sec: roomSweepSec(room) })
+                            : room.sweepSec === ROOM_SWEEP_SECS[0]
+                              ? t("room.sweepLen.hint3")
+                              : [
+                                  t("room.sweepLen.longer", { sec: roomSweepExtraSec(room) }),
+                                  t(room.sweepSec === 6 ? "room.sweepLen.hint6" : "room.sweepLen.hint12"),
+                                  t("room.sweepLen.limits"),
+                                ].join(" ")}
+                        </span>
                       </div>
 
                       {/* R0: „Zengés” mód – hosszabb mérőjel és lecsengés a terem utózengéséhez */}

@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Loader2, RotateCcw, WifiOff } from "lucide-react";
 import { PHONE_QUERY, useMediaQuery } from "@/utils/useMediaQuery";
-import { curveValues, robustRange } from "@/dsp/roomAnalysis";
+import { curveValues, etcPeakText, extraPathMeters, robustRange } from "@/dsp/roomAnalysis";
 import { activeRoomResult } from "@/dsp/roomMath";
 import {
   effectiveDisplaySmoothing,
@@ -539,8 +539,13 @@ function EtcMulti({
           <span className="font-mono tabular-nums">
             {single.peaks.length === 0
               ? "–"
-              : single.peaks.map((p) => `${(Math.round(p.t_ms * 10) / 10).toFixed(1)} ms ${p.db.toFixed(1)} dB`).join(" · ")}
+              : single.peaks.map(etcPeakText).join(" · ")}
           </span>
+          {single.peaks.some((p) => extraPathMeters(p.t_ms) !== null) && (
+            <span className="block" data-testid="room-an-peaks-note">
+              {t("room.an.peaksPathNote")}
+            </span>
+          )}
         </div>
       )}
     </>
