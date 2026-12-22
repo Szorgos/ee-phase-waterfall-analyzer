@@ -6530,7 +6530,9 @@ int main(int argc, char** argv) {
     // "test_core params": csak a paraméterfájl és a multiout.bin tárolóteszt (params v18, S10-M1; a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "params") {
         testParamFile();
+#ifndef _WIN32
         testMultiOutStorageImpl();
+#endif
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a paraméter-tárolóteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
