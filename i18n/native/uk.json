@@ -57,6 +57,7 @@
   "uninst.confirm": "Ви дійсно бажаєте видалити Aqulify?\n\nEqualizer APO залишиться; лише плагін Aqulify буде видалено з його ланцюжка.",
   "uninst.removeData": "Бажаєте також видалити збережені налаштування (смуги EQ, завантажену імпульсну характеристику)?",
   "uninst.done": "Aqulify успішно видалено.",
+  "uninst.foreignLeft": "The installation folder also contained files that do not belong to Aqulify, so the folder was kept together with those files: {path}",
   "uninst.cableNote": "The VB-CABLE audio cable was left on this computer because it is not part of Aqulify. If you no longer need it, you can remove it under the installed apps in Windows (“{name}”) or with the vendor's installer ({url}).",
   "btn.back": "< Назад",
   "btn.next": "Далі >",

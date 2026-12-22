@@ -160,9 +160,9 @@ public:
             progress(5 + 35 * (++done) / static_cast<int>(files.size()));
         }
         // Frissítés: a régi (4.x) felület már nem szállított fájljai. Csak a saját, név szerint ismert fájljainkat
-        // töröljük a telepítési mappából; ha nincs ott, a DeleteFileW egyszerűen hibával tér vissza.
-        static const wchar_t* const kObsoleteFiles[] = {L"gui\\gui_player.js"};
-        for (const wchar_t* rel : kObsoleteFiles) {
+        // töröljük a telepítési mappából (kFormerFiles; az eltávolító is ebből ismeri fel őket); ha nincs ott, a
+        // DeleteFileW egyszerűen hibával tér vissza.
+        for (const wchar_t* rel : kFormerFiles) {
             if (DeleteFileW(joinPath(opt.installDir, rel).c_str())) log(L"  - " + std::wstring(rel));
         }
         // Eltávolító = a telepítő másolata
@@ -334,22 +334,32 @@ int runUninstall(bool silent) {
     std::wstring installDir = regReadString(HKEY_LOCAL_MACHINE, kAppKey, L"InstallDir");
     if (installDir.empty()) installDir = parentDir(self);
 
-    // Ha a telepítési mappából futunk, ideiglenes másolatból folytatjuk, hogy a mappa törölhető legyen
+    // A Start menüből indítva az aktuális mappánk a telepítési mappa: amíg az, a mappa nem törölhető
+    wchar_t sysDir[MAX_PATH] = {};
+    const UINT sysLen = GetSystemDirectoryW(sysDir, MAX_PATH);
+    const bool haveSysDir = sysLen > 0 && sysLen < MAX_PATH && SetCurrentDirectoryW(sysDir);
+
+    // Ha a telepítési mappából futunk, másolatból folytatjuk, hogy a saját fájlunk is törölhető legyen. A másolat
+    // védett, csak rendszergazdának írható munkamappába kerül (verified_fetch.hpp), nem a felhasználó ideiglenes
+    // mappájába: ott egy másik program a másolás és az indítás között kicserélhetné, és rendszergazdai jogon futna le.
     const std::wstring cmd = GetCommandLineW();
     if (cmd.find(L"/fromtemp") == std::wstring::npos) {
-        wchar_t tmpDir[MAX_PATH];
-        GetTempPathW(MAX_PATH, tmpDir);
-        const std::wstring tmp = joinPath(tmpDir, L"Aqulify-uninstall-" + std::to_wstring(GetCurrentProcessId()) + L".exe");
-        if (CopyFileW(self, tmp.c_str(), FALSE)) {
-            MoveFileExW(tmp.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        fetch::WorkDir work;
+        const std::wstring copy = work.create() ? work.file(L"Aqulify-uninstall.exe") : std::wstring();
+        if (!copy.empty() && CopyFileW(self, copy.c_str(), TRUE)) {
             const std::wstring args = std::wstring(L"/uninstall /fromtemp") + (silent ? L" /S" : L"");
             SHELLEXECUTEINFOW sei{};
             sei.cbSize = sizeof(sei);
-            sei.lpFile = tmp.c_str();
+            sei.lpFile = copy.c_str();
             sei.lpParameters = args.c_str();
+            sei.lpDirectory = haveSysDir ? sysDir : nullptr;
             sei.nShow = SW_SHOWNORMAL;
+            // Sikeres indítás után a munkamappa megszűnésekor (itt, a kilépéskor) a futó másolat és a mappája
+            // újraindításkori törlésre kerül; a bejegyzés útvonala csak rendszergazdának írható helyre mutat
             if (ShellExecuteExW(&sei)) return 0;
         }
+        // Védett mappa nélkül helyben folytatjuk (a felhasználó ideiglenes mappáját nem használjuk): a saját, futó
+        // fájlunk ilyenkor nem törölhető, a záró üzenet megmondja, hogy a mappa a helyén maradt
     }
 
     if (!silent &&
@@ -393,7 +403,17 @@ int runUninstall(bool silent) {
     regDeleteValue(HKEY_CURRENT_USER, L"Software\\Aqulify", L"ApoDevice");   // a motor jegyzi meg (az eszköz neve)
     regDeleteTree(HKEY_LOCAL_MACHINE, kUninstallKey);
     regDeleteTree(HKEY_LOCAL_MACHINE, kAppKey);
-    if (dirExists(installDir) && fileExists(joinPath(installDir, L"Aqulify.exe"))) removeDir(installDir);
+    // A telepítési mappából csak a saját fájljaink törlődnek (a csomag fájljai, az eltávolító, a régi verziók név
+    // szerint ismert fájljai), utána a kiürült mappák. Ha a felhasználó egy meglévő mappájába telepített, a saját
+    // fájljai megmaradnak, és a záró üzenet megnevezi a mappát.
+    if (dirExists(installDir) && fileExists(joinPath(installDir, L"Aqulify.exe"))) {
+        std::vector<std::wstring> own = { L"Uninstall.exe" };
+        for (const auto& f : payloadIndex()) own.push_back(f.relPath);
+        for (const wchar_t* f : kFormerFiles) own.push_back(f);
+        const OwnRemoval rm = removeOwnFiles(installDir, own);
+        if (rm.misplaced || rm.ownLeft) leftBehind += L"\n" + leftBehindText(installDir, rm.misplaced);
+        if (rm.foreignLeft) leftBehind += L"\n" + T(Msg::uninst_foreignLeft, "path", installDir);
+    }
     if (removeData) {
         removeDir(joinPath(knownFolder(FOLDERID_ProgramData), L"Aqulify"));
         removeDir(joinPath(knownFolder(FOLDERID_LocalAppData), L"Aqulify"));

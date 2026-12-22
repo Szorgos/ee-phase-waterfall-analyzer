@@ -750,6 +750,132 @@ inline bool deleteTreeLogged(const std::wstring& dir, const Logger& log, std::ve
     return gone;
 }
 
+// ------------------------------------------------------------------ eltávolítás: csak a saját fájlok
+/**
+ * A régi verziók által telepített, a mostani csomagban már nem szereplő fájlok (a telepítési mappához képest).
+ * Frissítéskor a telepítő törli őket, eltávolításkor az eltávolító a sajátjának ismeri fel. Ha a csomagból kikerül
+ * egy fájl, ide fel kell venni. Forrás: a csomaglista története a CMakeLists.txt-ben, a 3.0.0-tól (a még régebbi,
+ * más nevű program fájljai külön mappában voltak: azokat a removeLegacyAetherAudio kezeli).
+ */
+inline constexpr const wchar_t* kFormerFiles[] = { L"gui\\gui_player.js" };
+
+/**
+ * A telepítő saját maradványának eredeti neve: a félretett régi példány (`név.old-<szám>`, lásd replaceFile) és a
+ * törlésre váró fájl (`név.del-<szám>`, lásd treedel) az eredeti fájlhoz tartozik. Más névnél a nevet adja vissza.
+ */
+inline std::wstring stripAsideSuffix(const std::wstring& name) {
+    for (const wchar_t* tag : { L".old-", L".del-" }) {
+        const size_t at = name.rfind(tag);
+        if (at == std::wstring::npos || at == 0) continue;
+        const size_t digits = at + 5;
+        if (digits < name.size() && name.find_first_not_of(L"0123456789", digits) == std::wstring::npos) return name.substr(0, at);
+    }
+    return name;
+}
+
+/** A saját fájlok törlésének eredménye (lásd removeOwnFiles). */
+struct OwnRemoval {
+    bool gone = false;          // a telepítési mappa törlődött (vagy nem is volt), illetve a maradéka ütemezve van
+    bool foreignLeft = false;   // nem a telepítőtől származó fájl vagy mappa van benne: a mappa ezért megmaradt
+    bool ownLeft = false;       // saját fájl vagy üres saját mappa maradt a helyén (használatban van, és nem ütemezhető)
+    bool misplaced = false;     // a mappa nem a várt helyén lévő valódi mappa: nem nyúltunk hozzá
+};
+
+namespace treedel {
+
+inline std::wstring lowered(std::wstring s) {
+    for (auto& c : s) c = static_cast<wchar_t>(towlower(c));
+    return s;
+}
+
+/** A saját fájlok relatív útvonalai kisbetűvel, „\” elválasztóval. */
+struct OwnSet {
+    std::vector<std::wstring> files;
+    bool isFile(const std::wstring& rel) const { return std::find(files.begin(), files.end(), rel) != files.end(); }
+    bool isDir(const std::wstring& rel) const {
+        const std::wstring pre = rel + L"\\";
+        return std::any_of(files.begin(), files.end(), [&](const std::wstring& f) { return f.rfind(pre, 0) == 0; });
+    }
+};
+
+/**
+ * A megnyitott mappából a saját fájlok törlése (`rel`: a mappa helye a telepítési mappához képest, kisbetűvel, a végén
+ * „\”, vagy üres). A csomag saját almappáiba belép, és csak akkor törli őket, ha kiürültek; minden máshoz (idegen
+ * fájl, idegen mappa, hivatkozás egy mappára) hozzá sem nyúl. Igaz, ha a mappában semmi nem maradt (legfeljebb
+ * újraindításkori törlésre ütemezett elem): ekkor a hívó magát a mappát is törölheti.
+ */
+inline bool removeOwnIn(HANDLE dir, const std::wstring& path, const std::wstring& rel, const OwnSet& own, bool mayDefer, int depth,
+                        OwnRemoval& res) {
+    std::vector<Entry> items;
+    bool empty = listDir(dir, items);
+    if (!empty) res.ownLeft = true;   // nem sorolható fel: nem tudjuk, mi van benne, ezért a mappa marad
+    for (const auto& it : items) {
+        const std::wstring childRel = rel + lowered(it.name);
+        const bool plainDir = (it.attrs & FILE_ATTRIBUTE_DIRECTORY) && !(it.attrs & FILE_ATTRIBUTE_REPARSE_POINT);
+        if (!plainDir && own.isFile(stripAsideSuffix(childRel))) {
+            if (removeChild(dir, path, it.name, it.attrs, mayDefer, depth)) continue;
+            res.ownLeft = true;
+        } else if (plainDir && own.isDir(childRel) && depth < kMaxDepth) {
+            const std::wstring sub = joinPath(path, it.name);
+            bool canDelete = true;
+            HANDLE h = openChild(dir, it.name, kItemAccess | FILE_LIST_DIRECTORY);
+            if (h == INVALID_HANDLE_VALUE) {
+                canDelete = false;
+                h = openChild(dir, it.name, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES);
+            }
+            FILE_ATTRIBUTE_TAG_INFO ti{};
+            const bool isDir = h != INVALID_HANDLE_VALUE && isChildOf(h, dir, it.name) &&
+                               GetFileInformationByHandleEx(h, FileAttributeTagInfo, &ti, sizeof(ti)) &&
+                               (ti.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(ti.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+            bool subGone = false;
+            if (!isDir) {
+                res.ownLeft = true;   // a felsorolás óta más került a helyére, vagy nem nyitható meg: nem nyúlunk hozzá
+            } else if (removeOwnIn(h, sub, childRel + L"\\", own, mayDefer, depth + 1, res)) {
+                subGone = (canDelete && markDelete(h, ti.FileAttributes)) || (mayDefer && scheduleRebootDelete(sub));
+                if (!subGone) res.ownLeft = true;
+            }
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+            if (subGone) continue;
+        } else {
+            res.foreignLeft = true;
+        }
+        empty = false;
+    }
+    return empty;
+}
+
+}   // namespace treedel
+
+/**
+ * Eltávolítás: a telepítési mappából csak a telepítő saját fájljai törlődnek (`ownFiles`: relatív útvonalak, plusz a
+ * saját maradványaik, lásd stripAsideSuffix), utána a kiürült saját almappák, végül maga a telepítési mappa, ha üres.
+ * Ha a felhasználó egy meglévő mappájába telepített (például D:\Zene), a saját fájljai így megmaradnak.
+ * A törlés a megnyitott leírókon át megy, hivatkozásba nem lép be (lásd treedel), és a mappa tényleges helyét ellenőrzi.
+ */
+inline OwnRemoval removeOwnFiles(const std::wstring& installDir, const std::vector<std::wstring>& ownFiles, Defer defer = Defer::ByPlace) {
+    OwnRemoval res;
+    treedel::OwnSet own;
+    for (std::wstring f : ownFiles) {
+        std::replace(f.begin(), f.end(), L'/', L'\\');
+        own.files.push_back(treedel::lowered(f));
+    }
+    treedel::Root r = treedel::openRoot(installDir, defer);
+    if (r.h == INVALID_HANDLE_VALUE) {
+        res.gone = r.missing;
+        res.misplaced = r.misplaced;
+        res.ownLeft = !r.missing && !r.misplaced;
+        return res;
+    }
+    if (r.isLink || !(r.attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        res.misplaced = true;   // a telepítési mappa helyén hivatkozás (vagy fájl) áll: a célját nem bolygatjuk
+    } else if (treedel::removeOwnIn(r.h, installDir, L"", own, r.mayDefer, 0, res)) {
+        res.gone = (r.canDelete && treedel::markDelete(r.h, r.attrs)) || (r.mayDefer && scheduleRebootDelete(installDir));
+        if (!res.gone) res.ownLeft = true;
+    }
+    r.close();
+    return res;
+}
+
 // ------------------------------------------------------------------ beágyazott fájlok
 
 struct PayloadFile {

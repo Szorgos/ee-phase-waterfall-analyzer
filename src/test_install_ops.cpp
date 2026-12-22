@@ -1,7 +1,8 @@
 /**
  * @file test_install_ops.cpp
- * @brief A telepítő két műveletének tesztje (windows/installer/install_ops.hpp): mappatörlés hivatkozások mellett,
- *        és az Equalizer APO felderítése (működő, hiányos, hiányzó telepítés).
+ * @brief A telepítő fájlműveleteinek tesztje (windows/installer/install_ops.hpp): mappatörlés hivatkozások mellett,
+ *        az Equalizer APO felderítése (működő, hiányos, hiányzó telepítés), beépülés és visszavonás a config
+ *        mappában (három kódolás, hivatkozások), és az eltávolító „csak a saját fájlok” törlése.
  *
  * A valódi kódot hívja: a deleteTree-t valódi csatolási ponttal (junction) és szimbolikus hivatkozással, a saját
  * ideiglenes mappájában; a felderítést a HKCU alá épített próbakulcsokkal és próbamappával. A gép valódi Equalizer
@@ -827,6 +828,104 @@ int main() {
         deleteTreeImpl(apoDir, Defer::Never);
         deleteTreeImpl(foreignCfg, Defer::Never);
         DeleteFileW(foreign.c_str());
+    }
+
+    // ---------------------------------------------------------------- 4. eltávolítás: csak a saját fájlok
+    std::printf("\n[4] Eltávolítás: a telepítési mappából csak a saját fájlok törlődnek\n");
+    {
+        const std::vector<std::wstring> own = { L"Uninstall.exe", L"Aqulify.exe", L"plugin\\Aqulify.dll", L"gui\\gui5\\app.js",
+                                                L"gui\\gui_i18n.js", L"OLVASS_EL.md", L"gui\\gui_player.js" };
+        auto put = [](const std::wstring& dir, const wchar_t* rel, const char* text = "x") {
+            const std::wstring p = joinPath(dir, rel);
+            createDirs(parentDir(p));
+            return writeText(p, text);
+        };
+        auto installInto = [&](const std::wstring& dir) {
+            for (const auto& f : own) put(dir, f.c_str());
+        };
+        const std::wstring outside = joinPath(tmp, L"kint");
+        createDirs(outside);
+        writeText(joinPath(outside, L"fontos.txt"), "kint marad");
+
+        // a) Saját mappába telepítve (mint a D:\Zene): a felhasználó fájljai megmaradnak
+        const std::wstring music = joinPath(tmp, L"Zene");
+        installInto(music);
+        put(music, L"Aqulify.exe.old-123456");            // a telepítő félretett régi példánya: saját
+        put(music, L"plugin\\Aqulify.dll.del-99");        // törlésre váró saját fájl
+        put(music, L"kedvenc.flac", "zene");
+        put(music, L"Albumok\\elso\\01.flac", "zene");
+        put(music, L"gui\\jegyzet.txt", "jegyzet");
+        put(music, L"Aqulify.exe.old-regi", "nem maradvány");   // nem a telepítő névmintája: idegen
+        createDirs(joinPath(music, L"Uninstall.exe.d"));
+        const bool trap = makeJunction(joinPath(music, L"plugin-masolat"), outside);
+        SetFileAttributesW(joinPath(music, L"OLVASS_EL.md").c_str(), FILE_ATTRIBUTE_READONLY);
+        g_scheduled.clear();
+        OwnRemoval r = removeOwnFiles(music, own);
+        CHECK(trap && !r.gone && r.foreignLeft && !r.ownLeft && !r.misplaced, "idegen fájlok mellett a mappa megmarad, és ezt jelzi");
+        bool ownGone = !exists(joinPath(music, L"Aqulify.exe.old-123456")) && !exists(joinPath(music, L"plugin\\Aqulify.dll.del-99"));
+        for (const auto& f : own) ownGone = ownGone && !exists(joinPath(music, f));
+        CHECK(ownGone, "a telepítő minden saját fájlja törlődött (az írásvédett, a régi verzióé és a félretett maradvány is)");
+        CHECK(!exists(joinPath(music, L"plugin")) && !exists(joinPath(music, L"gui\\gui5")), "a kiürült saját almappák törlődtek");
+        CHECK(readText(joinPath(music, L"kedvenc.flac")) == "zene" && readText(joinPath(music, L"Albumok\\elso\\01.flac")) == "zene" &&
+              readText(joinPath(music, L"gui\\jegyzet.txt")) == "jegyzet" && readText(joinPath(music, L"Aqulify.exe.old-regi")) == "nem maradvány" &&
+              exists(joinPath(music, L"Uninstall.exe.d")),
+              "a felhasználó fájljai és mappái érintetlenek (a saját almappában lévő idegen fájl is)");
+        CHECK(isReparse(joinPath(music, L"plugin-masolat")) && readText(joinPath(outside, L"fontos.txt")) == "kint marad",
+              "a mappában lévő hivatkozáshoz és a céljához nem nyúlt");
+        CHECK(g_scheduled.empty(), "semmi nem került az újraindításkori listára");
+        RemoveDirectoryW(joinPath(music, L"plugin-masolat").c_str());
+
+        // b) Csak a saját fájlok vannak benne (más kis- és nagybetűvel a lemezen): a mappa is eltűnik
+        const std::wstring clean = joinPath(tmp, L"CsakAqulify");
+        installInto(clean);
+        MoveFileW(joinPath(clean, L"Aqulify.exe").c_str(), joinPath(clean, L"AQULIFY.EXE").c_str());
+        r = removeOwnFiles(clean, own);
+        CHECK(r.gone && !r.foreignLeft && !r.ownLeft && !exists(clean), "csak saját fájlokkal a telepítési mappa is törlődik");
+        r = removeOwnFiles(clean, own);
+        CHECK(r.gone && !r.foreignLeft && !r.ownLeft && !r.misplaced, "hiányzó telepítési mappa: nincs teendő");
+
+        // c) Használatban lévő saját fájl
+        const std::wstring busy = joinPath(tmp, L"Foglalt");
+        installInto(busy);
+        HANDLE lk = lockFile(joinPath(busy, L"gui\\gui5\\app.js"));
+        g_scheduled.clear();
+        r = removeOwnFiles(busy, own);
+        CHECK(lk != INVALID_HANDLE_VALUE && !r.gone && r.ownLeft && !r.foreignLeft && g_scheduled.empty() && exists(joinPath(busy, L"gui\\gui5\\app.js")) &&
+              !exists(joinPath(busy, L"Aqulify.exe")),
+              "írható helyen a használatban lévő saját fájl a mappáival a helyén marad, bejegyzés nélkül; a többi törlődik");
+        r = removeOwnFiles(busy, own, Defer::Always);
+        const int iFile = scheduledIndex(joinPath(busy, L"gui\\gui5\\app.js")), iSub = scheduledIndex(joinPath(busy, L"gui\\gui5")),
+                  iGui = scheduledIndex(joinPath(busy, L"gui")), iRoot = scheduledIndex(busy);
+        CHECK(r.gone && !r.ownLeft && iFile >= 0 && iSub > iFile && iGui > iSub && iRoot > iGui && g_scheduled.size() == 4,
+              "védett helyként kezelve a fájl és a mappái ütemezve, a fájl utáni sorrendben (%zu bejegyzés)", g_scheduled.size());
+        if (lk != INVALID_HANDLE_VALUE) CloseHandle(lk);
+        g_scheduled.clear();
+        r = removeOwnFiles(busy, own);
+        CHECK(r.gone && !exists(busy), "a zárolás megszűnése után a mappa rendesen törlődik");
+
+        // d) A telepítési mappa nem a várt helyén van (az útvonal egyik mappája hivatkozás), vagy maga hivatkozás
+        const std::wstring realHome = joinPath(tmp, L"valodi-otthon"), realInst = joinPath(realHome, L"Aqulify");
+        installInto(realInst);
+        const std::wstring gate = joinPath(tmp, L"atjaro-otthon"), linkInst = joinPath(tmp, L"Aqulify-hivatkozas");
+        const bool gates = makeJunction(gate, realHome) && makeJunction(linkInst, realInst);
+        r = removeOwnFiles(joinPath(gate, L"Aqulify"), own, Defer::Always);
+        const OwnRemoval r2 = removeOwnFiles(linkInst, own, Defer::Always);
+        bool intact = true;
+        for (const auto& f : own) intact = intact && exists(joinPath(realInst, f));
+        CHECK(gates && r.misplaced && !r.gone && r2.misplaced && !r2.gone && intact && isReparse(linkInst) && g_scheduled.empty(),
+              "hivatkozáson át elért telepítési mappához nem nyúl, nem ütemez, és jelzi");
+        RemoveDirectoryW(gate.c_str());
+        RemoveDirectoryW(linkInst.c_str());
+        r = removeOwnFiles(realInst, own);
+        CHECK(r.gone && !exists(realInst), "a valódi útvonalán ugyanez a mappa rendesen törlődik");
+
+        CHECK(stripAsideSuffix(L"a.dll.old-12") == L"a.dll" && stripAsideSuffix(L"a.dll.del-7") == L"a.dll" && stripAsideSuffix(L"a.dll.old-") == L"a.dll.old-" &&
+              stripAsideSuffix(L"a.dll.old-1x") == L"a.dll.old-1x" && stripAsideSuffix(L".old-1") == L".old-1" && stripAsideSuffix(L"a.dll") == L"a.dll",
+              "a telepítő maradványának névmintája: csak a „.old-<szám>” és a „.del-<szám>” végződés");
+        deleteTreeImpl(music, Defer::Never);
+        deleteTreeImpl(realHome, Defer::Never);
+        deleteTreeImpl(outside, Defer::Never);
+        g_scheduled.clear();
     }
 
     deleteTree(tmp);

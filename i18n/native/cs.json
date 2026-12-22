@@ -57,6 +57,7 @@
   "uninst.confirm": "Opravdu chcete odinstalovat Aqulify?\n\nEqualizer APO zůstane zachován; z jeho řetězce bude odstraněn pouze plugin Aqulify.",
   "uninst.removeData": "Přejete si smazat také uložená nastavení (pásma EQ, načtenou impulsní odezvu)?",
   "uninst.done": "Aqulify bylo úspěšně odinstalováno.",
+  "uninst.foreignLeft": "The installation folder also contained files that do not belong to Aqulify, so the folder was kept together with those files: {path}",
   "uninst.cableNote": "The VB-CABLE audio cable was left on this computer because it is not part of Aqulify. If you no longer need it, you can remove it under the installed apps in Windows (“{name}”) or with the vendor's installer ({url}).",
   "btn.back": "< Zpět",
   "btn.next": "Další >",

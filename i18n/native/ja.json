@@ -57,6 +57,7 @@
   "uninst.confirm": "本当にAqulifyをアンインストールしますか？\n\nEqualizer APOは保持され、Aqulifyプラグインのみがチェーンから削除されます。",
   "uninst.removeData": "保存された設定（EQバンド、読み込まれたインパルス応答）も削除しますか？",
   "uninst.done": "Aqulifyはアンインストールされました。",
+  "uninst.foreignLeft": "The installation folder also contained files that do not belong to Aqulify, so the folder was kept together with those files: {path}",
   "uninst.cableNote": "The VB-CABLE audio cable was left on this computer because it is not part of Aqulify. If you no longer need it, you can remove it under the installed apps in Windows (“{name}”) or with the vendor's installer ({url}).",
   "btn.back": "< 戻る",
   "btn.next": "次へ >",

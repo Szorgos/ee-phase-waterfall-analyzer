@@ -57,6 +57,7 @@
   "uninst.confirm": "Είστε βέβαιοι ότι θέλετε να απεγκαταστήσετε το Aqulify;\n\nΤο Equalizer APO παραμένει· αφαιρείται μόνο το πρόσθετο Aqulify από την αλυσίδα του.",
   "uninst.removeData": "Να διαγραφούν και οι αποθηκευμένες ρυθμίσεις (ζώνες EQ, φορτωμένη κρουστική απόκριση);",
   "uninst.done": "Το Aqulify απεγκαταστάθηκε.",
+  "uninst.foreignLeft": "The installation folder also contained files that do not belong to Aqulify, so the folder was kept together with those files: {path}",
   "uninst.cableNote": "The VB-CABLE audio cable was left on this computer because it is not part of Aqulify. If you no longer need it, you can remove it under the installed apps in Windows (“{name}”) or with the vendor's installer ({url}).",
   "btn.back": "< Πίσω",
   "btn.next": "Επόμενο >",

@@ -57,6 +57,7 @@
   "uninst.confirm": "确定要卸载 Aqulify 吗？\n\nEqualizer APO 将保留；仅从其链路中移除 Aqulify 插件。",
   "uninst.removeData": "是否同时删除已保存的设置（EQ 频段、已加载的脉冲响应）？",
   "uninst.done": "Aqulify 已成功卸载。",
+  "uninst.foreignLeft": "The installation folder also contained files that do not belong to Aqulify, so the folder was kept together with those files: {path}",
   "uninst.cableNote": "The VB-CABLE audio cable was left on this computer because it is not part of Aqulify. If you no longer need it, you can remove it under the installed apps in Windows (“{name}”) or with the vendor's installer ({url}).",
   "btn.back": "< 上一步",
   "btn.next": "下一步 >",

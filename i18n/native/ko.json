@@ -57,6 +57,7 @@
   "uninst.confirm": "Aqulify를 제거하시겠습니까?\n\nEqualizer APO는 유지되며 체인에서 Aqulify 플러그인만 제거됩니다.",
   "uninst.removeData": "저장된 설정(EQ 밴드, 로드된 임펄스 응답)도 삭제하시겠습니까?",
   "uninst.done": "Aqulify가 제거되었습니다.",
+  "uninst.foreignLeft": "The installation folder also contained files that do not belong to Aqulify, so the folder was kept together with those files: {path}",
   "uninst.cableNote": "The VB-CABLE audio cable was left on this computer because it is not part of Aqulify. If you no longer need it, you can remove it under the installed apps in Windows (“{name}”) or with the vendor's installer ({url}).",
   "btn.back": "< 뒤로",
   "btn.next": "다음 >",

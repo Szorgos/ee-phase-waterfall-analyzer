@@ -57,6 +57,7 @@
   "uninst.confirm": "Weet u zeker dat u Aqulify wilt verwijderen?\n\nEqualizer APO blijft behouden; alleen de Aqulify-plugin wordt uit de keten verwijderd.",
   "uninst.removeData": "Wilt u ook de opgeslagen instellingen verwijderen (EQ-banden, geladen impulsresponsen)?",
   "uninst.done": "Aqulify is succesvol verwijderd.",
+  "uninst.foreignLeft": "The installation folder also contained files that do not belong to Aqulify, so the folder was kept together with those files: {path}",
   "uninst.cableNote": "The VB-CABLE audio cable was left on this computer because it is not part of Aqulify. If you no longer need it, you can remove it under the installed apps in Windows (“{name}”) or with the vendor's installer ({url}).",
   "btn.back": "< Terug",
   "btn.next": "Volgende >",
