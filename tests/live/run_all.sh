@@ -15,6 +15,7 @@ run() {
     "$HERE/multiout_live.sh" "$BUILD" "$@" || fail=1
 }
 run "Motor: több kimenet"
+run "Motor: több kimenet, hiányzó céleszköz és sávcsere" python3 -I "$HERE/multiout_missing_live.py"
 run "Motor: útonkénti EQ" python3 -I "$HERE/way_eq_live.py"
 run "Motor: DSP-modulok" python3 -I "$HERE/modules_live.py"
 run "Motor: haladó hangkimenet" python3 -I "$HERE/audio_opts_live.py"

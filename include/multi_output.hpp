@@ -44,6 +44,7 @@ namespace multiout {
 
 constexpr size_t kBlock = 1024;               // a belső feldolgozási darab (a hoszt bármekkora blokkot adhat)
 constexpr double kPi = 3.14159265358979323846;
+constexpr double kMaxDelayRate = 768000.0;    // a késleltetés puffere eddig a rátáig ad teljes kMaxDelayMs-t
 
 /**
  * Szálak közti átadás seqlockkal (a ParamBlock mintájára): az író nem valós idejű szál, az olvasó a hangszál,
@@ -253,28 +254,38 @@ private:
     int n_ = 0;
 };
 
-/** Késleltetővonal mintapontos késleltetéssel (a puffer előre lefoglalva). */
+/**
+ * Késleltetővonal mintapontos késleltetéssel. A puffer egyszer, előre foglalódik a legnagyobb rátára (allocate); a
+ * rátaváltás (setMaxDelay) csak a használt hosszát állítja, ezért a hangszálon is hívható.
+ */
 class Delay {
 public:
-    void allocate(size_t maxSamples) { buf_.assign(maxSamples + 1, 0.0f); pos_ = 0; }
+    void allocate(size_t maxSamples) { buf_.assign(maxSamples + 1, 0.0f); setMaxDelay(maxSamples); }
+    /** Ennyi mintáig késleltethet (legfeljebb a lefoglalt hosszig); a tartalom törlődik. Nem foglal. */
+    void setMaxDelay(size_t maxSamples) {
+        len_ = std::min(maxSamples + 1, buf_.size());
+        d_ = std::min(d_, len_ - 1);
+        clear();
+    }
     void setDelay(size_t d) {
-        d = std::min(d, buf_.empty() ? size_t(0) : buf_.size() - 1);
-        if (d != d_) { d_ = d; std::fill(buf_.begin(), buf_.end(), 0.0f); pos_ = 0; }
+        d = std::min(d, len_ - 1);
+        if (d != d_) { d_ = d; clear(); }
     }
     float process(float x) {
         if (d_ == 0) return x;
         buf_[pos_] = x;
-        size_t r = pos_ + buf_.size() - d_;
-        if (r >= buf_.size()) r -= buf_.size();
+        size_t r = pos_ + len_ - d_;
+        if (r >= len_) r -= len_;
         const float y = buf_[r];
-        if (++pos_ == buf_.size()) pos_ = 0;
+        if (++pos_ == len_) pos_ = 0;
         return y;
     }
     size_t delay() const { return d_; }
 
 private:
-    std::vector<float> buf_;
-    size_t pos_ = 0, d_ = 0;
+    void clear() { std::fill_n(buf_.begin(), len_, 0.0f); pos_ = 0; }
+    std::vector<float> buf_ = std::vector<float>(1, 0.0f);
+    size_t len_ = 1, pos_ = 0, d_ = 0;   // len_ >= 1, d_ < len_ <= buf_.size()
 };
 
 /**
@@ -287,6 +298,8 @@ public:
         for (auto& c : chains_) c = std::make_unique<AetherChain>();
         tmpL_.assign(kBlock, 0.0f);
         tmpR_.assign(kBlock, 0.0f);
+        for (auto& o : outs_)
+            for (auto& d : o.delay) d.allocate(static_cast<size_t>(std::ceil(kMaxDelayMs * 0.001 * kMaxDelayRate)));
         setSampleRate(48000.0);
         MultiConfig c;
         applyConfigRT(c);
@@ -313,11 +326,19 @@ private:
             else c->setSampleRate(sr_);
         }
         const size_t maxD = static_cast<size_t>(std::ceil(kMaxDelayMs * 0.001 * sr_));
-        for (auto& o : outs_) for (auto& d : o.delay) d.allocate(maxD);
+        for (int k = 0; k < kMaxOutputs; ++k) {
+            for (auto& d : outs_[k].delay) {
+                d.setMaxDelay(maxD);
+                d.setDelay(delaySamples(k));   // a beállítás ms-ban él: új rátán más a mintaszám
+            }
+        }
         hasProcessed_ = false;
         designFilters();
         designAllWayEq(false);
     }
+
+    /** A k-adik kimenet beállított késleltetése mintában, az aktuális rátán. */
+    size_t delaySamples(int k) const { return static_cast<size_t>(std::lround(cfg_.outputs[k].delayMs * 0.001 * sr_)); }
 
 public:
     /**
@@ -361,7 +382,7 @@ public:
         for (int k = 0; k < kMaxOutputs; ++k) {
             const auto& o = cfg_.outputs[k];
             outs_[k].gain = static_cast<float>(std::pow(10.0, o.gainDb / 20.0)) * (o.invert ? -1.0f : 1.0f);
-            const size_t d = static_cast<size_t>(std::lround(o.delayMs * 0.001 * sr_));
+            const size_t d = delaySamples(k);
             for (auto& dl : outs_[k].delay) dl.setDelay(d);
             if (!wayDesigned_ || modeChanged || wayEqChanged(prev.outputs[k].way, o.way)) {
                 designWayEq(k, hasProcessed_);
@@ -369,6 +390,8 @@ public:
         }
         wayDesigned_ = true;
         if (xoverChanged) designFilters();
+        else for (int k = 0; k < kMaxOutputs; ++k)
+            if (cfg_.outputs[k].band != prev.outputs[k].band) changeBand(k, hasProcessed_ && k < prev.numOutputs);
     }
     const MultiConfig& config() const { return cfg_; }
 
@@ -524,13 +547,16 @@ private:
         double sign = 1.0;   // LR2: a felső ágak polaritásfordítása (páratlan számú HP-fokozatnál −1)
     };
 
-    void designFilters() {
+    /** A sávszűrők megtervezése a beállításból, nulla szűrőállapottal; only >= 0: csak az a kimenet. */
+    void designFilters(int only = -1) {
         designed_ = true;
         const int N = cfg_.numCrossovers;
         const int slope = cfg_.slopeDbPerOct;
         const double apSign = slope == 12 ? -1.0 : 1.0;   // LR2-nél a mindenáteresztő LP − HP
         apSign_ = apSign;
         for (int k = 0; k < kMaxOutputs; ++k) {
+            if (only >= 0 && k != only) continue;
+            bandFadePos_[k] = { 0, 0 };
             OutFilters& f = filt_[k];
             f.stages = 0;
             f.sign = 1.0;
@@ -558,6 +584,17 @@ private:
         }
     }
 
+    /** Csak a k-adik kimenet sávja változott: 15 ms alatt a régi szűrőről az újra úsztat (mint az út EQ váltása); a
+     *  többi kimenet szűrői megszakítás nélkül futnak tovább. */
+    void changeBand(int k, bool allowFade) {
+        const bool fade = allowFade && cfg_.mode == Mode::Crossover;
+        if (fade) prevFilt_[k] = filt_[k];
+        designFilters(k);
+        if (!fade) return;
+        bandFadeTotal_[k] = static_cast<uint32_t>(std::max(1L, std::lround(0.015 * sr_)));
+        bandFadePos_[k] = { bandFadeTotal_[k], bandFadeTotal_[k] };
+    }
+
     AetherChain& mainOr(int k) { return (k == 0 && external_) ? *external_ : *chains_[k]; }
 
     double filterSample(OutFilters& f, int ch, double x) {
@@ -570,6 +607,17 @@ private:
             }
         }
         return x * f.sign;
+    }
+
+    /** A k-adik kimenet sávja; sávcsere után a régi szűrőről az újra úsztatva. */
+    double bandSample(int k, int ch, double x) {
+        if (bandFadePos_[k][ch] == 0) return filterSample(filt_[k], ch, x);
+        const double yOld = filterSample(prevFilt_[k], ch, x);
+        const double yNew = filterSample(filt_[k], ch, x);
+        const uint32_t total = bandFadeTotal_[k];
+        const uint32_t rem = bandFadePos_[k][ch]--;
+        const double a = static_cast<double>(total - rem + 1) / static_cast<double>(total);
+        return yOld + a * (yNew - yOld);
     }
 
     void processBlock(const float* inL, const float* inR, float** oL, float** oR, size_t m) {
@@ -585,8 +633,7 @@ private:
             std::copy(inR, inR + m, tmpR_.data());
             mainOr(0).process(tmpL_.data(), tmpR_.data(), m);
             for (int k = 0; k < nOut; ++k) {
-                OutFilters& f = filt_[k];
-                if (f.stages == 0) {
+                if (filt_[k].stages == 0 && bandFadePos_[k][0] == 0) {
                     for (size_t i = 0; i < m; ++i) {
                         oL[k][i] = curWayOn_[k] || fadePos_[k][0] > 0 ? static_cast<float>(processWaySample(k, 0, tmpL_[i])) : tmpL_[i];
                         oR[k][i] = curWayOn_[k] || fadePos_[k][1] > 0 ? static_cast<float>(processWaySample(k, 1, tmpR_[i])) : tmpR_[i];
@@ -594,8 +641,8 @@ private:
                     continue;
                 }
                 for (size_t i = 0; i < m; ++i) {
-                    oL[k][i] = static_cast<float>(processWaySample(k, 0, filterSample(f, 0, tmpL_[i])));
-                    oR[k][i] = static_cast<float>(processWaySample(k, 1, filterSample(f, 1, tmpR_[i])));
+                    oL[k][i] = static_cast<float>(processWaySample(k, 0, bandSample(k, 0, tmpL_[i])));
+                    oR[k][i] = static_cast<float>(processWaySample(k, 1, bandSample(k, 1, tmpR_[i])));
                 }
             }
         }
@@ -690,7 +737,9 @@ private:
     AetherChain* external_ = nullptr;
     double apSign_ = 1.0;
     std::array<std::unique_ptr<AetherChain>, kMaxOutputs> chains_{};
-    std::array<OutFilters, kMaxOutputs> filt_{};
+    std::array<OutFilters, kMaxOutputs> filt_{}, prevFilt_{};
+    std::array<uint32_t, kMaxOutputs> bandFadeTotal_{};
+    std::array<std::array<uint32_t, 2>, kMaxOutputs> bandFadePos_{};
     std::array<Out, kMaxOutputs> outs_{};
     std::vector<float> tmpL_, tmpR_;
     bool hasProcessed_ = false;

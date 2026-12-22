@@ -9,6 +9,9 @@
  *      odébb a névleges, és az összes sáv összege 20 Hz – 20 kHz között amplitúdóban egyenes (±0,05 dB).
  *   4. Késleltetés: mintapontos (impulzus), erősítés és polaritás pontos; kikapcsolt kimenet néma.
  *   5. A kimenet a hoszt blokkméretétől független (64 / 256 / 480 / 1024 / 4096 minta).
+ *   6. Rátaváltás a hangszálon (44,1 … 384 kHz, minden pár mindkét irányban): a beállított késleltetés mintapontos, a
+ *      kimeneten csak a bemenet van, és a késleltetés nem foglal memóriát.
+ *   7. Sávcsere: a kimenetek az új sávjukat adják, a váltás kattanásmentes, a többi kimenet jele bitre változatlan.
  */
 #include <algorithm>
 #include <cmath>
@@ -1264,6 +1267,146 @@ static void testPhaseSmoothLock() {
     }
 }
 
+/**
+ * H1, H2: rátaváltás a hangszálon a beállítás újraküldése nélkül. Impulzus: pontosan egy nem nulla minta jöhet, a
+ * beállított ms-nak az új rátán megfelelő helyen; a váltás előtti zajból és a puffer mögül semmi.
+ */
+static void testRateChangeDelay() {
+    const double rates[] = { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
+    const float ms[] = { 0.0f, 10.0f, 23.7f, 50.0f };
+    MultiOutputEngine e;
+    MultiConfig c;
+    c.numOutputs = 4;
+    for (int k = 0; k < 4; ++k) c.outputs[k].delayMs = ms[k];
+    int pairs = 0, bad = 0;
+    auto check = [&](double from, double to) {
+        e.prepareSampleRate(from);
+        e.setSampleRateRT(from);
+        e.applyConfigRT(c);
+        const auto z = noise(static_cast<size_t>(from * 0.06), 11);
+        run(e, z, z, 1024);
+        e.prepareSampleRate(to);
+        e.setSampleRateRT(to);
+        std::vector<float> imp(static_cast<size_t>(to * 0.06), 0.0f);
+        imp[0] = 1.0f;
+        const Outs o = run(e, imp, imp, 1024);
+        ++pairs;
+        for (int k = 0; k < 4; ++k) {
+            std::vector<float> want(imp.size(), 0.0f);
+            const size_t d = static_cast<size_t>(std::lround(ms[k] * 0.001 * to));
+            want[d] = 1.0f;
+            if (o.L[k] == want && o.R[k] == want && e.outputDelaySamples(k) == d) continue;
+            if (++bad <= 3) {
+                const size_t at = std::max_element(o.L[k].begin(), o.L[k].end()) - o.L[k].begin();
+                std::printf("         %.0f -> %.0f Hz, %.1f ms: a legnagyobb minta helye %zu (elvárt %zu)\n", from, to, ms[k], at, d);
+            }
+        }
+    };
+    for (double from : rates)
+        for (double to : rates)
+            if (from != to) check(from, to);
+    CHECK(bad == 0 && pairs == 56, "rátaváltás, %d pár × 4 késleltetés (0 … 50 ms): mintapontos, más jel nincs (%d hibás)", pairs, bad);
+    bad = 0;
+    check(44100, 768000);
+    check(768000, 44100);
+    CHECK(bad == 0, "768 kHz-re és vissza (a lánc fölött a késleltetés ott is él): 50 ms mintapontos");
+}
+
+/** H5: a motor saját része (késleltetés, szűrők) rátaváltáskor nem foglal: annyi foglalás van, amennyi a négy láncé. */
+static void testRateChangeAlloc() {
+    MultiOutputEngine e;
+    MultiConfig c;
+    c.mode = Mode::Crossover;
+    c.outputs[0].band = 0;
+    c.outputs[1].band = 1;
+    c.outputs[1].delayMs = 50.0f;
+    e.applyConfigRT(c);
+    std::array<AetherChain, kMaxOutputs> ref;   // ugyanaz a négy lánc önmagában, ugyanazzal az úttal
+    for (int k = 0; k < kMaxOutputs; ++k) { ref[k].setSampleRate(48000.0); }
+    ref[0].applyParamsRT(c.outputs[0].chain);
+    size_t own = 0, chains = 0;
+    for (double sr : { 96000.0, 192000.0, 384000.0, 44100.0, 384000.0 }) {
+        e.prepareSampleRate(sr);
+        for (auto& r : ref) r.prepareSampleRate(sr);
+        g_allocCount = 0;
+        g_trackAlloc = true;
+        e.setSampleRateRT(sr);
+        g_trackAlloc = false;
+        const size_t all = g_allocCount;
+        g_allocCount = 0;
+        g_trackAlloc = true;
+        for (auto& r : ref) r.setSampleRateRT(sr);
+        g_trackAlloc = false;
+        chains += g_allocCount;
+        own += all > g_allocCount ? all - g_allocCount : 0;
+    }
+    CHECK(own == 0, "rátaváltás a hangszálon: a késleltetés és a szűrők foglalása %zu (elvárt 0; a négy láncé %zu)", own, chains);
+}
+
+/** H3: sávcsere futás közben. */
+static void testBandSwap(double sr, int slope) {
+    MultiConfig c;
+    c.mode = Mode::Crossover;
+    c.numOutputs = 3;
+    c.numCrossovers = 1;
+    c.crossoverHz[0] = 500.0f;
+    c.slopeDbPerOct = slope;
+    c.outputs[0].band = 0;
+    c.outputs[1].band = 1;
+    c.outputs[2].band = 0;
+    MultiOutputEngine e, ref;   // ref: ugyanaz sávcsere nélkül
+    for (auto* m : { &e, &ref }) { m->setSampleRate(sr); m->applyConfigRT(c); warmup(*m, 480); }
+    auto tone = [&](double f, size_t n) {
+        std::vector<float> x(n);
+        for (size_t i = 0; i < n; ++i) x[i] = static_cast<float>(0.25 * std::sin(2.0 * kPi * f * i / sr));
+        return x;
+    };
+    const size_t n = static_cast<size_t>(sr * 0.5);
+    const auto lo = tone(40.0, n), hi = tone(5000.0, n);
+    auto levelDb = [&](const std::vector<float>& y, const std::vector<float>& x) {
+        double a = 0, b = 0;
+        for (size_t i = n / 2; i < n; ++i) { a += double(y[i]) * y[i]; b += double(x[i]) * x[i]; }
+        return 10.0 * std::log10(std::max(1e-30, a / b));
+    };
+    auto step = [](const std::vector<float>& y) {
+        float m = 0.0f;
+        for (size_t i = 1; i < y.size(); ++i) m = std::max(m, std::fabs(y[i] - y[i - 1]));
+        return m;
+    };
+    const Outs before = run(e, lo, lo, 480);
+    run(ref, lo, lo, 480);
+    // A csere a hullám csúcsánál (negyed periódus) történik: egy ugrás itt a legnagyobb
+    const auto quarter = tone(40.0, static_cast<size_t>(sr / 160.0));
+    run(e, quarter, quarter, 480);
+    run(ref, quarter, quarter, 480);
+    std::vector<float> cont(n);
+    for (size_t i = 0; i < n; ++i) cont[i] = static_cast<float>(0.25 * std::cos(2.0 * kPi * 40.0 * i / sr));
+    std::swap(c.outputs[0].band, c.outputs[1].band);
+    g_allocCount = 0;
+    g_trackAlloc = true;
+    e.applyConfigRT(c);
+    g_trackAlloc = false;
+    const size_t allocs = g_allocCount;
+    const Outs mid = run(e, cont, cont, 480), midRef = run(ref, cont, cont, 480);
+    const Outs l = run(e, lo, lo, 480), h = run(e, hi, hi, 480);
+    const double l0 = levelDb(l.L[0], lo), h0 = levelDb(h.R[0], hi), l1 = levelDb(l.R[1], lo), h1 = levelDb(h.L[1], hi);
+    CHECK(h0 > -0.5 && l1 > -0.5 && l0 < -30.0 && h1 < -30.0,
+          "%5.0f Hz, %d dB/okt: csere után 1. kim. 40 Hz %.1f / 5 kHz %.1f dB, 2. kim. 40 Hz %.1f / 5 kHz %.1f dB", sr, slope, l0, h0, l1, h1);
+    // A 40 Hz-es jel legnagyobb lépése állandósult állapotban; a csere alatt a 15 ms-os úsztatás ennek kis többszöröse
+    const float steady = step(before.L[0]), s0 = step(mid.L[0]), s1 = step(mid.R[1]);
+    CHECK(s0 > 0.0f && s0 < 3.0f * steady && s1 < 3.0f * steady,
+          "%5.0f Hz, %d dB/okt: csere közben a legnagyobb lépés %.5f és %.5f (állandósult: %.5f)", sr, slope, s0, s1, steady);
+    CHECK(mid.L[2] == midRef.L[2] && mid.R[2] == midRef.R[2], "%5.0f Hz, %d dB/okt: a 3. kimenet jele bitre változatlan", sr, slope);
+    CHECK(allocs == 0, "%5.0f Hz, %d dB/okt: a sávcsere a hangszálon nem foglal (%zu)", sr, slope, allocs);
+    // Teljes jelre váltva az úsztatás után bitre a közös lánc jele szól
+    c.outputs[0].band = -1;
+    e.applyConfigRT(c);
+    const auto x = noise(n, 21);
+    const Outs f = run(e, x, x, 480);
+    const size_t from = static_cast<size_t>(sr * 0.02);
+    CHECK(std::equal(f.L[0].begin() + from, f.L[0].end(), x.begin() + from), "%5.0f Hz, %d dB/okt: „teljes jel” az átúsztatás után bitre a bemenet", sr, slope);
+}
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify több kimenet: független zónák és aktív keresztváltó\n");
@@ -1281,6 +1424,11 @@ int main() {
         testBlockIndependence(sr);
     }
     testPlumbing();
+    std::printf("\n-- rátaváltás és sávcsere --\n");
+    testRateChangeDelay();
+    testRateChangeAlloc();
+    for (int slope : { 12, 24, 48 }) testBandSwap(48000.0, slope);
+    testBandSwap(192000.0, 24);
     std::printf("\n-- beállítások ellenőrzése --\n");
     testSanitize();
     testWayEqK1K4K5Impl();
