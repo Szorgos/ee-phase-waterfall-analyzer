@@ -348,7 +348,7 @@
   "engine.live": "En vivo – {src}{sr}",
   "engine.grTitle": "Reducción de ganancia del limitador: {v} dB",
   "engine.macPermission": "Permiso necesario",
-  "engine.macPermissionTitle": "Aqulify necesita permiso para capturar el audio del sistema: Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y audio del sistema. Sin él, Aqulify también funciona con el dispositivo virtual BlackHole 2ch.",
+  "engine.macPermissionTitle": "Aqulify is waiting for macOS permission. System Settings → Privacy & Security: Screen & System Audio Recording for system audio, or Microphone if your output device also has a microphone input (such as a USB headset). Aqulify does not record from the microphone for this. Without system audio permission, it also works with the BlackHole 2ch virtual device, which needs Microphone too.",
   "engine.macNoSource": "Se necesita BlackHole",
   "engine.macNoSourceTitle": "Antes de macOS 14.2, el audio del sistema requiere el dispositivo virtual BlackHole 2ch (gratuito, existential.audio/blackhole). Una vez instalado, Aqulify empieza a usarlo automáticamente.",
   "engine.macDevice": "Sin salida",

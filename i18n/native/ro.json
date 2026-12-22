@@ -133,7 +133,7 @@
   "mac.loginItem": "Deschide la autentificare",
   "mac.output": "Ieșire: {name}",
   "mac.defaultOutput": "Implicit de sistem ({name})",
-  "mac.statusPermission": "Este necesară permisiunea pentru înregistrarea sunetului de sistem",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "BlackHole 2ch este necesar pe acest macOS",
   "mac.statusDevice": "Niciun dispozitiv de ieșire utilizabil",
   "mac.statusStarting": "Pornire...",

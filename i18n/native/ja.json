@@ -133,7 +133,7 @@
   "mac.loginItem": "ログイン時に開く",
   "mac.output": "出力: {name}",
   "mac.defaultOutput": "システムデフォルト ({name})",
-  "mac.statusPermission": "システムオーディオを録音するには権限が必要です",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "このmacOSバージョンではBlackHole 2chが必要です",
   "mac.statusDevice": "使用可能な出力デバイスがありません",
   "mac.statusStarting": "起動中...",

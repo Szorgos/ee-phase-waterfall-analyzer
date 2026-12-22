@@ -351,7 +351,7 @@
   "engine.macNoSource": "BlackHoleが必要です",
   "engine.macNoSourceTitle": "macOS 14.2以前では、システムオーディオに仮想デバイス「BlackHole 2ch」（無料、existential.audio/blackhole）が必要です。インストールすると、Aqulifyは自動的にこれを使用します。",
   "engine.macPermission": "権限が必要です",
-  "engine.macPermissionTitle": "Aqulifyにはシステムオーディオを録音する権限が必要です: システム設定 → プライバシーとセキュリティ → 画面とシステムオーディオの録音。この権限がなくても、AqulifyはBlackHole 2ch仮想デバイスで動作します。",
+  "engine.macPermissionTitle": "Aqulify is waiting for macOS permission. System Settings → Privacy & Security: Screen & System Audio Recording for system audio, or Microphone if your output device also has a microphone input (such as a USB headset). Aqulify does not record from the microphone for this. Without system audio permission, it also works with the BlackHole 2ch virtual device, which needs Microphone too.",
   "engine.noDevice": "再生デバイスが利用できないため（サウンドカードの取り外しなど）、オーディオ処理が実行されていません。デバイスを再接続するか、Windowsのサウンド設定で別のデバイスを選択してください。",
   "engine.offline": "エンジン オフライン",
   "engine.offlineTitle": "エンジンを起動してください: Linuxでは systemctl --user start aqulify、Windowsでは Aqulify.exe",

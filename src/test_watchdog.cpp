@@ -22,6 +22,7 @@
 #include "audio_options.hpp"
 #include "error_report.hpp"
 #include "health_monitor.hpp"
+#include "input_permission.hpp"
 #include "io_start_guard.hpp"
 #include "mini_json.hpp"
 #include "queue_watch.hpp"
@@ -1786,6 +1787,75 @@ static void testQueueWatch() {
     }
 }
 
+// ------------------------------------------------------------------------------------------------ [16]
+static void testInputPermission() {
+    std::printf("[16] Mikrofonengedély a kimenet megnyitása előtt (input_permission.hpp)\n");
+    using aq::inperm::Access;
+    using aq::inperm::Client;
+    using aq::inperm::Gate;
+    using aq::inperm::Step;
+    const Client E = Client::Engine, P = Client::Player;
+    {
+        Gate g;
+        CHECK(g.next(E, false, false, Access::Undecided) == Step::Open, "bemenet nélküli kimenet: nincs kérdés");
+        CHECK(g.next(E, true, false, Access::Granted) == Step::Open, "megadott engedély: nyitható");
+        CHECK(g.next(E, true, false, Access::Denied) == Step::Open, "elutasítva is nyitható");
+        CHECK(g.next(E, true, false, Access::Unavailable) == Step::Open && !g.asking(), "nem lekérdezhető: úgy nyit, mint eddig");
+    }
+    {
+        Gate g;
+        CHECK(g.next(E, true, false, Access::Undecided) == Step::Ask, "nincs döntés: kérni kell, az eszköz zárva marad");
+        CHECK(g.next(E, true, false, Access::Undecided) == Step::Wait, "újraépítés közben nincs második kérdés");
+        CHECK(!g.takeReady(E) && g.waiting(E), "válasz nélkül a motor nem indul");
+        CHECK(g.answered(Access::Denied) && g.takeReady(E) && !g.waiting(E), "a válasz után a motor indul");
+        CHECK(!g.takeReady(E), "egy válasz egyszer indít");
+        CHECK(g.next(E, true, false, Access::Undecided) == Step::Open, "elavult lekérdezésnél is a válasz számít");
+        CHECK(!g.answered(Access::Granted), "a második válasz (lekérdezés és kérés együtt) nem számít");
+    }
+    {
+        Gate g;   // a motor és a lejátszó közös kapuja
+        CHECK(g.next(E, true, false, Access::Undecided) == Step::Ask && g.next(P, true, false, Access::Undecided) == Step::Wait,
+              "a motor kérése közben a lejátszó nem kérdez újra");
+        CHECK(g.next(P, false, false, Access::Undecided) == Step::Open && g.waiting(E) && !g.waiting(P),
+              "a lejátszó bemenet nélküli kimenete szól, a motor tovább vár");
+        g.next(P, true, false, Access::Undecided);
+        CHECK(g.answered(Access::Granted) && g.takeReady(E) && !g.waiting(P), "egy válasz mindkettőnek szól");
+        CHECK(g.next(P, true, false, Access::Undecided) == Step::Open, "a lejátszó a válasz után nyithat");
+    }
+    {
+        Gate g;
+        g.next(E, true, false, Access::Undecided);
+        g.next(P, true, false, Access::Undecided);
+        g.stopWaiting(P);
+        CHECK(!g.waiting(P) && g.waiting(E) && g.asking(), "kimenetváltás után a lejátszó már nem vár, a motor és a kérés marad");
+        CHECK(g.next(P, true, false, Access::Undecided) == Step::Wait && g.waiting(P), "visszaváltva újra vár, második kérdés nélkül");
+    }
+    {
+        Gate g;
+        g.next(E, true, false, Access::Undecided);
+        CHECK(g.next(E, false, false, Access::Undecided) == Step::Open, "várakozás közben bemenet nélküli kimenetre váltva szól");
+        CHECK(g.answered(Access::Granted) && !g.takeReady(E), "a kései válasz nem szakítja meg a már szóló kimenetet");
+        CHECK(g.next(E, true, false, Access::Undecided) == Step::Open, "visszaváltva a válasz érvényes");
+    }
+    {
+        Gate g;
+        g.next(E, true, false, Access::Undecided);
+        g.answered(Access::Granted);
+        CHECK(g.next(E, true, false, Access::Granted) == Step::Open && !g.takeReady(E), "ha a motor közben magától nyitott, nincs második indítás");
+    }
+    {
+        Gate g;
+        CHECK(g.next(P, true, false, Access::Undecided) == Step::Ask && g.answered(Access::Unavailable), "a kérés nem indítható");
+        CHECK(g.next(P, true, false, Access::Undecided) == Step::Open, "nem kérhető engedély: nincs végtelen várakozás");
+    }
+    {
+        Gate g;   // BlackHole: a hang maga is bemenetről jön
+        CHECK(g.next(E, false, true, Access::Undecided) == Step::Ask, "bemeneti forrás: a kimenettől függetlenül kérdez");
+        CHECK(g.answered(Access::Denied) && g.next(E, false, true, Access::Denied) == Step::Refuse, "elutasított forrást nem nyit meg");
+        CHECK(g.next(E, false, true, Access::Granted) == Step::Open, "a később megadott engedély érvényes");
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc >= 5 && std::strcmp(argv[1], "--child") == 0) return runChild(argv[2], argv[3], argv[4]);
     uint32_t seed = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -1809,6 +1879,7 @@ int main(int argc, char** argv) {
     testWindowsCrashKinds(argv[0]);
 #endif
     testQueueWatch();
+    testInputPermission();
     std::printf("\n%s (%d hiba)\n", g_fail == 0 ? "MINDEN TESZT SIKERES" : "SIKERTELEN", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

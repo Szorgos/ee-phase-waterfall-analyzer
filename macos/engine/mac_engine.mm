@@ -15,7 +15,6 @@
 #define AQ_HAVE_TAP_SDK 0
 #endif
 
-#include <dlfcn.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -32,6 +31,7 @@
 #include "mac_engine.hpp"
 #include "multi_output.hpp"
 #include "queue_watch.hpp"
+#include "tcc_access.hpp"
 #include "upsample_engine.hpp"
 
 namespace ee_analyzer::mac {
@@ -189,38 +189,6 @@ void preferredStereo(AudioObjectID dev, UInt32& left, UInt32& right) {
     AudioObjectGetPropertyData(dev, &a, 0, nullptr, &size, ch);
     left = ch[0] > 0 ? ch[0] - 1 : 0;
     right = ch[1] > 0 ? ch[1] - 1 : 1;
-}
-
-// ---------------------------------------------------------------- rendszerhang-rögzítési engedély (TCC)
-// A Core Audio Tap a "Rendszerhang-felvétel" engedélyt kéri. Az állapot lekérdezésére nincs nyilvános
-// függvény: a rendszer TCC keretrendszerét (ugyanazt, amit a többi hangrögzítő is használ) futás közben
-// töltjük be; ha nem érhető el, a rendszer az első olvasáskor maga kérdez.
-
-enum class Tcc { Authorized, Denied, Unknown };
-
-void* tccHandle() {
-    static void* h = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_NOW);
-    return h;
-}
-
-Tcc tccPreflight() {
-    void* h = tccHandle();
-    if (!h) return Tcc::Unknown;
-    using Fn = long (*)(CFStringRef, CFDictionaryRef);
-    auto f = reinterpret_cast<Fn>(dlsym(h, "TCCAccessPreflight"));
-    if (!f) return Tcc::Unknown;
-    const long r = f(CFSTR("kTCCServiceAudioCapture"), nullptr);
-    return r == 0 ? Tcc::Authorized : r == 1 ? Tcc::Denied : Tcc::Unknown;
-}
-
-bool tccRequest(void (^done)(bool granted)) {
-    void* h = tccHandle();
-    if (!h) return false;
-    using Fn = void (*)(CFStringRef, CFDictionaryRef, void (^)(BOOL));
-    auto f = reinterpret_cast<Fn>(dlsym(h, "TCCAccessRequest"));
-    if (!f) return false;
-    f(CFSTR("kTCCServiceAudioCapture"), nullptr, ^(BOOL granted) { done(granted); });
-    return true;
 }
 
 bool tapApiAvailable() {
@@ -858,12 +826,14 @@ struct Engine::Impl {
                a.upsampleMaxRate == b.upsampleMaxRate;
     }
 
-    void fail(Problem p) {
+    /** mic: a megnyitás a mikrofonengedély miatt marad el (Problem::Permission). */
+    void fail(Problem p, bool mic = false) {
         // Élő keresztváltónál a kimenet hibája alatt a gép néma marad: feldolgozás nélkül teljes sáv jutna egy hangszóróra
-        if (crossoverLocked && p == Problem::Device) holdMute();
+        if (crossoverLocked && (p == Problem::Device || mic)) holdMute();
         else releaseMute();
         teardown();
         ioGuard.disarm();
+        owner->micProblem_ = mic;
         owner->problem_ = p;
         owner->source_ = Source::None;
         publishPlayerChain();
@@ -1038,6 +1008,31 @@ struct Engine::Impl {
     }
 
     /**
+     * Megnyitható-e a kimenet a mikrofonengedély szempontjából (input_permission.hpp). Ha nem, a motor leáll, amíg a
+     * felhasználó válaszol: a gép hangja addig feldolgozás nélkül szól (élő keresztváltónál néma marad). A kérés
+     * háttérszálon fut, így közben kimenetet váltani és kilépni is lehet; a válasz után a motor újraépül (konstruktor).
+     */
+    bool micReady(AudioObjectID output, AudioObjectID blackHole, const std::vector<std::pair<int, AudioObjectID>>& zones) {
+        using aq::inperm::Step;
+        const bool fromInput = blackHole != kAudioObjectUnknown;
+        bool inputs = hasInputStreams(output);
+        for (const auto& z : zones) inputs = inputs || hasInputStreams(z.second);
+
+        watch.step("mac-engine: mikrofonengedély lekérdezése");
+        const Step step = MicPermission::shared().next(aq::inperm::Client::Engine, inputs, fromInput);
+        if (step == Step::Open) return true;
+        if (fromInput && crossoverLocked) routeToBlackHole(blackHole, output);   // néma marad
+        else if (fromInput) restoreSystemDefault();
+        if (step == Step::Refuse)
+            std::cerr << "[Core Audio] A mikrofonengedély el van utasítva: a BlackHole hangja nem olvasható.\n";
+        fail(Problem::Permission, /*mic=*/true);
+        if (step == Step::Ask)
+            std::cout << "[Core Audio] A kimenet (" << deviceName(output) << ") megnyitásához a macOS mikrofonengedélyt kér, mert "
+                      << (fromInput ? "a BlackHole bemenet" : "az eszköznek bemenete is van") << "; a motor a válaszra vár.\n";
+        return false;
+    }
+
+    /**
      * A forrás és a kimenet kiválasztása, az aggregált eszköz felépítése és az IO indítása.
      * fromGuard: az indítás-felügyelet kérte (az újrapróbák száma ilyenkor nem nullázódik).
      */
@@ -1076,6 +1071,9 @@ struct Engine::Impl {
             return;
         }
 
+        const auto zones = zoneDevices(output);
+        if (!micReady(output, blackHole, zones)) return;
+
         // BlackHole módban a rendszer kimenete a BlackHole (az alkalmazások oda szólnak), a motor a valódi eszközre
         if (!tapOk) routeToBlackHole(blackHole, output);
 
@@ -1083,7 +1081,6 @@ struct Engine::Impl {
         std::string tapUid;
         if (tapOk && !createTap(tapUid)) { fail(Problem::Device); return; }
         if (tapOk) publishPlayerChain();   // most derült ki, hogy a saját hang ki van-e zárva
-        const auto zones = zoneDevices(output);
 
         // Saját motoros (libsoxr / Aqulify FFT64) élő rendszerhang-felmintavételezés:
         // ha be van kapcsolva és a kimeneti DAC támogat a forrásnál magasabb cél mintavételt, a rögzítést (srcRate)
@@ -1407,6 +1404,8 @@ struct Engine::Impl {
             impl->lastSignature = sig;
 
             const AudioObjectID def = defaultOutputDevice();
+            // A lejátszó az alapértelmezett kimeneten szól: ha annak nincs bemenete, már nem vár a mikrofonengedélyre
+            if (def != kAudioObjectUnknown && !hasInputStreams(def)) MicPermission::shared().stopWaiting(aq::inperm::Client::Player);
             const bool realDefault = def != kAudioObjectUnknown && !isBlackHole(def) && isUsableOutput(def);
             const bool lost = impl->outputDev != kAudioObjectUnknown && deviceUid(impl->outputDev).empty();
             const bool recover = !impl->owner->processing_.load() && !impl->waitingForPermission;
@@ -1468,6 +1467,19 @@ Engine::Engine() : p_(std::make_unique<Impl>()) {
     p_->multi.setExternalMainChain(&chain);
     p_->multi.setSampleRate(48000);
     p_->multi.startWorkers();
+
+    Impl* impl = p_.get();
+    dispatch_queue_t queue = p_->queue;
+    const std::shared_ptr<std::atomic<bool>> token = p_->alive;
+    MicPermission::shared().setOnAnswer([impl, queue, token] {
+        Impl* i = impl;
+        const std::shared_ptr<std::atomic<bool>> t = token;
+        dispatch_async(queue, ^{
+            if (!t->load()) return;   // az Engine közben megszűnt
+            const aq::wd::QueueWatch::Task task(i->watch, "mac-engine: mikrofonengedély utáni indítás");
+            if (MicPermission::shared().takeReady(aq::inperm::Client::Engine) && i->started) i->rebuild();
+        });
+    });
 }
 
 Engine::~Engine() {

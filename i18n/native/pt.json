@@ -133,7 +133,7 @@
   "mac.loginItem": "Abrir no início de sessão",
   "mac.output": "Saída: {name}",
   "mac.defaultOutput": "Padrão do sistema ({name})",
-  "mac.statusPermission": "Permissão necessária para capturar o áudio do sistema",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "O BlackHole 2ch é necessário nesta versão do macOS",
   "mac.statusDevice": "Nenhum dispositivo de saída utilizável",
   "mac.statusStarting": "Iniciando...",

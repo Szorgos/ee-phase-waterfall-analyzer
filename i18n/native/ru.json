@@ -133,7 +133,7 @@
   "mac.loginItem": "Запуск при входе в систему",
   "mac.output": "Выход: {name}",
   "mac.defaultOutput": "Системный по умолчанию ({name})",
-  "mac.statusPermission": "Требуется разрешение на запись системного звука",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "Для этой версии macOS требуется BlackHole 2ch",
   "mac.statusDevice": "Нет доступного устройства вывода",
   "mac.statusStarting": "Запуск...",

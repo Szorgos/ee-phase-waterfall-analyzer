@@ -133,7 +133,7 @@
   "mac.loginItem": "Open at Login",
   "mac.output": "Output: {name}",
   "mac.defaultOutput": "System default ({name})",
-  "mac.statusPermission": "Permission needed to capture system audio",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "BlackHole 2ch is required on this macOS",
   "mac.statusDevice": "No usable output device",
   "mac.statusStarting": "Starting...",

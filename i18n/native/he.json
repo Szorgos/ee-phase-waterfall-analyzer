@@ -133,7 +133,7 @@
   "mac.loginItem": "פתח בעת ההתחברות",
   "mac.output": "פלט: {name}",
   "mac.defaultOutput": "ברירת מחדל של המערכת ({name})",
-  "mac.statusPermission": "נדרשת הרשאה להקלטת שמע מערכת",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "BlackHole 2ch נדרש בגרסת macOS זו",
   "mac.statusDevice": "אין התקן פלט שניתן להשתמש בו",
   "mac.statusStarting": "מתחיל...",

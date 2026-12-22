@@ -133,7 +133,7 @@
   "mac.loginItem": "Oturum açılışında aç",
   "mac.output": "Çıkış: {name}",
   "mac.defaultOutput": "Sistem varsayılanı ({name})",
-  "mac.statusPermission": "Sistem sesini kaydetmek için izin gerekiyor",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "Bu macOS sürümünde BlackHole 2ch gereklidir",
   "mac.statusDevice": "Kullanılabilir çıkış aygıtı yok",
   "mac.statusStarting": "Başlatılıyor...",

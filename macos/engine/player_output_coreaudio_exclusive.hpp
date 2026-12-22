@@ -47,6 +47,7 @@
 #include "coreaudio_render_meter.hpp"
 #include "exclusive_dsp.hpp"
 #include "file_player.hpp"
+#include "tcc_access.hpp"
 #include "watchdog.hpp"
 
 namespace ee_analyzer::player {
@@ -87,6 +88,9 @@ public:
             if (error) *error = "nincs használható valódi kimeneti hangeszköz";
             return false;
         }
+
+        // Bemenettel is rendelkező eszköznél a megnyitás a macOS mikrofonkérdésére várna (input_permission.hpp)
+        if (!mac::playerMicReady(dev, error)) return false;
 
         const std::string devName = deviceName(dev);
         devId_ = dev;

@@ -348,7 +348,7 @@
   "engine.live": "Reaaliaikainen – {src}{sr}",
   "engine.grTitle": "Rajoittimen vahvistuksen vaimennus: {v} dB",
   "engine.macPermission": "Lupa vaaditaan",
-  "engine.macPermissionTitle": "Salli Aqulifyn tallentaa järjestelmän ääntä kohdassa Järjestelmäasetukset → Tietosuoja ja suojaus → Näytön ja järjestelmän äänen tallennus.",
+  "engine.macPermissionTitle": "Aqulify is waiting for macOS permission. System Settings → Privacy & Security: Screen & System Audio Recording for system audio, or Microphone if your output device also has a microphone input (such as a USB headset). Aqulify does not record from the microphone for this. Without system audio permission, it also works with the BlackHole 2ch virtual device, which needs Microphone too.",
   "engine.macNoSource": "BlackHole vaaditaan",
   "engine.macNoSourceTitle": "Ennen macOS 14.2 -versiota järjestelmän äänelle tarvitaan virtuaalinen BlackHole 2ch -laite. Asenna se tai päivitä macOS.",
   "engine.macDevice": "Ei lähtöä",

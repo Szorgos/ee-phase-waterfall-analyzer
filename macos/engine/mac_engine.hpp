@@ -175,6 +175,8 @@ public:
     /** A forrás neve a felületnek ("Core Audio Tap", "BlackHole 2ch", vagy üres). */
     std::string sourceName() const;
     Problem problem() const { return problem_.load(); }
+    /** Problem::Permission esetén: a mikrofonengedély hiányzik (különben a rendszerhang-felvételé). */
+    bool micPermissionMissing() const { return problem_.load() == Problem::Permission && micProblem_.load(); }
     bool processing() const { return processing_.load(); }
     uint32_t sampleRate() const { return sampleRate_.load(); }
 
@@ -190,6 +192,7 @@ private:
     std::unique_ptr<Impl> p_;
     std::atomic<Source> source_{Source::None};
     std::atomic<Problem> problem_{Problem::None};
+    std::atomic<bool> micProblem_{false};
     player::PlayerChainGate playerChain_;
     std::atomic<bool> processing_{false};
     // Őrszem (beépített hibajelentés): a motor IOProc-ja a feldolgozás alatt folyamatosan fut, így csak ekkor várunk

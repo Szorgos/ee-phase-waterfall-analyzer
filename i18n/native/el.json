@@ -133,7 +133,7 @@
   "mac.loginItem": "Άνοιγμα κατά τη σύνδεση",
   "mac.output": "Έξοδος: {name}",
   "mac.defaultOutput": "Προεπιλογή συστήματος ({name})",
-  "mac.statusPermission": "Απαιτείται άδεια για την καταγραφή του ήχου του συστήματος",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "Το BlackHole 2ch είναι απαραίτητο σε αυτό το macOS",
   "mac.statusDevice": "Δεν υπάρχει χρησιμοποιήσιμη συσκευή εξόδου",
   "mac.statusStarting": "Εκκίνηση...",

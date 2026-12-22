@@ -133,7 +133,7 @@
   "mac.loginItem": "Uruchom przy logowaniu",
   "mac.output": "Wyjście: {name}",
   "mac.defaultOutput": "Domyślne systemowe ({name})",
-  "mac.statusPermission": "Wymagane uprawnienie do rejestrowania dźwięku systemowego",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "Ten system macOS wymaga BlackHole 2ch",
   "mac.statusDevice": "Brak dostępnego urządzenia wyjściowego",
   "mac.statusStarting": "Uruchamianie...",

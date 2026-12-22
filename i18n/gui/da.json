@@ -351,7 +351,7 @@
   "engine.macNoSource": "BlackHole påkrævet",
   "engine.macNoSourceTitle": "Før macOS 14.2 kræver systemlyd den virtuelle BlackHole 2ch-enhed (gratis, existential.audio/blackhole). Når den er installeret, begynder Aqulify automatisk at bruge den.",
   "engine.macPermission": "Tilladelse påkrævet",
-  "engine.macPermissionTitle": "Aqulify har brug for tilladelse til at optage systemlyd: Systemindstillinger → Anonymitet og sikkerhed → Skærm- og systemlydoptagelse. Uden dette virker Aqulify også med den virtuelle BlackHole 2ch-enhed.",
+  "engine.macPermissionTitle": "Aqulify is waiting for macOS permission. System Settings → Privacy & Security: Screen & System Audio Recording for system audio, or Microphone if your output device also has a microphone input (such as a USB headset). Aqulify does not record from the microphone for this. Without system audio permission, it also works with the BlackHole 2ch virtual device, which needs Microphone too.",
   "engine.noDevice": "Ingen afspilningsenhed er tilgængelig (f.eks. et frakoblet lydkort), så lydbehandlingen kører ikke. Tilslut enheden igen, eller vælg en anden i Windows-lydindstillingerne.",
   "engine.offline": "Motor offline",
   "engine.offlineTitle": "Start motoren: på Linux systemctl --user start aqulify, på Windows Aqulify.exe",

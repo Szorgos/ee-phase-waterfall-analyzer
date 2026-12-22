@@ -133,7 +133,7 @@
   "mac.loginItem": "로그인 시 열기",
   "mac.output": "출력: {name}",
   "mac.defaultOutput": "시스템 기본값 ({name})",
-  "mac.statusPermission": "시스템 오디오를 녹음하려면 권한이 필요합니다",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "이 macOS 버전에서는 BlackHole 2ch가 필요합니다",
   "mac.statusDevice": "사용 가능한 출력 장치 없음",
   "mac.statusStarting": "시작 중...",

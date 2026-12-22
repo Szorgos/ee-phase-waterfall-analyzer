@@ -133,7 +133,7 @@
   "mac.loginItem": "Åpne ved pålogging",
   "mac.output": "Utgang: {name}",
   "mac.defaultOutput": "Systemstandard ({name})",
-  "mac.statusPermission": "Tillatelse kreves for å ta opp systemlyd",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "BlackHole 2ch er påkrevd på denne macOS-versjonen",
   "mac.statusDevice": "Ingen brukbar utgangsenhet",
   "mac.statusStarting": "Starter...",

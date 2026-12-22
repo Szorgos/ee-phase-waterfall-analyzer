@@ -348,7 +348,7 @@
   "engine.live": "Canlı – {src}{sr}",
   "engine.grTitle": "Sınırlayıcı kazanç azaltma: {v} dB",
   "engine.macPermission": "İzin gerekli",
-  "engine.macPermissionTitle": "Sistem Ayarları → Gizlilik ve Güvenlik → Ekran ve Sistem Sesi Kaydı bölümünde Aqulify'ın sistem sesini kaydetmesine izin verin.",
+  "engine.macPermissionTitle": "Aqulify is waiting for macOS permission. System Settings → Privacy & Security: Screen & System Audio Recording for system audio, or Microphone if your output device also has a microphone input (such as a USB headset). Aqulify does not record from the microphone for this. Without system audio permission, it also works with the BlackHole 2ch virtual device, which needs Microphone too.",
   "engine.macNoSource": "BlackHole gerekli",
   "engine.macNoSourceTitle": "macOS 14.2'den önce sistem sesi için BlackHole 2ch sanal aygıtı gereklidir. Yükleyin veya macOS'i güncelleyin.",
   "engine.macDevice": "Çıkış yok",

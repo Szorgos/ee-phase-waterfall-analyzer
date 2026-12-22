@@ -133,7 +133,7 @@
   "mac.loginItem": "Otevřít při přihlášení",
   "mac.output": "Výstup: {name}",
   "mac.defaultOutput": "Výchozí v systému ({name})",
-  "mac.statusPermission": "Pro nahrávání zvuku systému je vyžadováno oprávnění",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "Na této verzi macOS je vyžadován BlackHole 2ch",
   "mac.statusDevice": "Žádné použitelné výstupní zařízení",
   "mac.statusStarting": "Spouštění...",

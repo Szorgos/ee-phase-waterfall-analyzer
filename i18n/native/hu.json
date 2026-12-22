@@ -133,7 +133,7 @@
   "mac.loginItem": "Indítás bejelentkezéskor",
   "mac.output": "Kimenet: {name}",
   "mac.defaultOutput": "Rendszer alapértelmezett ({name})",
-  "mac.statusPermission": "Engedély szükséges a rendszerhang rögzítéséhez",
+  "mac.statusPermission": "Engedély szükséges (rendszerhang vagy mikrofon)",
   "mac.statusNoSource": "Ehhez a macOS-hez a BlackHole 2ch kell",
   "mac.statusDevice": "Nincs használható kimeneti eszköz",
   "mac.statusStarting": "Indítás...",

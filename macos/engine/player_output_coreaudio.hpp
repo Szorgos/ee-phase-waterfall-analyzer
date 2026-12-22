@@ -22,6 +22,7 @@
 #include "coreaudio_render_meter.hpp"
 #include "file_player.hpp"
 #include "shared_player_dsp.hpp"
+#include "tcc_access.hpp"
 #include "watchdog.hpp"
 
 namespace ee_analyzer::player {
@@ -45,6 +46,9 @@ public:
 
     bool open(uint32_t sampleRate, RenderFn render, std::string* error) override {
         close();
+        // Bemenettel is rendelkező eszköznél a megnyitás a macOS mikrofonkérdésére várna, a lejátszó zárja alatt
+        // (input_permission.hpp)
+        if (!mac::playerMicReady(currentDevice(), error)) return false;
         {
             std::lock_guard<std::mutex> lk(renderMutex_);
             render_ = std::move(render);
@@ -153,13 +157,7 @@ public:
      * ide alakít (fel- vagy lefelé) a választott motorral.
      */
     std::vector<uint32_t> supportedRates() const override {
-        AudioObjectID dev = targetDev_;
-        if (dev == kAudioObjectUnknown) {
-            AudioObjectPropertyAddress a{ kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal,
-                                          kAudioObjectPropertyElementMain };
-            UInt32 sz = sizeof(dev);
-            if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &sz, &dev) != noErr) dev = kAudioObjectUnknown;
-        }
+        const AudioObjectID dev = currentDevice();
         if (dev != kAudioObjectUnknown) {
             AudioObjectPropertyAddress a{ kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal,
                                           kAudioObjectPropertyElementMain };
@@ -209,6 +207,18 @@ public:
     load::ThreadCpuSnapshot dspCpuSnapshot() const noexcept override { return meter_.cpu(); }
 
 private:
+    /** A célzott eszköz, vagy a rendszer alapértelmezett kimenete. */
+    AudioObjectID currentDevice() const {
+        AudioObjectID dev = targetDev_;
+        if (dev == kAudioObjectUnknown) {
+            AudioObjectPropertyAddress a{ kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal,
+                                          kAudioObjectPropertyElementMain };
+            UInt32 sz = sizeof(dev);
+            if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &sz, &dev) != noErr) dev = kAudioObjectUnknown;
+        }
+        return dev;
+    }
+
     static OSStatus onRender(void* inRefCon, AudioUnitRenderActionFlags* /*ioActionFlags*/,
                              const AudioTimeStamp* /*inTimeStamp*/, UInt32 /*inBusNumber*/,
                              UInt32 inNumberFrames, AudioBufferList* ioData) {

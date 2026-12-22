@@ -348,7 +348,7 @@
   "engine.live": "Ζωντανά – {src}{sr}",
   "engine.grTitle": "Μείωση απολαβής περιοριστή: {v} dB",
   "engine.macPermission": "Απαιτείται άδεια",
-  "engine.macPermissionTitle": "Επιτρέψτε στο Aqulify να καταγράφει τον ήχο του συστήματος στις Ρυθμίσεις συστήματος → Απόρρητο και ασφάλεια.",
+  "engine.macPermissionTitle": "Aqulify is waiting for macOS permission. System Settings → Privacy & Security: Screen & System Audio Recording for system audio, or Microphone if your output device also has a microphone input (such as a USB headset). Aqulify does not record from the microphone for this. Without system audio permission, it also works with the BlackHole 2ch virtual device, which needs Microphone too.",
   "engine.macNoSource": "Απαιτείται BlackHole",
   "engine.macNoSourceTitle": "Πριν από το macOS 14.2, απαιτείται η εικονική συσκευή BlackHole 2ch για τον ήχο συστήματος. Εγκαταστήστε την ή αναβαθμίστε το macOS.",
   "engine.macDevice": "Χωρίς έξοδο",

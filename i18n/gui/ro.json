@@ -348,7 +348,7 @@
   "engine.live": "Live – {src}{sr}",
   "engine.grTitle": "Atenuare limitator: {v} dB",
   "engine.macPermission": "Permisiune necesară",
-  "engine.macPermissionTitle": "Permiteți Aqulify să înregistreze sunetul de sistem în Preferințe sistem → Securitate și confidențialitate → Înregistrare ecran și sunet de sistem.",
+  "engine.macPermissionTitle": "Aqulify is waiting for macOS permission. System Settings → Privacy & Security: Screen & System Audio Recording for system audio, or Microphone if your output device also has a microphone input (such as a USB headset). Aqulify does not record from the microphone for this. Without system audio permission, it also works with the BlackHole 2ch virtual device, which needs Microphone too.",
   "engine.macNoSource": "BlackHole necesar",
   "engine.macNoSourceTitle": "Înainte de macOS 14.2, dispozitivul virtual BlackHole 2ch este necesar pentru sunetul de sistem. Instalați-l sau actualizați macOS.",
   "engine.macDevice": "Fără ieșire",

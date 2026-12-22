@@ -133,7 +133,7 @@
   "mac.loginItem": "登录时打开",
   "mac.output": "输出：{name}",
   "mac.defaultOutput": "系统默认（{name}）",
-  "mac.statusPermission": "需要录制系统音频的权限",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "在此 macOS 版本上需要 BlackHole 2ch",
   "mac.statusDevice": "无可用输出设备",
   "mac.statusStarting": "正在启动...",

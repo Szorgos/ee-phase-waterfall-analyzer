@@ -351,7 +351,7 @@
   "engine.macNoSource": "נדרש BlackHole",
   "engine.macNoSourceTitle": "לפני macOS 14.2, שמע המערכת דורש את ההתקן הווירטואלי BlackHole 2ch (חינם, existential.audio/blackhole). לאחר התקנתו, Aqulify מתחילה להשתמש בו באופן אוטומטי.",
   "engine.macPermission": "נדרשת הרשאה",
-  "engine.macPermissionTitle": "Aqulify זקוקה להרשאה להקלטת שמע מערכת: הגדרות מערכת ← פרטיות ואבטחה ← הקלטת מסך ושמע מערכת. ללא הרשאה זו, Aqulify פועלת גם עם ההתקן הווירטואלי BlackHole 2ch.",
+  "engine.macPermissionTitle": "Aqulify is waiting for macOS permission. System Settings → Privacy & Security: Screen & System Audio Recording for system audio, or Microphone if your output device also has a microphone input (such as a USB headset). Aqulify does not record from the microphone for this. Without system audio permission, it also works with the BlackHole 2ch virtual device, which needs Microphone too.",
   "engine.noDevice": "אין התקן השמעה זמין (למשל כרטיס קול מנותק), ולכן עיבוד השמע אינו פועל. חבר מחדש את ההתקן או בחר התקן אחר בהגדרות הצליל של Windows.",
   "engine.offline": "מנוע לא מקוון",
   "engine.offlineTitle": "הפעל את המנוע: ב-Linux הפעל systemctl --user start aqulify, ב-Windows הפעל Aqulify.exe",

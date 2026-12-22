@@ -133,7 +133,7 @@
   "mac.loginItem": "Avaa kirjauduttaessa",
   "mac.output": "Lähtö: {name}",
   "mac.defaultOutput": "Järjestelmän oletus ({name})",
-  "mac.statusPermission": "Järjestelmän äänen tallentamiseen tarvitaan lupa",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "BlackHole 2ch vaaditaan tässä macOS-versiossa",
   "mac.statusDevice": "Ei käyttökelpoista lähtölaitetta",
   "mac.statusStarting": "Käynnistetään...",

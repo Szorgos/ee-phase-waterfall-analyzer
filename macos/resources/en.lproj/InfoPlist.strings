@@ -1,6 +1,6 @@
 /* Rendszerhang-rögzítés (Core Audio Tap) */
 "NSAudioCaptureUsageDescription" = "Aqulify processes the system audio (EQ, crossfeed, convolver, limiter) and shows it in the analyzer. The audio never leaves this Mac.";
-"NSMicrophoneUsageDescription" = "Aqulify records from the microphone only during a room measurement that you start yourself, to measure your speakers in the room. At any other time it does not record from the microphone.";
+"NSMicrophoneUsageDescription" = "Aqulify records from the microphone only during a room measurement that you start yourself, to measure your speakers in the room. At any other time it does not record from the microphone. If your output device also has a microphone, macOS asks for this permission for playback too.";
 "NSDocumentsFolderUsageDescription" = "Aqulify reads audio files only from the music folders that you choose in Music Folders, to index and play your local library.";
 "NSDesktopFolderUsageDescription" = "Aqulify reads audio files only from the music folders that you choose in Music Folders, to index and play your local library.";
 "NSDownloadsFolderUsageDescription" = "Aqulify reads audio files only from the music folders that you choose in Music Folders, to index and play your local library.";

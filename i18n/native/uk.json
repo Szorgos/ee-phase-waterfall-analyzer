@@ -133,7 +133,7 @@
   "mac.loginItem": "Відкривати під час входу",
   "mac.output": "Вихід: {name}",
   "mac.defaultOutput": "Системний за замовчуванням ({name})",
-  "mac.statusPermission": "Потрібен дозвіл для запису системного аудіо",
+  "mac.statusPermission": "Permission needed (system audio or microphone)",
   "mac.statusNoSource": "Для цієї версії macOS потрібен BlackHole 2ch",
   "mac.statusDevice": "Немає придатного пристрою виводу",
   "mac.statusStarting": "Запуск...",

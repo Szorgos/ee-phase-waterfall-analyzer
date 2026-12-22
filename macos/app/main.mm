@@ -178,7 +178,15 @@ struct Core {
 
     /** A felületnek és a menünek szóló hiba. A beragadt motor „nem indítható kimenet”, kivéve, ha a kizárólagos kimenet szól. */
     mac::Problem shownProblem() const {
-        return engine.stalled() && !playerExclusive() ? mac::Problem::Device : engine.problem();
+        if (engine.stalled() && !playerExclusive()) return mac::Problem::Device;
+        const mac::Problem p = engine.problem();
+        return p == mac::Problem::None && playerWaitsForMic() ? mac::Problem::Permission : p;
+    }
+    /** A beépített lejátszó a macOS mikrofonkérdésére vár (bemenettel is rendelkező kimenet; tcc_access.hpp). */
+    static bool playerWaitsForMic() { return mac::MicPermission::shared().waiting(aq::inperm::Client::Player); }
+    /** Problem::Permission esetén: a mikrofon engedélye hiányzik (különben a rendszerhang-felvételé). */
+    bool micPermissionMissing() const {
+        return engine.micPermissionMissing() || (engine.problem() == mac::Problem::None && playerWaitsForMic());
     }
 
     /** Az állapotfájl motor-része (a fő szálon, 1 s-onként hívva: 2 s-onként; az őrszál csak ezt a másolatot olvassa). */
@@ -1521,7 +1529,7 @@ struct Core {
     }
     for (const auto& l : lines) [menu addItemWithTitle:NS(l) action:nil keyEquivalent:@""].enabled = NO;   // állapotsor
     if (problem == mac::Problem::Permission) [self addItem:menu title:T(Msg::mac_openPrivacy) action:@selector(openPrivacy:)];
-    if (problem == mac::Problem::NoSource || problem == mac::Problem::Permission)
+    if (problem == mac::Problem::NoSource || (problem == mac::Problem::Permission && !c->micPermissionMissing()))
         [self addItem:menu title:T(Msg::mac_getBlackHole) action:@selector(openBlackHole:)];
     [menu addItem:NSMenuItem.separatorItem];
 
@@ -1536,7 +1544,8 @@ struct Core {
 }
 
 - (void)openPrivacy:(id)sender {
-    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture"]];
+    NSString* pane = core_ && core_->micPermissionMissing() ? @"Privacy_Microphone" : @"Privacy_AudioCapture";
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:[@"x-apple.systempreferences:com.apple.preference.security?" stringByAppendingString:pane]]];
 }
 
 - (void)openBlackHole:(id)sender {
