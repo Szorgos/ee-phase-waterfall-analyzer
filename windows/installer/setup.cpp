@@ -3,9 +3,12 @@
  * @brief Aqulify-Setup.exe – egyfájlos Windows telepítő és eltávolító.
  *
  * Telepítés:   Aqulify-Setup.exe            (varázsló)
- *              Aqulify-Setup.exe /S [/LAUNCH] [/NOAPO] [/DOWNLOADAPO] [/D=mappa]   (csendes telepítés; /D= a végén;
- *              /LAUNCH: utána az Aqulify elindul – az egykattintásos frissítés így hívja)
- * Eltávolítás: Uninstall.exe /uninstall [/S]     (a "Programok és szolgáltatások" ezt hívja)
+ *              Aqulify-Setup.exe /S [/LAUNCH] [/NOAPO] [/DOWNLOADAPO] [/DOWNLOADCABLE] [/D=mappa]   (csendes telepítés;
+ *              /D= a végén; /LAUNCH: utána az Aqulify elindul – az egykattintásos frissítés így hívja;
+ *              /DOWNLOADCABLE: a VB-CABLE virtuális hangkábel letöltése és telepítése is – csak ez a kapcsoló kéri)
+ *              Kilépési kód csendes módban: 0 = kész; 1 = a telepítés nem sikerült; 2 = az Aqulify települt, de a
+ *              /DOWNLOADCABLE kapcsolóval kért hangkábel nem, vagy megvan, de hangeszköze nincs (újraindítás kell).
+ * Eltávolítás: Uninstall.exe /uninstall [/S]     (a "Programok és szolgáltatások" ezt hívja; a hangkábelhez nem nyúl)
  */
 #ifndef UNICODE
 #define UNICODE
@@ -14,6 +17,8 @@
 #define _UNICODE
 #endif
 #include "install_ops.hpp"
+#include "cable_ops.hpp"
+#include "wizard_layout.hpp"
 #include "firewall.hpp"
 #include "aq_i18n.hpp"
 
@@ -43,14 +48,59 @@ struct Options {
     bool autostart = true;
     bool desktopIcon = true;
     bool silent = false;
+    // VB-CABLE (virtuális hangkábel a „Minden hang” módhoz): alapból NEM. Csak a varázsló jelölőnégyzete vagy a
+    // /DOWNLOADCABLE kapcsoló állítja be; a frissítő hívása (/S /launch) soha.
+    bool installCable = false;
 };
 
 struct Result {
     bool ok = false;
     bool apoIntegrated = false;
+    bool apoIncomplete = false;   // van Equalizer APO a gépen, de hiányos: nem épültünk be
+    std::wstring apoConfigLink;   // nem üres: az Equalizer APO config mappája vagy config.txt-je hivatkozás, ezért nem épültünk be
+    bool apoOldPluginLeft = false;   // ilyenkor egy korábbi telepítés pluginja az Equalizer APO mappájában maradt
     bool apoInstalledNow = false;
+    cable::Result cable;   // a hangkábel lépésének eredménye (NotRequested, ha nem kérték)
     std::wstring message;
 };
+
+/** A telepítőnk jegyzi fel, ha a hangkábelt ő telepítette: az eltávolító csak ekkor szól, hogy a kábel a gépen maradt. */
+constexpr const wchar_t* kCableMarker = L"CableBySetup";
+
+/** Meddig vár a telepítő a gyártó telepítőjére: a varázslóban 15, csendes módban 10 percet (soha nem végtelen). */
+DWORD cableSetupTimeoutMs(bool silent) { return silent ? 10 * 60 * 1000 : cable::kSetupTimeoutMs; }
+
+/** Az ok egy tagmondatban: mi történt a hangkábel lépésében (a tényleges hibának megfelelő szöveggel). */
+std::wstring cableReason(const cable::Result& r, bool silent) {
+    switch (r.outcome) {
+        case cable::Outcome::PrepareFailed: return T(Msg::setup_cableErrPrepare);
+        case cable::Outcome::DownloadFailed: return T(Msg::setup_cableErrDownload);
+        case cable::Outcome::VerifyFailed:
+            // Aláírási hibánál a kivonat addigra már egyezett: ott nem a csomag tér el, hanem az aláírás nem fogadható el
+            return T(r.detail == fetch::Error::Signature || r.detail == fetch::Error::Signer ? Msg::setup_cableErrSignature
+                                                                                           : Msg::setup_cableErrVerify);
+        case cable::Outcome::ExtractFailed: return T(Msg::setup_cableErrExtract);
+        case cable::Outcome::NotDetected: return T(Msg::setup_cableErrNotDetected);
+        default: break;   // SetupFailed, TimedOut, InstalledUnclean: a futás részlete dönt
+    }
+    if (r.detail == fetch::Error::Timeout)
+        return T(Msg::setup_cableErrTimeout, "minutes", std::to_wstring(cableSetupTimeoutMs(silent) / 60000));
+    if (r.detail == fetch::Error::NoExitCode) return T(Msg::setup_cableErrNoResult);
+    if (r.detail == fetch::Error::None) return T(Msg::setup_cableErrSetup, "code", std::to_wstring(r.exitCode));
+    return T(Msg::setup_cableErrLaunch);
+}
+
+/** A felhasználónak szóló mondat arról, miért nem települt a hangkábel, a kézi telepítés helyével. */
+std::wstring cableFailureText(const cable::Result& r, bool silent) {
+    return aq_i18n::fmtw(Msg::setup_cableFailed, { { "reason", aq_i18n::narrow(cableReason(r, silent)) },
+                                                   { "url", aq_i18n::narrow(std::wstring(cable::kVbCablePage)) } });
+}
+
+/** A kábel a gépen van, de a gyártó telepítője hibát jelzett vagy nem ért véget: ezt mondjuk ki, nem azt, hogy „telepítve”. */
+std::wstring cableUncleanText(const cable::Result& r, bool silent) {
+    return aq_i18n::fmtw(Msg::setup_cableUnclean, { { "reason", aq_i18n::narrow(cableReason(r, silent)) },
+                                                    { "url", aq_i18n::narrow(std::wstring(cable::kVbCablePage)) } });
+}
 
 int g_dpi = 96;
 int S(int v) { return MulDiv(v, g_dpi, 96); }
@@ -111,9 +161,9 @@ public:
             progress(5 + 35 * (++done) / static_cast<int>(files.size()));
         }
         // Frissítés: a régi (4.x) felület már nem szállított fájljai. Csak a saját, név szerint ismert fájljainkat
-        // töröljük a telepítési mappából; ha nincs ott, a DeleteFileW egyszerűen hibával tér vissza.
-        static const wchar_t* const kObsoleteFiles[] = {L"gui\\gui_player.js"};
-        for (const wchar_t* rel : kObsoleteFiles) {
+        // töröljük a telepítési mappából (kFormerFiles; az eltávolító is ebből ismeri fel őket); ha nincs ott, a
+        // DeleteFileW egyszerűen hibával tér vissza.
+        for (const wchar_t* rel : kFormerFiles) {
             if (DeleteFileW(joinPath(opt.installDir, rel).c_str())) log(L"  - " + std::wstring(rel));
         }
         // Eltávolító = a telepítő másolata
@@ -133,38 +183,69 @@ public:
         EqApoInfo apo = detectEqApo();
         if (opt.integrateApo && !apo.installed && opt.downloadApo) {
             phase(T(Msg::setup_phaseDlApo));
-            const std::wstring tmp = joinPath(knownFolder(FOLDERID_ProgramData), L"Aqulify\\EqualizerAPO-setup.exe");
-            bool got = false;
-            for (const wchar_t* url : kEqApoDownloadUrls) {
-                log(T(Msg::setup_logDownload, "url", url));
-                if (downloadFile(url, tmp, [&](uint64_t a, uint64_t t) { if (t) progress(45 + static_cast<int>(20 * a / t)); }, &cancel) &&
-                    looksLikeExe(tmp)) {
-                    got = true;
-                    break;
+            // A telepítő rendszergazdai jogon indítja el, amit letölt. Ezért a fájl csak rendszergazdának írható, új
+            // mappába kerül (nem a felhasználóknak is írható ProgramData\Aqulify alá), csak akkor indul el, ha
+            // pontosan a rögzített fájl, és az ellenőrzéstől a kilépéséig zárolva marad (verified_fetch.hpp).
+            fetch::WorkDir work;
+            fetch::LockedFile setupFile;
+            bool got = false, rejected = false;
+            // Az elindított telepítő ideiglenes mappája is a védett mappán belül van; ha ez sincs meg, semmi nem indul el
+            const std::wstring childTemp = work.create() ? work.makeTemp() : std::wstring();
+            const bool prepared = !childTemp.empty();
+            if (prepared) {
+                const std::wstring tmp = work.file(L"EqualizerAPO-setup.exe");
+                for (const wchar_t* url : kEqApoDownloadUrls) {
+                    log(T(Msg::setup_logDownload, "url", url));
+                    const fetch::Error e = fetch::fetchPinned(
+                        url, tmp, kEqApoPin, setupFile,
+                        [&](uint64_t a, uint64_t t) { if (t) progress(45 + static_cast<int>(20 * a / t)); }, &cancel);
+                    if (e == fetch::Error::None) {
+                        got = true;
+                        break;
+                    }
+                    // Megjött egy fájl, de nem az, amit ellenőriztünk: ezt a felhasználónak külön megmondjuk
+                    if (e == fetch::Error::TooLarge || e == fetch::Error::Size || e == fetch::Error::Hash) rejected = true;
+                    log(T(Msg::setup_logDlFailed));
                 }
-                log(T(Msg::setup_logDlFailed));
             }
             if (got) {
                 phase(T(Msg::setup_phaseApoInstall));
                 log(T(Msg::setup_logApoStarted));
-                runAndWait(tmp, L"");
-                DeleteFileW(tmp.c_str());
+                // Itt nincs időkorlát: ez a telepítő látható ablakban fut, a felhasználó kezeli és bármikor bezárhatja
+                // (közben hangeszközt választ). Hogy sikerült-e, azt nem a kilépési kódja, hanem az utána végzett
+                // felderítés dönti el; ha el sem indult, az is ott derül ki.
+                fetch::runLocked(setupFile, L"", work.path(), INFINITE, nullptr, childTemp);
+                setupFile.close();
                 apo = detectEqApo();
                 res.apoInstalledNow = apo.installed;
                 log(apo.installed ? T(Msg::setup_logApoInstalled) : T(Msg::setup_logApoFailed));
+            } else if (!prepared) {
+                // Nem a letöltés bukott: el sem kezdődött, mert nincs hová biztonságosan letölteni
+                log(T(Msg::setup_logApoPrepareFailed, "url", kEqApoPage));
             } else {
-                log(T(Msg::setup_logApoDlFailed, "url", kEqApoPage));
+                log(T(rejected ? Msg::setup_logApoRejected : Msg::setup_logApoDlFailed, "url", kEqApoPage));
             }
+            work.remove();
         }
         progress(70);
 
         if (opt.integrateApo && apo.installed) {
             phase(T(Msg::setup_phaseIntegrate));
-            bool pluginInUse = false;
-            if (dllData) res.apoIntegrated = integrateEqApo(apo, dllData, dllSize, log, &pluginInUse);
-            regWriteDword(HKEY_LOCAL_MACHINE, kAppKey, L"EqApoIntegrated", res.apoIntegrated ? 1 : 0);
+            bool pluginInUse = false, configUnsafe = false;
+            if (dllData) res.apoIntegrated = integrateEqApo(apo, dllData, dllSize, log, &pluginInUse, &configUnsafe);
+            if (configUnsafe) res.apoConfigLink = apo.configPath;   // a záró oldal is megmondja, miért nem épültünk be
+            // Ha most nem írhattunk a config mappába, de egy korábbi telepítés pluginja bent maradt, az Equalizer APO
+            // azt használhatja tovább: a záró oldal ezt mondja, és a korábbi beépülés jelzőjét sem írjuk át
+            res.apoOldPluginLeft = configUnsafe && eqApoPluginPresent(apo);
+            if (!res.apoOldPluginLeft) regWriteDword(HKEY_LOCAL_MACHINE, kAppKey, L"EqApoIntegrated", res.apoIntegrated ? 1 : 0);
             // Frissítés: a régi plugin a hangszolgáltatás újraindításáig betöltve maradna (lásd restartAudioService)
             if (res.apoIntegrated && pluginInUse) restartAudioService(log);
+        } else if (opt.integrateApo && apo.incomplete) {
+            // Hiányos Equalizer APO: a plugin bemásolva sem szólna, ezért nem épülünk be, és ezt meg is mondjuk
+            res.apoIncomplete = true;
+            regWriteDword(HKEY_LOCAL_MACHINE, kAppKey, L"EqApoIntegrated", 0);
+            log(aq_i18n::fmtw(Msg::setup_logApoIncomplete,
+                              { { "path", aq_i18n::narrow(apo.installPath) }, { "url", aq_i18n::narrow(kEqApoPage) } }));
         } else if (opt.integrateApo) {
             log(T(Msg::setup_logAnalyzerOnly));
         }
@@ -204,11 +285,49 @@ public:
         regWriteDword(HKEY_LOCAL_MACHINE, kUninstallKey, L"NoModify", 1);
         regWriteDword(HKEY_LOCAL_MACHINE, kUninstallKey, L"NoRepair", 1);
         regWriteDword(HKEY_LOCAL_MACHINE, kUninstallKey, L"EstimatedSize", 12 * 1024);
+
+        // 5. VB-CABLE, csak kérésre. Az Aqulify ekkor már teljesen települt: a hangkábel hibája ezen nem változtat.
+        if (opt.installCable) res.cable = installCable(opt);
         progress(100);
         phase(T(Msg::setup_phaseDone));
         res.ok = true;
         CoUninitialize();
         return res;
+    }
+
+private:
+    /** A gyártó csomagjának letöltése, ellenőrzése és a telepítőjének futtatása (cable_ops.hpp). */
+    cable::Result installCable(const Options& opt) {
+        progress(92);
+        cable::Hooks hooks;
+        hooks.cancel = &cancel;
+        hooks.progress = [this](uint64_t a, uint64_t t) { if (t) progress(92 + static_cast<int>(6 * a / t)); };
+        // A gyártó telepítője rejtett ablakkal fut, és a mi ablakunk közben nem szakítható meg: a várakozás ezért a
+        // varázslóban is véges (15 perc), csendes módban 10 perc
+        const bool silent = opt.silent;
+        hooks.setupTimeoutMs = cableSetupTimeoutMs(silent);
+        // Bejegyzett, de hangeszköz nélküli kábelnél a varázslóban a felhasználó kifejezetten az újratelepítést jelölte
+        // be; csendes módban ilyenkor nem telepítünk rá (valószínűleg csak az újraindítás hiányzik)
+        hooks.reinstall = !silent;
+        hooks.step = [this, silent](cable::Step s) {
+            if (s == cable::Step::Download) {
+                phase(T(Msg::setup_phaseCable));
+                log(T(Msg::setup_logDownload, "url", cable::kVbCablePack46.url));
+            } else if (s == cable::Step::Setup) {
+                phase(T(Msg::setup_phaseCableInstall));
+                log(T(Msg::setup_logCableStarted));
+                log(T(Msg::setup_logCableWait, "minutes", std::to_wstring(cableSetupTimeoutMs(silent) / 60000)));
+            }
+        };
+        const cable::Result r = cable::install(cable::kVbCablePack46, hooks);
+        // A jelölő azt rögzíti, hogy a kábel telepítését mi indítottuk, és utána a kábel a gépen van
+        if (cable::installedNow(r.outcome)) regWriteDword(HKEY_LOCAL_MACHINE, kAppKey, kCableMarker, 1);
+        if (r.outcome == cable::Outcome::Installed) log(T(Msg::setup_cableInstalled));
+        else if (r.outcome == cable::Outcome::InstalledUnclean) log(cableUncleanText(r, silent));
+        else if (r.outcome == cable::Outcome::AlreadyInstalled) log(T(Msg::setup_cablePresent));
+        else if (r.outcome == cable::Outcome::NoDevice) log(T(Msg::setup_logCableNoDevice, "url", cable::kVbCablePage));
+        else if (cable::failed(r.outcome)) log(cableFailureText(r, silent));
+        return r;
     }
 };
 
@@ -219,21 +338,47 @@ int runUninstall(bool silent) {
     std::wstring installDir = regReadString(HKEY_LOCAL_MACHINE, kAppKey, L"InstallDir");
     if (installDir.empty()) installDir = parentDir(self);
 
-    // Ha a telepítési mappából futunk, ideiglenes másolatból folytatjuk, hogy a mappa törölhető legyen
+    // A Start menüből indítva az aktuális mappánk a telepítési mappa: amíg az, a mappa nem törölhető
+    wchar_t sysDir[MAX_PATH] = {};
+    const UINT sysLen = GetSystemDirectoryW(sysDir, MAX_PATH);
+    const bool haveSysDir = sysLen > 0 && sysLen < MAX_PATH && SetCurrentDirectoryW(sysDir);
+
+    // Ha a telepítési mappából futunk, másolatból folytatjuk, hogy a saját fájlunk is törölhető legyen. A másolat
+    // védett, csak rendszergazdának írható munkamappába kerül (verified_fetch.hpp), nem a felhasználó ideiglenes
+    // mappájába: ott egy másik program a másolás és az indítás között kicserélhetné, és rendszergazdai jogon futna le.
     const std::wstring cmd = GetCommandLineW();
     if (cmd.find(L"/fromtemp") == std::wstring::npos) {
-        wchar_t tmpDir[MAX_PATH];
-        GetTempPathW(MAX_PATH, tmpDir);
-        const std::wstring tmp = joinPath(tmpDir, L"Aqulify-uninstall-" + std::to_wstring(GetCurrentProcessId()) + L".exe");
-        if (CopyFileW(self, tmp.c_str(), FALSE)) {
-            MoveFileExW(tmp.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
-            const std::wstring args = std::wstring(L"/uninstall /fromtemp") + (silent ? L" /S" : L"");
+        fetch::WorkDir work;
+        const std::wstring copy = work.create() ? work.file(L"Aqulify-uninstall.exe") : std::wstring();
+        if (!copy.empty() && CopyFileW(self, copy.c_str(), TRUE)) {
+            // A másolat megvárja a kilépésünket (/parent:<folyamatazonosító>), hogy a telepítési mappában lévő
+            // példányunk már ne legyen használatban, amikor törölni kezd
+            const std::wstring args = std::wstring(L"/uninstall /fromtemp /parent:") + std::to_wstring(GetCurrentProcessId()) +
+                                      (silent ? L" /S" : L"");
             SHELLEXECUTEINFOW sei{};
             sei.cbSize = sizeof(sei);
-            sei.lpFile = tmp.c_str();
+            // Az indítás a visszatérésig befejeződik, és megkapjuk a folyamat leíróját: így a másolat biztosan fut
+            // (a fájlja használatban van), mielőtt a munkamappa megszűnésekor törölni próbálnánk
+            sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS;
+            sei.lpFile = copy.c_str();
             sei.lpParameters = args.c_str();
+            sei.lpDirectory = haveSysDir ? sysDir : nullptr;
             sei.nShow = SW_SHOWNORMAL;
-            if (ShellExecuteExW(&sei)) return 0;
+            // Sikeres indítás után a munkamappa megszűnésekor (itt, a kilépéskor) a futó másolat és a mappája
+            // újraindításkori törlésre kerül; a bejegyzés útvonala csak rendszergazdának írható helyre mutat
+            if (ShellExecuteExW(&sei)) {
+                if (sei.hProcess) CloseHandle(sei.hProcess);
+                return 0;
+            }
+        }
+        // Védett mappa nélkül, vagy ha a másolat nem indult el, helyben folytatjuk (a felhasználó ideiglenes mappáját
+        // nem használjuk): a saját, futó fájlunk ilyenkor nem törölhető, a záró üzenet megmondja, hogy a mappa a helyén maradt
+    } else if (const size_t at = cmd.find(L"/parent:"); at != std::wstring::npos) {
+        // Másolatként futunk: megvárjuk, amíg az indító példány kilép (legfeljebb 15 másodpercig)
+        const DWORD parent = wcstoul(cmd.c_str() + at + 8, nullptr, 10);
+        if (HANDLE p = parent ? OpenProcess(SYNCHRONIZE, FALSE, parent) : nullptr) {
+            WaitForSingleObject(p, 15000);
+            CloseHandle(p);
         }
     }
 
@@ -245,35 +390,80 @@ int runUninstall(bool silent) {
         !silent && MessageBoxW(nullptr, T(Msg::uninst_removeData).c_str(), T(Msg::setup_uninstallName).c_str(),
                                MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) == IDYES;
 
+    // A hangkábel nem az Aqulify része: nem távolítjuk el, és a gyártó eltávolítóját sem hívjuk. Ha a mi telepítőnk
+    // tette fel, és még a gépen van, a záró üzenet megmondja, hol távolítható el. (A jelzőt a kAppKey törlése előtt olvassuk.)
+    DWORD cableMarker = 0, markerSize = sizeof(cableMarker);
+    const bool cableLeft = RegGetValueW(HKEY_LOCAL_MACHINE, kAppKey, kCableMarker, RRF_RT_REG_DWORD, nullptr, &cableMarker,
+                                        &markerSize) == ERROR_SUCCESS &&
+                           cableMarker == 1 && cable::vbCableInstalled();
+    std::wstring cableName = regReadString(
+        HKEY_LOCAL_MACHINE, (std::wstring(cable::kUninstallBase) + L"\\" + cable::kVbCableUninstallName).c_str(), L"DisplayName");
+    if (cableName.empty()) cableName = L"VB-CABLE";
+
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     Logger log = [](const std::wstring&) {};
     closeRunningEngine(joinPath(installDir, L"Aqulify.exe"));
-    removeEqApoIntegration(log);
+    // Ami nem törölhető, és újraindításkori törlésre sem ütemezhető (a mappatörlő a Program Files ágain kívül nem
+    // ütemez), vagy nem a várt helyén van, az a helyén marad: a záró üzenet felsorolja. Ide kerül az is, ami az
+    // Equalizer APO mappáiban maradt (például a config.txt-ben a beillesztő sor).
+    std::wstring leftBehind;
+    std::vector<std::wstring> apoLeft;
+    removeEqApoIntegration(log, &apoLeft);
+    for (const auto& line : apoLeft) leftBehind += L"\n" + line;
     removeRemoteFirewallRules();
 
+    auto removeDir = [&leftBehind](const std::wstring& d) {
+        bool misplaced = false;
+        if (!deleteTree(d, &misplaced)) leftBehind += L"\n" + leftBehindText(d, misplaced);
+    };
     DeleteFileW(joinPath(knownFolder(FOLDERID_PublicDesktop), L"Aqulify.lnk").c_str());
-    deleteTree(joinPath(knownFolder(FOLDERID_CommonPrograms), L"Aqulify"));
+    removeDir(joinPath(knownFolder(FOLDERID_CommonPrograms), L"Aqulify"));
     regDeleteValue(HKEY_CURRENT_USER, kRunKey, L"Aqulify");
     regDeleteValue(HKEY_LOCAL_MACHINE, kRunKey, L"Aqulify");
     regDeleteValue(HKEY_CURRENT_USER, L"Software\\Aqulify", L"ApoDevice");   // a motor jegyzi meg (az eszköz neve)
     regDeleteTree(HKEY_LOCAL_MACHINE, kUninstallKey);
     regDeleteTree(HKEY_LOCAL_MACHINE, kAppKey);
-    if (dirExists(installDir) && fileExists(joinPath(installDir, L"Aqulify.exe"))) deleteTree(installDir);
+    // A telepítési mappából csak a saját fájljaink törlődnek (a csomag fájljai, az eltávolító, a régi verziók név
+    // szerint ismert fájljai), utána a kiürült mappák. Ha a felhasználó egy meglévő mappájába telepített, a saját
+    // fájljai megmaradnak, és a záró üzenet megnevezi a mappát.
+    if (dirExists(installDir) && fileExists(joinPath(installDir, L"Aqulify.exe"))) {
+        std::vector<std::wstring> own = { L"Uninstall.exe" };
+        for (const auto& f : payloadIndex()) own.push_back(f.relPath);
+        for (const wchar_t* f : kFormerFiles) own.push_back(f);
+        const OwnRemoval rm = removeOwnFiles(installDir, own);
+        if (rm.misplaced || rm.ownLeft) leftBehind += L"\n" + leftBehindText(installDir, rm.misplaced);
+        if (rm.foreignLeft) leftBehind += L"\n" + T(Msg::uninst_foreignLeft, "path", installDir);
+    }
     if (removeData) {
-        deleteTree(joinPath(knownFolder(FOLDERID_ProgramData), L"Aqulify"));
-        deleteTree(joinPath(knownFolder(FOLDERID_LocalAppData), L"Aqulify"));
+        removeDir(joinPath(knownFolder(FOLDERID_ProgramData), L"Aqulify"));
+        removeDir(joinPath(knownFolder(FOLDERID_LocalAppData), L"Aqulify"));
     }
     CoUninitialize();
-    if (!silent) MessageBoxW(nullptr, T(Msg::uninst_done).c_str(), L"Aqulify", MB_ICONINFORMATION | MB_OK);
+    if (!silent) {
+        std::wstring done = T(Msg::uninst_done);
+        if (!leftBehind.empty()) done += L"\n" + leftBehind;
+        if (cableLeft) {
+            done += L"\n\n" + aq_i18n::fmtw(Msg::uninst_cableNote, { { "name", aq_i18n::narrow(cableName) },
+                                                                    { "url", aq_i18n::narrow(std::wstring(cable::kVbCablePage)) } });
+        }
+        MessageBoxW(nullptr, done.c_str(), L"Aqulify", MB_ICONINFORMATION | MB_OK);
+    }
     return 0;
 }
 
 // ------------------------------------------------------------------ varázsló ablak
-enum Page { kWelcome, kOptions, kProgress, kFinish };
+enum Page { kWelcome, kOptions, kCable, kProgress, kFinish };
 enum Ctl : int {
     IDC_BACK = 1001, IDC_NEXT, IDC_CANCEL, IDC_BROWSE, IDC_DIR, IDC_CHK_APO, IDC_CHK_DLAPO, IDC_CHK_AUTO,
-    IDC_CHK_DESK, IDC_CHK_LAUNCH, IDC_CHK_REBOOT, IDC_PROGRESS, IDC_LOG, IDC_PHASE
+    IDC_CHK_DESK, IDC_CHK_LAUNCH, IDC_CHK_REBOOT, IDC_PROGRESS, IDC_LOG, IDC_PHASE, IDC_CHK_CABLE
 };
+// Az ablak belső magassága és az alsó gombsor helye. A magasság 450 volt: a hangkábel saját oldala (a gyártó által
+// kért sorokkal) és a hosszabb záró szöveg miatt nőtt 30 képponttal; a többi oldal elrendezése változatlan.
+// Ha így nem fér el a munkaterületen (például 200%-os nagyításnál), az elrendezés arányosan kisebb lesz (wizard_layout.hpp).
+constexpr int kClientW = 620;
+constexpr int kClientH = 480;
+constexpr int kButtonsY = kClientH - 46;
+constexpr int kSeparatorY = kClientH - 58;
 constexpr UINT WM_INST_LOG = WM_APP + 10;
 constexpr UINT WM_INST_PROGRESS = WM_APP + 11;
 constexpr UINT WM_INST_PHASE = WM_APP + 12;
@@ -285,6 +475,22 @@ public:
         inst_ = inst;
         opt_.installDir = defaultInstallDir();
         apo_ = detectEqApo();
+        // A hangkábel oldala ARM64-en nem jelenik meg; ha a kábel már a gépen van, az oldal ezt írja ki ajánlat helyett
+        cableOffered_ = !cable::isArm64Windows();
+        cablePresence_ = cableOffered_ ? cable::cablePresence() : cable::Presence::Absent;
+
+        // Az ablak férjen el a munkaterületen (a tálca fölött): nagy nagyításnál vagy kis képernyőn az egész
+        // elrendezést a betűkkel együtt arányosan kisebbre vesszük, különben a gombsor a tálca alá kerülne.
+        const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        RECT work{};
+        if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0) || work.right <= work.left || work.bottom <= work.top)
+            work = RECT{ 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+        {
+            RECT nc{ 0, 0, 0, 0 };   // a keret (címsor, szegély) mérete: ez nem függ az elrendezés nagyításától
+            AdjustWindowRect(&nc, style, FALSE);
+            g_dpi = layout::fitDpi(g_dpi, kClientW, kClientH, nc.right - nc.left, nc.bottom - nc.top, work.right - work.left,
+                                   work.bottom - work.top);
+        }
 
         NONCLIENTMETRICSW ncm{};
         ncm.cbSize = sizeof(ncm);
@@ -315,13 +521,12 @@ public:
         wc.hIconSm = smallIcon;
         RegisterClassExW(&wc);
 
-        RECT r{ 0, 0, S(620), S(450) };
-        const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        RECT r{ 0, 0, S(kClientW), S(kClientH) };
         AdjustWindowRect(&r, style, FALSE);
         const int w = r.right - r.left, h = r.bottom - r.top;
         hwnd_ = CreateWindowExW(0, wc.lpszClassName, T(Msg::setup_windowTitle).c_str(), style,
-                                (GetSystemMetrics(SM_CXSCREEN) - w) / 2, (GetSystemMetrics(SM_CYSCREEN) - h) / 2, w, h,
-                                nullptr, nullptr, inst, this);
+                                layout::centered(work.left, work.right - work.left, w),
+                                layout::centered(work.top, work.bottom - work.top, h), w, h, nullptr, nullptr, inst, this);
         if (!hwnd_) return 1;
         createControls();
         showPage(kWelcome);
@@ -351,9 +556,9 @@ private:
 
     void createControls() {
         // Közös gombok
-        btnBack_ = add(L"BUTTON", T(Msg::btn_back).c_str(), WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 300, 404, 96, 30, IDC_BACK, nullptr);
-        btnNext_ = add(L"BUTTON", T(Msg::btn_next).c_str(), WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 402, 404, 96, 30, IDC_NEXT, nullptr);
-        btnCancel_ = add(L"BUTTON", T(Msg::btn_cancel).c_str(), WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 510, 404, 96, 30, IDC_CANCEL, nullptr);
+        btnBack_ = add(L"BUTTON", T(Msg::btn_back).c_str(), WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 300, kButtonsY, 96, 30, IDC_BACK, nullptr);
+        btnNext_ = add(L"BUTTON", T(Msg::btn_next).c_str(), WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 402, kButtonsY, 96, 30, IDC_NEXT, nullptr);
+        btnCancel_ = add(L"BUTTON", T(Msg::btn_cancel).c_str(), WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 510, kButtonsY, 96, 30, IDC_CANCEL, nullptr);
 
         // 1. Üdvözlés
         add(L"STATIC", T(Msg::setup_welcomeTitle).c_str(), SS_LEFT, 28, 104, 560, 32, 0, &pWelcome_, fontBig_);
@@ -378,20 +583,37 @@ private:
         SendMessageW(chkAuto_, BM_SETCHECK, BST_CHECKED, 0);
         SendMessageW(chkDesk_, BM_SETCHECK, BST_CHECKED, 0);
 
+        // 2b. Hangkábel (VB-CABLE) – nem kötelező; a jelölőnégyzet alapból üres. A gyártó kérése: az eredet
+        // (www.vb-cable.com) és a „donationware” mondat szó szerint látsszon.
+        add(L"STATIC", T(Msg::setup_cableTitle).c_str(), SS_LEFT, 28, 104, 560, 32, 0, &pCable_, fontBig_);
+        // Ha a kábel be van jegyezve, de hangeszköze nincs: nem azt írjuk, hogy nincs teendő, hanem hogy újraindítás
+        // kell, és az újratelepítés is választható marad
+        const bool noDevice = cablePresence_ == cable::Presence::NoDevice;
+        add(L"STATIC", T(noDevice ? Msg::setup_cableNoDevice : Msg::setup_cableText, "url", cable::kVbCablePage).c_str(), SS_LEFT, 28,
+            144, 564, 104, 0, &pCable_);
+        chkCable_ = add(L"BUTTON", T(noDevice ? Msg::setup_chkCableAgain : Msg::setup_chkCable).c_str(),
+                        WS_TABSTOP | BS_AUTOCHECKBOX | BS_MULTILINE, 28, 252, 570, 34, IDC_CHK_CABLE, &pCable_);
+        lblCablePresent_ = add(L"STATIC", T(Msg::setup_cablePresent).c_str(), SS_LEFT, 28, 258, 564, 24, 0, &pCable_);
+        const std::wstring cableNote = aq_i18n::fmtw(
+            Msg::setup_cableNote, { { "donation", aq_i18n::narrow(std::wstring(cable::kVbCableDonationLine)) },
+                                    { "licence", "vb-audio.com/Services/licensing.htm" } });
+        lblCableNote_ = add(L"STATIC", cableNote.c_str(), SS_LEFT, 28, 294, 564, 120, 0, &pCable_);
+
         // 3. Folyamat
         lblPhase_ = add(L"STATIC", T(Msg::setup_preparing).c_str(), SS_LEFT, 28, 104, 570, 22, IDC_PHASE, &pProgress_);
         prog_ = add(PROGRESS_CLASSW, L"", 0, 28, 132, 564, 20, IDC_PROGRESS, &pProgress_);
         SendMessageW(prog_, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
-        lstLog_ = add(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOINTEGRALHEIGHT | LBS_NOSEL, 28, 164, 564, 222,
-                      IDC_LOG, &pProgress_);
+        lstLog_ = add(L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOINTEGRALHEIGHT | LBS_NOSEL, 28, 164, 564,
+                      kSeparatorY - 170, IDC_LOG, &pProgress_);
         SendMessageW(lstLog_, LB_SETHORIZONTALEXTENT, S(1600), 0);
 
         // 4. Befejezés
         lblFinTitle_ = add(L"STATIC", L"", SS_LEFT, 28, 104, 560, 32, 0, &pFinish_, fontBig_);
-        lblFinText_ = add(L"STATIC", L"", SS_LEFT, 28, 144, 560, 170, 0, &pFinish_);
-        chkLaunch_ = add(L"BUTTON", T(Msg::setup_chkLaunch).c_str(), WS_TABSTOP | BS_AUTOCHECKBOX, 28, 324, 560, 24, IDC_CHK_LAUNCH, &pFinish_);
+        lblFinText_ = add(L"STATIC", L"", SS_LEFT, 28, 144, 560, kSeparatorY - 222, 0, &pFinish_);
+        chkLaunch_ = add(L"BUTTON", T(Msg::setup_chkLaunch).c_str(), WS_TABSTOP | BS_AUTOCHECKBOX, 28, kSeparatorY - 68, 560, 24,
+                         IDC_CHK_LAUNCH, &pFinish_);
         chkReboot_ = add(L"BUTTON", T(Msg::setup_chkReboot).c_str(),
-                         WS_TABSTOP | BS_AUTOCHECKBOX | BS_MULTILINE, 28, 350, 560, 34, IDC_CHK_REBOOT, &pFinish_);
+                         WS_TABSTOP | BS_AUTOCHECKBOX | BS_MULTILINE, 28, kSeparatorY - 42, 560, 34, IDC_CHK_REBOOT, &pFinish_);
         SendMessageW(chkLaunch_, BM_SETCHECK, BST_CHECKED, 0);
         updateApoTexts();
     }
@@ -400,10 +622,14 @@ private:
         std::wstring st;
         if (apo_.installed) {
             st = T(Msg::setup_apoInstalled, "path", apo_.installPath);
+        } else if (apo_.incomplete) {
+            st = T(Msg::setup_apoIncomplete, "path", apo_.installPath);
         } else {
             st = T(Msg::setup_apoMissing);
         }
         SetWindowTextW(lblApoStatus_, st.c_str());
+        // Hiányos telepítésnél ugyanaz a védett letöltés az újratelepítést kínálja
+        SetWindowTextW(chkDlApo_, T(apo_.incomplete ? Msg::setup_chkReinstallApo : Msg::setup_chkDlApo).c_str());
         ShowWindow(chkDlApo_, (!apo_.installed && page_ == kOptions) ? SW_SHOW : SW_HIDE);
         std::wstring note = apo_.installed ? T(Msg::setup_noteInstalled) : T(Msg::setup_noteMissing);
         SetWindowTextW(lblOptNote_, note.c_str());
@@ -411,18 +637,28 @@ private:
 
     void showPage(Page p) {
         page_ = p;
-        for (auto* v : { &pWelcome_, &pOptions_, &pProgress_, &pFinish_ })
+        for (auto* v : { &pWelcome_, &pOptions_, &pCable_, &pProgress_, &pFinish_ })
             for (HWND c : *v) ShowWindow(c, SW_HIDE);
-        std::vector<HWND>& cur = p == kWelcome ? pWelcome_ : p == kOptions ? pOptions_ : p == kProgress ? pProgress_ : pFinish_;
+        std::vector<HWND>& cur = p == kWelcome ? pWelcome_ : p == kOptions ? pOptions_ : p == kCable ? pCable_
+                                 : p == kProgress ? pProgress_ : pFinish_;
         for (HWND c : cur) ShowWindow(c, SW_SHOW);
         if (p == kOptions) updateApoTexts();
-        if (p == kFinish) ShowWindow(chkReboot_, result_.apoInstalledNow ? SW_SHOW : SW_HIDE);
+        if (p == kCable) {
+            // Ha a kábel működő hangeszközzel már a gépen van, ajánlat helyett ezt írjuk ki
+            const bool working = cablePresence_ == cable::Presence::Working;
+            ShowWindow(chkCable_, working ? SW_HIDE : SW_SHOW);
+            ShowWindow(lblCablePresent_, working ? SW_SHOW : SW_HIDE);
+            ShowWindow(lblCableNote_, working ? SW_HIDE : SW_SHOW);
+        }
+        if (p == kFinish) ShowWindow(chkReboot_, rebootSuggested() ? SW_SHOW : SW_HIDE);
         if (p == kFinish) ShowWindow(chkLaunch_, result_.ok ? SW_SHOW : SW_HIDE);
 
-        EnableWindow(btnBack_, p == kOptions);
+        // A telepítés az utolsó beállító oldalról indul: ez a hangkábel oldala, ha megjelenik, különben a Beállítások
+        const bool lastBeforeInstall = p == kCable || (p == kOptions && !cableOffered_);
+        EnableWindow(btnBack_, p == kOptions || p == kCable);
         ShowWindow(btnBack_, p == kFinish || p == kProgress ? SW_HIDE : SW_SHOW);
-        SetWindowTextW(btnNext_, (p == kOptions ? T(Msg::btn_install) : p == kFinish ? T(Msg::btn_finish) : T(Msg::btn_next)).c_str());
-        SetWindowPos(btnNext_, nullptr, S(p == kFinish ? 510 : 402), S(404), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        SetWindowTextW(btnNext_, (lastBeforeInstall ? T(Msg::btn_install) : p == kFinish ? T(Msg::btn_finish) : T(Msg::btn_next)).c_str());
+        SetWindowPos(btnNext_, nullptr, S(p == kFinish ? 510 : 402), S(kButtonsY), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
         EnableWindow(btnNext_, p != kProgress);
         ShowWindow(btnCancel_, p == kFinish ? SW_HIDE : SW_SHOW);
         EnableWindow(btnCancel_, p != kProgress);
@@ -453,19 +689,30 @@ private:
         dlg->Release();
     }
 
-    void startInstall() {
+    /** A Beállítások oldal értékeinek átvétele; hamis, ha a telepítési mappa nem érvényes (az oldalon maradunk). */
+    bool readOptions() {
         wchar_t buf[MAX_PATH * 2];
         GetWindowTextW(edDir_, buf, MAX_PATH * 2);
         opt_.installDir = buf;
         while (!opt_.installDir.empty() && (opt_.installDir.back() == L'\\' || opt_.installDir.back() == L' ')) opt_.installDir.pop_back();
         if (opt_.installDir.size() < 4) {
             MessageBoxW(hwnd_, T(Msg::setup_invalidDir).c_str(), L"Aqulify", MB_ICONWARNING);
-            return;
+            return false;
         }
         opt_.integrateApo = SendMessageW(chkApo_, BM_GETCHECK, 0, 0) == BST_CHECKED;
         opt_.downloadApo = SendMessageW(chkDlApo_, BM_GETCHECK, 0, 0) == BST_CHECKED;
         opt_.autostart = SendMessageW(chkAuto_, BM_GETCHECK, 0, 0) == BST_CHECKED;
         opt_.desktopIcon = SendMessageW(chkDesk_, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        return true;
+    }
+
+    /** Újraindítást akkor ajánlunk, ha most települt az Equalizer APO vagy a hangkábel. */
+    bool rebootSuggested() const { return result_.apoInstalledNow || cable::installedNow(result_.cable.outcome); }
+
+    void startInstall() {
+        // A hangkábelt csak a saját oldalán bejelölt négyzet kéri; ha az oldal nem jelent meg, vagy a kábel már megvan, nem
+        opt_.installCable = cableOffered_ && cablePresence_ != cable::Presence::Working &&
+                            SendMessageW(chkCable_, BM_GETCHECK, 0, 0) == BST_CHECKED;
         showPage(kProgress);
 
         HWND h = hwnd_;
@@ -522,6 +769,7 @@ private:
         SetTextColor(dc, RGB(120, 220, 255));
         const std::wstring sub = T(page_ == kWelcome ? Msg::setup_subWelcome
                                    : page_ == kOptions ? Msg::setup_subOptions
+                                   : page_ == kCable ? Msg::setup_subCable
                                    : page_ == kProgress ? Msg::setup_subProgress
                                    : Msg::setup_subFinish);
         RECT sr{ S(86), S(48), rc.right - S(20), S(72) };
@@ -534,8 +782,8 @@ private:
         // elválasztó a gombsor felett
         HPEN pen = CreatePen(PS_SOLID, 1, GetSysColor(COLOR_3DLIGHT));
         HGDIOBJ op = SelectObject(dc, pen);
-        MoveToEx(dc, 0, S(392), nullptr);
-        LineTo(dc, rc.right, S(392));
+        MoveToEx(dc, 0, S(kSeparatorY), nullptr);
+        LineTo(dc, rc.right, S(kSeparatorY));
         SelectObject(dc, op);
         DeleteObject(pen);
     }
@@ -558,11 +806,16 @@ private:
                 switch (LOWORD(wp)) {
                     case IDC_NEXT:
                         if (page_ == kWelcome) showPage(kOptions);
-                        else if (page_ == kOptions) startInstall();
+                        else if (page_ == kOptions) {
+                            if (!readOptions()) return 0;
+                            if (cableOffered_) showPage(kCable);
+                            else startInstall();
+                        } else if (page_ == kCable) startInstall();
                         else if (page_ == kFinish) finish();
                         return 0;
                     case IDC_BACK:
                         if (page_ == kOptions) showPage(kWelcome);
+                        else if (page_ == kCable) showPage(kOptions);
                         return 0;
                     case IDC_CANCEL:
                         if (page_ != kProgress &&
@@ -595,11 +848,26 @@ private:
                 if (worker_.joinable()) worker_.join();
                 if (result_.ok) {
                     SetWindowTextW(lblFinTitle_, T(Msg::setup_doneTitle).c_str());
-                    std::wstring t = T(result_.apoIntegrated ? Msg::setup_doneIntegrated : Msg::setup_doneAnalyzer) + L"\n\n";
-                    if (result_.apoInstalledNow) t += T(Msg::setup_doneReboot) + L"\n\n";
+                    std::wstring t = !result_.apoConfigLink.empty()
+                                         ? T(result_.apoOldPluginLeft ? Msg::setup_doneApoConfigLinkOld : Msg::setup_doneApoConfigLink,
+                                             "path", result_.apoConfigLink)
+                                         : T(result_.apoIntegrated ? Msg::setup_doneIntegrated
+                                             : result_.apoIncomplete ? Msg::setup_doneApoIncomplete
+                                             : Msg::setup_doneAnalyzer);
+                    t += L"\n\n";
+                    // A hangkábel sora (ha kérték): települt, vagy miért nem – a tényleges eredmény szerint
+                    std::wstring cableLine;
+                    if (result_.cable.outcome == cable::Outcome::Installed) cableLine = T(Msg::setup_cableInstalled);
+                    else if (result_.cable.outcome == cable::Outcome::InstalledUnclean) cableLine = cableUncleanText(result_.cable, false);
+                    else if (cable::failed(result_.cable.outcome)) cableLine = cableFailureText(result_.cable, false);
+                    if (result_.apoInstalledNow) t += T(Msg::setup_doneReboot) + L"\n";
+                    if (!cableLine.empty()) t += cableLine + L"\n";
+                    if (result_.apoInstalledNow || !cableLine.empty()) t += L"\n";
                     t += T(Msg::setup_doneTray);
                     SetWindowTextW(lblFinText_, t.c_str());
-                    if (result_.apoInstalledNow) {
+                    if (cable::installedNow(result_.cable.outcome))
+                        SetWindowTextW(chkReboot_, T(Msg::setup_chkRebootCable).c_str());
+                    if (rebootSuggested()) {
                         SendMessageW(chkReboot_, BM_SETCHECK, BST_CHECKED, 0);
                         SendMessageW(chkLaunch_, BM_SETCHECK, BST_UNCHECKED, 0);
                     }
@@ -642,7 +910,10 @@ private:
     EqApoInfo apo_;
     Result result_;
     std::thread worker_;
-    std::vector<HWND> pWelcome_, pOptions_, pProgress_, pFinish_;
+    std::vector<HWND> pWelcome_, pOptions_, pCable_, pProgress_, pFinish_;
+    bool cableOffered_ = false;
+    cable::Presence cablePresence_ = cable::Presence::Absent;
+    HWND chkCable_{}, lblCablePresent_{}, lblCableNote_{};
     HWND btnBack_{}, btnNext_{}, btnCancel_{}, edDir_{}, chkApo_{}, chkDlApo_{}, chkAuto_{}, chkDesk_{}, lblOptNote_{};
     HWND lblApoStatus_{}, lblPhase_{}, prog_{}, lstLog_{}, lblFinTitle_{}, lblFinText_{}, chkLaunch_{}, chkReboot_{};
 };
@@ -680,6 +951,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (d != std::wstring::npos) opt.installDir = cmd.substr(d + 3);
         opt.integrateApo = !hasSwitch(cmd, L"/noapo");
         opt.downloadApo = hasSwitch(cmd, L"/downloadapo");
+        // A hangkábelt csak a pontos, önálló /DOWNLOADCABLE kapcsoló kéri (útvonalrész vagy részszó nem)
+        opt.installCable = cable::cableRequested(cmd);
         opt.desktopIcon = false;
         opt.silent = true;
         // Frissítés (már telepítve): az automatikus indítás és az asztali ikon a felhasználó eddigi választása szerint marad
@@ -691,9 +964,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         ins.log = [](const std::wstring&) {};
         ins.progress = [](int) {};
         ins.phase = [](const std::wstring&) {};
-        rc = ins.run(opt).ok ? 0 : 1;
+        const Result r = ins.run(opt);
+        // 2: az Aqulify települt, de a kifejezetten kért hangkábel most nem használható (hiba, ARM64-en nem támogatott,
+        // vagy be van jegyezve, de hangeszköze nincs: újraindítás kell)
+        const bool cableMissing = opt.installCable && (cable::failed(r.cable.outcome) || r.cable.outcome == cable::Outcome::Unsupported ||
+                                                       r.cable.outcome == cable::Outcome::NoDevice);
+        rc = !r.ok ? 1 : cableMissing ? 2 : 0;
         // /launch (egykattintásos frissítés a motorból): utána az Aqulify újraindul, a felhasználó normál jogaival
-        if (rc == 0 && hasSwitch(cmd, L"/launch")) launchUnelevated(joinPath(opt.installDir, L"Aqulify.exe"), L"");
+        if (r.ok && hasSwitch(cmd, L"/launch")) launchUnelevated(joinPath(opt.installDir, L"Aqulify.exe"), L"");
     } else {
         // Egyszerre csak egy telepítő fusson
         HANDLE m = CreateMutexW(nullptr, TRUE, L"Global\\AqulifySetup");

@@ -608,7 +608,9 @@ if(WIN32)
         set_target_properties(AqulifySetup PROPERTIES OUTPUT_NAME "Aqulify-Setup")
         target_include_directories(AqulifySetup PRIVATE ${EE_RES_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${EE_INCLUDE_DIR})
         target_compile_definitions(AqulifySetup PRIVATE UNICODE _UNICODE AQULIFY_VERSION="${PROJECT_VERSION}")
-        target_link_libraries(AqulifySetup PRIVATE comctl32 ole32 oleaut32 shell32 shlwapi winhttp advapi32 user32 gdi32 uuid)
+        # wintrust, crypt32, bcrypt: a letöltött külső telepítő ellenőrzése (windows/installer/verified_fetch.hpp)
+        target_link_libraries(AqulifySetup PRIVATE comctl32 ole32 oleaut32 shell32 shlwapi winhttp advapi32 user32 gdi32 uuid
+            wintrust crypt32 bcrypt)
         if(MINGW)
             target_link_options(AqulifySetup PRIVATE -municode)
         endif()
@@ -866,6 +868,10 @@ if(WIN32)
     )
     target_link_libraries(test_asio PRIVATE aq_player ee_dsp_core ole32 uuid advapi32 avrt)
     # A motor Windowsos kimenet-váltója (WASAPI / ASIO): hamis WASAPI-kimenettel és saját hamis ASIO-meghajtóval
+    # A telepítő műveletei: mappatörlés hivatkozások mellett, az Equalizer APO felderítése (windows/installer/install_ops.hpp)
+    add_executable(test_install_ops src/test_install_ops.cpp)
+    target_include_directories(test_install_ops PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(test_install_ops PRIVATE ole32 oleaut32 shell32 shlwapi winhttp advapi32 user32 uuid wintrust crypt32 bcrypt)
     add_executable(test_winout src/test_winout.cpp)
     target_include_directories(test_winout PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -873,4 +879,12 @@ if(WIN32)
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/asiosdk/common
     )
     target_link_libraries(test_winout PRIVATE aq_player ee_dsp_core ole32 oleaut32 uuid advapi32 avrt)
+    # A telepítő védett letöltő–ellenőrző része: rögzített SHA-256, aláírás, indítás zárolt fájlból, védett munkamappa
+    add_executable(test_verified_fetch src/test_verified_fetch.cpp)
+    target_include_directories(test_verified_fetch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(test_verified_fetch PRIVATE winhttp wintrust crypt32 bcrypt advapi32 shell32 ole32)
+    # A VB-CABLE felajánlott telepítése: parancssor, felismerés, kicsomagolás, rögzített lista, a telepítő ellenőrzése
+    add_executable(test_cable_setup src/test_cable_setup.cpp)
+    target_include_directories(test_cable_setup PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(test_cable_setup PRIVATE winhttp wintrust crypt32 bcrypt advapi32 shell32 ole32)
 endif()
