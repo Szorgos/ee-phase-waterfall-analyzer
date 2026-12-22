@@ -214,7 +214,8 @@ export function OutputsPanel() {
           const isMain = idx === 0;
           const distCm = (out.delay * 34.3).toFixed(1);
           const wayBandCount = out.way?.bands?.length ?? 0;
-          const runtime = mo.zones?.find((z) => z.output === idx);
+          // A motor 1-től számozza a kimeneteket (zones: 2–4), a kártyák indexe 0-tól indul
+          const runtime = mo.zones?.find((z) => z.output === idx + 1);
 
           return (
             <div

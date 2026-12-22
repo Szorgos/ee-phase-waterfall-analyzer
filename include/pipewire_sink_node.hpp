@@ -170,6 +170,7 @@ public:
         struct spa_hook listener{};
         multiout::StereoSpsc<kZoneRing> ring;
         std::string target;                           // a céleszköz node.name-je (csak a fő hurok szála)
+        uint32_t targetId = 0;                        // a céleszköz csomópontja, amelyhez a stream készült (fő hurok)
         std::atomic<bool> fresh{false};               // új stream: az elavult puffertartalom eldobandó
         std::atomic<bool> streaming{false};
         std::atomic<uint32_t> underruns{0};
@@ -1672,7 +1673,27 @@ private:
         }
     }
 
-    /** A fő hurok szálán: a kívánt céleszközöknek megfelelő streamek létrehozása / megszüntetése. */
+    /** Egy jelen lévő külső nyelő csomópont-azonosítója név szerint (0: nincs); a keep, ha az is ilyen nevű (fő hurok). */
+    uint32_t presentSinkId(const std::string& name, uint32_t keep) {
+        std::lock_guard<std::mutex> lk(sinksMu_);
+        uint32_t found = 0;
+        for (const auto& [id, ks] : knownSinksById_) {
+            if (ks.name != name) continue;
+            found = id;
+            if (id == keep) break;
+        }
+        return found;
+    }
+
+    /** Megjelent vagy eltűnt egy külső nyelő: a további kimenetek streamjeinek összevetése (fő hurok). */
+    void signalZones() {
+        if (loop && zoneEvent_) pw_loop_signal_event(pw_main_loop_get_loop(loop), zoneEvent_);
+    }
+
+    /**
+     * A fő hurok szálán: a kívánt céleszközöknek megfelelő streamek létrehozása / megszüntetése. Stream csak jelen lévő
+     * céleszközhöz készül: a hiányzó cél kimenete néma, és ha az eszköz megjön (vagy visszajön), új streamet kap.
+     */
     static void onZoneEvent(void* data, uint64_t) {
         auto* self = static_cast<AetherSinkNode*>(data);
         std::array<std::string, kExtraZones> want;
@@ -1682,15 +1703,19 @@ private:
         }
         for (int k = 0; k < kExtraZones; ++k) {
             ZoneStream& z = *self->zones_[k];
-            if (z.stream && z.target == want[k] && z.createdQuality == audioopt::resampleQuality().load()) continue;
+            const uint32_t id = want[k].empty() ? 0 : self->presentSinkId(want[k], z.targetId);
+            if (z.stream && z.target == want[k] && z.targetId == id && z.createdQuality == audioopt::resampleQuality().load()) continue;
             if (z.stream) {
                 pw_stream_destroy(z.stream);
                 z.stream = nullptr;
                 z.streaming = false;
                 std::cout << "[PipeWire] " << (k + 2) << ". kimenet leállítva (" << z.target << ")\n";
             }
+            const bool newlyMissing = id == 0 && !want[k].empty() && (z.target != want[k] || z.targetId != 0);
             z.target = want[k];
-            if (!z.target.empty()) self->createZoneStream(z);
+            z.targetId = id;
+            if (id != 0) self->createZoneStream(z);
+            else if (newlyMissing) std::cout << "[PipeWire] " << (k + 2) << ". kimenet: a céleszköz nincs jelen, néma (" << z.target << ")\n";
         }
     }
 
@@ -1705,6 +1730,8 @@ private:
             PW_KEY_NODE_LINK_GROUP, group_.c_str(),      // soha nem kötődik a saját virtuális eszközünkre
             PW_KEY_TARGET_OBJECT, z.target.c_str(),
             PW_KEY_NODE_DONT_RECONNECT, "true",          // a céleszköz eltűnésekor nem szól máshol
+            "node.dont-fallback", "true",                // ha a céleszköz (még) nem köthető, nem az alapértelmezettre köt
+            "node.linger", "true",                       // hanem kapcsolat nélkül megvárja
             PW_KEY_NODE_PASSIVE, "true",
             PW_KEY_AUDIO_CHANNELS, "2",
             SPA_KEY_AUDIO_POSITION, "FL,FR",
@@ -1774,7 +1801,10 @@ private:
         uint32_t n = out->requested ? std::min<uint32_t>(static_cast<uint32_t>(out->requested), maxFrames) : 0;
         if (n == 0) n = std::min<uint32_t>(1024, maxFrames);
 
-        if (z->fresh.exchange(false)) z->primed = false;
+        if (z->fresh.exchange(false)) {
+            z->primed = false;
+            z->ring.skip(z->ring.available());
+        }
         const uint32_t avail = z->ring.available();
         if (avail < z->availMin.load(std::memory_order_relaxed)) z->availMin.store(avail, std::memory_order_relaxed);
         if (avail > z->availMax.load(std::memory_order_relaxed)) z->availMax.store(avail, std::memory_order_relaxed);
@@ -2187,6 +2217,7 @@ private:
                     count = static_cast<int>(self->knownSinksById_.size());
                 }
                 self->physicalSinkCount_.store(count, std::memory_order_release);
+                self->signalZones();
                 if (self->targetNodeId_ == 0) self->syncTargetSinkMonitor();
                 {
                     std::string pref;
@@ -2264,6 +2295,7 @@ private:
         }
         if (erased) {
             self->physicalSinkCount_.store(count, std::memory_order_release);
+            self->signalZones();
             if (self->targetNodeId_ == 0 && count > 0) self->syncTargetSinkMonitor();
             if (self->liveUpsActive_.load(std::memory_order_acquire) && self->loop && self->liveUpsEvent_) {
                 pw_loop_signal_event(pw_main_loop_get_loop(self->loop), self->liveUpsEvent_);

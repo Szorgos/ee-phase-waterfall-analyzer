@@ -1358,8 +1358,10 @@ int main(int argc, char* argv[]) {
         multiout::sanitize(c);
         for (int k = 0; k < 3; ++k) {
             const std::string& t = sinks[k];
+            // A már beállított, de most hiányzó eszköz megmarad (néma, amíg meg nem jön); új cél csak létező nyelő lehet
             const bool known = !t.empty() && isSafeSinkName(t) &&
-                               std::any_of(phys.begin(), phys.end(), [&](const SinkInfo& si) { return si.name == t; });
+                               (t == multiTargets[k] ||
+                                std::any_of(phys.begin(), phys.end(), [&](const SinkInfo& si) { return si.name == t; }));
             if (!t.empty() && !known) std::cerr << "[Több kimenet] Ismeretlen céleszköz, kihagyva: " << t << "\n";
             multiTargets[k] = known ? t : std::string();
         }
