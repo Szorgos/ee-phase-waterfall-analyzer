@@ -184,7 +184,9 @@ struct Core {
         std::string path;
         if (filePlayer.hasTrack())
             path = "PCM " + std::to_string(filePlayer.streamRate()) + " Hz, " +
-                   (playerExclusive() ? "exclusive Core Audio (hog mode)" : "player via Core Audio");
+                   (playerExclusive()  ? "exclusive Core Audio (hog mode)"
+                    : playerOwnChain() ? "player via Core Audio, own DSP chain"
+                                       : "player via Core Audio");
         else if (engine.processing())
             path = "Core Audio (system sound via " + engine.sourceName() + ")";
         else
@@ -272,16 +274,28 @@ struct Core {
     int healthTicks = 0;
 
 
-    // Beépített lejátszó és zenetár (2.x): megosztott (CoreAudio) vagy kizárólagos (hog mode + saját DSP-lánc)
+    // Beépített lejátszó és zenetár (2.x): megosztott (CoreAudio) vagy kizárólagos (hog mode). A saját DSP-lánc a
+    // kizárólagos módban mindig fut, a megosztottban akkor, ha a motor a lejátszó hangját nem látja (rendszerhang-tap)
     uint64_t playerReadPos = 0;
     player::ChainPlayerDsp playerDsp{transparentParams()};
     player::SelectablePlayerOutput* playerSel = nullptr;
+    player::CoreAudioPlayerOutput* playerShared = nullptr;
     bool playerExclusive() const { return playerSel && playerSel->exclusiveActive(); }
+    /**
+     * A lejátszó hangja most a saját láncán szól-e (playerDsp): kizárólagos módban, vagy megosztott módban lejátszás
+     * közben, ha ott a lánca fut. Ilyenkor a spektrum, a szintmérő és az állapot a lejátszó láncát mutatja; egyébként a
+     * motorét. A kettő egyszerre is szólhat (rendszerhang a lejátszó mellett): akkor a lejátszóé látszik.
+     */
+    bool playerOwnChain() const {
+        return playerExclusive() || (playerShared && playerShared->dspRunning() && filePlayer.isPlaying());
+    }
     player::FilePlayer filePlayer{[this] {
         auto exclOut = std::make_unique<player::CoreAudioExclusiveOutput>();
         exclOut->setExclusiveDsp(&playerDsp);
-        auto selOut = std::make_unique<player::SelectablePlayerOutput>(
-            std::make_unique<player::CoreAudioPlayerOutput>(), std::move(exclOut));
+        auto sharedOut = std::make_unique<player::CoreAudioPlayerOutput>();
+        sharedOut->setDsp(&playerDsp, &engine.playerChain());
+        playerShared = sharedOut.get();
+        auto selOut = std::make_unique<player::SelectablePlayerOutput>(std::move(sharedOut), std::move(exclOut));
         playerSel = selOut.get();
         return selOut;
     }()};
@@ -411,8 +425,10 @@ struct Core {
                           "\"platform\":\"macos\",\"dspActive\":true,\"sr\":%u,\"gr\":%.2f,\"source\":\"Core Audio (hog mode)\"",
                           playerDsp.sampleRate(), playerDsp.gainReductionDb());
         } else {
+            const bool own = playerOwnChain();
             std::snprintf(buf, sizeof(buf), "\"platform\":\"macos\",\"dspActive\":%s,\"sr\":%u,\"gr\":%.2f",
-                          engine.processing() ? "true" : "false", engine.sampleRate(), engine.chain.gainReductionDb());
+                          own || engine.processing() ? "true" : "false", own ? playerDsp.sampleRate() : engine.sampleRate(),
+                          own ? playerDsp.gainReductionDb() : engine.chain.gainReductionDb());
         }
 
         std::string s = buf;
@@ -466,7 +482,7 @@ struct Core {
         const bool uActive = filePlayer.isUpsampleActive();
         const uint32_t uSrc = filePlayer.upsampleSrcRate();
         const uint32_t uTgt = filePlayer.upsampleTargetRate();
-        const uint32_t uActual = playerExclusive() ? playerDsp.sampleRate() : engine.sampleRate();
+        const uint32_t uActual = playerOwnChain() ? playerDsp.sampleRate() : engine.sampleRate();
         const bool uResampleWarn = uActive && uActual > 0 && uTgt > 0 && uActual != uTgt;
         const std::string uReason = filePlayer.upsampleReason();
         char ubuf[384];
@@ -513,10 +529,10 @@ struct Core {
      * Túlterhelés-figyelő (1m): a figyelő forrásolvasója (a figyelő szálán, másodpercenként). A motor zárait egyenként,
      * röviden veszi fel, és nem várakozó olvasókat hív; a hangszálat nem érinti.
      *   - T3 (elkésett periódus): a motor IOProc-ja (faliórával) és a Core Audio túlterhelés-jelzése az aggregált
-     *     eszközön (mac_engine.hpp, lateAudioPeriods), valamint a kizárólagos lejátszó render-visszahívása.
-     *   - dspCpu: [0] a motor IOProc-ja (rendszerhang és zónák lánca), [1] a kizárólagos lejátszó render-szála. A
-     *     megosztott lejátszó (AudioUnit) saját szálát nem mérjük, mint Linuxon a PipeWire-kimenetét: ott a lánc a
-     *     motorban fut, a lejátszó csak átadja a mintákat.
+     *     eszközön (mac_engine.hpp, lateAudioPeriods), valamint a lejátszó render-visszahívása, ha ott fut a saját lánca.
+     *   - dspCpu: [0] a motor IOProc-ja (rendszerhang és zónák lánca), [1] a lejátszó render-szála, amikor a saját lánca
+     *     ott fut (kizárólagos mód, vagy megosztott mód rendszerhang-tapnél). Lánc nélkül (BlackHole mód) a megosztott
+     *     lejátszó csak átadja a mintákat, azt nem mérjük, mint Linuxon a PipeWire-kimenetét sem.
      *   - NINCS MEGVALÓSÍTVA: outputNotOurs és bridgeSilentIdle (macOS-en nincs forrásuk; hamis marad), és a kizárólagos
      *     kimenet (hog mode) eszközén nem figyeljük a Core Audio túlterhelés-jelzését (csak a render-idő számít).
      */
@@ -532,8 +548,9 @@ struct Core {
         const livebridge::BridgeStatus bst = liveOn ? engine.liveUpsampleStatus() : livebridge::BridgeStatus{};
         const bool bridgeOn = liveOn && bst.active;
         const bool exclusive = playerExclusive();
-        // A lánc mintavétele ott, ahol szól: kizárólagos módban a lejátszó saját lánca, egyébként a motoré
-        const uint32_t chainRate = exclusive ? playerDsp.sampleRate() : engine.sampleRate();
+        const bool ownChain = playerOwnChain();
+        // A lánc mintavétele ott, ahol szól: a lejátszó saját lánca, ha az fut, egyébként a motoré
+        const uint32_t chainRate = ownChain ? playerDsp.sampleRate() : engine.sampleRate();
 
         // Tünetek (T1–T4) és szálankénti mérők; a dsp és a helper két forrása külön marad (a figyelő a nagyobbikat veszi)
         w.symptoms.playerUnderruns = filePlayer.playerUnderruns();
@@ -632,6 +649,7 @@ struct Core {
         mix(static_cast<uint64_t>(std::lround(static_cast<double>(p.monoFreqHz) * 10.0)));
         mix(engine.bufferFrames());
         mix(engine.buildEpoch());
+        mix(ownChain ? 1u : 0u);
         k.chainEpoch = ce;
         return w;
     }
@@ -858,13 +876,13 @@ struct Core {
     Core* c = core_.get();
     BridgeCallbacks cb;
     cb.liveCap = true;   // a rendszerhang (tap) és a zónák láncán fut a késési korlát (mac_engine.mm)
-    cb.playerLongFilter = true;   // M2: a lejátszó saját lánca (ChainPlayerDsp, kizárólagos mód) a hosszú EQ-szűrővel fut
+    cb.playerLongFilter = true;   // M2: a lejátszó saját lánca (ChainPlayerDsp) a hosszú EQ-szűrővel fut
     cb.pullAudio = [c](float* lr, size_t maxFrames) {
-        if (c->playerExclusive()) return readTapRing(c->playerDsp.tap(), c->playerReadPos, lr, maxFrames);
+        if (c->playerOwnChain()) return readTapRing(c->playerDsp.tap(), c->playerReadPos, lr, maxFrames);
         return readTapRing(c->engine.visualizerTap, c->readPos, lr, maxFrames);
     };
     cb.sampleRate = [c]() {
-        if (c->playerExclusive()) return static_cast<double>(c->playerDsp.sampleRate());
+        if (c->playerOwnChain()) return static_cast<double>(c->playerDsp.sampleRate());
         return static_cast<double>(c->engine.sampleRate());
     };
 
@@ -885,14 +903,16 @@ struct Core {
     };
     cb.monoRuntime = [c](int zone, const ParamData& w) -> MonoRuntime {
         if (zone > 0) return zone < multiout::kMaxOutputs ? c->engine.zoneChain(zone).monoRuntime(w) : MonoRuntime{};
-        if (c->playerExclusive()) return c->playerDsp.monoRuntime(w);
+        if (c->playerOwnChain()) return c->playerDsp.monoRuntime(w);
         return c->engine.chain.monoRuntime(w);
     };
     cb.gainReduction = [c]() {
-        if (c->playerExclusive()) return c->playerDsp.gainReductionDb();
+        if (c->playerOwnChain()) return c->playerDsp.gainReductionDb();
         return c->engine.chain.gainReductionDb();
     };
-    cb.bassHarmonics = [c]() { return c->engine.chain.bassHarmonicsDb(); };
+    cb.bassHarmonics = [c]() {
+        return c->playerOwnChain() ? c->playerDsp.bassHarmonicsDb() : c->engine.chain.bassHarmonicsDb();
+    };
     cb.setOutputSink = [c](const std::string& target) { c->setOutput(target); };
     // Automatikus profilváltás: a beállítás fájlja és a ténylegesen szóló eszköz (a rendszer kimenetének váltása,
     // az eszköz eltűnése is). A híd szála hívja; legfeljebb 1 s-os gyorsítótár.
@@ -934,7 +954,8 @@ struct Core {
             if (!(c->current.has(kFlagMagic) && c->current.magicAmount > 0.0f)) return std::string();
         }
         magic::MagicDiag d;
-        return c->engine.chain.magicDiag(d) ? magic::diagToJson(d) : std::string();
+        const bool ok = c->playerOwnChain() ? c->playerDsp.magicDiag(d) : c->engine.chain.magicDiag(d);
+        return ok ? magic::diagToJson(d) : std::string();
     };
     c->playStats.load(linux_store::loadStats());
     c->playQueue.restore(linux_store::loadQueue());

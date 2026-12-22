@@ -332,6 +332,16 @@ public:
         return modifiesSignal(d);
     }
 
+    /**
+     * Érintetlenül megy-e most át a jel (a feldolgozó szálon, a process() után): a futó beállítás nem módosít, nincs
+     * folyamatban váltás vagy felúsztatás, és a szintek 1,0-n állnak. Ilyenkor a kimenet a bemenettel azonos, kivéve a
+     * kikapcsolt limiter ±1,0-s vágását.
+     */
+    bool passThroughRT() const {
+        return fade_ == Fade::None && preampCur_ == 1.0f && preampTarget_ == 1.0f && outGainCur_ == 1.0f && postCur_ == 1.0f &&
+               !modifiesSignal(current_);
+    }
+
     /** A ténylegesen futó (hatásos) beállítás: élő úton a korlát alá léptetett módokkal. */
     const ParamData& params() const { return current_; }
 

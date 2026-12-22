@@ -3,7 +3,8 @@
  * @file chain_player_dsp.hpp
  * @brief A beépített lejátszó DSP-lánca a kizárólagos (bitpontos) kimenethez, rendszerfüggetlenül (Linux: közvetlen
  *        ALSA-kimenet). Ugyanaz az AetherChain, ugyanazokkal a beállításokkal és IR-rel, mint a rendszer DSP-útja; a
- *        feldolgozott jel a vízesésnek és a mérőknek a saját lehallgatóba (tap) kerül.
+ *        feldolgozott jel a vízesésnek és a mérőknek a saját lehallgatóba (tap) kerül. macOS-en a megosztott kimenetben is
+ *        ez fut, amikor a motor a rendszerhang-tapből olvas (shared_player_dsp.hpp).
  *
  * Hangerő: digitális, a lánc végén (a limiter után, a dither előtt); 1,0-nál és némítás nélkül a kimenet érintetlen,
  * így átlátszó lánccal a kimenet bitpontos.
@@ -13,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <mutex>
 #include <vector>
 #if defined(__SSE__) || defined(_M_X64) || defined(_M_IX86)
 #include <xmmintrin.h>
@@ -83,10 +85,11 @@ public:
     void setVolume(double level, int mute) {
         if (level >= 0.0) level_ = static_cast<float>(std::clamp(level, 0.0, 1.0));
         if (mute >= 0) muted_ = mute != 0;
-        const float l = level_.load();
-        // 0 → néma, 1 → 0 dB, közte dB-ben egyenletesen (-50 dB-ig), mint Windowson
-        const float g = muted_.load() || l <= 0.0f ? 0.0f : (l >= 1.0f ? 1.0f : std::pow(10.0f, (l - 1.0f) * 50.0f / 20.0f));
-        chain_.setOutputGain(g);
+        applyVolume();
+    }
+    void setSharedOutput(bool on) override {
+        shared_ = on;
+        applyVolume();
     }
     double volumeLevel() const { return level_.load(); }
     bool volumeMuted() const { return muted_.load(); }
@@ -122,7 +125,10 @@ public:
         for (size_t i = 0; i < n; ++i) { L_[i] = lr[2 * i]; R_[i] = lr[2 * i + 1]; }
         chain_.process(L_.data(), R_.data(), n);
         pauseFade_.applyPlanar(L_.data(), R_.data(), n);
-        for (size_t i = 0; i < n; ++i) { lr[2 * i] = L_[i]; lr[2 * i + 1] = R_[i]; }
+        // Megosztott kimenetben, átlátszó láncnál a lejátszó mintái maradnak (setSharedOutput)
+        const bool keep = shared_.load(std::memory_order_relaxed) && chain_.passThroughRT() && pauseFade_.idle();
+        if (!keep)
+            for (size_t i = 0; i < n; ++i) { lr[2 * i] = L_[i]; lr[2 * i + 1] = R_[i]; }
         tap_.write(L_.data(), R_.data(), static_cast<uint32_t>(n));
         gr_.store(static_cast<float>(chain_.gainReductionDb()), std::memory_order_relaxed);
         bass_.store(static_cast<float>(chain_.bassHarmonicsDb()), std::memory_order_relaxed);
@@ -162,6 +168,8 @@ public:
     double gainReductionDb() const { return gr_.load(); }
     MonoRuntime monoRuntime(const ParamData& wanted) const { return chain_.monoRuntime(wanted); }
     double bassHarmonicsDb() const { return bass_.load(); }
+    /** A Magic Touch diagnosztikája (AetherChain::magicDiag). */
+    bool magicDiag(magic::MagicDiag& out) const { return chain_.magicDiag(out); }
     /** A lánc nem módosítja a jelet (az utolsó alkalmazott beállítás szerint). */
     bool transparent() const { return transparent_.load(); }
     /** A digitális hangerő módosítja-e most a jelet. */
@@ -174,6 +182,14 @@ public:
     load::HelperModulesCpuSnapshot helperCpuSnapshot() const noexcept { return chain_.helperCpuSnapshot(); }
 
 private:
+    void applyVolume() {
+        std::lock_guard<std::mutex> lk(volumeMutex_);
+        const float l = level_.load();
+        // 0 → néma, 1 → 0 dB, közte dB-ben egyenletesen (-50 dB-ig), mint Windowson
+        const float g = muted_.load() || l <= 0.0f ? 0.0f : (l >= 1.0f ? 1.0f : std::pow(10.0f, (l - 1.0f) * 50.0f / 20.0f));
+        chain_.setOutputGain(shared_.load() ? 1.0f : g);
+    }
+
     AetherChain chain_;
     ParamBlock params_;
     StereoTapRing<65536> tap_;
@@ -187,6 +203,8 @@ private:
     std::atomic<uint64_t> lastData_{0};
     std::atomic<float> level_{1.0f};
     std::atomic<bool> muted_{false};
+    std::atomic<bool> shared_{false};
+    std::mutex volumeMutex_;         // két vezérlőszál (hangerő, kimenetváltás); a hangszál nem veszi fel
     PauseFade pauseFade_;
 };
 

@@ -43,6 +43,9 @@ public:
         return !active_.load(std::memory_order_acquire) || done_.load(std::memory_order_acquire);
     }
 
+    /** Nincs élesített halkítás (kész, de még nem törölt sincs): a minták érintetlenek. */
+    bool idle() const noexcept { return !active_.load(std::memory_order_acquire); }
+
     /** Valós idejű alkalmazás külön L/R csatornapufferekre, közvetlenül a DSP-lánc kimenetén. */
     void applyPlanar(float* L, float* R, size_t frames) noexcept {
         if (!active_.load(std::memory_order_acquire)) {
@@ -122,6 +125,13 @@ public:
      * csatorna-keverés, DSD->PCM). Valós idejű szálról is hívható (csak atomi írás).
      */
     virtual void setInputModified(bool modified) noexcept { (void)modified; }
+    /**
+     * A lánc a megosztott kimenetben fut-e (shared_player_dsp.hpp, macOS; alapból nem; nem valós idejű szálról, álló
+     * kimenetnél). Ilyenkor a lánc saját digitális hangereje nem hat, mert a hangeszközé szabályoz (a beállított érték
+     * megmarad), és ha a lánc nem módosít, a lejátszó mintái bitre érintetlenül mennek tovább (a ±1,0-s vágás sem fut:
+     * az a rendszer keverőjének és hangerejének dolga, mint lánc nélkül).
+     */
+    virtual void setSharedOutput(bool on) { (void)on; }
 };
 
 } // namespace ee_analyzer::player

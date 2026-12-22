@@ -12,6 +12,10 @@
  * sodródás-kiegyenlítéssel), így egyetlen IOProc olvas és ír, közös órajellel. A feldolgozás a közös
  * AetherChain (ugyanaz, mint Linuxon és Windowson).
  *
+ * A beépített lejátszó hangja: BlackHole módban a motoron megy át; a tapből viszont a saját folyamat ki van zárva, ezért
+ * ott (és ha a motornak nincs működő forrása) a lejátszó a saját láncát futtatja (playerChain). A rendszerhang és a lejátszó ilyenkor két külön láncon és
+ * két külön limiteren megy, a két jelet a rendszer keverője adja össze.
+ *
  * Több kimenet (2–4 hangkártya): a további kimeneti eszközök is az aggregált eszközbe kerülnek (sodródás-
  * kiegyenlítéssel, a Core Audio saját újramintavételezésével), így ugyanaz az IOProc írja őket, közös órán.
  * A DSP a MultiOutputEngine (független zónák vagy aktív keresztváltó), az 1. kimenet a fő lánc.
@@ -30,6 +34,7 @@
 #include "multi_output_config.hpp"
 #include "param_block.hpp"
 #include "rt_load_stats.hpp"
+#include "shared_player_dsp.hpp"
 #include "tap_ring.hpp"
 #include "thread_cpu_clock.hpp"
 #include "watchdog.hpp"
@@ -150,6 +155,13 @@ public:
     bool outputVolume(float& level, bool& muted) const;
     void setOutputVolume(float level, int mute);
 
+    /**
+     * Fusson-e a lejátszó saját lánca a megosztott kimeneten (shared_player_dsp.hpp). A motor sora írja, amint a forrás
+     * eldőlt; a lejátszó hangszála blokkonként olvassa. Újraépítés közben az előző érték marad: a motor addig semmit nem
+     * dolgoz fel. BlackHole módra váltáskor a lánc még azelőtt leáll, hogy a rendszer kimenete a BlackHole lenne, így a
+     * lejátszó hangja kétszer nem mehet át láncon.
+     */
+    player::PlayerChainGate& playerChain() noexcept { return playerChain_; }
     Source source() const { return source_.load(); }
     /** A forrás neve a felületnek ("Core Audio Tap", "BlackHole 2ch", vagy üres). */
     std::string sourceName() const;
@@ -169,10 +181,13 @@ private:
     std::unique_ptr<Impl> p_;
     std::atomic<Source> source_{Source::None};
     std::atomic<Problem> problem_{Problem::None};
+    player::PlayerChainGate playerChain_;
     std::atomic<bool> processing_{false};
     // Őrszem (beépített hibajelentés): a motor IOProc-ja a feldolgozás alatt folyamatosan fut, így csak ekkor várunk
-    // jelzést (mint Linuxon a pw-output). A visszahívás csak időbélyeget ír.
-    aq::wd::Heartbeat outputHeartbeat_{ "mac-output", &processing_ };
+    // jelzést (mint Linuxon a pw-output). Kivétel: tapnél, ha más program nem szól, a Core Audio nem hívja (nem
+    // beragadás). A jelzőt a motor sora írja; a visszahívás csak időbélyeget ír.
+    std::atomic<bool> ioExpected_{false};
+    aq::wd::Heartbeat outputHeartbeat_{ "mac-output", &ioExpected_ };
     // Az IOProc hívásszáma (csak relaxed fetch_add a valós idejű szálon): az indítás-felügyelet ebből látja, hogy a
     // Core Audio egyáltalán hívja-e a visszahívást (hibajelentés #116)
     std::atomic<uint64_t> ioCalls_{0};

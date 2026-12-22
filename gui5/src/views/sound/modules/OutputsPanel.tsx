@@ -5,7 +5,9 @@ import { ModulePanelHeader } from "@/components/ParamControls";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { useSystemStore } from "@/store/systemStore";
 import { multioutBoost } from "@/utils/multioutBoost";
+import { multioutSkipsPlayer } from "@/utils/multioutPlayer";
 import type { MultiOutOutput, MultiOutStatus } from "@/ws/protocol";
 
 const DEFAULT_MULTIOUT: MultiOutStatus = {
@@ -51,6 +53,7 @@ export function OutputsPanel() {
   const setEditZone = useDspStore((s) => s.setEditZone);
   const setSelectedModule = useDspStore((s) => s.setSelectedModule);
   const openWayEq = useDspStore((s) => s.openWayEq);
+  const skipsPlayer = useSystemStore((s) => multioutSkipsPlayer(s.lastStatus));
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
@@ -115,6 +118,19 @@ export function OutputsPanel() {
       <p className="m-0 text-[11px] leading-relaxed text-ink-muted">
         {mo.mode === "crossover" ? t("mo.xoverHint") : t("mo.zonesHint")}
       </p>
+
+      {/* macOS: a beépített lejátszó hangja nem a motoron megy át, ezért a több kimenet nem hat rá */}
+      {skipsPlayer && (
+        <p
+          role="note"
+          className={`m-0 px-2.5 py-1.5 rounded-[var(--r-ctl)] border text-[11px] leading-relaxed ${
+            mo.enabled ? "border-warn/50 bg-warn/10 text-warn-text" : "border-border text-ink-muted"
+          }`}
+          data-testid="mo-mac-player-note"
+        >
+          {t("mo.macPlayerNote")}
+        </p>
+      )}
 
       {/* Üzemmód + Kimenetek száma */}
       <div className="flex flex-col gap-2">

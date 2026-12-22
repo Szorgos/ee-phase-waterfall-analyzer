@@ -1463,6 +1463,58 @@ static void testIoStartGuard() {
     h.disarm();
     CHECK(h.last() == Verdict::Idle && h.check(0, 10 * s) == Verdict::Idle, "disarm után nincs döntés (leállítás)");
 
+    // Mikor rendben való, hogy a visszahívás áll: csak ha tapnél biztosan nincs mit elkapni
+    using aq::iostart::SourceFacts;
+    using aq::iostart::silenceIsNormal;
+    CHECK(silenceIsNormal(SourceFacts{ true, true, false, false, 0 }), "tap, engedéllyel, más program nem szól: rendben");
+    CHECK(!silenceIsNormal(SourceFacts{ true, true, false, false, 1 }), "más program szól: nincs rendben");
+    CHECK(!silenceIsNormal(SourceFacts{ true, true, false, false, -1 }), "nem kérdezhető le: nincs rendben (mint eddig)");
+    CHECK(!silenceIsNormal(SourceFacts{ true, false, false, false, 0 }), "nincs engedély: csendben is kiderül");
+    CHECK(!silenceIsNormal(SourceFacts{ true, true, true, false, 0 }), "más foglalja a kimenetet: csendben is kiderül");
+    CHECK(!silenceIsNormal(SourceFacts{ true, true, false, false, 0, true }), "kihúzott kimenet: csendben is kiderül");
+    CHECK(silenceIsNormal(SourceFacts{ true, true, false, true, 1 }), "a saját kizárólagos lejátszás alatt: rendben");
+    CHECK(!silenceIsNormal(SourceFacts{ false, true, false, false, 0 }), "BlackHole: ott csendben is futnia kell");
+
+    // Csendes indítás tapnél: percekig sem hiba; ha megszólal valami, és fut: rendben
+    Guard t(3 * s, 1);
+    t.arm(0, 0, true);
+    bool silent = true;
+    for (int k = 1; k <= 600; ++k) silent = silent && t.check(0, k * s, true) == Verdict::Silent;
+    CHECK(silent && t.armed() && t.retries() == 0, "10 perc csend: végig vár, nincs újraépítés és hiba");
+    CHECK(std::string(aq::iostart::stateName(t.last())) == "silent", "a várakozás neve: silent");
+    CHECK(t.check(0, 601 * s) == Verdict::Wait, "hang szólalt meg, a visszahívás még nem fut: türelmi idő, nem azonnali hiba");
+    CHECK(t.check(5, 602 * s) == Verdict::Running && t.armed(), "elindult: Running, és tapnél a felügyelet folytatódik");
+    CHECK(t.check(900, 604 * s) == Verdict::Running, "tovább fut");
+    CHECK(t.check(900, 606 * s, true) == Verdict::Silent && t.check(900, 4000 * s, true) == Verdict::Silent,
+          "utána hosszú csend: nem hiba");
+    CHECK(t.check(950, 4001 * s) == Verdict::Running, "és megint elindul");
+
+    // Valódi hiba tapnél: szól valami, de a visszahívás nem indul: újraépítés, majd feladás
+    t.arm(950, 5000 * s, true);
+    CHECK(t.check(950, 5001 * s, true) == Verdict::Silent && t.check(950, 5002 * s) == Verdict::Wait &&
+          t.check(950, 5004 * s) == Verdict::Wait, "csend után hang: 3 s türelem a hang észlelésétől");
+    CHECK(t.check(950, 5005 * s) == Verdict::Retry && !t.armed(), "3 s hang mellett sem fut: újraépítés");
+    t.arm(950, 5006 * s, true);
+    CHECK(t.check(950, 5007 * s) == Verdict::Wait && t.check(950, 5010 * s) == Verdict::GiveUp, "az újraépítés után sem: feladás");
+    t.disarm();
+    CHECK(t.last() == Verdict::GiveUp, "a feladás megmarad");
+
+    // Futás közbeni leállás (pl. ébredés után), miközben szól valami: egy újraépítés
+    t.resetRetries();
+    t.arm(1000, 6000 * s, true);
+    CHECK(t.check(1001, 6001 * s) == Verdict::Running && t.check(1001, 6003 * s) == Verdict::Wait &&
+          t.check(1001, 6006 * s) == Verdict::Retry, "futás közben állt le, pedig hang szól: újraépítés");
+
+    // Alvás a türelmi idő közben: az alvás hossza nem számít bele
+    t.arm(1001, 7000 * s, true);
+    CHECK(t.check(1001, 7001 * s) == Verdict::Wait && t.check(1001, 9000 * s) == Verdict::Wait,
+          "33 perc alvás után a türelmi idő újraindul");
+    CHECK(t.check(1002, 9001 * s) == Verdict::Running, "és rendben elindul");
+    t.arm(1002, 9100 * s, true);
+    t.check(1002, 9101 * s, true);
+    t.disarm();
+    CHECK(t.last() == Verdict::Idle && t.check(1002, 9200 * s) == Verdict::Idle, "leállítás csend közben: nincs döntés");
+
     // A diagnosztikai mezők: érvényes JSON-töredék, escape-eléssel
     aq::iostart::OutputDiag d;
     d.ioCalls = 0;
@@ -1472,6 +1524,7 @@ static void testIoStartGuard() {
     d.hogPid = -1;
     d.runningSomewhere = 1;
     d.aggRunning = 0;
+    d.otherPlaying = 1;
     d.osVersion = "Version 15.1 (Build 24B83)";
     d.defaultOutput = "Mac mini \"Lautsprecher\"\\x";
     d.engineOutput = "ADI-2 Pro\n(1)";
@@ -1486,7 +1539,8 @@ static void testIoStartGuard() {
         CHECK(num("io_calls") == 0 && str("io_start") == "failed", "io_calls = 0, io_start = failed");
         CHECK(str("tcc") == "unknown" && num("tap_own_excluded") == 1 && num("out_hog_pid") == -1,
               "tcc, tap_own_excluded, out_hog_pid");
-        CHECK(num("out_running_somewhere") == 1 && num("agg_running") == 0, "out_running_somewhere, agg_running");
+        CHECK(num("out_running_somewhere") == 1 && num("agg_running") == 0 && num("other_playing") == 1,
+              "out_running_somewhere, agg_running, other_playing");
         CHECK(str("os") == "Version 15.1 (Build 24B83)" && str("player_output") == "system_default", "os, player_output");
         CHECK(str("default_output") == "Mac mini \"Lautsprecher\"\\x", "az idézőjel és a fordított perjel sértetlen");
         CHECK(str("engine_output") == "ADI-2 Pro (1)", "a vezérlőkarakter szóközzé válik");
