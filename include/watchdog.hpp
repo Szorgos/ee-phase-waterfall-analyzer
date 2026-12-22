@@ -151,9 +151,11 @@ public:
             if (!s.used.load(std::memory_order_acquire)) { t = Track{}; continue; }
             const uint32_t gen = s.generation.load(std::memory_order_relaxed);
             if (gen != t.gen) t = Track{ gen, false, 0 };
-            const int64_t last = s.lastNs.load(std::memory_order_acquire);
+            // Előbb az „expect”, utána az időbélyeg: a szál fordítva írja őket (jelez, majd várhatóvá válik), így egy
+            // most induló szál nem látszik a régi időbélyegével beragadtnak
             const std::atomic<bool>* ex = s.expect.load(std::memory_order_relaxed);
-            const bool expected = !ex || ex->load(std::memory_order_relaxed);
+            const bool expected = !ex || ex->load(std::memory_order_acquire);
+            const int64_t last = s.lastNs.load(std::memory_order_acquire);
             if (last == 0) continue;   // még nem kezdett el dolgozni
             const int64_t effLast = (!t.reported && resumeNs_ > last) ? resumeNs_ : last;
             const int64_t age = now - effLast;

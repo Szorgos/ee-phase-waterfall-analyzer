@@ -24,6 +24,7 @@
 #include "health_monitor.hpp"
 #include "io_start_guard.hpp"
 #include "mini_json.hpp"
+#include "queue_watch.hpp"
 #include "watchdog.hpp"
 #include "ws_bridge.hpp"
 
@@ -1573,6 +1574,60 @@ static void testStallEndKinds() {
     fs::remove_all(dir, ec);
 }
 
+// [15] A macOS-motor sorának figyelése (queue_watch.hpp): csak az egyetlen, túl hosszú lépés beragadás
+static int64_t g_awake = 0;   // az alvás idejét nem számoló óra (mint a CLOCK_UPTIME_RAW)
+
+static void testQueueWatch() {
+    std::printf("\n[15] A motor sorának beragadása és a téves riasztások\n");
+    constexpr int64_t kSec = 1'000'000'000LL;
+    using aq::wd::QueueWatch;
+    aq::wd::Registry reg;
+    aq::wd::Watchdog wd(reg, 5.0);
+    g_awake = 100 * kSec;
+    QueueWatch q("t-queue", [] { return g_awake; }, &reg);
+    // A szívverés a valódi órát írja, ezért az őrszem ideje ehhez képest telik
+    int64_t base = aq::wd::nowNs();
+    CHECK(wd.check(base + 3600 * kSec).empty() && !q.stuck(10.0), "a tétlen sor egy óra múlva sem beragadt");
+    {
+        QueueWatch::Task t(q, "lassú eszköz, 1. lépés");
+        bool alarm = false;
+        for (int i = 0; i < 8; ++i) {   // 8 lépés, egyenként 4 s: a teljes felépítés 32 s
+            base = aq::wd::nowNs();
+            g_awake += 4 * kSec;
+            alarm = alarm || !wd.check(base + 4 * kSec).empty() || q.stuck(10.0);
+            q.step("lassú eszköz, következő lépés");
+        }
+        CHECK(!alarm, "lassú eszköz: 32 s-os felépítés 4 s-os lépésekkel nem riaszt");
+    }
+    {
+        QueueWatch::Task t(q, "indulás");
+        q.step("mac-engine: AudioDeviceStart");
+        base = aq::wd::nowNs();
+        g_awake += 6 * kSec;
+        const auto e = wd.check(base + 6 * kSec);
+        CHECK(e.size() == 1 && !e[0].recovered && e[0].label == "mac-engine: AudioDeviceStart", "6 s egy hívásban: naplósor, a hívás nevével");
+        CHECK(!q.stuck(10.0), "6 s-nál a felület még nem jelez hibát (kizárólagos megnyitás, lassú eszköz)");
+        CHECK(wd.check(base + 7 * kSec).empty(), "ugyanarról a beragadásról nincs második naplósor");
+        g_awake += 5 * kSec;
+        CHECK(q.stuck(10.0), "11 s-nál a felület is jelez");
+    }
+    CHECK(!q.stuck(10.0), "ha a lépés mégis lefut, a jelzés magától megszűnik");
+    {
+        const auto e = wd.check(aq::wd::nowNs());
+        CHECK(e.size() == 1 && e[0].recovered && !e[0].stopped, "a napló: ismét jelez");
+    }
+    {
+        // Alvás egy lépés közben: az őrszem az ébredéstől számol, a felület órája alvás közben áll
+        QueueWatch::Task t(q, "alvás előtt");
+        base = aq::wd::nowNs();
+        g_awake += 2 * kSec;
+        const int64_t wake = base + 2 * 3600 * kSec;
+        wd.resetAfterSuspend(wake);
+        CHECK(wd.check(wake + 3 * kSec).empty() && !q.stuck(10.0), "két óra alvás után 3 s-mal nincs riasztás");
+        CHECK(wd.check(wake + 6 * kSec).size() == 1, "ha az ébredés után sem halad, 5 s után riaszt");
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc >= 5 && std::strcmp(argv[1], "--child") == 0) return runChild(argv[2], argv[3], argv[4]);
     uint32_t seed = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -1592,6 +1647,7 @@ int main(int argc, char** argv) {
     testConcurrentStateRead();
     testIoStartGuard();
     testStallEndKinds();
+    testQueueWatch();
     std::printf("\n%s (%d hiba)\n", g_fail == 0 ? "MINDEN TESZT SIKERES" : "SIKERTELEN", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

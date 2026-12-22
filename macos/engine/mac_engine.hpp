@@ -67,8 +67,17 @@ public:
     void start();
     /** Újrapróbálás, ha nem fut (pl. a felhasználó közben engedélyt adott, vagy telepítette a BlackHole-t). */
     void retry();
-    /** Leállítás (szinkron): BlackHole módban a rendszer kimenete visszaáll az eredeti eszközre. */
-    void stop();
+    /**
+     * Leállítás (szinkron): BlackHole módban a rendszer kimenete visszaáll az eredeti eszközre. maxSec > 0: legfeljebb eddig
+     * vár a motor sorára. false: a sor nem végzett (egy Core Audio-hívás beragadt vagy lassú), és a leállítás bármikor
+     * később is lefuthat, ezért ilyenkor az Engine nem szűnhet meg: a hívónak _exit()-tel kell kilépnie.
+     */
+    bool stop(double maxSec = 0.0);
+    /**
+     * A motor egy lépése 10 s óta tart, és közben nincs feldolgozás. A felületnek szól; az őrszem már 5 s után naplóz
+     * (queue_watch.hpp). Ha a lépés mégis befejeződik, magától megszűnik.
+     */
+    bool stalled() const;
 
     /** A kimeneti eszközök (BlackHole és a saját aggregált eszköz nélkül). */
     std::vector<OutputDevice> outputDevices() const;
