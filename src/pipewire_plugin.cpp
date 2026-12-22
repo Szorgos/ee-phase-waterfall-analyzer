@@ -1575,16 +1575,12 @@ int main(int argc, char* argv[]) {
         filePlayer.setPreload(o.preload);
         filePlayer.setUpsampleOptions(o);
 #if defined(AQ_HAVE_ALSA)
-        // Élő keresztváltónál nincs kizárólagos kimenet (a tiltást csak a syncExclusiveGuard állítja, mert az nyitja újra a
-        // szóló számot is); a beállítás megmarad
-        filePlayer.setDsdDop(o.exclusive && dsdDop && !crossoverLive.load());
+        // A DoP-ot a syncDsdDop állítja, az audioMutex elengedése után (a szóló DSD-számot újranyitja)
         if (playerSel && playerSel->wantExclusive() != o.exclusive) {
             playerSel->setExclusive(o.exclusive);   // a következő számtól
             std::cout << "[Lejátszó] Közvetlen ALSA-kimenet (kizárólagos mód): " << (o.exclusive ? "be" : "ki")
                       << " (a következő számtól).\n";
         }
-#else
-        filePlayer.setDsdDop(false);
 #endif
         // Csak pufferméret-váltáskor kérdezzük le frissen a clock.quantum-ot (csúszkahúzáskor ne indítson popen-t!)
         if (o.bufferFrames != lastAppliedBufFrames) {
@@ -1624,7 +1620,20 @@ int main(int argc, char* argv[]) {
         }
     };
     applyAudio(audioOpts);
-    std::mutex guardMutex;   // csak a syncExclusiveGuard; a legkülső zár (alatta jöhet a lejátszó zárja, az alatt az audioMutex)
+    // A syncDsdDop és a syncExclusiveGuard közös, legkülső zárja (alatta jöhet a lejátszó zárja, az alatt az audioMutex)
+    std::mutex guardMutex;
+    // A DoP-kérés átadása a lejátszónak. Az audioMutex NÉLKÜL hívandó: szóló DSD-számnál a setDsdDop újranyitja a
+    // kimenetet, és a megnyitási horgok is az audioMutex-et veszik fel. A guardMutex miatt mindig a legutóbbi beállítás
+    // marad érvényben. Élő keresztváltónál nincs kizárólagos kimenet, így DoP sem; a beállítás megmarad.
+    auto syncDsdDop = [&] {
+#if defined(AQ_HAVE_ALSA)
+        std::lock_guard<std::mutex> glk(guardMutex);
+        bool want = false;
+        { std::lock_guard<std::mutex> lk(audioMutex); want = audioOpts.exclusive && dsdDop; }
+        filePlayer.setDsdDop(want && !crossoverLive.load());
+#endif
+    };
+    syncDsdDop();
     syncExclusiveGuard = [&] {
 #if defined(AQ_HAVE_ALSA)
         std::lock_guard<std::mutex> glk(guardMutex);
@@ -1682,10 +1691,13 @@ int main(int argc, char* argv[]) {
                 current.qualityTier = savedChain.qualityTier;
                 liveTier.store(current.qualityTier);
             }
-            std::lock_guard<std::mutex> lk(audioMutex);
-            audioOpts = savedAudio;
-            dsdDop = savedDsdDop;
-            applyAudio(audioOpts);
+            {
+                std::lock_guard<std::mutex> lk(audioMutex);
+                audioOpts = savedAudio;
+                dsdDop = savedDsdDop;
+                applyAudio(audioOpts);
+            }
+            syncDsdDop();
         }
     };
     const xguard::StartPlan startPlan =
@@ -2038,7 +2050,8 @@ int main(int argc, char* argv[]) {
                exclCap + ",\"netRecv\":true,\"upnp\":true},\"netRecvState\":" + netReceiver.statusJson() +
                ",\"upnpState\":" + upnpService.statusJson() + "}";
     };
-    // Az új hangopciók élesítése és mentése. Az audioMutex alatt hívandó. A kliens üzenete (cb.setAudioOptions) és a
+    // Az új hangopciók élesítése és mentése. Az audioMutex alatt hívandó (ha a DoP vagy a kizárólagos mód is változhat,
+    // utána, a zár nélkül: syncDsdDop). A kliens üzenete (cb.setAudioOptions) és a
     // terhelés-tanácsadó könnyítő lépése (lent) is ezt hívja, így a kettő ugyanazt csinálja.
     const auto commitAudioLocked = [&](const audioopt::AudioOptions& o, bool wantDop) {
         const bool livePolicyChanged = (o.rateMode != audioOpts.rateMode ||
@@ -2057,14 +2070,17 @@ int main(int argc, char* argv[]) {
         std::cout << "[Hangkimenet] " << savedJson << "\n";
     };
     cb.setAudioOptions = [&](const json::Value& v) {
-        std::lock_guard<std::mutex> lk(audioMutex);
-        const audioopt::AudioOptions o = audioopt::fromJson(v, audioOpts);
-        bool wantDop = dsdDop;
-        if (const json::Value* dopVal = v.get("dsdDop"); dopVal && dopVal->type == json::Value::Type::Bool) {
-            wantDop = dopVal->b;
+        {
+            std::lock_guard<std::mutex> lk(audioMutex);
+            const audioopt::AudioOptions o = audioopt::fromJson(v, audioOpts);
+            bool wantDop = dsdDop;
+            if (const json::Value* dopVal = v.get("dsdDop"); dopVal && dopVal->type == json::Value::Type::Bool) {
+                wantDop = dopVal->b;
+            }
+            if (o == audioOpts && wantDop == dsdDop) return;
+            commitAudioLocked(o, wantDop);
         }
-        if (o == audioOpts && wantDop == dsdDop) return;
-        commitAudioLocked(o, wantDop);
+        syncDsdDop();
     };
     // Terhelés-tanácsadó, beavatkozás (3b): az érvényben lévő könnyítések és a pillanatkép-fájl. Zársorrend: az
     // advisorMu a legkülső (alatta jöhet az audioMutex, a paramMutex és a figyelő zárja); fordítva soha.
