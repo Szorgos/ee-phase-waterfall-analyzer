@@ -785,24 +785,68 @@ function schedulePresetAutosave(get: () => DspState, set: (p: Partial<DspState>)
   if (presetAutosaveTimer) clearTimeout(presetAutosaveTimer);
   presetAutosaveTimer = setTimeout(() => {
     presetAutosaveTimer = null;
-    savePresetFromState(get, set);
+    storePresetsDoc(set, docWithEqEdit(get()));
   }, 900);
 }
 
-/** A függőben lévő sáv-mentés azonnali lefuttatása, amíg a store még a fő kimenet sávjait tartja. */
-function flushPresetAutosave(get: () => DspState, set: (p: Partial<DspState>) => void): void {
-  if (!presetAutosaveTimer) return;
-  clearTimeout(presetAutosaveTimer);
-  presetAutosaveTimer = null;
-  savePresetFromState(get, set);
+function storePresetsDoc(set: (p: Partial<DspState>) => void, doc: PresetsDoc | null): void {
+  if (!doc) return;
+  set({ presetsDoc: doc });
+  persistPresetsToEngine(doc);
 }
 
-function savePresetFromState(get: () => DspState, set: (p: Partial<DspState>) => void): void {
-  const s = get();
+/**
+ * A függőben lévő (még 900 ms-on belüli) sáv- és késleltetésmentés levétele az időzítőkről: a módosítással kiegészített
+ * dokumentum, vagy null, ha nincs mit menteni. A store-ba és a motorba a hívó írja.
+ */
+function takePendingPresetEdits(s: DspState): PresetsDoc | null {
+  let doc: PresetsDoc | null = null;
+  if (presetDelayTimer) {
+    clearTimeout(presetDelayTimer);
+    presetDelayTimer = null;
+    doc = docWithDelayEdit(s);
+  }
+  if (presetAutosaveTimer) {
+    clearTimeout(presetAutosaveTimer);
+    presetAutosaveTimer = null;
+    doc = docWithEqEdit(doc ? { ...s, presetsDoc: doc } : s) ?? doc;
+  }
+  return doc;
+}
+
+/**
+ * A függő profilmentés azonnali lefuttatása. Olyan művelet ELŐTT kell hívni, ami másik profilt tesz aktívvá vagy lecseréli
+ * a store sávjait: addig a store még a régi profil értékeit tartja.
+ */
+export function flushPendingPresetEdits(): void {
+  storePresetsDoc(useDspStore.setState, takePendingPresetEdits(useDspStore.getState()));
+}
+
+/**
+ * A motor vagy egy másik kliens profilt váltott („sync” állapot, más aktív profillal): a felületen még el nem mentett
+ * állítás a régi profilé. A kapott dokumentumba kerül, az új aktív profil marad. Ha a régi profil közben eltűnt vagy más is
+ * módosította, az állítás elvész.
+ */
+function mergePendingIntoSwitch(prev: DspState, incoming: PresetsDoc): PresetsDoc | null {
+  const old = prev.presetsDoc.active;
+  if (!old || !prev.hasEngineState || incoming.active === old) return null;
+  const saved = takePendingPresetEdits(prev);
+  const theirs = incoming.presets[old];
+  if (!saved || !theirs || theirs.updated !== prev.presetsDoc.presets[old]?.updated) return null;
+  const presets = { ...incoming.presets };
+  for (const [name, entry] of Object.entries(saved.presets)) {
+    if (entry === prev.presetsDoc.presets[name]) continue;
+    presets[name === old ? old : uniquePresetName(name, presets)] = entry;
+  }
+  return { ...incoming, presets };
+}
+
+/** A profildokumentum a store sávjaival, preampjával és fázissimításával; null, ha nincs változás. */
+function docWithEqEdit(s: DspState): PresetsDoc | null {
   const active = s.presetsDoc.active;
-  if (!active || s.editZone > 0) return;
+  if (!active || s.editZone > 0) return null;
   const cur = s.presetsDoc.presets[active];
-  if (!cur || cur.kind === "ir") return;
+  if (!cur || cur.kind === "ir") return null;
 
   const curPreamp = typeof cur.preamp === "number" ? cur.preamp : 0;
   const sigNow = bandsSignature(s.bands);
@@ -817,7 +861,7 @@ function savePresetFromState(get: () => DspState, set: (p: Partial<DspState>) =>
   const psChanged =
     s.caps.includes(PHASE_SMOOTH_CAP) &&
     phaseSmoothSignature(s.phaseSmooth) !== phaseSmoothSignature(profilePhaseSmooth(cur.phase_smooth));
-  if (!bandsChanged && !preampChanged && !psChanged && Boolean(cur.eqSplit) === s.eqSplit) return;
+  if (!bandsChanged && !preampChanged && !psChanged && Boolean(cur.eqSplit) === s.eqSplit) return null;
 
   const nowIso = new Date().toISOString();
   const snap = buildEqSnapshot(s);
@@ -831,14 +875,11 @@ function savePresetFromState(get: () => DspState, set: (p: Partial<DspState>) =>
       created: nowIso,
       updated: nowIso,
     };
-    const nextDoc: PresetsDoc = {
+    return {
       ...s.presetsDoc,
       active: nextName,
       presets: { ...s.presetsDoc.presets, [nextName]: nextEntry },
     };
-    set({ presetsDoc: nextDoc });
-    persistPresetsToEngine(nextDoc);
-    return;
   }
 
   const updatedEntry: PresetEntry = {
@@ -850,33 +891,27 @@ function savePresetFromState(get: () => DspState, set: (p: Partial<DspState>) =>
     delete updatedEntry.eqSplit;
     delete updatedEntry.bandsR;
   }
-  const nextDoc: PresetsDoc = {
+  return {
     ...s.presetsDoc,
     active,
     presets: { ...s.presetsDoc.presets, [active]: updatedEntry },
   };
-  set({ presetsDoc: nextDoc });
-  persistPresetsToEngine(nextDoc);
 }
 
 /** Egyes mezők helyben frissítése az aktív profilban (EQ-mód, késleltetés): új profil nem készül, a sávok maradnak. */
-function patchActivePreset(
-  get: () => DspState,
-  set: (p: Partial<DspState>) => void,
+function docWithActivePatch(
+  s: DspState,
   change: (cur: PresetEntry) => Partial<PresetEntry> | null
-): void {
-  const s = get();
+): PresetsDoc | null {
   const active = s.presetsDoc.active;
   // Zónaszerkesztéskor az értékek a zónáé, a fő kimenet aktív profiljába nem íródhatnak
-  if (!active || s.editZone > 0) return;
+  if (!active || s.editZone > 0) return null;
   const cur = s.presetsDoc.presets[active];
-  if (!cur || cur.kind === "ir") return;
+  if (!cur || cur.kind === "ir") return null;
   const patch = change(cur);
-  if (!patch) return;
+  if (!patch) return null;
   const entry: PresetEntry = { ...cur, ...patch, updated: new Date().toISOString() };
-  const nextDoc: PresetsDoc = { ...s.presetsDoc, presets: { ...s.presetsDoc.presets, [active]: entry } };
-  set({ presetsDoc: nextDoc });
-  persistPresetsToEngine(nextDoc);
+  return { ...s.presetsDoc, presets: { ...s.presetsDoc.presets, [active]: entry } };
 }
 
 /**
@@ -884,16 +919,18 @@ function patchActivePreset(
  * sáv- vagy preamp-mentés csatolja.
  */
 function schedulePresetDelaySave(get: () => DspState, set: (p: Partial<DspState>) => void): void {
+  // Zónaszerkesztéskor a késleltetés a zónáé: a fő kimenetre visszaváltva sem íródhat a profilba
+  if (get().editZone > 0) return;
   if (presetDelayTimer) clearTimeout(presetDelayTimer);
   presetDelayTimer = setTimeout(() => {
     presetDelayTimer = null;
-    savePresetDelay(get, set);
+    storePresetsDoc(set, docWithDelayEdit(get()));
   }, 900);
 }
 
-function savePresetDelay(get: () => DspState, set: (p: Partial<DspState>) => void): void {
-  patchActivePreset(get, set, (cur) => {
-    const { modules, outstage } = get();
+function docWithDelayEdit(s: DspState): PresetsDoc | null {
+  return docWithActivePatch(s, (cur) => {
+    const { modules, outstage } = s;
     if (!modules.outstage || (cur.delayLMs === undefined && cur.delayRMs === undefined)) return null;
     const delayLMs = +(Number(outstage.delayL) || 0).toFixed(3);
     const delayRMs = +(Number(outstage.delayR) || 0).toFixed(3);
@@ -913,12 +950,7 @@ export function flushPendingDspSends(): void {
     eqDebounceTimer = null;
     set({ lastEqSeq: sendEqNow(get()) });
   }
-  if (presetDelayTimer) {
-    clearTimeout(presetDelayTimer);
-    presetDelayTimer = null;
-    savePresetDelay(get, set);
-  }
-  flushPresetAutosave(get, set);
+  flushPendingPresetEdits();
 }
 
 const DEFAULT_MODULES: Record<DspModuleId, boolean> = {
@@ -1076,8 +1108,13 @@ export const useDspStore = create<DspState>((set, get) => ({
             ? prev.selectedBandIndex
             : 0;
 
-      const nextPresets =
-        m.presets !== undefined ? sanitizePresetsDoc(m.presets) : prev.presetsDoc;
+      let nextPresets = m.presets !== undefined ? sanitizePresetsDoc(m.presets) : prev.presetsDoc;
+      const savedOnSwitch =
+        m.presets !== undefined && m.reason === "sync" ? mergePendingIntoSwitch(prev, nextPresets) : null;
+      if (savedOnSwitch) {
+        nextPresets = savedOnSwitch;
+        sendEngineMessage({ type: "save_presets", data: JSON.stringify(savedOnSwitch) });
+      }
       if (m.presets !== undefined) {
         persistLocalPresetsDoc(nextPresets);
       }
@@ -1643,8 +1680,8 @@ export const useDspStore = create<DspState>((set, get) => ({
   setEditZone: (zone) => {
     const z = clamp(Math.round(zone), 0, 3);
     useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
-    // A fő kimenet még el nem mentett sávmódosítása a váltás előtt mentődik
-    if (z > 0) flushPresetAutosave(get, set);
+    // A fő kimenet még el nem mentett sáv- és késleltetésmódosítása a váltás előtt mentődik
+    if (z > 0) flushPendingPresetEdits();
     set((s) => ({ editZone: z, eqUndoEpoch: s.eqUndoEpoch + 1 }));
     sendEngineMessage({ type: "set_edit_zone", zone: z });
   },
@@ -1656,7 +1693,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     sendEngineMessage({ type: "set_eq_mode", val, seq });
     sendEngineMessage({ type: "get_eq_response", seq });
     // Az EQ-mód nem a profil hangolása: importált profilnál sem készül miatta új profil
-    patchActivePreset(get, set, (cur) => (cur.eqMode === val ? null : { eqMode: val }));
+    storePresetsDoc(set, docWithActivePatch(get(), (cur) => (cur.eqMode === val ? null : { eqMode: val })));
   },
 
   setDecramp: (val) => {
@@ -1951,6 +1988,7 @@ export const useDspStore = create<DspState>((set, get) => ({
       const aeis = buildAeisFrame(id, ir);
       sendEngineBinary(aeis);
       sendEngineMessage({ type: "ir_select", id });
+      flushPendingPresetEdits(); // innentől az IR-profil az aktív
       const s = get();
       const baseName = ir.name.replace(/\.(wav|irs)$/i, "") || "IR";
       const pname = uniquePresetName(baseName, s.presetsDoc.presets);
@@ -2274,17 +2312,13 @@ export const useDspStore = create<DspState>((set, get) => ({
     const s = get();
     const p = s.presetsDoc.presets[name];
     if (!p) return;
-    // Profilváltáskor az esetleges függőben lévő sávtörlés-visszavonás és autosave törlődik
-    if (presetAutosaveTimer) {
-      clearTimeout(presetAutosaveTimer);
-      presetAutosaveTimer = null;
-    }
-    if (presetDelayTimer) {
-      clearTimeout(presetDelayTimer);
-      presetDelayTimer = null;
-    }
+    // A még el nem mentett állítás a régi profilba kerül (importáltnál új, „– egyedi” profilba), az aktív viszont a most
+    // választott lesz. Ugyanannak a profilnak az újratöltése visszaállítás: ott az állítás eldobandó.
+    const pending = takePendingPresetEdits(s);
+    const baseDoc = pending && name !== s.presetsDoc.active ? pending : s.presetsDoc;
+    // A függőben lévő sávtörlés-visszavonás profilváltáskor törlődik
     useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
-    const nextDoc: PresetsDoc = { ...s.presetsDoc, active: name };
+    const nextDoc: PresetsDoc = { ...baseDoc, active: name };
     set({ presetsDoc: nextDoc, presetNotice: null, eqUndoEpoch: s.eqUndoEpoch + 1 });
     persistPresetsToEngine(nextDoc);
 
