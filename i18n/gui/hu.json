@@ -804,6 +804,7 @@
   "loud.stdRobinson": "Robinson–Dadson",
   "loud.stdIso2023": "ISO 226:2023",
   "loud.modeIir": "IIR (késleltetés nélkül)",
+  "loud.iirHighRate": "176,4 kHz-től helyette FFT 512 fut (kb. 11 ms késleltetés).",
   "loud.modeFft256": "FFT 256",
   "loud.modeFft512": "FFT 512",
   "loud.modeFft1024": "FFT 1024",

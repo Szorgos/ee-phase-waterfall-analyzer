@@ -78,6 +78,15 @@ export function LoudnessPanel() {
           onChange={(mode) => setLoudness({ mode })}
           testId="select-loud-mode"
         />
+        {loud.mode === 0 && (
+          // A motor 176,4 kHz-től FFT 512-t futtat az IIR helyett (Loudness::effectiveMode, kIirRateLimit).
+          <p
+            className="m-0 text-[11px] leading-relaxed text-ink-muted"
+            data-testid="loud-iir-high-rate"
+          >
+            {t("loud.iirHighRate")}
+          </p>
+        )}
         <QualityNote id="loudness" />
         {loud.mode === 0 && (
           <ParamSelect

@@ -111,6 +111,8 @@ public:
     uint64_t eqWorkerKernelBuilds() const { return eq_.workerKernelBuilds(); }
     /** Az EQ biztonsági őre ennyiszer nullázott (ee::Equalizer::guardTrips; bármely szálról). */
     uint64_t eqGuardTrips() const { return eq_.guardTrips(); }
+    /** Ugyanez a Loudness őrére (ee::Loudness::guardTrips). */
+    uint64_t loudnessGuardTrips() const { return loudness_.guardTrips(); }
     /** A lánc bemenetén eddig ennyi NaN / végtelen minta helyére került 0 (bármely szálról). */
     uint64_t inputNonFiniteSamples() const { return inputNonFinite_.load(std::memory_order_relaxed); }
     /**
@@ -964,6 +966,20 @@ private:
                     eqGuardLogged_ = true;
                 }
             }
+            // A Loudness őre ugyanígy
+            if (const uint64_t trips = loudness_.guardTrips(); trips != loggedLoudGuardTrips_) {
+                const auto now = std::chrono::steady_clock::now();
+                if (loggedLoudGuardTrips_ == 0 || now - lastLoudGuardLog_ >= std::chrono::seconds(10)) {
+                    std::fprintf(stderr,
+                                 "[aqulify] Loudness-őr: NaN vagy végtelen minta a Loudness kimenetén (a modulból vagy a "
+                                 "lánc korábbi részéből): a blokk csend, a modul állapota nullázva; %llu eset az előző sor "
+                                 "óta (összesen %llu)\n",
+                                 static_cast<unsigned long long>(trips - loggedLoudGuardTrips_),
+                                 static_cast<unsigned long long>(trips));
+                    loggedLoudGuardTrips_ = trips;
+                    lastLoudGuardLog_ = now;
+                }
+            }
             // A bemeneti szűrő ugyanígy: legfeljebb 10 másodpercenként egy sor
             if (const uint64_t bad = inputNonFinite_.load(std::memory_order_relaxed); bad != loggedInputNonFinite_) {
                 const auto now = std::chrono::steady_clock::now();
@@ -1127,6 +1143,8 @@ private:
     uint64_t loggedEqGuardTrips_ = 0;   // csak a háttérszál: az EQ-őr eddig naplózott eseteinek száma
     std::chrono::steady_clock::time_point lastEqGuardLog_{};   // csak a háttérszál: az utolsó EQ-őr naplósor ideje
     bool eqGuardLogged_ = false;        // csak a háttérszál: volt-e már EQ-őr naplósor
+    uint64_t loggedLoudGuardTrips_ = 0;   // csak a háttérszál: a Loudness-őr eddig naplózott eseteinek száma (0: még nincs sor)
+    std::chrono::steady_clock::time_point lastLoudGuardLog_{};   // csak a háttérszál: az utolsó Loudness-őr naplósor ideje
     std::atomic<uint64_t> inputNonFinite_{0};   // a bemeneten nullára cserélt NaN / végtelen minták (valós idejű szál írja)
     uint64_t loggedInputNonFinite_ = 0;  // csak a háttérszál: ebből eddig naplózva
     std::chrono::steady_clock::time_point lastInputNonFiniteLog_{};   // csak a háttérszál

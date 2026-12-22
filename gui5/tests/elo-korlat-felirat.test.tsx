@@ -18,6 +18,7 @@ import { SoundQualityDialog } from "@/components/dialogs/SoundQualityDialog";
 import { useAppStore } from "@/store/appStore";
 import { parseQualityState, useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
+import { LoudnessPanel } from "@/views/sound/modules/LoudnessPanel";
 import { QualityNote, SoundQualityCard } from "@/views/sound/SoundQualityCard";
 import * as wsSession from "@/ws/session";
 
@@ -194,5 +195,21 @@ describe("#14: élő korlát – kijelzés és választó a motor állapotából
     act(() => useAppStore.setState({ lang: "en" }));
     expect(q("quality-note-limiter")?.textContent).not.toMatch(/\bki\b/);
     expect(q("quality-note-limiter")?.textContent).toContain("None");
+  });
+
+  it("loudness, IIR mód: a panel kiírja, hogy 176,4 kHz-től FFT 512 fut; FFT módnál nincs ilyen sor", () => {
+    const before = useDspStore.getState().loudness;
+    act(() => useDspStore.setState({ loudness: { ...before, mode: 0 } }));
+    act(() => root.render(<LoudnessPanel />));
+    expect(q("loud-iir-high-rate")?.textContent).toBe(
+      "176,4 kHz-től helyette FFT 512 fut (kb. 11 ms késleltetés)."
+    );
+    act(() => useAppStore.setState({ lang: "en" }));
+    expect(q("loud-iir-high-rate")?.textContent).toBe(
+      "From 176.4 kHz, FFT 512 runs instead (about 11 ms latency)."
+    );
+    act(() => useDspStore.setState({ loudness: { ...before, mode: 2 } }));
+    expect(q("loud-iir-high-rate")).toBeNull();
+    act(() => useDspStore.setState({ loudness: before }));
   });
 });

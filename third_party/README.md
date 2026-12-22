@@ -57,6 +57,7 @@ változott.
 
 Az LSP loud_comp (1.0.36) beállítás- és görbe-feldolgozó kódjának átvett részei:
 `src/ee_dsp_loudness.cpp` (az `include/private/meta/loud_comp.h` 32-62. soraiból a tartományok és konstansok, az `src/main/plug/loud_comp.cpp` 437-713. és 815-912. soraiból a görbeinterpoláció, a 64 Linkwitz-Riley sáv frekvencia- és jelszint-számítása, valamint a spektrális konvolúció és a hard-clipping; a `plug-fw` keretrendszer nélkül).
+Az IIR mód saját, kétszeres pontosságú szűrősora: `include/loudness_iir.hpp` (az lsp-dsp-units `src/main/filters/Filter.cpp` BWC HISHELF polcának analóg alakja, a szomszédos sávok polcai határonként összevonva).
 
 A Calf Stereo Tools (a1f87a4) beállítás- és jelfeldolgozó kódjának átvett részei:
 `third_party/calf/calf_stereo_tools.h` és `src/ee_dsp_stereo_tools.cpp` (az `src/calf/modules_tools.h`, `src/modules_tools.cpp` és `src/metadata.cpp` soraiból a sztereó fázisforgatás, csatornák közötti késleltetés, M/S mátrixolás, sztereó szélesség [stereo base], balansz és softclip; az LV2 keretrendszer és mérőkód nélkül).
