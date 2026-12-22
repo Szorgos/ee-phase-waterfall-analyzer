@@ -3257,6 +3257,18 @@ static void testBridgeWayEqImpl() {
             }
         }
 
+        // W1: a szobajavaslat egy útra alkalmazva. Az út harangja RBJ szerinti, a javaslat Q-ja a motor fő EQ-jáé: a híd
+        // átszámítja. −12 dB, Q 4 -> (1 + 2·4) / (2·√(G + 1/G)), G = 10^(−12/20): 2,188. A polc Q-ja változatlan.
+        wsSendText(s1, R"({"type":"apply_measurement","xover_band":1,"bands":[{"type":1,"freq":700,"gainDb":-12,"q":4},{"type":3,"freq":8000,"gainDb":-2,"q":0.7}]})");
+        CHECK(!wsWaitFor(s1, "\"measurement_applied\"", 2000).empty(), "W1: apply_measurement egy útra: measurement_applied");
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            const auto& w = curMulti.outputs[1].way;
+            CHECK(w.on && w.numBands == 2 && std::fabs(w.bands[0].q - 2.188f) < 0.005f && std::fabs(w.bands[0].gainDb + 12.0f) < 1e-3f &&
+                      std::fabs(w.bands[1].q - 0.7f) < 1e-4f,
+                  "W1: az út harangja az RBJ szerinti Q-t kapja (%.3f, várt 2,188), a polc Q-ja marad (%.3f)", w.bands[0].q, w.bands[1].q);
+        }
+
         net::closeSocket(s1);
         net::closeSocket(s2);
         bridge.stop();
@@ -4715,6 +4727,28 @@ static void testBridgeApplyMeasurementSplit() {
         CHECK(std::fabs(p.preampDb - (-4.5f)) < 0.05f, "T5b: közös preamp érvényesült");
     }
 
+    // W1: preamp_db nélkül a híd az összegzett emelést kompenzálja, a megszólaló harangok görbéjéből: RLC BT-nél a motor
+    // képletével (48 és 384 kHz közül a nagyobb), más módú harangnál (6: APO) az RBJ képlettel
+    for (int mode : { 0, 6 }) {
+        setCur(transparentParams());
+        const std::string m = std::to_string(mode);
+        wsSendText(s, R"({"type":"apply_measurement","channel":"both","bands":[{"type":1,"mode":)" + m +
+                          R"(,"freq":60,"gainDb":6,"q":2},{"type":1,"mode":)" + m + R"(,"freq":90,"gainDb":6,"q":2}]})");
+        CHECK(!wsWaitFor(s, "\"measurement_applied\"", 2000).empty(), "W1: measurement_applied (mód %d)", mode);
+        double pk = 0.0, other = 0.0;
+        for (double f = 40.0; f < 140.0; f *= 1.002) {
+            using namespace aqulify::room;
+            const AutoEqBand a{ 1, 60.0f, 6.0f, 2.0f }, b{ 1, 90.0f, 6.0f, 2.0f };
+            const float x = static_cast<float>(f);
+            const double eng = evalFilterDb(a, x) + evalFilterDb(b, x), rbj = evalRbjBellDb(a, x) + evalRbjBellDb(b, x);
+            pk = std::max(pk, mode == 0 ? eng : rbj);
+            other = std::max(other, mode == 0 ? rbj : eng);
+        }
+        const float got = getCur().preampDb;
+        std::printf("   -> tartalék előerősítés, mód %d: %.2f dB (várt %.2f; a másik képlettel %.2f lenne)\n", mode, got, -pk, -other);
+        CHECK(std::fabs(got + pk) < 0.05 && std::fabs(pk - other) > 0.2, "W1: a tartalék előerősítés a megszólaló görbéből (mód %d: %.2f, várt %.2f)", mode, got, -pk);
+    }
+
     // T6a: split nélküli állapotból "left" alkalmazás -> bandsR = korábbi közös sávok (nem elavult), bands = új bal
     {
         ParamData init = transparentParams();
@@ -4789,6 +4823,9 @@ struct LoopU1 {
             f.delayMs = 0.0f;
             f.noiseLevel = 0.0f;
             f.acousticFilters = eq;
+            // A hurok a motor harangjait játssza le; a szintetikus szoba RBJ szűrőkkel számol, ezért a Q átszámítva
+            for (auto& b : f.acousticFilters)
+                if (b.type == 1) b.q = static_cast<float>(aqulify::room::bellQEngineToRbj(b.q, b.gainDb));
             const auto y = f.simulateResponse(mono, 48000);
             std::copy(y.begin(), y.begin() + static_cast<std::ptrdiff_t>(std::min(y.size(), mono.size())), mono.begin());
         }

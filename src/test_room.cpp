@@ -17,6 +17,7 @@
 #include "room/bass_joint.hpp"
 #include "room/alignment_analysis.hpp"
 #include "ee_dsp.hpp"
+#include "multi_output.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -55,6 +56,19 @@
     } while (0)
 
 using namespace aqulify::room;
+
+/**
+ * A szintetikus szoba (SyntheticRoom::acousticFilters) és a mikrofonmenet egy szűrőjének menete (dB). Ezek RBJ szerinti
+ * szűrők, nem a motor EQ-sávjai: a harang Q-ja mást jelent, mint a motoré (engine_filter.hpp).
+ */
+static float roomFilterDb(const AutoEqBand& b, float f) { return b.type == 1 ? evalRbjBellDb(b, f) : evalFilterDb(b, f); }
+
+/** A motor EQ-sávjai úgy átírva, hogy az RBJ szűrőkkel számoló SyntheticRoom ugyanazt a harangot szólaltassa meg. */
+static std::vector<AutoEqBand> asRoomFilters(std::vector<AutoEqBand> bands) {
+    for (auto& b : bands)
+        if (b.type == 1) b.q = static_cast<float>(bellQEngineToRbj(b.q, b.gainDb));
+    return bands;
+}
 
 static void testSweepAndInverse() {
     std::printf("[1] Sweep és inverz szűrő generálás (Farina-módszer)\n");
@@ -1077,7 +1091,7 @@ static SessionDeps fakeDeps(FakeWorld& w) {
             const float g = std::pow(10.0f, w.chainPreampDb / 20.0f);
             for (auto* ch : { &L, &R }) {
                 for (auto& v : *ch) v *= g;
-                filt(*ch, w.chainEq);
+                filt(*ch, asRoomFilters(w.chainEq));   // a lánc sávjai a motor harangjai
                 if (w.lastMode == MeasureBypass::Off) filt(*ch, w.chainTonal);
             }
         }
@@ -1363,7 +1377,7 @@ static void testRealisticMicClickDcAndCal() {
     for (int i = 0; i < 60; ++i) {
         const float f = static_cast<float>(20.0 * std::pow(20000.0 / 20.0, static_cast<double>(i) / 59.0));
         float db = 0.0f;
-        for (const auto& b : wMic.micResponse) db += evalFilterDb(b, f);
+        for (const auto& b : wMic.micResponse) db += roomFilterDb(b, f);
         calCfg.micCal.push_back({ f, db, 0.0f });
     }
     const std::string resCal = runOnce(wMic, calCfg);
@@ -1604,8 +1618,10 @@ static void testM1AutoEqCutCap() {
         const float t120 = totalAt(res.correctionBands, 120.0f);
         std::printf("   -> 8m-3: összegzett vágás 120 Hz-en %+.2f dB\n", t120);
         CHECK(t120 <= -8.5f && t120 >= -10.3f, "8m-3 a 120 Hz-es módus vágása megmarad (-8,5..-10,3 dB, kapott: %+.2f dB)", t120);
+        // A csúcs Q-ja a görbe félérték-szélességéből értendő (RBJ szerint): a motor-Q-t erre számítjuk vissza
         float qMode = 0.0f;
-        for (const auto& b : res.correctionBands) if (std::fabs(b.freq - 120.0f) < 6.0f) qMode = b.q;
+        for (const auto& b : res.correctionBands)
+            if (std::fabs(b.freq - 120.0f) < 6.0f) qMode = static_cast<float>(bellQEngineToRbj(b.q, b.gainDb));
         CHECK(qMode >= 3.5f && qMode <= 7.0f, "8m-3 a módus vágásának Q-ja a csúcséhoz közeli (kapott: %.2f)", qMode);
     }
 
@@ -1968,20 +1984,24 @@ static void testR0Parity() {
          0.000184893608f,-0.065128684f,-0.2600317f,-0.793186903f,-1.75358117f,-2.58955479f,-2.91792846f},
     };
     static const std::vector<AutoEqBand> goldBands[2] = {
-        {{1,44.9256554f,-5.6710515f,5.01035976f},{1,106.921112f,3.0f,1.90064788f},{1,20000.0f,2.5f,1.0f},
-         {1,10900.1299f,1.24383485f,1.0f},{1,92.5341339f,-0.865065575f,2.67130423f},{1,116.605858f,0.58399421f,1.900648f},
-         {1,46.2430763f,-0.484959632f,1.09816957f},{1,155.683792f,0.327625453f,2.45456243f}},
-        {{1,44.9256554f,-3.22784996f,7.83079052f},{1,28.2916069f,3.0f,1.47694981f},{1,138.686493f,1.88151228f,1.20258451f},
-         {1,46.2430763f,-1.41354442f,5.0168395f},{1,4714.27539f,-1.32443929f,0.635237932f},{1,179.889114f,-0.691832066f,1.84722245f},
-         {1,11887.4463f,0.635593832f,1.0f},{1,42.4023399f,-0.534461498f,10.0f},{1,151.248505f,0.41215238f,0.775293529f},
-         {1,226.685272f,-0.394865483f,1.09432411f}},
+        {{1,44.9256554f,-5.6710515f,7.32906771f},{1,106.921112f,3.0f,2.26770043f},{1,20000.0f,2.5f,0.943404198f},
+         {1,13344.3613f,0.793609619f,0.917164028f},{1,92.5341339f,-0.864920855f,3.28734708f},{1,116.605858f,0.573485255f,2.19085097f},
+         {1,46.2430763f,-0.484332502f,4.11939955f},{1,20.0f,-0.363650113f,10.0f}},
+        {{1,44.9256554f,-3.22784996f,10.0f},{1,28.2916069f,3.0f,1.65071654f},{1,138.686493f,1.90412498f,1.22110403f},
+         {1,46.2430763f,-1.30906141f,7.13428116f},{1,4714.27539f,-1.32437837f,0.40357849f},{1,179.889114f,-0.708265066f,2.11689568f},
+         {1,42.4023399f,-0.502818584f,10.0f},{1,11548.7842f,0.491298854f,0.915344536f},{1,151.248505f,0.402131677f,0.597018123f},
+         {1,226.685272f,-0.387618989f,1.03274655f}},
     };
     // A sávok aranyértéke 2026-12-18 (M1) óta az M1-es kód kimenete: a vágás Q-ja a rácspontok közt interpolált
     // félérték-szélességből jön, és a vágás legfeljebb a simított többlet (300 Hz fölött legfeljebb 4 dB). Ezért a sávok
     // a régi (1d68577) kódéhoz képest szándékosan változtak; pl. a 0/0 eset első sávja 44,9 Hz -5,67 dB Q 4,32 helyett
     // -5,45 dB Q 5,31, és az 1/1 esetben az előerősítés -3,00 helyett -2,99 dB. A görbék aranyértéke 2026-12-21-ig változatlan volt (lásd fent: elő-rész). Az R0
     // célja (a keepIr semmit nem változtat) a keep=0 és a keep=1 eredmény bitre azonos voltának ellenőrzésével is megmarad.
-    static const float goldPreamp[2] = { -2.99999523f, -2.95410728f };
+    // 2026-12-22 (W1): a javaslat a motor harangképletével számol, ezért a sávok aranyértéke újra változott; a görbéké
+    // nem. Az első sáv frekvenciája és erősítése ugyanaz, a Q-ja a régi Q (5,010) átszámítva a motor Q-jára (7,329,
+    // bellQRbjToEngine); a későbbi, kis sávok a pontosabban számolt maradékból adódnak. Az előerősítés a 0/0 esetben
+    // -3,00 helyett -2,99 dB (az emelési korlát 0,01 dB-es tartaléka).
+    static const float goldPreamp[2] = { -2.98992491f, -2.94787955f };
     std::vector<AutoEqBand> gotBands[2][2];
     float gotPreamp[2][2] = {};
     for (int sc = 0; sc < 2; ++sc) {
@@ -2035,6 +2055,8 @@ static void testR0Parity() {
             std::printf("\n");
         }
     }
+    CHECK(std::fabs(gotBands[0][0][0].q - bellQRbjToEngine(5.01035976, -5.6710515)) < 1e-3,
+          "paritás: az első sáv Q-ja a W1 előtti Q átszámítva (%.4f)", gotBands[0][0][0].q);
     CHECK(goldOk, "paritás: a sávok és az előerősítés az aranyértékkel egyeznek (a mostani kimenet fent, ARANY sorok)");
 
     // A 300 ms-os ablakos szelet: régi értékek, és ugyanabban a buildben a hosszú IR kérése bitre nem változtatja
@@ -2140,7 +2162,7 @@ static void testPreRollFlatLoop() {
     for (const auto& p : r.rawResponse) {
         if (p.freq < 25.0f || p.freq > 250.0f) continue;
         float ref = 0.0f;
-        for (const auto& b : room.acousticFilters) ref += evalFilterDb(b, p.freq);
+        for (const auto& b : room.acousticFilters) ref += roomFilterDb(b, p.freq);
         if (std::fabs(p.magDb - ref) > worst) { worst = std::fabs(p.magDb - ref); worstF = p.freq; }
     }
     std::printf("   -> módusos szoba, 25–250 Hz: legnagyobb eltérés az analitikus menettől %.3f dB (%.1f Hz)\n", worst, worstF);
@@ -4424,7 +4446,8 @@ static void testU1VerifyMeasurement() {
     CHECK(w.modes.empty() && !s.busy(), "U1.4 pont nélkül a lánc érintetlen, nem fut semmi");
 
     // Korrekció nélküli mérés: Full, utána Off; az eredményben nincs verify_* mező
-    w.chainEq = { { 1, 60.0f, -8.0f, 4.0f } };   // a „beállított” korrekció (a Full mód nem hallja)
+    // a „beállított” korrekció (a Full mód nem hallja): a terem módusának pontos ellentettje a motor harangjával
+    w.chainEq = { { 1, 60.0f, -8.0f, static_cast<float>(bellQRbjToEngine(4.0, -8.0)) } };
     CHECK(s.startMeasurement(cfg, "mic1", err), "U1.5 korrekció nélküli mérés indul");
     const std::string base = waitFor(w, s, "measurement_result", 15.0);
     CHECK(!base.empty(), "U1.5 eredmény érkezett");
@@ -4550,13 +4573,13 @@ ee_analyzer::EqBandPod u2Bell(float f, float g, float q) {
     return b;
 }
 
-/** A motor rácsa (240 pont, 20 Hz – 20 kHz, log-egyenletes), rajta egy görbe a megadott szűrők összegéből. */
+/** A motor rácsa (240 pont, 20 Hz – 20 kHz, log-egyenletes), rajta egy (terem)görbe a megadott szűrők összegéből. */
 std::vector<FreqPoint> u2Curve(const std::vector<AutoEqBand>& filters) {
     std::vector<FreqPoint> c(240);
     for (int i = 0; i < 240; ++i) {
         c[i].freq = static_cast<float>(20.0 * std::pow(1000.0, i / 239.0));
         float v = 0.0f;
-        for (const auto& b : filters) v += evalFilterDb(b, c[i].freq);
+        for (const auto& b : filters) v += roomFilterDb(b, c[i].freq);
         c[i].magDb = v;
     }
     return c;
@@ -4733,7 +4756,7 @@ static void testU2Refine() {
     // ezért a vágás visszavehető (ez nem emelés a terem kioltásába), és nem kerül a kihagyott völgyek közé
     {
         const std::vector<EqBandPod> chain = { u2Bell(140.0f, -6.0f, 6.0f) };
-        const RefineResult r = refineEq(u2Curve({ { 1, 140.0f, -6.0f, 6.0f } }), flat, chain, 20.0f, 10, 3.0f, -24.0f, lim);
+        const RefineResult r = refineEq(u2Curve(asRoomFilters({ { 1, 140.0f, -6.0f, 6.0f } })), flat, chain, 20.0f, 10, 3.0f, -24.0f, lim);
         const float g = r.bands.empty() ? 0.0f : r.bands[0].gainDb;
         std::printf("   -> túl mély vágás: -6,00 -> %+.2f dB, kihagyott völgyek: %zu, összegzett csúcs %+.2f dB\n", g,
                     r.skippedDips.size(), u2PeakBoost(r.bands));
@@ -4746,7 +4769,7 @@ static void testU2Refine() {
     // új emelő sáv nem kell, és a teljes EQ sehol sem emel
     {
         const std::vector<EqBandPod> chain = { u2Bell(100.0f, -6.0f, 1.0f) };
-        const RefineResult r = refineEq(u2Curve({ { 1, 100.0f, -6.0f, 1.0f } }), flat, chain, 20.0f, 10, 3.0f, -24.0f, lim);
+        const RefineResult r = refineEq(u2Curve(asRoomFilters({ { 1, 100.0f, -6.0f, 1.0f } })), flat, chain, 20.0f, 10, 3.0f, -24.0f, lim);
         const float g = r.bands.empty() ? 0.0f : r.bands[0].gainDb;
         std::printf("   -> széles túl mély vágás: -6,00 -> %+.2f dB, új sáv: %d, összegzett csúcs %+.2f dB\n", g, r.added,
                     u2PeakBoost(r.bands));
@@ -4966,7 +4989,7 @@ static void testF0VerifyIrAndLeftLength() {
         w.roomL.delayMs = 3.0f;
         w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
         w.roomL.acousticFilters = { { 1, 60.0f, 8.0f, 4.0f } };
-        w.chainEq = { { 1, 60.0f, -8.0f, 4.0f } };
+        w.chainEq = { { 1, 60.0f, -8.0f, static_cast<float>(bellQRbjToEngine(4.0, -8.0)) } };
         SessionDeps deps = fakeDeps(w);
         deps.warmup = false;
         MeasurementSession s(std::move(deps));
@@ -6610,6 +6633,183 @@ static void testL4SumMeasure() {
     CHECK(s.verifyPointCount() == 1 && s.pointCount() == 1, "L4.9 1 ellenőrző és 1 nyers pont");
 }
 
+/**
+ * W1: a szobakorrekció javaslata ugyanazzal a harangképlettel számol, amit a motor megszólaltat. Minden összevetés a
+ * motor valódi EQ-jának válaszával (ee::Equalizer::response) történik, nem a számolás saját képletével.
+ */
+static void testW1EngineFormula() {
+    std::printf("[W1] A javaslat görbéje = a motor EQ-jának válasza (ee::Equalizer::response)\n");
+    using namespace l1;
+    namespace eea = ee_analyzer;
+    std::vector<float> fr;
+    for (int i = 0; i < 240; ++i) fr.push_back(static_cast<float>(20.0 * std::pow(1000.0, i / 239.0)));
+    auto engineDb = [&](const std::vector<AutoEqBand>& bs, uint32_t sr) {
+        std::vector<float> mag(fr.size(), 0.0f), ph(fr.size());
+        if (!bs.empty()) eea::ee::Equalizer::response(eqParams(bs, {}, 0), sr, fr.data(), fr.size(), mag.data(), ph.data());
+        return mag;
+    };
+    auto modelDb = [&](const std::vector<AutoEqBand>& bs, size_t i, double fs) {
+        float s = 0.0f;
+        for (const auto& b : bs) s += evalFilterDb(b, fr[i], fs);
+        return s;
+    };
+    constexpr double kTolDb = 0.05;
+
+    // 1. Egyedi harangok: keskeny és széles, −24 .. +6 dB, a hallható sáv elejétől a Nyquist közeléig
+    for (uint32_t sr : { 48000u, 96000u }) {
+        double worst = 0.0, rbjWorst12 = 0.0;
+        for (float f0 : { 30.0f, 60.0f, 200.0f, 1000.0f, 12000.0f })
+            for (float g : { -24.0f, -12.0f, -6.0f, -3.0f, 3.0f, 6.0f })
+                for (float q : { 0.3f, 0.7f, 1.0f, 2.0f, 4.0f, 10.0f }) {
+                    const std::vector<AutoEqBand> bs = { { 1, f0, g, q } };
+                    const auto e = engineDb(bs, sr);
+                    for (size_t i = 0; i < fr.size(); ++i) {
+                        worst = std::max(worst, static_cast<double>(std::fabs(modelDb(bs, i, sr) - e[i])));
+                        if (g == -12.0f && f0 < 1000.0f)
+                            rbjWorst12 = std::max(rbjWorst12, static_cast<double>(std::fabs(evalRbjBellDb(bs[0], fr[i]) - e[i])));
+                    }
+                }
+        std::printf("   -> egyedi harangok, %u Hz: legnagyobb eltérés %.4f dB (a régi, RBJ képlettel -12 dB-nél %.2f dB volt)\n",
+                    sr, worst, rbjWorst12);
+        CHECK(worst <= kTolDb, "W1.1 evalFilterDb = a motor harangja (%u Hz: %.4f dB)", sr, worst);
+        CHECK(rbjWorst12 > 1.5, "W1.1 az RBJ képlet -12 dB-nél láthatóan eltér, a próba érzékeny (%.2f dB)", rbjWorst12);
+    }
+
+    // 2. A Q átszámítása: a motor az átszámított Q-val pontosan a kívánt (RBJ szerinti) alakot szólaltatja meg
+    {
+        double worst = 0.0;
+        for (float g : { -15.0f, -12.0f, -6.0f, -1.0f, 3.0f })
+            for (float q : { 0.5f, 1.0f, 3.0f, 8.0f }) {
+                const AutoEqBand shape{ 1, 80.0f, g, q };
+                AutoEqBand b = shape;
+                b.q = static_cast<float>(bellQRbjToEngine(q, g));
+                CHECK(std::fabs(bellQEngineToRbj(b.q, g) - q) < 1e-4, "W1.2 az átszámítás megfordítható (%.1f dB, Q %.1f)", g, q);
+                const auto e = engineDb({ b }, 48000);
+                for (size_t i = 0; i < fr.size() && fr[i] < 1000.0f; ++i)
+                    worst = std::max(worst, static_cast<double>(std::fabs(evalRbjBellDb(shape, fr[i]) - e[i])));
+            }
+        std::printf("   -> átszámított Q-val a motor a kívánt alakot adja: legnagyobb eltérés %.4f dB\n", worst);
+        CHECK(worst <= kTolDb, "W1.2 bellQRbjToEngine: a megszólaló alak a kívánt (%.4f dB)", worst);
+    }
+
+    // 3. Teljes javaslatok szintetikus szobákra (a mérés útján: „Változó” simítás, finalize)
+    struct Room { const char* name; std::vector<AutoEqBand> filters; double maxRms; };   // maxRms: 30–500 Hz, 0 = nem vizsgált
+    const std::vector<Room> rooms = {
+        { "SyntheticRoom alap", SyntheticRoom{}.acousticFilters, 0.0 },
+        { "60 Hz +8 Q4", { { 1, 60.0f, 8.0f, 4.0f } }, 0.15 },
+        { "50 Hz +12 Q4", { { 1, 50.0f, 12.0f, 4.0f } }, 0.25 },
+        { "45 Hz +12 Q8 (keskeny)", { { 1, 45.0f, 12.0f, 8.0f } }, 0.6 },
+        { "70 Hz +12 Q1 (széles)", { { 1, 70.0f, 12.0f, 1.0f } }, 0.2 },
+        { "38/62/110 Hz módusok", { { 1, 38.0f, 12.0f, 6.0f }, { 1, 62.0f, 9.0f, 5.0f }, { 1, 82.0f, -6.0f, 3.0f }, { 1, 110.0f, 7.0f, 4.0f } }, 0.0 },
+        { "100 Hz -6 Q0,9 (emelés)", { { 1, 100.0f, -6.0f, 0.9f } }, 0.0 },
+        { "magas völgyek (emelés)", { { 1, 9000.0f, -4.0f, 0.8f }, { 1, 17000.0f, -5.0f, 0.8f } }, 0.0 },
+    };
+    for (const auto& room : rooms) {
+        MeasurementManager mgr;
+        MeasureConfig cfg;
+        cfg.targetType = "flat";
+        cfg.smoothingFraction = -1;
+        MeasureResult res;
+        for (float f : fr) {
+            float v = 0.0f;
+            for (const auto& b : room.filters) v += roomFilterDb(b, f);
+            res.rawResponse.push_back({ f, v, 0.0f });
+        }
+        res.smoothedResponse = smoothSpectrum(res.rawResponse, cfg.smoothingFraction);
+        mgr.finalize(cfg, res);
+        const auto& bands = res.correctionBands;
+        CHECK(!bands.empty(), "W1.3 %s: van javaslat", room.name);
+
+        const auto e48 = engineDb(bands, 48000), e96 = engineDb(bands, 96000);
+        double d48 = 0.0, d96 = 0.0, bass96 = 0.0, ss = 0.0;
+        int cnt = 0;
+        for (size_t i = 0; i < fr.size(); ++i) {
+            const float m48 = modelDb(bands, i, 48000.0);
+            d48 = std::max(d48, static_cast<double>(std::fabs(m48 - e48[i])));
+            d96 = std::max(d96, static_cast<double>(std::fabs(modelDb(bands, i, 96000.0) - e96[i])));
+            if (fr[i] <= 500.0f) {
+                float s48 = 0.0f, s96 = 0.0f;   // a mély sávok a mintavételtől függetlenek
+                for (const auto& b : bands)
+                    if (b.freq <= 500.0f) { s48 += evalFilterDb(b, fr[i]); s96 += evalFilterDb(b, fr[i], 96000.0); }
+                bass96 = std::max(bass96, static_cast<double>(std::fabs(s48 - s96)));
+                if (fr[i] >= 30.0f) {
+                    const double r = res.smoothedResponse[i].magDb + e48[i];
+                    ss += r * r;
+                    ++cnt;
+                }
+            }
+        }
+        const double rms = std::sqrt(ss / cnt);
+        std::printf("   -> %-24s %zu sáv: javaslat–motor 48 kHz %.4f dB, 96 kHz %.4f dB; maradék (motorral) %.2f dB\n", room.name,
+                    bands.size(), d48, d96, rms);
+        CHECK(d48 <= kTolDb && d96 <= kTolDb, "W1.3 %s: a javaslat görbéje = a motoré (%.4f / %.4f dB)", room.name, d48, d96);
+        CHECK(bass96 <= kTolDb, "W1.3 %s: 500 Hz alatt a 48 kHz-es számítás 96 kHz-en is érvényes (%.4f dB)", room.name, bass96);
+        if (room.maxRms > 0.0)
+            CHECK(rms < room.maxRms, "W1.3 %s: a megszólaló maradék kicsi (%.3f dB)", room.name, rms);
+
+        // A mai korlátok a megszólaló görbére, a motor minden mintavételén: emelés és a hozzá adott előerősítés
+        for (uint32_t sr : { 44100u, 48000u, 96000u, 192000u, 384000u }) {
+            const auto e = engineDb(bands, sr);
+            const float up = *std::max_element(e.begin(), e.end());
+            CHECK(up <= cfg.maxBoostDb + 0.02f, "W1.4 %s: %u Hz-en az összegzett emelés legfeljebb %.1f dB (%.3f)", room.name, sr,
+                  cfg.maxBoostDb, up);
+            CHECK(res.recommendedPreampDb <= -up + 0.03f, "W1.4 %s: %u Hz-en az előerősítés fedezi az emelést (%.2f / %.3f)",
+                  room.name, sr, res.recommendedPreampDb, up);
+        }
+        const AutoEqLimits lim{};
+        for (const auto& b : bands) {
+            const float qMax = b.freq > lim.fullCorrectionMaxHz ? lim.highMaxQ
+                               : b.gainDb > 0.0f                ? lim.maxBoostQ
+                               : b.freq > lim.modalMaxHz        ? lim.aboveModalMaxQ
+                                                                : lim.maxCutQ;
+            CHECK(b.q <= qMax + 1e-4f && b.q >= 0.0f, "W1.4 %s: a kiadott Q a korlátok között (%.1f Hz Q %.2f)", room.name, b.freq, b.q);
+        }
+    }
+
+    // 4. Finomító kör: a csillapított új sáv ugyanolyan széles, mint a javasolt (a Q-t a mintakeresés igazítja)
+    {
+        const std::vector<FreqPoint> flat = u2Curve({});
+        const auto ver = u2Curve({ { 1, 80.0f, 12.0f, 3.0f } });
+        const AutoEqLimits lim{};
+        const AutoEqResult one = calculateAutoEq(ver, flat, 1, 3.0f, -24.0f, lim);
+        const RefineResult r = refineEq(ver, flat, {}, 20.0f, 1, 3.0f, -24.0f, lim);
+        CHECK(one.bands.size() == 1 && r.added == 1 && r.bands.size() == 1, "W1.5 egy új sáv");
+        const double shape0 = bellQEngineToRbj(one.bands[0].q, one.bands[0].gainDb);
+        const double shape1 = bellQEngineToRbj(r.bands[0].q, r.bands[0].gainDb);
+        std::printf("   -> finomítás: javasolt %+.2f dB Q %.2f (alak-Q %.2f), csillapítva %+.2f dB Q %.2f (alak-Q %.2f)\n",
+                    one.bands[0].gainDb, one.bands[0].q, shape0, r.bands[0].gainDb, r.bands[0].q, shape1);
+        // A mintakeresés a skálázott célhoz illeszt (kisebb erősítésnél a görbe alakja kissé más), ezért 10 % tűrés
+        CHECK(std::fabs(shape1 / shape0 - 1.0) < 0.10, "W1.5 a csillapított sáv szélessége a javasolté (%.2f / %.2f)", shape1, shape0);
+    }
+
+    // 5. Útonkénti EQ (keresztváltó): RBJ harang. A híd az átszámított Q-t adja át; a két görbe azonos
+    {
+        const AutoEqBand b{ 1, 80.0f, -12.0f, 4.0f };
+        eea::multiout::Biquad bq;
+        bq.eqBand(1, b.freq, b.gainDb, bellQEngineToRbj(b.q, b.gainDb), 48000.0);
+        const auto e = engineDb({ b }, 48000);
+        double worst = 0.0;
+        for (size_t i = 0; i < fr.size(); ++i)
+            worst = std::max(worst, std::fabs(20.0 * std::log10(std::abs(bq.eval(fr[i], 48000.0))) - e[i]));
+        std::printf("   -> útonkénti EQ az átszámított Q-val: legnagyobb eltérés a fő EQ-tól %.4f dB\n", worst);
+        CHECK(worst <= kTolDb, "W1.6 az útonkénti EQ az átszámított Q-val a fő EQ görbéjét adja (%.4f dB)", worst);
+    }
+
+    // 6. Tájékoztató: a polcok közelítő képlete nem a motoré (a javaslat nem ad polcot)
+    for (int type : { 5, 3 })
+        for (float q : { 0.5f, 0.7f, 1.0f, 2.0f }) {
+            const std::vector<AutoEqBand> bs = { { type, type == 5 ? 100.0f : 5000.0f, 6.0f, q } };
+            const auto e = engineDb(bs, 48000);
+            double worst = 0.0, at = 0.0;
+            for (size_t i = 0; i < fr.size(); ++i) {
+                const double d = std::fabs(modelDb(bs, i, 48000.0) - e[i]);
+                if (d > worst) { worst = d; at = fr[i]; }
+            }
+            std::printf("   -> tájékoztató: %s polc +6 dB Q %.1f: a közelítő képlet eltérése a motortól %.2f dB (%.0f Hz-en)\n",
+                        type == 5 ? "alsó" : "felső", q, worst, at);
+        }
+}
+
 static void testL1BassJoint() {
     std::printf("[L1] Basszus-összhang: együttes optimalizáló (bass_joint.hpp)\n");
     using namespace l1;
@@ -6637,12 +6837,11 @@ static void testL1BassJoint() {
             std::printf("   -> minimálfázisú modell a motor görbéjéhez (decramp %d): max %.4f dB, %.3f fok\n", dec, dm, dp);
             CHECK(dm < 0.02 && dp < 0.2, "1.1 a szakaszok komplex átvitele = a motoré (decramp %d: %.4f dB, %.3f fok)", dec, dm, dp);
         }
-        // Tájékoztató: az auto_eq.hpp evalFilterDb a harangot a szokásos (RBJ) Q-val számolja; a motor RLC BT harangja
-        // más sávszélességű (lásd a jelentést)
+        // Tájékoztató: ugyanaz a harang a motor képletével (evalFilterDb is ezzel számol) és a szokásos (RBJ) Q-val
         const AutoEqBand b{ 1, 40.0f, 6.0f, 4.0f };
         const double eng = 20.0 * std::log10(std::abs(bassBandResponse(b, 48000.0, 46.0)));
-        std::printf("   -> tájékoztató: 40 Hz, +6 dB, Q 4 harang 46 Hz-en: motor %.2f dB, evalFilterDb %.2f dB\n", eng,
-                    evalFilterDb(b, 46.0f));
+        std::printf("   -> tájékoztató: 40 Hz, +6 dB, Q 4 harang 46 Hz-en: motor %.2f dB, evalFilterDb %.2f dB, RBJ %.2f dB\n", eng,
+                    evalFilterDb(b, 46.0f), evalRbjBellDb(b, 46.0f));
     }
 
     // 2. Mély biquad nagy mintavételen (a terv kérése: 384 kHz, 15 Hz): a modell és a motor görbéje pontos.
@@ -7202,6 +7401,12 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: az L1 szakasz sikeres\n");
         return 0;
     }
+    // "test_room w1": csak a W1 szakasz (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "w1") {
+        testW1EngineFormula();
+        std::printf("\nSIKER: a W1 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room l0": csak a basszus-összhang L0 szakasza (a mutánspróbához)
     if (argc > 1 && std::string(argv[1]) == "l0") {
         testL0BassPair();
@@ -7324,6 +7529,7 @@ int main(int argc, char** argv) {
     testB1ExcessCommon();
     testL0BassPair();
     testL1BassJoint();
+    testW1EngineFormula();
     testL4SumMeasure();
     testS5Alignment();
     k2remote::codecAndHub();
