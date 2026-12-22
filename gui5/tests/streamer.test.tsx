@@ -286,6 +286,44 @@ describe("Streamer-cél a felületen", () => {
     expect(useSystemStore.getState().toasts.map((x) => x.text)).toEqual(["A lejátszó ezt a formátumot nem fogadja."]);
   });
 
+  it("az átugrott számot megnevezi: növekedésenként egyszer, az első üzenetnél nem", () => {
+    const texts = () => useSystemStore.getState().toasts.map((x) => x.text);
+    const skip = (seq: number, extra: Record<string, unknown> = {}) =>
+      target({ skipped: { seq, count: 1, reason: "format", title: "Tavasz", ...extra } });
+
+    // az oldal betöltésekor a motor egy korábbi átugrást is jelenthet: arról nem szólunk
+    ingest(skip(3));
+    expect(texts()).toEqual([]);
+
+    ingest(skip(4));
+    ingest(skip(4));
+    ingest(skip(4, { title: "Más" }));
+    expect(texts()).toEqual(["Kihagyva: „Tavasz”. A lejátszó ezt a formátumot nem fogadja."]);
+
+    // a következő értesítés az előző helyére lép
+    ingest(skip(6, { count: 2, reason: "file", title: "Nyár" }));
+    expect(texts()).toEqual(["2 szám kihagyva, az utolsó: „Nyár”. A fájlt nem lehet átadni a lejátszónak."]);
+  });
+
+  it("átugrás: cím nélkül az ok látszik; célváltás után az új célnál is szól; mező nélküli motornál nem", () => {
+    const texts = () => useSystemStore.getState().toasts.map((x) => x.text);
+    ingest(target());
+    ingest(localTarget());
+    ingest(target({ id: "uuid:dac" }));
+    expect(texts()).toEqual([]);
+    ingest(target({ id: "uuid:dac", skipped: { seq: 9, count: 1, reason: "resource", title: "" } }));
+    expect(texts()).toEqual(["A lejátszó nem éri el a fájlt."]);
+  });
+
+  it("az átugrás angolul, a címben lévő {reason} és $ szó szerint marad", () => {
+    useAppStore.setState({ lang: "en" });
+    ingest(target());
+    ingest(target({ skipped: { seq: 1, count: 1, reason: "format", title: "A$$ {reason}" } }));
+    expect(useSystemStore.getState().toasts.map((x) => x.text)).toEqual([
+      "Skipped: “A$$ {reason}”. The player does not accept this format.",
+    ]);
+  });
+
   it("a választó: első megnyitáskor keres, listáz, és választáskor leállítja a rádiót", () => {
     render(<PlayerBar />);
     ingest(localTarget());

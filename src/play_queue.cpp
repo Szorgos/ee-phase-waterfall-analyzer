@@ -203,6 +203,7 @@ void PlayQueue::refreshPlayer() {
 
 bool PlayQueue::openIndex(size_t index, int dir, std::string* error) {
     std::string lastError = "unknown";
+    std::vector<std::pair<QueueItem, std::string>> skipped;   // az átugrott tételek és okuk
     for (int tries = 0; tries < kMaxSkip; ++tries) {
         QueueItem item;
         uint64_t uid;
@@ -214,12 +215,14 @@ bool PlayQueue::openIndex(size_t index, int dir, std::string* error) {
         }
         std::string path, e;
         if (resolve_ && resolve_(item.id, path) && out().open(path, item, uid, &e)) {
+            for (const auto& s : skipped) out().skipped(s.first, s.second);
             std::lock_guard<std::mutex> lk(m_);
             currentUid_ = uid;
             if (save_) { save_(docLocked(indexOfLocked(uid))); savedUid_ = uid; }
             return true;
         }
         if (!e.empty()) lastError = e;
+        skipped.emplace_back(std::move(item), e);
         if (dir < 0 && index == 0) break;
         index = dir < 0 ? index - 1 : index + 1;
     }

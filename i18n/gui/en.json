@@ -680,6 +680,8 @@
   "streamer.stPaused": "Paused",
   "streamer.stStopped": "Stopped",
   "streamer.stTaken": "Another app is controlling it. Press Play to take it back.",
+  "streamer.skipped": "Skipped: “{title}”. {reason}",
+  "streamer.skippedMany": "{n} tracks skipped, last: “{title}”. {reason}",
   "streamer.err.format": "The player does not accept this format.",
   "streamer.err.resource": "The player cannot access the file.",
   "streamer.err.transition": "The player cannot do this right now.",

@@ -205,8 +205,21 @@ public:
         {
             std::lock_guard<std::mutex> lk(m_);
             if (id == s_.id) {
-                if (!id.empty() && s_.status == "error") {   // ugyanaz újra: új kapcsolódási kísérlet
-                    pushLocked(Cmd::Connect);
+                if (!id.empty() && s_.status == "error") {   // ugyanaz újra: új kísérlet
+                    if (s_.token != 0 && !s_.path.empty()) {
+                        // Van betöltött tétel: az indul újra (az Open szükség esetén kapcsolódik is). Csak kapcsolódásnál
+                        // az állapot "connecting"-ben maradna: a tétel miatt "idle" nem lehet, de semmi nem indítaná el.
+                        Cmd c;
+                        c.kind = Cmd::Open;
+                        c.gen = gen_;
+                        c.token = s_.token;
+                        c.path = s_.path;
+                        c.item = s_.item;
+                        c.value = positionLocked();
+                        cmds_.push_back(std::move(c));
+                    } else {
+                        pushLocked(Cmd::Connect);
+                    }
                     setStatusLocked("connecting", "");
                     cv_.notify_all();
                 }
@@ -234,6 +247,7 @@ public:
                 pushLocked(Cmd::Connect);
             }
             s_ = fresh;
+            skip_.count = skipRun_ = 0;   // az új célnál még nem volt átugrás (a seq tovább nő)
             transferPos_ = idx >= 0 ? pos : -1.0;
             active_ = !id.empty();
             bumpLocked();
@@ -270,6 +284,9 @@ public:
         if (s_.muted >= 0) j += std::string(",\"muted\":") + (s_.muted ? "true" : "false");   // ismeretlennél nincs mező
         j += std::string(",\"fixedVolume\":") + (s_.fixedVolume ? "true" : "false");
         j += num;
+        if (!s_.id.empty() && skip_.count > 0)
+            j += ",\"skipped\":{\"seq\":" + std::to_string(skip_.seq) + ",\"count\":" + std::to_string(skip_.count) +
+                 ",\"reason\":" + str(skip_.reason) + ",\"title\":" + str(skip_.title) + "}";
         return j + "}";
     }
 
@@ -390,6 +407,7 @@ public:
         if (mime.empty()) return fail("format");
         std::lock_guard<std::mutex> lk(m_);
         if (s_.capsReady && !cp::sinkAccepts(s_.sink, mime)) return fail("format");   // a streamer nem fogadja
+        skipRun_ = 0;   // új indítás: az átugrások új sorozata
         s_.token = token;
         s_.item = item;
         s_.path = path;
@@ -463,6 +481,12 @@ public:
         cv_.notify_all();
     }
 
+    /** A sor ezt ugrotta át, mielőtt az open() sikerült ("format", "file"; üres: a fájl nem található). */
+    void skipped(const player::QueueItem& item, const std::string& error) override {
+        std::lock_guard<std::mutex> lk(m_);
+        if (active_.load()) noteSkipLocked(item, "", error == "format" ? "format" : "file");
+    }
+
     // ------------------------------------------------------------------ teszthez
 
     const ms::MediaServer& mediaServer() const { return server_; }
@@ -516,6 +540,13 @@ private:
         bool noMute = false;                // nincs GetMute: az esemény Mute mezőjét sem vesszük át (nincs mivel állítani)
     };
 
+    /** Az utolsó átugrás (a streamer_target "skipped" mezője, m_ alatt). */
+    struct Skip {
+        uint64_t seq = 0;            // minden átugrott tételnél nő: a kliens ebből látja, hogy új (célváltáskor sem csökken)
+        int count = 0;               // az egymás után átugrott tételek száma; 0: ennél a célnál még nem volt
+        std::string reason, title;   // az utolsó átugrott tétel: "format" | "resource" | "file", és a címe
+    };
+
     /** A munkaszál kapcsolata (csak a munkaszál írja / olvassa, kivéve a jelzett mezőket). */
     struct Conn {
         bool connected = false;
@@ -565,6 +596,15 @@ private:
         c.kind = k;
         c.gen = gen_;
         cmds_.push_back(std::move(c));
+    }
+    /** Egy tétel kimaradt, a következő szól (vagy a sor véget ért). */
+    void noteSkipLocked(const player::QueueItem& item, const std::string& path, const std::string& reason) {
+        ++skip_.seq;
+        skip_.count = ++skipRun_;
+        skip_.reason = reason;
+        skip_.title = item.title.empty() ? fileStem(path) : item.title;
+        logLine("Átugorva (" + reason + "): " + skip_.title);
+        bumpLocked();
     }
     double positionLocked() const {
         double p = s_.pos;
@@ -989,8 +1029,7 @@ private:
         std::string url, didl, mime;
         int id = 0;
         if (!publish(path, item, url, didl, mime, id)) {
-            setStatus(gen, "error", "file");
-            skipFrom(gen, token);
+            if (!skipFrom(gen, token, path, item, "file", false)) openFailed(gen, "file");
             return;
         }
         conn_.audioAtPlay = server_.stats().audio;   // a SetURI előtt: van streamer, amely már erre letölt
@@ -1011,8 +1050,8 @@ private:
             }
             const std::string code = r.err == "upnp" ? errorForUpnp(r.upnp) : "renderer";
             logLine("A streamer nem játssza le (" + r.err + " " + std::to_string(r.upnp) + "): " + code);
-            setStatus(gen, "error", code);
-            if (code == "format" || code == "resource") skipFrom(gen, token);
+            const bool skippable = code == "format" || code == "resource";
+            if (!skippable || !skipFrom(gen, token, path, item, code, false)) openFailed(gen, code);
             return;
         }
         conn_.curToken = token;
@@ -1038,6 +1077,16 @@ private:
         });
     }
 
+    /** A tétel nem indult el, és nincs mire továbblépni. A streameren az előző szám még szólhat: leállítjuk, különben a
+     *  „szól” jelzése eltüntetné a hibát (a fájlját a doOpen már visszavonta). */
+    void openFailed(uint64_t gen, const std::string& code) {
+        setStatus(gen, "error", code);
+        if (conn_.curToken == 0) return;
+        conn_.curToken = 0;
+        conn_.watching = false;
+        conn_.client->stop();
+    }
+
     /** A médiakiszolgálónk címe (bármely tokennel): http://<bind>:<port>/m/ vagy /c/. */
     bool ownServerUri(const std::string& uri) const {
         if (!server_.running()) return false;
@@ -1045,23 +1094,39 @@ private:
         return uri.rfind(base + "m/", 0) == 0 || uri.rfind(base + "c/", 0) == 0;
     }
 
-    /** A token utáni tétel (a 714-es / nem nyitható tétel átugrása). */
-    void skipFrom(uint64_t gen, uint64_t token) {
-        if (++conn_.formatSkips > kMaxFormatSkips) return;
+    /**
+     * A nem lejátszható tétel (token, reason: "format" | "resource" | "file") átugrása: a következő lejátszható indul, a
+     * kimaradtak a "skipped" mezőbe kerülnek. false: nincs ilyen, a streameren nem indult semmi (az állapotot a hívó
+     * írja); a kimaradtakat ekkor csak noteAtEnd mellett jelezzük (különben a hívó hibája szól róluk).
+     */
+    bool skipFrom(uint64_t gen, uint64_t token, const std::string& skipPath, const player::QueueItem& skipItem,
+                  const std::string& reason, bool noteAtEnd) {
+        struct Missed {
+            player::QueueItem item;
+            std::string path, reason;
+        };
+        std::vector<Missed> missed{ { skipItem, skipPath, reason } };
         std::string path;
         uint64_t nt = 0;
         player::QueueItem item;
-        for (int guard = 0; guard < kMaxFormatSkips; ++guard) {
-            if (queue_.nextAfter(token, path, nt, &item) != 1 || nt == token) {
-                update(gen, [&](State& s) { s.token = 0; bumpLocked(); });
-                return;
+        bool found = false;
+        if (++conn_.formatSkips <= kMaxFormatSkips) {
+            for (int guard = 0; guard < kMaxFormatSkips; ++guard) {
+                if (queue_.nextAfter(token, path, nt, &item) != 1 || nt == token) break;
+                found = !path.empty() && preCheck(path);
+                if (found) break;
+                missed.push_back({ item, path, path.empty() ? "file" : "format" });   // nem található / nem fogadott: tovább
+                token = nt;
             }
-            std::string err;
-            if (!path.empty() && preCheck(path)) break;
-            token = nt;   // nem oldható fel / nem fogadott: tovább
-            path.clear();
         }
-        if (path.empty()) return;
+        if (found || noteAtEnd)
+            update(gen, [&](State&) {
+                for (const auto& x : missed) noteSkipLocked(x.item, x.path, x.reason);
+            });
+        if (!found) {
+            update(gen, [&](State& s) { s.token = 0; bumpLocked(); });
+            return false;
+        }
         update(gen, [&](State& s) {
             s.token = nt;
             s.item = item;
@@ -1072,6 +1137,7 @@ private:
             bumpLocked();
         });
         doOpen(gen, nt, path, item, 0.0);
+        return true;
     }
 
     /** A fájl mehet-e a streamerre (a sor előzetes szűrője, open() szerint). */
@@ -1215,7 +1281,8 @@ private:
             return;
         }
         std::string ts;
-        if (!conn_.eventsOk || conn_.transport.empty() || !busy) {
+        // indulás közben mindig kérdezünk: ha a „PLAYING” eseménye elveszett, különben "connecting"-ben ragadna
+        if (!conn_.eventsOk || conn_.transport.empty() || !busy || st == "connecting") {
             cp::TransportInfo ti;
             r = conn_.client->getTransportInfo(ti);
             if (!r.ok()) {
@@ -1274,7 +1341,10 @@ private:
         if (!ts.empty()) {
             const std::string prev = conn_.transport;
             conn_.transport = ts;
-            if (ts == "PLAYING") conn_.formatSkips = 0;
+            if (ts == "PLAYING") {
+                conn_.formatSkips = 0;
+                update(gen, [&](State&) { skipRun_ = 0; });
+            }
             // a szám vége a tartalék úton (nincs vagy nem működik a SetNext): STOPPED a hossz közelében
             if ((ts == "STOPPED" || ts == "NO_MEDIA_PRESENT") && prev == "PLAYING" && conn_.curToken != 0 && now >= conn_.quietUntil) {
                 double d = 0.0, lp = 0.0;
@@ -1328,16 +1398,16 @@ private:
         uint64_t nt = 0;
         player::QueueItem item;
         const int r = queue_.nextAfter(tok, path, nt, &item);
-        if (r != 1) {   // a sor vége
+        const auto ended = [&] {   // a sor vége
             conn_.curToken = 0;
             update(gen, [&](State& s) {
                 s.pos = s.dur;
                 setStatusLocked("stopped", "");
             });
-            return;
-        }
+        };
+        if (r != 1) return ended();
         if (path.empty() || !preCheck(path)) {
-            skipFrom(gen, nt);
+            if (!skipFrom(gen, nt, path, item, path.empty() ? "file" : "format", true)) ended();
             return;
         }
         update(gen, [&](State& s) {
@@ -1536,6 +1606,8 @@ private:
     bool quitAfterCmds_ = false;
     bool quit_ = false;
     State s_;
+    Skip skip_;
+    int skipRun_ = 0;   // az utolsó „szól” (vagy új indítás) óta átugrott tételek
     double transferPos_ = -1.0;
     std::map<std::string, streamer::Device> devices_;
     std::map<std::string, cp::SinkInfo> sinks_;

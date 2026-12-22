@@ -1455,6 +1455,11 @@ export interface StreamerTargetMessage {
   fixedVolume?: boolean;
   posSec?: number;
   durSec?: number;
+  /**
+   * Az utolsó átugrott szám; nincs mező, ha ennél a célnál még nem volt. `seq` minden átugrott számnál nő; `count`: ennyi
+   * maradt ki egymás után; `title`, `reason` ("format" | "resource" | "file"): az utolsó kimaradté.
+   */
+  skipped?: { seq?: number; count?: number; reason?: string; title?: string };
 }
 
 export interface StreamerDevice {

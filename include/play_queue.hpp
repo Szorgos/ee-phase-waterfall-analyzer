@@ -60,6 +60,8 @@ public:
     virtual media::Info info() const = 0;
     /** A sor változott: az előre betöltött (a streamernél az előre megadott) következő szám érvénytelen. */
     virtual void dropPrefetched() = 0;
+    /** Az imént megnyitott tétel előtt ezt a sor átugrotta (error: az open() hibája; üres: a fájl nem található). */
+    virtual void skipped(const QueueItem& item, const std::string& error) { (void)item; (void)error; }
 };
 
 class PlayQueue {

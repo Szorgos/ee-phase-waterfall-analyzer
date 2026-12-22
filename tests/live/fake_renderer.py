@@ -13,6 +13,7 @@ Hibamódok (kapcsolók):
   --slow BPS         a letöltés lassú (bájt / s)
   --no-fetch         a Play után nem tölt le (a motornak "no_fetch" hibát kell jeleznie)
   --error500         a SetAVTransportURI-ra HTTP 500, SOAP-hiba nélkül
+  --lose-playing     a Play után TRANSITIONING, 1,5 s múlva PLAYING, de erről nem küld eseményt (elveszett NOTIFY)
   --vanish-after S   az első Play után S másodperccel eltűnik (HTTP, SSDP), --vanish-for másodpercre; utána új
                      porton tér vissza ugyanazzal az UDN-nel, alapállapotban (mint egy újraindult eszköz)
   --takeover-after S az első Play után S másodperccel „másik vezérlő” idegen címet tesz be és lejátssza
@@ -91,6 +92,8 @@ class Renderer:
         self.httpd = None
         self.online = False
         self.fetch_gen = 0
+        self.go_at = None       # --lose-playing: ekkor lesz a TRANSITIONING-ból PLAYING
+        self.again_at = None    # --lose-playing: a TRANSITIONING esemény megismétlése
         self.nq = queue.Queue()
         threading.Thread(target=self.notifier, daemon=True).start()
 
@@ -193,7 +196,15 @@ class Renderer:
         taken = False
         while True:
             time.sleep(0.1)
+            if self.again_at is not None and time.time() >= self.again_at:
+                self.again_at = None
+                self.notify("avt")   # TRANSITIONING még egyszer: a Play válasza után biztosan megérkezik
             with self.lock:
+                if self.go_at is not None and time.time() >= self.go_at:
+                    self.go_at = None
+                    if self.state == "TRANSITIONING":
+                        self.set_state("PLAYING")   # esemény nélkül
+                        self.log(ev="silent_playing")
                 if self.state == "PLAYING" and self.pos() >= self.a.track_sec:
                     if self.next_uri:
                         self.uri, self.meta, self.next_uri, self.next_meta = self.next_uri, self.next_meta, "", ""
@@ -302,6 +313,10 @@ class Renderer:
                     if self.state != "PAUSED_PLAYBACK":
                         self.pos_base = 0.0
                         self.fetch(self.uri)
+                    if self.a.lose_playing:
+                        self.set_state("TRANSITIONING")
+                        self.again_at, self.go_at = time.time() + 0.4, time.time() + 1.5
+                        return 200, {}
                     self.set_state("PLAYING")
                     if self.first_play is None:
                         self.first_play = time.time()
@@ -497,6 +512,7 @@ def main():
     p.add_argument("--slow", type=float, default=0.0)
     p.add_argument("--no-fetch", action="store_true")
     p.add_argument("--error500", action="store_true")
+    p.add_argument("--lose-playing", action="store_true")
     p.add_argument("--vanish-after", type=float, default=0.0)
     p.add_argument("--vanish-for", type=float, default=6.0)
     p.add_argument("--takeover-after", type=float, default=0.0)
