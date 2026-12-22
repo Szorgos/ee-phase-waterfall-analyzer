@@ -730,7 +730,7 @@
   "ao.exclusive": "Özel mod (WASAPI exclusive)",
   "ao.exclusiveHint": "Oynatıcı ses kartını tek başına kullanır: Windows mikseri ve Equalizer APO atlanır, dosya kendi örnekleme hızında çalar ve DSP zinciri program içinde çalışır. Bu sırada diğer uygulamalar bu aygıttan ses çalamaz. Oynatma sırasında geçiş yapmak sesi kısa süreliğine keser.",
   "ao.exclusiveAlsa": "Özel mod (doğrudan ALSA)",
-  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
+  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track; immediately for a DSD track when native DSD is on. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
   "ao.exclusiveHog": "Özel mod (hog mode)",
   "ao.exclusiveHogHint": "Oynatıcı DAC'yi tek başına kullanır: macOS ses sistemi onu devreder, dosya kendi örnekleme hızında dönüştürme olmadan çalar, DSP zinciri program içinde çalışır ve ses düzeyi dijitaldir. Bu sırada diğer programlar bu aygıttan ses çalamaz. Bir sonraki parçadan itibaren geçerlidir.",
   "ao.exclVol": "Özel modda ses seviyesi",

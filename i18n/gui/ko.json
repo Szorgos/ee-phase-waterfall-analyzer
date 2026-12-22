@@ -494,7 +494,7 @@
   "ao.exclusive": "단독 모드 (WASAPI 단독)",
   "ao.exclusiveHint": "플레이어가 사운드 카드를 단독으로 사용합니다: Windows 믹서와 Equalizer APO가 우회되고 파일이 고유 샘플 레이트로 재생되며 DSP 체인이 프로그램 내부에서 실행됩니다. 다른 프로그램은 동시에 이 장치에서 재생할 수 없습니다. 재생 중 전환 시 소리가 잠시 끊깁니다.",
   "ao.exclusiveAlsa": "독점 모드(직접 ALSA)",
-  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
+  "ao.exclusiveAlsaHint": "The player uses the DAC on its own: PipeWire releases it, the file plays at its own sample rate without conversion, the DSP chain runs inside the program and the volume is digital. Other programs can't play on this device meanwhile. Takes effect from the next track; immediately for a DSD track when native DSD is on. While the active crossover is on, exclusive mode is paused and the player goes through the crossover.",
   "ao.exclusiveHog": "독점 모드(hog mode)",
   "ao.exclusiveHogHint": "플레이어가 DAC를 단독으로 사용합니다: macOS 오디오 시스템이 DAC를 양보하고, 파일은 변환 없이 고유 샘플 레이트로 재생되며, DSP 체인은 프로그램 안에서 실행되고 볼륨은 디지털입니다. 그동안 다른 프로그램은 이 장치에서 재생할 수 없습니다. 다음 곡부터 적용됩니다.",
   "ao.frames": "{n} 샘플 ({ms} ms)",

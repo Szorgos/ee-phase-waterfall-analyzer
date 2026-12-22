@@ -4578,6 +4578,47 @@ static void testUpsampleTapsDraining() {
     fs::remove(wavPath, ec);
 }
 
+// A megnyitási horgok beállítása (openOptions): egy megnyitáson belül egységes és változatlan, utána a legutóbbi látszik
+static void testOpenOptionsSnapshot() {
+    std::printf("\n[26] A megnyitási horgok beállítása (openOptions): egységes másolat, zár nélkül\n");
+    struct HookOutput : FakeOutput {
+        FilePlayer* p = nullptr;
+        int mixed = 0, changed = 0;
+        bool open(uint32_t sr, RenderFn r, std::string* e) override {
+            const auto a = p->openOptions();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));   // közben a másik szál élesítene
+            const auto b = p->openOptions();
+            const bool fixed = a.mode() == audioopt::RateMode::Fixed;
+            if (a.fixedRate != (fixed ? 44100u : 96000u) || a.keepAwake != (fixed ? 0 : 1)) ++mixed;
+            if (a.rateMode != b.rateMode || a.fixedRate != b.fixedRate || a.keepAwake != b.keepAwake) ++changed;
+            return FakeOutput::open(sr, std::move(r), e);
+        }
+    };
+    const std::string path = tmpPath("aq_open_options.wav");
+    writeWavFloat(path, 48000, 2, std::vector<float>(48000 * 2, 0.0f));
+    auto* out = new HookOutput;
+    FilePlayer p{ std::unique_ptr<PlayerOutput>(out) };
+    out->p = &p;
+    audioopt::AudioOptions fixed, follow;
+    fixed.rateMode = audioopt::RateMode::Fixed; fixed.fixedRate = 44100; fixed.keepAwake = false;
+    follow.rateMode = audioopt::RateMode::Follow; follow.fixedRate = 96000; follow.keepAwake = true;
+    p.setUpsampleOptions(fixed);
+    std::atomic<bool> quit{false};
+    std::thread t([&] { for (int i = 0; !quit; ++i) p.setUpsampleOptions(i % 2 ? fixed : follow); });
+    bool ok = true;
+    for (int i = 0; i < 100; ++i) { p.stop(); ok = p.open(path) && ok; }
+    quit = true;
+    t.join();
+    CHECK(ok && out->opens == 100, "100 megnyitás folyamatos élesítés közben (%d)", out->opens.load());
+    CHECK(out->mixed == 0 && out->changed == 0, "megnyitás közben nem keveredik (%d) és nem változik (%d)", out->mixed, out->changed);
+    p.setUpsampleOptions(follow);
+    const auto last = p.openOptions();
+    CHECK(last.mode() == audioopt::RateMode::Follow && last.fixedRate == 96000 && last.keepAwake, "a legutóbb élesített beállítás látszik");
+    p.stop();
+    std::error_code ec;
+    fs::remove(path, ec);
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);   // hiba esetén se vesszen el a kimenet (pl. CI, átirányítás)
     std::printf("========================================================\n");
@@ -4612,6 +4653,7 @@ int main() {
     testPauseResumeDeclick();
     testPreDspInputModified();
     testUpsampleTapsDraining();
+    testOpenOptionsSnapshot();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

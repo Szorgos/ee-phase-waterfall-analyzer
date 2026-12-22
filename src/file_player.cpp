@@ -1397,6 +1397,8 @@ void FilePlayer::setUpsample(bool on) {
 void FilePlayer::setUpsampleOptions(const audioopt::AudioOptions& opts) {
     std::lock_guard<std::mutex> lk(m_);
     upsampleOpts_ = opts;
+    openOptions_.store({ static_cast<uint32_t>(std::max(0, opts.fixedRate)), static_cast<uint16_t>(opts.rateMode),
+                         static_cast<uint16_t>(opts.keepAwake) });
     upsampleEnabled_ = (opts.upsampleRule != audioopt::UpsampleRule::Off);
     coreWanted_ = load::affinitySupported() ? opts.dedicatedCore : -1;
 }

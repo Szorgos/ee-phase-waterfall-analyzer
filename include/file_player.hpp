@@ -183,6 +183,16 @@ public:
     void setUpsample(bool on);
     /** Felmintavételezés beállításainak átadása az AudioOptions alapján. */
     void setUpsampleOptions(const audioopt::AudioOptions& opts);
+    /** A megnyitási horgoknak kellő beállítások egységes másolata (egyetlen atomikus szó, bármely szálról, zár nélkül). */
+    struct OpenOptions {
+        uint32_t fixedRate = 0;
+        uint16_t rateMode = 0;    // audioopt::RateMode
+        uint16_t keepAwake = 0;
+        audioopt::RateMode mode() const { return static_cast<audioopt::RateMode>(rateMode); }
+    };
+    /** A setUpsampleOptions() a lejátszó zárja alatt cseréli, a megnyitás ugyanazt a zárat tartja: egy megnyitáson
+     *  belül ez és a felmintavételezés beállítása mindig ugyanabból az élesítésből való. */
+    OpenOptions openOptions() const { return openOptions_.load(); }
     bool isUpsampleActive() const { return upsampleActive_.load(); }
     uint32_t upsampleSrcRate() const { return upsampleSrcRate_.load(); }
     uint32_t upsampleTargetRate() const { return upsampleTargetRate_.load(); }
@@ -513,6 +523,8 @@ private:
 
     // Felmintavételezés belső állapota és átalakító motorja
     audioopt::AudioOptions upsampleOpts_;
+    std::atomic<OpenOptions> openOptions_{OpenOptions{}};
+    static_assert(std::atomic<OpenOptions>::is_always_lock_free);
     bool upsampleEnabled_ = false;
     std::atomic<bool> upsampleActive_{false};
     std::atomic<uint32_t> upsampleSrcRate_{0};
