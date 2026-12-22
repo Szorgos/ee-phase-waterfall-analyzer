@@ -1,5 +1,5 @@
 /**
- * EQ matematika: 12 szűrőtípus metaadatai, RBJ biquad helyi fallback,
+ * EQ matematika: 12 szűrőtípus metaadatai, RBJ biquad helyi fallback (az RLC (BT) harang a motor képletével),
  * motor eq_response interpoláció (mag, fázis, csoportkésleltetés), autoPreamp,
  * és a spectrum (f0 warp) visszaképzése a log10 EQ frekvenciatengelyre.
  */
@@ -70,18 +70,33 @@ interface BiquadCoeffs {
   repeat: number;
 }
 
+/**
+ * A motor RLC (BT) harangjának RBJ szerinti Q-ja, szakaszonként. A két szűrő ugyanaz a család, de a motornál
+ * (lsp `Filter::calc_rlc_filter`, `include/room/engine_filter.hpp`) a szélesség az erősítéstől is függ:
+ * H(p) = (1 + k·sin φ·p + p²) / (1 + k·cos φ·p + p²), φ = atan G, k = 2·(G + 1/G) / (1 + 2·Q). Az RBJ harang
+ * p-tagjai √G/q és 1/(√G·q); a kettő egyenlőségéből q = (1 + 2·Q) / (2·√(G + 1/G)).
+ * `n` szakasznál a motor G helyett G^(1/n)-nel, Q helyett Q/n-nel számol.
+ */
+export function engineBellQToRbj(qEngine: number, gainDb: number, n = 1): number {
+  const g = Math.pow(10, gainDb / n / 20);
+  return (1 + (2 * qEngine) / n) / (2 * Math.sqrt(g + 1 / g));
+}
+
 function buildBiquad(band: EqBandPayload, sr: number): BiquadCoeffs | null {
   if (band.type === 0) return null;
   const f = Math.min(sr * 0.49, Math.max(5, band.freq));
   const w0 = (2 * Math.PI * f) / sr;
   const cw = Math.cos(w0);
   const sw = Math.sin(w0);
-  const q = Math.max(0.05, band.q || 1.0);
-  const A = Math.pow(10, band.gain / 40);
-  const alpha = sw / (2 * q);
-  const sA = 2 * Math.sqrt(A) * alpha;
   // APO (DR) módban a motor egyetlen szakaszt számol, a slope ott hatástalan (ee_dsp_lsp.cpp, calc_apo_filter)
   const repeat = band.mode === 6 ? 1 : Math.max(1, Math.min(4, (band.slope ?? 0) + 1));
+  // Csak a bilineáris RLC harang számol így; a többi mód és a rezonancia képlete más, ott az RBJ közelítés marad
+  const engineBell = band.type === 1 && band.mode === 0;
+  const qIn = band.q || 1.0;
+  const q = Math.max(0.05, engineBell ? engineBellQToRbj(qIn, band.gain, repeat) : qIn);
+  const A = Math.pow(10, (engineBell ? band.gain / repeat : band.gain) / 40);
+  const alpha = sw / (2 * q);
+  const sA = 2 * Math.sqrt(A) * alpha;
 
   switch (band.type) {
     case 1: // Bell

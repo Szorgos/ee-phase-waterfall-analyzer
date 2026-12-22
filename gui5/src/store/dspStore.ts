@@ -60,6 +60,13 @@ import type {
 } from "@/ws/protocol";
 import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
 import { computePreampGuard } from "@/dsp/eqMath";
+import {
+  nextOutstageAutoOn,
+  outstageRestNeutral,
+  readOutstageAutoOn,
+  writeOutstageAutoOn,
+  type OutstageAutoOn,
+} from "@/dsp/outstageNeutral";
 import { clampSubsonicHz, readSubsonicUndo, writeSubsonicUndo, type SubsonicSnapshot } from "@/dsp/subsonic";
 import {
   computeEqTargetOverlay,
@@ -450,7 +457,15 @@ export interface DspState {
    * S5-2: a fő lánc „Csatornák és dither” moduljának kapcsolója és polaritása a motor legutóbbi `state` üzenete szerint
    * (az `outstage` és a `modules` a felület saját, azonnal frissülő értéke). null: még nem jött állapot.
    */
-  engineOutstage: { on: boolean; invertL: boolean; invertR: boolean } | null;
+  engineOutstage: {
+    on: boolean;
+    invertL: boolean;
+    invertR: boolean;
+    /** A jobb csatorna megfordításán kívül minden érték alapállásban van; null: nem ismert. */
+    restNeutral: boolean | null;
+  } | null;
+  /** S5-2: a modult a megfordító gomb kapcsolta be, és azóta más nem változott (a visszavonás ki is kapcsolhatja). */
+  outstageAutoOn: OutstageAutoOn;
   magic: MagicParams;
   magicDiag: MagicDiagStatus | null;
 
@@ -623,6 +638,10 @@ export interface DspState {
   setMonoManual: (patch: Partial<MonoParams>) => void;
   setAutogain: (patch: Partial<AutogainParams>) => void;
   setOutstage: (patch: Partial<OutstageParams>) => void;
+  /** S5-2: a jobb csatorna megfordítása és a kikapcsolt modul bekapcsolása egy lépésben. */
+  invertRightWithModule: () => void;
+  /** S5-2: az előző visszavonása: a modul kikapcsolása és a megfordítás törlése. */
+  undoInvertRightWithModule: () => void;
   setMagic: (patch: Partial<MagicParams>) => void;
 
   // Több kimenet & Way EQ
@@ -949,6 +968,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   autogain: { ...DEFAULT_AUTOGAIN },
   outstage: { ...DEFAULT_OUTSTAGE },
   engineOutstage: null,
+  outstageAutoOn: readOutstageAutoOn(),
   magic: { ...DEFAULT_MAGIC },
   magicDiag: null,
 
@@ -1054,6 +1074,22 @@ export const useDspStore = create<DspState>((set, get) => ({
       if (externalEqChanged) {
         useSystemStore.getState().dismissToastsByTag(EQ_BAND_UNDO_TOAST_TAG);
       }
+
+      const engineOutstage: DspState["engineOutstage"] =
+        m.outstage && nextZone === 0
+          ? {
+              on: nextModules.outstage,
+              invertL: toBool(m.outstage.invertL, prev.engineOutstage?.invertL ?? false),
+              invertR: toBool(m.outstage.invertR, prev.engineOutstage?.invertR ?? false),
+              restNeutral:
+                m.modules?.outstage === undefined || m.outstage.invertR === undefined ? null : outstageRestNeutral(m.outstage),
+            }
+          : prev.engineOutstage;
+      const outstageAutoOn =
+        m.outstage && nextZone === 0 && engineOutstage
+          ? nextOutstageAutoOn(prev.outstageAutoOn, engineOutstage)
+          : prev.outstageAutoOn;
+      if (outstageAutoOn !== prev.outstageAutoOn) writeOutstageAutoOn(outstageAutoOn);
 
       set({
         hasEngineState: true,
@@ -1199,14 +1235,8 @@ export const useDspStore = create<DspState>((set, get) => ({
               bits: toNum(m.outstage.bits, prev.outstage.bits) === 16 ? 16 : 24,
             }
           : prev.outstage,
-        engineOutstage:
-          m.outstage && nextZone === 0
-            ? {
-                on: nextModules.outstage,
-                invertL: toBool(m.outstage.invertL, prev.engineOutstage?.invertL ?? false),
-                invertR: toBool(m.outstage.invertR, prev.engineOutstage?.invertR ?? false),
-              }
-            : prev.engineOutstage,
+        engineOutstage,
+        outstageAutoOn,
         magic: m.magic
           ? {
               amount: toNum(m.magic.amount, prev.magic.amount),
@@ -1518,6 +1548,10 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   setModuleEnabled: (mod, enabled) => {
     if (mod === "mono") set({ monoRuntime: null }); // a régi késleltetés már nem érvényes
+    if (mod === "outstage" && get().outstageAutoOn !== null) {
+      set({ outstageAutoOn: null }); // innentől a felhasználó kapcsolója dönt
+      writeOutstageAutoOn(null);
+    }
     if (mod === "outputs") {
       const mo = get().multiout;
       if (!mo) {
@@ -2135,7 +2169,8 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   setOutstage: (patch) => {
     const next = { ...get().outstage, ...patch };
-    set({ outstage: next });
+    set({ outstage: next, outstageAutoOn: null });
+    writeOutstageAutoOn(null);
     sendEngineMessage({
       type: "set_outstage",
       delayL: next.delayL,
@@ -2148,6 +2183,18 @@ export const useDspStore = create<DspState>((set, get) => ({
       bits: next.bits,
     });
     if (patch.delayL !== undefined || patch.delayR !== undefined) schedulePresetDelaySave(get, set);
+  },
+
+  // A két üzenet sorrendje: mindig a kikapcsolt modul értéke változik, így közben nem szól köztes állapot, és csak a
+  // modulkapcsoló hallható. Azt a motor úsztatva váltja (aether_chain.hpp: osActiveA != osActiveB).
+  invertRightWithModule: () => {
+    get().setOutstage({ invertR: true });
+    get().setModuleEnabled("outstage", true);
+    set({ outstageAutoOn: "pending" });
+  },
+  undoInvertRightWithModule: () => {
+    get().setModuleEnabled("outstage", false);
+    get().setOutstage({ invertR: false });
   },
 
   setMagic: (patch) => {

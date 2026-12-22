@@ -476,8 +476,8 @@ private:
             hu << "• A mért görbe közel van a célhoz; korrekció nem szükséges.\n";
             en << "• The measured response is close to the target; no correction needed.\n";
         }
-        hu << "A javaslat az „Alkalmazás” lépésben kapcsolható be, és egy kattintással visszavonható.";
-        en << "Turn the proposal on in the “Apply” step; it can be undone with one click.";
+        hu << "A javaslat a „Korrekció alkalmazása” gombbal kapcsolható be, és egy kattintással visszavonható.";
+        en << "Turn the proposal on with the “Apply Correction” button; it can be undone with one click.";
 
         res.humanSummaryHu = hu.str();
         res.humanSummaryEn = en.str();

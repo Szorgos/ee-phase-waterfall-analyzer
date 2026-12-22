@@ -28,6 +28,8 @@ export interface HumFields {
  * S3: a hálózati brumm sora a mérés eredményénél és a „Brumm kivonása a következő méréseknél” kapcsoló.
  * - Brumm nélkül (nincs `hum_hz`) semmi, kivéve ha a kapcsoló be van kapcsolva: akkor ki is kapcsolható.
  * - Kivonva: kimondja. Elvetve (nem állandó): kimondja, miért nem vonható ki; kapcsoló nincs.
+ * - Elvetve, de a hatás 0,5 dB alatt: nincs szöveg. A mért görbét nem érinti, és a jelzés az 50 Hz körüli
+ *   szobarezonancia lecsengéséből is jöhet, ezért a felület nem állít brummot.
  * - Egyébként a hatás: 0,5 dB-től felkínálja a kivonást, alatta csak tájékoztat.
  */
 export function HumResultInfo({
@@ -47,17 +49,20 @@ export function HumResultInfo({
   const hasHum = hz === 50 || hz === 60;
   const effect = typeof result.hum_effect_db === "number" && Number.isFinite(result.hum_effect_db) ? result.hum_effect_db : null;
   const removed = hasHum && result.hum_removed === true;
-  const rejected = hasHum && result.hum_rejected === true;
-  const offer = hasHum && !removed && !rejected && effect !== null && effect >= HUM_OFFER_DB;
+  const small = effect !== null && effect < HUM_OFFER_DB;
+  const rejectedSmall = hasHum && !removed && result.hum_rejected === true && small;
+  const rejected = hasHum && result.hum_rejected === true && !rejectedSmall;
+  const offer = hasHum && !removed && !rejected && effect !== null && !small;
   const showToggle = removeHum || offer;
-  if (!hasHum && !showToggle) return null;
+  const showText = hasHum && !rejectedSmall;
+  if (!showText && !showToggle) return null;
 
   const parts: string[] = [];
-  if (hasHum) {
+  if (showText) {
     parts.push(t("hum.found", { hz: hz as number }));
     if (removed) parts.push(t("hum.removed"));
     else if (rejected) parts.push(t("hum.rejected"));
-    else if (effect !== null) parts.push(effect >= HUM_OFFER_DB ? t("hum.effect", { db: effect.toFixed(1) }) : t("hum.small"));
+    else if (effect !== null) parts.push(small ? t("hum.small") : t("hum.effect", { db: effect.toFixed(1) }));
   }
   return (
     <div className="flex flex-col gap-1.5 text-[11px]" data-testid="room-hum">

@@ -20,6 +20,7 @@ vi.mock("@/ws/session", () => ({
   changeTargetAndReconnect: () => {},
 }));
 
+import { nextOutstageAutoOn, OUTSTAGE_AUTO_ON_KEY, outstageRestNeutral } from "@/dsp/outstageNeutral";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -194,7 +195,7 @@ describe("S5-2: megfordítás", () => {
     expect(q("btn-lrpol-invert")).not.toBeNull();
   });
 
-  it("kikapcsolt modulnál nem kapcsol be semmit: odavezet", async () => {
+  it("kikapcsolt, nem semleges modulnál nem kapcsol be semmit: odavezet", async () => {
     engineState(false, false, false);
     measured(result("both"));
     sent.length = 0;
@@ -226,7 +227,135 @@ describe("S5-2: megfordítás", () => {
 
   it("a zóna állapota nem írja felül a fő lánc visszaigazolt polaritását", () => {
     engineState(true, false, true, { zone: 2 });
-    expect(useDspStore.getState().engineOutstage).toEqual({ on: true, invertL: false, invertR: false });
+    expect(useDspStore.getState().engineOutstage).toMatchObject({ on: true, invertL: false, invertR: false });
+  });
+});
+
+describe("S5-2: megfordítás semleges, kikapcsolt modulnál", () => {
+  const NEUTRAL = { delayL: 0, delayR: 0, gainL: 0, gainR: 0, invertL: 0, invertR: 0, dither: 0, bits: 24 };
+  const st = (on: boolean, patch: Record<string, unknown> = {}, over: Record<string, unknown> = {}) =>
+    engineState(on, false, false, { outstage: { ...NEUTRAL, ...patch }, ...over });
+  const types = () => sent.map((m) => m.type);
+
+  beforeEach(() => {
+    localStorage.clear();
+    st(false);
+    measured(result("both"));
+    sent.length = 0;
+  });
+
+  it("egy kattintás megfordít és bekapcsol; előbb a megfordítás megy ki, a felirat a visszaigazolásra vár", async () => {
+    expect(q("lrpol-module-off")).toBeNull();
+    expect(text("lrpol-invert-hint")).toContain(tt("lrpol.invertModuleHint", { module: tt("os.title") }));
+    await clickAsync(q("btn-lrpol-invert"));
+    // a kikapcsolt modul értéke némán változik, utána egyetlen (a motorban úsztatott) váltás szól
+    expect(sent).toEqual([
+      { type: "set_outstage", ...NEUTRAL, invertR: 1 },
+      { type: "set_module_outstage", val: 1 },
+      { type: "get_state" },
+    ]);
+    expect(q("lrpol-pending")).not.toBeNull();
+    expect(q("lrpol-swapped")).toBeNull();
+    // félállapot és elkésett régi állapot nem elég a felirathoz
+    st(false, { invertR: 1 });
+    expect(q("lrpol-pending")).not.toBeNull();
+    expect(q("lrpol-swapped")).toBeNull();
+    st(true, { invertR: 1 });
+    expect(q("lrpol-pending")).toBeNull();
+    expect(text("lrpol-swapped")).toContain(tt("lrpol.swappedRight"));
+  });
+
+  it("visszavonás: előbb a modul kapcsol ki, utána törlődik a megfordítás; a kiinduló állapot áll vissza", async () => {
+    await clickAsync(q("btn-lrpol-invert"));
+    st(true, { invertR: 1 });
+    expect(text("lrpol-undo-module")).toBe(tt("lrpol.undoModuleHint", { module: tt("os.title") }));
+    expect(localStorage.getItem(OUTSTAGE_AUTO_ON_KEY)).toBe("1");
+    sent.length = 0;
+    await clickAsync(q("btn-lrpol-undo"));
+    expect(sent).toEqual([
+      { type: "set_module_outstage", val: 0 },
+      { type: "set_outstage", ...NEUTRAL },
+      { type: "get_state" },
+    ]);
+    st(false);
+    expect(q("lrpol-pending")).toBeNull();
+    expect(q("btn-lrpol-undo")).toBeNull();
+    expect(q("btn-lrpol-invert")).not.toBeNull();
+    expect(localStorage.getItem(OUTSTAGE_AUTO_ON_KEY)).toBeNull();
+  });
+
+  it.each([
+    ["a motor szerint közben szint került a modulba", () => st(true, { invertR: 1, gainL: -2 })],
+    ["a felhasználó a modul panelén állított késleltetést", () => act(() => useDspStore.getState().setOutstage({ delayL: 2 }))],
+    ["a felhasználó maga kapcsolta újra be a modult", () => act(() => useDspStore.getState().setModuleEnabled("outstage", true))],
+  ] as const)("ha %s, a visszavonás csak a polaritást törli, a modul bekapcsolva marad", async (_n, change) => {
+    await clickAsync(q("btn-lrpol-invert"));
+    st(true, { invertR: 1 });
+    change();
+    const cur = useDspStore.getState().outstage;
+    st(true, { ...cur, invertR: 1 });
+    expect(q("lrpol-undo-module")).toBeNull();
+    sent.length = 0;
+    await clickAsync(q("btn-lrpol-undo"));
+    expect(types()).toEqual(["set_outstage", "get_state"]);
+    expect(sent[0]).toMatchObject({ invertR: 0, delayL: cur.delayL, gainL: cur.gainL });
+  });
+
+  it.each([
+    ["delayL", 0.5], ["delayR", 0.01], ["gainL", -1], ["gainR", 0.1], ["invertL", 1], ["dither", 1], ["bits", 16],
+  ] as const)("eltérő %s: nincs gomb, marad a magyarázat és az odavezetés", (key, v) => {
+    st(false, { [key]: v });
+    expect(q("btn-lrpol-invert")).toBeNull();
+    // a már megfordított bal csatornánál eddig sem volt felajánlás
+    expect(q("lrpol-module-off") !== null).toBe(key !== "invertL");
+  });
+
+  it("nem ismert állapot (hiányzó vagy ismeretlen mező): marad a magyarázat; állapot nélkül nincs felajánlás", () => {
+    const { dither: _d, ...noDither } = NEUTRAL;
+    engineState(false, false, false, { outstage: noDither });
+    expect(q("btn-lrpol-invert")).toBeNull();
+    expect(q("lrpol-module-off")).not.toBeNull();
+    st(false, { swap: 0 });
+    expect(q("btn-lrpol-invert")).toBeNull();
+    expect(q("lrpol-module-off")).not.toBeNull();
+    act(() => useDspStore.setState({ engineOutstage: null }));
+    expect(q("btn-lrpol-invert")).toBeNull();
+    expect(q("lrpol-module-off")).toBeNull();
+  });
+
+  it("ha a motor nem igazolja vissza: hiba, a felület saját kapcsolója is visszaáll, és újra próbálható", async () => {
+    vi.useFakeTimers();
+    await clickAsync(q("btn-lrpol-invert"));
+    act(() => vi.advanceTimersByTime(INVERT_CONFIRM_MS + 10));
+    expect(text("lrpol-failed")).toBe(tt("lrpol.failed"));
+    expect(useDspStore.getState().modules.outstage).toBe(false);
+    expect(useDspStore.getState().outstage.invertR).toBe(false);
+    expect(useDspStore.getState().outstageAutoOn).toBeNull();
+    expect((q("btn-lrpol-invert") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("sikertelen visszavonás után az újabb próba is kikapcsolja a modult", async () => {
+    await clickAsync(q("btn-lrpol-invert"));
+    st(true, { invertR: 1 });
+    vi.useFakeTimers();
+    await clickAsync(q("btn-lrpol-undo"));
+    act(() => vi.advanceTimersByTime(INVERT_CONFIRM_MS + 10));
+    expect(q("lrpol-failed")).not.toBeNull();
+    sent.length = 0;
+    await clickAsync(q("btn-lrpol-undo"));
+    expect(types()).toEqual(["set_module_outstage", "set_outstage", "get_state"]);
+  });
+
+  it("a segédfüggvények: minden mező számít; a jelzés csak visszaigazolás után „on”, eltérésre törlődik", () => {
+    expect(outstageRestNeutral(NEUTRAL)).toBe(true);
+    expect(outstageRestNeutral({ ...NEUTRAL, invertR: 1 })).toBe(true);
+    expect(outstageRestNeutral({ ...NEUTRAL, gainL: "x" })).toBeNull();
+    expect(outstageRestNeutral(null)).toBeNull();
+    const ok = { on: true, invertR: true, restNeutral: true };
+    expect(nextOutstageAutoOn("pending", { ...ok, on: false })).toBe("pending");
+    expect(nextOutstageAutoOn("pending", ok)).toBe("on");
+    expect(nextOutstageAutoOn("on", { ...ok, restNeutral: null })).toBeNull();
+    expect(nextOutstageAutoOn(null, ok)).toBeNull();
   });
 });
 

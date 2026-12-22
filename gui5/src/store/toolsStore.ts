@@ -52,7 +52,7 @@ import type {
   RefineBand,
   ServerMessage,
 } from "@/ws/protocol";
-import { computeRefinePreampDb } from "@/dsp/roomMath";
+import { computeRefinePreampDb, measurementBandToEqPayload, ownEqBands, refineBandToEqPayload } from "@/dsp/roomMath";
 import { setNativeKeepAwake } from "@/ws/nativeBridge";
 import { registerRoomMeasurementReader } from "@/dsp/eqTargetOverlay";
 import { sendEngineMessage } from "@/ws/session";
@@ -105,6 +105,8 @@ export interface RoomPreApplySnapshot {
 export interface RoomRefineUndoEntry {
   snapshot: RoomPreApplySnapshot;
   round: number;
+  /** A kör előtt alkalmazott korrekció sávjai (`RoomCorrectionState.appliedBands`). */
+  appliedBands?: EqBandPayload[] | null;
 }
 
 /** U3: a motor ezt a képességet adja (`state.caps`), ha ismeri az ellenőrző mérést (`start_measurement` `verify`). */
@@ -141,6 +143,9 @@ export function lrBassFields(res: MeasurementResultMessage | null | undefined): 
 
 /** L4: az összeg-mérés ellenőrző pontjainak tárolókulcsa (újratöltés után is igaz felirathoz). */
 export const VERIFY_SUM_STORAGE_KEY = "aq5.verifySumIds";
+
+/** A szobamérés választott helyi mikrofonja. */
+export const ROOM_MIC_STORAGE_KEY = "aq5.roomMic";
 
 function readVerifySumIds(): number[] | null {
   try {
@@ -333,6 +338,11 @@ export interface RoomCorrectionState {
   // 5. lépés: Alkalmazás (F-067)
   applied: boolean;
   appliedPreampDb: number | null;
+  /**
+   * Az utoljára alkalmazott korrekció sávjai (mindkét csatornáé együtt): ezekhez képest „saját” a lánc többi sávja.
+   * `null`: nincs alkalmazva, vagy nem ismert.
+   */
+  appliedBands: EqBandPayload[] | null;
   abOriginal: boolean;
   preApplySnapshot: RoomPreApplySnapshot | null;
 
@@ -464,6 +474,29 @@ function readMicCalStorage(micId: string): StoredMicCalibration | null {
   return null;
 }
 
+/**
+ * A felhasználó által választott helyi mikrofon (a felület saját tárolójában): a felület újraindítása után is ez marad
+ * kiválasztva, hogy a folytatott sorozat ne váltson csendben az alapértelmezettre. Az alapértelmezett és a telefonos
+ * mikrofont nem jegyzi meg (az utóbbi csak élő párosítással érhető el).
+ */
+export function readRoomMicStorage(): string | null {
+  try {
+    const id = localStorage.getItem(ROOM_MIC_STORAGE_KEY);
+    return id && id !== "default" && !id.startsWith("remote:") ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeRoomMicStorage(id: string): void {
+  try {
+    if (id !== "default" && !id.startsWith("remote:")) localStorage.setItem(ROOM_MIC_STORAGE_KEY, id);
+    else localStorage.removeItem(ROOM_MIC_STORAGE_KEY);
+  } catch {
+    // tároló nélkül a választás csak a munkamenetig él
+  }
+}
+
 function writeMicCalStorage(micId: string, cal: StoredMicCalibration | null): void {
   try {
     const key = STORAGE_MIC_CAL_PREFIX + (micId || "default");
@@ -543,11 +576,11 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   step: 1,
   devicesAvailable: true,
   inputs: [],
-  selectedMicId: "default",
-  micUserChose: false,
+  selectedMicId: readRoomMicStorage() ?? "default",
+  micUserChose: readRoomMicStorage() !== null,
   micAutoSelected: false,
   channel: "both",
-  cal: readMicCalStorage("default"),
+  cal: readMicCalStorage(readRoomMicStorage() ?? "default"),
   calError: null,
 
   levelDb: -20,
@@ -584,6 +617,7 @@ const DEFAULT_ROOM: RoomCorrectionState = {
 
   applied: false,
   appliedPreampDb: null,
+  appliedBands: null,
   abOriginal: false,
   preApplySnapshot: null,
 
@@ -1552,6 +1586,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     // K2: tiltott útvonalú telefonos mikrofon nem választható (a felület is letiltja; ez a tárban is áll)
     const picked = findInput(get().room.inputs, id);
     if (picked && !isSelectable(picked)) return;
+    writeRoomMicStorage(id);
     const prevCal = get().room.cal;
     let nextCal = readMicCalStorage(id);
     // K2: ha a motornak van kalibrációtára, a kalibráció mikrofononként külön kötődik (öröklés és átmásolás nincs);
@@ -2142,11 +2177,16 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       });
     }
 
+    const sentBands = (useSplit ? [...(res.bands_left ?? []), ...(res.bands_right ?? [])] : (res.bands ?? [])).map(
+      measurementBandToEqPayload
+    );
     set((prev) => ({
       room: {
         ...prev.room,
         applied: true,
         appliedPreampDb: preampDb,
+        // Egy csatornás alkalmazásnál a másik csatorna korábbi korrekciója is a láncban marad
+        appliedBands: ch === "both" ? sentBands : [...(prev.room.appliedBands ?? []), ...sentBands],
         abOriginal: false,
         preApplySnapshot: snapshot,
         // Új alapkorrekció: a korábbi finomító körök visszavonási pontjai már nem erre a láncra vonatkoznak
@@ -2169,7 +2209,10 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
     // D4: a kör előtti lánc a visszavonáshoz (a limiter bekapcsolása előtt)
     const limiterAutoOn = preampDb < 0 && !dsp.modules.limiter;
-    const entry: RoomRefineUndoEntry = { snapshot: takeRoomSnapshot(limiterAutoOn), round: round - 1 };
+    const entry: RoomRefineUndoEntry = { snapshot: takeRoomSnapshot(limiterAutoOn), round: round - 1, appliedBands: r.appliedBands };
+    // A finomítás a felhasználó saját sávjait is visszaküldi: azok továbbra is sajátnak számítanak
+    const own = ownEqBands(dsp.eqSplit ? [...dsp.bands, ...dsp.bandsR] : dsp.bands, r.appliedBands);
+    const refined = ownEqBands([...plan.bands, ...(plan.bandsR ?? [])].map(refineBandToEqPayload), own);
     if (limiterAutoOn) dsp.setModuleEnabled("limiter", true);
 
     // G6: a késleltetés és a polaritás a felhasználó mostani értéke (az `apply_measurement` mindig átírja)
@@ -2194,6 +2237,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         ...prev.room,
         applied: true,
         appliedPreampDb: preampDb,
+        appliedBands: plan.channel === "both" ? refined : [...(prev.room.appliedBands ?? []), ...refined],
         abOriginal: false,
         refineUndo: [...prev.room.refineUndo, entry],
         refineAppliedRound: round,
@@ -2224,6 +2268,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
             refineAppliedRound: null,
             applied: rest.length > 0 || prev.room.preApplySnapshot !== null,
             appliedPreampDb: top.snapshot.preamp,
+            appliedBands: top.appliedBands ?? null,
             abOriginal: false,
           },
         };
@@ -2238,6 +2283,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         ...prev.room,
         applied: false,
         appliedPreampDb: null,
+        appliedBands: null,
         abOriginal: false,
         preApplySnapshot: null,
         refineAppliedRound: null,

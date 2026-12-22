@@ -38,6 +38,8 @@ interface SavedRoomApplied {
   refineUndo: RoomRefineUndoEntry[];
   refineAppliedRound: number | null;
   eqMode: RoomEqMode;
+  /** Az alkalmazott korrekció sávjai; régebbi mentésben nincs. */
+  appliedBands?: EqBandPayload[] | null;
 }
 
 /** A lánc ujjlenyomata (a sávok a `bandsSignature` kerekítésével, az előerősítés 0,01 dB-re). */
@@ -102,6 +104,7 @@ function savedFrom(room: RoomCorrectionState, chain: ChainLike): SavedRoomApplie
     refineUndo: room.refineUndo,
     refineAppliedRound: room.refineAppliedRound,
     eqMode: room.eqMode,
+    appliedBands: room.appliedBands,
   };
 }
 
@@ -137,6 +140,7 @@ export function restoreRoomAppliedIfChainMatches(): boolean {
         preApplySnapshot: saved.preApplySnapshot,
         refineUndo: saved.refineUndo,
         refineAppliedRound: saved.refineAppliedRound,
+        appliedBands: Array.isArray(saved.appliedBands) ? saved.appliedBands : null,
         eqMode: saved.eqMode === "split" || saved.eqMode === "common" ? saved.eqMode : prev.room.eqMode,
       },
     }));
@@ -160,7 +164,8 @@ export function startRoomAppliedPersistence(): () => void {
       prevRoom.preApplySnapshot === r.preApplySnapshot &&
       prevRoom.refineUndo === r.refineUndo &&
       prevRoom.refineAppliedRound === r.refineAppliedRound &&
-      prevRoom.eqMode === r.eqMode
+      prevRoom.eqMode === r.eqMode &&
+      prevRoom.appliedBands === r.appliedBands
     )
       return;
     prevRoom = r;
