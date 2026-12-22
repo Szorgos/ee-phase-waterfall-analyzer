@@ -988,6 +988,7 @@ struct Core {
     // engedélyt kér – Info.plist: NSMicrophoneUsageDescription)
     cb.makeMicCapture = [] { return aqulify::room::createMicCapture(); };
     cb.micCalDir = [] { return linux_store::configDir(true) + "/mic-cal"; };   // K2: kalibrációtár
+    cb.measurementsDir = [] { return linux_store::configDir(true) + "/measurements"; };   // N8: a szobamérések megőrzése
     // Média-hivatkozás (URL) megnyitása a macOS alapértelmezett böngészőjében
     cb.openUrl = [](const std::string& u) -> bool {
         NSString* s = [NSString stringWithUTF8String:u.c_str()];

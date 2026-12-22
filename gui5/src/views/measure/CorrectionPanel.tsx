@@ -149,8 +149,11 @@ export function CorrectionPanel({ t }: { t: T }) {
     // U3d: a korrekciós simítás is a fájlba kerül (felület-szintű mező, mint az `eq_mode`; a motorhoz nem megy),
     // hogy betöltéskor a felirat igazat mondjon a görbék simításáról. Ismeretlennél (régi fájlból) nincs mező.
     const curSmoothing = roomCurveSmoothing(room);
+    // N8: a mentés pillanatnyi állapota nem a mérés adata, a mikrofon azonosítójában pedig sorozatszám is lehet
+    const { save_state: _saveState, restored: _restored, ...data } = result;
     const payload = {
-      ...result,
+      ...data,
+      points: result.points?.map(({ mic_id: _micId, ...p }) => p),
       cal_file: room.cal?.fileName ?? result.cal_file ?? null,
       eq_mode: room.eqMode,
       ...(curSmoothing !== null ? { correction_smoothing: curSmoothing } : {}),

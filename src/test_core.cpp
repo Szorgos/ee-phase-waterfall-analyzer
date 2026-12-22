@@ -6658,7 +6658,160 @@ static void testBridgeRemoteMicK2() {
     fsx::remove_all(calDir);
 }
 
+/**
+ * N8: a szobamérések megőrzése a valódi hídon (measurement_store.hpp): mérés cal_points kalibrációval, a híd leállítása,
+ * új híd ugyanazzal a mappával: a felület csatlakozáskor küldött üres measurement_recompute-ja a visszatöltött pontokat
+ * adja, és az IR-ből számolt, kalibrált válasz is ugyanaz. Digitális hurok: nincs hang, nincs hardver.
+ */
+static void testBridgeMeasurePersistN8() {
+    std::printf("[25g] Híd: a szobamérések megőrzése (N8): újraindítás, kalibráció, törlés, hibás és újabb lista\n");
+    namespace fsx = std::filesystem;
+    const std::string stamp = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const fsx::path base = fsx::temp_directory_path() / ("aq-n8-core-" + stamp);
+    const fsx::path dir = base / fsx::path(u8"mérések") / "measurements";   // ékezetes felhasználónév
+    const std::u8string du8 = dir.u8string();
+    const std::string dirUtf8(reinterpret_cast<const char*>(du8.data()), du8.size());
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    LoopU1 loop;
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
+    cb.playerOpen = [&](const std::string& path, std::string&) { return loop.play(path); };
+    cb.playerStop = [] {};
+    cb.currentOutputDevice = [] { return autoprofile::OutputDevice{ "kulcs", "Teszt DAC", {} }; };
+    BridgeCallbacks cbOld = cb;   // ugyanez tárkönyvtár nélkül
+    cb.measurementsDir = [&] { return dirUtf8; };
+
+    int port = 28977;
+    /** Egy motorfutás: híd indul, kliens csatlakozik, body(kliens, state), a híd leáll. */
+    auto run = [&](const BridgeCallbacks& c, const std::function<void(net::socket_t, const std::string&)>& body) {
+        WebSocketBridge bridge(port);
+        const bool started = bridge.start(c);
+        CHECK(started, "N8: a híd elindul a %d-es porton", port);
+        ++port;
+        if (!started) return;
+        std::string first;
+        net::socket_t s = wsConnectLive(port - 1, "/", &first);
+        CHECK(s != net::kInvalidSocket, "N8: helyi kliens csatlakozik");
+        if (s != net::kInvalidSocket) {
+            body(s, first + wsWaitFor(s, "\"modules\"", 2000));
+            net::closeSocket(s);
+        }
+        bridge.stop();
+    };
+    auto response = [](net::socket_t s) {
+        wsSendText(s, R"({"type":"measurement_response_get","point_id":1,"channel":"left"})");
+        return wsWaitFor(s, "\"measurement_response\"", 5000);
+    };
+    auto recompute = [](net::socket_t s, const char* needle) {
+        wsSendText(s, R"({"type":"measurement_recompute"})");
+        return wsWaitFor(s, needle, 5000);
+    };
+
+    std::string before, respBefore;
+    run(cb, [&](net::socket_t s, const std::string& st) {
+        CHECK(st.find("\"measurement_persist\"") != std::string::npos, "N8.1: state.caps: measurement_persist");
+        const std::string none = recompute(s, "\"measurement_error\"");
+        CHECK(none.find("\"NO_POINTS\"") != std::string::npos && none.find("save_state") == std::string::npos, "N8.1: üres tár: NO_POINTS, save_state nélkül");
+        wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20,"keep_ir":true,"input_device":"hurok",)"
+                      R"("target":"room_warm","target_bass_db":2.5,"target_treble_db":-1,"target_knee_hz":120,"smoothing":"var",)"
+                      R"("cal_points":[{"freq":20,"db":-6},{"freq":1000,"db":0},{"freq":20000,"db":5}]})");
+        const std::string r0 = wsWaitFor(s, "\"measurement_result\"", 30000);
+        CHECK(r0.find("\"measured_at\":1") != std::string::npos && r0.find("\"mic_id\":\"hurok\"") != std::string::npos &&
+                  r0.find("\"output_name\":\"Teszt DAC\"") != std::string::npos && r0.find("\"restored\"") == std::string::npos,
+              "N8.2: a pont ideje, mikrofonja és kimenete az eredményben");
+        CHECK(waitMeasureIdle(s), "N8.2: a mérés munkaszála befejeződött");
+        respBefore = response(s);
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        do { before = recompute(s, "\"measurement_result\""); }   // a mentés állapotára vár
+        while (before.find("\"save_state\"") == std::string::npos && std::chrono::steady_clock::now() < end);
+        CHECK(before.find("\"save_state\":\"saved\"") != std::string::npos &&
+                  before.find("\"tune\":{\"target\":\"room_warm\",\"target_bass_db\":2.50,\"target_treble_db\":-1.00,\"target_knee_hz\":120.00,\"smoothing\":\"var\"}") != std::string::npos,
+              "N8.3: save_state: saved, tune a kérés mezőneveivel");
+    });
+    CHECK(fsx::exists(dir / "session.json") && fsx::exists(dir / "p1-left.ir"), "N8.3: a mérés a lemezen, ékezetes útvonalon");
+
+    run(cb, [&](net::socket_t s, const std::string&) {
+        // amíg az IR a háttérben töltődik, az első eredmény has_ir nélkül mehet ki; utána a motor magától küld újat
+        std::string after = recompute(s, "\"measurement_result\"");
+        if (after.find("\"has_ir\"") == std::string::npos) after = wsWaitFor(s, "\"has_ir\"", 5000);
+        const std::string mark = ",\"restored\":true";
+        const size_t p = after.find(mark);
+        CHECK(p != std::string::npos, "N8.4: újraindítás után restored: true");
+        if (p != std::string::npos) after.erase(p, mark.size());
+        CHECK(after == before, "N8.4: a visszatöltött eredmény betűre ugyanaz (%zu / %zu bájt)", after.size(), before.size());
+        CHECK(!respBefore.empty() && response(s) == respBefore, "N8.5: a kalibrált frekvenciaválasz is ugyanaz (a cal_points is visszajött)");
+
+        // L2: vendég telefon sem pontot, sem összes mérést nem törölhet; adminisztrátori joggal igen
+        const char* delOne = R"({"type":"measurement_delete_point","point_id":1})";
+        const char* delAll = R"({"type":"measurement_clear_points"})";
+        const char* denied = "\"UNAUTHORIZED\"";
+        wsSendText(s, R"({"type":"set_remote","enabled":true,"port":28999})");
+        const int remPort = remotePortOf(wsWaitFor(s, "\"enabled\":true", 2000), 28999);
+        wsSendText(s, R"({"type":"remote_new_code"})");
+        std::string code;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (code.size() != 6 && std::chrono::steady_clock::now() < until) code = jsonField(wsWaitFor(s, "\"code\":\"", 500), "code");
+        net::socket_t g = code.size() == 6 ? wsConnectLive(remPort, "/?pair=" + code + "&client=aqulify_remote&name=N8Vendeg") : net::kInvalidSocket;
+        CHECK(g != net::kInvalidSocket, "N8.10: a vendég telefon csatlakozik");
+        if (g != net::kInvalidSocket) {
+            const std::string devId = jsonField(wsWaitFor(g, "\"type\":\"paired\"", 2000), "id");
+            for (const char* del : { delOne, delAll }) {
+                wsSendText(g, del);
+                const std::string e = wsWaitFor(g, "\"measurement_error\"", 2000);
+                CHECK(e.find(denied) != std::string::npos && e.find("\"step_id\":\"auth\"") != std::string::npos, "N8.10: vendég törlése elutasítva: %s", del);
+            }
+            CHECK(recompute(s, "\"measurement_result\"").find("\"point_count\":1") != std::string::npos && fsx::exists(dir / "p1-left.ir"),
+                  "N8.10: a pont a motorban és a lemezen is megmaradt");
+            wsSendText(s, "{\"type\":\"remote_set_admin\",\"id\":\"" + devId + "\",\"admin\":true}");
+            std::this_thread::sleep_for(std::chrono::milliseconds(80));
+            wsSendText(g, R"({"type":"measurement_delete_point","point_id":99})");   // nincs ilyen pont: az ellenőrzésen átjut
+            CHECK(wsWaitFor(g, "\"NOT_FOUND\"", 2000).find("\"NOT_FOUND\"") != std::string::npos, "N8.11: adminisztrátori jogú telefon pontot törölhet");
+            wsSendText(g, delAll);
+            CHECK(!wsWaitFor(g, "\"measurement_points_updated\"", 2000).empty(), "N8.11: és az összes mérést is");
+            CHECK(!wsWaitFor(s, "\"measurement_points_updated\"", 2000).empty(), "N8.12: a másik nyitott ablak is megkapja, hogy nem maradt mérés");
+            const std::string none = recompute(s, "\"measurement_error\"");
+            CHECK(none.find("\"NO_POINTS\"") != std::string::npos, "N8.11: a motorban nem maradt pont");
+            net::closeSocket(g);
+        }
+        wsSendText(s, delAll);
+        CHECK(!wsWaitFor(s, "\"measurement_points_updated\"", 2000).empty(), "N8.6: összes törlése");
+    });
+    CHECK(!fsx::exists(dir / "p1-left.ir"), "N8.6: a lemezen sem marad impulzusválasz");
+
+    auto put = [&](const char* text) { std::ofstream(dir / "session.json", std::ios::binary) << text; };
+    run(cb, [&](net::socket_t s, const std::string&) {
+        const std::string e = recompute(s, "\"measurement_error\"");
+        CHECK(e.find("\"NO_POINTS\"") != std::string::npos && e.find("save_state") == std::string::npos, "N8.6: törlés és újraindítás után nincs mérés");
+    });
+    put("{\"v\":1,\"poi");
+    run(cb, [&](net::socket_t s, const std::string&) {
+        CHECK(recompute(s, "\"measurement_error\"").find("\"save_state\":\"corrupt\"") != std::string::npos, "N8.7: hibás lista: corrupt, a motor elindul");
+    });
+    put("{\"v\":2}");
+    run(cb, [&](net::socket_t s, const std::string&) {
+        CHECK(recompute(s, "\"measurement_error\"").find("\"save_state\":\"newer_version\"") != std::string::npos, "N8.8: újabb formátum: newer_version");
+    });
+    run(cbOld, [&](net::socket_t s, const std::string& st) {
+        CHECK(st.find("\"room_analysis\"") != std::string::npos && st.find("\"measurement_persist\"") == std::string::npos, "N8.9: tárkönyvtár nélkül nincs measurement_persist");
+        const std::string e = recompute(s, "\"measurement_error\"");
+        CHECK(e.find("\"NO_POINTS\"") != std::string::npos && e.find("save_state") == std::string::npos, "N8.9: és a hiba a régi");
+    });
+    std::error_code ec;
+    fsx::remove_all(base, ec);
+}
+
 int main(int argc, char** argv) {
+    // "test_core n8": a szobamérések megőrzésének hídtesztje (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "n8") {
+        testBridgeMeasurePersistN8();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az N8 hídteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core k2": a K2/1 (kalibrációtár) és K2/2 (telefonos felvevő) hídtesztje együtt
     if (argc > 1 && std::string(argv[1]) == "k2") {
         testBridgeMicCalK2();
@@ -6770,6 +6923,7 @@ int main(int argc, char** argv) {
     testDefaultDeviceFollow();
     testBridgeApplyMeasurementSplit();
     testBridgeMicCalK2();
+    testBridgeMeasurePersistN8();
     testBridgeRemoteMicK2();
     testBridgeMeasureVerifyU1();
     testBridgeRefineU2();

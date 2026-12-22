@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { translate, type LangCode } from "@/i18n";
+import { ageDays, calDiffers, measuredSpan, micDiffers, resolvedMicId } from "@/dsp/storedMeasurement";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { hasMicCalStore, useMicStore } from "@/store/micStore";
@@ -406,8 +407,29 @@ export function RoomCorrectionDialog() {
   // Más mikrofon vagy kalibráció, mint a nyers mérésnél (a tároló a nyers mérés indításakor jegyzi meg)
   const curCalKey = calFieldsForMeasurement(room).cal_id ?? room.cal?.fileName ?? null;
   const rawMic = room.rawMeasureMic;
+  // N8: elsősorban a motor pontonkénti adata dönt (újraindítás után is); ahol az nem tudja, az ablak memóriája
+  const pointMicDiffers = micDiffers(room.points, resolvedMicId(room.selectedMicId, room.inputs));
+  const pointCal = calDiffers(room.points, calFieldsForMeasurement(room));
   const micMismatch =
-    verifyMode && rawMic !== null && (rawMic.micId !== (room.selectedMicId || "default") || rawMic.calKey !== curCalKey);
+    verifyMode &&
+    ((pointMicDiffers ?? (rawMic !== null && rawMic.micId !== (room.selectedMicId || "default"))) ||
+      (pointCal?.differs ?? (rawMic !== null && rawMic.calKey !== curCalKey)));
+  // N8: a meglévő pontokhoz hozzáadás előtti figyelmeztetések (terv 5.)
+  const appendWarnings: Array<{ id: string; text: string }> = [];
+  if (!verifyMode && room.points.length > 0) {
+    if (res?.algo_old) appendWarnings.push({ id: "algo", text: t("meas.stored.warnAlgo") });
+    if (pointMicDiffers) appendWarnings.push({ id: "mic", text: t("meas.append.warnMic") });
+    if (pointCal?.differs) {
+      const file = micItems.find((i) => i.id === pointCal.calId)?.file_name;
+      appendWarnings.push({
+        id: "cal",
+        text: file ? t("meas.append.warnCalFile", { file }) : t("meas.append.warnCal"),
+      });
+    }
+    const span = measuredSpan(room.points);
+    const days = span ? ageDays(span.first, Date.now()) : 0;
+    if (days >= 1) appendWarnings.push({ id: "days", text: t("meas.append.warnDays", { n: days }) });
+  }
   const vdone = verifyMode && room.verifyDone && !room.sweepRunning ? room.verifyDone : null;
   const lowSnr = vdone !== null && res?.verify_low_snr === true;
   const raisedLevel = verifyRaisedLevelDb(room.levelDb, res?.verify_preamp_db);
@@ -986,6 +1008,20 @@ export function RoomCorrectionDialog() {
                           />
                           <span className="text-ink">{t("meas.appendYes", { n: room.pointCount })}</span>
                         </label>
+                        {appendWarnings.length > 0 && (
+                          <div
+                            className="flex flex-col gap-1 p-2.5 rounded-sm border border-warn/60 bg-warn/15 text-ink text-[11px]"
+                            role="status"
+                            data-testid="room-append-warnings"
+                          >
+                            {appendWarnings.map((w) => (
+                              <span key={w.id} className="flex items-start gap-2" data-testid={`room-append-warn-${w.id}`}>
+                                <AlertTriangle size={12} className="text-warn shrink-0 mt-0.5" aria-hidden="true" />
+                                <span>{w.text}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
                         <label className="flex items-start gap-2 cursor-pointer">
                           <input
                             type="radio"
