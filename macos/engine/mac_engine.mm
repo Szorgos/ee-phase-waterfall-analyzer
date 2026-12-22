@@ -26,6 +26,7 @@
 #include <iostream>
 #include <mutex>
 
+#include "live_quality.hpp"
 #include "mac_engine.hpp"
 #include "multi_output.hpp"
 #include "upsample_engine.hpp"
@@ -252,7 +253,10 @@ struct Engine::Impl {
 
     // Saját motoros (libsoxr / Aqulify FFT64) rendszerhang-felmintavételezés
     livebridge::LiveUpsampleBridge liveBridge;
-    audioopt::AudioOptions liveOpts;                           // csak a sorban
+    audioopt::AudioOptions liveSavedOpts;                      // a beállított hangopciók (csak a sorban)
+    audioopt::AudioOptions liveOpts;                           // a híd hatásos hangopciói (csak a sorban; liveq::liveUpsampleOptions)
+    int32_t liveQualityTier = liveq::kTierNone;                // csak a sorban
+    std::atomic<int32_t> liveQualityTierSet{liveq::kTierNone}; // az utoljára kért (az ismételt kérés kiszűréséhez)
     std::atomic<bool> liveUpsActive{false};
     AudioObjectID capAggId = kAudioObjectUnknown;              // Tap-only aggregált eszköz vagy BlackHole
     bool capIsAggregate = false;
@@ -729,6 +733,14 @@ struct Engine::Impl {
     void setLiveReason(const std::string& r) {
         std::lock_guard<std::mutex> lk(infoMutex);
         liveUpsReason = r;
+    }
+
+    /** Csak a sorban: a híd hatásos hangopciói a beállításból és a fokozatból; változásnál a motor újraépül. */
+    void applyLiveUpsOpts() {
+        const audioopt::AudioOptions eff = liveq::liveUpsampleOptions(liveSavedOpts, liveQualityTier, /*capImplemented=*/true);
+        if (sameLiveUpsOpts(liveOpts, eff)) return;
+        liveOpts = eff;
+        if (started) rebuild();
     }
 
     static bool sameLiveUpsOpts(const audioopt::AudioOptions& a, const audioopt::AudioOptions& b) {
@@ -1269,9 +1281,17 @@ void Engine::setLiveUpsampleOptions(const audioopt::AudioOptions& opts) {
     Impl* p = p_.get();
     const audioopt::AudioOptions copy = opts;
     dispatch_async(p->queue, ^{
-        if (Impl::sameLiveUpsOpts(p->liveOpts, copy)) return;
-        p->liveOpts = copy;
-        if (p->started) p->rebuild();
+        p->liveSavedOpts = copy;
+        p->applyLiveUpsOpts();
+    });
+}
+
+void Engine::setLiveQualityTier(int32_t tier) {
+    Impl* p = p_.get();
+    if (p->liveQualityTierSet.exchange(tier) == tier) return;
+    dispatch_async(p->queue, ^{
+        p->liveQualityTier = tier;
+        p->applyLiveUpsOpts();
     });
 }
 

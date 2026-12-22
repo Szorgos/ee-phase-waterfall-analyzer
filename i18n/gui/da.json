@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "Systemlyd (alle programmer)",
   "ups.infoSysP": "Med “Al lyd” sendes også eksterne apps (browser, musik- og videoafspillere) gennem den valgte motor. Ursynkronisering tilføjer ~100–250 ms; vælg libsoxr til video/spil og Aqulify FFT64 til musik.",
   "ups.liveOwnActive": "Systemlyd: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "Systemlyd-opsampling: intet virtuelt lydkabel fundet (f.eks. VB-Cable).",
   "ups.liveNoOutput": "Systemlyd-opsampling: ingen separat fysisk DAC/udgang fundet (feedback-sløjfe forhindret).",
   "ups.liveBusy": "Systemlyd-opsampling: et andet program bruger udgangsenheden eksklusivt; indtil den frigives, spiller lyden uden opsampling, og Aqulify prøver igen hvert 10. sekund.",

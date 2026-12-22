@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "Systeemaudio (alle toepassingen)",
   "ups.infoSysP": "Met 'Alle audio' gaan ook externe apps (browser, muziek- en videospelers) door de gekozen motor. Kloksynchronisatie voegt ~100–250 ms latentie toe; libsoxr voor video/games, Aqulify FFT64 voor muziek.",
   "ups.liveOwnActive": "Systeemaudio: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "Systeemaudio-upsampling: geen virtuele audiokabel gevonden (bijv. VB-Cable).",
   "ups.liveNoOutput": "Systeemaudio-upsampling: geen aparte fysieke DAC/uitvoer gevonden (terugkoppeling voorkomen).",
   "ups.liveBusy": "Systeemaudio-upsampling: een ander programma gebruikt het uitvoerapparaat exclusief; tot het vrijkomt klinkt het geluid zonder upsampling, en Aqulify probeert het elke 10 seconden opnieuw.",

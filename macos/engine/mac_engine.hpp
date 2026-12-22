@@ -92,6 +92,11 @@ public:
     void setLiveCapEnabled(bool on);
     /** Rendszerhang-felmintavételezés beállításai (bármely szálról; szükség esetén újraépíti az IO-t). */
     void setLiveUpsampleOptions(const audioopt::AudioOptions& opts);
+    /**
+     * A legutóbb alkalmazott fokozat (ParamData::qualityTier; bármely szálról). A híd a Legjobb fokozat hosszú szűrője
+     * helyett a Lineárist futtatja, ha az élő korlát módja nem „Mindig hosszú” (liveq::liveUsesFastFilter).
+     */
+    void setLiveQualityTier(int32_t tier);
     /** Aktív-e a saját motoros (libsoxr / Aqulify FFT64) rendszerhang-felmintavételezés. */
     bool liveUpsampleActive() const;
     /** A saját motoros élő felmintavételező híd állapota (szálbiztos). */

@@ -6,7 +6,7 @@ import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { UPSAMPLE_TAPS_MAX, UPSAMPLE_TAPS_MIN, useSystemStore } from "@/store/systemStore";
-import { formatKhz as fmtKhz, rateRatioText, upsampleChainLines, upsampleStatusLines } from "@/utils/upsampleStatus";
+import { formatKhz as fmtKhz, liveUsesLinearFilter, rateRatioText, upsampleChainLines, upsampleStatusLines } from "@/utils/upsampleStatus";
 
 const CUSTOM_SRC_RATES = [44100, 48000, 88200, 96000, 176400, 192000] as const;
 const CUSTOM_TGT_RATES = [88200, 96000, 176400, 192000, 352800, 384000] as const;
@@ -30,6 +30,7 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
   const lang = useAppStore((s) => s.lang);
   const decramp = useDspStore((s) => s.decramp);
   const setDecramp = useDspStore((s) => s.setDecramp);
+  const quality = useDspStore((s) => s.quality);
 
   const opts = useSystemStore((s) => s.audioOpts);
   const caps = useSystemStore((s) => s.audioCaps);
@@ -121,7 +122,7 @@ export function RateTab({ readOnly }: { readOnly: boolean }) {
   const virtualCables = Array.isArray(caps.virtualCables) ? caps.virtualCables : null;
   const affinity = Boolean(lastStatus?.loadAdvisor?.affinity);
   const cores = lastStatus?.loadAdvisor?.cores ?? 0;
-  const statusLines = upsampleStatusLines(lastStatus);
+  const statusLines = upsampleStatusLines(lastStatus, liveUsesLinearFilter(opts, quality));
   const chainLines = upsampleChainLines(lastStatus, decramp);
 
   return (

@@ -1273,6 +1273,7 @@
   "ups.infoSysH": "System audio (all applications)",
   "ups.infoSysP": "Enable “All audio” to route external apps (browser, music and video players) through the chosen engine. Clock synchronization adds ~100–250 ms of latency; libsoxr is recommended for video/games and Aqulify FFT64 for dedicated music listening.",
   "ups.liveOwnActive": "System audio: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "System audio upsampling: no virtual audio cable detected (e.g. VB-Cable).",
   "ups.liveNoOutput": "System audio upsampling: no separate physical DAC/output device found (feedback loop prevented).",
   "ups.liveBusy": "System audio upsampling: another program is using the output device exclusively; until it is released the sound plays without upsampling, and Aqulify retries every 10 seconds.",

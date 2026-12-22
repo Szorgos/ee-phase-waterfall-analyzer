@@ -83,8 +83,25 @@ export function liveConverterLabel(converter: string | undefined): string {
   return "libsoxr";
 }
 
-/** Az állapotsor sorai. Ha a motor nem küld `upsample` mezőt, üres (a felület nem állít semmit). */
-export function upsampleStatusLines(status: UpsampleSource | null | undefined): UpsStatusLine[] {
+/**
+ * A rendszerhang-híd a „Legjobb” fokozat Referencia szűrője helyett a Lineárist futtatja-e. A döntés a motoré
+ * (`include/live_quality.hpp`, `liveUsesFastFilter`), és új protokollmező nélkül látszik: bekapcsolt rendszerhang-
+ * felmintavételezésnél a `state.quality.notImplemented` csak ilyenkor nem tartalmazza a `live_upsample_cap` elemet.
+ * Régebbi motor (nincs `quality`, vagy mindig jelzi az elemet) mellett hamis: a felület nem állít semmit.
+ */
+export function liveUsesLinearFilter(
+  opts: { upsampleSystemAudio?: boolean; upsamplePrecision?: number; upsamplePassbandEnd?: number },
+  quality: { notImplemented: string[] } | null | undefined
+): boolean {
+  if (!quality || !opts.upsampleSystemAudio || quality.notImplemented.includes("live_upsample_cap")) return false;
+  return opts.upsamplePrecision === 32 && Math.abs((opts.upsamplePassbandEnd ?? 0) - 0.997) < 1e-4;
+}
+
+/**
+ * Az állapotsor sorai. Ha a motor nem küld `upsample` mezőt, üres (a felület nem állít semmit).
+ * `liveLinear`: liveUsesLinearFilter(); ilyenkor a futó rendszerhang-átalakító alá kiírjuk, hogy ott más szűrő fut.
+ */
+export function upsampleStatusLines(status: UpsampleSource | null | undefined, liveLinear = false): UpsStatusLine[] {
   const u = status?.upsample;
   if (!u) return [];
   const lu = status?.liveUpsample;
@@ -131,6 +148,7 @@ export function upsampleStatusLines(status: UpsampleSource | null | undefined): 
         key: "ups.liveOwnActive",
         vars: { src: lsrc, dst: ldst, engine: liveConverterLabel(lu.converter), ms: Math.round(pos(lu.latencyMs)) },
       });
+      if (liveLinear && lu.converter !== "none") lines.push({ id: "liveLinear", tone: "plain", key: "ups.liveBestLinear" });
       // Honnan jön a hang (Windows): a kábel keverése után, vagy kizárólagos lejátszótól a forrás saját rátáján
       if (lu.captureMode) {
         const key =

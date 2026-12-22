@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "Audio del sistema (todas las aplicaciones)",
   "ups.infoSysP": "Con «Todo el audio», los programas externos (navegador, reproductores de música y vídeo) también pasan por el motor elegido. La sincronización de relojes añade ~100–250 ms; para vídeo/juegos elige libsoxr y para escuchar música, Aqulify FFT64.",
   "ups.liveOwnActive": "Audio del sistema: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "Sobremuestreo del sistema: no se detectó ningún cable de audio virtual (p. ej. VB-Cable).",
   "ups.liveNoOutput": "Sobremuestreo del sistema: no hay un DAC/salida física independiente (bucle evitado).",
   "ups.liveBusy": "Sobremuestreo del sistema: otro programa está usando el dispositivo de salida en modo exclusivo; mientras tanto el sonido se reproduce sin sobremuestreo y Aqulify lo reintenta cada 10 segundos.",

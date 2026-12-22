@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "Ήχος συστήματος (όλες οι εφαρμογές)",
   "ups.infoSysP": "Με το «Όλος ο ήχος», και οι εξωτερικές εφαρμογές (φυλλομετρητής, εφαρμογές μουσικής και βίντεο) περνούν από την επιλεγμένη μηχανή. Ο συγχρονισμός ρολογιού προσθέτει ~100–250 ms· επιλέξτε libsoxr για βίντεο/παιχνίδια και Aqulify FFT64 για μουσική.",
   "ups.liveOwnActive": "Ήχος συστήματος: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "Upsampling συστήματος: δεν βρέθηκε εικονικό καλώδιο ήχου (π.χ. VB-Cable).",
   "ups.liveNoOutput": "Upsampling συστήματος: δεν βρέθηκε ξεχωριστό φυσικό DAC/έξοδος (αποτράπηκε βρόχος).",
   "ups.liveBusy": "Upsampling συστήματος: άλλο πρόγραμμα χρησιμοποιεί αποκλειστικά τη συσκευή εξόδου· μέχρι να ελευθερωθεί, ο ήχος παίζει χωρίς upsampling και το Aqulify ξαναδοκιμάζει κάθε 10 δευτερόλεπτα.",

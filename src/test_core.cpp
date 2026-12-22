@@ -3694,13 +3694,21 @@ static void testUpsampleOptionsK17() {
                   "upsampleTaps JSON alsó korlát (-5 -> 100)");
 
             // Hangminőség-fokozat (live_quality.hpp): kézi taps mellett soha nem gyári fokozat
-            CHECK(liveq::matchesUpsample(0, 4, liveq::kTierBest, 0), "matchesUpsample: taps=0 -> Legjobb egyezik");
-            CHECK(!liveq::matchesUpsample(0, 4, liveq::kTierBest, 512), "matchesUpsample: kézi taps!=0 -> nem Legjobb");
-            CHECK(!liveq::matchesUpsample(0, 1, liveq::kTierBalanced, 256), "matchesUpsample: kézi taps!=0 -> nem Kiegyensúlyozott");
+            audioopt::AudioOptions tb;
+            audioopt::applyUpsamplePreset(tb, 4);
+            CHECK(liveq::matchesUpsample(tb, liveq::kTierBest), "matchesUpsample: a Referencia értékei -> Legjobb egyezik");
+            tb.upsampleTaps = 512;
+            CHECK(!liveq::matchesUpsample(tb, liveq::kTierBest), "matchesUpsample: kézi taps!=0 -> nem Legjobb");
+            audioopt::AudioOptions tm;
+            CHECK(liveq::matchesUpsample(tm, liveq::kTierBalanced), "matchesUpsample: a Köztes értékei -> Kiegyensúlyozott egyezik");
+            tm.upsampleTaps = 256;
+            CHECK(!liveq::matchesUpsample(tm, liveq::kTierBalanced), "matchesUpsample: kézi taps!=0 -> nem Kiegyensúlyozott");
             ParamData pd = transparentParams();
-            int eng = 1, pre = 3, taps = 4096;
-            liveq::applyTierWithUpsample(pd, eng, pre, taps, liveq::kTierBest);
-            CHECK(eng == 0 && pre == 4 && taps == 0, "applyTierWithUpsample visszaállítja upsampleTaps=0-ra");
+            audioopt::AudioOptions to;
+            to.upsampleEngine = 1; to.upsamplePreset = 3; to.upsampleTaps = 4096;
+            liveq::applyTierWithUpsample(pd, to, liveq::kTierBest);
+            CHECK(to.upsampleEngine == 0 && to.upsamplePreset == 4 && to.upsampleTaps == 0,
+                  "applyTierWithUpsample visszaállítja upsampleTaps=0-ra");
         }
     } else {
         CHECK(false, "K17: audioopt::AudioOptions felmintavételezés mezők nincsenek megvalósítva");
@@ -3809,6 +3817,81 @@ static std::string qualityObj(const std::string& msg) {
     return std::string();
 }
 
+/** A négy tényleges szűrőérték (és az automatikus hossz) pontosan ez-e. */
+static bool filterIs(const audioopt::AudioOptions& o, double pb, double sb, int prec, double ph, int taps = 0) {
+    return std::fabs(o.upsamplePassbandEnd - pb) < 1e-9 && std::fabs(o.upsampleStopbandBegin - sb) < 1e-9 &&
+           o.upsamplePrecision == prec && std::fabs(o.upsamplePhase - ph) < 1e-9 && o.upsampleTaps == taps;
+}
+
+/**
+ * A fokozat tényleges felmintavételezési szűrője: beírás, felismerés az értékekből (nem a sorszámból), a régi mentés
+ * változatlansága, és a rendszerhang-híd gyorsabb szűrője a Legjobb fokozatban (live_quality.hpp).
+ */
+static void testTierUpsampleFilter() {
+    std::printf("[24b2] A fokozatok tényleges felmintavételezési szűrője és a rendszerhang-híd szűrője\n");
+    using liveq::kTierBalanced; using liveq::kTierBest; using liveq::kTierLow; using liveq::kTierNone;
+    audioopt::AudioOptions custom;   // kézi szűrő: minden mezője eltér a gyáriaktól
+    custom.upsampleEngine = 1; custom.upsamplePreset = 3; custom.upsampleHeadroomDb = -3.0f; custom.upsampleTaps = 4096;
+    custom.upsamplePassbandEnd = 0.91; custom.upsampleStopbandBegin = 1.05; custom.upsamplePrecision = 24; custom.upsamplePhase = 33.0;
+    custom.upsampleRule = audioopt::UpsampleRule::MaxOutput; custom.upsampleSystemAudio = true;
+    struct Want { int32_t tier; int preset; double pb; int prec; double ph; };
+    for (const Want& w : { Want{ kTierLow, 2, 0.95, 28, 0.0 }, Want{ kTierBalanced, 1, 0.95, 28, 25.0 }, Want{ kTierBest, 4, 0.997, 32, 50.0 } }) {
+        ParamData p = transparentParams();
+        audioopt::AudioOptions o = custom;
+        liveq::applyTierWithUpsample(p, o, w.tier);
+        CHECK(o.upsampleEngine == 0 && o.upsamplePreset == w.preset && filterIs(o, w.pb, 1.0, w.prec, w.ph) &&
+                  o.upsampleHeadroomDb == -3.0f && o.upsampleRule == audioopt::UpsampleRule::MaxOutput && o.upsampleSystemAudio,
+              "%s: a négy tényleges érték a fokozaté (%.3f / %.2f / %d bit / fázis %.0f), a fejtér, a szabály és a rendszerhang marad",
+              liveq::tierName(w.tier), o.upsamplePassbandEnd, o.upsampleStopbandBegin, o.upsamplePrecision, o.upsamplePhase);
+        bool only = true;
+        for (int32_t t = kTierLow; t <= kTierBest; ++t) only = only && liveq::matchesUpsample(o, t) == (t == w.tier);
+        audioopt::AudioOptions relabel = o;
+        relabel.upsamplePreset = 3;
+        CHECK(only && liveq::matchesUpsample(relabel, w.tier), "%s: a felismerés az értékekből megy, a sorszám nem számít", liveq::tierName(w.tier));
+    }
+    {   // egyetlen eltérő érték is „Egyéni”
+        audioopt::AudioOptions ref;
+        audioopt::applyUpsamplePreset(ref, 4);
+        audioopt::AudioOptions a = ref, b = ref, c = ref, d = ref;
+        a.upsamplePassbandEnd = 0.95; b.upsampleStopbandBegin = 1.01; c.upsamplePrecision = 28; d.upsamplePhase = 25.0;
+        CHECK(liveq::matchesUpsample(ref, kTierBest) && !liveq::matchesUpsample(a, kTierBest) && !liveq::matchesUpsample(b, kTierBest) &&
+                  !liveq::matchesUpsample(c, kTierBest) && !liveq::matchesUpsample(d, kTierBest),
+              "a négy érték bármelyikének eltérése: nem a Legjobb szűrője");
+    }
+    {   // a javítás előtti mentés: a sorszám a Referenciáé, az értékek a Köztesé
+        json::Value v;
+        const bool ok = json::parse(R"({"upsampleRule":3,"upsampleEngine":0,"upsamplePreset":4,"upsamplePassbandEnd":0.950000,)"
+                                    R"("upsampleStopbandBegin":1.000000,"upsamplePrecision":28,"upsamplePhase":25.000000,"upsampleTaps":0})", v);
+        const audioopt::AudioOptions old = audioopt::fromJson(v);
+        CHECK(ok && old.upsamplePreset == 4 && filterIs(old, 0.95, 1.0, 28, 25.0) && !liveq::matchesUpsample(old, kTierBest),
+              "régi „Legjobb” mentés: betöltve változatlan (sorszám 4, köztes értékek), és nem a Legjobb szűrője");
+        const audioopt::AudioOptions live = liveq::liveUpsampleOptions(old, kTierBest, true);
+        CHECK(live == old, "régi „Legjobb” mentés: a rendszerhang szűrője is változatlan");
+    }
+    {   // a rendszerhang-híd szűrője
+        audioopt::AudioOptions ref = custom;
+        ParamData p = transparentParams();
+        liveq::applyTierWithUpsample(p, ref, kTierBest);
+        const audioopt::AudioOptions autoM = liveq::liveUpsampleOptions(ref, p.qualityTier, true);
+        CHECK(filterIs(autoM, 0.95, 1.0, 28, 50.0) && autoM.upsamplePreset == 0 && autoM.upsampleHeadroomDb == ref.upsampleHeadroomDb &&
+                  autoM.upsampleRule == ref.upsampleRule && filterIs(ref, 0.997, 1.0, 32, 50.0),
+              "Legjobb, Automatikus korlát: a híd a Lineárist kapja, a mentett beállítás a Referencia marad");
+        audioopt::AudioOptions sh = ref, lo = ref;
+        sh.liveCapMode = static_cast<int>(livesrc::Mode::Short);
+        lo.liveCapMode = static_cast<int>(livesrc::Mode::Long);
+        CHECK(filterIs(liveq::liveUpsampleOptions(sh, kTierBest, true), 0.95, 1.0, 28, 50.0), "Legjobb, Mindig rövid: Lineáris");
+        CHECK(liveq::liveUpsampleOptions(lo, kTierBest, true) == lo, "Legjobb, Mindig hosszú: a híd is a Referenciát kapja");
+        CHECK(filterIs(liveq::liveUpsampleOptions(lo, kTierBest, false), 0.95, 1.0, 28, 50.0),
+              "korlát nélküli platform (Windows): a mód nem számít, mindig Lineáris");
+        bool manual = true;
+        for (const int32_t t : { kTierNone, kTierLow, kTierBalanced })
+            for (const bool cap : { true, false }) manual = manual && liveq::liveUpsampleOptions(ref, t, cap) == ref;
+        CHECK(manual, "a kézzel, nem a Legjobb fokozattal beállított Referencia a hídon is Referencia marad");
+        CHECK(liveq::liveUpsampleOptions(custom, kTierBest, true) == custom && liveq::liveUpsampleOptions(custom, kTierBest, false) == custom,
+              "a Legjobb után kézzel átállított szűrő és szűrőhossz a hídon is változatlan");
+    }
+}
+
 static void testBridgeQualityTier() {
     std::printf("[24c] Híd: set_quality_tier / undo_quality_tier, state.quality („Egyéni”), eq_response az élő módból\n");
     std::mutex mu;
@@ -3868,7 +3951,7 @@ static void testBridgeQualityTier() {
         std::lock_guard<std::mutex> lk(mu);
         CHECK(cur.eqMode == 3 && cur.eqDecramp == 0 && cur.playerEqRank == 16 && cur.subsonicMode == 1 && cur.monoMode == 1 &&
                   cur.loudMode == 7 && cur.limOversampling == 22 && cur.ditherMode == 2 && cur.qualityTier == 3 &&
-                  opts.upsampleEngine == 0 && opts.upsamplePreset == 4 && optSets == 1,
+                  opts.upsampleEngine == 0 && opts.upsamplePreset == 4 && optSets == 1 && filterIs(opts, 0.997, 1.0, 32, 50.0),
               "Legjobb: eq %d, rang %d, sub %d, mono %d, loud %d, lim %d, dither %d, fokozat %d, szűrő %d/%d",
               cur.eqMode, cur.playerEqRank, cur.subsonicMode, cur.monoMode, cur.loudMode, cur.limOversampling,
               cur.ditherMode, cur.qualityTier, opts.upsampleEngine, opts.upsamplePreset);
@@ -3896,7 +3979,8 @@ static void testBridgeQualityTier() {
     r = wsWaitForAll(s, { "\"type\":\"audio_opts\"", "\"type\":\"eq_response\"", "\"reason\":\"sync\"" }, 3000);
     {
         std::lock_guard<std::mutex> lk(mu);
-        CHECK(std::memcmp(&cur, &orig, sizeof(ParamData)) == 0 && opts.upsamplePreset == 1 && optSets == 2,
+        CHECK(std::memcmp(&cur, &orig, sizeof(ParamData)) == 0 && opts.upsamplePreset == 1 && optSets == 2 &&
+                  filterIs(opts, 0.95, 1.0, 28, 25.0),
               "undo: a mentett beállítás bájtra visszaáll, a szűrő köztes (%d)", opts.upsamplePreset);
     }
     q = qualityObj(r[2]);
@@ -3973,7 +4057,7 @@ static void testBridgeQualityTier() {
             std::lock_guard<std::mutex> lk(mu);
             liveq::applyTier(cur, liveq::kTierBest);
             opts.upsampleEngine = 0;
-            opts.upsamplePreset = 4; // direkt teszt: akkor is custom, ha engine/preset egyezne, de taps != 0
+            audioopt::applyUpsamplePreset(opts, 4); // direkt teszt: akkor is custom, ha minden érték egyezne, de taps != 0
             opts.upsampleTaps = 4096;
         }
         std::string msgCustom;
@@ -4000,6 +4084,7 @@ static void testBridgeQualityTier() {
             std::lock_guard<std::mutex> lk(mu);
             CHECK(opts.upsampleTaps == 0 && opts.upsampleEngine == 0 && opts.upsamplePreset == 4,
                   "set_quality_tier után a tárolt upsampleTaps=0 (%d)", opts.upsampleTaps);
+            CHECK(filterIs(opts, 0.997, 1.0, 32, 50.0), "set_quality_tier: mind a négy tényleges érték a Referenciáé");
         }
         q = qualityObj(rTier[1]);
         CHECK(q.find("\"tier\":\"best\"") != std::string::npos && q.find("\"undo\":true") != std::string::npos,
@@ -4019,6 +4104,52 @@ static void testBridgeQualityTier() {
         q = qualityObj(rUndo[1]);
         CHECK(q.find("\"tier\":\"custom\"") != std::string::npos && q.find("\"undo\":false") != std::string::npos,
               "undo_quality_tier után ismét „Egyéni” és undo=false (%s)", q.c_str());
+    }
+
+    // Kézi szűrőértékek: a visszaállítás mind a négyet pontosan visszahozza (hat tizedesre: ennyit tárol az audio.json is).
+    // Közben a rendszerhang-híd hatásos szűrője (a motor útja: fokozat + hangopciók) egyetlen írás után sem a hosszú.
+    {
+        int longLive = 0;
+        const auto look = [&] {   // mu alatt: amit a híd ebben a pillanatban kapna
+            if (liveq::usesFilterOf(liveq::liveUpsampleOptions(opts, cur.qualityTier, true), 4)) ++longLive;
+        };
+        BridgeCallbacks cbF = cb;
+        cbF.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; look(); };
+        cbF.setAudioOptions = [&](const json::Value& v) { std::lock_guard<std::mutex> lk(mu); opts = audioopt::fromJson(v, opts); look(); };
+        audioopt::AudioOptions manual;
+        manual.upsampleEngine = 2; manual.upsamplePreset = 3; manual.upsamplePassbandEnd = 0.912345;
+        manual.upsampleStopbandBegin = 1.051234; manual.upsamplePrecision = 24; manual.upsamplePhase = 33.333333;
+        manual.upsampleSystemAudio = true;
+        { std::lock_guard<std::mutex> lk(mu); opts = manual; cur = orig; }
+        WebSocketBridge bridgeF(47910);
+        if (!bridgeF.start(cbF)) { CHECK(false, "quality: a híd elindul a 47910-es porton"); return; }
+        net::socket_t sF = wsConnectLive(47910, "/", &first);
+        if (first.find("\"type\":\"state\"") == std::string::npos) first = wsWaitFor(sF, "\"type\":\"state\"", 2000);
+        CHECK(qualityObj(first).find("\"live_upsample_cap\"") != std::string::npos, "kézi szűrő: a rendszerhang szűrőjének nincs korlátja (jelzi)");
+        for (const char* tier : { "best", "balanced", "best", "low" }) {
+            const bool best = std::string(tier) == "best";
+            wsSendText(sF, std::string(R"({"type":"set_quality_tier","tier":")") + tier + "\"}");
+            r = wsWaitForAll(sF, { "\"type\":\"audio_opts\"", "\"reason\":\"sync\"" }, 3000);
+            q = qualityObj(r[1]);
+            CHECK(q.find(std::string("\"tier\":\"") + tier + "\"") != std::string::npos &&
+                      (q.find("\"live_upsample_cap\"") == std::string::npos) == best,
+                  "%s: a felismert fokozat ez, és a rendszerhang gyorsabb szűrőjét a state.quality %s", tier, best ? "jelzi" : "nem jelzi");
+        }
+        { std::lock_guard<std::mutex> lk(mu); opts = manual; cur = orig; }
+        wsSendText(sF, R"({"type":"set_quality_tier","tier":"best"})");
+        (void)wsWaitForAll(sF, { "\"reason\":\"sync\"" }, 3000);
+        wsSendText(sF, R"({"type":"undo_quality_tier"})");
+        (void)wsWaitForAll(sF, { "\"reason\":\"sync\"" }, 3000);
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            CHECK(opts.upsampleEngine == 2 && opts.upsamplePreset == 3 && filterIs(opts, 0.912345, 1.051234, 24, 33.333333) &&
+                      opts.upsampleSystemAudio && std::memcmp(&cur, &orig, sizeof(ParamData)) == 0,
+                  "undo: a kézi szűrő mind a négy értéke pontosan visszaáll (%.6f / %.6f / %d / %.6f)", opts.upsamplePassbandEnd,
+                  opts.upsampleStopbandBegin, opts.upsamplePrecision, opts.upsamplePhase);
+            CHECK(longLive == 0, "fokozatváltás és visszaállítás közben a híd egyszer sem kapná a hosszú szűrőt (%d)", longLive);
+        }
+        net::closeSocket(sF);
+        bridgeF.stop();
     }
     net::closeSocket(s);
     bridge.stop();
@@ -4095,7 +4226,7 @@ static void testBridgeQualityTier() {
     audioopt::AudioOptions excl;
     excl.exclusive = true;
     excl.upsampleEngine = 0;
-    excl.upsamplePreset = 4;
+    audioopt::applyUpsamplePreset(excl, 4);
     cb3.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return best3; };
     cb3.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); best3 = p; };
     cb3.audioOptionsJson = [&] { std::lock_guard<std::mutex> lk(mu); return "{\"opts\":" + audioopt::toJson(excl) + ",\"caps\":{}}"; };
@@ -6607,6 +6738,7 @@ int main(int argc, char** argv) {
     testBridgeBassJointL2();
     testBridgeMeasureSumL4();
     testBridgeSetMonoModes();
+    testTierUpsampleFilter();
     testBridgeQualityTier();
     testBridgeLoadAdvisor();
     testLiveSourceDecision();

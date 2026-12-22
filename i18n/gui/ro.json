@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "Audio de sistem (toate aplicațiile)",
   "ups.infoSysP": "Cu «Tot sunetul», și aplicațiile externe (browser, playere audio și video) trec prin motorul selectat. Sincronizarea ceasurilor adaugă ~100–250 ms; libsoxr pentru video/jocuri, Aqulify FFT64 pentru muzică.",
   "ups.liveOwnActive": "Audio de sistem: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "Supraeșantionare sistem: nu s-a detectat un cablu audio virtual (ex. VB-Cable).",
   "ups.liveNoOutput": "Supraeșantionare sistem: nu există un DAC/ieșire fizică separată (buclă prevenită).",
   "ups.liveBusy": "Supraeșantionare sistem: un alt program folosește ieșirea în mod exclusiv; până la eliberare sunetul se aude fără supraeșantionare, iar Aqulify reîncearcă la fiecare 10 secunde.",

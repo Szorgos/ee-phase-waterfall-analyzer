@@ -143,6 +143,12 @@ struct Rig {
     bool saveOk = true;
     int commits = 0, paramWrites = 0, reopens = 0, saves = 0;
     bool busyDuringEdit = false;
+    // A rendszerhang-híd, ahogy a motorokban: a fokozatból és a hangopciókból együtt kap szűrőt (liveUpsampleOptions)
+    int32_t bridgeTier = liveq::kTierBest;
+    int longLive = 0;               // ahányszor egy írás után a híd a hosszú (Referencia) szűrőt kapná
+    void lookBridge() {
+        if (liveq::usesFilterOf(liveq::liveUpsampleOptions(opts, bridgeTier, false), 4)) ++longLive;
+    }
     std::vector<std::string> lines;
     bool windowsRule = false;       // a forrásolvasó a Windows-motor K3 sorát alkalmazza (keepEqChain)
     bool playerReleased = false;    // a lejátszó kimenete elengedve (a Windows-motor dropReleasedPlayer sora)
@@ -191,12 +197,19 @@ struct Rig {
             if (o == opts) return false;
             opts = o;
             ++commits;
+            lookBridge();
             return true;
         };
         h.writeParams = [this](const ParamData& p) {
             std::lock_guard<std::mutex> lk(paramMu);
             params = p;
             ++paramWrites;
+            bridgeTier = p.qualityTier;
+            lookBridge();
+        };
+        h.announceTier = [this](int32_t t) {
+            bridgeTier = t;
+            lookBridge();
         };
         h.reopenForSettings = [this] { ++reopens; };
         h.saveDoc = [this](const std::string& d) {
@@ -471,6 +484,9 @@ void testAnnounceAndTier() {
     f.tier = Tier::Best;
     Rig r(f);
     r.opts.upsampleRule = audioopt::UpsampleRule::Off;
+    r.opts.upsampleEngine = 0;
+    audioopt::applyUpsamplePreset(r.opts, 4);
+    const audioopt::AudioOptions optsBefore = r.opts;
     check(!has(r.w.json(LegacyLive{}), "\"v\":2"), "bekötés előtt nincs `v`");
     r.ctl->attach(false);
     check(has(r.w.json(LegacyLive{}), "\"v\":2"), "bekötés után `v`: 2");
@@ -481,10 +497,16 @@ void testAnnounceAndTier() {
     check(res.code == C::Ok && res.paramsChanged, "tier: ok, a paraméterek változtak");
     check(r.paramWrites == 1 && r.params.has(kFlagInitialized), "a paraméter a tanácsadó útján íródott, inicializálva");
     check(liveq::matchTierParams(r.params) == liveq::kTierBalanced, "a lánc a „Kiegyensúlyozott” fokozaton");
+    check(res.optsChanged && liveq::matchesUpsample(r.opts, liveq::kTierBalanced) && r.opts.upsamplePrecision == 28 &&
+              r.opts.upsamplePassbandEnd == 0.95 && r.opts.upsamplePhase == 25.0,
+          "a szűrő tényleges értékei is a „Kiegyensúlyozott” fokozatéi");
     check(r.reopens == 0, "a fokozatlépés nem nyitja újra a számot");
     const LoadAdvisorResult u = r.ctl->command("undo", "", nullptr);
     check(u.code == C::Ok && u.paramsChanged && liveq::matchTierParams(r.params) == liveq::kTierBest,
           "visszavonás: a „Legjobb” fokozat vissza");
+    check(r.opts == optsBefore && r.opts.upsamplePrecision == 32 && r.opts.upsamplePassbandEnd == 0.997 && r.opts.upsamplePhase == 50.0,
+          "visszavonás: a szűrő tényleges értékei is vissza");
+    check(r.longLive == 0, "a lépés és a visszavonás közben a rendszerhang-híd egyszer sem kapja a hosszú szűrőt");
 }
 
 // 7. K3: könnyítés nem állíthatja le a hangzás-láncot (EQ) Windowson.

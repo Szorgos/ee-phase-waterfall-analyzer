@@ -1273,6 +1273,7 @@
   "ups.infoSysH": "Rendszerhang (minden alkalmazás)",
   "ups.infoSysP": "A „Minden hang” kapcsolóval külső programok (böngésző, zene- és videólejátszók) hangja is átmegy a választott motoron. A két órajel összehangolása ~100–250 ms késleltetéssel jár; filmhez és játékhoz a libsoxr, zenehallgatáshoz az Aqulify FFT64 ajánlott.",
   "ups.liveOwnActive": "Rendszerhang: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "A rendszerhangon a Lineáris fázisú szűrő fut, hogy a videók hangja ne késsen. A Referencia szűrő a beépített lejátszóban szól.",
   "ups.liveNoVirtual": "Rendszerhang-felmintavételezés: nincs telepített virtuális hangkábel (pl. VB-Cable).",
   "ups.liveNoOutput": "Rendszerhang-felmintavételezés: nincs külön valódi DAC / kimeneti eszköz (visszacsatolás megakadályozva).",
   "ups.liveBusy": "Rendszerhang-felmintavételezés: a kimeneti eszközt most egy másik program használja kizárólagosan; addig a hang felmintavételezés nélkül szól, és az Aqulify 10 másodpercenként újrapróbálja.",

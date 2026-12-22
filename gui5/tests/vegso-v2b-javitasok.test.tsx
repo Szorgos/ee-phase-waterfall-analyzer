@@ -16,7 +16,7 @@ import { SignalPathCard } from "@/components/SignalPathCard";
 import { LibraryRootsDialog } from "@/components/dialogs/LibraryRootsDialog";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { parseQualityState, useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useStreamerStore } from "@/store/streamerStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -26,6 +26,7 @@ import { computeSignalBadge, detectSignalConversion } from "@/utils/signalPathBa
 import {
   decrampFactor,
   liveConverterLabel,
+  liveUsesLinearFilter,
   upsampleChainLines,
   upsampleStatusLines,
 } from "@/utils/upsampleStatus";
@@ -394,6 +395,32 @@ describe("L11 – a Mintavételezés fül állapotsora a motor mezőiből", () =
     expect(chain).toContain("Minden hang: forrás 44.1 kHz → DSP 96 kHz → DAC 96 kHz");
     expect(chain).toContain(hu("ups.chainAsync", { k: "2,18" }));
     expect(q("ups-chain-player")).toBeNull();
+  });
+
+  it("Legjobb fokozat: a rendszerhang sora kiírja, hogy ott a Lineáris szűrő fut; másnál nem állít ilyet", () => {
+    const live = (converter: string) =>
+      status({
+        upsample: { active: false, reason: "off" },
+        liveUpsample: { active: true, ownEngine: true, srcRate: 44100, targetRate: 176400, latencyMs: 110, reason: "", converter },
+      });
+    const reference = { upsampleSystemAudio: true, upsamplePreset: 4, upsamplePrecision: 32, upsamplePassbandEnd: 0.997 };
+    const quality = (notImplemented: string[]) =>
+      parseQualityState({ tier: "best", live: {}, player: {}, notImplemented });
+
+    // a motor válasza: a rendszerhang korlátja megvan (a lista nem tartalmazza), és a beállított szűrő a Referencia
+    useDspStore.setState({ quality: quality(["player_own_chain"]) });
+    useSystemStore.setState((s) => ({ audioOpts: { ...s.audioOpts, ...reference }, lastStatus: live("libsoxr") }));
+    renderTab();
+    expect(text("ups-status-liveLinear")).toBe(hu("ups.liveBestLinear"));
+
+    const shown = (opts: Record<string, unknown>, q: ReturnType<typeof quality>, converter = "libsoxr") =>
+      upsampleStatusLines(live(converter), liveUsesLinearFilter({ ...reference, ...opts }, q)).some((l) => l.id === "liveLinear");
+    expect(shown({}, quality([]))).toBe(true);
+    expect(shown({}, quality(["live_upsample_cap"]))).toBe(false); // kézi Referencia, Mindig hosszú vagy régebbi motor
+    expect(shown({}, null)).toBe(false); // a motor nem küld `quality` mezőt
+    expect(shown({ upsamplePrecision: 28, upsamplePassbandEnd: 0.95 }, quality([]))).toBe(false); // más szűrő van beállítva
+    expect(shown({ upsampleSystemAudio: false }, quality([]))).toBe(false);
+    expect(shown({}, quality([]), "none")).toBe(false); // 1:1 átengedés: szűrő nem fut
   });
 
   it("közvetlen módban (a saját motor nem tud átalakítani) ezt figyelmeztetésként írja ki", () => {

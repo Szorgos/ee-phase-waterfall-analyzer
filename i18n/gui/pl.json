@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "Dźwięk systemowy (wszystkie aplikacje)",
   "ups.infoSysP": "Opcja „Cały dźwięk” kieruje też zewnętrzne programy (przeglądarka, odtwarzacze muzyki i wideo) przez wybrany silnik. Synchronizacja zegarów dodaje ~100–250 ms; do wideo/gier wybierz libsoxr, do muzyki Aqulify FFT64.",
   "ups.liveOwnActive": "Dźwięk systemowy: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "Upsampling systemowy: nie wykryto wirtualnego kabla audio (np. VB-Cable).",
   "ups.liveNoOutput": "Upsampling systemowy: brak osobnego fizycznego DAC/wyjścia (zapobieżono pętli sprzężenia).",
   "ups.liveBusy": "Upsampling systemowy: inny program używa wyjścia na wyłączność; do czasu zwolnienia dźwięk gra bez upsamplingu, a Aqulify ponawia próbę co 10 sekund.",

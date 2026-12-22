@@ -223,7 +223,8 @@ struct ParamData {
     int32_t playerEqRank = 0;              // a lejátszó saját láncának EQ-alaprangja 48 kHz-en (12..16; 0 = automatikus).
                                            // NINCS MEGVALÓSÍTVA a láncban: az M2 lépés használja.
     int32_t qualityTier = 0;               // a legutóbb alkalmazott fokozat (0 nincs, 1 Kis gépigény, 2 Kiegyensúlyozott,
-                                           // 3 Legjobb minőség); csak tájékoztató, a lánc nem olvassa
+                                           // 3 Legjobb minőség); a lánc nem olvassa, a rendszerhang-híd
+                                           // szűrőválasztása igen (liveq::liveUsesFastFilter)
 
     // --- Közös fázissimítás (a v18-ban kerültek a végére; phase_smooth.hpp) ---
     // Legfeljebb 4 másodrendű mindentáteresztő (all-pass) szakasz, a bal és a jobb csatornán azonos értékkel. A

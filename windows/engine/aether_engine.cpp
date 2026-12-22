@@ -909,6 +909,9 @@ int main(int argc, char** argv) {
     const bool chainNow = hasChain && restorePref.mode == startup_restore::Mode::Always && restorePref.parts.chain;
     ParamData current = transparentParams();
     if (chainNow) current = savedChain;
+    // A hangopciók (audio.json) a lánc nélkül is visszaállnak: a fokozat jelölése (a szűrő gazdája) velük jön, különben a
+    // rendszerhang-híd a Legjobb fokozat hosszú szűrőjét kapná (liveq::liveUsesFastFilter). A láncot nem érinti.
+    else if (hasChain) current.qualityTier = savedChain.qualityTier;
     bool dirty = false;
     auto lastChange = std::chrono::steady_clock::now();
 
@@ -1473,6 +1476,7 @@ int main(int argc, char** argv) {
         filePlayer.setReplayGain(audioOpts.replayGain, audioOpts.rgPreampDb, audioOpts.rgPreventClip);
         filePlayer.setPreload(audioOpts.preload);
         filePlayer.setUpsampleOptions(audioOpts);
+        winLiveBridge.setQualityTier(cb.getParams().qualityTier);
         winLiveBridge.setOptions(audioOpts);
         upnpService.apply(audioOpts.upnp, audioOpts.upnpName, audioOpts.upnpFixedVolume, audioOpts.upnpAllow);
         // Ha az előző futás a virtuális kábelen hagyta a Windows hangkimenetét, innen tudja, mire állítsa vissza
@@ -1493,6 +1497,14 @@ int main(int argc, char** argv) {
         // ASIO-n a Windows végponti hangereje nem hat a hangfolyamra: ott mindig digitális a hangerő
         playerDsp.setHardwarePref(audioOpts.exclHwVolume && !audioOpts.asio);
         if (audioOpts.asio) std::cout << "[Lejátszó] ASIO-kimenet kérve (" << (audioOpts.asioDriver.empty() ? "az első meghajtó" : audioOpts.asioDriver) << ").\n";
+    }
+    {
+        // A fokozat a hídnak is (a szűrőválasztásához); a tanácsadó paraméterírása is ezen az úton megy
+        const auto base = cb.setParams;
+        cb.setParams = [&, base](const ParamData& p) {
+            winLiveBridge.setQualityTier(p.qualityTier);
+            base(p);
+        };
     }
     cb.audioOptionsJson = [&]() -> std::string {
         std::lock_guard<std::mutex> lk(audioMutex);
@@ -1697,6 +1709,7 @@ int main(int argc, char** argv) {
             return true;
         };
         h.writeParams = cb.setParams;
+        h.announceTier = [&](int32_t tier) { winLiveBridge.setQualityTier(tier); };
         h.reopenForSettings = [&] { filePlayer.reopenForSettings(); };
         h.saveDoc = [](const std::string& doc) { return writeFileAtomic(userFilePath(L"load_advisor.json", true), doc); };
         h.loadDoc = [] { return readSmallFile(userFilePath(L"load_advisor.json", false), 64 * 1024); };
@@ -1747,6 +1760,7 @@ int main(int argc, char** argv) {
         const auto base = cb.restoreRequest;
         cb.restoreRequest = [&, base](const std::string& type, const json::Value& msg) {
             base(type, msg);
+            if (type == "restore_choice") winLiveBridge.setQualityTier(cb.getParams().qualityTier);
             if (type == "restore_choice") advisor->externalChange(true);   // a mentett beállítások most léptek életbe (vagy nem)
         };
     }

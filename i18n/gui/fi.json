@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "Järjestelmä-ääni (kaikki sovellukset)",
   "ups.infoSysP": "”Kaikki ääni” -valinnalla myös ulkoiset sovellukset (selain, musiikki- ja videosoittimet) kulkevat valitun moottorin läpi. Kellosynkronointi lisää ~100–250 ms viivettä; valitse libsoxr videolle/peleihin ja Aqulify FFT64 musiikin kuunteluun.",
   "ups.liveOwnActive": "Järjestelmä-ääni: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "Järjestelmä-äänen ylös-näytteistys: virtuaalista äänikaapelia ei löytynyt (esim. VB-Cable).",
   "ups.liveNoOutput": "Järjestelmä-äänen ylös-näytteistys: erillistä fyysistä DAC/lähtölaitetta ei löytynyt (kierto estetty).",
   "ups.liveBusy": "Järjestelmä-äänen ylösnäytteistys: toinen ohjelma käyttää lähtölaitetta yksinoikeudella; siihen asti ääni soi ilman ylösnäytteistystä, ja Aqulify yrittää uudelleen 10 sekunnin välein.",

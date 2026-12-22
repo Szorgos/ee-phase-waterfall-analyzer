@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "Системний звук (усі програми)",
   "ups.infoSysP": "З перемикачем «Увесь звук» зовнішні програми (браузер, музичні й відеоплеєри) теж проходять через обраний рушій. Синхронізація тактів додає ~100–250 мс; для відео/ігор краще libsoxr, для музики — Aqulify FFT64.",
   "ups.liveOwnActive": "Системний звук: {src} → {dst} · {engine} ({ms} мс)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "Системний апсемплінг: віртуальний аудіокабель не знайдено (напр. VB-Cable).",
   "ups.liveNoOutput": "Системний апсемплінг: окремий фізичний ЦАП/вихід не знайдено (петлю заблоковано).",
   "ups.liveBusy": "Системний апсемплінг: пристрій виводу монопольно використовує інша програма; доки його не звільнено, звук грає без апсемплінгу, Aqulify повторює спробу кожні 10 секунд.",

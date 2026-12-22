@@ -181,33 +181,45 @@ void testTier() {
     std::printf("[2] A fokozat-lépés a valódi fokozat-alkalmazót hívja\n");
     audioopt::AudioOptions o = baseOpts(); // motor 2, előbeállítás 4: a „Legjobb” szűrője nem (az motor 0)
     o.upsampleEngine = liveq::preset(liveq::kTierBest).upsampleEngine;
-    o.upsamplePreset = liveq::preset(liveq::kTierBest).upsamplePreset;
+    audioopt::applyUpsamplePreset(o, liveq::preset(liveq::kTierBest).upsamplePreset);
     ParamData p = bestParams();
-    check(liveq::matchTierParams(p) == liveq::kTierBest && liveq::matchesUpsample(o.upsampleEngine, o.upsamplePreset, liveq::kTierBest),
+    check(liveq::matchTierParams(p) == liveq::kTierBest && liveq::matchesUpsample(o, liveq::kTierBest),
           "kiindulás: „Legjobb”");
     const ParamData pBefore = p;
     const audioopt::AudioOptions oBefore = o;
     ActionLog log;
     check(applyStep(log, opt(StepId::Tier, true, 3, 2), o, p), "tier best -> balanced: alkalmazva");
     check(liveq::matchTierParams(p) == liveq::kTierBalanced, "a mentett mezők a „Kiegyensúlyozott” fokozatéi");
-    check(liveq::matchesUpsample(o.upsampleEngine, o.upsamplePreset, liveq::kTierBalanced), "a felmintavételezési szűrő is a fokozaté");
+    check(liveq::matchesUpsample(o, liveq::kTierBalanced), "a felmintavételezési szűrő is a fokozaté");
     check(p.qualityTier == liveq::kTierBalanced, "a qualityTier mező is átírva");
     {
         // Ugyanaz, mint amit a set_quality_tier írna (közös függvény): összevetés a közvetlen hívással.
         ParamData direct = pBefore;
-        int eng = oBefore.upsampleEngine, pre = oBefore.upsamplePreset;
-        liveq::applyTierWithUpsample(direct, eng, pre, liveq::kTierBalanced);
-        check(sameParams(direct, p) && eng == o.upsampleEngine && pre == o.upsamplePreset, "bájtra az, amit a fokozatváltás ír");
+        audioopt::AudioOptions directO = oBefore;
+        liveq::applyTierWithUpsample(direct, directO, liveq::kTierBalanced);
+        check(sameParams(direct, p) && directO == o, "bájtra az, amit a fokozatváltás ír");
     }
     const AppliedEntry* e = findEntry(log, StepId::Tier);
     check(e != nullptr && findChange(*e, Field::QualityTier) && findChange(*e, Field::UpsamplePreset),
           "a pillanatkép a fokozatmezőket és a szűrő előbeállítását is tartalmazza");
+    check(o.upsamplePassbandEnd == 0.95 && o.upsampleStopbandBegin == 1.0 && o.upsamplePrecision == 28 && o.upsamplePhase == 25.0,
+          "a szűrő tényleges értékei a Köztesé");
+    {
+        const FieldChange* pb = e ? findChange(*e, Field::UpsamplePassbandEnd) : nullptr;
+        const FieldChange* pr = e ? findChange(*e, Field::UpsamplePrecision) : nullptr;
+        const FieldChange* ph = e ? findChange(*e, Field::UpsamplePhase) : nullptr;
+        check(pb && pb->before == 997000 && pb->after == 950000 && pr && pr->before == 32 && pr->after == 28 && ph &&
+                  ph->before == 50000000 && ph->after == 25000000,
+              "a pillanatkép a szűrő tényleges értékeit is tartalmazza");
+    }
     check(e != nullptr && findChange(*e, Field::DitherMode) != nullptr, "bekapcsolt dithernél a dither módja is benne van");
 
     // Visszavonás: minden vissza.
     const ActionLog::Change ch = log.undoAll(o, p);
     check(ch.opts && ch.params && !ch.stream, "visszavonás: hangopció és fokozatmező is változott; a futó átalakítót nem érinti");
     check(sameParams(p, pBefore) && o == oBefore, "visszavonás után bájtra az eredeti beállítás");
+    check(o.upsamplePassbandEnd == 0.997 && o.upsampleStopbandBegin == 1.0 && o.upsamplePrecision == 32 && o.upsamplePhase == 50.0,
+          "visszavonás után a szűrő tényleges értékei újra a Referenciáé");
     check(log.empty() && log.json().empty(), "a lista kiürült");
 
     // Kikapcsolt dither: a fokozat nem írja, a pillanatképben sincs.
@@ -225,6 +237,10 @@ void testTier() {
         oT.upsampleEngine = 1;
         oT.upsamplePreset = 3;
         oT.upsampleTaps = 4096;
+        oT.upsamplePassbandEnd = 0.912345;
+        oT.upsampleStopbandBegin = 1.054321;
+        oT.upsamplePrecision = 24;
+        oT.upsamplePhase = 33.25;
         ParamData pT = bestParams();
         const audioopt::AudioOptions oTBefore = oT;
         ActionLog logT;
@@ -246,11 +262,31 @@ void testTier() {
         const ActionLog::Change chT = loaded.undoAll(oT, pT);
         check(chT.opts && oT.upsampleTaps == 4096 && oT == oTBefore,
               "visszavonás után a kézi upsampleTaps (4096) és az AudioOptions is visszaáll");
+        check(oT.upsamplePassbandEnd == 0.912345 && oT.upsampleStopbandBegin == 1.054321 && oT.upsamplePrecision == 24 &&
+                  oT.upsamplePhase == 33.25,
+              "visszatöltött pillanatképből is pontosan visszaáll a kézi szűrő négy értéke");
 
         audioopt::AudioOptions dA = oBefore, dB = oBefore;
         dB.upsampleTaps = 512;
         check(loadSettingsDiffer(dA, dB), "loadSettingsDiffer észleli az upsampleTaps változását");
     }
+}
+
+// 2b. A javítás előtti pillanatkép-fájl (a négy tényleges szűrőérték nélkül) továbbra is betölthető és visszavonható.
+void testOldSnapshot() {
+    std::printf("[2b] Régi pillanatkép a tényleges szűrőértékek nélkül\n");
+    ActionLog log;
+    check(log.deserialize(R"({"v":1,"appliedAt":1000,"entries":[{"id":"tier","hasValue":true,"from":3,"to":2,"fields":[)"
+                          R"({"f":"upsamplePreset","b":4,"a":1},{"f":"playerEqRank","b":16,"a":13},{"f":"qualityTier","b":3,"a":2}]}]})"),
+          "a régi fájl betölthető");
+    audioopt::AudioOptions o;   // a régi motor: a sorszám 1, az értékek végig a Köztesé
+    ParamData p = bestParams();
+    liveq::applyTier(p, liveq::kTierBalanced);
+    const ActionLog::Change ch = log.undoAll(o, p);
+    audioopt::AudioOptions want;
+    want.upsamplePreset = 4;
+    check(ch.opts && ch.params && o == want && p.playerEqRank == 16 && p.qualityTier == 3,
+          "visszavonva pontosan a régi mentés áll vissza (sorszám 4, változatlan szűrőértékek)");
 }
 
 // 3. Mezőnkénti visszavonás: a kézzel átállított mezőt nem írja felül.
@@ -307,7 +343,7 @@ void testFieldLevelUndo() {
         ActionLog log;
         applyStep(log, opt(StepId::TwoThreads), o, p);
         applyStep(log, opt(StepId::Tier, true, 3, 2), o, p);
-        liveq::applyTierWithUpsample(p, o.upsampleEngine, o.upsamplePreset, liveq::kTierLow); // kézi fokozatváltás
+        liveq::applyTierWithUpsample(p, o, liveq::kTierLow); // kézi fokozatváltás
         check(log.prune(o, p), "kézi fokozatváltás: a lista változik");
         check(!findEntry(log, StepId::Tier) && findEntry(log, StepId::TwoThreads), "a tier bejegyzés kiesik, a két szál marad");
         const ParamData pManual = p;
@@ -732,6 +768,7 @@ int main() {
     std::printf("=== test_load_advisor_actions: könnyítő lépések, visszavonás, pillanatkép ===\n");
     testPlan();
     testTier();
+    testOldSnapshot();
     testFieldLevelUndo();
     testOwnership();
     testRollback();

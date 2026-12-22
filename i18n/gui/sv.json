@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "Systemljud (alla program)",
   "ups.infoSysP": "Med ”Allt ljud” passerar även externa appar (webbläsare, musik- och videospelare) genom vald motor. Klocksynkronisering ger ~100–250 ms latens; välj libsoxr för video/spel och Aqulify FFT64 för musik.",
   "ups.liveOwnActive": "Systemljud: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "Systemljudsuppsampling: ingen virtuell ljudkabel hittades (t.ex. VB-Cable).",
   "ups.liveNoOutput": "Systemljudsuppsampling: ingen separat fysisk DAC/utgång hittades (rundgång förhindrad).",
   "ups.liveBusy": "Systemljudsuppsampling: ett annat program använder utgångsenheten exklusivt; tills den frigörs spelas ljudet utan uppsampling, och Aqulify försöker igen var 10:e sekund.",

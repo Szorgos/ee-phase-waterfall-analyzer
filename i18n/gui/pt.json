@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "Áudio do sistema (todos os aplicativos)",
   "ups.infoSysP": "Ative «Todo o áudio» para passar aplicações externas (navegador, leitores de música e vídeo) pelo motor escolhido. A sincronização de clock adiciona ~100–250 ms; libsoxr é ideal para vídeo/jogos e Aqulify FFT64 para música.",
   "ups.liveOwnActive": "Áudio do sistema: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "Upsampling do sistema: nenhum cabo de áudio virtual encontrado (ex. VB-Cable).",
   "ups.liveNoOutput": "Upsampling do sistema: nenhum DAC/saída física separada encontrada (loop evitado).",
   "ups.liveBusy": "Upsampling do sistema: outro programa está a usar a saída em modo exclusivo; até ser libertada, o som toca sem upsampling e o Aqulify tenta de novo a cada 10 segundos.",

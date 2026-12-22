@@ -2605,13 +2605,15 @@ private:
         s += ownChain ? "true" : "false";
         appendModes(s, ownChain ? full : live);
         // NINCS MEGVALÓSÍTVA (a terv későbbi lépései): a lejátszó hosszú szűrője Windowson (M4), a lejátszó saját lánca
-        // osztott módban (M3, M5), az élő úti felmintavételezés korlátja, és Windowson az élő korlát (M4)
+        // osztott módban (M3, M5), az élő úti felmintavételezés korlátja, és Windowson az élő korlát (M4). A Legjobb
+        // fokozat szűrője helyett a rendszerhang a Lineárist kapja (liveUsesFastFilter): ott a korlát megvan.
         s += "},\"notImplemented\":[";
         const char* sep = "";
         auto ni = [&](const char* name) { s += sep; s += '"'; s += name; s += '"'; sep = ","; };
         if (!cb_.playerLongFilter) ni("player_long_filter");
         if (!ownChain) ni("player_own_chain");
-        if (haveOpts && opts.upsampleSystemAudio) ni("live_upsample_cap");
+        if (haveOpts && opts.upsampleSystemAudio && !liveq::liveUsesFastFilter(opts, saved.qualityTier, cb_.liveCap))
+            ni("live_upsample_cap");
         if (!cb_.liveCap) ni("live_cap");
         // A hangforrás felismerése csak Linuxon van (M1b); máshol az Automatikus mód a korlátot tartja (M4, M5)
         if (cb_.liveCap && !cb_.liveCapStatus) ni("live_source_detection");
@@ -2633,6 +2635,37 @@ private:
         to.qualityTier = from.qualityTier;
     }
 
+    /** A felmintavételezési szűrő mezőinek átmásolása: motor, előbeállítás és a tényleges értékek (visszaállításhoz). */
+    static void copyUpsampleFilter(audioopt::AudioOptions& to, const audioopt::AudioOptions& from) {
+        to.upsampleEngine = from.upsampleEngine;
+        to.upsamplePreset = from.upsamplePreset;
+        to.upsamplePassbandEnd = from.upsamplePassbandEnd;
+        to.upsampleStopbandBegin = from.upsampleStopbandBegin;
+        to.upsamplePrecision = from.upsamplePrecision;
+        to.upsamplePhase = from.upsamplePhase;
+        to.upsampleTaps = from.upsampleTaps;
+    }
+
+    /** Ugyanezek a mezők a cb_.setAudioOptions bemeneteként (számként, szöveges kerekítés nélkül). */
+    static json::Value upsampleFilterJson(const audioopt::AudioOptions& o) {
+        json::Value v;
+        v.type = json::Value::Type::Object;
+        const auto add = [&](const char* key, double num) {
+            json::Value x;
+            x.type = json::Value::Type::Number;
+            x.num = num;
+            v.obj.emplace(key, std::move(x));
+        };
+        add("upsampleEngine", o.upsampleEngine);
+        add("upsamplePreset", o.upsamplePreset);
+        add("upsamplePassbandEnd", o.upsamplePassbandEnd);
+        add("upsampleStopbandBegin", o.upsampleStopbandBegin);
+        add("upsamplePrecision", o.upsamplePrecision);
+        add("upsamplePhase", o.upsamplePhase);
+        add("upsampleTaps", o.upsampleTaps);
+        return v;
+    }
+
     /**
      * set_quality_tier {tier, zone?} / undo_quality_tier {zone?}. A fokozat előtt a mostani minőségi mezők (és a fő
      * láncon a felmintavételezési szűrő) egy visszaállító helyre kerülnek; a visszaállítás egyetlen lépés, utána a hely
@@ -2650,7 +2683,7 @@ private:
         const ParamData before = p;
         audioopt::AudioOptions opts;
         const bool haveOpts = zone == 0 && cb_.setAudioOptions && qualityAudioOptions(opts);
-        int engine = opts.upsampleEngine, upPreset = opts.upsamplePreset, upTaps = opts.upsampleTaps;
+        audioopt::AudioOptions want = opts;   // a kért hangopciók (csak a felmintavételezési szűrő mezői változhatnak)
         auto& slot = qualityUndo_[static_cast<size_t>(zone)];
         if (type == "set_quality_tier") {
             const json::Value* t = msg.get("tier");
@@ -2666,11 +2699,9 @@ private:
                 slot.valid = true;
                 slot.fields = p;
                 slot.hasOpts = haveOpts;
-                slot.upsampleEngine = engine;
-                slot.upsamplePreset = upPreset;
-                slot.upsampleTaps = upTaps;
+                slot.opts = opts;
             }
-            liveq::applyTierWithUpsample(p, engine, upPreset, upTaps, tier);
+            liveq::applyTierWithUpsample(p, want, tier);
         } else {
             QualityUndo u;
             {
@@ -2683,29 +2714,32 @@ private:
                 return;
             }
             copyQualityFields(p, u.fields);
-            if (u.hasOpts) { engine = u.upsampleEngine; upPreset = u.upsamplePreset; upTaps = u.upsampleTaps; }
+            if (u.hasOpts) copyUpsampleFilter(want, u.opts);
         }
         p.set(kFlagInitialized, true);
         sanitizeParams(p);
-        if (std::memcmp(&p, &before, sizeof(ParamData)) != 0) {
+        const auto writeParams = [&] {
+            if (std::memcmp(&p, &before, sizeof(ParamData)) == 0) return;
             if (zone > 0) {
                 cb_.setZoneParams(zone, p);
             } else {
                 cb_.setParams(p);
                 markSync();
             }
+        };
+        // Sorrend: a rendszerhang-híd a két beállításból együtt dönt a szűrőről (liveq::liveUsesFastFilter). A Legjobbra
+        // váltva előbb a fokozat, onnan elváltva előbb a hangopciók íródnak, így a híd közben sem kapja meg a hosszú
+        // szűrőt (az egy fölösleges újratöltés, vagyis kihagyás volna).
+        const bool paramsFirst = p.qualityTier == liveq::kTierBest;
+        if (paramsFirst) writeParams();
+        if (haveOpts && want != opts) {
+            cb_.setAudioOptions(upsampleFilterJson(want));
+            const std::string reply = "{\"type\":\"audio_opts\"," + cb_.audioOptionsJson().substr(1);
+            sendText(reply);
+            broadcast(reply, cur_);
+            markSync();   // a többi kliens state.quality-je is az új fokozatot mutassa
         }
-        if (haveOpts && (engine != opts.upsampleEngine || upPreset != opts.upsamplePreset || upTaps != opts.upsampleTaps)) {
-            json::Value o;
-            if (json::parse("{\"upsampleEngine\":" + std::to_string(engine) + ",\"upsamplePreset\":" +
-                                std::to_string(upPreset) + ",\"upsampleTaps\":" + std::to_string(upTaps) + "}", o)) {
-                cb_.setAudioOptions(o);
-                const std::string reply = "{\"type\":\"audio_opts\"," + cb_.audioOptionsJson().substr(1);
-                sendText(reply);
-                broadcast(reply, cur_);
-                markSync();   // a többi kliens state.quality-je is az új fokozatot mutassa
-            }
-        }
+        if (!paramsFirst) writeParams();
         sendText(buildEqResponseMessage(p));
         sendText(buildStateMessage("sync", false, zone));
     }
@@ -4267,9 +4301,7 @@ private:
         bool valid = false;
         ParamData fields{};
         bool hasOpts = false;
-        int upsampleEngine = 0;
-        int upsamplePreset = 1;
-        int upsampleTaps = 0;
+        audioopt::AudioOptions opts;   // ebből csak a felmintavételezési szűrő mezői állnak vissza (copyUpsampleFilter)
     };
     mutable std::mutex qualityMu_;
     std::array<QualityUndo, multiout::kMaxOutputs> qualityUndo_{};
