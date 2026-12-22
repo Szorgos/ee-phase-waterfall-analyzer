@@ -431,7 +431,7 @@ describe("L3: hibaszövegek", () => {
     deliver({ ...result("min_phase"), req: useBassJointStore.getState().req });
     const text = q("bj-panel")!.textContent!;
     expect(q("meas-sec-bassjoint-toggle")?.textContent).toContain("Bass harmony");
-    expect(text).toContain("Leave-one-out check");
+    expect(text).toContain("Check on left-out points");
     expect(text).not.toMatch(/bj\.[a-z]/);
   });
 });

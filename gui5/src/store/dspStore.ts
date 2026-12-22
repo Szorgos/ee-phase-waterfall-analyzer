@@ -823,7 +823,8 @@ function savePresetFromState(get: () => DspState, set: (p: Partial<DspState>) =>
   const snap = buildEqSnapshot(s);
 
   if ((cur.kind === "autoeq" || cur.kind === "import") && bandsChanged) {
-    const nextName = uniquePresetName(`${active} – egyedi`, s.presetsDoc.presets);
+    const suffix = translate(useAppStore.getState().lang, "preset.modifiedSuffix");
+    const nextName = uniquePresetName(`${active}${suffix}`, s.presetsDoc.presets);
     const nextEntry: PresetEntry = {
       ...snap,
       kind: "manual",

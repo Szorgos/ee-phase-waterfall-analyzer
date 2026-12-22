@@ -99,7 +99,7 @@ function ProposalTable({
                 : t("verify.rowNew", { f: hz(r.next), g1: g(r.next), q1: q(r.next) })}
             </span>
             {!r.cur && (
-              <span className="ms-auto shrink-0 px-1 rounded-sm bg-accent/15 text-accent font-sans" data-testid={`${testId}-new-${r.index}`}>
+              <span className="ms-auto shrink-0 px-1 rounded-sm bg-accent/15 text-accent-text font-sans" data-testid={`${testId}-new-${r.index}`}>
                 {t("verify.newBand")}
               </span>
             )}
@@ -243,7 +243,7 @@ export function VerifyPanel({ t }: { t: T }) {
 
       {/* 2. Eltérés a céltól */}
       <div className="flex flex-col gap-1" data-testid="verify-rms">
-        <span className="text-[11px] text-ink-muted">
+        <span className="text-[11px] text-ink-muted" title={t("verify.rmsTip")}>
           {band ? t("verify.rmsTitle", { lo: band[0], hi: band[1] }) : t("verify.rmsTitleBare")}
         </span>
         {hasLrRms ? (

@@ -13,6 +13,7 @@ import { LoadAdvisorOptionsDialog } from "./LoadAdvisorOptionsDialog";
 import { SupportDialog } from "./SupportDialog";
 import { TargetPairDialog } from "./TargetPairDialog";
 import { UpdateDialog } from "./UpdateDialog";
+import { WhatsNewDialog } from "./WhatsNewDialog";
 
 /**
  * Összes globális rendszer- és eszközdialógus egyetlen helyen (Base UI Dialog / AlertDialog, R11, R12).
@@ -26,6 +27,7 @@ export function GlobalDialogs() {
       <PairRequestDialog />
       <TargetPairDialog />
       <UpdateDialog />
+      <WhatsNewDialog />
       <CloseDialog />
       <RestoreDialog />
       <SupportDialog />

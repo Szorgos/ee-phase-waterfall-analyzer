@@ -8,8 +8,12 @@ interface WebKitMessageHandler {
 
 declare global {
   const __AQULIFY_APP_VERSION__: string;
+  // A ../whatsnew.json legutóbbi verziói fordításkor beágyazva (whatsnewBundle.ts)
+  const __AQULIFY_WHATSNEW__: Array<{ version: string; notes?: Record<string, unknown> }>;
 
   interface Window {
+    // Az index.html boot szkriptje írja ki, mielőtt bármi a tárolóba írna: volt-e már korábbi Aqulify-beállítás
+    __aqHadState?: boolean;
     // Béta-biztonsági őr jelzője (index.html boot szkript <-> main.tsx)
     __aqUi5Mounted?: boolean;
     __aqMarkUi5Mounted?: () => void;

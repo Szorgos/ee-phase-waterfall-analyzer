@@ -267,7 +267,7 @@ describe("B2c: súgó és nyelvek", () => {
     render();
     const text = byTestId("meas-inspector")!.textContent!;
     expect(text).toContain("Common phase");
-    expect(text).toContain("Leave-one-out");
+    expect(text).toContain("leaving out one point at a time");
     expect(text).not.toMatch(/[őűŐŰáéíóöúüÁÉÍÓÖÚÜ]/);
     expect(text).not.toMatch(/nélkül|javítható|pont\b|Felső/);
   });

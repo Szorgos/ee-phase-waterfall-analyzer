@@ -274,7 +274,8 @@ export function UpdateDialog() {
         open={confirmInstallOpen}
         onOpenChange={setConfirmInstallOpen}
         title={t("upd.update")}
-        description={t("upd.installing")}
+        // macOS-en a motor csak letölti és megnyitja a lemezképet, a telepítést a felhasználó végzi
+        description={t(platform === "macos" ? "upd.confirmMac" : "upd.confirm", { ver: newVer })}
         confirmLabel={t("upd.update")}
         danger={false}
         onConfirm={handleInstallConfirmed}

@@ -361,7 +361,7 @@ describe("L4: ellenőrző összeg-mérés a panelen", () => {
     const dev = translate("hu", "bj.sum.deviation", { db: "0.4", lo: 20, hi: 250 });
     expect(dev).toContain("20\u2060–\u2060250\u00a0Hz");
     expect(dev.replace(/\u2060/g, "").replace(/\u00a0/g, " ")).toBe(
-      "Mért eltérés az előrejelzéstől: 0.4 dB (RMS, 20–250 Hz, szintre igazítva)"
+      "Mért eltérés az előrejelzéstől: 0.4 dB (20–250 Hz, szintre igazítva)"
     );
   });
 

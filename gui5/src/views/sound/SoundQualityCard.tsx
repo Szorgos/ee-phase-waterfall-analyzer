@@ -124,7 +124,7 @@ export function SoundQualityCard() {
         </span>
         <button
           type="button"
-          className="text-accent hover:underline bg-transparent border-0 p-0 cursor-pointer text-[11px] shrink-0"
+          className="text-accent-text hover:underline bg-transparent border-0 p-0 cursor-pointer text-[11px] shrink-0"
           disabled={offline}
           aria-disabled={offline || undefined}
           onClick={() => openModal("soundQuality")}

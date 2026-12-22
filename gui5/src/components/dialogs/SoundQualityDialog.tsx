@@ -64,7 +64,10 @@ export function SoundQualityDialog() {
     return `${Math.round(ms)} ms`;
   };
 
-  const hasNotImpl = quality.notImplemented.length > 0;
+  // A „lejátszóban saját DSP-lánc” nem hiányosság a felhasználó szemében: a késleltetés résznél a
+  // „Lejátszó (megosztott lánc)” sor ugyanezt megmondja
+  const notImpl = quality.notImplemented.filter((key) => key !== "player_own_chain");
+  const hasNotImpl = notImpl.length > 0;
   const notImplLabels: Record<string, string> = {
     player_long_filter: "sq.notImplPlayerLongFilter",
     player_own_chain: "sq.notImplPlayerOwnChain",
@@ -119,6 +122,14 @@ export function SoundQualityDialog() {
                   </button>
                 ))}
               </div>
+              {/* Fokozatonként egy sor: mit állít be (include/live_quality.hpp, TierPreset) */}
+              <ul className="m-0 p-0 list-none flex flex-col gap-0.5 text-[11px] text-ink-muted" data-testid="sound-quality-tier-hints">
+                {TIERS.map((tier) => (
+                  <li key={tier} className={activeTier === tier ? "text-ink" : undefined} title={t(`sq.tierTip.${tier}`)}>
+                    <span className="font-medium">{tierLabel(tier, t)}:</span> {t(`sq.tierHint.${tier}`)}
+                  </li>
+                ))}
+              </ul>
               {isCustom && (
                 <p className="m-0 text-[11px] text-ink-muted" data-testid="sound-quality-custom-note">
                   {t("sq.tierCustomNote")}
@@ -229,7 +240,7 @@ export function SoundQualityDialog() {
               <div className="flex flex-col gap-1" data-testid="sound-quality-not-impl">
                 <span className="text-[11px] text-ink-muted font-medium">{t("sq.notImpl")}</span>
                 <ul className="m-0 ps-4 flex flex-col gap-0.5 text-[11px] text-ink-muted list-disc">
-                  {quality.notImplemented.map((key) => (
+                  {notImpl.map((key) => (
                     <li key={key}>
                       {notImplLabels[key] ? t(notImplLabels[key]!) : key}
                     </li>

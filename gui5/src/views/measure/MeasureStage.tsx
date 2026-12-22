@@ -32,6 +32,7 @@ import { CommonModeToggle, CommonPhaseBody, commonMetaText, useCommonPhaseState 
 import { useMeasureStore } from "@/views/measure/measureStore";
 import { StoredMeasurementNotice } from "@/views/measure/StoredMeasurementNotice";
 import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
+import { MeasSummaryList } from "@/views/measure/MeasSummaryList";
 import { retryFailed, useAutoAnalysis } from "@/views/measure/useAutoAnalysis";
 import { analysisErrorText, useMeasureModel, useT, type MeasureModel, type T } from "@/views/measure/useMeasureModel";
 
@@ -601,7 +602,7 @@ function ResponseSummary({ t }: { t: T }) {
   return (
     <div className="shrink-0 text-[12px] text-ink" data-testid="meas-summary">
       <div className="flex items-start gap-2">
-        {summary && <p className="m-0 flex-1 min-w-0 line-clamp-2">{summary}</p>}
+        {summary && <MeasSummaryList text={summary} />}
         <button
           type="button"
           className="aq-btn aq-btn-ghost h-[24px] px-1.5 text-[11px] shrink-0"

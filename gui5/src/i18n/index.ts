@@ -71,6 +71,7 @@ const FALLBACK_EN: Record<string, string> = {
   "ui5.layoutInspektor": "Inspector",
   "ui5.targetLabel": "Target",
   "ui5.localEngine": "Local engine",
+  "preset.modifiedSuffix": " – custom",
   "preset.overLimitNotice": "This profile has {n} EQ bands; the engine applies at most {max} bands (the remaining bands in the profile stay untouched).",
 };
 

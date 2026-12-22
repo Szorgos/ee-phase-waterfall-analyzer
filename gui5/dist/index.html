@@ -9,6 +9,13 @@
     (function () {
       window.__aqUi5Mounted = false;
 
+      // Volt-e már itt Aqulify? Az első írás előtt kell megnézni (friss telepítésnél nincs újdonságablak).
+      try {
+        window.__aqHadState = Object.keys(window.localStorage).some(function (k) {
+          return k.indexOf("aqulify_") === 0 || k.indexOf("aether_") === 0;
+        });
+      } catch (_e) {}
+
       // A régi (4.x) felület megszűnt (2026-12-21), nincs hova visszaesni. Ha a felület nem indul el, a lapon
       // statikus hibaüzenet jelenik meg Újratöltés gombbal, átirányítás nélkül. Ha később mégis felcsatolódik, eltűnik.
       var FAIL_ID = "aqStartFail";
