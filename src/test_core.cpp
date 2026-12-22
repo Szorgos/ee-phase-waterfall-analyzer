@@ -809,7 +809,8 @@ static std::string wsHandshakeLive(int port, const std::string& path) {
 }
 
 /** Maszkolt szöveges keret (a kliens minden keretét maszkolja, RFC 6455). */
-static void wsSendText(net::socket_t s, const std::string& text) {
+/** Egy maszkolt szöveges kliens-keret. */
+static std::string wsTextFrame(const std::string& text) {
     std::string f;
     f.push_back(static_cast<char>(0x81));
     if (text.size() < 126) {
@@ -822,6 +823,11 @@ static void wsSendText(net::socket_t s, const std::string& text) {
     const unsigned char mask[4] = { 0x12, 0x34, 0x56, 0x78 };
     for (unsigned char m : mask) f.push_back(static_cast<char>(m));
     for (size_t i = 0; i < text.size(); ++i) f.push_back(static_cast<char>(text[i] ^ mask[i % 4]));
+    return f;
+}
+
+static void wsSendText(net::socket_t s, const std::string& text) {
+    const std::string f = wsTextFrame(text);
     ::send(s, f.data(), static_cast<int>(f.size()), 0);
 }
 
@@ -1666,6 +1672,199 @@ static void testPairCli() {
         CHECK(rc2 == 1 && txt2.find("A motor nem fut") != std::string::npos && txt2.find("Indítsd el a motort.") != std::string::npos,
               "nem futó motor: 1-es kód és útmutatás");
     }
+}
+
+/**
+ * Bontás előtt megérkezett üzenetek: egy állítás utáni azonnali ablakzárásnál az utolsó beállítás és a profil mentése nem
+ * veszhet el; a biztonsági okból bontott kapcsolat üzenetei viszont igen.
+ */
+static void testBridgeCloseDrain() {
+    std::printf("[11c] Bontás előtt megérkezett üzenetek: a szabályos kliensé feldolgozódik, a kizárté nem\n");
+    std::mutex mu;
+    std::vector<float> applied;
+    std::string presets;
+    std::atomic<int> stallMs{ 0 };
+    ParamData cur = transparentParams();
+    const std::string token = bridge_detail::randomHex(32), lineToken = bridge_detail::randomHex(32);
+    const std::string remoteDoc = "{\"enabled\":true,\"port\":28941,\"devices\":[{\"id\":\"0a0b0c0d\",\"name\":\"Teszt\",\"hash\":\"" +
+                                  bridge_detail::sha1Hex(token) + "\",\"created\":0,\"last\":0},{\"id\":\"1a1b1c1d\",\"name\":\"Soros\",\"hash\":\"" +
+                                  bridge_detail::sha1Hex(lineToken) + "\",\"created\":0,\"last\":0}]}";
+    BridgeCallbacks cb;
+    // Folyamatos hang: a kliensnek mindig van kiolvasatlan spektruma is
+    cb.pullAudio = [](float* out, size_t n) -> size_t { std::fill(out, out + n * 2, 0.1f); return n; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) {
+        { std::lock_guard<std::mutex> lk(mu); cur = p; applied.push_back(p.preampDb); }
+        if (const int ms = stallMs.exchange(0)) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    };
+    cb.setPresets = [&](const std::string& d) { std::lock_guard<std::mutex> lk(mu); presets = d; };
+    cb.loadRemote = [&] { return remoteDoc; };
+    cb.saveRemote = [](const std::string&) { return true; };
+    WebSocketBridge bridge(28940);
+    bridge.setLineTestPort(28942);
+    const bool started = bridge.start(cb);
+    CHECK(started, "a híd elindul (127.0.0.1:28940)");
+    if (!started) return;
+
+    auto wasApplied = [&](float v, int ms) {
+        for (int i = 0; ; ++i) {
+            { std::lock_guard<std::mutex> lk(mu);
+              for (float a : applied) if (std::fabs(a - v) < 0.001f) return true; }
+            if (i >= ms / 10) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    };
+    float next = 0.0f;
+    auto fresh = [&] { next -= 0.125f; return next; };
+    auto preampMsg = [](float v) { return "{\"type\":\"set_preamp\",\"val\":" + std::to_string(v) + "}"; };
+    auto reset = [](net::socket_t s) {   // megszakítás (RST) szabályos bontás helyett
+        linger l{};
+        l.l_onoff = 1;
+        l.l_linger = 0;
+        setsockopt(s, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&l), sizeof(l));
+        net::closeSocket(s);
+    };
+    static const char kCloseFrame[] = { static_cast<char>(0x88), static_cast<char>(0x80), 0x12, 0x34, 0x56, 0x78 };
+
+    enum class End { Fin, CloseFrame, Reset, Unread };
+    auto rounds = [&](End how) {
+        int lost = 0;
+        for (int i = 0; i < 10; ++i) {
+            net::socket_t s = wsConnectLive(28940, "/");
+            if (s == net::kInvalidSocket) { ++lost; continue; }
+            if (how == End::Unread) std::this_thread::sleep_for(std::chrono::milliseconds(60));
+            else recvFor(s, 30);
+            const float v = fresh();
+            wsSendText(s, preampMsg(v));
+            if (how == End::CloseFrame) ::send(s, kCloseFrame, static_cast<int>(sizeof(kCloseFrame)), 0);
+            if (how == End::Reset) reset(s); else net::closeSocket(s);
+            if (!wasApplied(v, 1000)) ++lost;
+        }
+        return lost;
+    };
+    int lost = rounds(End::CloseFrame);
+    CHECK(lost == 0, "állítás, zárókeret és azonnali bontás: %d/10 veszett el", lost);
+#ifdef __linux__
+    // Megszakításkor (és kiolvasatlan adat melletti záráskor) RST megy; hogy a már fogadott adat ilyenkor olvasható-e,
+    // azt a rendszer dönti el. Linuxon igen; máshol nem ígérjük.
+    lost = rounds(End::Fin);
+    CHECK(lost == 0, "állítás és azonnali bontás: %d/10 veszett el", lost);
+    lost = rounds(End::Reset);
+    CHECK(lost == 0, "állítás és megszakítás (RST): %d/10 veszett el", lost);
+    lost = rounds(End::Unread);
+    CHECK(lost == 0, "azonnali bontás kiolvasatlan motorüzenetekkel: %d/10 veszett el", lost);
+
+    // Választ kérő üzenetek a sor elején: a bontott kapcsolatra küldés hibája nem dobhatja el a többit.
+    // Késleltetés nélküli küldés kell: különben a kliens gépe visszatarthatja a kis üzeneteket, és a megszakítás ott dobja el
+    auto noDelay = [](net::socket_t s) {
+        const int one = 1;
+        setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof(one));
+    };
+    lost = 0;
+    for (int i = 0; i < 10; ++i) {
+        net::socket_t s = wsConnectLive(28940, "/");
+        if (s == net::kInvalidSocket) { ++lost; continue; }
+        const float v = fresh();
+        const std::string name = "P" + std::to_string(i);
+        noDelay(s);
+        for (int k = 0; k < 3; ++k) wsSendText(s, "{\"type\":\"get_state\"}");
+        wsSendText(s, preampMsg(v));
+        wsSendText(s, "{\"type\":\"get_eq_response\",\"seq\":1}");
+        wsSendText(s, "{\"type\":\"save_presets\",\"data\":\"{\\\"active\\\":\\\"" + name + "\\\"}\"}");
+        reset(s);
+        bool ok = wasApplied(v, 1000);
+        for (int k = 0; k < 100 && ok; ++k) {
+            { std::lock_guard<std::mutex> lk(mu); if (presets.find("\"" + name + "\"") != std::string::npos) break; }
+            if (k == 99) ok = false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (!ok) ++lost;
+    }
+    CHECK(lost == 0, "választ kérő üzenetek, állítás, profilmentés, megszakítás: %d/10 kör veszett el", lost);
+
+    // A bontás csak egy válasz küldésekor derül ki, amikor az utolsó üzenet még a socketben vár: a híd az első üzenetnél áll,
+    // közben érkezik az utolsó állítás és a megszakítás
+    lost = 0;
+    for (int i = 0; i < 5; ++i) {
+        net::socket_t s = wsConnectLive(28940, "/");
+        if (s == net::kInvalidSocket) { ++lost; continue; }
+        noDelay(s);
+        recvFor(s, 30);
+        const float hold = fresh(), v = fresh();
+        stallMs = 100;
+        rawSend(s, wsTextFrame(preampMsg(hold)) + wsTextFrame("{\"type\":\"get_state\"}"));
+        const bool held = wasApplied(hold, 1000);
+        wsSendText(s, preampMsg(v));
+        reset(s);
+        if (!held || !wasApplied(v, 1000)) ++lost;
+    }
+    CHECK(lost == 0, "a feldolgozás közben érkező utolsó állítás és megszakítás: %d/5 veszett el", lost);
+#endif
+
+    // Soros (Bluetooth) kliens
+    auto lineClient = [&] {
+        net::socket_t s = tcpConnectLive(28942);
+        if (s == net::kInvalidSocket) return s;
+        rawSend(s, "{\"type\":\"hello\",\"client\":\"aqulify-remote\",\"token\":\"" + lineToken + "\"}\n");
+        if (!hasType(lineReadFor(s, 60), "state")) { net::closeSocket(s); s = net::kInvalidSocket; }
+        return s;
+    };
+    lost = 0;
+    for (int i = 0; i < 10; ++i) {
+        net::socket_t s = lineClient();
+        if (s == net::kInvalidSocket) { ++lost; continue; }
+        const float v = fresh();
+        rawSend(s, preampMsg(v) + "\n");
+        net::closeSocket(s);
+        if (!wasApplied(v, 1000)) ++lost;
+    }
+    CHECK(lost == 0, "soros kliens, állítás és azonnali bontás: %d/10 veszett el", lost);
+
+    // --- Ami továbbra is eldobandó ---
+    // A helyi kliens két üzenete egyszerre érkezik: az elsőnél a híd szála áll (közben a telefon állít és bont), a második
+    // visszavonja a párosítást, tehát mire a telefon sorra kerül, az üzenete már egy kizárt eszközé.
+    for (const bool line : { false, true }) {
+        net::socket_t local = wsConnectLive(28940, "/");
+        net::socket_t phone = line ? lineClient() : net::kInvalidSocket;
+        if (!line) phone = wsConnectLive(28941, "/?token=" + token + "&client=aqulify_remote&name=Teszt");
+        const char* kind = line ? "soros" : "hálózati";
+        CHECK(local != net::kInvalidSocket && phone != net::kInvalidSocket, "visszavonás: a helyi és a %s kliens csatlakozik", kind);
+        if (local == net::kInvalidSocket || phone == net::kInvalidSocket) break;
+        const float before = fresh(), hold = fresh(), bad = fresh();
+        if (line) rawSend(phone, preampMsg(before) + "\n"); else wsSendText(phone, preampMsg(before));
+        CHECK(wasApplied(before, 1000), "visszavonás előtt a %s kliens állíthat", kind);
+        stallMs = 300;
+        rawSend(local, wsTextFrame(preampMsg(hold)) +
+                           wsTextFrame(std::string("{\"type\":\"remote_revoke\",\"id\":\"") + (line ? "1a1b1c1d" : "0a0b0c0d") + "\"}"));
+        CHECK(wasApplied(hold, 1000), "a híd szála a helyi kliens üzeneténél áll");
+        if (line) rawSend(phone, preampMsg(bad) + "\n"); else wsSendText(phone, preampMsg(bad));
+        net::closeSocket(phone);
+        CHECK(!wasApplied(bad, 700), "visszavont %s eszköz bontás előtti üzenete nem érvényesül", kind);
+        net::closeSocket(local);
+    }
+    {
+        net::socket_t s = wsConnectLive(28940, "/");
+        const float bad = fresh();
+        const unsigned char huge[14] = { 0x81, 0xFF, 0, 0, 0, 0, 0x7F, 0xFF, 0xFF, 0xFF, 1, 2, 3, 4 };   // ~2 GB-ot ígérő keret
+        ::send(s, reinterpret_cast<const char*>(huge), static_cast<int>(sizeof(huge)), 0);
+        wsSendText(s, preampMsg(bad));
+        net::closeSocket(s);
+        CHECK(!wasApplied(bad, 300), "túl nagy keret után küldött üzenet nem érvényesül");
+    }
+    {
+        net::socket_t s = wsConnectLive(28940, "/");
+        const float bad = fresh();
+        const std::string m = preampMsg(bad);
+        std::string part;   // a keret eleje: a hossza teljes, a tartalma félbemarad
+        part.push_back(static_cast<char>(0x81));
+        part.push_back(static_cast<char>(0x80 | m.size()));
+        part += std::string(4, '\0') + m.substr(0, m.size() - 1);
+        rawSend(s, part);
+        net::closeSocket(s);
+        CHECK(!wasApplied(bad, 300), "félbemaradt keret nem érvényesül");
+    }
+    bridge.stop();
 }
 
 static void testBluetoothLine() {
@@ -6877,6 +7076,12 @@ int main(int argc, char** argv) {
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az L2 hídteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
+    // "test_core zaras": csak a bontás előtti üzenetek tesztje
+    if (argc > 1 && std::string(argv[1]) == "zaras") {
+        testBridgeCloseDrain();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a bontási teszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core f0": csak az F0a hídteszt (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "f0") {
         testBridgeVerifyIrF0();
@@ -6904,6 +7109,7 @@ int main(int argc, char** argv) {
     testOpenUrl();
     testExternalUrlAllow();
     testBluetoothLine();
+    testBridgeCloseDrain();
     testPairCli();
     testBridgeLoudnessStereo();
     testBridgePhaseSmoothM2();

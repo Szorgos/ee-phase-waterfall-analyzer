@@ -886,15 +886,38 @@ function schedulePresetDelaySave(get: () => DspState, set: (p: Partial<DspState>
   if (presetDelayTimer) clearTimeout(presetDelayTimer);
   presetDelayTimer = setTimeout(() => {
     presetDelayTimer = null;
-    patchActivePreset(get, set, (cur) => {
-      const { modules, outstage } = get();
-      if (!modules.outstage || (cur.delayLMs === undefined && cur.delayRMs === undefined)) return null;
-      const delayLMs = +(Number(outstage.delayL) || 0).toFixed(3);
-      const delayRMs = +(Number(outstage.delayR) || 0).toFixed(3);
-      const same = (a: number, b: number | undefined) => Math.abs(a - (b ?? 0)) < 0.0005;
-      return same(delayLMs, cur.delayLMs) && same(delayRMs, cur.delayRMs) ? null : { delayLMs, delayRMs };
-    });
+    savePresetDelay(get, set);
   }, 900);
+}
+
+function savePresetDelay(get: () => DspState, set: (p: Partial<DspState>) => void): void {
+  patchActivePreset(get, set, (cur) => {
+    const { modules, outstage } = get();
+    if (!modules.outstage || (cur.delayLMs === undefined && cur.delayRMs === undefined)) return null;
+    const delayLMs = +(Number(outstage.delayL) || 0).toFixed(3);
+    const delayRMs = +(Number(outstage.delayR) || 0).toFixed(3);
+    const same = (a: number, b: number | undefined) => Math.abs(a - (b ?? 0)) < 0.0005;
+    return same(delayLMs, cur.delayLMs) && same(delayRMs, cur.delayRMs) ? null : { delayLMs, delayRMs };
+  });
+}
+
+/**
+ * Az összes késleltetett küldés és profilmentés azonnali lefuttatása (ablak bezárása, újratöltés, célváltás előtt).
+ * Ha nincs függő módosítás, nem küld semmit.
+ */
+export function flushPendingDspSends(): void {
+  const { getState: get, setState: set } = useDspStore;
+  if (eqDebounceTimer) {
+    clearTimeout(eqDebounceTimer);
+    eqDebounceTimer = null;
+    set({ lastEqSeq: sendEqNow(get()) });
+  }
+  if (presetDelayTimer) {
+    clearTimeout(presetDelayTimer);
+    presetDelayTimer = null;
+    savePresetDelay(get, set);
+  }
+  flushPresetAutosave(get, set);
 }
 
 const DEFAULT_MODULES: Record<DspModuleId, boolean> = {

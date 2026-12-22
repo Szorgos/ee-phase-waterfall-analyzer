@@ -811,6 +811,10 @@ private:
         uint64_t spectrumSeq = 0;
         bool dead = false;
         const char* why = "";
+        // A túloldal bontott (vagy a kapcsolat megszakadt): küldeni már nem lehet, de a megérkezett üzenetei még
+        // feldolgozandók; a pumpIncoming / pumpLines ezután zárja le (finishGone). A `dead` ezzel szemben azonnali eldobás.
+        bool gone = false;
+        const char* goneWhy = "";
         // Soros (Bluetooth) kliens: WebSocket-keretek helyett soronként egy JSON-üzenet (bt_link.hpp)
         bool line = false;
         btlink::LineSplitter lines;
@@ -1278,6 +1282,7 @@ private:
 
     /** Beérkező sorok egy soros (Bluetooth) kliensről: minden sor egy JSON-üzenet. */
     void pumpLines(Client& c) {
+        if (!mayProcess(c)) return;
         char buf[4096];
         std::vector<std::string> got;
         size_t total = 0;
@@ -1289,17 +1294,19 @@ private:
                 if (total > (24u << 20)) { kill(c, "túl sok adat"); return; }
                 continue;
             }
-            if (n == 0) { kill(c, "kapcsolat bontva"); return; }
-            if (net::wouldBlock()) break;
-            kill(c, "olvasási hiba");
-            return;
+            if (n != 0 && net::wouldBlock()) break;
+            markGone(c, n == 0 ? "kapcsolat bontva" : "olvasási hiba");
+            break;
         }
+        if (!mayProcess(c)) return;
+        const bool drained = c.gone;   // lásd pumpIncoming
         cur_ = &c;
         for (const auto& l : got) {
             if (c.dead) break;
             handleMessage(l);
         }
         cur_ = nullptr;
+        if (drained) finishGone(c);
     }
 
     /**
@@ -1693,6 +1700,29 @@ private:
         if (syncSource_ == &c) syncSource_ = nullptr;
     }
 
+    /**
+     * A túloldal bontott: a kiküldendő adat eldobható, de a már megérkezett üzenetek még nem (egy állítás utáni azonnali
+     * ablakzárásnál az utolsó beállítás és a profil mentése is itt van). Biztonsági okú bontás továbbra is kill().
+     */
+    void markGone(Client& c, const char* why) {
+        if (c.dead || c.gone) return;
+        c.gone = true;
+        c.goneWhy = why;
+        c.out.clear();
+        c.outPos = 0;
+    }
+
+    /** Feldolgozhatók-e a kliens üzenetei? Aki hitelesítés (claim) közben bontott, annak semmi nem jár. */
+    bool mayProcess(Client& c) {
+        if (c.gone && c.claimPending) kill(c, c.goneWhy);
+        return !c.dead;
+    }
+
+    /** A bontott kapcsolat lezárása, miután a megérkezett üzenetei sorra kerültek. */
+    void finishGone(Client& c) {
+        if (c.gone) kill(c, c.goneWhy);
+    }
+
     void removeDead() {
         bool remoteGone = false;
         bool remoteMicGone = false;
@@ -1717,11 +1747,11 @@ private:
 
     /** Kiküldés a sorból, amennyi most blokkolás nélkül elfér (a többit a következő körben). */
     void flush(Client& c) {
-        while (!c.dead && c.outPos < c.out.size()) {
+        while (!c.dead && !c.gone && c.outPos < c.out.size()) {
             const long long n = net::sendSome(c.sock, c.out.data() + c.outPos, c.out.size() - c.outPos);
             if (n > 0) { c.outPos += static_cast<size_t>(n); continue; }
             if (n < 0 && net::wouldBlock()) return;
-            kill(c, "küldési hiba");
+            markGone(c, "küldési hiba");
             return;
         }
         c.out.clear();
@@ -1733,7 +1763,7 @@ private:
      *        párbeszédablak, háttérbe tett ablak, lassú hálózat), kihagyjuk, és NEM bontjuk a kapcsolatot.
      */
     void queueFrame(Client& c, uint8_t opcode, const std::string& payload, bool droppable = false) {
-        if (c.dead) return;
+        if (c.dead || c.gone) return;
         if (droppable && c.outPos < c.out.size()) return;
         if (c.line) {
             // Soros (Bluetooth) kliens: csak szöveges üzenet megy, soronként egy (bináris, ping- és close-keret nincs)
@@ -1802,6 +1832,7 @@ private:
     /** Beérkező WebSocket keretek feldolgozása (töredezett TCP olvasással is). */
     void pumpIncoming(Client& c) {
         if (c.line) { pumpLines(c); return; }
+        if (!mayProcess(c)) return;
         char buf[4096];
         while (!c.dead) {
             const long long n = net::recvSome(c.sock, buf, sizeof(buf));
@@ -1810,11 +1841,14 @@ private:
                 if (c.rx.size() > (24u << 20)) { kill(c, "túl nagy üzenet"); return; }
                 continue;
             }
-            if (n == 0) { kill(c, "kapcsolat bontva"); return; }
-            if (net::wouldBlock()) break;
-            kill(c, "olvasási hiba");
-            return;
+            if (n != 0 && net::wouldBlock()) break;
+            markGone(c, n == 0 ? "kapcsolat bontva" : "olvasási hiba");
+            break;
         }
+        if (!mayProcess(c)) return;
+        // Ha csak a feldolgozás közben, egy válasz küldésekor derül ki a bontás, a socketben még lehet frissen érkezett
+        // üzenet: a lezárás a következő körre marad
+        const bool drained = c.gone;
 
         cur_ = &c;
         while (!c.dead) {
@@ -1875,6 +1909,7 @@ private:
             }
         }
         cur_ = nullptr;
+        if (drained) finishGone(c);
     }
 
     // ------------------------------------------------------------------ távoli elérés (párosítás)

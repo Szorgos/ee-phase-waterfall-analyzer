@@ -5,8 +5,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
-import { closeNativeWindow } from "@/ws/nativeBridge";
-import { sendEngineMessage } from "@/ws/session";
+import { closeWindowSafely } from "@/ws/closeFlow";
 
 /**
  * Ablak bezárása dialógus (F-084):
@@ -38,14 +37,13 @@ export function CloseDialog() {
   const handleTray = () => {
     if (remember) setClosePref("tray");
     closeModal();
-    closeNativeWindow("tray");
+    closeWindowSafely("tray");
   };
 
   const handleQuitConfirmed = () => {
     if (remember) setClosePref("quit");
     closeModal();
-    sendEngineMessage({ type: "engine_quit" });
-    closeNativeWindow("quit");
+    closeWindowSafely("quit");
   };
 
   return (
