@@ -869,4 +869,8 @@ if(WIN32)
     add_executable(test_verified_fetch src/test_verified_fetch.cpp)
     target_include_directories(test_verified_fetch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(test_verified_fetch PRIVATE winhttp wintrust crypt32 bcrypt advapi32 shell32 ole32)
+    # A VB-CABLE felajánlott telepítése: parancssor, felismerés, kicsomagolás, rögzített lista, a telepítő ellenőrzése
+    add_executable(test_cable_setup src/test_cable_setup.cpp)
+    target_include_directories(test_cable_setup PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(test_cable_setup PRIVATE winhttp wintrust crypt32 bcrypt advapi32 shell32 ole32)
 endif()
