@@ -8,8 +8,15 @@
  *  - a mentett keresztváltó „kérdezzen” módban kérdés nélkül, az első hang előtt visszaáll; a kérdés a többi részre
  *    vonatkozik. „Alapállapot” válasznál lekapcsol, „soha” módban nem áll vissza (ezt a felület figyelmeztetése fedi);
  *  - a lejátszó kizárólagos kimenete (saját sztereó lánc, keresztváltó nélkül) addig nem nyitható
- *    (player_output_select.hpp, setExclusiveBlocked).
+ *    (player_output_select.hpp, setExclusiveBlocked);
+ *  - a fő kimenet az eszközéhez kötött: ha az eltűnik, minden kimenet néma, amíg vissza nem jön (macOS: mainOutput;
+ *    Linux: pw_reconnect_policy.hpp, resolveLockedMainTarget).
  */
+#include <algorithm>
+#include <cstdint>
+#include <string>
+#include <vector>
+
 #include "multi_output_config.hpp"
 #include "startup_restore.hpp"
 
@@ -64,5 +71,38 @@ inline ChoicePlan planChoice(bool restore, const startup_restore::Parts& parts, 
     }
     return c;
 }
+
+/**
+ * A fő kimenet eszköze élő keresztváltónál (azonosítók). locked: a kijelölt vagy az első indulásnál rögzített eszköz.
+ * Ha az nincs jelen: üres (a kimenet néma). Ha még nincs ilyen: a rendszer alapértelmezettje, különben az első használható,
+ * de sosem a további kimenetek (zones) valamelyike.
+ */
+inline std::string mainOutput(const std::string& locked, const std::string& systemDefault, const std::vector<std::string>& usable,
+                              const std::vector<std::string>& zones) {
+    const auto in = [](const std::vector<std::string>& v, const std::string& s) { return std::find(v.begin(), v.end(), s) != v.end(); };
+    if (!locked.empty()) return in(usable, locked) ? locked : std::string();
+    if (in(usable, systemDefault) && !in(zones, systemDefault)) return systemDefault;
+    for (const auto& u : usable)
+        if (!in(zones, u)) return u;
+    return {};
+}
+
+/**
+ * Több hangkártyából összefogott kimenet (macOS aggregált eszköz) őre a hangszálon: ha egy kártya kiesik, a mögötte lévők
+ * csatornái előrecsúsznak, és egy sáv rossz hangszóróra jutna. A csatornaszám csökkenésétől az újraépítésig néma.
+ */
+class ChannelLayoutGuard {
+public:
+    void reset() { seen_ = 0; }
+    /** Igaz, ha a kimenetnek kevesebb csatornája van, mint a felépítés óta bármikor. Valós idejű szálon hívható. */
+    bool shrunk(uint32_t channels) {
+        if (channels < seen_) return true;
+        seen_ = channels;
+        return false;
+    }
+
+private:
+    uint32_t seen_ = 0;
+};
 
 } // namespace ee_analyzer::xguard

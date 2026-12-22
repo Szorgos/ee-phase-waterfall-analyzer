@@ -27,6 +27,7 @@
 #include <mutex>
 #include <thread>
 
+#include "crossover_guard.hpp"
 #include "live_quality.hpp"
 #include "mac_engine.hpp"
 #include "multi_output.hpp"
@@ -282,7 +283,14 @@ struct Engine::Impl {
     multiout::SeqBox<multiout::MultiConfig> multiCfg;
     uint32_t appliedMultiSeq = 0;
     bool multiOn = false;                                      // csak az IOProc
+    bool crossoverOn = false;                                  // csak az IOProc
+    xguard::ChannelLayoutGuard layoutGuard;                    // az IOProc; a rebuild() álló IO mellett nullázza
     std::array<std::string, 3> zoneUids{};                     // a sorban
+    // Hangszóróvédelem élő keresztváltónál (crossover_guard.hpp; a sorban): a fő kimenet az eszközéhez kötött, és amíg a
+    // motor nem szól (hiányzó eszköz, újraépítés), egy külön tap némítja a gép hangját, hogy ne szóljon teljes sávban
+    bool crossoverLocked = false;
+    std::string lockedUid;                                     // kijelölés nélkül az első indulásnál rögzített fő eszköz
+    AudioObjectID holdTap = kAudioObjectUnknown;
     std::array<std::atomic<UInt32>, 3> zoneLeft{}, zoneRight{};  // az IOProc olvassa
     std::array<std::atomic<bool>, 3> zoneActive{};
     std::vector<float> inL, inR;
@@ -407,9 +415,15 @@ struct Engine::Impl {
             if (multiCfg.tryRead(mc, readSeq)) {
                 multi.applyConfigRT(mc);
                 multiOn = mc.enabled;
+                crossoverOn = xguard::crossoverLive(mc);
                 appliedMultiSeq = readSeq;
             }
         }
+
+        // Hangszóróvédelem: kiesett hangkártyánál a csatornák elcsúsznak; az újraépítésig néma (a puffer már nullázott)
+        UInt32 outChannels = 0;
+        for (UInt32 b = 0; b < out->mNumberBuffers; ++b) outChannels += out->mBuffers[b].mNumberChannels;
+        if (layoutGuard.shrunk(outChannels) && crossoverOn) return;
 
         const bool liveUps = liveUpsActive.load(std::memory_order_acquire);
         // Csend után a híd teljes tartalékkal induljon újra (különben üres pufferrel futna tovább: recsegés)
@@ -622,6 +636,7 @@ struct Engine::Impl {
 
     /** A kimenet: a választott eszköz, különben a rendszer alapértelmezettje, különben az első valódi kimenet. */
     AudioObjectID chooseOutput() const {
+        if (crossoverLocked) return chooseLockedOutput();
         if (AudioObjectID d = deviceForUid(selectedUid); d != kAudioObjectUnknown && isUsableOutput(d)) return d;
         if (restoreDefault != kAudioObjectUnknown && isUsableOutput(restoreDefault) && owner->source_ == Source::BlackHole)
             return restoreDefault;
@@ -629,6 +644,71 @@ struct Engine::Impl {
         for (AudioObjectID d : allDevices())
             if (isUsableOutput(d)) return d;
         return kAudioObjectUnknown;
+    }
+
+    /** A fő kimenet élő keresztváltónál: nincs átlépés másik hangkártyára (crossover_guard.hpp, mainOutput). */
+    AudioObjectID chooseLockedOutput() const {
+        std::vector<std::string> usable, zones;
+        for (AudioObjectID d : allDevices())
+            if (isUsableOutput(d)) usable.push_back(deviceUid(d));
+        for (const auto& z : zoneUids)
+            if (!z.empty()) zones.push_back(z);
+        const bool viaBlackHole = owner->source_ == Source::BlackHole && restoreDefault != kAudioObjectUnknown;
+        return deviceForUid(xguard::mainOutput(selectedUid.empty() ? lockedUid : selectedUid,
+                                               deviceUid(viaBlackHole ? restoreDefault.load() : defaultOutputDevice()), usable, zones));
+    }
+
+    /** Eltűnt vagy visszatért-e a 2–4. kimenet valamelyik hangkártyája a felépítés óta. */
+    bool zonesChanged() const {
+        std::array<bool, 3> now{};
+        for (const auto& z : zoneDevices(outputDev)) now[z.first] = true;
+        for (int k = 0; k < 3; ++k)
+            if (now[k] != zoneActive[k].load()) return true;
+        return false;
+    }
+
+    /**
+     * Némító tap: amíg él, a gép egyik programja sem szól (a saját lejátszó sem). Csak élő keresztváltónál, amíg a motor nem
+     * dolgozza fel a hangot. Tap nélküli rendszeren a BlackHole-ra állított rendszerkimenet némít (routeToBlackHole).
+     */
+    void holdMute() {
+#if AQ_HAVE_TAP_SDK
+        if (holdTap != kAudioObjectUnknown || !tapApiAvailable() || tapDenied) return;
+        if (@available(macOS 14.2, *)) {
+            Class tapClass = NSClassFromString(@"CATapDescription");
+            if (!tapClass) return;
+            watch.step("mac-engine: némító tap létrehozása");
+            CATapDescription* desc = [[tapClass alloc] initStereoGlobalTapButExcludeProcesses:@[]];
+            desc.name = @"Aqulify némítás";
+            desc.privateTap = YES;
+            desc.muteBehavior = CATapMuted;   // akkor is néma, ha senki nem olvassa
+            const OSStatus st = AudioHardwareCreateProcessTap(desc, &holdTap);
+            if (st != noErr) {
+                holdTap = kAudioObjectUnknown;
+                std::cerr << "[Core Audio] Keresztváltó: a némító tap nem hozható létre (" << st << ").\n";
+            }
+        }
+#endif
+    }
+
+    void releaseMute() {
+#if AQ_HAVE_TAP_SDK
+        if (holdTap != kAudioObjectUnknown) {
+            watch.step("mac-engine: némító tap megszüntetése");
+            if (@available(macOS 14.2, *)) AudioHardwareDestroyProcessTap(holdTap);
+        }
+#endif
+        holdTap = kAudioObjectUnknown;
+    }
+
+    /** BlackHole-mód: a rendszer kimenete a BlackHole; output: a motor kimenete, ha a visszaállítandó eszköz nem ismert. */
+    void routeToBlackHole(AudioObjectID blackHole, AudioObjectID output) {
+        const AudioObjectID cur = defaultOutputDevice();
+        // Az eltűnt, majd új azonosítóval visszatért fő kártya legyen a visszaállítandó eszköz
+        if (crossoverLocked && weSetDefault && !isUsableOutput(restoreDefault)) restoreDefault = output;
+        if (cur == blackHole) return;
+        if (!weSetDefault) restoreDefault = cur != kAudioObjectUnknown && !isBlackHole(cur) ? cur : output;
+        weSetDefault = setDefaultOutputDevice(blackHole) || weSetDefault;
     }
 
     bool createTap(std::string& tapUid) {
@@ -649,7 +729,8 @@ struct Engine::Impl {
             CATapDescription* desc = [[tapClass alloc] initStereoGlobalTapButExcludeProcesses:exclude];
             desc.name = @"Aqulify";
             desc.privateTap = YES;
-            desc.muteBehavior = CATapMutedWhenTapped;   // az eredeti hang néma, amíg a motor olvassa
+            // Az eredeti hang néma, amíg a motor olvassa; élő keresztváltónál akkor is, ha épp nem olvassa
+            desc.muteBehavior = crossoverLocked ? CATapMuted : CATapMutedWhenTapped;
             AudioObjectID tap = kAudioObjectUnknown;
             const OSStatus st = AudioHardwareCreateProcessTap(desc, &tap);
             if (st != noErr || tap == kAudioObjectUnknown) {
@@ -778,6 +859,9 @@ struct Engine::Impl {
     }
 
     void fail(Problem p) {
+        // Élő keresztváltónál a kimenet hibája alatt a gép néma marad: feldolgozás nélkül teljes sáv jutna egy hangszóróra
+        if (crossoverLocked && p == Problem::Device) holdMute();
+        else releaseMute();
         teardown();
         ioGuard.disarm();
         owner->problem_ = p;
@@ -963,8 +1047,9 @@ struct Engine::Impl {
         ioGuard.disarm();
         if (!fromGuard) ioGuard.resetRetries();
         tapOwnExcluded = -1;
+        if (crossoverLocked && started) holdMute();   // az újraépítés szünetében se szóljon teljes sáv
         teardown();
-        if (!started) return;
+        if (!started) { releaseMute(); return; }
 
         watch.step("mac-engine: felépítés, eszközválasztás");
         const bool tapOk = tapApiAvailable() && !tapDenied;
@@ -981,16 +1066,18 @@ struct Engine::Impl {
         else publishPlayerChain();   // BlackHole: a lejátszó lánca álljon le, mielőtt a hangja a motorhoz kerül
 
         const AudioObjectID output = chooseOutput();
-        if (output == kAudioObjectUnknown) { fail(Problem::Device); return; }
+        if (output == kAudioObjectUnknown) {
+            if (crossoverLocked) {
+                if (!tapOk) routeToBlackHole(blackHole, kAudioObjectUnknown);
+                std::cerr << "[Több kimenet] Élő keresztváltó: a fő kimenet hangkártyája nincs jelen, minden kimenet néma, amíg "
+                             "vissza nem jön.\n";
+            }
+            fail(Problem::Device);
+            return;
+        }
 
         // BlackHole módban a rendszer kimenete a BlackHole (az alkalmazások oda szólnak), a motor a valódi eszközre
-        if (!tapOk) {
-            const AudioObjectID cur = defaultOutputDevice();
-            if (cur != blackHole) {
-                if (!weSetDefault) restoreDefault = cur != kAudioObjectUnknown && !isBlackHole(cur) ? cur : output;
-                weSetDefault = setDefaultOutputDevice(blackHole) || weSetDefault;
-            }
-        }
+        if (!tapOk) routeToBlackHole(blackHole, output);
 
         watch.step("mac-engine: felépítés, tap");
         std::string tapUid;
@@ -1077,6 +1164,7 @@ struct Engine::Impl {
             if (!createAggregate(output, tapUid, tapOk ? kAudioObjectUnknown : blackHole, zones)) { fail(Problem::Device); return; }
         }
 
+        layoutGuard.reset();   // az IO még nem fut
         outputDev = output;
         sourceDev = blackHole;
         // A forrás bemenetei előtt: a kimeneti eszköz saját bemenetei; Tap módban a zónaeszközök bemenetei is
@@ -1187,6 +1275,8 @@ struct Engine::Impl {
         watch.step("mac-engine: felépítés, állapot");
 
         owner->problem_ = Problem::None;
+        if (crossoverLocked && selectedUid.empty() && lockedUid.empty()) lockedUid = deviceUid(output);
+        releaseMute();   // a motor már szól
         // Az őrszem órája innen indul. Saját címkével: ha az IOProc el sem indul, az őrszem sora ezt mondja (a
         // visszahívás az első hívásakor a saját címkéjére írja át)
         owner->outputHeartbeat_.beat("mac-output: felépítés (az IOProc még nem futott)");
@@ -1330,9 +1420,11 @@ struct Engine::Impl {
                     need = true;
                 }
                 if (impl->sourceDev != kAudioObjectUnknown && deviceUid(impl->sourceDev).empty()) need = true;
-            } else if (impl->selectedUid.empty() && realDefault && def != impl->outputDev) {
+            } else if (impl->selectedUid.empty() && !impl->crossoverLocked && realDefault && def != impl->outputDev) {
                 need = true;   // a rendszer alapértelmezett kimenetét követjük
             }
+            // Élő keresztváltónál a 2–4. kimenet kártyájának eltűnése is elcsúsztatja a csatornákat (layoutGuard)
+            if (impl->crossoverLocked && impl->owner->processing_.load() && impl->zonesChanged()) need = true;
             if (need) impl->rebuild();
         };
         for (AudioObjectPropertySelector sel : kSystemSelectors) {
@@ -1392,9 +1484,18 @@ void Engine::setMultiOutput(const multiout::MultiConfig& cfg, const std::array<s
     p->multiCfg.write(cfg);
     std::array<std::string, 3> want{};
     for (int k = 0; k < 3; ++k) want[k] = (cfg.enabled && k + 1 < cfg.numOutputs) ? targetUids[k] : std::string();
+    const bool live = xguard::crossoverLive(cfg);
     dispatch_async(p->queue, ^{
-        if (want == p->zoneUids) return;   // csak DSP-változás: az aggregált eszköz marad
+        if (want == p->zoneUids && live == p->crossoverLocked) return;   // csak DSP-változás: az aggregált eszköz marad
         const aq::wd::QueueWatch::Task task(p->watch, "mac-engine: több kimenet");
+        if (live != p->crossoverLocked) {
+            // A keresztváltó bekapcsolásakor a most szóló eszköz marad a fő kimenet; kikapcsoláskor a kötés megszűnik
+            p->crossoverLocked = live;
+            p->lockedUid = live && p->selectedUid.empty() && p->outputDev != kAudioObjectUnknown && p->owner->processing_.load()
+                               ? deviceUid(p->outputDev) : std::string();
+            for (const auto& z : want)
+                if (!z.empty() && z == p->lockedUid) p->lockedUid.clear();   // a további kimenetek eszköze nem lehet a fő
+        }
         p->zoneUids = want;
         if (p->started) p->rebuild();
     });
@@ -1564,6 +1665,7 @@ bool Engine::stop(double maxSec) {
             p->started = false;
             p->unlistenSystem();
             p->teardown();
+            p->releaseMute();
             p->restoreSystemDefault();
         }
         dispatch_semaphore_signal(done);
@@ -1639,6 +1741,7 @@ void Engine::setOutput(const std::string& uid) {
     dispatch_async(p->queue, ^{
         const aq::wd::QueueWatch::Task task(p->watch, "mac-engine: kimenetváltás");
         p->selectedUid = u;
+        p->lockedUid.clear();
         {
             std::lock_guard<std::mutex> lk(p->infoMutex);
             p->selectedUidCopy = u;

@@ -7077,6 +7077,23 @@ static void testCrossoverGuard() {
     CHECK(same(c.apply, false, false, false) && !anyPart(c.remember) && c.dropCrossover, "alapállapot: a keresztváltó lekapcsol");
     c = planChoice(false, { true, true, true }, false);
     CHECK(!anyPart(c.apply) && !c.dropCrossover, "alapállapot keresztváltó nélkül: nincs teendő");
+
+    // A fő kimenet eszköze élő keresztváltónál (macOS): nincs átlépés másik hangkártyára
+    using xguard::mainOutput;
+    const std::vector<std::string> both{ "mely", "magas" }, onlyHigh{ "magas" }, zones{ "magas" };
+    CHECK(mainOutput("mely", "magas", both, zones) == "mely", "fő kimenet: a kijelölt eszköz, bármi a rendszer alapértelmezettje");
+    CHECK(mainOutput("mely", "magas", onlyHigh, zones).empty(), "fő kimenet: a kijelölt eszköz hiányzik, néma (nem lép a magasra)");
+    CHECK(mainOutput("mely", "harmadik", { "harmadik", "magas" }, zones).empty(), "fő kimenet: harmadik eszközre sem lép");
+    CHECK(mainOutput("", "mely", both, zones) == "mely", "fő kimenet, kijelölés nélkül: a rendszer alapértelmezettje");
+    CHECK(mainOutput("", "magas", both, zones) == "mely", "fő kimenet, kijelölés nélkül: a magas út eszköze sosem lehet");
+    CHECK(mainOutput("", "magas", onlyHigh, zones).empty(), "fő kimenet, kijelölés nélkül: csak a magas út van jelen, néma");
+    CHECK(mainOutput("", "", {}, {}).empty(), "fő kimenet: eszköz nélkül néma");
+
+    xguard::ChannelLayoutGuard g;
+    CHECK(!g.shrunk(2) && !g.shrunk(4) && !g.shrunk(4), "csatornaőr: változatlan vagy bővülő kiosztásnál szól");
+    CHECK(g.shrunk(2) && g.shrunk(2), "csatornaőr: kiesett kártyánál néma, és az is marad");
+    g.reset();
+    CHECK(!g.shrunk(2), "csatornaőr: újraépítés után az új kiosztás az alap");
 }
 
 int main(int argc, char** argv) {

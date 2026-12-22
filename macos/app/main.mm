@@ -1191,6 +1191,13 @@ struct Core {
         c->multiState = cfg;
         c->engine.setMultiOutput(cfg, c->multiTargets);
         c->multiDirty = true;
+        // A keresztváltó fő kimenetének eszköze a következő indításkor is ugyanaz legyen (mint Linuxon)
+        if (xguard::crossoverLive(cfg) && linux_store::loadOutputSink().empty()) {
+            const std::string main = c->engine.activeOutputUid();
+            const bool zone = std::find(c->multiTargets.begin(), c->multiTargets.end(), main) != c->multiTargets.end();
+            if (!main.empty() && !zone && !linux_store::saveOutputSink(main))
+                std::cerr << "[Beállítások] Figyelem: az output_sink.txt nem írható.\n";
+        }
         lk.unlock();
         c->syncExclusiveGuard();
     };
