@@ -17,6 +17,14 @@
  *
  * CI-gépen (mikrofon nélkül) csak az eszközlista és a hibautak futnak; ez nem hiba.
  * Használat: test_mic_raw.exe [--seconds 3] [--device <index a listából>] [--list]
+ *
+ * S3 / L4: `--measure-path --name <névrészlet>` – a mérés valódi útja, hang nélkül. A MeasurementSession a valódi
+ * createMicCapture()-rel vesz fel, a lejátszás néma (a playFile semmilyen eszközt nem nyit meg, csak sikert jelez), így
+ * a felvétel csak szobazaj és brumm. A munkamenet a mérőjel hiánya miatt hibával ér véget: ez várt eredmény. A felvételt
+ * egy átengedő MicCapture a memóriában megtartja, és a program a mérés ablakain (E, K, F, „both” mód) a valódi
+ * hum::detect / hum::fit függvényekkel kiírja a brummot és a kapu döntését. Eszközt csak név szerint választ (név nélkül
+ * csak listáz), a virtuális kábelt magától soha. Hangfájlt nem ment: a munkamenet ideiglenes mérőjel-fájlját (csend és a
+ * meg nem szólaló sweep) egy saját ideiglenes mappába írja, és a végén törli.
  */
 #include <algorithm>
 #include <cmath>
@@ -29,6 +37,14 @@
 
 #include "room/mic_capture_wasapi.hpp"   // wasapi_detail: GUID-ok, Com<>, utf8/wide, friendlyName
 #include "room/wasapi_raw.hpp"
+// L4: a mérés valódi útja (a windows.h a fenti fejlécből NOMINMAX-szal jön)
+#include <endpointvolume.h>
+#include <chrono>
+#include <condition_variable>
+#include <filesystem>
+#include <mutex>
+#include "room/hum_remove.hpp"
+#include "room/measurement_session.hpp"
 
 using namespace aqulify::room;
 using namespace aqulify::room::wasapi_detail;
@@ -323,18 +339,292 @@ void report(const CaptureResult& r, Mode m) {
     analyze(r.samples, r.rate);
 }
 
+// ---- S3 / L4: a mérés valódi útja, hang nélkül ----
+
+/** Amit az átengedő felvevő megtart (a munkamenet munkaszálán íródik; a munkamenet lebontása után olvassuk). */
+struct TapShared {
+    std::vector<float> rec;      // csak a memóriában; nem kerül ki
+    size_t lastFrames = 0;       // a recordedFrames() legutóbbi értéke
+    size_t atPlay = 0;           // a munkamenet ezt olvasta közvetlenül a (néma) lejátszás előtt
+    MicRawInfo raw;
+    double wallSec = 0.0;        // a felvétel faliórával (start után → stop)
+    bool started = false;
+    std::string startError;
+};
+
+/** Átengedő MicCapture: mindent a valódi felvevő (createMicCapture) csinál, ez csak megjegyzi az eredményt. */
+class TapMic final : public MicCapture {
+public:
+    TapMic(std::unique_ptr<MicCapture> in, TapShared* sh) : in_(std::move(in)), sh_(sh) {}
+    std::vector<InputDevice> listInputs(bool m) override { return in_->listInputs(m); }
+    bool start(const std::string& id, uint32_t sr, double maxSec, std::string& err) override {
+        const bool ok = in_->start(id, sr, maxSec, err);
+        sh_->started = ok;
+        sh_->startError = err;
+        sh_->raw = in_->rawInfo();
+        t0_ = std::chrono::steady_clock::now();
+        return ok;
+    }
+    std::vector<float> stop() override {
+        std::vector<float> v = in_->stop();
+        sh_->wallSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0_).count();
+        sh_->raw = in_->rawInfo();
+        sh_->rec = v;
+        return v;
+    }
+    bool running() const override { return in_->running(); }
+    float takePeak() override { return in_->takePeak(); }
+    size_t recordedFrames() const override {
+        const size_t n = in_->recordedFrames();
+        sh_->lastFrames = n;
+        return n;
+    }
+    MicRawInfo rawInfo() const override { return in_->rawInfo(); }
+
+private:
+    std::unique_ptr<MicCapture> in_;
+    TapShared* sh_;
+    std::chrono::steady_clock::time_point t0_;
+};
+
+std::string lowerAscii(std::string s) {
+    for (char& c : s)
+        if (static_cast<unsigned char>(c) < 128) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+/** RMS (DC nélkül) egy ablakon, dBFS. */
+double windowRmsDb(const std::vector<float>& x, const hum::Window& w) {
+    if (w.count == 0) return -240.0;
+    double m = 0.0, s = 0.0;
+    for (size_t i = w.start; i < w.start + w.count; ++i) m += x[i];
+    m /= static_cast<double>(w.count);
+    for (size_t i = w.start; i < w.start + w.count; ++i) s += (x[i] - m) * (x[i] - m);
+    return dbOf(std::sqrt(s / static_cast<double>(w.count)));
+}
+
+/** A kapu döntése szavakkal (a hum::fit által megadott okkal). */
+std::string gateText(const hum::Fit& f) {
+    if (!f.ok) return "nincs modell";
+    if (!f.rejected) return "ÁTENGEDI: állandó hálózati brumm, a mérésnél kivonható";
+    return std::string("ELVETI: ") + hum::rejectReasonText(f.reason);
+}
+
+void printFit(const char* label, const hum::Fit& f) {
+    if (!f.ok) { std::printf("     %s: nincs modell\n", label); return; }
+    std::printf("     %s: %.3f Hz (±%.3f), vándorlás %+.2f mHz/s; szint (csúcs) 1.: %.1f, 2.: %.1f, 3.: %.1f dBFS\n", label,
+                f.f0, f.freqSigmaHz, 1000.0 * f.driftRawHzPerSec, dbOf(f.h[0].amp), dbOf(f.h[1].amp), dbOf(f.h[2].amp));
+    std::printf("        kapu: fázis %.2f rad (határ %.2f), szint %.0f %% (határ %.0f %%) -> %s\n", f.maxPhaseDevRad,
+                f.gatePhaseRad, 100.0 * f.maxAmpDevRel, 100.0 * f.gateAmpRel, gateText(f).c_str());
+}
+
+/**
+ * A mérés valódi útja (MeasurementSession + createMicCapture), néma lejátszással, az alapbeállítású („both”, 3 s)
+ * mérés fájlelrendezésével. Visszatérés: 0 lefutott, 1 hiba, 2 nem indult (név hiányzik vagy nem egyértelmű).
+ */
+int measurePath(IMMDeviceEnumerator* en, const std::vector<Dev>& devs, const std::string& want) {
+    std::printf("\n[3] Mérési út, hang nélkül (a lejátszás néma; hangfájlt nem ment)\n");
+    if (want.empty()) {
+        std::printf("     Válaszd ki a mikrofont név szerint: --name \"<névrészlet a fenti listából>\". Felvétel nem indult.\n");
+        return 2;
+    }
+    std::vector<size_t> hits;
+    for (size_t i = 0; i < devs.size(); ++i)
+        if (lowerAscii(devs[i].name).find(lowerAscii(want)) != std::string::npos) hits.push_back(i);
+    if (hits.size() != 1) {
+        std::printf("     A(z) \"%s\" névrészletre %zu eszköz illik; egyértelmű névrészlet kell. Felvétel nem indult.\n",
+                    want.c_str(), hits.size());
+        return 2;
+    }
+    const Dev& d = devs[hits[0]];
+    // A virtuális kábel kimenete nem mikrofon: csak akkor, ha a névrészletben maga a „cable” szó is szerepel
+    if (lowerAscii(d.name).find("cable") != std::string::npos && lowerAscii(want).find("cable") == std::string::npos) {
+        std::printf("     \"%s\" virtuális kábel, nem mikrofon: magától nem választom. Felvétel nem indult.\n", d.name.c_str());
+        return 2;
+    }
+    std::printf("     eszköz: %s\n", d.name.c_str());
+    {   // Az eszköz saját (keverési) formátuma: csak lekérdezés, folyam nem indul
+        Com<IMMDevice> dev;
+        Com<IAudioClient> cl;
+        WAVEFORMATEX* mix = nullptr;
+        if (SUCCEEDED(en->GetDevice(d.id.c_str(), dev.put())) &&
+            SUCCEEDED(dev->Activate(kIID_IAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(cl.put()))) &&
+            SUCCEEDED(cl->GetMixFormat(&mix)) && mix) {
+            std::printf("     formátum: az eszközé %lu Hz, %u csatorna, %u bit; a mérés mono 32 bit lebegőpontos 48 kHz-et kér\n",
+                        static_cast<unsigned long>(mix->nSamplesPerSec), static_cast<unsigned>(mix->nChannels),
+                        static_cast<unsigned>(mix->wBitsPerSample));
+            CoTaskMemFree(mix);
+        }
+        // A bemeneti hangerő (végponti szint): csak kiolvasás, a program nem állítja
+        static const IID kIID_EndpointVolume = {0x5CDF2C82, 0x841E, 0x4546, {0x97, 0x22, 0x0C, 0xF7, 0x40, 0x78, 0x22, 0x9A}};
+        Com<IAudioEndpointVolume> vol;
+        float db = 0.0f, sc = 0.0f, mn = 0.0f, mx = 0.0f, st = 0.0f;
+        BOOL mute = FALSE;
+        if (dev.p && SUCCEEDED(dev->Activate(kIID_EndpointVolume, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(vol.put()))) &&
+            SUCCEEDED(vol->GetMasterVolumeLevel(&db)) && SUCCEEDED(vol->GetMasterVolumeLevelScalar(&sc))) {
+            const bool range = SUCCEEDED(vol->GetVolumeRange(&mn, &mx, &st));
+            vol->GetMute(&mute);
+            std::printf("     bemeneti hangerő: %+.1f dB (csúszka %.0f %%)%s", db, 100.0 * sc, mute ? ", NÉMÍTVA" : "");
+            if (range) std::printf("; tartomány %+.1f .. %+.1f dB", mn, mx);
+            std::printf("\n");
+        } else {
+            std::printf("     bemeneti hangerő: nem olvasható\n");
+        }
+    }
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path tmp = fs::temp_directory_path(ec) / ("aq-s3-l4-" + std::to_string(GetCurrentProcessId()));
+    fs::create_directories(tmp, ec);
+    TapShared sh;
+    std::mutex mu;
+    std::condition_variable cv;
+    std::string endMsg;
+    bool played = false;
+    MeasureConfig cfg;   // az alapbeállítás: "both", 3 s-os sweep, −20 dBFS (nem szól meg)
+    {
+        SessionDeps dep;
+        dep.makeMic = [&sh]() -> std::unique_ptr<MicCapture> {
+            auto in = createMicCapture();
+            if (!in) return nullptr;
+            return std::make_unique<TapMic>(std::move(in), &sh);
+        };
+        // NÉMA lejátszás: semmilyen hangeszközt nem nyit meg, a fájlt sem olvassa; csak a lejátszás pillanatát jegyzi
+        dep.playFile = [&sh, &played](const std::string&, std::string&) {
+            played = true;
+            sh.atPlay = sh.lastFrames;
+            return true;
+        };
+        dep.stopPlayback = [] {};
+        dep.pauseMedia = [] {};
+        dep.tempDir = tmp.string();
+        dep.post = [&](const std::string& s) {
+            if (s.find("\"measurement_error\"") == std::string::npos && s.find("\"measurement_result\"") == std::string::npos &&
+                s.find("\"measurement_stopped\"") == std::string::npos)
+                return;
+            std::lock_guard<std::mutex> lk(mu);
+            if (endMsg.empty()) endMsg = s;
+            cv.notify_all();
+        };
+        MeasurementSession session(std::move(dep));
+        std::string err;
+        std::fflush(stdout);
+        if (!session.startMeasurement(cfg, utf8(d.id.c_str()), err)) {
+            std::printf("     a mérés nem indult (%s)\n", err.c_str());
+            fs::remove_all(tmp, ec);
+            return 1;
+        }
+        std::unique_lock<std::mutex> lk(mu);
+        if (!cv.wait_for(lk, std::chrono::seconds(60), [&] { return !endMsg.empty(); })) {
+            lk.unlock();
+            session.stop();
+        }
+    }   // a munkamenet lebontása megvárja a munkaszálat
+    fs::remove_all(tmp, ec);
+
+    std::printf("     RAW: %s\n", formatMicRawLog(sh.raw).empty() ? "nincs adat" : formatMicRawLog(sh.raw).c_str());
+    if (!sh.started) {
+        std::printf("     a mikrofon nem indult (%s)\n", sh.startError.c_str());
+        CHECK(false, "a mérés felvevője elindul");
+        return 1;
+    }
+    const std::vector<float>& rec = sh.rec;
+    const double R = MeasurementSession::kRate;
+    const double wantFrames = sh.wallSec * R;
+    std::printf("     felvétel: %.2f s (faliórával %.2f s, eltérés %+.0f ms)\n", static_cast<double>(rec.size()) / R,
+                sh.wallSec, 1000.0 * (static_cast<double>(rec.size()) - wantFrames) / R);
+    {   // Kiesett blokkok: a felvevő csendjelzős csomagnál nullákat tesz be; a folyam közepén ≥ 1 ms pontos nulla gyanús
+        size_t first = 0, runs = 0, run = 0, zeros = 0;
+        while (first < rec.size() && rec[first] == 0.0f) ++first;
+        for (size_t i = first; i < rec.size(); ++i) {
+            if (rec[i] == 0.0f) {
+                ++run;
+            } else {
+                if (run >= 48) { ++runs; zeros += run; }
+                run = 0;
+            }
+        }
+        std::printf("     hiányzó blokk gyanúja: %zu nullasorozat (>= 1 ms) a folyam közepén, összesen %.1f ms; indulás %.0f ms\n",
+                    runs, 1000.0 * static_cast<double>(zeros) / R, 1000.0 * static_cast<double>(first) / R);
+    }
+
+    // Ugyanazok az ablakok, mint a runMeasurement-ben („both”): E a sweep előtt, K a két sweep között, F a végén
+    const auto sweep = generateLogSweep(cfg.startFreq, cfg.endFreq, cfg.durationSec, MeasurementSession::kRate, 0.1f);
+    const size_t kR = MeasurementSession::kRate;
+    const size_t warmNoise = MeasurementSession::kWarmupFrames;
+    const size_t sweepStart = warmNoise + MeasurementSession::kWarmupGapFrames + static_cast<size_t>(MeasurementSession::kLeadSec * kR);
+    constexpr double kGapSec = 1.0;   // = MeasurementSession::kGapSec (privát): a két sweep közti szünet alapmódban
+    const size_t gap = static_cast<size_t>(kGapSec * kR);
+    const size_t secondStart = sweepStart + sweep.size() + gap;
+    const size_t signalEnd = secondStart + sweep.size();
+    const size_t at = sh.atPlay, w08 = static_cast<size_t>(0.8 * kR);
+    auto win = [&](size_t s, size_t e) {
+        e = std::min(e, rec.size());
+        return e > s ? hum::Window{ s, e - s } : hum::Window{};
+    };
+    const size_t eEnd = at + sweepStart, eMin = at + warmNoise + static_cast<size_t>(0.3 * kR);
+    const hum::Window wE = win(std::max(eMin, eEnd > w08 ? eEnd - w08 : 0), eEnd);
+    const size_t kEnd = at + secondStart;
+    const hum::Window wK = win(kEnd - gap / 2, kEnd);
+    const size_t fMin = at + signalEnd + static_cast<size_t>(0.5 * kR);
+    const hum::Window wF = win(std::max(fMin, rec.size() > w08 ? rec.size() - w08 : 0), rec.size());
+    std::printf("     zajszint (RMS, DC nélkül): E %.1f, K %.1f, F %.1f dBFS (a mérés ablakai, 0,8 / 0,5 / 0,8 s)\n",
+                windowRmsDb(rec, wE), windowRmsDb(rec, wK), windowRmsDb(rec, wF));
+
+    const hum::Detection det = hum::detect(rec, wE, kR);
+    const hum::Detection dK = hum::detect(rec, wK, kR), dF = hum::detect(rec, wF, kR);
+    auto detTxt = [](const hum::Detection& x) {
+        char b[64];
+        if (x.mainsHz != 0) std::snprintf(b, sizeof(b), "%d Hz (+%.0f dB)", x.mainsHz, x.lineDb);
+        else if (x.offMainsHz != 0) std::snprintf(b, sizeof(b), "nem igazolhatóan hálózati: %.2f Hz (+%.0f dB)", x.localHz, x.lineDb);
+        else std::snprintf(b, sizeof(b), "nincs");
+        return std::string(b);
+    };
+    std::printf("     brumm észlelés (vonal >= %.0f dB a környezete fölött): E %s, K %s, F %s\n", hum::kDetectMinDb,
+                detTxt(det).c_str(), detTxt(dK).c_str(), detTxt(dF).c_str());
+    if (det.mainsHz == 0) {
+        std::printf("     a mérés szerint nincs brumm (az E ablak dönt): a kivonást nem ajánlaná fel\n");
+    } else {
+        const hum::Fit a = hum::fit(rec, kR, { wE, wK }, det), b = hum::fit(rec, kR, { wK, wF }, det);
+        printFit("bal szakasz (E+K)", a);
+        printFit("jobb szakasz (K+F)", b);
+        std::printf("     a mérés döntése: %s\n", (a.rejected || b.rejected)
+                                                     ? "a brummot jelzi, de nem vonja ki (a kapu elvetette)"
+                                                     : "a brummot jelzi, és kérésre kivonja; a hatás mérőjel nélkül nem becsülhető");
+    }
+    // A munkamenet vége: mérőjel nélkül a kiértékelés hibával zárul (ez várt)
+    std::string code = "nincs válasz 60 s alatt";
+    const auto p = endMsg.find("\"error\":\"");
+    if (p != std::string::npos) code = endMsg.substr(p + 9, endMsg.find('"', p + 9) - p - 9);
+    else if (endMsg.find("measurement_result") != std::string::npos) code = "eredmény (váratlan: néma lejátszás mellett)";
+    std::printf("     a munkamenet vége: %s (mérőjel nélkül ez várt)\n", code.c_str());
+
+    CHECK(played, "a munkamenet a (néma) lejátszásig eljutott");
+    CHECK(rec.size() > static_cast<size_t>(5 * kR), "a mérés felvevője vett fel (%.1f s)", static_cast<double>(rec.size()) / R);
+    CHECK(sh.raw.state != MicRawState::NotApplicable, "a RAW-állapot ki van töltve (%s)", micRawStateName(sh.raw.state));
+    return g_fail ? 1 : 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     double seconds = 3.0;
     int devIndex = -1;
     bool listOnly = false;
+    bool measureMode = false;   // L4
+    std::string wantName;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--seconds" && i + 1 < argc) seconds = std::atof(argv[++i]);
         else if (a == "--device" && i + 1 < argc) devIndex = std::atoi(argv[++i]);
         else if (a == "--list") listOnly = true;
-        else { std::printf("Ismeretlen kapcsoló: %s\nHasználat: test_mic_raw [--seconds 3] [--device N] [--list]\n", a.c_str()); return 2; }
+        else if (a == "--measure-path") measureMode = true;
+        else if (a == "--name" && i + 1 < argc) wantName = argv[++i];
+        else {
+            std::printf("Ismeretlen kapcsoló: %s\nHasználat: test_mic_raw [--seconds 3] [--device N] [--list]\n"
+                        "           test_mic_raw --measure-path --name \"<névrészlet>\"\n", a.c_str());
+            return 2;
+        }
     }
     seconds = std::clamp(seconds, 1.0, 10.0);
 
@@ -353,6 +643,11 @@ int main(int argc, char** argv) {
         wr::Reported rep = wr::Reported::Unknown;
         if (SUCCEEDED(en->GetDevice(devs[i].id.c_str(), dev.put()))) rep = wr::rawSupportReported(dev.p);
         const auto fx = wr::captureFxInfo(devs[i].id);
+        if (measureMode) {   // L4: egy sor eszközönként, hogy a kiírás egy képernyőn elférjen
+            std::printf("  #%zu %s%s; RAW bejelentve: %s, hangjavítások: %s\n", i, devs[i].name.c_str(),
+                        devs[i].isDefault ? " [alapértelmezett]" : "", wr::reportedName(rep), micFxName(classifyCaptureFx(fx).fx));
+            continue;
+        }
         std::printf("  #%zu %s%s\n", i, devs[i].name.c_str(), devs[i].isDefault ? " [alapértelmezett]" : "");
         std::printf("     RAW bejelentve: %s\n", wr::reportedName(rep));
         if (fx.keyMissing) std::printf("     hangjavítások: nincs FxProperties kulcs (nincs effektus-beállítás)\n");
@@ -375,6 +670,12 @@ int main(int argc, char** argv) {
         CHECK(FAILED(h), "nem létező eszköz elutasítva (0x%08lX)", static_cast<unsigned long>(h));
     }
 
+    if (measureMode && !devs.empty()) {
+        const int rc = measurePath(en.p, devs, wantName);
+        if (rc == 2) return 2;
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     if (listOnly || devs.empty()) {
         if (devs.empty()) std::printf("\n     (nincs felvevőeszköz ezen a gépen: a felvétel itt nem próbálható)\n");
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);

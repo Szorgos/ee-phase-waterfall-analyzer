@@ -3783,7 +3783,7 @@ struct Rec {
     aqulify::room::hum::Window E, K, F;
 };
 
-inline Rec build(bool both, const HumSpec* hum, uint32_t seed) {
+inline Rec build(bool both, const HumSpec* hum, uint32_t seed, double noiseRms = 0.001) {
     namespace hr = aqulify::room::hum;
     const auto sweep = generateLogSweep(10.0f, 20000.0f, 3.0f, kSr, 0.1f);
     const size_t lead = static_cast<size_t>(1.5 * kSr), gap = static_cast<size_t>(1.0 * kSr);
@@ -3812,7 +3812,7 @@ inline Rec build(bool both, const HumSpec* hum, uint32_t seed) {
         const double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
         x2 = x1; x1 = x; y2 = y1; y1 = y;
         const double g = std::sqrt(-2.0 * std::log(uni())) * std::cos(2.0 * M_PI * uni());
-        r.clean[i] = static_cast<float>(y + 0.001 * g);
+        r.clean[i] = static_cast<float>(y + noiseRms * g);
     }
     r.total = r.clean;
     for (int k = 0; k < 3; ++k) r.hk[k].assign(total, 0.0);
@@ -3882,7 +3882,193 @@ inline double curveDiffDb(const std::vector<float>& a, const std::vector<float>&
     return m;
 }
 
+/** Saját véletlenforrás (xorshift64, Box–Muller) a ventilátor- és zúgásmodellekhez. */
+struct Rng {
+    uint64_t st;
+    explicit Rng(uint32_t seed) : st(0xD1B54A32D192ED03ull ^ (static_cast<uint64_t>(seed) * 0x9E3779B97F4A7C15ull)) { next(); }
+    uint64_t next() { st ^= st << 13; st ^= st >> 7; st ^= st << 17; return st; }
+    double uni() { return (static_cast<double>(next() >> 11) + 0.5) / 9007199254740992.0; }
+    double gauss() { return std::sqrt(-2.0 * std::log(uni())) * std::cos(2.0 * M_PI * uni()); }
+};
+
+/**
+ * L4: ventilátorszerű zúgás a felvételhez (a clean nem változik): lassan (≈ 0,5 Hz-es aluláteresztővel) ingadozó szint
+ * (amFluct relatív szórás) és frekvencia (fmJitterHz szórás), −6 dB-es 2. harmonikussal; véletlen kezdőfázissal.
+ */
+inline void addFan(Rec& r, double f0, double levelDbfs, double amFluct, double fmJitterHz, uint32_t seed) {
+    Rng g(seed);
+    const double alpha = 1.0 - std::exp(-2.0 * M_PI * 0.5 / kSr);
+    const double norm = std::sqrt(alpha / (2.0 - alpha));   // az aluláteresztő kimenetének szórása egységnyi bemenetre
+    double na = norm * g.gauss(), nf = norm * g.gauss(), ph = 2.0 * M_PI * g.uni();
+    const double A = std::pow(10.0, levelDbfs / 20.0);
+    for (size_t i = 0; i < r.total.size(); ++i) {
+        na += alpha * (g.gauss() - na);
+        nf += alpha * (g.gauss() - nf);
+        ph += 2.0 * M_PI * (f0 + fmJitterHz * nf / norm) / kSr;
+        const double amp = A * std::max(0.0, 1.0 + amFluct * na / norm);
+        r.total[i] += static_cast<float>(amp * (std::cos(ph) + 0.5 * std::cos(2.0 * ph)));
+    }
+}
+
+/** L4: mély szobazaj (morajlás): 100 Hz-es egypólusú aluláteresztős zaj, rms szórással, a clean-hez és a total-hoz is. */
+inline void addRumble(Rec& r, double rms, uint32_t seed) {
+    Rng g(seed);
+    const double alpha = 1.0 - std::exp(-2.0 * M_PI * 100.0 / kSr);
+    const double norm = std::sqrt(alpha / (2.0 - alpha));
+    double y = norm * g.gauss();
+    for (size_t i = 0; i < r.total.size(); ++i) {
+        y += alpha * (g.gauss() - y);
+        const float v = static_cast<float>(rms * y / norm);
+        r.clean[i] += v;
+        r.total[i] += v;
+    }
+}
+
 }  // namespace s3hum
+
+// S3 L4: a brummkapu a valódi felvételek után (frekvenciahatár, összefüggő keresés, 5 mHz/s, két ablaknál szigorúbb
+// amplitúdó-kapu). Arányok sok véletlen indulással, 50 és 60 Hz-en, „both” módban (E+K és K+F, mint a mérés).
+static void testS3HumGateL4() {
+    namespace hr = aqulify::room::hum;
+    using namespace s3hum;
+    std::printf("[S3 L4] Brummkapu: ventilátorszerű zúgás, gyenge valódi brumm, vándorlás\n");
+    constexpr int kSeeds = 40;
+    const double noise65 = std::pow(10.0, -65.0 / 20.0);   // −65 dBFS (RMS) fehér zaj
+    // Egy felvétel „both” módú értékelése, ahogy a mérés: észlelés E-n, illesztés E+K és K+F. accepted: legalább az
+    // egyik szakasz modellje átment a kapun (ott kivonna); detected: a felület brummot jelezne.
+    struct Out { bool detected = false, accepted = false; };
+    auto judge = [&](const Rec& r) {
+        Out o;
+        const auto det = hr::detect(r.total, r.E, kSr);
+        o.detected = det.mainsHz != 0;
+        if (!o.detected) return o;
+        const auto a = hr::fit(r.total, kSr, {r.E, r.K}, det), b = hr::fit(r.total, kSr, {r.K, r.F}, det);
+        o.accepted = (a.ok && !a.rejected) || (b.ok && !b.rejected);
+        return o;
+    };
+
+    // H8–H10: ventilátorszerű zúgás (nem brumm). H8: a hálózati sávon kívül (49,75 / 59,75 Hz) erős vonallal;
+    // H9: a sávon belül (49,87 / 59,87 Hz), ingadozó szinttel és frekvenciával; H10: az első valódi felvételhez
+    // hasonló gyenge vonal (−72 dBFS, mély morajlásban: a vonal +13–20 dB) 49,755 / 59,755 Hz-en.
+    struct FanCase { const char* name; double off, level, am, fm, rumble; int maxAccept; int maxDetect; };
+    const FanCase fans[] = {
+        {"H8 sávon kívüli ventilátor (-60 dBFS)", -0.25, -60.0, 0.3, 0.02, 0.0, 0, kSeeds / 20},
+        {"H9 sávon belüli, ingadozó ventilátor (-60 dBFS)", -0.13, -60.0, 0.3, 0.02, 0.0, kSeeds / 2, kSeeds},
+        {"H10 gyenge, morajlásban (-72 dBFS)", -0.245, -72.0, 0.1, 0.01, std::pow(10.0, -70.0 / 20.0), kSeeds / 20, kSeeds / 10},
+    };
+    for (const auto& fc : fans) {
+        for (double mains : {50.0, 60.0}) {
+            int det = 0, acc = 0;
+            for (int s = 0; s < kSeeds; ++s) {
+                Rec r = build(true, nullptr, 1000u + static_cast<uint32_t>(s), noise65);
+                if (fc.rumble > 0.0) addRumble(r, fc.rumble, 3000u + static_cast<uint32_t>(s));
+                addFan(r, mains + fc.off, fc.level, fc.am, fc.fm, 2000u + static_cast<uint32_t>(s) + (mains > 55 ? 500u : 0u));
+                const Out o = judge(r);
+                det += o.detected;
+                acc += o.accepted;
+            }
+            std::printf("   %s, %.2f Hz: brummnak jelezve %d/%d, kivonásra elfogadva %d/%d\n", fc.name, mains + fc.off, det,
+                        kSeeds, acc, kSeeds);
+            CHECK(acc <= fc.maxAccept && det <= fc.maxDetect, "%s %.2f Hz: jelezve %d, elfogadva %d (határ %d / %d)\n", fc.name,
+                  mains + fc.off, det, acc, fc.maxDetect, fc.maxAccept);
+        }
+    }
+
+    // H9b: a sávon belüli ventilátort két rövid ablakból nem mindig lehet elválasztani a brummtól. Ha a kapu
+    // átengedi, a hatása (egycsatornás mérés, a valódi hatásbecslővel) a 0,5 dB-es ajánlási küszöb alatt marad: a
+    // felület a kivonást nem ajánlja fel (és alapból ki is van kapcsolva).
+    {
+        int acc = 0, offered = 0;
+        double maxEff = 0.0;
+        for (int s = 0; s < 10; ++s) {
+            Rec r = build(false, nullptr, 8000u + static_cast<uint32_t>(s), noise65);
+            addFan(r, 49.87, -60.0, 0.3, 0.02, 8500u + static_cast<uint32_t>(s));
+            const auto det = hr::detect(r.total, r.E, kSr);
+            const auto f = hr::fit(r.total, kSr, {r.E, r.F}, det);
+            if (!f.ok || f.rejected) continue;
+            ++acc;
+            const auto e = hr::effect(r.total, 0, f, kSr, hr::EffectParams{});
+            maxEff = std::max(maxEff, e.ok ? e.maxDb : 0.0);
+            offered += hr::shouldOffer(e);
+        }
+        std::printf("   H9b sávon belüli ventilátor, egycsatornás: átengedve %d/10, legnagyobb becsült hatás %.3f dB, ajánlva %d\n",
+                    acc, maxEff, offered);
+        CHECK(offered == 0, "H9b: %d átengedett ventilátornál a felület felajánlaná a kivonást\n", offered);
+    }
+
+    // H11: valódi, gyenge brumm: 49,95–50,05 (59,95–60,05) Hz, ±1 mHz/s vándorlás, −70 / −80 / −85 dBFS, −65 dBFS
+    // zajban: a szakaszok legalább 95 %-a átmegy a kapun
+    for (double mains : {50.0, 60.0}) {
+        int segs = 0, pass = 0;
+        for (int s = 0; s < kSeeds; ++s) {
+            Rng g(4000u + static_cast<uint32_t>(s) + (mains > 55 ? 500u : 0u));
+            HumSpec h;
+            h.f0 = mains - 0.05 + 0.1 * g.uni();
+            h.driftHzPerSec = 0.001 * (2.0 * g.uni() - 1.0);
+            h.ampDbfs[0] = -70.0; h.ampDbfs[1] = -80.0; h.ampDbfs[2] = -85.0;
+            for (double& p : h.phase) p = 2.0 * M_PI * g.uni();
+            const Rec r = build(true, &h, 5000u + static_cast<uint32_t>(s), noise65);
+            const auto det = hr::detect(r.total, r.E, kSr);
+            if (det.mainsHz != static_cast<int>(mains)) { segs += 2; continue; }
+            for (const auto& wsel : {std::vector<hr::Window>{r.E, r.K}, std::vector<hr::Window>{r.K, r.F}}) {
+                const auto f = hr::fit(r.total, kSr, wsel, det);
+                ++segs;
+                pass += f.ok && !f.rejected;
+                if (f.rejected) std::printf("     (H11 %.0f Hz/%d: elvetve: %s, f0 %.4f ±%.4f, valódi %.4f)\n", mains, s,
+                                            hr::rejectReasonText(f.reason), f.f0, f.freqSigmaHz, h.f0);
+            }
+        }
+        std::printf("   H11 valódi gyenge brumm %.0f Hz: átengedve %d/%d szakasz\n", mains, pass, segs);
+        CHECK(pass * 100 >= segs * 95, "H11 %.0f Hz: csak %d/%d szakasz ment át\n", mains, pass, segs);
+    }
+
+    // H12: a kivonás a görbén nem ront (egycsatornás mérés, E+F): a kivont felvétel görbéje a brumm nélkülihez legalább
+    // olyan közel van, mint a brummos (0,01 dB tűréssel)
+    {
+        int worse = 0;
+        double maxBefore = 0.0, maxAfter = 0.0;
+        for (int s = 0; s < 6; ++s) {
+            Rng g(6000u + static_cast<uint32_t>(s));
+            HumSpec h;
+            h.f0 = 49.95 + 0.1 * g.uni();
+            h.ampDbfs[0] = -70.0; h.ampDbfs[1] = -80.0; h.ampDbfs[2] = -85.0;
+            for (double& p : h.phase) p = 2.0 * M_PI * g.uni();
+            const Rec r = build(false, &h, 7000u + static_cast<uint32_t>(s), noise65);
+            const auto f = hr::fit(r.total, kSr, {r.E, r.F}, hr::detect(r.total, r.E, kSr));
+            std::vector<float> sub = r.total;
+            const bool did = hr::subtract(sub, 0, f);
+            const double before = curveDiffDb(r.total, r.clean), after = curveDiffDb(sub, r.clean);
+            maxBefore = std::max(maxBefore, before);
+            maxAfter = std::max(maxAfter, after);
+            if (!did || after > before + 0.01) ++worse;
+        }
+        std::printf("   H12: görbeeltérés a brumm nélkülitől: kivonás előtt legfeljebb %.3f dB, után %.3f dB\n", maxBefore, maxAfter);
+        CHECK(worse == 0, "H12: %d esetben nem futott a kivonás, vagy rontott a görbén\n", worse);
+    }
+
+    // H13: vándorlás az új, 5 mHz/s-os határ fölött (10 mHz/s, erős brumm): elvetés, „túl gyorsan vándorol” okkal
+    {
+        HumSpec h;
+        h.f0 = 49.98;
+        h.driftHzPerSec = 0.010;
+        const Rec r = build(false, &h, 81u);
+        const auto f = hr::fit(r.total, kSr, {r.E, r.F}, hr::detect(r.total, r.E, kSr));
+        std::printf("   H13: 10 mHz/s: becsült %.2f mHz/s -> %s\n", 1000.0 * f.driftRawHzPerSec,
+                    f.rejected ? hr::rejectReasonText(f.reason) : "ÁTENGEDVE");
+        CHECK(f.ok && f.rejected && f.reason == hr::RejectReason::Drift, "H13: a 10 mHz/s-os vándorlás nem lett elvetve\n");
+    }
+    // H14: kisebb (0,5 rad-os) fázisugrás a sweep közben, erős brummnál: a régi fáziskapu (0,3 rad ablakonként)
+    // átengedné, az összefüggő keresés (a fázisok csak a tartományon kívül egyeznének) elveti
+    {
+        HumSpec h;
+        h.stepAtSec = 3.0; h.stepPhaseRad = 0.5;
+        const Rec r = build(false, &h, 82u);
+        const auto f = hr::fit(r.total, kSr, {r.E, r.F}, hr::detect(r.total, r.E, kSr));
+        std::printf("   H14: 0,5 rad-os fázisugrás -> %s\n", f.rejected ? hr::rejectReasonText(f.reason) : "ÁTENGEDVE");
+        CHECK(f.ok && f.rejected && f.reason == hr::RejectReason::Incoherent, "H14: a 0,5 rad-os fázisugrás nem lett elvetve\n");
+    }
+    std::printf("   -> S3 L4 rendben\n");
+}
 
 static void testS3HumRemove() {
     namespace hr = aqulify::room::hum;
@@ -7797,6 +7983,7 @@ int main(int argc, char** argv) {
     testJ2WasapiErrorsAndStartTimeout();
     testS3MicRawState();
     testS3HumRemove();
+    testS3HumGateL4();
     testS3SessionHumAndRaw();
     testK1Warmup();
     testU1VerifyMeasurement();
