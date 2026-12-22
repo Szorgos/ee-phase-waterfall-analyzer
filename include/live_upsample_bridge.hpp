@@ -398,6 +398,18 @@ public:
      */
     void reprime() { prefilled_.store(false, std::memory_order_release); }
 
+    /**
+     * Bemeneti szünet (macOS: csendben a Core Audio nem hívja a rögzítést): ha legalább kInputIdleNs ideje nem jött bemenet,
+     * és a szünet előtti hang már elszólt (üres a kimeneti gyűrű), a híd újra előtöltésre vár. Ugyanaz a szabály, mint a
+     * Linux-motorban (#118). Valós idejű szálról hívható (csak atomi műveletek). Visszaadja, hogy a híd előtöltésre vár-e.
+     */
+    static constexpr int64_t kInputIdleNs = 200'000'000LL;
+    bool reprimeIfInputIdle(int64_t sinceInputNs) {
+        if (sinceInputNs < kInputIdleNs || outRing_.available() != 0) return false;
+        reprime();
+        return true;
+    }
+
     bool isConfigured() const { return configured_.load(std::memory_order_acquire); }
     bool isRunning() const { return running_.load(std::memory_order_acquire); }
     uint32_t srcRate() const { return statusSrcRate_.load(std::memory_order_relaxed); }

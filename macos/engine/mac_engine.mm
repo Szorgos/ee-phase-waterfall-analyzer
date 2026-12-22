@@ -261,6 +261,7 @@ struct Engine::Impl {
     AudioObjectID capAggId = kAudioObjectUnknown;              // Tap-only aggregált eszköz vagy BlackHole
     bool capIsAggregate = false;
     AudioDeviceIOProcID capProcId = nullptr;
+    std::atomic<int64_t> capLastNs{0};                          // az utolsó rögzítő visszahívás ideje (a két IOProc között)
     std::vector<float> capInterleaved, playInterleaved;        // előre allokált RT pufferek (kMaxFrames * 2)
 
     // valós idejű állapot (csak az IOProc)
@@ -295,8 +296,9 @@ struct Engine::Impl {
     bool rtCpuThreadSet = false;
     UInt32 defaultFrames = 0;   // az aggregált eszköz saját IO-puffere létrehozáskor (az „automatikus” érték)
 
-    // Indítás-felügyelet (hibajelentés #116): az AudioDeviceStart után hívja-e a Core Audio az IOProc-ot. Csak a sorban.
+    // Indítás-felügyelet (hibajelentés #116): hívja-e a Core Audio az IOProc-ot (tapnél az indulás után is). Csak a sorban.
     aq::iostart::Guard ioGuard;
+    bool silenceLogged = false;       // a csendről szóló naplósor felépítésenként egyszer
     uint64_t buildGen = 0;            // minden rebuild() növeli: a késleltetett ellenőrzés a régi felépítésnél nem lép
     int tapOwnExcluded = -1;          // a legutóbbi tapnél a saját folyamat kizárása sikerült-e (1/0, -1: nem volt tap)
     // A késleltetett blokkok (dispatch_after) ezzel látják, hogy az Impl még él (a ~Engine a sorban hamisra állítja)
@@ -326,6 +328,7 @@ struct Engine::Impl {
         const UInt32 ch0 = std::max<UInt32>(1, in->mBuffers[0].mNumberChannels);
         const UInt32 frames = in->mBuffers[0].mDataByteSize / (sizeof(float) * ch0);
         if (frames == 0) return;
+        capLastNs.store(aq::wd::nowNs(), std::memory_order_relaxed);
 
         for (UInt32 off = 0; off < frames; off += kMaxFrames) {
             const UInt32 n = std::min(kMaxFrames, frames - off);
@@ -402,6 +405,8 @@ struct Engine::Impl {
         }
 
         const bool liveUps = liveUpsActive.load(std::memory_order_acquire);
+        // Csend után a híd teljes tartalékkal induljon újra (különben üres pufferrel futna tovább: recsegés)
+        if (liveUps) liveBridge.reprimeIfInputIdle(aq::wd::nowNs() - capLastNs.load(std::memory_order_relaxed));
         const bool bridgeModified = liveUps && (liveBridge.srcRate() != liveBridge.dstRate());
         owner->chain.setInputModified(bridgeModified);
         if (multiOn) multi.setInputModified(bridgeModified);
@@ -600,6 +605,7 @@ struct Engine::Impl {
         tapId = kAudioObjectUnknown;
         liveBridge.stop();
         owner->processing_ = false;
+        owner->ioExpected_ = false;
     }
 
     /** A kimenet: a választott eszköz, különben a rendszer alapértelmezettje, különben az első valódi kimenet. */
@@ -808,6 +814,7 @@ struct Engine::Impl {
             UInt32 r = 0;
             if (getProp(aggId, kAudioDevicePropertyDeviceIsRunning, r)) d.aggRunning = r ? 1 : 0;
         }
+        if (owner->source_.load() == Source::ProcessTap) d.otherPlaying = otherProcessPlaying();
         const char* os = NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String;
         d.osVersion = os ? os : "";
         d.defaultOutput = deviceName(defaultOutputDevice());
@@ -823,14 +830,63 @@ struct Engine::Impl {
                (diag.tcc.empty() ? std::string("-") : diag.tcc) + ", saját hang kizárva: " + std::to_string(diag.tapOwnExcluded) +
                ", kizárólagos foglaló (pid): " + std::to_string(diag.hogPid) + ", az eszköz fut valahol: " +
                std::to_string(diag.runningSomewhere) + ", aggregált fut: " + std::to_string(diag.aggRunning) +
+               ", más program szól: " + std::to_string(diag.otherPlaying) +
                ", rendszer: " + diag.osVersion;
     }
 
-    /** A késleltetett ellenőrzés ütemezése (a türelmi idő után, a sorban). */
+    /**
+     * Ad-e ki hangot most más folyamat (1 / 0; -1: nem kérdezhető le). A saját folyamat csak akkor számít, ha a tapből
+     * nem sikerült kizárni.
+     */
+    int otherProcessPlaying() const {
+#if AQ_HAVE_TAP_SDK
+        if (@available(macOS 14.2, *)) {
+            const auto a = addr(kAudioHardwarePropertyProcessObjectList);
+            UInt32 size = 0;
+            if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &a, 0, nullptr, &size) != noErr) return -1;
+            std::vector<AudioObjectID> procs(size / sizeof(AudioObjectID) + 8);   // közben új folyamat is jöhet
+            size = static_cast<UInt32>(procs.size() * sizeof(AudioObjectID));
+            if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &size, procs.data()) != noErr) return -1;
+            procs.resize(size / sizeof(AudioObjectID));
+            for (const AudioObjectID p : procs) {
+                UInt32 on = 0;
+                if (!getProp(p, kAudioProcessPropertyIsRunningOutput, on) || on == 0) continue;   // közben kiléphetett
+                pid_t pid = -1;
+                getProp(p, kAudioProcessPropertyPID, pid);
+                if (pid != getpid() || tapOwnExcluded != 1) return 1;
+            }
+            return 0;
+        }
+#endif
+        return -1;
+    }
+
+    /** Rendben van-e, hogy a Core Audio most nem hívja az IOProc-ot (Core Audio-lekérdezések; csak a sorban). */
+    bool silenceNow() const {
+        if (owner->source_.load() != Source::ProcessTap) return false;
+        aq::iostart::SourceFacts f;
+        f.tap = true;
+        f.permissionOk = tccPreflight() == Tcc::Authorized || tccHandle() == nullptr;
+        pid_t hog = -1;
+        if (getProp(outputDev, kAudioDevicePropertyHogMode, hog, kAudioObjectPropertyScopeOutput) ||
+            getProp(outputDev, kAudioDevicePropertyHogMode, hog))
+            (hog == getpid() ? f.hoggedBySelf : f.hoggedByOther) = hog != -1;
+        UInt32 alive = 0;
+        f.deviceGone = !getProp(outputDev, kAudioDevicePropertyDeviceIsAlive, alive) || alive == 0;
+        f.otherPlaying = otherProcessPlaying();
+        return aq::iostart::silenceIsNormal(f);
+    }
+
+    /**
+     * A következő ellenőrzés ütemezése (a sorban). Tapnél sűrűbben, mert egy későbbi leállást is ez lát (az őrszem 5 s-os
+     * küszöbe előtt); máshol egyszer, a türelmi idő után. A hang kezdetére nem kell várnia: azt a Core Audio maga indítja.
+     */
     void scheduleIoCheck(uint64_t gen) {
         Impl* impl = this;
         const std::shared_ptr<std::atomic<bool>> token = alive;
-        const int64_t delayNs = ioGuard.graceNs() + 200'000'000LL;
+        const int64_t delayNs = owner->source_.load() != Source::ProcessTap ? ioGuard.graceNs() + 200'000'000LL
+                                : ioGuard.last() == aq::iostart::Verdict::Wait ? 1'000'000'000LL
+                                                                               : 2'000'000'000LL;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delayNs), queue, ^{
             if (!token->load()) return;   // az Engine közben megszűnt
             impl->checkIoStart(gen);
@@ -838,19 +894,33 @@ struct Engine::Impl {
     }
 
     /**
-     * Fut-e az IOProc az indítás után. Ha nem: egy újraépítés, utána a feldolgozás leáll őszinte hibakóddal (hiányzó
-     * rendszerhang-felvételi engedély, ha a Tap-forrásnál az engedély nem „megadva”; különben eszközhiba). A leállás a
-     * tapet is megszünteti, így a többi alkalmazás hangja feldolgozás nélkül, de újra szól.
+     * Fut-e az IOProc. Ha nem, és nem is a csend miatt áll (silenceNow): egy újraépítés, utána a feldolgozás leáll őszinte
+     * hibakóddal (hiányzó rendszerhang-felvételi engedély, ha a Tap-forrásnál az engedély nem „megadva”; különben
+     * eszközhiba). A leállás a tapet is megszünteti, így a többi alkalmazás hangja feldolgozás nélkül, de újra szól.
      */
     void checkIoStart(uint64_t gen) {
         if (gen != buildGen || !started || !ioGuard.armed()) return;
-        const aq::iostart::Verdict v = ioGuard.check(owner->ioCalls_.load(std::memory_order_relaxed), aq::wd::nowNs());
-        if (v == aq::iostart::Verdict::Wait) { scheduleIoCheck(gen); return; }
-        updateDiag();
-        if (v != aq::iostart::Verdict::Retry && v != aq::iostart::Verdict::GiveUp) return;
+        const aq::iostart::Verdict before = ioGuard.last();
+        const uint64_t calls = owner->ioCalls_.load(std::memory_order_relaxed);
+        const aq::iostart::Verdict v = ioGuard.check(calls, aq::wd::nowNs(), calls == ioGuard.calls() && silenceNow());
+        if (v == aq::iostart::Verdict::Silent) {
+            owner->ioExpected_ = false;   // az őrszem ne vegye beragadásnak
+        } else if (before == aq::iostart::Verdict::Silent) {
+            if (v == aq::iostart::Verdict::Wait) owner->outputHeartbeat_.beat("mac-output: hang szól, az IOProc még nem fut");
+            owner->ioExpected_ = true;
+        }
+        if (v != before) updateDiag();
+        if (v == aq::iostart::Verdict::Silent && !silenceLogged) {
+            silenceLogged = true;
+            std::cout << "[Core Audio] Csend van: a feldolgozás más program hangjára vár.\n";
+        }
+        if (v != aq::iostart::Verdict::Retry && v != aq::iostart::Verdict::GiveUp) {
+            if (ioGuard.armed()) scheduleIoCheck(gen);
+            return;
+        }
         const double graceS = static_cast<double>(ioGuard.graceNs()) / 1e9;
         if (v == aq::iostart::Verdict::Retry) {
-            std::cerr << "[Core Audio] Az IOProc " << graceS << " s alatt egyszer sem futott (" << diagLine()
+            std::cerr << "[Core Audio] Az IOProc " << graceS << " s óta nem fut (" << diagLine()
                       << "); újraépítés.\n";
             rebuild(/*fromGuard=*/true);
             return;
@@ -1080,10 +1150,12 @@ struct Engine::Impl {
         // visszahívás az első hívásakor a saját címkéjére írja át)
         owner->outputHeartbeat_.beat("mac-output: felépítés (az IOProc még nem futott)");
         owner->processing_ = true;
+        owner->ioExpected_ = true;
+        silenceLogged = false;
         // Túlterhelés-figyelő (1m, átnézés A1): az IO tényleges indulásakor is nő, így a beállási idő innen is újraindul
         // (a tap és az aggregált eszköz létrehozása másodpercekig tarthat, az indulás körüli periódusok nem számítanak)
         owner->buildEpoch_.fetch_add(1, std::memory_order_relaxed);
-        ioGuard.arm(owner->ioCalls_.load(std::memory_order_relaxed), aq::wd::nowNs());
+        ioGuard.arm(owner->ioCalls_.load(std::memory_order_relaxed), aq::wd::nowNs(), /*tap=*/tapOk);
         scheduleIoCheck(buildGen);
         const std::string src = tapOk ? "Core Audio Tap" : deviceName(blackHole);
         setInfo(deviceUid(output), deviceName(output), src);

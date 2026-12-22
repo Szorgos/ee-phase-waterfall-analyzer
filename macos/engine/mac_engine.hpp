@@ -184,8 +184,10 @@ private:
     player::PlayerChainGate playerChain_;
     std::atomic<bool> processing_{false};
     // Őrszem (beépített hibajelentés): a motor IOProc-ja a feldolgozás alatt folyamatosan fut, így csak ekkor várunk
-    // jelzést (mint Linuxon a pw-output). A visszahívás csak időbélyeget ír.
-    aq::wd::Heartbeat outputHeartbeat_{ "mac-output", &processing_ };
+    // jelzést (mint Linuxon a pw-output). Kivétel: tapnél, ha más program nem szól, a Core Audio nem hívja (nem
+    // beragadás). A jelzőt a motor sora írja; a visszahívás csak időbélyeget ír.
+    std::atomic<bool> ioExpected_{false};
+    aq::wd::Heartbeat outputHeartbeat_{ "mac-output", &ioExpected_ };
     // Az IOProc hívásszáma (csak relaxed fetch_add a valós idejű szálon): az indítás-felügyelet ebből látja, hogy a
     // Core Audio egyáltalán hívja-e a visszahívást (hibajelentés #116)
     std::atomic<uint64_t> ioCalls_{0};

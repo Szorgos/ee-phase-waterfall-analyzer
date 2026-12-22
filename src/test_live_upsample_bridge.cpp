@@ -579,6 +579,44 @@ int main() {
               "az új forrás bemenetével újra előtöltve szól tovább");
     }
 
+    std::printf("[L9b] Csend a bemeneten (reprimeIfInputIdle): a szünet után teljes tartalékkal, alulcsordulás nélkül\n");
+    for (const bool guard : { false, true }) {
+        audioopt::AudioOptions o;
+        LiveUpsampleBridge br;
+        CHECK(br.configure(48000, 96000, o), "L9b: configure");
+        std::vector<float> inBlk(512 * 2, 0.1f), outBlk(1024 * 2);
+        const int64_t tickNs = 512LL * 1000000000LL / 48000;
+        int64_t now = 0, lastIn = 0;
+        bool early = false;
+        auto tick = [&](bool sound) {   // 10,7 ms: a rögzítés csak hang mellett jön, a kimenet mindig jár
+            now += tickNs;
+            if (sound) {
+                br.pushInput(inBlk.data(), 512);
+                lastIn = now;
+            }
+            if (guard && br.reprimeIfInputIdle(now - lastIn) && now - lastIn < LiveUpsampleBridge::kInputIdleNs) early = true;
+            br.pullOutput(outBlk.data(), 1024);
+            while (br.stepOnce()) {}
+        };
+        for (int k = 0; k < 28; ++k) tick(true);     // 0,3 s hang
+        const double fullMs = br.status().latencyMs;
+        for (int k = 0; k < 750; ++k) tick(false);   // 8 s csend
+        const uint64_t und = br.status().underruns;
+        for (int k = 0; k < 400; ++k) tick(true);    // 4,3 s hang
+        const double afterMs = br.status().latencyMs;
+        std::printf("         védelem %d: tartalék %.0f ms -> szünet után %.0f ms, alulcsordulás utána %llu keret\n", guard ? 1 : 0,
+                    fullMs, afterMs, static_cast<unsigned long long>(br.status().underruns - und));
+        if (guard) {
+            CHECK(!early && afterMs >= fullMs - 15.0, "L9b: a szünet után ugyanakkora a tartalék, mint előtte");
+            CHECK(br.status().underruns == und, "L9b: a folytatás után nincs alulcsordulás");
+            CHECK(!br.reprimeIfInputIdle(LiveUpsampleBridge::kInputIdleNs - 1) && br.status().prefilled, "L9b: 200 ms alatt nem lép");
+            CHECK(!br.reprimeIfInputIdle(LiveUpsampleBridge::kInputIdleNs) && br.status().prefilled,
+                  "L9b: amíg a szünet előtti hang szól, nem lép (nem vész el hang)");
+        } else {
+            CHECK(afterMs < fullMs - 15.0, "L9b: védelem nélkül a híd kisebb tartalékkal futna tovább (a hiba)");
+        }
+    }
+
     std::printf("[L10] Halmozott T2 számlálók (lagUnderrunFrames, inputOverrunFrames, inFrames), configure() megőrzés és CPU-mérő\n");
     {
         audioopt::AudioOptions o;
