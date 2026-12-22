@@ -42,6 +42,7 @@
 #include "multi_output.hpp"
 #include "mac_media.hpp"
 #include "ws_bridge.hpp"
+#include "crossover_guard.hpp"
 #include "startup_restore.hpp"
 #include "file_player.hpp"
 #include "chain_player_dsp.hpp"
@@ -162,6 +163,8 @@ struct Core {
     std::mutex restoreMutex;
     startup_restore::Pref restorePref;
     std::atomic<bool> restorePending{false};
+    bool startCrossover = false;                 // induláskor a keresztváltó kérdés nélkül visszaállt (crossover_guard.hpp)
+    std::atomic<bool> autoCrossover{false};      // … és azóta nem módosították
     ParamData savedChain = transparentParams();
     bool hasChain = false;
     IrData savedIr;
@@ -227,6 +230,7 @@ struct Core {
             engine.setMultiOutput(multiState, multiTargets);
             multiDirty = true;
         }
+        if (want.multi && hasMulti) syncExclusiveGuard();
         if (want.audio && hasAudio) {
             if (!want.chain && hasChain) {
                 // Csak a hangopciók állnak vissza: a fokozat jelölése (a szűrő gazdája) velük jön, a lánc nem változik
@@ -251,6 +255,29 @@ struct Core {
                           << " (a következő számtól).\n";
             }
         }
+    }
+
+    /**
+     * Hangszóróvédelem: élő keresztváltónál a lejátszónak nincs kizárólagos kimenete (hog módban teljes sávot adna egy
+     * hangszóróra). A most így szóló szám ugyanott folytatódik a megosztott úton. Az csak BlackHole-forrásnál megy át a
+     * keresztváltón: a rendszerhang-tap a saját folyamatot kizárja (createTap). A multiMutex nélkül hívandó.
+     */
+    std::mutex guardMutex;   // csak a syncExclusiveGuard; a legkülső zár
+    void syncExclusiveGuard() {
+        std::lock_guard<std::mutex> glk(guardMutex);
+        bool guard = false, exclusive = false;
+        { std::lock_guard<std::mutex> lk(audioMutex); exclusive = audioOpts.exclusive; }   // az újranyitás már nélküle
+        {
+            std::lock_guard<std::mutex> mlk(multiMutex);
+            guard = xguard::crossoverLive(multiState);
+        }
+        if (!playerSel || playerSel->exclusiveBlocked() == guard) return;
+        const bool wasOpen = playerSel->setExclusiveBlocked(guard);
+        if (guard && exclusive)
+            std::cout << "[Lejátszó] Élő keresztváltó: a kizárólagos mód szünetel, a lejátszó a megosztott kimeneten szól.\n";
+        if (!wasOpen) return;
+        if (playerSel->exclusiveActive()) filePlayer.reopenOutput();
+        if (playerSel->exclusiveActive()) filePlayer.stop();
     }
 
     std::mutex outputMutex;
@@ -770,10 +797,16 @@ struct Core {
     c->presetDoc = linux_store::loadPresets();
     c->selectedOutput = linux_store::loadOutputSink();
     if (!c->selectedOutput.empty()) c->engine.setOutput(c->selectedOutput);
+    const xguard::StartPlan plan = xguard::planStart(c->restorePref, { c->hasChain || c->hasIr, c->hasMulti, c->hasAudio },
+                                                     c->hasMulti && xguard::crossoverLive(c->savedMulti));
+    // Hangszóróvédelem: a visszaálló keresztváltó már a hangmotor indulása előtt él, teljes sávú jel előtte sem szól
+    if (plan.now.multi && xguard::crossoverLive(c->savedMulti)) c->engine.setMultiOutput(c->savedMulti, c->savedTargets);
     c->engine.start();
     c->media.start();
-    if (c->restorePref.mode == startup_restore::Mode::Always) c->applyRestoreParts(c->restorePref.parts);
-    c->restorePending = c->restorePref.mode == startup_restore::Mode::Ask && (c->hasChain || c->hasIr || c->hasMulti || c->hasAudio);
+    c->applyRestoreParts(plan.now);
+    c->startCrossover = plan.autoCrossover;
+    c->autoCrossover = plan.autoCrossover;
+    c->restorePending = plan.ask;
     if (c->restorePending) std::cout << "[Beállítások] Indításkor a felület megkérdezi, mit állítson vissza.\n";
 
     if (![self startBridge]) {
@@ -1070,16 +1103,35 @@ struct Core {
     c->engine.setMultiOutput(c->multiState, c->multiTargets);
     cb.restoreStatus = [c]() {
         std::lock_guard<std::mutex> lk(c->restoreMutex);
-        return startup_restore::statusMessage(c->restorePending.load(), c->restorePref, c->hasChain || c->hasIr, c->hasMulti, c->hasAudio);
+        // Amíg a kérdés nyitva van, a már visszaállt keresztváltó nem választható
+        const bool multiAsk = c->hasMulti && !(c->restorePending.load() && c->startCrossover);
+        return startup_restore::statusMessage(c->restorePending.load(), c->restorePref, c->hasChain || c->hasIr, multiAsk, c->hasAudio);
     };
     cb.restoreRequest = [c](const std::string& type, const json::Value& msg) {
         std::lock_guard<std::mutex> lk(c->restoreMutex);
         if (type == "restore_choice") {
             const bool restore = msg.get("choice") && msg.get("choice")->stringOr("") == "restore";
-            const startup_restore::Parts want = restore
-                ? startup_restore::partsFromJson(msg.get("parts"), startup_restore::Parts{})
-                : startup_restore::Parts{ false, false, false };
-            if (c->restorePending.exchange(false)) c->applyRestoreParts(want);
+            const xguard::ChoicePlan plan = xguard::planChoice(
+                restore, startup_restore::partsFromJson(msg.get("parts"), startup_restore::Parts{}), c->startCrossover);
+            const startup_restore::Parts want = plan.remember;
+            if (c->restorePending.exchange(false)) {
+                c->applyRestoreParts(plan.apply);
+                // „Alapállapot”: a kérdés nélkül visszaállt keresztváltó is lekapcsol (ha azóta nem módosították); a mentése marad
+                if (plan.dropCrossover) {
+                    {
+                        std::lock_guard<std::mutex> mlk(c->multiMutex);
+                        if (c->autoCrossover.exchange(false)) {
+                            c->multiState = multiout::MultiConfig{};
+                            c->multiTargets = {};
+                            for (int k = 1; k < multiout::kMaxOutputs; ++k)
+                                if (!c->savedZoneIr[k].empty()) c->engine.zoneChain(k).submitIr(IrData{});
+                            c->engine.setMultiOutput(c->multiState, c->multiTargets);
+                            c->multiDirty = false;
+                        }
+                    }
+                    c->syncExclusiveGuard();
+                }
+            }
             const json::Value* rem = msg.get("remember");
             if (rem && rem->type == json::Value::Type::Bool && rem->b) {
                 c->restorePref.parts = want;
@@ -1097,7 +1149,8 @@ struct Core {
     };
     cb.setMultiOut = [c](const multiout::MultiConfig& in, const std::array<std::string, 3>& sinks) {
         const auto devices = c->engine.outputDevices();
-        std::lock_guard<std::mutex> lk(c->multiMutex);
+        std::unique_lock<std::mutex> lk(c->multiMutex);
+        c->autoCrossover = false;
         multiout::MultiConfig cfg = in;
         for (int k = 1; k < multiout::kMaxOutputs; ++k) cfg.outputs[k].chain = c->multiState.outputs[k].chain;
         multiout::sanitize(cfg);
@@ -1110,6 +1163,8 @@ struct Core {
         c->multiState = cfg;
         c->engine.setMultiOutput(cfg, c->multiTargets);
         c->multiDirty = true;
+        lk.unlock();
+        c->syncExclusiveGuard();
     };
     cb.multiOutStatus = [c]() -> std::string {
         std::string sinks = "[";
