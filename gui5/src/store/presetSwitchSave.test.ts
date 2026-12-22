@@ -18,6 +18,7 @@ vi.mock("@/ws/session", () => ({
 }));
 
 import { applyImportedConfig } from "@/dsp/importApply";
+import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 
 const band = (gain: number): EqBandPayload => ({ type: 1, mode: 0, slope: 0, freq: 100, gain, q: 1, width: 4 });
@@ -47,6 +48,9 @@ function start(presets: Record<string, PresetEntry>): void {
 beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
+  // A névvégződés lefordított szöveg (preset.modifiedSuffix)
+  window.AQ_I18N = { hu: { "preset.modifiedSuffix": " – egyedi" } };
+  useAppStore.setState({ lang: "hu" });
   useDspStore.setState((s) => ({
     modules: { ...s.modules, outstage: false },
     outstage: { ...s.outstage, delayL: 0, delayR: 0 },
