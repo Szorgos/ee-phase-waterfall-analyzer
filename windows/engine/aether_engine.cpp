@@ -1037,8 +1037,10 @@ int main(int argc, char** argv) {
             outputSel.resolve(win::WasapiLoopback::listRenderEndpoints());   // ha nincs csatlakoztatva, ezt naplózza
         }
     }
-    // Windows rendszerhang-felmintavételező híd (virtuális kábel -> saját motor -> WASAPI Exclusive / ASIO)
-    win::WinLiveBridge winLiveBridge;
+    // Windows rendszerhang-felmintavételező híd (virtuális kábel -> saját motor -> WASAPI Exclusive / ASIO). A kupacon,
+    // mert ~530 KB (a lehallgatás gyűrűje), a főszál verme pedig 1 MB; itt jön létre és itt szűnik meg, mint egy helyi változó
+    const auto winLiveBridgeOwned = std::make_unique<win::WinLiveBridge>();
+    win::WinLiveBridge& winLiveBridge = *winLiveBridgeOwned;
     uint64_t liveBridgeReadPos = 0;
     // A híd viszi-e most a hangot a DAC-ra: a szüneteltetett / véget ért helyi szám nem számít (a híd ilyenkor
     // visszaveszi a DAC-ot), csak a ténylegesen szóló
