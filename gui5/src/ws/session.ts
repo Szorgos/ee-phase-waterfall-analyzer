@@ -1,7 +1,7 @@
 import type { LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useBassJointStore } from "@/store/bassJointStore";
-import { useDspStore } from "@/store/dspStore";
+import { flushPendingDspSends, useDspStore } from "@/store/dspStore";
 import { useMicStore } from "@/store/micStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useStreamerStore } from "@/store/streamerStore";
@@ -9,8 +9,9 @@ import { useSystemStore } from "@/store/systemStore";
 import { restoreRoomAppliedIfChainMatches, startRoomAppliedPersistence } from "@/store/roomAppliedPersist";
 import { useToolsStore } from "@/store/toolsStore";
 import { AqulifyWsClient } from "@/ws/client";
+import { bindPageLeaveFlush, closeWindowSafely } from "@/ws/closeFlow";
 import { pushLanguageIfEngineHasNone, resetLanguagePush } from "@/ws/languageSync";
-import { bindNativeLifecycle, closeNativeWindow } from "@/ws/nativeBridge";
+import { bindNativeLifecycle } from "@/ws/nativeBridge";
 import { createSpectrumGate, silentSpectrum, type SpectrumGate } from "@/ws/spectrumGate";
 import type { ClientMessage, EqResponseMessage, SpectrumMessage } from "@/ws/protocol";
 
@@ -87,6 +88,7 @@ export function getLastEqResponse(): EqResponseMessage | null {
 }
 
 let cleanupRoomPersist: (() => void) | null = null;
+let cleanupPageLeave: (() => void) | null = null;
 
 export function startEngineSession(): () => void {
   if (wsClient) {
@@ -150,6 +152,7 @@ export function startEngineSession(): () => void {
     useDspStore.getState().onEqResponse(resp);
   });
 
+  cleanupPageLeave = bindPageLeaveFlush();
   cleanupRoomPersist = startRoomAppliedPersistence();
   wsClient.start();
 
@@ -159,11 +162,8 @@ export function startEngineSession(): () => void {
     },
     onRequestClose: () => {
       const pref = useSystemStore.getState().closePref;
-      if (pref === "tray") {
-        closeNativeWindow("tray");
-      } else if (pref === "quit") {
-        sendEngineMessage({ type: "engine_quit" });
-        closeNativeWindow("quit");
+      if (pref === "tray" || pref === "quit") {
+        closeWindowSafely(pref);
       } else {
         useSystemStore.getState().openModal("close");
       }
@@ -202,6 +202,10 @@ export function stopEngineSession(): void {
     cleanupEqResponseSub();
     cleanupEqResponseSub = null;
   }
+  if (cleanupPageLeave) {
+    cleanupPageLeave();
+    cleanupPageLeave = null;
+  }
   if (cleanupRoomPersist) {
     cleanupRoomPersist();
     cleanupRoomPersist = null;
@@ -233,6 +237,8 @@ export function changeLanguageAndSync(lang: LangCode): void {
 }
 
 export function changeTargetAndReconnect(targetId: string): void {
+  // A függő mentés még a régi célnak szól: a váltás után az új gép profiljába kerülne
+  flushPendingDspSends();
   useAppStore.getState().setActiveTargetId(targetId);
   useDspStore.getState().resetEngineState();
   useStreamerStore.getState().reset();

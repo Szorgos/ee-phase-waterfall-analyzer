@@ -372,7 +372,8 @@ void testLiveClaimSecurityAndOwnerFlow() {
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cb.sampleRate = [] { return 48000.0; };
     cb.getParams = [] { return transparentParams(); };
-    cb.setParams = [](const ParamData&) {};
+    std::atomic<int> setCalls{ 0 };
+    cb.setParams = [&](const ParamData&) { ++setCalls; };
     cb.loadRemote = [&] { return remoteStore; };
     cb.saveRemote = [&](const std::string& d) { remoteStore = d; return true; };
     cb.bootDirs = [&] { return std::vector<std::string>{ bootDir }; };
@@ -509,6 +510,16 @@ void testLiveClaimSecurityAndOwnerFlow() {
             std::this_thread::sleep_for(std::chrono::milliseconds(25));
         }
         check(goodCode.size() == 4, "4 jegyű kód megvan");
+
+        // Hitelesítés (claim) közben bontó kliens: a bontás előtt küldött üzenete nem érvényesülhet
+        for (int i = 0; i < 5; ++i) {
+            WsClient c;
+            if (!c.connect(27973, "/?claim=1&client=aqulify_remote&name=Tamado&app=2222222222222222")) continue;
+            c.sendText("{\"type\":\"set_preamp\",\"val\":-7}");
+            c.close();
+            std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        }
+        check(setCalls == 0 && b2.isClaimable(), "nem hitelesített kliens bontás előtti set_preamp üzenete nem érvényesül");
 
         WsClient ownerWs;
         check(ownerWs.connect(27973, "/?claim=1&client=aqulify_remote&name=TulajTel&app=1111111111111111"),
