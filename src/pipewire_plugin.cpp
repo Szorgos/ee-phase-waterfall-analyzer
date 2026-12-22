@@ -48,6 +48,7 @@
 #include "pipewire_sink_node.hpp"
 #include "player_output_pw.hpp"
 #include "self_path.hpp"
+#include "crossover_guard.hpp"
 #include "startup_restore.hpp"
 #if defined(AQ_HAVE_SYSTEMD)
 #include "linux_tray.hpp"
@@ -297,8 +298,9 @@ bool applyOutputSink(const std::string& targetSink, bool remember, bool pin = fa
     }
 
     std::string sinkInputId, curSinkId;
-    if (!findOwnSinkInput(sinkInputId, curSinkId)) {
-        // Nincs pactl / pipewire-pulse, vagy a lejátszó stream épp újracsatlakozik: natív PipeWire úton rögzítjük
+    if ((g_node && g_node->mainOutputLocked()) || !findOwnSinkInput(sinkInputId, curSinkId)) {
+        // Nincs pactl / pipewire-pulse, a lejátszó stream épp újracsatlakozik, vagy élő keresztváltónál az eszközéhez
+        // kötött (a pactl nem mozgathatja): natív PipeWire úton rögzítjük
         if (g_node) {
             if (g_node->outputTarget() != resolved) {
                 g_node->switchPlaybackTarget(resolved);
@@ -682,6 +684,12 @@ int main(int argc, char* argv[]) {
     const bool hasChain = linux_store::loadParams(savedChain);
     IrData savedIr;
     const bool hasIr = linux_store::loadIr(savedIr);
+    // A mentett több kimenet: a visszaállítás (multi rész) élesíti; az élő keresztváltó kérdés nélkül áll vissza
+    // (crossover_guard.hpp), ezért már a PipeWire indítása előtt kell
+    multiout::MultiConfig savedMulti;
+    std::array<std::string, 3> savedTargets{};
+    const bool hasMulti = linux_store::loadMultiOut(savedMulti, savedTargets);
+    const bool savedCrossover = hasMulti && xguard::crossoverLive(savedMulti);
     ParamData current = transparentParams();   // az élő lánc (alap, amíg nincs visszaállítás)
     // A legutóbb alkalmazott fokozat a rendszerhang-híd szűrőválasztásához (liveq::liveUpsampleOptions): a `current`
     // fokozata, de a tanácsadó visszavonása a hangopciók élesítése előtt, előre is beírhatja
@@ -696,6 +704,11 @@ int main(int argc, char* argv[]) {
     LinuxTray tray;   // tálcaikon: a motor az ablak nélkül is fut, a menü: Megnyitás / Kilépés
 #endif
     node.params.write(current);
+    // Hangszóróvédelem: a visszaálló keresztváltó az első feldolgozott ütemtől él, teljes sávú jel előtte sem szól
+    if (savedCrossover && xguard::planStart(restorePref, { hasChain || hasIr, hasMulti, false }, savedCrossover).now.multi) {
+        node.setPreferredOutput(linux_store::loadOutputSink());   // a fő kimenet ehhez az eszközhöz kötött
+        node.setMultiOutput(savedMulti, savedTargets);
+    }
 
     pwDeinit.armed = true;
     if (!node.start(argc, argv)) {
@@ -758,10 +771,12 @@ int main(int argc, char* argv[]) {
                 cur = liveups::parseWpctlInspectProp(runCapture("wpctl inspect @DEFAULT_AUDIO_SINK@"), "node.name");
                 viaWpctl = !cur.empty();
             }
+            // Élő keresztváltó és hiányzó fő eszköz: a kimenet szándékosan néma, a figyelő nem köti másik hangkártyára
+            const bool held = node.mainOutputHeld();
             // Ha se pactl, se wpctl nem érhető el, a natív PipeWire regiszterből akkor is rögzítjük a fizikai célt
             if (cur.empty()) {
                 startup = false;
-                if (!node.externalExclusiveActive_.load(std::memory_order_acquire)) {
+                if (!held && !node.externalExclusiveActive_.load(std::memory_order_acquire)) {
                     const std::string curTarget = node.outputTarget();
                     const int st = node.playbackState.load(std::memory_order_relaxed);
                     const bool streamBroken = (st == PW_STREAM_STATE_ERROR || st == PW_STREAM_STATE_UNCONNECTED);
@@ -785,7 +800,7 @@ int main(int argc, char* argv[]) {
                 warned = false;
                 // Ha az aqulify_sink maradt az alapértelmezett (pl. crash után), ellenőrizzük, hogy a kimeneti
                 // stream valódi fizikai hangkártyára van-e kötve (ne ragadjon error-ban vagy auto_null-on)
-                if (!node.externalExclusiveActive_.load(std::memory_order_acquire)) {
+                if (!held && !node.externalExclusiveActive_.load(std::memory_order_acquire)) {
                     const int st = node.playbackState.load(std::memory_order_relaxed);
                     const std::string curTarget = node.outputTarget();
                     const auto phys = listPhysicalSinks();
@@ -806,7 +821,10 @@ int main(int argc, char* argv[]) {
                         // Ha a felhasználó még nem választott, a stream saját célja marad (nem a legnagyobb prioritású kártya)
                         if (stored.empty() && std::any_of(phys.begin(), phys.end(), [&](const SinkInfo& s) { return s.name == curTarget; }))
                             stored = curTarget;
-                        std::string best = node.bestPhysicalSink(stored);
+                        // Élő keresztváltónál csak a saját eszköze lehet a cél
+                        const bool locked = node.mainOutputLocked();
+                        std::string best = locked ? node.resolveMainTarget() : node.bestPhysicalSink(stored);
+                        if (locked && best.empty()) continue;
                         if (best.empty()) {
                             std::unordered_set<std::string> physSet;
                             for (const auto& s : phys) physSet.insert(s.name);
@@ -838,7 +856,9 @@ int main(int argc, char* argv[]) {
             }
             std::vector<std::string> others;
             for (const auto& s : listPhysicalSinks()) others.push_back(s.name);
-            const defsink::Action a = defsink::decide(cur, others, startup, hasStoredChoice);
+            defsink::Action a = defsink::decide(cur, others, startup, hasStoredChoice);
+            // Induláskor az élő keresztváltó fő kimenetét nem a rendszer alapértelmezett eszköze jelöli ki
+            if (startup && node.mainOutputLocked()) a.dspTarget.clear();
             // A DSP kimenete rögzített célt kap (a választott vagy a megjegyzett hangkártya). Előbb az alapértelmezett
             // áll át: a WirePlumber ekkor a „követő” streameket újrakötné, a saját kimenetünket máshová is
             const std::string pinTarget = !a.dspTarget.empty() ? a.dspTarget : a.setDefault ? linux_store::loadOutputSink() : "";
@@ -1334,23 +1354,28 @@ int main(int argc, char* argv[]) {
     // Ablak bezárása „Bezárás” választással: rendes leállás (0-s kilépési kód, a systemd nem indítja újra)
     cb.quitEngine = [] { if (g_node) g_node->quit(); };
 
-    // Több kimenet (2–4 hangkártya). Induláskor ki van kapcsolva (alap állapot: csak a fő kimenet szól, a hangzás
-    // nem változik); a felület a csatlakozáskor adja át. A 2–4. kimenet céleszköze csak létező fizikai nyelő lehet.
-    // A beállítás és a zónák lánca / IR-je megmarad (multiout.bin, zoneN_ir.bin), de induláskor ki van kapcsolva.
+    // Több kimenet (2–4 hangkártya). A független zónák induláskor ki vannak kapcsolva (csak a fő kimenet szól, a hangzás
+    // nem változik), amíg a visszaállítás nem élesíti őket; a mentett keresztváltó kérdés nélkül visszaáll. A 2–4. kimenet
+    // céleszköze csak létező fizikai nyelő lehet. A beállítás és a zónák lánca / IR-je megmarad (multiout.bin, zoneN_ir.bin).
     std::mutex multiMutex;
     multiout::MultiConfig multiState;             // az élő állapot (alap, amíg nincs visszaállítás)
     std::array<std::string, 3> multiTargets{};
-    // A mentett több kimenet és a zónák IR-je: a visszaállítás (multi rész) élesíti
-    multiout::MultiConfig savedMulti;
-    std::array<std::string, 3> savedTargets{};
-    const bool hasMulti = linux_store::loadMultiOut(savedMulti, savedTargets);
+    // A zónák mentett IR-je: a visszaállítás (multi rész) élesíti
     std::array<IrData, multiout::kMaxOutputs> savedZoneIr{};
     if (hasMulti) {
         for (int k = 1; k < multiout::kMaxOutputs; ++k)
             linux_store::loadIrFile("zone" + std::to_string(k + 1) + "_ir.bin", savedZoneIr[k]);
     }
     static std::atomic<bool> s_multiDirty{ false };
-    auto pushMulti = [&] { node.setMultiOutput(multiState, multiTargets); s_multiDirty = true; };
+    std::atomic<bool> crossoverLive{ false };     // a multiState szerint él-e a keresztváltó
+    std::atomic<bool> autoCrossover{ false };     // induláskor kérdés nélkül visszaállt, és azóta nem módosították
+    auto applyMulti = [&] {
+        node.setMultiOutput(multiState, multiTargets);
+        crossoverLive = xguard::crossoverLive(multiState);
+    };
+    auto pushMulti = [&] { applyMulti(); s_multiDirty = true; };
+    // A lejátszó kizárólagos kimenetének tiltása és feloldása a keresztváltóval együtt (lent kap értéket); multiMutex nélkül hívandó
+    std::function<void()> syncExclusiveGuard;
     struct MultiSaver { std::mutex* m; multiout::MultiConfig* c; std::array<std::string, 3>* t; };
     static MultiSaver s_multiSaver{ &multiMutex, &multiState, &multiTargets };
     node.addTimer([](void* data, uint64_t) {
@@ -1361,7 +1386,8 @@ int main(int argc, char* argv[]) {
     }, &s_multiSaver, 1000);
     cb.setMultiOut = [&](const multiout::MultiConfig& in, const std::array<std::string, 3>& sinks) {
         const std::vector<SinkInfo> phys = listPhysicalSinks();
-        std::lock_guard<std::mutex> lk(multiMutex);
+        std::unique_lock<std::mutex> lk(multiMutex);
+        autoCrossover = false;
         multiout::MultiConfig c = in;
         for (int k = 1; k < multiout::kMaxOutputs; ++k) c.outputs[k].chain = multiState.outputs[k].chain;   // a zónák lánca marad
         multiout::sanitize(c);
@@ -1378,8 +1404,15 @@ int main(int argc, char* argv[]) {
         pushMulti();
         linux_store::saveMultiOut(multiState, multiTargets);
         s_multiDirty = false;
+        // A keresztváltó fő kimenetének eszköze a következő indításkor is ugyanaz legyen
+        if (xguard::crossoverLive(c) && linux_store::loadOutputSink().empty()) {
+            const std::string main = node.outputTarget();
+            if (isSafeSinkName(main) && !pw_reconnect::isDummyOrNullSink(main)) linux_store::saveOutputSink(main);
+        }
         std::cout << "[Több kimenet] " << (c.enabled ? "bekapcsolva" : "kikapcsolva") << ", " << c.numOutputs << " kimenet, "
                   << (c.mode == multiout::Mode::Crossover ? "keresztváltó" : "független zónák") << "\n";
+        lk.unlock();
+        if (syncExclusiveGuard) syncExclusiveGuard();
     };
     cb.multiOutStatus = [&]() -> std::string {
         std::lock_guard<std::mutex> lk(multiMutex);
@@ -1544,7 +1577,9 @@ int main(int argc, char* argv[]) {
         filePlayer.setPreload(o.preload);
         filePlayer.setUpsampleOptions(o);
 #if defined(AQ_HAVE_ALSA)
-        filePlayer.setDsdDop(o.exclusive && dsdDop);
+        // Élő keresztváltónál nincs kizárólagos kimenet (a tiltást csak a syncExclusiveGuard állítja, mert az nyitja újra a
+        // szóló számot is); a beállítás megmarad
+        filePlayer.setDsdDop(o.exclusive && dsdDop && !crossoverLive.load());
         if (playerSel && playerSel->wantExclusive() != o.exclusive) {
             playerSel->setExclusive(o.exclusive);   // a következő számtól
             std::cout << "[Lejátszó] Közvetlen ALSA-kimenet (kizárólagos mód): " << (o.exclusive ? "be" : "ki")
@@ -1591,8 +1626,28 @@ int main(int argc, char* argv[]) {
         }
     };
     applyAudio(audioOpts);
+    std::mutex guardMutex;   // csak a syncExclusiveGuard; a legkülső zár (alatta jöhet a lejátszó zárja, az alatt az audioMutex)
+    syncExclusiveGuard = [&] {
+#if defined(AQ_HAVE_ALSA)
+        std::lock_guard<std::mutex> glk(guardMutex);
+        const bool guard = crossoverLive.load();
+        if (!playerSel || playerSel->exclusiveBlocked() == guard) return;
+        // Az újranyitás az audioMutex NÉLKÜL: a kimenet megnyitási horga (pwBeforeOpenHook) is azt veszi fel
+        bool exclusive = false, dop = false;
+        { std::lock_guard<std::mutex> lk(audioMutex); exclusive = audioOpts.exclusive; dop = dsdDop; }
+        const bool wasOpen = playerSel->setExclusiveBlocked(guard);
+        filePlayer.setDsdDop(exclusive && dop && !guard);
+        if (guard && exclusive)
+            std::cout << "[Lejátszó] Élő keresztváltó: a kizárólagos mód szünetel, a lejátszó a keresztváltón át szól.\n";
+        if (!wasOpen) return;
+        // A most kizárólagosan szóló szám ugyanott folytatódik a megosztott úton; ha ez nem sikerül, inkább álljon le
+        if (playerSel->exclusiveActive()) filePlayer.reopenOutput();
+        if (playerSel->exclusiveActive()) filePlayer.stop();
+#endif
+    };
 
-    // Indításkori visszaállítás: a mentett részek alkalmazása (mód „always”: azonnal; „ask”: a felület kérdezi)
+    // Indításkori visszaállítás: a mentett részek alkalmazása (mód „always”: azonnal; „ask”: a felület kérdezi, kivéve az
+    // élő keresztváltót, amely kérdés nélkül visszaáll)
     auto applyRestoreParts = [&](const startup_restore::Parts& want) {
         if (want.chain) {
             if (hasChain) {
@@ -1621,6 +1676,7 @@ int main(int argc, char* argv[]) {
                 if (!savedZoneIr[k].empty()) node.zoneChain(k).submitIr(IrData(savedZoneIr[k]));
             pushMulti();
         }
+        if (want.multi && hasMulti) syncExclusiveGuard();
         if (want.audio && hasAudio) {
             if (!want.chain && hasChain) {
                 // Csak a hangopciók állnak vissza: a fokozat jelölése (a szűrő gazdája) velük jön, a lánc nem változik
@@ -1634,23 +1690,46 @@ int main(int argc, char* argv[]) {
             applyAudio(audioOpts);
         }
     };
-    if (restorePref.mode == startup_restore::Mode::Always) applyRestoreParts(restorePref.parts);
-    std::atomic<bool> restorePending{ restorePref.mode == startup_restore::Mode::Ask &&
-                                      (hasChain || hasIr || hasMulti || hasAudio) };
+    const xguard::StartPlan startPlan =
+        xguard::planStart(restorePref, { hasChain || hasIr, hasMulti, hasAudio }, savedCrossover);
+    applyRestoreParts(startPlan.now);
+    autoCrossover = startPlan.autoCrossover;
+    if (startPlan.autoCrossover)
+        std::cout << "[Több kimenet] A mentett keresztváltó kérdés nélkül visszaállt (hangszóróvédelem).\n";
+    std::atomic<bool> restorePending{ startPlan.ask };
     if (restorePending) std::cout << "[Beállítások] Indításkor a felület megkérdezi, mit állítson vissza.\n";
     cb.restoreStatus = [&]() {
         std::lock_guard<std::mutex> lk(restoreMutex);
-        return startup_restore::statusMessage(restorePending.load(), restorePref, hasChain || hasIr, hasMulti, hasAudio);
+        // Amíg a kérdés nyitva van, a már visszaállt keresztváltó nem választható
+        const bool multiAsk = hasMulti && !(restorePending.load() && startPlan.autoCrossover);
+        return startup_restore::statusMessage(restorePending.load(), restorePref, hasChain || hasIr, multiAsk, hasAudio);
     };
     cb.restoreRequest = [&](const std::string& type, const json::Value& msg) {
         std::lock_guard<std::mutex> lk(restoreMutex);
         if (type == "restore_choice") {
             // choice: "restore" (a kijelölt részek) vagy "default" (semmi); remember: legközelebb ne kérdezzen
             const bool restore = msg.get("choice") && msg.get("choice")->stringOr("") == "restore";
-            const startup_restore::Parts want = restore
-                ? startup_restore::partsFromJson(msg.get("parts"), startup_restore::Parts{})
-                : startup_restore::Parts{ false, false, false };
-            if (restorePending.exchange(false)) applyRestoreParts(want);
+            const xguard::ChoicePlan plan = xguard::planChoice(
+                restore, startup_restore::partsFromJson(msg.get("parts"), startup_restore::Parts{}), startPlan.autoCrossover);
+            const startup_restore::Parts want = plan.remember;
+            if (restorePending.exchange(false)) {
+                applyRestoreParts(plan.apply);
+                // „Alapállapot”: a kérdés nélkül visszaállt keresztváltó is lekapcsol (ha azóta nem módosították); a mentése marad
+                if (plan.dropCrossover) {
+                    {
+                        std::lock_guard<std::mutex> lk(multiMutex);
+                        if (autoCrossover.exchange(false)) {
+                            multiState = multiout::MultiConfig{};
+                            multiTargets = {};
+                            for (int k = 1; k < multiout::kMaxOutputs; ++k)
+                                if (!savedZoneIr[k].empty()) node.zoneChain(k).submitIr(IrData{});
+                            applyMulti();
+                            s_multiDirty = false;
+                        }
+                    }
+                    syncExclusiveGuard();
+                }
+            }
             const json::Value* rem = msg.get("remember");
             if (rem && rem->type == json::Value::Type::Bool && rem->b) {
                 restorePref.parts = want;

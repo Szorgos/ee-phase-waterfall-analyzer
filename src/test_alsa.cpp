@@ -686,6 +686,34 @@ int main() {
         fs::remove(wavH1, ec);
     }
 
+    std::printf("\n[8] Hangszóróvédelem: élő keresztváltónál nincs kizárólagos kimenet\n");
+    {
+        const fs::path wavX = fs::temp_directory_path() / "aq_alsa_xguard.wav";
+        writeWav(wavX, 44100, 44100 * 5);
+        auto* alsaX = new AlsaPlayerOutput("null");
+        auto* sharedX = new NullShared;
+        auto* selX = new SelectablePlayerOutput(std::unique_ptr<PlayerOutput>(sharedX), std::unique_ptr<PlayerOutput>(alsaX));
+        FilePlayer pX{ std::unique_ptr<PlayerOutput>(selX) };
+        selX->setExclusive(true);
+        CHECK(!selX->setExclusiveBlocked(false) && pX.open(wavX.string()) && selX->exclusiveActive(), "tiltás nélkül kizárólagosan nyílik");
+        // Bekapcsolás lejátszás közben: a hívó újranyitja a számot, és az a megosztott úton folytatódik
+        const int opensX = sharedX->opens.load();
+        CHECK(selX->setExclusiveBlocked(true), "a tiltás jelzi, hogy kizárólagos hangfolyam van nyitva");
+        pX.reopenOutput();
+        CHECK(!selX->exclusiveActive() && sharedX->opens.load() == opensX + 1 && pX.hasTrack(),
+              "lejátszás közben: a kizárólagos bezárul, a szám a megosztott kimeneten folytatódik");
+        pX.stop();
+        CHECK(pX.open(wavX.string()) && !selX->exclusiveActive() && selX->wantExclusive(), "a következő szám is megosztott, a beállítás megmarad");
+        std::string errX;
+        CHECK(!selX->openDop(176400, [](int32_t*, size_t) {}, &errX) && !selX->exclusiveActive() && errX == "notAllowed",
+              "a DoP sem nyit kizárólagos kimenetet");
+        selX->setExclusiveBlocked(false);
+        CHECK(pX.open(wavX.string()) && selX->exclusiveActive(), "a keresztváltó kikapcsolása után újra kizárólagos");
+        pX.stop();
+        std::error_code ecX;
+        fs::remove(wavX, ecX);
+    }
+
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

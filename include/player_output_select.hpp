@@ -25,6 +25,16 @@ public:
     /** A kizárólagos kimenet kérése (a következő megnyitástól). */
     void setExclusive(bool on) { want_ = on; }
     bool wantExclusive() const { return want_.load(); }
+    /**
+     * A kizárólagos kimenet tiltása, a kéréstől (setExclusive) függetlenül: élő keresztváltónál a kizárólagos út teljes
+     * sávú jelet adna egy hangszóróra (crossover_guard.hpp). A következő megnyitás már a megosztott kimenetre megy; a
+     * most nyitott kizárólagos hangfolyamot a hívó nyitja újra. Igaz, ha ilyen most nyitva van.
+     */
+    bool setExclusiveBlocked(bool on) {
+        blocked_ = on;
+        return on && exclusiveActive();
+    }
+    bool exclusiveBlocked() const { return blocked_.load(); }
     /** Most a kizárólagos kimenet szól-e (nyitott hangfolyam). */
     bool exclusiveActive() const { return cur_.load() == exclusive_.get() && cur_.load() != nullptr; }
     /** A legutóbbi visszalépés oka (üres: nem volt). */
@@ -51,15 +61,23 @@ public:
     bool open(uint32_t sampleRate, RenderFn render, std::string* error) override {
         const bool wasExclusive = exclusiveActive();
         close();
-        if (want_.load() && exclusive_) {
+        if (want_.load() && !blocked_.load() && exclusive_) {
             std::string why;
             if (exclusive_->open(sampleRate, render, &why)) {
-                setFallback("");
                 cur_ = exclusive_.get();
-                notifyExclusive(true);
-                return true;
+                // A tiltás a megnyitás közben is jöhetett: vagy itt látszik, vagy a setExclusiveBlocked látja a nyitott folyamot
+                if (!blocked_.load()) {
+                    setFallback("");
+                    notifyExclusive(true);
+                    return true;
+                }
+                cur_ = nullptr;
+                exclusive_->close();
+                why = kBlockedReason;
             }
             setFallback(why.empty() ? "a kizárólagos kimenet nem nyitható meg" : why);
+        } else if (want_.load() && blocked_.load()) {
+            setFallback(kBlockedReason);
         } else {
             setFallback("");
         }
@@ -75,13 +93,18 @@ public:
 
     bool openDop(uint32_t dopSampleRate, RenderDopFn render, std::string* error) override {
         close();
-        if (want_.load() && exclusive_) {
+        if (want_.load() && !blocked_.load() && exclusive_) {
             std::string why;
             if (exclusive_->openDop(dopSampleRate, std::move(render), &why)) {
-                setFallback("");
                 cur_ = exclusive_.get();
-                notifyExclusive(true);
-                return true;
+                if (!blocked_.load()) {
+                    setFallback("");
+                    notifyExclusive(true);
+                    return true;
+                }
+                cur_ = nullptr;
+                exclusive_->close();
+                why = "notAllowed";
             }
             // DoP esetén nincs visszalépés a megosztott kimenetre (az nem támogatja a DoP-ot)
             const std::string fb = why.empty() ? "format" : why;
@@ -119,7 +142,7 @@ public:
     }
     bool settlesOnRateChange() const override { PlayerOutput* c = cur_.load(); return c && c->settlesOnRateChange(); }
     std::vector<uint32_t> supportedRates() const override {
-        if (want_.load() && exclusive_) return exclusive_->supportedRates();
+        if (want_.load() && !blocked_.load() && exclusive_) return exclusive_->supportedRates();
         if (shared_) return shared_->supportedRates();
         return PlayerOutput::supportedRates();
     }
@@ -139,6 +162,7 @@ public:
     }
 
 private:
+    static constexpr const char* kBlockedReason = "élő keresztváltónál nincs kizárólagos kimenet";
     void setFallback(const std::string& s) { std::lock_guard<std::mutex> lk(m_); fallback_ = s; }
     void notifyExclusive(bool active) {
         std::function<void(bool)> fn;
@@ -149,6 +173,7 @@ private:
     std::unique_ptr<PlayerOutput> shared_, exclusive_;
     std::atomic<PlayerOutput*> cur_{nullptr};
     std::atomic<bool> want_{false};
+    std::atomic<bool> blocked_{false};
     std::mutex idle_;
     mutable std::mutex m_;
     std::string fallback_;

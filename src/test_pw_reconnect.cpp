@@ -118,6 +118,15 @@ int main() {
     check(resolveTargetOrFallbackByPriority("dac_b", prioCands) == "dac_b",
           "explicit választott kimenet (dac_b) megelőzi a magasabb prioritású tartalékot");
 
+    // Hangszóróvédelem: élő keresztváltónál a fő kimenet az eszközéhez kötött
+    check(resolveLockedMainTarget("dac_b", prioCands, { "dac_a" }) == "dac_b", "kötött fő kimenet: jelen lévő eszköz a cél");
+    check(resolveLockedMainTarget("dac_m", prioCands, { "dac_a" }).empty(),
+          "kötött fő kimenet: hiányzó eszköznél nincs tartalék (néma), a legnagyobb prioritású kártya sem");
+    check(resolveLockedMainTarget("", prioCands, { "dac_a", "" }) == "dac_b",
+          "kötött fő kimenet kijelölt eszköz nélkül: a további kimenet hangkártyája (dac_a) nem lehet a cél");
+    check(resolveLockedMainTarget("", { makeCand("dac_a", 2000), makeCand("auto_null", 1) }, { "dac_a" }).empty(),
+          "kötött fő kimenet: ha csak a további kimenet eszköze van jelen, néma marad");
+
     std::printf("[4] Natív regiszter metaadatok és jelölt-feloldás (#56: pactl nélküli PipeWire)\n");
     {
         SinkCandidate usbDac;
