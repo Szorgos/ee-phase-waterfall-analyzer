@@ -34,6 +34,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -43,6 +44,10 @@
 #else
 #include <unistd.h>
 #define AQ_TEST_GETPID getpid
+#endif
+#ifdef _WIN32   // a windows.h (durable_file.hpp) régi makrói; a tesztben ezek változónevek
+#undef near
+#undef far
 #endif
 
 #define CHECK(cond, ...) \
@@ -7093,7 +7098,21 @@ static void testS5Alignment() {
     }
 }
 
+#include "test_room_persist.hpp"   // N8: a mérések megőrzése
+
 int main(int argc, char** argv) {
+    // "test_room persist": csak a mérések megőrzése (a mutánspróbákhoz; "persist fast": a valós idejű mérések nélkül, "persist restart": csak az újraindítás)
+    if (argc > 1 && std::string(argv[1]) == "persist") {
+        if (argc > 2 && std::string(argv[2]) == "restart") persist::sessionRestart();
+        else persist::all(!(argc > 2 && std::string(argv[2]) == "fast"));
+        std::printf("\nSIKER: a mérések megőrzése sikeres\n");
+        return 0;
+    }
+    if (argc > 2 && std::string(argv[1]) == "persist-child") return persist::killChild(argv[2]);   // a SIGKILL-próba gyermeke
+    if (argc > 1 && std::string(argv[1]) == "persist-time") {   // időmérés, nem teszt
+        persist::timing(argc > 2 ? argv[2] : nullptr);
+        return 0;
+    }
     // "test_room s5": csak az S5-1 szakasz (a mutánspróbához)
     if (argc > 1 && std::string(argv[1]) == "s5") {
         testS5Alignment();
@@ -7211,6 +7230,7 @@ int main(int argc, char** argv) {
     testR0ComplexResponse();
     testR0IrStoreAndFrames();
     testR0SessionKeepIrAndLimit();
+    persist::all(true);
     testR1AcousticsKnownRt();
     testR1NoiseFloorValidity();
     testR1Etc();
