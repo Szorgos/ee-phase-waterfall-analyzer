@@ -13,6 +13,7 @@
  * Az LSP kód LGPL-3.0+ (third_party/lsp), az Aqulify GPL-3.0.
  */
 #include "ee_dsp.hpp"
+#include "eq_double_cascade.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -317,9 +318,7 @@ struct FilterPeek : dspu::Filter {
 };
 
 /** Egy biquad-szakasz az LSP előjelével: y = b0·x + d0; d0 ← b1·x + a1·y + d1; d1 ← b2·x + a2·y. */
-struct DblSection {
-    double b0, b1, b2, a1, a2;
-};
+using DblSection = eqdbl::Section;
 
 /** Filter::calc_apo_filter double-ban (az LSP a számolás után float-ba kerekít). */
 bool apoSection(size_t type, double freq, double gain, double quality, double sr, DblSection& s) {
@@ -494,67 +493,10 @@ size_t filterSections(const dspu::Filter& f, DblSection* out, size_t room) {
     return SIZE_MAX;   // súlyozó szűrő és más: az EQ nem használja
 }
 
-/** Egy biquad-szakasz egy mintára (DF-II-T, az LSP előjelével). */
-inline double dblBiquad(const DblSection& c, double x, double& d0, double& d1) {
-    const double y = c.b0 * x + d0;
-    d0 = c.b1 * x + c.a1 * y + d1;
-    d1 = c.b2 * x + c.a2 * y;
-    return y;
-}
-
 /**
- * K egymást követő szakasz csővezetékesen (mint az LSP x4/x8 bankja): a t-edik lépésben a j-edik szakasz a t − j-edik
- * mintát számolja, a bemenete az előző szakasz előző lépésbeli kimenete. Egy lépésen belül a K szakasz egymástól
- * független, így a processzor párhuzamosan számolja őket (a soros változatban minden minta az előző eredményére vár).
- * Minden szakasz ugyanazt a mintasort ugyanazokkal a műveletekkel kapja, mint a soros változatban, ezért a kimenet
- * bitre azonos vele (test_eq_precision [6]). Helyben dolgozik a `buf` első m mintáján; m >= K − 1 kell.
- */
-template <size_t K>
-inline void dblCascadeK(const DblSection* sec, double* D0, double* D1, double* buf, size_t m) {
-    static_assert(K >= 2, "K >= 2");
-    DblSection c[K];
-    double s0[K], s1[K], y[K];   // y[j]: a j-edik szakasz legutóbbi kimenete
-    for (size_t j = 0; j < K; ++j) {
-        c[j] = sec[j];
-        s0[j] = D0[j];
-        s1[j] = D1[j];
-        y[j] = 0.0;
-    }
-    // Felfutás: t = 0 … K − 2, a t-edik lépésben a 0 … t szakasz dolgozik
-    for (size_t t = 0; t + 1 < K; ++t) {
-        for (size_t j = t; j >= 1; --j) y[j] = dblBiquad(c[j], y[j - 1], s0[j], s1[j]);
-        y[0] = dblBiquad(c[0], buf[t], s0[0], s1[0]);
-    }
-    // Teljes lépések: t = K − 1 … m − 1; az utolsó szakasz a t − (K − 1)-edik mintát írja vissza
-    for (size_t t = K - 1; t < m; ++t) {
-        buf[t - (K - 1)] = dblBiquad(c[K - 1], y[K - 2], s0[K - 1], s1[K - 1]);
-        for (size_t j = K - 2; j >= 1; --j) y[j] = dblBiquad(c[j], y[j - 1], s0[j], s1[j]);
-        y[0] = dblBiquad(c[0], buf[t], s0[0], s1[0]);
-    }
-    // Lefutás: t = m … m + K − 2, a 0 … e − 1 szakasz már végzett
-    for (size_t e = 1; e < K; ++e) {
-        buf[m - K + e] = dblBiquad(c[K - 1], y[K - 2], s0[K - 1], s1[K - 1]);
-        for (size_t j = K - 2; j >= e; --j) y[j] = dblBiquad(c[j], y[j - 1], s0[j], s1[j]);
-    }
-    for (size_t j = 0; j < K; ++j) {
-        D0[j] = s0[j];
-        D1[j] = s1[j];
-    }
-}
-
-/** Egy szakasz soros feldolgozása (a csővezeték maradékára és a soros referenciára). */
-inline void dblSection1(const DblSection& c, double& D0, double& D1, double* buf, size_t m) {
-    double d0 = D0, d1 = D1;
-    for (size_t i = 0; i < m; ++i) buf[i] = dblBiquad(c, buf[i], d0, d1);
-    D0 = d0;
-    D1 = d1;
-}
-
-constexpr size_t kDblLanes = 4;   // a csővezeték szélessége (szakasz), mérés: _eszkozok/jelentes-eq-pontossag-javitas
-
-/**
- * Double állapotú biquad-kaszkád az EQ összes sávjával. Foglalás nélküli (a tömbök a példányban vannak), a
- * feldolgozás valós idejű.
+ * Double állapotú biquad-kaszkád az EQ összes sávjával, egy csatornára. Foglalás nélküli (a tömbök a példányban
+ * vannak), a feldolgozás valós idejű. A számolást az eq_double_cascade.hpp végzi: a két csatorna egy ciklusban, SIMD-del,
+ * a soros kaszkáddal bitre azonos kimenettel.
  */
 class DoubleIir {
 public:
@@ -584,12 +526,20 @@ public:
         return true;
     }
 
-    /** Valós idejű feldolgozás, csővezetékesen (out == in megengedett). */
-    void process(float* out, const float* in, size_t samples) { run(out, in, samples, true); }
+    /** Valós idejű feldolgozás, egy csatorna (out == in megengedett). */
+    void process(float* out, const float* in, size_t samples, eqdbl::Path path = eqdbl::Path::kAuto) {
+        for (size_t o = 0; o < samples; o += eqdbl::kMaxBlock)
+            eqdbl::process(channel(out + o, in + o), nullptr, buf_, std::min(samples - o, eqdbl::kMaxBlock), path);
+    }
 
-    /** Ugyanez szakaszonként sorosan (a csővezeték nélküli referencia; teszthez). */
-    void processSequential(float* out, const float* in, size_t samples) { run(out, in, samples, false); }
-
+    /** Valós idejű feldolgozás: a két csatorna (`l`, `r`) együtt (out == in megengedett). */
+    static void processStereo(DoubleIir& l, DoubleIir& r, float* outL, float* outR, const float* inL, const float* inR,
+                              size_t samples, eqdbl::Path path) {
+        for (size_t o = 0; o < samples; o += eqdbl::kMaxBlock) {
+            const eqdbl::Channel cr = r.channel(outR + o, inR + o);
+            eqdbl::process(l.channel(outL + o, inL + o), &cr, l.buf_, std::min(samples - o, eqdbl::kMaxBlock), path);
+        }
+    }
     /** A kaszkád impulzusválasza (a memória nullázásával, mint az LSP FilterBank::impulse_response). */
     void impulse(float* out, size_t samples) {
         reset();
@@ -608,35 +558,11 @@ public:
     size_t sections() const { return n_; }
 
 private:
-    void run(float* out, const float* in, size_t samples, bool pipelined) {
-        while (samples > 0) {
-            const size_t m = std::min(samples, EQ_BUFFER_SIZE);
-            for (size_t i = 0; i < m; ++i) buf_[i] = in[i];
-            size_t s = 0;
-            if (pipelined && m + 1 >= kDblLanes) {
-                for (; s + kDblLanes <= n_; s += kDblLanes) dblCascadeK<kDblLanes>(&sec_[s], &d0_[s], &d1_[s], buf_, m);
-                const size_t rest = n_ - s;   // a maradék 0 … kDblLanes − 1 szakasz
-                if (rest == 3) dblCascadeK<3>(&sec_[s], &d0_[s], &d1_[s], buf_, m);
-                if (rest == 2) dblCascadeK<2>(&sec_[s], &d0_[s], &d1_[s], buf_, m);
-                if (rest >= 2) s = n_;
-            }
-            for (; s < n_; ++s) dblSection1(sec_[s], d0_[s], d1_[s], buf_, m);
-            // Denormalok: a lecsengő memória 1e-30 alatt nulla (az FTZ/DAZ mellett is, platformtól függetlenül)
-            for (size_t k = 0; k < n_; ++k) {
-                if (std::fabs(d0_[k]) < 1e-30) d0_[k] = 0.0;
-                if (std::fabs(d1_[k]) < 1e-30) d1_[k] = 0.0;
-            }
-            for (size_t i = 0; i < m; ++i) out[i] = static_cast<float>(buf_[i]);
-            out += m;
-            in += m;
-            samples -= m;
-        }
-    }
-
+    eqdbl::Channel channel(float* out, const float* in) { return { sec_, d0_, d1_, n_, in, out }; }
     DblSection sec_[kDblMaxSections] = {};
     double d0_[kDblMaxSections] = {};
     double d1_[kDblMaxSections] = {};
-    double buf_[EQ_BUFFER_SIZE] = {};
+    alignas(16) double buf_[2 * eqdbl::kMaxBlock] = {};   // munkaterület: [bal, jobb] mintapárok
     uint16_t layout_[EQ_FILTERS] = {};
     size_t nFilters_ = 0;
     size_t n_ = 0;
@@ -750,12 +676,27 @@ public:
         dspu::Equalizer::reconfigure();
     }
 
-    /** Teszthez, nem valós idejű: IIR módban a double kaszkád csővezeték nélkül (szakaszonként sorosan). */
-    void processDoubleSequential(float* out, const float* in, size_t samples) {
-        aqReconfigure();
-        dbl_.processSequential(out, in, samples);
+    /**
+     * Valós idejű: a két csatorna együtt. IIR módban a double kaszkád egy ciklusban számolja őket; a többi módban (és ha
+     * valamelyik sáv nem képezhető le) csatornánként a process(). A kimenet mindkét esetben a process()-ével azonos.
+     */
+    static void processStereo(AqEq& l, AqEq& r, float* outL, float* outR, const float* inL, const float* inR, size_t samples,
+                              eqdbl::Path path) {
+        l.aqReconfigure();
+        r.aqReconfigure();
+        if (l.nMode == dspu::EQM_IIR && r.nMode == dspu::EQM_IIR && l.dbl_.ok() && r.dbl_.ok()) {
+            DoubleIir::processStereo(l.dbl_, r.dbl_, outL, outR, inL, inR, samples, path);
+            return;
+        }
+        l.process(outL, inL, samples);
+        r.process(outR, inR, samples);
     }
 
+    /** Teszthez, nem valós idejű: IIR módban a double kaszkád szakaszonként sorosan. */
+    void processDoubleSequential(float* out, const float* in, size_t samples) {
+        aqReconfigure();
+        dbl_.process(out, in, samples, eqdbl::Path::kSequential);
+    }
     /** A sávok double kaszkádja leképezhető-e (IIR módban a legutóbbi aqReconfigure() után). */
     bool doubleOk() const { return dbl_.ok(); }
     size_t doubleSections() const { return dbl_.sections(); }
@@ -952,7 +893,8 @@ struct Equalizer::Impl {
         EqSpec built;   // a közzétett kernel leírása: a háttérszál írja (kKernelIdle), a feldolgozó szál olvassa (kKernelAdopting)
     };
     Channel ch[2];
-    float vBuffer[EQ_BUFFER_SIZE];
+    float vBuffer[2][EQ_BUFFER_SIZE];          // a túlmintavételezett blokk, csatornánként
+    eqdbl::Path iirPath = eqdbl::Path::kAuto;  // a double kaszkád útja (Equalizer::setIirPathForTest)
     uint32_t fSampleRate = 0;
     uint32_t nDecramp = 1;
     bool bSmoothMode = false;
@@ -1351,54 +1293,54 @@ struct Equalizer::Impl {
         publishWant(s, false);
     }
 
-    void process_channel(Channel& c, const float* in, size_t start, size_t samples, size_t total_samples) {
-        const size_t oversampling = c.sOversampler.get_oversampling();
-        const size_t ovs_count = EQ_BUFFER_SIZE / oversampling;
-
+    /** Egy blokk mindkét csatornán, a vOutBuffer-ekbe. `start`: a blokk helye a teljes, total_samples hosszú hívásban. */
+    void process_block(const float* inL, const float* inR, size_t start, size_t samples, size_t total_samples) {
         if (bSmoothMode) {
             dspu::filter_params_t fp;
             const float den = 1.0f / total_samples;
             for (size_t offset = 0; offset < samples;) {
                 const size_t count = std::min(samples - offset, EQ_SMOOTH_STEP);
                 const float k = float(start + offset) * den;
-                for (size_t j = 0; j < EQ_FILTERS; ++j) {
-                    Filter& f = c.vFilters[j];
-                    fp.nType = f.sFP.nType;
-                    fp.fFreq = f.sOldFP.fFreq * expf(logf(f.sFP.fFreq / f.sOldFP.fFreq) * k);
-                    fp.fFreq2 = f.sOldFP.fFreq2 * expf(logf(f.sFP.fFreq2 / f.sOldFP.fFreq2) * k);
-                    fp.nSlope = f.sFP.nSlope;
-                    fp.fGain = f.sOldFP.fGain * expf(logf(f.sFP.fGain / f.sOldFP.fGain) * k);
-                    fp.fQuality = f.sOldFP.fQuality + (f.sFP.fQuality - f.sOldFP.fQuality) * k;
-                    c.pEq->set_params(j, &fp);
-                }
-                if (oversampling > 1) {
-                    for (size_t j = 0; j < count;) {
-                        const size_t to_do = std::min(count - j, ovs_count);
-                        c.sOversampler.upsample(vBuffer, &in[offset + j], to_do);
-                        c.pEq->process(vBuffer, vBuffer, to_do * oversampling);
-                        c.sOversampler.downsample(&c.vOutBuffer[offset + j], vBuffer, to_do);
-                        j += to_do;
+                for (Channel& c : ch) {
+                    for (size_t j = 0; j < EQ_FILTERS; ++j) {
+                        Filter& f = c.vFilters[j];
+                        fp.nType = f.sFP.nType;
+                        fp.fFreq = f.sOldFP.fFreq * expf(logf(f.sFP.fFreq / f.sOldFP.fFreq) * k);
+                        fp.fFreq2 = f.sOldFP.fFreq2 * expf(logf(f.sFP.fFreq2 / f.sOldFP.fFreq2) * k);
+                        fp.nSlope = f.sFP.nSlope;
+                        fp.fGain = f.sOldFP.fGain * expf(logf(f.sFP.fGain / f.sOldFP.fGain) * k);
+                        fp.fQuality = f.sOldFP.fQuality + (f.sFP.fQuality - f.sOldFP.fQuality) * k;
+                        c.pEq->set_params(j, &fp);
                     }
-                } else {
-                    c.pEq->process(&c.vOutBuffer[offset], &in[offset], count);
                 }
+                process_filters(inL, inR, offset, count);
                 offset += count;
             }
         } else {
-            if (oversampling > 1) {
-                for (size_t j = 0; j < samples;) {
-                    const size_t to_do = std::min(samples - j, ovs_count);
-                    c.sOversampler.upsample(vBuffer, &in[j], to_do);
-                    c.pEq->process(vBuffer, vBuffer, to_do * oversampling);
-                    c.sOversampler.downsample(&c.vOutBuffer[j], vBuffer, to_do);
-                    j += to_do;
-                }
-            } else {
-                c.pEq->process(c.vOutBuffer, in, samples);
-            }
+            process_filters(inL, inR, 0, samples);
         }
     }
 
+    /** A szűrők az [offset, offset + samples) mintákon, a decramp túlmintavételezésével együtt. */
+    void process_filters(const float* inL, const float* inR, size_t offset, size_t samples) {
+        Channel &l = ch[0], &r = ch[1];
+        const size_t oversampling = l.sOversampler.get_oversampling();   // a két csatornáé azonos (update())
+        if (oversampling <= 1) {
+            AqEq::processStereo(*l.pEq, *r.pEq, &l.vOutBuffer[offset], &r.vOutBuffer[offset], &inL[offset], &inR[offset],
+                                samples, iirPath);
+            return;
+        }
+        const size_t ovs_count = EQ_BUFFER_SIZE / oversampling;
+        for (size_t j = 0; j < samples;) {
+            const size_t to_do = std::min(samples - j, ovs_count);
+            l.sOversampler.upsample(vBuffer[0], &inL[offset + j], to_do);
+            r.sOversampler.upsample(vBuffer[1], &inR[offset + j], to_do);
+            AqEq::processStereo(*l.pEq, *r.pEq, vBuffer[0], vBuffer[1], vBuffer[0], vBuffer[1], to_do * oversampling, iirPath);
+            l.sOversampler.downsample(&l.vOutBuffer[offset + j], vBuffer[0], to_do);
+            r.sOversampler.downsample(&r.vOutBuffer[offset + j], vBuffer[1], to_do);
+            j += to_do;
+        }
+    }
     void process(float* L, float* R, size_t samples) {
         if (asyncRegime) {
             if (!asyncOn.load(std::memory_order_relaxed)) {
@@ -1417,13 +1359,11 @@ struct Equalizer::Impl {
         for (Channel& c : ch)
             if (c.pEq->kernelDirty()) rtBuilds.fetch_add(1, std::memory_order_relaxed);   // a process() itt építene
 
-        float* io[2] = { L, R };
         for (size_t offset = 0; offset < samples;) {
             const size_t to_process = std::min(samples - offset, EQ_BUFFER_SIZE);
-            for (size_t i = 0; i < 2; ++i) {
-                process_channel(ch[i], io[i] + offset, offset, to_process, samples);
-                std::memcpy(io[i] + offset, ch[i].vOutBuffer, to_process * sizeof(float));
-            }
+            process_block(L + offset, R + offset, offset, to_process, samples);
+            std::memcpy(L + offset, ch[0].vOutBuffer, to_process * sizeof(float));
+            std::memcpy(R + offset, ch[1].vOutBuffer, to_process * sizeof(float));
             offset += to_process;
         }
         // Reset smooth mode: apply actual settings of equalizer at the end
@@ -1512,6 +1452,8 @@ bool Equalizer::doublePathActive() const {
         if (c.pEq->mode() != dspu::EQM_IIR || !c.pEq->doubleOk()) return false;
     return true;
 }
+
+void Equalizer::setIirPathForTest(int path) { p_->iirPath = static_cast<eqdbl::Path>(path); }
 
 void Equalizer::lspReferenceIir(const ParamData& d, uint32_t sampleRate, float* buf, size_t n, int channel) {
     initDsp();

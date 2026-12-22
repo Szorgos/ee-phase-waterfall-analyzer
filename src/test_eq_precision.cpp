@@ -9,8 +9,12 @@
  *   impulzusválasz DFT-je és az RLC-modell (room::bassBandResponse) eltérése legfeljebb 0,05 dB, és a szűrő lecseng.
  * - Minden sávtípus × szűrőmód × meredekség 48 kHz-en a double úton fut, és egyezik az LSP float útjával (ott az pontos).
  * - FIR mód: a kernel a pontos impulzusválaszból készül (előjelhelyes, rátafüggetlen).
+ * - A sztereó SIMD kaszkád (eq_double_cascade.hpp) minden úton bitre azonos a korábbi, csatornánkénti kaszkáddal: a
+ *   kernel magában véletlen szakaszokkal, és a teljes EQ véletlen beállításokkal, 44,1–384 kHz-en, paraméterváltással.
  */
+#include "aether_chain.hpp"
 #include "ee_dsp.hpp"
+#include "eq_double_cascade.hpp"
 #include "param_block.hpp"
 #include "room/bass_joint.hpp"
 
@@ -18,7 +22,9 @@
 #include <complex>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
+#include <random>
 #include <vector>
 
 using namespace ee_analyzer;
@@ -392,6 +398,253 @@ static void testPipelineMatchesSequential() {
     CHECK(worstPeak < 1e4, "a referencia véges és korlátos (legnagyobb erősítés a bemenethez képest %.1f)", worstPeak);
 }
 
+// ============================================================ sztereó SIMD kaszkád = a korábbi kaszkád, bitre
+
+/**
+ * A referencia: a korábbi, csatornánkénti csővezetékes double kaszkád (cdae0c5c, ee_dsp_lsp.cpp: dblBiquad, dblCascadeK,
+ * dblSection1, DoubleIir::run), változtatás nélkül. Ne igazítsd az új kódhoz: ez rögzíti, hogy a hang nem változott.
+ */
+namespace regi {
+using DblSection = ee::eqdbl::Section;
+
+inline double dblBiquad(const DblSection& c, double x, double& d0, double& d1) {
+    const double y = c.b0 * x + d0;
+    d0 = c.b1 * x + c.a1 * y + d1;
+    d1 = c.b2 * x + c.a2 * y;
+    return y;
+}
+
+template <size_t K>
+inline void dblCascadeK(const DblSection* sec, double* D0, double* D1, double* buf, size_t m) {
+    DblSection c[K];
+    double s0[K], s1[K], y[K];
+    for (size_t j = 0; j < K; ++j) {
+        c[j] = sec[j];
+        s0[j] = D0[j];
+        s1[j] = D1[j];
+        y[j] = 0.0;
+    }
+    for (size_t t = 0; t + 1 < K; ++t) {
+        for (size_t j = t; j >= 1; --j) y[j] = dblBiquad(c[j], y[j - 1], s0[j], s1[j]);
+        y[0] = dblBiquad(c[0], buf[t], s0[0], s1[0]);
+    }
+    for (size_t t = K - 1; t < m; ++t) {
+        buf[t - (K - 1)] = dblBiquad(c[K - 1], y[K - 2], s0[K - 1], s1[K - 1]);
+        for (size_t j = K - 2; j >= 1; --j) y[j] = dblBiquad(c[j], y[j - 1], s0[j], s1[j]);
+        y[0] = dblBiquad(c[0], buf[t], s0[0], s1[0]);
+    }
+    for (size_t e = 1; e < K; ++e) {
+        buf[m - K + e] = dblBiquad(c[K - 1], y[K - 2], s0[K - 1], s1[K - 1]);
+        for (size_t j = K - 2; j >= e; --j) y[j] = dblBiquad(c[j], y[j - 1], s0[j], s1[j]);
+    }
+    for (size_t j = 0; j < K; ++j) {
+        D0[j] = s0[j];
+        D1[j] = s1[j];
+    }
+}
+
+inline void dblSection1(const DblSection& c, double& D0, double& D1, double* buf, size_t m) {
+    double d0 = D0, d1 = D1;
+    for (size_t i = 0; i < m; ++i) buf[i] = dblBiquad(c, buf[i], d0, d1);
+    D0 = d0;
+    D1 = d1;
+}
+
+/** DoubleIir::run egy blokkja (m <= 1024). */
+static void run(const DblSection* sec, double* d0, double* d1, size_t n, float* out, const float* in, size_t m) {
+    static double buf[1024];
+    for (size_t i = 0; i < m; ++i) buf[i] = in[i];
+    size_t s = 0;
+    if (m + 1 >= 4) {
+        for (; s + 4 <= n; s += 4) dblCascadeK<4>(&sec[s], &d0[s], &d1[s], buf, m);
+        const size_t rest = n - s;
+        if (rest == 3) dblCascadeK<3>(&sec[s], &d0[s], &d1[s], buf, m);
+        if (rest == 2) dblCascadeK<2>(&sec[s], &d0[s], &d1[s], buf, m);
+        if (rest >= 2) s = n;
+    }
+    for (; s < n; ++s) dblSection1(sec[s], d0[s], d1[s], buf, m);
+    for (size_t k = 0; k < n; ++k) {
+        if (std::fabs(d0[k]) < 1e-30) d0[k] = 0.0;
+        if (std::fabs(d1[k]) < 1e-30) d1[k] = 0.0;
+    }
+    for (size_t i = 0; i < m; ++i) out[i] = static_cast<float>(buf[i]);
+}
+} // namespace regi
+
+using ee::eqdbl::Path;
+static const struct { Path path; const char* name; } kPaths[] = { { Path::kSequential, "soros" },
+                                                                 { Path::kScalar, "skalár" },
+                                                                 { Path::kSimd2, "SIMD 2 (SSE2 / NEON)" },
+                                                                 { Path::kSimd4, "SIMD 4 (AVX)" } };
+
+/** Bitre eltérő értékek; két NaN egyezik (az előjele és a hasznos bitjei a műveletek operandussorrendjétől függnek). */
+template <class T>
+static size_t bitDiffs(const T* a, const T* b, size_t n) {
+    size_t d = 0;
+    for (size_t i = 0; i < n; ++i) d += std::memcmp(&a[i], &b[i], sizeof(T)) != 0 && !(std::isnan(a[i]) && std::isnan(b[i]));
+    return d;
+}
+
+static uint64_t draw(std::mt19937_64& g, uint64_t n) { return g() % n; }                       // 0 … n − 1
+static double uni(std::mt19937_64& g) { return static_cast<double>(g() >> 11) * 0x1p-53; }     // 0 … 1
+
+/**
+ * A kernel magában: véletlen, stabil (a pólus sugara legfeljebb 1 − 7e-6) szakaszok, a két csatornán külön
+ * szakaszszámmal, egymás utáni véletlen hosszú blokkok. A kimenet és a szűrők memóriája minden blokk után bitre azonos a
+ * korábbi kaszkáddal. A blokkok fele csend, így a denormal-küszöb (1e-30) alá lecsengő memória is sorra kerül; minden
+ * ötödik esetben NaN és végtelen minta is van a bemeneten.
+ */
+static void testKernelBitExact() {
+    std::printf("[7] A sztereó kaszkád kernelje = a korábbi csatornánkénti kaszkád, bitre\n");
+    constexpr size_t kMax = 64;
+    static float in[2][1024], out[2][1024], ref[2][1024];
+    alignas(16) static double work[2 * 1024];
+    for (const auto& p : kPaths) {
+        if (!ee::eqdbl::pathSupported(p.path)) {
+            std::printf("  [--]   %s: ez a processzor (vagy fordítás) nem tudja, kimarad\n", p.name);
+            continue;
+        }
+        std::mt19937_64 g(20261222);
+        size_t outDiff = 0, stDiff = 0, samples = 0, flushed = 0;
+        for (int cs = 0; cs < 1500; ++cs) {
+            ee::eqdbl::Section sec[2][kMax];
+            double d0[2][kMax] = {}, d1[2][kMax] = {}, r0[2][kMax] = {}, r1[2][kMax] = {};
+            size_t n[2];
+            for (size_t c = 0; c < 2; ++c) {
+                n[c] = c == 1 && draw(g, 2) ? n[0] : draw(g, cs % 10 == 0 ? kMax + 1 : 20);
+                for (size_t s = 0; s < n[c]; ++s) {
+                    const double rad = 1.0 - std::pow(10.0, -5.0 * uni(g)) * 0.7, th = kPi * std::pow(uni(g), 3.0);
+                    const double zr = uni(g), zt = kPi * uni(g), b0 = 0.5 + 0.7 * uni(g);
+                    sec[c][s] = { b0, -2.0 * b0 * zr * std::cos(zt), b0 * zr * zr, 2.0 * rad * std::cos(th), -rad * rad };
+                }
+            }
+            const bool mono = cs % 7 == 0;
+            for (int blk = 0; blk < 8; ++blk) {
+                const size_t m = 1 + draw(g, draw(g, 2) ? 40 : ee::eqdbl::kMaxBlock);
+                for (auto& ch : in)
+                    for (size_t i = 0; i < m; ++i) ch[i] = blk % 2 ? 0.0f : static_cast<float>(2.0 * uni(g) - 1.0);
+                if (cs % 5 == 0 && blk == 4) {
+                    in[0][draw(g, m)] = std::numeric_limits<float>::quiet_NaN();
+                    in[1][draw(g, m)] = -std::numeric_limits<float>::infinity();
+                }
+                std::memcpy(out, in, sizeof out);   // helyben, ahogy az EQ túlmintavételezett útja
+                const ee::eqdbl::Channel L{ sec[0], d0[0], d1[0], n[0], out[0], out[0] };
+                const ee::eqdbl::Channel R{ sec[1], d0[1], d1[1], n[1], out[1], out[1] };
+                ee::eqdbl::process(L, mono ? nullptr : &R, work, m, p.path);
+                for (size_t c = 0; c < (mono ? 1u : 2u); ++c) {
+                    regi::run(sec[c], r0[c], r1[c], n[c], ref[c], in[c], m);
+                    outDiff += bitDiffs(out[c], ref[c], m);
+                    stDiff += bitDiffs(d0[c], r0[c], n[c]) + bitDiffs(d1[c], r1[c], n[c]);
+                    samples += m;
+                    for (size_t s = 0; s < n[c]; ++s) flushed += blk > 0 && r0[c][s] == 0.0;
+                }
+            }
+        }
+        CHECK(outDiff == 0 && stDiff == 0 && flushed > 100,
+              "%s: 1500 eset, %zu minta; eltérő kimenet %zu, eltérő memória %zu (denormal-küszöb alatt nullázva %zu-szor)", p.name,
+              samples, outDiff, stDiff, flushed);
+    }
+}
+
+/** Véletlen EQ-beállítás: 0–32 sáv, bármely típus, mód és meredekség; néha külön jobb csatorna és decramp. */
+static ParamData randomEq(std::mt19937_64& g, float fMax) {
+    ParamData d = transparentParams();
+    d.set(kFlagEq, true);
+    const auto fill = [&](EqBandPod* b, uint32_t n) {
+        for (uint32_t j = 0; j < n; ++j) {
+            b[j] = EqBandPod{};
+            b[j].type = static_cast<int32_t>(draw(g, 3) ? 1 : draw(g, 12));
+            b[j].mode = static_cast<int32_t>(draw(g, 7));
+            b[j].slope = static_cast<int32_t>(draw(g, 4));
+            b[j].freq = static_cast<float>(10.0 * std::pow(double(fMax) / 10.0, uni(g)));
+            b[j].gainDb = static_cast<float>(12.0 * uni(g) - 6.0);
+            b[j].q = static_cast<float>(0.3 + 5.0 * uni(g));
+            b[j].width = static_cast<float>(0.5 + 4.0 * uni(g));
+        }
+    };
+    d.numBands = static_cast<uint32_t>(draw(g, draw(g, 2) ? 12 : kMaxEqBands + 1));
+    fill(d.bands, d.numBands);
+    if (draw(g, 3) == 0) {
+        d.eqSplit = 1;
+        d.numBandsR = static_cast<uint32_t>(draw(g, 16));
+        fill(d.bandsR, d.numBandsR);
+    }
+    d.eqDecramp = draw(g, 4) ? 0 : static_cast<int32_t>(draw(g, 6));
+    return d;
+}
+
+/**
+ * A teljes EQ (ee::Equalizer, IIR): minden út bitre azonos a sorossal, amelyet a [7] a korábbi kaszkádhoz köt. Nyolc
+ * rátán, véletlen beállításokkal; menet közben sávállítás (32 mintánként új együtthatók), teljes beállításváltás, reset
+ * és NaN / végtelen bemenet, a lánc bemeneti szűrőjével (AetherChain::zeroNonFinite) és nélküle (akkor az őr nulláz).
+ */
+static void testEqualizerBitExact() {
+    std::printf("[8] A teljes EQ minden úton bitre azonos a soros double kaszkáddal (véletlen beállítások, váltás közben is)\n");
+    const uint32_t rates[] = { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
+    for (const auto& p : kPaths) {
+        if (p.path == Path::kSequential || !ee::eqdbl::pathSupported(p.path)) continue;
+        std::mt19937_64 g(530);
+        size_t diff = 0, samples = 0, changes = 0;
+        uint64_t trips = 0, tripsRef = 0, replaced = 0;
+        double peak = 0.0;
+        bool dbl = true;
+        for (uint32_t fs : rates)
+            for (int cs = 0; cs < 12; ++cs) {
+                const float fMax = std::min(20000.0f, 0.45f * static_cast<float>(fs));
+                ee::Equalizer a, b;
+                a.setIirPathForTest(static_cast<int>(p.path));
+                b.setIirPathForTest(static_cast<int>(Path::kSequential));
+                ParamData d = randomEq(g, fMax);
+                for (ee::Equalizer* e : { &a, &b }) {
+                    e->prepare(fs);
+                    e->setSampleRate(fs);
+                    e->update(d);
+                }
+                for (int blk = 0; blk < 24; ++blk) {
+                    if (blk % 3 == 1) {
+                        if (draw(g, 4) == 0) {
+                            d = randomEq(g, fMax);   // teljes váltás
+                        } else if (d.numBands > 0) {
+                            EqBandPod& e = d.bands[draw(g, d.numBands)];   // csúszkahúzás
+                            e.gainDb = std::clamp(e.gainDb + static_cast<float>(4.0 * uni(g) - 2.0), -6.0f, 6.0f);
+                            e.freq = std::clamp(e.freq * static_cast<float>(0.8 + 0.45 * uni(g)), 10.0f, fMax);
+                            e.q = std::clamp(e.q * static_cast<float>(0.8 + 0.45 * uni(g)), 0.3f, 6.0f);
+                        }
+                        a.update(d);
+                        b.update(d);
+                        ++changes;
+                    }
+                    if (blk == 17) {
+                        a.reset();
+                        b.reset();
+                    }
+                    const size_t n = 1 + draw(g, blk % 2 ? 2500 : 600);
+                    std::vector<float> L(n), R(n);
+                    noise(L, 0.01f, static_cast<uint32_t>(g()) | 1u);
+                    noise(R, 0.01f, static_cast<uint32_t>(g()) | 1u);
+                    if (blk == 8 || blk == 14) {
+                        L[draw(g, n)] = std::numeric_limits<float>::quiet_NaN();
+                        R[draw(g, n)] = std::numeric_limits<float>::infinity();
+                        if (blk == 8) replaced += AetherChain::zeroNonFinite(L.data(), n) + AetherChain::zeroNonFinite(R.data(), n);
+                    }
+                    std::vector<float> Lb = L, Rb = R;
+                    a.process(L.data(), R.data(), n);
+                    b.process(Lb.data(), Rb.data(), n);
+                    diff += bitDiffs(L.data(), Lb.data(), n) + bitDiffs(R.data(), Rb.data(), n);
+                    for (float v : Lb) peak = std::max(peak, double(std::fabs(v)));
+                    samples += 2 * n;
+                }
+                dbl = dbl && a.doublePathActive();
+                trips += a.guardTrips();
+                tripsRef += b.guardTrips();
+            }
+        CHECK(diff == 0 && trips == tripsRef && trips >= 96 && replaced == 192 && dbl && peak > 0.0,
+              "%s: 8 ráta, 96 eset, %zu beállításváltás, %zu minta; eltérő minta %zu (őr-esetek %llu / %llu, a bemeneti szűrő "
+              "cseréi %llu, csúcs %.3g)", p.name, changes, samples, diff, static_cast<unsigned long long>(trips),
+              static_cast<unsigned long long>(tripsRef), static_cast<unsigned long long>(replaced), peak);
+    }
+}
+
 int main() {
     ee::initDsp();
     ee::DspScope scope;
@@ -403,6 +656,8 @@ int main() {
     testAllTypesMatchLsp();
     testFirKernel();
     testPipelineMatchesSequential();
+    testKernelBitExact();
+    testEqualizerBitExact();
     std::printf("\n%s (%d hiba)\n", g_fail ? "HIBÁS" : "MINDEN RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }
