@@ -1,6 +1,6 @@
 import type { MultiOutStatus } from "@/ws/protocol";
 
-/** Mi emel a limiter UTÁN a több kimenet beállításában. */
+/** Mi emel a több kimenet beállításában (a kimenet limitere előtt). */
 export interface MultioutBoost {
   /** Van bekapcsolt kimenet 0 dB fölötti erősítéssel. */
   gain: boolean;
@@ -11,11 +11,11 @@ export interface MultioutBoost {
 const NO_BOOST: MultioutBoost = { gain: false, wayEq: false };
 
 /**
- * Megmondja, van-e a több kimenet beállításában olyan emelés, amely a limiter után éri a jelet.
+ * Megmondja, van-e a több kimenet beállításában emelés: ezt a kimenet limitere fogja vissza, kikapcsolt limiternél vághat.
  *
- * A motorban (`include/multi_output.hpp`, `MultiOutputEngine::processBlock`) a kimenetenkénti erősítés mindkét
- * üzemmódban, az út EQ pedig aktív keresztváltó módban a közös lánc (benne a limiter) UTÁN fut, ezért az itt
- * beállított emelést a limiter nem fogja meg. A számítás csak azt nézi, ami a motorban tényleg hat:
+ * A motorban (`include/multi_output.hpp`, `MultiOutputEngine`) a kimenetenkénti erősítés mindkét üzemmódban, az út
+ * EQ pedig aktív keresztváltó módban a kimenet saját limitere ELŐTT hat. Kikapcsolt limiternél kemény vágás védi a
+ * kimenetet, ott az emelés torzíthat. A számítás csak azt nézi, ami a motorban tényleg hat:
  *   - kikapcsolt több kimenetnél semmi (`include/pipewire_sink_node.hpp`: a több kimenet csak `multiOn_` mellett fut);
  *   - kikapcsolt kimenet némítva van (`on ? o.gain : 0`); az 1. kimenetnek a felületen nincs kapcsolója;
  *   - az út EQ csak keresztváltó módban és bekapcsolva él (`designWayEq`: `mode == Crossover && w.on`), a 0 dB-es

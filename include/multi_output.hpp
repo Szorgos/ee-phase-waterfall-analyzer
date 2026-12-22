@@ -18,12 +18,19 @@
  * Több vágási pontnál az alsóbb sávok a felsőbb vágási pontok mindenáteresztő (LP ± HP) szűrőjét is megkapják, így az
  * összes sáv összege fázisban is egyezik.
  *
+ * Kimeneti fokozat (M7): minden kimenet végén szorzó (útszint, 15 ms-os rámpával) -> limiter, kikapcsolt limiternél
+ * kemény vágás. Független zónában ez a zóna láncának a vége. Keresztváltóban a közös lánc kihagyja, és utanként fut, az
+ * út-EQ után, a közös lánc limiter-beállításával (a sztereó összekapcsolással együtt): az utak nem fogják vissza
+ * egymást, a késleltetés pedig ugyanannyi, mintha a közös lánc végén futna. Az utak a zónák ilyenkor álló láncainak
+ * limiterét használják. A késleltetést érintő váltás minden úton és mindkét csatornán ugyanannál a mintánál történik.
+ *
  * A valós idejű szálon nincs foglalás; a beállítás a lánchoz hasonlóan, a hangszálon lép életbe (applyConfigRT).
  * Az órajel-eltérés (két külön DAC) kezelése a platformrész feladata (Linuxon a PipeWire adaptív újramintavételezése).
  */
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -298,6 +305,7 @@ public:
         for (auto& c : chains_) c = std::make_unique<AetherChain>();
         tmpL_.assign(kBlock, 0.0f);
         tmpR_.assign(kBlock, 0.0f);
+        muteGain_.assign(kBlock, 1.0f);
         for (auto& o : outs_)
             for (auto& d : o.delay) d.allocate(static_cast<size_t>(std::ceil(kMaxDelayMs * 0.001 * kMaxDelayRate)));
         setSampleRate(48000.0);
@@ -335,6 +343,15 @@ private:
         hasProcessed_ = false;
         designFilters();
         designAllWayEq(false);
+        // Új rátán minden azonnal a beállított értéken indul (a láncok is újraindultak)
+        if (hasNext_) {
+            hasNext_ = false;
+            applyNow(next_);
+        }
+        if (stageOut_) adoptStage();
+        while (clearMask_) clearNext();
+        for (int k = 0; k < cfg_.numOutputs; ++k) stageChain(k).setPostGainRT(outputGain(k), true);
+        mute_ = Fade::None;
     }
 
     /** A k-adik kimenet beállított késleltetése mintában, az aktuális rátán. */
@@ -369,14 +386,27 @@ public:
     void applyConfigRT(const MultiConfig& in) {
         MultiConfig c = in;
         sanitize(c);
+        // S10 zár: független zónákban a fő (külső) lánc csak az 1. kimeneten szól, ezért ott sem fut a fázissimítás;
+        // keresztváltóban a vágás előtt minden utat egyformán ér, ott marad
+        if (external_) external_->setPhaseSmoothBlockedRT(c.enabled && c.mode == Mode::Zones);
+        // Módváltás szólás közben: a régi beállítás 5 ms alatt leúszik, az új a következő process() elején lép életbe
+        const bool running = hasProcessed_ && (!external_ || (cfg_.enabled && c.enabled));
+        hasNext_ = running && c.mode != cfg_.mode;
+        if (hasNext_) {
+            next_ = c;
+            fadeOut();
+            return;
+        }
+        applyNow(c);
+    }
+
+private:
+    void applyNow(const MultiConfig& c) {
         const MultiConfig prev = cfg_;
         const bool modeChanged = c.mode != prev.mode;
         const bool xoverChanged = modeChanged || c.numCrossovers != prev.numCrossovers ||
                                   c.slopeDbPerOct != cfg_.slopeDbPerOct || c.crossoverHz != cfg_.crossoverHz || !designed_;
         cfg_ = c;
-        // S10 zár: független zónákban a fő (külső) lánc csak az 1. kimeneten szól, ezért ott sem fut a fázissimítás;
-        // keresztváltóban a vágás előtt minden utat egyformán ér, ott marad
-        if (external_) external_->setPhaseSmoothBlockedRT(cfg_.enabled && cfg_.mode == Mode::Zones);
         const int chainsUsed = cfg_.mode == Mode::Zones ? cfg_.numOutputs : 1;
         for (int k = external_ ? 1 : 0; k < chainsUsed; ++k) chains_[k]->applyParamsRT(cfg_.outputs[k].chain);
         for (int k = 0; k < kMaxOutputs; ++k) {
@@ -392,7 +422,10 @@ public:
         if (xoverChanged) designFilters();
         else for (int k = 0; k < kMaxOutputs; ++k)
             if (cfg_.outputs[k].band != prev.outputs[k].band) changeBand(k, hasProcessed_ && k < prev.numOutputs);
+        applyStage(prev);
     }
+
+public:
     const MultiConfig& config() const { return cfg_; }
 
     /** A kimenet késleltetése mintában (a beállított késleltetés; a lánc saját késleltetése nélkül). */
@@ -514,6 +547,12 @@ public:
      * A bemenet nem változik.
      */
     void process(const float* inL, const float* inR, float* const* outL, float* const* outR, size_t n) {
+        if (hasNext_ && silent()) {
+            hasNext_ = false;
+            applyNow(next_);
+        } else if (clearMask_) {
+            clearNext();
+        }
         for (size_t off = 0; off < n; off += kBlock) {
             const size_t m = std::min(kBlock, n - off);
             float* oL[kMaxOutputs];
@@ -597,6 +636,125 @@ private:
 
     AetherChain& mainOr(int k) { return (k == 0 && external_) ? *external_ : *chains_[k]; }
 
+    // ------------------------------------------------------------ kimeneti fokozat (M7)
+
+    /** A lánc, amelynek a kimeneti fokozata a k-adik kimeneten fut: zónában a zónáé, keresztváltóban a kölcsönvett. */
+    AetherChain& stageChain(int k) { return stageOut_ ? *chains_[k] : mainOr(k); }
+    /** A k-adik kimenet szorzója (előjellel; kikapcsolva 0). Kikapcsolt több kimenetnél a motor lánca egymaga szól: 1. */
+    float outputGain(int k) const {
+        if (k == 0 && external_ && !cfg_.enabled) return 1.0f;
+        return cfg_.outputs[k].enabled ? outs_[k].gain : 0.0f;
+    }
+
+    /** Új beállítás után: a fokozat helye (lánc vége vagy utak vége) és a szorzók. */
+    void applyStage(const MultiConfig& prev) {
+        const bool on = !external_ || cfg_.enabled, wasOn = !external_ || prev.enabled;
+        const bool out = on && cfg_.mode == Mode::Crossover;
+        const bool moved = out != stageOut_;
+        if (moved) {
+            stageOut_ = out;
+            stagePending_ = false;
+            mainOr(0).setPostGainRT(1.0f, true);
+            mainOr(0).setStageOutsideRT(out, hasProcessed_);
+            // Zónákra térve az 1. kimenet lánca már visszakapta a limiterét, a többié blokkonként egyenként következik
+            if (out) adoptStage();
+            else clearMask_ = (1u << kMaxOutputs) - 2u;
+            if (hasProcessed_ || external_) muteNow();
+            else while (clearMask_) clearNext();
+        } else if (out) {
+            for (int k = prev.numOutputs; k < cfg_.numOutputs; ++k) chains_[k]->setStageLimiterRT(stage_, true);
+        }
+        for (int k = 0; k < cfg_.numOutputs; ++k) {
+            const bool fresh = !hasProcessed_ || moved || k >= prev.numOutputs || (!wasOn && k > 0);
+            stageChain(k).setPostGainRT(outputGain(k), fresh);
+        }
+        if (mute_ == Fade::Out && !stagePending_ && !clearMask_) mute_ = Fade::In;   // visszavont módváltás
+    }
+
+    /** Minden út limitere (és a fő láncé, a késleltetés-jelentéshez) ugyanarra a beállításra, üres állapotból (clearNext). */
+    void adoptStage() {
+        AetherChain& m = mainOr(0);
+        stage_ = m.stageParams();
+        stageEpoch_ = m.stageEpoch();
+        stageFlushes_ = m.stageFlushes();
+        stagePending_ = false;
+        if (external_) m.setStageLimiterRT(stage_, false);
+        clearMask_ = (1u << cfg_.numOutputs) - 1u;
+    }
+
+    /**
+     * A soron következő lánc limiterének beállítása és ürítése. Egy ürítés több száz kB írás, ezért a hangszálon
+     * blokkonként egy fut, amíg a kimenet néma. Az utak limitere addig áll, így utána mind ugyanabból az állapotból,
+     * együtt indul. Az utolsó után felúszik a kimenet: keresztváltóban a limiter késleltetésének kitelte után.
+     */
+    void clearNext() {
+        const int k = std::countr_zero(clearMask_);
+        clearMask_ &= clearMask_ - 1u;
+        if (stageOut_) chains_[k]->setStageLimiterRT(stage_, true);
+        else chains_[k]->restoreStageRT(hasProcessed_);
+        if (clearMask_ || mute_ == Fade::None) return;
+        muteHold_ = stageOut_ ? static_cast<uint32_t>(stageHold()) : 0u;   // függő módváltás mellett is: ha visszavonják, innen úszik fel
+        if (!hasNext_ && !stagePending_) fadeIn(muteHold_);
+    }
+
+    /** Az utak limiterének késleltetése: ennyi mintáig csend a váltás után (üres késleltetők). */
+    size_t stageHold() const { return stage_.has(kFlagLimiter) ? chains_[0]->stageLatency() : 0; }
+
+    /** Blokkonként, a közös lánc után: a limiter megváltozott beállítása minden úton ugyanabban a blokkban lép életbe. */
+    void syncStage() {
+        AetherChain& m = mainOr(0);
+        if (stageFlushes_ != m.stageFlushes()) {   // a közös lánc kiürült: az utakban se maradjon régi hang
+            stageFlushes_ = m.stageFlushes();
+            clearMask_ = (1u << cfg_.numOutputs) - 1u;
+            muteNow();
+        }
+        if (stageEpoch_ != m.stageEpoch()) {
+            stageEpoch_ = m.stageEpoch();
+            if (stagePending_ || AetherChain::stageNeedsDeclick(stage_, m.stageParams())) {
+                stagePending_ = true;
+                fadeOut();
+            } else {
+                stage_ = m.stageParams();
+                if (external_) m.setStageLimiterRT(stage_, false);
+                for (int k = 0; k < cfg_.numOutputs; ++k) chains_[k]->setStageLimiterRT(stage_, false);
+            }
+        }
+        if (stagePending_ && silent()) adoptStage();
+    }
+
+    /** Közös úsztatás: minden kimeneten és mindkét csatornán ugyanaz a szorzó (5 ms, a felúsztatás előtt hold csend). */
+    uint32_t muteLen() const { return static_cast<uint32_t>(std::max(1L, std::lround(0.005 * sr_))); }
+    void fadeOut() {
+        if (mute_ == Fade::None) mutePos_ = muteLen();
+        mute_ = Fade::Out;
+    }
+    void fadeIn(size_t hold) {
+        mute_ = Fade::In;
+        mutePos_ = 0;
+        muteHold_ = static_cast<uint32_t>(hold);
+    }
+    void muteNow() {
+        mute_ = Fade::Out;
+        mutePos_ = 0;
+    }
+    bool silent() const { return mute_ == Fade::Out && mutePos_ == 0; }
+    /** A következő m minta szorzója a muteGain_-be; false: nincs úsztatás. */
+    bool stepMute(size_t m) {
+        if (mute_ == Fade::None) return false;
+        const uint32_t len = muteLen();
+        for (size_t i = 0; i < m; ++i) {
+            if (mute_ == Fade::Out) { if (mutePos_ > 0) --mutePos_; }
+            else if (muteHold_ > 0) --muteHold_;
+            else if (mutePos_ < len) ++mutePos_;
+            muteGain_[i] = static_cast<float>(mutePos_) / static_cast<float>(len);
+        }
+        if (mute_ == Fade::In && mutePos_ >= len) mute_ = Fade::None;
+        return true;
+    }
+
+    /** Biztonsági háló a kimeneti fokozat után: a határ alatti minta érintetlen. */
+    static float guard(float x) { return x > 1.0f ? 1.0f : (x < -1.0f ? -1.0f : x); }
+
     double filterSample(OutFilters& f, int ch, double x) {
         for (int j = 0; j < f.stages; ++j) {
             switch (f.kind[j]) {
@@ -632,6 +790,7 @@ private:
             std::copy(inL, inL + m, tmpL_.data());
             std::copy(inR, inR + m, tmpR_.data());
             mainOr(0).process(tmpL_.data(), tmpR_.data(), m);
+            syncStage();
             for (int k = 0; k < nOut; ++k) {
                 if (filt_[k].stages == 0 && bandFadePos_[k][0] == 0) {
                     for (size_t i = 0; i < m; ++i) {
@@ -646,15 +805,27 @@ private:
                 }
             }
         }
+        float gr = 0.0f;
+        if (stageOut_) {
+            const bool lim = stage_.has(kFlagLimiter);
+            for (int k = 0; k < nOut; ++k) {
+                if (clearMask_) {   // ürítés közben a kimenet néma
+                    std::fill_n(oL[k], m, 0.0f);
+                    std::fill_n(oR[k], m, 0.0f);
+                    continue;
+                }
+                chains_[k]->processStageRT(oL[k], oR[k], m, lim);
+                if (lim) gr = std::max(gr, chains_[k]->stageGainReductionDb());
+            }
+            mainOr(0).setStageGainReduction(gr);
+        }
+        const bool fading = stepMute(m);
         for (int k = 0; k < nOut; ++k) {
             Out& o = outs_[k];
-            const bool on = cfg_.outputs[k].enabled;
-            const float g = on ? o.gain : 0.0f;
             for (size_t i = 0; i < m; ++i) {
-                const float l = o.delay[0].process(oL[k][i]);
-                const float r = o.delay[1].process(oR[k][i]);
-                oL[k][i] = g == 1.0f ? l : l * g;
-                oR[k][i] = g == 1.0f ? r : r * g;
+                const float l = guard(oL[k][i]), r = guard(oR[k][i]);
+                oL[k][i] = o.delay[0].process(fading ? l * muteGain_[i] : l);
+                oR[k][i] = o.delay[1].process(fading ? r * muteGain_[i] : r);
             }
         }
         if (m > 0) hasProcessed_ = true;
@@ -742,6 +913,18 @@ private:
     std::array<std::array<uint32_t, 2>, kMaxOutputs> bandFadePos_{};
     std::array<Out, kMaxOutputs> outs_{};
     std::vector<float> tmpL_, tmpR_;
+    // Kimeneti fokozat: az utak futó limiter-beállítása, a függő módváltás és a közös úsztatás
+    enum class Fade { None, Out, In };
+    bool stageOut_ = false;       // keresztváltó: a fokozat az utak végén fut
+    uint32_t clearMask_ = 0;      // ezeknek a láncoknak a limitere vár ürítésre (clearNext)
+    bool stagePending_ = false;   // a limiter késleltetést érintő váltása a leúsztatás végére vár
+    ParamData stage_{};
+    uint32_t stageEpoch_ = 0, stageFlushes_ = 0;
+    bool hasNext_ = false;
+    MultiConfig next_{};
+    Fade mute_ = Fade::None;
+    uint32_t mutePos_ = 0, muteHold_ = 0;
+    std::vector<float> muteGain_;
     bool hasProcessed_ = false;
     bool wayDesigned_ = false;
     std::array<std::array<std::array<Biquad, kMaxWayBands>, 2>, kMaxOutputs> curWay_{}, prevWay_{};
