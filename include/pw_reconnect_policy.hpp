@@ -171,6 +171,23 @@ inline std::string resolveTargetOrFallbackByPriority(const std::string& preferre
 }
 
 /**
+ * A fő kimenet célja élő keresztváltónál (hangszóróvédelem): a kimenet az eszközéhez kötött, mert egy másik hangkártyára
+ * lépve a sávja rossz hangszóróra jutna. Ha az eszköz nincs jelen: üres (a kimenet néma, amíg az vissza nem jön). Ha még
+ * nincs kijelölt eszköz, a legnagyobb prioritású, de sosem a további kimenetek (zoneTargets) valamelyike.
+ */
+inline std::string resolveLockedMainTarget(const std::string& lockedTarget, const std::vector<SinkCandidate>& candidates,
+                                           const std::vector<std::string>& zoneTargets,
+                                           const std::string& sinkName = "aqulify_sink") {
+    const auto valid = sortPhysicalSinkCandidates(candidates, sinkName);
+    for (const auto& c : valid) {
+        if (lockedTarget.empty() ? std::find(zoneTargets.begin(), zoneTargets.end(), c.name) == zoneTargets.end()
+                                 : c.name == lockedTarget)
+            return c.name;
+    }
+    return {};
+}
+
+/**
  * Céleszköz-választás automatikus fizikai tartalékkal (névhalmazból).
  */
 inline std::string resolveTargetOrFallback(const std::string& preferredTarget,

@@ -223,7 +223,25 @@ public:
             }
         }
         if (loop && zoneEvent_) pw_loop_signal_event(pw_main_loop_get_loop(loop), zoneEvent_);
+        // Élő keresztváltónál a fő kimenet az eszközéhez kötött; a stream ehhez (és a feloldáshoz) egyszer újraépül
+        const bool lock = cfg.enabled && cfg.mode == multiout::Mode::Crossover;
+        bool changed = false;
+        {
+            const std::string cur = outputTarget();
+            std::lock_guard<std::mutex> lk(targetMu_);
+            changed = mainLocked_.exchange(lock, std::memory_order_acq_rel) != lock;
+            if (changed && lock && !cur.empty() && !pw_reconnect::isDummyOrNullSink(cur)) preferredTarget_ = cur;
+        }
+        if (changed && loop && targetEvent_) {
+            rebuildTargetWanted_.store(true, std::memory_order_release);
+            pw_loop_signal_event(pw_main_loop_get_loop(loop), targetEvent_);
+        }
     }
+
+    /** Élő keresztváltónál a fő kimenet az eszközéhez kötött (bármely szálról). */
+    bool mainOutputLocked() const { return mainLocked_.load(std::memory_order_acquire); }
+    /** Kötött fő kimenet, amelynek az eszköze most nincs jelen: szándékosan néma, nem kell újracsatlakoztatni. */
+    bool mainOutputHeld() const { return mainOutputLocked() && resolveMainTarget().empty(); }
 
     /**
      * Pufferméret-kérés (mintában, 0: automatikus) és a hangkártya ébren tartása (bármely szálról). A változás a fő
@@ -413,6 +431,28 @@ public:
     std::string bestPhysicalSink(const std::string& preferred = {}) const {
         pw_reconnect::SinkCandidate sc;
         return resolvePhysicalSink(preferred, sc) ? sc.name : std::string();
+    }
+
+    /** A fő kimenet célja: élő keresztváltónál csak a saját eszköze (üres, ha nincs jelen), különben tartalékkal. */
+    std::string resolveMainTarget() const {
+        std::string pref;
+        {
+            std::lock_guard<std::mutex> lk(targetMu_);
+            pref = preferredTarget_;
+        }
+        std::vector<pw_reconnect::SinkCandidate> known;
+        {
+            std::lock_guard<std::mutex> lk(sinksMu_);
+            known.reserve(knownSinksById_.size());
+            for (const auto& [id, ks] : knownSinksById_) known.push_back(ks);
+        }
+        if (!mainOutputLocked()) return pw_reconnect::resolveTargetOrFallbackByPriority(pref, known, sinkName_);
+        std::vector<std::string> zones;
+        {
+            std::lock_guard<std::mutex> lk(zoneMutex_);
+            zones.assign(wantedTargets_.begin(), wantedTargets_.end());
+        }
+        return pw_reconnect::resolveLockedMainTarget(pref, known, zones, sinkName_);
     }
 
     /** Kérés a fő huroknak: ellenőrizze a kimeneti streamet, és ha hibás / rögzítetlen, csatlakozzon újra. */
@@ -679,7 +719,7 @@ private:
     std::unique_ptr<ZoneBus> bus_ = std::make_unique<ZoneBus>();   // a kimenetek jele a fő hangszáltól a streamekhez
     std::array<std::unique_ptr<ZoneStream>, kExtraZones> zones_{};
     std::array<std::string, kExtraZones> wantedTargets_{};
-    std::mutex zoneMutex_;
+    mutable std::mutex zoneMutex_;
     struct spa_source* zoneEvent_ = nullptr;
     struct spa_source* optsEvent_ = nullptr;
     std::atomic<uint32_t> latencyReq_{0};             // a kért pufferméret mintában (0: automatikus)
@@ -705,7 +745,7 @@ private:
     mutable std::mutex sinksMu_;
     std::unordered_map<uint32_t, pw_reconnect::SinkCandidate> knownSinksById_; // külső (nem aqulify*, nem dummy) Audio/Sink csomópontok
     std::atomic<int> physicalSinkCount_{0};
-    std::mutex targetMu_;
+    mutable std::mutex targetMu_;
     std::string preferredTarget_;                     // felhasználó által választott kimenet (ha van)
     mutable std::mutex diagMu_;
     std::string outputTarget_;                        // a fő kimenet ténylegesen kért céleszköze (jelentéshez)
@@ -772,6 +812,8 @@ private:
     std::vector<uint32_t> aqulifySinkIds_;            // látott aqulify_sink csomópontok (dupla példány jelzéséhez)
     std::atomic<uint32_t> ownSinkNodeId_{0};          // a saját aqulify_sink PipeWire node ID-ja (wpctl tartalékhoz)
     std::atomic<bool> duplicateAqulifySink_{false};
+    std::atomic<bool> mainLocked_{false};             // élő keresztváltó: a fő kimenet az eszközéhez (preferredTarget_) kötött
+    bool mainHeldLogged_ = false;                     // fő hurok: az eszköze hiánya már a naplóban van
     std::atomic<bool> rebuildTargetWanted_{false};    // közvetlen (pactl nélküli) kimenetváltási kérés a fő hurok felé
     std::atomic<uint32_t> lastQuantum_{0};
     std::atomic<float> loadAvg_{0.0f}, loadPeak_{0.0f};
@@ -1368,18 +1410,14 @@ private:
 
     /** Aktuálisan elérhető, érvényes külső fizikai céleszköz (üres, ha nincs biztonságos cél). */
     std::string resolvePhysicalTargetForLiveUps() {
-        std::string pref;
-        {
-            std::lock_guard<std::mutex> lk(targetMu_);
-            pref = preferredTarget_;
-        }
         std::vector<pw_reconnect::SinkCandidate> known;
         {
             std::lock_guard<std::mutex> lk(sinksMu_);
             known.reserve(knownSinksById_.size());
             for (const auto& [id, ks] : knownSinksById_) known.push_back(ks);
         }
-        std::string target = pw_reconnect::resolveTargetOrFallbackByPriority(pref, known, sinkName_);
+        std::string target = resolveMainTarget();
+        if (mainOutputLocked()) return target;   // élő keresztváltó: más eszközre nem lép
         if (!pw_live_ups::hasValidPhysicalTarget(target, sinkName_)) {
             const std::string cur = outputTarget();
             if (pw_live_ups::hasValidPhysicalTarget(cur, sinkName_)) {
@@ -2006,18 +2044,8 @@ private:
     /** Lejátszó stream létrehozása és csatlakoztatása (a fő hurok szálán: induláskor és újracsatlakozáskor). */
     bool createAndConnectPlayback() {
         if (!core) return false;
-        std::string pref;
-        {
-            std::lock_guard<std::mutex> lk(targetMu_);
-            pref = preferredTarget_;
-        }
-        std::vector<pw_reconnect::SinkCandidate> known;
-        {
-            std::lock_guard<std::mutex> lk(sinksMu_);
-            known.reserve(knownSinksById_.size());
-            for (const auto& [id, ks] : knownSinksById_) known.push_back(ks);
-        }
-        const std::string target = pw_reconnect::resolveTargetOrFallbackByPriority(pref, known, sinkName_);
+        const std::string target = resolveMainTarget();
+        const bool locked = mainOutputLocked();
 
         const bool decoupled = pw_live_ups::canUseDecoupledPlayback(
             liveUpsApplied_.enable, liveUpsApplied_.dstRate, target, sinkName_, dummyDriverAvailable_);
@@ -2025,6 +2053,21 @@ private:
             playbackDecoupled_ = decoupled;
             onZoneEvent(this, 0);
         }
+        if (locked) {
+            if (target.empty()) {
+                // Hangszóróvédelem: az eszköze nélkül a fő kimenetnek nincs streamje; ha az eszköz megjön, az
+                // onRegistryGlobal újracsatlakoztat
+                { std::lock_guard<std::mutex> lk(diagMu_); outputTarget_.clear(); }
+                playbackState.store(static_cast<int>(PW_STREAM_STATE_UNCONNECTED), std::memory_order_relaxed);
+                if (!mainHeldLogged_) std::cout << "[PipeWire] Élő keresztváltó: a fő kimenet eszköze nincs jelen, néma, amíg vissza nem jön.\n" << std::flush;
+                mainHeldLogged_ = true;
+                return true;
+            }
+            std::lock_guard<std::mutex> lk(targetMu_);
+            if (preferredTarget_.empty()) preferredTarget_ = target;   // az első cél marad a kimenet eszköze
+        }
+        if (mainHeldLogged_) std::cout << "[PipeWire] A fő kimenet eszköze: " << target << "\n" << std::flush;
+        mainHeldLogged_ = false;
         struct pw_properties* pprops = pw_properties_new(
             PW_KEY_MEDIA_CLASS, "Stream/Output/Audio",
             PW_KEY_NODE_NAME, (sinkName_ + "_output").c_str(),
@@ -2048,6 +2091,11 @@ private:
             pw_properties_set(pprops, PW_KEY_NODE_DONT_RECONNECT, "true");
         }
         if (!target.empty()) pw_properties_set(pprops, PW_KEY_TARGET_OBJECT, target.c_str());
+        if (locked) {   // mint a további kimeneteknél: a WirePlumber se kösse máshová, ha az eszköz eltűnik
+            pw_properties_set(pprops, PW_KEY_NODE_DONT_RECONNECT, "true");
+            pw_properties_set(pprops, "node.dont-fallback", "true");
+            pw_properties_set(pprops, "node.linger", "true");
+        }
         { std::lock_guard<std::mutex> lk(diagMu_); outputTarget_ = target; }
         syncTargetSinkMonitor();
         applyLatencyProp(pprops, decoupled ? liveUpsApplied_.dstRate : 0);
@@ -2151,16 +2199,12 @@ private:
         const int st = self->playbackState.load(std::memory_order_relaxed);
         const std::string cur = self->outputTarget();
         if (wantRebuild && !self->liveUpsActive_.load(std::memory_order_acquire)) {
-            std::string pref;
-            { std::lock_guard<std::mutex> lk(self->targetMu_); pref = self->preferredTarget_; }
-            if (!pref.empty()) {
-                self->destroyPlaybackSafe();
-                if (!self->createAndConnectPlayback()) {
-                    const auto a = self->reconnect_.onAttemptFailed();
-                    if (a.schedule) self->scheduleReconnect(a.delayMs);
-                }
-                return;
+            self->destroyPlaybackSafe();
+            if (!self->createAndConnectPlayback()) {
+                const auto a = self->reconnect_.onAttemptFailed();
+                if (a.schedule) self->scheduleReconnect(a.delayMs);
             }
+            return;
         }
         const bool broken = self->reconnect_.pending() || st == PW_STREAM_STATE_ERROR || st == PW_STREAM_STATE_UNCONNECTED;
         const bool unpinnedWithPhysical = !self->knownSinksById_.empty() &&
@@ -2298,14 +2342,22 @@ private:
         }
         bool erased = false;
         int count = 0;
+        std::string removedName;
         {
             std::lock_guard<std::mutex> lk(self->sinksMu_);
+            if (auto kit = self->knownSinksById_.find(id); kit != self->knownSinksById_.end()) removedName = kit->second.name;
             erased = self->knownSinksById_.erase(id) > 0;
             count = static_cast<int>(self->knownSinksById_.size());
         }
         if (erased) {
             self->physicalSinkCount_.store(count, std::memory_order_release);
             self->signalZones();
+            // Élő keresztváltó: a fő kimenet eszköze tűnt el, a stream lebomlik (a visszatérő eszköz újat kap)
+            if (self->mainOutputLocked() && removedName == self->outputTarget() &&
+                !self->externalExclusiveActive_.load(std::memory_order_acquire)) {
+                const auto a = self->reconnect_.requestImmediate(1);
+                if (a.schedule) self->scheduleReconnect(a.delayMs);
+            }
             if (self->targetNodeId_ == 0 && count > 0) self->syncTargetSinkMonitor();
             if (self->liveUpsActive_.load(std::memory_order_acquire) && self->loop && self->liveUpsEvent_) {
                 pw_loop_signal_event(pw_main_loop_get_loop(self->loop), self->liveUpsEvent_);
