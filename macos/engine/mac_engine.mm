@@ -25,10 +25,12 @@
 #include <cstring>
 #include <iostream>
 #include <mutex>
+#include <thread>
 
 #include "live_quality.hpp"
 #include "mac_engine.hpp"
 #include "multi_output.hpp"
+#include "queue_watch.hpp"
 #include "upsample_engine.hpp"
 
 namespace ee_analyzer::mac {
@@ -113,6 +115,9 @@ std::vector<uint32_t> availableSampleRates(AudioObjectID dev) {
     }
     return out;
 }
+
+/** Az alvás idejét nem számoló óra (a motor sorának beragadásához). */
+int64_t awakeNs() { return static_cast<int64_t>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)); }
 
 bool setNominalSampleRate(AudioObjectID dev, uint32_t rate) {
     Float64 target = static_cast<Float64>(rate);
@@ -237,8 +242,10 @@ struct Engine::Impl {
     AudioDeviceIOProcID procId = nullptr;
     AudioObjectID outputDev = kAudioObjectUnknown;
     AudioObjectID sourceDev = kAudioObjectUnknown;   // BlackHole módban
-    AudioObjectID restoreDefault = kAudioObjectUnknown;
-    bool weSetDefault = false;
+    // A motor sora írja; kilépéskor, beragadt sornál a stop() segédszála is olvassa
+    std::atomic<AudioObjectID> restoreDefault{ kAudioObjectUnknown };
+    std::atomic<bool> weSetDefault{ false };
+    aq::wd::QueueWatch watch{ "mac-engine", &awakeNs };   // a motor sora hol tart (őrszem)
 
     // vezérlés (csak a sorban)
     std::string selectedUid;
@@ -563,6 +570,7 @@ struct Engine::Impl {
     // ------------------------------------------------------------ felépítés (a sorban)
 
     void teardown() {
+        watch.step("mac-engine: lebontás, IO leállítása");
         liveUpsActive.store(false, std::memory_order_release);
         if (capAggId != kAudioObjectUnknown && capProcId) {
             AudioDeviceStop(capAggId, capProcId);
@@ -578,6 +586,7 @@ struct Engine::Impl {
             AudioDeviceDestroyIOProcID(aggId, procId);
         }
         procId = nullptr;
+        watch.step("mac-engine: lebontás, figyelők");
         if (aggId != kAudioObjectUnknown && rateListener) {
             const auto a = addr(kAudioDevicePropertyNominalSampleRate);
             AudioObjectRemovePropertyListenerBlock(aggId, &a, queue, rateListener);
@@ -595,14 +604,17 @@ struct Engine::Impl {
         capRateListener = nil;
         capRateObj = kAudioObjectUnknown;
         capRateSeen = 0;
+        watch.step("mac-engine: lebontás, aggregált eszköz");
         if (aggId != kAudioObjectUnknown) AudioHardwareDestroyAggregateDevice(aggId);
         aggId = kAudioObjectUnknown;
 #if AQ_HAVE_TAP_SDK
+        watch.step("mac-engine: lebontás, tap");
         if (tapId != kAudioObjectUnknown) {
             if (@available(macOS 14.2, *)) AudioHardwareDestroyProcessTap(tapId);
         }
 #endif
         tapId = kAudioObjectUnknown;
+        watch.step("mac-engine: lebontás, felmintavételező híd");
         liveBridge.stop();
         owner->processing_ = false;
         owner->ioExpected_ = false;
@@ -775,6 +787,11 @@ struct Engine::Impl {
         updateDiag();
     }
 
+    void startFailed(const char* what, OSStatus st) {
+        std::cerr << "[Core Audio] Az IO nem indult el: " << what << " (" << st << ").\n";
+        fail(Problem::Device);
+    }
+
     /**
      * A lejátszó láncának kapcsolója a mostani forrás szerint (a sorban). Csak eldőlt állapotban hívandó (nem felépítés
      * közben), és mielőtt a motor a lejátszó hangját feldolgozni kezdené: kikapcsoláskor megvárja, hogy a lánc elhallgasson.
@@ -889,6 +906,7 @@ struct Engine::Impl {
                                                                                : 2'000'000'000LL;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delayNs), queue, ^{
             if (!token->load()) return;   // az Engine közben megszűnt
+            const aq::wd::QueueWatch::Task task(impl->watch, "mac-engine: indítás-felügyelet");
             impl->checkIoStart(gen);
         });
     }
@@ -948,6 +966,7 @@ struct Engine::Impl {
         teardown();
         if (!started) return;
 
+        watch.step("mac-engine: felépítés, eszközválasztás");
         const bool tapOk = tapApiAvailable() && !tapDenied;
         const AudioObjectID blackHole = tapOk ? kAudioObjectUnknown : findBlackHole();
         if (!tapOk && blackHole == kAudioObjectUnknown) {
@@ -973,6 +992,7 @@ struct Engine::Impl {
             }
         }
 
+        watch.step("mac-engine: felépítés, tap");
         std::string tapUid;
         if (tapOk && !createTap(tapUid)) { fail(Problem::Device); return; }
         if (tapOk) publishPlayerChain();   // most derült ki, hogy a saját hang ki van-e zárva
@@ -981,6 +1001,7 @@ struct Engine::Impl {
         // Saját motoros (libsoxr / Aqulify FFT64) élő rendszerhang-felmintavételezés:
         // ha be van kapcsolva és a kimeneti DAC támogat a forrásnál magasabb cél mintavételt, a rögzítést (srcRate)
         // és a lejátszást (dstRate) két független Core Audio IOProc-ra választjuk szét a LiveUpsampleBridge-en át.
+        watch.step("mac-engine: felépítés, élő felmintavételezés");
         bool decoupledOk = false;
         uint32_t decSrcRate = 0, decDstRate = 0;
         if (liveOpts.upsampleSystemAudio && liveOpts.upsampleRule != audioopt::UpsampleRule::Off) {
@@ -1051,6 +1072,7 @@ struct Engine::Impl {
             setLiveReason("off");
         }
 
+        watch.step("mac-engine: felépítés, aggregált eszköz");
         if (!decoupledOk) {
             if (!createAggregate(output, tapUid, tapOk ? kAudioObjectUnknown : blackHole, zones)) { fail(Problem::Device); return; }
         }
@@ -1085,14 +1107,17 @@ struct Engine::Impl {
         getProp(aggId, kAudioDevicePropertyNominalSampleRate, sr);
         if (!(sr >= 8000.0)) sr = 48000.0;
         owner->sampleRate_ = static_cast<uint32_t>(std::lround(sr));
+        watch.step("mac-engine: felépítés, DSP-lánc");
         owner->chain.setSampleRate(sr);   // az IO még nem fut
         multi.setSampleRate(sr);
 
         // Mintavétel-váltás (pl. Audio MIDI Setupban): újraindítás az új értékkel
         Impl* impl = this;
         // (a figyelőt a saját értesítéséből nem távolítjuk el: az újraépítés a sorban utána fut)
+        watch.step("mac-engine: felépítés, figyelők");
         rateListener = ^(UInt32, const AudioObjectPropertyAddress*) {
             dispatch_async(impl->queue, ^{
+                const aq::wd::QueueWatch::Task task(impl->watch, "mac-engine: rátaváltás");
                 Float64 now = 0.0;
                 if (impl->aggId != kAudioObjectUnknown && getProp(impl->aggId, kAudioDevicePropertyNominalSampleRate, now) &&
                     now >= 8000.0 && static_cast<uint32_t>(std::lround(now)) != impl->owner->sampleRate_.load())
@@ -1120,6 +1145,7 @@ struct Engine::Impl {
             capRateSeen = bhSr >= 8000.0 ? static_cast<uint32_t>(std::lround(bhSr)) : 0;
             capRateListener = ^(UInt32, const AudioObjectPropertyAddress*) {
                 dispatch_async(impl->queue, ^{
+                    const aq::wd::QueueWatch::Task task(impl->watch, "mac-engine: a forrás rátaváltása");
                     Float64 now = 0.0;
                     if (impl->capRateObj != kAudioObjectUnknown &&
                         getProp(impl->capRateObj, kAudioDevicePropertyNominalSampleRate, now) && now >= 8000.0 &&
@@ -1133,17 +1159,32 @@ struct Engine::Impl {
             AudioObjectAddPropertyListenerBlock(capRateObj, &ra, queue, capRateListener);
         }
 
+        watch.step("mac-engine: felépítés, pufferméret");
         defaultFrames = 0;
         getProp(aggId, kAudioDevicePropertyBufferFrameSize, defaultFrames);
         applyBufferFrames();
-        if (AudioDeviceCreateIOProcID(aggId, &Impl::ioProc, this, &procId) != noErr || !procId) { fail(Problem::Device); return; }
+        watch.step("mac-engine: AudioDeviceCreateIOProcID");
+        if (const OSStatus st = AudioDeviceCreateIOProcID(aggId, &Impl::ioProc, this, &procId); st != noErr || !procId) {
+            startFailed("a visszahívás nem hozható létre", st);
+            return;
+        }
+        watch.step("mac-engine: felépítés, bemenetek kikapcsolása");
         disableUnusedInputs(output);
         for (const auto& z : zones) disableDeviceInputs(z.second, output, (!decoupledOk && !tapOk) ? blackHole : kAudioObjectUnknown);
         if (decoupledOk) {
             liveUpsActive.store(true, std::memory_order_release);
-            if (AudioDeviceStart(capAggId, capProcId) != noErr) { fail(Problem::Device); return; }
+            watch.step("mac-engine: AudioDeviceStart (rögzítés)");
+            if (const OSStatus st = AudioDeviceStart(capAggId, capProcId); st != noErr) {
+                startFailed("a rögzítés nem indul", st);
+                return;
+            }
         }
-        if (AudioDeviceStart(aggId, procId) != noErr) { fail(Problem::Device); return; }
+        watch.step("mac-engine: AudioDeviceStart");
+        if (const OSStatus st = AudioDeviceStart(aggId, procId); st != noErr) {
+            startFailed("a kimenet nem indul", st);
+            return;
+        }
+        watch.step("mac-engine: felépítés, állapot");
 
         owner->problem_ = Problem::None;
         // Az őrszem órája innen indul. Saját címkével: ha az IOProc el sem indul, az őrszem sora ezt mondja (a
@@ -1247,6 +1288,7 @@ struct Engine::Impl {
                 Impl* impl = this;
                 const bool asked = tccRequest(^(bool granted) {
                     dispatch_async(q, ^{
+                        const aq::wd::QueueWatch::Task task(impl->watch, "mac-engine: engedély utáni indítás");
                         impl->waitingForPermission = false;
                         impl->tapDenied = !granted;
                         impl->rebuild();
@@ -1268,6 +1310,7 @@ struct Engine::Impl {
         lastSignature = systemSignature();
         systemListener = ^(UInt32, const AudioObjectPropertyAddress*) {
             if (!impl->started) return;
+            const aq::wd::QueueWatch::Task task(impl->watch, "mac-engine: eszközlista változása");
             // A saját aggregált eszközünk létrehozása és törlése is értesítést küld: azzal nem foglalkozunk
             const std::string sig = systemSignature();
             if (sig == impl->lastSignature) return;
@@ -1351,6 +1394,7 @@ void Engine::setMultiOutput(const multiout::MultiConfig& cfg, const std::array<s
     for (int k = 0; k < 3; ++k) want[k] = (cfg.enabled && k + 1 < cfg.numOutputs) ? targetUids[k] : std::string();
     dispatch_async(p->queue, ^{
         if (want == p->zoneUids) return;   // csak DSP-változás: az aggregált eszköz marad
+        const aq::wd::QueueWatch::Task task(p->watch, "mac-engine: több kimenet");
         p->zoneUids = want;
         if (p->started) p->rebuild();
     });
@@ -1372,6 +1416,7 @@ void Engine::setLiveUpsampleOptions(const audioopt::AudioOptions& opts) {
     Impl* p = p_.get();
     const audioopt::AudioOptions copy = opts;
     dispatch_async(p->queue, ^{
+        const aq::wd::QueueWatch::Task task(p->watch, "mac-engine: felmintavételezés beállítása");
         p->liveSavedOpts = copy;
         p->applyLiveUpsOpts();
     });
@@ -1381,6 +1426,7 @@ void Engine::setLiveQualityTier(int32_t tier) {
     Impl* p = p_.get();
     if (p->liveQualityTierSet.exchange(tier) == tier) return;
     dispatch_async(p->queue, ^{
+        const aq::wd::QueueWatch::Task task(p->watch, "mac-engine: minőségi fokozat");
         p->liveQualityTier = tier;
         p->applyLiveUpsOpts();
     });
@@ -1483,13 +1529,17 @@ void Engine::setLiveCapEnabled(bool on) {
 void Engine::setBufferFrames(uint32_t frames) {
     wantFrames_ = frames;
     Impl* p = p_.get();
-    dispatch_async(p->queue, ^{ p->applyBufferFrames(); });
+    dispatch_async(p->queue, ^{
+        const aq::wd::QueueWatch::Task task(p->watch, "mac-engine: pufferméret");
+        p->applyBufferFrames();
+    });
 }
 
 void Engine::start() {
     Impl* p = p_.get();
     dispatch_async(p->queue, ^{
         if (p->started) return;
+        const aq::wd::QueueWatch::Task task(p->watch, "mac-engine: indulás");
         p->listenSystem();
         p->startOnQueue();
     });
@@ -1499,20 +1549,47 @@ void Engine::retry() {
     Impl* p = p_.get();
     dispatch_async(p->queue, ^{
         if (!p->started || processing_.load() || p->waitingForPermission) return;
+        const aq::wd::QueueWatch::Task task(p->watch, "mac-engine: újrapróbálás");
         if (tapApiAvailable() && p->tapDenied && tccPreflight() == Tcc::Authorized) p->tapDenied = false;
         p->rebuild();
     });
 }
 
-void Engine::stop() {
+bool Engine::stop(double maxSec) {
     Impl* p = p_.get();
-    dispatch_sync(p->queue, ^{
-        p->started = false;
-        p->unlistenSystem();
-        p->teardown();
-        p->restoreSystemDefault();
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_async(p->queue, ^{
+        {
+            const aq::wd::QueueWatch::Task task(p->watch, "mac-engine: leállítás");
+            p->started = false;
+            p->unlistenSystem();
+            p->teardown();
+            p->restoreSystemDefault();
+        }
+        dispatch_semaphore_signal(done);
     });
+    const auto within = [&](double sec) {
+        return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(sec * 1e9))) == 0;
+    };
+    if (maxSec <= 0.0) {
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        return true;
+    }
+    if (within(maxSec)) return true;
+    if (p->weSetDefault.load()) {
+        // BlackHole módban a rendszer kimenete a program nélkül némán maradna: a visszaállítás a sor helyett külön szálon,
+        // mert ez a hívás is várhat a hangkiszolgálóra
+        dispatch_semaphore_t restored = dispatch_semaphore_create(0);
+        std::thread([p, restored] {
+            p->restoreSystemDefault();
+            dispatch_semaphore_signal(restored);
+        }).detach();
+        dispatch_semaphore_wait(restored, dispatch_time(DISPATCH_TIME_NOW, 1'000'000'000LL));
+    }
+    return false;
 }
+
+bool Engine::stalled() const { return !processing_.load() && p_->watch.stuck(10.0); }
 
 std::string Engine::outputDiagJson(bool playerExclusive) const {
     aq::iostart::OutputDiag d;
@@ -1560,6 +1637,7 @@ void Engine::setOutput(const std::string& uid) {
     Impl* p = p_.get();
     const std::string u = uid;
     dispatch_async(p->queue, ^{
+        const aq::wd::QueueWatch::Task task(p->watch, "mac-engine: kimenetváltás");
         p->selectedUid = u;
         {
             std::lock_guard<std::mutex> lk(p->infoMutex);

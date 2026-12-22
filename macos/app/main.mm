@@ -173,6 +173,11 @@ struct Core {
     audioopt::AudioOptions savedAudio;
     bool hasAudio = false;
 
+    /** A felületnek és a menünek szóló hiba. A beragadt motor „nem indítható kimenet”, kivéve, ha a kizárólagos kimenet szól. */
+    mac::Problem shownProblem() const {
+        return engine.stalled() && !playerExclusive() ? mac::Problem::Device : engine.problem();
+    }
+
     /** Az állapotfájl motor-része (a fő szálon, 1 s-onként hívva: 2 s-onként; az őrszál csak ezt a másolatot olvassa). */
     void healthTick() {
         if (healthTicks++ % 2 != 0) return;
@@ -435,7 +440,7 @@ struct Core {
         std::string s = buf;
         const std::string src = engine.sourceName();
         if (!playerExclusive()) s += ",\"source\":\"" + jsonEscape(src.empty() ? "Core Audio" : src) + "\"";
-        switch (engine.problem()) {
+        switch (shownProblem()) {
         case mac::Problem::Permission: s += ",\"problem\":\"permission\""; break;
         case mac::Problem::NoSource: s += ",\"problem\":\"nosource\""; break;
         case mac::Problem::Device: s += ",\"problem\":\"device\""; break;
@@ -1363,7 +1368,17 @@ struct Core {
     core_->updater.stop();
     core_->filePlayer.setBeforePlayCallback(nullptr);
     core_->media.stop();
-    core_->engine.stop();
+    if (!core_->engine.stop(3.0)) {
+        // A motor egy Core Audio-hívásban vár. A lejátszó leállítása is ugyanarra várhatna, ezért a mentés után a folyamat
+        // azonnal kilép (a rendszer felszabadítja a tapet). Nem „rendben leállt”: a futás-jel megmarad a hibajelentésnek.
+        {
+            std::lock_guard<std::mutex> lk(core_->paramMutex);
+            if (core_->dirty) linux_store::saveParams(core_->current);
+        }
+        std::cerr << "[Info] Leállítás: a hangmotor 3 s alatt nem állt le, a program a bevárása nélkül lép ki." << std::endl;
+        std::fflush(nullptr);
+        _exit(0);
+    }
     if (core_->upnpService) core_->upnpService->apply(false, "", false, "");
     core_->filePlayer.stop();
     {
@@ -1428,7 +1443,7 @@ struct Core {
     [menu removeAllItems];
     Core* c = core_.get();
     if (!c) return;
-    const mac::Problem problem = c->engine.problem();
+    const mac::Problem problem = c->shownProblem();
     std::vector<std::string> lines;
     if (c->engine.processing()) {
         lines.push_back(aq_i18n::fmt(Msg::tray_source, { { "src", c->engine.sourceName() } }));
