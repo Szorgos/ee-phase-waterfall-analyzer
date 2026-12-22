@@ -51,7 +51,26 @@ PlayQueue::PlayQueue(FilePlayer& player, Resolve resolve, Save save)
         std::lock_guard<std::mutex> fl(foreignM_);
         return foreign_ ? foreign_(after, path, token) : false;   // nem a sor száma (pl. UPnP)
     });
+    // A következő szám átmásolása előre: a másoló szál kérdezi, a lejátszó zárja nélkül. A telefonos számok kimaradnak:
+    // azok a gép gyorsítótárából szólnak, a feloldásuk pedig a telefonnak küldene kérést.
+    player_.setPreloadProvider([this](uint64_t after, std::string& path) {
+        std::string id;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            const int i = indexOfLocked(after);
+            const int j = i < 0 ? -1 : nextIndexLocked(static_cast<size_t>(i));
+            if (j < 0) return false;
+            id = items_[static_cast<size_t>(j)].item.id;
+        }
+        return id.rfind("p_", 0) != 0 && resolve_ && resolve_(id, path) && !path.empty();
+    });
     tick_ = std::thread([this] { trackLoop(); });
+}
+
+int PlayQueue::nextIndexLocked(size_t i) const {
+    if (repeat_ == Repeat::One) return static_cast<int>(i);
+    if (i + 1 < items_.size()) return static_cast<int>(i) + 1;
+    return repeat_ == Repeat::All && !items_.empty() ? 0 : -1;
 }
 
 int PlayQueue::nextAfter(uint64_t after, std::string& path, uint64_t& token, QueueItem* item) const {
@@ -60,12 +79,9 @@ int PlayQueue::nextAfter(uint64_t after, std::string& path, uint64_t& token, Que
         std::lock_guard<std::mutex> lk(m_);
         const int i = indexOfLocked(after);
         if (i < 0) return -1;
-        const size_t n = items_.size();
-        size_t j;
-        if (repeat_ == Repeat::One) j = static_cast<size_t>(i);
-        else if (static_cast<size_t>(i) + 1 < n) j = static_cast<size_t>(i) + 1;
-        else if (repeat_ == Repeat::All && n > 0) j = 0;
-        else return 0;
+        const int next = nextIndexLocked(static_cast<size_t>(i));
+        if (next < 0) return 0;
+        const size_t j = static_cast<size_t>(next);
         id = items_[j].item.id;
         token = items_[j].uid;
         if (item) *item = items_[j].item;
@@ -93,6 +109,7 @@ PlayQueue::~PlayQueue() {
     tickCv_.notify_all();
     if (tick_.joinable()) tick_.join();
     player_.setNextProvider(nullptr);
+    player_.setPreloadProvider(nullptr);
 }
 
 void PlayQueue::setForeignNext(FilePlayer::NextProvider next) {

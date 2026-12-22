@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/Card";
 import { translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
+import { preloadStatusText } from "@/utils/preloadStatus";
 
 /**
  * Az ASIO-hibakód lefordított oka (`ao.asioErr_<kód>`); ismeretlen kódnál általános
@@ -22,7 +23,7 @@ export function asioErrorReason(lang: LangCode, code: string): string {
 /**
  * Beállítások → Lejátszó fül (F-076):
  * - ReplayGain (off/track/album, előerősítés −15..+15 dB, túlvezérlés elleni védelem)
- * - Fájl betöltése memóriába (preload), Terhelés-tanácsadó (loadAdvisor)
+ * - Következő szám átmásolása előre (preload) és a hallott szám másolatának állapota (status.preload)
  * - Kizárólagos mód (WASAPI / ALSA / hog mode), hardveres hangerő (F-022 távoli tiltás)
  * - ASIO kimenet (Windows), Natív DSD / DoP (R12 ConfirmDialog figyelmeztetéssel!)
  */
@@ -66,6 +67,7 @@ export function PlayerTab({
   const noPlayer = caps.player !== true;
   const playerDisabled = readOnly || noPlayer;
   const asioPath = lastStatus?.path?.asio;
+  const preloadText = preloadStatusText(lang, lastStatus?.preload);
 
   return (
     <div className="flex flex-col gap-[var(--gap-bento,12px)] max-w-4xl" data-testid="settings-tab-player">
@@ -162,6 +164,11 @@ export function PlayerTab({
             <div className="text-[11px] text-ink-muted">{t("ao.preloadHint")}</div>
           </div>
         </label>
+        {preloadText && !noPlayer && (
+          <div className="ps-6 text-[11px] text-ink" data-testid="ao-preload-status">
+            {preloadText}
+          </div>
+        )}
       </Card>
 
       {/* Kizárólagos mód, ASIO és Natív DSD / DoP */}

@@ -1150,6 +1150,7 @@ int main(int argc, char* argv[]) {
         }
     });
     playerSel = selOut.get();
+    player::preload::removeStale();   // egy korábbi, összeomlott futás ott maradt másolatai (élő motoréhoz nem nyúl)
     player::FilePlayer filePlayer(std::move(selOut));
     filePlayer.setInputModifiedSink(
         [](void* ctx, bool m) noexcept { static_cast<player::ChainPlayerDsp*>(ctx)->setInputModified(m); },
@@ -1158,6 +1159,7 @@ int main(int argc, char* argv[]) {
 #else
     auto pwOut = std::make_unique<player::PwPlayerOutput>("aqulify_sink");
     pwPlayerRaw = pwOut.get();
+    player::preload::removeStale();   // egy korábbi, összeomlott futás ott maradt másolatai (élő motoréhoz nem nyúl)
     player::FilePlayer filePlayer(std::move(pwOut));
 #endif
     // Zenetár (2.x): a mentett zenei mappák, különben a Zene mappa; a bejárás a háttérben indul
@@ -2367,6 +2369,7 @@ int main(int argc, char* argv[]) {
         auto base = cb.statusFields;
         cb.statusFields = [&, base]() {
             std::string s = base ? base() : std::string();
+            s += ",\"preload\":" + filePlayer.preloadJson();   // a következő szám átmásolása előre: állapot, a kimaradás oka
             const double sr = std::max<uint32_t>(1, node.sampleRate.load());
             const uint32_t q = node.actualQuantum();
             ParamData p;

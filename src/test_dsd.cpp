@@ -1637,7 +1637,7 @@ int main() {
             auto outPtr = std::make_unique<SilentTestOutput>();
             SilentTestOutput* rawOut = outPtr.get();
             player::FilePlayer fp(std::move(outPtr));
-            fp.setPreload(true); // Ellenőrzi, hogy az előtöltés nem akad el virtuális ISO útvonalon
+            fp.setPreload(true); // Az előre másolás nem akad el virtuális ISO útvonalon, és az okot is megmondja
 
             // PCM mód
             std::string fpErr;
@@ -1649,6 +1649,8 @@ int main() {
             const auto mi1 = fp.info();
             CHECK(mi1.available && mi1.playing && mi1.fmtDsd == kDsdRate && mi1.title == "Nyitány - 1. tétel",
                   "FilePlayer PCM info hibás SACD ISO#1-re");
+            CHECK(fp.preloadJson() == "{\"state\":\"skipped\",\"reason\":\"sacd\",\"pct\":0,\"mb\":0.0}",
+                  "status.preload hibás SACD ISO-nál: " + fp.preloadJson());
             fp.seek(0.1);
             CHECK(fp.open(libIso.string() + "#2", &fpErr), "FilePlayer számváltás ISO#2 sikertelen: " + fpErr);
             CHECK(fp.info().title == "Finálé - 2. tétel", "FilePlayer számváltás után cím hibás");

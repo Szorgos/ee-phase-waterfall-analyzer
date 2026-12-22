@@ -421,7 +421,22 @@ export interface EngineStatusMessage {
   loadAdvisor?: LoadAdvisorState;
   upsample?: UpsampleStatus;
   liveUpsample?: LiveUpsampleState;
+  preload?: PreloadStatus;
   [key: string]: unknown;
+}
+
+/**
+ * A hallott szám előre készített másolatának állapota (`status.preload`; a motor `FilePlayer::preloadJson()`-ja). Régi
+ * motornál a mező hiányzik.
+ */
+export interface PreloadStatus {
+  /** `off`: kikapcsolva vagy nem szól szám; `copied`: a másolatból szól; `skipped`: az eredetiről. A `loading` fenntartva. */
+  state?: string;
+  /** `skipped` oka: direct, late, too_big, no_space, read_error, write_error, sacd, live */
+  reason?: string;
+  pct?: number;
+  /** A hallott fájl mérete (2^20 bájt); 0: nem ismert */
+  mb?: number;
 }
 
 /**

@@ -608,7 +608,7 @@ void testAttribution() {
         s.run(clean(), 2);
         const Decision& d = s.step(badT1(100));
         check(d.where == Where::Io && d.phase == Phase::Watch && d.sustained, "tartós T1 alacsony hányaddal: io, watch");
-        check(d.preloadHint, "helyi fájlnál a memóriába töltés felajánlható");
+        check(d.preloadHint, "helyi fájlnál a következő szám átmásolása felajánlható");
         s.facts.localFile = false;
         check(!s.step(badT1(100)).preloadHint, "hálózati forrásnál nem");
     }

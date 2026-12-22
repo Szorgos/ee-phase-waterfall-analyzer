@@ -290,6 +290,7 @@ struct Core {
         return playerExclusive() || (playerShared && playerShared->dspRunning() && filePlayer.isPlaying());
     }
     player::FilePlayer filePlayer{[this] {
+        player::preload::removeStale();   // egy korábbi, összeomlott futás ott maradt másolatai (élő motoréhoz nem nyúl)
         auto exclOut = std::make_unique<player::CoreAudioExclusiveOutput>();
         exclOut->setExclusiveDsp(&playerDsp);
         auto sharedOut = std::make_unique<player::CoreAudioPlayerOutput>();
@@ -522,7 +523,8 @@ struct Core {
             loadJson = loadWatcher->json(ov::LegacyLive{ filePlayer.underruns(), dspBypassed, filePlayer.upsampleThreadsInUse(),
                                                          filePlayer.dedicatedCoreApplied() },
                                          advisor->appliedJson());
-        return s + pb + ubuf + lbuf + loadJson;
+        // A következő szám átmásolása előre: állapot, a kimaradás oka
+        return s + pb + ubuf + lbuf + loadJson + ",\"preload\":" + filePlayer.preloadJson();
     }
 
     /**

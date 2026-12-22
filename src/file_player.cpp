@@ -14,8 +14,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <system_error>
 
 namespace ee_analyzer::player {
@@ -74,52 +72,190 @@ FilePlayer::~FilePlayer() {
     }
     cv_.notify_all();
     if (thread_.joinable()) thread_.join();
-}
-
-FilePlayer::TempCopy::~TempCopy() {
-    if (path.empty()) return;
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
-}
-
-namespace {
-/** UTF-8 szöveg <-> útvonal (Windowson is helyes; C++20-ban a u8string char8_t). */
-std::filesystem::path pathFromUtf8(const std::string& s) {
-#if defined(__cpp_char8_t)
-    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
-#else
-    return std::filesystem::u8path(s);
-#endif
-}
-std::string pathToUtf8(const std::filesystem::path& p) {
-    const auto u = p.u8string();
-    return std::string(reinterpret_cast<const char*>(u.data()), u.size());
-}
-
-/** Az előbetöltés helye: Linuxon a RAM-ban lévő futásidejű mappa (XDG_RUNTIME_DIR), máshol a rendszer ideiglenes mappája. */
-std::filesystem::path preloadDir() {
-    std::error_code ec;
-    if (const char* x = std::getenv("XDG_RUNTIME_DIR"); x && *x && std::filesystem::is_directory(x, ec)) return std::filesystem::path(x) / "aqulify-preload";
-    return std::filesystem::temp_directory_path(ec) / "aqulify-preload";
-}
-
-/** A fájl másolata az előbetöltés mappájába; üres: nem sikerült (vagy túl nagy). */
-std::string copyForPreload(const std::string& src, uint64_t maxBytes) {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    const uint64_t size = fs::file_size(pathFromUtf8(src), ec);
-    if (ec || size == 0 || size > maxBytes) return {};
-    const fs::path dir = preloadDir();
-    fs::create_directories(dir, ec);
-    static std::atomic<uint64_t> counter{0};
-    const fs::path dst = dir / ("p" + std::to_string(counter.fetch_add(1)) + pathFromUtf8(src).extension().string());
-    if (!fs::copy_file(pathFromUtf8(src), dst, fs::copy_options::overwrite_existing, ec) || ec) {
-        fs::remove(dst, ec);
-        return {};
+    {
+        std::lock_guard<std::mutex> lk(preMu_);
+        preQuit_ = true;
     }
-    return pathToUtf8(dst);
+    preCv_.notify_all();
+    if (preThread_.joinable()) preThread_.join();
 }
-} // namespace
+
+// ---------------------------------------------------------------- a következő szám átmásolása előre
+
+void FilePlayer::setPreload(bool on) {
+    if (on) {
+        std::lock_guard<std::mutex> lk(preMu_);
+        // A vezérlő szál indítja, nem a dekódoló: annak a magra rögzítését (dedicatedCore) a másoló szál örökölné
+        if (!preThread_.joinable()) preThread_ = std::thread([this] { preloadLoop(); });
+        preAsked_ = false;
+    }
+    preload_ = on;   // kikapcsoláskor a dekódoló szál vonja vissza a kérést
+}
+
+void FilePlayer::setPreloadProvider(PreloadProvider next) {
+    {
+        std::lock_guard<std::mutex> lk(preProviderMu_);
+        preProvider_ = std::move(next);
+    }
+    preAsked_ = false;
+}
+
+void FilePlayer::setPreloadOptions(preload::Options opt) {
+    std::lock_guard<std::mutex> lk(preMu_);
+    preOpt_ = std::move(opt);
+}
+
+void FilePlayer::dropPreloadLocked() {
+    preState_ = PreState::None;
+    prePath_.clear();
+    preCopy_.reset();   // a szóló számnak saját hivatkozása van: a fájl csak az utolsóval törlődik
+    preWhy_ = preload::Skip::None;
+}
+
+void FilePlayer::postPreload(bool active, uint64_t afterToken) {
+    {
+        std::lock_guard<std::mutex> lk(preMu_);
+        preActive_ = active;
+        preAfter_ = afterToken;
+        ++preGen_;
+        if (!active && preState_ != PreState::Copying) dropPreloadLocked();   // a félkészet a másoló szál törli
+    }
+    preCv_.notify_all();
+}
+
+void FilePlayer::updatePreloadLocked() {
+    const State st = state_.load();
+    if (!preload_.load() || segs_.empty() || (st != State::Playing && st != State::Paused)) {
+        if (prePosted_) postPreload(false, 0);
+        prePosted_ = false;
+        preAsked_ = false;
+        return;
+    }
+    // Egyszerre csak egy szám készül elő: ha a következő már az idővonalon van (vagy új hangfolyamra vár), az utána
+    // következő csak akkor, amikor az előző elhangzott, és a másolata is törlődött
+    if (segs_.size() != 1 || pending_ || preAsked_.exchange(true)) return;
+    prePosted_ = true;
+    postPreload(true, segs_.back().token);
+}
+
+std::string FilePlayer::preloadTarget(uint64_t afterToken) {
+    std::lock_guard<std::mutex> lk(preProviderMu_);
+    std::string path, iso;
+    uint32_t trk = 0;
+    if (!preProvider_ || !preProvider_(afterToken, path)) return {};
+    return splitVirtualPath(path, iso, trk, true) ? std::string() : path;   // több GB-os SACD ISO-t nem másolunk
+}
+
+bool FilePlayer::preloadAborted(const std::string& path, uint64_t& seen) {
+    for (;;) {
+        uint64_t after = 0;
+        {
+            std::unique_lock<std::mutex> lk(preMu_);
+            if (preQuit_) return true;
+            if (preGen_ == seen) {
+                // A lejátszó olvasása az első: amíg a puffere félig üres (pl. ugyanarról a lassú lemezről vagy
+                // hálózatról olvas), a másolás vár
+                const bool low = state_.load() == State::Playing && !eof_.load() && bufferedFrames() < ringCap_.load() / 2;
+                if (!low) return false;
+                preCv_.wait_for(lk, std::chrono::milliseconds(5));
+                continue;
+            }
+            if (!preActive_) return true;
+            seen = preGen_;
+            after = preAfter_;
+        }
+        if (preloadTarget(after) != path) {   // a sor változott, és már más szám következik
+            --seen;                            // a másoló szál újra kiértékeli a kérést
+            return true;
+        }
+    }
+}
+
+void FilePlayer::preloadLoop() {
+    std::shared_ptr<preload::Owner> owner;
+    std::unique_lock<std::mutex> lk(preMu_);
+    uint64_t seen = 0;
+    while (!preQuit_) {
+        if (preGen_ == seen) {
+            preCv_.wait(lk);
+            continue;
+        }
+        seen = preGen_;
+        if (!preActive_) {
+            dropPreloadLocked();
+            continue;
+        }
+        const uint64_t after = preAfter_;
+        lk.unlock();
+        const std::string path = preloadTarget(after);
+        lk.lock();
+        if (preQuit_ || preGen_ != seen) continue;
+        if (preState_ == PreState::Done && path == prePath_) continue;   // a másolata már kész
+        dropPreloadLocked();
+        if (path.empty()) continue;
+        prePath_ = path;
+        preState_ = PreState::Copying;
+        const preload::Options opt = preOpt_;
+        lk.unlock();
+        preload::Skip why = preload::Skip::None;
+        auto copy = preload::copyFile(path, owner, opt, [&] { return preloadAborted(path, seen); }, why);
+        lk.lock();
+        if (!copy && why == preload::Skip::None) {
+            dropPreloadLocked();   // megszakítva: a félkész fájl már törlődött
+            continue;
+        }
+        preState_ = copy ? PreState::Done : PreState::Failed;
+        preCopy_ = std::move(copy);
+        preWhy_ = why;
+    }
+    dropPreloadLocked();
+}
+
+std::shared_ptr<preload::TempCopy> FilePlayer::takePreload(const std::string& path, preload::Skip& why) {
+    std::shared_ptr<preload::TempCopy> copy;
+    {
+        std::lock_guard<std::mutex> lk(preMu_);
+        if (path != prePath_) return nullptr;
+        if (preState_ == PreState::Done) return preCopy_;
+        if (preState_ == PreState::Failed) {
+            why = preWhy_;
+            return nullptr;
+        }
+        if (preState_ != PreState::Copying) return nullptr;
+        // Nem készült el: a szám az eredetiről szól, a félkész másolat már nem kell
+        why = preload::Skip::Late;
+        preActive_ = false;
+        ++preGen_;
+    }
+    preCv_.notify_all();
+    return nullptr;
+}
+
+std::shared_ptr<preload::TempCopy> FilePlayer::copyInUseLocked(const std::string& path) const {
+    for (const Segment& s : segs_)
+        if (s.temp && s.path == path) return s.temp;
+    return nullptr;
+}
+
+std::string FilePlayer::preloadJson() const {
+    std::lock_guard<std::mutex> lk(m_);
+    const Segment* a = state_.load() != State::Idle ? audibleLocked() : nullptr;
+    const char* state = "off";
+    const char* reason = "";
+    uint64_t bytes = 0;
+    if (a && a->temp) {
+        state = "copied";
+        bytes = a->temp->bytes();
+    } else if (a && preload_.load()) {
+        state = "skipped";
+        reason = preload::skipName(a->skip);
+        bytes = a->bytes;
+    }
+    char b[128];
+    std::snprintf(b, sizeof(b), "{\"state\":\"%s\",\"reason\":\"%s\",\"pct\":%d,\"mb\":%.1f}", state, reason,
+                  a && a->temp ? 100 : 0, static_cast<double>(bytes) / (1024.0 * 1024.0));
+    return b;
+}
 
 float FilePlayer::gainFor(const TrackTags& t) const {
     const int mode = rgMode_.load();
@@ -221,20 +357,40 @@ bool FilePlayer::reopenAudible(bool dsdOnly, bool keepLeadOnRateChange) {
     return true;
 }
 
-std::unique_ptr<FilePlayer::Segment> FilePlayer::makeSegment(const std::string& path, std::string* error, uint64_t token, bool bypassUpsample) {
-    std::unique_ptr<TempCopy> temp;
+std::unique_ptr<FilePlayer::Segment> FilePlayer::makeSegment(const std::string& path, std::string* error, uint64_t token,
+                                                             bool bypassUpsample, bool fromQueue,
+                                                             std::shared_ptr<preload::TempCopy> temp) {
     std::string virtIso;
     uint32_t virtTrk = 0;
     const bool isVirtual = splitVirtualPath(path, virtIso, virtTrk, true);
-    if (preload_.load() && !isVirtual) {   // több GB-os SACD ISO-t soha nem másolunk előre a RAM-ba
-        std::string copy = copyForPreload(path, kPreloadMaxBytes);
-        if (!copy.empty()) temp = std::make_unique<TempCopy>(std::move(copy));
+    preload::Skip skip = isVirtual ? preload::Skip::Sacd : preload::Skip::Direct;
+    uint64_t bytes = 0;
+    if (!preload_.load() || isVirtual) {
+        temp.reset();
+    } else if (!temp) {
+        temp = takePreload(path, skip);
+        if (!temp) {
+            if (skip == preload::Skip::Late && !fromQueue) skip = preload::Skip::Direct;   // a felhasználó indította
+            bytes = preload::fileBytes(path);
+            uint64_t maxBytes;
+            { std::lock_guard<std::mutex> lk(preMu_); maxBytes = preOpt_.maxBytes; }
+            if (bytes > maxBytes) skip = preload::Skip::TooBig;
+        }
     }
-    const std::string actualPath = temp ? temp->path : path;
+    std::string actualPath = temp ? temp->path() : path;
     auto dec = openDecoder(actualPath, error);
+    if (!dec && temp) {   // a másolat elveszett vagy sérült: az eredeti szól
+        temp.reset();
+        skip = preload::Skip::WriteError;
+        bytes = preload::fileBytes(path);
+        actualPath = path;
+        dec = openDecoder(actualPath, error);
+    }
     if (!dec) return nullptr;
     auto s = std::make_unique<Segment>();
     s->temp = std::move(temp);
+    s->skip = skip;
+    s->bytes = bytes;
     s->gain = gainFor(dec->tags());
     s->path = path;
     s->channels = dec->channels();
@@ -284,7 +440,13 @@ bool FilePlayer::open(const std::string& path, std::string* error, uint64_t toke
 
 bool FilePlayer::openInternal(const std::string& path, std::string* error, uint64_t token, bool bypassUpsample, bool runBeforePlay) {
     std::string err;
-    auto seg = makeSegment(path, &err, token, bypassUpsample);
+    std::shared_ptr<preload::TempCopy> have;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        have = copyInUseLocked(path);
+    }
+    // A fájl megnyitása a m_ zár nélkül; a másolás soha nem ezen a szálon fut, ezért az indítás nem vár rá
+    auto seg = makeSegment(path, &err, token, bypassUpsample, /*fromQueue=*/false, std::move(have));
     if (!seg) {
         if (error) *error = err;
         return false;
@@ -305,6 +467,7 @@ bool FilePlayer::openStream(std::unique_ptr<AudioDecoder> dec, const std::string
     s->total = 0;           // ismeretlen hossz: nem tekerhető
     s->title = title;
     s->token = token;
+    s->skip = preload::Skip::Live;
     s->dec = std::move(dec);
     return openSegment(std::move(s), error);
 }
@@ -333,6 +496,7 @@ bool FilePlayer::openSegment(std::unique_ptr<Segment> seg, std::string* error) {
 
 void FilePlayer::replaceTrackLocked(std::unique_ptr<Segment> seg, bool streamStopped) {
     ++pauseWaitEpoch_;
+    preAsked_ = false;
     pausePending_.store(false, std::memory_order_release);
     settleEpoch_.fetch_add(1, std::memory_order_relaxed);   // kézi számváltás: a puffer ürül és újratölt
     out_->lock();                       // a render most nem fut: a puffer biztonságosan üríthető
@@ -376,6 +540,7 @@ void FilePlayer::replaceTrackLocked(std::unique_ptr<Segment> seg, bool streamSto
 
 bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* error, bool modeChanged) {
     ++pauseWaitEpoch_;
+    preAsked_ = false;
     pausePending_.store(false, std::memory_order_release);
     if (out_) out_->clearDspPauseFade();
     resetFadeRtLocked();
@@ -397,6 +562,7 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
             segs_.push_back(std::move(*seg));
             pending_.reset();
             ringFrames_ = std::max<size_t>(rate_, kChunkFrames * 2);
+            ringCap_ = ringFrames_;
             dopRing_.assign(ringFrames_ * 2, 0);
             wr_ = rd_ = played_ = base_ = 0;
             eof_ = finished_ = draining_ = false;
@@ -474,6 +640,7 @@ bool FilePlayer::startStreamLocked(std::unique_ptr<Segment> seg, std::string* er
     segs_.push_back(std::move(*seg));
     pending_.reset();
     ringFrames_ = std::max<size_t>(rate_, kChunkFrames * 2);   // kb. 1 s
+    ringCap_ = ringFrames_;
     ring_.assign(ringFrames_ * 2, 0.0f);
     modRing_.assign(ringFrames_, 0u);
     preDspModified_.store(false, std::memory_order_relaxed);
@@ -511,6 +678,7 @@ void FilePlayer::setNextProvider(NextProvider next) {
 
 void FilePlayer::dropPrefetched() {
     std::lock_guard<std::mutex> lk(m_);
+    preAsked_ = false;                  // a másoló szál is újra kérdez: más szám esetén a mostani másolás megszakad
     if (state_.load() == State::Idle || state_.load() == State::Ended || segs_.empty()) return;
     pending_.reset();
     out_->lock();                       // a render most nem fut: a puffer vége biztonságosan visszavehető
@@ -604,6 +772,7 @@ bool FilePlayer::reopenReleasedLocked() {
 void FilePlayer::stop() {
     std::lock_guard<std::mutex> lk(m_);
     stopLocked();
+    postPreload(false, 0);              // a kész másolat most törlődik, a félkészet a másoló szál törli
 }
 
 void FilePlayer::armFadeLocked(FadeCmd cmd) noexcept {
@@ -923,7 +1092,7 @@ bool FilePlayer::appendNextLocked() {
         std::string path;
         uint64_t token = 0;
         if (!next_(after, path, token)) return false;
-        auto seg = makeSegment(path, nullptr, token);
+        auto seg = makeSegment(path, nullptr, token, /*bypassUpsample=*/false, /*fromQueue=*/true, copyInUseLocked(path));
         if (!seg) { after = token; continue; }
         const bool nextDop = seg->dopRaw != nullptr;
         const uint32_t nextSrcRate = nextDop ? seg->dopRate : seg->dec->sampleRate();
@@ -941,6 +1110,7 @@ bool FilePlayer::appendNextLocked() {
         seg->start = segs_.back().end;
         seg->end = UINT64_MAX;
         segs_.push_back(std::move(*seg));
+        preAsked_ = false;
         return true;
     }
     return false;
@@ -1333,7 +1503,10 @@ void FilePlayer::decodeLoop() {
             if (load::pinCurrentThread(want)) coreApplied_ = (want >= 0 ? load::currentThreadAffinitySingle() : -1);
             else coreApplied_ = -1, coreWanted_ = -1;
         }
-        if (segs_.empty()) continue;
+        if (segs_.empty()) {
+            updatePreloadLocked();
+            continue;
+        }
         // a már elhangzott számok kiesnek (a hallott és a később következők maradnak)
         while (segs_.size() > 1 && audibleFrame() >= segs_.front().end) segs_.pop_front();
         if (finished_.load() && state_.load() == State::Playing && !pausePending_.load(std::memory_order_relaxed)) {
@@ -1359,6 +1532,7 @@ void FilePlayer::decodeLoop() {
             hb.beat("player: decode");
             fillLocked(std::chrono::steady_clock::now() + std::chrono::milliseconds(kFillSliceMs), &more);
         }
+        if (!more) updatePreloadLocked();   // csak teli puffernél: a szám indulását a másolás nem lassítja
     }
 }
 
