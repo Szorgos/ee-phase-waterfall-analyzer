@@ -116,6 +116,17 @@ export function OutputsPanel() {
         {mo.mode === "crossover" ? t("mo.xoverHint") : t("mo.zonesHint")}
       </p>
 
+      {/* Hangszóróvédelem: mikor juthat mégis teljes sávú hang a magassugárzóra */}
+      {mo.mode === "crossover" && (
+        <p
+          role="note"
+          className="m-0 px-2.5 py-1.5 rounded-[var(--r-ctl)] border border-warn/50 bg-warn/10 text-[11px] leading-relaxed text-warn-text"
+          data-testid="mo-xover-warn"
+        >
+          {t("mo.xoverWarn")}
+        </p>
+      )}
+
       {/* Üzemmód + Kimenetek száma */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2 text-[12px]">

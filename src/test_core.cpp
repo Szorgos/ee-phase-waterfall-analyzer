@@ -31,6 +31,7 @@
 #include "media_url.hpp"
 #include "external_url_allow.hpp"
 #include "multi_output_config.hpp"
+#include "crossover_guard.hpp"
 #include "audio_options.hpp"
 #include "device_follow.hpp"
 #ifndef _WIN32
@@ -6805,7 +6806,59 @@ static void testBridgeMeasurePersistN8() {
     fsx::remove_all(base, ec);
 }
 
+// Hangszóróvédelem (crossover_guard.hpp): mi áll vissza kérdés nélkül, és mi történik a válaszra
+static void testCrossoverGuard() {
+    std::printf("\nHangszóróvédelem: a keresztváltó indulása\n");
+    using namespace startup_restore;
+    using xguard::planChoice;
+    using xguard::planStart;
+    const auto same = [](const Parts& p, bool c, bool m, bool a) { return p.chain == c && p.multi == m && p.audio == a; };
+    multiout::MultiConfig mc;
+    mc.enabled = true;
+    mc.mode = multiout::Mode::Crossover;
+    bool ok = xguard::crossoverLive(mc);
+    mc.enabled = false;
+    ok = ok && !xguard::crossoverLive(mc);
+    mc.enabled = true;
+    mc.mode = multiout::Mode::Zones;
+    CHECK(ok && !xguard::crossoverLive(mc), "élő keresztváltó: csak bekapcsolva és keresztváltó módban");
+
+    Pref ask, always, never;
+    ask.mode = Mode::Ask;
+    always.mode = Mode::Always;
+    always.parts = { true, true, false };
+    never.mode = Mode::Never;
+    auto s = planStart(ask, { true, true, true }, true);
+    CHECK(same(s.now, false, true, false) && s.ask && s.autoCrossover, "kérdezzen: a keresztváltó azonnal, a kérdés a többiről szól");
+    s = planStart(ask, { false, true, false }, true);
+    CHECK(same(s.now, false, true, false) && !s.ask, "kérdezzen: csak keresztváltó van mentve, nincs mit kérdezni");
+    s = planStart(ask, { false, true, false }, false);
+    CHECK(same(s.now, false, false, false) && s.ask && !s.autoCrossover, "kérdezzen: a független zónákról kérdez, addig nem élnek");
+    s = planStart(ask, { false, false, false }, false);
+    CHECK(same(s.now, false, false, false) && !s.ask, "kérdezzen: mentett adat nélkül nincs kérdés");
+    s = planStart(always, { true, true, true }, true);
+    CHECK(same(s.now, true, true, false) && !s.ask && !s.autoCrossover, "mindig: a beállított részek, kérdés nélkül");
+    s = planStart(never, { true, true, true }, true);
+    CHECK(same(s.now, false, false, false) && !s.ask && !s.autoCrossover, "soha: semmi nem áll vissza, a keresztváltó sem");
+
+    auto c = planChoice(true, { true, false, true }, true);
+    CHECK(same(c.apply, true, false, true) && same(c.remember, true, true, true) && !c.dropCrossover,
+          "visszaállítás: a már élő keresztváltót nem írja felül, „mindig” esetén megjegyzi");
+    c = planChoice(true, { true, true, false }, false);
+    CHECK(same(c.apply, true, true, false) && same(c.remember, true, true, false), "visszaállítás keresztváltó nélkül: a kijelölt részek");
+    c = planChoice(false, { true, true, true }, true);
+    CHECK(same(c.apply, false, false, false) && !anyPart(c.remember) && c.dropCrossover, "alapállapot: a keresztváltó lekapcsol");
+    c = planChoice(false, { true, true, true }, false);
+    CHECK(!anyPart(c.apply) && !c.dropCrossover, "alapállapot keresztváltó nélkül: nincs teendő");
+}
+
 int main(int argc, char** argv) {
+    // "test_core xguard": csak a hangszóróvédelem döntései
+    if (argc > 1 && std::string(argv[1]) == "xguard") {
+        testCrossoverGuard();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a hangszóróvédelem döntései sikeresek\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core n8": a szobamérések megőrzésének hídtesztje (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "n8") {
         testBridgeMeasurePersistN8();
@@ -6915,6 +6968,7 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
     testMultiOutStorageImpl();
 #endif
+    testCrossoverGuard();
     testBridgeWayEqImpl();
     testBridgeMultiOutRemoteAuth();
     testUpsampleOptionsK17();

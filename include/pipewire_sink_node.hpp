@@ -673,6 +673,7 @@ private:
     uint32_t appliedParamSeq_ = 0;
     uint32_t appliedMultiSeq_ = 0;
     bool multiOn_ = false;                            // csak a hangszál
+    bool crossoverOn_ = false;                        // csak a hangszál: élő keresztváltó (teljes sáv nem szólhat)
     multiout::MultiOutputEngine multi_;
     multiout::SeqBox<multiout::MultiConfig> multiCfg_;
     std::unique_ptr<ZoneBus> bus_ = std::make_unique<ZoneBus>();   // a kimenetek jele a fő hangszáltól a streamekhez
@@ -2671,6 +2672,7 @@ private:
             if (self->multiCfg_.tryRead(mc, readSeq)) {
                 self->multi_.applyConfigRT(mc);
                 self->multiOn_ = mc.enabled;
+                self->crossoverOn_ = mc.enabled && mc.mode == multiout::Mode::Crossover;
                 self->appliedMultiSeq_ = readSeq;
             }
         }
@@ -2691,6 +2693,11 @@ private:
             // A futó beállításból, a feldolgozás után: módváltásnál a régi mód az úsztatás végéig él
             const auto& cfg = self->multi_.config();
             self->bus_->publish(cfg.mode == multiout::Mode::Crossover, cfg.numOutputs, oL, oR, n, pwt.now, sr);
+        } else if (self->crossoverOn_) {
+            // A munkapuffernél nagyobb quantum: a keresztváltó nem fut le, teljes sáv helyett csend (hangszóróvédelem)
+            std::memset(outL, 0, n * sizeof(float));
+            std::memset(outR, 0, n * sizeof(float));
+            self->bus_->bypass(outL, outR, n, sr);
         } else {
             self->chain.process(outL, outR, n);
             self->bus_->bypass(outL, outR, n, sr);
