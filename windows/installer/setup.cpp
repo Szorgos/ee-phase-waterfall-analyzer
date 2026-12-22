@@ -58,6 +58,7 @@ struct Result {
     bool apoIntegrated = false;
     bool apoIncomplete = false;   // van Equalizer APO a gépen, de hiányos: nem épültünk be
     std::wstring apoConfigLink;   // nem üres: az Equalizer APO config mappája vagy config.txt-je hivatkozás, ezért nem épültünk be
+    bool apoOldPluginLeft = false;   // ilyenkor egy korábbi telepítés pluginja az Equalizer APO mappájában maradt
     bool apoInstalledNow = false;
     cable::Result cable;   // a hangkábel lépésének eredménye (NotRequested, ha nem kérték)
     std::wstring message;
@@ -233,7 +234,10 @@ public:
             bool pluginInUse = false, configUnsafe = false;
             if (dllData) res.apoIntegrated = integrateEqApo(apo, dllData, dllSize, log, &pluginInUse, &configUnsafe);
             if (configUnsafe) res.apoConfigLink = apo.configPath;   // a záró oldal is megmondja, miért nem épültünk be
-            regWriteDword(HKEY_LOCAL_MACHINE, kAppKey, L"EqApoIntegrated", res.apoIntegrated ? 1 : 0);
+            // Ha most nem írhattunk a config mappába, de egy korábbi telepítés pluginja bent maradt, az Equalizer APO
+            // azt használhatja tovább: a záró oldal ezt mondja, és a korábbi beépülés jelzőjét sem írjuk át
+            res.apoOldPluginLeft = configUnsafe && eqApoPluginPresent(apo);
+            if (!res.apoOldPluginLeft) regWriteDword(HKEY_LOCAL_MACHINE, kAppKey, L"EqApoIntegrated", res.apoIntegrated ? 1 : 0);
             // Frissítés: a régi plugin a hangszolgáltatás újraindításáig betöltve maradna (lásd restartAudioService)
             if (res.apoIntegrated && pluginInUse) restartAudioService(log);
         } else if (opt.integrateApo && apo.incomplete) {
@@ -347,19 +351,35 @@ int runUninstall(bool silent) {
         fetch::WorkDir work;
         const std::wstring copy = work.create() ? work.file(L"Aqulify-uninstall.exe") : std::wstring();
         if (!copy.empty() && CopyFileW(self, copy.c_str(), TRUE)) {
-            const std::wstring args = std::wstring(L"/uninstall /fromtemp") + (silent ? L" /S" : L"");
+            // A másolat megvárja a kilépésünket (/parent:<folyamatazonosító>), hogy a telepítési mappában lévő
+            // példányunk már ne legyen használatban, amikor törölni kezd
+            const std::wstring args = std::wstring(L"/uninstall /fromtemp /parent:") + std::to_wstring(GetCurrentProcessId()) +
+                                      (silent ? L" /S" : L"");
             SHELLEXECUTEINFOW sei{};
             sei.cbSize = sizeof(sei);
+            // Az indítás a visszatérésig befejeződik, és megkapjuk a folyamat leíróját: így a másolat biztosan fut
+            // (a fájlja használatban van), mielőtt a munkamappa megszűnésekor törölni próbálnánk
+            sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS;
             sei.lpFile = copy.c_str();
             sei.lpParameters = args.c_str();
             sei.lpDirectory = haveSysDir ? sysDir : nullptr;
             sei.nShow = SW_SHOWNORMAL;
             // Sikeres indítás után a munkamappa megszűnésekor (itt, a kilépéskor) a futó másolat és a mappája
             // újraindításkori törlésre kerül; a bejegyzés útvonala csak rendszergazdának írható helyre mutat
-            if (ShellExecuteExW(&sei)) return 0;
+            if (ShellExecuteExW(&sei)) {
+                if (sei.hProcess) CloseHandle(sei.hProcess);
+                return 0;
+            }
         }
-        // Védett mappa nélkül helyben folytatjuk (a felhasználó ideiglenes mappáját nem használjuk): a saját, futó
-        // fájlunk ilyenkor nem törölhető, a záró üzenet megmondja, hogy a mappa a helyén maradt
+        // Védett mappa nélkül, vagy ha a másolat nem indult el, helyben folytatjuk (a felhasználó ideiglenes mappáját
+        // nem használjuk): a saját, futó fájlunk ilyenkor nem törölhető, a záró üzenet megmondja, hogy a mappa a helyén maradt
+    } else if (const size_t at = cmd.find(L"/parent:"); at != std::wstring::npos) {
+        // Másolatként futunk: megvárjuk, amíg az indító példány kilép (legfeljebb 15 másodpercig)
+        const DWORD parent = wcstoul(cmd.c_str() + at + 8, nullptr, 10);
+        if (HANDLE p = parent ? OpenProcess(SYNCHRONIZE, FALSE, parent) : nullptr) {
+            WaitForSingleObject(p, 15000);
+            CloseHandle(p);
+        }
     }
 
     if (!silent &&
@@ -829,7 +849,8 @@ private:
                 if (result_.ok) {
                     SetWindowTextW(lblFinTitle_, T(Msg::setup_doneTitle).c_str());
                     std::wstring t = !result_.apoConfigLink.empty()
-                                         ? T(Msg::setup_doneApoConfigLink, "path", result_.apoConfigLink)
+                                         ? T(result_.apoOldPluginLeft ? Msg::setup_doneApoConfigLinkOld : Msg::setup_doneApoConfigLink,
+                                             "path", result_.apoConfigLink)
                                          : T(result_.apoIntegrated ? Msg::setup_doneIntegrated
                                              : result_.apoIncomplete ? Msg::setup_doneApoIncomplete
                                              : Msg::setup_doneAnalyzer);

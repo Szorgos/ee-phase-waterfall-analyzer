@@ -823,6 +823,117 @@ int main() {
               !exists(foreignCfgFile + L".aqulify-backup") && !exists(foreignCfgFile + L".aether-tmp"),
               "az idegen mappában semmi nem változott (a beillesztő sor és az Aqulify.txt is ott maradt), a plugin sem került a helyére");
         RemoveDirectoryW(cfgDir.c_str());   // csak maga a csatolási pont
+
+        // g) ANSI kódlapon mentett config.txt (nem érvényes UTF-8): az ékezetes sorok bájtjai nem változhatnak.
+        //    A bájtok a közép-európai kódlap szerinti „Hangszórók (Régi kártya) őű”.
+        auto fileId = [](const std::wstring& p) {
+            BY_HANDLE_FILE_INFORMATION bi{};
+            HANDLE h = CreateFileW(p.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                   OPEN_EXISTING, 0, nullptr);
+            if (h == INVALID_HANDLE_VALUE) return 0ull;
+            GetFileInformationByHandle(h, &bi);
+            CloseHandle(h);
+            return (static_cast<unsigned long long>(bi.nFileIndexHigh) << 32) | bi.nFileIndexLow;
+        };
+        const std::string deviceLine = "Device: Hangsz\xF3r\xF3k (R\xE9gi k\xE1rtya) \xF5\xFB\r\n";
+        const std::string ansi = deviceLine + "Preamp: -3 dB\r\n";
+        const std::string addedBytes = narrowUtf8(added);
+        fresh();
+        putBytes(cfgFile, ansi);
+        CHECK(integrate() && bytesOf(cfgFile) == ansi + addedBytes && bytesOf(backup) == ansi,
+              "ANSI-s, ékezetes config.txt: beépülés után az eredeti bájtok változatlanok, a beillesztő sor a végén van");
+        const unsigned long long idAnsi = fileId(cfgFile);
+        CHECK(integrate() && bytesOf(cfgFile) == ansi + addedBytes && idAnsi != 0 && fileId(cfgFile) == idAnsi,
+              "ANSI-s config.txt újrafuttatva: nincs dupla sor, és a fájlt nem írta újra");
+        {
+            std::vector<std::wstring> left;
+            removeEqApoIntegrationIn(apo, log, &left);
+            CHECK(left.empty() && bytesOf(cfgFile) == ansi, "ANSI-s config.txt: eltávolítás után bájtra az eredeti (az ékezetes Device: sor is)");
+        }
+        // kézzel felvett plugin sor ANSI-s fájlban: kikapcsolja, a többi bájt marad
+        fresh();
+        const std::string manual = "VSTPlugin: Library \"Aqulify\\Aqulify.dll\"\r\n";
+        putBytes(cfgFile, ansi + manual);
+        CHECK(integrate() &&
+                  bytesOf(cfgFile) == ansi + narrowUtf8(L"# (Aqulify telepítő: kikapcsolva, az Aqulify.txt beillesztés helyettesíti) ") + manual + addedBytes,
+              "ANSI-s config.txt kézi plugin sorral: a sor kikapcsolva, minden más bájt változatlan");
+        // a megjegyzéssorunkat egy szerkesztő a rendszer kódlapjára mentette át: eltávolításkor így is felismerjük
+        {
+            BOOL lossy = FALSE;
+            const std::wstring comment = kIncludeComment;
+            char acp[256] = {};
+            const int n = WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, comment.data(), static_cast<int>(comment.size()), acp, 255, nullptr, &lossy);
+            if (n > 0 && !lossy) {
+                fresh();
+                putBytes(cfgFile, ansi + std::string(acp, static_cast<size_t>(n)) + "\r\n" + narrowUtf8(kIncludeLine) + "\r\n");
+                std::vector<std::wstring> left;
+                removeEqApoIntegrationIn(apo, log, &left);
+                CHECK(left.empty() && bytesOf(cfgFile) == ansi, "a rendszer kódlapjára átmentett megjegyzéssor is kikerül, a többi bájt marad");
+            } else {
+                ++g_skip;
+                std::printf("  [KIHAGYVA] a megjegyzéssor ezen a gépen nem írható le a rendszer kódlapján (kódlap: %u)\n", GetACP());
+            }
+        }
+        // érvényes UTF-8 fájlnál is: ha nincs változás, a fájlt nem írja újra
+        fresh();
+        putBytes(cfgFile, plain);
+        const bool first = integrate();
+        const unsigned long long idPlain = fileId(cfgFile);
+        CHECK(first && integrate() && idPlain != 0 && fileId(cfgFile) == idPlain, "UTF-8-as config.txt újrafuttatva: változás nélkül nem írja újra a fájlt");
+
+        // h) A config.txt hivatkozás, de egy korábbi telepítés pluginja bent van: ezt a telepítő külön jelzi
+        fresh();
+        CHECK(!eqApoPluginPresent(apo), "friss mappában nincs korábbi plugin");
+        createDirs(pluginDir);
+        putBytes(pluginDll, "regi plugin");
+        if (CreateSymbolicLinkW(cfgFile.c_str(), foreign.c_str(), 0x2)) {
+            bool unsafe = false;
+            CHECK(!integrate(&unsafe) && unsafe && eqApoPluginPresent(apo) && bytesOf(pluginDll) == "regi plugin" && bytesOf(foreign) == foreignText,
+                  "hivatkozott config.txt mellett a korábbi plugin a helyén maradt (nem frissült), és ez lekérdezhető");
+            DeleteFileW(cfgFile.c_str());
+        } else {
+            ++g_skip;
+            std::printf("  [KIHAGYVA] szimbolikus hivatkozás itt nem hozható létre\n");
+        }
+
+        // i) A config.txt-t más program nyitva tartja, és az újrapróbálásig át is írja: a módosításunk a friss
+        //    tartalomra kerül, a közben mentett sor nem vész el. (A várakozás helyén a teszt végzi el az átírást.)
+        {
+            const auto oldHook = configRetryHook();
+            const std::string freshLine = "Preamp: -9 dB\r\n", laterLine = "Preamp: -1 dB\r\n";
+            int waits = 0;
+            fresh();
+            putBytes(cfgFile, plain);
+            HANDLE held = lockFile(cfgFile);
+            configRetryHook() = [&](int) {
+                if (waits++ != 0) return;
+                CloseHandle(held);
+                putBytes(cfgFile, plain + freshLine);
+            };
+            CHECK(held != INVALID_HANDLE_VALUE && integrate() && waits == 1 && bytesOf(cfgFile) == plain + freshLine + addedBytes,
+                  "beépülés közben átírt config.txt: a frissen mentett sor megmaradt, a beillesztő sor a friss tartalom végére került");
+            waits = 0;
+            held = lockFile(cfgFile);
+            configRetryHook() = [&](int) {
+                if (waits++ != 0) return;
+                CloseHandle(held);
+                putBytes(cfgFile, plain + freshLine + addedBytes + laterLine);
+            };
+            std::vector<std::wstring> left;
+            removeEqApoIntegrationIn(apo, log, &left);
+            CHECK(held != INVALID_HANDLE_VALUE && left.empty() && waits == 1 && bytesOf(cfgFile) == plain + freshLine + laterLine,
+                  "eltávolítás közben átírt config.txt: a frissen mentett sor megmaradt, csak a saját sorok kerültek ki");
+            // végig nyitva tartott fájl: véges számú próbálkozás után feladja, és nem ír bele
+            fresh();
+            putBytes(cfgFile, plain);
+            waits = 0;
+            configRetryHook() = [&](int) { ++waits; };
+            HANDLE never = lockFile(cfgFile);
+            CHECK(!integrate() && waits == 4 && bytesOf(cfgFile) == plain && !exists(tmpFile),
+                  "végig nyitva tartott config.txt: négy újrapróbálás után feladja, a fájl változatlan");
+            if (never != INVALID_HANDLE_VALUE) CloseHandle(never);
+            configRetryHook() = oldHook;
+        }
         CHECK(g_scheduled.empty(), "a config mappa műveletei semmit nem jegyeztek be az újraindításkori listára");
 
         deleteTreeImpl(apoDir, Defer::Never);
@@ -925,6 +1036,146 @@ int main() {
         deleteTreeImpl(music, Defer::Never);
         deleteTreeImpl(realHome, Defer::Never);
         deleteTreeImpl(outside, Defer::Never);
+        g_scheduled.clear();
+    }
+
+    // ---------------------------------------------------------------- 5. régi program: beállítások és telepítési mappa
+    std::printf("\n[5] Régi program: a beállítások átvétele és a régi telepítési mappa\n");
+    {
+        const std::wstring oldData = joinPath(tmp, L"regi-adat"), newData = joinPath(tmp, L"uj-adat");
+        const std::wstring secret = joinPath(tmp, L"titok.bin"), elsewhere = joinPath(tmp, L"masik-hely");
+        std::vector<std::wstring> lines;
+        Logger log = [&](const std::wstring& s) { lines.push_back(s); };
+        auto mentions = [&](const std::wstring& what) {
+            return std::any_of(lines.begin(), lines.end(), [&](const std::wstring& l) { return l.find(what) != std::wstring::npos; });
+        };
+        auto reset = [&] {
+            for (const auto& d : { oldData, newData, elsewhere }) {
+                RemoveDirectoryW(d.c_str());   // ha csatolási pont, csak az tűnik el
+                deleteTreeImpl(d, Defer::Never);
+                createDirs(d);
+            }
+            writeText(secret, "titkos");
+            lines.clear();
+            g_scheduled.clear();
+        };
+        auto take = [&] { return takeOverSettings(oldData, newData, { L"params.bin", L"ir.bin" }, log); };
+        const std::wstring oldParams = joinPath(oldData, L"params.bin"), newParams = joinPath(newData, L"params.bin");
+
+        // a) rendes átvétel; a meglévő sajátot nem írja felül
+        reset();
+        writeFileBytes(oldParams, "P\0\x01\xFF", 4);
+        writeText(joinPath(oldData, L"ir.bin"), "IR");
+        std::vector<char> got;
+        CHECK(take() == 2 && readFileBytes(newParams, got) && got == std::vector<char>({ 'P', '\0', '\x01', '\xFF' }) &&
+                  readText(joinPath(newData, L"ir.bin")) == "IR" && exists(oldParams),
+              "a régi params.bin és ir.bin bájtra azonosan átkerült, a forrás megmaradt");
+        reset();
+        writeText(oldParams, "regi");
+        writeText(newParams, "sajat");
+        CHECK(take() == 0 && readText(newParams) == "sajat", "ha az Aqulify-nak már van sajátja, nem írja felül");
+
+        // b) idegen params.bin: hivatkozás egy titkos fájlra – nem másolja ki
+        reset();
+        if (CreateSymbolicLinkW(oldParams.c_str(), secret.c_str(), 0x2)) {
+            CHECK(take() == 0 && !exists(newParams) && mentions(oldParams), "szimbolikus hivatkozás a params.bin helyén: nem veszi át, és a napló megnevezi");
+        } else {
+            ++g_skip;
+            std::printf("  [KIHAGYVA] szimbolikus hivatkozás itt nem hozható létre\n");
+        }
+        reset();
+        if (CreateHardLinkW(oldParams.c_str(), secret.c_str(), nullptr)) {
+            CHECK(take() == 0 && !exists(newParams) && mentions(oldParams), "idegen fájl második neve a params.bin helyén: nem veszi át");
+            DeleteFileW(oldParams.c_str());
+        } else {
+            ++g_skip;
+            std::printf("  [KIHAGYVA] kemény hivatkozás itt nem hozható létre\n");
+        }
+
+        // c) hivatkozott célmappa: nem ír a hivatkozás céljába
+        reset();
+        writeText(oldParams, "regi");
+        RemoveDirectoryW(newData.c_str());
+        CHECK(makeJunction(newData, elsewhere) && take() == 0 && !exists(joinPath(elsewhere, L"params.bin")) && mentions(newData),
+              "a célmappa csatolási pont: semmi nem került a hivatkozás céljába, és a napló megnevezi");
+        RemoveDirectoryW(newData.c_str());
+        // a célban a néven hivatkozás áll: nem ír bele
+        reset();
+        writeText(oldParams, "regi");
+        if (CreateSymbolicLinkW(newParams.c_str(), secret.c_str(), 0x2)) {
+            CHECK(take() == 0 && readText(secret) == "titkos" && isReparse(newParams), "a célban hivatkozás áll a néven: a célfájl érintetlen");
+            DeleteFileW(newParams.c_str());
+        }
+        // a forrásmappa csatolási pont: nem olvas a hivatkozás céljából
+        reset();
+        writeText(joinPath(elsewhere, L"params.bin"), "mashonnan");
+        RemoveDirectoryW(oldData.c_str());
+        CHECK(makeJunction(oldData, elsewhere) && take() == 0 && !exists(newParams) && mentions(oldData),
+              "a forrásmappa csatolási pont: nem vesz át semmit a hivatkozás céljából");
+        RemoveDirectoryW(oldData.c_str());
+
+        // c2) ha az átvétel elmarad, a régi adatmappa megmarad; ha az Aqulify-nak már van sajátja, az nem hiba
+        reset();
+        writeText(oldParams, "regi");
+        HANDLE busy = CreateFileW(oldParams.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(busy != INVALID_HANDLE_VALUE && !migrateLegacyData(oldData, newData, log) && exists(oldParams) && !exists(newParams) && mentions(oldData),
+              "zárolt régi params.bin: nem vehető át, ezért a régi adatmappa megmarad, és a napló megnevezi");
+        if (busy != INVALID_HANDLE_VALUE) CloseHandle(busy);
+        lines.clear();
+        CHECK(migrateLegacyData(oldData, newData, log) && readText(newParams) == "regi" && !exists(oldData) && !mentions(oldData),
+              "a zárolás után újra: a beállítás átkerül, és a régi adatmappa eltűnik");
+        reset();
+        writeText(oldParams, "regi");
+        writeText(newParams, "sajat");
+        CHECK(migrateLegacyData(oldData, newData, log) && readText(newParams) == "sajat" && !exists(oldData),
+              "ha az Aqulify-nak már van sajátja: ez nem hiba, a régi adatmappa törlődik");
+        reset();
+        if (CreateHardLinkW(oldParams.c_str(), secret.c_str(), nullptr)) {
+            CHECK(!migrateLegacyData(oldData, newData, log) && exists(oldParams) && !exists(newParams) && readText(secret) == "titkos",
+                  "elutasított (idegen fájlra mutató) params.bin: a régi adatmappa megmarad");
+            DeleteFileW(oldParams.c_str());
+        }
+        reset();
+        writeText(oldParams, "regi");
+        RemoveDirectoryW(newData.c_str());
+        CHECK(makeJunction(newData, elsewhere) && !migrateLegacyData(oldData, newData, log) && exists(oldParams),
+              "hivatkozott célmappa: nincs átvétel, a régi adatmappa megmarad");
+        RemoveDirectoryW(newData.c_str());
+        reset();
+        CHECK(migrateLegacyData(oldData, newData, log) && !exists(oldData) && lines.empty(), "üres régi adatmappa: nincs mit átvenni, a mappa törlődik");
+        CHECK(g_scheduled.empty(), "az átvétel semmit nem jegyzett be az újraindításkori listára");
+
+        // d) régi telepítési mappa egyéni helyen: az idegen fájlok megmaradnak
+        const std::wstring oldName = std::wstring(L"Aether") + L"Audio";
+        const std::wstring custom = joinPath(tmp, L"Zene-regi"), onlyOld = joinPath(tmp, L"csak-regi");
+        auto put = [](const std::wstring& dir, const std::wstring& rel) {
+            const std::wstring p = joinPath(dir, rel);
+            createDirs(parentDir(p));
+            return writeText(p, "x");
+        };
+        for (const auto& f : legacyOwnFiles(oldName)) {
+            put(custom, f);
+            put(onlyOld, f);
+        }
+        put(custom, L"dal.flac");
+        put(custom, L"album\\01.flac");
+        put(custom, L"gui\\sajat.css");
+        lines.clear();
+        OwnRemoval rm = removeLegacyInstallDir(custom, oldName, log);
+        CHECK(rm.foreignLeft && !rm.gone && exists(joinPath(custom, L"dal.flac")) && exists(joinPath(custom, L"album\\01.flac")) &&
+                  exists(joinPath(custom, L"gui\\sajat.css")),
+              "régi egyéni mappa: az idegen fájlok és mappák megmaradtak");
+        CHECK(!exists(joinPath(custom, oldName + L".exe")) && !exists(joinPath(custom, L"Uninstall.exe")) && !exists(joinPath(custom, L"plugin")) &&
+                  !exists(joinPath(custom, L"gui\\three.min.js")) && !exists(joinPath(custom, L"OLVASS_EL.md")),
+              "a régi program saját fájljai és a kiürült almappája eltűntek");
+        CHECK(mentions(custom), "a napló megnevezi a megmaradt mappát");
+        lines.clear();
+        rm = removeLegacyInstallDir(onlyOld, oldName, log);
+        CHECK(rm.gone && !rm.foreignLeft && !exists(onlyOld) && lines.empty(), "csak a régi program fájljait tartalmazó mappa teljesen eltűnik, üzenet nélkül");
+        CHECK(g_scheduled.empty(), "a régi mappa takarítása semmit nem jegyzett be az újraindításkori listára");
+
+        for (const auto& d : { oldData, newData, elsewhere, custom }) deleteTreeImpl(d, Defer::Never);
+        DeleteFileW(secret.c_str());
         g_scheduled.clear();
     }
 

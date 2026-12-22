@@ -984,11 +984,38 @@ inline EqApoInfo detectEqApo() {
 
 // A külső telepítő letöltése, ellenőrzése és indítása: verified_fetch.hpp (védett mappa, rögzített SHA-256, zárolt indítás)
 
-/** config.txt kódolás-megtartó olvasása (UTF-8 BOM-mal/nélkül, UTF-16LE). */
+/**
+ * config.txt kódolás-megtartó olvasása (UTF-8 BOM-mal/nélkül, UTF-16LE). Ha a fájl nem érvényes UTF-8 (jellemzően a
+ * rendszer ANSI kódlapján mentett, ékezetes eszköznévvel), `Bytes` módban bájtonként kezeljük: a `text` minden
+ * karaktere a fájl egy bájtja (0–255), így a meglévő tartalom bájtra változatlanul íródik vissza. A saját sorainkat
+ * ilyenkor UTF-8 bájtokként tesszük bele (ownText), és úgy is ismerjük fel (lineText).
+ */
 struct TextFile {
-    enum class Enc { Utf8, Utf8Bom, Utf16 } enc = Enc::Utf8;
+    enum class Enc { Utf8, Utf8Bom, Utf16, Bytes } enc = Enc::Utf8;
     std::wstring text;
 };
+
+/** Saját szövegünk abban az alakban, ahogy a `tf.text`-be illeszthető (Bytes módban UTF-8 bájtonként). */
+inline std::wstring ownText(const TextFile& tf, const std::wstring& s) {
+    if (tf.enc != TextFile::Enc::Bytes || s.empty()) return s;
+    const int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0, nullptr, nullptr);
+    std::string u(static_cast<size_t>(n > 0 ? n : 0), '\0');
+    if (n > 0) WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), u.data(), n, nullptr, nullptr);
+    std::wstring out;
+    for (const unsigned char c : u) out.push_back(static_cast<wchar_t>(c));
+    return out;
+}
+
+/** Egy sor olvasható alakja az összehasonlításhoz: Bytes módban a sor bájtjai a megadott kódlap szerint. */
+inline std::wstring lineText(const TextFile& tf, const std::wstring& line, UINT codePage) {
+    if (tf.enc != TextFile::Enc::Bytes || line.empty()) return line;
+    std::string b;
+    for (const wchar_t c : line) b.push_back(static_cast<char>(c & 0xFF));
+    const int n = MultiByteToWideChar(codePage, 0, b.data(), static_cast<int>(b.size()), nullptr, 0);
+    std::wstring out(static_cast<size_t>(n > 0 ? n : 0), L'\0');
+    if (n > 0) MultiByteToWideChar(codePage, 0, b.data(), static_cast<int>(b.size()), out.data(), n);
+    return out;
+}
 
 inline void decodeText(const std::vector<char>& b, TextFile& tf) {
     if (b.size() >= 2 && static_cast<unsigned char>(b[0]) == 0xFF && static_cast<unsigned char>(b[1]) == 0xFE) {
@@ -1003,9 +1030,18 @@ inline void decodeText(const std::vector<char>& b, TextFile& tf) {
         tf.enc = TextFile::Enc::Utf8Bom;
         off = 3;
     }
-    const int n = MultiByteToWideChar(CP_UTF8, 0, b.data() + off, static_cast<int>(b.size() - off), nullptr, 0);
+    const int len = static_cast<int>(b.size() - off);
+    const int n = len > 0 ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, b.data() + off, len, nullptr, 0) : 0;
+    if (len > 0 && n <= 0) {
+        // Nem érvényes UTF-8 (pl. ANSI kódlapon mentett ékezetes eszköznév): átkódolva az ékezetek elromlanának,
+        // ezért a fájl bájtjait egyenként visszük tovább, és a végén ugyanazokat írjuk vissza
+        tf.enc = TextFile::Enc::Bytes;
+        tf.text.clear();
+        for (const char c : b) tf.text.push_back(static_cast<wchar_t>(static_cast<unsigned char>(c)));
+        return;
+    }
     tf.text.assign(static_cast<size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, b.data() + off, static_cast<int>(b.size() - off), tf.text.data(), n);
+    if (n > 0) MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, b.data() + off, len, tf.text.data(), n);
 }
 
 inline std::vector<char> encodeText(const TextFile& tf) {
@@ -1015,6 +1051,8 @@ inline std::vector<char> encodeText(const TextFile& tf) {
         out.push_back(static_cast<char>(0xFE));
         const char* p = reinterpret_cast<const char*>(tf.text.data());
         out.insert(out.end(), p, p + tf.text.size() * 2);
+    } else if (tf.enc == TextFile::Enc::Bytes) {
+        for (const wchar_t c : tf.text) out.push_back(static_cast<char>(c & 0xFF));
     } else {
         if (tf.enc == TextFile::Enc::Utf8Bom) { out.push_back(static_cast<char>(0xEF)); out.push_back(static_cast<char>(0xBB)); out.push_back(static_cast<char>(0xBF)); }
         const int n = WideCharToMultiByte(CP_UTF8, 0, tf.text.data(), static_cast<int>(tf.text.size()), nullptr, 0, nullptr, nullptr);
@@ -1023,6 +1061,12 @@ inline std::vector<char> encodeText(const TextFile& tf) {
         WideCharToMultiByte(CP_UTF8, 0, tf.text.data(), static_cast<int>(tf.text.size()), out.data() + base, n, nullptr, nullptr);
     }
     return out;
+}
+
+/** Rövid várakozás a config.txt cseréjének újrapróbálása előtt (lásd ConfigDir::updateText); a tesztek kicserélik. */
+inline std::function<void(int)>& configRetryHook() {
+    static std::function<void(int)> hook = [](int) { Sleep(120); };
+    return hook;
 }
 
 /**
@@ -1056,10 +1100,33 @@ public:
     bool writeNew(const std::wstring& name, const void* data, size_t len) const {
         return ok() && treedel::writeChild(h_, path_, name, data, len, true);
     }
-    /** A szövegfájl cseréje egy lépésben, az eredeti kódolásában. */
-    bool replaceText(const std::wstring& name, const TextFile& tf) const {
-        const std::vector<char> out = encodeText(tf);
-        return ok() && treedel::replaceChild(h_, path_, name, out.data(), out.size());
+    /**
+     * Szövegfájl módosítása egy lépésben, az eredeti kódolásában: beolvassa, az `edit` módosítja a szöveget (igazat ad,
+     * ha változott), és az eredményt a fájl helyére teszi. Az Equalizer APO és a szerkesztője rövid időre megnyitva
+     * tarthatja a fájlt, ezért néhányszor röviden újrapróbáljuk; minden próbálkozás ÚJRA BEOLVASSA a fájlt, és a
+     * módosítást a friss tartalomra teszi, így a közben mentett változás nem vész el (az `edit` ezért többször is
+     * lefuthat). Közvetlenül a csere előtt még egyszer megnézi, hogy a fájl nem változott-e a beolvasás óta.
+     * @param createIfMissing ha a fájl nincs meg: üres szövegből indul, és létrehozza (különben Missing a válasz)
+     * @return Ok: a helyén van (vagy nem volt mit változtatni); Unsafe: a néven nem közönséges fájl áll; Failed
+     */
+    template <typename Edit>
+    treedel::ReadResult updateText(const std::wstring& name, Edit edit, bool createIfMissing) const {
+        if (!ok()) return treedel::ReadResult::Failed;
+        for (int attempt = 0;; ++attempt) {
+            TextFile tf;
+            std::vector<char> base;
+            const treedel::ReadResult r = read(name, tf, &base);
+            if (r == treedel::ReadResult::Unsafe || (r == treedel::ReadResult::Missing && !createIfMissing)) return r;
+            if (r != treedel::ReadResult::Failed) {
+                if (!edit(tf)) return treedel::ReadResult::Ok;
+                const std::vector<char> out = encodeText(tf);
+                std::vector<char> now;
+                if (treedel::readChild(h_, name, now) == r && now == base && treedel::replaceChild(h_, path_, name, out.data(), out.size()))
+                    return treedel::ReadResult::Ok;
+            }
+            if (attempt >= 4) return treedel::ReadResult::Failed;
+            configRetryHook()(attempt);
+        }
     }
     /** Fájl (vagy a helyén álló hivatkozás) törlése; a hivatkozás célja érintetlen. Igaz, ha már nincs ott. */
     bool remove(const std::wstring& name) const { return ok() && treedel::removeChild(h_, path_, name, 0, false, 0); }
@@ -1083,6 +1150,14 @@ inline bool hasLine(const std::wstring& text, const std::wstring& wanted) {
         pos = eol + 1;
     }
     return false;
+}
+
+/**
+ * Van-e Aqulify plugin az Equalizer APO mappájában. Ha a beépülés most nem sikerült, de egy korábbi telepítés
+ * pluginja ott maradt, az Equalizer APO azt használhatja tovább: a telepítő záró szövege ilyenkor ezt mondja.
+ */
+inline bool eqApoPluginPresent(const EqApoInfo& apo) {
+    return !apo.installPath.empty() && fileExists(joinPath(apo.installPath, L"VSTPlugins\\Aqulify\\Aqulify.dll"));
 }
 
 /**
@@ -1129,41 +1204,49 @@ inline bool integrateEqApo(const EqApoInfo& apo, const void* dll, size_t dllSize
     // Biztonsági másolat az eredeti config.txt-ről, egyszer: a már meglévő másolatot nem írjuk felül
     if (had == treedel::ReadResult::Ok) cfg.writeNew(L"config.txt.aqulify-backup", original.data(), original.size());
 
-    // Korábban kézzel (Configuration Editorral) felvett Aqulify plugin sorok kikapcsolása,
-    // különben a lánc kétszer futna
-    {
-        std::wstring out;
-        size_t pos = 0;
-        int disabled = 0;
-        while (pos < tf.text.size()) {
-            size_t eol = tf.text.find(L'\n', pos);
-            const size_t end = eol == std::wstring::npos ? tf.text.size() : eol + 1;
-            std::wstring line = tf.text.substr(pos, end - pos);
-            std::wstring low = line;
-            for (auto& c : low) c = static_cast<wchar_t>(towlower(c));
-            const size_t first = low.find_first_not_of(L" \t");
-            if (first != std::wstring::npos && low.compare(first, 10, L"vstplugin:") == 0 &&
-                low.find(L"aqulify.dll") != std::wstring::npos) {
-                line = L"# (Aqulify telepítő: kikapcsolva, az Aqulify.txt beillesztés helyettesíti) " + line;
-                ++disabled;
+    // A config.txt módosítása a fájl éppen aktuális tartalmán (újrapróbáláskor frissen beolvasva, lásd updateText)
+    int disabled = 0;
+    bool already = false;
+    const treedel::ReadResult wrote = cfg.updateText(
+        L"config.txt",
+        [&](TextFile& t) {
+            // Korábban kézzel (Configuration Editorral) felvett Aqulify plugin sorok kikapcsolása,
+            // különben a lánc kétszer futna
+            std::wstring out;
+            size_t pos = 0;
+            disabled = 0;
+            while (pos < t.text.size()) {
+                size_t eol = t.text.find(L'\n', pos);
+                const size_t end = eol == std::wstring::npos ? t.text.size() : eol + 1;
+                std::wstring line = t.text.substr(pos, end - pos);
+                std::wstring low = line;
+                for (auto& c : low) c = static_cast<wchar_t>(towlower(c));
+                const size_t first = low.find_first_not_of(L" \t");
+                if (first != std::wstring::npos && low.compare(first, 10, L"vstplugin:") == 0 &&
+                    low.find(L"aqulify.dll") != std::wstring::npos) {
+                    line = ownText(t, L"# (Aqulify telepítő: kikapcsolva, az Aqulify.txt beillesztés helyettesíti) ") + line;
+                    ++disabled;
+                }
+                out += line;
+                pos = end;
             }
-            out += line;
-            pos = end;
-        }
-        if (disabled > 0) {
-            tf.text = out;
-            log(aq_i18n::fmtw(aq_i18n::Msg::ops_manualDisabled, { { "n", std::to_string(disabled) } }));
-        }
+            if (disabled > 0) t.text = out;
+            // Ha a beillesztő sor már benne van, és más sem változott, a fájlt nem írjuk újra
+            already = hasLine(t.text, kIncludeLine);
+            if (already) return disabled > 0;
+            if (!t.text.empty() && t.text.back() != L'\n') t.text += L"\r\n";
+            t.text += ownText(t, kIncludeComment) + L"\r\n" + kIncludeLine + L"\r\n";
+            return true;
+        },
+        true);
+    if (wrote == treedel::ReadResult::Unsafe) {
+        if (configUnsafe) *configUnsafe = true;
+        log(aq_i18n::fmtw(aq_i18n::Msg::ops_errConfigLink, { { "path", aq_i18n::narrow(cfgPath) } }));
+        return false;
     }
-
-    if (hasLine(tf.text, kIncludeLine)) {
-        log(aq_i18n::trw(aq_i18n::Msg::ops_alreadyIncluded));
-        return cfg.replaceText(L"config.txt", tf);
-    }
-    if (!tf.text.empty() && tf.text.back() != L'\n') tf.text += L"\r\n";
-    tf.text += std::wstring(kIncludeComment) + L"\r\n" + kIncludeLine + L"\r\n";
-    if (!cfg.replaceText(L"config.txt", tf)) { log(aq_i18n::fmtw(aq_i18n::Msg::ops_errConfigWrite, { { "path", aq_i18n::narrow(cfgPath) } })); return false; }
-    log(aq_i18n::trw(aq_i18n::Msg::ops_chained));
+    if (wrote != treedel::ReadResult::Ok) { log(aq_i18n::fmtw(aq_i18n::Msg::ops_errConfigWrite, { { "path", aq_i18n::narrow(cfgPath) } })); return false; }
+    if (disabled > 0) log(aq_i18n::fmtw(aq_i18n::Msg::ops_manualDisabled, { { "n", std::to_string(disabled) } }));
+    log(aq_i18n::trw(already ? aq_i18n::Msg::ops_alreadyIncluded : aq_i18n::Msg::ops_chained));
     return true;
 }
 
@@ -1175,34 +1258,39 @@ inline bool integrateEqApo(const EqApoInfo& apo, const void* dll, size_t dllSize
 template <typename Pred>
 inline treedel::ReadResult dropConfigLines(const ConfigDir& cfg, Pred drop, bool* changed = nullptr) {
     if (changed) *changed = false;
-    TextFile tf;
-    const treedel::ReadResult r = cfg.read(L"config.txt", tf);
-    if (r == treedel::ReadResult::Missing) return treedel::ReadResult::Ok;
-    if (r != treedel::ReadResult::Ok) return r;
-    std::wstring out;
-    size_t pos = 0;
     bool found = false;
-    while (pos <= tf.text.size()) {
-        size_t eol = tf.text.find(L'\n', pos);
-        const bool last = eol == std::wstring::npos;
-        if (last) eol = tf.text.size();
-        std::wstring line = tf.text.substr(pos, eol - pos);
-        std::wstring trimmed = line;
-        while (!trimmed.empty() && (trimmed.back() == L'\r' || trimmed.back() == L' ')) trimmed.pop_back();
-        if (drop(trimmed)) {
-            found = true;
-        } else {
-            out += line;
-            if (!last) out += L'\n';
-        }
-        if (last) break;
-        pos = eol + 1;
-    }
-    if (!found) return treedel::ReadResult::Ok;
-    tf.text = out;
-    if (!cfg.replaceText(L"config.txt", tf)) return treedel::ReadResult::Failed;
-    if (changed) *changed = true;
-    return treedel::ReadResult::Ok;
+    // A sorokat a fájl éppen aktuális tartalmából vesszük ki (újrapróbáláskor frissen beolvasva, lásd updateText)
+    const treedel::ReadResult r = cfg.updateText(
+        L"config.txt",
+        [&](TextFile& tf) {
+            std::wstring out;
+            size_t pos = 0;
+            found = false;
+            while (pos <= tf.text.size()) {
+                size_t eol = tf.text.find(L'\n', pos);
+                const bool last = eol == std::wstring::npos;
+                if (last) eol = tf.text.size();
+                std::wstring line = tf.text.substr(pos, eol - pos);
+                std::wstring trimmed = line;
+                while (!trimmed.empty() && (trimmed.back() == L'\r' || trimmed.back() == L' ')) trimmed.pop_back();
+                // Bájtonként kezelt fájlban a saját (ékezetes) megjegyzéssorunk UTF-8 vagy a rendszer kódlapja szerint állhat
+                const bool bytes = tf.enc == TextFile::Enc::Bytes;
+                if (drop(trimmed) || (bytes && (drop(lineText(tf, trimmed, CP_UTF8)) || drop(lineText(tf, trimmed, CP_ACP))))) {
+                    found = true;
+                } else {
+                    out += line;
+                    if (!last) out += L'\n';
+                }
+                if (last) break;
+                pos = eol + 1;
+            }
+            if (found) tf.text = out;
+            return found;
+        },
+        false);
+    if (r == treedel::ReadResult::Missing) return treedel::ReadResult::Ok;
+    if (r == treedel::ReadResult::Ok && found && changed) *changed = true;
+    return r;
 }
 
 /**
@@ -1259,6 +1347,104 @@ inline void removeEqApoIntegration(Logger log, std::vector<std::wstring>* left =
 
 
 // ------------------------------------------------------------------ régi név (AetherAudio, 1.4.8-ig)
+/**
+ * A régi program beállításfájljainak átvétele az új adatmappába (ha ott még nincs ilyen nevű). Mindkét mappát
+ * átlagos jogú program is írhatja, ezért nem útvonalon másolunk: mindkét mappát hivatkozás követése nélkül nyitjuk
+ * meg, és a tényleges helyüket ellenőrizzük; a forrásból csak közönséges fájlt olvasunk be (hivatkozást és több
+ * névvel elérhető fájlt nem, különben egy másik program egy számára nem olvasható fájlt másoltathatna ki velünk);
+ * a célba pedig csak új fájlt hozunk létre, a mappa leírójához képest.
+ * @param incomplete igaz, ha egy meglévő régi beállításfájl átvétele elmaradt (elutasítás, zárolás vagy írási hiba
+ *        miatt). Az nem számít ennek, ha az Aqulify-nak már van sajátja.
+ * @return az átvett fájlok száma
+ */
+inline int takeOverSettings(const std::wstring& oldData, const std::wstring& newData, std::initializer_list<const wchar_t*> files,
+                            Logger log, bool* incomplete = nullptr) {
+    if (incomplete) *incomplete = false;
+    const auto unsafe = [&](const std::wstring& path) {
+        log(aq_i18n::fmtw(aq_i18n::Msg::ops_settingsNotTaken, { { "path", aq_i18n::narrow(path) } }));
+    };
+    bool srcMisplaced = false, dstMisplaced = false;
+    HANDLE src = treedel::openRealDir(oldData, &srcMisplaced);
+    if (src == INVALID_HANDLE_VALUE) {
+        if (srcMisplaced) {
+            unsafe(oldData);
+            if (incomplete) *incomplete = true;
+        }
+        return 0;   // nincs régi adatmappa, vagy nem valódi mappa a helyén
+    }
+    HANDLE dst = treedel::openRealDir(newData, &dstMisplaced);
+    if (dst == INVALID_HANDLE_VALUE && dstMisplaced) unsafe(newData);
+    int taken = 0;
+    for (const wchar_t* f : files) {
+        std::vector<char> data;
+        const treedel::ReadResult r = treedel::readChild(src, f, data);
+        if (r == treedel::ReadResult::Missing) continue;
+        bool done = false;
+        if (dst != INVALID_HANDLE_VALUE) {
+            LONG st = 0;
+            HANDLE existing = treedel::openChild(dst, f, FILE_READ_ATTRIBUTES, &st);
+            if (existing != INVALID_HANDLE_VALUE) {
+                CloseHandle(existing);
+                continue;   // az Aqulify-nak már van sajátja (vagy áll ott valami): nem írjuk felül, és ez nem hiba
+            }
+            if (r == treedel::ReadResult::Unsafe) {
+                unsafe(joinPath(oldData, f));
+            } else if (r == treedel::ReadResult::Ok && st == treedel::kNtNameNotFound &&
+                       treedel::writeChild(dst, newData, f, data.data(), data.size(), true)) {
+                done = true;
+                ++taken;
+                log(aq_i18n::fmtw(aq_i18n::Msg::ops_settingTaken, { { "file", aq_i18n::narrow(std::wstring(f)) } }));
+            }
+        }
+        if (!done && incomplete) *incomplete = true;
+    }
+    if (dst != INVALID_HANDLE_VALUE) CloseHandle(dst);
+    CloseHandle(src);
+    return taken;
+}
+
+/**
+ * A régi adatmappa átvétele és eltakarítása: a beállításfájlok átkerülnek az új adatmappába (lásd takeOverSettings),
+ * utána a régi mappa törlődik. Ha egy meglévő beállításfájl átvétele elmaradt, a régi mappa a helyén marad, hogy a
+ * beállítás ne vesszen el, és a napló megnevezi.
+ * @return igaz, ha minden átvehető beállítás átkerült, és a régi mappa törlésre került (annak eredménye a naplóban)
+ */
+inline bool migrateLegacyData(const std::wstring& oldData, const std::wstring& newData, Logger log) {
+    bool incomplete = false;
+    takeOverSettings(oldData, newData, { L"params.bin", L"ir.bin" }, log, &incomplete);
+    if (incomplete) {
+        log(aq_i18n::fmtw(aq_i18n::Msg::ops_legacyDataKept, { { "path", aq_i18n::narrow(oldData) } }));
+        return false;
+    }
+    // A régi adatmappát átlagos jogú program is írhatja: ami ott zárolt, a helyén marad (nincs újraindításkori törlés)
+    deleteTreeLogged(oldData, log);
+    return true;
+}
+
+/**
+ * A régi nevű program telepítési mappájába került fájlok. Forrás: a csomaglista története a CMakeLists.txt-ben
+ * (mind a 11 régi kiadás, az 1.4.8-ig), és a régi telepítő által létrehozott Uninstall.exe. A régi felület az
+ * adatait nem ide, hanem a felhasználó helyi adatmappájába írta.
+ */
+inline std::vector<std::wstring> legacyOwnFiles(const std::wstring& oldName) {
+    return { oldName + L".exe", oldName + L"Gui.exe", L"plugin\\" + oldName + L".dll", L"Uninstall.exe",
+             L"gui\\gui_integrated_system.html", L"gui\\autoeq_index.js", L"gui\\three.min.js", L"gui\\three.js-LICENSE.txt",
+             L"OLVASS_EL.md" };
+}
+
+/**
+ * A régi program telepítési mappájának eltakarítása frissítéskor: csak a régi program saját fájljai törlődnek
+ * (lásd removeOwnFiles), utána az üres mappák. Ha valaki saját mappába telepítette (például D:\Zene), a benne lévő
+ * többi fájl megmarad, és a napló megnevezi a mappát.
+ */
+inline OwnRemoval removeLegacyInstallDir(const std::wstring& oldDir, const std::wstring& oldName, Logger log) {
+    const OwnRemoval rm = removeOwnFiles(oldDir, legacyOwnFiles(oldName));
+    if (rm.misplaced || rm.ownLeft) log(leftBehindText(oldDir, rm.misplaced));
+    if (rm.foreignLeft)
+        log(aq_i18n::fmtw(aq_i18n::Msg::ops_legacyForeignLeft, { { "name", aq_i18n::narrow(oldName) }, { "path", aq_i18n::narrow(oldDir) } }));
+    return rm;
+}
+
 /**
  * A korábbi "AetherAudio" telepítés eltávolítása frissítéskor: futó motor/felület, EQ APO plugin sora
  * (különben két plugin dolgozna egymás után), parancsikonok, automatikus indítás, programmappa,
@@ -1318,22 +1504,17 @@ inline void removeLegacyAetherAudio(Logger log) {
     // 3. Beállítások átvétele (ha az Aqulify-nak még nincs sajátja)
     const std::wstring newData = joinPath(knownFolder(FOLDERID_ProgramData), L"Aqulify");
     createDirs(newData);
-    for (const wchar_t* f : { L"params.bin", L"ir.bin" }) {
-        const std::wstring src = joinPath(oldData, f), dst = joinPath(newData, f);
-        if (fileExists(src) && !fileExists(dst) && CopyFileW(src.c_str(), dst.c_str(), TRUE))
-            log(aq_i18n::fmtw(aq_i18n::Msg::ops_settingTaken, { { "file", aq_i18n::narrow(std::wstring(f)) } }));
-    }
+    // A régi adatmappa csak akkor törlődik, ha a beállítások átvétele nem maradt el (lásd migrateLegacyData)
+    migrateLegacyData(oldData, newData, log);
 
     // 4. Parancsikonok, automatikus indítás, programmappa, eltávolító bejegyzés
     deleteTreeLogged(joinPath(knownFolder(FOLDERID_CommonPrograms), oldName), log);
     DeleteFileW(joinPath(knownFolder(FOLDERID_PublicDesktop), oldName + L".lnk").c_str());
     regDeleteValue(HKEY_CURRENT_USER, kRunKey, oldName.c_str());
     regDeleteValue(HKEY_LOCAL_MACHINE, kRunKey, oldName.c_str());
-    if (dirExists(oldDir) && fileExists(joinPath(oldDir, oldName + L".exe"))) deleteTreeLogged(oldDir, log);
+    if (dirExists(oldDir) && fileExists(joinPath(oldDir, oldName + L".exe"))) removeLegacyInstallDir(oldDir, oldName, log);
     regDeleteTree(HKEY_LOCAL_MACHINE, oldUninstKey.c_str());
     regDeleteTree(HKEY_LOCAL_MACHINE, (L"Software\\" + oldName).c_str());
-    // A régi adatmappát átlagos jogú program is írhatja: ami ott zárolt, a helyén marad (nincs újraindításkori törlés)
-    deleteTreeLogged(oldData, log);
     log(aq_i18n::fmtw(aq_i18n::Msg::ops_legacyRemoved, { { "name", aq_i18n::narrow(oldName) } }));
 }
 
