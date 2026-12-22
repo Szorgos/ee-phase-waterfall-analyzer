@@ -22,6 +22,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.addInitScript(() => {
     try {
       localStorage.setItem("aqulify_lang", "hu");
+      localStorage.setItem("aqulify_whatsnew_seen", "99.0.0");
       localStorage.setItem("aqulify_theme", "studio-dark");
     } catch (_e) {}
   });
