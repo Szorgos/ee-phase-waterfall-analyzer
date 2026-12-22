@@ -169,9 +169,8 @@ public:
      */
     static void lspReferenceIir(const ParamData& d, uint32_t sampleRate, float* buf, size_t n, int channel = 0);
     /**
-     * Összevetéshez (tesztek): az EQ IIR-ága a double kaszkáddal, de csővezeték nélkül, szakaszonként sorosan (decramp
-     * nélkül), helyben a `buf` csatornán. A valódi feldolgozás (csővezetékes) kimenete ezzel bitre egyezik. Nem valós
-     * idejű (foglal).
+     * Összevetéshez (tesztek): az EQ IIR-ága a double kaszkáddal, de szakaszonként sorosan (decramp nélkül), helyben a
+     * `buf` csatornán. A valódi feldolgozás (csővezetékes, SIMD) kimenete ezzel bitre egyezik. Nem valós idejű (foglal).
      */
     static void doubleSequentialIir(const ParamData& d, uint32_t sampleRate, float* buf, size_t n, int channel = 0);
     /**
@@ -179,6 +178,11 @@ public:
      * LSP float bankja dolgozik). A feldolgozó szálról vagy leállított láncnál, a process() után olvasd.
      */
     bool doublePathActive() const;
+    /**
+     * Összevetéshez és méréshez (tesztek): a double kaszkád útja, eqdbl::Path értékként (0: a processzorhoz illő
+     * leggyorsabb, ez az alapállapot). A kimenet minden úton bitre azonos. A feldolgozó szálról vagy leállított láncnál.
+     */
+    void setIirPathForTest(int path);
     /** A decramp beállításból adódó túlmintavételezés (para_equalizer::calc_decramping). */
     static uint32_t decrampFactor(int32_t decramp, uint32_t sampleRate);
 
