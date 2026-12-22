@@ -695,6 +695,98 @@ static void testRetryAndSkip(const Iface& ifc) {
     fs::remove_all(dir, ec);
 }
 
+/**
+ * A szám végén a renderer pozíciója már 0, amikor a "leállt" esemény még úton van (kb. 200 ms-os ablak): a lekérdezés
+ * ekkor is a szám végét lássa, ne leállítást. A szándékos leállítás viszont nem léptet.
+ */
+static void testEndRace(const Iface& ifc) {
+    std::printf("A szám vége, ha a pozíció a leállás előtt visszaugrik; szándékos leállítás\n");
+    const std::string src = kData + "/player_stereo44.flac";
+    Rig rig;
+    rig.paths["a"] = rig.paths["b"] = rig.paths["c"] = src;
+    FakePlayer fp;
+    Renderer rend(fp, [&](const HttpTrack::Config& c) { return HttpTrack::start(c); });
+    UpnpServer server(rend);
+    UpnpServer::Config sc;
+    sc.name = "Szám vége";
+    sc.uuid = stableUuid("streamer-end-teszt");
+    sc.port = 28720;
+    std::string err;
+    if (!server.start(sc, err)) { CHECK(false, "a renderer nem indul (%s)", err.c_str()); return; }
+    if (!selfReachable(ifc.ip, server.port())) {
+        std::printf("  (a teszt nem tud kapcsolódni a saját címére, ez a teszt kimarad)\n");
+        return;
+    }
+    streamer::Device dev;
+    dev.udn = "uuid:" + sc.uuid;
+    dev.ip = ifc.ip;
+    dev.id = tg::deviceIdFor(dev.udn, ifc.ip);
+    dev.name = sc.name;
+    dev.rendererLocation = "http://" + v4Text(ifc.ip) + ":" + std::to_string(server.port()) + "/description.xml";
+    dev.addrs = { v4Text(ifc.ip) };
+    dev.protocols = { { "upnp-renderer", server.port(), true } };
+    tg::StreamerService::Config cfg = fastConfig({ ifc });
+    cfg.mediaPort = 28820;
+    tg::StreamerService svc(rig.queue, rig.local, cfg);
+    svc.devicesFound({ dev });
+    CHECK(svc.select(dev.id, "", false) && waitFor([&] { return svc.status() == "idle" && svc.capsReady(); }, 10000),
+          "kiválasztva: idle (%s)", svc.status().c_str());
+
+    const auto playAt = [&](int index) {
+        return rig.queue.play(rig.items({ "a", "b", "c" }), index) &&
+               waitFor([&] { return svc.status() == "playing" && rig.queue.currentIndex() == index; }, 15000);
+    };
+    // a Play utáni 4 s-ban a STOPPED még nem a szám vége (quietUntil)
+    const auto position = [&](double sec) {
+        { std::lock_guard<std::mutex> lk(fp.m); fp.pos = sec; }
+        return waitFor([&] { return std::fabs(svc.position() - sec) < 1.5; }, 5000);
+    };
+    const auto rendererStops = [&] {
+        std::lock_guard<std::mutex> lk(fp.m);
+        fp.st = PlayerPort::St::Idle;
+        fp.token = 0;
+    };
+
+    // 1. 599 s -> 0 s (a renderer még PLAYING) -> STOPPED: a következő szám szól
+    CHECK(playAt(0), "az a szól");
+    std::this_thread::sleep_for(std::chrono::milliseconds(4200));
+    CHECK(position(599.0) && position(0.0) && svc.status() == "playing", "a pozíció 599-ről 0-ra ugrik, még szól");
+    rendererStops();
+    CHECK(waitFor([&] { return svc.status() == "playing" && rig.queue.currentIndex() == 1; }, 10000), "a szám vége: b szól (%d, %s)",
+          rig.queue.currentIndex(), svc.status().c_str());
+
+    const auto staysStopped = [&](int index) {
+        const bool stopped = waitFor([&] { return svc.status() == "stopped"; }, 5000);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        return stopped && svc.status() == "stopped" && rig.queue.currentIndex() == index;
+    };
+    // 2. a renderer leállítása a szám közepén: nem lép tovább
+    CHECK(playAt(0), "az a szól");
+    std::this_thread::sleep_for(std::chrono::milliseconds(4200));
+    CHECK(position(300.0), "300 s-nál");
+    rendererStops();
+    CHECK(staysStopped(0), "leállítás a szám közepén: nem lép tovább (%d, %s)", rig.queue.currentIndex(), svc.status().c_str());
+
+    // 3. az elejére tekerés a szám közepéről, majd leállítás a rendereren: nem lép tovább
+    CHECK(playAt(0), "az a szól");
+    std::this_thread::sleep_for(std::chrono::milliseconds(4200));
+    CHECK(position(300.0) && position(0.0), "300 s-ról az elejére");
+    rendererStops();
+    CHECK(staysStopped(0), "az elejére tekerés után leállítva: nem lép tovább (%d, %s)", rig.queue.currentIndex(), svc.status().c_str());
+
+    // 4. saját Leállítás a szám végén, a visszaugrott pozíció után: nem lép tovább
+    CHECK(playAt(0), "az a szól");
+    std::this_thread::sleep_for(std::chrono::milliseconds(4200));
+    CHECK(position(599.0) && position(0.0), "a pozíció 599-ről 0-ra ugrik");
+    svc.command("stop", 0.0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    CHECK(svc.status() != "playing" && svc.status() != "connecting" && rig.queue.currentIndex() == 0,
+          "saját Leállítás a szám végén: nem lép tovább (%d, %s)", rig.queue.currentIndex(), svc.status().c_str());
+
+    CHECK(svc.select("", "", false), "vissza a helyi gépre");
+    server.stop();
+}
+
 int main() {
     net::startup();
     const bool require = std::getenv("AQ_CP_REQUIRE_SELF") && std::string(std::getenv("AQ_CP_REQUIRE_SELF")) == "1";
@@ -708,6 +800,7 @@ int main() {
         testSelfControl(ifs.front(), require);
         testNoFetch(ifs.front());
         testRetryAndSkip(ifs.front());
+        testEndRace(ifs.front());
     }
     net::cleanup();
     std::printf(g_fail ? "\n%d HIBA\n" : "\nMINDEN TESZT SIKERES\n", g_fail);

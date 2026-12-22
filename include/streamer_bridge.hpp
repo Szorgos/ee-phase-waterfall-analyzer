@@ -566,6 +566,7 @@ private:
         int curId = 0, nextId = 0;          // a médiakiszolgálón közzétett sorszámok
         std::string transport;
         std::chrono::steady_clock::time_point quietUntil{};   // eddig a STOPPED nem a szám vége (saját Stop / új szám)
+        std::chrono::steady_clock::time_point endedUntil{};   // eddig a STOPPED a szám vége, bár a pozíció már 0
         double pendingSeek = -1.0;
         bool watching = false;              // a letöltést várjuk
         bool noFetch = false;               // "no_fetch" volt, és azóta sem kérte a fájlt
@@ -1066,6 +1067,7 @@ private:
         int quietMs = 4000;
         if (item.duration > 0) quietMs = std::min(quietMs, std::max(500, static_cast<int>(item.duration * 500.0)));
         conn_.quietUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(quietMs);
+        conn_.endedUntil = {};
         conn_.nextPoll = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
         update(gen, [&](State& s) {
             if (s.token == 0 || s.token == token) {
@@ -1325,6 +1327,7 @@ private:
             conn_.nextToken = 0;
             conn_.nextUrl.clear();
             conn_.nextSent = false;
+            conn_.endedUntil = {};
             const player::QueueItem it = conn_.nextItem;
             const std::string p = conn_.nextPath;
             update(gen, [&](State& s) {
@@ -1353,7 +1356,7 @@ private:
                     d = s_.dur;
                     lp = positionLocked();
                 }
-                if (d <= 0 || lp >= d - cfg_.endSlackSec) {
+                if (d <= 0 || lp >= d - cfg_.endSlackSec || now < conn_.endedUntil) {
                     advanceAfterEnd(gen);
                     return;
                 }
@@ -1381,6 +1384,9 @@ private:
             update(gen, [&](State& s) {
                 if (s.token == 0) return;
                 if (rel >= 0) {
+                    // a szám végén a pozíció már 0, a STOPPED viszont még úton lehet: a vége nem veszhet el
+                    if (rel < 1.0 && s.dur > 0 && conn_.transport == "PLAYING" && positionLocked() >= s.dur - cfg_.endSlackSec)
+                        conn_.endedUntil = now + std::chrono::seconds(3);
                     s.pos = rel;
                     s.posAt = now;
                     conn_.lastPos = rel;
