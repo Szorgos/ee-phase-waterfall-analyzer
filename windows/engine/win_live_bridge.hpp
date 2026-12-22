@@ -36,6 +36,7 @@
 #include "apo_detect.hpp"
 #include "audio_options.hpp"
 #include "exclusive_dsp.hpp"
+#include "live_quality.hpp"
 #include "live_upsample_bridge.hpp"
 #include "player_output_wasapi.hpp"
 #include "player_output_win.hpp"
@@ -328,7 +329,26 @@ public:
     void setOptions(const audioopt::AudioOptions& o) {
         {
             std::lock_guard<std::mutex> lk(mu_);
-            opts_ = o;
+            savedOpts_ = o;
+            opts_ = liveq::liveUpsampleOptions(savedOpts_, qualityTier_, kLiveCapImplemented);
+            wake_ = true;
+            optsGen_++;
+        }
+        cv_.notify_all();
+    }
+
+    /**
+     * A legutóbb alkalmazott fokozat (ParamData::qualityTier; bármely szálról). A híd a Legjobb fokozat hosszú szűrője
+     * helyett a Lineárist futtatja (liveq::liveUsesFastFilter); csak akkor tervez újra, ha emiatt más szűrő kell.
+     */
+    void setQualityTier(int32_t tier) {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (tier == qualityTier_) return;
+            qualityTier_ = tier;
+            audioopt::AudioOptions o = liveq::liveUpsampleOptions(savedOpts_, qualityTier_, kLiveCapImplemented);
+            if (sameBridgeOpts(o, opts_)) return;
+            opts_ = std::move(o);
             wake_ = true;
             optsGen_++;
         }
@@ -1141,7 +1161,10 @@ private:
 
     std::mutex mu_;
     std::condition_variable cv_;
-    audioopt::AudioOptions opts_;
+    static constexpr bool kLiveCapImplemented = false;   // az élő korlát Windowson nincs megvalósítva (M4)
+    audioopt::AudioOptions savedOpts_;   // a beállított hangopciók
+    audioopt::AudioOptions opts_;        // a híd hatásos hangopciói (liveq::liveUpsampleOptions)
+    int32_t qualityTier_ = liveq::kTierNone;
     bool started_ = false;
     bool wake_ = false;
     bool quit_ = false;

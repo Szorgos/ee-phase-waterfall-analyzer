@@ -17,7 +17,8 @@
  *   csatornakésleltetése (a hangszórók távolságának kiegyenlítése) és a Stereo Tools késleltetése (csatornák közötti).
  *
  * Minden függvény valós idejű szálról is hívható (csak mezőírás és számolás, foglalás nélkül), kivéve a
- * firLatencyFor-t (a mono-keverés FIR-kernelének tervezése: nem valós idejű).
+ * firLatencyFor-t (a mono-keverés FIR-kernelének tervezése) és az AudioOptions-szal dolgozókat (azok másolnak): ezek
+ * nem valós idejűek.
  */
 #include <algorithm>
 #include <cmath>
@@ -94,22 +95,16 @@ inline void applyTier(ParamData& d, int32_t tier) {
 }
 
 /**
- * A fokozat teljes beírása: a mentett mezők (applyTier) és a felmintavételezési szűrő (motor és előbeállítás).
- * A set_quality_tier üzenet és a terhelés-tanácsadó `tier` lépése is ezt hívja, így a kettő ugyanazt írja.
- * Érvénytelen fokozatra nem változik semmi.
+ * A fokozat teljes beírása: a mentett mezők (applyTier) és a felmintavételezési szűrő. A szűrőből nemcsak az előbeállítás
+ * sorszáma, hanem a tényleges értékei is (sávszélesség, záró sáv, pontosság, fázis; automatikus szűrőhossz), mert az
+ * átalakító csak ezeket olvassa. A set_quality_tier üzenet és a terhelés-tanácsadó `tier` lépése is ezt hívja, így a
+ * kettő ugyanazt írja. Érvénytelen fokozatra nem változik semmi.
  */
-inline void applyTierWithUpsample(ParamData& d, int& upsampleEngine, int& upsamplePreset, int32_t tier) {
+inline void applyTierWithUpsample(ParamData& d, audioopt::AudioOptions& o, int32_t tier) {
     if (tier < kTierLow || tier > kTierBest) return;
     applyTier(d, tier);
-    upsampleEngine = preset(tier).upsampleEngine;
-    upsamplePreset = preset(tier).upsamplePreset;
-}
-
-/** A fokozat teljes beírása a szűrőhossz (upsampleTaps = 0, automatikus) visszaállításával együtt. */
-inline void applyTierWithUpsample(ParamData& d, int& upsampleEngine, int& upsamplePreset, int& upsampleTaps, int32_t tier) {
-    if (tier < kTierLow || tier > kTierBest) return;
-    applyTierWithUpsample(d, upsampleEngine, upsamplePreset, tier);
-    upsampleTaps = 0;
+    o.upsampleEngine = preset(tier).upsampleEngine;
+    audioopt::applyUpsamplePreset(o, preset(tier).upsamplePreset);
 }
 
 /**
@@ -146,16 +141,45 @@ inline void applyEffectiveDither(ParamData& eff, const ParamData& saved, int dev
     if (eff.has(kFlagOutStage) && eff.ditherMode != 0) eff.limDither = 0;
 }
 
-/** A fokozat felmintavételezési szűrője egyezik-e (motor, előbeállítás és automatikus szűrőhossz). */
-inline bool matchesUpsample(int engine, int upsamplePreset, int32_t tier, int upsampleTaps = 0) {
-    if (tier < kTierLow || tier > kTierBest) return false;
-    if (upsampleTaps != 0) return false;
-    return engine == preset(tier).upsampleEngine && upsamplePreset == preset(tier).upsamplePreset;
+/**
+ * A szűrő tényleges értékei (sávszélesség, záró sáv, pontosság, fázis, automatikus szűrőhossz) az előbeállításéi-e. A
+ * mentett sorszám nem számít: régi mentésben a sorszám mellett más értékek is állhatnak. Tűrés: mint az
+ * AudioOptions::operator==.
+ */
+inline bool usesFilterOf(const audioopt::AudioOptions& o, int upsamplePreset) {
+    audioopt::AudioOptions w;
+    audioopt::applyUpsamplePreset(w, upsamplePreset);
+    if (w.upsamplePreset != upsamplePreset) return false;   // az Egyéninek nincsenek gyári értékei
+    return o.upsampleTaps == w.upsampleTaps && o.upsamplePrecision == w.upsamplePrecision &&
+           std::abs(o.upsamplePassbandEnd - w.upsamplePassbandEnd) < 1e-4 &&
+           std::abs(o.upsampleStopbandBegin - w.upsampleStopbandBegin) < 1e-4 &&
+           std::abs(o.upsamplePhase - w.upsamplePhase) < 1e-4;
 }
 
-/** A fokozat felmintavételezési szűrője egyezik-e az AudioOptions alapján. */
+/** A fokozat felmintavételezési szűrője egyezik-e: a motor és a szűrő tényleges értékei. */
 inline bool matchesUpsample(const audioopt::AudioOptions& o, int32_t tier) {
-    return matchesUpsample(o.upsampleEngine, o.upsamplePreset, tier, o.upsampleTaps);
+    if (tier < kTierLow || tier > kTierBest) return false;
+    return o.upsampleEngine == preset(tier).upsampleEngine && usesFilterOf(o, preset(tier).upsamplePreset);
+}
+
+/**
+ * Az élő út (rendszerhang) a Legjobb fokozat szűrője helyett a Lineárist kapja-e. A Referencia szűrő a rendszerhang-híd
+ * előtöltését kb. 90-ről 540 ms-ra emelné, így a videók hangja késne. Feltételek:
+ *  - a szűrőt a Legjobb fokozat állította be: a legutóbb alkalmazott fokozat (ParamData::qualityTier) a Legjobb, és a
+ *    hangopciók pontosan az ő értékei. A kézzel, fokozat nélkül beállított szűrőt az élő út is változatlanul kapja;
+ *  - az élő korlát módja nem „Mindig hosszú”. Ahol a korlát nincs megvalósítva (Windows), ott a mód nem számít.
+ * Szándékosan nem függ attól, hogy a korlát éppen fut-e (felismert videó): a híd szűrőváltása újratöltéssel, vagyis
+ * kihagyással jár, így a szűrő csak a felhasználó saját váltására változik.
+ */
+inline bool liveUsesFastFilter(const audioopt::AudioOptions& o, int32_t qualityTier, bool capImplemented) {
+    if (qualityTier != kTierBest || !matchesUpsample(o, kTierBest)) return false;
+    return !capImplemented || o.liveCapMode != static_cast<int>(livesrc::Mode::Long);
+}
+
+/** A rendszerhang-híd hatásos hangopciói (a mentett beállítás nem változik). Nem valós idejű: másol. */
+inline audioopt::AudioOptions liveUpsampleOptions(audioopt::AudioOptions o, int32_t qualityTier, bool capImplemented) {
+    if (liveUsesFastFilter(o, qualityTier, capImplemented)) audioopt::applyUpsamplePreset(o, 0);
+    return o;
 }
 
 // ------------------------------------------------------------------ késésbecslés (mintában, a lánc rátáján)

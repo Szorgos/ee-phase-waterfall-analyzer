@@ -41,7 +41,7 @@
 
 namespace ee_analyzer::load::overload {
 
-/** A beállításmezők, amelyeket egy könnyítő lépés írhat. Az első hét a hangopcióké, a többi a fokozat mentett mezője. */
+/** A beállításmezők, amelyeket egy könnyítő lépés írhat. Az EqMode előttiek a hangopcióké, a többi a fokozat mentett mezője. */
 enum class Field : uint8_t {
     UpsampleThreads,
     UpsampleEngine,
@@ -51,6 +51,10 @@ enum class Field : uint8_t {
     UpsampleSystemAudio,
     UpsampleRule,
     Preload,
+    UpsamplePrecision,
+    UpsamplePhase,
+    UpsamplePassbandEnd,
+    UpsampleStopbandBegin,
     EqMode,
     EqDecramp,
     PlayerEqRank,
@@ -62,7 +66,7 @@ enum class Field : uint8_t {
     QualityTier,
 };
 
-inline constexpr size_t kFieldCount = 17;
+inline constexpr size_t kFieldCount = 21;
 
 /** A mező neve a pillanatkép-fájlban (a hangopcióknál az audio.json kulcsa). */
 inline constexpr const char* fieldName(Field f) noexcept {
@@ -75,6 +79,10 @@ inline constexpr const char* fieldName(Field f) noexcept {
     case Field::UpsampleSystemAudio: return "upsampleSystemAudio";
     case Field::UpsampleRule: return "upsampleRule";
     case Field::Preload: return "preload";
+    case Field::UpsamplePrecision: return "upsamplePrecision";
+    case Field::UpsamplePhase: return "upsamplePhase";
+    case Field::UpsamplePassbandEnd: return "upsamplePassbandEnd";
+    case Field::UpsampleStopbandBegin: return "upsampleStopbandBegin";
     case Field::EqMode: return "eqMode";
     case Field::EqDecramp: return "eqDecramp";
     case Field::PlayerEqRank: return "playerEqRank";
@@ -178,6 +186,10 @@ inline bool loadSettingsDiffer(const ParamData& a, const ParamData& b) noexcept 
            a.has(kFlagConvolver) != b.has(kFlagConvolver);
 }
 
+/** A tört szűrőértékek egészként (milliomod), a mentett audio.json hat tizedesével azonos pontossággal. */
+inline int64_t toMicro(double v) noexcept { return static_cast<int64_t>(std::llround(v * 1e6)); }
+inline double fromMicro(int64_t v) noexcept { return static_cast<double>(v) / 1e6; }
+
 inline int64_t readField(Field f, const audioopt::AudioOptions& o, const ParamData& p) noexcept {
     switch (f) {
     case Field::UpsampleThreads: return o.upsampleThreads;
@@ -188,6 +200,10 @@ inline int64_t readField(Field f, const audioopt::AudioOptions& o, const ParamDa
     case Field::UpsampleSystemAudio: return o.upsampleSystemAudio ? 1 : 0;
     case Field::UpsampleRule: return static_cast<int64_t>(o.upsampleRule);
     case Field::Preload: return o.preload ? 1 : 0;
+    case Field::UpsamplePrecision: return o.upsamplePrecision;
+    case Field::UpsamplePhase: return toMicro(o.upsamplePhase);
+    case Field::UpsamplePassbandEnd: return toMicro(o.upsamplePassbandEnd);
+    case Field::UpsampleStopbandBegin: return toMicro(o.upsampleStopbandBegin);
     case Field::EqMode: return p.eqMode;
     case Field::EqDecramp: return p.eqDecramp;
     case Field::PlayerEqRank: return p.playerEqRank;
@@ -210,6 +226,10 @@ inline void writeField(Field f, int64_t v, audioopt::AudioOptions& o, ParamData&
     case Field::UpsampleSystemAudio: o.upsampleSystemAudio = v != 0; break;
     case Field::UpsampleRule: o.upsampleRule = static_cast<audioopt::UpsampleRule>(static_cast<int>(v)); break;
     case Field::Preload: o.preload = v != 0; break;
+    case Field::UpsamplePrecision: o.upsamplePrecision = static_cast<int>(v); break;
+    case Field::UpsamplePhase: o.upsamplePhase = fromMicro(v); break;
+    case Field::UpsamplePassbandEnd: o.upsamplePassbandEnd = fromMicro(v); break;
+    case Field::UpsampleStopbandBegin: o.upsampleStopbandBegin = fromMicro(v); break;
     case Field::EqMode: p.eqMode = static_cast<int32_t>(v); break;
     case Field::EqDecramp: p.eqDecramp = static_cast<int32_t>(v); break;
     case Field::PlayerEqRank: p.playerEqRank = static_cast<int32_t>(v); break;
@@ -268,7 +288,7 @@ inline bool applyStepTo(const Option& opt, audioopt::AudioOptions& o, ParamData&
         return true;
     case StepId::Tier:
         if (opt.to < liveq::kTierLow || opt.to > liveq::kTierBest) return false;
-        liveq::applyTierWithUpsample(p, o.upsampleEngine, o.upsamplePreset, o.upsampleTaps, static_cast<int32_t>(opt.to));
+        liveq::applyTierWithUpsample(p, o, static_cast<int32_t>(opt.to));
         return true;
     case StepId::UpsampleOff:
         o.upsampleRule = audioopt::UpsampleRule::Off;

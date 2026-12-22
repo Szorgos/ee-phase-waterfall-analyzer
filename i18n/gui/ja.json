@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "システム音声（すべてのアプリ）",
   "ups.infoSysP": "「すべての音声」を有効にすると、外部アプリ（ブラウザー、音楽・動画プレーヤー）も選択したエンジンを経由します。クロック同期により約100–250 msの遅延が加わります。動画・ゲームには libsoxr、音楽鑑賞には Aqulify FFT64 を推奨します。",
   "ups.liveOwnActive": "システム音声: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "システム音声アップサンプリング: 仮想オーディオケーブル（VB-Cable 等）が見つかりません。",
   "ups.liveNoOutput": "システム音声アップサンプリング: 別の物理 DAC / 出力デバイスが見つかりません（ループ防止）。",
   "ups.liveBusy": "システム音声アップサンプリング: 出力デバイスを別のプログラムが排他的に使用しています。解放されるまではアップサンプリングなしで再生し、Aqulify は 10 秒ごとに再試行します。",

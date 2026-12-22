@@ -209,6 +209,7 @@ struct Core {
             if (hasChain) {
                 std::lock_guard<std::mutex> lk(paramMutex);
                 current = savedChain;
+                engine.setLiveQualityTier(current.qualityTier);
                 engine.params.write(current);
                 playerDsp.setParams(current);
             }
@@ -227,6 +228,12 @@ struct Core {
             multiDirty = true;
         }
         if (want.audio && hasAudio) {
+            if (!want.chain && hasChain) {
+                // Csak a hangopciók állnak vissza: a fokozat jelölése (a szűrő gazdája) velük jön, a lánc nem változik
+                std::lock_guard<std::mutex> lk(paramMutex);
+                current.qualityTier = savedChain.qualityTier;
+                engine.setLiveQualityTier(current.qualityTier);
+            }
             std::lock_guard<std::mutex> lk(audioMutex);
             audioOpts = savedAudio;
             audioOpts.keepAwake = false;                      // macOS-en ezek nem állíthatók (lásd setAudioOptions)
@@ -872,6 +879,7 @@ struct Core {
             c->dirty = true;
             c->lastChange = std::chrono::steady_clock::now();
         }
+        c->engine.setLiveQualityTier(p.qualityTier);   // a rendszerhang-híd szűrőválasztásához
         c->engine.params.write(p);
         c->playerDsp.setParams(p);
     };
@@ -1233,6 +1241,7 @@ struct Core {
             return true;
         };
         h.writeParams = cb.setParams;   // még a lenti burkoló nélkül
+        h.announceTier = [c](int32_t tier) { c->engine.setLiveQualityTier(tier); };
         h.reopenForSettings = [c] { c->filePlayer.reopenForSettings(); };
         h.saveDoc = [](const std::string& doc) {
             return linux_store::writeAtomic(linux_store::configDir(true) + "/load_advisor.json",

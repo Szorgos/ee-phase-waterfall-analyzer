@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "שמע מערכת (כל היישומים)",
   "ups.infoSysP": "עם \"כל השמע\", גם תוכנות חיצוניות (דפדפן, נגני מוזיקה ווידאו) עוברות דרך המנוע שנבחר. סנכרון השעונים מוסיף ~100–250 מ\"ש; בחר ב-libsoxr לווידאו/משחקים וב-Aqulify FFT64 להאזנה למוזיקה.",
   "ups.liveOwnActive": "שמע מערכת: {src} → {dst} · {engine} ({ms} מ״ש)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "Upsampling מערכת: לא נמצא כבל שמע וירטואלי מותקן (כגון VB-Cable).",
   "ups.liveNoOutput": "Upsampling מערכת: לא נמצא DAC/פלט פיזי נפרד (נמנעה לולאת משוב).",
   "ups.liveBusy": "Upsampling מערכת: תוכנה אחרת משתמשת בהתקן הפלט באופן בלעדי; עד שישתחרר הצליל מתנגן ללא upsampling, ו־Aqulify מנסה שוב כל 10 שניות.",

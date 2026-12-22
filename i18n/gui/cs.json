@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "Systémový zvuk (všechny aplikace)",
   "ups.infoSysP": "S volbou „Veškerý zvuk“ projdou zvoleným motorem i externí aplikace (prohlížeč, hudební a video přehrávače). Synchronizace hodin přidává ~100–250 ms; pro video/hry použij libsoxr, pro hudbu Aqulify FFT64.",
   "ups.liveOwnActive": "Systémový zvuk: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "Systémové převzorkování: nebyl nalezen virtuální audio kabel (např. VB-Cable).",
   "ups.liveNoOutput": "Systémové převzorkování: nenalezen samostatný fyzický DAC/výstup (smyčka zablokována).",
   "ups.liveBusy": "Systémové převzorkování: výstupní zařízení výhradně používá jiný program; do jeho uvolnění hraje zvuk bez převzorkování a Aqulify to zkouší znovu každých 10 sekund.",

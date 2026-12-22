@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "시스템 오디오(모든 앱)",
   "ups.infoSysP": "‘모든 오디오’를 켜면 외부 앱(브라우저, 음악·동영상 플레이어)도 선택한 엔진을 거칩니다. 클록 동기화로 약 100–250 ms가 추가되므로 동영상/게임에는 libsoxr, 음악 감상에는 Aqulify FFT64를 권장합니다.",
   "ups.liveOwnActive": "시스템 오디오: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "시스템 업샘플링: 설치된 가상 오디오 케이블(예: VB-Cable)이 없습니다.",
   "ups.liveNoOutput": "시스템 업샘플링: 별도의 물리적 DAC/출력 장치가 없습니다(피드백 루프 방지).",
   "ups.liveBusy": "시스템 업샘플링: 다른 프로그램이 출력 장치를 독점 사용 중입니다. 해제될 때까지 업샘플링 없이 재생되며, Aqulify가 10초마다 다시 시도합니다.",

@@ -684,6 +684,9 @@ int main(int argc, char* argv[]) {
     IrData savedIr;
     const bool hasIr = linux_store::loadIr(savedIr);
     ParamData current = transparentParams();   // az élő lánc (alap, amíg nincs visszaállítás)
+    // A legutóbb alkalmazott fokozat a rendszerhang-híd szűrőválasztásához (liveq::liveUpsampleOptions): a `current`
+    // fokozata, de a tanácsadó visszavonása a hangopciók élesítése előtt, előre is beírhatja
+    std::atomic<int32_t> liveTier{ liveq::kTierNone };
     bool dirty = false;
     auto lastChange = std::chrono::steady_clock::now();
 
@@ -928,6 +931,7 @@ int main(int argc, char* argv[]) {
         {
             std::lock_guard<std::mutex> lk(paramMutex);
             current = p;
+            liveTier.store(p.qualityTier);
             dirty = true;
             lastChange = std::chrono::steady_clock::now();
         }
@@ -1587,6 +1591,7 @@ int main(int argc, char* argv[]) {
             if (hasChain) {
                 std::lock_guard<std::mutex> lk(paramMutex);
                 current = savedChain;
+                liveTier.store(current.qualityTier);
                 node.params.write(current);
 #if defined(AQ_HAVE_ALSA)
                 if (playerDsp) playerDsp->setParams(current);
@@ -1610,6 +1615,12 @@ int main(int argc, char* argv[]) {
             pushMulti();
         }
         if (want.audio && hasAudio) {
+            if (!want.chain && hasChain) {
+                // Csak a hangopciók állnak vissza: a fokozat jelölése (a szűrő gazdája) velük jön, a lánc nem változik
+                std::lock_guard<std::mutex> lk(paramMutex);
+                current.qualityTier = savedChain.qualityTier;
+                liveTier.store(current.qualityTier);
+            }
             std::lock_guard<std::mutex> lk(audioMutex);
             audioOpts = savedAudio;
             dsdDop = savedDsdDop;
@@ -1838,7 +1849,10 @@ int main(int argc, char* argv[]) {
                 if (liveQuit) return;
                 liveWake = false;
             }
-            { std::lock_guard<std::mutex> lk(audioMutex); o = audioOpts; }
+            // A híd szűrője a hangopciókból és a fokozatból együtt adódik; a kettő az audioMutex alatt, együtt olvasva
+            // összetartozik (a fokozatváltás a Legjobbra a fokozatot, onnan elváltva a hangopciókat írja előbb)
+            int32_t tier = liveq::kTierNone;
+            { std::lock_guard<std::mutex> lk(audioMutex); o = audioOpts; tier = liveTier.load(); }
             uint32_t src = 0;
             const bool playerOpen = s_playerOpen.load();
             if (o.upsampleRule != audioopt::UpsampleRule::Off && o.rateMode != audioopt::RateMode::Fixed && !playerOpen) {
@@ -1868,7 +1882,7 @@ int main(int argc, char* argv[]) {
                 // ellenőrzi a tényleges capture/playback/DAC mintavételeket, és eltérésnél közvetlen módra lép vissza.
                 if (liveForced != 0) liveReleaseLocked(o.rateMode);
                 if (d.forceRate > 0 && d.srcRate > 0 && d.forceRate > d.srcRate) {
-                    node.setLiveUpsample(true, d.srcRate, d.forceRate, o);
+                    node.setLiveUpsample(true, d.srcRate, d.forceRate, liveq::liveUpsampleOptions(o, tier, /*capImplemented=*/true));
                     liveOwnTarget = d.forceRate;
                 } else {
                     if (d.reason == "off" || d.reason == "rate_mode") {
@@ -2189,6 +2203,7 @@ int main(int argc, char* argv[]) {
             std::lock_guard<std::mutex> lk(audioMutex);
             audioopt::AudioOptions o = audioOpts;
             ch = advisorLog.undoAll(o, p);
+            if (ch.params && p.qualityTier == liveq::kTierBest) liveTier.store(p.qualityTier);   // a híd előbb a fokozatot lássa
             if (ch.opts) commitAudioLocked(o, dsdDop);
         }
         advisorStore();
@@ -2237,6 +2252,7 @@ int main(int argc, char* argv[]) {
             std::lock_guard<std::mutex> lk(audioMutex);
             audioopt::AudioOptions o = audioOpts;
             ch = advisorLog.rollbackLast(o, p);
+            if (ch.params && p.qualityTier == liveq::kTierBest) liveTier.store(p.qualityTier);   // a híd előbb a fokozatot lássa
             if (ch.opts) commitAudioLocked(o, dsdDop);
         }
         advisorStore();

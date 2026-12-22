@@ -257,7 +257,8 @@ void measure3_TierEffectOnUpsamplerM4() {
     std::printf("  CPU-hányad (96 -> 384 kHz, 1 szál): ratioMax=%.4f (%.2f ms / %.0f ms)\n",
                 rStart.ratioMax, rStart.primaryMs, rStart.audioMs);
 
-    // A ws_bridge.hpp:2627-2631 pontos útja: csak {"upsampleEngine", "upsamplePreset"} JSON-t küld fromJson-nak
+    // A fokozatváltás valódi útja (set_quality_tier, tier lépés): liveq::applyTierWithUpsample; mellette a javítás előtti
+    // viselkedés, amikor csak az előbeállítás sorszáma íródott át
     const int32_t tiers[] = { liveq::kTierBest, liveq::kTierBalanced, liveq::kTierLow };
     const char* names[] = { "best", "balanced", "low" };
     for (int i = 0; i < 3; ++i) {
@@ -270,13 +271,14 @@ void measure3_TierEffectOnUpsamplerM4() {
         const auto rWs = benchUpsample(96000, 384000, viaWs, 1, sig);
 
         audioopt::AudioOptions withPreset = viaWs;
-        audioopt::applyUpsamplePreset(withPreset, viaWs.upsamplePreset);
+        ParamData tierParams = transparentParams();
+        liveq::applyTierWithUpsample(tierParams, withPreset, tiers[i]);
         const auto rPreset = benchUpsample(96000, 384000, withPreset, 1, sig);
 
         std::printf("Tier=%-8s (preset=%d):\n", names[i], pr.upsamplePreset);
-        std::printf("  Jelenlegi ws_bridge (fromJson):   prec=%d, pb=%.4f, phase=%.1f -> ratioMax=%.4f (%.2f ms)\n",
+        std::printf("  Csak a sorszám (javítás előtt):   prec=%d, pb=%.4f, phase=%.1f -> ratioMax=%.4f (%.2f ms)\n",
                     viaWs.upsamplePrecision, viaWs.upsamplePassbandEnd, viaWs.upsamplePhase, rWs.ratioMax, rWs.primaryMs);
-        std::printf("  Ha applyUpsamplePreset is futna:  prec=%d, pb=%.4f, phase=%.1f -> ratioMax=%.4f (%.2f ms)\n",
+        std::printf("  A fokozat tényleges szűrője:      prec=%d, pb=%.4f, phase=%.1f -> ratioMax=%.4f (%.2f ms)\n",
                     withPreset.upsamplePrecision, withPreset.upsamplePassbandEnd, withPreset.upsamplePhase,
                     rPreset.ratioMax, rPreset.primaryMs);
     }

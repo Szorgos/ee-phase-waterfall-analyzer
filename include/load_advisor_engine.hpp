@@ -94,6 +94,12 @@ struct AdvisorHooks {
     std::function<bool(const std::function<void(audioopt::AudioOptions&)>& edit)> modifyAudio;
     /** A paraméterek beírása a kliens útja MELLETT (a tanácsadó saját írása nem külső váltás). */
     std::function<void(const ParamData&)> writeParams;
+    /**
+     * A visszaírandó fokozat előre, a hangopciók élesítése ELŐTT (csak ha a Legjobb áll vissza): a rendszerhang-híd a
+     * kettőből együtt választ szűrőt (liveq::liveUsesFastFilter), és így nem kapja meg átmenetileg a hosszú szűrőt.
+     * A motor zárja alatt fut: csak a híd fokozatát állíthatja. Üres: nincs.
+     */
+    std::function<void(int32_t qualityTier)> announceTier;
     /** A szóló szám újranyitása a helyén: a lejátszó az átalakító új beállítását csak így veszi át. Üres: nincs. */
     std::function<void()> reopenForSettings;
     /** A pillanatkép (load_advisor.json) mentése és betöltése. A betöltés üres szöveget ad, ha nincs fájl. */
@@ -249,7 +255,10 @@ public:
         }
         ParamData p = h_.readParams();
         ActionLog::Change ch;
-        h_.modifyAudio([&](audioopt::AudioOptions& o) { ch = log_.undoAll(o, p); });
+        h_.modifyAudio([&](audioopt::AudioOptions& o) {
+            ch = log_.undoAll(o, p);
+            announceTier(ch, p);
+        });
         save();
         refreshJson();
         if (ch.params) writeParams(p);
@@ -293,7 +302,10 @@ public:
         if (age + 1500 < w_.applyTimeoutMs()) return;
         ParamData p = h_.readParams();
         ActionLog::Change ch;
-        h_.modifyAudio([&](audioopt::AudioOptions& o) { ch = log_.rollbackLast(o, p); });
+        h_.modifyAudio([&](audioopt::AudioOptions& o) {
+            ch = log_.rollbackLast(o, p);
+            announceTier(ch, p);
+        });
         save();
         refreshJson();
         if (ch.params) writeParams(p);
@@ -318,6 +330,10 @@ private:
     int64_t unixNow() const { return h_.unixNow ? h_.unixNow() : static_cast<int64_t>(std::time(nullptr)); }
     void say(const std::string& line) const {
         if (h_.log) h_.log(line);
+    }
+
+    void announceTier(const ActionLog::Change& ch, const ParamData& p) const {
+        if (ch.params && p.qualityTier == liveq::kTierBest && h_.announceTier) h_.announceTier(p.qualityTier);
     }
 
     /** mu_ alatt: a pillanatkép mentése. */

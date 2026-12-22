@@ -4,6 +4,7 @@
 // [L3] Órajel-drift stresszteszt: +40 ppm és -40 ppm 30 másodpercen át, 0 underrun, 0 overrun
 // [L4] Valós idejű foglalásmentesség: pushInput() és pullOutput() alatt 0 heap-allokáció
 // [L5] Aszinkron munkaszál, DSP visszahívás, rátaváltás (44,1 -> 48 kHz) és szálbiztos leállítás
+// [L11] A Legjobb fokozat a rendszerhangon: a híd a Lineárist kapja, az előtöltés és a valódi késés nem nő
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "audio_options.hpp"
+#include "live_quality.hpp"
 #include "live_upsample_bridge.hpp"
 
 static std::atomic<bool> g_trackAlloc{false};
@@ -66,6 +68,28 @@ static double toneAmp(const std::vector<float>& stereo, int ch, size_t startFram
         wsum += w;
     }
     return 2.0 * std::hypot(cr, ci) / std::max(wsum, 1e-12);
+}
+
+/** A híd valódi késése szimulált időben (10 ms-os blokkok): egy impulzus csúcsa ennyivel később jön ki, ms-ban. */
+static double impulseDelayMs(uint32_t src, uint32_t dst, const audioopt::AudioOptions& o, double* prefillMs) {
+    LiveUpsampleBridge br;
+    if (!br.configure(src, dst, o, nullptr, false)) return -1.0;
+    *prefillMs = 1000.0 * static_cast<double>(br.targetFillFrames()) / dst;
+    const size_t bi = src / 100, bo = dst / 100;
+    std::vector<float> in(bi * 2), out(bo * 2);
+    const int impulseBlock = 300, blocks = 520;
+    double best = 0.0, at = -1.0;
+    for (int b = 0; b < blocks; ++b) {
+        std::fill(in.begin(), in.end(), 0.0f);
+        if (b == impulseBlock) in[0] = in[1] = 0.5f;
+        br.pushInput(in.data(), bi);
+        while (br.stepOnce()) {}
+        br.pullOutput(out.data(), bo);
+        for (size_t i = 0; i < bo; ++i) {
+            if (std::fabs(out[2 * i]) > best) { best = std::fabs(out[2 * i]); at = static_cast<double>(b * bo + i); }
+        }
+    }
+    return 1000.0 * at / dst - impulseBlock * 10.0;
 }
 
 int main() {
@@ -642,6 +666,24 @@ int main() {
               cpu1.worker.cpuTimeNs > cpu0.worker.cpuTimeNs,
               "L10: híd CPU-mérő aktív főszálon és 2 szálas segédszálon");
 #endif
+    }
+
+    std::printf("\n[L11] A Legjobb fokozat szűrője a rendszerhangon\n");
+    {
+        ParamData p{};
+        audioopt::AudioOptions best;
+        liveq::applyTierWithUpsample(p, best, liveq::kTierBest);
+        const audioopt::AudioOptions live = liveq::liveUpsampleOptions(best, p.qualityTier, true);
+        const audioopt::AudioOptions before;   // a javítás előtti Legjobb: köztes értékek
+        double pfLive = 0.0, pfBest = 0.0, pfBefore = 0.0;
+        const double dLive = impulseDelayMs(44100, 176400, live, &pfLive);
+        const double dBest = impulseDelayMs(44100, 176400, best, &pfBest);
+        const double dBefore = impulseDelayMs(44100, 176400, before, &pfBefore);
+        std::printf("  44,1 -> 176,4 kHz, előtöltés / valódi késés: híd %.0f / %.0f ms, Referencia %.0f / %.0f ms, javítás előtt %.0f / %.0f ms\n",
+                    pfLive, dLive, pfBest, dBest, pfBefore, dBefore);
+        CHECK(pfLive < 95.0 && pfLive <= pfBefore, "L11: a híd előtöltése a Legjobb fokozatban sem nő (kb. 90 ms)");
+        CHECK(dLive > 0.0 && dLive <= dBefore + 1.0, "L11: a rendszerhang valódi késése nem nagyobb, mint a javítás előtt");
+        CHECK(pfBest > 500.0 && dBest > 500.0, "L11: a hosszú szűrő a hídon fél másodpercnél többet késne (ezért nem azt kapja)");
     }
 
     if (g_fail == 0) std::printf("\nMINDEN LIVE BRIDGE TESZT SIKERES (0 hiba)\n");

@@ -1271,6 +1271,7 @@
   "ups.infoSysH": "Sistem sesi (tüm uygulamalar)",
   "ups.infoSysP": "“Tüm sesler” ile harici uygulamalar (tarayıcı, müzik ve video oynatıcılar) da seçilen motordan geçer. Saat senkronizasyonu ~100–250 ms gecikme ekler; video/oyun için libsoxr, müzik için Aqulify FFT64 önerilir.",
   "ups.liveOwnActive": "Sistem sesi: {src} → {dst} · {engine} ({ms} ms)",
+  "ups.liveBestLinear": "System audio uses the Linear phase filter so that video sound is not delayed. The Reference filter is used in the built-in player.",
   "ups.liveNoVirtual": "Sistem sesi yükseltme: kurulu sanal ses kablosu bulunamadı (ör. VB-Cable).",
   "ups.liveNoOutput": "Sistem sesi yükseltme: ayrı bir fiziksel DAC/çıkış bulunamadı (geri besleme engellendi).",
   "ups.liveBusy": "Sistem sesi yükseltme: çıkış aygıtını başka bir program özel modda kullanıyor; serbest kalana kadar ses yükseltmesiz çalar ve Aqulify her 10 saniyede yeniden dener.",
