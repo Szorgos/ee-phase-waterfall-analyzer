@@ -23,6 +23,7 @@ import { sendEngineMessage } from "@/ws/session";
 export type ActiveModalId =
   | null
   | "errorReport"
+  | "whatsNew"
   | "remote"
   | "targetPair"
   | "libraryRoots"
@@ -293,6 +294,8 @@ export interface SystemState {
 
   // Globális UI elemek
   activeModal: ActiveModalId;
+  /** Megjött-e már motorállapot. A motor a `restore` üzenetet ez előtt küldi, így innentől ismert, lesz-e kérdés. */
+  engineStateSeen: boolean;
   toasts: ToastItem[];
 
   // Bejövő üzenetek feldolgozása
@@ -447,6 +450,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
   closePref: readClosePref(),
 
   activeModal: null,
+  engineStateSeen: false,
   toasts: [],
 
   showToast: (text, kind = "info", ms = 4500, action, tag) => {
@@ -539,6 +543,7 @@ export const useSystemStore = create<SystemState>((set, get) => ({
 
     if (msg.type === "state") {
       const stMsg = msg as EngineStateMessage;
+      if (!get().engineStateSeen) set({ engineStateSeen: true });
       if (stMsg.loadAdvisor !== undefined || stMsg.liveUpsample !== undefined) {
         set((prev) => {
           const base: EngineStatusMessage = prev.lastStatus ?? { type: "status" };

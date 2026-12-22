@@ -24,6 +24,13 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
   const selectPreset = useDspStore((s) => s.selectPreset);
   const windows = useSystemStore((s) => s.lastStatus?.platform === "windows");
 
+  // Ha név szerinti eszköz fut (nem a rendszer alapértelmezettje), a súgó sem beszélhet az alapértelmezettről.
+  // Windowson a választás csak a beépített lejátszóra és a „Minden hang” hídra hat.
+  const namedSink = currentSink !== "" && currentSink !== "default";
+  const sinkHintKey = namedSink
+    ? windows ? "sink.selectedHintWin" : "sink.selectedHint"
+    : windows ? "sink.systemHint" : "sink.systemHintPlain";
+
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
   const presetNames = Object.keys(presetsDoc.presets);
 
@@ -76,7 +83,7 @@ export function DeviceTab({ offline = false }: { offline?: boolean }) {
         </div>
 
         <p className="m-0 text-[11px] text-ink-muted" data-testid="settings-sink-hint">
-          {t(windows ? "sink.systemHint" : "sink.systemHintPlain")}
+          {t(sinkHintKey)}
         </p>
       </Card>
 

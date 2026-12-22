@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PresetEntry, PresetsDoc } from "@/dsp/presets";
 import type { EqBandPayload } from "@/ws/protocol";
 
@@ -17,6 +17,7 @@ vi.mock("@/ws/session", () => ({
   getLastEqResponse: () => null,
 }));
 
+import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 
 const band = (freq: number, gain = 0): EqBandPayload => ({ type: 1, mode: 0, slope: 0, freq, gain, q: 1, width: 4 });
@@ -65,10 +66,18 @@ function edit(channel: "L" | "R", patch: Partial<EqBandPayload>): void {
   vi.advanceTimersByTime(1000);
 }
 
+beforeAll(() => {
+  window.AQ_I18N = {
+    hu: { "preset.modifiedSuffix": " – egyedi" },
+    en: { "preset.modifiedSuffix": " – custom" },
+  };
+});
+
 beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
   sent.length = 0;
+  useAppStore.setState({ lang: "hu" });
 });
 
 afterEach(() => {
@@ -115,6 +124,13 @@ describe("profil automatikus mentése – külön bal/jobb", () => {
     expect(doc.presets.P).toEqual(splitEntry("autoeq"));
     expect(doc.presets["P – egyedi"]!.kind).toBe("manual");
     expect(doc.presets["P – egyedi"]!.bandsR).toEqual([band(200, -6)]);
+  });
+
+  it("az új profil utótagja a felület nyelvén készül", () => {
+    useAppStore.setState({ lang: "en" });
+    load(splitEntry("autoeq"));
+    edit("R", { gain: -6 });
+    expect(lastSave().active).toBe("P – custom");
   });
 
   it("importált profilnál a külön B/J kikapcsolása nem törli az eredeti jobb sávjait", () => {

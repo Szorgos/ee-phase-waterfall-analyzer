@@ -429,11 +429,11 @@ describe("B2b: a grafikon rétegei a motor valódi kimenetén", () => {
     const nos2 = (ids: readonly number[]) => ids.map((id) => (id === 1 ? 2 : id === 2 ? 3 : null));
     expect(cursorStatusText(238, res, cls, nos2, tt, "hu")).toContain("a 2. és 3. pont nélkül nem áll meg");
 
-    // A grafikonon: alapból 1 kHz-en áll a kurzor, a kurzorsor az állapotot is mondja
+    // A grafikonon: alapból a vizsgált sáv közepén áll a kurzor, a kurzorsor az állapotot is mondja
     setPoints(pts(res.point_ids));
     putResult(res, res.point_ids);
     render();
-    expect(byTestId("common-main-canvas-cursor-x")?.textContent).toContain("Nem vizsgált: a vizsgált sávon kívül");
+    expect(byTestId("common-main-canvas-cursor-x")?.textContent).toContain("Kurzor 158 Hz");
   });
 
   it("a sávlista: összecsukva „Sávok (n)”, nyitva a tartomány, az állapot és az ok soronként", () => {
@@ -558,7 +558,7 @@ describe("B2b: a nézet útja (fül, állapotok, kérés, export)", () => {
       "Közös többlet-késleltetés (ms)",
       "Közös többletfázis (°)",
       "Szórás a pontok között (±) (°)",
-      "Egyezés (r)",
+      "Egyezés a pontok között",
       "Állapot",
       "Ok",
     ]);

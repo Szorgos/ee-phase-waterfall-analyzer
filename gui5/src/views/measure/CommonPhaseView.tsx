@@ -250,7 +250,8 @@ export function previewSeries(
     label: t("phase.smooth.legend.preview"),
     colorIndex: 0,
     kind: "corrected",
-    paint: channelPaint(res.channel),
+    // Nem a csatornaszín: a mért (pontozott, csatornaszínű) görbétől színben is elválik
+    paint: { token: CHANNEL_TOKENS.target },
     x: res.freq,
     y: preview.map((v) => (inside(v, range) ? v : null)),
   };
@@ -576,6 +577,8 @@ export function CommonPhaseBody({ model, wheelZoom, t }: { model: MeasureModel; 
   const thr = derived?.cls.thresholds ?? null;
   const bandLo = thr?.bandLoHz ?? EXCESS_REQUEST_BAND_LO_HZ;
   const bandHi = thr?.bandHiHz ?? st.bandHi;
+  // A kurzor a vizsgált sáv közepén indul (logaritmikus közép), nem 1 kHz-en, ahol a nézet nem vizsgál
+  const shownCursor = cursor ?? Math.round(Math.sqrt(bandLo * bandHi));
   // S10-M3: fázissimítás (csak késleltetés módban): előnézet a beírt szakaszokkal + segédvonal a sáv mért csúcsánál
   const psCap = model.caps.includes(PHASE_SMOOTH_CAP);
   const psCommitted = useDspStore((s) => s.phaseSmooth);
@@ -712,7 +715,7 @@ export function CommonPhaseBody({ model, wheelZoom, t }: { model: MeasureModel; 
           series={showChart ? series : []}
           state={chartState}
           layers={mainLayers}
-          cursor={cursor}
+          cursor={shownCursor}
           onCursorChange={setCursor}
           cursorStatus={status}
           exportName={`aqulify_room_excess_common_${res?.channel ?? model.channel}`}
@@ -731,7 +734,7 @@ export function CommonPhaseBody({ model, wheelZoom, t }: { model: MeasureModel; 
             series={rSeries}
             state={chartState.kind === "loading" ? chartState : { kind: "ready" }}
             layers={rLayers}
-            cursor={cursor}
+            cursor={shownCursor}
             onCursorChange={setCursor}
             cursorStatus={status}
             wheelZoom={wheelZoom}

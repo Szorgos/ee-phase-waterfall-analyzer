@@ -141,7 +141,7 @@ export function PhaseSmoothPanel({ model, t }: { model: MeasureModel; t: T }) {
                   if (e.key === "Enter") release();
                 }}
               >
-                <span className="text-ink-muted">{t("phase.smooth.f0")}</span>
+                <span className="text-ink-muted" title={t("phase.smooth.f0Tip")}>{t("phase.smooth.f0")}</span>
                 <NumberField
                   value={s.f0}
                   min={PS_LIMITS.f0Min}

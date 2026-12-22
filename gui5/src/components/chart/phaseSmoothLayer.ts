@@ -36,6 +36,13 @@ export function drawHelperLine(ctx: CanvasRenderingContext2D, g: LayerGeom, spec
   ctx.font = "10px Inter, system-ui, sans-serif";
   ctx.textAlign = "left";
   ctx.textBaseline = "bottom";
+  // Átlátszatlan háttér a felirat mögött, hogy a görbén is olvasható maradjon
+  const w = ctx.measureText?.(spec.label)?.width ?? 0;
+  if (w > 0) {
+    ctx.fillStyle = c.bg;
+    ctx.fillRect(x0 + 2, y - 15, w + 4, 13);
+    ctx.fillStyle = uiColor(c, "--ink-muted");
+  }
   ctx.fillText(spec.label, x0 + 4, y - 3);
   ctx.restore();
 }
