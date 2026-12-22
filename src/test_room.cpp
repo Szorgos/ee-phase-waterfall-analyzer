@@ -7091,6 +7091,96 @@ static void testS5Alignment() {
                     c.jInverted, bb ? "igen" : "nem", lrPolarityLevelName(c.level));
         CHECK(c.ok && !bb && c.level == LrPolarityLevel::None, "4.6 mért helyes bekötés: none (%s)", lrPolarityLevelName(c.level));
     }
+
+    // 5. S5-2: a négy mező a valódi measurement_result üzenetben
+    {
+        auto setup = [](FakeWorld& w) {
+            w.roomL.delayMs = 3.0f;
+            w.roomR.delayMs = 3.3f;
+            w.gainR = 0.8f;
+            w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+            w.roomL.acousticFilters.clear();
+            w.roomR.acousticFilters.clear();
+        };
+        auto clearPosts = [](FakeWorld& w) { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); };
+        auto level = [](const std::string& j) {
+            const std::string k = "\"lr_polarity_level\":\"";
+            const auto p = j.find(k);
+            return p == std::string::npos ? std::string() : j.substr(p + k.size(), j.find('"', p + k.size()) - p - k.size());
+        };
+        auto noFields = [](const std::string& j) {
+            return j.find("lr_bass_") == std::string::npos && j.find("lr_polarity_level") == std::string::npos;
+        };
+        MeasureConfig cfg;
+        cfg.durationSec = 1.0f;
+        cfg.channel = "both";
+        cfg.targetType = "flat";
+        cfg.keepIr = true;
+        std::string err;
+
+        FakeWorld w;
+        setup(w);
+        w.roomR.invertPolarity = true;
+        MeasurementSession s(fakeDeps(w));
+        CHECK(s.startMeasurement(cfg, "mic1", err), "5.1 both mérés indul (%s)", err.c_str());
+        const std::string raw = waitFor(w, s, "measurement_result", 20.0);
+        CHECK(level(raw) == "both", "5.1 fordított jobb: lr_polarity_level both (%s)", level(raw).c_str());
+        CHECK(raw.find("\"lr_bass_band_hz\":[40,160]") != std::string::npos, "5.2 lr_bass_band_hz: [40,160]");
+        const double jn = jsonNum(raw, "lr_bass_j_normal"), ji = jsonNum(raw, "lr_bass_j_inverted");
+        const auto pairs = s.bassPairs({}, {});
+        CHECK(pairs.size() == 1 && pairs[0].pair.ok, "5.3 a pont párosa elkészült");
+        const auto ref = checkLrPolarity(pairs[0].pair.freq, pairs[0].pair.hL, pairs[0].pair.hR, true);
+        CHECK(std::fabs(jn - ref.jNormal) < 6e-4 && std::fabs(ji - ref.jInverted) < 6e-4 && ji > jn + 0.5,
+              "5.3 a J értékek a pont párosáéi: %.3f / %.3f (várt %.4f / %.4f)", jn, ji, ref.jNormal, ref.jInverted);
+        CHECK(raw.find("\"lr_polarity_differs\":true") != std::string::npos, "5.4 az lr_polarity_differs változatlanul kimegy");
+
+        // Újraszámolás (más simítás): a mezők a mérésből megmaradnak
+        clearPosts(w);
+        MeasureConfig rc = cfg;
+        rc.smoothingFraction = 12;
+        CHECK(s.recompute(rc, err), "5.5 recompute (%s)", err.c_str());
+        const std::string re = waitFor(w, s, "measurement_result", 20.0);
+        CHECK(level(re) == "both" && std::fabs(jsonNum(re, "lr_bass_j_normal") - jn) < 1e-9, "5.5 újraszámolás után ugyanaz");
+
+        // Második, egyező polaritású pont: a mezők az első pontéi maradnak (nincs összevonás)
+        clearPosts(w);
+        w.roomR.invertPolarity = false;
+        CHECK(s.startMeasurement(cfg, "mic1", err, true), "5.6 második pont indul (%s)", err.c_str());
+        const std::string two = waitFor(w, s, "measurement_result", 20.0);
+        CHECK(jsonNum(two, "point_count") == 2.0 && level(two) == "both" && std::fabs(jsonNum(two, "lr_bass_j_normal") - jn) < 1e-9,
+              "5.6 két pontnál az első ponté (%s)", level(two).c_str());
+
+        // Ellenőrző mérés, közben „megfordított” (most már egyező) jobb csatornával: az ellenőrző pont mezői
+        clearPosts(w);
+        CHECK(s.startMeasurement(cfg, "mic1", err, false, true), "5.7 ellenőrző mérés indul (%s)", err.c_str());
+        const std::string ver = waitFor(w, s, "measurement_result", 20.0);
+        CHECK(ver.find("\"verify\":true") != std::string::npos && level(ver) == "none" &&
+                  jsonNum(ver, "lr_bass_j_normal") > jsonNum(ver, "lr_bass_j_inverted") + 0.5,
+              "5.7 ellenőrző eredmény: az ellenőrző pont szintje, none (%s)", level(ver).c_str());
+        CHECK(ver.find("\"lr_polarity_differs\":true") != std::string::npos, "5.7 az lr_polarity_differs a nyers pontoké marad");
+        clearPosts(w);
+        CHECK(s.recompute(cfg, err), "5.8 recompute az ellenőrzés után (%s)", err.c_str());
+        CHECK(level(waitFor(w, s, "measurement_result", 20.0)) == "both", "5.8 újraszámolt eredmény: ismét a nyers ponté");
+
+        // Bal oldali ellenőrző mérés: nincs páros, ezért nincs mező (a nyers pontét nem adja ki ellenőrzésként)
+        clearPosts(w);
+        MeasureConfig lc = cfg;
+        lc.channel = "left";
+        CHECK(s.startMeasurement(lc, "mic1", err, false, true), "5.9 bal ellenőrző mérés indul (%s)", err.c_str());
+        CHECK(noFields(waitFor(w, s, "measurement_result", 20.0)), "5.9 bal ellenőrző mérésnél nincs mező");
+
+        // Megtartott IR nélkül nincs mező, a régi mezők megvannak
+        FakeWorld w2;
+        setup(w2);
+        w2.roomR.invertPolarity = true;
+        MeasurementSession s2(fakeDeps(w2));
+        MeasureConfig nk = cfg;
+        nk.keepIr = false;
+        CHECK(s2.startMeasurement(nk, "mic1", err), "5.10 mérés IR megtartása nélkül (%s)", err.c_str());
+        const std::string old = waitFor(w2, s2, "measurement_result", 20.0);
+        CHECK(!old.empty() && noFields(old) && old.find("\"lr_polarity_differs\":true") != std::string::npos,
+              "5.10 IR nélkül: nincs új mező, a régi megvan");
+    }
 }
 
 int main(int argc, char** argv) {

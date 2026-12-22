@@ -446,6 +446,11 @@ export interface DspState {
   subsonicEngineHz: number | null;
   autogain: AutogainParams;
   outstage: OutstageParams;
+  /**
+   * S5-2: a fő lánc „Csatornák és dither” moduljának kapcsolója és polaritása a motor legutóbbi `state` üzenete szerint
+   * (az `outstage` és a `modules` a felület saját, azonnal frissülő értéke). null: még nem jött állapot.
+   */
+  engineOutstage: { on: boolean; invertL: boolean; invertR: boolean } | null;
   magic: MagicParams;
   magicDiag: MagicDiagStatus | null;
 
@@ -943,6 +948,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   subsonicEngineHz: null,
   autogain: { ...DEFAULT_AUTOGAIN },
   outstage: { ...DEFAULT_OUTSTAGE },
+  engineOutstage: null,
   magic: { ...DEFAULT_MAGIC },
   magicDiag: null,
 
@@ -1193,6 +1199,14 @@ export const useDspStore = create<DspState>((set, get) => ({
               bits: toNum(m.outstage.bits, prev.outstage.bits) === 16 ? 16 : 24,
             }
           : prev.outstage,
+        engineOutstage:
+          m.outstage && nextZone === 0
+            ? {
+                on: nextModules.outstage,
+                invertL: toBool(m.outstage.invertL, prev.engineOutstage?.invertL ?? false),
+                invertR: toBool(m.outstage.invertR, prev.engineOutstage?.invertR ?? false),
+              }
+            : prev.engineOutstage,
         magic: m.magic
           ? {
               amount: toNum(m.magic.amount, prev.magic.amount),

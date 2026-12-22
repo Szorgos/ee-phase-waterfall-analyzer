@@ -44,6 +44,7 @@ import type {
   MeasurementResponseMessage,
   MeasurementPointsUpdatedMessage,
   MeasurementProgressMessage,
+  LrPolarityLevel,
   MeasurementResultMessage,
   MicFxState,
   MicLevelMessage,
@@ -115,6 +116,27 @@ export const ROOM_VERIFY_CAP = "room_verify";
  */
 export function hasRoomVerifyCap(caps: readonly string[]): boolean {
   return caps.includes(ROOM_VERIFY_CAP);
+}
+
+/** S5-2: a polaritás-ellenőrzés négy mezője az eredményből. */
+export interface LrBassFields {
+  jNormal: number;
+  jInverted: number;
+  level: LrPolarityLevel;
+  band: [number, number];
+}
+
+const LR_LEVELS: readonly string[] = ["none", "bass_only", "broadband_only", "both"];
+
+/** A négy mező egyben; `null`, ha bármelyik hiányzik vagy ismeretlen (régebbi motor, IR nélküli mérés). */
+export function lrBassFields(res: MeasurementResultMessage | null | undefined): LrBassFields | null {
+  const n = res?.lr_bass_j_normal;
+  const i = res?.lr_bass_j_inverted;
+  const level = res?.lr_polarity_level;
+  const band = res?.lr_bass_band_hz;
+  if (typeof n !== "number" || typeof i !== "number" || !Number.isFinite(n) || !Number.isFinite(i)) return null;
+  if (!level || !LR_LEVELS.includes(level) || !Array.isArray(band) || band.length !== 2) return null;
+  return { jNormal: n, jInverted: i, level, band: [band[0], band[1]] };
 }
 
 /** L4: az összeg-mérés ellenőrző pontjainak tárolókulcsa (újratöltés után is igaz felirathoz). */
@@ -289,6 +311,12 @@ export interface RoomCorrectionState {
   result: MeasurementResultMessage | null;
   /** F3: mikor érkezett az eredmény (a „frissítve hh:mm” felirathoz) */
   resultAt: number | null;
+  /**
+   * S5-2: a legutóbbi ellenőrző mérés polaritás-ellenőrzése. A `result` négy mezője a nyers mérésé marad (az a bekötést
+   * mutatja), mert a szoftveres megfordítás csak az ellenőrző mérésben szól. `swapped`: a motor szerint a mérés
+   * végén a két csatorna egymáshoz képest meg volt-e fordítva (ha ez azóta változott, az eredmény már nem érvényes).
+   */
+  lrPolarityCheck: (LrBassFields & { swapped: boolean }) | null;
   eqMode: RoomEqMode;
   target: RoomTargetModel;
   bassDb: number;
@@ -544,6 +572,7 @@ const DEFAULT_ROOM: RoomCorrectionState = {
 
   result: null,
   resultAt: null,
+  lrPolarityCheck: null,
   eqMode: "split",
   target: "room_balanced",
   bassDb: 4.0,
@@ -1103,6 +1132,17 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         const calFile = m.cal_file ?? prev.room.cal?.fileName ?? null;
         const channel = sumResult ? (prev.room.result?.channel ?? "both") : m.channel;
         const enriched: MeasurementResultMessage = { ...m, channel, cal_file: calFile };
+        // S5-2: ellenőrző eredményben a polaritás-mezők az ellenőrző pontéi; a tárolt eredmény a nyers mérését őrzi
+        const verifyLr = m.verify === true ? lrBassFields(m) : null;
+        if (m.verify === true) {
+          const raw = prev.room.result;
+          enriched.lr_bass_j_normal = raw?.lr_bass_j_normal;
+          enriched.lr_bass_j_inverted = raw?.lr_bass_j_inverted;
+          enriched.lr_polarity_level = raw?.lr_polarity_level;
+          enriched.lr_bass_band_hz = raw?.lr_bass_band_hz;
+        }
+        const eo = useDspStore.getState().engineOutstage;
+        const swapped = eo !== null && eo.on && eo.invertL !== eo.invertR;
         const hasSplit =
           channel === "both" &&
           Array.isArray(m.bands_left) &&
@@ -1153,6 +1193,11 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
             points,
             result: enriched,
             resultAt: Date.now(),
+            lrPolarityCheck: verifyLr
+              ? { ...verifyLr, swapped }
+              : hasVerifyPoints
+                ? prev.room.lrPolarityCheck
+                : null,
             eqMode: hasSplit ? prev.room.eqMode : "common",
             analysis,
             excessCommon,
@@ -1727,6 +1772,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         points: [],
         result: null,
         resultAt: null,
+        lrPolarityCheck: null,
         measureDone: null,
         appendNextPoint: false,
         loadedFromFile: false,
@@ -2014,6 +2060,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       room: {
         ...prev.room,
         result: data,
+        lrPolarityCheck: null,
         // L4: az összeg-mérés ("sum") nem nyers csatorna; a tároló ilyet nem ír ki, régi fájlnál "both"
         channel: data.channel && data.channel !== "sum" ? data.channel : "both",
         pointCount: data.point_count ?? data.points?.length ?? 1,
