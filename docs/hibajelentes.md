@@ -28,6 +28,8 @@
   olvasható `diag/previous-run.txt`).
 - **Összeomláskor** (Linux, macOS: jelzéskezelő; Windows: kezeletlen kivétel, sérült memória, `abort`) a motor egy rövid sort ír a
   `diag/crash.txt`-be (a jelzés vagy kivétel kódja, a szálak utolsó címkéje). Memóriakép nem készül.
+  Windowson a sor végén a hibázó modul neve és eltolása is ott van; a függvényt a kiadás térképfájljával a
+  `tools/crash_symbol.py` keresi vissza (a térképfájl a `release.yml` „Aqulify-Windows-terkep” munkaterméke).
 - **Tisztítás.** A jelentés a kész szövegen tisztul: fájlútvonalak helyén `<path>`; a felhasználónév, a gépnév, a
   párosított eszközök neve, az IP-, MAC- és e-mail-címek kitörölve. A hangeszközök gyári típusneve (pl. egy DAC
   típusa) megmarad, mert nélküle nem lehet hibát keresni.

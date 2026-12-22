@@ -286,6 +286,16 @@ jobs:
             msg=$(grep -E "error|Error" build-win.log | tail -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             echo "::error title=Windows build::${msg}"; exit 1; }
 
+      # A hibajelentések címeinek visszakereséséhez (tools/crash_symbol.py). A kiadásba nem kerül be. A munkatermék
+      # 90 nap után törlődik: kiadáskor le kell tölteni, és a verziószámmal együtt el kell tenni.
+      - name: Windows térképfájl feltöltése (hibakereséshez)
+        uses: actions/upload-artifact@v4
+        with:
+          retention-days: 90
+          if-no-files-found: error
+          name: Aqulify-Windows-terkep
+          path: build-win/Aqulify.map
+
       - name: Közös DSP tesztek (Linux)
         run: |
           cmake -B build-test -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_PIPEWIRE_PLUGIN=OFF \

@@ -7,6 +7,8 @@
  * - Windows: SetUnhandledExceptionFilter, a CRT SIGABRT-jelzése és std::terminate. A sérült memóriát
  *   (0xC0000374) a Windows a kezeletlen kivétel kezelője nélkül zárja le, ezért azt egy vektoros kezelő jegyzi fel.
  *   Betelt veremhez (0xC00000FD) a szálak tartalék vermet kapnak (crash_stack.hpp).
+ *   A bejegyzés végén a hibázó modul és az azon belüli eltolás áll (module=exe+0x…, a főprogram betöltési címe:
+ *   base=0x…); ebből a tools/crash_symbol.py a kiadás térképfájljával megadja a függvényt. Útvonal nincs benne.
  *   NINCS MEGVALÓSÍTVA: fail-fast (0xC0000409) – a Windows folyamaton belüli kezelőt ilyenkor nem hív.
  * - A kezelőben CSAK aszinkron-jelzésbiztos művelet van: előre megnyitott fájlleíró, write / WriteFile, kézi
  *   számkiírás; nincs foglalás, printf, iostream, zár. (A tools/check_signal_safe.py ezt a jelölt részt ellenőrzi.)
@@ -44,6 +46,7 @@ namespace detail {
 inline std::atomic<HANDLE>& fileHandle() { static std::atomic<HANDLE> h{ INVALID_HANDLE_VALUE }; return h; }
 constexpr DWORD kHeapCorruption = 0xC0000374;     // STATUS_HEAP_CORRUPTION
 inline std::atomic<bool> g_heapRecorded{ false };   // a sérült memória bejegyzése egyszer készül
+inline std::atomic<uintptr_t> g_exeBase{ 0 };       // a főprogram betöltési címe (install)
 #else
 inline std::atomic<int>& fileFd() { static std::atomic<int> fd{ -1 }; return fd; }
 alignas(16) inline char g_altStack[64 * 1024];
@@ -160,11 +163,64 @@ inline void onTerminate() noexcept {
 }
 
 #ifdef _WIN32
+/** A saját memória olvasása rendszerhívással: hibás címnél hamis, nem újabb kivétel. */
+inline bool readSelf(uintptr_t from, void* to, size_t n) noexcept {
+    SIZE_T got = 0;
+    return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(from), to, n, &got) && got == n;
+}
+
+/**
+ * Egy betöltött DLL saját neve az exporttáblájából (pl. ntdll.dll). A betöltő zárját nem veszi fel, ezért nem a
+ * GetModuleFileName adja. Csak egyszerű fájlnév fogadható el (betű, szám, . _ - +): útvonal nem kerülhet ki.
+ */
+inline bool moduleName(uintptr_t base, char* out, size_t cap) noexcept {
+    IMAGE_DOS_HEADER dos;
+    IMAGE_NT_HEADERS nt;
+    IMAGE_EXPORT_DIRECTORY ex;
+    if (!readSelf(base, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE) return false;
+    if (!readSelf(base + static_cast<uintptr_t>(dos.e_lfanew), &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE) return false;
+    const IMAGE_DATA_DIRECTORY& dir = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (dir.VirtualAddress == 0 || !readSelf(base + dir.VirtualAddress, &ex, sizeof(ex)) || ex.Name == 0) return false;
+    for (size_t i = 0; i < cap; ++i) {
+        char c = 0;
+        if (!readSelf(base + ex.Name + i, &c, 1)) return false;
+        out[i] = c;
+        if (c == 0) return i > 0;
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                        c == '.' || c == '_' || c == '-' || c == '+';
+        if (!ok) return false;
+    }
+    return false;   // túl hosszú
+}
+
+/** A cím helye: " module=exe+0x… base=0x…"; más modulnál a DLL neve vagy "other", modulon kívül "?". */
+inline void putModule(uintptr_t address) noexcept {
+    const uintptr_t exe = g_exeBase.load();
+    MEMORY_BASIC_INFORMATION mi;
+    uintptr_t base = 0;
+    if (VirtualQuery(reinterpret_cast<const void*>(address), &mi, sizeof(mi)) == sizeof(mi) && mi.State == MEM_COMMIT &&
+        mi.Type == MEM_IMAGE)
+        base = reinterpret_cast<uintptr_t>(mi.AllocationBase);
+    putStr(" module=");
+    if (base == 0) {
+        putStr("?");
+    } else {
+        char name[48];
+        if (base == exe) putStr("exe");
+        else putStr(moduleName(base, name, sizeof(name)) ? name : "other");
+        putStr("+");
+        putHex(address - base);
+    }
+    putStr(" base=");
+    putHex(exe);
+}
+
 inline void recordException(const EXCEPTION_POINTERS* ep) noexcept {
     putStr("AQ_CRASH exception=");
     putHex(ep && ep->ExceptionRecord ? static_cast<unsigned long long>(ep->ExceptionRecord->ExceptionCode) : 0ULL);
     putStr(" address=");
     putHex(ep && ep->ExceptionRecord ? reinterpret_cast<unsigned long long>(ep->ExceptionRecord->ExceptionAddress) : 0ULL);
+    if (ep && ep->ExceptionRecord) putModule(reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress));
     putStr("\n");
     dumpThreads();
 }
@@ -201,6 +257,7 @@ inline bool install(const std::filesystem::path& crashFile, aq::wd::Registry* re
     if (h == INVALID_HANDLE_VALUE) return false;
     const HANDLE old = detail::fileHandle().exchange(h);
     if (old != INVALID_HANDLE_VALUE) CloseHandle(old);
+    detail::g_exeBase.store(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
     SetUnhandledExceptionFilter(&detail::onException);
     static void* const vectored = AddVectoredExceptionHandler(0, &detail::onVectored);   // egyszer, a sor végére
     (void)vectored;
