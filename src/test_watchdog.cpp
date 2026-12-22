@@ -466,6 +466,61 @@ static void testScrub(uint32_t seed) {
 }
 
 // ------------------------------------------------------------------------------------------------ [4]
+#ifdef _WIN32
+// Valódi összeomlások a gyermekfolyamatban (a [15] csoport); a rekurzió és az írás szándékos
+template <int Depth>
+__attribute__((noinline)) static int overflowStack(volatile char* prev) {
+    volatile char frame[600];
+    frame[0] = prev ? prev[0] : 1;
+    const int r = overflowStack<Depth>(frame);
+    return r + frame[0];
+}
+
+/** Idegen kezelő utánzata: betelt veremnél 12 KB vermet használ el, mielőtt a miénk sorra kerül. */
+static LONG WINAPI stackHungryHandler(EXCEPTION_POINTERS* ep) {
+    if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
+        volatile char used[12 * 1024];
+        asm volatile("" : : "r"(used) : "memory");   // a cím kikerül: a fordító nem zsugoríthatja a tömböt
+        for (int i = static_cast<int>(sizeof(used)) - 1; i >= 0; i -= 256) used[i] = 1;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/** A betöltött modul címtartománya a naplóba: a szülő ehhez méri a crash.txt címét. */
+static void logModuleRange(const std::string& log, const wchar_t* name) {
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(name));
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    char b[96];
+    std::snprintf(b, sizeof(b), "[Gyermek] modul %llx %llx", static_cast<unsigned long long>(base),
+                  static_cast<unsigned long long>(base + nt->OptionalHeader.SizeOfImage));
+    appendLine(log, b);
+}
+
+static void crashNow(const std::string& mode, const std::string& log) {
+    logModuleRange(log, mode == "crash-heap" ? L"ntdll.dll" : nullptr);
+    if (mode == "crash-av") {
+        *reinterpret_cast<volatile int*>(static_cast<uintptr_t>(8)) = 1;
+    } else if (mode == "crash-stack-main") {
+        overflowStack<0>(nullptr);
+    } else if (mode == "crash-stack-thread" || mode == "crash-stack-tight") {
+        if (mode == "crash-stack-tight") AddVectoredExceptionHandler(1, &stackHungryHandler);
+        std::thread([] {
+            aq::wd::Heartbeat hb("t-overflow");   // ahogy a motor szálai: ettől van tartalék verem
+            hb.beat("t-overflow: loop");
+            overflowStack<1>(nullptr);
+        }).join();
+    } else if (mode == "crash-heap") {
+        const HANDLE heap = GetProcessHeap();
+        auto* p = static_cast<volatile char*>(HeapAlloc(heap, 0, 5000));
+        for (int i = 1; i <= 16; ++i) p[-i] = static_cast<char>(0xCC);   // a blokk fejléce felülírva
+        HeapFree(heap, 0, const_cast<char*>(p));
+    } else if (mode == "crash-failfast") {
+        __fastfail(7);   // FAST_FAIL_FATAL_APP_EXIT
+    }
+}
+#endif
+
 static int runChild(const std::string& mode, const std::string& dir, const std::string& log) {
 #ifdef _WIN32
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
@@ -478,7 +533,7 @@ static int runChild(const std::string& mode, const std::string& dir, const std::
     c.version = "0.0.0-test";
     c.platform = "test";
     c.package = "test";
-    c.crashHandlers = (mode == "abort");
+    c.crashHandlers = (mode == "abort" || mode.rfind("crash-", 0) == 0);
     aq::health::Monitor mon;
     if (!mon.start(c)) return 3;
     // Egy soha nem jelző (lastNs == 0) és egy aktív szál a crash.txt age_ms=-1 ellenőrzéséhez
@@ -500,6 +555,9 @@ static int runChild(const std::string& mode, const std::string& dir, const std::
         mon.stopClean();
         return 0;
     }
+#ifdef _WIN32
+    crashNow(mode, log);
+#endif
     return 4;
 }
 
@@ -1519,6 +1577,63 @@ static void testStallEndKinds() {
     fs::remove_all(dir, ec);
 }
 
+#ifdef _WIN32
+// ------------------------------------------------------------------------------------------------ [15]
+static void testWindowsCrashKinds(const std::string& self) {
+    std::printf("[15] Windows: hozzáférési hiba, betelt verem, sérült memória a crash.txt-ben és a jelentésben\n");
+    struct Case { const char* mode; const char* what; DWORD code; bool recorded; };
+    const Case cases[] = {
+        { "crash-av", "hozzáférési hiba", 0xC0000005, true },
+        { "crash-stack-main", "betelt verem, fő szál", 0xC00000FD, true },
+        { "crash-stack-thread", "betelt verem, másik szál", 0xC00000FD, true },
+        { "crash-stack-tight", "betelt verem, idegen kezelő 12 KB vermet használ", 0xC00000FD, true },
+        { "crash-heap", "sérült memória", 0xC0000374, true },
+        // A fail-fast folyamaton belül nem rögzíthető: csak a rendellenes vég látszik
+        { "crash-failfast", "fail-fast", 0xC0000409, false },
+    };
+    for (const Case& c : cases) {
+        const fs::path dir = makeTempDir(c.mode);
+        const fs::path log = dir / "engine.log";
+        const int rc = spawnChild(self, c.mode, dir, log);
+        CHECK(static_cast<DWORD>(rc) == c.code, "%s: a gyermek kilépési kódja 0x%08lx", c.what, static_cast<unsigned long>(rc));
+        const std::string crash = readFile(dir / "crash.txt");
+        const std::string logText = readFile(log);
+        char head[48];
+        std::snprintf(head, sizeof(head), "AQ_CRASH exception=0x%08lx address=0x", static_cast<unsigned long>(c.code));
+        if (c.recorded) {
+            const size_t at = crash.find(head);
+            CHECK(at == 0 && crash.find("AQ_CRASH", 1) == std::string::npos, "%s: egy bejegyzés, a kóddal (%s)", c.what,
+                  crash.substr(0, crash.find('\n')).c_str());
+            const unsigned long long addr = at == 0 ? std::strtoull(crash.c_str() + std::strlen(head), nullptr, 16) : 0;
+            unsigned long long lo = 0, hi = 0;
+            const size_t m = logText.find("[Gyermek] modul ");
+            if (m != std::string::npos) std::sscanf(logText.c_str() + m, "[Gyermek] modul %llx %llx", &lo, &hi);
+            CHECK(lo < hi && addr >= lo && addr < hi, "%s: a cím a hibázó modulban van", c.what);
+            CHECK(contains(crash, "thread=never-beat"), "%s: a szálak listája is kiíródott", c.what);
+        } else {
+            CHECK(crash.empty(), "%s: nincs bejegyzés (a rendszer nem hív kezelőt)", c.what);
+        }
+
+        // A következő indítás jelentése: a meglévő crash mezőben, személyes adat nélkül
+        bool abnormal = false;
+        std::string rep;
+        startNext(dir, log, true, abnormal, rep);
+        CHECK(abnormal, "%s: a következő indítás rendellenes véget lát", c.what);
+        json::Value v;
+        const json::Value* field = json::parse(rep, v) ? v.get("crash") : nullptr;
+        const std::string sent = field ? field->str : std::string("?");
+        CHECK(c.recorded ? sent == crash && !sent.empty() : sent.empty(), "%s: a jelentés crash mezője a crash.txt szövege", c.what);
+        const aq::report::ScrubContext sys = aq::report::systemScrubContext();
+        bool personal = contains(sent, "\\") || contains(sent, dir.filename().string());
+        for (const auto* list : { &sys.users, &sys.hosts, &sys.homes })
+            for (const auto& s : *list) if (s.size() >= 3 && contains(sent, s)) personal = true;
+        CHECK(!personal, "%s: a crash mezőben nincs útvonal, felhasználónév, gépnév", c.what);
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc >= 5 && std::strcmp(argv[1], "--child") == 0) return runChild(argv[2], argv[3], argv[4]);
     uint32_t seed = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -1538,6 +1653,9 @@ int main(int argc, char** argv) {
     testConcurrentStateRead();
     testIoStartGuard();
     testStallEndKinds();
+#ifdef _WIN32
+    testWindowsCrashKinds(argv[0]);
+#endif
     std::printf("\n%s (%d hiba)\n", g_fail == 0 ? "MINDEN TESZT SIKERES" : "SIKERTELEN", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

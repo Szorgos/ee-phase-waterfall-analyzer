@@ -11,6 +11,8 @@
  * - Az őrszem csak figyel és jelent: nem öl szálat, nem indít újra semmit.
  * - „expect”: ha meg van adva, a szál csak akkor számít beragadtnak, ha a jelző igaz (pl. a kimeneti visszahívás
  *   csak szóló hangfolyamnál fut).
+ * - Windowson a regisztráló szál egyben tartalék vermet kap az összeomlás-kezelőnek (crash_stack.hpp). Ha a
+ *   Heartbeat egy objektum tagja, és nem a figyelt szál hozza létre, a szál maga hívja a reserveHandlerStack()-et.
  */
 #include <algorithm>
 #include <atomic>
@@ -21,6 +23,8 @@
 #include <mutex>
 #include <string>
 #include <vector>
+
+#include "crash_stack.hpp"
 
 namespace aq::wd {
 
@@ -82,7 +86,9 @@ private:
 class Heartbeat {
 public:
     explicit Heartbeat(const char* name, const std::atomic<bool>* expect = nullptr, Registry* reg = nullptr)
-        : reg_(reg ? reg : &Registry::global()), slot_(reg_->acquire(name, expect)) {}
+        : reg_(reg ? reg : &Registry::global()), slot_(reg_->acquire(name, expect)) {
+        aq::crash::reserveHandlerStack();   // egyszeri hívás a szál elején, nem a szívverésnél
+    }
     ~Heartbeat() { reg_->release(slot_); }
     Heartbeat(const Heartbeat&) = delete;
     Heartbeat& operator=(const Heartbeat&) = delete;
