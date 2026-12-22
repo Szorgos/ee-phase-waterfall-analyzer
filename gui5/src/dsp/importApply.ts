@@ -23,7 +23,7 @@ import {
   type RigFilterKey,
 } from "@/dsp/rigMap";
 import { useAppStore } from "@/store/appStore";
-import { useDspStore } from "@/store/dspStore";
+import { flushPendingPresetEdits, useDspStore } from "@/store/dspStore";
 import { waitForIrStored } from "@/store/toolsStore";
 import type {
   AqulifyImportApi,
@@ -354,6 +354,8 @@ export async function applyImportedConfig(
     };
   }
 
+  // A régi profil még el nem mentett állítása az import előtt mentődik: utána már az importált profil az aktív
+  flushPendingPresetEdits();
   const dsp = useDspStore.getState();
 
   // 1. Zéró Dupla-Preamp védelem (L13201–13223)
@@ -563,6 +565,7 @@ export async function importSingleIrPreset(file: File): Promise<{ ok: boolean; d
   const stored = await waitForIrStored(id, 20000);
   if (!stored) return { ok: false, name };
 
+  flushPendingPresetEdits(); // a mentés után az IR-profil az aktív
   savePresetDocEntry(name, {
     kind: "ir",
     bands: [],
