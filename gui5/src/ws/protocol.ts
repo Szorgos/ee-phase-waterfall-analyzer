@@ -975,7 +975,12 @@ export interface VerifyPointSummary {
   id: number;
   snr_db: number;
   peak_db: number;
+  /** N8: a mérés ideje (Unix-másodperc); régebbi motornál vagy ismeretlen időnél hiányzik */
+  measured_at?: number;
 }
+
+/** N8: a mérések lemezre mentésének állapota; amíg a mentés tart (és régebbi motornál), a mező hiányzik. */
+export type MeasurementSaveState = "saved" | "failed" | "full" | "newer_version" | "corrupt";
 
 /** U2: a finomító kör leállási oka (`refine_eq.hpp`, refineStopName). */
 export type RefineStopReason =
@@ -992,6 +997,12 @@ export interface MeasurementPointSummary {
   peak_db: number;
   /** R0: a pont hosszú IR-je megvan a motorban (csak `keep_ir` mérésnél, legfeljebb 10 pontnál) */
   has_ir?: boolean;
+  /** N8 (caps „measurement_persist”): mikor (Unix-másodperc) és mivel készült; ami nem ismert, hiányzik */
+  measured_at?: number;
+  mic_id?: string;
+  mic_name?: string;
+  /** a kalibrációtár azonosítója; kézzel küldött kalibrációnál és kalibráció nélkül is hiányzik */
+  cal_id?: string;
 }
 
 /** A mért IR csatornája: "both" mérésnél bal és jobb, egycsatornásnál "left" / "right" */
@@ -1099,6 +1110,23 @@ export interface MeasurementResultMessage {
   /** R0: ennél a mérésnél ennek a pontnak az IR-je törlődött (legfeljebb 10 pont IR-je marad) */
   ir_dropped_point_id?: number;
 
+  // N8 (caps „measurement_persist”): a megőrzött mérés adatai; régebbi motornál mind hiányzik
+  /** A legutóbbi pont kimenetének olvasható neve. */
+  output_name?: string;
+  /** Ebben a futásban lemezről visszatöltött pont is van benne. */
+  restored?: boolean;
+  /** Régebbi számítással készült pont van benne. */
+  algo_old?: boolean;
+  save_state?: MeasurementSaveState;
+  /** A motor által használt célgörbe és simítás, a kérések mezőneveivel. */
+  tune?: {
+    target?: string;
+    target_bass_db?: number;
+    target_treble_db?: number;
+    target_knee_hz?: number;
+    smoothing?: "var" | number;
+  };
+
   // U1: ellenőrző mérés (`measurement_session.hpp`, appendVerify). Csak ha van ellenőrző pont.
   /** `true`: ezt az eredményt egy friss ellenőrző mérés adta (újraszámolásnál a `verify_*` mezők e nélkül jönnek). */
   verify?: boolean;
@@ -1168,6 +1196,8 @@ export interface MeasurementErrorMessage {
   req?: string;
   /** R3a: a minimálfázisú IR-művelet hibája */
   variant?: string;
+  /** N8: `NO_POINTS` mellett, ha a mentett mérés nem tölthető be vagy a mentés nem sikerült */
+  save_state?: MeasurementSaveState;
 }
 
 /**

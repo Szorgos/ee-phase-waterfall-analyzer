@@ -31,6 +31,10 @@
  * Szintellenőrzés (startLevelCheck): rövidebb bemelegítés után rózsaszín zaj a mérés szintjén, közben a mikrofon
  * szintje 100 ms-onként ("mic_level", a bemelegítés alatt nem); legfeljebb 15 s, vagy amíg a felület le nem állítja.
  *
+ * Megőrzés (N8, measurement_store.hpp): ha a SessionDeps::storeDir meg van adva, a mérés állapota minden változás után,
+ * az eredmény kiküldését követően lemezre kerül (külön mentőszálon), és a következő példány ezzel indul. Csak ekkor
+ * mennek ki az eredmény megőrzésről szóló mezői (measured_at, mic_*, output_name, restored, algo_old, save_state, tune).
+ *
  * Minden visszahívás a munkaszálról hívódik: a post-nak szálbiztosnak kell lennie (ws_bridge: postBroadcast).
  * Platformfüggő rész nincs: a mikrofont a makeMic adja (mic_capture.hpp), a lejátszást a playFile.
  */
@@ -40,11 +44,13 @@
 #include "hum_remove.hpp"
 #include "measure_bypass.hpp"
 #include "measurement_manager.hpp"
+#include "measurement_store.hpp"
 #include "mic_capture.hpp"
 #include "mic_path_test.hpp"
 #include "refine_eq.hpp"
 #include "remote_mic_align.hpp"
 #include "remote_mic_capture.hpp"
+#include "stored_point.hpp"
 #include "sweep.hpp"
 
 #include <algorithm>
@@ -88,6 +94,11 @@ struct SessionDeps {
     // K2: a mikrofon saját kalibrációs kötése (mic_key) → cal_id vagy üres (az audio_devices cal_id-jéhez és az
     // ajánlási sorrendhez; terméknév szerinti öröklés nincs). Üres függvény: nincs cal_id.
     std::function<std::string(const std::string&)> calIdOf;
+    // N8: a mérések megőrzésének mappája (UTF-8). Üres: nincs megőrzés, és az eredmény bitre a régi.
+    std::string storeDir;
+    MeasStoreOptions storeOptions;
+    // N8, opcionális: a szóló kimenet olvasható neve. A startMeasurement hívójának szálán hívódik (nem a munkaszálon).
+    std::function<std::string()> outputName;
 };
 
 /** JSON-szöveg idézőjelek közé, a szükséges escape-ekkel. */
@@ -150,14 +161,7 @@ public:
     // nulla késésű hurok tartaléka; a valódi rendszerkésés ennél nagyobb)
     static constexpr double kSplitGuardSec = 0.010;
 
-    /** Egy pont megtartott hosszú IR-je egy csatornán ("left", "right" vagy "mono"). */
-    struct StoredIr {
-        std::string channel;
-        std::vector<float> ir;
-        double peak = 0.0;
-        double sweepSec = 0.0;   // R3a: a mérőjel hossza (a minimálfázis érvényes sávjához, sweepValidBand)
-        size_t pre = 0;          // az IR kezdete és az egész mintás csúcs távolsága (mintában, deconvPreMs szerint)
-    };
+    using StoredIr = room::StoredIr;   // stored_point.hpp
 
     /**
      * Az exportált IR (measurement_ir_get / _save, és a measurement_response késése) kezdete a tárolt IR-ben: a régi,
@@ -168,8 +172,14 @@ public:
         return (std::min)(s.ir.size(), s.pre > legacy ? s.pre - legacy : size_t{0});
     }
 
-    explicit MeasurementSession(SessionDeps d) : d_(std::move(d)) {}
-    ~MeasurementSession() { stop(); join(); }
+    explicit MeasurementSession(SessionDeps d) : d_(std::move(d)) {
+        if (!d_.storeDir.empty()) restore();
+    }
+    ~MeasurementSession() {
+        stop();
+        join();
+        if (persist_) persist_->shutdown(kSaveWaitMs);
+    }
     MeasurementSession(const MeasurementSession&) = delete;
     MeasurementSession& operator=(const MeasurementSession&) = delete;
 
@@ -321,14 +331,36 @@ public:
             error = "NO_POINTS";
             return false;
         }
-        worker_ = std::thread([this, cfg, device, append, verify] { runMeasurement(cfg, device, append, verify); finish(); });
+        const std::string output = persist_ && d_.outputName ? d_.outputName() : std::string();
+        worker_ = std::thread([this, cfg, device, append, verify, output] {
+            runMeasurement(cfg, device, append, verify, output);
+            finish();
+        });
         return true;
     }
+
+    /** N8: a visszatöltött mérés beállítása (a kalibrációval), ha volt mentett mérés. Az induláskor, egyszer kérdezi a híd. */
+    bool restoredConfig(MeasureConfig& out) const {
+        if (hasRestoredCfg_) out = restoredCfg_;
+        return hasRestoredCfg_;
+    }
+
+    /** N8: ",\"save_state\":\"…\"" vagy üres. noPoints: a pont nélküli hibához (NO_POINTS), ahol a "saved" nem mond semmit. */
+    std::string saveStateJson(bool noPoints = false) const {
+        const SaveState s = persist_ ? persist_->state() : SaveState::None;
+        return s == SaveState::None || (noPoints && s == SaveState::Saved) ? std::string() : std::string(",\"save_state\":\"") + saveStateName(s) + "\"";
+    }
+
+    bool persists() const { return persist_ != nullptr; }
+
+    /** Megvárja a függő betöltést és mentést (teszt, időmérés). */
+    bool waitSaved(int ms) const { return !persist_ || persist_->waitIdle(ms); }
 
     /** A tárolt mérési pontok teljesítményátlagának, célgörbéjének és EQ-sávjainak újraszámítása. */
     bool recompute(const MeasureConfig& cfg, std::string& error) {
         if (busy()) { error = "BUSY"; return false; }
         if (!recomputeAndPost(cfg, true, nullptr)) { error = "NO_POINTS"; return false; }
+        if (persist_) persist_->submitConfig(cfg);
         return true;
     }
 
@@ -338,6 +370,7 @@ public:
         bool found = false;
         bool emptyAfter = false;
         {
+            std::lock_guard<std::mutex> rl(resultMu_);   // egy épp készülő (N8: megismételt) eredmény előbb menjen ki
             std::lock_guard<std::mutex> lk(pointsMu_);
             auto byId = [pointId](const StoredPoint& p) { return p.id == pointId; };
             auto it = std::remove_if(points_.begin(), points_.end(), byId);
@@ -360,21 +393,24 @@ public:
             }
         }
         if (!found) { error = "NOT_FOUND"; return false; }
-        if (emptyAfter) {
-            post("{\"type\":\"measurement_points_updated\",\"point_count\":0,\"points\":[]}");
-            return true;
-        }
-        recomputeAndPost(cfg, true, nullptr);
+        if (persist_) persist_->announce();
+        if (emptyAfter) post("{\"type\":\"measurement_points_updated\",\"point_count\":0,\"points\":[]}");
+        else recomputeAndPost(cfg, true, nullptr);
+        savePoints(cfg);
         return true;
     }
 
     /** Összes tárolt mérési pont törlése (új munkamenet indításához). */
     void clearPoints() {
-        std::lock_guard<std::mutex> lk(pointsMu_);
-        points_.clear();
-        verifyPoints_.clear();
-        verifyHistory_.clear();
-        lastAux_ = MeasAux{};
+        {
+            std::lock_guard<std::mutex> rl(resultMu_);
+            std::lock_guard<std::mutex> lk(pointsMu_);
+            points_.clear();
+            verifyPoints_.clear();
+            verifyHistory_.clear();
+            lastAux_ = MeasAux{};
+        }
+        savePoints(MeasureConfig{});
     }
 
     /** A korrekció nélküli pontok száma (az ellenőrző pontok nélkül). */
@@ -694,37 +730,6 @@ public:
     }
 
 private:
-    struct LrCompare { bool valid = false; double delayMs = 0.0; bool polarityDiffers = false; };
-    /** S5-2: egy „both” pont polaritás-ellenőrzése (checkLrPolarity), a méréskor számolva; IR nélkül valid = false. */
-    struct LrBassCheck {
-        bool valid = false;
-        double jNormal = 0.0, jInverted = 0.0;
-        LrPolarityLevel level = LrPolarityLevel::None;
-    };
-    struct StoredPoint {
-        int id = 0;
-        std::string channel;
-        std::vector<FreqPoint> rawResponse;
-        std::vector<FreqPoint> rawLeft;
-        std::vector<FreqPoint> rawRight;
-        float snrDb = 0.0f;
-        float peakLevelDbfs = -100.0f;
-        LrCompare lr{};
-        LrBassCheck lrBass{};        // S5-2: csak "both" + keepIr mérésnél; az IR későbbi eldobása után is megmarad
-        std::vector<StoredIr> irs;   // csak keepIr esetén (legfeljebb kMaxIrPoints pontnál)
-        bool hasIr = false;          // csak az újraszámoló másolatban (az IR-ek nélkül másolunk)
-        float chainPreampDb = NAN;   // U1, csak ellenőrző pontnál: a lánc előerősítése a mérés alatt (NaN: ismeretlen)
-        ChainEq chain;               // U2, csak ellenőrző pontnál: a lánc EQ-ja a mérés alatt (pillanatkép)
-        bool hasChain = false;       // a chain ismert (SessionDeps::chainEq megvan)
-    };
-
-    /** U2: egy lezárt ellenőrző kör (pontsor) a következő kör javulásának méréséhez. */
-    struct VerifySet {
-        ChainEq chain;
-        bool hasChain = false;
-        std::vector<FreqPoint> raw, rawL, rawR;   // a pontok simítatlan teljesítményátlaga (L/R: ha minden pont "both")
-    };
-
     /** U1: az ellenőrző pontok kiértékelése a resultJson-nak (csak ha van ellenőrző pont). */
     struct VerifyBlock {
         bool fromVerifyMeasurement = false;            // az eredményt ellenőrző mérés váltotta ki ("verify": true)
@@ -759,20 +764,130 @@ private:
     int nextPointId_ = 1;                     // közös számláló: az azonosító a két listában együtt egyedi
     int irDroppedPointId_ = 0;   // a legutóbbi mérésnél IR-jét vesztett pont (0: nem esett ki), a következő eredménybe
 
-    /** S3 L3: a legutóbbi sikeres mérés brummja (hum_remove.hpp) a measurement_result hum_* mezőihez. */
-    struct HumReport {
-        int hz = 0;                   // 0: nem volt brumm (a hum_* mezők nem mennek ki: az eredmény bitre a régi)
-        double effectDb = NAN;        // a hatásbecslés legnagyobb értéke (both: a két szakaszé közül a nagyobb)
-        bool removed = false;         // a kivonás megtörtént
-        bool rejected = false;        // a kapu elvetette (nem állandó a brumm): nincs kivonás
-    };
-    /** S3 L3: a legutóbbi sikeres mérés mikrofonállapota és brummja (az újraszámolt eredményben is ez megy ki). */
-    struct MeasAux {
-        MicRawInfo raw;               // NotApplicable: nincs mic_raw / mic_fx mező
-        HumReport hum;
-    };
     MeasAux lastAux_;                 // pointsMu_ védi
     MicRawInfo lastRawMic_;           // a legutóbbi playAndRecord helyi mikrofonja (csak a munkaszálon)
+
+    // N8: megőrzés
+    static constexpr int kSaveWaitMs = 3000;   // leálláskor legfeljebb ennyit vár a függő írásra
+    std::unique_ptr<MeasurementPersister> persist_;
+    MeasureConfig restoredCfg_;       // csak a konstruktor írja
+    bool hasRestoredCfg_ = false;
+    std::mutex resultMu_;             // egyszerre egy eredmény készül (a mentőszál is küldhet); a pointsMu_ előtt zárandó
+    MeasureConfig lastResultCfg_;     // resultMu_ védi: a legutóbbi eredmény beállítása, a megismételt eredményhez
+    bool resultPosted_ = false;       // pointsMu_ védi: ment már ki eredmény (a később betöltött IR-ekhez újat kell küldeni)
+    std::string savedChannel_ = "both";   // pointsMu_ védi: az összeg-mérés után is a nyers pontok csatornája mentődik
+
+    /** N8: a mentett mérés visszatöltése és a mentőszál indítása (csak a konstruktorból). */
+    void restore() {
+        persist_ = std::make_unique<MeasurementPersister>(d_.storeDir, d_.storeOptions);
+        MeasState st;
+        persist_->load(st);
+        points_ = std::move(st.points);
+        verifyPoints_ = std::move(st.verifyPoints);
+        verifyHistory_ = std::move(st.history);
+        lastAux_ = st.aux;
+        nextPointId_ = st.nextPointId;
+        if (st.hasCfg) {
+            restoredCfg_ = lastResultCfg_ = st.cfg;
+            hasRestoredCfg_ = true;
+            savedChannel_ = st.cfg.channel;
+        }
+        MeasurementPersister::Callbacks cb;
+        cb.irsLoaded = [this](std::vector<MeasurementPersister::LoadedIr> irs) { return takeLoadedIrs(std::move(irs)); };
+        cb.busy = [this] { return busy(); };
+        cb.repost = [this] { recomputeAndPost(MeasureConfig{}, true, nullptr, false, true); };
+        persist_->start(std::move(cb));
+    }
+
+    /** N8: a háttérben betöltött impulzusválaszok átvétele; igaz: már ment ki eredmény nélkülük. */
+    bool takeLoadedIrs(std::vector<MeasurementPersister::LoadedIr> irs) {
+        std::lock_guard<std::mutex> lk(pointsMu_);
+        for (auto& in : irs) {
+            for (auto* list : { &points_, &verifyPoints_ }) {
+                for (auto& p : *list) {
+                    if (p.id != in.pointId) continue;
+                    for (auto it = p.irs.begin(); it != p.irs.end();) {
+                        if (it->channel != in.channel || !it->ir.empty()) { ++it; continue; }
+                        if (in.ok) { it->ir = std::move(in.ir); break; }
+                        it = p.irs.erase(it);
+                    }
+                }
+            }
+        }
+        return resultPosted_;
+    }
+
+    /** N8: az állapot átadása a mentőszálnak. Az impulzusválaszok közül csak a lemezen még nem lévők adata másolódik. */
+    void savePoints(const MeasureConfig& cfg) {
+        if (!persist_) return;
+        MeasState s;
+        auto copy = [this](const std::vector<StoredPoint>& from, std::vector<StoredPoint>& to) {
+            to.reserve(from.size());
+            for (const auto& p : from) {
+                StoredPoint c = withoutIrs(p);
+                for (const auto& ir : p.irs)
+                    c.irs.push_back({ ir.channel, persist_->isSaved(p.id, ir.channel) ? std::vector<float>() : ir.ir, ir.peak,
+                                      ir.sweepSec, ir.pre });
+                to.push_back(std::move(c));
+            }
+        };
+        std::lock_guard<std::mutex> lk(pointsMu_);
+        copy(points_, s.points);
+        copy(verifyPoints_, s.verifyPoints);
+        s.history = verifyHistory_;
+        s.aux = lastAux_;
+        s.nextPointId = nextPointId_;
+        if (!points_.empty()) {
+            s.cfg = cfg;
+            s.hasCfg = true;
+            if (cfg.channel == "sum") s.cfg.channel = savedChannel_;
+            else savedChannel_ = cfg.channel;
+        }
+        persist_->submit(std::move(s));
+    }
+
+    /** Másolat az impulzusválaszok nélkül (azok több MB-osak; az újraszámolás a csúszkáknál gyakori). */
+    static StoredPoint withoutIrs(const StoredPoint& p) {
+        StoredPoint c;
+        c.id = p.id;
+        c.channel = p.channel;
+        c.rawResponse = p.rawResponse;
+        c.rawLeft = p.rawLeft;
+        c.rawRight = p.rawRight;
+        c.snrDb = p.snrDb;
+        c.peakLevelDbfs = p.peakLevelDbfs;
+        c.lr = p.lr;
+        c.lrBass = p.lrBass;
+        c.chainPreampDb = p.chainPreampDb;
+        c.chain = p.chain;
+        c.hasChain = p.hasChain;
+        c.meta = p.meta;
+        c.hasIr = std::any_of(p.irs.begin(), p.irs.end(), [](const StoredIr& s) { return !s.ir.empty(); });
+        return c;
+    }
+
+    /** N8: mikor és mivel készül a mostani pont. A mikrofonnevet a felvétel után kérdezi (egyes gépeken ez néhány tized mp). */
+    PointMeta pointMeta(const MeasureConfig& cfg, const std::string& device, const std::string& output) {
+        PointMeta m;
+        m.measuredAt = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        m.micId = device;
+        m.calId = cfg.calId;
+        m.outputName = output;
+        if (RemoteMicHub::isRemoteInput(device)) {
+            if (d_.remoteHub) m.micName = d_.remoteHub->find(RemoteMicHub::micKeyOf(device)).mic.nameHu;
+            return m;
+        }
+        const auto mic = d_.makeMic ? d_.makeMic() : nullptr;
+        if (!mic) return m;
+        const bool def = device.empty() || device == "default";
+        for (const auto& in : mic->listInputs(false)) {
+            if (def ? !in.isDefault : in.id != device) continue;
+            m.micId = in.id;
+            m.micName = in.name;
+            break;
+        }
+        return m;
+    }
 
     bool begin(std::string& error) {
         bool expected = false;
@@ -939,7 +1054,8 @@ private:
     /** L4: az összeg-mérés ("sum") csatornánkénti szintje az egycsatornáshoz képest (0,5 = −6,02 dB). */
     static constexpr float kSumAttenuation = 0.5f;
 
-    void runMeasurement(MeasureConfig cfg, const std::string& device, bool append, bool verify = false) {
+    void runMeasurement(MeasureConfig cfg, const std::string& device, bool append, bool verify, const std::string& output) {
+        const MeasureConfig requested = cfg;   // N8: ez mentődik (a híd az újraszámoláshoz ugyanezt tartja meg)
         // F0a: keepIr mellett az ellenőrző pont IR-je is megmarad (getIr, responseJson, elemzés: a közös azonosítóval)
         // A negatív előerősítés ellenőrző mérésnél bent van (a Verify mód nem nyúl hozzá): a mérés előtti érték érvényes
         const float chainPreamp = (verify && d_.chainPreampDb) ? d_.chainPreampDb() : NAN;
@@ -1181,6 +1297,7 @@ private:
 
         StoredPoint pt;
         pt.channel = cfg.channel;
+        if (persist_) pt.meta = pointMeta(cfg, device, output);
         if (!both) {
             humStep(rec, origin, humA);
             MeasureResult res = mgr.analyzeRecording(cfg, kRate, rec, progress);
@@ -1277,8 +1394,10 @@ private:
             }
             // Az eredmény a korrekció nélküli pontokból újraszámolt teljes eredmény (recomputed: true) és a verify_*
             // mezők. Ha közben a korrekció nélküli pontok elfogytak, nincs mihez viszonyítani.
+            if (persist_) persist_->announce();
             if (!recomputeAndPost(cfg, true, progress, true))
                 postError("analysis", "NO_POINTS", "Az ellenőrző méréshez nincs korrekció nélküli mérési pont.");
+            savePoints(requested);
             return;
         }
         {
@@ -1293,7 +1412,10 @@ private:
             irDroppedPointId_ = dropOldestIrs(points_, kMaxIrPoints);
             lastAux_ = aux;
         }
+        // N8: az eredmény előbb megy ki, a mentés utána: lassú lemez nem késlelteti
+        if (persist_) persist_->announce();
         recomputeAndPost(cfg, false, progress);
+        savePoints(requested);
     }
 
     /** S5-2: a bal és a jobb IR közös időalapú párosának polaritás-ellenőrzése; hibánál valid = false (nincs mező). */
@@ -1340,9 +1462,14 @@ private:
         return s;
     }
 
-    /** A tárolt pontok simítása, teljesítményátlagolása, 0 dB-re igazítása és kiértékelése (finalize). */
-    bool recomputeAndPost(const MeasureConfig& cfg, bool isRecompute,
-                          MeasurementManager::ProgressCallback progress, bool fromVerify = false) {
+    /**
+     * A tárolt pontok simítása, teljesítményátlagolása, 0 dB-re igazítása és kiértékelése (finalize).
+     * repeat (N8): a legutóbbi eredmény megismétlése annak a beállításával (a cfg-t nem használja).
+     */
+    bool recomputeAndPost(const MeasureConfig& reqCfg, bool isRecompute,
+                          MeasurementManager::ProgressCallback progress, bool fromVerify = false, bool repeat = false) {
+        std::lock_guard<std::mutex> rl(resultMu_);
+        const MeasureConfig cfg = repeat ? lastResultCfg_ : reqCfg;
         std::vector<StoredPoint> pts;
         std::vector<StoredPoint> vpts;   // U1: az ellenőrző pontok másolata (üres: nincs verify_* mező)
         std::vector<VerifySet> hist;     // U2: a korábbi ellenőrző körök
@@ -1353,41 +1480,15 @@ private:
             if (points_.empty()) return false;
             hist = verifyHistory_;
             vpts.reserve(verifyPoints_.size());
-            for (const auto& p : verifyPoints_) {
-                StoredPoint c;
-                c.id = p.id;
-                c.channel = p.channel;
-                c.rawResponse = p.rawResponse;
-                c.rawLeft = p.rawLeft;
-                c.rawRight = p.rawRight;
-                c.snrDb = p.snrDb;
-                c.peakLevelDbfs = p.peakLevelDbfs;
-                c.chainPreampDb = p.chainPreampDb;
-                c.chain = p.chain;
-                c.hasChain = p.hasChain;
-                c.lrBass = p.lrBass;
-                vpts.push_back(std::move(c));
-            }
-            // Másolat az IR-ek nélkül (azok több MB-osak; az újraszámolás a csúszkáknál gyakori)
+            for (const auto& p : verifyPoints_) vpts.push_back(withoutIrs(p));
             pts.reserve(points_.size());
-            for (const auto& p : points_) {
-                StoredPoint c;
-                c.id = p.id;
-                c.channel = p.channel;
-                c.rawResponse = p.rawResponse;
-                c.rawLeft = p.rawLeft;
-                c.rawRight = p.rawRight;
-                c.snrDb = p.snrDb;
-                c.peakLevelDbfs = p.peakLevelDbfs;
-                c.lr = p.lr;
-                c.lrBass = p.lrBass;
-                c.hasIr = !p.irs.empty();
-                pts.push_back(std::move(c));
-            }
+            for (const auto& p : points_) pts.push_back(withoutIrs(p));
             irDropped = irDroppedPointId_;
             irDroppedPointId_ = 0;
             aux = lastAux_;
+            resultPosted_ = true;
         }
+        lastResultCfg_ = cfg;
 
         std::vector<std::vector<FreqPoint>> smoothedAll, rawAll;
         std::vector<std::vector<FreqPoint>> smoothedL, smoothedR, rawL, rawR;
@@ -1883,13 +1984,37 @@ private:
           << ",\"hum_rejected\":" << (a.hum.rejected ? "true" : "false");
     }
 
+    /**
+     * N8: a megőrzés mezői. A save_state a mostani pontok mentéséről szól; amíg az nem ért véget, nem megy ki (a sikertelen
+     * mentésről külön, megismételt eredmény szól). A tune a kérések mezőneveivel a ténylegesen használt célgörbe.
+     */
+    void appendPersist(std::ostringstream& o, const MeasureConfig& cfg, const std::vector<StoredPoint>& pts, const VerifyBlock* vb) const {
+        const auto prec = o.precision(2);
+        if (!pts.back().meta.outputName.empty()) o << ",\"output_name\":" << jsonStr(pts.back().meta.outputName);
+        auto any = [&](auto pred) {
+            return std::any_of(pts.begin(), pts.end(), pred) || (vb && std::any_of(vb->pts.begin(), vb->pts.end(), pred));
+        };
+        if (any([](const StoredPoint& p) { return p.meta.restored; })) o << ",\"restored\":true";
+        if (any([](const StoredPoint& p) { return p.meta.algo < kMeasureAlgo; })) o << ",\"algo_old\":true";
+        o << saveStateJson();
+        const TargetShape t = targetShape(cfg);
+        o << ",\"tune\":{\"target\":" << jsonStr(cfg.targetType) << ",\"target_bass_db\":" << t.bassDb
+          << ",\"target_treble_db\":" << t.trebleDb << ",\"target_knee_hz\":" << t.kneeHz << ",\"smoothing\":";
+        if (cfg.smoothingFraction < 0) o << "\"var\"";
+        else o << cfg.smoothingFraction;
+        o << '}';
+        o.precision(prec);
+    }
+
     /** U1: az ellenőrző mérés mezői (a leírás: a jelentés WS-mezők része). */
     static void appendVerify(std::ostringstream& o, const VerifyBlock& vb) {
         if (vb.fromVerifyMeasurement) o << ",\"verify\":true";
         o << ",\"verify_point_count\":" << vb.pts.size() << ",\"verify_points\":[";
         for (size_t i = 0; i < vb.pts.size(); ++i) {
             o << (i ? "," : "") << "{\"id\":" << vb.pts[i].id << ",\"snr_db\":" << vb.pts[i].snrDb
-              << ",\"peak_db\":" << vb.pts[i].peakLevelDbfs << '}';
+              << ",\"peak_db\":" << vb.pts[i].peakLevelDbfs;
+            if (vb.pts[i].meta.measuredAt > 0) o << ",\"measured_at\":" << vb.pts[i].meta.measuredAt;   // N8
+            o << '}';
         }
         o << ']';
         appendCurve(o, "verify_measured_dbs", vb.measured);
@@ -1972,6 +2097,11 @@ private:
             o << (i ? "," : "") << "{\"id\":" << pts[i].id << ",\"snr_db\":" << pts[i].snrDb
               << ",\"peak_db\":" << pts[i].peakLevelDbfs;
             if (pts[i].hasIr) o << ",\"has_ir\":true";   // csak ha van: IR nélkül a régi formátum marad
+            const PointMeta& m = pts[i].meta;            // N8: csak bekapcsolt megőrzésnél van kitöltve
+            if (m.measuredAt > 0) o << ",\"measured_at\":" << m.measuredAt;
+            if (!m.micId.empty()) o << ",\"mic_id\":" << jsonStr(m.micId);
+            if (!m.micName.empty()) o << ",\"mic_name\":" << jsonStr(m.micName);
+            if (!m.calId.empty()) o << ",\"cal_id\":" << jsonStr(m.calId);
             o << '}';
         }
         o << ']';
@@ -2026,6 +2156,7 @@ private:
             o << ",\"remote_mic\":true,\"remote_mic_drift_ppm\":" << cfg.remoteMicDriftPpm
               << ",\"remote_mic_path\":" << jsonStr(cfg.remoteMicPath);
         }
+        if (persist_) appendPersist(o, cfg, pts, vb);   // N8: megőrzés nélkül az eredmény bitre a régi
         if (aux) appendMeasAux(o, *aux);   // S3 L3: csak Windows-mikrofonnál, ill. észlelt brummnál (különben bitre a régi)
         std::string hu = r.humanSummaryHu, en = r.humanSummaryEn;
         if (lr && lr->valid) {

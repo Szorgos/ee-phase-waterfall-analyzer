@@ -105,6 +105,21 @@ struct MeasureResult {
     size_t longIrPre = 0;           // a kezdete és az egész mintás csúcs távolsága (mintában; az exporthoz)
 };
 
+/** A célgörbe ténylegesen használt paraméterei ("flat"-nál nem számítanak). */
+struct TargetShape { float bassDb = 4.0f, trebleDb = -3.0f, kneeHz = 160.0f; };
+
+inline TargetShape targetShape(const MeasureConfig& cfg) {
+    TargetShape t;
+    t.bassDb = cfg.customTargetParams
+        ? std::clamp(cfg.targetBassDb, -6.0f, 10.0f)
+        : ((cfg.targetType == "room_warm" || cfg.targetType == "bass_boost") ? 6.0f : 4.0f);
+    t.trebleDb = cfg.customTargetParams
+        ? std::clamp(cfg.targetTrebleDb, -6.0f, 3.0f)
+        : -3.0f;
+    t.kneeHz = std::clamp(cfg.targetKneeHz, 60.0f, 250.0f);
+    return t;
+}
+
 /**
  * Egységes szobai célgörbe generálása a motorban (log-frekvencián szakaszonként egyenes):
  *  - "flat": 0 dB mindenhol;
@@ -119,13 +134,7 @@ inline std::vector<FreqPoint> buildTargetCurve(const std::vector<FreqPoint>& ref
         return out;
     }
 
-    const float bassDb = cfg.customTargetParams
-        ? std::clamp(cfg.targetBassDb, -6.0f, 10.0f)
-        : ((cfg.targetType == "room_warm" || cfg.targetType == "bass_boost") ? 6.0f : 4.0f);
-    const float trebleDb = cfg.customTargetParams
-        ? std::clamp(cfg.targetTrebleDb, -6.0f, 3.0f)
-        : -3.0f;
-    const float kneeHz = std::clamp(cfg.targetKneeHz, 60.0f, 250.0f);
+    const auto [bassDb, trebleDb, kneeHz] = targetShape(cfg);
 
     const double log20 = std::log10(20.0);
     const double logKnee = std::log10(static_cast<double>(kneeHz));

@@ -46,6 +46,7 @@ import type {
   MeasurementProgressMessage,
   LrPolarityLevel,
   MeasurementResultMessage,
+  MeasurementSaveState,
   MicFxState,
   MicLevelMessage,
   MicRawState,
@@ -53,6 +54,7 @@ import type {
   ServerMessage,
 } from "@/ws/protocol";
 import { computeRefinePreampDb } from "@/dsp/roomMath";
+import { newSeriesAdvised, resultMeasuredAt } from "@/dsp/storedMeasurement";
 import { setNativeKeepAwake } from "@/ws/nativeBridge";
 import { registerRoomMeasurementReader } from "@/dsp/eqTargetOverlay";
 import { sendEngineMessage } from "@/ws/session";
@@ -389,6 +391,8 @@ export interface RoomCorrectionState {
   excessCommon: Record<string, ExcessCommonEntry>;
   /** J1: igaz, ha az aktuális mérés mentett fájlból lett betöltve (abban nincs impulzusválasz). */
   loadedFromFile: boolean;
+  /** N8: a lemezre mentés állapota a motor legutóbbi üzenetéből; `null`: folyamatban, vagy a motor nem küldi. */
+  saveState: MeasurementSaveState | null;
   /** J1: igaz, amíg a motorral folyó pontlista-szinkron (`measurement_recompute`) válaszra vár. */
   pointsSyncing: boolean;
 }
@@ -604,6 +608,7 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   analysis: {},
   excessCommon: {},
   loadedFromFile: false,
+  saveState: null,
   pointsSyncing: false,
 };
 
@@ -923,7 +928,71 @@ export interface ToolsState {
   recoverInterruptedBurnIn: () => void;
 }
 
+/**
+ * N8: a felület célgörbe-állítása úton van a motorhoz. Amíg az eredmény `tune` mezője nem ezt adja vissza, a motor
+ * régebbi értéke nem írja felül a csúszkákat (különben húzás közben visszaugranának).
+ */
+let tuneInFlight = false;
+
+/** N8: a motor `tune` mezője a csúszkák értékeként; hiányzó vagy a felületen nem választható érték kimarad. */
+function tunePatch(
+  tune: MeasurementResultMessage["tune"]
+): Partial<Pick<RoomCorrectionState, "target" | "bassDb" | "trebleDb" | "kneeHz" | "smoothing">> {
+  if (!tune) return {};
+  const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+  const s = tune.smoothing;
+  return {
+    ...(tune.target === "room_balanced" || tune.target === "room_warm" || tune.target === "flat" ? { target: tune.target } : {}),
+    ...(num(tune.target_bass_db) ? { bassDb: tune.target_bass_db } : {}),
+    ...(num(tune.target_treble_db) ? { trebleDb: tune.target_treble_db } : {}),
+    ...(num(tune.target_knee_hz) ? { kneeHz: tune.target_knee_hz } : {}),
+    ...(s === "var" || s === 1 || s === 3 || s === 6 || s === 12 ? { smoothing: s } : {}),
+  };
+}
+
+/** N8: a csúszkák a motor állását mutatják-e (a motor két tizedesre kerekítve küldi). */
+function tuneMatches(r: RoomCorrectionState, patch: ReturnType<typeof tunePatch>): boolean {
+  return (Object.keys(patch) as Array<keyof typeof patch>).every((k) => {
+    const a = r[k];
+    const b = patch[k];
+    return typeof a === "number" && typeof b === "number" ? Math.abs(a - b) < 0.006 : a === b;
+  });
+}
+
+/** N8: törlési kérés ment ki, és a motor még nem válaszolt rá (az elutasítás ebből ismerhető fel). */
+let deletePending = false;
+
+/** A mérési állapot, ha a motorban nem maradt pont (saját vagy más ablakból kért törlés). A motor az ellenőrző pontokat
+ *  és a köröket is törli. */
+const NO_MEASUREMENT = {
+  pointCount: 0,
+  points: [],
+  result: null,
+  resultAt: null,
+  lrPolarityCheck: null,
+  measureDone: null,
+  appendNextPoint: false,
+  loadedFromFile: false,
+  saveState: null,
+  pointsSyncing: false,
+  verifyDone: null,
+  verifyChannel: null,
+  verifySumIds: null,
+  refineAppliedRound: null,
+  irSaved: {},
+  irError: null,
+  irDroppedPointId: null,
+  analysis: {},
+  excessCommon: {},
+} satisfies Partial<RoomCorrectionState>;
+
+/** N8: ugyanazok a pontok-e (az ismeretlen idejű eredménynél ettől függ, hogy a korábbi idő érvényes-e még). */
+function samePoints(a: readonly MeasurementPointSummary[], b: readonly MeasurementPointSummary[]): boolean {
+  return a.length === b.length && a.every((p, i) => p.id === b[i]!.id && p.snr_db === b[i]!.snr_db);
+}
+
 function sendMeasurementRecompute(r: RoomCorrectionState): void {
+  tuneInFlight = true;
   sendEngineMessage({
     type: "measurement_recompute",
     target: r.target,
@@ -1121,15 +1190,21 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     if (msg.type === "measurement_result") {
       const m = msg as MeasurementResultMessage;
       clearSyncTimer();
+      deletePending = false;
       // Friss (nem újraszámolt) mérésnél az IR-ek újak, így az egyszeri IR_NOT_FOUND őr alaphelyzetbe áll.
       if (!m.recomputed) irResyncedPoints.clear();
       // L4: az összeg-mérés eredménye a nyers pontoké is (újraszámolva): a tárolt eredmény a nyers pontok csatornáját
       // őrzi (a bal / jobb görbék és a külön EQ ettől függ); az összeg-görbét a Basszus-összhang tárolója veszi át
       const sumResult = m.channel === "sum";
       const prevSmoothing = get().room.smoothing;
+      // N8: a csúszkák a motor célgörbéjét mutatják (az összeg-mérés saját, 1/6 oktávos simítása nem a felhasználóé)
+      const tune = sumResult ? {} : tunePatch(m.tune);
+      if (tuneInFlight && m.tune && tuneMatches(get().room, tune)) tuneInFlight = false;
+      const adoptTune = tuneInFlight || recomputeTimer !== null ? {} : tune;
       set((prev) => {
         // K2: a tárbeli kalibráció fájlneve (a motor adja) elsőbbséget élvez a böngészőben tárolt tartalékkal szemben
-        const calFile = m.cal_file ?? prev.room.cal?.fileName ?? null;
+        // N8: lemezről visszatöltött mérésnél a böngésző mostani kalibrációja nem a mérésé, ezért az nem tartalék
+        const calFile = m.cal_file ?? (m.restored === true ? null : (prev.room.cal?.fileName ?? null));
         const channel = sumResult ? (prev.room.result?.channel ?? "both") : m.channel;
         const enriched: MeasurementResultMessage = { ...m, channel, cal_file: calFile };
         // S5-2: ellenőrző eredményben a polaritás-mezők az ellenőrző pontéi; a tárolt eredmény a nyers mérését őrzi
@@ -1159,9 +1234,17 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         const vpts = Array.isArray(m.verify_points) ? m.verify_points : [];
         const lastV = vpts[vpts.length - 1];
         const hasVerifyPoints = (m.verify_point_count ?? vpts.length) > 0;
+        // N8: a mérés valódi ideje. Ha a motor nem küldi, csak a most készült mérésé ismert; újraszámolásnál a
+        // korábban megjegyzett idő marad, ha a pontok ugyanazok (csatlakozáskor kapott régi mérésnél nincs idő).
+        const freshMeasurement = !m.recomputed || isVerify;
+        const resultAt =
+          resultMeasuredAt(m) ??
+          (freshMeasurement ? Date.now() : samePoints(prev.room.points, points) ? prev.room.resultAt : null);
         return {
           room: {
             ...prev.room,
+            ...adoptTune,
+            saveState: m.save_state ?? null,
             sweepRunning: false,
             sweepProgress: m.recomputed && !isVerify ? prev.room.sweepProgress : 1,
             verifyRunning: false,
@@ -1192,7 +1275,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
             pointCount: m.point_count ?? m.points?.length ?? 1,
             points,
             result: enriched,
-            resultAt: Date.now(),
+            resultAt,
             lrPolarityCheck: verifyLr
               ? { ...verifyLr, swapped }
               : hasVerifyPoints
@@ -1224,21 +1307,32 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     if (msg.type === "measurement_points_updated") {
       const m = msg as MeasurementPointsUpdatedMessage;
       clearSyncTimer();
+      deletePending = false;
+      if ((m.point_count ?? 0) === 0) {
+        // N8: a motor minden ablaknak elküldi, ha elfogyott a pont (akár másik ablakból törölték). A fájlból betöltött
+        // mérés nem a motoré, az marad.
+        if (get().room.loadedFromFile) {
+          set((prev) => ({ room: { ...prev.room, pointsSyncing: false } }));
+          return;
+        }
+        dropAllAnalysisReqs();
+        irResyncedPoints.clear();
+        set((prev) => ({ room: { ...prev.room, ...NO_MEASUREMENT } }));
+        writeVerifySumIds(null);
+        return;
+      }
       set((prev) => {
         const points = Array.isArray(m.points) ? m.points : [];
         // A törölt vagy IR nélküli pontok elemzései eltűnnek (a megmaradó, IR-es pontoké érvényes).
         const analysis = pruneAnalysisForPoints(prev.room.analysis, points);
         const excessCommon = pruneExcessForPoints(prev.room.excessCommon, points);
-        const empty = (m.point_count ?? 0) === 0;
         return {
           room: {
             ...prev.room,
             pointsSyncing: false,
-            loadedFromFile: empty ? false : prev.room.loadedFromFile,
             pointCount: m.point_count ?? 0,
             points,
-            result: empty ? null : prev.room.result,
-            measureDone: empty ? null : prev.room.measureDone,
+            saveState: null,
             analysis,
             excessCommon,
           },
@@ -1437,6 +1531,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       if (syncPending && m.step_id === "analysis") {
         // F3 / J1: a pontlista-szinkron válasza („nincs pont” / foglalt): nem mérési hiba.
         clearSyncTimer();
+        tuneInFlight = false;
         if (m.error === "NO_POINTS") {
           // A motorban nincs pont: a meglévő pontok IR nélküliek, a gyorsítótár ürül, a frekvenciamenet megmarad.
           dropAllAnalysisReqs();
@@ -1448,6 +1543,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
               analysis: {},
               excessCommon: {},
               irDroppedPointId: null,
+              // N8: sérült vagy újabb verziójú mentés, illetve sikertelen törlés: pont nincs, de a felület szól róla
+              saveState: m.save_state ?? null,
             },
           }));
         } else {
@@ -1456,6 +1553,16 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         return;
       }
       const code = m.error || m.message || "ERROR";
+      tuneInFlight = false;
+      if (deletePending && code === "UNAUTHORIZED") {
+        // N8: a motor nem engedte a törlést (pl. közben visszavont jog): nem mérési hiba. A pontok a motorban
+        // megvannak, ezért a felület újra lekéri őket.
+        deletePending = false;
+        useSystemStore.getState().showToast(translate(useAppStore.getState().lang, "meas.deleteDenied"), "error");
+        get().syncMeasurementPoints();
+        return;
+      }
+      deletePending = false;
       set((prev) => ({
         room: {
           ...prev.room,
@@ -1526,6 +1633,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       dropAllAnalysisReqs();
       irResyncedPoints.clear();
     }
+    tuneInFlight = false;
     const sent = sendEngineMessage({ type: "measurement_recompute" });
     if (sent) {
       syncPending = true;
@@ -1699,7 +1807,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     set((prev) => ({
       room: {
         ...prev.room,
-        appendNextPoint: true,
+        // N8: napokkal korábbi vagy régebbi számítású pontokhoz nem a hozzáadás az alapválasztás
+        appendNextPoint: !newSeriesAdvised(prev.room.points, prev.room.result?.algo_old, Date.now()),
         step: 3,
         measureError: null,
         measureDone: null,
@@ -1749,6 +1858,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
   deleteMeasurementPoint: (pointId) => {
     const r = get().room;
+    deletePending = true;
+    tuneInFlight = true;
     sendEngineMessage({
       type: "measurement_delete_point",
       point_id: pointId,
@@ -1761,34 +1872,12 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
   },
 
   clearMeasurementPoints: () => {
+    deletePending = true;
     sendEngineMessage({ type: "measurement_clear_points" });
     clearSyncTimer();
     dropAllAnalysisReqs();
     irResyncedPoints.clear();
-    set((prev) => ({
-      room: {
-        ...prev.room,
-        pointCount: 0,
-        points: [],
-        result: null,
-        resultAt: null,
-        lrPolarityCheck: null,
-        measureDone: null,
-        appendNextPoint: false,
-        loadedFromFile: false,
-        pointsSyncing: false,
-        // A motor az ellenőrző pontokat és a köröket is törli
-        verifyDone: null,
-        verifyChannel: null,
-        verifySumIds: null,
-        refineAppliedRound: null,
-        irSaved: {},
-        irError: null,
-        irDroppedPointId: null,
-        analysis: {},
-        excessCommon: {},
-      },
-    }));
+    set((prev) => ({ room: { ...prev.room, ...NO_MEASUREMENT } }));
     writeVerifySumIds(null);
   },
 
@@ -2034,6 +2123,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
   updateRoomTune: (patch, recompute = true) => {
     set((prev) => ({ room: { ...prev.room, ...patch } }));
     if (recompute && get().room.result) {
+      tuneInFlight = true;
       if (recomputeTimer) clearTimeout(recomputeTimer);
       recomputeTimer = setTimeout(() => {
         recomputeTimer = null;
@@ -2066,6 +2156,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         pointCount: data.point_count ?? data.points?.length ?? 1,
         points,
         loadedFromFile: true,
+        saveState: null,
         loadedSmoothing,
         pointsSyncing: false,
         analysis: {},
@@ -2074,7 +2165,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         irSaved: {},
         irDroppedPointId: null,
         eqMode: eqMode ?? (hasSplit ? "split" : "common"),
-        resultAt: Date.now(),
+        // N8: a fájlban lévő mérés ideje; régebbi fájlban nincs, és a betöltés ideje nem a mérésé
+        resultAt: resultMeasuredAt({ points, verify_points: data.verify_points }),
         measureDone: null,
         measureError: null,
         // U3: a mentett ellenőrző adatok látszanak, de nem alkalmazhatók (`loadedFromFile`)

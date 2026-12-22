@@ -1,0 +1,96 @@
+#pragma once
+/**
+ * @file stored_point.hpp
+ * @brief A szobamérés megtartott adatai: a mérési pontok, az ellenőrző körök és a legutóbbi mérés kísérőadatai.
+ *
+ * A mérésvezénylő (measurement_session.hpp) ezekkel dolgozik, a tár (measurement_store.hpp) ezeket menti. Új mező
+ * felvételekor a tár írója és olvasója is bővítendő: a tár strukturált kötéssel bontja fel ezeket a típusokat, ezért
+ * egy itt felvett, de ott kihagyott mezővel a program nem fordul le.
+ */
+#include <cmath>
+#include <cstddef>
+#include <string>
+#include <vector>
+
+#include "alignment_analysis.hpp"
+#include "mic_raw_state.hpp"
+#include "refine_eq.hpp"
+#include "smoothing.hpp"
+
+namespace aqulify::room {
+
+/**
+ * A kiértékelés sorszáma. Növelendő, ha a számítás úgy változik, hogy egy régi és egy új pont már nem átlagolható
+ * össze: a régebbi pontokra ebből tudja a felület, hogy új pontot ne adjon hozzájuk (algo_old).
+ */
+constexpr int kMeasureAlgo = 1;
+
+/** Egy pont megtartott hosszú IR-je egy csatornán ("left", "right" vagy "mono"). */
+struct StoredIr {
+    std::string channel;
+    std::vector<float> ir;   // üres: a tárból még nem töltődött be (a többi mező ilyenkor is érvényes)
+    double peak = 0.0;
+    double sweepSec = 0.0;   // R3a: a mérőjel hossza (a minimálfázis érvényes sávjához, sweepValidBand)
+    size_t pre = 0;          // az IR kezdete és az egész mintás csúcs távolsága (mintában, deconvPreMs szerint)
+};
+
+/** „both” mérésnél a bal és a jobb hangszóró összevetése. */
+struct LrCompare { bool valid = false; double delayMs = 0.0; bool polarityDiffers = false; };
+
+/** S5-2: egy „both” pont polaritás-ellenőrzése (checkLrPolarity), a méréskor számolva; IR nélkül valid = false. */
+struct LrBassCheck {
+    bool valid = false;
+    double jNormal = 0.0, jInverted = 0.0;
+    LrPolarityLevel level = LrPolarityLevel::None;
+};
+
+/** N8: mikor és mivel készült a pont (csak bekapcsolt megőrzésnél töltődik ki). */
+struct PointMeta {
+    long long measuredAt = 0;    // Unix-másodperc (0: ismeretlen)
+    std::string micId, micName;
+    std::string calId;           // a kalibrációtár azonosítója (üres: nem a tárból jött, vagy nem volt)
+    std::string outputName;      // a kimenet olvasható neve a mérés indításakor
+    int algo = kMeasureAlgo;
+    bool restored = false;       // ebben a futásban lemezről töltődött (nem mentődik)
+};
+
+struct StoredPoint {
+    int id = 0;
+    std::string channel;
+    std::vector<FreqPoint> rawResponse;
+    std::vector<FreqPoint> rawLeft;
+    std::vector<FreqPoint> rawRight;
+    float snrDb = 0.0f;
+    float peakLevelDbfs = -100.0f;
+    LrCompare lr{};
+    LrBassCheck lrBass{};        // S5-2: csak "both" + keepIr mérésnél; az IR későbbi eldobása után is megmarad
+    std::vector<StoredIr> irs;   // csak keepIr esetén (legfeljebb kMaxIrPoints pontnál)
+    bool hasIr = false;          // csak az újraszámoló másolatban (az IR-ek nélkül másolunk)
+    float chainPreampDb = NAN;   // U1, csak ellenőrző pontnál: a lánc előerősítése a mérés alatt (NaN: ismeretlen)
+    ChainEq chain;               // U2, csak ellenőrző pontnál: a lánc EQ-ja a mérés alatt (pillanatkép)
+    bool hasChain = false;       // a chain ismert (SessionDeps::chainEq megvan)
+    PointMeta meta;              // N8
+};
+
+/** U2: egy lezárt ellenőrző kör (pontsor) a következő kör javulásának méréséhez. */
+struct VerifySet {
+    ChainEq chain;
+    bool hasChain = false;
+    std::vector<FreqPoint> raw, rawL, rawR;   // a pontok simítatlan teljesítményátlaga (L/R: ha minden pont "both")
+};
+
+/** S3 L3: a legutóbbi sikeres mérés brummja (hum_remove.hpp) a measurement_result hum_* mezőihez. */
+struct HumReport {
+    int hz = 0;                   // 0: nem volt brumm (a hum_* mezők nem mennek ki: az eredmény bitre a régi)
+    double effectDb = NAN;        // a hatásbecslés legnagyobb értéke (both: a két szakaszé közül a nagyobb)
+    bool removed = false;         // a kivonás megtörtént
+    bool rejected = false;        // a kapu elvetette (nem állandó a brumm): nincs kivonás
+};
+
+/** S3 L3: a legutóbbi sikeres mérés mikrofonállapota és brummja (az újraszámolt eredményben is ez megy ki). */
+struct MeasAux {
+    MicRawInfo raw;               // NotApplicable: nincs mic_raw / mic_fx mező
+    HumReport hum;
+};
+
+} // namespace aqulify::room

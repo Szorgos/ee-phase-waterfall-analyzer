@@ -7,6 +7,7 @@ import { PromptDialog } from "@/components/PromptDialog";
 import { ROOM_PHASE_CAP } from "@/dsp/roomAnalysis";
 import { measIrKey } from "@/dsp/roomIrExport";
 import { useToolsStore, type RoomIrOp } from "@/store/toolsStore";
+import { useDspStore } from "@/store/dspStore";
 import type { MeasurementIrVariant } from "@/ws/protocol";
 import { useMeasureStore } from "@/views/measure/measureStore";
 import type { MeasureModel, T } from "@/views/measure/useMeasureModel";
@@ -39,12 +40,16 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
   const room = useToolsStore((s) => s.room);
   const runOp = useToolsStore((s) => s.runMeasurementIrOp);
   const deletePoint = useToolsStore((s) => s.deleteMeasurementPoint);
+  const clearPoints = useToolsStore((s) => s.clearMeasurementPoints);
+  // N8: törölni csak a helyi gép és az adminisztrátori jogú telefon tud (a motor ellenőrzi); másnál nincs gomb
+  const admin = useDspStore((s) => s.admin);
   const selectPoint = useMeasureStore((s) => s.selectPoint);
   const toggleVisible = useMeasureStore((s) => s.togglePointVisible);
   const renamePoint = useMeasureStore((s) => s.renamePoint);
   const setChannel = useMeasureStore((s) => s.setChannel);
   const [renameId, setRenameId] = useState<number | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
+  const [clearOpen, setClearOpen] = useState(false);
   const [verifyDelete, setVerifyDelete] = useState<{ id: number; no: number } | null>(null);
   const verifyPts = (room.result?.verify_point_count ?? 0) > 0 ? (room.result?.verify_points ?? []) : [];
 
@@ -87,7 +92,7 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
       testId: `meas-point-rename-${id}`,
       onSelect: () => setRenameId(id),
     });
-    out.push({
+    if (admin) out.push({
       id: "delete",
       label: t("meas.delete"),
       icon: <Trash2 size={12} />,
@@ -236,17 +241,19 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
                 <span className="font-mono text-[11px] text-ink-muted tabular-nums shrink-0">
                   SNR {p.snr_db.toFixed(0)} dB
                 </span>
-                <button
-                  type="button"
-                  className="aq-btn w-7 p-0 shrink-0"
-                  aria-label={t("verify.deletePointNamed", { n: idx + 1 })}
-                  title={t("verify.deletePoint")}
-                  disabled={!model.connected || room.loadedFromFile || room.sweepRunning}
-                  onClick={() => setVerifyDelete({ id: p.id, no: idx + 1 })}
-                  data-testid={`meas-verify-delete-${p.id}`}
-                >
-                  <Trash2 size={13} aria-hidden="true" />
-                </button>
+                {admin && (
+                  <button
+                    type="button"
+                    className="aq-btn w-7 p-0 shrink-0"
+                    aria-label={t("verify.deletePointNamed", { n: idx + 1 })}
+                    title={t("verify.deletePoint")}
+                    disabled={!model.connected || room.loadedFromFile || room.sweepRunning}
+                    onClick={() => setVerifyDelete({ id: p.id, no: idx + 1 })}
+                    data-testid={`meas-verify-delete-${p.id}`}
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -259,6 +266,32 @@ export function PointList({ model, t }: { model: MeasureModel; t: T }) {
         </p>
       )}
 
+      {/* N8: az összes pont végleges törlése; fájlból betöltött mérésnél nincs (az nem a motor mérése) */}
+      {admin && model.points.length > 0 && !room.loadedFromFile && (
+        <button
+          type="button"
+          className="aq-btn self-start"
+          disabled={!model.connected || room.sweepRunning}
+          onClick={() => setClearOpen(true)}
+          data-testid="btn-meas-delete-all"
+        >
+          <Trash2 size={13} aria-hidden="true" />
+          {t("meas.deleteAll")}
+        </button>
+      )}
+
+      <ConfirmDialog
+        open={clearOpen}
+        onOpenChange={setClearOpen}
+        title={t("meas.deleteAllTitle")}
+        description={
+          (model.points.length === 1 ? t("meas.deleteAllTextOne") : t("meas.deleteAllText", { n: model.points.length })) +
+          (verifyPts.length > 0 ? ` ${t("meas.deleteAllVerify")}` : "")
+        }
+        confirmLabel={t("meas.deleteAll")}
+        danger
+        onConfirm={clearPoints}
+      />
       <PromptDialog
         open={renameId !== null}
         onOpenChange={(o) => !o && setRenameId(null)}

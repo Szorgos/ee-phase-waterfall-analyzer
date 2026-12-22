@@ -289,6 +289,11 @@ struct BridgeCallbacks {
      */
     std::function<std::string()> micCalDir;
     /**
+     * N8: a szobamérések megőrzésének könyvtára (UTF-8, room/measurement_store.hpp; pl. `<config>/aqulify/measurements`).
+     * Nélküle (vagy üres útvonalnál) a mérés csak a motor futásáig él, és nincs "measurement_persist" képesség.
+     */
+    std::function<std::string()> measurementsDir;
+    /**
      * Hibajelentés állapota (report_sender.hpp, Service::statusJson): vesszővel kezdődő JSON-rész
      * ("error_report":{"configured":…,"has_previous":…}), üres, ha nincs bekötve.
      */
@@ -687,7 +692,14 @@ public:
                 aqulify::room::MicCalResolved r;
                 return micCal_->resolve(micKey, r) == aqulify::room::MicCalStore::Lookup::Found ? r.id : std::string();
             };
+            // N8: a mérések megőrzése; a mentett mérés itt, az első kliens előtt töltődik vissza
+            if (cb_.measurementsDir) d.storeDir = cb_.measurementsDir();
+#ifdef AQULIFY_VERSION
+            d.storeOptions.app = AQULIFY_VERSION;
+#endif
+            d.outputName = [this] { return cb_.currentOutputDevice ? cb_.currentOutputDevice().desc : std::string(); };
             measure_ = std::make_unique<aqulify::room::MeasurementSession>(std::move(d));
+            (void)measure_->restoredConfig(lastMeasureConfig_);   // a kalibráció nélkül az elemzések csendben mást adnának
             if (!calDir.empty()) micCal_ = std::make_unique<aqulify::room::MicCalStore>(calDir);   // K2: kalibrációtár
         }
         streamerCancel_ = false;
@@ -3266,12 +3278,14 @@ private:
             return;
         }
         if (type == "measurement_delete_point") {
-            handleDeleteMeasurementPoint(msg);
+            if (measureDeleteAllowed(remote)) handleDeleteMeasurementPoint(msg);
             return;
         }
         if (type == "measurement_clear_points") {
+            if (!measureDeleteAllowed(remote)) return;
             if (measure_) measure_->clearPoints();
-            sendText("{\"type\":\"measurement_points_updated\",\"point_count\":0,\"points\":[]}");
+            // Mindenkinek: a többi nyitott ablak se mutassa tovább a törölt mérést (mint az utolsó pont törlésénél)
+            broadcast("{\"type\":\"measurement_points_updated\",\"point_count\":0,\"points\":[]}");
             return;
         }
         if (type == "measurement_ir_save" || type == "measurement_ir_get" || type == "measurement_response_get") {
@@ -4077,6 +4091,7 @@ public:
             caps += ",\"measure_sum\"";
             if (micCal_) caps += ",\"mic_cal_store\"";   // K2: kalibrációtár a motorban (mic_cal_*)
             if (remoteMic_) caps += ",\"remote_mic\"";   // K2: telefonos mérőmikrofon (remote_mic_*, AEMR)
+            if (measure_->persists()) caps += ",\"measurement_persist\"";   // N8: a mérések újraindítás után is megmaradnak
             hasCap = true;
         }
         // S2: a mélyvágás (set_mono "subsonic") 10–60 Hz között 1 Hz-es lépésben állítható. A régebbi motor csak a
@@ -5396,8 +5411,19 @@ private:
         std::string err;
         if (!measure_->recompute(mcfg, err)) {
             sendText("{\"type\":\"measurement_error\",\"step_id\":\"analysis\",\"error\":\"" + media::jsonEscape(err) +
-                     "\",\"message\":\"Nincs újraszámolható mérési pont.\"}");
+                     "\",\"message\":\"Nincs újraszámolható mérési pont.\"" +
+                     (err == "NO_POINTS" ? measure_->saveStateJson(true) : std::string()) + "}");
         }
+    }
+
+    /**
+     * N8: a törlés a lemezről is végleges, ezért csak a helyi gép vagy adminisztrátori jogú telefon kérheti; ugyanaz az
+     * ellenőrzés és hibakód, mint a mérés indításánál. false: a hibaválasz már kiment.
+     */
+    bool measureDeleteAllowed(bool remote) {
+        if (!remote || curIsAdmin()) return true;
+        sendText("{\"type\":\"measurement_error\",\"step_id\":\"auth\",\"error\":\"UNAUTHORIZED\",\"message\":\"Mérést törölni csak a helyi gépről vagy adminisztrátorként lehet.\"}");
+        return false;
     }
 
     void handleDeleteMeasurementPoint(const json::Value& msg) {

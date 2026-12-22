@@ -10,6 +10,7 @@ import {
   smoothingToFraction,
   type DisplaySmoothing,
 } from "@/dsp/roomSmoothing";
+import { updatedText } from "@/dsp/storedMeasurement";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { lrBassFields, roomCurveSmoothing, useToolsStore, type RoomSmoothing } from "@/store/toolsStore";
@@ -28,6 +29,7 @@ import {
 import { AcousticsTable } from "@/views/measure/AcousticsTable";
 import { CommonModeToggle, CommonPhaseBody, commonMetaText, useCommonPhaseState } from "@/views/measure/CommonPhaseView";
 import { useMeasureStore } from "@/views/measure/measureStore";
+import { StoredMeasurementNotice } from "@/views/measure/StoredMeasurementNotice";
 import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
 import { retryFailed, useAutoAnalysis } from "@/views/measure/useAutoAnalysis";
 import { analysisErrorText, useMeasureModel, useT, type MeasureModel, type T } from "@/views/measure/useMeasureModel";
@@ -608,13 +610,14 @@ function ResponseSummary({ t }: { t: T }) {
       {open && (
         <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 font-mono text-[11px] text-ink-muted tabular-nums">
           <span>SNR {result.snr_db.toFixed(1)} dB</span>
-          <span>
+          {/* N8: a visszatöltött mérés kézzel küldött kalibrációjáról a motor nem ad adatot: ilyenkor nincs állítás */}
+          {(result.cal_file || !result.restored) && <span>
             {result.cal_file
               ? t("rw.resultCalUsed", {
                   file: result.cal_angle === 0 || result.cal_angle === 90 ? `${result.cal_file} (${result.cal_angle}°)` : result.cal_file,
                 })
               : t("rw.resultCalNone")}
-          </span>
+          </span>}
           {remoteLine && <span data-testid="meas-remote-mic">{remoteLine}</span>}
           <span>{t("rw.pointCount", { n: pointCount })}</span>
           {lr !== null && (
@@ -638,6 +641,7 @@ function EmptyStage({ model, t }: { model: MeasureModel; t: T }) {
       <div className="flex flex-col items-center gap-2 text-center max-w-[52ch]">
         <h2 className="m-0 text-[15px] font-semibold text-ink">{t("meas.emptyTitle")}</h2>
         <p className="m-0 text-[12px] text-ink-muted">{t(model.connected ? "meas.emptyText" : "room.an.offline")}</p>
+        <StoredMeasurementNotice t={t} />
         {model.connected && (
           <button
             type="button"
@@ -671,6 +675,7 @@ export function MeasureStage() {
   const wheelZoom: ChartWheelZoom = phone ? "ctrl" : "plain";
   const result = useToolsStore((s) => s.room.result);
   const resultAt = useToolsStore((s) => s.room.resultAt);
+  const lang = useAppStore((s) => s.lang);
   const eqMode = useToolsStore((s) => s.room.eqMode);
   const loadedFromFile = useToolsStore((s) => s.room.loadedFromFile);
   const pointsSyncing = useToolsStore((s) => s.room.pointsSyncing);
@@ -722,7 +727,7 @@ export function MeasureStage() {
 
   let status: ReactNode = null;
   if (view === "response") {
-    const at = clockText(resultAt);
+    const at = updatedText(resultAt, Date.now(), lang);
     if (at) status = <span className="text-ink-muted">{t("meas.updated", { time: at })}</span>;
   } else if (!blocked && pending) {
     status = (
@@ -783,6 +788,8 @@ export function MeasureStage() {
           <span>{t("meas.offlineStale")}</span>
         </div>
       )}
+
+      <StoredMeasurementNotice t={t} />
 
       {view === "response" ? (
         <>
