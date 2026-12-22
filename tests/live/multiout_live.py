@@ -191,17 +191,18 @@ def main():
     for src, dst in (("dac_a:monitor_FL", "aq_lagrec:input_FL"), ("dac_b:monitor_FL", "aq_lagrec:input_FR")):
         subprocess.run(["pw-link", src, dst])
     time.sleep(0.5)
-    subprocess.run(["pw-play", "--target", "aqulify_sink", noise], check=True)
+    subprocess.run(["pw-play", "--latency", "1024", "--target", "aqulify_sink", noise], check=True)
     time.sleep(0.3)
     rec.terminate(); rec.wait()
     out = subprocess.run([sys.executable, "-I", os.path.join(HERE, "lag_probe.py"), lagwav, lagwav, "stereo"],
                          capture_output=True, text=True).stdout.split()
     lag = int(out[0]) if out else 99999
     peak = float(out[2]) if len(out) > 2 else 0.0
-    # Az előtöltés miatt az eltolódás legfeljebb két quantum (2048 minta), és indításonként eltérhet; független
-    # zónáknál ez nem hallható, a keresztváltóhoz a pontos igazítás külön feladat
-    check(abs(lag) <= 2 * 1024 + 2 and peak > 20,
-          f"a DAC B a DAC A-hoz képest {lag} mintával ({lag / 48.0:.2f} ms) szól (korrelációs csúcs {peak:g}×; korlát: 2 quantum)")
+    # Zónáknál a 2. kimenet pontosan egy quantummal később szól; a felvétel ennél egy quantummal kevesebbet is mutathat, mert
+    # az ütemezőt adó hangkártya monitora később olvasható. A kalibrált, mintapontos próba: multiout_sync_live.py
+    q = fresh_status(ws)["zones"][0]["quantum"]
+    check(q > 0 and lag in (0, q) and peak > 20,
+          f"a DAC B a DAC A-hoz képest {lag} mintával ({lag / 48.0:.2f} ms) szól (nyers felvétel, elvárt 0 vagy 1 quantum = {q}; korrelációs csúcs {peak:g}×)")
     ws.send({"type": "set_multiout", "enabled": False})
 
     print("\n%s (%d hiba)" % ("SIKERTELEN" if fails else "MINDEN ÉLŐ TESZT SIKERES", fails))

@@ -14,6 +14,8 @@
  *   7. Sávcsere: a kimenetek az új sávjukat adják, a váltás kattanásmentes, a többi kimenet jele bitre változatlan.
  *   8. Utankénti limiter (M7): emelésnél sincs túlvezérlés, az utak nem hatnak egymásra, váltás után is egyszerre
  *      szólnak, és a bal/jobb egyensúly sem a küszöb alatt, sem limitálás vagy váltás közben nem változik.
+ *   9. Együttfutás (output_bus.hpp): keresztváltónál a kimenetek mintára azonos helyről szólnak, quantum- és rátaváltásnál,
+ *      kimaradásnál, új streamnél és módváltásnál is; zónáknál a fő kimenet nem késik.
  */
 #include <algorithm>
 #include <cmath>
@@ -27,7 +29,9 @@
 #include <ctime>
 #include <new>
 #include <string>
+#include <thread>
 #include "multi_output.hpp"
+#include "output_bus.hpp"
 
 using namespace ee_analyzer;
 using namespace ee_analyzer::multiout;
@@ -302,23 +306,6 @@ static void testPlumbing() {
     const bool ok = box.tryRead(got, seq);
     CHECK(ok && seq == 2 && got.mode == Mode::Crossover && got.numOutputs == 3 && got.outputs[2].delayMs == 7.5f &&
           got.outputs[1].chain.has(kFlagEq), "SeqBox: a beállítás sértetlenül átmegy (seq %u)", seq);
-
-    // Gyűrűpuffer: átfordulás, teli és üres eset
-    static StereoSpsc<1024> ring;
-    std::vector<float> l(700), r(700), ol(700), orr(700);
-    bool same = true;
-    for (int round = 0; round < 10; ++round) {
-        for (int i = 0; i < 700; ++i) { l[i] = float(round * 1000 + i); r[i] = -l[i]; }
-        const uint32_t w = ring.write(l.data(), r.data(), 700);
-        const uint32_t rd = ring.read(ol.data(), orr.data(), 700);
-        same = same && w == 700 && rd == 700 && ol == l && orr == r;
-    }
-    CHECK(same, "gyűrűpuffer: 10 kör átfordulással, minden keret sértetlen és sorrendhelyes");
-    const uint32_t w1 = ring.write(l.data(), r.data(), 700), w2 = ring.write(l.data(), r.data(), 700);
-    CHECK(w1 == 700 && w2 == 324 && ring.available() == 1024, "gyűrűpuffer: teli állapotban a többlet eldobódik (%u + %u)", w1, w2);
-    ring.skip(1000);
-    const uint32_t rd = ring.read(ol.data(), orr.data(), 700);
-    CHECK(rd == 24 && ring.available() == 0, "gyűrűpuffer: eldobás után csak a maradék olvasható (%u)", rd);
 
     // Külső fő lánc: ugyanaz az eredmény, mint a belsővel
     MultiConfig z;
@@ -2114,6 +2101,242 @@ static void testM7State() {
     }
 }
 
+// ---------------------------------------------------------------- a kimenetek együttfutása (output_bus.hpp)
+
+using SyncBus = OutputBus<32768, kMaxOutputs>;
+
+/**
+ * Gráf-ütemek egymás után: a fő kimenet (publish) és egy további kimenet (BusReader) ütemenként véletlen sorrendben fut.
+ * A jel folyamatos sorszám (24 biten pontos), így a két kimenet mintáról mintára összevethető.
+ */
+struct SyncSim {
+    std::unique_ptr<SyncBus> bus = std::make_unique<SyncBus>();
+    BusReader<SyncBus> reader;
+    std::mt19937 rnd{ 11 };
+    int64_t cycle = 1000000;
+    double next = 1.0;                 // a következő bemeneti minta értéke
+    bool aligned = true;
+    uint32_t n = 1024, rate = 48000;
+    std::vector<float> main, zone, mainR, zoneR, other;
+    BusReader<SyncBus>::Result res;
+
+    void runMain() {
+        main.resize(n); mainR.resize(n); other.resize(4 * n);
+        for (uint32_t i = 0; i < n; ++i) {
+            main[i] = other[i] = static_cast<float>(next);
+            mainR[i] = other[n + i] = static_cast<float>(-next);
+            next += 1.0;
+        }
+        float* L[kMaxOutputs] = { main.data(), other.data(), nullptr, nullptr };
+        float* R[kMaxOutputs] = { mainR.data(), other.data() + n, nullptr, nullptr };
+        bus->publish(aligned, 2, L, R, n, cycle, rate);
+    }
+    void runZone(int64_t shift = 0, uint32_t zoneRate = 0) {
+        zone.resize(n); zoneR.resize(n);
+        res = reader.read(*bus, 1, cycle + shift, n, zoneRate ? zoneRate : rate, zone.data(), zoneR.data());
+    }
+    void step(bool doMain = true, bool doZone = true) {
+        cycle += static_cast<int64_t>(1e9 * n / rate);
+        const bool mainFirst = rnd() & 1u;
+        if (doMain && mainFirst) runMain();
+        if (doZone) runZone();
+        if (doMain && !mainFirst) runMain();
+    }
+    bool same() const { return res.audible && main == zone && mainR == zoneR; }
+};
+
+static void testOutputSync() {
+    std::printf("\n-- a kimenetek együttfutása --\n");
+    const std::array<uint32_t, 7> quanta{ 64, 128, 256, 480, 1024, 2048, 8192 };
+    {   // egyenletes futás, véletlen sorrend, minden quantum
+        int bad = 0, off = 0;
+        for (uint32_t n : quanta) {
+            SyncSim s;
+            s.n = n;
+            for (int i = 0; i < 20; ++i) s.step();
+            for (int i = 0; i < 400; ++i) {
+                s.step();
+                bad += !s.same();
+                off += static_cast<double>(s.main[0]) != s.next - 2.0 * n;   // D = egy quantum
+            }
+        }
+        CHECK(bad == 0 && off == 0, "keresztváltó: a két kimenet mintára azonos, D = 1 quantum (%d eltérő, %d hibás késésű ütem)", bad, off);
+    }
+    {   // quantumváltás minden ütemben: a váltás ütemében is azonos
+        SyncSim s;
+        for (int i = 0; i < 20; ++i) s.step();
+        int bad = 0;
+        for (int i = 0; i < 3000; ++i) {
+            if (i % 3 == 0) s.n = quanta[s.rnd() % quanta.size()];
+            s.step();
+            bad += !s.same();
+        }
+        CHECK(bad == 0, "quantumváltás: a váltás ütemében és utána is mintára azonos (%d eltérő ütem 3000-ből)", bad);
+    }
+    {   // rátaváltás: a régi ráta tartalma egyik kimeneten sem szól
+        SyncSim s;
+        int bad = 0, stale = 0;
+        for (int i = 0; i < 20; ++i) s.step();
+        for (int r = 0; r < 40; ++r) {
+            const double first = s.next;
+            s.rate = s.rate == 48000 ? 44100 : 48000;
+            for (int i = 0; i < 12; ++i) {
+                s.step();
+                if (i >= 6) bad += !s.same();   // a stream az első ütemben új rátán van, de még a régi feljegyzést látja: egy ütem csend, felúsztatás
+                for (uint32_t j = 0; j < s.n && i < 2; ++j)
+                    stale += i == 0 ? s.main[j] != 0.0f || s.zone[j] != 0.0f : j >= busFadeLen(s.rate) && s.main[j] < first;
+            }
+        }
+        CHECK(bad == 0 && stale == 0, "rátaváltás: utána mintára azonos, régi hang nem szól (%d eltérő ütem, %d régi minta)", bad, stale);
+    }
+    {   // kimaradó ütemek, új stream, ki-be kapcsolás: a két kimenet ugyanoda áll vissza
+        SyncSim s;
+        int bad = 0;
+        std::vector<float> buf(8192);
+        for (int r = 0; r < 400; ++r) {
+            switch (r % 5) {
+                case 0: for (int i = 0; i < 1 + r % 7; ++i) s.step(true, false); break;    // a 2. kimenet marad ki
+                case 1: for (int i = 0; i < 1 + r % 7; ++i) s.step(false, true); break;    // a fő kimenet marad ki
+                case 2: s.reader.reset(); break;                                           // új stream
+                case 3: s.cycle += 700000000LL * (1 + r % 9); break;                       // szünet
+                default: for (int i = 0; i < 3; ++i) { s.bus->bypass(buf.data(), buf.data(), s.n, s.rate); s.step(false, true); }   // ki-be
+            }
+            s.n = quanta[s.rnd() % quanta.size()];
+            const int settle = 2 + static_cast<int>(256 / s.n) + static_cast<int>(256 / s.n);   // egy bizonytalan ütem és a felúsztatás
+            for (int i = 0; i < settle; ++i) s.step();
+            for (int i = 0; i < 6; ++i) { s.step(); bad += !s.same(); }
+        }
+        CHECK(bad == 0, "kimaradás, új stream, szünet, ki-be kapcsolás: ugyanoda áll vissza (%d eltérő ütem 2400-ból)", bad);
+    }
+    {   // független zónák: a fő kimenet közvetlen
+        SyncSim s;
+        s.aligned = false;
+        int bad = 0;
+        for (int i = 0; i < 20; ++i) s.step();
+        std::vector<float> prev = s.main;
+        for (int i = 0; i < 400; ++i) {
+            const double first = s.next;
+            s.step();
+            bad += !(s.res.audible && static_cast<double>(s.main[0]) == first && s.main.back() == static_cast<float>(s.next - 1.0) && s.zone == prev);
+            prev = s.main;
+        }
+        CHECK(bad == 0, "zónák: a fő kimenet nem késik, a 2. pontosan 1 quantummal később szól (%d eltérő ütem)", bad);
+    }
+    {   // a fő kimenet leáll, a 2. még fut: nem ismétli az utolsó ütemet
+        SyncSim s;
+        for (int i = 0; i < 20; ++i) s.step();
+        s.step(false, true);
+        int loud = 0;
+        for (int i = 0; i < 40; ++i) { s.step(false, true); loud += s.res.audible; }
+        CHECK(loud == 0, "álló fő kimenet mellett a 2. néma (%d hangos ütem)", loud);
+    }
+    {   // nincs közös ütemező: folyamatos hang; eltérő rátánál csend
+        SyncSim s;
+        s.aligned = false;
+        int gaps = 0, jumps = 0, loud = 0;
+        float last = 0.0f;
+        for (int i = 0; i < 6000; ++i) {
+            s.cycle += 21333333;
+            s.runMain();
+            if (i % 2000 == 1999) s.runMain();   // gyorsabb író: ritkán egy többletütem
+            s.runZone(7000 + i % 13);
+            if (i < 20) { last = s.zone.back(); continue; }
+            gaps += !s.res.audible;
+            jumps += s.zone[0] != last + 1.0f;
+            last = s.zone.back();
+        }
+        for (int i = 0; i < 100; ++i) { s.cycle += 21333333; s.runMain(); s.runZone(7000, 96000); loud += s.res.audible; }
+        CHECK(gaps == 0 && jumps <= 1 && !s.reader.synced() && loud == 0,
+              "közös ütemező nélkül: folyamatos (%d kihagyás, %d korrekció 128 s alatt), eltérő rátánál néma (%d hangos ütem)", gaps, jumps, loud);
+    }
+    {   // két külön szál: soha nem szól felülírt vagy félkész szakasz
+        auto bus = std::make_unique<SyncBus>();
+        std::atomic<int64_t> now{ 1 };
+        std::atomic<bool> stop{ false };
+        std::thread writer([&] {
+            std::vector<float> a(128), b(128), c(128), d(128);
+            for (int c0 = 0; c0 < 120000; ++c0) {
+                for (int i = 0; i < 128; ++i) a[i] = b[i] = c[i] = d[i] = static_cast<float>(c0 * 128 + i + 1);
+                float* L[kMaxOutputs] = { a.data(), c.data(), nullptr, nullptr };
+                float* R[kMaxOutputs] = { b.data(), d.data(), nullptr, nullptr };
+                bus->publish(false, 2, L, R, 128, c0 + 2, 48000);
+                now.store(c0 + 2);
+            }
+            stop = true;
+        });
+        BusReader<SyncBus> r;
+        std::vector<float> l(128), q(128);
+        int64_t prev = 0;
+        size_t heard = 0, torn = 0;
+        while (!stop) {
+            const int64_t c = now.load() - (heard & 1u);
+            if (c <= prev) continue;
+            prev = c;
+            if (!r.read(*bus, 1, c, 128, 48000, l.data(), q.data()).audible) continue;
+            if (++heard < 20) continue;
+            bool ok = true;
+            for (int i = 0; i < 128; ++i) ok = ok && l[i] == l[0] + static_cast<float>(i) && q[i] == l[i];
+            torn += !ok && l[0] > 2000.0f;
+        }
+        writer.join();
+        CHECK(heard > 20 && torn == 0, "két szál: %zu olvasott ütem, sérült: %zu", heard, torn);
+    }
+    {   // valódi motorral: módváltás (M7: 5 ms leúsztatás, a váltás a néma ponton), ki-be kapcsolás a fő kimeneten
+        AetherChain ext;
+        MultiOutputEngine e;
+        e.setExternalMainChain(&ext);
+        MultiConfig z;
+        z.enabled = true;
+        z.numOutputs = 2;
+        MultiConfig x = z;
+        x.mode = Mode::Crossover;   // mindkét út a teljes jelet kapja: a két kimenet összevethető
+        e.applyConfigRT(z);
+        auto bus = std::make_unique<SyncBus>();
+        BusReader<SyncBus> r;
+        std::vector<float> in(1024), l0(1024), r0(1024), l1(1024), r1(1024), zl(1024), zr(1024);
+        double ph = 0.0, maxStep = 0.0;
+        float last = 0.0f;
+        int bad = 0, seenX = 0;
+        size_t allocs = 0;
+        for (int c = 0; c < 1200; ++c) {
+            const uint32_t n = c % 400 < 200 ? 1024 : 256;
+            for (uint32_t i = 0; i < n; ++i) { in[i] = 0.5f * static_cast<float>(std::sin(ph)); ph += 2.0 * kPi * 100.0 / 48000.0; }
+            const bool xo = (c / 50) % 2 == 1;
+            float* L[kMaxOutputs] = { l0.data(), l1.data(), nullptr, nullptr };
+            float* R[kMaxOutputs] = { r0.data(), r1.data(), nullptr, nullptr };
+            g_allocCount.store(0);
+            g_trackAlloc = true;
+            if (c % 50 == 0) e.applyConfigRT(xo ? x : z);
+            e.process(in.data(), in.data(), L, R, n);
+            bus->publish(e.config().mode == Mode::Crossover, e.config().numOutputs, L, R, n, c + 1, 48000);
+            const auto res = r.read(*bus, 1, c + 1, n, 48000, zl.data(), zr.data());
+            g_trackAlloc = false;
+            allocs += g_allocCount.load();
+            if (c < 10) { last = l0[n - 1]; continue; }
+            for (uint32_t i = 0; i < n; ++i) { maxStep = std::max(maxStep, std::fabs(static_cast<double>(l0[i]) - last)); last = l0[i]; }
+            if (xo && c % 50 >= 25) { ++seenX; bad += !res.audible || !std::equal(l0.begin(), l0.begin() + n, zl.begin()); }
+        }
+        CHECK(seenX == 300 && bad == 0, "módváltások után a két út mintára azonos (%d eltérő ütem %d-ból)", bad, seenX);
+        CHECK(maxStep < 0.02, "módváltás és quantumváltás kattanás nélkül a fő kimeneten (legnagyobb lépés %.4f)", maxStep);
+        CHECK(allocs == 0, "foglalás a hangszálon: %zu", allocs);
+        // kikapcsolás: a késleltetett jelről a közvetlenre úsztat
+        e.applyConfigRT(x);
+        for (int c = 0; c < 40; ++c) {
+            for (auto& v : in) { v = 0.5f * static_cast<float>(std::sin(ph)); ph += 2.0 * kPi * 100.0 / 48000.0; }
+            float* L[kMaxOutputs] = { l0.data(), l1.data(), nullptr, nullptr };
+            float* R[kMaxOutputs] = { r0.data(), r1.data(), nullptr, nullptr };
+            e.process(in.data(), in.data(), L, R, 1024);
+            bus->publish(true, 2, L, R, 1024, 2000 + c, 48000);
+        }
+        last = l0[1023];
+        for (uint32_t i = 0; i < 1024; ++i) { l0[i] = r0[i] = 0.5f * static_cast<float>(std::sin(ph)); ph += 2.0 * kPi * 100.0 / 48000.0; }
+        bus->bypass(l0.data(), r0.data(), 1024, 48000);
+        double step = 0.0;
+        for (float v : l0) { step = std::max(step, std::fabs(static_cast<double>(v) - last)); last = v; }
+        CHECK(step < 0.02, "kikapcsolás kattanás nélkül (legnagyobb lépés %.4f)", step);
+    }
+}
+
 int main() {
     std::printf("========================================================\n");
     std::printf(" Aqulify több kimenet: független zónák és aktív keresztváltó\n");
@@ -2154,6 +2377,7 @@ int main() {
     testM7Ramp();
     testM7Clicks();
     testM7State();
+    testOutputSync();
     std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
     return g_fail ? 1 : 0;
 }

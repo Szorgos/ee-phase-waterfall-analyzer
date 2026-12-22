@@ -15,9 +15,10 @@
  * Több kimenet (2–4 hangkártya): a további kimenetek külön lejátszó streamek, megadott céleszközzel
  * (target.object). A közös node.group miatt a PipeWire egy ütemezőhöz (driverhez) rendeli őket, a többi
  * hangkártya követőként, adaptív újramintavételezéssel fut, így az órajelek eltérése nem halmozódik.
- * A fő hangszál a kimenetek jelét gyűrűpufferekbe írja; a további streamek két quantumnyi előtöltéssel olvassák.
- * A kimenetek közti időeltolódás így legfeljebb két quantum, és indításonként eltérhet (független zónáknál nem
- * hallható; keresztváltónál a pontos igazítás még nincs megoldva).
+ * A fő hangszál a kimenetek jelét közös pufferbe írja; a további streamek a gráf-ütem azonosítójából számolt helyről,
+ * mindig pontosan egy quantummal az írási hely mögött olvasnak (output_bus.hpp). Keresztváltónál a fő kimenet is innen,
+ * ugyanennyi késleltetéssel szól, így az utak közt 0 minta az eltolódás; független zónáknál a fő kimenet nem késik.
+ * A hangkártyák saját (hardveres) késleltetését ez nem egyenlíti ki.
  * A céleszköz eltűnésekor a stream nem kapcsolódik át máshová (node.dont-reconnect).
  *
  * Haladó hangkimenet (audio_options.hpp): a pufferméret a csomópontok node.latency kérése (futás közben is
@@ -57,6 +58,7 @@
 #include "live_upsample_bridge.hpp"
 #include "log_debounce.hpp"
 #include "multi_output.hpp"
+#include "output_bus.hpp"
 #include "aq_i18n.hpp"
 #include "param_block.hpp"
 #include "pw_keepalive_policy.hpp"
@@ -159,24 +161,25 @@ public:
     }
 
     static constexpr int kExtraZones = multiout::kMaxOutputs - 1;
-    static constexpr uint32_t kZoneRing = 32768;      // kb. 0,7 s 48 kHz-en
     static constexpr uint32_t kScratch = 16384;       // a legnagyobb feldolgozott quantum
+    using ZoneBus = multiout::OutputBus<2 * kScratch, multiout::kMaxOutputs>;
 
-    /** Egy további kimenet (2.–4.): lejátszó stream a céleszköz felé és a gyűrűpuffere. */
+    /** Egy további kimenet (2.–4.): lejátszó stream a céleszköz felé és a közös puffer olvasója. */
     struct ZoneStream {
         AetherSinkNode* owner = nullptr;
         int index = 0;                                // 1–3 (a 0. a fő kimenet)
         struct pw_stream* stream = nullptr;
         struct spa_hook listener{};
-        multiout::StereoSpsc<kZoneRing> ring;
+        multiout::BusReader<ZoneBus> reader;          // csak a stream saját szála
         std::string target;                           // a céleszköz node.name-je (csak a fő hurok szála)
         uint32_t targetId = 0;                        // a céleszköz csomópontja, amelyhez a stream készült (fő hurok)
-        std::atomic<bool> fresh{false};               // új stream: az elavult puffertartalom eldobandó
+        std::atomic<bool> fresh{false};               // új stream: az olvasó alaphelyzetbe
         std::atomic<bool> streaming{false};
         std::atomic<uint32_t> underruns{0};
         std::atomic<uint32_t> availMin{~0u}, availMax{0}, reads{0}, lastN{0};   // diagnosztika: töltöttség olvasáskor
-        bool primed = false;                          // csak a stream saját szála
+        std::atomic<uint32_t> rate{0};                // a stream rátája (SPA_PARAM_Format; 0: még nem ismert)
         int createdQuality = -1;                      // az újramintavételezés minősége a létrehozáskor
+        bool createdDecoupled = false;                // szétválasztott fő kimenet mellé készült-e (fő hurok)
     };
 
     /** lowPower: Raspberry Pi (az élő késési korlát léptetéséhez, AetherChain::setLiveCap). */
@@ -672,6 +675,7 @@ private:
     bool multiOn_ = false;                            // csak a hangszál
     multiout::MultiOutputEngine multi_;
     multiout::SeqBox<multiout::MultiConfig> multiCfg_;
+    std::unique_ptr<ZoneBus> bus_ = std::make_unique<ZoneBus>();   // a kimenetek jele a fő hangszáltól a streamekhez
     std::array<std::unique_ptr<ZoneStream>, kExtraZones> zones_{};
     std::array<std::string, kExtraZones> wantedTargets_{};
     std::mutex zoneMutex_;
@@ -778,6 +782,7 @@ private:
     bool rtCpuThreadSet_ = false;                     // kizárólag a hangszál írja/olvassa
     std::string group_, sinkName_, description_;
     bool playbackCreatedOnce_ = false;                // csak a fő hurok szála
+    bool playbackDecoupled_ = false;                  // a fő kimenet szétválasztott módban készült (csak a fő hurok szála)
     struct pw_node* ownSinkProxy_ = nullptr;          // saját aqulify_sink pw_node proxy (SPA_NODE_COMMAND_Suspend küldéséhez)
     uint32_t ownSinkProxyId_ = 0;                     // csak a fő hurok szála
     int captureMismatchTicks_ = 0;                    // közvetlen módban tartós capture!=playback ráta-eltérés számláló (fő hurok)
@@ -1704,7 +1709,8 @@ private:
         for (int k = 0; k < kExtraZones; ++k) {
             ZoneStream& z = *self->zones_[k];
             const uint32_t id = want[k].empty() ? 0 : self->presentSinkId(want[k], z.targetId);
-            if (z.stream && z.target == want[k] && z.targetId == id && z.createdQuality == audioopt::resampleQuality().load()) continue;
+            if (z.stream && z.target == want[k] && z.targetId == id && z.createdQuality == audioopt::resampleQuality().load() &&
+                z.createdDecoupled == self->playbackDecoupled_) continue;
             if (z.stream) {
                 pw_stream_destroy(z.stream);
                 z.stream = nullptr;
@@ -1727,7 +1733,6 @@ private:
             PW_KEY_NODE_NAME, name.c_str(),
             PW_KEY_NODE_DESCRIPTION, desc.c_str(),
             PW_KEY_NODE_GROUP, group_.c_str(),           // egy ütemező: az órajelek eltérését a PipeWire kezeli
-            PW_KEY_NODE_LINK_GROUP, group_.c_str(),      // soha nem kötődik a saját virtuális eszközünkre
             PW_KEY_TARGET_OBJECT, z.target.c_str(),
             PW_KEY_NODE_DONT_RECONNECT, "true",          // a céleszköz eltűnésekor nem szól máshol
             "node.dont-fallback", "true",                // ha a céleszköz (még) nem köthető, nem az alapértelmezettre köt
@@ -1737,6 +1742,10 @@ private:
             SPA_KEY_AUDIO_POSITION, "FL,FR",
             PW_KEY_MEDIA_ROLE, "DSP",
             nullptr);
+        // Soha nem kötődik a saját virtuális eszközünkre. Szétválasztott módban elmarad (ahogy a fő kimenetnél is), mert a
+        // link-group a capture ütemezőjére húzná a kimenetet; ott a jelen lévő, külső céleszköz a visszacsatolás-védelem.
+        if (!playbackDecoupled_) pw_properties_set(props, PW_KEY_NODE_LINK_GROUP, group_.c_str());
+        z.createdDecoupled = playbackDecoupled_;
         z.createdQuality = audioopt::resampleQuality().load();
         if (z.createdQuality >= 0) pw_properties_set(props, "resample.quality", std::to_string(z.createdQuality).c_str());
         applyLatencyProp(props);
@@ -1750,6 +1759,7 @@ private:
             e.version = PW_VERSION_STREAM_EVENTS;
             e.process = onZoneProcess;
             e.state_changed = onZoneState;
+            e.param_changed = onZoneParamChanged;
             return e;
         }();
         pw_stream_add_listener(z.stream, &z.listener, &zoneEvents, &z);
@@ -1762,6 +1772,7 @@ private:
         struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof(buf));
         const struct spa_pod* params[1] = { spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info) };
         z.fresh = true;
+        z.rate = 0;
         z.underruns = 0;
         if (pw_stream_connect(z.stream, PW_DIRECTION_OUTPUT, PW_ID_ANY,
                               static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS |
@@ -1782,10 +1793,19 @@ private:
             std::cerr << "[PipeWire] " << (z->index + 1) << ". kimenet hiba: " << (error ? error : "") << "\n";
     }
 
-    /**
-     * A további kimenet saját valós idejű szála: a gyűrűpufferből olvas, két quantumnyi előtöltéssel. Hiánynál
-     * csend és újratöltés (alulcsordulás); túl sok tárolt adatnál a legrégebbit eldobja (a késleltetés korlátja).
-     */
+    static void onZoneParamChanged(void* data, uint32_t id, const struct spa_pod* param) {
+        if (!param || id != SPA_PARAM_Format) return;
+        struct spa_audio_info_raw info{};
+        if (spa_format_audio_raw_parse(param, &info) >= 0) static_cast<ZoneStream*>(data)->rate.store(info.rate, std::memory_order_relaxed);
+    }
+
+    /** A gráf-ütem azonosítója: az ütemező órája az ütem kezdetén, a gráf minden streamjénél azonos (valós idejű szál). */
+    static int64_t graphCycle(struct pw_stream* s) {
+        struct pw_time t{};
+        return pw_stream_get_time_n(s, &t, sizeof(t)) == 0 ? t.now : 0;
+    }
+
+    /** A további kimenet saját valós idejű szála: a közös pufferből olvas, az ütem azonosítójából számolt helyről. */
     static void onZoneProcess(void* data) {
         auto* z = static_cast<ZoneStream*>(data);
         struct pw_buffer* out = pw_stream_dequeue_buffer(z->stream);
@@ -1801,32 +1821,15 @@ private:
         uint32_t n = out->requested ? std::min<uint32_t>(static_cast<uint32_t>(out->requested), maxFrames) : 0;
         if (n == 0) n = std::min<uint32_t>(1024, maxFrames);
 
-        if (z->fresh.exchange(false)) {
-            z->primed = false;
-            z->ring.skip(z->ring.available());
+        if (z->fresh.exchange(false)) z->reader.reset();
+        const auto res = z->reader.read(*z->owner->bus_, z->index, graphCycle(z->stream), n, z->rate.load(std::memory_order_relaxed), L, R);
+        if (res.audible) {
+            if (res.fill < z->availMin.load(std::memory_order_relaxed)) z->availMin.store(res.fill, std::memory_order_relaxed);
+            if (res.fill > z->availMax.load(std::memory_order_relaxed)) z->availMax.store(res.fill, std::memory_order_relaxed);
         }
-        const uint32_t avail = z->ring.available();
-        if (avail < z->availMin.load(std::memory_order_relaxed)) z->availMin.store(avail, std::memory_order_relaxed);
-        if (avail > z->availMax.load(std::memory_order_relaxed)) z->availMax.store(avail, std::memory_order_relaxed);
+        if (res.underrun) z->underruns.fetch_add(1, std::memory_order_relaxed);
         z->reads.fetch_add(1, std::memory_order_relaxed);
         z->lastN.store(n, std::memory_order_relaxed);
-        // Előtöltés: két quantum; ha ennél jóval több gyűlt össze (pl. a stream egy ideig nem futott), a régi adat
-        // eldobódik, így a késleltetés korlátos marad
-        const uint32_t target = 2 * n;
-        uint32_t got = 0;
-        if (!z->primed && avail >= target) z->primed = true;
-        if (z->primed) {
-            if (avail > target + 4 * n) z->ring.skip(avail - target);
-            got = z->ring.read(L, R, n);
-            if (got < n) {
-                z->underruns.fetch_add(1, std::memory_order_relaxed);
-                z->primed = false;
-            }
-        }
-        if (got < n) {
-            std::memset(L + got, 0, (n - got) * sizeof(float));
-            std::memset(R + got, 0, (n - got) * sizeof(float));
-        }
         for (uint32_t i = 0; i < 2; ++i) {
             ob->datas[i].chunk->offset = 0;
             ob->datas[i].chunk->size = n * sizeof(float);
@@ -2017,6 +2020,10 @@ private:
 
         const bool decoupled = pw_live_ups::canUseDecoupledPlayback(
             liveUpsApplied_.enable, liveUpsApplied_.dstRate, target, sinkName_, dummyDriverAvailable_);
+        if (decoupled != playbackDecoupled_) {   // a további kimenetek a fő kimenettel együtt váltanak ütemezőt
+            playbackDecoupled_ = decoupled;
+            onZoneEvent(this, 0);
+        }
         struct pw_properties* pprops = pw_properties_new(
             PW_KEY_MEDIA_CLASS, "Stream/Output/Audio",
             PW_KEY_NODE_NAME, (sinkName_ + "_output").c_str(),
@@ -2031,8 +2038,10 @@ private:
             pw_properties_set(pprops, PW_KEY_NODE_GROUP, group_.c_str());
             pw_properties_set(pprops, PW_KEY_NODE_LINK_GROUP, group_.c_str());
         } else {
-            // Szétválasztott mód (2 külön PipeWire driver-sziget): a node.group és a node.link-group is elhagyva,
-            // így a capture (Dummy-Driver @ srcRate) és a playback (fizikai DAC @ dstRate) független órajelen fut.
+            // Szétválasztott mód (2 külön PipeWire driver-sziget): a capture ilyenkor a Dummy-Driver csoportjában van
+            // (setCaptureDecoupledProps), így a capture (@ srcRate) és a playback (fizikai DAC @ dstRate) független
+            // órajelen fut. A node.group a további kimenetekkel közös: azok a playback ütemezőjén és rátáján futnak.
+            pw_properties_set(pprops, PW_KEY_NODE_GROUP, group_.c_str());
             // Visszacsatolás-védelem: target garantáltan validált fizikai nyelő + node.dont-reconnect = true.
             pw_properties_setf(pprops, PW_KEY_NODE_FORCE_RATE, "%u", liveUpsApplied_.dstRate);
             pw_properties_set(pprops, PW_KEY_NODE_DONT_RECONNECT, "true");
@@ -2679,11 +2688,12 @@ private:
             float* oL[multiout::kMaxOutputs] = { outL, self->zoneL_[0].data(), self->zoneL_[1].data(), self->zoneL_[2].data() };
             float* oR[multiout::kMaxOutputs] = { outR, self->zoneR_[0].data(), self->zoneR_[1].data(), self->zoneR_[2].data() };
             self->multi_.process(self->inL_.data(), self->inR_.data(), oL, oR, n);
-            const int nOut = self->multi_.config().numOutputs;
-            for (int k = 1; k < nOut; ++k) self->zones_[k - 1]->ring.write(oL[k], oR[k], n);
-
+            // A futó beállításból, a feldolgozás után: módváltásnál a régi mód az úsztatás végéig él
+            const auto& cfg = self->multi_.config();
+            self->bus_->publish(cfg.mode == multiout::Mode::Crossover, cfg.numOutputs, oL, oR, n, pwt.now, sr);
         } else {
             self->chain.process(outL, outR, n);
+            self->bus_->bypass(outL, outR, n, sr);
         }
         self->visualizerTap.write(outL, outR, n);
 

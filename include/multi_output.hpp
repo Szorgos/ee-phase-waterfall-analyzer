@@ -83,59 +83,6 @@ struct SeqBox {
     uint32_t currentSeq() const { return seq.load(std::memory_order_acquire); }
 };
 
-/**
- * Sztereó, egy író – egy olvasó gyűrűpuffer (zármentes) a fő hangszál és a további kimenetek streamjei között.
- * Teli puffernél az író eldobja a többletet; az olvasó a hiányzó részt csenddel tölti (a hívó dönt).
- */
-template <uint32_t kFramesPow2>
-class StereoSpsc {
-    static_assert((kFramesPow2 & (kFramesPow2 - 1)) == 0, "kettőhatvány méret kell");
-
-public:
-    uint32_t available() const {
-        return static_cast<uint32_t>(w_.load(std::memory_order_acquire) - r_.load(std::memory_order_relaxed));
-    }
-    uint32_t capacity() const { return kFramesPow2; }
-
-    /** @return a ténylegesen beírt keretek száma (teli puffernél kevesebb) */
-    uint32_t write(const float* l, const float* r, uint32_t n) {
-        const uint64_t w = w_.load(std::memory_order_relaxed);
-        const uint64_t rd = r_.load(std::memory_order_acquire);
-        const uint32_t space = kFramesPow2 - static_cast<uint32_t>(w - rd);
-        n = std::min(n, space);
-        for (uint32_t i = 0; i < n; ++i) {
-            const uint32_t k = static_cast<uint32_t>((w + i) & (kFramesPow2 - 1));
-            L_[k] = l[i];
-            R_[k] = r[i];
-        }
-        w_.store(w + n, std::memory_order_release);
-        return n;
-    }
-    /** @return a ténylegesen kiolvasott keretek száma */
-    uint32_t read(float* l, float* r, uint32_t n) {
-        const uint64_t rd = r_.load(std::memory_order_relaxed);
-        const uint64_t w = w_.load(std::memory_order_acquire);
-        n = std::min(n, static_cast<uint32_t>(w - rd));
-        for (uint32_t i = 0; i < n; ++i) {
-            const uint32_t k = static_cast<uint32_t>((rd + i) & (kFramesPow2 - 1));
-            l[i] = L_[k];
-            r[i] = R_[k];
-        }
-        r_.store(rd + n, std::memory_order_release);
-        return n;
-    }
-    /** Az olvasó oldalon: a legrégebbi keretek eldobása (a késleltetés korlátozására). */
-    void skip(uint32_t n) {
-        const uint64_t rd = r_.load(std::memory_order_relaxed);
-        const uint64_t w = w_.load(std::memory_order_acquire);
-        r_.store(rd + std::min<uint64_t>(n, w - rd), std::memory_order_release);
-    }
-
-private:
-    std::array<float, kFramesPow2> L_{}, R_{};
-    std::atomic<uint64_t> w_{ 0 }, r_{ 0 };
-};
-
 /** Kétszeres pontosságú biquad (DF2T); elsőrendű szakaszhoz b2 = a2 = 0. */
 struct Biquad {
     double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
