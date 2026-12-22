@@ -2267,19 +2267,39 @@ static void testOutputSync() {
         BusReader<SyncBus> r;
         std::vector<float> l(128), q(128);
         int64_t prev = 0;
-        size_t heard = 0, torn = 0;
+        size_t heard = 0, torn = 0, faded = 0, loose = 0;
+        const uint32_t fade = busFadeLen(48000);
+        uint32_t in = 0;   // hol tart a felúsztatás: kihagyás (vagy új közös ütemező) után az olvasó nulláról úsztat
         while (!stop) {
             const int64_t c = now.load() - (heard & 1u);
             if (c <= prev) continue;
             prev = c;
-            if (!r.read(*bus, 1, c, 128, 48000, l.data(), q.data()).audible) continue;
+            const bool was = r.synced();
+            const int64_t before = bus->written();
+            const bool audible = r.read(*bus, 1, c, 128, 48000, l.data(), q.data()).audible;
+            if (!audible || (!was && r.synced())) in = 0;
+            if (!audible) continue;
+            const uint32_t from = in;
+            in = std::min(fade, in + 128u);
             if (++heard < 20) continue;
+            // Közös ütemezőn a hely is ismert: a c ütemben az előző ütem jele szól, a felúszó mintákon a rámpával szorozva.
+            // Ha az író egyetlen olvasás alatt 48-nál több ütemet lép (a próbaszál megakadt; élőben 128 ms), az ütemnapló
+            // 64 helye körbeérhet: ilyenkor a hely nem ismert, csak a folytonosság és a két csatorna egyezése.
+            const bool placed = r.synced() && bus->written() - before <= 48 * 128;
+            const float first = placed ? static_cast<float>((c - 3) * 128 + 1) : l[0];
             bool ok = true;
-            for (int i = 0; i < 128; ++i) ok = ok && l[i] == l[0] + static_cast<float>(i) && q[i] == l[i];
-            torn += !ok && l[0] > 2000.0f;
+            for (uint32_t i = 0; i < 128; ++i) {
+                const uint32_t at = from + i;
+                const float gain = at < fade ? static_cast<float>(at + 1) / static_cast<float>(fade + 1) : 1.0f;
+                if (placed || from >= fade) ok = ok && l[i] == (first + static_cast<float>(i)) * gain;
+                ok = ok && q[i] == l[i];
+            }
+            torn += !ok;
+            faded += from < fade;
+            loose += !placed;
         }
         writer.join();
-        CHECK(heard > 20 && torn == 0, "két szál: %zu olvasott ütem, sérült: %zu", heard, torn);
+        CHECK(heard > 20 && torn == 0, "két szál: %zu olvasott ütem (%zu felúszó, %zu ismeretlen helyű), sérült: %zu", heard, faded, loose, torn);
     }
     {   // valódi motorral: módváltás (M7: 5 ms leúsztatás, a váltás a néma ponton), ki-be kapcsolás a fő kimeneten
         AetherChain ext;
