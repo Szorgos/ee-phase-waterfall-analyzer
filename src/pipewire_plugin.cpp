@@ -1427,10 +1427,12 @@ int main(int argc, char* argv[]) {
         pushMulti();
         linux_store::saveMultiOut(multiState, multiTargets);
         s_multiDirty = false;
-        // A keresztváltó fő kimenetének eszköze a következő indításkor is ugyanaz legyen
-        if (xguard::crossoverLive(c) && linux_store::loadOutputSink().empty()) {
+        // A keresztváltó fő kimenetének eszköze a következő indításkor is ugyanaz legyen. A mentett eszköz eltérhet attól,
+        // amelyen most szól (a rendszer kártyáját követte, vagy a mentett épp hiányzott)
+        if (xguard::crossoverLive(c)) {
             const std::string main = node.outputTarget();
-            if (isSafeSinkName(main) && !pw_reconnect::isDummyOrNullSink(main)) linux_store::saveOutputSink(main);
+            if (isSafeSinkName(main) && !pw_reconnect::isDummyOrNullSink(main) && main != linux_store::loadOutputSink())
+                linux_store::saveOutputSink(main);
         }
         std::cout << "[Több kimenet] " << (c.enabled ? "bekapcsolva" : "kikapcsolva") << ", " << c.numOutputs << " kimenet, "
                   << (c.mode == multiout::Mode::Crossover ? "keresztváltó" : "független zónák") << "\n";
