@@ -2262,10 +2262,10 @@ namespace lsp
                 __ASM_EMIT("movups      %%xmm6, 0x30(%[dst])")
 
                 // Repeat loop
-                __ASM_EMIT("sub         $16, %[count]")
+                // Aqulify (2026-12-23): the "cmp $16, count" after the subtraction made the loop endless for 16..31 samples
                 __ASM_EMIT("add         $0xc0, %[src]")
                 __ASM_EMIT("add         $0x40, %[dst]")
-                __ASM_EMIT("cmp         $16, %[count]")
+                __ASM_EMIT("sub         $16, %[count]")
                 __ASM_EMIT("jae         1b")
 
                 // 4x iterations

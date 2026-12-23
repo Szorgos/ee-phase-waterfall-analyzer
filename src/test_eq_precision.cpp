@@ -11,12 +11,16 @@
  * - FIR mód: a kernel a pontos impulzusválaszból készül (előjelhelyes, rátafüggetlen).
  * - A sztereó SIMD kaszkád (eq_double_cascade.hpp) minden úton bitre azonos a korábbi, csatornánkénti kaszkáddal: a
  *   kernel magában véletlen szakaszokkal, és a teljes EQ véletlen beállításokkal, 44,1–384 kHz-en, paraméterváltással.
+ * - A decramp mintaritkító függvényei (LSP) minden utasításkészleten azonosak a skalár változattal, 0–300 mintán, és nem
+ *   írnak a kimenet végén túl; az EQ x3-as decrampje rövid blokkokkal, csúszkahúzás közben is.
  */
 #include "aether_chain.hpp"
 #include "ee_dsp.hpp"
 #include "eq_double_cascade.hpp"
 #include "param_block.hpp"
 #include "room/bass_joint.hpp"
+
+#include <lsp-plug.in/dsp/dsp.h>
 
 #include <cmath>
 #include <complex>
@@ -645,6 +649,105 @@ static void testEqualizerBitExact() {
     }
 }
 
+// Az LSP utasításkészletenkénti változatai (third_party/lsp/lsp-dsp-lib): a dsp::init() a processzor szerint választ
+// közülük, ezért a gép saját útján túl a többi csak közvetlen hívással próbálható.
+#define AQ_DOWNSAMPLERS(ns) \
+    namespace lsp::ns { \
+    void downsample_2x(float*, const float*, size_t); void downsample_3x(float*, const float*, size_t); \
+    void downsample_4x(float*, const float*, size_t); void downsample_6x(float*, const float*, size_t); \
+    void downsample_8x(float*, const float*, size_t); }
+AQ_DOWNSAMPLERS(generic)
+#if defined(__x86_64__) || defined(__i386__)
+AQ_DOWNSAMPLERS(sse)
+AQ_DOWNSAMPLERS(avx)
+#define AQ_TEST_X86 1
+#elif defined(__aarch64__)
+AQ_DOWNSAMPLERS(asimd)
+#endif
+#undef AQ_DOWNSAMPLERS
+
+using DownsampleFn = void (*)(float*, const float*, size_t);
+
+/**
+ * Az LSP mintaritkítói (a decramp és a limiter túlmintavételezése hívja őket): minden mintaszámnál a skalár változat
+ * kimenete, és a kimenet utáni őrminták érintetlenek. A hibás SSE-s downsample_3x 16–31 mintánál nem állt le, és a
+ * folyamat memóriahibával esett el (macOS x86_64, 2026-12-23), ezért a sor eleje a hívás előtt kiíródik.
+ */
+static void testDownsamplers() {
+    std::printf("[9] Mintaritkítás (LSP downsample) utasításkészletenként = skalár, 0–300 minta\n");
+    const size_t ratio[5] = { 2, 3, 4, 6, 8 };
+#define AQ_SET(ns) { lsp::ns::downsample_2x, lsp::ns::downsample_3x, lsp::ns::downsample_4x, lsp::ns::downsample_6x, lsp::ns::downsample_8x }
+    const DownsampleFn ref[5] = AQ_SET(generic);
+    struct Set { const char* name; bool runs; DownsampleFn fn[5]; };
+    const Set sets[] = {
+#ifdef AQ_TEST_X86
+        { "SSE", true, AQ_SET(sse) },
+        { "AVX", __builtin_cpu_supports("avx") != 0, AQ_SET(avx) },
+#elif defined(__aarch64__)
+        { "NEON", true, AQ_SET(asimd) },
+#endif
+        { "a gép saját útja", true, AQ_SET(dsp) },
+    };
+#undef AQ_SET
+    constexpr size_t kMaxCount = 300, kGuard = 64;
+    const float mark = -7.0f;
+    std::vector<float> src(kMaxCount * 8 + kGuard);
+    for (size_t i = 0; i < src.size(); ++i) src[i] = static_cast<float>(i + 1);
+    for (const Set& s : sets) {
+        if (!s.runs) { std::printf("  [--]   %s: ez a processzor nem tudja, kimarad\n", s.name); continue; }
+        for (int k = 0; k < 5; ++k) {
+            std::printf("  ...    %s, %zux\n", s.name, ratio[k]);
+            std::fflush(stdout);
+            size_t bad = 0, firstBad = 0;
+            for (size_t n = 0; n <= kMaxCount; ++n) {
+                std::vector<float> want(n + kGuard, mark), got(n + kGuard, mark);
+                ref[k](want.data(), src.data(), n);
+                s.fn[k](got.data(), src.data(), n);
+                bool ok = std::memcmp(want.data(), got.data(), want.size() * sizeof(float)) == 0;
+                for (size_t i = 0; i < n; ++i) ok = ok && got[i] == src[i * ratio[k]];
+                if (!ok && ++bad == 1) firstBad = n;
+            }
+            CHECK(bad == 0, "%s, %zux: hibás mintaszám %zu (az első: %zu)", s.name, ratio[k], bad, firstBad);
+        }
+    }
+}
+
+/**
+ * Az EQ x3-as decrampje, miközben egy sáv erősítése folyamatosan változik: az EQ ilyenkor 32 mintánként számol új
+ * szűrőt, a blokk maradéka pedig rövid darab (441 mintából 25). Minden utasításkészleten a skalár mintaritkítóval
+ * azonos kimenet kell.
+ */
+static void testDecrampShortBlocks() {
+    std::printf("[10] EQ decramp x3, csúszkahúzás közben, rövid maradékú blokkokkal (44,1 kHz)\n");
+    const auto run = [](DownsampleFn fn, size_t block) {
+        const DownsampleFn old = lsp::dsp::downsample_3x;
+        ee::Equalizer eq;
+        lsp::dsp::downsample_3x = fn;
+        ParamData d = oneBand(1, 0, 0, 1000.0f, 6.0f, 1.0f, 0, 2);
+        setup(eq, 44100, d);
+        std::vector<float> L(block * 60), R(L.size());
+        noise(L, 0.5f, 11);
+        noise(R, 0.5f, 12);
+        for (size_t o = 0, b = 0; o < L.size(); o += block, ++b) {
+            d.bands[0].gainDb = 6.0f - 0.1f * static_cast<float>(b);
+            eq.update(d);
+            eq.process(L.data() + o, R.data() + o, block);
+        }
+        lsp::dsp::downsample_3x = old;
+        L.insert(L.end(), R.begin(), R.end());
+        return L;
+    };
+    const DownsampleFn own = lsp::dsp::downsample_3x;
+    for (size_t block : { 441, 480, 144, 16, 31 }) {
+        const std::vector<float> want = run(lsp::generic::downsample_3x, block);
+        bool ok = allFinite(want) && run(own, block) == want;
+#ifdef AQ_TEST_X86
+        ok = run(lsp::sse::downsample_3x, block) == want && ok;
+#endif
+        CHECK(ok, "%zu mintás blokk: a kimenet minden úton bitre a skalár mintaritkítóé", block);
+    }
+}
+
 int main() {
     ee::initDsp();
     ee::DspScope scope;
@@ -658,6 +761,8 @@ int main() {
     testPipelineMatchesSequential();
     testKernelBitExact();
     testEqualizerBitExact();
+    testDownsamplers();
+    testDecrampShortBlocks();
     std::printf("\n%s (%d hiba)\n", g_fail ? "HIBÁS" : "MINDEN RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }

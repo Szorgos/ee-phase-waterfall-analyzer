@@ -6,7 +6,7 @@ kivéve ahol jelölve van; mindegyik a saját licencével.
 | Mappa | Forrás | Verzió | Licenc |
 |---|---|---|---|
 | `lsp/lsp-common-lib` | https://github.com/lsp-plugins/lsp-common-lib | 1.0.49 | LGPL-3.0-or-later |
-| `lsp/lsp-dsp-lib` | https://github.com/lsp-plugins/lsp-dsp-lib | 1.1.1 | LGPL-3.0-or-later |
+| `lsp/lsp-dsp-lib` | https://github.com/lsp-plugins/lsp-dsp-lib; **módosítva (2026-12-23):** az SSE-s `downsample_3x` ciklusvége (`include/private/dsp/arch/x86/sse/resampling.h`): 16–31 mintánál nem állt le | 1.1.1 | LGPL-3.0-or-later |
 | `lsp/lsp-lltl-lib` | https://github.com/lsp-plugins/lsp-lltl-lib | 1.0.33 | LGPL-3.0-or-later |
 | `lsp/lsp-runtime-lib` | https://github.com/lsp-plugins/lsp-runtime-lib | 1.0.36 | LGPL-3.0-or-later |
 | `lsp/lsp-dsp-units` | https://github.com/lsp-plugins/lsp-dsp-units | 1.0.38 | LGPL-3.0-or-later |
@@ -52,8 +52,8 @@ Az LSP pluginok (para_equalizer 1.0.40, limiter 1.0.37) beállítás-feldolgozó
 Az lsp-dsp-units (1.0.38, LGPL-3.0-or-later) szűrőszámításának double pontosságra átírt részei: `src/ee_dsp_lsp.cpp`
 (`filterSections`, `apoSection`, `AqEq::buildFirKernel`; a `src/main/filters/Filter.cpp` `bilinear_transform`,
 `matched_transform` és `calc_apo_filter` függvényéből a bilineáris és az illesztett transzformáció, illetve az APO-képletek,
-valamint az `src/main/filters/Equalizer.cpp` `reconfigure` függvényének FIR ága). A `third_party/lsp` forrása nem
-változott.
+valamint az `src/main/filters/Equalizer.cpp` `reconfigure` függvényének FIR ága). A `third_party/lsp` forrása a
+fent jelölt SSE-javításon kívül nem változott.
 
 Az LSP loud_comp (1.0.36) beállítás- és görbe-feldolgozó kódjának átvett részei:
 `src/ee_dsp_loudness.cpp` (az `include/private/meta/loud_comp.h` 32-62. soraiból a tartományok és konstansok, az `src/main/plug/loud_comp.cpp` 437-713. és 815-912. soraiból a görbeinterpoláció, a 64 Linkwitz-Riley sáv frekvencia- és jelszint-számítása, valamint a spektrális konvolúció és a hard-clipping; a `plug-fw` keretrendszer nélkül).
