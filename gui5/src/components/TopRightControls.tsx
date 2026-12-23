@@ -3,6 +3,7 @@ import {
   Bug,
   Check,
   ChevronRight,
+  CircleHelp,
   Globe,
   Heart,
   Monitor,
@@ -15,6 +16,7 @@ import {
   Wifi,
   WifiOff,
 } from "lucide-react";
+import { openHelp } from "@/help/helpStore";
 import { LANG_LIST, stripLeadingDecorativeSymbol, translate, type LangCode } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
@@ -175,6 +177,10 @@ export function TopRightControls() {
         <Menu.Portal>
           <Menu.Positioner className="e2-dock-positioner" sideOffset={6} align="end">
             <Menu.Popup className="aq-menu-popup min-w-[220px]" data-testid="top-more-menu">
+              <Menu.Item className="aq-menu-item" onClick={() => openHelp()} data-testid="btn-open-help">
+                <CircleHelp size={14} aria-hidden="true" />
+                <span>{t("help.title")}</span>
+              </Menu.Item>
               <Menu.Item
                 className="aq-menu-item"
                 disabled={offline}

@@ -37,7 +37,8 @@ export type ActiveModalId =
   | "burnIn"
   | "autoProfile"
   | "soundQuality"
-  | "loadAdvisorOptions";
+  | "loadAdvisorOptions"
+  | "help";
 
 export interface ToastAction {
   label: string;

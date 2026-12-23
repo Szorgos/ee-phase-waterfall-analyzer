@@ -1,0 +1,53 @@
+---
+id: zenetar
+title: "A zenetár: albumok, mappák, sor"
+lang: hu
+group: zene
+order: 1
+platforms: [linux, pi, windows, macos]
+keywords: [zenetár, album, mappa, sor, NAS, újrabejárás]
+phrases: [nem látszik az új album, hiányoznak számok, keresés az albumok között, rossz sorrendben vannak az albumok]
+related: [zenelejatszas, listak-okos-listak, most-szol-jelut]
+checked: 15b7bf5
+---
+
+**Röviden:** itt találod a saját zenéidet albumok és mappák szerint, és itt rakod össze, mi szóljon egymás után.
+
+## Mire jó?
+A program végignézi a megadott mappákat, és a fájlokba írt adatok (előadó, album, cím) alapján rendezi őket. A fájlokat nem
+mozgatja és nem írja át.
+
+## Mikor használd?
+Ha a zenéid fájlként vannak meg a gépen, külső lemezen vagy hálózati tárolón.
+
+## A lapok
+- [Albumok](ui:lib.albums) – borítókkal. Ezzel a legkönnyebb böngészni.
+- [Mappák](ui:lib.folders) – ahogy a lemezen vannak. Akkor jó, ha a fájlok adatai hiányosak.
+- [Listák](ui:lib.lists) – a saját listáid.
+- [Sor](ui:lib.queue) – a most következő számok.
+- [Rádió](ui:lib.radio) – internetes adók.
+
+## Lépések
+1. Nyisd meg a [Zenetár](ui:view.library) lapot.
+2. Kattints egy albumra, majd az [Album lejátszása](ui:lib.playAlbum) gombra. Ez lecseréli a mostani sort.
+3. Ha a mostani zenét nem akarod megszakítani, válaszd a [Következőként](ui:lib.playNext) vagy
+   [A sor végére](ui:lib.playLast) pontot.
+4. A [Sor](ui:lib.queue) lapon átrendezheted vagy kiürítheted a sort.
+5. Ha tetszik az összeállítás, nyomd meg a [Mentés listaként](ui:lib.saveAsList) gombot.
+
+Új mappát a [Zenei mappák](ui:lib.roots) ablakban adhatsz hozzá.
+
+## Mit hallasz tőle?
+A zenéidet, sorban. Egy albumon belül a számok szünet nélkül követik egymást, ha azonos a mintavételük.
+
+## Gyakori hibák
+- **Nem látszik az új album.** A [Zenei mappák](ui:lib.roots) ablakban nyomd meg az [Újrabejárás](ui:library.btnRescan)
+  gombot.
+- **Egy album több darabban jelenik meg.** Eltér a fájlokban az album vagy az előadó neve. Egy címkeszerkesztő programmal
+  javíthatod.
+- **Hiányzik néhány szám.** A sérült vagy nem olvasható fájlokat a program kihagyja, és kiírja, hány ilyen volt.
+
+## Korlátok
+- A hálózati tárolót (NAS) előbb a rendszerben kell csatlakoztatni.
+- Ha nem adsz meg mappát, a program a rendszer Zene mappáját nézi.
+- A zenetár azé a gépé, amelyiken az Aqulify fut. Telefonról is ezt látod.

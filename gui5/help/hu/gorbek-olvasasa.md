@@ -1,0 +1,48 @@
+---
+id: gorbek-olvasasa
+title: "Hogyan olvasd a mérési görbéket?"
+lang: hu
+group: meres
+order: 1
+platforms: [linux, pi, windows, macos]
+keywords: [mérés, görbe, frekvenciamenet, fázis, vízesés, lecsengés]
+phrases: [mit jelent a görbe, nem értem a mérést, mit mutat a grafikon mérés után, jó-e az eredményem]
+related: [elso-szobameres, ellenorzo-meres, mikrofon-kalibracio]
+checked: 15b7bf5
+---
+
+**Röviden:** a legtöbb kérdésre a frekvenciamenet válaszol; a többi nézet azt mutatja meg, mikor és meddig szól a hang.
+
+## Mire jó?
+Mérés után a program többféle görbét rajzol ugyanabból a felvételből. Mindegyik másra felel: melyik hang erős, melyik késik,
+és mi cseng túl sokáig a szobában.
+
+## Mikor használd?
+Szobamérés után, ha érteni szeretnéd, miért ezt a javítást kaptad, vagy hova érdemes tenni a hangfalat.
+
+## A nézetek
+- [Frekvenciamenet](ui:meas.view.response) – melyik hang mennyire hangos. Balra a mély, jobbra a magas. Ez a legfontosabb.
+- [Fázis](ui:meas.view.phase) és [Csoportkésleltetés](ui:meas.view.group_delay) – melyik hang ér később a füledhez.
+- [Ablakolt (FDW)](ui:meas.view.fdw) – ugyanaz a visszaverődések nagy része nélkül: inkább a hangfalat mutatja, mint a
+  szobát.
+- [Energia–idő](ui:meas.view.etc) – a tüskék visszaverődések. Minél jobbra vannak, annál később érkeznek.
+- [Lépésválasz](ui:meas.view.step) – hogyan követi a hangfal a hirtelen hangot.
+- [Vízesés](ui:meas.view.csd) – ahol hosszú gerinc marad, az a hang sokáig búg a szobában.
+- [Utózengési idők](ui:meas.view.acoustics) – mennyi idő alatt halkul el a hang, sávonként.
+
+## Lépések
+1. Az [Eszközök](ui:nav.tools) lapon nyomd meg a [Mérés megnyitása](ui:meas.cardOpen) gombot.
+2. Válassz nézetet a grafikon fölött. Kezdd a [Frekvenciamenet](ui:meas.view.response) nézettel.
+3. Nézd a **mély** részt, 300 Hz alatt. A széles púp dübörgő hang, a mély völgy hiányzó hang.
+4. Vidd a kurzort egy pontra: a program kiírja a frekvenciát és a szintet. Kattintásra a kurzor rögzül.
+5. Ha túl szőrös a görbe, válassz erősebb [Simítás](ui:meas.smooth.label) értéket. Ez csak a képet simítja.
+6. A [Súgó: hogyan olvasd](ui:meas.helpTitle) rész mindig az éppen nyitott nézetet magyarázza.
+
+## Gyakori hibák
+- **Minden kis fogat ki akarsz simítani.** A füled a széles eltéréseket hallja, a keskeny völgyeket alig.
+- **Az 1–2 dB-es eltérés miatt aggódsz.** Egy szobában a 10 dB-es ingadozás is megszokott.
+- **Csak egy pontot nézel.** Pár centivel arrébb más a görbe. A pontok átlaga többet mond.
+
+## Korlátok
+- A görbe a mikrofon hibáit is tartalmazza, ha nincs hozzá kalibrációs fájl.
+- A 20 Hz alatti rész a mérőhang tartományán kívül esik, ezért nem megbízható.
