@@ -1,6 +1,6 @@
 # Beépített hibajelentés – motor, küldő és felület
 
-Állapot: **a motor helyi része, a küldő (`include/report_sender.hpp`, `AQ_REPORT_URL` beállítva) és a felület (gui5: a Beállítások › Általános hibajelentés-kártyája és a hibajelentő ablak, hu + en; a többi nyelv angol helyettesítővel) elkészült**. A régi (4.x) felület, ahol először készült, az 5.3.0-ban megszűnt. A küldés alapértelmezésben ki van kapcsolva: csak a felhasználó kifejezett hozzájárulásával (`errorReports = true` vagy egyszeri kézi küldés) indul. A telepítő (Inno Setup) jelölőnégyzete és a 23 nyelv végleges fordítása külön lépés.
+Állapot: **a motor helyi része, a küldő (`include/report_sender.hpp`, `AQ_REPORT_URL` beállítva) és a felület (gui5: a Beállítások › Általános hibajelentés-kártyája és a hibajelentő ablak, hu + en; a többi nyelv angol helyettesítővel) elkészült**. A régi (4.x) felület, ahol először készült, az 5.3.0-ban megszűnt. A küldés alapértelmezésben ki van kapcsolva: csak a felhasználó kifejezett hozzájárulásával (`errorReports = true` vagy egyszeri kézi küldés) indul. A Windows-telepítő jelölőnégyzete és a 23 nyelv végleges fordítása külön lépés.
 
 ## Mit csinál
 
@@ -94,4 +94,4 @@ visszaállítás módjától függetlenül érvényes.
 
 - Élő Cloudflare Worker élesítés és `AQ_REPORT_URL` beállítása (a tulajdonos végzi).
 - macOS és Windows élő futtatás, valamint valódi Raspberry Pi próba (a CI fordítja és futtatja az egységteszteket).
-- Telepítő (Inno Setup) jelölőnégyzete, a maradék 21 nyelv emberi fordítása, hídtól független `aqulify-gui` jelentésküldő.
+- A Windows-telepítő jelölőnégyzete, a maradék 21 nyelv emberi fordítása, hídtól független `aqulify-gui` jelentésküldő.

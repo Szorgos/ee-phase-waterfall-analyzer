@@ -12,14 +12,22 @@ Futtasd az **`Aqulify-Setup.exe`**-t. A varázsló:
 
 Frissítéskor ugyanezt a telepítőt kell futtatni. A futó motort bezárja, és a zenelejátszás közben zárolt plugin-DLL-t is kicseréli: a régi példány félreáll, és újraindításkor törlődik.
 
-Az **eltávolító** visszavesz mindent: az `Include` sort, a plugint, a parancsikonokat, az automatikus indítást és a programmappát. A mentett beállítások törléséről külön rákérdez. Az Equalizer APO megmarad.
+Az **eltávolító** visszavonja az `Include` sort, és törli a plugint, a parancsikonokat, az automatikus indítást és az Aqulify saját programfájljait. Ha a programmappában más fájl is van, az a mappával együtt megmarad. A hangkábelhez nem nyúl. A mentett beállítások törléséről külön rákérdez. Az Equalizer APO megmarad.
 
 Csendes telepítés (rendszergazdáknak):
 
 ```
-Aqulify-Setup.exe /S [/D=C:\Mappa] [/NOAPO] [/DOWNLOADAPO]
+Aqulify-Setup.exe /S [/LAUNCH] [/NOAPO] [/DOWNLOADAPO] [/DOWNLOADCABLE] [/D=C:\Mappa]
 "C:\Program Files\Aqulify\Uninstall.exe" /uninstall /S
 ```
+
+A `/D=` legyen az utolsó kapcsoló. A `/DOWNLOADCABLE` letölti és telepíti a VB-CABLE hangkábelt ([www.vb-cable.com](https://www.vb-cable.com)). VB-CABLE is a donationware, all participations are welcome. Csendes módban a hangkábelt csak ez a kapcsoló kéri; a programon belüli frissítés soha.
+
+| Kilépési kód (csendes mód) | Jelentés |
+| --- | --- |
+| `0` | A telepítés kész. |
+| `1` | A telepítés nem sikerült. |
+| `2` | Az Aqulify települt, de a kért hangkábel még nem használható: nem települt (ARM64-en nem is tud), vagy a hangeszköze még nem jelent meg, és újra kell indítani a gépet. |
 
 > A telepítő jelenleg nincs digitálisan aláírva. A Windows SmartScreen figyelmeztethet (*További információ → Futtatás mindenképp*), a bekapcsolt Intelligens alkalmazásvezérlés (Smart App Control) pedig le is tiltja a programot. Lépésenkénti leírás, ellenőrzőösszeg és a Smart App Control kezelése: [README – A telepítő nincs digitálisan aláírva](../README.md#️-a-telepítő-nincs-digitálisan-aláírva--így-indíthatod-el).
 
