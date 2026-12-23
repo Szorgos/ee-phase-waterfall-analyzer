@@ -8905,6 +8905,7 @@ static void testS1PreserveTarget() {
     }
 }
 #include "test_room_persist.hpp"   // N8: a mérések megőrzése
+#include "test_room_detailed.hpp"  // Részletes korrekció (detailed_eq.hpp)
 
 /**
  * K23: a zajhatár és a kiírt jel-zaj viszony a hálózati brumm nélküli zajjal számol; a részleges ellenőrző kör azonos
@@ -9127,6 +9128,12 @@ int main(int argc, char** argv) {
         persist::timing(argc > 2 ? argv[2] : nullptr);
         return 0;
     }
+    // "test_room detailed": csak a Részletes korrekció szakasza
+    if (argc > 1 && std::string(argv[1]) == "detailed") {
+        detailed::all();
+        std::printf("\nSIKER: a Részletes korrekció szakasza sikeres\n");
+        return 0;
+    }
     // "test_room k9" / "k10": csak a mikrofonindítás újrapróbálása / a szintpróba ítélete
     if (argc > 1 && std::string(argv[1]) == "k9") {
         testK9MicStartRetry();
@@ -9341,6 +9348,7 @@ int main(int argc, char** argv) {
     testL4SumMeasure();
     testS5Alignment();
     testS1PreserveTarget();
+    detailed::all();
     k2remote::codecAndHub();
     k2remote::alignOffline();
     k2remote::pathTestOffline();
