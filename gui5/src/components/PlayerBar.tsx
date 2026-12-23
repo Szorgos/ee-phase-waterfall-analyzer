@@ -151,6 +151,7 @@ export function PlayerBar() {
 
   const artSrc = mediaArtUrl || (media.artId ? artCache[media.artId] : null);
   const fmtBadge = media.live ? "LIVE" : formatMediaFmt(media.fmt);
+  const dupInCover = activeView === "cover" && hasTrack;
   // Léptetés közben (amíg az új dal el nem indul) a csúszka és a számláló áll.
   const shownVolPct = dragVolPct !== null ? dragVolPct : muted ? 0 : Math.round(volLevel * 100);
   // A húzás magától elengedődik letiltáskor, számváltáskor és megszakított húzáskor (#114, utils/useSeekDrag.ts)
@@ -250,6 +251,9 @@ export function PlayerBar() {
     <>
       {/* Bal: Borító + cím + előadó + formátumcímke */}
       <div className="flex items-center gap-3 min-w-0 flex-1 max-w-[340px]">
+        {/* A Most szól nézetben a borító, a cím, az előadó és a formátum a színpadon van nagyban (egy adat egyszer):
+            itt csak akkor marad, ha nincs szám (a „Folytatás a sorból” miatt). A streamer sora mindig itt van. */}
+        {!dupInCover && (
         <button
           type="button"
           className="relative flex items-center justify-center w-11 h-11 rounded-[var(--r-md)] border border-border bg-surface-2 text-ink-muted shrink-0 overflow-hidden cursor-pointer hover:border-border-strong p-0"
@@ -264,8 +268,11 @@ export function PlayerBar() {
             <Disc3 size={18} aria-hidden="true" />
           )}
         </button>
+        )}
 
         <div className="min-w-0 flex-1">
+          {!dupInCover && (
+          <>
           <div className="flex items-center gap-1.5 min-w-0">
             <span
               className="text-[13px] font-medium text-ink truncate"
@@ -301,6 +308,8 @@ export function PlayerBar() {
               "Aqulify"
             )}
           </div>
+          </>
+          )}
           {streaming && (
             <div className="flex items-center gap-1.5 min-w-0 text-[11px]" data-testid="player-streamer">
               <span

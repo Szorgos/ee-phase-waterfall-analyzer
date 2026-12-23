@@ -1685,7 +1685,7 @@
   "np.mute": "Mute",
   "np.unmute": "Unmute",
   "np.dspExpand": "Expand",
-  "np.dspCollapse": "Collapse",
+  "np.dspCollapse": "Hide",
   "lib.albums": "Albums",
   "lib.folders": "Folders",
   "lib.lists": "Playlists",

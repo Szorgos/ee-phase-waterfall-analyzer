@@ -1,14 +1,9 @@
-import { CheckCircle2, ChevronDown } from "lucide-react";
-import { useEffect, useState } from "react";
-import { SignalPathCard } from "@/components/SignalPathCard";
-import { Card } from "@/components/ui/Card";
-import { translate } from "@/i18n";
+import { ArrowRight, CheckCircle2, ChevronDown } from "lucide-react";
+import { useSyncExternalStore } from "react";
+import { SignalPathCard, useSignalPath } from "@/components/SignalPathCard";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
-import { isStreaming, useStreamerStore } from "@/store/streamerStore";
-import { useSystemStore } from "@/store/systemStore";
 import { usePlayerStore } from "@/store/playerStore";
-import { computeSignalBadge, detectSignalConversion } from "@/utils/signalPathBadge";
 import type { DspModuleId } from "@/ws/protocol";
 
 export const STORAGE_NP_DSP_OPEN = "aqulify_np_dsp_open";
@@ -20,7 +15,7 @@ interface QuickModuleDef {
   fullLabelKey?: string;
 }
 
-/** Összecsukva látható 4 fő kapcsoló (a tulajdonos döntése, 2026-12-11) */
+/** A kinyitott sáv első négy kapcsolója (a tulajdonos döntése, 2026-12-11: ezek a fő kapcsolók) */
 export const CORE_DSP_MODULES: readonly QuickModuleDef[] = [
   { id: "eq", labelKey: "mod.eq" },
   { id: "convolver", labelKey: "mod.convolver" },
@@ -28,7 +23,7 @@ export const CORE_DSP_MODULES: readonly QuickModuleDef[] = [
   { id: "limiter", labelKey: "mod.limiter" },
 ];
 
-/** Kinyitva látható további 4 kapcsoló (összesen 8, 4×2 rácsban) */
+/** A kinyitott sáv további négy kapcsolója (összesen 8) */
 export const EXTRA_DSP_MODULES: readonly QuickModuleDef[] = [
   { id: "loudness", labelKey: "mod.loudness" },
   { id: "bass", labelKey: "mod.bass" },
@@ -36,92 +31,155 @@ export const EXTRA_DSP_MODULES: readonly QuickModuleDef[] = [
   { id: "autogain", labelKey: "mod.autogain" },
 ];
 
+/** A jelút sorában a bekapcsolt modulok neve (a lánc sorrendjében); a Hangzás nézet ugyanezeket a neveket használja */
+const MODULE_NAME_KEYS: readonly (readonly [DspModuleId, string])[] = [
+  ["eq", "mod.eq"],
+  ["convolver", "mod.convolver"],
+  ["loudness", "mod.loudness"],
+  ["magic", "mod.magic"],
+  ["crossfeed", "mod.crossfeed"],
+  ["stereo", "mod.stereo"],
+  ["bass", "mod.bass"],
+  ["mono", "mod.mono"],
+  ["autogain", "mod.autogain"],
+  ["limiter", "mod.limiter"],
+  ["outstage", "os.tab"],
+];
+
+// A nyitott/csukott állapot közös: a borító melletti „Profil” sor csak csukott sávnál látszik (nyitva a jelút-kártya
+// mutatja), így egy adat egyszer szerepel. Mentés: `aqulify_np_dsp_open`; ha a tároló nem írható, a munkamenetig él.
+const figyelok = new Set<() => void>();
+let memoriaban: boolean | null = null;
+
 function readStoredOpen(): boolean {
   try {
-    return localStorage.getItem(STORAGE_NP_DSP_OPEN) === "1";
+    const v = localStorage.getItem(STORAGE_NP_DSP_OPEN);
+    if (v !== null) return v === "1";
   } catch {
-    return false;
+    // privát mód
   }
+  return memoriaban ?? false;
+}
+
+function setStoredOpen(open: boolean) {
+  memoriaban = open;
+  try {
+    localStorage.setItem(STORAGE_NP_DSP_OPEN, open ? "1" : "0");
+    memoriaban = null;
+  } catch {
+    // privát mód: a memóriában marad
+  }
+  for (const f of figyelok) f();
+}
+
+function subscribeOpen(f: () => void) {
+  figyelok.add(f);
+  return () => {
+    figyelok.delete(f);
+  };
+}
+
+/** A Most szól DSP-sávja nyitva van-e (a mentett állapot szerint). */
+export function useNpDspOpen(): boolean {
+  return useSyncExternalStore(subscribeOpen, readStoredOpen, readStoredOpen);
 }
 
 /**
- * Most szól összecsukható DSP-kártya (V3 2. lépés, DESIGN.md 2.0):
- * - Összecsukva: jelút-jelvény (Bitpontos / Élő / Offline) + 4 kapcsoló (EQ, Convolver, Mono, Limiter).
- * - Kinyitva: beágyazott SignalPathCard (Forrás, DSP, Kimenet, profil, BT) + 8 kapcsoló (4×2).
+ * Most szól DSP-sáv (asztali újradizájn, G1; DESIGN.md 2.0):
+ * - Csukva: egysoros jelút felirattal (Forrás → DSP: a bekapcsolt modulok neve → Kimenet) és a jelút-jelvény
+ *   (Bitpontos / Élő / Offline). Kapcsoló nem látszik: a DSP itt halk és elrejthető.
+ * - Nyitva: a részletes jelút-kártya (Forrás, DSP, Kimenet, profil, BT) és a 8 ki-be kapcsoló.
  * - Csak ki-be kapcsolók: a profil, az A/B és a konzol a Hangzás nézetben van.
- * - Nyitott/csukott állapot mentése: `aqulify_np_dsp_open`.
  */
 export function DspCard() {
-  const lang = useAppStore((s) => s.lang);
   const connected = useAppStore((s) => s.connectionPhase === "connected");
   const offline = !connected;
-  const streaming = useStreamerStore((s) => isStreaming(s.target));
-  const lastStatus = useSystemStore((s) => s.lastStatus);
-  const mediaFmt = usePlayerStore((s) => s.media.fmt);
 
   const modules = useDspStore((s) => s.modules);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
+  const playing = usePlayerStore((s) => s.media.playing);
 
-  const [open, setOpen] = useState<boolean>(readStoredOpen);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_NP_DSP_OPEN, open ? "1" : "0");
-    } catch {
-      // privát mód
-    }
-  }, [open]);
-
-  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
-
-  // Közös jelvény-számítás a SignalPathCard-dal (soha nem térhetnek el; streamingnél soha nem bitpontos, és
+  // Közös jelvény és szövegek a jelút-kártyával (soha nem térhetnek el; streamingnél soha nem bitpontos, és
   // DSD → PCM, felmintavételezés vagy rátaváltás mellett sem az, L10)
-  const badge = computeSignalBadge(
-    connected,
-    streaming,
-    lastStatus?.path?.transparent,
-    detectSignalConversion(lastStatus, mediaFmt)
-  );
-  const visibleModules = open ? [...CORE_DSP_MODULES, ...EXTRA_DSP_MODULES] : CORE_DSP_MODULES;
+  const { t, badge, streaming, masterBypass, sourceText, outputText } = useSignalPath();
+
+  const open = useNpDspOpen();
+
+  const activeNames = MODULE_NAME_KEYS.filter(([id]) => modules[id]).map(([, key]) => t(key));
+  const dspLine = streaming
+    ? t("streamer.originalFile")
+    : masterBypass
+      ? t("sig.dspOff")
+      : activeNames.length > 0
+        ? activeNames.join(" · ")
+        : t("sig.noActiveDsp");
+  // A buborék a darabszámot is kiírja (a sorban a nevek állnak)
+  const dspTitle = streaming
+    ? dspLine
+    : playing
+      ? t("cover.playingBadge", { n: activeNames.length })
+      : t("cover.idleBadge", { n: activeNames.length });
+  const toggleHint = open ? t("np.dspCollapse") : t("np.dspExpand");
 
   return (
-    <Card
-      as="section"
+    <section
       className="aq-np-dsp-card"
       data-open={open ? "true" : "false"}
-      aria-label={t("view.sound")}
+      aria-label={t("sig.dsp")}
       data-testid="cover-quick-card"
     >
       <div className="aq-np-dsp-head">
-        <div className="flex items-center gap-2 min-w-0">
-          <h2 className="m-0 text-[13px] font-semibold text-ink tracking-tight shrink-0">
-            {t("sig.dsp")}
-          </h2>
-          <span
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono border shrink-0 ${
-              badge.kind === "bitperfect"
-                ? "border-ok/60 bg-ok/15 text-ink"
-                : badge.kind === "offline"
-                  ? "border-danger/60 bg-danger/15 text-ink"
-                  : "border-border bg-surface-2 text-ink-muted"
-            }`}
-            data-testid="np-dsp-state-badge"
-            data-signal-kind={badge.kind}
-          >
-            {badge.isBitperfect && <CheckCircle2 size={11} className="text-ok" aria-hidden="true" />}
-            <span>{t(badge.i18nKey)}</span>
-          </span>
-        </div>
+        {!open && (
+          <div className="aq-np-path" role="group" aria-label={t("sig.pathAria")} data-testid="np-path-line">
+            <span className="aq-np-path-step">
+              <span className="aq-np-path-k">{t("sig.source")}</span>
+              <span className="aq-np-path-v">{sourceText}</span>
+            </span>
+            <ArrowRight size={12} className="aq-np-path-arrow rtl:rotate-180" aria-hidden="true" />
+            <span className="aq-np-path-step">
+              <span className="aq-np-path-k">{t("sig.dsp")}</span>
+              <span
+                className="aq-np-path-v aq-np-path-dsp"
+                title={dspTitle}
+                data-active={!streaming && !masterBypass && activeNames.length > 0 ? "true" : undefined}
+                data-testid="cover-state-badge"
+              >
+                {dspLine}
+              </span>
+            </span>
+            <ArrowRight size={12} className="aq-np-path-arrow rtl:rotate-180" aria-hidden="true" />
+            <span className="aq-np-path-step">
+              <span className="aq-np-path-k">{t("sig.output")}</span>
+              <span className="aq-np-path-v">{outputText}</span>
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-mono border shrink-0 ${
+                badge.kind === "bitperfect"
+                  ? "border-ok/60 bg-ok/15 text-ink"
+                  : badge.kind === "offline"
+                    ? "border-danger/60 bg-danger/15 text-ink"
+                    : "border-border bg-surface-2 text-ink-muted"
+              }`}
+              data-testid="np-dsp-state-badge"
+              data-signal-kind={badge.kind}
+            >
+              {badge.isBitperfect && <CheckCircle2 size={11} className="text-ok" aria-hidden="true" />}
+              <span>{t(badge.i18nKey)}</span>
+            </span>
+          </div>
+        )}
 
         <button
           type="button"
-          className="aq-btn aq-np-dsp-toggle"
+          className="aq-btn aq-btn-ghost aq-np-dsp-toggle"
           aria-expanded={open}
           aria-controls="np-dsp-details"
-          onClick={() => setOpen((v) => !v)}
+          aria-label={`${t("sig.dsp")} – ${toggleHint}`}
+          onClick={() => setStoredOpen(!open)}
           data-testid="btn-np-dsp-toggle"
         >
-          <span>{open ? t("np.dspCollapse") : t("np.dspExpand")}</span>
+          {/* A felirat a tényleges műveletet mondja; a „DSP” a képernyőolvasónak szóló névben van */}
+          <span>{toggleHint}</span>
           <ChevronDown size={14} className="aq-np-dsp-chevron" aria-hidden="true" />
         </button>
       </div>
@@ -135,36 +193,36 @@ export function DspCard() {
       {open && (
         <div id="np-dsp-details" className="aq-np-dsp-details">
           <SignalPathCard embedded />
+          <div className="aq-np-dsp-mods">
+            {[...CORE_DSP_MODULES, ...EXTRA_DSP_MODULES].map((m) => {
+              const on = modules[m.id];
+              const shortLabel = t(m.labelKey);
+              const fullLabel = m.fullLabelKey ? t(m.fullLabelKey) : shortLabel;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  className="aq-np-tile"
+                  disabled={offline}
+                  aria-disabled={offline || undefined}
+                  aria-pressed={on}
+                  aria-label={fullLabel}
+                  title={fullLabel}
+                  onClick={() => setModuleEnabled(m.id, !on)}
+                  data-testid={`cover-quick-mod-${m.id}`}
+                >
+                  <span className="aq-np-tile-name">{shortLabel}</span>
+                  {/* Csak a kinézet: az állapotot a gomb aria-pressed-je mondja, a BE/KI felirat pedig látszik */}
+                  <span className="aq-led-switch aq-np-tile-state" aria-hidden="true" aria-checked={on}>
+                    <span className="aq-led-dot" />
+                    <span>{on ? t("mod.btnOn") : t("mod.btnOff")}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
-
-      <div className="aq-np-dsp-mods" role="group" aria-label={t("view.sound")}>
-        {visibleModules.map((m) => {
-          const on = modules[m.id];
-          const shortLabel = t(m.labelKey);
-          const fullLabel = m.fullLabelKey ? t(m.fullLabelKey) : shortLabel;
-          return (
-            <button
-              key={m.id}
-              type="button"
-              className="aq-np-tile"
-              disabled={offline}
-              aria-disabled={offline || undefined}
-              aria-pressed={on}
-              aria-label={fullLabel}
-              title={fullLabel}
-              onClick={() => setModuleEnabled(m.id, !on)}
-              data-testid={`cover-quick-mod-${m.id}`}
-            >
-              <span className="aq-np-tile-name">{shortLabel}</span>
-              <span className="aq-np-tile-state">
-                <span className="aq-np-tile-led" aria-hidden="true" />
-                <span>{on ? t("mod.btnOn") : t("mod.btnOff")}</span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    </Card>
+    </section>
   );
 }

@@ -31,20 +31,10 @@ function fmtRate(hz?: number | null): string {
 }
 
 /**
- * Aktív jelút kártya (F-005, F-050):
- * Forrás → DSP (aktív modulok / motor által igazolt Bitpontos / DSP ki) → Kimenet + aktív profil.
- * Szabály: Bitpontos jelzés CSAK akkor jelenik meg, ha a motor `path.transparent === true`-t jelent, ÉS a láncon
- * kívül sincs átalakítás (DSD → PCM, felmintavételezés, rátaváltás; `detectSignalConversion`).
+ * A jelút szövegei és jelvénye egy helyen: a jelút-kártya és a Most szól egysoros jelútja ugyanebből dolgozik,
+ * így a kettő soha nem térhet el.
  */
-export function SignalPathCard({
-  compact = false,
-  stacked = false,
-  embedded = false,
-}: {
-  compact?: boolean;
-  stacked?: boolean;
-  embedded?: boolean;
-}) {
+export function useSignalPath() {
   const lang = useAppStore((s) => s.lang);
   const phase = useAppStore((s) => s.connectionPhase);
   const sampleRate = useAppStore((s) => s.sampleRate);
@@ -139,6 +129,26 @@ export function SignalPathCard({
   if (dopActive) outTags.push(dopInfo?.native ? "DSD" : "DoP");
   if (outRateStr) outTags.push(outRateStr);
   const outputText = streaming ? target.name || target.id : outTags.join(" · ");
+
+  return { t, badge, isBitperfect, isBtSink, streaming, masterBypass, activeModules, activePreset, sourceText, dspText, outputText };
+}
+
+/**
+ * Aktív jelút kártya (F-005, F-050):
+ * Forrás → DSP (aktív modulok / motor által igazolt Bitpontos / DSP ki) → Kimenet + aktív profil.
+ * Szabály: Bitpontos jelzés CSAK akkor jelenik meg, ha a motor `path.transparent === true`-t jelent, ÉS a láncon
+ * kívül sincs átalakítás (DSD → PCM, felmintavételezés, rátaváltás; `detectSignalConversion`).
+ */
+export function SignalPathCard({
+  compact = false,
+  stacked = false,
+  embedded = false,
+}: {
+  compact?: boolean;
+  stacked?: boolean;
+  embedded?: boolean;
+}) {
+  const { t, badge, isBitperfect, isBtSink, streaming, activePreset, sourceText, dspText, outputText } = useSignalPath();
 
   return (
     <section

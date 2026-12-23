@@ -1,7 +1,6 @@
 import { Disc3 } from "lucide-react";
 import { type CSSProperties, useEffect, useState } from "react";
 import { formatMediaFmt } from "@/components/PlayerBar";
-import { Card } from "@/components/ui/Card";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -11,28 +10,15 @@ import { buildCoverBackdrop } from "@/utils/coverBackdrop";
 import { COVER_SMALL_PX, coverKey, imageShortSide, searchCover, useCoverOnlineEnabled } from "@/utils/coverSearch";
 import { upscaleCover } from "@/utils/coverUpscale";
 import { currentGfx } from "@/utils/hostEnv";
-import type { DspModuleId } from "@/ws/protocol";
-
-const ALL_DSP_MODULES: readonly DspModuleId[] = [
-  "eq",
-  "convolver",
-  "loudness",
-  "magic",
-  "crossfeed",
-  "stereo",
-  "bass",
-  "mono",
-  "autogain",
-  "limiter",
-  "outstage",
-];
+import { useNpDspOpen } from "@/views/nowplaying/DspCard";
 
 /**
- * Most szól borító-kártya (V3 2. lépés, DESIGN.md 2.0):
- * - Tömör kártya, alatta a jelvénysor (állapot, formátum, forrásalkalmazás, online borító forrás).
+ * Most szól borító és cím (asztali újradizájn, G1; DESIGN.md 2.0):
+ * - A borító mellett nagy betűvel a cím, alatta az előadó, az album, a profil és a jelvénysor (formátum,
+ *   forrásalkalmazás, online borító forrása). A DSP állapota a jelút sorában van (DspCard), itt nem ismétlődik.
  * - R6: kicsinyített (24×24 offscreen canvas) statikus borítóháttér, filter: blur és backdrop-filter nélkül;
  *   alacsony grafikánál és CORS hiba esetén nincs képháttér (csak a téma színe).
- * - Külön „Most szól” címkártya nincs: a cím, az előadó, a vezérlés és az idő a lejátszósávban van.
+ * - A cím és az előadó ebben a nézetben itt van, a lejátszósáv nem ismétli meg; a vezérlés és az idő ott marad.
  */
 export function CoverCard() {
   const lang = useAppStore((s) => s.lang);
@@ -42,9 +28,10 @@ export function CoverCard() {
   const media = usePlayerStore((s) => s.media);
   const mediaArtUrl = usePlayerStore((s) => s.mediaArtUrl);
   const artCache = usePlayerStore((s) => s.artCache);
-  const modules = useDspStore((s) => s.modules);
+  const activePreset = useDspStore((s) => s.presetsDoc.active);
+  const dspOpen = useNpDspOpen();
 
-  const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const t =(key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
   const localArt = mediaArtUrl || (media.artId ? artCache[media.artId] : null);
 
@@ -102,16 +89,12 @@ export function CoverCard() {
   const coverAr = artSrc && artAspect?.src === artSrc ? artAspect.ar : 1;
 
   const fmtBadge = media.live ? "LIVE" : formatMediaFmt(media.fmt);
-  const activeDspCount = ALL_DSP_MODULES.filter((id) => modules[id]).length;
-  const stateBadgeText = streaming
-    ? t("streamer.originalFile")
-    : media.playing
-      ? t("cover.playingBadge", { n: activeDspCount })
-      : t("cover.idleBadge", { n: activeDspCount });
+  const hasTrack = media.available && Boolean(media.title);
+  // A „Profil” sor csak csukott DSP-sávnál látszik: nyitva a jelút-kártya mutatja (egy adat egyszer)
+  const showPreset = Boolean(activePreset) && !streaming && !dspOpen;
 
   return (
-    <Card
-      as="article"
+    <article
       className="aq-np-cover-card"
       style={{ "--np-ar": coverAr.toFixed(4) } as CSSProperties}
       aria-label={t("cover.artTitle")}
@@ -144,14 +127,32 @@ export function CoverCard() {
         )}
       </div>
 
+      {/* Mi szól: nagy cím, előadó, album, profil és a jelvények. A lejátszósáv ebben a nézetben nem ismétli meg. */}
+      <div className="aq-np-info">
+        <h2 className="aq-np-title" title={hasTrack ? media.title : undefined} data-testid="np-title">
+          {hasTrack ? media.title : t("np.nothing")}
+        </h2>
+        {/* Előadó és album: szám közben mindig megvan a helye (a lejátszósáv alsó sorát váltja ebben a nézetben) */}
+        {hasTrack && (
+          <div className="aq-np-byline" data-testid="np-byline">
+            {media.artist && (
+              <div className="aq-np-artist" title={media.artist} data-testid="np-artist">
+                {media.artist}
+              </div>
+            )}
+            {media.album && (
+              <div className="aq-np-album" title={media.album} data-testid="np-album">
+                {media.album}
+              </div>
+            )}
+          </div>
+        )}
+        {showPreset && (
+          <div className="aq-np-preset" data-testid="np-preset">
+            {t("sig.presetPrefix", { name: activePreset! })}
+          </div>
+        )}
       <div className="aq-np-cover-meta">
-        <span
-          className="px-2 py-0.5 rounded-sm border border-border bg-surface-2 font-mono text-[11px] text-ink-muted max-w-full whitespace-normal break-words leading-tight"
-          title={stateBadgeText}
-          data-testid="cover-state-badge"
-        >
-          {stateBadgeText}
-        </span>
         {fmtBadge && (
           <span
             className="px-2 py-0.5 rounded-sm border border-accent/50 bg-accent/12 font-mono text-[11px] text-ink shrink-0"
@@ -178,6 +179,7 @@ export function CoverCard() {
           </span>
         )}
       </div>
-    </Card>
+      </div>
+    </article>
   );
 }

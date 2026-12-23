@@ -22,6 +22,9 @@
  * Használat (elszigetelt motor mellett, lásd elo.sh):
  *   node kigyujto.mjs --url <index.html címe ?ws_port=…-tal> --ws-port <port> --ki <mappa> --forras "<megnevezés>"
  *        [--zene <mappa>] [--nezet sound,cover] [--testids <testids.json>] [--kepek] [--csak-kepek]
+ *        [--kep-nezet cover]   (a képekből csak ez a nézet, 1440 px-en, a panel jobbra)
+ *        [--kep-js <fájl>]     (a képek és a mérés előtt a lapon lefuttatott előkészítő kód)
+ *        [--meres cover]       (a --csak-kepek mellett: levágott felirat és vízszintes túlcsordulás, meres.txt)
  *        [--max <megnyomás egységenként>] [--chrome <program>] [--profil <mappa>]
  */
 import { spawn } from "node:child_process";
@@ -41,6 +44,8 @@ const KI = arg("ki");
 const FORRAS = arg("forras", "(nincs megadva)");
 const ZENE = arg("zene");
 const CSAK = arg("nezet") ? arg("nezet").split(",") : null;
+/** A képek és a mérés előtt a lapon lefuttatott előkészítő kód (fájlból), pl. egy összecsukott rész kinyitása. */
+const KEP_JS = arg("kep-js") ? fs.readFileSync(arg("kep-js"), "utf8") : null;
 const MAX = Number(arg("max", "1200"));
 const MAX_MELYSEG = 4;
 /** Biztonsági időkorlát egységenként (a megnyomások korlátja az elsődleges, mert az nem függ a gép terhelésétől). */
@@ -635,15 +640,18 @@ const HELY_NEV = { end: "panel jobbra", start: "panel balra", bottom: "panel alu
 async function kepek() {
   const dir = path.join(KI, "kepek");
   fs.mkdirSync(dir, { recursive: true });
-  for (const nezet of ["cover", "sound"]) {
+  // --kep-nezet cover: csak az a nézet, 1440 px-en, a panel jobbra (egy lépés előtte-utána képeihez), összesítő nélkül
+  const szuk = arg("kep-nezet");
+  for (const nezet of szuk ? szuk.split(",") : ["cover", "sound"]) {
     const cellak = [];
-    for (const [w, h] of [[1440, 900], [1180, 820]]) {
+    for (const [w, h] of szuk ? [[1440, 900]] : [[1440, 900], [1180, 820]]) {
       for (const tema of ["studio-dark", "studio-light"]) {
-        for (const hely of HELYEK) {
+        for (const hely of szuk ? ["end"] : HELYEK) {
           await meret(w, h);
           await betolt(nezet, hely, tema);
           // A gépfüggő és az első indításkor megjelenő sávokat elrejtjük, hogy a kép a nézetet mutassa
           await ev(`for (const id of ["btn-dual-dismiss", "btn-er-consent-no"]) { const b = document.querySelector('[data-testid="' + id + '"]'); if (b) b.click(); }`);
+          if (KEP_JS) await ev(KEP_JS);
           await var_(900);
           const nev = `mai-${nezet}-${w}-${tema.endsWith("light") ? "vilagos" : "sotet"}-${hely}.png`;
           const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
@@ -653,6 +661,7 @@ async function kepek() {
         }
       }
     }
+    if (szuk) continue;
     const html = `<!DOCTYPE html><html lang="hu"><head><meta charset="UTF-8"><title>Mai felület – ${NEZET_NEV[nezet]}</title>
 <style>body{margin:16px;background:#f4f4f2;color:#1c1917;font:14px/1.4 system-ui,sans-serif}h1{font-size:18px;margin:0 0 4px}p{margin:0 0 12px}
 .racs{display:grid;grid-template-columns:repeat(3,720px);gap:14px}figure{margin:0}img{width:720px;display:block;border:1px solid #a8a29e}figcaption{padding:4px 0 0}</style></head>
@@ -673,6 +682,67 @@ async function kepek() {
     fs.writeFileSync(path.join(dir, `osszesito-${nezet}.png`), Buffer.from(data, "base64"));
     naplo(`  összesítő: osszesito-${nezet}.png`);
   }
+  await meret(1440, 900);
+}
+
+// ------------------------------------------------------------------ túlcsordulás-mérés
+
+/** A lapon fut: levágott felirat és vízszintes túlcsordulás a megadott gyökerek alatt (számszerűen, kép nélkül). */
+function tulcsordulasKod() {
+  const ki = [];
+  const de = document.documentElement;
+  if (de.scrollWidth > de.clientWidth + 1) ki.push(`lap: vízszintes túlcsordulás (${de.scrollWidth} > ${de.clientWidth})`);
+  const nev = (el) => el.getAttribute("data-testid") || `${el.tagName.toLowerCase()}.${String(el.className?.baseVal ?? el.className).split(" ")[0]}`;
+  const gyokerek = ['[data-testid="now-playing-stage"]', '[data-testid="queue-panel"]', '[data-testid="player-play"]'];
+  for (const sel of gyokerek) {
+    let gy = document.querySelector(sel);
+    if (!gy) {
+      ki.push(`nincs meg: ${sel}`);
+      continue;
+    }
+    if (sel.includes("player-play")) gy = gy.closest("footer, [class*='player']") ?? gy.parentElement;
+    const gr = gy.getBoundingClientRect();
+    for (const el of [gy, ...gy.querySelectorAll("*")]) {
+      if (el.closest('[aria-hidden="true"]') && !el.closest("button")) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      if (el.scrollWidth > el.clientWidth + 1 && cs.overflowX !== "visible" && el.clientWidth > 0)
+        ki.push(`${sel} › ${nev(el)}: vízszintesen levág vagy görget (${el.scrollWidth} > ${el.clientWidth}) „${(el.textContent ?? "").trim().slice(0, 40)}”`);
+      if (r.right > gr.right + 1 || r.left < gr.left - 1)
+        ki.push(`${sel} › ${nev(el)}: kilóg a tárolóból (${Math.round(r.left)}–${Math.round(r.right)}, a tároló ${Math.round(gr.left)}–${Math.round(gr.right)})`);
+      if (r.right > innerWidth + 1) ki.push(`${sel} › ${nev(el)}: kilóg az ablakból (${Math.round(r.right)} > ${innerWidth})`);
+    }
+  }
+  // függőleges görgetés a színpad két részén: nem hiba, de látszódjon
+  for (const id of ["cover-card", "cover-quick-card"]) {
+    const el = document.querySelector(`[data-testid="${id}"]`);
+    if (el && el.scrollHeight > el.clientHeight + 1) ki.push(`megjegyzés: ${id} függőlegesen görgethető (${el.scrollHeight} > ${el.clientHeight})`);
+  }
+  const b = document.querySelector('[data-testid="cover-artwork"]')?.getBoundingClientRect();
+  ki.push(`adat: borító ${b ? `${Math.round(b.width)}×${Math.round(b.height)}` : "nincs"}, cím: „${(document.querySelector('[data-testid="np-title"]')?.textContent ?? "").slice(0, 30)}…”`);
+  return ki;
+}
+
+/** --meres <nézet>: 1440 és 1180 px, mindhárom panelhely; a --kep-js megadásával a lap előkészíthető (pl. kinyitott sáv). */
+async function meres(nezet) {
+  const sorok = [];
+  for (const [w, h] of [[1440, 900], [1180, 820]]) {
+    for (const hely of HELYEK) {
+      for (const allapot of KEP_JS ? ["alap", "kep-js után"] : ["alap"]) {
+        await meret(w, h);
+        await betolt(nezet, hely, "studio-dark");
+        await ev(`for (const id of ["btn-dual-dismiss", "btn-er-consent-no"]) { const b = document.querySelector('[data-testid="' + id + '"]'); if (b) b.click(); }`);
+        if (allapot !== "alap") await ev(KEP_JS);
+        await var_(900);
+        const lelet = await ev(`(${tulcsordulasKod.toString()})()`);
+        for (const l of lelet) sorok.push(`${nezet}\t${w} px\t${hely}\t${allapot}\t${l}`);
+      }
+    }
+  }
+  fs.writeFileSync(path.join(KI, "meres.txt"), `# forrás: ${FORRAS}\n${sorok.join("\n")}\n`);
+  naplo(`  mérés: meres.txt (${sorok.filter((s) => !/\t(adat|megjegyzés): /.test(s)).length} lelet)`);
   await meret(1440, 900);
 }
 
@@ -750,7 +820,8 @@ function kiir(egysegek, motor, bongeszo) {
   }
   if (flag("kepek") || flag("csak-kepek")) {
     try {
-      await kepek();
+      if (arg("meres")) await meres(arg("meres"));
+      else await kepek();
     } catch (e) {
       hiba++;
       naplo(`[HIBA] képek: ${e.message}`);

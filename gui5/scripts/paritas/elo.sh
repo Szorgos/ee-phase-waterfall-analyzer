@@ -77,10 +77,75 @@ cat > "$W/dbus.conf" << 'EOF'
 <busconfig><type>session</type><listen>unix:path=/tmp/r/bus</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>
 EOF
 echo '{"mode":"never"}' > "$W/conf/aqulify/restore.json"
-# Kitalált, néma mintazene (csupa nulla minta): két album, három-három szám
-python3 -I - "$W/zene" << 'EOF'
-import os, sys, wave
+# Kitalált, néma mintazene (csupa nulla minta): két album, három-három szám.
+# Az összevetéshez (alap) címke nélküli WAV kell, mert az alaplista ezekkel a nevekkel készült. A képekhez
+# AQ_MINTA=cimkes: néma FLAC kitalált előadóval, címmel, albummal és rajzolt borítóval (külső program nélkül).
+python3 -I - "$W/zene" "${AQ_MINTA:-}" << 'EOF'
+import os, struct, sys, wave, zlib
 gyoker = sys.argv[1]
+if sys.argv[2] in ("cimkes", "hosszu"):
+    def png(n, hatter, csik1, csik2):
+        sorok = bytearray()
+        for y in range(n):
+            sorok.append(0)
+            for x in range(n):
+                d = (x + y) / (2 * n)
+                szin = csik1 if 0.40 < d < 0.50 else csik2 if 0.56 < d < 0.72 else hatter
+                sorok += bytes(szin)
+        def darab(t, adat):
+            return struct.pack(">I", len(adat)) + t + adat + struct.pack(">I", zlib.crc32(t + adat))
+        return (b"\x89PNG\r\n\x1a\n" + darab(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0))
+                + darab(b"IDAT", zlib.compress(bytes(sorok), 9)) + darab(b"IEND", b""))
+    def crc(adat, bitek, poli):
+        c, felso, maszk = 0, 1 << (bitek - 1), (1 << bitek) - 1
+        for b in adat:
+            c ^= b << (bitek - 8)
+            for _ in range(8):
+                c = ((c << 1) ^ poli) & maszk if c & felso else (c << 1) & maszk
+        return c
+    def utf8(n):
+        return bytes([n]) if n < 0x80 else bytes([0xC0 | (n >> 6), 0x80 | (n & 0x3F)])
+    def flac(ut, cimkek, kep, blokkok=323, blokk=4096, rata=44100):
+        mintak = blokkok * blokk
+        info = struct.pack(">HH", blokk, blokk) + bytes(6)
+        info += ((rata << 44) | (1 << 41) | (15 << 36) | mintak).to_bytes(8, "big") + bytes(16)
+        gyarto = b"aqulify paritas"
+        megj = struct.pack("<I", len(gyarto)) + gyarto + struct.pack("<I", len(cimkek))
+        for k, v in cimkek.items():
+            s = f"{k}={v}".encode("utf-8")
+            megj += struct.pack("<I", len(s)) + s
+        mime = b"image/png"
+        pic = struct.pack(">I", 3) + struct.pack(">I", len(mime)) + mime + struct.pack(">I", 0)
+        pic += struct.pack(">IIII", 256, 256, 24, 0) + struct.pack(">I", len(kep)) + kep
+        def meta(tipus, adat, utolso=False):
+            return bytes([(0x80 if utolso else 0) | tipus]) + len(adat).to_bytes(3, "big") + adat
+        with open(ut, "wb") as f:
+            f.write(b"fLaC" + meta(0, info) + meta(4, megj) + meta(6, pic, True))
+            for i in range(blokkok):
+                # 4096 minta, 44,1 kHz, 2 független csatorna, 16 bit; mindkét csatorna állandó (0) alkeret: néma
+                fej = b"\xff\xf8\xc9\x18" + utf8(i)
+                keret = fej + bytes([crc(fej, 8, 0x07)]) + bytes(6)
+                f.write(keret + struct.pack(">H", crc(keret, 16, 0x8005)))
+    lemezek = [
+        ("Kőrösi Anna Trió", "Tizenegy lépés", ["Hajnali vonat", "Üveghegy", "Tizenegy lépés"],
+         ((28, 24, 22), (196, 88, 16), (236, 164, 84))),
+        ("Minta Együttes", "Vízpart", ["Nyitány", "Közjáték", "Záró"],
+         ((20, 30, 40), (60, 140, 170), (190, 220, 230))),
+    ]
+    if sys.argv[2] == "hosszu":
+        # hosszú cím, előadó és album a tördelés és a túlcsordulás méréséhez
+        lemezek[0] = ("Kőrösi Anna Trió és a Nagyon Hosszú Nevű Vendégzenekar Tizenkét Tagja",
+                      "Tizenegy lépés a hajnali ködben – második, bővített és újrakevert kiadás",
+                      ["Hajnali vonat a völgyhíd felett, ahol a köd lassan felszáll (hosszabb koncertváltozat, 2. este)",
+                       "Üveghegy", "Tizenegy lépés"], lemezek[0][3])
+    for eloado, album, szamok, szinek in lemezek:
+        mappa = os.path.join(gyoker, f"{eloado} - {album}")
+        os.makedirs(mappa, exist_ok=True)
+        kep = png(256, *szinek)
+        for i, cim in enumerate(szamok, 1):
+            flac(os.path.join(mappa, f"{i:02d} - {cim}.flac"),
+                 {"TITLE": cim, "ARTIST": eloado, "ALBUM": album, "TRACKNUMBER": str(i)}, kep)
+    sys.exit(0)
 albumok = {
     "Kitalalt Zenekar - Csendes Delutan": ["01 - Elso tetel", "02 - Masodik tetel", "03 - Harmadik tetel"],
     "Minta Egyuttes - Proba Lemez": ["01 - Nyitany", "02 - Kozjatek", "03 - Zaro"],

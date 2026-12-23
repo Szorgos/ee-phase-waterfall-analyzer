@@ -1,6 +1,35 @@
 {
   "leiras": "Szándékos áthelyezések és megszüntetések az asztali újradizájnban (A irány), az új alaphoz képest. Egy vezérlő, testid, i18n-kulcs vagy motorüzenet csak akkor tűnhet el a helyéről, ha itt szerepel, okkal és a tulajdonosi döntés dátumával. A vezérlőknél a „regi” és az „uj” az összevető azonossága (pl. „button #btn-x”), az „uj”: null megszüntetést jelent.",
-  "vezerlok": [],
+  "vezerlok": [
+    {
+      "regi": "elem #player-title",
+      "uj": "elem #np-title",
+      "nezet": "cover",
+      "ok": "G1: a Most szól nézetben a cím a borító mellett áll nagy betűvel, ezért szám közben a lejátszósáv nem ismétli meg (egy nézetben egy adat egyszer). A többi nézetben a lejátszósávban marad.",
+      "dontes": "2026-12-23, a tulajdonos szabálya a feladatban: „Az alsó sávból a cím és a borító csak a Most szól nézetben hiányozhat.”"
+    },
+    {
+      "regi": "elem #player-subtitle",
+      "uj": "elem #np-byline",
+      "nezet": "cover",
+      "ok": "G1: a Most szól nézetben az előadó és az album a cím alatt áll, ezért szám közben a lejátszósáv alsó sora nem ismétli meg. Szám nélkül a sor (és benne a „Folytatás a sorból”) a lejátszósávban marad.",
+      "dontes": "2026-12-23, a tulajdonos szabálya a feladatban: „Az alsó sávból a cím és a borító csak a Most szól nézetben hiányozhat.”"
+    },
+    {
+      "regi": "elem #player-fmt-badge",
+      "uj": "elem #cover-fmt-badge",
+      "nezet": "cover",
+      "ok": "G1: a Most szól nézetben a formátum eddig kétszer szerepelt (a borítónál és a lejátszósávban); a borító melletti jelvény marad.",
+      "dontes": "2026-12-23, a tulajdonos szabálya: egy nézetben minden adat egyszer szerepel."
+    },
+    {
+      "regi": "button #player-art-btn",
+      "uj": null,
+      "nezet": "cover",
+      "ok": "G1: a kis borító gombja a Most szól nézetet nyitja meg; magában a Most szól nézetben nincs dolga, és a borító ott nagyban látszik. A többi nézetben a gomb megmarad.",
+      "dontes": "2026-12-23, a tulajdonos szabálya a feladatban: „Az alsó sávból a cím és a borító csak a Most szól nézetben hiányozhat.”"
+    }
+  ],
   "testids": [],
   "i18n": [],
   "uzenetek": []

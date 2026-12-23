@@ -1,4 +1,5 @@
 import { QueuePanel } from "@/components/QueuePanel";
+import { Card } from "@/components/ui/Card";
 import type { ViewSlots } from "@/types/layout";
 import { CoverCard } from "@/views/nowplaying/CoverCard";
 import { DspCard } from "@/views/nowplaying/DspCard";
@@ -6,17 +7,18 @@ import { DspCard } from "@/views/nowplaying/DspCard";
 function NowPlayingStage() {
   return (
     <div className="aq-np" data-testid="now-playing-stage">
-      <div className="aq-np-bento">
+      <Card as="div" className="aq-np-bento">
         <CoverCard />
         <DspCard />
-      </div>
+      </Card>
     </div>
   );
 }
 
 /**
- * Most szól nézet (V3 2. lépés, DESIGN.md 2.0, F-049, F-050):
- * - Színpad: bento-rács nagy borító-kártyával és összecsukható DSP-kártyával (benne az Aktív jelúttal)
+ * Most szól nézet (asztali újradizájn, G1; DESIGN.md 2.0, F-049, F-050):
+ * - Színpad: egy kártya; fent a borító és mellette nagy betűvel a cím, az előadó, az album és a jelvények,
+ *   alul a halk, kinyitható DSP-sáv (egysoros jelút; kinyitva a részletes jelút és a 8 kapcsoló)
  * - Inspektor: lejátszási sor lista-pillékkel és keverés/ismétlés gombokkal
  */
 export function buildNowPlayingViewSlots(): ViewSlots {
