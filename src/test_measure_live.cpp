@@ -134,7 +134,7 @@ static double atFreq(const std::vector<double>& f, const std::vector<double>& m,
  * U1: ellenőrző mérés a valódi lánccal. A felhasználó beállítása: EQ (−6 dB, 100 Hz, Q 1), −6 dB előerősítés és
  * bekapcsolt crossfeed (hangszínező modul). A korrekció nélküli mérés (Full) sík görbét ad; az ellenőrző mérés
  * (Verify) a beállított szűrőt mutatja, a crossfeed nélkül; a lánc a mérés után a felhasználó beállítására áll vissza.
- * A mérési mód átadása ugyanaz, mint a hídban (ws_bridge.hpp, setMeasureBypass): measureBypassParams + setParams.
+ * A mérési mód a motorok kapuján (room/measure_bypass.hpp, ParamGate) át jut a láncba.
  */
 static void testU1VerifyLive() {
     std::printf("[U1] Ellenőrző mérés a valódi lánccal (EQ −6 dB @ 100 Hz, előerősítés −6 dB, crossfeed be)\n");
@@ -152,25 +152,17 @@ static void testU1VerifyLive() {
     player::FilePlayer fp(std::make_unique<ChainedOutput>(std::make_unique<player::PwPlayerOutput>("dac_st"), dsp.get()));
 
     std::mutex pmu;
-    ParamData cur = user, saved{};
-    bool isSaved = false;
+    ParamData cur = user, live = user;   // a felhasználó beállítása; ami a láncba jut
     std::vector<MeasureBypass> modes;
+    ParamGate gate(pmu, cur, [&](const ParamData& p) {
+        { std::lock_guard<std::mutex> lk(pmu); live = p; }
+        dsp->setParams(p);
+    });
     SessionDeps d;
     d.tempDir = testTempDir();
-    d.bypassChain = [&](MeasureBypass m) {   // a híd setMeasureBypass-ának megfelelője
-        std::lock_guard<std::mutex> lk(pmu);
-        modes.push_back(m);
-        if (m != MeasureBypass::Off) {
-            if (isSaved) return;
-            saved = cur;
-            isSaved = true;
-            cur = measureBypassParams(saved, m);
-        } else {
-            if (!isSaved) return;
-            cur = saved;
-            isSaved = false;
-        }
-        dsp->setParams(cur);
+    d.bypassChain = [&](MeasureBypass m) {
+        { std::lock_guard<std::mutex> lk(pmu); modes.push_back(m); }
+        gate.setMode(m);
     };
     d.chainPreampDb = [&]() -> float { std::lock_guard<std::mutex> lk(pmu); return cur.preampDb; };
     d.playFile = [&fp](const std::string& path, std::string& err) { return fp.open(path, &err, 0, /*bypassUpsample=*/true); };
@@ -200,7 +192,8 @@ static void testU1VerifyLive() {
         std::lock_guard<std::mutex> lk(pmu);
         CHECK((modes == std::vector<MeasureBypass>{ MeasureBypass::Full, MeasureBypass::Off, MeasureBypass::Verify, MeasureBypass::Off }),
               "U1.3: a lánc módjai: Full, Off, Verify, Off (%zu hívás)", modes.size());
-        CHECK(!isSaved && std::memcmp(&cur, &user, sizeof(ParamData)) == 0, "U1.3: a mérések után a felhasználó beállítása szól");
+        CHECK(std::memcmp(&live, &user, sizeof(ParamData)) == 0 && std::memcmp(&cur, &user, sizeof(ParamData)) == 0,
+              "U1.3: a mérések után a felhasználó beállítása szól");
     }
     const auto f = jsonArr(res[0], "freqs"), m = jsonArr(res[0], "measured_dbs");
     double maxDev = 0.0;

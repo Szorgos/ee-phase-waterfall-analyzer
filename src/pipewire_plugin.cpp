@@ -972,19 +972,22 @@ int main(int argc, char* argv[]) {
         return static_cast<double>(node.sampleRate.load());
     };
     cb.getParams = [&]() { std::lock_guard<std::mutex> lk(paramMutex); return current; };
+    // A `current` mindig a felhasználó beállítása (ez mentődik); az élő láncot a kapu küldi ki, mérés alatt a mérésit (K1)
+    aqulify::room::ParamGate paramGate(paramMutex, current, [&](const ParamData& live) {
+        liveTier.store(live.qualityTier);
+        node.params.write(live);
+#if defined(AQ_HAVE_ALSA)
+        if (playerDsp) playerDsp->setParams(live);
+#endif
+    });
     cb.setParams = [&](const ParamData& p) {
-        {
-            std::lock_guard<std::mutex> lk(paramMutex);
-            current = p;
-            liveTier.store(p.qualityTier);
+        paramGate.update([&](ParamData& user) {
+            user = p;
             dirty = true;
             lastChange = std::chrono::steady_clock::now();
-        }
-        node.params.write(p);
-#if defined(AQ_HAVE_ALSA)
-        if (playerDsp) playerDsp->setParams(p);
-#endif
+        });
     };
+    cb.setMeasureMode = [&](aqulify::room::MeasureBypass mode) { paramGate.setMode(mode); };
     cb.monoRuntime = [&](int zone, const ParamData& w) -> MonoRuntime {
         if (zone > 0) return zone < multiout::kMaxOutputs ? node.zoneChain(zone).monoRuntime(w) : MonoRuntime{};
 #if defined(AQ_HAVE_ALSA)
@@ -1689,15 +1692,7 @@ int main(int argc, char* argv[]) {
     // élő keresztváltót, amely kérdés nélkül visszaáll)
     auto applyRestoreParts = [&](const startup_restore::Parts& want) {
         if (want.chain) {
-            if (hasChain) {
-                std::lock_guard<std::mutex> lk(paramMutex);
-                current = savedChain;
-                liveTier.store(current.qualityTier);
-                node.params.write(current);
-#if defined(AQ_HAVE_ALSA)
-                if (playerDsp) playerDsp->setParams(current);
-#endif
-            }
+            if (hasChain) paramGate.update([&](ParamData& user) { user = savedChain; });
             if (hasIr) {
                 std::cout << "[Konvolver] Mentett impulzusválasz visszaállítva: " << savedIr.name << "\n";
                 loadChainEpoch.fetch_add(1, std::memory_order_relaxed);

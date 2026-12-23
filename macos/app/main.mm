@@ -134,7 +134,13 @@ struct Core {
     mac::Engine engine;
 
     std::mutex paramMutex;
-    ParamData current = transparentParams();
+    ParamData current = transparentParams();   // a felhasználó beállítása (ez mentődik, és ezt kapják a kliensek)
+    // Az élő láncot a kapu küldi ki: mérés alatt a mérésit, egyébként a `current`-et (K1)
+    aqulify::room::ParamGate paramGate{ paramMutex, current, [this](const ParamData& live) {
+        engine.setLiveQualityTier(live.qualityTier);   // a rendszerhang-híd szűrőválasztásához
+        engine.params.write(live);
+        playerDsp.setParams(live);
+    } };
     bool dirty = false;
     std::chrono::steady_clock::time_point lastChange = std::chrono::steady_clock::now();
 
@@ -224,13 +230,7 @@ struct Core {
     /** A kért részek élesítése (indításkor „always” módban, vagy a felület kérésére). */
     void applyRestoreParts(const startup_restore::Parts& want) {
         if (want.chain) {
-            if (hasChain) {
-                std::lock_guard<std::mutex> lk(paramMutex);
-                current = savedChain;
-                engine.setLiveQualityTier(current.qualityTier);
-                engine.params.write(current);
-                playerDsp.setParams(current);
-            }
+            if (hasChain) paramGate.update([this](ParamData& user) { user = savedChain; });
             if (hasIr) {
                 engine.chain.submitIr(IrData(savedIr));
                 playerDsp.submitIr(IrData(savedIr));
@@ -939,16 +939,13 @@ struct Core {
         return c->current;
     };
     cb.setParams = [c](const ParamData& p) {
-        {
-            std::lock_guard<std::mutex> lk(c->paramMutex);
-            c->current = p;
+        c->paramGate.update([&](ParamData& user) {
+            user = p;
             c->dirty = true;
             c->lastChange = std::chrono::steady_clock::now();
-        }
-        c->engine.setLiveQualityTier(p.qualityTier);   // a rendszerhang-híd szűrőválasztásához
-        c->engine.params.write(p);
-        c->playerDsp.setParams(p);
+        });
     };
+    cb.setMeasureMode = [c](aqulify::room::MeasureBypass mode) { c->paramGate.setMode(mode); };
     cb.monoRuntime = [c](int zone, const ParamData& w) -> MonoRuntime {
         if (zone > 0) return zone < multiout::kMaxOutputs ? c->engine.zoneChain(zone).monoRuntime(w) : MonoRuntime{};
         if (c->playerOwnChain()) return c->playerDsp.monoRuntime(w);

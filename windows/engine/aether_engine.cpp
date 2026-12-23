@@ -472,9 +472,8 @@ public:
     }
 
     /** Rendszeresen hívandó (pl. 250 ms-onként) a fő szálból. */
-    void poll(const ParamData& currentParams) {
+    void poll() {
         std::lock_guard<std::mutex> lk(mutex_);
-        lastParams_ = currentParams;   // a motor mostani lánca (a pushParams is frissíti)
         // A rendszerhang-híd indulása / leállása: a forrás és a plugin beállítása ehhez igazodik
         const bool bridge = bridgeActiveFn_ && bridgeActiveFn_() && !playerOut_.exclusiveActive();
         if (bridge != bridgeActive_) {
@@ -652,6 +651,7 @@ public:
         }
     }
 
+    /** Az élő lánc (mérés alatt a mérési) a lejátszó láncának és a pluginnak; a poll() is a legutóbb kiküldöttet adja át. */
     void pushParams(const ParamData& p) {
         std::lock_guard<std::mutex> lk(mutex_);
         lastParams_ = p;
@@ -830,7 +830,7 @@ private:
     uint64_t lastPlayerData_ = 0;
     std::function<bool()> bridgeActiveFn_;
     bool bridgeActive_ = false;      // a rendszerhang-híd fut: a DSP a motorban (PlayerDsp), a plugin átenged
-    ParamData lastParams_{};         // a felület lánca (a híd leállásakor ez megy vissza a pluginnak)
+    ParamData lastParams_{};         // az élő lánc, a pushParams írja (a híd leállásakor ez megy vissza a pluginnak)
     bool pluginActive_ = false;
     uint64_t pluginReadPos_ = 0;
     uint64_t loopbackReadPos_ = 0;
@@ -932,22 +932,19 @@ int main(int argc, char** argv) {
         if (!win::saveParamFile(current)) std::cout << "[Beállítások] Figyelem: a params.bin nem írható.\n";
         std::cout << "[Beállítások] A mentett lánc visszaállítva.\n";
     }
-    sources.poll(current);
+    // A `current` mindig a felhasználó beállítása (ez mentődik); az élő láncot a kapu küldi ki, mérés alatt a mérésit (K1)
+    aqulify::room::ParamGate paramGate(paramMutex, current, [&](const ParamData& live) { sources.pushParams(live); });
+    sources.pushParams(current);
+    sources.poll();
     // Mód „ask”, és van mentett lánc: a felület kérdez (a válaszig a lánc alapállapotban marad)
     std::atomic<bool> restorePending{ restorePref.mode == startup_restore::Mode::Ask && hasChain };
     if (restorePending) std::cout << "[Beállítások] Indításkor a felület megkérdezi, mit állítson vissza.\n";
     // A mentett lánc és IR élesítése (a felület kérésére)
     auto applyChain = [&] {
-        ParamData p;
-        {
-            std::lock_guard<std::mutex> lk(paramMutex);
-            if (!hasChain) return;
-            current = savedChain;
-            p = current;
-        }
+        if (!hasChain) return;
         sources.loadStoredIr();
-        sources.pushParams(p);
-        if (!win::saveParamFile(p)) std::cout << "[Beállítások] Figyelem: a params.bin nem írható.\n";
+        paramGate.update([&](ParamData& user) { user = savedChain; });
+        if (!win::saveParamFile(savedChain)) std::cout << "[Beállítások] Figyelem: a params.bin nem írható.\n";
         std::cout << "[Beállítások] A mentett lánc visszaállítva.\n";
     };
 
@@ -958,14 +955,13 @@ int main(int argc, char** argv) {
     cb.monoRuntime = [&](int, const ParamData& w) { return sources.monoRuntime(w); };   // Windowson nincs több kimenet
     cb.getParams = [&]() { std::lock_guard<std::mutex> lk(paramMutex); return current; };
     cb.setParams = [&](const ParamData& p) {
-        {
-            std::lock_guard<std::mutex> lk(paramMutex);
-            current = p;
+        paramGate.update([&](ParamData& user) {
+            user = p;
             dirty = true;
             lastChange = std::chrono::steady_clock::now();
-        }
-        sources.pushParams(p);
+        });
     };
+    cb.setMeasureMode = [&](aqulify::room::MeasureBypass mode) { paramGate.setMode(mode); };
     cb.restoreStatus = [&]() {
         std::lock_guard<std::mutex> lk(restoreMutex);
         return startup_restore::statusMessage(restorePending.load(), restorePref, hasChain, false, false);
@@ -1854,7 +1850,7 @@ int main(int argc, char** argv) {
                 save = true;
             }
         }
-        sources.poll(snapshot);
+        sources.poll();
         // ASIO: a meghajtó resetet kért (pl. pufferméret- vagy mintavétel-váltás a saját paneljén), vagy a hangfolyam
         // megszakadt: a szóló szám a mostani helyről újranyílik (ASIO-n, ha megy; különben WASAPI-n)
         if (playerOut.asioNeedsReopen()) {
@@ -1965,12 +1961,7 @@ int main(int argc, char** argv) {
         std::cout << "[Info] Munkamenet vége (WM_ENDSESSION), leállítás...\n";
         health.markClean();
         saveIfDue(true);
-        {
-            std::lock_guard<std::mutex> lk(paramMutex);
-            current = transparentParams();
-            dirty = false;
-        }
-        sources.pushParams(current);
+        paramGate.updateAndEndMeasure([&](ParamData& user) { user = transparentParams(); dirty = false; });   // futó mérésnél is
         win::saveParamFile(current);
     };
     // Alvás / ébredés: alvás előtt minden saját hangfolyam (a rendszerhang-híd és a vízesés lehallgatása) leáll, hogy a
@@ -2016,12 +2007,7 @@ int main(int argc, char** argv) {
     // Az utolsó lánc a params.bin-be és a last_params.bin-be kerül (a visszaállításhoz). Utána a params.bin alapra
     // vált: a plugin a program bezárása után is abból olvas, és nem szabad tovább szűrnie a hangot.
     saveIfDue(true);
-    {
-        std::lock_guard<std::mutex> lk(paramMutex);
-        current = transparentParams();
-        dirty = false;
-    }
-    sources.pushParams(current);
+    paramGate.updateAndEndMeasure([&](ParamData& user) { user = transparentParams(); dirty = false; });
     if (!win::saveParamFile(current)) std::cout << "[Beállítások] Figyelem: a params.bin nem állítható alapra.\n";
     reportService.stop(); // nem vár hálózati időkorlátra
     health.stopClean();   // a „rendben leállt” jel: a következő indítás nem készít rendellenes-vég jelentést
