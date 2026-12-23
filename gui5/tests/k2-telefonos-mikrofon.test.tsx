@@ -367,6 +367,43 @@ describe("K2: útvonal-próba", () => {
     expect(within(usb, "rmic-verdict")!.textContent).toContain("a korábbi eredmény nem változott");
   });
 
+  it("K26: mentett tiltás és friss „túl halk” eredmény: a friss mondat látszik, a tiltás is, és a mikrofon nem választható", () => {
+    renderDialog();
+    ingest(devices(JACK, { ...USB, path: "blocked", path_reason: "J1", path_date: NOW }));
+    const key = "phone:dev1:usb:umik-1";
+    // csak a mentett tiltás: nincs friss eredmény
+    expect(within(rowOf(key), "rmic-fresh")).toBeNull();
+    expect(within(rowOf(key), "rmic-status")!.textContent).toContain("Tiltva: A jelszint-lépcső nem a várt 6 dB-t adta");
+    click(within(rowOf(key), "rmic-test"));
+    both({ type: "mic_path_result", mic_key: key, ok: false, checks: { J1: { value: 5.4, ok: true } }, reason: "too_quiet", suggest_input: null });
+    const usb = rowOf(key);
+    expect(within(usb, "rmic-fresh")!.textContent).toContain("túl halk volt a kiértékeléshez. Emeld a mérési hangerőt");
+    expect(within(usb, "rmic-fresh")!.textContent).toContain("a korábbi eredmény nem változott");
+    expect(usb.dataset.path).toBe("blocked");
+    expect(within(usb, "rmic-status")!.textContent).toContain("Tiltva: A jelszint-lépcső");
+    // a friss próba mért értéke nem kerül a régi tiltás mondatába
+    expect(within(usb, "rmic-status")!.textContent).not.toContain("5.4 dB");
+    expect((within(usb, "rmic-radio") as HTMLInputElement).disabled).toBe(true);
+    expect(within(usb, "rmic-test")!.textContent).toBe("Próba megismétlése");
+    // új, szintén tiltó eredmény: újra csak a tiltás, a mért értékkel
+    both({ type: "mic_path_result", mic_key: key, ok: false, checks: { J1: { value: 3.2, ok: false } }, reason: "J1", suggest_input: null });
+    expect(within(rowOf(key), "rmic-fresh")).toBeNull();
+    expect(within(rowOf(key), "rmic-status")!.textContent).toContain("3.2 dB");
+  });
+
+  it("K26: mentett tiltás és friss igazolt eredmény: a friss mondat látszik, és az új lista feloldja a tiltást", () => {
+    renderDialog();
+    ingest(devices(JACK, { ...USB, path: "blocked", path_reason: "J5", path_date: NOW }));
+    const key = "phone:dev1:usb:umik-1";
+    both({ type: "mic_path_result", mic_key: key, ok: true, checks: {}, reason: "verified", suggest_input: null });
+    expect(within(rowOf(key), "rmic-fresh")!.textContent).toContain("A nyers út igazolva");
+    both(devices({ ...USB, path: "verified", path_reason: "verified", path_date: NOW }, JACK));
+    const usb = rowOf(key);
+    expect(within(usb, "rmic-fresh")).toBeNull();
+    expect(within(usb, "rmic-status")!.textContent).toContain("Nyers út igazolva");
+    expect((within(usb, "rmic-radio") as HTMLInputElement).disabled).toBe(false);
+  });
+
   it("el sem induló próba (nincs élesítve): a motor okát mondja ki", () => {
     renderDialog();
     ingest(devices(JACK, USB));
