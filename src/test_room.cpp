@@ -13,6 +13,7 @@
 #include "room/wasapi_errors.hpp"
 #include "room/mic_raw_state.hpp"
 #include "room/hum_remove.hpp"
+#include "room/room_resonances.hpp"
 #include "ir_data.hpp"
 #include "room/bass_joint.hpp"
 #include "room/bass_joint_json.hpp"
@@ -9114,6 +9115,535 @@ static void testK23PartialRound() {
     CHECK(stopOf(r3c) == "no_improvement", "K23b teljes kör után, javulás nélkül: no_improvement (%s)", stopOf(r3c).c_str());
 }
 
+/**
+ * A szoba zengései és az állandó zajok (room_resonances.hpp). A számított szoba útja a mérésé: mérőjel a szobán át,
+ * zajjal és brummal, majd farinaDeconvolve; a csend ugyanabból a felvételből jön.
+ */
+namespace zenges {
+
+struct Mode { double hz, t60, gain, phase; };   // gain: a csúcs magassága a közvetlen hanghoz képest
+
+struct Setup {
+    uint32_t sr = 48000;
+    std::vector<Mode> modes;
+    double noiseRms = 0.0;
+    double humAmp = 0.0, humHz = 50.0;   // állandó szinusz a mikrofonnál, a felvétel elejétől a végéig
+    double sweepSec = 3.0, tailSec = 1.5;
+    unsigned seed = 1;
+};
+
+struct Take {
+    std::vector<float> before, after, ir, inv, slice;
+    double peak = 0.0;
+};
+
+constexpr double kLead = 1.0, kDelay = 0.013, kF1 = 10.0, kF2 = 20000.0;
+constexpr float kAmp = 0.1f;
+
+static std::vector<double> convolve(const std::vector<float>& a, const std::vector<double>& b) {
+    size_t n = 1;
+    while (n < a.size() + b.size()) n <<= 1;
+    std::vector<std::complex<double>> A(n), B(n);
+    for (size_t i = 0; i < a.size(); ++i) A[i] = a[i];
+    for (size_t i = 0; i < b.size(); ++i) B[i] = b[i];
+    fftRadix2(A, false);
+    fftRadix2(B, false);
+    for (size_t i = 0; i < n; ++i) A[i] *= B[i];
+    fftRadix2(A, true);
+    std::vector<double> y(a.size() + b.size() - 1);
+    for (size_t i = 0; i < y.size(); ++i) y[i] = A[i].real();
+    return y;
+}
+
+static Take record(const Setup& s) {
+    const double fs = s.sr;
+    std::vector<double> h(static_cast<size_t>((kDelay + 2.5) * fs), 0.0);
+    const size_t d0 = static_cast<size_t>(std::lround(kDelay * fs));
+    h[d0] = 1.0;
+    for (const auto& m : s.modes) {
+        const double d = std::log(1000.0) / m.t60, A = 2.0 * d * m.gain / fs;
+        for (size_t i = d0; i < h.size(); ++i) {
+            const double t = static_cast<double>(i - d0) / fs;
+            h[i] += A * std::exp(-d * t) * std::cos(2.0 * M_PI * m.hz * t + m.phase);
+        }
+    }
+    const auto sweep = generateLogSweep(kF1, kF2, s.sweepSec, s.sr, kAmp);
+    const auto wet = convolve(sweep, h);
+    const size_t lead = static_cast<size_t>(kLead * fs);
+    std::vector<float> rec(lead + sweep.size() + static_cast<size_t>(s.tailSec * fs), 0.0f);
+    std::mt19937 rng(s.seed);
+    std::normal_distribution<double> g(0.0, 1.0);
+    for (size_t i = 0; i < rec.size(); ++i) {
+        double v = i >= lead && i - lead < wet.size() ? wet[i - lead] : 0.0;
+        v += s.humAmp * std::sin(2.0 * M_PI * s.humHz * static_cast<double>(i) / fs + 0.7);
+        if (s.noiseRms > 0.0) v += s.noiseRms * g(rng);
+        rec[i] = static_cast<float>(v);
+    }
+    Take t;
+    const size_t w = static_cast<size_t>(0.8 * fs);
+    t.before.assign(rec.begin() + static_cast<std::ptrdiff_t>(lead - w), rec.begin() + static_cast<std::ptrdiff_t>(lead));
+    t.after.assign(rec.end() - static_cast<std::ptrdiff_t>(w), rec.end());
+    t.inv = generateInverseFilter(kF1, kF2, s.sweepSec, s.sr, kAmp);
+    const FarinaResult f = farinaDeconvolve(rec, t.inv, s.sr, deconvPreMs(s.sweepSec, kF1, kF2, 5.0), 300.0, true,
+                                            deconvPreMs(s.sweepSec, kF1, kF2, kLongIrPreMs));
+    CHECK(f.ok, "zengés: a dekonvolúció sikerül");
+    t.ir = f.longIr;
+    t.peak = f.longPeak;
+    t.slice = f.ir;
+    return t;
+}
+
+static std::vector<FreqPoint> grid240() {
+    std::vector<FreqPoint> g;
+    for (int i = 0; i < 240; ++i) g.push_back({ static_cast<float>(20.0 * std::pow(1000.0, i / 239.0)), 0.0f, 0.0f });
+    return g;
+}
+
+static NoiseProfile profile(const Take& t, uint32_t sr) { return computeNoiseProfile(t.before, t.after, sr, t.inv, grid240()); }
+
+static const Resonance* nearest(const ResonanceResult& r, double hz, double tol) {
+    const Resonance* best = nullptr;
+    for (const auto& i : r.items)
+        if (std::fabs(i.hz - hz) <= tol && (!best || std::fabs(i.hz - hz) < std::fabs(best->hz - hz))) best = &i;
+    return best;
+}
+
+static const SteadyNoise* noiseAt(const std::vector<SteadyNoise>& v, double hz) {
+    for (const auto& s : v)
+        if (std::fabs(s.hz - hz) < 0.5) return &s;
+    return nullptr;
+}
+
+static void print(const ResonanceResult& r) {
+    for (const auto& i : r.items) {
+        std::string fl;
+        for (const auto& n : resonanceFlagNames(i.flags)) fl += " " + n;
+        std::printf("      %7.2f ± %.2f Hz  %+5.1f dB  T60 %.3f ± %.3f s  zaj fölött %.0f dB, illesztés %.0f dB%s%s\n", i.hz, i.hzErr,
+                    i.levelDb, i.t60Sec, i.t60ErrSec, i.snrDb, i.fitDb, i.reliable ? "" : "  ≈", fl.c_str());
+    }
+    for (const auto& s : r.noises)
+        std::printf("      állandó zaj: %.2f Hz (%d Hz × %d), %.0f dB a környezete fölött%s\n", s.hz, s.mainsHz, s.harmonic, s.lineDb,
+                    s.uncertain ? ", bizonytalan" : "");
+}
+
+static const std::vector<Mode> kRoom = { { 37.6, 0.80, 2.5, 0.4 }, { 62.0, 0.50, 3.0, 2.0 }, { 88.0, 0.40, 2.0, -1.0 },
+                                         { 121.0, 0.30, 2.2, 0.0 }, { 135.0, 0.35, 2.5, -2.2 } };
+
+/** Minden módus megvan, a tűrésen belül, megbízható jelzéssel; más megbízható tétel nincs. */
+static void checkRoom(const ResonanceResult& r, const std::vector<Mode>& room, double hzTol, double relTol, const char* what) {
+    CHECK(r.ok, "%s: van eredmény (%s)", what, r.reason.c_str());
+    for (const auto& m : room) {
+        const Resonance* f = nearest(r, m.hz, 2.0);
+        CHECK(f, "%s: a %.1f Hz-es zengés megvan", what, m.hz);
+        CHECK(std::fabs(f->hz - m.hz) <= hzTol, "%s: %.1f Hz helye (%.2f Hz)", what, m.hz, f->hz);
+        CHECK(std::fabs(f->t60Sec / m.t60 - 1.0) <= relTol, "%s: %.1f Hz lecsengése (%.3f s, várt %.3f s)", what, m.hz, f->t60Sec, m.t60);
+        CHECK(f->reliable, "%s: %.1f Hz megbízható", what, m.hz);
+    }
+    for (const auto& i : r.items) {
+        const bool real = std::any_of(room.begin(), room.end(), [&](const Mode& m) { return std::fabs(m.hz - i.hz) < 2.0; });
+        CHECK(real || !i.reliable, "%s: nincs kitalált megbízható zengés (%.1f Hz)", what, i.hz);
+    }
+}
+
+static void knownModes() {
+    std::printf("[Zengés 1] Számított szoba ismert zengésekkel\n");
+    Setup s;
+    s.modes = kRoom;
+    s.noiseRms = 0.0001;
+    const Take t = record(s);
+    const NoiseProfile np = profile(t, s.sr);
+    CHECK(np.ok && np.lines.empty(), "a tiszta csendben nincs állandó vonal");
+    const ResonanceResult r = computeResonances(t.ir, t.peak, s.sr, &np);
+    print(r);
+    checkRoom(r, kRoom, 0.3, 0.03, "számított szoba");
+    CHECK(r.items.size() == kRoom.size() && r.noises.empty(), "pontosan %zu zengés, állandó zaj nélkül", kRoom.size());
+    CHECK(std::fabs(r.preMs - 100.0) < 0.1 && std::fabs(r.preMinHz - 50.0) < 0.1, "a csúcs előtti rész 0,1 s, 50 Hz-től használható");
+    // A szint: a szoba képletből számolt átvitele a ±fél oktávos környezet mediánjához képest
+    auto roomDb = [&](double f) {
+        std::complex<double> H(1.0, 0.0);
+        for (const auto& m : kRoom) {
+            const double d = std::log(1000.0) / m.t60;
+            const std::complex<double> j(0.0, 1.0);
+            H += d * m.gain * (std::polar(1.0, m.phase) / (d + j * (2.0 * M_PI * (f - m.hz))) +
+                               std::polar(1.0, -m.phase) / (d + j * (2.0 * M_PI * (f + m.hz))));
+        }
+        return 20.0 * std::log10(std::abs(H));
+    };
+    for (const auto& m : kRoom) {
+        const Resonance* f = nearest(r, m.hz, 1.0);
+        std::vector<double> nb;
+        const double skip = std::max(2.2 / m.t60, m.hz * 0.0595);
+        for (double q = m.hz / std::sqrt(2.0); q <= m.hz * std::sqrt(2.0); q *= 1.005)
+            if (std::fabs(q - m.hz) > skip) nb.push_back(roomDb(q));
+        std::sort(nb.begin(), nb.end());
+        const double want = roomDb(m.hz) - nb[nb.size() / 2];
+        CHECK(std::fabs(f->levelDb - want) < 1.0, "%.1f Hz szintje a környezetéhez képest %.1f dB (várt %.1f dB)", m.hz, f->levelDb, want);
+    }
+    // Egymáshoz közeli két zengés (4 Hz): vagy jó az érték, vagy nem megbízható
+    s.modes = { { 60.0, 0.50, 2.5, 0.0 }, { 64.0, 0.45, 2.5, 1.5 }, { 110.0, 0.40, 2.0, 0.0 } };
+    const Take t2 = record(s);
+    const ResonanceResult r2 = computeResonances(t2.ir, t2.peak, s.sr);
+    print(r2);
+    CHECK(nearest(r2, 60.0, 0.5) || nearest(r2, 64.0, 0.5), "a közeli zengések közül legalább egy megvan");
+    for (const auto& i : r2.items) {
+        if (!i.reliable) continue;
+        const bool good = std::any_of(s.modes.begin(), s.modes.end(), [&](const Mode& m) {
+            return std::fabs(m.hz - i.hz) < 0.3 && std::fabs(i.t60Sec / m.t60 - 1.0) < 0.1;
+        });
+        CHECK(good, "közeli zengések: ami megbízható, az jó is (%.2f Hz, %.3f s)", i.hz, i.t60Sec);
+    }
+}
+
+static void sampleRates() {
+    std::printf("[Zengés 2] 44,1–192 kHz\n");
+    for (uint32_t sr : { 44100u, 88200u, 96000u, 192000u }) {
+        Setup s;
+        s.sr = sr;
+        s.modes = kRoom;
+        s.noiseRms = 0.0001;
+        s.humAmp = 0.003;
+        const Take t = record(s);
+        const NoiseProfile np = profile(t, sr);
+        const ResonanceResult r = computeResonances(t.ir, t.peak, sr, &np);
+        const std::string what = std::to_string(sr) + " Hz";
+        checkRoom(r, kRoom, 0.3, 0.05, what.c_str());
+        CHECK(noiseAt(r.noises, 50.0) && !nearest(r, 50.0, 2.0), "%s: az 50 Hz-es brumm zaj, nem zengés", what.c_str());
+    }
+    std::printf("   -> 4 mintavétel: minden zengés 0,3 Hz-en és 5 %%-on belül\n");
+}
+
+static void steadyNoise() {
+    std::printf("[Zengés 3] Állandó zaj és zengés szétválasztása\n");
+    // Erős 50 Hz-es brumm
+    Setup s;
+    s.modes = kRoom;
+    s.noiseRms = 0.0001;
+    s.humAmp = 0.01;
+    const Take t = record(s);
+    const NoiseProfile np = profile(t, s.sr);
+    CHECK(np.ok && np.lines.size() == 1 && std::fabs(np.lines[0].hz - 50.0) < 0.05 && np.lines[0].mainsHz == 50 &&
+              np.lines[0].harmonic == 1 && !np.lines[0].uncertain, "a csendben egyetlen vonal: 50 Hz, hálózati, igazolt");
+    for (int withProfile = 1; withProfile >= 0; --withProfile) {
+        const ResonanceResult r = computeResonances(t.ir, t.peak, s.sr, withProfile ? &np : nullptr);
+        std::printf("   -> %s\n", withProfile ? "a mérés előtti csenddel:" : "csak az impulzusválaszból:");
+        print(r);
+        checkRoom(r, kRoom, 0.3, 0.05, "brumm mellett");
+        const SteadyNoise* h = noiseAt(r.noises, 50.0);
+        CHECK(h && h->inIr && h->mainsHz == 50 && h->before == Seen::Yes && !h->uncertain, "az 50 Hz állandó zaj, előtte is ott volt");
+        CHECK(!nearest(r, 50.0, 2.5), "az 50 Hz nincs a zengések között");
+    }
+    // 30 Hz-es állandó zaj: csak az impulzusválaszból bizonytalan (0,1 s-ba 3 periódus fér), a csenddel biztos
+    s.humHz = 30.0;
+    const Take t30 = record(s);
+    const NoiseProfile np30 = profile(t30, s.sr);
+    const ResonanceResult a = computeResonances(t30.ir, t30.peak, s.sr);
+    const ResonanceResult b = computeResonances(t30.ir, t30.peak, s.sr, &np30);
+    print(a);
+    const SteadyNoise *na = noiseAt(a.noises, 30.0), *nb = noiseAt(b.noises, 30.0);
+    CHECK(na && na->before == Seen::Unknown && na->uncertain && na->mainsHz == 0, "30 Hz csak a válaszból: bizonytalan");
+    CHECK(nb && nb->before == Seen::Yes && !nb->uncertain, "30 Hz a mérés előtti csenddel: igazolt");
+    CHECK(!nearest(a, 30.0, 2.5) && !nearest(b, 30.0, 2.5), "a 30 Hz-es zaj egyik esetben sem zengés");
+    checkRoom(b, kRoom, 0.3, 0.05, "30 Hz-es zaj mellett");
+    // Brumm pontosan egy zengésen: megbízhatónak nem mondhatja
+    s.humHz = 50.0;
+    s.modes = { { 50.0, 0.6, 2.5, 0.0 }, { 88.0, 0.4, 2.0, 0.0 } };
+    for (double amp : { 0.001, 0.01 }) {
+        s.humAmp = amp;
+        const Take tm = record(s);
+        const NoiseProfile pm = profile(tm, s.sr);
+        const ResonanceResult r = computeResonances(tm.ir, tm.peak, s.sr, &pm);
+        print(r);
+        CHECK(noiseAt(r.noises, 50.0), "brumm egy zengésen: a zaj megvan");
+        const Resonance* f = nearest(r, 50.0, 2.5);
+        CHECK(!f || (!f->reliable && (f->flags & kResNearNoise)), "brumm egy zengésen: a zengés bizonytalan");
+        const Resonance* o = nearest(r, 88.0, 0.3);
+        CHECK(o && std::fabs(o->t60Sec / 0.4 - 1.0) < 0.05, "a távoli zengést nem érinti");
+    }
+    // Hosszan zengő, de lecsengő módus nem állandó zaj
+    s.modes = { { 45.0, 2.0, 2.5, 0.0 }, { 88.0, 0.4, 2.0, 0.0 } };
+    s.humAmp = 0.0;
+    const Take tl = record(s);
+    const ResonanceResult l = computeResonances(tl.ir, tl.peak, s.sr);
+    print(l);
+    CHECK(l.noises.empty(), "a 2 s-os lecsengés nem állandó zaj");
+    const Resonance* f = nearest(l, 45.0, 0.3);
+    CHECK(f && std::fabs(f->t60Sec / 2.0 - 1.0) < 0.1, "a 2 s-os lecsengés megvan");
+}
+
+static void noisyAndShort() {
+    std::printf("[Zengés 4] Zajos mérés és rövid ablak: a bizonytalan érték jelölve\n");
+    int reliable = 0, uncertain = 0, reliableQuiet = 0;
+    for (double noise : { 0.0003, 0.003, 0.01, 0.03 })
+        for (unsigned seed = 1; seed <= 4; ++seed) {
+            Setup s;
+            s.modes = kRoom;
+            s.noiseRms = noise;
+            s.seed = seed;
+            const Take t = record(s);
+            const NoiseProfile np = profile(t, s.sr);
+            const ResonanceResult r = computeResonances(t.ir, t.peak, s.sr, &np);
+            CHECK(r.ok, "zajos mérésből is van válasz");
+            for (const auto& i : r.items) {
+                if (!i.reliable) { ++uncertain; CHECK(i.flags != 0, "a bizonytalannak van oka"); continue; }
+                ++reliable;
+                if (noise < 0.001) ++reliableQuiet;
+                const bool good = std::any_of(kRoom.begin(), kRoom.end(), [&](const Mode& m) {
+                    return std::fabs(m.hz - i.hz) < 1.5 * i.hzErr && std::fabs(i.t60Sec - m.t60) < 1.5 * i.t60ErrSec;
+                });
+                CHECK(good, "zaj %.4f, mag %u: ami megbízható, az jó is (%.2f Hz, %.3f s)", noise, seed, i.hz, i.t60Sec);
+            }
+        }
+    std::printf("   -> 16 zajos mérés: %d megbízható (mind jó), %d bizonytalan\n", reliable, uncertain);
+    CHECK(reliableQuiet == 4 * static_cast<int>(kRoom.size()), "kis zajnál minden zengés megbízható (%d)", reliableQuiet);
+    CHECK(uncertain > 0, "nagy zajnál van bizonytalan");
+    // Szoba nélkül, csak zaj: nincs megbízható zengés
+    for (unsigned seed = 1; seed <= 6; ++seed) {
+        Setup s;
+        s.noiseRms = 0.003;
+        s.seed = seed;
+        const Take t = record(s);
+        const ResonanceResult r = computeResonances(t.ir, t.peak, s.sr);
+        CHECK(r.ok && std::none_of(r.items.begin(), r.items.end(), [](const Resonance& i) { return i.reliable; }),
+              "zengés nélküli szobában nincs megbízható zengés (mag %u)", seed);
+    }
+    // Rövid ablak: 0,33 s válasz a csúcs után
+    Setup s;
+    s.modes = kRoom;
+    s.noiseRms = 0.0001;
+    Take t = record(s);
+    t.ir.resize(static_cast<size_t>(t.peak + 0.33 * s.sr));
+    const ResonanceResult r = computeResonances(t.ir, t.peak, s.sr);
+    print(r);
+    CHECK(r.ok && r.windowMs < 400.0, "a rövid válaszból is van eredmény");
+    for (const auto& i : r.items) CHECK(!i.reliable && (i.flags & kResShortWindow), "rövid ablak: %.1f Hz bizonytalan", i.hz);
+}
+
+/** Valószerű szoba: téglalap, sok (részben egymásba érő) módus. A „megbízható” jelzés itt a legkönnyebben téved. */
+static void crowdedRooms() {
+    std::printf("[Zengés 5] Sok módusú szobák: mennyire igaz a „megbízható”\n");
+    int good = 0, bad = 0, unsure = 0;
+    for (unsigned s = 1; s <= 16; ++s) {
+        std::mt19937 rng(1000 + s);
+        auto u = [&rng] { return static_cast<double>(rng()) / 4294967296.0; };
+        double L[3];
+        L[0] = 3.5 + 2.5 * u();
+        L[1] = 2.8 + 1.7 * u();
+        L[2] = 2.4 + 0.5 * u();
+        const double tLow = 0.5 + 0.5 * u(), tHigh = 0.2 + 0.25 * u();
+        Setup q;
+        for (int a = 0; a < 8; ++a)
+            for (int b = 0; b < 7; ++b)
+                for (int c = 0; c < 6; ++c) {
+                    const double f = 171.5 * std::sqrt(a * a / (L[0] * L[0]) + b * b / (L[1] * L[1]) + c * c / (L[2] * L[2]));
+                    if (f < 18.0 || f > 260.0) continue;
+                    Mode m;
+                    m.hz = f;
+                    m.t60 = (tLow + (tHigh - tLow) * std::min(1.0, (f - 18.0) / 150.0)) * (0.85 + 0.3 * u());
+                    m.gain = 0.3 + 2.5 * u() * u();
+                    m.phase = 2.0 * M_PI * u();
+                    q.modes.push_back(m);
+                }
+        q.noiseRms = 0.001;
+        q.humAmp = 0.002;
+        q.seed = s;
+        const Take t = record(q);
+        const NoiseProfile np = profile(t, q.sr);
+        const ResonanceResult r = computeResonances(t.ir, t.peak, q.sr, &np);
+        const SteadyNoise* h = noiseAt(r.noises, 50.0);
+        CHECK(h && !h->uncertain, "%u. szoba: a brumm megvan", s);
+        for (const auto& i : r.items) {
+            if (!i.reliable) { ++unsure; continue; }
+            const bool ok = std::any_of(q.modes.begin(), q.modes.end(), [&](const Mode& m) {
+                return std::fabs(m.hz - i.hz) < 2.0 * i.hzErr + 0.1 && std::fabs(i.t60Sec / m.t60 - 1.0) < 0.2;
+            });
+            ++(ok ? good : bad);
+        }
+    }
+    std::printf("   -> 16 szoba: megbízható és jó %d, megbízható és téves %d, bizonytalan %d\n", good, bad, unsure);
+    CHECK(good >= 8, "van megbízható zengés (%d)", good);
+    CHECK(bad * 10 <= good + bad, "a megbízható értékek legfeljebb tizede téves (%d / %d)", bad, good + bad);
+}
+
+static void badInput() {
+    std::printf("[Zengés 6] Üres és hibás bemenet\n");
+    const uint32_t sr = 48000;
+    std::vector<float> ir(sr, 0.0f);
+    auto reason = [&](const std::vector<float>& x, double pk, uint32_t r, ResonanceParams p = {}) {
+        const ResonanceResult q = computeResonances(x, pk, r, nullptr, p);
+        CHECK(!q.ok && q.items.empty() && q.noises.empty(), "hibás bemenetből nincs lista");
+        return q.reason;
+    };
+    CHECK(reason({}, 0.0, sr) == "empty", "üres válasz");
+    CHECK(reason(ir, 4800.0, sr) == "silent", "csupa nulla");
+    ir[4800] = 1.0f;
+    CHECK(reason(ir, 4800.0, 0) == "bad_input" && reason(ir, 4800.0, 4000) == "bad_input", "hibás mintavétel");
+    CHECK(reason(ir, -1.0, sr) == "bad_input" && reason(ir, 1e9, sr) == "bad_input" && reason(ir, NAN, sr) == "bad_input", "hibás csúcshely");
+    ResonanceParams p;
+    p.fMin = 300.0;
+    CHECK(reason(ir, 4800.0, sr, p) == "bad_input", "fordított sáv");
+    CHECK(reason(std::vector<float>(ir.begin(), ir.begin() + 9600), 4800.0, sr) == "short_ir", "rövid válasz");
+    CHECK(reason({ 1.0f, 0.5f, 0.1f }, 0.0, sr) == "short_ir", "három minta");
+    ir[100] = NAN;
+    CHECK(reason(ir, 4800.0, sr) == "not_finite", "nem szám");
+    ir[100] = 0.0f;
+    const ResonanceResult one = computeResonances(ir, 4800.0, sr);   // egyetlen impulzus: nincs mit felsorolni
+    CHECK(one.ok && one.items.empty() && one.noises.empty(), "puszta impulzus: üres lista");
+
+    const auto inv = generateInverseFilter(kF1, kF2, 1.0, sr, kAmp);
+    std::vector<float> q(sr / 2);
+    std::mt19937 rng(5);
+    std::normal_distribution<float> g(0.0f, 0.001f);
+    for (auto& v : q) v = g(rng);
+    auto why = [&](const std::vector<float>& b, uint32_t r, const std::vector<float>& i, const std::vector<FreqPoint>& gr) {
+        const NoiseProfile n = computeNoiseProfile(b, {}, r, i, gr);
+        CHECK(!n.ok && n.curve.empty() && n.lines.empty(), "hibás bemenetből nincs zajgörbe");
+        return n.reason;
+    };
+    CHECK(why({}, sr, inv, grid240()) == "no_silence", "nincs csend");
+    CHECK(why(std::vector<float>(100, 0.1f), sr, inv, grid240()) == "short_silence", "rövid csend");
+    CHECK(why(std::vector<float>(sr / 2, 0.25f), sr, inv, grid240()) == "digital_silence", "digitális csend");
+    CHECK(why(q, sr, {}, grid240()) == "bad_input" && why(q, sr, inv, {}) == "bad_input" && why(q, 0, inv, grid240()) == "bad_input", "hiányzó adat");
+    std::vector<float> bad = q;
+    bad[7] = INFINITY;
+    CHECK(why(bad, sr, inv, grid240()) == "not_finite", "nem véges minta");
+    const NoiseProfile shortOne = computeNoiseProfile(std::vector<float>(q.begin(), q.begin() + 9600), {}, sr, inv, grid240());
+    CHECK(shortOne.ok && shortOne.uncertain && shortOne.segments == 1 && std::fabs(shortOne.trustLowHz - 20.0) < 0.1,
+          "0,2 s-os csend: van görbe, bizonytalan jelzéssel, 20 Hz-től");
+}
+
+static void noiseCurve() {
+    std::printf("[Zengés 7] Zajgörbe: annyi, amennyi zaj a mért görbében tényleg van\n");
+    // A dekonvolúció lineáris: a zajos és a zajtalan felvétel szeletének különbsége a zaj járuléka
+    for (uint32_t sr : { 48000u, 96000u }) {
+        Setup s;
+        s.sr = sr;
+        s.modes = kRoom;
+        const Take clean = record(s);
+        const auto grid = grid240();
+        std::vector<double> real(grid.size(), 0.0), est(grid.size(), 0.0);
+        double humReal = 0.0, humEst = 0.0;
+        const int runs = sr == 48000 ? 8 : 4;
+        size_t i50 = 0;
+        for (size_t i = 0; i < grid.size(); ++i)
+            if (std::fabs(grid[i].freq - 50.0f) < std::fabs(grid[i50].freq - 50.0f)) i50 = i;
+        for (int k = 0; k < runs; ++k) {
+            s.noiseRms = 0.002;
+            s.humAmp = 0.0;
+            s.seed = 100 + static_cast<unsigned>(k);
+            for (int hum = 0; hum < 2; ++hum) {
+                if (hum) { s.noiseRms = 0.00002; s.humAmp = 0.004; }
+                const Take t = record(s);
+                CHECK(t.slice.size() == clean.slice.size() && std::fabs(t.peak - clean.peak) < 1.0, "azonos szelet");
+                std::vector<float> diff(t.slice.size());
+                for (size_t i = 0; i < diff.size(); ++i) diff[i] = t.slice[i] - clean.slice[i];
+                const auto fr = calculateFrequencyResponse(diff, sr, 240);
+                const NoiseProfile np = profile(t, sr);
+                CHECK(np.ok && np.curve.size() == grid.size() && np.segments == 3 && !np.uncertain, "a görbe a kapott rácson van");
+                if (hum) {
+                    humReal += std::pow(10.0, fr[i50].magDb / 10.0) / runs;
+                    humEst += std::pow(10.0, np.curve[i50].magDb / 10.0) / runs;
+                } else {
+                    for (size_t i = 0; i < grid.size(); ++i) {
+                        real[i] += std::pow(10.0, fr[i].magDb / 10.0);
+                        est[i] += std::pow(10.0, np.curve[i].magDb / 10.0);
+                    }
+                }
+            }
+        }
+        double worst = 0.0;
+        for (size_t a = 0; a + 48 <= grid.size(); a += 48) {   // két oktávonként
+            double r = 0.0, e = 0.0;
+            for (size_t i = a; i < a + 48; ++i) { r += real[i]; e += est[i]; }
+            const double d = 10.0 * std::log10(e / r);
+            std::printf("   -> %u Hz, %5.0f–%5.0f Hz: becslés − tényleges %+.2f dB\n", sr, grid[a].freq, grid[a + 47].freq, d);
+            worst = std::max(worst, std::fabs(d));
+        }
+        const double dh = 10.0 * std::log10(humEst / humReal);
+        std::printf("   -> 50 Hz-es brumm szintje: %+.2f dB\n", dh);
+        CHECK(worst < 1.5, "a zajgörbe a tényleges zajjal egyezik (%.2f dB)", worst);
+        CHECK(std::fabs(dh) < 1.0, "a brumm szintje a mért görbe skáláján (%.2f dB)", dh);
+    }
+    // A 0 dB és a kalibráció ugyanúgy hat, mint a mért görbén
+    Setup s;
+    s.noiseRms = 0.002;
+    const Take t = record(s);
+    NoiseProfileParams p;
+    p.refDb = 7.0;
+    const auto plain = profile(t, s.sr);
+    const auto moved = computeNoiseProfile(t.before, t.after, s.sr, t.inv, grid240(), { { 20.0f, 3.0f, 0.0f }, { 20000.0f, 3.0f, 0.0f } }, p);
+    for (size_t i = 0; i < plain.curve.size(); ++i)
+        CHECK(std::fabs(plain.curve[i].magDb - moved.curve[i].magDb - 10.0f) < 0.01f, "a szintigazítás és a kalibráció levonva");
+}
+
+/** Mennyi látszik a csúcs ELŐTT akkor is, ha ott nincs semmi: a dekonvolúció szétterülése a sáv alján (kiírás). */
+static void preRollSpread() {
+    std::printf("[Zengés 8] A csúcs előtti 0,1 s a sáv alján, zaj nélkül\n");
+    for (double sec : { 1.0, 3.0, 8.0 }) {
+        Setup s;
+        s.modes = kRoom;
+        s.sweepSec = sec;
+        const Take t = record(s);
+        const ResonanceResult r = computeResonances(t.ir, t.peak, s.sr);
+        const reso::LowBand lb = reso::lowBand(t.ir, s.sr, t.peak);
+        const size_t pre = lb.at(-0.004), a = lb.at(0.02), b = lb.at(0.02 + r.preMs * 0.001);
+        std::printf("   -> %.0f s-os mérőjel: a csúcs előtt %.0f ms, %.0f Hz-től használható;", sec, r.preMs, r.preMinHz);
+        for (double f : { 20.0, 25.0, 30.0, 37.6, 50.0, 60.0 }) {
+            const double w = 2.0 * M_PI * f / lb.fs;
+            std::printf(" %.0f Hz: %.0f dB", f, 20.0 * std::log10(reso::fitSine(lb.y, { { 0, pre } }, w).amp / reso::fitSine(lb.y, { { a, b } }, w).amp));
+        }
+        std::printf("\n");
+        print(r);
+        CHECK(r.ok && r.noises.empty(), "%.0f s: a szétterülés nem állandó zaj", sec);
+        if (sec > 1.0) { checkRoom(r, kRoom, 0.3, 0.05, "más hosszú mérőjel"); continue; }
+        // Az 1 s-os mérőjel pontatlanabb: minden zengés szerepel, és ami megbízható, az jó is
+        for (const auto& m : kRoom) {
+            const Resonance* f = nearest(r, m.hz, 3.0);
+            CHECK(f, "1 s-os mérőjel: a %.1f Hz-es zengés szerepel", m.hz);
+            CHECK(!f->reliable || (std::fabs(f->hz - m.hz) < 0.3 && std::fabs(f->t60Sec / m.t60 - 1.0) < 0.05), "1 s-os mérőjel: %.1f Hz", m.hz);
+        }
+    }
+}
+
+/** Futási idő processzoridőben (nem teszt). */
+static void timing() {
+    for (uint32_t sr : { 48000u, 192000u })
+        for (double tail : { 1.5, 4.0 }) {
+            Setup s;
+            s.sr = sr;
+            s.tailSec = tail;
+            s.modes = kRoom;
+            s.modes.insert(s.modes.end(), { { 45.0, 0.6, 2.0, 1.0 }, { 71.0, 0.5, 2.0, 0.0 }, { 80.0, 0.4, 2.0, 2.0 }, { 99.0, 0.4, 2.0, 1.0 },
+                                            { 110.0, 0.35, 2.0, 0.5 }, { 148.0, 0.3, 2.0, 0.0 }, { 160.0, 0.3, 2.0, 1.2 }, { 175.0, 0.3, 2.0, 2.2 } });
+            s.noiseRms = 0.0003;
+            s.humAmp = 0.003;
+            const Take t = record(s);
+            constexpr int kRuns = 10;
+            std::clock_t c = std::clock();
+            NoiseProfile np;
+            for (int i = 0; i < kRuns; ++i) np = profile(t, sr);
+            const double a = 1000.0 * static_cast<double>(std::clock() - c) / CLOCKS_PER_SEC / kRuns;
+            c = std::clock();
+            size_t n = 0;
+            for (int i = 0; i < kRuns; ++i) n = computeResonances(t.ir, t.peak, sr, &np).items.size();
+            const double b = 1000.0 * static_cast<double>(std::clock() - c) / CLOCKS_PER_SEC / kRuns;
+            std::printf("%6u Hz, %.1f s válasz: zajgörbe %.1f ms, zengések %.1f ms processzoridő (%zu tétel)\n", sr,
+                        static_cast<double>(t.ir.size()) / sr, a, b, n);
+        }
+}
+
+static void all() {
+    knownModes();
+    sampleRates();
+    steadyNoise();
+    noisyAndShort();
+    crowdedRooms();
+    badInput();
+    noiseCurve();
+    preRollSpread();
+}
+
+}  // namespace zenges
+
 int main(int argc, char** argv) {
     // "test_room persist": csak a mérések megőrzése (a mutánspróbákhoz; "persist fast": a valós idejű mérések nélkül, "persist restart": csak az újraindítás)
     if (argc > 1 && std::string(argv[1]) == "persist") {
@@ -9278,6 +9808,13 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: az M1 szakasz sikeres\n");
         return 0;
     }
+    // "test_room zenges": a szoba zengései, az állandó zajok és a zajgörbe ("zenges ido": processzoridő, nem teszt)
+    if (argc > 1 && std::string(argv[1]) == "zenges") {
+        if (argc > 2 && std::string(argv[2]) == "ido") { zenges::timing(); return 0; }
+        zenges::all();
+        std::printf("\nSIKER: a zengés szakasz sikeres\n");
+        return 0;
+    }
     std::printf("==========================================\n");
     std::printf("Aqulify Szobamérő Mag Tesztek (include/room/)\n");
     std::printf("==========================================\n");
@@ -9341,6 +9878,7 @@ int main(int argc, char** argv) {
     testL4SumMeasure();
     testS5Alignment();
     testS1PreserveTarget();
+    zenges::all();
     k2remote::codecAndHub();
     k2remote::alignOffline();
     k2remote::pathTestOffline();
