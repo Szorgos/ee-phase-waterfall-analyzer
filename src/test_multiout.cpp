@@ -1680,6 +1680,11 @@ static void testM7BitExact() {
 /**
  * Időbeli egyezés: négy út azonos (teljes sávú) jellel. A kimeneteik minden váltás alatt és után mintáról mintára
  * azonosak, és a késleltetés annyi, amennyit a fő lánc jelent.
+ *
+ * Egy kivétel van: 192 kHz-en az x8-as, szűrős túlmintavétel (20-as mód) 1,536 MHz-en futó float aluláteresztője a
+ * kerekítés miatt a múltjára is emlékszik, ezért a később visszakapcsolt (üres állapotból induló) út és a külön indított
+ * motor kimenete ugyanannál a mintánál szól, de nem bitre azonos. Mérve (x86, 4 utasításkészlet, 40 véletlenmag): legfeljebb
+ * 2,0e-5; a határ 5e-5 (−86 dBFS). Az együtt induló utaknál itt is bitre egyezés kell.
  */
 static void testM7Timing() {
     std::printf("\n-- M7: az utak váltás után is egyszerre szólnak --\n");
@@ -1698,6 +1703,16 @@ static void testM7Timing() {
             const size_t n = static_cast<size_t>(sr * 0.25), blk = 480;
             const auto s = music(n, sr, 9, 0.95);
             bool same = true;
+            const bool rounds = ovs == 20 && sr > 176000.0;
+            double diff = 0.0;   // a visszatérő utak legnagyobb eltérése az 1.-től
+            auto returnedWays = [&](const Outs& o, size_t from) {
+                for (int k = 1; k < 4; ++k)
+                    for (size_t i = from; i < n; ++i) {
+                        const double e = std::fabs(static_cast<double>(o.L[k][i]) - o.L[0][i]);
+                        diff = std::max(diff, e);
+                        same = same && e <= (rounds ? 5e-5 : 0.0);   // NaN-ra is hamis
+                    }
+            };
             auto equalWays = [&](const Outs& o) {
                 for (int k = 1; k < 4; ++k) same = same && o.L[k] == o.L[0] && o.R[k] == o.R[0];
             };
@@ -1708,7 +1723,7 @@ static void testM7Timing() {
             const Outs ref = fresh.run(s, s, blk);
             double off = 0.0;
             for (size_t i = n / 2; i < n; ++i) off = std::max(off, std::fabs(static_cast<double>(first.L[1][i]) - ref.L[1][i]));
-            same = same && off < 1e-5;
+            same = same && off < (rounds ? 5e-5 : 1e-5);
             const size_t mid = n / blk / 3;
             equalWays(g.run(s, s, blk, [&](size_t b) { if (b == mid) { c.outputs[0].chain.set(kFlagLimiter, false); g.apply(c); } }));
             equalWays(g.run(s, s, blk, [&](size_t b) { if (b == mid) { c.outputs[0].chain.set(kFlagLimiter, true); g.apply(c); } }));
@@ -1733,7 +1748,7 @@ static void testM7Timing() {
             c.outputs[2].enabled = true;
             g.apply(c);
             o = g.run(s, s, blk);
-            for (int k = 1; k < 4; ++k) same = same && std::equal(o.L[k].begin() + tail, o.L[k].end(), o.L[0].begin() + tail);
+            returnedWays(o, tail);
             c.numOutputs = 2;
             c.outputs[0].chain.limLookaheadMs = 4.0f;   // közben más késleltetés: a visszatérő utaknak is ez kell
             g.apply(c);
@@ -1741,7 +1756,7 @@ static void testM7Timing() {
             c.numOutputs = 4;
             g.apply(c);
             o = g.run(s, s, blk);
-            for (int k = 1; k < 4; ++k) same = same && std::equal(o.L[k].begin() + tail, o.L[k].end(), o.L[0].begin() + tail);
+            returnedWays(o, tail);
             // Impulzus: a jelentett késleltetésnél szól
             std::vector<float> z(n, 0.0f);
             g.run(z, z, blk);
@@ -1752,8 +1767,8 @@ static void testM7Timing() {
             const auto alone = chainAlone(c.outputs[0].chain, z, sr, 1.0f);
             bool at = want > 0 && peakAt(alone) >= want;
             for (int k = 0; k < 4; ++k) at = at && peakAt(o.L[k]) == peakAt(alone) && std::fabs(o.L[k][peakAt(alone)] - alone[peakAt(alone)]) < 1e-6f;
-            CHECK(same && at, "%6.0f Hz, túlmintavétel %2d: a négy út minden váltásnál mintáról mintára együtt, és a láncéval egy időben (jelentett késleltetés: %zu minta)",
-                  sr, ovs, want);
+            CHECK(same && at, "%6.0f Hz, túlmintavétel %2d: a négy út minden váltásnál mintáról mintára együtt, és a láncéval egy időben (jelentett késleltetés: %zu minta; eltérés: visszatérő út %.2g, külön motor %.2g)",
+                  sr, ovs, want, diff, off);
         }
     }
     // Az utak összege limiterrel is egyenes
