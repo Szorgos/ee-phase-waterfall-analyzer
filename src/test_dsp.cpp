@@ -2357,6 +2357,100 @@ static void testAutogain() {
           loaded10.monoCompare == 0, "v10 paraméterfájl betöltése: célszint megmarad, mono határ 100 Hz, Bass / Mono A/B ki");
 }
 
+namespace k18test {
+
+static ParamData eqBands(int32_t mode, std::initializer_list<std::array<float, 3>> bands, int32_t filterMode) {
+    ParamData d = transparentParams();
+    d.set(kFlagEq, true);
+    d.eqMode = mode;
+    d.numBands = 0;
+    for (const auto& b : bands) {
+        auto& t = d.bands[d.numBands++];
+        t.type = static_cast<int32_t>(EqBandType::Bell);
+        t.mode = filterMode;
+        t.freq = b[0];
+        t.q = b[1];
+        t.gainDb = b[2];
+    }
+    return d;
+}
+
+static const double kTones[] = { 20.3, 24.7, 29.6, 33.0, 37.7, 40.0, 43.1, 47.9, 55.3, 63.0, 71.9, 87.4, 102.6, 131.0, 187.0, 1000.0 };
+static constexpr size_t kN = std::size(kTones);
+
+/** A kTones hangok összege, hangonként `amp`. */
+static std::vector<float> tones(size_t n, double sr, double amp) {
+    std::vector<double> v(n, 0.0);
+    for (size_t k = 0; k < kN; ++k) {
+        const std::complex<double> w = std::polar(1.0, 2 * kPi * kTones[k] / sr);
+        std::complex<double> z = std::polar(amp, 1.7 * double(k * k));
+        for (size_t i = 0; i < n; ++i) { v[i] += z.imag(); z *= w; }
+    }
+    return { v.begin(), v.end() };
+}
+
+/** Egy hang amplitúdója a [from, vége) szakaszon, Blackman–Harris-ablakkal (a közeli hangok nem szólnak át). */
+static double amplitude(const std::vector<float>& x, size_t from, double f, double sr) {
+    const size_t n = x.size() - from;
+    const std::complex<double> w = std::polar(1.0, -2 * kPi * f / sr), u = std::polar(1.0, 2 * kPi / double(n));
+    std::complex<double> z(1, 0), a(1, 0), acc(0, 0);
+    double sum = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        const double c = a.real(), c2 = 2 * c * c - 1, c3 = c * (2 * c2 - 1);
+        const double b = 0.35875 - 0.48829 * c + 0.14128 * c2 - 0.01168 * c3;
+        acc += b * x[from + i] * z;
+        sum += b;
+        z *= w;
+        a *= u;
+    }
+    return 2.0 * std::abs(acc) / sum;
+}
+
+struct Case { const char* name; ParamData d; };
+
+} // namespace k18test
+
+/**
+ * K18: ami lineáris fázisú módban ténylegesen szól, az ±0,5 dB-en belül a megjelenített görbe (ee::Equalizer::response)
+ * 20 Hz-től.
+ */
+static void testEqLinearPhaseLowBands() {
+    using namespace k18test;
+    std::printf("[15c] EQ, lineáris fázis: mért átvitel = görbe a mély, keskeny sávoknál is\n");
+    const char* modeNames[] = { "IIR", "FIR", "FFT", "SPM" };
+    const int32_t bt = 0, apo = static_cast<int32_t>(EqFilterMode::ApoDr);
+    for (const uint32_t sr : { 44100u, 48000u, 96000u }) {
+        const size_t skip = size_t(2.0 * sr), len = size_t(4.0 * sr);
+        const std::vector<float> x = tones(skip + len, sr, 0.02);
+        for (int32_t mode = 1; mode <= 3; ++mode) {
+            const Case cases[] = {
+                { "40 Hz Q10 -9 dB", eqBands(mode, { { 40.0f, 10.0f, -9.0f } }, apo) },
+                { "30 Hz Q4,36 +6 dB", eqBands(mode, { { 30.0f, 4.36f, 6.0f } }, bt) },
+                { "5 sávos szobakorrekció", eqBands(mode, { { 31.5f, 6.0f, -8.0f }, { 44.0f, 5.0f, 4.0f }, { 62.0f, 8.0f, -10.0f },
+                                                            { 98.0f, 4.0f, -5.0f }, { 180.0f, 3.0f, -4.0f } }, apo) },
+            };
+            for (const Case& c : cases) {
+                ee::Equalizer eq;
+                eq.prepare(sr);
+                eq.setSampleRate(sr);
+                eq.update(c.d);
+                std::vector<float> L = x, R = x;
+                runBlocks([&](float* l, float* r, size_t m) { eq.process(l, r, m); }, L, R, 1024);
+                float f[kN], shown[kN], ph[kN];
+                for (size_t k = 0; k < kN; ++k) f[k] = static_cast<float>(kTones[k]);
+                ee::Equalizer::response(c.d, sr, f, kN, shown, ph);
+                double toShown = 0.0, atShown = 0.0;
+                for (size_t k = 0; k < kN; ++k) {
+                    const double g = 20 * std::log10(std::max(amplitude(L, skip, kTones[k], sr), amplitude(R, skip, kTones[k], sr)) / 0.02);
+                    if (std::abs(g - shown[k]) > toShown) { toShown = std::abs(g - shown[k]); atShown = kTones[k]; }
+                }
+                CHECK(toShown < 0.5, "%u Hz, %s, %s: mért - megjelenített görbe legfeljebb %.2f dB (%.1f Hz)", sr, modeNames[mode],
+                      c.name, toShown, atShown);
+            }
+        }
+    }
+}
+
 // IR-profilok: a tár fájlformátuma (ir.bin, 'AIRF') és a GUI "AEIS" üzenete
 static void testIrLibraryFormat() {
     std::printf("\n[IR-tár] fájlformátum és mentési üzenet\n");
@@ -6997,6 +7091,11 @@ int main(int argc, char** argv) {
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
         return g_fail ? 1 : 0;
     }
+    if (argc > 1 && std::strcmp(argv[1], "k18") == 0) {   // csak a lineáris fázisú EQ mély sávjainak tesztje (célzott futtatás)
+        testEqLinearPhaseLowBands();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     std::printf("========================================================\n");
     std::printf(" Aqulify DSP modulteszt (EasyEffects könyvtárak)\n");
     std::printf("========================================================\n");
@@ -7026,6 +7125,7 @@ int main(int argc, char** argv) {
     testAutogain();
     testEqLatency();
     testEqRateRank();
+    testEqLinearPhaseLowBands();
     testIrLibraryFormat();
     testOutStage();
     testSplitChannelChain();

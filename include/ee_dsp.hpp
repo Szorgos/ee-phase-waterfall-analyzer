@@ -158,8 +158,9 @@ public:
     void reset();
 
     /**
-     * Az EQ eredő átviteli függvénye (a sávok LSP-féle frekvenciamenete, ugyanazzal a decramp
-     * mintavételi frekvenciával, mint a feldolgozás). Nem valós idejű.
+     * Az EQ eredő átviteli függvénye, ahogy ténylegesen szól, ugyanazzal a decramp mintavételi frekvenciával, mint a
+     * feldolgozás. FIR / FFT / SPM módban a kernel véges frekvenciafelbontásával (automatikus kernelhossznál); a fázisban
+     * a kernel állandó késleltetése nincs benne. Nem valós idejű.
      */
     static void response(const ParamData& d, uint32_t sampleRate, const float* freqs, size_t count,
                          float* magDb, float* phaseDeg, size_t* latencySamples = nullptr, int channel = 0);

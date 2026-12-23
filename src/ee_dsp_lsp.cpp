@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -569,6 +570,44 @@ private:
     bool ok_ = false;
 };
 
+// ============================================================ a kernel felbontása (K18)
+//
+// A FIR / FFT / SPM kernel a görbét csak ráta / N lépésközű pontokban ismeri (automatikus hosszon kb. 11 Hz), a pontok
+// között pedig a szomszédos pontok súlyozott átlaga szól. A súly az ablak Fourier-transzformáltja, x a távolság lépésközben:
+//  - SPM: a keretek (N minta, N/2 lépés, sin²-es kimeneti ablak) időbeli átlagában a magnitúdó impulzusválaszára
+//    1 − |u| + sin(2π|u|) / 2π ablak hat (u = eltolás / N, −1..1); ennek transzformáltja sin²(πx) / (π²·x²·(1 − x²));
+//  - FFT: a kernel N hosszú Blackman–Nuttall-ablaka;
+//  - FIR: ugyanez, de a pontok értéke is simított: a magnitúdó a sávok impulzusválaszának első N mintájából készül, egy
+//    2N hosszú Blackman–Nuttall-ablak jobb felével szorozva (ezért itt a komplex átvitelt kell simítani, fele akkora x-szel).
+// A képlet a valódi feldolgozáson mért átvitellel egyezik (test_dsp [15c]). Egy 40 Hz-es, Q 10-es, −9 dB-es vágásból a
+// kernelben módtól, rátától és szűrőtípustól függően csak 1–3 dB marad.
+
+/** Egy kernel felbontása: a mód, a feldolgozás rátája (FIR-nél a decramppal együtt) és a hossz. */
+struct KernelShape {
+    dspu::equalizer_mode_t mode = dspu::EQM_BYPASS;
+    double rate = 0.0;
+    size_t n = 0;
+    double step() const { return rate / static_cast<double>(n); }
+};
+
+double spmWeight(double x) {
+    x = std::fabs(x);
+    if (x < 1e-6) return 1.0;
+    if (std::fabs(x - 1.0) < 1e-6) return 0.0;
+    constexpr double kPi = 3.14159265358979323846;
+    const double s = std::sin(kPi * x) / (kPi * x);
+    return s * s / (1.0 - x * x);
+}
+
+double blackmanNuttallWeight(double x) {
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double a[4] = { 0.3635819, 0.4891775, 0.1365995, 0.0106411 };   // dspu::windows::blackman_nuttall
+    const auto sinc = [](double v) { return std::fabs(v) < 1e-9 ? 1.0 : std::sin(kPi * v) / (kPi * v); };
+    double w = a[0] * sinc(x);
+    for (int j = 1; j < 4; ++j) w += 0.5 * a[j] * (sinc(x - j) + sinc(x + j));
+    return w;
+}
+
 /**
  * A dspu::Equalizer leszármazottja a kernel háttérszálas építéséhez (M2b): a kész kernelt két azonos rangú példány
  * között mutatócserével adja át, a kernel újraszámolása nélkül. Az IIR módot és a FIR kernelt a DoubleIir-rel
@@ -726,7 +765,108 @@ public:
         }
     }
 
+    /**
+     * A `k` kernellel ténylegesen megszólaló átvitel: a sávok simított magnitúdója (kernelGain). A fázis 0: a kernel lineáris
+     * fázisú, a késleltetése külön mező. Nem valós idejű (response()); a példány a sávokat már megkapta.
+     */
+    void kernelResponse(const KernelShape& k, double actualRate, const float* f, size_t count, float* magDb, float* phaseDeg) const {
+        for (size_t i = 0; i < count; ++i) {
+            // a feldolgozás a Nyquist-frekvenciáig tart; fölötte a görbe az utolsó értéket tartja
+            const double m = kernelGain(k, ~0u, std::min<double>(f[i], 0.5 * actualRate));
+            magDb[i] = static_cast<float>(20.0 * std::log10(std::max(m, 1e-6)));
+            phaseDeg[i] = 0.0f;
+        }
+    }
+    /** A sávok eredő átvitele, ahogy a double kaszkád szól (response(); nem valós idejű, a sávok a rebuild() után vannak). */
+    void exactChart(const float* f, size_t count, float* re, float* im) const {
+        for (size_t o = 0; o < count; o += kChartMax) chart(~0u, f + o, std::min(count - o, kChartMax), re + o, im + o);
+    }
+
 private:
+    /**
+     * A `mask` sávjainak eredő átvitele (a sávok a rebuild() után vannak; count legfeljebb kChartMax). Az APO-sávok double
+     * együtthatókkal, ahogy a double kaszkád számol: az LSP freq_chart() ezeket float-ban számolja, és magas rátán, mély
+     * sávnál több dB-t téved (40 Hz, Q 10: 192 kHz-en 1,6 dB, 384 kHz-en 9 dB).
+     */
+    static constexpr size_t kChartMax = 32;
+    void chart(uint32_t mask, const float* f, size_t count, float* re, float* im) const {
+        float r[kChartMax], m[kChartMax];
+        for (size_t k = 0; k < count; ++k) {
+            re[k] = 1.0f;
+            im[k] = 0.0f;
+        }
+        for (size_t i = 0; i < nFilters; ++i) {
+            if (!(mask >> i & 1u) || vFilters[i].inactive()) continue;
+            if (FilterPeek::kind(vFilters[i]) != FilterPeek::kApo || !sectionChart(vFilters[i], f, count, r, m))
+                vFilters[i].freq_chart(r, m, f, count);
+            for (size_t k = 0; k < count; ++k) {
+                const float a = re[k] * r[k] - im[k] * m[k];
+                im[k] = re[k] * m[k] + im[k] * r[k];
+                re[k] = a;
+            }
+        }
+    }
+
+    /** Egy sáv átvitele a double szakaszaiból. false, ha a sáv nem képezhető le. */
+    static bool sectionChart(const dspu::Filter& flt, const float* f, size_t count, float* re, float* im) {
+        DblSection s[FILTER_CHAINS_MAX];
+        const size_t n = filterSections(flt, s, FILTER_CHAINS_MAX);
+        if (n == SIZE_MAX) return false;
+        const double dw = 2.0 * 3.14159265358979323846 / static_cast<double>(FilterPeek::sampleRate(flt));
+        for (size_t k = 0; k < count; ++k) {
+            const std::complex<double> z1 = std::polar(1.0, -dw * f[k]), z2 = z1 * z1;
+            std::complex<double> h(1.0, 0.0);
+            for (size_t i = 0; i < n; ++i) h *= (s[i].b0 + s[i].b1 * z1 + s[i].b2 * z2) / (1.0 - s[i].a1 * z1 - s[i].a2 * z2);
+            re[k] = static_cast<float>(h.real());
+            im[k] = static_cast<float>(h.imag());
+        }
+        return true;
+    }
+
+    /** A `mask` sávjaiból épített kernel tényleges erősítése az `f` frekvencián (a képletek fent). */
+    double kernelGain(const KernelShape& k, uint32_t mask, double f) const {
+        constexpr int kInner = 10;   // FIR: a belső simítás ±5 lépése, felenként
+        const double step = k.step(), x = f / step;
+        const int half = k.mode == dspu::EQM_SPM ? 8 : 5;
+        const double first = std::floor(x) - half + 1;
+        float fr[kChartMax], re[kChartMax], im[kChartMax];
+        // a [0, ráta/2] tartományba tükrözött frekvencia; true: a tükörképen az átvitel konjugált
+        const auto fold = [&](double v, float& out) {
+            const bool neg = v < 0.0;
+            v = std::fabs(v);
+            const bool over = v > 0.5 * k.rate;
+            out = static_cast<float>(over ? k.rate - v : v);
+            return neg != over;
+        };
+        double sum = 0.0, wsum = 0.0;
+        if (k.mode != dspu::EQM_FIR) {
+            for (int i = 0; i < 2 * half; ++i) fold((first + i) * step, fr[i]);
+            chart(mask, fr, static_cast<size_t>(2 * half), re, im);
+            for (int i = 0; i < 2 * half; ++i) {
+                const double w = k.mode == dspu::EQM_SPM ? spmWeight(x - first - i) : blackmanNuttallWeight(x - first - i);
+                sum += w * std::hypot(re[i], im[i]);
+                wsum += w;
+            }
+            return std::fabs(sum / wsum);
+        }
+        for (int i = 0; i < 2 * half; ++i) {
+            bool conj[kChartMax];
+            for (int j = -kInner; j <= kInner; ++j) conj[j + kInner] = fold((first + i + 0.25 * j) * step, fr[j + kInner]);
+            chart(mask, fr, 2 * kInner + 1, re, im);
+            double sr = 0.0, si = 0.0, sw = 0.0;
+            for (int j = -kInner; j <= kInner; ++j) {
+                const double w = blackmanNuttallWeight(0.5 * j);
+                sr += w * re[j + kInner];
+                si += conj[j + kInner] ? -w * im[j + kInner] : w * im[j + kInner];
+                sw += w;
+            }
+            const double w = blackmanNuttallWeight(x - first - i);
+            sum += w * std::hypot(sr, si) / sw;
+            wsum += w;
+        }
+        return std::fabs(sum / wsum);
+    }
+
     /**
      * Az LSP Equalizer::reconfigure() FIR ága (lsp-dsp-units 1.0.38), egy különbséggel: az impulzusválasz a double
      * kaszkádból jön (az LSP-nél: sBank.impulse_response, float). Ha a sávok nem képezhetők le, marad az LSP
@@ -1505,7 +1645,8 @@ void Equalizer::reset() {
 void Equalizer::response(const ParamData& d, uint32_t sampleRate, const float* freqs, size_t count, float* magDb,
                          float* phaseDeg, size_t* latencySamples, int channel) {
     initDsp();
-    dspu::Equalizer eq;
+    const std::unique_ptr<AqEq> eqp(new AqEq());   // nagy példány: ne a hívó szál vermén legyen
+    AqEq& eq = *eqp;
     eq.init(EQ_FILTERS, 0);
     const uint32_t decramp = decrampFactor(d.eqDecramp, sampleRate);
     eq.set_mode(dspu::EQM_IIR);
@@ -1518,11 +1659,20 @@ void Equalizer::response(const ParamData& d, uint32_t sampleRate, const float* f
         eq.set_params(j, &fp);
     }
     std::vector<float> re(count), im(count);
-    eq.freq_chart(re.data(), im.data(), freqs, count);
+    eq.aqReconfigure();   // a sávok felépítése
+    eq.exactChart(freqs, count, re.data(), im.data());
     for (size_t i = 0; i < count; ++i) {
         const float m = std::hypot(re[i], im[i]);
         magDb[i] = 20.0f * std::log10(std::max(m, 1e-6f));
         phaseDeg[i] = std::atan2(im[i], re[i]) * 57.29577951f;
+    }
+    if (const dspu::equalizer_mode_t mode = get_eq_mode(d.eqMode); isKernelMode(mode) && sampleRate > 0) {
+        // Lineáris fázisú mód: ami ténylegesen szól, az élő út kernelhosszával
+        KernelShape k;
+        k.mode = mode;
+        k.rate = double(sampleRate) * (mode == dspu::EQM_FIR ? decramp : 1u);
+        k.n = size_t{1} << firRankFor(sampleRate);
+        eq.kernelResponse(k, sampleRate, freqs, count, magDb, phaseDeg);
     }
     if (latencySamples) {
         // A feldolgozás késleltetése ugyanígy beállított példányon (EQ mód + decramp túlmintavételezés)
