@@ -2,6 +2,7 @@
 // zita-convolver) és a teljes lánc a háttérszállal.
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -10,6 +11,7 @@
 #include <limits>
 #include <memory>
 #include <random>
+#include <string>
 #include <vector>
 
 #include "aether_chain.hpp"
@@ -27,6 +29,17 @@
 #include <generated/iso226/iso226-2023.h>
 #include <generated/iso226/fletcher_munson.h>
 #include <generated/iso226/robinson_dadson.h>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <tlhelp32.h>
+#endif
 
 using namespace ee_analyzer;
 
@@ -7452,7 +7465,155 @@ static void testInputSanitize() {
     }
 }
 
+#if defined(_WIN32)
+/** A folyamat szálainak azonosítói. */
+static std::vector<DWORD> processThreadIds() {
+    std::vector<DWORD> ids;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return ids;
+    THREADENTRY32 te{};
+    te.dwSize = sizeof(te);
+    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
+        if (te.th32OwnerProcessID == GetCurrentProcessId()) ids.push_back(te.th32ThreadID);
+    CloseHandle(snap);
+    return ids;
+}
+
+/** A `before` óta indult szálak prioritása (GetThreadPriority). */
+static std::vector<int> newThreadPriorities(const std::vector<DWORD>& before) {
+    std::vector<int> out;
+    for (DWORD id : processThreadIds()) {
+        if (std::find(before.begin(), before.end(), id) != before.end()) continue;
+        if (HANDLE h = OpenThread(THREAD_QUERY_INFORMATION, FALSE, id)) {
+            out.push_back(GetThreadPriority(h));
+            CloseHandle(h);
+        }
+    }
+    return out;
+}
+
+/**
+ * K32 (Windows): a hangszál a zita segédszálait bevárja, ezért azok nem futhatnak a normál programok mögött.
+ * 1. A konvolver és a Mono / Mélyvágás FIR minden segédszála TIME_CRITICAL. 2. Telített magoknál a process() nem áll
+ * meg. A határ 100 ms (a hangmotor periódusa 10 ms): a javítás nélkül a várakozás másodperces nagyságrendű, egy
+ * terhelt tesztgép ütemezési zaja viszont belefér. 3. A segédszálak FTZ | DAZ módban számolnak: nagyon halk jelnél
+ * nem adnak denormális mintát, és a CPU-idejük nem nő meg.
+ */
+static void testConvolverHelperPriority() {
+    std::printf("\n[K32] Konvolver-segédszálak prioritása (Windows)\n");
+    ee::ConvKernel k;
+    k.rate = 48000;
+    k.left.resize(32768);
+    for (size_t i = 0; i < k.left.size(); ++i)
+        k.left[i] = 0.01f * std::exp(-static_cast<float>(i) / 8000.0f) * static_cast<float>(std::cos(0.37 * static_cast<double>(i)));
+    k.right = k.left;
+
+    auto check = [](const char* what, const std::vector<int>& pri, size_t atLeast) {
+        size_t top = 0, below = 0;
+        std::string list;
+        for (int p : pri) {
+            top += p == THREAD_PRIORITY_TIME_CRITICAL;
+            below += p < THREAD_PRIORITY_NORMAL;
+            list += " " + std::to_string(p);
+        }
+        CHECK(top >= atLeast && below == 0, "%s: legalább %zu segédszál, mind TIME_CRITICAL (15); mért:%s", what, atLeast, list.c_str());
+    };
+    {
+        const std::vector<DWORD> before = processThreadIds();
+        ee::ZitaInstance fir;
+        CHECK(fir.initFir(std::vector<float>(k.left.begin(), k.left.begin() + 25201), 64, 2), "FIR-példány init (25201 együttható, 64-es blokk)");
+        check("Mono / Mélyvágás FIR", newThreadPriorities(before), 3);
+    }
+    const std::vector<DWORD> before = processThreadIds();
+    ee::ZitaInstance zi;
+    CHECK(zi.init(k, 480), "konvolver init (32768 minta, 480-as hívás)");
+    check("Convolver", newThreadPriorities(before), 2);
+
+    // Denormálisok: az IR első 4096 mintája 0, így a kimenetet csak a segédszálak adják. A hívó szál itt nem FTZ módban
+    // fut, ezért a segédszáltól jövő denormális minta eljut a kimenetig.
+    {
+        ee::ConvKernel tail = k;
+        std::fill(tail.left.begin(), tail.left.begin() + 4096, 0.0f);
+        tail.right = tail.left;
+        const bool clock = load::calibrateThreadCpuClock();
+        auto run = [&](float amp, size_t& denormal, size_t& nonzero) {
+            load::HelperCpuCounters cpu;
+            {
+                ee::ZitaInstance z;
+                z.setHelperCpuCounters(&cpu);
+                CHECK(z.init(tail, 480), "konvolver init (%.0e csúcsú jel)", static_cast<double>(amp));
+                std::mt19937 rng(32);
+                std::uniform_real_distribution<float> u(-1.0f, 1.0f);
+                std::vector<float> L(480), R(480);
+                for (int b = 0; b < 400; ++b) {
+                    for (size_t i = 0; i < L.size(); ++i) { L[i] = amp * u(rng); R[i] = amp * u(rng); }
+                    z.process(L.data(), R.data(), 480);
+                    for (float v : L) { denormal += std::fpclassify(v) == FP_SUBNORMAL; nonzero += v != 0.0f; }
+                }
+            }   // a példány törlése bevárja a segédszálakat: a számláló végleges
+            double ms = 0.0;
+            for (uint64_t ns : cpu.snapshot().levelCpuNs) ms += static_cast<double>(ns) * 1e-6;
+            return ms;
+        };
+        size_t d0 = 0, n0 = 0, d1 = 0, n1 = 0, dx = 0, nx = 0;
+        const double normalMs = run(0.25f, d0, n0);
+        const double quietMs = std::max(run(1e-37f, dx, nx), run(1e-38f, d1, n1));   // 1e-38: már a bemenet is denormális
+        CHECK(n0 > 100000 && d0 == 0, "rendes jelnél a segédszálak kimenete megvan (%zu nem nulla minta)", n0);
+        CHECK(d1 == 0, "nagyon halk jelnél a segédszálak nem adnak denormális mintát (%zu db)", d1);
+        CHECK(clock && normalMs > 0.0 && quietMs < 4.0 * normalMs, "a segédszálak CPU-ideje nagyon halk jelnél nem nő meg (%.1f ms, rendes jelnél %.1f ms)",
+              quietMs, normalMs);
+    }
+
+    // Két magra szűkítve, négy normál prioritású terhelő szál mellett
+    DWORD_PTR own = 0, sys = 0, two = 0;
+    if (GetProcessAffinityMask(GetCurrentProcess(), &own, &sys)) {
+        int n = 0;
+        for (int b = static_cast<int>(8 * sizeof(DWORD_PTR)) - 1; b >= 0 && n < 2; --b)
+            if (own & (static_cast<DWORD_PTR>(1) << b)) { two |= static_cast<DWORD_PTR>(1) << b; ++n; }
+    }
+    const bool pinned = two != 0 && SetProcessAffinityMask(GetCurrentProcess(), two);
+    CHECK(pinned, "a folyamat két magra szűkítve");
+    std::atomic<bool> stop{false};
+    std::vector<std::thread> load;
+    for (int i = 0; i < 4; ++i)
+        load.emplace_back([&stop] {
+            volatile double x = 1.0;
+            while (!stop.load(std::memory_order_relaxed)) x = x * 1.0000001 + 1e-9;
+        });
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    size_t calls = 0, late = 0, over = 0;
+    double worst = 0.0;
+    std::thread audio([&] {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        std::vector<float> L(480), R(480);
+        for (; calls < 500 && over < 3; ++calls) {
+            for (size_t i = 0; i < L.size(); ++i) L[i] = R[i] = 0.25f * static_cast<float>(std::sin(0.05 * static_cast<double>(calls * 480 + i)));
+            const auto t0 = std::chrono::steady_clock::now();
+            zi.process(L.data(), R.data(), 480);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            worst = std::max(worst, ms);
+            late += ms > 10.0;
+            over += ms > 100.0;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    });
+    audio.join();
+    stop = true;
+    for (auto& t : load) t.join();
+    if (pinned) SetProcessAffinityMask(GetCurrentProcess(), own);
+    std::printf("   -> %zu hívás telített magok mellett: a leghosszabb process() %.2f ms, 10 ms fölött %zu\n", calls, worst, late);
+    CHECK(calls == 500 && over == 0 && !zi.failed(), "telített magoknál a hangszál nem áll meg (100 ms fölött %zu)", over);
+}
+#else
+static void testConvolverHelperPriority() {}   // Linuxon és macOS-en a prioritás változatlan
+#endif
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "k32") == 0) {   // csak a konvolver-segédszálak prioritása (Windows; célzott futtatás)
+        testConvolverHelperPriority();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "nan") == 0) {   // csak a bemeneti NaN-szűrő tesztje (célzott futtatás)
         testInputSanitize();
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
@@ -7503,6 +7664,7 @@ int main(int argc, char** argv) {
     testSubsonicBeforeBass();
     testConvolverToggle();
     testConvolverRateChange();
+    testConvolverHelperPriority();
     testAbCompare();
     testMonoFirResponse();
     testSubsonicFirFormula();
