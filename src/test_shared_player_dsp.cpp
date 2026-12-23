@@ -309,7 +309,7 @@ static void testMeasurement() {
         CHECK(std::abs(music + 32.0) < 1.0, "zene közben: %.2f dB (EQ -20, előerősítés -6, konvolver -6) – %s", music, what);
         r.player->stop();
 
-        r.dsp->setParams(measureBypassParams(user, MeasureBypass::Full));   // mint a híd setMeasureBypass-a, a mérőjel előtt
+        r.dsp->setParams(measureBypassParams(user, MeasureBypass::Full));   // mint a motor kapuja (ParamGate), a mérőjel előtt
         r.player->open(twoToneWav(), nullptr, 0, /*bypassUpsample=*/true);
         auto x = r.runWith(kSr, blocks);
         CHECK(std::abs(levelDb(x)) < 0.01 && std::abs(levelDb(x, 5000)) < 0.01, "sima mérés: 1 kHz %.3f dB, 5 kHz %.3f dB – %s",

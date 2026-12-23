@@ -17,13 +17,16 @@
  *    A/B összehasonlító kapcsolók (az eredeti jel szólna) kikapcsolnak, mert az ellenőrző mérésnek a korrekciót
  *    kell mérnie.
  *
- * A számolás tiszta függvény (nincs állapota): a híd (ws_bridge.hpp, setMeasureBypass) a mérés előtti beállításból
- * számolja, és a meglévő úton (setParams → paraméterblokk, seqlock) adja át a valós idejű szálnak. A mérés végén a
- * híd a mérés előtti beállítást állítja vissza (Off).
+ * A számolás tiszta függvény (measureBypassParams). A motorok a ParamGate-en át használják: az a felhasználó
+ * beállítását és a mérési módot külön tartja, ezért a mérési lánc csak a hangszálhoz jut el, a mentett beállításhoz és
+ * a kliensekhez nem.
  */
 #include "param_block.hpp"
 
 #include <cstdint>
+#include <functional>
+#include <mutex>
+#include <utility>
 
 namespace aqulify::room {
 
@@ -71,5 +74,70 @@ inline ee_analyzer::ParamData measureBypassParams(const ee_analyzer::ParamData& 
     }
     return p;
 }
+
+/**
+ * A felhasználó beállítása és az élő lánc szétválasztása (K1, K6). A motor `user` változója (ezt menti a lemezre, és ezt
+ * kapják a kliensek) mindig a felhasználó beállítása; az élő láncot (hangszál, a lejátszó lánca, Windowson a plugin
+ * közös memóriája) a `publish` kapja:
+ *  - mérésen kívül a felhasználó beállítását;
+ *  - mérés alatt a mérés kezdetén érvényes beállításból számolt mérési láncot. Ami mérés közben változik, az a `user`-be
+ *    kerül (és mentődik), de csak a mérés végén szólal meg, így a futó mérést nem rontja el.
+ * Bármely (nem valós idejű) szálról hívható. A kiszámítás és a kiküldés egy zár (orderMu_) alatt fut, ezért két író
+ * sorrendje nem cserélődhet fel. Zársorrend: orderMu_ → userMu; a publish a userMu nélkül fut, és nem hívhatja vissza a
+ * kaput.
+ */
+class ParamGate {
+public:
+    using Publish = std::function<void(const ee_analyzer::ParamData& live)>;
+
+    ParamGate(std::mutex& userMu, ee_analyzer::ParamData& user, Publish publish)
+        : userMu_(userMu), user_(user), publish_(std::move(publish)) {}
+
+    /** A felhasználó beállításának módosítása: az edit(ParamData&) a userMu alatt fut. */
+    template <class Edit>
+    void update(Edit&& edit) {
+        std::lock_guard<std::mutex> order(orderMu_);
+        updateLocked(std::forward<Edit>(edit));
+    }
+
+    /** Mérési mód be (Full / Verify) vagy ki (Off: a felhasználó mostani beállítása szól). */
+    void setMode(MeasureBypass mode) {
+        std::lock_guard<std::mutex> order(orderMu_);
+        if (mode == mode_) return;
+        mode_ = mode;
+        ee_analyzer::ParamData live;
+        {
+            std::lock_guard<std::mutex> lk(userMu_);
+            live = measureBypassParams(user_, mode);
+        }
+        publish_(live);
+    }
+
+    /** Leállítás: a mérési mód megszűnik, és a módosított beállítás mérés közben is azonnal érvényes. */
+    template <class Edit>
+    void updateAndEndMeasure(Edit&& edit) {
+        std::lock_guard<std::mutex> order(orderMu_);
+        mode_ = MeasureBypass::Off;
+        updateLocked(std::forward<Edit>(edit));
+    }
+
+private:
+    template <class Edit>
+    void updateLocked(Edit&& edit) {
+        ee_analyzer::ParamData live;
+        {
+            std::lock_guard<std::mutex> lk(userMu_);
+            edit(user_);
+            live = user_;
+        }
+        if (mode_ == MeasureBypass::Off) publish_(live);
+    }
+
+    std::mutex& userMu_;
+    ee_analyzer::ParamData& user_;
+    Publish publish_;
+    std::mutex orderMu_;
+    MeasureBypass mode_ = MeasureBypass::Off;   // orderMu_ alatt
+};
 
 } // namespace aqulify::room

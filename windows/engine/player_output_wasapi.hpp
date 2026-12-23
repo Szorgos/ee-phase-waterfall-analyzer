@@ -292,7 +292,7 @@ public:
     void lock() override { renderMutex_.lock(); }
     void unlock() override { renderMutex_.unlock(); }
 
-    /** Tekerés: a WASAPI-puffer eldobását a szál végzi (Stop + Reset), a következő ébredéskor. */
+    /** Tekerés: a WASAPI-puffer eldobását (Stop + Reset) és a DSP-lánc ürítését a szál végzi, a következő ébredéskor. */
     void flush() override {
         consumed_ = 0;      // a pozíció a tekerés helyétől indul (a szál a saját számlálóit is nullázza)
         flushReq_ = true;
@@ -300,6 +300,13 @@ public:
     }
 
     uint64_t consumedFrames() const override { return flushReq_.load() ? 0 : consumed_.load(); }
+    /**
+     * A motor láncának késleltetése (K16): csak futó kizárólagos PCM-folyamnál. Megosztott módban a lánc az Equalizer
+     * APO-ban fut, DoP-nál kimarad, megszűnt eszköznél pedig a kimenet nem halad: ott 0.
+     */
+    uint64_t dspLatencyFrames() const override {
+        return dsp_ && exclusiveOn_.load() && !dopOn_.load() ? dsp_->latencySamples() : 0;
+    }
 
     /** float → az eszköz egész formátuma; false, ha valamelyik minta nem esett pontosan a rácsra (nem bitpontos). */
     static bool convert(const float* in, BYTE* out, size_t samples, const WasapiFormat& f) {
@@ -781,6 +788,8 @@ private:
                 stream->started = false;
                 written_ = 0;
                 consumed_ = 0;
+                // A lánc késleltető vonala is ürül, itt, a kimenet szálán: a flush előtti hang tekerés után nem szólal meg
+                if (dsp_ && stream->exclusive && !stream->dop) dsp_->flush();
                 flushReq_ = false;
             }
             if (active_ && !stream->started) {

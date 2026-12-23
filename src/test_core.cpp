@@ -5123,6 +5123,23 @@ static void testBridgeApplyMeasurementSplit() {
     bridge.stop();
 }
 
+static bool sameParams(const ParamData& a, const ParamData& b) { return std::memcmp(&a, &b, sizeof(ParamData)) == 0; }
+
+/**
+ * A motorok bekötése a hídteszthez: a setParams és a setMeasureMode a valódi ParamGate-en át megy. A `cur` a felhasználó
+ * beállítása (a motorban ez mentődik), a `live` az, ami a hangszálhoz jut (mérés alatt a mérési lánc). Mindkettő a `mu` alatt.
+ */
+struct GateU1 {
+    ParamData live;
+    aqulify::room::ParamGate gate;
+    GateU1(std::mutex& mu, ParamData& cur)
+        : live(cur), gate(mu, cur, [this, &mu](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); live = p; }) {}
+    void wire(BridgeCallbacks& cb) {
+        cb.setParams = [this](const ParamData& p) { gate.update([&](ParamData& user) { user = p; }); };
+        cb.setMeasureMode = [this](aqulify::room::MeasureBypass m) { gate.setMode(m); };
+    }
+};
+
 /**
  * U1: digitális hurok a hídteszthez. A playerOpen a mérőjel-fájlt (32 bites float sztereó WAV) ide teszi; az
  * álmikrofon a felvétel végén a bal + jobb összegét adja vissza a lejátszás pillanatától, 10 ms késéssel és nagyon
@@ -5240,11 +5257,12 @@ static void testBridgeMeasureVerifyU1() {
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cb.sampleRate = [] { return 48000.0; };
     cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
-    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    GateU1 gate(mu, cur);
+    gate.wire(cb);
     LoopU1 loop;
     cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
     cb.playerOpen = [&](const std::string& path, std::string&) {
-        { std::lock_guard<std::mutex> lk(mu); atPlay.push_back(cur); }
+        { std::lock_guard<std::mutex> lk(mu); atPlay.push_back(gate.live); }   // ami a hangszálhoz jutott
         return loop.play(path);
     };
     cb.playerStop = [] {};
@@ -5267,7 +5285,7 @@ static void testBridgeMeasureVerifyU1() {
         while (!f() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         return f();
     };
-    auto isUser = [&] { std::lock_guard<std::mutex> lk(mu); return std::memcmp(&cur, &user, sizeof(ParamData)) == 0; };
+    auto isUser = [&] { std::lock_guard<std::mutex> lk(mu); return sameParams(gate.live, user) && sameParams(cur, user); };
     const ParamData full = aqulify::room::measureBypassParams(user, aqulify::room::MeasureBypass::Full);
 
     const char* reqs[] = {
@@ -5355,6 +5373,111 @@ static void testBridgeMeasureVerifyU1() {
 }
 
 /**
+ * K1 + K6: a mérés idejére kikapcsolt lánc nem kerülhet a felhasználó beállítása (a mentett beállítás és a kliensek
+ * state üzenete) közé, és ami mérés közben változik, az nem veszhet el.
+ *  1. a kapu (ParamGate) magában, mindkét mérési móddal;
+ *  2. a valódi hídon: futó mérés közben csatlakozó második kliens és mérés közbeni állítás.
+ */
+static void testMeasureKeepsUserChainK1() {
+    std::printf("[25h] A felhasználó beállítása mérés alatt is a sajátja (K1, K6)\n");
+    using aqulify::room::MeasureBypass;
+    ParamData user = transparentParams();
+    user.set(kFlagInitialized, true);
+    user.set(kFlagEq, true);
+    user.set(kFlagLimiter, true);
+    user.preampDb = -6.0f;
+    user.subsonicHz = 30;
+    user.numBands = 1;
+    user.bands[0].freq = 63.0f;
+    user.bands[0].gainDb = -5.0f;
+
+    for (const MeasureBypass mode : { MeasureBypass::Full, MeasureBypass::Verify }) {
+        const char* name = mode == MeasureBypass::Full ? "Full" : "Verify";
+        std::mutex mu;
+        ParamData cur = user;
+        std::vector<ParamData> pub;
+        aqulify::room::ParamGate gate(mu, cur, [&](const ParamData& p) { pub.push_back(p); });
+        const ParamData meas = aqulify::room::measureBypassParams(user, mode);
+        gate.setMode(mode);
+        CHECK(pub.size() == 1 && sameParams(pub.back(), meas), "K1.1 %s: a hangszál a mérési láncot kapja", name);
+        CHECK(sameParams(cur, user), "K1.1 %s: a mentendő beállítás a felhasználóé marad (előerősítés %.1f dB, EQ %d, mélyvágás %d Hz)",
+              name, cur.preampDb, cur.has(kFlagEq) ? 1 : 0, cur.subsonicHz);
+        ParamData edited = user;
+        edited.preampDb = -3.0f;
+        gate.update([&](ParamData& u) { u = edited; });
+        CHECK(sameParams(cur, edited), "K1.2 %s: a mérés közbeni állítás a mentendő beállításba kerül", name);
+        CHECK(sameParams(pub.back(), meas), "K1.2 %s: a futó mérés láncát nem változtatja meg", name);
+        gate.setMode(MeasureBypass::Off);
+        CHECK(sameParams(pub.back(), edited) && sameParams(cur, edited), "K1.3 %s: a mérés végén a mérés közben állított lánc szól", name);
+        const size_t n = pub.size();
+        gate.setMode(MeasureBypass::Off);
+        CHECK(pub.size() == n, "K1.3 %s: az ismételt kikapcsolás nem küld újra", name);
+        // Leállítás futó mérés közben: az alaplánc azonnal kimegy, és a mérés késői kikapcsolása sem írja felül
+        gate.setMode(mode);
+        gate.updateAndEndMeasure([](ParamData& u) { u = transparentParams(); });
+        gate.setMode(MeasureBypass::Off);
+        CHECK(sameParams(pub.back(), transparentParams()) && sameParams(cur, transparentParams()), "K1.4 %s: leállításkor az alaplánc megy ki", name);
+    }
+
+    std::mutex mu;
+    ParamData cur = user;
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    GateU1 gate(mu, cur);
+    gate.wire(cb);
+    LoopU1 loop;
+    std::atomic<int> plays{ 0 };
+    cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
+    cb.playerOpen = [&](const std::string& path, std::string&) { const bool ok = loop.play(path); ++plays; return ok; };
+    cb.playerStop = [] {};
+    WebSocketBridge bridge(28935);
+    const bool started = bridge.start(cb);
+    CHECK(started, "K1: a híd elindul a 28935-ös porton");
+    if (!started) return;
+    net::socket_t s = wsConnectLive(28935, "/");
+    CHECK(s != net::kInvalidSocket, "K1: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    auto waitUntil = [](const std::function<bool()>& f, int ms) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (!f() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return f();
+    };
+    // 15 s-os mérőjel: a lépések alatt a mérés biztosan fut (a végén leállítjuk)
+    wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":15,"level_db":-20})");
+    CHECK(waitUntil([&] { return plays.load() == 1; }, 5000), "K1.5: a mérőjel szól");
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(!gate.live.has(kFlagEq) && gate.live.preampDb == 0.0f && gate.live.subsonicHz == 0, "K1.5: a hangszálon a mérési lánc van");
+        CHECK(sameParams(cur, user), "K1.5: a mentendő beállítás érintetlen");
+    }
+    std::string first;
+    net::socket_t s2 = wsConnectLive(28935, "/", &first);
+    CHECK(s2 != net::kInvalidSocket, "K6: második kliens csatlakozik mérés közben");
+    if (s2 != net::kInvalidSocket) {
+        const std::string st = first + wsWaitFor(s2, "\"modules\"", 3000);
+        CHECK(st.find("\"preamp\":-6.00") != std::string::npos && st.find("\"modules\":{\"eq\":1") != std::string::npos &&
+                  st.find("\"subsonicHz\":30") != std::string::npos,
+              "K6: a második kliens a felhasználó beállítását látja (-6 dB, EQ be, mélyvágás 30 Hz)");
+        wsSendText(s2, R"({"type":"set_preamp","val":-3})");
+        CHECK(waitUntil([&] { std::lock_guard<std::mutex> lk(mu); return cur.preampDb == -3.0f; }, 3000), "K1.6: mérés közben állított előerősítés: -3 dB");
+        std::lock_guard<std::mutex> lk(mu);
+        CHECK(cur.has(kFlagEq) && cur.subsonicHz == 30 && gate.live.preampDb == 0.0f && !gate.live.has(kFlagEq),
+              "K1.6: az EQ és a mélyvágás megmaradt, a futó mérés lánca nem változott");
+    }
+    wsSendText(s, R"({"type":"stop_measurement"})");
+    ParamData want = user;
+    want.preampDb = -3.0f;
+    CHECK(waitUntil([&] { std::lock_guard<std::mutex> lk(mu); return sameParams(gate.live, want) && sameParams(cur, want); }, 5000),
+          "K1.7: a mérés után a felhasználó láncában a mérés közbeni állítás is szól (előerősítés %.1f dB)", gate.live.preampDb);
+    CHECK(waitMeasureIdle(s), "K1.7: a mérés munkaszála befejeződött");
+    if (s2 != net::kInvalidSocket) net::closeSocket(s2);
+    net::closeSocket(s);
+    bridge.stop();
+}
+
+/**
  * K2/1: a kalibrációtár a valódi hídon (mic_cal_*, state.caps, start_measurement cal_id). Jogosultság valódi távoli
  * kliensekkel (nem admin, hamis "admin" mező, admin), szórás, a cal_points elsőbbsége, kötés a bemenet szerint, és
  * a measurement_result opcionális cal_* mezői a digitális hurkon (nincs hang, nincs hardver).
@@ -5372,7 +5495,8 @@ static void testBridgeMicCalK2() {
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cb.sampleRate = [] { return 48000.0; };
     cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
-    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    GateU1 gate(mu, cur);
+    gate.wire(cb);
     cb.saveRemote = [&](const std::string& s) { std::lock_guard<std::mutex> lk(mu); savedRemote = s; return true; };
     cb.loadRemote = [&] { std::lock_guard<std::mutex> lk(mu); return savedRemote; };
     LoopU1 loop;
@@ -5566,12 +5690,13 @@ static void testBridgeRefineU2() {
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cb.sampleRate = [] { return 48000.0; };
     cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
-    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    GateU1 gate(mu, cur);
+    gate.wire(cb);
     LoopU1 loop;
     cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
     cb.playerOpen = [&](const std::string& path, std::string&) {
         ParamData p;
-        { std::lock_guard<std::mutex> lk(mu); p = cur; }
+        { std::lock_guard<std::mutex> lk(mu); p = gate.live; }
         loop.eq.clear();   // a hurok a lánc peaking sávjait játssza le, ha az EQ bent van (Verify mód)
         if (p.flags & kFlagEq)
             for (uint32_t i = 0; i < p.numBands; ++i)
@@ -5594,7 +5719,7 @@ static void testBridgeRefineU2() {
         while (!f() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         return f();
     };
-    auto isUser = [&] { std::lock_guard<std::mutex> lk(mu); return std::memcmp(&cur, &user, sizeof(ParamData)) == 0; };
+    auto isUser = [&] { std::lock_guard<std::mutex> lk(mu); return sameParams(gate.live, user) && sameParams(cur, user); };
 
     wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":0.5,"level_db":-20,"target":"flat"})");
     const std::string r0 = wsWaitFor(s, "\"measurement_result\"", 20000);
@@ -5671,12 +5796,13 @@ static void testBridgeVerifyIrF0() {
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cb.sampleRate = [] { return 48000.0; };
     cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
-    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    GateU1 gate(mu, cur);
+    gate.wire(cb);
     LoopU1 loop;
     cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
     cb.playerOpen = [&](const std::string& path, std::string&) {
         ParamData p;
-        { std::lock_guard<std::mutex> lk(mu); p = cur; }
+        { std::lock_guard<std::mutex> lk(mu); p = gate.live; }
         loop.eq.clear();   // a hurok a lánc peaking sávjait játssza le, ha az EQ bent van (Verify mód)
         if (p.flags & kFlagEq)
             for (uint32_t i = 0; i < p.numBands; ++i)
@@ -5829,7 +5955,8 @@ static void testBridgeExcessCommonB1() {
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cb.sampleRate = [] { return 48000.0; };
     cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
-    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    GateU1 gate(mu, cur);
+    gate.wire(cb);
     LoopU1 loop;
     cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
     cb.playerOpen = [&](const std::string& path, std::string&) { return loop.play(path); };
@@ -5976,7 +6103,8 @@ static void testBridgeMeasureSumL4() {
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cb.sampleRate = [] { return 48000.0; };
     cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
-    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    GateU1 gate(mu, cur);
+    gate.wire(cb);
     LoopU1 loop;
     int plays = 0;
     float monoPeak = 0.0f;   // a legutóbbi lejátszás összegének csúcsa (a hurok L + R-t vesz fel)
@@ -6068,7 +6196,8 @@ static void testBridgeBassJointL2() {
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cb.sampleRate = [] { return 48000.0; };
     cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
-    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    GateU1 gate(mu, cur);
+    gate.wire(cb);
     LoopU1 loop;
     cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
     cb.playerOpen = [&](const std::string& path, std::string&) { return loop.play(path); };
@@ -6748,7 +6877,8 @@ static void testBridgeRemoteMicK2() {
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cb.sampleRate = [] { return 48000.0; };
     cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
-    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    GateU1 gate(mu, cur);
+    gate.wire(cb);
     cb.saveRemote = [&](const std::string& s) { std::lock_guard<std::mutex> lk(mu); savedRemote = s; return true; };
     cb.loadRemote = [&] { std::lock_guard<std::mutex> lk(mu); return savedRemote; };
     LoopU1 loop;
@@ -6906,7 +7036,8 @@ static void testBridgeMeasurePersistN8() {
     cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
     cb.sampleRate = [] { return 48000.0; };
     cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
-    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    GateU1 gate(mu, cur);
+    gate.wire(cb);
     cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
     cb.playerOpen = [&](const std::string& path, std::string&) { return loop.play(path); };
     cb.playerStop = [] {};
@@ -7089,11 +7220,82 @@ static void testCrossoverGuard() {
     CHECK(mainOutput("", "magas", onlyHigh, zones).empty(), "fő kimenet, kijelölés nélkül: csak a magas út van jelen, néma");
     CHECK(mainOutput("", "", {}, {}).empty(), "fő kimenet: eszköz nélkül néma");
 
+    CHECK(xguard::lockTarget("dac_b", true, "dac_a") == "dac_b", "K4: kártyaváltás közben a kért eszközhöz köt, nem a régihez");
+    CHECK(xguard::lockTarget("dac_b", false, "dac_a") == "dac_a" && xguard::lockTarget("", false, "dac_a") == "dac_a",
+          "K4: hiányzó vagy ismeretlen kért eszköznél a mostani kimenet marad");
+
     xguard::ChannelLayoutGuard g;
     CHECK(!g.shrunk(2) && !g.shrunk(4) && !g.shrunk(4), "csatornaőr: változatlan vagy bővülő kiosztásnál szól");
     CHECK(g.shrunk(2) && g.shrunk(2), "csatornaőr: kiesett kártyánál néma, és az is marad");
     g.reset();
     CHECK(!g.shrunk(2), "csatornaőr: újraépítés után az új kiosztás az alap");
+}
+
+/**
+ * K11: mérés közbeni kimenetváltás. A profil mérés alatt nem tölt be, a mérés után a következő észlelés betölti; ha a
+ * kimenet a mérés végéig visszatért, nincs váltás. A döntés (OutputWatch) magában, utána a valódi hídon, futó méréssel.
+ */
+static void testAutoProfileDuringMeasureK11() {
+    std::printf("[27b] Automatikus profilváltás mérés közbeni kimenetváltásnál (K11)\n");
+    {
+        OutputWatch w;
+        CHECK(!w.observe("A", false, false) && !w.observe("A", false, false), "K11.1: az első észlelés csak rögzít");
+        CHECK(!w.observe("B", false, true) && !w.observe("B", false, true), "K11.1: mérés alatt A -> B: nincs váltás");
+        CHECK(w.observe("B", false, false) && !w.observe("B", false, false), "K11.1: a mérés utáni észlelés egyszer vált B-re");
+        CHECK(!w.observe("A", false, true) && !w.observe("B", false, true) && !w.observe("B", false, false),
+              "K11.2: mérés alatt B -> A -> B: a mérés után nincs váltás");
+        CHECK(w.observe("A", false, false), "K11.2: mérésen kívül az első új észlelés vált");
+        OutputWatch m;
+        CHECK(!m.observe("C", true, true) && m.observe("C", false, false), "K11.3: mérés alatt kért kimenet (első észlelés): utána vált");
+        OutputWatch n;
+        CHECK(n.observe("C", true, false) && !n.observe("C", false, false), "K11.3: mérésen kívül kért kimenet azonnal vált");
+    }
+
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    std::string presets = R"({"version":1,"active":"","presets":{"B profil":{"kind":"manual","bands":[{"type":1,"freq":200,"gain":2,"q":1}],"preamp":-2,"eqMode":0}}})";
+    autoprofile::OutputDevice dev{ "dac_a", "DAC A", "" };
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    GateU1 gate(mu, cur);
+    gate.wire(cb);
+    cb.getPresets = [&] { std::lock_guard<std::mutex> lk(mu); return presets; };
+    cb.setPresets = [&](const std::string& d) { std::lock_guard<std::mutex> lk(mu); presets = d; };
+    cb.loadAutoProfile = [] { return std::string(R"({"enabled":true,"mappings":{},"devices":{"dac_b":"B profil"}})"); };
+    cb.saveAutoProfile = [](const std::string&) { return true; };
+    std::atomic<int> polls{ 0 };   // hányszor kérdezte a híd a kimenetet
+    cb.currentOutputDevice = [&] { std::lock_guard<std::mutex> lk(mu); ++polls; return dev; };
+    LoopU1 loop;
+    std::atomic<int> plays{ 0 };
+    cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
+    cb.playerOpen = [&](const std::string& path, std::string&) { const bool ok = loop.play(path); ++plays; return ok; };
+    cb.playerStop = [] {};
+    WebSocketBridge bridge(28936);
+    const bool started = bridge.start(cb);
+    CHECK(started, "K11: a híd elindul a 28936-os porton");
+    if (!started) return;
+    net::socket_t s = wsConnectLive(28936, "/");
+    CHECK(s != net::kInvalidSocket, "K11: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    auto waitUntil = [](const std::function<bool()>& f, int ms) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (!f() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return f();
+    };
+    CHECK(waitUntil([&] { return polls.load() >= 2; }, 8000), "K11.4: a híd észlelte a kiinduló kimenetet (DAC A)");
+    wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":15,"level_db":-20})");
+    CHECK(waitUntil([&] { return plays.load() == 1; }, 5000), "K11.4: a mérőjel szól");
+    { std::lock_guard<std::mutex> lk(mu); dev = { "dac_b", "DAC B", "" }; }
+    const int p0 = polls.load();
+    CHECK(waitUntil([&] { return polls.load() >= p0 + 2; }, 8000), "K11.4: a híd mérés közben észlelte a DAC B-t");
+    { std::lock_guard<std::mutex> lk(mu); CHECK(cur.numBands == 0, "K11.4: mérés közben nem tölt be profilt"); }
+    wsSendText(s, R"({"type":"stop_measurement"})");
+    CHECK(waitUntil([&] { std::lock_guard<std::mutex> lk(mu); return cur.numBands == 1 && gate.live.numBands == 1; }, 8000),
+          "K11.5: a mérés után a DAC B profilja szól");
+    net::closeSocket(s);
+    bridge.stop();
 }
 
 int main(int argc, char** argv) {
@@ -7126,6 +7328,18 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "k2cal") {
         testBridgeMicCalK2();
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a K2/1 hídteszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
+    // "test_core k1": a felhasználó beállítása mérés alatt (K1, K6)
+    if (argc > 1 && std::string(argv[1]) == "k1") {
+        testMeasureKeepsUserChainK1();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a K1 teszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
+    // "test_core k11": profilváltás mérés közbeni kimenetváltásnál
+    if (argc > 1 && std::string(argv[1]) == "k11") {
+        testAutoProfileDuringMeasureK11();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a K11 teszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
     // "test_core u1": csak az U1 hídteszt (a mutánspróbákhoz)
@@ -7231,6 +7445,7 @@ int main(int argc, char** argv) {
     testBridgeMicCalK2();
     testBridgeMeasurePersistN8();
     testBridgeRemoteMicK2();
+    testMeasureKeepsUserChainK1();
     testBridgeMeasureVerifyU1();
     testBridgeRefineU2();
     testBridgeVerifyIrF0();
@@ -7244,6 +7459,7 @@ int main(int argc, char** argv) {
     testLiveSourceDecision();
     testBridgeLiveCap();
     testBridgeAutoProfile();
+    testAutoProfileDuringMeasureK11();
     testAutoProfileConvolverOff();
     testAutoProfilePhaseSmoothM2b();
 #ifdef __linux__

@@ -755,7 +755,9 @@ int main(int argc, char* argv[]) {
     std::mutex defMu;
     std::condition_variable defCv;
     bool defQuit = false;
+    uint64_t followAsked = 0, followDone = 0;   // soron kívüli kör kérése és a kiszolgált kérés sorszáma (defMu)
     std::thread defaultThread([&, hasStoredChoice = !initialSink.empty()] {
+        uint64_t serving = 0;   // a mostani kör kezdetekor érvényes kérés
         bool startup = true, warned = false;
         int volTick = 0;
         // Telepítéskor „N” (keep_default): amíg a felhasználó maga nem választja az Aqulify-t, nem vesszük át
@@ -765,8 +767,11 @@ int main(int argc, char* argv[]) {
         for (;;) {
             {
                 std::unique_lock<std::mutex> lk(defMu);
-                defCv.wait_for(lk, std::chrono::milliseconds(startup ? 300 : 1000), [&] { return defQuit; });
+                followDone = serving;
+                defCv.notify_all();
+                defCv.wait_for(lk, std::chrono::milliseconds(startup ? 300 : 1000), [&] { return defQuit || followAsked != serving; });
                 if (defQuit) return;
+                serving = followAsked;
             }
             std::string cur = runCapture("pactl get-default-sink");
             while (!cur.empty() && (cur.back() == '\n' || cur.back() == '\r' || cur.back() == ' ')) cur.pop_back();
@@ -880,11 +885,14 @@ int main(int argc, char* argv[]) {
                 continue;
             }
             defsink::Action a = defsink::decide(cur, others, startup, hasStoredChoice);
-            // Induláskor az élő keresztváltó fő kimenetét nem a rendszer alapértelmezett eszköze jelöli ki
-            if (startup && node.mainOutputLocked()) a.dspTarget.clear();
+            // Élő keresztváltó fő kimenetét nem a rendszer alapértelmezett eszköze jelöli ki: a hangpanelen választott kártya
+            // csak az alapértelmezettet állítja vissza az Aqulify-ra, a fő kimenet és a mentett kártya marad
+            const bool locked = node.mainOutputLocked();
+            if (locked) a.dspTarget.clear();
             // A DSP kimenete rögzített célt kap (a választott vagy a megjegyzett hangkártya). Előbb az alapértelmezett
             // áll át: a WirePlumber ekkor a „követő” streameket újrakötné, a saját kimenetünket máshová is
-            const std::string pinTarget = !a.dspTarget.empty() ? a.dspTarget : a.setDefault ? linux_store::loadOutputSink() : "";
+            const std::string pinTarget = !a.dspTarget.empty() ? a.dspTarget
+                                        : a.setDefault && (startup || !locked) ? linux_store::loadOutputSink() : "";
             if (!pinTarget.empty()) node.setPreferredOutput(pinTarget);
             if (a.setDefault) {
                 bool defOk = false;
@@ -921,6 +929,14 @@ int main(int argc, char* argv[]) {
         defCv.notify_all();
         if (defaultThread.joinable()) defaultThread.join();
     } };
+    // A rendszer kártyaváltását a figyelő legfeljebb 1 s késéssel követi. Ez egy most kezdődő, teljes kört vár meg, hogy a
+    // hívó már a váltás utáni kimenetet lássa. Hamis: a kör nem ért véget időben (a híd őrszeme 5 s után jelezne)
+    auto settleDefaultFollow = [&] {
+        std::unique_lock<std::mutex> lk(defMu);
+        const uint64_t mine = ++followAsked;
+        defCv.notify_all();
+        return defCv.wait_for(lk, std::chrono::seconds(3), [&] { return defQuit || followDone >= mine; }) && !defQuit;
+    };
 
     uint64_t readPos = 0;
     // Túlterhelés-figyelő: nő, ha új impulzusválasz kerül a láncba (a konvolver újraépül; a figyelő beállásnak veszi)
@@ -972,19 +988,22 @@ int main(int argc, char* argv[]) {
         return static_cast<double>(node.sampleRate.load());
     };
     cb.getParams = [&]() { std::lock_guard<std::mutex> lk(paramMutex); return current; };
+    // A `current` mindig a felhasználó beállítása (ez mentődik); az élő láncot a kapu küldi ki, mérés alatt a mérésit (K1)
+    aqulify::room::ParamGate paramGate(paramMutex, current, [&](const ParamData& live) {
+        liveTier.store(live.qualityTier);
+        node.params.write(live);
+#if defined(AQ_HAVE_ALSA)
+        if (playerDsp) playerDsp->setParams(live);
+#endif
+    });
     cb.setParams = [&](const ParamData& p) {
-        {
-            std::lock_guard<std::mutex> lk(paramMutex);
-            current = p;
-            liveTier.store(p.qualityTier);
+        paramGate.update([&](ParamData& user) {
+            user = p;
             dirty = true;
             lastChange = std::chrono::steady_clock::now();
-        }
-        node.params.write(p);
-#if defined(AQ_HAVE_ALSA)
-        if (playerDsp) playerDsp->setParams(p);
-#endif
+        });
     };
+    cb.setMeasureMode = [&](aqulify::room::MeasureBypass mode) { paramGate.setMode(mode); };
     cb.monoRuntime = [&](int zone, const ParamData& w) -> MonoRuntime {
         if (zone > 0) return zone < multiout::kMaxOutputs ? node.zoneChain(zone).monoRuntime(w) : MonoRuntime{};
 #if defined(AQ_HAVE_ALSA)
@@ -1408,6 +1427,13 @@ int main(int argc, char* argv[]) {
         if (!linux_store::saveMultiOut(*ms->c, *ms->t)) std::cerr << "[Több kimenet] Figyelem: a multiout.bin nem írható.\n";
     }, &s_multiSaver, 1000);
     cb.setMultiOut = [&](const multiout::MultiConfig& in, const std::array<std::string, 3>& sinks) {
+        // A keresztváltó az eszközéhez köti a fő kimenetet, ezért a bekapcsolása megvárja a folyamatban lévő kártyaváltást:
+        // különben a régi kártyán ragadna, és az lenne a mentett is. A multiMutex nélkül, mert azt a fő hurok is felveszi
+        if (xguard::crossoverLive(in) && !node.mainOutputLocked() && !settleDefaultFollow()) {
+            std::cerr << "[Több kimenet] A keresztváltó nem kapcsolt be: a rendszer kártyaváltása 3 s alatt nem fejeződött be. "
+                         "Próbáld újra.\n";
+            return;
+        }
         const std::vector<SinkInfo> phys = listPhysicalSinks();
         std::unique_lock<std::mutex> lk(multiMutex);
         autoCrossover = false;
@@ -1430,7 +1456,7 @@ int main(int argc, char* argv[]) {
         // A keresztváltó fő kimenetének eszköze a következő indításkor is ugyanaz legyen. A mentett eszköz eltérhet attól,
         // amelyen most szól (a rendszer kártyáját követte, vagy a mentett épp hiányzott)
         if (xguard::crossoverLive(c)) {
-            const std::string main = node.outputTarget();
+            const std::string main = node.resolveMainTarget();   // a kötött eszköz; a stream még épp átépülhet rá
             if (isSafeSinkName(main) && !pw_reconnect::isDummyOrNullSink(main) && main != linux_store::loadOutputSink())
                 linux_store::saveOutputSink(main);
         }
@@ -1689,15 +1715,7 @@ int main(int argc, char* argv[]) {
     // élő keresztváltót, amely kérdés nélkül visszaáll)
     auto applyRestoreParts = [&](const startup_restore::Parts& want) {
         if (want.chain) {
-            if (hasChain) {
-                std::lock_guard<std::mutex> lk(paramMutex);
-                current = savedChain;
-                liveTier.store(current.qualityTier);
-                node.params.write(current);
-#if defined(AQ_HAVE_ALSA)
-                if (playerDsp) playerDsp->setParams(current);
-#endif
-            }
+            if (hasChain) paramGate.update([&](ParamData& user) { user = savedChain; });
             if (hasIr) {
                 std::cout << "[Konvolver] Mentett impulzusválasz visszaállítva: " << savedIr.name << "\n";
                 loadChainEpoch.fetch_add(1, std::memory_order_relaxed);
