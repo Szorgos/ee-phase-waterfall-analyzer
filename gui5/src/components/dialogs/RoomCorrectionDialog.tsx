@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { translate, type LangCode } from "@/i18n";
-import { ageDays, calDiffers, measuredSpan, micDiffers, resolvedMicId } from "@/dsp/storedMeasurement";
+import { ageDays, calDiffers, measuredSpan, micDiffers, phoneNoticeKey, resolvedMicId } from "@/dsp/storedMeasurement";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { hasMicCalStore, useMicStore } from "@/store/micStore";
@@ -494,6 +494,8 @@ export function RoomCorrectionDialog() {
       />
     ) : null;
   const hasPoints = room.points.length > 0;
+  const phoneKey = (done || vdone) && room.result ? phoneNoticeKey(room.result) : null;
+  const phoneLow = phoneKey ? t(phoneKey) : null;
 
   return (
     <>
@@ -909,6 +911,11 @@ export function RoomCorrectionDialog() {
                         {resultRawLine}
                       </span>
                     )}
+                    {phoneLow && (
+                      <span className="text-[11px] text-ink-muted" data-testid="room-done-phone-low">
+                        {phoneLow}
+                      </span>
+                    )}
                     {humInfo}
                     {lowSnr && (
                       <div
@@ -976,6 +983,11 @@ export function RoomCorrectionDialog() {
                     {resultRawLine && (
                       <span className="text-[11px] text-ink-muted" data-testid="room-done-mic-raw">
                         {resultRawLine}
+                      </span>
+                    )}
+                    {phoneLow && (
+                      <span className="text-[11px] text-ink-muted" data-testid="room-done-phone-low">
+                        {phoneLow}
                       </span>
                     )}
                     {humInfo}
@@ -1046,7 +1058,7 @@ export function RoomCorrectionDialog() {
                             data-testid="room-append-no"
                           />
                           <span>
-                            <span className="text-ink">{t("meas.appendNo")}</span>
+                            <span className="text-ink">{t("meas.appendNo", { n: room.pointCount })}</span>
                             <span className="block text-[11px] text-ink-muted" data-testid="room-append-no-hint">
                               {t("meas.appendNoHint")}
                               {verifyCount > 0 && ` ${t("verify.newSeriesHint")}`}

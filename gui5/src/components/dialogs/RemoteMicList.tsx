@@ -149,7 +149,16 @@ export function RemoteMicList() {
       <div className="flex items-center gap-1.5 text-ink font-medium">
         <Smartphone size={13} aria-hidden="true" />
         <span>{t("rmic.title")}</span>
+        <span
+          className="px-1.5 rounded-sm border border-border text-[11px] font-normal text-ink-muted"
+          data-testid="rmic-experimental"
+        >
+          {t("rmic.experimental")}
+        </span>
       </div>
+      <p className="m-0 text-[11px] text-ink-muted" data-testid="rmic-experimental-why">
+        {t("rmic.experimentalWhy")}
+      </p>
 
       {remotes.length === 0 ? (
         <div className="text-[11px] text-ink-muted" data-testid="rmic-none">
@@ -167,7 +176,9 @@ export function RemoteMicList() {
             const lastResult = pathResults[micKey];
             const calId = bindings[micKey] ?? dev.cal_id;
             const cal = calId ? items.find((i) => i.id === calId) : null;
-            const blockedRes = { ok: false, reason: dev.path_reason ?? lastResult?.reason ?? "", checks: lastResult?.checks ?? {} };
+            // K26: a mentett tiltás utáni, azt nem változtató eredmény (túl halk, el sem indult…) is látsszon
+            const fresh = blocked && lastResult && pathVerdict(lastResult).kind !== "blocked" ? lastResult : null;
+            const blockedRes = { ok: false, reason: dev.path_reason ?? lastResult?.reason ?? "", checks: fresh ? {} : (lastResult?.checks ?? {}) };
             const verdict = blocked ? pathVerdict(blockedRes) : null;
             // Tiltott úthoz mindig tiltási szöveg jár (üres vagy ismeretlen okból az általános mondat)
             const sentences = blocked
@@ -184,7 +195,7 @@ export function RemoteMicList() {
             const timedOut = pathTimedOut === micKey;
             const canTest = connected && !testRunning && !busyOther;
             const nonRecBuiltin = dev.kind === "builtin" && !blocked && (path === "verified" || path === "verified_behavior") && dev.recommended !== true;
-            const showRetry = blocked && verdict?.offerRetry === true;
+            const showRetry = blocked && (fresh ? pathVerdict(fresh) : verdict)?.offerRetry === true;
 
             return (
               <li
@@ -301,6 +312,13 @@ export function RemoteMicList() {
                   </div>
                 )}
 
+                {fresh && !running && (
+                  <div className="flex flex-col gap-1 text-[11px] text-ink font-medium" role="status" data-testid="rmic-fresh">
+                    {verdictSentences(t, fresh).map((s, i) => (
+                      <span key={i}>{s}</span>
+                    ))}
+                  </div>
+                )}
                 {blocked && !running && sentences.length > 0 && (
                   <div className="flex flex-col gap-1 text-[11px] text-ink" data-testid="rmic-verdict">
                     {sentences.slice(1).map((s, i) => (

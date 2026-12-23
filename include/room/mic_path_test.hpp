@@ -41,7 +41,7 @@ constexpr double kJ1TolDb = 1.0;
 constexpr double kJ2MaxDb = 0.75;
 constexpr double kJ3TolDb = 1.0;
 constexpr double kJ4MinDb = 20.0;
-constexpr double kJ5MaxZero = 0.001;   // a ≥ 64 mintás nullasorozatok aránya
+constexpr double kJ5MaxZero = 0.001;   // a digitális csend (≥ 10 ms-os nullasorozatok: digitalSilenceRatio) aránya
 constexpr double kJ5MinNoiseDb = -120.0;
 constexpr double kJ6MaxDipDb = 20.0;
 constexpr double kJ7TolDb = 3.0;
@@ -169,7 +169,7 @@ struct Verdict {
 };
 
 /**
- * Bemenetek: a két blokk kiértékelése; a J5 nullasorozat-aránya a két előcsendben (a telefon eredeti mintáin);
+ * Bemenetek: a két blokk kiértékelése; a J5 (digitalSilenceRatio) a két előcsendben (a telefon eredeti mintáin);
  * az óraeltérés (ppm, NaN: ismeretlen); a felvétel csúcsa (dBFS); a telefon bejelentette-e a P2-t.
  *
  * Ítélet:

@@ -175,6 +175,18 @@
       "uj": null,
       "ok": "G2: az ugrógomb súgószövege (Ugrás a Preamp mezőhöz) a gombbal együtt megszűnt; a mező maga van a fejlécben.",
       "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
+    },
+    {
+      "regi": "bj.gate.notBoth",
+      "uj": "bj.gate.${gate.reason}",
+      "ok": "5.3.0 (504c41b, telefonos szobamérés): a Basszus-összhang kapujának szövege megmaradt, de a kulcs sablonból áll össze (BassJointPanel.tsx), mert harmadik ok is lett (phone); a statikus gyűjtő a sablont nem látja. A szöveget a basszus-osszhang-l3 teszt ellenőrzi.",
+      "dontes": "2026-12-23, a Munkafelügyelő az 5.3.0 beolvasztásánál: az áthelyezési listába okkal felvenni, a védelem ne gyengüljön."
+    },
+    {
+      "regi": "bj.gate.fewPoints",
+      "uj": "bj.gate.${gate.reason}",
+      "ok": "5.3.0 (504c41b, telefonos szobamérés): a Basszus-összhang kapujának szövege megmaradt, de a kulcs sablonból áll össze (BassJointPanel.tsx), mert harmadik ok is lett (phone); a statikus gyűjtő a sablont nem látja. A szöveget a basszus-osszhang-l3 teszt ellenőrzi.",
+      "dontes": "2026-12-23, a Munkafelügyelő az 5.3.0 beolvasztásánál: az áthelyezési listába okkal felvenni, a védelem ne gyengüljön."
     }
   ],
   "uzenetek": []

@@ -27,6 +27,7 @@
 #include "../common/win_download.hpp"
 #include "verified_fetch.hpp"
 #include "eqapo_source.hpp"
+#include "audio_service.hpp"
 #include <cwctype>
 
 #include "aq_i18n.hpp"
@@ -188,23 +189,18 @@ inline bool replaceFile(const std::wstring& dst, const void* data, size_t len, L
 /**
  * A Windows hangszolgáltatás (Audiosrv) újraindítása. Az audiodg.exe a régi plugint tartja betöltve, amíg él:
  * enélkül frissítés után a régi plugin futna tovább, és nem látná az új motor beállításait (a gép
- * újraindításáig). Az újraindítás alatt a hang egy pillanatra megszakad.
+ * újraindításáig). Az újraindítás alatt a hang egy pillanatra megszakad. A futó függő szolgáltatásokat (pl. Realtek)
+ * is újraindítja, és hiba esetén is visszaindít mindent (audio_service.hpp).
+ * @return true, ha a hangszolgáltatás tényleg újraindult, tehát az új plugin töltődik be; false: a gép újraindítása kell.
  */
-inline bool restartAudioService(Logger log) {
-    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-    if (!scm) return false;
-    bool ok = false;
-    if (SC_HANDLE svc = OpenServiceW(scm, L"Audiosrv", SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS)) {
-        SERVICE_STATUS st{};
-        if (ControlService(svc, SERVICE_CONTROL_STOP, &st) || GetLastError() == ERROR_SERVICE_NOT_ACTIVE) {
-            for (int i = 0; i < 100 && QueryServiceStatus(svc, &st) && st.dwCurrentState != SERVICE_STOPPED; ++i) Sleep(100);
-            ok = StartServiceW(svc, 0, nullptr) || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING;
-        }
-        CloseServiceHandle(svc);
+inline bool restartAudioService(Logger log, const audiosvc::Ops& ops = audiosvc::systemOps()) {
+    const audiosvc::Result r = audiosvc::restart(ops);
+    if (log) {
+        std::wstring line = aq_i18n::trw(r.ok ? aq_i18n::Msg::ops_audioRestarted : aq_i18n::Msg::ops_audioRestartFailed);
+        if (!r.ok) line += L" [" + r.what + L": " + std::to_wstring(r.error) + L"]";
+        log(line);
     }
-    CloseServiceHandle(scm);
-    if (log) log(aq_i18n::trw(ok ? aq_i18n::Msg::ops_audioRestarted : aq_i18n::Msg::ops_audioRestartFailed));
-    return ok;
+    return r.ok;
 }
 
 // ------------------------------------------------------------------ újraindításkori törlés
@@ -1161,8 +1157,31 @@ inline bool eqApoPluginPresent(const EqApoInfo& apo) {
 }
 
 /**
+ * A plugin mappájában maradt, korábban félretett saját példányok (`Aqulify.dll.old-<szám>`, `Aqulify.dll.del-<szám>`)
+ * törlése. Igaz, ha valamelyik nem törölhető: egy folyamat még betöltve tartja, tehát a régi plugin fut tovább akkor
+ * is, ha a mostani csere simán ment. Csak közönséges fájlhoz nyúl, a mappa ellenőrzött leíróján át (lásd treedel);
+ * újraindításkori törlést nem jegyez be.
+ */
+inline bool oldPluginStillLoaded(const std::wstring& pluginDir) {
+    HANDLE dir = treedel::openRealDir(pluginDir);
+    if (dir == INVALID_HANDLE_VALUE) return false;
+    std::vector<treedel::Entry> items;
+    treedel::listDir(dir, items);
+    bool loaded = false;
+    for (const auto& it : items) {
+        if (it.attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        const std::wstring original = stripAsideSuffix(it.name);
+        if (original == it.name || _wcsicmp(original.c_str(), L"Aqulify.dll") != 0) continue;
+        if (!treedel::removeChild(dir, pluginDir, it.name, it.attrs, false, 0)) loaded = true;
+    }
+    CloseHandle(dir);
+    return loaded;
+}
+
+/**
  * A plugin beillesztése: Aqulify.txt + "Include:" sor a config.txt végére (idempotens).
- * @param pluginInUse true, ha a régi plugin be volt töltve (félretéve): ilyenkor a hangszolgáltatást újra kell indítani.
+ * @param pluginInUse true, ha a régi plugin be van töltve (most kellett félretenni, vagy egy korábban félretett példány
+ *        nem törölhető): ilyenkor a hangszolgáltatást újra kell indítani.
  * @param configUnsafe true, ha azért nem épültünk be, mert a config mappa vagy a config.txt nem a valódi helyén lévő
  *        közönséges mappa, illetve fájl (hivatkozás): ilyenkor semmit nem írunk, a plugint sem másoljuk be.
  */
@@ -1191,6 +1210,7 @@ inline bool integrateEqApo(const EqApoInfo& apo, const void* dll, size_t dllSize
     if (!createDirs(pluginDir)) { log(aq_i18n::fmtw(aq_i18n::Msg::ops_errMkdir, { { "path", aq_i18n::narrow(pluginDir) } })); return false; }
     const std::wstring dllPath = joinPath(pluginDir, L"Aqulify.dll");
     if (!replaceFile(dllPath, dll, dllSize, log, pluginInUse)) { log(aq_i18n::fmtw(aq_i18n::Msg::ops_errCopyPlugin, { { "path", aq_i18n::narrow(dllPath) } })); return false; }
+    if (oldPluginStillLoaded(pluginDir) && pluginInUse) *pluginInUse = true;
     log(aq_i18n::fmtw(aq_i18n::Msg::ops_pluginCopied, { { "path", aq_i18n::narrow(dllPath) } }));
 
     const std::string inc =

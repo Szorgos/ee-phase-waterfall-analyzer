@@ -382,7 +382,8 @@ void saveTick(void* data, uint64_t) {
 
 // ---------------------------------------------------------------- PipeWire-beállítások (settings metadata)
 // A mintavétel (clock.allowed-rates, clock.force-rate) futás közben állítható; a motor leálláskor visszaállítja az
-// eredetit. Csak számot és [ ]-t írunk be (nincs felhasználói szöveg a parancssorban).
+// eredetit. Csak számot, [ ]-t és vesszőt írunk be (nincs felhasználói szöveg a parancssorban); vesszővel a PipeWire
+// 1.6 adja vissza az eredeti listát.
 
 std::string pwSetting(const std::string& key) {
     const std::string txt = runCapture("pw-metadata -n settings 0");
@@ -394,7 +395,7 @@ std::string pwSetting(const std::string& key) {
 }
 
 bool isSafeSettingValue(const std::string& v) {
-    return !v.empty() && std::all_of(v.begin(), v.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) || c == ' ' || c == '[' || c == ']'; });
+    return !v.empty() && std::all_of(v.begin(), v.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) || c == ' ' || c == ',' || c == '[' || c == ']'; });
 }
 
 void pwSetSetting(const std::string& key, const std::string& value) {

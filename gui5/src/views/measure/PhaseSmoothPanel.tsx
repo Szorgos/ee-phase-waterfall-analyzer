@@ -11,8 +11,10 @@ import {
   type PhaseSmoothSection,
   type PhaseWarnCode,
 } from "@/dsp/phaseSmooth";
+import { phoneNoticeKey, seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
+import { useToolsStore } from "@/store/toolsStore";
 import { useCommonPhaseState } from "@/views/measure/CommonPhaseView";
 import { fmtHz, fmtNum } from "@/views/measure/excessCommonText";
 import { PHASE_SMOOTH_HIGHLIGHT } from "@/views/measure/phaseSmoothHighlight";
@@ -23,7 +25,9 @@ import type { MeasureModel, T } from "@/views/measure/useMeasureModel";
  *  - be/ki kapcsoló, 1–4 szakasz (`f0`, `Q` számmezővel); a motorba csak elengedéskor (blur / Enter) megy;
  *  - a mért völgyek adatai (középfrekvencia, mélység, szélesség) – mérési adat, nem szűrőérték;
  *  - figyelmeztetések a beírt beállításra: a hiba fajtája, irány, lépés és érték nélkül;
- *  - zónás módban (`blocked: "zones"`) csak a tény, hogy itt nem hat.
+ *  - zónás módban (`blocked: "zones"`) csak a tény, hogy itt nem hat;
+ *  - K30: ha a sorozatban telefonos pont van, nem kapcsolható be és nem állítható (az elemzés látszik, az ok kiírva);
+ *    a már bekapcsolt simítás kikapcsolható marad.
  * Tilos (terv 4.2/4.3): javasolt érték, illesztő gomb, magától kitöltött mező, zöld/piros minősítés, pontszám.
  */
 
@@ -63,10 +67,18 @@ export function PhaseSmoothPanel({ model, t }: { model: MeasureModel; t: T }) {
   const lang = useAppStore((s) => s.lang);
   const cfg = usePhaseSmoothShown();
   const edit = useDspStore((s) => s.editPhaseSmooth);
-  const commit = useDspStore((s) => s.commitPhaseSmooth);
+  const send = useDspStore((s) => s.commitPhaseSmooth);
+  const phoneKey = useToolsStore((s) =>
+    s.room.result && seriesUsesPhoneMic(s.room.result) ? phoneNoticeKey(s.room.result) : null
+  );
   const st = useCommonPhaseState(model);
   const blocked = cfg.blocked === "zones";
-  const disabled = blocked || !model.connected;
+  const locked = blocked || !model.connected;
+  const disabled = locked || phoneKey !== null;
+  // K30: telefonos ponttal csak a kikapcsolás mehet a motornak
+  const commit = (next: PhaseSmoothConfig) => {
+    if (phoneKey === null || !next.enabled) send(next);
+  };
 
   const res = st.shown?.result ?? null;
   const thr = res && st.shown ? classifyExcessCommon(res, st.shown.entry.request).thresholds : null;
@@ -95,7 +107,8 @@ export function PhaseSmoothPanel({ model, t }: { model: MeasureModel; t: T }) {
   const toggle = () => commit({ ...base(), enabled: !cfg.enabled });
   // Elengedés: a számmező blur / Enter után (a mező előbb a saját értékét kötelezi el, utána ez fut)
   const release = () => {
-    if (useDspStore.getState().phaseSmoothDraft) commit();
+    const draft = useDspStore.getState().phaseSmoothDraft;
+    if (draft) commit(draft);
   };
 
   return (
@@ -103,6 +116,11 @@ export function PhaseSmoothPanel({ model, t }: { model: MeasureModel; t: T }) {
       {blocked && (
         <p className="m-0 text-ink" role="status" data-testid="ps-blocked">
           {t("phase.smooth.blocked")}
+        </p>
+      )}
+      {phoneKey && (
+        <p id="ps-phone" className="m-0 text-[11px] text-ink-muted" role="status" data-testid="ps-phone">
+          {t(phoneKey)}
         </p>
       )}
       <div className="flex items-center justify-between gap-2">
@@ -113,7 +131,8 @@ export function PhaseSmoothPanel({ model, t }: { model: MeasureModel; t: T }) {
           aria-checked={cfg.enabled}
           className="aq-led-switch shrink-0"
           onClick={toggle}
-          disabled={disabled}
+          disabled={locked || (phoneKey !== null && !cfg.enabled)}
+          aria-describedby={phoneKey ? "ps-phone" : undefined}
           data-testid="ps-toggle"
         >
           <span className="aq-led-dot" aria-hidden="true" />

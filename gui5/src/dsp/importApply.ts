@@ -23,7 +23,7 @@ import {
   type RigFilterKey,
 } from "@/dsp/rigMap";
 import { useAppStore } from "@/store/appStore";
-import { flushPendingPresetEdits, lowBandsForProfile, useDspStore } from "@/store/dspStore";
+import { flushPendingPresetEdits, holdIrForProfile, lowBandsForProfile, useDspStore } from "@/store/dspStore";
 import { waitForIrStored } from "@/store/toolsStore";
 import type {
   AqulifyImportApi,
@@ -456,6 +456,7 @@ export async function applyImportedConfig(
 
       if (merged) {
         sendEngineBinary(buildAeirFrame(merged));
+        holdIrForProfile(merged);
         dsp.setModuleEnabled("convolver", true);
         dsp.setModuleEnabled("eq", false);
         irLoaded = true;

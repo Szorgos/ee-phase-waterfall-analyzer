@@ -103,6 +103,7 @@
   "setup.doneApoIncomplete": "The Equalizer APO installation on this computer is incomplete, so Aqulify was not added to its chain and runs in analyser mode (the DSP settings do not affect the sound). Reinstall Equalizer APO, then run this installer again.",
   "setup.doneApoConfigLink": "The Equalizer APO configuration folder or its config.txt is a link ({path}), so for safety Aqulify did not write to it and was not added to the chain: it runs in analyzer mode (the DSP settings do not affect the sound). Put the folder and the file back in their real place, then run this installer again.",
   "setup.doneApoConfigLinkOld": "The Equalizer APO configuration folder or its config.txt is a link ({path}), so for safety Aqulify did not write to it and did not update its integration. The previously installed Aqulify plugin was left in place: if Equalizer APO has been using it, the sound still passes through the old plugin. Put the folder and the file back in their real place, then run this installer again.",
+  "setup.donePluginReboot": "The new Aqulify plugin is in place in the Equalizer APO chain, but it takes effect only after a restart. Until then the old plugin may stay in use, and the settings may not affect the sound. Please restart the computer.",
   "setup.doneReboot": "Equalizer APO가 방금 설치되었습니다. 재부팅 후 오디오 장치에 적용됩니다.",
   "setup.doneTray": "시작되면 Aqulify는 작업 표시줄(알림 영역)에서 실행됩니다: 더블 클릭 시 UI가 열리고, 우클릭 시 메뉴가 표시됩니다. 시작 메뉴에서도 실행할 수 있습니다.",
   "setup.failTitle": "설치 실패",

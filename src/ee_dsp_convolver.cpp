@@ -7,7 +7,8 @@
  *     eltérés az EasyEffects-től: a végén a bemeneti késleltetésnyi nulla kiürítése (a lecsengés vége megmarad)
  *   - ConvolverZita::set_kernel_stereo_width / apply_kernel_autogain / normalizeKernel
  *   - ConvolverZita::init: Convproc::configure(2, 2, méret, blokk, blokk, MAXPART, 0.5), impdata_create(0,0) és (1,1),
- *     start_process(0, SCHED_FIFO), feldolgozás process() hívással (szinkron mód)
+ *     start_process(0, SCHED_FIFO), feldolgozás process() hívással (szinkron mód); eltérés: Windowson a segédszálak
+ *     prioritása a legnagyobb (convolverBasePriority)
  *   - Convolver::setup / process: blokkméret = a hoszt blokkja, ha kettő hatványa; különben az alatta lévő
  *     kettőhatvány (legalább 64), FIFO-val
  * A zita-convolver forrása az Ardour projekt hordozható (Windows-on is futó) változata (third_party/zita-convolver).
@@ -23,6 +24,11 @@
 
 #include <pthread.h>
 #include <sched.h>
+
+#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64)) && !defined(_M_ARM64EC)
+#define AQ_CONV_WORKER_FTZ 1
+#include <xmmintrin.h>
+#endif
 
 #include <fftw3.h>
 #include <speex/speex_resampler.h>
@@ -41,8 +47,15 @@ std::mutex& fftwLock() {
 /**
  * Zita Convlevel munkaszál-visszahívások (K1): a zita nem olvas órát, az Aqulify itt méri a segédszál
  * CPU-idejét és könyveli a szinthez tartozó atomi számlálóba (0 foglalás, 0 zár, 0 kivétel).
+ * Windowson itt áll be a segédszál FTZ | DAZ módja is (a hangszálon már van): enélkül egy nagyon halk, elhaló jelnél a
+ * denormális számok egy fél magnyi munkát adnának, most már emelt prioritással (convolverBasePriority). ctx == nullptr:
+ * nincs CPU-mérés.
  */
-uint64_t zitaWorkerBegin(void* /*ctx*/, uint32_t /*level*/) noexcept {
+uint64_t zitaWorkerBegin([[maybe_unused]] void* ctx, uint32_t /*level*/) noexcept {
+#if defined(AQ_CONV_WORKER_FTZ)
+    _mm_setcsr(_mm_getcsr() | 0x8040u);
+    if (!ctx) return 0u;
+#endif
     if constexpr (load::PlatformThreadCpuClock::kSupported) {
         return load::PlatformThreadCpuClock{}();
     }
@@ -60,6 +73,15 @@ void zitaWorkerEnd(void* ctx, uint32_t level, uint64_t startCpuNs) noexcept {
         (void)level;
         (void)startCpuNs;
     }
+}
+
+/** A munkaszál-visszahívások bekötése a start_process() előtt. Windowson CPU-mérés nélkül is kellenek (FTZ | DAZ). */
+void setWorkerCallbacks(ArdourZita::Convproc& conv, load::HelperCpuCounters* counters) {
+    if (!(load::PlatformThreadCpuClock::kSupported && load::PlatformThreadCpuClock::active())) counters = nullptr;
+#if !defined(AQ_CONV_WORKER_FTZ)
+    if (!counters) return;
+#endif
+    conv.set_worker_callbacks(&zitaWorkerBegin, &zitaWorkerEnd, counters);
 }
 
 std::vector<float> resampleChannel(const std::vector<float>& in, uint32_t inRate, uint32_t outRate) {
@@ -122,6 +144,22 @@ int convolverSchedPolicy() {
         return SCHED_OTHER;
     }();
     return policy;
+#endif
+}
+
+/**
+ * A zita-szálak alap-prioritása (a start_process első paramétere; a zita szintenként csökkenti, majd a rendszer
+ * határai közé vágja). Windowson 0-ból indulva a segédszálak a normálnál is alacsonyabb prioritást kapnának
+ * (−1, −2 …), a hangszál viszont korlátlanul bevárja őket: foglalt magoknál akár másodpercekig állna. Az itteni érték
+ * után minden szint THREAD_PRIORITY_TIME_CRITICAL. Ha a rendszer ezt nem engedi, a szál akkor is elindul (a
+ * winpthreads a beállítás eredményét nem vizsgálja). Más rendszeren 0, mint eddig.
+ */
+int convolverBasePriority() {
+#if defined(_WIN32)
+    // Szintenként legfeljebb 2 a csökkenés
+    return sched_get_priority_max(SCHED_OTHER) + 2 * ArdourZita::Convproc::MAXLEV;
+#else
+    return 0;
 #endif
 }
 
@@ -357,9 +395,7 @@ bool ZitaInstance::init(const ConvKernel& k, uint32_t quantum) {
     std::lock_guard<std::mutex> lk(fftwLock());
     auto* conv = new ArdourZita::Convproc();
     conv->set_options(0);
-    if (helperCpuCounters_ && load::PlatformThreadCpuClock::kSupported && load::PlatformThreadCpuClock::active()) {
-        conv->set_worker_callbacks(&zitaWorkerBegin, &zitaWorkerEnd, helperCpuCounters_);
-    }
+    setWorkerCallbacks(*conv, helperCpuCounters_);
     const float density = 0.5F;
     const uint32_t size = static_cast<uint32_t>(k.left.size());
     if (conv->configure(2, 2, size, blocksize, blocksize, ArdourZita::Convproc::MAXPART, density) != 0 ||
@@ -377,7 +413,7 @@ bool ZitaInstance::init(const ConvKernel& k, uint32_t quantum) {
             return false;
         }
     }
-    if (conv->start_process(0, convolverSchedPolicy()) != 0) {
+    if (conv->start_process(convolverBasePriority(), convolverSchedPolicy()) != 0) {
         conv->cleanup();
         delete conv;
         return false;
@@ -396,14 +432,12 @@ bool ZitaInstance::initFir(const std::vector<float>& h, uint32_t quantum, uint32
     std::lock_guard<std::mutex> lk(fftwLock());
     auto* conv = new ArdourZita::Convproc();
     conv->set_options(0);
-    if (helperCpuCounters_ && load::PlatformThreadCpuClock::kSupported && load::PlatformThreadCpuClock::active()) {
-        conv->set_worker_callbacks(&zitaWorkerBegin, &zitaWorkerEnd, helperCpuCounters_);
-    }
+    setWorkerCallbacks(*conv, helperCpuCounters_);
     const uint32_t size = static_cast<uint32_t>(h.size());
     bool ok = conv->configure(channels, channels, size, quantum, quantum, ArdourZita::Convproc::MAXPART, 0.5F) == 0;
     for (uint32_t c = 0; ok && c < channels; ++c)
         ok = conv->impdata_create(c, c, 1, const_cast<float*>(h.data()), 0, static_cast<int>(size)) == 0;
-    if (!ok || conv->start_process(0, convolverSchedPolicy()) != 0) {
+    if (!ok || conv->start_process(convolverBasePriority(), convolverSchedPolicy()) != 0) {
         conv->cleanup();
         delete conv;
         return false;

@@ -106,6 +106,69 @@ export function micDiffers(points: readonly MeasurementPointSummary[], micId: st
   return known.length === points.length ? false : null;
 }
 
+/** A telefonos mikrofon azonosítója a pontban: `remote:<mic_key>` (a motor `pointMeta`-ja). */
+const PHONE_MIC_PREFIX = "remote:";
+
+/**
+ * Van-e a nyers sorozatban (ebből készül a javaslat) telefonos mikrofonnal mért pont.
+ * A pontok `mic_id`-ja a mérvadó, mert visszatöltött és vegyes sorozatnál is megmarad. A `remote_mic` csak a legutóbbi
+ * mérés beállításáról szól (nem mentődik, és a telefonos pont törlése utáni újraszámoláskor is megmaradhat), ezért csak
+ * akkor számít, ha valamelyik pont mikrofonja ismeretlen (pl. fájlból betöltött mérés).
+ */
+export function seriesUsesPhoneMic(r: Pick<MeasurementResultMessage, "points" | "remote_mic">): boolean {
+  const points = r.points ?? [];
+  if (points.some((p) => p.mic_id?.startsWith(PHONE_MIC_PREFIX))) return true;
+  if (points.length > 0 && points.every((p) => p.mic_id)) return false;
+  return r.remote_mic === true;
+}
+
+/**
+ * Telefonnal készült-e az ellenőrző mérés. A pontjai nem viszik a mikrofon azonosítóját, ezért két jel van rá: a friss
+ * ellenőrző eredmény `remote_mic`-je, és (újraszámolás vagy visszatöltés után is) hogy a motor a telefonos körhöz nem
+ * számol eltérést a céltól (`verify_residual_rms_db` nélkül küldi).
+ */
+export function verifyUsesPhoneMic(
+  r: Pick<MeasurementResultMessage, "remote_mic" | "verify" | "verify_point_count" | "verify_residual_rms_db">
+): boolean {
+  if ((r.verify_point_count ?? 0) === 0) return false;
+  return (r.remote_mic === true && r.verify === true) || typeof r.verify_residual_rms_db !== "number";
+}
+
+/**
+ * K30: a telefonos mérés csak nézhető. A felirat kulcsa, vagy `null`, ha nincs telefonos mérés az eredményben:
+ * csak telefonos nyers sorozat, vegyes sorozat (a telefonos pont törlése után újra van korrekció), illetve csak az
+ * ellenőrző mérés telefonos (a nyers mérés korrekciója marad, finomítás nincs).
+ */
+export function phoneNoticeKey(
+  r: MeasurementResultMessage
+): "meas.phoneLowNotice" | "meas.phoneMixedNotice" | "meas.phoneVerifyNotice" | null {
+  if (seriesUsesPhoneMic(r)) {
+    const local = (r.points ?? []).some((p) => p.mic_id && !p.mic_id.startsWith(PHONE_MIC_PREFIX));
+    return local ? "meas.phoneMixedNotice" : "meas.phoneLowNotice";
+  }
+  return verifyUsesPhoneMic(r) ? "meas.phoneVerifyNotice" : null;
+}
+
+/**
+ * K30: telefonos sorozatból nincs korrekció. A mostani motor eleve üres javaslatot küld; a régebbi motor eredményéből
+ * és a korábban mentett fájlból itt marad ki a javaslat (a szöveges összefoglaló javaslatsoraival együtt).
+ */
+export function withoutPhoneCorrection(r: MeasurementResultMessage): MeasurementResultMessage {
+  if (!seriesUsesPhoneMic(r)) return r;
+  const had = [r.bands, r.bands_left, r.bands_right].some((b) => Array.isArray(b) && b.length > 0);
+  if (!had) return r;
+  const firstLine = (s?: string) => s?.split("\n")[0];
+  return {
+    ...r,
+    bands: [],
+    ...(Array.isArray(r.bands_left) ? { bands_left: [] } : {}),
+    ...(Array.isArray(r.bands_right) ? { bands_right: [] } : {}),
+    recommended_preamp_db: 0,
+    human_summary_hu: firstLine(r.human_summary_hu),
+    human_summary_en: firstLine(r.human_summary_en),
+  };
+}
+
 /** A mostani mérés kalibrációja, ahogy a `start_measurement`-be kerül. */
 export interface CalFields {
   cal_id?: string;

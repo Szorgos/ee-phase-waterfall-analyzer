@@ -11,7 +11,7 @@ import {
   smoothingToFraction,
   type DisplaySmoothing,
 } from "@/dsp/roomSmoothing";
-import { updatedText } from "@/dsp/storedMeasurement";
+import { phoneNoticeKey, updatedText } from "@/dsp/storedMeasurement";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { lrBassFields, roomCurveSmoothing, useToolsStore, type RoomSmoothing } from "@/store/toolsStore";
@@ -593,12 +593,16 @@ function ResponseSummary({ t }: { t: T }) {
   const pointCount = useToolsStore((s) => s.room.pointCount);
   const [open, setOpen] = useState(false);
   if (!result) return null;
-  const summary =
+  const text =
     lang === "hu" ? result.human_summary_hu || result.human_summary_en : result.human_summary_en || result.human_summary_hu;
+  // K30: a motor összefoglalója a többi kliensnek is kimondja, hogy telefonos mérésből nincs korrekció; itt ugyanezt a
+  // bővebb felirat mondja, ezért a rövid sora kimarad
+  const summary = text?.replace(/\n• (A telefonos mérés kísérleti|Phone measurement is experimental)[^\n]*/, "");
   // S5-2: ha van bal–jobb kártya az inspektorban, a szinteltérés ott látszik
   const lr = lrBassFields(result) === null && typeof result.lr_level_diff_db === "number" && Math.abs(result.lr_level_diff_db) > 1 ? result.lr_level_diff_db : null;
   // K2: telefonos mikrofonnal készült mérésnél a részletek között látszik az óraeltérés és az út állapota
   const remoteLine = remoteMicResultText(t, result);
+  const phoneNotice = phoneNoticeKey(result);
   return (
     <div className="shrink-0 text-[12px] text-ink" data-testid="meas-summary">
       <div className="flex items-start gap-2">
@@ -614,6 +618,11 @@ function ResponseSummary({ t }: { t: T }) {
           <span>{t("meas.details")}</span>
         </button>
       </div>
+      {phoneNotice && (
+        <p className="m-0 mt-1 text-[11px] text-ink-muted" data-testid="meas-phone-low">
+          {t(phoneNotice)}
+        </p>
+      )}
       {open && (
         <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 font-mono text-[11px] text-ink-muted tabular-nums">
           <span>SNR {result.snr_db.toFixed(1)} dB</span>

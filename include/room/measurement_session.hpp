@@ -50,6 +50,7 @@
 #include "refine_eq.hpp"
 #include "remote_mic_align.hpp"
 #include "remote_mic_capture.hpp"
+#include "start_delay.hpp"
 #include "stored_point.hpp"
 #include "sweep.hpp"
 
@@ -61,6 +62,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -90,6 +92,9 @@ struct SessionDeps {
     // Bemelegítés a mérőjel és a szintpróba elején (K1). A motor nem állítja (mindig be); a felületről és a
     // WS-ről nem kapcsolható. Csak a test_room kapcsolja ki a bemelegítés előtti viselkedéssel való összevetéshez.
     bool warmup = true;
+    // K29: a két halk csippanás a helyi mérőjelben. Ez sem állítható a felületről: csak a test_room kapcsolja ki, a
+    // csippanás nélküli jellel való összevetéshez.
+    bool timingChirp = true;
     // K2: a telefonos mérőmikrofonok (üres: nincs telefonos bemenet). A "remote:<mic_key>" bemenet ezen át vesz fel.
     std::shared_ptr<RemoteMicHub> remoteHub;
     // K2: a mikrofon saját kalibrációs kötése (mic_key) → cal_id vagy üres (az audio_devices cal_id-jéhez és az
@@ -156,11 +161,36 @@ public:
     static constexpr size_t kWarmupFadeFrames = static_cast<size_t>(kWarmupFadeSec * kRate);
     static constexpr size_t kLevelWarmupFrames = static_cast<size_t>(kLevelWarmupSec * kRate);
     static constexpr size_t kLevelWarmupGapFrames = static_cast<size_t>(kLevelWarmupGapSec * kRate);
+
+    // K29: két halk csippanás a helyi mikrofonos mérőjelben (a telefonos pilot jele, kChirpRelDb-lel halkabban). A kettő
+    // távolságából látszik, ha a lejátszás közben megakadt, és javítható a mikrofon és a DAC órájának eltérése. Az első
+    // a bemelegítő zaj utáni csendben szól: a zaj, a sweep és a zajmérő ablak helye a fájlban a régi. A második a
+    // kiértékelt lecsengés után. Ha bármelyik nem hallatszik (pl. mélysugárzó), a mérés a K22 szerint megy tovább.
+    static constexpr double kChirpRelDb = -12.0;         // a csúcsa a sweep csúcsához képest
+    static constexpr double kChirpGapSec = 0.1;          // a bemelegítő zaj vége és az első csippanás között
+    static constexpr double kChirpAfterTailSec = 0.15;   // a lecsengés vége után (a kiértékelt rész legfeljebb 0,1 s-mal hosszabb)
+    static constexpr double kChirpRecTailSec = 0.5;      // felvétel a második csippanás után
+    static constexpr double kChirpSearchSec = 0.1;       // ± ennyi az első csippanás keresése a mért késés körül
+    static constexpr double kChirpSlackSec = 0.3;        // ± ennyi a másodiké (a kArrivalTolSec-nél nagyobb)
+    // Ennél nagyobb eltérés megakadásnak számít. Két csippanásból a rövid megakadás és az óraeltérés nem különböztethető
+    // meg: 9 s-os távolságnál 300 ppm = 2,7 ms.
+    static constexpr double kChirpMaxDriftPpm = 300.0;
+    static constexpr double kChirpMinFixPpm = 2.0;       // ez alatt a felvétel érintetlen marad (12 s-os sweepnél 24 µs)
+    static constexpr double kEvalSlackSec = 0.1;         // a kiértékelt rész legfeljebb ennyivel hosszabb a kért lecsengésnél
+
     static constexpr double kMaxTailSec = 4.0;     // "zengés" mód: a leghosszabb lecsengés (a konvolver-tár 5,46 s-ig fogad)
     static constexpr size_t kMaxIrPoints = 10;     // ennyi pont IR-je marad meg; a régebbieké törlődik (a pont marad)
     // F0b: "both" mérésnél a bal szakasz vége ennyivel a jobb sweep lejátszásának kezdete előtt (az óraeltérés és a
     // nulla késésű hurok tartaléka; a valódi rendszerkésés ennél nagyobb)
     static constexpr double kSplitGuardSec = 0.010;
+
+    // K22: a lejátszás valódi késése a helyi mikrofonnál (start_delay.hpp). A mérés ablakai ehhez igazodnak, és a
+    // felvétel ennyivel tovább tart.
+    static constexpr double kMaxStartDelaySec = 3.0;     // ennél nagyobb késésnél hiba
+    // A felvétel legfeljebb ennyivel hosszabb: a fájl végén 3 s csend van, és a lejátszást annak vége előtt kell leállítani
+    static constexpr double kMaxExtraRecSec = 2.9;
+    static constexpr double kMinDecaySec = 0.3;          // az utolsó sweep vége után legalább ennyi felvétel kell (a szelet hossza)
+    static constexpr double kArrivalTolSec = 0.25;       // a sweep ennél messzebb nem érkezhet a mért késés szerinti helyétől
 
     // K10: a szintpróba 6 dB-es lépcsőjének ítélete (automatikus erősítés).
     static constexpr int kLevelNoiseSlices = 5;          // a zajszint a lejátszás előtti csendből: ennyi 100 ms-os csúcs
@@ -183,6 +213,17 @@ public:
         v.dropDb = hiDb - loDb;
         v.agcWarning = std::fabs(v.dropDb - 6.0f) > 1.5f;
         return v;
+    }
+
+    /**
+     * K22: a bemelegítő zaj késése a rec[from]-tól (0..kMaxStartDelaySec). Két félben keres, mert a helyes félben a
+     * keresett zaj mellett a sweep még nincs a vizsgált részben (a fájlban a zaj után legalább 1,5 s csend van).
+     */
+    static start_delay::Hit measureStartDelay(const std::vector<float>& noise, const std::vector<float>& rec, size_t from) {
+        const size_t mid = static_cast<size_t>(kMaxStartDelaySec / 2 * kRate), top = static_cast<size_t>(kMaxStartDelaySec * kRate);
+        const auto a = start_delay::findReferenceDelay(noise, rec, from, 0, mid, kRate);
+        const auto b = start_delay::findReferenceDelay(noise, rec, from, mid, top, kRate);
+        return b.score > a.score ? b : a;
     }
 
     using StoredIr = room::StoredIr;   // stored_point.hpp
@@ -298,7 +339,29 @@ public:
         double driftPpm = NAN;
         bool aligned = false;
         std::string alignError;
+        remote_align::ZeroStats zerosA, zerosB;   // K24: a két előcsend a telefon eredeti mintáin (a naplóhoz)
     };
+
+    /**
+     * K24: az útvonal-próba a motor naplójához: az ítélet, az ok és minden mért érték. Csak számok és rögzített szavak:
+     * a mikrofon neve vagy azonosítója nem kerül bele.
+     */
+    static std::string pathTestLog(const PathOutcome& o, uint32_t rate) {
+        std::string s = "[Mérés] Útvonal-próba: " + o.v.path + (o.v.reason.empty() ? "" : " (" + o.v.reason + ")") +
+                        ", telefon " + std::to_string(rate) + " Hz\n[Mérés]   ellenőrzések:";
+        char b[96];
+        for (const auto& c : o.v.checks) {
+            const char* ok = c.ok < 0 ? "nem eldönthető" : (c.ok ? "jó" : "BUKOTT");
+            if (std::isfinite(c.value)) std::snprintf(b, sizeof(b), " %s=%.5g %s;", c.id.c_str(), c.value, ok);
+            else std::snprintf(b, sizeof(b), " %s=? %s;", c.id.c_str(), ok);
+            s += b;
+        }
+        if (o.v.checks.empty()) s += " nem futottak le";
+        if (!o.aligned) return s + "\n[Mérés]   igazítás: " + o.alignError + ", ezért az előcsendek nem mérhetők\n";
+        s += "\n[Mérés]   1. előcsend: " + remote_align::zeroStatsText(o.zerosA, rate);
+        s += "\n[Mérés]   2. előcsend: " + remote_align::zeroStatsText(o.zerosB, rate);
+        return s + "\n";
+    }
 
     /**
      * K2: a telefon felvételének (rate: a telefon rátája) kiértékelése: igazítás a pilotokkal (J8), a két blokk
@@ -324,8 +387,10 @@ public:
         double zA = 1.0, zB = 1.0;
         if (al.ok) {
             const size_t g = path_test::sec(path_test::kGuardSec), pre = path_test::sec(path_test::kPre);
-            zA = remote_align::zeroRunRatio(rec, al.phoneIndexOf(p.aStart + g, p.p1), al.phoneIndexOf(p.aStart + pre - g, p.p1));
-            zB = remote_align::zeroRunRatio(rec, al.phoneIndexOf(p.bStart + g, p.p1), al.phoneIndexOf(p.bStart + pre - g, p.p1));
+            zA = remote_align::digitalSilenceRatio(rec, al.phoneIndexOf(p.aStart + g, p.p1), al.phoneIndexOf(p.aStart + pre - g, p.p1), rate);
+            zB = remote_align::digitalSilenceRatio(rec, al.phoneIndexOf(p.bStart + g, p.p1), al.phoneIndexOf(p.bStart + pre - g, p.p1), rate);
+            o.zerosA = remote_align::zeroStats(rec, al.phoneIndexOf(p.aStart + g, p.p1), al.phoneIndexOf(p.aStart + pre - g, p.p1));
+            o.zerosB = remote_align::zeroStats(rec, al.phoneIndexOf(p.bStart + g, p.p1), al.phoneIndexOf(p.bStart + pre - g, p.p1));
             ea = path_test::evalBlock(al.rec48, p.aStart);
             eb = path_test::evalBlock(al.rec48, p.bStart);
         }
@@ -686,6 +751,7 @@ public:
         std::vector<Raw> raws;
         {
             std::lock_guard<std::mutex> lk(pointsMu_);
+            if (anyPhonePoint(points_)) return raws;   // K30: telefonos ponttal nincs basszus-javaslat (NO_POINTS)
             for (const auto& p : points_) {
                 if (!filterIds.empty() && std::find(filterIds.begin(), filterIds.end(), p.id) == filterIds.end())
                     continue;
@@ -896,6 +962,7 @@ private:
         c.chain = p.chain;
         c.hasChain = p.hasChain;
         c.meta = p.meta;
+        c.phoneMic = p.phoneMic;
         c.hasIr = std::any_of(p.irs.begin(), p.irs.end(), [](const StoredIr& s) { return !s.ir.empty(); });
         return c;
     }
@@ -980,6 +1047,88 @@ private:
         postError("microphone", "MIC_" + err, text);
     }
 
+public:
+    /** K29: a két csippanásból mért időzítés (a naplóhoz és a test_room-hoz; a WS-en nem megy ki). */
+    struct ChirpCheck {
+        bool used = false;                 // volt csippanás a mérőjelben, és a felvétel késése ismert
+        bool front = false, back = false;  // hallatszik-e az első, ill. a második
+        double frontDb = 0.0, backDb = 0.0;
+        double ppm = NAN;                  // csak ha mindkettő megvan
+        bool fixed = false;                // a felvétel át lett mintavételezve
+        bool over = false;                 // a határ fölött: hiba
+    };
+    /** Egy naplósor a két csippanásról. */
+    static std::string chirpLogText(const ChirpCheck& c) {
+        char b[320];
+        if (c.front && c.back) {
+            std::snprintf(b, sizeof(b), "[Mérés] Csippanás: elöl megvan (%.0f dB), hátul megvan (%.0f dB); óraeltérés %+.1f ppm; %s.",
+                          c.frontDb, c.backDb, c.ppm,
+                          c.over ? "a határ fölött van, a mérés hibával zárul"
+                                 : (c.fixed ? "a felvétel javítva"
+                                            : (std::fabs(c.ppm) < kChirpMinFixPpm ? "javítás nem kell" : "a javítás nem sikerült, a mérés csippanás nélkül megy tovább")));
+        } else {
+            std::snprintf(b, sizeof(b), "[Mérés] Csippanás: elöl %s (%.0f dB), hátul %s (%.0f dB); óraeltérés nem mérhető, nincs javítás%s.",
+                          c.front ? "megvan" : "NINCS", c.frontDb, c.back ? "megvan" : "NINCS", c.backDb,
+                          c.front != c.back ? " (csak az egyik hallatszik: megakadás is lehet)" : "");
+        }
+        return b;
+    }
+    /** A legutóbbi helyi mérés csippanásai; csak akkor olvasható, ha nem fut mérés. */
+    const ChirpCheck& lastChirps() const { return chirps_; }
+
+private:
+    ChirpCheck chirps_;   // a mérés munkaszála írja
+
+    /**
+     * K29: a két csippanás keresése, és ha mindkettő megvan, az óraeltérés javítása. atPlay: a hang mért érkezése a
+     * felvételben (K22), p1 / p2: a csippanások helye a fájlban. Javítás után a felvétel a fájl időskáláján van
+     * (atPlay = 0), különben mindkettő érintetlen. false: az eltérés a határ fölött van.
+     */
+    bool checkChirps(std::vector<float>& rec, size_t& atPlay, size_t p1, size_t p2, float amp) {
+        ChirpCheck c;
+        c.used = true;
+        const size_t len = static_cast<size_t>(remote_align::kPilotSec * kRate);
+        const size_t near1 = static_cast<size_t>(kChirpSearchSec * kRate), near2 = static_cast<size_t>(kChirpSlackSec * kRate);
+        remote_align::AlignLimits lim;
+        lim.maxDriftPpm = kChirpMaxDriftPpm;
+        lim.minFixPpm = kChirpMinFixPpm;
+        lim.slackSec = kChirpSlackSec;
+        lim.from1 = atPlay + p1 > near1 ? atPlay + p1 - near1 : 0;
+        lim.to1 = atPlay + p1 + len + near1;
+        remote_align::AlignResult al = remote_align::alignRecording(rec, kRate, p1, p2, amp, lim);
+        c.front = al.pilot1Ok;
+        c.back = al.pilot2Ok;
+        c.frontDb = al.pilot1Snr;
+        c.backDb = al.pilot2Snr;
+        c.ppm = al.driftPpm;
+        c.over = al.error == "MIC_CLOCK_DRIFT";
+        if (!c.front) {   // csak a naplóhoz: a hátsó megvan-e
+            const auto inv = generateInverseFilter(remote_align::kPilotF1, remote_align::kPilotF2, remote_align::kPilotSec, kRate, amp);
+            const auto h = remote_align::findPilot(rec, atPlay + p2 - near2, atPlay + p2 + len + near2, inv);
+            c.back = h.ok;
+            c.backDb = h.snrDb;
+        }
+        if (al.ok && al.resampled) {
+            rec = std::move(al.rec48);
+            atPlay = 0;
+            c.fixed = true;
+        }
+        chirps_ = c;
+        std::cout << chirpLogText(c) + "\n" << std::flush;
+        return !c.over;
+    }
+
+    /** K22: a futó helyi felvétel a playAndRecord onTick-jének (telefonnál üres). */
+    struct LiveRec {
+        const MicCapture* mic = nullptr;
+        size_t atPlay = 0;                 // a lejátszás kérésekor felvett minták száma
+        size_t frames() const {
+            const size_t n = mic ? mic->recordedFrames() : 0;
+            return n > atPlay ? n - atPlay : 0;
+        }
+        double sec() const { return static_cast<double>(frames()) / kRate; }
+    };
+
     /**
      * Közös rész: felvétel indul, kis csend (háttérzaj), mérési mód, lejátszás; onTick 100 ms-onként (false: vége).
      * Visszaadja a felvételt és a lejátszás indulásakor felvett minták számát; hiba esetén üres.
@@ -988,7 +1137,7 @@ private:
                        const std::function<bool(double elapsed, float peak)>& onTick,
                        std::vector<float>& recorded, size_t& framesAtPlay, std::string& step,
                        int preSilentMs = 450, MeasureBypass mode = MeasureBypass::Full, RemoteRec* remote = nullptr,
-                       std::vector<float>* quietPeaks = nullptr) {
+                       std::vector<float>* quietPeaks = nullptr, LiveRec* live = nullptr) {
         if (d_.pauseMedia) d_.pauseMedia();
         // K2: telefonos bemenetnél a RemoteMicCapture vesz fel (a felvétel a végén, AEMR keretekben érkezik)
         RemoteMicCapture* rmic = nullptr;
@@ -1008,7 +1157,9 @@ private:
         }
         std::string err;
         lastRawMic_ = MicRawInfo{};
-        if (!mic->start(device == "default" ? std::string() : device, kRate, recordSec + 3.0, err)) {
+        // K22: helyi mikrofonnál a puffer a késéssel hosszabb felvételnek is elég
+        const double bufSec = recordSec + 3.0 + (rmic ? 0.0 : kMaxStartDelaySec);
+        if (!mic->start(device == "default" ? std::string() : device, kRate, bufSec, err)) {
             if (rmic) {
                 if (stopReq_) {   // a várakozás közben leállították
                     step = "stopped";
@@ -1039,6 +1190,7 @@ private:
         if (d_.bypassChain) d_.bypassChain(mode);
         std::this_thread::sleep_for(std::chrono::milliseconds(120));   // a paraméterek érvénybe lépése
         framesAtPlay = mic->recordedFrames();
+        if (live && !rmic) *live = LiveRec{ mic.get(), framesAtPlay };
         std::string perr;
         const bool played = d_.playFile && d_.playFile(wavPath, perr);
         bool ok = played;
@@ -1056,6 +1208,7 @@ private:
             }
             if (!onTick(el, mic->takePeak())) break;
         }
+        if (live) live->mic = nullptr;
         if (d_.stopPlayback) d_.stopPlayback();
         if (d_.bypassChain) d_.bypassChain(MeasureBypass::Off);
         if (rmic) {
@@ -1097,6 +1250,7 @@ private:
     static constexpr float kSumAttenuation = 0.5f;
 
     void runMeasurement(MeasureConfig cfg, const std::string& device, bool append, bool verify, const std::string& output) {
+        chirps_ = ChirpCheck{};
         const MeasureConfig requested = cfg;   // N8: ez mentődik (a híd az újraszámoláshoz ugyanezt tartja meg)
         // F0a: keepIr mellett az ellenőrző pont IR-je is megmarad (getIr, responseJson, elemzés: a közös azonosítóval)
         // A negatív előerősítés ellenőrző mérésnél bent van (a Verify mód nem nyúl hozzá): a mérés előtti érték érvényes
@@ -1122,7 +1276,7 @@ private:
         const size_t lead = static_cast<size_t>(kLeadSec * kRate);
         // K2, csak telefonos bemenetnél: iker-pilot az óraeltéréshez és az időigazításhoz (remote_mic_align.hpp). Az
         // első a bemelegítés utáni csend végén (P1), utána kPilotGapSec csend; a második a lecsengés végén (P2). Helyi
-        // mikrofonnál nincs pilot: a mérőjel-fájl bitre a régi.
+        // mikrofonnál két halk csippanás szól helyette (K29, lent).
         const bool remote = RemoteMicHub::isRemoteInput(device);
         RemotePathRecord remotePath;
         if (remote) {
@@ -1139,30 +1293,38 @@ private:
                 return;
             }
         }
-        const std::vector<float> pilot = remote ? remote_align::pilotSignal(amp) : std::vector<float>();
+        // K29: helyi mikrofonnál ugyanez a jel halkabban, a bemelegítő zaj utáni csendben és a kiértékelt rész után; a
+        // sweep helyét nem tolja el
+        const bool chirp = !remote && d_.warmup && d_.timingChirp;
+        const float chirpAmp = amp * static_cast<float>(std::pow(10.0, kChirpRelDb / 20.0));
+        const std::vector<float> pilot = remote ? remote_align::pilotSignal(amp)
+                                                : (chirp ? remote_align::pilotSignal(chirpAmp) : std::vector<float>());
         const size_t pilotFrames = pilot.size();
         const size_t pilotGap = static_cast<size_t>(remote_align::kPilotGapSec * kRate);
-        const size_t p1 = warm;                                         // az 1. pilot kezdete a fájlban
+        // az 1. pilot (csippanás) kezdete a fájlban
+        const size_t p1 = chirp ? warmNoise + static_cast<size_t>(kChirpGapSec * kRate) : warm;
         const size_t pilotBlock = remote ? pilotFrames + pilotGap : 0;
         const size_t sweepStart = warm + pilotBlock + lead;            // a (bal) sweep kezdete a fájlban
         const size_t gap = static_cast<size_t>((longTail ? tailSec + 0.5 : kGapSec) * kRate);
         const size_t splitOff = longTail ? static_cast<size_t>(tailSec * kRate) : gap / 2;   // a vágás a bal sweep vége után
         const size_t secondStart = sweepStart + sweep.size() + gap;    // a jobb sweep kezdete a fájlban ("both")
         const size_t signalEnd = both ? secondStart + sweep.size() : sweepStart + sweep.size();
-        // K2: a 2. pilot a lecsengés végén; utána kPilotTailSec felvétel (csak telefonnál)
+        // K2: a 2. pilot a lecsengés végén; utána kPilotTailSec felvétel (telefonnál). K29: a csippanás kicsit később
         const size_t tailFrames = static_cast<size_t>(tailSec * kRate);
-        const size_t p2 = signalEnd + tailFrames;
+        const size_t p2 = signalEnd + tailFrames + (chirp ? static_cast<size_t>(kChirpAfterTailSec * kRate) : 0);
+        const double pilotTailSec = remote ? remote_align::kPilotTailSec : kChirpRecTailSec;
         // A fájl hosszabb, mint a felvétel: a lejátszást a felvétel végén mi állítjuk le (nincs fájlvége-esemény)
-        const size_t total = remote ? p2 + pilotFrames + static_cast<size_t>((remote_align::kPilotTailSec + 3.0) * kRate)
-                                    : signalEnd + static_cast<size_t>((tailSec + 3.0) * kRate);
+        const size_t total = pilotFrames > 0 ? p2 + pilotFrames + static_cast<size_t>((pilotTailSec + 3.0) * kRate)
+                                             : signalEnd + static_cast<size_t>((tailSec + 3.0) * kRate);
         std::vector<float> st(total * 2, 0.0f);
-        if (remote) {
+        if (pilotFrames > 0) {
             const size_t pc = cfg.channel == "right" ? 1 : 0;   // a pilot a mért (bal, ill. jobb) csatornán
             for (size_t i = 0; i < pilotFrames; ++i) {
                 st[(p1 + i) * 2 + pc] = pilot[i];
                 st[(p2 + i) * 2 + pc] = pilot[i];
             }
         }
+        std::vector<float> warmRef;   // K22: a bemelegítő zaj a valódi késés méréséhez (csak helyi mikrofonnál)
         if (warmNoise > 0) {
             // A zaj a mért csatorná(ko)n szól; RMS-e kWarmupRelDb-lel a sweep RMS-e alatt, a csúcsa legfeljebb amp
             double ss = 0.0;
@@ -1173,6 +1335,7 @@ private:
                 if (wantL(cfg.channel)) st[i * 2] = wn[i];
                 if (wantR(cfg.channel)) st[i * 2 + 1] = wn[i];
             }
+            if (!remote) warmRef = wn;
         }
         for (size_t i = 0; i < sweep.size(); ++i) {
             if (both) {
@@ -1190,22 +1353,40 @@ private:
             postError("preparing", "TEMP_FILE", "Az ideiglenes mérőjel-fájl nem írható.");
             return;
         }
-        // A felvétel hossza a bemelegítéssel nő (a signalEnd már tartalmazza); telefonnál a 2. pilotig és utána
-        const double recordSec = remote ? static_cast<double>(p2 + pilotFrames) / kRate + remote_align::kPilotTailSec
-                                        : static_cast<double>(signalEnd) / kRate + tailSec;
+        // A felvétel hossza a bemelegítéssel nő (a signalEnd már tartalmazza); a 2. pilotig (csippanásig) és utána
+        const double evalSec = static_cast<double>(signalEnd) / kRate + tailSec;   // helyi mérésnél a kiértékelt rész vége
+        const double recordSec = pilotFrames > 0 ? static_cast<double>(p2 + pilotFrames) / kRate + pilotTailSec : evalSec;
         std::vector<float> rec;
         size_t atPlay = 0;
         std::string step;
         RemoteRec rr;
         rr.purpose = "measure";
+        // K22: a valódi késés a már felvett bemelegítő zajból, amint az a legnagyobb késéssel is beérkezett; a felvétel
+        // csak ennyivel hosszabb. Ha így nem mérhető, a leghosszabb ideig vesz fel, és a végén a teljes felvétel dönt.
+        const bool align = !warmRef.empty();
+        const size_t delayWin = static_cast<size_t>(kMaxStartDelaySec * kRate) + warmRef.size();
+        start_delay::Hit delay;
+        bool delayTried = false;
+        double extraSec = 0.0;
+        float prMax = 0.0f;
+        LiveRec live;
         const bool ok = playAndRecord(device, wav, recordSec, [&](double el, float peak) {
-            const float pr = static_cast<float>(std::min(1.0, el / recordSec));
+            if (align && !delayTried && live.frames() >= delayWin) {
+                delayTried = true;
+                const auto part = live.mic->snapshot(live.atPlay, delayWin);
+                if (part.size() == delayWin) delay = measureStartDelay(warmRef, part, 0);
+                extraSec = delay.ok ? std::min(kMaxExtraRecSec, static_cast<double>(delay.samples) / kRate) : kMaxExtraRecSec;
+            }
+            // A késés mérésekor a hossz megnő: a folyamatjelző ettől nem léphet vissza
+            const float pr = prMax = std::max(prMax, static_cast<float>(std::min(1.0, el / (recordSec + extraSec))));
             std::ostringstream o;
             o << "{\"type\":\"measurement_progress\",\"step_id\":\"sweep_playback\",\"progress\":" << (0.05f + 0.4f * pr)
               << ",\"level_db\":" << peakDbfs(peak) << ",\"status\":" << jsonStr("Mérőjel lejátszása és felvétele...") << "}";
             post(o.str());
-            return el < recordSec;
-        }, rec, atPlay, step, 450, verify ? MeasureBypass::Verify : MeasureBypass::Full, remote ? &rr : nullptr);
+            if (el < recordSec) return true;
+            // A felvett minták döntenek (a lejátszás kérésétől), de ha a felvétel elakadna, az idő is korlátoz
+            return align && el < recordSec + kMaxExtraRecSec && (!delayTried || live.sec() < recordSec + extraSec);
+        }, rec, atPlay, step, 450, verify ? MeasureBypass::Verify : MeasureBypass::Full, remote ? &rr : nullptr, nullptr, &live);
         std::error_code ec;
         std::filesystem::remove(wav, ec);
         if (!ok) return;
@@ -1231,9 +1412,13 @@ private:
             // J5 az előcsendre (terv 4.3): a telefon eredeti mintáin, az 1. pilot utáni csendben (a sweep előtt)
             const size_t zA = al.phoneIndexOf(p1 + pilotFrames + static_cast<size_t>(0.3 * kRate), p1);
             const size_t zB = al.phoneIndexOf(sweepStart - static_cast<size_t>(0.05 * kRate), p1);
-            const double zr = remote_align::zeroRunRatio(rec, zA, zB);
+            const double zr = remote_align::digitalSilenceRatio(rec, zA, zB, phoneRate);
             const double noiseDb = path_test::rmsDb(rec, zA, zB);
             if (zr >= path_test::kJ5MaxZero || noiseDb <= path_test::kJ5MinNoiseDb) {
+                // K24: a mért értékek a naplóba (csak számok)
+                std::cout << "[Mérés] MIC_DIGITAL_SILENCE, telefon " << rr.mic->rate() << " Hz, óraeltérés " << std::lround(al.driftPpm)
+                          << " ppm; előcsend: " << remote_align::zeroStatsText(remote_align::zeroStats(rec, zA, zB), rr.mic->rate())
+                          << '\n' << std::flush;
                 rr.mic->finish(false, al.driftPpm, "digital_silence");
                 postError("microphone", "MIC_DIGITAL_SILENCE",
                           "A telefon felvételében digitális csend van (zajkapu, vagy nincs bedugva a mikrofon).");
@@ -1249,11 +1434,44 @@ private:
             rr.mic->finish(true, al.driftPpm, std::string());
         }
 
-        // A felvétel atPlay. mintája a fájl 0. mintája (a rendszer késése a hangot ehhez képest csak később hozza).
+        // K22: a helyi felvételnél az atPlay innentől a hang valódi érkezése: a mért késéssel eltolva. Minden ablak ebből
+        // számol. Ha a bemelegítő zaj nem hallható ki (nagyon halk, vagy a csatornák kioltják egymást), a 20 dB-lel
+        // hangosabb sweep adja a késést. Ha az sem található, nincs mit kiértékelni: a mérés hibával zárul (lásd lent).
+        const bool delayLost = align && [&] {
+            const char* from = "bemelegítő zaj";
+            if (!delay.ok) delay = measureStartDelay(warmRef, rec, atPlay);
+            if (!delay.ok) {
+                const auto inv = generateInverseFilter(cfg.startFreq, cfg.endFreq, cfg.durationSec, kRate, amp);
+                delay = start_delay::findSweepDelay(rec, atPlay, inv, sweepStart, both ? secondStart - sweepStart : 0, kRate);
+                from = "mérőjel";
+            }
+            const long ms = std::lround(static_cast<double>(delay.samples) * 1000.0 / kRate);
+            if (delay.ok) std::cout << "[Mérés] A hang késése a lejátszás kérésétől a mikrofonig: " << ms << " ms (" << from << ").\n" << std::flush;
+            else std::cout << "[Mérés] A hang késése nem mérhető: a jel nem található a felvételben.\n" << std::flush;
+            return !delay.ok;
+        }();
+        if (align && !delayLost) {
+            atPlay += delay.samples;
+            // Csonka jelből nincs eredmény: az utolsó sweepnek és a lecsengés elejének bele kell férnie
+            if (delay.samples > static_cast<size_t>(kMaxStartDelaySec * kRate) ||
+                atPlay + signalEnd + static_cast<size_t>(kMinDecaySec * kRate) > rec.size()) {
+                postError("analysis", "NO_SIGNAL", "A mérőjel túl későn ért a mikrofonhoz, a vége lemaradt a felvételről. Mérj újra.");
+                return;
+            }
+            // K29: megakadás és óraeltérés a két csippanásból
+            if (chirp && !checkChirps(rec, atPlay, p1, p2, chirpAmp)) {
+                postError("analysis", "NO_SIGNAL", "A mérőjel nem a várt helyen érkezett (a lejátszás közben megszakadt). Mérj újra.");
+                return;
+            }
+            // A késéstől független hossz: a végén legfeljebb kEvalSlackSec-kal több, mint a kért lecsengés. A második
+            // csippanás ez után szól, ezért nem kerül a kiértékelésbe.
+            rec.resize(std::min(rec.size(), atPlay + static_cast<size_t>((evalSec + kEvalSlackSec) * kRate)));
+        }
+
+        // A felvétel atPlay. mintája a fájl 0. mintája (helyi mikrofonnál a mért késéssel igazítva, K22).
         // Háttérzaj: a sweep előtti utolsó kNoiseWindowSec csendből (a fájl szerint), DC-eltávolítással. Ekkor a
         // kimenet és az erősítő már működik (a kimenet megnyitásakor zajosabb lehet, mint előtte), és a bemelegítő zaj
-        // a fájlban kWarmupGapSec + kLeadSec − kNoiseWindowSec = 1,3 s-mal korábban véget ért. A késés csak későbbre
-        // tolja a sweepet, így az ablak csend marad.
+        // a fájlban kWarmupGapSec + kLeadSec − kNoiseWindowSec = 1,3 s-mal korábban véget ért.
         const size_t noiseEnd = atPlay + sweepStart;
         const size_t nn = std::min(noiseEnd, rec.size());
         const size_t noiseWin = static_cast<size_t>(kNoiseWindowSec * kRate);
@@ -1275,16 +1493,18 @@ private:
         cfg.durationSec = static_cast<float>(sweep.size()) / kRate;
 
         // S3 L3: hálózati brumm (hum_remove.hpp, terv 4. pont) a mérőjel nélküli ablakokból, a felvétel időskáláján
-        // (a vágás előtt). E: a sweep előtti csend utolsó 0,8 s-a (az előző jel – bemelegítő zaj vagy 1. pilot – vége
-        // után legalább 0,3 s-mal); F: a felvétel utolsó 0,8 s-a (a mérőjel vége után legalább 0,5 s-mal); K ("both"):
+        // (a vágás előtt). E: a sweep előtti csend utolsó 0,8 s-a (az előző jel – bemelegítő zaj, csippanás vagy 1. pilot –
+        // vége után legalább 0,3 s-mal); F: a felvétel utolsó 0,8 s-a (a mérőjel vége után legalább 0,5 s-mal); K ("both"):
         // a két sweep közti szünet második fele. A noiseRms a kivonás előtti felvételből számolt (fent), így a jel-zaj
         // viszony nem szépül. A modell kivonása csak remove_hum mellett, és ha a kapu átengedi.
+        // K23: a zajhatár és a kiírt jel-zaj viszony a brumm nélküli zajjal számol, remove_hum és a kapu döntése nélkül is.
         MeasAux aux;
         aux.raw = remote ? MicRawInfo{} : lastRawMic_;
+        double humLineHz = 0.0;   // K23: a brumm frekvenciája, ha a zajablakban is ott van
         hum::Fit humA, humB;   // egycsatornás: humA (E + F); "both": humA a bal (E + K), humB a jobb (K + F) szakaszhoz
         {
             const size_t w08 = static_cast<size_t>(0.8 * kRate);
-            const size_t prevEnd = remote ? p1 + pilotFrames : warmNoise;
+            const size_t prevEnd = pilotFrames > 0 ? p1 + pilotFrames : warmNoise;
             const size_t eMin = prevEnd > 0 ? atPlay + prevEnd + static_cast<size_t>(0.3 * kRate) : atPlay;
             auto win = [&](size_t s, size_t e) {
                 e = std::min(e, rec.size());
@@ -1296,6 +1516,11 @@ private:
             const hum::Window wF = win(std::max(fMin, rec.size() > w08 ? rec.size() - w08 : 0), rec.size());
             const hum::Detection det = hum::detect(rec, wE, kRate);
             if (det.mainsHz != 0) {
+                const hum::NoiseSplit ns = hum::splitNoise(rec, hum::Window{ nStart, nCount }, det.localHz, kRate);
+                if (ns.humRms > 0.0) {
+                    cfg.noiseRms = std::max(1e-9f, static_cast<float>(ns.rms));
+                    humLineHz = det.localHz;
+                }
                 if (both) {
                     const size_t kEnd = atPlay + secondStart;
                     const hum::Window wK = win(kEnd - gap / 2, kEnd);
@@ -1318,6 +1543,16 @@ private:
             if (cfg.removeHum && !aux.hum.rejected && hum::subtract(seg, off, f)) aux.hum.removed = true;
         };
 
+        // K23: a brumm a kiértékelt szakaszban (a kivonás után, ha volt), a sweep előtti és a szakasz végi csendből. A
+        // brumm szintje ugorhat, ezért a nagyobbik számít: így a mérőjel szintje nem lehet a brummtól jobb.
+        auto humIn = [&](const std::vector<float>& seg, size_t sweepPos) {
+            double h = 0.0;
+            for (const size_t end : { std::min(sweepPos, seg.size()), seg.size() })
+                if (humLineHz > 0.0 && end >= noiseWin)
+                    h = std::max(h, hum::splitNoise(seg, hum::Window{ end - noiseWin, noiseWin }, humLineHz, kRate).humRms);
+            return static_cast<float>(h);
+        };
+
         // A kiértékelés a bemelegítő zaj utáni csend felénél kezdődik (a fájl szerint): a sweep előtt így
         // kWarmupGapSec / 2 + kLeadSec csend marad. Ami előtte van (a mikrofon indulása, a kimenet megnyitásának
         // kattanása, a bemelegítés), az nem kerül a szint- és zajellenőrzésbe és a dekonvolúcióba. Bemelegítés nélkül
@@ -1337,16 +1572,35 @@ private:
             post(o.str());
         };
 
+        if (delayLost) {   // K22: a szint- és zajellenőrzés adja a pontosabb okot (halk, túlvezérelt, zajos …)
+            cfg.humRms = humIn(rec, sweepAt);
+            const MeasureResult res = mgr.analyzeRecording(cfg, kRate, rec, progress);
+            const bool own = !res.success && !res.errorCode.empty();
+            postError("analysis", own ? res.errorCode : "NO_SIGNAL", own ? res.errorMessage : "A felvételben nem található a mérőjel.");
+            return;
+        }
+        // K22: a sweep a mért késés szerinti helyén érkezett-e (at: ott a kiértékelt szakaszban). Ha nem, a lejátszás
+        // közben megszakadt vagy elcsúszott, és a szakaszból kilógó rész hiányozna.
+        auto inPlace = [&](const MeasureResult& r, size_t at) {
+            if (!align || std::fabs(static_cast<double>(r.measuredDelayMs) * 0.001 - static_cast<double>(at) / kRate) <= kArrivalTolSec)
+                return true;
+            postError("analysis", "NO_SIGNAL", "A mérőjel nem a várt helyen érkezett (a lejátszás közben megszakadt). Mérj újra.");
+            return false;
+        };
+
         StoredPoint pt;
         pt.channel = cfg.channel;
         if (persist_) pt.meta = pointMeta(cfg, device, output);
+        pt.phoneMic = remote;
         if (!both) {
             humStep(rec, origin, humA);
+            cfg.humRms = humIn(rec, sweepAt);
             MeasureResult res = mgr.analyzeRecording(cfg, kRate, rec, progress);
             if (!res.success) {
                 postError("analysis", res.errorCode.empty() ? "ANALYSIS_FAILED" : res.errorCode, res.errorMessage);
                 return;
             }
+            if (!inPlace(res, sweepAt)) return;
             pt.rawResponse = std::move(res.rawResponse);
             pt.snrDb = res.snrDb;
             pt.peakLevelDbfs = res.peakLevelDbfs;
@@ -1355,13 +1609,13 @@ private:
                                    std::move(res.longIr), res.longIrPeak, static_cast<double>(cfg.durationSec),
                                    res.longIrPre });
         } else {
-            // "both": a jobb szakasz a két sweep közti szünet közepénél kezdődik (a rendszerkésés < 0,5 s); zengés
-            // módban a bal sweep vége után tailSec-nél (a jobb sweep előtt 0,5 s-mal). Ez a vágás a régi.
+            // "both": a jobb szakasz a két sweep közti szünet közepénél kezdődik (a késés már az origin-ben van, K22);
+            // zengés módban a bal sweep vége után tailSec-nél (a jobb sweep előtt 0,5 s-mal). Ez a vágás a régi.
             const size_t split = std::min(rec.size(), sweepAt + sweep.size() + splitOff);
             // F0b: a bal szakasz tovább tart, a jobb sweep lejátszásának kezdete előtt kSplitGuardSec-ig. A jobb
             // hangszóró hangja ennél korábban nem érkezhet meg (a rendszerkésés nem negatív), így a bal szakaszban
-            // csak a bal lecsengése és csend van. A bal hosszú IR a csúcs után szünet − késés − kSplitGuardSec hosszú
-            // (alapmódban 1 s szünetnél 0,5 s késésig is ≥ 0,49 s; a régi vágásnál 0,5 s − késés volt). A két szakasz
+            // csak a bal lecsengése és csend van. A bal hosszú IR a csúcs után szünet − kSplitGuardSec hosszú, a mért
+            // késéstől függetlenül (bemelegítés nélkül, csak a test_room-ban, a késés levonódik). A két szakasz
             // átfedhet: a jobb elemzése (és az érkezési különbség) a régi vágásból számol, változatlanul.
             const size_t secondAt = sweepAt + sweep.size() + gap;          // a jobb sweep kezdete a kiértékelt felvételben
             const size_t guard = static_cast<size_t>(kSplitGuardSec * kRate);
@@ -1370,6 +1624,7 @@ private:
             std::vector<float> recR(rec.begin() + static_cast<std::ptrdiff_t>(split), rec.end());
             humStep(recL, origin, humA);
             humStep(recR, origin + split, humB);
+            cfg.humRms = humIn(recL, sweepAt);
             MeasureResult rl = mgr.analyzeRecording(cfg, kRate, recL, progress);
             if (!rl.success) {
                 postError("analysis", rl.errorCode.empty() ? "ANALYSIS_FAILED" : rl.errorCode, "Bal csatorna: " + rl.errorMessage);
@@ -1382,6 +1637,7 @@ private:
                 postError("analysis", rr.errorCode.empty() ? "ANALYSIS_FAILED" : rr.errorCode, "Jobb csatorna: " + rr.errorMessage);
                 return;
             }
+            if (!inPlace(rl, sweepAt) || !inPlace(rr, secondAt - split)) return;
             // Érkezési különbség: a jobb a fájlban (secondStart − sweepStart) mintával később indult, mint a bal
             const double arrL = rl.measuredDelayMs;
             const double arrR = rr.measuredDelayMs + (static_cast<double>(split) - static_cast<double>(secondStart - sweepStart)) * 1000.0 / kRate;
@@ -1417,7 +1673,8 @@ private:
                 if (!append) {
                     // U2: megváltozott lánccal új kör kezdődik (az eddigi a körök közé kerül); ugyanazzal a lánccal
                     // az ismételt mérés a kör pontjait cseréli (törölt pontsornál a legutóbbi lezárt kört)
-                    if (!verifyPoints_.empty()) {
+                    // K30: a telefonos kör nem számít körnek (nincs belőle finomítás, és a maradéka sem vethető össze)
+                    if (!verifyPoints_.empty() && !anyPhonePoint(verifyPoints_)) {
                         if (!sameRound(verifyPoints_.back(), pt.hasChain, pt.chain))
                             verifyHistory_.push_back(summarizeVerify(verifyPoints_));
                     } else if (!verifyHistory_.empty() &&
@@ -1500,7 +1757,10 @@ private:
         if (rl.size() == vp.size()) {
             s.rawL = powerAveragePositions(rl);
             s.rawR = powerAveragePositions(rr);
+            s.ptsL = std::move(rl);
+            s.ptsR = std::move(rr);
         }
+        s.pts = std::move(raw);
         return s;
     }
 
@@ -1624,6 +1884,11 @@ private:
             // Közös előerősítés a két csatornára: a kettő közül a negatívabb, hogy az L/R egyensúly ne tolódjon el
             avg.recommendedPreampDb = std::min(avgL.recommendedPreampDb, avgR.recommendedPreampDb);
         }
+        if (anyPhonePoint(pts)) {
+            withoutSuggestion(avg);
+            withoutSuggestion(avgL);
+            withoutSuggestion(avgR);
+        }
         // S5-2: a polaritás-ellenőrzés egyetlen helyről (a pontsor első pontjáról) szól, több pontot nem von össze.
         // Ellenőrző mérés eredményében az első ellenőrző ponté: az szólt a bekapcsolt lánccal (a szoftveres fordítással).
         LrBassCheck lrBass;
@@ -1639,6 +1904,21 @@ private:
         post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped, hasVerify ? &vb : nullptr, &aux,
                         lrBass.valid ? &lrBass : nullptr));
         return true;
+    }
+
+    /**
+     * K30: a telefonos mérés csak nézhető (a telefon a mélyet és a magasat levághatja). A görbék maradnak, a javaslat
+     * üres; a szöveges összefoglaló minden kliensnek megmondja, miért.
+     */
+    static void withoutSuggestion(MeasureResult& r) {
+        r.correctionBands.clear();
+        r.skippedDips.clear();
+        r.recommendedPreampDb = 0.0f;
+        const std::string snr = std::to_string(static_cast<int>(std::round(r.snrDb)));
+        r.humanSummaryHu = "A mérés elkészült (jel-zaj viszony: " + snr +
+                           " dB).\n• A telefonos mérés kísérleti, csak tájékoztató: korrekció nem készül belőle.";
+        r.humanSummaryEn = "Measurement complete (signal-to-noise ratio: " + snr +
+                           " dB).\n• Phone measurement is experimental and for information only: no correction is made from it.";
     }
 
     /**
@@ -1708,21 +1988,38 @@ private:
         const auto& grid = r.smoothedResponse;
         vb.measured = onGrid(averageNormalized(sm), grid);
         vb.residualRms = residualRmsDb(powerAveragePositions(raw), r.targetCurve);
-        vb.beforeResidualRms = residualRmsDb(r.rawResponse, r.targetCurve);
+        // K23: részleges körnél a korrekció nélküli görbe is csak a most megmért helyekből (a k. ellenőrző hely a k.
+        // korrekció nélküli mérés helye)
+        const size_t nv = vpts.size();
+        const bool partial = nv < basePts.size();
+        auto before = [&](const std::vector<FreqPoint>& all, std::vector<FreqPoint> StoredPoint::*which) {
+            if (!partial) return residualRmsDb(all, r.targetCurve);
+            std::vector<std::vector<FreqPoint>> b;
+            for (size_t i = 0; i < nv; ++i) b.push_back(basePts[i].*which);
+            return residualRmsDb(powerAveragePositions(b), r.targetCurve);
+        };
+        vb.beforeResidualRms = before(r.rawResponse, &StoredPoint::rawResponse);
         if (smL.size() == vpts.size() && smR.size() == vpts.size()) {
             vb.measuredL = onGrid(averageNormalized(smL), grid);
             vb.measuredR = onGrid(averageNormalized(smR), grid);
             vb.residualRmsL = residualRmsDb(powerAveragePositions(rawL), r.targetCurve);
             vb.residualRmsR = residualRmsDb(powerAveragePositions(rawR), r.targetCurve);
             if (rl && rr) {
-                vb.beforeResidualRmsL = residualRmsDb(rl->rawResponse, r.targetCurve);
-                vb.beforeResidualRmsR = residualRmsDb(rr->rawResponse, r.targetCurve);
+                vb.beforeResidualRmsL = before(rl->rawResponse, &StoredPoint::rawLeft);
+                vb.beforeResidualRmsR = before(rr->rawResponse, &StoredPoint::rawRight);
             }
         }
         vb.snrDb = minSnr;
         vb.snrDropDb = r.snrDb - minSnr;
         vb.preampDb = preamp;
         vb.lowSnr = !std::isnan(preamp) && preamp < kVerifyPreampWarnDb && vb.snrDropDb >= kVerifySnrDropWarnDb;
+        // K30: ha a nyers vagy az ellenőrző mérés telefonos, a görbe látszik, de nincs belőle eltérés, hangerőtanács és
+        // finomítás. A verify_residual_rms_* ilyenkor nem megy ki (a felület ebből ismeri fel a telefonos kört).
+        if (anyPhonePoint(vpts) || anyPhonePoint(basePts)) {
+            vb.residualRms = vb.residualRmsL = vb.residualRmsR = NAN;
+            vb.beforeResidualRms = vb.beforeResidualRmsL = vb.beforeResidualRmsR = NAN;
+            vb.lowSnr = false;
+        }
         bool allChain = true;
         for (const auto& p : vpts) allChain = allChain && p.hasChain;
         if (allChain) evaluateRefine(vb, cfg, r, rl, rr, vpts, raw, rawL, rawR, hist, basePts);
@@ -1747,6 +2044,7 @@ private:
         if (vpts.empty()) return;
         vb.hasRefine = true;
         vb.round = static_cast<int>(hist.size()) + 1;
+        if (anyPhonePoint(vpts) || anyPhonePoint(basePts)) { vb.stop = RefineStop::NothingToRefine; return; }   // K30
         const ChainEq& chain = vpts.front().chain;
         std::string vch = vpts.front().channel;
         for (const auto& p : vpts) {
@@ -1781,17 +2079,27 @@ private:
             }
             return pointSpreadRmsDb(b, tgt);
         };
+        // K23: az előző kör maradéka ugyanazokból a helyekből. Ha az előző körben nem volt meg minden most mért hely
+        // (vagy részleges körnél nem tudjuk, mert a kör mentésből jött), nincs összevetés.
+        const bool complete = vpts.size() >= basePts.size();
+        auto prevRms = [&](const std::vector<FreqPoint>& avg, const std::vector<std::vector<FreqPoint>>& at) -> double {
+            const size_t n = vpts.size();
+            if (at.empty() ? complete : at.size() == n) return residualRmsDb(avg, tgt);
+            if (at.size() < n) return NAN;
+            return residualRmsDb(powerAveragePositions({ at.begin(), at.begin() + static_cast<std::ptrdiff_t>(n) }), tgt);
+        };
         if (doAvg) {
             vb.refineRms = vb.residualRms;
-            vb.refinePrevRms = hist.empty() ? NAN : residualRmsDb(hist.back().raw, tgt);
+            vb.refinePrevRms = hist.empty() ? NAN : prevRms(hist.back().raw, hist.back().pts);
             vb.refineSpread = spreadOf(raw, 0);
         } else {
             vb.refineRms = comb(vb.residualRmsL, vb.residualRmsR);
             vb.refinePrevRms = hist.empty() ? NAN
-                                            : comb(residualRmsDb(hist.back().rawL, tgt), residualRmsDb(hist.back().rawR, tgt));
+                                            : comb(prevRms(hist.back().rawL, hist.back().ptsL), prevRms(hist.back().rawR, hist.back().ptsR));
             vb.refineSpread = comb(spreadOf(rawL, 1), spreadOf(rawR, 2));
         }
-        vb.stop = refineStopReason(vb.round, vb.refinePrevRms, vb.refineRms, vb.refineSpread);
+        // K23: a javulás hiánya csak akkor ok a leállásra, ha minden hely megvan
+        vb.stop = refineStopReason(vb.round, complete ? vb.refinePrevRms : NAN, vb.refineRms, vb.refineSpread);
         if (vb.stop != RefineStop::None) return;
 
         vb.refineAttempted = true;
@@ -1897,7 +2205,17 @@ private:
         rr.purpose = "measure";
         rr.discard = true;
         float hold = 0.0f;
-        std::vector<float> hiDbs, loDbs;
+        std::vector<std::pair<double, float>> levels;   // (idő a szintpróba jelétől, szint): a lépcső ítéletéhez
+        // K22: a hang valódi késése a fájl elejéből (bemelegítés és a lépcső előtti zaj), hogy a lépcsőt a helyén nézzük
+        std::vector<float> ref;
+        if (warm > 0 && !remote) {
+            ref.resize(warm + static_cast<size_t>(0.9 * kRate));
+            for (size_t i = 0; i < ref.size(); ++i) ref[i] = st[i * 2 + (wantL(channel) ? 0 : 1)];
+        }
+        const size_t delayWin = static_cast<size_t>(kMaxStartDelaySec * kRate) + ref.size();
+        bool delayTried = ref.empty(), delayLost = false;
+        double shift = 0.0;
+        LiveRec live;
         std::vector<float> quietPeaks;   // K10: a lejátszás előtti csend csúcsai (a zajszinthez)
         bool agcChecked = false;
         bool agcWarning = false;
@@ -1913,9 +2231,28 @@ private:
             if (el < 0.0) return true;
             hold = std::max(peak, hold * 0.7f);
             const float curDb = peakDbfs(peak);
-            if (el >= 0.6 && el < 2.0) hiDbs.push_back(curDb);
-            else if (el >= 2.8 && el < 4.0) loDbs.push_back(curDb);
-            if (!agcChecked && el >= 4.0 && hiDbs.size() >= 5 && loDbs.size() >= 5) {
+            if (!agcChecked) levels.push_back({ el, curDb });
+            if (!delayTried && live.frames() >= delayWin) {
+                delayTried = true;
+                const double openSec = live.sec() - elFile;   // a kérés és a lejátszás elindulása között (a számítás előtt mérve)
+                const auto part = live.mic->snapshot(live.atPlay, delayWin);
+                if (part.size() == delayWin) {
+                    const auto d = start_delay::findReferenceDelay(ref, part, 0, 0, static_cast<size_t>(kMaxStartDelaySec * kRate), kRate);
+                    delayLost = !d.ok;
+                    // Az el a lejátszás elindultától, a késés a kérésétől számít
+                    if (d.ok) shift = static_cast<double>(d.samples) / kRate - openSec;
+                }
+            }
+            std::vector<float> hiDbs, loDbs;
+            if (!agcChecked && delayTried && el - shift >= 4.0) {
+                for (const auto& l : levels) {
+                    const double t = l.first - shift;
+                    if (t >= 0.6 && t < 2.0) hiDbs.push_back(l.second);
+                    else if (t >= 2.8 && t < 4.0) loDbs.push_back(l.second);
+                }
+            }
+            // Ha a jel helye nem mérhető, nem ítélünk (a lépcső helye bizonytalan volna)
+            if (!agcChecked && !delayLost && hiDbs.size() >= 5 && loDbs.size() >= 5) {
                 agcChecked = true;
                 const float noiseDb = quietPeaks.empty()
                                           ? std::numeric_limits<float>::quiet_NaN()
@@ -1935,7 +2272,7 @@ private:
             o << "}";
             post(o.str());
             return el < secs;
-        }, rec, atPlay, step, 200, MeasureBypass::Full, remote ? &rr : nullptr, &quietPeaks);
+        }, rec, atPlay, step, 200, MeasureBypass::Full, remote ? &rr : nullptr, &quietPeaks, &live);
         std::error_code ec;
         std::filesystem::remove(wav, ec);
         // K2: a szintpróba felvétele nem kell (a telefon nem tölti fel); a munkamenet itt zárul
@@ -1995,6 +2332,9 @@ private:
         if (!ok) {
             std::string why = step == "stopped" ? "stopped" : "recording";
             if (step != "stopped" && rr.mic && !rr.mic->error().empty()) why = rr.mic->error();
+            // K24: a telefon szövege (platform-ok, hibaszöveg) nem kerül a naplóba, csak a saját szavaink
+            std::cout << "[Mérés] Útvonal-próba: nincs kiértékelhető felvétel ("
+                      << (why == "stopped" || why == "platform" ? why : std::string("recording")) << ")\n" << std::flush;
             if (why == "platform") {
                 const std::string pr = rr.mic ? rr.mic->platformReason() : std::string();
                 why = pr.empty() ? "platform" : "platform: " + pr;
@@ -2006,6 +2346,7 @@ private:
         }
         const uint32_t phoneRate = rr.mic->rate();
         const PathOutcome out = evaluatePathTest(plan, rec, phoneRate, ref.unprocessedProp);
+        std::cout << pathTestLog(out, phoneRate) << std::flush;   // K24
         rr.mic->finish(out.aligned, out.driftPpm, out.aligned ? std::string() : out.alignError);
         const bool verified = out.v.path == "verified" || out.v.path == "verified_behavior";
         if (verified || out.v.path == "blocked")
@@ -2208,8 +2549,10 @@ private:
         // ismeretlen): a felület 0-t kap. A bal–jobb különbség ("both") külön mezőben, tájékoztatásul.
         o << ",\"delay_ms\":0,\"inverted\":false";
         // S2b: javasolt védő mélyvágás (Hz, 0 = nincs javaslat) a hangfal alsó pontjából; kétcsatornás mérésnél a
-        // kisebbik alsó pont számít, hogy a tűrés mindkét hangfalra teljesüljön
-        {
+        // kisebbik alsó pont számít, hogy a tűrés mindkét hangfalra teljesüljön. K30: telefonos ponttal nincs javaslat.
+        if (anyPhonePoint(pts)) {
+            o << ",\"recommended_subsonic_hz\":0";
+        } else {
             double f6 = r.speakerLowCutoffHz;
             if (rl && rr) f6 = std::min({ f6, static_cast<double>(rl->speakerLowCutoffHz), static_cast<double>(rr->speakerLowCutoffHz) });
             const double gridLo = r.smoothedResponse.empty() ? 0.0 : static_cast<double>(r.smoothedResponse.front().freq);

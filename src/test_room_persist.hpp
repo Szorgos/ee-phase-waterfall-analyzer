@@ -73,12 +73,13 @@ static bool same(const StoredIr& a, const StoredIr& b) {
            bits(peak, b.peak) && bits(sweep, b.sweepSec) && pre == b.pre;
 }
 static const char* diff(const StoredPoint& a, const StoredPoint& b) {
-    const auto& [id, ch, raw, rl, rr, snr, peak, lr, lrBass, irs, hasIr, pre, chain, hasChain, meta] = a;
+    const auto& [id, ch, raw, rl, rr, snr, peak, lr, lrBass, irs, hasIr, pre, chain, hasChain, meta, phone] = a;
     const auto& [lv, ld, lp] = lr;
     const auto& [bv, bn, bi, bl] = lrBass;
     const auto& [at, mid, mname, cal, out, algo, restored] = meta;
     (void)hasIr;      // az újraszámoló másolat jelzője, nem mentődik
     (void)restored;   // a betöltés állítja
+    if (phone != b.phoneMic) return "phoneMic";
     if (id != b.id) return "id";
     if (ch != b.channel) return "channel";
     if (!same(raw, b.rawResponse)) return "rawResponse";
@@ -106,7 +107,8 @@ static const char* diff(const MeasState& a, const MeasState& b) {
     for (size_t i = 0; i < vpts.size(); ++i) if (const char* d = diff(vpts[i], b.verifyPoints[i])) return d;
     if (hist.size() != b.history.size()) return "körök száma";
     for (size_t i = 0; i < hist.size(); ++i) {
-        const auto& [c, hc, r, l, rr] = hist[i];
+        const auto& [c, hc, r, l, rr, p, pl, pr] = hist[i];   // p, pl, pr: nem mentődik (K23)
+        (void)p; (void)pl; (void)pr;
         const VerifySet& h = b.history[i];
         if (hc != h.hasChain || (hc && !same(c, h.chain)) || !same(r, h.raw) || !same(l, h.rawL) || !same(rr, h.rawR)) return "history";
     }
@@ -187,6 +189,8 @@ static MeasState fullState() {
     s.points[0].rawResponse[6].magDb = std::nextafter(0.1f, 1.0f);
     s.points[1].snrDb = NAN;
     s.points[1].chainPreampDb = NAN;
+    s.points[1].meta.micId = "remote:phone:abc:usb:mic";   // K30: a telefonos jelleg betöltés után is megvan
+    s.points[1].phoneMic = true;
     s.points[2].lr = {};
     s.points[2].lrBass = {};
     s.points[2].irs.clear();

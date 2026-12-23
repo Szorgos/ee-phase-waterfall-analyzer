@@ -7,6 +7,7 @@
  * felvételekor a tár írója és olvasója is bővítendő: a tár strukturált kötéssel bontja fel ezeket a típusokat, ezért
  * egy itt felvett, de ott kihagyott mezővel a program nem fordul le.
  */
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <string>
@@ -70,13 +71,25 @@ struct StoredPoint {
     ChainEq chain;               // U2, csak ellenőrző pontnál: a lánc EQ-ja a mérés alatt (pillanatkép)
     bool hasChain = false;       // a chain ismert (SessionDeps::chainEq megvan)
     PointMeta meta;              // N8
+    bool phoneMic = false;       // K30: telefonos mikrofonnal készült (nem mentődik külön: a tár a mic_id-ből tudja)
 };
+
+/** K30: telefonos bemenet-e ("remote:<mic_key>", mint RemoteMicHub::isRemoteInput). */
+inline bool isPhoneMicId(const std::string& id) { return id.size() > 7 && id.compare(0, 7, "remote:") == 0; }
+
+/** K30: van-e a pontok között telefonos mikrofonnal mért. */
+inline bool anyPhonePoint(const std::vector<StoredPoint>& pts) {
+    return std::any_of(pts.begin(), pts.end(), [](const StoredPoint& p) { return p.phoneMic; });
+}
 
 /** U2: egy lezárt ellenőrző kör (pontsor) a következő kör javulásának méréséhez. */
 struct VerifySet {
     ChainEq chain;
     bool hasChain = false;
     std::vector<FreqPoint> raw, rawL, rawR;   // a pontok simítatlan teljesítményátlaga (L/R: ha minden pont "both")
+    // K23: ugyanez helyenként (a mérés sorrendjében), hogy részleges kör is azonos helyekkel vethető össze. Csak a futó
+    // munkamenetben: fájlba nem kerül, betöltés után üres.
+    std::vector<std::vector<FreqPoint>> pts{}, ptsL{}, ptsR{};
 };
 
 /** S3 L3: a legutóbbi sikeres mérés brummja (hum_remove.hpp) a measurement_result hum_* mezőihez. */

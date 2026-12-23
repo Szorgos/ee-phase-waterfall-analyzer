@@ -52,10 +52,13 @@ if [ "${AQ_NEW_INSTALL_DEFAULTS:-0}" != 1 ]; then
     echo '{"mode":"never"}' > "$XDG_CONFIG_HOME/aqulify/restore.json"
 fi
 eval "$(dbus-daemon --session --fork --print-address=1 --print-pid=1 | { read a; read p; echo "export DBUS_SESSION_BUS_ADDRESS=$a; DBUS_PID=$p"; })"
-pipewire > "$W/pipewire.log" 2>&1 &
+# A PipeWire és a WirePlumber a $HOME/.config alól is olvas beállítást (pl. saját clock.allowed-rates), ha az
+# XDG_CONFIG_HOME-ban nincs fő konfiguráció: a három démon üres saját mappát kap HOME-nak, a tesztek nem.
+mkdir -p "$W/home"
+HOME="$W/home" pipewire > "$W/pipewire.log" 2>&1 &
 sleep 1.5
-wireplumber > "$W/wireplumber.log" 2>&1 &
-pipewire-pulse > "$W/pulse.log" 2>&1 &
+HOME="$W/home" wireplumber > "$W/wireplumber.log" 2>&1 &
+HOME="$W/home" pipewire-pulse > "$W/pulse.log" 2>&1 &
 sleep 2.5
 "$ENGINE" --port "$EPORT" > "$W/engine.log" 2>&1 &
 ENGINE_PID=$!

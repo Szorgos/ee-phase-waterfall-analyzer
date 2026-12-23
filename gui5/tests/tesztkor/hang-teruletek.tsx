@@ -126,7 +126,16 @@ export const TERULETEK: HangTerulet[] = [
   { nev: "Eszköztár", mit: "eszkoztar" },
   { nev: "Eszköztár – zónagombok", mit: "eszkoztar", allapot: { multiout: multiout("zones") }, csak: /^btn-zone-/ },
   { nev: "Eszköztár – profilmenü", mit: "eszkoztar", nyit: ["btn-preset-more"], belul: ".aq-popover-panel" },
-  { nev: "Profil – mentés új profilként", mit: "eszkoztar", nyit: ["btn-preset-more", "button[button]:Mentés új profilként"], belul: POPUP, elotolt: "Tesztkör profil" },
+  {
+    nev: "Profil – mentés új profilként",
+    mit: "eszkoztar",
+    // A motorban az EQ és a Convolver kizárja egymást: itt az EQ szól. A Convolveres mentést a `presetSaveConvolver.test.ts`
+    // fedi, ahhoz a szűrő adata is kell (ebben a kiinduló állapotban csak a neve van meg).
+    allapot: { modules: Object.fromEntries(MODULOK.map((m) => [m, m !== "convolver"])) },
+    nyit: ["btn-preset-more", "button[button]:Mentés új profilként"],
+    belul: POPUP,
+    elotolt: "Tesztkör profil",
+  },
   { nev: "Profil – átnevezés", mit: "eszkoztar", nyit: ["btn-preset-more", "button[button]:Aktív profil átnevezése"], belul: POPUP, elotolt: "Tesztkör profil" },
   { nev: "Profil – törlés", mit: "eszkoztar", nyit: ["btn-preset-more", "button[button]:Aktív profil törlése"], belul: MEGEROSITO },
   { nev: "EQ fejléc", mit: "szinpad", allapot: { selectedModule: "eq", stageMode: "curve", eqZoomX: 2, eqDbRange: 24, eqAutoFit: false } },
