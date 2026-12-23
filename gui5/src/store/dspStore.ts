@@ -89,6 +89,7 @@ import {
   slotsFromProfileTarget,
   type ProfileTarget,
 } from "@/dsp/profileTarget";
+import { irResponseCurve } from "@/dsp/irResponse";
 import { useTargetLibrary } from "@/store/targetLibraryStore";
 import {
   registerTargetOverlayChangeHook,
@@ -914,6 +915,14 @@ export function holdIrForProfile(ir: DecodedIr | null): void {
   heldIr = ir;
 }
 
+/**
+ * G3e: a felületen meglévő szűrőminták, de csak akkor, ha a motorban most tényleg ez a szűrő van betöltve (`meta` a
+ * state `ir` mezője). Profilból, másik kliensről vagy újraindítás után betöltött szűrőnél null: a mintái nincsenek itt.
+ */
+export function heldIrIfLive(meta: IrMetadata | null): DecodedIr | null {
+  return meta && heldIr && irMatchesEngine(heldIr, meta) ? heldIr : null;
+}
+
 /** A tárba írás (`ir_stored`) visszajelzésére váró IR-profilok; a profil csak a sikeres válasz után készül el. */
 interface PendingIrProfile {
   name: string;
@@ -1709,6 +1718,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     // J4 + J1: a látható célsáv (és várható görbe) terjedelmét is bevonjuk az `eqView.ts` módosítása nélkül
     const ovState = useTargetOverlayStore.getState();
     if (ovState.slots.some(Boolean)) {
+      const liveIr = s.modules.convolver ? heldIrIfLive(s.ir) : null;
       const overlay = computeEqTargetOverlay({
         slots: ovState.slots,
         activeSlot: ovState.activeSlot,
@@ -1724,6 +1734,9 @@ export const useDspStore = create<DspState>((set, get) => ({
         eqActiveChannel: activeR ? "R" : "L",
         eqEnabled: s.modules.eq,
         sampleRate: sr,
+        filterResponse: liveIr
+          ? (grid) => irResponseCurve(liveIr, split ? (activeR ? "R" : "L") : "both", grid)
+          : null,
       });
       const ovExt = computeOverlayExtent(overlay, axis.toF(uMin), axis.toF(uMax), sr / 2);
       if (ovExt) {

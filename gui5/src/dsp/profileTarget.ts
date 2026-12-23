@@ -10,7 +10,7 @@
  *
  * Hiányzó mező: a profilnak nincs célja.
  */
-import { getBuiltinTarget } from "@/dsp/builtinTargets";
+import { BUILTIN_ROOM_TARGETS, getBuiltinTarget } from "@/dsp/builtinTargets";
 import { MAX_TARGET_BANDS } from "@/dsp/eqTargetOverlay";
 import type { PresetEntry } from "@/dsp/presets";
 import { targetKindFromMeta, type TargetCurveDoc, type TargetKind } from "@/dsp/targetLibrary";
@@ -81,6 +81,28 @@ export function slotsFromProfileTarget(target: ProfileTarget | null): [string | 
   if (!target) return [null, null, null];
   const c = target.compare ?? [];
   return [target.id, c[0] ?? null, c[1] ?? null];
+}
+
+/**
+ * A szobamérés korrekciójának célja a „Cél” menü azonosítójával: az a beépített szobai cél, amelynek a modellje és a
+ * három paramétere megegyezik a méréssel. Ha a mérés célja így nem fejezhető ki (kézzel állított mély- vagy
+ * magasemelés, vagy a mérésből készülő, hangzást megőrző cél), null: a profil cél nélkül marad.
+ */
+export function roomMeasurementTarget(room: {
+  target: string;
+  bassDb: number;
+  trebleDb: number;
+  kneeHz: number;
+}): ProfileTarget | null {
+  const same = (a: number, b: number) => Math.abs(a - b) < 0.05;
+  const def = BUILTIN_ROOM_TARGETS.find(
+    (d) =>
+      d.roomParams.model === room.target &&
+      same(d.roomParams.bassDb, room.bassDb) &&
+      same(d.roomParams.trebleDb, room.trebleDb) &&
+      same(d.roomParams.kneeHz, room.kneeHz)
+  );
+  return def ? { id: `builtin:${def.id}`, kind: "room" } : null;
 }
 
 export function sameProfileTarget(a: ProfileTarget | null, b: ProfileTarget | null): boolean {

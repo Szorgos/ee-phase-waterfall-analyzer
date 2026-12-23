@@ -15,11 +15,13 @@ import {
 } from "@/dsp/eqTargetOverlay";
 import { EQ_ZOOM_MAX, fitDbView, isCurveOutOfView, visibleUBounds } from "@/dsp/eqView";
 import { formatFreqTick, makeFreqAxis } from "@/dsp/freqAxis";
+import { irResponseCurve } from "@/dsp/irResponse";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import {
   EQ_BAND_PALETTE,
   EQ_BAND_UNDO_TOAST_TAG,
+  heldIrIfLive,
   liveEqMode,
   useDspStore,
 } from "@/store/dspStore";
@@ -115,6 +117,10 @@ export function EqSpectrumCanvas({
   const targetTilt = useTargetOverlayStore((s) => s.tiltDbPerOct);
   const ownHeadphone = useTargetOverlayStore((s) => s.ownHeadphone);
   const ownHpCurve = useTargetOverlayStore((s) => s.ownHpCurve);
+  // G3e: Convolver mellett a várható görbe a betöltött szűrő számított nagyságmenetével készül
+  const convOn = useDspStore((s) => s.modules.convolver);
+  const irMeta = useDspStore((s) => s.ir);
+  const filterIr = useMemo(() => (convOn ? heldIrIfLive(irMeta) : null), [convOn, irMeta]);
   const ownHpLoading = useTargetOverlayStore((s) => s.ownHpLoading);
   const remoteCurves = useTargetOverlayStore((s) => s.remoteCurves);
   const loadOwnHeadphoneMeasurement = useTargetOverlayStore((s) => s.loadOwnHeadphoneMeasurement);
@@ -151,8 +157,12 @@ export function EqSpectrumCanvas({
       eqActiveChannel,
       eqEnabled: eqOn,
       sampleRate,
+      filterResponse: filterIr
+        ? (grid) => irResponseCurve(filterIr, eqSplit ? eqActiveChannel : "both", grid)
+        : null,
     });
   }, [
+    filterIr,
     targetSlots,
     targetActiveSlot,
     targetTolerance,
@@ -1294,7 +1304,13 @@ export function EqSpectrumCanvas({
             style={{ backgroundColor: "var(--series-1)" }}
             aria-hidden="true"
           />
-          <span>{t("eqTarget.expectedBadge")}</span>
+          <span data-testid="eq-target-expected-text">
+            {targetOverlay.expectedSource === "filter"
+              ? t("eqTarget.expectedConv")
+              : convOn
+                ? t("eqTarget.expectedConvNoData")
+                : t("eqTarget.expectedBadge")}
+          </span>
           {targetOverlay.measurementSource === "headphone" && ownHeadphone && (
             <span className="text-ink-subtle truncate max-w-[180px]" title={ownHeadphone.name}>
               · {ownHeadphone.name}

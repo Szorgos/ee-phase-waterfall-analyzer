@@ -214,6 +214,8 @@ export interface ExpectedCurveInput {
   norm: ResolvedNormMode;
   /** Ha kikapcsolt az EQ, a várható görbe maga a mért görbe (EQ = 0 dB). */
   eqEnabled?: boolean;
+  /** G3e: további korrekció dB-ben (a konvolúciós szűrő számított nagyságmenete); a rácsra interpolálva adódik hozzá. */
+  extra?: FrCurve | null;
 }
 
 /**
@@ -228,6 +230,7 @@ export function computeExpectedCurve(input: ExpectedCurveInput): {
 } {
   const mAtGrid = interpolateLogF(input.measurement, input.grid);
   const compiled = input.eqEnabled === false ? [] : compileBands(input.bands, input.sampleRate);
+  const extraAtGrid = input.extra ? interpolateLogF(input.extra, input.grid) : null;
   const nyquist = input.sampleRate / 2;
 
   const eqDb = new Array<number>(input.grid.length);
@@ -237,7 +240,7 @@ export function computeExpectedCurve(input: ExpectedCurveInput): {
     const fEval = Math.min(nyquist * 0.999, Math.max(0.5, f));
     const e = compiled.length > 0 ? evalCompiledAt(compiled, fEval, input.sampleRate).magDb : 0;
     eqDb[i] = e;
-    rawExpected[i] = mAtGrid[i]! + e;
+    rawExpected[i] = mAtGrid[i]! + e + (extraAtGrid ? extraAtGrid[i]! : 0);
   }
 
   const { db: expectedDb } = normalizeCurveDb(input.grid, rawExpected, input.norm);
