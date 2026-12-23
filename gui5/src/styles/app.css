@@ -1013,50 +1013,51 @@
   min-width: 0;
 }
 
-/* Beágyazott Aktív jelút a DSP-kártyában: világos témán világos, sötéten sötét (a két téma nem keveredik) */
+/* Beágyazott Aktív jelút a kinyitott DSP-sávban: halk, semleges felület és halvány keret mindkét témán (G2; korábban
+ * a kiemelt hero-színek adták, ami sötét témán narancsbarna tömb volt) */
 .aq-signal-embedded {
   border-radius: var(--r-ctl, 10px);
-  background-color: var(--hero-bg);
-  color: var(--hero-text);
-  border: var(--stroke) solid color-mix(in oklab, var(--hero-text) 14%, var(--hero-bg));
+  background-color: color-mix(in oklab, var(--surface-2) 55%, var(--card-bg));
+  color: var(--ink);
+  border: var(--stroke) solid color-mix(in oklab, var(--border) 70%, transparent);
   padding: 10px 12px;
 }
 
 .aq-signal-embedded .aq-signal-k {
-  color: var(--hero-text-2);
+  color: var(--ink-subtle);
 }
 
 .aq-signal-embedded .aq-signal-v {
-  color: var(--hero-text);
+  color: var(--ink);
   font-weight: 600;
 }
 
 .aq-signal-embedded .aq-signal-ico {
-  color: var(--hero-text-2);
+  color: var(--ink-muted);
 }
 
 .aq-signal-embedded .aq-signal-accent {
-  color: var(--hero-accent);
+  color: var(--accent);
 }
 
 .aq-signal-embedded .aq-signal-preset {
-  color: var(--hero-text-2);
+  color: var(--ink-muted);
 }
 
 .aq-signal-embedded .aq-signal-live-pill {
-  background-color: color-mix(in oklab, var(--hero-text) 10%, var(--hero-bg));
-  border-color: color-mix(in oklab, var(--hero-text) 20%, var(--hero-bg));
-  color: var(--hero-text);
+  background-color: var(--surface-2);
+  border-color: var(--border);
+  color: var(--ink-muted);
 }
 
 .aq-signal-embedded .aq-signal-node {
-  background-color: color-mix(in oklab, var(--card-bg) 42%, var(--hero-bg));
-  border-color: color-mix(in oklab, var(--hero-text) 14%, var(--hero-bg));
+  background-color: var(--card-bg);
+  border-color: color-mix(in oklab, var(--border) 70%, transparent);
 }
 
 .aq-signal-embedded .aq-signal-arrow {
   display: none;
-  color: var(--hero-text-2);
+  color: var(--ink-subtle);
 }
 
 .aq-signal-steps {
@@ -1743,24 +1744,91 @@ textarea.aq-text-input {
   background-color: var(--grad-on-ink);
 }
 
-/* Kattintható Preamp érték a fejléc 1. sorában (fókusz az inspektor #ui5-preamp mezőjére) */
-.aq-eq-preamp-readout {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: var(--r-ctl);
-  border: var(--stroke) solid var(--border);
-  background-color: var(--surface-2);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: border-color 90ms var(--ease-out), background-color 90ms var(--ease-out);
+/* Halk eszközgomb az EQ-fejléc 2. sorában (G2): fém és keret nélkül (.aq-btn-ghost), rámutatásra halvány háttér.
+ * A bekapcsolt állapot (aria-pressed, illetve a Cél gombnál data-on) halvány kiemelés erősebb betűvel, nem kitöltés. */
+.aq-eq-tool {
+  border-radius: var(--r-sm);
 }
 
-.aq-eq-preamp-readout:hover {
-  border-color: var(--border-strong);
-  background-color: var(--surface-3);
+.aq-eq-tool:is([aria-pressed="true"], [data-on="true"]) {
+  background-color: color-mix(in oklab, var(--accent) 13%, var(--card-bg));
+  border-color: color-mix(in oklab, var(--accent) 42%, var(--border));
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.aq-eq-tool:is([aria-pressed="true"], [data-on="true"]):hover:not(:disabled) {
+  background-color: color-mix(in oklab, var(--accent) 19%, var(--card-bg));
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--border));
+}
+
+/* A 2. sor csoportjai közti halvány elválasztó (görbék | skála) */
+.aq-eq-header-grp-sep {
+  padding-inline-start: 8px;
+  border-inline-start: var(--stroke) solid color-mix(in oklab, var(--border) 70%, transparent);
+}
+
+/* Preamp egy sorban, csúszka nélkül (G2): felirat, − / mező / +, dB, az érték forrása, Auto */
+.aq-preamp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.aq-preamp-label {
+  font-size: 12px;
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+.aq-preamp-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.aq-btn.aq-preamp-step {
+  min-height: 25px;
+  height: 25px;
+  width: 24px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  font-size: 15px;
+  font-family: var(--font-mono);
+  color: var(--ink);
+}
+
+.aq-num-input.aq-preamp-input {
+  width: 64px;
+  height: 25px;
+  min-height: 25px;
+  font-size: 12px;
+}
+
+.aq-preamp-unit {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-subtle);
+}
+
+.aq-preamp-origin {
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.aq-preamp-auto[data-warn="true"] {
+  border-color: color-mix(in oklab, var(--warn) 60%, var(--border));
+  color: var(--ink);
+}
+
+/* Az EQ-panelben (ha a fejléc nem látszik): ugyanaz a sor, halk keretben */
+.aq-preamp.e2-eq-preamp {
+  padding: 6px 8px;
+  border-radius: var(--r-ctl);
+  border: var(--stroke) solid color-mix(in oklab, var(--border) 70%, transparent);
 }
 
 /* J1: „Igazít” gomb kiemelése, ha a görbe kilóg és az „Auto” ki van kapcsolva (4.x `attn`) */
@@ -1772,9 +1840,15 @@ textarea.aq-text-input {
   box-shadow: 0 0 0 1px var(--warn);
 }
 
-[data-btn="metal"] .aq-eq-fit-btn[data-attn="true"] {
-  border-color: var(--warn);
-  box-shadow: var(--metal-raised), 0 0 0 1.5px var(--warn);
+/* DSP-lánc (G2): a csoportcím alatt halvány vonal, hogy a három blokk elváljon */
+.e2-chain-group-title {
+  padding-bottom: 3px;
+  margin-bottom: 2px;
+  border-bottom: var(--stroke) solid color-mix(in oklab, var(--border) 60%, transparent);
+}
+
+.e2-chain-name:hover {
+  color: var(--ink);
 }
 
 /* J2: sávcímke-csík (Mély · Közép · Magas) a grafikon rajzterülete fölött */

@@ -25,6 +25,8 @@
  *        [--kep-nezet cover]   (a képekből csak ez a nézet, 1440 px-en, a panel jobbra)
  *        [--kep-js <fájl>]     (a képek és a mérés előtt a lapon lefuttatott előkészítő kód)
  *        [--meres cover]       (a --csak-kepek mellett: levágott felirat és vízszintes túlcsordulás, meres.txt)
+ *        [--kep-lang en]       (a képek és a mérés nyelve; alap: hu)
+ *        [--kep-meret 1180x820] (a --kep-nezet képeinek mérete; alap: 1440x900)
  *        [--max <megnyomás egységenként>] [--chrome <program>] [--profil <mappa>]
  */
 import { spawn } from "node:child_process";
@@ -46,6 +48,8 @@ const ZENE = arg("zene");
 const CSAK = arg("nezet") ? arg("nezet").split(",") : null;
 /** A képek és a mérés előtt a lapon lefuttatott előkészítő kód (fájlból), pl. egy összecsukott rész kinyitása. */
 const KEP_JS = arg("kep-js") ? fs.readFileSync(arg("kep-js"), "utf8") : null;
+const KEP_LANG = arg("kep-lang") ?? "hu";
+const KEP_MERET = (arg("kep-meret") ?? "1440x900").split("x").map(Number);
 const MAX = Number(arg("max", "1200"));
 const MAX_MELYSEG = 4;
 /** Biztonsági időkorlát egységenként (a megnyomások korlátja az elsődleges, mert az nem függ a gép terhelésétől). */
@@ -357,7 +361,7 @@ async function meret(w, h) {
 /** A felület betöltése üres tárolóval, a megadott nézetben, panelhellyel és témával. */
 async function betolt(nezet, hely, tema = "studio-dark") {
   const seed = {
-    aqulify_lang: "hu",
+    aqulify_lang: KEP_LANG,
     aqulify_whatsnew_seen: "99.0.0",
     aqulify_theme: tema,
     aqulify_inspector_dock: hely === "-" ? "end" : hely,
@@ -644,7 +648,7 @@ async function kepek() {
   const szuk = arg("kep-nezet");
   for (const nezet of szuk ? szuk.split(",") : ["cover", "sound"]) {
     const cellak = [];
-    for (const [w, h] of szuk ? [[1440, 900]] : [[1440, 900], [1180, 820]]) {
+    for (const [w, h] of szuk ? [KEP_MERET] : [[1440, 900], [1180, 820]]) {
       for (const tema of ["studio-dark", "studio-light"]) {
         for (const hely of szuk ? ["end"] : HELYEK) {
           await meret(w, h);
@@ -688,12 +692,11 @@ async function kepek() {
 // ------------------------------------------------------------------ túlcsordulás-mérés
 
 /** A lapon fut: levágott felirat és vízszintes túlcsordulás a megadott gyökerek alatt (számszerűen, kép nélkül). */
-function tulcsordulasKod() {
+function tulcsordulasKod(gyokerek) {
   const ki = [];
   const de = document.documentElement;
   if (de.scrollWidth > de.clientWidth + 1) ki.push(`lap: vízszintes túlcsordulás (${de.scrollWidth} > ${de.clientWidth})`);
   const nev = (el) => el.getAttribute("data-testid") || `${el.tagName.toLowerCase()}.${String(el.className?.baseVal ?? el.className).split(" ")[0]}`;
-  const gyokerek = ['[data-testid="now-playing-stage"]', '[data-testid="queue-panel"]', '[data-testid="player-play"]'];
   for (const sel of gyokerek) {
     let gy = document.querySelector(sel);
     if (!gy) {
@@ -713,6 +716,19 @@ function tulcsordulasKod() {
       if (r.right > gr.right + 1 || r.left < gr.left - 1)
         ki.push(`${sel} › ${nev(el)}: kilóg a tárolóból (${Math.round(r.left)}–${Math.round(r.right)}, a tároló ${Math.round(gr.left)}–${Math.round(gr.right)})`);
       if (r.right > innerWidth + 1) ki.push(`${sel} › ${nev(el)}: kilóg az ablakból (${Math.round(r.right)} > ${innerWidth})`);
+      // függőleges betűlevágás: levágó dobozban a szöveg betűmagassága (a sor tartalmi doboza) kilóg a dobozból
+      if (cs.overflowY !== "visible") {
+        for (const n of el.childNodes) {
+          if (n.nodeType !== 3 || !n.textContent.trim()) continue;
+          const rg = document.createRange();
+          rg.selectNodeContents(n);
+          const t = rg.getBoundingClientRect();
+          const lent = t.bottom - r.bottom;
+          const fent = r.top - t.top;
+          if (lent > 0.5 || fent > 0.5)
+            ki.push(`${sel} › ${nev(el)}: a betűk alja/teteje levágódhat (lent ${lent.toFixed(1)} px, fent ${fent.toFixed(1)} px; sormagasság ${cs.lineHeight}, betű ${cs.fontSize}) „${n.textContent.trim().slice(0, 30)}”`);
+        }
+      }
     }
   }
   // függőleges görgetés a színpad két részén: nem hiba, de látszódjon
@@ -721,9 +737,16 @@ function tulcsordulasKod() {
     if (el && el.scrollHeight > el.clientHeight + 1) ki.push(`megjegyzés: ${id} függőlegesen görgethető (${el.scrollHeight} > ${el.clientHeight})`);
   }
   const b = document.querySelector('[data-testid="cover-artwork"]')?.getBoundingClientRect();
-  ki.push(`adat: borító ${b ? `${Math.round(b.width)}×${Math.round(b.height)}` : "nincs"}, cím: „${(document.querySelector('[data-testid="np-title"]')?.textContent ?? "").slice(0, 30)}…”`);
+  if (b) ki.push(`adat: borító ${Math.round(b.width)}×${Math.round(b.height)}, cím: „${(document.querySelector('[data-testid="np-title"]')?.textContent ?? "").slice(0, 30)}…”`);
+  const fej = document.querySelector('[data-testid="eq-header-controls"]')?.getBoundingClientRect();
+  if (fej) ki.push(`adat: EQ-fejléc ${Math.round(fej.width)}×${Math.round(fej.height)} px, láncsorok: ${document.querySelectorAll("[data-dsp-row]").length}, Preamp-mező: ${document.querySelectorAll('[data-testid="input-preamp"]').length} db`);
   return ki;
 }
+
+const MERES_GYOKEREK = {
+  cover: ['[data-testid="now-playing-stage"]', '[data-testid="queue-panel"]', '[data-testid="player-play"]'],
+  sound: ['[data-testid="eq-header-controls"]', ".e2-sound-insp", '[data-testid="player-play"]'],
+};
 
 /** --meres <nézet>: 1440 és 1180 px, mindhárom panelhely; a --kep-js megadásával a lap előkészíthető (pl. kinyitott sáv). */
 async function meres(nezet) {
@@ -736,7 +759,7 @@ async function meres(nezet) {
         await ev(`for (const id of ["btn-dual-dismiss", "btn-er-consent-no"]) { const b = document.querySelector('[data-testid="' + id + '"]'); if (b) b.click(); }`);
         if (allapot !== "alap") await ev(KEP_JS);
         await var_(900);
-        const lelet = await ev(`(${tulcsordulasKod.toString()})()`);
+        const lelet = await ev(`(${tulcsordulasKod.toString()})(${JSON.stringify(MERES_GYOKEREK[nezet] ?? MERES_GYOKEREK.cover)})`);
         for (const l of lelet) sorok.push(`${nezet}\t${w} px\t${hely}\t${allapot}\t${l}`);
       }
     }

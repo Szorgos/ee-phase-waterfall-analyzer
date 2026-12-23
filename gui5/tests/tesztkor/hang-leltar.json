@@ -40,8 +40,10 @@
  "EQ fejléc": {
   "btn-eq-header-toggle": {"fajta":"kapcsolo","uzenet":"set_module_eq","mezo":"val"},
   "select-eq-mode": {"fajta":"lista","uzenet":"set_eq_mode","mezo":"val"},
-  "btn-eq-preamp-focus": {"fajta":"gomb","uzenet":null},
-  "btn-auto-preamp-header": {"fajta":"gomb","uzenet":"set_preamp"},
+  "btn-preamp-dec": {"fajta":"gomb","uzenet":"set_preamp"},
+  "btn-preamp-inc": {"fajta":"gomb","uzenet":"set_preamp"},
+  "input-preamp": {"fajta":"ertek","uzenet":"set_preamp","megj":"A küldött érték a beírttól eltérhet: a 4.x túlvezérlés-védelme a preampot a görbecsúcs alá viszi (eq-preamp-skala, b490f66). Az értéket a preampGuard.test.ts ellenőrzi."},
+  "btn-auto-preamp": {"fajta":"gomb","uzenet":"set_preamp"},
   "select-decramp": {"fajta":"lista","uzenet":"set_decramp","mezo":"val"},
   "btn-toggle-eq-curve": {"fajta":"kapcsolo","uzenet":null},
   "btn-toggle-delay": {"fajta":"kapcsolo","uzenet":null},
@@ -152,8 +154,6 @@
   "lanc-kapcsolo:outputs": {"fajta":"kapcsolo","uzenet":"set_multiout","mezo":"enabled"}
  },
  "Modul – eq": {
-  "input-preamp": {"fajta":"ertek","uzenet":"set_preamp","megj":"A küldött érték a beírttól eltérhet: a 4.x túlvezérlés-védelme a preampot a görbecsúcs alá viszi (eq-preamp-skala, b490f66). Az értéket a preampGuard.test.ts ellenőrzi."},
-  "btn-auto-preamp": {"fajta":"gomb","uzenet":"set_preamp"},
   "select-eq-band": {"fajta":"lista","uzenet":null},
   "btn-add-band": {"fajta":"gomb","uzenet":"set_eq"},
   "btn-reduce-bands": {"fajta":"gomb","uzenet":null},

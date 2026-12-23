@@ -28,9 +28,49 @@
       "nezet": "cover",
       "ok": "G1: a kis borító gombja a Most szól nézetet nyitja meg; magában a Most szól nézetben nincs dolga, és a borító ott nagyban látszik. A többi nézetben a gomb megmarad.",
       "dontes": "2026-12-23, a tulajdonos szabálya a feladatban: „Az alsó sávból a cím és a borító csak a Most szól nézetben hiányozhat.”"
+    },
+    {
+      "regi": "button #btn-eq-preamp-focus",
+      "uj": "input[number] #input-preamp",
+      "nezet": "sound",
+      "ok": "G2: a fejléc Preamp-kijelzője eddig csak az EQ-panel mezőjére ugrott; most maga a mező (− / + gombokkal) áll a fejlécben, ezért külön ugrógomb nem kell.",
+      "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
+    },
+    {
+      "regi": "button #btn-auto-preamp-header",
+      "uj": "button #btn-auto-preamp",
+      "nezet": "sound",
+      "ok": "G2: az Auto Preamp gomb eddig kétszer szerepelt a Hangzás nézetben (a fejlécben és az EQ-panelben); egy maradt, a Preamp mezője mellett.",
+      "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
     }
   ],
-  "testids": [],
-  "i18n": [],
+  "testids": [
+    {
+      "regi": "btn-eq-preamp-focus",
+      "uj": "input-preamp",
+      "ok": "G2: a fejléc Preamp-kijelzője eddig csak az EQ-panel mezőjére ugrott; most maga a mező (− / + gombokkal) áll a fejlécben, ezért külön ugrógomb nem kell.",
+      "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
+    },
+    {
+      "regi": "btn-auto-preamp-header",
+      "uj": "btn-auto-preamp",
+      "ok": "G2: az Auto Preamp gomb eddig kétszer szerepelt a Hangzás nézetben (a fejlécben és az EQ-panelben); egy maradt, a Preamp mezője mellett.",
+      "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
+    },
+    {
+      "regi": "auto-preamp-clip-warn-header",
+      "uj": "auto-preamp-clip-warn",
+      "ok": "G2: a túlvezérlés-figyelmeztető ikon a megmaradt egyetlen Auto gombon látszik.",
+      "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
+    }
+  ],
+  "i18n": [
+    {
+      "regi": "eq.preampFocusTitle",
+      "uj": null,
+      "ok": "G2: az ugrógomb súgószövege (Ugrás a Preamp mezőhöz) a gombbal együtt megszűnt; a mező maga van a fejlécben.",
+      "dontes": "2026-12-23, a tulajdonos a G2-ről: a Preamp kis érték legyen − / + gombokkal és Auto-val; szabály: egy nézetben minden adat egyszer szerepel."
+    }
+  ],
   "uzenetek": []
 }

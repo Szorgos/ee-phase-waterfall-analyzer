@@ -224,7 +224,8 @@ export function EqTargetPopover() {
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
-        className={`aq-btn aq-eq-ctl-sm ${filledCount > 0 ? "aq-btn-primary" : ""}`}
+        className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
+        data-on={filledCount > 0 ? "true" : undefined}
         aria-expanded={open}
         title={t("eqTarget.btnTitle")}
         data-testid="btn-eq-target"

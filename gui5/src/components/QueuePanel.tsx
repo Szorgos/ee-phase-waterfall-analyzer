@@ -142,7 +142,8 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
                 title={`${pl.name}${typeof pl.count === "number" ? ` (${pl.count})` : ""}`}
                 data-testid={`btn-queue-playlist-${pl.id}`}
               >
-                <span className="truncate">{pl.name}</span>
+                {/* Az .aq-btn sormagassága 1: a levágó (overflow) dobozban enélkül a lenyúló betűk (j, g) alja elveszne */}
+                <span className="truncate leading-[1.35]">{pl.name}</span>
               </button>
             ))}
           </div>

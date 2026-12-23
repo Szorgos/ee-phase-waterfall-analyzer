@@ -190,6 +190,8 @@ describe("4b UI-javítások egységtesztjei (#1, #3, #4, #5, #9, #11, #14)", () 
       bands: [{ type: 1, mode: 0, slope: 0, freq: 1000, gain: 6, q: 1, width: 4 }],
       selectedBandIndex: 0,
       preamp: 0,
+      // G2: az EQ-panel csak akkor mutatja a Preampot, ha az EQ-fejléc nincs a színpadon (vízesés, analóg)
+      stageMode: "analog",
       modules: { ...useDspStore.getState().modules, eq: false },
     });
 

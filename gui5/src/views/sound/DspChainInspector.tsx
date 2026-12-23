@@ -90,6 +90,8 @@ function ModuleParamsRegion({
  *   a kijelöltnél nyit/csuk (harmonika, egyszerre egy; induláskor becsukva, 5.1.1).
  * - A beállítás tartalmát a szülő adja (`renderParams`), a lánc nem importálja a paneleket (DESIGN 2.1).
  * - A jobb szélen külön szemantikus role="switch" BE/KI gomb LED-del (R13, R15).
+ * - G2: a bekapcsolt modul neve erős, a kikapcsolté halvány (az állapotot a kapcsoló BE/KI felirata is kiírja, a szín
+ *   csak segít); a három csoport címe alatt halvány vonal választja el a blokkokat.
  */
 export function DspChainInspector({
   renderParams,
@@ -166,7 +168,7 @@ export function DspChainInspector({
           const visibleMods = grp.modules.filter((m) => m.id !== "outputs" || hasMultiout);
           return (
             <div key={grp.titleKey} className="flex flex-col gap-0.5 min-w-0 e2-chain-group">
-              <div className="text-[10px] font-semibold uppercase tracking-wide text-ink-subtle px-1 pt-0.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-ink-subtle px-1 pt-0.5 e2-chain-group-title">
                 {t(grp.titleKey)}
               </div>
               {visibleMods.map((mod) => {
@@ -185,11 +187,14 @@ export function DspChainInspector({
                         : "bg-transparent border-transparent hover:bg-surface-2/60"
                     }`}
                     data-dsp-row={mod.id}
+                    data-on={active ? "true" : "false"}
                   >
                     <button
                       type="button"
                       id={nameId}
-                      className="flex flex-1 min-w-0 items-center gap-1 text-start bg-transparent border-0 p-0 cursor-pointer text-[12px] font-medium text-ink"
+                      className={`flex flex-1 min-w-0 items-center gap-1 text-start bg-transparent border-0 p-0 cursor-pointer text-[12px] e2-chain-name ${
+                        active ? "font-semibold text-ink" : "font-medium text-ink-muted"
+                      }`}
                       onClick={() => toggleModuleParams(mod.id)}
                       aria-pressed={selected}
                       aria-expanded={expandable ? expanded : undefined}

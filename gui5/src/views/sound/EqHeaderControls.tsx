@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Maximize2, Minimize2, RotateCcw, ShieldAlert, Tags, ZoomIn, ZoomOut } from "lucide-react";
+import { Maximize2, Minimize2, RotateCcw, Tags, ZoomIn, ZoomOut } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EQ_DECRAMP_MODES, EQ_GLOBAL_MODES } from "@/dsp/eqMath";
 import { EQ_ZOOM_MAX } from "@/dsp/eqView";
@@ -9,7 +9,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { QualityNote } from "./SoundQualityCard";
 import { EqTargetPopover } from "./EqTargetPopover";
-import { useAutoPreamp } from "./useAutoPreamp";
+import { PreampControl } from "./PreampControl";
 
 const DB_RANGES = [1, 3, 6, 12, 18, 24, 36, 48] as const;
 
@@ -20,10 +20,11 @@ const RANGE_I18N: Readonly<Record<FreqRangeId, string>> = {
 };
 
 /**
- * V3 két soros EQ-vászonfejléc (F-029, F-030, J1, J2):
- * - 1. sor (kicsiben, a tulajdonos döntése): Equalizer BE/KI, EQ mód (+ élő korlát), Preamp érték, Auto Preamp.
- * - 2. sor (teljes 5.1.2 paritás + J2): két logikai csoportban (`2a` görbe/skála/csatorna, `2b` tartomány/sávcímke/zoom/nagy nézet),
- *   amely keskenyebb szélességen rendezetten kettétörik, így minden vezérlő egy kattintásra marad.
+ * Két soros EQ-vászonfejléc (G2, asztali újradizájn):
+ * - 1. sor: ami a hangot állítja – Equalizer BE/KI, EQ mód (+ mély sávok), Decramp, Külön B/J, jobbra a Preamp
+ *   (kis érték, − / +, Auto; lásd PreampControl).
+ * - 2. sor: ami csak a grafikont állítja – görbék, skála, cél, tartomány, sávcímkék, zoom. Ezek halk gombok (fém és
+ *   keret nélkül), a bekapcsolt állapotot halvány kiemelés jelzi; minden vezérlő egy kattintásra marad.
  */
 export function EqHeaderControls() {
   const lang = useAppStore((s) => s.lang);
@@ -45,16 +46,13 @@ export function EqHeaderControls() {
   const eqFreqRange = useDspStore((s) => s.eqFreqRange);
   const showBandLabelsEq = useDspStore((s) => s.showBandLabelsEq);
   const eqExpanded = useDspStore((s) => s.eqExpanded);
-  const preamp = useDspStore((s) => s.preamp);
 
-  const setSelectedModule = useDspStore((s) => s.setSelectedModule);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
   const setEqMode = useDspStore((s) => s.setEqMode);
   const setEqLowBands = useDspStore((s) => s.setEqLowBands);
   const setDecramp = useDspStore((s) => s.setDecramp);
   const setEqSplit = useDspStore((s) => s.setEqSplit);
   const setEqActiveChannel = useDspStore((s) => s.setEqActiveChannel);
-  const setPreamp = useDspStore((s) => s.setPreamp);
   const setEqGraphOption = useDspStore((s) => s.setEqGraphOption);
   const setEqFreqRange = useDspStore((s) => s.setEqFreqRange);
   const setShowBandLabelsEq = useDspStore((s) => s.setShowBandLabelsEq);
@@ -63,8 +61,6 @@ export function EqHeaderControls() {
   const [mergeConfirmOpen, setMergeConfirmOpen] = useState(false);
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
-
-  const autoInfo = useAutoPreamp();
 
   const handleFitY = () => fitEqView();
   const isPresetRange = DB_RANGES.some((r) => Math.abs(r - eqDbRange) < 0.01);
@@ -80,23 +76,9 @@ export function EqHeaderControls() {
     fitEqView();
   };
 
-  /** Kattintás a fejlécbeli Preamp értékre: megnyitja az EQ-panelt és fókuszt ad az inspektor mezőjének. */
-  const handleFocusPreamp = () => {
-    setSelectedModule("eq");
-    window.requestAnimationFrame(() => {
-      const el = document.getElementById("ui5-preamp") as HTMLInputElement | null;
-      if (el) {
-        el.focus();
-        el.select?.();
-      }
-    });
-  };
-
-  const clipWarn = eqOn && autoInfo.peakDb + preamp > 0.1;
-
   return (
     <div className="aq-eq-header" data-testid="eq-header-controls">
-      {/* 1. sor (V3, tulajdonosi döntés): Equalizer BE/KI, EQ mód (+ élő korlát), Preamp érték, Auto Preamp */}
+      {/* 1. sor: ami a hangot állítja – Equalizer BE/KI, EQ mód (+ mély sávok), Decramp, Külön B/J, Preamp */}
       <div className="aq-eq-header-row1">
         <div className="flex items-center gap-2 flex-wrap min-w-0">
           <button
@@ -154,56 +136,6 @@ export function EqHeaderControls() {
               </select>
             </label>
           )}
-          <QualityNote id="eq" />
-        </div>
-
-        <div className="flex items-center gap-2 ms-auto shrink-0">
-          <button
-            type="button"
-            className="aq-eq-preamp-readout"
-            title={t("eq.preampFocusTitle")}
-            onClick={handleFocusPreamp}
-            data-testid="btn-eq-preamp-focus"
-          >
-            <span className="text-ink-subtle text-[11px]">{t("eq.preamp")}</span>
-            <span className="font-mono font-semibold text-[12px] tabular-nums text-ink">
-              {preamp > 0 ? `+${preamp.toFixed(1)}` : preamp.toFixed(1)} dB
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className="aq-btn aq-eq-ctl-sm"
-            disabled={offline}
-            aria-disabled={offline || undefined}
-            title={
-              eqOn && autoInfo.peakDb > 0
-                ? t("preamp.autoBtnTip", {
-                    peak: autoInfo.peakDb.toFixed(1),
-                    rec: Math.abs(autoInfo.recommendedPreamp).toFixed(1),
-                  })
-                : t("preamp.autoBtnTitle")
-            }
-            onClick={() => setPreamp(autoInfo.recommendedPreamp, "auto")}
-            data-testid="btn-auto-preamp-header"
-          >
-            {clipWarn && (
-              <ShieldAlert
-                size={13}
-                className="text-warn"
-                aria-hidden="true"
-                data-testid="auto-preamp-clip-warn-header"
-              />
-            )}
-            <span>{t("preamp.autoBtn", { v: autoInfo.recommendedPreamp.toFixed(1) })}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 2. sor (teljes 5.1.2 eszközsor + J2): két logikai csoportban (`2a` és `2b`) */}
-      <div className="aq-eq-header-row2">
-        {/* 2a: Decramp, görbekapcsolók, ±dB / Igazít / Auto, Külön B/J */}
-        <div className="aq-eq-header-grp">
           <label
             className="flex items-center gap-1 text-[11.5px] text-ink-muted"
             title={t("strip.decrampTitle")}
@@ -224,87 +156,6 @@ export function EqHeaderControls() {
               ))}
             </select>
           </label>
-
-          <div className="aq-eqbtns">
-            <button
-              type="button"
-              className={`aq-btn aq-eq-ctl-sm ${showEqCurve ? "aq-btn-primary" : ""}`}
-              aria-pressed={showEqCurve}
-              title={t("eq.curveTitle")}
-              onClick={() => setEqGraphOption({ showEqCurve: !showEqCurve })}
-              data-testid="btn-toggle-eq-curve"
-            >
-              {t("eq.curveBtn")}
-            </button>
-            <button
-              type="button"
-              className={`aq-btn aq-eq-ctl-sm ${showDelay ? "aq-btn-primary" : ""}`}
-              aria-pressed={showDelay}
-              title={t("eq.delayTitle")}
-              onClick={() => setEqGraphOption({ showDelay: !showDelay })}
-              data-testid="btn-toggle-delay"
-            >
-              {t("eq.delayBtn")}
-            </button>
-            <button
-              type="button"
-              className={`aq-btn aq-eq-ctl-sm ${showPhase ? "aq-btn-primary" : ""}`}
-              aria-pressed={showPhase}
-              title={t("eq.phaseTitle")}
-              onClick={() => setEqGraphOption({ showPhase: !showPhase })}
-              data-testid="btn-toggle-phase"
-            >
-              {t("eq.phaseBtn")}
-            </button>
-          </div>
-
-          <label className="flex items-center gap-1 text-[11.5px] text-ink-muted">
-            <span className="sr-only">±dB</span>
-            <select
-              className="aq-select aq-eq-ctl-sm font-mono tabular-nums"
-              value={isPresetRange ? String(DB_RANGES.find((r) => Math.abs(r - eqDbRange) < 0.01)) : "custom"}
-              onChange={(e) => {
-                if (e.target.value === "custom") return;
-                setEqGraphOption({ eqDbRange: Number(e.target.value), eqAutoFit: false });
-              }}
-              aria-label="dB"
-              data-testid="select-eq-db-range"
-              data-range={eqDbRange}
-            >
-              {DB_RANGES.map((r) => (
-                <option key={r} value={r}>
-                  ±{r} dB
-                </option>
-              ))}
-              {!isPresetRange && (
-                <option value="custom" data-testid="opt-eq-db-custom">
-                  ±{eqDbRange < 10 ? eqDbRange.toFixed(1) : Math.round(eqDbRange)} dB
-                </option>
-              )}
-            </select>
-          </label>
-
-          <button
-            type="button"
-            className="aq-btn aq-eq-ctl-sm aq-eq-fit-btn"
-            onClick={handleFitY}
-            data-testid="btn-eq-fit-y"
-            data-attn={eqFitAttn ? "true" : undefined}
-            title={eqFitAttn ? t("zoom.fitAttnTitle") : t("zoom.fitTitle")}
-          >
-            {t("zoom.fit")}
-          </button>
-
-          <button
-            type="button"
-            className={`aq-btn aq-eq-ctl-sm ${eqAutoFit ? "aq-btn-primary" : ""}`}
-            aria-pressed={eqAutoFit}
-            title={t("zoom.autoTitle")}
-            onClick={() => setEqGraphOption({ eqAutoFit: !eqAutoFit })}
-            data-testid="btn-eq-autofit"
-          >
-            {t("zoom.auto")}
-          </button>
 
           <button
             type="button"
@@ -342,6 +193,101 @@ export function EqHeaderControls() {
               </button>
             </div>
           )}
+          <QualityNote id="eq" />
+        </div>
+
+        <PreampControl className="ms-auto" />
+      </div>
+
+      {/* 2. sor: csak a grafikon nézetét állító, halk eszközök (görbék | skála | cél, tartomány, sávok, zoom) */}
+      <div className="aq-eq-header-row2">
+        {/* görbék: mit rajzol a grafikon */}
+        <div className="aq-eq-header-grp">
+          <div className="aq-eqbtns">
+            <button
+              type="button"
+              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
+              aria-pressed={showEqCurve}
+              title={t("eq.curveTitle")}
+              onClick={() => setEqGraphOption({ showEqCurve: !showEqCurve })}
+              data-testid="btn-toggle-eq-curve"
+            >
+              {t("eq.curveBtn")}
+            </button>
+            <button
+              type="button"
+              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
+              aria-pressed={showDelay}
+              title={t("eq.delayTitle")}
+              onClick={() => setEqGraphOption({ showDelay: !showDelay })}
+              data-testid="btn-toggle-delay"
+            >
+              {t("eq.delayBtn")}
+            </button>
+            <button
+              type="button"
+              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
+              aria-pressed={showPhase}
+              title={t("eq.phaseTitle")}
+              onClick={() => setEqGraphOption({ showPhase: !showPhase })}
+              data-testid="btn-toggle-phase"
+            >
+              {t("eq.phaseBtn")}
+            </button>
+          </div>
+
+        </div>
+
+        {/* skála: ±dB, Igazít, Auto */}
+        <div className="aq-eq-header-grp aq-eq-header-grp-sep">
+          <label className="flex items-center gap-1 text-[11.5px] text-ink-muted">
+            <span className="sr-only">±dB</span>
+            <select
+              className="aq-select aq-eq-ctl-sm font-mono tabular-nums"
+              value={isPresetRange ? String(DB_RANGES.find((r) => Math.abs(r - eqDbRange) < 0.01)) : "custom"}
+              onChange={(e) => {
+                if (e.target.value === "custom") return;
+                setEqGraphOption({ eqDbRange: Number(e.target.value), eqAutoFit: false });
+              }}
+              aria-label="dB"
+              data-testid="select-eq-db-range"
+              data-range={eqDbRange}
+            >
+              {DB_RANGES.map((r) => (
+                <option key={r} value={r}>
+                  ±{r} dB
+                </option>
+              ))}
+              {!isPresetRange && (
+                <option value="custom" data-testid="opt-eq-db-custom">
+                  ±{eqDbRange < 10 ? eqDbRange.toFixed(1) : Math.round(eqDbRange)} dB
+                </option>
+              )}
+            </select>
+          </label>
+
+          <button
+            type="button"
+            className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-eq-fit-btn"
+            onClick={handleFitY}
+            data-testid="btn-eq-fit-y"
+            data-attn={eqFitAttn ? "true" : undefined}
+            title={eqFitAttn ? t("zoom.fitAttnTitle") : t("zoom.fitTitle")}
+          >
+            {t("zoom.fit")}
+          </button>
+
+          <button
+            type="button"
+            className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
+            aria-pressed={eqAutoFit}
+            title={t("zoom.autoTitle")}
+            onClick={() => setEqGraphOption({ eqAutoFit: !eqAutoFit })}
+            data-testid="btn-eq-autofit"
+          >
+            {t("zoom.auto")}
+          </button>
+
         </div>
 
         {/* 2b: J4 cél, J2 tartományválasztó, sávcímke-csík kapcsoló, 1–8× zoom, Reset, Nagy nézet */}
@@ -365,7 +311,7 @@ export function EqHeaderControls() {
 
           <button
             type="button"
-            className={`aq-btn aq-eq-ctl-sm ${showBandLabelsEq ? "aq-btn-primary" : ""}`}
+            className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
             aria-pressed={showBandLabelsEq}
             title={t("zoom.bandLabelsTitle")}
             onClick={() => setShowBandLabelsEq(!showBandLabelsEq)}
@@ -378,7 +324,7 @@ export function EqHeaderControls() {
           <div className="flex items-center gap-1">
             <button
               type="button"
-              className="aq-btn aq-eq-ctl-sm aq-eq-icon-btn"
+              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-eq-icon-btn"
               aria-label={t("zoom.out")}
               title={t("zoom.out")}
               onClick={() =>
@@ -405,7 +351,7 @@ export function EqHeaderControls() {
             />
             <button
               type="button"
-              className="aq-btn aq-eq-ctl-sm aq-eq-icon-btn"
+              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-eq-icon-btn"
               aria-label={t("zoom.in")}
               title={t("zoom.in")}
               onClick={() =>
@@ -423,17 +369,17 @@ export function EqHeaderControls() {
             </span>
             <button
               type="button"
-              className="aq-btn aq-eq-ctl-sm aq-eq-icon-btn"
-              aria-label={t("zoom.reset")}
-              title={t("zoom.reset")}
+              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-eq-icon-btn"
+              title={t("zoom.resetTitle")}
               onClick={handleResetView}
               data-testid="btn-eq-zoom-reset"
             >
               <RotateCcw size={13} aria-hidden="true" />
+              <span>{t("zoom.reset")}</span>
             </button>
             <button
               type="button"
-              className="aq-btn aq-eq-ctl-sm aq-eq-icon-btn"
+              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-eq-icon-btn"
               aria-label={eqExpanded ? t("zoom.expandNormal") : t("zoom.expandBig")}
               title={eqExpanded ? t("zoom.expandNormal") : t("zoom.expandBig")}
               aria-pressed={eqExpanded}
