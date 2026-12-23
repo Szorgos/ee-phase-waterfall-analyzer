@@ -22,8 +22,10 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <new>
 #include <thread>
 
+#include <lsp-plug.in/common/alloc.h>
 #include <lsp-plug.in/dsp/dsp.h>
 #include <lsp-plug.in/dsp-units/units.h>
 #include <lsp-plug.in/dsp-units/filters/Equalizer.h>
@@ -503,13 +505,14 @@ class DoubleIir {
 public:
     /**
      * A szakaszok újraszámolása a szűrőkből (nem foglal). A szakaszok memóriája megmarad, ha a sávonkénti szakaszszám
-     * nem változott, és clear == false (mint az LSP FilterBank-je). @return false, ha valamelyik szűrő nem képezhető le.
+     * nem változott, és clear == false (mint az LSP FilterBank-je). mask: csak ezek a sávok (bitenként) kerülnek bele.
+     * @return false, ha valamelyik szűrő nem képezhető le.
      */
-    bool build(const dspu::Filter* filters, size_t count, bool clear) {
+    bool build(const dspu::Filter* filters, size_t count, bool clear, uint32_t mask = ~0u) {
         size_t n = 0;
         bool sameLayout = count == nFilters_;
         for (size_t i = 0; i < count; ++i) {
-            const size_t k = filterSections(filters[i], &sec_[n], kDblMaxSections - n);
+            const size_t k = (mask >> i & 1u) ? filterSections(filters[i], &sec_[n], kDblMaxSections - n) : 0;
             if (k == SIZE_MAX) {
                 ok_ = false;
                 return false;
@@ -558,6 +561,29 @@ public:
     bool ok() const { return ok_; }
     size_t sections() const { return n_; }
 
+    /** Bitre ugyanez a szűrő-e (a memóriát nem nézi). */
+    bool sameSections(const DoubleIir& o) const {
+        return n_ == o.n_ && std::memcmp(sec_, o.sec_, n_ * sizeof(DblSection)) == 0;
+    }
+    /** Azonos felépítésnél (sávonként ugyanannyi szakasz) az `o` szűrő memóriájából indul (true), különben üresen. */
+    bool startFrom(const DoubleIir& o) {
+        reset();
+        if (n_ != o.n_ || std::memcmp(layout_, o.layout_, sizeof(layout_)) != 0) return false;
+        std::copy(o.d0_, o.d0_ + n_, d0_);
+        std::copy(o.d1_, o.d1_ + n_, d1_);
+        return true;
+    }
+    /** Ennyi minta alatt cseng le a leglassabb pólus az 1 %-ára (végtelen ideig csengő szűrőnél nagyon nagy szám). */
+    double settleSamples() const {
+        double r = 0.0;
+        for (size_t i = 0; i < n_; ++i) {   // z² − a1·z − a2 = 0
+            const double a1 = sec_[i].a1, a2 = sec_[i].a2, D = a1 * a1 + 4.0 * a2;
+            r = std::max(r, D < 0.0 ? std::sqrt(-a2) : 0.5 * (std::fabs(a1) + std::sqrt(D)));
+        }
+        if (r <= 0.0) return 0.0;
+        return r < 1.0 ? std::log(0.01) / std::log(r) : 1e12;
+    }
+
 private:
     eqdbl::Channel channel(float* out, const float* in) { return { sec_, d0_, d1_, n_, in, out }; }
     DblSection sec_[kDblMaxSections] = {};
@@ -570,7 +596,7 @@ private:
     bool ok_ = false;
 };
 
-// ============================================================ a kernel felbontása (K18)
+// ============================================================ a kernel felbontása és a hibrid EQ (K18)
 //
 // A FIR / FFT / SPM kernel a görbét csak ráta / N lépésközű pontokban ismeri (automatikus hosszon kb. 11 Hz), a pontok
 // között pedig a szomszédos pontok súlyozott átlaga szól. A súly az ablak Fourier-transzformáltja, x a távolság lépésközben:
@@ -581,6 +607,15 @@ private:
 //    2N hosszú Blackman–Nuttall-ablak jobb felével szorozva (ezért itt a komplex átvitelt kell simítani, fele akkora x-szel).
 // A képlet a valódi feldolgozáson mért átvitellel egyezik (test_dsp [15c]). Egy 40 Hz-es, Q 10-es, −9 dB-es vágásból a
 // kernelben módtól, rátától és szűrőtípustól függően csak 1–3 dB marad.
+//
+// Az SPM ezen felül melléktónust is kelt: keretenként dolgozik, és a görbe finom részleteinek a kereten túlnyúló
+// impulzusválasza a keretben körbefordul. Egy x lépésnél lévő hang mellett x ± 2, ± 4… lépésnél új hang jelenik meg,
+// Σ H(k)·sinc(x − k)·w(x + 2j − k) szinttel (w(y) = sinc(y) / (1 − y²), a sin²-es kimeneti ablaké; j = 0 a hang maga). Sima
+// görbénél ez nulla, 48 kHz-en, 4096-os kernellel egy ötsávos mély korrekciónál viszont −19 dBc volt.
+//
+// Hibrid EQ: azokat a sávokat, amelyeket a kernel nem tud követni (splitFor), a double pontosságú IIR-kaszkád számolja,
+// a kernel előtt; a többi a kernelben marad, lineáris fázissal. Az IIR rész minimum fázisú, és nem késleltet, ezért az EQ
+// késleltetése nem változik.
 
 /** Egy kernel felbontása: a mód, a feldolgozás rátája (FIR-nél a decramppal együtt) és a hossz. */
 struct KernelShape {
@@ -590,6 +625,14 @@ struct KernelShape {
     double step() const { return rate / static_cast<double>(n); }
 };
 
+// Egy sáv a kernelben ekkora hibát okozhat; efölött az IIR-be kerül. A splitFor() a hibát ezekhez mérve számolja.
+constexpr double kSplitLevelDb = 0.25;   // szinteltérés
+constexpr double kSplitSide = 5.0e-4;    // SPM: melléktónus a hanghoz képest (−66 dBc)
+constexpr double kSplitLeave = 0.6;      // a határ ekkora része alatt kerül vissza a kernelbe (hiszterézis)
+constexpr double kSplitTotal = 1.4;      // a kernelben maradó sávok együtt a határ ennyiszereséig (0,35 dB, −63 dBc)
+constexpr double kSplitMinHz = 20.0;     // ez alatt az eltérés nem számít
+constexpr double kSplitFloor = 0.03;     // kb. −30 dB: ennél mélyebb pontokban (lyukszűrő, zárótartomány) sem
+
 double spmWeight(double x) {
     x = std::fabs(x);
     if (x < 1e-6) return 1.0;
@@ -597,6 +640,14 @@ double spmWeight(double x) {
     constexpr double kPi = 3.14159265358979323846;
     const double s = std::sin(kPi * x) / (kPi * x);
     return s * s / (1.0 - x * x);
+}
+
+/** Az SPM melléktónusának súlya: a `k`. pont része az x-nél lévő hang x + 2j-nél megjelenő melléktónusában (fent). */
+double spmSideWeight(double x, double k, int j) {
+    constexpr double kPi = 3.14159265358979323846;
+    const auto sinc = [](double v) { return std::fabs(v) < 1e-9 ? 1.0 : std::sin(kPi * v) / (kPi * v); };
+    const double y = x + 2 * j - k, d = 1.0 - y * y;
+    return sinc(x - k) * (std::fabs(d) < 1e-9 ? 0.5 : sinc(y) / d);
 }
 
 double blackmanNuttallWeight(double x) {
@@ -614,8 +665,13 @@ double blackmanNuttallWeight(double x) {
  * számolja (lásd fent): a set_params / set_mode / set_sample_rate / get_latency / process / reset itt el van fedve, így
  * minden hívás (a ChainPlayerDsp, a háttérszál, az LSP-úton építő tartalék) ugyanezt az utat járja.
  *
+ * Hibrid EQ (K18, lásd fent): a kernelhez tartozik a kernel előtti IIR rész is (preCur_), a kettő együtt készül és együtt
+ * cserélődik. Ha egy átvételnél az IIR rész is változik, a régi és az új út egy ideig párhuzamosan fut (trans_): az új
+ * IIR a saját bemeneti pufferét (vInNext_) tölti, amíg az új kernel ablakát ki nem tölti, és be nem áll; utána a
+ * keretek szokásos átúsztatása vált. IIR rész nélkül a feldolgozás a dspu::Equalizer-é, bitre.
+ *
  * FIGYELEM: az LSP védett tagjaira támaszkodik (vConv, vNewConv, vFft, vInBuffer, vOutBuffer, nFlags, nMode, nLatency,
- * nBufSize, nFirSize, reconfigure), a lsp-dsp-units 1.0.38 (third_party/lsp) Equalizer.cpp-je szerint:
+ * nBufSize, nFirSize, vTemp, reconfigure), a lsp-dsp-units 1.0.38 (third_party/lsp) Equalizer.cpp-je szerint:
  *   - FIR / FFT: a kernel a vConv-ban van (fastconv_parse, 4·N float), és csak a kerethatáron (N mintánként) kell;
  *     EF_SMOOTH mellett az új kernel a vNewConv-ba kerül, és az EF_XFADE jelzi, hogy a következő keret átúsztat rá
  *     (a process() ekkor a vNewConv-ot a vConv-ba másolja);
@@ -626,8 +682,36 @@ double blackmanNuttallWeight(double x) {
  */
 class AqEq : public dspu::Equalizer {
 public:
+    AqEq() = default;
+    ~AqEq() {
+        // a vInBuffer és a vInNext_ helyet cserélhetett: a saját foglalást kell felszabadítani, a másik a pData része
+        if (vInNextData_) free_aligned(vInNextData_);
+    }
+
+    /** Nem valós idejű. */
+    bool init(size_t filters, size_t rank) {
+        if (!dspu::Equalizer::init(filters, rank)) return false;
+        if (rank == 0) return true;   // csak IIR módban használt példány
+        preCur_.reset(new (std::nothrow) DoubleIir());
+        preNext_.reset(new (std::nothrow) DoubleIir());
+        vInNext_ = alloc_aligned<float>(vInNextData_, size_t{2} << rank, 64);
+        if (vInNext_) std::fill(vInNext_, vInNext_ + (size_t{2} << rank), 0.0f);
+        return preCur_ && preNext_ && vInNext_;
+    }
+
     /** A következő process() / get_latency() FIR / FFT / SPM kernelt építene-e a hívó szálán. */
-    bool kernelDirty() const { return isKernelMode(nMode) && (nFlags & (EF_REBUILD | EF_CLEAR)) != 0; }
+    bool kernelDirty() const {
+        return isKernelMode(nMode) && ((nFlags & EF_CLEAR) != 0 || ((nFlags & EF_REBUILD) != 0 && !trans_));
+    }
+    /** Még az átvett kernelre (és az IIR részére) vált-e át: amíg igaz, új kernel nem vehető át. */
+    bool inTransition() const { return trans_; }
+
+    /** A háttérszál építő példánya: a kernel (és az IIR rész) teljes megépítése, a feldolgozás állapota nélkül. */
+    void buildDetached() {
+        hasKernel_ = false;
+        forceRebuild();
+        aqReconfigure();
+    }
 
     /** A következő reconfigure() mindenképp újraszámolja a kernelt (a késleltető vonal marad). */
     void forceRebuild() { nFlags |= EF_REBUILD; }
@@ -645,6 +729,7 @@ public:
         nBufSize = 0;
         nLatency = static_cast<uint32_t>(kernelLatency(nMode, nFirRank));
         nFlags &= ~static_cast<size_t>(EF_REBUILD | EF_CLEAR | EF_XFADE);
+        dropHybrid();
     }
 
     /** Ennyi minta dolgozható még fel úgy, hogy a process() ne nyúljon a kernelhez (az első kerethatárig). */
@@ -675,13 +760,21 @@ public:
         dblStale_ = true;
         dspu::Equalizer::set_sample_rate(sr);
     }
+    void set_actual_sample_rate(size_t sr) {
+        // A kernel a feldolgozás rátájához készül: más rátán a régiből nem lehet átúsztatni
+        if (isKernelMode(nMode) && actual_sample_rate() != sr) nFlags |= EF_REBUILD | EF_CLEAR;
+        dspu::Equalizer::set_actual_sample_rate(sr);
+    }
     size_t get_latency() {
         aqReconfigure();
-        return dspu::Equalizer::get_latency();
+        return nLatency;
     }
     void reset() {
+        if (trans_) finishTransition();                // üres pufferekkel nincs miből átúsztatni
+        if (nFlags & EF_CLEAR) hasKernel_ = false;     // más szerkezet kernele: a következő építés azonnal éljen
         dspu::Equalizer::reset();
         dbl_.reset();
+        if (preOn_) preCur_->reset();
     }
     /** Valós idejű. IIR: a double kaszkád (ha valamelyik sáv nem képezhető le: az LSP float bankja). */
     void process(float* out, const float* in, size_t samples) {
@@ -690,12 +783,16 @@ public:
             dbl_.process(out, in, samples);
             return;
         }
+        if (isKernelMode(nMode) && (preOn_ || trans_)) {
+            processHybrid(out, in, samples);
+            return;
+        }
         dspu::Equalizer::process(out, in, samples);
     }
 
     /**
      * Az LSP reconfigure() helyett. IIR: a sávok újraépítése (az LSP-nél: analóg prototípus és float bank), majd a
-     * double együtthatók. FIR: a kernel a double kaszkád impulzusválaszából (buildFirKernel). FFT / SPM: az LSP útja.
+     * double együtthatók. FIR / FFT / SPM: a sávok szétosztása, az IIR rész és a kernel (buildHybrid).
      * Valós idejű (nem foglal), ahogy az LSP reconfigure() is.
      */
     void aqReconfigure() {
@@ -706,10 +803,12 @@ public:
             dspu::Equalizer::reconfigure();
             dbl_.build(vFilters, nFilters, clear);
             dblStale_ = false;
+            dropHybrid();
             return;
         }
-        if (nMode == dspu::EQM_FIR && dirty) {
-            buildFirKernel();
+        if (isKernelMode(nMode)) {
+            // Folyamatban lévő átállás közben a következő változás megvárja a végét (a háttérszálas úton is)
+            if (dirty && (!trans_ || (nFlags & EF_CLEAR))) buildHybrid();
             return;
         }
         dspu::Equalizer::reconfigure();
@@ -727,6 +826,7 @@ public:
             DoubleIir::processStereo(l.dbl_, r.dbl_, outL, outR, inL, inR, samples, path);
             return;
         }
+        if (l.trans_ && r.trans_) l.warmNeed_ = r.warmNeed_ = std::max(l.warmNeed_, r.warmNeed_);   // együtt váltanak
         l.process(outL, inL, samples);
         r.process(outR, inR, samples);
     }
@@ -745,14 +845,25 @@ public:
         std::swap(vConv, b.vConv);
         if (nMode == dspu::EQM_SPM) std::swap(vFft, b.vFft);
         nFlags &= ~static_cast<size_t>(EF_XFADE);
+        std::swap(preNext_, b.preCur_);
+        mask_ = b.mask_;
+        startPre();
     }
 
     /**
      * Valós idejű, sávállítás: az azonos szerkezetű `b` építő kész kernelének átvétele. A késleltető vonal marad; az
      * átmenet az LSP-é. SPM: a következő kerettől az új magnitúdó, az átfedő ablak úsztat. FIR / FFT: a következő keret
      * átúsztat (EF_XFADE); hard = true (szűrőtípus vagy meredekség váltása): azonnali csere, ahogy háttérszál nélkül.
+     * Ha a kernel előtti IIR rész is más, mindig a párhuzamos átállás (beginTransition).
      */
     void adoptBands(AqEq& b, bool hard) {
+        mask_ = b.mask_;
+        if (!preCur_->sameSections(*b.preCur_)) {
+            std::swap(vNewConv, b.vConv);
+            std::swap(preNext_, b.preCur_);
+            beginTransition();
+            return;
+        }
         if (nMode == dspu::EQM_SPM) {
             std::swap(vConv, b.vConv);
             std::swap(vFft, b.vFft);
@@ -766,23 +877,30 @@ public:
     }
 
     /**
-     * A `k` kernellel ténylegesen megszólaló átvitel: a sávok simított magnitúdója (kernelGain). A fázis 0: a kernel lineáris
-     * fázisú, a késleltetése külön mező. Nem valós idejű (response()); a példány a sávokat már megkapta.
+     * A `k` kernellel ténylegesen megszólaló átvitel: a kernelben maradó sávok simított magnitúdója (kernelGain) és az
+     * IIR-be kerülő sávok átvitele. A fázis csak az utóbbiaké (a kernel lineáris fázisú, a késleltetése külön mező).
+     * Nem valós idejű (response()); a példány a sávokat már megkapta.
      */
-    void kernelResponse(const KernelShape& k, double actualRate, const float* f, size_t count, float* magDb, float* phaseDeg) const {
+    void hybridResponse(const KernelShape& k, double actualRate, const float* f, size_t count, float* magDb, float* phaseDeg) {
+        const uint32_t pre = splitFor(k, actualRate, 0);
         for (size_t i = 0; i < count; ++i) {
+            float re = 1.0f, im = 0.0f;
+            chart(pre, &f[i], 1, &re, &im);
             // a feldolgozás a Nyquist-frekvenciáig tart; fölötte a görbe az utolsó értéket tartja
-            const double m = kernelGain(k, ~0u, std::min<double>(f[i], 0.5 * actualRate));
+            const double m = std::hypot(re, im) * kernelGain(k, ~pre, std::min<double>(f[i], 0.5 * actualRate));
             magDb[i] = static_cast<float>(20.0 * std::log10(std::max(m, 1e-6)));
-            phaseDeg[i] = 0.0f;
+            phaseDeg[i] = std::atan2(im, re) * 57.29577951f;
         }
     }
+
     /** A sávok eredő átvitele, ahogy a double kaszkád szól (response(); nem valós idejű, a sávok a rebuild() után vannak). */
     void exactChart(const float* f, size_t count, float* re, float* im) const {
         for (size_t o = 0; o < count; o += kChartMax) chart(~0u, f + o, std::min(count - o, kChartMax), re + o, im + o);
     }
 
 private:
+    // ---- a sávok szétosztása a kernel és az IIR rész között
+
     /**
      * A `mask` sávjainak eredő átvitele (a sávok a rebuild() után vannak; count legfeljebb kChartMax). Az APO-sávok double
      * együtthatókkal, ahogy a double kaszkád számol: az LSP freq_chart() ezeket float-ban számolja, és magas rátán, mély
@@ -867,53 +985,369 @@ private:
         return std::fabs(sum / wsum);
     }
 
+    /** A `mask` sávjaiból épített kernel eltérése a sávok görbéjétől az `f` frekvencián (dB, előjel nélkül). */
+    double kernelErrorDb(const KernelShape& k, uint32_t mask, double f) const {
+        float re, im;
+        const float ff = static_cast<float>(f);
+        chart(mask, &ff, 1, &re, &im);
+        const double want = std::max<double>(std::hypot(re, im), kSplitFloor);
+        return std::fabs(20.0 * std::log10(std::max(kernelGain(k, mask, f), kSplitFloor) / want));
+    }
+
+    /** SPM: a `mask` sávjaiból épített kernel legerősebb melléktónusa az `f` frekvenciájú hanghoz képest (arány). */
+    double sideTone(const KernelShape& k, uint32_t mask, double f) const {
+        constexpr int half = 10;
+        const double step = k.step(), x = f / step, first = std::floor(x) - half + 1;
+        float fr[kChartMax], re[kChartMax], im[kChartMax];
+        for (int i = 0; i < 2 * half; ++i) fr[i] = static_cast<float>(std::min(std::fabs((first + i) * step), 0.5 * k.rate));
+        fr[2 * half] = static_cast<float>(f);
+        chart(mask, fr, 2 * half + 1, re, im);
+        const double own = std::hypot(re[2 * half], im[2 * half]);
+        double worst = 0.0;
+        for (int j = -3; j <= 3; ++j) {
+            if (j == 0) continue;
+            double sum = 0.0;   // sima görbénél nulla: a hang saját szintjét kivonva a levágott tagok sem számítanak
+            for (int i = 0; i < 2 * half; ++i) sum += (std::hypot(re[i], im[i]) - own) * spmSideWeight(x, first + i, j);
+            worst = std::max(worst, std::fabs(sum));
+        }
+        return worst / std::max(own, kSplitFloor);
+    }
+
+    /** A `mask` sávjaiból épített kernel hibája az `f` frekvencián, a megengedetthez (kSplitLevelDb, kSplitSide) mérve. */
+    double kernelDefect(const KernelShape& k, uint32_t mask, double f) const {
+        const double level = kernelErrorDb(k, mask, f) / kSplitLevelDb;
+        return k.mode == dspu::EQM_SPM ? std::max(level, sideTone(k, mask, f) / kSplitSide) : level;
+    }
+
+    /** Az `i`. sáv legnagyobb hibája (kernelDefect), ha egyedül volna a kernelben; at: ennek a frekvenciája. */
+    double bandDefect(const KernelShape& k, size_t i, double& at) const {
+        const dspu::filter_params_t& p = FilterPeek::params(vFilters[i]);
+        const double top = std::min(20000.0, 0.45 * k.rate), step = k.step();
+        double worst = 0.0;
+        const auto test = [&](double f) {
+            if (!(f >= kSplitMinHz) || f > top) return;
+            const double e = kernelDefect(k, 1u << i, f);
+            if (e > worst) {
+                worst = e;
+                at = f;
+            }
+        };
+        const double q = std::max(0.5, static_cast<double>(p.fQuality));
+        const float fc[2] = { p.fFreq, p.fFreq2 };
+        // Sok lépésköznél szélesebb sávnál a hiba elhanyagolható: azt nem kell végigszámolni
+        const double width = std::min(fc[0], fc[1]) / (std::max(1.0, q) * std::max<size_t>(1, p.nSlope));
+        if (width > 60.0 * step) return 0.0;
+        for (int c = 0; c < (fc[0] == fc[1] ? 1 : 2); ++c) {
+            for (int j = -6; j <= 6; ++j) test(fc[c] * std::exp2(0.25 * j));
+            for (double r : { -1.0, -0.5, 0.5, 1.0 }) test(fc[c] * (1.0 + r / q));
+            // Két pont között a legnagyobb a hiba. A sáv körüli felezőpontok mindig benne vannak, így a döntés nem
+            // függ attól, hogy a sáv közepe épp pontra esik-e.
+            for (int j = -1; j <= 1; ++j) test((std::floor(fc[c] / step) + 0.5 + j) * step);
+        }
+        return worst;
+    }
+
     /**
-     * Az LSP Equalizer::reconfigure() FIR ága (lsp-dsp-units 1.0.38), egy különbséggel: az impulzusválasz a double
-     * kaszkádból jön (az LSP-nél: sBank.impulse_response, float). Ha a sávok nem képezhetők le, marad az LSP
-     * impulzusválasza.
+     * Mely sávokat számolja az IIR a `k` kernel mellett (bitenként). Az a sáv kerül át, amelyik a kernelben a
+     * megengedettnél nagyobb hibát okozna (kernelDefect > 1); a `prev`-ben már átkerült sáv csak kSplitLeave alatt jön
+     * vissza. Ha a kernelben maradó sávok hibája együtt még kSplitTotal fölött van, a legnagyobb hibájúak is átkerülnek.
+     * A sávok a rebuild() után vannak. Foglalás nélküli.
      */
-    void buildFirKernel() {
+    uint32_t splitFor(const KernelShape& k, double actualRate, uint32_t prev) const {
+        double err[EQ_FILTERS] = {}, at[EQ_FILTERS] = {};
+        uint32_t pre = 0, movable = 0, rest = 0;
+        for (size_t i = 0; i < nFilters; ++i) {
+            if (vFilters[i].inactive()) continue;
+            rest |= 1u << i;
+            err[i] = bandDefect(k, i, at[i]);
+            if (!canPrefilter(k, actualRate, i)) continue;
+            movable |= 1u << i;
+            if (err[i] > ((prev >> i & 1u) ? kSplitLeave : 1.0)) pre |= 1u << i;
+        }
+        rest &= ~pre;
+        while (rest & movable) {
+            double sum = 0.0, worst = 0.0;
+            for (size_t i = 0; i < nFilters; ++i)
+                if (rest >> i & 1u) sum += err[i];
+            if (sum <= kSplitTotal) break;   // együtt sem érhetik el a határt
+            for (size_t i = 0; i < nFilters; ++i)
+                if ((rest >> i & 1u) && at[i] > 0.0) worst = std::max(worst, kernelDefect(k, rest, at[i]));
+            if (worst <= kSplitTotal) break;
+            size_t big = EQ_FILTERS;
+            for (size_t i = 0; i < nFilters; ++i)
+                if ((rest & movable) >> i & 1u)
+                    if (big == EQ_FILTERS || err[i] > err[big]) big = i;
+            pre |= 1u << big;
+            rest &= ~(1u << big);
+        }
+        return pre;
+    }
+
+    /**
+     * Számolható-e a sáv IIR-rel a feldolgozás rátáján. FFT és SPM módban nincs túlmintavételezés, a görbe viszont a
+     * decramppal növelt rátán készül: magas sávnál a kettő eltér, ezért ott a sáv a kernelben marad.
+     */
+    bool canPrefilter(const KernelShape& k, double actualRate, size_t i) const {
+        const dspu::filter_params_t& p = FilterPeek::params(vFilters[i]);
+        if (k.rate != static_cast<double>(nSampleRate) && std::max(p.fFreq, p.fFreq2) > actualRate / 16.0) return false;
+        DblSection s[FILTER_CHAINS_MAX];
+        return filterSections(vFilters[i], s, FILTER_CHAINS_MAX) != SIZE_MAX;
+    }
+
+    void rebuildFilters(bool clear) {
         sBank.begin();
         for (size_t i = 0; i < nFilters; ++i) vFilters[i].rebuild();
-        sBank.end(nFlags & EF_CLEAR);
+        sBank.end(clear);
+    }
 
-        const size_t fft_size = size_t{nFirSize} << 1;
-        const size_t half_size = nFirSize >> 1;
-        if (nFlags & EF_CLEAR) {
-            dsp::fill_zero(vInBuffer, fft_size);
-            dsp::fill_zero(vOutBuffer, fft_size);
+    /** Az IIR rész (preNext_) együtthatói a `mask` sávjaiból, a feldolgozás rátáján. */
+    void buildPre(uint32_t mask, size_t rate) {
+        if (mask != 0 && rate != nSampleRate) {
+            for (int back = 0; back < 2; ++back) {
+                for (size_t i = 0; i < nFilters; ++i) {
+                    if (!(mask >> i & 1u)) continue;
+                    const dspu::filter_params_t fp = FilterPeek::params(vFilters[i]);
+                    vFilters[i].update(back ? nSampleRate : rate, &fp);
+                }
+                rebuildFilters(true);
+                if (!back) preNext_->build(vFilters, nFilters, true, mask);
+            }
+            return;
+        }
+        preNext_->build(vFilters, nFilters, true, mask);
+    }
+
+    // ---- a kernel és az IIR rész együttes építése
+
+    /**
+     * Az LSP Equalizer::reconfigure() FIR / FFT / SPM ágai helyett: a sávok szétosztása, az IIR rész, és a kernel a
+     * maradék sávokból. Ha a példánynak nincs érvényes kernele (vagy üres késleltető vonallal indul), az új azonnal él.
+     * Különben az LSP átmenete (IIR-változás nélkül), vagy a párhuzamos átállás (beginTransition).
+     */
+    void buildHybrid() {
+        const bool clear = (nFlags & EF_CLEAR) != 0;
+        rebuildFilters(clear);
+        KernelShape k;
+        k.mode = nMode;
+        k.rate = nMode == dspu::EQM_FIR ? double(nSampleRate) : double(actual_sample_rate());
+        k.n = nFirSize;
+        mask_ = splitFor(k, double(actual_sample_rate()), mask_);
+        buildPre(mask_, static_cast<size_t>(k.rate));
+
+        if (clear) {
+            dsp::fill_zero(vInBuffer, size_t{nFirSize} << 1);
+            dsp::fill_zero(vOutBuffer, size_t{nFirSize} << 1);
             nBufSize = 0;
         }
+        if (clear || !hasKernel_) {
+            nFlags &= ~static_cast<size_t>(EF_XFADE);
+            buildKernel(vConv, vNewConv);
+            startPre();
+        } else if (preCur_->sameSections(*preNext_)) {
+            if (nMode != dspu::EQM_SPM && (nFlags & EF_SMOOTH)) {
+                buildKernel(vNewConv, vNewConv);
+                nFlags |= EF_XFADE;
+            } else {
+                buildKernel(vConv, vNewConv);
+            }
+        } else {
+            buildKernel(vNewConv, vInNext_);   // a futó kernel (vConv) még szól
+            beginTransition();
+        }
+        nLatency = static_cast<uint32_t>(kernelLatency(nMode, nFirRank));
+        nFlags &= ~static_cast<size_t>(EF_REBUILD | EF_CLEAR);
+    }
 
-        dspu::windows::blackman_nuttall(vNewConv, fft_size);
-        if (dbl_.build(vFilters, nFilters, true))
-            dbl_.impulse(vTemp, nFirSize);
-        else
-            sBank.impulse_response(vTemp, nFirSize);
-        dblStale_ = true;   // a kaszkád memóriáját az impulzusválasz használta: IIR-re váltáskor újra kell építeni
-        dsp::mul2(vTemp, &vNewConv[nFirSize], nFirSize);
-        dsp::pcomplex_r2c(vFft, vTemp, nFirSize);
-        dsp::packed_direct_fft(vFft, vFft, nFirRank);
-        dsp::pcomplex_mod(vTemp, vFft, nFirSize);
-
+    /**
+     * A kernel a mask_-on kívüli sávokból a `dst`-be, az LSP Equalizer::reconfigure() (lsp-dsp-units 1.0.38) lépéseivel.
+     * Három különbség: az IIR-be került sávok kimaradnak; a FIR kernel impulzusválasza a double kaszkádból jön (az
+     * LSP-nél: sBank.impulse_response, float); az FFT és az SPM kernel mély pontjai az APO-sávoknál double-ban készülnek
+     * (lowBins). scratch: legalább 2·N float munkaterület; lehet maga a `dst` is, ha az 4·N.
+     */
+    void buildKernel(float* dst, float* scratch) {
+        const size_t half_size = nFirSize >> 1;
+        if (nMode == dspu::EQM_FIR) {
+            dspu::windows::blackman_nuttall(scratch, size_t{nFirSize} << 1);
+            if (dbl_.build(vFilters, nFilters, true, ~mask_))
+                dbl_.impulse(vTemp, nFirSize);
+            else
+                sBank.impulse_response(vTemp, nFirSize);   // ilyenkor nincs IIR rész (canPrefilter ugyanezt nézi)
+            dblStale_ = true;   // a kaszkád memóriáját az impulzusválasz használta: IIR-re váltáskor újra kell építeni
+            dsp::mul2(vTemp, &scratch[nFirSize], nFirSize);
+            dsp::pcomplex_r2c(vFft, vTemp, nFirSize);
+            dsp::packed_direct_fft(vFft, vFft, nFirRank);
+            dsp::pcomplex_mod(vTemp, vFft, nFirSize);
+        } else {
+            const size_t freq_size = half_size + 1;
+            size_t num_filters = 0;
+            dsp::lin_inter_set(scratch, 0, 0.0f, int32_t(half_size), 0.5f * static_cast<uint32_t>(actual_sample_rate()), 0,
+                               uint32_t(freq_size));
+            for (size_t i = 0; i < nFilters; ++i) {
+                if ((mask_ >> i & 1u) || vFilters[i].inactive()) continue;
+                vFilters[i].freq_chart(vFft, scratch, freq_size);
+                if (FilterPeek::kind(vFilters[i]) == FilterPeek::kApo) lowBins(vFilters[i], scratch, vFft);
+                if (num_filters++ > 0) {
+                    dsp::pcomplex_mod(vFft, vFft, freq_size);
+                    dsp::mul2(vTemp, vFft, freq_size);
+                } else {
+                    dsp::pcomplex_mod(vTemp, vFft, freq_size);
+                }
+            }
+            if (num_filters > 0)
+                dsp::reverse2(&vTemp[freq_size], &vTemp[1], half_size - 1);
+            else
+                dsp::fill_one(vTemp, nFirSize);
+        }
+        if (nMode == dspu::EQM_SPM) {
+            dsp::pcomplex_r2c(dst, vTemp, nFirSize);
+            dspu::windows::sqr_cosine(vFft, nFirSize);
+            return;
+        }
         dsp::pcomplex_r2c(vFft, vTemp, nFirSize);
         dsp::packed_reverse_fft(vFft, vFft, nFirRank);
         dsp::pcomplex_c2r(&vTemp[half_size], vFft, nFirSize);
         dsp::copy(vTemp, &vTemp[nFirSize], half_size);
-        dspu::windows::blackman_nuttall(vNewConv, nFirSize);
-        dsp::mul2(vTemp, vNewConv, nFirSize);
-        if (nFlags & EF_SMOOTH) {
-            nFlags |= EF_XFADE;
-            dsp::fastconv_parse(vNewConv, vTemp, nFirRank + 1);
-        } else {
-            dsp::fastconv_parse(vConv, vTemp, nFirRank + 1);
+        dspu::windows::blackman_nuttall(scratch, nFirSize);
+        dsp::mul2(vTemp, scratch, nFirSize);
+        dsp::fastconv_parse(dst, vTemp, nFirRank + 1);
+    }
+
+    /**
+     * Egy APO-sáv átvitele (packed complex, dst) a kernel mély pontjain, a ráta 1/128-áig, double együtthatókkal. Az LSP float
+     * együtthatóinak hibája itt nagy (chart()): 384 kHz-en egy 25–90 Hz-es mély polc 2 dB-t is tévedett. Följebb elhanyagolható.
+     */
+    void lowBins(const dspu::Filter& flt, const float* f, float* dst) const {
+        float re[kChartMax], im[kChartMax];
+        for (size_t o = 0; o < nFirSize / 128; o += kChartMax) {
+            if (!sectionChart(flt, f + o, kChartMax, re, im)) return;
+            for (size_t k = 0; k < kChartMax; ++k) {
+                dst[2 * (o + k)] = re[k];
+                dst[2 * (o + k) + 1] = im[k];
+            }
         }
-        nLatency = nFirSize + half_size;
-        nFlags &= ~static_cast<size_t>(EF_REBUILD | EF_CLEAR);
+    }
+
+    // ---- az IIR rész és az átállás (valós idejű, foglalás nélkül)
+
+    size_t frameLimit() const { return nMode == dspu::EQM_SPM ? (nFirSize >> 1) : nFirSize; }
+    /** Az új minták helye a bemeneti pufferben (az LSP process() szerint). */
+    size_t inOffset() const { return nMode == dspu::EQM_SPM ? (nFirSize >> 1) : 0; }
+
+    /** Nincs kernel, és nincs IIR rész sem. */
+    void dropHybrid() {
+        trans_ = preOn_ = hasKernel_ = false;
+        mask_ = 0;
+    }
+
+    /**
+     * Az első kernel (vConv) IIR része, a preNext_, azonnal él. A kernel megérkezéséig gyűjtött mintákon itt, utólag megy
+     * végig, így a kimenet ugyanaz, mintha a kernel az első mintánál már kész lett volna.
+     */
+    void startPre() {
+        std::swap(preCur_, preNext_);
+        preCur_->reset();
+        preOn_ = preCur_->sections() > 0;
+        trans_ = false;
+        hasKernel_ = true;
+        if (preOn_ && nBufSize > 0) preCur_->process(&vInBuffer[inOffset()], &vInBuffer[inOffset()], nBufSize);
+    }
+
+    /** A kész új kernel (vNewConv) és IIR rész (preNext_) párhuzamos felfuttatása; a váltás kerethatáron (switchDue). */
+    void beginTransition() {
+        // Azonos felépítésnél az új IIR a régi állapotából megy tovább (mint IIR módban), csak a kernel ablakát kell
+        // kitöltenie. Különben üresen indul: a mély, keskeny sávok beállását is megvárja (legfeljebb fél másodpercig).
+        const bool warm = preNext_->startFrom(*preCur_);
+        const double rate = static_cast<double>(nMode == dspu::EQM_FIR ? nSampleRate : actual_sample_rate());
+        const double settle = warm ? 0.0 : std::min(preNext_->settleSamples(), 0.5 * rate);
+        warmNeed_ = std::max<size_t>(nFirSize, static_cast<size_t>(settle));
+        warmed_ = 0;
+        trans_ = true;
+        nFlags &= ~static_cast<size_t>(EF_XFADE);
+    }
+    bool switchDue() const { return trans_ && warmed_ >= warmNeed_; }
+
+    /** Az új út veszi át a régi helyét (mutatócserék). */
+    void finishTransition() {
+        std::swap(vConv, vNewConv);
+        std::swap(vInBuffer, vInNext_);
+        std::swap(preCur_, preNext_);
+        preOn_ = preCur_->sections() > 0;
+        trans_ = false;
+    }
+
+    static void prefilter(DoubleIir& iir, float* out, const float* in, size_t n) {
+        if (iir.sections() > 0) iir.process(out, in, n);
+        else dsp::copy(out, in, n);
+    }
+
+    /** Az LSP Equalizer::process() FIR / FFT / SPM ága, a kernel előtti IIR résszel és a párhuzamos átállással. */
+    void processHybrid(float* out, const float* in, size_t samples) {
+        const size_t limit = frameLimit(), offs = inOffset();
+        while (samples > 0) {
+            if (nBufSize >= limit) {
+                if (nMode == dspu::EQM_SPM) frameSpm();
+                else frameConv();
+                nBufSize = 0;
+            }
+            const size_t n = std::min(samples, limit - nBufSize);
+            if (trans_) {
+                prefilter(*preNext_, &vInNext_[offs + nBufSize], in, n);
+                warmed_ += n;
+            }
+            prefilter(*preCur_, &vInBuffer[offs + nBufSize], in, n);
+            dsp::copy(out, &vOutBuffer[nBufSize], n);
+            nBufSize += n;
+            out += n;
+            in += n;
+            samples -= n;
+        }
+    }
+
+    void frameSpm() {
+        const size_t half_len = nFirSize >> 1;
+        // Innentől az új út keretei jönnek; a régi utolsó keretével a sin²-es ablak úsztatja át őket
+        if (switchDue()) finishTransition();
+        dsp::move(vOutBuffer, &vOutBuffer[half_len], half_len);
+        dsp::fill_zero(&vOutBuffer[half_len], half_len);
+        dsp::pcomplex_r2c(vTemp, vInBuffer, nFirSize);
+        dsp::packed_direct_fft(vTemp, vTemp, nFirRank);
+        dsp::pcomplex_mul2(vTemp, vConv, nFirSize);
+        dsp::packed_reverse_fft(vTemp, vTemp, nFirRank);
+        dsp::pcomplex_c2r(vTemp, vTemp, nFirSize);
+        dsp::fmadd3(vOutBuffer, vTemp, vFft, nFirSize);
+        dsp::move(vInBuffer, &vInBuffer[half_len], half_len);
+        if (trans_) dsp::move(vInNext_, &vInNext_[half_len], half_len);
+    }
+
+    void frameConv() {
+        const size_t conv_rank = nFirRank + 1, half = nFirSize >> 1;
+        const bool sw = switchDue(), fade = sw || (nFlags & EF_XFADE);
+        dsp::move(vOutBuffer, &vOutBuffer[nFirSize], nFirSize);
+        dsp::fill_zero(&vOutBuffer[nFirSize], nFirSize);
+        dsp::fastconv_parse_apply(vOutBuffer, vTemp, vConv, vInBuffer, conv_rank);
+        if (!fade) return;
+        // Ugyanaz a keret az új kernellel is, átállásnál az új IIR rész kimenetéből
+        if (sw) finishTransition();
+        else dsp::copy(vConv, vNewConv, size_t{nFirSize} * 4);
+        dsp::fill_zero(vFft, size_t{nFirSize} * 2);
+        dsp::fastconv_parse_apply(vFft, vTemp, vConv, vInBuffer, conv_rank);
+        dsp::lramp1(&vOutBuffer[half], 1.0f, 0.0f, nFirSize);
+        dsp::lramp_add2(&vOutBuffer[half], &vFft[half], 0.0f, 1.0f, nFirSize);
+        dsp::copy(&vOutBuffer[nFirSize + half], &vFft[nFirSize + half], half);
+        nFlags &= ~static_cast<size_t>(EF_XFADE);
     }
 
     DoubleIir dbl_;
     bool dblStale_ = true;   // a double kaszkád együtthatói nem a mostani beállításé
+    // A kernel előtti IIR rész: a futó, és a következő (építéskor és átállásnál). Foglalás csak az init()-ben.
+    std::unique_ptr<DoubleIir> preCur_, preNext_;
+    float* vInNext_ = nullptr;          // az új út bemeneti puffere átállásnál (2·N float, mint a vInBuffer)
+    uint8_t* vInNextData_ = nullptr;
+    uint32_t mask_ = 0;                 // a legutóbb átvett vagy épített szétosztás: ezek a sávok az IIR részben vannak
+    bool hasKernel_ = false;            // a vConv a mostani szerkezethez tartozó, érvényes kernel
+    bool preOn_ = false;                // van futó IIR rész (preCur_)
+    bool trans_ = false;                // az új út még párhuzamosan fut (vNewConv, preNext_, vInNext_)
+    size_t warmed_ = 0, warmNeed_ = 0;  // az új út eddigi és szükséges mintái a váltásig
 };
 inline bool bitEq(float a, float b) { return std::memcmp(&a, &b, sizeof(float)) == 0; }
 
@@ -1247,8 +1681,7 @@ struct Equalizer::Impl {
                     b.limit_params(j, &fp);
                     b.set_params(j, &fp);
                 }
-                b.forceRebuild();   // a pufferei az átvételkor cserélődhettek: mindig teljes számolás
-                b.get_latency();    // itt épül a kernel (EF_SMOOTH nélkül: a vConv-ba)
+                b.buildDetached();   // a pufferei az átvételkor cserélődhettek: mindig teljes számolás (a vConv-ba)
             }
         }
         p->built = w;
@@ -1272,6 +1705,8 @@ struct Equalizer::Impl {
         if (!asyncRegime || !physValid) return;
         EqPair* p = active;
         if (p->kstate.load(std::memory_order_acquire) != kKernelReady) return;
+        // A hibrid EQ előző átállása még tart: a kész kernel megvárja (közben a háttérszál frissebbre cserélheti)
+        if (haveKernel && inTransition()) return;
         int exp = kKernelReady;
         if (!p->kstate.compare_exchange_strong(exp, kKernelAdopting, std::memory_order_acq_rel)) return;
         const EqSpec& b = p->built;
@@ -1291,6 +1726,8 @@ struct Equalizer::Impl {
         }
         p->kstate.store(next, std::memory_order_release);
     }
+
+    bool inTransition() const { return ch[0].pEq->inTransition() || ch[1].pEq->inTransition(); }
 
     /** Tartalék út: a kernel megépítése a hívó (feldolgozó) szálon, a késleltető vonal megtartásával. */
     void buildOnCaller() {
@@ -1583,7 +2020,9 @@ bool Equalizer::workerIdle() const {
     return (q & 1u) == 0 && q == p_->wSeenSeq.load() && p_->needGen.load() == p_->wSeenGen.load();
 }
 void Equalizer::pollKernel() { p_->tryAdopt(); }
-bool Equalizer::kernelCurrent() const { return !p_->asyncRegime || (p_->haveKernel && p_->run == p_->want); }
+bool Equalizer::kernelCurrent() const {
+    return !p_->asyncRegime || (p_->haveKernel && p_->run == p_->want && !p_->inTransition());
+}
 uint64_t Equalizer::rtKernelBuilds() const { return p_->rtBuilds.load(); }
 uint64_t Equalizer::workerKernelBuilds() const { return p_->workerBuilds.load(); }
 uint64_t Equalizer::guardTrips() const { return p_->guardTrips.load(std::memory_order_relaxed); }
@@ -1672,7 +2111,7 @@ void Equalizer::response(const ParamData& d, uint32_t sampleRate, const float* f
         k.mode = mode;
         k.rate = double(sampleRate) * (mode == dspu::EQM_FIR ? decramp : 1u);
         k.n = size_t{1} << firRankFor(sampleRate);
-        eq.kernelResponse(k, sampleRate, freqs, count, magDb, phaseDeg);
+        eq.hybridResponse(k, sampleRate, freqs, count, magDb, phaseDeg);
     }
     if (latencySamples) {
         // A feldolgozás késleltetése ugyanígy beállított példányon (EQ mód + decramp túlmintavételezés)
