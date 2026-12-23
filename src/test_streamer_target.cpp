@@ -283,6 +283,9 @@ static void testSelfControl(const Iface& ifc, bool require) {
     sc.name = "Streamer-cél teszt";
     sc.uuid = stableUuid("streamer-target-teszt");
     sc.port = 28740;   // az ideiglenes porttartományok alatt (lásd test_upnp)
+    // A helyi háló valódi vezérlői az SSDP-hirdetésből felfedezik a teszt rendererét és feliratkoznak rá:
+    // a renderer csak a saját címünket engedi be, így a feliratkozók száma a mieinké.
+    sc.allow = { ifc.ip };
     std::string err;
     if (!server.start(sc, err)) { CHECK(false, "a renderer nem indul (%s)", err.c_str()); return; }
     if (!selfReachable(ifc.ip, server.port())) {
@@ -422,6 +425,7 @@ static void testSelfControl(const Iface& ifc, bool require) {
     // újra megjelenik, új porton (ugyanaz az UDN): a felhasználó újra kiválasztja -> SSDP-keresés
     UpnpServer::Config sc2 = sc;
     sc2.port = 28760;
+    sc2.allow = { ifc.ip };
     CHECK(server.start(sc2, err) && server.port() != 0, "a renderer újra elindul a %d porton", server.port());
     streamer::Findings f;
     std::vector<std::string> sts = { dev.udn };
@@ -490,6 +494,7 @@ static void testNoFetch(const Iface& ifc) {
     sc.name = "Nem tölt le";
     sc.uuid = stableUuid("streamer-nofetch-teszt");
     sc.port = 28720;
+    sc.allow = { ifc.ip };
     if (!server.start(sc, err)) { CHECK(false, "a renderer nem indul (%s)", err.c_str()); return; }
     if (!selfReachable(ifc.ip, server.port())) {
         std::printf("  (a teszt nem tud kapcsolódni a saját címére, a \"no_fetch\" teszt kimarad)\n");
@@ -608,6 +613,7 @@ static void testRetryAndSkip(const Iface& ifc) {
     sc.name = "Újra és átugrás";
     sc.uuid = stableUuid("streamer-skip-teszt");
     sc.port = 28700;
+    sc.allow = { ifc.ip };
     if (!server.start(sc, err)) { CHECK(false, "a renderer nem indul (%s)", err.c_str()); return; }
     if (!selfReachable(ifc.ip, server.port())) {
         std::printf("  (a teszt nem tud kapcsolódni a saját címére, ez a teszt kimarad)\n");
@@ -711,6 +717,7 @@ static void testEndRace(const Iface& ifc) {
     sc.name = "Szám vége";
     sc.uuid = stableUuid("streamer-end-teszt");
     sc.port = 28720;
+    sc.allow = { ifc.ip };
     std::string err;
     if (!server.start(sc, err)) { CHECK(false, "a renderer nem indul (%s)", err.c_str()); return; }
     if (!selfReachable(ifc.ip, server.port())) {

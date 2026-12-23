@@ -942,6 +942,9 @@ static void testSelfControl(const Iface& ifc, bool require) {
     sc.name = "Önvezérlés teszt";
     sc.uuid = stableUuid("cp-teszt");
     sc.port = 28720;   // az ideiglenes porttartományok alatt (lásd test_upnp)
+    // A helyi háló valódi vezérlői az SSDP-hirdetésből felfedezik a teszt rendererét és feliratkoznak rá:
+    // a renderer csak a saját címünket engedi be, így a feliratkozók száma a mieinké.
+    sc.allow = { ifc.ip };
     std::string err;
     if (!server.start(sc, err)) { CHECK(false, "a renderer nem indul (%s)", err.c_str()); return; }
     const std::string location = "http://" + v4Text(ifc.ip) + ":" + std::to_string(server.port()) + "/description.xml";
