@@ -367,8 +367,8 @@ public:
         double zA = 1.0, zB = 1.0;
         if (al.ok) {
             const size_t g = path_test::sec(path_test::kGuardSec), pre = path_test::sec(path_test::kPre);
-            zA = remote_align::zeroRunRatio(rec, al.phoneIndexOf(p.aStart + g, p.p1), al.phoneIndexOf(p.aStart + pre - g, p.p1));
-            zB = remote_align::zeroRunRatio(rec, al.phoneIndexOf(p.bStart + g, p.p1), al.phoneIndexOf(p.bStart + pre - g, p.p1));
+            zA = remote_align::digitalSilenceRatio(rec, al.phoneIndexOf(p.aStart + g, p.p1), al.phoneIndexOf(p.aStart + pre - g, p.p1), rate);
+            zB = remote_align::digitalSilenceRatio(rec, al.phoneIndexOf(p.bStart + g, p.p1), al.phoneIndexOf(p.bStart + pre - g, p.p1), rate);
             o.zerosA = remote_align::zeroStats(rec, al.phoneIndexOf(p.aStart + g, p.p1), al.phoneIndexOf(p.aStart + pre - g, p.p1));
             o.zerosB = remote_align::zeroStats(rec, al.phoneIndexOf(p.bStart + g, p.p1), al.phoneIndexOf(p.bStart + pre - g, p.p1));
             ea = path_test::evalBlock(al.rec48, p.aStart);
@@ -1311,7 +1311,7 @@ private:
             // J5 az előcsendre (terv 4.3): a telefon eredeti mintáin, az 1. pilot utáni csendben (a sweep előtt)
             const size_t zA = al.phoneIndexOf(p1 + pilotFrames + static_cast<size_t>(0.3 * kRate), p1);
             const size_t zB = al.phoneIndexOf(sweepStart - static_cast<size_t>(0.05 * kRate), p1);
-            const double zr = remote_align::zeroRunRatio(rec, zA, zB);
+            const double zr = remote_align::digitalSilenceRatio(rec, zA, zB, phoneRate);
             const double noiseDb = path_test::rmsDb(rec, zA, zB);
             if (zr >= path_test::kJ5MaxZero || noiseDb <= path_test::kJ5MinNoiseDb) {
                 // K24: a mért értékek a naplóba (csak számok)
