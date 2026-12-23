@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Plus, Scissors, ShieldAlert, Trash2 } from "lucide-react";
 import { NumberField } from "@/components/NumberField";
 import { useModuleTitleRowHidden } from "@/components/ParamControls";
@@ -9,12 +9,12 @@ import {
   EQ_SLOPES,
   bandHasGain,
   bandHasWidth,
-  computeAutoPreamp,
 } from "@/dsp/eqMath";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { EQ_BAND_UNDO_TOAST_TAG, useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
+import { useAutoPreamp } from "./useAutoPreamp";
 
 function fmtHz(f: number): string {
   return f >= 1000 ? `${(f / 1000).toFixed(f % 1000 === 0 ? 0 : 1)} kHz` : `${Math.round(f)} Hz`;
@@ -29,7 +29,6 @@ function fmtHz(f: number): string {
 export function EqInspectorPanel() {
   const lang = useAppStore((s) => s.lang);
   const phase = useAppStore((s) => s.connectionPhase);
-  const sampleRate = useAppStore((s) => s.sampleRate ?? 48000);
   const offline = phase !== "connected";
 
   const hasEngineState = useDspStore((s) => s.hasEngineState);
@@ -68,10 +67,7 @@ export function EqInspectorPanel() {
   // Sáv- vagy csatornaváltáskor új példány indul, hogy az előző sáv gépelt piszkozata ne maradjon a mezőben
   const bandFieldKey = `${eqSplit ? eqActiveChannel : "S"}-${selectedBandIndex}`;
 
-  const autoInfo = useMemo(
-    () => computeAutoPreamp(bands, bandsR, eqSplit, sampleRate),
-    [bands, bandsR, eqSplit, sampleRate]
-  );
+  const autoInfo = useAutoPreamp();
 
   const preampBadgeText =
     preampOrigin === "clean"

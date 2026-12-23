@@ -90,6 +90,7 @@ export function currentEqState(): EqState {
     eqSplit: d.eqSplit,
     preamp: d.preamp,
     eqMode: d.eqMode,
+    eqLowBands: d.eqLowBands,
     eqOn: d.modules.eq,
     convOn: d.modules.convolver,
   };
@@ -102,11 +103,14 @@ function writeEq(s: {
   split: boolean;
   preamp: number;
   eqMode: number;
+  /** Mély sávok; null vagy hiányzó: marad a mostani */
+  eqLowBands?: 0 | 1 | null;
   eqOn: boolean;
   convOn: boolean;
 }) {
   const dsp = useDspStore.getState();
-  if (dsp.eqMode !== s.eqMode) dsp.setEqMode(s.eqMode);
+  const low = dsp.eqLowBands === null ? undefined : (s.eqLowBands ?? undefined);
+  if (dsp.eqMode !== s.eqMode || (low !== undefined && low !== dsp.eqLowBands)) dsp.setEqMode(s.eqMode, low, false);
   useDspStore.setState({
     bands: s.bandsL.map((b) => ({ ...b })),
     bandsR: s.split ? s.bandsR.map((b) => ({ ...b })) : [],
@@ -169,7 +173,7 @@ export const useBassJointStore = create<BassJointState>((set, get) => ({
     const prev = get().undo;
     const undo: BassJointUndo = {
       before: prev ? prev.before : before,
-      applied: { bandsL: plan.bandsL, bandsR: plan.bandsR, eqMode: plan.eqMode, preamp: plan.preamp, fHi: plan.fHi },
+      applied: { bandsL: plan.bandsL, bandsR: plan.bandsR, eqMode: plan.eqMode, preamp: plan.preamp, fHi: plan.fHi, eqLowBands: plan.eqLowBands },
     };
     writeBassJointUndo(undo);
     writeEq({
@@ -178,6 +182,7 @@ export const useBassJointStore = create<BassJointState>((set, get) => ({
       split: true,
       preamp: plan.preamp,
       eqMode: plan.eqMode,
+      eqLowBands: plan.eqLowBands,
       eqOn: true,
       convOn: false,
     });
@@ -197,6 +202,7 @@ export const useBassJointStore = create<BassJointState>((set, get) => ({
       split: b.eqSplit,
       preamp: b.preamp,
       eqMode: b.eqMode,
+      eqLowBands: b.eqLowBands,
       eqOn: b.eqOn,
       convOn: b.convOn,
     });

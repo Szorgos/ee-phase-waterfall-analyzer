@@ -616,6 +616,10 @@ private:
 // Hibrid EQ: azokat a sávokat, amelyeket a kernel nem tud követni (splitFor), a double pontosságú IIR-kaszkád számolja,
 // a kernel előtt; a többi a kernelben marad, lineáris fázissal. Az IIR rész minimum fázisú, és nem késleltet, ezért az EQ
 // késleltetése nem változik.
+//
+// A felhasználó ezt FIR és FFT módban kikapcsolhatja („Végig lineáris”, kFlagEqLinearBass): ekkor minden sáv a kernelben
+// marad, a fázis mindenhol lineáris, de a keskeny, mély sávból csak egy rész szól. Az Equalizer::response() ezt a simított
+// görbét adja. SPM módban nincs ilyen választás, mert ott a melléktónusok is visszajönnének.
 
 /** Egy kernel felbontása: a mód, a feldolgozás rátája (FIR-nél a decramppal együtt) és a hossz. */
 struct KernelShape {
@@ -830,6 +834,17 @@ public:
         l.process(outL, inL, samples);
         r.process(outR, inR, samples);
     }
+
+    /**
+     * FIR / FFT: true = minden sáv a kernelben marad, a mély, keskeny is („Végig lineáris”, kFlagEqLinearBass). Váltásnál
+     * a következő reconfigure() újraépít, a szokásos átállással. SPM és IIR módban nincs hatása.
+     */
+    void setAllLinear(bool on) {
+        if (on == allLinear_) return;
+        allLinear_ = on;
+        if (nMode == dspu::EQM_FIR || nMode == dspu::EQM_FFT) nFlags |= EF_REBUILD;
+    }
+    bool allLinear() const { return allLinear_; }
 
     /** Teszthez, nem valós idejű: IIR módban a double kaszkád szakaszonként sorosan. */
     void processDoubleSequential(float* out, const float* in, size_t samples) {
@@ -1051,9 +1066,10 @@ private:
      * Mely sávokat számolja az IIR a `k` kernel mellett (bitenként). Az a sáv kerül át, amelyik a kernelben a
      * megengedettnél nagyobb hibát okozna (kernelDefect > 1); a `prev`-ben már átkerült sáv csak kSplitLeave alatt jön
      * vissza. Ha a kernelben maradó sávok hibája együtt még kSplitTotal fölött van, a legnagyobb hibájúak is átkerülnek.
-     * A sávok a rebuild() után vannak. Foglalás nélküli.
+     * A sávok a rebuild() után vannak. Foglalás nélküli. „Végig lineáris” beállításnál FIR és FFT módban egyik sem kerül át.
      */
     uint32_t splitFor(const KernelShape& k, double actualRate, uint32_t prev) const {
+        if (allLinear_ && k.mode != dspu::EQM_SPM) return 0;
         double err[EQ_FILTERS] = {}, at[EQ_FILTERS] = {};
         uint32_t pre = 0, movable = 0, rest = 0;
         for (size_t i = 0; i < nFilters; ++i) {
@@ -1344,6 +1360,7 @@ private:
     float* vInNext_ = nullptr;          // az új út bemeneti puffere átállásnál (2·N float, mint a vInBuffer)
     uint8_t* vInNextData_ = nullptr;
     uint32_t mask_ = 0;                 // a legutóbb átvett vagy épített szétosztás: ezek a sávok az IIR részben vannak
+    bool allLinear_ = false;            // FIR / FFT: minden sáv a kernelben marad (setAllLinear)
     bool hasKernel_ = false;            // a vConv a mostani szerkezethez tartozó, érvényes kernel
     bool preOn_ = false;                // van futó IIR rész (preCur_)
     bool trans_ = false;                // az új út még párhuzamosan fut (vNewConv, preNext_, vInNext_)
@@ -1357,6 +1374,7 @@ struct EqSpec {
     uint32_t decramp = 0;     // a decramp szorzója (a dspu::Equalizer rátája sr · decramp)
     uint32_t rank = 0;        // a kernel rangja
     int mode = -1;            // dspu::equalizer_mode_t
+    uint32_t allLinear = 0;   // FIR / FFT: minden sáv a kernelben marad (más módban 0); sávállításként cserélhető
     dspu::filter_params_t fp[2][EQ_FILTERS] = {};   // a sávok, csatornánként (limit_params előtt)
 
     /** A késleltetést és a puffereket meghatározó rész: ha ez egyezik, a kernel sávállításként cserélhető. */
@@ -1364,7 +1382,7 @@ struct EqSpec {
         return sr == o.sr && decramp == o.decramp && rank == o.rank && mode == o.mode;
     }
     bool operator==(const EqSpec& o) const {
-        if (!sameStructure(o)) return false;
+        if (!sameStructure(o) || allLinear != o.allLinear) return false;
         for (size_t c = 0; c < 2; ++c)
             for (size_t j = 0; j < EQ_FILTERS; ++j) {
                 const dspu::filter_params_t& a = fp[c][j];
@@ -1583,6 +1601,7 @@ struct Equalizer::Impl {
                 n.set_mode(active->eq[c_idx].mode());
                 n.set_sample_rate(fSampleRate * nDecramp);
                 n.set_actual_sample_rate(fSampleRate);
+                n.setAllLinear(active->eq[c_idx].allLinear());
                 for (size_t j = 0; j < EQ_FILTERS; ++j) n.set_params(j, &ch[c_idx].vFilters[j].sFP);
                 ch[c_idx].pEq = &n;
             }
@@ -1676,6 +1695,7 @@ struct Equalizer::Impl {
                 b.set_mode(mode);
                 b.set_sample_rate(size_t{w.sr} * w.decramp);
                 b.set_actual_sample_rate(w.sr);
+                b.setAllLinear(w.allLinear != 0);
                 for (size_t j = 0; j < EQ_FILTERS; ++j) {
                     dspu::filter_params_t fp = w.fp[c_idx][j];
                     b.limit_params(j, &fp);
@@ -1772,6 +1792,7 @@ struct Equalizer::Impl {
         s.decramp = decramp;
         s.rank = static_cast<uint32_t>(active->rank);
         s.mode = static_cast<int>(eq_mode);
+        s.allLinear = (eq_mode == dspu::EQM_FIR || eq_mode == dspu::EQM_FFT) && d.has(kFlagEqLinearBass) ? 1u : 0u;
         for (size_t c_idx = 0; c_idx < 2; ++c_idx) {
             Channel& c = ch[c_idx];
             c.sOversampler.set_sample_rate(fSampleRate);
@@ -1786,6 +1807,7 @@ struct Equalizer::Impl {
             }
             c.pEq->set_sample_rate(fSampleRate * nDecramp);
             c.pEq->set_actual_sample_rate(fSampleRate);
+            c.pEq->setAllLinear(s.allLinear != 0);
 
             for (size_t j = 0; j < EQ_FILTERS; ++j) {
                 Filter& f = c.vFilters[j];
@@ -2091,6 +2113,7 @@ void Equalizer::response(const ParamData& d, uint32_t sampleRate, const float* f
     eq.set_mode(dspu::EQM_IIR);
     eq.set_sample_rate(sampleRate * decramp);
     eq.set_actual_sample_rate(sampleRate);
+    eq.setAllLinear(d.has(kFlagEqLinearBass));
     for (size_t j = 0; j < EQ_FILTERS; ++j) {
         dspu::filter_params_t fp{};
         band_params_channel(d, channel, j, &fp);

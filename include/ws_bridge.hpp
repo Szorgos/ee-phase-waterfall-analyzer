@@ -3677,6 +3677,10 @@ private:
             const int mode = m == "iir" ? 0 : m == "fir" ? 1 : m == "fft" ? 2 : m == "spm" ? 3
                            : static_cast<int>(val->numberOr(0.0));
             p.eqMode = std::clamp(mode, 0, 3);
+            // Elhagyható mező: a mély sávok kezelése FIR / FFT módban (0 = pontos, 1 = végig lineáris). Ha hiányzik
+            // (telefon, régebbi felület), a mostani állás marad.
+            if (const json::Value* lb = msg.get("eqLowBands"); lb && lb->type == json::Value::Type::Number)
+                p.set(kFlagEqLinearBass, lb->num != 0.0);
             eqChanged = true;
         } else if (type == "set_decramp" && val) {
             p.eqDecramp = std::clamp(static_cast<int32_t>(val->numberOr(0.0)), 0, 3);
@@ -4190,6 +4194,7 @@ public:
         s += ",\"stereo\":"; s += p.has(kFlagStereoTools) ? "1" : "0";
         s += "},\"crossfeedPreset\":" + std::to_string(p.crossfeedPreset);
         s += ",\"eqMode\":" + std::to_string(p.eqMode);
+        s += ",\"eqLowBands\":"; s += p.has(kFlagEqLinearBass) ? "1" : "0";   // mély sávok: 0 pontos, 1 végig lineáris
         s += ",\"decramp\":" + std::to_string(p.eqDecramp);
         // Hangminőség: a fokozat („Egyéni” is), a visszaállítás, és az élő út lefelé léptetett modulmódjai (a mentett
         // eqMode, loudness.mode stb. a fenti mezőkben változatlan). A teljes késleltetés a path.dspMs (statusFields).

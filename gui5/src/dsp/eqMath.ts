@@ -357,27 +357,123 @@ export function evalDisplayPoint(
   };
 }
 
-/** 600 log-ponton számított csúcsból klippelés elleni ajánlott preamp (-36..0 dB, 0.5 dB lépés) */
+/**
+ * „Végig lineáris” mély sávok (FIR / FFT mód): a kernel a keskeny, mély sávokat simítja, ezért ott nem a sávok névleges
+ * görbéje szól.
+ */
+export interface LinearKernel {
+  mode: 1 | 2; // FIR, FFT
+  /** FIR: a decramp tényleges szorzója (a kernel ezen a rátán készül); FFT módban nincs hatása */
+  oversampling: number;
+  /** A névleges görbe is megszólalhat (IIR-re léptetett élő út, vagy a lejátszó saját, hosszabb szűrője) */
+  alsoExact: boolean;
+}
+
+/** Ennyi rácspont fölött a kernel simítása elhanyagolható: ott a névleges görbe számít. */
+const KERNEL_STEPS = 128;
+
+/** A Blackman–Nuttall-ablak transzformáltja (`src/ee_dsp_lsp.cpp`, `blackmanNuttallWeight`) */
+function blackmanNuttallWeight(x: number): number {
+  const sinc = (v: number) => (Math.abs(v) < 1e-9 ? 1 : Math.sin(Math.PI * v) / (Math.PI * v));
+  let w = 0.3635819 * sinc(x);
+  [0.4891775, 0.1365995, 0.0106411].forEach((a, i) => {
+    w += 0.5 * a * (sinc(x - i - 1) + sinc(x + i + 1));
+  });
+  return w;
+}
+
+const FIR_INNER = Array.from({ length: 21 }, (_, j) => blackmanNuttallWeight(0.5 * (j - 10)));
+
+/**
+ * A kernel tényleges erősítése dB-ben: ugyanaz a képlet, mint a motorban (`AqEq::kernelGain`), automatikus
+ * kernelhosszal (`Equalizer::firRankFor`).
+ */
+export function linearKernelGainDb(
+  compiled: readonly BiquadCoeffs[],
+  sr: number,
+  kernel: Pick<LinearKernel, "mode" | "oversampling">
+): (freq: number) => number {
+  const rank = sr < 88200 ? 12 : sr < 176400 ? 13 : sr < 352800 ? 14 : 15;
+  const fir = kernel.mode === 1;
+  const step = (sr * (fir ? kernel.oversampling : 1)) / 2 ** rank;
+  const quarter = new Map<number, { re: number; im: number }>(); // negyedlépésenként
+  const at = (q: number) => {
+    let v = quarter.get(Math.abs(q));
+    if (!v) {
+      const e = evalCompiledAt(compiled, Math.max(0.5, Math.abs(q) * 0.25 * step), sr);
+      const m = 10 ** (e.magDb / 20);
+      const p = (e.phaseDeg * Math.PI) / 180;
+      v = { re: m * Math.cos(p), im: m * Math.sin(p) };
+      quarter.set(Math.abs(q), v);
+    }
+    return q < 0 ? { re: v.re, im: -v.im } : v;
+  };
+  const points = new Map<number, number>();
+  const point = (k: number) => {
+    let g = points.get(k);
+    if (g === undefined) {
+      if (fir) {
+        let re = 0;
+        let im = 0;
+        let sum = 0;
+        FIR_INNER.forEach((w, j) => {
+          const h = at(4 * k + j - 10);
+          re += w * h.re;
+          im += w * h.im;
+          sum += w;
+        });
+        g = Math.hypot(re, im) / sum;
+      } else {
+        const h = at(4 * k);
+        g = Math.hypot(h.re, h.im);
+      }
+      points.set(k, g);
+    }
+    return g;
+  };
+  return (freq) => {
+    const x = freq / step;
+    if (x > KERNEL_STEPS) return evalCompiledAt(compiled, freq, sr).magDb;
+    const first = Math.floor(x) - 4;
+    let sum = 0;
+    let weights = 0;
+    for (let k = first; k < first + 10; k++) {
+      const w = blackmanNuttallWeight(x - k);
+      sum += w * point(k);
+      weights += w;
+    }
+    return 20 * Math.log10(Math.max(Math.abs(sum / weights), 1e-6));
+  };
+}
+
+/**
+ * 600 log-ponton számított csúcsból klippelés elleni ajánlott preamp (-36..0 dB, 0.5 dB lépés). `kernel`: „Végig
+ * lineáris” mély sávoknál a simított görbe csúcsa számít (és a névlegesé is, ha az is megszólalhat).
+ */
 export function computeAutoPreamp(
   bands: readonly EqBandPayload[],
   bandsR: readonly EqBandPayload[],
   eqSplit: boolean,
-  sr = 48000
+  sr = 48000,
+  kernel: LinearKernel | null = null
 ): { peakDb: number; recommendedPreamp: number } {
-  const cL = compileBands(bands, sr);
-  const cR = eqSplit ? compileBands(bandsR, sr) : [];
+  const curve = (list: readonly EqBandPayload[]) => {
+    const c = compileBands(list, sr);
+    const exact = (f: number) => evalCompiledAt(c, f, sr).magDb;
+    if (!kernel) return exact;
+    const smooth = linearKernelGainDb(c, sr, kernel);
+    return kernel.alsoExact ? (f: number) => Math.max(exact(f), smooth(f)) : smooth;
+  };
+  const cL = curve(bands);
+  const cR = eqSplit ? curve(bandsR) : null;
   const lo = Math.log10(20);
   const hi = Math.log10(20000);
   let peak = 0;
 
   for (let i = 0; i <= 600; i++) {
     const f = Math.pow(10, lo + ((hi - lo) * i) / 600);
-    const mL = evalCompiledAt(cL, f, sr).magDb;
-    if (mL > peak) peak = mL;
-    if (eqSplit) {
-      const mR = evalCompiledAt(cR, f, sr).magDb;
-      if (mR > peak) peak = mR;
-    }
+    const m = Math.max(cL(f), cR ? cR(f) : 0);
+    if (m > peak) peak = m;
   }
 
   const recommendedPreamp =
@@ -406,9 +502,10 @@ export function computePreampGuard(
   eqSplit: boolean,
   preamp: number,
   origin: PreampOrigin,
-  sr = 48000
+  sr = 48000,
+  kernel: LinearKernel | null = null
 ): { preamp: number; origin: PreampOrigin; changed: boolean; peakDb: number } {
-  const { peakDb, recommendedPreamp } = computeAutoPreamp(bands, bandsR, eqSplit, sr);
+  const { peakDb, recommendedPreamp } = computeAutoPreamp(bands, bandsR, eqSplit, sr, kernel);
   const auto = origin === "auto" || peakDb + preamp > PREAMP_CLIP_MARGIN_DB;
   if (!auto) return { preamp, origin, changed: false, peakDb };
   const nextOrigin: PreampOrigin = recommendedPreamp < 0 ? "auto" : "clean";

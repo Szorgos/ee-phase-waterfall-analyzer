@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Maximize2, Minimize2, RotateCcw, ShieldAlert, Tags, ZoomIn, ZoomOut } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { computeAutoPreamp, EQ_DECRAMP_MODES, EQ_GLOBAL_MODES } from "@/dsp/eqMath";
+import { EQ_DECRAMP_MODES, EQ_GLOBAL_MODES } from "@/dsp/eqMath";
 import { EQ_ZOOM_MAX } from "@/dsp/eqView";
 import { FREQ_RANGE_OPTIONS, type FreqRangeId } from "@/dsp/freqAxis";
 import { translate } from "@/i18n";
@@ -9,6 +9,7 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { QualityNote } from "./SoundQualityCard";
 import { EqTargetPopover } from "./EqTargetPopover";
+import { useAutoPreamp } from "./useAutoPreamp";
 
 const DB_RANGES = [1, 3, 6, 12, 18, 24, 36, 48] as const;
 
@@ -26,11 +27,11 @@ const RANGE_I18N: Readonly<Record<FreqRangeId, string>> = {
  */
 export function EqHeaderControls() {
   const lang = useAppStore((s) => s.lang);
-  const sampleRate = useAppStore((s) => s.sampleRate ?? 48000);
   const offline = useAppStore((s) => s.connectionPhase !== "connected");
 
   const eqOn = useDspStore((s) => s.modules.eq);
   const eqMode = useDspStore((s) => s.eqMode);
+  const eqLowBands = useDspStore((s) => s.eqLowBands);
   const decramp = useDspStore((s) => s.decramp);
   const eqSplit = useDspStore((s) => s.eqSplit);
   const eqActiveChannel = useDspStore((s) => s.eqActiveChannel);
@@ -44,13 +45,12 @@ export function EqHeaderControls() {
   const eqFreqRange = useDspStore((s) => s.eqFreqRange);
   const showBandLabelsEq = useDspStore((s) => s.showBandLabelsEq);
   const eqExpanded = useDspStore((s) => s.eqExpanded);
-  const bands = useDspStore((s) => s.bands);
-  const bandsR = useDspStore((s) => s.bandsR);
   const preamp = useDspStore((s) => s.preamp);
 
   const setSelectedModule = useDspStore((s) => s.setSelectedModule);
   const setModuleEnabled = useDspStore((s) => s.setModuleEnabled);
   const setEqMode = useDspStore((s) => s.setEqMode);
+  const setEqLowBands = useDspStore((s) => s.setEqLowBands);
   const setDecramp = useDspStore((s) => s.setDecramp);
   const setEqSplit = useDspStore((s) => s.setEqSplit);
   const setEqActiveChannel = useDspStore((s) => s.setEqActiveChannel);
@@ -64,10 +64,7 @@ export function EqHeaderControls() {
 
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
 
-  const autoInfo = useMemo(
-    () => computeAutoPreamp(bands, bandsR, eqSplit, sampleRate),
-    [bands, bandsR, eqSplit, sampleRate]
-  );
+  const autoInfo = useAutoPreamp();
 
   const handleFitY = () => fitEqView();
   const isPresetRange = DB_RANGES.some((r) => Math.abs(r - eqDbRange) < 0.01);
@@ -133,6 +130,30 @@ export function EqHeaderControls() {
               ))}
             </select>
           </label>
+          {/* Csak FIR és FFT módban van hatása; régebbi motornál (null) nem látszik */}
+          {eqLowBands !== null && (eqMode === 1 || eqMode === 2) && (
+            <label
+              className="flex items-center gap-1.5 text-[12px] text-ink-muted"
+              title={`${t("eq.lowBandsExactHelp")}\n\n${t("eq.lowBandsLinearHelp")}`}
+            >
+              <span>{t("eq.lowBands")}</span>
+              <select
+                className="aq-select aq-eq-ctl-sm"
+                disabled={offline}
+                aria-disabled={offline || undefined}
+                value={eqLowBands}
+                onChange={(e) => setEqLowBands(e.target.value === "1" ? 1 : 0)}
+                data-testid="select-eq-low-bands"
+              >
+                <option value={0} title={t("eq.lowBandsExactHelp")}>
+                  {t("eq.lowBandsExact")}
+                </option>
+                <option value={1} title={t("eq.lowBandsLinearHelp")}>
+                  {t("eq.lowBandsLinear")}
+                </option>
+              </select>
+            </label>
+          )}
           <QualityNote id="eq" />
         </div>
 

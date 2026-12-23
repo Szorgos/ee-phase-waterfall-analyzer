@@ -159,7 +159,8 @@ public:
 
     /**
      * Az EQ eredő átviteli függvénye, ahogy ténylegesen szól, ugyanazzal a decramp mintavételi frekvenciával, mint a
-     * feldolgozás. FIR / FFT / SPM módban a kernel véges frekvenciafelbontásával (automatikus kernelhossznál); a fázisban
+     * feldolgozás. FIR / FFT / SPM módban a kernel véges frekvenciafelbontásával (automatikus kernelhossznál) és a mély
+     * sávok beállított kezelésével (kFlagEqLinearBass: FIR / FFT módban minden sáv a kernelben marad); a fázisban
      * a kernel állandó késleltetése nincs benne. Nem valós idejű.
      */
     static void response(const ParamData& d, uint32_t sampleRate, const float* freqs, size_t count,

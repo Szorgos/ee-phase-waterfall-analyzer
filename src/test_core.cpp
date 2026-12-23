@@ -313,6 +313,16 @@ static void testParamFile() {
                       !r17ps.has(kFlagPhaseSmooth) && r17ps.psCount == 0 && r17ps.psF0Hz[0] == kPhaseSmoothDefaultHz &&
                       std::memcmp(&r17ps.liveCapMs, &v17.liveCapMs, 3 * sizeof(int32_t)) == 0,
                   "v17 paraméterfájl: a közös fázissimítás ki, 0 szakasz, alapértékek");
+            // K21: a „Végig lineáris” jelzőbit a v18-as fájlban megmarad; régebbi fájlból (a bit ott nem volt használva)
+            // és a bit nélküli v18-asból pontos lesz. A blokk mérete és verziója nem változott.
+            ParamData lin = v16, linBack{}, linOld{}, linNone{};
+            lin.set(kFlagEqLinearBass, true);
+            const bool okLin = loadParamBytes(reinterpret_cast<const char*>(&lin), sizeof(lin), kParamLayoutVersion, sizeof(lin), linBack);
+            const bool okOld = loadParamBytes(reinterpret_cast<const char*>(&lin), kParamSizeV17, 17, static_cast<uint32_t>(kParamSizeV17), linOld);
+            const bool okNone = loadParamBytes(reinterpret_cast<const char*>(&v16), sizeof(v16), kParamLayoutVersion, sizeof(v16), linNone);
+            CHECK(kParamLayoutVersion == 18 && okLin && linBack.has(kFlagEqLinearBass) && okOld && !linOld.has(kFlagEqLinearBass) &&
+                      okNone && !linNone.has(kFlagEqLinearBass),
+                  "mély sávok: a v18-as fájlban megmarad, v17-esből és a bit nélküli v18-asból pontos");
             CHECK(!loadParamBytes(reinterpret_cast<const char*>(&v17), sizeof(v17), 17, sizeof(v17), r17bad),
                   "v17-es fejléc hibás (v18-as) mérettel elutasítva");
             ParamData v18 = v16;
@@ -2782,6 +2792,69 @@ static void testBridgePhaseSmoothM2() {
     CHECK(!p.has(kFlagPhaseSmooth) && p.psCount == 0, "S10-M2: kikapcsolás üres szakaszlistával");
     net::closeSocket(s);
     bridge.stop();
+}
+
+/**
+ * K21: a mély sávok kezelése (eqLowBands) a valódi hídon és a profilban. A set_eq_mode elhagyható mezője; ha hiányzik
+ * (telefon, régebbi felület), a beállítás marad. A state mindig küldi, a profilban a hiányzó mező pontos.
+ */
+static void testBridgeEqLowBands() {
+    std::printf("[K21] Mély sávok: set_eq_mode / state / profil eqLowBands\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    WebSocketBridge bridge(28988);
+    const bool started = bridge.start(cb);
+    CHECK(started, "K21: a híd elindul a 28988-as porton");
+    if (!started) return;
+    std::string first;
+    net::socket_t s = wsConnectLive(28988, "/", &first);
+    CHECK(s != net::kInvalidSocket, "K21: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    // A motor a küldés sorrendjében dolgozza fel az üzeneteket: a get_eq_response válasza után az előttük lévő már hatott
+    int seq = 900;
+    const auto send = [&](const std::string& msg) {
+        wsSendText(s, msg);
+        const std::string mark = "\"seq\":" + std::to_string(++seq);
+        wsSendText(s, "{\"type\":\"get_eq_response\"," + mark + "}");
+        const bool answered = wsWaitFor(s, mark, 5000).find(mark) != std::string::npos;
+        std::lock_guard<std::mutex> lk(mu);
+        return std::make_pair(answered, cur);
+    };
+    const auto shows = [&](const char* v) {
+        return bridge.buildStateMessage("full").find(std::string("\"eqLowBands\":") + v + ",") != std::string::npos;
+    };
+    CHECK(shows("0"), "K21: alapállapot: state.eqLowBands 0 (pontos)");
+    auto [a1, p1] = send(R"({"type":"set_eq_mode","val":2,"eqLowBands":1})");
+    CHECK(a1 && p1.eqMode == 2 && p1.has(kFlagEqLinearBass) && shows("1"), "K21: FFT és végig lineáris egy üzenetben; a state is ezt küldi");
+    auto [a2, p2] = send(R"({"type":"set_eq_mode","val":"fir"})");
+    CHECK(a2 && p2.eqMode == 1 && p2.has(kFlagEqLinearBass), "K21: a telefon mező nélküli set_eq_mode üzenete a beállítást nem változtatja");
+    send(R"({"type":"set_decramp","val":1})");
+    send(R"({"type":"set_module_eq","val":1})");
+    auto [a3, p3] = send(R"({"type":"set_eq","bands":[{"type":1,"freq":40,"gain":-6,"q":8}],"preamp":-1,"split":0})");
+    CHECK(a3 && p3.numBands == 1 && p3.eqDecramp == 1 && p3.has(kFlagEq) && p3.has(kFlagEqLinearBass),
+          "K21: set_eq, set_decramp, set_module_eq után is megmarad");
+    auto [a4, p4] = send(R"({"type":"set_eq_mode","val":1,"eqLowBands":0})");
+    CHECK(a4 && !p4.has(kFlagEqLinearBass) && p4.eqMode == 1 && shows("0"), "K21: visszakapcsolás pontosra");
+    net::closeSocket(s);
+    bridge.stop();
+
+    const auto apply = [](const char* js, bool before) {
+        json::Value v;
+        std::string irId;
+        ParamData d = transparentParams();
+        d.set(kFlagEqLinearBass, before);
+        if (!json::parse(js, v) || !autoprofile::applyPreset(v, d, irId)) d.eqMode = -1;
+        return d;
+    };
+    const ParamData on = apply(R"({"bands":[{"type":1,"freq":40,"gain":-6,"q":8}],"eqMode":2,"eqLowBands":1})", false);
+    const ParamData old = apply(R"({"bands":[{"type":1,"freq":40,"gain":-6,"q":8}],"eqMode":2})", true);
+    CHECK(on.eqMode == 2 && on.has(kFlagEqLinearBass) && old.eqMode == 2 && !old.has(kFlagEqLinearBass),
+          "K21: a profil mezője érvényesül; régi (mező nélküli) profilnál pontos");
 }
 
 static void testBridgeLoudnessStereo() {
@@ -7369,6 +7442,13 @@ int main(int argc, char** argv) {
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a paraméter-tárolóteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
+    // "test_core k21": a mély sávok kezelése (paraméterfájl, híd, profil)
+    if (argc > 1 && std::string(argv[1]) == "k21") {
+        testParamFile();
+        testBridgeEqLowBands();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a K21 tesztek sikeresek\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core s10": csak a közös fázissimítás hídtesztje (S10-M2; a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "s10") {
         testBridgePhaseSmoothM2();
@@ -7426,6 +7506,7 @@ int main(int argc, char** argv) {
     testPairCli();
     testBridgeLoudnessStereo();
     testBridgePhaseSmoothM2();
+    testBridgeEqLowBands();
     testMdnsBrowser();
     testBridgeStreamers();
     testRemoteRelay();

@@ -5,7 +5,7 @@ import { formatFreqTick, FS_MAX_HZ, makeFreqAxis, type FreqRangeId } from "@/dsp
 import { loadLocalThree, type ThreeRuntime } from "@/dsp/threeLoader";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { liveEqMode, useDspStore, type WfCameraView } from "@/store/dspStore";
+import { bassBandsMinPhase, liveEqMode, useDspStore, type WfCameraView } from "@/store/dspStore";
 import type { SpectrumMessage } from "@/ws/protocol";
 import { getLastSpectrum, subscribeSpectrum } from "@/ws/session";
 
@@ -198,6 +198,7 @@ export function WaterfallCanvas() {
   const eqFreqRange = useDspStore((s) => s.eqFreqRange);
   // A ténylegesen futó mód: a „Legjobb minőség” alatt SPM, a késési korlát lelépésekor IIR (akkor nincs előcsengés)
   const eqMode = useDspStore(liveEqMode);
+  const bassMinPhase = useDspStore(bassBandsMinPhase);
   const eqOn = useDspStore((s) => s.modules.eq);
   const setWfOption = useDspStore((s) => s.setWfOption);
 
@@ -1292,7 +1293,7 @@ export function WaterfallCanvas() {
         {eqOn && eqMode !== 0 && (
           <span
             className="ms-auto text-[11px] text-warn-text border border-border rounded-sm bg-surface-2 px-2 py-0.5"
-            title={`${t("prering.title")} ${t("eq.linNarrowBass")}`}
+            title={bassMinPhase ? `${t("prering.title")} ${t("eq.linNarrowBass")}` : t("prering.title")}
           >
             {t("prering.text")}
           </span>

@@ -7187,10 +7187,16 @@ static void testL1BassJoint() {
         const std::vector<AutoEqBand> bR = { { 1, 63.0f, 4.0f, 5.0f }, { 5, 50.0f, -3.0f, 0.7f } };
         std::vector<float> L, R;
         size_t lat = 0;
-        engineImpulse(eqParams(bL, bR, static_cast<int>(eea::EqMode::Fft)), 48000, 4 * 4096, L, R, lat);
+        // A javaslat „Végig lineáris” mély sávokkal szól (K21): a modell minden sávot a kernelben számol
+        eea::ParamData lin = eqParams(bL, bR, static_cast<int>(eea::EqMode::Fft));
+        lin.set(eea::kFlagEqLinearBass, true);
+        engineImpulse(lin, 48000, 4 * 4096, L, R, lat);
+        std::vector<float> exL, exR;   // ugyanez pontos mély sávokkal: a mély, keskeny sávokat IIR számolja
+        size_t exLat = 0;
+        engineImpulse(eqParams(bL, bR, static_cast<int>(eea::EqMode::Fft)), 48000, 65536, exL, exR, exLat);
         BassLinearKernel kern;
         kern.build(48000.0, 12, 300.0);
-        double dModel = 0.0, dIdeal = 0.0, fWorst = 0.0;
+        double dModel = 0.0, dIdeal = 0.0, fWorst = 0.0, exModel = 0.0, exIdeal = 0.0;
         for (double f = 20.0; f <= 250.0; f *= std::pow(2.0, 1.0 / 48.0)) {
             for (int c = 0; c < 2; ++c) {
                 const auto& bs = c == 0 ? bL : bR;
@@ -7199,6 +7205,9 @@ static void testL1BassJoint() {
                 double ideal = 0.0;
                 for (const auto& b : bs) ideal += 20.0 * std::log10(std::abs(bassBandResponse(b, 48000.0, f)));
                 dModel = std::max(dModel, std::fabs(eng - mdl));
+                const double ex = 20.0 * std::log10(std::abs(dftAtDelay(c == 0 ? exL : exR, f, 48000.0, static_cast<double>(exLat))));
+                exModel = std::max(exModel, std::fabs(ex - mdl));
+                exIdeal = std::max(exIdeal, std::fabs(ex - ideal));
                 if (std::fabs(eng - ideal) > dIdeal) { dIdeal = std::fabs(eng - ideal); fWorst = f; }
             }
         }
@@ -7207,6 +7216,11 @@ static void testL1BassJoint() {
         CHECK(lat == 6144, "3.1 az FFT-mód késése 1,5·N = 6144 minta (%zu)", lat);
         CHECK(dModel < 0.05, "3.2 a lineáris modell a motor kernelének valódi nagyságmenete (%.4f dB)", dModel);
         CHECK(dIdeal > 1.0, "3.3 a nagy Q-jú 40 Hz-es szakasznál a kernel láthatóan eltér az ideálistól (%.2f dB)", dIdeal);
+        std::printf("   -> pontos mély sávokkal a motor eltérése a lineáris modelltől max %.2f dB, a névleges görbétől %.2f dB\n",
+                    exModel, exIdeal);
+        CHECK(exModel > 1.0 && exIdeal < 0.3,
+              "3.5 pontos mély sávokkal a motor nem ezt a modellt szólaltatja meg (%.2f dB, a névlegestől %.2f dB): a "
+              "lineáris fázisú javaslathoz „Végig lineáris” beállítás kell", exModel, exIdeal);
         // A két csatorna késése azonos (külön sávokkal is): a kernel közepe mindkettőnél ugyanott van
         auto centroid = [](const std::vector<float>& y) {
             double s = 0.0, w = 0.0;
@@ -7221,7 +7235,9 @@ static void testL1BassJoint() {
         for (int mode : { static_cast<int>(eea::EqMode::Spm), static_cast<int>(eea::EqMode::Fir) }) {
             std::vector<float> L2, R2;
             size_t lat2 = 0;
-            engineImpulse(eqParams(bL, {}, mode), 48000, 6 * 4096, L2, R2, lat2);
+            eea::ParamData d2 = eqParams(bL, {}, mode);
+            d2.set(eea::kFlagEqLinearBass, true);   // FIR: minden sáv a kernelben; SPM módban nincs hatása
+            engineImpulse(d2, 48000, 6 * 4096, L2, R2, lat2);
             double dd = 0.0;
             for (double f = 20.0; f <= 250.0; f *= std::pow(2.0, 1.0 / 48.0)) {
                 const double eng = 20.0 * std::log10(std::abs(dftAtDelay(L2, f, 48000.0, static_cast<double>(lat2))));

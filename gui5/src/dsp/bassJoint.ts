@@ -100,6 +100,8 @@ export interface EqState {
   eqSplit: boolean;
   preamp: number;
   eqMode: number;
+  /** Mély sávok FIR / FFT módban: 0 = pontos, 1 = végig lineáris; null vagy hiányzó: a motor nem ismeri */
+  eqLowBands?: 0 | 1 | null;
   eqOn: boolean;
   /** A konvolver és az EQ kizárja egymást: az EQ bekapcsolása a konvolvert kikapcsolja, a „Vissza” visszakapcsolja. */
   convOn: boolean;
@@ -110,6 +112,13 @@ export interface BassJointPlan {
   bandsR: EqBandPayload[];
   preamp: number;
   eqMode: number;
+  /**
+   * A lineáris fázisú javaslat számítása minden sávot a kernelben hagy, ezért „Végig lineáris” mély sávokkal igaz (1);
+   * null: a javaslat nem nyúl hozzá.
+   */
+  eqLowBands: 1 | null;
+  /** A „Mély sávok” beállítás a javaslattal „Végig lineáris”-ra vált. */
+  lowBandsChange: boolean;
   /** Ennyi meglévő sáv esik a sáv felső határára vagy alá csatornánként (ezek helyére jön a javaslat). */
   replacedL: number;
   replacedR: number;
@@ -151,11 +160,14 @@ export function planBassJointApply(r: AnalysisBassJointResult, cur: EqState): Ba
   const bandsL = [...m.left.bands.map(toPayload), ...keepL];
   const bandsR = [...m.right.bands.map(toPayload), ...keepR];
   const eqMode = eqModeForChosen(r.chosen);
+  const eqLowBands = eqMode === EQ_MODE_FFT && typeof cur.eqLowBands === "number" ? 1 : null;
   return {
     bandsL,
     bandsR,
     preamp: Math.min(cur.preamp, m.preamp_db),
     eqMode,
+    eqLowBands,
+    lowBandsChange: eqLowBands === 1 && cur.eqLowBands === 0,
     replacedL: curL.length - keepL.length,
     replacedR: curR.length - keepR.length,
     keptL: keepL.length,
@@ -194,11 +206,15 @@ function sameBands(a: readonly EqBandPayload[], b: readonly EqBandPayload[]): bo
  */
 export type AppliedState = "active" | "none" | "changed";
 
-export function appliedState(plan: Pick<BassJointPlan, "bandsL" | "bandsR" | "eqMode" | "fHi">, cur: EqState): AppliedState {
+export function appliedState(
+  plan: Pick<BassJointPlan, "bandsL" | "bandsR" | "eqMode" | "fHi"> & Partial<Pick<BassJointPlan, "eqLowBands">>,
+  cur: EqState
+): AppliedState {
   const same =
     cur.eqOn &&
     cur.eqSplit &&
     cur.eqMode === plan.eqMode &&
+    !(plan.eqLowBands === 1 && cur.eqLowBands === 0) &&
     sameBands(cur.bands, plan.bandsL) &&
     sameBands(cur.bandsR, plan.bandsR);
   if (!same) return "changed";
@@ -402,7 +418,8 @@ export const BASS_JOINT_UNDO_STORAGE_KEY = "aq5.bassJointUndo";
 export interface BassJointUndo {
   before: EqState;
   /** Az alkalmazott terv (a „még él-e” felirathoz). */
-  applied: Pick<BassJointPlan, "bandsL" | "bandsR" | "eqMode" | "preamp" | "fHi">;
+  applied: Pick<BassJointPlan, "bandsL" | "bandsR" | "eqMode" | "preamp" | "fHi"> &
+    Partial<Pick<BassJointPlan, "eqLowBands">>;
 }
 
 function isBand(b: unknown): b is EqBandPayload {
@@ -452,6 +469,7 @@ export function readBassJointUndo(): BassJointUndo | null {
         bandsL: a.bandsL as EqBandPayload[],
         bandsR: a.bandsR as EqBandPayload[],
         eqMode: a.eqMode,
+        ...(a.eqLowBands === 1 ? { eqLowBands: 1 as const } : {}),
         preamp: a.preamp,
         fHi: a.fHi as number,
       },

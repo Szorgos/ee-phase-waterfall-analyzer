@@ -155,6 +155,7 @@ beforeEach(() => {
     eqSplit: false,
     preamp: -1,
     eqMode: 0,
+    eqLowBands: null,
     editZone: 0,
     modules: { ...s.modules, eq: false, convolver: true },
   }));
@@ -313,6 +314,48 @@ describe("L3: Alkalmaz és pontos Vissza", () => {
     expect(d.modules.convolver).toBe(true);
     expect(localStorage.getItem(BASS_JOINT_UNDO_STORAGE_KEY)).toBeNull();
     expect(q("bj-applied")).toBeNull();
+  });
+
+  it("K21: a lineáris fázisú javaslat a mély sávokat „Végig lineáris”-ra váltja, előre kiírja, és a Vissza visszaállítja", () => {
+    useDspStore.setState({ eqLowBands: 0 });
+    renderMeasure(root);
+    openSection();
+    click(q("bj-run"));
+    deliver({ ...result("linear_phase"), req: useBassJointStore.getState().req });
+    // IIR-ről váltva a módváltás szövege mondja ki; ha már FFT szól pontos mély sávokkal, külön szöveg
+    expect(q("bj-mode-warn")?.textContent).toContain("„Mély sávok” beállítás „Végig lineáris” lesz");
+    expect(q("bj-low-bands-warn")).toBeNull();
+    act(() => useDspStore.setState({ eqMode: 2 }));
+    expect(q("bj-mode-warn")).toBeNull();
+    expect(q("bj-low-bands-warn")?.textContent).toBe(translate("hu", "bj.plan.lowBandsLinear"));
+    act(() => useDspStore.setState({ eqLowBands: 1 }));
+    expect(q("bj-low-bands-warn")).toBeNull();
+    act(() => useDspStore.setState({ eqMode: 0, eqLowBands: 0 }));
+    sent.length = 0;
+    click(q("bj-apply"));
+    expect(lastOf("set_eq_mode")).toMatchObject({ val: 2, eqLowBands: 1 });
+    expect(lastOf("set_preamp")?.val).toBe(-3.5);
+    expect(useDspStore.getState().eqLowBands).toBe(1);
+    expect(q("bj-applied")?.textContent).toBe(translate("hu", "bj.appliedActive"));
+    sent.length = 0;
+    click(q("bj-undo"));
+    expect(lastOf("set_eq_mode")).toMatchObject({ val: 0, eqLowBands: 0 });
+    expect(useDspStore.getState().eqLowBands).toBe(0);
+    expect(useDspStore.getState().preamp).toBe(-1);
+  });
+
+  it("K21: a minimálfázisú javaslat a mély sávok beállításához nem nyúl", () => {
+    useDspStore.setState({ eqMode: 2, eqLowBands: 0 });
+    renderMeasure(root);
+    openSection();
+    click(q("bj-run"));
+    deliver({ ...result("min_phase"), req: useBassJointStore.getState().req });
+    expect(q("bj-low-bands-warn")).toBeNull();
+    sent.length = 0;
+    click(q("bj-apply"));
+    expect(lastOf("set_eq_mode")?.val).toBe(0);
+    expect(lastOf("set_eq_mode")).not.toHaveProperty("eqLowBands");
+    expect(useDspStore.getState().eqLowBands).toBe(0);
   });
 
   it("csatornánként 32 sáv fölött nem alkalmazható; nem fő kimenet szerkesztésekor sem", () => {

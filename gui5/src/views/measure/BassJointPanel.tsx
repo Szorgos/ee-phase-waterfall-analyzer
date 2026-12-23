@@ -105,6 +105,7 @@ export function BassJointPanel({ t }: { t: T }) {
   const eqSplit = useDspStore((s) => s.eqSplit);
   const preamp = useDspStore((s) => s.preamp);
   const eqMode = useDspStore((s) => s.eqMode);
+  const eqLowBands = useDspStore((s) => s.eqLowBands);
   const eqOn = useDspStore((s) => s.modules.eq);
   const convOn = useDspStore((s) => s.modules.convolver);
   const gate = bassJointGate(resultChannel, pointsWithIr);
@@ -113,7 +114,7 @@ export function BassJointPanel({ t }: { t: T }) {
   const cur = useMemo(
     () => currentEqState(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [bands, bandsR, eqSplit, preamp, eqMode, eqOn, convOn]
+    [bands, bandsR, eqSplit, preamp, eqMode, eqLowBands, eqOn, convOn]
   );
   const plan = r ? planBassJointApply(r, cur) : null;
   const applied = bj.undo ? appliedState(bj.undo.applied, cur) : null;
@@ -263,6 +264,16 @@ export function BassJointPanel({ t }: { t: T }) {
           {!empty && plan.modeChanges && (
             <p className="m-0 rounded-sm border border-warn/60 bg-warn/15 p-2 text-ink" role="note" data-testid="bj-mode-warn">
               {t(r.chosen === "linear_phase" ? "bj.plan.modeToFft" : "bj.plan.modeToIir", { hi: r.f_hi })}
+            </p>
+          )}
+          {/* Módváltásnál a fenti szöveg a mély sávokat is kimondja */}
+          {!empty && plan.lowBandsChange && !plan.modeChanges && (
+            <p
+              className="m-0 rounded-sm border border-warn/60 bg-warn/15 p-2 text-ink"
+              role="note"
+              data-testid="bj-low-bands-warn"
+            >
+              {t("bj.plan.lowBandsLinear")}
             </p>
           )}
           {plan.overLimit && (

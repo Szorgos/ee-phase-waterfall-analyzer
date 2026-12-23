@@ -478,6 +478,8 @@ export interface EngineStateMessage {
   modules?: Partial<Record<DspModuleId, number | boolean>>;
   ab?: Partial<Record<keyof AbState, number | boolean>>;
   eqMode?: number;
+  /** Mély sávok FIR / FFT EQ-módban: 0 = pontos, 1 = végig lineáris (régebbi motornál hiányzik) */
+  eqLowBands?: number;
   decramp?: number;
   /** „Legjobb minőség” (csak a fő lánc state-jében; régebbi motornál hiányzik) – KIVEZETVE M1-ben */
   maxQuality?: { on?: number | boolean; overrides?: string[] };
@@ -1619,7 +1621,7 @@ export type ClientMessage =
       seq?: number;
     }
   | { type: "get_eq_response"; seq?: number; channel?: "L" | "R" }
-  | { type: "set_eq_mode"; val: number; seq?: number }
+  | { type: "set_eq_mode"; val: number; eqLowBands?: 0 | 1; seq?: number }
   | { type: "set_decramp"; val: number; seq?: number }
   | { type: "set_quality_tier"; tier: "low" | "balanced" | "best"; zone?: number }
   // Az élő korlát üzemmódja (ws_bridge.hpp handleLiveCap); hibánál error: "live_cap" / "live_cap_mode" / "remote"

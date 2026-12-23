@@ -58,6 +58,9 @@ enum ParamFlags : uint32_t {
     kFlagLoudness  = 1u << 9,   // Loudness (ISO 226, LSP loud_comp)
     kFlagStereoTools = 1u << 10, // Stereo Tools (Calf Stereo Tools)
     kFlagPhaseSmooth = 1u << 11, // Közös fázissimítás (phase_smooth.hpp, params v18): csak psCount > 0 mellett hat
+    kFlagEqLinearBass = 1u << 12, // EQ, FIR / FFT mód: a mély, keskeny sávok is a lineáris fázisú kernelben maradnak
+                                  // („Végig lineáris”). 0 = pontos: ezeket a kernel előtti IIR számolja. SPM és IIR
+                                  // módban nincs hatása. Nem modul, önmagában semmit nem kapcsol be.
     kFlagInitialized = 1u << 31, // a GUI legalább egyszer beállította
 };
 
@@ -474,7 +477,7 @@ struct ParamDataV3 {
 
 /**
  * Paraméterfájl tartalmának betöltése (a 12 bájtos fejléc után).
- * v18: közvetlen másolat. v17: a közös fázissimítás nélkül (alap: ki, 0 szakasz; a kFlagPhaseSmooth bit a v17-ben
+ * v18: közvetlen másolat (a kFlagEqLinearBass bit a korábbi v18-as fájlokban 0, vagyis pontos). v17: a közös fázissimítás nélkül (alap: ki, 0 szakasz; a kFlagPhaseSmooth bit a v17-ben
  * nem volt használva, ezért 0). A kiadatlan, rövidebb v17 (kParamSizeV17Pre, „Legjobb minőség” jelzővel) v16-ként. v16: a
  * hangminőség mezői nélkül (alap: 30 ms-os élő korlát, automatikus EQ-rang, nincs fokozat). v15 és korábbi: a Mono és a Mélyvágás szűrőmódja nélkül (alap: IIR, mint addig); a mélyvágás
  * a v15-ig csak bekapcsolt Mono modullal hatott, ezért kikapcsolt Mono mellett a mentett vágás kikapcsolódik (különben
@@ -505,7 +508,7 @@ inline bool loadParamBytes(const char* bytes, size_t len, uint32_t version, uint
         d.loudCompare = 0;
         d.stCompare = 0;
         if (version < 16 && !d.has(kFlagMono)) d.subsonicHz = 0;   // v15-ig a vágás csak bekapcsolt Monóval hatott
-        if (version < 18) d.flags &= ~kFlagPhaseSmooth;             // a 11. bit a v18 előtt nem volt használva
+        if (version < 18) d.flags &= ~(kFlagPhaseSmooth | kFlagEqLinearBass);   // ezek a bitek a v18 előtt nem voltak használva
         sanitizeParams(d);
         out = d;
         return true;
