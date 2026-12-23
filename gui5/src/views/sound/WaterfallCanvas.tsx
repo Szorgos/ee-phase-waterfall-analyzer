@@ -1164,7 +1164,7 @@ export function WaterfallCanvas() {
             {!is2d && (
               <button
                 type="button"
-                className="aq-btn"
+                className="aq-btn aq-btn-ghost"
                 title={t("strip.flowTitle")}
                 onClick={() => setWfOption({ wfFlowUp: !wfFlowUp })}
                 data-testid="btn-wf-flow"
@@ -1181,7 +1181,7 @@ export function WaterfallCanvas() {
             {/* 3D részletes beállítások Popover (F-024) */}
             {!is2d && (
               <Popover.Root>
-                <Popover.Trigger className="aq-btn" data-testid="btn-wf-settings">
+                <Popover.Trigger className="aq-btn aq-btn-ghost" data-testid="btn-wf-settings">
                   <SlidersHorizontal size={13} aria-hidden="true" />
                   <span>{t("nav.settings")}</span>
                 </Popover.Trigger>
@@ -1226,7 +1226,7 @@ export function WaterfallCanvas() {
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
-                            className="aq-btn px-2"
+                            className="aq-btn aq-btn-ghost px-2"
                             disabled={wfKeystone <= WF_KEYSTONE_MIN}
                             title={t("strip.keystoneLess")}
                             onClick={() => setWfOption({ wfKeystone: Math.max(WF_KEYSTONE_MIN, wfKeystone - 1) })}
@@ -1239,7 +1239,7 @@ export function WaterfallCanvas() {
                           </span>
                           <button
                             type="button"
-                            className="aq-btn px-2"
+                            className="aq-btn aq-btn-ghost px-2"
                             disabled={wfKeystone >= WF_KEYSTONE_MAX}
                             title={t("strip.keystoneMore")}
                             onClick={() => setWfOption({ wfKeystone: Math.min(WF_KEYSTONE_MAX, wfKeystone + 1) })}
@@ -1250,11 +1250,13 @@ export function WaterfallCanvas() {
                           {wfKeystone !== 0 && (
                             <button
                               type="button"
-                              className="aq-btn px-1.5"
+                              className="aq-btn aq-btn-ghost px-1.5"
                               title={t("strip.keystoneReset")}
+                              aria-label={t("strip.keystoneReset")}
                               onClick={() => setWfOption({ wfKeystone: 0 })}
                             >
                               <RotateCcw size={12} aria-hidden="true" />
+                              <span>{t("zoom.reset")}</span>
                             </button>
                           )}
                         </div>

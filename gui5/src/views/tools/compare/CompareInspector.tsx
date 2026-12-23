@@ -188,7 +188,7 @@ export function CompareInspector() {
         </div>
 
         {items.length === 0 ? (
-          <p className="m-0 text-[11.5px] text-ink-subtle">{t("hpc.selectedEmpty")}</p>
+          <p className="m-0 text-[12px] text-ink-subtle">{t("hpc.selectedEmpty")}</p>
         ) : (
           <div className="flex flex-col gap-2">
             {items.map((item, idx) => {
@@ -305,7 +305,7 @@ export function CompareInspector() {
                   </div>
 
                   {item.fitError && (
-                    <p className="m-0 text-[10.5px] text-warn" role="status">
+                    <p className="m-0 text-[11px] text-warn" role="status">
                       {t("hpc.fitError")}
                     </p>
                   )}
@@ -323,7 +323,7 @@ export function CompareInspector() {
             {t("hpc.catalogTitle")}
           </h2>
           {atLimit && (
-            <span className="text-[10.5px] text-ink-subtle">{t("hpc.maxShort")}</span>
+            <span className="text-[11px] text-ink-subtle">{t("hpc.maxShort")}</span>
           )}
         </div>
 
@@ -363,9 +363,9 @@ export function CompareInspector() {
 
         <div className="aq-hpc-model-list" role="list" data-testid="hpc-model-list">
           {indexLoading ? (
-            <div className="p-2 text-[11.5px] text-ink-subtle">{t("eqTarget.loading")}</div>
+            <div className="p-2 text-[12px] text-ink-subtle">{t("eqTarget.loading")}</div>
           ) : filteredModels.length === 0 ? (
-            <div className="p-2 text-[11.5px] text-ink-subtle">{t("hpc.noResults")}</div>
+            <div className="p-2 text-[12px] text-ink-subtle">{t("hpc.noResults")}</div>
           ) : (
             filteredModels.map((item) => {
               const id = `autoeq:${item.path}`;

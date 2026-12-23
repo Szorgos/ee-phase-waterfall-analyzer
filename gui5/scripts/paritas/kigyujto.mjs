@@ -24,7 +24,7 @@
  *        [--zene <mappa>] [--nezet sound,cover] [--testids <testids.json>] [--kepek] [--csak-kepek]
  *        [--kep-nezet cover]   (a képekből csak ez a nézet, 1440 px-en, a panel jobbra)
  *        [--kep-js <fájl>]     (a képek és a mérés előtt a lapon lefuttatott előkészítő kód)
- *        [--meres cover]       (a --csak-kepek mellett: levágott felirat és vízszintes túlcsordulás, meres.txt)
+ *        [--meres cover,sound] (a --csak-kepek mellett; több nézet vesszővel; ismeretlen nézetnél az egész lap: levágott felirat és vízszintes túlcsordulás, meres.txt)
  *        [--kep-lang en]       (a képek és a mérés nyelve; alap: hu)
  *        [--kep-meret 1180x820] (a --kep-nezet képeinek mérete; alap: 1440x900)
  *        [--max <megnyomás egységenként>] [--chrome <program>] [--profil <mappa>]
@@ -638,7 +638,7 @@ async function motorElokeszit() {
 
 // ------------------------------------------------------------------ képek
 
-const NEZET_NEV = { cover: "Most szól", sound: "Hangzás" };
+const NEZET_NEV = { cover: "Most szól", sound: "Hangzás", library: "Zenetár", tools: "Eszközök", settings: "Beállítások" };
 const HELY_NEV = { end: "panel jobbra", start: "panel balra", bottom: "panel alul" };
 
 async function kepek() {
@@ -731,6 +731,15 @@ function tulcsordulasKod(gyokerek) {
       }
     }
   }
+  // felirat nélküli gombok leltára (ikon-gomb): nem hiba, a döntéshez kell
+  const ikonok = new Set();
+  for (const b of document.querySelectorAll("button, [role=button]")) {
+    const r = b.getBoundingClientRect();
+    if (!r.width || !r.height || getComputedStyle(b).visibility === "hidden") continue;
+    if ((b.textContent ?? "").trim()) continue;
+    ikonok.add(b.getAttribute("data-testid") || b.getAttribute("aria-label") || b.getAttribute("title") || "névtelen");
+  }
+  if (ikonok.size) ki.push(`megjegyzés: felirat nélküli gomb (${ikonok.size}): ${[...ikonok].sort().join(", ")}`);
   // függőleges görgetés a színpad két részén: nem hiba, de látszódjon
   for (const id of ["cover-card", "cover-quick-card"]) {
     const el = document.querySelector(`[data-testid="${id}"]`);
@@ -749,8 +758,9 @@ const MERES_GYOKEREK = {
 };
 
 /** --meres <nézet>: 1440 és 1180 px, mindhárom panelhely; a --kep-js megadásával a lap előkészíthető (pl. kinyitott sáv). */
-async function meres(nezet) {
+async function meres(nezetek) {
   const sorok = [];
+  for (const nezet of nezetek.split(","))
   for (const [w, h] of [[1440, 900], [1180, 820]]) {
     for (const hely of HELYEK) {
       for (const allapot of KEP_JS ? ["alap", "kep-js után"] : ["alap"]) {
@@ -759,7 +769,7 @@ async function meres(nezet) {
         await ev(`for (const id of ["btn-dual-dismiss", "btn-er-consent-no"]) { const b = document.querySelector('[data-testid="' + id + '"]'); if (b) b.click(); }`);
         if (allapot !== "alap") await ev(KEP_JS);
         await var_(900);
-        const lelet = await ev(`(${tulcsordulasKod.toString()})(${JSON.stringify(MERES_GYOKEREK[nezet] ?? MERES_GYOKEREK.cover)})`);
+        const lelet = await ev(`(${tulcsordulasKod.toString()})(${JSON.stringify(MERES_GYOKEREK[nezet] ?? ["body"])})`);
         for (const l of lelet) sorok.push(`${nezet}\t${w} px\t${hely}\t${allapot}\t${l}`);
       }
     }

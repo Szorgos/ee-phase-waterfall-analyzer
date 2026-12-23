@@ -296,7 +296,7 @@ export function EqTargetPopover() {
             </div>
 
             {/* Fajtaszűrő: „Minden cél” */}
-            <label className="flex items-center gap-2 text-[11.5px] text-ink-muted cursor-pointer select-none">
+            <label className="flex items-center gap-2 text-[12px] text-ink-muted cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={showAllKinds}
@@ -413,7 +413,7 @@ export function EqTargetPopover() {
 
             {/* Megjegyzések: közelítés / AutoEq forrás */}
             {(hasApproxSelected || hasAutoEqSelected) && (
-              <p className="text-[10.5px] text-ink-subtle leading-snug m-0" data-testid="eq-target-hint">
+              <p className="text-[11px] text-ink-subtle leading-snug m-0" data-testid="eq-target-hint">
                 {hasApproxSelected && t("eqTarget.approxHint")}
                 {hasApproxSelected && hasAutoEqSelected ? " " : ""}
                 {hasAutoEqSelected && t("eqTarget.autoEqHint")}

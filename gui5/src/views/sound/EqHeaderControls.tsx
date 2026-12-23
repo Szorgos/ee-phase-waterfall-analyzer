@@ -137,7 +137,7 @@ export function EqHeaderControls() {
             </label>
           )}
           <label
-            className="flex items-center gap-1 text-[11.5px] text-ink-muted"
+            className="flex items-center gap-1 text-[12px] text-ink-muted"
             title={t("strip.decrampTitle")}
           >
             <span>{t("eq.decramp")}</span>
@@ -240,7 +240,7 @@ export function EqHeaderControls() {
 
         {/* skála: ±dB, Igazít, Auto */}
         <div className="aq-eq-header-grp aq-eq-header-grp-sep">
-          <label className="flex items-center gap-1 text-[11.5px] text-ink-muted">
+          <label className="flex items-center gap-1 text-[12px] text-ink-muted">
             <span className="sr-only">±dB</span>
             <select
               className="aq-select aq-eq-ctl-sm font-mono tabular-nums"

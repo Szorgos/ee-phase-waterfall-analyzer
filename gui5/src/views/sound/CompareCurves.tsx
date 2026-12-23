@@ -136,7 +136,7 @@ export function CompareCurves({ cursor }: { cursor: EqCompareCursorReadout | nul
         />
         <button
           type="button"
-          className="aq-btn aq-eq-ctl-sm"
+          className="aq-btn aq-btn-ghost aq-eq-ctl-sm"
           disabled={atLimit}
           aria-disabled={atLimit || undefined}
           title={atLimit ? t("eq.compareMaxReached") : t("eq.compareAddFile")}
@@ -149,7 +149,7 @@ export function CompareCurves({ cursor }: { cursor: EqCompareCursorReadout | nul
 
         <button
           type="button"
-          className={`aq-btn aq-eq-ctl-sm ${compareDiffMode ? "aq-btn-primary" : ""}`}
+          className="aq-btn aq-btn-ghost aq-eq-ctl-sm"
           disabled={compareCurves.length === 0}
           aria-disabled={compareCurves.length === 0 || undefined}
           aria-pressed={compareDiffMode}
@@ -217,7 +217,7 @@ export function CompareCurves({ cursor }: { cursor: EqCompareCursorReadout | nul
                   </svg>
                   <span className="truncate max-w-[160px]">{c.name}</span>
                   {readout !== undefined && c.visible && (
-                    <span className="font-mono text-[10.5px] text-ink-muted tabular-nums">
+                    <span className="font-mono text-[11px] text-ink-muted tabular-nums">
                       {fmtDbSigned(readout)}
                     </span>
                   )}

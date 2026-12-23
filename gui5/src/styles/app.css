@@ -76,6 +76,15 @@
 
 /* ==========================================================================
  * GOMBOK: flat és szálcsiszolt fém ([data-btn="metal"]) recept
+ *
+ * Három hangsúly (G3, a tulajdonos döntése 2026-12-23):
+ *  1. kiemelt  – .aq-btn.aq-btn-primary: nézetenként egy fő művelet (kitöltött, fémen eloxált).
+ *  2. alap     – .aq-btn: gyakori művelet (felület + keret; fém stílusban fém).
+ *  3. halk     – .aq-btn.aq-btn-ghost: ritkán használt művelet és eszköz (nagyítás, Igazít, Cél…): fém és keret
+ *                nélkül, rámutatásra halvány háttér. Bekapcsolva (aria-pressed, data-on, .aq-btn-active) halvány
+ *                kiemelés erősebb betűvel, nem kitöltés. A felirat mindig megmarad.
+ * Fém marad: lejátszás, felső fülek (.e2-tab), választósor (.aq-seg), BE/KI kapcsoló (.aq-led-switch).
+ * Magasság: 30 px (a min-height miatt a h-[26px] / h-[28px] segédosztály nem csökkenti); kicsi: .aq-eq-ctl-sm 24 px.
  * ========================================================================== */
 .aq-btn {
   display: inline-flex;
@@ -132,6 +141,24 @@
   background-color: var(--surface-2);
   border-color: var(--border);
   color: var(--ink);
+}
+
+/* Halk gomb bekapcsolva: halvány kiemelés és erősebb betű (nem kitöltés); az állapotot az aria-pressed is hordozza */
+.aq-btn-ghost:is([aria-pressed="true"], [data-on="true"], .aq-btn-active) {
+  background-color: color-mix(in oklab, var(--accent) 13%, var(--card-bg));
+  border-color: color-mix(in oklab, var(--accent) 42%, var(--border));
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.aq-btn-ghost:is([aria-pressed="true"], [data-on="true"], .aq-btn-active):hover:not(:disabled) {
+  background-color: color-mix(in oklab, var(--accent) 19%, var(--card-bg));
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--border));
+}
+
+/* Levágó felirat gombban: az .aq-btn sormagassága 1, ezért a levágó dobozban a lenyúló betűk alja elveszne (G3) */
+.aq-btn .truncate {
+  line-height: var(--lh-clip);
 }
 
 /* A Tailwind-segédosztályok rétegben vannak, az .aq-btn rétegen kívül, ezért az .aq-btn `justify-content: center`
@@ -194,7 +221,7 @@
 
 /* Kis (25 px-es) választó az EQ-fejlécben: a magasság és a nyíl helye a változókon át, hogy a sor közepe ne csússzon. */
 .aq-select.aq-eq-ctl-sm {
-  --aq-select-h: 25px;
+  --aq-select-h: 24px;
   --aq-select-arrow: 8px;
   padding-inline: 6px 22px;
 }
@@ -1677,8 +1704,8 @@ textarea.aq-text-input {
 }
 
 .aq-eq-ctl-sm {
-  height: 25px;
-  min-height: 25px;
+  height: 24px;
+  min-height: 24px;
   padding-inline: 6px;
   font-size: 11px;
 }
@@ -1745,21 +1772,9 @@ textarea.aq-text-input {
 }
 
 /* Halk eszközgomb az EQ-fejléc 2. sorában (G2): fém és keret nélkül (.aq-btn-ghost), rámutatásra halvány háttér.
- * A bekapcsolt állapot (aria-pressed, illetve a Cél gombnál data-on) halvány kiemelés erősebb betűvel, nem kitöltés. */
+ * A bekapcsolt állapot kinézete a közös halk gombé (.aq-btn-ghost, lásd a GOMBOK résznél). */
 .aq-eq-tool {
   border-radius: var(--r-sm);
-}
-
-.aq-eq-tool:is([aria-pressed="true"], [data-on="true"]) {
-  background-color: color-mix(in oklab, var(--accent) 13%, var(--card-bg));
-  border-color: color-mix(in oklab, var(--accent) 42%, var(--border));
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.aq-eq-tool:is([aria-pressed="true"], [data-on="true"]):hover:not(:disabled) {
-  background-color: color-mix(in oklab, var(--accent) 19%, var(--card-bg));
-  border-color: color-mix(in oklab, var(--accent) 55%, var(--border));
 }
 
 /* A 2. sor csoportjai közti halvány elválasztó (görbék | skála) */
@@ -1790,8 +1805,8 @@ textarea.aq-text-input {
 }
 
 .aq-btn.aq-preamp-step {
-  min-height: 25px;
-  height: 25px;
+  min-height: 24px;
+  height: 24px;
   width: 24px;
   padding: 0;
   border-radius: var(--r-sm);
@@ -1802,8 +1817,8 @@ textarea.aq-text-input {
 
 .aq-num-input.aq-preamp-input {
   width: 64px;
-  height: 25px;
-  min-height: 25px;
+  height: 24px;
+  min-height: 24px;
   font-size: 12px;
 }
 
@@ -1813,10 +1828,25 @@ textarea.aq-text-input {
   color: var(--ink-subtle);
 }
 
+/* Az érték forrása (Tiszta, Kézi, Profil, Auto): kis címke saját kerettel, két oldalán térközzel,
+ * hogy ne folyjon egybe a „dB” egységgel és a gombbal (G3) */
 .aq-preamp-origin {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  margin-inline: 6px 2px;
+  border-radius: var(--r-pill);
+  border: var(--stroke) solid color-mix(in oklab, var(--border) 80%, transparent);
+  background-color: var(--surface-2);
   font-size: 11px;
+  line-height: 1;
   color: var(--ink-muted);
   white-space: nowrap;
+}
+
+.aq-preamp-auto {
+  margin-inline-start: 8px;
 }
 
 .aq-preamp-auto[data-warn="true"] {
@@ -1876,7 +1906,7 @@ textarea.aq-text-input {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0.03em;
   color: var(--ink-subtle);
@@ -1984,7 +2014,7 @@ textarea.aq-text-input {
   border: 0;
   background: transparent;
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   cursor: pointer;
 }

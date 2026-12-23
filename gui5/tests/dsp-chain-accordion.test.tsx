@@ -111,7 +111,8 @@ describe("DSP-lánc harmonika (5.1.1)", () => {
   it("ha a fókusz a becsukódó panelben volt, a modul nevére kerül vissza", () => {
     act(() => nameBtn("eq").click());
     const inner = container.querySelector<HTMLElement>(
-      '[data-dsp-params="eq"] input, [data-dsp-params="eq"] select, [data-dsp-params="eq"] button'
+      // az első használható (nem tiltott) vezérlő: a G2 óta a Preamp a fejlécben van, a panel a sávválasztóval kezdődik
+      '[data-dsp-params="eq"] input:not(:disabled), [data-dsp-params="eq"] select:not(:disabled), [data-dsp-params="eq"] button:not(:disabled)'
     )!;
     inner.focus();
     expect(document.activeElement).toBe(inner);

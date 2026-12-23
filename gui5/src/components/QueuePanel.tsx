@@ -184,7 +184,7 @@ export function QueuePanel({ showBackToChain = false }: QueuePanelProps) {
                   <div className="min-w-0 flex-1 e2-queue-meta">
                     <div className="truncate font-medium leading-tight">{item.title}</div>
                     {item.artist && (
-                      <div className="truncate text-[11px] text-ink-muted leading-tight">
+                      <div className="truncate text-[11px] text-ink-muted leading-[1.35]">
                         {item.artist}
                       </div>
                     )}
