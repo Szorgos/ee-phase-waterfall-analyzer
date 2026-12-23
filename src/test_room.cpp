@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -901,6 +902,9 @@ struct FakeWorld {
     double clockDriftPpm = 0.0;                  // órajel-eltérés ppm-ben (pl. +100)
     bool enableAgc = false;                      // automatikus erősítés (0,5 s időállandó)
     float noiseGateThresh = 0.0f;                // zajkapu küszöb (0 = ki)
+    // K10: a szintmérő (takePeak) szobazaja és a tesztjel ennyire ér el a mikrofonig (0: el sem jut)
+    float micNoisePeak = 0.0f;                   // csúcs; a lejátszás előtti csendben is szól
+    float micHearGain = 1.0f;
     std::vector<AutoEqBand> micResponse;         // a mikrofon saját frekvenciamenete
     // K1: a kimenet megnyitásának hatásai (a lejátszás kezdetétől, usbLatencyMs késéssel)
     float playPop = 0.0f;                        // "pattanás": ekkora csúcsú, 2 ms időállandóval lecsengő lökés
@@ -1026,11 +1030,12 @@ public:
     MicRawInfo rawInfo() const override { return w_.raw; }
     float takePeak() override {
         std::lock_guard<std::mutex> lk(w_.mu);
-        if (w_.playAtFrames < 0.0 || w_.playedL.empty()) return 0.001f;
+        const float silent = std::max(0.001f, w_.micNoisePeak);
+        if (w_.playAtFrames < 0.0 || w_.playedL.empty()) return silent;
         const size_t nowF = framesNow();
         const size_t lat = static_cast<size_t>(std::round(w_.usbLatencyMs * 48.0));
         const size_t playStart = static_cast<size_t>(w_.playAtFrames) + lat;
-        if (nowF <= playStart) return 0.001f;
+        if (nowF <= playStart) return silent;
         const size_t pos = nowF - playStart;
         const size_t win = 4800; // 100 ms ablak
         const size_t lo = pos > win ? pos - win : 0;
@@ -1040,9 +1045,10 @@ public:
             const float s = w_.playedL[i] + (i < w_.playedR.size() ? w_.playedR[i] : 0.0f);
             pk = std::max(pk, std::fabs(s));
         }
-        if (pk < 1e-5f) return 0.001f;
+        pk *= w_.micHearGain;
+        if (pk < 1e-5f) return silent;
         if (w_.enableAgc) return 0.18f; // AGC állandó szintre szabályoz (nem követi a -6 dB lépést)
-        return pk;
+        return std::max(pk, w_.micNoisePeak);
     }
     size_t recordedFrames() const override { return framesNow(); }
     size_t framesNow() const {
@@ -1761,6 +1767,43 @@ static void testLevelCheckAgcDetection() {
     std::printf("   -> AGC ki: figyelmeztetés=%d (várt 0); AGC be: figyelmeztetés=%d (várt 1)\n", warnOff ? 1 : 0, warnOn ? 1 : 0);
     CHECK(!warnOff, "10a AGC nélkül nincs téves figyelmeztetés");
     CHECK(warnOn, "10b AGC mellett figyelmeztetés érkezik");
+}
+
+// K10: a mikrofonhoz el nem jutó (vagy a zajba vesző) tesztjelnél a szobazaj nem esik 6 dB-t: ez nem automatikus
+// erősítés, nem jelezhetünk. A tiszta jel 2 dB-es eséssel jelez, a 6 dB-es nem.
+static void testK10LevelStepNeedsSignal() {
+    std::printf("[K10] Szintpróba: csak elég erős tesztjelnél ítélünk az automatikus erősítésről\n");
+
+    // (a) A valódi munkamenet: a mikrofon csak -40 dBFS-es szobazajt hall (lépés nélkül)
+    for (const float noise : { 0.01f, 0.03f }) {
+        FakeWorld w;
+        w.micNoisePeak = noise;
+        w.micHearGain = 0.0f;
+        MeasurementSession s(fakeDeps(w));
+        std::string err;
+        CHECK(s.startLevelCheck("mic1", -20.0f, "left", err), "K10a a szintpróba elindul");
+        // a 45. szintüzenet már a lépcső utáni ítélet után jön
+        CHECK(waitPosts(w, "\"type\":\"mic_level\"", 45, 20.0) >= 45, "K10a megjöttek a szintüzenetek");
+        s.stop();
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        std::lock_guard<std::mutex> lk(w.mu);
+        bool warned = false;
+        for (const auto& p : w.posts) warned = warned || p.find("\"agc_warning\":true") != std::string::npos;
+        std::printf("   -> csak szobazaj (%.1f dBFS): figyelmeztetés=%d (várt 0)\n", peakDbfs(noise), warned ? 1 : 0);
+        CHECK(!warned, "K10a csak zajra nincs „automatikus erősítés” jelzés (%.1f dBFS)", peakDbfs(noise));
+    }
+
+    // (b) A döntés tiszta függvénye
+    using MS = MeasurementSession;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const auto clean2 = MS::judgeLevelStep(-20.0f, -22.0f, -70.0f);
+    CHECK(clean2.judged && clean2.agcWarning && std::fabs(clean2.dropDb - 2.0f) < 1e-4f, "K10b tiszta jel 2 dB eséssel jelez");
+    const auto clean6 = MS::judgeLevelStep(-20.0f, -26.0f, -70.0f);
+    CHECK(clean6.judged && !clean6.agcWarning, "K10b tiszta jel 6 dB eséssel nem jelez");
+    CHECK(MS::judgeLevelStep(-20.0f, -20.0f, -32.0f).judged, "K10b pontosan 12 dB-es távolságnál még ítélünk");
+    CHECK(!MS::judgeLevelStep(-20.0f, -20.0f, -31.9f).judged, "K10b 12 dB alatt nem ítélünk");
+    CHECK(!MS::judgeLevelStep(-50.0f, -52.0f, -90.0f).judged, "K10b -45 dBFS alatti felvételről nem ítélünk");
+    CHECK(!MS::judgeLevelStep(-20.0f, -22.0f, nan).judged, "K10b ismeretlen zajszintnél nem ítélünk");
 }
 
 static std::vector<AutoEqBand> jsonBandArr(const std::string& j, const std::string& key) {
@@ -3441,6 +3484,54 @@ private:
     std::shared_ptr<HangGate> gate_;
     int timeoutMs_;
 };
+
+// K9: AUDCLNT_E_DEVICE_INVALIDATED az eszköz lekérése utáni lépéseknél → egyszer újrapróbáljuk (a valódi
+// `openWasapiWithRetry`, ál-megnyitóval).
+static void testK9MicStartRetry() {
+    std::printf("[K9] Mikrofonindítás: érvénytelenné vált eszköznél egy újrapróbálás\n");
+    const int32_t invalid = static_cast<int32_t>(0x88890004u);
+    struct Run {
+        int opens = 0, waits = 0;
+        WasapiOpenResult result;
+    };
+    // a kísérletek eredményei sorban; `keepGoing`: a várakozás alatt nem mondott le a hívó
+    auto run = [](const std::vector<WasapiOpenResult>& attempts, bool keepGoing) {
+        Run r;
+        r.result = openWasapiWithRetry(
+            [&] { return attempts[std::min<size_t>(static_cast<size_t>(r.opens++), attempts.size() - 1)]; },
+            [&](const WasapiOpenResult&) { ++r.waits; return keepGoing; });
+        return r;
+    };
+    const WasapiOpenResult ok{ true };
+    auto failAt = [](WasapiStep st, uint32_t hr) { return WasapiOpenResult{ false, false, st, static_cast<int32_t>(hr) }; };
+
+    for (const WasapiStep st : { WasapiStep::Activate, WasapiStep::Initialize, WasapiStep::GetService, WasapiStep::Start }) {
+        const Run r = run({ failAt(st, 0x88890004u), ok }, true);
+        CHECK(r.result.ok && r.opens == 2 && r.waits == 1, "K9 %s érvénytelen, majd siker: elindul (%d kísérlet)",
+              wasapiStepName(st), r.opens);
+    }
+    const Run twice = run({ failAt(WasapiStep::Start, 0x88890004u), failAt(WasapiStep::Activate, 0x88890004u), ok }, true);
+    CHECK(!twice.result.ok && twice.opens == 2 && twice.result.step == WasapiStep::Activate && twice.result.hr == invalid,
+          "K9 kétszer érvénytelen: hiba a második kísérlet lépésével (%d kísérlet)", twice.opens);
+    for (const uint32_t other : { 0x8889000Au, 0x80070005u, 0x80004005u }) {   // foglalt, tiltott, E_FAIL
+        const Run r = run({ failAt(WasapiStep::Initialize, other), ok }, true);
+        CHECK(!r.result.ok && r.opens == 1 && r.waits == 0, "K9 0x%08X: nincs újrapróbálás", other);
+    }
+    CHECK(run({ failAt(WasapiStep::GetDevice, 0x88890004u), ok }, true).opens == 1, "K9 eszközlekérés: nincs újrapróbálás");
+    CHECK(run({ ok }, true).opens == 1, "K9 siker elsőre: egy kísérlet");
+    const Run gone = run({ failAt(WasapiStep::Start, 0x88890004u), ok }, false);
+    CHECK(!gone.result.ok && gone.opens == 1, "K9 a várakozás alatt lemondott hívó: nincs második kísérlet");
+    CHECK(run({ WasapiOpenResult{ false, true }, ok }, true).opens == 1, "K9 lemondott kísérlet: nincs újrapróbálás");
+
+    // A napló az új kísérlet lépéseit mutatja, az előzőéit nem
+    WasapiStartTrace t;
+    for (int i = 0; i < kWasapiStepCount; ++i) t.set(static_cast<WasapiStep>(i), 0);
+    t.restartFromDevice();
+    t.set(WasapiStep::GetDevice, static_cast<int32_t>(0x80070490u));
+    const std::string line = formatWasapiStartLog(t, "no_device", 320, false);
+    CHECK(line.find("Enumerator=0x00000000 GetDevice=0x80070490 |") != std::string::npos, "K9 napló: %s", line.c_str());
+    std::printf("   -> újrapróbálás csak érvénytelenné vált eszköznél, egyszer\n");
+}
 
 static void testJ2WasapiErrorsAndStartTimeout() {
     std::printf("[29] J2 mikrofonindítás: HRESULT -> hibakód, naplósor, időtúllépés leválasztott szállal, MIC_timeout\n");
@@ -7838,6 +7929,18 @@ int main(int argc, char** argv) {
         persist::timing(argc > 2 ? argv[2] : nullptr);
         return 0;
     }
+    // "test_room k9" / "k10": csak a mikrofonindítás újrapróbálása / a szintpróba ítélete
+    if (argc > 1 && std::string(argv[1]) == "k9") {
+        testK9MicStartRetry();
+        std::printf("\nSIKER: a K9 szakasz sikeres\n");
+        return 0;
+    }
+    if (argc > 1 && std::string(argv[1]) == "k10") {
+        testLevelCheckAgcDetection();
+        testK10LevelStepNeedsSignal();
+        std::printf("\nSIKER: a K10 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room s5": csak az S5-1 szakasz (a mutánspróbához)
     if (argc > 1 && std::string(argv[1]) == "s5") {
         testS5Alignment();
@@ -7959,6 +8062,7 @@ int main(int argc, char** argv) {
     testM1AutoEqCutCap();
     testMultiPointPowerAvgAndRecompute();
     testLevelCheckAgcDetection();
+    testK10LevelStepNeedsSignal();
     testPerChannelAutoEq();
     testSubsonicRecommend();
     testR0Parity();
@@ -7981,6 +8085,7 @@ int main(int argc, char** argv) {
     testR3aBandEdgeHold();
     testJ4aMeasuredRawCurves();
     testJ2WasapiErrorsAndStartTimeout();
+    testK9MicStartRetry();
     testS3MicRawState();
     testS3HumRemove();
     testS3HumGateL4();

@@ -6,7 +6,7 @@ import { micDisplayName } from "@/components/dialogs/RemoteMicList";
 import { useAppStore } from "@/store/appStore";
 import { useMicStore } from "@/store/micStore";
 import { useToolsStore } from "@/store/toolsStore";
-import { micKeyForInput } from "@/utils/remoteMic";
+import { micKeyForInput, missingMicName } from "@/utils/remoteMic";
 
 type T = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -68,7 +68,11 @@ export function MicCalPanel() {
   const micId = room.selectedMicId || "default";
   const micKey = micKeyForInput(micId);
   const dev = room.inputs.find((d) => d.id === micId) ?? null;
-  const fallbackName = micId === "default" ? t("rw.micDefault") : micId;
+  // K12: eltűnt mikrofonnál az utoljára látott név, sosem az azonosító
+  const fallbackName =
+    micId === "default"
+      ? t("rw.micDefault")
+      : (missingMicName(micId, room.micLastSeen, names, lang) ?? t("rw.micPrevious"));
   const shownName = dev ? micDisplayName(dev, names, lang) : (names[micKey] ?? fallbackName);
   const boundId = bindings[micKey] ?? null;
   const bound = boundId ? (items.find((i) => i.id === boundId) ?? null) : null;

@@ -1292,7 +1292,7 @@ export function WaterfallCanvas() {
         {eqOn && eqMode !== 0 && (
           <span
             className="ms-auto text-[11px] text-warn-text border border-border rounded-sm bg-surface-2 px-2 py-0.5"
-            title={t("prering.title")}
+            title={`${t("prering.title")} ${t("eq.linNarrowBass")}`}
           >
             {t("prering.text")}
           </span>

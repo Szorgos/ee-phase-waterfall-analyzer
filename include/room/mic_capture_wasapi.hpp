@@ -18,6 +18,10 @@
  *    a közös, shared_ptr-ben tartott állapotot (Shared) használja, a felvevő objektumot nem. A következő indítás
  *    naplózza, hogyan ért véget (vagy hogy még mindig függ).
  *
+ * Újrapróbálás (K9, 2026-12-23): ha az eszköz lekérése utáni valamelyik lépés AUDCLNT_E_DEVICE_INVALIDATED-et ad,
+ * a szál elengedi a COM-objektumokat, 300 ms múlva újra lekéri az eszközt, és egyszer újrapróbálja
+ * (`openWasapiWithRetry`, wasapi_errors.hpp).
+ *
  * Nyers mód (S3, 2026-12-21): valódi bemenetnél az Initialize előtt RAW-t kér (wasapi_raw.hpp), így a Windows és a
  * gyártó hangfeldolgozó lánca (zajkapu, AGC, zajcsökkentés, a mikrofonon lévő Equalizer APO) kimarad. Ha az eszköz
  * elutasítja, a mai módon nyit; ha RAW-val az Initialize formátum- vagy illesztőhibával bukik, új klienssel RAW nélkül
@@ -46,6 +50,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "mic_capture.hpp"
@@ -173,6 +178,12 @@ struct Shared {
     MicRawInfo raw() const {
         std::lock_guard<std::mutex> lk(traceMu_);
         return raw_;
+    }
+    /** K9: újrapróbálás előtt: az előző kísérlet lépései és RAW-állapota törlődik. */
+    void restartTrace() {
+        std::lock_guard<std::mutex> lk(traceMu_);
+        trace_.restartFromDevice();
+        raw_ = MicRawInfo{};
     }
 
 private:
@@ -352,93 +363,122 @@ private:
         if (FAILED(hr)) { fail(WasapiStep::Enumerator, hr); return; }
         if (gone()) return;
 
-        Com<IMMDevice> dev;
-        bool loopback = false;
-        std::wstring resolvedId;   // a feloldott végpont-azonosító (a „default” is): a Registry-kulcshoz
-        if (deviceId.empty()) {
-            hr = en->GetDefaultAudioEndpoint(eCapture, eConsole, dev.put());
-        } else {
-            hr = en->GetDevice(wide(deviceId).c_str(), dev.put());
-        }
-        sh->setStep(WasapiStep::GetDevice, hr);
-        if (FAILED(hr) || !dev) { fail(WasapiStep::GetDevice, hr); return; }
-        {
-            if (!deviceId.empty()) {
-                // a kimeneti végpont „monitorja”: loopback-felvétel
-                Com<IMMEndpoint> ep;
-                static const IID kIID_IMMEndpoint = {0x1BE09788, 0x6894, 0x4089, {0x85, 0x86, 0x9A, 0x2A, 0x6C, 0x26, 0x5A, 0xC5}};
-                EDataFlow flow = eCapture;
-                if (SUCCEEDED(dev->QueryInterface(kIID_IMMEndpoint, reinterpret_cast<void**>(ep.put()))) && ep)
-                    ep->GetDataFlow(&flow);
-                loopback = flow == eRender;
-            }
-            // a naplóhoz: a feloldott azonosító (a „default” is) és a barátságos név
-            std::string id;
-            LPWSTR w = nullptr;
-            if (SUCCEEDED(dev->GetId(&w)) && w) {
-                id = utf8(w);
-                resolvedId = w;
-                CoTaskMemFree(w);
-            }
-            sh->setDevice(id, friendlyName(dev.p), loopback);
-        }
-        if (gone()) return;
-
         Com<IAudioClient> client;
-        hr = dev->Activate(kIID_IAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(client.put()));
-        sh->setStep(WasapiStep::Activate, hr);
-        if (FAILED(hr)) { fail(WasapiStep::Activate, hr); return; }
-        if (gone()) return;
-
-        // S3: nyers (RAW) mód kérése az Initialize ELŐTT (IAudioClient2::SetClientProperties). Csak valódi bemenetnél;
-        // a kimenet monitorjánál (loopback) nem. Ha az eszköz elutasítja, a felvétel a mai módon megy (Unsupported).
-        MicRawInfo raw;
-        if (!loopback) {
-            raw.reported = wasapi_raw::rawSupportReported(dev.p);
-            raw.fx = classifyCaptureFx(wasapi_raw::captureFxInfo(resolvedId));
-            raw.hrRequest = static_cast<int32_t>(wasapi_raw::requestRawMode(client.p));
-            raw.state = raw.hrRequest >= 0 ? MicRawState::Active : MicRawState::Unsupported;
-        }
-        sh->setRaw(raw);
-        if (gone()) return;
-
-        WAVEFORMATEX wf{};
-        wf.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
-        wf.nChannels = 1;
-        wf.nSamplesPerSec = sampleRate;
-        wf.wBitsPerSample = 32;
-        wf.nBlockAlign = 4;
-        wf.nAvgBytesPerSec = sampleRate * 4;
-        DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-        if (loopback) flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
-        hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2000000 /* 200 ms */, 0, &wf, nullptr);
-        if (FAILED(hr) && raw.state == MicRawState::Active) {
-            // RAW-val bukott. Ha a hiba a formátumra vagy az illesztőprogramra utal, új klienssel RAW nélkül újra
-            // (egy sikertelen Initialize után ugyanazt a klienst nem használjuk); ha az eszköz hiányzik, foglalt vagy
-            // tiltott, RAW nélkül is ugyanígy bukna: a mai hibaút fut.
-            raw.state = MicRawState::Failed;
-            raw.hrRawInit = static_cast<int32_t>(hr);
-            sh->setRaw(raw);
-            if (rawFallbackNeeded(static_cast<int32_t>(hr))) {
-                client.reset();
-                hr = dev->Activate(kIID_IAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(client.put()));
-                sh->setStep(WasapiStep::Activate, hr);
-                if (FAILED(hr)) { fail(WasapiStep::Activate, hr); return; }
-                if (gone()) return;
-                hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2000000 /* 200 ms */, 0, &wf, nullptr);
-            }
-        }
-        sh->setStep(WasapiStep::Initialize, hr);
-        if (FAILED(hr)) { fail(WasapiStep::Initialize, hr); return; }
-        if (gone()) return;
-
         Com<IAudioCaptureClient> cap;
-        hr = client->GetService(kIID_IAudioCaptureClient, reinterpret_cast<void**>(cap.put()));
-        sh->setStep(WasapiStep::GetService, hr);
-        if (FAILED(hr) || !cap) { fail(WasapiStep::GetService, FAILED(hr) ? hr : E_POINTER); return; }
-        hr = client->Start();
-        sh->setStep(WasapiStep::Start, hr);
-        if (FAILED(hr)) { fail(WasapiStep::Start, hr); return; }
+        // Egy teljes megnyitási kísérlet. A COM-objektumai helyiek, így sikertelenül a visszatéréskor mind
+        // felszabadul; sikernél a kliens és a felvevő kerül ki a fenti két változóba.
+        auto open = [&]() -> WasapiOpenResult {
+            const auto failed = [](WasapiStep st, HRESULT h) {
+                return WasapiOpenResult{ false, false, st, static_cast<int32_t>(h) };
+            };
+            const WasapiOpenResult cancelled{ false, true };
+            Com<IMMDevice> dev;
+            bool loopback = false;
+            std::wstring resolvedId;   // a feloldott végpont-azonosító (a „default” is): a Registry-kulcshoz
+            HRESULT hr = S_OK;
+            if (deviceId.empty()) {
+                hr = en->GetDefaultAudioEndpoint(eCapture, eConsole, dev.put());
+            } else {
+                hr = en->GetDevice(wide(deviceId).c_str(), dev.put());
+            }
+            sh->setStep(WasapiStep::GetDevice, hr);
+            if (FAILED(hr) || !dev) return failed(WasapiStep::GetDevice, hr);
+            {
+                if (!deviceId.empty()) {
+                    // a kimeneti végpont „monitorja”: loopback-felvétel
+                    Com<IMMEndpoint> ep;
+                    static const IID kIID_IMMEndpoint = {0x1BE09788, 0x6894, 0x4089, {0x85, 0x86, 0x9A, 0x2A, 0x6C, 0x26, 0x5A, 0xC5}};
+                    EDataFlow flow = eCapture;
+                    if (SUCCEEDED(dev->QueryInterface(kIID_IMMEndpoint, reinterpret_cast<void**>(ep.put()))) && ep)
+                        ep->GetDataFlow(&flow);
+                    loopback = flow == eRender;
+                }
+                // a naplóhoz: a feloldott azonosító (a „default” is) és a barátságos név
+                std::string id;
+                LPWSTR w = nullptr;
+                if (SUCCEEDED(dev->GetId(&w)) && w) {
+                    id = utf8(w);
+                    resolvedId = w;
+                    CoTaskMemFree(w);
+                }
+                sh->setDevice(id, friendlyName(dev.p), loopback);
+            }
+            if (gone()) return cancelled;
+
+            Com<IAudioClient> cl;
+            hr = dev->Activate(kIID_IAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(cl.put()));
+            sh->setStep(WasapiStep::Activate, hr);
+            if (FAILED(hr)) return failed(WasapiStep::Activate, hr);
+            if (gone()) return cancelled;
+
+            // S3: nyers (RAW) mód kérése az Initialize ELŐTT (IAudioClient2::SetClientProperties). Csak valódi
+            // bemenetnél; a kimenet monitorjánál (loopback) nem. Ha az eszköz elutasítja, a felvétel a mai módon megy
+            // (Unsupported).
+            MicRawInfo raw;
+            if (!loopback) {
+                raw.reported = wasapi_raw::rawSupportReported(dev.p);
+                raw.fx = classifyCaptureFx(wasapi_raw::captureFxInfo(resolvedId));
+                raw.hrRequest = static_cast<int32_t>(wasapi_raw::requestRawMode(cl.p));
+                raw.state = raw.hrRequest >= 0 ? MicRawState::Active : MicRawState::Unsupported;
+            }
+            sh->setRaw(raw);
+            if (gone()) return cancelled;
+
+            WAVEFORMATEX wf{};
+            wf.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+            wf.nChannels = 1;
+            wf.nSamplesPerSec = sampleRate;
+            wf.wBitsPerSample = 32;
+            wf.nBlockAlign = 4;
+            wf.nAvgBytesPerSec = sampleRate * 4;
+            DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            if (loopback) flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
+            hr = cl->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2000000 /* 200 ms */, 0, &wf, nullptr);
+            if (FAILED(hr) && raw.state == MicRawState::Active) {
+                // RAW-val bukott. Ha a hiba a formátumra vagy az illesztőprogramra utal, új klienssel RAW nélkül újra
+                // (egy sikertelen Initialize után ugyanazt a klienst nem használjuk); ha az eszköz hiányzik, foglalt
+                // vagy tiltott, RAW nélkül is ugyanígy bukna: a mai hibaút fut.
+                raw.state = MicRawState::Failed;
+                raw.hrRawInit = static_cast<int32_t>(hr);
+                sh->setRaw(raw);
+                if (rawFallbackNeeded(static_cast<int32_t>(hr))) {
+                    cl.reset();
+                    hr = dev->Activate(kIID_IAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(cl.put()));
+                    sh->setStep(WasapiStep::Activate, hr);
+                    if (FAILED(hr)) return failed(WasapiStep::Activate, hr);
+                    if (gone()) return cancelled;
+                    hr = cl->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2000000 /* 200 ms */, 0, &wf, nullptr);
+                }
+            }
+            sh->setStep(WasapiStep::Initialize, hr);
+            if (FAILED(hr)) return failed(WasapiStep::Initialize, hr);
+            if (gone()) return cancelled;
+
+            Com<IAudioCaptureClient> cc;
+            hr = cl->GetService(kIID_IAudioCaptureClient, reinterpret_cast<void**>(cc.put()));
+            sh->setStep(WasapiStep::GetService, hr);
+            if (FAILED(hr) || !cc) return failed(WasapiStep::GetService, FAILED(hr) ? hr : E_POINTER);
+            hr = cl->Start();
+            sh->setStep(WasapiStep::Start, hr);
+            if (FAILED(hr)) return failed(WasapiStep::Start, hr);
+            std::swap(client.p, cl.p);
+            std::swap(cap.p, cc.p);
+            return WasapiOpenResult{ true };
+        };
+        // K9: érvénytelenné vált eszköznél (újracsatlakozás) rövid várakozás után még egyszer; a lemondást közben is
+        // figyeljük.
+        const WasapiOpenResult opened = openWasapiWithRetry(open, [&](const WasapiOpenResult& first) {
+            logLine(std::string("[Mérés] Mikrofon indítása: az eszköz érvénytelenné vált (") + wasapiStepName(first.step) +
+                    "=" + hrHex(first.hr) + "), újrapróbálás " + std::to_string(kWasapiRetryWaitMs) + " ms múlva.");
+            for (int ms = 0; ms < kWasapiRetryWaitMs && !gone(); ms += 10) Sleep(10);
+            if (gone()) return false;
+            sh->restartTrace();
+            return true;
+        });
+        if (!opened.ok) {
+            if (!opened.cancelled) fail(opened.step, static_cast<HRESULT>(opened.hr));
+            return;
+        }
         if (!sh->hs.markStarted()) {
             // Időtúllépés után indult el: a hívó már nem vár rá, nem veszünk fel.
             client->Stop();

@@ -39,7 +39,7 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { MicCalPanel } from "@/components/dialogs/MicCalPanel";
 import { RemoteMicList, micDisplayName, remoteMicResultText } from "@/components/dialogs/RemoteMicList";
 import { HumResultInfo, micRawText } from "@/components/dialogs/MicHumInfo";
-import { isRemoteInput, isVerifiedPath, localInputs, micKeyForInput, pathOf } from "@/utils/remoteMic";
+import { isRemoteInput, isVerifiedPath, localInputs, micKeyForInput, missingMicName, pathOf } from "@/utils/remoteMic";
 import { ensureImportParserLoaded } from "@/utils/sharedScripts";
 import { openMeasureView } from "@/views/measure/navigation";
 import { sendEngineMessage } from "@/ws/session";
@@ -315,6 +315,9 @@ export function RoomCorrectionDialog() {
     room.selectedMicId !== "default" &&
     room.inputs.length > 0 &&
     !room.inputs.some((d) => d.id === room.selectedMicId);
+  // K12: az eltűnt mikrofon neve; az azonosítója (Windowson hosszú kódsor) sehol nem jelenik meg
+  const missingName = missingMicName(room.selectedMicId, room.micLastSeen, micNames, lang);
+  const missingLabel = missingName ?? t("rw.micPrevious");
 
   // K2: telefonos mikrofon – mérni csak igazolt úton lehet; a szintpróba igazolás nélkül is fut
   const selectedDev = room.inputs.find((d) => d.id === room.selectedMicId) ?? null;
@@ -381,7 +384,7 @@ export function RoomCorrectionDialog() {
         ))}
         {micUnavailable && (
           <option value={room.selectedMicId}>
-            {room.selectedMicId} ({t("rw.micUnavailableTag")})
+            {missingLabel} ({t("rw.micUnavailableTag")})
           </option>
         )}
       </select>
@@ -440,8 +443,8 @@ export function RoomCorrectionDialog() {
     : room.selectedMicId === "default"
       ? t("rw.micDefault")
       : micUnavailable
-        ? `${room.selectedMicId} (${t("rw.micUnavailableTag")})`
-        : room.selectedMicId;
+        ? `${missingLabel} (${t("rw.micUnavailableTag")})`
+        : missingLabel;
 
   const startSweep = () => {
     setVerifyStopped(false);
@@ -497,8 +500,10 @@ export function RoomCorrectionDialog() {
     <Dialog.Root open={open} onOpenChange={(o) => !o && handleClose()}>
       <Dialog.Portal>
         <Dialog.Backdrop className="aq-dialog-backdrop" />
+        {/* K12: rögzített magasság – a középre igazított ablak nem nő az üzenetekkel, így a gombok nem mozdulnak el
+            (a lépés tartalma belül görgethető) */}
         <Dialog.Popup
-          className="aq-dialog-popup aq-dialog-popup-wide flex flex-col max-h-[88vh]"
+          className="aq-dialog-popup aq-dialog-popup-wide flex flex-col h-[min(640px,88vh)]"
           data-testid="dialog-room-correction"
         >
           {/* Fejléc */}
@@ -614,7 +619,7 @@ export function RoomCorrectionDialog() {
                       )}
                       {micUnavailable && (
                         <option value={room.selectedMicId}>
-                          {room.selectedMicId} ({t("rw.micUnavailableTag")})
+                          {missingLabel} ({t("rw.micUnavailableTag")})
                         </option>
                       )}
                     </select>
@@ -650,7 +655,11 @@ export function RoomCorrectionDialog() {
                 {micUnavailable && (
                   <div className="flex items-center gap-2 p-2.5 rounded-sm border border-warn/60 bg-warn/15 text-ink">
                     <AlertTriangle size={14} className="text-warn shrink-0" aria-hidden="true" />
-                    <span>{t("rw.micUnavailableWarn", { name: room.selectedMicId })}</span>
+                    <span>
+                      {missingName
+                        ? t("rw.micUnavailableWarn", { name: missingName })
+                        : t("rw.micUnavailableWarnUnnamed")}
+                    </span>
                   </div>
                 )}
 

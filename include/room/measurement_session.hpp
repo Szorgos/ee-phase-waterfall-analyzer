@@ -61,6 +61,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -160,6 +161,29 @@ public:
     // F0b: "both" mérésnél a bal szakasz vége ennyivel a jobb sweep lejátszásának kezdete előtt (az óraeltérés és a
     // nulla késésű hurok tartaléka; a valódi rendszerkésés ennél nagyobb)
     static constexpr double kSplitGuardSec = 0.010;
+
+    // K10: a szintpróba 6 dB-es lépcsőjének ítélete (automatikus erősítés).
+    static constexpr int kLevelNoiseSlices = 5;          // a zajszint a lejátszás előtti csendből: ennyi 100 ms-os csúcs
+    static constexpr float kLevelMinSnrDb = 12.0f;       // ennyivel kell a jelnek a zaj fölött lennie az ítélethez
+    static constexpr float kLevelMinPeakDb = -45.0f;     // ennél halkabb felvételről sem ítélünk
+    struct LevelStepVerdict {
+        bool judged = false;       // a tesztjel elég erős volt-e az ítélethez
+        float dropDb = 6.0f;       // a mért esés (csak judged mellett érvényes)
+        bool agcWarning = false;
+    };
+    /**
+     * `hiDb` / `loDb`: a csúcsok mediánja a lépcső előtt és alatt, `noiseDb`: a zajszint (NaN: nem ismert), mind dBFS.
+     * Ha a jel nincs elég messze a zaj fölött (halk, vagy el sem jut a mikrofonhoz), a szobazaj nem esik 6 dB-t a
+     * lépcsővel együtt: ebből nem következik automatikus erősítés, ezért nem jelzünk.
+     */
+    static LevelStepVerdict judgeLevelStep(float hiDb, float loDb, float noiseDb) {
+        LevelStepVerdict v;
+        if (!(hiDb > kLevelMinPeakDb && hiDb - noiseDb >= kLevelMinSnrDb)) return v;   // NaN zajszint: sem ítélünk
+        v.judged = true;
+        v.dropDb = hiDb - loDb;
+        v.agcWarning = std::fabs(v.dropDb - 6.0f) > 1.5f;
+        return v;
+    }
 
     using StoredIr = room::StoredIr;   // stored_point.hpp
 
@@ -963,7 +987,8 @@ private:
     bool playAndRecord(const std::string& device, const std::string& wavPath, double recordSec,
                        const std::function<bool(double elapsed, float peak)>& onTick,
                        std::vector<float>& recorded, size_t& framesAtPlay, std::string& step,
-                       int preSilentMs = 450, MeasureBypass mode = MeasureBypass::Full, RemoteRec* remote = nullptr) {
+                       int preSilentMs = 450, MeasureBypass mode = MeasureBypass::Full, RemoteRec* remote = nullptr,
+                       std::vector<float>* quietPeaks = nullptr) {
         if (d_.pauseMedia) d_.pauseMedia();
         // K2: telefonos bemenetnél a RemoteMicCapture vesz fel (a felvétel a végén, AEMR keretekben érkezik)
         RemoteMicCapture* rmic = nullptr;
@@ -1004,6 +1029,13 @@ private:
         if (!rmic) lastRawMic_ = mic->rawInfo();
         if (preSilentMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(preSilentMs));
         mic->takePeak();
+        // K10: zajszint a lejátszás ELŐTTI valódi csendből (100 ms-os csúcsok). Nem a bemelegítésből: ott halk zaj szól,
+        // amit egy automatikus erősítés a tesztjel szintjére húzhatna. Az üres olvasás (nincs adat) nem számít.
+        for (int i = 0; quietPeaks && i < kLevelNoiseSlices && !stopReq_; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            const float p = mic->takePeak();
+            if (p > 0.0f) quietPeaks->push_back(p);
+        }
         if (d_.bypassChain) d_.bypassChain(mode);
         std::this_thread::sleep_for(std::chrono::milliseconds(120));   // a paraméterek érvénybe lépése
         framesAtPlay = mic->recordedFrames();
@@ -1866,6 +1898,7 @@ private:
         rr.discard = true;
         float hold = 0.0f;
         std::vector<float> hiDbs, loDbs;
+        std::vector<float> quietPeaks;   // K10: a lejátszás előtti csend csúcsai (a zajszinthez)
         bool agcChecked = false;
         bool agcWarning = false;
         float measuredDropDb = 6.0f;
@@ -1884,13 +1917,13 @@ private:
             else if (el >= 2.8 && el < 4.0) loDbs.push_back(curDb);
             if (!agcChecked && el >= 4.0 && hiDbs.size() >= 5 && loDbs.size() >= 5) {
                 agcChecked = true;
-                const float hiMed = medianOf(hiDbs);
-                const float loMed = medianOf(loDbs);
-                if (hiMed > -45.0f) {
-                    measuredDropDb = hiMed - loMed;
-                    if (std::fabs(measuredDropDb - 6.0f) > 1.5f) {
-                        agcWarning = true;
-                    }
+                const float noiseDb = quietPeaks.empty()
+                                          ? std::numeric_limits<float>::quiet_NaN()
+                                          : static_cast<float>(peakDbfs(medianOf(quietPeaks)));
+                const LevelStepVerdict v = judgeLevelStep(medianOf(hiDbs), medianOf(loDbs), noiseDb);
+                if (v.judged) {
+                    measuredDropDb = v.dropDb;
+                    agcWarning = v.agcWarning;
                 }
             }
             std::ostringstream o;
@@ -1902,7 +1935,7 @@ private:
             o << "}";
             post(o.str());
             return el < secs;
-        }, rec, atPlay, step, 200, MeasureBypass::Full, remote ? &rr : nullptr);
+        }, rec, atPlay, step, 200, MeasureBypass::Full, remote ? &rr : nullptr, &quietPeaks);
         std::error_code ec;
         std::filesystem::remove(wav, ec);
         // K2: a szintpróba felvétele nem kell (a telefon nem tölti fel); a munkamenet itt zárul

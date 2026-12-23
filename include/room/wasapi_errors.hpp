@@ -74,6 +74,37 @@ constexpr const char* wasapiStartErrorCode(WasapiStep step, int32_t hr) {
     return "backend";
 }
 
+/**
+ * K9: érdemes-e a megnyitást újrapróbálni. Az AUDCLNT_E_DEVICE_INVALIDATED az eszköz lekérése UTÁNI lépéseknél
+ * (Activate … Start) azt jelenti, hogy a Windows a lekért végpontot közben érvénytelenítette (pl. a mikrofon épp
+ * újracsatlakozott): friss eszközlekéréssel a megnyitás sikerülhet. Minden más hibát azonnal jelentünk.
+ */
+constexpr bool wasapiStartRetryable(WasapiStep step, int32_t hr) {
+    return hr == wasapi_hr::kDeviceInvalidated && step >= WasapiStep::Activate;
+}
+/** Ennyit vár a felvevőszál a két kísérlet között. */
+constexpr int kWasapiRetryWaitMs = 300;
+
+/** Egy megnyitási kísérlet eredménye. Sikertelenül a hibás lépés és a HRESULT-ja. */
+struct WasapiOpenResult {
+    bool ok = false;
+    bool cancelled = false;   // a hívó közben lemondott a szálról (időtúllépés): nem hiba, nincs hibakód
+    WasapiStep step = WasapiStep::Enumerator;
+    int32_t hr = 0;
+};
+
+/**
+ * K9: az eszköz megnyitása, legfeljebb egy újrapróbálással. `open()` egy teljes kísérlet (az eszköz lekérésétől a
+ * Start-ig); sikertelenül minden COM-objektumát elengedi, mielőtt visszatér. `beforeRetry(első eredmény)` várakozik a
+ * második kísérlet előtt, és false-szal jelzi, ha közben a hívó lemondott.
+ */
+template <class Open, class BeforeRetry>
+WasapiOpenResult openWasapiWithRetry(Open&& open, BeforeRetry&& beforeRetry) {
+    WasapiOpenResult r = open();
+    if (!r.ok && !r.cancelled && wasapiStartRetryable(r.step, r.hr) && beforeRetry(r)) r = open();
+    return r;
+}
+
 /** HRESULT hexában, pl. "0x88890004". */
 inline std::string hrHex(int32_t hr) {
     char b[16];
@@ -93,6 +124,13 @@ struct WasapiStartTrace {
     void set(WasapiStep s, int32_t h) {
         reached[static_cast<int>(s)] = true;
         hr[static_cast<int>(s)] = h;
+    }
+    /** K9: újrapróbálás előtt: az eszköz lekérésétől a lépések újra indulnak (a napló csak az új kísérletet mutatja). */
+    void restartFromDevice() {
+        for (int i = static_cast<int>(WasapiStep::GetDevice); i < kWasapiStepCount; ++i) {
+            reached[i] = false;
+            hr[i] = 0;
+        }
     }
     /** Az első lépés, ahová a szál még nem jutott el (a függőben lévő lépés időtúllépésnél); Count: mind megvolt. */
     WasapiStep firstPending() const {
