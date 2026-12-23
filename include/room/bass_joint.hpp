@@ -23,7 +23,10 @@
  *         harang és alsó polc, bilineáris transzformáció a középfrekvenciára előtorzítva, decramp-rátán);
  *       * lineáris fázisú (EqMode::Fft): E_c = A_c, a motor kernelének valódi nagyságmenete: a |F_c| a 2^rang pontos
  *         rács binjein, nullfázisú IFFT, Blackman–Nuttall ablak (lsp Equalizer::reconfigure). A közös késés
- *         (1,5·N minta) mindkét csatornán azonos, az összeg nagyságán nem változtat, ezért kimarad.
+ *         (1,5·N minta) mindkét csatornán azonos, az összeg nagyságán nem változtat, ezért kimarad. A modell minden
+ *         sávot a kernelben számol, ezért a javaslat „Végig lineáris” mély sávokkal (kFlagEqLinearBass) érvényes; a
+ *         felület az FFT móddal együtt ezt is beállítja. „Pontos” mély sávoknál a motor a mély, keskeny sávokat IIR-rel
+ *         számolja, és mást szólaltat meg, mint a modell.
  *   - A mélyvágás (S2) mindkét csatornán és minden helyzetben azonos szorzó; a célgörbéhez képest kiesik, ezért a
  *     modellben nincs benne. A mélyvágás alatt a szűrő nem emelhet (korlát).
  *
@@ -263,7 +266,8 @@ inline std::complex<double> bassBandResponse(const AutoEqBand& b, double fs, dou
 }
 
 /**
- * A motor FFT-módú, lineáris fázisú kernelének nagyságmenet-modellje (lsp Equalizer::reconfigure, EQM_FFT):
+ * A motor FFT-módú, lineáris fázisú kernelének nagyságmenet-modellje „Végig lineáris” mély sávokkal (lsp
+ * Equalizer::reconfigure, EQM_FFT):
  * a |F| a binek frekvenciáján (k·sr/N, k = 0..N/2), nullfázisú inverz FFT, N/2-re tolva, Blackman–Nuttall ablak.
  *     A(f) = (1/N) Σ_k |F_k| · W(ω − ω_k),   W(θ) = Σ_{m=−N/2}^{N/2−1} w[m + N/2] e^{−jθm}
  * (a közös N/2-es késés nélkül). Mivel Σ_k W(ω − ω_k)/N = w[N/2], a sík rész zárt alakú:

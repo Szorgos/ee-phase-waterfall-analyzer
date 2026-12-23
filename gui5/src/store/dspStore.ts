@@ -59,7 +59,8 @@ import type {
   WayEqBand,
 } from "@/ws/protocol";
 import { sendEngineBinary, sendEngineMessage } from "@/ws/session";
-import { computePreampGuard } from "@/dsp/eqMath";
+import { computePreampGuard, type LinearKernel } from "@/dsp/eqMath";
+import { decrampFactor } from "@/utils/upsampleStatus";
 import {
   nextOutstageAutoOn,
   outstageRestNeutral,
@@ -374,6 +375,33 @@ export function liveEqMode(s: Pick<DspState, "eqMode" | "maxQuality" | "quality"
   return effectiveEqMode(s);
 }
 
+/**
+ * A mély, keskeny sávokat most IIR számolja-e a lineáris fázisú kernel mellett: SPM módban mindig, FIR / FFT módban a
+ * „Pontos” beállításnál. A régebbi motorról (null) nem tudjuk, ott nem állítjuk.
+ */
+export function bassBandsMinPhase(s: Pick<DspState, "eqMode" | "eqLowBands" | "maxQuality" | "quality">): boolean {
+  const mode = liveEqMode(s);
+  return s.eqLowBands !== null && (mode === 3 || ((mode === 1 || mode === 2) && s.eqLowBands === 0));
+}
+
+/**
+ * A „Végig lineáris” mély sávok kernele a túlvezérlés elleni számításhoz, vagy null, ha a sávok névleges görbéje szól
+ * (pontos beállítás, IIR vagy SPM mód).
+ */
+export function linearKernelOf(
+  s: Pick<DspState, "eqMode" | "eqLowBands" | "decramp" | "maxQuality" | "quality">,
+  sr: number
+): LinearKernel | null {
+  const mode = effectiveEqMode(s);
+  if (s.eqLowBands !== 1 || (mode !== 1 && mode !== 2)) return null;
+  const q = s.quality;
+  return {
+    mode,
+    oversampling: decrampFactor(s.decramp, sr),
+    alsoExact: Boolean(q && (q.live.overrides.includes("eq") || q.player.ownChain)),
+  };
+}
+
 /** Felülírja-e a „Legjobb minőség" az adott modulmódot (a felület „felülírva" jelzéséhez) */
 export function isMaxQualityOverride(s: Pick<DspState, "maxQuality">, id: MaxQualityOverride): boolean {
   return Boolean(s.maxQuality?.on && s.maxQuality.overrides.includes(id));
@@ -395,6 +423,8 @@ export interface DspState {
 
   // EQ állapot
   eqMode: number; // 0:IIR, 1:FIR, 2:FFT, 3:SPM
+  /** Mély sávok FIR / FFT módban: 0 = pontos, 1 = végig lineáris; null: a motor nem küldi (régebbi), a választó nem látszik */
+  eqLowBands: 0 | 1 | null;
   decramp: number; // 0..3
   /** „Legjobb minőség" a fő láncon; null: a motor nem küldi (régebbi motor), a kapcsoló nem látszik – KIVEZETVE M1 */
   maxQuality: MaxQualityState | null;
@@ -577,7 +607,12 @@ export interface DspState {
   setModuleEnabled: (mod: ChainModuleId, enabled: boolean) => void;
   setModuleCompare: (mod: keyof AbState, compare: boolean) => void;
   setEditZone: (zone: number) => void;
-  setEqMode: (mode: number) => void;
+  /**
+   * EQ-mód, és ha a `lowBands` adott, vele a mély sávok kezelése (egy üzenetben). `guard`: a túlvezérlés elleni védelem
+   * fusson-e, ha a szóló görbe a „Végig lineáris” miatt változik (false: a hívó maga állítja az előerősítést).
+   */
+  setEqMode: (mode: number, lowBands?: 0 | 1, guard?: boolean) => void;
+  setEqLowBands: (lowBands: 0 | 1) => void;
   setDecramp: (val: number) => void;
   setQualityTier: (tier: "low" | "balanced" | "best") => void;
   /** Az élő korlát üzemmódja (set_live_cap_mode); a kijelölés csak a motor visszaküldött state-jéből jön. */
@@ -717,9 +752,22 @@ function engineSampleRate(): number {
  * eredet, vagy null, ha nincs változás. A motor saját állapotüzenetére nem fut (más kliens, szobakorrekció).
  */
 function preampGuardPatch(
-  s: Pick<DspState, "bands" | "bandsR" | "eqSplit" | "preamp" | "preampOrigin">
+  s: Pick<
+    DspState,
+    | "bands"
+    | "bandsR"
+    | "eqSplit"
+    | "preamp"
+    | "preampOrigin"
+    | "eqMode"
+    | "eqLowBands"
+    | "decramp"
+    | "maxQuality"
+    | "quality"
+  >
 ): Pick<DspState, "preamp" | "preampOrigin"> | null {
-  const g = computePreampGuard(s.bands, s.bandsR, s.eqSplit, s.preamp, s.preampOrigin, engineSampleRate());
+  const sr = engineSampleRate();
+  const g = computePreampGuard(s.bands, s.bandsR, s.eqSplit, s.preamp, s.preampOrigin, sr, linearKernelOf(s, sr));
   return g.changed ? { preamp: g.preamp, preampOrigin: g.origin } : null;
 }
 
@@ -727,6 +775,11 @@ function preampGuardPatch(
 function armLimiterAfterGuard(get: () => DspState, prevPreamp: number): void {
   const s = get();
   if (s.preamp < 0 && prevPreamp >= 0 && !s.modules.limiter) s.setModuleEnabled("limiter", true);
+}
+
+/** A mély sávok kezelése a profilba; régebbi motornál nincs mező. */
+export function lowBandsForProfile(s: Pick<DspState, "eqLowBands">): { eqLowBands?: number } {
+  return s.eqLowBands === null ? {} : { eqLowBands: s.eqLowBands };
 }
 
 function buildEqSnapshot(s: DspState): Partial<PresetEntry> & {
@@ -750,6 +803,7 @@ function buildEqSnapshot(s: DspState): Partial<PresetEntry> & {
     })),
     preamp: +(+s.preamp).toFixed(2),
     eqMode: s.eqMode,
+    ...lowBandsForProfile(s),
   };
   if (s.eqSplit) {
     snap.eqSplit = true;
@@ -989,6 +1043,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   ab: { ...DEFAULT_AB },
 
   eqMode: 0,
+  eqLowBands: null,
   decramp: 0,
   maxQuality: null,
   quality: null,
@@ -1163,6 +1218,8 @@ export const useDspStore = create<DspState>((set, get) => ({
         modules: nextModules,
         ab: nextAb,
         eqMode: typeof m.eqMode === "number" ? m.eqMode : prev.eqMode,
+        eqLowBands:
+          typeof m.eqLowBands === "number" ? (m.eqLowBands ? 1 : 0) : typeof m.eqMode === "number" ? null : prev.eqLowBands,
         decramp: typeof m.decramp === "number" ? m.decramp : prev.decramp,
         // A zóna-state-ben nincs maxQuality és quality (csak a fő láncra jönnek): ilyenkor marad az előző
         maxQuality: parseMaxQuality(m.maxQuality) ?? prev.maxQuality,
@@ -1686,15 +1743,36 @@ export const useDspStore = create<DspState>((set, get) => ({
     sendEngineMessage({ type: "set_edit_zone", zone: z });
   },
 
-  setEqMode: (mode) => {
+  setEqMode: (mode, lowBands, guard = true) => {
     const val = clamp(Math.round(mode), 0, 3);
     const seq = nextEqSeq();
-    set({ eqMode: val, lastEqSeq: seq });
-    sendEngineMessage({ type: "set_eq_mode", val, seq });
+    const { eqLowBands: known, preamp: prevPreamp } = get();
+    // Régebbi motor (known null) nem ismeri a mezőt: nem küldjük, és a felületen sem él
+    const low = known === null ? null : (lowBands ?? known);
+    const sendLow = known !== null && lowBands !== undefined ? { eqLowBands: lowBands } : {};
+    set({ eqMode: val, eqLowBands: low, lastEqSeq: seq });
+    sendEngineMessage({ type: "set_eq_mode", val, ...sendLow, seq });
     sendEngineMessage({ type: "get_eq_response", seq });
+    // „Végig lineáris” mellett a szóló görbe csúcsa is más lehet: az előerősítés ehhez igazodik
+    const patch = guard && (known === 1 || low === 1) ? preampGuardPatch(get()) : null;
+    if (patch) {
+      set(patch);
+      sendEngineMessage({ type: "set_preamp", val: get().preamp });
+      armLimiterAfterGuard(get, prevPreamp);
+      schedulePresetAutosave(get, set);
+    }
     // Az EQ-mód nem a profil hangolása: importált profilnál sem készül miatta új profil
-    storePresetsDoc(set, docWithActivePatch(get(), (cur) => (cur.eqMode === val ? null : { eqMode: val })));
+    storePresetsDoc(
+      set,
+      docWithActivePatch(get(), (cur) =>
+        cur.eqMode === val && (low === null || (cur.eqLowBands ?? 0) === low)
+          ? null
+          : { eqMode: val, ...(low === null ? {} : { eqLowBands: low }) }
+      )
+    );
   },
+
+  setEqLowBands: (lowBands) => get().setEqMode(get().eqMode, lowBands),
 
   setDecramp: (val) => {
     const v = clamp(Math.round(val), 0, 3);
@@ -2365,6 +2443,8 @@ export const useDspStore = create<DspState>((set, get) => ({
 
     const preampVal = typeof p.preamp === "number" && Number.isFinite(p.preamp) ? p.preamp : 0;
     const eqModeVal = normEqMode(p.eqMode);
+    // A mély sávok kezelése is a profilé; hiányzó mezőnél pontos (mint a motor `applyPreset`-jében)
+    const lowBandsVal = s.eqLowBands === null ? null : p.eqLowBands ? 1 : 0;
 
     // A profil preampja marad, amíg az EQ nem klippel; ha kevés, a védelem lejjebb viszi (4.x: applyPresetData + drawEq)
     const loaded = {
@@ -2373,18 +2453,24 @@ export const useDspStore = create<DspState>((set, get) => ({
       eqSplit,
       preamp: preampVal,
       preampOrigin: (Math.abs(preampVal) < 0.01 ? "clean" : "profile") as DspState["preampOrigin"],
+      eqMode: eqModeVal,
+      eqLowBands: lowBandsVal as DspState["eqLowBands"],
     };
     set({
       ...loaded,
-      ...preampGuardPatch(loaded),
+      ...preampGuardPatch({ ...s, ...loaded }),
       eqActiveChannel: "L",
-      eqMode: eqModeVal,
       selectedBandIndex: normL.length > 0 ? 0 : -1,
       presetNotice: overLimitNotice,
     });
     const seq = sendEqNow(get());
     set({ lastEqSeq: seq });
-    sendEngineMessage({ type: "set_eq_mode", val: eqModeVal, seq });
+    sendEngineMessage({
+      type: "set_eq_mode",
+      val: eqModeVal,
+      ...(lowBandsVal === null ? {} : { eqLowBands: lowBandsVal }),
+      seq,
+    });
     const eqOn = normL.length > 0 || (eqSplit && normR.length > 0);
     get().setModuleEnabled("eq", eqOn);
     // A bekapcsolt EQ kizárja a Konvolvert; sáv nélküli profilnál külön kell kikapcsolni, különben az előző (IR-)profil

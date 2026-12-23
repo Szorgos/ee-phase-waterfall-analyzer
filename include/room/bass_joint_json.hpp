@@ -11,7 +11,7 @@
  * A mono-keverés, a mélyvágás, a mintavétel és az EQ túlmintavételezése nem kérésmező: a motor a futó beállításból veszi.
  * A célgörbe a szobakorrekcióé (buildTargetCurve, a legutóbbi mérési beállítással).
  *
- * A "linear_phase" mód a motor FFT EQ-módját jelenti (eqMode = 2). A FIR és az SPM mód saját modellje NINCS MEGVALÓSÍTVA;
+ * A "linear_phase" mód a motor FFT EQ-módját jelenti (eqMode = 2), „Végig lineáris” mély sávokkal (eqLowBands = 1). A FIR és az SPM mód saját modellje NINCS MEGVALÓSÍTVA;
  * a válasz "fir_spm_modelled": false mezője ezt jelzi.
  */
 

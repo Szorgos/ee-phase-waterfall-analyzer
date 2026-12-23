@@ -23,7 +23,7 @@ import {
   type RigFilterKey,
 } from "@/dsp/rigMap";
 import { useAppStore } from "@/store/appStore";
-import { flushPendingPresetEdits, useDspStore } from "@/store/dspStore";
+import { flushPendingPresetEdits, lowBandsForProfile, useDspStore } from "@/store/dspStore";
 import { waitForIrStored } from "@/store/toolsStore";
 import type {
   AqulifyImportApi,
@@ -584,6 +584,7 @@ export function saveCurrentRoomAsProfile(profileName: string): string {
     bands: dsp.bands,
     preamp: dsp.preamp,
     eqMode: dsp.eqMode,
+    ...lowBandsForProfile(dsp),
     ...(dsp.eqSplit ? { eqSplit: true, bandsR: dsp.bandsR } : {}),
     ...(dsp.modules.outstage && (dsp.outstage.delayL > 0 || dsp.outstage.delayR > 0)
       ? { delayLMs: dsp.outstage.delayL, delayRMs: dsp.outstage.delayR }

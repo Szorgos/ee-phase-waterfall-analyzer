@@ -35,6 +35,8 @@ export interface PresetEntry {
   eqSplit?: boolean;
   preamp?: number;
   eqMode?: number;
+  /** Mély sávok FIR / FFT módban: 1 = végig lineáris; hiányzó mező: pontos (a motor `applyPreset`-je is így olvassa) */
+  eqLowBands?: number;
   ir?: PresetIrRef;
   created?: string;
   updated?: string;
@@ -189,6 +191,10 @@ export function sanitizePresetsDoc(raw: unknown): PresetsDoc {
 
       if (p.eqMode !== undefined) {
         entry.eqMode = normEqMode(p.eqMode);
+      }
+
+      if (p.eqLowBands !== undefined) {
+        entry.eqLowBands = p.eqLowBands ? 1 : 0;
       }
 
       if (p.delayLMs !== undefined) {

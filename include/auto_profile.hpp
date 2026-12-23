@@ -374,8 +374,8 @@ inline void applyPhaseSmooth(const json::Value* ps, ParamData& p) {
  *  - delayLMs / delayRMs (ha valamelyik szerepel): csatornánkénti késleltetés 0–50 ms, és ha bármelyik > 0, a kimeneti
  *    fokozat bekapcsol;
  *  - IR-profil (kind "ir", ir.id): irId-ba kerül az azonosító (a hívó tölti be), a Konvolver BE, az EQ KI;
- *  - különben: sávok (legfeljebb 32 csatornánként), eqSplit csak bandsR tömbbel, preamp, EQ-mód; az EQ BE, ha van sáv,
- *    különben KI; a Konvolver mindkét esetben KI;
+ *  - különben: sávok (legfeljebb 32 csatornánként), eqSplit csak bandsR tömbbel, preamp, EQ-mód, a mély sávok kezelése
+ *    ("eqLowBands": 1 = végig lineáris; hiányzó mezőnél pontos); az EQ BE, ha van sáv, különben KI; a Konvolver mindkét esetben KI;
  *  - mindig: a közös fázissimítás a "phase_smooth" mezőből, hiányzó mezőnél KI (applyPhaseSmooth).
  * false: a bejegyzés nem objektum (semmi nem változik).
  */
@@ -428,6 +428,7 @@ inline bool applyPreset(const json::Value& preset, ParamData& p, std::string& ir
     const json::Value* pre = preset.get("preamp");
     p.preampDb = (pre && pre->type == json::Value::Type::Number && std::isfinite(pre->num)) ? static_cast<float>(pre->num) : 0.0f;
     p.eqMode = normEqMode(preset.get("eqMode"));
+    p.set(kFlagEqLinearBass, truthy(preset.get("eqLowBands")));
 
     const bool eqOn = p.numBands > 0 || (split && p.numBandsR > 0);
     p.set(kFlagEq, eqOn);

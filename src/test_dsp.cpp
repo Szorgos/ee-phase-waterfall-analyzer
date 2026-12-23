@@ -2389,8 +2389,8 @@ static std::vector<float> tones(size_t n, double sr, double amp) {
     return { v.begin(), v.end() };
 }
 
-/** Egy hang amplitúdója a [from, vége) szakaszon, Blackman–Harris-ablakkal (a közeli hangok nem szólnak át). */
-static double amplitude(const std::vector<float>& x, size_t from, double f, double sr) {
+/** Egy hang komplex amplitúdója a [from, vége) szakaszon, Blackman–Harris-ablakkal (a közeli hangok nem szólnak át). */
+static std::complex<double> phasor(const std::vector<float>& x, size_t from, double f, double sr) {
     const size_t n = x.size() - from;
     const std::complex<double> w = std::polar(1.0, -2 * kPi * f / sr), u = std::polar(1.0, 2 * kPi / double(n));
     std::complex<double> z(1, 0), a(1, 0), acc(0, 0);
@@ -2403,8 +2403,10 @@ static double amplitude(const std::vector<float>& x, size_t from, double f, doub
         z *= w;
         a *= u;
     }
-    return 2.0 * std::abs(acc) / sum;
+    return 2.0 * acc / sum;
 }
+
+static double amplitude(const std::vector<float>& x, size_t from, double f, double sr) { return std::abs(phasor(x, from, f, sr)); }
 
 struct Case { const char* name; ParamData d; };
 
@@ -2581,6 +2583,143 @@ static void testEqHybridTransition() {
         ee::Equalizer::response(d, uint32_t(sr), &ff, 1, &shown, &ph);
         const double g = 20 * std::log10(toneAmp(y, y.size() - 48000, f0, sr) / 0.5);
         CHECK(std::abs(g - shown) < 0.5, "%s: a húzás után a beállított görbe szól (%.2f dB, várt %.2f dB)", modeNames[mode], g, shown);
+        c.stopWorker();
+    }
+}
+
+/**
+ * K21: „Végig lineáris” mély sávok (kFlagEqLinearBass) FIR és FFT módban. A fázis minden hangnál lineáris (a kernel állandó
+ * késleltetése), és a mért átvitel a megjelenített görbe. Alapértéknél (pontos) a keskeny, mély sáv fázisa nem lineáris.
+ * IIR és SPM módban a jelzőbit semmit nem változtat: a kimenet bitre azonos.
+ */
+static void testEqAllLinearBass() {
+    using namespace k18test;
+    std::printf("[15f] EQ, „Végig lineáris” mély sávok: a fázis lineáris, a mért átvitel = görbe; IIR és SPM változatlan\n");
+    const char* modeNames[] = { "IIR", "FIR", "FFT", "SPM" };
+    CHECK(!transparentParams().has(kFlagEqLinearBass), "alapérték: pontos");
+    const auto room = [](int32_t mode) {
+        return eqBands(mode, { { 40.0f, 10.0f, -9.0f }, { 62.0f, 5.0f, -6.0f }, { 98.0f, 4.0f, 4.0f }, { 1000.0f, 1.0f, 3.0f } },
+                       static_cast<int32_t>(EqFilterMode::ApoDr));
+    };
+    for (const uint32_t sr : { 44100u, 48000u, 96000u, 192000u, 384000u }) {
+        const size_t lat = (size_t{3} << ee::Equalizer::firRankFor(sr)) / 2, skip = size_t(2.0 * sr) + lat, len = size_t(4.0 * sr);
+        const std::vector<float> x = tones(skip + len, sr, 0.02);
+        for (int32_t mode = 1; mode <= 2; ++mode) {
+            for (const bool linear : { false, true }) {
+                ParamData d = room(mode);
+                d.set(kFlagEqLinearBass, linear);
+                ee::Equalizer eq;
+                eq.prepare(sr);
+                eq.setSampleRate(sr);
+                eq.update(d);
+                std::vector<float> L = x, R = x;
+                runBlocks([&](float* l, float* r, size_t m) { eq.process(l, r, m); }, L, R, 1024);
+                float f[kN], shown[kN], ph[kN];
+                for (size_t k = 0; k < kN; ++k) f[k] = static_cast<float>(kTones[k]);
+                ee::Equalizer::response(d, sr, f, kN, shown, ph);
+                // Ugyanaz a jelszakasz a bemeneten és (a késleltetéssel később) a kimeneten: a hányados fázisa az eltérés
+                // a lineáris fázistól
+                const std::vector<float> in(x.begin() + (skip - lat), x.end() - lat), out(L.begin() + skip, L.end());
+                double off = 0.0, offAt = 0.0, toShown = 0.0, atShown = 0.0, phErr = 0.0;
+                for (size_t k = 0; k < kN; ++k) {
+                    const std::complex<double> h = phasor(out, 0, kTones[k], sr) / phasor(in, 0, kTones[k], sr);
+                    const double deg = std::arg(h) * 180.0 / kPi, g = 20 * std::log10(std::abs(h));
+                    if (std::abs(deg) > off) { off = std::abs(deg); offAt = kTones[k]; }
+                    if (std::abs(g - shown[k]) > toShown) { toShown = std::abs(g - shown[k]); atShown = kTones[k]; }
+                    phErr = std::max(phErr, std::abs(std::remainder(deg - ph[k], 360.0)));
+                }
+                CHECK(eq.latency() == lat && toShown < 0.3 && phErr < 2.0,
+                      "%u Hz, %s, %s: mért - megjelenített görbe legfeljebb %.2f dB (%.1f Hz), %.2f fok; késleltetés %zu minta", sr,
+                      modeNames[mode], linear ? "végig lineáris" : "pontos", toShown, atShown, phErr, eq.latency());
+                if (linear) CHECK(off < 0.5, "%u Hz, %s, végig lineáris: eltérés a lineáris fázistól legfeljebb %.3f fok (%.1f Hz)", sr,
+                                  modeNames[mode], off, offAt);
+                else CHECK(off > 10.0, "%u Hz, %s, pontos: a mélyben a fázis nem lineáris (%.1f fok, %.1f Hz)", sr, modeNames[mode], off, offAt);
+            }
+        }
+        for (const int32_t mode : { 0, 3 }) {
+            std::vector<float> out[2];
+            for (const bool linear : { false, true }) {
+                ParamData d = room(mode);
+                d.set(kFlagEqLinearBass, linear);
+                const auto owner = makeChain();
+                owner->setSampleRate(sr);
+                owner->applyParamsRT(d);
+                std::vector<float> L(x.begin(), x.begin() + std::min<size_t>(x.size(), size_t{6} << ee::Equalizer::firRankFor(sr))), R = L;
+                runBlocks([&](float* l, float* r, size_t m) { owner->process(l, r, m); }, L, R, 1024);
+                out[linear] = L;
+                out[linear].insert(out[linear].end(), R.begin(), R.end());
+            }
+            CHECK(std::memcmp(out[0].data(), out[1].data(), out[0].size() * sizeof(float)) == 0 && toneAmp(out[0], out[0].size() / 4, 1000.0, sr) > 0.001,
+                  "%u Hz, %s: a beállítás nem változtat a kimeneten (bitre azonos)", sr, modeNames[mode]);
+        }
+    }
+}
+
+/** K21: váltás a pontos és a végig lineáris mély sávok között lejátszás közben, háttérszállal: ugrás, hangszálon épült
+ *  kernel és a két csatorna között eltérés nélkül; mindkét állásban a megjelenített görbe szól. */
+static void testEqAllLinearSwitch() {
+    using namespace k18test;
+    std::printf("[15g] EQ: a mély sávok kezelésének váltása lejátszás közben\n");
+    const char* modeNames[] = { "IIR", "FIR", "FFT", "SPM" };
+    const double sr = 48000.0, f0 = 40.0;
+    const size_t blk = 512;
+    for (int32_t mode = 0; mode <= 3; ++mode) {
+        const auto owner = makeChain();
+        AetherChain& c = *owner;
+        c.setSampleRate(sr);
+        c.startWorker();
+        ParamData d = eqBands(mode, { { 40.0f, 10.0f, -9.0f }, { 1000.0f, 1.0f, 3.0f } }, static_cast<int32_t>(EqFilterMode::ApoDr));
+        c.applyParamsRT(d);
+        std::vector<float> y;
+        bool reached = true, same = true;
+        const auto run = [&](size_t blocks, bool wait) {
+            for (size_t b = 0; b < blocks; ++b) {
+                if (wait && !c.eqKernelCurrent()) reached = c.waitIdle() && reached;
+                std::vector<float> l(blk), r(blk);
+                for (size_t i = 0; i < blk; ++i) l[i] = r[i] = float(0.5 * std::sin(2 * kPi * f0 * double(y.size() + i) / sr));
+                c.process(l.data(), r.data(), blk);
+                same = same && std::memcmp(l.data(), r.data(), blk * sizeof(float)) == 0;
+                y.insert(y.end(), l.begin(), l.end());
+            }
+        };
+        const auto level = [&]() { return 20 * std::log10(toneAmp(y, y.size() - 48000, f0, sr) / 0.5); };
+        run(400, true);
+        const size_t from = y.size();
+        const uint64_t built = c.eqWorkerKernelBuilds();
+        double worst = 0.0, seen[2] = { 0.0, 0.0 };
+        for (const bool linear : { true, false, true, false }) {
+            d.set(kFlagEqLinearBass, linear);
+            c.applyParamsRT(d);
+            for (int k = 0; k < 400 && !c.eqKernelCurrent(); ++k) run(1, true);
+            reached = reached && c.eqKernelCurrent();
+            run(250, false);   // a váltás és utána legalább 1 s állandósult hang
+            const float ff = float(f0);
+            float shown, ph;
+            ee::Equalizer::response(d, uint32_t(sr), &ff, 1, &shown, &ph);
+            worst = std::max(worst, std::abs(level() - shown));
+            seen[linear] = level();
+        }
+        const uint64_t afterFour = c.eqWorkerKernelBuilds();
+        for (int k = 0; k < 40; ++k) {   // gyors oda-vissza kapcsolgatás, a kernelt nem bevárva
+            d.set(kFlagEqLinearBass, k % 2 == 0);
+            c.applyParamsRT(d);
+            run(1 + size_t(k % 3), false);
+        }
+        for (int k = 0; k < 400 && !c.eqKernelCurrent(); ++k) run(1, true);
+        run(250, false);
+        const double cw = 2 * std::cos(2 * kPi * f0 / sr);
+        double jump = 0.0;
+        for (size_t i = from; i < y.size(); ++i) jump = std::max(jump, std::abs(double(y[i]) - cw * y[i - 1] + y[i - 2]));
+        const double db = 20 * std::log10(jump / 0.5 + 1e-30);
+        CHECK(reached && db < -60.0 && c.eqRtKernelBuilds() == 0, "%s: a legnagyobb ugrás %.1f dB, a hangszálon épült kernel: %llu",
+              modeNames[mode], db, static_cast<unsigned long long>(c.eqRtKernelBuilds()));
+        CHECK(same, "%s: a két csatorna végig azonos (egyszerre vált)", modeNames[mode]);
+        CHECK(worst < 0.3 && std::abs(level() - seen[0]) < 0.05, "%s: mindkét állásban a megjelenített görbe szól (legnagyobb eltérés %.2f dB)",
+              modeNames[mode], worst);
+        if (mode == 1 || mode == 2)
+            CHECK(seen[1] - seen[0] > 2.0 && afterFour == built + 4, "%s: 40 Hz-en pontos %.2f dB, végig lineáris %.2f dB", modeNames[mode],
+                  seen[0], seen[1]);
+        else CHECK(std::abs(seen[1] - seen[0]) < 0.01 && c.eqWorkerKernelBuilds() == built, "%s: a kapcsolónak nincs hatása, kernel sem épül", modeNames[mode]);
         c.stopWorker();
     }
 }
@@ -7341,6 +7480,12 @@ int main(int argc, char** argv) {
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
         return g_fail ? 1 : 0;
     }
+    if (argc > 1 && std::strcmp(argv[1], "k21") == 0) {   // csak a „Végig lineáris” mély sávok tesztje (célzott futtatás)
+        testEqAllLinearBass();
+        testEqAllLinearSwitch();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     std::printf("========================================================\n");
     std::printf(" Aqulify DSP modulteszt (EasyEffects könyvtárak)\n");
     std::printf("========================================================\n");
@@ -7374,6 +7519,8 @@ int main(int argc, char** argv) {
     testEqLinearPhaseLowBands();
     testEqSpmSideTones();
     testEqHybridTransition();
+    testEqAllLinearBass();
+    testEqAllLinearSwitch();
     testIrLibraryFormat();
     testOutStage();
     testSplitChannelChain();
