@@ -149,7 +149,16 @@ export function RemoteMicList() {
       <div className="flex items-center gap-1.5 text-ink font-medium">
         <Smartphone size={13} aria-hidden="true" />
         <span>{t("rmic.title")}</span>
+        <span
+          className="px-1.5 rounded-sm border border-border text-[11px] font-normal text-ink-muted"
+          data-testid="rmic-experimental"
+        >
+          {t("rmic.experimental")}
+        </span>
       </div>
+      <p className="m-0 text-[11px] text-ink-muted" data-testid="rmic-experimental-why">
+        {t("rmic.experimentalWhy")}
+      </p>
 
       {remotes.length === 0 ? (
         <div className="text-[11px] text-ink-muted" data-testid="rmic-none">

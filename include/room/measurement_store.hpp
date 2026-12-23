@@ -295,7 +295,8 @@ inline std::string irJson(const std::string& file, const IrFile& f, const Stored
 /** Egy pont; az irList a kész "irs" tömb tartalma (a fájlokat a tár ismeri). */
 inline std::string pointJson(const StoredPoint& p, const std::string& irList) {
     const auto& [id, channel, rawResponse, rawLeft, rawRight, snrDb, peakLevelDbfs, lr, lrBass, irs, hasIr, chainPreampDb, chain, hasChain,
-                 meta] = p;
+                 meta, phoneMic] = p;
+    (void)phoneMic;   // K30: betöltéskor a mic_id-ből (isPhoneMicId)
     const auto& [lrValid, lrDelayMs, lrPolarityDiffers] = lr;
     const auto& [bassValid, bassJNormal, bassJInverted, bassLevel] = lrBass;
     const auto& [measuredAt, micId, micName, calId, outputName, algo, restored] = meta;
@@ -481,9 +482,12 @@ inline bool readPoint(const Value& v, StoredPoint& p) {
         p.lrBass.valid = true;
     }
     p.meta.restored = true;
-    return getInt(v, "measured_at", 0, 1e12, p.meta.measuredAt) && getStr(v, "mic_id", 400, p.meta.micId) &&
-           getStr(v, "mic_name", 400, p.meta.micName) && getStr(v, "cal_id", 128, p.meta.calId) &&
-           getStr(v, "output_name", 400, p.meta.outputName) && getInt(v, "algo", 0, 1e6, p.meta.algo);
+    if (!getInt(v, "measured_at", 0, 1e12, p.meta.measuredAt) || !getStr(v, "mic_id", 400, p.meta.micId) ||
+        !getStr(v, "mic_name", 400, p.meta.micName) || !getStr(v, "cal_id", 128, p.meta.calId) ||
+        !getStr(v, "output_name", 400, p.meta.outputName) || !getInt(v, "algo", 0, 1e6, p.meta.algo))
+        return false;
+    p.phoneMic = isPhoneMicId(p.meta.micId);
+    return true;
 }
 
 inline bool readVerifySet(const Value& v, VerifySet& s) {

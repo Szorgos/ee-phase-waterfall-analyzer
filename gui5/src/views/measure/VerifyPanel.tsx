@@ -12,6 +12,7 @@ import {
   useToolsStore,
   type RoomSmoothing,
 } from "@/store/toolsStore";
+import { phoneNoticeKey } from "@/dsp/storedMeasurement";
 import { bandResidualRmsDb, refineRows, verifyTrend, VERIFY_OCTAVE_CENTERS, type RefineRow } from "@/dsp/verifyMath";
 import type { MeasurementBand, MeasurementResultMessage, RefineStopReason } from "@/ws/protocol";
 import type { T } from "@/views/measure/useMeasureModel";
@@ -151,6 +152,9 @@ export function VerifyPanel({ t }: { t: T }) {
   // L4: a mostani kör összeg-mérés (a két hangfal együtt): nincs bal / jobb sor, és a leállás oka a saját szövege
   const sum = isSumVerifyRound(res, room.verifySumIds);
 
+  // K30: telefonos mérésből nincs értékelés és finomítás, csak a görbe látszik
+  const phoneKey = phoneNoticeKey(res);
+
   // 2. Eltérés a céltól: a motor számai
   const rmsLine = (before: number | undefined, now: number | undefined, key: string, id: string) => {
     if (!finite(before) || !finite(now)) return null;
@@ -173,7 +177,7 @@ export function VerifyPanel({ t }: { t: T }) {
     fc,
     before: bandResidualRmsDb(freqs, res.measured_dbs ?? [], res.target_dbs ?? [], fc),
     now: bandResidualRmsDb(freqs, vCurve, res.target_dbs ?? [], fc),
-  })).filter((r) => r.before !== null || r.now !== null);
+  })).filter((r) => phoneKey === null && (r.before !== null || r.now !== null));
   const curveSmoothing = roomCurveSmoothing(room);
 
   // 4–6. Javaslat vagy leállás
@@ -218,7 +222,7 @@ export function VerifyPanel({ t }: { t: T }) {
     Math.abs(prepared.preampDb - dsp.preamp) < 0.05;
   const skipped = res.refine_skipped_dips ?? [];
   // L4: összeg-mérésből nincs finomítás (a motor channel_mismatch-csel áll le; a felület sem kínál fel ilyet)
-  const hasProposal = !sum && typeof res.refine_round === "number" && !stop;
+  const hasProposal = !sum && phoneKey === null && typeof res.refine_round === "number" && !stop;
 
   return (
     <div className="flex flex-col gap-2.5 text-[12px]" data-testid="verify-panel">
@@ -241,8 +245,14 @@ export function VerifyPanel({ t }: { t: T }) {
         </p>
       )}
 
+      {phoneKey && (
+        <p className="m-0 text-ink" role="status" data-testid="verify-phone">
+          {t(phoneKey)}
+        </p>
+      )}
+
       {/* 2. Eltérés a céltól */}
-      <div className="flex flex-col gap-1" data-testid="verify-rms">
+      {!phoneKey && <div className="flex flex-col gap-1" data-testid="verify-rms">
         <span className="text-[11px] text-ink-muted" title={t("verify.rmsTip")}>
           {band ? t("verify.rmsTitle", { lo: band[0], hi: band[1] }) : t("verify.rmsTitleBare")}
         </span>
@@ -272,7 +282,7 @@ export function VerifyPanel({ t }: { t: T }) {
             {t("verify.spread", { v: f1(res.refine_spread_db) })}
           </span>
         )}
-      </div>
+      </div>}
 
       {/* 3. Sávonként (felületi számolás) */}
       {bandRows.length > 0 && (
@@ -306,14 +316,14 @@ export function VerifyPanel({ t }: { t: T }) {
         </div>
       )}
 
-      {!hasProposal && unverified > 0 && (
+      {!hasProposal && !phoneKey && unverified > 0 && (
         <p className="m-0 text-[11px] text-ink-muted" data-testid="verify-partial">
           {t("verify.partialResult", { n: unverified, k: res.verify_point_count ?? 0 })}
         </p>
       )}
 
       {/* 4–6. Javaslat, alkalmazás vagy leállás */}
-      {stop ? (
+      {phoneKey ? null : stop ? (
         <p className="m-0 text-ink" role="status" data-testid="verify-stop" data-reason={stop}>
           {t(sum && stop === "channel_mismatch" ? "verify.stop.sum" : (VERIFY_STOP_KEYS[stop] ?? "verify.stop.unknown"), { max: finite(maxRounds) ? maxRounds : finite(round) ? round : 3 })}
         </p>

@@ -19,6 +19,7 @@ import {
   planBassJointApply,
   planIsEmpty,
 } from "@/dsp/bassJoint";
+import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import { currentEqState, useBassJointStore } from "@/store/bassJointStore";
 import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
@@ -96,6 +97,7 @@ function ResultChart({ r, m, t }: { r: AnalysisBassJointResult; m: BassJointMode
 export function BassJointPanel({ t }: { t: T }) {
   const bj = useBassJointStore();
   const resultChannel = useToolsStore((s) => s.room.result?.channel ?? null);
+  const phoneSeries = useToolsStore((s) => s.room.result !== null && seriesUsesPhoneMic(s.room.result));
   const pointsWithIr = useToolsStore((s) => s.room.points.filter((p) => p.has_ir).length);
   const editZone = useDspStore((s) => s.editZone);
   const sumCap = useDspStore((s) => hasMeasureSumCap(s.caps));
@@ -108,7 +110,7 @@ export function BassJointPanel({ t }: { t: T }) {
   const eqLowBands = useDspStore((s) => s.eqLowBands);
   const eqOn = useDspStore((s) => s.modules.eq);
   const convOn = useDspStore((s) => s.modules.convolver);
-  const gate = bassJointGate(resultChannel, pointsWithIr);
+  const gate = bassJointGate(resultChannel, pointsWithIr, phoneSeries);
   const r = bj.result;
   const m = r ? chosenModel(r) : null;
   const cur = useMemo(
@@ -128,7 +130,7 @@ export function BassJointPanel({ t }: { t: T }) {
 
       {!gate.ok && (
         <p className="m-0 text-ink-muted" role="status" data-testid="bj-gate">
-          {gate.reason === "notBoth" ? t("bj.gate.notBoth") : t("bj.gate.fewPoints", { n: gate.points })}
+          {t(`bj.gate.${gate.reason}`, { n: gate.points })}
         </p>
       )}
 
@@ -290,7 +292,7 @@ export function BassJointPanel({ t }: { t: T }) {
             <button
               type="button"
               className="aq-btn h-[30px]"
-              disabled={empty || plan.overLimit || editZone !== 0 || running}
+              disabled={empty || plan.overLimit || editZone !== 0 || running || phoneSeries}
               onClick={() => bj.apply()}
               data-testid="bj-apply"
             >

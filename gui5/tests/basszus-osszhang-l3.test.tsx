@@ -203,6 +203,31 @@ describe("L3: feltételek", () => {
   });
 });
 
+describe("K30: telefonos pont a sorozatban", () => {
+  const setPhone = (micId: string) =>
+    act(() =>
+      useToolsStore.setState((prev) => {
+        const points = prev.room.points.map((p, i) => ({ ...p, mic_id: i === 0 ? micId : "mic1" }));
+        return { room: { ...prev.room, points, result: { ...prev.room.result, points } as never } };
+      })
+    );
+
+  it("nincs számolás és alkalmazás, a teendő kiírva; a pont törlése után újra van", () => {
+    renderMeasure(root);
+    openSection();
+    click(q("bj-run"));
+    deliver({ ...result("min_phase"), req: useBassJointStore.getState().req });
+    expect((q("bj-apply") as HTMLButtonElement).disabled).toBe(false);
+    setPhone("remote:phone:dev1:jack");
+    expect(q("bj-gate")?.textContent).toBe(translate("hu", "bj.gate.phone"));
+    expect(q("bj-run")).toBeNull();
+    expect((q("bj-apply") as HTMLButtonElement).disabled).toBe(true);
+    setPhone("mic1");
+    expect(q("bj-gate")).toBeNull();
+    expect((q("bj-apply") as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
 describe("L3: kérés és eredmény", () => {
   it("a kérés a motor alakját küldi a választott beállításokkal, és futás közben jelez", () => {
     renderMeasure(root);

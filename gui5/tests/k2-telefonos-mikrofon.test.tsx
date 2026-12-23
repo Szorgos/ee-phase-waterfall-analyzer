@@ -171,6 +171,15 @@ describe("K2: a telefonos mikrofonok listája", () => {
     expect((within(usb, "rmic-radio") as HTMLInputElement).disabled).toBe(false);
   });
 
+  it("K30: a rész „Kísérleti” jelölést kap, és mérés előtt kimondja, hogy korrekció nem készül; az „Ajánlott” sem mond mást", () => {
+    renderDialog();
+    ingest(devices(JACK));
+    expect(document.querySelector('[data-testid="rmic-experimental"]')?.textContent).toBe("Kísérleti");
+    const why = document.querySelector('[data-testid="rmic-experimental-why"]')?.textContent ?? "";
+    expect(why).toContain("csak tájékoztató, korrekció nem készül belőle");
+    expect(within(rowOf("phone:dev1:jack"), "rmic-recommended")!.title).toContain("Korrekció ebből a mérésből sem készül");
+  });
+
   it("angolul az angol név jelenik meg; a gépen tárolt (átnevezett) név előnyben van", () => {
     useAppStore.setState({ lang: "en" });
     useMicStore.setState({ loaded: true, names: { "phone:dev1:usb:umik-1": "Szobamikrofon" } });

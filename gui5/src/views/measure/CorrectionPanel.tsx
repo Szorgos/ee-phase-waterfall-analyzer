@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, ClipboardCheck, Download, HelpCircle, Rota
 import { PromptDialog } from "@/components/PromptDialog";
 import { saveCurrentRoomAsProfile } from "@/dsp/importApply";
 import { triggerTextDownload } from "@/dsp/presets";
-import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
+import { phoneNoticeKey, seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import {
   activeRoomResult,
   computeRoomAbMidbandDeltaDb,
@@ -145,6 +145,9 @@ export function CorrectionPanel({ t }: { t: T }) {
   // Minden számítás a bekapcsolt szűrőkkel; az A/B-becslés az alkalmazáskor bekapcsoltakkal
   const active = activeRoomResult(result, room.bandOff);
   const filters = roomFilterCounts(result, room.eqMode, room.bandOff);
+  // K30: telefonos ponttal nincs korrekció; a már élő korrekció A/B-je és visszavonása megmarad
+  const phoneSeries = seriesUsesPhoneMic(result);
+  const phoneKey = phoneSeries ? phoneNoticeKey(result) : null;
   const allOff = filters.total > 0 && filters.on === 0;
   const computedPreampDb = computeRoomPreampDb(active, room.eqMode, room.headroomDb);
   const abMidbandDelta = computeRoomAbMidbandDeltaDb(
@@ -228,6 +231,7 @@ export function CorrectionPanel({ t }: { t: T }) {
         </p>
       ) : (
         uncalibrated &&
+        !phoneSeries &&
         !room.loadedFromFile && (
           <div className="flex flex-col gap-1.5" data-testid="room-preserve-rec">
             <p className="m-0 text-[11px] text-ink-muted">{t("rw.preserveRecText")}</p>
@@ -296,23 +300,30 @@ export function CorrectionPanel({ t }: { t: T }) {
         </label>
       </div>
 
-      <SuggestedFilters
-        t={t}
-        lang={lang}
-        result={result}
-        eqMode={room.eqMode}
-        off={room.bandOff}
-        boostDb={roomSummedBoostDb(active, room.eqMode)}
-        preampDb={computedPreampDb}
-        onToggle={toggleRoomBand}
-        onAllOn={setAllRoomBandsOn}
-      />
+      {!phoneSeries && (
+        <SuggestedFilters
+          t={t}
+          lang={lang}
+          result={result}
+          eqMode={room.eqMode}
+          off={room.bandOff}
+          boostDb={roomSummedBoostDb(active, room.eqMode)}
+          preampDb={computedPreampDb}
+          onToggle={toggleRoomBand}
+          onAllOn={setAllRoomBandsOn}
+        />
+      )}
 
       <div className="flex flex-col gap-1.5">
-        <p className="m-0 text-[11px] text-ink-muted" role={allOff ? "status" : undefined} data-testid="room-apply-help">
-          {t(allOff ? "rw.filtersAllOff" : "rw.applyHelp")}
+        <p
+          id="room-apply-help"
+          className="m-0 text-[11px] text-ink-muted"
+          role={allOff || phoneKey ? "status" : undefined}
+          data-testid="room-apply-help"
+        >
+          {t(phoneKey ?? (allOff ? "rw.filtersAllOff" : "rw.applyHelp"))}
         </p>
-        {losesOwnBands && !allOff && (
+        {losesOwnBands && !allOff && !phoneSeries && (
           <div
             className="flex items-center gap-2 p-2 rounded-sm border border-warn/60 bg-warn/15 text-ink text-[11px]"
             role="status"
@@ -326,7 +337,8 @@ export function CorrectionPanel({ t }: { t: T }) {
           <button
             type="button"
             className="aq-btn h-[30px] text-[12px]"
-            disabled={allOff}
+            disabled={allOff || phoneSeries}
+            aria-describedby="room-apply-help"
             onClick={() => applyRoomCorrection(computedPreampDb)}
             data-testid="btn-room-apply"
           >
@@ -361,7 +373,7 @@ export function CorrectionPanel({ t }: { t: T }) {
           <button
             type="button"
             className="aq-btn h-[30px] text-[12px]"
-            disabled={!room.applied}
+            disabled={!room.applied || phoneSeries}
             onClick={() => setSaveProfileOpen(true)}
             data-testid="btn-room-save-profile"
           >

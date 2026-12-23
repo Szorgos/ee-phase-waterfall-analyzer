@@ -343,6 +343,41 @@ describe("S10-M3: a valódi panel és a profil", () => {
     expect(psMsgs()).toHaveLength(0);
   });
 
+  it("K30: telefonos ponttal nem kapcsolható be és nem állítható, az ok kiírva; a bekapcsolt kikapcsolható", () => {
+    const setMics = (...mics: string[]) =>
+      act(() =>
+        useToolsStore.setState((s) => ({
+          room: { ...s.room, result: { points: mics.map((mic_id, i) => ({ id: i + 1, snr_db: 40, peak_db: -6, mic_id })) } as never },
+        }))
+      );
+    const disabled = (id: string) => (byTestId(id) as HTMLButtonElement | HTMLInputElement).disabled;
+    putResult(fixture());
+    useDspStore.setState({ phaseSmooth: { enabled: false, sections: [{ f0: 60, q: 1 }], blocked: null } });
+    setMics("mic1", "remote:phone:d:jack");
+    render();
+    expect(byTestId("ps-phone")?.textContent).toBe(translate("hu", "meas.phoneMixedNotice"));
+    for (const id of ["ps-toggle", "ps-add", "ps-f0-0", "ps-q-0", "ps-remove-0"]) expect(disabled(id)).toBe(true);
+    // Az elemzés nézhető marad
+    expect(byTestId("ps-valley-0")?.textContent).toContain("Hz");
+    act(() => byTestId("ps-toggle")!.click());
+    expect(psMsgs()).toHaveLength(0);
+
+    // Már bekapcsolt simítás: csak a kikapcsolás megy
+    act(() => useDspStore.setState({ phaseSmooth: { enabled: true, sections: [{ f0: 60, q: 1 }], blocked: null } }));
+    expect(disabled("ps-toggle")).toBe(false);
+    expect(disabled("ps-f0-0")).toBe(true);
+    act(() => byTestId("ps-toggle")!.click());
+    expect(psMsgs()).toEqual([{ type: "set_phase_smooth", enabled: false, sections: [{ f0: 60, q: 1 }] }]);
+    expect(disabled("ps-toggle")).toBe(true);
+
+    // A telefonos pont nélkül minden a régi
+    setMics("mic1");
+    expect(byTestId("ps-phone")).toBeNull();
+    for (const id of ["ps-toggle", "ps-add", "ps-f0-0"]) expect(disabled(id)).toBe(false);
+    act(() => byTestId("ps-toggle")!.click());
+    expect(psMsgs()[1]).toEqual({ type: "set_phase_smooth", enabled: true, sections: [{ f0: 60, q: 1 }] });
+  });
+
   it("state: a fő lánc phase_smooth mezője frissít, a hiányzó (zóna-state) megtartja", () => {
     const ingest = useDspStore.getState().ingestServerMessage;
     ingest({ type: "state", phase_smooth: { enabled: true, sections: [{ f0: 70, q: 1.2 }], blocked: null } } as never);

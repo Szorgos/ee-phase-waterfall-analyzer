@@ -73,7 +73,13 @@ import {
   roomFilterCounts,
   type RoomBandOff,
 } from "@/dsp/roomMath";
-import { newSeriesAdvised, resultMeasuredAt } from "@/dsp/storedMeasurement";
+import {
+  newSeriesAdvised,
+  phoneNoticeKey,
+  resultMeasuredAt,
+  seriesUsesPhoneMic,
+  withoutPhoneCorrection,
+} from "@/dsp/storedMeasurement";
 import { clearRoomFilters, loadRoomFilters, pointsFromMeasurement, saveRoomFilters } from "@/store/roomFiltersPersist";
 import { setNativeKeepAwake } from "@/ws/nativeBridge";
 import { registerRoomMeasurementReader } from "@/dsp/eqTargetOverlay";
@@ -222,14 +228,14 @@ export function eqPayloadToRefineBand(b: EqBandPayload): RefineBand {
 
 /**
  * A terv, vagy `null`, ha nincs alkalmazható javaslat: fájlból betöltött mérés (a motor lánca már más lehet),
- * leállás, hiányzó kör, vagy ismeretlen csatorna külön bal / jobb EQ mellett.
+ * leállás, hiányzó kör, telefonos mérés (K30), vagy ismeretlen csatorna külön bal / jobb EQ mellett.
  */
 export function planRoomRefine(
   r: Pick<RoomCorrectionState, "result" | "loadedFromFile" | "eqMode" | "verifyChannel" | "headroomDb">,
   dsp: Pick<ReturnType<typeof useDspStore.getState>, "eqSplit" | "bands" | "bandsR">
 ): { round: number; plan: RoomRefinePlan; preampDb: number } | null {
   const res = r.result;
-  if (!res || r.loadedFromFile || res.refine_stop_reason) return null;
+  if (!res || r.loadedFromFile || res.refine_stop_reason || phoneNoticeKey(res)) return null;
   const round = res.refine_round;
   if (typeof round !== "number" || !Number.isFinite(round)) return null;
 
@@ -1354,7 +1360,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         // N8: lemezről visszatöltött mérésnél a böngésző mostani kalibrációja nem a mérésé, ezért az nem tartalék
         const calFile = m.cal_file ?? (m.restored === true ? null : (prev.room.cal?.fileName ?? null));
         const channel = sumResult ? (prev.room.result?.channel ?? "both") : m.channel;
-        const enriched: MeasurementResultMessage = { ...m, channel, cal_file: calFile };
+        const enriched: MeasurementResultMessage = { ...withoutPhoneCorrection(m), channel, cal_file: calFile };
         // S5-2: ellenőrző eredményben a polaritás-mezők az ellenőrző pontéi; a tárolt eredmény a nyers mérését őrzi
         const verifyLr = m.verify === true ? lrBassFields(m) : null;
         if (m.verify === true) {
@@ -2308,7 +2314,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     }
   },
 
-  loadSavedMeasurement: (data, eqMode, smoothing, filtersOff) => {
+  loadSavedMeasurement: (saved, eqMode, smoothing, filtersOff) => {
+    const data = withoutPhoneCorrection(saved);
     const loadedSmoothing: RoomSmoothing | null =
       smoothing === "var" || smoothing === 1 || smoothing === 3 || smoothing === 6 || smoothing === 12 ? smoothing : null;
     const hasSplit =
@@ -2360,7 +2367,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
 
   applyRoomCorrection: (preampDb) => {
     const r = get().room;
-    if (!r.result) return;
+    if (!r.result || seriesUsesPhoneMic(r.result)) return;   // K30: telefonos mérésből nincs korrekció
     // Minden javasolt szűrő kikapcsolva: nincs mit alkalmazni (a javaslat nélküli eredmény útja változatlan)
     const counts = roomFilterCounts(r.result, r.eqMode, r.bandOff);
     if (counts.total > 0 && counts.on === 0) return;

@@ -38,10 +38,20 @@ export interface BassJointSettings {
   mode: BassJointMode;
 }
 
-/** Felajánlható-e: „both” mérés kell, legalább 2 megtartott IR-ű ponttal. Ha nem, a hiányzó feltétel kulcsa. */
-export type BassJointGate = { ok: true; points: number } | { ok: false; reason: "notBoth" | "fewPoints"; points: number };
+/**
+ * Felajánlható-e: „both” mérés kell, legalább 2 megtartott IR-ű ponttal, telefonos pont nélkül (K30: a telefon bemenete
+ * a mélyet levághatja). Ha nem, a hiányzó feltétel kulcsa.
+ */
+export type BassJointGate =
+  | { ok: true; points: number }
+  | { ok: false; reason: "phone" | "notBoth" | "fewPoints"; points: number };
 
-export function bassJointGate(resultChannel: string | null | undefined, pointsWithIr: number): BassJointGate {
+export function bassJointGate(
+  resultChannel: string | null | undefined,
+  pointsWithIr: number,
+  phoneSeries = false
+): BassJointGate {
+  if (phoneSeries) return { ok: false, reason: "phone", points: pointsWithIr };
   if (resultChannel !== "both") return { ok: false, reason: "notBoth", points: pointsWithIr };
   if (pointsWithIr < 2) return { ok: false, reason: "fewPoints", points: pointsWithIr };
   return { ok: true, points: pointsWithIr };

@@ -7278,11 +7278,15 @@ static void sessionWithFakePhone() {
         CHECK(std::fabs(dr - ppm) < 2.0, "remote_mic_drift_ppm %.2f (várt %.0f)", dr, ppm);
         const auto f = jsonArr(res, "freqs"), a = jsonArr(res, "measured_dbs"), b = jsonArr(localRes, "measured_dbs");
         CHECK(!f.empty() && a.size() == f.size() && b.size() == f.size(), "görbék (%zu/%zu/%zu)", f.size(), a.size(), b.size());
-        double worst = 0.0;
-        for (size_t i = 0; i < f.size(); ++i)
+        double worst = 0.0, low = 0.0;   // K30: 100 Hz alatt külön (itt a szimulált telefon átvitele sík)
+        size_t lowN = 0;
+        for (size_t i = 0; i < f.size(); ++i) {
             if (f[i] >= 100.0 && f[i] <= 16000.0) worst = std::max(worst, std::fabs(a[i] - b[i]));
-        std::printf("   -> %+.0f ppm: a görbe legnagyobb eltérése a helyitől 100 Hz – 16 kHz: %.3f dB\n", ppm, worst);
+            if (f[i] >= 20.0 && f[i] < 100.0) { low = std::max(low, std::fabs(a[i] - b[i])); ++lowN; }
+        }
+        std::printf("   -> %+.0f ppm: a görbe legnagyobb eltérése a helyitől 100 Hz – 16 kHz: %.3f dB, 20 – 100 Hz: %.3f dB\n", ppm, worst, low);
         CHECK(worst < 1.0, "a telefonos görbe egyezik a helyivel (%.3f dB)", worst);
+        CHECK(lowN > 40 && low < 1.0, "a telefonos görbe 20 – 100 Hz között is egyezik a helyivel (%.3f dB, %zu pont)", low, lowN);
     };
     CHECK(s.startMeasurement(cfg, dev, err), "telefonos mérés indul");
     std::string res = waitFor(w, s, "measurement_result", 40.0);
@@ -7336,6 +7340,125 @@ static void sessionWithFakePhone() {
     CHECK(e.find("MIC_timeout") != std::string::npos, "ready nélkül: MIC_timeout (%s)", e.c_str());
     while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     CHECK(phone.saw("\"error\":\"timeout\""), "a telefon remote_mic_done timeout-ot kap");
+}
+
+/**
+ * K30: a telefonos mérés csak nézhető. Ha a sorozatban telefonos pont van, a görbék megmaradnak, de a motor nem ad sávot,
+ * előerősítést, mélyvágást, basszus-bemenetet és finomítást. A telefonos pont törlése után az eredmény betűre az, ami a
+ * telefonos pont nélkül volt.
+ */
+static void testK30PhoneViewOnly() {
+    std::printf("[K30] Telefonos mérés: a görbe látszik, korrekció nem készül belőle\n");
+    FakeWorld w;
+    w.roomL.delayMs = w.roomR.delayMs = 3.0f;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    w.roomL.acousticFilters = { { 1, 60.0f, 8.0f, 4.0f }, { 1, 320.0f, 6.0f, 2.0f } };
+    w.roomR.acousticFilters = { { 1, 90.0f, 7.0f, 4.0f } };
+    auto hub = std::make_shared<Hub>();
+    auto deps = [&](bool store) {
+        SessionDeps d = fakeDeps(w);
+        d.remoteHub = hub;
+        d.chainEq = [&w]() {
+            std::lock_guard<std::mutex> lk(w.mu);
+            ChainEq c;
+            c.eqOn = true;
+            for (const auto& b : w.chainEq) {
+                ee_analyzer::EqBandPod p{};
+                p.type = b.type; p.freq = b.freq; p.gainDb = b.gainDb; p.q = b.q; p.width = 4.0f;
+                c.bands.push_back(p);
+            }
+            return c;
+        };
+        if (store) d.storeDir = testTempDir() + "/k30";
+        return d;
+    };
+    auto sess = std::make_unique<MeasurementSession>(deps(false));
+    FakePhone phone;
+    phone.hub = hub;
+    phone.w = &w;
+    phone.start();
+    hub->announce(7, "dev", pj(announceJson(true)));
+    hub->setPathResult("phone:abc:usb:umik-1", RemotePathRecord{ "verified", "verified", 0, 48000 });
+    MeasureConfig cfg;
+    cfg.durationSec = 1.0f;
+    cfg.channel = "both";
+    cfg.targetType = "flat";
+    cfg.keepIr = true;
+    std::string err;
+    auto measure = [&](bool remote, bool append, bool verify) {
+        { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+        CHECK(sess->startMeasurement(cfg, remote ? "remote:phone:abc:usb:umik-1" : "mic1", err, append, verify), "K30 mérés indul (%s)", err.c_str());
+        const std::string r = waitFor(w, *sess, "measurement_result", 40.0);
+        while (sess->busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(!r.empty() && (r.find("\"remote_mic\":true") != std::string::npos) == remote, "K30 eredmény (%.200s)", r.c_str());
+        return r;
+    };
+    auto recompute = [&] {
+        { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+        CHECK(sess->recompute(cfg, err), "K30 újraszámolás (%s)", err.c_str());
+        return waitFor(w, *sess, "measurement_result", 5.0);
+    };
+    auto has = [](const std::string& j, const char* t) { return j.find(t) != std::string::npos; };
+    auto viewOnly = [&](const std::string& r, const char* what) {
+        CHECK(has(r, "\"bands\":[]") && has(r, "\"bands_left\":[]") && has(r, "\"bands_right\":[]"), "K30 %s: nincs sáv", what);
+        CHECK(jsonNum(r, "recommended_preamp_db") == 0.0 && jsonNum(r, "recommended_subsonic_hz") == 0.0, "K30 %s: nincs előerősítés és mélyvágás", what);
+        CHECK(has(r, "\"skipped_dips\":[]") && !has(r, "Javaslat:") && !has(r, "Korrekció alkalmazása") && !has(r, "korrekció nem szükséges"),
+              "K30 %s: a szövegben sincs javaslat, és azt sem mondja, hogy nem kell korrekció", what);
+        CHECK(has(r, "korrekció nem készül belőle") && has(r, "no correction is made from it"), "K30 %s: az összefoglaló kimondja, miért", what);
+        CHECK(jsonArr(r, "measured_dbs").size() == jsonArr(r, "freqs").size() && jsonArr(r, "measured_left_dbs").size() > 100, "K30 %s: a görbék megvannak", what);
+        CHECK(!std::isnan(jsonNum(r, "lr_delay_ms")), "K30 %s: a bal–jobb késés megmarad", what);
+        CHECK(sess->bassPairInputs({}).empty(), "K30 %s: nincs bemenet a basszus-javaslathoz", what);
+    };
+
+    // Helyi sorozat: van javaslat
+    const std::string first = measure(false, false, false);
+    const auto bl = jsonBandArr(first, "bands_left");
+    CHECK(!jsonBandArr(first, "bands").empty() && evalBandsAt(bl, 60.0f) < -5.0f && has(first, "Javaslat:"), "K30 helyi mikrofon: van javaslat");
+    CHECK(sess->bassPairInputs({}).size() == 1, "K30 helyi mikrofon: van bemenet a basszus-javaslathoz");
+    const std::string local = recompute();
+
+    // Vegyes sorozat, újraszámolva is; a telefonos pont törlése után az eredmény betűre a régi
+    viewOnly(measure(true, true, false), "vegyes sorozat");
+    viewOnly(recompute(), "vegyes sorozat újraszámolva");
+    { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+    CHECK(sess->deletePoint(2, cfg, err), "K30 a telefonos pont törölhető (%s)", err.c_str());
+    const std::string again = waitFor(w, *sess, "measurement_result", 5.0);
+    CHECK(!local.empty() && again == local, "K30 a telefonos pont törlése után az eredmény betűre a helyi sorozaté");
+    CHECK(sess->bassPairInputs({}).size() == 1, "K30 a törlés után a basszus-javaslat bemenete is megvan");
+
+    // Finomítás: helyi ellenőrzésből van ajánlat; telefonosból nincs, és a telefonos kör nem számít körnek
+    auto setChain = [&](float g) { std::lock_guard<std::mutex> lk(w.mu); w.chainEq = { { 1, 60.0f, g, 4.0f } }; };
+    setChain(-3.0f);
+    const std::string v1 = measure(false, false, true);
+    CHECK(has(v1, "\"refine_round\":2") && has(v1, "\"refine_bands\":[{") && !std::isnan(jsonNum(v1, "verify_residual_rms_db")), "K30 helyi ellenőrzés: van finomítás");
+    setChain(-4.0f);
+    const std::string vp = measure(true, false, true);
+    CHECK(!has(vp, "refine_round") && !has(vp, "refine_bands") && !has(vp, "refine_preamp_db") && u2JsonStr(vp, "refine_stop_reason") == "nothing_to_refine",
+          "K30 telefonos ellenőrzés: nincs finomítás (%s)", u2JsonStr(vp, "refine_stop_reason").c_str());
+    CHECK(!has(vp, "residual_rms") && has(vp, "\"verify_low_snr\":false") && !jsonArr(vp, "verify_measured_dbs").empty(),
+          "K30 telefonos ellenőrzés: a görbe látszik, értékelés nincs");
+    CHECK(jsonBandArr(vp, "bands_left").size() == bl.size() && jsonNum(vp, "recommended_preamp_db") == jsonNum(local, "recommended_preamp_db"),
+          "K30 telefonos ellenőrzés: a helyi mérés javaslata megmarad");
+    setChain(-5.0f);
+    const std::string v2 = measure(false, false, true);
+    CHECK(static_cast<int>(jsonNum(v2, "verify_round")) == 2 && std::fabs(jsonNum(v2, "refine_prev_rms_db") - jsonNum(v1, "verify_residual_rms_db")) < 0.02,
+          "K30 a következő helyi ellenőrzés a 2. kör, az előző helyi körrel összevetve (%d, %.2f)", static_cast<int>(jsonNum(v2, "verify_round")),
+          jsonNum(v2, "refine_prev_rms_db"));
+
+    viewOnly(measure(true, false, false), "telefonos sorozat");
+
+    // Visszatöltés: a telefonos pont a program újraindítása után sem ad javaslatot
+    sess = std::make_unique<MeasurementSession>(deps(true));
+    measure(false, false, false);
+    measure(true, true, false);
+    CHECK(sess->waitSaved(5000), "K30 a mérések mentve");
+    sess.reset();
+    sess = std::make_unique<MeasurementSession>(deps(true));
+    CHECK(sess->waitSaved(5000) && sess->pointCount() == 2, "K30 a két pont visszatöltve (%zu)", sess->pointCount());
+    const std::string back = recompute();
+    CHECK(has(back, "\"restored\":true") && !has(back, "\"remote_mic\""), "K30 visszatöltött eredmény");
+    viewOnly(back, "visszatöltött vegyes sorozat");
+    std::printf("   -> K30 rendben\n");
 }
 
 } // namespace k2remote
@@ -9115,6 +9238,12 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: a K25 szakasz sikeres\n");
         return 0;
     }
+    // "test_room k30": a telefonos mérésből nem készül korrekció (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "k30") {
+        k2remote::testK30PhoneViewOnly();
+        std::printf("\nSIKER: a K30 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room k23": a brumm nélküli zajhatár és a részleges ellenőrző kör
     if (argc > 1 && std::string(argv[1]) == "k23") {
         testK23HumNoise();
@@ -9219,6 +9348,7 @@ int main(int argc, char** argv) {
     k2remote::goldenLocalSignal();
     k2remote::sessionWithFakePhone();
     k2remote::testK25DigitalSilence();
+    k2remote::testK30PhoneViewOnly();
 
     std::printf("\n==========================================\n");
     std::printf("SIKER: Minden szobamérő mag teszt sikeres!\n");

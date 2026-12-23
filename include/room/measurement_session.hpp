@@ -751,6 +751,7 @@ public:
         std::vector<Raw> raws;
         {
             std::lock_guard<std::mutex> lk(pointsMu_);
+            if (anyPhonePoint(points_)) return raws;   // K30: telefonos ponttal nincs basszus-javaslat (NO_POINTS)
             for (const auto& p : points_) {
                 if (!filterIds.empty() && std::find(filterIds.begin(), filterIds.end(), p.id) == filterIds.end())
                     continue;
@@ -961,6 +962,7 @@ private:
         c.chain = p.chain;
         c.hasChain = p.hasChain;
         c.meta = p.meta;
+        c.phoneMic = p.phoneMic;
         c.hasIr = std::any_of(p.irs.begin(), p.irs.end(), [](const StoredIr& s) { return !s.ir.empty(); });
         return c;
     }
@@ -1589,6 +1591,7 @@ private:
         StoredPoint pt;
         pt.channel = cfg.channel;
         if (persist_) pt.meta = pointMeta(cfg, device, output);
+        pt.phoneMic = remote;
         if (!both) {
             humStep(rec, origin, humA);
             cfg.humRms = humIn(rec, sweepAt);
@@ -1670,7 +1673,8 @@ private:
                 if (!append) {
                     // U2: megváltozott lánccal új kör kezdődik (az eddigi a körök közé kerül); ugyanazzal a lánccal
                     // az ismételt mérés a kör pontjait cseréli (törölt pontsornál a legutóbbi lezárt kört)
-                    if (!verifyPoints_.empty()) {
+                    // K30: a telefonos kör nem számít körnek (nincs belőle finomítás, és a maradéka sem vethető össze)
+                    if (!verifyPoints_.empty() && !anyPhonePoint(verifyPoints_)) {
                         if (!sameRound(verifyPoints_.back(), pt.hasChain, pt.chain))
                             verifyHistory_.push_back(summarizeVerify(verifyPoints_));
                     } else if (!verifyHistory_.empty() &&
@@ -1880,6 +1884,11 @@ private:
             // Közös előerősítés a két csatornára: a kettő közül a negatívabb, hogy az L/R egyensúly ne tolódjon el
             avg.recommendedPreampDb = std::min(avgL.recommendedPreampDb, avgR.recommendedPreampDb);
         }
+        if (anyPhonePoint(pts)) {
+            withoutSuggestion(avg);
+            withoutSuggestion(avgL);
+            withoutSuggestion(avgR);
+        }
         // S5-2: a polaritás-ellenőrzés egyetlen helyről (a pontsor első pontjáról) szól, több pontot nem von össze.
         // Ellenőrző mérés eredményében az első ellenőrző ponté: az szólt a bekapcsolt lánccal (a szoftveres fordítással).
         LrBassCheck lrBass;
@@ -1895,6 +1904,21 @@ private:
         post(resultJson(effCfg, avg, pLr, pL, pR, lrLevelDiffDb, pts, isRecompute, irDropped, hasVerify ? &vb : nullptr, &aux,
                         lrBass.valid ? &lrBass : nullptr));
         return true;
+    }
+
+    /**
+     * K30: a telefonos mérés csak nézhető (a telefon a mélyet és a magasat levághatja). A görbék maradnak, a javaslat
+     * üres; a szöveges összefoglaló minden kliensnek megmondja, miért.
+     */
+    static void withoutSuggestion(MeasureResult& r) {
+        r.correctionBands.clear();
+        r.skippedDips.clear();
+        r.recommendedPreampDb = 0.0f;
+        const std::string snr = std::to_string(static_cast<int>(std::round(r.snrDb)));
+        r.humanSummaryHu = "A mérés elkészült (jel-zaj viszony: " + snr +
+                           " dB).\n• A telefonos mérés kísérleti, csak tájékoztató: korrekció nem készül belőle.";
+        r.humanSummaryEn = "Measurement complete (signal-to-noise ratio: " + snr +
+                           " dB).\n• Phone measurement is experimental and for information only: no correction is made from it.";
     }
 
     /**
@@ -1989,6 +2013,13 @@ private:
         vb.snrDropDb = r.snrDb - minSnr;
         vb.preampDb = preamp;
         vb.lowSnr = !std::isnan(preamp) && preamp < kVerifyPreampWarnDb && vb.snrDropDb >= kVerifySnrDropWarnDb;
+        // K30: ha a nyers vagy az ellenőrző mérés telefonos, a görbe látszik, de nincs belőle eltérés, hangerőtanács és
+        // finomítás. A verify_residual_rms_* ilyenkor nem megy ki (a felület ebből ismeri fel a telefonos kört).
+        if (anyPhonePoint(vpts) || anyPhonePoint(basePts)) {
+            vb.residualRms = vb.residualRmsL = vb.residualRmsR = NAN;
+            vb.beforeResidualRms = vb.beforeResidualRmsL = vb.beforeResidualRmsR = NAN;
+            vb.lowSnr = false;
+        }
         bool allChain = true;
         for (const auto& p : vpts) allChain = allChain && p.hasChain;
         if (allChain) evaluateRefine(vb, cfg, r, rl, rr, vpts, raw, rawL, rawR, hist, basePts);
@@ -2013,6 +2044,7 @@ private:
         if (vpts.empty()) return;
         vb.hasRefine = true;
         vb.round = static_cast<int>(hist.size()) + 1;
+        if (anyPhonePoint(vpts) || anyPhonePoint(basePts)) { vb.stop = RefineStop::NothingToRefine; return; }   // K30
         const ChainEq& chain = vpts.front().chain;
         std::string vch = vpts.front().channel;
         for (const auto& p : vpts) {
@@ -2517,8 +2549,10 @@ private:
         // ismeretlen): a felület 0-t kap. A bal–jobb különbség ("both") külön mezőben, tájékoztatásul.
         o << ",\"delay_ms\":0,\"inverted\":false";
         // S2b: javasolt védő mélyvágás (Hz, 0 = nincs javaslat) a hangfal alsó pontjából; kétcsatornás mérésnél a
-        // kisebbik alsó pont számít, hogy a tűrés mindkét hangfalra teljesüljön
-        {
+        // kisebbik alsó pont számít, hogy a tűrés mindkét hangfalra teljesüljön. K30: telefonos ponttal nincs javaslat.
+        if (anyPhonePoint(pts)) {
+            o << ",\"recommended_subsonic_hz\":0";
+        } else {
             double f6 = r.speakerLowCutoffHz;
             if (rl && rr) f6 = std::min({ f6, static_cast<double>(rl->speakerLowCutoffHz), static_cast<double>(rr->speakerLowCutoffHz) });
             const double gridLo = r.smoothedResponse.empty() ? 0.0 : static_cast<double>(r.smoothedResponse.front().freq);

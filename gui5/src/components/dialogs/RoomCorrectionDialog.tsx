@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { translate, type LangCode } from "@/i18n";
-import { ageDays, calDiffers, measuredSpan, micDiffers, resolvedMicId, resultUsesPhoneMic } from "@/dsp/storedMeasurement";
+import { ageDays, calDiffers, measuredSpan, micDiffers, phoneNoticeKey, resolvedMicId } from "@/dsp/storedMeasurement";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { hasMicCalStore, useMicStore } from "@/store/micStore";
@@ -494,8 +494,8 @@ export function RoomCorrectionDialog() {
       />
     ) : null;
   const hasPoints = room.points.length > 0;
-  const phoneLow =
-    (done || vdone) && room.result && resultUsesPhoneMic(room.result) ? t("meas.phoneLowNotice") : null;
+  const phoneKey = (done || vdone) && room.result ? phoneNoticeKey(room.result) : null;
+  const phoneLow = phoneKey ? t(phoneKey) : null;
 
   return (
     <>

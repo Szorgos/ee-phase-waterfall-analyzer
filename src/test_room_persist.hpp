@@ -73,12 +73,13 @@ static bool same(const StoredIr& a, const StoredIr& b) {
            bits(peak, b.peak) && bits(sweep, b.sweepSec) && pre == b.pre;
 }
 static const char* diff(const StoredPoint& a, const StoredPoint& b) {
-    const auto& [id, ch, raw, rl, rr, snr, peak, lr, lrBass, irs, hasIr, pre, chain, hasChain, meta] = a;
+    const auto& [id, ch, raw, rl, rr, snr, peak, lr, lrBass, irs, hasIr, pre, chain, hasChain, meta, phone] = a;
     const auto& [lv, ld, lp] = lr;
     const auto& [bv, bn, bi, bl] = lrBass;
     const auto& [at, mid, mname, cal, out, algo, restored] = meta;
     (void)hasIr;      // az újraszámoló másolat jelzője, nem mentődik
     (void)restored;   // a betöltés állítja
+    if (phone != b.phoneMic) return "phoneMic";
     if (id != b.id) return "id";
     if (ch != b.channel) return "channel";
     if (!same(raw, b.rawResponse)) return "rawResponse";
@@ -188,6 +189,8 @@ static MeasState fullState() {
     s.points[0].rawResponse[6].magDb = std::nextafter(0.1f, 1.0f);
     s.points[1].snrDb = NAN;
     s.points[1].chainPreampDb = NAN;
+    s.points[1].meta.micId = "remote:phone:abc:usb:mic";   // K30: a telefonos jelleg betöltés után is megvan
+    s.points[1].phoneMic = true;
     s.points[2].lr = {};
     s.points[2].lrBass = {};
     s.points[2].irs.clear();

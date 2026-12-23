@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { computeRoomCorrectedCurve } from "@/dsp/roomMath";
 import { smoothSpectrum, smoothingToFraction, type DisplaySmoothing } from "@/dsp/roomSmoothing";
+import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { isSumVerifyRound, useToolsStore, type RoomEqMode } from "@/store/toolsStore";
@@ -160,6 +161,7 @@ export function RoomCurveCanvas({
           add("verified", vLabel("verify.legendAvg"), COLOR.left, "verified", result.verify_measured_dbs);
         }
       }
+      if (seriesUsesPhoneMic(result)) return out;   // K30: nincs korrekció, így „korrigált” görbe sem
       add("corrected-l", tr("rw.legendCorrectedL"), COLOR.left, "corrected", computeRoomCorrectedCurve(dispL, result.bands_left!, freqs));
       add("corrected-r", tr("rw.legendCorrectedR"), COLOR.right, "corrected", computeRoomCorrectedCurve(dispR, result.bands_right!, freqs));
     } else {

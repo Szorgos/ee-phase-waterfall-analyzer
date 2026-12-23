@@ -16,8 +16,12 @@ vi.mock("@/dsp/presets", async (orig) => {
   const real = await orig<typeof import("@/dsp/presets")>();
   return { ...real, triggerTextDownload: (_name: string, content: string) => downloads.push(content) };
 });
+const sent: Array<{ type: string }> = [];
 vi.mock("@/ws/session", () => ({
-  sendEngineMessage: () => true,
+  sendEngineMessage: (m: { type: string }) => {
+    sent.push(m);
+    return true;
+  },
   sendEngineBinary: () => true,
   changeLanguageAndSync: () => {},
   changeTargetAndReconnect: () => {},
@@ -34,6 +38,7 @@ import { useSystemStore } from "@/store/systemStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { CorrectionPanel } from "@/views/measure/CorrectionPanel";
 import { MeasureStage } from "@/views/measure/MeasureStage";
+import { VerifyPanel } from "@/views/measure/VerifyPanel";
 import { click, loadI18nAndRo, q, resetMeasure } from "./measureHarness";
 
 const INITIAL_TOOLS = useToolsStore.getState();
@@ -82,6 +87,7 @@ let root: Root;
 
 beforeEach(() => {
   downloads.length = 0;
+  sent.length = 0;
   localStorage.clear();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -121,30 +127,118 @@ const renderDialog = () => {
 };
 
 describe("K27/4: telefonos mikrofonnal mért sorozat", () => {
-  const cases: Array<[string, MeasurementResultMessage, boolean]> = [
-    ["laptopos", result([LAPTOP, LAPTOP]), false],
-    ["telefonos", result([PHONE]), true],
-    ["vegyes, a telefonos pont az utolsó", result([LAPTOP, PHONE]), true],
-    ["vegyes, a laptopos pont az utolsó (nincs remote_mic)", result([PHONE, LAPTOP]), true],
-    ["visszatöltött telefonos (nincs remote_mic)", result([PHONE, LAPTOP], { restored: true }), true],
-    ["visszatöltött laptopos", result([LAPTOP], { restored: true }), false],
+  // K30: a felirat csak telefonos sorozatnál, illetve vegyesnél (itt a telefonos pont törlésével újra van korrekció)
+  const cases: Array<[string, MeasurementResultMessage, string | null]> = [
+    ["laptopos", result([LAPTOP, LAPTOP]), null],
+    ["telefonos", result([PHONE]), "meas.phoneLowNotice"],
+    ["vegyes, a telefonos pont az utolsó", result([LAPTOP, PHONE]), "meas.phoneMixedNotice"],
+    ["vegyes, a laptopos pont az utolsó (nincs remote_mic)", result([PHONE, LAPTOP]), "meas.phoneMixedNotice"],
+    ["visszatöltött telefonos (nincs remote_mic)", result([PHONE], { remote_mic: undefined, restored: true }), "meas.phoneLowNotice"],
+    ["visszatöltött laptopos", result([LAPTOP], { restored: true }), null],
     // A telefonos pont törlése utáni újraszámolás a legutóbbi mérés beállításával megy: a pontok a mérvadók
-    ["a telefonos pont törölve, a remote_mic ott maradt", result([LAPTOP], { remote_mic: true, recomputed: true }), false],
+    ["a telefonos pont törölve, a remote_mic ott maradt", result([LAPTOP], { remote_mic: true, recomputed: true }), null],
   ];
 
-  it.each(cases)("%s", (_name, msg, phone) => {
+  it.each(cases)("%s", (_name, msg, key) => {
     ingest(msg);
     renderPanel();
-    expect(q("meas-phone-low")?.textContent ?? null).toBe(phone ? tt("meas.phoneLowNotice") : null);
+    const phone = key !== null;
+    expect(q("meas-phone-low")?.textContent ?? null).toBe(key ? tt(key) : null);
     expect(q("subsonic-rec") === null).toBe(phone);
     expect(q("btn-subsonic-rec-apply") === null).toBe(phone);
+    // A gomb tiltott, és ugyanaz az ok áll mellette; a javasolt szűrők listája nem látszik
+    expect((q("btn-room-apply") as HTMLButtonElement).disabled).toBe(phone);
+    expect(q("room-apply-help")?.textContent).toBe(tt(key ?? "rw.applyHelp"));
+    expect(q("room-filters") === null).toBe(phone);
+    // A tároló sem küld korrekciót, akárhonnan hívják
+    act(() => useToolsStore.getState().applyRoomCorrection(-3));
+    expect(sent.some((m) => m.type === "apply_measurement")).toBe(!phone);
   });
 
-  it("telefonos ellenőrző mérés laptopos sorozaton: felirat van, a javaslat marad", () => {
-    ingest(result([LAPTOP], { remote_mic: true, verify: true, verify_point_count: 1 }));
+  it("a felirat kimondja, hogy kísérleti és nem készül belőle korrekció", () => {
+    for (const key of ["meas.phoneLowNotice", "meas.phoneMixedNotice"]) {
+      expect(tt(key)).toContain("kísérleti, csak tájékoztató");
+      expect(tt(key).toLowerCase()).toContain("korrekció nem készül belőle");
+      expect(translate("en", key).toLowerCase()).toContain("no correction is made from it");
+    }
+    expect(tt("meas.phoneMixedNotice")).toContain("A telefonos pontok törlése után a korrekció újra elérhető");
+  });
+
+  it("a motor rövid mondata nem ismétlődik a felirat mellett", () => {
+    const hu = "A mérés elkészült (jel-zaj viszony: 30 dB).\n• A telefonos mérés kísérleti, csak tájékoztató: korrekció nem készül belőle.\n• Bal–jobb összevetés: a két hangszóró hangja egyszerre érkezik.";
+    ingest(result([PHONE], { bands: [], human_summary_hu: hu }));
     renderPanel();
-    expect(q("meas-phone-low")).not.toBeNull();
-    expect(q("btn-subsonic-rec-apply")).not.toBeNull();
+    const text = q("meas-summary")?.textContent ?? "";
+    expect(text.split("telefonos mérés kísérleti")).toHaveLength(2);
+    expect(text).toContain("Bal–jobb összevetés");
+  });
+
+  it("a telefonos pont törlése után a motor javaslata újra alkalmazható", () => {
+    ingest(result([LAPTOP, PHONE], { bands: [], recommended_preamp_db: 0 }));
+    renderPanel();
+    expect((q("btn-room-apply") as HTMLButtonElement).disabled).toBe(true);
+    ingest(result([LAPTOP], { recomputed: true }));
+    expect((q("btn-room-apply") as HTMLButtonElement).disabled).toBe(false);
+    click(q("btn-room-apply"));
+    const m = sent.find((x) => x.type === "apply_measurement") as unknown as { bands: unknown[] };
+    expect(m.bands).toHaveLength(1);
+  });
+
+  it("a már élő korrekció telefonos pont után is visszavonható, profilként nem menthető", () => {
+    ingest(result([LAPTOP]));
+    renderPanel();
+    click(q("btn-room-apply"));
+    expect((q("btn-room-undo") as HTMLButtonElement).disabled).toBe(false);
+    ingest(result([LAPTOP, PHONE], { bands: [] }));
+    expect((q("btn-room-undo") as HTMLButtonElement).disabled).toBe(false);
+    expect((q("btn-room-ab") as HTMLButtonElement).disabled).toBe(false);
+    expect((q("btn-room-save-profile") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  const REFINE = {
+    verify_point_count: 1,
+    verify_points: [{ id: 9, snr_db: 30, peak_db: -12 }],
+    verify_measured_dbs: FREQS.map(() => 0),
+    verify_round: 1,
+    refine_max_rounds: 3,
+    refine_round: 2,
+    refine_bands: [{ type: 1, freq: 100, gainDb: -4, q: 1, mode: 0, slope: 0, width: 4 }],
+    refine_preamp_db: 0,
+  } as Partial<MeasurementResultMessage>;
+  // A motor a telefonos körhöz nem számol eltérést, és finomítás nélkül áll le
+  const STOPPED: Partial<MeasurementResultMessage> = { ...REFINE, refine_round: undefined, refine_bands: undefined, refine_stop_reason: "nothing_to_refine" };
+
+  it.each([
+    ["friss telefonos ellenőrzés (régebbi motor javaslatával is)", { ...REFINE, remote_mic: true, verify: true, verify_residual_rms_db: 2 }, true],
+    ["friss telefonos ellenőrzés", { ...STOPPED, remote_mic: true, verify: true }, true],
+    ["újraszámolva, remote_mic nélkül", { ...STOPPED, recomputed: true }, true],
+    ["helyi ellenőrzés", { ...REFINE, verify: true, verify_residual_rms_db: 2, verify_before_residual_rms_db: 3 }, false],
+    ["helyi ellenőrzés, a remote_mic ott maradt", { ...REFINE, remote_mic: true, recomputed: true, verify_residual_rms_db: 2 }, false],
+  ] as Array<[string, Partial<MeasurementResultMessage>, boolean]>)("finomítás: %s", (_name, over, phone) => {
+    ingest(result([LAPTOP], over));
+    act(() => {
+      useToolsStore.setState((p) => ({ room: { ...p.room, verifyChannel: "left" } }));
+      root.render(
+        <>
+          <MeasureStage />
+          <CorrectionPanel t={tt} />
+          <VerifyPanel t={tt} />
+        </>
+      );
+    });
+    expect(q("meas-phone-low")?.textContent ?? null).toBe(phone ? tt("meas.phoneVerifyNotice") : null);
+    expect(q("verify-phone")?.textContent ?? null).toBe(phone ? tt("meas.phoneVerifyNotice") : null);
+    expect(q("btn-verify-apply") === null).toBe(phone);
+    expect(q("verify-rms") === null).toBe(phone);
+    expect(q("verify-bands") === null || !phone).toBe(true);
+    expect(q("verify-stop")).toBeNull();
+    let applied = false;
+    act(() => {
+      applied = useToolsStore.getState().applyRoomRefine();
+    });
+    expect(applied).toBe(!phone);
+    // A nyers (helyi) mérés korrekciója nem függ az ellenőrzés mikrofonjától
+    expect((q("btn-room-apply") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("a korábban alkalmazott mélyvágás visszavonása telefonos pont után is megmarad", () => {
@@ -174,6 +268,27 @@ describe("K27/4: telefonos mikrofonnal mért sorozat", () => {
     act(() => useToolsStore.getState().loadSavedMeasurement(saved));
     expect(q("meas-phone-low")).not.toBeNull();
     expect(q("subsonic-rec")).toBeNull();
+    expect((q("btn-room-apply") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("a korábban mentett telefonos mérés fájljából a javaslat és a „Javaslat:” sor kimarad", () => {
+    renderDialog();
+    act(() =>
+      useToolsStore.getState().loadSavedMeasurement(
+        result([], {
+          points: [{ id: 1, snr_db: 30, peak_db: -12 }] as MeasurementPointSummary[],
+          remote_mic: true,
+          human_summary_hu: "A mérés elkészült.\n• Javaslat: a 60 Hz körüli szobai kiemelés csökkentése 6.0 dB-lel.",
+        })
+      )
+    );
+    renderPanel();
+    const saved = useToolsStore.getState().room.result!;
+    expect(saved.bands).toEqual([]);
+    expect(saved.recommended_preamp_db).toBe(0);
+    expect(saved.measured_dbs).toHaveLength(FREQS.length);
+    expect(q("meas-summary")?.textContent).not.toContain("Javaslat");
+    expect((q("btn-room-apply") as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
