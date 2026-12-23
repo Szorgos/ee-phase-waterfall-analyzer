@@ -1,3 +1,89 @@
+### Újdonságok (5.3.0)
+
+**Letöltés (5.3.0):**
+- Windows 10 és 11 (64 bit): [Aqulify-Setup-5.3.0.exe](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.3.0/Aqulify-Setup-5.3.0.exe) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.3.0/Aqulify-Setup-5.3.0.exe.sha256))
+- macOS 12+ (Apple Silicon és Intel): [Aqulify-5.3.0-macOS.dmg](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.3.0/Aqulify-5.3.0-macOS.dmg) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.3.0/Aqulify-5.3.0-macOS.dmg.sha256))
+- Linux (bármely disztribúció, `bash install.sh`): [Aqulify-Linux-5.3.0.tar.gz](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.3.0/Aqulify-Linux-5.3.0.tar.gz) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.3.0/Aqulify-Linux-5.3.0.tar.gz.sha256))
+- Fedora: [aqulify-5.3.0-1.fc45.x86_64.rpm](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.3.0/aqulify-5.3.0-1.fc45.x86_64.rpm) · Debian / Ubuntu: [aqulify_5.3.0-1_amd64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.3.0/aqulify_5.3.0-1_amd64.deb) · Arch: [aqulify-5.3.0-1-x86_64.pkg.tar.zst](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.3.0/aqulify-5.3.0-1-x86_64.pkg.tar.zst)
+- Raspberry Pi 4 / 5 (Raspberry Pi OS, 64 bit): [aqulify_5.3.0-1.pi1_arm64.deb](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.3.0/aqulify_5.3.0-1.pi1_arm64.deb) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.3.0/aqulify_5.3.0-1.pi1_arm64.deb.sha256)) · útmutató: `docs/pi.md`
+- Android-alkalmazás 1.8.0 (változatlan, az 5.1.0-s kiadásban): [Aqulify-Remote-1.8.0.apk](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk) ([sha256](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/download/v5.1.0/Aqulify-Remote-1.8.0.apk.sha256))
+- Mindig a legújabb: [Windows](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Setup.exe) · [macOS](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-macOS.dmg) · [Linux](https://github.com/Szorgos/ee-phase-waterfall-analyzer/releases/latest/download/Aqulify-Linux.tar.gz)
+
+Ez a kiadás a szobamérést és a hangszórók védelmét viszi előre, és sok apró javítást hoz a mindennapi zenehallgatáshoz. Köszönjük a visszajelzéseket: több változás ezekből született. Az Android-alkalmazás nem változott (1.8.0).
+
+**Szobamérés (kísérleti)**
+- **Megbízhatóbb mély basszus:** a mérés 50 Hz alatt pontosabb. Ismert, egyenletes jelúton mérve a legnagyobb eltérés 0,42 dB-ről 0,04 dB-re csökkent.
+- **Látod, mit ért a korrekció:** alkalmazás után ellenőrző mérést indíthatsz, és a program ebből finomító szűrőket javasol. A javasolt szűrőket egyenként is ki- és bekapcsolhatod.
+- **A hangfalad jellege megmaradhat:** a „Hangzást megőrző” cél csak a szoba hibáit javítja.
+- **A mérésed nem vész el:** a program újraindítása után is folytathatod.
+- **Tisztább mérés zúgó környezetben:** a program felismeri az állandó hálózati brummot (50 vagy 60 Hz), és kivonja a felvételből. Hosszabb mérőjelet is választhatsz.
+- **Összehangolt basszus:** a Basszus-összhang a két hangfal mély hangjait együtt hangolja egy hallgatóhelyre, és előre megmutatja a várható eredményt.
+- **Védettebb hangfalak:** a mélyvágás 10 és 60 Hz között 1 Hz-enként állítható, és mérés után a program javaslatot ad rá.
+- **Megbízhatóbb mérés késleltetett kimeneteken:** a mérés a kimenet tényleges késéséhez igazodik, és hibát jelez, ha azt nem tudja meghatározni.
+- **Pontosabb zajhatár és ellenőrző mérés:** az állandó brumm nem számít szobazajnak, és a részben elkészült ellenőrzés azonos helyeket hasonlít össze.
+- **Két halk csippanás a mérésben:** a végigfutó hang előtt és után egy-egy halk csippanás szól. Ezekből a program észreveszi, ha a lejátszás megakadt, és kiegyenlíti a mikrofon és a hangkártya órájának kis eltérését. Egy mérés ezzel kb. 1 másodperccel hosszabb.
+- **Érthetőbb teendők:** a program tanácsot ad a brumm forrásának megkereséséhez, és új mérési sorozat előtt kiírja, hány pont törlődik.
+
+**Hangminőség és lejátszás**
+- **Pontos mély sávok lineáris fázisnál is:** FIR és FFT módban választhatsz a „Pontos (javasolt)” és a „Végig lineáris” kezelés között. A görbe követi a választásodat.
+- **Kevesebb várakozás a lemezre:** a sor következő számát a program előre a gépre másolja (400 MB-ig). Külső lemeznél és NAS-nál hasznos.
+- **Lágyabb szünet:** szünetnél a hang elhalkul, folytatáskor felúszik.
+- **Kisebb késés videónál:** ismert videólejátszóknál Linuxon a program rövidebb késésre vált. A böngészőben futó videót nem ismeri fel; ott kézzel választhatsz.
+- **Megbízhatóbb hálózati lejátszó:** hiba után nem ragad „csatlakozás” állapotban, és megnevezi a kihagyott számot.
+- **A szűrőfájl is a profilba kerül:** ha a Convolver szól, a „Mentés új profilként” a betöltött szűrőfájlt is elmenti.
+
+**Hangszóróvédelem (Linux és macOS)**
+- **A magassugárzó védelme:** ha bekapcsolt aktív keresztváltónál eltűnik a fő hangkártya, minden kimenet elnémul, amíg az vissza nem jön.
+- **Együtt futó kimenetek Linuxon:** a kimenetek a programon belül mintapontosan együtt futnak (virtuális kimeneteken mérve, 0 minta eltéréssel). A hangkártyák saját késése ettől még eltérhet.
+
+**Windows**
+- **Egyszerűbb út a rendszerhang felmintavételezéséhez:** a telepítő kérésre letölti a gyártótól és telepíti a VB-CABLE virtuális hangkábelt ([www.vb-cable.com](https://www.vb-cable.com)). VB-CABLE is a donationware, all participations are welcome.
+- **Óvatosabb eltávolítás:** az eltávolító a telepítési mappában meghagyja azokat a fájlokat, amelyeket nem az Aqulify tett oda.
+- **Biztonságosabb Equalizer APO-telepítés:** a telepítő ellenőrzi a letöltött fájlt, és a meglévő beállításfájl ékezetes betűi is megmaradnak.
+- **Egyenletesebb Convolver:** a szűrőfájllal készült hangzás akkor sem akad meg, ha közben más programok terhelik a gépet.
+
+**macOS**
+- **Az EQ a beépített lejátszóra is hat,** megosztott módban is.
+- **Nyugodtabb indulás:** a program csendben indítva sem jelez hibát, és a zene indulásakor magától dolgozni kezd.
+- **Kevesebb engedélykérés:** a mikrofonengedélyt csak akkor kéri, amikor szükség van rá.
+
+**Linux**
+- **Két lefagyás megszűnt:** az egyik a lejátszási mód váltásakor, DSD-szám közben, a másik számváltáskor érkező hangbeállításnál fordulhatott elő.
+- **Pontosabb visszaállítás:** a program újabb PipeWire-változaton is helyesen adja vissza a rendszer eredeti mintavételi beállítását.
+
+**Felület**
+- **Egy, egységes felület:** a korábbi, 4.x-es felület kikerült a programból. Ha azt használtad, a program egyszer szól, és a beállításaid megmaradnak.
+- **Élethűbb Analóg nézet:** új, „Fotó – élő” stílus a VU-mérőhöz, az orsós magnóhoz és a lemezjátszóhoz.
+
+**Amit érdemes tudni**
+- **Mérj újra:** ha szobakorrekciót használsz, a frissítés után érdemes új mérést készíteni. Régi és új mérési pontokat ne keverj.
+- **Telefonos mérőmikrofon – kísérleti, csak nézhető:** a felületen látható lehetőséghez olyan telefonos alkalmazás kell, amely még nem jelent meg; a mostani, 1.8.0-s ezt nem tudja. A telefonnal mért görbe tájékoztató, korrekció nem készül belőle. Korrekcióhoz a számítógéphez csatlakoztatott mérőmikrofonnal mérj.
+- **Rövid megakadás a mérés közben:** a néhány ezredmásodperces megakadást a program nem tudja megkülönböztetni az óraeltéréstől, ezért arra nem jelez hibát.
+- **Mélyvágás a telefonon:** az 1.8.0-s Android-alkalmazás csak a 10 és 35 Hz közötti, 5 Hz-es lépéseket ismeri. Ha a gépen más értéket állítasz be, a telefon „Ki” állást mutathat, miközben a mélyvágás működik. Ilyenkor a gépen állíts rajta.
+- **Kissé halkabb lehet a korrekció:** ha a javaslat emelést is tartalmaz, az előerősítés kissé alacsonyabb lehet, hogy a hang ne torzítson. A hangerővel pótolhatod.
+- **„Legjobb” helyett „Egyéni” látszhat:** a „Legjobb” és a „Kis gépigény” szint tartalma változott. A mentett beállításod magától nem módosul; az új változathoz válaszd ki újra a szintet.
+- **Linux, bekapcsolt keresztváltó:** a teljes hang egy feldolgozási egységgel később szól, 48 kHz-en és 1024-es méretnél kb. 21 ms-mal. A lejátszó kizárólagos módja ilyenkor szünetel, és a rendszer hangerő-paneljén választott másik kártyára a hang nem vált át.
+- **A keresztváltó nem helyettesíti a védőkondenzátort:** kilépéskor és kikapcsolt keresztváltónál teljes sávú hang juthat a magassugárzóra. macOS-en a beépített lejátszóra a keresztváltó nem hat, az teljes sávval szól.
+- **Hangkábel Windowson:** a telepítés után újra kell indítani a gépet. ARM64-es gépen nem érhető el. Munkahelyi vagy intézményi használat előtt nézd meg a gyártó licencfeltételeit.
+- **macOS, mikrofonengedély:** ha a beépített lejátszó megosztott módban szól, és közben mikrofonos eszköz lesz az alapértelmezett kimenet, a program megállhat, amíg a rendszer kérdésére nem válaszolsz.
+
+**Nem ellenőrizve**
+
+Automatikus tesztekkel és virtuális kimenetekkel ellenőriztük a kiadást. A szobamérést valódi eszközökkel Windowson, egy szobában próbáltuk ki, a számítógéphez csatlakoztatott mérőmikrofonnal és egy USB DAC-kal; a korrekció hatását ott visszamértük. Ezeket nem ellenőriztük teljes körűen:
+
+- a szobamérés más szobában és más eszközökkel, valamint Linuxon, macOS-en és Raspberry Pi-n, a két csippanással együtt;
+- a megakadt lejátszás jelzése valódi eszközön (ezt automatikus teszt ellenőrzi);
+- valódi Mac: a hangszóróvédelem és a mikrofonengedély egy része;
+- valódi Raspberry Pi, benne a kis kijelzős nézet;
+- a valódi DAC-ok többsége, és az ASIO- vagy kizárólagos mód ezeken;
+- aktív keresztváltó valódi hangkártyákon;
+- valódi hálózati lejátszó és Bluetooth-eszköz;
+- a hangkábel telepítése frissen telepített Windowson;
+- a Basszus-összhang és a Közös fázis nézet valódi mérőmikrofonnal;
+- a hibaüzenetek és a sérült fájlok teljes köre.
+
+Ha valamelyiket kipróbálod, örülünk a visszajelzésnek.
+
 ### Újdonságok (5.2.3)
 
 **Letöltés (5.2.3):**

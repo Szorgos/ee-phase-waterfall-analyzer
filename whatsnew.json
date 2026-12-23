@@ -1,6 +1,150 @@
 {
   "versions": [
     {
+      "version": "5.3.0",
+      "date": "2026-12-23",
+      "notes": {
+        "hu": [
+          "Pontosabb szobakorrekció: a mérés a legmélyebb hangoknál is megbízhatóbb, felismeri a hálózati brummot, és újraindítás után is folytatható. Ha szobakorrekciót használsz, érdemes újra mérni.",
+          "Látod, mit ért a korrekció: ellenőrző mérést indíthatsz, és a program ebből finomító szűrőket javasol.",
+          "Védettebb hangfalak: a mélyvágás 1 Hz-enként állítható, mérés után javaslatot is kapsz, és bekapcsolt keresztváltónál minden kimenet elnémul, ha a fő hangkártya eltűnik (Linux, macOS).",
+          "Egyszerűbb felület: egyetlen, egységes felület maradt, a beállításaid megmaradnak. Ha a hangminőségnél „Egyéni” látszik, válaszd ki újra a „Legjobb” szintet."
+        ],
+        "en": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "es": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "fr": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "zh": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "de": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "it": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "nl": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "pl": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "ru": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "pt": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "ro": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "el": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "tr": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "fi": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "da": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "nb": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "sv": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "he": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "ja": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "ko": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "cs": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ],
+        "uk": [
+          "More accurate room correction: measurement is more reliable in the deepest bass, detects mains hum, and can be continued after a restart. If you use room correction, we recommend measuring again.",
+          "See what the correction achieved: run a verification measurement, and the program suggests refining filters from it.",
+          "Better protected speakers: the subsonic cut is adjustable in 1 Hz steps with a suggestion after measuring, and with the crossover on, every output goes silent if the main sound card disappears (Linux, macOS).",
+          "A simpler interface: one consistent interface remains, and your settings are kept. If the sound quality shows “Custom”, select the “Best” level again."
+        ]
+      }
+    },
+    {
       "version": "5.2.3",
       "date": "2026-12-17",
       "notes": {
