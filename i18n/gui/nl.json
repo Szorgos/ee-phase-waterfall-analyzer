@@ -1422,6 +1422,8 @@
   "library.errBadgeError": "Fout",
   "rw.micUnavailableTag": "niet beschikbaar",
   "rw.micUnavailableWarn": "De gekozen microfoon ({name}) is nu niet beschikbaar. Controleer de aansluiting of kies een andere.",
+  "rw.micPrevious": "Previously selected microphone",
+  "rw.micUnavailableWarnUnnamed": "The previously selected microphone is currently unavailable – check the connection or choose another one.",
   "rw.step3CalFileAngle": "Kalibratie: {file} ({angle}°)",
   "rw.step3CalFile": "Kalibratie: {file}",
   "rw.step3CalNone": "Zonder kalibratie",

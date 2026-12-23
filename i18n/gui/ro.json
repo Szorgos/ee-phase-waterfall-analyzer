@@ -1422,6 +1422,8 @@
   "library.errBadgeError": "Eroare",
   "rw.micUnavailableTag": "indisponibil",
   "rw.micUnavailableWarn": "Microfonul ales ({name}) nu este disponibil acum. Verifică conexiunea sau alege altul.",
+  "rw.micPrevious": "Previously selected microphone",
+  "rw.micUnavailableWarnUnnamed": "The previously selected microphone is currently unavailable – check the connection or choose another one.",
   "rw.step3CalFileAngle": "Calibrare: {file} ({angle}°)",
   "rw.step3CalFile": "Calibrare: {file}",
   "rw.step3CalNone": "Fără calibrare",

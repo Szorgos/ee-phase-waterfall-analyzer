@@ -1422,6 +1422,8 @@
   "library.errBadgeError": "Ошибка",
   "rw.micUnavailableTag": "недоступен",
   "rw.micUnavailableWarn": "Выбранный микрофон ({name}) сейчас недоступен. Проверьте подключение или выберите другой.",
+  "rw.micPrevious": "Previously selected microphone",
+  "rw.micUnavailableWarnUnnamed": "The previously selected microphone is currently unavailable – check the connection or choose another one.",
   "rw.step3CalFileAngle": "Калибровка: {file} ({angle}°)",
   "rw.step3CalFile": "Калибровка: {file}",
   "rw.step3CalNone": "Без калибровки",

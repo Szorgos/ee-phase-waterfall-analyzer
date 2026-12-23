@@ -1422,6 +1422,8 @@
   "library.errBadgeError": "Hata",
   "rw.micUnavailableTag": "kullanılamıyor",
   "rw.micUnavailableWarn": "Seçilen mikrofon ({name}) şu anda kullanılamıyor. Bağlantıyı kontrol edin veya başka birini seçin.",
+  "rw.micPrevious": "Previously selected microphone",
+  "rw.micUnavailableWarnUnnamed": "The previously selected microphone is currently unavailable – check the connection or choose another one.",
   "rw.step3CalFileAngle": "Kalibrasyon: {file} ({angle}°)",
   "rw.step3CalFile": "Kalibrasyon: {file}",
   "rw.step3CalNone": "Kalibrasyonsuz",

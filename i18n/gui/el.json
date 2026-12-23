@@ -1422,6 +1422,8 @@
   "library.errBadgeError": "Σφάλμα",
   "rw.micUnavailableTag": "μη διαθέσιμο",
   "rw.micUnavailableWarn": "Το επιλεγμένο μικρόφωνο ({name}) δεν είναι διαθέσιμο αυτή τη στιγμή. Ελέγξτε τη σύνδεση ή επιλέξτε άλλο.",
+  "rw.micPrevious": "Previously selected microphone",
+  "rw.micUnavailableWarnUnnamed": "The previously selected microphone is currently unavailable – check the connection or choose another one.",
   "rw.step3CalFileAngle": "Βαθμονόμηση: {file} ({angle}°)",
   "rw.step3CalFile": "Βαθμονόμηση: {file}",
   "rw.step3CalNone": "Χωρίς βαθμονόμηση",

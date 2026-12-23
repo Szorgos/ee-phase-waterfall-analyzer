@@ -1422,6 +1422,8 @@
   "library.errBadgeError": "שגיאה",
   "rw.micUnavailableTag": "לא זמין",
   "rw.micUnavailableWarn": "המיקרופון שנבחר ({name}) אינו זמין כרגע. בדקו את החיבור או בחרו מיקרופון אחר.",
+  "rw.micPrevious": "Previously selected microphone",
+  "rw.micUnavailableWarnUnnamed": "The previously selected microphone is currently unavailable – check the connection or choose another one.",
   "rw.step3CalFileAngle": "כיול: {file} ‎({angle}°)‎",
   "rw.step3CalFile": "כיול: {file}",
   "rw.step3CalNone": "ללא כיול",

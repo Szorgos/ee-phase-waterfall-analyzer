@@ -1422,6 +1422,8 @@
   "library.errBadgeError": "エラー",
   "rw.micUnavailableTag": "使用不可",
   "rw.micUnavailableWarn": "選択したマイク（{name}）は現在使用できません。接続を確認するか、別のマイクを選んでください。",
+  "rw.micPrevious": "Previously selected microphone",
+  "rw.micUnavailableWarnUnnamed": "The previously selected microphone is currently unavailable – check the connection or choose another one.",
   "rw.step3CalFileAngle": "キャリブレーション：{file}（{angle}°）",
   "rw.step3CalFile": "キャリブレーション：{file}",
   "rw.step3CalNone": "キャリブレーションなし",

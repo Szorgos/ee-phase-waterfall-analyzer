@@ -1422,6 +1422,8 @@
   "library.errBadgeError": "Virhe",
   "rw.micUnavailableTag": "ei saatavilla",
   "rw.micUnavailableWarn": "Valittu mikrofoni ({name}) ei ole juuri nyt saatavilla. Tarkista liitäntä tai valitse toinen.",
+  "rw.micPrevious": "Previously selected microphone",
+  "rw.micUnavailableWarnUnnamed": "The previously selected microphone is currently unavailable – check the connection or choose another one.",
   "rw.step3CalFileAngle": "Kalibrointi: {file} ({angle}°)",
   "rw.step3CalFile": "Kalibrointi: {file}",
   "rw.step3CalNone": "Ilman kalibrointia",

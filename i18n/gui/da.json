@@ -1422,6 +1422,8 @@
   "library.errBadgeError": "Fejl",
   "rw.micUnavailableTag": "ikke tilgængelig",
   "rw.micUnavailableWarn": "Den valgte mikrofon ({name}) er ikke tilgængelig lige nu. Kontrollér forbindelsen, eller vælg en anden.",
+  "rw.micPrevious": "Previously selected microphone",
+  "rw.micUnavailableWarnUnnamed": "The previously selected microphone is currently unavailable – check the connection or choose another one.",
   "rw.step3CalFileAngle": "Kalibrering: {file} ({angle}°)",
   "rw.step3CalFile": "Kalibrering: {file}",
   "rw.step3CalNone": "Uden kalibrering",

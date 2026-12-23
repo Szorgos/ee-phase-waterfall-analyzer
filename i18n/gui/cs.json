@@ -1422,6 +1422,8 @@
   "library.errBadgeError": "Chyba",
   "rw.micUnavailableTag": "nedostupný",
   "rw.micUnavailableWarn": "Vybraný mikrofon ({name}) je teď nedostupný. Zkontrolujte připojení nebo vyberte jiný.",
+  "rw.micPrevious": "Previously selected microphone",
+  "rw.micUnavailableWarnUnnamed": "The previously selected microphone is currently unavailable – check the connection or choose another one.",
   "rw.step3CalFileAngle": "Kalibrace: {file} ({angle}°)",
   "rw.step3CalFile": "Kalibrace: {file}",
   "rw.step3CalNone": "Bez kalibrace",

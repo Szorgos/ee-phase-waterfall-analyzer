@@ -1424,6 +1424,8 @@
   "library.errBadgeError": "Hiba",
   "rw.micUnavailableTag": "nem elérhető",
   "rw.micUnavailableWarn": "A kiválasztott mikrofon ({name}) jelenleg nem elérhető – ellenőrizd a csatlakozást, vagy válassz másikat.",
+  "rw.micPrevious": "Korábban választott mikrofon",
+  "rw.micUnavailableWarnUnnamed": "A korábban választott mikrofon jelenleg nem elérhető – ellenőrizd a csatlakozást, vagy válassz másikat.",
   "rw.step3CalFileAngle": "Kalibráció: {file} ({angle}°)",
   "rw.step3CalFile": "Kalibráció: {file}",
   "rw.step3CalNone": "Kalibráció nélkül",

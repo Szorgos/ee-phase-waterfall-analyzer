@@ -1422,6 +1422,8 @@
   "library.errBadgeError": "错误",
   "rw.micUnavailableTag": "不可用",
   "rw.micUnavailableWarn": "所选麦克风（{name}）当前不可用，请检查连接或另选一个。",
+  "rw.micPrevious": "Previously selected microphone",
+  "rw.micUnavailableWarnUnnamed": "The previously selected microphone is currently unavailable – check the connection or choose another one.",
   "rw.step3CalFileAngle": "校准：{file}（{angle}°）",
   "rw.step3CalFile": "校准：{file}",
   "rw.step3CalNone": "未使用校准",

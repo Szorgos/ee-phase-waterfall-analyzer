@@ -29,6 +29,42 @@ export function micKeyForInput(inputId: string): string {
   return inputId.startsWith(REMOTE_PREFIX) ? inputId.slice(REMOTE_PREFIX.length) : `pc:${inputId || "default"}`;
 }
 
+/** K12: a kiválasztott mikrofon utoljára látott neve (a felület a saját tárában jegyzi meg). */
+export interface LastSeenMic {
+  id: string;
+  name: string;
+  name_en?: string;
+  mic_key?: string;
+}
+
+/** A megjegyzendő név; `null`, ha a motor nem adott valódi nevet (üres, vagy maga az azonosító). */
+export function lastSeenMic(dev: AudioInputDeviceInfo): LastSeenMic | null {
+  if (!dev.name || dev.name === dev.id) return null;
+  return {
+    id: dev.id,
+    name: dev.name,
+    ...(dev.name_en ? { name_en: dev.name_en } : {}),
+    ...(dev.mic_key ? { mic_key: dev.mic_key } : {}),
+  };
+}
+
+/**
+ * K12: az eszközlistából eltűnt mikrofon neve: a gépen tárolt (átnevezett) név, különben az utoljára látott.
+ * `null`, ha egyik sem ismert. Az azonosítót (Windowson hosszú kódsor) soha nem adja vissza.
+ */
+export function missingMicName(
+  id: string,
+  seen: LastSeenMic | null,
+  names: Record<string, string>,
+  lang: string
+): string | null {
+  const same = seen && seen.id === id ? seen : null;
+  const custom = names[same?.mic_key ?? micKeyForInput(id)];
+  if (custom) return custom;
+  if (!same) return null;
+  return lang === "hu" ? same.name : (same.name_en ?? same.name);
+}
+
 /** A mikrofonkulcs hossza a motor szabálya szerint (≤ 200 bájt UTF-8) – a motor ezen túl `invalid`-ot ad. */
 export function micKeyFits(key: string): boolean {
   return new TextEncoder().encode(key).length <= 200;

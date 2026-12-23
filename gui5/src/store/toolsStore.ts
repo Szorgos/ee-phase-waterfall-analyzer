@@ -9,7 +9,14 @@ import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { hasMicCalStore, useMicStore } from "@/store/micStore";
 import { useSystemStore } from "@/store/systemStore";
-import { findInput, isSelectable, micKeyForInput, recommendedRemote } from "@/utils/remoteMic";
+import {
+  findInput,
+  isSelectable,
+  lastSeenMic,
+  micKeyForInput,
+  recommendedRemote,
+  type LastSeenMic,
+} from "@/utils/remoteMic";
 import type { SharedMicCalResult } from "@/utils/sharedScripts";
 import { analysisKey, isPhaseKind, type AnalysisOptions, type RoomAnalysisEntry } from "@/dsp/roomAnalysis";
 import {
@@ -292,6 +299,8 @@ export interface RoomCorrectionState {
    */
   micUserChose: boolean;
   micAutoSelected: boolean;
+  /** K12: a kiválasztott mikrofon utoljára látott neve: ha eltűnik a listából, ezt írjuk ki (nem az azonosítót) */
+  micLastSeen: LastSeenMic | null;
   channel: RoomChannel;
   /**
    * A böngészőben tárolt (régi) kalibráció. Ha a motornak van kalibrációtára (caps „mic_cal_store”), ez csak az
@@ -539,6 +548,27 @@ function writeRoomMicStorage(id: string): void {
   }
 }
 
+/** K12: a kiválasztott mikrofon neve (a felület saját tárában), hogy eltűnve is olvasható maradjon. */
+export const ROOM_MIC_NAME_STORAGE_KEY = "aq5.roomMicName";
+
+export function readRoomMicName(): LastSeenMic | null {
+  try {
+    const raw = localStorage.getItem(ROOM_MIC_NAME_STORAGE_KEY);
+    const v = raw ? (JSON.parse(raw) as LastSeenMic) : null;
+    return v && typeof v.id === "string" && typeof v.name === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeRoomMicName(seen: LastSeenMic): void {
+  try {
+    localStorage.setItem(ROOM_MIC_NAME_STORAGE_KEY, JSON.stringify(seen));
+  } catch {
+    // tároló nélkül a név csak a munkamenetig él
+  }
+}
+
 function writeMicCalStorage(micId: string, cal: StoredMicCalibration | null): void {
   try {
     const key = STORAGE_MIC_CAL_PREFIX + (micId || "default");
@@ -621,6 +651,7 @@ const DEFAULT_ROOM: RoomCorrectionState = {
   selectedMicId: readRoomMicStorage() ?? "default",
   micUserChose: readRoomMicStorage() !== null,
   micAutoSelected: false,
+  micLastSeen: readRoomMicName(),
   channel: "both",
   cal: readMicCalStorage(readRoomMicStorage() ?? "default"),
   calError: null,
@@ -1209,6 +1240,10 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
           }
         }
         const changed = selectedMicId !== r.selectedMicId;
+        // K12: a jelen lévő kiválasztott mikrofon nevét megjegyezzük (a korábban, név nélkül tárolt választásét is)
+        const picked = selectedMicId === "default" ? null : findInput(inputs, selectedMicId);
+        const seen = picked ? lastSeenMic(picked) : null;
+        if (seen) writeRoomMicName(seen);
         return {
           room: {
             ...r,
@@ -1216,6 +1251,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
             inputs,
             selectedMicId,
             micAutoSelected,
+            micLastSeen: seen ?? r.micLastSeen,
             ...(changed ? { cal: readMicCalStorage(selectedMicId), calError: null } : {}),
           },
         };
@@ -1778,6 +1814,8 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
     const picked = findInput(get().room.inputs, id);
     if (picked && !isSelectable(picked)) return;
     writeRoomMicStorage(id);
+    const seen = picked ? lastSeenMic(picked) : null;
+    if (seen) writeRoomMicName(seen);
     const prevCal = get().room.cal;
     let nextCal = readMicCalStorage(id);
     // K2: ha a motornak van kalibrációtára, a kalibráció mikrofononként külön kötődik (öröklés és átmásolás nincs);
@@ -1793,6 +1831,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         selectedMicId: id,
         micUserChose: true,
         micAutoSelected: false,
+        micLastSeen: seen ?? prev.room.micLastSeen,
         cal: nextCal,
         calError: null,
       },

@@ -1422,6 +1422,8 @@
   "library.errBadgeError": "오류",
   "rw.micUnavailableTag": "사용 불가",
   "rw.micUnavailableWarn": "선택한 마이크({name})를 지금 사용할 수 없습니다. 연결을 확인하거나 다른 마이크를 선택하세요.",
+  "rw.micPrevious": "Previously selected microphone",
+  "rw.micUnavailableWarnUnnamed": "The previously selected microphone is currently unavailable – check the connection or choose another one.",
   "rw.step3CalFileAngle": "캘리브레이션: {file} ({angle}°)",
   "rw.step3CalFile": "캘리브레이션: {file}",
   "rw.step3CalNone": "캘리브레이션 없음",
