@@ -6597,6 +6597,30 @@ static void testK24ZeroLog() {
     }
 }
 
+/**
+ * K25: a valódi telefon halk csendje (2026-12-23): −68,5 dBFS (12,3 LSB), mélyhang-túlsúlyos zaj. Hozzáadja a felvételhez,
+ * és az összeget 16 bites lépésekre kerekíti. FELTEVÉS: a kétlépcsős kerekítés (kerekítés, 1-nél alig kisebb szorzás,
+ * levágás); az összes nulla mért arányát (9–10 %) ez adja vissza, de a telefon belső útja nem ismert.
+ */
+static void addQuietPhoneFloor(std::vector<float>& x, uint32_t seed, double rmsLsb = 12.3) {
+    const size_t n = size_t{ 1 } << 17;   // 2,7 s-os, varratmentesen ismétlődő zaj
+    std::mt19937 rng(seed);
+    std::normal_distribution<double> g;
+    std::vector<std::complex<double>> X(n);
+    for (size_t k = 1; k < n / 2; ++k) {
+        const double f = static_cast<double>(k) * 48000.0 / static_cast<double>(n);
+        if (f >= 20.0 && f < 3000.0) X[k] = std::complex<double>(g(rng), g(rng)) * std::sqrt(100.0 / f / (1.0 + std::pow(f / 300.0, 8.0)));
+    }
+    fftRadix2(X, false);
+    double ss = 0.0;
+    for (const auto& v : X) ss += v.real() * v.real();
+    const double gain = rmsLsb / 12.3, k = rmsLsb / std::sqrt(ss / static_cast<double>(n));
+    for (size_t i = 0; i < x.size(); ++i) {
+        const double lsb = static_cast<double>(x[i]) * 32768.0 + X[i % n].real() * k + 0.35 * gain * g(rng);
+        x[i] = static_cast<float>(std::trunc(0.99 * std::round(lsb)) / 32768.0);
+    }
+}
+
 /** FNV-1a 64 a mérőjel-fájl bájtjain (^ a méret), mint a lenyomatok felvételekor. */
 static uint64_t fnvFile(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
@@ -6661,6 +6685,7 @@ struct FakePhone {
     uint32_t rate = 48000;
     double ppm = 0.0;
     bool respond = true;
+    std::function<void(std::vector<float>&)> tweak;   // K25: a feltöltés előtt a felvételen (a telefon rátáján)
     std::atomic<bool> quit{ false };
     std::thread th;
     std::mutex mu;
@@ -6713,6 +6738,7 @@ struct FakePhone {
                     if (v.get("discard") && v.get("discard")->b) continue;
                     std::vector<float> ph;
                     remote_align::resampleOnce(o, 48000.0, rate * (1.0 + ppm * 1e-6), ph);
+                    if (tweak) tweak(ph);
                     for (const auto& fr : aemrFrames(sid, rate, ph)) hub->onBinary(serial, fr);
                 }
             }
@@ -6726,6 +6752,98 @@ struct FakePhone {
         }
     }
 };
+
+/** K25: digitális csend: a 16 bites kerekítés rövid nullasorozatai nem, a kapu és a pufferkiesés igen. */
+static void testK25DigitalSilence() {
+    std::printf("[K25] Digitális csend: a 16 bites kerekítés rövid nullasorozatai nem számítanak\n");
+    using remote_align::digitalSilenceRatio;
+    // (a) A határ időben 10 ms: 48 kHz-en 480, 44,1 kHz-en 441 minta; egyetlen ilyen sorozat is átlépi a küszöböt
+    for (const auto& c : { std::pair<uint32_t, size_t>{ 48000, 480 }, { 44100, 441 }, { 96000, 960 } }) {
+        std::vector<float> x(c.first * 14 / 10, 1e-3f);
+        std::fill_n(x.begin() + 5000, c.second - 1, 0.0f);
+        const double below = digitalSilenceRatio(x, 0, x.size(), c.first);
+        x[5000 + c.second - 1] = 0.0f;
+        const double at = digitalSilenceRatio(x, 0, x.size(), c.first);
+        CHECK(below == 0.0 && at >= path_test::kJ5MaxZero, "K25a %u Hz: %zu minta alatt nem, attól igen (%.5f, %.5f)", c.first, c.second, below, at);
+    }
+    // (b) Útvonal-próba: a mért eset szimulációja átmegy, a 64 mintás szabály viszont tiltaná; kapu és kiesés: tiltás J5-tel
+    const auto plan = MeasurementSession::buildPathTest(-20.0f, "both", true);
+    const std::vector<float> world = worldOf(plan.stereo);
+    auto j5 = [](const MeasurementSession::PathOutcome& o) {
+        for (const auto& c : o.v.checks) if (c.id == "J5") return c;
+        return path_test::Check{};
+    };
+    auto ratio64 = [](const remote_align::ZeroStats& s) { return static_cast<double>(s.inRuns) / static_cast<double>(s.total); };
+    const auto clean = [&] { auto r = phoneRecord(world, 48000, 0.0, 0.7, 0.0f); addQuietPhoneFloor(r, 2511); return r; }();
+    const auto o = MeasurementSession::evaluatePathTest(plan, clean, 48000, true);
+    std::printf("%s", MeasurementSession::pathTestLog(o, 48000).c_str());
+    CHECK(std::fabs(20.0 * std::log10(o.zerosA.rms) + 68.5) < 1.0 && std::max(ratio64(o.zerosA), ratio64(o.zerosB)) >= path_test::kJ5MaxZero,
+          "K25b a szimulált csend olyan, mint a mért (%.1f dBFS, 64+ arány %.5f / %.5f)", 20.0 * std::log10(o.zerosA.rms),
+          ratio64(o.zerosA), ratio64(o.zerosB));
+    CHECK(o.v.path == "verified" && j5(o).ok == 1 && j5(o).value == 0.0, "K25b a halk 16 bites csend átmegy (%s, %s)", o.v.path.c_str(), o.v.reason.c_str());
+    const size_t mid = static_cast<size_t>(0.7 * 48000) + plan.aStart + 48000;   // az 1. előcsend közepe
+    for (const size_t len : { 480u, 960u, 1920u }) {   // 10, 20 és 40 ms-os kiesés nullával kitöltve
+        auto r = clean;
+        std::fill_n(r.begin() + static_cast<std::ptrdiff_t>(mid), len, 0.0f);
+        const auto b = MeasurementSession::evaluatePathTest(plan, r, 48000, true);
+        CHECK(b.v.path == "blocked" && b.v.reason == "J5", "K25b %zu mintás kiesés: tiltás (%s, %s)", len, b.v.path.c_str(), b.v.reason.c_str());
+    }
+    {
+        auto r = clean;
+        for (auto& v : r) if (std::fabs(v) < 0.002f) v = 0.0f;   // zajkapu: a csend végig nulla
+        const auto b = MeasurementSession::evaluatePathTest(plan, r, 48000, true);
+        CHECK(b.v.path == "blocked" && j5(b).ok == 0, "K25b zajkapu: tiltás (%s, %s)", b.v.path.c_str(), b.v.reason.c_str());
+    }
+    // (c) Valódi mérés ál-telefonnal: ugyanez a szabály (a csend átmegy; kapu és kiesés: MIC_DIGITAL_SILENCE)
+    FakeWorld w;
+    w.roomL.delayMs = 3.0f;
+    w.roomR.delayMs = 4.0f;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    auto hub = std::make_shared<Hub>();
+    SessionDeps d = fakeDeps(w);
+    d.remoteHub = hub;
+    MeasurementSession s(std::move(d));
+    MeasureConfig cfg;
+    cfg.durationSec = 1.0f;
+    cfg.channel = "left";
+    cfg.targetType = "flat";
+    const auto inv = generateInverseFilter(remote_align::kPilotF1, remote_align::kPilotF2, remote_align::kPilotSec, 48000,
+                                           static_cast<float>(std::pow(10.0, cfg.levelDb / 20.0)));
+    for (const char* mode : { "csend", "kiesés", "kapu" }) {
+        const std::string m = mode;
+        FakePhone phone;
+        phone.hub = hub;
+        phone.w = &w;
+        std::atomic<bool> pilot{ false };
+        phone.tweak = [&](std::vector<float>& x) {
+            // Olyan csend kell, amelyet a régi, 64 mintás szabály megállítana (a mérés helyén: az 1. pilot után 0,3 – 1,25 s)
+            const auto h = remote_align::findPilot(x, 0, x.size(), inv);
+            const size_t end1 = static_cast<size_t>(h.at) + 9600;
+            if (!h.ok || end1 + 60000 > x.size()) return;
+            std::vector<float> dry = x;
+            std::fill_n(dry.begin() + static_cast<std::ptrdiff_t>(end1) + 14000, 46000, 0.0f);   // itt csak a telefon zaja legyen
+            for (uint32_t seed = 2512; seed < 2532 && !pilot; ++seed) {
+                x = dry;
+                addQuietPhoneFloor(x, seed);
+                pilot = remote_align::zeroRunRatio(x, end1 + 14500, end1 + 59900) >= 1.5 * path_test::kJ5MaxZero;
+            }
+            // Az 1. pilot vége után 0,5 s-mal: az előcsend vizsgált részének közepe táján
+            if (m == "kiesés") std::fill_n(x.begin() + static_cast<std::ptrdiff_t>(end1) + 24000, 960, 0.0f);
+            if (m == "kapu") for (auto& v : x) if (std::fabs(v) < 0.002f) v = 0.0f;
+        };
+        phone.start();
+        hub->announce(7, "dev", pj(announceJson(true)));
+        hub->setPathResult("phone:abc:usb:umik-1", RemotePathRecord{ "verified", "verified", 0, 48000 });
+        { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+        std::string err;
+        CHECK(s.startMeasurement(cfg, "remote:phone:abc:usb:umik-1", err), "K25c mérés indul (%s)", mode);
+        const std::string got = waitFor(w, s, m == "csend" ? "measurement_result" : "measurement_error", 40.0);
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(pilot, "K25c a pilot megvan, és a csendben van 64+ mintás nullasorozat (%s)", mode);
+        if (m == "csend") CHECK(got.find("\"remote_mic\":true") != std::string::npos, "K25c a halk csend nem állítja meg a mérést (%.200s)", got.c_str());
+        else CHECK(got.find("MIC_DIGITAL_SILENCE") != std::string::npos, "K25c %s: MIC_DIGITAL_SILENCE (%.200s)", mode, got.c_str());
+    }
+}
 
 static void sessionWithFakePhone() {
     std::printf("[K2/2e] Munkamenet ál-telefonnal: útvonal-próba, mérés (+50 / +100 ppm), U1, szintpróba, hibák\n");
@@ -8643,6 +8761,12 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: a K24 szakasz sikeres\n");
         return 0;
     }
+    // "test_room k25": digitális csend a telefonos mikrofonnál (16 bites kerekítés, kapu, pufferkiesés)
+    if (argc > 1 && std::string(argv[1]) == "k25") {
+        k2remote::testK25DigitalSilence();
+        std::printf("\nSIKER: a K25 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room k23": a brumm nélküli zajhatár és a részleges ellenőrző kör
     if (argc > 1 && std::string(argv[1]) == "k23") {
         testK23HumNoise();
@@ -8739,6 +8863,7 @@ int main(int argc, char** argv) {
     k2remote::testK24ZeroLog();
     k2remote::goldenLocalSignal();
     k2remote::sessionWithFakePhone();
+    k2remote::testK25DigitalSilence();
 
     std::printf("\n==========================================\n");
     std::printf("SIKER: Minden szobamérő mag teszt sikeres!\n");

@@ -199,7 +199,7 @@ inline AlignResult alignRecording(const std::vector<float>& rec, uint32_t pr, si
     return r;
 }
 
-/** J5: a legalább minRun hosszú, csupa nulla sorozatokba eső minták aránya x[from, to)-ban (mint a telefonon). */
+/** A legalább minRun hosszú, csupa nulla sorozatokba eső minták aránya x[from, to)-ban (a telefon eredeti mintáin). */
 inline double zeroRunRatio(const std::vector<float>& x, size_t from, size_t to, size_t minRun = 64) {
     to = std::min(to, x.size());
     if (from >= to) return 1.0;
@@ -214,6 +214,21 @@ inline double zeroRunRatio(const std::vector<float>& x, size_t from, size_t to, 
     }
     if (run >= minRun) inRuns += run;
     return static_cast<double>(inRuns) / static_cast<double>(to - from);
+}
+
+/**
+ * J5 / MIC_DIGITAL_SILENCE (K25): ennél rövidebb nullasorozat nem számít digitális csendnek. A 16 bites bemenet halk,
+ * mélyhang-túlsúlyos zajban magától is ad rövid nullasorozatokat, mert a jel a nullaátmenetnél sokáig a legkisebb lépés
+ * alatt marad. Valódi telefonon, −68,5 dBFS-es csendben a leghosszabb 85 minta volt (1,8 ms, 48 kHz). Szimulációban,
+ * 1200 darab 1,4 s-os ablakban a leghosszabb 247 minta ezen a szinten, 358 minta −71,5 dBFS-nél (a szimuláció
+ * kétlépcsős kerekítése feltevés). A zajkapu és a legalább 10 ms-os kiesés fennakad; a rövidebb, nullával kitöltött
+ * kiesést ez a szabály nem veszi észre.
+ */
+constexpr double kDigitalSilenceSec = 0.010;
+
+/** J5: a digitális csendbe eső minták aránya; az útvonal-próba és a mérés közös szabálya. rate: a telefon rátája. */
+inline double digitalSilenceRatio(const std::vector<float>& x, size_t from, size_t to, uint32_t rate) {
+    return zeroRunRatio(x, from, to, std::max<size_t>(1, static_cast<size_t>(std::lround(kDigitalSilenceSec * rate))));
 }
 
 /** K24: egy ablak nullái és szintje a motor naplójához (csak számok, hangminta nem). */
