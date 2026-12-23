@@ -3442,6 +3442,54 @@ private:
     int timeoutMs_;
 };
 
+// K9: AUDCLNT_E_DEVICE_INVALIDATED az eszköz lekérése utáni lépéseknél → egyszer újrapróbáljuk (a valódi
+// `openWasapiWithRetry`, ál-megnyitóval).
+static void testK9MicStartRetry() {
+    std::printf("[K9] Mikrofonindítás: érvénytelenné vált eszköznél egy újrapróbálás\n");
+    const int32_t invalid = static_cast<int32_t>(0x88890004u);
+    struct Run {
+        int opens = 0, waits = 0;
+        WasapiOpenResult result;
+    };
+    // a kísérletek eredményei sorban; `keepGoing`: a várakozás alatt nem mondott le a hívó
+    auto run = [](const std::vector<WasapiOpenResult>& attempts, bool keepGoing) {
+        Run r;
+        r.result = openWasapiWithRetry(
+            [&] { return attempts[std::min<size_t>(static_cast<size_t>(r.opens++), attempts.size() - 1)]; },
+            [&](const WasapiOpenResult&) { ++r.waits; return keepGoing; });
+        return r;
+    };
+    const WasapiOpenResult ok{ true };
+    auto failAt = [](WasapiStep st, uint32_t hr) { return WasapiOpenResult{ false, false, st, static_cast<int32_t>(hr) }; };
+
+    for (const WasapiStep st : { WasapiStep::Activate, WasapiStep::Initialize, WasapiStep::GetService, WasapiStep::Start }) {
+        const Run r = run({ failAt(st, 0x88890004u), ok }, true);
+        CHECK(r.result.ok && r.opens == 2 && r.waits == 1, "K9 %s érvénytelen, majd siker: elindul (%d kísérlet)",
+              wasapiStepName(st), r.opens);
+    }
+    const Run twice = run({ failAt(WasapiStep::Start, 0x88890004u), failAt(WasapiStep::Activate, 0x88890004u), ok }, true);
+    CHECK(!twice.result.ok && twice.opens == 2 && twice.result.step == WasapiStep::Activate && twice.result.hr == invalid,
+          "K9 kétszer érvénytelen: hiba a második kísérlet lépésével (%d kísérlet)", twice.opens);
+    for (const uint32_t other : { 0x8889000Au, 0x80070005u, 0x80004005u }) {   // foglalt, tiltott, E_FAIL
+        const Run r = run({ failAt(WasapiStep::Initialize, other), ok }, true);
+        CHECK(!r.result.ok && r.opens == 1 && r.waits == 0, "K9 0x%08X: nincs újrapróbálás", other);
+    }
+    CHECK(run({ failAt(WasapiStep::GetDevice, 0x88890004u), ok }, true).opens == 1, "K9 eszközlekérés: nincs újrapróbálás");
+    CHECK(run({ ok }, true).opens == 1, "K9 siker elsőre: egy kísérlet");
+    const Run gone = run({ failAt(WasapiStep::Start, 0x88890004u), ok }, false);
+    CHECK(!gone.result.ok && gone.opens == 1, "K9 a várakozás alatt lemondott hívó: nincs második kísérlet");
+    CHECK(run({ WasapiOpenResult{ false, true }, ok }, true).opens == 1, "K9 lemondott kísérlet: nincs újrapróbálás");
+
+    // A napló az új kísérlet lépéseit mutatja, az előzőéit nem
+    WasapiStartTrace t;
+    for (int i = 0; i < kWasapiStepCount; ++i) t.set(static_cast<WasapiStep>(i), 0);
+    t.restartFromDevice();
+    t.set(WasapiStep::GetDevice, static_cast<int32_t>(0x80070490u));
+    const std::string line = formatWasapiStartLog(t, "no_device", 320, false);
+    CHECK(line.find("Enumerator=0x00000000 GetDevice=0x80070490 |") != std::string::npos, "K9 napló: %s", line.c_str());
+    std::printf("   -> újrapróbálás csak érvénytelenné vált eszköznél, egyszer\n");
+}
+
 static void testJ2WasapiErrorsAndStartTimeout() {
     std::printf("[29] J2 mikrofonindítás: HRESULT -> hibakód, naplósor, időtúllépés leválasztott szállal, MIC_timeout\n");
 
@@ -7838,6 +7886,12 @@ int main(int argc, char** argv) {
         persist::timing(argc > 2 ? argv[2] : nullptr);
         return 0;
     }
+    // "test_room k9": csak a mikrofonindítás újrapróbálása
+    if (argc > 1 && std::string(argv[1]) == "k9") {
+        testK9MicStartRetry();
+        std::printf("\nSIKER: a K9 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room s5": csak az S5-1 szakasz (a mutánspróbához)
     if (argc > 1 && std::string(argv[1]) == "s5") {
         testS5Alignment();
@@ -7981,6 +8035,7 @@ int main(int argc, char** argv) {
     testR3aBandEdgeHold();
     testJ4aMeasuredRawCurves();
     testJ2WasapiErrorsAndStartTimeout();
+    testK9MicStartRetry();
     testS3MicRawState();
     testS3HumRemove();
     testS3HumGateL4();
