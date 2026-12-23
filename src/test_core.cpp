@@ -7227,6 +7227,73 @@ static void testCrossoverGuard() {
     CHECK(!g.shrunk(2), "csatornaőr: újraépítés után az új kiosztás az alap");
 }
 
+/**
+ * K11: mérés közbeni kimenetváltás. A profil mérés alatt nem tölt be, a mérés után a következő észlelés betölti; ha a
+ * kimenet a mérés végéig visszatért, nincs váltás. A döntés (OutputWatch) magában, utána a valódi hídon, futó méréssel.
+ */
+static void testAutoProfileDuringMeasureK11() {
+    std::printf("[27b] Automatikus profilváltás mérés közbeni kimenetváltásnál (K11)\n");
+    {
+        OutputWatch w;
+        CHECK(!w.observe("A", false, false) && !w.observe("A", false, false), "K11.1: az első észlelés csak rögzít");
+        CHECK(!w.observe("B", false, true) && !w.observe("B", false, true), "K11.1: mérés alatt A -> B: nincs váltás");
+        CHECK(w.observe("B", false, false) && !w.observe("B", false, false), "K11.1: a mérés utáni észlelés egyszer vált B-re");
+        CHECK(!w.observe("A", false, true) && !w.observe("B", false, true) && !w.observe("B", false, false),
+              "K11.2: mérés alatt B -> A -> B: a mérés után nincs váltás");
+        CHECK(w.observe("A", false, false), "K11.2: mérésen kívül az első új észlelés vált");
+        OutputWatch m;
+        CHECK(!m.observe("C", true, true) && m.observe("C", false, false), "K11.3: mérés alatt kért kimenet (első észlelés): utána vált");
+        OutputWatch n;
+        CHECK(n.observe("C", true, false) && !n.observe("C", false, false), "K11.3: mérésen kívül kért kimenet azonnal vált");
+    }
+
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    std::string presets = R"({"version":1,"active":"","presets":{"B profil":{"kind":"manual","bands":[{"type":1,"freq":200,"gain":2,"q":1}],"preamp":-2,"eqMode":0}}})";
+    autoprofile::OutputDevice dev{ "dac_a", "DAC A", "" };
+    BridgeCallbacks cb;
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [] { return 48000.0; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    GateU1 gate(mu, cur);
+    gate.wire(cb);
+    cb.getPresets = [&] { std::lock_guard<std::mutex> lk(mu); return presets; };
+    cb.setPresets = [&](const std::string& d) { std::lock_guard<std::mutex> lk(mu); presets = d; };
+    cb.loadAutoProfile = [] { return std::string(R"({"enabled":true,"mappings":{},"devices":{"dac_b":"B profil"}})"); };
+    cb.saveAutoProfile = [](const std::string&) { return true; };
+    std::atomic<int> polls{ 0 };   // hányszor kérdezte a híd a kimenetet
+    cb.currentOutputDevice = [&] { std::lock_guard<std::mutex> lk(mu); ++polls; return dev; };
+    LoopU1 loop;
+    std::atomic<int> plays{ 0 };
+    cb.makeMicCapture = [&loop] { return std::unique_ptr<aqulify::room::MicCapture>(new LoopMicU1(loop)); };
+    cb.playerOpen = [&](const std::string& path, std::string&) { const bool ok = loop.play(path); ++plays; return ok; };
+    cb.playerStop = [] {};
+    WebSocketBridge bridge(28936);
+    const bool started = bridge.start(cb);
+    CHECK(started, "K11: a híd elindul a 28936-os porton");
+    if (!started) return;
+    net::socket_t s = wsConnectLive(28936, "/");
+    CHECK(s != net::kInvalidSocket, "K11: helyi kliens csatlakozik");
+    if (s == net::kInvalidSocket) { bridge.stop(); return; }
+    auto waitUntil = [](const std::function<bool()>& f, int ms) {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (!f() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return f();
+    };
+    CHECK(waitUntil([&] { return polls.load() >= 2; }, 8000), "K11.4: a híd észlelte a kiinduló kimenetet (DAC A)");
+    wsSendText(s, R"({"type":"start_measurement","channel":"left","duration":15,"level_db":-20})");
+    CHECK(waitUntil([&] { return plays.load() == 1; }, 5000), "K11.4: a mérőjel szól");
+    { std::lock_guard<std::mutex> lk(mu); dev = { "dac_b", "DAC B", "" }; }
+    const int p0 = polls.load();
+    CHECK(waitUntil([&] { return polls.load() >= p0 + 2; }, 8000), "K11.4: a híd mérés közben észlelte a DAC B-t");
+    { std::lock_guard<std::mutex> lk(mu); CHECK(cur.numBands == 0, "K11.4: mérés közben nem tölt be profilt"); }
+    wsSendText(s, R"({"type":"stop_measurement"})");
+    CHECK(waitUntil([&] { std::lock_guard<std::mutex> lk(mu); return cur.numBands == 1 && gate.live.numBands == 1; }, 8000),
+          "K11.5: a mérés után a DAC B profilja szól");
+    net::closeSocket(s);
+    bridge.stop();
+}
+
 int main(int argc, char** argv) {
     // "test_core xguard": csak a hangszóróvédelem döntései
     if (argc > 1 && std::string(argv[1]) == "xguard") {
@@ -7263,6 +7330,12 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "k1") {
         testMeasureKeepsUserChainK1();
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a K1 teszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
+    // "test_core k11": profilváltás mérés közbeni kimenetváltásnál
+    if (argc > 1 && std::string(argv[1]) == "k11") {
+        testAutoProfileDuringMeasureK11();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a K11 teszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
     // "test_core u1": csak az U1 hídteszt (a mutánspróbákhoz)
@@ -7382,6 +7455,7 @@ int main(int argc, char** argv) {
     testLiveSourceDecision();
     testBridgeLiveCap();
     testBridgeAutoProfile();
+    testAutoProfileDuringMeasureK11();
     testAutoProfileConvolverOff();
     testAutoProfilePhaseSmoothM2b();
 #ifdef __linux__

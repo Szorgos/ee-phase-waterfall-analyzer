@@ -641,6 +641,28 @@ inline std::string streamersJson(const std::vector<streamer::Device>& devices, c
 
 } // namespace bridge_detail
 
+/**
+ * Automatikus profilváltás: kell-e profilt tölteni az észlelt kimenethez. A bekapcsolás (vagy az indulás) utáni első
+ * észlelés csak rögzít; ha a felület kérte a kimenetet (manual), az is vált. Mérés alatt a lánc nem változhat: az új
+ * kimenetet ilyenkor nem jegyezzük fel, így a mérés utáni észlelés vált rá (K11), ha a kimenet addig nem tért vissza.
+ */
+struct OutputWatch {
+    std::string lastKey;   // a legutóbb figyelembe vett kimenet
+    bool seen = false;
+
+    bool observe(const std::string& key, bool manual, bool measuring) {
+        if (key.empty()) return false;
+        if (!seen) {
+            seen = true;
+            lastKey = manual && measuring ? std::string() : key;
+            return manual && !measuring;
+        }
+        if (key == lastKey || measuring) return false;
+        lastKey = key;
+        return true;
+    }
+};
+
 class WebSocketBridge {
 public:
     explicit WebSocketBridge(int port = 8080) : port_(port) {}
@@ -3356,7 +3378,7 @@ private:
                 // A meglévőre: a régi felület a "bluetooth" kategóriát és a "devices" listát nem küldi, ezek megmaradnak
                 autoprofile::mergeConfig(autoProfile_, *cfg);
                 // Bekapcsoláskor az első észlelés csak rögzíti a mostani kimenetet (nem tölt be profilt)
-                if (autoProfile_.enabled && !wasEnabled) autoSeen_ = false;
+                if (autoProfile_.enabled && !wasEnabled) autoWatch_.seen = false;
                 if (cb_.saveAutoProfile && !cb_.saveAutoProfile(autoprofile::configJson(autoProfile_)))
                     std::cerr << "[AutoProfile] Figyelem: az auto-profile.json nem írható.\n";
                 // Minden felület (és a telefon) ugyanazt lássa
@@ -3549,7 +3571,7 @@ private:
             if (!s.empty() && cb_.setOutputSink) {
                 // A váltás előtti kimenet rögzítése (ha bekapcsolás óta még nem volt észlelés), hogy a mostani váltás
                 // már profilt töltsön
-                if (autoProfile_.enabled && !autoSeen_) observeOutput(currentOutput(""), false);
+                if (autoProfile_.enabled && !autoWatch_.seen) observeOutput(currentOutput(""), false);
                 cb_.setOutputSink(s);
                 observeOutput(currentOutput(s), true);
             }
@@ -4789,8 +4811,7 @@ private:
     // Szobamérés és automatikus profilkezelés (E, H feladat)
     // Automatikus profilváltás (auto_profile.hpp): a beállítás, a legutóbb észlelt kimenet és a figyelés üteme
     autoprofile::Config autoProfile_;
-    std::string autoLastKey_;
-    bool autoSeen_ = false;
+    OutputWatch autoWatch_;
     clock::time_point autoLastPoll_{};
     aqulify::room::MeasureConfig lastMeasureConfig_{};
     std::mutex outboxMu_;
@@ -5742,21 +5763,11 @@ private:
 
     /**
      * Egy kimenet-észlelés: ha a kimenet más, mint a legutóbbi, és van hozzárendelt profil, a motor maga tölti be.
-     * A bekapcsolás (vagy az indulás) utáni első észlelés csak rögzít. manual: a felület kérte (set_output_sink).
+     * A döntés az OutputWatch-é. manual: a felület kérte (set_output_sink).
      */
     void observeOutput(const autoprofile::OutputDevice& dev, bool manual) {
-        if (dev.key.empty()) return;
-        if (!autoSeen_) {
-            autoSeen_ = true;
-            autoLastKey_ = dev.key;
-            if (!manual) return;
-        } else if (dev.key == autoLastKey_) {
-            return;
-        }
-        autoLastKey_ = dev.key;
+        if (!autoWatch_.observe(dev.key, manual, measure_ && measure_->busy())) return;
         if (!autoProfile_.enabled) return;
-        // Mérés közben a lánc nem változhat (a mérés a saját állapotát állítja vissza a végén)
-        if (measure_ && measure_->busy()) return;
         const autoprofile::Choice c = autoprofile::chooseProfile(autoProfile_, dev);
         if (c.profile.empty()) return;
         applyAutoProfile(c.profile, dev, c.via);
