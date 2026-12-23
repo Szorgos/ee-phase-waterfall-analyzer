@@ -31,6 +31,7 @@ Ez a kiadás a szobamérést és a hangszórók védelmét viszi előre, és sok
 - **Kisebb késés videónál:** ismert videólejátszóknál Linuxon a program rövidebb késésre vált. A böngészőben futó videót nem ismeri fel; ott kézzel választhatsz.
 - **Megbízhatóbb hálózati lejátszó:** hiba után nem ragad „csatlakozás” állapotban, és megnevezi a kihagyott számot.
 - **A szűrőfájl is a profilba kerül:** ha a Convolver szól, a „Mentés új profilként” a betöltött szűrőfájlt is elmenti.
+- **Egy összeomlás megszűnt:** régebbi, AVX nélküli processzorokon a program leállhatott, ha az EQ belső túlmintavételezése (Decramp) háromszoros volt, és közben az EQ-n állítottál.
 
 **Hangszóróvédelem (Linux és macOS)**
 - **A magassugárzó védelme:** ha bekapcsolt aktív keresztváltónál eltűnik a fő hangkártya, minden kimenet elnémul, amíg az vissza nem jön.
