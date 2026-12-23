@@ -236,9 +236,13 @@ public:
         asio_->unlock();
         wasapi_->unlock();
     }
+    /** ASIO-n a lánc itt fut (a nyitás visszahívásában), ezért itt is ürül: a lejátszó a render zárja alatt hívja. */
     void flush() override {
         switch (active_.load()) {
-        case Active::Asio: asio_->flush(); break;
+        case Active::Asio:
+            asio_->flush();
+            if (dsp_ && !dopActive()) dsp_->flush();
+            break;
         case Active::Wasapi: wasapi_->flush(); break;
         default: break;
         }
@@ -247,6 +251,14 @@ public:
         switch (active_.load()) {
         case Active::Asio: return asio_->consumedFrames();
         case Active::Wasapi: return wasapi_->consumedFrames();
+        default: return 0;
+        }
+    }
+    /** A lejátszó láncának késleltetése a használt kimeneten (K16); leállt vagy DSD-t játszó ASIO-n 0. */
+    uint64_t dspLatencyFrames() const override {
+        switch (active_.load()) {
+        case Active::Asio: return dsp_ && asio_->isOpen() && !dopActive() ? dsp_->latencySamples() : 0;
+        case Active::Wasapi: return wasapi_->dspLatencyFrames();
         default: return 0;
         }
     }

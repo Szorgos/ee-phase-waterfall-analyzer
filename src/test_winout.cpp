@@ -88,6 +88,9 @@ struct FakeWasapi : PlayerOutput {
     void lock() override {}
     void unlock() override {}
     uint64_t consumedFrames() const override { return 7; }
+    int flushes = 0;
+    void flush() override { ++flushes; }
+    uint64_t dspLatencyFrames() const override { return 4321; }
     std::vector<uint32_t> supportedRates() const override { return { 44100, 48000 }; }
     uint32_t actualRate() const override { return open_ ? rate : 0; }
     // 1w: a WASAPI-ág halmozott T3-ja és CPU-ideje (a váltó ezeket az ASIO-ágéval összeadja)
@@ -209,6 +212,10 @@ struct HalfDsp : ExclusiveDsp {
     int dither = -1, processed = 0;
     void prepare(uint32_t r, uint32_t b, int d) override { rate = r; block = b; dither = d; }
     void process(float* s, size_t n) override { for (size_t i = 0; i < n * 2; ++i) s[i] *= 0.5f; ++processed; }
+    size_t latency = 0;
+    int flushes = 0;
+    size_t latencySamples() const override { return latency; }
+    void flush() override { ++flushes; }
 };
 
 using TestOut = BasicWinPlayerOutput<FakeWasapi>;
@@ -282,6 +289,120 @@ int main() {
               "állapot: asio.active, formátum, puffer (%s)", s.substr(0, 160).c_str());
         out->close();
         CHECK(!out->asioActive() && out->consumedFrames() == 0, "zárás után nincs aktív kimenet");
+    }
+
+    std::printf("\n[2b] A lánc késleltetése és ürítése a használt kimeneten (K16)\n");
+    {
+        auto st = std::make_shared<DrvState>();
+        auto out = makeOut(st);
+        HalfDsp dsp;
+        dsp.latency = 1000;
+        out->setExclusiveDsp(&dsp);
+        CHECK(out->dspLatencyFrames() == 0, "zárt kimeneten nincs késleltetés");
+        std::string err;
+        auto silence = [](float* s, size_t n) { std::fill(s, s + n * 2, 0.0f); };
+        out->open(44100, silence, &err);
+        CHECK(out->dspLatencyFrames() == 4321, "WASAPI: a WASAPI-kimenet késleltetése jön át (%llu)",
+              static_cast<unsigned long long>(out->dspLatencyFrames()));
+        out->flush();
+        CHECK(out->wasapi().flushes == 1 && dsp.flushes == 0, "WASAPI: az ürítés a WASAPI-kimenethez jut (a láncot az a saját szálán üríti)");
+
+        out->setAsio(true, "");
+        out->open(96000, silence, &err);
+        CHECK(out->asioActive() && out->dspLatencyFrames() == 1000, "ASIO: a lánc késleltetése (%llu, várt 1000)",
+              static_cast<unsigned long long>(out->dspLatencyFrames()));
+        out->lock();
+        out->flush();
+        out->unlock();
+        CHECK(dsp.flushes == 1 && out->wasapi().flushes == 1, "ASIO: az ürítés a láncot is üríti (%d)", dsp.flushes);
+        out->close();
+        CHECK(out->dspLatencyFrames() == 0, "zárás után nincs késleltetés");
+
+        // DSD-nél a lánc kimarad: nincs késleltetése, és nincs mit üríteni
+        st->dsdOk = true;
+        const bool dop = out->openDop(176400, [](int32_t* s, size_t n) { std::fill(s, s + n * 2, 0); }, &err);
+        out->lock();
+        out->flush();
+        out->unlock();
+        CHECK(dop && out->dopActive() && out->dspLatencyFrames() == 0 && dsp.flushes == 1, "ASIO natív DSD: késleltetés 0, a lánc nem ürül (%s)", err.c_str());
+        out->close();
+    }
+
+    // A teljes út: a valódi lejátszó a váltón és az ASIO-kimeneten át, egy valóban késleltető lánccal
+    std::printf("\n[2c] A szám vége és a tekerés késleltető lánccal, ASIO-n (K16)\n");
+    {
+        constexpr size_t kLat = 8192;
+        struct DelayDsp : ExclusiveDsp {
+            std::vector<float> line = std::vector<float>(kLat * 2, 0.0f);
+            size_t pos = 0;
+            std::atomic<bool> flushReq{ false };
+            void prepare(uint32_t, uint32_t, int) override { flushReq = true; }
+            void process(float* s, size_t n) override {
+                if (flushReq.exchange(false)) std::fill(line.begin(), line.end(), 0.0f);
+                for (size_t i = 0; i < n * 2; ++i) { std::swap(s[i], line[pos]); pos = (pos + 1) % line.size(); }
+            }
+            size_t latencySamples() const override { return kLat; }
+            void flush() override { flushReq = true; }
+        };
+        const uint32_t sr = 44100;
+        const size_t len = sr / 2;   // 0,5 s: az első negyede +0,25, utána -0,25
+        const auto path = std::filesystem::temp_directory_path() / ("aq_winout_k16_" + std::to_string(GetCurrentProcessId()) + ".wav");
+        {
+            std::ofstream f(path, std::ios::binary);
+            auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+            auto u16 = [&](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+            f.write("RIFF", 4); u32(static_cast<uint32_t>(36 + len * 8)); f.write("WAVEfmt ", 8);
+            u32(16); u16(3); u16(2); u32(sr); u32(sr * 8); u16(8); u16(32);
+            f.write("data", 4); u32(static_cast<uint32_t>(len * 8));
+            for (size_t i = 0; i < len * 2; ++i) { const float v = i < len / 2 ? 0.25f : -0.25f; f.write(reinterpret_cast<const char*>(&v), 4); }
+        }
+        auto st = std::make_shared<DrvState>();
+        auto own = makeOut(st);
+        TestOut* out = own.get();
+        DelayDsp dsp;
+        out->setExclusiveDsp(&dsp);
+        out->setAsio(true, "");
+        {
+            FilePlayer p{ std::unique_ptr<PlayerOutput>(std::move(own)) };
+            // Egy periódus a meghajtó visszahívásával; a bal csatorna mintái a `heard` végére
+            std::vector<float> heard;
+            long idx = 0;
+            auto period = [&] {
+                st->cb.bufferSwitch(idx, ASIOTrue);
+                const auto* b = reinterpret_cast<const float*>(st->buf[0][idx].data());
+                heard.insert(heard.end(), b, b + 256);
+                idx ^= 1;
+            };
+            const bool opened = p.open(path.string());
+            CHECK(opened && out->asioActive() && waitFor([&] { return st->haveCb; }), "a szám ASIO-n szól");
+            if (opened) {
+                // Szám vége: a meghajtó addig kér adatot, amíg a lejátszó le nem áll
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                while (p.state() != FilePlayer::State::Ended && std::chrono::steady_clock::now() < until) {
+                    period();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                size_t sounded = 0;
+                for (float v : heard) sounded += v == 0.25f || v == -0.25f;
+                CHECK(p.state() == FilePlayer::State::Ended && sounded == len,
+                      "a szám vége is megszólal: %zu / %zu keret (a lánc %zu keretet késleltet)", sounded, len, kLat);
+
+                // Tekerés a szám elejéről a végére: a láncban várakozó régi (+0,25) hang nem szólhat
+                p.play();
+                heard.clear();
+                waitFor([&] { period(); return !heard.empty() && heard.back() == 0.25f; });
+                CHECK(!heard.empty() && heard.back() == 0.25f, "újraindítva a szám eleje szól");
+                p.seek(0.3);
+                heard.clear();
+                waitFor([&] { period(); return heard.back() == -0.25f; });
+                size_t old = 0;
+                for (float v : heard) old += v == 0.25f;
+                CHECK(heard.back() == -0.25f && old == 0, "tekerés után csak az új rész szól (régi hang: %zu keret)", old);
+            }
+            p.stop();
+        }
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
     }
 
     std::printf("\n[3] ASIO 24 bites egész: a lánc dithere 24 bit, a bájtok a specifikáció szerint\n");

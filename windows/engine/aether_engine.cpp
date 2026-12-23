@@ -400,6 +400,13 @@ public:
     }
 
     size_t latencySamples() const override { return latency_.load(std::memory_order_relaxed); }
+    /**
+     * Tekerés, szünet, kézi számváltás: a lánc a következő blokk előtt üres. Csak ha a lánc módosítja a jelet (vagy a
+     * kikapcsolása még folyik, és késleltet): az ürítés 5 ms-os felúsztatást indít, a bitpontos út pedig érintetlen marad.
+     */
+    void flush() override {
+        if (!transparent_.load(std::memory_order_relaxed) || latencySamples() > 0) chain_.requestFlush();
+    }
     void setInputModified(bool modified) noexcept override { chain_.setInputModified(modified); }
 
     // ---- a motornak (bármely szálról)
