@@ -693,7 +693,7 @@ int main() {
         CHECK(!i.installed && !i.incomplete && !i.present() && i.installPath.empty() && i.configPath.empty(),
               "se kulcs, se mappa: nincs telepítve (%s)", stateName(i));
 
-        // A vizes gépen talált állapot: a fájlok megvannak, az osztályok be vannak jegyezve, de a saját kulcsa hiányzik
+        // Valódi gépen talált állapot: a fájlok megvannak, az osztályok be vannak jegyezve, de a saját kulcsa hiányzik
         regSet(classKey(0), L"", stdDll);
         regSet(classKey(1), L"", stdDll);
         i = detect(pf);
