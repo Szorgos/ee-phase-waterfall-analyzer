@@ -226,13 +226,17 @@ export function EqHeaderControls() {
                       ))}
                     </select>
                   </MenuRow>
-                  <MenuRow label={t("os.tab")} title={eqSplit ? t("eq.mergeTitle") : t("eq.splitToggleTitle")}>
+                  {/* G3c: a sor felirata a tényleges állapot, a gomb a művelet; nincs lenyomott (kiemelt) állás, hogy az
+                      „Összekapcsolás” ne látsszék már összekapcsoltnak */}
+                  <MenuRow
+                    label={eqSplit ? t("eq.tableSplitState") : t("eq.tableLinkedState")}
+                    title={eqSplit ? t("eq.mergeTitle") : t("eq.splitToggleTitle")}
+                  >
                     <button
                       type="button"
-                      className="aq-btn aq-btn-ghost aq-eq-ctl-sm"
+                      className="aq-btn aq-eq-ctl-sm"
                       disabled={offline}
                       aria-disabled={offline || undefined}
-                      aria-pressed={eqSplit}
                       title={eqSplit ? t("eq.mergeTitle") : t("eq.splitToggleTitle")}
                       onClick={() => {
                         if (eqSplit) setMergeConfirmOpen(true);
@@ -240,7 +244,7 @@ export function EqHeaderControls() {
                       }}
                       data-testid="btn-eq-split"
                     >
-                      {eqSplit ? t("eq.mergeBtn") : t("eq.splitBtn")}
+                      {eqSplit ? t("eq.mergeBtnDots") : t("eq.splitBtn")}
                     </button>
                   </MenuRow>
                 </Popover.Popup>

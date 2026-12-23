@@ -471,13 +471,17 @@ export function EqSpectrumCanvas({
 
     let drawnLo = Infinity;
     let drawnHi = -Infinity;
+    /** A szerkesztett csatorna görbéjének csúcsa (dB, Preamp nélkül): a Preamp-vonal tartalékához. */
+    let mainPeakDb = -Infinity;
 
     for (let i = 0; i <= steps; i++) {
       const x = padL + (plotW * i) / steps;
       const f = xToFreq(x);
       if (f > nyquist) break;
       const res = samplePoint(f, st.eqActiveChannel, compiledActive);
-      const dbVal = res.magDb + st.preamp;
+      // G3c (B megoldás): a görbe a Preamp nélkül áll, így a sávpöttyök rajta ülnek; a Preamp külön vonal
+      const dbVal = res.magDb;
+      if (Number.isFinite(dbVal) && dbVal > mainPeakDb) mainPeakDb = dbVal;
       if (st.showEqCurve && Number.isFinite(dbVal)) {
         if (dbVal < drawnLo) drawnLo = dbVal;
         if (dbVal > drawnHi) drawnHi = dbVal;
@@ -504,7 +508,8 @@ export function EqSpectrumCanvas({
         const f = xToFreq(x);
         if (f > nyquist) break;
         const res = samplePoint(f, otherCh, compiledOther);
-        const dbVal = res.magDb + st.preamp;
+        // G3c (B megoldás): a görbe a Preamp nélkül áll, így a sávpöttyök rajta ülnek; a Preamp külön vonal
+      const dbVal = res.magDb;
         if (Number.isFinite(dbVal)) {
           if (dbVal < drawnLo) drawnLo = dbVal;
           if (dbVal > drawnHi) drawnHi = dbVal;
@@ -638,8 +643,7 @@ export function EqSpectrumCanvas({
     // Fő EQ görbe + kitöltés (4b #5: kikapcsolt EQ-nál halványított, szaggatott görbe)
     const eqBypassed = !st.modules.eq;
     if (st.showEqCurve && ptsMag.length > 1) {
-      // G3b: a kitöltés a Preamp szintjétől indul, így a sávok alakját mutatja, nem egy tömör tömböt
-      const zeroY = dbToY(st.preamp);
+      const zeroY = dbToY(0);
       ctx.beginPath();
       ctx.moveTo(ptsMag[0]![0], zeroY);
       for (const [x, y] of ptsMag) ctx.lineTo(x, y);
@@ -665,6 +669,37 @@ export function EqSpectrumCanvas({
       }
       ctx.stroke();
       ctx.restore();
+    }
+
+    // G3c (B megoldás): a Preamp külön szaggatott vonal, mellette a tartalék (a görbe csúcsa + Preamp a 0 dB-hez mérve)
+    if (st.showEqCurve && !eqBypassed && Math.abs(st.preamp) >= 0.05) {
+      const py = Math.round(dbToY(st.preamp)) + 0.5;
+      if (py >= padT && py <= padT + plotH) {
+        const headroom = Number.isFinite(mainPeakDb) ? -(mainPeakDb + st.preamp) : 0;
+        const over = headroom < -0.05;
+        const curLang = useAppStore.getState().lang;
+        const label = translate(curLang, over ? "eq.preampLineOver" : "eq.preampLine", {
+          v: st.preamp.toFixed(1),
+          h: Math.abs(headroom).toFixed(1),
+        });
+        ctx.save();
+        ctx.strokeStyle = warnColor;
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 1.3;
+        ctx.setLineDash([7, 4]);
+        ctx.beginPath();
+        ctx.moveTo(padL, py);
+        ctx.lineTo(padL + plotW, py);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+        ctx.font = `11px ${monoFont}`;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = warnColor;
+        ctx.fillText(label, padL + plotW - 8, py + 4 + 11 > padT + plotH ? py - 16 : py + 4);
+        ctx.restore();
+      }
     }
 
     // Kurzor függőleges vonala (J3 összevetésnél)

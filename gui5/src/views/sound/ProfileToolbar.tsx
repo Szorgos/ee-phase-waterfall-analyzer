@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { SoundStatusRow } from "./SoundStatusRow";
 import { Popover } from "@base-ui/react/popover";
 import {
   Activity,
@@ -50,6 +51,14 @@ export function ProfileToolbar() {
 
   const eqOn = useDspStore((s) => s.modules.eq);
   const eqCompare = useDspStore((s) => s.ab.eq);
+  // G3c: egyetlen „Feldolgozott / Eredeti” kapcsoló, ami arra hat, ami éppen szól (Equalizer és / vagy Convolver)
+  const convOn = useDspStore((s) => s.modules.convolver);
+  const convCompare = useDspStore((s) => s.ab.conv);
+  const abTargets = [eqOn ? ("eq" as const) : null, convOn ? ("conv" as const) : null].filter(
+    (m): m is "eq" | "conv" => m !== null
+  );
+  const abActive = abTargets.length > 0;
+  const abOriginal = abActive && abTargets.every((m) => (m === "eq" ? eqCompare : convCompare));
   const setModuleCompare = useDspStore((s) => s.setModuleCompare);
 
   const multiout = useDspStore((s) => s.multiout);
@@ -293,17 +302,18 @@ export function ProfileToolbar() {
           ]}
         />
 
-        {/* EQ A/B összehasonlító (F-026, R19 SegmentedControl) */}
+        {/* A/B összehasonlító (F-026, R19 SegmentedControl); G3c: arra hat, ami szól, a meglévő
+            set_eq_compare / set_conv_compare üzenetekkel (modulonként azonos hangerőre igazít a motor) */}
         <div
-          className={`flex items-center gap-1.5 ${!eqOn ? "opacity-55" : ""}`}
-          title={eqOn ? t("mt.abTitle") : t("ab.needModule")}
+          className={`flex items-center gap-1.5 ${!abActive ? "opacity-55" : ""}`}
+          title={abActive ? t("mt.abTitle") : t("ab.needAny")}
         >
           <span className="text-[11px] text-ink-subtle hidden lg:inline">{t("ab.hear")}</span>
           <SegmentedControl
             ariaLabel={t("mt.abTitle")}
-            value={eqOn && eqCompare ? "original" : "processed"}
-            disabled={offline || !eqOn}
-            onChange={(v) => setModuleCompare("eq", v === "original")}
+            value={abOriginal ? "original" : "processed"}
+            disabled={offline || !abActive}
+            onChange={(v) => abTargets.forEach((m) => setModuleCompare(m, v === "original"))}
             options={[
               { value: "processed", label: t("ab.processed"), testId: "btn-eq-ab-processed" },
               { value: "original", label: t("ab.original"), testId: "btn-eq-ab-original" },
@@ -311,6 +321,8 @@ export function ProfileToolbar() {
           />
         </div>
       </div>
+
+      <SoundStatusRow />
 
       {/* Zónaválasztó sáv (F-028, csak független zónák módban) */}
       {showZones && multiout && (

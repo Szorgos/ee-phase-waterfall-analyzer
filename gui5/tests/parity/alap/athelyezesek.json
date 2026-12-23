@@ -16,13 +16,6 @@
       "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
     },
     {
-      "regi": "select #select-eq-low-bands",
-      "uj": "select #select-eq-low-bands",
-      "nezet": "sound",
-      "ok": "G3b: az EQ-fejléc sorából a „További beállítások” menübe került (nyitja: btn-eq-more-menu); a hangot állítja, de ritkán kell. Zárva is a dokumentumban van, billentyűzettel elérhető.",
-      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
-    },
-    {
       "regi": "button #btn-toggle-eq-curve",
       "uj": "button #btn-toggle-eq-curve",
       "nezet": "sound",

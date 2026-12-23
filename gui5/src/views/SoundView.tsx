@@ -13,6 +13,7 @@ import type { ChainModuleId } from "@/ws/protocol";
 import { AnalogStage } from "./sound/AnalogStage";
 import { CompareCurves, type EqCompareCursorReadout } from "./sound/CompareCurves";
 import { DspChainInspector } from "./sound/DspChainInspector";
+import { EqBandTable } from "./sound/EqBandTable";
 import { EqHeaderControls } from "./sound/EqHeaderControls";
 import { EqInspectorPanel } from "./sound/EqInspectorPanel";
 import { EQ_CANVAS_PAD_L, EQ_CANVAS_PAD_R, EqSpectrumCanvas } from "./sound/EqSpectrumCanvas";
@@ -62,6 +63,7 @@ function EqStageCard() {
       )}
       <EqSpectrumCanvas onCursorReadout={setCursor} />
       <CompareCurves cursor={cursor} />
+      <EqBandTable />
     </Card>
   );
 }

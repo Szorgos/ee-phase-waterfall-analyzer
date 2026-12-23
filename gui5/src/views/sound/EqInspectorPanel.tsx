@@ -12,8 +12,8 @@ import {
 } from "@/dsp/eqMath";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { EQ_BAND_UNDO_TOAST_TAG, useDspStore } from "@/store/dspStore";
-import { useSystemStore } from "@/store/systemStore";
+import { useDspStore } from "@/store/dspStore";
+import { deleteSelectedBandWithUndo } from "./deleteBandWithUndo";
 import { PreampControl } from "./PreampControl";
 
 /** A sávcsúszkák logaritmikus határai (a számmezők határaival azonos tartomány). */
@@ -52,10 +52,7 @@ export function EqInspectorPanel() {
   const setSelectedBandIndex = useDspStore((s) => s.setSelectedBandIndex);
   const updateActiveBands = useDspStore((s) => s.updateActiveBands);
   const addEqBand = useDspStore((s) => s.addEqBand);
-  const deleteSelectedBand = useDspStore((s) => s.deleteSelectedBand);
-  const restoreDeletedBand = useDspStore((s) => s.restoreDeletedBand);
   const reduceEqBands = useDspStore((s) => s.reduceEqBands);
-  const showToast = useSystemStore((s) => s.showToast);
 
   const titleRowHidden = useModuleTitleRowHidden();
   const [reduceDialogOpen, setReduceDialogOpen] = useState(false);
@@ -159,29 +156,7 @@ export function EqInspectorPanel() {
             disabled={offline || !band}
             aria-disabled={offline || !band || undefined}
             title={activeBands.length === 1 ? t("band.deleteLast") : t("band.deleteTitle")}
-            onClick={() => {
-              const undo = deleteSelectedBand();
-              if (undo) {
-                showToast(
-                  t("band.deletedUndo", {
-                    n: undo.deletedIndex + 1,
-                    freq: fmtHz(undo.deletedBand.freq),
-                  }),
-                  "info",
-                  6500,
-                  {
-                    label: t("ui5.undo"),
-                    onClick: () => {
-                      const res = restoreDeletedBand(undo);
-                      if (res === "full") {
-                        showToast(t("band.max", { n: 32 }), "warn", 4000);
-                      }
-                    },
-                  },
-                  EQ_BAND_UNDO_TOAST_TAG
-                );
-              }
-            }}
+            onClick={deleteSelectedBandWithUndo}
             data-testid="btn-delete-band"
           >
             <Trash2 size={13} aria-hidden="true" />
