@@ -88,6 +88,15 @@ inline std::string mainOutput(const std::string& locked, const std::string& syst
 }
 
 /**
+ * Melyik eszközhöz kötődjön a fő kimenet a keresztváltó bekapcsolásakor (Linux). requested: a legutóbb kért eszköz (a
+ * felhasználó választása vagy a rendszer követett kártyája); current: ahová a stream most szól. Kártyaváltás közben a kettő
+ * eltér, és a kért az érvényes. Ha a kért nincs jelen, a kimenet a tartalékán szól, és az marad.
+ */
+inline std::string lockTarget(const std::string& requested, bool requestedPresent, const std::string& current) {
+    return !requested.empty() && requestedPresent ? requested : current;
+}
+
+/**
  * Több hangkártyából összefogott kimenet (macOS aggregált eszköz) őre a hangszálon: ha egy kártya kiesik, a mögötte lévők
  * csatornái előrecsúsznak, és egy sáv rossz hangszóróra jutna. A csatornaszám csökkenésétől az újraépítésig néma.
  */

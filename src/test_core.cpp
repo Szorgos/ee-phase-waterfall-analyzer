@@ -7220,6 +7220,10 @@ static void testCrossoverGuard() {
     CHECK(mainOutput("", "magas", onlyHigh, zones).empty(), "fő kimenet, kijelölés nélkül: csak a magas út van jelen, néma");
     CHECK(mainOutput("", "", {}, {}).empty(), "fő kimenet: eszköz nélkül néma");
 
+    CHECK(xguard::lockTarget("dac_b", true, "dac_a") == "dac_b", "K4: kártyaváltás közben a kért eszközhöz köt, nem a régihez");
+    CHECK(xguard::lockTarget("dac_b", false, "dac_a") == "dac_a" && xguard::lockTarget("", false, "dac_a") == "dac_a",
+          "K4: hiányzó vagy ismeretlen kért eszköznél a mostani kimenet marad");
+
     xguard::ChannelLayoutGuard g;
     CHECK(!g.shrunk(2) && !g.shrunk(4) && !g.shrunk(4), "csatornaőr: változatlan vagy bővülő kiosztásnál szól");
     CHECK(g.shrunk(2) && g.shrunk(2), "csatornaőr: kiesett kártyánál néma, és az is marad");

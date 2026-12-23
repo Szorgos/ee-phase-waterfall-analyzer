@@ -17,6 +17,7 @@ run() {
 run "Motor: több kimenet"
 run "Motor: több kimenet, hiányzó céleszköz és sávcsere" python3 -I "$HERE/multiout_missing_live.py"
 run "Motor: a keresztváltó hangkártyája újraindítás után" python3 -I "$HERE/crossover_restart_live.py"
+run "Motor: keresztváltó bekapcsolása kártyaváltás után" python3 -I "$HERE/crossover_switch_live.py"
 run "Motor: a kimenetek mintapontos együttfutása" python3 -I "$HERE/multiout_sync_live.py"
 run "Motor: szobamérés közben megszakadó motor" python3 -I "$HERE/measure_interrupt_live.py"
 run "Motor: útonkénti EQ" python3 -I "$HERE/way_eq_live.py"

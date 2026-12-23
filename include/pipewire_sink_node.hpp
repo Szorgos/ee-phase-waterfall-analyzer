@@ -53,6 +53,7 @@
 
 #include "aether_chain.hpp"
 #include "audio_options.hpp"
+#include "crossover_guard.hpp"
 #include "live_source.hpp"
 #include "live_upsample.hpp"
 #include "live_upsample_bridge.hpp"
@@ -227,7 +228,9 @@ public:
         const bool lock = cfg.enabled && cfg.mode == multiout::Mode::Crossover;
         bool changed = false;
         {
-            const std::string cur = outputTarget();
+            std::string pref;
+            { std::lock_guard<std::mutex> lk(targetMu_); pref = preferredTarget_; }
+            const std::string cur = xguard::lockTarget(pref, !pref.empty() && bestPhysicalSink(pref) == pref, outputTarget());
             std::lock_guard<std::mutex> lk(targetMu_);
             changed = mainLocked_.exchange(lock, std::memory_order_acq_rel) != lock;
             if (changed && lock && !cur.empty() && !pw_reconnect::isDummyOrNullSink(cur)) preferredTarget_ = cur;
