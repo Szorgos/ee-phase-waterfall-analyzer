@@ -319,6 +319,7 @@
   "conv.bypassOff": "Konvolver: AV (Bypass)",
   "prering.title": "I läget FIR / FFT / SPM (linjär fas) kan lätt förringning (pre-ringing) uppstå före branta filter. Omfattningen är vanligtvis så liten att den knappt syns på vattenfallet – detta är helt normalt.",
   "prering.text": "Linjär fas: förringning möjlig",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "ab.processed": "Behandlad",
   "ab.original": "Original",
   "ab.hear": "Du hör:",

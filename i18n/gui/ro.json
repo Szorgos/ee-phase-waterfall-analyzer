@@ -20,6 +20,7 @@
   "sink.title": "Alegeți dispozitivul audio de ieșire",
   "prering.title": "În modul FIR / FFT / SPM (fază liniară)",
   "prering.text": "Fază liniară: posibil pre-ringing la pante abrupte de joasă frecvență.",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "Timp:",
   "strip.t60": "60 pași (Rapid)",
   "strip.t120": "120 pași (Normal)",

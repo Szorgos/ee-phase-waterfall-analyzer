@@ -20,6 +20,7 @@
   "sink.title": "Válassz kimeneti hangeszközt (Laptop Hangszóró, USB Audio vagy HDMI)",
   "prering.title": "FIR / FFT / SPM módban (lineáris fázis) a meredek szűrők előtt kis előcsengés keletkezhet. Mértéke általában olyan kicsi, hogy a vízesésen alig látszik – ez így rendben van.",
   "prering.text": "Lineáris fázis: előcsengés lehetséges",
+  "eq.linNarrowBass": "A mély és a nagyon keskeny sávokat a pontos, minimum fázisú szűrő számolja, ezért ezek fázisa nem lineáris.",
   "strip.time": "Idő:",
   "strip.t60": "60 lépcső (Gyors)",
   "strip.t120": "120 lépcső (Normál)",

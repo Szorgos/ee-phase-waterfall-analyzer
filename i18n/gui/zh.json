@@ -20,6 +20,7 @@
   "sink.title": "选择音频输出设备（笔记本扬声器、USB 音频或 HDMI）",
   "prering.title": "在 FIR / FFT / SPM 模式（线性相位）下，陡峭滤波器前可能会出现轻微预冲激。它通常微弱到在瀑布图上几乎不可见——这属于正常现象。",
   "prering.text": "线性相位：可能出现预冲激",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "时间：",
   "strip.t60": "60 步（快）",
   "strip.t120": "120 步（标准）",

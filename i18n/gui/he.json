@@ -319,6 +319,7 @@
   "conv.bypassOff": "קונבולבר: כבוי (עקוף)",
   "prering.title": "במצב FIR / FFT / SPM (פאזה לינארית), עשוי להתרחש pre-ringing קל לפני מסננים תלולים. לרוב התופעה כה זעירה שבקושי ניתן להבחין בה במפל – זהו מצב תקין לחלוטין.",
   "prering.text": "פאזה לינארית: ייתכן pre-ringing",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "ab.processed": "מעובד",
   "ab.original": "מקורי",
   "ab.hear": "שומעים:",

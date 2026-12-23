@@ -20,6 +20,7 @@
   "sink.title": "Scegli il dispositivo audio di uscita (altoparlante, DAC USB o HDMI)",
   "prering.title": "In modalità FIR / FFT / SPM (fase lineare), prima di filtri ripidi può verificarsi un lieve pre-ringing. Di solito è così ridotto da essere appena visibile sulla cascata: è normale.",
   "prering.text": "Fase lineare: possibile pre-ringing",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "Tempo:",
   "strip.t60": "60 passi (veloce)",
   "strip.t120": "120 passi (normale)",

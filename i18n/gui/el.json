@@ -20,6 +20,7 @@
   "sink.title": "Επιλέξτε συσκευή εξόδου ήχου",
   "prering.title": "Σε λειτουργία FIR / FFT / SPM (γραμμικής φάσης)",
   "prering.text": "Γραμμική φάση: πιθανό pre-ringing σε απότομες χαμηλές αποκοπές.",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "Χρόνος:",
   "strip.t60": "60 βήματα (Γρήγορο)",
   "strip.t120": "120 βήματα (Κανονικό)",

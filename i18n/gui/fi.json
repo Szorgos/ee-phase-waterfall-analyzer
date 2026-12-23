@@ -20,6 +20,7 @@
   "sink.title": "Valitse äänilähtölaite",
   "prering.title": "FIR / FFT / SPM -tilassa (lineaarivaihe)",
   "prering.text": "Lineaarivaihe: esisointi mahdollista jyrkissä matalien taajuuksien leikkauksissa.",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "Aika:",
   "strip.t60": "60 askelta (Nopea)",
   "strip.t120": "120 askelta (Normaali)",

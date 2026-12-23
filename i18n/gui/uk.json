@@ -283,6 +283,7 @@
   "mono.subOff": "Вимкнено",
   "mono.title": "Моно та сабсонік",
   "prering.text": "Лінійна фаза: можливий пре-рингінг",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "prering.title": "У режимі FIR / FFT / SPM (лінійна фаза) перед крутими фільтрами може виникати незначний пре-рингінг. Зазвичай він настільки малий, що ледь помітний на водоспаді – це нормально.",
   "queue.backToEq": "Назад до графіка",
   "queue.empty": "Черга відтворення порожня.",

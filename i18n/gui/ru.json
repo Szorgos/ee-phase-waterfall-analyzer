@@ -20,6 +20,7 @@
   "sink.title": "Выберите устройство вывода звука (динамики, USB ЦАП или HDMI)",
   "prering.title": "В режиме FIR / FFT / SPM (линейная фаза) перед крутыми фильтрами может возникать легкий предзвон. Обычно он настолько мал, что едва заметен на водопаде — это нормально.",
   "prering.text": "Линейная фаза: возможен предзвон",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "Время:",
   "strip.t60": "60 шагов (быстро)",
   "strip.t120": "120 шагов (нормально)",

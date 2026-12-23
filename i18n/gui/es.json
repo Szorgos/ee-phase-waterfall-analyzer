@@ -20,6 +20,7 @@
   "sink.title": "Elige el dispositivo de salida de audio (altavoces del portátil, audio USB o HDMI)",
   "prering.title": "En modo FIR / FFT / SPM (fase lineal), puede producirse un ligero pre-eco antes de filtros pronunciados. Suele ser tan pequeño que apenas es visible en la cascada; esto es normal.",
   "prering.text": "Fase lineal: posible pre-eco",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "Tiempo:",
   "strip.t60": "60 pasos (rápido)",
   "strip.t120": "120 pasos (normal)",

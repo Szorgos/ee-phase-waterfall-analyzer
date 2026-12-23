@@ -20,6 +20,7 @@
   "sink.title": "Wybierz urządzenie wyjściowe audio (głośniki, USB DAC lub HDMI)",
   "prering.title": "W trybie FIR / FFT / SPM (faza liniowa) przed stromymi filtrami może wystąpić lekkie dzwonienie wstępne. Jest ono zwykle tak niewielkie, że ledwo widoczne na wodospadzie – jest to normalne zjawisko.",
   "prering.text": "Faza liniowa: możliwe dzwonienie wstępne",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "Czas:",
   "strip.t60": "60 kroków (szybko)",
   "strip.t120": "120 kroków (normalnie)",

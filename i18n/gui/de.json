@@ -20,6 +20,7 @@
   "sink.title": "Ausgabe-Audiogerät wählen (Lautsprecher, USB-DAC oder HDMI)",
   "prering.title": "Im FIR- / FFT- / SPM-Modus (Linearphase) kann vor steilen Filtern ein leichtes Pre-Ringing entstehen. Dies ist meist so minimal, dass es auf dem Wasserfall kaum sichtbar ist – das ist völlig normal.",
   "prering.text": "Linearphase: Pre-Ringing möglich",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "Zeit:",
   "strip.t60": "60 Schritte (schnell)",
   "strip.t120": "120 Schritte (normal)",

@@ -20,6 +20,7 @@
   "sink.title": "Escolha o dispositivo de saída de áudio",
   "prering.title": "Em modo FIR / FFT / SPM (fase linear)",
   "prering.text": "Fase linear: pré-ringing possível em cortes íngremes de baixa frequência.",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "Tempo:",
   "strip.t60": "60 passos (Rápido)",
   "strip.t120": "120 passos (Normal)",

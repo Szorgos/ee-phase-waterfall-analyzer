@@ -20,6 +20,7 @@
   "sink.title": "Ses çıkış aygıtını seçin",
   "prering.title": "FIR / FFT / SPM modunda (doğrusal faz)",
   "prering.text": "Doğrusal faz: dik düşük frekans kesimlerinde pre-ringing oluşabilir.",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "Zaman:",
   "strip.t60": "60 adım (Hızlı)",
   "strip.t120": "120 adım (Normal)",

@@ -20,6 +20,7 @@
   "sink.title": "Choose the output audio device (laptop speaker, USB audio or HDMI)",
   "prering.title": "In FIR / FFT / SPM mode (linear phase), slight pre-ringing may occur before steep filters. It is usually so small that it is barely visible on the waterfall – this is normal.",
   "prering.text": "Linear phase: pre-ringing possible",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "Time:",
   "strip.t60": "60 steps (fast)",
   "strip.t120": "120 steps (normal)",

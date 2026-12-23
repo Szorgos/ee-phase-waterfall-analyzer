@@ -319,6 +319,7 @@
   "conv.bypassOff": "コンボルバー: オフ (バイパス)",
   "prering.title": "FIR / FFT / SPM モード（リニアフェーズ）では、急峻なフィルターの前でわずかなプリリンギングが発生する場合があります。通常はウォーターフォール上でもほとんど見えないほど微小であり、正常な動作です。",
   "prering.text": "リニアフェーズ: プリリンギングの可能性あり",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "ab.processed": "処理後",
   "ab.original": "オリジナル",
   "ab.hear": "再生中：",

@@ -20,6 +20,7 @@
   "sink.title": "Kies het uitvoerapparaat (luidspreker, USB-DAC of HDMI)",
   "prering.title": "In FIR- / FFT- / SPM-modus (lineaire fase) kan voor steile filters een lichte pre-ringing optreden. Dit is meestal zo gering dat het op de waterval nauwelijks zichtbaar is – dit is normaal.",
   "prering.text": "Lineaire fase: pre-ringing mogelijk",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "Tijd:",
   "strip.t60": "60 stappen (snel)",
   "strip.t120": "120 stappen (normaal)",

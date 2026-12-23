@@ -20,6 +20,7 @@
   "sink.title": "Choisissez le périphérique audio de sortie (haut-parleur d'ordinateur portable, audio USB ou HDMI)",
   "prering.title": "En mode FIR / FFT / SPM (phase linéaire), un léger pré-écho peut survenir avant des filtres raides. Il est généralement si faible qu'il est à peine visible sur la cascade – c'est normal.",
   "prering.text": "Phase linéaire : pré-écho possible",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "strip.time": "Temps :",
   "strip.t60": "60 étapes (rapide)",
   "strip.t120": "120 étapes (normal)",

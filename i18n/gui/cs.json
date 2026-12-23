@@ -283,6 +283,7 @@
   "mono.subOff": "Vypnuto",
   "mono.title": "Mono & subsonický filtr",
   "prering.text": "Lineární fáze: možný pre-ringing",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "prering.title": "V režimu FIR / FFT / SPM (lineární fáze) může před strmými filtry docházet k mírnému pre-ringingu. Obvykle je tak malý, že je na vodopádu stěží viditelný – to je normální.",
   "queue.backToEq": "Zpět na graf",
   "queue.empty": "Fronta přehrávání je prázdná.",

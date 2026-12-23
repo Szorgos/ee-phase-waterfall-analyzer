@@ -319,6 +319,7 @@
   "conv.bypassOff": "Konvolver: AV (Bypass)",
   "prering.title": "I FIR / FFT / SPM-modus (lineær fase) kan det oppstå litt pre-ringing foran bratte filtre. Omfanget er som regel så lite at det knapt synes på fossen – dette er helt normalt.",
   "prering.text": "Lineær fase: pre-ringing mulig",
+  "eq.linNarrowBass": "Bass bands and very narrow bands are computed by the precise minimum-phase filter, so their phase is not linear.",
   "ab.processed": "Behandlet",
   "ab.original": "Original",
   "ab.hear": "Du hører:",
