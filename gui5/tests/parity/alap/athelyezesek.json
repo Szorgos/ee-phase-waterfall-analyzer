@@ -1,0 +1,7 @@
+{
+  "leiras": "Szándékos áthelyezések és megszüntetések az asztali újradizájnban (A irány), az új alaphoz képest. Egy vezérlő, testid, i18n-kulcs vagy motorüzenet csak akkor tűnhet el a helyéről, ha itt szerepel, okkal és a tulajdonosi döntés dátumával. A vezérlőknél a „regi” és az „uj” az összevető azonossága (pl. „button #btn-x”), az „uj”: null megszüntetést jelent.",
+  "vezerlok": [],
+  "testids": [],
+  "i18n": [],
+  "uzenetek": []
+}
