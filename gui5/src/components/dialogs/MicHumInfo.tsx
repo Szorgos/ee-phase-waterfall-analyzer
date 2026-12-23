@@ -71,6 +71,11 @@ export function HumResultInfo({
           {parts.join(" ")}
         </span>
       )}
+      {showText && (
+        <span className="text-ink-muted" data-testid="room-hum-touch">
+          {t("hum.touchTest")}
+        </span>
+      )}
       {showToggle && (
         <label className="flex items-start gap-2 cursor-pointer">
           <input

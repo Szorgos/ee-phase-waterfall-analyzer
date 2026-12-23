@@ -106,6 +106,30 @@ export function micDiffers(points: readonly MeasurementPointSummary[], micId: st
   return known.length === points.length ? false : null;
 }
 
+/** A telefonos mikrofon azonosítója a pontban: `remote:<mic_key>` (a motor `pointMeta`-ja). */
+const PHONE_MIC_PREFIX = "remote:";
+
+/**
+ * Van-e a nyers sorozatban (ebből készül a javaslat) telefonos mikrofonnal mért pont.
+ * A pontok `mic_id`-ja a mérvadó, mert visszatöltött és vegyes sorozatnál is megmarad. A `remote_mic` csak a legutóbbi
+ * mérés beállításáról szól (nem mentődik, és a telefonos pont törlése utáni újraszámoláskor is megmaradhat), ezért csak
+ * akkor számít, ha valamelyik pont mikrofonja ismeretlen (pl. fájlból betöltött mérés).
+ */
+export function seriesUsesPhoneMic(r: Pick<MeasurementResultMessage, "points" | "remote_mic">): boolean {
+  const points = r.points ?? [];
+  if (points.some((p) => p.mic_id?.startsWith(PHONE_MIC_PREFIX))) return true;
+  if (points.length > 0 && points.every((p) => p.mic_id)) return false;
+  return r.remote_mic === true;
+}
+
+/** Kell-e a telefonos mérésről szóló felirat: a nyers sorozatban, vagy az ellenőrző mérésben volt telefon. */
+export function resultUsesPhoneMic(
+  r: Pick<MeasurementResultMessage, "points" | "remote_mic" | "verify_point_count">
+): boolean {
+  // Az ellenőrző pontok nem viszik a mikrofon azonosítóját: rájuk csak a `remote_mic` utal
+  return seriesUsesPhoneMic(r) || (r.remote_mic === true && (r.verify_point_count ?? 0) > 0);
+}
+
 /** A mostani mérés kalibrációja, ahogy a `start_measurement`-be kerül. */
 export interface CalFields {
   cal_id?: string;
