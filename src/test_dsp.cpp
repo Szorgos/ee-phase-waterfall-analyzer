@@ -1619,6 +1619,255 @@ static void testConvolverToggle() {
           "konvolver kikapcsolva: a jel azonnal, bit-pontosan érintetlen (nincs utánhangzás)");
 }
 
+namespace k17test {
+
+/** Lecsengő zaj: a két csatornán más, hogy a felcserélt csatorna is kiderüljön. */
+static IrData noiseIr(size_t n, uint32_t sr) {
+    IrData ir;
+    ir.sampleRate = sr;
+    ir.name = "zaj";
+    std::mt19937 g(5);
+    std::normal_distribution<float> u(0.0f, 0.05f);
+    for (size_t i = 0; i < n; ++i) {
+        const float e = std::exp(-6.0f * static_cast<float>(i) / static_cast<float>(n));
+        ir.left.push_back(e * u(g));
+        ir.right.push_back(e * u(g));
+    }
+    return ir;
+}
+
+/** 45 Hz-es, −12 dB-es, Q 4-es vágás impulzusválasza (RBJ harang): 45 és 98 Hz között kb. 10 dB a különbség. */
+static IrData notchIr(double seconds, uint32_t sr) {
+    IrData ir;
+    ir.sampleRate = sr;
+    ir.name = "45 Hz";
+    const double w = 2 * kPi * 45.0 / sr, A = std::pow(10.0, -12.0 / 40.0), al = std::sin(w) / 8.0, a0 = 1 + al / A;
+    const double b0 = (1 + al * A) / a0, b1 = -2 * std::cos(w) / a0, b2 = (1 - al * A) / a0, a2 = (1 - al / A) / a0;
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (size_t i = 0; i < size_t(seconds * sr); ++i) {
+        const double x = i == 0 ? 1.0 : 0.0, y = b0 * x + b1 * x1 + b2 * x2 - b1 * y1 - a2 * y2;
+        x2 = x1; x1 = x;
+        y2 = y1; y1 = y;
+        ir.left.push_back(static_cast<float>(y));
+    }
+    ir.right = ir.left;
+    return ir;
+}
+
+struct Rig {
+    static constexpr size_t kBlk = 1024;   // kettőhatvány: a konvolver nem késleltet
+    explicit Rig(const IrData& i, double sr) : ir(i), owner(makeChain()), c(*owner) {
+        c.setSampleRate(sr);
+        c.startWorker();
+        c.submitIr(ir);
+        set(true);
+    }
+    void set(bool on) {
+        ParamData d = transparentParams();
+        d.set(kFlagConvolver, on);
+        d.convAutogain = 0;
+        c.applyParamsRT(d);
+    }
+    void block() {
+        std::vector<float> l(kBlk), r(kBlk);
+        for (size_t i = 0; i < kBlk; ++i) {
+            if (toneSr > 0.0) l[i] = r[i] = static_cast<float>(0.15 * (std::sin(tone45) + std::sin(tone98)));
+            else { l[i] = u(g); r[i] = u(g); }
+            tone45 = std::fmod(tone45 + 2 * kPi * 45.0 / std::max(1.0, toneSr), 2 * kPi);
+            tone98 = std::fmod(tone98 + 2 * kPi * 98.0 / std::max(1.0, toneSr), 2 * kPi);
+        }
+        xL.insert(xL.end(), l.begin(), l.end());
+        xR.insert(xR.end(), r.begin(), r.end());
+        c.process(l.data(), r.data(), kBlk);
+        yL.insert(yL.end(), l.begin(), l.end());
+        yR.insert(yR.end(), r.begin(), r.end());
+    }
+    void clear() { xL.clear(); xR.clear(); yL.clear(); yR.clear(); }
+    bool silent(size_t b) const {
+        for (size_t i = b * kBlk; i < (b + 1) * kBlk; ++i)
+            if (yL[i] != 0.0f || yR[i] != 0.0f) return false;
+        return true;
+    }
+    size_t blocks() const { return yL.size() / kBlk; }
+    /** Állapotra vár: blokkonként, amíg a kimenet meg nem szólal (legfeljebb 10 s); utána még `more` blokk. */
+    bool untilSound(size_t more) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < until) {
+            block();
+            if (!silent(blocks() - 1)) {
+                for (size_t i = 0; i < more; ++i) block();
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    }
+    /** Megvárja a futó konvolvert, aztán üríti a láncot: a mérés tiszta állapotból indul. */
+    bool start(size_t more) {
+        for (int k = 0; k < 400 && !(c.convolverActive() && !c.convolverRebuilding()); ++k) {
+            c.waitIdle();
+            block();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        for (int i = 0; i < 4; ++i) block();
+        c.requestFlush();
+        clear();
+        return untilSound(more);
+    }
+    /**
+     * A clear() óta: néma blokkok, aztán a bemenet konvolúciója az `sr` rátára készült kernellel, a megszólalás
+     * blokkjától (az első blokk beúszik, az kimarad). @return az eltérés szintje a jelhez képest (dB); nincs hang: 0.
+     */
+    double errorDb(uint32_t sr, size_t& first) const {
+        const ee::ConvKernel k = ee::prepareConvKernel(ir.left, ir.right, ir.sampleRate, sr, 100, false);
+        first = 0;
+        while (first < blocks() && silent(first)) ++first;
+        const size_t s = first * kBlk;
+        double e = 0.0, p = 0.0;
+        for (int ch = 0; ch < 2; ++ch) {
+            const auto& x = ch ? xR : xL;
+            const auto& y = ch ? yR : yL;
+            const auto& h = ch ? k.right : k.left;
+            for (size_t n = s + kBlk; n < y.size(); ++n) {
+                double v = 0.0;
+                const size_t m = std::min(h.size(), n - s + 1);
+                for (size_t j = 0; j < m; ++j) v += double(h[j]) * x[n - j];
+                e += (y[n] - v) * (y[n] - v);
+                p += v * v;
+            }
+        }
+        return p > 0.0 ? 10.0 * std::log10(e / p + 1e-20) : 0.0;
+    }
+    /** A 98 és a 45 Hz-es hang szintkülönbsége (dB) egy 100 ms-os Hann-ablakban, a `b`. blokktól. */
+    double toneRatioDb(size_t b) const {
+        const size_t n = static_cast<size_t>(0.1 * toneSr);
+        const auto level = [&](double f) {
+            std::complex<double> a(0, 0);
+            for (size_t i = 0; i < n; ++i)
+                a += yL[b * kBlk + i] * (0.5 - 0.5 * std::cos(2 * kPi * double(i) / double(n))) * std::polar(1.0, -2 * kPi * f * double(i) / toneSr);
+            return std::abs(a);
+        };
+        return 20.0 * std::log10(level(98.0) / level(45.0));
+    }
+    const IrData ir;
+    const std::unique_ptr<AetherChain> owner;
+    AetherChain& c;
+    double toneSr = 0.0;   // > 0: a bemenet zaj helyett 45 + 98 Hz, ezen a rátán
+    double tone45 = 0.0, tone98 = 0.0;
+    std::mt19937 g{ 9 };
+    std::uniform_real_distribution<float> u{ -0.25f, 0.25f };
+    std::vector<float> xL, xR, yL, yR;
+};
+
+} // namespace k17test
+
+/**
+ * K17: rátaváltáskor a konvolver futó példánya a régi rátára készült. Amíg a háttérszál az újat el nem készíti, csend
+ * szól, utána az új rátára való kernel; a régi kernel egy mintát sem dolgozhat fel az új rátán. Ha az új példány nem
+ * épül fel, vagy a konvolvert közben kikapcsolják, a csend feloldódik.
+ */
+static void testConvolverRateChange() {
+    using k17test::Rig;
+    std::printf("[10b] Konvolver: rátaváltáskor a régi rátára készült kernel nem szól\n");
+    const IrData ir = k17test::noiseIr(2400, 48000);
+    const auto change = [](Rig& t, double sr, bool stopped) {
+        if (stopped) {             // leállított feldolgozás: setSampleRate + reset
+            t.c.setSampleRate(sr);
+            t.c.reset();
+        } else {                   // a PipeWire visszahívásából
+            t.c.prepareSampleRate(sr);
+            t.c.setSampleRateRT(sr);
+        }
+    };
+    for (const bool stopped : { false, true }) {
+        const char* how = stopped ? "leállított láncon" : "a feldolgozó szálon";
+        Rig t(ir, 44100.0);
+        bool ok = t.start(12);
+        size_t first = 0;
+        const double e0 = t.errorDb(44100, first);
+        CHECK(ok && e0 < -60.0, "44,1 kHz: a kimenet a konvolúció (eltérés %.1f dB)", e0);
+        for (const uint32_t sr : { 96000u, 44100u }) {
+            t.clear();
+            change(t, sr, stopped);
+            for (int i = 0; i < 3; ++i) t.block();   // a háttérszálra nem várva
+            ok = t.untilSound(12);
+            const double e = t.errorDb(sr, first);
+            CHECK(ok && e < -60.0, "%s -> %u Hz: %zu néma blokk, utána az új rátára való kernel (eltérés %.1f dB)", how, sr, first, e);
+        }
+        // Oda-vissza egy blokkon belül: a háttérszál a köztes rátát lehet, hogy nem is látja
+        t.clear();
+        change(t, 96000.0, stopped);
+        t.block();
+        change(t, 44100.0, stopped);
+        t.block();
+        ok = t.untilSound(12);
+        const double e = t.errorDb(44100, first);
+        CHECK(ok && e < -60.0, "%s, 96 kHz-re és vissza: megszólal, helyes kernellel (eltérés %.1f dB)", how, e);
+    }
+    // Két hang szintaránya: a régi kernel 96 kHz-en a 45 Hz-es vágást 98 Hz-re tolná (kb. −8 dB, a helyes +10 dB)
+    for (const double seconds : { 0.4, 1.5 }) {
+        const IrData notch = k17test::notchIr(seconds, 44100);
+        for (const bool stopped : { false, true }) {
+            Rig t(notch, 44100.0);
+            t.toneSr = 44100.0;
+            bool ok = t.start(static_cast<size_t>(seconds * 44100.0 / Rig::kBlk) + 20);
+            t.clear();
+            change(t, 96000.0, stopped);
+            t.toneSr = 96000.0;
+            for (int i = 0; i < 12; ++i) t.block();   // a háttérszálra nem várva: a régi kernel itt szólna
+            ok = t.untilSound(static_cast<size_t>(seconds * 96000.0 / Rig::kBlk) + 20) && ok;
+            const size_t win = static_cast<size_t>(0.1 * 96000.0) / Rig::kBlk + 1;
+            double low = 1e9, last = 0.0;
+            size_t windows = 0;
+            for (size_t b = 0; b + win <= t.blocks(); ++b) {
+                bool sound = true;
+                for (size_t k = 0; k < win; ++k) sound = sound && !t.silent(b + k);
+                if (!sound) continue;
+                last = t.toneRatioDb(b);
+                low = std::min(low, last);
+                ++windows;
+            }
+            CHECK(ok && windows > 10 && low > -3.0 && last > 8.0,
+                  "%.1f s-os IR, %s -> 96 kHz: a 98 / 45 Hz-es arány egyetlen ablakban sem a régi kernelé (legkisebb %.1f dB, a végén %.1f dB)",
+                  seconds, stopped ? "leállított láncon" : "a feldolgozó szálon", low, last);
+        }
+    }
+    {
+        Rig t(ir, 44100.0);
+        bool ok = t.start(2);
+        change(t, 96000.0, false);
+        t.block();
+        t.set(false);   // kikapcsolás, amíg a konvolver az új példányra vár
+        t.clear();
+        for (int i = 0; i < 8; ++i) t.block();
+        const size_t from = 4 * Rig::kBlk;
+        const bool dry = std::equal(t.yL.begin() + from, t.yL.end(), t.xL.begin() + from) &&
+                         std::equal(t.yR.begin() + from, t.yR.end(), t.xR.begin() + from);
+        CHECK(ok && dry, "kikapcsolás a várakozás közben: a jel bitre érintetlenül megy át");
+        t.set(true);
+        ok = t.start(12);
+        size_t first = 0;
+        const double e = t.errorDb(96000, first);
+        CHECK(ok && e < -60.0, "visszakapcsolás: az új rátára való kernel szól (eltérés %.1f dB)", e);
+    }
+    {
+        // Hibaág: az új példány nem épül fel, rátaváltás, illetve ürítés után
+        for (const bool flush : { false, true }) {
+            Rig t(ir, 44100.0);
+            bool ok = t.start(2);
+            t.c.setConvolverBuildFailForTest(true);
+            if (flush) t.c.requestFlush();
+            else change(t, 96000.0, false);
+            t.clear();
+            t.block();
+            ok = t.untilSound(4) && ok && !t.c.convolverActive();
+            const size_t from = t.yL.size() - 3 * Rig::kBlk;
+            CHECK(ok && std::equal(t.yL.begin() + from, t.yL.end(), t.xL.begin() + from),
+                  "%s után az új példány nem épül fel: a lánc nem marad néma, a jel konvolver nélkül megy tovább",
+                  flush ? "ürítés" : "rátaváltás");
+        }
+    }
+}
 /** Konvolver futtatása egy jelen (A/B-vel vagy anélkül); a háttérszál a blokkok előtt betölti az IR-t. */
 static std::vector<float> convRunAb(bool compare, const std::vector<float>& x, size_t block) {
     const auto chainOwner = makeChain();
@@ -2107,6 +2356,235 @@ static void testAutogain() {
     CHECK(ok10 && loaded10.agcTargetLufs == -23.0f && loaded10.monoFreqHz == 100.0f && loaded10.bassCompare == 0 &&
           loaded10.monoCompare == 0, "v10 paraméterfájl betöltése: célszint megmarad, mono határ 100 Hz, Bass / Mono A/B ki");
 }
+
+namespace k18test {
+
+static ParamData eqBands(int32_t mode, std::initializer_list<std::array<float, 3>> bands, int32_t filterMode) {
+    ParamData d = transparentParams();
+    d.set(kFlagEq, true);
+    d.eqMode = mode;
+    d.numBands = 0;
+    for (const auto& b : bands) {
+        auto& t = d.bands[d.numBands++];
+        t.type = static_cast<int32_t>(EqBandType::Bell);
+        t.mode = filterMode;
+        t.freq = b[0];
+        t.q = b[1];
+        t.gainDb = b[2];
+    }
+    return d;
+}
+
+static const double kTones[] = { 20.3, 24.7, 29.6, 33.0, 37.7, 40.0, 43.1, 47.9, 55.3, 63.0, 71.9, 87.4, 102.6, 131.0, 187.0, 1000.0 };
+static constexpr size_t kN = std::size(kTones);
+
+/** A kTones hangok összege, hangonként `amp`. */
+static std::vector<float> tones(size_t n, double sr, double amp) {
+    std::vector<double> v(n, 0.0);
+    for (size_t k = 0; k < kN; ++k) {
+        const std::complex<double> w = std::polar(1.0, 2 * kPi * kTones[k] / sr);
+        std::complex<double> z = std::polar(amp, 1.7 * double(k * k));
+        for (size_t i = 0; i < n; ++i) { v[i] += z.imag(); z *= w; }
+    }
+    return { v.begin(), v.end() };
+}
+
+/** Egy hang amplitúdója a [from, vége) szakaszon, Blackman–Harris-ablakkal (a közeli hangok nem szólnak át). */
+static double amplitude(const std::vector<float>& x, size_t from, double f, double sr) {
+    const size_t n = x.size() - from;
+    const std::complex<double> w = std::polar(1.0, -2 * kPi * f / sr), u = std::polar(1.0, 2 * kPi / double(n));
+    std::complex<double> z(1, 0), a(1, 0), acc(0, 0);
+    double sum = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        const double c = a.real(), c2 = 2 * c * c - 1, c3 = c * (2 * c2 - 1);
+        const double b = 0.35875 - 0.48829 * c + 0.14128 * c2 - 0.01168 * c3;
+        acc += b * x[from + i] * z;
+        sum += b;
+        z *= w;
+        a *= u;
+    }
+    return 2.0 * std::abs(acc) / sum;
+}
+
+struct Case { const char* name; ParamData d; };
+
+} // namespace k18test
+
+/**
+ * K18: ami lineáris fázisú módban ténylegesen szól, az ±0,5 dB-en belül a megjelenített görbe (ee::Equalizer::response),
+ * és a sávok névleges görbéje is, 20 Hz-től, minden rátán. A késleltetés nem változik.
+ */
+static void testEqLinearPhaseLowBands() {
+    using namespace k18test;
+    std::printf("[15c] EQ, lineáris fázis: mért átvitel = görbe a mély, keskeny sávoknál is\n");
+    const char* modeNames[] = { "IIR", "FIR", "FFT", "SPM" };
+    const int32_t bt = 0, apo = static_cast<int32_t>(EqFilterMode::ApoDr);
+    for (const uint32_t sr : { 44100u, 48000u, 96000u, 192000u, 384000u }) {
+        const size_t skip = size_t(2.0 * sr), len = size_t(4.0 * sr);
+        const std::vector<float> x = tones(skip + len, sr, 0.02);
+        for (int32_t mode = 1; mode <= 3; ++mode) {
+            ParamData shelf = eqBands(mode, { { 90.0f, 1.5f, -9.0f } }, apo);
+            shelf.bands[0].type = static_cast<int32_t>(EqBandType::LoShelf);
+            const Case cases[] = {
+                { "90 Hz-es mély polc -9 dB", shelf },
+                { "40 Hz Q10 -9 dB", eqBands(mode, { { 40.0f, 10.0f, -9.0f } }, apo) },
+                { "30 Hz Q4,36 +6 dB", eqBands(mode, { { 30.0f, 4.36f, 6.0f } }, bt) },
+                { "5 sávos szobakorrekció", eqBands(mode, { { 31.5f, 6.0f, -8.0f }, { 44.0f, 5.0f, 4.0f }, { 62.0f, 8.0f, -10.0f },
+                                                            { 98.0f, 4.0f, -5.0f }, { 180.0f, 3.0f, -4.0f } }, apo) },
+            };
+            for (const Case& c : cases) {
+                ee::Equalizer eq;
+                eq.prepare(sr);
+                eq.setSampleRate(sr);
+                eq.update(c.d);
+                std::vector<float> L = x, R = x;
+                runBlocks([&](float* l, float* r, size_t m) { eq.process(l, r, m); }, L, R, 1024);
+                float f[kN], shown[kN], ideal[kN], ph[kN];
+                for (size_t k = 0; k < kN; ++k) f[k] = static_cast<float>(kTones[k]);
+                ee::Equalizer::response(c.d, sr, f, kN, shown, ph);
+                ParamData iir = c.d;
+                iir.eqMode = 0;
+                ee::Equalizer::response(iir, sr, f, kN, ideal, ph);
+                double toShown = 0.0, toIdeal = 0.0, atShown = 0.0, atIdeal = 0.0;
+                for (size_t k = 0; k < kN; ++k) {
+                    const double g = 20 * std::log10(std::max(amplitude(L, skip, kTones[k], sr), amplitude(R, skip, kTones[k], sr)) / 0.02);
+                    if (std::abs(g - shown[k]) > toShown) { toShown = std::abs(g - shown[k]); atShown = kTones[k]; }
+                    if (std::abs(g - ideal[k]) > toIdeal) { toIdeal = std::abs(g - ideal[k]); atIdeal = kTones[k]; }
+                }
+                CHECK(toShown < 0.5, "%u Hz, %s, %s: mért - megjelenített görbe legfeljebb %.2f dB (%.1f Hz)", sr, modeNames[mode],
+                      c.name, toShown, atShown);
+                CHECK(toIdeal < 0.5, "%u Hz, %s, %s: mért - névleges görbe legfeljebb %.2f dB (%.1f Hz)", sr, modeNames[mode],
+                      c.name, toIdeal, atIdeal);
+                const size_t n = size_t{1} << ee::Equalizer::firRankFor(sr), want = mode == 3 ? n : n + n / 2;
+                CHECK(eq.latency() == want, "%u Hz, %s, %s: a késleltetés a kernelé, %zu minta (várt %zu)", sr, modeNames[mode],
+                      c.name, eq.latency(), want);
+            }
+        }
+    }
+}
+
+/**
+ * K18 B: az SPM mély, keskeny sávoknál sem kelt melléktónust. Egyetlen szinusz megy a láncon át; ami a kimeneten a hangon
+ * felül marad, az legfeljebb −60 dBc, a hosszabb (a lejátszóban választható) szűrőkkel is.
+ */
+static void testEqSpmSideTones() {
+    using namespace k18test;
+    std::printf("[15e] EQ, SPM: nincs melléktónus a mély, keskeny sávoknál\n");
+    const int32_t apo = static_cast<int32_t>(EqFilterMode::ApoDr);
+    const Case cases[] = {
+        { "40 Hz Q10 -9 dB", eqBands(3, { { 40.0f, 10.0f, -9.0f } }, apo) },
+        { "40 Hz Q2 -9 dB", eqBands(3, { { 40.0f, 2.0f, -9.0f } }, apo) },
+        { "5 sávos szobakorrekció", eqBands(3, { { 32.0f, 6.0f, -8.0f }, { 47.0f, 8.0f, -6.0f }, { 55.0f, 2.0f, 3.0f },
+                                                 { 71.0f, 5.0f, -9.0f }, { 95.0f, 3.0f, -4.0f } }, apo) },
+    };
+    for (const auto& [sr, rank] : { std::pair<uint32_t, int>{ 44100, 0 }, { 48000, 0 }, { 48000, 13 }, { 48000, 14 }, { 48000, 16 }, { 192000, 0 } }) {
+        for (const Case& c : cases) {
+            double worst = -400.0, at = 0.0;
+            size_t n = 0;
+            for (const double f : { 40.0, 60.0 }) {
+                const auto owner = makeChain();
+                AetherChain& chain = *owner;
+                chain.setSampleRate(sr);
+                if (rank) chain.setPlayerEqRank(rank);
+                chain.applyParamsRT(c.d);
+                std::vector<float> warmL(size_t{4} << 16, 0.0f), warmR = warmL;   // a kért hosszú szűrő átvétele
+                runBlocks([&](float* l, float* r, size_t m) { chain.process(l, r, m); }, warmL, warmR, 1024);
+                n = size_t{1} << chain.eqFirRank();
+                const size_t from = 3 * n + 2 * sr;   // 1 s mérés: mindkét hangnak egész számú periódusa
+                std::vector<float> L(from + sr), R;
+                for (size_t i = 0; i < L.size(); ++i) L[i] = float(0.1 * std::sin(2 * kPi * std::fmod(f * double(i) / sr, 1.0)));
+                R = L;
+                runBlocks([&](float* l, float* r, size_t m) { chain.process(l, r, m); }, L, R, 1024);
+                double a = 0.0, b = 0.0, rest = 0.0;
+                for (size_t i = from; i < L.size(); ++i) {
+                    const double p = 2 * kPi * std::fmod(f * double(i) / sr, 1.0);
+                    a += 2.0 * L[i] * std::sin(p) / sr;
+                    b += 2.0 * L[i] * std::cos(p) / sr;
+                }
+                for (size_t i = from; i < L.size(); ++i) {
+                    const double p = 2 * kPi * std::fmod(f * double(i) / sr, 1.0), e = L[i] - a * std::sin(p) - b * std::cos(p);
+                    rest += 2.0 * e * e / sr;
+                }
+                const double dbc = 10.0 * std::log10(rest / (a * a + b * b) + 1e-30);
+                if (dbc > worst) { worst = dbc; at = f; }
+            }
+            CHECK(worst < -60.0, "%u Hz, %zu-es szűrő, %s: a hangon kívül legfeljebb %.1f dBc (%.0f Hz-es hangnál)", sr, n, c.name, worst, at);
+        }
+    }
+}
+
+/**
+ * K18 B: egy mély sáv állítása lejátszás közben, háttérszállal. A sáv a kernel és a kernel előtti IIR rész között vált;
+ * a váltás kattanásmentes, a hangszálon nem épül kernel, és a végén a beállított görbe szól.
+ */
+static void testEqHybridTransition() {
+    using namespace k18test;
+    std::printf("[15d] EQ, lineáris fázis: a sáv kattanás nélkül vált a kernel és az IIR rész között\n");
+    const char* modeNames[] = { "IIR", "FIR", "FFT", "SPM" };
+    const double sr = 48000.0, f0 = 63.0;
+    const size_t blk = 512;
+    for (int32_t mode = 1; mode <= 3; ++mode) {
+        const auto owner = makeChain();
+        AetherChain& c = *owner;
+        c.setSampleRate(sr);
+        c.startWorker();
+        ParamData d = eqBands(mode, { { 40.0f, 2.0f, 0.1f }, { 1000.0f, 1.0f, 3.0f } }, static_cast<int32_t>(EqFilterMode::ApoDr));
+        c.applyParamsRT(d);
+        std::vector<float> y;
+        bool reached = true;
+        const auto run = [&](size_t blocks, bool wait) {
+            for (size_t b = 0; b < blocks; ++b) {
+                if (wait && !c.eqKernelCurrent()) reached = c.waitIdle() && reached;
+                std::vector<float> l(blk), r(blk);
+                for (size_t i = 0; i < blk; ++i) l[i] = r[i] = float(0.5 * std::sin(2 * kPi * f0 * double(y.size() + i) / sr));
+                c.process(l.data(), r.data(), blk);
+                y.insert(y.end(), l.begin(), l.end());
+            }
+        };
+        const auto settle = [&]() {
+            for (int k = 0; k < 400 && !c.eqKernelCurrent(); ++k) run(1, true);
+            reached = reached && c.eqKernelCurrent();
+            run(48, false);   // a váltás utolsó keretei
+        };
+        run(200, true);
+        settle();
+        const size_t from = y.size();
+        // kernel -> IIR -> más Q -> más frekvencia -> kernel -> húzás oda-vissza, közben két blokkonként új értékkel
+        for (const auto& s : { std::array<float, 3>{ 40.0f, 6.0f, -9.0f }, { 40.0f, 8.0f, -9.0f }, { 52.0f, 8.0f, 6.0f },
+                               { 40.0f, 2.0f, 0.1f }, { 40.0f, 10.0f, -12.0f }, { 40.0f, 2.0f, 0.1f } }) {
+            d.bands[0].freq = s[0];
+            d.bands[0].q = s[1];
+            d.bands[0].gainDb = s[2];
+            c.applyParamsRT(d);
+            settle();
+        }
+        for (int k = 0; k < 60; ++k) {
+            d.bands[0].q = 6.0f;
+            d.bands[0].gainDb = -9.0f * float(k < 30 ? k : 60 - k) / 30.0f;
+            c.applyParamsRT(d);
+            run(2, true);
+        }
+        d.bands[0].gainDb = -9.0f;
+        c.applyParamsRT(d);
+        settle();
+        run(200, false);
+        // A szinuszt kioltó háromtagú szűrő: állandó vagy lassan változó erősítésnél közel 0, ugrásnál az ugrás nagysága
+        const double cw = 2 * std::cos(2 * kPi * f0 / sr);
+        double jump = 0.0;
+        for (size_t i = from; i < y.size(); ++i) jump = std::max(jump, std::abs(double(y[i]) - cw * y[i - 1] + y[i - 2]));
+        const double db = 20 * std::log10(jump / 0.5);
+        CHECK(reached && db < -60.0, "%s: a legnagyobb ugrás %.1f dB a jelhez képest", modeNames[mode], db);
+        CHECK(c.eqRtKernelBuilds() == 0, "%s: a hangszálon nem épült kernel (%llu)", modeNames[mode],
+              static_cast<unsigned long long>(c.eqRtKernelBuilds()));
+        const float ff = float(f0);
+        float shown, ph;
+        ee::Equalizer::response(d, uint32_t(sr), &ff, 1, &shown, &ph);
+        const double g = 20 * std::log10(toneAmp(y, y.size() - 48000, f0, sr) / 0.5);
+        CHECK(std::abs(g - shown) < 0.5, "%s: a húzás után a beállított görbe szól (%.2f dB, várt %.2f dB)", modeNames[mode], g, shown);
+        c.stopWorker();
+    }
+}
+
 
 // IR-profilok: a tár fájlformátuma (ir.bin, 'AIRF') és a GUI "AEIS" üzenete
 static void testIrLibraryFormat() {
@@ -6431,6 +6909,109 @@ static double threadCpuSec() {
 #endif
 }
 
+/**
+ * K7: a Legjobb fokozat a dithert úgy kapcsolja be, hogy a kikapcsolt Kimeneti fokozatban eltett szint, polaritás és
+ * késleltetés nem lép életbe; az értékek megmaradnak, és kézi bekapcsoláskor ugyanazok élnek.
+ */
+static void testTierKeepsOutStage() {
+    std::printf("[24b] Legjobb fokozat: a kikapcsolt Kimeneti fokozat értékei nem lépnek életbe\n");
+    constexpr double kSr = 48000.0;
+    constexpr size_t kBlk = 512;
+    constexpr float kLsb24 = 1.0f / 8388608.0f;
+    ParamData saved = transparentParams();
+    saved.chDelayMs[0] = 5.0f;
+    saved.chGainDb[0] = 3.0f;
+    saved.chInvert[1] = 1;
+    sanitizeParams(saved);
+    ParamData best = saved;
+    audioopt::AudioOptions opts;
+    liveq::applyTierWithUpsample(best, opts, liveq::kTierBest);   // a set_quality_tier és a terhelés-tanácsadó útja
+    sanitizeParams(best);
+    CHECK(!best.has(kFlagOutStage) && best.chDelayMs[0] == 5.0f && best.chGainDb[0] == 3.0f && best.chInvert[1] == 1,
+          "a modul kikapcsolva marad, az eltett értékek megvannak");
+    CHECK(liveq::matchTierParams(best) == liveq::kTierBest, "a beállítás a Legjobb fokozatként ismerhető fel");
+
+    for (const bool live : { false, true }) {
+        const auto owner = makeChain();
+        AetherChain& c = *owner;
+        if (live) c.setLiveCap(true, false);
+        c.setSampleRate(kSr);
+        std::vector<float> x[2], y[2];
+        const auto run = [&](const ParamData& d, bool modified) {
+            c.applyParamsRT(d);
+            c.setInputModified(modified);
+            for (auto* v : { x, y }) { v[0].clear(); v[1].clear(); }
+            for (size_t b = 0; b < 40; ++b) {
+                std::vector<float> l(kBlk), r(kBlk);
+                for (size_t i = 0; i < kBlk; ++i) {
+                    const double t = double(b * kBlk + i) / kSr;
+                    l[i] = float(0.25 * std::sin(2 * kPi * 997.0 * t));
+                    r[i] = float(0.2 * std::sin(2 * kPi * 313.0 * t + 0.4));
+                }
+                x[0].insert(x[0].end(), l.begin(), l.end());
+                x[1].insert(x[1].end(), r.begin(), r.end());
+                c.process(l.data(), r.data(), kBlk);
+                y[0].insert(y[0].end(), l.begin(), l.end());
+                y[1].insert(y[1].end(), r.begin(), r.end());
+            }
+        };
+        const auto diff = [&]() {
+            float m = 0.0f;
+            for (int ch = 0; ch < 2; ++ch)
+                for (size_t i = 0; i < x[ch].size(); ++i) m = std::max(m, std::fabs(x[ch][i] - y[ch][i]));
+            return m;
+        };
+        const auto onGrid = [&]() {
+            for (int ch = 0; ch < 2; ++ch)
+                for (const float v : y[ch])
+                    if (v / kLsb24 != std::nearbyint(v / kLsb24)) return false;
+            return true;
+        };
+        const char* where = live ? "élő lánc" : "lejátszó lánca";
+        run(saved, true);
+        CHECK(diff() == 0.0f, "%s, a fokozat előtt: a jel bitre érintetlen", where);
+        run(best, true);
+        CHECK(diff() > 0.0f && diff() < 6.0f * kLsb24 && onGrid(),
+              "%s, Legjobb: a szint, a polaritás és a késleltetés változatlan, csak a dither fut (legnagyobb eltérés %.1f LSB, 24 bit)",
+              where, diff() / kLsb24);
+        run(best, false);
+        CHECK(diff() == 0.0f, "%s, Legjobb, érintetlen jelnél: a dither sem fut, bitre azonos", where);
+        run(saved, true);
+        CHECK(diff() == 0.0f, "%s, visszavonás után: bitre az eredeti", where);
+    }
+    // Kézi bekapcsolás: az eltett értékek élnek. Az eleve bekapcsolt modulon a fokozat nem változtat.
+    ParamData on = saved;
+    on.set(kFlagOutStage, true);
+    ParamData onBest = on;
+    liveq::applyTier(onBest, liveq::kTierBest);
+    ParamData manual = best;
+    manual.set(kFlagOutStage, true);
+    for (const auto& [name, d] : { std::pair<const char*, ParamData>{ "bekapcsolt modul, utána Legjobb", onBest }, { "Legjobb, utána kézi bekapcsolás", manual } }) {
+        const auto owner = makeChain();
+        AetherChain& c = *owner;
+        c.setSampleRate(kSr);
+        c.applyParamsRT(d);
+        std::vector<float> L(8192), R(8192);
+        for (size_t i = 0; i < L.size(); ++i) L[i] = R[i] = float(0.25 * std::sin(2 * kPi * 997.0 * double(i) / kSr));
+        const std::vector<float> in = L;
+        for (size_t o = 0; o < L.size(); o += kBlk) c.process(L.data() + o, R.data() + o, kBlk);
+        const float g = std::pow(10.0f, 3.0f / 20.0f);
+        float worst = 0.0f;
+        for (size_t i = 4096; i < L.size(); ++i)   // 5 ms = 240 minta
+            worst = std::max({ worst, std::fabs(L[i] - g * in[i - 240]), std::fabs(R[i] + in[i]) });
+        CHECK(d.has(kFlagOutStage) && worst < 8.0f * kLsb24, "%s: +3 dB, 5 ms és fordított polaritás (eltérés %.1f LSB)",
+              name, worst / kLsb24);
+    }
+    // A limiter saját dithere ilyenkor is kikapcsol (a lánc végi fut)
+    ParamData lim = saved;
+    lim.set(kFlagLimiter, true);
+    lim.limDither = 1;
+    liveq::applyTier(lim, liveq::kTierBest);
+    const auto owner = makeChain();
+    owner->setSampleRate(kSr);
+    CHECK(owner->effectiveFor(lim).limDither == 0, "a limiter saját dithere a lánc végi mellett nem fut");
+}
+
 static void testPhaseSmooth() {
     std::printf("[S10-M1] Közös fázissimítás: all-pass blokk (menet, csoportkésés, bitpontos kikapcsolás, csúszás, CPU)\n");
     const double sr = 48000.0;
@@ -6743,6 +7324,23 @@ int main(int argc, char** argv) {
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
         return g_fail ? 1 : 0;
     }
+    if (argc > 1 && std::strcmp(argv[1], "k17") == 0) {   // csak a konvolver rátaváltásának tesztje (célzott futtatás)
+        testConvolverRateChange();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "k7") == 0) {   // csak a Legjobb fokozat és a Kimeneti fokozat tesztje (célzott futtatás)
+        testTierKeepsOutStage();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "k18") == 0) {   // csak a lineáris fázisú EQ mély sávjainak tesztje (célzott futtatás)
+        testEqLinearPhaseLowBands();
+        testEqSpmSideTones();
+        testEqHybridTransition();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     std::printf("========================================================\n");
     std::printf(" Aqulify DSP modulteszt (EasyEffects könyvtárak)\n");
     std::printf("========================================================\n");
@@ -6759,6 +7357,7 @@ int main(int argc, char** argv) {
     testMonoBass();
     testSubsonicBeforeBass();
     testConvolverToggle();
+    testConvolverRateChange();
     testAbCompare();
     testMonoFirResponse();
     testSubsonicFirFormula();
@@ -6766,11 +7365,15 @@ int main(int argc, char** argv) {
     testMonoFirBench();
     testLiveQuality();
     testBestTierDither();
+    testTierKeepsOutStage();
     testPlayerLongFilter();
     testEqKernelWorker();
     testAutogain();
     testEqLatency();
     testEqRateRank();
+    testEqLinearPhaseLowBands();
+    testEqSpmSideTones();
+    testEqHybridTransition();
     testIrLibraryFormat();
     testOutStage();
     testSplitChannelChain();
