@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Maximize2, Minimize2, RotateCcw, Tags, ZoomIn, ZoomOut } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Popover } from "@base-ui/react/popover";
+import { ChevronDown, Maximize2, Minimize2, RotateCcw, Tags, ZoomIn, ZoomOut } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EQ_DECRAMP_MODES, EQ_GLOBAL_MODES } from "@/dsp/eqMath";
 import { EQ_ZOOM_MAX } from "@/dsp/eqView";
@@ -19,12 +20,31 @@ const RANGE_I18N: Readonly<Record<FreqRangeId, string>> = {
   "0-24k": "zoom.range0_24k",
 };
 
+/** A gombfeliratból a zárójeles egység és a záró kettőspont nélkül marad a név („Fázis (°)” → „Fázis”). */
+export function plainLabel(text: string): string {
+  return text.replace(/\s*\([^)]*\)\s*/g, " ").replace(/[:：]\s*$/, "").trim();
+}
+
+/** Egy menüsor: bal oldalon a felirat, jobb oldalon a vezérlő. */
+function MenuRow({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
+  return (
+    <div className="aq-eq-menu-row" title={title}>
+      <span className="aq-eq-menu-label">{label}</span>
+      <div className="aq-eq-menu-ctl">{children}</div>
+    </div>
+  );
+}
+
 /**
- * Két soros EQ-vászonfejléc (G2, asztali újradizájn):
- * - 1. sor: ami a hangot állítja – Equalizer BE/KI, EQ mód (+ mély sávok), Decramp, Külön B/J, jobbra a Preamp
- *   (kis érték, − / +, Auto; lásd PreampControl).
- * - 2. sor: ami csak a grafikont állítja – görbék, skála, cél, tartomány, sávcímkék, zoom. Ezek halk gombok (fém és
- *   keret nélkül), a bekapcsolt állapotot halvány kiemelés jelzi; minden vezérlő egy kattintásra marad.
+ * Egysoros EQ-vászonfejléc (G3b, asztali újradizájn, A terv):
+ * - a sorban az áll, amit gyakran állítunk: Equalizer BE/KI, EQ mód, Preamp (kis érték, − / +, Auto; lásd
+ *   PreampControl), külön bal / jobb szerkesztésnél a csatornaválasztó, jobbra a „Sávok” kapcsoló;
+ * - „További beállítások” menü: ami a mód mellé tartozik (mély sávok, Decramp, Külön B / J);
+ * - „Nézet” menü: ami csak a grafikont állítja (görbék, dB skála, Igazít, Auto, cél, tartomány, nagyítás, Reset,
+ *   nagy nézet).
+ * A menü gombja kiírja a mostani állást, ha az eltér az alaptól, hogy ne vesszen el szem elől. A két menü tartalma
+ * zárva is a dokumentumban marad (keepMounted), így minden vezérlő azonosítója megvan; billentyűzettel a gombról
+ * Enterrel nyílik, Tabbal járható be, Esc zárja.
  */
 export function EqHeaderControls() {
   const lang = useAppStore((s) => s.lang);
@@ -76,11 +96,24 @@ export function EqHeaderControls() {
     fitEqView();
   };
 
+  // A menügombok felirata: az alaptól eltérő állás látszik a gombon
+  const lowBandsShown = eqLowBands !== null && (eqMode === 1 || eqMode === 2);
+  const decrampLabel = EQ_DECRAMP_MODES.find((m) => m.value === decramp)?.label ?? String(decramp);
+  const moreState: string[] = [];
+  if (decramp !== 0) moreState.push(`${plainLabel(t("eq.decramp"))} ${decrampLabel}`);
+  if (eqSplit) moreState.push(t("eq.splitBtn"));
+  const viewState: string[] = [];
+  if (showDelay) viewState.push(plainLabel(t("eq.delayBtn")));
+  if (showPhase) viewState.push(plainLabel(t("eq.phaseBtn")));
+  if (Math.abs(eqZoomX - 1) > 0.01) viewState.push(`${eqZoomX.toFixed(1)}×`);
+  if (eqExpanded) viewState.push(t("eq.viewBig"));
+  const menuLabel = (name: string, state: string[]) =>
+    state.length > 0 ? t("eq.menuState", { name, state: state.join(", ") }) : name;
+
   return (
     <div className="aq-eq-header" data-testid="eq-header-controls">
-      {/* 1. sor: ami a hangot állítja – Equalizer BE/KI, EQ mód (+ mély sávok), Decramp, Külön B/J, Preamp */}
       <div className="aq-eq-header-row1">
-        <div className="flex items-center gap-2 flex-wrap min-w-0">
+        <div className="aq-eq-header-main">
           <button
             type="button"
             role="switch"
@@ -95,84 +128,26 @@ export function EqHeaderControls() {
             <span>{eqOn ? t("eq.bypassOn") : t("eq.bypassOff")}</span>
           </button>
 
-          <label className="flex items-center gap-1.5 text-[12px] text-ink-muted">
-            <span>{t("strip.eqMode")}</span>
-            <select
-              className="aq-select aq-eq-ctl-sm"
-              disabled={offline}
-              aria-disabled={offline || undefined}
-              value={eqMode}
-              onChange={(e) => setEqMode(Number(e.target.value))}
-              data-testid="select-eq-mode"
-            >
-              {EQ_GLOBAL_MODES.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {/* Csak FIR és FFT módban van hatása; régebbi motornál (null) nem látszik */}
-          {eqLowBands !== null && (eqMode === 1 || eqMode === 2) && (
-            <label
-              className="flex items-center gap-1.5 text-[12px] text-ink-muted"
-              title={`${t("eq.lowBandsExactHelp")}\n\n${t("eq.lowBandsLinearHelp")}`}
-            >
-              <span>{t("eq.lowBands")}</span>
-              <select
-                className="aq-select aq-eq-ctl-sm"
-                disabled={offline}
-                aria-disabled={offline || undefined}
-                value={eqLowBands}
-                onChange={(e) => setEqLowBands(e.target.value === "1" ? 1 : 0)}
-                data-testid="select-eq-low-bands"
-              >
-                <option value={0} title={t("eq.lowBandsExactHelp")}>
-                  {t("eq.lowBandsExact")}
-                </option>
-                <option value={1} title={t("eq.lowBandsLinearHelp")}>
-                  {t("eq.lowBandsLinear")}
-                </option>
-              </select>
-            </label>
-          )}
-          <label
-            className="flex items-center gap-1 text-[12px] text-ink-muted"
-            title={t("strip.decrampTitle")}
-          >
-            <span>{t("eq.decramp")}</span>
-            <select
-              className="aq-select aq-eq-ctl-sm"
-              disabled={offline}
-              aria-disabled={offline || undefined}
-              value={decramp}
-              onChange={(e) => setDecramp(Number(e.target.value))}
-              data-testid="select-decramp"
-            >
-              {EQ_DECRAMP_MODES.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <button
-            type="button"
-            className={`aq-btn aq-eq-ctl-sm ${eqSplit ? "aq-btn-primary" : ""}`}
+          <select
+            className="aq-select aq-eq-ctl-sm"
             disabled={offline}
             aria-disabled={offline || undefined}
-            aria-pressed={eqSplit}
-            title={eqSplit ? t("eq.mergeTitle") : t("eq.splitToggleTitle")}
-            onClick={() => {
-              if (eqSplit) setMergeConfirmOpen(true);
-              else setEqSplit(true);
-            }}
-            data-testid="btn-eq-split"
+            value={eqMode}
+            onChange={(e) => setEqMode(Number(e.target.value))}
+            aria-label={plainLabel(t("strip.eqMode"))}
+            title={plainLabel(t("strip.eqMode"))}
+            data-testid="select-eq-mode"
           >
-            {eqSplit ? t("eq.mergeBtn") : t("eq.splitBtn")}
-          </button>
+            {EQ_GLOBAL_MODES.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
 
+          <PreampControl />
+
+          {/* Külön bal / jobb szerkesztésnél a csatornaválasztó a sorban marad: szerkesztés közben folyton kell */}
           {eqSplit && (
             <div className="aq-seg" role="group" aria-label={t("eq.splitActive")}>
               <button
@@ -196,118 +171,270 @@ export function EqHeaderControls() {
           <QualityNote id="eq" />
         </div>
 
-        <PreampControl className="ms-auto" />
-      </div>
-
-      {/* 2. sor: csak a grafikon nézetét állító, halk eszközök (görbék | skála | cél, tartomány, sávok, zoom) */}
-      <div className="aq-eq-header-row2">
-        {/* görbék: mit rajzol a grafikon */}
-        <div className="aq-eq-header-grp">
-          <div className="aq-eqbtns">
-            <button
-              type="button"
-              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
-              aria-pressed={showEqCurve}
-              title={t("eq.curveTitle")}
-              onClick={() => setEqGraphOption({ showEqCurve: !showEqCurve })}
-              data-testid="btn-toggle-eq-curve"
+        <div className="aq-eq-header-menus">
+          {/* „További beállítások”: ami a mód mellé tartozik */}
+          <Popover.Root>
+            <Popover.Trigger
+              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-menu-btn"
+              data-on={moreState.length > 0 ? "true" : undefined}
+              data-testid="btn-eq-more-menu"
             >
-              {t("eq.curveBtn")}
-            </button>
-            <button
-              type="button"
-              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
-              aria-pressed={showDelay}
-              title={t("eq.delayTitle")}
-              onClick={() => setEqGraphOption({ showDelay: !showDelay })}
-              data-testid="btn-toggle-delay"
+              <span className="truncate">{menuLabel(t("eq.moreMenu"), moreState)}</span>
+              <ChevronDown size={13} aria-hidden="true" />
+            </Popover.Trigger>
+            <Popover.Portal keepMounted>
+              <Popover.Positioner className="aq-popover-positioner" sideOffset={6} align="end">
+                <Popover.Popup className="aq-popover-panel aq-eq-menu" aria-label={t("eq.moreMenu")} data-testid="eq-more-menu">
+                  {/* Csak FIR és FFT módban van hatása; régebbi motornál (null) nem látszik */}
+                  {lowBandsShown && (
+                    <MenuRow
+                      label={plainLabel(t("eq.lowBands"))}
+                      title={`${t("eq.lowBandsExactHelp")}\n\n${t("eq.lowBandsLinearHelp")}`}
+                    >
+                      <select
+                        className="aq-select aq-eq-ctl-sm"
+                        disabled={offline}
+                        aria-disabled={offline || undefined}
+                        value={eqLowBands ?? 0}
+                        onChange={(e) => setEqLowBands(e.target.value === "1" ? 1 : 0)}
+                        aria-label={plainLabel(t("eq.lowBands"))}
+                        data-testid="select-eq-low-bands"
+                      >
+                        <option value={0} title={t("eq.lowBandsExactHelp")}>
+                          {t("eq.lowBandsExact")}
+                        </option>
+                        <option value={1} title={t("eq.lowBandsLinearHelp")}>
+                          {t("eq.lowBandsLinear")}
+                        </option>
+                      </select>
+                    </MenuRow>
+                  )}
+                  <MenuRow label={plainLabel(t("eq.decramp"))} title={t("strip.decrampTitle")}>
+                    <select
+                      className="aq-select aq-eq-ctl-sm"
+                      disabled={offline}
+                      aria-disabled={offline || undefined}
+                      value={decramp}
+                      onChange={(e) => setDecramp(Number(e.target.value))}
+                      aria-label={plainLabel(t("eq.decramp"))}
+                      data-testid="select-decramp"
+                    >
+                      {EQ_DECRAMP_MODES.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </MenuRow>
+                  <MenuRow label={t("os.tab")} title={eqSplit ? t("eq.mergeTitle") : t("eq.splitToggleTitle")}>
+                    <button
+                      type="button"
+                      className="aq-btn aq-btn-ghost aq-eq-ctl-sm"
+                      disabled={offline}
+                      aria-disabled={offline || undefined}
+                      aria-pressed={eqSplit}
+                      title={eqSplit ? t("eq.mergeTitle") : t("eq.splitToggleTitle")}
+                      onClick={() => {
+                        if (eqSplit) setMergeConfirmOpen(true);
+                        else setEqSplit(true);
+                      }}
+                      data-testid="btn-eq-split"
+                    >
+                      {eqSplit ? t("eq.mergeBtn") : t("eq.splitBtn")}
+                    </button>
+                  </MenuRow>
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+
+          {/* „Nézet”: ami csak a grafikont állítja (a hangra nincs hatással) */}
+          <Popover.Root>
+            <Popover.Trigger
+              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-menu-btn"
+              data-on={viewState.length > 0 ? "true" : undefined}
+              data-attn={eqFitAttn ? "true" : undefined}
+              title={eqFitAttn ? t("zoom.fitAttnTitle") : undefined}
+              data-testid="btn-eq-view-menu"
             >
-              {t("eq.delayBtn")}
-            </button>
-            <button
-              type="button"
-              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
-              aria-pressed={showPhase}
-              title={t("eq.phaseTitle")}
-              onClick={() => setEqGraphOption({ showPhase: !showPhase })}
-              data-testid="btn-toggle-phase"
-            >
-              {t("eq.phaseBtn")}
-            </button>
-          </div>
+              <span className="truncate">{menuLabel(t("eq.viewMenu"), viewState)}</span>
+              <ChevronDown size={13} aria-hidden="true" />
+            </Popover.Trigger>
+            <Popover.Portal keepMounted>
+              <Popover.Positioner className="aq-popover-positioner" sideOffset={6} align="end">
+                <Popover.Popup className="aq-popover-panel aq-eq-menu" aria-label={t("eq.viewMenu")} data-testid="eq-view-menu">
+                  <MenuRow label={t("eq.viewCurves")}>
+                    <div className="aq-eqbtns">
+                      <button
+                        type="button"
+                        className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
+                        aria-pressed={showEqCurve}
+                        title={t("eq.curveTitle")}
+                        onClick={() => setEqGraphOption({ showEqCurve: !showEqCurve })}
+                        data-testid="btn-toggle-eq-curve"
+                      >
+                        {t("eq.curveBtn")}
+                      </button>
+                      <button
+                        type="button"
+                        className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
+                        aria-pressed={showDelay}
+                        title={t("eq.delayTitle")}
+                        onClick={() => setEqGraphOption({ showDelay: !showDelay })}
+                        data-testid="btn-toggle-delay"
+                      >
+                        {t("eq.delayBtn")}
+                      </button>
+                      <button
+                        type="button"
+                        className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
+                        aria-pressed={showPhase}
+                        title={t("eq.phaseTitle")}
+                        onClick={() => setEqGraphOption({ showPhase: !showPhase })}
+                        data-testid="btn-toggle-phase"
+                      >
+                        {t("eq.phaseBtn")}
+                      </button>
+                    </div>
+                  </MenuRow>
 
-        </div>
+                  <MenuRow label={plainLabel(t("zoom.dbScale"))}>
+                    <select
+                      className="aq-select aq-eq-ctl-sm font-mono tabular-nums"
+                      value={isPresetRange ? String(DB_RANGES.find((r) => Math.abs(r - eqDbRange) < 0.01)) : "custom"}
+                      onChange={(e) => {
+                        if (e.target.value === "custom") return;
+                        setEqGraphOption({ eqDbRange: Number(e.target.value), eqAutoFit: false });
+                      }}
+                      aria-label={plainLabel(t("zoom.dbScale"))}
+                      data-testid="select-eq-db-range"
+                      data-range={eqDbRange}
+                    >
+                      {DB_RANGES.map((r) => (
+                        <option key={r} value={r}>
+                          ±{r} dB
+                        </option>
+                      ))}
+                      {!isPresetRange && (
+                        <option value="custom" data-testid="opt-eq-db-custom">
+                          ±{eqDbRange < 10 ? eqDbRange.toFixed(1) : Math.round(eqDbRange)} dB
+                        </option>
+                      )}
+                    </select>
+                    <button
+                      type="button"
+                      className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-eq-fit-btn"
+                      onClick={handleFitY}
+                      data-testid="btn-eq-fit-y"
+                      data-attn={eqFitAttn ? "true" : undefined}
+                      title={eqFitAttn ? t("zoom.fitAttnTitle") : t("zoom.fitTitle")}
+                    >
+                      {t("zoom.fit")}
+                    </button>
+                    <button
+                      type="button"
+                      className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
+                      aria-pressed={eqAutoFit}
+                      title={t("zoom.autoTitle")}
+                      onClick={() => setEqGraphOption({ eqAutoFit: !eqAutoFit })}
+                      data-testid="btn-eq-autofit"
+                    >
+                      {t("zoom.auto")}
+                    </button>
+                  </MenuRow>
 
-        {/* skála: ±dB, Igazít, Auto */}
-        <div className="aq-eq-header-grp aq-eq-header-grp-sep">
-          <label className="flex items-center gap-1 text-[12px] text-ink-muted">
-            <span className="sr-only">±dB</span>
-            <select
-              className="aq-select aq-eq-ctl-sm font-mono tabular-nums"
-              value={isPresetRange ? String(DB_RANGES.find((r) => Math.abs(r - eqDbRange) < 0.01)) : "custom"}
-              onChange={(e) => {
-                if (e.target.value === "custom") return;
-                setEqGraphOption({ eqDbRange: Number(e.target.value), eqAutoFit: false });
-              }}
-              aria-label="dB"
-              data-testid="select-eq-db-range"
-              data-range={eqDbRange}
-            >
-              {DB_RANGES.map((r) => (
-                <option key={r} value={r}>
-                  ±{r} dB
-                </option>
-              ))}
-              {!isPresetRange && (
-                <option value="custom" data-testid="opt-eq-db-custom">
-                  ±{eqDbRange < 10 ? eqDbRange.toFixed(1) : Math.round(eqDbRange)} dB
-                </option>
-              )}
-            </select>
-          </label>
+                  <MenuRow label={t("zoom.freqRange")}>
+                    <select
+                      className="aq-select aq-eq-ctl-sm aq-eq-freq-select font-mono tabular-nums"
+                      value={eqFreqRange}
+                      onChange={(e) => setEqFreqRange(e.target.value as FreqRangeId)}
+                      aria-label={t("zoom.freqRange")}
+                      data-testid="select-eq-freq-range"
+                    >
+                      {FREQ_RANGE_OPTIONS.map((id) => (
+                        <option key={id} value={id}>
+                          {t(RANGE_I18N[id])}
+                        </option>
+                      ))}
+                    </select>
+                  </MenuRow>
 
-          <button
-            type="button"
-            className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-eq-fit-btn"
-            onClick={handleFitY}
-            data-testid="btn-eq-fit-y"
-            data-attn={eqFitAttn ? "true" : undefined}
-            title={eqFitAttn ? t("zoom.fitAttnTitle") : t("zoom.fitTitle")}
-          >
-            {t("zoom.fit")}
-          </button>
+                  <MenuRow label={t("eq.viewZoom")}>
+                    <button
+                      type="button"
+                      className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-eq-icon-btn"
+                      aria-label={t("zoom.out")}
+                      title={t("zoom.out")}
+                      onClick={() =>
+                        setEqGraphOption({
+                          eqZoomX: Math.max(1, Number((eqZoomX - 0.5).toFixed(2))),
+                          eqAutoFit: false,
+                        })
+                      }
+                      data-testid="btn-eq-zoom-out"
+                    >
+                      <ZoomOut size={13} aria-hidden="true" />
+                    </button>
+                    <input
+                      type="range"
+                      min={1}
+                      max={EQ_ZOOM_MAX}
+                      step={0.1}
+                      value={eqZoomX}
+                      onChange={(e) => setEqGraphOption({ eqZoomX: Number(e.target.value), eqAutoFit: false })}
+                      className="aq-range aq-eq-zoom-slider"
+                      aria-label={t("zoom.sliderTitle")}
+                      title={t("zoom.sliderTitle")}
+                      data-testid="slider-eq-zoom"
+                    />
+                    <button
+                      type="button"
+                      className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-eq-icon-btn"
+                      aria-label={t("zoom.in")}
+                      title={t("zoom.in")}
+                      onClick={() =>
+                        setEqGraphOption({
+                          eqZoomX: Math.min(EQ_ZOOM_MAX, Number((eqZoomX + 0.5).toFixed(2))),
+                          eqAutoFit: false,
+                        })
+                      }
+                      data-testid="btn-eq-zoom-in"
+                    >
+                      <ZoomIn size={13} aria-hidden="true" />
+                    </button>
+                    <span className="font-mono text-[11px] text-ink-muted tabular-nums min-w-[34px] text-end">
+                      {eqZoomX.toFixed(1)}×
+                    </span>
+                  </MenuRow>
 
-          <button
-            type="button"
-            className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
-            aria-pressed={eqAutoFit}
-            title={t("zoom.autoTitle")}
-            onClick={() => setEqGraphOption({ eqAutoFit: !eqAutoFit })}
-            data-testid="btn-eq-autofit"
-          >
-            {t("zoom.auto")}
-          </button>
-
-        </div>
-
-        {/* 2b: J4 cél, J2 tartományválasztó, sávcímke-csík kapcsoló, 1–8× zoom, Reset, Nagy nézet */}
-        <div className="aq-eq-header-grp aq-eq-header-grp-end">
-          <EqTargetPopover />
-
-          <select
-            className="aq-select aq-eq-ctl-sm aq-eq-freq-select font-mono tabular-nums"
-            value={eqFreqRange}
-            onChange={(e) => setEqFreqRange(e.target.value as FreqRangeId)}
-            aria-label={t("zoom.freqRange")}
-            title={t("zoom.freqRange")}
-            data-testid="select-eq-freq-range"
-          >
-            {FREQ_RANGE_OPTIONS.map((id) => (
-              <option key={id} value={id}>
-                {t(RANGE_I18N[id])}
-              </option>
-            ))}
-          </select>
+                  <div className="aq-eq-menu-actions">
+                    <EqTargetPopover />
+                    <button
+                      type="button"
+                      className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
+                      title={t("zoom.resetTitle")}
+                      onClick={handleResetView}
+                      data-testid="btn-eq-zoom-reset"
+                    >
+                      <RotateCcw size={13} aria-hidden="true" />
+                      <span>{t("zoom.reset")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool"
+                      title={eqExpanded ? t("zoom.expandNormal") : t("zoom.expandBig")}
+                      aria-pressed={eqExpanded}
+                      onClick={() => setEqGraphOption({ eqExpanded: !eqExpanded })}
+                      data-testid="btn-eq-expand"
+                    >
+                      {eqExpanded ? <Minimize2 size={13} aria-hidden="true" /> : <Maximize2 size={13} aria-hidden="true" />}
+                      <span>{eqExpanded ? t("eq.viewNormal") : t("eq.viewBig")}</span>
+                    </button>
+                  </div>
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
 
           <button
             type="button"
@@ -320,75 +447,6 @@ export function EqHeaderControls() {
             <Tags size={12} aria-hidden="true" />
             <span>{t("zoom.bandLabels")}</span>
           </button>
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-eq-icon-btn"
-              aria-label={t("zoom.out")}
-              title={t("zoom.out")}
-              onClick={() =>
-                setEqGraphOption({
-                  eqZoomX: Math.max(1, Number((eqZoomX - 0.5).toFixed(2))),
-                  eqAutoFit: false,
-                })
-              }
-              data-testid="btn-eq-zoom-out"
-            >
-              <ZoomOut size={13} aria-hidden="true" />
-            </button>
-            <input
-              type="range"
-              min={1}
-              max={EQ_ZOOM_MAX}
-              step={0.1}
-              value={eqZoomX}
-              onChange={(e) => setEqGraphOption({ eqZoomX: Number(e.target.value), eqAutoFit: false })}
-              className="aq-range aq-eq-zoom-slider"
-              aria-label={t("zoom.sliderTitle")}
-              title={t("zoom.sliderTitle")}
-              data-testid="slider-eq-zoom"
-            />
-            <button
-              type="button"
-              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-eq-icon-btn"
-              aria-label={t("zoom.in")}
-              title={t("zoom.in")}
-              onClick={() =>
-                setEqGraphOption({
-                  eqZoomX: Math.min(EQ_ZOOM_MAX, Number((eqZoomX + 0.5).toFixed(2))),
-                  eqAutoFit: false,
-                })
-              }
-              data-testid="btn-eq-zoom-in"
-            >
-              <ZoomIn size={13} aria-hidden="true" />
-            </button>
-            <span className="font-mono text-[11px] text-ink-muted tabular-nums min-w-[34px] text-end">
-              {eqZoomX.toFixed(1)}×
-            </span>
-            <button
-              type="button"
-              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-eq-icon-btn"
-              title={t("zoom.resetTitle")}
-              onClick={handleResetView}
-              data-testid="btn-eq-zoom-reset"
-            >
-              <RotateCcw size={13} aria-hidden="true" />
-              <span>{t("zoom.reset")}</span>
-            </button>
-            <button
-              type="button"
-              className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-eq-icon-btn"
-              aria-label={eqExpanded ? t("zoom.expandNormal") : t("zoom.expandBig")}
-              title={eqExpanded ? t("zoom.expandNormal") : t("zoom.expandBig")}
-              aria-pressed={eqExpanded}
-              onClick={() => setEqGraphOption({ eqExpanded: !eqExpanded })}
-              data-testid="btn-eq-expand"
-            >
-              {eqExpanded ? <Minimize2 size={13} aria-hidden="true" /> : <Maximize2 size={13} aria-hidden="true" />}
-            </button>
-          </div>
         </div>
       </div>
 

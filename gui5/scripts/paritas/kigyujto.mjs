@@ -27,6 +27,8 @@
  *        [--meres cover,sound] (a --csak-kepek mellett; több nézet vesszővel; ismeretlen nézetnél az egész lap: levágott felirat és vízszintes túlcsordulás, meres.txt)
  *        [--kep-lang en]       (a képek és a mérés nyelve; alap: hu)
  *        [--kep-meret 1180x820] (a --kep-nezet képeinek mérete; alap: 1440x900)
+ *        [--kep-iras igen] (csak a --csak-kepek mellett: a set_* üzenetek eljutnak az elszigetelt motorhoz)
+ *        [--kep-temak studio-dark,obsidian-light] (a képek témái; alap: studio-dark,studio-light)
  *        [--max <megnyomás egységenként>] [--chrome <program>] [--profil <mappa>]
  */
 import { spawn } from "node:child_process";
@@ -49,6 +51,8 @@ const CSAK = arg("nezet") ? arg("nezet").split(",") : null;
 /** A képek és a mérés előtt a lapon lefuttatott előkészítő kód (fájlból), pl. egy összecsukott rész kinyitása. */
 const KEP_JS = arg("kep-js") ? fs.readFileSync(arg("kep-js"), "utf8") : null;
 const KEP_LANG = arg("kep-lang") ?? "hu";
+/** Csak a --csak-kepek módban: a `set_*` üzenetek eljutnak a motorhoz (a bejárás mindig csak olvas). */
+const KEP_IRAS = arg("kep-iras") === "igen" && process.argv.includes("--csak-kepek");
 const KEP_MERET = (arg("kep-meret") ?? "1440x900").split("x").map(Number);
 const MAX = Number(arg("max", "1200"));
 const MAX_MELYSEG = 4;
@@ -78,7 +82,7 @@ const var_ = (ms) => new Promise((r) => setTimeout(r, ms));
 // ------------------------------------------------------------------ a lapon futó kód
 
 /** Minden dokumentum elején lefut: üres tároló a megadott kezdőértékekkel, üzenetszűrő, és a gyűjtő függvények. */
-function oldalKod(seed, sorszam) {
+function oldalKod(seed, sorszam, irhat) {
   try {
     localStorage.clear();
     for (const k of Object.keys(seed)) localStorage.setItem(k, seed[k]);
@@ -105,7 +109,8 @@ function oldalKod(seed, sorszam) {
       }
     }
     P.sends.push(`${t}\t${f.join(",")}`);
-    if (!OLVASO.test(t)) return undefined;
+    // --kep-iras: a képekhez az elszigetelt motor beállítást is kaphat (pl. több sávos EQ-görbe); bejárásnál soha
+    if (!OLVASO.test(t) && !(irhat && /^set_/.test(t))) return undefined;
     return eredeti.call(this, d);
   };
   window.open = () => {
@@ -368,7 +373,7 @@ async function betolt(nezet, hely, tema = "studio-dark") {
   };
   if (initScriptId) await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: initScriptId });
   const sorszam = ++betoltesSzam;
-  initScriptId = (await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${oldalKod.toString()})(${JSON.stringify(seed)}, ${sorszam});` })).identifier;
+  initScriptId = (await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${oldalKod.toString()})(${JSON.stringify(seed)}, ${sorszam}, ${KEP_IRAS});` })).identifier;
   await cdp.send("Page.navigate", { url: URL0 });
   // A sorszám igazolja, hogy már az új dokumentum válaszol, nem az előző
   await varj(
@@ -641,6 +646,7 @@ async function motorElokeszit() {
 const NEZET_NEV = { cover: "Most szól", sound: "Hangzás", library: "Zenetár", tools: "Eszközök", settings: "Beállítások" };
 const HELY_NEV = { end: "panel jobbra", start: "panel balra", bottom: "panel alul" };
 
+const KEP_TEMAK = (arg("kep-temak") ?? "studio-dark,studio-light").split(",");
 async function kepek() {
   const dir = path.join(KI, "kepek");
   fs.mkdirSync(dir, { recursive: true });
@@ -649,7 +655,7 @@ async function kepek() {
   for (const nezet of szuk ? szuk.split(",") : ["cover", "sound"]) {
     const cellak = [];
     for (const [w, h] of szuk ? [KEP_MERET] : [[1440, 900], [1180, 820]]) {
-      for (const tema of ["studio-dark", "studio-light"]) {
+      for (const tema of KEP_TEMAK) {
         for (const hely of szuk ? ["end"] : HELYEK) {
           await meret(w, h);
           await betolt(nezet, hely, tema);

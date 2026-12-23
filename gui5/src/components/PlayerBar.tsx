@@ -352,7 +352,7 @@ export function PlayerBar() {
 
           <button
             type="button"
-            className="aq-btn h-[28px] px-2"
+            className="aq-btn aq-player-quiet h-[28px] px-2"
             disabled={!canPrev}
             onClick={() => mediaAction("previous")}
             aria-label={t("np.prev")}
@@ -383,7 +383,7 @@ export function PlayerBar() {
 
           <button
             type="button"
-            className="aq-btn h-[28px] px-2"
+            className="aq-btn aq-player-quiet h-[28px] px-2"
             disabled={!canNext}
             onClick={() => mediaAction("next")}
             aria-label={t("np.next")}
@@ -395,7 +395,7 @@ export function PlayerBar() {
 
           <button
             type="button"
-            className="aq-btn h-[28px] px-2"
+            className="aq-btn aq-player-quiet h-[28px] px-2"
             disabled={!hasMedia}
             onClick={() => mediaAction("stop")}
             aria-label={t("np.stop")}

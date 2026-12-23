@@ -2,6 +2,118 @@
   "leiras": "Szándékos áthelyezések és megszüntetések az asztali újradizájnban (A irány), az új alaphoz képest. Egy vezérlő, testid, i18n-kulcs vagy motorüzenet csak akkor tűnhet el a helyéről, ha itt szerepel, okkal és a tulajdonosi döntés dátumával. A vezérlőknél a „regi” és az „uj” az összevető azonossága (pl. „button #btn-x”), az „uj”: null megszüntetést jelent.",
   "vezerlok": [
     {
+      "regi": "button #btn-eq-split",
+      "uj": "button #btn-eq-split",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc sorából a „További beállítások” menübe került (nyitja: btn-eq-more-menu); a hangot állítja, de ritkán kell. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "select #select-decramp",
+      "uj": "select #select-decramp",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc sorából a „További beállítások” menübe került (nyitja: btn-eq-more-menu); a hangot állítja, de ritkán kell. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "select #select-eq-low-bands",
+      "uj": "select #select-eq-low-bands",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc sorából a „További beállítások” menübe került (nyitja: btn-eq-more-menu); a hangot állítja, de ritkán kell. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-toggle-eq-curve",
+      "uj": "button #btn-toggle-eq-curve",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-toggle-delay",
+      "uj": "button #btn-toggle-delay",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-toggle-phase",
+      "uj": "button #btn-toggle-phase",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "select #select-eq-db-range",
+      "uj": "select #select-eq-db-range",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-fit-y",
+      "uj": "button #btn-eq-fit-y",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-autofit",
+      "uj": "button #btn-eq-autofit",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "select #select-eq-freq-range",
+      "uj": "select #select-eq-freq-range",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-zoom-out",
+      "uj": "button #btn-eq-zoom-out",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "input[range] #slider-eq-zoom",
+      "uj": "input[range] #slider-eq-zoom",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-zoom-in",
+      "uj": "button #btn-eq-zoom-in",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-zoom-reset",
+      "uj": "button #btn-eq-zoom-reset",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-target",
+      "uj": "button #btn-eq-target",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
+      "regi": "button #btn-eq-expand",
+      "uj": "button #btn-eq-expand",
+      "nezet": "sound",
+      "ok": "G3b: az EQ-fejléc második sorából a „Nézet” menübe került (nyitja: btn-eq-view-menu); csak a grafikont állítja, a hangot nem. Zárva is a dokumentumban van, billentyűzettel elérhető.",
+      "dontes": "2026-12-23, a tulajdonos a G3b megbízásban: az EQ-fejléc egy sor, a ritkább vezérlők két feliratos menübe kerülnek („Igen, bátrabban”)."
+    },
+    {
       "regi": "elem #player-title",
       "uj": "elem #np-title",
       "nezet": "cover",

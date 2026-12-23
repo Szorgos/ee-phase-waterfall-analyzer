@@ -16,6 +16,15 @@ import { EQ_BAND_UNDO_TOAST_TAG, useDspStore } from "@/store/dspStore";
 import { useSystemStore } from "@/store/systemStore";
 import { PreampControl } from "./PreampControl";
 
+/** A sávcsúszkák logaritmikus határai (a számmezők határaival azonos tartomány). */
+const FREQ_LOG_MIN = 1; // 10 Hz
+const FREQ_LOG_MAX = Math.log10(24000);
+const Q_LOG_MIN = Math.log10(0.05);
+const Q_LOG_MAX = 2; // 100
+
+/** A mezőfelirat a záró kettőspont nélkül (a csúszka képernyőolvasós nevéhez). */
+const plainName = (label: string) => label.replace(/[:：]\s*$/, "").trim();
+
 function fmtHz(f: number): string {
   return f >= 1000 ? `${(f / 1000).toFixed(f % 1000 === 0 ? 0 : 1)} kHz` : `${Math.round(f)} Hz`;
 }
@@ -279,6 +288,18 @@ export function EqInspectorPanel() {
             data-testid="input-band-freq"
           />
           <span className="font-mono text-[11px] text-ink-subtle">Hz</span>
+          {/* Csúszka a számmező alatt (G3b): a frekvencia logaritmikus, 10 Hz – 24 kHz */}
+          <input
+            type="range"
+            className="aq-range col-span-3 e2-eq-band-slider"
+            min={FREQ_LOG_MIN}
+            max={FREQ_LOG_MAX}
+            step={0.001}
+            value={Math.log10(Math.min(24000, Math.max(10, band.freq)))}
+            onChange={(e) => patchBand({ freq: Math.round(10 ** Number(e.target.value)) })}
+            aria-label={t("band.sliderHint", { name: plainName(t("band.freq")) })}
+            data-testid="slider-band-freq"
+          />
 
           {bandHasGain(band.type) && (
             <>
@@ -297,6 +318,17 @@ export function EqInspectorPanel() {
                 data-testid="input-band-gain"
               />
               <span className="font-mono text-[11px] text-ink-subtle">dB</span>
+              <input
+                type="range"
+                className="aq-range col-span-3 e2-eq-band-slider"
+                min={-36}
+                max={36}
+                step={0.1}
+                value={band.gain}
+                onChange={(e) => patchBand({ gain: Number(e.target.value) })}
+                aria-label={t("band.sliderHint", { name: plainName(t("band.gain")) })}
+                data-testid="slider-band-gain"
+              />
             </>
           )}
 
@@ -315,6 +347,18 @@ export function EqInspectorPanel() {
             data-testid="input-band-q"
           />
           <span />
+          {/* A Q csúszkája is logaritmikus (0,05 – 100), hogy a szokásos 0,5 – 5 tartomány jól állítható legyen */}
+          <input
+            type="range"
+            className="aq-range col-span-3 e2-eq-band-slider"
+            min={Q_LOG_MIN}
+            max={Q_LOG_MAX}
+            step={0.005}
+            value={Math.log10(Math.min(100, Math.max(0.05, band.q)))}
+            onChange={(e) => patchBand({ q: Number((10 ** Number(e.target.value)).toFixed(2)) })}
+            aria-label={t("band.sliderHint", { name: "Q" })}
+            data-testid="slider-band-q"
+          />
 
           {bandHasWidth(band.type, band.mode) && (
             <>

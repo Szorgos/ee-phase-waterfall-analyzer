@@ -796,8 +796,8 @@
 }
 
 .aq-np-cover-card {
-  --np-card-pad: 20px;
-  --np-cover-w: clamp(160px, min(38vw, calc(100vh - 330px)), 460px);
+  --np-card-pad: 28px;
+  --np-cover-w: clamp(160px, min(38vw, calc(100vh - 346px)), 460px);
   position: relative;
   display: flex;
   flex-wrap: wrap;
@@ -821,7 +821,8 @@
   inset: 0;
   pointer-events: none;
   overflow: hidden;
-  opacity: 0.28;
+  /* G3b (A terv): a színpad tömör kártyának hat, a borító színe csak halvány árnyalat */
+  opacity: 0.1;
 }
 
 .aq-np-backdrop > img {
@@ -1184,10 +1185,10 @@
   gap: 5px;
   min-width: 48px;
   height: 24px;
-  padding: 0 7px;
-  border-radius: var(--r-sm);
+  padding: 0 8px;
+  border-radius: var(--r-pill);
   border: var(--stroke) solid var(--border);
-  background-color: var(--surface-2);
+  background-color: transparent;
   color: var(--ink-muted);
   font-family: var(--font-mono);
   font-size: 10px;
@@ -1203,10 +1204,11 @@
   color: var(--ink);
 }
 
+/* BE: halk körvonal a kiemelő színnel, felirattal (G3b, A terv); a fém stílus saját receptje ezt felülírja */
 .aq-led-switch[aria-checked="true"] {
-  border-color: var(--border-strong);
-  background-color: var(--surface-3);
-  color: var(--ink);
+  border-color: color-mix(in oklab, var(--accent) 60%, var(--border));
+  background-color: color-mix(in oklab, var(--accent) 10%, transparent);
+  color: var(--accent-text, var(--accent));
 }
 
 .aq-led-dot {
@@ -1219,9 +1221,8 @@
 }
 
 .aq-led-switch[aria-checked="true"] .aq-led-dot {
-  background-color: var(--ok);
+  background-color: var(--accent);
   opacity: 1;
-  box-shadow: 0 0 6px var(--ok);
 }
 
 /* Veszélyes gomb LED-jelzéssel (DESIGN.md 9. pont: fémen LED, nem olvashatatlan piros szöveg) */
@@ -1535,6 +1536,20 @@ textarea.aq-text-input {
 }
 
 /* Lejátszósáv kiemelt Play gomb és pozíciósáv (--prog-fill / --prog-track, V3 2. lépés) */
+/* Lapos lejátszósáv (G3b, A terv): egy kiemelt lejátszás gomb, a többi (előző, következő, állj) halk ikon keret nélkül.
+ * A fém stílusban ezek a gombok fémek maradnak. */
+:root:not([data-btn="metal"]) .aq-player-quiet {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--ink-muted);
+}
+
+:root:not([data-btn="metal"]) .aq-player-quiet:hover:not(:disabled) {
+  background-color: var(--surface-2);
+  border-color: var(--border);
+  color: var(--ink);
+}
+
 :root:not([data-btn="metal"]) .aq-player-play {
   border-radius: var(--r-pill);
 }
@@ -1669,7 +1684,7 @@ textarea.aq-text-input {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 7px 10px 6px;
+  padding: 10px 12px;
   border-bottom: var(--stroke) solid var(--card-edge, var(--border));
   background-color: var(--card-bg);
   flex-shrink: 0;
@@ -1678,29 +1693,95 @@ textarea.aq-text-input {
 .aq-eq-header-row1 {
   display: flex;
   align-items: center;
-  gap: 6px 8px;
+  gap: 8px 12px;
   flex-wrap: wrap;
 }
 
-.aq-eq-header-row2 {
+/* Egysoros EQ-fejléc (G3b): balra a gyakori vezérlők, jobbra a két feliratos menü és a „Sávok” */
+.aq-eq-header-main {
   display: flex;
   align-items: center;
-  gap: 5px 6px;
+  gap: 8px;
   flex-wrap: wrap;
-  padding-top: 5px;
-  border-top: var(--stroke) solid color-mix(in oklab, var(--border) 65%, transparent);
+  min-width: 0;
 }
 
-.aq-eq-header-grp {
+.aq-eq-header-menus {
   display: flex;
   align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  min-width: 0;
+}
+
+.aq-eq-menu-btn {
+  max-width: 260px;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.aq-eq-menu-btn[data-popup-open] {
+  background-color: var(--surface-2);
+  border-color: var(--border);
+  color: var(--ink);
+}
+
+/* A grafikon kilóg a nézetből: a „Nézet” gomb és benne az „Igazít” figyelmeztető színű */
+.aq-eq-menu-btn[data-attn="true"],
+.aq-eq-fit-btn[data-attn="true"] {
+  border-color: var(--warn);
+  color: var(--warn-text, var(--warn));
+}
+
+/* A két menü tartalma: felirat balra, vezérlő jobbra, soronként */
+.aq-eq-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 320px;
+  max-width: min(440px, calc(100vw - 24px));
+  padding: 12px;
+}
+
+.aq-eq-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 24px;
+}
+
+.aq-eq-menu-label {
+  font-size: 12px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.aq-eq-menu-ctl {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   gap: 4px;
   flex-wrap: wrap;
   min-width: 0;
 }
 
-.aq-eq-header-grp-end {
-  margin-inline-start: auto;
+.aq-eq-menu-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: var(--stroke) solid color-mix(in oklab, var(--border) 70%, transparent);
+}
+
+/* A kiválasztott sáv csúszkái a számmező alatt (G3b) */
+.e2-eq-band-slider {
+  width: 100%;
+  margin: -2px 0 4px;
 }
 
 .aq-eq-ctl-sm {
@@ -1716,7 +1797,7 @@ textarea.aq-text-input {
 }
 
 .aq-eq-zoom-slider {
-  width: 60px;
+  width: 110px;
 }
 
 .aq-eq-icon-btn {
@@ -1762,25 +1843,19 @@ textarea.aq-text-input {
 }
 
 .aq-eq-chip[aria-checked="true"] {
-  background: linear-gradient(150deg, var(--grad-on-1), var(--grad-on-2));
-  border-color: transparent;
-  color: var(--grad-on-ink);
+  background-color: color-mix(in oklab, var(--accent) 12%, var(--card-bg));
+  border-color: color-mix(in oklab, var(--accent) 60%, var(--border));
+  color: var(--accent-text, var(--accent));
 }
 
 .aq-eq-chip[aria-checked="true"] .aq-eq-chip-dot {
-  background-color: var(--grad-on-ink);
+  background-color: var(--accent);
 }
 
 /* Halk eszközgomb az EQ-fejléc 2. sorában (G2): fém és keret nélkül (.aq-btn-ghost), rámutatásra halvány háttér.
  * A bekapcsolt állapot kinézete a közös halk gombé (.aq-btn-ghost, lásd a GOMBOK résznél). */
 .aq-eq-tool {
   border-radius: var(--r-sm);
-}
-
-/* A 2. sor csoportjai közti halvány elválasztó (görbék | skála) */
-.aq-eq-header-grp-sep {
-  padding-inline-start: 8px;
-  border-inline-start: var(--stroke) solid color-mix(in oklab, var(--border) 70%, transparent);
 }
 
 /* Preamp egy sorban, csúszka nélkül (G2): felirat, − / mező / +, dB, az érték forrása, Auto */

@@ -120,7 +120,7 @@ export function PreampControl({ className = "" }: { className?: string }) {
       </span>
       <button
         type="button"
-        className="aq-btn aq-btn-ghost aq-eq-ctl-sm aq-eq-tool aq-preamp-auto"
+        className="aq-btn aq-eq-ctl-sm aq-preamp-auto"
         disabled={offline}
         aria-disabled={offline || undefined}
         data-warn={clipWarn ? "true" : undefined}

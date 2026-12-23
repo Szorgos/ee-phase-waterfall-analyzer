@@ -26,6 +26,7 @@ import { DspChainInspector } from "@/views/sound/DspChainInspector";
 import { EqHeaderControls } from "@/views/sound/EqHeaderControls";
 import { EqInspectorPanel } from "@/views/sound/EqInspectorPanel";
 import { preampOriginWord } from "@/views/sound/PreampControl";
+import { loadI18nAndRo } from "./measureHarness";
 
 /**
  * G2 (asztali újradizájn, Hangzás nézet): Preamp csúszka nélkül (kis érték, − / +, Auto), egy nézetben egyszer;
@@ -36,8 +37,9 @@ let container: HTMLDivElement;
 let root: Root;
 
 const render = (node: ReactNode) => act(() => root.render(node));
+// a fejléc két menüjének tartalma a dokumentum törzsébe kerül (Popover), ezért ott is keresünk
 const q = <T extends HTMLElement = HTMLElement>(id: string) =>
-  container.querySelector<T>(`[data-testid="${id}"]`);
+  container.querySelector<T>(`[data-testid="${id}"]`) ?? document.querySelector<T>(`[data-testid="${id}"]`);
 const all = (id: string) => container.querySelectorAll(`[data-testid="${id}"]`);
 const click = (el: Element | null) => {
   if (!el) throw new Error("nincs elem");
@@ -159,7 +161,7 @@ describe("G2: Preamp csúszka nélkül", () => {
 });
 
 describe("G2: EQ-fejléc és DSP-lánc", () => {
-  it("a 2. sor eszközgombjai halkak (nincs kiemelt kitöltés), az állapotuk aria-pressed", () => {
+  it("a grafikon eszközgombjai halkak (nincs kiemelt kitöltés), az állapotuk aria-pressed", () => {
     useDspStore.setState({ showEqCurve: true, showDelay: false, eqAutoFit: true });
     render(<EqHeaderControls />);
     const ids = [
@@ -189,17 +191,66 @@ describe("G2: EQ-fejléc és DSP-lánc", () => {
     expect(q("btn-eq-zoom-reset")!.textContent!.trim().length).toBeGreaterThan(0);
   });
 
-  it("a hangot állító vezérlők az 1. sorban vannak (EQ BE/KI, mód, Decramp, Külön B/J, Preamp)", () => {
+  it("G3b: egysoros fejléc; a ritkább vezérlők a két feliratos menüben vannak, zárva is a dokumentumban", async () => {
+    await loadI18nAndRo();
+    useAppStore.setState({ lang: "hu" });
+    useDspStore.setState({ showEqCurve: true, showDelay: false, showPhase: false, eqZoomX: 1, eqExpanded: false, decramp: 0 });
     render(<EqHeaderControls />);
-    const row1 = container.querySelector(".aq-eq-header-row1")!;
-    for (const id of ["btn-eq-header-toggle", "select-eq-mode", "select-decramp", "btn-eq-split", "preamp-control"]) {
-      expect(row1.contains(q(id)), id).toBe(true);
+    const row = container.querySelector(".aq-eq-header-row1")!;
+    expect(container.querySelector(".aq-eq-header-row2")).toBeNull();
+    for (const id of ["btn-eq-header-toggle", "select-eq-mode", "preamp-control", "btn-eq-more-menu", "btn-eq-view-menu", "btn-eq-band-labels"]) {
+      expect(row.contains(q(id)), id).toBe(true);
     }
+    const more = document.querySelector('[data-testid="eq-more-menu"]')!;
+    const view = document.querySelector('[data-testid="eq-view-menu"]')!;
+    for (const id of ["select-decramp", "btn-eq-split"]) expect(more.contains(q(id)), id).toBe(true);
+    for (const id of [
+      "btn-toggle-eq-curve", "btn-toggle-delay", "btn-toggle-phase", "select-eq-db-range", "btn-eq-fit-y", "btn-eq-autofit",
+      "select-eq-freq-range", "btn-eq-zoom-out", "slider-eq-zoom", "btn-eq-zoom-in", "btn-eq-zoom-reset", "btn-eq-target", "btn-eq-expand",
+    ]) {
+      expect(view.contains(q(id)), id).toBe(true);
+    }
+    // a menügomb kiírja az alaptól eltérő állást
+    expect(q("btn-eq-view-menu")!.textContent).toBe("Nézet");
+    expect(q("btn-eq-more-menu")!.textContent).toBe("További beállítások");
+    click(q("btn-toggle-phase"));
+    expect(q("btn-eq-view-menu")!.textContent).toBe("Nézet: Fázis");
+    expect(q("btn-eq-view-menu")!.dataset.on).toBe("true");
     click(q("btn-eq-split"));
     expect(useDspStore.getState().eqSplit).toBe(true);
-    expect(row1.contains(q("btn-eq-ch-l"))).toBe(true);
+    expect(q("btn-eq-more-menu")!.textContent).toBe("További beállítások: Külön B / J");
+    // külön bal / jobb szerkesztésnél a csatornaválasztó a sorban van
+    expect(row.contains(q("btn-eq-ch-l"))).toBe(true);
+    // a nagy nézet gombján felirat van
+    expect(q("btn-eq-expand")!.textContent).toBe("Nagy nézet");
   });
 
+  it("G3b: a kiválasztott sáv csúszkái (frekvencia logaritmikus, erősítés, Q) a számmezőkkel együtt állítanak", () => {
+    useDspStore.setState({
+      selectedModule: "eq",
+      selectedBandIndex: 0,
+      bands: [{ ...useDspStore.getState().bands[0]!, type: 1, freq: 1000, gain: 0, q: 1 }],
+    });
+    render(<EqInspectorPanel />);
+    const set = (id: string, v: string) => {
+      const el = q<HTMLInputElement>(id)!;
+      expect(el, id).not.toBeNull();
+      expect(el.type).toBe("range");
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    expect(Number(q<HTMLInputElement>("slider-band-freq")!.value)).toBeCloseTo(3, 3);
+    set("slider-band-freq", "2");
+    expect(useDspStore.getState().bands[0]!.freq).toBe(100);
+    set("slider-band-gain", "-4.5");
+    expect(useDspStore.getState().bands[0]!.gain).toBe(-4.5);
+    set("slider-band-q", "0.301");
+    expect(useDspStore.getState().bands[0]!.q).toBe(2);
+    // a Preamp továbbra sem csúszka
+    expect(container.querySelector('[data-testid="preamp-control"] input[type="range"]')).toBeNull();
+  });
   it("a láncban minden modulnak van neve és feliratos kapcsolója; a bekapcsolt sor jelölt", () => {
     render(<DspChainInspector />);
     const rows = [...container.querySelectorAll<HTMLElement>("[data-dsp-row]")];

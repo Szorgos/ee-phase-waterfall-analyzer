@@ -55,6 +55,8 @@
   "btn-eq-target": {"fajta":"lenyito","uzenet":null},
   "select-eq-freq-range": {"fajta":"lista","uzenet":null},
   "btn-eq-band-labels": {"fajta":"kapcsolo","uzenet":null},
+  "btn-eq-more-menu": {"fajta":"gomb","uzenet":null},
+  "btn-eq-view-menu": {"fajta":"gomb","uzenet":null},
   "btn-eq-zoom-out": {"fajta":"gomb","uzenet":null},
   "slider-eq-zoom": {"fajta":"ertek","uzenet":null},
   "btn-eq-zoom-in": {"fajta":"gomb","uzenet":null},
@@ -163,7 +165,10 @@
   "eq-inspector-panel>select#1": {"fajta":"lista","uzenet":"set_eq","mezo":"bands.1.slope"},
   "input-band-freq": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.1.freq"},
   "input-band-gain": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.1.gain"},
-  "input-band-q": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.1.q"}
+  "input-band-q": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.1.q"},
+  "slider-band-freq": {"fajta":"ertek","uzenet":"set_eq"},
+  "slider-band-gain": {"fajta":"ertek","uzenet":"set_eq","mezo":"bands.1.gain"},
+  "slider-band-q": {"fajta":"ertek","uzenet":"set_eq"}
  },
  "Modul – convolver": {
   "conv-ab-processed": {"fajta":"valaszto","uzenet":"set_conv_compare","mezo":"compare","ertek":0},

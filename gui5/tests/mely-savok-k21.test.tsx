@@ -90,7 +90,7 @@ describe("K21: a választó", () => {
     expect(el.value).toBe("1");
     expect([...el.options].map((o) => o.textContent)).toEqual(["Pontos (javasolt)", "Végig lineáris"]);
     expect([...el.options].every((o) => o.title.length > 20)).toBe(true);
-    expect(el.closest("label")?.textContent).toContain("Mély sávok");
+    expect(el.closest(".aq-eq-menu-row")?.textContent).toContain("Mély sávok");
     engineState({ eqMode: 2, eqLowBands: 0 });
     expect(el.value).toBe("0");
     engineState({ eqMode: 2 });
