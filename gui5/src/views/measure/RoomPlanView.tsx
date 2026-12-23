@@ -1,0 +1,320 @@
+import { useEffect, useMemo } from "react";
+import { MeasureChart, type ChartState } from "@/components/chart/MeasureChart";
+import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
+import { NumberField } from "@/components/NumberField";
+import { Card } from "@/components/ui/Card";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { interpolateLogF } from "@/dsp/headphoneTarget";
+import {
+  BASS_F_MAX,
+  BASS_F_MIN,
+  computeBassCurves,
+  DEFAULT_T60,
+  layoutSymmetry,
+  ROOM_LIMITS,
+  SYMMETRY_TOLERANCE,
+  type RoomLayout,
+  type RoomPlace,
+  type RoomPoint,
+  type RoomSize,
+} from "@/dsp/roomModes";
+import { useAppStore } from "@/store/appStore";
+import { PLACE_LABEL_KEY, RoomPlanDrawing } from "@/views/measure/RoomPlanDrawing";
+import { planLayout, useRoomPlanStore, type RoomPlanChannel } from "@/views/measure/roomPlanStore";
+import { useT, type T } from "@/views/measure/useMeasureModel";
+
+/** Mért görbe a rárakáshoz. A `freqs` növekvő (Hz), a `db` ugyanolyan hosszú. */
+export interface RoomPlanMeasured {
+  /** A mérés neve a jelmagyarázatban (pl. a pont neve). */
+  label: string;
+  freqs: readonly number[];
+  db: readonly number[];
+}
+
+export interface RoomPlanViewProps {
+  /**
+   * Mért görbék aszerint, melyik hangfal szólt. Mindig csak a kiválasztott hangfalnak megfelelő látszik, így eltérő
+   * oldalak nem kerülnek egymásra. Elhagyható.
+   */
+  measured?: Partial<Record<RoomPlanChannel, RoomPlanMeasured>>;
+  /** A mély lecsengési ideje (s), ha mérésből ismert; különben a feltételezett 0,5 s. */
+  t60?: number;
+  className?: string;
+}
+
+/** Ekkora szoba (m³) fölött húzás közben gyorsabb, közelítő görbe készül; elengedéskor mindig a teljes jön. */
+export const DRAFT_DRAG_VOLUME = 100;
+
+const SIZE_ROWS: ReadonlyArray<{ field: keyof RoomSize; key: string }> = [
+  { field: "width", key: "roomplan.width" },
+  { field: "depth", key: "roomplan.depth" },
+  { field: "height", key: "roomplan.height" },
+];
+const PLACE_ROWS = ["left", "right", "listener"] as const;
+const AXIS_COLS: ReadonlyArray<{ axis: keyof RoomPoint; field: keyof RoomSize; key: string }> = [
+  { axis: "x", field: "width", key: "roomplan.fromLeft" },
+  { axis: "y", field: "depth", key: "roomplan.fromFront" },
+  { axis: "z", field: "height", key: "roomplan.fromFloor" },
+];
+
+/** A mért görbe szintje a számítotthoz igazítva: a két görbe 40–200 Hz-es átlaga egyezik. */
+const ALIGN_LO = 40;
+const ALIGN_HI = 200;
+
+export function alignMeasured(m: RoomPlanMeasured, freqs: readonly number[], calcDb: readonly number[]): ChartSeries | null {
+  const n = Math.min(m.freqs.length, m.db.length);
+  // Csak a közös sáv számít: a hiányzó részt az átlagolás ne töltse ki.
+  if (n < 2 || m.freqs[0]! > ALIGN_LO || m.freqs[n - 1]! < ALIGN_HI) return null;
+  const db = interpolateLogF({ freq: [...m.freqs.slice(0, n)], db: [...m.db.slice(0, n)] }, freqs);
+  let sum = 0;
+  let count = 0;
+  freqs.forEach((f, i) => {
+    if (f < ALIGN_LO || f > ALIGN_HI) return;
+    sum += calcDb[i]! - db[i]!;
+    count++;
+  });
+  const shift = sum / count;
+  if (!Number.isFinite(shift)) return null;
+  const lo = m.freqs[0]!;
+  const hi = m.freqs[n - 1]!;
+  return {
+    id: "measured",
+    label: m.label,
+    colorIndex: 1,
+    kind: "measured",
+    x: freqs,
+    y: freqs.map((f, i) => (f >= lo && f <= hi ? db[i]! + shift : null)),
+  };
+}
+
+/** Az eltérések mondatai; a tűrésen belüli eltérés nem szerepel. */
+function symmetryLines(layout: RoomLayout, t: T): string[] {
+  const { offsets: o } = layoutSymmetry(layout);
+  const cm = (v: number) => Math.round(Math.abs(v) * 100);
+  const lines: string[] = [];
+  const off = (v: number) => Math.abs(v) > SYMMETRY_TOLERANCE;
+  if (off(o.sides)) lines.push(t(o.sides < 0 ? "roomplan.symSideCloser" : "roomplan.symSideFarther", { cm: cm(o.sides) }));
+  if (off(o.depth)) lines.push(t(o.depth > 0 ? "roomplan.symDepthBack" : "roomplan.symDepthFront", { cm: cm(o.depth) }));
+  if (off(o.height)) lines.push(t(o.height > 0 ? "roomplan.symHigher" : "roomplan.symLower", { cm: cm(o.height) }));
+  if (off(o.listener)) {
+    lines.push(t(o.listener > 0 ? "roomplan.symListenerRight" : "roomplan.symListenerLeft", { cm: cm(o.listener) }));
+  }
+  return lines;
+}
+
+const meters = (v: number) => v.toFixed(2);
+
+/**
+ * Szobarajz (mérőterv, 7. lépés): a szoba felülnézete húzható hangfalakkal és hallgatóval, alatta a számított
+ * mélyhang-görbe. Önálló: minden állapotát maga őrzi (a böngésző tárában), a motornak nem küld semmit.
+ * A modell csak a letett helyekkel számol, helyet nem keres és nem javasol.
+ */
+export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: RoomPlanViewProps) {
+  const t = useT();
+  const lang = useAppStore((s) => s.lang);
+  const room = useRoomPlanStore((s) => s.room);
+  const spots = useRoomPlanStore((s) => s.spots);
+  const mirror = useRoomPlanStore((s) => s.mirror);
+  const channel = useRoomPlanStore((s) => s.channel);
+  const dragging = useRoomPlanStore((s) => s.dragging);
+  const { setSize, movePlace, setMirror, setChannel, setDragging } = useRoomPlanStore.getState();
+
+  // Ha a nézet húzás közben tűnik el, ne maradjon húzás (és mentés nélküli) állapotban.
+  useEffect(() => () => useRoomPlanStore.getState().setDragging(false), []);
+
+  const layout = useMemo(() => planLayout({ room, spots }), [room, spots]);
+  const draft = dragging && room.width * room.depth * room.height > DRAFT_DRAG_VOLUME;
+  const result = useMemo(() => computeBassCurves(layout, t60, draft), [layout, t60, draft]);
+  const lines = symmetryLines(layout, t);
+
+  const m = measured?.[channel];
+  const series = useMemo<ChartSeries[]>(() => {
+    if (!result.ok) return [];
+    const x = Array.from(result.curves.freqs);
+    const y = Array.from(result.curves[channel]);
+    const out: ChartSeries[] = [{ id: "calc", label: t("roomplan.calculated"), colorIndex: 0, kind: "modelled", x, y }];
+    const over = m ? alignMeasured(m, x, y) : null;
+    if (over) out.push({ ...over, label: t("roomplan.measuredAligned", { name: over.label }) });
+    return out;
+  }, [result, channel, m, t]);
+
+  const xAxis = useMemo(
+    () => ({ kind: "logFreq" as const, title: t("chart.axis.freq"), domain: [BASS_F_MIN, BASS_F_MAX] as [number, number] }),
+    [t]
+  );
+  // Rögzített skála, hogy húzás közben a görbe mozogjon, ne a tengely; csak a 30 dB fölé nyúló csúcsnál bővül.
+  const top = series.some((s) => s.y.some((v) => v !== null && v > 30)) ? 40 : 30;
+  const yAxis = useMemo<YAxisSpec>(
+    () => ({ title: t("roomplan.axisLevel"), unit: "dB", range: [-30, top], decimals: 1, signed: true }),
+    [t, top]
+  );
+
+  let state: ChartState = { kind: "ready" };
+  if (!result.ok) {
+    const near = result.issues.find((i) => i.code === "tooClose");
+    state = {
+      kind: "blocked",
+      text: near
+        ? t("roomplan.tooClose", { speaker: t(PLACE_LABEL_KEY[near.place]), m: near.min.toLocaleString(lang) })
+        : t("roomplan.notComputable"),
+    };
+  }
+
+  const placeName = (place: RoomPlace) => t(PLACE_LABEL_KEY[place]);
+
+  return (
+    <div className={`flex flex-col gap-3 text-[13px] ${className}`} data-testid="room-plan">
+      <Card aria-label={t("roomplan.title")}>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-3">
+          <h2 className="m-0 text-[13px] font-semibold text-ink">{t("roomplan.title")}</h2>
+          <span className="text-[12px] text-ink-muted">{t("roomplan.dragHint")}</span>
+        </div>
+        <div className="flex flex-wrap gap-4">
+          <div className="flex-[1_1_380px] min-w-0 rounded-(--r-ctl) bg-surface-0">
+            <RoomPlanDrawing layout={layout} onMove={movePlace} onDragChange={setDragging} t={t} />
+          </div>
+          <div className="flex-[1_1_360px] min-w-0 flex flex-col gap-3">
+            <fieldset className="m-0 p-0 border-0 flex flex-col gap-1.5 min-w-0">
+              <legend className="p-0 mb-1.5 font-semibold text-ink">{t("roomplan.sizes")}</legend>
+              {SIZE_ROWS.map(({ field, key }) => {
+                const { min, max } = ROOM_LIMITS[field];
+                return (
+                  <div key={field} className="flex items-center gap-2.5">
+                    <span className="w-[76px] shrink-0 text-ink-muted">{t(key)}</span>
+                    <input
+                      type="range"
+                      className="aq-range flex-1 min-w-0"
+                      min={min}
+                      max={max}
+                      step={0.05}
+                      value={room[field]}
+                      onChange={(e) => setSize(field, Number(e.target.value))}
+                      aria-label={t(key)}
+                      data-testid={`room-plan-range-${field}`}
+                    />
+                    <NumberField
+                      value={room[field]}
+                      min={min}
+                      max={max}
+                      step={0.05}
+                      format={meters}
+                      onChange={(v) => setSize(field, v)}
+                      className="aq-num-input w-[84px] shrink-0"
+                      aria-label={`${t(key)} (m)`}
+                      data-testid={`room-plan-num-${field}`}
+                    />
+                    <span className="text-ink-muted">m</span>
+                  </div>
+                );
+              })}
+            </fieldset>
+            <table className="w-full border-collapse">
+              <caption className="text-start pb-1 font-semibold text-ink">{t("roomplan.places")}</caption>
+              <thead>
+                <tr className="text-[12px] text-ink-muted">
+                  <td />
+                  {AXIS_COLS.map((c) => (
+                    <th key={c.axis} scope="col" className="ps-2 pb-1 text-end font-medium">
+                      {t(c.key)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {PLACE_ROWS.map((place) => (
+                  <tr key={place}>
+                    <th scope="row" className="py-0.5 text-start font-medium text-ink-muted">
+                      {placeName(place)}
+                    </th>
+                    {AXIS_COLS.map((c) => (
+                      <td key={c.axis} className="ps-2 py-0.5 w-[92px]">
+                        <NumberField
+                          value={layout[place][c.axis]}
+                          min={0}
+                          max={room[c.field]}
+                          step={0.05}
+                          format={meters}
+                          onChange={(v) => movePlace(place, { ...layout[place], [c.axis]: v })}
+                          className="aq-num-input w-full"
+                          aria-label={`${placeName(place)}, ${t(c.key)} (m)`}
+                          data-testid={`room-plan-${place}-${c.axis}`}
+                        />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <label className="flex items-center gap-2 text-ink">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 shrink-0 accent-accent"
+                checked={mirror}
+                onChange={(e) => setMirror(e.target.checked)}
+                data-testid="room-plan-mirror"
+              />
+              {t("roomplan.mirror")}
+            </label>
+            <div
+              role="status"
+              className={`rounded-(--r-ctl) border px-3 py-2 ${
+                lines.length === 0 ? "border-accent bg-(--accent-soft)" : "border-border bg-surface-2"
+              }`}
+              data-testid="room-plan-symmetry"
+            >
+              <strong className={`block ${lines.length === 0 ? "text-accent-text" : "text-ink"}`}>
+                {t(lines.length === 0 ? "roomplan.symOn" : "roomplan.symOff")}
+              </strong>
+              {lines.length === 0 ? (
+                <span className="text-ink">{t("roomplan.symOnText")}</span>
+              ) : (
+                lines.map((line) => (
+                  <span key={line} className="block text-ink">
+                    {line}
+                  </span>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <Card aria-label={t("roomplan.curveTitle")}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-3">
+          <h2 className="m-0 text-[13px] font-semibold text-ink">{t("roomplan.curveTitle")}</h2>
+          <strong
+            className="rounded-full border border-accent bg-(--accent-soft) px-3 py-0.5 text-accent-text"
+            data-testid="room-plan-calculated"
+          >
+            {t("roomplan.notMeasured")}
+          </strong>
+          <span className="text-[12px] text-ink-muted">{t("roomplan.modelNote")}</span>
+          <span className="ms-auto flex items-center gap-2 text-[12px] text-ink-muted">
+            {t("roomplan.playing")}
+            <SegmentedControl
+              ariaLabel={t("roomplan.playing")}
+              value={channel}
+              onChange={setChannel}
+              options={[
+                { value: "left", label: t("meas.ch.left"), testId: "room-plan-ch-left" },
+                { value: "right", label: t("meas.ch.right"), testId: "room-plan-ch-right" },
+                { value: "both", label: t("roomplan.both"), testId: "room-plan-ch-both" },
+              ]}
+            />
+          </span>
+        </div>
+        <MeasureChart
+          testId="room-plan-chart"
+          label={`${t("roomplan.curveTitle")} – ${t("roomplan.notMeasured")}`}
+          xAxis={xAxis}
+          yAxis={yAxis}
+          series={series}
+          state={state}
+          heightClass="h-[280px]"
+          exportName="aqulify-room-plan"
+          exportNote={t("roomplan.notMeasured")}
+        />
+      </Card>
+    </div>
+  );
+}

@@ -186,8 +186,9 @@ const NEAR_HZ = 1.5 * BASS_F_MAX;
  * ne hullámozzon.
  */
 const FAR_HZ = 1500;
-const FAR_TAPER_HZ = FAR_HZ / 2;
 const FAR_TERMS = 8;
+const DRAFT_FAR_HZ = 900;
+const DRAFT_GRID_STEP = 4;
 
 /** cos(n·π·u) az n = 0…count−1 sorszámokra. */
 function cosines(u: number, count: number): Float64Array {
@@ -196,21 +197,25 @@ function cosines(u: number, count: number): Float64Array {
 
 /**
  * A számított mélyhang-görbe a megadott hangfal- és hallgatóhelyre. Hibás bemenetnél a hibák listája jön vissza.
- * Állapot nélküli, húzás közben képkockánként hívható.
+ * Állapot nélküli, húzás közben képkockánként hívható. A `draft` nagy szobához, húzás közbenre való:
+ * ritkább rács (a szélső pontok maradnak) és kevesebb távoli módus, ezért gyorsabb és kissé pontatlanabb görbe.
  */
-export function computeBassCurves(layout: RoomLayout, t60: number = DEFAULT_T60): BassResult {
+export function computeBassCurves(layout: RoomLayout, t60: number = DEFAULT_T60, draft = false): BassResult {
   const issues = validateLayout(layout, t60);
   if (issues.length > 0) return { ok: false, issues };
 
   const { width, depth, height } = layout.room;
   const c = SPEED_OF_SOUND;
   const delta = (3 * Math.LN10) / t60;
-  const w2 = GRID.map((f) => (2 * Math.PI * f) ** 2);
-  const damp = GRID.map((f) => 2 * delta * 2 * Math.PI * f);
+  const grid = draft ? GRID.filter((_, i) => i % DRAFT_GRID_STEP === 0 || i === GRID_POINTS - 1) : GRID;
+  const farHz = draft ? DRAFT_FAR_HZ : FAR_HZ;
+  const taperHz = farHz / 2;
+  const w2 = grid.map((f) => (2 * Math.PI * f) ** 2);
+  const damp = grid.map((f) => 2 * delta * 2 * Math.PI * f);
   const damp2 = damp.map((d) => d * d);
 
   // A három irány szorzótényezői előre: hallgató × hangfal, a Λ súllyal együtt.
-  const top = (2 * FAR_HZ) / c;
+  const top = (2 * farHz) / c;
   const factors = (listener: number, source: number, size: number) => {
     const count = Math.floor(top * size) + 1;
     const a = cosines(listener / size, count);
@@ -225,7 +230,7 @@ export function computeBassCurves(layout: RoomLayout, t60: number = DEFAULT_T60)
   const L = forSpeaker(layout.left);
   const R = forSpeaker(layout.right);
 
-  const n = GRID_POINTS;
+  const n = grid.length;
   const lRe = new Float64Array(n);
   const lIm = new Float64Array(n);
   const rRe = new Float64Array(n);
@@ -233,7 +238,7 @@ export function computeBassCurves(layout: RoomLayout, t60: number = DEFAULT_T60)
   const farL = new Float64Array(FAR_TERMS);
   const farR = new Float64Array(FAR_TERMS);
   const near2 = (2 * Math.PI * NEAR_HZ) ** 2;
-  const far2 = (2 * Math.PI * FAR_HZ) ** 2;
+  const far2 = (2 * Math.PI * farHz) ** 2;
 
   for (let nx = 0; nx < L.x.length; nx++) {
     const wx2 = ((Math.PI * c * nx) / width) ** 2;
@@ -264,7 +269,7 @@ export function computeBassCurves(layout: RoomLayout, t60: number = DEFAULT_T60)
         } else {
           const f = Math.sqrt(wn2) / (2 * Math.PI);
           let term = 1 / wn2;
-          if (f > FAR_TAPER_HZ) term *= Math.cos(((Math.PI / 2) * (f - FAR_TAPER_HZ)) / (FAR_HZ - FAR_TAPER_HZ)) ** 2;
+          if (f > taperHz) term *= Math.cos(((Math.PI / 2) * (f - taperHz)) / (farHz - taperHz)) ** 2;
           for (let k = 0; k < FAR_TERMS; k++) {
             farL[k]! += l * term;
             farR[k]! += r * term;
@@ -278,7 +283,7 @@ export function computeBassCurves(layout: RoomLayout, t60: number = DEFAULT_T60)
   const scale = (4 * Math.PI * c * c) / (width * depth * height);
   const toDb = (re: number, im: number) => 20 * Math.log10(Math.max(scale * Math.hypot(re, im), 1e-6));
   const curves: BassCurves = {
-    freqs: GRID.slice(),
+    freqs: grid.slice(),
     left: new Float64Array(n),
     right: new Float64Array(n),
     both: new Float64Array(n),

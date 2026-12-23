@@ -152,6 +152,19 @@ describe("computeBassCurves – a görbe", () => {
     expect(back.both[i]! - middle.both[i]!).toBeGreaterThan(6);
   });
 
+  it("a húzás közbeni közelítő görbe kevesebb ponton 1 dB-en belül egyezik a teljessel (−10 dB fölött)", () => {
+    const full = curves(BASE);
+    const r = computeBassCurves(BASE, undefined, true);
+    if (!r.ok) throw new Error("hiba");
+    expect(r.curves.freqs.length).toBeLessThan(full.freqs.length / 3);
+    expect(r.curves.freqs.at(-1)).toBeCloseTo(300, 9);
+    r.curves.freqs.forEach((f, i) => {
+      const k = full.freqs.indexOf(f);
+      expect(k).toBeGreaterThanOrEqual(0);
+      if (full.both[k]! > -10) expect(Math.abs(r.curves.both[i]! - full.both[k]!), `${f} Hz`).toBeLessThan(1);
+    });
+  });
+
   it("5 cm-es lépés is látszik a görbén", () => {
     const a = curves(BASE).both;
     const b = curves({ ...BASE, listener: { ...BASE.listener, y: BASE.listener.y + 0.05 } }).both;
@@ -243,27 +256,33 @@ describe("bemenet-ellenőrzés", () => {
 
 describe("futási idő", () => {
   // CPU-idő, nem falióra: más folyamat terhelése ne buktassa. A legjobb kör számít, hogy a bemelegedés se.
-  const bestCpuMs = (layout: RoomLayout) => {
+  const bestCpuMs = (layout: RoomLayout, rounds: number, draft = false) => {
     let best = Number.POSITIVE_INFINITY;
-    for (let round = 0; round < 6; round++) {
+    for (let round = 0; round < rounds; round++) {
       const start = process.cpuUsage();
-      for (let i = 0; i < 5; i++) computeBassCurves({ ...layout, listener: { ...layout.listener, y: 3 + i * 0.05 } });
+      for (let i = 0; i < 3; i++) {
+        computeBassCurves({ ...layout, listener: { ...layout.listener, y: 3 + i * 0.05 } }, undefined, draft);
+      }
       const used = process.cpuUsage(start);
-      best = Math.min(best, (used.user + used.system) / 1000 / 5);
+      best = Math.min(best, (used.user + used.system) / 1000 / 3);
     }
     return best;
   };
 
   it("húzás közben képkockánként számolható", () => {
-    const typical = bestCpuMs(BASE);
-    const largest = bestCpuMs({
+    const typical = bestCpuMs(BASE, 12);
+    const big: RoomLayout = {
       room: { width: 12, depth: 12, height: 5 },
       left: { x: 4, y: 1.3, z: 0.9 },
       right: { x: 8.1, y: 1.3, z: 0.9 },
       listener: { x: 6.2, y: 3, z: 1.1 },
-    });
-    console.info(`Szobarajz CPU-idő: átlagos szoba ${typical.toFixed(2)} ms, legnagyobb szoba ${largest.toFixed(2)} ms`);
+    };
+    const largest = bestCpuMs(big, 3);
+    const largestDraft = bestCpuMs(big, 4, true);
+    console.info(`Szobarajz CPU-idő: átlagos szoba ${typical.toFixed(2)} ms, legnagyobb szoba ${largest.toFixed(2)} ms, húzás közben ${largestDraft.toFixed(2)} ms`);
     expect(typical).toBeLessThan(16);
     expect(largest).toBeLessThan(150);
-  });
+    expect(largestDraft).toBeLessThan(largest / 2);
+    // A tesztfutó időkorlátja falióra: terhelt gépen a fix 5 s kevés lehet.
+  }, 60000);
 });
