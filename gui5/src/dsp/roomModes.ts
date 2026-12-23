@@ -80,6 +80,13 @@ export interface BassCurves {
   both: Float64Array;
 }
 
+/** Komplex válasz a hallgatónál, hangfalanként; 1 = egy hangfal 1 m-re, szabad térben. */
+export interface RoomResponse {
+  freqs: Float64Array;
+  left: { re: Float64Array; im: Float64Array };
+  right: { re: Float64Array; im: Float64Array };
+}
+
 export type BassResult = { ok: true; curves: BassCurves } | { ok: false; issues: RoomIssue[] };
 
 const inRange = (v: number, r: { min: number; max: number }) => Number.isFinite(v) && v >= r.min && v <= r.max;
@@ -203,7 +210,11 @@ function cosines(u: number, count: number): Float64Array {
 export function computeBassCurves(layout: RoomLayout, t60: number = DEFAULT_T60, draft = false): BassResult {
   const issues = validateLayout(layout, t60);
   if (issues.length > 0) return { ok: false, issues };
+  return { ok: true, curves: toBassCurves(rigidResponse(layout, t60, draft)) };
+}
 
+/** A merev falú szoba válasza ellenőrzött elrendezésre (`validateLayout`); a nyílások ebből számolnak tovább. */
+export function rigidResponse(layout: RoomLayout, t60: number, draft: boolean): RoomResponse {
   const { width, depth, height } = layout.room;
   const c = SPEED_OF_SOUND;
   const delta = (3 * Math.LN10) / t60;
@@ -281,25 +292,28 @@ export function computeBassCurves(layout: RoomLayout, t60: number = DEFAULT_T60,
   }
 
   const scale = (4 * Math.PI * c * c) / (width * depth * height);
-  const toDb = (re: number, im: number) => 20 * Math.log10(Math.max(scale * Math.hypot(re, im), 1e-6));
-  const curves: BassCurves = {
-    freqs: grid.slice(),
-    left: new Float64Array(n),
-    right: new Float64Array(n),
-    both: new Float64Array(n),
-  };
   for (let k = 0; k < n; k++) {
     let sumL = 0;
     let sumR = 0;
-    for (let t = FAR_TERMS - 1; t >= 0; t--) {
-      sumL = sumL * w2[k]! + farL[t]!;
-      sumR = sumR * w2[k]! + farR[t]!;
+    for (let s = FAR_TERMS - 1; s >= 0; s--) {
+      sumL = sumL * w2[k]! + farL[s]!;
+      sumR = sumR * w2[k]! + farR[s]!;
     }
-    const lr = lRe[k]! + sumL;
-    const rr = rRe[k]! + sumR;
-    curves.left[k] = toDb(lr, lIm[k]!);
-    curves.right[k] = toDb(rr, rIm[k]!);
-    curves.both[k] = toDb(lr + rr, lIm[k]! + rIm[k]!);
+    lRe[k] = scale * (lRe[k]! + sumL);
+    lIm[k]! *= scale;
+    rRe[k] = scale * (rRe[k]! + sumR);
+    rIm[k]! *= scale;
   }
-  return { ok: true, curves };
+  return { freqs: grid.slice(), left: { re: lRe, im: lIm }, right: { re: rRe, im: rIm } };
+}
+
+/** A szintek (dB) hangfalanként és a két hangfalra együtt. */
+export function toBassCurves({ freqs, left, right }: RoomResponse): BassCurves {
+  const toDb = (re: number, im: number) => 20 * Math.log10(Math.max(Math.hypot(re, im), 1e-6));
+  return {
+    freqs,
+    left: left.re.map((re, k) => toDb(re, left.im[k]!)),
+    right: right.re.map((re, k) => toDb(re, right.im[k]!)),
+    both: left.re.map((re, k) => toDb(re + right.re[k]!, left.im[k]! + right.im[k]!)),
+  };
 }

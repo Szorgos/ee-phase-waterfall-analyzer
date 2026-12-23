@@ -8,7 +8,6 @@ import { interpolateLogF } from "@/dsp/headphoneTarget";
 import {
   BASS_F_MAX,
   BASS_F_MIN,
-  computeBassCurves,
   DEFAULT_T60,
   layoutSymmetry,
   ROOM_LIMITS,
@@ -18,10 +17,13 @@ import {
   type RoomPoint,
   type RoomSize,
 } from "@/dsp/roomModes";
+import { unmirroredOpenings, type RoomOpening, type RoomWall } from "@/dsp/roomOpening";
 import { useAppStore } from "@/store/appStore";
 import { PLACE_LABEL_KEY, RoomPlanDrawing } from "@/views/measure/RoomPlanDrawing";
-import { planLayout, useRoomPlanStore, type RoomPlanChannel } from "@/views/measure/roomPlanStore";
+import { RoomPlanOpenings } from "@/views/measure/RoomPlanOpenings";
+import { CORNER_DISTANCE, planLayout, planOpenings, useRoomPlanStore, type RoomPlanChannel } from "@/views/measure/roomPlanStore";
 import { useT, type T } from "@/views/measure/useMeasureModel";
+import { useRoomCurves } from "@/views/measure/useRoomCurves";
 
 /** Mért görbe a rárakáshoz. A `freqs` növekvő (Hz), a `db` ugyanolyan hosszú. */
 export interface RoomPlanMeasured {
@@ -42,7 +44,7 @@ export interface RoomPlanViewProps {
   className?: string;
 }
 
-/** Ekkora szoba (m³) fölött húzás közben gyorsabb, közelítő görbe készül; elengedéskor mindig a teljes jön. */
+/** Ekkora szoba (m³) fölött, nyílással pedig mindig, húzás közben gyorsabb, közelítő görbe készül; elengedéskor mindig a teljes jön. */
 export const DRAFT_DRAG_VOLUME = 100;
 
 const SIZE_ROWS: ReadonlyArray<{ field: keyof RoomSize; key: string }> = [
@@ -87,8 +89,15 @@ export function alignMeasured(m: RoomPlanMeasured, freqs: readonly number[], cal
   };
 }
 
+const OPENING_LINE_KEY: Record<RoomWall, string> = {
+  left: "roomplan.symOpeningLeft",
+  right: "roomplan.symOpeningRight",
+  front: "roomplan.symOpeningFront",
+  back: "roomplan.symOpeningBack",
+};
+
 /** Az eltérések mondatai; a tűrésen belüli eltérés nem szerepel. */
-function symmetryLines(layout: RoomLayout, t: T): string[] {
+function symmetryLines(layout: RoomLayout, openings: readonly RoomOpening[], t: T, lang: string): string[] {
   const { offsets: o } = layoutSymmetry(layout);
   const cm = (v: number) => Math.round(Math.abs(v) * 100);
   const lines: string[] = [];
@@ -98,6 +107,10 @@ function symmetryLines(layout: RoomLayout, t: T): string[] {
   if (off(o.height)) lines.push(t(o.height > 0 ? "roomplan.symHigher" : "roomplan.symLower", { cm: cm(o.height) }));
   if (off(o.listener)) {
     lines.push(t(o.listener > 0 ? "roomplan.symListenerRight" : "roomplan.symListenerLeft", { cm: cm(o.listener) }));
+  }
+  for (const op of unmirroredOpenings(layout.room, openings)) {
+    const m = op.width.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+    lines.push(t(OPENING_LINE_KEY[op.wall], { m }));
   }
   return lines;
 }
@@ -117,15 +130,18 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
   const mirror = useRoomPlanStore((s) => s.mirror);
   const channel = useRoomPlanStore((s) => s.channel);
   const dragging = useRoomPlanStore((s) => s.dragging);
-  const { setSize, movePlace, setMirror, setChannel, setDragging } = useRoomPlanStore.getState();
+  const wishes = useRoomPlanStore((s) => s.openings);
+  const { setSize, movePlace, setMirror, setChannel, setDragging, addOpening, updateOpening, removeOpening, placeInCorners } =
+    useRoomPlanStore.getState();
 
   // Ha a nézet húzás közben tűnik el, ne maradjon húzás (és mentés nélküli) állapotban.
   useEffect(() => () => useRoomPlanStore.getState().setDragging(false), []);
 
   const layout = useMemo(() => planLayout({ room, spots }), [room, spots]);
-  const draft = dragging && room.width * room.depth * room.height > DRAFT_DRAG_VOLUME;
-  const result = useMemo(() => computeBassCurves(layout, t60, draft), [layout, t60, draft]);
-  const lines = symmetryLines(layout, t);
+  const openings = useMemo(() => planOpenings({ room, openings: wishes }), [room, wishes]);
+  const draft = dragging && (openings.length > 0 || room.width * room.depth * room.height > DRAFT_DRAG_VOLUME);
+  const { result, busy } = useRoomCurves(layout, openings, t60, draft);
+  const lines = symmetryLines(layout, openings, t, lang);
 
   const m = measured?.[channel];
   const series = useMemo<ChartSeries[]>(() => {
@@ -149,14 +165,15 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
     [t, top]
   );
 
-  let state: ChartState = { kind: "ready" };
-  if (!result.ok) {
+  let state: ChartState = { kind: busy ? "loading" : "ready" };
+  if (!result.ok && result.issues.length === 0) state = { kind: "loading" };
+  else if (!result.ok) {
     const near = result.issues.find((i) => i.code === "tooClose");
     state = {
       kind: "blocked",
       text: near
         ? t("roomplan.tooClose", { speaker: t(PLACE_LABEL_KEY[near.place]), m: near.min.toLocaleString(lang) })
-        : t("roomplan.notComputable"),
+        : t(result.issues.some((i) => i.code === "openingOverlap") ? "roomplan.openingOverlap" : "roomplan.notComputable"),
     };
   }
 
@@ -170,8 +187,16 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
           <span className="text-[12px] text-ink-muted">{t("roomplan.dragHint")}</span>
         </div>
         <div className="flex flex-wrap gap-4">
-          <div className="flex-[1_1_380px] min-w-0 rounded-(--r-ctl) bg-surface-0">
-            <RoomPlanDrawing layout={layout} onMove={movePlace} onDragChange={setDragging} t={t} />
+          <div className="flex-[1_1_380px] min-w-0 self-start rounded-(--r-ctl) bg-surface-0">
+            <RoomPlanDrawing
+              layout={layout}
+              openings={openings}
+              onMove={movePlace}
+              onOpening={updateOpening}
+              onDragChange={setDragging}
+              t={t}
+            />
+            <p className="m-0 px-3 pb-2.5 text-center text-[12px] text-ink-muted">{t("roomplan.facingNote")}</p>
           </div>
           <div className="flex-[1_1_360px] min-w-0 flex flex-col gap-3">
             <fieldset className="m-0 p-0 border-0 flex flex-col gap-1.5 min-w-0">
@@ -255,6 +280,22 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
               />
               {t("roomplan.mirror")}
             </label>
+            <button
+              type="button"
+              className="aq-btn self-start"
+              onClick={placeInCorners}
+              data-testid="room-plan-corners"
+            >
+              {t("roomplan.corners", { m: CORNER_DISTANCE.toLocaleString(lang) })}
+            </button>
+            <RoomPlanOpenings
+              room={room}
+              openings={openings}
+              onAdd={addOpening}
+              onChange={updateOpening}
+              onRemove={removeOpening}
+              t={t}
+            />
             <div
               role="status"
               className={`rounded-(--r-ctl) border px-3 py-2 ${
@@ -288,7 +329,7 @@ export function RoomPlanView({ measured, t60 = DEFAULT_T60, className = "" }: Ro
           >
             {t("roomplan.notMeasured")}
           </strong>
-          <span className="text-[12px] text-ink-muted">{t("roomplan.modelNote")}</span>
+          <span className="text-[12px] text-ink-muted">{t(openings.length > 0 ? "roomplan.modelNoteOpening" : "roomplan.modelNote")}</span>
           <span className="ms-auto flex items-center gap-2 text-[12px] text-ink-muted">
             {t("roomplan.playing")}
             <SegmentedControl

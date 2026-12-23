@@ -7,6 +7,7 @@ import {
   type RoomPoint,
   type RoomSize,
 } from "@/dsp/roomModes";
+import { MAX_OPENINGS, OPENING_MIN, wallLength, type RoomOpening, type RoomWall } from "@/dsp/roomOpening";
 
 export const ROOM_PLAN_STORAGE_KEY = "aqulify_room_plan";
 
@@ -29,7 +30,14 @@ export interface RoomPlan {
   /** A két hangfal tükrösen, együtt mozog. */
   mirror: boolean;
   channel: RoomPlanChannel;
+  /** A nyílások úgy, ahogy a felhasználó megadta; az érvényes alak: `planOpenings`. */
+  openings: RoomOpening[];
 }
+
+/** A „Sarokba” gomb ennyire teszi a hangfal közepét a két faltól (m). */
+export const CORNER_DISTANCE = 0.45;
+/** Az új nyílás szélessége (m). */
+const NEW_OPENING_WIDTH = 2;
 
 export const DEFAULT_ROOM_PLAN: RoomPlan = {
   room: { width: 4, depth: 5, height: 2.6 },
@@ -40,6 +48,7 @@ export const DEFAULT_ROOM_PLAN: RoomPlan = {
   },
   mirror: true,
   channel: "both",
+  openings: [],
 };
 
 /** Egész centiméter: a húzás és a léptetés ne hagyjon hosszú törtet. */
@@ -58,8 +67,42 @@ export function planLayout(plan: Pick<RoomPlan, "room" | "spots">): RoomLayout {
   return { room, left: at(spots.left), right: at(spots.right), listener: at(spots.listener) };
 }
 
+/**
+ * Az érvényes nyílások: a szoba kicsinyítésekor a falra és a mennyezet alá szorítva. A megadott érték itt sem vész el.
+ */
+export function planOpenings({ room, openings }: Pick<RoomPlan, "room" | "openings">): RoomOpening[] {
+  return openings.map((o) => {
+    const len = wallLength(room, o.wall);
+    const width = Math.min(Math.max(o.width, OPENING_MIN.width), len);
+    return {
+      wall: o.wall,
+      width: cm(width),
+      start: cm(Math.min(Math.max(o.start, 0), len - width)),
+      height: cm(Math.min(Math.max(o.height, OPENING_MIN.height), room.height)),
+    };
+  });
+}
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const within = (v: unknown, min: number, max: number): v is number => typeof v === "number" && v >= min && v <= max;
+
+const WALLS: readonly RoomWall[] = ["right", "left", "back", "front"];
+
+/** A tárolt nyílások. A 7c előtti mentésben nincs ilyen mező; a hibás bejegyzés kimarad, a rajz többi része marad. */
+function readOpenings(v: unknown): RoomOpening[] {
+  if (!Array.isArray(v)) return [];
+  const max = ROOM_LIMITS.width.max;
+  const out: RoomOpening[] = [];
+  for (const o of v as unknown[]) {
+    if (!isObj(o)) continue;
+    const wall = WALLS.find((w) => w === o.wall);
+    const { start, width, height } = o;
+    if (!wall || !within(start, 0, max) || !within(width, OPENING_MIN.width, max)) continue;
+    if (!within(height, OPENING_MIN.height, ROOM_LIMITS.height.max)) continue;
+    out.push({ wall, start, width, height });
+  }
+  return out.slice(0, MAX_OPENINGS);
+}
 
 /** A tárolt rajz; ha bármelyik mérete vagy helye hibás, az egész rajz alapra áll, hogy ne keveredjen a két állapot. */
 export function readRoomPlan(): RoomPlan {
@@ -86,6 +129,7 @@ export function readRoomPlan(): RoomPlan {
       spots,
       mirror: typeof o.mirror === "boolean" ? o.mirror : DEFAULT_ROOM_PLAN.mirror,
       channel: o.channel === "left" || o.channel === "right" ? o.channel : "both",
+      openings: readOpenings(o.openings),
     };
   } catch {
     return DEFAULT_ROOM_PLAN;
@@ -101,16 +145,22 @@ interface RoomPlanState extends RoomPlan {
   setMirror: (on: boolean) => void;
   setChannel: (channel: RoomPlanChannel) => void;
   setDragging: (on: boolean) => void;
+  /** Új nyílás a jobb, vagy ha ott már van, a következő szabad fal közepén, teljes magasságban. */
+  addOpening: () => void;
+  updateOpening: (index: number, patch: Partial<RoomOpening>) => void;
+  removeOpening: (index: number) => void;
+  /** A két hangfal tükrösen az elülső sarkokba, `CORNER_DISTANCE`-ra a két faltól; a magasságuk marad. */
+  placeInCorners: () => void;
 }
 
 const mirrored = (s: PlanSpot): PlanSpot => ({ ...s, dx: -s.dx });
 
 export const useRoomPlanStore = create<RoomPlanState>((set, get) => {
   const save = () => {
-    const { room, spots, mirror, channel, dragging } = get();
+    const { room, spots, mirror, channel, openings, dragging } = get();
     if (dragging) return;
     try {
-      localStorage.setItem(ROOM_PLAN_STORAGE_KEY, JSON.stringify({ room, spots, mirror, channel }));
+      localStorage.setItem(ROOM_PLAN_STORAGE_KEY, JSON.stringify({ room, spots, mirror, channel, openings }));
     } catch {
       // Figyelmen kívül hagyható (privát ablak, tiltott tár)
     }
@@ -138,5 +188,23 @@ export const useRoomPlanStore = create<RoomPlanState>((set, get) => {
     },
     setChannel: (channel) => update({ channel }),
     setDragging: (dragging) => update({ dragging }),
+    addOpening: () => {
+      const { room, openings } = get();
+      if (openings.length >= MAX_OPENINGS) return;
+      const wall = WALLS.find((w) => !openings.some((o) => o.wall === w))!;
+      const len = wallLength(room, wall);
+      const width = Math.min(NEW_OPENING_WIDTH, len);
+      const opening: RoomOpening = { wall, width, start: cm((len - width) / 2), height: ROOM_LIMITS.height.max };
+      update({ openings: [...openings, opening] });
+    },
+    updateOpening: (index, patch) =>
+      update({ openings: get().openings.map((o, i) => (i === index ? { ...o, ...patch } : o)) }),
+    removeOpening: (index) => update({ openings: get().openings.filter((_, i) => i !== index) }),
+    placeInCorners: () => {
+      const { room, spots } = get();
+      const dx = room.width / 2 - CORNER_DISTANCE;
+      const at = (s: PlanSpot, x: number): PlanSpot => ({ dx: x, y: CORNER_DISTANCE, z: s.z });
+      update({ spots: { ...spots, left: at(spots.left, -dx), right: at(spots.right, dx) } });
+    },
   };
 });
