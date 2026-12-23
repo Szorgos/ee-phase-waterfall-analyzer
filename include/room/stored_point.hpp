@@ -55,6 +55,14 @@ struct PointMeta {
     bool restored = false;       // ebben a futásban lemezről töltődött (nem mentődik)
 };
 
+/** S3 L3: egy mérés brummja (hum_remove.hpp) a measurement_result hum_* mezőihez. */
+struct HumReport {
+    int hz = 0;                   // 0: nem volt brumm (a hum_* mezők nem mennek ki: az eredmény bitre a régi)
+    double effectDb = NAN;        // a hatásbecslés legnagyobb értéke (both: a két szakaszé közül a nagyobb)
+    bool removed = false;         // a kivonás megtörtént
+    bool rejected = false;        // a kapu elvetette (nem állandó a brumm): nincs kivonás
+};
+
 struct StoredPoint {
     int id = 0;
     std::string channel;
@@ -72,6 +80,8 @@ struct StoredPoint {
     bool hasChain = false;       // a chain ismert (SessionDeps::chainEq megvan)
     PointMeta meta;              // N8
     bool phoneMic = false;       // K30: telefonos mikrofonnal készült (nem mentődik külön: a tár a mic_id-ből tudja)
+    HumReport hum{};                 // a pont saját brummja (a régi mentésekben nincs: hz = 0)
+    std::vector<GuardBand> humBands; // a brumm hatássávjai (hum::affectedBands); üres: nincs érdemi hatás, vagy ki lett vonva
 };
 
 /** K30: telefonos bemenet-e ("remote:<mic_key>", mint RemoteMicHub::isRemoteInput). */
@@ -92,13 +102,6 @@ struct VerifySet {
     std::vector<std::vector<FreqPoint>> pts{}, ptsL{}, ptsR{};
 };
 
-/** S3 L3: a legutóbbi sikeres mérés brummja (hum_remove.hpp) a measurement_result hum_* mezőihez. */
-struct HumReport {
-    int hz = 0;                   // 0: nem volt brumm (a hum_* mezők nem mennek ki: az eredmény bitre a régi)
-    double effectDb = NAN;        // a hatásbecslés legnagyobb értéke (both: a két szakaszé közül a nagyobb)
-    bool removed = false;         // a kivonás megtörtént
-    bool rejected = false;        // a kapu elvetette (nem állandó a brumm): nincs kivonás
-};
 
 /** S3 L3: a legutóbbi sikeres mérés mikrofonállapota és brummja (az újraszámolt eredményben is ez megy ki). */
 struct MeasAux {

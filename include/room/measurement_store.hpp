@@ -295,7 +295,7 @@ inline std::string irJson(const std::string& file, const IrFile& f, const Stored
 /** Egy pont; az irList a kész "irs" tömb tartalma (a fájlokat a tár ismeri). */
 inline std::string pointJson(const StoredPoint& p, const std::string& irList) {
     const auto& [id, channel, rawResponse, rawLeft, rawRight, snrDb, peakLevelDbfs, lr, lrBass, irs, hasIr, chainPreampDb, chain, hasChain,
-                 meta, phoneMic] = p;
+                 meta, phoneMic, hum, humBands] = p;
     (void)phoneMic;   // K30: betöltéskor a mic_id-ből (isPhoneMicId)
     const auto& [lrValid, lrDelayMs, lrPolarityDiffers] = lr;
     const auto& [bassValid, bassJNormal, bassJInverted, bassLevel] = lrBass;
@@ -325,6 +325,26 @@ inline std::string pointJson(const StoredPoint& p, const std::string& irList) {
     field(o, "cal_id", cleanText(calId, 128));
     field(o, "output_name", cleanText(outputName, 400));
     field(o, "algo", algo);
+    if (hum.hz != 0) {   // csak brummos pontnál: nélküle a fájl bitre a régi. A régi program a mezőt átugorja.
+        const auto& [hz, effectDb, removed, rejected] = hum;
+        key(o, "hum");
+        o += '{';
+        field(o, "hz", hz);
+        field(o, "effect_db", effectDb);
+        field(o, "removed", removed);
+        field(o, "rejected", rejected);
+        key(o, "bands");
+        o += '[';
+        for (const auto& [lo, hi, line] : humBands) {
+            if (o.back() != '[') o += ',';
+            o += '[';
+            num(o, lo); o += ',';
+            num(o, hi); o += ',';
+            num(o, line);
+            o += ']';
+        }
+        o += "]}";
+    }
     if (!irList.empty()) {
         key(o, "irs");
         o += '[' + irList + ']';
@@ -462,6 +482,25 @@ inline bool polarityLevelOf(const std::string& name, LrPolarityLevel& out) {
     return false;
 }
 
+/** Egy pont brummja; hiányzó mező (brumm nélküli pont vagy régi mentés): érvényes, hz = 0. */
+inline bool readPointHum(const Value& v, StoredPoint& p) {
+    const Value* h = v.get("hum");
+    if (!h) return true;
+    if (h->type != Value::Type::Object || !getInt(*h, "hz", 1, 1000, p.hum.hz) || !getNumOrNan(*h, "effect_db", -1e6, 1e6, p.hum.effectDb) ||
+        !getBool(*h, "removed", p.hum.removed) || !getBool(*h, "rejected", p.hum.rejected))
+        return false;
+    const Value* bs = h->get("bands");
+    if (!bs || bs->type != Value::Type::Array || bs->arr.size() > 64) return false;
+    for (const Value& b : bs->arr) {
+        if (b.type != Value::Type::Array || b.arr.size() != 3) return false;
+        for (const Value& x : b.arr)
+            if (x.type != Value::Type::Number || !std::isfinite(x.num) || x.num <= 0.0 || x.num > 1e5) return false;
+        if (b.arr[1].num < b.arr[0].num) return false;
+        p.humBands.push_back({ static_cast<float>(b.arr[0].num), static_cast<float>(b.arr[1].num), static_cast<float>(b.arr[2].num) });
+    }
+    return true;
+}
+
 inline bool readPoint(const Value& v, StoredPoint& p) {
     if (v.type != Value::Type::Object || !getInt(v, "id", 1, kMaxPointId, p.id) || !getStr(v, "channel", 32, p.channel) ||
         !getCurve(v, "raw", p.rawResponse) || p.rawResponse.empty() || !getCurve(v, "raw_l", p.rawLeft) ||
@@ -484,7 +523,7 @@ inline bool readPoint(const Value& v, StoredPoint& p) {
     p.meta.restored = true;
     if (!getInt(v, "measured_at", 0, 1e12, p.meta.measuredAt) || !getStr(v, "mic_id", 400, p.meta.micId) ||
         !getStr(v, "mic_name", 400, p.meta.micName) || !getStr(v, "cal_id", 128, p.meta.calId) ||
-        !getStr(v, "output_name", 400, p.meta.outputName) || !getInt(v, "algo", 0, 1e6, p.meta.algo))
+        !getStr(v, "output_name", 400, p.meta.outputName) || !getInt(v, "algo", 0, 1e6, p.meta.algo) || !readPointHum(v, p))
         return false;
     p.phoneMic = isPhoneMicId(p.meta.micId);
     return true;
