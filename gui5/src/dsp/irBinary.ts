@@ -3,6 +3,8 @@
  * Forrás: _eszkozok/ui5/ws-protokoll.md (3. pont) és gui_integrated_system.html L15820–L16060.
  */
 
+import type { IrMetadata } from "@/ws/protocol";
+
 export const CONV_MAX_FRAMES = 262144;
 
 export interface DecodedIr {
@@ -298,4 +300,46 @@ export function generateSampleIr(kind: "room" | "headphone"): DecodedIr {
   addTap(L, 0.0034, 0.04);
   addTap(R, 0.0031, 0.04);
   return { name: "pelda_fejhallgato_48k.wav", sr, channels: [L, R], frames: n };
+}
+
+/** A motor burkológörbe-előnézete (`ir_data.hpp`: `IrData::preview`, -60..0 dB → 0..1) ugyanazzal a számítással. */
+export function irPreview(ir: DecodedIr, maxPoints = 400): number[] {
+  const n = Math.min(CONV_MAX_FRAMES, ir.frames);
+  const points = Math.min(maxPoints, n);
+  const absAt = (i: number) => {
+    let m = 0;
+    for (const ch of ir.channels) {
+      const v = Math.abs(ch[i] ?? 0);
+      if (v > m && Number.isFinite(v)) m = v; // a motor a hibás (NaN/Inf) mintát nullázza
+    }
+    return m;
+  };
+  let peak = 1e-9;
+  for (let i = 0; i < n; i++) peak = Math.max(peak, absAt(i));
+  const out: number[] = [];
+  for (let p = 0; p < points; p++) {
+    const a = Math.floor((p * n) / points);
+    const b = Math.min(n, Math.max(a + 1, Math.floor(((p + 1) * n) / points)));
+    let m = 0;
+    for (let i = a; i < b; i++) m = Math.max(m, absAt(i));
+    const db = 20 * Math.log10(Math.max(m / peak, 1e-6));
+    out.push(Math.min(1, Math.max(0, (db + 60) / 60)));
+  }
+  return out;
+}
+
+/** A motorban betöltött IR (a state `ir` mezője) ugyanaz-e, mint a felületen meglévő adat. */
+export function irMatchesEngine(ir: DecodedIr, meta: IrMetadata): boolean {
+  if (
+    meta.name !== ir.name.slice(0, 1000) ||
+    meta.sr !== ir.sr ||
+    meta.channels !== ir.channels.length ||
+    meta.frames !== Math.min(CONV_MAX_FRAMES, ir.frames)
+  )
+    return false;
+  if (!meta.preview) return true;
+  // Azonos nevű és hosszú, de más tartalmú fájl (pl. újra exportált, vagy másik kliens töltötte be): a burkoló dönt.
+  // A motor három tizedesre kerekítve küldi.
+  const own = irPreview(ir, 400);
+  return own.length === meta.preview.length && own.every((v, i) => Math.abs(v - meta.preview![i]!) < 0.002);
 }

@@ -407,6 +407,8 @@
   "preset.rename": "Byt namn på aktiv profil",
   "preset.saveAs": "Spara som ny profil",
   "preset.saved": "Profil sparad: {name}",
+  "preset.irSaveNoData": "The profile \"{name}\" was not created: the interface no longer has the data of the filter that is playing. Browse for the filter file again in the Convolver panel, then save again.",
+  "preset.irSaveFailed": "The profile \"{name}\" was not created: the engine did not confirm that the filter was stored. Try again; if it keeps happening, check the free disk space.",
   "mo.tab": "Utgångar",
   "mo.title": "Flera utgångar",
   "mo.count": "Antal utgångar",

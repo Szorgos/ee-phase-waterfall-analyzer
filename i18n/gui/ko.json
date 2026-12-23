@@ -407,6 +407,8 @@
   "preset.rename": "활성 프로필 이름 바꾸기",
   "preset.saveAs": "새 프로필로 저장",
   "preset.saved": "프로필 저장됨: {name}",
+  "preset.irSaveNoData": "The profile \"{name}\" was not created: the interface no longer has the data of the filter that is playing. Browse for the filter file again in the Convolver panel, then save again.",
+  "preset.irSaveFailed": "The profile \"{name}\" was not created: the engine did not confirm that the filter was stored. Try again; if it keeps happening, check the free disk space.",
   "mo.tab": "출력",
   "mo.title": "다중 출력",
   "mo.count": "출력 수",

@@ -373,6 +373,8 @@
   "preset.copySuffix": " – 副本",
   "preset.mine": "我的配置",
   "preset.saved": "配置已保存：{name}",
+  "preset.irSaveNoData": "The profile \"{name}\" was not created: the interface no longer has the data of the filter that is playing. Browse for the filter file again in the Convolver panel, then save again.",
+  "preset.irSaveFailed": "The profile \"{name}\" was not created: the engine did not confirm that the filter was stored. Try again; if it keeps happening, check the free disk space.",
   "preset.promptRename": "配置的新名称：",
   "preset.confirmDelete": "确定删除“{name}”配置吗？（当前 EQ 设置不会改变。）",
   "preset.modifiedSuffix": " – 自定义",

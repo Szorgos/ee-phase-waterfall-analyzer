@@ -373,6 +373,8 @@
   "preset.copySuffix": " – αντίγραφο",
   "preset.mine": "Το προφίλ μου",
   "preset.saved": "Το προφίλ αποθηκεύτηκε: {name}",
+  "preset.irSaveNoData": "The profile \"{name}\" was not created: the interface no longer has the data of the filter that is playing. Browse for the filter file again in the Convolver panel, then save again.",
+  "preset.irSaveFailed": "The profile \"{name}\" was not created: the engine did not confirm that the filter was stored. Try again; if it keeps happening, check the free disk space.",
   "preset.promptRename": "Νέο όνομα προφίλ:",
   "preset.confirmDelete": "Διαγραφή του προφίλ \"{name}\"; (Οι τρέχουσες ρυθμίσεις EQ δεν θα αλλάξουν.)",
   "preset.modifiedSuffix": " – προσαρμοσμένο",

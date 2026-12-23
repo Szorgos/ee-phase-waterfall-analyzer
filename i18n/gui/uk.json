@@ -358,6 +358,8 @@
   "preset.copySuffix": " – копія",
   "preset.mine": "Мій профіль",
   "preset.saved": "Профіль збережено: {name}",
+  "preset.irSaveNoData": "The profile \"{name}\" was not created: the interface no longer has the data of the filter that is playing. Browse for the filter file again in the Convolver panel, then save again.",
+  "preset.irSaveFailed": "The profile \"{name}\" was not created: the engine did not confirm that the filter was stored. Try again; if it keeps happening, check the free disk space.",
   "preset.promptRename": "Нова назва для профілю:",
   "preset.confirmDelete": "Видалити профіль «{name}»? (Поточні налаштування EQ не зміняться.)",
   "preset.modifiedSuffix": " – власний",

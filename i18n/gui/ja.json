@@ -407,6 +407,8 @@
   "preset.rename": "アクティブなプロファイルの名前を変更",
   "preset.saveAs": "新しいプロファイルとして保存",
   "preset.saved": "プロファイルを保存しました: {name}",
+  "preset.irSaveNoData": "The profile \"{name}\" was not created: the interface no longer has the data of the filter that is playing. Browse for the filter file again in the Convolver panel, then save again.",
+  "preset.irSaveFailed": "The profile \"{name}\" was not created: the engine did not confirm that the filter was stored. Try again; if it keeps happening, check the free disk space.",
   "mo.tab": "出力",
   "mo.title": "複数出力",
   "mo.count": "出力数",

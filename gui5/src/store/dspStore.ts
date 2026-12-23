@@ -3,6 +3,7 @@ import {
   buildAeirFrame,
   buildAeisFrame,
   computeIrContentId,
+  irMatchesEngine,
   type DecodedIr,
 } from "@/dsp/irBinary";
 import {
@@ -15,6 +16,7 @@ import {
   sanitizePresetsDoc,
   uniquePresetName,
   type PresetEntry,
+  type PresetIrRef,
   type PresetsDoc,
 } from "@/dsp/presets";
 import {
@@ -41,6 +43,7 @@ import type {
   EqBandPayload,
   EqResponseMessage,
   IrMetadata,
+  IrStoredMessage,
   LimiterParams,
   LiveCapMode,
   LiveCapReason,
@@ -895,6 +898,86 @@ function mergePendingIntoSwitch(prev: DspState, incoming: PresetsDoc): PresetsDo
   return { ...incoming, presets };
 }
 
+/** Az utoljára AEIR keretben betöltött IR: a motor azonosító nélkül kapja, ezért a profilmentéshez az adat itt marad meg. */
+let heldIr: DecodedIr | null = null;
+
+export function holdIrForProfile(ir: DecodedIr | null): void {
+  heldIr = ir;
+}
+
+/** A tárba írás (`ir_stored`) visszajelzésére váró IR-profilok; a profil csak a sikeres válasz után készül el. */
+interface PendingIrProfile {
+  name: string;
+  entry: PresetEntry & { ir: PresetIrRef };
+  /** A mentéskor aktív profil: ha közben másikra váltottak, az marad az aktív */
+  activeBefore: string | null;
+  timer: ReturnType<typeof setTimeout>;
+}
+let pendingIrProfiles: PendingIrProfile[] = [];
+const IR_STORE_TIMEOUT_MS = 20000;
+
+function storeIrProfile(name: string, entry: PresetEntry, activeBefore: string | null): void {
+  const s = useDspStore.getState();
+  const doc = s.presetsDoc;
+  const finalName = uniquePresetName(name, doc.presets);
+  const active = doc.active === activeBefore && s.modules.convolver ? finalName : doc.active;
+  storePresetsDoc(useDspStore.setState, { ...doc, active, presets: { ...doc.presets, [finalName]: entry } });
+}
+
+function irProfileToast(key: "preset.irSaveNoData" | "preset.irSaveFailed", name: string): void {
+  useSystemStore.getState().showToast(translate(useAppStore.getState().lang, key, { name }), "error", 9000);
+}
+
+/** A motor válasza (vagy annak elmaradása) az IR tárba írására: siker esetén készül el a profil, különben szólunk. */
+function settleIrProfiles(id: string, ok: boolean): void {
+  const done = pendingIrProfiles.filter((p) => p.entry.ir.id === id);
+  pendingIrProfiles = pendingIrProfiles.filter((p) => p.entry.ir.id !== id);
+  for (const p of done) {
+    clearTimeout(p.timer);
+    if (ok) storeIrProfile(p.name, p.entry, p.activeBefore);
+    else irProfileToast("preset.irSaveFailed", p.name);
+  }
+}
+
+/**
+ * Mentés új profilként, amikor a Convolver szól: IR-profil készül (`kind: "ir"`), az importálóéval azonos formátumban.
+ * Az EQ ilyenkor biztosan ki van kapcsolva (a két modul kizárja egymást), ezért a sávok és a preamp nem kerülnek bele.
+ * A késleltetés és a fázissimítás igen: azokat a betöltés IR-profilnál is alkalmazza.
+ */
+function saveIrProfileAs(name: string, meta: IrMetadata): void {
+  flushPendingPresetEdits(); // innentől az IR-profil az aktív
+  const s = useDspStore.getState();
+  // A betöltött IR azonosítója csak akkor biztos, ha profil hivatkozik rá: a törölt profil IR-je tovább szól, de a
+  // tárból már kikerült (`ir_delete`)
+  const stored = Boolean(meta.id) && Object.values(s.presetsDoc.presets).some((p) => p.ir?.id === meta.id);
+  const data = !stored && heldIr && irMatchesEngine(heldIr, meta) ? heldIr : null;
+  if (!stored && !data) {
+    irProfileToast("preset.irSaveNoData", name);
+    return;
+  }
+  const id = data ? computeIrContentId(data.sr, data.channels) : meta.id!;
+  const nowIso = new Date().toISOString();
+  const entry: PendingIrProfile["entry"] = {
+    ...buildEqSnapshot(s),
+    kind: "ir",
+    bands: [],
+    preamp: 0,
+    ir: { id, name: meta.name, sr: meta.sr, ch: meta.channels, frames: meta.frames },
+    created: nowIso,
+    updated: nowIso,
+  };
+  delete entry.eqSplit;
+  delete entry.bandsR;
+  const activeBefore = s.presetsDoc.active;
+  if (!data) {
+    storeIrProfile(name, entry, activeBefore);
+    return;
+  }
+  const timer = setTimeout(() => settleIrProfiles(id, false), IR_STORE_TIMEOUT_MS);
+  pendingIrProfiles.push({ name, entry, activeBefore, timer });
+  if (!sendEngineBinary(buildAeisFrame(id, data))) settleIrProfiles(id, false);
+}
+
 /** A profildokumentum a store sávjaival, preampjával és fázissimításával; null, ha nincs változás. */
 function docWithEqEdit(s: DspState): PresetsDoc | null {
   const active = s.presetsDoc.active;
@@ -1421,6 +1504,12 @@ export const useDspStore = create<DspState>((set, get) => ({
       const err = (msg as { error?: string }).error;
       if (err === "live_cap" || err === "live_cap_mode") set({ liveCapPending: null, liveCapError: true });
       else if (err === "remote") set({ liveCapPending: null });
+      return;
+    }
+
+    if (msg.type === "ir_stored") {
+      const m = msg as IrStoredMessage;
+      settleIrProfiles(m.id, Boolean(m.ok));
       return;
     }
 
@@ -2061,6 +2150,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     // szétszórja az állapotot (`ws_bridge.hpp`: broadcast(buildStateMessage("ir"))), és ha a bekapcsolás csak utána
     // érne oda, az a kép még kikapcsolt konvolvert mutatna, a felület kapcsolója pedig „KI” maradna.
     get().setModuleEnabled("convolver", true);
+    holdIrForProfile(ir);
     const id = computeIrContentId(ir.sr, ir.channels);
     if (saveAsProfile) {
       const aeis = buildAeisFrame(id, ir);
@@ -2116,6 +2206,7 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   clearIr: () => {
+    holdIrForProfile(null);
     set({ ir: null, irMissingId: null });
     // A megerősítő ablak ígérete: „A Convolver kikapcsol.” A motor clear_ir-je csak az IR-t üríti, ezért a
     // kikapcsolást a felület küldi, a modulkapcsolóval azonos (meglévő) set_module_convolver üzenettel.
@@ -2483,6 +2574,11 @@ export const useDspStore = create<DspState>((set, get) => ({
 
   savePresetAs: (name) => {
     const s = get();
+    // A profil azt őrizze meg, ami szól: bekapcsolt Convolvernél a szűrőt, nem a kikapcsolt EQ sávjait
+    if (s.modules.convolver && s.ir) {
+      saveIrProfileAs(name, s.ir);
+      return;
+    }
     const finalName = uniquePresetName(name, s.presetsDoc.presets);
     const nowIso = new Date().toISOString();
     const entry: PresetEntry = {
