@@ -256,7 +256,10 @@ export function VerifyPanel({ t }: { t: T }) {
         )}
         {hasProposal && finite(res.refine_predicted_rms_db) && (
           <span className="text-ink tabular-nums" data-testid="verify-predicted">
-            {t("verify.predicted", { v: f1(res.refine_predicted_rms_db) })}
+            {/* K23: bal és jobb sor alatt az együttes érték csak a mostani együttessel összevetve érthető */}
+            {hasLrRms && finite(res.refine_rms_db)
+              ? t("verify.predictedBoth", { now: f1(res.refine_rms_db), v: f1(res.refine_predicted_rms_db) })
+              : t("verify.predicted", { v: f1(res.refine_predicted_rms_db) })}
           </span>
         )}
         {finite(res.refine_prev_rms_db) && finite(res.refine_rms_db) && (
@@ -301,6 +304,12 @@ export function VerifyPanel({ t }: { t: T }) {
           </table>
           <span className="text-[11px] text-ink-subtle">{t("verify.bandsNote")}</span>
         </div>
+      )}
+
+      {!hasProposal && unverified > 0 && (
+        <p className="m-0 text-[11px] text-ink-muted" data-testid="verify-partial">
+          {t("verify.partialResult", { n: unverified, k: res.verify_point_count ?? 0 })}
+        </p>
       )}
 
       {/* 4–6. Javaslat, alkalmazás vagy leállás */}

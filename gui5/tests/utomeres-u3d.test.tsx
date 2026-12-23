@@ -210,6 +210,8 @@ describe("U3d: az „Ellenőrzés” rész megjelenése", () => {
     expect(q("verify-trend-l")?.dataset.trend).toBe("better");
     expect(q("verify-trend-r")?.dataset.trend).toBe("worse");
     expect(text("verify-trend-r")).toBe("Romlott 0,5 dB-lel.");
+    // K23: a két csatorna sora alatt a várható érték az együttes mostani értékkel áll
+    expect(text("verify-predicted")).toBe("A két oldal együtt: most 3,3 dB, várható a finomítás után: 1,5 dB");
   });
 });
 
@@ -271,6 +273,14 @@ describe("U3d: leállási okok", () => {
     expect(q("btn-verify-apply")).toBeNull();
     expect(q("verify-proposal")).toBeNull();
     expect(q("verify-predicted")).toBeNull();
+  });
+
+  it("K23: javaslat nélkül is látszik, hány hely nincs ellenőrizve; teljes körnél nem", () => {
+    setResult(stopped("max_rounds"));
+    render();
+    expect(text("verify-partial")).toBe("Még 2 helyet nem ellenőriztél; az eredmény eddig 1 helyből készült.");
+    act(() => setResult({ ...stopped("no_improvement"), verify_point_count: 3 }));
+    expect(q("verify-partial")).toBeNull();
   });
 });
 

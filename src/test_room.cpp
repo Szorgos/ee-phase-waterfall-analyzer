@@ -912,6 +912,7 @@ struct FakeWorld {
     float stationaryNoise = 0.0f;                // a szoba állandó zaja a felvétel elejétől (egyenletes, ± ennyi)
     // S3 L3: hálózati brumm a felvétel elejétől (alap + 2. harmonikus fele akkora), és a felvevő RAW-állapota
     double humAmp = 0.0, humHz = 50.0;
+    double humOdd = 0.0, humJumpSec = 0.0, humJumpGain = 1.0;   // K23: a 3–9. páratlan harmonikusok; ugrás ennyi mp-nél
     MicRawInfo raw;
     // K22: a lejátszás indulásának hibái
     float softStartMs = 0.0f;                    // a kimenet a hang első ennyi ms-át elnyeli, utána 50 ms alatt felfut
@@ -997,7 +998,10 @@ public:
         }
         for (size_t i = 0; w_.humAmp != 0.0 && i < out.size(); ++i) {
             const double ph = 2.0 * M_PI * w_.humHz * static_cast<double>(i) / 48000.0 + 0.4;
-            out[i] += static_cast<float>(w_.humAmp * (std::cos(ph) + 0.5 * std::cos(2.0 * ph + 1.1)));
+            double v = std::cos(ph) + 0.5 * std::cos(2.0 * ph + 1.1);
+            for (int k = 3; w_.humOdd != 0.0 && k <= 9; k += 2) v += w_.humOdd * std::cos(k * ph + 0.3 * k);
+            if (w_.humJumpSec > 0.0 && static_cast<double>(i) >= w_.humJumpSec * 48000.0) v *= w_.humJumpGain;
+            out[i] += static_cast<float>(w_.humAmp * v);
         }
         // Ismert mikrofon-frekvenciamenet (ha meg van adva)
         if (!w_.micResponse.empty()) {
@@ -8209,6 +8213,214 @@ static void testS1PreserveTarget() {
 }
 #include "test_room_persist.hpp"   // N8: a mérések megőrzése
 
+/**
+ * K23: a zajhatár és a kiírt jel-zaj viszony a hálózati brumm nélküli zajjal számol; a részleges ellenőrző kör azonos
+ * helyekkel vetődik össze, és a javulás hiánya csak teljes kör után ok a leállásra.
+ */
+struct K23Noise {
+    const char* name;
+    const char* channel;
+    double humSnr, noiseSnr;                  // a mérőjel ennyi dB-lel a brumm, illetve a szélessávú zaj fölött (NAN: nincs)
+    double hz = 50.0;
+    bool pass = true;
+    double jumpAt = 0.0, jumpGain = 1.0;      // a brumm szintje ennyi mp-nél ennyiszeres lesz
+    bool removeHum = false;
+    std::string res{}, err{};
+};
+
+static void k23Run(K23Noise& c, double sigRms, size_t idx) {
+    FakeWorld w;
+    w.roomL.delayMs = 3.0f;
+    w.roomR.delayMs = 4.0f;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    w.stationaryNoise = static_cast<float>(std::sqrt(3.0) * sigRms * std::pow(10.0, -(std::isnan(c.noiseSnr) ? 50.0 : c.noiseSnr) / 20.0));
+    // A brumm: alap, 2. harmonikus (fele), és a 3–9. páratlanok (0,2): az RMS-e humAmp · √(0,5 + 0,125 + 4 · 0,02)
+    if (!std::isnan(c.humSnr)) w.humAmp = sigRms * std::pow(10.0, -c.humSnr / 20.0) / std::sqrt(0.705);
+    w.humOdd = 0.2;
+    w.humHz = c.hz;
+    w.humJumpSec = c.jumpAt;
+    w.humJumpGain = c.jumpGain;
+    SessionDeps d = fakeDeps(w);
+    d.tempDir = (std::filesystem::path(testTempDir()) / ("k23-" + std::to_string(idx))).string();
+    std::error_code ec;
+    std::filesystem::create_directories(d.tempDir, ec);
+    MeasurementSession s(d);
+    MeasureConfig cfg;
+    cfg.durationSec = 1.0f;
+    cfg.targetType = "flat";
+    cfg.channel = c.channel;
+    cfg.removeHum = c.removeHum;
+    std::string e;
+    if (!s.startMeasurement(cfg, "mic1", e)) { c.err = e; return; }
+    c.res = waitFor(w, s, "measurement_result", 60.0);
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::lock_guard<std::mutex> lk(w.mu);
+    for (const auto& p : w.posts)
+        if (c.err.empty() && p.find("measurement_error") != std::string::npos) c.err = p;
+}
+
+static void testK23HumNoise() {
+    std::printf("[K23a] A zajhatár a hálózati brumm nélküli zajjal számol\n");
+    // A szétválasztó: szélessávú zajból nem vesz el (fehér és mély hangok felé emelkedő), a brummot kiveszi
+    {
+        std::mt19937 rng(2323);
+        std::normal_distribution<double> g(0.0, 1.0);
+        const hum::Window win{ 0, 9600 };
+        double worst = 0.0;
+        for (int t = 0; t < 40; ++t) {
+            std::vector<float> x(9600);
+            double lp = 0.0;
+            for (auto& v : x) { lp = 0.997 * lp + g(rng); v = static_cast<float>((t % 2 ? lp * 0.1 : g(rng)) * 0.01); }
+            const double all = hum::splitNoise(x, win, 0.0, 48000).rms;
+            for (double f0 : { 50.0, 59.95 }) worst = std::max(worst, 20.0 * std::log10(all / hum::splitNoise(x, win, f0, 48000).rms));
+        }
+        std::printf("   -> brumm nélküli zaj (fehér és barna, 80 eset): legfeljebb %.3f dB-lel kisebb\n", worst);
+        CHECK(worst < 0.5, "K23a a szélessávú zaj nem csökken (%.3f dB)", worst);
+        for (double f0 : { 49.9, 50.0, 60.08 }) {
+            std::vector<float> x(9600);
+            double nn = 0.0;
+            for (size_t i = 0; i < x.size(); ++i) {
+                const double ph = 2.0 * M_PI * f0 * static_cast<double>(i) / 48000.0 + 0.3, v = 0.001 * g(rng);
+                nn += v * v;
+                x[i] = static_cast<float>(0.01 * std::sqrt(2.0) * (std::sin(ph) + 0.3 * std::sin(3.0 * ph + 1.0) + 0.1 * std::sin(15.0 * ph)) + v);
+            }
+            nn = std::sqrt(nn / 9600.0);
+            const auto n = hum::splitNoise(x, win, f0, 48000);
+            const double dN = 20.0 * std::log10(n.rms / nn), dH = 20.0 * std::log10(n.humRms / (0.01 * std::sqrt(1.1)));
+            std::printf("   -> %.2f Hz-es brumm 20 dB-lel a zaj fölött: zaj %+.2f dB, brumm %+.2f dB\n", f0, dN, dH);
+            CHECK(std::fabs(dN) < 0.3 && std::fabs(dH) < 0.1, "K23a %.2f Hz: a zaj és a brumm szétválik (%.2f / %.2f dB)", f0, dN, dH);
+        }
+    }
+
+    // A mérőjel szintje: csendes mérésből
+    K23Noise ref{ "viszonyítás", "left", NAN, 40.0 };
+    k23Run(ref, 0.1, 0);
+    CHECK(!ref.res.empty(), "K23a viszonyítás: %s", ref.err.c_str());
+    const double sig = 0.1 * std::pow(10.0, (jsonNum(ref.res, "snr_db") - 40.0) / 20.0);
+    std::vector<K23Noise> cs = {
+        { "brumm 8 dB, 50 Hz", "left", 8.0, NAN },
+        { "brumm 8 dB, 60 Hz", "left", 8.0, NAN, 60.0 },
+        { "brumm 8 dB, mindkettő", "both", 8.0, NAN },
+        { "szélessávú 8 dB", "left", NAN, 8.0, 50.0, false },
+        { "szélessávú 8 dB, kivonással", "left", NAN, 8.0, 50.0, false, 0.0, 1.0, true },
+        { "brumm 5 + szélessávú 14 dB", "left", 5.0, 14.0 },
+        { "brumm 5 + szélessávú 14 dB, 60 Hz", "left", 5.0, 14.0, 60.0 },
+        { "brumm 5 + szélessávú 10 dB", "left", 5.0, 10.0, 50.0, false },
+        { "ugró brumm 14 -> 8 dB, kivonással", "left", 14.0, 20.0, 50.0, true, 4.0, 2.0, true },
+        { "ugró brumm 8 -> 14 dB, kivonással", "left", 8.0, 20.0, 50.0, true, 4.0, 0.5, true },
+        { "brumm a mérőjel fölött", "left", -2.0, NAN, 50.0, false },
+        { "állandó brumm, kivonással", "left", 8.0, 20.0, 50.0, true, 0.0, 1.0, true },
+    };
+    std::atomic<size_t> next{ 0 };
+    std::vector<std::thread> pool;
+    for (int t = 0; t < 6; ++t) pool.emplace_back([&] { for (size_t i; (i = next++) < cs.size();) k23Run(cs[i], sig, i + 1); });
+    for (auto& t : pool) t.join();
+    for (const auto& c : cs) {
+        const double snr = c.res.empty() ? NAN : jsonNum(c.res, "snr_db");
+        const std::string code = c.err.empty() ? "" : u2JsonStr(c.err, "error");
+        std::printf("   -> %-36s %s%s, SNR %.1f dB%s\n", c.name, c.res.empty() ? "hiba " : "kész", code.c_str(), snr,
+                    c.res.find("\"hum_rejected\":true") != std::string::npos ? ", a kapu elutasította" : "");
+        if (!c.pass) { CHECK(c.res.empty() && code == "NOISY_ROOM", "K23a %s: NOISY_ROOM", c.name); continue; }
+        CHECK(!c.res.empty(), "K23a %s: átmegy (%s)", c.name, c.err.c_str());
+        CHECK(c.res.find("\"hum_hz\":" + std::to_string(static_cast<int>(c.hz))) != std::string::npos &&
+                  c.res.find("\"hum_effect_db\":") != std::string::npos, "K23a %s: a brumm jelzése megmarad", c.name);
+        // A kiírt viszony a szélessávú zajhoz képest: ±1 dB (ugró brummnál, ahol a jelből óvatosan vonunk ki, −1,5 dB)
+        if (!std::isnan(c.noiseSnr)) CHECK(snr > c.noiseSnr - (c.jumpAt > 0.0 ? 1.5 : 1.0) && snr < c.noiseSnr + 1.0,
+                                           "K23a %s: a kiírt SNR a brumm nélküli zajé (%.1f dB)", c.name, snr);
+    }
+}
+
+static void testK23PartialRound() {
+    std::printf("[K23b] Részleges ellenőrző kör: azonos helyek összevetése\n");
+    using ee_analyzer::EqBandPod;
+    FakeWorld w;
+    w.roomL.delayMs = 3.0f;
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    SessionDeps deps = fakeDeps(w);
+    deps.warmup = false;
+    deps.tempDir = (std::filesystem::path(testTempDir()) / "k23-kor").string();
+    std::error_code ec;
+    std::filesystem::create_directories(deps.tempDir, ec);
+    deps.chainEq = [&w]() {
+        std::lock_guard<std::mutex> lk(w.mu);
+        ChainEq c;
+        c.eqOn = true;
+        for (const auto& b : w.chainEq) c.bands.push_back(u2Bell(b.freq, b.gainDb, b.q));
+        return c;
+    };
+    MeasurementSession s(std::move(deps));
+    MeasureConfig cfg;
+    cfg.durationSec = 0.5f;
+    cfg.channel = "left";
+    cfg.targetType = "flat";
+    cfg.smoothingFraction = 6;
+    std::string err;
+    // Az 1. hely módusa a legerősebb: az egyhelyes érték rosszabb a háromhelyes átlagnál
+    const float mode[3] = { 13.0f, 6.0f, 5.0f };
+    auto measure = [&](int place, bool verify) {
+        { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); w.roomL.acousticFilters = { { 1, 60.0f, mode[place], 4.0f } }; }
+        CHECK(s.startMeasurement(cfg, "mic1", err, place > 0, verify), "K23b mérés indul (%s)", err.c_str());
+        const std::string r = waitFor(w, s, "measurement_result", 20.0);
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(!r.empty(), "K23b eredmény érkezett");
+        return r;
+    };
+    auto setChain = [&](const std::vector<EqBandPod>& bs) {
+        std::lock_guard<std::mutex> lk(w.mu);
+        w.chainEq.clear();
+        for (const auto& b : bs) w.chainEq.push_back(toAutoEqBand(b));
+    };
+    auto stopOf = [](const std::string& r) { return u2JsonStr(r, "refine_stop_reason"); };
+
+    // Az 1. hely nyers maradéka a saját görbéjéből (a cél 0 dB, a görbe 1/6 oktávos): ezt kell a részleges körnek „előtte”-ként adnia
+    const std::string b1 = measure(0, false);
+    double ss = 0.0;
+    int n = 0;
+    {
+        const auto f = jsonArr(b1, "freqs"), m = jsonArr(b1, "measured_dbs");
+        for (size_t i = 0; i < f.size() && i < m.size(); ++i) if (f[i] >= 30.0 && f[i] <= 500.0) { ss += m[i] * m[i]; ++n; }
+    }
+    const double raw1 = std::sqrt(ss / std::max(1, n));
+    measure(1, false);
+    const std::string b3 = measure(2, false);
+    std::vector<EqBandPod> chain = u2JsonBands(b3, "bands");
+    for (auto& b : chain) b.gainDb *= 0.4f;   // a felhasználó gyengébben alkalmazta: van mit javítani
+
+    setChain(chain);
+    const std::string r1a = measure(0, true);
+    const double before1 = jsonNum(r1a, "verify_before_residual_rms_db"), res1 = jsonNum(r1a, "verify_residual_rms_db");
+    measure(1, true);
+    const std::string r1c = measure(2, true);
+    const double before3 = jsonNum(r1c, "verify_before_residual_rms_db"), res3 = jsonNum(r1c, "verify_residual_rms_db");
+    std::printf("   -> 1. kör: nyers %.2f dB az 1. helyen (várt %.2f), %.2f dB három helyen; maradék %.2f / %.2f dB\n", before1, raw1,
+                before3, res1, res3);
+    CHECK(std::fabs(before1 - raw1) < 0.05, "K23b az 1. hely után a nyers érték is az 1. helyé (%.2f / %.2f dB)", before1, raw1);
+    CHECK(before1 > before3 + 0.5, "K23b a teljes körnél a három hely átlaga (%.2f / %.2f dB)", before1, before3);
+
+    // 2. kör, erősebb vágással: az 1. helyen javul, de a maradéka nagyobb az előző kör háromhelyes átlagánál
+    for (auto& b : chain) b.gainDb *= 1.35f;
+    setChain(chain);
+    const std::string r2a = measure(0, true);
+    const double cur2 = jsonNum(r2a, "refine_rms_db"), prev2 = jsonNum(r2a, "refine_prev_rms_db");
+    std::printf("   -> 2. kör, 1. hely: %.2f -> %.2f dB; leállás: „%s”\n", prev2, cur2, stopOf(r2a).c_str());
+    CHECK(static_cast<int>(jsonNum(r2a, "verify_round")) == 2 && cur2 > res3 - 0.3, "K23b a régi összevetés itt leállna (%.2f / %.2f dB)", cur2, res3);
+    CHECK(std::fabs(prev2 - res1) < 0.02 && cur2 < prev2 - 0.3, "K23b az előző kör 1. helyével vetjük össze (%.2f / %.2f dB)", prev2, res1);
+    CHECK(stopOf(r2a) != "no_improvement", "K23b a 2. kör 1. helye után nincs no_improvement");
+    measure(1, true);
+    const std::string r2c = measure(2, true);
+    CHECK(std::fabs(jsonNum(r2c, "refine_prev_rms_db") - res3) < 0.02 && stopOf(r2c) != "no_improvement",
+          "K23b a teljes, javuló 2. kör az 1. teljes körrel vetődik össze, nincs no_improvement (%s)", stopOf(r2c).c_str());
+
+    // 3. kör, érdemi változás nélkül: csak a teljes kör után no_improvement
+    for (auto& b : chain) b.gainDb += 0.1f;
+    setChain(chain);
+    const std::string r3a = measure(0, true), r3b = measure(1, true), r3c = measure(2, true);
+    std::printf("   -> 3. kör javulás nélkül: „%s”, „%s”, „%s”\n", stopOf(r3a).c_str(), stopOf(r3b).c_str(), stopOf(r3c).c_str());
+    CHECK(jsonNum(r3a, "refine_prev_rms_db") - jsonNum(r3a, "refine_rms_db") < 0.3 && stopOf(r3a) != "no_improvement" &&
+              stopOf(r3b) != "no_improvement", "K23b javulás nélkül sem áll le no_improvement-tel részleges kör után");
+    CHECK(stopOf(r3c) == "no_improvement", "K23b teljes kör után, javulás nélkül: no_improvement (%s)", stopOf(r3c).c_str());
+}
+
 int main(int argc, char** argv) {
     // "test_room persist": csak a mérések megőrzése (a mutánspróbákhoz; "persist fast": a valós idejű mérések nélkül, "persist restart": csak az újraindítás)
     if (argc > 1 && std::string(argv[1]) == "persist") {
@@ -8320,6 +8532,13 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: a K1 szakasz sikeres\n");
         return 0;
     }
+    // "test_room k23": a brumm nélküli zajhatár és a részleges ellenőrző kör
+    if (argc > 1 && std::string(argv[1]) == "k23") {
+        testK23HumNoise();
+        testK23PartialRound();
+        std::printf("\nSIKER: a K23 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room k22": csak a lejátszás késéséhez igazított mérés (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "k22") {
         testK22StartDelay();
@@ -8391,6 +8610,8 @@ int main(int argc, char** argv) {
     testS3SessionHumAndRaw();
     testK1Warmup();
     testK22StartDelay();
+    testK23HumNoise();
+    testK23PartialRound();
     testU1VerifyMeasurement();
     testU2Refine();
     testF0VerifyIrAndLeftLength();

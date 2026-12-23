@@ -77,6 +77,9 @@ struct VerifySet {
     ChainEq chain;
     bool hasChain = false;
     std::vector<FreqPoint> raw, rawL, rawR;   // a pontok simítatlan teljesítményátlaga (L/R: ha minden pont "both")
+    // K23: ugyanez helyenként (a mérés sorrendjében), hogy részleges kör is azonos helyekkel vethető össze. Csak a futó
+    // munkamenetben: fájlba nem kerül, betöltés után üres.
+    std::vector<std::vector<FreqPoint>> pts{}, ptsL{}, ptsR{};
 };
 
 /** S3 L3: a legutóbbi sikeres mérés brummja (hum_remove.hpp) a measurement_result hum_* mezőihez. */

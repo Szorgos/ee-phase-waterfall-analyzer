@@ -1362,8 +1362,10 @@ private:
         // után legalább 0,3 s-mal); F: a felvétel utolsó 0,8 s-a (a mérőjel vége után legalább 0,5 s-mal); K ("both"):
         // a két sweep közti szünet második fele. A noiseRms a kivonás előtti felvételből számolt (fent), így a jel-zaj
         // viszony nem szépül. A modell kivonása csak remove_hum mellett, és ha a kapu átengedi.
+        // K23: a zajhatár és a kiírt jel-zaj viszony a brumm nélküli zajjal számol, remove_hum és a kapu döntése nélkül is.
         MeasAux aux;
         aux.raw = remote ? MicRawInfo{} : lastRawMic_;
+        double humLineHz = 0.0;   // K23: a brumm frekvenciája, ha a zajablakban is ott van
         hum::Fit humA, humB;   // egycsatornás: humA (E + F); "both": humA a bal (E + K), humB a jobb (K + F) szakaszhoz
         {
             const size_t w08 = static_cast<size_t>(0.8 * kRate);
@@ -1379,6 +1381,11 @@ private:
             const hum::Window wF = win(std::max(fMin, rec.size() > w08 ? rec.size() - w08 : 0), rec.size());
             const hum::Detection det = hum::detect(rec, wE, kRate);
             if (det.mainsHz != 0) {
+                const hum::NoiseSplit ns = hum::splitNoise(rec, hum::Window{ nStart, nCount }, det.localHz, kRate);
+                if (ns.humRms > 0.0) {
+                    cfg.noiseRms = std::max(1e-9f, static_cast<float>(ns.rms));
+                    humLineHz = det.localHz;
+                }
                 if (both) {
                     const size_t kEnd = atPlay + secondStart;
                     const hum::Window wK = win(kEnd - gap / 2, kEnd);
@@ -1401,6 +1408,16 @@ private:
             if (cfg.removeHum && !aux.hum.rejected && hum::subtract(seg, off, f)) aux.hum.removed = true;
         };
 
+        // K23: a brumm a kiértékelt szakaszban (a kivonás után, ha volt), a sweep előtti és a szakasz végi csendből. A
+        // brumm szintje ugorhat, ezért a nagyobbik számít: így a mérőjel szintje nem lehet a brummtól jobb.
+        auto humIn = [&](const std::vector<float>& seg, size_t sweepPos) {
+            double h = 0.0;
+            for (const size_t end : { std::min(sweepPos, seg.size()), seg.size() })
+                if (humLineHz > 0.0 && end >= noiseWin)
+                    h = std::max(h, hum::splitNoise(seg, hum::Window{ end - noiseWin, noiseWin }, humLineHz, kRate).humRms);
+            return static_cast<float>(h);
+        };
+
         // A kiértékelés a bemelegítő zaj utáni csend felénél kezdődik (a fájl szerint): a sweep előtt így
         // kWarmupGapSec / 2 + kLeadSec csend marad. Ami előtte van (a mikrofon indulása, a kimenet megnyitásának
         // kattanása, a bemelegítés), az nem kerül a szint- és zajellenőrzésbe és a dekonvolúcióba. Bemelegítés nélkül
@@ -1421,6 +1438,7 @@ private:
         };
 
         if (delayLost) {   // K22: a szint- és zajellenőrzés adja a pontosabb okot (halk, túlvezérelt, zajos …)
+            cfg.humRms = humIn(rec, sweepAt);
             const MeasureResult res = mgr.analyzeRecording(cfg, kRate, rec, progress);
             const bool own = !res.success && !res.errorCode.empty();
             postError("analysis", own ? res.errorCode : "NO_SIGNAL", own ? res.errorMessage : "A felvételben nem található a mérőjel.");
@@ -1440,6 +1458,7 @@ private:
         if (persist_) pt.meta = pointMeta(cfg, device, output);
         if (!both) {
             humStep(rec, origin, humA);
+            cfg.humRms = humIn(rec, sweepAt);
             MeasureResult res = mgr.analyzeRecording(cfg, kRate, rec, progress);
             if (!res.success) {
                 postError("analysis", res.errorCode.empty() ? "ANALYSIS_FAILED" : res.errorCode, res.errorMessage);
@@ -1469,6 +1488,7 @@ private:
             std::vector<float> recR(rec.begin() + static_cast<std::ptrdiff_t>(split), rec.end());
             humStep(recL, origin, humA);
             humStep(recR, origin + split, humB);
+            cfg.humRms = humIn(recL, sweepAt);
             MeasureResult rl = mgr.analyzeRecording(cfg, kRate, recL, progress);
             if (!rl.success) {
                 postError("analysis", rl.errorCode.empty() ? "ANALYSIS_FAILED" : rl.errorCode, "Bal csatorna: " + rl.errorMessage);
@@ -1600,7 +1620,10 @@ private:
         if (rl.size() == vp.size()) {
             s.rawL = powerAveragePositions(rl);
             s.rawR = powerAveragePositions(rr);
+            s.ptsL = std::move(rl);
+            s.ptsR = std::move(rr);
         }
+        s.pts = std::move(raw);
         return s;
     }
 
@@ -1808,15 +1831,25 @@ private:
         const auto& grid = r.smoothedResponse;
         vb.measured = onGrid(averageNormalized(sm), grid);
         vb.residualRms = residualRmsDb(powerAveragePositions(raw), r.targetCurve);
-        vb.beforeResidualRms = residualRmsDb(r.rawResponse, r.targetCurve);
+        // K23: részleges körnél a korrekció nélküli görbe is csak a most megmért helyekből (a k. ellenőrző hely a k.
+        // korrekció nélküli mérés helye)
+        const size_t nv = vpts.size();
+        const bool partial = nv < basePts.size();
+        auto before = [&](const std::vector<FreqPoint>& all, std::vector<FreqPoint> StoredPoint::*which) {
+            if (!partial) return residualRmsDb(all, r.targetCurve);
+            std::vector<std::vector<FreqPoint>> b;
+            for (size_t i = 0; i < nv; ++i) b.push_back(basePts[i].*which);
+            return residualRmsDb(powerAveragePositions(b), r.targetCurve);
+        };
+        vb.beforeResidualRms = before(r.rawResponse, &StoredPoint::rawResponse);
         if (smL.size() == vpts.size() && smR.size() == vpts.size()) {
             vb.measuredL = onGrid(averageNormalized(smL), grid);
             vb.measuredR = onGrid(averageNormalized(smR), grid);
             vb.residualRmsL = residualRmsDb(powerAveragePositions(rawL), r.targetCurve);
             vb.residualRmsR = residualRmsDb(powerAveragePositions(rawR), r.targetCurve);
             if (rl && rr) {
-                vb.beforeResidualRmsL = residualRmsDb(rl->rawResponse, r.targetCurve);
-                vb.beforeResidualRmsR = residualRmsDb(rr->rawResponse, r.targetCurve);
+                vb.beforeResidualRmsL = before(rl->rawResponse, &StoredPoint::rawLeft);
+                vb.beforeResidualRmsR = before(rr->rawResponse, &StoredPoint::rawRight);
             }
         }
         vb.snrDb = minSnr;
@@ -1881,17 +1914,27 @@ private:
             }
             return pointSpreadRmsDb(b, tgt);
         };
+        // K23: az előző kör maradéka ugyanazokból a helyekből. Ha az előző körben nem volt meg minden most mért hely
+        // (vagy részleges körnél nem tudjuk, mert a kör mentésből jött), nincs összevetés.
+        const bool complete = vpts.size() >= basePts.size();
+        auto prevRms = [&](const std::vector<FreqPoint>& avg, const std::vector<std::vector<FreqPoint>>& at) -> double {
+            const size_t n = vpts.size();
+            if (at.empty() ? complete : at.size() == n) return residualRmsDb(avg, tgt);
+            if (at.size() < n) return NAN;
+            return residualRmsDb(powerAveragePositions({ at.begin(), at.begin() + static_cast<std::ptrdiff_t>(n) }), tgt);
+        };
         if (doAvg) {
             vb.refineRms = vb.residualRms;
-            vb.refinePrevRms = hist.empty() ? NAN : residualRmsDb(hist.back().raw, tgt);
+            vb.refinePrevRms = hist.empty() ? NAN : prevRms(hist.back().raw, hist.back().pts);
             vb.refineSpread = spreadOf(raw, 0);
         } else {
             vb.refineRms = comb(vb.residualRmsL, vb.residualRmsR);
             vb.refinePrevRms = hist.empty() ? NAN
-                                            : comb(residualRmsDb(hist.back().rawL, tgt), residualRmsDb(hist.back().rawR, tgt));
+                                            : comb(prevRms(hist.back().rawL, hist.back().ptsL), prevRms(hist.back().rawR, hist.back().ptsR));
             vb.refineSpread = comb(spreadOf(rawL, 1), spreadOf(rawR, 2));
         }
-        vb.stop = refineStopReason(vb.round, vb.refinePrevRms, vb.refineRms, vb.refineSpread);
+        // K23: a javulás hiánya csak akkor ok a leállásra, ha minden hely megvan
+        vb.stop = refineStopReason(vb.round, complete ? vb.refinePrevRms : NAN, vb.refineRms, vb.refineSpread);
         if (vb.stop != RefineStop::None) return;
 
         vb.refineAttempted = true;
