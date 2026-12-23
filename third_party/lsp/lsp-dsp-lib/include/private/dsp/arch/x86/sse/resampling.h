@@ -17,6 +17,8 @@
  *
  * You should have received a copy of the GNU Lesser General Public License
  * along with lsp-dsp-lib. If not, see <https://www.gnu.org/licenses/>.
+ *
+ * Modified 2026-12-23 for Aqulify: the block loop of downsample_3x() did not terminate for 16..31 samples.
  */
 
 #ifndef PRIVATE_DSP_ARCH_X86_SSE_RESAMPLING_H_

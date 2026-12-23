@@ -12,7 +12,7 @@
  * - A sztereó SIMD kaszkád (eq_double_cascade.hpp) minden úton bitre azonos a korábbi, csatornánkénti kaszkáddal: a
  *   kernel magában véletlen szakaszokkal, és a teljes EQ véletlen beállításokkal, 44,1–384 kHz-en, paraméterváltással.
  * - A decramp mintaritkító függvényei (LSP) minden utasításkészleten azonosak a skalár változattal, 0–300 mintán, és nem
- *   írnak a kimenet végén túl; az EQ x3-as decrampje rövid blokkokkal, csúszkahúzás közben is.
+ *   írnak a kimenet végén túl; a felfelé mintavételezők ugyanígy, kerekítésig; az EQ x3-as decrampje rövid blokkokkal, csúszkahúzás közben is.
  */
 #include "aether_chain.hpp"
 #include "ee_dsp.hpp"
@@ -256,6 +256,11 @@ static void testAccuracyGrid() {
  * Minden sávtípus × szűrőmód × meredekség, 48 kHz, 4 kHz: a double út egyezik az eredeti LSP float úttal. A sáv 4 kHz-en
  * van, mert ott a float út is pontos (mérve, LRX MT x4 létra-vágó: 250 Hz-en 0,05 dB, 1 kHz-en 0,02 dB, 4 kHz-en
  * 0,001 dB az eltérés, vagyis a float út kerekítése f0 csökkenésével nő).
+ *
+ * Kivétel: ahol a fordító összevonja a szorzást és az összeadást (FMA; Apple Silicon), ott az LSP float útja az LRX MT x4
+ * sáváteresztőnél pontatlanabb. Mérve 1002 Hz-en: FMA nélkül 0,0011, Apple Siliconon 0,0054, x86-on FMA-val fordítva
+ * 0,0092 dB, miközben a double út 0,00006 dB-t mozdul. A többi 307 eset FMA-val is legfeljebb 0,0007 dB. A kivételnél
+ * ezért a float úttal csak 0,015 dB-en belül kell egyeznie, a double út saját értéke viszont ±0,0005 dB-re rögzített.
  */
 static void testAllTypesMatchLsp() {
     std::printf("[4] Minden típus × mód × meredekség (48 kHz, 4 kHz, +6 dB, Q 1): double út = LSP float út\n");
@@ -263,6 +268,12 @@ static void testAllTypesMatchLsp() {
     const size_t n = 1 << 16;
     double worst = 0.0, worstStop = 0.0, wF = 0.0, wRef = 0.0;
     int combos = 0, notDouble = 0, wType = 0, wMode = 0, wSlope = 0;
+    struct FloatLimited { const char* name; int type, mode, slope; double maxDiff; struct { int i; double db; } pinned[3]; double worst; };
+    FloatLimited exceptions[] = {
+        { "LRX MT x4 sáváteresztő", static_cast<int>(EqBandType::BandPass), 5, 3, 0.015,
+          { { 17, -5.1688 }, { 23, 3.4567 }, { 26, 13.8995 } }, 0.0 },
+    };
+    const auto gridHz = [](int i) { return 20.0 * std::pow(1000.0, i / 30.0); };
     for (int type = 1; type <= 11; ++type)
         for (int mode = 0; mode <= 6; ++mode)
             for (int slope = 0; slope <= 3; ++slope) {
@@ -274,8 +285,16 @@ static void testAllTypesMatchLsp() {
                 ee::Equalizer::lspReferenceIir(d, fs, b.data(), n);
                 ++combos;
                 if (!dbl) ++notDouble;
+                FloatLimited* ex = nullptr;
+                for (FloatLimited& x : exceptions) if (x.type == type && x.mode == mode && x.slope == slope) ex = &x;
+                if (ex)
+                    for (const auto& pin : ex->pinned) {
+                        const double own = dftDb(a, gridHz(pin.i), fs);
+                        CHECK(std::abs(own - pin.db) < 0.0005, "%s: a double út %.0f Hz-en %.6f dB (várt: %.4f ± 0,0005)",
+                              ex->name, gridHz(pin.i), own, pin.db);
+                    }
                 for (int i = 0; i <= 30; ++i) {
-                    const double f = 20.0 * std::pow(1000.0, i / 30.0);
+                    const double f = gridHz(i);
                     const double rb = dftDb(b, f, fs);
                     if (rb < -60.0) continue;   // a mély vágás alja nem összevethető (float zaj)
                     const double e = std::abs(dftDb(a, f, fs) - rb);
@@ -283,7 +302,9 @@ static void testAllTypesMatchLsp() {
                         worstStop = std::max(worstStop, e);
                         continue;
                     }
-                    if (e > worst) {
+                    if (ex) {
+                        ex->worst = std::max(ex->worst, e);
+                    } else if (e > worst) {
                         worst = e;
                         wType = type; wMode = mode; wSlope = slope; wF = f; wRef = rb;
                     }
@@ -293,6 +314,9 @@ static void testAllTypesMatchLsp() {
           "%d eset, mind a double úton (%d nem); −30 dB fölött a legnagyobb eltérés %.4f dB (határ 0,005; típus %d, mód %d, "
           "meredekség %d, %.0f Hz, ott %.2f dB), −60…−30 dB között %.4f dB (határ 0,2)", combos, notDouble, worst, wType, wMode,
           wSlope, wF, wRef, worstStop);
+    for (const FloatLimited& x : exceptions)
+        CHECK(x.worst < x.maxDiff, "kivétel (float referencia): %s, legnagyobb eltérés az LSP float úttól %.4f dB (határ %.3f)", x.name,
+              x.worst, x.maxDiff);
 
     // A legtöbb szakaszból álló sávból 32 darab is elfér a double kaszkádban
     ParamData d = oneBand(11, 4, 3, 1000.0f, 6.0f, 1.0f);   // létra-vágó, LRX (BT), x4
@@ -651,22 +675,30 @@ static void testEqualizerBitExact() {
 
 // Az LSP utasításkészletenkénti változatai (third_party/lsp/lsp-dsp-lib): a dsp::init() a processzor szerint választ
 // közülük, ezért a gép saját útján túl a többi csak közvetlen hívással próbálható.
-#define AQ_DOWNSAMPLERS(ns) \
+#define AQ_RESAMPLERS(ns) \
     namespace lsp::ns { \
     void downsample_2x(float*, const float*, size_t); void downsample_3x(float*, const float*, size_t); \
     void downsample_4x(float*, const float*, size_t); void downsample_6x(float*, const float*, size_t); \
-    void downsample_8x(float*, const float*, size_t); }
-AQ_DOWNSAMPLERS(generic)
+    void downsample_8x(float*, const float*, size_t); \
+    void lanczos_resample_2x2(float*, const float*, size_t); void lanczos_resample_2x3(float*, const float*, size_t); \
+    void lanczos_resample_2x4(float*, const float*, size_t); void lanczos_resample_3x2(float*, const float*, size_t); \
+    void lanczos_resample_3x3(float*, const float*, size_t); void lanczos_resample_3x4(float*, const float*, size_t); \
+    void lanczos_resample_4x2(float*, const float*, size_t); void lanczos_resample_4x3(float*, const float*, size_t); \
+    void lanczos_resample_4x4(float*, const float*, size_t); void lanczos_resample_6x2(float*, const float*, size_t); \
+    void lanczos_resample_6x3(float*, const float*, size_t); void lanczos_resample_6x4(float*, const float*, size_t); \
+    void lanczos_resample_8x2(float*, const float*, size_t); void lanczos_resample_8x3(float*, const float*, size_t); \
+    void lanczos_resample_8x4(float*, const float*, size_t); }
+AQ_RESAMPLERS(generic)
 #if defined(__x86_64__) || defined(__i386__)
-AQ_DOWNSAMPLERS(sse)
-AQ_DOWNSAMPLERS(avx)
+AQ_RESAMPLERS(sse)
+AQ_RESAMPLERS(avx)
 #define AQ_TEST_X86 1
 #elif defined(__aarch64__)
-AQ_DOWNSAMPLERS(asimd)
+AQ_RESAMPLERS(asimd)
 #endif
-#undef AQ_DOWNSAMPLERS
+#undef AQ_RESAMPLERS
 
-using DownsampleFn = void (*)(float*, const float*, size_t);
+using ResampleFn = void (*)(float*, const float*, size_t);
 
 /**
  * Az LSP mintaritkítói (a decramp és a limiter túlmintavételezése hívja őket): minden mintaszámnál a skalár változat
@@ -677,8 +709,8 @@ static void testDownsamplers() {
     std::printf("[9] Mintaritkítás (LSP downsample) utasításkészletenként = skalár, 0–300 minta\n");
     const size_t ratio[5] = { 2, 3, 4, 6, 8 };
 #define AQ_SET(ns) { lsp::ns::downsample_2x, lsp::ns::downsample_3x, lsp::ns::downsample_4x, lsp::ns::downsample_6x, lsp::ns::downsample_8x }
-    const DownsampleFn ref[5] = AQ_SET(generic);
-    struct Set { const char* name; bool runs; DownsampleFn fn[5]; };
+    const ResampleFn ref[5] = AQ_SET(generic);
+    struct Set { const char* name; bool runs; ResampleFn fn[5]; };
     const Set sets[] = {
 #ifdef AQ_TEST_X86
         { "SSE", true, AQ_SET(sse) },
@@ -713,14 +745,74 @@ static void testDownsamplers() {
 }
 
 /**
+ * Az LSP felfelé mintavételezői (Lanczos, a kimenethez hozzáadnak): 0–300 mintán a skalár változat kimenete (a kerekítés
+ * eltérhet), a kimenet utáni őrminták érintetlenek, és a bemenet végén túli (itt NaN) minta nem kerül a kimenetbe. A
+ * termék 16 és 24 bites módjait minden gépen a skalár változat adja, ezért ott nincs mit összevetni.
+ */
+static void testUpsamplers() {
+    std::printf("[11] Felfelé mintavételezés (LSP lanczos_resample) utasításkészletenként = skalár, 0–300 minta\n");
+    const char* names[15] = { "2x2", "2x3", "2x4", "3x2", "3x3", "3x4", "4x2", "4x3", "4x4", "6x2", "6x3", "6x4", "8x2", "8x3", "8x4" };
+    const size_t ratio[5] = { 2, 3, 4, 6, 8 };
+#define AQ_SET(ns) { lsp::ns::lanczos_resample_2x2, lsp::ns::lanczos_resample_2x3, lsp::ns::lanczos_resample_2x4, \
+                     lsp::ns::lanczos_resample_3x2, lsp::ns::lanczos_resample_3x3, lsp::ns::lanczos_resample_3x4, \
+                     lsp::ns::lanczos_resample_4x2, lsp::ns::lanczos_resample_4x3, lsp::ns::lanczos_resample_4x4, \
+                     lsp::ns::lanczos_resample_6x2, lsp::ns::lanczos_resample_6x3, lsp::ns::lanczos_resample_6x4, \
+                     lsp::ns::lanczos_resample_8x2, lsp::ns::lanczos_resample_8x3, lsp::ns::lanczos_resample_8x4 }
+    const ResampleFn ref[15] = AQ_SET(generic);
+    struct Set { const char* name; bool runs; ResampleFn fn[15]; };
+    const Set sets[] = {
+#ifdef AQ_TEST_X86
+        { "SSE", true, AQ_SET(sse) },
+        { "AVX", __builtin_cpu_supports("avx") != 0, AQ_SET(avx) },
+#elif defined(__aarch64__)
+        { "NEON", true, AQ_SET(asimd) },
+#endif
+        { "a gép saját útja", true, AQ_SET(dsp) },
+    };
+#undef AQ_SET
+    constexpr size_t kMaxCount = 300, kGuard = 64;
+    std::vector<float> x(kMaxCount);
+    noise(x, 1.0f, 21);
+    for (const Set& s : sets) {
+        if (!s.runs) { std::printf("  [--]   %s: ez a processzor nem tudja, kimarad\n", s.name); continue; }
+        size_t bad = 0, firstBad = 0;
+        const char* firstName = "–";
+        double worst = 0.0;
+        for (int k = 0; k < 15; ++k) {
+            std::printf("  ...    %s, %s\n", s.name, names[k]);
+            std::fflush(stdout);
+            for (size_t n = 0; n <= kMaxCount; ++n) {
+                std::vector<float> src(x.begin(), x.begin() + n);
+                src.resize(n + 16, std::numeric_limits<float>::quiet_NaN());
+                const size_t len = n * ratio[k / 3] + LSP_DSP_RESAMPLING_RSV_SAMPLES;
+                std::vector<float> want(len + kGuard, 0.0f), got;
+                std::fill(want.begin() + len, want.end(), -7.0f);
+                got = want;
+                ref[k](want.data(), src.data(), n);
+                s.fn[k](got.data(), src.data(), n);
+                bool ok = std::memcmp(&want[len], &got[len], kGuard * sizeof(float)) == 0;
+                for (size_t i = 0; i < len; ++i) {
+                    const double e = std::fabs(double(got[i]) - want[i]);
+                    ok = ok && e < 1e-6;   // NaN-ra is hamis
+                    worst = std::max(worst, e);
+                }
+                if (!ok && ++bad == 1) { firstBad = n; firstName = names[k]; }
+            }
+        }
+        CHECK(bad == 0, "%s, 2x2 … 8x4: hibás eset %zu (az első: %s, %zu minta), legnagyobb eltérés a skalártól %.2g", s.name, bad,
+              firstName, firstBad, worst);
+    }
+}
+
+/**
  * Az EQ x3-as decrampje, miközben egy sáv erősítése folyamatosan változik: az EQ ilyenkor 32 mintánként számol új
  * szűrőt, a blokk maradéka pedig rövid darab (441 mintából 25). Minden utasításkészleten a skalár mintaritkítóval
  * azonos kimenet kell.
  */
 static void testDecrampShortBlocks() {
     std::printf("[10] EQ decramp x3, csúszkahúzás közben, rövid maradékú blokkokkal (44,1 kHz)\n");
-    const auto run = [](DownsampleFn fn, size_t block) {
-        const DownsampleFn old = lsp::dsp::downsample_3x;
+    const auto run = [](ResampleFn fn, size_t block) {
+        const ResampleFn old = lsp::dsp::downsample_3x;
         ee::Equalizer eq;
         lsp::dsp::downsample_3x = fn;
         ParamData d = oneBand(1, 0, 0, 1000.0f, 6.0f, 1.0f, 0, 2);
@@ -737,7 +829,7 @@ static void testDecrampShortBlocks() {
         L.insert(L.end(), R.begin(), R.end());
         return L;
     };
-    const DownsampleFn own = lsp::dsp::downsample_3x;
+    const ResampleFn own = lsp::dsp::downsample_3x;
     for (size_t block : { 441, 480, 144, 16, 31 }) {
         const std::vector<float> want = run(lsp::generic::downsample_3x, block);
         bool ok = allFinite(want) && run(own, block) == want;
@@ -763,6 +855,7 @@ int main() {
     testEqualizerBitExact();
     testDownsamplers();
     testDecrampShortBlocks();
+    testUpsamplers();
     std::printf("\n%s (%d hiba)\n", g_fail ? "HIBÁS" : "MINDEN RENDBEN", g_fail);
     return g_fail ? 1 : 0;
 }
