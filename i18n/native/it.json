@@ -104,7 +104,7 @@
   "setup.doneApoConfigLinkOld": "The Equalizer APO configuration folder or its config.txt is a link ({path}), so for safety Aqulify did not write to it and did not update its integration. The previously installed Aqulify plugin was left in place: if Equalizer APO has been using it, the sound still passes through the old plugin. Put the folder and the file back in their real place, then run this installer again.",
   "setup.chkLaunch": "Avvia subito Aqulify",
   "setup.doneReboot": "Riavvio consigliato: ha effetto sul dispositivo audio solo dopo il riavvio.",
-  "setup.doneTray": "Aqulify è attivo nell'area di notifica: doppio clic per aprire l'interfaccia, clic destro per il menu. Disponibile anche nel menu Start.",
+  "setup.doneTray": "Una volta avviato, Aqulify è attivo nell'area di notifica: doppio clic per aprire l'interfaccia, clic destro per il menu. Disponibile anche nel menu Start.",
   "setup.failTitle": "Installazione non riuscita",
   "setup.failDetails": "Visualizza il registro di installazione per ulteriori dettagli.",
   "setup.alreadyRunning": "Il programma di installazione di Aqulify è già in esecuzione.",

@@ -102,6 +102,22 @@ inline constexpr Package kVbCablePack46 = {
 
 /** A gyártó oldala: ezt mutatjuk kézi telepítéshez és az eredet megjelöléséhez. */
 inline constexpr const wchar_t* kVbCablePage = L"www.vb-cable.com";
+/** Ugyanez megnyitható címként. Rögzített érték: a hivatkozás mindig ezt nyitja, bármi áll a lefordított szövegben. */
+inline constexpr const wchar_t* kVbCableUrl = L"https://www.vb-cable.com";
+
+/** A hangkábel oldalának szövege két részben: a sima bekezdések, és a kattintható címet tartalmazó utolsó. */
+struct PageText {
+    std::wstring plain, linked;   // linked üres: a szövegben nincs benne a cím, minden a plain-ben van
+};
+inline PageText splitPageText(const std::wstring& text) {
+    const std::wstring page = kVbCablePage;
+    const size_t at = text.find(page);
+    if (at == std::wstring::npos) return { text, L"" };
+    const size_t nl = text.rfind(L"\n\n", at);
+    const size_t from = nl == std::wstring::npos ? 0 : nl + 2;
+    return { nl == std::wstring::npos ? L"" : text.substr(0, nl),
+             text.substr(from, at - from) + L"<a>" + page + L"</a>" + text.substr(at + page.size()) };
+}
 /** A gyártó kérése szerint szó szerint, fordítás nélkül megjelenítendő mondat. */
 inline constexpr const wchar_t* kVbCableDonationLine = L"VB-CABLE is a donationware, all participations are welcome.";
 

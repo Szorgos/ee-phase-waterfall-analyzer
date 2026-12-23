@@ -1595,10 +1595,10 @@ inline void closeRunningEngine(const std::wstring& exePath) {
 }
 
 /**
- * Program indítása NEM emelt jogosultsággal egy emelt telepítőből (az Asztal shell-jén keresztül),
- * hogy a motor és a böngésző a felhasználó normál jogaival fusson.
+ * Megnyitás az Asztal shell-jén keresztül, tehát a felhasználó normál jogaival. Ha a shell nem érhető el, hamissal tér
+ * vissza, és semmit nem indít: emelt jogú tartalék itt szándékosan nincs (a böngésző soha ne fusson rendszergazdaként).
  */
-inline bool launchUnelevated(const std::wstring& exe, const std::wstring& args) {
+inline bool shellOpenUnelevated(const std::wstring& target, const std::wstring& args, const std::wstring& dir) {
     bool ok = false;
     IShellWindows* sw = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_IShellWindows,
@@ -1623,11 +1623,11 @@ inline bool launchUnelevated(const std::wstring& exe, const std::wstring& args) 
                                 if (SUCCEEDED(fv->get_Application(&app))) {
                                     IShellDispatch2* sd = nullptr;
                                     if (SUCCEEDED(app->QueryInterface(IID_IShellDispatch2, reinterpret_cast<void**>(&sd)))) {
-                                        BSTR file = SysAllocString(exe.c_str());
+                                        BSTR file = SysAllocString(target.c_str());
                                         VARIANT vArgs, vDir, vOp, vShow;
                                         VariantInit(&vArgs); VariantInit(&vDir); VariantInit(&vOp); VariantInit(&vShow);
                                         vArgs.vt = VT_BSTR; vArgs.bstrVal = SysAllocString(args.c_str());
-                                        vDir.vt = VT_BSTR; vDir.bstrVal = SysAllocString(parentDir(exe).c_str());
+                                        vDir.vt = VT_BSTR; vDir.bstrVal = SysAllocString(dir.c_str());
                                         vShow.vt = VT_I4; vShow.lVal = SW_SHOWNORMAL;
                                         ok = SUCCEEDED(sd->ShellExecute(file, vArgs, vDir, vOp, vShow));
                                         SysFreeString(file);
@@ -1651,6 +1651,15 @@ inline bool launchUnelevated(const std::wstring& exe, const std::wstring& args) 
         }
         sw->Release();
     }
+    return ok;
+}
+
+/**
+ * Program indítása NEM emelt jogosultsággal egy emelt telepítőből, hogy a motor a felhasználó normál jogaival fusson.
+ * Ha az Asztal shell-je nem érhető el, közvetlenül indítja el.
+ */
+inline bool launchUnelevated(const std::wstring& exe, const std::wstring& args) {
+    bool ok = shellOpenUnelevated(exe, args, parentDir(exe));
     if (!ok) {
         ok = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", exe.c_str(), args.c_str(), parentDir(exe).c_str(),
                                                     SW_SHOWNORMAL)) > 32;

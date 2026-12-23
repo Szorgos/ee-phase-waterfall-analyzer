@@ -469,13 +469,15 @@ int runUninstall(bool silent) {
 enum Page { kWelcome, kOptions, kCable, kProgress, kFinish };
 enum Ctl : int {
     IDC_BACK = 1001, IDC_NEXT, IDC_CANCEL, IDC_BROWSE, IDC_DIR, IDC_CHK_APO, IDC_CHK_DLAPO, IDC_CHK_AUTO,
-    IDC_CHK_DESK, IDC_CHK_LAUNCH, IDC_CHK_REBOOT, IDC_PROGRESS, IDC_LOG, IDC_PHASE, IDC_CHK_CABLE
+    IDC_CHK_DESK, IDC_CHK_LAUNCH, IDC_CHK_REBOOT, IDC_PROGRESS, IDC_LOG, IDC_PHASE, IDC_CHK_CABLE,
+    IDC_CABLE_LINK
 };
-// Az ablak belső magassága és az alsó gombsor helye. A magasság 450 volt: a hangkábel saját oldala (a gyártó által
-// kért sorokkal) és a hosszabb záró szöveg miatt nőtt 30 képponttal; a többi oldal elrendezése változatlan.
+// Az ablak belső magassága és az alsó gombsor helye. A hangkábel saját oldala (a gyártó által kért sorokkal) és a
+// leghosszabb záró szöveg szabja meg: 125% fölött a betűk kerekítése miatt a szöveg az aránynál több helyet kér, és a
+// hosszabb nyelveknek 150%-on is el kell férniük. A többi oldal elrendezése ettől nem változik.
 // Ha így nem fér el a munkaterületen (például 200%-os nagyításnál), az elrendezés arányosan kisebb lesz (wizard_layout.hpp).
 constexpr int kClientW = 620;
-constexpr int kClientH = 480;
+constexpr int kClientH = 516;
 constexpr int kButtonsY = kClientH - 46;
 constexpr int kSeparatorY = kClientH - 58;
 constexpr UINT WM_INST_LOG = WM_APP + 10;
@@ -568,6 +570,34 @@ private:
         return c;
     }
 
+    /** A hangkábel oldalának szövege; a gyártó címe kattintható. Ha a hivatkozás nem hozható létre, sima szövegként marad. */
+    void addCableText(const std::wstring& text) {
+        constexpr int kX = 28, kY = 144, kW = 564, kH = 118;
+        const cable::PageText t = cable::splitPageText(text);
+        HWND link = t.linked.empty() ? nullptr
+                                     : add(WC_LINK, t.linked.c_str(), WS_TABSTOP | LWS_NOPREFIX, kX, kY, kW, kH, IDC_CABLE_LINK, nullptr);
+        if (!link) {
+            add(L"STATIC", text.c_str(), SS_LEFT, kX, kY, kW, kH, 0, &pCable_);
+            return;
+        }
+        // A sima bekezdések magassága a betűtől és a nyelvtől függ: megmérjük, és egy üres sor után jön a hivatkozásos rész
+        int top = 0;
+        if (!t.plain.empty()) {
+            RECT r{ 0, 0, S(kW), 0 }, line{ 0, 0, S(kW), 0 };
+            HDC dc = GetDC(hwnd_);
+            HGDIOBJ old = SelectObject(dc, font_);
+            DrawTextW(dc, t.plain.c_str(), -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+            DrawTextW(dc, L"A", -1, &line, DT_CALCRECT | DT_SINGLELINE);
+            SelectObject(dc, old);
+            ReleaseDC(hwnd_, dc);
+            HWND plain = add(L"STATIC", t.plain.c_str(), SS_LEFT | SS_NOPREFIX, kX, kY, kW, kH, 0, &pCable_);
+            SetWindowPos(plain, nullptr, 0, 0, S(kW), r.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            top = r.bottom + line.bottom;
+        }
+        SetWindowPos(link, nullptr, S(kX), S(kY) + top, S(kW), S(kH) - top, SWP_NOZORDER | SWP_NOACTIVATE);
+        pCable_.push_back(link);
+    }
+
     void createControls() {
         // Közös gombok
         btnBack_ = add(L"BUTTON", T(Msg::btn_back).c_str(), WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 300, kButtonsY, 96, 30, IDC_BACK, nullptr);
@@ -603,15 +633,14 @@ private:
         // Ha a kábel be van jegyezve, de hangeszköze nincs: nem azt írjuk, hogy nincs teendő, hanem hogy újraindítás
         // kell, és az újratelepítés is választható marad
         const bool noDevice = cablePresence_ == cable::Presence::NoDevice;
-        add(L"STATIC", T(noDevice ? Msg::setup_cableNoDevice : Msg::setup_cableText, "url", cable::kVbCablePage).c_str(), SS_LEFT, 28,
-            144, 564, 104, 0, &pCable_);
+        addCableText(T(noDevice ? Msg::setup_cableNoDevice : Msg::setup_cableText, "url", cable::kVbCablePage));
         chkCable_ = add(L"BUTTON", T(noDevice ? Msg::setup_chkCableAgain : Msg::setup_chkCable).c_str(),
-                        WS_TABSTOP | BS_AUTOCHECKBOX | BS_MULTILINE, 28, 252, 570, 34, IDC_CHK_CABLE, &pCable_);
-        lblCablePresent_ = add(L"STATIC", T(Msg::setup_cablePresent).c_str(), SS_LEFT, 28, 258, 564, 24, 0, &pCable_);
+                        WS_TABSTOP | BS_AUTOCHECKBOX | BS_MULTILINE, 28, 266, 570, 34, IDC_CHK_CABLE, &pCable_);
+        lblCablePresent_ = add(L"STATIC", T(Msg::setup_cablePresent).c_str(), SS_LEFT, 28, 272, 564, 24, 0, &pCable_);
         const std::wstring cableNote = aq_i18n::fmtw(
             Msg::setup_cableNote, { { "donation", aq_i18n::narrow(std::wstring(cable::kVbCableDonationLine)) },
                                     { "licence", "vb-audio.com/Services/licensing.htm" } });
-        lblCableNote_ = add(L"STATIC", cableNote.c_str(), SS_LEFT, 28, 294, 564, 120, 0, &pCable_);
+        lblCableNote_ = add(L"STATIC", cableNote.c_str(), SS_LEFT, 28, 306, 564, 138, 0, &pCable_);
 
         // 3. Folyamat
         lblPhase_ = add(L"STATIC", T(Msg::setup_preparing).c_str(), SS_LEFT, 28, 104, 570, 22, IDC_PHASE, &pProgress_);
@@ -623,7 +652,7 @@ private:
 
         // 4. Befejezés
         lblFinTitle_ = add(L"STATIC", L"", SS_LEFT, 28, 104, 560, 32, 0, &pFinish_, fontBig_);
-        lblFinText_ = add(L"STATIC", L"", SS_LEFT, 28, 144, 560, kSeparatorY - 222, 0, &pFinish_);
+        lblFinText_ = add(L"STATIC", L"", SS_LEFT, 28, 144, 560, kSeparatorY - 214, 0, &pFinish_);
         chkLaunch_ = add(L"BUTTON", T(Msg::setup_chkLaunch).c_str(), WS_TABSTOP | BS_AUTOCHECKBOX, 28, kSeparatorY - 68, 560, 24,
                          IDC_CHK_LAUNCH, &pFinish_);
         chkReboot_ = add(L"BUTTON", T(Msg::setup_chkReboot).c_str(),
@@ -816,6 +845,14 @@ private:
                 SetBkColor(dc, GetSysColor(COLOR_WINDOW));
                 return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
             }
+            case WM_NOTIFY: {
+                // Kattintás vagy Enter a gyártó címén. Ha a böngésző nem nyitható meg normál joggal, nem történik semmi:
+                // a cím az oldalon olvasható marad
+                const NMHDR* n = reinterpret_cast<const NMHDR*>(lp);
+                if (n->idFrom == IDC_CABLE_LINK && (n->code == NM_CLICK || n->code == NM_RETURN))
+                    shellOpenUnelevated(cable::kVbCableUrl, L"", L"");
+                return 0;
+            }
             case WM_COMMAND:
                 switch (LOWORD(wp)) {
                     case IDC_NEXT:
@@ -948,7 +985,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     g_dpi = GetDeviceCaps(dc, LOGPIXELSX);
     ReleaseDC(nullptr, dc);
 
-    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES };
+    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES | ICC_LINK_CLASS };
     InitCommonControlsEx(&icc);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     // Nyelv: a felületen korábban választott (frissítéskor), különben a Windows megjelenítési nyelve

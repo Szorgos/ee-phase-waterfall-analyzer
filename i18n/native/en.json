@@ -104,7 +104,7 @@
   "setup.doneApoConfigLink": "The Equalizer APO configuration folder or its config.txt is a link ({path}), so for safety Aqulify did not write to it and was not added to the chain: it runs in analyzer mode (the DSP settings do not affect the sound). Put the folder and the file back in their real place, then run this installer again.",
   "setup.doneApoConfigLinkOld": "The Equalizer APO configuration folder or its config.txt is a link ({path}), so for safety Aqulify did not write to it and did not update its integration. The previously installed Aqulify plugin was left in place: if Equalizer APO has been using it, the sound still passes through the old plugin. Put the folder and the file back in their real place, then run this installer again.",
   "setup.doneReboot": "Equalizer APO has just been installed: it takes effect on the audio device only after a restart.",
-  "setup.doneTray": "Aqulify runs in the taskbar (notification area): double-click opens the interface, right-click opens the menu. It is also available from the Start menu.",
+  "setup.doneTray": "Once started, Aqulify runs in the taskbar (notification area): double-click opens the interface, right-click opens the menu. You can also start it from the Start menu.",
   "setup.failTitle": "The installation failed",
   "setup.failDetails": "See the installation log for details.",
   "setup.alreadyRunning": "The Aqulify installer is already running.",

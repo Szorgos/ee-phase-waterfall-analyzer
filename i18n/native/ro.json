@@ -104,7 +104,7 @@
   "setup.doneApoConfigLink": "The Equalizer APO configuration folder or its config.txt is a link ({path}), so for safety Aqulify did not write to it and was not added to the chain: it runs in analyzer mode (the DSP settings do not affect the sound). Put the folder and the file back in their real place, then run this installer again.",
   "setup.doneApoConfigLinkOld": "The Equalizer APO configuration folder or its config.txt is a link ({path}), so for safety Aqulify did not write to it and did not update its integration. The previously installed Aqulify plugin was left in place: if Equalizer APO has been using it, the sound still passes through the old plugin. Put the folder and the file back in their real place, then run this installer again.",
   "setup.doneReboot": "Equalizer APO tocmai a fost instalat: va intra în vigoare pe dispozitivul audio numai după repornire.",
-  "setup.doneTray": "Aqulify rulează în bara de activități (zona de notificare): dublu clic deschide interfața, clic dreapta deschide meniul. Este accesibil și din meniul Start.",
+  "setup.doneTray": "După pornire, Aqulify rulează în bara de activități (zona de notificare): dublu clic deschide interfața, clic dreapta deschide meniul. Este accesibil și din meniul Start.",
   "setup.failTitle": "Instalarea a eșuat",
   "setup.failDetails": "Consultați jurnalul de instalare pentru detalii.",
   "setup.alreadyRunning": "Programul de instalare Aqulify rulează deja.",

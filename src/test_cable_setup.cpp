@@ -287,6 +287,19 @@ int main() {
               "a gyártó által kért mondat szó szerinti");
     }
 
+    {
+        CHECK(std::wstring(cable::kVbCableUrl) == L"https://www.vb-cable.com" &&
+                  std::wstring(cable::kVbCableUrl) == std::wstring(L"https://") + cable::kVbCablePage,
+              "a megnyitott cím rögzített, és ugyanaz, mint ami az oldalon olvasható");
+        const cable::PageText t = cable::splitPageText(L"Első.\n\nMásodik.\n\nA gyártó (www.vb-cable.com) oldala.");
+        CHECK(t.plain == L"Első.\n\nMásodik." && t.linked == L"A gyártó (<a>www.vb-cable.com</a>) oldala.",
+              "az oldal szövege: csak az utolsó bekezdésben a cím lesz kattintható");
+        const cable::PageText one = cable::splitPageText(L"Lásd: www.vb-cable.com");
+        CHECK(one.plain.empty() && one.linked == L"Lásd: <a>www.vb-cable.com</a>", "egyetlen bekezdés: az egész a hivatkozásos rész");
+        const cable::PageText none = cable::splitPageText(L"Nincs benne cím.");
+        CHECK(none.plain == L"Nincs benne cím." && none.linked.empty(), "cím nélküli szöveg: változatlan, hivatkozás nélkül");
+    }
+
     // ---------------------------------------------------------------- 3. felismerés
     std::printf("\n[3] Felismerés: csak a VB-CABLE számít, a gyártó más eszközei nem\n");
     CHECK(cable::isVbCableName(L"VB-Audio Virtual Cable"), "„VB-Audio Virtual Cable”: a kábel");
@@ -797,14 +810,16 @@ int main() {
     {
         using layout::fitDpi;
         using layout::scaled;
-        const int W = 620, H = 480, ncW = 16, ncH = 39;
+        const int W = 620, H = 516, ncW = 16, ncH = 39;
         auto fits = [&](int d, int aw, int ah) { return scaled(W, d) + ncW <= aw && scaled(H, d) + ncH <= ah; };
         CHECK(scaled(480, 96) == 480 && scaled(480, 192) == 960 && scaled(13, 144) == MulDiv(13, 144, 96) && scaled(46, 120) == MulDiv(46, 120, 96),
               "a méretezés a rendszerével azonos kerekítésű");
         CHECK(fitDpi(96, W, H, ncW, ncH, 1920, 1032) == 96, "100%%, 1920×1080: változatlan");
         CHECK(fitDpi(192, W, H, ncW, ncH, 3840, 2064) == 192, "200%%, 3840×2160: változatlan");
-        CHECK(fitDpi(192, W, H, ncW, ncH, 1920, 1000) == 192, "200%%, 1920×1080 (munkaterület 1000 magas): még elfér, változatlan");
-        int d = fitDpi(192, W, H, ncW, ncH, 1366, 688);
+        CHECK(fitDpi(144, W, H, ncW, ncH, 1920, 1008) == 144, "150%%, 1920×1080: változatlan");
+        int d = fitDpi(192, W, H, ncW, ncH, 1920, 1000);
+        CHECK(d >= 173 && d < 192 && fits(d, 1920, 1000) && !fits(d + 1, 1920, 1000), "200%%, 1920×1080: legalább 180%%-os marad, és elfér (%d)", d);
+        d = fitDpi(192, W, H, ncW, ncH, 1366, 688);
         CHECK(d < 192 && fits(d, 1366, 688) && !fits(d + 1, 1366, 688), "200%%, 1366×768: kisebb, a legnagyobb, ami elfér (%d)", d);
         d = fitDpi(240, W, H, ncW, ncH, 1920, 1000);
         CHECK(d < 240 && fits(d, 1920, 1000) && !fits(d + 1, 1920, 1000), "250%%, 1920×1080: kisebb, a legnagyobb, ami elfér (%d)", d);

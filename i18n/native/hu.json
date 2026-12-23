@@ -104,7 +104,7 @@
   "setup.doneApoConfigLink": "Az Equalizer APO beállítási mappája vagy a config.txt fájlja hivatkozás ({path}), ezért az Aqulify biztonsági okból nem írt bele, és nem épült be a láncába: analizátor módban fut (a DSP beállítások nem hatnak a hangra). Állítsd vissza a mappát és a fájlt a valódi helyére, majd futtasd újra ezt a telepítőt.",
   "setup.doneApoConfigLinkOld": "Az Equalizer APO beállítási mappája vagy a config.txt fájlja hivatkozás ({path}), ezért az Aqulify biztonsági okból nem írt bele, és a beépülését nem frissítette. A korábban telepített Aqulify plugin a helyén maradt: ha az Equalizer APO eddig használta, a hang továbbra is a régi pluginon megy át. Állítsd vissza a mappát és a fájlt a valódi helyére, majd futtasd újra ezt a telepítőt.",
   "setup.doneReboot": "Az Equalizer APO most települt: a hangeszközön csak újraindítás után lép életbe.",
-  "setup.doneTray": "Az Aqulify a tálcán (értesítési területen) fut: dupla kattintás nyitja a felületet, jobb kattintás a menüt. A Start menüből is elérhető.",
+  "setup.doneTray": "Az Aqulify indítás után a tálcán (értesítési területen) fut: dupla kattintás nyitja a felületet, jobb kattintás a menüt. A Start menüből is indítható.",
   "setup.failTitle": "A telepítés nem sikerült",
   "setup.failDetails": "A részletek a telepítési naplóban láthatók.",
   "setup.alreadyRunning": "Az Aqulify telepítője már fut.",
