@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, ClipboardCheck, Download, HelpCircle, Rota
 import { PromptDialog } from "@/components/PromptDialog";
 import { saveCurrentRoomAsProfile } from "@/dsp/importApply";
 import { triggerTextDownload } from "@/dsp/presets";
+import { seriesUsesPhoneMic } from "@/dsp/storedMeasurement";
 import {
   activeRoomResult,
   computeRoomAbMidbandDeltaDb,
@@ -43,17 +44,21 @@ function SubsonicRecommendationRow({ t, result }: { t: T; result: MeasurementRes
   const undo = useDspStore((s) => s.subsonicUndo);
   const apply = useDspStore((s) => s.applySubsonicRecommendation);
   const revert = useDspStore((s) => s.undoSubsonicRecommendation);
-  const rec = subsonicRecommendation(result);
-  if (!cap || !rec) return null;
-  const state = engineHz === null ? null : subsonicRecState(engineHz, rec.hz);
+  // Telefonos ponttal a „hangfal alsó határa” a telefon útjának levágása is lehet: ilyenkor nincs javaslat. A korábban
+  // alkalmazott mélyvágás visszavonása megmarad.
+  const rec = seriesUsesPhoneMic(result) ? null : subsonicRecommendation(result);
+  if (!cap || (!rec && undo === null)) return null;
+  const state = !rec || engineHz === null ? null : subsonicRecState(engineHz, rec.hz);
   return (
     <div className="flex flex-col gap-1.5 border-t border-border pt-2" data-testid="subsonic-rec">
       <span className="font-medium text-ink">{t("subrec.title")}</span>
-      <p className="m-0 text-[11px] text-ink-muted" data-testid="subsonic-rec-text">
-        {rec.lowHz > 0
-          ? t("subrec.text", { hz: rec.hz, low: Math.round(rec.lowHz) })
-          : t("subrec.textNoLow", { hz: rec.hz })}
-      </p>
+      {rec && (
+        <p className="m-0 text-[11px] text-ink-muted" data-testid="subsonic-rec-text">
+          {rec.lowHz > 0
+            ? t("subrec.text", { hz: rec.hz, low: Math.round(rec.lowHz) })
+            : t("subrec.textNoLow", { hz: rec.hz })}
+        </p>
+      )}
       {state !== null && (
         <p className="m-0 text-[11px] text-ink" role="status" data-testid="subsonic-rec-state">
           {state === "set"
@@ -63,17 +68,19 @@ function SubsonicRecommendationRow({ t, result }: { t: T; result: MeasurementRes
               : t(state === "higher" ? "subrec.stateHigher" : "subrec.stateLower", { cur: engineHz! })}
         </p>
       )}
-      <div className="grid grid-cols-2 gap-1.5">
-        <button
-          type="button"
-          className="aq-btn h-[30px]"
-          disabled={state === "set"}
-          onClick={() => apply(rec.hz)}
-          data-testid="btn-subsonic-rec-apply"
-        >
-          <CheckCircle2 size={13} aria-hidden="true" />
-          <span className="truncate">{t("subrec.apply", { hz: rec.hz })}</span>
-        </button>
+      <div className={rec ? "grid grid-cols-2 gap-1.5" : "grid gap-1.5"}>
+        {rec && (
+          <button
+            type="button"
+            className="aq-btn h-[30px]"
+            disabled={state === "set"}
+            onClick={() => apply(rec.hz)}
+            data-testid="btn-subsonic-rec-apply"
+          >
+            <CheckCircle2 size={13} aria-hidden="true" />
+            <span className="truncate">{t("subrec.apply", { hz: rec.hz })}</span>
+          </button>
+        )}
         <button
           type="button"
           className="aq-btn h-[30px]"
@@ -89,7 +96,7 @@ function SubsonicRecommendationRow({ t, result }: { t: T; result: MeasurementRes
           </span>
         </button>
       </div>
-      <p className="m-0 text-[11px] text-ink-subtle">{t("subrec.hint")}</p>
+      {rec && <p className="m-0 text-[11px] text-ink-subtle">{t("subrec.hint")}</p>}
     </div>
   );
 }
@@ -161,6 +168,8 @@ export function CorrectionPanel({ t }: { t: T }) {
     const payload = {
       ...data,
       points: result.points?.map(({ mic_id: _micId, ...p }) => p),
+      // A mikrofon azonosítója nem kerül a fájlba, ezért a sorozat telefonos voltát a meglévő `remote_mic` viszi
+      remote_mic: seriesUsesPhoneMic(result) || undefined,
       cal_file: room.cal?.fileName ?? result.cal_file ?? null,
       eq_mode: room.eqMode,
       ...(curSmoothing !== null ? { correction_smoothing: curSmoothing } : {}),

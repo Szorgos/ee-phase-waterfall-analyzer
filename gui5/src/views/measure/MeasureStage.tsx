@@ -11,7 +11,7 @@ import {
   smoothingToFraction,
   type DisplaySmoothing,
 } from "@/dsp/roomSmoothing";
-import { updatedText } from "@/dsp/storedMeasurement";
+import { resultUsesPhoneMic, updatedText } from "@/dsp/storedMeasurement";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { lrBassFields, roomCurveSmoothing, useToolsStore, type RoomSmoothing } from "@/store/toolsStore";
@@ -614,6 +614,11 @@ function ResponseSummary({ t }: { t: T }) {
           <span>{t("meas.details")}</span>
         </button>
       </div>
+      {resultUsesPhoneMic(result) && (
+        <p className="m-0 mt-1 text-[11px] text-ink-muted" data-testid="meas-phone-low">
+          {t("meas.phoneLowNotice")}
+        </p>
+      )}
       {open && (
         <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 font-mono text-[11px] text-ink-muted tabular-nums">
           <span>SNR {result.snr_db.toFixed(1)} dB</span>
