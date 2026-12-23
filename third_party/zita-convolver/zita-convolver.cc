@@ -10,6 +10,10 @@
 //  storing ST_IDLE (was: _pthr afterwards), and _stat is atomic instead of
 //  volatile, so the owner may delete the object once check_stop() is true.
 //
+//  Modified 2026-12-23 for Aqulify: Convproc::partial() gives the output for the
+//  samples of an incomplete block (Convlevel::readpartial()), without advancing
+//  any state.
+//
 //  This program is free software; you can redistribute it and/or modify
 //  it under the terms of the GNU General Public License as published by
 //  the Free Software Foundation; either version 3 of the License, or
@@ -372,6 +376,23 @@ Convproc::tailonly (uint32_t n_samples)
 		}
 	}
 	return f;
+}
+
+bool
+Convproc::partial (uint32_t n_samples)
+{
+	/* Only with the first level in the calling thread (_minpart == _quantum) */
+	if (_state != ST_PROC || _minpart != _quantum || n_samples > _minpart) {
+		return false;
+	}
+	for (uint32_t k = 0; k < _nout; k++) {
+		memset (_outbuff[k], 0, n_samples * sizeof (float));
+	}
+	_convlev[0]->readpartial (n_samples);
+	for (uint32_t k = 1; k < _nlevels; k++) {
+		_convlev[k]->readtail (n_samples);
+	}
+	return true;
 }
 
 int
@@ -930,6 +951,77 @@ Convlevel::readout ()
 	}
 
 	return (_wait > 1) ? _bits : 0;
+}
+
+void
+Convlevel::readpartial (uint32_t n_samples)
+{
+	/* process () + readout () for a block of which only n_samples have arrived.
+	 * No state is advanced: the spectrum goes to the slot which process ()
+	 * will overwrite with the complete block, and Y->_buff is only read. */
+	uint32_t const opi1 = (_opind + 1) % 3;
+
+	for (Inpnode const* X = _inp_list; X; X = X->_next) {
+		memcpy (_time_data, _inpbuff[X->_inp] + _inpoffs, n_samples * sizeof (float));
+		memset (_time_data + n_samples, 0, (2 * _parsize - n_samples) * sizeof (float));
+		fftwf_execute_dft_r2c (_plan_r2c, _time_data, X->_ffta[_ptind]);
+#ifdef ENABLE_VECTOR_MODE
+		if (_options & OPT_VECTOR_MODE) {
+			fftswap (X->_ffta[_ptind]);
+		}
+#endif
+	}
+
+	for (Outnode const* Y = _out_list; Y; Y = Y->_next) {
+		memset (_freq_data, 0, (_parsize + 1) * sizeof (fftwf_complex));
+		for (Macnode const* M = Y->_list; M; M = M->_next) {
+			Inpnode const* X = M->_inpn;
+			uint32_t       i = _ptind;
+			for (uint32_t j = 0; j < _npar; j++) {
+				fftwf_complex const* const ffta = X->_ffta[i];
+				fftwf_complex const* const fftb = M->_link ? M->_link->_fftb[j] : M->_fftb[j];
+				if (fftb) {
+#ifdef ENABLE_VECTOR_MODE
+					if (_options & OPT_VECTOR_MODE) {
+						FV4 const* A = (FV4 const*)ffta;
+						FV4 const* B = (FV4 const*)fftb;
+						FV4*       D = (FV4*)_freq_data;
+						for (uint32_t k = 0; k < _parsize; k += 4) {
+							D[0] += A[0] * B[0] - A[1] * B[1];
+							D[1] += A[0] * B[1] + A[1] * B[0];
+							A += 2;
+							B += 2;
+							D += 2;
+						}
+						_freq_data[_parsize][0] += ffta[_parsize][0] * fftb[_parsize][0];
+						_freq_data[_parsize][1] = 0;
+					} else
+#endif
+					{
+						for (uint32_t k = 0; k <= _parsize; k++) {
+							_freq_data[k][0] += ffta[k][0] * fftb[k][0] - ffta[k][1] * fftb[k][1];
+							_freq_data[k][1] += ffta[k][0] * fftb[k][1] + ffta[k][1] * fftb[k][0];
+						}
+					}
+				}
+				if (i == 0) {
+					i = _npar;
+				}
+				i--;
+			}
+		}
+#ifdef ENABLE_VECTOR_MODE
+		if (_options & OPT_VECTOR_MODE) {
+			fftswap (_freq_data);
+		}
+#endif
+		fftwf_execute_dft_c2r (_plan_c2r, _freq_data, _time_data);
+		float const* const p = Y->_buff[opi1];
+		float* const       q = _outbuff[Y->_out];
+		for (uint32_t k = 0; k < n_samples; k++) {
+			q[k] += p[k] + _time_data[k];
+		}
+	}
 }
 
 int
