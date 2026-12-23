@@ -10,6 +10,7 @@ import {
   Sparkles,
   Wrench,
 } from "lucide-react";
+import { HelpLink } from "@/help/HelpLink";
 import { translate } from "@/i18n";
 import { useAppStore, type ToolsPage } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
@@ -93,6 +94,7 @@ function ToolsStage() {
               {t("imp.title")}
             </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.autoEqDesc")}</p>
+            <HelpLink topic="tool.autoeq" short />
           </div>
           <div className="grid gap-2 pt-2 border-t border-border">
             <button
@@ -126,6 +128,7 @@ function ToolsStage() {
               {t("meas.cardTitle")}
             </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("meas.cardDesc")}</p>
+            <HelpLink topic="tool.room" short />
           </div>
           <div className="grid gap-2 pt-2 border-t border-border">
             {/* F3: a mérés és az elemzés az Eszközök › Mérés nézetben; kapcsolat nélkül is megnyitható (utolsó eredmény) */}
@@ -158,6 +161,7 @@ function ToolsStage() {
               {t("hpc.cardTitle")}
             </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("hpc.cardDesc")}</p>
+            <HelpLink topic="tool.compare" short />
           </div>
           <div className="grid gap-2 pt-2 border-t border-border">
             <button
@@ -186,6 +190,7 @@ function ToolsStage() {
               {t("remote.title")}
             </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.remoteDesc")}</p>
+            <HelpLink topic="tool.remote" short />
           </div>
           <div className="grid gap-2 pt-2 border-t border-border">
             <button
@@ -230,6 +235,7 @@ function ToolsStage() {
               {t("burnin.title")}
             </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("tools.burnInDesc")}</p>
+            <HelpLink topic="tool.burnin" short />
           </div>
           <div className="grid gap-2 pt-2 border-t border-border">
             <button
@@ -263,6 +269,7 @@ function ToolsStage() {
               {t("profile.autoSwitch")}
             </h2>
             <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("profile.autoDesc")}</p>
+            <HelpLink topic="tool.autoprofile" short />
           </div>
           <div className="grid gap-2 pt-2 border-t border-border">
             <button
@@ -297,6 +304,7 @@ function ToolsStage() {
                 {t("sq.title")}
               </h2>
               <p className="m-0 text-[12px] text-ink-muted leading-relaxed">{t("sq.desc")}</p>
+            <HelpLink topic="tool.quality" short />
             </div>
             <div className="grid gap-2 pt-2 border-t border-border">
               <button

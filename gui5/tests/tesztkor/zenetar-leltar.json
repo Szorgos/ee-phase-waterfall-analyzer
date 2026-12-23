@@ -1,5 +1,10 @@
 {
  "Zenetár – eszköztár": {
+  "help-link-library.albums": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "lib-subtab-albums": {
    "fajta": "valaszto",
    "uzenet": "library_albums"

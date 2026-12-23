@@ -7,6 +7,11 @@
   "btn-open-error-report": {
    "fajta": "gomb",
    "uzenet": "error_report_preview"
+  },
+  "btn-open-help": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   }
  },
  "Felső sáv – „…” menü, legkeskenyebb fokozat": {
@@ -25,6 +30,11 @@
   "menu-target-trigger": {
    "fajta": "lenyito",
    "uzenet": null
+  },
+  "btn-open-help": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   }
  },
  "Felső sáv – almenü: menu-target-trigger": {

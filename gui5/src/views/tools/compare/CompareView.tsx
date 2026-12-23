@@ -1,5 +1,6 @@
 import { ArrowLeft, Headphones, Tags, Waves } from "lucide-react";
 import type { TolerancePreset } from "@/dsp/targetBand";
+import { HelpLink } from "@/help/HelpLink";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import type { ViewSlots } from "@/types/layout";
@@ -46,6 +47,7 @@ function CompareToolbar() {
         <Headphones size={14} className="text-accent shrink-0" aria-hidden="true" />
         <span>{t("hpc.pageTitle")}</span>
       </div>
+      <HelpLink topic="tool.compare" short />
 
       {/* Normalizálás */}
       <label className="flex items-center gap-1.5 text-[11.5px] text-ink-muted">

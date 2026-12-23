@@ -1,0 +1,49 @@
+---
+id: gorbek-olvasasa
+title: "How to read the measurement curves"
+lang: en
+group: meres
+order: 1
+platforms: [linux, pi, windows, macos]
+keywords: [measurement, curve, frequency response, phase, waterfall, decay]
+phrases: [what does the curve mean, I do not understand the measurement, is my result good, read the graph after measuring]
+related: [elso-szobameres, ellenorzo-meres, mikrofon-kalibracio]
+checked: 15b7bf5
+---
+
+**In short:** the frequency response answers most questions; the other views show when a sound arrives and how long it lasts.
+
+## What is it for?
+After a measurement the program draws several curves from the same recording. Each one answers a different question: which
+sound is strong, which one is late, and what rings too long in the room.
+
+## When to use it
+After a room measurement, if you want to understand why you got this correction, or where to put the speaker.
+
+## The views
+- [Frequency response](ui:meas.view.response) – how loud each sound is. Bass is on the left, treble on the right. This is the
+  most important one.
+- [Phase](ui:meas.view.phase) and [Group delay](ui:meas.view.group_delay) – which sound reaches your ears later.
+- [Windowed (FDW)](ui:meas.view.fdw) – the same without most of the reflections: it shows the speaker more than the room.
+- [Energy–time](ui:meas.view.etc) – the spikes are reflections. The further right they are, the later they arrive.
+- [Step response](ui:meas.view.step) – how the speaker follows a sudden sound.
+- [Waterfall](ui:meas.view.csd) – where a long ridge remains, that sound hums in the room for a long time.
+- [Reverberation times](ui:meas.view.acoustics) – how long the sound takes to fade, band by band.
+
+## Steps
+1. On the [Tools](ui:nav.tools) page, press [Open measurement](ui:meas.cardOpen).
+2. Choose a view above the graph. Start with [Frequency response](ui:meas.view.response).
+3. Look at the **bass**, below 300 Hz. A wide hump is a boomy sound, a deep valley is a missing one.
+4. Move the cursor to a point: the program shows the frequency and the level. A click locks the cursor.
+5. If the curve is too hairy, choose a stronger [Smoothing](ui:meas.smooth.label) value. This only smooths the picture.
+6. The [Help: how to read it](ui:meas.helpTitle) section always explains the view you have open.
+
+## Common mistakes
+- **You want to flatten every small tooth.** Your ears notice wide differences, and hardly notice narrow valleys.
+- **You worry about a 1–2 dB difference.** In a room, swings of 10 dB are common.
+- **You look at one point only.** A few centimetres away the curve is different. The average of several points tells you
+  more.
+
+## Limits
+- Without a calibration file, the curve also contains the errors of the microphone.
+- The part below 20 Hz is outside the range of the test sound, so it is not reliable.

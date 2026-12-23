@@ -1,0 +1,243 @@
+/* Súgó: ablak és a nézetekben álló kis hivatkozás. Külön fájl, csak a téma tokenjeit használja (DESIGN.md 3–4. pont). */
+.aq-help-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: var(--fs-xs);
+  text-align: start;
+  cursor: pointer;
+}
+
+/* Eszköztárban a sor közepén áll */
+.aq-help-link[data-short] {
+  margin-block: auto;
+}
+
+.aq-help-link > svg {
+  flex-shrink: 0;
+}
+
+.aq-help-link:hover > span {
+  text-decoration: underline;
+}
+
+.aq-dialog-popup.aq-help-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(980px, calc(100vw - 32px));
+  height: min(720px, calc(100vh - 32px));
+  overflow: hidden;
+  border-radius: var(--r-card);
+}
+
+.aq-help-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.aq-help-body {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+}
+
+.aq-help-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.aq-help-search-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
+}
+
+.aq-help-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.aq-help-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aq-help-list h3 {
+  margin: 12px 0 4px;
+  padding-inline: 8px;
+  color: var(--ink-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.aq-help-list section:first-child h3 {
+  margin-top: 4px;
+}
+
+.aq-help-item {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  text-align: start;
+  cursor: pointer;
+}
+
+.aq-help-item:hover {
+  background-color: var(--surface-2);
+}
+
+.aq-help-item[aria-current="page"] {
+  background-color: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+  font-weight: 600;
+}
+
+.aq-help-pane {
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 16px 20px;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-ctl);
+  background-color: var(--surface-0);
+}
+
+.aq-help-article,
+.aq-help-ai {
+  max-width: 68ch;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+:is(.aq-help-article, .aq-help-ai) h2 {
+  margin: 0 0 10px;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.aq-help-article h3 {
+  margin: 20px 0 6px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+:is(.aq-help-article, .aq-help-ai) p {
+  margin: 0 0 8px;
+}
+
+.aq-help-article :is(ul, ol) {
+  margin: 0 0 8px;
+  padding-inline-start: 22px;
+}
+
+.aq-help-article ul {
+  list-style: disc;
+}
+
+.aq-help-article ol {
+  list-style: decimal;
+}
+
+.aq-help-article li {
+  margin-bottom: 4px;
+}
+
+.aq-help-article li > p {
+  margin: 0 0 2px;
+}
+
+/* A képernyőn látható felirat: keret és félkövér betű, nem csak szín */
+.aq-help-ui {
+  padding: 0 4px;
+  border: var(--stroke) solid var(--border);
+  border-radius: var(--r-sm);
+  background-color: var(--surface-1);
+  font-weight: 600;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.aq-help-popup .aq-help-note {
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.aq-help-related {
+  margin-top: 20px;
+  padding-top: 4px;
+  border-top: var(--stroke) solid var(--border);
+}
+
+.aq-help-related .aq-help-item {
+  color: var(--accent-text);
+}
+
+.aq-help-ai {
+  display: flex;
+  flex-direction: column;
+  max-width: none;
+  min-height: 100%;
+}
+
+.aq-help-ai label {
+  margin: 4px 0;
+  color: var(--ink-muted);
+  font-size: var(--fs-sm);
+}
+
+textarea.aq-text-input.aq-help-ai-question {
+  min-height: 54px;
+  resize: vertical;
+}
+
+textarea.aq-text-input.aq-help-ai-preview {
+  flex: 1;
+  min-height: 200px;
+  margin-bottom: 8px;
+  background-color: var(--surface-1);
+}
+
+.aq-help-ai-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--fs-sm);
+}
+
+@media (max-width: 760px) {
+  .aq-help-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+  }
+}

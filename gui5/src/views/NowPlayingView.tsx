@@ -1,4 +1,5 @@
 import { QueuePanel } from "@/components/QueuePanel";
+import { HelpLink } from "@/help/HelpLink";
 import type { ViewSlots } from "@/types/layout";
 import { CoverCard } from "@/views/nowplaying/CoverCard";
 import { DspCard } from "@/views/nowplaying/DspCard";
@@ -22,6 +23,11 @@ function NowPlayingStage() {
 export function buildNowPlayingViewSlots(): ViewSlots {
   return {
     stage: <NowPlayingStage />,
-    inspector: <QueuePanel />,
+    inspector: (
+      <>
+        <HelpLink topic="cover" />
+        <QueuePanel />
+      </>
+    ),
   };
 }

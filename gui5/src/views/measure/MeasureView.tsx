@@ -1,3 +1,4 @@
+import { HelpLink } from "@/help/HelpLink";
 import type { ViewSlots } from "@/types/layout";
 import { MeasureInspector } from "@/views/measure/MeasureInspector";
 import { MeasureStage } from "@/views/measure/MeasureStage";
@@ -11,6 +12,12 @@ export function buildMeasureViewSlots(): ViewSlots {
   return {
     toolbar: <MeasureToolbar />,
     stage: <MeasureStage />,
-    inspector: <MeasureInspector />,
+    inspector: (
+      <>
+        <MeasureInspector />
+        <HelpLink topic="tool.room" />
+        <HelpLink topic="tool.measure" />
+      </>
+    ),
   };
 }

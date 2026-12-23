@@ -1,0 +1,191 @@
+// Őrteszt a súgócikkekre: a bennük idézett feliratok egyeznek a felület szövegeivel, a két nyelv ugyanazt tartalmazza, a
+// nézetek hivatkozásai létező cikkre mutatnak, és a megjelenítő nyers HTML-t nem enged a lapra.
+// Ha itt egy átnevezett felirat miatt bukik a teszt: a cikket kell igazítani (gui5/help/hu és en), nem a tesztet.
+import fs from "node:fs";
+import path from "node:path";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { HELP_GROUPS, helpArticles, makeLabelOf, parseArticle, type HelpLang } from "@/help/articles";
+import { blocksText, parseMarkdown, type Block, type Inline } from "@/help/markdown";
+import { HELP_TOPICS } from "@/help/topics";
+// @ts-expect-error – ugyanaz a kigyűjtő, mint a paritástesztben
+import { currentSnapshot } from "../scripts/testid-snapshot.mjs";
+
+const LANGS: HelpLang[] = ["hu", "en"];
+const root = path.resolve(process.cwd(), "..");
+const dict = (l: HelpLang): Record<string, string> =>
+  JSON.parse(fs.readFileSync(path.join(root, `i18n/gui/${l}.json`), "utf8"));
+const rawOf = (l: HelpLang, id: string) => fs.readFileSync(path.resolve(process.cwd(), `help/${l}/${id}.md`), "utf8");
+
+/**
+ * A telefonos alkalmazás feliratai: nincsenek a felület szövegei között, ezért itt nem ellenőrizhetők. A cikkben álló
+ * szöveg jelenik meg; átnevezéskor a telefonos kiadás feladata igazítani.
+ */
+const PHONE_LABELS = ["ph.mic.open", "ph.mic.chooseCal", "ph.mic.arm", "ph.mic.measureStart"];
+
+function labels(blocks: readonly Block[]): Array<{ key: string; v: string }> {
+  const ofInline = (c: readonly Inline[]): Array<{ key: string; v: string }> =>
+    c.flatMap((x) => (x.t === "ui" ? [{ key: x.key, v: x.v }] : x.t === "b" ? ofInline(x.c) : []));
+  return blocks.flatMap((b) => (b.t === "h" || b.t === "p" ? ofInline(b.c) : b.items.flatMap(labels)));
+}
+
+/** Megfelel-e a cikkben álló szöveg a felület feliratának (változós feliratnál a változó előtti rész elég). */
+function labelOk(written: string, label: string | undefined): boolean {
+  if (label === undefined) return false;
+  if (written === label) return true;
+  return /\{\w+\}/.test(label) && written.length >= 4 && label.startsWith(written);
+}
+
+describe("súgócikkek", () => {
+  it("mindkét nyelven ugyanaz a 60 cikk van, azonos csoporttal, sorrenddel, kapcsolódó cikkekkel és fejezetszámmal", () => {
+    const [hu, en] = LANGS.map(helpArticles) as [ReturnType<typeof helpArticles>, ReturnType<typeof helpArticles>];
+    expect(hu.length).toBe(60);
+    const shape = (list: typeof hu) =>
+      list.map((a) => ({
+        id: a.id,
+        group: a.group,
+        order: a.order,
+        platforms: a.platforms,
+        related: a.related,
+        headings: a.blocks.filter((b) => b.t === "h").length,
+      }));
+    expect(shape(en)).toEqual(shape(hu));
+    for (const a of [...hu, ...en]) {
+      expect(HELP_GROUPS, a.id).toContain(a.group);
+      expect(a.title.length, a.id).toBeGreaterThan(2);
+      expect(a.keywords.length, a.id).toBeGreaterThan(0);
+      expect(a.phrases.length, a.id).toBeGreaterThan(0);
+      expect(a.order, a.id).toBeGreaterThan(0);
+    }
+  });
+
+  it("a fájlnév a cikk azonosítója, és minden kapcsolódó cikk létezik", () => {
+    for (const l of LANGS) {
+      const files = fs.readdirSync(path.resolve(process.cwd(), `help/${l}`)).map((f) => f.replace(/\.md$/, "")).sort();
+      const ids = helpArticles(l).map((a) => a.id);
+      expect([...ids].sort()).toEqual(files);
+      for (const a of helpArticles(l)) for (const r of a.related) expect(ids, `${a.id} → ${r}`).toContain(r);
+    }
+  });
+
+  it.each(LANGS)("%s: minden idézett felirat betűre egyezik az i18n/gui szövegével", (l) => {
+    const d = dict(l);
+    const bad: string[] = [];
+    let n = 0;
+    for (const a of helpArticles(l)) {
+      for (const { key, v } of labels(a.blocks)) {
+        n++;
+        if (PHONE_LABELS.includes(key)) continue;
+        if (!labelOk(v, d[key])) bad.push(`${l}/${a.id}: [${v}](ui:${key}) – a felületen: ${d[key] ?? "(nincs ilyen kulcs)"}`);
+      }
+    }
+    expect(bad).toEqual([]);
+    expect(n).toBeGreaterThan(300);
+  });
+
+  it("az idézett kulcsokat a felület ma is használja", () => {
+    const used = (currentSnapshot() as { i18nKeys: string[] }).i18nKeys;
+    const exact = new Set(used);
+    const prefixes = used.filter((k) => k.endsWith("*")).map((k) => k.slice(0, -1));
+    const src = fs
+      .readdirSync(path.resolve(process.cwd(), "src"), { recursive: true, encoding: "utf8" })
+      .filter((f) => /\.tsx?$/.test(f) && !f.startsWith("help"))
+      .map((f) => fs.readFileSync(path.resolve(process.cwd(), "src", f), "utf8"))
+      .join("\n");
+    const templates = [...src.matchAll(/`([a-zA-Z0-9_]+\.[a-zA-Z0-9_.]*)\$\{/g)].map((m) => m[1]!);
+    const gone = [...new Set(helpArticles("hu").flatMap((a) => labels(a.blocks).map((x) => x.key)))].filter(
+      (k) =>
+        !PHONE_LABELS.includes(k) &&
+        !exact.has(k) &&
+        !src.includes(`"${k}"`) &&
+        ![...prefixes, ...templates].some((p) => k.startsWith(p))
+    );
+    expect(gone).toEqual([]);
+  });
+
+  it("a felirat-ellenőrzés észreveszi az átnevezést", () => {
+    expect(labelOk("Súgó", "Súgó")).toBe(true);
+    expect(labelOk("Súgó", "Segítség")).toBe(false);
+    expect(labelOk("Súgó", undefined)).toBe(false);
+    expect(labelOk("Új mérési sorozat", "Új mérési sorozat (a mostani {n} pont törlődik)")).toBe(true);
+    expect(labelOk("Régi sorozat", "Új mérési sorozat (a mostani {n} pont törlődik)")).toBe(false);
+  });
+
+  it("nincs a cikkekben belső megjegyzés, nyers HTML, értelmezetlen jelölés vagy más termék neve", () => {
+    const brands = /spotify|youtube|tidal|netflix|deezer|qobuz|apple music|chatgpt|openai|claude|gemini|copilot|varázsló/i;
+    for (const l of LANGS) {
+      for (const a of helpArticles(l)) {
+        const raw = rawOf(l, a.id);
+        expect(raw, a.id).not.toMatch(/<!--|-->|ELLENŐRIZNI|\r|<\/?[a-z]+[^>]*>/);
+        expect(raw, a.id).not.toMatch(brands);
+        const text = blocksText(a.blocks, (_k, v) => v);
+        expect(text, a.id).not.toMatch(/\*\*|\]\(|^#|\bui:/m);
+      }
+    }
+  });
+
+  it("minden modul, nézet és eszközkártya hivatkozása létező cikkre mutat", () => {
+    const ids = helpArticles("hu").map((a) => a.id);
+    for (const [topic, id] of Object.entries(HELP_TOPICS)) expect(ids, topic).toContain(id);
+  });
+});
+
+describe("a megjelenítő", () => {
+  it("nyers HTML-ből és idegen hivatkozásból csak szöveg lesz", () => {
+    const src =
+      'Szöveg <img src=x onerror="alert(1)"> és [katt](javascript:alert(1)) meg [oldal](https://pelda.hu/a).\n\n- <script>alert(2)</script>';
+    const blocks = parseMarkdown(src);
+    expect(JSON.stringify(blocks)).not.toMatch(/"t":"(?!text|p|ul)/);
+    const html = renderToStaticMarkup(<p>{blocksText(blocks, (_k, v) => v)}</p>);
+    expect(html).not.toMatch(/<(img|script|a)\b/);
+    expect(html).toContain("&lt;script&gt;");
+    // A súgó egyetlen fájlja sem írhat nyers HTML-t a lapra
+    for (const f of fs.readdirSync(path.resolve(process.cwd(), "src/help"))) {
+      const code = fs.readFileSync(path.resolve(process.cwd(), "src/help", f), "utf8");
+      expect(code, f).not.toMatch(/dangerouslySetInnerHTML|innerHTML|insertAdjacentHTML|document\.write/);
+    }
+  });
+
+  it("a beágyazott listát, a folytatósort és a félkövérben álló feliratot is érti", () => {
+    const blocks = parseMarkdown("1. Első\n   sor vége\n   - **a [Mentés](ui:lib.save) gomb** kell\n   - másik\n2. Második\n\nBekezdés\nfolytatva");
+    expect(blocks).toEqual([
+      {
+        t: "ol",
+        items: [
+          [
+            { t: "p", c: [{ t: "text", v: "Első sor vége" }] },
+            {
+              t: "ul",
+              items: [
+                [
+                  {
+                    t: "p",
+                    c: [
+                      { t: "b", c: [{ t: "text", v: "a " }, { t: "ui", key: "lib.save", v: "Mentés" }, { t: "text", v: " gomb" }] },
+                      { t: "text", v: " kell" },
+                    ],
+                  },
+                ],
+                [{ t: "p", c: [{ t: "text", v: "másik" }] }],
+              ],
+            },
+          ],
+          [{ t: "p", c: [{ t: "text", v: "Második" }] }],
+        ],
+      },
+      { t: "p", c: [{ t: "text", v: "Bekezdés folytatva" }] },
+    ]);
+  });
+
+  it("a felirat a felület nyelvén jelenik meg; változós vagy ismeretlen kulcsnál a cikk szövege marad", () => {
+    const labelOf = makeLabelOf((k) => ({ a: "Speichern", b: "Neu ({n})" })[k] ?? k);
+    expect(labelOf("a", "Save")).toBe("Speichern");
+    expect(labelOf("b", "New")).toBe("New");
+    expect(labelOf("ph.mic.arm", "Arm")).toBe("Arm");
+  });
+
+  it("CRLF sorvéggel is ugyanazt olvassa", () => {
+    const raw = rawOf("hu", "nem-szol-semmi");
+    expect(parseArticle(raw.replace(/\n/g, "\r\n"))).toEqual(parseArticle(raw));
+  });
+});

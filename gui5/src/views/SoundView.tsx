@@ -5,6 +5,7 @@ import { QueuePanel } from "@/components/QueuePanel";
 import { Card } from "@/components/ui/Card";
 import { visibleUBounds } from "@/dsp/eqView";
 import { makeFreqAxis } from "@/dsp/freqAxis";
+import { HelpLink } from "@/help/HelpLink";
 import { useAppStore } from "@/store/appStore";
 import { useDspStore } from "@/store/dspStore";
 import { usePlayerStore } from "@/store/playerStore";
@@ -156,6 +157,8 @@ function ModulePanel({ selectedModule }: { selectedModule: ChainModuleId }) {
 
   // 4b #3: Motor nélkül minden modulparaméter-vezérlő letiltva (fieldset disabled)
   return (
+    <>
+    <HelpLink topic={`module.${selectedModule}`} />
     <fieldset
       disabled={offline}
       aria-disabled={offline || undefined}
@@ -163,11 +166,13 @@ function ModulePanel({ selectedModule }: { selectedModule: ChainModuleId }) {
     >
       {panel}
     </fieldset>
+    </>
   );
 }
 
 function SoundInspector() {
   const queuePanelInSound = usePlayerStore((s) => s.queuePanelInSound);
+  const stageMode = useDspStore((s) => s.stageMode);
 
   if (queuePanelInSound) {
     return (
@@ -189,6 +194,7 @@ function SoundInspector() {
           </HideModuleTitleRow>
         )}
       />
+      <HelpLink topic={`stage.${stageMode}`} />
       <WayEqDialog />
     </div>
   );

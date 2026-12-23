@@ -40,6 +40,11 @@
   "button[button]:Impulzusválasz (Konvolver) betöltése": {
    "fajta": "gomb",
    "uzenet": null
+  },
+  "help-link-settings.device": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   }
  },
  "Beállítások – output": {
@@ -96,6 +101,11 @@
   "btn-streamers-search": {
    "fajta": "gomb",
    "uzenet": "discover_streamers"
+  },
+  "help-link-settings.output": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   }
  },
  "Beállítások – player": {
@@ -139,6 +149,11 @@
    "mezo": "opts.dsdDop",
    "ertek": false,
    "megj": "bekapcsolva indul; kikapcsolva azonnal küld, bekapcsoláskor megerősítő ablak nyílik (külön terület)"
+  },
+  "help-link-settings.player": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   }
  },
  "Beállítások – rate": {
@@ -199,6 +214,11 @@
    "fajta": "kapcsolo",
    "uzenet": "set_audio_opts",
    "mezo": "opts.loadAdvisor"
+  },
+  "help-link-settings.rate": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   }
  },
  "Beállítások – general": {
@@ -342,6 +362,11 @@
   "button[button]:Távoli gép vezérlése": {
    "fajta": "gomb",
    "uzenet": "discover"
+  },
+  "help-link-settings.general": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   }
  },
  "Beállítások – rate, haladó": {
@@ -432,6 +457,11 @@
    "fajta": "kapcsolo",
    "uzenet": "set_audio_opts",
    "mezo": "opts.loadAdvisor"
+  },
+  "help-link-settings.rate": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   }
  },
  "Beállítások – output, hálózati lejátszók": {

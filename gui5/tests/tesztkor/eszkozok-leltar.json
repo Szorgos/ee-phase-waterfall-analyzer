@@ -27,6 +27,36 @@
   "btn-tool-autoprofile": {
    "fajta": "gomb",
    "uzenet": "get_auto_profile_config"
+  },
+  "help-link-tool.autoeq": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+  },
+  "help-link-tool.room": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+  },
+  "help-link-tool.compare": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+  },
+  "help-link-tool.remote": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+  },
+  "help-link-tool.burnin": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
+  },
+  "help-link-tool.autoprofile": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   }
  },
  "Eszközök – Összevetés eszköztár": {
@@ -49,6 +79,11 @@
   "select-hpc-tol": {
    "fajta": "lista",
    "uzenet": null
+  },
+  "help-link-tool.compare": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   }
  },
  "Eszközök – Összevetés színpad": {
