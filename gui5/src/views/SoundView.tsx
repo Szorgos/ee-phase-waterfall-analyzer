@@ -24,6 +24,7 @@ import {
   LiveSpectrumCanvas,
 } from "./sound/ModuleStageCanvas";
 import { ProfileToolbar } from "./sound/ProfileToolbar";
+import { TargetDownloadNotice } from "./sound/TargetDownloadNotice";
 import { WaterfallCanvas } from "./sound/WaterfallCanvas";
 import { AutogainPanel } from "./sound/modules/AutogainPanel";
 import { BassPanel } from "./sound/modules/BassPanel";
@@ -62,6 +63,7 @@ function EqStageCard() {
         />
       )}
       <EqSpectrumCanvas onCursorReadout={setCursor} />
+      <TargetDownloadNotice />
       <CompareCurves cursor={cursor} />
       <EqBandTable />
     </Card>

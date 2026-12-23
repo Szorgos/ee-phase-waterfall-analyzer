@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { Crosshair, Download, GitCompareArrows, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
+import { readProfileTarget } from "@/dsp/profileTarget";
+import { useDspStore } from "@/store/dspStore";
 import {
   BUILTIN_HP_TARGETS,
   BUILTIN_ROOM_TARGETS,
@@ -82,15 +84,22 @@ export function EqTargetPopover() {
     }
   }, [open, libLoaded]);
 
-  // Alapértelmezett használati fajta: szobamérésnél `room`, különben a saját fejhallgató formája (vagy `headphone`)
+  // Alapértelmezett használati fajta (G3d): a profilé. Ha a profilnak van célja, annak a fajtája; fejhallgató-
+  // adatbázisból készült profilnál fejhallgatós (vagy fülhallgatós). Csak ezek után dönt a szobamérés megléte:
+  // korábban egy memóriában maradt szobamérés a fejhallgató-profilnál is a szobai célokat hozta előre.
+  const profileKind = useDspStore((s) => {
+    const entry = s.presetsDoc.active ? s.presetsDoc.presets[s.presetsDoc.active] : undefined;
+    return readProfileTarget(entry)?.kind ?? (entry?.kind === "autoeq" ? "hp" : null);
+  });
   const preferredKind: TargetKind = useMemo(() => {
-    if (roomResult) return "room";
+    if (profileKind && profileKind !== "hp") return profileKind;
+    if (!profileKind && roomResult) return "room";
     if (ownHeadphone) {
       const form = classifyIndexItem(ownHeadphone).form;
       if (form === "in-ear" || form === "earbud") return "iem";
     }
     return "headphone";
-  }, [roomResult, ownHeadphone]);
+  }, [profileKind, roomResult, ownHeadphone]);
 
   // Összes választható cél felépítése
   const allOptions = useMemo<SelectOption[]>(() => {

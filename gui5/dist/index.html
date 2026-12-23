@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="hu" dir="ltr" data-theme="studio-dark" data-btn="metal" data-layout="inspektor" data-gfx="full" data-dock="end" data-gui-version="5.3.0">
+<html lang="hu" dir="ltr" data-theme="studio-dark" data-btn="flat" data-layout="inspektor" data-gfx="full" data-dock="end" data-gui-version="5.3.0">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -157,7 +157,7 @@
         }
 
         var rawBtn = localStorage.getItem("aqulify_btn_style");
-        var btnStyle = rawBtn === "flat" ? "flat" : "metal";
+        var btnStyle = rawBtn === "metal" ? "metal" : "flat";
         root.setAttribute("data-btn", btnStyle);
 
         var rawLayout = localStorage.getItem("aqulify_layout");
@@ -176,7 +176,7 @@
         root.setAttribute("dir", rawLang === "he" ? "rtl" : "ltr");
       } catch (_e) {
         root.setAttribute("data-theme", "studio-dark");
-        root.setAttribute("data-btn", "metal");
+        root.setAttribute("data-btn", "flat");
         root.setAttribute("data-layout", "inspektor");
         root.setAttribute("data-dock", "end");
       }

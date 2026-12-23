@@ -225,6 +225,11 @@ export interface TargetOverlayState {
   setNorm: (v: TargetNormOption) => void;
   setTiltDbPerOct: (v: number) => void;
   clearTargets: () => void;
+  /**
+   * A profil céljainak átvétele profilváltáskor (G3d): az első hely lesz az aktív. Letöltést nem indít; a letölthető
+   * kutatási cél görbéje csak akkor jelenik meg, ha már a gyorsítótárban van (letöltés csak kattintásra).
+   */
+  applyProfileSlots: (slots: TargetSlots) => void;
   setOwnHeadphone: (item: IndexItemLike | null, curve?: FrCurve | null) => void;
   refreshOwnHpFromCache: () => void;
   /** Csak felhasználói kattintásra hívandó: letölti a saját fejhallgató mérését, ha nincs a gyorsítótárban. */
@@ -351,6 +356,19 @@ export const useTargetOverlayStore = create<TargetOverlayState>((set, get) => {
 
     clearTargets: () => {
       set({ slots: [null, null, null], activeSlot: 0 });
+      persist();
+      notifyVisualChange();
+    },
+
+    applyProfileSlots: (slots) => {
+      const next = sanitizeSlots(slots);
+      const prev = get();
+      if (next.every((v, i) => v === prev.slots[i]) && (prev.activeSlot === 0 || !next[0])) return;
+      set({
+        slots: next,
+        activeSlot: 0,
+        remoteCurves: { ...prev.remoteCurves, ...readCachedRemoteTargets(next) },
+      });
       persist();
       notifyVisualChange();
     },

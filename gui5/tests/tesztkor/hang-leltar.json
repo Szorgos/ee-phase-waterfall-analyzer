@@ -18,6 +18,8 @@
   "button[button]:Aktív profil átnevezése": {"fajta":"gomb","uzenet":null},
   "button[button]:Aktív profil törlése": {"fajta":"gomb","uzenet":null},
   "btn-preset-device": {"fajta":"gomb","uzenet":"set_auto_profile_config"},
+  "btn-quick-set-speaker": {"fajta":"gomb","uzenet":null},
+  "btn-quick-set-headphone": {"fajta":"gomb","uzenet":null},
   "button[button]:Export APO": {"fajta":"gomb","uzenet":null},
   "button[button]:Szobakorrekció": {"fajta":"gomb","uzenet":null}
  },

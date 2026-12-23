@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { getBuiltinTarget } from "@/dsp/builtinTargets";
 import { EQ_GLOBAL_MODES } from "@/dsp/eqMath";
+import { readProfileTarget } from "@/dsp/profileTarget";
 import { targetKindFromMeta, type TargetKind } from "@/dsp/targetLibrary";
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -28,6 +29,9 @@ export function SoundStatusRow() {
   const ir = useDspStore((s) => s.ir);
   const activeProfile = useDspStore((s) => s.presetsDoc.active);
   const editZone = useDspStore((s) => s.editZone);
+  const profileTargetKind = useDspStore(
+    (s) => readProfileTarget(s.presetsDoc.active ? s.presetsDoc.presets[s.presetsDoc.active] : undefined)?.kind ?? null
+  );
   const slots = useTargetOverlayStore((s) => s.slots);
   const activeSlot = useTargetOverlayStore((s) => s.activeSlot);
   const libItems = useTargetLibrary((s) => s.items);
@@ -55,6 +59,8 @@ export function SoundStatusRow() {
   } else if (targetId?.startsWith("lib:")) {
     const doc = libItems.find((d) => d.id === targetId.slice("lib:".length));
     if (doc) target = { name: doc.meta.name, kind: targetKindFromMeta(doc.meta) };
+    // G3d: a profil saját célgörbéje ezen a gépen nincs meg (a céltár a felület saját tárolója); a fajtája tudható
+    else if (libLoaded && profileTargetKind) target = { name: t("st.targetMissing"), kind: profileTargetKind };
   }
   const kindKey = target?.kind === "room" ? "st.kindRoom" : target?.kind === "iem" ? "st.kindIem" : "st.kindHp";
 
@@ -96,6 +102,12 @@ export function SoundStatusRow() {
             </span>
             <span className="aq-sound-status-muted">{t(kindKey)}</span>
           </span>
+        </div>
+      )}
+      {!target && activeProfile && editZone === 0 && (
+        <div className="aq-sound-status-cell" data-testid="sound-status-target-none">
+          <span className="aq-sound-status-key">{t("st.target")}</span>
+          <span className="aq-sound-status-val aq-sound-status-muted">{t("st.targetNone")}</span>
         </div>
       )}
       <div className="aq-sound-status-cell" data-testid="sound-status-profile">

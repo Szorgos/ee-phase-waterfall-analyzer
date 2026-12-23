@@ -82,6 +82,13 @@ import { loadFreqRange, makeFreqAxis, saveFreqRange, type FreqRangeId } from "@/
 import { translate } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
+import {
+  profileTargetFromSlots,
+  readProfileTarget,
+  sameProfileTarget,
+  slotsFromProfileTarget,
+  type ProfileTarget,
+} from "@/dsp/profileTarget";
 import { useTargetLibrary } from "@/store/targetLibraryStore";
 import {
   registerTargetOverlayChangeHook,
@@ -695,6 +702,8 @@ export interface DspState {
   renameActivePreset: (newName: string) => void;
   deleteActivePreset: () => void;
   clearPresetNotice: () => void;
+  /** G3d: az aktív profil célgörbéje (a profil bejegyzésének `target` mezője); null: a profilnak nincs célja. */
+  setActiveProfileTarget: (target: ProfileTarget | null) => void;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -959,6 +968,7 @@ function saveIrProfileAs(name: string, meta: IrMetadata): void {
   const nowIso = new Date().toISOString();
   const entry: PendingIrProfile["entry"] = {
     ...buildEqSnapshot(s),
+    ...targetFieldForNewProfile(),
     kind: "ir",
     bands: [],
     preamp: 0,
@@ -1008,6 +1018,8 @@ function docWithEqEdit(s: DspState): PresetsDoc | null {
     const nextName = uniquePresetName(`${active}${suffix}`, s.presetsDoc.presets);
     const nextEntry: PresetEntry = {
       ...snap,
+      // A másolat ugyanahhoz az eszközhöz készül: a cél vele megy (a telefonos app ugyanígy másolja)
+      ...(cur.target !== undefined ? { target: cur.target } : {}),
       kind: "manual",
       created: nowIso,
       updated: nowIso,
@@ -2583,6 +2595,7 @@ export const useDspStore = create<DspState>((set, get) => ({
     const nowIso = new Date().toISOString();
     const entry: PresetEntry = {
       ...buildEqSnapshot(s),
+      ...targetFieldForNewProfile(),
       kind: "manual",
       created: nowIso,
       updated: nowIso,
@@ -2631,7 +2644,106 @@ export const useDspStore = create<DspState>((set, get) => ({
   },
 
   clearPresetNotice: () => set({ presetNotice: null }),
+
+  setActiveProfileTarget: (target) => {
+    const s = get();
+    const active = s.presetsDoc.active;
+    // Zónaszerkesztéskor a grafikon a zónáé, az aktív profil a fő kimeneté: a cél ilyenkor nem íródik a profilba
+    if (!active || s.editZone > 0) return;
+    const cur = s.presetsDoc.presets[active];
+    if (!cur || sameProfileTarget(readProfileTarget(cur), target)) return;
+    const entry: PresetEntry = { ...cur, updated: new Date().toISOString() };
+    if (target) entry.target = target;
+    else delete entry.target;
+    const nextDoc: PresetsDoc = { ...s.presetsDoc, presets: { ...s.presetsDoc.presets, [active]: entry } };
+    set({ presetsDoc: nextDoc });
+    persistPresetsToEngine(nextDoc);
+  },
 }));
+
+/**
+ * A grafikonon most látható cél a profil mezőjének alakjában (G3d). A saját célgörbe fajtájához a céltár kell
+ * (a felület saját tárolójából, hálózat nélkül).
+ */
+function overlayProfileTarget(known: ProfileTarget | null): ProfileTarget | null {
+  const o = useTargetOverlayStore.getState();
+  if (o.slots.some((id) => id?.startsWith("lib:")) && !useTargetLibrary.getState().loaded) {
+    useTargetLibrary.getState().reload();
+  }
+  return profileTargetFromSlots(o.slots, o.activeSlot, useTargetLibrary.getState().items, known);
+}
+
+/** Új, ebből az állapotból mentett profil célmezője: a most látható cél (ha van). */
+function targetFieldForNewProfile(): { target?: ProfileTarget } {
+  const target = overlayProfileTarget(null);
+  return target ? { target } : {};
+}
+
+/** Egyszeri átvétel jelzője: a frissítés előtt beállított cél az akkor aktív profilé lesz, nem vész el. */
+export const PROFILE_TARGET_ADOPTED_KEY = "aqulify_profile_target_v1";
+
+function adoptionDone(): boolean {
+  try {
+    return localStorage.getItem(PROFILE_TARGET_ADOPTED_KEY) === "1";
+  } catch {
+    return true;
+  }
+}
+
+function markAdoptionDone(): void {
+  try {
+    localStorage.setItem(PROFILE_TARGET_ADOPTED_KEY, "1");
+  } catch {
+    // Tár nélkül az átvétel kimarad; a cél ilyenkor a profil szerint áll be
+  }
+}
+
+function activeProfileTargetKey(s: DspState): string | null {
+  const active = s.presetsDoc.active;
+  if (!active || !s.presetsDoc.presets[active]) return null;
+  return `${active}\n${JSON.stringify(readProfileTarget(s.presetsDoc.presets[active]))}`;
+}
+
+/** Igaz, amíg a profil célja kerül a grafikonra: ez nem felhasználói célválasztás, nem íródik vissza a profilba. */
+let applyingProfileTarget = false;
+
+// G3d: a cél a profillal vált. Profilváltáskor (itt, a motorban vagy másik kliensen) és amikor a profil célja máshol
+// megváltozik, a grafikon a profil célját kapja; ha a profilnak nincs célja, a grafikonon sincs.
+useDspStore.subscribe((s, prev) => {
+  if (!s.hasEngineState) return;
+  const first = !prev.hasEngineState;
+  const key = activeProfileTargetKey(s);
+  if (key === null || (!first && key === activeProfileTargetKey(prev))) return;
+  const target = readProfileTarget(s.presetsDoc.presets[s.presetsDoc.active!]);
+  if (first && !adoptionDone()) {
+    markAdoptionDone();
+    // Az első indulás az új mezővel: a korábban beállított cél az aktív profilé lesz
+    if (!target) {
+      s.setActiveProfileTarget(overlayProfileTarget(null));
+      return;
+    }
+  }
+  // A grafikon már ezt mutatja (a változás éppen innen ment a profilba): a célhelyek sorrendje nem rendeződik át
+  const o = useTargetOverlayStore.getState();
+  const shownId = o.slots[o.activeSlot] ?? o.slots.find(Boolean) ?? null;
+  const shownCompare = o.slots.filter((id) => id && id !== shownId).join("\n");
+  if ((target?.id ?? null) === shownId && (target?.compare ?? []).join("\n") === shownCompare) return;
+  applyingProfileTarget = true;
+  try {
+    useTargetOverlayStore.getState().applyProfileSlots(slotsFromProfileTarget(target));
+  } finally {
+    applyingProfileTarget = false;
+  }
+});
+
+// A felhasználó célt választ, töröl vagy másik helyet tesz aktívvá: a változás az aktív profilba kerül
+useTargetOverlayStore.subscribe((o, prev) => {
+  if (applyingProfileTarget || (o.slots === prev.slots && o.activeSlot === prev.activeSlot)) return;
+  const s = useDspStore.getState();
+  const active = s.presetsDoc.active;
+  if (!s.hasEngineState || !active) return;
+  s.setActiveProfileTarget(overlayProfileTarget(readProfileTarget(s.presetsDoc.presets[active])));
+});
 
 // J4 + J1: ha a célsáv beállításai változnak és az Auto skálaigazítás aktív, a nézet igazodjon
 registerTargetOverlayChangeHook(() => {
