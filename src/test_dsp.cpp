@@ -1619,6 +1619,255 @@ static void testConvolverToggle() {
           "konvolver kikapcsolva: a jel azonnal, bit-pontosan érintetlen (nincs utánhangzás)");
 }
 
+namespace k17test {
+
+/** Lecsengő zaj: a két csatornán más, hogy a felcserélt csatorna is kiderüljön. */
+static IrData noiseIr(size_t n, uint32_t sr) {
+    IrData ir;
+    ir.sampleRate = sr;
+    ir.name = "zaj";
+    std::mt19937 g(5);
+    std::normal_distribution<float> u(0.0f, 0.05f);
+    for (size_t i = 0; i < n; ++i) {
+        const float e = std::exp(-6.0f * static_cast<float>(i) / static_cast<float>(n));
+        ir.left.push_back(e * u(g));
+        ir.right.push_back(e * u(g));
+    }
+    return ir;
+}
+
+/** 45 Hz-es, −12 dB-es, Q 4-es vágás impulzusválasza (RBJ harang): 45 és 98 Hz között kb. 10 dB a különbség. */
+static IrData notchIr(double seconds, uint32_t sr) {
+    IrData ir;
+    ir.sampleRate = sr;
+    ir.name = "45 Hz";
+    const double w = 2 * kPi * 45.0 / sr, A = std::pow(10.0, -12.0 / 40.0), al = std::sin(w) / 8.0, a0 = 1 + al / A;
+    const double b0 = (1 + al * A) / a0, b1 = -2 * std::cos(w) / a0, b2 = (1 - al * A) / a0, a2 = (1 - al / A) / a0;
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (size_t i = 0; i < size_t(seconds * sr); ++i) {
+        const double x = i == 0 ? 1.0 : 0.0, y = b0 * x + b1 * x1 + b2 * x2 - b1 * y1 - a2 * y2;
+        x2 = x1; x1 = x;
+        y2 = y1; y1 = y;
+        ir.left.push_back(static_cast<float>(y));
+    }
+    ir.right = ir.left;
+    return ir;
+}
+
+struct Rig {
+    static constexpr size_t kBlk = 1024;   // kettőhatvány: a konvolver nem késleltet
+    explicit Rig(const IrData& i, double sr) : ir(i), owner(makeChain()), c(*owner) {
+        c.setSampleRate(sr);
+        c.startWorker();
+        c.submitIr(ir);
+        set(true);
+    }
+    void set(bool on) {
+        ParamData d = transparentParams();
+        d.set(kFlagConvolver, on);
+        d.convAutogain = 0;
+        c.applyParamsRT(d);
+    }
+    void block() {
+        std::vector<float> l(kBlk), r(kBlk);
+        for (size_t i = 0; i < kBlk; ++i) {
+            if (toneSr > 0.0) l[i] = r[i] = static_cast<float>(0.15 * (std::sin(tone45) + std::sin(tone98)));
+            else { l[i] = u(g); r[i] = u(g); }
+            tone45 = std::fmod(tone45 + 2 * kPi * 45.0 / std::max(1.0, toneSr), 2 * kPi);
+            tone98 = std::fmod(tone98 + 2 * kPi * 98.0 / std::max(1.0, toneSr), 2 * kPi);
+        }
+        xL.insert(xL.end(), l.begin(), l.end());
+        xR.insert(xR.end(), r.begin(), r.end());
+        c.process(l.data(), r.data(), kBlk);
+        yL.insert(yL.end(), l.begin(), l.end());
+        yR.insert(yR.end(), r.begin(), r.end());
+    }
+    void clear() { xL.clear(); xR.clear(); yL.clear(); yR.clear(); }
+    bool silent(size_t b) const {
+        for (size_t i = b * kBlk; i < (b + 1) * kBlk; ++i)
+            if (yL[i] != 0.0f || yR[i] != 0.0f) return false;
+        return true;
+    }
+    size_t blocks() const { return yL.size() / kBlk; }
+    /** Állapotra vár: blokkonként, amíg a kimenet meg nem szólal (legfeljebb 10 s); utána még `more` blokk. */
+    bool untilSound(size_t more) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < until) {
+            block();
+            if (!silent(blocks() - 1)) {
+                for (size_t i = 0; i < more; ++i) block();
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    }
+    /** Megvárja a futó konvolvert, aztán üríti a láncot: a mérés tiszta állapotból indul. */
+    bool start(size_t more) {
+        for (int k = 0; k < 400 && !(c.convolverActive() && !c.convolverRebuilding()); ++k) {
+            c.waitIdle();
+            block();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        for (int i = 0; i < 4; ++i) block();
+        c.requestFlush();
+        clear();
+        return untilSound(more);
+    }
+    /**
+     * A clear() óta: néma blokkok, aztán a bemenet konvolúciója az `sr` rátára készült kernellel, a megszólalás
+     * blokkjától (az első blokk beúszik, az kimarad). @return az eltérés szintje a jelhez képest (dB); nincs hang: 0.
+     */
+    double errorDb(uint32_t sr, size_t& first) const {
+        const ee::ConvKernel k = ee::prepareConvKernel(ir.left, ir.right, ir.sampleRate, sr, 100, false);
+        first = 0;
+        while (first < blocks() && silent(first)) ++first;
+        const size_t s = first * kBlk;
+        double e = 0.0, p = 0.0;
+        for (int ch = 0; ch < 2; ++ch) {
+            const auto& x = ch ? xR : xL;
+            const auto& y = ch ? yR : yL;
+            const auto& h = ch ? k.right : k.left;
+            for (size_t n = s + kBlk; n < y.size(); ++n) {
+                double v = 0.0;
+                const size_t m = std::min(h.size(), n - s + 1);
+                for (size_t j = 0; j < m; ++j) v += double(h[j]) * x[n - j];
+                e += (y[n] - v) * (y[n] - v);
+                p += v * v;
+            }
+        }
+        return p > 0.0 ? 10.0 * std::log10(e / p + 1e-20) : 0.0;
+    }
+    /** A 98 és a 45 Hz-es hang szintkülönbsége (dB) egy 100 ms-os Hann-ablakban, a `b`. blokktól. */
+    double toneRatioDb(size_t b) const {
+        const size_t n = static_cast<size_t>(0.1 * toneSr);
+        const auto level = [&](double f) {
+            std::complex<double> a(0, 0);
+            for (size_t i = 0; i < n; ++i)
+                a += yL[b * kBlk + i] * (0.5 - 0.5 * std::cos(2 * kPi * double(i) / double(n))) * std::polar(1.0, -2 * kPi * f * double(i) / toneSr);
+            return std::abs(a);
+        };
+        return 20.0 * std::log10(level(98.0) / level(45.0));
+    }
+    const IrData ir;
+    const std::unique_ptr<AetherChain> owner;
+    AetherChain& c;
+    double toneSr = 0.0;   // > 0: a bemenet zaj helyett 45 + 98 Hz, ezen a rátán
+    double tone45 = 0.0, tone98 = 0.0;
+    std::mt19937 g{ 9 };
+    std::uniform_real_distribution<float> u{ -0.25f, 0.25f };
+    std::vector<float> xL, xR, yL, yR;
+};
+
+} // namespace k17test
+
+/**
+ * K17: rátaváltáskor a konvolver futó példánya a régi rátára készült. Amíg a háttérszál az újat el nem készíti, csend
+ * szól, utána az új rátára való kernel; a régi kernel egy mintát sem dolgozhat fel az új rátán. Ha az új példány nem
+ * épül fel, vagy a konvolvert közben kikapcsolják, a csend feloldódik.
+ */
+static void testConvolverRateChange() {
+    using k17test::Rig;
+    std::printf("[10b] Konvolver: rátaváltáskor a régi rátára készült kernel nem szól\n");
+    const IrData ir = k17test::noiseIr(2400, 48000);
+    const auto change = [](Rig& t, double sr, bool stopped) {
+        if (stopped) {             // leállított feldolgozás: setSampleRate + reset
+            t.c.setSampleRate(sr);
+            t.c.reset();
+        } else {                   // a PipeWire visszahívásából
+            t.c.prepareSampleRate(sr);
+            t.c.setSampleRateRT(sr);
+        }
+    };
+    for (const bool stopped : { false, true }) {
+        const char* how = stopped ? "leállított láncon" : "a feldolgozó szálon";
+        Rig t(ir, 44100.0);
+        bool ok = t.start(12);
+        size_t first = 0;
+        const double e0 = t.errorDb(44100, first);
+        CHECK(ok && e0 < -60.0, "44,1 kHz: a kimenet a konvolúció (eltérés %.1f dB)", e0);
+        for (const uint32_t sr : { 96000u, 44100u }) {
+            t.clear();
+            change(t, sr, stopped);
+            for (int i = 0; i < 3; ++i) t.block();   // a háttérszálra nem várva
+            ok = t.untilSound(12);
+            const double e = t.errorDb(sr, first);
+            CHECK(ok && e < -60.0, "%s -> %u Hz: %zu néma blokk, utána az új rátára való kernel (eltérés %.1f dB)", how, sr, first, e);
+        }
+        // Oda-vissza egy blokkon belül: a háttérszál a köztes rátát lehet, hogy nem is látja
+        t.clear();
+        change(t, 96000.0, stopped);
+        t.block();
+        change(t, 44100.0, stopped);
+        t.block();
+        ok = t.untilSound(12);
+        const double e = t.errorDb(44100, first);
+        CHECK(ok && e < -60.0, "%s, 96 kHz-re és vissza: megszólal, helyes kernellel (eltérés %.1f dB)", how, e);
+    }
+    // Két hang szintaránya: a régi kernel 96 kHz-en a 45 Hz-es vágást 98 Hz-re tolná (kb. −8 dB, a helyes +10 dB)
+    for (const double seconds : { 0.4, 1.5 }) {
+        const IrData notch = k17test::notchIr(seconds, 44100);
+        for (const bool stopped : { false, true }) {
+            Rig t(notch, 44100.0);
+            t.toneSr = 44100.0;
+            bool ok = t.start(static_cast<size_t>(seconds * 44100.0 / Rig::kBlk) + 20);
+            t.clear();
+            change(t, 96000.0, stopped);
+            t.toneSr = 96000.0;
+            for (int i = 0; i < 12; ++i) t.block();   // a háttérszálra nem várva: a régi kernel itt szólna
+            ok = t.untilSound(static_cast<size_t>(seconds * 96000.0 / Rig::kBlk) + 20) && ok;
+            const size_t win = static_cast<size_t>(0.1 * 96000.0) / Rig::kBlk + 1;
+            double low = 1e9, last = 0.0;
+            size_t windows = 0;
+            for (size_t b = 0; b + win <= t.blocks(); ++b) {
+                bool sound = true;
+                for (size_t k = 0; k < win; ++k) sound = sound && !t.silent(b + k);
+                if (!sound) continue;
+                last = t.toneRatioDb(b);
+                low = std::min(low, last);
+                ++windows;
+            }
+            CHECK(ok && windows > 10 && low > -3.0 && last > 8.0,
+                  "%.1f s-os IR, %s -> 96 kHz: a 98 / 45 Hz-es arány egyetlen ablakban sem a régi kernelé (legkisebb %.1f dB, a végén %.1f dB)",
+                  seconds, stopped ? "leállított láncon" : "a feldolgozó szálon", low, last);
+        }
+    }
+    {
+        Rig t(ir, 44100.0);
+        bool ok = t.start(2);
+        change(t, 96000.0, false);
+        t.block();
+        t.set(false);   // kikapcsolás, amíg a konvolver az új példányra vár
+        t.clear();
+        for (int i = 0; i < 8; ++i) t.block();
+        const size_t from = 4 * Rig::kBlk;
+        const bool dry = std::equal(t.yL.begin() + from, t.yL.end(), t.xL.begin() + from) &&
+                         std::equal(t.yR.begin() + from, t.yR.end(), t.xR.begin() + from);
+        CHECK(ok && dry, "kikapcsolás a várakozás közben: a jel bitre érintetlenül megy át");
+        t.set(true);
+        ok = t.start(12);
+        size_t first = 0;
+        const double e = t.errorDb(96000, first);
+        CHECK(ok && e < -60.0, "visszakapcsolás: az új rátára való kernel szól (eltérés %.1f dB)", e);
+    }
+    {
+        // Hibaág: az új példány nem épül fel, rátaváltás, illetve ürítés után
+        for (const bool flush : { false, true }) {
+            Rig t(ir, 44100.0);
+            bool ok = t.start(2);
+            t.c.setConvolverBuildFailForTest(true);
+            if (flush) t.c.requestFlush();
+            else change(t, 96000.0, false);
+            t.clear();
+            t.block();
+            ok = t.untilSound(4) && ok && !t.c.convolverActive();
+            const size_t from = t.yL.size() - 3 * Rig::kBlk;
+            CHECK(ok && std::equal(t.yL.begin() + from, t.yL.end(), t.xL.begin() + from),
+                  "%s után az új példány nem épül fel: a lánc nem marad néma, a jel konvolver nélkül megy tovább",
+                  flush ? "ürítés" : "rátaváltás");
+        }
+    }
+}
 /** Konvolver futtatása egy jelen (A/B-vel vagy anélkül); a háttérszál a blokkok előtt betölti az IR-t. */
 static std::vector<float> convRunAb(bool compare, const std::vector<float>& x, size_t block) {
     const auto chainOwner = makeChain();
@@ -6743,6 +6992,11 @@ int main(int argc, char** argv) {
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
         return g_fail ? 1 : 0;
     }
+    if (argc > 1 && std::strcmp(argv[1], "k17") == 0) {   // csak a konvolver rátaváltásának tesztje (célzott futtatás)
+        testConvolverRateChange();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     std::printf("========================================================\n");
     std::printf(" Aqulify DSP modulteszt (EasyEffects könyvtárak)\n");
     std::printf("========================================================\n");
@@ -6759,6 +7013,7 @@ int main(int argc, char** argv) {
     testMonoBass();
     testSubsonicBeforeBass();
     testConvolverToggle();
+    testConvolverRateChange();
     testAbCompare();
     testMonoFirResponse();
     testSubsonicFirFormula();

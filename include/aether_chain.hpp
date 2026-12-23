@@ -507,6 +507,8 @@ public:
     }
     /** Ürítés után a konvolver új, üres példánya még készül (addig az ága csendes); a feldolgozó szálról olvasd. */
     bool convolverRebuilding() const { return convHold_; }
+    /** Teszteknek: a háttérszál következő konvolver-építései sikertelenek (mintha a példány nem férne a memóriába). */
+    void setConvolverBuildFailForTest(bool fail) { convFailForTest_.store(fail); }
 
     /** A Magic Touch mérései és beavatkozásai (bármely szálról). false, ha még nincs adat. */
     bool magicDiag(magic::MagicDiag& out) const { return magic_.diag(out); }
@@ -547,6 +549,7 @@ private:
     struct Update {
         ee::ZitaInstance* inst = nullptr; // nullptr = a konvolver kikapcsolása
         ee::ZitaInstance* old = nullptr;  // a valós idejű szál ide teszi a lecserélt példányt
+        uint32_t sr = 0;                  // ezen a mintavételen szólhat a példány (kikapcsolásnál nem számít)
     };
     struct Stage {
         std::atomic<Update*> pending{nullptr};
@@ -605,6 +608,15 @@ private:
         loudness_.reset();
         limiter_.reset();
         crossfeed_.reset();
+        // A futó konvolver-példány a régi rátára készült: az új elkészültéig csend, mint ürítéskor. A háttérszál a
+        // számláló miatt akkor is újat épít, ha a váltást oda-vissza kapta, és közben a másik rátát nem is látta.
+        if (irStage_.active && (convHold_ || convRate_ != sr)) holdConvolver();
+    }
+
+    /** Valós idejű: a konvolver futó példánya elhallgat, amíg a háttérszál újat nem ad (runConvolver). */
+    void holdConvolver() {
+        convHold_.store(true);
+        convRebuild_.fetch_add(1, std::memory_order_release);
     }
 
     /**
@@ -616,10 +628,7 @@ private:
     void flushRT() {
         reset();
         ++stageFlushes_;
-        if (irStage_.active) {
-            convHold_ = true;
-            convRebuild_.fetch_add(1, std::memory_order_release);
-        }
+        if (irStage_.active) holdConvolver();
         if (fade_ == Fade::Out) switchToPending();   // a függő váltás most, a néma pillanatban
         eqWasReset_ = current_.has(kFlagEq);
         loudnessWasReset_ = current_.has(kFlagLoudness);
@@ -853,7 +862,7 @@ private:
             u = st.pending.exchange(nullptr, std::memory_order_acq_rel);
         }
         if (!u) {
-            // Ürítés után (convHold_) a régi példány utózengése nem szól, és a száraz jel sem (az konvolúció nélkül
+            // Ürítés és rátaváltás után (convHold_) a régi példány nem szól, és a száraz jel sem (az konvolúció nélkül
             // szólna): amíg az új, üres példány el nem készül, csend; utána egy blokk alatt úszik be
             if (on && st.active) {
                 if (convHold_) {
@@ -868,8 +877,16 @@ private:
         ee::ZitaInstance* oldInst = st.active;
         ee::ZitaInstance* newInst = u->inst;
         const bool hold = convHold_;
-        convHold_ = false;   // az új (még nem használt) példány üres
-        if (!on) {
+        // A közben elkészült, de már nem erre a rátára való példány nem szólhat: átvesszük (a lecserélt így szabadul
+        // fel), de a csend a helyes példányig tart; azt a háttérszál a ráta változása miatt mindenképp megépíti.
+        const bool stale = newInst && u->sr != sampleRate_.load(std::memory_order_relaxed);
+        convRate_ = u->sr;
+        convHold_.store(stale);   // különben az új (még nem használt) példány üres
+        if (stale && on) {
+            std::memset(L, 0, m * sizeof(float));
+            std::memset(R, 0, m * sizeof(float));
+        }
+        if (!on || stale) {
             st.active = newInst;
             u->old = oldInst;
             st.retired.store(u, std::memory_order_release);
@@ -1025,8 +1042,8 @@ private:
         }
     };
 
-    void publish(ee::ZitaInstance* inst) {
-        Update* u = new Update{inst, nullptr};
+    void publish(ee::ZitaInstance* inst, uint32_t sr = 0) {
+        Update* u = new Update{inst, nullptr, sr};
         if (Update* stale = irStage_.pending.exchange(u, std::memory_order_acq_rel)) {
             delete stale->inst; // a valós idejű szál még nem vette át: eldobható
             delete stale;
@@ -1048,6 +1065,7 @@ private:
         uint32_t seenConvRebuild = convRebuild_.load();
         bool published = false;
         const ee::ZitaInstance* publishedInst = nullptr;
+        uint32_t publishedSr = 0;
         while (workerRunning_) {
             hb.beat("dsp: loop");
             workerIdle_ = false;
@@ -1152,19 +1170,32 @@ private:
                     rebuild = true;
                 }
                 if (published && publishedInst && publishedInst->failed()) rebuild = true;
-                if (rebuild && kernel.valid() && quantum != 0) {
-                    auto* inst = new ee::ZitaInstance();
-                    inst->setStopCounter(&convHelperStops_);
-                    inst->setHelperCpuCounters(&helperCpuCounters_[load::kHelperConvolver]);
-                    if (inst->init(kernel, quantum)) {
-                        convFailed_.store(false, std::memory_order_relaxed);
-                        publish(inst);
-                        publishedInst = inst;
-                        published = true;
-                        builtQuantum = quantum;
-                    } else {
-                        delete inst;
-                        builtQuantum = quantum; // ugyanarra a méretre nem próbálkozunk újra
+                if (rebuild && quantum != 0) {
+                    bool ready = false;
+                    if (kernel.valid()) {
+                        auto* inst = new ee::ZitaInstance();
+                        inst->setStopCounter(&convHelperStops_);
+                        inst->setHelperCpuCounters(&helperCpuCounters_[load::kHelperConvolver]);
+                        ready = !convFailForTest_.load(std::memory_order_relaxed) && inst->init(kernel, quantum);
+                        if (ready) {
+                            convFailed_.store(false, std::memory_order_relaxed);
+                            publish(inst, kernel.rate);
+                            publishedInst = inst;
+                            publishedSr = kernel.rate;
+                            published = true;
+                        } else {
+                            delete inst;
+                        }
+                        builtQuantum = quantum; // sikertelen építésnél ugyanarra a méretre nem próbálkozunk újra
+                    }
+                    // Az új példány nem épült fel, a feldolgozó szál viszont erre vár, csendben (convHold_): a tartást
+                    // fel kell oldani, különben a lánc néma maradna. A jel ilyenkor konvolver nélkül megy tovább, mint
+                    // amikor már az első példány sem készül el. (Ürítéskor a tartás a számláló előtt áll be, ezért itt
+                    // látszik; rátaváltáskor a közzétett példány rátája mutatja.)
+                    if (!ready && published && (convHold_.load() || publishedSr != sr)) {
+                        publish(nullptr);
+                        published = false;
+                        publishedInst = nullptr;
                     }
                 }
             } else if (published) {
@@ -1241,7 +1272,10 @@ private:
     std::atomic<float> stageGr_{0.0f};
     ParamData stageParams_{};
     uint32_t stageEpoch_ = 0, stageFlushes_ = 0;
-    bool convHold_ = false;             // ürítés után a konvolver régi példánya nem szól (csak a valós idejű szál)
+    // Ürítés és rátaváltás után a konvolver régi példánya nem szól. A valós idejű szál írja; a háttérszál olvassa
+    std::atomic<bool> convHold_{false};
+    std::atomic<bool> convFailForTest_{false};
+    uint32_t convRate_ = 0;             // az irStage_.active kernelének mintavétele (csak a valós idejű szál)
     std::vector<float> aL_, aR_, bL_, bR_, dryL_, dryR_;
     Stage irStage_;
 
