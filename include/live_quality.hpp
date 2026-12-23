@@ -29,6 +29,7 @@
 #include "audio_options.hpp"
 #include "ee_dsp.hpp"
 #include "mono_bass.hpp"
+#include "out_stage.hpp"
 
 namespace ee_analyzer::liveq {
 
@@ -58,7 +59,7 @@ struct TierPreset {
     int32_t monoMode;          // 0 IIR, 1 FIR
     int32_t loudMode;          // 0..7
     int32_t limOversampling;   // 0..22
-    int32_t ditherMode;        // Legjobbnál feltétel nélkül bekapcsol (kFlagOutStage-dzsel); más fokozatnál csak bekapcsolva íródik
+    int32_t ditherMode;        // Legjobbnál feltétel nélkül bekapcsol (applyTier); más fokozatnál csak bekapcsolva íródik
     int upsampleEngine;        // audioopt: 0 libsoxr
     int upsamplePreset;        // audioopt: 0 lineáris, 1 köztes, 2 minimum, 4 referencia
 };
@@ -74,6 +75,19 @@ inline const TierPreset& preset(int32_t tier) {
     return tier == kTierLow ? kLow : tier == kTierBest ? kBest : kBalanced;
 }
 
+/**
+ * A Legjobb fokozat dithere, kikapcsolt Kimeneti fokozat mellett (K7). Ha a kikapcsolt modulban eltett szint, polaritás vagy
+ * késleltetés van, a fokozat nem kapcsolhatja be a modult, mert azok is életbe lépnének: a modul kikapcsolva marad, és a
+ * lánc végén csak a dither fut. Az állapot a meglévő mezőkből következik, külön mező nincs hozzá.
+ */
+inline bool tierDitherOnly(const ParamData& d) {
+    return !d.has(kFlagOutStage) && d.qualityTier == kTierBest && d.ditherMode == preset(kTierBest).ditherMode &&
+           !outstage::OutStage::neutral(d);
+}
+
+/** Be van-e kapcsolva a lánc végi dither (a modullal, vagy a Legjobb fokozattal). Hogy fut-e, a jel módosításától is függ. */
+inline bool endDitherOn(const ParamData& d) { return d.ditherMode != 0 && (d.has(kFlagOutStage) || tierDitherOnly(d)); }
+
 /** A fokozat beírása a mentett mezőkbe (1..3; más érték: nem változik semmi). */
 inline void applyTier(ParamData& d, int32_t tier) {
     if (tier < kTierLow || tier > kTierBest) return;
@@ -86,7 +100,7 @@ inline void applyTier(ParamData& d, int32_t tier) {
     d.loudMode = t.loudMode;
     d.limOversampling = t.limOversampling;
     if (tier == kTierBest) {
-        d.set(kFlagOutStage, true);
+        if (outstage::OutStage::neutral(d)) d.set(kFlagOutStage, true);   // különben csak a dither fut (tierDitherOnly)
         d.ditherMode = t.ditherMode;
     } else if (d.ditherMode != 0) {
         d.ditherMode = t.ditherMode;
@@ -109,13 +123,13 @@ inline void applyTierWithUpsample(ParamData& d, audioopt::AudioOptions& o, int32
 
 /**
  * A ParamData fokozatmezői egyeznek-e a fokozattal.
- * A Legjobb fokozat szigorú (kFlagOutStage és ditherMode == 2 is kell hozzá); a Kis gépigény és a
+ * A Legjobb fokozat szigorú (bekapcsolt lánc végi dither és ditherMode == 2 is kell hozzá); a Kis gépigény és a
  * Kiegyensúlyozott tűrő marad (a kikapcsolt dither nem számít).
  */
 inline bool matchesParams(const ParamData& d, int32_t tier) {
     if (tier < kTierLow || tier > kTierBest) return false;
     const TierPreset& t = preset(tier);
-    const bool ditherOk = tier == kTierBest ? (d.has(kFlagOutStage) && d.ditherMode == t.ditherMode)
+    const bool ditherOk = tier == kTierBest ? (endDitherOn(d) && d.ditherMode == t.ditherMode)
                                             : (d.ditherMode == 0 || d.ditherMode == t.ditherMode);
     return d.eqMode == t.eqMode && d.eqDecramp == t.eqDecramp && d.playerEqRank == t.playerEqRank &&
            d.subsonicMode == t.subsonicMode && d.monoMode == t.monoMode && d.loudMode == t.loudMode &&
@@ -132,13 +146,13 @@ inline int32_t matchTierParams(const ParamData& d) {
 /**
  * Tényleges dither-beállítások a Legjobb fokozatnál (H4/a és H4/c; a mentett ParamData-t nem módosítja):
  *  - H4/a: 16 bites eszköznél 16 bitre, különben (24 bit vagy ismeretlen / lebegőpontos élő út) 24 bitre számol;
- *  - H4/c: ha a lánc végi dither ténylegesen él (kFlagOutStage && ditherMode != 0), a limiter saját dithere 0.
+ *  - H4/c: ha a lánc végi dither be van kapcsolva (endDitherOn), a limiter saját dithere 0.
  * Feltétel: matchTierParams(saved) == kTierBest.
  */
 inline void applyEffectiveDither(ParamData& eff, const ParamData& saved, int deviceBits) noexcept {
     if (matchTierParams(saved) != kTierBest) return;
     eff.ditherBits = deviceBits == 16 ? 16 : 24;
-    if (eff.has(kFlagOutStage) && eff.ditherMode != 0) eff.limDither = 0;
+    if (endDitherOn(eff)) eff.limDither = 0;
 }
 
 /**

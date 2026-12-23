@@ -6909,6 +6909,109 @@ static double threadCpuSec() {
 #endif
 }
 
+/**
+ * K7: a Legjobb fokozat a dithert úgy kapcsolja be, hogy a kikapcsolt Kimeneti fokozatban eltett szint, polaritás és
+ * késleltetés nem lép életbe; az értékek megmaradnak, és kézi bekapcsoláskor ugyanazok élnek.
+ */
+static void testTierKeepsOutStage() {
+    std::printf("[24b] Legjobb fokozat: a kikapcsolt Kimeneti fokozat értékei nem lépnek életbe\n");
+    constexpr double kSr = 48000.0;
+    constexpr size_t kBlk = 512;
+    constexpr float kLsb24 = 1.0f / 8388608.0f;
+    ParamData saved = transparentParams();
+    saved.chDelayMs[0] = 5.0f;
+    saved.chGainDb[0] = 3.0f;
+    saved.chInvert[1] = 1;
+    sanitizeParams(saved);
+    ParamData best = saved;
+    audioopt::AudioOptions opts;
+    liveq::applyTierWithUpsample(best, opts, liveq::kTierBest);   // a set_quality_tier és a terhelés-tanácsadó útja
+    sanitizeParams(best);
+    CHECK(!best.has(kFlagOutStage) && best.chDelayMs[0] == 5.0f && best.chGainDb[0] == 3.0f && best.chInvert[1] == 1,
+          "a modul kikapcsolva marad, az eltett értékek megvannak");
+    CHECK(liveq::matchTierParams(best) == liveq::kTierBest, "a beállítás a Legjobb fokozatként ismerhető fel");
+
+    for (const bool live : { false, true }) {
+        const auto owner = makeChain();
+        AetherChain& c = *owner;
+        if (live) c.setLiveCap(true, false);
+        c.setSampleRate(kSr);
+        std::vector<float> x[2], y[2];
+        const auto run = [&](const ParamData& d, bool modified) {
+            c.applyParamsRT(d);
+            c.setInputModified(modified);
+            for (auto* v : { x, y }) { v[0].clear(); v[1].clear(); }
+            for (size_t b = 0; b < 40; ++b) {
+                std::vector<float> l(kBlk), r(kBlk);
+                for (size_t i = 0; i < kBlk; ++i) {
+                    const double t = double(b * kBlk + i) / kSr;
+                    l[i] = float(0.25 * std::sin(2 * kPi * 997.0 * t));
+                    r[i] = float(0.2 * std::sin(2 * kPi * 313.0 * t + 0.4));
+                }
+                x[0].insert(x[0].end(), l.begin(), l.end());
+                x[1].insert(x[1].end(), r.begin(), r.end());
+                c.process(l.data(), r.data(), kBlk);
+                y[0].insert(y[0].end(), l.begin(), l.end());
+                y[1].insert(y[1].end(), r.begin(), r.end());
+            }
+        };
+        const auto diff = [&]() {
+            float m = 0.0f;
+            for (int ch = 0; ch < 2; ++ch)
+                for (size_t i = 0; i < x[ch].size(); ++i) m = std::max(m, std::fabs(x[ch][i] - y[ch][i]));
+            return m;
+        };
+        const auto onGrid = [&]() {
+            for (int ch = 0; ch < 2; ++ch)
+                for (const float v : y[ch])
+                    if (v / kLsb24 != std::nearbyint(v / kLsb24)) return false;
+            return true;
+        };
+        const char* where = live ? "élő lánc" : "lejátszó lánca";
+        run(saved, true);
+        CHECK(diff() == 0.0f, "%s, a fokozat előtt: a jel bitre érintetlen", where);
+        run(best, true);
+        CHECK(diff() > 0.0f && diff() < 6.0f * kLsb24 && onGrid(),
+              "%s, Legjobb: a szint, a polaritás és a késleltetés változatlan, csak a dither fut (legnagyobb eltérés %.1f LSB, 24 bit)",
+              where, diff() / kLsb24);
+        run(best, false);
+        CHECK(diff() == 0.0f, "%s, Legjobb, érintetlen jelnél: a dither sem fut, bitre azonos", where);
+        run(saved, true);
+        CHECK(diff() == 0.0f, "%s, visszavonás után: bitre az eredeti", where);
+    }
+    // Kézi bekapcsolás: az eltett értékek élnek. Az eleve bekapcsolt modulon a fokozat nem változtat.
+    ParamData on = saved;
+    on.set(kFlagOutStage, true);
+    ParamData onBest = on;
+    liveq::applyTier(onBest, liveq::kTierBest);
+    ParamData manual = best;
+    manual.set(kFlagOutStage, true);
+    for (const auto& [name, d] : { std::pair<const char*, ParamData>{ "bekapcsolt modul, utána Legjobb", onBest }, { "Legjobb, utána kézi bekapcsolás", manual } }) {
+        const auto owner = makeChain();
+        AetherChain& c = *owner;
+        c.setSampleRate(kSr);
+        c.applyParamsRT(d);
+        std::vector<float> L(8192), R(8192);
+        for (size_t i = 0; i < L.size(); ++i) L[i] = R[i] = float(0.25 * std::sin(2 * kPi * 997.0 * double(i) / kSr));
+        const std::vector<float> in = L;
+        for (size_t o = 0; o < L.size(); o += kBlk) c.process(L.data() + o, R.data() + o, kBlk);
+        const float g = std::pow(10.0f, 3.0f / 20.0f);
+        float worst = 0.0f;
+        for (size_t i = 4096; i < L.size(); ++i)   // 5 ms = 240 minta
+            worst = std::max({ worst, std::fabs(L[i] - g * in[i - 240]), std::fabs(R[i] + in[i]) });
+        CHECK(d.has(kFlagOutStage) && worst < 8.0f * kLsb24, "%s: +3 dB, 5 ms és fordított polaritás (eltérés %.1f LSB)",
+              name, worst / kLsb24);
+    }
+    // A limiter saját dithere ilyenkor is kikapcsol (a lánc végi fut)
+    ParamData lim = saved;
+    lim.set(kFlagLimiter, true);
+    lim.limDither = 1;
+    liveq::applyTier(lim, liveq::kTierBest);
+    const auto owner = makeChain();
+    owner->setSampleRate(kSr);
+    CHECK(owner->effectiveFor(lim).limDither == 0, "a limiter saját dithere a lánc végi mellett nem fut");
+}
+
 static void testPhaseSmooth() {
     std::printf("[S10-M1] Közös fázissimítás: all-pass blokk (menet, csoportkésés, bitpontos kikapcsolás, csúszás, CPU)\n");
     const double sr = 48000.0;
@@ -7226,6 +7329,11 @@ int main(int argc, char** argv) {
         std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
         return g_fail ? 1 : 0;
     }
+    if (argc > 1 && std::strcmp(argv[1], "k7") == 0) {   // csak a Legjobb fokozat és a Kimeneti fokozat tesztje (célzott futtatás)
+        testTierKeepsOutStage();
+        std::printf("\n%s (%d hiba)\n", g_fail ? "SIKERTELEN" : "MINDEN TESZT SIKERES", g_fail);
+        return g_fail ? 1 : 0;
+    }
     if (argc > 1 && std::strcmp(argv[1], "k18") == 0) {   // csak a lineáris fázisú EQ mély sávjainak tesztje (célzott futtatás)
         testEqLinearPhaseLowBands();
         testEqSpmSideTones();
@@ -7257,6 +7365,7 @@ int main(int argc, char** argv) {
     testMonoFirBench();
     testLiveQuality();
     testBestTierDither();
+    testTierKeepsOutStage();
     testPlayerLongFilter();
     testEqKernelWorker();
     testAutogain();

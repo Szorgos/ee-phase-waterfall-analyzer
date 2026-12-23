@@ -1008,7 +1008,7 @@ private:
         const float og = outGainTarget_.load(std::memory_order_relaxed);
         if (og != 1.0f || outGainCur_ != 1.0f) applyOutputGain(L, R, m, og);
         // Dither a legvégén, csak ha a lánc vagy az előtte lévő feldolgozás módosítja a jelet (érintetlen jelnél bitpontos marad)
-        if (d.has(kFlagOutStage) && d.ditherMode != 0 &&
+        if (liveq::endDitherOn(d) &&
             (modifiesSignal(d) || outGainCur_ != 1.0f || (stageHere && postCur_ != 1.0f) || inputModified_.load(std::memory_order_relaxed)))
             outStage_.processDither(L, R, m);
     }
