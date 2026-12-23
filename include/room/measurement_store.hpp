@@ -222,10 +222,10 @@ inline void chainEq(std::string& o, const char* k, const ChainEq& c) {
 
 inline std::string configJson(const MeasureConfig& c) {
     // Nem mentődik, mert nem a mérésé, hanem a program mostani alapértéke vagy a futó mérés pillanatnyi adata:
-    // xoverBand, levelDb, startFreq, endFreq, maxBoostDb, maxCutDb, maxBands, eqLimits, noiseRms, remoteMic*
+    // xoverBand, levelDb, startFreq, endFreq, maxBoostDb, maxCutDb, maxBands, eqLimits, noiseRms, humRms, remoteMic*
     const auto& [channel, xoverBand, levelDb, durationSec, startFreq, endFreq, smoothingFraction, maxBoostDb, maxCutDb, maxBands,
                  targetType, targetBassDb, targetTrebleDb, targetKneeHz, customTargetParams, eqLimits, micCal, calId, calFile,
-                 calAngle, noiseRms, keepIr, tailSec, remoteMic, remoteMicDriftPpm, remoteMicPath, removeHum] = c;
+                 calAngle, noiseRms, humRms, keepIr, tailSec, remoteMic, remoteMicDriftPpm, remoteMicPath, removeHum] = c;
     std::string o = "{";
     field(o, "channel", cleanText(channel, 32));
     field(o, "duration", durationSec);
@@ -266,7 +266,8 @@ inline std::string auxJson(const MeasAux& a) {
 }
 
 inline std::string verifySetJson(const VerifySet& s) {
-    const auto& [chain, hasChain, raw, rawL, rawR] = s;
+    // A pts, ptsL, ptsR (helyenkénti görbék) nem mentődik: betöltés után csak a teljes körök vethetők össze (K23)
+    const auto& [chain, hasChain, raw, rawL, rawR, pts, ptsL, ptsR] = s;
     std::string o = "{";
     if (hasChain) chainEq(o, "chain", chain);
     curve(o, "raw", raw);

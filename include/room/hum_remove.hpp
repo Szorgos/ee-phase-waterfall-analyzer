@@ -583,4 +583,82 @@ inline Effect effect(const std::vector<float>& seg, size_t segOffset, const Fit&
 /** D4: a felület felkínálja-e a kivonást. */
 inline bool shouldOffer(const Effect& e) { return e.ok && e.maxDb >= kOfferDb; }
 
+/** K23: egy csendes ablak zaja a hálózati brumm nélkül, és külön a brumm (RMS). */
+struct NoiseSplit {
+    double rms = 0.0;      // brumm nélkül
+    double humRms = 0.0;   // a brumm: az alap és a felharmonikusok a környezetük szintje fölött; 0: nincs
+};
+
+/** Ennyi felharmonikus számít brummnak a zajszintben (50 Hz-nél 1 kHz-ig: a kábelbe szórt brumm éles hullámalakú is lehet). */
+constexpr int kNoiseHarmonics = 20;
+
+/**
+ * K23: az ablak zaja a hálózati brumm nélkül. Csak a vonalat veszi ki: harmonikusonként legkisebb négyzetes szinusz, ha
+ * legalább kDetectMinDb-lel a szomszédos frekvenciák mediánja fölött van, és a környezet szintjét ott is benne hagyja.
+ * A szélessávú zaj így nem lesz kisebb. Az ablak saját brummját méri, ezért nem kell, hogy a brumm állandó legyen
+ * (a kivonás kapujától független).
+ * @param f0 a hálózati alapfrekvencia (Detection::localHz); az ablak legyen legalább 0,15 s
+ */
+inline NoiseSplit splitNoise(const std::vector<float>& x, const Window& w, double f0, uint32_t sr) {
+    NoiseSplit out;
+    if (w.count == 0 || w.start + w.count > x.size() || sr == 0) return out;
+    const size_t n = w.count;
+    double mean = 0.0;
+    for (size_t i = 0; i < n; ++i) mean += x[w.start + i];
+    mean /= static_cast<double>(n);
+    std::vector<double> y(n);
+    double total = 0.0;
+    for (size_t i = 0; i < n; ++i) { y[i] = x[w.start + i] - mean; total += y[i] * y[i]; }
+    total /= static_cast<double>(n);
+    out.rms = std::sqrt(total);
+    if (f0 <= 0.0 || static_cast<double>(n) < 0.15 * sr) return out;
+
+    struct Line { double a = 0.0, b = 0.0, power = 0.0, floor = 0.0; };
+    // Az y legjobban illeszkedő szinusza f-en; a teljesítménye (a² + b²) / 2
+    auto fitLine = [&](double f) {
+        const double st = 2.0 * kPi * f / sr;
+        const std::complex<double> r = std::polar(1.0, st);
+        std::complex<double> z(1.0, 0.0);
+        detail::Sums s;
+        for (size_t i = 0; i < n; ++i) {
+            s.cc += z.real() * z.real(); s.cs += z.real() * z.imag(); s.ss += z.imag() * z.imag();
+            s.xc += y[i] * z.real(); s.xs += y[i] * z.imag();
+            z *= r;
+        }
+        Line l;
+        if (s.solve(l.a, l.b)) l.power = 0.5 * (l.a * l.a + l.b * l.b);
+        return l;
+    };
+    auto add = [&](double f, const Line& l, double sign) {
+        const std::complex<double> r = std::polar(1.0, 2.0 * kPi * f / sr);
+        std::complex<double> z(1.0, 0.0);
+        for (size_t i = 0; i < n; ++i) { y[i] += sign * (l.a * z.real() + l.b * z.imag()); z *= r; }
+    };
+    const double minRatio = std::pow(10.0, kDetectMinDb / 10.0);
+    std::vector<Line> lines(kNoiseHarmonics + 1);
+    for (int pass = 0; pass < 3; ++pass) {   // a szomszédos vonalak áthallása miatt többször
+        for (int k = 1; k <= kNoiseHarmonics; ++k) {
+            const double f = k * f0;
+            if (f > 0.45 * sr) break;
+            Line& cur = lines[static_cast<size_t>(k)];
+            if (cur.power > 0.0) add(f, cur, 1.0);
+            std::vector<double> nb;
+            for (double df : { 10.0, 15.0, 20.0, 25.0 }) { nb.push_back(fitLine(f - df).power); nb.push_back(fitLine(f + df).power); }
+            std::nth_element(nb.begin(), nb.begin() + 4, nb.end());
+            Line l = fitLine(f);
+            l.floor = nb[4];
+            cur = l.power >= minRatio * std::max(1e-300, l.floor) ? l : Line{};
+            if (cur.power > 0.0) add(f, cur, -1.0);
+        }
+    }
+    double rest = 0.0, hum = 0.0;
+    for (double v : y) rest += v * v;
+    rest /= static_cast<double>(n);
+    for (const auto& l : lines) { rest += l.floor; hum += l.power - l.floor; }
+    if (hum <= 0.0) return out;
+    out.rms = std::sqrt(std::min(rest, total));
+    out.humRms = std::sqrt(hum);
+    return out;
+}
+
 }  // namespace aqulify::room::hum

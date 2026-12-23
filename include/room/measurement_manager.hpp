@@ -66,7 +66,8 @@ struct MeasureConfig {
     // üres calId: nincs tár-kalibráció (a cal_points útján a három mező üres marad)
     std::string calId, calFile;
     int calAngle = -1;
-    float noiseRms = 0.0f;          // a háttérzaj RMS-e (a lejátszás előtti csendből); 0: nincs zajellenőrzés
+    float noiseRms = 0.0f;          // a háttérzaj RMS-e (a lejátszás előtti csendből, hálózati brumm nélkül); 0: nincs zajellenőrzés
+    float humRms = 0.0f;            // K23: a kiértékelt felvételben lévő hálózati brumm RMS-e; 0: nincs brumm
     // Az impulzusválasz megtartása (R0). Alapból ki: a régi kliens nem küldi, és a mérés útja bitre a régi marad.
     bool keepIr = false;            // a hosszú, ablakozatlan IR megtartása pontonként
     float tailSec = 1.5f;           // a mérőjel utáni felvétel ("zengés" mód: hosszabb, legfeljebb 4 s)
@@ -207,7 +208,7 @@ public:
      * Szintellenőrzés végrehajtása rögzített mintákon.
      * Ellenőrzi: jelszint megléte, túl halk jel, túlvezérlés (clipping), zajszint.
      */
-    bool checkLevels(const std::vector<float>& testSignal, float noiseThresholdRms, MeasureResult& out) {
+    bool checkLevels(const std::vector<float>& testSignal, float noiseThresholdRms, MeasureResult& out, float humRms = 0.0f) {
         if (testSignal.empty()) {
             out.success = false;
             out.errorCode = "NO_INPUT_DEVICE";
@@ -259,8 +260,17 @@ public:
         // 4. Túl zajos környezet
         if (noiseThresholdRms > 0.0f && rms > 0.0f) {
             float snr = 20.0f * std::log10(std::max(1e-5f, rms / noiseThresholdRms));
+            // K23: a hálózati brumm nem szobazaj. A zaj a brumm nélküli, ezért a jelből is kivonjuk (teljesítményben),
+            // különben a brumm jelnek látszana. Ha a mérőjel gyengébb a brummnál, a mérés brumm miatt is zajos.
+            bool humOver = false;
+            if (humRms > 0.0f) {
+                const double hum2 = static_cast<double>(humRms) * humRms;
+                const double sig2 = std::max(0.0, static_cast<double>(rms) * rms - hum2);
+                snr = static_cast<float>(10.0 * std::log10(std::max(1e-10, sig2 / (static_cast<double>(noiseThresholdRms) * noiseThresholdRms))));
+                humOver = sig2 < hum2;
+            }
             out.snrDb = snr;
-            if (snr < 12.0f) {
+            if (snr < 12.0f || humOver) {
                 out.success = false;
                 out.errorCode = "NOISY_ROOM";
                 out.errorMessage = "A szoba háttérzaja túl magas a pontos méréshez. Kérjük csökkentsd a zajforrásokat.";
@@ -311,7 +321,7 @@ public:
             }
         }
 
-        if (!checkLevels(cleanSamples, cfg.noiseRms, res)) {
+        if (!checkLevels(cleanSamples, cfg.noiseRms, res, cfg.humRms)) {
             state_ = MeasureState::Error;
             return res;
         }

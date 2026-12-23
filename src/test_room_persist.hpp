@@ -106,7 +106,8 @@ static const char* diff(const MeasState& a, const MeasState& b) {
     for (size_t i = 0; i < vpts.size(); ++i) if (const char* d = diff(vpts[i], b.verifyPoints[i])) return d;
     if (hist.size() != b.history.size()) return "körök száma";
     for (size_t i = 0; i < hist.size(); ++i) {
-        const auto& [c, hc, r, l, rr] = hist[i];
+        const auto& [c, hc, r, l, rr, p, pl, pr] = hist[i];   // p, pl, pr: nem mentődik (K23)
+        (void)p; (void)pl; (void)pr;
         const VerifySet& h = b.history[i];
         if (hc != h.hasChain || (hc && !same(c, h.chain)) || !same(r, h.raw) || !same(l, h.rawL) || !same(rr, h.rawR)) return "history";
     }
