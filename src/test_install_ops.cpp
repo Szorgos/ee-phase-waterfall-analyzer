@@ -178,6 +178,104 @@ static bool hasAsideFile(const std::wstring& dir) {
     return true;
 }
 
+// ---- hamis szolgáltatáskezelő a hangszolgáltatás újraindításához: saját órával, a gép szolgáltatásaihoz nem nyúl
+struct FakeScm {
+    struct Svc {
+        DWORD state = SERVICE_STOPPED;
+        bool disabled = false;
+        DWORD stopError = 0;           // a leállítást ezzel a hibával utasítja el
+        ULONGLONG stopTakes = 200;     // ennyi idő alatt áll le
+        int startFailures = 0;         // ennyi indítás bukik el előbb
+        ULONGLONG stopsAt = 0;
+    };
+    std::vector<std::pair<std::wstring, Svc>> deps;   // leállítási sorrendben
+    Svc audio;
+    ULONGLONG clock = 1000;
+    std::vector<std::wstring> calls;   // „stop X”, „start X”
+    std::vector<DWORD> hosts{ 100 };
+    bool hostSurvives = false;
+    int lateDependentAfter = -1;       // ennyi függő-leállítás után egy új függő indul el
+    int failCall = -1, callNo = 0;     // a hányadik stop / start hívás bukjon el váratlanul
+
+    Svc* find(const std::wstring& n) {
+        if (n == audiosvc::kAudioService) return &audio;
+        for (auto& d : deps)
+            if (d.first == n) return &d.second;
+        return nullptr;
+    }
+    void tick() {
+        auto settle = [this](Svc& s) { if (s.state == SERVICE_STOP_PENDING && clock >= s.stopsAt) s.state = SERVICE_STOPPED; };
+        settle(audio);
+        for (auto& d : deps) settle(d.second);
+        if (audio.state == SERVICE_STOPPED && !hostSurvives) hosts.clear();
+    }
+    bool injected() { return callNo++ == failCall; }
+    audiosvc::Ops ops() {
+        audiosvc::Ops o;
+        o.activeDependents = [this](std::vector<std::wstring>& out) -> DWORD {
+            tick();
+            out.clear();
+            for (auto& d : deps)
+                if (d.second.state != SERVICE_STOPPED) out.push_back(d.first);
+            return 0;
+        };
+        o.canStart = [this](const std::wstring& n) { return find(n) && !find(n)->disabled; };
+        o.stop = [this](const std::wstring& n) -> DWORD {
+            tick();
+            calls.push_back(L"stop " + n);
+            if (injected()) return ERROR_ACCESS_DENIED;
+            Svc& s = *find(n);
+            if (s.state == SERVICE_STOPPED) return ERROR_SERVICE_NOT_ACTIVE;
+            if (s.stopError) return s.stopError;
+            if (&s == &audio) {
+                for (auto& d : deps)
+                    if (d.second.state != SERVICE_STOPPED) return ERROR_DEPENDENT_SERVICES_RUNNING;
+            } else if (lateDependentAfter >= 0 && lateDependentAfter-- == 0) {
+                deps.push_back({ L"KesoiFuggo", {} });
+                deps.back().second.state = SERVICE_RUNNING;
+                Svc& again = *find(n);   // a tároló átrendeződhetett
+                again.state = SERVICE_STOP_PENDING;
+                again.stopsAt = clock + again.stopTakes;
+                return 0;
+            }
+            s.state = SERVICE_STOP_PENDING;
+            s.stopsAt = clock + s.stopTakes;
+            return 0;
+        };
+        o.start = [this](const std::wstring& n) -> DWORD {
+            tick();
+            calls.push_back(L"start " + n);
+            if (injected()) return ERROR_ACCESS_DENIED;
+            Svc& s = *find(n);
+            if (s.state == SERVICE_RUNNING) return ERROR_SERVICE_ALREADY_RUNNING;
+            if (s.startFailures > 0) { --s.startFailures; return ERROR_SERVICE_REQUEST_TIMEOUT; }
+            if (&s != &audio && audio.state != SERVICE_RUNNING) return ERROR_SERVICE_DEPENDENCY_FAIL;
+            s.state = SERVICE_RUNNING;
+            if (&s == &audio && hosts.empty()) hosts.push_back(200);
+            return 0;
+        };
+        o.state = [this](const std::wstring& n) -> DWORD { tick(); return find(n)->state; };
+        o.audioHosts = [this] { tick(); return hosts; };
+        o.sleep = [this](DWORD ms) { clock += ms; };
+        o.now = [this] { return clock; };
+        return o;
+    }
+    std::wstring log() const {
+        std::wstring s;
+        for (const auto& c : calls) s += (s.empty() ? L"" : L", ") + c;
+        return s;
+    }
+};
+
+/** Az alaphelyzet: fut az Audiosrv és a Realtek szolgáltatása, egy másik függő szolgáltatás áll. */
+static FakeScm realtekPc() {
+    FakeScm f;
+    f.audio.state = SERVICE_RUNNING;
+    f.deps = { { L"RtkAudioUniversalService", {} }, { L"AarSvc", {} } };
+    f.deps[0].second.state = SERVICE_RUNNING;
+    return f;
+}
+
 int main() {
     SetConsoleOutputCP(CP_UTF8);
     std::printf("========================================================\n");
@@ -1176,6 +1274,145 @@ int main() {
 
         for (const auto& d : { oldData, newData, elsewhere, custom }) deleteTreeImpl(d, Defer::Never);
         DeleteFileW(secret.c_str());
+        g_scheduled.clear();
+    }
+
+    // ---------------------------------------------------------------- a hangszolgáltatás újraindítása (K34)
+    std::printf("\n[K34a] Hangszolgáltatás: újraindítás a futó függő szolgáltatásokkal\n");
+    {
+        const std::wstring rtk = L"RtkAudioUniversalService";
+        std::wstring line;
+        auto log = [&](const std::wstring& l) { line = l; };
+        auto running = [](FakeScm& f, const std::wstring& n) { f.tick(); return f.find(n)->state == SERVICE_RUNNING; };
+        {
+            FakeScm f = realtekPc();
+            f.deps.clear();
+            CHECK(restartAudioService(log, f.ops()) && f.log() == L"stop Audiosrv, start Audiosrv" && f.hosts == std::vector<DWORD>{ 200 },
+                  "nincs függő: csak az Audiosrv áll le és indul el (%s)", narrowUtf8(f.log()).c_str());
+        }
+        {
+            FakeScm f = realtekPc();
+            const bool ok = restartAudioService(log, f.ops());
+            CHECK(ok && f.log() == L"stop " + rtk + L", stop Audiosrv, start Audiosrv, start " + rtk,
+                  "egy futó függő: előbb ő áll le, a végén ő indul vissza (%s)", narrowUtf8(f.log()).c_str());
+            CHECK(running(f, audiosvc::kAudioService) && running(f, rtk) && f.hosts == std::vector<DWORD>{ 200 },
+                  "mindkettő fut, az audiodg.exe új folyamat");
+            CHECK(!running(f, L"AarSvc"), "az eleve álló függő szolgáltatást nem indítja el");
+        }
+        {
+            FakeScm f = realtekPc();
+            f.deps.insert(f.deps.begin(), { L"Masik", {} });
+            f.deps[0].second.state = SERVICE_RUNNING;
+            CHECK(restartAudioService(log, f.ops()) &&
+                      f.log() == L"stop Masik, stop " + rtk + L", stop Audiosrv, start Audiosrv, start " + rtk + L", start Masik",
+                  "két függő: a visszaindítás a leállítás fordított sorrendjében megy");
+        }
+        {
+            FakeScm f = realtekPc();
+            f.deps[0].second.stopError = ERROR_INVALID_SERVICE_CONTROL;
+            const bool ok = restartAudioService(log, f.ops());
+            CHECK(!ok && f.log() == L"stop " + rtk && running(f, rtk) && running(f, audiosvc::kAudioService),
+                  "a függő nem állítható le: az Audiosrv-hoz hozzá sem nyúl, minden fut, az eredmény hamis");
+            CHECK(line.find(rtk + L": 1052") != std::wstring::npos, "a napló megmondja, min bukott el (%s)", narrowUtf8(line).c_str());
+        }
+        {
+            FakeScm f = realtekPc();
+            f.deps[0].second.stopTakes = audiosvc::kStopTimeoutMs + 5000;   // csak a határidő után áll le
+            CHECK(!restartAudioService(log, f.ops()) && running(f, rtk) && running(f, audiosvc::kAudioService),
+                  "a függő csak a határidő után áll le: megvárja, és akkor is visszaindítja");
+        }
+        {
+            FakeScm f = realtekPc();
+            f.audio.stopError = ERROR_ACCESS_DENIED;
+            CHECK(!restartAudioService(log, f.ops()) && running(f, rtk) && running(f, audiosvc::kAudioService),
+                  "az Audiosrv nem áll le: a már leállított függő visszaindul");
+        }
+        {
+            FakeScm f = realtekPc();
+            f.audio.startFailures = 5;
+            CHECK(restartAudioService(log, f.ops()) && running(f, rtk) && running(f, audiosvc::kAudioService),
+                  "az Audiosrv nem indul el elsőre: újrapróbálja, amíg fut");
+        }
+        {
+            FakeScm f = realtekPc();
+            f.audio.startFailures = 1000000;
+            const ULONGLONG t0 = f.clock;
+            CHECK(!restartAudioService(log, f.ops()) && f.clock - t0 < 120000, "ha az indítás végleg bukik: hamis, korlátos idő után (%llu ms)",
+                  static_cast<unsigned long long>(f.clock - t0));
+        }
+        {
+            FakeScm f = realtekPc();
+            f.hostSurvives = true;
+            CHECK(!restartAudioService(log, f.ops()) && running(f, rtk) && running(f, audiosvc::kAudioService),
+                  "a régi audiodg.exe nem lép ki: hamis (a régi plugin betöltve maradt), de minden fut");
+        }
+        {
+            FakeScm f = realtekPc();
+            f.deps[0].second.disabled = true;
+            CHECK(!restartAudioService(log, f.ops()) && f.calls.empty() && running(f, rtk),
+                  "nem visszaindítható (letiltott) függő: semmit nem állít le");
+        }
+        {
+            FakeScm f = realtekPc();
+            f.lateDependentAfter = 0;
+            CHECK(restartAudioService(log, f.ops()) && running(f, rtk) && running(f, L"KesoiFuggo") && running(f, audiosvc::kAudioService),
+                  "közben induló új függő: újra felsorolja, és azt is visszaindítja");
+        }
+        {
+            // Bármelyik hívás bukik el, a végén minden fut, ami az elején futott
+            int bad = 0, n = 0;
+            for (;; ++n) {
+                FakeScm f = realtekPc();
+                f.failCall = n;
+                restartAudioService(log, f.ops());
+                if (!running(f, rtk) || !running(f, audiosvc::kAudioService) || running(f, L"AarSvc")) ++bad;
+                if (f.callNo <= n) break;   // ennyi hívás már nem volt
+            }
+            CHECK(bad == 0 && n >= 4, "bármelyik szolgáltatáshívás bukik el (%d eset), a hang és a Realtek a végén fut", n);
+        }
+    }
+
+    // ---------------------------------------------------------------- félretett, még betöltött plugin (K34)
+    std::printf("\n[K34b] Korábban félretett, még betöltött plugin felismerése\n");
+    {
+        wchar_t me[MAX_PATH];
+        GetModuleFileNameW(nullptr, me, MAX_PATH);
+        EqApoInfo apo;
+        apo.installed = true;
+        apo.installPath = joinPath(tmp, L"k34-apo");
+        apo.configPath = joinPath(apo.installPath, L"config");
+        const std::wstring dir = joinPath(apo.installPath, L"VSTPlugins\\Aqulify"), old = joinPath(dir, L"Aqulify.dll.old-123456");
+        const std::wstring freed = joinPath(dir, L"Aqulify.dll.old-99"), alien1 = joinPath(dir, L"Aqulify.dll.old-regi"),
+                           alien2 = joinPath(dir, L"masik.dll.old-5"), sub = joinPath(dir, L"Aqulify.dll.old-77");
+        createDirs(dir);
+        LoadedImage li;
+        if (CopyFileW(me, old.c_str(), FALSE) && li.load(old)) {
+            writeText(joinPath(dir, L"Aqulify.dll"), "5.2.3");   // szabadon felülírható: a régi kód ezt nem vette észre
+            writeText(freed, "x");
+            writeText(alien1, "x");
+            writeText(alien2, "x");
+            createDirs(sub);
+            g_scheduled.clear();
+            bool inUse = false;
+            const bool ok = integrateEqApo(apo, "5.3.0", 5, [](const std::wstring&) {}, &inUse);
+            CHECK(ok && readText(joinPath(dir, L"Aqulify.dll")) == "5.3.0", "az új plugin a helyére került");
+            CHECK(inUse, "a félretett, még betöltött régi példány miatt a hangszolgáltatást újra kell indítani");
+            CHECK(exists(old) && !exists(freed), "a betöltött példány a helyén, a már szabad maradvány törölve");
+            CHECK(exists(alien1) && exists(alien2) && exists(sub), "más nevű fájlhoz és mappához nem nyúl");
+            CHECK(g_scheduled.empty(), "újraindításkori törlést ez nem jegyez be");
+            li.unload();
+            inUse = false;
+            CHECK(integrateEqApo(apo, "5.3.0", 5, [](const std::wstring&) {}, &inUse) && !inUse && !exists(old),
+                  "a betöltés megszűnése után: nem kell újraindítás, a maradvány törlődött");
+            const std::wstring link = joinPath(tmp, L"k34-hivatkozas");
+            writeText(old, "x");
+            CHECK(makeJunction(link, dir) && !oldPluginStillLoaded(link) && exists(old), "hivatkozáson át elért mappához nem nyúl");
+            RemoveDirectoryW(link.c_str());
+        } else {
+            ++g_skip;
+            std::printf("  [KIHAGYVA] a programkép nem tölthető be\n");
+        }
+        deleteTreeImpl(apo.installPath, Defer::Never);
         g_scheduled.clear();
     }
 

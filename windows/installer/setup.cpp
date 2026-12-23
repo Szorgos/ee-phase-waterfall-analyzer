@@ -61,6 +61,7 @@ struct Result {
     std::wstring apoConfigLink;   // nem üres: az Equalizer APO config mappája vagy config.txt-je hivatkozás, ezért nem épültünk be
     bool apoOldPluginLeft = false;   // ilyenkor egy korábbi telepítés pluginja az Equalizer APO mappájában maradt
     bool apoInstalledNow = false;
+    bool pluginNeedsReboot = false;   // a régi plugin betöltve maradt: az új csak a gép újraindítása után lép életbe
     cable::Result cable;   // a hangkábel lépésének eredménye (NotRequested, ha nem kérték)
     bool defaultsLost = false;   // a Windows a kábelre váltott, és a korábbi hangeszközt nem sikerült visszaállítani
     std::wstring message;
@@ -241,7 +242,11 @@ public:
             res.apoOldPluginLeft = configUnsafe && eqApoPluginPresent(apo);
             if (!res.apoOldPluginLeft) regWriteDword(HKEY_LOCAL_MACHINE, kAppKey, L"EqApoIntegrated", res.apoIntegrated ? 1 : 0);
             // Frissítés: a régi plugin a hangszolgáltatás újraindításáig betöltve maradna (lásd restartAudioService)
-            if (res.apoIntegrated && pluginInUse) restartAudioService(log);
+            if (res.apoIntegrated && pluginInUse) {
+                res.pluginNeedsReboot = !restartAudioService(log);
+                // A régi példányt már semmi nem tartja betöltve: a félretett fájlja is törölhető
+                if (!res.pluginNeedsReboot) oldPluginStillLoaded(joinPath(apo.installPath, L"VSTPlugins\\Aqulify"));
+            }
         } else if (opt.integrateApo && apo.incomplete) {
             // Hiányos Equalizer APO: a plugin bemásolva sem szólna, ezért nem épülünk be, és ezt meg is mondjuk
             res.apoIncomplete = true;
@@ -902,7 +907,8 @@ private:
                     std::wstring t = !result_.apoConfigLink.empty()
                                          ? T(result_.apoOldPluginLeft ? Msg::setup_doneApoConfigLinkOld : Msg::setup_doneApoConfigLink,
                                              "path", result_.apoConfigLink)
-                                         : T(result_.apoIntegrated ? Msg::setup_doneIntegrated
+                                         : T(result_.pluginNeedsReboot ? Msg::setup_donePluginReboot
+                                             : result_.apoIntegrated ? Msg::setup_doneIntegrated
                                              : result_.apoIncomplete ? Msg::setup_doneApoIncomplete
                                              : Msg::setup_doneAnalyzer);
                     t += L"\n\n";
