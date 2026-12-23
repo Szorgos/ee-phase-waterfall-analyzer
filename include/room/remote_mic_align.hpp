@@ -14,6 +14,8 @@
  * A pilot a hangszórón át, akusztikusan érkezik: az igazítás a hang terjedési idejét is kiveszi (a mérés késése a
  * pilothoz mért; a measurement_result delay_ms-e úgyis 0).
  *
+ * A helyi mikrofon mérése ugyanezt használja a két halk csippanással (K29), saját korlátokkal (AlignLimits).
+ *
  * A mérés háttérszálán fut (FFT és soxr), nem a valós idejű szálon.
  */
 #include "deconv.hpp"
@@ -126,6 +128,8 @@ struct AlignResult {
     std::string error;          // "MIC_PILOT_MISSING", "MIC_CLOCK_DRIFT", "RESAMPLE"
     double driftPpm = NAN;      // a telefon órája ennyivel gyorsabb (+) vagy lassabb (−) a motorénál
     double pilot1Snr = 0.0, pilot2Snr = 0.0;
+    bool pilot1Ok = false, pilot2Ok = false;
+    bool resampled = false;     // false és ok: az eltérés AlignLimits::minFixPpm alatti, a rec48 üres (a felvétel jó, ahogy van)
     double pilot1AtPhone = 0.0; // az 1. pilot kezdete a telefon felvételében (telefonminta)
     double phonePerFile = 0.0;  // telefonminta / fájlminta (pr / 48000 · (1 + ε))
     std::vector<float> rec48;   // a felvétel a motor időskáláján: rec48[i] = a mérőjel-fájl i. mintájakor szóló hang
@@ -137,32 +141,45 @@ struct AlignResult {
     }
 };
 
+/** Az igazítás korlátai. Az alapértékek a telefonos útéi; a helyi mikrofon (K29) sajátot ad. */
+struct AlignLimits {
+    double maxDriftPpm = kMaxDriftPpm;
+    double minFixPpm = 0.0;              // ennél kisebb eltérésnél nincs átmintavételezés
+    double slackSec = kSearchSlackSec;   // a 2. pilot keresési ráhagyása
+    size_t from1 = 0, to1 = 0;           // az 1. pilot keresési szakasza a felvételben; to1 = 0: az elejétől (P1 + kSearchSec)-ig
+};
+
 /**
  * Igazítás. rec: a telefon felvétele (ráta: pr); p1File / p2File: a két pilot kezdete a mérőjel-fájlban (48 kHz);
  * amp: a pilot amplitúdója. A kimenet a mérőjel-fájl időskáláján van (lásd fent); az első pilot előtti hiányzó rész
  * nullával töltődik (ha a telefon a fájl eleje után kezdett felvenni).
  */
-inline AlignResult alignRecording(const std::vector<float>& rec, uint32_t pr, size_t p1File, size_t p2File, float amp) {
+inline AlignResult alignRecording(const std::vector<float>& rec, uint32_t pr, size_t p1File, size_t p2File, float amp,
+                                  const AlignLimits& lim = {}) {
     AlignResult r;
     if (pr == 0 || p2File <= p1File || rec.empty()) { r.error = "MIC_PILOT_MISSING"; return r; }
     const double ratio = static_cast<double>(pr) / 48000.0;   // telefonminta / motorminta (névlegesen)
     const std::vector<float> invPr = generateInverseFilter(kPilotF1, kPilotF2, kPilotSec, pr, amp);
     const size_t pilotPr = static_cast<size_t>(std::round(kPilotSec * pr));
 
-    // 1. pilot: a felvétel elejétől (P1 + kSearchSec)-ig
-    const size_t end1 = static_cast<size_t>((static_cast<double>(p1File) / 48000.0 + kSearchSec) * pr) + pilotPr;
-    const PilotHit h1 = findPilot(rec, 0, end1, invPr);
+    // 1. pilot: a felvétel elejétől (P1 + kSearchSec)-ig, vagy a megadott szakaszban
+    const size_t end1 = lim.to1 > 0 ? lim.to1
+                                    : static_cast<size_t>((static_cast<double>(p1File) / 48000.0 + kSearchSec) * pr) + pilotPr;
+    PilotHit h1 = findPilot(rec, lim.from1, end1, invPr);
+    h1.at += static_cast<double>(lim.from1);
     r.pilot1Snr = h1.snrDb;
+    r.pilot1Ok = h1.ok;
     if (!h1.ok) { r.error = "MIC_PILOT_MISSING"; return r; }
 
-    // 2. pilot: a várt helyen ± (kSearchDriftPpm + kSearchSlackSec)
+    // 2. pilot: a várt helyen ± (kSearchDriftPpm + slackSec)
     const double dNom = static_cast<double>(p2File - p1File) * ratio;   // a két pilot távolsága (telefonminta)
     const double e2 = h1.at + dNom;
-    const double w = dNom * kSearchDriftPpm * 1e-6 + kSearchSlackSec * pr;
+    const double w = dNom * kSearchDriftPpm * 1e-6 + lim.slackSec * pr;
     const size_t s2 = e2 - w > 0.0 ? static_cast<size_t>(e2 - w) : 0;
     const size_t t2 = static_cast<size_t>(e2 + w) + pilotPr + 1;
     const PilotHit h2 = findPilot(rec, s2, t2, invPr);
     r.pilot2Snr = h2.snrDb;
+    r.pilot2Ok = h2.ok;
     if (!h2.ok) { r.error = "MIC_PILOT_MISSING"; return r; }
     const double a2 = static_cast<double>(s2) + h2.at;
 
@@ -171,7 +188,8 @@ inline AlignResult alignRecording(const std::vector<float>& rec, uint32_t pr, si
     r.driftPpm = eps * 1e6;
     r.pilot1AtPhone = h1.at;
     r.phonePerFile = ratio * (1.0 + eps);
-    if (std::fabs(r.driftPpm) > kMaxDriftPpm) { r.error = "MIC_CLOCK_DRIFT"; return r; }
+    if (std::fabs(r.driftPpm) > lim.maxDriftPpm) { r.error = "MIC_CLOCK_DRIFT"; return r; }
+    if (std::fabs(r.driftPpm) < lim.minFixPpm) { r.ok = true; return r; }
 
     // Egyetlen átmintavételezés: a telefon valódi rátája pr · (1 + ε) → 48 kHz
     std::vector<float> y;
@@ -195,6 +213,7 @@ inline AlignResult alignRecording(const std::vector<float>& rec, uint32_t pr, si
         r.rec48.assign(static_cast<size_t>(-shift), 0.0f);
         r.rec48.insert(r.rec48.end(), y.begin(), y.end());
     }
+    r.resampled = true;
     r.ok = true;
     return r;
 }

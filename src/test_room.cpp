@@ -917,7 +917,16 @@ struct FakeWorld {
     // K22: a lejátszás indulásának hibái
     float softStartMs = 0.0f;                    // a kimenet a hang első ennyi ms-át elnyeli, utána 50 ms alatt felfut
     size_t muteFrames = 0;                       // a fájl első ennyi mintája nem hallatszik (kihallhatatlan bemelegítés)
-    float jumpMs = 0.0f;                         // a fájl 2. másodpercénél ennyi kiesés (a sweep ennyivel később szól)
+    float jumpMs = 0.0f;                         // a fájl jumpAt. mintájánál ennyi kiesés (ami utána jön, ennyivel később szól)
+    size_t jumpAt = 96000;
+    // K29: a csippanások próbái
+    std::vector<std::pair<size_t, size_t>> silenced;        // a fájl e [kezdet, vég) szakaszai nem hallatszanak
+    std::function<void(std::vector<float>&)> speaker;       // a hangszóró saját sávja (pl. mélysugárzó)
+    double micPpm = 0.0;                         // a mikrofon órája ennyivel gyorsabb (libsoxr-rel, pontos sávszélig)
+    bool noiseFromPlay = false;                  // az alapzaj a hang érkezésétől számolt: két mérésben mintára azonos
+    size_t recTotal = 0;                         // a felvétel hossza a lejátszás kérésétől (0: a valós idő szerint)
+    bool playAtRequest = false;                  // a lejátszás pontosan a kéréskor feljegyzett mintánál indul (nem a gép órája szerint)
+    std::atomic<size_t> framesRead{ 0 };         // a mérés által legutóbb olvasott mintaszám
     double micStallSec = 0.0;                    // a felvétel ennyi másodpercnél elakad (0: nem)
     bool noSnapshot = false;                     // a felvevő nem olvasható felvétel közben
     size_t lastRecFrames = 0;                    // a legutóbbi felvétel hossza
@@ -950,7 +959,7 @@ public:
     std::vector<float> stop() override {
         std::lock_guard<std::mutex> lk(w_.mu);
         w_.recording = false;
-        const size_t n = framesNow();
+        const size_t n = w_.recTotal > 0 && w_.playAtFrames >= 0.0 ? static_cast<size_t>(w_.playAtFrames) + w_.recTotal : framesNow();
         w_.lastRecFrames = n;
         return render(n);
     }
@@ -972,7 +981,11 @@ public:
                 const size_t eat = static_cast<size_t>(w_.softStartMs * 48.0f);
                 for (size_t i = 0; eat > 0 && i < std::min(x.size(), eat + 2400); ++i)
                     x[i] *= i < eat ? 0.0f : static_cast<float>(i - eat) / 2400.0f;
-                if (w_.jumpMs > 0.0f && x.size() > 96000) x.insert(x.begin() + 96000, static_cast<size_t>(w_.jumpMs * 48.0f), 0.0f);
+                for (const auto& [a, b] : w_.silenced)
+                    for (size_t i = a; i < std::min(b, x.size()); ++i) x[i] = 0.0f;
+                if (w_.speaker) w_.speaker(x);
+                if (w_.jumpMs > 0.0f && x.size() > w_.jumpAt)
+                    x.insert(x.begin() + static_cast<std::ptrdiff_t>(w_.jumpAt), static_cast<size_t>(w_.jumpMs * 48.0f), 0.0f);
                 return x;
             };
             auto yl = w_.roomL.simulateResponse(heard(w_.playedL), 48000);
@@ -1031,9 +1044,21 @@ public:
             }
             out.swap(drifted);
         }
+        if (w_.micPpm != 0.0) {   // K29: a mikrofon a saját órájával mintavételez
+            std::vector<float> y;
+            if (remote_align::resampleOnce(out, 48000.0, 48000.0 * (1.0 + w_.micPpm * 1e-6), y)) {
+                y.resize(n, 0.0f);
+                out.swap(y);
+            }
+        }
         // Alapzaj
         uint32_t seed = 777;
-        for (auto& v : out) { seed = seed * 1664525u + 1013904223u; v += (static_cast<float>(seed & 0xFFFF) / 32768.0f - 1.0f) * 0.0001f; }
+        if (w_.noiseFromPlay && w_.playAtFrames >= 0.0) {
+            for (size_t i = static_cast<size_t>(w_.playAtFrames); i < out.size(); ++i) {
+                seed = seed * 1664525u + 1013904223u;
+                out[i] += (static_cast<float>(seed & 0xFFFF) / 32768.0f - 1.0f) * 0.0001f;
+            }
+        } else for (auto& v : out) { seed = seed * 1664525u + 1013904223u; v += (static_cast<float>(seed & 0xFFFF) / 32768.0f - 1.0f) * 0.0001f; }
         // Automatikus erősítés (AGC): 0,5 s időállandóval 0,15 RMS célszintre húzza a jelet
         if (w_.enableAgc) {
             double env = 0.05;
@@ -1082,7 +1107,7 @@ public:
         if (w_.enableAgc) return 0.18f; // AGC állandó szintre szabályoz (nem követi a -6 dB lépést)
         return std::max(pk, w_.micNoisePeak);
     }
-    size_t recordedFrames() const override { return framesNow(); }
+    size_t recordedFrames() const override { return w_.framesRead = framesNow(); }
     size_t framesNow() const {
         const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - w_.t0).count();
         return static_cast<size_t>((w_.micStallSec > 0.0 ? std::min(sec, w_.micStallSec) : sec) * 48000.0);
@@ -1145,7 +1170,8 @@ static SessionDeps fakeDeps(FakeWorld& w) {
         }
         w.playedL = std::move(L);
         w.playedR = std::move(R);
-        w.playAtFrames = std::chrono::duration<double>(std::chrono::steady_clock::now() - w.t0).count() * 48000.0;
+        w.playAtFrames = w.playAtRequest ? static_cast<double>(w.framesRead.load())
+                                         : std::chrono::duration<double>(std::chrono::steady_clock::now() - w.t0).count() * 48000.0;
         return true;
     };
     d.stopPlayback = [] {};
@@ -1154,6 +1180,24 @@ static SessionDeps fakeDeps(FakeWorld& w) {
     d.post = [&w](const std::string& s) { std::lock_guard<std::mutex> lk(w.mu); w.posts.push_back(s); };
     d.chainPreampDb = [&w]() -> float { std::lock_guard<std::mutex> lk(w.mu); return w.chainPreampDb; };
     return d;
+}
+
+/** K29: a két csippanás helye a helyi mérőjel-fájlban ([kezdet, vég), minta). */
+struct ChirpSpots { size_t a1, b1, a2, b2; };
+static ChirpSpots chirpSpots(double sweepSec, double tailSec, bool both) {
+    using MS = MeasurementSession;
+    auto f = [](double s) { return static_cast<size_t>(s * MS::kRate); };
+    const size_t len = f(remote_align::kPilotSec), sweep = static_cast<size_t>(std::round(sweepSec * MS::kRate));
+    const size_t gap = f(tailSec > MS::kTailSec ? tailSec + 0.5 : 1.0);   // a két sweep közti szünet
+    const size_t end = MS::kWarmupFrames + MS::kWarmupGapFrames + f(MS::kLeadSec) + (both ? 2 * sweep + gap : sweep);
+    const size_t a1 = MS::kWarmupFrames + f(MS::kChirpGapSec), a2 = end + f(tailSec) + f(MS::kChirpAfterTailSec);
+    return { a1, a1 + len, a2, a2 + len };
+}
+/** A két csippanás kivágva: ami marad, a K29 előtti jel (a sweep, a zaj és a csendek a helyükön). */
+static std::vector<float> withoutChirps(std::vector<float> x, const ChirpSpots& c) {
+    for (size_t i = 0; i < x.size(); ++i)
+        if ((i >= c.a1 && i < c.b1) || (i >= c.a2 && i < c.b2)) x[i] = 0.0f;
+    return x;
 }
 
 static std::string waitFor(FakeWorld& w, MeasurementSession& s, const char* type, double maxSec) {
@@ -1264,7 +1308,8 @@ static void testMeasurementSession() {
         std::lock_guard<std::mutex> lk(w.mu);
         // a sweepek a bemelegítő zaj (K1) után: a keresés a zaj vége után kezdődik
         size_t firstL = MeasurementSession::kWarmupFrames, firstR = MeasurementSession::kWarmupFrames;
-        while (firstL < w.playedL.size() && w.playedL[firstL] == 0.0f) ++firstL;
+        const auto L = withoutChirps(w.playedL, chirpSpots(cfg.durationSec, cfg.tailSec, true));   // K29: a csippanás a balon szól
+        while (firstL < L.size() && L[firstL] == 0.0f) ++firstL;
         while (firstR < w.playedR.size() && w.playedR[firstR] == 0.0f) ++firstR;
         CHECK(firstR > firstL + 48000, "a jobb sweep a bal után szól (%zu / %zu minta)", firstL, firstR);
     }
@@ -2524,7 +2569,8 @@ static void testR0SessionKeepIrAndLimit() {
     {
         std::lock_guard<std::mutex> lk(w.mu);
         size_t endL = w.playedL.size(), firstR = MeasurementSession::kWarmupFrames;   // a bemelegítő zaj után
-        while (endL > 0 && w.playedL[endL - 1] == 0.0f) --endL;
+        const auto L = withoutChirps(w.playedL, chirpSpots(cz.durationSec, cz.tailSec, true));   // K29: a csippanás a balon szól
+        while (endL > 0 && L[endL - 1] == 0.0f) --endL;
         while (firstR < w.playedR.size() && w.playedR[firstR] == 0.0f) ++firstR;
         CHECK(firstR > endL + static_cast<size_t>(2.4 * 48000), "zengés módban a szünet ≥ 2,5 s (%zu minta)", firstR - endL);
     }
@@ -4485,7 +4531,9 @@ static void testK1Warmup() {
     CHECK(pk < amp * 0.5, "30.1 a zaj csúcsa a mérési szint alatt (%.4f < %.4f)", pk, amp * 0.5);
     CHECK(std::sqrt(ssIn / F) < 0.8 * rmsMid && std::sqrt(ssOut / F) < 0.8 * rmsMid, "30.1 felfutás és lecsengés látszik az RMS-ben");
     bool silent = true;
-    for (size_t i = W; i < sw; ++i) silent = silent && a.playedL[i] == 0.0f && a.playedR[i] == 0.0f;
+    // K29: a csendben az első csippanás szól (testK29TimingChirps vizsgálja), a többi része csend
+    const auto quiet = withoutChirps(a.playedL, chirpSpots(cfg.durationSec, cfg.tailSec, false));
+    for (size_t i = W; i < sw; ++i) silent = silent && quiet[i] == 0.0f && a.playedR[i] == 0.0f;
     CHECK(silent, "30.1 a zaj után %.1f + %.1f s csend", MS::kWarmupGapSec, MS::kLeadSec);
     bool same = true;
     for (size_t i = 0; i < sweep.size(); ++i) same = same && a.playedL[sw + i] == sweep[i];
@@ -4908,6 +4956,272 @@ static void testK22StartDelay() {
         CHECK(c.err.empty() && c.warned == static_cast<int>(i % 2), "K22f %s, %.0f ms: figyelmeztetés = %d", c.name, c.delayMs, c.warned);
     }
     std::printf("   -> K22 rendben (%.0f s)\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+}
+
+// ---- K29: két halk csippanás a helyi mérőjelben (megakadás, óraeltérés) ----
+
+/** 24 dB/oktávos mélysugárzó: 25–120 Hz. */
+static void k29Sub(std::vector<float>& x) {
+    auto run = [&x](bool high, double f0, double q) {
+        const double w = 2.0 * M_PI * f0 / 48000.0, al = std::sin(w) / (2.0 * q), cw = std::cos(w), a0 = 1.0 + al;
+        const double b1 = (high ? -(1.0 + cw) : 1.0 - cw) / a0, b0 = std::fabs(b1) / 2.0;
+        double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        for (auto& v : x) {
+            const double y = b0 * v + b1 * x1 + b0 * x2 + 2.0 * cw / a0 * y1 - (1.0 - al) / a0 * y2;
+            x2 = x1; x1 = v; y2 = y1; y1 = y;
+            v = static_cast<float>(y);
+        }
+    };
+    for (double q : { 0.5412, 1.3066 }) { run(false, 120.0, q); run(true, 25.0, q); }
+}
+
+struct K29Case {
+    const char* name;
+    const char* channel;
+    double sec = 1.0;                         // a sweep hossza
+    std::function<void(FakeWorld&, const ChirpSpots&)> setup{};
+    bool chirp = true;
+    bool verify = false;                      // az utána következő ellenőrző mérés és „Hozzáadás” is
+    // eredmény
+    std::string res{}, err{}, resAdd{}, resVerify{};
+    MeasurementSession::ChirpCheck chk{};
+    std::vector<float> irL{}, irR{};
+    std::vector<float> playedL{}, playedR{};
+    double lastProgress = 0.0;
+};
+
+static void k29Run(K29Case& c, size_t idx) {
+    FakeWorld w;
+    w.roomL.delayMs = 3.0f;
+    w.roomR.delayMs = 4.0f;                   // a jobb 1 ms-mal később
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    w.roomL.reflections = w.roomR.reflections = { { 4.0f, 0.4f } };
+    w.usbLatencyMs = 1364.0f;                 // a valódi próbán mért késés
+    w.noiseFromPlay = true;
+    MeasureConfig cfg;
+    cfg.channel = c.channel;
+    cfg.durationSec = static_cast<float>(c.sec);
+    cfg.targetType = "flat";
+    cfg.smoothingFraction = 12;
+    cfg.keepIr = true;
+    if (c.setup) c.setup(w, chirpSpots(c.sec, cfg.tailSec, std::string(c.channel) == "both"));
+    SessionDeps d = fakeDeps(w);
+    d.timingChirp = c.chirp;
+    d.tempDir = (std::filesystem::path(testTempDir()) / ("k29-" + std::to_string(idx))).string();
+    std::error_code ec;
+    std::filesystem::create_directories(d.tempDir, ec);
+    MeasurementSession s(d);
+    std::string e;
+    auto measure = [&](bool append, bool verify) {
+        { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+        std::string r;
+        if (!s.startMeasurement(cfg, "mic1", e, append, verify)) { c.err = e; return r; }
+        r = waitFor(w, s, "measurement_result", 60.0);
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        std::lock_guard<std::mutex> lk(w.mu);
+        for (const auto& p : w.posts) {
+            if (c.err.empty() && p.find("measurement_error") != std::string::npos) c.err = p;
+            if (p.find("sweep_playback") != std::string::npos && p.find("level_db") != std::string::npos) c.lastProgress = jsonNum(p, "progress");
+        }
+        return r;
+    };
+    c.res = measure(false, false);
+    c.chk = s.lastChirps();
+    {
+        std::lock_guard<std::mutex> lk(w.mu);
+        c.playedL = w.playedL;
+        c.playedR = w.playedR;
+    }
+    if (c.res.empty()) return;
+    const int pid = static_cast<int>(jsonNum(c.res.substr(c.res.find("\"points\":[")), "id"));
+    MeasurementSession::StoredIr ir;
+    if (cfg.channel != "right" && s.getIr(pid, "left", ir)) c.irL = ir.ir;
+    if (cfg.channel != "left" && s.getIr(pid, "right", ir)) c.irR = ir.ir;
+    if (c.verify) {
+        c.resAdd = measure(true, false);
+        c.resVerify = measure(false, true);
+    }
+}
+
+/** A legnagyobb eltérés két görbe között [lo, hi]-ban, ahol a viszonyítási görbe −12 dB fölött van. */
+static double k29Diff(const std::string& a, const std::string& ref, const char* key, double lo = 30.0, double hi = 18000.0) {
+    const auto f = jsonArr(ref, "freqs"), ma = jsonArr(a, key), mr = jsonArr(ref, key);
+    if (f.size() < 200 || ma.size() != f.size() || mr.size() != f.size()) return 999.0;
+    double m = 0.0;
+    for (size_t i = 0; i < f.size(); ++i)
+        if (f[i] >= lo && f[i] <= hi && mr[i] > -12.0) m = std::max(m, std::fabs(ma[i] - mr[i]));
+    return m;
+}
+
+static void testK29TimingChirps() {
+    std::printf("[K29] Két halk csippanás a helyi mérésben: megakadás, óraeltérés; ha nem hallatszik, minden a régi\n");
+    using MS = MeasurementSession;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<K29Case> cs;
+    auto add = [&](const char* n, const char* ch, double sec, std::function<void(FakeWorld&, const ChirpSpots&)> f = {}, bool chirp = true) {
+        K29Case c{ n, ch, sec, std::move(f), chirp };
+        cs.push_back(std::move(c));
+        return cs.size() - 1;
+    };
+    // A bitre összevetett mérések felvétele egyforma hosszú, és a hang pontosan a kéréskor indul: valós időben mindkettő
+    // futásonként szór, és a késés mérése ezektől is függ (a K29 előtt is)
+    auto fixTime = [](FakeWorld& w) { w.recTotal = 14 * 48000; w.playAtRequest = true; };
+    auto pad = [=](FakeWorld& w, const ChirpSpots&) { fixTime(w); };
+    auto muteBoth = [=](FakeWorld& w, const ChirpSpots& c) { fixTime(w); w.silenced = { { c.a1, c.b1 }, { c.a2, c.b2 } }; };
+    auto subPad = [=](FakeWorld& w, const ChirpSpots&) { w.speaker = k29Sub; fixTime(w); };
+    auto subMute = [&](FakeWorld& w, const ChirpSpots& c) { w.speaker = k29Sub; muteBoth(w, c); };
+    auto sub = [](FakeWorld& w, const ChirpSpots&) { w.speaker = k29Sub; };
+    auto drift = [](double ppm) { return [ppm](FakeWorld& w, const ChirpSpots&) { w.micPpm = ppm; }; };
+    // a sweep közepén (egy oldalnál 6 s-os sweep, a fájl 6. másodperce)
+    auto jump = [](float ms, size_t at) { return [=](FakeWorld& w, const ChirpSpots&) { w.jumpMs = ms; w.jumpAt = at; }; };
+
+    // (a) hibátlan mérés
+    const size_t okL = add("bal", "left", 1.0, pad), okR = add("jobb", "right", 1.0), okB = add("két oldal", "both", 1.0, pad);
+    cs[okL].verify = true;
+    const size_t oldL = add("bal, régi jel", "left", 1.0, pad, false), oldB = add("két oldal, régi jel", "both", 1.0, pad, false);
+    // (b) nem hallatszó csippanás: bitre a régi eredmény
+    const size_t muL = add("bal, néma csippanás", "left", 1.0, muteBoth), muB = add("két oldal, néma csippanás", "both", 1.0, muteBoth);
+    const size_t suO = add("mélysugárzó, régi jel", "left", 1.0, subPad, false), suM = add("mélysugárzó, néma csippanás", "left", 1.0, subMute);
+    const size_t su = add("mélysugárzó", "left", 1.0, sub);
+    const size_t fr = add("csak elöl", "left", 1.0, [](FakeWorld& w, const ChirpSpots& c) { w.silenced = { { c.a2, c.b2 } }; });
+    const size_t bk = add("csak hátul", "left", 1.0, [](FakeWorld& w, const ChirpSpots& c) { w.silenced = { { c.a1, c.b1 } }; });
+    const size_t late = add("késve induló kimenet", "both", 1.0, [](FakeWorld& w, const ChirpSpots&) { w.softStartMs = 400.0f; });
+    const size_t later = add("az első csippanás után induló kimenet", "left", 1.0, [](FakeWorld& w, const ChirpSpots&) { w.softStartMs = 1900.0f; });
+    // (c) óraeltérés
+    const size_t rL = add("bal 6 s", "left", 6.0), rB = add("két oldal 6 s", "both", 6.0);
+    std::vector<size_t> dL, dB, dOld;
+    const double ppms[] = { 50.0, 100.0, 200.0, -100.0 };
+    for (double p : ppms) {
+        dL.push_back(add("bal, óraeltérés", "left", 6.0, drift(p)));
+        dB.push_back(add("két oldal, óraeltérés", "both", 6.0, drift(p)));
+        dOld.push_back(add("bal, óraeltérés, régi jel", "left", 6.0, drift(p), false));
+    }
+    const size_t far = add("400 ppm", "left", 6.0, drift(400.0));
+    // (d) megakadás a sweepben
+    std::vector<size_t> bad;
+    for (float ms : { 3.0f, 5.0f, 20.0f, 100.0f, 200.0f }) bad.push_back(add("megakadás, bal", "left", 6.0, jump(ms, 288000)));
+    for (float ms : { 5.0f, 20.0f }) bad.push_back(add("megakadás, két oldal", "both", 6.0, jump(ms, 288000)));
+    const size_t j3B = add("3 ms megakadás, két oldal", "both", 6.0, jump(3.0f, 288000));
+    // (e) zajos és brummos szoba
+    auto noisy = [](FakeWorld& w, const ChirpSpots&) { w.stationaryNoise = 0.012f; };
+    auto humR = [](FakeWorld& w, const ChirpSpots&) { w.humAmp = 0.02; w.humOdd = 0.3; };
+    const size_t nz = add("zajos szoba", "left", 6.0, noisy), nzD = add("zajos szoba, 100 ppm", "left", 6.0,
+        [](FakeWorld& w, const ChirpSpots&) { w.stationaryNoise = 0.012f; w.micPpm = 100.0; });
+    const size_t hm = add("brummos szoba", "both", 6.0, humR);
+    const size_t hmD = add("brummos szoba, 100 ppm", "both", 6.0, [](FakeWorld& w, const ChirpSpots&) { w.humAmp = 0.02; w.humOdd = 0.3; w.micPpm = 100.0; });
+
+    std::atomic<size_t> next{ 0 };
+    std::vector<std::thread> pool;
+    for (int t = 0; t < 8; ++t)
+        pool.emplace_back([&] { for (size_t i; (i = next++) < cs.size();) k29Run(cs[i], i); });
+    for (auto& t : pool) t.join();
+    for (const auto& c : cs)
+        if (c.chirp) std::printf("   -> %-38s %s%s\n", c.name, c.chk.used ? MS::chirpLogText(c.chk).c_str() : "-", c.err.empty() ? "" : " [hiba]");
+
+    // Bitre azonos-e két mérés eredménye
+    auto sameAsOld = [](const K29Case& a, const K29Case& b) {
+        bool same = !a.irL.empty() && a.irL == b.irL && a.irR == b.irR;
+        for (const char* k : { "freqs", "measured_dbs", "measured_left_dbs", "measured_right_dbs" }) same = same && jsonArr(a.res, k) == jsonArr(b.res, k);
+        for (const char* k : { "snr_db", "peak_db", "lr_delay_ms" })
+            same = same && (a.res.find(k) == std::string::npos ? b.res.find(k) == std::string::npos : jsonNum(a.res, k) == jsonNum(b.res, k));
+        return same;
+    };
+    // Két IR legnagyobb eltérése a csúcshoz képest (dB)
+    auto irDiffDb = [](const std::vector<float>& a, const std::vector<float>& b) {
+        if (a.empty() || a.size() != b.size()) return 999.0;
+        double m = 0.0, pk = 1e-30;
+        for (size_t i = 0; i < a.size(); ++i) {
+            m = std::max(m, std::fabs(static_cast<double>(a[i]) - b[i]));
+            pk = std::max(pk, std::fabs(static_cast<double>(b[i])));
+        }
+        return m > 0.0 ? 20.0 * std::log10(m / pk) : -300.0;
+    };
+
+    // (a) A jel: a csippanás a mért oldalon (két oldalnál a balon), 12 dB-lel a sweep csúcsa alatt; minden más bitre a régi
+    const float amp = static_cast<float>(std::pow(10.0, MeasureConfig{}.levelDb / 20.0));
+    const auto beep = remote_align::pilotSignal(amp * static_cast<float>(std::pow(10.0, MS::kChirpRelDb / 20.0)));
+    float pk = 0.0f;
+    for (float v : beep) pk = std::max(pk, std::fabs(v));
+    CHECK(beep.size() == 9600 && 20.0 * std::log10(pk / amp) <= -12.0 + 1e-3 && beep.front() == 0.0f && std::fabs(beep.back()) < 1e-4f && std::fabs(beep[48]) < 0.01f * pk + 1e-6f,
+          "K29a 0,2 s, a csúcsa legalább 12 dB-lel a sweepé alatt (%.2f dB), lágy fel- és lefutás", 20.0 * std::log10(pk / amp));
+    for (size_t id : { okL, okR, okB }) {
+        const K29Case& c = cs[id];
+        const auto sp = chirpSpots(c.sec, 1.5, id == okB);
+        const auto& on = id == okR ? c.playedR : c.playedL;
+        const auto& off = id == okR ? c.playedL : c.playedR;
+        bool same = on.size() > sp.b2, quiet = true;
+        for (size_t i = 0; same && i < beep.size(); ++i) {
+            same = on[sp.a1 + i] == beep[i] && on[sp.a2 + i] == beep[i];
+            quiet = quiet && off[sp.a1 + i] == 0.0f && off[sp.a2 + i] == 0.0f;
+        }
+        CHECK(same && quiet, "K29a %s: a két csippanás a helyén, csak a mért oldalon", c.name);
+        CHECK(!c.res.empty() && c.chk.front && c.chk.back && std::fabs(c.chk.ppm) < 1.0 && !c.chk.fixed, "K29a %s: mindkettő megvan, nincs javítás (%.2f ppm; %s)", c.name, c.chk.ppm, c.err.c_str());
+        CHECK(c.lastProgress > 0.43 && c.lastProgress <= 0.4501, "K29a %s: a haladásjelző a felvétel végén ér a végére (%.3f)", c.name, c.lastProgress);
+    }
+    for (const auto& [n, o] : { std::pair{ okL, oldL }, std::pair{ okB, oldB } }) {
+        const auto sp = chirpSpots(1.0, 1.5, n == okB);
+        const auto L = withoutChirps(cs[n].playedL, sp);
+        const auto& O = cs[o].playedL;
+        bool same = O.size() <= L.size() && cs[n].playedR.size() == L.size();
+        for (size_t i = 0; same && i < L.size(); ++i)
+            same = L[i] == (i < O.size() ? O[i] : 0.0f) && cs[n].playedR[i] == (i < O.size() ? cs[o].playedR[i] : 0.0f);
+        CHECK(same, "K29a %s: a csippanásokon kívül minden minta bitre a régi, a helyén", cs[n].name);
+        // A hallatszó csippanás a szobaszűrők parányi utócsengésével benne van a felvételben, ezért itt nem bitre azonos
+        const double di = std::max(irDiffDb(cs[n].irL, cs[o].irL), n == okB ? irDiffDb(cs[n].irR, cs[o].irR) : -300.0);
+        const double dc = k29Diff(cs[n].res, cs[o].res, "measured_dbs"), ds = jsonNum(cs[n].res, "snr_db") - jsonNum(cs[o].res, "snr_db");
+        std::printf("   -> %s, hallatszó csippanás a régi jelhez képest: IR %.1f dB, görbe %.4f dB, jel-zaj %+.4f dB\n", cs[n].name, di, dc, ds);
+        CHECK(di < -100.0 && dc < 0.02 && std::fabs(ds) < 0.02, "K29a %s: a hallatszó csippanás az eredményt nem változtatja (IR %.1f dB, görbe %.4f dB, jel-zaj %+.4f dB)", cs[n].name, di, dc, ds);
+    }
+    CHECK(!cs[okL].resAdd.empty() && cs[okL].resAdd.find("\"point_count\":2") != std::string::npos && k29Diff(cs[okL].resAdd, cs[okL].res, "measured_dbs") < 0.02,
+          "K29a „Hozzáadás”: két pont, azonos görbe (%s)", cs[okL].err.c_str());
+    // Lánc nélkül az ellenőrző görbe a korrekció nélkülivel egyezik
+    const auto vf = jsonArr(cs[okL].resVerify, "verify_measured_dbs"), vm = jsonArr(cs[okL].resVerify, "measured_dbs"), fq = jsonArr(cs[okL].resVerify, "freqs");
+    double dV = vf.size() > 200 && vf.size() == vm.size() && vf.size() == fq.size() ? 0.0 : 999.0;
+    for (size_t i = 0; dV < 999.0 && i < vf.size(); ++i)
+        if (fq[i] >= 30.0 && fq[i] <= 18000.0 && vm[i] > -12.0) dV = std::max(dV, std::fabs(vf[i] - vm[i]));
+    CHECK(dV < 0.1, "K29a ellenőrző mérés: azonos görbe (%.3f dB; %s)", dV, cs[okL].err.c_str());
+
+    // (b) Nem hallatszó csippanásnál a régi út bitre
+    for (const auto& [n, o] : { std::pair{ muL, oldL }, std::pair{ muB, oldB }, std::pair{ suM, suO } }) {
+        CHECK(!cs[n].res.empty() && !cs[n].chk.front && !cs[n].chk.back && !cs[n].chk.fixed, "K29b %s: egyik sem hallatszik, van eredmény (%s)", cs[n].name, cs[n].err.c_str());
+        CHECK(sameAsOld(cs[n], cs[o]), "K29b %s: a görbe, a jel-zaj viszony és az IR bitre a régi", cs[n].name);
+    }
+    CHECK(!cs[su].res.empty() && !cs[su].chk.front && !cs[su].chk.back, "K29b mélysugárzón a csippanás nem szól, van eredmény (%s)", cs[su].err.c_str());
+    const double dSub = k29Diff(cs[su].res, cs[suO].res, "measured_dbs", 20.0, 200.0), dSnr = jsonNum(cs[su].res, "snr_db") - jsonNum(cs[suO].res, "snr_db");
+    CHECK(dSub < 0.001 && std::fabs(dSnr) < 0.01, "K29b mélysugárzó: a görbe %.5f dB-en, a jel-zaj viszony %.4f dB-en belül a régi", dSub, dSnr);
+    CHECK(!cs[fr].res.empty() && cs[fr].chk.front && !cs[fr].chk.back && !cs[bk].res.empty() && !cs[bk].chk.front && cs[bk].chk.back, "K29b ha csak az egyik hallatszik: mai út, és a naplóból látszik, melyik");
+    CHECK(MS::chirpLogText(cs[fr].chk).find("elöl megvan") != std::string::npos && MS::chirpLogText(cs[fr].chk).find("hátul NINCS") != std::string::npos &&
+              MS::chirpLogText(cs[bk].chk).find("elöl NINCS") != std::string::npos && MS::chirpLogText(cs[bk].chk).find("hátul megvan") != std::string::npos, "K29b naplósor");
+    CHECK(!cs[late].res.empty() && cs[late].chk.front && cs[late].chk.back && std::fabs(cs[late].chk.ppm) < 1.0 && k29Diff(cs[late].res, cs[okB].res, "measured_dbs") < 0.02, "K29b késve induló kimenet (%s)", cs[late].err.c_str());
+    CHECK(!cs[later].res.empty() && !cs[later].chk.front && cs[later].chk.back && k29Diff(cs[later].res, cs[okL].res, "measured_dbs") < 0.02, "K29b az első csippanást elnyelő kimenet: mai út (%s)", cs[later].err.c_str());
+
+    // (c) Óraeltérés: mérve és javítva
+    for (size_t i = 0; i < dL.size(); ++i) {
+        const K29Case &l = cs[dL[i]], &b = cs[dB[i]], &o = cs[dOld[i]];
+        CHECK(!l.res.empty() && !b.res.empty() && !o.res.empty() && l.chk.fixed && b.chk.fixed, "K29c %.0f ppm: javítva (%s %s)", ppms[i], l.err.c_str(), b.err.c_str());
+        CHECK(std::fabs(l.chk.ppm - ppms[i]) < 1.0 && std::fabs(b.chk.ppm - ppms[i]) < 1.0, "K29c %.0f ppm: mérve %.2f és %.2f", ppms[i], l.chk.ppm, b.chk.ppm);
+        const double e = k29Diff(l.res, cs[rL].res, "measured_dbs"), e0 = k29Diff(o.res, cs[rL].res, "measured_dbs");
+        const double eL = k29Diff(b.res, cs[rB].res, "measured_left_dbs"), eR = k29Diff(b.res, cs[rB].res, "measured_right_dbs"), lr = jsonNum(b.res, "lr_delay_ms");
+        std::printf("   -> %+.0f ppm: a görbe hibája %.3f dB (javítás nélkül %.2f dB); két oldal %.3f / %.3f dB, bal–jobb %.3f ms\n", ppms[i], e, e0, eL, eR, lr);
+        CHECK(e < 0.2 && eL < 0.2 && eR < 0.2 && e < e0, "K29c %.0f ppm: a görbe a javítás után egyezik (%.3f, %.3f, %.3f dB)", ppms[i], e, eL, eR);
+        CHECK(std::fabs(lr - 1.0) < 0.03, "K29c %.0f ppm: a bal–jobb különbség helyes (%.3f ms)", ppms[i], lr);
+    }
+    // (d) Megakadás vagy túl nagy eltérés: NO_SIGNAL, nincs eredmény
+    bad.push_back(far);
+    for (size_t id : bad)
+        CHECK(cs[id].res.empty() && cs[id].err.find("\"NO_SIGNAL\"") != std::string::npos, "K29d %s: NO_SIGNAL (%.0f ppm; %s)", cs[id].name, cs[id].chk.ppm, cs[id].err.c_str());
+    // Ismert korlát: két oldalnál (16 s a két csippanás között) a 3 ms-os megakadás óraeltérésnek látszik
+    CHECK(!cs[j3B].res.empty() && cs[j3B].chk.fixed && std::fabs(cs[j3B].chk.ppm - 189.0) < 5.0, "K29d két oldalnál 3 ms óraeltérésnek látszik (%.1f ppm)", cs[j3B].chk.ppm);
+
+    // (e) Zajos és brummos szoba
+    for (size_t id : { nz, nzD, hm, hmD }) {
+        const K29Case& c = cs[id];
+        const double want = id == nzD || id == hmD ? 100.0 : 0.0;
+        CHECK(!c.res.empty() && c.chk.front && c.chk.back && std::fabs(c.chk.ppm - want) < 3.0, "K29e %s: mindkettő megvan, %.2f ppm (%s)", c.name, c.chk.ppm, c.err.c_str());
+        std::printf("   -> %s: jel-zaj %.1f dB, eltérés a csendes mérés görbéjétől %.2f dB\n", c.name, jsonNum(c.res, "snr_db"),
+                    k29Diff(c.res, cs[id == hm || id == hmD ? rB : rL].res, "measured_dbs", 200.0, 18000.0));
+    }
+    std::printf("   -> K29 rendben (%.0f s)\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 }
 
 /**
@@ -6640,7 +6954,10 @@ struct NullMic : MicCapture {
     bool run = false;
 };
 
-/** A helyi mérés jele bitre a mai (a K2/2 előtti kódon felvett lenyomatok): pilot csak telefonnál. */
+/**
+ * A helyi mérés jele a K29 csippanásain kívül bitre a K2/2 előtti kódon felvett lenyomatoké: a két csippanás kivágása és
+ * a fájl végi többletcsend levágása után a lenyomat a régi. Kikapcsolt csippanással a fájl eleve bitre a régi.
+ */
 static void goldenLocalSignal() {
     std::printf("[K2/2d] A helyi mérés és szintpróba jele bitre változatlan (lenyomat a K2/2 előtti kódról)\n");
     const fsx::path dir = mkTemp("k2g");
@@ -6648,11 +6965,20 @@ static void goldenLocalSignal() {
     MeasurementSession* sp = nullptr;
     SessionDeps d;
     d.makeMic = [] { return std::unique_ptr<MicCapture>(new NullMic()); };
-    d.playFile = [&](const std::string& p, std::string&) { last = fnvFile(p); if (sp) sp->stop(); return true; };
+    std::string played;
+    d.playFile = [&](const std::string& p, std::string&) {
+        last = fnvFile(p);
+        played = p + ".masolat";
+        std::error_code ec;
+        fsx::copy_file(p, played, fsx::copy_options::overwrite_existing, ec);
+        if (sp) sp->stop();
+        return true;
+    };
     d.stopPlayback = [] {};
     d.tempDir = dir.string();
     MeasurementSession s(d);
-    sp = &s;
+    d.timingChirp = false;
+    MeasurementSession sOff(d);
     struct C { const char* ch; float dur, tail, level; uint64_t want; };
     const C cs[] = { { "left", 3.0f, 1.5f, -20.0f, 0xdbba22946f212729ull }, { "right", 1.0f, 1.5f, -12.0f, 0xb001c37216a0b63dull },
                      { "both", 3.0f, 1.5f, -20.0f, 0x22e4d253036e34bfull }, { "both", 2.0f, 3.0f, -30.0f, 0x0e6a782315f56d93ull } };
@@ -6664,9 +6990,27 @@ static void goldenLocalSignal() {
         cfg.levelDb = c.level;
         std::string err;
         last = 0;
+        sp = &sOff;
+        CHECK(sOff.startMeasurement(cfg, "", err), "helyi mérés indul");
+        while (sOff.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(last == c.want, "csippanás nélkül a helyi mérőjel bitre a régi: 0x%016llx", static_cast<unsigned long long>(last));
+        last = 0;
+        sp = &s;
         CHECK(s.startMeasurement(cfg, "", err), "helyi mérés indul");
         while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        CHECK(last == c.want, "helyi mérőjel (%s %.1f s, %.1f s, %.0f dB) bitre a régi: 0x%016llx", c.ch, c.dur, c.tail, c.level,
+        CHECK(last != 0 && last != c.want, "a helyi mérőjelben ott a csippanás");
+        std::vector<float> L, R;
+        CHECK(readStereoFloatWav(played, L, R), "a lejátszott fájl olvasható");
+        const auto sp4 = chirpSpots(c.dur, c.tail, std::string(c.ch) == "both");
+        L = withoutChirps(L, sp4);
+        R = withoutChirps(R, sp4);
+        const size_t extra = sp4.b2 + static_cast<size_t>(MeasurementSession::kChirpRecTailSec * 48000) - (sp4.a2 - static_cast<size_t>(MeasurementSession::kChirpAfterTailSec * 48000));
+        CHECK(L.size() > extra, "a fájl elég hosszú");
+        std::vector<float> st;
+        for (size_t i = 0; i + extra < L.size(); ++i) { st.push_back(L[i]); st.push_back(R[i]); }
+        CHECK(writeStereoFloatWav(played, st, 48000), "a kivágott fájl írható");
+        last = fnvFile(played);
+        CHECK(last == c.want, "a csippanások nélkül a helyi mérőjel (%s %.1f s, %.1f s, %.0f dB) bitre a régi: 0x%016llx", c.ch, c.dur, c.tail, c.level,
               static_cast<unsigned long long>(last));
     }
     std::string err;
@@ -6947,6 +7291,10 @@ static void sessionWithFakePhone() {
     {
         std::lock_guard<std::mutex> lk(w.mu);
         for (size_t i = 0; i < pilot.size(); ++i) CHECK(w.playedL[p1 + i] == pilot[i], "a pilot a telefonos mérőjelben (%zu)", i);
+        uint64_t fp = 1469598103934665603ull;   // FNV-1a a két csatorna mintáin: a K29 előtti kódon felvett lenyomat
+        for (const auto* ch : { &w.playedL, &w.playedR })
+            for (float v : *ch) { uint32_t u; std::memcpy(&u, &v, 4); for (int b = 0; b < 32; b += 8) { fp ^= (u >> b) & 0xFF; fp *= 1099511628211ull; } }
+        CHECK(fp == 0x4a57a151111030b8ull, "a telefonos mérőjel bitre a régi: 0x%016llx", static_cast<unsigned long long>(fp));
     }
     while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
@@ -8780,6 +9128,12 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: a K22 szakasz sikeres\n");
         return 0;
     }
+    // "test_room k29": a két csippanás a helyi mérésben
+    if (argc > 1 && std::string(argv[1]) == "k29") {
+        testK29TimingChirps();
+        std::printf("\nSIKER: a K29 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room s1": csak a hangzást megőrző cél (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "s1") {
         testS1PreserveTarget();
@@ -8845,6 +9199,7 @@ int main(int argc, char** argv) {
     testS3SessionHumAndRaw();
     testK1Warmup();
     testK22StartDelay();
+    testK29TimingChirps();
     testK23HumNoise();
     testK23PartialRound();
     testU1VerifyMeasurement();
