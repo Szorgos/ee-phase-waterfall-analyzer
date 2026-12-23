@@ -319,7 +319,29 @@ public:
         double driftPpm = NAN;
         bool aligned = false;
         std::string alignError;
+        remote_align::ZeroStats zerosA, zerosB;   // K24: a két előcsend a telefon eredeti mintáin (a naplóhoz)
     };
+
+    /**
+     * K24: az útvonal-próba a motor naplójához: az ítélet, az ok és minden mért érték. Csak számok és rögzített szavak:
+     * a mikrofon neve vagy azonosítója nem kerül bele.
+     */
+    static std::string pathTestLog(const PathOutcome& o, uint32_t rate) {
+        std::string s = "[Mérés] Útvonal-próba: " + o.v.path + (o.v.reason.empty() ? "" : " (" + o.v.reason + ")") +
+                        ", telefon " + std::to_string(rate) + " Hz\n[Mérés]   ellenőrzések:";
+        char b[96];
+        for (const auto& c : o.v.checks) {
+            const char* ok = c.ok < 0 ? "nem eldönthető" : (c.ok ? "jó" : "BUKOTT");
+            if (std::isfinite(c.value)) std::snprintf(b, sizeof(b), " %s=%.5g %s;", c.id.c_str(), c.value, ok);
+            else std::snprintf(b, sizeof(b), " %s=? %s;", c.id.c_str(), ok);
+            s += b;
+        }
+        if (o.v.checks.empty()) s += " nem futottak le";
+        if (!o.aligned) return s + "\n[Mérés]   igazítás: " + o.alignError + ", ezért az előcsendek nem mérhetők\n";
+        s += "\n[Mérés]   1. előcsend: " + remote_align::zeroStatsText(o.zerosA, rate);
+        s += "\n[Mérés]   2. előcsend: " + remote_align::zeroStatsText(o.zerosB, rate);
+        return s + "\n";
+    }
 
     /**
      * K2: a telefon felvételének (rate: a telefon rátája) kiértékelése: igazítás a pilotokkal (J8), a két blokk
@@ -347,6 +369,8 @@ public:
             const size_t g = path_test::sec(path_test::kGuardSec), pre = path_test::sec(path_test::kPre);
             zA = remote_align::zeroRunRatio(rec, al.phoneIndexOf(p.aStart + g, p.p1), al.phoneIndexOf(p.aStart + pre - g, p.p1));
             zB = remote_align::zeroRunRatio(rec, al.phoneIndexOf(p.bStart + g, p.p1), al.phoneIndexOf(p.bStart + pre - g, p.p1));
+            o.zerosA = remote_align::zeroStats(rec, al.phoneIndexOf(p.aStart + g, p.p1), al.phoneIndexOf(p.aStart + pre - g, p.p1));
+            o.zerosB = remote_align::zeroStats(rec, al.phoneIndexOf(p.bStart + g, p.p1), al.phoneIndexOf(p.bStart + pre - g, p.p1));
             ea = path_test::evalBlock(al.rec48, p.aStart);
             eb = path_test::evalBlock(al.rec48, p.bStart);
         }
@@ -1290,6 +1314,10 @@ private:
             const double zr = remote_align::zeroRunRatio(rec, zA, zB);
             const double noiseDb = path_test::rmsDb(rec, zA, zB);
             if (zr >= path_test::kJ5MaxZero || noiseDb <= path_test::kJ5MinNoiseDb) {
+                // K24: a mért értékek a naplóba (csak számok)
+                std::cout << "[Mérés] MIC_DIGITAL_SILENCE, telefon " << rr.mic->rate() << " Hz, óraeltérés " << std::lround(al.driftPpm)
+                          << " ppm; előcsend: " << remote_align::zeroStatsText(remote_align::zeroStats(rec, zA, zB), rr.mic->rate())
+                          << '\n' << std::flush;
                 rr.mic->finish(false, al.driftPpm, "digital_silence");
                 postError("microphone", "MIC_DIGITAL_SILENCE",
                           "A telefon felvételében digitális csend van (zajkapu, vagy nincs bedugva a mikrofon).");
@@ -2167,6 +2195,9 @@ private:
         if (!ok) {
             std::string why = step == "stopped" ? "stopped" : "recording";
             if (step != "stopped" && rr.mic && !rr.mic->error().empty()) why = rr.mic->error();
+            // K24: a telefon szövege (platform-ok, hibaszöveg) nem kerül a naplóba, csak a saját szavaink
+            std::cout << "[Mérés] Útvonal-próba: nincs kiértékelhető felvétel ("
+                      << (why == "stopped" || why == "platform" ? why : std::string("recording")) << ")\n" << std::flush;
             if (why == "platform") {
                 const std::string pr = rr.mic ? rr.mic->platformReason() : std::string();
                 why = pr.empty() ? "platform" : "platform: " + pr;
@@ -2178,6 +2209,7 @@ private:
         }
         const uint32_t phoneRate = rr.mic->rate();
         const PathOutcome out = evaluatePathTest(plan, rec, phoneRate, ref.unprocessedProp);
+        std::cout << pathTestLog(out, phoneRate) << std::flush;   // K24
         rr.mic->finish(out.aligned, out.driftPpm, out.aligned ? std::string() : out.alignError);
         const bool verified = out.v.path == "verified" || out.v.path == "verified_behavior";
         if (verified || out.v.path == "blocked")

@@ -6501,6 +6501,102 @@ static void pathTestOffline() {
     }
 }
 
+/** K24: a nullasorozatok mérése a naplóhoz, és az útvonal-próba naplója (számok, eszköznév nélkül). */
+static void testK24ZeroLog() {
+    std::printf("[K24] Nullasorozatok és az útvonal-próba naplója\n");
+    using remote_align::zeroStats;
+    using remote_align::zeroRunRatio;
+    std::mt19937 rng(2424);
+    std::normal_distribution<double> g(0.0, 1.0);
+    const double sigma = std::pow(10.0, -67.0 / 20.0);
+    auto noise = [&](size_t n) {
+        std::vector<float> x(n);
+        for (auto& v : x) do { v = static_cast<float>(sigma * g(rng)); } while (v == 0.0f);
+        return x;
+    };
+    // (a) Ismert helyű és hosszú sorozatok egy 1 s-os ablakban, amely a felvétel 1000. mintájánál kezdődik
+    {
+        std::vector<float> x = noise(50000);
+        const std::vector<std::pair<size_t, size_t>> put = { { 480, 64 }, { 4800, 63 }, { 9600, 100 }, { 24000, 960 } };
+        for (const auto& p : put) std::fill_n(x.begin() + static_cast<std::ptrdiff_t>(1000 + p.first), p.second, 0.0f);
+        const auto s = zeroStats(x, 1000, 49000);
+        CHECK(s.total == 48000 && s.runs == 3 && s.longest == 960 && s.inRuns == 1124 && s.zeros == 1187,
+              "K24a szám, leghosszabb, minták (%zu, %zu, %zu, %zu)", s.runs, s.longest, s.inRuns, s.zeros);
+        CHECK(s.first.size() == 3 && s.first[0].at == 480 && s.first[0].len == 64 && s.first[1].at == 9600 && s.first[1].len == 100 &&
+                  s.first[2].at == 24000 && s.first[2].len == 960, "K24a a helyek és a hosszak pontosak");
+        CHECK(std::fabs(20.0 * std::log10(s.rms) + 67.0) < 0.3, "K24a RMS (%.2f dBFS)", 20.0 * std::log10(s.rms));
+        const std::string t = remote_align::zeroStatsText(s, 48000);
+        std::printf("   -> %s\n", t.c_str());
+        CHECK(t.find("3 db, a leghosszabb 960 minta (20.00 ms)") != std::string::npos &&
+                  t.find("sorozatok: 10.00 ms-nál 64 minta, 200.00 ms-nál 100 minta, 500.00 ms-nál 960 minta") != std::string::npos,
+              "K24a a naplósor a mért értékeket írja");
+        // 8-nál több sorozat: mind számít, de csak az első 8 helye íródik ki
+        std::vector<float> y = noise(48000);
+        for (size_t i = 0; i < 12; ++i) std::fill_n(y.begin() + static_cast<std::ptrdiff_t>(i * 4000 + 10), 70, 0.0f);
+        const auto m = zeroStats(y, 0, y.size());
+        CHECK(m.runs == 12 && m.first.size() == 8 && m.first[7].at == 28010, "K24a 12 sorozatból az első 8 helye (%zu, %zu)", m.runs, m.first.size());
+    }
+    // (b) 16 bitre kerekített, −67 dBFS-es zaj: sok egyedi nulla, sorozat nincs, a legkisebb érték 1/32768
+    {
+        std::vector<float> x = noise(48000);
+        for (auto& v : x) v = static_cast<float>(std::lround(v * 32768.0f)) / 32768.0f;
+        const auto s = zeroStats(x, 0, x.size());
+        const double ratio = static_cast<double>(s.zeros) / 48000.0;
+        std::printf("   -> 16 bites zaj: %.2f %% nulla, %zu sorozat, legkisebb érték %.4f / 32768\n", 100.0 * ratio, s.runs, s.minAbs * 32768.0);
+        CHECK(ratio > 0.01 && s.runs == 0 && s.longest == 0 && s.first.empty(), "K24b sok egyedi nulla, 0 sorozat (%.4f, %zu)", ratio, s.runs);
+        CHECK(s.minAbs == 1.0 / 32768.0, "K24b a legkisebb érték 1 LSB");
+    }
+    // (c) Az ablak szélére eső sorozat: csak az ablakba eső része számít; csupa nulla és üres ablak
+    {
+        std::vector<float> x = noise(20000);
+        std::fill_n(x.begin() + 900, 200, 0.0f);      // 900..1099: az ablakban 100 minta
+        std::fill_n(x.begin() + 10950, 200, 0.0f);    // 10950..11149: az ablakban 50 minta (sorozatnak kevés)
+        const auto s = zeroStats(x, 1000, 11000);
+        CHECK(s.runs == 1 && s.first[0].at == 0 && s.first[0].len == 100 && s.zeros == 150, "K24c az ablak elejére eső sorozat (%zu, %zu)", s.runs, s.zeros);
+        const auto e = zeroStats(x, 1000, 11080);
+        CHECK(e.runs == 2 && e.first[1].at == 9950 && e.first[1].len == 130, "K24c az ablak végére eső sorozat (%zu)", e.runs);
+        const std::vector<float> z(1000, 0.0f);
+        const auto a = zeroStats(z, 0, 5000);
+        CHECK(a.total == 1000 && a.runs == 1 && a.longest == 1000 && a.rms == 0.0 && a.minAbs == 0.0, "K24c csupa nulla ablak");
+        CHECK(zeroStats(z, 1000, 2000).total == 0 && !remote_align::zeroStatsText(zeroStats(z, 1000, 2000), 48000).empty(), "K24c üres ablak");
+    }
+    // (d) A zeroRunRatio a régi érték (kézzel számolt esetek), és a napló aránya ugyanez
+    {
+        std::vector<float> x = noise(10000);
+        std::fill_n(x.begin() + 100, 64, 0.0f);
+        std::fill_n(x.begin() + 500, 63, 0.0f);
+        std::fill_n(x.begin() + 9900, 100, 0.0f);
+        CHECK(zeroRunRatio(x, 0, 10000) == 164.0 / 10000.0 && zeroRunRatio(x, 0, 9950) == 64.0 / 9950.0 && zeroRunRatio(x, 9, 9) == 1.0 &&
+                  zeroRunRatio(x, 0, 10000, 65) == 100.0 / 10000.0, "K24d a zeroRunRatio értéke a régi");
+        for (size_t to : { 9950ul, 9980ul, 10000ul }) {
+            const auto s = zeroStats(x, 50, to);
+            CHECK(static_cast<double>(s.inRuns) / static_cast<double>(s.total) == zeroRunRatio(x, 50, to), "K24d a napló aránya = zeroRunRatio");
+        }
+    }
+    // Az útvonal-próba naplója: tiltásnál és nem eldönthetőnél is ítélet, ok, értékek
+    {
+        const auto plan = MeasurementSession::buildPathTest(-20.0f, "both", true);
+        const std::vector<float> world = worldOf(plan.stereo);
+        auto rec = phoneRecord(world, 48000, 0.0);
+        for (auto& v : rec) if (std::fabs(v) < 0.002f) v = 0.0f;
+        const auto o = MeasurementSession::evaluatePathTest(plan, rec, 48000, true);
+        const std::string t = MeasurementSession::pathTestLog(o, 48000);
+        std::printf("%s", t.c_str());
+        for (const char* id : { " J1=", " J2=", " J3=", " J4=", " J5=", " J6=", " J7=", " J8=", " JG=", "1. előcsend: ", "2. előcsend: " })
+            CHECK(t.find(id) != std::string::npos, "K24e a naplóban: %s", id);
+        CHECK(t.find("blocked (") != std::string::npos && t.find("BUKOTT") != std::string::npos && o.zerosA.runs > 0 &&
+                  static_cast<double>(o.zerosA.inRuns) / static_cast<double>(o.zerosA.total) >= path_test::kJ5MaxZero, "K24e tiltás a mért sorozatokkal");
+        const std::vector<float> quiet(48000 * 25, 0.0f);
+        const auto n = MeasurementSession::evaluatePathTest(plan, phoneRecord(quiet, 48000, 0.0), 48000, true);
+        const std::string tn = MeasurementSession::pathTestLog(n, 48000);
+        std::printf("%s", tn.c_str());
+        CHECK(tn.find("inconclusive (pilot_missing)") != std::string::npos && tn.find("MIC_PILOT_MISSING") != std::string::npos, "K24e nem eldönthető ág a naplóban");
+        const auto q = MeasurementSession::evaluatePathTest(plan, phoneRecord(world, 48000, 0.0, 0.7, 0.03f), 48000, true);
+        const std::string tq = MeasurementSession::pathTestLog(q, 48000);
+        CHECK(tq.find("inconclusive (too_quiet)") != std::string::npos && tq.find("2. előcsend: ") != std::string::npos, "K24e túl halk: az értékek a naplóban");
+    }
+}
+
 /** FNV-1a 64 a mérőjel-fájl bájtjain (^ a méret), mint a lenyomatok felvételekor. */
 static uint64_t fnvFile(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
@@ -6692,8 +6788,16 @@ static void sessionWithFakePhone() {
 
     // Útvonal-próba végig (valós idő, kb. 23 s): igazolt, és a bemenetlista frissül
     hub->announce(7, "dev", pj(announceJson(true)));
-    CHECK(s.startMicPathTest(dev, "both", -20.0f, err), "útvonal-próba indul");
-    e = waitFor(w, s, "mic_path_result", 60.0);
+    std::ostringstream log;   // K24: a motor naplója a próba alatt
+    std::streambuf* const oldBuf = std::cout.rdbuf(log.rdbuf());
+    const bool started = s.startMicPathTest(dev, "both", -20.0f, err);
+    if (started) e = waitFor(w, s, "mic_path_result", 60.0);
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    std::cout.rdbuf(oldBuf);
+    CHECK(started, "útvonal-próba indul");
+    CHECK(log.str().find("Útvonal-próba: verified") != std::string::npos && log.str().find("2. előcsend: ") != std::string::npos,
+          "K24 a sikeres próba is a naplóban: %s", log.str().c_str());
+    CHECK(log.str().find("abc") == std::string::npos && log.str().find("umik") == std::string::npos, "K24 a naplóban nincs eszközazonosító");
     std::printf("   -> %s\n", e.c_str());
     CHECK(e.find("\"ok\":true") != std::string::npos && e.find("\"reason\":\"verified\"") != std::string::npos &&
               e.find("\"suggest_input\":null") != std::string::npos,
@@ -8493,6 +8597,7 @@ int main(int argc, char** argv) {
         k2remote::codecAndHub();
         k2remote::alignOffline();
         k2remote::pathTestOffline();
+        k2remote::testK24ZeroLog();
         k2remote::goldenLocalSignal();
         if (!(argc > 2 && std::string(argv[2]) == "fast")) k2remote::sessionWithFakePhone();
         std::printf("\nSIKER: a K2/2 telefonos felvevő sikeres\n");
@@ -8530,6 +8635,12 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "k1") {
         testK1Warmup();
         std::printf("\nSIKER: a K1 szakasz sikeres\n");
+        return 0;
+    }
+    // "test_room k24": a nullasorozatok és az útvonal-próba naplója
+    if (argc > 1 && std::string(argv[1]) == "k24") {
+        k2remote::testK24ZeroLog();
+        std::printf("\nSIKER: a K24 szakasz sikeres\n");
         return 0;
     }
     // "test_room k23": a brumm nélküli zajhatár és a részleges ellenőrző kör
@@ -8625,6 +8736,7 @@ int main(int argc, char** argv) {
     k2remote::codecAndHub();
     k2remote::alignOffline();
     k2remote::pathTestOffline();
+    k2remote::testK24ZeroLog();
     k2remote::goldenLocalSignal();
     k2remote::sessionWithFakePhone();
 

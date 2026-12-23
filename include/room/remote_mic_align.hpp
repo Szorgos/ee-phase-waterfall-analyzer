@@ -25,6 +25,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -213,6 +214,66 @@ inline double zeroRunRatio(const std::vector<float>& x, size_t from, size_t to, 
     }
     if (run >= minRun) inRuns += run;
     return static_cast<double>(inRuns) / static_cast<double>(to - from);
+}
+
+/** K24: egy ablak nullái és szintje a motor naplójához (csak számok, hangminta nem). */
+struct ZeroStats {
+    struct Run { size_t at = 0, len = 0; };   // at: az ablak elejétől
+    size_t total = 0;                         // az ablak hossza (minta)
+    size_t zeros = 0;                         // az összes nulla
+    size_t runs = 0, inRuns = 0, longest = 0; // a legalább minRun hosszú sorozatok száma, mintái, a leghosszabb
+    std::vector<Run> first;                   // az első legfeljebb kMaxRuns sorozat
+    double rms = 0.0, peak = 0.0;
+    double minAbs = 0.0;                      // a legkisebb nem nulla |minta| (16 bites forrásnál 1/32768 többszöröse)
+    static constexpr size_t kMaxRuns = 8;
+};
+
+inline ZeroStats zeroStats(const std::vector<float>& x, size_t from, size_t to, size_t minRun = 64) {
+    ZeroStats s;
+    to = std::min(to, x.size());
+    if (from >= to) return s;
+    s.total = to - from;
+    double ss = 0.0;
+    size_t run = 0;
+    auto close = [&](size_t end) {
+        if (run >= minRun) {
+            ++s.runs;
+            s.inRuns += run;
+            s.longest = std::max(s.longest, run);
+            if (s.first.size() < ZeroStats::kMaxRuns) s.first.push_back({ end - run - from, run });
+        }
+        run = 0;
+    };
+    for (size_t i = from; i < to; ++i) {
+        if (x[i] == 0.0f) { ++s.zeros; ++run; continue; }
+        close(i);
+        const double a = std::fabs(static_cast<double>(x[i]));
+        ss += a * a;
+        s.peak = std::max(s.peak, a);
+        s.minAbs = s.minAbs > 0.0 ? std::min(s.minAbs, a) : a;
+    }
+    close(to);
+    s.rms = std::sqrt(ss / static_cast<double>(s.total));
+    return s;
+}
+
+/** A ZeroStats egy naplósorban; rate: a telefon mintavételi rátája. */
+inline std::string zeroStatsText(const ZeroStats& s, uint32_t rate) {
+    if (s.total == 0 || rate == 0) return "nincs adat (az ablak kívül esik a felvételen)";
+    const double ms = 1000.0 / rate, pct = 100.0 / static_cast<double>(s.total);
+    auto db = [](double v) { return v > 0.0 ? 20.0 * std::log10(v) : -999.0; };   // -999: csupa nulla
+    char b[400];
+    std::snprintf(b, sizeof(b),
+                  "%zu minta (%.0f ms); 64+ mintás nullasorozat: %zu db, a leghosszabb %zu minta (%.2f ms), arány %.4f%%; "
+                  "összes nulla %.4f%%; RMS %.1f dBFS, csúcs %.1f dBFS; legkisebb nem nulla érték %.3g (%.3f x 1/32768)",
+                  s.total, static_cast<double>(s.total) * ms, s.runs, s.longest, static_cast<double>(s.longest) * ms,
+                  static_cast<double>(s.inRuns) * pct, static_cast<double>(s.zeros) * pct, db(s.rms), db(s.peak), s.minAbs, s.minAbs * 32768.0);
+    std::string o = b;
+    for (size_t i = 0; i < s.first.size(); ++i) {
+        std::snprintf(b, sizeof(b), "%s%.2f ms-nál %zu minta", i ? ", " : "; sorozatok: ", static_cast<double>(s.first[i].at) * ms, s.first[i].len);
+        o += b;
+    }
+    return o;
 }
 
 } // namespace aqulify::room::remote_align
