@@ -885,11 +885,14 @@ int main(int argc, char* argv[]) {
                 continue;
             }
             defsink::Action a = defsink::decide(cur, others, startup, hasStoredChoice);
-            // Induláskor az élő keresztváltó fő kimenetét nem a rendszer alapértelmezett eszköze jelöli ki
-            if (startup && node.mainOutputLocked()) a.dspTarget.clear();
+            // Élő keresztváltó fő kimenetét nem a rendszer alapértelmezett eszköze jelöli ki: a hangpanelen választott kártya
+            // csak az alapértelmezettet állítja vissza az Aqulify-ra, a fő kimenet és a mentett kártya marad
+            const bool locked = node.mainOutputLocked();
+            if (locked) a.dspTarget.clear();
             // A DSP kimenete rögzített célt kap (a választott vagy a megjegyzett hangkártya). Előbb az alapértelmezett
             // áll át: a WirePlumber ekkor a „követő” streameket újrakötné, a saját kimenetünket máshová is
-            const std::string pinTarget = !a.dspTarget.empty() ? a.dspTarget : a.setDefault ? linux_store::loadOutputSink() : "";
+            const std::string pinTarget = !a.dspTarget.empty() ? a.dspTarget
+                                        : a.setDefault && (startup || !locked) ? linux_store::loadOutputSink() : "";
             if (!pinTarget.empty()) node.setPreferredOutput(pinTarget);
             if (a.setDefault) {
                 bool defOk = false;
