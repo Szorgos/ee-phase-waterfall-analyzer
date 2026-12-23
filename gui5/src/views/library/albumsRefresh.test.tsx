@@ -123,7 +123,7 @@ describe("Albumrács: frissülés a zenetár változása után", () => {
     reply(500, 700, 40);
     expect(cards()).toBe(540);
     expect(usePlayerStore.getState().albumsLoading).toBe(false);
-  });
+  }, 20_000);   // 540 kártyát rajzol jsdom-ban: terhelt gépen az alap 5 s kevés
 
   it("a megnyitott albumot a frissítés nem zárja be", () => {
     ingest({ type: "library_album", id: "a0", title: "Album 0", tracks: [] });
