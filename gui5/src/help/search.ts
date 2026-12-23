@@ -105,7 +105,7 @@ function buildIndex(articles: readonly HelpArticle[], lang: HelpLang): Index {
         if (b.t === "h") add(inlineText(b.c, written), WEIGHT.heading);
         else if (b.t === "p") {
           for (const x of b.c) if (x.t === "b") add(inlineText(x.c, written), WEIGHT.heading);
-        } else b.items.forEach(walk);
+        } else if (b.t !== "table") b.items.forEach(walk);
       }
     };
     add(article.title, WEIGHT.title);

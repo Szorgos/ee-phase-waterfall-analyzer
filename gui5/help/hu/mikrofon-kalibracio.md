@@ -7,7 +7,7 @@ order: 2
 platforms: [linux, pi, windows, macos]
 keywords: [mikrofon, kalibráció, 90 fok, cal, sorozatszám]
 phrases: [mikrofonhoz kapott fájl, hova töltöm a mikrofon fájlját, hiányzik a kalibráció]
-related: [elso-szobameres, telefon-mikrofon, gorbek-olvasasa]
+related: [melyik-mikrofon, elso-szobameres, telefon-mikrofon, gorbek-olvasasa]
 checked: 8362dfa
 ---
 
@@ -19,7 +19,7 @@ hiszi, hogy a hangfalad gyenge a magasban. A fájl ezt helyreteszi.
 
 ## Mikor használd?
 Mindig, ha van a mikrofonodhoz ilyen fájl. A mérőmikrofonok gyártói a mikrofon sorozatszáma alapján adják, többnyire a
-honlapjukon.
+honlapjukon. Ha még nincs mikrofonod, lásd: Melyik mérőmikrofont válaszd?
 
 ## Lépések
 1. Szerezd meg a gyártótól a fájlt. Ha több van, a **90°-osat** válaszd: a mérésnél a mikrofon felfelé néz.

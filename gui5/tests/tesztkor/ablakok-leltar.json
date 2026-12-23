@@ -263,6 +263,11 @@
   }
  },
  "Ablak – szobakorrekció": {
+  "help-link-tool.microphone": {
+   "fajta": "gomb",
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja"
+  },
   "button[button]:Súgó a méréshez": {
    "fajta": "lenyito",
    "uzenet": null

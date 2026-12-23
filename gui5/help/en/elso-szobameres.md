@@ -7,7 +7,7 @@ order: 3
 platforms: [linux, pi, windows, macos]
 keywords: [room, microphone, calibration, bass, speakers, correction]
 phrases: [my room booms, boomy bass in the room, tune speakers to my room, how to measure]
-related: [korrekcio-beallitasai, telefon-mikrofon, brumm-zaj, profil-mentese]
+related: [melyik-mikrofon, korrekcio-beallitasai, telefon-mikrofon, brumm-zaj, profil-mentese]
 checked: 8362dfa
 ---
 

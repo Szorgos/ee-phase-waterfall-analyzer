@@ -51,7 +51,7 @@ describe("Súgó ablak", () => {
       el.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-  it("a „…” menü Súgó pontja motor nélkül is megnyitja, a tartalomjegyzékben mind a 60 cikk ott van", async () => {
+  it("a „…” menü Súgó pontja motor nélkül is megnyitja, a tartalomjegyzékben mind a 61 cikk ott van", async () => {
     act(() => root.render(<><TopRightControls /><HelpDialog /></>));
     await click(q("btn-top-more"));
     const item = q("btn-open-help");
@@ -59,7 +59,7 @@ describe("Súgó ablak", () => {
     await click(item);
     expect(q("dialog-help")).not.toBeNull();
     expect(q("help-welcome")).not.toBeNull();
-    expect(document.querySelectorAll('[data-testid^="help-item-"]')).toHaveLength(60);
+    expect(document.querySelectorAll('[data-testid^="help-item-"]')).toHaveLength(61);
   });
 
   it("a nézetbeli hivatkozás feliratos, és egy kattintással a témához illő cikket nyitja", async () => {
@@ -70,6 +70,18 @@ describe("Súgó ablak", () => {
     expect(q("help-article")?.dataset.article).toBe("crossfeed");
     await click(q("help-related-stereo-tools"));
     expect(q("help-article")?.dataset.article).toBe("stereo-tools");
+  });
+
+  it("a mérés ablakából megnyitva bezáráskor oda tér vissza", async () => {
+    act(() => useSystemStore.setState({ activeModal: "roomCorrection" }));
+    act(() => root.render(<><HelpLink topic="tool.microphone" textKey="help.micLink" /><HelpDialog /></>));
+    const link = q("help-link-tool.microphone")!;
+    expect(link.textContent).toBe("Nincs mérőmikrofonod? Melyiket válaszd?");
+    await click(link);
+    expect(q("help-article")?.dataset.article).toBe("melyik-mikrofon");
+    expect(q("help-article")?.querySelectorAll("tbody tr")).toHaveLength(5);
+    await act(async () => void document.querySelector<HTMLElement>('[data-testid="dialog-help"] [aria-label="Bezárás"]')!.click());
+    expect(useSystemStore.getState().activeModal).toBe("roomCorrection");
   });
 
   it("a kereső beírásra talál, Enterre az elsőt nyitja; rossz szóra megmondja, hogy nincs találat", async () => {

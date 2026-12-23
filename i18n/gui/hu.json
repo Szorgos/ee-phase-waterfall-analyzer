@@ -1483,6 +1483,7 @@
   "help.aiCopy": "Másolás",
   "help.aiCopied": "A vágólapra került. Illeszd be az AI-asszisztensedbe.",
   "help.aiFailed": "A másolás nem sikerült. Jelöld ki a szöveget, és másold ki kézzel.",
+  "help.micLink": "Nincs mérőmikrofonod? Melyiket válaszd?",
   "nav.settings": "Beállítások",
   "chain.title": "DSP-lánc",
   "chain.activeCount": "{n} aktív",

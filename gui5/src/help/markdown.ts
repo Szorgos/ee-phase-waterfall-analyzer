@@ -1,6 +1,6 @@
 /**
  * A súgócikkek kis Markdown-olvasója. Csak azt ismeri, amit a cikkek használnak: `##` cím, bekezdés, `-` és `1.` lista
- * (egymásba ágyazva is), `**félkövér**` és `[felirat](ui:kulcs)`. Minden más sima szöveg marad: nyers HTML és külső
+ * (egymásba ágyazva is), egyszerű `|` táblázat (az első sor a fejléc), `**félkövér**` és `[felirat](ui:kulcs)`. Minden más sima szöveg marad: nyers HTML és külső
  * hivatkozás nem keletkezhet belőle, mert a kimenet adatszerkezet, amelyet a React szövegként ír ki.
  */
 
@@ -13,7 +13,8 @@ export type Inline =
 export type Block =
   | { t: "h"; c: Inline[] }
   | { t: "p"; c: Inline[] }
-  | { t: "ul" | "ol"; items: Block[][] };
+  | { t: "ul" | "ol"; items: Block[][] }
+  | { t: "table"; head: Inline[][]; rows: Inline[][][] };
 
 const INLINE = /\*\*(.+?)\*\*|\[([^\]]*)\]\(([^()\s]*)\)/g;
 const UI_KEY = /^ui:([A-Za-z0-9_.-]+)$/;
@@ -46,6 +47,8 @@ export function parseInline(src: string): Inline[] {
 const ITEM = /^(-|\d+\.)\s+(.*)$/;
 const isItem = (line: string) => ITEM.test(line);
 const isHeading = (line: string) => line.startsWith("## ");
+const isRow = (line: string) => /^\|.*\|\s*$/.test(line);
+const cells = (line: string) => line.trim().slice(1, -1).split("|").map((c) => parseInline(c.trim()));
 
 export function parseBlocks(lines: readonly string[]): Block[] {
   const out: Block[] = [];
@@ -59,6 +62,13 @@ export function parseBlocks(lines: readonly string[]): Block[] {
     if (isHeading(line)) {
       out.push({ t: "h", c: parseInline(line.slice(3).trim()) });
       i++;
+      continue;
+    }
+    if (isRow(line)) {
+      const lineRows: string[] = [];
+      while (i < lines.length && isRow(lines[i]!)) lineRows.push(lines[i++]!);
+      const [head, ...rows] = lineRows.filter((r) => !/^[|\s:-]+$/.test(r)).map(cells);
+      out.push({ t: "table", head: head ?? [], rows });
       continue;
     }
     const first = ITEM.exec(line);
@@ -87,7 +97,7 @@ export function parseBlocks(lines: readonly string[]): Block[] {
     }
     const para = [line.trim()];
     i++;
-    while (i < lines.length && lines[i]!.trim() && !isHeading(lines[i]!) && !isItem(lines[i]!)) {
+    while (i < lines.length && lines[i]!.trim() && !isHeading(lines[i]!) && !isItem(lines[i]!) && !isRow(lines[i]!)) {
       para.push(lines[i]!.trim());
       i++;
     }
@@ -110,6 +120,9 @@ export function blocksText(blocks: readonly Block[], labelOf: LabelOf, indent = 
   for (const b of blocks) {
     if (b.t === "h") out.push(`\n${indent}${inlineText(b.c, labelOf).replace(/([^?!.:])$/, "$1:")}`);
     else if (b.t === "p") out.push(indent + inlineText(b.c, labelOf));
+    else if (b.t === "table")
+      for (const row of b.rows)
+        out.push(`${indent}- ${row.map((c, n) => (n === 0 ? "" : `${inlineText(b.head[n] ?? [], labelOf)} `) + inlineText(c, labelOf)).join("; ")}`);
     else
       b.items.forEach((item, n) => {
         const mark = b.t === "ol" ? `${n + 1}. ` : "- ";

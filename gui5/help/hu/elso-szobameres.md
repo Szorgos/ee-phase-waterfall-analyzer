@@ -7,7 +7,7 @@ order: 3
 platforms: [linux, pi, windows, macos]
 keywords: [szoba, mikrofon, kalibráció, basszus, hangfal, korrekció]
 phrases: [dübörög a szobám, kong a basszus a szobában, szobához igazítás, hangfal beállítása a szobához, hogyan mérjek]
-related: [korrekcio-beallitasai, telefon-mikrofon, brumm-zaj, profil-mentese]
+related: [melyik-mikrofon, korrekcio-beallitasai, telefon-mikrofon, brumm-zaj, profil-mentese]
 checked: 8362dfa
 ---
 

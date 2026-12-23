@@ -26,7 +26,9 @@ const PHONE_LABELS = ["ph.mic.open", "ph.mic.chooseCal", "ph.mic.arm", "ph.mic.m
 function labels(blocks: readonly Block[]): Array<{ key: string; v: string }> {
   const ofInline = (c: readonly Inline[]): Array<{ key: string; v: string }> =>
     c.flatMap((x) => (x.t === "ui" ? [{ key: x.key, v: x.v }] : x.t === "b" ? ofInline(x.c) : []));
-  return blocks.flatMap((b) => (b.t === "h" || b.t === "p" ? ofInline(b.c) : b.items.flatMap(labels)));
+  return blocks.flatMap((b) =>
+    b.t === "h" || b.t === "p" ? ofInline(b.c) : b.t === "table" ? [...b.head, ...b.rows.flat()].flatMap(ofInline) : b.items.flatMap(labels)
+  );
 }
 
 /** Megfelel-e a cikkben álló szöveg a felület feliratának (változós feliratnál a változó előtti rész elég). */
@@ -37,9 +39,9 @@ function labelOk(written: string, label: string | undefined): boolean {
 }
 
 describe("súgócikkek", () => {
-  it("mindkét nyelven ugyanaz a 60 cikk van, azonos csoporttal, sorrenddel, kapcsolódó cikkekkel és fejezetszámmal", () => {
+  it("mindkét nyelven ugyanaz a 61 cikk van, azonos csoporttal, sorrenddel, kapcsolódó cikkekkel és fejezetszámmal", () => {
     const [hu, en] = LANGS.map(helpArticles) as [ReturnType<typeof helpArticles>, ReturnType<typeof helpArticles>];
-    expect(hu.length).toBe(60);
+    expect(hu.length).toBe(61);
     const shape = (list: typeof hu) =>
       list.map((a) => ({
         id: a.id,
@@ -124,6 +126,16 @@ describe("súgócikkek", () => {
     }
   });
 
+  it("a mérőmikrofonok gyártói neve csak a mikrofonválasztó cikkben szerepel (a tulajdonos kivétele, 2026-12-23)", () => {
+    const mics = /umik|minidsp|dayton|imm-6|umm-6/i;
+    for (const l of LANGS) {
+      const named = helpArticles(l).filter((a) => mics.test(rawOf(l, a.id))).map((a) => a.id);
+      expect(named).toEqual(["melyik-mikrofon"]);
+      // Példák, nem rangsor: se ár, se hivatkozás, se „a legjobb”
+      expect(rawOf(l, "melyik-mikrofon")).not.toMatch(/https?:|www\.|[€$]|\b(ft|huf|eur|usd)\b|legjobb|\bbest\b/i);
+    }
+  });
+
   it("minden modul, nézet és eszközkártya hivatkozása létező cikkre mutat", () => {
     const ids = helpArticles("hu").map((a) => a.id);
     for (const [topic, id] of Object.entries(HELP_TOPICS)) expect(ids, topic).toContain(id);
@@ -144,6 +156,12 @@ describe("a megjelenítő", () => {
       const code = fs.readFileSync(path.resolve(process.cwd(), "src/help", f), "utf8");
       expect(code, f).not.toMatch(/dangerouslySetInnerHTML|innerHTML|insertAdjacentHTML|document\.write/);
     }
+  });
+
+  it("az egyszerű táblázatot fejlécre és sorokra bontja, sima szövegben soronként írja ki", () => {
+    const t = parseMarkdown("| A | B |\n| --- | --- |\n| **x** | <b>y</b> |\n\nvége");
+    expect(t.map((b) => b.t)).toEqual(["table", "p"]);
+    expect(blocksText(t, (_k, v) => v)).toBe("- x; B <b>y</b>\nvége");
   });
 
   it("a beágyazott listát, a folytatósort és a félkövérben álló feliratot is érti", () => {

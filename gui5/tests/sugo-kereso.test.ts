@@ -45,6 +45,10 @@ const HU: Case[] = [
   ["zene küldése az erősítőre", "halozati-lejatszok"],
   ["véletlenszerű lejátszás", "sor-es-lejatszo", "listak-okos-listak"],
   ["fel van cserélve a kábel", "bal-jobb-bekotes"],
+  ["milyen mikrofont vegyek", "melyik-mikrofon"],
+  ["UMIK", "melyik-mikrofon"],
+  ["iMM-6", "melyik-mikrofon"],
+  ["mérőmikrofon ajánlás", "melyik-mikrofon"],
   // ékezet nélkül
   ["nem szol semmi", "nem-szol-semmi"],
   ["torzit a hang", "torz-vagy-recseg", "preamp-tulvezerles"],
@@ -97,6 +101,9 @@ const EN: Case[] = [
   ["send music to my amplifier", "halozati-lejatszok"],
   ["speaker wires swapped", "bal-jobb-bekotes"],
   ["read the measurement curve", "gorbek-olvasasa"],
+  ["what microphone should I buy", "melyik-mikrofon"],
+  ["UMIK", "melyik-mikrofon"],
+  ["iMM-6", "melyik-mikrofon"],
   // elírva
   ["measurment with phone", "telefon-mikrofon"],
   ["hedphone profile", "kesz-profil-fejhallgatohoz"],

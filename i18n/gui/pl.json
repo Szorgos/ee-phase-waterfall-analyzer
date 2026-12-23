@@ -1481,6 +1481,7 @@
   "help.aiCopy": "Copy",
   "help.aiCopied": "Copied to the clipboard. Paste it into your AI assistant.",
   "help.aiFailed": "Copying failed. Select the text and copy it yourself.",
+  "help.micLink": "No measurement microphone? Which one to choose?",
   "nav.settings": "Ustawienia",
   "chain.title": "Tor DSP",
   "chain.activeCount": "{n} aktyw.",

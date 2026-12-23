@@ -36,6 +36,7 @@ import {
 } from "@/store/toolsStore";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { HelpLink } from "@/help/HelpLink";
 import { MicCalPanel } from "@/components/dialogs/MicCalPanel";
 import { RemoteMicList, micDisplayName, remoteMicResultText } from "@/components/dialogs/RemoteMicList";
 import { HumResultInfo, micRawText } from "@/components/dialogs/MicHumInfo";
@@ -664,6 +665,8 @@ export function RoomCorrectionDialog() {
                     </span>
                   </div>
                 )}
+
+                <HelpLink topic="tool.microphone" textKey="help.micLink" />
 
                 {/* K2: telefonos mérőmikrofonok (caps „remote_mic” vagy telefonos bemenet az eszközlistában) */}
                 <RemoteMicList />

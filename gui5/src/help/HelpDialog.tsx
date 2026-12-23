@@ -6,7 +6,7 @@ import { useAppStore } from "@/store/appStore";
 import { useSystemStore } from "@/store/systemStore";
 import { AI_MAX_ARTICLES, buildAiText, currentHelpState, currentPrivateNames } from "./aiCopy";
 import { HELP_GROUPS, helpArticle, helpArticles, helpLangOf, makeLabelOf, type HelpArticle, type HelpGroup } from "./articles";
-import { useHelpStore } from "./helpStore";
+import { closeHelp, useHelpStore } from "./helpStore";
 import type { Block, Inline, LabelOf } from "./markdown";
 import { searchHelp } from "./search";
 import "./help.css";
@@ -63,6 +63,31 @@ function Blocks({ blocks, labelOf }: { blocks: readonly Block[]; labelOf: LabelO
         <p key={i}>
           <Inlines c={b.c} labelOf={labelOf} />
         </p>
+      );
+    if (b.t === "table")
+      return (
+        <table key={i}>
+          <thead>
+            <tr>
+              {b.head.map((c, n) => (
+                <th key={n} scope="col">
+                  <Inlines c={c} labelOf={labelOf} />
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {b.rows.map((row, r) => (
+              <tr key={r}>
+                {row.map((c, n) => (
+                  <td key={n}>
+                    <Inlines c={c} labelOf={labelOf} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       );
     const List = b.t;
     return (
@@ -184,9 +209,8 @@ function AiCopyView({ initialQuestion, article, t }: { initialQuestion: string; 
 /** A Súgó ablaka: kereső és tartalomjegyzék balra, a cikk (vagy az AI-nak szánt szöveg előnézete) jobbra. */
 export function HelpDialog() {
   const open = useSystemStore((s) => s.activeModal === "help");
-  const closeModal = useSystemStore((s) => s.closeModal);
   return (
-    <Dialog.Root open={open} onOpenChange={(o) => !o && closeModal()}>
+    <Dialog.Root open={open} onOpenChange={(o) => !o && closeHelp()}>
       <Dialog.Portal>
         <Dialog.Backdrop className="aq-dialog-backdrop" />
         <Dialog.Popup className="aq-dialog-popup aq-help-popup" data-testid="dialog-help">

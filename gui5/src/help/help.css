@@ -241,3 +241,27 @@ textarea.aq-text-input.aq-help-ai-preview {
     grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
   }
 }
+
+.aq-help-article table {
+  width: 100%;
+  margin: 4px 0 10px;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.aq-help-article :is(th, td) {
+  padding: 6px 8px;
+  border: var(--stroke) solid var(--border-strong);
+  text-align: start;
+  vertical-align: top;
+}
+
+.aq-help-article th {
+  background-color: var(--surface-2);
+  font-weight: 650;
+}
+
+.aq-help-article td:first-child {
+  font-weight: 600;
+}

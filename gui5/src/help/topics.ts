@@ -11,6 +11,7 @@ type ToolTopic =
   | "autoeq"
   | "room"
   | "measure"
+  | "microphone"
   | "compare"
   | "remote"
   | "burnin"
@@ -54,6 +55,7 @@ export const HELP_TOPICS: Record<HelpTopic, string> = {
   "tool.autoeq": "kesz-profil-fejhallgatohoz",
   "tool.room": "elso-szobameres",
   "tool.measure": "gorbek-olvasasa",
+  "tool.microphone": "melyik-mikrofon",
   "tool.compare": "fejhallgatok-osszevetese",
   "tool.remote": "vezerles-telefonrol",
   "tool.burnin": "burn-in",

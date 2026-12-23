@@ -7,7 +7,7 @@ order: 2
 platforms: [linux, pi, windows, macos]
 keywords: [microphone, calibration, 90 degrees, cal, serial number]
 phrases: [file that came with my microphone, where to load the microphone file, missing calibration]
-related: [elso-szobameres, telefon-mikrofon, gorbek-olvasasa]
+related: [melyik-mikrofon, elso-szobameres, telefon-mikrofon, gorbek-olvasasa]
 checked: 8362dfa
 ---
 
@@ -20,7 +20,7 @@ speaker is weak in the treble. The file puts this right.
 
 ## When to use it
 Always, if there is a file like this for your microphone. Makers of measurement microphones provide it by serial number,
-usually on their website.
+usually on their website. If you do not have a microphone yet, see: Which measurement microphone should you choose?
 
 ## Steps
 1. Get the file from the maker. If there are several, choose the **90°** one: the microphone points up during the
