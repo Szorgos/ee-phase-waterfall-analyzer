@@ -913,6 +913,13 @@ struct FakeWorld {
     // S3 L3: hálózati brumm a felvétel elejétől (alap + 2. harmonikus fele akkora), és a felvevő RAW-állapota
     double humAmp = 0.0, humHz = 50.0;
     MicRawInfo raw;
+    // K22: a lejátszás indulásának hibái
+    float softStartMs = 0.0f;                    // a kimenet a hang első ennyi ms-át elnyeli, utána 50 ms alatt felfut
+    size_t muteFrames = 0;                       // a fájl első ennyi mintája nem hallatszik (kihallhatatlan bemelegítés)
+    float jumpMs = 0.0f;                         // a fájl 2. másodpercénél ennyi kiesés (a sweep ennyivel később szól)
+    double micStallSec = 0.0;                    // a felvétel ennyi másodpercnél elakad (0: nem)
+    bool noSnapshot = false;                     // a felvevő nem olvasható felvétel közben
+    size_t lastRecFrames = 0;                    // a legutóbbi felvétel hossza
 };
 
 static bool readStereoFloatWav(const std::string& path, std::vector<float>& L, std::vector<float>& R) {
@@ -943,11 +950,32 @@ public:
         std::lock_guard<std::mutex> lk(w_.mu);
         w_.recording = false;
         const size_t n = framesNow();
+        w_.lastRecFrames = n;
+        return render(n);
+    }
+    /** K22: az eddigi felvétel egy része, felvétel közben (ugyanazokkal a mintákkal, mint a végén). */
+    std::vector<float> snapshot(size_t from, size_t count) const override {
+        std::lock_guard<std::mutex> lk(w_.mu);
+        const size_t n = framesNow();
+        if (w_.noSnapshot || from >= n) return {};
+        const auto all = render(std::min(n, from + count));
+        return std::vector<float>(all.begin() + static_cast<std::ptrdiff_t>(from), all.end());
+    }
+    /** A felvétel első n mintája. */
+    std::vector<float> render(size_t n) const {
         std::vector<float> out(n, 0.0f);
         if (w_.playAtFrames >= 0.0) {
             // a szoba válasza a lejátszás kezdetétől, usbLatencyMs rendszerkéséssel; bal + jobb összeadódik
-            auto yl = w_.roomL.simulateResponse(w_.playedL, 48000);
-            auto yr = w_.roomR.simulateResponse(w_.playedR, 48000);
+            auto heard = [&](std::vector<float> x) {
+                std::fill_n(x.begin(), std::min(x.size(), w_.muteFrames), 0.0f);
+                const size_t eat = static_cast<size_t>(w_.softStartMs * 48.0f);
+                for (size_t i = 0; eat > 0 && i < std::min(x.size(), eat + 2400); ++i)
+                    x[i] *= i < eat ? 0.0f : static_cast<float>(i - eat) / 2400.0f;
+                if (w_.jumpMs > 0.0f && x.size() > 96000) x.insert(x.begin() + 96000, static_cast<size_t>(w_.jumpMs * 48.0f), 0.0f);
+                return x;
+            };
+            auto yl = w_.roomL.simulateResponse(heard(w_.playedL), 48000);
+            auto yr = w_.roomR.simulateResponse(heard(w_.playedR), 48000);
             const size_t lat = static_cast<size_t>(std::round(w_.usbLatencyMs * 48.0));
             const size_t off = static_cast<size_t>(w_.playAtFrames) + lat;
             for (size_t i = 0; i + off < n && i < yl.size(); ++i) out[i + off] += w_.gainL * yl[i] + (i < yr.size() ? w_.gainR * yr[i] : 0.0f);
@@ -1052,7 +1080,8 @@ public:
     }
     size_t recordedFrames() const override { return framesNow(); }
     size_t framesNow() const {
-        return static_cast<size_t>(std::chrono::duration<double>(std::chrono::steady_clock::now() - w_.t0).count() * 48000.0);
+        const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - w_.t0).count();
+        return static_cast<size_t>((w_.micStallSec > 0.0 ? std::min(sec, w_.micStallSec) : sec) * 48000.0);
     }
 private:
     FakeWorld& w_;
@@ -4629,6 +4658,254 @@ static void testK1Warmup() {
     }
 }
 
+// ---- K22: a mérés ablakai a lejátszás valódi késéséhez igazodnak ----
+
+struct K22Case {
+    const char* name;
+    const char* channel;                      // "left" | "right" | "both" | "sum" (ellenőrző mérésként, egy bal pont után)
+    float delayMs;                            // a hang késése a playFile-hoz képest (a hamis láncban)
+    float tailSec = 1.5f;
+    std::function<void(FakeWorld&)> setup{};  // további beállítás
+    bool level = false;                       // szintpróba, nem mérés
+    // eredmény
+    std::string res{}, err{};
+    MeasurementSession::StoredIr irL{}, irR{};
+    bool hasL = false, hasR = false;
+    double recSec = 0.0;                      // a felvétel hossza a lejátszás kérésétől
+    int warned = 0;
+};
+
+static void k22Run(K22Case& c, size_t idx) {
+    FakeWorld w;
+    w.roomL.delayMs = 3.0f;
+    w.roomR.delayMs = 4.0f;                   // a jobb 1 ms-mal később
+    w.roomL.noiseLevel = w.roomR.noiseLevel = 0.0f;
+    w.roomL.reflections = w.roomR.reflections = { { 4.0f, 0.4f } };
+    w.usbLatencyMs = c.delayMs;
+    if (c.setup) c.setup(w);
+    SessionDeps d = fakeDeps(w);
+    // Saját mappa: a mérőjel-fájl neve rögzített, és több mérés fut egyszerre
+    d.tempDir = (std::filesystem::path(testTempDir()) / ("k22-" + std::to_string(idx))).string();
+    std::error_code ec;
+    std::filesystem::create_directories(d.tempDir, ec);
+    MeasurementSession s(d);
+    std::string e;
+    if (c.level) {
+        if (!s.startLevelCheck("mic1", -20.0f, "left", e)) { c.err = e; return; }
+        waitPosts(w, "\"type\":\"mic_level\"", 45 + static_cast<int>(c.delayMs / 100.0f), 30.0);
+        s.stop();
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        c.warned = waitPosts(w, "\"agc_warning\":true", 1, 0.0) > 0 ? 1 : 0;
+        return;
+    }
+    MeasureConfig cfg;
+    cfg.durationSec = 1.0f;
+    cfg.targetType = "flat";
+    cfg.smoothingFraction = 12;
+    cfg.keepIr = true;
+    cfg.tailSec = c.tailSec;
+    cfg.removeHum = w.humAmp != 0.0;
+    const bool sum = std::string(c.channel) == "sum";
+    cfg.channel = sum ? "left" : c.channel;
+    if (!s.startMeasurement(cfg, "mic1", e)) { c.err = e; return; }
+    c.res = waitFor(w, s, "measurement_result", 60.0);
+    while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (sum && !c.res.empty()) {
+        { std::lock_guard<std::mutex> lk(w.mu); w.posts.clear(); }
+        cfg.channel = "sum";
+        if (!s.startMeasurement(cfg, "mic1", e, false, true)) { c.err = e; c.res.clear(); return; }
+        c.res = waitFor(w, s, "measurement_result", 60.0);
+        while (s.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    std::lock_guard<std::mutex> lk(w.mu);
+    for (const auto& p : w.posts)
+        if (c.err.empty() && p.find("measurement_error") != std::string::npos) c.err = p;
+    c.recSec = (static_cast<double>(w.lastRecFrames) - w.playAtFrames) / 48000.0;
+    if (c.res.empty() || sum) return;
+    const int pid = static_cast<int>(jsonNum(c.res.substr(c.res.find("\"points\":[")), "id"));
+    if (cfg.channel != "right") c.hasL = s.getIr(pid, "left", c.irL);
+    if (cfg.channel != "left") c.hasR = s.getIr(pid, "right", c.irR);
+}
+
+/**
+ * Azonos-e a két görbe 20 Hz-től a sweep végéig: ahol a jel a közép −6 dB-jénél erősebb, 0,2 dB-en, a völgyekben
+ * (az összegnél fésűszűrő) és a sávszél lefutásán, ahol az álmikrofon zaja számít, 0,7 dB-en belül. A 20 kHz-es rácspont (a sweep vége) −100 dB körüli zaj, ott nincs
+ * mit összevetni. maxDb / atHz: a legnagyobb eltérés a −6 dB fölötti részen.
+ */
+static bool k22SameCurve(const std::string& a, const std::string& ref, const char* key, double& maxDb, double& atHz) {
+    const auto f = jsonArr(ref, "freqs"), ma = jsonArr(a, key), mr = jsonArr(ref, key);
+    if (f.size() < 200 || ma.size() != f.size() || mr.size() != f.size()) return false;
+    bool ok = true;
+    for (size_t i = 0; i < f.size() && f[i] < 19500.0; ++i) {
+        const double d = std::fabs(ma[i] - mr[i]);
+        const bool strong = mr[i] > -6.0;
+        if (!(d < (strong ? 0.2 : 0.7))) ok = false;
+        if (strong && d > maxDb) { maxDb = d; atHz = f[i]; }
+    }
+    return ok;
+}
+
+static void testK22StartDelay() {
+    std::printf("[K22] A mérés a lejátszás valódi késéséhez igazodik (0–2,9 s), csonka jelből nincs eredmény\n");
+    using MS = MeasurementSession;
+    const auto t0 = std::chrono::steady_clock::now();
+
+    // (a) A becslő magában: visszhangos, zajos felvétel, tetszőleges polaritás; zajra és csendre nincs találat
+    {
+        const auto noise = MS::warmupNoise(MS::kWarmupFrames, MS::kWarmupFadeFrames, 0.01, 0.1);
+        std::mt19937 rng(77);
+        std::normal_distribution<float> g(0.0f, 1.0f);
+        const size_t want = 65472;   // 1,364 s
+        std::vector<float> rec(static_cast<size_t>(4.6 * 48000), 0.0f);
+        for (size_t i = 0; i < noise.size(); ++i) {
+            const size_t p = want + i;
+            rec[p] -= noise[i];                                                       // fordított polaritás
+            for (size_t r : { 700u, 1900u, 5200u, 9100u }) if (p + r < rec.size()) rec[p + r] += 0.5f * noise[i];
+        }
+        std::vector<float> only(rec.size());
+        for (size_t i = 0; i < rec.size(); ++i) {
+            only[i] = 0.02f * g(rng) + 0.05f * static_cast<float>(std::sin(2.0 * M_PI * 50.0 * i / 48000.0));   // a zaj a jelnél hangosabb
+            rec[i] += only[i];
+        }
+        const auto h = MS::measureStartDelay(noise, rec, 0);
+        std::printf("   -> becslő: %zu minta (várt %zu), pontszám %.1f\n", h.samples, want, h.score);
+        CHECK(h.ok && std::llabs(static_cast<long long>(h.samples) - static_cast<long long>(want)) <= 2,
+              "K22a a késés 2 mintán belül, a jelnél hangosabb zaj és brumm mellett (%zu)", h.samples);
+        CHECK(!MS::measureStartDelay(noise, only, 0).ok, "K22a csak zajra nincs találat");
+        // Valódi arányok (2026-12-23, laptop + USB DAC): a bemelegítő zaj 16 dB-lel az 50 (60) Hz-es brumm alatt, a többi
+        // zaj 13 dB-lel a brumm alatt, és a brumm szintje közben 6 dB-t ugrik. A mért három késéssel.
+        for (const double ms : { 1316.0, 1364.0, 1371.0 })
+            for (const double mains : { 50.0, 60.0 }) {
+                const size_t d = static_cast<size_t>(std::lround(ms * 48.0));
+                const double hum = 0.01 * std::pow(10.0, 16.0 / 20.0), other = hum * std::pow(10.0, -13.0 / 20.0);   // RMS
+                std::vector<float> x(rec.size());
+                for (size_t i = 0; i < x.size(); ++i) {
+                    const double ph = 2.0 * M_PI * mains * static_cast<double>(i) / 48000.0 + 0.7;
+                    const double lvl = hum * std::sqrt(2.0) * (i < x.size() / 2 ? 1.0 : 0.5);
+                    x[i] = static_cast<float>(lvl * (std::sin(ph) + 0.1 * std::sin(2.0 * ph) + 0.1 * std::sin(3.0 * ph)) + other * g(rng));
+                }
+                const auto none = MS::measureStartDelay(noise, x, 0);
+                for (size_t i = 0; i < noise.size(); ++i) x[d + i] += noise[i];
+                const auto hh = MS::measureStartDelay(noise, x, 0);
+                std::printf("   -> becslő, %.0f Hz-es brumm 16 dB-lel a zaj fölött, %.0f ms: %.2f ms, pontszám %.1f (zaj nélkül %.1f)\n", mains, ms,
+                            hh.samples / 48.0, hh.score, none.score);
+                CHECK(hh.ok && std::llabs(static_cast<long long>(hh.samples) - static_cast<long long>(d)) <= 2,
+                      "K22a %.0f Hz-es brumm alatt is 2 mintán belül (%.0f ms: %.2f ms)", mains, ms, hh.samples / 48.0);
+                CHECK(!none.ok, "K22a csak brummra és zajra nincs találat (%.1f)", none.score);
+            }
+        CHECK(!MS::measureStartDelay(noise, std::vector<float>(rec.size(), 0.0f), 0).ok, "K22a csendre nincs találat");
+    }
+
+    auto hum = [](FakeWorld& w) { w.humAmp = 0.01; };
+    auto mute = [](FakeWorld& w) { w.muteFrames = 96000; };
+    std::vector<K22Case> cs;
+    auto add = [&](K22Case c) { cs.push_back(std::move(c)); return cs.size() - 1; };
+    std::vector<size_t> both, left, right, sum, tail, humC;
+    for (float d : { 0.0f, 300.0f, 500.0f, 990.0f, 1360.0f, 2000.0f, 2900.0f }) both.push_back(add({ "both", "both", d }));
+    for (float d : { 0.0f, 1360.0f, 2900.0f }) left.push_back(add({ "bal", "left", d }));
+    for (float d : { 0.0f, 1360.0f, 2900.0f }) right.push_back(add({ "jobb", "right", d }));
+    for (float d : { 0.0f, 1360.0f }) sum.push_back(add({ "összeg", "sum", d }));
+    for (float d : { 0.0f, 990.0f, 1360.0f, 2900.0f }) tail.push_back(add({ "zengés", "both", d, 3.0f }));
+    for (float d : { 0.0f, 1360.0f, 2000.0f }) humC.push_back(add({ "brumm", "both", d, 1.5f, hum }));
+    const size_t soft = add({ "lágy indulás", "both", 1360.0f, 1.5f, [](FakeWorld& w) { w.softStartMs = 400.0f; } });
+    const size_t muted = add({ "néma bemelegítés", "both", 1360.0f, 1.5f, mute });
+    const size_t mutedL = add({ "néma bemelegítés, bal", "left", 2000.0f, 1.5f, mute });
+    const size_t noSnap = add({ "utólag mért késés", "both", 1360.0f, 1.5f, [](FakeWorld& w) { w.noSnapshot = true; } });
+    std::vector<size_t> bad;
+    bad.push_back(add({ "3,5 s késés", "both", 3500.0f }));
+    bad.push_back(add({ "3,5 s késés, bal", "left", 3500.0f }));
+    bad.push_back(add({ "8 s késés", "both", 8000.0f }));
+    bad.push_back(add({ "elakadó felvétel", "both", 1360.0f, 1.5f, [](FakeWorld& w) { w.micStallSec = 7.5; } }));
+    bad.push_back(add({ "0,6 s kiesés a zaj után", "both", 300.0f, 1.5f, [](FakeWorld& w) { w.jumpMs = 600.0f; } }));
+    bad.push_back(add({ "nincs hang", "both", 10.0f, 1.5f, [](FakeWorld& w) { w.gainL = w.gainR = 0.0f; } }));
+    std::vector<size_t> lvl;
+    auto agc = [](FakeWorld& w) { w.enableAgc = true; };
+    for (float d : { 10.0f, 1360.0f, 2000.0f }) {
+        K22Case a{ "szintpróba", "left", d }, b{ "szintpróba, AGC", "left", d, 1.5f, agc };
+        a.level = b.level = true;
+        lvl.push_back(add(a));
+        lvl.push_back(add(b));
+    }
+    // A mérések valós idejűek, de többnyire várnak: egyszerre több fut
+    std::atomic<size_t> next{ 0 };
+    std::vector<std::thread> pool;
+    for (int t = 0; t < 8; ++t)
+        pool.emplace_back([&] { for (size_t i; (i = next++) < cs.size();) k22Run(cs[i], i); });
+    for (auto& t : pool) t.join();
+
+    // (b) Azonos eredmény minden késéssel
+    // fromSweep: a késést a sweep adta (20 ms-mal korábbra); longest: a felvétel a leghosszabb ideig tart
+    auto same = [&](const std::vector<size_t>& ids, bool fromSweep = false, bool longest = false) {
+        const K22Case& r = cs[ids[0]];
+        CHECK(!r.res.empty(), "K22b %s: a viszonyítási mérés sikeres (%s)", r.name, r.err.c_str());
+        const bool two = std::string(r.channel) == "both", sumMode = std::string(r.channel) == "sum";
+        for (size_t id : ids) {
+            const K22Case& c = cs[id];
+            CHECK(!c.res.empty(), "K22b %s, %.0f ms: van eredmény (%s)", c.name, c.delayMs, c.err.c_str());
+            double at = 0.0, dC = 0.0;
+            bool ok = k22SameCurve(c.res, r.res, sumMode ? "verify_measured_dbs" : "measured_dbs", dC, at);
+            for (const char* k : { "measured_left_dbs", "measured_right_dbs" })
+                if (two) ok = k22SameCurve(c.res, r.res, k, dC, at) && ok;
+            const char* snrKey = sumMode ? "verify_snr_db" : "snr_db";
+            const double dSnr = std::fabs(jsonNum(c.res, snrKey) - jsonNum(r.res, snrKey));
+            const double postL = c.hasL ? c.irL.ir.size() / 48000.0 - c.irL.peak / 48000.0 : 0.0;
+            const double postR = c.hasR ? c.irR.ir.size() / 48000.0 - c.irR.peak / 48000.0 : 0.0;
+            std::printf("   -> %-22s %4.0f ms: görbe %.3f dB, SNR %+.2f dB, IR a csúcs után %.3f / %.3f s, felvétel +%.2f s\n", c.name,
+                        c.delayMs, dC, dSnr, postL, postR, c.recSec - r.recSec);
+            CHECK(ok, "K22b %s, %.0f ms: a görbe 20 kHz-ig azonos (%.3f dB, %.0f Hz)", c.name, c.delayMs, dC, at);
+            CHECK(dSnr < 0.3, "K22b %s, %.0f ms: a jel-zaj viszony nem függ a késéstől (%.2f dB)", c.name, c.delayMs, dSnr);
+            CHECK(jsonNum(c.res, snrKey) > (std::string(c.name) == "brumm" ? 15.0 : 40.0), "K22b %s, %.0f ms: a jel-zaj viszony jó (brummnál > 15 dB)", c.name, c.delayMs);
+            if (std::string(c.name) != "brumm") CHECK(c.res.find("\"hum_hz\"") == std::string::npos, "K22b %s, %.0f ms: nincs téves brummjelzés", c.name, c.delayMs);
+            if (sumMode) continue;
+            const double wantL = (two ? (c.tailSec > 1.5f ? c.tailSec + 0.5 : 1.0) : c.tailSec) - (fromSweep ? 0.04 : 0.02);
+            // 2,9 s-nál a hamis lejátszó fájlolvasása is a késésbe számít, és ami a felvétel felső korlátján túl van, az a
+            // felvétel végi lecsengésből hiányzik
+            const double cap = c.delayMs >= 2900.0f ? 0.12 : 0.0;
+            if (std::string(c.channel) != "right") CHECK(c.hasL && postL > wantL - (two ? 0.0 : cap) && postL < wantL + 0.15,
+                "K22b %s, %.0f ms: a bal hosszú IR teljes (%.3f s, várt %.3f s)", c.name, c.delayMs, postL, wantL);
+            if (std::string(c.channel) != "left") CHECK(c.hasR && postR > c.tailSec - 0.02 - cap && postR < c.tailSec + 0.15,
+                "K22b %s, %.0f ms: a jobb hosszú IR teljes (%.3f s)", c.name, c.delayMs, postR);
+            if (two) CHECK(std::fabs(jsonNum(c.res, "lr_delay_ms") - 1.0) < 0.02, "K22b %s, %.0f ms: a bal–jobb különbség 1 ms (%.3f)",
+                           c.name, c.delayMs, jsonNum(c.res, "lr_delay_ms"));
+            // A mérés csak a tényleges késéssel hosszabb (a 0,1 s-os lépés és a terhelés ráhagyásával)
+            CHECK(c.recSec - r.recSec < (longest ? MS::kMaxExtraRecSec : c.delayMs * 0.001) + 0.35, "K22b %s, %.0f ms: a felvétel csak a késéssel hosszabb (%+.2f s)",
+                  c.name, c.delayMs, c.recSec - r.recSec);
+        }
+    };
+    same(both);
+    same(left);
+    same(right);
+    same(sum);
+    same(tail);
+    // (c) Lágyan induló kimenet, kihallhatatlan bemelegítés (a sweep adja a késést), felvétel közben nem olvasható mikrofon
+    same({ both[0], soft });
+    same({ both[0], muted }, true, true);
+    same({ left[0], mutedL }, true, true);
+    same({ both[0], noSnap }, false, true);
+    // (d) Brumm: a jelzés, a kapu és a kivonás nem függ a késéstől (kivonás nélkül a brumm fázisa is számítana a görbében)
+    same(humC);
+    for (size_t id : humC) {
+        const std::string& j = cs[id].res;
+        CHECK(j.find("\"hum_hz\":50") != std::string::npos && j.find("\"hum_rejected\":false") != std::string::npos &&
+                  j.find("\"hum_removed\":true") != std::string::npos, "K22d brumm %.0f ms késéssel is jelezve és kivonva", cs[id].delayMs);
+    }
+    // (e) Csonka vagy hiányzó jelből hiba lesz, nem eredmény; csak a meglévő kódokkal
+    for (size_t id : bad) {
+        const K22Case& c = cs[id];
+        const auto p = c.err.find("\"error\":\"");
+        const std::string code = p == std::string::npos ? "" : c.err.substr(p + 9, c.err.find('"', p + 9) - p - 9);
+        std::printf("   -> %s: %s\n", c.name, code.c_str());
+        CHECK(c.res.empty() && (code == "NO_SIGNAL" || code == "MIC_TOO_QUIET" || code == "NO_INPUT_DEVICE" || code == "NOISY_ROOM"),
+              "K22e %s: hiba, nem „Kész” (%s)", c.name, c.err.c_str());
+    }
+    // (f) Szintpróba: a 6 dB-es lépcsőt a késés helyén nézi
+    for (size_t i = 0; i < lvl.size(); ++i) {
+        const K22Case& c = cs[lvl[i]];
+        CHECK(c.err.empty() && c.warned == static_cast<int>(i % 2), "K22f %s, %.0f ms: figyelmeztetés = %d", c.name, c.delayMs, c.warned);
+    }
+    std::printf("   -> K22 rendben (%.0f s)\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+}
+
 /**
  * U1: ellenőrző mérés ("verify"). (a) A lánc beállítása a két mérési módban (measureBypassParams, a valódi függvény).
  * (b) A mérésvezénylő: verify-nál a lánc a Verify módot kapja, a pontok külön listában maradnak, a verify_* mezők egy
@@ -8043,6 +8320,12 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: a K1 szakasz sikeres\n");
         return 0;
     }
+    // "test_room k22": csak a lejátszás késéséhez igazított mérés (a mutánspróbákhoz)
+    if (argc > 1 && std::string(argv[1]) == "k22") {
+        testK22StartDelay();
+        std::printf("\nSIKER: a K22 szakasz sikeres\n");
+        return 0;
+    }
     // "test_room s1": csak a hangzást megőrző cél (a mutánspróbákhoz)
     if (argc > 1 && std::string(argv[1]) == "s1") {
         testS1PreserveTarget();
@@ -8107,6 +8390,7 @@ int main(int argc, char** argv) {
     testS3HumGateL4();
     testS3SessionHumAndRaw();
     testK1Warmup();
+    testK22StartDelay();
     testU1VerifyMeasurement();
     testU2Refine();
     testF0VerifyIrAndLeftLength();

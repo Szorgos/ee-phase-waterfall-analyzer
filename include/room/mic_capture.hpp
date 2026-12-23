@@ -11,6 +11,7 @@
  * Megvalósítások: Linux / Pi – PipeWire (`mic_capture_pipewire.hpp`), Windows – WASAPI, macOS – Core Audio.
  * A felvétel monó (több csatornás bemenetnél az első csatorna), 32 bites lebegőpontos.
  */
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -64,6 +65,13 @@ public:
     bool overflowed() const { return overflow_.load(std::memory_order_relaxed); }
     /** A legutóbbi kiolvasás óta mért csúcs (0..1), és nullázza. */
     float takePeak() { return peak_.exchange(0.0f, std::memory_order_relaxed); }
+    /** Vezérlő szálról, felvétel közben is: a már beírt minták másolata a from. mintától, legfeljebb n (a beírt rész nem változik). */
+    std::vector<float> copy(size_t from, size_t n) const {
+        const size_t w = written();
+        if (from >= w) return {};
+        const auto b = data_.begin() + static_cast<std::ptrdiff_t>(from);
+        return std::vector<float>(b, b + static_cast<std::ptrdiff_t>(std::min(n, w - from)));
+    }
     std::vector<float> take() {
         const size_t n = written();
         return std::vector<float>(data_.begin(), data_.begin() + static_cast<std::ptrdiff_t>(n));
@@ -101,6 +109,12 @@ public:
 
     /** Eddig felvett minták száma. */
     virtual size_t recordedFrames() const = 0;
+
+    /**
+     * K22: az eddigi felvétel egy része felvétel közben (a from. mintától legfeljebb n), a lejátszás késésének
+     * méréséhez. Üres, ha még nincs ott adat, vagy a felvevő ezt nem tudja (telefonos mikrofon).
+     */
+    virtual std::vector<float> snapshot(size_t from, size_t n) const { (void)from; (void)n; return {}; }
 
     /**
      * S3: a legutóbbi indítás nyers (RAW) módjának és a mikrofon hangjavításainak állapota (mic_raw_state.hpp).

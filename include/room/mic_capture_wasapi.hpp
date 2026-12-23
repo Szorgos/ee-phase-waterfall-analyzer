@@ -311,6 +311,9 @@ public:
     bool running() const override { return sh_ && sh_->running; }
     float takePeak() override { return sh_ ? sh_->buffer.takePeak() : 0.0f; }
     size_t recordedFrames() const override { return sh_ ? sh_->buffer.written() : 0; }
+    std::vector<float> snapshot(size_t from, size_t n) const override {
+        return sh_ ? sh_->buffer.copy(from, n) : std::vector<float>();
+    }
     MicRawInfo rawInfo() const override { return sh_ ? sh_->raw() : MicRawInfo{}; }
 
 private:

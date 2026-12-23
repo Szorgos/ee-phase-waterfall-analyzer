@@ -183,6 +183,7 @@ public:
     bool running() const override { return running_; }
     float takePeak() override { return buffer_.takePeak(); }
     size_t recordedFrames() const override { return buffer_.written(); }
+    std::vector<float> snapshot(size_t from, size_t n) const override { return buffer_.copy(from, n); }
 
 private:
     void destroyStreamLocked() {
