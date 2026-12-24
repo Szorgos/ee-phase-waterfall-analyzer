@@ -4152,6 +4152,7 @@ public:
             caps += ",\"room_phase_common\"";   // B1: többpontos közös többletfázis (analysis_request excess_common)
             caps += ",\"bass_joint\"";          // Basszus-összhang L2 (analysis_request bass_joint)
             caps += ",\"room_resonances\"";     // analysis_request resonances; measurement_result noise_dbs
+            caps += ",\"room_spectrogram\"";    // analysis_request spectrogram
             // U3: ellenőrző mérés (start_measurement "verify": true, verify_* / refine_* mezők). A régebbi motor a
             // "verify" mezőt nem ismeri, és nyers mérésként a nyers pontokat cserélné le; a felület ezért csak ennél kér ilyet.
             caps += ",\"room_verify\"";
@@ -4799,7 +4800,7 @@ private:
         std::string irName;
         // Basszus-összhang L2 ("bass_joint"): a páros-számítás és az optimalizálás bemenete (nem üres: ez a feladat)
         std::shared_ptr<aqulify::room::BassJointJob> bass;
-        aqulify::room::NoiseProfile noise;   // resonances: a pont mérés előtti csendjének elemzése
+        aqulify::room::NoiseProfile noise;   // resonances, spectrogram: a pont mérés előtti csendjének elemzése
     };
     /** A munkaszálon elkészült minimálfázisú IR, amit a híd szála ment el vagy küld el a kérőnek. */
     struct MinPhaseIrDone {
@@ -5223,6 +5224,15 @@ private:
             }
             if (!enqueueAnalysisJob(std::move(job))) fail("BUSY");
             return;
+        } else if (kind == "spectrogram") {
+            // Minden mező elhagyható; a határokra (a cellák számára is) a computeSpectrogram vág
+            auto& c = job.rq.spec;
+            c.rangeMs = num(msg, "range_ms", c.rangeMs);
+            c.fMin = std::clamp(num(msg, "f_min", c.fMin), 10.0, 20000.0);
+            c.fMax = std::clamp(num(msg, "f_max", c.fMax), 10.0, 20000.0);
+            c.slices = static_cast<int>(std::clamp(num(msg, "slices", c.slices), 1.0, double(aqulify::room::kSpecMaxSlices)));
+            c.points = static_cast<int>(std::clamp(num(msg, "points", c.points), 1.0, double(aqulify::room::kSpecMaxPoints)));
+            if (!std::isfinite(c.rangeMs) || !(c.fMax >= 1.5 * c.fMin)) { fail("INVALID_PARAMS"); return; }
         } else if (kind == "csd") {
             auto& c = job.rq.csd;
             c.startMs = std::clamp(num(msg, "start_ms", 0.0), -20.0, 1000.0);
@@ -5235,7 +5245,7 @@ private:
             if (!(c.fMax >= 1.5 * c.fMin)) { fail("INVALID_PARAMS"); return; }
         }   // resonances: nincs saját mezője
         aqulify::room::MeasurementSession::StoredIr s;
-        if (!measure_->getIr(pointId, ch, s, kind == "resonances" ? &job.noise : nullptr)) { fail("IR_NOT_FOUND"); return; }
+        if (!measure_->getIr(pointId, ch, s, kind == "resonances" || kind == "spectrogram" ? &job.noise : nullptr)) { fail("IR_NOT_FOUND"); return; }
         job.sock = cur_->sock;
         job.pointId = pointId;
         job.channel = ch;

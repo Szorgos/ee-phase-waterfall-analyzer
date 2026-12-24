@@ -9784,6 +9784,211 @@ static void all() {
 
 }  // namespace zenges
 
+/** Az impulzusválasz idő–frekvencia képe (ir_spectrogram.hpp). */
+namespace kep {
+
+static size_t col(const SpectrogramView& v, double hz) {
+    size_t b = 0;
+    for (size_t k = 0; k < v.freq.size(); ++k)
+        if (std::fabs(std::log(v.freq[k] / hz)) < std::fabs(std::log(v.freq[b] / hz))) b = k;
+    return b;
+}
+static size_t row(const SpectrogramView& v, double ms) {
+    size_t b = 0;
+    for (size_t i = 0; i < v.tMs.size(); ++i)
+        if (std::fabs(v.tMs[i] - ms) < std::fabs(v.tMs[b] - ms)) b = i;
+    return b;
+}
+/** Kép egyetlen frekvencia körül: a rács közepe pontosan hz. */
+static SpectrogramParams around(double hz) {
+    SpectrogramParams p;
+    p.fMin = hz / 2.0;
+    p.fMax = hz * 2.0;
+    p.points = 41;
+    return p;
+}
+
+static void ideal() {
+    std::printf("[Kép 1] Impulzus, lecsengő módus és állandó szinusz, számított értékekkel\n");
+    for (const uint32_t sr : { 44100u, 48000u, 96000u }) {
+        const size_t pk = sr / 10;                       // 0,1 s elő-rész
+        std::vector<float> d(pk + 2 * sr, 0.0f);
+        d[pk] = 1.0f;
+        const auto v = computeSpectrogram(d, static_cast<double>(pk), sr);
+        CHECK(v.ok && v.tMs.size() == 120 && v.freq.size() == 120 && v.db.size() == 120 && v.noiseDb.empty(), "%u Hz: 120 × 120 cella", sr);
+        const size_t z = row(v, 0.0);
+        CHECK(v.tMs[z] == 0.0f && v.tMs.front() >= -100.0f && v.tMs.front() < -80.0f && std::fabs(v.tMs.back() - 800.0f) < 0.1f, "%u Hz: −100 … 800 ms, a 0 a rácson", sr);
+        float flat = 0.0f, before = -999.0f;
+        for (float x : v.db[z]) flat = std::max(flat, std::fabs(x));
+        for (size_t i = 0; i < z; ++i) for (float x : v.db[i]) if (std::isfinite(x)) before = std::max(before, x);
+        CHECK(flat < 0.1f, "%u Hz: az impulzus képe t = 0-nál sík (±%.3f dB)", sr, flat);
+        CHECK(before < -90.0f, "%u Hz: a megérkezés előtt nincs semmi (%.1f dB)", sr, before);
+        // Az elő-rész alján nem dönthető el: ott minden időpontban null, fölötte mindenhol érték
+        CHECK(v.preMinHz > 50.0 && v.preMinHz < 55.0, "%u Hz: a határ %.1f Hz", sr, v.preMinHz);
+        for (size_t i = 0; i < v.tMs.size(); ++i)
+            for (size_t k = 0; k < v.freq.size(); ++k)
+                CHECK(std::isnan(v.db[i][k]) == (i < z && v.freq[k] < v.preMinHz), "%u Hz: null csak a megérkezés előtt, %.1f Hz-en (%.0f ms)", sr, v.freq[k], v.tMs[i]);
+
+        for (const double hz : { 40.0, 60.0, 150.0, 1000.0 }) {   // 60 Hz: a megérkezés előtt rövidebb az ablak
+            const double T = 0.6;
+            std::vector<float> m(d.size(), 0.0f);
+            for (size_t i = pk; i < m.size(); ++i) {
+                const double t = static_cast<double>(i - pk) / sr;
+                m[i] = static_cast<float>(0.01 * std::exp(-std::log(1000.0) * t / T) * std::sin(2.0 * M_PI * hz * t));
+            }
+            const auto q = computeSpectrogram(m, static_cast<double>(pk), sr, around(hz));
+            const size_t c = col(q, hz), a = row(q, 250.0), b = row(q, 650.0);
+            const double slope = (q.db[a][c] - q.db[b][c]) / (q.tMs[b] - q.tMs[a]) * 1000.0;
+            CHECK(std::fabs(slope * T / 60.0 - 1.0) < 0.02, "%u Hz: a %.0f Hz-es módus esése %.1f dB/s (várt %.1f)", sr, hz, slope, 60.0 / T);
+            for (size_t i = 0; i < row(q, 0.0); ++i) CHECK(!(q.db[i][c] > -90.0f), "%u Hz: a %.0f Hz-es zengés a megérkezés előtt nem látszik (%.1f dB)", sr, hz, q.db[i][c]);
+
+            // Állandó szinusz: vízszintes csík, a megérkezés előtt is, ugyanazon a szinten; a zaj adatából számolt szint is ez
+            const double A = 0.001;
+            auto s = d;
+            for (size_t i = 0; i < s.size(); ++i) s[i] += static_cast<float>(A * std::sin(2.0 * M_PI * hz * static_cast<double>(i) / sr + 0.3));
+            NoiseProfile n;
+            n.ok = true;
+            n.floorHz = { 20.0, 20000.0 };
+            n.floorPow = { 1e-20, 1e-20 };
+            n.lines.push_back({ hz, 0.01, 40.0, A, 0, 0, Seen::Yes, Seen::Yes, false, false });
+            const auto l = computeSpectrogram(s, static_cast<double>(pk), sr, around(hz), &n);
+            const size_t lc = col(l, hz);
+            CHECK(l.noiseDb.size() == l.freq.size(), "van zajsor");
+            // Csak a megérkezés előtt szóló hang a t ≥ 0 oldalon nem látszik
+            auto e = d;
+            for (size_t i = 0; i < pk; ++i) e[i] += static_cast<float>(0.001 * std::sin(2.0 * M_PI * hz * static_cast<double>(i) / sr));
+            const auto x0 = computeSpectrogram(d, static_cast<double>(pk), sr, around(hz)), x1 = computeSpectrogram(e, static_cast<double>(pk), sr, around(hz));
+            for (size_t i = row(x0, 0.0); i < x0.tMs.size() && hz < 500.0 && x0.db[i][lc] > -20.0f; ++i)
+                CHECK(std::fabs(x1.db[i][lc] - x0.db[i][lc]) < 1.0f, "%u Hz: a %.0f Hz-es korábbi hang átlóg (%.0f ms: %.2f / %.2f dB)", sr, hz, x0.tMs[i], x1.db[i][lc], x0.db[i][lc]);
+            for (size_t i = 0; i < l.tMs.size(); ++i) {
+                if (std::fabs(l.tMs[i]) < 0.55 * l.winMs[lc] && l.tMs[i] >= 0.0f) continue;   // itt a közvetlen hang is az ablakban van
+                if (std::isnan(l.db[i][lc])) { CHECK(hz < l.preMinHz && l.tMs[i] < 0.0f, "null csak a határ alatt"); continue; }
+                CHECK(std::fabs(l.db[i][lc] - l.noiseDb[lc]) < 0.5f, "%u Hz: a %.0f Hz-es állandó csík %.0f ms-nál %.2f dB (a zaj adatából %.2f)", sr, hz, l.tMs[i], l.db[i][lc], l.noiseDb[lc]);
+            }
+        }
+    }
+}
+
+/** A mérés útján: szoba, zaj és brumm; a csend elemzéséből számolt zajsor a kép végén mért szinttel egyezik. */
+static void measured() {
+    std::printf("[Kép 2] A mérés útján: 37,6 Hz-es zengés és 50 Hz-es brumm\n");
+    zenges::Setup s;
+    s.modes = { { 37.6, 0.35, 3.0, 0.4 }, { 88.0, 0.30, 2.0, -1.0 } };
+    s.noiseRms = 0.0005;
+    s.humAmp = 0.004;
+    s.tailSec = 2.5;
+    const zenges::Take t = zenges::record(s);
+    const NoiseProfile np = zenges::profile(t, s.sr);
+    CHECK(np.ok, "a csend elemezhető");
+    SpectrogramParams p;
+    p.rangeMs = 1600.0;
+    const auto v = computeSpectrogram(t.ir, t.peak, s.sr, p, &np);
+    CHECK(v.ok && v.noiseDb.size() == v.freq.size(), "van kép és zajsor");
+    const size_t h = col(v, 50.0), a = row(v, 1200.0);
+    double late = 0.0;
+    int n = 0;
+    for (size_t i = a; i < v.tMs.size(); ++i, ++n) late += std::pow(10.0, v.db[i][h] / 10.0);
+    late = 10.0 * std::log10(late / n);
+    std::printf("   -> brumm (%.1f Hz): a kép végén %.1f dB, a csendből %.1f dB\n", v.freq[h], late, v.noiseDb[h]);
+    CHECK(std::fabs(late - v.noiseDb[h]) < 1.5, "az 50 Hz-es csík a zaj szintjén (%.2f / %.2f dB)", late, v.noiseDb[h]);
+    // A mélytől a magasig: a kép vége csak zaj, oktávonként összevetve
+    for (double f = 160.0; f < 12000.0; f *= 2.0) {
+        double x = 0.0, y = 0.0;
+        for (size_t k = col(v, f); k < col(v, 2.0 * f); ++k) {
+            y += std::pow(10.0, v.noiseDb[k] / 10.0);
+            for (size_t i = a; i < v.tMs.size(); ++i) x += std::pow(10.0, v.db[i][k] / 10.0) / n;
+        }
+        CHECK(std::fabs(10.0 * std::log10(x / y)) < 2.0, "%.0f Hz-es oktáv: a kép vége %.2f dB-re a csend szintjétől", f, 10.0 * std::log10(x / y));
+    }
+    // A zengés a hang után lecseng, a brumm nem
+    const size_t c = col(v, 37.6);
+    CHECK(v.db[row(v, 100.0)][c] - v.db[row(v, 500.0)][c] > 25.0f, "a 37,6 Hz-es zengés elhalkul");
+    CHECK(std::fabs(v.db[row(v, 700.0)][h] - v.db[row(v, 1500.0)][h]) < 3.0f, "a brumm nem");
+}
+
+static void limitsAndJson() {
+    std::printf("[Kép 3] Méretkorlát, hibás bemenet, rövid válasz, JSON\n");
+    std::vector<float> d(96000, 0.0f);
+    d[4800] = 1.0f;
+    SpectrogramParams p;
+    p.slices = 100000;
+    p.points = 100000;
+    p.rangeMs = 1e9;
+    auto v = computeSpectrogram(d, 4800.0, 48000, p);
+    CHECK(v.ok && v.freq.size() == 240 && v.tMs.size() == 125 && v.tMs.size() * v.freq.size() <= static_cast<size_t>(kSpecMaxCells) && v.tMs.back() < 1900.0f,
+          "a méret korlátos (%zu × %zu, %.0f ms)", v.tMs.size(), v.freq.size(), v.tMs.back());
+    p.slices = p.points = -5;
+    p.rangeMs = -1.0;
+    v = computeSpectrogram(d, 4800.0, 48000, p);
+    CHECK(v.ok && v.freq.size() == 10 && v.tMs.size() == 10, "legalább 10 × 10");
+    const SpectrogramParams def;
+    CHECK(!computeSpectrogram({}, 0.0, 48000).ok && !computeSpectrogram(d, -1.0, 48000).ok && !computeSpectrogram(d, 96000.0, 48000).ok &&
+              !computeSpectrogram(d, NAN, 48000).ok && !computeSpectrogram(d, 4800.0, 0).ok && !computeSpectrogram(std::vector<float>(96000, 0.0f), 4800.0, 48000).ok,
+          "üres, néma és hibás bemenet: nincs kép");
+    auto bad = d;
+    bad[9] = NAN;
+    CHECK(!computeSpectrogram(bad, 4800.0, 48000).ok, "nem véges minta: nincs kép");
+    CHECK(!computeSpectrogram(std::vector<float>(d.begin(), d.begin() + 9600), 4800.0, 48000).ok, "0,1 s-os válasz: nincs kép");
+    p = def;
+    p.fMin = 500.0;
+    p.fMax = 400.0;
+    CHECK(!computeSpectrogram(d, 4800.0, 48000, p).ok, "fordított sáv: nincs kép");
+    v = computeSpectrogram(d, 0.0, 48000);
+    CHECK(v.ok && v.tMs[0] == 0.0f, "elő-rész nélkül t = 0-nál kezdődik");
+
+    AnalysisRequest rq;
+    rq.kind = "spectrogram";
+    NoiseProfile n;
+    n.ok = true;
+    n.floorHz = { 20.0, 20000.0 };
+    n.floorPow = { 1e-9, 1e-9 };
+    n.trustLowHz = 30.0;
+    namespace js = ee_analyzer::json;
+    for (const bool noisy : { false, true }) {
+        const std::string j = analysisResultJson(rq, 3, "left", "k", d, 4800.0, 48000, {}, 3.0, noisy ? &n : nullptr);
+        js::Value o;
+        CHECK(js::parse(j, o) && j.rfind("{\"type\":\"analysis_result\",\"kind\":\"spectrogram\",\"point_id\":3,\"channel\":\"left\",\"req\":\"k\",\"sr\":48000,", 0) == 0,
+              "érvényes JSON: %.120s", j.c_str());
+        const auto len = [&](const char* k) { return o.get(k) && o.get(k)->type == js::Value::Type::Array ? o.get(k)->arr.size() : 0; };
+        CHECK(len("t_ms") == 120 && len("f") == 120 && len("win_ms") == 120 && len("db") == 120 && o.get("db")->arr[7].arr.size() == 120 && o.get("pre_ms") &&
+                  o.get("pre_min_hz"),
+              "a mezők");
+        CHECK((o.get("noise_db") != nullptr) == noisy && (!noisy || (len("noise_db") == 120 && o.get("noise_db")->arr[0].type == js::Value::Type::Null &&
+                                                                       o.get("noise_db")->arr[60].type == js::Value::Type::Number)),
+              "noise_db csak zajadattal, a megbízhatósági határ alatt null");
+        CHECK(o.get("db")->arr[0].arr[0].type == js::Value::Type::Null && o.get("db")->arr[0].arr[119].type == js::Value::Type::Number, "a megérkezés előtt a mélyben null");
+    }
+    rq.spec.points = rq.spec.slices = 1000;
+    const std::string big = analysisResultJson(rq, 3, "left", "", d, 4800.0, 48000);
+    std::printf("   -> a legnagyobb válasz %zu bájt\n", big.size());
+    CHECK(!big.empty() && big.size() < 300000, "a legnagyobb válasz is 300 kB alatt (%zu)", big.size());
+}
+
+/** Futási idő processzoridőben (nem teszt). */
+static void timing() {
+    std::vector<float> d(4800 + 48000 * 4, 0.0f);
+    uint32_t r = 1;
+    for (auto& x : d) { r = r * 1664525u + 1013904223u; x = static_cast<float>(r >> 8) * 1e-9f; }
+    d[4800] = 1.0f;
+    for (const int n : { 120, 240 }) {
+        SpectrogramParams p;
+        p.slices = p.points = n;
+        p.rangeMs = n == 120 ? 800.0 : 3000.0;
+        const std::clock_t c = std::clock();
+        size_t cells = 0;
+        for (int i = 0; i < 5; ++i) { const auto v = computeSpectrogram(d, 4800.0, 48000, p); cells = v.tMs.size() * v.freq.size(); }
+        std::printf(" 48000 Hz, kép %zu cella, %.0f ms: %.1f ms processzoridő\n", cells, p.rangeMs, 1000.0 * static_cast<double>(std::clock() - c) / CLOCKS_PER_SEC / 5);
+    }
+}
+
+static void all() {
+    ideal();
+    measured();
+    limitsAndJson();
+}
+
+}  // namespace kep
+
 /**
  * Brumm-védelem: ki nem vont hálózati brumm mellett a brumm hatássávjában sem a javaslat, sem a finomító kör nem vág és
  * nem emel. A brumm adata pontonként él, a mentett mérésben is.
@@ -10323,6 +10528,13 @@ int main(int argc, char** argv) {
         std::printf("\nSIKER: az M1 szakasz sikeres\n");
         return 0;
     }
+    // "test_room kep": az impulzusválasz idő–frekvencia képe ("kep ido": processzoridő, nem teszt)
+    if (argc > 1 && std::string(argv[1]) == "kep") {
+        if (argc > 2 && std::string(argv[2]) == "ido") { kep::timing(); return 0; }
+        kep::all();
+        std::printf("\nSIKER: a kép szakasz sikeres\n");
+        return 0;
+    }
     // "test_room zenges": a szoba zengései, az állandó zajok és a zajgörbe ("zenges ido": processzoridő, nem teszt; "zenges munkamenet": csak a bekötés)
     if (argc > 1 && std::string(argv[1]) == "zenges") {
         if (argc > 2 && std::string(argv[2]) == "ido") { zenges::timing(); return 0; }
@@ -10397,6 +10609,7 @@ int main(int argc, char** argv) {
     testS5Alignment();
     testS1PreserveTarget();
     zenges::all();
+    kep::all();
     k2remote::codecAndHub();
     k2remote::alignOffline();
     k2remote::pathTestOffline();
