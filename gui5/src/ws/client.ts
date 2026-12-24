@@ -1,6 +1,9 @@
+import { resolveLocalKey } from "./localKey";
 import type { ClientMessage, ConnectionPhase, ServerMessage, SpectrumMessage } from "./protocol";
 
 export const DEFAULT_WS_PORTS = [47810, 47811, 47812, 47813, 47814, 8080] as const;
+/** A motor saját tartománya. A 8080 végső tartalék, gyakran más programé: oda a helyi kulcs nem mehet. */
+export const LOCAL_KEY_PORTS: readonly number[] = [47810, 47811, 47812, 47813, 47814];
 export const VERIFY_TIMEOUT_MS = 2500;
 export const RECONNECT_VERIFIED_MS = 3000;
 export const RECONNECT_SCAN_MS = 150;
@@ -10,6 +13,8 @@ export interface AqulifyWsClientOptions {
   ports?: readonly number[];
   appVersion?: string;
   targetId?: string | null;
+  /** A motor helyi kulcsa; alapból a saját ablaktól vagy az indítólaptól (localKey.ts) */
+  localKey?: string | null;
   webSocketFactory?: (url: string) => WebSocket;
   onPhaseChange?: (phase: ConnectionPhase, port: number | null) => void;
   onMessage?: (msg: ServerMessage) => void;
@@ -18,11 +23,8 @@ export interface AqulifyWsClientOptions {
   onBinary?: (data: ArrayBuffer) => void;
 }
 
-/**
- * URL query (?ws_port=47899) feldolgozása izolált tesztmotorhoz.
- * Alaphelyzetben az alapértelmezett portlistát adja vissza.
- */
-export function resolveWsPortsFromLocation(search?: string): number[] {
+/** A címben (?ws_port=47899) kifejezetten megadott port, vagy null. */
+export function explicitWsPort(search?: string): number | null {
   const qs = search ?? (typeof window !== "undefined" ? window.location.search : "");
   if (qs) {
     const params = new URLSearchParams(qs);
@@ -30,24 +32,39 @@ export function resolveWsPortsFromLocation(search?: string): number[] {
     if (raw) {
       const parsed = Number.parseInt(raw, 10);
       if (Number.isInteger(parsed) && parsed >= 1024 && parsed <= 65535) {
-        return [parsed];
+        return parsed;
       }
     }
   }
-  return [...DEFAULT_WS_PORTS];
+  return null;
 }
 
-export function buildWsUrl(port: number, targetId: string | null): string {
+/**
+ * URL query (?ws_port=47899) feldolgozása izolált tesztmotorhoz.
+ * Alaphelyzetben az alapértelmezett portlistát adja vissza.
+ */
+export function resolveWsPortsFromLocation(search?: string): number[] {
+  const port = explicitWsPort(search);
+  return port !== null ? [port] : [...DEFAULT_WS_PORTS];
+}
+
+/** Mehet-e a helyi kulcs erre a portra: a motor saját tartománya vagy a címben megadott port. */
+export function localKeyAllowed(port: number, search?: string): boolean {
+  return LOCAL_KEY_PORTS.includes(port) || port === explicitWsPort(search);
+}
+
+export function buildWsUrl(port: number, targetId: string | null, localKey: string | null = null): string {
   const host = "127.0.0.1";
   if (targetId && targetId !== "local") {
-    return `ws://${host}:${port}/relay?target=${encodeURIComponent(targetId)}`;
+    return `ws://${host}:${port}/relay?target=${encodeURIComponent(targetId)}${localKey ? `&key=${localKey}` : ""}`;
   }
-  return `ws://${host}:${port}`;
+  return `ws://${host}:${port}${localKey ? `/?key=${localKey}` : ""}`;
 }
 
 export class AqulifyWsClient {
   private readonly ports: number[];
   private readonly appVersion: string;
+  private readonly localKey: string | null;
   private readonly wsFactory: (url: string) => WebSocket;
   private readonly onPhaseChange?: (phase: ConnectionPhase, port: number | null) => void;
   private readonly onMessage?: (msg: ServerMessage) => void;
@@ -67,6 +84,7 @@ export class AqulifyWsClient {
     this.ports = options.ports ? [...options.ports] : resolveWsPortsFromLocation();
     this.appVersion = options.appVersion ?? (typeof __AQULIFY_APP_VERSION__ === "string" ? __AQULIFY_APP_VERSION__ : "4.0.2");
     this.targetId = options.targetId ?? null;
+    this.localKey = options.localKey !== undefined ? options.localKey : resolveLocalKey();
     this.wsFactory = options.webSocketFactory ?? ((url) => new WebSocket(url));
     this.onPhaseChange = options.onPhaseChange;
     this.onMessage = options.onMessage;
@@ -185,7 +203,7 @@ export class AqulifyWsClient {
     this.isVerified = false;
 
     const port = this.verifiedPort ?? this.ports[this.portIndex] ?? this.ports[0]!;
-    const url = buildWsUrl(port, this.targetId);
+    const url = buildWsUrl(port, this.targetId, localKeyAllowed(port) ? this.localKey : null);
     this.onPhaseChange?.("connecting", port);
 
     let sock: WebSocket;

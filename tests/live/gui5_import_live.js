@@ -6,6 +6,7 @@ const { chromium } = require("playwright");
 const { execFileSync, spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
+const uiUrl = require("./ui_url");
 const here = __dirname;
 const port = process.env.AQ_PORT;
 const work = process.env.AQ_WORK;
@@ -138,7 +139,7 @@ const dbRange = (page) => page.getAttribute('[data-testid="select-eq-db-range"]'
       localStorage.setItem("aqulify_upd_auto", "0");
     } catch (_e) {}
   });
-  await page.goto("file://" + path.resolve(here, "../../gui5/dist/index.html") + `?ws_port=${port}`);
+  await page.goto(uiUrl(port));
   await page.waitForFunction(
     () =>
       Boolean(window.__aqUi5Mounted) &&

@@ -338,6 +338,7 @@
   "ver.both": "版本（界面与引擎）",
   "engine.offline": "引擎离线",
   "engine.offlineTitle": "启动引擎：Linux 上运行 systemctl --user start aqulify，Windows 上运行 Aqulify.exe",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.src": "引擎",
   "engine.liveAnalysis": "实时分析 – {src}{sr}",
   "engine.device": "设备：{device}",

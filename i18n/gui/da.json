@@ -361,6 +361,7 @@
   "engine.noDevice": "Ingen afspilningsenhed er tilgængelig (f.eks. et frakoblet lydkort), så lydbehandlingen kører ikke. Tilslut enheden igen, eller vælg en anden i Windows-lydindstillingerne.",
   "engine.offline": "Motor offline",
   "engine.offlineTitle": "Start motoren: på Linux systemctl --user start aqulify, på Windows Aqulify.exe",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.pluginNotLoaded": "Lydbehandlingen kører ikke på \"{device}\". Hvis dette er en ny lydenhed (f.eks. et USB-lydkort), skal du aktivere Equalizer APO for den i Configuratoren; hvis det sker efter en opdatering, skal du genstarte computeren.",
   "engine.src": "Motor",
   "library.addPathPlaceholder": "Mappesti (f.eks. D:\\Musik eller /home/bruger/Music)",

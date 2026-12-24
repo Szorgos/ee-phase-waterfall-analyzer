@@ -60,6 +60,7 @@
 #include "watchdog.hpp"
 #include "claim_audio.hpp"
 #include "headless_reset.hpp"
+#include "bridge_key.hpp"
 #include "auto_profile.hpp"
 #include <fstream>
 
@@ -124,6 +125,8 @@ struct BridgeCallbacks {
     /** A hálózati elérés beállításai és a párosított eszközök JSON-ban (opcionális; nélküle a beállítás nem marad meg). */
     std::function<std::string()> loadRemote;
     std::function<bool(const std::string&)> saveRemote;
+    /** A fájlból betöltött felülettől kért helyi kulcs (bridge_key.hpp); üres vagy hiányzó: ilyen felület nem csatlakozhat. */
+    std::function<std::string()> localKey;
     /** A mentett távoli célgépek (remote-targets.json) olvasása / mentése (opcionális). */
     std::function<std::string()> loadTargets;
     std::function<bool(const std::string&)> saveTargets;
@@ -1515,6 +1518,15 @@ private:
             reply(p.sock, "503 Service Unavailable", "closed");
             return false;
         }
+        // A hálózati elérés a telefonos appnak és a másik gépnek szól; ezek nem küldenek Origint, a böngészők mindig
+        if (p.remote && !headerValue(request, "origin").empty()) {
+            if (!remoteBrowserLogged_) {
+                remoteBrowserLogged_ = true;   // futásonként egyszer
+                std::cout << "[WS Bridge] Böngészőből érkező hálózati kérés elutasítva: csak az Aqulify telefonos alkalmazása és egy másik gép Aqulify-a csatlakozhat.\n";
+            }
+            reply(p.sock, "403 Forbidden", "origin");
+            return false;
+        }
         // Headless első beállítás indítása: sima HTTP POST /claim/start (nem WebSocket)
         if (p.remote && reqPath == "/claim/start") {
             handleClaimStart(p, request);
@@ -1593,8 +1605,13 @@ private:
                 reply(p.sock, "401 Unauthorized");
                 return false;
             }
-        } else if (!originAllowed(headerValue(request, "origin"))) {
-            // Csak a saját felület csatlakozhat: egy tetszőleges weboldal a böngészőből ne vezérelhesse a motort
+        } else if (const OriginCheck oc = checkOrigin(headerValue(request, "origin"));
+                   oc != OriginCheck::Trusted && !(oc == OriginCheck::NeedsKey && localKeyMatches(request))) {
+            // Csak a saját felület csatlakozhat
+            if (oc == OriginCheck::NeedsKey && !keyRefusalLogged_) {
+                keyRefusalLogged_ = true;   // futásonként egyszer: a felület folyamatosan újrapróbálja
+                std::cout << "[WS Bridge] Egy felület nem csatlakozhatott, mert nem ismeri a helyi kulcsot. Zárd be, és nyisd meg újra az Aqulify ablakát.\n";
+            }
             reply(p.sock, "403 Forbidden");
             return false;
         }
@@ -1685,17 +1702,27 @@ private:
         return true;
     }
 
-    /** Engedélyezett Origin: nincs (nem böngésző), helyi fájl, a Windows ablak virtuális gépneve, vagy localhost. */
-    static bool originAllowed(std::string o) {
+    enum class OriginCheck { Trusted, NeedsKey, Refused };
+
+    /**
+     * Honnan jött a helyi kapcsolat. Magában elég: nincs Origin (nem böngésző), a Windows ablak virtuális gépneve,
+     * localhost. A fájlból betöltött felület eredete nem azonosítja a lapot: ahhoz a helyi kulcs is kell (bridge_key.hpp).
+     */
+    static OriginCheck checkOrigin(std::string o) {
         for (auto& c : o) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (o.empty() || o == "null" || o.rfind("file://", 0) == 0) return true;
-        for (const char* ok : { "https://aqulify.local", "http://aqulify.local" })
-            if (o == ok) return true;
+        if (o.empty() || o == "https://aqulify.local") return OriginCheck::Trusted;
+        if (o == "null" || o.rfind("file://", 0) == 0) return OriginCheck::NeedsKey;
         for (const char* host : { "http://127.0.0.1", "http://localhost", "http://[::1]" }) {
             const std::string h = host;
-            if (o == h || (o.rfind(h + ":", 0) == 0)) return true;
+            if (o == h || (o.rfind(h + ":", 0) == 0)) return OriginCheck::Trusted;
         }
-        return false;
+        return OriginCheck::Refused;
+    }
+
+    /** A kérés „key” paramétere a motor helyi kulcsa-e. Kulcs nélküli motornál soha nem igaz. */
+    bool localKeyMatches(const std::string& request) const {
+        const std::string want = cb_.localKey ? cb_.localKey() : std::string();
+        return bridge_key::valid(want) && bridge_detail::sameSecret(bridge_detail::queryParam(request, "key"), want);
     }
 
     static std::string headerValue(const std::string& req, const std::string& nameLower) {
@@ -4762,6 +4789,8 @@ private:
     static constexpr int kClaimNoAudioWindowSeconds = 600;
     static constexpr int kClaimSubmitTimeoutSeconds = 15;
     bool headlessMode_ = false;
+    bool keyRefusalLogged_ = false;   // csak a híd szála
+    bool remoteBrowserLogged_ = false;   // csak a híd szála
     clock::time_point startedAt_{ clock::now() };
     std::string claimCode_;
     clock::time_point claimUntil_{};

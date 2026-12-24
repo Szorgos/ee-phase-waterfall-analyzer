@@ -361,6 +361,7 @@
   "engine.noDevice": "재생 장치를 사용할 수 없어(예: 사운드 카드 연결 끊김) 오디오 처리가 실행되지 않습니다. 장치를 다시 연결하거나 Windows 소리 설정에서 다른 장치를 선택하세요.",
   "engine.offline": "엔진 오프라인",
   "engine.offlineTitle": "엔진을 시작하세요: Linux에서는 systemctl --user start aqulify, Windows에서는 Aqulify.exe",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.pluginNotLoaded": "\"{device}\"에서 오디오 처리가 실행되지 않습니다. 새 오디오 장치(예: USB 사운드 카드)인 경우 Configurator에서 Equalizer APO를 활성화하세요. 업데이트 후 나타나는 경우 컴퓨터를 다시 시작하세요.",
   "engine.src": "엔진",
   "library.addPathPlaceholder": "폴더 경로 (예: D:\\Music 또는 /home/user/Music)",

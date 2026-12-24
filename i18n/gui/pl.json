@@ -338,6 +338,7 @@
   "ver.both": "Wersja (interfejs i silnik)",
   "engine.offline": "Silnik w trybie offline",
   "engine.offlineTitle": "Uruchom silnik: w systemie Linux systemctl --user start aqulify, w Windows Aqulify.exe",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.src": "Silnik",
   "engine.liveAnalysis": "Analiza w czasie rzeczywistym – {src}{sr}",
   "engine.device": "Urządzenie: {device}",

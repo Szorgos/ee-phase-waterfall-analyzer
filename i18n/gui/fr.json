@@ -338,6 +338,7 @@
   "ver.both": "Version (interface et moteur)",
   "engine.offline": "Moteur hors ligne",
   "engine.offlineTitle": "Démarrez le moteur : sous Linux systemctl --user start aqulify, sous Windows Aqulify.exe",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.src": "Moteur",
   "engine.liveAnalysis": "Analyse en direct – {src}{sr}",
   "engine.device": "Périphérique : {device}",

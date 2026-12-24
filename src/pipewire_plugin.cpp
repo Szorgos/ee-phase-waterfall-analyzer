@@ -1392,6 +1392,7 @@ int main(int argc, char* argv[]) {
     });
     cb.loadRemote = [] { return linux_store::loadRemote(); };
     cb.saveRemote = [](const std::string& doc) { return linux_store::saveRemote(doc); };
+    cb.localKey = bridge_key::engineProvider();
     cb.loadTargets = [] { return linux_store::loadRemoteTargets(); };
     cb.saveTargets = [](const std::string& doc) { return linux_store::saveRemoteTargets(doc); };
     // Ablak bezárása „Bezárás” választással: rendes leállás (0-s kilépési kód, a systemd nem indítja újra)

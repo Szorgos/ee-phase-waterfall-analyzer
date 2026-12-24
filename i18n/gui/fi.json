@@ -338,6 +338,7 @@
   "ver.both": "Versio (käyttöliittymä ja moottori)",
   "engine.offline": "Offline",
   "engine.offlineTitle": "DSP-moottori ei ole käynnissä. Windowsissa käynnistä Aqulify tai asenna Equalizer APO uudelleen.",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.src": "Moottori",
   "engine.liveAnalysis": "Reaaliaikainen analyysi – {src}{sr}",
   "engine.device": "Laite: {device}",

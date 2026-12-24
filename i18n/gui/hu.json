@@ -338,6 +338,7 @@
   "ver.both": "Verziószám (felület és motor)",
   "engine.offline": "Motor Offline",
   "engine.offlineTitle": "Indítsd el a motort: Linuxon systemctl --user start aqulify, Windowson Aqulify.exe",
+  "engine.openFromApp": "Ezt a lapot az Aqulify ablakából kell megnyitni. Ha a program most frissült, zárd be ezt az ablakot, és nyisd meg újra.",
   "engine.src": "Motor",
   "engine.liveAnalysis": "Élő analízis – {src}{sr}",
   "engine.device": "Eszköz: {device}",

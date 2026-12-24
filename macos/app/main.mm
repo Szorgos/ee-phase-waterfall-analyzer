@@ -73,6 +73,12 @@ namespace ov = load::overload;
 // A GUI (gui5/src/ws/client.ts: DEFAULT_WS_PORTS) ugyanezt a listát próbálja végig
 const int kEnginePorts[] = { 47810, 47811, 47812, 47813, 47814, 8080 };
 
+/** A felület és a híd közös kulcsa. Itt a kettő egy folyamat, ezért futásonként új, és nem kerül fájlba. */
+const std::string& windowKey() {
+    static const std::string key = bridge_key::generate();
+    return key;
+}
+
 NSString* NS(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }
 NSString* T(Msg m) { return NS(aq_i18n::tr(m)); }
 
@@ -1086,6 +1092,7 @@ struct Core {
     });
     cb.loadRemote = [] { return linux_store::loadRemote(); };
     cb.saveRemote = [](const std::string& doc) { return linux_store::saveRemote(doc); };
+    cb.localKey = [] { return windowKey(); };
     cb.loadTargets = [] { return linux_store::loadRemoteTargets(); };
     cb.saveTargets = [](const std::string& doc) { return linux_store::saveRemoteTargets(doc); };
     // Ablak bezárása „Bezárás” választással: az alkalmazás kilép (a motor vele áll le, a hang nem változik)
@@ -1618,6 +1625,10 @@ struct Core {
                            initWithSource:@"window.aetherOpenUrl = function (u) { window.webkit.messageHandlers.aetherOpenUrl.postMessage(String(u)); };"
                             injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                          forMainFrameOnly:YES]];
+    // A híd a fájlból betöltött felületet csak a helyi kulccsal fogadja (bridge_key.hpp)
+    [ucc addUserScript:[[WKUserScript alloc] initWithSource:[NSString stringWithUTF8String:bridge_key::initScript(windowKey()).c_str()]
+                                              injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                           forMainFrameOnly:YES]];
     // A felület témája: a címsor és az ablak háttere követi (aetherTheme: "light" / "dark")
     [ucc addScriptMessageHandler:self name:@"aetherTheme"];
     // Ablak bezárása: a felület kérdez (menüsorra / bezárás), a válasza "tray", "quit" vagy "cancel"

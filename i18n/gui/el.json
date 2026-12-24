@@ -338,6 +338,7 @@
   "ver.both": "Έκδοση (διεπαφή και κινητήρας)",
   "engine.offline": "Εκτός σύνδεσης",
   "engine.offlineTitle": "Ο κινητήρας DSP δεν εκτελείται. Στα Windows, ξεκινήστε το Aqulify ή επανεγκαταστήστε το Equalizer APO.",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.src": "Κινητήρας",
   "engine.liveAnalysis": "Ζωντανή ανάλυση – {src}{sr}",
   "engine.device": "Συσκευή: {device}",

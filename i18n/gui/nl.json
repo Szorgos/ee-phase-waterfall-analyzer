@@ -338,6 +338,7 @@
   "ver.both": "Versie (interface en engine)",
   "engine.offline": "Engine offline",
   "engine.offlineTitle": "Start de engine: op Linux systemctl --user start aqulify, op Windows Aqulify.exe",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.src": "Engine",
   "engine.liveAnalysis": "Realtime analyse – {src}{sr}",
   "engine.device": "Apparaat: {device}",

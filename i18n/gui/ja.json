@@ -361,6 +361,7 @@
   "engine.noDevice": "再生デバイスが利用できないため（サウンドカードの取り外しなど）、オーディオ処理が実行されていません。デバイスを再接続するか、Windowsのサウンド設定で別のデバイスを選択してください。",
   "engine.offline": "エンジン オフライン",
   "engine.offlineTitle": "エンジンを起動してください: Linuxでは systemctl --user start aqulify、Windowsでは Aqulify.exe",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.pluginNotLoaded": "「{device}」でオーディオ処理が実行されていません。これが新しいオーディオデバイス（USBサウンドカードなど）である場合は、ConfiguratorでEqualizer APOを有効にしてください。アップデート後に表示される場合は、コンピューターを再起動してください。",
   "engine.src": "エンジン",
   "library.addPathPlaceholder": "フォルダのパス（例: D:\\Music または /home/user/Music）",

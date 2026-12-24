@@ -338,6 +338,7 @@
   "ver.both": "Versão (interface e motor)",
   "engine.offline": "Offline",
   "engine.offlineTitle": "O motor DSP não está em execução. No Windows, inicie o Aqulify ou reinstale o Equalizer APO.",
+  "engine.openFromApp": "This page must be opened from the Aqulify window. If the program has just been updated, close this window and open it again.",
   "engine.src": "Motor",
   "engine.liveAnalysis": "Análise ao vivo – {src}{sr}",
   "engine.device": "Dispositivo: {device}",
