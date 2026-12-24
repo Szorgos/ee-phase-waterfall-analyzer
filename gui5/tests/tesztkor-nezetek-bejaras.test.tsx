@@ -295,6 +295,17 @@ const ESZKOZOK: NezetTerulet[] = [
     },
   },
   {
+    // K2: a További eszközök sorainak súgója a kártya közös menüjében van; a Hangminőség cikke a sorával együtt
+    fajl: "eszkozok",
+    nev: "Eszközök – a További eszközök súgómenüje",
+    felallit: () => {
+      alap({ dsp: { quality: { tier: "balanced" } } });
+      return buildToolsViewSlots().stage;
+    },
+    nyit: ["tools-more-help"],
+    belul: '[data-testid="tools-more-help-menu"]',
+  },
+  {
     fajl: "eszkozok",
     nev: "Eszközök – Összevetés eszköztár",
     felallit: () => {
@@ -419,6 +430,15 @@ const ABLAKOK: NezetTerulet[] = [
 
 const FELSOSAV: NezetTerulet[] = [
   {
+    // K2 (A terv): a sávban álló vezérlők – gépválasztó, gép hozzáadása, nyelv, téma, Súgó, „…”
+    fajl: "felsosav",
+    nev: "Felső sáv – a sáv vezérlői",
+    felallit: () => {
+      alap({ app: { targets: [{ id: "remote1", name: "Living Room", host: "192.168.1.30" }] } });
+      return <TopRightControls />;
+    },
+  },
+  {
     fajl: "felsosav",
     nev: "Felső sáv – „…” menü",
     felallit: () => {
@@ -447,7 +467,7 @@ for (const [trig, menu] of [["menu-target-trigger", "menu-target-submenu"]] as c
   FELSOSAV.push({
     fajl: "felsosav",
     nev: `Felső sáv – almenü: ${trig}`,
-    felallit: FELSOSAV[1]!.felallit,
+    felallit: FELSOSAV[2]!.felallit,
     nyit: ["btn-top-more", trig],
     belul: `[data-testid="${menu}"]`,
   });
@@ -877,10 +897,16 @@ describe.skipIf(JAVASLAT)("Tesztkör 3: angol nyelvű futás (minden terület, a
     unmount();
   });
 
-  // Az Általános fül nyelvválasztója (settings-lang-select) helyesen átvált egy másik nyelvre: ott magyar szöveg várható
-  const NYELVVALASZTO = "^settings-lang-select$";
+  // Az Általános fül nyelvválasztója (settings-lang-select) és a felső sávé (top-lang-select) helyesen átvált egy másik
+  // nyelvre: ott magyar szöveg várható. (A működésüket a magyar bejárás és a theme-toggle teszt ellenőrzi.)
+  const NYELVVALASZTO: Record<string, string> = {
+    "Beállítások – general": "^settings-lang-select$",
+    "Felső sáv – a sáv vezérlői": "^top-lang-select$",
+  };
   const teruletek: Terulet[] = [...MIND, ...hangTeruletek("en")].map((t) =>
-    t.nev === "Beállítások – general" ? { ...t, kiveve: new RegExp(`${t.kiveve ? `${t.kiveve.source}|` : ""}${NYELVVALASZTO}`) } : t
+    NYELVVALASZTO[t.nev]
+      ? { ...t, kiveve: new RegExp(`${t.kiveve ? `${t.kiveve.source}|` : ""}${NYELVVALASZTO[t.nev]}`) }
+      : t
   );
   for (const t of teruletek) {
     it(`${t.nev}: angolul nem marad magyar szöveg vagy nyers kulcs`, () => {

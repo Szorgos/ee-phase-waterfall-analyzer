@@ -532,6 +532,23 @@
   background-color: var(--surface-2);
 }
 
+/* A szóló szám (A terv): halvány kiemelt sáv, a cím és a sorszám kiemelőszínnel. Nem csak szín: a cím félkövér, a
+ * gomb `aria-current`-et kap. */
+.aq-zt-szam[data-playing="true"],
+.aq-zt-szam[data-playing="true"]:hover,
+.aq-zt-szam[data-playing="true"]:focus-within {
+  background-color: color-mix(in srgb, var(--accent) 11%, var(--surface-2));
+}
+
+.aq-zt-szam[data-playing="true"] .aq-zt-szam-cim > span {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.aq-zt-szam[data-playing="true"] .aq-zt-szam-n {
+  color: var(--accent-text);
+}
+
 .aq-zt-szam-fo {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto;

@@ -110,6 +110,12 @@ export function AlbumsPane() {
   const requestArt = usePlayerStore((s) => s.requestArt);
   const queuePlaySource = usePlayerStore((s) => s.queuePlaySource);
   const queueAddSource = usePlayerStore((s) => s.queueAddSource);
+  // A szóló szám: a sor a zenetárból épül, ezért a sor aktuális elemének azonosítója a zenetári szám azonosítója
+  // (src/play_queue.cpp: a sor elemei a forrás számainak `id`-jét viszik tovább). Más forrásból (rádió, külső
+  // lejátszó) szóló hangnál nincs egyezés, így kiemelés sincs.
+  const playingTrackId = usePlayerStore((s) =>
+    s.media.available && s.queueIndex >= 0 ? (s.queueItems[s.queueIndex]?.id ?? null) : null
+  );
   const addToPlaylist = usePlayerStore((s) => s.addToPlaylist);
   const showToast = useSystemStore((s) => s.showToast);
 
@@ -328,11 +334,14 @@ export function AlbumsPane() {
                 // Az előadó csak ott áll a számnál, ahol más, mint az albumé (egy adat egyszer)
                 const trackArtist = tr.artist && tr.artist !== currentAlbum.artist ? tr.artist : "";
 
+                const playing = tr.id === playingTrackId;
+
                 return (
-                  <div key={tr.id} className="aq-zt-szam">
+                  <div key={tr.id} className="aq-zt-szam" data-playing={playing ? "true" : undefined}>
                     <button
                       type="button"
                       className="aq-zt-szam-fo"
+                      aria-current={playing ? "true" : undefined}
                       onClick={() => queuePlaySource("album", { id: albumId, start: tr.id })}
                     >
                       <span className="aq-zt-szam-n">{tr.track ?? i + 1}</span>

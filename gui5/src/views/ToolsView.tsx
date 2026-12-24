@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { ChevronRight, Download, Headphones, Radio, Search } from "lucide-react";
 import { HelpLink } from "@/help/HelpLink";
+import { HelpMenu } from "@/help/HelpMenu";
 import { buildRoomResultView, type RoomResultView } from "@/dsp/roomResultView";
 import { updatedText } from "@/dsp/storedMeasurement";
 import type { HelpTopic } from "@/help/topics";
@@ -111,12 +112,14 @@ function RoomMiniChart({ view }: { view: RoomResultView }) {
   );
 }
 
-/** Egy további eszköz sora: balra a név, a leírás és a súgó, jobbra az állapot és a gombok. */
+/**
+ * Egy további eszköz sora: balra a név és a leírás, jobbra az állapot és a gombok. A sor súgócikke a kártya közös
+ * „Súgó” menüjéből nyílik (K2: kártyánként egy súgóhivatkozás).
+ */
 function ToolRow({
   testId,
   title,
   desc,
-  help,
   status,
   active,
   children,
@@ -124,7 +127,6 @@ function ToolRow({
   testId: string;
   title: string;
   desc: string;
-  help: HelpTopic;
   status: string;
   active: boolean;
   children: React.ReactNode;
@@ -132,10 +134,7 @@ function ToolRow({
   return (
     <section className="aq-tools-row" data-testid={testId}>
       <div className="aq-tools-row-text">
-        <div className="aq-tools-row-title">
-          <h3>{title}</h3>
-          <HelpLink topic={help} short />
-        </div>
+        <h3>{title}</h3>
         <p>{desc}</p>
       </div>
       <span className="aq-tools-row-state" data-active={active ? "true" : "false"} title={status}>
@@ -213,6 +212,9 @@ function ToolsStage() {
   };
 
   const moreCount = quality ? 5 : 4;
+  // a kártya közös súgómenüje: a sorok cikkei a sorok sorrendjében
+  const moreTopics: HelpTopic[] = ["tool.compare", "tool.remote", "tool.burnin", "tool.autoprofile"];
+  if (quality) moreTopics.push("tool.quality");
 
   return (
     <div className="aq-tools" data-testid="tools-workspace">
@@ -373,7 +375,9 @@ function ToolsStage() {
       <section className="aq-card aq-tools-more" data-testid="tools-more">
         <header className="aq-tools-more-head">
           <h2>{t("tools.more")}</h2>
-          <span>{t("tools.moreCount", { n: moreCount })}</span>
+          <span className="aq-tools-more-count">{t("tools.moreCount", { n: moreCount })}</span>
+          {/* a sorok cikkei egy helyről: soronként nem ismétlődik a „Súgó” felirat */}
+          <HelpMenu topics={moreTopics} testId="tools-more-help" />
         </header>
 
         {/* Fejhallgatók összevetése (J5) */}
@@ -381,7 +385,6 @@ function ToolsStage() {
           testId="tool-card-compare"
           title={t("hpc.cardTitle")}
           desc={t("hpc.cardDesc")}
-          help="tool.compare"
           status={compareCount > 0 ? t("hpc.cardBadgeCount", { n: compareCount }) : t("hpc.cardBadge")}
           active={compareCount > 0}
         >
@@ -395,7 +398,6 @@ function ToolsStage() {
           testId="tool-card-remote"
           title={t("remote.title")}
           desc={t("tools.remoteDesc")}
-          help="tool.remote"
           status={remoteBadgeText}
           active={Boolean(remoteState?.enabled)}
         >
@@ -427,7 +429,6 @@ function ToolsStage() {
           testId="tool-card-burnin"
           title={t("burnin.title")}
           desc={t("tools.burnInDesc")}
-          help="tool.burnin"
           status={burnRunning ? t("tools.stateRunning") : t("tools.stateStandby")}
           active={burnRunning}
         >
@@ -448,7 +449,6 @@ function ToolsStage() {
           testId="tool-card-autoprofile"
           title={t("profile.autoSwitch")}
           desc={t("profile.autoDesc")}
-          help="tool.autoprofile"
           status={autoProfile.enabled ? t("tools.stateOn") : t("tools.stateOff")}
           active={autoProfile.enabled}
         >
@@ -470,7 +470,6 @@ function ToolsStage() {
             testId="tool-card-soundquality"
             title={t("sq.title")}
             desc={t("sq.desc")}
-            help="tool.quality"
             status={tierLabel(quality.tier, t)}
             active={quality.tier !== "custom"}
           >

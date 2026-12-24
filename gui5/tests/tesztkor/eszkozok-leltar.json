@@ -43,6 +43,23 @@
    "uzenet": null,
    "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   },
+  "tools-more-help": {
+   "fajta": "lenyito",
+   "uzenet": null,
+   "megj": "a További eszközök sorainak súgócikkeit sorolja fel"
+  },
+  "tool-profile-search": {
+   "fajta": "ertek",
+   "uzenet": null,
+   "megj": "a mentett profilok listáját szűri név szerint; a motornak nem üzen"
+  },
+  "btn-tool-profile-apply": {
+   "fajta": "gomb",
+   "uzenet": "save_presets",
+   "megj": "a sor profilját tölti be, ugyanazzal az üzenettel, mint a Hangzás nézet profilválasztója"
+  }
+ },
+ "Eszközök – a További eszközök súgómenüje": {
   "help-link-tool.compare": {
    "fajta": "gomb",
    "uzenet": null,
@@ -63,15 +80,10 @@
    "uzenet": null,
    "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   },
-  "tool-profile-search": {
-   "fajta": "ertek",
-   "uzenet": null,
-   "megj": "a mentett profilok listáját szűri név szerint; a motornak nem üzen"
-  },
-  "btn-tool-profile-apply": {
+  "help-link-tool.quality": {
    "fajta": "gomb",
-   "uzenet": "save_presets",
-   "megj": "a sor profilját tölti be, ugyanazzal az üzenettel, mint a Hangzás nézet profilválasztója"
+   "uzenet": null,
+   "megj": "a Súgó ablakát nyitja a témához illő cikkel"
   }
  },
  "Eszközök – Összevetés eszköztár": {

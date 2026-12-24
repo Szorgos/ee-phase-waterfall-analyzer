@@ -26,6 +26,12 @@
   flex-shrink: 0;
 }
 
+/* Egy kártya közös súgómenüje (HelpMenu): a cikkek címe egy sorban fér el */
+.aq-menu-popup.aq-help-menu {
+  min-width: 220px;
+  max-width: min(360px, calc(100vw - 24px));
+}
+
 .aq-help-link:hover > span {
   text-decoration: underline;
 }

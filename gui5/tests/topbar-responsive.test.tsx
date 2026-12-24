@@ -293,14 +293,15 @@ describe("Felső sáv DOM, paritás és akadálymentesség (V3 1d)", () => {
       expect(header.getAttribute("data-topbar-tier")).toBe("5");
       expect(useTopbarStore.getState().tier).toBe(5);
 
-      // Témagomb, Támogatás, „…” és mind az 5 fül megvan; a gépválasztó a „…” menüből érhető el
-      for (const id of ["btn-theme-toggle", "btn-open-support", "btn-top-more", "engine-status"]) {
+      // Témagomb, Súgó, „…” és mind az 5 fül megvan; a gépválasztó és a Támogatás a „…” menüből érhető el
+      for (const id of ["btn-theme-toggle", "btn-open-help", "btn-top-more", "engine-status"]) {
         expect(header.querySelector(`[data-testid="${id}"]`), id).not.toBeNull();
       }
       expect(header.querySelectorAll(".e2-tab")).toHaveLength(5);
       const moreBtn = header.querySelector<HTMLButtonElement>('[data-testid="btn-top-more"]')!;
       await act(async () => moreBtn.click());
       expect(document.querySelector('[data-testid="menu-target-trigger"]')).not.toBeNull();
+      expect(document.querySelector('[data-testid="btn-open-support"]')).not.toBeNull();
     } finally {
       rectSpy.mockRestore();
     }

@@ -234,14 +234,9 @@
   color: var(--ink);
 }
 
-/* Pirulaválasztó (2026-12-18): az .aq-select rétegen kívüli 10 px-es sarka mellett a `rounded-full` sem hatna (lásd
- * `.aq-btn.p-0`). A fejléc gép- és nyelvválasztója így a Motor-jelzővel azonos pirula; a kerek oldal miatt a szöveg is
- * beljebb kezdődik. A saját rajzolás (appearance: none, fix magasság, nyíl) az alap `.aq-select`-ből jön
- * (2026-12-20-tól minden választóra, nem csak erre a kettőre). Csak a fejléc két választóján van `rounded-full`. */
-.aq-select.rounded-full {
-  padding-inline: 12px 26px;
-  border-radius: 9999px;
-}
+/* A fejléc gép- és nyelvválasztója az elfogadott terv szerint lekerekített téglalap (K2, 2026-12-24): az alap
+ * `.aq-select` rajzolja, a magasságát a `.e2-top-select` adja a `--aq-select-h` változón át (shell.css). A korábbi
+ * pirulaváltozat (a `rounded-full` segédosztállyal) megszűnt. */
 
 /* Számmező – jobbra igazított, tabular-nums, monospace (DESIGN.md 7. pont, R8) */
 .aq-num-input {
