@@ -6,6 +6,7 @@
 #include <utility>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstring>
 #include <future>
@@ -17,6 +18,7 @@
 #include <vector>
 
 #include "spectrum.hpp"
+#include "aether_chain.hpp"
 #include "param_block.hpp"
 #include "tap_ring.hpp"
 #include "mini_json.hpp"
@@ -7371,6 +7373,306 @@ static void testAutoProfileDuringMeasureK11() {
     bridge.stop();
 }
 
+/** Egy "ir_curve" válasz kiolvasva. */
+struct IrCurveReply {
+    bool ok = false;
+    std::string name;
+    int sr = -1, channels = -1;
+    std::vector<double> freqs, left, right;
+};
+
+static IrCurveReply parseIrCurve(const std::string& msg) {
+    IrCurveReply r;
+    json::Value v;
+    if (msg.empty() || !json::parse(msg, v)) return r;
+    auto list = [&](const char* key, std::vector<double>& out) {
+        const json::Value* a = v.get(key);
+        if (!a || a->type != json::Value::Type::Array) return false;
+        for (const auto& x : a->arr) out.push_back(x.numberOr(1e9));
+        return true;
+    };
+    r.ok = v.get("name") && v.get("sr") && v.get("channels") && list("freqs", r.freqs) && list("left_dbs", r.left) &&
+           list("right_dbs", r.right) && r.freqs.size() == r.left.size() && r.freqs.size() == r.right.size();
+    if (!r.ok) return r;
+    r.name = v.get("name")->stringOr("");
+    r.sr = static_cast<int>(v.get("sr")->numberOr(-1));
+    r.channels = static_cast<int>(v.get("channels")->numberOr(-1));
+    return r;
+}
+
+/** A legnagyobb eltérés a várt görbétől (dB) fMax-ig; üres vagy hibás válasznál nagy szám. */
+template <class F>
+static double irCurveError(const IrCurveReply& r, const std::vector<double>& got, F&& want, double fMax = 20000.0) {
+    if (!r.ok || got.empty()) return 1e9;
+    double worst = 0.0;
+    for (size_t i = 0; i < got.size(); ++i)
+        if (r.freqs[i] <= fMax) worst = std::max(worst, std::fabs(got[i] - want(r.freqs[i])));
+    return worst;
+}
+
+/** A lánc kimenete egyetlen impulzusra (csak a konvolver fut); side: 0 bal, 1 jobb bemenet. */
+static std::vector<float> chainImpulse(const IrData& ir, const ParamData& p, uint32_t sr, int side) {
+    auto chain = std::make_unique<AetherChain>();
+    chain->setSampleRate(sr);
+    chain->startWorker();
+    chain->submitIr(ir);
+    chain->applyParamsRT(p);
+    constexpr size_t kN = 512;
+    std::vector<float> L(kN, 0.0f), R(kN, 0.0f);
+    // Csend, amíg a háttérszál elkészül a szűrővel, és a lánc átveszi (a bekapcsolás úsztatása is lefut)
+    for (int round = 0; round < 3; ++round) {
+        for (int i = 0; i < 200; ++i) {
+            std::fill(L.begin(), L.end(), 0.0f);
+            std::fill(R.begin(), R.end(), 0.0f);
+            chain->process(L.data(), R.data(), kN);
+        }
+        chain->waitIdle();
+    }
+    std::vector<float> out;
+    const size_t want = ir.frames() * sr / ir.sampleRate + 4096;
+    for (size_t done = 0; done < want; done += kN) {
+        std::fill(L.begin(), L.end(), 0.0f);
+        std::fill(R.begin(), R.end(), 0.0f);
+        if (done == 0) (side ? R : L)[0] = 0.25f;
+        chain->process(L.data(), R.data(), kN);
+        const auto& o = side ? R : L;
+        for (float x : o) out.push_back(4.0f * x);
+    }
+    chain->stopWorker();
+    return out;
+}
+
+/** Közvetlen Fourier-összeg, mintánként számolt szöggel (a vizsgált számolástól független). */
+static double dftDb(const std::vector<float>& h, double f, double sr) {
+    std::complex<double> s = 0.0;
+    for (size_t n = 0; n < h.size(); ++n)
+        if (h[n] != 0.0f) s += static_cast<double>(h[n]) * std::polar(1.0, -2.0 * 3.14159265358979323846 * f * static_cast<double>(n) / sr);
+    return 20.0 * std::log10(std::max(1e-12, std::abs(s)));
+}
+
+/** K39: a betöltött szűrő görbéje (ir_curve_get -> ir_curve) valódi hídon, valódi kernellel. */
+static void testBridgeIrCurveK39() {
+    std::printf("[K39] Híd: a betöltött szűrő görbéje (ir_curve_get)\n");
+    std::mutex mu;
+    ParamData cur = transparentParams();
+    cur.set(kFlagConvolver, true);
+    cur.convIrWidth = 100;
+    cur.convAutogain = 0;
+    IrData ir;
+    double rate = 48000.0;
+    BridgeCallbacks cb{};
+    cb.pullAudio = [](float*, size_t) -> size_t { return 0; };
+    cb.sampleRate = [&] { std::lock_guard<std::mutex> lk(mu); return rate; };
+    cb.getParams = [&] { std::lock_guard<std::mutex> lk(mu); return cur; };
+    cb.setParams = [&](const ParamData& p) { std::lock_guard<std::mutex> lk(mu); cur = p; };
+    cb.setIr = [&](IrData&& x) { std::lock_guard<std::mutex> lk(mu); ir = std::move(x); };
+    cb.getIr = [&] { std::lock_guard<std::mutex> lk(mu); return ir; };
+
+    {   // Szűrő-hozzáférés nélküli motor: nincs képesség, és a kérésre nincs válasz (de a kapcsolat él)
+        BridgeCallbacks old = cb;
+        old.getIr = nullptr;
+        WebSocketBridge b(28947);
+        CHECK(b.start(old), "a szűrő nélküli híd elindul");
+        net::socket_t c = wsConnectLive(28947, "/", nullptr, 3000);
+        const std::string st = wsWaitFor(c, "\"reason\":\"full\"", 3000);
+        CHECK(!st.empty() && st.find("\"ir_curve\"") == std::string::npos, "getIr nélkül a caps nem tartalmazza az ir_curve-öt");
+        wsSendText(c, R"({"type":"ir_curve_get"})");
+        wsSendText(c, R"({"type":"get_eq_response"})");
+        CHECK(!wsWaitFor(c, "\"eq_response\"", 3000).empty(), "getIr nélkül a kérés hatástalan, a kapcsolat él");
+        net::closeSocket(c);
+        b.stop();
+    }
+
+    WebSocketBridge bridge(28945);
+    const bool started = bridge.start(cb);
+    CHECK(started, "a híd elindul");
+    if (!started) return;
+    net::socket_t s = wsConnectLive(28945, "/", nullptr, 3000);
+    net::socket_t s2 = wsConnectLive(28945, "/", nullptr, 3000);
+    net::socket_t quiet = wsConnectLive(28945, "/", nullptr, 3000);   // régi kliens: nem kér görbét
+    CHECK(s != net::kInvalidSocket && s2 != net::kInvalidSocket && quiet != net::kInvalidSocket, "három helyi kliens csatlakozik");
+    CHECK(wsWaitFor(s, "\"reason\":\"full\"", 3000).find("\"ir_curve\"") != std::string::npos, "state.caps: ir_curve");
+
+    auto setIr = [&](IrData x) { std::lock_guard<std::mutex> lk(mu); ir = std::move(x); };
+    auto setRate = [&](double r) { std::lock_guard<std::mutex> lk(mu); rate = r; };
+    auto ask = [&](net::socket_t c) {
+        wsSendText(c, R"({"type":"ir_curve_get"})");
+        return parseIrCurve(wsWaitFor(c, "\"type\":\"ir_curve\"", 60000));
+    };
+    auto mono = [](std::vector<float> h, uint32_t sr, const char* name) {
+        IrData x;
+        x.sampleRate = sr;
+        x.name = name;
+        x.left = std::move(h);
+        return x;
+    };
+    const auto zero = [](double) { return 0.0; };
+    constexpr double kPi = 3.14159265358979323846;
+
+    // Nincs betöltött szűrő
+    IrCurveReply r = ask(s);
+    CHECK(r.ok && r.freqs.empty() && r.left.empty() && r.right.empty() && r.channels == 0 && r.name.empty(),
+          "nincs szűrő: üres freqs, 0 csatorna");
+    CHECK(bridge.testIrCurvesComputed() == 0, "szűrő nélkül nincs számolás");
+
+    // Egységimpulzus: 0 dB mindenhol, teljes rács
+    setIr(mono({ 1.0f, 0.0f, 0.0f, 0.0f }, 48000, "egység \"impulzus\""));
+    r = ask(s);
+    CHECK(r.ok && r.freqs.size() == 241 && std::fabs(r.freqs.front() - 20.0) < 0.01 && std::fabs(r.freqs.back() - 20000.0) < 0.01,
+          "a rács: 241 pont, 20 Hz – 20 kHz (%zu)", r.freqs.size());
+    CHECK(r.freqs.size() == 241 && std::fabs(r.freqs[120] - std::sqrt(20.0 * 20000.0)) < 0.01, "a rács log-egyenközű");
+    CHECK(r.name == "egység \"impulzus\"" && r.channels == 1 && r.sr == 48000, "név, csatornaszám, ráta (%s, %d, %d)",
+          r.name.c_str(), r.channels, r.sr);
+    CHECK(irCurveError(r, r.left, zero) < 0.05 && irCurveError(r, r.right, zero) < 0.05, "egységimpulzus: 0 dB");
+
+    // Kétmintás átlagoló: |cos(pi f / fs)|
+    setIr(mono({ 0.5f, 0.5f }, 48000, "átlagoló"));
+    r = ask(s);
+    const auto avg = [&](double f) { return 20.0 * std::log10(std::cos(kPi * f / 48000.0)); };
+    double e = irCurveError(r, r.left, avg);
+    CHECK(e < 0.05, "kétmintás átlagoló: eltérés legfeljebb %.4f dB", e);
+
+    // Hosszú alul-áteresztő (egypólusú, zárt képlettel), a jobb oldalon fele akkora
+    const double a = 0.9995;
+    std::vector<float> lp(60000), half(60000);
+    double g = 1.0 - a;
+    for (size_t n = 0; n < lp.size(); ++n, g *= a) { lp[n] = static_cast<float>(g); half[n] = 0.5f * lp[n]; }
+    IrData longIr = mono(lp, 48000, "hosszú");
+    longIr.right = half;
+    setIr(longIr);
+    r = ask(s);
+    const auto lpDb = [&](double f) {
+        return 20.0 * std::log10((1.0 - a) / std::sqrt(1.0 + a * a - 2.0 * a * std::cos(2.0 * kPi * f / 48000.0)));
+    };
+    e = irCurveError(r, r.left, lpDb);
+    CHECK(e < 0.05 && r.channels == 2, "hosszú alul-áteresztő (60 000 minta): eltérés legfeljebb %.4f dB", e);
+    e = irCurveError(r, r.right, [&](double f) { return lpDb(f) - 20.0 * std::log10(2.0); });
+    CHECK(e < 0.05, "a jobb oldal a saját görbéjét adja: eltérés legfeljebb %.4f dB", e);
+
+    // Két kérő egyszerre: mindkettő megkapja, a gyorsítótárból (nincs új számolás); a harmadik kliens semmit
+    const uint64_t before = bridge.testIrCurvesComputed();
+    CHECK(before == 3, "szűrőnként egy számolás (%llu)", static_cast<unsigned long long>(before));
+    IrData other = longIr;
+    other.name = "közös";
+    setIr(other);
+    wsSendText(s, R"({"type":"ir_curve_get"})");
+    wsSendText(s2, R"({"type":"ir_curve_get"})");
+    const IrCurveReply r1 = parseIrCurve(wsWaitFor(s, "\"type\":\"ir_curve\"", 60000));
+    const IrCurveReply r2 = parseIrCurve(wsWaitFor(s2, "\"type\":\"ir_curve\"", 60000));
+    CHECK(r1.ok && r2.ok && r1.name == "közös" && r2.name == "közös" && r1.left == r2.left && r1.right == r2.right &&
+              irCurveError(r2, r2.left, lpDb) < 0.05, "két kérő egyszerre: mindkettő ugyanazt a görbét kapja");
+    CHECK(bridge.testIrCurvesComputed() == before + 1, "két kérő egyszerre: egy számolás");
+
+    // Rátaváltás: a görbe a kimenet rátájára alakított szűrőé, a görbe alakja marad
+    // (nullákkal kiegészítve: az átmintavételező a szűrő utolsó mintái utáni lecsengést levágja)
+    std::vector<float> avgLong(400, 0.0f);
+    avgLong[0] = avgLong[1] = 0.5f;
+    setIr(mono(avgLong, 48000, "átlagoló"));
+    (void)ask(s);
+    uint64_t n0 = bridge.testIrCurvesComputed();
+    for (double sr : { 96000.0, 44100.0, 384000.0 }) {
+        setRate(sr);
+        r = ask(s);
+        e = irCurveError(r, r.left, avg, 16000.0);
+        CHECK(r.sr == 48000 && r.freqs.size() == 241 && e < 0.05,
+              "kimenet %.0f Hz: a válaszban a szűrőfájl rátája, a görbe marad (%.4f dB 16 kHz-ig)", sr, e);
+    }
+    CHECK(bridge.testIrCurvesComputed() == n0 + 3, "új rátánként egy új számolás");
+    setRate(96000.0);
+    r = ask(s);
+    CHECK(r.ok && bridge.testIrCurvesComputed() == n0 + 3, "vissza a 96 kHz-re: a gyorsítótárból");
+    setRate(32000.0);
+    r = ask(s);
+    CHECK(!r.freqs.empty() && r.freqs.back() < 16000.0, "32 kHz-es kimenet: a rács a fél ráta alatt véget ér");
+    setRate(768000.0);
+    r = ask(s);
+    CHECK(r.freqs.size() == 241 && bridge.testIrCurvesComputed() == n0 + 4, "768 kHz: a lánc nem dolgozik, a görbe a 384 kHz-es szűrőé (gyorsítótárból)");
+    setRate(48000.0);
+
+    // A felület a name / sr / channels egyezéséből tudja, hogy a görbe a state.ir szűrőjéé (a kimenet rátája itt más)
+    {
+        IrData x = mono(avgLong, 44100, "egyező \"mezők\"");
+        x.right = avgLong;
+        setIr(x);
+        r = ask(s);
+        net::socket_t c = wsConnectLive(28945, "/", nullptr, 3000);
+        json::Value st;
+        const bool parsed = json::parse(wsWaitFor(c, "\"reason\":\"full\"", 3000), st) && st.get("ir");
+        const json::Value* si = parsed ? st.get("ir") : nullptr;
+        CHECK(r.ok && r.sr == 44100 && si && si->get("name") && si->get("sr") && si->get("channels") &&
+                  si->get("name")->stringOr("") == r.name && static_cast<int>(si->get("sr")->numberOr(0)) == r.sr &&
+                  static_cast<int>(si->get("channels")->numberOr(0)) == r.channels,
+              "name, sr és channels ugyanaz, mint a state.ir mezői (44,1 kHz-es szűrő, 48 kHz-es kimenet)");
+        CHECK(std::adjacent_find(r.freqs.begin(), r.freqs.end(), [](double p, double q) { return !(q > p); }) == r.freqs.end(),
+              "a freqs szigorúan növekszik");
+        net::closeSocket(c);
+    }
+
+    // A szóló hanggal egyezik: a lánc kimenete egy impulzusra, automatikus szinttel, szűkített sztereóval, átmintavételezve
+    {
+        IrData st = mono({}, 48000, "sztereó");
+        st.left.assign(4096, 0.0f);
+        st.right.assign(4096, 0.0f);
+        st.left[10] = 0.9f; st.left[11] = 0.7f; st.left[60] = -0.4f; st.left[900] = 0.2f;
+        st.right[10] = 0.6f; st.right[40] = 0.5f; st.right[2000] = 0.3f;
+        IrData quad = st;
+        quad.name = "négycsatornás";
+        quad.lr.assign(4096, 0.0f);
+        quad.rl.assign(4096, 0.0f);
+        quad.lr[30] = 0.35f;
+        quad.rl[50] = -0.25f;
+        const struct { const IrData& ir; double rate; int width; int channels; } cases[] = {
+            { st, 48000.0, 60, 2 }, { st, 96000.0, 100, 2 }, { quad, 48000.0, 100, 4 } };
+        for (const auto& c : cases) {
+            ParamData p;
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                cur.convAutogain = 1;
+                cur.convIrWidth = c.width;
+                p = cur;
+            }
+            setIr(c.ir);
+            setRate(c.rate);
+            r = ask(s);
+            double worst = 0.0;
+            for (int side = 0; side < 2 && r.ok; ++side) {
+                const std::vector<float> h = chainImpulse(c.ir, p, static_cast<uint32_t>(c.rate), side);
+                worst = std::max(worst, irCurveError(r, side ? r.right : r.left, [&](double f) { return dftDb(h, f, c.rate); }));
+            }
+            CHECK(r.ok && r.channels == c.channels && worst < 0.05, "a lánc valódi kimenetével egyezik: %s, %.0f Hz, szélesség %d (%.4f dB)",
+                  c.ir.name.c_str(), c.rate, c.width, worst);
+        }
+        std::lock_guard<std::mutex> lk(mu);
+        cur.convAutogain = 0;
+        cur.convIrWidth = 100;
+    }
+
+    // Törölt szűrő (a felület útján): a görbe is eltűnik
+    wsSendText(s, R"({"type":"clear_ir"})");
+    r = ask(s);
+    CHECK(r.ok && r.freqs.empty() && r.channels == 0 && r.name.empty(), "törölt szűrő: üres freqs");
+
+    // A nem kérő kliens egyetlen ir_curve üzenetet sem kapott (egy válaszos kérésig minden eddigi üzenetét végignézve)
+    wsSendText(quiet, R"({"type":"get_eq_response"})");
+    const auto got = wsWaitForAll(quiet, { "\"type\":\"ir_curve\"", "\"eq_response\"" }, 1500);
+    CHECK(got[0].empty() && !got[1].empty(), "a válasz csak a kérőnek megy");
+
+    // Leállítás futó számolás közben: megvárja a szálat, nem omlik össze
+    IrData big = longIr;
+    big.left.resize(262144, 1e-6f);
+    big.right.resize(262144, 1e-6f);
+    setIr(big);
+    setRate(384000.0);
+    wsSendText(s, R"({"type":"ir_curve_get"})");
+    n0 = bridge.testIrCurvesComputed();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    bridge.stop();
+    CHECK(bridge.testIrCurvesComputed() <= n0 + 1, "leállítás számolás közben");
+    net::closeSocket(s);
+    net::closeSocket(s2);
+    net::closeSocket(quiet);
+}
+
 int main(int argc, char** argv) {
     // "test_core xguard": csak a hangszóróvédelem döntései
     if (argc > 1 && std::string(argv[1]) == "xguard") {
@@ -7469,6 +7771,12 @@ int main(int argc, char** argv) {
         std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: az L2 hídteszt sikeres\n", g_fail);
         return g_fail ? 1 : 0;
     }
+    // "test_core k39": csak a betöltött szűrő görbéje
+    if (argc > 1 && std::string(argv[1]) == "k39") {
+        testBridgeIrCurveK39();
+        std::printf(g_fail ? "\nHIBA: %d ellenőrzés nem sikerült\n" : "\nSIKER: a K39 teszt sikeres\n", g_fail);
+        return g_fail ? 1 : 0;
+    }
     // "test_core zaras": csak a bontás előtti üzenetek tesztje
     if (argc > 1 && std::string(argv[1]) == "zaras") {
         testBridgeCloseDrain();
@@ -7534,6 +7842,7 @@ int main(int argc, char** argv) {
     testBridgeBassJointL2();
     testBridgeMeasureSumL4();
     testBridgeSetMonoModes();
+    testBridgeIrCurveK39();
     testTierUpsampleFilter();
     testBridgeQualityTier();
     testBridgeLoadAdvisor();
