@@ -18,7 +18,7 @@ import {
   type LastSeenMic,
 } from "@/utils/remoteMic";
 import type { SharedMicCalResult } from "@/utils/sharedScripts";
-import { spectrogramRequest } from "@/dsp/noiseRing";
+import { csdRequest, spectrogramRequest } from "@/dsp/noiseRing";
 import { analysisKey, isPhaseKind, type AnalysisOptions, type RoomAnalysisEntry } from "@/dsp/roomAnalysis";
 import {
   EXCESS_COMMON_CAP,
@@ -1687,6 +1687,18 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
         const key = analysisReqs.get(m.req);
         if (!key) return;
         forgetAnalysisReq(m.req);
+        if (code === "SUPERSEDED") {
+          // Nem hiba: egy újabb vízesés-kérés (másik tartomány) váltotta le. A bejegyzés törlődik, így ha a nézet erre a
+          // tartományra visszatér, magától újrakéri; a korábbi eredménye, ha volt, megmarad.
+          set((prev) => {
+            const next = { ...prev.room.analysis };
+            const e = next[key];
+            if (e?.result) next[key] = { ...e, status: "ok", error: null };
+            else delete next[key];
+            return { room: { ...prev.room, analysis: next } };
+          });
+          return;
+        }
         set((prev) => ({
           room: {
             ...prev.room,
@@ -2133,6 +2145,7 @@ export const useToolsStore = create<ToolsState>((set, get) => ({
       ...(isPhaseKind(kind) && (opts.windowMs ?? 0) > 0 ? { window_ms: opts.windowMs } : {}),
       ...(kind === "fdw" && opts.cycles !== undefined ? { cycles: opts.cycles } : {}),
       ...(kind === "spectrogram" ? spectrogramRequest(opts.band) : {}),
+      ...(kind === "csd" ? csdRequest(opts.band) : {}),
     });
     if (!sent) {
       set((prev) => ({

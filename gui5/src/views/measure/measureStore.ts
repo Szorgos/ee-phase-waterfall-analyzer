@@ -15,6 +15,10 @@ export type FdwPart = "mag" | "phase";
 /** B2b: a Közös fázis nézet fő grafikonja: közös többlet-késleltetés (ms) vagy közös többletfázis (°). */
 export type CommonMode = "gd" | "phase";
 
+/** A Vízesés színe: a szintet (a spektrogrammal közös skálán) vagy az időt mutatja. */
+export type CsdColor = "level" | "time";
+export const CSD_COLORS: readonly CsdColor[] = ["level", "time"];
+
 /** B2c: a Közös fázis vizsgált sávjának felső határa (terv 6., 2a döntés); az 500 Hz fölöttiek kísérletiek. */
 export const COMMON_BAND_HI = [500, 1000, 2000, 5000] as const;
 export type CommonBandHi = (typeof COMMON_BAND_HI)[number];
@@ -49,7 +53,10 @@ export interface MeasurePrefs {
   specBand: DecayBandId;
   /** „Hol a legerősebb” vonal a Spektrogramon. */
   specPeaks: boolean;
-  /** A szintet mutató színskála: minden spektrogramon közös. */
+  /** A Vízesés sávja és színe. */
+  csdBand: DecayBandId;
+  csdColor: CsdColor;
+  /** A szintet mutató színskála: a spektrogramokon és a vízesésen közös. */
   heatScale: HeatScale;
 }
 
@@ -106,6 +113,8 @@ const DEFAULT_PREFS: MeasurePrefs = {
   roomVolume: null,
   specBand: "full",
   specPeaks: true,
+  csdBand: "full",
+  csdColor: "level",
   heatScale: "multi",
 };
 
@@ -139,6 +148,8 @@ export function readMeasurePrefs(): MeasurePrefs {
           : null,
       specBand: Object.keys(DECAY_BANDS).includes(o.specBand as string) ? (o.specBand as DecayBandId) : DEFAULT_PREFS.specBand,
       specPeaks: bool(o.specPeaks, DEFAULT_PREFS.specPeaks),
+      csdBand: Object.keys(DECAY_BANDS).includes(o.csdBand as string) ? (o.csdBand as DecayBandId) : DEFAULT_PREFS.csdBand,
+      csdColor: o.csdColor === "time" ? "time" : "level",
       heatScale: HEAT_SCALES.includes(o.heatScale as HeatScale) ? (o.heatScale as HeatScale) : DEFAULT_PREFS.heatScale,
     };
   } catch {
@@ -165,6 +176,8 @@ function writePrefs(s: MeasurePrefs): void {
     roomVolume: s.roomVolume,
     specBand: s.specBand,
     specPeaks: s.specPeaks,
+    csdBand: s.csdBand,
+    csdColor: s.csdColor,
     heatScale: s.heatScale,
   };
   try {

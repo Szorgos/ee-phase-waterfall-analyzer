@@ -5,7 +5,7 @@ lang: en
 group: meres
 order: 1
 platforms: [linux, pi, windows, macos]
-keywords: [measurement, curve, frequency response, phase, waterfall, decay]
+keywords: [measurement, curve, frequency response, phase, spectrogram, ringing, hum, decay]
 phrases: [what does the curve mean, I do not understand the measurement, is my result good, read the graph after measuring]
 related: [eredmeny-oldal, elso-szobameres, ellenorzo-meres, mikrofon-kalibracio]
 checked: 15b7bf5
@@ -27,7 +27,8 @@ After a room measurement, if you want to understand why you got this correction,
 - [Windowed (FDW)](ui:meas.view.fdw) – the same without most of the reflections: it shows the speaker more than the room.
 - [Energy–time](ui:meas.view.etc) – the spikes are reflections. The further right they are, the later they arrive.
 - [Step response](ui:meas.view.step) – how the speaker follows a sudden sound.
-- [Waterfall](ui:meas.view.csd) – where a long ridge remains, that sound hums in the room for a long time.
+- [Spectrogram](ui:meas.view.spectrogram) – where the colour lasts long, that sound hums in the room for a long time.
+- [Noise or ringing](ui:meas.view.noise) – what comes from the room, and what is a steady noise, such as mains hum.
 - [Reverberation times](ui:meas.view.acoustics) – how long the sound takes to fade, band by band. Above it,
   [Recommended decay](ui:decay.title) tells you whether the room is dry, pleasant or echoey.
 

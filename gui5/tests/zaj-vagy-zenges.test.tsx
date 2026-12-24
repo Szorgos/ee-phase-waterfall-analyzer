@@ -43,7 +43,7 @@ import { useDspStore } from "@/store/dspStore";
 import { useToolsStore } from "@/store/toolsStore";
 import { heatColors } from "@/theme/heatRamp";
 import { viewRequests } from "@/views/measure/measureViews";
-import { click, loadI18nAndRo, q, renderMeasure, resetMeasure } from "./measureHarness";
+import { click, enableView, loadI18nAndRo, q, renderMeasure, resetMeasure } from "./measureHarness";
 
 const fx = <T,>(n: string): T => JSON.parse(fs.readFileSync(path.resolve(__dirname, "fixtures/room-analysis", n), "utf8")) as T;
 const RES = fx<AnalysisResonancesResult>("resonances_left.json");
@@ -78,7 +78,10 @@ const fail = (kind: string, error: string) =>
   );
 const rows = (id: string) => [...document.querySelectorAll(`[data-testid="${id}"]`)].map((r) => [...r.children].map((c) => c.textContent!.trim()));
 
-beforeAll(loadI18nAndRo);
+beforeAll(() => {
+  loadI18nAndRo();
+  enableView("csd"); // a vízesés a felületen ki van kapcsolva, a kódja megmaradt; itt a „másik nézet”
+});
 beforeEach(() => {
   sent.length = 0;
   localStorage.clear();

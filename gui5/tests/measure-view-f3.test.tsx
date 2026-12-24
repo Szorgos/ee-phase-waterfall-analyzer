@@ -33,7 +33,7 @@ import { useMeasureStore } from "@/views/measure/measureStore";
 import { MeasureStage } from "@/views/measure/MeasureStage";
 import { MeasureInspector } from "@/views/measure/MeasureInspector";
 import { MeasureToolbar } from "@/views/measure/MeasureToolbar";
-import { click, clickAsync, loadI18nAndRo, q, resetMeasure } from "./measureHarness";
+import { click, clickAsync, enableView, loadI18nAndRo, q, resetMeasure } from "./measureHarness";
 
 const FREQS = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
 const BANDS = [{ type: "PK", freq: 100, gain: -4, q: 2 }];
@@ -59,7 +59,10 @@ function setRoom(patch: Partial<ReturnType<typeof useToolsStore.getState>["room"
   useToolsStore.setState((prev) => ({ room: { ...prev.room, ...patch } }));
 }
 
-beforeAll(loadI18nAndRo);
+beforeAll(() => {
+  loadI18nAndRo();
+  enableView("csd"); // a vízesés a felületen ki van kapcsolva, a kódja megmaradt
+});
 
 let container: HTMLDivElement;
 let root: Root;

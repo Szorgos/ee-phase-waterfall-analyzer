@@ -71,7 +71,14 @@ export const MULTI_POINT: Readonly<Record<MeasureViewId, boolean>> = {
   acoustics: false,
 };
 
+/**
+ * Elkészült, de a felületen kikapcsolt nézetek. Vízesés: az álló kép a tulajdonosnak nem tetszett, helyette forgatható 3D nézet
+ * készül (2026-12-24). A kérés (`csdRequest`), a tároló és a rajzoló addig is megvan; a tesztek a nézetet maguknak bekapcsolják.
+ */
+export const OFF_VIEWS: Set<MeasureViewId> = new Set(["csd"]);
+
 export function isViewAvailable(view: MeasureViewId, caps: readonly string[]): boolean {
+  if (OFF_VIEWS.has(view)) return false;
   const cap = VIEW_CAP[view];
   return cap === null || caps.includes(cap);
 }
@@ -114,6 +121,8 @@ export interface ViewParams {
   bands: AnalysisBands;
   /** A Spektrogram nézet sávja (a két gyorsgomb); nélküle a teljes. */
   specBand?: DecayBandId;
+  /** A Vízesés sávja. */
+  csdBand?: DecayBandId;
 }
 
 /** A Fázis / Csoportkésleltetés nézet görbéi: a mért mindig, a minimál és a többlet a beállítás szerint. */
@@ -126,6 +135,7 @@ export function curvesFor(view: "phase" | "group_delay", p: ViewParams): PhaseCu
 export function optionsFor(view: MeasureViewId, p: ViewParams): AnalysisOptions {
   if (view === "fdw") return { cycles: p.cycles };
   if (view === "phase" || view === "group_delay") return { windowMs: p.windowMs };
+  if (view === "csd") return { band: DECAY_BANDS[p.csdBand ?? "full"] };
   if (view === "spectrogram") return { band: DECAY_BANDS[p.specBand ?? "full"] };
   return {};
 }

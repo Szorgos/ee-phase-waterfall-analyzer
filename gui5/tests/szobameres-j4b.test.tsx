@@ -49,7 +49,7 @@ import { CorrectionPanel } from "@/views/measure/CorrectionPanel";
 import { MeasureStage } from "@/views/measure/MeasureStage";
 import { readMeasurePrefs, useMeasureStore } from "@/views/measure/measureStore";
 import { useT } from "@/views/measure/useMeasureModel";
-import { resetMeasure } from "./measureHarness";
+import { enableView, resetMeasure } from "./measureHarness";
 
 interface CppGrid {
   f: number[];
@@ -152,6 +152,7 @@ function CorrectionWrapper() {
 }
 
 beforeAll(() => {
+  enableView("csd"); // a vízesés a felületen ki van kapcsolva, a kódja megmaradt
   const code = fs.readFileSync(path.resolve(process.cwd(), "../gui_i18n.js"), "utf8");
   const sandbox = { window: {} as Record<string, unknown> };
   vm.runInNewContext(code, sandbox);

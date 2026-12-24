@@ -158,6 +158,8 @@ export function seriesStroke(c: ChartColors, s: ChartSeries): string {
 export interface ChartLayout {
   plot: { l: number; t: number; w: number; h: number };
   xOf: (x: number) => number;
+  /** A rajz fölötti csíkok (sávnevek) leképezése, ha eltér a kurzorétól (a vízesés kurzora szeletenként máshol van). */
+  stripX?: (x: number) => number;
   invX: (px: number) => number;
   /** A görbe pontja a vásznon (képpont), vagy `null`, ha nem rajzolható. */
   point: (s: ChartSeries, x: number, v: number) => [number, number] | null;
@@ -454,6 +456,9 @@ export function MeasureChart({
   cursorStatus,
   imageRequest,
   exportText,
+  legendList = true,
+  cursorKey,
+  hintExtra,
 }: {
   /** A vászon `data-testid`-je; a többi elem ebből képzett (`-wrap`, `-legend`, `-state` …). */
   testId: string;
@@ -497,6 +502,12 @@ export function MeasureChart({
    * vízszintes tartomány, vagy `null`, ha a teljes látszik.
    */
   exportText?: (range: [number, number] | null) => string;
+  /** Hamis: a görbék felsorolása nélkül (sok szeletből álló felületnél); a kurzorsor és az eszközök maradnak. */
+  legendList?: boolean;
+  /** Saját rajzolónál a kurzor második koordinátája (pl. a vízesés szelete): a változására a kurzorréteg újrarajzol. */
+  cursorKey?: number;
+  /** Saját rajzolónál a súgósor eleje (pl. a kurzor második irányának billentyűi). */
+  hintExtra?: string;
 }) {
   const lang = useAppStore((s) => s.lang);
   const t = (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
@@ -824,7 +835,7 @@ export function MeasureChart({
       ctx.fillText(tag, L.plot.l - 4, y);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCanvas, cursor, locked, layoutGen, viewDomain?.[0], viewDomain?.[1], lang]);
+  }, [showCanvas, cursor, cursorKey, locked, layoutGen, viewDomain?.[0], viewDomain?.[1], lang]);
 
   const note = isFreq && cursorPrefs.noteOn && cursor !== null ? formatNote(cursor, cursorPrefs.tuningHz, notation) : "";
   const statusAtCursor = cursor !== null && cursorStatus && hasData ? cursorStatus(cursor) : null;
@@ -837,7 +848,7 @@ export function MeasureChart({
   // A sáv alakú görbe értéke a fél szélesség: „±12,3°” (előjel nélkül)
   const fmtSeries = (s: ChartSeries, v: number, axis: YAxisSpec) =>
     s.band ? `±${formatValue(Math.abs(v), { ...axis, signed: false }, lang)}` : formatValue(v, axis, lang);
-  const items: LegendItem[] = series.map((s) => {
+  const items: LegendItem[] = (legendList ? series : []).map((s) => {
     const v = cursor === null ? null : valueAt(s, cursor, xAxis.kind);
     return {
       id: s.id,
@@ -1417,6 +1428,7 @@ export function MeasureChart({
           onToggle={(id) => toggleHidden(testId, id, series.find((s) => s.id === id)?.defaultHidden)}
           cursorText={cursorText}
           hint={
+            (hintExtra ? `${hintExtra} · ` : "") +
             t(xAxis.kind === "logFreq" ? "chart.hintFreq" : "chart.hintTime") +
             " · " +
             t(locked ? "chart.locked" : "chart.clickToLock") +

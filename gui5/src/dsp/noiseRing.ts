@@ -36,6 +36,14 @@ export function spectrogramRequest(band: DecayBand | undefined) {
   return band ? { range_ms: 1000, slices: 125, points: 240, f_min: band.fMin, f_max: band.fMax } : SPECTROGRAM_REQUEST;
 }
 
+/**
+ * A Vízesés kérése egy sávra: 120 szelet × 240 frekvencia. A régebbi motor hibaüzenet nélkül 30 × 200-ra vágja; a kép mindig a
+ * válasz tömbjeiből készül. Az idő és az ablak a motor alapértéke.
+ */
+export function csdRequest(band: DecayBand | undefined) {
+  return band ? { slices: 120, points: 240, f_min: band.fMin, f_max: band.fMax } : {};
+}
+
 /** Melyik tengely fekszik a képen: az idő, vagy a frekvencia (ekkor az idő felfelé megy). */
 export type SpectrogramAxis = "time" | "freq";
 

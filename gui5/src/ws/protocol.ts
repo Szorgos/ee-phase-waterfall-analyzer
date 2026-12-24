@@ -1963,7 +1963,7 @@ export type ClientMessage =
       window_ms?: number;
       /** R3a fdw: az ablak hossza ciklusban (1..200, alap 15) */
       cycles?: number;
-      /** spectrogram: a hang utáni rész hossza, a rács mérete és a sáv; mind elhagyható, a motor a határokra vág */
+      /** spectrogram, csd: a hang utáni rész hossza, a rács mérete és a sáv; mind elhagyható, a motor a határokra vág */
       range_ms?: number;
       slices?: number;
       points?: number;

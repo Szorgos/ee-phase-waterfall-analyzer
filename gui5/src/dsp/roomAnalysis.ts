@@ -32,7 +32,7 @@ export interface AnalysisOptions {
 
 /**
  * Egy elemzés azonosítója a tárolóban: `<pont>:<csatorna>:<fajta>` (utózengésnél `acoustics-octave|third`,
- * R3a fázisfajtáknál `<fajta>-w<ablak ms>`, FDW-nél `fdw-c<ciklus>`, sávra kért spektrogramnál `spectrogram-b<alsó>-<felső>`).
+ * R3a fázisfajtáknál `<fajta>-w<ablak ms>`, FDW-nél `fdw-c<ciklus>`, sávra kért spektrogramnál és vízesésnél `<fajta>-b<alsó>-<felső>`).
  */
 export function analysisKey(
   pointId: number,
@@ -45,7 +45,7 @@ export function analysisKey(
   if (kind === "acoustics") part = `acoustics-${bands}`;
   else if (isPhaseKind(kind)) part = `${kind}-w${opts.windowMs ?? 0}`;
   else if (kind === "fdw") part = `fdw-c${opts.cycles ?? FDW_DEFAULT_CYCLES}`;
-  else if (kind === "spectrogram" && opts.band) part = `${kind}-b${opts.band.fMin}-${opts.band.fMax}`;
+  else if ((kind === "spectrogram" || kind === "csd") && opts.band) part = `${kind}-b${opts.band.fMin}-${opts.band.fMax}`;
   return `${pointId}:${channel}:${part}`;
 }
 

@@ -20,7 +20,7 @@ import type { AnalysisResultMessage } from "@/ws/protocol";
 import { MeasureChart, type ChartState, type ChartWheelZoom } from "@/components/chart/MeasureChart";
 import type { ChartSeries, YAxisSpec } from "@/components/chart/chartModel";
 import { Card } from "@/components/ui/Card";
-import { CsdPlot, FreqPlot, StepPlot } from "@/components/dialogs/RoomAnalysisPlots";
+import { FreqPlot, StepPlot } from "@/components/dialogs/RoomAnalysisPlots";
 import { remoteMicResultText } from "@/components/dialogs/RemoteMicList";
 import {
   hasRoomRawCurves,
@@ -39,6 +39,7 @@ import { SpectrogramView } from "@/views/measure/SpectrogramView";
 import { StoredMeasurementNotice } from "@/views/measure/StoredMeasurementNotice";
 import { clockText, MULTI_POINT } from "@/views/measure/measureViews";
 import { MeasSummaryList } from "@/views/measure/MeasSummaryList";
+import { WaterfallView } from "@/views/measure/WaterfallView";
 import { retryFailed, useAutoAnalysis } from "@/views/measure/useAutoAnalysis";
 import { analysisErrorText, useMeasureModel, useT, type MeasureModel, type T } from "@/views/measure/useMeasureModel";
 
@@ -460,20 +461,7 @@ function ViewBody({
         t={t}
       />
     );
-  if (view === "csd")
-    return (
-      <CsdPlot
-        result={res && res.kind === "csd" ? res : null}
-        label={t("room.an.plot.csd")}
-        seriesLabel={seriesLabel}
-        colorIndex={colorIndex}
-        state={state}
-        exportName={stem}
-        imageTitle={t(`meas.view.${view}`)}
-        {...FILL}
-        t={t}
-      />
-    );
+  if (view === "csd") return <WaterfallView model={model} state={state} {...FILL} t={t} />;
   if (view === "acoustics") {
     if (res && res.kind === "acoustics")
       return (

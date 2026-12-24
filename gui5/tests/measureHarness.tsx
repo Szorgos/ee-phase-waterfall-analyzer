@@ -12,7 +12,7 @@ import { MeasureInspector } from "@/views/measure/MeasureInspector";
 import { readMeasurePrefs, useMeasureStore } from "@/views/measure/measureStore";
 import { MeasureStage } from "@/views/measure/MeasureStage";
 import { MeasureToolbar } from "@/views/measure/MeasureToolbar";
-import type { MeasureViewId } from "@/views/measure/measureViews";
+import { OFF_VIEWS, type MeasureViewId } from "@/views/measure/measureViews";
 
 export function loadI18nAndRo(): void {
   const code = fs.readFileSync(path.resolve(process.cwd(), "../gui_i18n.js"), "utf8");
@@ -25,6 +25,11 @@ export function loadI18nAndRo(): void {
     unobserve() {}
   }
   (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = RO;
+}
+
+/** A felületen kikapcsolt nézet (vízesés) bekapcsolása a tesztfájlban: a kódja és az adatútja megmaradt, ezért a tesztjei is. */
+export function enableView(view: MeasureViewId): void {
+  OFF_VIEWS.delete(view);
 }
 
 /** A Mérés nézet saját állapota alapra (a tárolt beállítások nélkül), a megadott nézettel. */
