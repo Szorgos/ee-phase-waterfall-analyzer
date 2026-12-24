@@ -55,6 +55,7 @@
 #include "aq_i18n.hpp"
 #include "../common/win_shared.hpp"
 #include "../common/eqapo_paths.hpp"
+#include "../common/plugin_reboot.hpp"
 #include "dsp_state.hpp"
 #include "wasapi_loopback.hpp"
 #include "apo_detect.hpp"
@@ -1941,12 +1942,25 @@ int main(int argc, char** argv) {
     healthTick();
     loadWatcher.start();
 
+    // Csendes frissítés után a hangszolgáltatás nem indult újra: a telepítőnek nem volt ablaka, ezért itt szólunk
+    const bool pluginNeedsReboot = win::pluginRebootPending();
+    if (pluginNeedsReboot)
+        std::cout << "[Info] A frissítéskor a hangszolgáltatás nem indult újra: az új plugin a gép újraindítása után lép életbe.\n";
+    win::PendingNotice rebootNotice(pluginNeedsReboot);
+
     win::TrayApp::Callbacks tcb;
     tcb.openGui = [] { openGui(); };
     tcb.openLog = [&] {
         if (!log.path().empty()) ShellExecuteW(nullptr, L"open", log.path().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     };
-    tcb.onTimer = [&] { saveIfDue(false); healthTick(); };
+    tcb.onTimer = [&] {
+        saveIfDue(false);
+        healthTick();
+        rebootNotice.tick([] {
+            win::TrayApp* t = s_tray.load();
+            return t && t->balloon(L"Aqulify", aq_i18n::trw(aq_i18n::Msg::setup_donePluginReboot), NIIF_WARNING);
+        });
+    };
     tcb.statusText = [&] { return sources.label(); };
     // Tálca „Kilépés”, WM_CLOSE (telepítő / frissítő / GUI / taskkill) vagy WM_DESTROY: a rendben-leállt jel még
     // az ablak eltűnése előtt lemezre kerül.

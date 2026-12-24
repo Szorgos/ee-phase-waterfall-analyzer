@@ -188,13 +188,14 @@ public:
 
     void quit() { if (hwnd_) PostMessageW(hwnd_, WM_CLOSE, 0, 0); }
 
-    void balloon(const std::wstring& title, const std::wstring& text) {
+    /** Értesítés a tálcaikonnál (a szöveg legfeljebb 255 karakter). Hamis, ha a tálcaikon (még) nincs kint. */
+    bool balloon(const std::wstring& title, const std::wstring& text, DWORD icon = NIIF_INFO) {
         NOTIFYICONDATAW nid = baseData();
         nid.uFlags = NIF_INFO;
         wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
         wcsncpy_s(nid.szInfo, text.c_str(), _TRUNCATE);
-        nid.dwInfoFlags = NIIF_INFO;
-        Shell_NotifyIconW(NIM_MODIFY, &nid);
+        nid.dwInfoFlags = icon;
+        return Shell_NotifyIconW(NIM_MODIFY, &nid) != FALSE;
     }
 
     static constexpr UINT kTrayMsg = WM_APP + 1;
